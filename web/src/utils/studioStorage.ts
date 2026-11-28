@@ -534,6 +534,7 @@ const VALID_VIEWPORT_FEA_LAYERS = new Set<ViewportFeaLayerId>([
 export interface ViewportUiState {
   hiddenFeaLayers: ViewportFeaLayerId[];
   hiddenFeaParts: string[];
+  hiddenFeaPartNames?: Record<string, string>;
   isolateToolheadModal: boolean;
   toolheadExplode: boolean;
   modalAmpScale: number;
@@ -546,6 +547,7 @@ export interface ViewportUiState {
 const DEFAULT_VIEWPORT_UI_STATE: ViewportUiState = {
   hiddenFeaLayers: [],
   hiddenFeaParts: [],
+  hiddenFeaPartNames: {},
   isolateToolheadModal: false,
   toolheadExplode: false,
   modalAmpScale: 1.0,
@@ -583,6 +585,16 @@ export function loadViewportUiState(): ViewportUiState {
         )
       : [];
 
+    const hiddenFeaPartNames: Record<string, string> = {};
+    if (isPlainObject(parsed.hiddenFeaPartNames)) {
+      for (const key of hiddenFeaParts) {
+        const name = parsed.hiddenFeaPartNames[key];
+        if (typeof name === "string" && name.trim().length > 0 && name.length <= 160) {
+          hiddenFeaPartNames[key] = name.trim();
+        }
+      }
+    }
+
     const modalAmpScale =
       typeof parsed.modalAmpScale === "number" && Number.isFinite(parsed.modalAmpScale)
         ? clamp(parsed.modalAmpScale, 0.1, 5.0)
@@ -591,6 +603,7 @@ export function loadViewportUiState(): ViewportUiState {
     return {
       hiddenFeaLayers,
       hiddenFeaParts,
+      hiddenFeaPartNames,
       isolateToolheadModal: Boolean(parsed.isolateToolheadModal),
       toolheadExplode: Boolean(parsed.toolheadExplode),
       modalAmpScale,

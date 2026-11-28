@@ -2432,6 +2432,117 @@
   color: var(--text-2);
 }
 
+.hud-active-chip.hidden-parts {
+  background: rgb(var(--amber-rgb) / 0.14);
+  border-color: rgb(var(--amber-rgb) / 0.45);
+  color: var(--amber-text);
+}
+
+.hud-active-chip.hidden-parts:hover {
+  background: var(--panel-hover);
+  border-color: var(--border-strong);
+}
+
+.hud-display-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  pointer-events: auto;
+}
+
+.hud-tools-dot.amber {
+  background: var(--amber);
+}
+
+.hud-tools-count.amber {
+  background: rgb(var(--amber-rgb) / 0.18);
+  color: var(--amber-text);
+}
+
+.display-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  width: 288px;
+  max-width: calc(100vw - 24px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: rgb(var(--panel-rgb) / 0.96);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(8px);
+  pointer-events: auto;
+}
+
+.display-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.display-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.display-section-label {
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.display-layer-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.display-hidden-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 168px;
+  overflow-y: auto;
+}
+
+.display-hidden-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--inset);
+  flex-shrink: 0;
+}
+
+.display-hidden-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+
+.display-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
 .part-inspector-action-btn {
   display: inline-flex;
   align-items: center;

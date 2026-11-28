@@ -252,6 +252,8 @@ export const PrinterViewport: React.FC<Props> = ({
   const [showHudDetails, setShowHudDetails] = useState<boolean>(initialUiState.showHudDetails);
   const [toolsMenuOpen, setToolsMenuOpen] = useState<boolean>(false);
   const toolsMenuRef = useRef<HTMLDivElement | null>(null);
+  const [displayMenuOpen, setDisplayMenuOpen] = useState<boolean>(false);
+  const displayMenuRef = useRef<HTMLDivElement | null>(null);
   const [hoveredPart, setHoveredPart] = useState<InspectedPartInfo | null>(null);
   const [pinnedPart, setPinnedPart] = useState<InspectedPartInfo | null>(null);
   const [partFeaInspector, setPartFeaInspector] = useState<PartFeaInspectorState | null>(null);
@@ -267,6 +269,9 @@ export const PrinterViewport: React.FC<Props> = ({
   );
   const [hiddenFeaParts, setHiddenFeaParts] = useState<Set<string>>(
     () => new Set(initialUiState.hiddenFeaParts)
+  );
+  const [hiddenPartNames, setHiddenPartNames] = useState<Record<string, string>>(
+    () => ({ ...(initialUiState.hiddenFeaPartNames ?? {}) })
   );
   const [internalFlexIsolation, setInternalFlexIsolation] =
     useState<FlexIsolationTarget>(NO_FLEX_ISOLATION);
@@ -294,6 +299,7 @@ export const PrinterViewport: React.FC<Props> = ({
     saveViewportUiState({
       hiddenFeaLayers: Array.from(hiddenFeaLayers),
       hiddenFeaParts: Array.from(hiddenFeaParts),
+      hiddenFeaPartNames: hiddenPartNames,
       isolateToolheadModal,
       toolheadExplode,
       modalAmpScale,
@@ -305,6 +311,7 @@ export const PrinterViewport: React.FC<Props> = ({
   }, [
     hiddenFeaLayers,
     hiddenFeaParts,
+    hiddenPartNames,
     isolateToolheadModal,
     toolheadExplode,
     modalAmpScale,
@@ -376,15 +383,24 @@ export const PrinterViewport: React.FC<Props> = ({
   }, [cadGlbUrlsKey, cadGlbUrlsToLoad]);
 
   useEffect(() => {
-    if (!toolsMenuOpen) return;
+    if (!toolsMenuOpen && !displayMenuOpen && !flexFinderOpen) return;
     const handleMouseDown = (e: MouseEvent) => {
       const target = e.target as Node | null;
-      if (target && toolsMenuRef.current?.contains(target)) return;
-      setToolsMenuOpen(false);
+      if (toolsMenuOpen && (!target || !toolsMenuRef.current?.contains(target))) {
+        setToolsMenuOpen(false);
+      }
+      if (displayMenuOpen && (!target || !displayMenuRef.current?.contains(target))) {
+        setDisplayMenuOpen(false);
+      }
+      if (flexFinderOpen && (!target || !flexFinderRef.current?.contains(target))) {
+        setFlexFinderOpen(false);
+      }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setToolsMenuOpen(false);
+        setDisplayMenuOpen(false);
+        setFlexFinderOpen(false);
       }
     };
     document.addEventListener("mousedown", handleMouseDown);
@@ -393,7 +409,7 @@ export const PrinterViewport: React.FC<Props> = ({
       document.removeEventListener("mousedown", handleMouseDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [toolsMenuOpen]);
+  }, [toolsMenuOpen, displayMenuOpen, flexFinderOpen]);
 
   const adjointLens = sensitivityLensProp ?? internalAdjointLens;
   const setAdjointLens = (next: AdjointLens) => {
@@ -486,9 +502,13 @@ export const PrinterViewport: React.FC<Props> = ({
     ) => {
       const grp = stateRef.current.dynamicGroup;
       if (!grp) return;
-      const isStructuralView =
-        activeMode === "fea_stress" || activeMode === "modal" || activeMode === "sensitivity";
-      const enforceManualHide = isStructuralView && (layers.size > 0 || partKeys.size > 0);
+      const isPrinterView =
+        activeMode === "assembly" ||
+        activeMode === "fea_stress" ||
+        activeMode === "modal" ||
+        activeMode === "sensitivity" ||
+        activeMode === "toolpath";
+      const enforceManualHide = isPrinterView && (layers.size > 0 || partKeys.size > 0);
       grp.traverse((obj) => {
         if (obj === grp) return;
         if (obj.userData.baseVisible === undefined) {
@@ -613,6 +633,41 @@ export const PrinterViewport: React.FC<Props> = ({
     [setFlexIsolation]
   );
 
+  const resetPrinterCameraView = useCallback(() => {
+    if (savedIsoCameraRef.current) {
+      cameraAnimRef.current.targetPos.copy(savedIsoCameraRef.current.pos);
+      cameraAnimRef.current.targetLook.copy(savedIsoCameraRef.current.target);
+      savedIsoCameraRef.current = null;
+    } else {
+      cameraAnimRef.current.targetPos.set(7.5, 6.2, 8.2);
+      cameraAnimRef.current.targetLook.set(0, 2.3, 0);
+    }
+    cameraAnimRef.current.active = true;
+    requestRenderRef.current?.();
+  }, []);
+
+  const ensureIsolationTargetVisible = useCallback((target: FlexIsolationTarget) => {
+    if (target.kind === "part_key") {
+      setHiddenFeaParts((prev) => {
+        if (!prev.has(target.partKey) && !(target.toolheadPartKey && prev.has(target.toolheadPartKey))) {
+          return prev;
+        }
+        const next = new Set(prev);
+        next.delete(target.partKey);
+        if (target.toolheadPartKey) next.delete(target.toolheadPartKey);
+        return next;
+      });
+    } else if (target.kind === "subsystem") {
+      const layer = target.subsystem as FeaVisLayer;
+      setHiddenFeaLayers((prev) => {
+        if (!prev.has(layer)) return prev;
+        const next = new Set(prev);
+        next.delete(layer);
+        return next;
+      });
+    }
+  }, []);
+
   const selectOrToggleFlexIsolation = useCallback(
     (target: FlexIsolationTarget, options?: { focusCamera?: boolean; pinPart?: boolean }) => {
       const focusCam = options?.focusCamera ?? true;
@@ -621,6 +676,7 @@ export const PrinterViewport: React.FC<Props> = ({
         clearFlexIsolation(false);
         return;
       }
+      ensureIsolationTargetVisible(target);
       setFlexIsolation(target);
       if (target.kind !== "none" && (focusCam || pinPart)) {
         // Wait one microtask/frame so visibility updates before computing bounds
@@ -629,7 +685,7 @@ export const PrinterViewport: React.FC<Props> = ({
         });
       }
     },
-    [clearFlexIsolation, focusCameraOnTarget, setFlexIsolation]
+    [clearFlexIsolation, ensureIsolationTargetVisible, focusCameraOnTarget, setFlexIsolation]
   );
 
   // Handle external focus requests (e.g., clicking a hotspot in MetricsPanel)
@@ -638,6 +694,7 @@ export const PrinterViewport: React.FC<Props> = ({
     if (!focusFlexRequest || focusFlexRequest.nonce === lastFocusNonceRef.current) return;
     lastFocusNonceRef.current = focusFlexRequest.nonce;
     const target = focusFlexRequest.target;
+    ensureIsolationTargetVisible(target);
     setFlexIsolation(target);
     if (target.kind !== "none") {
       // Delay slightly so if viewMode also switched, dynamicGroup has rebuilt its meshes
@@ -646,7 +703,7 @@ export const PrinterViewport: React.FC<Props> = ({
       }, 60);
       return () => window.clearTimeout(id);
     }
-  }, [focusFlexRequest, focusCameraOnTarget, setFlexIsolation]);
+  }, [focusFlexRequest, ensureIsolationTargetVisible, focusCameraOnTarget, setFlexIsolation]);
 
   const toggleFeaLayer = useCallback((layer: FeaVisLayer) => {
     setHiddenFeaLayers((prev) => {
@@ -657,20 +714,54 @@ export const PrinterViewport: React.FC<Props> = ({
     });
   }, []);
 
-  const toggleFeaPart = useCallback((partKey: string) => {
+  const toggleFeaPart = useCallback((partKey: string, partLabel?: string) => {
     setHiddenFeaParts((prev) => {
       const next = new Set(prev);
-      if (next.has(partKey)) next.delete(partKey);
-      else next.add(partKey);
+      if (next.has(partKey)) {
+        next.delete(partKey);
+      } else {
+        next.add(partKey);
+      }
       return next;
     });
+    if (partLabel) {
+      setHiddenPartNames((prev) => ({ ...prev, [partKey]: partLabel }));
+    }
   }, []);
 
-  const hideFeaPart = useCallback((partKey: string) => {
+  const hideFeaPart = useCallback(
+    (partKey: string, partLabel?: string) => {
+      setHiddenFeaParts((prev) => {
+        if (prev.has(partKey)) return prev;
+        const next = new Set(prev);
+        next.add(partKey);
+        return next;
+      });
+      if (partLabel) {
+        setHiddenPartNames((prev) => ({ ...prev, [partKey]: partLabel }));
+      }
+      const curIso = flexIsolationRef.current;
+      if (
+        curIso.kind === "part_key" &&
+        (curIso.partKey === partKey || curIso.toolheadPartKey === partKey)
+      ) {
+        setFlexIsolation(NO_FLEX_ISOLATION);
+      }
+    },
+    [setFlexIsolation]
+  );
+
+  const unhideFeaPart = useCallback((partKey: string) => {
     setHiddenFeaParts((prev) => {
-      if (prev.has(partKey)) return prev;
+      if (!prev.has(partKey)) return prev;
       const next = new Set(prev);
-      next.add(partKey);
+      next.delete(partKey);
+      return next;
+    });
+    setHiddenPartNames((prev) => {
+      if (!(partKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[partKey];
       return next;
     });
   }, []);
@@ -678,7 +769,30 @@ export const PrinterViewport: React.FC<Props> = ({
   const showAllFea = useCallback(() => {
     setHiddenFeaLayers(new Set());
     setHiddenFeaParts(new Set());
+    setHiddenPartNames({});
   }, []);
+
+  const resolveHiddenPartLabel = useCallback(
+    (partKey: string): string => {
+      if (hiddenPartNames[partKey]) return hiddenPartNames[partKey];
+      const mesh = stateRef.current.inspectableMeshes.find((m) => {
+        const info = m.userData?.inspectInfo as InspectedPartInfo | undefined;
+        return info?.key === partKey || info?.toolheadPartKey === partKey;
+      });
+      const meshInfo = mesh?.userData?.inspectInfo as InspectedPartInfo | undefined;
+      if (meshInfo?.name) return meshInfo.name;
+      if (partKey.startsWith("th_part_")) {
+        const rawId = partKey.slice("th_part_".length);
+        const thPart = simRef.current?.static_fea?.toolhead_parts?.find((p) => p.id === rawId);
+        if (thPart?.name) return thPart.name;
+      }
+      return partKey
+        .replace(/^th_part_/, "")
+        .replace(/[_-]+/g, " ")
+        .replace(/\b\w/g, (c) => c.toUpperCase());
+    },
+    [hiddenPartNames]
+  );
 
   const stateRef = useRef<{
     renderer?: THREE.WebGLRenderer;
@@ -4515,6 +4629,18 @@ export const PrinterViewport: React.FC<Props> = ({
       const liveHotendK = stageStiffnesses?.hotend_total_n_per_mm ?? hotendStiffness;
       const isSelfContainedCadInspect = Boolean(thStruct?.cad_toolhead_self_contained);
 
+      const thStaticParts = sim.static_fea.toolhead_parts ?? [];
+      const railCarPart = thStaticParts.find((p) => p.id === "rail_carriage");
+      const backplatePart = thStaticParts.find((p) => p.id === "carriage_backplate");
+      const activeThModalParts =
+        viewMode === "modal"
+          ? (sim.modal_fea.modes[
+              Math.min(selectedModeIdx, Math.max(0, sim.modal_fea.modes.length - 1))
+            ]?.toolhead_part_flex ?? [])
+          : [];
+      const railCarModalPart = activeThModalParts.find((p) => p.id === "rail_carriage");
+      const backplateModalPart = activeThModalParts.find((p) => p.id === "carriage_backplate");
+
       const carriageInspectInfo: InspectedPartInfo = {
         key: "toolhead_carriage",
         toolheadPartKey: "th_part_rail_carriage",
@@ -4525,26 +4651,62 @@ export const PrinterViewport: React.FC<Props> = ({
         partGroupId: "toolhead_mount",
         role: "toolhead",
         material: isSelfContainedCadInspect
-          ? "MGN Linear Carriage"
+          ? (railCarPart?.material ?? "MGN Linear Carriage")
           : `${carriageMountMatId} (${carPlateMm.toFixed(1)}mm)`,
         profile: isSelfContainedCadInspect
           ? `MGN Carriage · ${Math.round(liveRailCarriageK).toLocaleString()} N/mm · Direct CAD Bolt-On`
           : `${backplateApp.shortLabel} · ${carPlateMm.toFixed(1)}mm plate · ${Math.round(liveCarriageK).toLocaleString()} N/mm`,
         complianceSharePct:
-          thMountStiff?.compliance_share_pct ?? thMountEntry?.compliance_share_pct ?? thSubShare,
-        heatScore: thMountEntry ? getLensScore(thMountEntry, adjointLens) : undefined,
-        stressMpa: thMountStress?.von_mises_mpa,
-        yieldMpa: thMountStress?.yield_mpa,
-        estHzGain: thMountStiff?.est_hz_gain,
+          railCarPart?.compliance_share_pct ??
+          thMountStiff?.compliance_share_pct ??
+          thMountEntry?.compliance_share_pct ??
+          thSubShare,
+        localFlexUm: railCarPart?.local_flex_um,
+        nodeDispUm: railCarPart?.total_disp_um,
+        bracketTwistMrad:
+          railCarPart && railCarPart.twist_mrad > 0 ? railCarPart.twist_mrad : undefined,
+        partStiffnessNPerMm: railCarPart?.stiffness_n_per_mm ?? liveRailCarriageK,
+        unitMassG: railCarPart && railCarPart.mass_g > 0 ? railCarPart.mass_g : undefined,
+        modalFlexPct: railCarModalPart?.modal_flex_pct,
+        kineticSharePct: railCarModalPart?.kinetic_share_pct,
+        partSource: railCarPart?.source,
+        isStructural: true,
+        heatScore: !railCarPart && thMountEntry ? getLensScore(thMountEntry, adjointLens) : undefined,
+        stressMpa: railCarPart?.stress_mpa ?? thMountStress?.von_mises_mpa,
+        yieldMpa: railCarPart?.yield_mpa ?? thMountStress?.yield_mpa,
+        estHzGain: !railCarPart ? thMountStiff?.est_hz_gain : undefined,
         hzPer100g: thMassEntryInspect?.hz_per_100g,
-        whyItHurts: thMountStiff?.why_it_hurts,
-        actionHint: thMountStiff?.action_hint,
+        whyItHurts: railCarPart?.why_it_hurts ?? thMountStiff?.why_it_hurts,
+        actionHint: railCarPart?.action_hint ?? thMountStiff?.action_hint,
       };
       const mountStrutInspectInfo: InspectedPartInfo = {
         ...carriageInspectInfo,
         key: "toolhead_mount",
         toolheadPartKey: "th_part_carriage_backplate",
         name: `X-Carriage Backplate (${backplateApp.shortLabel} · ${carPlateMm.toFixed(1)}mm)`,
+        material: backplatePart?.material ?? carriageInspectInfo.material,
+        complianceSharePct:
+          backplatePart?.compliance_share_pct ?? carriageInspectInfo.complianceSharePct,
+        localFlexUm: backplatePart?.local_flex_um ?? carriageInspectInfo.localFlexUm,
+        nodeDispUm: backplatePart?.total_disp_um ?? carriageInspectInfo.nodeDispUm,
+        bracketTwistMrad:
+          backplatePart && backplatePart.twist_mrad > 0
+            ? backplatePart.twist_mrad
+            : carriageInspectInfo.bracketTwistMrad,
+        partStiffnessNPerMm:
+          backplatePart?.stiffness_n_per_mm ?? liveCarriageK,
+        unitMassG:
+          backplatePart && backplatePart.mass_g > 0
+            ? backplatePart.mass_g
+            : carriageInspectInfo.unitMassG,
+        modalFlexPct: backplateModalPart?.modal_flex_pct ?? carriageInspectInfo.modalFlexPct,
+        kineticSharePct:
+          backplateModalPart?.kinetic_share_pct ?? carriageInspectInfo.kineticSharePct,
+        partSource: backplatePart?.source ?? carriageInspectInfo.partSource,
+        stressMpa: backplatePart?.stress_mpa ?? thMountStress?.von_mises_mpa,
+        yieldMpa: backplatePart?.yield_mpa ?? thMountStress?.yield_mpa,
+        whyItHurts: backplatePart?.why_it_hurts ?? carriageInspectInfo.whyItHurts,
+        actionHint: backplatePart?.action_hint ?? carriageInspectInfo.actionHint,
       };
       const hotendStyleShort =
         isChubeCompact
@@ -7361,15 +7523,29 @@ export const PrinterViewport: React.FC<Props> = ({
     (toolheadPunchIn ? 1 : 0) + (bedWarpActive ? 1 : 0) + (showHudDetails ? 1 : 0);
   const hasContextTools =
     canPunchIn || (canShowBedWarpHud && Boolean(bedPlateFeaHud));
-  const isStructuralFlexView =
-    viewMode === "fea_stress" || viewMode === "modal" || viewMode === "sensitivity";
+  const isInteractivePrinterView =
+    viewMode === "assembly" ||
+    viewMode === "fea_stress" ||
+    viewMode === "modal" ||
+    viewMode === "sensitivity";
+  const isPrinterAssemblyView = isInteractivePrinterView || viewMode === "toolpath";
   const rankedFlexParts = useMemo(
     () => buildRankedFlexParts(sim, viewMode, activeMode),
     [sim, viewMode, activeMode]
   );
   const topFlexItem = rankedFlexParts[0] ?? null;
-  const flexIsoActive = isStructuralFlexView && isFlexIsolationActive(flexIsolation);
+  const flexIsoActive = isPrinterAssemblyView && isFlexIsolationActive(flexIsolation);
   const flexIsoLabel = flexIsoActive ? describeFlexIsolation(flexIsolation) : "";
+  const hasEnclosurePanelsHud = Boolean(
+    sim?.geometry.shell_panels?.some(
+      (p) => p.bay !== "backbone" && p.bay !== "top_brace" && p.bay !== "front_brace"
+    )
+  );
+  const displayVisLayers = hasEnclosurePanelsHud
+    ? FEA_VIS_LAYERS
+    : FEA_VIS_LAYERS.filter((l) => l.id !== "panels");
+  const hiddenTotalCount = hiddenFeaLayers.size + hiddenFeaParts.size;
+  const hasHiddenVisibility = isPrinterAssemblyView && hiddenTotalCount > 0;
 
   const isPinnedPartIsolated = useMemo(() => {
     if (!pinnedPart || !flexIsoActive) return false;
@@ -8146,9 +8322,9 @@ export const PrinterViewport: React.FC<Props> = ({
                     aria-checked={toolheadPunchIn}
                     className={`hud-tools-item ${toolheadPunchIn ? "active" : ""}`}
                     onClick={() => setToolheadPunchIn(!toolheadPunchIn)}
-                    title="Macro punch-in zoom locked onto the X-rail, carriage backplate, toolhead body, and hotend to inspect local flex and whip"
+                    title="Macro zoom locked onto the X-rail, carriage backplate, toolhead body, and hotend to inspect local flex and whip"
                   >
-                    <span className="hud-tools-item-label">Toolhead Punch-In</span>
+                    <span className="hud-tools-item-label">Toolhead Focus</span>
                     <span className={`hud-tools-toggle ${toolheadPunchIn ? "on" : ""}`}>
                       {toolheadPunchIn ? "ON" : "OFF"}
                     </span>
@@ -8256,7 +8432,141 @@ export const PrinterViewport: React.FC<Props> = ({
             )}
           </div>
 
-          {isStructuralFlexView && sim && rankedFlexParts.length > 0 && (
+          {isPrinterAssemblyView && sim && (
+            <div className="hud-display-wrap" ref={displayMenuRef}>
+              <button
+                type="button"
+                className={`hud-tools-trigger ${displayMenuOpen ? "open" : ""} ${
+                  hasHiddenVisibility ? "has-active" : ""
+                }`}
+                onClick={() => setDisplayMenuOpen((o) => !o)}
+                aria-expanded={displayMenuOpen}
+                aria-controls="vp-display-popover"
+                title="Show or hide printer layers and individual parts, or reset the 3D camera"
+              >
+                {hasHiddenVisibility && (
+                  <span className="hud-tools-dot amber" aria-hidden="true" />
+                )}
+                <span>Display</span>
+                {hasHiddenVisibility && (
+                  <span className="hud-tools-count amber">{hiddenTotalCount}</span>
+                )}
+                <span className="hud-tools-caret" aria-hidden="true">
+                  ▾
+                </span>
+              </button>
+
+              {displayMenuOpen && (
+                <div
+                  id="vp-display-popover"
+                  className="display-popover"
+                  role="region"
+                  aria-label="Display & Part Visibility"
+                >
+                  <div className="flex-finder-head">
+                    <span className="flex-finder-title">Display &amp; Visibility</span>
+                    <button
+                      type="button"
+                      className="part-inspector-close"
+                      onClick={() => setDisplayMenuOpen(false)}
+                      aria-label="Close Display Menu"
+                      title="Close Display Menu"
+                    >
+                      ×
+                    </button>
+                  </div>
+
+                  <div className="display-section">
+                    <div className="display-section-head">
+                      <span id="vp-display-layers-label" className="display-section-label">
+                        Layers (click to hide)
+                      </span>
+                    </div>
+                    <div
+                      className="display-layer-grid"
+                      role="group"
+                      aria-labelledby="vp-display-layers-label"
+                    >
+                      {displayVisLayers.map((layer) => {
+                        const isHidden = hiddenFeaLayers.has(layer.id);
+                        return (
+                          <button
+                            key={layer.id}
+                            type="button"
+                            className={`hud-pill hud-pill-compact hud-hide-pill ${
+                              isHidden ? "is-hidden" : ""
+                            }`}
+                            aria-pressed={isHidden}
+                            onClick={() => toggleFeaLayer(layer.id)}
+                            title={isHidden ? `Show ${layer.label}` : layer.title}
+                          >
+                            {layer.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {hiddenFeaParts.size > 0 && (
+                    <div className="display-section">
+                      <div className="display-section-head">
+                        <span className="display-section-label">
+                          Hidden Parts ({hiddenFeaParts.size})
+                        </span>
+                      </div>
+                      <div className="display-hidden-list" role="list">
+                        {Array.from(hiddenFeaParts).map((partKey) => {
+                          const label = resolveHiddenPartLabel(partKey);
+                          return (
+                            <div key={partKey} className="display-hidden-row" role="listitem">
+                              <span className="display-hidden-name" title={label}>
+                                {label}
+                              </span>
+                              <button
+                                type="button"
+                                className="flex-finder-mini-btn"
+                                onClick={() => unhideFeaPart(partKey)}
+                                aria-label={`Show ${label}`}
+                                title={`Show ${label}`}
+                              >
+                                Show
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="display-footer">
+                    <button
+                      type="button"
+                      className="flex-finder-reset-btn"
+                      onClick={() => {
+                        resetPrinterCameraView();
+                        setDisplayMenuOpen(false);
+                      }}
+                      title="Reset 3D camera framing to full printer view"
+                    >
+                      Reset View
+                    </button>
+                    {hasHiddenVisibility && (
+                      <button
+                        type="button"
+                        className="hud-pill hud-pill-compact hud-show-all-btn"
+                        onClick={showAllFea}
+                        title="Restore all hidden layers and parts"
+                      >
+                        Show All
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {isInteractivePrinterView && sim && rankedFlexParts.length > 0 && (
             <div className="hud-flex-finder-wrap" ref={flexFinderRef}>
               <button
                 type="button"
@@ -8493,13 +8803,24 @@ export const PrinterViewport: React.FC<Props> = ({
             </div>
           )}
 
+          {hasHiddenVisibility && (
+            <button
+              type="button"
+              className="hud-active-chip hidden-parts"
+              onClick={showAllFea}
+              title="Restore all hidden layers and parts across every view mode"
+            >
+              × Show All ({hiddenTotalCount} hidden)
+            </button>
+          )}
+
           {flexIsoActive && (
             <div className="hud-iso-active-group" role="group" aria-label="Active flex isolation">
               <button
                 type="button"
                 className="hud-active-chip flex-isolated"
                 onClick={() => clearFlexIsolation(true)}
-                title={`Clear flex isolation (${flexIsoLabel}) and restore full printer view`}
+                title={`Clear isolation (${flexIsoLabel}) and restore full printer view`}
               >
                 × Isolated: {flexIsoLabel}
               </button>
@@ -8525,9 +8846,9 @@ export const PrinterViewport: React.FC<Props> = ({
               type="button"
               className="hud-active-chip punch-in"
               onClick={() => setToolheadPunchIn(false)}
-              title="Exit Toolhead Punch-In macro zoom"
+              title="Exit Toolhead Focus macro zoom"
             >
-              × Punch-In
+              × Toolhead Focus
             </button>
           )}
 
@@ -8538,7 +8859,7 @@ export const PrinterViewport: React.FC<Props> = ({
               onClick={() => setIsolateToolheadModal(false)}
               title="Exit Carriage-Locked Toolhead Flex Isolation"
             >
-              × Isolated
+              × Carriage-Locked
             </button>
           )}
 
@@ -8750,7 +9071,7 @@ export const PrinterViewport: React.FC<Props> = ({
               <strong className="part-inspector-title">{pinnedPart.name}</strong>
             </div>
             <div className="part-inspector-actions">
-              {isStructuralFlexView && (
+              {isPrinterAssemblyView && (
                 <>
                   <button
                     type="button"
@@ -8782,7 +9103,7 @@ export const PrinterViewport: React.FC<Props> = ({
                     title={
                       isPinnedPartIsolated
                         ? `Exit isolation of ${pinnedPart.name}`
-                        : `Isolate ${pinnedPart.name} in X-Ray mode (ghost everything else)`
+                        : `Isolate ${pinnedPart.name} (${flexIsolationStyle === "xray" ? "X-Ray" : "Solo"})`
                     }
                     aria-label={
                       isPinnedPartIsolated
@@ -8816,8 +9137,8 @@ export const PrinterViewport: React.FC<Props> = ({
                   <button
                     type="button"
                     className="part-inspector-hide-btn"
-                    onClick={() => hideFeaPart(pinnedPart.key)}
-                    title="Hide this part so you can select parts behind it"
+                    onClick={() => hideFeaPart(pinnedPart.key, pinnedPart.name)}
+                    title="Hide this part (restore anytime from Display or the Show All chip)"
                     aria-label={`Hide ${pinnedPart.name}`}
                   >
                     Hide
@@ -9342,8 +9663,7 @@ export const PrinterViewport: React.FC<Props> = ({
                         const partKey = `th_part_${sp.id}`;
                         const isPinned = pinnedPart?.key === partKey;
                         const isPartHidden =
-                          (viewMode === "fea_stress" || viewMode === "modal") &&
-                          hiddenFeaParts.has(partKey);
+                          isInteractivePrinterView && hiddenFeaParts.has(partKey);
                         const tierCls =
                           !sp.is_structural
                             ? "cool"
@@ -9395,7 +9715,7 @@ export const PrinterViewport: React.FC<Props> = ({
                                 </div>
                               </div>
                             </button>
-                            {(viewMode === "fea_stress" || viewMode === "modal") && (
+                            {isInteractivePrinterView && (
                               <button
                                 type="button"
                                 className={`th-part-hide-btn ${isPartHidden ? "is-hidden" : ""}`}
@@ -9406,7 +9726,7 @@ export const PrinterViewport: React.FC<Props> = ({
                                     ? `Show ${sp.name} in 3D view`
                                     : `Hide ${sp.name} to select parts behind it`
                                 }
-                                onClick={() => toggleFeaPart(partKey)}
+                                onClick={() => toggleFeaPart(partKey, sp.name)}
                               >
                                 {isPartHidden ? "Show" : "Hide"}
                               </button>
@@ -9577,62 +9897,6 @@ export const PrinterViewport: React.FC<Props> = ({
                 Toolhead Focus
               </button>
             </div>
-            {(() => {
-              const hasEnclosurePanels = Boolean(
-                sim.geometry.shell_panels?.some(
-                  (p) =>
-                    p.bay !== "backbone" && p.bay !== "top_brace" && p.bay !== "front_brace"
-                )
-              );
-              const layers = hasEnclosurePanels
-                ? FEA_VIS_LAYERS
-                : FEA_VIS_LAYERS.filter((l) => l.id !== "panels");
-              const anyHidden = hiddenFeaLayers.size > 0 || hiddenFeaParts.size > 0;
-              return (
-                <div className="hud-card hud-vis-bar">
-                  <span id="vp-fea-hide-label" className="hud-inline-label">
-                    Hide:
-                  </span>
-                  <div
-                    className="hud-pill-inline-group"
-                    role="group"
-                    aria-labelledby="vp-fea-hide-label"
-                  >
-                    {layers.map((layer) => {
-                      const isHidden = hiddenFeaLayers.has(layer.id);
-                      return (
-                        <button
-                          key={layer.id}
-                          type="button"
-                          className={`hud-pill hud-pill-compact hud-hide-pill ${isHidden ? "is-hidden" : ""}`}
-                          aria-pressed={isHidden}
-                          onClick={() => toggleFeaLayer(layer.id)}
-                          title={
-                            isHidden
-                              ? `Show ${layer.label}`
-                              : layer.title
-                          }
-                        >
-                          {layer.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  {anyHidden && (
-                    <button
-                      type="button"
-                      className="hud-pill hud-pill-compact hud-show-all-btn"
-                      onClick={showAllFea}
-                      title="Restore all hidden layers and parts in FEA view"
-                    >
-                      {hiddenFeaParts.size > 0
-                        ? `Show All (${hiddenFeaParts.size} part${hiddenFeaParts.size === 1 ? "" : "s"})`
-                        : "Show All"}
-                    </button>
-                  )}
-                </div>
-              );
-            })()}
             <div className="hud-card">
               {sim.geometry.shell_panels && sim.geometry.shell_panels.length > 0 && (
                 <span className="badge-pill">

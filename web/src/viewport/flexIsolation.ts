@@ -426,9 +426,13 @@ export function applyFlexIsolationToGroup(
 ): { matchedCount: number; ghostedCount: number } {
   if (!group) return { matchedCount: 0, ghostedCount: 0 };
 
-  const structuralView =
-    activeMode === "fea_stress" || activeMode === "modal" || activeMode === "sensitivity";
-  const active = structuralView && isolation.kind !== "none";
+  const printerView =
+    activeMode === "assembly" ||
+    activeMode === "fea_stress" ||
+    activeMode === "modal" ||
+    activeMode === "sensitivity" ||
+    activeMode === "toolpath";
+  const active = printerView && isolation.kind !== "none";
 
   let matchedCount = 0;
   let ghostedCount = 0;
