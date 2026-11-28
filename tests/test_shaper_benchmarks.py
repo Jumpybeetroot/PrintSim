@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from typer.testing import CliRunner
 
 from printsim.cli import app
@@ -35,6 +36,49 @@ def test_shaper_benchmark_manifest_valid_and_complete() -> None:
         assert sw["variant_machine"] in ids
         assert sw["axis"].upper() in ("X", "Y")
         assert sw["measured_ratio"] > 0.0
+
+
+def test_switched_toolhead_preset_is_applied_before_entry_overrides() -> None:
+    """A benchmark that names another toolhead gets that toolhead, not the base example's.
+
+    The base examples spell out their own toolhead's stiffness, construction and offsets, so a plain
+    merge solved every Xol and A4T machine with StealthBurner internals (350 N/mm clamshell).
+    """
+    from printsim.schema.printer import TOOLHEAD_PRESETS
+
+    xol = TOOLHEAD_PRESETS["xol_compact"]
+    entry = {
+        "id": "t_switch",
+        "base_preset": "corexy_voron_style.yaml",
+        "overrides": {"toolhead": {"preset_id": "xol_compact", "total_mass_g": 350.0}},
+    }
+    th = build_benchmark_spec(entry).toolhead
+    assert th.preset_id == "xol_compact"
+    assert th.internal_stiffness_n_per_mm == xol["internal_stiffness_n_per_mm"] != 350.0
+    assert str(getattr(th.body_construction, "value", th.body_construction)) == xol["body_construction"]
+    assert list(th.cog_offset_mm) == xol["cog_offset_mm"]
+    assert list(th.nozzle_offset_mm) == xol["nozzle_offset_mm"]
+    assert th.total_mass_g == 350.0  # the entry's own value still wins over the preset's
+
+    # Same preset as the base example: nothing is reloaded, the example's own values stay.
+    same = {
+        "id": "t_same",
+        "base_preset": "corexy_voron_style.yaml",
+        "overrides": {"toolhead": {"preset_id": "stealthburner", "total_mass_g": 410.0}},
+    }
+    base_th = build_benchmark_spec({"id": "t_base", "base_preset": "corexy_voron_style.yaml"}).toolhead
+    same_th = build_benchmark_spec(same).toolhead
+    assert same_th.internal_stiffness_n_per_mm == base_th.internal_stiffness_n_per_mm
+    assert list(same_th.cog_offset_mm) == list(base_th.cog_offset_mm)
+
+    # A preset id that does not exist is an error, not a silent StealthBurner.
+    bad = {
+        "id": "t_bad",
+        "base_preset": "corexy_voron_style.yaml",
+        "overrides": {"toolhead": {"preset_id": "xol2"}},
+    }
+    with pytest.raises(ValueError, match="not in TOOLHEAD_PRESETS"):
+        build_benchmark_spec(bad)
 
 
 def test_shaper_benchmarks_accuracy_and_controlled_sweeps() -> None:

@@ -160,7 +160,8 @@ def test_mgn7_and_tap_sliding_rail_series_physics() -> None:
     assert 0.0 < c7["k_rx_nm_rad"] < c9["k_rx_nm_rad"]
     assert 0.0 < c7["k_ry_nm_rad"] < c9["k_ry_nm_rad"]
 
-    # 2. Rigid/docked probes add zero sliding-rail compliance; CNC Tap > Printed Tap in all 6 DOFs
+    # 2. Rigid/docked probes add zero sliding-rail compliance; CNC Tap > Printed Tap wherever the
+    #    housing, not the internal rail, is the limit
     assert tap_sliding_rail_stiffness("static_eddy") is None
     assert tap_sliding_rail_stiffness("klicky_inductive") is None
     t_cnc_25 = tap_sliding_rail_stiffness("cnc_tap", chamber_temp_c=25.0)
@@ -169,8 +170,18 @@ def test_mgn7_and_tap_sliding_rail_series_physics() -> None:
     t_pr_65 = tap_sliding_rail_stiffness("printed_tap", chamber_temp_c=65.0)
     assert t_cnc_25 is not None and t_pr_25 is not None
     assert t_cnc_65 is not None and t_pr_65 is not None
-    for key in ("k_x_n_m", "k_y_n_m", "k_z_n_m", "k_rx_nm_rad", "k_ry_nm_rad", "k_rz_nm_rad"):
+    for key in ("k_x_n_m", "k_y_n_m", "k_z_n_m", "k_rx_nm_rad"):
         assert t_cnc_25[key] > t_pr_25[key] > 0.0
+    # Roll (ry) and twist (rz) are limited by the internal rail. The printed Tap's MGN9H is a Z1
+    # light-preload rail (LDO kit part SLR9H-1R-50Z1-E5), which out-stiffens the CNC Tap's smaller
+    # MGN7H at its assumed Z0 (no preload class is published for the ChaoticLab rail).
+    for key in ("k_ry_nm_rad", "k_rz_nm_rad"):
+        assert t_pr_25[key] > t_cnc_25[key] > 0.0
+    z1_rail = hertzian_rail_carriage_stiffness("mgn9_rail", preload="Z1", block_type="H", rail_quality="midgrade_matched")
+    assert t_pr_25["k_rz_nm_rad"] == pytest.approx(
+        z1_rail["k_rx_nm_rad"] * 420.0 / (z1_rail["k_rx_nm_rad"] + 420.0), rel=1e-6
+    )
+    for key in ("k_x_n_m", "k_y_n_m", "k_z_n_m", "k_rx_nm_rad", "k_ry_nm_rad", "k_rz_nm_rad"):
         # Printed ABS Tap softens in a 65 C heated chamber; CNC 6061-T6 Tap is temperature-invariant
         assert t_pr_65[key] < t_pr_25[key]
         assert t_cnc_65[key] == pytest.approx(t_cnc_25[key], rel=1e-6)

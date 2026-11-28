@@ -330,8 +330,8 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
         "printed_tap": {
             "trust_pct": 70,
             "basis": (
-                "First-principles 6-DOF series compliance at Port 0 combining the vertical HIWIN MGN9H ZF "
-                "internal sliding rail (Hertzian ball-raceway + Tet10 saddle) with a chamber-temperature-"
+                "First-principles 6-DOF series compliance at Port 0 combining the vertical MGN9H Z1 "
+                "(light preload, LDO kit rail SLR9H-1R-50Z1-E5) internal sliding rail (Hertzian ball-raceway + Tet10 saddle) with a chamber-temperature-"
                 "softening FDM ABS/ASA carriage sandwich & dual N52H magnetic kinematic stop (+78 g, "
                 "-8.5 mm CoG Y), validated against 3 real Voron Tap builds in shaper_benchmarks.yaml "
                 "(Formbot Trident R2 -1.5% Y err, Voron 2.4 300 -4.6% Y err) and stealthburner_tap Tet4 CMS (85%)."

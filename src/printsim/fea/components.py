@@ -486,9 +486,9 @@ def tap_sliding_rail_stiffness(
 
     Models the real physical mechanism mounted between the X-axis carriage (Port 0) and the
     toolhead body:
-      1. Internal vertical sliding linear rail (axis along printer Z, light ``ZF`` preload so
-         probing triggers at <= 500 g):
-         - ``printed_tap`` (Voron Tap R6/R8): 50 mm vertical ``MGN9H`` rail + block.
+      1. Internal vertical sliding linear rail (axis along printer Z):
+         - ``printed_tap`` (Voron Tap R6/R8): 50 mm vertical ``MGN9H`` rail + block, ``Z1`` light
+           preload (the LDO kit rail is part ``SLR9H-1R-50Z1-E5``).
          - ``cnc_tap`` (ChaoticLab CNC Tap V2): 40 mm vertical ``MGN7H`` rail + block.
       2. Carriage housing + rail-mounting bed + dual Ø6×3 mm N52H magnetic kinematic stop
          in series with the internal rail:
@@ -506,10 +506,13 @@ def tap_sliding_rail_stiffness(
     scale = max(float(compliance_scale), 0.05)
 
     if probe == "printed_tap":
-        # Voron Tap R6/R8: vertical MGN9H ZF sliding rail + 2-piece FDM ABS/ASA housing + magnets
+        # Voron Tap R6/R8: vertical MGN9H Z1 sliding rail + 2-piece FDM ABS/ASA housing + magnets.
+        # Z1, not ZF: the kit rail is LDO SLR9H-1R-50Z1-E5. ZF (4-10 um clearance) made the rail's
+        # roll stiffness 215 N*m/rad instead of 1190 and left every printed-Tap benchmark machine
+        # 8-23 % low on X, because X motion of a nozzle ~42 mm in front of the rail twists it about Z.
         tap_rail = hertzian_rail_carriage_stiffness(
             "mgn9_rail",
-            preload="ZF",
+            preload="Z1",
             block_type="H",
             rail_quality=rail_quality,
         )

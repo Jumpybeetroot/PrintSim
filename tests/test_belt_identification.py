@@ -270,8 +270,8 @@ def test_model_matches_real_trident_tap_accelerometer_file() -> None:
     sim = _trident_mzv(9.15, tap=True)  # Voron-documented 110 Hz pluck on a 150 mm span
     assert sim["X_peak"] == pytest.approx(50.3, rel=0.16)
     assert sim["Y_peak"] == pytest.approx(36.1, rel=0.16)
-    # First-principles MGN9H ZF Tap rail + Table 3.77 MGN carriage: X=46.9 (-6.7%), Y=36.9 (+2.1%), X/Y=1.27 vs 1.39.
-    # With the StealthBurner nozzle on its CAD duct datum (51 mm below the carriage, was 60 mm):
-    # X=46.2 (-8.1%), Y=37.1 (+2.7%), X/Y=1.247, which is 10.5 % under the measured ratio, so this
-    # tolerance was widened from 10 % to 12 % on 2026-11-28. The model under-predicts X on this machine.
-    assert sim["X_peak"] / sim["Y_peak"] == pytest.approx(50.3 / 36.1, rel=0.12)
+    # First-principles MGN9H Tap rail at its real Z1 preload (LDO kit rail SLR9H-1R-50Z1-E5) + Table 3.77
+    # MGN carriage, StealthBurner nozzle on its CAD duct datum: X=48.3 (-3.9%), Y=37.1 (+2.9%),
+    # X/Y=1.301, 6.6 % under the measured 1.393. With the rail wrongly at ZF the ratio was 10.5 % low
+    # and this tolerance had been widened to 12 %; it is back at 10 %.
+    assert sim["X_peak"] / sim["Y_peak"] == pytest.approx(50.3 / 36.1, rel=0.10)

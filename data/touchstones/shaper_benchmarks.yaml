@@ -5,6 +5,11 @@
 # `uv run printsim shaper-benchmark` and `tests/test_shaper_benchmarks.py`
 # to verify physics accuracy and catch regressions after solver/model edits.
 #
+# Toolhead presets: when an entry's `overrides.toolhead.preset_id` differs from its base example's,
+# the runner loads that preset's values first (offsets, body construction, mount material, internal
+# stiffness, mass) and then applies the entry's own overrides. A preset id that is not in
+# TOOLHEAD_PRESETS is an error. Override only the fields the real machine differs in.
+#
 # Provenance tiers:
 #   tier: 1  Individual measured machine or controlled same-machine A/B experiment
 #            with cited ADXL/Klipper shaper logs and known hardware specs.
@@ -117,7 +122,7 @@ machines:
         xy_stepper:
           run_current_a: 1.4
       toolhead:
-        preset_id: xol2
+        preset_id: xol_compact
         name: XOL 2 + Revo Voron HF + CNC Carriage
         total_mass_g: 255.0
         mount_material: aluminum_6061_t6

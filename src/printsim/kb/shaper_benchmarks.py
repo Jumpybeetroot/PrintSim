@@ -49,11 +49,44 @@ def load_shaper_benchmarks(manifest_path: Path | None = None) -> dict[str, Any]:
     return data
 
 
+def _apply_switched_toolhead_preset(
+    base: dict[str, Any], overrides: dict[str, Any], entry_id: str
+) -> None:
+    """Load the named toolhead preset into ``base`` when an entry switches toolhead.
+
+    The base example carries its own toolhead's offsets, body construction, mount material and
+    internal stiffness as explicit values. A plain deep merge keeps all of them, so an entry that
+    only says ``preset_id: xol_compact`` on a StealthBurner example was solved as a StealthBurner
+    with a different mass. The preset goes in first; the entry's own overrides still win.
+    """
+    from printsim.schema.printer import TOOLHEAD_PRESETS, ToolheadSpec
+
+    preset_id = (overrides.get("toolhead") or {}).get("preset_id")
+    base_toolhead = base.get("toolhead")
+    if not preset_id or not isinstance(base_toolhead, dict):
+        return
+    preset = TOOLHEAD_PRESETS.get(str(preset_id))
+    if preset is None:
+        raise ValueError(
+            f"Benchmark '{entry_id}' names toolhead preset '{preset_id}', which is not in "
+            "TOOLHEAD_PRESETS. Use an existing preset id and override the fields that differ."
+        )
+    if preset_id == base_toolhead.get("preset_id"):
+        return
+    for key, value in preset.items():
+        if key in ToolheadSpec.model_fields:
+            base_toolhead[key] = deepcopy(value)
+
+
 def build_benchmark_spec(
     entry: dict[str, Any],
     examples_dir: Path | None = None,
 ) -> PrinterSpec:
-    """Build and schema-validate the exact PrinterSpec for a benchmark machine entry."""
+    """Build and schema-validate the exact PrinterSpec for a benchmark machine entry.
+
+    An entry whose toolhead override names a different ``preset_id`` than its base example gets
+    that preset's values first, then its own overrides (see ``_apply_switched_toolhead_preset``).
+    """
     ex_dir = Path(examples_dir) if examples_dir is not None else default_examples_dir()
     base_file = ex_dir / str(entry["base_preset"])
     if not base_file.exists():
@@ -64,7 +97,9 @@ def build_benchmark_spec(
     overrides = entry.get("overrides") or {}
     if not overrides:
         return base_spec
-    merged = _deep_merge(base_spec.model_dump(mode="python"), overrides)
+    base = base_spec.model_dump(mode="python")
+    _apply_switched_toolhead_preset(base, overrides, str(entry["id"]))
+    merged = _deep_merge(base, overrides)
     return PrinterSpec.model_validate(merged)
 
 
