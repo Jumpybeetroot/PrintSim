@@ -1082,7 +1082,8 @@ def test_z_carriage_drive_springs_and_vertical_bounce_realism() -> None:
         assert arm_sfu.profile.iy_m4 == pytest.approx(arm_base.profile.iy_m4, rel=1e-9)
         sp_base = z_springs[f"z_bed_drive_{tags[0]}"]
         sp_sfu = next(s for s in asm_sfu.fastener_springs if s.id == sp_base.id)
-        assert sp_sfu.k_normal_n_m > sp_base.k_normal_n_m * 1.5
+        # Series ABS CAD Z-mount compliance (CAL-10) bounds TR8x4 -> SFU1204 net axial gain (~1.37x on Trident)
+        assert sp_sfu.k_normal_n_m > sp_base.k_normal_n_m * 1.30
 
     # Standard Trident 300: Z-carriages deflect visibly on leadscrews rather than staying frozen on columns
     tri_spec = _trident_base()

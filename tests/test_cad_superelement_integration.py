@@ -680,7 +680,7 @@ def test_full_pipeline_with_mock_cad_superelements_and_internal_cb_dofs(
     r_glb = client.get("/api/assets/hardware/hotends/chube_conduction/visual.glb")
     assert r_glb.status_code == 200
     assert r_glb.headers["content-type"].startswith("model/gltf-binary")
-    assert r_glb.headers["cache-control"] == "public, max-age=3600"
+    assert r_glb.headers["cache-control"] == "no-cache"
     assert r_glb.content.startswith(b"glTF")
 
     # 404 & traversal protection
