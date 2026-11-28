@@ -158,11 +158,40 @@ This playbook captures the hard-won engineering pitfalls, mathematical invariant
 - **Old saves**: a build saved before 2026-11-28 (Studio autosave in a browser, a hand-written YAML) still holds carriage-referenced numbers, which now put the toolhead 15–23 mm too close to the beam. `legacy_toolhead_offset_hint()` adds a diagnostic to `evaluate_printer` when the nozzle is inside the carriage or misses the preset's CAD hotend axis by exactly a legacy origin shift; re-select the toolhead preset or apply the stated Y shift. A custom toolhead whose old numbers happen to clear the carriage cannot be detected.
 - **Still open**: `eva3`'s Port 1 does not look like a hotend mount, and `archetype_cpap`'s Port 1-to-nozzle drop is longer than any baked hotend (both waived, untriaged).
 
+## 7. Physics Invariants of the Solved Model (`printsim check --physics`, `engine/invariants.py`)
+
+The asset contracts in §6 check that hardware is the right way up. These check that a solved printer model makes physical sense, for any spec, without knowing the right answer. Each one is something physics guarantees, so a failure is a defect in the model or in a reported number, never a calibration question. They run on every `examples/*.yaml` (`tests/test_physics_invariants.py`), on one spec with `printsim check path/to/spec.yaml`, and share the verdict and waiver file with §6.
+
+| Family | Invariant | Catches |
+|---|---|---|
+| Structure | `topology_well_formed`, `matrices_symmetric` | Dangling or zero-length members, duplicate nodes, unsymmetric element matrices |
+| Structure | `elements_rigid_body_invariant`: every member, shell, spring and superelement stores no energy under the six rigid-body motions | A spring between separated nodes with one shared lever arm or none (§4C-2), a bad congruence transform |
+| Structure | `stiffness_positive_definite`: `K_ff` has a Cholesky factor and is not numerically singular | Mechanisms, floating nodes, negative stiffness |
+| Structure | `mass_isotropic_and_conserved`, `toolhead_mass_conserved` | Mass missing from one direction, a part in the report but not in `M`, double-counted carriage mass |
+| Structure | `loads_do_positive_work`, `gravity_moves_nozzle_down`, `nozzle_is_lowest_toolhead_node`, `toolhead_offsets_from_xbeam_centreline` | Sign errors, an upside-down toolhead, carriage-referenced offsets from an old save |
+| Report | `report_all_finite`, `shares_sum_to_100`, `results_plausible` | NaN or infinity anywhere, share breakdowns that do not close, unit slips (bands are ~0.3× to 2× the 42 measured machines) |
+| Report | `machine_not_stiffer_than_toolhead_chain` | Displayed stage stiffnesses that do not describe the chain that was solved |
+| Perturbation | `heavier_toolhead_never_raises_a_frequency` (+15 % mass), `tighter_belt_never_lowers_a_shaper_frequency` (+25 %) | Modes entering or leaving the reported list, inverted sensitivities |
+| Perturbation | `deflection_linear_in_acceleration`, `mirrored_toolhead_position_gives_same_response` (30 % vs 70 % of X travel, within 1 %) | Hidden nonlinearity or regularization, one-sided attachments |
+
+### Pitfall 7A: Solver Fallbacks Were Silent
+- **Symptom**: `_build_factorized_solver()` added a `1e-6 · max(diag K)` Tikhonov term when `K_ff` would not factor, `solve_modal_fea()` fell back to an indefinite eigen-solve, and negative eigenvalues were clamped to 0 Hz, all without a word. A floating part therefore produced plausible-looking numbers.
+- **Invariant**: each fallback now records a flag on the shared `GlobalSystem` (`stiffness_regularized`, `stiffness_not_positive_definite`, `negative_eigenvalues_clamped`) and `evaluate_printer` puts a "Numerical health" line first in `diagnostics`. `stiffness_positive_definite` checks the same thing independently. No shipped example triggers any of them.
+
+### Pitfall 7B: What the First Run Found (2026-11-28, all waived as untriaged)
+- `voron_monolith_awd`: +15 % toolhead mass *raises* the reported fundamental from 120.6 to 123.0 Hz. Its lowest mode is a vertical toolhead bounce sitting on the `is_pure_vertical_z` reporting threshold in `fea/modal.py`, so it drops out of the mode list when perturbed. The shaper frequencies behave.
+- `delta_racer`: whole-machine XY nozzle stiffness (305 N/mm) exceeds the series stiffness of its own reported toolhead stages (275 N/mm).
+- `flsun_v400_delta`, `delta_direct_drive_300`: the effector, CoG and nozzle nodes carry 385 g while `toolhead_moving_mass_kg` reports 343 g.
+- Not a failure but worth knowing: the Trident-family examples sit about 70× above the conditioning floor (squared pivot ratio ~7e-13), and the VzBot's compliant feet springs join nodes 15 mm apart with no rigid arm. The feet are exempt because one end is grounded, so the missing arm never reaches the free system.
+
+### What These Do Not Catch
+A wrong but plausible constant passes every invariant. Only the measured-machine benchmark (`printsim shaper-benchmark --compare`) catches that.
+
 ---
 
 ## Pre-Finish Verification Checklist for Every New CAD Hardware Asset
 
-0. **Gate**: `uv run printsim check <category>/<asset_id>` (then `uv run printsim check` for the whole registry) exits 0 with no new waivers.
+0. **Gate**: `uv run printsim check <category>/<asset_id>` (then `uv run printsim check --physics` for the whole registry and every example) exits 0 with no new waivers.
 
 1. **Baker**: `rigid_body_max_freq_hz < 0.05 Hz`, watertight volume/mass/CoG checked, 24k-tri area-weighted GLB with 34° creased normals, no double-drawn brace/shield meshes.
 2. **Backend**: Port-1 → CoG rigid-arm shift verified, `mass_scale_applied` & `stiffness_scale_applied` propagated, inertial excitation split across `cog` + `nozzle_tip`, monotonic brace/stiffness test passing in `pytest`.

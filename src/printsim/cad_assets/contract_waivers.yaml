@@ -74,3 +74,40 @@ waivers:
       Left and right front idlers differ by 11 % in kx (3 % ky, 1 % kz) with exactly mirrored
       ports. The visual bboxes differ by about 1 mm in Z, so the CAD may be slightly asymmetric;
       not confirmed.
+
+  # --- Physics invariants of the shipped example specs (`printsim check --physics`) --------------
+  # Found when the invariants were introduced on 2026-11-28. None has been triaged.
+  - check: heavier_toolhead_never_raises_a_frequency
+    target: specs/voron_monolith_awd
+    status: untriaged
+    added: "2026-11-28"
+    reason: >
+      +15 % toolhead mass raises the reported fundamental from 120.6 to 123.0 Hz. The X and Y
+      shaper frequencies fall as they should. The lowest mode here is a vertical toolhead bounce
+      that is listed only while its X/Y receptance clears the `is_pure_vertical_z` reporting
+      threshold in fea/modal.py; the heavier toolhead drops it below the threshold, so it leaves
+      the mode list and the next mode becomes the "fundamental". The reported fundamental is
+      therefore discontinuous for this machine.
+  - check: machine_not_stiffer_than_toolhead_chain
+    target: specs/delta_racer
+    status: untriaged
+    added: "2026-11-28"
+    reason: >
+      The solved whole-machine XY nozzle stiffness is 305 N/mm, but the three toolhead stage
+      stiffnesses reported beside it (body 502, rail carriage 1227, hotend 1201 N/mm) combine in
+      series to 275 N/mm. The machine cannot be stiffer than one of its own series links, so the
+      displayed stage numbers do not describe the effector chain that was solved. Which side is
+      wrong is not known; the delta effector uses placeholder carriage stiffnesses.
+  - check: toolhead_mass_conserved
+    target: specs/flsun_v400_delta
+    status: untriaged
+    added: "2026-11-28"
+    reason: >
+      The effector, CoG and nozzle nodes carry 385 g but toolhead_moving_mass_kg reports 343 g:
+      the effector node holds 82 g where delta_racer holds the 40 g platform allowance. The
+      extra 42 g may be a deliberate share of the arm mass; not confirmed.
+  - check: toolhead_mass_conserved
+    target: specs/delta_direct_drive_300
+    status: untriaged
+    added: "2026-11-28"
+    reason: Same 42 g effector-node surplus as flsun_v400_delta (385 g on the nodes, 343 g reported).

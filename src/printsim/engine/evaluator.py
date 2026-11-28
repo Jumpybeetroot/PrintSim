@@ -1261,6 +1261,25 @@ def evaluate_printer(
         accel_override_mm_s2=accel_override_mm_s2,
         is_default_benchmark=is_default_benchmark,
     )
+    # Solver fallbacks used to be silent. A singular or indefinite stiffness matrix means part of
+    # the model is a mechanism or floats free, and every number below is then unreliable.
+    numerical_health = [
+        text
+        for key, text in (
+            ("stiffness_regularized", "the static solve needed Tikhonov regularization"),
+            ("stiffness_not_positive_definite", "the modal solve fell back to an indefinite eigen-solve"),
+            ("negative_eigenvalues_clamped", "negative eigenvalues were clamped to 0 Hz"),
+        )
+        if fe_system.peek(key)
+    ]
+    if numerical_health:
+        diagnostics.insert(
+            0,
+            "Numerical health: the stiffness matrix is singular or indefinite ("
+            + "; ".join(numerical_health)
+            + "). Part of the structure is unconstrained or floating, so stiffness, deflection and "
+            "frequency results are unreliable. Run `printsim check <spec.yaml>` to locate it.",
+        )
 
     weight_shaper_gains = compute_weight_shaper_gains(assembly, modal_fea, sensitivity)
     effective_model_params = build_effective_model_params(spec)

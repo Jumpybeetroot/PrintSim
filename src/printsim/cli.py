@@ -1591,7 +1591,15 @@ def cad_fetch_onshape_cmd(
 @app.command("check")
 def check_cmd(
     targets: Optional[list[str]] = typer.Argument(
-        None, help="Assets to check as category/asset_id (omit to check the whole registry)"
+        None,
+        help="What to check: assets as category/asset_id, printer specs as path/to/spec.yaml "
+        "(omit to check the whole asset registry)",
+    ),
+    physics: bool = typer.Option(
+        False, "--physics", help="Also run the physics invariants on every shipped example spec (~20 s)"
+    ),
+    no_perturbations: bool = typer.Option(
+        False, "--no-perturbations", help="Physics: skip the re-solve checks (mass, belt tension, mirror, linearity)"
     ),
     category: Optional[str] = typer.Option(None, "--category", "-c", help="Only this asset category"),
     assets_dir: Optional[Path] = typer.Option(None, "--assets-dir", help="Optional custom assets root"),
@@ -1600,19 +1608,40 @@ def check_cmd(
     show_all: bool = typer.Option(False, "--all", help="Also list passing checks"),
     json_out: bool = typer.Option(False, "--json", help="Emit the structured verdict as JSON"),
 ) -> None:
-    """Pass/fail gate for baked CAD assets and toolhead presets (orientation, units, datums, L/R pairs).
+    """Pass/fail gate: baked CAD assets, toolhead presets, and the physics of printer specs.
 
-    Exits 1 on any unwaived failure or stale waiver. Run it after baking or editing an asset,
-    a port datum or a TOOLHEAD_PRESETS entry, and before declaring the task done.
+    Assets and presets: orientation, units, datums, L/R pairs, presets vs CAD. Printer specs
+    (a .yaml target, or every example with --physics): rigid-body invariance, positive-definite
+    stiffness, mass conservation, finite and plausible results, and perturbation checks.
+
+    Exits 1 on any unwaived failure or stale waiver. Run it after baking or editing an asset, a
+    port datum, a preset, a builder or a solver, and before declaring the task done.
     """
     from printsim.cad_assets.contracts import run_contract_gate
 
+    spec_paths = [Path(t) for t in (targets or []) if t.lower().endswith((".yaml", ".yml"))]
+    asset_targets = [t for t in (targets or []) if not t.lower().endswith((".yaml", ".yml"))]
+    extra_checks = []
+    if spec_paths or physics:
+        from printsim.engine.invariants import check_spec_files, example_spec_paths
+
+        if physics:
+            known = {p.resolve() for p in spec_paths}
+            spec_paths += [p for p in example_spec_paths() if p.resolve() not in known]
+        extra_checks = check_spec_files(spec_paths, perturbations=not no_perturbations)
+
+    # Spec targets alone mean "check these specs"; the asset registry runs when it was asked
+    # for (asset targets, a category, --physics, or no targets at all).
+    include_assets = bool(asset_targets or category or physics or not spec_paths)
     report = run_contract_gate(
-        targets=targets or None,
+        targets=asset_targets or None,
         category=category,
         assets_root=assets_dir,
         waivers_path=waivers,
         include_matrix_health=not no_matrix,
+        include_assets=include_assets,
+        extra_checks=extra_checks,
+        extra_scope_complete=physics,
     )
     if json_out:
         print(json.dumps(report.to_dict(include_passing=show_all), indent=2, default=str))

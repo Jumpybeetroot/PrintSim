@@ -603,21 +603,29 @@ def run_contract_gate(
     assets_root: Path | None = None,
     waivers_path: Path | None = None,
     include_matrix_health: bool = True,
+    include_assets: bool = True,
+    extra_checks: Iterable[ContractCheck] | None = None,
+    extra_scope_complete: bool = False,
 ) -> ContractReport:
     """Run every contract and return one verdict.
 
     ``targets`` are ``"category/asset_id"`` strings; omit them (and ``category``) to check the
     whole registry.  Registry-wide checks (L/R pairs, presets) always run on a full pass, and on
     a filtered pass only their results that touch the selected assets are kept.
+
+    ``extra_checks`` are checks computed elsewhere (the physics invariants of
+    ``engine/invariants.py``, targets ``specs/<name>``) that share this verdict and the waiver
+    file; ``extra_scope_complete`` says they cover every shipped example, so a waiver for a spec
+    that was not evaluated is stale. ``include_assets=False`` skips the asset registry.
     """
-    all_targets = list_asset_targets(assets_root)
+    all_targets = list_asset_targets(assets_root) if include_assets else []
     wanted = {t.strip().strip("/") for t in targets} if targets else None
     selected = [
         (c, a)
         for c, a in all_targets
         if (wanted is None or f"{c}/{a}" in wanted) and (category is None or c == category)
     ]
-    full_pass = wanted is None and category is None
+    full_pass = include_assets and wanted is None and category is None
     checks: list[ContractCheck] = []
 
     if wanted:
@@ -641,8 +649,10 @@ def run_contract_gate(
             return f"{stem}_left" in selected_ids or f"{stem}_right" in selected_ids
         return target in selected_ids
 
-    checks.extend(c for c in check_mirror_pairs(assets_root) if touches_selection(c.target))
-    checks.extend(c for c in check_toolhead_preset_contracts(assets_root) if touches_selection(c.target))
+    if include_assets:
+        checks.extend(c for c in check_mirror_pairs(assets_root) if touches_selection(c.target))
+        checks.extend(c for c in check_toolhead_preset_contracts(assets_root) if touches_selection(c.target))
+    checks.extend(extra_checks or ())
 
     waivers = load_waivers(waivers_path)
     by_key = {(str(w["check"]), str(w["target"])): w for w in waivers}
@@ -655,12 +665,17 @@ def run_contract_gate(
             used.add((c.check, c.target))
 
     evaluated_targets = {c.target for c in checks}
+
+    def in_scope(target: str) -> bool:
+        # A waiver is judged only when its target was evaluated, or its whole domain was
+        return target in evaluated_targets or (extra_scope_complete if target.startswith("specs/") else full_pass)
+
     stale = [
         {"check": k[0], "target": k[1],
          "why": "the check now passes; delete this waiver" if k[1] in evaluated_targets
          else "the target no longer exists; delete this waiver"}
         for k in by_key
-        if k not in used and (full_pass or k[1] in evaluated_targets)
+        if k not in used and in_scope(k[1])
     ]
 
     passed = not any(c.status == "fail" for c in checks) and not stale

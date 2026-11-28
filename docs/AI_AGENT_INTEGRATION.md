@@ -310,6 +310,12 @@ uv run printsim cad verify
 uv run printsim check                                        # whole registry
 uv run printsim check toolheads/my_toolhead hotends/my_hotend --json   # just what you touched
 
+# 2c. Physics invariants of a solved model: rigid-body invariance of every element, positive-definite
+#     stiffness, mass conservation, finite and plausible results, and perturbation checks (more mass never
+#     raises a frequency, more belt tension never lowers one, linear in acceleration, mirror symmetry).
+uv run printsim check my_printer.yaml --json                 # one spec
+uv run printsim check --physics                              # asset registry + every shipped example (~20 s)
+
 # 3. Export STEP directly from an existing Onshape Part Studio or Assembly
 #    (uses ONSHAPE_ACCESS_KEY/SECRET_KEY env vars or ~/.onshape-mcp / macOS Keychain)
 uv run printsim cad fetch-onshape "https://cad.onshape.com/documents/<did>/w/<wid>/e/<eid>" --out cad_sources/part.step

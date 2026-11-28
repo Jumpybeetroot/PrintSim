@@ -262,6 +262,8 @@ def _build_factorized_solver(
 
             return _solve_sparse
         except RuntimeError:
+            if system is not None:
+                system.store("stiffness_regularized", True)
             reg = 1e-6 * max(float(np.max(np.diag(K_ff))), 1.0)
             lu = splu(csc_matrix(K_ff + reg * np.eye(len(free_dofs))))
 
@@ -282,6 +284,8 @@ def _build_factorized_solver(
 
         return _solve_chol
     except np.linalg.LinAlgError:
+        if system is not None:
+            system.store("stiffness_regularized", True)
         reg = 1e-6 * max(float(np.max(np.diag(K_ff))), 1.0)
         K_reg = K_ff + reg * np.eye(len(free_dofs))
 

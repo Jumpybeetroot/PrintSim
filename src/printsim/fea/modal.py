@@ -1649,8 +1649,16 @@ def _solve_generalized_eigenproblem(
             eigvals = 1.0 / np.maximum(mu, 1e-30)
         except np.linalg.LinAlgError:
             # Clean fallback if K_ff is singular/semidefinite (e.g. unconstrained mechanism)
+            if system is not None:
+                system.store("stiffness_not_positive_definite", True)
             eigvals, eigvecs = eigh(K_ff, M_ff, subset_by_index=[0, k_scan - 1])
 
+    # Negative eigenvalues (an indefinite K_ff) are clamped below; record that it happened so
+    # the evaluator can say so instead of silently reporting 0 Hz modes.
+    if system is not None and eigvals.size:
+        n_negative = int(np.sum(eigvals < -1e-9 * max(float(np.max(np.abs(eigvals))), 1.0)))
+        if n_negative:
+            system.store("negative_eigenvalues_clamped", n_negative)
     eigvals = np.maximum(eigvals, 0.0)
     for j in range(eigvecs.shape[1]):
         v = eigvecs[:, j]
