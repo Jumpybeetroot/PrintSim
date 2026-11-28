@@ -1821,9 +1821,28 @@ export interface ToolheadStructureGeometryData {
   hotend_visual_glb_url?: string | null;
   toolhead_visual_glb_url?: string | null;
   carriage_mount_visual_glb_url?: string | null;
+  /** Drawing datums of the CAD toolhead, from its asset manifest (no per-toolhead literals in the Studio). */
   toolhead_visual_ports_mm?: {
     port0_mm: [number, number, number];
     port1_mm: [number, number, number];
+    /** Toolheads that re-seat the hotend so the nozzle lands on a fixed datum (StealthBurner). */
+    hotend_seat?: { nozzle_datum_z_mm: number; port1_z_max_mm?: number } | null;
+    /** Yaw to apply to the standalone hotend GLB for this toolhead (deg about CAD Z). */
+    hotend_yaw_deg?: number;
+  } | null;
+  /** Where the backend expects the CAD toolhead and nozzle to be drawn (mm from the X-beam axis node). */
+  visual_placement?: {
+    toolhead_asset_id: string;
+    x_rail_mount: string;
+    port0_from_xbeam_axis_mm: [number, number, number];
+    port1_cad_mm: [number, number, number];
+    port1_mm: [number, number, number];
+    hotend_mount_from_xbeam_axis_mm: [number, number, number];
+    hotend_drop_mm: number;
+    hotend_yaw_deg: number;
+    drawn_nozzle_from_xbeam_axis_mm: [number, number, number];
+    solved_nozzle_from_xbeam_axis_mm: [number, number, number];
+    drawn_minus_solved_nozzle_mm: [number, number, number];
   } | null;
 }
 
@@ -2609,6 +2628,8 @@ export interface StudioStatePayload {
   filament_id: string;
   inspected_part_id: string | null;
   spec: PrinterSpecData | null;
+  /** What the viewport drew (web/src/viewport/sceneState.ts); the backend checks it against the model */
+  scene_state?: unknown;
 }
 
 export interface StudioCaptureSnapshotCommand {

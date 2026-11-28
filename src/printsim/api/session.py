@@ -62,6 +62,7 @@ _UI_FIELDS: tuple[str, ...] = (
     "toolhead_rel_pos",
     "filament_id",
     "inspected_part_id",
+    "scene_state",
 )
 _NULLABLE_UI_FIELDS = {"active_preset_id", "inspected_part_id"}
 _RESERVED_SESSION_FIELDS = {
@@ -393,6 +394,18 @@ def record_simulation(
     return get_live_session()
 
 
+def _scene_check(scene_state: Any, spec: Any) -> dict[str, Any] | None:
+    """Compare the viewport's reported toolhead placement with the model (never raises)."""
+    if not isinstance(scene_state, dict) or not isinstance(spec, dict):
+        return None
+    try:
+        from printsim.engine.invariants import check_scene_against_model
+
+        return check_scene_against_model(scene_state, spec)
+    except Exception as exc:  # noqa: BLE001 - a bad payload must not break the session endpoint
+        return {"status": "error", "detail": f"{type(exc).__name__}: {exc}"[:200]}
+
+
 def get_live_session() -> dict[str, Any]:
     """Return merged Studio session state with live connectivity and active mode details."""
     session_dir = get_session_dir()
@@ -432,6 +445,9 @@ def get_live_session() -> dict[str, Any]:
         "toolhead_rel_pos": session.get("toolhead_rel_pos"),
         "filament_id": session.get("filament_id"),
         "inspected_part_id": session.get("inspected_part_id"),
+        # What the browser drew, and whether it matches where the model says the toolhead is
+        "scene_state": session.get("scene_state"),
+        "scene_check": _scene_check(session.get("scene_state"), session.get("spec")),
         "printer_name": session.get("printer_name"),
         "architecture": session.get("architecture"),
         "spec": session.get("spec"),

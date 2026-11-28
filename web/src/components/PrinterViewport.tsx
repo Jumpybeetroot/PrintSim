@@ -7,6 +7,7 @@ import {
   saveViewportCameraPose,
   saveViewportUiState,
 } from "../utils/studioStorage";
+import { publishSceneState } from "../viewport/sceneState";
 import {
   ADJOINT_LENS_OPTIONS,
   CAD_M_TO_THREE,
@@ -4846,28 +4847,20 @@ export const PrinterViewport: React.FC<Props> = ({
           (toolheadVisualGlbUrl || "").toLowerCase().includes("stealthburner"));
       const activeToolheadSeSummary =
         thStruct?.cad_superelements_active?.find((se) => se.category === "toolheads") ?? null;
-      const rawCadToolheadPort1Mm: [number, number, number] | null =
-        toolheadGlbLoaded && activeToolheadSeSummary?.port1_mm && activeToolheadSeSummary.port1_mm.length === 3
+      // CAD Port 1 (hotend mount) comes from the backend: the active superelement summary, or the
+      // toolhead manifest datums published as toolhead_visual_ports_mm for every CAD toolhead.
+      const cadToolheadPorts = thStruct?.toolhead_visual_ports_mm ?? null;
+      const rawCadToolheadPort1Mm: [number, number, number] | null = !toolheadGlbLoaded
+        ? null
+        : activeToolheadSeSummary?.port1_mm && activeToolheadSeSummary.port1_mm.length === 3
           ? ([
               activeToolheadSeSummary.port1_mm[0],
               activeToolheadSeSummary.port1_mm[1],
               activeToolheadSeSummary.port1_mm[2],
             ] as [number, number, number])
-          : toolheadGlbLoaded && (sim.spec.toolhead.preset_id || "").toLowerCase() === "microwaved_bowden"
-            ? ([0, -9.76, 30.5] as [number, number, number])
-            : toolheadGlbLoaded && (sim.spec.toolhead.preset_id || "").toLowerCase() === "microwaved_bowden_chube"
-              ? ([0, -12.76, 27.5] as [number, number, number])
-              : toolheadGlbLoaded && (sim.spec.toolhead.preset_id || "").toLowerCase() === "el_fuego"
-                ? ([-0.322, -19.932, 2.28] as [number, number, number])
-                : toolheadGlbLoaded && (sim.spec.toolhead.preset_id || "").toLowerCase() === "trinity_1_6_dav"
-                  ? ([0, -9.74, -21.6] as [number, number, number])
-                  : toolheadGlbLoaded && (sim.spec.toolhead.preset_id || "").toLowerCase() === "trinity_1_6_chube"
-                    ? ([0, -9.74, -33.98] as [number, number, number])
-                    : isStealthBurnerToolhead
-                  ? ([0.2, -28.9, -1.9] as [number, number, number])
-                  : toolheadGlbLoaded && thStruct?.toolhead_visual_ports_mm?.port1_mm
-                    ? ([...thStruct.toolhead_visual_ports_mm.port1_mm] as [number, number, number])
-                    : null;
+          : cadToolheadPorts?.port1_mm
+            ? ([...cadToolheadPorts.port1_mm] as [number, number, number])
+            : null;
       const isCadSelfContainedToolhead = toolheadGlbLoaded && !isDeltaArch && xRailMountTool === "front";
       // CAD toolheads carried on a TOP-mounted X rail (VzBot Vz-Printhead on MGN9H): Port 0 is the
       // carriage block's top face, directly above the X-beam axis (beam half-height + carriage height).
@@ -4889,16 +4882,19 @@ export const PrinterViewport: React.FC<Props> = ({
         hotendLen = Math.max(0.28, Math.min(1.1, nominalHotendMm * SCALE));
       }
 
-      // Voron StealthBurner swaps its internal printed hotend mount (Revo / Dragon / Rapido / V6)
-      // beneath Clockwork 2 (bottom at Z = +10.6 mm) so standard hotends always focus their nozzle tip
-      // at the cooling-duct datum (Z = -51.0 mm, ~2.5 mm below the red shroud at Z = -48.53 mm),
-      // while longer UHF/66+ mm hotends butt flush against CW2 (+10.6 mm) and protrude naturally below.
+      // Toolheads that re-seat the hotend on a fixed nozzle datum (manifest `hotend_seat`): the Voron
+      // StealthBurner swaps its printed hotend mount beneath Clockwork 2 so standard hotends put the
+      // nozzle tip on the cooling-duct datum, while longer hotends butt against CW2 and protrude below.
+      const hotendSeat = cadToolheadPorts?.hotend_seat ?? null;
       const cadToolheadPort1Mm: [number, number, number] | null =
-        rawCadToolheadPort1Mm && isStealthBurnerToolhead
+        rawCadToolheadPort1Mm && hotendSeat
           ? ([
               rawCadToolheadPort1Mm[0],
               rawCadToolheadPort1Mm[1],
-              Math.min(10.6, -51.0 + hotendLen / SCALE),
+              Math.min(
+                hotendSeat.port1_z_max_mm ?? Number.POSITIVE_INFINITY,
+                hotendSeat.nozzle_datum_z_mm + hotendLen / SCALE
+              ),
             ] as [number, number, number])
           : rawCadToolheadPort1Mm;
       const cadPort1Three = cadToolheadPort1Mm
@@ -6256,11 +6252,10 @@ export const PrinterViewport: React.FC<Props> = ({
         // exact Microwaved assembly orientation (brace in +Y toward the MGN12H rail); only standalone
         // hotends/tricorn_* GLBs need a 180 deg vertical spin to face Microwaved's Ti Hotend_Brace.
         const isCoupledAssemblyGlb = Boolean(hotendVisualGlbUrl?.includes("/assemblies/"));
-        const spinHotend180 =
-          !isCoupledAssemblyGlb &&
-          (sim.spec.toolhead.preset_id || "").toLowerCase() === "microwaved_bowden" &&
-          presetLow.startsWith("tricorn_");
-        cadHotend.rotation.set(-Math.PI * 0.5, 0, spinHotend180 ? Math.PI : 0);
+        const hotendYawRad = isCoupledAssemblyGlb
+          ? 0
+          : ((cadToolheadPorts?.hotend_yaw_deg ?? 0) * Math.PI) / 180;
+        cadHotend.rotation.set(-Math.PI * 0.5, 0, hotendYawRad);
         const hotendYOffset =
           hotendGlbBounds && !hotendGlbBounds.isEmpty() && hotendGlbBounds.min.y >= -0.05
             ? -hotendGlbBounds.min.y
@@ -6741,6 +6736,36 @@ export const PrinterViewport: React.FC<Props> = ({
         nozzleGroup.position.y -= 0.38;
       }
       addLayered(nozzleGroup, "toolhead");
+
+      // Publish where the toolhead was just drawn (mm from the X-beam axis node, backend axes) so
+      // the backend can check it against toolhead_structure.visual_placement.
+      {
+        const toBackendMm = (v: THREE.Vector3): [number, number, number] => [
+          Math.round(((v.x - thAnchor.x) / SCALE) * 1000) / 1000,
+          Math.round((-(v.z - thAnchor.z) / SCALE) * 1000) / 1000,
+          Math.round(((v.y - thAnchor.y) / SCALE) * 1000) / 1000,
+        ];
+        const cadSeated =
+          Boolean(cadPort1Three) && !isDeltaArch && (isCadSelfContainedToolhead || isCadTopMountToolhead);
+        publishSceneState({
+          view_mode: viewMode,
+          rest_pose: viewMode !== "fea_stress" && !(toolheadPunchIn && toolheadExplode),
+          toolhead: {
+            cad_toolhead: toolheadGlbLoaded,
+            toolhead_asset_url: toolheadVisualGlbUrl ?? null,
+            hotend_asset_url: hotendGlbLoaded ? (hotendVisualGlbUrl ?? null) : null,
+            // The CAD mesh sits at -Port 1 inside the hotend-mount group, so its origin (Port 0) is:
+            port0_from_xbeam_axis_mm:
+              cadSeated && cadPort1Three ? toBackendMm(cogGroup.position.clone().sub(cadPort1Three)) : null,
+            hotend_mount_from_xbeam_axis_mm: toBackendMm(cogGroup.position),
+            nozzle_tip_from_xbeam_axis_mm: toBackendMm(nozzleGroup.position),
+            hotend_drop_mm: Math.round((hotendLen / SCALE) * 1000) / 1000,
+            hotend_yaw_deg: hotendVisualGlbUrl?.includes("/assemblies/")
+              ? 0
+              : (cadToolheadPorts?.hotend_yaw_deg ?? 0),
+          },
+        });
+      }
 
       // =====================================================================
       // CLEAN PUNCH-IN & FEA/MODAL ENGINEERING OVERLAYS

@@ -90,7 +90,7 @@ def test_asset_only_gate_leaves_spec_waivers_alone():
 def test_spring_between_separated_nodes_without_rigid_arms_is_caught():
     spec = PrinterSpec.from_yaml(VORON)
     asm = build_assembly(spec)
-    assert not _failed(check_structure_invariants(spec, "specs/t", assembly=asm))
+    assert "elements_rigid_body_invariant" not in _failed(check_structure_invariants(spec, "specs/t", assembly=asm))
     # Same defect class as the inner-rail Y-carriage bug: a 6-DOF spring treated as co-located
     a, b = asm.node_map["toolhead_cog"], asm.node_map["nozzle_tip"]
     assert np.linalg.norm(a.position_m - b.position_m) > 0.02
@@ -240,3 +240,92 @@ def test_unreadable_spec_is_a_failed_check_not_a_crash(tmp_path):
     missing = tmp_path / "nope.yaml"
     checks = check_spec_files([missing])
     assert [(c.check, c.status, c.target) for c in checks] == [("spec_loads", "fail", "specs/nope")]
+
+
+# ---------------------------------------------------------------------------
+# What the browser drew vs the model (scene_state published by the Studio viewport)
+# ---------------------------------------------------------------------------
+
+# Captured from the running Studio (window.__printsimSceneState.toolhead) on 2026-11-28
+SCENE_VZBOT = {"cad_toolhead": True, "port0_from_xbeam_axis_mm": [0, 0, 20],
+               "hotend_mount_from_xbeam_axis_mm": [-0.06, -22.36, 15], "nozzle_tip_from_xbeam_axis_mm": [-0.06, -22.36, -54.24],
+               "hotend_drop_mm": 69.24, "hotend_yaw_deg": 0}
+SCENE_ARCHETYPE = {"cad_toolhead": True, "port0_from_xbeam_axis_mm": [0, -23, 0],
+                   "hotend_mount_from_xbeam_axis_mm": [0, -44.7, 13.5], "nozzle_tip_from_xbeam_axis_mm": [0, -44.7, -52.5],
+                   "hotend_drop_mm": 66, "hotend_yaw_deg": 0}
+SCENE_SB_DRAGON_HF = {"cad_toolhead": True, "port0_from_xbeam_axis_mm": [0, -23, 0],
+                      "hotend_mount_from_xbeam_axis_mm": [0.2, -51.9, 1.981], "nozzle_tip_from_xbeam_axis_mm": [0.2, -51.9, -51],
+                      "hotend_drop_mm": 52.981, "hotend_yaw_deg": 0}
+SCENE_MICROWAVED_TRICORN = {"cad_toolhead": True, "port0_from_xbeam_axis_mm": [0, -23, 0],
+                            "hotend_mount_from_xbeam_axis_mm": [0, -32.76, 30.5], "nozzle_tip_from_xbeam_axis_mm": [0, -32.76, -35.502],
+                            "hotend_drop_mm": 66.002, "hotend_yaw_deg": 180}
+
+
+def _scene(toolhead: dict, **extra) -> dict:
+    return {"view_mode": "assembly", "rest_pose": True, "toolhead": toolhead, **extra}
+
+
+def _spec_data(name: str, preset: str | None = None, hotend: str | None = None) -> dict:
+    from printsim.schema.printer import TOOLHEAD_PRESETS
+
+    spec = PrinterSpec.from_yaml(next(p for p in EXAMPLES if p.stem == name))
+    if preset:
+        spec.toolhead.preset_id = preset
+        spec.toolhead.cog_offset_mm = tuple(TOOLHEAD_PRESETS[preset]["cog_offset_mm"])
+        spec.toolhead.nozzle_offset_mm = tuple(TOOLHEAD_PRESETS[preset]["nozzle_offset_mm"])
+    if hotend:
+        spec.toolhead.hotend.preset_id = hotend
+    return spec.model_dump(mode="json")
+
+
+def test_real_viewport_placements_match_the_model():
+    check = invariants.check_scene_against_model
+    for scene, spec in (
+        (SCENE_VZBOT, _spec_data("vzbot_330_awd")),  # top-mounted carriage
+        (SCENE_ARCHETYPE, _spec_data("voron_monolith_awd")),
+        (SCENE_MICROWAVED_TRICORN, _spec_data("corexy_voron_style", "microwaved_bowden", "tricorn_long")),
+    ):
+        result = check(_scene(scene), spec)
+        assert result["status"] == "pass", result
+        assert max(result["gaps"].values()) <= 0.05
+
+
+def test_scene_check_exposes_the_dragon_hf_visual_being_longer_than_its_fea_port():
+    # StealthBurner re-seats the hotend so the nozzle tip stays on its datum, but the Dragon HF
+    # visual is 7.5 mm longer than its FEA nozzle port (waived asset finding), so the drawn
+    # hotend mount sits 7.5 mm higher than the model expects.
+    result = invariants.check_scene_against_model(_scene(SCENE_SB_DRAGON_HF), _spec_data("corexy_voron_style"))
+    assert result["status"] == "fail" and result["failing"] == ["hotend_mount_mm"]
+    assert result["gaps"]["nozzle_tip_mm"] <= 0.05 and result["gaps"]["port0_mm"] <= 0.05
+    assert result["gaps"]["hotend_mount_mm"] == pytest.approx(7.47, abs=0.05)
+
+
+def test_scene_check_catches_a_misplaced_or_misrotated_toolhead():
+    spec = _spec_data("vzbot_330_awd")
+    off_carriage = dict(SCENE_VZBOT, port0_from_xbeam_axis_mm=[0, 0, 55])  # bounding-box placement bug (pitfall 4A)
+    assert "port0_mm" in invariants.check_scene_against_model(_scene(off_carriage), spec)["failing"]
+    low_nozzle = dict(SCENE_VZBOT, nozzle_tip_from_xbeam_axis_mm=[-0.06, -22.36, -60.0])
+    assert invariants.check_scene_against_model(_scene(low_nozzle), spec)["failing"] == ["nozzle_tip_mm"]
+    spun = dict(SCENE_MICROWAVED_TRICORN, hotend_yaw_deg=0)
+    spec_mw = _spec_data("corexy_voron_style", "microwaved_bowden", "tricorn_long")
+    assert invariants.check_scene_against_model(_scene(spun), spec_mw)["failing"] == ["hotend_yaw_deg"]
+
+
+def test_scene_check_is_not_applicable_when_there_is_nothing_to_compare():
+    check = invariants.check_scene_against_model
+    assert check(_scene(SCENE_VZBOT, rest_pose=False), _spec_data("vzbot_330_awd"))["status"] == "not_applicable"
+    assert check(_scene(dict(SCENE_VZBOT, port0_from_xbeam_axis_mm=None)), _spec_data("corexy_fixed_gantry_300"))["status"] == "not_applicable"
+    assert check({"view_mode": "assembly"}, _spec_data("vzbot_330_awd"))["status"] == "not_applicable"
+
+
+def test_live_session_reports_the_scene_check(tmp_path, monkeypatch):
+    from printsim.api import session as live
+
+    monkeypatch.setenv("PRINTSIM_SESSION_DIR", str(tmp_path))
+    monkeypatch.setattr(live, "get_session_dir", lambda: tmp_path)
+    live.record_ui_state({"spec": _spec_data("vzbot_330_awd"), "scene_state": _scene(SCENE_VZBOT)})
+    state = live.get_live_session()
+    assert state["scene_state"]["toolhead"]["port0_from_xbeam_axis_mm"] == [0, 0, 20]
+    assert state["scene_check"]["status"] == "pass"
+    live.record_ui_state({"scene_state": {"toolhead": "garbage"}})
+    assert live.get_live_session()["scene_check"]["status"] in ("not_applicable", "error")

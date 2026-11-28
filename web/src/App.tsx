@@ -1,3 +1,4 @@
+import { getSceneState, subscribeSceneState } from "./viewport/sceneState";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TooltipLayer } from "./components/TooltipLayer";
 import { BaseMachineModal } from "./components/BaseMachineModal";
@@ -1812,6 +1813,10 @@ export default function App() {
   const runSimulateRef = useRef(runSimulate);
   runSimulateRef.current = runSimulate;
 
+  // Re-sync when the viewport draws something different, so the backend's scene check stays current
+  const [sceneRev, setSceneRev] = useState(0);
+  useEffect(() => subscribeSceneState(() => setSceneRev((r) => r + 1)), []);
+
   // Live Studio Session Bridge: debounced state sync -> POST /api/studio/state
   useEffect(() => {
     if (IS_STATIC_PAGES) return;
@@ -1831,6 +1836,7 @@ export default function App() {
         filament_id: filamentId,
         inspected_part_id: inspectedPartId,
         spec,
+        scene_state: getSceneState(),
       };
       setStudioSyncStatus((prev) => (prev === "offline" ? prev : "syncing"));
       fetch("/api/studio/state", {
@@ -1866,6 +1872,7 @@ export default function App() {
     filamentId,
     inspectedPartId,
     spec,
+    sceneRev,
   ]);
 
   // Live Studio Session Bridge: visibility-aware poll GET /api/studio/commands every 2000ms

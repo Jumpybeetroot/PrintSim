@@ -111,3 +111,23 @@ waivers:
     status: untriaged
     added: "2026-11-28"
     reason: Same 42 g effector-node surplus as flsun_v400_delta (385 g on the nodes, 343 g reported).
+
+  # --- Drawn nozzle vs solved nozzle (`drawn_nozzle_matches_solved_nozzle`, 2026-11-28) -----------
+  # The Studio draws the nozzle from CAD (carriage bolt face + Port 1 - hotend length); the solvers
+  # use nozzle_offset_mm. The six StealthBurner examples that failed here were fixed the same day
+  # by setting the preset and example nozzle Z to the CAD cooling-duct datum (-51 mm, was -60 mm).
+  - check: drawn_nozzle_matches_solved_nozzle
+    target: specs/voron_monolith_awd
+    status: untriaged
+    added: "2026-11-28"
+    reason: >
+      Archetype with a 66 mm Chube: drawn nozzle Z = -52.5 mm (Port 1 at +13.5 mm), solved at
+      -64.0 mm: an 11.5 mm gap. Same question as the archetype_cpap preset waiver above: Port 1
+      sits above the real hotend seat, or the preset nozzle is too low.
+  - check: drawn_nozzle_matches_solved_nozzle
+    target: specs/ratrig_vcore31_300
+    status: untriaged
+    added: "2026-11-28"
+    reason: >
+      EVA3: the nozzle drawn from CAD Port 1 is 13.2 mm away in XY and 26.5 mm in Z from the
+      solved nozzle. Same suspect Port 1 datum as the eva3 preset waivers above.

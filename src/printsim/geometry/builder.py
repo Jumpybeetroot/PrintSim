@@ -983,9 +983,14 @@ class AssemblyModel:
                     )
                     else None
                 ),
-                # Port 0 / Port 1 datums of visual-only CAD toolheads (no structural superelement),
-                # e.g. the printed-geometry VzBot Vz-Printhead on a top-mounted MGN9H
-                "toolhead_visual_ports_mm": _cad_visual_ports_mm("toolheads", tid_vis),
+                # Port 0 / Port 1 datums, hotend-seat rule and hotend yaw of the CAD toolhead being
+                # drawn, straight from its manifest (structural and visual-only bundles alike)
+                "toolhead_visual_ports_mm": _cad_visual_ports_mm(
+                    "toolheads", tid_vis, self.spec.toolhead.hotend.preset_id
+                ),
+                # Datums the Studio draws the CAD toolhead and hotend from, plus the gap between the
+                # drawn nozzle and the solved nozzle node (None when the layout is procedural)
+                "visual_placement": toolhead_visual_placement(self.spec),
             },
             "frame_bracing": {
                 "type": self.spec.frame.bracing,
@@ -1159,6 +1164,7 @@ from printsim.geometry._builder_toolhead import (  # noqa: E402
     _invert_6x6_spd,
     _load_cad_superelement,
     _series_combine_superelement_kbb,
+    toolhead_visual_placement,
     _skew_3x3,
     is_split_carriage_cad_manifest,
     compute_toolhead_link_props,
@@ -1626,8 +1632,16 @@ def _has_cad_visual(category: str, asset_id: str | None) -> bool:
     return bool(has_visual_asset(category, asset_id))
 
 
-def _cad_visual_ports_mm(category: str, asset_id: str | None) -> dict[str, list[float]] | None:
-    """Return ``{"port0_mm", "port1_mm"}`` from a visual-only bundle manifest, else ``None``."""
+def _cad_visual_ports_mm(
+    category: str, asset_id: str | None, hotend_preset_id: str | None = None
+) -> dict[str, Any] | None:
+    """Return the drawing datums of a CAD toolhead bundle from its manifest, else ``None``.
+
+    ``port0_mm`` / ``port1_mm`` plus, when the manifest declares them, the ``hotend_seat`` rule
+    (toolheads that re-seat the hotend on a fixed nozzle datum) and ``hotend_yaw_deg`` (resolved
+    for the selected hotend from ``standalone_hotend_yaw_deg``). The Studio places every CAD
+    toolhead from these, so it needs no per-toolhead literals.
+    """
     if not asset_id:
         return None
     try:
@@ -1635,12 +1649,23 @@ def _cad_visual_ports_mm(category: str, asset_id: str | None) -> dict[str, list[
     except ImportError:
         return None
     man = get_hardware_asset_manifest(category, asset_id)
-    if not man or man.get("has_superelement", True):
+    if not man:
         return None
     p0, p1 = man.get("port0_mm"), man.get("port1_mm")
     if not (isinstance(p0, list) and isinstance(p1, list) and len(p0) == 3 and len(p1) == 3):
         return None
-    return {"port0_mm": [float(v) for v in p0], "port1_mm": [float(v) for v in p1]}
+    hotend_id = (hotend_preset_id or "").lower().strip()
+    yaw_rules = man.get("standalone_hotend_yaw_deg")
+    yaw = 0.0
+    if isinstance(yaw_rules, dict):
+        yaw = next((float(d) for pre, d in yaw_rules.items() if hotend_id.startswith(str(pre))), 0.0)
+    seat = man.get("hotend_seat")
+    return {
+        "port0_mm": [float(v) for v in p0],
+        "port1_mm": [float(v) for v in p1],
+        "hotend_seat": dict(seat) if isinstance(seat, dict) else None,
+        "hotend_yaw_deg": yaw,
+    }
 
 
 def _cad_xbeam_visual_dict(profile_id: str | None) -> dict[str, Any] | None:

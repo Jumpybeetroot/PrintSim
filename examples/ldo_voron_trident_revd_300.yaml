@@ -77,7 +77,7 @@ toolhead:
   name: Voron StealthBurner + CW2 + LDO Nitehawk-SB v2.0
   total_mass_g: 365
   cog_offset_mm: [0, -42.0, 16.0]
-  nozzle_offset_mm: [0, -52.0, -60.0]
+  nozzle_offset_mm: [0, -52.0, -51.0]
   mount_material: abs_printed
   body_construction: multi_piece_clamshell
   internal_stiffness_n_per_mm: 350.0

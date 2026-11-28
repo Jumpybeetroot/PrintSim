@@ -41,6 +41,10 @@ SHARE_SUM_TOL_PCT = 1.0  # reported shares are rounded to 0.1 %
 FREQ_SLACK = 0.002  # a perturbation may move a frequency the "wrong" way by 0.2 % (rounding)
 MIRROR_TOL = 0.01  # shipped examples: <= 0.16 %
 LINEARITY_TOL = 1e-6
+# Drawn-vs-solved nozzle. XY allows the 1.5 mm probe Y shift the solvers apply and the Studio
+# does not draw; Z allows a hotend a few mm longer or shorter than the preset assumed.
+DRAWN_SOLVED_XY_TOL_MM = 2.0
+DRAWN_SOLVED_Z_TOL_MM = 3.0
 
 # Wide plausibility bands. The 42 measured machines span 44-186 Hz (X) and 30-132 Hz (Y); the
 # bands are ~0.3x / 2x that, so they only catch results that are wrong by a unit or a factor.
@@ -198,6 +202,24 @@ def check_structure_invariants(spec, target: str, assembly=None) -> list[Contrac
     _rec(out, target, "nozzle_is_lowest_toolhead_node",
          geo["nozzle_below_x_beam_mm"] > 0.0 and geo["nozzle_below_cog_mm"] >= 0.0, geo,
          "the nozzle is below the X beam / effector node and not above the centre of gravity")
+    # Drawn = solved: the Studio seats the CAD toolhead on the carriage bolt face and hangs the
+    # hotend from Port 1; the solvers use the nozzle node. Both must describe the same nozzle.
+    from printsim.geometry._builder_toolhead import toolhead_visual_placement
+
+    placement = toolhead_visual_placement(spec)
+    if placement is not None:
+        gap = [float(v) for v in placement["drawn_minus_solved_nozzle_mm"]]
+        xy_gap, z_gap = math.hypot(gap[0], gap[1]), abs(gap[2])
+        _rec(out, target, "drawn_nozzle_matches_solved_nozzle",
+             xy_gap <= DRAWN_SOLVED_XY_TOL_MM and z_gap <= DRAWN_SOLVED_Z_TOL_MM,
+             {"drawn_nozzle_mm": placement["drawn_nozzle_from_xbeam_axis_mm"],
+              "solved_nozzle_mm": placement["solved_nozzle_from_xbeam_axis_mm"],
+              "xy_gap_mm": round(xy_gap, 2), "z_gap_mm": round(z_gap, 2),
+              "toolhead": placement["toolhead_asset_id"], "hotend_drop_mm": placement["hotend_drop_mm"]},
+             f"nozzle drawn from CAD (bolt face + Port 1 - hotend length) within {DRAWN_SOLVED_XY_TOL_MM:g} mm in XY "
+             f"and {DRAWN_SOLVED_Z_TOL_MM:g} mm in Z of the solved nozzle node",
+             "The Studio shows the nozzle somewhere other than where the solvers put it: nozzle_offset_mm, "
+             "the Port 1 datum or the hotend length is wrong.")
     if spec.architecture != "delta":
         from printsim.geometry._builder_toolhead import legacy_toolhead_offset_hint
 
@@ -361,6 +383,65 @@ def check_perturbation_invariants(spec, target: str) -> list[ContractCheck]:
          f"toolhead at 30 % and 70 % of X travel: stiffness and shaper frequencies within {100.0 * MIRROR_TOL:g} %",
          "The frame is left-right symmetric, so a large difference points at a one-sided attachment or load.")
     return out
+
+
+# ---------------------------------------------------------------------------
+# What the browser actually drew
+# ---------------------------------------------------------------------------
+
+SCENE_TOL_MM = 0.5
+
+
+def check_scene_against_model(scene_state: dict[str, Any], spec_data: dict[str, Any]) -> dict[str, Any]:
+    """Compare the Studio viewport's reported toolhead placement with the model.
+
+    ``scene_state`` is what ``web/src/viewport/sceneState.ts`` publishes after drawing: where the
+    CAD toolhead's Port 0, the hotend mount and the nozzle tip ended up, in mm from the X-beam
+    axis node. They are compared with ``toolhead_visual_placement(spec)``, the same datums
+    computed independently in Python, so a placement bug in the viewport shows up as numbers
+    rather than as something a person has to spot in a screenshot.
+
+    Returns ``{"status": "pass" | "fail" | "not_applicable", ...}``.
+    """
+    from printsim.geometry._builder_toolhead import toolhead_visual_placement
+    from printsim.schema import PrinterSpec
+
+    th = scene_state.get("toolhead") if isinstance(scene_state, dict) else None
+    if not isinstance(th, dict):
+        return {"status": "not_applicable", "detail": "the viewport reported no toolhead placement"}
+    if not scene_state.get("rest_pose", True):
+        return {"status": "not_applicable", "detail": "the viewport pose is deformed or exploded; switch to Assembly view"}
+    expected = toolhead_visual_placement(PrinterSpec.model_validate(spec_data))
+    if expected is None or not th.get("cad_toolhead") or th.get("port0_from_xbeam_axis_mm") is None:
+        return {"status": "not_applicable",
+                "detail": "no CAD toolhead seated on a front or top carriage (procedural layout)"}
+
+    def gap(drawn: Any, want: Any) -> float:
+        return float(np.linalg.norm(np.asarray(drawn, dtype=float) - np.asarray(want, dtype=float)))
+
+    gaps = {
+        "port0_mm": gap(th["port0_from_xbeam_axis_mm"], expected["port0_from_xbeam_axis_mm"]),
+        "nozzle_tip_mm": gap(th["nozzle_tip_from_xbeam_axis_mm"], expected["drawn_nozzle_from_xbeam_axis_mm"]),
+        "hotend_mount_mm": gap(th["hotend_mount_from_xbeam_axis_mm"], expected["hotend_mount_from_xbeam_axis_mm"]),
+    }
+    yaw_ok = abs(float(th.get("hotend_yaw_deg", 0.0)) - float(expected["hotend_yaw_deg"])) < 1e-6
+    failing = sorted(k for k, v in gaps.items() if v > SCENE_TOL_MM)
+    if not yaw_ok:
+        failing.append("hotend_yaw_deg")
+    return {
+        "status": "fail" if failing else "pass",
+        "tolerance_mm": SCENE_TOL_MM,
+        "failing": failing,
+        "gaps": {k: round(v, 3) for k, v in gaps.items()},
+        "hotend_drop_mm": {"drawn": th.get("hotend_drop_mm"), "expected": expected["hotend_drop_mm"]},
+        "hotend_yaw_deg": {"drawn": th.get("hotend_yaw_deg"), "expected": expected["hotend_yaw_deg"]},
+        "drawn": {k: th.get(k) for k in ("port0_from_xbeam_axis_mm", "hotend_mount_from_xbeam_axis_mm",
+                                         "nozzle_tip_from_xbeam_axis_mm")},
+        "expected": {"port0_from_xbeam_axis_mm": expected["port0_from_xbeam_axis_mm"],
+                     "hotend_mount_from_xbeam_axis_mm": expected["hotend_mount_from_xbeam_axis_mm"],
+                     "nozzle_tip_from_xbeam_axis_mm": expected["drawn_nozzle_from_xbeam_axis_mm"]},
+        "toolhead_asset_id": expected["toolhead_asset_id"],
+    }
 
 
 # ---------------------------------------------------------------------------

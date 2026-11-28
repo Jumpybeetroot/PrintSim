@@ -316,6 +316,12 @@ uv run printsim check toolheads/my_toolhead hotends/my_hotend --json   # just wh
 uv run printsim check my_printer.yaml --json                 # one spec
 uv run printsim check --physics                              # asset registry + every shipped example (~20 s)
 
+# 2d. Did the Studio draw the toolhead where the model says it is? With a Studio tab open (Assembly view)
+#     the viewport reports Port 0, hotend mount and nozzle tip; `scene_check` compares them with the
+#     backend's `toolhead_structure.visual_placement` (0.5 mm). Also returned by the `get_live_studio_state`
+#     MCP tool and `GET /api/studio/state`.
+uv run printsim studio-state --json                          # -> scene_state, scene_check.status pass|fail|not_applicable
+
 # 3. Export STEP directly from an existing Onshape Part Studio or Assembly
 #    (uses ONSHAPE_ACCESS_KEY/SECRET_KEY env vars or ~/.onshape-mcp / macOS Keychain)
 uv run printsim cad fetch-onshape "https://cad.onshape.com/documents/<did>/w/<wid>/e/<eid>" --out cad_sources/part.step

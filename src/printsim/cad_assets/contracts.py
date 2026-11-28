@@ -542,6 +542,17 @@ def check_toolhead_preset_contracts(assets_root: Path | None = None) -> list[Con
             "should share X and Y. Either the preset offset or the Port 1 datum is wrong.",
             f"{_PITFALLS} §3C, §4A",
         )
+        seat = manifest.get("hotend_seat")
+        if isinstance(seat, dict) and "nozzle_datum_z_mm" in seat:
+            datum_z = float(port0_in_preset[2]) + float(seat["nozzle_datum_z_mm"])
+            rec(
+                "preset_nozzle_z_matches_hotend_seat",
+                abs(float(noz[2]) - datum_z) <= PRESET_HOTEND_LENGTH_MARGIN_MM,
+                {"preset_nozzle_z_mm": round(float(noz[2]), 2), "cad_nozzle_datum_z_mm": round(datum_z, 2)},
+                f"preset nozzle Z within {PRESET_HOTEND_LENGTH_MARGIN_MM:g} mm of the manifest's hotend-seat nozzle datum",
+                "This toolhead re-seats every hotend so the nozzle lands on one datum; the preset must use it.",
+                f"{_PITFALLS} §4E",
+            )
         if hotend_range is not None:
             implied = float(hotend_mount[2] - noz_eff[2])
             lo = hotend_range[0] - PRESET_HOTEND_LENGTH_MARGIN_MM

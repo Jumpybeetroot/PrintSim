@@ -242,3 +242,75 @@ def test_carriage_referenced_offsets_from_an_old_save_are_flagged():
     odd = stale.model_copy(deep=True)
     odd.toolhead.nozzle_offset_mm = (0.0, -45.0, -60.0)
     assert legacy_toolhead_offset_hint(odd) is None
+
+
+# ---------------------------------------------------------------------------
+# Drawing datums published for the Studio (toolhead_structure.visual_placement)
+# ---------------------------------------------------------------------------
+
+
+def _placement(yaml_name: str, **toolhead):
+    from printsim.geometry._builder_toolhead import toolhead_visual_placement
+
+    spec = PrinterSpec.from_yaml(EXAMPLES_DIR / yaml_name)
+    for key, value in toolhead.items():
+        if key == "hotend":
+            spec.toolhead.hotend.preset_id = value
+        else:
+            setattr(spec.toolhead, key, value)
+    return spec, toolhead_visual_placement(spec)
+
+
+def test_visual_placement_seats_port0_on_the_carriage_bolt_face():
+    spec, vp = _placement("corexy_voron_style.yaml")
+    assert vp["toolhead_asset_id"] == "stealthburner" and vp["x_rail_mount"] == "front"
+    assert vp["port0_from_xbeam_axis_mm"] == pytest.approx(x_carriage_mount_points_m(spec)[1] * 1e3, abs=1e-6)
+    assert vp["port0_from_xbeam_axis_mm"] == pytest.approx([0.0, -23.0, 0.0], abs=1e-6)
+    assert np.array(vp["hotend_mount_from_xbeam_axis_mm"]) == pytest.approx(
+        np.array(vp["port0_from_xbeam_axis_mm"]) + np.array(vp["port1_mm"]), abs=1e-3
+    )
+    # and it is what the Studio receives
+    geo = build_assembly(spec).to_geometry_dict()["toolhead_structure"]
+    assert geo["visual_placement"] == vp
+
+    top_spec, top = _placement("vzbot_330_awd.yaml")
+    assert top["x_rail_mount"] == "top"
+    assert top["port0_from_xbeam_axis_mm"] == pytest.approx([0.0, 0.0, 20.0], abs=1e-6)
+    assert np.linalg.norm(top["drawn_minus_solved_nozzle_mm"]) < 0.2  # CAD-measured VzBot datums agree
+
+
+def test_stealthburner_reseats_the_hotend_on_its_nozzle_datum():
+    """The rule used to live as literals in PrinterViewport.tsx; it now comes from the asset manifest."""
+    manifest = read_manifest("toolheads", "stealthburner")
+    assert manifest["hotend_seat"] == {"nozzle_datum_z_mm": -51.0, "port1_z_max_mm": 10.6}
+    assert read_manifest("toolheads", "stealthburner_tap")["hotend_seat"] == manifest["hotend_seat"]
+
+    _, short = _placement("corexy_voron_style.yaml", hotend="phaetus_dragon_hf")  # 45.5 mm
+    assert short["port1_cad_mm"] == pytest.approx([0.2, -28.9, -1.9], abs=1e-6)
+    assert short["port1_mm"][2] == pytest.approx(-51.0 + short["hotend_drop_mm"], abs=1e-3)
+    assert short["drawn_nozzle_from_xbeam_axis_mm"][2] == pytest.approx(-51.0, abs=1e-3)
+
+    _, long_ = _placement("corexy_voron_style.yaml", hotend="mellow_goliath_air")  # 69.2 mm
+    assert long_["port1_mm"][2] == pytest.approx(10.6, abs=1e-6)  # butts against Clockwork 2
+    assert long_["drawn_nozzle_from_xbeam_axis_mm"][2] == pytest.approx(10.6 - long_["hotend_drop_mm"], abs=1e-3)
+
+
+def test_standalone_tricorn_is_turned_to_face_the_microwaved_brace():
+    base = dict(cog_offset_mm=tuple(TOOLHEAD_PRESETS["microwaved_bowden"]["cog_offset_mm"]),
+                nozzle_offset_mm=tuple(TOOLHEAD_PRESETS["microwaved_bowden"]["nozzle_offset_mm"]))
+    _, tricorn = _placement("corexy_voron_style.yaml", preset_id="microwaved_bowden", hotend="tricorn_long", **base)
+    assert tricorn["hotend_yaw_deg"] == 180.0
+    _, other = _placement("corexy_voron_style.yaml", preset_id="microwaved_bowden", hotend="chube_compact", **base)
+    assert other["hotend_yaw_deg"] == 0.0
+    _, sb_tricorn = _placement("corexy_voron_style.yaml", hotend="tricorn_long")
+    assert sb_tricorn["hotend_yaw_deg"] == 0.0
+
+
+def test_no_visual_placement_for_procedural_layouts():
+    assert _placement("delta_racer.yaml")[1] is None  # effector, no X carriage
+    assert _placement("corexy_fixed_gantry_300.yaml")[1] is None  # custom toolhead, no CAD
+    spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "corexy_voron_style.yaml")
+    spec.gantry.x_rail_mount = "bottom"
+    from printsim.geometry._builder_toolhead import toolhead_visual_placement
+
+    assert toolhead_visual_placement(spec) is None

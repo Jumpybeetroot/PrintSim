@@ -76,7 +76,7 @@ toolhead:
   name: Voron StealthBurner + CW2 (Siboor)
   total_mass_g: 398
   cog_offset_mm: [0, -42.0, 16.0]
-  nozzle_offset_mm: [0, -52.0, -60.0]
+  nozzle_offset_mm: [0, -52.0, -51.0]
   mount_material: abs_printed
   carriage_mount_material: aluminum_6061_t6
   body_construction: multi_piece_clamshell

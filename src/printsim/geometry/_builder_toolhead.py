@@ -1228,6 +1228,91 @@ def toolhead_offsets_on_actual_mount_m(spec: PrinterSpec) -> tuple[np.ndarray, n
     return rel[0] + pivot_actual, rel[1] + pivot_actual
 
 
+def toolhead_visual_placement(spec: PrinterSpec) -> dict[str, object] | None:
+    """Where the Studio draws a CAD toolhead and its hotend, as vectors (mm) from the X-beam axis node.
+
+    The viewport seats CAD Port 0 on the carriage bolt face, puts the hotend's top flange at
+    Port 1 and hangs the hotend straight down. Publishing those datums here keeps the drawing
+    data-driven (no per-toolhead literals in the Studio) and lets ``printsim check`` compare the
+    drawn nozzle with the nozzle node the solvers use (``drawn_minus_solved_nozzle_mm``).
+
+    ``None`` when there is no CAD toolhead visual, or when it is not bolted to a front or top
+    carriage face (Delta effectors, bottom and dual rails use the procedural layout).
+    """
+    if spec.architecture == "delta":
+        return None
+    x_mount = spec.gantry.effective_x_rail_mount
+    if x_mount not in ("front", "top"):
+        return None
+    try:
+        from printsim.cad_assets.registry import get_hardware_asset_manifest
+    except ImportError:
+        return None
+
+    asset_id = resolve_toolhead_cad_asset_id(
+        (spec.toolhead.preset_id or "").lower().strip(),
+        z_probe_type=getattr(spec.toolhead, "z_probe_type", None),
+    )
+    manifest = get_hardware_asset_manifest("toolheads", asset_id) if asset_id else None
+    if not manifest:
+        return None
+    p0, p1 = manifest.get("port0_mm"), manifest.get("port1_mm")
+    if not (isinstance(p0, list) and isinstance(p1, list) and len(p0) == 3 and len(p1) == 3):
+        return None
+    port1 = np.array(p1, dtype=float) - np.array(p0, dtype=float)
+
+    hotend_id = (spec.toolhead.hotend.preset_id or "").lower().strip()
+    hotend_manifest = get_hardware_asset_manifest("hotends", hotend_id) if hotend_id else None
+    hp0, hp1 = (hotend_manifest or {}).get("port0_mm"), (hotend_manifest or {}).get("port1_mm")
+    if isinstance(hp0, list) and isinstance(hp1, list) and len(hp0) == 3 and len(hp1) == 3:
+        hotend_drop_mm = float(hp0[2]) - float(hp1[2])
+        hotend_drop_source = "cad_port1"
+    else:
+        hotend_drop_mm = float(spec.toolhead.hotend.overall_length_mm)
+        hotend_drop_source = "overall_length_mm"
+
+    # Toolheads that re-seat the hotend so the nozzle lands on a fixed datum (StealthBurner's
+    # swappable printed mounts): Port 1 Z follows the hotend length up to a hard stop.
+    seat = manifest.get("hotend_seat")
+    if isinstance(seat, dict) and "nozzle_datum_z_mm" in seat:
+        port1[2] = min(
+            float(seat.get("port1_z_max_mm", float("inf"))),
+            float(seat["nozzle_datum_z_mm"]) + hotend_drop_mm,
+        )
+
+    yaw_rules = manifest.get("standalone_hotend_yaw_deg")
+    hotend_yaw_deg = 0.0
+    if isinstance(yaw_rules, dict):
+        hotend_yaw_deg = next(
+            (float(deg) for prefix, deg in yaw_rules.items() if hotend_id.startswith(str(prefix))), 0.0
+        )
+
+    port0 = x_carriage_mount_points_m(spec, x_mount)[1] * 1e3
+    hotend_mount = port0 + port1
+    drawn_nozzle = hotend_mount - np.array([0.0, 0.0, hotend_drop_mm])
+    _, solved_nozzle_m = toolhead_offsets_on_actual_mount_m(spec)
+    solved_nozzle = solved_nozzle_m * 1e3 + np.array([0.0, float(resolve_z_probe(spec)["cog_y_shift_mm"]), 0.0])
+
+    def _r(vec: np.ndarray) -> list[float]:
+        return [round(float(v), 3) for v in vec]
+
+    return {
+        "toolhead_asset_id": asset_id,
+        "x_rail_mount": x_mount,
+        "port0_from_xbeam_axis_mm": _r(port0),
+        "port1_cad_mm": [round(float(a) - float(b), 3) for a, b in zip(p1, p0)],
+        "port1_mm": _r(port1),
+        "hotend_seat": seat if isinstance(seat, dict) else None,
+        "hotend_mount_from_xbeam_axis_mm": _r(hotend_mount),
+        "hotend_drop_mm": round(hotend_drop_mm, 3),
+        "hotend_drop_source": hotend_drop_source,
+        "hotend_yaw_deg": hotend_yaw_deg,
+        "drawn_nozzle_from_xbeam_axis_mm": _r(drawn_nozzle),
+        "solved_nozzle_from_xbeam_axis_mm": _r(solved_nozzle),
+        "drawn_minus_solved_nozzle_mm": _r(drawn_nozzle - solved_nozzle),
+    }
+
+
 # Y distance (mm) from each origin toolhead offsets used to be authored from to the X-beam
 # centreline, on the reference front mounting (docs/CAD_AND_FEA_PITFALLS.md §6A).
 _LEGACY_OFFSET_ORIGINS_MM: dict[str, float] = {

@@ -290,6 +290,8 @@ class StudioStateUpdate(BaseModel):
     inspected_part_id: str | None = None
     spec: dict[str, Any] | None = None
     yaml_text: str | None = None
+    # What the 3D viewport drew (web/src/viewport/sceneState.ts); compared with the model on read
+    scene_state: dict[str, Any] | None = None
 
 
 class StudioCommandRequest(BaseModel):

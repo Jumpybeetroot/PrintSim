@@ -68,7 +68,7 @@ toolhead:
   name: Voron StealthBurner + Clockwork 2
   total_mass_g: 398
   cog_offset_mm: [0, -42, 16]
-  nozzle_offset_mm: [0, -52, -60]
+  nozzle_offset_mm: [0, -52, -51]
   mount_material: abs_printed
   internal_stiffness_n_per_mm: 350.0
   envelope_mm: [68, 74, 95]

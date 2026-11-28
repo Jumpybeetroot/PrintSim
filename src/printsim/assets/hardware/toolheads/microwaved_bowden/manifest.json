@@ -108,5 +108,8 @@
       "num_elements": 11980
     }
   ],
-  "source_hash": "61b19932e72b92d9013faa614646628fd862250115ff3c81355e78b432eab22b"
+  "source_hash": "61b19932e72b92d9013faa614646628fd862250115ff3c81355e78b432eab22b",
+  "standalone_hotend_yaw_deg": {
+    "tricorn_": 180.0
+  }
 }

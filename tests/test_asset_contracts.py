@@ -277,6 +277,14 @@ def test_preset_that_disagrees_with_its_cad_is_caught(tmp_path, monkeypatch):
     assert not failed_for(preset((0.0, -40.0, -48.0)))
     assert "preset_nozzle_xy_matches_cad_port1" in failed_for(preset((0.0, -48.0, -48.0)))
 
+    # A toolhead that re-seats its hotend on a nozzle datum pins the preset's nozzle height
+    man = json.loads(man_path.read_text())
+    man.pop("port0_from_xbeam_axis_mm")
+    man["hotend_seat"] = {"nozzle_datum_z_mm": -48.0, "port1_z_max_mm": 10.0}
+    man_path.write_text(json.dumps(man))
+    assert not failed_for(preset((0.0, -48.0, -48.0)))
+    assert "preset_nozzle_z_matches_hotend_seat" in failed_for(preset((0.0, -48.0, -57.0)))
+
     # A baked toolhead that no preset points at is never loaded by the builder
     monkeypatch.setattr(contracts, "_toolhead_presets", lambda: {})
     orphan = [c for c in check_toolhead_preset_contracts(tmp_path) if c.status == "fail"]
