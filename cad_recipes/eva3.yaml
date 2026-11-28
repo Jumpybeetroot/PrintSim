@@ -13,7 +13,8 @@ visual_max_triangles: 30000
 transform:
   scale: 1.0
   rotate_deg: [0.0, 0.0, 0.0]
-  translate_mm: [0.0, 0.0, 0.0]
+  # Port 0 is the centre of the MGN12C bolt pattern, 1.5 mm from the bbox centre of the top mount.
+  translate_mm: [-1.5, 0.0, 0.0]
 port0:
   kind: plane_box
   vp_coord_mm: [0.0, 0.0, 0.0]
@@ -22,11 +23,15 @@ port0:
     coord_mm: 0.0
     tol_mm: 2.5
     bounds_mm: [[-20.0, 20.0], [-14.0, 14.0], [-2.5, 2.5]]
+# Port 1 is the hotend seat: the downward face of the hotend mount at Z = -17.0 that the hotend's
+# top face bolts to, on the filament-bore axis. It is NOT the bottom of the mount's bounding box
+# (Z = -42, the heatsink shroud lip). The shipped asset is produced by cad_recipes/bake_eva3.py,
+# which also writes the `hotend_seat` nozzle datum (-63.8 mm) into the manifest.
 port1:
   kind: plane_box
-  vp_coord_mm: [0.0, -30.0, -42.0]
+  vp_coord_mm: [0.0, -30.15, -16.8]
   params:
     axis: 2
-    coord_mm: -42.0
-    tol_mm: 3.0
-    bounds_mm: [[-20.0, 22.0], [-44.0, -16.0], [-45.0, -39.0]]
+    coord_mm: -16.8
+    tol_mm: 3.5
+    bounds_mm: [[-16.0, 16.0], [-44.15, -16.15], [-19.8, -13.3]]

@@ -14,37 +14,6 @@
 #   accepted   - understood and deliberate
 
 waivers:
-  # --- Toolhead presets vs CAD Port 1 ----------------------------------------------------------
-  # cog_offset_mm / nozzle_offset_mm are measured from the X-BEAM CENTRELINE on the reference
-  # mounting (20 mm beam + front MGN12H: bolt face 23 mm in front of the axis). The nine
-  # front-carriage presets that had been authored from other origins were re-based on
-  # 2026-11-28 together with the `toolhead_carriage` raceway pivot in the builder
-  # (docs/CAD_AND_FEA_PITFALLS.md §6A), so only eva3 and archetype_cpap's Z remain.
-  - check: preset_nozzle_xy_matches_cad_port1
-    target: presets/toolheads/eva3
-    status: untriaged
-    added: "2026-11-28"
-    reason: >
-      CAD Port 1 is at (4.0, -30.1, -42.0) mm while the preset nozzle is at (0, -17.5) mm in XY
-      (13.2 mm apart). Port 1 is 4 mm off the centre plane and far below where a hotend would
-      seat, so it does not look like a hotend mount at all. The Port 1 selection in
-      cad_recipes/eva3.yaml needs checking against the STEP.
-  - check: preset_nozzle_z_implies_real_hotend
-    target: presets/toolheads/eva3
-    status: untriaged
-    added: "2026-11-28"
-    reason: >
-      Port 1 to preset nozzle is a 28 mm drop on the top-mount reference; the shortest baked
-      hotend is 45.5 mm. Same suspect Port 1 datum as the eva3 XY waiver.
-  - check: preset_nozzle_z_implies_real_hotend
-    target: presets/toolheads/archetype_cpap
-    status: untriaged
-    added: "2026-11-28"
-    reason: >
-      Port 1 (Z = +13.5 mm) to preset nozzle (Z = -64.0 mm) is a 77.5 mm drop; the longest baked
-      hotend is 69.2 mm. Either Port 1 is above the real hotend seat or the preset nozzle is too
-      low.
-
   # --- Hotend nozzle tip ------------------------------------------------------------------------
   - check: hotend_nozzle_is_lowest_point
     target: hotends/phaetus_dragon_hf
@@ -59,85 +28,18 @@ waivers:
       re-baking the visual with a sock that stops at the nozzle; see `printsim cad parts`.
   - check: hotend_mass_near_catalog
     target: hotends/trianglelab_dragon_ace_volcano
-    status: untriaged
+    status: pending
     added: "2026-11-28"
     reason: >
-      The baked superelement weighs 78.3 g against a catalog mass_g of 45.0 g (+74 %). The other
-      13 baked hotends are within -25 % to +20 % of their catalog mass. Either the bake meshed
-      solids that are not part of the hotend or used too dense a material, or the catalog mass is
-      wrong; not determined.
-  # --- Left / right station stiffness -----------------------------------------------------------
-  - check: mirror_pair_stiffness_matches
-    target: gantry_brackets/vzbot_330_xy_left|right
-    status: untriaged
-    added: "2026-11-28"
-    reason: >
-      Left and right XY joints differ by 12 % in kx, 9 % in ky and 31 % in kz although their
-      ports mirror exactly. 19 of the 21 shipped pairs agree within 8 %. Not known whether the
-      CAD is genuinely asymmetric (the visual bboxes differ by 1.7 mm in Y) or the two port
-      node selections picked up different node sets.
-  - check: mirror_pair_stiffness_matches
-    target: gantry_brackets/siboor_2wd_front_left|right
-    status: untriaged
-    added: "2026-11-28"
-    reason: >
-      Left and right front idlers differ by 11 % in kx (3 % ky, 1 % kz) with exactly mirrored
-      ports. The visual bboxes differ by about 1 mm in Z, so the CAD may be slightly asymmetric;
-      not confirmed.
-
-  # --- Physics invariants of the shipped example specs (`printsim check --physics`) --------------
-  # Found when the invariants were introduced on 2026-11-28. None has been triaged.
-  - check: heavier_toolhead_never_raises_a_frequency
-    target: specs/voron_monolith_awd
-    status: untriaged
-    added: "2026-11-28"
-    reason: >
-      +15 % toolhead mass raises the reported fundamental from 120.6 to 123.0 Hz. The X and Y
-      shaper frequencies fall as they should. The lowest mode here is a vertical toolhead bounce
-      that is listed only while its X/Y receptance clears the `is_pure_vertical_z` reporting
-      threshold in fea/modal.py; the heavier toolhead drops it below the threshold, so it leaves
-      the mode list and the next mode becomes the "fundamental". The reported fundamental is
-      therefore discontinuous for this machine.
-  - check: machine_not_stiffer_than_toolhead_chain
-    target: specs/delta_racer
-    status: untriaged
-    added: "2026-11-28"
-    reason: >
-      The solved whole-machine XY nozzle stiffness is 305 N/mm, but the three toolhead stage
-      stiffnesses reported beside it (body 502, rail carriage 1227, hotend 1201 N/mm) combine in
-      series to 275 N/mm. The machine cannot be stiffer than one of its own series links, so the
-      displayed stage numbers do not describe the effector chain that was solved. Which side is
-      wrong is not known; the delta effector uses placeholder carriage stiffnesses.
-  - check: toolhead_mass_conserved
-    target: specs/flsun_v400_delta
-    status: untriaged
-    added: "2026-11-28"
-    reason: >
-      The effector, CoG and nozzle nodes carry 385 g but toolhead_moving_mass_kg reports 343 g:
-      the effector node holds 82 g where delta_racer holds the 40 g platform allowance. The
-      extra 42 g may be a deliberate share of the arm mass; not confirmed.
-  - check: toolhead_mass_conserved
-    target: specs/delta_direct_drive_300
-    status: untriaged
-    added: "2026-11-28"
-    reason: Same 42 g effector-node surplus as flsun_v400_delta (385 g on the nodes, 343 g reported).
-
-  # --- Drawn nozzle vs solved nozzle (`drawn_nozzle_matches_solved_nozzle`, 2026-11-28) -----------
-  # The Studio draws the nozzle from CAD (carriage bolt face + Port 1 - hotend length); the solvers
-  # use nozzle_offset_mm. The six StealthBurner examples that failed here were fixed the same day
-  # by setting the preset and example nozzle Z to the CAD cooling-duct datum (-51 mm, was -60 mm).
-  - check: drawn_nozzle_matches_solved_nozzle
-    target: specs/voron_monolith_awd
-    status: untriaged
-    added: "2026-11-28"
-    reason: >
-      Archetype with a 66 mm Chube: drawn nozzle Z = -52.5 mm (Port 1 at +13.5 mm), solved at
-      -64.0 mm: an 11.5 mm gap. Same question as the archetype_cpap preset waiver above: Port 1
-      sits above the real hotend seat, or the preset nozzle is too low.
-  - check: drawn_nozzle_matches_solved_nozzle
-    target: specs/ratrig_vcore31_300
-    status: untriaged
-    added: "2026-11-28"
-    reason: >
-      EVA3: the nozzle drawn from CAD Port 1 is 13.2 mm away in XY and 26.5 mm in Z from the
-      solved nozzle. Same suspect Port 1 datum as the eva3 preset waivers above.
+      Triaged 2026-11-28. Both numbers are wrong. (1) The bake: scripts/bake_trinity_assets.py
+      does not mesh the STEP solids, it builds idealised primitives, and they are too bulky: the
+      heatsink is 5.59 cm3 against 2.45 cm3 in the CAD and the copper block 6.53 against 5.0 cm3,
+      so the superelement weighs 78.3 g where the source CAD volumes give 58.3 g (63.9 g with
+      socks). (2) The catalog: mass_g 45.0 has no source. The Trianglelab page cited in PrintDB
+      gives no absolute weight; the Dragon Ace datasheet says about 41 g for the standard hotend,
+      not the Volcano, which adds a larger block and a melt-zone extender. The solver takes its
+      hotend mass from the catalog (45 g) and only stiffness from the superelement. Fix: re-bake
+      with primitives that match the CAD volumes, and set the catalog and PrintDB mass from a
+      scale weight (or mark about 58 g as a CAD estimate). Blocked on that weight and on PrintDB
+      access; a re-bake alone leaves +30 %, right on the tolerance. No shipped example uses this
+      hotend.

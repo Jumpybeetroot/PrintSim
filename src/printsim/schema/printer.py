@@ -4211,8 +4211,15 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
         "preset_id": "eva3",
         "name": "RatRig EVA 3 + Orbiter 2 + SuperPINDA",
         "total_mass_g": 370.0,
-        "cog_offset_mm": [0.0, -14.0, -16.0],
-        "nozzle_offset_mm": [0.0, -16.0, -50.0],
+        # CoG is a CAD ESTIMATE, good to about +-8 mm, not a measurement: part centroids from the
+        # EVA 3 STEP weighted by the masses in the summary below (extruder 135 g centred 57 mm
+        # above the beam axis, printed core 95.5 g at +8, hotend 50 g at -20, carriage 34 g at +14).
+        # It was (0, -14, -16), which put the CoG at heatsink height, below the beam.
+        "cog_offset_mm": [0.0, -7.0, 26.0],
+        # Nozzle from the EVA 3 CAD (Mosquito orifice 30.15 mm in front of the carriage bolt
+        # pattern, 63.8 mm below its face = 43.8 mm below the beam axis on the top reference). Y is
+        # stored 1.5 mm short because the default `klicky_inductive` probe shifts it by -1.5 mm.
+        "nozzle_offset_mm": [0.0, -28.65, -43.8],
         "offset_datum_rail_mount": "top",
         "mount_material": "pet_cf_printed",
         "body_construction": "compact_cage",
@@ -4230,7 +4237,7 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
         "name": "Archetype Breakneck CPAP (Sherpa Micro)",
         "total_mass_g": 248.0,
         "cog_offset_mm": [0.0, -38.5, 12.0],
-        "nozzle_offset_mm": [0.0, -44.0, -64.0],
+        "nozzle_offset_mm": [0.0, -45.0, -57.5],
         "mount_material": "ppa_cf_printed",
         "body_construction": "compact_cage",
         "internal_stiffness_n_per_mm": 950.0,
@@ -4240,7 +4247,8 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
         "default_hardware_summary": (
             "Official Archetype Public CAD STEP (Breakneck v24: 81.5 cm³ printed core/duct/rear-bar ~68.4 g) + "
             "Sherpa Micro (105 g) + 2510 heatsink fan (6.4 g) + HIWIN MGN12H carriage (54 g) + Beacon & hardware "
-            "(~14.3 g) + remote 19 mm CPAP hose = 248 g on-rail excl. hotend (344 g w/ Goliath Air; nozzle Z -64 mm UHF / -74 mm Goliath)."
+            "(~14.3 g) + remote 19 mm CPAP hose = 248 g on-rail excl. hotend (344 g w/ Goliath Air; long Breakneck duct puts every long hotend's nozzle at Z -57.5 mm, "
+            "4.5 mm under the duct lip and 2.5 mm under the Beacon, measured in the STEP)."
         ),
     },
     "monolith_toolhead_cpap": {

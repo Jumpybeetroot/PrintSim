@@ -771,7 +771,10 @@ def bake_archetype_cpap() -> Any:
             "hotend_port_mm": list(port1_mm),
             "multi_piece_bolted": True,
             "duct_bottom_z_mm": -53.0,
-            "target_nozzle_tip_z_mm": -64.0,
+            # Long Breakneck duct + long Beacon: every long-class hotend's nozzle is 4.5 mm under
+            # the duct lip and 2.5 mm under the Beacon (measured on the Goliath in the STEP).
+            "target_nozzle_tip_z_mm": -57.5,
+            "hotend_seat": {"nozzle_datum_z_mm": -57.5, "port1_z_max_mm": 15.0},
         },
         visual_max_triangles=30000,
     )

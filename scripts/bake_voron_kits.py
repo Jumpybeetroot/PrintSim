@@ -981,19 +981,30 @@ def bake_siboor() -> None:
         )
 
     # 5. Siboor 2WD Front Idlers (Left & Right, Front corner centerline at Y_ps = -10.0 -> shift +10.0)
+    # The two plates are exact mirrors in the STEP (identical B-Rep volumes and mirrored bounds),
+    # but the right-hand bearing post sits 0.5 mm lower and its M3x40 1 mm lower. At this mesh
+    # size that changes which voxels of the 7.8 mm post are filled, and with them the Port 1 node
+    # set, which made the right idler 11 % softer in kx than the left. The right side therefore
+    # takes the left structural mesh mirrored in X; its visual stays the right-hand CAD.
     f2wd = by_top["2WD前惰轮-装配"]
+    left_front_struct: trimesh.Trimesh | None = None
     for side, xfn, sx, p1x in (
         ("left", lambda x: x < 195.0, 0.0, 18.0),
         ("right", lambda x: x >= 195.0, -390.0, -18.0),
     ):
         vis, structs = _extract_side_meshes(f2wd, x_filter_fn=xfn, shift_mm=(sx, 10.0, 0.0))
+        if side == "left":
+            left_front_struct = _combine_meshes(structs)
+            struct_mesh = left_front_struct
+        else:
+            struct_mesh = _transform_mesh(left_front_struct, mirror_x=True)
         _bake_bracket_from_meshes(
             asset_id=f"siboor_2wd_front_{side}",
             name=f"Siboor CNC 6061 Front-{side.title()} Idler (2WD)",
             source_cad=step_path.name,
             source_url=url,
             material_id="aluminum_6061_t6",
-            structural_mesh=_combine_meshes(structs),
+            structural_mesh=struct_mesh,
             visual_parts=vis,
             port0_mm=(0.0, 18.0, 0.0),
             port1_mm=(p1x, 12.0, 0.0),

@@ -150,6 +150,11 @@ class ModalResult:
     worst_print_mode_number: int = 1
     limiting_modal_summary: dict | None = None
     adxl_vs_nozzle_diagnostic: dict | None = None
+    # Every scanned eigenfrequency in ascending order, before any mode is classified or dropped from
+    # `modes`. `fundamental_freq_hz` is the first mode that survives the reporting filters (panel
+    # drums, pure vertical bounce, mount modes), so it can jump when a mode crosses a filter
+    # threshold; this list cannot. Not serialised (`to_dict`): it exists for `engine/invariants.py`.
+    raw_eigen_freqs_hz: tuple[float, ...] = ()
     mounting_dynamics: dict | None = None
     belt_dynamics: dict | None = None
 
@@ -3297,6 +3302,9 @@ def solve_modal_fea(
 
     return ModalResult(
         fundamental_freq_hz=fundamental,
+        raw_eigen_freqs_hz=tuple(
+            float(math.sqrt(max(float(lam), 0.0)) / (2.0 * math.pi)) for lam in eigvals
+        ),
         modes=modes,
         shaper_x=shaper_x,
         shaper_y=shaper_y,

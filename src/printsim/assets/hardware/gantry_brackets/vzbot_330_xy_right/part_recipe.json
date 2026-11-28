@@ -16,7 +16,7 @@
   "port1": "20x20 CF tube clamp pocket",
   "origin_cad_mm": [
     255.0,
-    58.26,
+    60.004600524902344,
     45.0
   ],
   "visual_includes": "MGN12H Y carriage block"

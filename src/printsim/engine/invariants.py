@@ -38,6 +38,7 @@ RIGID_BODY_TOL = 1e-6  # |Ke R| / max|diag Ke| per element; shipped examples: <=
 PIVOT_RATIO_FLOOR = 1e-14  # (min/max Cholesky pivot of K_ff)^2, ~1/cond; shipped examples: >= 7e-13
 MASS_TOL = 1e-6  # relative
 SHARE_SUM_TOL_PCT = 1.0  # reported shares are rounded to 0.1 %
+STAGE_COMPOSE_TOL = 0.02  # displayed stage stiffnesses (rounded to 0.1 N/mm) in series vs tip stiffness
 FREQ_SLACK = 0.002  # a perturbation may move a frequency the "wrong" way by 0.2 % (rounding)
 MIRROR_TOL = 0.01  # shipped examples: <= 0.16 %
 LINEARITY_TOL = 1e-6
@@ -278,17 +279,26 @@ def check_report_invariants(spec, target: str) -> list[ContractCheck]:
     _rec(out, target, "shares_sum_to_100", bool(sums) and not off, off or {"share_sets_checked": len(sums)},
          f"every compliance / energy share breakdown sums to 100 % (+-{SHARE_SUM_TOL_PCT:g})")
 
-    # The machine is the frame + gantry in series with the toolhead chain, so its XY nozzle
-    # stiffness cannot exceed the stiffness of the toolhead chain alone.
+    # The machine is the frame + gantry in series with the toolhead chain. The stage stiffnesses the
+    # report shows beside the shares must describe the chain that was solved, so (a) the machine is
+    # never stiffer than its toolhead stages and (b) frame + rail + body + hotend in series give the
+    # tip stiffness back.
     stages = {k: float(flex[k]) for k in ("body_stiffness_n_per_mm", "rail_carriage_stiffness_n_per_mm",
                                           "hotend_stiffness_n_per_mm") if flex.get(k)}
     k_tip = flex.get("effective_tip_stiffness_n_per_mm")
     if stages and k_tip:
         chain = 1.0 / sum(1.0 / v for v in stages.values())
-        _rec(out, target, "machine_not_stiffer_than_toolhead_chain", float(k_tip) <= chain * 1.01,
+        subs = {s.get("id"): s.get("stiffness_n_per_mm") for s in flex.get("sub_causes") or []
+                if s.get("id") in ("x_beam", "rail_carriage", "toolhead_body", "hotend_nozzle")}
+        shown = [float(v) for v in subs.values() if v]
+        composed = 1.0 / sum(1.0 / v for v in shown) if shown else None
+        composes = composed is not None and abs(composed - float(k_tip)) <= STAGE_COMPOSE_TOL * float(k_tip)
+        _rec(out, target, "machine_not_stiffer_than_toolhead_chain", float(k_tip) <= chain * 1.01 and composes,
              {"machine_xy_stiffness_n_per_mm": round(float(k_tip), 1), "toolhead_chain_n_per_mm": round(chain, 1),
+              "all_stages_in_series_n_per_mm": round(composed, 1) if composed is not None else None,
               "stages_n_per_mm": {k.replace("_stiffness_n_per_mm", ""): round(v, 1) for k, v in stages.items()}},
-             "whole-machine XY nozzle stiffness <= series stiffness of the reported toolhead stages",
+             "whole-machine XY nozzle stiffness <= series stiffness of the reported toolhead stages, and "
+             f"frame + rail + body + hotend in series reproduce it within {STAGE_COMPOSE_TOL:.0%}",
              "The stage stiffnesses shown for the toolhead are inconsistent with the solved model.")
 
     values = {
@@ -342,11 +352,26 @@ def check_perturbation_invariants(spec, target: str) -> list[ContractCheck]:
 
     heavy = spec.model_copy(deep=True)
     heavy.toolhead.total_mass_g = float(heavy.toolhead.total_mass_g) * 1.15
-    fh = _freqs(_solve(heavy)[2])
-    rose = {k: {"before": round(f0[k], 2), "after": round(fh[k], 2)} for k in f0 if fh[k] > f0[k] * (1.0 + FREQ_SLACK)}
-    _rec(out, target, "heavier_toolhead_never_raises_a_frequency", not rose, rose or None,
-         "+15 % toolhead mass leaves the X/Y shaper frequencies and the fundamental unchanged or lower",
-         "Mass only ever lowers a natural frequency; a rise means a mode entered or left the reported list.")
+    mo_h = _solve(heavy)[2]
+    fh = _freqs(mo_h)
+    rose = {k: {"before": round(f0[k], 2), "after": round(fh[k], 2)}
+            for k in ("shaper_x_hz", "shaper_y_hz") if fh[k] > f0[k] * (1.0 + FREQ_SLACK)}
+    # Added mass with unchanged stiffness cannot raise the k-th eigenvalue (Courant-Fischer), so the
+    # raw spectrum is compared index by index. The reported fundamental is not compared: it is the
+    # first mode that passes the reporting filters, and a vertical bounce that the heavier toolhead
+    # pushes under the X/Y-coupling threshold drops out of the list, moving the "fundamental" up to
+    # the next mode (voron_monolith_awd: 120.6 -> 123.0 Hz while every eigenvalue fell).
+    raw0, raw_h = tuple(mo0.raw_eigen_freqs_hz), tuple(mo_h.raw_eigen_freqs_hz)
+    for i, (a, b) in enumerate(zip(raw0, raw_h)):
+        if b > a * (1.0 + FREQ_SLACK) and b > a + 1e-6:
+            rose[f"eigen_mode_{i + 1}_hz"] = {"before": round(a, 3), "after": round(b, 3)}
+    info = None
+    if not rose and fh["fundamental_hz"] > f0["fundamental_hz"] * (1.0 + FREQ_SLACK):
+        info = {"reported_fundamental_hz": {"before": round(f0["fundamental_hz"], 2), "after": round(fh["fundamental_hz"], 2)},
+                "note": "a mode left the reported list; no eigenvalue rose"}
+    _rec(out, target, "heavier_toolhead_never_raises_a_frequency", not rose and bool(raw0) and bool(raw_h), rose or info,
+         "+15 % toolhead mass leaves the X/Y shaper frequencies and every eigenfrequency unchanged or lower",
+         "Mass only ever lowers a natural frequency. A rise in the raw spectrum means stiffness changed with the mass input.")
 
     belt = getattr(getattr(spec, "gantry", None), "belt", None)
     if belt is not None and getattr(belt, "pretension_n", None):

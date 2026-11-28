@@ -73,7 +73,7 @@ toolhead:
   name: Archetype Breakneck CPAP (Sherpa Micro)
   total_mass_g: 248
   cog_offset_mm: [0, -38.5, 12]
-  nozzle_offset_mm: [0, -44, -64]
+  nozzle_offset_mm: [0, -45, -57.5]
   mount_material: ppa_cf_printed
   body_construction: compact_cage
   internal_stiffness_n_per_mm: 950.0

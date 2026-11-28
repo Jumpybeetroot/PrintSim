@@ -1891,6 +1891,38 @@ def _verify_and_extract_tip_stiffness(
     return rigid_max_hz, K_bb, port_stiff_n_mm, port_rot_nm_rad
 
 
+# Placement rules that live in the manifest but do not come out of the mesh: the fixed nozzle datum
+# of a toolhead (`hotend_seat`) and per-hotend yaw (`standalone_hotend_yaw_deg`). The builder, the
+# Studio and `printsim check` all read them, so a re-bake must not drop them.
+MANIFEST_PLACEMENT_KEYS = ("hotend_seat", "standalone_hotend_yaw_deg")
+
+
+def placement_rules_for_manifest(
+    part_recipe: dict[str, Any] | None, previous_manifest: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Placement rules to write into a freshly baked manifest.
+
+    A value in the bake's ``part_recipe`` wins; otherwise the value already in the asset's manifest
+    is carried over, so re-baking an asset keeps a rule that was added to its manifest by hand.
+    """
+    out: dict[str, Any] = {}
+    for key in MANIFEST_PLACEMENT_KEYS:
+        value = (part_recipe or {}).get(key)
+        if value is None:
+            value = (previous_manifest or {}).get(key)
+        if value is not None:
+            out[key] = value
+    return out
+
+
+def _read_json_or_empty(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def bake_solid_superelement(
     spec: BakedAssetSpec,
     regions: list[MaterialRegion],
@@ -2105,6 +2137,9 @@ def bake_solid_superelement(
         "subparts": manifest_subparts,
         "source_hash": source_hash,
     }
+    manifest.update(
+        placement_rules_for_manifest(spec.part_recipe, _read_json_or_empty(asset_dir / "manifest.json"))
+    )
     (asset_dir / "manifest.json").write_text(
         json.dumps(manifest, indent=2), encoding="utf-8"
     )

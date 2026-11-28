@@ -5,7 +5,7 @@
   "name": "VzBot 330 Y-Gantry XY-Joint Left",
   "source_cad": "Vz-330_v1.2.zip / Vz-330_WEB v2.step",
   "source_url": "https://github.com/VzBoT3D/VzBoT-Vz330/tree/master/CAD/Full%20Printer",
-  "baked_at": "2026-11-28T15:41:57Z",
+  "baked_at": "2026-11-28T23:16:00Z",
   "reference_material_id": "aluminum_6061_t6",
   "reference_youngs_modulus_pa": 68900000000.0,
   "reference_density_kg_m3": 2700.0,
@@ -17,7 +17,7 @@
   "num_dofs": 36378,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.008508,
+  "rigid_body_max_freq_hz": 0.008491,
   "mass_kg": 0.04091,
   "com_mm": [
     38.4657,
@@ -54,7 +54,7 @@
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 21978,
-  "visual_bytes": 905516,
+  "visual_bytes": 896396,
   "cad_trust_pct": 84,
   "subparts": [
     {
@@ -94,5 +94,5 @@
       "num_elements": 21710
     }
   ],
-  "source_hash": "963013701233ae57cb186e92a9dce98062a071dc9d9959b604f96a3979115cf2"
+  "source_hash": "0f33d3e722f56bdf5578207a53e5a23cf2e6189e174be5cfd930f9e5bd4919b2"
 }

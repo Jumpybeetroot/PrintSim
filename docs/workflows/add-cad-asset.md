@@ -74,9 +74,13 @@ what a correct asset of that category looks like. Compare the image with that li
 - **Toolhead:** add or update the `TOOLHEAD_PRESETS` entry in `src/printsim/schema/printer.py`
   using the formula above, then make the same change in `FALLBACK_TOOLHEAD_PRESETS` in
   `web/src/components/DesignToolheadSection.tsx` (a test compares the two).
-- **Toolhead that re-seats the hotend on one nozzle height** (like the StealthBurner): add
+- **Toolhead that re-seats the hotend on one nozzle height** (StealthBurner, Archetype, EVA 3:
+  one printed mount per hotend, shared ducts): add
   `"hotend_seat": {"nozzle_datum_z_mm": …, "port1_z_max_mm": …}` to its manifest and use the
-  datum as the preset's nozzle Z.
+  datum as the preset's nozzle Z. Put the same entry in the bake's `part_recipe` when the asset
+  has a bake script. A re-bake keeps a rule that is only in the manifest, and a `part_recipe`
+  value wins over it. Measure the datum on a hotend solid in the STEP when there is one. Look for
+  surface-only sub-assemblies too: `root.solids()` does not return them (the EVA 3 hotend).
 - **Hotend that must be turned to face a toolhead feature:** add
   `"standalone_hotend_yaw_deg": {"<hotend id prefix>": 180.0}` to the *toolhead's* manifest.
 - **Hotend:** add the catalog entry; new datasheet values go to PrintDB (`AGENTS.md` §2).

@@ -255,7 +255,12 @@ def _build_delta(
         nodes, members, spec, base_node_id="toolhead", fastener_springs=fastener_springs
     )
     if bkt_delta_kg > 0.0:
-        next(n for n in nodes if n.id == "toolhead").lumped_mass_kg += bkt_delta_kg
+        # The bracket-material mass delta is carriage hardware (it is reported in
+        # `y_carriage_joints_mass_kg`), so it rides on the three tower carriages. It used to be
+        # lumped on the effector, where it lowered the effector modes and made the effector, CoG and
+        # nozzle nodes outweigh `toolhead_moving_mass_kg`.
+        for i in range(3):
+            next(n for n in nodes if n.id == f"c_{i}").lumped_mass_kg += bkt_delta_kg / 3.0
 
     return _b.AssemblyModel(
         spec=spec,

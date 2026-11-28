@@ -28,7 +28,9 @@ gantry:
   x_rail_mount: top
   y_rail_mount: top
   rail_preload: Z1
-  rail_block_type: H
+  # RatRig ships MGN12C (short) carriages on every rail (V-Core 3.0 parts list: "Linear Rail -
+  # MGN12 ... + MGN12C carriage"), and the EVA 3 top mount in the CAD is the mgn12c part.
+  rail_block_type: C
   dual_x_rails: false
   carriage_mass_g: 180
   belt:
@@ -70,8 +72,8 @@ toolhead:
   preset_id: eva3
   name: RatRig EVA 3 + Orbiter 2 + SuperPINDA
   total_mass_g: 390
-  cog_offset_mm: [0, -14, -16]
-  nozzle_offset_mm: [0, -16, -50]
+  cog_offset_mm: [0, -7, 26]
+  nozzle_offset_mm: [0, -28.65, -43.8]
   offset_datum_rail_mount: top
   mount_material: pet_cf_printed
   body_construction: compact_cage

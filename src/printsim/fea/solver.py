@@ -570,15 +570,23 @@ def solve_static_fea(
     spec_gan = assembly.spec.gantry
     is_delta_arch = assembly.spec.architecture == "delta"
     has_th_se = any(se.id == "toolhead_mount" for se in getattr(assembly, "superelements", ()))
-    k_xbeam_val = round((2.0 / c1_xy) * 1e-3, 1) if c1_xy > 1e-12 else None
-    k_rail_car_disp = round(rail_car_k_val, 1) if rail_car_k_val > 1e-9 else None
-    c_body_stage = c_backplate + c_body_s
-    k_body_stage_disp = (
-        round(1.0 / c_body_stage, 1)
-        if c_body_stage > 1e-12
-        else (round(body_k_val, 1) if body_k_val > 1e-9 else None)
-    )
-    k_hotend_disp = round(hotend_k_val, 1) if hotend_k_val > 1e-9 else None
+    # Stage stiffnesses shown beside the shares are the ones the solve REALISED, so the four stages
+    # combine in series to the tip stiffness. The catalogue stage values (`stage_stiff`) are
+    # reference numbers at a fixed lever; the beam chain built from them is 1.5-2.2x stiffer on a
+    # compact lumped toolhead, which let delta_racer report a machine stiffer than its own stages.
+    # `stage_stiff` still decides how the carriage+body compliance splits between rail and body.
+    def _realised_k_n_per_mm(c_xy: float) -> float | None:
+        return (2.0 / c_xy) * 1e-3 if c_xy > 1e-9 * c_xy_tot else None
+
+    k_tip_n_per_mm = (2.0 / max(c_xy_tot, 1e-12)) * 1e-3
+    k_xbeam_real = _realised_k_n_per_mm(c1_xy)
+    k_rail_car_real = _realised_k_n_per_mm(c2_xy * rail_car_frac)
+    k_body_real = _realised_k_n_per_mm(c2_xy * (1.0 - rail_car_frac))
+    k_hotend_real = _realised_k_n_per_mm(c3_xy)
+    k_xbeam_val = round(k_xbeam_real, 1) if k_xbeam_real is not None else None
+    k_rail_car_disp = round(k_rail_car_real, 1) if k_rail_car_real is not None else None
+    k_body_stage_disp = round(k_body_real, 1) if k_body_real is not None else None
+    k_hotend_disp = round(k_hotend_real, 1) if k_hotend_real is not None else None
 
     elastic_sub_causes: list[dict[str, Any]] = [
         {
@@ -679,11 +687,16 @@ def solve_static_fea(
         "hotend_and_nozzle_pct": pct_hot_r,
         "rail_carriage_pct": rail_carriage_pct,
         "toolhead_body_pct": toolhead_body_pct,
-        "effective_tip_stiffness_n_per_mm": round((2.0 / max(c_xy_tot, 1e-12)) * 1e-3, 2),
-        "hotend_stiffness_n_per_mm": round(hotend_k_val, 2),
+        "effective_tip_stiffness_n_per_mm": round(k_tip_n_per_mm, 2),
+        # Realised by the solve (see above); a stage with no measurable share keeps its catalogue value.
+        # `carriage_mount_stiffness_n_per_mm` stays the catalogue Stage 1 value (rail carriage +
+        # backplate at the reference lever): it has no share of its own to be realised against.
+        "hotend_stiffness_n_per_mm": round(k_hotend_real if k_hotend_real is not None else hotend_k_val, 2),
         "carriage_mount_stiffness_n_per_mm": round(car_mount_k_val, 2),
-        "rail_carriage_stiffness_n_per_mm": round(rail_car_k_val, 2),
-        "body_stiffness_n_per_mm": round(body_k_val, 2),
+        "rail_carriage_stiffness_n_per_mm": round(
+            k_rail_car_real if k_rail_car_real is not None else rail_car_k_val, 2
+        ),
+        "body_stiffness_n_per_mm": round(k_body_real if k_body_real is not None else body_k_val, 2),
         "dominant_flex_source": dom_flex_source,
         "effective_cog_offset_mm": eff_cog_mm,
         "nozzle_drop_mm": nozzle_drop_mm,

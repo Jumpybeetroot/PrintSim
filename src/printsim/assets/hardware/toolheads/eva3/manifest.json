@@ -5,24 +5,24 @@
   "name": "RatRig EVA 3 (PET-CF / ASA)",
   "source_cad": "EVA 3 Onshape Assembly (5af1985e8b5d6fb20ee622b9)",
   "source_url": "https://cad.onshape.com/documents/5af1985e8b5d6fb20ee622b9/w/64ab471748be7627dcc5d993/e/154cc3182cd0a0ee76e3be5e",
-  "baked_at": "2026-11-27T15:12:07Z",
+  "baked_at": "2026-11-28T23:10:37Z",
   "reference_material_id": "pet_cf_printed",
   "reference_youngs_modulus_pa": 5200000000.0,
   "reference_density_kg_m3": 1290.0,
   "is_multi_material": false,
   "is_fdm_anisotropic": true,
   "element_type": "Tet4",
-  "num_vertices": 18884,
-  "num_elements": 58780,
-  "num_dofs": 56652,
+  "num_vertices": 17798,
+  "num_elements": 56235,
+  "num_dofs": 53394,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.002802,
-  "mass_kg": 0.154963,
+  "rigid_body_max_freq_hz": 0.002746,
+  "mass_kg": 0.148254,
   "com_mm": [
-    1.5529,
-    -3.6389,
-    -13.0142
+    -0.8348,
+    -6.1943,
+    -11.9249
   ],
   "port0_mm": [
     0.0,
@@ -30,81 +30,85 @@
     0.0
   ],
   "port1_mm": [
-    4.0,
-    -30.08,
-    -42.0
+    0.0,
+    -30.15,
+    -16.8
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 986.391,
-    "ky": 1359.836,
-    "kz": 2945.57
+    "kx": 6359.077,
+    "ky": 7409.136,
+    "kz": 4748.197
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 683.089,
-    "kry": 1170.824,
-    "krz": 1718.434
+    "krx": 1516.674,
+    "kry": 3095.155,
+    "krz": 4780.058
   },
   "fixed_interface_freqs_hz": [
-    408.78,
-    661.74,
-    901.74,
-    969.63,
-    970.89,
-    1036.32
+    892.98,
+    896.57,
+    1101.49,
+    1329.03,
+    1372.67,
+    1521.1
   ],
   "visual_glb": "visual.glb",
-  "visual_triangles": 29990,
-  "visual_bytes": 1129824,
+  "visual_triangles": 29992,
+  "visual_bytes": 1128616,
   "cad_trust_pct": 84,
   "subparts": [
     {
       "id": "carriage_mount_zone",
       "name": "Carriage Mount Zone",
       "material_id": "pet_cf_printed",
-      "mass_g": 81.38,
+      "mass_g": 71.55,
       "com_mm": [
-        1.33,
-        4.37,
-        0.96
+        -0.14,
+        12.57,
+        -7.43
       ],
-      "num_elements": 30869
+      "num_elements": 27172
     },
     {
       "id": "main_chassis",
       "name": "Main Chassis",
       "material_id": "pet_cf_printed",
-      "mass_g": 52.82,
+      "mass_g": 22.29,
       "com_mm": [
-        2.55,
-        -7.89,
-        -26.0
+        0.28,
+        -9.2,
+        -19.09
       ],
-      "num_elements": 20037
+      "num_elements": 8489
     },
     {
       "id": "hotend_mount_zone",
       "name": "Hotend Mount Zone",
       "material_id": "pet_cf_printed",
-      "mass_g": 19.02,
+      "mass_g": 44.35,
       "com_mm": [
-        -0.57,
-        -23.21,
-        -39.05
+        -2.71,
+        -30.8,
+        -21.82
       ],
-      "num_elements": 7213
+      "num_elements": 16842
     },
     {
       "id": "upper_extruder_zone",
       "name": "Upper Extruder Zone",
       "material_id": "pet_cf_printed",
-      "mass_g": 1.74,
+      "mass_g": 10.07,
       "com_mm": [
-        4.82,
-        -35.03,
-        12.33
+        0.0,
+        -24.51,
+        15.58
       ],
-      "num_elements": 661
+      "num_elements": 3732
     }
   ],
-  "source_hash": "479f9613bb4ee7b0f6eb0d3a21bd9ee7111d2f8ab0fdff967c07f154a8a685a1"
+  "source_hash": "432261b75477e03e25806c09ba61d07fe6a7d113ebdec73178da5ca1f59e2521",
+  "hotend_seat": {
+    "nozzle_datum_z_mm": -63.8,
+    "port1_z_max_mm": 3.8
+  }
 }

@@ -36,6 +36,18 @@ COL_STEEL = "#9ca8b8"
 
 # Structural printed EVA 3 core solids (front_universal, back_core_xy, top_endstop_mgn12c,
 # hotend_mosquito, drive_lgx, shroud_chonky, bottom_horns, 40mm_fan_inlet, belt_grabbers, probe_mount)
+# Measured in eva3_orbiter2_rapido.step (2026-11-28). The STEP carries the hotend as a `mosquito`
+# sub-assembly of open surface shells (no solids), so `root.solids()` never returns it:
+#   filament bore / nozzle orifice axis ........ x = 0.0, y = -30.15 (from the bolt-pattern centre)
+#   Mosquito top face (seat) .................... z = -16.8 (printed seat face at -17.0)
+#   nozzle orifice face ......................... z = -63.8 (duct horns -62.6, probe face -62.7)
+# EVA 3 has one printed hotend mount per hotend and common duct horns, so the nozzle height is a
+# fixed datum and the seat moves with hotend length (Mosquito: 47.0 mm).
+PORT0_BOLT_PATTERN_X_FROM_BBOX_CENTRE_MM = 1.5
+HOTEND_SEAT_MM = (0.0, -30.15, -16.8)
+NOZZLE_DATUM_Z_MM = -63.8
+HOTEND_MOUNT_TOP_Z_MM = 3.8  # top of the printed hotend mount: no hotend can seat above it
+
 STRUCTURAL_INDICES = {0, 2, 9, 18, 24, 27, 41, 52, 53, 54, 76, 117, 126}
 ACCENT_INDICES = {0, 2, 18, 24, 52, 53}
 FAN_INDICES = {31, 82}
@@ -83,13 +95,21 @@ def main() -> None:
     root = b3d.import_step(str(STEP_PATH))
     solids = root.solids()
 
-    # Align Port 0 = bottom face center of top_endstop_mgn12c (MGN12C top carriage mount) at (0,0,0)
+    # Port 0 = centre of the MGN12C bolt pattern on the bottom face of top_endstop_mgn12c, at (0,0,0).
+    # The part's bounding box is lopsided (endstop lug), so its centre is 1.5 mm off the bolt
+    # pattern (holes at x = -6 / +9 from the bbox centre); every other part is centred on the pattern.
     bb_top = solids[117].bounding_box()
-    bb_he = solids[76].bounding_box()
-    p0_raw = (0.5 * (bb_top.min.X + bb_top.max.X), 0.5 * (bb_top.min.Y + bb_top.max.Y), bb_top.min.Z)
-    p1_raw = (0.5 * (bb_he.min.X + bb_he.max.X), 0.5 * (bb_he.min.Y + bb_he.max.Y), bb_he.min.Z)
+    p0_raw = (
+        0.5 * (bb_top.min.X + bb_top.max.X) + PORT0_BOLT_PATTERN_X_FROM_BBOX_CENTRE_MM,
+        0.5 * (bb_top.min.Y + bb_top.max.Y),
+        bb_top.min.Z,
+    )
     port0_mm = (0.0, 0.0, 0.0)
-    port1_mm = (round(p1_raw[0] - p0_raw[0], 2), round(p1_raw[1] - p0_raw[1], 2), round(p1_raw[2] - p0_raw[2], 2))
+    # Port 1 = the hotend seat: the downward face of hotend_mosquito (solid 76) that the Mosquito's
+    # top face bolts to with two M2.5 screws, on the filament-bore axis. It used to be the bottom
+    # centre of solid 76's bounding box, which is the lip of the heatsink shroud 25 mm below the
+    # seat and 4 mm off the axis.
+    port1_mm = HOTEND_SEAT_MM
 
     structural_meshes: list[trimesh.Trimesh] = []
     visual_parts: list[VisualPart] = []
@@ -156,6 +176,12 @@ def main() -> None:
             "hotend_port_mm": list(port1_mm),
             "x_rail_mount": "top",
             "multi_piece_bolted": True,
+            "cad_hotend": "Slice Mosquito (surface shells in the STEP, not meshed)",
+            "target_nozzle_tip_z_mm": NOZZLE_DATUM_Z_MM,
+            "hotend_seat": {
+                "nozzle_datum_z_mm": NOZZLE_DATUM_Z_MM,
+                "port1_z_max_mm": HOTEND_MOUNT_TOP_Z_MM,
+            },
         },
         visual_max_triangles=30000,
     )

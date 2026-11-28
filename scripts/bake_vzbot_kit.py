@@ -457,11 +457,19 @@ def bake_front_2wd(parts: list[dict[str, Any]]) -> None:
 
 def bake_xy(parts: list[dict[str, Any]]) -> None:
     for side, sgn, sub in (("left", -1.0, "Y_gantry_printed_-_TS_v50"), ("right", 1.0, "Y_gantry_printed_-_ST_v7")):
-        origin = np.array([X_LEFT_CL if sgn < 0 else X_RIGHT_CL, Y_XBEAM, Z_GANTRY])
         sel = _select(parts, GANTRY + sub)
         # MGN12H Y carriage block riding the inner-face rail (visual only: its ball-raceway
         # compliance is the Hertzian y_car_bearing in the FEA, not part of this CMS body)
         y_block = _select(parts, GANTRY + ("Y_sliding_block_left" if sgn < 0 else "Y_sliding_block_right"))
+        # Each side is centred on its OWN station in Y (the centre of its Y sliding block), not on
+        # the tube's Y_XBEAM. In the vendor STEP the right joint sub-assembly sits 1.74 mm further
+        # +Y than the tube it clamps (block centre Y 60.00 vs 58.26 on the left). With one shared
+        # origin the right pocket's +Y wall fell outside the Y-symmetric port selector, which took
+        # 88 nodes on that wall against 389 on the other and left the right joint 31 % softer in kz
+        # than its mirror twin.
+        y_lo = min(float(p["v"][:, 1].min()) for p in y_block)
+        y_hi = max(float(p["v"][:, 1].max()) for p in y_block)
+        origin = np.array([X_LEFT_CL if sgn < 0 else X_RIGHT_CL, 0.5 * (y_lo + y_hi), Z_GANTRY])
         # Y-carriage pad face: joint face mating the MGN12H block on the inner rail face (X = -/+232)
         x_pad = -232.0 - origin[0] if sgn < 0 else 232.0 - origin[0]
         # CF tube clamp pocket: tube spans |X| <= 220, joint inner face at |X| = 203

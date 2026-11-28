@@ -13,10 +13,16 @@
   ],
   "origin": "MGN12C top carriage mount face (0,0,0)",
   "hotend_port_mm": [
-    4.0,
-    -30.08,
-    -42.0
+    0.0,
+    -30.15,
+    -16.8
   ],
   "x_rail_mount": "top",
-  "multi_piece_bolted": true
+  "multi_piece_bolted": true,
+  "cad_hotend": "Slice Mosquito (surface shells in the STEP, not meshed)",
+  "target_nozzle_tip_z_mm": -63.8,
+  "hotend_seat": {
+    "nozzle_datum_z_mm": -63.8,
+    "port1_z_max_mm": 3.8
+  }
 }

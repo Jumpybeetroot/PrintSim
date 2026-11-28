@@ -5,24 +5,24 @@
   "name": "VzBot 330 Y-Gantry XY-Joint Right",
   "source_cad": "Vz-330_v1.2.zip / Vz-330_WEB v2.step",
   "source_url": "https://github.com/VzBoT3D/VzBoT-Vz330/tree/master/CAD/Full%20Printer",
-  "baked_at": "2026-11-28T15:42:13Z",
+  "baked_at": "2026-11-28T23:16:14Z",
   "reference_material_id": "aluminum_6061_t6",
   "reference_youngs_modulus_pa": 68900000000.0,
   "reference_density_kg_m3": 2700.0,
   "is_multi_material": false,
   "is_fdm_anisotropic": false,
   "element_type": "Tet4",
-  "num_vertices": 12173,
-  "num_elements": 39600,
-  "num_dofs": 36519,
+  "num_vertices": 12301,
+  "num_elements": 40355,
+  "num_dofs": 36903,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.009164,
-  "mass_kg": 0.040771,
+  "rigid_body_max_freq_hz": 0.009895,
+  "mass_kg": 0.041549,
   "com_mm": [
-    -38.3953,
-    2.0246,
-    0.0484
+    -38.5532,
+    0.3095,
+    -0.0125
   ],
   "port0_mm": [
     -23.0,
@@ -35,64 +35,64 @@
     0.0
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 329336.215,
-    "ky": 67123.274,
-    "kz": 48702.89
+    "kx": 372841.478,
+    "ky": 72829.243,
+    "kz": 70565.806
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 21050.703,
-    "kry": 41331.507,
-    "krz": 27886.42
+    "krx": 37630.895,
+    "kry": 49286.123,
+    "krz": 30420.868
   },
   "fixed_interface_freqs_hz": [
-    6530.15,
-    7261.2,
-    9619.53,
-    11660.53,
-    14365.32,
-    17717.76
+    6000.18,
+    6907.25,
+    9674.43,
+    12106.35,
+    17021.0,
+    17320.93
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 21990,
-  "visual_bytes": 903464,
+  "visual_bytes": 903384,
   "cad_trust_pct": 84,
   "subparts": [
     {
       "id": "carriage_mount_zone",
       "name": "Carriage Mount Zone",
       "material_id": "aluminum_6061_t6",
-      "mass_g": 6.61,
+      "mass_g": 6.6,
       "com_mm": [
-        -26.72,
-        1.73,
-        -0.01
+        -26.69,
+        0.0,
+        -0.03
       ],
-      "num_elements": 6257
+      "num_elements": 6240
     },
     {
       "id": "main_chassis",
       "name": "Main Chassis",
       "material_id": "aluminum_6061_t6",
-      "mass_g": 12.03,
+      "mass_g": 11.96,
       "com_mm": [
-        -33.09,
-        1.71,
-        -0.04
+        -33.13,
+        0.01,
+        -0.13
       ],
-      "num_elements": 11848
+      "num_elements": 11785
     },
     {
       "id": "hotend_mount_zone",
       "name": "Hotend Mount Zone",
       "material_id": "aluminum_6061_t6",
-      "mass_g": 22.13,
+      "mass_g": 22.99,
       "com_mm": [
-        -44.77,
-        2.28,
-        0.11
+        -44.78,
+        0.55,
+        0.05
       ],
-      "num_elements": 21495
+      "num_elements": 22330
     }
   ],
-  "source_hash": "e5c47b44d21cf56189d571fd69ff329e702051ee83d4bfc77ac2b7fc7d93e216"
+  "source_hash": "6c213f82ad1d58d13fb222776a0fb1587eeddf88b88ce64d35cb3413481f3620"
 }

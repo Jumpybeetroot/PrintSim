@@ -67,8 +67,8 @@ def test_every_example_satisfies_the_physics_invariants(path: Path):
 
 def test_spec_waivers_are_not_stale():
     """Every waiver for a shipped spec still corresponds to a real failure (the list only shrinks)."""
+    # The seven spec findings of 2026-11-28 were all fixed the same week, so this list may be empty.
     spec_waivers = [w for w in load_waivers() if str(w["target"]).startswith("specs/")]
-    assert spec_waivers, "expected the untriaged spec findings to be recorded"
     by_stem = {p.stem: p for p in EXAMPLES}
     for w in spec_waivers:
         stem = str(w["target"]).split("/", 1)[1]
@@ -149,6 +149,7 @@ def test_a_frequency_that_rises_with_mass_is_caught(monkeypatch):
                 shaper_x=SimpleNamespace(effective_freq_hz=mo.shaper_x.effective_freq_hz * 1.2),
                 shaper_y=mo.shaper_y,
                 fundamental_freq_hz=mo.fundamental_freq_hz,
+                raw_eigen_freqs_hz=mo.raw_eigen_freqs_hz,
             )
         return asm, st, mo
 
@@ -157,6 +158,72 @@ def test_a_frequency_that_rises_with_mass_is_caught(monkeypatch):
     checks = check_perturbation_invariants(spec, "specs/t")
     assert _failed(checks) == {"heavier_toolhead_never_raises_a_frequency"}
     assert "shaper_x_hz" in next(c for c in checks if c.status == "fail").measured
+
+
+def test_an_eigenfrequency_that_rises_with_mass_is_caught_but_a_dropped_mode_is_not(monkeypatch):
+    """The raw spectrum is the law; the filtered "fundamental" may jump when a mode leaves the list."""
+    spec = PrinterSpec.from_yaml(VORON)
+    base_mass = float(spec.toolhead.total_mass_g)
+    real = invariants._solve
+
+    def planted(change):
+        def _planted(s, **kw):
+            asm, st, mo = real(s, **kw)
+            if float(s.toolhead.total_mass_g) > base_mass:
+                raw = list(mo.raw_eigen_freqs_hz)
+                fundamental = mo.fundamental_freq_hz
+                if change == "eigenvalue":
+                    raw[2] *= 1.05
+                else:  # a vertical mode drops out of the reported list: fundamental jumps, spectrum does not
+                    fundamental *= 1.05
+                mo = SimpleNamespace(shaper_x=mo.shaper_x, shaper_y=mo.shaper_y,
+                                     fundamental_freq_hz=fundamental, raw_eigen_freqs_hz=tuple(raw))
+            return asm, st, mo
+        return _planted
+
+    monkeypatch.setattr(invariants, "_solve", planted("eigenvalue"))
+    checks = check_perturbation_invariants(spec, "specs/t")
+    assert _failed(checks) == {"heavier_toolhead_never_raises_a_frequency"}
+    assert "eigen_mode_3_hz" in next(c for c in checks if c.status == "fail").measured
+
+    monkeypatch.setattr(invariants, "_solve", planted("reported_fundamental"))
+    checks = check_perturbation_invariants(spec, "specs/t")
+    assert not _failed(checks)
+    mass_check = next(c for c in checks if c.check == "heavier_toolhead_never_raises_a_frequency")
+    assert "reported_fundamental_hz" in mass_check.measured
+
+
+def test_stage_stiffnesses_shown_beside_the_shares_combine_to_the_tip_stiffness():
+    """Frame + rail + body + hotend in series give the tip stiffness back on a compact lumped toolhead."""
+    from printsim.fea.solver import solve_static_fea
+    from printsim.geometry import build_assembly
+
+    spec = PrinterSpec.from_yaml(next(p for p in EXAMPLES if p.name == "delta_racer.yaml"))
+    flex = solve_static_fea(build_assembly(spec)).toolhead_flex_breakdown
+    subs = {s["id"]: s["stiffness_n_per_mm"] for s in flex["sub_causes"] if s.get("stiffness_n_per_mm")}
+    assert set(subs) == {"x_beam", "rail_carriage", "toolhead_body", "hotend_nozzle"}
+    composed = 1.0 / sum(1.0 / v for v in subs.values())
+    assert composed == pytest.approx(flex["effective_tip_stiffness_n_per_mm"], rel=0.01)
+    # each stage's share is its compliance over the total
+    for sid, key in (("rail_carriage", "rail_carriage_pct"), ("toolhead_body", "toolhead_body_pct")):
+        assert 100.0 * flex["effective_tip_stiffness_n_per_mm"] / subs[sid] == pytest.approx(flex[key], abs=0.3)
+
+
+def test_delta_bracket_material_mass_rides_on_the_tower_carriages():
+    """An aluminium bracket's extra mass is carriage hardware, not effector mass."""
+    from printsim.geometry import build_assembly
+
+    spec = PrinterSpec.from_yaml(next(p for p in EXAMPLES if p.name == "flsun_v400_delta.yaml"))
+    asm = build_assembly(spec)
+    nmap = {n.id: n for n in asm.nodes}
+    effector = sum(nmap[i].lumped_mass_kg for i in ("toolhead", "toolhead_cog", "nozzle_tip"))
+    assert effector == pytest.approx(asm.toolhead_moving_mass_kg, rel=1e-9)
+    plain = spec.model_copy(deep=True)
+    plain.gantry.bracket_material = "abs_printed"
+    nmap_plain = {n.id: n for n in build_assembly(plain).nodes}
+    extra = sum(nmap[f"c_{i}"].lumped_mass_kg - nmap_plain[f"c_{i}"].lumped_mass_kg for i in range(3))
+    assert extra == pytest.approx(asm.x_moving_mass_kg - asm.toolhead_moving_mass_kg - 0.09, abs=1e-9)
+    assert extra > 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -250,9 +317,16 @@ def test_unreadable_spec_is_a_failed_check_not_a_crash(tmp_path):
 SCENE_VZBOT = {"cad_toolhead": True, "port0_from_xbeam_axis_mm": [0, 0, 20],
                "hotend_mount_from_xbeam_axis_mm": [-0.06, -22.36, 15], "nozzle_tip_from_xbeam_axis_mm": [-0.06, -22.36, -54.24],
                "hotend_drop_mm": 69.24, "hotend_yaw_deg": 0}
+# Re-captured 2026-11-28 after the Archetype manifest gained its long-duct nozzle datum (-57.5 mm):
+# the 66 mm Chube now seats at +8.5 mm, the chube_mount seat face in the CAD (was drawn at +13.5).
 SCENE_ARCHETYPE = {"cad_toolhead": True, "port0_from_xbeam_axis_mm": [0, -23, 0],
-                   "hotend_mount_from_xbeam_axis_mm": [0, -44.7, 13.5], "nozzle_tip_from_xbeam_axis_mm": [0, -44.7, -52.5],
+                   "hotend_mount_from_xbeam_axis_mm": [0, -44.7, 8.5], "nozzle_tip_from_xbeam_axis_mm": [0, -44.7, -57.5],
                    "hotend_drop_mm": 66, "hotend_yaw_deg": 0}
+# Captured 2026-11-28 from ratrig_vcore31_300 after the EVA 3 re-bake (Port 1 on the hotend seat,
+# nozzle datum 63.8 mm below the carriage bolt face, which sits 23 mm above this machine's beam axis).
+SCENE_EVA3 = {"cad_toolhead": True, "port0_from_xbeam_axis_mm": [0, 0, 23],
+              "hotend_mount_from_xbeam_axis_mm": [0, -30.15, 13.701], "nozzle_tip_from_xbeam_axis_mm": [0, -30.15, -40.8],
+              "hotend_drop_mm": 54.501, "hotend_yaw_deg": 0}
 SCENE_SB_DRAGON_HF = {"cad_toolhead": True, "port0_from_xbeam_axis_mm": [0, -23, 0],
                       "hotend_mount_from_xbeam_axis_mm": [0.2, -51.9, 1.981], "nozzle_tip_from_xbeam_axis_mm": [0.2, -51.9, -51],
                       "hotend_drop_mm": 52.981, "hotend_yaw_deg": 0}
@@ -283,6 +357,7 @@ def test_real_viewport_placements_match_the_model():
     for scene, spec in (
         (SCENE_VZBOT, _spec_data("vzbot_330_awd")),  # top-mounted carriage
         (SCENE_ARCHETYPE, _spec_data("voron_monolith_awd")),
+        (SCENE_EVA3, _spec_data("ratrig_vcore31_300")),  # top-mounted, fixed nozzle datum
         (SCENE_MICROWAVED_TRICORN, _spec_data("corexy_voron_style", "microwaved_bowden", "tricorn_long")),
     ):
         result = check(_scene(scene), spec)

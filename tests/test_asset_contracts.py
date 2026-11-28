@@ -383,3 +383,30 @@ def test_cad_parts_names_the_sub_mesh_that_overshoots_a_port():
     sock = next(p for p in payload["parts"] if "sock" in p["name"])
     assert sock["below_port1_mm"] == pytest.approx(7.47, abs=0.05)
     assert CliRunner().invoke(app, ["cad", "parts", "hotends/does_not_exist"]).exit_code == 1
+
+
+def test_rebake_keeps_placement_rules_added_to_a_manifest():
+    """`hotend_seat` and hotend yaw rules are not derived from the mesh, so a re-bake must keep them."""
+    from printsim.cad_assets.baker import MANIFEST_PLACEMENT_KEYS, placement_rules_for_manifest
+
+    seat = {"nozzle_datum_z_mm": -51.0, "port1_z_max_mm": 10.6}
+    yaw = {"tricorn_": 180.0}
+    previous = {"asset_id": "x", "mass_kg": 0.1, "hotend_seat": seat, "standalone_hotend_yaw_deg": yaw}
+    assert set(MANIFEST_PLACEMENT_KEYS) == {"hotend_seat", "standalone_hotend_yaw_deg"}
+    # carried over from the manifest already on disk
+    assert placement_rules_for_manifest({"origin": "face"}, previous) == {
+        "hotend_seat": seat,
+        "standalone_hotend_yaw_deg": yaw,
+    }
+    # the bake's own part_recipe wins over what is on disk
+    new_seat = {"nozzle_datum_z_mm": -57.5, "port1_z_max_mm": 15.0}
+    assert placement_rules_for_manifest({"hotend_seat": new_seat}, previous)["hotend_seat"] == new_seat
+    # nothing declared anywhere: nothing written, and nothing else leaks across
+    assert placement_rules_for_manifest(None, None) == {}
+    assert placement_rules_for_manifest({}, {"mass_kg": 0.1}) == {}
+
+    # every shipped manifest that declares a seat rule is honoured by its preset (the gate checks
+    # the numbers; this pins that the three toolheads with a fixed nozzle datum still declare one)
+    for asset_id in ("stealthburner", "stealthburner_tap", "archetype_cpap", "eva3"):
+        manifest = contracts.read_manifest("toolheads", asset_id)
+        assert "nozzle_datum_z_mm" in manifest["hotend_seat"], asset_id

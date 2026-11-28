@@ -106,5 +106,9 @@
       "num_elements": 8686
     }
   ],
-  "source_hash": "25758e81c3387702260e776062e0e97790ae94870e1aa14225109b8785af5f89"
+  "source_hash": "25758e81c3387702260e776062e0e97790ae94870e1aa14225109b8785af5f89",
+  "hotend_seat": {
+    "nozzle_datum_z_mm": -57.5,
+    "port1_z_max_mm": 15.0
+  }
 }
