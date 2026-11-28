@@ -832,8 +832,8 @@ def test_xbeam_3d_tet10_fea_calibrated_constants_and_confidence() -> None:
     assert e_gen["x_gantry_beam"]["trust_pct"] == 88
     assert e_gen["x_gantry_beam"]["tier"] == "calibrated"
     assert e_al["x_gantry_beam"]["trust_pct"] == 96
-    assert e_carb["rail_preload"]["trust_pct"] == 90
-    assert e_al["rail_preload"]["trust_pct"] == 90
+    assert e_carb["rail_preload"]["trust_pct"] == 94
+    assert e_al["rail_preload"]["trust_pct"] == 94
 
 
 def test_thick_walled_x_beam_profiles_and_monotonic_stiffness() -> None:

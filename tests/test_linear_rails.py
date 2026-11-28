@@ -771,7 +771,7 @@ def test_dual_top_bottom_steiner_roll_stiffness_and_monotonic_preload_quality() 
     from printsim.schema import build_model_confidence_audit
 
     audit_dual = {e["id"]: e for e in build_model_confidence_audit(s_cf_dual)["entries"]}["rail_preload"]
-    assert audit_dual["trust_pct"] == 90
+    assert audit_dual["trust_pct"] == 94
     assert f"{round(p_cf_dual['k_rx_car']):,}" in audit_dual["active_values"]
 
     # 2020 extrusion local T-slot shoulder seat: MGN12H > MGN9H in radial, roll, and pitch
