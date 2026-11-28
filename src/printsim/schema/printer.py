@@ -641,13 +641,38 @@ CORNER_JOINT_IWAN_DAMPING: dict[str, float] = {
     "blind_joint": 0.003,
     "l_bracket": 0.005,
 }
-RAIL_PRELOAD_FRACTIONS: dict[str, float] = {
+# HIWIN MG/MGN 2-row miniature linear guideway preload fractions (Table 3.75: ZF 4-10 um backlash,
+# Z0 0-3 um reduced play / very light preload, Z1 0-0.02 Cdyn; ZA/ZB heavier user-selected tiers).
+RAIL_PRELOAD_FRACTIONS_MG: dict[str, float] = {
+    "ZF": 0.002,
+    "Z0": 0.0078,
+    "Z1": 0.0172,
+    "ZA": 0.045,
+    "ZB": 0.080,
+}
+# HIWIN HG/QH 4-row heavy-load linear guideway preload fractions (Table 3.3: Z0 0-0.02 Cdyn,
+# ZA 0.05-0.07 Cdyn, ZB > 0.1 Cdyn; ZF/Z1 interpolated for compatibility).
+RAIL_PRELOAD_FRACTIONS_HG: dict[str, float] = {
     "ZF": 0.002,
     "Z0": 0.010,
-    "Z1": 0.030,
+    "Z1": 0.025,
     "ZA": 0.060,
-    "ZB": 0.100,
+    "ZB": 0.120,
 }
+# Default preload fraction lookup (MG miniature series; use ``rail_preload_fraction`` for series-aware lookup).
+RAIL_PRELOAD_FRACTIONS: dict[str, float] = dict(RAIL_PRELOAD_FRACTIONS_MG)
+
+
+def rail_preload_fraction(rail_profile_id: str, preload: str) -> float:
+    """Return catalog preload fraction ``F_p / C_dyn`` for MG (2-row) vs HG/4-row linear guideways."""
+    key = (rail_profile_id or "").lower().strip()
+    pre = (preload or "Z1").upper().strip()
+    table = (
+        RAIL_PRELOAD_FRACTIONS_HG
+        if (key.startswith("hgh") or key.startswith("hgw") or key.startswith("steel_rod_"))
+        else RAIL_PRELOAD_FRACTIONS_MG
+    )
+    return float(table.get(pre, table["Z1"]))
 BEARING_RADIAL_PLAY_UM: dict[str, float] = {
     "C2": 3.5,
     "CN": 7.5,

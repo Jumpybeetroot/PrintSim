@@ -38,9 +38,9 @@ EXAMPLES_DIR = Path(__file__).resolve().parents[1] / "examples"
 def test_a01_y_inertial_load_includes_hotend_mass() -> None:
     """Verify solver and sensitivity Y inertial load shares use toolhead_moving_mass_kg (with hotend)."""
     for yaml_name, expected_approx_um, expect_larger in (
-        ("corexy_voron_style.yaml", 5.68, False),  # CAD StealthBurner CW2 + 3D CAD Voron Stock ABS XY-joint CMS + Huth/VDI bolted seams + lever-arm Y-carriage bearings + hotend mass
-        # 27.09 since the inner-rail Y-carriage bearing became rigid-body invariant (was 26.64 with one shared lever arm)
-        ("vzbot_330_awd.yaml", 27.09, True),  # Official VzBot: CAD CNC Vz-Printhead CMS (+13.4 mm CoG T-branch, -54.2 mm nozzle) on top MGN9H / 20x20x1 CF tube + CAD VzBot CNC XY-joint & corner-mount CMS + raceway-pivot inner MGN12H Y carriages + 6 mm belts at 20k accel
+        ("corexy_voron_style.yaml", 6.28, False),  # CAD StealthBurner CW2 + 3D CAD Voron Stock ABS XY-joint CMS + Huth/VDI bolted seams + HIWIN Table 3.77 MGN carriage bearings + hotend mass
+        # 25.01 since HIWIN Table 3.77 MGN carriage recalibration (seesaw CoG/nozzle roll on top MGN9H; was 27.09)
+        ("vzbot_330_awd.yaml", 25.01, True),  # Official VzBot: CAD CNC Vz-Printhead CMS (+13.4 mm CoG T-branch, -54.2 mm nozzle) on top MGN9H / 20x20x1 CF tube + CAD VzBot CNC XY-joint & corner-mount CMS + raceway-pivot inner MGN12H Y carriages + 6 mm belts at 20k accel
     ):
         spec = PrinterSpec.from_yaml(EXAMPLES_DIR / yaml_name)
         asm = build_assembly(spec)

@@ -124,11 +124,11 @@ def test_hollow_mgn12_lighter_and_slightly_softer_raceway() -> None:
     car_hollow = hertzian_rail_carriage_stiffness("mgn12_hollow_rail", preload="Z1", block_type="H")
 
     assert car_hollow["block_mass_g"] == pytest.approx(car_solid["block_mass_g"], rel=1e-9)
-    # 3D Tet10 C-channel backing: lateral k_yy drops ~20-21% (portal-frame leg sway),
-    # while vertical k_zz and roll k_rx drop ~3.5-4.5% in series with Hertzian + skirt compliance.
-    assert 0.75 < (car_hollow["k_yy_n_m"] / car_solid["k_yy_n_m"]) < 0.85
-    assert 0.93 < (car_hollow["k_zz_n_m"] / car_solid["k_zz_n_m"]) < 0.99
-    assert 0.93 < (car_hollow["k_rx_nm_rad"] / car_solid["k_rx_nm_rad"]) < 0.99
+    # 3D Tet10 C-channel backing (784 N/um) in series with HIWIN Table 3.77 MGN12H Z1 (~79 N/um):
+    # lateral k_yy drops ~9% (portal-frame leg sway), while vertical k_zz and roll k_rx drop ~1-2%.
+    assert 0.88 < (car_hollow["k_yy_n_m"] / car_solid["k_yy_n_m"]) < 0.94
+    assert 0.96 < (car_hollow["k_zz_n_m"] / car_solid["k_zz_n_m"]) < 0.998
+    assert 0.96 < (car_hollow["k_rx_nm_rad"] / car_solid["k_rx_nm_rad"]) < 0.998
 
     spec_solid = _load_preset("monolith_sheet_metal_v2.yaml")
     spec_solid.gantry.x_rail_profile = "mgn12_rail"

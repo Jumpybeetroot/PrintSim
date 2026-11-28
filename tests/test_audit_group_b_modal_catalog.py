@@ -350,7 +350,11 @@ def test_b14_feet_sprung_receptance_no_fixed_45hz_penalty() -> None:
         assert 0.90 <= ratio <= 1.15
     assert (
         mods["paver_on_foam"].mounting_dynamics["x"]["frame_recoil_ratio"]
-        < mods["rubber_feet"].mounting_dynamics["x"]["frame_recoil_ratio"]
+        < mods["anti_vib_pads"].mounting_dynamics["x"]["frame_recoil_ratio"]
+    )
+    assert (
+        mods["paver_on_foam"].mounting_dynamics["x"]["retained_mount_compliance_um_per_n"]
+        < mods["rubber_feet"].mounting_dynamics["x"]["retained_mount_compliance_um_per_n"]
     )
     assert mods["rigid_bolted"].mounting_dynamics is None
 

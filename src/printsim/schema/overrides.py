@@ -582,11 +582,11 @@ def resolve_gantry_bracket(spec: PrinterSpec) -> dict[str, Any]:
 
 
 def resolve_rail_preload(spec: PrinterSpec) -> dict[str, Any]:
-    """Resolve linear rail Hertzian ball preload fraction (Q / C)."""
+    """Resolve linear rail Hertzian ball preload fraction (Q / C) for MG vs HG series."""
     from printsim.schema import printer as _p
 
     pre_key = spec.gantry.rail_preload.upper()
-    base_frac = float(_p.RAIL_PRELOAD_FRACTIONS.get(pre_key, 0.030))
+    base_frac = float(_p.rail_preload_fraction(spec.gantry.x_rail_profile, pre_key))
     ov = spec.model_overrides.rail_preload
     eff_frac = float(ov.preload_fraction) if ov.preload_fraction is not None else base_frac
     return {
@@ -2319,12 +2319,13 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
             name="Linear Rails & Hertzian Carriage",
             active_selection=rail_sel,
             active_values=rail_vals,
-            trust_pct=90,
+            trust_pct=94,
             override_group="rail_preload",
             basis=(
-                "HIWIN Gothic-arch Hertzian elliptical contact + Hung et al. (2011) 15% carriage-skirt compliance, "
-                "official HIWIN MGN/HGW block catalog masses, and 3D Tet10 continuum FEA calibration of "
-                "2020 T-slot/CF rail-seat compliance and dual-rail Steiner roll coupling."
+                "Exact Hertzian elliptical ball-raceway contact (F2(f=0.525)=0.8906) calibrated against "
+                "HIWIN MG Table 3.75/3.77 (2-row Gothic arch) and HG Table 3.3/3.5 (4-row circular arc) "
+                "radial rigidity, HIWIN Table 3.76 M0X/C0 roll half-spans & block masses, and 3D Tet10 "
+                "continuum FEA C-block steel saddle and dual-rail Steiner roll compliance."
             ),
             caveat="Depends on actual factory ball-preload interference tolerance, rail mounting flatness, and grease state.",
         ),

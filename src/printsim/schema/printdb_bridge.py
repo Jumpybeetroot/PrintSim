@@ -235,10 +235,12 @@ def hydrate_rail_catalog(
     """Overlay PrintDB linear rail specs & Tet10 carriage saddle compliance onto rail catalogs."""
     # Map each rail profile key -> (short_c_id, long_h_id)
     mapping: dict[str, tuple[str | None, str | None]] = {
+        "mgn7_rail": (None, "components/linear_rails/hiwin-mgn7h"),
         "mgn9_rail": ("components/linear_rails/hiwin-mgn9c", "components/linear_rails/hiwin-mgn9h"),
         "mgn12_rail": ("components/linear_rails/hiwin-mgn12c", "components/linear_rails/hiwin-mgn12h"),
         "mgn15_rail": ("components/linear_rails/hiwin-mgn15c", "components/linear_rails/hiwin-mgn15h"),
-        "hgh15_rail": ("components/linear_rails/hiwin-hgh15ca", None),
+        # HIWIN HG size 15 only offers CA (no factory HGH15HA long block); mirror CA onto H slot.
+        "hgh15_rail": ("components/linear_rails/hiwin-hgh15ca", "components/linear_rails/hiwin-hgh15ca"),
         "steel_rod_8mm": ("components/linear_rails/misumi-lm8uu-8mm-rod", None),
         "steel_rod_10mm": ("components/linear_rails/misumi-lm10uu-10mm-rod", None),
         "steel_rod_12mm": ("components/linear_rails/misumi-lm12uu-12mm-rod", None),
@@ -261,6 +263,17 @@ def hydrate_rail_catalog(
                 c_c = float(raw_c["dynamic_load_n"])
             if raw_h and raw_h.get("dynamic_load_n") is not None:
                 c_h = float(raw_h["dynamic_load_n"])
+            if raw_c and raw_c.get("effective_block_length_mm") is not None:
+                l1_c = float(raw_c["effective_block_length_mm"]) * 1e-3
+            if raw_h and raw_h.get("effective_block_length_mm") is not None:
+                l1_h = float(raw_h["effective_block_length_mm"]) * 1e-3
+            r_y_vals = [
+                float(raw["roll_half_span_mm"]) * 1e-3
+                for raw in (raw_c, raw_h)
+                if raw and raw.get("roll_half_span_mm") is not None
+            ]
+            if r_y_vals:
+                r_y = sum(r_y_vals) / len(r_y_vals)
             carriage_catalog[key] = (d_b, r_y, n_rows, l1_c, c_c, l1_h, c_h, seal_drag)
 
     if saddle_stiffness_tet10 is not None:

@@ -41,8 +41,11 @@ from printsim.schema.printer import (
     CORNER_JOINT_BASE_2020,
     CORNER_JOINT_IWAN_DAMPING,
     RAIL_PRELOAD_FRACTIONS,
+    RAIL_PRELOAD_FRACTIONS_HG,
+    RAIL_PRELOAD_FRACTIONS_MG,
     RAIL_QUALITY_CATALOG,
     BeltSpec,
+    rail_preload_fraction,
 )
 
 if TYPE_CHECKING:
@@ -54,19 +57,25 @@ _G_ACC = _get_printdb_const(
 )
 
 # HIWIN MGN / HGH catalog parameters: (ball_d_m, row_half_pitch_m, n_rows, L1_C_m, C_C_n, L1_H_m, C_H_n, seal_drag_n)
-# row_half_pitch_m = W_R / 2 (actual ball-track lateral half-span matching HIWIN static roll moment M_R / C_0:
-# MGN9: 4.5 mm, MGN12: 6.0 mm, MGN15: 7.5 mm, HGH15: 7.5 mm). Vertical stiffness k_zz already includes the
-# 45 deg contact-angle projection, so multiplying by r_y**2 must NOT project by sin(45 deg) a second time.
+# Sources: HIWIN Linear Guideways Catalog GW-11-5-EN-2207-K / GW-11-7-EN-2401-K Tables 3.3, 3.5, 3.75–3.77.
+# - row_half_pitch_m matches HIWIN Table 3.76 static roll moment ratio M_0X / C_0:
+#   MGN07: 3.8 mm (4.7/1245=3.78, 7.64/1960=3.90), MGN09: 4.75 mm (11.76/2550=4.61, 19.6/4020=4.88),
+#   MGN12: 6.5 mm (25.48/3920=6.50, 38.22/5880=6.50), MGN15: 8.1 mm (45.08/5590=8.06, 73.5/9110=8.07).
+#   Vertical stiffness k_zz already includes the 45 deg contact-angle projection, so multiplying by r_y**2
+#   must NOT project by sin(45 deg) a second time.
+# - HGH15: HIWIN HG dimension table only offers HGH15CA at size 15 (no factory HA long block; HA starts at
+#   size 20). Both C and H slots map to HGH15CA (L1 = 39.4 mm, C_dyn = 14,700 N @ 50 km [11,380 N @ 100 km],
+#   C_0 = 23,470 N, mass = 180 g).
 _RAIL_CARRIAGE_CATALOG: dict[str, tuple[float, float, int, float, float, float, float, float]] = {
-    "mgn7_rail": (1.191e-3, 0.0035, 2, 0.0135, 980.0, 0.0218, 1370.0, 0.22),
-    "mgn9_rail": (1.588e-3, 0.0045, 2, 0.0189, 1860.0, 0.0289, 2550.0, 0.35),
-    "mgn9_pocketed_rail": (1.588e-3, 0.0045, 2, 0.0189, 1860.0, 0.0289, 2550.0, 0.35),
-    "mgn12_rail": (2.381e-3, 0.0060, 2, 0.0217, 2840.0, 0.0324, 3920.0, 0.50),
-    "mgn12_hollow_rail": (2.381e-3, 0.0060, 2, 0.0217, 2840.0, 0.0324, 3920.0, 0.50),
-    "mgn12_pocketed_rail": (2.381e-3, 0.0060, 2, 0.0217, 2840.0, 0.0324, 3920.0, 0.50),
-    "mgn15_rail": (3.175e-3, 0.0075, 2, 0.0267, 4610.0, 0.0434, 6370.0, 0.75),
-    "mgn15_pocketed_rail": (3.175e-3, 0.0075, 2, 0.0267, 4610.0, 0.0434, 6370.0, 0.75),
-    "hgh15_rail": (3.175e-3, 0.0075, 4, 0.0394, 11380.0, 0.0568, 14700.0, 1.20),
+    "mgn7_rail": (1.191e-3, 0.0038, 2, 0.0135, 980.0, 0.0218, 1370.0, 0.22),
+    "mgn9_rail": (1.588e-3, 0.00475, 2, 0.0189, 1860.0, 0.0299, 2550.0, 0.35),
+    "mgn9_pocketed_rail": (1.588e-3, 0.00475, 2, 0.0189, 1860.0, 0.0299, 2550.0, 0.35),
+    "mgn12_rail": (2.381e-3, 0.0065, 2, 0.0217, 2840.0, 0.0324, 3720.0, 0.50),
+    "mgn12_hollow_rail": (2.381e-3, 0.0065, 2, 0.0217, 2840.0, 0.0324, 3720.0, 0.50),
+    "mgn12_pocketed_rail": (2.381e-3, 0.0065, 2, 0.0217, 2840.0, 0.0324, 3720.0, 0.50),
+    "mgn15_rail": (3.175e-3, 0.0081, 2, 0.0267, 4610.0, 0.0434, 6370.0, 0.75),
+    "mgn15_pocketed_rail": (3.175e-3, 0.0081, 2, 0.0267, 4610.0, 0.0434, 6370.0, 0.75),
+    "hgh15_rail": (3.175e-3, 0.0075, 4, 0.0394, 14700.0, 0.0394, 14700.0, 1.20),
     # Round linear ball bushings (LM8UU/LM10UU/LM12UU & LUU long equivalent baseline)
     "steel_rod_8mm": (1.588e-3, 0.0040, 4, 0.0170, 265.0, 0.0240, 420.0, 0.40),
     "steel_rod_10mm": (1.984e-3, 0.0050, 4, 0.0200, 372.0, 0.0290, 588.0, 0.45),
@@ -103,8 +112,8 @@ _CARRIAGE_SADDLE_STIFFNESS_TET10: dict[tuple[str, str], tuple[float, float, floa
     ("mgn15_rail", "C"): (1276.2e6, 1496.1e6, 86935.0, 95957.0, 102676.0),
     ("mgn15_rail", "H"): (1859.5e6, 2261.3e6, 132976.0, 332985.0, 285707.0),
     ("hgh15_rail", "C"): (1160.2e6, 2146.4e6, 206196.0, 328037.0, 199830.0),
-    # HGH15HA long block (L1 = 56.8 mm vs 39.4 mm CA): scaled linearly in yy/zz/rx and by L1^2 in ry/rz
-    ("hgh15_rail", "H"): (1672.5e6, 3094.3e6, 297254.0, 681868.0, 415373.0),
+    # HIWIN HG size 15 only offers HGH15CA (L1 = 39.4 mm; no factory HGH15HA long block): mirror CA saddle.
+    ("hgh15_rail", "H"): (1160.2e6, 2146.4e6, 206196.0, 328037.0, 199830.0),
     # Misumi LMxUU / LMxLUU hardened bearing-steel cylindrical sleeves in clamped pillow housing
     # (axisymmetric yy == zz, ry == rz; closed cylinder has <0.1% structural sleeve compliance share)
     ("steel_rod_8mm", "C"): (55635.0e6, 55635.0e6, 1.0e9, 1428106.0, 1428106.0),
@@ -207,21 +216,18 @@ RAIL_RADIAL_CLEARANCE_UM_TABLE: dict[str, dict[str, float]] = {
 def _profiled_rail_c_hertz(d_b_m: float, e_star_pa: float, conformity_f: float) -> float:
     """Compute single-contact Hertzian compliance constant c_hertz (m / N^(2/3)) vs groove conformity f.
 
-    Follows NSK Technical Report CAT. No. E728 §5.2 & §5.4 and Harris & Kotzalas (2006):
-    straight-raceway transverse groove radius r_g = f * d_b gives equivalent radius
-    R_e(f) = (d_b / 2) * sqrt(f / (2*f - 1)), calibrated to baseline f = 0.525 (R_e = d_b*sqrt(5.25)/2
-    with elliptical factor F2 = 0.68).
+    Follows Johnson (1985) *Contact Mechanics* §4.2, NSK Technical Report CAT. No. E728 §5.2 & §5.4,
+    and Harris & Kotzalas (2006): a ball of diameter ``d_b`` on a straight transverse groove of radius
+    ``r_g = f * d_b`` has relative principal radii ``R' = d_b / 2`` and ``R'' = f * d_b / (2f - 1)``,
+    giving equivalent radius ``R_e(f) = sqrt(R' * R'') = d_b * sqrt(f / (2 * (2*f - 1)))`` and exact
+    elliptical approach factor ``F2(f)`` solved from the complete elliptic integrals ``K(e), E(e)``
+    (``F2 = 0.890607`` at ``f = 0.525``, ``0.8326`` at ``0.510``, ``0.9282`` at ``0.550``).
     """
     f_clamped = min(max(float(conformity_f), 0.505), 0.65)
-    # Match exact existing f=0.525 baseline c_hertz while varying physically with conformity f
-    r_e_ref = d_b_m * math.sqrt(5.25)
-    c_ref = ((9.0 / (16.0 * r_e_ref * (e_star_pa**2))) ** (1.0 / 3.0)) * 0.68
-    if abs(f_clamped - 0.525) < 1e-9:
-        return c_ref
-    ratio_re = math.sqrt((f_clamped / (2.0 * f_clamped - 1.0)) / (0.525 / (2.0 * 0.525 - 1.0)))
-    # Harris & Kotzalas elliptical integral F2 scales gently with osculation ratio (2f - 1)
-    ratio_f2 = ((2.0 * f_clamped - 1.0) / 0.050) ** 0.095
-    return c_ref * (ratio_re ** (-1.0 / 3.0)) * ratio_f2
+    r_e = d_b_m * math.sqrt(f_clamped / (2.0 * (2.0 * f_clamped - 1.0)))
+    # Power-law match to exact Hertzian elliptic-integral factor F2(f) (<0.6% error over f in [0.510, 0.550])
+    f2 = 0.890607 * (((2.0 * f_clamped - 1.0) / 0.050) ** 0.068)
+    return ((9.0 / (16.0 * r_e * (e_star_pa**2))) ** (1.0 / 3.0)) * f2
 
 
 def _rail_grade_ball_sharing(
@@ -235,10 +241,11 @@ def _rail_grade_ball_sharing(
 ) -> tuple[float, float]:
     """Compute preload-dependent Hertzian ball-sharing stiffness ratio and active ball fraction.
 
-    Integrates local Hertzian tangent stiffness k_i ~ delta_i^(1/2) / c_hertz across n_b balls
-    whose diameter + raceway grinding scatter spans [-ball_tol_um, +ball_tol_um] (ISO 3290
-    G5/G10/G16/G28-G40), shifted by the grade's radial clearance bias projected onto the 45-deg
-    contact normal. Normalized to the HIWIN Grade C/H baseline so `hiwin_genuine` returns 1.000.
+    Integrates local Hertzian tangent stiffness ``k_i = (3/2) * delta_i^(1/2) / (2 * c_hertz)^(3/2)``
+    (scaling as ``delta_i^(1/2) / c_hertz^(3/2)`` so fixed-load stiffness scales as ``1 / c_hertz``)
+    across ``n_b`` balls whose diameter + raceway grinding scatter spans ``[0, ball_tol_um]``
+    (ISO 3290 G5/G10/G16/G28-G40), shifted by the grade's radial clearance bias projected onto the
+    45-deg contact normal. Normalized to the HIWIN Grade C/H baseline so ``hiwin_genuine`` returns 1.000.
     """
     sin45 = math.sin(math.radians(45.0))
     # Nominal double-contact (rail + carriage) Hertzian elastic approach per ball (um)
@@ -264,7 +271,7 @@ def _rail_grade_ball_sharing(
                 # At least 2 tightest balls seat under external radial/moment working load
                 n_act += 1
                 k_sum += math.sqrt(d_floor)
-        return (k_sum / max(c_h, 1e-18)), (n_act / max(n_b, 1))
+        return (k_sum / (max(c_h, 1e-18) ** 1.5)), (n_act / max(n_b, 1))
 
     k_grade, active_frac = _sum_k_and_active(
         delta0_grade_um, ball_tol_um, clearance_bias_um, c_hertz_grade
@@ -307,7 +314,7 @@ def hertzian_rail_carriage_stiffness(
     f_pre = (
         float(preload_fraction_override)
         if preload_fraction_override is not None
-        else _PRELOAD_FRACTION.get(pre_key, 0.030)
+        else rail_preload_fraction(key, pre_key)
     )
 
     qual_key = str(rail_quality).lower().strip() if rail_quality else "hiwin_genuine"
@@ -345,15 +352,18 @@ def hertzian_rail_carriage_stiffness(
         c_hertz_grade = _profiled_rail_c_hertz(d_b, e_star, conformity_f)
 
     def _raw_hertz_radial(f_frac: float) -> float:
-        q_ball = max((f_frac * c_dyn) / (n_rows * n_b * sin_alpha), 0.15)
+        # Internal radial preload F_p = f_frac * C_dyn is balanced by 2 opposing rows
+        # (2 upper vs 2 lower rows in 4-row HG/bushing; 2 side rows in 2-row Gothic-arch MGN).
+        q_ball = max((f_frac * c_dyn) / (2.0 * n_b * sin_alpha), 0.15)
         k_n = (1.5 / c_hertz_base) * (q_ball ** (1.0 / 3.0))
-        # B-12: Each ball has two contacts in series (k_n/2).
-        # 2-row Gothic arch (mgn*, n_rows=2): 4-pt contact has 2 active diagonals -> 0.5 * n_rows = 1.0
-        # 4-row circular-arc (hgh15, steel_rod_*, n_rows=4): 2-pt contact per row -> 0.25 * n_rows = 1.0
-        row_factor = 0.25 * n_rows if n_rows >= 4 else 0.5 * n_rows
+        # Each ball has 2 contacts in series (0.5 * k_n) projected onto radial/lateral via
+        # sin^2(45 deg) = 0.5 -> 0.25 * k_n per ball per active row:
+        # - 2-row Gothic arch (mgn*, n_rows=2): 2 loaded rows -> 0.50 * n_b * k_n (matches HIWIN Table 3.77)
+        # - 4-row circular arc (hgh15, steel_rod_*, n_rows=4): 4 preloaded rows -> 1.00 * n_b * k_n (Table 3.5)
+        row_factor = 0.25 * n_rows
         return row_factor * n_b * k_n
 
-    q_ball_op = max((f_pre * c_dyn) / (n_rows * n_b * sin_alpha), 0.15)
+    q_ball_op = max((f_pre * c_dyn) / (2.0 * n_b * sin_alpha), 0.15)
     grade_ratio, active_ball_frac = _rail_grade_ball_sharing(
         n_b=n_b,
         q_ball_n=q_ball_op,
@@ -376,8 +386,9 @@ def hertzian_rail_carriage_stiffness(
     k_hertz_raw *= stiffness_mult
 
     # Pure Hertzian ball-raceway contact stiffnesses before steel saddle compliance
+    # (45-deg 4-way equal-load contact is isotropic; yy vs zz anisotropy comes from the Tet10 C-block saddle)
     k_hertz_yy = k_hertz_raw
-    k_hertz_zz = k_hertz_raw * (1.05 if (n_rows == 4 and not is_rod_bushing) else 1.0)
+    k_hertz_zz = k_hertz_raw
     k_hertz_rx = k_hertz_zz * (r_y**2)
     k_hertz_ry = k_hertz_zz * ((l1**2) / 12.0)
     k_hertz_rz = k_hertz_yy * ((l1**2) / 12.0)
@@ -602,16 +613,24 @@ def y_carriage_lever_arm_m(
     y_mount: str,
     side: str,
 ) -> tuple[float, float, float]:
-    """Return physical raceway-to-bolt-face lever-arm vector (m) for a Y-axis linear rail carriage."""
+    """Return vector ``p_raceway - p_bolt_face`` (m) from carriage bolt face to ball raceway.
+
+    Matches ``fastener_spring_matrices`` where the 6-DOF contact sits at ``node + offset_vec``:
+    - ``top`` mount: carriage bolt face sits ``+arm_m`` above raceway -> raceway is at ``(0, 0, -arm_m)``.
+    - ``bottom`` mount: carriage bolt face hangs ``-arm_m`` below raceway -> raceway is at ``(0, 0, +arm_m)``.
+    - ``inner`` mount: carriage bolt face sits inboard of raceway -> raceway is outboard
+      (``(-arm_m, 0, 0)`` on left, ``(+arm_m, 0, 0)`` on right; overridden by explicit
+      ``p_car - p_rail`` rigid arm in ``_build_y_carriage_bearing_superelement``).
+    """
     key = rail_profile_id.lower().strip()
     if key in ("mgn7", "mgn9", "mgn12", "mgn15", "hgh15"):
         key = f"{key}_rail"
     _, _, _, arm_m = _RAIL_BOLT_PATTERN_M.get(key, _RAIL_BOLT_PATTERN_M["mgn12_rail"])
     if y_mount == "inner":
-        return (arm_m if side == "l" else -arm_m, 0.0, 0.0)
+        return (-arm_m if side == "l" else arm_m, 0.0, 0.0)
     if y_mount == "bottom":
-        return (0.0, 0.0, -arm_m)
-    return (0.0, 0.0, arm_m)
+        return (0.0, 0.0, arm_m)
+    return (0.0, 0.0, -arm_m)
 
 
 def _huth_vdi_bolted_pad_stiffness(

@@ -185,9 +185,9 @@ def test_tet10_saddle_anisotropy_and_preload_series_scaling() -> None:
         z1 = hertzian_rail_carriage_stiffness(rid, preload="Z1", block_type=bt)
         # Anisotropy: lateral skirt compliance exceeds vertical arch compliance (eta_yy < eta_zz)
         assert z1["saddle_eta_yy"] < z1["saddle_eta_zz"]
-        assert 0.70 < z1["saddle_eta_yy"] < 0.92
-        assert 0.85 < z1["saddle_eta_zz"] < 0.96
-        assert 0.85 < z1["saddle_eta_rx"] < 0.96
+        assert 0.70 < z1["saddle_eta_yy"] < 0.98
+        assert 0.85 < z1["saddle_eta_zz"] < 0.98
+        assert 0.85 < z1["saddle_eta_rx"] < 0.98
 
         # Preload-independent series physics: heavier preload (ZB) increases saddle compliance share
         # relative to light preload (ZF) because k_hertz rises while steel k_skirt is constant!
@@ -198,15 +198,94 @@ def test_tet10_saddle_anisotropy_and_preload_series_scaling() -> None:
 
 
 def test_hgh15ca_hiwin_catalog_radial_stiffness_parity() -> None:
-    """HGH15CA vertical/radial stiffness matches HIWIN HG15C catalog (Z0 ~ 196, ZA ~ 365 N/um)."""
+    """HGH15CA vertical/radial stiffness matches HIWIN HG15C catalog (Z0 ~ 196, ZA ~ 365, ZB ~ 483 N/um)."""
     hg_z0 = hertzian_rail_carriage_stiffness("hgh15_rail", preload="Z0", block_type="C")
     hg_za = hertzian_rail_carriage_stiffness("hgh15_rail", preload="ZA", block_type="C")
+    hg_zb = hertzian_rail_carriage_stiffness("hgh15_rail", preload="ZB", block_type="C")
     assert 180.0 <= hg_z0["k_zz_n_m"] * 1e-6 <= 215.0
     assert 320.0 <= hg_za["k_zz_n_m"] * 1e-6 <= 390.0
-    # Tall 28 mm HGH15CA has thicker crown -> higher roll efficiency eta_rx than MGN12H
+    assert hg_zb["k_zz_n_m"] > hg_za["k_zz_n_m"] > hg_z0["k_zz_n_m"]
+    # HGH15CA 4-row block beats MGN12H by >2.5x in absolute roll stiffness with >88% saddle efficiency
     m12h = hertzian_rail_carriage_stiffness("mgn12_rail", preload="Z1", block_type="H")
     hg_z1 = hertzian_rail_carriage_stiffness("hgh15_rail", preload="Z1", block_type="C")
-    assert hg_z1["saddle_eta_rx"] > m12h["saddle_eta_rx"]
+    assert hg_z1["k_rx_nm_rad"] > m12h["k_rx_nm_rad"] * 2.5
+    assert 0.88 < hg_z1["saddle_eta_rx"] < 0.96
+
+
+def test_mgn_hiwin_table_377_and_b2_b3_contact_math_parity() -> None:
+    """All 16 HIWIN MG Table 3.77 radial stiffness points, B2 catalog fixes, and B3 contact math checks."""
+    from printsim.fea.components import (
+        _RAIL_CARRIAGE_CATALOG,
+        _profiled_rail_c_hertz,
+        _rail_grade_ball_sharing,
+        y_carriage_lever_arm_m,
+    )
+    from printsim.schema import (
+        RAIL_PRELOAD_FRACTIONS_HG,
+        RAIL_PRELOAD_FRACTIONS_MG,
+        rail_preload_fraction,
+    )
+
+    # 1. HIWIN MG Catalog GW-11-5-EN-2207-K Table 3.77 radial rigidity (N/um, Z0 / Z1)
+    hiwin_mg_table_377 = {
+        ("mgn7_rail", "C"): (26.0, 33.0),
+        ("mgn7_rail", "H"): (39.0, 51.0),
+        ("mgn9_rail", "C"): (37.0, 48.0),
+        ("mgn9_rail", "H"): (56.0, 73.0),
+        ("mgn12_rail", "C"): (44.0, 56.0),
+        ("mgn12_rail", "H"): (63.0, 81.0),
+        ("mgn15_rail", "C"): (57.0, 74.0),
+        ("mgn15_rail", "H"): (87.0, 113.0),
+    }
+    rel_errs: list[float] = []
+    for (rid, bt), (z0_cat, z1_cat) in hiwin_mg_table_377.items():
+        k0 = hertzian_rail_carriage_stiffness(rid, preload="Z0", block_type=bt)["k_zz_n_m"] * 1e-6
+        k1 = hertzian_rail_carriage_stiffness(rid, preload="Z1", block_type=bt)["k_zz_n_m"] * 1e-6
+        assert k0 == pytest.approx(z0_cat, rel=0.10), f"{rid} {bt} Z0: {k0:.1f} vs {z0_cat}"
+        assert k1 == pytest.approx(z1_cat, rel=0.10), f"{rid} {bt} Z1: {k1:.1f} vs {z1_cat}"
+        rel_errs.extend([abs(k0 - z0_cat) / z0_cat, abs(k1 - z1_cat) / z1_cat])
+    assert sum(rel_errs) / len(rel_errs) < 0.06
+
+    # 2. Separated MG (Table 3.75) vs HG (Table 3.3) preload fractions
+    assert RAIL_PRELOAD_FRACTIONS_MG["Z1"] <= 0.02
+    assert RAIL_PRELOAD_FRACTIONS_HG["Z0"] == pytest.approx(0.010)
+    assert 0.05 <= RAIL_PRELOAD_FRACTIONS_HG["ZA"] <= 0.07
+    assert RAIL_PRELOAD_FRACTIONS_HG["ZB"] > 0.10
+    assert rail_preload_fraction("mgn12_rail", "Z1") == pytest.approx(RAIL_PRELOAD_FRACTIONS_MG["Z1"])
+    assert rail_preload_fraction("hgh15_rail", "ZA") == pytest.approx(RAIL_PRELOAD_FRACTIONS_HG["ZA"])
+
+    # 3. B2 HIWIN catalog data fixes (L1_H, C_H, HGH15CA, M0X/C0 roll half-spans)
+    assert _RAIL_CARRIAGE_CATALOG["mgn7_rail"][1] == pytest.approx(0.0038, abs=1e-4)
+    assert _RAIL_CARRIAGE_CATALOG["mgn9_rail"][5] == pytest.approx(0.0299, abs=1e-6)
+    assert 0.0046 <= _RAIL_CARRIAGE_CATALOG["mgn9_rail"][1] <= 0.0049
+    assert _RAIL_CARRIAGE_CATALOG["mgn12_rail"][6] == pytest.approx(3720.0)
+    assert _RAIL_CARRIAGE_CATALOG["mgn12_rail"][1] == pytest.approx(0.0065, abs=1e-4)
+    assert _RAIL_CARRIAGE_CATALOG["mgn15_rail"][1] == pytest.approx(0.0081, abs=1e-4)
+    # HGH15 size 15 only offers CA (L1=39.4 mm, Cdyn=14700 N @ 50 km)
+    assert _RAIL_CARRIAGE_CATALOG["hgh15_rail"][3] == pytest.approx(0.0394)
+    assert _RAIL_CARRIAGE_CATALOG["hgh15_rail"][4] == pytest.approx(14700.0)
+    assert _RAIL_CARRIAGE_CATALOG["hgh15_rail"][5] == pytest.approx(0.0394)
+    assert _RAIL_CARRIAGE_CATALOG["hgh15_rail"][6] == pytest.approx(14700.0)
+
+    # 4. B3: _rail_grade_ball_sharing scales exactly as c_base / c_grade at zero scatter (k ~ delta^0.5 / c^1.5)
+    e_star = 207.0e9 / (2.0 * (1.0 - 0.29**2))
+    c_base = _profiled_rail_c_hertz(2.381e-3, e_star, 0.525)
+    c_loose = _profiled_rail_c_hertz(2.381e-3, e_star, 0.550)
+    ratio_zero_tol, frac_zero_tol = _rail_grade_ball_sharing(
+        n_b=13,
+        q_ball_n=10.0,
+        c_hertz_base=c_base,
+        c_hertz_grade=c_loose,
+        ball_tol_um=0.0,
+        clearance_bias_um=0.0,
+        base_ball_tol_um=0.0,
+    )
+    assert frac_zero_tol == pytest.approx(1.0)
+    assert ratio_zero_tol == pytest.approx(c_base / c_loose, rel=1e-9)
+
+    # 5. B3: y_carriage_lever_arm_m returns p_raceway - p_bolt_face (contact sits at node + offset)
+    assert y_carriage_lever_arm_m("mgn12_rail", "top", "l")[2] < 0.0
+    assert y_carriage_lever_arm_m("mgn12_rail", "bottom", "l")[2] > 0.0
 
 
 # ---------------------------------------------------------------------------

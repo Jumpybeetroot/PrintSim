@@ -576,11 +576,15 @@ def test_non_bolted_feet_preserve_realistic_shaper_accel_and_bed_deflection() ->
                 ratio = getattr(mod_map[ft], ax).effective_freq_hz / getattr(bolted, ax).effective_freq_hz
                 assert 0.90 <= ratio <= 1.15, f"{yaml_name} {ft} {ax} effective freq ratio {ratio:.3f}"
 
-        # The 18 kg paver makes the base heavier, so the frame recoils less than on bare feet
+        # The 18 kg paver makes the base heavier (less recoil than unballasted soft pads and lower retained compliance than rubber)
         for ax in ("x", "y"):
             assert (
                 mod_map["paver_on_foam"].mounting_dynamics[ax]["frame_recoil_ratio"]
-                < mod_map["rubber_feet"].mounting_dynamics[ax]["frame_recoil_ratio"]
+                < mod_map["anti_vib_pads"].mounting_dynamics[ax]["frame_recoil_ratio"]
+            )
+            assert (
+                mod_map["paver_on_foam"].mounting_dynamics[ax]["retained_mount_compliance_um_per_n"]
+                <= mod_map["rubber_feet"].mounting_dynamics[ax]["retained_mount_compliance_um_per_n"]
             )
         assert bolted.mounting_dynamics is None
 
