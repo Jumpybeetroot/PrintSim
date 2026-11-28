@@ -50,5 +50,9 @@ review_queue/
 .DS_Store
 .vscode/
 .idea/
-.claude/
+# Claude Code local state stays untracked; the project skills and agents are shared, thin
+# pointers to docs/workflows/ that must match their .agents/ twins (tests/test_agent_workflow.py)
+.claude/*
+!.claude/skills/
+!.claude/agents/
 *.swp

@@ -322,6 +322,19 @@ uv run printsim check --physics                              # asset registry + 
 #     MCP tool and `GET /api/studio/state`.
 uv run printsim studio-state --json                          # -> scene_state, scene_check.status pass|fail|not_applicable
 
+# 2e. Standard review image for a baked asset: four views with Port 0 / Port 1 / CoG markers, the asset
+#     frame's zero lines, front/up labels and the orientation expected for that category (needs matplotlib).
+uv run printsim cad preview --asset toolheads/my_toolhead -o /tmp/my_toolhead_sheet.png
+
+# 2f. Accuracy against the measured machines as a pass/fail verdict (exit 1 if overall MAPE rose > 0.3 pp
+#     or a controlled sweep stopped matching direction).
+uv run printsim shaper-benchmark --compare data/touchstones/shaper_baseline.json --max-regression-pp 0.3
+```
+
+The full procedure for adding or changing a CAD asset is `docs/workflows/add-cad-asset.md` (skill `add-cad-asset`, available to Claude Code and Antigravity through identical pointers), and the independent review is `docs/workflows/review-cad-asset.md` (agent `asset-reviewer`).
+
+```bash
+
 # 3. Export STEP directly from an existing Onshape Part Studio or Assembly
 #    (uses ONSHAPE_ACCESS_KEY/SECRET_KEY env vars or ~/.onshape-mcp / macOS Keychain)
 uv run printsim cad fetch-onshape "https://cad.onshape.com/documents/<did>/w/<wid>/e/<eid>" --out cad_sources/part.step

@@ -353,3 +353,33 @@ def test_cli_check_exits_nonzero_on_a_bad_asset(tmp_path, monkeypatch):
 
 def test_shipped_waivers_point_at_the_packaged_file():
     assert WAIVERS_PATH.is_file() and WAIVERS_PATH.name == "contract_waivers.yaml"
+
+
+def test_hotend_far_heavier_than_its_catalog_mass_is_caught(tmp_path):
+    from printsim.cad_assets.contracts import check_hotend_catalog_contracts
+    from printsim.schema.printer import HOTEND_CATALOG
+
+    catalog_g = float(HOTEND_CATALOG["tricorn_long"]["mass_g"])
+    _write_bundle(tmp_path, "hotends", "tricorn_long", HOTEND_BOX, mass_kg=catalog_g * 1e-3 * 0.9)
+    assert not _failed(check_hotend_catalog_contracts(tmp_path))
+    _write_bundle(tmp_path, "hotends", "tricorn_long", HOTEND_BOX, mass_kg=catalog_g * 1e-3 * 1.74)
+    assert _failed(check_hotend_catalog_contracts(tmp_path)) == {"hotend_mass_near_catalog"}
+
+
+def test_cad_parts_names_the_sub_mesh_that_overshoots_a_port():
+    from printsim.cad_assets.contracts import read_manifest, visual_submeshes_mm
+
+    parts = visual_submeshes_mm("hotends", "phaetus_dragon_hf")
+    port1_z = float(read_manifest("hotends", "phaetus_dragon_hf")["port1_mm"][2])
+    below = {p["name"]: round(port1_z - p["min_mm"][2], 1) for p in parts if port1_z - p["min_mm"][2] > 1.0}
+    nozzle = next(p for p in parts if "nozzle" in p["name"])
+    # the nozzle ends at Port 1; only the silicone sock is drawn past it (the waived finding)
+    assert abs(nozzle["min_mm"][2] - port1_z) < 0.1
+    assert list(below) and all("sock" in name for name in below)
+
+    res = CliRunner().invoke(app, ["cad", "parts", "hotends/phaetus_dragon_hf", "--json"])
+    assert res.exit_code == 0, res.output
+    payload = json.loads(res.output)
+    sock = next(p for p in payload["parts"] if "sock" in p["name"])
+    assert sock["below_port1_mm"] == pytest.approx(7.47, abs=0.05)
+    assert CliRunner().invoke(app, ["cad", "parts", "hotends/does_not_exist"]).exit_code == 1

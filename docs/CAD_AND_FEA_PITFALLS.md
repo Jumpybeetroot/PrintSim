@@ -202,6 +202,8 @@ A wrong but plausible constant passes every invariant. Only the measured-machine
 
 ## Pre-Finish Verification Checklist for Every New CAD Hardware Asset
 
+The step-by-step procedure, with the command that verifies each step and a table mapping every failing check to its fix, is `docs/workflows/add-cad-asset.md` (the `add-cad-asset` skill). The independent second opinion is `docs/workflows/review-cad-asset.md` (the `asset-reviewer` agent). The list below is the short form.
+
 0. **Gate**: `uv run printsim check <category>/<asset_id>` (then `uv run printsim check --physics` for the whole registry and every example) exits 0 with no new waivers.
 
 1. **Baker**: `rigid_body_max_freq_hz < 0.05 Hz`, watertight volume/mass/CoG checked, 24k-tri area-weighted GLB with 34° creased normals, no double-drawn brace/shield meshes.

@@ -397,8 +397,15 @@ def render_contact_sheet(
     ports_mm: dict[str, tuple[float, float, float]] | None = None,
     com_mm: tuple[float, float, float] | None = None,
     title: str = "",
+    datum_axes: bool = False,
+    footer: str = "",
 ) -> Path:
-    """Render a crisp 2x2 orthographic + isometric contact sheet PNG with port & CoG overlays."""
+    """Render a crisp 2x2 orthographic + isometric contact sheet PNG with port & CoG overlays.
+
+    ``datum_axes`` draws the asset frame's zero lines in the three orthographic views and labels
+    which way is front (-Y) and up (+Z), so orientation can be judged from the image alone.
+    ``footer`` is a line of text under the views (what a correct asset of this kind looks like).
+    """
     os.environ.setdefault("MPLCONFIGDIR", tempfile.gettempdir())
     import matplotlib
 
@@ -508,6 +515,18 @@ def render_contact_sheet(
                 zorder=11,
             )
 
+        if datum_axes and v_title != "Isometric":
+            # Zero lines of the asset frame: they cross at the origin, where Port 0 belongs
+            ax.axhline(0.0, color="#fbbf24", linewidth=0.9, linestyle=":", zorder=9)
+            ax.axvline(0.0, color="#fbbf24", linewidth=0.9, linestyle=":", zorder=9)
+            hint = {
+                "Front (X-Z)": "seen from the front   +Z up",
+                "Side (Y-Z)": "< FRONT (-Y)   +Z up",
+                "Top (X-Y)": "seen from above   FRONT (-Y) is down",
+            }[v_title]
+            ax.text(0.02, 0.03, hint, transform=ax.transAxes, color="#fbbf24", fontsize=7.5,
+                    fontweight="bold", zorder=12)
+
         ax.set_title(v_title, color="#f1f5f9", fontsize=10, fontweight="bold", pad=6)
         ax.set_xlabel(xlabel, color="#cbd5e1", fontsize=8.5)
         ax.set_ylabel(ylabel, color="#cbd5e1", fontsize=8.5)
@@ -518,10 +537,12 @@ def render_contact_sheet(
     main_title = title or "CAD Superelement Contact Sheet"
     dim_str = (
         f"Dims: {dims[0]:.2f} × {dims[1]:.2f} × {dims[2]:.2f} mm   |   "
-        f"● P0 (Mount)   ● P1 (Tip)   ◆ CoG"
+        f"green ● P0   red ● P1   blue ◆ CoG"
     )
     fig.suptitle(main_title, color="#f8fafc", fontsize=12.5, fontweight="bold", y=0.965)
     fig.text(0.5, 0.922, dim_str, ha="center", color="#cbd5e1", fontsize=9)
+    if footer:
+        fig.text(0.5, 0.012, footer, ha="center", color="#fbbf24", fontsize=8, wrap=True)
 
     out_path = Path(out_png)
     out_path.parent.mkdir(parents=True, exist_ok=True)

@@ -48,14 +48,24 @@ waivers:
   # --- Hotend nozzle tip ------------------------------------------------------------------------
   - check: hotend_nozzle_is_lowest_point
     target: hotends/phaetus_dragon_hf
+    status: accepted
+    added: "2026-11-28"
+    reason: >
+      Triaged 2026-11-28 by an independent asset review. The port is right: the visual's own
+      nozzle sub-mesh (dragon_v6_nozzle_3) ends at Z = -45.5 mm, where Port 1 is. The mesh below
+      it is the silicone sock (dragon_silicone_sock_4), drawn from Z = -27.0 to -53.0 mm, 7.5 mm
+      past the nozzle tip and enclosing it. The defect is in the visual, not the FEA: the Studio
+      draws this hotend 7.5 mm too long (the scene check reports it as hotend_mount_mm). Fix by
+      re-baking the visual with a sock that stops at the nozzle; see `printsim cad parts`.
+  - check: hotend_mass_near_catalog
+    target: hotends/trianglelab_dragon_ace_volcano
     status: untriaged
     added: "2026-11-28"
     reason: >
-      Port 1 (the FEA nozzle tip) is at Z = -45.5 mm but visual.glb extends to Z = -53.0 mm and
-      starts 6.5 mm above Port 0. On the other 13 hotends Port 1 is the lowest point of the mesh
-      to within 0.1 mm. Either Port 1 was picked on the heater block instead of the nozzle tip
-      (FEA stem 7.5 mm short) or the visual carries geometry the FEA mesh does not.
-
+      The baked superelement weighs 78.3 g against a catalog mass_g of 45.0 g (+74 %). The other
+      13 baked hotends are within -25 % to +20 % of their catalog mass. Either the bake meshed
+      solids that are not part of the hotend or used too dense a material, or the catalog mass is
+      wrong; not determined.
   # --- Left / right station stiffness -----------------------------------------------------------
   - check: mirror_pair_stiffness_matches
     target: gantry_brackets/vzbot_330_xy_left|right

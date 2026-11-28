@@ -33,6 +33,18 @@ jobs:
       - name: CLI evaluation smoke check
         run: uv run printsim evaluate examples/corexy_voron_style.yaml --json --no-segments > /dev/null
 
+      # One pass/fail verdict for baked CAD assets, toolhead presets and the physics of every
+      # example spec (docs/CAD_AND_FEA_PITFALLS.md sections 6-7). Exits 1 on any unwaived failure.
+      - name: Contract gate (assets, presets, physics invariants)
+        run: uv run printsim check --physics
+
+      # Accuracy against the measured machines must not fall behind the tracked baseline
+      - name: Measured-machine shaper regression check
+        run: >
+          uv run printsim shaper-benchmark
+          --compare data/touchstones/shaper_baseline.json
+          --max-regression-pp 0.3 > /dev/null
+
   web:
     name: Web Studio TypeScript & Vite Build
     runs-on: ubuntu-latest

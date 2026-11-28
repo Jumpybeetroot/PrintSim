@@ -182,6 +182,31 @@ def visual_bounds_mm(category: str, asset_id: str, assets_root: Path | None = No
     return None if cached is None else cached.copy()
 
 
+def visual_submeshes_mm(category: str, asset_id: str, assets_root: Path | None = None) -> list[dict[str, Any]]:
+    """Per sub-mesh bounds of ``visual.glb`` in mm: ``[{"name", "min_mm", "max_mm"}, ...]``.
+
+    A review sheet shows that the mesh extends past a port; this says which named part does, so
+    "the port is short" can be told apart from "the visual carries extra geometry".
+    """
+    adir = (assets_root or ASSETS_ROOT) / category / asset_id
+    manifest = read_manifest(category, asset_id, assets_root) or {}
+    glb = adir / str(manifest.get("visual_glb") or "visual.glb")
+    if not glb.is_file():
+        return []
+    import trimesh
+
+    scene = trimesh.load(glb, force="scene")
+    out: list[dict[str, Any]] = []
+    for node in scene.graph.nodes_geometry:
+        transform, geom_name = scene.graph[node]
+        mesh = scene.geometry[geom_name].copy()
+        mesh.apply_transform(transform)
+        bounds = np.asarray(mesh.bounds, dtype=float) * 1000.0
+        out.append({"name": str(node), "min_mm": _round(bounds[0]), "max_mm": _round(bounds[1])})
+    out.sort(key=lambda part: part["min_mm"][2])
+    return out
+
+
 def list_asset_targets(assets_root: Path | None = None) -> list[tuple[str, str]]:
     """Every ``(category, asset_id)`` directory under the assets root that carries a manifest."""
     root = assets_root or ASSETS_ROOT
@@ -570,6 +595,39 @@ def check_toolhead_preset_contracts(assets_root: Path | None = None) -> list[Con
     return checks
 
 
+HOTEND_MASS_TOL_FRAC = 0.30  # baked hotends run -25 % to +20 % of the catalog mass; one is +74 %
+
+
+def check_hotend_catalog_contracts(assets_root: Path | None = None) -> list[ContractCheck]:
+    """A baked hotend's mass must be in the neighbourhood of the mass the catalog gives it.
+
+    The baked mesh leaves out the fan, heater cartridge and wiring and may simplify the block,
+    so the two are not expected to be equal, but a hotend 74 % heavier than its datasheet was
+    meshed from the wrong solids or with the wrong material.
+    """
+    from printsim.schema.printer import HOTEND_CATALOG
+
+    checks: list[ContractCheck] = []
+    for cat, aid in list_asset_targets(assets_root):
+        if cat != "hotends":
+            continue
+        manifest = read_manifest(cat, aid, assets_root) or {}
+        catalog_g = (HOTEND_CATALOG.get(aid) or {}).get("mass_g")
+        baked_kg = manifest.get("mass_kg")
+        if not isinstance(catalog_g, (int, float)) or not isinstance(baked_kg, (int, float)) or catalog_g <= 0:
+            continue
+        ratio = 1000.0 * float(baked_kg) / float(catalog_g)
+        checks.append(ContractCheck(
+            "hotend_mass_near_catalog", f"{cat}/{aid}",
+            "pass" if abs(ratio - 1.0) <= HOTEND_MASS_TOL_FRAC else "fail",
+            {"baked_mass_g": round(1000.0 * float(baked_kg), 1), "catalog_mass_g": float(catalog_g),
+             "difference_pct": round(100.0 * (ratio - 1.0), 1)},
+            f"baked mass within {100.0 * HOTEND_MASS_TOL_FRAC:g} % of HOTEND_CATALOG mass_g",
+            "The mesh was built from the wrong solids or materials, or the catalog mass is wrong.",
+            "src/printsim/schema/printer.py HOTEND_CATALOG"))
+    return checks
+
+
 # ---------------------------------------------------------------------------
 # Waivers & gate
 # ---------------------------------------------------------------------------
@@ -663,6 +721,7 @@ def run_contract_gate(
     if include_assets:
         checks.extend(c for c in check_mirror_pairs(assets_root) if touches_selection(c.target))
         checks.extend(c for c in check_toolhead_preset_contracts(assets_root) if touches_selection(c.target))
+        checks.extend(c for c in check_hotend_catalog_contracts(assets_root) if touches_selection(c.target))
     checks.extend(extra_checks or ())
 
     waivers = load_waivers(waivers_path)

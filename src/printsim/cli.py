@@ -1547,17 +1547,116 @@ def cad_verify_cmd(
         raise typer.Exit(code=1)
 
 
+# What a correct asset of each kind looks like on the contact sheet (printed under the views)
+_PREVIEW_EXPECTATIONS: dict[str, str] = {
+    "hotends": "Expect: P0 at the origin on the top flange; P1 straight below it at the nozzle tip, the lowest point.",
+    "assemblies": "Expect: P0 at the origin on the top flange; P1 straight below it at the nozzle tip, the lowest point.",
+    "toolheads": "Expect: P0 at the origin on the carriage bolt face; body and P1 (hotend seat, inside the body) "
+    "on the FRONT (-Y) side; symmetric about X = 0; fan ducts at the bottom.",
+    "gantry_brackets": "Expect: P0 and P1 on the two bolted mating faces; a *_left station mirrors its *_right about X.",
+    "carriages": "Expect: P0 on the raceway, P1 on the top bolt face; block symmetric about X = 0 and Y = 0.",
+}
+
+
 @cad_app.command("preview")
 def cad_preview_cmd(
-    mesh_path: Path = typer.Argument(..., exists=True, help="Path to GLB or STL mesh"),
+    mesh_path: Optional[Path] = typer.Argument(None, help="Path to a GLB or STL mesh (or use --asset)"),
     out: Path = typer.Option(..., "--out", "-o", help="Output PNG path"),
+    asset: Optional[str] = typer.Option(
+        None,
+        "--asset",
+        help="Baked asset as category/asset_id: renders its visual.glb with Port 0, Port 1 and CoG "
+        "markers, datum lines and the orientation expected for that category",
+    ),
+    assets_dir: Optional[Path] = typer.Option(None, "--assets-dir", help="Optional custom assets root"),
     title: str = typer.Option("", "--title", help="Optional figure title"),
 ) -> None:
-    """Render a fast headless 2x2 orthographic + isometric contact sheet PNG for a mesh/GLB."""
+    """Render a headless 2x2 orthographic + isometric contact sheet PNG for a mesh or a baked asset.
+
+    With --asset the sheet is the standard review image: ports, centre of mass, the asset
+    frame's zero lines and front/up labels, so orientation can be checked from the image alone
+    (see docs/workflows/review-cad-asset.md).
+    """
     from printsim.cad_assets import render_contact_sheet
 
-    saved = render_contact_sheet(mesh_path, out, title=title or mesh_path.stem)
+    if asset:
+        from printsim.cad_assets.contracts import read_manifest
+        from printsim.cad_assets.registry import ASSETS_ROOT
+
+        parts = asset.strip().strip("/").split("/")
+        if len(parts) != 2:
+            console.print("[red]--asset must be category/asset_id[/red]")
+            raise typer.Exit(code=2)
+        category, asset_id = parts
+        manifest = read_manifest(category, asset_id, assets_dir)
+        glb = (assets_dir or ASSETS_ROOT) / category / asset_id / str((manifest or {}).get("visual_glb") or "visual.glb")
+        if manifest is None or not glb.is_file():
+            console.print(f"[red]No baked asset with a visual.glb at {category}/{asset_id}[/red]")
+            raise typer.Exit(code=1)
+        ports = {
+            key: tuple(float(v) for v in manifest[src])
+            for key, src in (("port0", "port0_mm"), ("port1", "port1_mm"))
+            if isinstance(manifest.get(src), list) and len(manifest[src]) == 3
+        }
+        com = manifest.get("com_mm")
+        saved = render_contact_sheet(
+            glb,
+            out,
+            ports_mm=ports or None,
+            com_mm=tuple(float(v) for v in com) if isinstance(com, list) and len(com) == 3 else None,
+            title=title or f"{category}/{asset_id}",
+            datum_axes=True,
+            footer=_PREVIEW_EXPECTATIONS.get(category, ""),
+        )
+    elif mesh_path is not None and mesh_path.exists():
+        saved = render_contact_sheet(mesh_path, out, title=title or mesh_path.stem)
+    else:
+        console.print("[red]Give a mesh path that exists, or --asset category/asset_id[/red]")
+        raise typer.Exit(code=2)
     console.print(f"[green]Rendered preview contact sheet -> {saved}[/green]")
+
+
+@cad_app.command("parts")
+def cad_parts_cmd(
+    asset: str = typer.Argument(..., help="Baked asset as category/asset_id"),
+    assets_dir: Optional[Path] = typer.Option(None, "--assets-dir", help="Optional custom assets root"),
+    json_out: bool = typer.Option(False, "--json", help="Emit JSON"),
+) -> None:
+    """List the named sub-meshes of a baked asset's visual.glb with their extents and port overshoot.
+
+    Answers the question a review sheet raises but cannot settle: when the mesh extends past
+    Port 1 (or above Port 0), which part is it? A nozzle that ends at Port 1 with a sock or shield
+    reaching further means the visual carries extra geometry; a nozzle that itself reaches further
+    means the port is short of the tip.
+    """
+    from printsim.cad_assets.contracts import read_manifest, visual_submeshes_mm
+
+    parts_ = asset.strip().strip("/").split("/")
+    if len(parts_) != 2:
+        console.print("[red]asset must be category/asset_id[/red]")
+        raise typer.Exit(code=2)
+    category, asset_id = parts_
+    manifest = read_manifest(category, asset_id, assets_dir)
+    rows = visual_submeshes_mm(category, asset_id, assets_dir)
+    if manifest is None or not rows:
+        console.print(f"[red]No baked asset with a visual.glb at {category}/{asset_id}[/red]")
+        raise typer.Exit(code=1)
+    p0, p1 = manifest.get("port0_mm"), manifest.get("port1_mm")
+    for row in rows:
+        row["below_port1_mm"] = round(max(0.0, float(p1[2]) - row["min_mm"][2]), 2) if isinstance(p1, list) else None
+        row["above_port0_mm"] = round(max(0.0, row["max_mm"][2] - float(p0[2])), 2) if isinstance(p0, list) else None
+    if json_out:
+        print(json.dumps({"asset": f"{category}/{asset_id}", "port0_mm": p0, "port1_mm": p1, "parts": rows}, indent=2))
+        return
+    tbl = Table(title=f"{category}/{asset_id} sub-meshes (mm; Port 0 Z = {p0[2] if isinstance(p0, list) else '-'}, "
+                      f"Port 1 Z = {p1[2] if isinstance(p1, list) else '-'})", header_style="bold magenta")
+    for col in ("Part", "Z min", "Z max", "X extent", "Y extent", "Below Port 1", "Above Port 0"):
+        tbl.add_column(col, justify="right" if col != "Part" else "left")
+    for row in rows:
+        lo, hi = row["min_mm"], row["max_mm"]
+        tbl.add_row(row["name"], f"{lo[2]:.2f}", f"{hi[2]:.2f}", f"{hi[0] - lo[0]:.1f}", f"{hi[1] - lo[1]:.1f}",
+                    f"{row['below_port1_mm']:.2f}" if row["below_port1_mm"] else "", f"{row['above_port0_mm']:.2f}" if row["above_port0_mm"] else "")
+    console.print(tbl)
 
 
 @cad_app.command("fetch-onshape")
@@ -1871,6 +1970,12 @@ def shaper_benchmark_cmd(
     compare: Optional[Path] = typer.Option(
         None, "--compare", exists=True, help="Compare current run against a saved baseline JSON snapshot"
     ),
+    max_regression_pp: Optional[float] = typer.Option(
+        None,
+        "--max-regression-pp",
+        help="With --compare: exit 1 if overall MAPE rose by more than this many percentage points, "
+        "or if a controlled sweep that matched direction no longer does",
+    ),
     json_out: bool = typer.Option(False, "--json", help="Emit JSON benchmark report"),
 ) -> None:
     """Test PrintSim against the curated suite of known real machines with shaper data."""
@@ -1897,8 +2002,31 @@ def shaper_benchmark_cmd(
         diff_rep = compare_benchmark_reports(baseline, rep)
         rep["diff"] = diff_rep
 
+    # Optional pass/fail verdict against the baseline (accuracy on measured machines)
+    regression: list[str] = []
+    if max_regression_pp is not None:
+        if compare is None:
+            console.print("[red]--max-regression-pp needs --compare <baseline.json>[/red]")
+            raise typer.Exit(code=2)
+        base_mape = float(baseline["summary"]["all"]["overall_mape_pct"])
+        now_mape = float(rep["summary"]["all"]["overall_mape_pct"])
+        if now_mape - base_mape > max_regression_pp:
+            regression.append(
+                f"overall MAPE {base_mape:.2f} % -> {now_mape:.2f} % (+{now_mape - base_mape:.2f} pp, "
+                f"limit +{max_regression_pp:g} pp)"
+            )
+        base_dir = int(baseline["summary"].get("sweeps_direction_match", 0))
+        now_dir = int(rep["summary"].get("sweeps_direction_match", 0))
+        if now_dir < base_dir and int(rep["summary"].get("sweeps_evaluated", 0)) >= int(
+            baseline["summary"].get("sweeps_evaluated", 0)
+        ):
+            regression.append(f"controlled sweeps matching direction fell from {base_dir} to {now_dir}")
+        rep["regression"] = {"failed": bool(regression), "reasons": regression}
+
     if json_out:
         print(json.dumps(rep, indent=2))
+        if regression:
+            raise typer.Exit(code=1)
         return
 
     s_all = rep["summary"]["all"]
@@ -2030,6 +2158,13 @@ def shaper_benchmark_cmd(
                 y_str,
             )
         console.print(dtbl)
+
+    if max_regression_pp is not None:
+        if regression:
+            for reason in regression:
+                console.print(f"[bold red]REGRESSION[/bold red] {reason}")
+            raise typer.Exit(code=1)
+        console.print(f"[bold green]No regression[/bold green] against the baseline (limit +{max_regression_pp:g} pp)")
 
 
 if __name__ == "__main__":

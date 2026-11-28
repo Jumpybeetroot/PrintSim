@@ -311,6 +311,21 @@ const FALLBACK_TOOLHEAD_PRESETS: ToolheadPresetItem[] = [
       "Official Dragon_Burner_v0.2_v8 STEP (27.7 cm³ core + ~18 cm³ MGN12H carriage = 37.5 g ABS) + Orbiter v2.0 (135 g) + 2×4010 blowers & 3010 fan (32 g) + HIWIN MGN12H carriage (54 g) + Beacon/hardware (~13.5 g) = 272 g on-rail excl. hotend (318 g w/ Dragon HF; ~264 g off-rail).",
   },
   {
+    preset_id: "eva3",
+    name: "RatRig EVA 3 + Orbiter 2 + SuperPINDA",
+    total_mass_g: 370,
+    cog_offset_mm: [0, -14, -16],
+    nozzle_offset_mm: [0, -16, -50],
+    offset_datum_rail_mount: "top",
+    mount_material: "pet_cf_printed",
+    body_construction: "compact_cage",
+    internal_stiffness_n_per_mm: 550,
+    z_probe_type: "klicky_inductive",
+    envelope_mm: [70, 74, 92],
+    default_hardware_summary:
+      "Official EVA 3 Onshape CAD (113.7 cm³ printed core = 95.5 g ASA/PET-CF) + Orbiter 2.0 (135 g) + 5015 blower (27 g) + HIWIN MGN12C top carriage (34 g) + fasteners & probe (28.5 g) = 320 g excl. hotend (370 g dressed w/ Rapido 2 HF).",
+  },
+  {
     preset_id: "archetype_cpap",
     name: "Archetype Breakneck CPAP (Sherpa Micro)",
     total_mass_g: 248,
