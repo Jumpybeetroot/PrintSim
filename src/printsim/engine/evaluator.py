@@ -548,6 +548,11 @@ def _compute_scores_and_diagnostics(
             "crushing under M3 rail fasteners and high belt tension: install internal "
             "PET-CF/PPA-CF nut-bar inserts or step up to a 1.5-2.0 mm wall tube."
         )
+    from printsim.geometry._builder_toolhead import legacy_toolhead_offset_hint
+
+    legacy_offsets = legacy_toolhead_offset_hint(spec)
+    if legacy_offsets:
+        diag.append(legacy_offsets)
     x_beam_mat_tip = get_material(spec.gantry.x_beam_material)
     if (
         spec.architecture == "corexy"

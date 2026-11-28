@@ -31,6 +31,23 @@ def _corexy_paneled() -> PrinterSpec:
     return spec
 
 
+# cog_offset_mm / nozzle_offset_mm are measured from the X-beam centreline. On the reference
+# mounting these tests use (20 mm beam + front MGN12H) the carriage block centre, where the
+# toolhead chain is rooted, sits 18 mm in front of that axis. The sweeps below are written as
+# overhang from the carriage, so _car() moves them into beam-axis coordinates.
+CARRIAGE_Y_MM = -18.0
+
+
+def _car(offset: tuple[float, float, float], arch: str = "corexy") -> tuple[float, float, float]:
+    if arch == "delta":  # effector platform: no X carriage, offsets are from the effector node
+        return offset
+    return (offset[0], offset[1] + CARRIAGE_Y_MM, offset[2])
+
+
+def _mount_base_id(nmap: dict) -> str:
+    return "toolhead_carriage" if "toolhead_carriage" in nmap else "toolhead"
+
+
 def test_toolhead_schema_internal_stiffness_defaults_bounds_and_presets() -> None:
     """Verify backward-compatible 450 N/mm default, bounds [25, 20000], and preset values."""
     th_default = ToolheadSpec()
@@ -56,12 +73,13 @@ def test_exact_zero_cog_placement_and_fastener_spring_across_mounts_and_archs() 
     for x_mount in ("front", "top", "bottom", "dual_top_bottom"):
         s = _corexy_paneled()
         s.gantry.x_rail_mount = x_mount  # type: ignore[assignment]
-        s.toolhead.cog_offset_mm = (0.0, 0.0, 0.0)
+        s.toolhead.cog_offset_mm = _car((0.0, 0.0, 0.0))
         asm = build_assembly(s)
         nmap = asm.node_map
+        assert ("toolhead_carriage" in nmap) == (x_mount != "dual_top_bottom")
         np.testing.assert_allclose(
             nmap["toolhead_cog"].position_m,
-            nmap["toolhead"].position_m,
+            nmap[_mount_base_id(nmap)].position_m,
             atol=1e-12,
         )
         cog_springs = [sp for sp in asm.fastener_springs if sp.id == "toolhead_cog_spring"]
@@ -70,12 +88,12 @@ def test_exact_zero_cog_placement_and_fastener_spring_across_mounts_and_archs() 
 
     for arch in ("corexy", "cartesian_bedslinger", "delta"):
         s = PrinterSpec(architecture=arch)
-        s.toolhead.cog_offset_mm = (0.0, 0.0, 0.0)
+        s.toolhead.cog_offset_mm = _car((0.0, 0.0, 0.0), arch)
         asm = build_assembly(s)
         nmap = asm.node_map
         np.testing.assert_allclose(
             nmap["toolhead_cog"].position_m,
-            nmap["toolhead"].position_m,
+            nmap[_mount_base_id(nmap)].position_m,
             atol=1e-12,
         )
         assert any(sp.id == "toolhead_cog_spring" for sp in asm.fastener_springs)
@@ -103,8 +121,8 @@ def test_cog_sweep_zero_to_100mm_smooth_monotonic_and_stable() -> None:
     results = []
     for cog in cog_points:
         s = _corexy_paneled()
-        s.toolhead.cog_offset_mm = cog
-        s.toolhead.nozzle_offset_mm = (0.0, -22.0, -62.0)
+        s.toolhead.cog_offset_mm = _car(cog)
+        s.toolhead.nozzle_offset_mm = _car((0.0, -22.0, -62.0))
         asm = build_assembly(s)
         st = solve_static_fea(asm)
         mo = solve_modal_fea(asm)
@@ -127,9 +145,9 @@ def test_cog_sweep_zero_to_100mm_smooth_monotonic_and_stable() -> None:
 
     # Also verify non-zero CoG adds zero toolhead CBUSH springs (uses toolhead_mount member)
     s_nz = _corexy_paneled()
-    s_nz.toolhead.cog_offset_mm = (0.0, -18.0, -25.0)
+    s_nz.toolhead.cog_offset_mm = _car((0.0, -18.0, -25.0))
     asm_nz = build_assembly(s_nz)
-    assert not any(sp.bay == "toolhead" for sp in asm_nz.fastener_springs)
+    assert [sp.id for sp in asm_nz.fastener_springs if sp.bay == "toolhead"] == ["toolhead_carriage_tie"]
     assert any(m.id == "toolhead_mount" for m in asm_nz.members)
 
 
@@ -150,7 +168,7 @@ def test_cog_sweep_modal_shaper_freq_and_safe_accel_monotonic() -> None:
         modal_results = []
         for cog in cog_sweep_4:
             s = base.model_copy(deep=True)
-            s.toolhead.cog_offset_mm = cog
+            s.toolhead.cog_offset_mm = _car(cog)
             mo = solve_modal_fea(build_assembly(s))
             assert mo.shaper_x is not None and mo.shaper_y is not None
             modal_results.append(mo)
@@ -176,7 +194,7 @@ def test_cog_sweep_modal_shaper_freq_and_safe_accel_monotonic() -> None:
         mzv_accels = []
         for cog in cog_sweep_4:
             s_mzv = base.model_copy(deep=True)
-            s_mzv.toolhead.cog_offset_mm = cog
+            s_mzv.toolhead.cog_offset_mm = _car(cog)
             s_mzv.kinematics.input_shaper = "mzv"
             mzv_accels.append(solve_modal_fea(build_assembly(s_mzv)).recommended_max_accel_mm_s2)
         for idx in range(len(mzv_accels) - 1):
@@ -201,8 +219,8 @@ def test_cog_sweep_modal_shaper_freq_and_safe_accel_monotonic() -> None:
     paneled_modals = []
     for cog in cog_sweep_8:
         s = _corexy_paneled()
-        s.toolhead.cog_offset_mm = cog
-        s.toolhead.nozzle_offset_mm = (0.0, -22.0, -62.0)
+        s.toolhead.cog_offset_mm = _car(cog)
+        s.toolhead.nozzle_offset_mm = _car((0.0, -22.0, -62.0))
         mo = solve_modal_fea(build_assembly(s))
         assert mo.shaper_x is not None and mo.shaper_y is not None
         paneled_modals.append(mo)
@@ -224,8 +242,8 @@ def test_cog_equals_nozzle_edge_case_zero_clamp_and_finite_fea() -> None:
     for cog in ((0.0, 0.0, 0.0), (0.0, -20.0, -40.0)):
         for arch in ("corexy", "cartesian_bedslinger", "delta"):
             s = PrinterSpec(architecture=arch)
-            s.toolhead.cog_offset_mm = cog
-            s.toolhead.nozzle_offset_mm = cog
+            s.toolhead.cog_offset_mm = _car(cog, arch)
+            s.toolhead.nozzle_offset_mm = _car(cog, arch)
             asm = build_assembly(s)
             nmap = asm.node_map
             np.testing.assert_allclose(
@@ -268,7 +286,7 @@ def test_internal_stiffness_sweep_monotonic_fea_and_rcsa() -> None:
         rcsa_res = []
         for k_val in stiffness_vals:
             s = _corexy_paneled()
-            s.toolhead.cog_offset_mm = cog
+            s.toolhead.cog_offset_mm = _car(cog)
             s.toolhead.internal_stiffness_n_per_mm = k_val
             asm = build_assembly(s)
             st = solve_static_fea(asm)
@@ -313,7 +331,7 @@ def test_chamber_temperature_modulus_retention_on_internal_stiffness() -> None:
     s_abs_25 = _corexy_paneled()
     s_abs_25.frame.chamber_temp_c = 25.0
     s_abs_25.toolhead.mount_material = "abs_printed"
-    s_abs_25.toolhead.cog_offset_mm = (0.0, 0.0, 0.0)
+    s_abs_25.toolhead.cog_offset_mm = _car((0.0, 0.0, 0.0))
 
     s_abs_70 = s_abs_25.model_copy(deep=True)
     s_abs_70.frame.chamber_temp_c = 70.0

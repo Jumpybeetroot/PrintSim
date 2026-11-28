@@ -729,8 +729,9 @@ def test_body_construction_wall_thickness_and_no_double_counting_with_cad_se(
     assert asm_mut.toolhead_stage_stiffnesses_n_per_mm["carriage_mount_n_per_mm"] == pytest.approx(
         stiff_base["carriage_mount_n_per_mm"], rel=1e-12
     )
+    # 1e-9: the rigid beam-to-carriage tie (1e10 N/m) costs a few digits in the factorisation
     assert st_mut.toolhead_stiffness_y_n_per_mm == pytest.approx(
-        st_base.toolhead_stiffness_y_n_per_mm, rel=1e-12
+        st_base.toolhead_stiffness_y_n_per_mm, rel=1e-9
     )
 
     s_none_bc = base.model_copy(deep=True)

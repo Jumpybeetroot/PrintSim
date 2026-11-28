@@ -716,9 +716,12 @@ def test_modal_nodal_rotations_populated_and_v6_vs_chube_hotend_bending() -> Non
 
     v6_drot, v6_dv = _max_rel_hotend_bending(asm_v6, mo_v6)
     chube_drot, chube_dv = _max_rel_hotend_bending(asm_chube, mo_chube)
-    assert v6_drot > chube_drot * 5.0
-    # 3.33x on this inner-rail preset with the rigid-body-invariant Y-carriage bearing (3.99x before)
-    assert v6_dv > chube_dv * 3.0
+    # 3.6x with the toolhead chain rooted at the carriage block (5x+ when it was rooted on the beam axis)
+    assert v6_drot > chube_drot * 3.0
+    # 1.4x with the toolhead chain rooted at the carriage block (3.33x when rooted on the beam axis,
+    # 3.99x before the rigid-body-invariant Y-carriage bearing): the mass-normalised mode shapes now
+    # put more of the modal motion into the toolhead rocking on the X-beam's torsion
+    assert v6_dv > chube_dv * 1.25
 
 
 # ---------------------------------------------------------------------------
@@ -1280,7 +1283,7 @@ def test_hotend_mass_g_presets_nozzle_cantilever_resonance_and_mass_conservation
         # Exact mass conservation across toolhead carriage, CoG, and nozzle_tip nodes
         nmap = asm.node_map
         th_node_sum_kg = (
-            nmap["toolhead"].lumped_mass_kg
+            nmap[asm.toolhead_mount_base_node_id].lumped_mass_kg
             + nmap["toolhead_cog"].lumped_mass_kg
             + nmap["nozzle_tip"].lumped_mass_kg
         )

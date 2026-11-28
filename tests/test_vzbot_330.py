@@ -216,9 +216,12 @@ def test_vzbot_toolhead_cad_datums(vz_spec: PrinterSpec) -> None:
     # Vz-330_v1.2 CAD: Goliath tip 22.4 mm in front of / 54.2 mm below the CF tube axis
     assert noz[1] == pytest.approx(-22.4, abs=0.2)
     assert noz[2] == pytest.approx(-54.2, abs=0.2)
-    # Extruder above the top-mounted MGN9H: assembled CoG above the tube axis (T-branch chassis)
+    # Assembled CoG 13.4 mm above the tube axis, which is level with the top-mounted MGN9H block
+    # (centre 16 mm above the axis: 10 mm half tube + 6 mm), so the chain needs no T-branch
     assert cog[2] == pytest.approx(13.4, abs=0.2) and cog[1] == pytest.approx(-10.3, abs=0.2)
-    assert "toolhead_chassis" in nmap
+    car = (nmap["toolhead_carriage"].position_m - base) * 1e3
+    assert car == pytest.approx([0.0, 0.0, 16.0], abs=1e-6)
+    assert "toolhead_chassis" not in nmap
     # 244 g on-rail with the real 26 g MGN9H + 96 g Goliath Air = 340 g moving toolhead
     assert asm.toolhead_moving_mass_kg * 1e3 == pytest.approx(340.0, abs=2.0)
 
@@ -266,10 +269,19 @@ def test_awd_beats_2wd_on_same_vzbot_frame(vz_spec: PrinterSpec) -> None:
 
 
 def test_offset_datum_rail_mount_only_shifts_when_mount_differs(vz_spec: PrinterSpec) -> None:
-    """Top-datum offsets are used verbatim on a top rail; front-datum presets keep the legacy shift."""
-    noz = lambda s: (build_assembly(s).node_map["nozzle_tip"].position_m - build_assembly(s).node_map["toolhead"].position_m) * 1e3  # noqa: E731
+    """Top-datum offsets are used verbatim on a top rail; other mounts keep the legacy shift.
+
+    The shift is carriage-relative: the toolhead is bolted to its carriage, so it is measured
+    from the carriage node, which itself moves with the rail mount.
+    """
+    def noz(s: PrinterSpec, origin: str = "carriage"):
+        asm = build_assembly(s)
+        nmap = asm.node_map
+        ref = nmap[asm.toolhead_mount_base_node_id if origin == "carriage" else "toolhead"]
+        return (nmap["nozzle_tip"].position_m - ref.position_m) * 1e3
+
+    assert noz(vz_spec, "beam")[2] == pytest.approx(vz_spec.toolhead.nozzle_offset_mm[2], abs=1e-6)
     top_native = noz(vz_spec)
-    assert top_native[2] == pytest.approx(vz_spec.toolhead.nozzle_offset_mm[2], abs=1e-6)
 
     # Same printhead moved to a front-mounted rail: undo the top datum (6 mm further out & up)
     front = vz_spec.model_copy(deep=True)
@@ -282,7 +294,8 @@ def test_offset_datum_rail_mount_only_shifts_when_mount_differs(vz_spec: Printer
     legacy = vz_spec.model_copy(deep=True)
     legacy.toolhead.offset_datum_rail_mount = "front"
     n_legacy = noz(legacy)
-    assert n_legacy[2] == pytest.approx(top_native[2] - 6.0, abs=1e-6)
+    # read as a front-datum offset, the stored Z is already carriage-relative: only the 6 mm tuck applies
+    assert n_legacy[2] == pytest.approx(vz_spec.toolhead.nozzle_offset_mm[2] - 6.0, abs=1e-6)
 
 
 # ---------------------------------------------------------------------------

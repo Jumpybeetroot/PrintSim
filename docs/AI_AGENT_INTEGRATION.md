@@ -302,8 +302,13 @@ To avoid burning LLM turns on interactive STEP geometry probing, Gmsh re-meshing
 uv run printsim cad inspect cad_sources/my_hotend.step
 
 # 2. Bake a declarative YAML recipe with SHA-256 mesh caching + 2x2 preview PNG + QA gate
-uv run printsim cad bake cad_recipes/my_hotend.yaml --fast
+uv run printsim cad bake cad_recipes/my_hotend.yaml --fast   # exits 1 if QA or an orientation/unit contract fails
 uv run printsim cad verify
+
+# 2b. One pass/fail verdict for every baked asset and toolhead preset (orientation, units, port datums,
+#     L/R mirror pairs, preset offsets vs CAD). Exit code 1 on any unwaived failure or stale waiver.
+uv run printsim check                                        # whole registry
+uv run printsim check toolheads/my_toolhead hotends/my_hotend --json   # just what you touched
 
 # 3. Export STEP directly from an existing Onshape Part Studio or Assembly
 #    (uses ONSHAPE_ACCESS_KEY/SECRET_KEY env vars or ~/.onshape-mcp / macOS Keychain)

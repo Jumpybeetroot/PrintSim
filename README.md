@@ -113,6 +113,7 @@ uv run printsim list-assets
 uv run printsim cad inspect path/to/part.step
 uv run printsim cad bake cad_recipes/my_part.yaml --fast   # cached Tet4 + 2x2 preview PNG + QA gate
 uv run printsim cad verify                                 # verify all baked assets against QA invariants
+uv run printsim check                                      # pass/fail gate: orientation, units, datums, L/R pairs, presets vs CAD (exit 1 on failure)
 uv run printsim cad fetch-onshape "https://cad.onshape.com/documents/<did>/w/<wid>/e/<eid>" --out cad_sources/part.step
 uv run printsim cad fetch-onshape "https://cad.onshape.com/documents/<did>/w/<wid>/e/<eid>" --kind assemblies --out cad_sources/asm.step
 

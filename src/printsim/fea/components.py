@@ -1871,7 +1871,14 @@ def compute_thermal_structural_report(assembly: AssemblyModel) -> ThermalStructu
     toolhead_belt_cog_z_offset_mm = abs(
         float(spec.toolhead.cog_offset_mm[2]) - float(spec.toolhead.belt_plane_z_offset_mm)
     )
-    toolhead_nozzle_y_lever_mm = abs(float(spec.toolhead.nozzle_offset_mm[1]))
+    # Nozzle lever measured from the X-carriage block centre (offsets are quoted from the X-beam axis)
+    from printsim.geometry._builder_toolhead import (
+        toolhead_offsets_on_actual_mount_m,
+        x_carriage_pivot_offset_m,
+    )
+
+    _, _noz_actual_m = toolhead_offsets_on_actual_mount_m(spec)
+    toolhead_nozzle_y_lever_mm = abs(float(_noz_actual_m[1] - x_carriage_pivot_offset_m(spec)[1])) * 1e3
     toolhead_x_roll_warning = bool(
         toolhead_belt_cog_z_offset_mm > 15.0 or toolhead_nozzle_y_lever_mm > 22.0
     )

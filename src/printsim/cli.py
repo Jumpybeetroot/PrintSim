@@ -1458,11 +1458,23 @@ def cad_bake_cmd(
         preview_png=preview_png,
         assets_root=out_dir,
     )
-    if json_out:
-        print(json.dumps(res, indent=2, default=str))
-        return
     m = res["manifest"]
     qa = res["qa"]
+    # Orientation / unit / datum contracts for the bundle just written (registry-wide preset
+    # and L/R-pair contracts run in `printsim check`).
+    from printsim.cad_assets.contracts import check_asset_contracts
+
+    contract_failures = [
+        c.to_dict()
+        for c in check_asset_contracts(str(m.get("category")), str(m.get("asset_id")), out_dir)
+        if c.status == "fail"
+    ]
+    bake_ok = bool(qa.get("passed")) and not contract_failures
+    if json_out:
+        print(json.dumps({**res, "contract_failures": contract_failures}, indent=2, default=str))
+        if not bake_ok:
+            raise typer.Exit(code=1)
+        return
     ps = m.get("port_stiffness_n_per_mm", {})
     qa_status = "[bold green]PASS[/bold green]" if qa.get("passed") else "[bold red]FAIL[/bold red]"
     console.print(
@@ -1473,10 +1485,17 @@ def cad_bake_cmd(
             f"Mass: {float(m.get('mass_kg', 0.0)) * 1000.0:.1f} g | "
             f"Tip Stiff: kx={float(ps.get('kx', 0.0)):.1f}, ky={float(ps.get('ky', 0.0)):.1f}, kz={float(ps.get('kz', 0.0)):.1f} N/mm\n"
             f"QA: {qa_status} — {qa.get('summary', '')}"
-            + (f"\nPreview: {res['preview_png']}" if res.get("preview_png") else ""),
+            + (f"\nPreview: {res['preview_png']}" if res.get("preview_png") else "")
+            + "".join(
+                f"\n[red]CONTRACT FAIL[/red] {c['check']}: measured {json.dumps(c['measured'], default=str)}, "
+                f"expected {c['expected']}"
+                for c in contract_failures
+            ),
             title="PrintSim CAD Recipe Bake",
         )
     )
+    if not bake_ok:
+        raise typer.Exit(code=1)
 
 
 @cad_app.command("verify")
@@ -1567,6 +1586,80 @@ def cad_fetch_onshape_cmd(
 # ---------------------------------------------------------------------------
 # Zero-LLM Diagnostics, Comparisons & Offline Parallel Sweeps
 # ---------------------------------------------------------------------------
+
+
+@app.command("check")
+def check_cmd(
+    targets: Optional[list[str]] = typer.Argument(
+        None, help="Assets to check as category/asset_id (omit to check the whole registry)"
+    ),
+    category: Optional[str] = typer.Option(None, "--category", "-c", help="Only this asset category"),
+    assets_dir: Optional[Path] = typer.Option(None, "--assets-dir", help="Optional custom assets root"),
+    waivers: Optional[Path] = typer.Option(None, "--waivers", help="Alternative contract_waivers.yaml"),
+    no_matrix: bool = typer.Option(False, "--no-matrix", help="Skip the superelement matrix-health checks"),
+    show_all: bool = typer.Option(False, "--all", help="Also list passing checks"),
+    json_out: bool = typer.Option(False, "--json", help="Emit the structured verdict as JSON"),
+) -> None:
+    """Pass/fail gate for baked CAD assets and toolhead presets (orientation, units, datums, L/R pairs).
+
+    Exits 1 on any unwaived failure or stale waiver. Run it after baking or editing an asset,
+    a port datum or a TOOLHEAD_PRESETS entry, and before declaring the task done.
+    """
+    from printsim.cad_assets.contracts import run_contract_gate
+
+    report = run_contract_gate(
+        targets=targets or None,
+        category=category,
+        assets_root=assets_dir,
+        waivers_path=waivers,
+        include_matrix_health=not no_matrix,
+    )
+    if json_out:
+        print(json.dumps(report.to_dict(include_passing=show_all), indent=2, default=str))
+        if not report.passed:
+            raise typer.Exit(code=1)
+        return
+
+    counts = report.counts()
+    shown = [c for c in report.checks if c.status == "fail" or (show_all and c.status in ("pass", "skip"))]
+    if shown:
+        tbl = Table(title="Contract checks", show_header=True, header_style="bold magenta")
+        for col in ("Status", "Target", "Check", "Measured", "Expected"):
+            tbl.add_column(col, overflow="fold")
+        for c in shown:
+            colour = {"fail": "red", "pass": "green"}.get(c.status, "yellow")
+            tbl.add_row(
+                f"[{colour}]{c.status.upper()}[/{colour}]",
+                c.target,
+                c.check + (f"\n[dim]{c.reference}[/dim]" if c.reference else ""),
+                json.dumps(c.measured, default=str),
+                c.expected + (f"\n[dim]{c.detail}[/dim]" if c.detail and c.status == "fail" else ""),
+            )
+        console.print(tbl)
+    if report.waived:
+        wtbl = Table(
+            title="Waived: known failures listed in contract_waivers.yaml (--all shows reasons)",
+            show_header=True,
+            header_style="bold yellow",
+        )
+        for col in ("Target", "Check") + (("Reason",) if show_all else ()):
+            wtbl.add_column(col, overflow="fold")
+        for c in report.waived:
+            row = [c.target, c.check]
+            if show_all:
+                row.append(" ".join(str(c.waiver_reason or "").split()))
+            wtbl.add_row(*row)
+        console.print(wtbl)
+    for s in report.stale_waivers:
+        console.print(f"[red]STALE WAIVER[/red] {s['target']} / {s['check']}: {s['why']}")
+    verdict = "[bold green]PASS[/bold green]" if report.passed else "[bold red]FAIL[/bold red]"
+    console.print(
+        f"{verdict}  {counts['pass']} passed, {counts['fail']} failed, {counts['waived']} waived, "
+        f"{counts['skip']} skipped, {counts['stale_waivers']} stale waivers "
+        f"across {len({c.target for c in report.checks})} targets"
+    )
+    if not report.passed:
+        raise typer.Exit(code=1)
 
 
 @app.command("diagnose")

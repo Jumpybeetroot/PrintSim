@@ -1349,7 +1349,7 @@ def compute_printer_part_fields(
             else None
         )
         if x_cid and "x_carriage" not in fields:
-            th_id = assembly.toolhead_node_id
+            th_id = assembly.toolhead_mount_base_node_id
             cog_id = assembly.toolhead_cog_node_id if assembly.toolhead_cog_node_id in node_idx else th_id
             junc_id = "toolhead_chassis" if "toolhead_chassis" in node_idx else cog_id
             if th_id in node_idx and junc_id in node_idx and junc_id != th_id:

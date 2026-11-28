@@ -355,6 +355,7 @@ def _estimate_structural_modal_params(
         nmap = assembly.node_map
         moving_ids = {
             assembly.toolhead_node_id,
+            assembly.toolhead_mount_base_node_id,
             assembly.toolhead_cog_node_id,
             assembly.nozzle_node_id,
         }

@@ -135,8 +135,9 @@ def test_structural_panel_monotonicity_frequency_stiffness_and_mass() -> None:
     assert ay_bolt_acr < ay_open * 0.65
     assert defl_bolt_acr < defl_open * 0.94
     assert f_bolt_3acm > f_bolt_acr > f_clip
-    assert f_bolt_6acm > f_bolt_acr and f_bolt_6acm > f_open * 2.0
-    assert f_bolt_4al > f_bolt_3acm and f_bolt_4al > f_bolt_6acm and f_bolt_4al > f_open * 2.15
+    # (the ceiling is now the 62.6 Hz toolhead-on-X-beam-torsion mode: 1.72x the open frame, was > 2x)
+    assert f_bolt_6acm > f_bolt_acr and f_bolt_6acm > f_open * 1.65
+    assert f_bolt_4al > f_bolt_3acm and f_bolt_4al > f_bolt_6acm and f_bolt_4al > f_open * 1.65
 
     # Thickness increase (3mm -> 6mm Dibond) adds 3mm LDPE core mass across the 4 centerline bays
     expected_core_delta = (2.0 * 0.44 * 0.48 + 0.44 * 0.48 + 0.44 * 0.44) * (0.003 * 920.0)
@@ -414,7 +415,7 @@ def test_thick_aluminum_beats_thin_aluminum_and_acm_without_front_gantry_bar() -
 
     # 4mm & 5mm solid Al 5052 strictly beat 3mm & 4mm ACM on frequency, safe accel, and stiffness
     assert mo_al40.fundamental_freq_hz > mo_acm3.fundamental_freq_hz + 35.0
-    assert mo_al50.fundamental_freq_hz > mo_acm4.fundamental_freq_hz + 40.0
+    assert mo_al50.fundamental_freq_hz > mo_acm4.fundamental_freq_hz + 35.0
     # 4mm solid Al reaches the 9mm aramid AWD belt ceiling (D-01 datasheet EA), while structural
     # frequency and nozzle stiffness strictly beat 3mm ACM
     assert mo_al40.recommended_max_accel_mm_s2 >= mo_acm3.recommended_max_accel_mm_s2

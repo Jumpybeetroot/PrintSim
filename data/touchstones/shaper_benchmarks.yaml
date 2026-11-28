@@ -493,8 +493,8 @@ machines:
         preset_id: a4t_beacon
         name: A4T + WW-BMG + CNC XOL Carriage + Beacon RevH
         total_mass_g: 270.0
-        cog_offset_mm: [0.0, -19.0, 8.0]
-        nozzle_offset_mm: [0.0, -28.0, -58.0]
+        cog_offset_mm: [0.0, -37.0, 8.0]
+        nozzle_offset_mm: [0.0, -46.0, -58.0]
         mount_material: aluminum_6061_t6
         umbilical_type: can_umbilical
         z_probe_type: static_eddy
@@ -545,8 +545,8 @@ machines:
         preset_id: xol_compact
         body_construction: compact_cage
         total_mass_g: 350.0  # XOL (~285 g) + Voron Tap (~65 g) + Fly SHT36v3
-        cog_offset_mm: [0.0, -24.0, 4.0]
-        nozzle_offset_mm: [0.0, -31.0, -52.0]
+        cog_offset_mm: [0.0, -42.0, 4.0]
+        nozzle_offset_mm: [0.0, -49.0, -52.0]
         umbilical_type: can_umbilical
         z_probe_type: printed_tap
       bed:
@@ -640,8 +640,8 @@ machines:
         preset_id: xol_compact
         body_construction: compact_cage
         total_mass_g: 345.0  # XOL + Vitalii CNC Tap (~285 g XOL + ~60 g CNC Tap)
-        cog_offset_mm: [0.0, -24.0, 4.0]
-        nozzle_offset_mm: [0.0, -31.0, -52.0]
+        cog_offset_mm: [0.0, -42.0, 4.0]
+        nozzle_offset_mm: [0.0, -49.0, -52.0]
         z_probe_type: cnc_tap
         umbilical_type: can_umbilical
       bed:

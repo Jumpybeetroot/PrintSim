@@ -49,8 +49,8 @@ toolhead:
   preset_id: custom
   name: Compact Direct-Drive Toolhead
   total_mass_g: 310
-  cog_offset_mm: [0, -18, -24]
-  nozzle_offset_mm: [0, -22, -60]
+  cog_offset_mm: [0, -36, -24]
+  nozzle_offset_mm: [0, -40, -60]
   mount_material: pa12_cf_printed
   body_construction: compact_cage
   internal_stiffness_n_per_mm: 600.0

@@ -64,8 +64,8 @@ toolhead:
   preset_id: custom
   name: Lightweight CPAP Direct-Drive Toolhead
   total_mass_g: 175
-  cog_offset_mm: [0, -12, -14]
-  nozzle_offset_mm: [0, -16, -50]
+  cog_offset_mm: [0, -30, -14]
+  nozzle_offset_mm: [0, -34, -50]
   mount_material: aluminum_6061_t6
   body_construction: plate_sandwich_cf
   internal_stiffness_n_per_mm: 1800.0

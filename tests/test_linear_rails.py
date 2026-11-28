@@ -236,9 +236,11 @@ def test_x_rail_mount_orientations_stiffness_sag_twist_and_lever_arm() -> None:
     xg_bottom = next(m for m in asm_bottom.members if m.id == "x_gantry_l")
     xg_dual = next(m for m in asm_dual.members if m.id == "x_gantry_l")
 
-    # front has higher X-beam Y-bending stiffness (iz) & toolhead Y stiffness than top
+    # front has higher X-beam Y-bending stiffness (iz) than top. Toolhead Y stiffness no longer
+    # follows it: a top carriage sits half a beam plus half a block above the beam axis, which
+    # puts the same nozzle 12 mm closer to the axis the beam twists about than a front carriage.
     assert xg_front.profile.iz_m4 > xg_top.profile.iz_m4
-    assert st_front.toolhead_stiffness_y_n_per_mm > st_top.toolhead_stiffness_y_n_per_mm
+    assert st_top.toolhead_stiffness_y_n_per_mm > st_front.toolhead_stiffness_y_n_per_mm
 
     # top & bottom have higher Z-bending stiffness (iy), lower gravity sag, and higher Z stiffness than front
     assert xg_top.profile.iy_m4 == pytest.approx(xg_bottom.profile.iy_m4, rel=1e-9)
@@ -249,9 +251,12 @@ def test_x_rail_mount_orientations_stiffness_sag_twist_and_lever_arm() -> None:
     assert st_bottom.toolhead_stiffness_z_n_per_mm > st_front.toolhead_stiffness_z_n_per_mm
 
     # bottom gives shorter nozzle Z drop & lower nozzle_twist_amplification_pct than top and front
+    # (drop measured from the carriage the toolhead is bolted to, which moves with the rail mount)
     def _nozzle_z_drop_mm(asm: AssemblyModel) -> float:
         nmap = asm.node_map
-        return float((nmap["toolhead"].position_m[2] - nmap["nozzle_tip"].position_m[2]) * 1e3)
+        return float(
+            (nmap[asm.toolhead_mount_base_node_id].position_m[2] - nmap["nozzle_tip"].position_m[2]) * 1e3
+        )
 
     drop_front = _nozzle_z_drop_mm(asm_front)
     drop_top = _nozzle_z_drop_mm(asm_top)
@@ -260,10 +265,15 @@ def test_x_rail_mount_orientations_stiffness_sag_twist_and_lever_arm() -> None:
     assert drop_top == pytest.approx(drop_front + 6.0, abs=1e-6)
     assert drop_bottom < drop_front < drop_top
 
-    assert st_bottom.nozzle_twist_amplification_pct < st_front.nozzle_twist_amplification_pct
-    assert st_bottom.nozzle_twist_amplification_pct < st_top.nozzle_twist_amplification_pct
-    assert st_bottom.nozzle_twist_angle_mrad < st_front.nozzle_twist_angle_mrad
-    assert st_bottom.nozzle_twist_angle_mrad < st_top.nozzle_twist_angle_mrad
+    # Twist follows the nozzle's distance from the beam axis: a top carriage (18 mm above the axis)
+    # leaves the nozzle 50 mm below it, a bottom carriage (18 mm below) 68 mm, and a front carriage
+    # adds a 40 mm forward overhang on top of its 62 mm drop.
+    assert (
+        st_top.nozzle_twist_amplification_pct
+        < st_bottom.nozzle_twist_amplification_pct
+        < st_front.nozzle_twist_amplification_pct
+    )
+    assert st_top.nozzle_twist_angle_mrad < st_bottom.nozzle_twist_angle_mrad < st_front.nozzle_twist_angle_mrad
 
     # dual_top_bottom gives highest X-beam Z-bending iy & Z stiffness; on a fixed-gantry (Trident) frame
     # it also gives lowest gravity sag (on a belted flying gantry the 2nd steel rail's mass stretches Z-belts)
@@ -283,8 +293,9 @@ def test_x_rail_mount_orientations_stiffness_sag_twist_and_lever_arm() -> None:
 
     # Clamping edge cases: small Y offset doesn't flip sign on top; small Z drop clamps to >= 10 mm on bottom
     s_clamp = _corexy_spec(x_rail_mount="top")
-    s_clamp.toolhead.cog_offset_mm = (0.0, -3.0, -12.0)
-    s_clamp.toolhead.nozzle_offset_mm = (0.0, -4.0, -16.0)
+    # (3 and 4 mm in front of the carriage block centre, which is 18 mm in front of the X-beam axis)
+    s_clamp.toolhead.cog_offset_mm = (0.0, -21.0, -12.0)
+    s_clamp.toolhead.nozzle_offset_mm = (0.0, -22.0, -16.0)
     asm_c_top = build_assembly(s_clamp)
     assert asm_c_top.node_map["toolhead_cog"].position_m[1] == pytest.approx(
         asm_c_top.node_map["toolhead"].position_m[1], abs=1e-9
@@ -652,7 +663,9 @@ def test_official_hiwin_carriage_block_masses_and_moving_mass_deltas() -> None:
     base_corexy = PrinterSpec.from_yaml(EXAMPLES_DIR / "corexy_voron_style.yaml")
     asm_ref = build_assembly(base_corexy)
     assert x_carriage_block_mass_delta_g(base_corexy) == pytest.approx((54.0, 0.0), abs=1e-9)
-    assert asm_ref.node_map["toolhead"].lumped_mass_kg == pytest.approx(0.054, abs=1e-9)
+    # The carriage block rides on the carriage node; the beam-axis node carries no lumped mass
+    assert asm_ref.node_map["toolhead_carriage"].lumped_mass_kg == pytest.approx(0.054, abs=1e-9)
+    assert asm_ref.node_map["toolhead"].lumped_mass_kg == 0.0
 
     for rail_id, bt, is_dual, exp_tot_g, exp_delta_g in [
         ("mgn9_rail", "C", False, 16.0, -38.0),
@@ -674,10 +687,10 @@ def test_official_hiwin_carriage_block_masses_and_moving_mass_deltas() -> None:
         assert (asm.x_moving_mass_kg - asm_ref.x_moving_mass_kg) * 1000.0 == pytest.approx(
             exp_delta_g, abs=1e-9
         )
-        assert nmap["toolhead"].lumped_mass_kg == pytest.approx(exp_tot_g * 1e-3, abs=1e-9)
+        assert nmap[asm.toolhead_mount_base_node_id].lumped_mass_kg == pytest.approx(exp_tot_g * 1e-3, abs=1e-9)
         assert nmap["toolhead_cog"].lumped_mass_kg >= 0.02 - 1e-12
         assert (
-            nmap["toolhead"].lumped_mass_kg
+            nmap[asm.toolhead_mount_base_node_id].lumped_mass_kg
             + nmap["toolhead_cog"].lumped_mass_kg
             + nmap["nozzle_tip"].lumped_mass_kg
         ) == pytest.approx(asm.toolhead_moving_mass_kg, rel=1e-12)

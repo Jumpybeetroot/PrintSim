@@ -38,9 +38,13 @@ EXAMPLES_DIR = Path(__file__).resolve().parents[1] / "examples"
 def test_a01_y_inertial_load_includes_hotend_mass() -> None:
     """Verify solver and sensitivity Y inertial load shares use toolhead_moving_mass_kg (with hotend)."""
     for yaml_name, expected_approx_um, expect_larger in (
-        ("corexy_voron_style.yaml", 6.28, False),  # CAD StealthBurner CW2 + 3D CAD Voron Stock ABS XY-joint CMS + Huth/VDI bolted seams + HIWIN Table 3.77 MGN carriage bearings + hotend mass
-        # 25.01 since HIWIN Table 3.77 MGN carriage recalibration (seesaw CoG/nozzle roll on top MGN9H; was 27.09)
-        ("vzbot_330_awd.yaml", 25.01, True),  # Official VzBot: CAD CNC Vz-Printhead CMS (+13.4 mm CoG T-branch, -54.2 mm nozzle) on top MGN9H / 20x20x1 CF tube + CAD VzBot CNC XY-joint & corner-mount CMS + raceway-pivot inner MGN12H Y carriages + 6 mm belts at 20k accel
+        # 8.59 since the nozzle sits at its true 52 mm in front of the X-beam axis (was 6.28 at 34 mm):
+        # the beam's twist under Y acceleration now lifts the nozzle 53 % further
+        ("corexy_voron_style.yaml", 8.59, False),  # CAD StealthBurner CW2 + 3D CAD Voron Stock ABS XY-joint CMS + Huth/VDI bolted seams + HIWIN Table 3.77 MGN carriage bearings + hotend mass
+        # 35.66 since the chain is rooted at the top-mounted MGN9H block, 16 mm above the tube axis: the
+        # nozzle hangs 70 mm below its carriage, not 54 mm (was 25.01 with the carriage modelled on the axis;
+        # 27.09 before the HIWIN Table 3.77 MGN carriage recalibration)
+        ("vzbot_330_awd.yaml", 35.66, True),  # Official VzBot: CAD CNC Vz-Printhead CMS (+13.4 mm CoG T-branch, -54.2 mm nozzle) on top MGN9H / 20x20x1 CF tube + CAD VzBot CNC XY-joint & corner-mount CMS + raceway-pivot inner MGN12H Y carriages + 6 mm belts at 20k accel
     ):
         spec = PrinterSpec.from_yaml(EXAMPLES_DIR / yaml_name)
         asm = build_assembly(spec)

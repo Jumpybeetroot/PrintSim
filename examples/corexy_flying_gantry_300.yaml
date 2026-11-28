@@ -72,8 +72,8 @@ toolhead:
   preset_id: custom
   name: Standard Direct-Drive Toolhead
   total_mass_g: 365
-  cog_offset_mm: [0, -22, -28]
-  nozzle_offset_mm: [0, -26, -66]
+  cog_offset_mm: [0, -40, -28]
+  nozzle_offset_mm: [0, -44, -66]
   mount_material: abs_printed
   body_construction: multi_piece_clamshell
   internal_stiffness_n_per_mm: 350.0

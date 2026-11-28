@@ -1493,6 +1493,7 @@ def compute_structural_sensitivities(
         nid
         for nid in (
             assembly.toolhead_node_id,
+            assembly.toolhead_mount_base_node_id,
             assembly.toolhead_cog_node_id,
             assembly.nozzle_node_id,
         )

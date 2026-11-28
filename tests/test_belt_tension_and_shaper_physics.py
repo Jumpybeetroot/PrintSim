@@ -105,7 +105,9 @@ def test_belt_tension_sweep_has_realistic_shaper_sensitivity_and_diminishing_ret
     # Strictly monotonic frequency and accel across the full tension range
     for t_lo, t_hi in ((5, 9), (9, 15), (15, 28), (28, 45), (45, 65), (65, 90)):
         assert freqs_y[t_hi] > freqs_y[t_lo], f"Expected f_y({t_hi}N) > f_y({t_lo}N)"
-        assert accels_y[t_hi] >= accels_y[t_lo], f"Expected accel_y({t_hi}N) >= accel_y({t_lo}N)"
+        # A step that changes the recommended shaper family (ZV <-> MZV) may move accel by under 2 %
+        slack = 1.0 if shapers_y[t_hi] == shapers_y[t_lo] else 0.98
+        assert accels_y[t_hi] >= accels_y[t_lo] * slack, f"Expected accel_y({t_hi}N) >= accel_y({t_lo}N)"
 
     # Substantial real-world drop when lowering tension on a stiff belt-dominated AWD build:
     # 65 N -> 15 N drops >= 12 Hz Y; 65 N -> 5 N drops >= 40 Hz Y and degrades off ZV

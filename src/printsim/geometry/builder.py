@@ -249,6 +249,14 @@ class AssemblyModel:
     def node_map(self) -> dict[str, StructuralNode]:
         return {n.id: n for n in self.nodes}
 
+    @property
+    def toolhead_mount_base_node_id(self) -> str:
+        """Node the toolhead mount chain is rooted at: the X-carriage block centre when the
+        builder split it from the beam-axis ``toolhead`` node, else the ``toolhead`` node."""
+        if any(n.id == "toolhead_carriage" for n in self.nodes):
+            return "toolhead_carriage"
+        return self.toolhead_node_id
+
     def _compute_bed_mount_points_mm(self) -> list[list[float]]:
         """Return bed-underside mounting coordinates (mm) strictly inside heated bed footprint."""
         bc = self.bed_center_m * 1000.0

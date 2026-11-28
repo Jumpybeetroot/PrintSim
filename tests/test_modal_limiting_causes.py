@@ -201,6 +201,17 @@ def test_per_mode_top_causes_and_energy_conservation_across_presets(preset_name:
     assert sum(float(g["energy"]) for g in t_groups.values()) == pytest.approx(t_total, rel=1e-9)
 
 
+def _first_in_plane_mode(res):
+    """Lowest reported mode that is not a vertical (Z) mode.
+
+    Vertical toolhead modes are listed only while their X/Y receptance clears a reporting
+    threshold, so one that sits on that threshold can drop out of the list under a 2 %
+    perturbation (voron_monolith_awd's 120 Hz toolhead bounce does). The Fox-Kapoor check
+    needs the same physical mode before and after.
+    """
+    return next(m for m in res.modes if m.dominant_axis != "Z")
+
+
 @pytest.mark.parametrize(
     "preset_name",
     ["voron_trident_300", "corexy_voron_style", "cartesian_bedslinger", "voron_monolith_awd"],
@@ -210,7 +221,7 @@ def test_analytical_fox_kapoor_mode1_stiffening_and_mass_agreement(preset_name: 
     spec = _load(preset_name)
     asm_base = build_assembly(spec)
     res_base = solve_modal_fea(asm_base)
-    m1 = res_base.modes[0]
+    m1 = _first_in_plane_mode(res_base)
 
     # Pick #1 stiffness cause of Mode 1 (highest est_hz_gain)
     stiff_top = max(
@@ -223,7 +234,7 @@ def test_analytical_fox_kapoor_mode1_stiffening_and_mass_agreement(preset_name: 
     res_stiff = solve_modal_fea(asm_stiff)
 
     # est_hz_gain is exact linear +Hz for +50% stiffness => +2% stiffness is 0.04 * est_hz_gain
-    df_actual = res_stiff.modes[0].frequency_hz - m1.frequency_hz
+    df_actual = _first_in_plane_mode(res_stiff).frequency_hz - m1.frequency_hz
     df_pred = 0.04 * stiff_top["est_hz_gain"]
     assert df_actual > 0.0
     assert df_actual == pytest.approx(df_pred, rel=0.15, abs=0.03)
@@ -237,7 +248,7 @@ def test_analytical_fox_kapoor_mode1_stiffening_and_mass_agreement(preset_name: 
         _scale_group_mass(asm_light, mass_top["id"], 0.98)
         res_light = solve_modal_fea(asm_light)
 
-        df_mass_actual = res_light.modes[0].frequency_hz - m1.frequency_hz
+        df_mass_actual = _first_in_plane_mode(res_light).frequency_hz - m1.frequency_hz
         df_mass_pred = 0.08 * mass_top["est_hz_gain"]
         assert df_mass_actual > 0.0
         assert df_mass_actual == pytest.approx(df_mass_pred, rel=0.10, abs=0.05)

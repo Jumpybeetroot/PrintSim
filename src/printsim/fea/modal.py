@@ -977,6 +977,7 @@ def _classify_lumped_mass_group(
     """Group non-fixed lumped masses into clean physical moving/structural inertia bodies."""
     th_ids = {
         assembly.toolhead_node_id,
+        assembly.toolhead_mount_base_node_id,
         assembly.toolhead_cog_node_id,
         assembly.nozzle_node_id,
     }
@@ -2617,6 +2618,7 @@ def solve_modal_fea(
     rot_node_ids: list[str] = []
     for nid in (
         assembly.toolhead_node_id,
+        assembly.toolhead_mount_base_node_id,
         assembly.toolhead_cog_node_id,
         assembly.nozzle_node_id,
         assembly.bed_node_id,

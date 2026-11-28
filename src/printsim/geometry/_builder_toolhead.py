@@ -588,6 +588,12 @@ _LEGACY_PRE_FEA_HOTEND_STIFFNESS: dict[str, tuple[float, ...]] = {
 
 _TOOLHEAD_CAD_ASSET_ALIASES: dict[str, str] = {}
 
+# Rigid tie between the X-beam axis node and the carriage block-centre node: two orders of
+# magnitude above the Hertzian carriage translation stiffness and four above its roll/pitch
+# stiffness (~1e4-1e5 N*m/rad), so the tie itself contributes < 0.01 % of the chain compliance.
+_CARRIAGE_TIE_K_N_M = 1.0e10
+_CARRIAGE_TIE_K_ROT_NM_RAD = 1.0e9
+
 
 def resolve_toolhead_cad_asset_id(
     preset_id: str | None,
@@ -628,7 +634,7 @@ def _inject_cad_toolhead_superelements(model: AssemblyModel) -> None:
         return
 
     nmap = model.node_map
-    base_id = model.toolhead_node_id
+    base_id = model.toolhead_mount_base_node_id
     cog_id = model.toolhead_cog_node_id
     noz_id = model.nozzle_node_id
     if base_id not in nmap or cog_id not in nmap or noz_id not in nmap:
@@ -1090,6 +1096,196 @@ def _inject_cad_toolhead_superelements(model: AssemblyModel) -> None:
         )
 
 
+# HIWIN carriage (H, H1) in m: assembly height H (rail mounting face -> carriage bolt face) and
+# block-to-mounting-face clearance H1. The block body spans H1..H, so its centre is (H + H1) / 2
+# above the rail mounting face (HIWIN MG / HG series catalogue dimension tables).
+_CARRIAGE_H_H1_M: dict[str, tuple[float, float]] = {
+    "mgn7": (0.008, 0.0015),
+    "mgn9": (0.010, 0.002),
+    "mgn12": (0.013, 0.003),
+    "mgn15": (0.016, 0.004),
+    "hgh15": (0.024, 0.0043),
+}
+
+# Reference mounting cog_offset_mm / nozzle_offset_mm are quoted on, as the carriage bolt-face
+# position measured from the X-beam centreline (m): 20 mm beam + front MGN12H (H = 13 mm), or
+# 20 mm beam + top MGN9H (H = 10 mm). Mirrored in cad_assets/contracts.PORT0_FROM_XBEAM_AXIS_MM.
+TOOLHEAD_OFFSET_REFERENCE_FACE_M: dict[str, tuple[float, float, float]] = {
+    "front": (0.0, -0.023, 0.0),
+    "top": (0.0, 0.0, 0.020),
+}
+
+
+def _x_rail_mount_normal(x_mount: str) -> np.ndarray | None:
+    """Outward normal of the X-rail mounting face; ``None`` when a carriage pair straddles the beam."""
+    if x_mount == "top":
+        return np.array([0.0, 0.0, 1.0])
+    if x_mount == "bottom":
+        return np.array([0.0, 0.0, -1.0])
+    if x_mount == "dual_top_bottom":
+        return None
+    return np.array([0.0, -1.0, 0.0])
+
+
+def x_carriage_mount_points_m(spec: PrinterSpec, x_mount: str | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """Return ``(block_centre, bolt_face)`` of the X carriage as vectors (m) from the X-beam centreline.
+
+    ``block_centre`` is the centre of the carriage block body, the point the lumped
+    carriage-mount chain (Hertzian roll/pitch + backplate + body) is rooted at; ``bolt_face`` is
+    the face the toolhead bolts to. Both are zero for Delta effectors and for ``dual_top_bottom``
+    rails. On an unsupported bare rail the rail is the beam, so the distances are measured from
+    the rail's own centreline.
+    """
+    zero = np.zeros(3, dtype=float)
+    if spec.architecture == "delta":
+        return zero, zero.copy()
+    normal = _x_rail_mount_normal(x_mount or spec.gantry.effective_x_rail_mount)
+    if normal is None:
+        return zero, zero.copy()
+    rail_id = spec.gantry.x_rail_profile.lower().strip()
+    family = next((k for k in _CARRIAGE_H_H1_M if rail_id.startswith(k)), "mgn12")
+    assembly_h, clearance_h = _CARRIAGE_H_H1_M[family]
+    centre_h = 0.5 * (assembly_h + clearance_h)
+    if spec.gantry.x_beam_profile == "unsupported_rail":
+        rail_prof = PROFILE_CATALOG.get(spec.gantry.x_rail_profile)
+        half = -0.5 * float(rail_prof.height_m if rail_prof is not None else 0.008)
+    else:
+        beam = get_profile(spec.gantry.x_beam_profile)
+        half = 0.5 * float(beam.height_m if abs(float(normal[2])) > 0.5 else beam.width_m)
+    return normal * (half + centre_h), normal * (half + assembly_h)
+
+
+def x_carriage_pivot_offset_m(spec: PrinterSpec) -> np.ndarray:
+    """Vector (m) from the X-beam centreline to the centre of the X-carriage block.
+
+    The toolhead chain hangs off a ``toolhead_carriage`` node at this offset, rigidly tied to
+    the beam-axis ``toolhead`` node that ``cog_offset_mm`` / ``nozzle_offset_mm`` are measured from.
+    The block centre (not the raceway line 3 mm closer to the beam on an MGN12) is used because
+    the lumped mount chain is calibrated with its root there, and its bending compliance scales
+    with the cube of the root-to-CoG distance.
+    """
+    return x_carriage_mount_points_m(spec)[0]
+
+
+def toolhead_offsets_on_actual_mount_m(spec: PrinterSpec) -> tuple[np.ndarray, np.ndarray]:
+    """Return ``(cog, nozzle)`` offsets (m) from the X-beam centreline on this printer's X carriage.
+
+    ``cog_offset_mm`` / ``nozzle_offset_mm`` are quoted from the X-beam centreline on the reference
+    mounting (``TOOLHEAD_OFFSET_REFERENCE_FACE_M``). A toolhead is bolted to its carriage, not to
+    the beam, so on other hardware it moves with the carriage:
+
+    1. Same rail mount as the datum, different beam depth or rail size: translate by the
+       difference in bolt-face position.
+    2. Different rail mount from the datum: additionally carry the toolhead with the carriage
+       block to the actual mounting face, after the legacy adapter tweak (a top or bottom
+       carriage tucks the toolhead a few mm closer to the beam).
+    """
+    acc = resolve_toolhead_hardware_accessories(spec)
+    cog = np.array(acc["effective_cog_offset_mm"], dtype=float) * 1e-3
+    noz = np.array(spec.toolhead.nozzle_offset_mm, dtype=float) * 1e-3
+    if spec.architecture == "delta":
+        return cog, noz
+
+    x_mount = spec.gantry.effective_x_rail_mount
+    datum = getattr(spec.toolhead, "offset_datum_rail_mount", "front")
+    pivot_datum, face_datum = x_carriage_mount_points_m(spec, datum)
+    hw_shift = face_datum - np.array(TOOLHEAD_OFFSET_REFERENCE_FACE_M[datum], dtype=float)
+    cog = cog + hw_shift
+    noz = noz + hw_shift
+    if x_mount == datum:
+        return cog, noz
+
+    # Adapter tweaks are defined on carriage-relative offsets
+    rel = [cog - pivot_datum, noz - pivot_datum]
+    if datum == "top":
+        # Undo the top-mount tuck first, then apply the actual mount's
+        for off in rel:
+            if off[1] < 0.0:
+                off[1] -= 0.006
+            elif off[1] > 0.0:
+                off[1] += 0.006
+            if abs(off[2]) > 1e-12:
+                off[2] += 0.006
+    if x_mount == "top":
+        for off in rel:
+            if off[1] < 0.0:
+                off[1] = min(0.0, off[1] + 0.006)
+            elif off[1] > 0.0:
+                off[1] = max(0.0, off[1] - 0.006)
+            if abs(off[2]) > 1e-12:
+                off[2] -= 0.006
+    elif x_mount == "bottom":
+        for off in rel:
+            if off[1] < 0.0:
+                off[1] = min(0.0, off[1] + 0.005)
+            elif off[1] > 0.0:
+                off[1] = max(0.0, off[1] - 0.005)
+        if rel[0][2] < 0.0:
+            rel[0][2] = min(0.0, rel[0][2] + 0.012)
+        if rel[1][2] < 0.0:
+            rel[1][2] = min(-0.010, rel[1][2] + 0.012)
+    pivot_actual = x_carriage_mount_points_m(spec, x_mount)[0]
+    return rel[0] + pivot_actual, rel[1] + pivot_actual
+
+
+# Y distance (mm) from each origin toolhead offsets used to be authored from to the X-beam
+# centreline, on the reference front mounting (docs/CAD_AND_FEA_PITFALLS.md §6A).
+_LEGACY_OFFSET_ORIGINS_MM: dict[str, float] = {
+    "the carriage centre": 18.0,
+    "the carriage bolt face": 23.0,
+    "the rail raceway": 15.3,
+}
+
+
+def legacy_toolhead_offset_hint(spec: PrinterSpec) -> str | None:
+    """Explain a spec whose toolhead offsets look measured from the carriage, else ``None``.
+
+    Offsets are measured from the X-beam centreline since 2026-11-28. A build saved before that
+    (Studio autosave, a hand-written YAML) keeps carriage-referenced numbers, which silently put
+    the toolhead 15-23 mm too close to the beam. Detected two ways on a front-carriage datum:
+    the nozzle sits behind or inside the carriage bolt face, or it misses the preset's CAD hotend
+    axis by exactly one of the legacy origin shifts.
+    """
+    if spec.architecture == "delta" or getattr(spec.toolhead, "offset_datum_rail_mount", "front") != "front":
+        return None
+    face_y_mm = 1e3 * float(TOOLHEAD_OFFSET_REFERENCE_FACE_M["front"][1])
+    probe_dy_mm = float(resolve_z_probe(spec)["cog_y_shift_mm"])
+    noz_y_mm = float(spec.toolhead.nozzle_offset_mm[1]) + probe_dy_mm
+    fix = (
+        "Offsets are measured from the X-beam centreline (carriage bolt face at Y = -23 mm on a "
+        "20 mm beam + front MGN12H): re-select the toolhead preset, or shift cog_offset_mm and "
+        "nozzle_offset_mm in Y by the amount stated."
+    )
+    asset_id = resolve_toolhead_cad_asset_id(
+        (spec.toolhead.preset_id or ""), z_probe_type=getattr(spec.toolhead, "z_probe_type", None)
+    )
+    manifest = None
+    if asset_id:
+        try:
+            from printsim.cad_assets.registry import get_hardware_asset_manifest
+
+            manifest = get_hardware_asset_manifest("toolheads", asset_id)
+        except ImportError:
+            manifest = None
+    p0, p1 = (manifest or {}).get("port0_mm"), (manifest or {}).get("port1_mm")
+    if isinstance(p0, list) and isinstance(p1, list) and len(p0) == 3 and len(p1) == 3:
+        gap_mm = noz_y_mm - (face_y_mm + float(p1[1]) - float(p0[1]))  # > 0: nozzle too close to the beam
+        for origin, shift_mm in _LEGACY_OFFSET_ORIGINS_MM.items():
+            if abs(gap_mm - shift_mm) <= 1.5:
+                return (
+                    f"Toolhead offsets look measured from {origin}: the nozzle is {gap_mm:.1f} mm closer to "
+                    f"the X beam than the '{asset_id}' CAD hotend axis (needs {-shift_mm:+.1f} mm in Y). {fix}"
+                )
+        return None
+    if noz_y_mm > face_y_mm - 5.0:
+        return (
+            f"Toolhead nozzle offset Y = {noz_y_mm:.1f} mm puts the nozzle inside or behind the X carriage "
+            f"(bolt face at Y = {face_y_mm:.0f} mm), so the offsets look measured from the carriage "
+            f"(needs about -18 mm in Y). {fix}"
+        )
+    return None
+
+
 def _attach_toolhead_cog_and_nozzle(
     nodes: list[StructuralNode],
     members: list[StructuralMember],
@@ -1118,55 +1314,54 @@ def _attach_toolhead_cog_and_nozzle(
     desired_base_kg = 0.04 if spec.architecture == "delta" else (block_total_g * 1e-3)
     max_base_kg = max(toolhead_kg - nozzle_lumped_kg - 0.02, 0.005)
     base_lumped_kg = min(desired_base_kg, max_base_kg)
-    base_node.lumped_mass_kg = base_lumped_kg
     cog_lumped_kg = max(toolhead_kg - base_lumped_kg - nozzle_lumped_kg, 0.02)
 
-    cog_offset = np.array(acc["effective_cog_offset_mm"], dtype=float) * 1e-3
-    nozzle_offset = np.array(spec.toolhead.nozzle_offset_mm, dtype=float) * 1e-3
+    # Carriage pivot: the toolhead chain (and the carriage block mass) hangs off the carriage
+    # block centre, rigidly tied to the beam-axis node the offsets are measured from.
+    pivot_off = x_carriage_pivot_offset_m(spec)
+    beam_pos = base_pos
+    if fastener_springs is not None and float(np.linalg.norm(pivot_off)) > 1e-6:
+        mount_base_id = "toolhead_carriage"
+        base_pos = beam_pos + pivot_off
+        base_node.lumped_mass_kg = 0.0  # carriage block mass moves to the carriage node
+        nodes.append(
+            _b.StructuralNode(
+                id=mount_base_id,
+                position_m=base_pos,
+                lumped_mass_kg=base_lumped_kg,
+                role="toolhead",
+            )
+        )
+        fastener_springs.append(
+            _b.FastenerSpring(
+                id="toolhead_carriage_tie",
+                bay="toolhead",
+                shell_node_id=base_node_id,
+                frame_node_id=mount_base_id,
+                k_shear_n_m=_CARRIAGE_TIE_K_N_M,
+                k_normal_n_m=_CARRIAGE_TIE_K_N_M,
+                k_rot_nm_rad=_CARRIAGE_TIE_K_ROT_NM_RAD,
+                normal_vec=(0.0, 0.0, 1.0),
+                offset_m=tuple(float(v) for v in pivot_off),
+                k_diag_6dof=(_CARRIAGE_TIE_K_N_M,) * 3 + (_CARRIAGE_TIE_K_ROT_NM_RAD,) * 3,
+                offset_frame_m=(0.0, 0.0, 0.0),
+            )
+        )
+    else:
+        mount_base_id = base_node_id
+        base_node.lumped_mass_kg = base_lumped_kg
 
-    if spec.architecture != "delta":
-        x_mount = spec.gantry.effective_x_rail_mount
-        datum = getattr(spec.toolhead, "offset_datum_rail_mount", "front")
-        if datum == "top":
-            if x_mount == "top":
-                x_mount = "datum"  # offsets already measured on a top-mounted rail: no shift
-            else:
-                # Undo the top-mount datum shift first, then apply the actual mount's shift
-                for off in (cog_offset, nozzle_offset):
-                    if off[1] < 0.0:
-                        off[1] -= 0.006
-                    elif off[1] > 0.0:
-                        off[1] += 0.006
-                    if abs(off[2]) > 1e-12:
-                        off[2] += 0.006
-        if x_mount == "top":
-            for off in (cog_offset, nozzle_offset):
-                if off[1] < 0.0:
-                    off[1] = min(0.0, off[1] + 0.006)
-                elif off[1] > 0.0:
-                    off[1] = max(0.0, off[1] - 0.006)
-                if abs(off[2]) > 1e-12:
-                    off[2] -= 0.006
-        elif x_mount == "bottom":
-            for off in (cog_offset, nozzle_offset):
-                if off[1] < 0.0:
-                    off[1] = min(0.0, off[1] + 0.005)
-                elif off[1] > 0.0:
-                    off[1] = max(0.0, off[1] - 0.005)
-            if cog_offset[2] < 0.0:
-                cog_offset[2] = min(0.0, cog_offset[2] + 0.012)
-            if nozzle_offset[2] < 0.0:
-                nozzle_offset[2] = min(-0.010, nozzle_offset[2] + 0.012)
+    cog_offset, nozzle_offset = toolhead_offsets_on_actual_mount_m(spec)
 
     if abs(cog_y_shift_m) > 0.0:
         cog_offset[1] += cog_y_shift_m
         nozzle_offset[1] += cog_y_shift_m
 
-    cog_norm = float(np.linalg.norm(cog_offset))
+    cog_norm = float(np.linalg.norm(beam_pos + cog_offset - base_pos))
     is_zero_cog = cog_norm < 1e-4
-    cog_pos = base_pos.copy() if is_zero_cog else (base_pos + cog_offset)
+    cog_pos = base_pos.copy() if is_zero_cog else (beam_pos + cog_offset)
 
-    nozzle_pos = base_pos + nozzle_offset
+    nozzle_pos = beam_pos + nozzle_offset
 
     # For top-heavy direct-drive toolheads (CoG ABOVE rail Z while nozzle hangs BELOW rail Z),
     # a 2-beam series chain (base -> +Z cog -> -Z nozzle) forms an unphysical C-shaped hairpin
@@ -1241,7 +1436,7 @@ def _attach_toolhead_cog_and_nozzle(
             _b.FastenerSpring(
                 id="toolhead_cog_spring",
                 bay="toolhead",
-                shell_node_id=base_node_id,
+                shell_node_id=mount_base_id,
                 frame_node_id=junc_id,
                 k_shear_n_m=props["k_t_spring"],
                 k_normal_n_m=props["k_t_spring"],
@@ -1268,7 +1463,7 @@ def _attach_toolhead_cog_and_nozzle(
         members.append(
             _b.StructuralMember(
                 id="toolhead_mount",
-                start_id=base_node_id,
+                start_id=mount_base_id,
                 end_id=junc_id,
                 profile=mount_prof,
                 material=mount_mat,

@@ -453,7 +453,8 @@ def test_benchmark6_aluminum_thickness_monotonic_no_shaper_cliffs() -> None:
                 assert drum > prev_drum, f"{yaml_name} n={mesh_n} Al {thk}mm drum {drum} <= {prev_drum}"
                 # Panel drum mode at 5-6mm must never hijack f1 downward
                 # (stock printed ABS XY-joint 3D CMS + exact 2020 warping-FEM J caps bolted-panel Trident near ~88.8 Hz; CNC Monolith >140 Hz)
-                assert mo.fundamental_freq_hz > 85.0
+                # (76 Hz ceiling since the toolhead CoG sits at its true distance from the X-beam axis; was ~88.8 Hz)
+                assert mo.fundamental_freq_hz > 72.0
 
                 prev_kx, prev_fxs, prev_ax, prev_drum = kx, fxe, mo.shaper_x.max_accel_mm_s2, drum
 

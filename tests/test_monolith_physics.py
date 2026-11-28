@@ -295,8 +295,9 @@ def test_flying_gantry_double_slm_z_joints_stiffer_than_single_printed() -> None
 def test_toolhead_belt_plane_cog_warning_stealthburner_vs_monolith() -> None:
     """StealthBurner (dz=-28 mm) triggers X-roll warning; belt-coplanar Monolith Toolhead clears it."""
     spec_sb = _load_preset("corexy_voron_style.yaml")
-    spec_sb.toolhead.cog_offset_mm = (0.0, -22.0, -28.0)
-    spec_sb.toolhead.nozzle_offset_mm = (0.0, -26.0, -66.0)
+    # offsets are measured from the X-beam centreline; the carriage block centre is 18 mm in front of it
+    spec_sb.toolhead.cog_offset_mm = (0.0, -40.0, -28.0)
+    spec_sb.toolhead.nozzle_offset_mm = (0.0, -44.0, -66.0)
     spec_sb.toolhead.belt_plane_z_offset_mm = 0.0
     ev_sb = evaluate_printer(spec_sb)
 

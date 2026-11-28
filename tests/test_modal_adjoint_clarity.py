@@ -138,8 +138,9 @@ def test_soft_heavy_toolhead_whip_vs_stiff_cnc_compact_toolhead() -> None:
 
     stiff = base.model_copy(deep=True)
     stiff.toolhead.total_mass_g = 220.0
-    stiff.toolhead.cog_offset_mm = (0.0, 0.0, 0.0)
-    stiff.toolhead.nozzle_offset_mm = (0.0, 0.0, -35.0)
+    # Zero overhang = CoG at the carriage (offsets are measured from the X-beam centreline; the carriage block centre is 18 mm in front of it)
+    stiff.toolhead.cog_offset_mm = (0.0, -18.0, 0.0)
+    stiff.toolhead.nozzle_offset_mm = (0.0, -18.0, -35.0)
     stiff.toolhead.mount_material = "aluminum_6061_t6"
     stiff.toolhead.internal_stiffness_n_per_mm = 2000.0
 
@@ -184,7 +185,7 @@ def test_non_panel_fastener_springs_feet_and_bed_mount_adjoint_exactness() -> No
     spec = PrinterSpec.from_yaml("examples/corexy_voron_style.yaml")
     spec.frame.feet_type = "anti_vib_pads"
     spec.bed.mount_type = "springs_4pt"
-    spec.toolhead.cog_offset_mm = (0.0, 0.0, 0.0)
+    spec.toolhead.cog_offset_mm = (0.0, -18.0, 0.0)  # CoG at the carriage block centre
 
     asm = build_assembly(spec)
     mod = solve_modal_fea(asm)

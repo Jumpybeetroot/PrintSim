@@ -223,7 +223,7 @@ def _effective_member_stiffness_scale(assembly: AssemblyModel) -> float:
     """Detect direct stiffness/material mutations on toolhead_mount / nozzle_stem members."""
     spec = assembly.spec
     nmap = assembly.node_map
-    base_node = nmap.get(assembly.toolhead_node_id)
+    base_node = nmap.get(assembly.toolhead_mount_base_node_id)
     cog_node = nmap.get(assembly.toolhead_cog_node_id)
     junc_node = nmap.get("toolhead_chassis") or cog_node
     noz_node = nmap.get(assembly.nozzle_node_id)

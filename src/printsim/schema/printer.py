@@ -3956,12 +3956,18 @@ class ToolheadSpec(BaseModel):
     name: str = "Stealth-Style Direct Toolhead"
     total_mass_g: float = Field(380.0, gt=20.0)
     cog_offset_mm: tuple[float, float, float] = Field(
-        (0.0, -18.0, -25.0),
-        description="Toolhead center-of-mass offset [dx, dy, dz] from X-beam centerline (mm)",
+        (0.0, -36.0, -25.0),
+        description=(
+            "Toolhead center-of-mass offset [dx, dy, dz] from the X-beam centerline (mm), quoted on the "
+            "reference mounting (20 mm beam + front MGN12H; see offset_datum_rail_mount)"
+        ),
     )
     nozzle_offset_mm: tuple[float, float, float] = Field(
-        (0.0, -22.0, -62.0),
-        description="Nozzle tip offset [dx, dy, dz] from X-beam centerline (mm)",
+        (0.0, -40.0, -62.0),
+        description=(
+            "Nozzle tip offset [dx, dy, dz] from the X-beam centerline (mm), quoted on the reference "
+            "mounting (20 mm beam + front MGN12H; see offset_datum_rail_mount)"
+        ),
     )
     mount_material: BracketMaterialType = Field(
         "abs_printed",
@@ -4112,15 +4118,21 @@ class ToolheadSpec(BaseModel):
 # baseline HIWIN MGN12H carriage block (48.3 g LDO on Monolith/MBT/El Fuego), extruder + motor,
 # heatsink fan, part-cooling fans/CPAP duct, probe, housing & fasteners (_effective_toolhead_mass_kg
 # adds hotend.mass_g + rail-block delta vs 54 g, matching DesignToolheadSection.tsx and ToolheadSpec).
-# cog_offset_mm and nozzle_offset_mm are standardized to the MGN12H rail carriage center (+X right,
-# -Y front toward build plate, +Z up / -Z down).
+# cog_offset_mm and nozzle_offset_mm are measured from the X-BEAM CENTRELINE (+X right, -Y front toward
+# build plate, +Z up), quoted on the reference mounting: 20 mm X beam + front MGN12H (carriage bolt face
+# 23 mm in front of the beam axis, block centre 18 mm) or, for offset_datum_rail_mount="top", top MGN9H
+# (bolt face 20 mm above it). The builder roots the toolhead chain at a `toolhead_carriage` node at the
+# carriage block centre and, on other beams / rails / mounts, moves the toolhead with its carriage
+# (geometry/_builder_toolhead.py: toolhead_offsets_on_actual_mount_m). `printsim check` verifies every
+# CAD-backed entry against its Port 1 datum; monolith_toolhead_cpap and heavy_uhf_long have no CAD and
+# were re-based from the carriage centre (-18 mm Y) on the documented convention of the time.
 TOOLHEAD_PRESETS: dict[str, dict] = {
     "stealthburner": {
         "preset_id": "stealthburner",
         "name": "Voron StealthBurner + CW2",
         "total_mass_g": 398.0,
-        "cog_offset_mm": [0.0, -24.0, 16.0],
-        "nozzle_offset_mm": [0.0, -34.0, -60.0],
+        "cog_offset_mm": [0.0, -42.0, 16.0],
+        "nozzle_offset_mm": [0.0, -52.0, -60.0],
         "mount_material": "abs_printed",
         "body_construction": "multi_piece_clamshell",
         "internal_stiffness_n_per_mm": 350.0,
@@ -4135,8 +4147,8 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
         "preset_id": "stealthburner_tap",
         "name": "Voron StealthBurner + Printed Tap",
         "total_mass_g": 438.0,
-        "cog_offset_mm": [0.0, -24.0, 14.0],
-        "nozzle_offset_mm": [0.0, -34.0, -60.0],
+        "cog_offset_mm": [0.0, -42.0, 14.0],
+        "nozzle_offset_mm": [0.0, -52.0, -60.0],
         "mount_material": "abs_printed",
         "body_construction": "multi_piece_clamshell",
         "internal_stiffness_n_per_mm": 350.0,
@@ -4151,8 +4163,8 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
         "preset_id": "xol_compact",
         "name": "XOL 2 Compact Dual-4010",
         "total_mass_g": 278.0,
-        "cog_offset_mm": [0.0, -18.0, 10.0],
-        "nozzle_offset_mm": [0.0, -29.0, -49.5],
+        "cog_offset_mm": [0.0, -36.0, 10.0],
+        "nozzle_offset_mm": [0.0, -47.0, -49.5],
         "mount_material": "pa12_cf_printed",
         "body_construction": "compact_cage",
         "internal_stiffness_n_per_mm": 650.0,
@@ -4167,8 +4179,8 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
         "preset_id": "a4t_beacon",
         "name": "A4T + WW-BMG/WWG2 + Static Beacon",
         "total_mass_g": 298.0,
-        "cog_offset_mm": [0.0, -19.0, 8.0],
-        "nozzle_offset_mm": [0.0, -28.0, -50.0],
+        "cog_offset_mm": [0.0, -37.0, 8.0],
+        "nozzle_offset_mm": [0.0, -46.0, -50.0],
         "mount_material": "ppa_cf_printed",
         "body_construction": "compact_cage",
         "internal_stiffness_n_per_mm": 1150.0,
@@ -4183,8 +4195,8 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
         "preset_id": "dragon_burner",
         "name": "Dragon Burner V8 (Orbiter 2 + Dual-4010)",
         "total_mass_g": 272.0,
-        "cog_offset_mm": [0.0, -14.0, 4.5],
-        "nozzle_offset_mm": [0.0, -20.0, -50.0],
+        "cog_offset_mm": [0.0, -37.0, 4.5],
+        "nozzle_offset_mm": [0.0, -43.0, -50.0],
         "mount_material": "pa12_cf_printed",
         "body_construction": "compact_cage",
         "internal_stiffness_n_per_mm": 720.0,
@@ -4217,8 +4229,8 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
         "preset_id": "archetype_cpap",
         "name": "Archetype Breakneck CPAP (Sherpa Micro)",
         "total_mass_g": 248.0,
-        "cog_offset_mm": [0.0, -15.5, 12.0],
-        "nozzle_offset_mm": [0.0, -21.0, -64.0],
+        "cog_offset_mm": [0.0, -38.5, 12.0],
+        "nozzle_offset_mm": [0.0, -44.0, -64.0],
         "mount_material": "ppa_cf_printed",
         "body_construction": "compact_cage",
         "internal_stiffness_n_per_mm": 950.0,
@@ -4235,8 +4247,8 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
         "preset_id": "monolith_toolhead_cpap",
         "name": "Monolith Toolhead (Belt-Coplanar CPAP + 37:1 Worm)",
         "total_mass_g": 218.0,
-        "cog_offset_mm": [0.0, -11.5, -1.5],
-        "nozzle_offset_mm": [0.0, -16.0, -52.0],
+        "cog_offset_mm": [0.0, -29.5, -1.5],
+        "nozzle_offset_mm": [0.0, -34.0, -52.0],
         "mount_material": "slm_aluminum",
         "body_construction": "extruder_as_chassis",
         "internal_stiffness_n_per_mm": 2400.0,
@@ -4255,8 +4267,8 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
         "preset_id": "microwaved_bowden",
         "name": "Microwaved Bowden SLM (CPAP + Beacon)",
         "total_mass_g": 130.0,
-        "cog_offset_mm": [0.0, -8.5, -2.0],
-        "nozzle_offset_mm": [0.0, -17.5, -35.5],
+        "cog_offset_mm": [0.0, -23.8, -2.0],
+        "nozzle_offset_mm": [0.0, -32.8, -35.5],
         "mount_material": "aluminum_6061_t6",
         "body_construction": "cnc_monoblock",
         "internal_stiffness_n_per_mm": 5340.0,
@@ -4272,8 +4284,8 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
         "preset_id": "microwaved_bowden_chube",
         "name": "Microwaved Bowden Chube V1 SLM (CPAP + Beacon)",
         "total_mass_g": 135.0,
-        "cog_offset_mm": [0.0, -10.5, -3.0],
-        "nozzle_offset_mm": [0.0, -20.5, -38.5],
+        "cog_offset_mm": [0.0, -25.8, -3.0],
+        "nozzle_offset_mm": [0.0, -35.8, -38.5],
         "mount_material": "aluminum_6061_t6",
         "body_construction": "cnc_monoblock",
         "internal_stiffness_n_per_mm": 2990.0,
@@ -4289,8 +4301,8 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
         "preset_id": "el_fuego",
         "name": "El Fuego SLM (CPAP + Sherpa Micro + Beacon)",
         "total_mass_g": 262.0,
-        "cog_offset_mm": [0.0, -10.5, 2.0],
-        "nozzle_offset_mm": [-0.3, -27.7, -63.7],
+        "cog_offset_mm": [0.0, -25.7, 2.0],
+        "nozzle_offset_mm": [-0.3, -42.9, -63.7],
         "mount_material": "slm_aluminum",
         "body_construction": "cnc_monoblock",
         "internal_stiffness_n_per_mm": 1007.0,
@@ -4413,8 +4425,8 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
         "preset_id": "heavy_uhf_long",
         "name": "Heavy Long-Nozzle UHF Toolhead",
         "total_mass_g": 475.0,
-        "cog_offset_mm": [0.0, -26.0, -34.0],
-        "nozzle_offset_mm": [0.0, -28.0, -78.0],
+        "cog_offset_mm": [0.0, -44.0, -34.0],
+        "nozzle_offset_mm": [0.0, -46.0, -78.0],
         "mount_material": "abs_printed",
         "body_construction": "multi_piece_clamshell",
         "internal_stiffness_n_per_mm": 250.0,
