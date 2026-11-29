@@ -69,7 +69,7 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "Body stiffness comes from an explicit model, not a factor: the carriage, Rapido HF hotend mount and "
                 "Sherpa Mini mount meshed with skin and infill per element and joined by the CAD screws (4 into the "
                 "MGN12H block, 4 into the hotend, 7 between the printed parts) through roughness-limited contact "
-                "patches and steel shanks, on rigid carriage and hotend bodies (202 N/mm at the nozzle). The Xol "
+                "patches and steel shanks, on rigid carriage and hotend bodies (203 N/mm at the nozzle). The Xol "
                 "printing guide publishes no wall or infill counts and no orientations, so 4 walls, 5 top/bottom "
                 "layers, 40 % infill and each part on its largest flat face are assumed."
             ),
@@ -109,7 +109,7 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "19 mm corrugated CPAP hose dynamic mass/stiffness and Sherpa Micro vs VZ-Hextrudort/Orbiter 2 swaps (+25-30 g) are lumped. "
                 "Body stiffness comes from an explicit model, not a factor: 13 printed bodies with skin and "
                 "infill per element, joined by the 38 CAD screws through roughness-limited contact patches and "
-                "steel shanks, on rigid carriage and hotend bodies (172 N/mm at the nozzle; 3 small bodies no "
+                "steel shanks, on rigid carriage and hotend bodies (180 N/mm at the nozzle; 3 small bodies no "
                 "screw reaches ride along as mass). The Archetype docs publish no print settings, so 4 walls, 5 "
                 "top/bottom layers, 40 % infill and build direction +Z are assumed. Held-out check, not used to "
                 "set anything: one AWD Voron 2.4 with this toolhead measured 119.4 Hz on X; a similar simulated "
@@ -856,8 +856,9 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
             "trust_pct": 82,
             "basis": (
                 "PrintDB-hydrated ABS/ASA (materials/generic-abs: 2.1 GPa, 95 °C HDT, 45 N creep limit) with "
-                "calibrated FDM orthotropic infill/interlayer, conditioned moisture, thermal HDT, and sustained "
-                "belt-tension creep secant knockdown (gantry_bracket_polymer_knockdown: 0.597× @ 25 °C / 0.528× @ 75 °C, 60 N)."
+                "calibrated FDM orthotropic infill/interlayer (layer ratio E3/E1 = 0.91 from the Bambu ABS and "
+                "PolyLite ABS ISO 527 Z / X-Y moduli), conditioned moisture, thermal HDT, and sustained "
+                "belt-tension creep secant knockdown (gantry_bracket_polymer_knockdown: 0.615× @ 25 °C / 0.544× @ 75 °C, 60 N)."
             ),
             "caveat": (
                 "Real printed XY-joint stiffness and creep still vary ±12–15% with slicer perimeter count, infill %, and chamber soak."
@@ -867,8 +868,9 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
             "trust_pct": 84,
             "basis": (
                 "PrintDB-hydrated annealed PPA-CF (materials/bambu-ppa-cf: 10.8 GPa, 196 °C HDT, 120 N creep limit) "
-                "with calibrated FDM orthotropic, moisture (1.30%/0.65% annealed), thermal HDT, and creep knockdown "
-                "(gantry_bracket_polymer_knockdown: 0.505× @ 25 °C / 0.499× @ 75 °C, 60 N)."
+                "with calibrated FDM orthotropic (layer ratio E3/E1 = 0.36, Bambu PPA-CF ISO 527 Z / X-Y modulus), "
+                "moisture (1.30%/0.65% annealed), thermal HDT, and creep knockdown "
+                "(gantry_bracket_polymer_knockdown: 0.509× @ 25 °C / 0.503× @ 75 °C, 60 N)."
             ),
             "caveat": (
                 "Annealing protocol, fiber orientation around M5 bosses, and bracket CAD rib geometry add ±10–12% spread."
@@ -878,7 +880,8 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
             "trust_pct": 84,
             "basis": (
                 "PrintDB-hydrated annealed PPS-CF (materials/bambu-pps-cf: 9.2 GPa, 235 °C HDT, 140 N creep limit, "
-                "0.05% water absorption) with calibrated FDM orthotropic, moisture, thermal HDT, and creep knockdown "
+                "0.05% water absorption) with calibrated FDM orthotropic (layer ratio E3/E1 = 0.35, Bambu PPS-CF ISO 527 "
+                "Z / X-Y modulus), moisture, thermal HDT, and creep knockdown "
                 "(gantry_bracket_polymer_knockdown: 0.546× @ 25 °C / 0.542× @ 75 °C, 60 N)."
             ),
             "caveat": (
@@ -889,8 +892,9 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
             "trust_pct": 83,
             "basis": (
                 "PrintDB-hydrated annealed PET-CF15 (materials/bambu-pet-cf: 5.2 GPa, 182 °C HDT, 85 N creep limit, "
-                "0.37% water absorption) with calibrated FDM orthotropic, moisture, thermal HDT, and creep knockdown "
-                "(gantry_bracket_polymer_knockdown: 0.523× @ 25 °C / 0.515× @ 75 °C, 60 N)."
+                "0.37% water absorption) with calibrated FDM orthotropic (layer ratio E3/E1 = 0.55, mean of the Bambu "
+                "PET-CF and Fiberon PET-CF17 ISO 527 Z / X-Y moduli), moisture, thermal HDT, and creep knockdown "
+                "(gantry_bracket_polymer_knockdown: 0.550× @ 25 °C / 0.541× @ 75 °C, 60 N)."
             ),
             "caveat": (
                 "Printed perimeter count, M5 bearing stack clamping, and non-kit bracket CAD topology add ±10–12% spread."

@@ -32,11 +32,35 @@ from printsim.fea.solid_fem import constitutive_matrix_3d
 from printsim.schema.materials import get_material
 
 
-def test_infill_modulus_follows_gibson_ashby_open_cell_law() -> None:
-    assert infill_relative_modulus(1.0) == pytest.approx(1.0)
+def test_infill_modulus_follows_measured_gyroid_law() -> None:
+    assert infill_relative_modulus(1.0) == pytest.approx(1.0)  # 100 % is printed as solid layers
     assert infill_relative_modulus(0.0) == pytest.approx(0.0)
-    assert infill_relative_modulus(0.40) == pytest.approx(0.16)  # rho^2
+    assert infill_relative_modulus(0.40) == pytest.approx(0.8 * 0.40**1.7)
     assert infill_relative_modulus(0.20) < infill_relative_modulus(0.40) < infill_relative_modulus(0.80)
+
+
+# Bean, Lopez-Anido & Vel, Appl. Sci. 12, 2180 (2022), Table 1: bare Tough PLA gyroid infill in
+# compression (relative density, modulus MPa) and the same test on the 100 % print.
+BEAN_2022_GYROID = ((0.22, 145.0), (0.25, 191.0), (0.47, 490.0), (0.51, 520.0), (0.59, 639.0), (0.75, 1420.0))
+BEAN_2022_SOLID_MPA = 2300.0
+# Bisin et al., 8th EUCASS (2019), Tables 6-8: published fit E/Es = 1.00 rho^1.72 over 7.8-17.5 %.
+BISIN_2019_FIT = (1.00, 1.72)
+
+
+def test_infill_law_reproduces_bare_gyroid_compression_tests() -> None:
+    # Within one test series (Bean's own 100 % print as Es) the law matches every infill block to
+    # within the spread between single- and double-bead specimens of the same density.
+    for rho, e_mpa in BEAN_2022_GYROID:
+        assert infill_relative_modulus(rho) * BEAN_2022_SOLID_MPA == pytest.approx(e_mpa, rel=0.30)
+    errs = [math.log(infill_relative_modulus(r) * BEAN_2022_SOLID_MPA / e) for r, e in BEAN_2022_GYROID]
+    assert abs(float(np.mean(errs))) < 0.05  # no bias across 22-75 %
+    # The textbook rho^2 law is biased low at the low-density end, where the exponent matters.
+    low = BEAN_2022_GYROID[:2]
+    assert all(r**2 * BEAN_2022_SOLID_MPA < 0.80 * e for r, e in low)
+    # At Bisin's lower densities the law stays within 20 % of his published fit.
+    c, n = BISIN_2019_FIT
+    for rho in (0.078, 0.10, 0.146, 0.175):
+        assert infill_relative_modulus(rho) == pytest.approx(c * rho**n, rel=0.20)
 
 
 def test_skin_thickness_is_wall_sideways_and_top_bottom_along_build_direction() -> None:
@@ -85,7 +109,9 @@ def test_element_stiffness_mixes_skin_and_infill_by_volume() -> None:
     b = np.array([0.0, 0.0, 1.0])
     D = element_constitutive(mat, b, settings, np.array([0.0, 0.5, 1.0]))
     np.testing.assert_allclose(D[2], skin_constitutive(mat, b), rtol=1e-12)
-    np.testing.assert_allclose(D[0], constitutive_matrix_3d(mat, fdm_anisotropic=False) * 0.16, rtol=1e-12)
+    np.testing.assert_allclose(
+        D[0], constitutive_matrix_3d(mat, fdm_anisotropic=False) * infill_relative_modulus(0.4), rtol=1e-12
+    )
     np.testing.assert_allclose(D[1], 0.5 * (D[0] + D[2]), rtol=1e-12)
 
 
@@ -275,6 +301,7 @@ EXPLICIT_TOOLHEADS = [
     ("microwaved_bowden_chube", "chassis", 4, 6),  # Chube flange: 6x M3 on an 18 mm circle
     ("trinity_1_6_dav", "unibody", 4, 4),
     ("trinity_1_6_chube", "unibody", 4, 4),
+    ("stealthburner", "printhead_front", 4, 4),
 ]
 
 
@@ -301,7 +328,6 @@ def test_baked_bolted_assets_tie_both_metal_bodies_through_their_cad_screws(
     rec = se.subpart_recovery
     assert rec is not None and "bolted_joints" in rec.names and core in rec.names
     # the parts, joints included, account for all of the boundary stiffness
-    ("stealthburner", "printhead_front", 4, 4),
     np.testing.assert_allclose(rec.K_bb.sum(axis=0), se.K_cb[:12, :12], rtol=1e-6, atol=1e-6 * np.abs(se.K_cb[:12, :12]).max())
     share = {n: float(np.trace(k)) for n, k in zip(rec.names, rec.K_bb)}
     # joints carry a real part of the strain energy. Less on the aluminium Chube chassis, whose six

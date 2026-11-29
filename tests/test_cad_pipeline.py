@@ -200,6 +200,29 @@ def test_verify_baked_asset_chube_compact() -> None:
     assert all(c["passed"] for c in d["checks"])
 
 
+def test_recipe_cache_key_changes_when_a_material_property_changes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A bake stores stiffness, so a catalog or PrintDB edit to a material must miss the cache."""
+    from printsim.cad_assets.recipes import _compute_recipe_content_hash
+    from printsim.schema.materials import MATERIAL_CATALOG
+
+    recipe = CadAssetRecipe(
+        category="gantry_brackets",
+        asset_id="cache_key_probe",
+        name="Cache key probe",
+        step_path="probe.step",
+        reference_material_id="abs_printed",
+        is_fdm_anisotropic=True,
+    )
+    key0 = _compute_recipe_content_hash(b"step", recipe, 1.6, 8, 24000)
+    assert _compute_recipe_content_hash(b"step", recipe, 1.6, 8, 24000) == key0
+    mat = MATERIAL_CATALOG["abs_printed"]
+    monkeypatch.setattr(mat, "e3_ratio", float(mat.e3_ratio) * 0.9)
+    assert _compute_recipe_content_hash(b"step", recipe, 1.6, 8, 24000) != key0
+    monkeypatch.undo()
+    monkeypatch.setattr(mat, "youngs_modulus_pa", float(mat.youngs_modulus_pa) * 1.1)
+    assert _compute_recipe_content_hash(b"step", recipe, 1.6, 8, 24000) != key0
+
+
 def test_template_yaml_is_valid_recipe() -> None:
     tpl = Path(__file__).resolve().parent.parent / "cad_recipes" / "TEMPLATE.yaml"
     assert tpl.is_file()

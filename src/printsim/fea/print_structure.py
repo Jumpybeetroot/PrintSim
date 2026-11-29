@@ -14,10 +14,18 @@ Three physical ingredients, all SI:
 2. **Skin material**: the filament's transversely isotropic elasticity (stiff in the layer plane,
    softer across layers by ``MaterialSpec.e3_ratio``), turned so its weak axis is the part's build
    direction (:func:`rotate_voigt_stiffness`).
-3. **Infill material**: an open-cell lattice. Gibson & Ashby (Cellular Solids, 2nd ed., 1997, §5.3)
-   give ``E*/E_s = C (rho*/rho_s)^n`` with ``C ~ 1`` and ``n = 2`` for bending-dominated open cells;
-   fits to FDM gyroid coupons report n of about 2.0-2.2. The textbook values are used and are not
-   adjusted to any printer measurement (:func:`infill_relative_modulus`).
+3. **Infill material**: a gyroid lattice, ``E*/E_s = C (rho*/rho_s)^n`` (the Gibson & Ashby form,
+   Cellular Solids, 2nd ed., 1997, §5.3, whose textbook bending-dominated values are ``C = 1``,
+   ``n = 2``). Compression tests on bare printed PLA gyroid, walls and skins removed, give a lower
+   exponent: Bisin et al. (8th EUCASS, 2019, Table 8) fit ``C = 1.00, n = 1.72`` over 8-18 %
+   density, and the six points of Bean, Lopez-Anido & Vel (Appl. Sci. 12, 2180, 2022, Table 1),
+   22-75 % density (the range printer parts use), fit ``n = 1.69`` with ``C = 0.79`` against the
+   same test on their 100 % print. ``C = 0.8, n = 1.7`` is used; at Bisin's densities it sits about
+   16 % below his fit. ``C`` is a ratio within one test: against a datasheet tensile modulus instead
+   (UltiMaker Tough PLA TDS, 2797 MPa) Bean's blocks give 0.65. A 100 % setting is printed as solid
+   layers, not gyroid, so it returns the solid (Bean's 100 % block likewise sits above the infill
+   law). Taken from coupon tests, not adjusted to any printer measurement
+   (:func:`infill_relative_modulus`).
 
 Voigt order is ``[xx, yy, zz, xy, yz, xz]`` with engineering shear strains, matching
 ``solid_fem.constitutive_matrix_3d``.
@@ -32,8 +40,13 @@ import numpy as np
 from printsim.fea.solid_fem import constitutive_matrix_3d
 from printsim.schema.materials import MaterialSpec
 
+# Textbook bending-dominated open cell (Gibson & Ashby), kept for comparison and tests.
 GIBSON_ASHBY_OPEN_CELL_COEFFICIENT = 1.0
 GIBSON_ASHBY_OPEN_CELL_EXPONENT = 2.0
+# Measured bare gyroid infill (Bean et al. 2022, 22-75 % density; exponent also Bisin et al. 2019),
+# the law the infill uses. PrintDB: references/materials_mechanics/fff-orthotropic-laminate-infill, 5b.
+GYROID_INFILL_COEFFICIENT = 0.8
+GYROID_INFILL_EXPONENT = 1.7
 
 _VOIGT_PAIRS = ((0, 0), (1, 1), (2, 2), (0, 1), (1, 2), (0, 2))
 
@@ -59,11 +72,16 @@ class PrintSettings:
 
 def infill_relative_modulus(
     infill_fraction: float,
-    coefficient: float = GIBSON_ASHBY_OPEN_CELL_COEFFICIENT,
-    exponent: float = GIBSON_ASHBY_OPEN_CELL_EXPONENT,
+    coefficient: float = GYROID_INFILL_COEFFICIENT,
+    exponent: float = GYROID_INFILL_EXPONENT,
 ) -> float:
-    """Return ``E_infill / E_solid`` for an open-cell infill at ``infill_fraction`` relative density."""
+    """Return ``E_infill / E_solid`` for gyroid infill at ``infill_fraction`` relative density.
+
+    A fraction of 1 is a solid print (slicers lay solid layers, not gyroid) and returns 1.
+    """
     rho = float(np.clip(infill_fraction, 0.0, 1.0))
+    if rho >= 1.0:
+        return 1.0
     return float(min(1.0, coefficient * rho**exponent))
 
 
@@ -175,6 +193,8 @@ def solid_wall_equivalent_fill(thickness_m: float, settings: PrintSettings) -> f
 __all__ = [
     "GIBSON_ASHBY_OPEN_CELL_COEFFICIENT",
     "GIBSON_ASHBY_OPEN_CELL_EXPONENT",
+    "GYROID_INFILL_COEFFICIENT",
+    "GYROID_INFILL_EXPONENT",
     "PrintSettings",
     "element_constitutive",
     "element_density",
