@@ -521,9 +521,15 @@ def test_full_gantry_3d_fea_y_carriages_corner_mounts_z_joints_and_trident_arms(
     abs_rl_bend = _pulley_rel_disp_um(stock_st, "rl")
     cnc_rl_bend = _pulley_rel_disp_um(cnc_st, "rl")
     assert abs_rl_bend > 10.0, f"Expected real ABS motor-mount bend under belt tension, got {abs_rl_bend:.2f} um"
-    assert abs_rl_bend > cnc_rl_bend * 5.0, (
-        f"ABS motor mount ({abs_rl_bend:.2f} um) should bend >5x more than CNC 6061 ({cnc_rl_bend:.2f} um)"
-    )
+    assert abs_rl_bend > cnc_rl_bend, f"ABS {abs_rl_bend:.2f} um vs CNC {cnc_rl_bend:.2f} um"
+    # Most of the ABS bend is in the printed mount itself: the same geometry in 6061 removes more than
+    # half of it (the rest is shaft, pulley and frame). The explicit bake (pitfalls 1I) puts the
+    # mount's Y stiffness at 5.8 kN/mm where the fused bake read 1.3 kN/mm, so the earlier ">5x the
+    # CNC kit" no longer follows from the mount.
+    same_al = stock.model_copy(deep=True)
+    same_al.gantry.bracket_material = "aluminum_6061_t6"
+    al_rl_bend = _pulley_rel_disp_um(solve_static_fea(build_assembly(same_al)), "rl")
+    assert abs_rl_bend - al_rl_bend > 0.5 * abs_rl_bend, (abs_rl_bend, al_rl_bend)
 
     # 3. Voron Trident CAD bed arms wired between z_bed_* and z_arm_tip_* in series with bed_arm_*
     stock_se = {se.id: se for se in stock_asm.superelements}

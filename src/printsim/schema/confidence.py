@@ -867,13 +867,19 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
         "abs_printed": {
             "trust_pct": 82,
             "basis": (
-                "PrintDB-hydrated ABS/ASA (materials/generic-abs: 2.1 GPa, 95 °C HDT, 45 N creep limit) with "
-                "calibrated FDM orthotropic infill/interlayer (layer ratio E3/E1 = 0.91 from the Bambu ABS and "
-                "PolyLite ABS ISO 527 Z / X-Y moduli), conditioned moisture, thermal HDT, and sustained "
-                "belt-tension creep secant knockdown (gantry_bracket_polymer_knockdown: 0.615× @ 25 °C / 0.544× @ 75 °C, 60 N)."
+                "PrintDB-hydrated ABS/ASA (materials/generic-abs: 2.1 GPa, 95 °C HDT, 45 N creep limit; layer ratio "
+                "E3/E1 = 0.91 from the Bambu ABS and PolyLite ABS ISO 527 Z / X-Y moduli). The stock Voron "
+                "XY joints, A/B drives and Trident Z mounts are explicit bolted bakes (pitfalls §1I): each printed body "
+                "meshed with Voron's 4 walls / 5 top-bottom / 40 % infill and its build direction from Voron's "
+                "print-oriented STL, every CAD screw as a contact patch plus steel shank, frame, beam, carriage and "
+                "motor as rigid ports; only moisture, HDT and belt-tension creep remain as factors. The front idlers, "
+                "Trident bed arms and Voron 2.4 Z drives and Z joints are still fused bakes with the full "
+                "gantry_bracket_polymer_knockdown (0.615× @ 25 °C / 0.544× @ 75 °C, 60 N)."
             ),
             "caveat": (
-                "Real printed XY-joint stiffness and creep still vary ±12–15% with slicer perimeter count, infill %, and chamber soak."
+                "Explicit bakes model contact only inside the screws' clamped zones (a beam end pressed into its "
+                "pocket adds nothing) and sit about 7 % stiff of a 1.5 mm mesh; real parts vary with the slicer "
+                "settings actually used. Fused bakes still vary ±12–15% with perimeter count, infill % and chamber soak."
             ),
         },
         "ppa_cf_printed": {
@@ -1357,7 +1363,7 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
             "trust_pct": 85,
             "basis": (
                 "ISO 2901 TR8×4 steel screw shaft EA/L (23.8 mm² root area) + POM nut chamber thermal softening "
-                "(11 N/µm) wired in series with baked voron_trident_z_mount_* CAD CMS (3.82/6.13 MN/m ABS; +12 MN/m steel backbone) "
+                "(11 N/µm) wired in series with baked voron_trident_z_mount_* explicit bolted bakes (8.43 MN/m left/right, 2.05 MN/m rear, ABS; +12 MN/m steel backbone) "
                 "and 6 N Voron Tap elastic/gravity-preload verification (3.05 µm center tap)."
             ),
             "caveat": (

@@ -433,8 +433,13 @@ def _extract_cad_z_mount_vertical_stiffness_n_m(
     trident_backbone_active: bool = False,
 ) -> float:
     """Extract exact coupled vertical stiffness ``1 / C_11[2, 2]`` (N/m) from a baked Z-mount CMS."""
-    bkt_mat = get_material(spec.gantry.bracket_material)
-    bolt_factor = max(float(bkt_mat.bolted_joint_stiffness_factor), 1e-4)
+    from printsim.cad_assets.registry import lumped_bolted_joint_factor
+
+    # Mating-face factor; an explicit-joint bake already models its screws' contact (§1I).
+    bolt_factor = max(
+        lumped_bolted_joint_factor(spec.gantry.bracket_material, asset.manifest),  # type: ignore[attr-defined]
+        1e-4,
+    )
     K_bb = np.asarray(asset.K_bb, dtype=float) * bolt_factor  # type: ignore[attr-defined]
     K_11 = 0.5 * (K_bb[6:12, 6:12] + K_bb[6:12, 6:12].T)
     diag_k = np.maximum(np.diag(K_11), 1e-12)

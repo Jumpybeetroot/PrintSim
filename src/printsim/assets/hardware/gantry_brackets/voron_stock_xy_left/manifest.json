@@ -5,24 +5,24 @@
   "name": "Voron Stock Printed XY-Joint Left MGN12 (ABS/ASA)",
   "source_cad": "trident_assembly.step",
   "source_url": "https://github.com/VoronDesign/Voron-Trident",
-  "baked_at": "2026-11-28T15:44:26Z",
+  "baked_at": "2026-11-29T14:55:14Z",
   "reference_material_id": "abs_printed",
   "reference_youngs_modulus_pa": 2100000000.0,
   "reference_density_kg_m3": 1040.0,
   "is_multi_material": false,
   "is_fdm_anisotropic": true,
   "element_type": "Tet4",
-  "num_vertices": 4149,
-  "num_elements": 13900,
-  "num_dofs": 12447,
+  "num_vertices": 39791,
+  "num_elements": 151945,
+  "num_dofs": 119373,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.001595,
-  "mass_kg": 0.06279,
+  "rigid_body_max_freq_hz": 0.005521,
+  "mass_kg": 0.054792,
   "com_mm": [
-    24.8109,
-    -14.1104,
-    -10.0002
+    24.1527,
+    -16.1256,
+    -7.3259
   ],
   "port0_mm": [
     0.0,
@@ -35,22 +35,22 @@
     0.0
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 1045.507,
-    "ky": 1380.274,
-    "kz": 474.782
+    "kx": 426.432,
+    "ky": 964.877,
+    "kz": 189.137
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 812.318,
-    "kry": 358.076,
-    "krz": 811.124
+    "krx": 891.561,
+    "kry": 223.485,
+    "krz": 870.792
   },
   "fixed_interface_freqs_hz": [
-    2503.77,
-    3922.66,
-    4416.97,
-    4676.97,
-    5438.19,
-    5853.81
+    1878.22,
+    2981.95,
+    3202.98,
+    4055.14,
+    4130.63,
+    4608.67
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 21987,
@@ -58,53 +58,614 @@
   "cad_trust_pct": 88,
   "subparts": [
     {
-      "id": "carriage_mount_zone",
-      "name": "Carriage Mount Zone",
+      "id": "lower",
+      "name": "Lower",
       "material_id": "abs_printed",
-      "mass_g": 12.8,
+      "mass_g": 20.35,
       "com_mm": [
-        6.52,
-        -18.66,
-        -24.2
+        22.25,
+        -13.47,
+        -15.53
       ],
-      "num_elements": 2833
+      "num_elements": 77990
     },
     {
-      "id": "main_chassis",
-      "name": "Main Chassis",
+      "id": "upper",
+      "name": "Upper",
       "material_id": "abs_printed",
-      "mass_g": 20.31,
+      "mass_g": 12.17,
       "com_mm": [
-        28.12,
-        -13.19,
-        -19.98
+        30.76,
+        -13.55,
+        9.54
       ],
-      "num_elements": 4461
+      "num_elements": 43490
     },
     {
-      "id": "hotend_mount_zone",
-      "name": "Hotend Mount Zone",
+      "id": "accent_plate",
+      "name": "Accent Plate",
       "material_id": "abs_printed",
-      "mass_g": 8.93,
+      "mass_g": 7.45,
       "com_mm": [
-        43.25,
-        -2.77,
-        0.02
+        16.77,
+        -14.78,
+        -27.29
       ],
-      "num_elements": 1967
+      "num_elements": 25515
     },
     {
-      "id": "upper_extruder_zone",
-      "name": "Upper Extruder Zone",
-      "material_id": "abs_printed",
-      "mass_g": 20.75,
+      "id": "steel_stack@[19, -17]",
+      "name": "Steel Stack@[19, -17]",
+      "material_id": "steel_4140",
+      "mass_g": 7.99,
       "com_mm": [
-        24.92,
-        -17.08,
-        4.21
+        18.9,
+        -16.48,
+        4.63
       ],
-      "num_elements": 4639
+      "num_elements": 2670
+    },
+    {
+      "id": "steel_stack@[32, -30]",
+      "name": "Steel Stack@[32, -30]",
+      "material_id": "steel_4140",
+      "mass_g": 6.82,
+      "com_mm": [
+        32.26,
+        -29.69,
+        -5.12
+      ],
+      "num_elements": 2280
+    },
+    {
+      "id": "bolted_joints",
+      "name": "Bolted Joints",
+      "material_id": "steel_4140",
+      "mass_g": 0.0,
+      "com_mm": [
+        22.29,
+        -12.22,
+        -11.84
+      ],
+      "num_elements": 0
     }
   ],
-  "source_hash": "c15739ced0800ee96d0cf74e2488b8193b1316665ce235848c54bc7994b15a0b"
+  "source_hash": "c15739ced0800ee96d0cf74e2488b8193b1316665ce235848c54bc7994b15a0b",
+  "print_settings": {
+    "source": "Voron Design printing guidelines (4 walls, 5 top/bottom, 40 % infill, 0.4 mm forced width, 0.2 mm layers)",
+    "walls": 4,
+    "top_bottom_layers": 5,
+    "infill_fraction": 0.4,
+    "line_width_mm": 0.4,
+    "layer_height_mm": 0.2
+  },
+  "print_orientation": {
+    "lower": {
+      "stl": "voron_trident/stls_repo/STLs/Gantry/X_Axis/XY_Joints/xy_left_lower.stl",
+      "registration_mean_mm": 0.251,
+      "registration_p95_mm": 0.487,
+      "stl_volume_mm3": 29972.0,
+      "step_volume_mm3": 29967.0,
+      "build_dir": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    "upper": {
+      "stl": "voron_trident/stls_repo/STLs/Gantry/X_Axis/XY_Joints/xy_left_upper.stl",
+      "registration_mean_mm": 0.214,
+      "registration_p95_mm": 0.415,
+      "stl_volume_mm3": 16667.0,
+      "step_volume_mm3": 16664.0,
+      "build_dir": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    "accent_plate": {
+      "stl": "voron_trident/stls_repo/STLs/Gantry/X_Axis/XY_Joints/[a]_xy_left.stl",
+      "registration_mean_mm": 0.191,
+      "registration_p95_mm": 0.363,
+      "stl_volume_mm3": 9624.0,
+      "step_volume_mm3": 9630.0,
+      "build_dir": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    }
+  },
+  "explicit_recipe": "cad_recipes/bake_voron_xy_joint_explicit.py",
+  "joint_model": "explicit",
+  "explicit_joint_report": {
+    "bodies": {
+      "lower": {
+        "nodes": 19332,
+        "elements": 77990,
+        "skin_volume_fraction": 0.428,
+        "printed_mass_g": 20.35,
+        "solid_mass_g": 31.17
+      },
+      "upper": {
+        "nodes": 11390,
+        "elements": 43490,
+        "skin_volume_fraction": 0.506,
+        "printed_mass_g": 12.17,
+        "solid_mass_g": 17.33
+      },
+      "accent_plate": {
+        "nodes": 7262,
+        "elements": 25515,
+        "skin_volume_fraction": 0.553,
+        "printed_mass_g": 7.45,
+        "solid_mass_g": 10.02
+      },
+      "steel_stack@[19, -17]": {
+        "nodes": 893,
+        "elements": 2670,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 7.99,
+        "solid_mass_g": 7.95,
+        "surface_roughness_um": 1.6
+      },
+      "steel_stack@[32, -30]": {
+        "nodes": 914,
+        "elements": 2280,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 6.82,
+        "solid_mass_g": 7.2,
+        "surface_roughness_um": 1.6
+      }
+    },
+    "floating_bodies_excluded_from_stiffness": [],
+    "joints": [
+      {
+        "bolt": "m5x10_bhcs__3_@[37, 0, 14]",
+        "d_mm": 4.57,
+        "preload_n": 2321.0,
+        "stack": [
+          "upper"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "upper",
+              "port1"
+            ],
+            "s_mm": 5.5,
+            "cone_radius_mm": 7.93,
+            "k_normal_n_per_mm": 384576.0
+          }
+        ],
+        "shank": {
+          "from": "upper",
+          "to": "port1",
+          "length_mm": 9.7
+        }
+      },
+      {
+        "bolt": "m3x16_shcs__2_@[-8, -8, -30]",
+        "d_mm": 2.73,
+        "preload_n": 828.0,
+        "stack": [
+          "accent_plate",
+          "lower"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "accent_plate",
+              "lower"
+            ],
+            "s_mm": 4.0,
+            "cone_radius_mm": 5.5,
+            "k_normal_n_per_mm": 97593.0
+          },
+          {
+            "between": [
+              "lower",
+              "port0"
+            ],
+            "s_mm": 9.5,
+            "cone_radius_mm": 8.67,
+            "k_normal_n_per_mm": 137238.0
+          }
+        ],
+        "shank": {
+          "from": "accent_plate",
+          "to": "port0",
+          "length_mm": 11.7
+        }
+      },
+      {
+        "bolt": "m5x10_bhcs__3_@[53, 0, 14]",
+        "d_mm": 4.57,
+        "preload_n": 2321.0,
+        "stack": [
+          "upper"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "upper",
+              "port1"
+            ],
+            "s_mm": 5.5,
+            "cone_radius_mm": 7.93,
+            "k_normal_n_per_mm": 384576.0
+          }
+        ],
+        "shank": {
+          "from": "upper",
+          "to": "port1",
+          "length_mm": 9.7
+        }
+      },
+      {
+        "bolt": "m3x16_shcs__2_@[7, -8, -30]",
+        "d_mm": 2.73,
+        "preload_n": 828.0,
+        "stack": [
+          "accent_plate",
+          "lower"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "accent_plate",
+              "lower"
+            ],
+            "s_mm": 4.0,
+            "cone_radius_mm": 5.5,
+            "k_normal_n_per_mm": 97593.0
+          },
+          {
+            "between": [
+              "lower",
+              "port0"
+            ],
+            "s_mm": 9.5,
+            "cone_radius_mm": 8.67,
+            "k_normal_n_per_mm": 137238.0
+          }
+        ],
+        "shank": {
+          "from": "accent_plate",
+          "to": "port0",
+          "length_mm": 11.7
+        }
+      },
+      {
+        "bolt": "m3x16_shcs__2_@[7, -24, -30]",
+        "d_mm": 2.73,
+        "preload_n": 828.0,
+        "stack": [
+          "accent_plate",
+          "lower"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "accent_plate",
+              "lower"
+            ],
+            "s_mm": 4.0,
+            "cone_radius_mm": 5.5,
+            "k_normal_n_per_mm": 97593.0
+          },
+          {
+            "between": [
+              "lower",
+              "port0"
+            ],
+            "s_mm": 9.5,
+            "cone_radius_mm": 8.67,
+            "k_normal_n_per_mm": 137238.0
+          }
+        ],
+        "shank": {
+          "from": "accent_plate",
+          "to": "port0",
+          "length_mm": 11.7
+        }
+      },
+      {
+        "bolt": "m3x16_shcs__2_@[-8, -24, -30]",
+        "d_mm": 2.73,
+        "preload_n": 828.0,
+        "stack": [
+          "accent_plate",
+          "lower"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "accent_plate",
+              "lower"
+            ],
+            "s_mm": 4.0,
+            "cone_radius_mm": 5.5,
+            "k_normal_n_per_mm": 97593.0
+          },
+          {
+            "between": [
+              "lower",
+              "port0"
+            ],
+            "s_mm": 9.5,
+            "cone_radius_mm": 8.67,
+            "k_normal_n_per_mm": 137238.0
+          }
+        ],
+        "shank": {
+          "from": "accent_plate",
+          "to": "port0",
+          "length_mm": 11.7
+        }
+      },
+      {
+        "bolt": "m5x16_bhcs__2_@[37, 0, -19]",
+        "d_mm": 4.51,
+        "preload_n": 2260.0,
+        "stack": [
+          "lower"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "lower",
+              "port1"
+            ],
+            "s_mm": 11.5,
+            "cone_radius_mm": 11.59,
+            "k_normal_n_per_mm": 374544.0
+          }
+        ],
+        "shank": {
+          "from": "lower",
+          "to": "port1",
+          "length_mm": 15.7
+        }
+      },
+      {
+        "bolt": "m5x40_bhcs@[19, -17, 9]",
+        "d_mm": 4.58,
+        "preload_n": 2331.0,
+        "stack": [
+          "upper",
+          "steel_stack@[19, -17]",
+          "lower"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "upper",
+              "steel_stack@[19, -17]"
+            ],
+            "s_mm": 6.0,
+            "cone_radius_mm": 8.22,
+            "k_normal_n_per_mm": 386261.0
+          },
+          {
+            "between": [
+              "steel_stack@[19, -17]",
+              "lower"
+            ],
+            "s_mm": 16.0,
+            "cone_radius_mm": 13.99,
+            "k_normal_n_per_mm": 386261.0
+          }
+        ],
+        "shank": {
+          "from": "upper",
+          "to": "lower",
+          "length_mm": 39.5
+        }
+      },
+      {
+        "bolt": "m5x40_bhcs@[32, -30, 9]",
+        "d_mm": 4.58,
+        "preload_n": 2331.0,
+        "stack": [
+          "upper",
+          "steel_stack@[32, -30]",
+          "steel_stack@[32, -30]",
+          "lower"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "upper",
+              "steel_stack@[32, -30]"
+            ],
+            "s_mm": 16.0,
+            "cone_radius_mm": 13.99,
+            "k_normal_n_per_mm": 386261.0
+          },
+          {
+            "between": [
+              "steel_stack@[32, -30]",
+              "lower"
+            ],
+            "s_mm": 26.0,
+            "cone_radius_mm": 19.02,
+            "k_normal_n_per_mm": 386261.0
+          }
+        ],
+        "shank": {
+          "from": "upper",
+          "to": "lower",
+          "length_mm": 39.5
+        }
+      },
+      {
+        "bolt": "m3x6_bhcs__2_@[16, -30, -28]",
+        "d_mm": 2.72,
+        "preload_n": 822.0,
+        "stack": [
+          "accent_plate",
+          "lower"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "accent_plate",
+              "lower"
+            ],
+            "s_mm": 3.0,
+            "cone_radius_mm": 4.59,
+            "k_normal_n_per_mm": 96879.0
+          }
+        ],
+        "shank": {
+          "from": "accent_plate",
+          "to": "lower",
+          "length_mm": 5.5
+        }
+      },
+      {
+        "bolt": "m3x6_bhcs__2_@[27, -1, -28]",
+        "d_mm": 2.72,
+        "preload_n": 822.0,
+        "stack": [
+          "accent_plate",
+          "lower"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "accent_plate",
+              "lower"
+            ],
+            "s_mm": 3.0,
+            "cone_radius_mm": 4.59,
+            "k_normal_n_per_mm": 96879.0
+          }
+        ],
+        "shank": {
+          "from": "accent_plate",
+          "to": "lower",
+          "length_mm": 5.5
+        }
+      },
+      {
+        "bolt": "m3x6_bhcs__2_@[35, -22, -28]",
+        "d_mm": 2.72,
+        "preload_n": 822.0,
+        "stack": [
+          "accent_plate",
+          "lower"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "accent_plate",
+              "lower"
+            ],
+            "s_mm": 3.0,
+            "cone_radius_mm": 4.59,
+            "k_normal_n_per_mm": 96879.0
+          }
+        ],
+        "shank": {
+          "from": "accent_plate",
+          "to": "lower",
+          "length_mm": 5.5
+        }
+      },
+      {
+        "bolt": "m3x40_shcs__2_@[35, -15, 4]",
+        "d_mm": 2.68,
+        "preload_n": 798.0,
+        "stack": [
+          "upper",
+          "lower",
+          "accent_plate"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "upper",
+              "lower"
+            ],
+            "s_mm": 13.0,
+            "cone_radius_mm": 10.26,
+            "k_normal_n_per_mm": 94050.0
+          },
+          {
+            "between": [
+              "lower",
+              "accent_plate"
+            ],
+            "s_mm": 38.0,
+            "cone_radius_mm": 11.02,
+            "k_normal_n_per_mm": 94050.0
+          }
+        ],
+        "shank": {
+          "from": "upper",
+          "to": "accent_plate",
+          "length_mm": 39.5
+        }
+      },
+      {
+        "bolt": "m3x40_shcs__2_@[19, 0, 4]",
+        "d_mm": 2.68,
+        "preload_n": 798.0,
+        "stack": [
+          "upper",
+          "lower",
+          "accent_plate"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "upper",
+              "lower"
+            ],
+            "s_mm": 13.0,
+            "cone_radius_mm": 10.26,
+            "k_normal_n_per_mm": 94050.0
+          },
+          {
+            "between": [
+              "lower",
+              "accent_plate"
+            ],
+            "s_mm": 38.0,
+            "cone_radius_mm": 11.02,
+            "k_normal_n_per_mm": 94050.0
+          }
+        ],
+        "shank": {
+          "from": "upper",
+          "to": "accent_plate",
+          "length_mm": 39.5
+        }
+      },
+      {
+        "bolt": "m3x8_shcs_v1@[24, -4, 1]",
+        "d_mm": 2.78,
+        "preload_n": 859.0,
+        "stack": [
+          "upper"
+        ],
+        "contacts": []
+      }
+    ],
+    "inputs": {
+      "mesh_size_mm": 2.0,
+      "m3_torque_nm": 0.6,
+      "m3_preload_n": 1000.0,
+      "printed_roughness_um": 15.0,
+      "metal_roughness_um": 1.6,
+      "rough_contact_gamma": 0.4
+    },
+    "screws_per_port": {
+      "port0": 4,
+      "port1": 3
+    }
+  }
 }
