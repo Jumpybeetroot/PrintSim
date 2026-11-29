@@ -40,7 +40,9 @@ def test_a01_y_inertial_load_includes_hotend_mass() -> None:
     for yaml_name, expected_approx_um, expect_larger in (
         # 8.59 since the nozzle sits at its true 52 mm in front of the X-beam axis (was 6.28 at 34 mm):
         # the beam's twist under Y acceleration now lifts the nozzle 53 % further
-        ("corexy_voron_style.yaml", 8.59, False),  # CAD StealthBurner CW2 + 3D CAD Voron Stock ABS XY-joint CMS + Huth/VDI bolted seams + HIWIN Table 3.77 MGN carriage bearings + hotend mass
+        # 10.00 since the StealthBurner is an explicit bolted assembly (was 8.59 with the fused body):
+        # the stiffer toolhead pitches less, so less of the gantry's Y lag is cancelled at the nozzle
+        ("corexy_voron_style.yaml", 10.00, False),  # CAD StealthBurner CW2 + 3D CAD Voron Stock ABS XY-joint CMS + Huth/VDI bolted seams + HIWIN Table 3.77 MGN carriage bearings + hotend mass
         # 35.66 since the chain is rooted at the top-mounted MGN9H block, 16 mm above the tube axis: the
         # nozzle hangs 70 mm below its carriage, not 54 mm (was 25.01 with the carriage modelled on the axis;
         # 27.09 before the HIWIN Table 3.77 MGN carriage recalibration)
@@ -96,7 +98,11 @@ def test_a01_y_inertial_load_includes_hotend_mass() -> None:
         if expect_larger:
             assert st.accel_deflection_y_um > norm_buggy_um * 1.05
         else:
-            assert abs(st.accel_deflection_y_um - norm_buggy_um) > 0.10
+            # The load share without the hotend must give a clearly different answer, or the exact
+            # match above (1e-7) would prove nothing. 0.06 um of 10.0 um here, 0.6 %: with the explicit
+            # StealthBurner most of the hotend's extra inertial load is cancelled at the nozzle by the
+            # toolhead's pitch (it was 0.1 um or more with the softer fused body).
+            assert abs(st.accel_deflection_y_um - norm_buggy_um) > 3e-3 * st.accel_deflection_y_um
         assert sen.static_rel_disp_y_um == pytest.approx(y_exact_um, rel=1e-7)
 
     # Central FD of X-gantry beam du_rel_y_dlnE_m matches sensitivity with toolhead_moving_mass_kg

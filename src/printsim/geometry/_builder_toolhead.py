@@ -708,6 +708,20 @@ def _inject_cad_toolhead_superelements(model: AssemblyModel) -> None:
     th_asset_id = resolve_toolhead_cad_asset_id(
         th_pid, z_probe_type=getattr(spec.toolhead, "z_probe_type", None)
     )
+    # An asset may name another asset whose superelement stands in for its own structure (manifest
+    # "structural_asset_id"): the Tap variant of the StealthBurner has no CAD for its two printed
+    # carriage parts, so it takes the StealthBurner's bodies and screws and differs from it only by
+    # the Tap's rail-and-seat stage added below. Visual mesh and datums stay the asset's own.
+    th_struct_asset_id = th_asset_id
+    if th_asset_id:
+        try:
+            from printsim.cad_assets.registry import get_hardware_asset_manifest
+
+            stand_in = str((get_hardware_asset_manifest("toolheads", th_asset_id) or {}).get("structural_asset_id") or "")
+        except ImportError:
+            stand_in = ""
+        if stand_in and _has_cad_asset("toolheads", stand_in):
+            th_struct_asset_id = stand_in
     he_pid = (spec.toolhead.hotend.preset_id or "").lower().strip()
     combo_id = f"{th_asset_id}__{he_pid}" if (th_asset_id and he_pid) else ""
     use_bottom_brace = bool(getattr(spec.toolhead, "use_hotend_bottom_brace", True))
@@ -755,7 +769,7 @@ def _inject_cad_toolhead_superelements(model: AssemblyModel) -> None:
         if th_geom_matches_preset:
             asset_th = _load_cad_superelement(
                 "toolheads",
-                th_asset_id,
+                th_struct_asset_id,
                 material_id=spec.toolhead.effective_body_material,
                 chamber_temp_c=chamber_c,
                 stiffness_mult=th_stiff_mult,
@@ -990,6 +1004,8 @@ def _inject_cad_toolhead_superelements(model: AssemblyModel) -> None:
                 if abs(th_mass_scale - 1.0) > 1e-6:
                     th_manifest["mass_kg"] = round(th_mass_ref, 6)
             th_manifest["_baseline_k11_trace"] = float(np.trace(K_12_eff_th[6:9, 6:9]))
+            if th_struct_asset_id != th_asset_id:
+                th_manifest["structural_asset_id"] = th_struct_asset_id
             model.superelements.append(
                 _b.AttachedSuperelement(
                     id="toolhead_mount",

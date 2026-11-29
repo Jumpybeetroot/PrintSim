@@ -640,11 +640,11 @@ def test_body_wall_thickness_monotonic_stiffness_and_invariant_mass() -> None:
 def test_hotend_mount_thickness_monotonic_stiffness_and_invariant_mass() -> None:
     """Increasing hotend_mount_thickness_mm stiffens clamp and total hotend while keeping mass invariant.
 
-    Run on the StealthBurner example, whose toolhead asset is a fused body with a lumped hotend clamp
-    stage. An explicit-joint asset has no such stage (its seat and hotend screws are in the asset);
+    Run on the A4T example, whose toolhead asset is a fused body with a lumped hotend clamp stage.
+    An explicit-joint asset has no such stage (its seat and hotend screws are in the asset);
     `tests/test_explicit_joints.py` checks that this setting leaves those untouched.
     """
-    base = PrinterSpec.from_yaml(EXAMPLES_DIR / "corexy_voron_style.yaml")
+    base = PrinterSpec.from_yaml(EXAMPLES_DIR / "doomcube_4040.yaml")
     base.toolhead.hotend = HotendSpec(preset_id="chube_conduction")
 
     thicknesses = [4.0, 8.0, 12.0, 18.0]

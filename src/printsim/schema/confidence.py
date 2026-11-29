@@ -29,7 +29,17 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "nozzle [0, -34, -60] mm."
             ),
             "caveat": (
-                "Wiring harness/CAN toolboard mass, LED strip, and extruder motor variants shift real mass by ±12 g."
+                "Wiring harness/CAN toolboard mass, LED strip, and extruder motor variants shift real mass by ±12 g. "
+                "Body stiffness comes from an explicit model, not a factor: the two X-carriage frames, printhead "
+                "front and rear, Clockwork 2.5 main body and motor plate and the fan shroud meshed with skin and "
+                "infill per element at Voron's 4 walls / 5 top-bottom layers / 40 % infill, joined by the CAD screws "
+                "(4 into the MGN12H block, 4 into the hotend, 18 between printed parts) through roughness-limited "
+                "contact patches and steel shanks on rigid carriage and hotend bodies. Voron publishes no print "
+                "orientation in words, so each part is assumed built on its largest flat face. A separate "
+                "X-carriage material re-weights the two carriage frames' share of the compliance. Held-out result: "
+                "with this asset the 43-machine benchmark's overall error is 8.76 % (8.65 % with the fused body) "
+                "and one same-machine sweep (2020 -> Carbonara X-beam, X axis, measured 1.042x) reads 0.997x "
+                "instead of 1.000x."
             ),
         },
         "stealthburner_tap": {
@@ -40,7 +50,10 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "(+40 g net over stock 33 g printed X-carriage = 438 g on-rail excl. hotend, 484 g w/ Dragon HF)."
             ),
             "caveat": (
-                "Printed Tap rail carriage hardware, magnet stack, and optical PCB mass vary ±15 g by print infill and fasteners."
+                "Printed Tap rail carriage hardware, magnet stack, and optical PCB mass vary ±15 g by print infill and fasteners. "
+                "No CAD of the Tap's two printed carriage parts is on hand: the structure is the StealthBurner's "
+                "explicit assembly, its stock X-carriage frames standing in for them, plus the Tap's MGN9H rail "
+                "and magnet seat in series. The seat constants are unsourced."
             ),
         },
         "xol_compact": {

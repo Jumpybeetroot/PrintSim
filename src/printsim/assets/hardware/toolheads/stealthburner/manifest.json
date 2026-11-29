@@ -5,24 +5,24 @@
   "name": "Voron StealthBurner + Clockwork 2.5 (ABS/ASA)",
   "source_cad": "Stealthburner_CW2.5_Assembly.step",
   "source_url": "https://github.com/VoronDesign/Voron-Stealthburner",
-  "baked_at": "2026-11-27T15:12:50Z",
+  "baked_at": "2026-11-29T05:30:03Z",
   "reference_material_id": "abs_printed",
   "reference_youngs_modulus_pa": 2100000000.0,
   "reference_density_kg_m3": 1040.0,
   "is_multi_material": false,
   "is_fdm_anisotropic": true,
   "element_type": "Tet4",
-  "num_vertices": 15321,
-  "num_elements": 45200,
-  "num_dofs": 45963,
+  "num_vertices": 44372,
+  "num_elements": 134895,
+  "num_dofs": 133116,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.000796,
-  "mass_kg": 0.143403,
+  "rigid_body_max_freq_hz": 0.001164,
+  "mass_kg": 0.140777,
   "com_mm": [
-    -0.4387,
-    -22.3156,
-    4.3439
+    -0.056,
+    -29.1164,
+    8.9826
   ],
   "port0_mm": [
     0.0,
@@ -35,22 +35,22 @@
     -1.9
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 2183.322,
-    "ky": 13441.192,
-    "kz": 3345.63
+    "kx": 1336.748,
+    "ky": 3922.062,
+    "kz": 1579.854
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 839.841,
-    "kry": 1409.402,
-    "krz": 2452.868
+    "krx": 524.861,
+    "kry": 803.41,
+    "krz": 1081.357
   },
   "fixed_interface_freqs_hz": [
-    473.22,
-    724.32,
-    1048.8,
-    1116.98,
-    1252.54,
-    1631.8
+    274.82,
+    278.43,
+    382.84,
+    529.89,
+    677.85,
+    767.93
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 31985,
@@ -58,57 +58,910 @@
   "cad_trust_pct": 86,
   "subparts": [
     {
-      "id": "carriage_mount_zone",
-      "name": "Carriage Mount Zone",
+      "id": "shroud",
+      "name": "Shroud",
       "material_id": "abs_printed",
-      "mass_g": 33.76,
+      "mass_g": 31.28,
       "com_mm": [
-        -0.63,
-        2.55,
-        -4.3
+        0.71,
+        -54.91,
+        28.43
       ],
-      "num_elements": 10683
+      "num_elements": 28525
     },
     {
-      "id": "main_chassis",
-      "name": "Main Chassis",
+      "id": "printhead_front",
+      "name": "Printhead Front",
       "material_id": "abs_printed",
-      "mass_g": 15.61,
+      "mass_g": 33.74,
       "com_mm": [
-        0.94,
-        -13.38,
-        -12.98
+        -0.39,
+        -43.31,
+        -16.44
       ],
-      "num_elements": 4891
+      "num_elements": 32625
     },
     {
-      "id": "hotend_mount_zone",
-      "name": "Hotend Mount Zone",
+      "id": "printhead_rear",
+      "name": "Printhead Rear",
       "material_id": "abs_printed",
-      "mass_g": 68.56,
+      "mass_g": 12.58,
       "com_mm": [
-        0.93,
-        -39.22,
-        -2.03
+        4.13,
+        -23.24,
+        -8.57
       ],
-      "num_elements": 21624
+      "num_elements": 11395
     },
     {
-      "id": "upper_extruder_zone",
-      "name": "Upper Extruder Zone",
+      "id": "carriage_frame_right",
+      "name": "Carriage Frame Right",
       "material_id": "abs_printed",
-      "mass_g": 25.47,
+      "mass_g": 17.08,
       "com_mm": [
-        -4.72,
-        -15.24,
-        43.59
+        13.35,
+        0.19,
+        -7.89
       ],
-      "num_elements": 8002
+      "num_elements": 16835
+    },
+    {
+      "id": "carriage_frame_left",
+      "name": "Carriage Frame Left",
+      "material_id": "abs_printed",
+      "mass_g": 17.17,
+      "com_mm": [
+        -13.44,
+        0.38,
+        -8.06
+      ],
+      "num_elements": 17205
+    },
+    {
+      "id": "cw2_main_body",
+      "name": "Cw2 Main Body",
+      "material_id": "abs_printed",
+      "mass_g": 17.77,
+      "com_mm": [
+        1.29,
+        -28.96,
+        47.26
+      ],
+      "num_elements": 16735
+    },
+    {
+      "id": "cw2_motor_plate",
+      "name": "Cw2 Motor Plate",
+      "material_id": "abs_printed",
+      "mass_g": 11.16,
+      "com_mm": [
+        -7.97,
+        -11.03,
+        42.18
+      ],
+      "num_elements": 11575
+    },
+    {
+      "id": "bolted_joints",
+      "name": "Bolted Joints",
+      "material_id": "steel_4140",
+      "mass_g": 0.0,
+      "com_mm": [
+        -2.01,
+        -17.23,
+        22.46
+      ],
+      "num_elements": 0
     }
   ],
   "source_hash": "7b8e651d3de1615b9bde6a2be201276d2e1c8644288fc690025b8c7c4dec4f75",
   "hotend_seat": {
     "nozzle_datum_z_mm": -51.0,
     "port1_z_max_mm": 10.6
+  },
+  "carriage_mount_subparts": [
+    "carriage_frame_left",
+    "carriage_frame_right"
+  ],
+  "joint_model": "explicit",
+  "explicit_joint_report": {
+    "bodies": {
+      "shroud": {
+        "nodes": 10406,
+        "elements": 28525,
+        "skin_volume_fraction": 0.701,
+        "printed_mass_g": 31.28,
+        "solid_mass_g": 41.42
+      },
+      "printhead_front": {
+        "nodes": 10621,
+        "elements": 32625,
+        "skin_volume_fraction": 0.624,
+        "printed_mass_g": 33.74,
+        "solid_mass_g": 45.11
+      },
+      "printhead_rear": {
+        "nodes": 3958,
+        "elements": 11395,
+        "skin_volume_fraction": 0.708,
+        "printed_mass_g": 12.58,
+        "solid_mass_g": 14.82
+      },
+      "carriage_frame_right": {
+        "nodes": 4901,
+        "elements": 16835,
+        "skin_volume_fraction": 0.596,
+        "printed_mass_g": 17.08,
+        "solid_mass_g": 20.76
+      },
+      "carriage_frame_left": {
+        "nodes": 4922,
+        "elements": 17205,
+        "skin_volume_fraction": 0.577,
+        "printed_mass_g": 17.17,
+        "solid_mass_g": 21.19
+      },
+      "cw2_main_body": {
+        "nodes": 5797,
+        "elements": 16735,
+        "skin_volume_fraction": 0.658,
+        "printed_mass_g": 17.77,
+        "solid_mass_g": 23.33
+      },
+      "cw2_motor_plate": {
+        "nodes": 3767,
+        "elements": 11575,
+        "skin_volume_fraction": 0.542,
+        "printed_mass_g": 11.16,
+        "solid_mass_g": 16.54
+      }
+    },
+    "floating_bodies_excluded_from_stiffness": [],
+    "joints": [
+      {
+        "bolt": "m3x6_fhcs@[-23, -43, 34]",
+        "d_mm": 2.77,
+        "preload_n": 853.0,
+        "stack": [
+          "shroud"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "m3x6_fhcs@[22, -43, 63]",
+        "d_mm": 2.77,
+        "preload_n": 853.0,
+        "stack": [
+          "shroud"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "m3x25_shcs@[-22, -51, 20]",
+        "d_mm": 2.7,
+        "preload_n": 810.0,
+        "stack": [
+          "shroud",
+          "cw2_main_body"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "shroud",
+              "cw2_main_body"
+            ],
+            "s_mm": 13.5,
+            "cone_radius_mm": 10.94,
+            "k_normal_n_per_mm": 95459.0
+          }
+        ],
+        "shank": {
+          "from": "shroud",
+          "to": "cw2_main_body",
+          "length_mm": 19.5
+        }
+      },
+      {
+        "bolt": "m3x50_shcs@[17, -60, -32]",
+        "d_mm": 2.7,
+        "preload_n": 810.0,
+        "stack": [
+          "shroud",
+          "printhead_front",
+          "printhead_rear",
+          "carriage_frame_right"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "shroud",
+              "printhead_front"
+            ],
+            "s_mm": 4.2,
+            "cone_radius_mm": 5.58,
+            "k_normal_n_per_mm": 95459.0
+          },
+          {
+            "between": [
+              "printhead_front",
+              "printhead_rear"
+            ],
+            "s_mm": 31.5,
+            "cone_radius_mm": 12.52,
+            "k_normal_n_per_mm": 95459.0
+          },
+          {
+            "between": [
+              "printhead_rear",
+              "carriage_frame_right"
+            ],
+            "s_mm": 46.2,
+            "cone_radius_mm": 12.52,
+            "k_normal_n_per_mm": 95459.0
+          }
+        ],
+        "shank": {
+          "from": "shroud",
+          "to": "carriage_frame_right",
+          "length_mm": 49.5
+        }
+      },
+      {
+        "bolt": "m3x25_shcs@[23, -51, 20]",
+        "d_mm": 2.7,
+        "preload_n": 810.0,
+        "stack": [
+          "shroud",
+          "cw2_main_body"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "shroud",
+              "cw2_main_body"
+            ],
+            "s_mm": 13.5,
+            "cone_radius_mm": 10.94,
+            "k_normal_n_per_mm": 95459.0
+          }
+        ],
+        "shank": {
+          "from": "shroud",
+          "to": "cw2_main_body",
+          "length_mm": 19.5
+        }
+      },
+      {
+        "bolt": "m3x50_shcs@[-16, -60, -32]",
+        "d_mm": 2.7,
+        "preload_n": 810.0,
+        "stack": [
+          "shroud",
+          "printhead_front",
+          "printhead_rear",
+          "carriage_frame_left"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "shroud",
+              "printhead_front"
+            ],
+            "s_mm": 4.2,
+            "cone_radius_mm": 5.58,
+            "k_normal_n_per_mm": 95459.0
+          },
+          {
+            "between": [
+              "printhead_front",
+              "printhead_rear"
+            ],
+            "s_mm": 31.5,
+            "cone_radius_mm": 12.52,
+            "k_normal_n_per_mm": 95459.0
+          },
+          {
+            "between": [
+              "printhead_rear",
+              "carriage_frame_left"
+            ],
+            "s_mm": 46.2,
+            "cone_radius_mm": 12.52,
+            "k_normal_n_per_mm": 95459.0
+          }
+        ],
+        "shank": {
+          "from": "shroud",
+          "to": "carriage_frame_left",
+          "length_mm": 49.5
+        }
+      },
+      {
+        "bolt": "m3x16_shcs__1_@[-13, -18, 4]",
+        "d_mm": 2.71,
+        "preload_n": 816.0,
+        "stack": [
+          "printhead_rear",
+          "printhead_front"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "printhead_rear",
+              "printhead_front"
+            ],
+            "s_mm": 10.5,
+            "cone_radius_mm": 9.23,
+            "k_normal_n_per_mm": 96168.0
+          }
+        ],
+        "shank": {
+          "from": "printhead_rear",
+          "to": "printhead_front",
+          "length_mm": 15.5
+        }
+      },
+      {
+        "bolt": "m3x8_shcs@[5, -33, 5]",
+        "d_mm": 2.8,
+        "preload_n": 871.0,
+        "stack": [
+          "printhead_front"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "printhead_front",
+              "port1"
+            ],
+            "s_mm": 6.5,
+            "cone_radius_mm": 6.99,
+            "k_normal_n_per_mm": 144366.0
+          }
+        ],
+        "shank": {
+          "from": "printhead_front",
+          "to": "port1",
+          "length_mm": 7.6
+        }
+      },
+      {
+        "bolt": "m3x8_shcs@[-5, -25, 5]",
+        "d_mm": 2.8,
+        "preload_n": 871.0,
+        "stack": [
+          "printhead_rear"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "printhead_rear",
+              "port1"
+            ],
+            "s_mm": 6.5,
+            "cone_radius_mm": 6.99,
+            "k_normal_n_per_mm": 144366.0
+          }
+        ],
+        "shank": {
+          "from": "printhead_rear",
+          "to": "port1",
+          "length_mm": 7.6
+        }
+      },
+      {
+        "bolt": "m3x8_shcs@[5, -25, 5]",
+        "d_mm": 2.8,
+        "preload_n": 871.0,
+        "stack": [
+          "printhead_rear"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "printhead_rear",
+              "port1"
+            ],
+            "s_mm": 6.5,
+            "cone_radius_mm": 6.99,
+            "k_normal_n_per_mm": 144366.0
+          }
+        ],
+        "shank": {
+          "from": "printhead_rear",
+          "to": "port1",
+          "length_mm": 7.6
+        }
+      },
+      {
+        "bolt": "m3x8_shcs@[-5, -33, 5]",
+        "d_mm": 2.8,
+        "preload_n": 871.0,
+        "stack": [
+          "printhead_front"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "printhead_front",
+              "port1"
+            ],
+            "s_mm": 6.5,
+            "cone_radius_mm": 6.99,
+            "k_normal_n_per_mm": 144366.0
+          }
+        ],
+        "shank": {
+          "from": "printhead_front",
+          "to": "port1",
+          "length_mm": 7.6
+        }
+      },
+      {
+        "bolt": "m3x16_shcs__1_@[13, -18, 4]",
+        "d_mm": 2.71,
+        "preload_n": 816.0,
+        "stack": [
+          "printhead_rear",
+          "printhead_front"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "printhead_rear",
+              "printhead_front"
+            ],
+            "s_mm": 10.5,
+            "cone_radius_mm": 9.23,
+            "k_normal_n_per_mm": 96168.0
+          }
+        ],
+        "shank": {
+          "from": "printhead_rear",
+          "to": "printhead_front",
+          "length_mm": 15.5
+        }
+      },
+      {
+        "bolt": "m3x30_shcs__1___@[-15, 5, 23]",
+        "d_mm": 2.7,
+        "preload_n": 810.0,
+        "stack": [
+          "carriage_frame_left",
+          "carriage_frame_right"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "carriage_frame_left",
+              "carriage_frame_right"
+            ],
+            "s_mm": 15.0,
+            "cone_radius_mm": 11.8,
+            "k_normal_n_per_mm": 95459.0
+          }
+        ],
+        "shank": {
+          "from": "carriage_frame_left",
+          "to": "carriage_frame_right",
+          "length_mm": 27.5
+        }
+      },
+      {
+        "bolt": "m3x12_shcs__1_@[-16, -19, 11]",
+        "d_mm": 2.73,
+        "preload_n": 828.0,
+        "stack": [
+          "printhead_rear",
+          "carriage_frame_left"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "printhead_rear",
+              "carriage_frame_left"
+            ],
+            "s_mm": 4.0,
+            "cone_radius_mm": 5.5,
+            "k_normal_n_per_mm": 97593.0
+          }
+        ],
+        "shank": {
+          "from": "printhead_rear",
+          "to": "carriage_frame_left",
+          "length_mm": 11.0
+        }
+      },
+      {
+        "bolt": "m3x8_shcs__1_@[-10, -5, -10]",
+        "d_mm": 2.8,
+        "preload_n": 871.0,
+        "stack": [
+          "carriage_frame_left"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "carriage_frame_left",
+              "port0"
+            ],
+            "s_mm": 5.0,
+            "cone_radius_mm": 6.13,
+            "k_normal_n_per_mm": 144366.0
+          }
+        ],
+        "shank": {
+          "from": "carriage_frame_left",
+          "to": "port0",
+          "length_mm": 7.6
+        }
+      },
+      {
+        "bolt": "m3x30_shcs__1___@[-15, 6, -34]",
+        "d_mm": 2.7,
+        "preload_n": 810.0,
+        "stack": [
+          "carriage_frame_left",
+          "carriage_frame_right"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "carriage_frame_left",
+              "carriage_frame_right"
+            ],
+            "s_mm": 15.0,
+            "cone_radius_mm": 11.8,
+            "k_normal_n_per_mm": 95459.0
+          }
+        ],
+        "shank": {
+          "from": "carriage_frame_left",
+          "to": "carriage_frame_right",
+          "length_mm": 27.5
+        }
+      },
+      {
+        "bolt": "m3x12_shcs__1_@[15, -19, 11]",
+        "d_mm": 2.73,
+        "preload_n": 828.0,
+        "stack": [
+          "printhead_rear",
+          "carriage_frame_right"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "printhead_rear",
+              "carriage_frame_right"
+            ],
+            "s_mm": 4.0,
+            "cone_radius_mm": 5.5,
+            "k_normal_n_per_mm": 97593.0
+          }
+        ],
+        "shank": {
+          "from": "printhead_rear",
+          "to": "carriage_frame_right",
+          "length_mm": 11.0
+        }
+      },
+      {
+        "bolt": "m3x8_shcs__1_@[10, -5, -10]",
+        "d_mm": 2.8,
+        "preload_n": 871.0,
+        "stack": [
+          "carriage_frame_right"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "carriage_frame_right",
+              "port0"
+            ],
+            "s_mm": 5.0,
+            "cone_radius_mm": 6.13,
+            "k_normal_n_per_mm": 144366.0
+          }
+        ],
+        "shank": {
+          "from": "carriage_frame_right",
+          "to": "port0",
+          "length_mm": 7.6
+        }
+      },
+      {
+        "bolt": "m3x8_shcs__1_@[-10, -5, 10]",
+        "d_mm": 2.8,
+        "preload_n": 871.0,
+        "stack": [
+          "carriage_frame_left"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "carriage_frame_left",
+              "port0"
+            ],
+            "s_mm": 5.0,
+            "cone_radius_mm": 6.13,
+            "k_normal_n_per_mm": 144366.0
+          }
+        ],
+        "shank": {
+          "from": "carriage_frame_left",
+          "to": "port0",
+          "length_mm": 7.6
+        }
+      },
+      {
+        "bolt": "m3x8_shcs__1_@[10, -5, 10]",
+        "d_mm": 2.8,
+        "preload_n": 871.0,
+        "stack": [
+          "carriage_frame_right"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "carriage_frame_right",
+              "port0"
+            ],
+            "s_mm": 5.0,
+            "cone_radius_mm": 6.13,
+            "k_normal_n_per_mm": 144366.0
+          }
+        ],
+        "shank": {
+          "from": "carriage_frame_right",
+          "to": "port0",
+          "length_mm": 7.6
+        }
+      },
+      {
+        "bolt": "m3x20_shcs__1_@[-30, 10, 49]",
+        "d_mm": 2.7,
+        "preload_n": 810.0,
+        "stack": [
+          "cw2_motor_plate"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "m3x8_shcs__2_@[-29, -9, 39]",
+        "d_mm": 2.77,
+        "preload_n": 853.0,
+        "stack": [
+          "cw2_motor_plate"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "m3x30_shcs__1___@[-30, 18, 49]",
+        "d_mm": 2.7,
+        "preload_n": 810.0,
+        "stack": [
+          "cw2_motor_plate"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "m3x25_shcs__1_@[-21, -33, 64]",
+        "d_mm": 2.7,
+        "preload_n": 810.0,
+        "stack": [
+          "cw2_main_body",
+          "cw2_motor_plate"
+        ],
+        "contacts": [],
+        "shank": {
+          "from": "cw2_main_body",
+          "to": "cw2_motor_plate",
+          "length_mm": 24.5
+        }
+      },
+      {
+        "bolt": "m3x16_shcs@[-10, -32, 41]",
+        "skipped": "passes through no printed body"
+      },
+      {
+        "bolt": "m3x8_shcs__2___1@[-16, -12, 20]",
+        "d_mm": 2.8,
+        "preload_n": 871.0,
+        "stack": [
+          "cw2_motor_plate",
+          "carriage_frame_left"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "cw2_motor_plate",
+              "carriage_frame_left"
+            ],
+            "s_mm": 4.0,
+            "cone_radius_mm": 5.54,
+            "k_normal_n_per_mm": 102661.0
+          }
+        ],
+        "shank": {
+          "from": "cw2_motor_plate",
+          "to": "carriage_frame_left",
+          "length_mm": 7.5
+        }
+      },
+      {
+        "bolt": "m3x6_bhcs@[28, -11, 19]",
+        "d_mm": 2.7,
+        "preload_n": 810.0,
+        "stack": [
+          "cw2_motor_plate"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "m3x30_shcs__1_@[10, -34, 63]",
+        "d_mm": 2.7,
+        "preload_n": 810.0,
+        "stack": [
+          "cw2_main_body",
+          "cw2_motor_plate"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "cw2_main_body",
+              "cw2_motor_plate"
+            ],
+            "s_mm": 19.0,
+            "cone_radius_mm": 12.56,
+            "k_normal_n_per_mm": 95459.0
+          }
+        ],
+        "shank": {
+          "from": "cw2_main_body",
+          "to": "cw2_motor_plate",
+          "length_mm": 27.0
+        }
+      },
+      {
+        "bolt": "m3x25_shcs__1_@[4, -34, 64]",
+        "d_mm": 2.7,
+        "preload_n": 810.0,
+        "stack": [
+          "cw2_main_body",
+          "cw2_motor_plate"
+        ],
+        "contacts": [],
+        "shank": {
+          "from": "cw2_main_body",
+          "to": "cw2_motor_plate",
+          "length_mm": 22.0
+        }
+      },
+      {
+        "bolt": "m3x8_shcs__2___1@[17, -12, 20]",
+        "d_mm": 2.8,
+        "preload_n": 871.0,
+        "stack": [
+          "cw2_motor_plate",
+          "carriage_frame_right"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "cw2_motor_plate",
+              "carriage_frame_right"
+            ],
+            "s_mm": 4.0,
+            "cone_radius_mm": 5.54,
+            "k_normal_n_per_mm": 102661.0
+          }
+        ],
+        "shank": {
+          "from": "cw2_motor_plate",
+          "to": "carriage_frame_right",
+          "length_mm": 7.5
+        }
+      },
+      {
+        "bolt": "m3x25_shcs__1_@[-5, -34, 23]",
+        "d_mm": 2.7,
+        "preload_n": 810.0,
+        "stack": [
+          "cw2_main_body",
+          "cw2_motor_plate"
+        ],
+        "contacts": [],
+        "shank": {
+          "from": "cw2_main_body",
+          "to": "cw2_motor_plate",
+          "length_mm": 24.5
+        }
+      },
+      {
+        "bolt": "m3x8_shcs__2_@[18, -23, 43]",
+        "d_mm": 2.77,
+        "preload_n": 853.0,
+        "stack": [
+          "cw2_main_body"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "m3x8_shcs__2_@[-19, -10, 31]",
+        "d_mm": 2.77,
+        "preload_n": 853.0,
+        "stack": [
+          "cw2_motor_plate"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "m3x8_shcs__2_@[18, -11, 56]",
+        "d_mm": 2.77,
+        "preload_n": 853.0,
+        "stack": [
+          "cw2_motor_plate"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "m3x16_shcs@[-12, -12, 70]",
+        "d_mm": 2.71,
+        "preload_n": 816.0,
+        "stack": [
+          "cw2_motor_plate"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "m3x25_shcs__1_@[7, -34, 19]",
+        "d_mm": 2.7,
+        "preload_n": 810.0,
+        "stack": [
+          "cw2_main_body",
+          "cw2_motor_plate"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "cw2_main_body",
+              "cw2_motor_plate"
+            ],
+            "s_mm": 19.0,
+            "cone_radius_mm": 12.6,
+            "k_normal_n_per_mm": 95459.0
+          }
+        ],
+        "shank": {
+          "from": "cw2_main_body",
+          "to": "cw2_motor_plate",
+          "length_mm": 24.5
+        }
+      },
+      {
+        "bolt": "m3x20_shcs@[4, -32, 64]",
+        "d_mm": 2.71,
+        "preload_n": 816.0,
+        "stack": [
+          "cw2_main_body",
+          "cw2_motor_plate"
+        ],
+        "contacts": [],
+        "shank": {
+          "from": "cw2_main_body",
+          "to": "cw2_motor_plate",
+          "length_mm": 19.5
+        }
+      }
+    ],
+    "inputs": {
+      "mesh_size_mm": 3.0,
+      "m3_torque_nm": 0.6,
+      "m3_preload_n": 1000.0,
+      "printed_roughness_um": 15.0,
+      "metal_roughness_um": 1.6,
+      "rough_contact_gamma": 0.4
+    }
   }
 }

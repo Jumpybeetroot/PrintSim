@@ -326,7 +326,9 @@ def test_accel_bottleneck_compliance_shares_sum_to_100_and_track_upgrades() -> N
     bn_stock = mo_stock.accel_bottleneck
     assert bn_stock is not None
     assert sum(bn_stock["shares_pct"].values()) == pytest.approx(100.0, abs=0.2)
-    assert bn_stock["shares_pct"]["frame"] > 12.0
+    # 11.3 % with the explicit StealthBurner (12.7 % with the fused body): a stiffer toolhead puts a
+    # little more of the first modes' energy into the belts
+    assert bn_stock["shares_pct"]["frame"] > 10.0
     assert bn_stock["primary_source"] in ("frame", "belt")
 
     # 2. Bolted 4mm Al panels on 2WD 6mm Trident -> Belt Stretch becomes #1 bottleneck

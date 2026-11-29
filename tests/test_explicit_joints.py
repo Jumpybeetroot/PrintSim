@@ -301,11 +301,13 @@ def test_baked_bolted_assets_tie_both_metal_bodies_through_their_cad_screws(
     rec = se.subpart_recovery
     assert rec is not None and "bolted_joints" in rec.names and core in rec.names
     # the parts, joints included, account for all of the boundary stiffness
+    ("stealthburner", "printhead_front", 4, 4),
     np.testing.assert_allclose(rec.K_bb.sum(axis=0), se.K_cb[:12, :12], rtol=1e-6, atol=1e-6 * np.abs(se.K_cb[:12, :12]).max())
     share = {n: float(np.trace(k)) for n, k in zip(rec.names, rec.K_bb)}
-    # joints carry a real part of the strain energy; least on the aluminium Chube chassis, whose six
-    # hotend screws are stiff next to a chassis 0.6x as stiff as the titanium one (0.19 of the total)
-    min_share = 0.15 if asset_id == "microwaved_bowden_chube" else 0.2
+    # joints carry a real part of the strain energy. Less on the aluminium Chube chassis, whose six
+    # hotend screws are stiff next to a chassis 0.6x as stiff as the titanium one (0.19 of the total),
+    # and least on the StealthBurner, where seven printed bodies in a row share it (0.14).
+    min_share = {"microwaved_bowden_chube": 0.15, "stealthburner": 0.10}.get(asset_id, 0.2)
     assert share["bolted_joints"] > min_share * sum(share.values())
 
 
@@ -359,7 +361,7 @@ def test_explicit_toolhead_asset_has_no_second_hotend_clamp_in_series() -> None:
     k_he_n_per_mm = 2.0 / (C[0, 0] + C[1, 1]) * 1e-3
     assert ref["hotend_total_n_per_mm"] == pytest.approx(k_he_n_per_mm, rel=0.02)
 
-    fused = PrinterSpec.from_yaml(examples / "corexy_voron_style.yaml")  # StealthBurner, fused body
+    fused = PrinterSpec.from_yaml(examples / "doomcube_4040.yaml")  # A4T, still a fused body
     fused_manifest = get_hardware_asset_manifest("toolheads", fused.toolhead.preset_id)
     assert fused_manifest is not None and fused_manifest.get("joint_model") != "explicit"
     soft, stiff = stages(fused, clamp_base=300.0), stages(fused, clamp_base=12000.0)
@@ -442,7 +444,7 @@ def test_explicit_assets_respond_to_a_separate_x_carriage_material() -> None:
         split = bool(asm.to_geometry_dict()["toolhead_structure"]["cad_split_carriage_compatible"])
         return float(asm.toolhead_stage_stiffnesses_n_per_mm["body_n_per_mm"]), split
 
-    for toolhead_id in ("xol_compact", "archetype_cpap"):
+    for toolhead_id in ("xol_compact", "archetype_cpap", "stealthburner"):
         manifest = get_hardware_asset_manifest("toolheads", toolhead_id)
         carriage_parts = manifest["carriage_mount_subparts"]
         assert carriage_parts and set(carriage_parts) <= {p["id"] for p in manifest["subparts"]}
