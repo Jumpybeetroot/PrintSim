@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "category": "toolheads",
+  "asset_id": "dreadnaught_cpap",
+  "source_cad": "dreadnaught_cpap_v1_02.step",
+  "source_url": "https://github.com/Thescarecow/Dreadnaught-Toolhead",
+  "regions": [
+    {
+      "label": "dreadnaught_cpap_body",
+      "material_id": "pet_cf_printed",
+      "fdm_anisotropic": true
+    }
+  ],
+  "origin": "MGN12H front carriage bolt-face centre (0,0,0)",
+  "hotend_port_mm": [
+    0.0,
+    -2.046,
+    -20.8
+  ],
+  "x_rail_mount": "front",
+  "multi_piece_bolted": true,
+  "cad_hotend": "none in the STEP (third-party CAD is not distributed)",
+  "source_license": "CC BY-NC-SA 4.0",
+  "source_author": "Thescarecow (Scarecrow)",
+  "printed_volume_cm3": 74.89,
+  "fastener_volume_cm3": 5.48
+}

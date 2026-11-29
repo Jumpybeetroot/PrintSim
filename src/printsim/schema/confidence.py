@@ -175,6 +175,26 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "interference fit compliance can soften the coupled shell brace relative to an ideal rigid collar."
             ),
         },
+        "dreadnaught_cpap": {
+            "trust_pct": 80,
+            "basis": (
+                "Official Thescarecow/Dreadnaught-Toolhead STEP (Dreadnaught Toolhead CPAP v1.02, Chube/Tricore "
+                "assembly) exact solid volume rollup (74.89 cm³ printed = 79.2 g annealed PET-CF; 51 CAD fasteners "
+                "5.48 cm³ = 43.0 g), 55.6k-elem voxel Tet4 Craig-Bampton CMS with the 0.32× printed multi-piece "
+                "bolted knockdown (core, bolted-in nut holder, belt clamps and ducts fused in the mesh), carriage "
+                "seat and hotend bolt-pattern datums measured in the STEP, PrintDB component masses, and the designer's "
+                "Monolith Discord scale photos (309 g printed beta + Chube Conduction + Orbiter off-rail; "
+                "350 / 416 g fully loaded with a metal body) and CoM render (CoM inside the carriage block)."
+            ),
+            "caveat": (
+                "Body stiffness is bracketed, not measured: a core-only body (0.55×) predicts shaper X/Y within "
+                "2 % of the shipped 0.32× treatment, while crediting the fused body as one piece would add about "
+                "12 % on X and 6 % on Y. No scale reading exists for the released printed v1.02 on the rail: the "
+                "bottom-up 321 g sits about 5-8 % above what the 309 g beta photo implies. Extruder CoM is estimated (no Orbiter CAD in "
+                "the STEP), and no shaper measurement of a printed v1.02 on a documented machine is in the "
+                "benchmark set."
+            ),
+        },
         "el_fuego": {
             "trust_pct": 83,
             "basis": (

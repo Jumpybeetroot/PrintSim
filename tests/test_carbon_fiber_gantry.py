@@ -505,9 +505,11 @@ def test_cf_diagnostics_and_optimizer_pareto_integration() -> None:
         assert dec.gantry.x_beam_material == xb_mat
 
     # Optimizer _mutate_spec reaches Carbonara / torsional / high-Tg / 30x20 / M40J options cleanly
+    # 600 draws: the seeded stream shifts whenever a catalog the optimizer samples grows (a 17th
+    # toolhead preset moved Carbonara/torsional past draw 300), so leave headroom for reachability.
     rng = random.Random(123)
     mutated_xbeams: set[tuple[str, str]] = set()
-    for _ in range(300):
+    for _ in range(600):
         cand, _ = optimizer_mod._mutate_spec(base, rng)
         mutated_xbeams.add((cand.gantry.x_beam_profile, cand.gantry.x_beam_material))
     assert ("cf_tube_20x20_carbonara", "carbon_fiber_torsional_45") in mutated_xbeams

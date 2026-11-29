@@ -43,6 +43,11 @@ _PITFALLS = "docs/CAD_AND_FEA_PITFALLS.md"
 # A hotend axis closer than this to the carriage bolt face cannot be real: the smallest baked
 # hotend is 8 mm in radius and shipped toolheads seat it 9.7-37 mm in front of the face.
 MIN_NOZZLE_CLEARANCE_FROM_FACE_MM = 5.0
+# Exception: a toolhead whose CAD hotend seat (Port 1) is below the carriage block AND whose CAD
+# hotend axis is itself closer to the face than that hangs the hotend under the rail (Dreadnaught:
+# 2.05 mm in front of the face, 20.8 mm below the block centre). An MGN12H block is 27 mm wide
+# across the rail. Every other toolhead keeps the 5 mm rule.
+CARRIAGE_BLOCK_HALF_WIDTH_MM = 13.5
 
 
 def port0_from_xbeam_axis_mm() -> dict[str, tuple[float, float, float]]:
@@ -516,21 +521,43 @@ def check_toolhead_preset_contracts(assets_root: Path | None = None) -> list[Con
             {"nozzle_x_mm": round(float(noz[0]), 2), "cog_x_mm": round(float(cog[0]), 2)},
             f"nozzle and centre of gravity within {TOOLHEAD_SYMMETRY_TOL_MM:g} mm of X = 0")
 
-        # Needs no CAD: with offsets measured from the X-beam centreline, a front-carriage nozzle
-        # must clear the carriage bolt face. Numbers authored from the carriage itself fail here.
+        asset_id = resolve_toolhead_cad_asset_id(pid, z_probe_type=preset.get("z_probe_type"))
+        manifest = read_manifest("toolheads", asset_id, assets_root) if asset_id else None
+
+        # With offsets measured from the X-beam centreline, a front-carriage nozzle must clear the
+        # carriage bolt face. Numbers authored from the carriage itself fail here. The one physical
+        # exception is read from the CAD, never from a flag: a hotend seat below the carriage block
+        # whose own axis is within that distance of the face. That hotend passes under the rail, and
+        # `preset_nozzle_xy_matches_cad_port1` below still pins its nozzle to the CAD hotend axis.
         if str(preset.get("offset_datum_rail_mount") or "front") == "front":
             face_y = float(ref_faces["front"][1])
             clearance = face_y - float(noz[1])
-            rec("preset_nozzle_clears_carriage_face", clearance >= MIN_NOZZLE_CLEARANCE_FROM_FACE_MM,
-                {"nozzle_y_mm": round(float(noz[1]), 2), "carriage_face_y_mm": face_y,
-                 "clearance_mm": round(clearance, 2)},
+            seat_p0, seat_p1 = _vec3((manifest or {}).get("port0_mm")), _vec3((manifest or {}).get("port1_mm"))
+            seat_drop = float(seat_p0[2] - seat_p1[2]) if seat_p0 is not None and seat_p1 is not None else None
+            cad_axis_clearance = (
+                float(seat_p0[1] - seat_p1[1]) if seat_p0 is not None and seat_p1 is not None else None
+            )
+            underslung = (
+                seat_drop is not None
+                and cad_axis_clearance is not None
+                and seat_drop >= CARRIAGE_BLOCK_HALF_WIDTH_MM
+                and cad_axis_clearance < MIN_NOZZLE_CLEARANCE_FROM_FACE_MM
+            )
+            measured = {"nozzle_y_mm": round(float(noz[1]), 2), "carriage_face_y_mm": face_y,
+                        "clearance_mm": round(clearance, 2)}
+            if underslung:
+                measured["cad_hotend_seat_below_block_centre_mm"] = round(float(seat_drop), 2)
+                measured["cad_hotend_axis_in_front_of_face_mm"] = round(float(cad_axis_clearance), 2)
+            rec("preset_nozzle_clears_carriage_face",
+                clearance >= MIN_NOZZLE_CLEARANCE_FROM_FACE_MM or underslung,
+                measured,
                 f"nozzle at least {MIN_NOZZLE_CLEARANCE_FROM_FACE_MM:g} mm in front of the carriage bolt face "
-                f"(Y <= {face_y - MIN_NOZZLE_CLEARANCE_FROM_FACE_MM:g} mm)",
+                f"(Y <= {face_y - MIN_NOZZLE_CLEARANCE_FROM_FACE_MM:g} mm), or an underslung CAD hotend seat "
+                f"(Port 1 at least {CARRIAGE_BLOCK_HALF_WIDTH_MM:g} mm below Port 0 and less than "
+                f"{MIN_NOZZLE_CLEARANCE_FROM_FACE_MM:g} mm in front of it)",
                 "The nozzle is inside or behind the carriage: the offsets were probably measured from the "
                 "carriage, not from the X-beam centreline.", f"{_PITFALLS} §6A")
 
-        asset_id = resolve_toolhead_cad_asset_id(pid, z_probe_type=preset.get("z_probe_type"))
-        manifest = read_manifest("toolheads", asset_id, assets_root) if asset_id else None
         if manifest is None:
             checks.append(ContractCheck(
                 "preset_cad_link", target, "skip", None, "CAD asset to cross-check against",

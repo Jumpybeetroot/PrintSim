@@ -145,7 +145,7 @@ run it, the benchmark delta, the reviewer's verdict, and anything you waived and
 | `mirror_pair_*` | Right station is a copy of the left, or port selections differ | Bake each side from its own CAD in assembled coordinates |
 | `matrix_health` | Port patches overlap or are rank deficient | Select disjoint planar bolt pads (§1G) |
 | `preset_nozzle_xy_matches_cad_port1` | Preset measured from the carriage, not the X-beam centreline | Recompute with the formula above |
-| `preset_nozzle_clears_carriage_face` | Same, on a preset with no CAD | Shift by the distance from its origin to the beam axis |
+| `preset_nozzle_clears_carriage_face` | Same, on a preset with no CAD | Shift by the distance from its origin to the beam axis. An underslung hotend (CAD Port 1 at least 13.5 mm below Port 0 and less than 5 mm in front of it) passes on its own; if it fails, Port 1 is not on the hotend seat |
 | `preset_nozzle_z_matches_hotend_seat` | Preset ignores the toolhead's fixed nozzle datum | Use the manifest's datum |
 | `preset_nozzle_z_implies_real_hotend` | Port 1 above the real hotend seat, or preset nozzle too low | Check Port 1 against the STEP |
 | `drawn_nozzle_matches_solved_nozzle` | Studio and solver disagree on where the nozzle is | Fix whichever of preset, Port 1 or hotend length is wrong |

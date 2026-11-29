@@ -1,0 +1,103 @@
+{
+  "schema_version": 1,
+  "category": "toolheads",
+  "asset_id": "dreadnaught_cpap",
+  "name": "Dreadnaught Multicore CPAP v1 (PET-CF)",
+  "source_cad": "dreadnaught_cpap_v1_02.step",
+  "source_url": "https://github.com/Thescarecow/Dreadnaught-Toolhead",
+  "baked_at": "2026-11-29T01:00:46Z",
+  "reference_material_id": "pet_cf_printed",
+  "reference_youngs_modulus_pa": 5200000000.0,
+  "reference_density_kg_m3": 1290.0,
+  "is_multi_material": false,
+  "is_fdm_anisotropic": true,
+  "element_type": "Tet4",
+  "num_vertices": 17231,
+  "num_elements": 55560,
+  "num_dofs": 51693,
+  "n_boundary_dofs": 12,
+  "n_internal_modes": 6,
+  "rigid_body_max_freq_hz": 0.002418,
+  "mass_kg": 0.09224,
+  "com_mm": [
+    -0.5249,
+    -2.6285,
+    -14.6139
+  ],
+  "port0_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "port1_mm": [
+    0.0,
+    -2.046,
+    -20.8
+  ],
+  "port_stiffness_n_per_mm": {
+    "kx": 8543.46,
+    "ky": 4706.365,
+    "kz": 14955.786
+  },
+  "port_rot_stiffness_nm_per_rad": {
+    "krx": 735.171,
+    "kry": 1839.737,
+    "krz": 1647.186
+  },
+  "fixed_interface_freqs_hz": [
+    576.86,
+    844.67,
+    930.81,
+    1019.87,
+    1238.3,
+    1749.73
+  ],
+  "visual_glb": "visual.glb",
+  "visual_triangles": 29996,
+  "visual_bytes": 1021528,
+  "cad_trust_pct": 84,
+  "subparts": [
+    {
+      "id": "carriage_mount_zone",
+      "name": "Carriage Mount Zone",
+      "material_id": "pet_cf_printed",
+      "mass_g": 35.73,
+      "com_mm": [
+        -1.33,
+        -7.11,
+        14.59
+      ],
+      "num_elements": 21525
+    },
+    {
+      "id": "main_chassis",
+      "name": "Main Chassis",
+      "material_id": "pet_cf_printed",
+      "mass_g": 10.46,
+      "com_mm": [
+        -0.0,
+        -5.42,
+        -10.69
+      ],
+      "num_elements": 6290
+    },
+    {
+      "id": "hotend_mount_zone",
+      "name": "Hotend Mount Zone",
+      "material_id": "pet_cf_printed",
+      "mass_g": 46.05,
+      "com_mm": [
+        -0.02,
+        1.48,
+        -38.16
+      ],
+      "num_elements": 27745
+    }
+  ],
+  "source_hash": "8b34e3023a1115dc4436240fd2d472ab63ec0d536f0c7dba7998681e7646b24a",
+  "multi_piece_bolted": true,
+  "source_license": "CC BY-NC-SA 4.0",
+  "source_license_url": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+  "source_author": "Thescarecow (Scarecrow)",
+  "attribution": "ATTRIBUTION.md"
+}

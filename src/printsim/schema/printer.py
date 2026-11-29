@@ -4429,6 +4429,38 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
             "Unibody wraps upper 25.7 mm of Chube Compact Ti shell below its cooling cutouts (Tet4 CMS w/ 0.55× FDM unibody)."
         ),
     },
+    "dreadnaught_cpap": {
+        "preset_id": "dreadnaught_cpap",
+        "name": "Dreadnaught Multicore CPAP v1 (Orbiter 2)",
+        "total_mass_g": 321.0,
+        "cog_offset_mm": [0.0, -20.6, 15.1],
+        "nozzle_offset_mm": [0.0, -25.05, -86.8],
+        "mount_material": "pet_cf_printed",
+        "body_construction": "compact_cage",
+        "internal_stiffness_n_per_mm": 800.0,
+        "z_probe_type": "static_eddy",
+        "belt_plane_z_offset_mm": 0.0,
+        "cpap_blower_id": "ws7040_24v",
+        "cpap_hose_id_mm": 16.0,
+        "extruder_type": "direct_drive",
+        "extruder_gear_ratio": 7.5,
+        "default_hotend_preset_id": "chube_air",
+        "envelope_mm": [54.8, 68.5, 126.5],
+        "default_hardware_summary": (
+            "Official Thescarecow/Dreadnaught-Toolhead STEP (Dreadnaught Toolhead CPAP v1.02, Chube/Tricore "
+            "assembly): core 32.19 + Chube-length ducts 30.63 + nut holder 3.52 + 2x 9 mm belt clamps 4.80 + "
+            "Orb2 braces 3.76 = 74.89 cm³ -> 79.2 g in annealed PET-CF (1.29 g/cm³ x 0.82 fill), 51 CAD "
+            "fasteners 5.48 cm³ = 43.0 g, Orbiter 2 (135 g, 7.5:1), Delta 2510 heatsink fan (6.4 g), Beacon "
+            "(3.3 g), HIWIN MGN12H (54 g) = 321 g on-rail excl. hotend (400 g w/ 79 g Chube Air; dressed CoG "
+            "inside the carriage block, matching the designer's CoM render). Hotend is underslung: its axis (the "
+            "4x M3 bolt-pattern centre) is 2.05 mm in front of the carriage bolt face and the seat 20.8 mm below "
+            "the block centre; Chube Air / Tricorn Long (66 mm) put the nozzle at Z -86.8 mm, 2.3 mm under the "
+            "duct lip. Bolted printed multi-piece CMS (0.32x). Extruder CoM is an estimate (no Orbiter CAD in the "
+            "STEP). Designer scale photos: 309 g printed beta + Chube "
+            "Conduction + Orbiter off-rail; 350-416 g fully loaded with a metal body (PrintDB). 16 mm CPAP "
+            "hose boss with a 13.8 mm bore."
+        ),
+    },
     "heavy_uhf_long": {
         "preset_id": "heavy_uhf_long",
         "name": "Heavy Long-Nozzle UHF Toolhead",
