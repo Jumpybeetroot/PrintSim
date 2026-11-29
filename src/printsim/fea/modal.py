@@ -2883,8 +2883,11 @@ def solve_modal_fea(
     # Structural damping from the parts: modal strain energy of the static deflection under the X and
     # Y inertial load patterns, each element weighted by its cited loss factor (fea/modal_damping.py).
     # Feet are left out: the mount modes carry the isolator loss factor (mount_zeta below).
+    # Frequency-dependent losses (Zener loss of aluminium panels) at the lowest FE eigenfrequency.
+    f_fe_hz = [math.sqrt(float(lam)) / (2.0 * math.pi) for lam in eigvals if float(lam) > 0.0]
+    f_fe_hz = [f for f in f_fe_hz if f >= 5.0]
     struct_damping = structural_damping_from_parts(
-        assembly, system, (fx_exc, fy_exc), lu_solver=lu_solver
+        assembly, system, (fx_exc, fy_exc), lu_solver=lu_solver, freq_hz=(f_fe_hz[0] if f_fe_hz else None)
     )
     system.store(("modal_damping", "structural"), struct_damping)
     # ASSUMED (no source): extra damping of two-wall clamped CF-tube rail inserts.

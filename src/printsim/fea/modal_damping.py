@@ -39,11 +39,13 @@ class LossFactor:
 
     key: str
     eta: float  # at ``t_ref_c``
-    basis: str  # "cited" | "assumed"
+    basis: str  # "cited" | "extrapolated" (cited, but outside the tested size/condition) | "assumed"
     source: str
     t_ref_c: float = 23.0
     eta_hot: float | None = None  # at ``t_hot_c`` (polymers near a heated chamber)
     t_hot_c: float = 60.0
+    eta_low: float | None = None  # spread between sources (reported as a damping range only)
+    eta_high: float | None = None
 
     def at(self, temp_c: float) -> float:
         eta0 = get_reference_constant(_PRINTDB_REF, f"{self.key}_loss_factor_ratio", self.eta)
@@ -68,6 +70,14 @@ _STRUZ = (
 # 0.039 and the old belt base ratios, converted to loss factors (eta = 2 zeta).
 _PRESENT_FRAME = "ASSUMED: no element-level source; keeps the previous frame base damping ratio 0.039 (eta 0.078)"
 
+_JOINT_WHY = (
+    " No per-joint loss factor exists in the sources opened: Sandia SAND2003-1193 / SAND2000-1929C "
+    "(energy per cycle ~ force^2.4-2.9, falling with clamp load, ~25 % drift over 28,000 cycles), "
+    "Segalman SAND2002-3828 (Iwan fit), Teloli et al. MSSP 163:108172 (three-M4 aluminium lap beam, "
+    "whole-beam zeta 0.29 % at 0.10 N m falling to 0.14 % at 0.80 N m) give whole-structure values "
+    "(PrintDB references/dynamics/bolted-joint-microslip-damping)"
+)
+
 LOSS_FACTOR_TABLE: dict[str, LossFactor] = {
     # ---- metals (intrinsic, low strain) ----
     "aluminium": LossFactor("aluminium", 1.0e-4, "cited", _CH + ": aluminium flexural loss factor ~1e-4"),
@@ -87,17 +97,31 @@ LOSS_FACTOR_TABLE: dict[str, LossFactor] = {
         "cited",
         "Sol, Rahier, Gu, Materials 13(15):3370 (2020) doi:10.3390/ma13153370 Tables 6, 8: carbon/epoxy "
         "ply tan delta E1 7.4e-4; laminate modes zeta 0.10-0.18 % (eta 0.002-0.0036); fibre-dominated "
-        "tube in bending -> lower end",
+        "tube in bending -> lower end. Second source: Crane & Gillespie, DTRC SME-89-59 (DTIC ADA214535) "
+        "Tables A-3/A-4, AS4/3501-6 unidirectional 0 deg 0.0017-0.0028 at 48-326 Hz (in air, clamped)",
+        eta_low=0.0017,
+        eta_high=0.0028,
     ),
     "cfrp_laminate": LossFactor(
         "cfrp_laminate",
         3.6e-3,
         "cited",
         "Sol, Rahier, Gu (2020) Table 8: (0/-45/45/-45/0)s laminate modes zeta up to 0.18 % (eta 0.0036); "
-        "used for twill, plate and +/-45 torsional lay-ups",
+        "used for twill, plate and +/-45 torsional lay-ups. Crane & Gillespie (DTRC SME-89-59) 90 deg "
+        "0.0032-0.0118 at 15-422 Hz bounds a matrix-dominated lay-up from above",
+        eta_low=0.002,
+        eta_high=0.0118,
     ),
     # ---- printed polymers (room temperature; no openable source gives a 50-60 C number) ----
-    "abs_printed": LossFactor("abs_printed", 0.060, "cited", _STRUZ + ": ABS 0.055-0.065"),
+    "abs_printed": LossFactor(
+        "abs_printed",
+        0.060,
+        "cited",
+        _STRUZ + ": ABS 0.055-0.065 (flat to ~40 C). Unreconciled second source: He, Ning & Khan, "
+        "Polymers 15(2):257 (2023) Table 4, printed ABS 0.0114-0.0120 at 1 Hz (TA Q800) -> low bound",
+        eta_low=0.0114,
+        eta_high=0.065,
+    ),
     "pa_cf_printed": LossFactor(
         "pa_cf_printed",
         0.0625,
@@ -105,6 +129,8 @@ LOSS_FACTOR_TABLE: dict[str, LossFactor] = {
         _STRUZ + ": printed PA (unfilled) 0.05-0.075, used as proxy for PA12-CF (no CF magnitude found; "
         "Ciganas et al. Polymers 18(5):563 (2026) put the PA12-CF15 tan delta peak at ~55 C, so a hot "
         "chamber is on Tg and this value is a lower bound there)",
+        eta_low=0.05,
+        eta_high=0.075,
     ),
     "pet_cf_printed": LossFactor(
         "pet_cf_printed",
@@ -123,8 +149,22 @@ LOSS_FACTOR_TABLE: dict[str, LossFactor] = {
         "0.0102 at 2/3/4/6 mm (manufacturer; interpolated by panel thickness)",
     ),
     # ---- joints and contacts (no element-level loss factor found) ----
-    "bolted_joint": LossFactor("bolted_joint", 0.078, "assumed", _PRESENT_FRAME),
-    "linear_guide": LossFactor("linear_guide", 0.078, "assumed", _PRESENT_FRAME + " (rail carriage contact)"),
+    "bolted_joint": LossFactor("bolted_joint", 0.078, "assumed", _PRESENT_FRAME + _JOINT_WHY),
+    "linear_guide": LossFactor(
+        "linear_guide",
+        0.031,
+        "extrapolated",
+        "Imai (THK) & Noguchi, J. JSPE 87(8):704-709 (2021) doi:10.2493/jjspe.87.704: dry recirculating-ball "
+        "guide carriage damping ratio 0.3-1.55 % (eta 0.006-0.031), lower at higher preload, raised by oil "
+        "(up to ~5 % with VG220). Size-25 guide, 25 C, no grease: miniature greased MGN carriages at light "
+        "preload sit at or above the dry maximum, used here (PrintDB references/dynamics/"
+        "linear-ball-guide-damping-ratio)",
+        eta_low=0.006,
+        eta_high=0.031,
+    ),
+    "rod_bearing": LossFactor(
+        "rod_bearing", 0.078, "assumed", _PRESENT_FRAME + " (round-rod linear bushings; the ball-guide source does not cover them)"
+    ),
     "rigid_tie": LossFactor("rigid_tie", 0.0, "cited", "numerical rigid tie (penalty spring, no physical part)"),
     "isolator": LossFactor(
         "isolator", 0.12, "assumed", "feet: excluded from the structural sum; mount modes use the feet catalog loss factor"
@@ -200,7 +240,7 @@ MATERIAL_COMPONENT: dict[str, str] = {
 SPRING_BAY_COMPONENT: dict[str, str] = {
     "feet": "isolator",
     "y_carriage": "linear_guide",
-    "z_guide": "linear_guide",
+    "z_guide": "rod_bearing",
     "rigid_tie": "rigid_tie",
     "z_joint": "bolted_joint",
     "bed_mount": "bolted_joint",
@@ -214,7 +254,9 @@ SPRING_ID_COMPONENT: dict[str, str] = {
     "nozzle_stem_spring": "hotend_metal",
 }
 # Panel fasteners are bolted joints; the hotend stack is aluminium heatsink/block + steel/Ti heatbreak.
-LOSS_FACTOR_TABLE["panel_fastener"] = LossFactor("panel_fastener", 0.078, "assumed", _PRESENT_FRAME + " (panel fasteners)")
+LOSS_FACTOR_TABLE["panel_fastener"] = LossFactor(
+    "panel_fastener", 0.078, "assumed", _PRESENT_FRAME + " (panel fasteners)." + _JOINT_WHY
+)
 LOSS_FACTOR_TABLE["hotend_metal"] = LossFactor(
     "hotend_metal", 2.0e-4, "cited", "metal hotend stack: steel/aluminium intrinsic loss factors (see 'steel')"
 )
@@ -230,6 +272,10 @@ class DampingBreakdown:
     component_loss_factor: dict[str, float] = field(default_factory=dict)
     assumed_share: float = 0.0  # energy share carried by components with an assumed loss factor
     total_energy_j: float = 0.0
+    extrapolated_share: float = 0.0  # share with a cited value used outside its tested size/condition
+    damping_ratio_low: float = 0.0  # range from the spread between sources (eta_low / eta_high)
+    damping_ratio_high: float = 0.0
+    assumed_loss_share: float = 0.0  # fraction of the loss factor that comes from assumed values
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -242,6 +288,9 @@ class DampingBreakdown:
             },
             "component_loss_factor": {k: round(v, 5) for k, v in self.component_loss_factor.items()},
             "assumed_energy_share_pct": round(100.0 * self.assumed_share, 2),
+            "extrapolated_energy_share_pct": round(100.0 * self.extrapolated_share, 2),
+            "assumed_loss_share_pct": round(100.0 * self.assumed_loss_share, 2),
+            "damping_ratio_range": [round(self.damping_ratio_low, 5), round(self.damping_ratio_high, 5)],
         }
 
 
@@ -252,17 +301,12 @@ def component_loss_factor(key: str, temp_c: float = 23.0) -> float:
 
 def is_assumed(key: str) -> bool:
     entry = LOSS_FACTOR_TABLE.get(key)
-    return entry is None or entry.basis != "cited"
+    return entry is None or entry.basis == "assumed"
 
 
-_CITED_TAGS = ("cavity_fill",)  # Friend & Kinra 2000 / Marhadi & Kinra 2005 tap tests (PrintDB)
-_ASSUMED_TAGS = ("corner_joint", "bracket_override")
-
-
-def _key_is_assumed(key: str) -> bool:
-    """A compound key ("aluminium+corner_joint") is assumed if any of its parts is."""
-    parts = key.split("+")
-    return is_assumed(parts[0]) or any(p in _ASSUMED_TAGS for p in parts[1:])
+def is_extrapolated(key: str) -> bool:
+    entry = LOSS_FACTOR_TABLE.get(key)
+    return entry is not None and entry.basis == "extrapolated"
 
 
 def material_component(material: Any) -> str:
@@ -286,10 +330,11 @@ def material_component(material: Any) -> str:
 class ElementClasses:
     """Component key and loss factor of every FE block, index-aligned with the ``GlobalSystem``."""
 
-    member: list[tuple[str, float]]
-    shell: list[tuple[str, float]]
-    spring: list[tuple[str, float]]
-    superelement: list[tuple[str, float]]
+    # (key, eta) or (key, eta, eta_assumed) where only part of eta is an assumed value
+    member: list[tuple]
+    shell: list[tuple]
+    spring: list[tuple]
+    superelement: list[tuple]
 
 
 def _superelement_material_id(se: Any, spec: Any) -> str | None:
@@ -323,8 +368,12 @@ def _eta_or_fallback(key: str, material: Any, temp_c: float) -> float:
     return 2.0 * float(getattr(material, "damping_ratio", 0.01))
 
 
-def classify_elements(assembly: Any, system: Any) -> ElementClasses:
-    """Assign a component key and loss factor to every block of ``system`` (cached on the system)."""
+def classify_elements(assembly: Any, system: Any, freq_hz: float | None = None) -> ElementClasses:
+    """Assign a component key and loss factor to every block of ``system`` (cached on the system).
+
+    ``freq_hz`` sets the frequency of the frequency-dependent losses (Zener thermoelastic loss of
+    aluminium panels); without it those use their frequency-independent handbook value.
+    """
 
     def _build() -> ElementClasses:
         spec = assembly.spec
@@ -337,7 +386,9 @@ def classify_elements(assembly: Any, system: Any) -> ElementClasses:
             if joint_eta > 0.0 and m.role in _CORNER_JOINT_ROLES:
                 # Corner-joint compliance is folded into the frame members' end fixity, so its slip
                 # loss is carried on the members that store that energy.
-                key, eta = f"{key}+corner_joint", eta + joint_eta
+                # third field: the assumed part of the element's loss factor (here the joint increment)
+                members.append((f"{key}+corner_joint", eta + joint_eta, joint_eta + (eta if is_assumed(key.split("+")[0]) else 0.0)))
+                continue
             members.append((key, eta))
         shells = []
         for sh in assembly.shell_elements:
@@ -345,6 +396,11 @@ def classify_elements(assembly: Any, system: Any) -> ElementClasses:
             key = f"{key}_sheet" if f"{key}_sheet" in LOSS_FACTOR_TABLE else key
             if key == "acm_sheet":
                 shells.append((key, acm_panel_loss_factor(float(sh.thickness_m) * 1e3)))
+                continue
+            if key == "aluminium" and freq_hz:
+                shells.append(
+                    (key, aluminium_sheet_loss_factor(sh.material, float(sh.thickness_m), freq_hz, t_ch))
+                )
                 continue
             shells.append((key, _eta_or_fallback(key, sh.material, t_ch)))
         springs = []
@@ -376,11 +432,61 @@ def classify_elements(assembly: Any, system: Any) -> ElementClasses:
             key = material_component(mat)
             eta_se = _eta_or_fallback(key, mat, t_ch)
             if bracket_eta != 0.0 and str(se.category) == "gantry_brackets":
-                key, eta_se = f"{key}+bracket_override", max(0.0, eta_se + bracket_eta)
+                eta_new = max(0.0, eta_se + bracket_eta)
+                ses.append((f"{key}+bracket_override", eta_new, eta_new if is_assumed(key) else max(eta_new - eta_se, 0.0)))
+                continue
             ses.append((key, eta_se))
         return ElementClasses(members, shells, springs, ses)
 
-    return system.cached(("modal_damping", "classes"), _build)
+    return system.cached(("modal_damping", "classes", None if not freq_hz else round(float(freq_hz), 3)), _build)
+
+
+def zener_loss_factor(
+    freq_hz: float,
+    thickness_m: float,
+    *,
+    youngs_modulus_pa: float,
+    thermal_expansion_1_k: float,
+    density_kg_m3: float,
+    specific_heat_j_kgk: float,
+    thermal_conductivity_w_mk: float,
+    temperature_c: float = 22.0,
+) -> float:
+    """Zener thermoelastic loss factor of a solid section bending across ``thickness_m``.
+
+    ``eta = Delta r / (1 + r^2)``, ``r = f / f_Z``, ``Delta = alpha^2 E T / (rho c_p)``,
+    ``f_Z = pi k / (2 rho c_p h^2)`` (Granick & Stern, NASA TN D-2893 Eq. 3; Leidecker, NASA
+    TM-104626 Appendix C; PrintDB references/materials_mechanics/aluminium-thermoelastic-zener-damping).
+    """
+    if freq_hz <= 0.0 or thickness_m <= 0.0:
+        return 0.0
+    rho_cp = density_kg_m3 * specific_heat_j_kgk
+    strength = thermal_expansion_1_k**2 * youngs_modulus_pa * (temperature_c + 273.15) / rho_cp
+    f_zener_hz = math.pi * thermal_conductivity_w_mk / (2.0 * rho_cp * thickness_m**2)
+    ratio = freq_hz / f_zener_hz
+    return float(strength * ratio / (1.0 + ratio * ratio))
+
+
+def aluminium_sheet_loss_factor(material: Any, thickness_m: float, freq_hz: float, temp_c: float) -> float:
+    """Aluminium panel in bending: the larger of the handbook value and the Zener thermoelastic loss.
+
+    Alloy constants come from ``MATERIAL_CATALOG`` by id (elements carry effective materials, e.g.
+    near-zero density on massless links, which would make the relaxation strength meaningless).
+    """
+    from printsim.schema.materials import MATERIAL_CATALOG
+
+    mat = MATERIAL_CATALOG.get(str(getattr(material, "id", "")), material)
+    zen = zener_loss_factor(
+        freq_hz,
+        thickness_m,
+        youngs_modulus_pa=float(mat.youngs_modulus_pa),
+        thermal_expansion_1_k=float(mat.thermal_expansion_1_k),
+        density_kg_m3=float(mat.density_kg_m3),
+        specific_heat_j_kgk=float(mat.specific_heat_j_kgk),
+        thermal_conductivity_w_mk=float(mat.thermal_conductivity_w_mk),
+        temperature_c=temp_c,
+    )
+    return max(component_loss_factor("aluminium", temp_c), zen)
 
 
 # 3A Composites DIBOND product guide: loss factor by panel thickness (mm)
@@ -471,14 +577,20 @@ def strain_energy_damping(
     """
     by_key: dict[str, float] = {}
     eta_by_key: dict[str, float] = {}
+    loss_total = 0.0
+    loss_assumed = 0.0
     for u_free in shapes_free:
         energies = element_strain_energies(system, _expand(system, np.asarray(u_free, dtype=float)))
         for fam_energy, fam_cls in zip(
             energies, (classes.member, classes.shell, classes.spring, classes.superelement)
         ):
-            for u_e, (key, eta) in zip(fam_energy, fam_cls):
+            for u_e, entry in zip(fam_energy, fam_cls):
+                key, eta = entry[0], entry[1]
                 if key in exclude:
                     continue
+                eta_assumed = entry[2] if len(entry) > 2 else (eta if is_assumed(key.split("+")[0]) else 0.0)
+                loss_total += max(float(u_e), 0.0) * float(eta)
+                loss_assumed += max(float(u_e), 0.0) * float(eta_assumed)
                 by_key[key] = by_key.get(key, 0.0) + float(u_e)
                 # energy-weighted mean eta per key (members of one key may differ, e.g. by fill)
                 eta_by_key[key] = eta_by_key.get(key, 0.0) + float(u_e) * float(eta)
@@ -488,7 +600,14 @@ def strain_energy_damping(
     shares = {k: max(v, 0.0) / total for k, v in by_key.items()}
     comp_eta = {k: (eta_by_key[k] / by_key[k]) if by_key[k] > 0.0 else 0.0 for k in by_key}
     eta = sum(shares[k] * comp_eta[k] for k in shares)
-    assumed = sum(s for k, s in shares.items() if _key_is_assumed(k))
+    # energy share of parts whose own loss factor is assumed (increments on cited parts not counted)
+    assumed = sum(s for k, s in shares.items() if is_assumed(k.split("+")[0]))
+    extrapolated = sum(s for k, s in shares.items() if is_extrapolated(k.split("+")[0]))
+    eta_lo = eta_hi = 0.0
+    for k, sh in shares.items():
+        d_lo, d_hi = _bound_offsets(k.split("+")[0])
+        eta_lo += sh * max(comp_eta[k] + d_lo, 0.0)
+        eta_hi += sh * max(comp_eta[k] + d_hi, 0.0)
     return DampingBreakdown(
         loss_factor=float(eta),
         damping_ratio=float(0.5 * eta),
@@ -496,7 +615,21 @@ def strain_energy_damping(
         component_loss_factor=comp_eta,
         assumed_share=float(assumed),
         total_energy_j=float(total),
+        extrapolated_share=float(extrapolated),
+        damping_ratio_low=float(0.5 * eta_lo),
+        damping_ratio_high=float(0.5 * eta_hi),
+        assumed_loss_share=float(loss_assumed / loss_total) if loss_total > 0.0 else 0.0,
     )
+
+
+def _bound_offsets(key: str) -> tuple[float, float]:
+    """(low - nominal, high - nominal) loss factor of a component with a source spread, else (0, 0)."""
+    lf = LOSS_FACTOR_TABLE.get(key)
+    if lf is None:
+        return 0.0, 0.0
+    lo = (lf.eta_low - lf.eta) if lf.eta_low is not None else 0.0
+    hi = (lf.eta_high - lf.eta) if lf.eta_high is not None else 0.0
+    return lo, hi
 
 
 def modal_damping_ratios(
@@ -515,13 +648,14 @@ def structural_damping_from_parts(
     load_vectors_full: Sequence[np.ndarray],
     lu_solver: Any = None,
     exclude: Sequence[str] = ("isolator",),
+    freq_hz: float | None = None,
 ) -> DampingBreakdown:
     """MSE damping of the static deflection under the axis inertial load patterns.
 
     ``load_vectors_full`` are full-DOF force vectors (the modal receptance excitation patterns). Feet
     and isolators are excluded by default: the whole-printer mount modes carry their own damping.
     """
-    classes = classify_elements(assembly, system)
+    classes = classify_elements(assembly, system, freq_hz=freq_hz)
     free = system.free_dofs
     if lu_solver is None:
         try:
@@ -735,6 +869,7 @@ __all__ = [
     "DampingBreakdown",
     "ElementClasses",
     "LossFactor",
+    "aluminium_sheet_loss_factor",
     "axis_guideway_friction_n",
     "belt_damping_breakdown",
     "bracket_damping_ratio",
@@ -743,10 +878,12 @@ __all__ = [
     "coulomb_friction_damping_ratio",
     "element_strain_energies",
     "guideway_block_friction_n",
+    "is_extrapolated",
     "loss_factor_audit",
     "modal_damping_ratios",
     "series_energy_shares",
     "strain_energy_damping",
     "structural_damping_from_parts",
+    "zener_loss_factor",
 ]
 

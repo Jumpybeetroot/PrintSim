@@ -153,10 +153,10 @@ def test_uniform_loss_factor_gives_same_damping_for_every_mode() -> None:
     real = classify_elements(asm, system)
     eta = 0.037
     uniform = ElementClasses(
-        member=[(k, eta) for k, _ in real.member],
-        shell=[(k, eta) for k, _ in real.shell],
-        spring=[(k, eta) for k, _ in real.spring],
-        superelement=[(k, eta) for k, _ in real.superelement],
+        member=[(k, eta) for k, *_ in real.member],
+        shell=[(k, eta) for k, *_ in real.shell],
+        spring=[(k, eta) for k, *_ in real.spring],
+        superelement=[(k, eta) for k, *_ in real.superelement],
     )
     _lam, phi = eigh(system.reduced_stiffness(), system.reduced_mass(), subset_by_index=[0, 7])
     for mode in modal_damping_ratios(system, uniform, phi):
@@ -185,7 +185,7 @@ def test_belt_breakdown_series_shares() -> None:
 def test_every_table_entry_has_a_basis_and_source() -> None:
     assert LOSS_FACTOR_TABLE, "loss factor table is empty"
     for row in loss_factor_audit():
-        assert row["basis"] in ("cited", "assumed")
+        assert row["basis"] in ("cited", "extrapolated", "assumed")
         assert row["source"]
         assert 0.0 <= row["loss_factor"] < 2.0
 
@@ -227,7 +227,7 @@ def test_coulomb_friction_damping_matches_time_integration() -> None:
     x = v = 0.0
     eps_v = 1e-4  # smoothed sign for the friction force
     amps = []
-    for i in range(int(400 * 220)):
+    for i in range(400 * 220):
         t = i * dt
 
         def acc(xx: float, vv: float, tt: float) -> float:
@@ -249,10 +249,65 @@ def test_coulomb_friction_damping_matches_time_integration() -> None:
 
 
 def test_guideway_friction_uses_cited_seal_resistance() -> None:
-    from printsim.fea.modal_damping import GUIDEWAY_FRICTION_COEFFICIENT, guideway_block_friction_n
+    from printsim.fea.modal_damping import (
+        GUIDEWAY_FRICTION_COEFFICIENT,
+        guideway_block_friction_n,
+    )
 
     f, cited = guideway_block_friction_n("mgn12_rail", "ZF", "H", 0.0)
     assert cited
     assert f >= 0.4  # THK RSR12 maximum seal resistance
     f_load, _ = guideway_block_friction_n("mgn12_rail", "ZF", "H", 100.0)
     assert f_load - f == pytest.approx(GUIDEWAY_FRICTION_COEFFICIENT * 100.0, rel=1e-9)
+
+
+@pytest.mark.parametrize(
+    ("freq_hz", "measured"),
+    [(124.7, 14.9e-4), (343.8, 5.95e-4), (673.5, 3.10e-4)],
+)
+def test_zener_loss_matches_nasa_tm104626(freq_hz: float, measured: float) -> None:
+    """6061-T6 strip 1.592 mm thick, NASA TM-104626 Table 3.4, with PrintSim's catalog constants."""
+    from printsim.fea.modal_damping import zener_loss_factor
+    from printsim.schema.materials import MATERIAL_CATALOG
+
+    m = MATERIAL_CATALOG["aluminum_6061_t6"]
+    eta = zener_loss_factor(
+        freq_hz,
+        1.592e-3,
+        youngs_modulus_pa=m.youngs_modulus_pa,
+        thermal_expansion_1_k=m.thermal_expansion_1_k,
+        density_kg_m3=m.density_kg_m3,
+        specific_heat_j_kgk=m.specific_heat_j_kgk,
+        thermal_conductivity_w_mk=m.thermal_conductivity_w_mk,
+    )
+    assert eta == pytest.approx(measured, rel=0.06)
+
+
+def test_aluminium_sheet_uses_catalog_alloy_not_effective_material() -> None:
+    """An effective material (massless-link density) must not change the thermoelastic loss."""
+    from printsim.fea.modal_damping import aluminium_sheet_loss_factor
+    from printsim.schema.materials import MATERIAL_CATALOG
+
+    real = MATERIAL_CATALOG["aluminum_5052_sheet"]
+    fake = real.model_copy(update={"density_kg_m3": 0.001})
+    a = aluminium_sheet_loss_factor(real, 3e-3, 50.0, 23.0)
+    b = aluminium_sheet_loss_factor(fake, 3e-3, 50.0, 23.0)
+    assert a == pytest.approx(b, rel=1e-12)
+    assert 1e-4 < a < 2e-3  # thin sheet near its Zener peak sits well above the 1e-4 handbook value
+    # Thick section far above its Zener peak keeps the handbook floor
+    assert aluminium_sheet_loss_factor(real, 20e-3, 50.0, 23.0) == pytest.approx(1e-4)
+
+
+def test_damping_range_brackets_nominal_and_extrapolated_share() -> None:
+    asm = build_assembly(PrinterSpec.from_yaml(EXAMPLES / "corexy_voron_style.yaml"))
+    system = assemble_global_system(asm)
+    th = system.node_idx[asm.toolhead_node_id]
+    loads = []
+    for d in (0, 1):
+        f = np.zeros(system.K.shape[0])
+        f[6 * th + d] = 1.0
+        loads.append(f)
+    out = structural_damping_from_parts(asm, system, loads)
+    assert out.damping_ratio_low <= out.damping_ratio <= out.damping_ratio_high
+    assert out.damping_ratio_low < out.damping_ratio  # ABS has a 5x lower second source
+    assert 0.0 < out.extrapolated_share < 1.0  # rail carriage contacts (size-25 guide data)
