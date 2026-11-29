@@ -241,6 +241,14 @@ Reference build: `examples/vzbot_330_awd.yaml` (official VzBoT3D BOM + `Vz-330_v
 modes, frame recoil per axis and, when suspended, line tension and safety factor.
 `modal_fea.belt_dynamics` reports installed and operating tension, pluck frequency on a 150 mm
 span, and the A/B coupling and cross-axis peaks.
+`static_fea.toolhead_flex_breakdown` stage stiffnesses (`rail_carriage_stiffness_n_per_mm`,
+`body_stiffness_n_per_mm`, `hotend_stiffness_n_per_mm`, and `sub_causes[].stiffness_n_per_mm`)
+report the stiffness **realised by the FEA solve**, so the four compliance stages combine in series
+to `effective_tip_stiffness_n_per_mm`. Catalogue reference stage stiffnesses stay in
+`geometry.toolhead_structure.stage_stiffnesses_n_per_mm` (and `carriage_mount_stiffness_n_per_mm`
+remains the catalogue Stage 1 value). In Python, `ModalResult.raw_eigen_freqs_hz` holds the
+unfiltered ascending eigenfrequency spectrum (used by `engine/invariants.py`), and is not
+serialised in `to_dict()` / JSON payloads.
 
 `printsim belt-identify <spec> --axis X|Y [--point u,v,freq_hz ...] [--json]` separates the belt's
 in-place stiffness from the rest of the drive chain using the axis resonance measured at three or
@@ -322,12 +330,14 @@ uv run printsim check --physics                              # asset registry + 
 #     MCP tool and `GET /api/studio/state`.
 uv run printsim studio-state --json                          # -> scene_state, scene_check.status pass|fail|not_applicable
 
-# 2e. Standard review image for a baked asset: four views with Port 0 / Port 1 / CoG markers, the asset
-#     frame's zero lines, front/up labels and the orientation expected for that category (needs matplotlib).
+# 2e. Standard review image & sub-mesh extent table for a baked asset: four views with Port 0 / Port 1 /
+#     CoG markers, zero lines, front/up labels and expected orientation (needs matplotlib), plus per-submesh
+#     bounding boxes and Port 0 / Port 1 overshoot to settle what extends past a datum.
 uv run printsim cad preview --asset toolheads/my_toolhead -o /tmp/my_toolhead_sheet.png
+uv run printsim cad parts toolheads/my_toolhead --json
 
-# 2f. Accuracy against the measured machines as a pass/fail verdict (exit 1 if overall MAPE rose > 0.3 pp
-#     or a controlled sweep stopped matching direction).
+# 2f. Accuracy against the 42 measured machines and 19 controlled sweeps as a pass/fail verdict (exit 1
+#     if overall MAPE rose > 0.3 pp or a controlled sweep stopped matching direction).
 uv run printsim shaper-benchmark --compare data/touchstones/shaper_baseline.json --max-regression-pp 0.3
 ```
 
