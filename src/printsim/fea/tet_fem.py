@@ -12,6 +12,7 @@ from typing import Any, Literal
 
 import numpy as np
 
+from printsim.fea.memory_guard import guard_large_solve
 from printsim.fea.solid_fem import FaceName, PartPreset, constitutive_matrix_3d
 from printsim.schema import get_material
 
@@ -342,7 +343,8 @@ def solve_step_tet_fea(
             f[basis.nodal_dofs[axis_i, cand]] = nodal_force[axis_i]
         load_vertex_ids = cand.astype(np.int32)
 
-    u = skfem.solve(*skfem.condense(K, f, D=fixed_dofs))
+    with guard_large_solve(K.shape[0], "Tet FEA static solve"):
+        u = skfem.solve(*skfem.condense(K, f, D=fixed_dofs))
 
     # Displacement extraction (corner vertices + P2 mid-edge nodes for true max displacement)
     u_vertices_m = u[basis.nodal_dofs].T  # (n_vertices, 3)

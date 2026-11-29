@@ -46,6 +46,10 @@ uv run printsim cad bake cad_recipes/<asset>.yaml
 ```
 
 Exits 1 if matrix QA or an orientation, unit or datum contract fails, and prints which one.
+Exit code 86 with `printsim memory cap: stopped ...` means the solve outgrew the memory cap (half of
+RAM by default, `PRINTSIM_MEMORY_CAP_GB`): use a coarser mesh, not a higher cap. Run one bake or
+mesh-convergence run at a time; parallel bakes of fine meshes have crashed the machine
+(`docs/CAD_AND_FEA_PITFALLS.md` §1K).
 Fix the recipe (transform, port selectors) and bake again. Prefer a recipe in `cad_recipes/` over
 an ad-hoc script; if you must script it, the script has to write the same manifest keys. A printed
 assembly of several loose solids is the usual reason to script it: the recipe path fails with

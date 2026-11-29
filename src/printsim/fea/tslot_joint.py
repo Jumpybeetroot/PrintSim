@@ -38,6 +38,8 @@ import math
 
 import numpy as np
 
+from printsim.fea.memory_guard import guard_large_solve
+
 AL6063_E_PA = 69.0e9  # MatWeb 6063-T5 (68.9 GPa); same value as scripts/calibrate_corner_joints_fea.py
 AL6063_NU = 0.33
 SLOT_FACE_Y_MM = 10.0  # the slot face of the 2020 section (+y)
@@ -152,9 +154,10 @@ def _condense_to_rigid_zone(K, xd: np.ndarray, comp: np.ndarray, rigid: np.ndarr
             vals.append(float(val))
     T = sparse.coo_matrix((vals, (rows, cols)), shape=(K.shape[0], n_f + 6)).tocsr()
     Kq = (T.T @ K @ T).tocsc()
-    lu = splu(Kq[:n_f, :n_f].tocsc())
-    K_fr = Kq[:n_f, n_f:].toarray()
-    k = Kq[n_f:, n_f:].toarray() - K_fr.T @ lu.solve(K_fr)
+    with guard_large_solve(n_f, "T-slot joint condensation"):
+        lu = splu(Kq[:n_f, :n_f].tocsc())
+        K_fr = Kq[:n_f, n_f:].toarray()
+        k = Kq[n_f:, n_f:].toarray() - K_fr.T @ lu.solve(K_fr)
     return 0.5 * (k + k.T)
 
 
