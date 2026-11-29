@@ -133,8 +133,11 @@ LOSS_FACTOR_TABLE: dict[str, LossFactor] = {
         "belt_cord_fiberglass",
         0.088,
         "assumed",
-        "ASSUMED: no openable cord/belt-span source; keeps previous belt base zeta 0.044 (partly fitted "
-        "to machine ADXL data before this change)",
+        "ASSUMED: no openable cord-level or belt-span source; keeps previous belt base zeta 0.044 (partly "
+        "fitted to machine ADXL data). Intrinsic single-fibre values exist (glass 0.0011, aramid 0.015; "
+        "Pelisson et al. 2025, PrintDB glass_fibre_intrinsic / aramid_fibre_intrinsic) but are lower bounds "
+        "for a twisted, rubber-bonded cord; using them regresses the shaper benchmark +2.64 pp (branch "
+        "claude/physical-damping-cord-fibre), pending a decision",
     ),
     "belt_cord_aramid": LossFactor(
         "belt_cord_aramid", 0.104, "assumed", "ASSUMED: keeps previous aramid belt base zeta 0.052 (see fiberglass)"
