@@ -228,12 +228,13 @@ def test_shared_resonance_residue_is_counted_once_at_its_main_member() -> None:
 
 
 def test_fundamental_does_not_step_when_a_panel_mode_crosses_the_first_structural_mode() -> None:
-    """Monolith AWD, bolted aluminium panels: the 125.7 Hz gantry mode is the first reported mode.
+    """Monolith AWD, bolted aluminium panels: the gantry mode is the first reported mode.
 
-    It is Z-dominant with a Y residue of 7.6 % of the largest. Panel modes cross it near 3.25 mm
-    and 5.05 mm, where each hybrid alone falls under the 5 % cut; the reported fundamental used to
-    jump to the next mode there (147.8 Hz and 130.0 Hz). It must stay on the gantry mode, within the
-    0.5 Hz the two hybrids are split by.
+    It is Z-dominant with a Y residue of about 7.6 % of the largest (125.7 Hz with the fused kit
+    stations, about 127 Hz with the explicit bolted ones). Panel modes cross it near 3.25 mm and
+    5.05 mm, where each hybrid alone falls under the 5 % cut; the reported fundamental used to jump
+    to the next mode there (147.8 Hz and 130.0 Hz, 17-22 Hz away). It must stay on the gantry mode,
+    within the 0.5 Hz the two hybrids are split by.
     """
     base = PrinterSpec.from_yaml(EXAMPLES_DIR / "voron_monolith_awd.yaml")
 
@@ -248,10 +249,13 @@ def test_fundamental_does_not_step_when_a_panel_mode_crosses_the_first_structura
     crossing = {thk: solve(thk) for thk in (4.95, 5.0, 5.025, 5.05, 5.075, 5.1, 5.15)}
     fundamentals = [mo.fundamental_freq_hz for mo in crossing.values()]
     assert max(fundamentals) - min(fundamentals) < 0.5, fundamentals
-    assert all(125.0 < f < 126.5 for f in fundamentals), fundamentals
+    # the gantry mode, not the next mode the fundamental used to jump to (>= 4 Hz above it)
+    f_gantry = float(np.median(fundamentals))
+    assert 120.0 < f_gantry < 135.0, fundamentals
+    assert all(abs(f - f_gantry) < 0.75 for f in fundamentals), fundamentals
     # The gantry mode appears once in the list at the crossing, not as two hybrids
     listed = [m.frequency_hz for m in crossing[5.05].modes]
-    assert sum(1 for f in listed if 125.0 < f < 126.5) == 1, listed
+    assert sum(1 for f in listed if abs(f - f_gantry) < 0.75) == 1, listed
     # What goes into the shaper does not depend on the mode list
     fx = [mo.shaper_x.effective_freq_hz for mo in crossing.values()]
     assert max(fx) - min(fx) < 0.3, fx

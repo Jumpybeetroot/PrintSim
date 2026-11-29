@@ -12,7 +12,8 @@ from scipy.sparse.linalg import LinearOperator, eigsh, splu
 
 from printsim.fea.beam3d import (
     GlobalSystem,
-    assemble_global_system,
+    register_shared_global_system,
+    shared_global_system,
     beam_rotation_matrix,
     beam_shear_coefficients,
     local_beam_mass,
@@ -2386,7 +2387,9 @@ def solve_modal_fea(
     matrices, element blocks, and ``K_ff`` factorization with the static and sensitivity solvers.
     """
     if system is None:
-        system = assemble_global_system(assembly)
+        system = shared_global_system(assembly)
+    else:
+        register_shared_global_system(assembly, system)
     K, M, _, node_idx, free_dofs = system.as_tuple()
     n_free = len(free_dofs)
     if n_free == 0:

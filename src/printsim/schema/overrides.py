@@ -399,8 +399,11 @@ def _material_bracket_stiffness_n_m(spec: PrinterSpec) -> float:
     ds_mult = 1.45 if spec.gantry.double_shear_pulleys else 1.0
     awd_mult = 1.65 if (spec.architecture == "corexy" and spec.gantry.drive_mode == "awd") else 1.0
     k_mat = k_ref * ds_mult * awd_mult * (e_bkt / 2.1e9)
-    k_ceil = 8.0e6
-    return (k_mat * k_ceil) / max(k_mat + k_ceil, 1e-9)
+    # The former 8 MN/m "bolted fastener / bearing compliance ceiling" in series (8555dd9, no
+    # source) is gone: bearings are in the drive chain's idler and motor-shaft term, and for a
+    # CoreXY the drive chain takes the FE stiffness between the belt pulleys
+    # (kinematics/solvers.py::compute_drive_structure_stiffness_n_per_m), which holds the frame.
+    return float(k_mat)
 
 
 def _cad_gantry_bracket_stiffness_n_m(
@@ -513,9 +516,12 @@ def _cad_gantry_bracket_stiffness_n_m(
     )
     ds_mult = 1.45 if (spec.gantry.double_shear_pulleys and not cad_is_double_shear) else 1.0
     k_cad_scaled = k_cad_raw * bolt_factor * ds_mult
-    k_ceil = (12.0e6 if is_awd else 8.0e6) * bolt_factor
-    k_eff = (k_cad_scaled * k_ceil) / max(k_cad_scaled + k_ceil, 1e-9)
-    return float(k_eff), station_stiffs_n_mm
+    # The series-parallel sum of the bracket stations alone: a readout (Studio, effective-params
+    # payload). The drive chain does not use it for a CoreXY with CAD corner stations; it takes the FE
+    # stiffness between the belt pulleys, in which these stations are superelements together with the
+    # frame (kinematics/solvers.py::compute_drive_structure_stiffness_n_per_m). The former unsourced
+    # 8 / 12 MN/m ceiling in series (8555dd9, 73c361d) stood in for that frame and is gone.
+    return float(k_cad_scaled), station_stiffs_n_mm
 
 
 # Trust points taken off the gantry-bracket model when aftermarket XY-joints are fitted whose

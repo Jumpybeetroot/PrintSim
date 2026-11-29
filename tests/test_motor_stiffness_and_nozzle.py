@@ -64,7 +64,10 @@ def test_stepper_electromagnetic_stiffness_analytical_and_current_sweep() -> Non
     assert st.torsional_stiffness_nm_per_rad(rpm=rpm_op) == pytest.approx(k_theta_expected, rel=1e-9)
 
     k_belt, k_motor_axis, k_drive = compute_drive_stiffness_n_per_m(asm_check, "X")
-    k_bracket = compute_bracket_stiffness_n_per_m(asm_check)
+    from printsim.kinematics.solvers import compute_drive_stiffness_details_n_per_m as _drive_details
+
+    # structure term of the drive chain: FE stiffness between the belt pulleys
+    k_bracket = float(_drive_details(asm_check, "X")["k_bracket_n_m"])
     expected_k_motor_awd = 4.0 * k_theta_expected / (r_p**2)
     expected_k_drive = 1.0 / (1.0 / k_belt + 1.0 / k_motor_axis + 1.0 / k_bracket)
     assert k_motor_axis == pytest.approx(expected_k_motor_awd, rel=1e-9)

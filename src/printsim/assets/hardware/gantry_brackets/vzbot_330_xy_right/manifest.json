@@ -5,24 +5,24 @@
   "name": "VzBot 330 Y-Gantry XY-Joint Right",
   "source_cad": "Vz-330_v1.2.zip / Vz-330_WEB v2.step",
   "source_url": "https://github.com/VzBoT3D/VzBoT-Vz330/tree/master/CAD/Full%20Printer",
-  "baked_at": "2026-11-28T23:16:14Z",
+  "baked_at": "2026-11-29T06:30:38Z",
   "reference_material_id": "aluminum_6061_t6",
   "reference_youngs_modulus_pa": 68900000000.0,
   "reference_density_kg_m3": 2700.0,
   "is_multi_material": false,
   "is_fdm_anisotropic": false,
   "element_type": "Tet4",
-  "num_vertices": 12301,
-  "num_elements": 40355,
-  "num_dofs": 36903,
+  "num_vertices": 39228,
+  "num_elements": 143020,
+  "num_dofs": 117684,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.009895,
-  "mass_kg": 0.041549,
+  "rigid_body_max_freq_hz": 0.016329,
+  "mass_kg": 0.040439,
   "com_mm": [
-    -38.5532,
-    0.3095,
-    -0.0125
+    -38.5203,
+    -1.3151,
+    0.0528
   ],
   "port0_mm": [
     -23.0,
@@ -35,22 +35,22 @@
     0.0
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 372841.478,
-    "ky": 72829.243,
-    "kz": 70565.806
+    "kx": 25125.817,
+    "ky": 26326.009,
+    "kz": 35170.138
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 37630.895,
-    "kry": 49286.123,
-    "krz": 30420.868
+    "krx": 6830.353,
+    "kry": 3660.243,
+    "krz": 18790.854
   },
   "fixed_interface_freqs_hz": [
-    6000.18,
-    6907.25,
-    9674.43,
-    12106.35,
-    17021.0,
-    17320.93
+    6025.86,
+    7769.47,
+    7881.38,
+    9250.01,
+    10768.16,
+    11099.78
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 21990,
@@ -58,41 +58,292 @@
   "cad_trust_pct": 84,
   "subparts": [
     {
-      "id": "carriage_mount_zone",
-      "name": "Carriage Mount Zone",
+      "id": "gantry_bottom__1_",
+      "name": "Gantry Bottom  1 ",
       "material_id": "aluminum_6061_t6",
-      "mass_g": 6.6,
+      "mass_g": 29.94,
       "com_mm": [
-        -26.69,
-        0.0,
-        -0.03
+        -37.3,
+        -1.42,
+        -4.09
       ],
-      "num_elements": 6240
+      "num_elements": 105895
     },
     {
-      "id": "main_chassis",
-      "name": "Main Chassis",
+      "id": "gantry_top__1_",
+      "name": "Gantry Top  1 ",
       "material_id": "aluminum_6061_t6",
-      "mass_g": 11.96,
+      "mass_g": 10.5,
       "com_mm": [
-        -33.13,
-        0.01,
-        -0.13
+        -42.01,
+        -1.01,
+        11.87
       ],
-      "num_elements": 11785
+      "num_elements": 37125
     },
     {
-      "id": "hotend_mount_zone",
-      "name": "Hotend Mount Zone",
-      "material_id": "aluminum_6061_t6",
-      "mass_g": 22.99,
+      "id": "bolted_joints",
+      "name": "Bolted Joints",
+      "material_id": "steel_4140",
+      "mass_g": 0.0,
       "com_mm": [
-        -44.78,
-        0.55,
-        0.05
+        -33.78,
+        0.02,
+        -0.37
       ],
-      "num_elements": 22330
+      "num_elements": 0
     }
   ],
-  "source_hash": "6c213f82ad1d58d13fb222776a0fb1587eeddf88b88ce64d35cb3413481f3620"
+  "source_hash": "6c213f82ad1d58d13fb222776a0fb1587eeddf88b88ce64d35cb3413481f3620",
+  "joint_model": "explicit",
+  "explicit_joint_report": {
+    "bodies": {
+      "gantry_bottom__1_": {
+        "nodes": 28886,
+        "elements": 105895,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 29.94,
+        "solid_mass_g": 28.69,
+        "surface_roughness_um": 2.0
+      },
+      "gantry_top__1_": {
+        "nodes": 10342,
+        "elements": 37125,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 10.5,
+        "solid_mass_g": 11.6,
+        "surface_roughness_um": 2.0
+      }
+    },
+    "floating_bodies_excluded_from_stiffness": [],
+    "joints": [
+      {
+        "bolt": "M3_30mm_Black-Oxide_Allo@[-46, 0, -5]",
+        "d_mm": 3.0,
+        "preload_n": 2167.0,
+        "stack": [
+          "gantry_top__1_",
+          "gantry_bottom__1_"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "gantry_top__1_",
+              "port1"
+            ],
+            "s_mm": 4.5,
+            "cone_radius_mm": 5.4,
+            "k_normal_n_per_mm": 2114853.0
+          },
+          {
+            "between": [
+              "gantry_bottom__1_",
+              "port1"
+            ],
+            "s_mm": 24.4,
+            "cone_radius_mm": 11.1,
+            "k_normal_n_per_mm": 2114853.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "gantry_top__1_",
+          "to": "gantry_bottom__1_",
+          "length_mm": 28.0
+        }
+      },
+      {
+        "bolt": "M5__30mm_Titanium_Socket@[-45, -25, 0]",
+        "d_mm": 5.0,
+        "preload_n": 5900.0,
+        "stack": [
+          "gantry_top__1_",
+          "gantry_bottom__1_"
+        ],
+        "contacts": [],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "gantry_top__1_",
+          "to": "gantry_bottom__1_",
+          "length_mm": 26.0
+        }
+      },
+      {
+        "bolt": "M3_30mm_Black-Oxide_Allo@[-39, 0, -5]",
+        "d_mm": 3.0,
+        "preload_n": 2167.0,
+        "stack": [
+          "gantry_top__1_",
+          "gantry_bottom__1_"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "gantry_top__1_",
+              "port1"
+            ],
+            "s_mm": 4.5,
+            "cone_radius_mm": 5.4,
+            "k_normal_n_per_mm": 2114853.0
+          },
+          {
+            "between": [
+              "gantry_bottom__1_",
+              "port1"
+            ],
+            "s_mm": 24.4,
+            "cone_radius_mm": 11.1,
+            "k_normal_n_per_mm": 2114853.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "gantry_top__1_",
+          "to": "gantry_bottom__1_",
+          "length_mm": 28.5
+        }
+      },
+      {
+        "bolt": "M5__30mm_Titanium_Socket@[-44, 25, 0]",
+        "d_mm": 5.0,
+        "preload_n": 5900.0,
+        "stack": [
+          "gantry_top__1_",
+          "gantry_bottom__1_"
+        ],
+        "contacts": [],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "gantry_top__1_",
+          "to": "gantry_bottom__1_",
+          "length_mm": 26.0
+        }
+      },
+      {
+        "bolt": "M3_10mm@[-24, 10, 10]",
+        "d_mm": 3.0,
+        "preload_n": 2167.0,
+        "stack": [
+          "gantry_bottom__1_"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "gantry_bottom__1_",
+              "port0"
+            ],
+            "s_mm": 6.5,
+            "cone_radius_mm": 6.53,
+            "k_normal_n_per_mm": 2114853.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "gantry_bottom__1_",
+          "to": "port0",
+          "length_mm": 9.7
+        }
+      },
+      {
+        "bolt": "M3_10mm@[-24, -10, -10]",
+        "d_mm": 3.0,
+        "preload_n": 2167.0,
+        "stack": [
+          "gantry_bottom__1_"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "gantry_bottom__1_",
+              "port0"
+            ],
+            "s_mm": 6.5,
+            "cone_radius_mm": 6.53,
+            "k_normal_n_per_mm": 2114853.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "gantry_bottom__1_",
+          "to": "port0",
+          "length_mm": 9.7
+        }
+      },
+      {
+        "bolt": "M3_10mm@[-24, 10, -10]",
+        "d_mm": 3.0,
+        "preload_n": 2167.0,
+        "stack": [
+          "gantry_bottom__1_"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "gantry_bottom__1_",
+              "port0"
+            ],
+            "s_mm": 6.5,
+            "cone_radius_mm": 6.53,
+            "k_normal_n_per_mm": 2114853.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "gantry_bottom__1_",
+          "to": "port0",
+          "length_mm": 9.7
+        }
+      },
+      {
+        "bolt": "M3_10mm@[-24, -10, 10]",
+        "d_mm": 3.0,
+        "preload_n": 2167.0,
+        "stack": [
+          "gantry_bottom__1_"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "gantry_bottom__1_",
+              "port0"
+            ],
+            "s_mm": 6.5,
+            "cone_radius_mm": 6.53,
+            "k_normal_n_per_mm": 2114853.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "gantry_bottom__1_",
+          "to": "port0",
+          "length_mm": 9.7
+        }
+      }
+    ],
+    "inputs": {
+      "mesh_size_mm": 1.3,
+      "m3_torque_nm": 0.6,
+      "m3_preload_n": 2167.0,
+      "torque_nm_by_d_mm": {
+        "3.0": 1.3,
+        "4.0": 3.0,
+        "5.0": 5.9
+      },
+      "preload_n_by_d_mm": {
+        "3.0": 2167.0,
+        "4.0": 3750.0,
+        "5.0": 5900.0
+      },
+      "printed_roughness_um": 15.0,
+      "metal_roughness_um": 1.6,
+      "rough_contact_gamma": 0.4,
+      "body_roughness_rms_um": 2.0,
+      "rigid_seat_k_n_per_mm": 10000000.0
+    },
+    "mates": {
+      "port0": "MGN12H Y-rail carriage (steel)",
+      "port1": "20x20x1 CF tube end with its tube_end plug (rigid)",
+      "treatment": "rigid bodies; see cad_recipes/_gantry_kit_explicit.py for what that covers and leaves out"
+    }
+  }
 }

@@ -431,6 +431,41 @@ class GlobalSystem:
         return self.cached("k_ff_lu", lambda: splu(self.reduced_stiffness_csc()))
 
 
+_SHARED_SYSTEM_ATTR = "_shared_fe_system"
+
+
+def _assembly_fingerprint(assembly: AssemblyModel) -> tuple[int, ...]:
+    return (
+        id(assembly.nodes),
+        len(assembly.nodes),
+        id(assembly.members),
+        len(assembly.members),
+        len(assembly.shell_elements),
+        len(assembly.fastener_springs),
+        len(getattr(assembly, "superelements", ())),
+    )
+
+
+def shared_global_system(assembly: AssemblyModel) -> GlobalSystem:
+    """The one frozen ``GlobalSystem`` of ``assembly``, assembled on first use and kept on it.
+
+    ``evaluate_printer`` and ``solve_modal_fea`` register theirs here, so solvers that only hold the
+    assembly (the drive chain's belt-path stiffness) reuse the same ``K_ff`` factorization.
+    """
+    held = getattr(assembly, _SHARED_SYSTEM_ATTR, None)
+    fp = _assembly_fingerprint(assembly)
+    if held is not None and held[0] == fp:
+        return held[1]
+    system = assemble_global_system(assembly)
+    object.__setattr__(assembly, _SHARED_SYSTEM_ATTR, (fp, system))
+    return system
+
+
+def register_shared_global_system(assembly: AssemblyModel, system: GlobalSystem) -> None:
+    """Keep ``system`` (assembled from ``assembly`` by the caller) as its shared system."""
+    object.__setattr__(assembly, _SHARED_SYSTEM_ATTR, (_assembly_fingerprint(assembly), system))
+
+
 def assemble_global_matrices(
     assembly: AssemblyModel,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, int], list[int]]:
