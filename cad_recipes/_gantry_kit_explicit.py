@@ -101,6 +101,8 @@ RIGID_SEAT_K_N_PER_M = 1.0e10
 DEFAULT_MESH_MM = 1.8
 THIN_PART_MESH_MM = 1.3
 CATEGORY = "gantry_brackets"
+SHAFT_RADIUS_MM = 3.0  # a 5 mm motor or idler shaft, with tessellation margin
+BOSS_RADIUS_MM = 12.0  # NEMA17 pilot boss, 22 mm diameter, with margin
 
 Box = tuple[tuple[float, float], tuple[float, float], tuple[float, float]]
 
@@ -125,6 +127,16 @@ class PortDef:
     # the frame model; the pulley's spin is a belt-path freedom of the drive-train model, so the
     # structural model locks it, as it does for a motor shaft through the motor's screws).
     seats_hold_axial_and_spin: bool = False
+    # Point on the shaft axis when the port datum (kept for placement) is not on the shaft
+    shaft_point_mm: tuple[float, float, float] | None = None
+    # Bores of the bodies that carry this port's shafts directly (no bearing in the CAD):
+    # (centre_mm, axis, radius_mm, half_length_mm) each; they hold radially, and along and about
+    # the axis when ``seats_hold_axial_and_spin``
+    bore_seats: list = field(default_factory=list)
+
+
+# What a CAD solid is, for ``Station.classify``
+BODY, SCREW, SPACER, BEARING, WASHER, SKIP = "body", "screw", "spacer", "bearing", "washer", "skip"
 
 
 @dataclass
@@ -140,6 +152,31 @@ class Station:
     mesh_mm: float = DEFAULT_MESH_MM
     body_name: Callable[[str], str] = lambda leaf: leaf
     notes: str = ""
+    # (path, solid) pairs to read instead of walking ``step`` (a sub-assembly of a larger STEP)
+    solids: Callable[[], list] | None = None
+    # leaf -> BODY / SCREW / SPACER / BEARING / WASHER / SKIP, or None for the default name rules
+    classify: Callable[[str], str | None] | None = None
+    # a rigid port a screw passes through between two clamped bodies (an idler post) gets contacts
+    ports_between_bodies: bool = False
+    # how far beyond a port's volume a screw tip may end and still count as threading into it
+    tip_port_margin_mm: float = 0.5
+    # leaf -> nominal screw diameter (mm) when the CAD models threads (the measured shank then
+    # reads the thread, not the size); None measures it
+    nominal_d_mm: Callable[[str], float | None] | None = None
+
+
+@dataclass
+class PreMeshed:
+    """A solid already tessellated (mm), for CAD read once and cached (the 409 MB VzBot STEP)."""
+
+    mesh: object  # trimesh.Trimesh
+    volume: float
+
+
+def _tess(solid, deflection: float):
+    if isinstance(solid, PreMeshed):
+        return solid.mesh.copy()
+    return _shape_to_trimesh(solid, deflection=deflection)
 
 
 def _leaf(path: str) -> str:
@@ -190,32 +227,100 @@ def _spacer_from_vertices(name: str, v: np.ndarray, material_id: str, volume_mm3
     )
 
 
+def _default_kind(st: Station, leaf: str) -> str:
+    if st.is_body(leaf):
+        return BODY
+    if _is_clamped_spacer(leaf):
+        return SPACER
+    if _is_bearing(leaf):
+        return BEARING
+    if _is_screw(leaf):
+        return SCREW
+    return SKIP
+
+
+def _washer_from_vertices(v: np.ndarray) -> tuple[np.ndarray, np.ndarray, float, np.ndarray] | None:
+    """(centre, axis, outside diameter, vertices) of a flat or cup washer."""
+    c = v.mean(axis=0)
+    _, _, vt = np.linalg.svd(v - c, full_matrices=False)
+    axis = vt[2]  # thinnest direction
+    s = (v - c) @ axis
+    radial = np.linalg.norm((v - c) - np.outer(s, axis), axis=1)
+    if float(s.max() - s.min()) <= 0.2:
+        return None
+    return c, axis, 2.0 * float(radial.max()), v
+
+
+def _seat_washers(bolts: list[BoltSpec], washers: list) -> list[BoltSpec]:
+    """A washer under a screw head moves the bearing face to the washer's underside and widens it.
+
+    A cup washer (the head sits inside it) overlaps the head, so a washer is taken when it is
+    coaxial with the screw and reaches from the head to within 1 mm below the under-head point.
+    """
+    out = []
+    for b in bolts:
+        head, tip = np.asarray(b.head_mm), np.asarray(b.tip_mm)
+        ax = (tip - head) / max(float(np.linalg.norm(tip - head)), 1e-9)
+        for c, w_ax, od, wv in washers:
+            off = (c - head) - ((c - head) @ ax) * ax
+            if np.linalg.norm(off) > 0.6 or abs(abs(float(w_ax @ ax)) - 1.0) > 0.05:
+                continue
+            s = (wv - head) @ ax
+            if s.min() > 0.3 or not (0.0 <= s.max() <= 1.0 + 3.0):
+                continue
+            head = head + float(s.max()) * ax  # the washer's face on the clamped body
+            b = BoltSpec(b.name + "+washer", tuple(float(x) for x in head), b.tip_mm, b.d_mm, round(od, 2))
+            break
+        out.append(b)
+    return out
+
+
 def collect(st: Station, body_roughness_m: float = MACHINED_AL_RMS_ROUGHNESS_M):
     """Read bodies, screws, spacers, ports and bearing seats of one station from its STEP."""
     import build123d as b3d
 
-    if not st.step.exists():
-        raise FileNotFoundError(f"Missing STEP: {st.step} (symlink the main checkout's cad_sources/)")
-    root = b3d.import_step(str(st.step))
+    if st.solids is not None:
+        pairs = st.solids()
+    else:
+        if not st.step.exists():
+            raise FileNotFoundError(f"Missing STEP: {st.step} (symlink the main checkout's cad_sources/)")
+        pairs = _walk_named_solids(b3d.import_step(str(st.step)))
     bodies: list[PrintedBody] = []
     bolts: list[BoltSpec] = []
     spacers: list[SpacerSpec] = []
+    washers: list[tuple[np.ndarray, np.ndarray, float, float]] = []
     bearings: list[tuple[str, np.ndarray]] = []
     port_boxes: dict[int, list[Box]] = {0: list(st.port0.boxes_mm), 1: list(st.port1.boxes_mm)}
     names_seen: dict[str, int] = {}
-    for path, solid in _walk_named_solids(root):
+    for path, solid in pairs:
         if not st.path_filter(path):
             continue
         leaf = _leaf(path)
+        kind = (st.classify(leaf) if st.classify else None) or _default_kind(st, leaf)
         for k, pdef in ((0, st.port0), (1, st.port1)):
             if pdef.from_solids and any(f.lower() in path.lower() for f in pdef.from_solids):
-                v = st.to_asset(np.asarray(_shape_to_trimesh(solid, deflection=0.3).vertices, dtype=float))
-                if len(v):
+                v = st.to_asset(np.asarray(_tess(solid, 0.3).vertices, dtype=float))
+                if len(v) and pdef.shaft_axis is not None:
+                    # a motor exported as one solid: its can and its shaft are separate volumes, so the
+                    # shaft passing through the plates does not make the plates part of the motor
+                    ax = np.asarray(pdef.shaft_axis, dtype=float) / np.linalg.norm(pdef.shaft_axis)
+                    sp = np.asarray(pdef.shaft_point_mm or pdef.vp_mm, dtype=float)
+                    d = v - sp[None, :]
+                    r = np.linalg.norm(d - np.outer(d @ ax, ax), axis=1)
+                    # shaft, pilot boss (NEMA17: 22 mm), can: a box around the can alone would take in
+                    # the plate pocket the boss sits in
+                    bands = (r <= SHAFT_RADIUS_MM, (r > SHAFT_RADIUS_MM) & (r <= BOSS_RADIUS_MM), r > BOSS_RADIUS_MM)
+                    for part in (v[b] for b in bands):
+                        if len(part) >= 4:
+                            port_boxes[k].append(_bbox(part))
+                elif len(v):
                     port_boxes[k].append(_bbox(v))
                 break
         else:
-            if st.is_body(leaf):
-                mesh = _shape_to_trimesh(solid, deflection=0.1)
+            if kind == SKIP:
+                continue
+            if kind == BODY:
+                mesh = _tess(solid, 0.1)
                 mesh.vertices = st.to_asset(np.asarray(mesh.vertices, dtype=float))
                 if mesh.volume < 0:
                     mesh.invert()
@@ -228,24 +333,34 @@ def collect(st: Station, body_roughness_m: float = MACHINED_AL_RMS_ROUGHNESS_M):
                 continue
             if float(solid.volume) > 2000.0:
                 continue
-            if _is_clamped_spacer(leaf):
-                v = st.to_asset(np.asarray(_shape_to_trimesh(solid, deflection=0.03).vertices, dtype=float))
+            if kind == SPACER:
+                v = st.to_asset(np.asarray(_tess(solid, 0.03).vertices, dtype=float))
                 sp = _spacer_from_vertices(f"{leaf[:28]}@{np.round(v.mean(axis=0), 0).astype(int).tolist()}", v,
                                            st.material_id, float(solid.volume))
                 if sp is not None:
                     spacers.append(sp)
                 continue
-            if _is_bearing(leaf):
-                v = st.to_asset(np.asarray(_shape_to_trimesh(solid, deflection=0.1).vertices, dtype=float))
+            if kind == WASHER:
+                w = _washer_from_vertices(st.to_asset(np.asarray(_tess(solid, 0.05).vertices, dtype=float)))
+                if w is not None:
+                    washers.append(w)
+                continue
+            if kind == BEARING:
+                v = st.to_asset(np.asarray(_tess(solid, 0.1).vertices, dtype=float))
                 bearings.append((leaf, v))
                 continue
-            if _is_screw(leaf):
-                v = st.to_asset(np.asarray(_shape_to_trimesh(solid, deflection=0.05).vertices, dtype=float))
+            if kind == SCREW:
+                v = st.to_asset(np.asarray(_tess(solid, 0.05).vertices, dtype=float))
                 if len(v) < 8:
                     continue
                 bolt = bolt_from_vertices(f"{leaf[:24]}@{np.round(v.mean(axis=0), 0).astype(int).tolist()}", v)
-                if bolt is not None and 2.0 <= bolt.d_mm <= 6.5:
+                d_nom = st.nominal_d_mm(leaf) if (bolt is not None and st.nominal_d_mm) else None
+                if d_nom:
+                    bolt = BoltSpec(bolt.name, bolt.head_mm, bolt.tip_mm, float(d_nom), bolt.bearing_d_mm)
+                # M3 and up: the kits' M2 screws hold switches, not the bracket
+                if bolt is not None and 2.5 <= bolt.d_mm <= 6.5:
                     bolts.append(bolt)
+    bolts = _seat_washers(bolts, washers)
     ports = []
     for k, pdef in ((0, st.port0), (1, st.port1)):
         boxes = port_boxes[k]
@@ -258,7 +373,7 @@ def collect(st: Station, body_roughness_m: float = MACHINED_AL_RMS_ROUGHNESS_M):
             continue
         ax = np.asarray(pdef.shaft_axis, dtype=float)
         ax /= np.linalg.norm(ax)
-        p = np.asarray(pdef.vp_mm, dtype=float)
+        p = np.asarray(pdef.shaft_point_mm or pdef.vp_mm, dtype=float)
         for leaf, v in bearings:
             c = 0.5 * (v.min(axis=0) + v.max(axis=0))
             off = (c - p) - ((c - p) @ ax) * ax
@@ -275,6 +390,15 @@ def collect(st: Station, body_roughness_m: float = MACHINED_AL_RMS_ROUGHNESS_M):
                 k_axial_n_per_m=RIGID_SEAT_K_N_PER_M if pdef.seats_hold_axial_and_spin else 0.0,
                 k_twist_nm_per_rad=RIGID_SEAT_K_N_PER_M * 1e-4 if pdef.seats_hold_axial_and_spin else 0.0,
             ))
+    for k, pdef in ((0, st.port0), (1, st.port1)):
+        for i, (c, ax, r, hl) in enumerate(pdef.bore_seats):
+            seats.append(BoreSeat(
+                name=f"bore{i}@{np.round(c, 0).astype(int).tolist()}", port=f"port{k}",
+                centre_mm=tuple(float(x) for x in c), axis=tuple(float(x) for x in ax),
+                radius_mm=float(r), half_length_mm=float(hl), k_radial_n_per_m=RIGID_SEAT_K_N_PER_M,
+                k_axial_n_per_m=RIGID_SEAT_K_N_PER_M if pdef.seats_hold_axial_and_spin else 0.0,
+                k_twist_nm_per_rad=RIGID_SEAT_K_N_PER_M * 1e-4 if pdef.seats_hold_axial_and_spin else 0.0,
+            ))
     return bodies, bolts, ports, seats, spacers
 
 
@@ -287,7 +411,8 @@ def bake(st: Station, out_root: Path | None = None, joint: JointInputs | None = 
     joint = joint or kit_joint_inputs()
     res = build_explicit_assembly(
         bodies, bolts, ports, mesh_size_mm=mesh_mm or st.mesh_mm, joint=joint, n_modes=6, name=st.asset_id,
-        seats=seats, spacers=spacers,
+        seats=seats, spacers=spacers, ports_between_bodies=st.ports_between_bodies,
+        tip_port_margin_mm=st.tip_port_margin_mm,
     )
     tracked = ASSETS_ROOT / CATEGORY / st.asset_id
     base = json.loads((tracked / "manifest.json").read_text(encoding="utf-8"))

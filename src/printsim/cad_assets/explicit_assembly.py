@@ -523,11 +523,15 @@ def build_explicit_assembly(
     name: str = "explicit_assembly",
     seats: list[BoreSeat] | None = None,
     spacers: list[SpacerSpec] | None = None,
+    ports_between_bodies: bool = False,
+    tip_port_margin_mm: float = 0.5,
 ) -> ExplicitAssemblyResult:
     """Mesh the bodies, join them at the bolts, and reduce to a two-port superelement.
 
     ``seats`` (bearing bores tied radially to a port) and ``spacers`` (tubes clamped between two
-    bodies) are optional; without them the result is the bolts-only model.
+    bodies) are optional; without them the result is the bolts-only model. With
+    ``ports_between_bodies`` a rigid port that a screw passes through between two of the bodies it
+    clamps (an idler post held between two plates) gets a contact patch on each side.
     """
     from scipy import sparse
     from scipy.spatial import cKDTree
@@ -580,7 +584,7 @@ def build_explicit_assembly(
         length = float(np.linalg.norm(tip - head))
         axis = (tip - head) / max(length, 1e-9)
         runs = bodies_along_bolt(bolt, surfaces)
-        tip_port = _port_for_point(ports, tip)
+        tip_port = _port_for_point(ports, tip, margin_mm=tip_port_margin_mm)
         if not runs:
             joint_report.append({"bolt": bolt.name, "skipped": "passes through no printed body"})
             continue
@@ -596,6 +600,11 @@ def build_explicit_assembly(
         for (a, _, a_out), (b, b_in, _) in zip(stack[:-1], stack[1:]):
             if a != b and b_in - a_out <= 2.0 * voxel_mm:
                 interfaces.append((a, b, 0.5 * (a_out + b_in)))
+            elif ports_between_bodies and b_in - a_out > 2.0 * voxel_mm:
+                mid_port = _port_for_point(ports, head + 0.5 * (a_out + b_in) * axis, margin_mm=0.0)
+                if mid_port is not None:
+                    interfaces.append((a, mid_port, a_out + 0.25))
+                    interfaces.append((b, mid_port, b_in - 0.25))
         if tip_port is not None:
             interfaces.append((stack[-1][0], tip_port, stack[-1][2] + 0.25))
         for a, b, s_c in interfaces:

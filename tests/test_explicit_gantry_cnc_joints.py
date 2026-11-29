@@ -42,6 +42,19 @@ CNC_EXPLICIT: dict[str, tuple[int, int, int]] = {
     "monolith_2wd_xy_right": (4, 3, 0),
     "monolith_2wd_front_left": (4, 0, 2),  # 4x M5x10 LP -> Y extrusion; D5 idler pin in two F695 seats
     "monolith_2wd_front_right": (4, 0, 2),
+    # Siboor / GKD CNC Trident gantry (one STEP, AWD and 2WD groups)
+    "siboor_awd_xy_left": (4, 3, 0),  # 4x M3x8 SHCS -> MGN9H; 2x M5x14 + 1x M5x12 BHCS -> X beam
+    "siboor_awd_xy_right": (4, 3, 0),
+    "siboor_2wd_xy_left": (4, 3, 0),
+    "siboor_2wd_xy_right": (4, 3, 0),
+    "siboor_awd_front_left": (4, 3, 1),  # 4x M5x12 -> Y extrusion; 3x M3x45 through cover + plates -> motor
+    "siboor_awd_front_right": (4, 3, 1),
+    "siboor_awd_rear_left": (8, 4, 1),  # 4x M5x12 -> Y extrusion, 4x -> rear X extrusion; 4x M3x45 -> motor
+    "siboor_awd_rear_right": (7, 4, 1),  # the CAD has one M5x12 fewer on the right rear mount (15 in the group)
+    "siboor_2wd_rear_left": (8, 4, 1),
+    "siboor_2wd_rear_right": (7, 4, 1),
+    "siboor_2wd_front_left": (4, 2, 0),  # idler post clamped between the plates by one M3x40: a patch each side
+    "siboor_2wd_front_right": (4, 2, 0),
 }
 MIRROR_PAIRS = sorted({aid.rsplit("_", 1)[0] for aid in CNC_EXPLICIT if aid.endswith(("_left", "_right"))})
 
@@ -118,7 +131,9 @@ def test_left_and_right_stations_match(pair: str) -> None:
     pl, pr = np.asarray(ml["port1_mm"], float), np.asarray(mr["port1_mm"], float)
     np.testing.assert_allclose(pr, pl * np.array([-1.0, 1.0, 1.0]), atol=1e-9)
     np.testing.assert_allclose(np.asarray(mr["port0_mm"], float), np.asarray(ml["port0_mm"], float) * [-1.0, 1.0, 1.0], atol=1e-9)
-    assert _port_contacts(ml) == _port_contacts(mr)
+    # the same joints on both sides, except where the CAD itself differs (CNC_EXPLICIT says so)
+    nl, nr = CNC_EXPLICIT[f"{pair}_left"], CNC_EXPLICIT[f"{pair}_right"]
+    assert _port_contacts(ml) == {"port0": nl[0], "port1": nl[1]} and _port_contacts(mr) == {"port0": nr[0], "port1": nr[1]}
     assert abs(ml["mass_kg"] - mr["mass_kg"]) <= 0.02 * max(ml["mass_kg"], mr["mass_kg"])
     for ax in ("kx", "ky", "kz"):
         a, b = ml["port_stiffness_n_per_mm"][ax], mr["port_stiffness_n_per_mm"][ax]
@@ -176,3 +191,4 @@ def test_a_port_may_be_several_volumes() -> None:
     assert _port_for_point([corner], np.array([100.0, 0.0, 5.0])) == "port0"  # in the X extrusion
     assert _port_for_point([corner], np.array([0.0, -50.0, 5.0])) == "port0"  # in the Y extrusion
     assert _port_for_point([corner], np.array([50.0, -50.0, 5.0])) is None  # between them
+
