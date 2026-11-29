@@ -153,6 +153,81 @@ def test_baker_analytical_cantilever_beam(tmp_path: Path) -> None:
     assert loaded_scene is not None
 
 
+@pytest.mark.skipif(
+    not (is_tet_fea_available() and is_cad_available()),
+    reason="Requires optional [cad] and [tetfea] extras (build123d, gmsh, scikit-fem, meshio).",
+)
+def test_baker_print_structure_bar_matches_solid_bake_and_closed_form(tmp_path: Path) -> None:
+    """A bar baked as printed: exact solid at 100 % fill, closed-form mass and axial stiffness at 40 %.
+
+    60 x 12 x 12 mm along X, built along Z, 2 walls x 0.5 mm and 5 layers x 0.2 mm: 1 mm of solid
+    skin on every face, so the core is 58 x 10 x 10 mm. Printed mass is
+    ``rho (V - (1 - f) V_core)``. Axial stiffness: skin (44 mm2) and infill core (100 mm2) side by
+    side over the core length, in series with the two 1 mm solid end skins. Isotropic aluminium
+    keeps the check independent of the layer-direction rotation.
+    """
+    import build123d as b3d
+
+    from printsim.cad_assets import PrintedPart
+    from printsim.fea.print_structure import PrintSettings, infill_relative_modulus
+
+    bar = b3d.Solid.make_box(60.0, 12.0, 12.0, plane=b3d.Plane(origin=(0.0, -6.0, -6.0)))
+    surface = trimesh.creation.box(extents=(60.0, 12.0, 12.0))
+    surface.apply_translation((30.0, 0.0, 0.0))
+    part = PrintedPart("bar", surface, (0.0, 0.0, 1.0))
+    mat_id = "aluminum_6061_t6"
+
+    def _bake(asset_id: str, settings: PrintSettings | None):
+        spec = BakedAssetSpec(
+            category="test_parts",
+            asset_id=asset_id,
+            name=asset_id,
+            source_cad="procedural_box",
+            source_url="local",
+            reference_material_id=mat_id,
+            cad_trust_pct=88,
+            port0=PortDefinition((0.0, 0.0, 0.0), select_plane_box(0, 0.0, tol_mm=0.3)),
+            port1=PortDefinition((60.0, 0.0, 0.0), select_plane_box(0, 60.0, tol_mm=0.3)),
+            n_internal_modes=6,
+            mesh_size_mm=1.8,
+        )
+        region = MaterialRegion(
+            bar, mat_id, "bar", print_settings=settings, print_parts=(part,) if settings else ()
+        )
+        return bake_solid_superelement(spec=spec, regions=[region], assets_root=tmp_path)
+
+    solid = _bake("bar_solid", None)
+    full = _bake("bar_full", PrintSettings(walls=2, top_bottom_layers=5, infill_fraction=1.0, line_width_m=0.5e-3))
+    f = 0.40
+    printed = _bake("bar_printed", PrintSettings(walls=2, top_bottom_layers=5, infill_fraction=f, line_width_m=0.5e-3))
+
+    # 100 % fill is the solid part, assembled by the per-element path: same matrices, same mass
+    np.testing.assert_allclose(full.K_bb, solid.K_bb, rtol=1e-9, atol=1e-6 * float(np.max(np.abs(solid.K_bb))))
+    assert full.manifest["mass_kg"] == pytest.approx(solid.manifest["mass_kg"], rel=1e-9)
+    assert "print_structure" not in solid.manifest
+    assert full.manifest["print_structure"]["regions"][0]["parts"][0]["skin_fraction"] < 1.0
+
+    # 40 % fill: closed-form printed mass and axial stiffness. Five sample points per tetrahedron
+    # resolve the 1 mm skin to within 3.4 % in mass and 7 % in axial stiffness at 0.9-1.8 mm tets
+    # (not monotonic in mesh size), hence 5 % and 10 %.
+    rho = get_material(mat_id).density_kg_m3
+    v_total, v_core = 60.0 * 12.0 * 12.0, 58.0 * 10.0 * 10.0
+    m_exact = rho * (v_total - (1.0 - f) * v_core) * 1e-9
+    assert printed.manifest["mass_kg"] == pytest.approx(m_exact, rel=0.05)
+    rec_part = printed.manifest["print_structure"]["regions"][0]["parts"][0]
+    assert rec_part["printed_mass_g"] == pytest.approx(printed.manifest["mass_kg"] * 1e3, rel=1e-3)
+
+    core_ratio = (44.0 + infill_relative_modulus(f) * 100.0) / 144.0
+    kx_ratio_exact = 60.0 / (58.0 / core_ratio + 2.0)
+    kx_ratio = printed.manifest["port_stiffness_n_per_mm"]["kx"] / solid.manifest["port_stiffness_n_per_mm"]["kx"]
+    assert kx_ratio == pytest.approx(kx_ratio_exact, rel=0.10)
+
+    # The subparts still sum to the condensed stiffness
+    sp = np.load(printed.asset_dir / "superelement.npz")
+    np.testing.assert_allclose(sp["subpart_K_bb"].sum(axis=0), printed.K_bb, rtol=1e-6, atol=1e-6 * float(np.max(np.abs(printed.K_bb))))
+    assert [s["id"] for s in printed.manifest["subparts"]] == ["bar"]
+
+
 def test_phase1_baked_assets_load_verify_order_and_scale() -> None:
     """Verify all 6 Phase 1 baked assets, SPD matrices, physical ordering, scaling, and GLBs."""
     clear_asset_cache()

@@ -8,7 +8,13 @@
     {
       "label": "dragon_burner_body",
       "material_id": "pa12_cf_printed",
-      "fdm_anisotropic": true
+      "fdm_anisotropic": true,
+      "print_parts": [
+        "db_mgn12h_carriage",
+        "db_cowl",
+        "db_orbiter_mount",
+        "db_dragon_mount"
+      ]
     }
   ],
   "origin": "MGN12H front carriage face (0,0,0)",
@@ -19,5 +25,8 @@
   ],
   "multi_piece_bolted": true,
   "duct_bottom_z_mm": -47.5,
-  "target_nozzle_tip_z_mm": -50.0
+  "target_nozzle_tip_z_mm": -50.0,
+  "carriage": "reconstructed plate, nothing behind the Port 0 bolt face, notched for the Orbiter 2 mount (no CAD on disk)",
+  "print_settings_source": "Dragon Burner README: Voron defaults (docs.vorondesign.com/sourcing.html)",
+  "build_directions": "assumed: each part on its largest flat face"
 }

@@ -58,7 +58,12 @@ screws from the CAD. Its report must show at least one screw reaching each port,
 (`contacts=[...]`) as well as a shank, and list any body no screw reaches. Check each body's printed
 mass against its CAD mass (a part with a thin web can lose half of itself to the mesher) and the
 hotend screw count against the hotend's bolt pattern (§1I items 9-11). If the CAD has no screws for
-a joint that exists, stop: do not add a connection the CAD does not show. Never adjust its inputs (roughness, torque, infill law, print settings) to move
+a joint that exists, stop: do not add a connection the CAD does not show. Such a toolhead stays a fused
+body, but bake it with its print structure: give the `MaterialRegion` `print_settings` and one
+`PrintedPart` per printed solid with its build direction (copy `bake_dragon_burner` in
+`cad_recipes/bake_toolheads_cal02.py`); the builder then applies no infill factor to it. A part you
+reconstruct because the CAD lacks it (a carriage plate) must stay out of the rail block, the rail
+and every CAD part: intersect it with them in the bake and fail on any overlap. Never adjust its inputs (roughness, torque, infill law, print settings) to move
 a result toward a measured machine; measurements are a check after the fact.
 
 ### 3. Gate the asset
