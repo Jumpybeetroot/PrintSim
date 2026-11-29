@@ -5,24 +5,24 @@
   "name": "Voron Trident Z Leadscrew Motor Mount Left (ABS/ASA)",
   "source_cad": "trident_assembly.step",
   "source_url": "https://github.com/VoronDesign/Voron-Trident",
-  "baked_at": "2026-11-28T15:45:15Z",
+  "baked_at": "2026-11-29T14:50:03Z",
   "reference_material_id": "abs_printed",
   "reference_youngs_modulus_pa": 2100000000.0,
   "reference_density_kg_m3": 1040.0,
   "is_multi_material": false,
   "is_fdm_anisotropic": true,
   "element_type": "Tet4",
-  "num_vertices": 3007,
-  "num_elements": 8485,
-  "num_dofs": 9021,
+  "num_vertices": 31805,
+  "num_elements": 114270,
+  "num_dofs": 95415,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.001996,
-  "mass_kg": 0.046517,
+  "rigid_body_max_freq_hz": 0.002413,
+  "mass_kg": 0.034404,
   "com_mm": [
-    34.0336,
-    32.9463,
-    2.321
+    33.7284,
+    33.5826,
+    2.322
   ],
   "port0_mm": [
     15.0,
@@ -35,22 +35,22 @@
     0.0
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 6382.195,
-    "ky": 9768.079,
-    "kz": 2537.534
+    "kx": 12250.748,
+    "ky": 11861.785,
+    "kz": 8432.959
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 768.947,
-    "kry": 769.989,
-    "krz": 4293.474
+    "krx": 1345.966,
+    "kry": 1387.404,
+    "krz": 9082.222
   },
   "fixed_interface_freqs_hz": [
-    2298.57,
-    2872.36,
-    3186.87,
-    3703.07,
-    4138.08,
-    4532.81
+    704.9,
+    1401.51,
+    1582.18,
+    1688.44,
+    2045.07,
+    2146.81
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 19992,
@@ -58,41 +58,327 @@
   "cad_trust_pct": 88,
   "subparts": [
     {
-      "id": "carriage_mount_zone",
-      "name": "Carriage Mount Zone",
+      "id": "mount",
+      "name": "Mount",
       "material_id": "abs_printed",
-      "mass_g": 7.62,
+      "mass_g": 25.77,
       "com_mm": [
-        17.21,
-        13.76,
-        5.49
+        35.77,
+        35.58,
+        -0.62
       ],
-      "num_elements": 1390
+      "num_elements": 87070
     },
     {
-      "id": "main_chassis",
-      "name": "Main Chassis",
+      "id": "cover",
+      "name": "Cover",
       "material_id": "abs_printed",
-      "mass_g": 9.16,
+      "mass_g": 8.64,
       "com_mm": [
-        27.91,
-        21.94,
-        3.5
+        27.64,
+        27.64,
+        11.09
       ],
-      "num_elements": 1670
+      "num_elements": 27200
     },
     {
-      "id": "hotend_mount_zone",
-      "name": "Hotend Mount Zone",
-      "material_id": "abs_printed",
-      "mass_g": 29.74,
+      "id": "bolted_joints",
+      "name": "Bolted Joints",
+      "material_id": "steel_4140",
+      "mass_g": 0.0,
       "com_mm": [
-        40.23,
-        41.25,
-        1.15
+        32.37,
+        35.03,
+        0.51
       ],
-      "num_elements": 5425
+      "num_elements": 0
     }
   ],
-  "source_hash": "e32edf6934340fc1abd67eb03e787b55b89605f4409940616baf4a7b22fa350c"
+  "source_hash": "e32edf6934340fc1abd67eb03e787b55b89605f4409940616baf4a7b22fa350c",
+  "print_settings": {
+    "source": "Voron Design printing guidelines (4 walls, 5 top/bottom, 40 % infill, 0.4 mm forced width, 0.2 mm layers)",
+    "walls": 4,
+    "top_bottom_layers": 5,
+    "infill_fraction": 0.4,
+    "line_width_mm": 0.4,
+    "layer_height_mm": 0.2
+  },
+  "print_orientation": {
+    "mount": {
+      "stl": "voron_trident/stls_repo/STLs/Z_Assembly/z_stepper_left.stl",
+      "registration_mean_mm": 0.308,
+      "registration_p95_mm": 0.596,
+      "stl_volume_mm3": 33317.0,
+      "step_volume_mm3": 33311.0,
+      "build_dir": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    "cover": {
+      "stl": "voron_trident/stls_repo/STLs/Z_Assembly/[a]_z_cover_left.stl",
+      "registration_mean_mm": 0.251,
+      "registration_p95_mm": 0.478,
+      "stl_volume_mm3": 12459.0,
+      "step_volume_mm3": 12459.0,
+      "build_dir": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    }
+  },
+  "explicit_recipe": "cad_recipes/bake_trident_z_mount_explicit.py",
+  "joint_model": "explicit",
+  "explicit_joint_report": {
+    "bodies": {
+      "mount": {
+        "nodes": 23107,
+        "elements": 87070,
+        "skin_volume_fraction": 0.578,
+        "printed_mass_g": 25.77,
+        "solid_mass_g": 34.64
+      },
+      "cover": {
+        "nodes": 8698,
+        "elements": 27200,
+        "skin_volume_fraction": 0.65,
+        "printed_mass_g": 8.64,
+        "solid_mass_g": 12.96
+      }
+    },
+    "floating_bodies_excluded_from_stiffness": [],
+    "joints": [
+      {
+        "bolt": "m3x16_shcs__1___2_@[47, 21, 2]",
+        "d_mm": 2.77,
+        "preload_n": 853.0,
+        "stack": [
+          "mount"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "mount",
+              "port1"
+            ],
+            "s_mm": 13.5,
+            "cone_radius_mm": 10.55,
+            "k_normal_n_per_mm": 141289.0
+          }
+        ],
+        "shank": {
+          "from": "mount",
+          "to": "port1",
+          "length_mm": 15.7
+        }
+      },
+      {
+        "bolt": "m3x16_shcs__1___2_@[16, 21, 2]",
+        "d_mm": 2.77,
+        "preload_n": 853.0,
+        "stack": [
+          "mount"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "mount",
+              "port1"
+            ],
+            "s_mm": 13.5,
+            "cone_radius_mm": 10.55,
+            "k_normal_n_per_mm": 141289.0
+          }
+        ],
+        "shank": {
+          "from": "mount",
+          "to": "port1",
+          "length_mm": 15.7
+        }
+      },
+      {
+        "bolt": "m3x16_shcs__1___2_@[16, 52, 2]",
+        "d_mm": 2.77,
+        "preload_n": 853.0,
+        "stack": [
+          "mount"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "mount",
+              "port1"
+            ],
+            "s_mm": 13.5,
+            "cone_radius_mm": 10.55,
+            "k_normal_n_per_mm": 141289.0
+          }
+        ],
+        "shank": {
+          "from": "mount",
+          "to": "port1",
+          "length_mm": 15.7
+        }
+      },
+      {
+        "bolt": "m3x16_shcs__1___2_@[47, 52, 2]",
+        "d_mm": 2.77,
+        "preload_n": 853.0,
+        "stack": [
+          "mount"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "mount",
+              "port1"
+            ],
+            "s_mm": 13.5,
+            "cone_radius_mm": 10.55,
+            "k_normal_n_per_mm": 141289.0
+          }
+        ],
+        "shank": {
+          "from": "mount",
+          "to": "port1",
+          "length_mm": 15.7
+        }
+      },
+      {
+        "bolt": "m3x6_bhcs__1___2_@[0, 47, 11]",
+        "d_mm": 2.72,
+        "preload_n": 822.0,
+        "stack": [
+          "cover"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "cover",
+              "port0"
+            ],
+            "s_mm": 2.0,
+            "cone_radius_mm": 4.0,
+            "k_normal_n_per_mm": 136235.0
+          }
+        ],
+        "shank": {
+          "from": "cover",
+          "to": "port0",
+          "length_mm": 5.7
+        }
+      },
+      {
+        "bolt": "m3x6_bhcs__1___2_@[43, 0, 11]",
+        "d_mm": 2.72,
+        "preload_n": 822.0,
+        "stack": [
+          "cover"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "cover",
+              "port0"
+            ],
+            "s_mm": 2.0,
+            "cone_radius_mm": 4.0,
+            "k_normal_n_per_mm": 136235.0
+          }
+        ],
+        "shank": {
+          "from": "cover",
+          "to": "port0",
+          "length_mm": 5.7
+        }
+      },
+      {
+        "bolt": "m3x6_bhcs__1___2_@[43, 47, 11]",
+        "d_mm": 2.72,
+        "preload_n": 822.0,
+        "stack": [
+          "cover",
+          "mount"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "cover",
+              "mount"
+            ],
+            "s_mm": 1.2,
+            "cone_radius_mm": 3.57,
+            "k_normal_n_per_mm": 96879.0
+          }
+        ],
+        "shank": {
+          "from": "cover",
+          "to": "mount",
+          "length_mm": 5.5
+        }
+      },
+      {
+        "bolt": "m5x16_bhcs__6_@[65, 19, 0]",
+        "d_mm": 4.69,
+        "preload_n": 2444.0,
+        "stack": [
+          "mount"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "mount",
+              "port0"
+            ],
+            "s_mm": 11.5,
+            "cone_radius_mm": 11.39,
+            "k_normal_n_per_mm": 405037.0
+          }
+        ],
+        "shank": {
+          "from": "mount",
+          "to": "port0",
+          "length_mm": 15.7
+        }
+      },
+      {
+        "bolt": "m5x16_bhcs__6_@[19, 65, 0]",
+        "d_mm": 4.69,
+        "preload_n": 2444.0,
+        "stack": [
+          "mount"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "mount",
+              "port0"
+            ],
+            "s_mm": 11.5,
+            "cone_radius_mm": 11.39,
+            "k_normal_n_per_mm": 405037.0
+          }
+        ],
+        "shank": {
+          "from": "mount",
+          "to": "port0",
+          "length_mm": 15.7
+        }
+      }
+    ],
+    "inputs": {
+      "mesh_size_mm": 2.0,
+      "m3_torque_nm": 0.6,
+      "m3_preload_n": 1000.0,
+      "printed_roughness_um": 15.0,
+      "metal_roughness_um": 1.6,
+      "rough_contact_gamma": 0.4
+    },
+    "screws_per_port": {
+      "port0": 4,
+      "port1": 4
+    }
+  }
 }

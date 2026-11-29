@@ -302,6 +302,42 @@ def _orthotropic_effective_ratio(material_id: str) -> float:
     return float((1.0 + 0.65 * float(mat.e2_ratio) + 0.35 * float(mat.e3_ratio)) / 2.0)
 
 
+EXPLICIT_JOINT_MODEL = "explicit"
+
+
+def is_explicit_joint_asset(manifest: dict[str, Any] | None) -> bool:
+    """True when the asset was baked as separate bodies joined by its CAD screws (pitfalls §1I).
+
+    Such a bake already contains, for its reference material, what the lumped factors stood in
+    for: the print structure of every printed body (solid skin, open-cell infill, layer direction
+    turned to that body's build direction) and every bolted seam (contact patches and steel shanks
+    for each screw, the mating metal as rigid ports). Callers use this to skip those factors.
+    """
+    return bool(manifest) and str(manifest.get("joint_model") or "") == EXPLICIT_JOINT_MODEL
+
+
+def lumped_bolted_joint_factor(material_id: str, manifest: dict[str, Any] | None = None) -> float:
+    """Bolted-seam stiffness factor to apply to a baked bracket when the spec picks ``material_id``.
+
+    ``MaterialSpec.bolted_joint_stiffness_factor`` is a lumped correction for the mating-face
+    contact of a bracket that was baked as one fused solid. An explicit bake (§1I) models the
+    contact patches of its reference material directly, so only the change from that material is
+    applied (1.0 when the spec keeps the reference material). A fused bake gets the full factor,
+    as before.
+    """
+    f = float(get_material(material_id).bolted_joint_stiffness_factor)
+    if not is_explicit_joint_asset(manifest):
+        return f
+    ref_id = str((manifest or {}).get("reference_material_id") or "") or None
+    f_ref = float(get_material(ref_id).bolted_joint_stiffness_factor) if ref_id else 1.0
+    return f / max(f_ref, 1e-6)
+
+
+def xy_joint_needs_lumped_bolted_seams(manifest: dict[str, Any] | None) -> bool:
+    """False when the XY-joint bake already holds its carriage pad and beam clamp screws (§1I)."""
+    return not is_explicit_joint_asset(manifest)
+
+
 def gantry_bracket_polymer_knockdown(
     material_id: str,
     chamber_temp_c: float = 25.0,
@@ -309,12 +345,30 @@ def gantry_bracket_polymer_knockdown(
     reference_is_fdm: bool = False,
     reference_material_id: str | None = None,
     belt_tension_n: float | None = None,
+    explicit_joints: bool = False,
 ) -> dict[str, float]:
     """Compute PrintDB-calibrated FDM anisotropy, moisture & HDT/creep stiffness knockdown for printed brackets.
 
     Calibrated against PrintDB polymer TDS & community creep records (Bambu PPA-CF/PPS-CF/PET-CF,
     Polymaker PA12-CF15, TreeD PC-PBT-GF, generic ABS). Returns exact factor decomposition and
     temperature-derated creep tension limit (N). For non-printed metals, returns neutral ``1.0`` factors.
+
+    ``explicit_joints`` (an asset with ``"joint_model": "explicit"``, pitfalls §1I) changes only the
+    first factor. What the explicit bake models, and so is not applied again:
+
+    * the infill/shell knockdown (``infill_shell_factor``): each element already carries solid skin
+      or open-cell infill from the slicer settings;
+    * the layer-direction (anisotropy) knockdown of the reference material: each element's weak axis
+      is already turned to its body's build direction. When the spec picks another printed filament,
+      only the ratio of its anisotropy to the reference's is applied, as for any FDM-baked asset.
+      A metal reference has no print structure in the bake, so a printed filament on it still gets
+      the full infill/anisotropy factor.
+
+    What the explicit bake does not model, and so still applies: moisture plasticization
+    (``moisture_conditioning_factor``), sustained-load creep near the heat-deflection temperature
+    (``hdt_creep_factor``) and sustained belt-tension creep (``tension_creep_factor``). The bake uses
+    the dry room-temperature modulus. Short-term temperature softening is applied by the caller
+    through ``MaterialSpec.effective_modulus_pa`` and is likewise kept.
     """
     mat = get_material(material_id)
     if not bool(mat.is_printed_polymer):
@@ -331,6 +385,10 @@ def gantry_bracket_polymer_knockdown(
 
     params = _get_polymer_creep_params(material_id)
     aniso_cur = _orthotropic_effective_ratio(material_id)
+    ref_printed = bool(reference_material_id) and bool(get_material(str(reference_material_id)).is_printed_polymer)
+    if explicit_joints and ref_printed:
+        # Print structure baked in (see docstring): only the filament-to-filament anisotropy change
+        reference_is_fdm = True
     if reference_is_fdm and reference_material_id:
         aniso_ref = max(_orthotropic_effective_ratio(reference_material_id), 0.25)
         fdm_factor = float(np.clip(aniso_cur / aniso_ref, 0.55, 1.35))
@@ -643,6 +701,7 @@ def load_superelement(
                 chamber_temp_c=float(chamber_temp_c),
                 reference_is_fdm=bool(manifest.get("is_fdm_anisotropic", False)),
                 reference_material_id=str(manifest.get("reference_material_id") or "") or None,
+                explicit_joints=is_explicit_joint_asset(manifest),
             )
             scale_k *= float(kd["total_stiffness_factor"])
             manifest["polymer_knockdown_applied"] = kd

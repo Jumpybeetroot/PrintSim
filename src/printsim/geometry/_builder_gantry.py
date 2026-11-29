@@ -994,9 +994,13 @@ def _assemble_xy_joint_with_bolted_seams(
     c_body_6x6: np.ndarray,
     dp_asm: np.ndarray,
     spec: PrinterSpec,
+    include_bolted_seams: bool = True,
 ) -> tuple[np.ndarray, dict[str, float]]:
     """Combine XY-joint body compliance in series with explicit Port-0 (4x M3 Y-carriage)
     and Port-1 (X-beam clamp) bolted-seam compliances, returning ``(K_12x12, diag_stiffness_info)``.
+
+    ``include_bolted_seams=False`` is for an explicit-joint bake (pitfalls §1I), whose body
+    compliance already holds those screws, contact patches and the rigid carriage and beam.
     """
     from printsim.fea.components import xy_joint_bolted_seam_compliances
 
@@ -1009,6 +1013,9 @@ def _assemble_xy_joint_with_bolted_seams(
         x_beam_material_id=spec.gantry.x_beam_material,
         chamber_temp_c=float(spec.frame.chamber_temp_c),
     )
+    if not include_bolted_seams:
+        c_pad0 = np.zeros((6, 6), dtype=float)
+        c_pad1 = np.zeros((6, 6), dtype=float)
     t_01 = np.eye(6, dtype=float)
     t_01[:3, 3:6] = -_skew_3x3_local(dp_asm)
     c_total = t_01 @ c_pad0 @ t_01.T + 0.5 * (c_body_6x6 + c_body_6x6.T) + c_pad1
@@ -1048,7 +1055,14 @@ def _build_cad_xy_joint_superelement(
     # Full coupled SPD 6x6 CAD body compliance at Port 1 relative to Port 0 (zero off-plane dropping).
     # Bolted-seam compliance is modeled explicitly via C_pad0 + C_pad1 (zero double-counting).
     c_body = _invert_sym_6x6(K_bb[6:12, 6:12])
-    K_asm, eff_diag = _assemble_xy_joint_with_bolted_seams(c_body, dp_asm, spec)
+    from printsim.cad_assets.registry import xy_joint_needs_lumped_bolted_seams
+
+    K_asm, eff_diag = _assemble_xy_joint_with_bolted_seams(
+        c_body,
+        dp_asm,
+        spec,
+        include_bolted_seams=xy_joint_needs_lumped_bolted_seams(asset.manifest),  # type: ignore[attr-defined]
+    )
 
     mass_scale = float(getattr(asset, "mass_scale_applied", 1.0))
     stiff_scale = float(getattr(asset, "stiffness_scale_applied", 1.0))
@@ -1301,9 +1315,12 @@ def _build_cad_corner_mount_superelement(
     """Build a 12x12 rigid-arm-transformed AttachedSuperelement for a CoreXY corner mount/idler."""
     from printsim.geometry import builder as _b
 
+    from printsim.cad_assets.registry import lumped_bolted_joint_factor
+
     kit_id = spec.resolve_effective_gantry_hardware_kit()
-    bkt_mat = get_material(spec.gantry.bracket_material)
-    bolt_factor = float(bkt_mat.bolted_joint_stiffness_factor)
+    # Mating-face factor; an explicit-joint bake already models its screws' contact (§1I).
+    bolt_factor = lumped_bolted_joint_factor(spec.gantry.bracket_material, asset.manifest)  # type: ignore[attr-defined]
+    # Double-shear pulley upgrade is hardware the baked CAD does not hold, so it stays a factor.
     cad_is_double_shear = kit_id in (
         "monolith_ldo_cnc_awd",
         "monolith_ldo_cnc_2wd",
@@ -1401,10 +1418,13 @@ def _build_cad_z_joint_superelement(
     """Build a 12x12 zero-span CAD Z-joint bracket superelement in series with ``z_joint_*``."""
     from printsim.geometry import builder as _b
 
+    from printsim.cad_assets.registry import lumped_bolted_joint_factor
+
     zj_mat = spec.gantry.z_joint_material
     mat_id = "abs_printed" if zj_mat == "printed" else "aluminum_6061_t6"
-    mat_obj = get_material(mat_id)
-    bolt_factor = float(mat_obj.bolted_joint_stiffness_factor)
+    # Mating-face factor; an explicit-joint bake already models its screws' contact (§1I).
+    bolt_factor = lumped_bolted_joint_factor(mat_id, asset.manifest)  # type: ignore[attr-defined]
+    # Double Z-joint and hybrid printed/metal joint are variants the baked CAD does not hold.
     type_mult = 1.65 if spec.gantry.z_joint_type == "double" else 1.0
     hybrid_mult = 0.55 if zj_mat == "hybrid" else 1.0
     extra_mult = max(bolt_factor * type_mult * hybrid_mult, 1e-4)
@@ -1505,8 +1525,11 @@ def _build_cad_trident_bed_arm_superelement(
     """
     from printsim.geometry import builder as _b
 
+    from printsim.cad_assets.registry import lumped_bolted_joint_factor
+
     bkt_mat = get_material(spec.gantry.bracket_material)
-    bolt_factor = float(bkt_mat.bolted_joint_stiffness_factor)
+    # Mating-face factor; an explicit-joint bake already models its screws' contact (§1I).
+    bolt_factor = lumped_bolted_joint_factor(spec.gantry.bracket_material, asset.manifest)  # type: ignore[attr-defined]
     extra_mult = max(bolt_factor, 1e-4)
 
     K_bb = np.asarray(asset.K_bb, dtype=float) * extra_mult  # type: ignore[attr-defined]

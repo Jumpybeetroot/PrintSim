@@ -425,7 +425,7 @@ def _cad_gantry_bracket_stiffness_n_m(
         return None, {}
 
     try:
-        from printsim.cad_assets.registry import load_superelement
+        from printsim.cad_assets.registry import load_superelement, lumped_bolted_joint_factor
     except ImportError:
         return None, {}
 
@@ -462,6 +462,12 @@ def _cad_gantry_bracket_stiffness_n_m(
             kx_n_m = 1.0 / max(float(c_11[0, 0]), 1e-12)
             ky_n_m = 1.0 / max(float(c_11[1, 1]), 1e-12)
         k_planar = 2.0 / (1.0 / kx_n_m + 1.0 / ky_n_m)
+        # Explicit-joint bakes (§1I) already hold their mating-face contact: take the lumped
+        # factor per station relative to the bake (1.0 for a fused bake), and leave
+        # ``bolt_factor`` below as the material's value only for the ceiling.
+        k_planar *= lumped_bolted_joint_factor(spec.gantry.bracket_material, se.manifest) / max(
+            float(bkt_mat.bolted_joint_stiffness_factor), 1e-6
+        )
         loaded_k[st_key] = k_planar
         station_stiffs_n_mm[st_key] = round(k_planar * 1e-3, 2)
 
