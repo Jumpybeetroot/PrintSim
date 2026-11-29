@@ -1,0 +1,208 @@
+"""Modal strain energy (MSE) damping: closed-form checks and invariants on the real FE system."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from scipy.linalg import eig, eigh
+
+from printsim.fea.beam3d import assemble_global_system, local_beam_stiffness
+from printsim.fea.modal_damping import (
+    LOSS_FACTOR_TABLE,
+    ElementClasses,
+    belt_damping_breakdown,
+    classify_elements,
+    element_strain_energies,
+    loss_factor_audit,
+    modal_damping_ratios,
+    series_energy_shares,
+    strain_energy_damping,
+    structural_damping_from_parts,
+)
+from printsim.geometry import build_assembly
+from printsim.schema import PrinterSpec
+
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+
+
+def _chain_system(k: list[float]) -> SimpleNamespace:
+    """Grounded spring chain: node 0 fixed, spring i joins node i to node i+1 (1 DOF per node)."""
+    n = len(k) + 1
+    big_k = np.zeros((n, n))
+    blocks = []
+    for i, ki in enumerate(k):
+        ke = ki * np.array([[1.0, -1.0], [-1.0, 1.0]])
+        dofs = [i, i + 1]
+        big_k[np.ix_(dofs, dofs)] += ke
+        blocks.append((dofs, ke))
+    return SimpleNamespace(
+        K=big_k,
+        free_dofs=list(range(1, n)),
+        member_blocks=[],
+        shell_blocks=[],
+        spring_blocks=blocks,
+        superelement_blocks=[],
+    )
+
+
+def _classes(springs: list[tuple[str, float]]) -> ElementClasses:
+    return ElementClasses(member=[], shell=[], spring=springs, superelement=[])
+
+
+def test_series_springs_static_shares_closed_form() -> None:
+    k1, k2, eta1, eta2 = 2.0e5, 5.0e4, 0.002, 0.10
+    sys_ = _chain_system([k1, k2])
+    u = np.linalg.solve(sys_.K[np.ix_(sys_.free_dofs, sys_.free_dofs)], np.array([0.0, 1.0]))
+    out = strain_energy_damping(sys_, _classes([("metal", eta1), ("rubber", eta2)]), (u,))
+    s1 = (1.0 / k1) / (1.0 / k1 + 1.0 / k2)
+    assert out.energy_share["metal"] == pytest.approx(s1, rel=1e-12)
+    assert out.energy_share["rubber"] == pytest.approx(1.0 - s1, rel=1e-12)
+    assert out.loss_factor == pytest.approx(s1 * eta1 + (1.0 - s1) * eta2, rel=1e-12)
+    assert out.damping_ratio == pytest.approx(0.5 * out.loss_factor, rel=1e-12)
+    assert series_energy_shares({"a": 1.0 / k1, "b": 1.0 / k2})["a"] == pytest.approx(s1, rel=1e-12)
+
+
+def test_two_material_axial_bar_closed_form() -> None:
+    """Steel + aluminium bar in tension (real 12-DOF beam elements): U_i is proportional to L_i/(E_i A)."""
+    area, length = 1.0e-4, 0.2
+    e_vals = (210e9, 69e9)
+    big_k = np.zeros((18, 18))
+    blocks = []
+    for i, e_pa in enumerate(e_vals):
+        k_loc = local_beam_stiffness(
+            e_pa=e_pa, g_pa=e_pa / 2.6, area=area, iy=1e-9, iz=1e-9, j_torsion=2e-9, length=length
+        )
+        dofs = list(range(6 * i, 6 * i + 12))
+        big_k[np.ix_(dofs, dofs)] += k_loc
+        blocks.append((dofs, k_loc, np.zeros((12, 12)), length))
+    sys_ = SimpleNamespace(
+        K=big_k,
+        free_dofs=list(range(6, 18)),
+        member_blocks=blocks,
+        shell_blocks=[],
+        spring_blocks=[],
+        superelement_blocks=[],
+    )
+    f = np.zeros(12)
+    f[6] = 1.0  # axial unit force at the free end (global dof 12)
+    u = np.linalg.solve(big_k[6:, 6:], f)
+    eta_st, eta_al = 0.0004, 0.002
+    cls = ElementClasses(member=[("steel", eta_st), ("aluminium", eta_al)], shell=[], spring=[], superelement=[])
+    out = strain_energy_damping(sys_, cls, (u,))
+    c = np.array([length / (e * area) for e in e_vals])
+    share = c / c.sum()
+    assert out.energy_share["steel"] == pytest.approx(share[0], rel=1e-9)
+    assert out.loss_factor == pytest.approx(share[0] * eta_st + share[1] * eta_al, rel=1e-9)
+
+
+def test_mse_matches_complex_eigenvalues_of_hysteretic_chain() -> None:
+    """Ground truth: K* = sum k_i (1 + i eta_i); Im(lambda*)/Re(lambda*) of each mode is its loss factor.
+
+    MSE is its first-order perturbation, so the two agree to O(eta^2).
+    """
+    k = [3.0e5, 1.2e5, 8.0e4]
+    etas = [0.001, 0.08, 0.02]
+    masses = np.diag([0.4, 0.25, 0.6])
+    sys_ = _chain_system(k)
+    kff = sys_.K[1:, 1:]
+    _lam, phi = eigh(kff, masses)
+    out = modal_damping_ratios(sys_, _classes([(f"s{i}", e) for i, e in enumerate(etas)]), phi)
+
+    k_star = np.zeros((4, 4), dtype=complex)
+    for i, (ki, ei) in enumerate(zip(k, etas)):
+        k_star[np.ix_([i, i + 1], [i, i + 1])] += ki * (1.0 + 1j * ei) * np.array([[1, -1], [-1, 1]])
+    lam_star = np.sort_complex(eig(k_star[1:, 1:], masses, right=False))
+    for j, mode in enumerate(out):
+        eta_exact = lam_star[j].imag / lam_star[j].real
+        assert mode.loss_factor == pytest.approx(eta_exact, abs=5e-4)
+        assert sum(mode.energy_share.values()) == pytest.approx(1.0, abs=1e-12)
+
+
+@pytest.mark.parametrize("preset", ["corexy_voron_style", "vzbot_330_awd", "cartesian_bedslinger"])
+def test_energy_shares_sum_to_one_on_real_assembly(preset: str) -> None:
+    asm = build_assembly(PrinterSpec.from_yaml(EXAMPLES / f"{preset}.yaml"))
+    system = assemble_global_system(asm)
+    th = system.node_idx[asm.toolhead_node_id]
+    loads = []
+    for d in (0, 1):
+        f = np.zeros(system.K.shape[0])
+        f[6 * th + d] = 1.0
+        loads.append(f)
+    out = structural_damping_from_parts(asm, system, loads, exclude=())
+    assert sum(out.energy_share.values()) == pytest.approx(1.0, abs=1e-12)
+    # Element energies of the same shapes add up to 1/2 u^T K u
+    lu = system.reduced_stiffness_lu()
+    total = 0.0
+    for f in loads:
+        u_full = np.zeros(system.K.shape[0])
+        u_full[system.free_dofs] = lu.solve(f[system.free_dofs])
+        total += 0.5 * float(u_full @ system.K @ u_full)
+        assert sum(float(e.sum()) for e in element_strain_energies(system, u_full)) == pytest.approx(
+            0.5 * float(u_full @ system.K @ u_full), rel=1e-10
+        )
+    assert out.total_energy_j == pytest.approx(total, rel=1e-10)
+    assert 0.0 < out.damping_ratio < 0.25
+
+
+def test_uniform_loss_factor_gives_same_damping_for_every_mode() -> None:
+    asm = build_assembly(PrinterSpec.from_yaml(EXAMPLES / "corexy_voron_style.yaml"))
+    system = assemble_global_system(asm)
+    real = classify_elements(asm, system)
+    eta = 0.037
+    uniform = ElementClasses(
+        member=[(k, eta) for k, _ in real.member],
+        shell=[(k, eta) for k, _ in real.shell],
+        spring=[(k, eta) for k, _ in real.spring],
+        superelement=[(k, eta) for k, _ in real.superelement],
+    )
+    _lam, phi = eigh(system.reduced_stiffness(), system.reduced_mass(), subset_by_index=[0, 7])
+    for mode in modal_damping_ratios(system, uniform, phi):
+        assert mode.loss_factor == pytest.approx(eta, rel=1e-9)
+        assert mode.damping_ratio == pytest.approx(0.5 * eta, rel=1e-9)
+
+
+def test_belt_breakdown_series_shares() -> None:
+    from printsim.fea.components import operating_belt
+    from printsim.kinematics.solvers import compute_drive_stiffness_details_n_per_m
+
+    asm = build_assembly(PrinterSpec.from_yaml(EXAMPLES / "corexy_voron_style.yaml"))
+    det = compute_drive_stiffness_details_n_per_m(asm, "X")
+    belt = operating_belt(asm.spec)
+    out = belt_damping_breakdown(belt, det)
+    assert sum(out.energy_share.values()) == pytest.approx(1.0, abs=1e-12)
+    c = {
+        "cord": 1.0 / det["k_belt_cord_n_m"],
+        "tooth": 1.0 / det["k_tooth_mesh_n_m"],
+        "idler": 1.0 / det["k_idler_shaft_n_m"],
+    }
+    cord_key = f"belt_cord_{belt.core}"
+    assert out.energy_share[cord_key] == pytest.approx(c["cord"] / sum(c.values()), rel=1e-12)
+
+
+def test_every_table_entry_has_a_basis_and_source() -> None:
+    assert LOSS_FACTOR_TABLE, "loss factor table is empty"
+    for row in loss_factor_audit():
+        assert row["basis"] in ("cited", "assumed")
+        assert row["source"]
+        assert 0.0 <= row["loss_factor"] < 2.0
+
+
+def test_cited_fallbacks_match_printdb_record() -> None:
+    """Code fallbacks equal the PrintDB record (single source of truth) when PrintDB is installed."""
+    from printsim.fea.modal_damping import _PRINTDB_REF
+    from printsim.schema.printdb_bridge import get_record_specs, is_printdb_available
+
+    if not is_printdb_available():
+        pytest.skip("PrintDB not installed")
+    specs = get_record_specs(_PRINTDB_REF)
+    if not specs:
+        pytest.skip("PrintDB checkout predates the component loss factor record")
+    for key, lf in LOSS_FACTOR_TABLE.items():
+        if lf.basis != "cited" or key in ("rigid_tie", "hotend_metal", "idler_shaft_steel"):
+            continue
+        assert specs[f"{key}_loss_factor_ratio"] == pytest.approx(lf.eta), key
+        if lf.eta_hot is not None:
+            assert specs[f"{key}_hot_loss_factor_ratio"] == pytest.approx(lf.eta_hot), key
