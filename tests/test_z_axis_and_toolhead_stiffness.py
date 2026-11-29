@@ -1073,7 +1073,7 @@ def test_gantry_weight_classes_catalog_and_validation() -> None:
         ("cnc_aluminum_light", 210.0, "aluminum_6061_t6"),
         ("monolith_cnc_awd", 214.0, "aluminum_6061_t6"),
         ("monolith_slm_mgn12h", 182.4, "slm_aluminum"),
-        ("dderg_ti_mgn9h", 134.6, "aluminum_6061_t6"),
+        ("dderg_ti_mgn9h", 156.2, "aluminum_6061_t6"),
         ("monolith_sheet_metal", 235.0, "sheet_metal_steel"),
         ("cnc_aluminum_hd", 280.0, "aluminum_6061_t6"),
     ]

@@ -69,6 +69,7 @@ from printsim.schema import (
     GANTRY_BRACKET_CATALOG,
     GANTRY_HARDWARE_KIT_CATALOG,
     GANTRY_WEIGHT_CLASSES,
+    GANTRY_XY_JOINT_CATALOG,
     HOTEND_CATALOG,
     HOTEND_MOUNT_CLAMP_BASE_N_PER_MM,
     MATERIAL_CATALOG,
@@ -109,6 +110,7 @@ def build_catalog_payload() -> dict[str, Any]:
         "gantry_brackets": list(GANTRY_BRACKET_CATALOG.values()),
         "gantry_hardware_kits": annotate_gantry_hardware_kits(GANTRY_HARDWARE_KIT_CATALOG),
         "gantry_weight_classes": list(GANTRY_WEIGHT_CLASSES.values()),
+        "gantry_xy_joints": list(GANTRY_XY_JOINT_CATALOG.values()),
         "x_rail_mounts": [
             {"id": "front", "name": "Front Face (Voron Standard)", "short_name": "Front", "notes": "Bolted to front (-Y) face: max Y-accel bending stiffness; standard forward CoG"},
             {"id": "top", "name": "Top Face (RatRig / Annex)", "short_name": "Top", "notes": "Bolted to top (+Z) face: max Z stiffness & shorter Y overhang; slightly taller nozzle drop"},

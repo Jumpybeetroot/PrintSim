@@ -35,7 +35,12 @@ EI_SHAPER_VIB_TOL: float = _get_printdb_const(
 NONE_SHAPER_ALLOWABLE_RINGING_MM: float = 0.0228  # ~22.8 um allowable unshaped ringing (0.9 / (2*pi)^2)
 MIN_FREQ_HZ: float = 5.0
 MAX_FREQ_HZ: float = 220.0
-NUM_FREQ_BINS: int = 108
+# 1.0 Hz bins over [5, 220] Hz. The grid was 108 bins (2.01 Hz) until 2026-11-28: a primary peak a
+# few bins wide then sampled differently as it moved between bins, which put a ripple of about
+# +/-3 % on the ZV/MZV score ratio. Machines near Klipper's 1.2 switching ratio flipped shaper type
+# back and forth for 0.5 % changes in moving mass (26 flips on five examples; 6 at 1.0 Hz, and 6
+# again at 0.5 Hz, so the remaining ones are real crossings). Klipper's own PSD is 1.56 Hz.
+NUM_FREQ_BINS: int = 216
 
 
 @dataclass
@@ -519,6 +524,67 @@ def _mobility_psd(freqs_hz: np.ndarray, f_mode_hz: float, zeta: float) -> np.nda
     return (r2 / np.maximum(denom, 1e-12)) * ((2.0 * zeta) ** 2)
 
 
+# Gates on secondary PSD modes. Each is a ramp rather than a cut, so a mode fades in or out as a
+# design parameter moves it across a limit instead of switching the recommended shaper. Values at
+# and beyond the old hard limits (participation > 0.15, 10-215 Hz) are unchanged.
+SECONDARY_MERGE_HZ = 3.0  # closer than this to a reference peak: the same peak
+SECONDARY_PARTICIPATION_FADE = (0.10, 0.15)  # fades in between these; full from 0.15 up
+SECONDARY_BAND_FADE_IN_HZ = (8.0, 10.0)  # fades in between these; full from 10 Hz up
+SECONDARY_BAND_FADE_OUT_HZ = (215.0, 220.0)  # full up to 215 Hz; gone at the 220 Hz grid edge
+
+
+def _ramp(x: float, lo: float, hi: float) -> float:
+    """Linear 0..1 ramp of ``x`` between ``lo`` and ``hi``."""
+    if x <= lo:
+        return 0.0
+    if x >= hi:
+        return 1.0
+    return (x - lo) / (hi - lo)
+
+
+def resolved_peak_fraction(sep_hz: float, reference_hz: float, damping_ratio: float | None) -> float:
+    """Fraction (0..1) of a mode's PSD amplitude that shows as a peak separate from a reference peak.
+
+    Two resonances closer than the reference one's half-power bandwidth ``2 * zeta * f`` overlap into
+    a single peak or a shoulder, so a neighbour is merged inside ``SECONDARY_MERGE_HZ`` and counts
+    fully only once it is a whole bandwidth away, ramping linearly in between. Without the ramp a
+    neighbour with a large residue switched from absent to full strength as its separation crossed the
+    merge window (e.g. 2.99 -> 3.00 Hz for a few grams of moving mass), flipping the recommended shaper.
+    ``damping_ratio=None`` keeps the plain merge-window cut.
+    """
+    sep = abs(float(sep_hz))
+    if sep < SECONDARY_MERGE_HZ:
+        return 0.0
+    if damping_ratio is None:
+        return 1.0
+    bandwidth_hz = 2.0 * float(damping_ratio) * float(reference_hz)
+    if bandwidth_hz <= SECONDARY_MERGE_HZ:
+        return 1.0
+    return _ramp(sep, SECONDARY_MERGE_HZ, bandwidth_hz)
+
+
+def secondary_mode_amplitude(
+    freq_hz: float, participation: float, primary_hz: float, damping_primary: float | None
+) -> float:
+    """Participation of a secondary mode in the synthesized PSD after the three continuous gates.
+
+    The mode must lie in the sensor band, carry enough participation, and resolve from the primary
+    peak (``resolved_peak_fraction``). Each gate is a ramp, so the result is continuous in the
+    mode's frequency and participation.
+    """
+    f = float(freq_hz)
+    part = float(participation)
+    band = _ramp(f, *SECONDARY_BAND_FADE_IN_HZ) * (1.0 - _ramp(f, *SECONDARY_BAND_FADE_OUT_HZ))
+    if band <= 0.0 or part <= 0.0:
+        return 0.0
+    return (
+        part
+        * band
+        * _ramp(part, *SECONDARY_PARTICIPATION_FADE)
+        * resolved_peak_fraction(f - float(primary_hz), primary_hz, damping_primary)
+    )
+
+
 def synthesize_axis_psd(
     axis: str,
     primary_freq_hz: float,
@@ -529,7 +595,7 @@ def synthesize_axis_psd(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Synthesize a multi-mode ADXL345-style receptance/mobility PSD normalized to max=100.0.
 
-    Returns `(freqs_hz, raw_psd)` over `[5, 220] Hz` (108 bins by default).
+    Returns `(freqs_hz, raw_psd)` over `[5, 220] Hz` (`NUM_FREQ_BINS` = 216 bins, 1 Hz, by default).
     """
     _ = axis  # reserved for future axis-specific sensor noise profiles
     freqs = (
@@ -543,12 +609,13 @@ def synthesize_axis_psd(
     psd += _mobility_psd(freqs, f_primary, damping_primary)
 
     for mode_freq_hz, participation in secondary_modes:
-        if 10.0 <= mode_freq_hz <= 215.0 and abs(mode_freq_hz - f_primary) >= 2.0 and participation > 0.15:
+        part_eff = secondary_mode_amplitude(mode_freq_hz, participation, f_primary, damping_primary)
+        if part_eff > 0.0:
             # Align with Klipper's 1/f-normalized acceleration sweep PSD (linear in f/f_primary),
             # rolled off above ~1.75 * f_primary where belt/gantry compliance isolates local modes.
             freq_ratio = float(mode_freq_hz) / f_primary
             drive_isolation = 1.0 / (1.0 + (freq_ratio / 1.75) ** 8)
-            weight = min(0.85, (float(participation) ** 2) * 0.45 * freq_ratio * drive_isolation)
+            weight = min(0.85, (part_eff**2) * 0.45 * freq_ratio * drive_isolation)
             psd += weight * _mobility_psd(freqs, float(mode_freq_hz), damping_secondary)
 
     peak = float(np.max(psd))
@@ -994,7 +1061,7 @@ def calibrate_axis_shapers(
         measured_zeta = float(max(0.02, min(0.25, measured_damping_override)))
     elif raw_psd is None:
         # Measure half-power bandwidth on a fine 0.15 Hz local grid around primary_freq_hz
-        # so narrow low-frequency peaks (~15-35 Hz, FWHM ~2-4 Hz) never alias on the 2 Hz display grid.
+        # so narrow low-frequency peaks (~15-35 Hz, FWHM ~2-4 Hz) never alias on the display grid.
         f_p = max(float(primary_freq_hz), 5.0)
         fine_lo = max(2.0, f_p * 0.5)
         fine_hi = min(MAX_FREQ_HZ, max(f_p * 1.6, f_p + 12.0))

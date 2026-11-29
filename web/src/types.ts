@@ -110,6 +110,38 @@ export type GantryHardwareKitType =
   | "vzbot_330_2wd"
   | "procedural";
 
+export type GantryXYJointType =
+  | "kit"
+  | "dderg_milled_mgn9h_ti"
+  | "dderg_milled_mgn9h_ldo_shaft";
+
+export interface GantryXYJointSettings {
+  y_rail_profile?: string;
+  rail_block_type?: RailBlockType;
+  carriage_mass_g?: number;
+}
+
+/** Aftermarket XY-joints that replace a gantry kit's own (masses per pair). */
+export interface GantryXYJointItem {
+  id: GantryXYJointType | string;
+  name: string;
+  short_name: string;
+  description?: string;
+  compatible_kits: string[];
+  joint_mass_g?: number;
+  y_carriage_block_mass_g?: number;
+  pair_mass_g?: number;
+  x_beam_fastener_mass_g?: number;
+  dressed_pair_mass_g?: number;
+  mass_saving_vs_kit_mgn9h_pair_g?: number;
+  settings?: GantryXYJointSettings | null;
+  stiffness_model?: string;
+  verification?: string;
+  printdb_id?: string | null;
+  source?: string;
+  notes?: string;
+}
+
 export interface GantryHardwareKitSettings {
   drive_mode?: "2wd" | "awd";
   belt_routing?: BeltRoutingType;
@@ -651,6 +683,7 @@ export interface CatalogResponse {
   gantry_brackets?: GantryBracketInfo[];
   gantry_hardware_kits?: GantryHardwareKitItem[];
   gantry_weight_classes?: GantryWeightClassItem[];
+  gantry_xy_joints?: GantryXYJointItem[];
   x_rail_mounts?: RailMountOption<XRailMountType>[];
   y_rail_mounts?: RailMountOption<YRailMountType>[];
   bed_mounts?: BedMountCatalogItem[];
@@ -1096,6 +1129,7 @@ export interface PrinterSpecData {
     double_shear_pulleys: boolean;
     bracket_material?: BracketMaterialType;
     hardware_kit?: GantryHardwareKitType;
+    xy_joints?: GantryXYJointType;
     custom_bracket_override?: CustomBracketOverrideData | null;
     carriage_mass_g: number;
     stepper_thermal_gasket?: StepperThermalGasketType;
@@ -1707,6 +1741,11 @@ export interface GeometryGantryBracketsData {
   hardware_kit?: string;
   hardware_kit_requested?: string;
   hardware_kit_label?: string;
+  xy_joints?: string;
+  xy_joints_requested?: string;
+  xy_joints_label?: string;
+  xy_joints_stiffness_model?: string;
+  xy_joints_dressed_pair_mass_g?: number | null;
   cad_backed?: boolean;
   cad_xy_fea_active?: boolean;
   cad_stiffness_n_per_mm?: number | null;

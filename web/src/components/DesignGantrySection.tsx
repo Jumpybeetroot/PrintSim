@@ -18,6 +18,8 @@ import {
   GantryHardwareKitItem,
   GantryHardwareKitType,
   GantryWeightClassItem,
+  GantryXYJointItem,
+  GantryXYJointType,
   IdlerAxialPreloadType,
   PrinterSpecData,
   RailBackerMaterialType,
@@ -38,7 +40,9 @@ import {
   clearModelOverrideGroup,
 } from "./ModelOverrideControl";
 import {
+  FALLBACK_GANTRY_XY_JOINTS,
   applyGantryHardwareKit,
+  applyGantryXYJoints,
   getGantryKitAffectsItems,
   syncDriveModeWithHardwareKit,
 } from "../utils/kitPresets";
@@ -413,7 +417,7 @@ const FALLBACK_GANTRY_WEIGHT_CLASSES: GantryWeightClassItem[] = [
     id: "dderg_ti_mgn9h",
     name: "dderg Ultralight Milled + Hollow Ti Live-Shafts (MGN9H)",
     short_name: "dderg Ti MGN9H",
-    carriage_mass_g: 134.6,
+    carriage_mass_g: 156.2,
     suggested_bracket_material: "aluminum_6061_t6",
     notes:
       "dderg lightweight milled XY-joints with hollow Ti live shafts & Ti hardware (42.1 g bare / 67.3 g w/ MGN9H -> 134.6 g pair, -67.6 g vs LDO MGN9H).",
@@ -1125,6 +1129,22 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
     catalog.gantry_weight_classes && catalog.gantry_weight_classes.length > 0
       ? catalog.gantry_weight_classes
       : FALLBACK_GANTRY_WEIGHT_CLASSES;
+  // Aftermarket XY-joints offered for the resolved gantry kit ("kit" = as shipped)
+  const gantryXYJoints: GantryXYJointItem[] =
+    catalog.gantry_xy_joints && catalog.gantry_xy_joints.length > 0
+      ? catalog.gantry_xy_joints
+      : FALLBACK_GANTRY_XY_JOINTS;
+  const effectiveHardwareKitId: string =
+    currentHardwareKit !== "auto" ? currentHardwareKit : (simGantryBrackets?.hardware_kit ?? "auto");
+  const xyJointChoices = gantryXYJoints.filter(
+    (o) => o.id === "kit" || o.compatible_kits.includes(effectiveHardwareKitId)
+  );
+  const requestedXYJoints = (spec.gantry.xy_joints ?? "kit") as GantryXYJointType;
+  const currentXYJoints: GantryXYJointType = xyJointChoices.some((o) => o.id === requestedXYJoints)
+    ? requestedXYJoints
+    : "kit";
+  const selectedXYJoint = xyJointChoices.find((o) => o.id === currentXYJoints) ?? null;
+
   const matchedWeightClass =
     gantryWeightClasses.find(
       (cls) => Math.abs(cls.carriage_mass_g - spec.gantry.carriage_mass_g) < 0.5
@@ -1342,6 +1362,90 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                   </div>
                 );
               })()}
+
+              {spec.architecture === "corexy" && xyJointChoices.length > 1 && (
+                <div className="field-row">
+                  <label htmlFor="dp-gantry-xy-joints">
+                    <span>XY-Joints</span>
+                    {currentXYJoints !== "kit" && selectedXYJoint?.verification && (
+                      <span
+                        className="sub-block-tag"
+                        title="How the pair mass was obtained: measured = weighed as an assembly, calculated = sum of separately weighed parts"
+                      >
+                        {selectedXYJoint.verification} mass
+                      </span>
+                    )}
+                  </label>
+                  <select
+                    id="dp-gantry-xy-joints"
+                    value={currentXYJoints}
+                    title="XY-joints fitted in place of the gantry kit's own. Picking one sets the Y carriage size and the XY-joints and Y-carriages mass that go with it."
+                    onChange={(e) => {
+                      const nextId = e.target.value as GantryXYJointType;
+                      const prevLabel = selectedXYJoint?.short_name ?? currentXYJoints;
+                      const nextLabel =
+                        xyJointChoices.find((o) => o.id === nextId)?.short_name ?? nextId;
+                      const draftPreview: PrinterSpecData = JSON.parse(JSON.stringify(spec));
+                      const syncedChanges = applyGantryXYJoints(
+                        draftPreview,
+                        nextId,
+                        effectiveHardwareKitId,
+                        gantryXYJoints,
+                        gantryHardwareKits
+                      ).slice(1);
+                      const suffix =
+                        syncedChanges.length > 0 ? ` (${syncedChanges.join(", ")})` : "";
+                      update(
+                        (d) => {
+                          applyGantryXYJoints(
+                            d,
+                            nextId,
+                            effectiveHardwareKitId,
+                            gantryXYJoints,
+                            gantryHardwareKits
+                          );
+                        },
+                        `XY-Joints: ${prevLabel} → ${nextLabel}${suffix}`
+                      );
+                    }}
+                  >
+                    {xyJointChoices.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {o.name}
+                      </option>
+                    ))}
+                  </select>
+                  <PresetAffectsStrip
+                    visible={currentXYJoints !== "kit" && selectedXYJoint != null}
+                    items={[
+                      {
+                        label: "Dressed Pair Mass",
+                        value: `${selectedXYJoint?.dressed_pair_mass_g ?? "?"} g`,
+                      },
+                      {
+                        label: "Y Carriages",
+                        value: `${(selectedXYJoint?.settings?.y_rail_profile ?? "")
+                          .replace("_rail", "")
+                          .toUpperCase()}${selectedXYJoint?.settings?.rail_block_type ?? ""}`,
+                      },
+                      {
+                        label: "XY-Joint Stiffness",
+                        value:
+                          selectedXYJoint?.stiffness_model === "kit_cad_stand_in"
+                            ? "Kit CAD joint (stand-in, not measured)"
+                            : "Kit CAD joint",
+                      },
+                    ]}
+                  />
+                  {showHints && (
+                    <div className="hint-line">
+                      {currentXYJoints !== "kit" && selectedXYJoint?.notes
+                        ? selectedXYJoint.notes
+                        : "Aftermarket XY-joints for this gantry kit. Lighter joints raise Y-axis resonance; the kit's own joints are used unless you pick another."}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {spec.architecture === "corexy" && (
                 <div className="field-row">

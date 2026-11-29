@@ -55,6 +55,7 @@ from .printer import (
     GANTRY_BRACKET_CATALOG,
     GANTRY_HARDWARE_KIT_CATALOG,
     GANTRY_WEIGHT_CLASSES,
+    GANTRY_XY_JOINT_CATALOG,
     HOTEND_CATALOG,
     HOTEND_MOUNT_CLAMP_BASE_N_PER_MM,
     RAIL_PRELOAD_FRACTIONS,
@@ -112,6 +113,7 @@ from .printer import (
     ZProbeType,
     ZRailProfileType,
     apply_gantry_hardware_kit,
+    apply_gantry_xy_joints,
 )
 
 __all__ = [
@@ -140,6 +142,7 @@ __all__ = [
     "GANTRY_BRACKET_CATALOG",
     "GANTRY_HARDWARE_KIT_CATALOG",
     "GANTRY_WEIGHT_CLASSES",
+    "GANTRY_XY_JOINT_CATALOG",
     "HOTEND_CATALOG",
     "HOTEND_MOUNT_CLAMP_BASE_N_PER_MM",
     "RAIL_PRELOAD_FRACTIONS",
@@ -227,6 +230,7 @@ __all__ = [
     "ZProbeType",
     "ZRailProfileType",
     "apply_gantry_hardware_kit",
+    "apply_gantry_xy_joints",
     "get_printdb",
     "get_printdb_status",
     "is_printdb_available",

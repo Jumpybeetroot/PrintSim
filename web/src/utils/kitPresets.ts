@@ -4,6 +4,8 @@ import {
   GantryHardwareKitItem,
   GantryHardwareKitSettings,
   GantryHardwareKitType,
+  GantryXYJointItem,
+  GantryXYJointType,
   PrinterSpecData,
   XRailMountType,
   YRailMountType,
@@ -198,9 +200,14 @@ export function resolveKitSettings(
 export function applyGantryHardwareKit(
   draft: PrinterSpecData,
   kitId: GantryHardwareKitType,
-  catalogKits?: GantryHardwareKitItem[]
+  catalogKits?: GantryHardwareKitItem[],
+  catalogXYJoints?: GantryXYJointItem[]
 ): string[] {
   draft.gantry.hardware_kit = kitId;
+  // A kit swap resets rails and carriage mass; aftermarket XY-joints are refitted at the end
+  // when the new kit takes them (e.g. Monolith 2WD <-> AWD), otherwise the kit's own joints stay.
+  const prevXYJoints = (draft.gantry.xy_joints ?? "kit") as GantryXYJointType;
+  draft.gantry.xy_joints = "kit";
   const settings = resolveKitSettings(kitId, catalogKits);
   if (!settings) return [];
 
@@ -311,6 +318,118 @@ export function applyGantryHardwareKit(
     );
   }
 
+  if (
+    prevXYJoints !== "kit" &&
+    resolveXYJointOption(prevXYJoints, catalogXYJoints)?.compatible_kits.includes(kitId)
+  ) {
+    changes.push(...applyGantryXYJoints(draft, prevXYJoints, kitId, catalogXYJoints, catalogKits));
+  }
+
+  return changes;
+}
+
+/**
+ * Fallback XY-joint options mirroring backend GANTRY_XY_JOINT_CATALOG, used when the catalog
+ * payload predates `gantry_xy_joints`. Masses are per pair, in grams.
+ */
+export const FALLBACK_GANTRY_XY_JOINTS: GantryXYJointItem[] = [
+  {
+    id: "kit",
+    name: "Kit XY-Joints (As Shipped)",
+    short_name: "Kit Stock",
+    compatible_kits: [],
+    settings: null,
+    stiffness_model: "kit_cad",
+    notes: "No change: Y carriage size and XY-joint mass follow the gantry hardware kit.",
+  },
+  {
+    id: "dderg_milled_mgn9h_ti",
+    name: "dderg Milled XY-Joints (MGN9H · Hollow Ti Live-Shafts)",
+    short_name: "dderg Milled (Ti Shafts)",
+    compatible_kits: ["monolith_ldo_cnc_awd", "monolith_ldo_cnc_2wd"],
+    pair_mass_g: 134.6,
+    dressed_pair_mass_g: 142.2,
+    mass_saving_vs_kit_mgn9h_pair_g: 67.6,
+    settings: { y_rail_profile: "mgn9_rail", rail_block_type: "H", carriage_mass_g: 156.2 },
+    stiffness_model: "kit_cad_stand_in",
+    verification: "measured",
+    notes:
+      "Scale-weighed 134.6 g per pair with MGN9H carriages (CloakedWayne, 0.1 g scale) + 7.6 g X-beam fasteners. Stiffness is not measured, so the kit's XY-station stiffness is kept; the maker states they are not designed for torsional loads and need a balanced toolhead.",
+  },
+  {
+    id: "dderg_milled_mgn9h_ldo_shaft",
+    name: "dderg Milled XY-Joints (MGN9H · LDO Steel Live-Shafts)",
+    short_name: "dderg Milled (LDO Shafts)",
+    compatible_kits: ["monolith_ldo_cnc_awd", "monolith_ldo_cnc_2wd"],
+    pair_mass_g: 141.2,
+    dressed_pair_mass_g: 148.8,
+    mass_saving_vs_kit_mgn9h_pair_g: 61.0,
+    settings: { y_rail_profile: "mgn9_rail", rail_block_type: "H", carriage_mass_g: 162.8 },
+    stiffness_model: "kit_cad_stand_in",
+    verification: "calculated",
+    notes:
+      "141.2 g per pair is the weighed 45.4 g joint plus the weighed 25.2 g MGN9H carriage, summed; + 7.6 g X-beam fasteners. Same stiffness stand-in and torsional-load caveat as the Ti-shaft build.",
+  },
+];
+
+export function resolveXYJointOption(
+  optionId: GantryXYJointType | string,
+  catalogXYJoints?: GantryXYJointItem[]
+): GantryXYJointItem | null {
+  const list =
+    catalogXYJoints && catalogXYJoints.length > 0 ? catalogXYJoints : FALLBACK_GANTRY_XY_JOINTS;
+  return list.find((o) => o.id === optionId) ?? null;
+}
+
+/**
+ * Fit `optionId` XY-joints and apply the Y rail size, carriage block class and carriage mass
+ * that ship with them; "kit" puts the kit's own values back. `effectiveKitId` is the resolved
+ * gantry kit (never "auto"). An option the kit cannot take leaves the draft untouched.
+ */
+export function applyGantryXYJoints(
+  draft: PrinterSpecData,
+  optionId: GantryXYJointType,
+  effectiveKitId: string,
+  catalogXYJoints?: GantryXYJointItem[],
+  catalogKits?: GantryHardwareKitItem[]
+): string[] {
+  const g = draft.gantry;
+  const option = resolveXYJointOption(optionId, catalogXYJoints);
+  if (!option) return [];
+
+  let settings: { y_rail_profile?: string; rail_block_type?: string; carriage_mass_g?: number };
+  if (optionId === "kit") {
+    const wasFitted = (g.xy_joints ?? "kit") !== "kit";
+    g.xy_joints = "kit";
+    if (!wasFitted) return [];
+    settings = resolveKitSettings(effectiveKitId as GantryHardwareKitType, catalogKits) ?? {};
+  } else {
+    if (!option.compatible_kits.includes(effectiveKitId)) return [];
+    g.xy_joints = optionId;
+    settings = option.settings ?? {};
+  }
+
+  const changes: string[] = [`${option.short_name} XY-Joints`];
+  let railsChanged = false;
+  if (settings.y_rail_profile && g.y_rail_profile !== settings.y_rail_profile) {
+    g.y_rail_profile = settings.y_rail_profile;
+    railsChanged = true;
+  }
+  if (settings.rail_block_type && (g.rail_block_type ?? "H") !== settings.rail_block_type) {
+    g.rail_block_type = settings.rail_block_type as typeof g.rail_block_type;
+    railsChanged = true;
+  }
+  if (railsChanged) {
+    const yMountLbl = RAIL_MOUNT_SHORT[g.y_rail_mount ?? "bottom"];
+    changes.push(`${yMountLbl} ${shortRailName(g.y_rail_profile)}${g.rail_block_type ?? "H"} Y-Rails`);
+  }
+  if (
+    typeof settings.carriage_mass_g === "number" &&
+    Math.abs(g.carriage_mass_g - settings.carriage_mass_g) > 0.05
+  ) {
+    g.carriage_mass_g = settings.carriage_mass_g;
+    changes.push(`Y-Carriages ${settings.carriage_mass_g} g`);
+  }
   return changes;
 }
 

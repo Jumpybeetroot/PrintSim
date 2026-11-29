@@ -98,6 +98,11 @@ GantryHardwareKitType = Literal[
     "vzbot_330_2wd",
     "procedural",
 ]
+GantryXYJointType = Literal[
+    "kit",
+    "dderg_milled_mgn9h_ti",
+    "dderg_milled_mgn9h_ldo_shaft",
+]
 ChamberHeaterType = Literal["none", "monolith_100w_ptc", "monolith_500w_ptc"]
 CpapBlowerType = Literal["none", "ws7040_24v", "wm9290_24v", "wm7575_220vac"]
 StepperThermalGasketType = Literal["none", "ptfe_2mm"]
@@ -2363,6 +2368,105 @@ GANTRY_HARDWARE_KIT_CATALOG: dict[str, dict[str, Any]] = {
 }
 
 
+# Aftermarket XY-joint options that replace a gantry kit's own XY-joints (the moving brackets that
+# carry the X-beam on the Y carriages). Each option names the kits it fits and the coupled settings
+# it ships with. Masses are per PAIR, in grams, and cite the PrintDB record they come from.
+#
+# `settings.carriage_mass_g` is chosen so the dressed Y-carriage mass the builder computes
+# (carriage_mass_g + bracket-material delta + Y-block delta vs 2x MGN12H) equals
+# `dressed_pair_mass_g` on the compatible kits (6061 brackets: +42 g; MGN9H Y blocks: -56 g);
+# `tests/test_gantry_xy_joints.py` checks that against the built model.
+#
+# No CAD has been published for the dderg joints, so `stiffness_model` is "kit_cad_stand_in": the
+# kit's own XY-station superelement is kept and only mass and the Y carriage size change.
+GANTRY_XY_JOINT_CATALOG: dict[str, dict[str, Any]] = {
+    "kit": {
+        "id": "kit",
+        "name": "Kit XY-Joints (As Shipped)",
+        "short_name": "Kit Stock",
+        "description": "The XY-joints that ship with the selected gantry hardware kit.",
+        "compatible_kits": [],
+        "settings": None,
+        "stiffness_model": "kit_cad",
+        "verification": "n/a",
+        "printdb_id": None,
+        "source": "Selected gantry hardware kit",
+        "notes": "No change: Y carriage size and XY-joint mass follow the gantry hardware kit.",
+    },
+    "dderg_milled_mgn9h_ti": {
+        "id": "dderg_milled_mgn9h_ti",
+        "name": "dderg Milled XY-Joints (MGN9H · Hollow Ti Live-Shafts)",
+        "short_name": "dderg Milled (Ti Shafts)",
+        "description": (
+            "dderg's lightweight milled aluminium XY-joints for the Monolith gantry on MGN9H Y carriages, "
+            "9/10 mm belts, Ti hardware and hollow Ti live-shafts."
+        ),
+        "compatible_kits": ["monolith_ldo_cnc_awd", "monolith_ldo_cnc_2wd"],
+        "joint_mass_g": 42.1,
+        "y_carriage_block_mass_g": 25.2,
+        "pair_mass_g": 134.6,
+        "x_beam_fastener_mass_g": 7.6,
+        "dressed_pair_mass_g": 142.2,
+        "mass_saving_vs_kit_mgn9h_pair_g": 67.6,
+        "settings": {
+            "y_rail_profile": "mgn9_rail",
+            "rail_block_type": "H",
+            "carriage_mass_g": 156.2,
+        },
+        "stiffness_model": "kit_cad_stand_in",
+        "verification": "measured",
+        "printdb_id": "assemblies/gantries/dderg-milled-ti-xy-joints-mgn9h-pair",
+        "source": (
+            "CloakedWayne 0.1 g scale, Monolith Discord #updates 'The XY-Joint Weigh-In' and "
+            "'The First Results with Dderg XY-Joints'; dderg, #user-projects thread 'dderg's milled xy joints'"
+        ),
+        "notes": (
+            "Scale-weighed 42.1 g per joint (Ti hardware, hollow Ti live-shaft), 67.3 g with the LDO MGN9H "
+            "carriage, 134.6 g per pair; +7.6 g X-beam fasteners (same allowance as the LDO kit class) = "
+            "142.2 g dressed. 67.6 g per pair lighter than the LDO CNC joints on MGN9H; CloakedWayne measured "
+            "about 11.3 % more recommended ZV acceleration at about 682 g vs 750 g moving mass. Stiffness is "
+            "not measured and no CAD is published, so the kit's XY-station stiffness is kept as a stand-in; "
+            "the maker states the joints are not designed for torsional loads and need a balanced toolhead. "
+            "The MGN12 and 12 mm belt versions have no published weight and are not offered here."
+        ),
+    },
+    "dderg_milled_mgn9h_ldo_shaft": {
+        "id": "dderg_milled_mgn9h_ldo_shaft",
+        "name": "dderg Milled XY-Joints (MGN9H · LDO Steel Live-Shafts)",
+        "short_name": "dderg Milled (LDO Shafts)",
+        "description": (
+            "dderg's lightweight milled aluminium XY-joints for the Monolith gantry on MGN9H Y carriages, "
+            "9/10 mm belts, Ti hardware, reusing the LDO kit's steel live-shafts."
+        ),
+        "compatible_kits": ["monolith_ldo_cnc_awd", "monolith_ldo_cnc_2wd"],
+        "joint_mass_g": 45.4,
+        "y_carriage_block_mass_g": 25.2,
+        "pair_mass_g": 141.2,
+        "x_beam_fastener_mass_g": 7.6,
+        "dressed_pair_mass_g": 148.8,
+        "mass_saving_vs_kit_mgn9h_pair_g": 61.0,
+        "settings": {
+            "y_rail_profile": "mgn9_rail",
+            "rail_block_type": "H",
+            "carriage_mass_g": 162.8,
+        },
+        "stiffness_model": "kit_cad_stand_in",
+        "verification": "calculated",
+        "printdb_id": "assemblies/gantries/dderg-milled-xy-joints-mgn9h-ldo-live-shaft-pair",
+        "source": (
+            "CloakedWayne 0.1 g scale, Monolith Discord #updates 'The XY-Joint Weigh-In'; "
+            "dderg, #user-projects thread 'dderg's milled xy joints'"
+        ),
+        "notes": (
+            "Scale-weighed 45.4 g per joint with the LDO live-shaft; 141.2 g per pair is that plus the weighed "
+            "25.2 g LDO MGN9H carriage, summed rather than weighed together; +7.6 g X-beam fasteners = 148.8 g "
+            "dressed. The maker recommends hollow shafts over the steel LDO ones and asks for 0.2 mm between "
+            "pulley and bearing. Same stiffness stand-in and torsional-load caveat as the Ti-shaft build."
+        ),
+    },
+}
+
+
 # Y-gantry / XY-joint / carriage / idler / umbilical moving hardware weight classes
 GANTRY_WEIGHT_CLASSES: dict[str, dict] = {
     "ultralight_printed": {
@@ -2417,9 +2521,9 @@ GANTRY_WEIGHT_CLASSES: dict[str, dict] = {
         "id": "dderg_ti_mgn9h",
         "name": "dderg Ultralight Milled + Hollow Ti Live-Shafts (MGN9H)",
         "short_name": "dderg Ti MGN9H",
-        "carriage_mass_g": 134.6,
+        "carriage_mass_g": 156.2,
         "suggested_bracket_material": "aluminum_6061_t6",
-        "notes": "dderg lightweight milled XY-joints with hollow Ti live shafts & Ti hardware (42.1 g bare / 67.3 g w/ MGN9H -> 134.6 g pair, -67.6 g vs LDO MGN9H).",
+        "notes": "dderg lightweight milled XY-joints with hollow Ti live shafts & Ti hardware (42.1 g bare / 67.3 g w/ MGN9H -> 134.6 g pair, -67.6 g vs LDO MGN9H). 156.2 g base = 142.2 g dressed (134.6 g + 7.6 g X-beam fasteners) with 6061 brackets on MGN9H Y carriages; pick 'dderg Milled' under XY-Joints on a Monolith kit to set rails and mass together.",
     },
     "monolith_sheet_metal": {
         "id": "monolith_sheet_metal",
@@ -3067,6 +3171,15 @@ class GantrySpec(BaseModel):
         "auto",
         description="CAD-backed CoreXY gantry hardware kit: auto, voron_stock_printed, ldo_voron_kit, siboor_cnc_awd, siboor_cnc_2wd, monolith_ldo_cnc_awd, monolith_ldo_cnc_2wd, vzbot_330_awd, vzbot_330_2wd, or procedural",
     )
+    xy_joints: GantryXYJointType = Field(
+        "kit",
+        description=(
+            "XY-joints fitted in place of the hardware kit's own: kit (as shipped), "
+            "dderg_milled_mgn9h_ti, or dderg_milled_mgn9h_ldo_shaft (dderg milled joints on MGN9H Y "
+            "carriages; Monolith kits only). Set it with apply_gantry_xy_joints so Y rails and "
+            "carriage mass follow"
+        ),
+    )
     drive_mode: DriveModeType = Field(
         "2wd", description="XY drive layout: 2wd (2-motor CoreXY) or awd (4-motor All-Wheel Drive)"
     )
@@ -3217,6 +3330,15 @@ class GantrySpec(BaseModel):
         if self.idler_axial_preload == "auto":
             return "disc_spring_m5" if self.belt_routing == "monolith_short" else "none"
         return self.idler_axial_preload
+
+    def effective_xy_joints(self, architecture: str = "corexy") -> str:
+        """Resolve the fitted XY-joint option; falls back to 'kit' when the kit cannot take it."""
+        meta = GANTRY_XY_JOINT_CATALOG.get(self.xy_joints)
+        if not meta or self.xy_joints == "kit":
+            return "kit"
+        if self.effective_hardware_kit(architecture) not in meta["compatible_kits"]:
+            return "kit"
+        return self.xy_joints
 
     def effective_hardware_kit(self, architecture: str = "corexy") -> str:
         """Resolve 'auto' CAD gantry hardware kit from architecture, belt routing, drive mode, and bracket material."""
@@ -4714,6 +4836,17 @@ class PrinterSpec(BaseModel):
         """
         return apply_gantry_hardware_kit(self, kit_id)
 
+    def resolve_effective_gantry_xy_joints(self) -> str:
+        """Resolve the fitted XY-joint option ID ('kit' when the kit cannot take the requested one)."""
+        return self.gantry.effective_xy_joints(self.architecture)
+
+    def apply_gantry_xy_joints(self, option_id: GantryXYJointType) -> list[str]:
+        """Fit an XY-joint option and sync the Y carriage size and carriage mass it ships with.
+
+        Returns a list of human-readable change tags describing every coupled field updated.
+        """
+        return apply_gantry_xy_joints(self, option_id)
+
     @model_validator(mode="after")
     def _validate_build_fits_frame(self) -> "PrinterSpec":
         # Warn/enforce only absurd negative clearances; collision engine handles fine clearances
@@ -4754,6 +4887,10 @@ def apply_gantry_hardware_kit(
     gantries) V2.4 Z-joint hardware. Stale bracket/belt-routing model overrides are cleared.
     """
     spec.gantry.hardware_kit = kit_id
+    # A kit swap resets rails and carriage mass below; aftermarket XY-joints are refitted at the end
+    # when the new kit takes them (e.g. Monolith 2WD <-> AWD), otherwise the kit's own joints stay.
+    prev_xy_joints = spec.gantry.xy_joints
+    spec.gantry.xy_joints = "kit"
     kit_meta = GANTRY_HARDWARE_KIT_CATALOG.get(kit_id)
     if not kit_meta:
         return []
@@ -4842,4 +4979,64 @@ def apply_gantry_hardware_kit(
             g.z_joint_material = zm
             changes.append("Milled V2 Z-Joints" if zm == "milled" else f"{zm.title()} Z-Joints")
 
+    prev_xy_meta = GANTRY_XY_JOINT_CATALOG.get(prev_xy_joints)
+    if (
+        prev_xy_joints != "kit"
+        and prev_xy_meta
+        and spec.resolve_effective_gantry_hardware_kit() in prev_xy_meta["compatible_kits"]
+    ):
+        changes.extend(apply_gantry_xy_joints(spec, prev_xy_joints))
+
+    return changes
+
+
+def apply_gantry_xy_joints(
+    spec: PrinterSpec,
+    option_id: GantryXYJointType,
+) -> list[str]:
+    """Fit ``option_id`` XY-joints on ``spec`` and sync the settings that ship with them.
+
+    The option's ``settings`` (Y rail size, carriage block class, carriage mass) are written to the
+    spec, so the dressed Y-carriage mass the builder computes matches the option's weighed
+    ``dressed_pair_mass_g``. ``"kit"`` puts the hardware kit's own Y rail, block class and carriage
+    mass back. Raises ``ValueError`` if the effective gantry hardware kit cannot take the option.
+    """
+    meta = GANTRY_XY_JOINT_CATALOG.get(option_id)
+    if meta is None:
+        raise ValueError(f"Unknown XY-joint option {option_id!r}")
+    g = spec.gantry
+    kit_id = spec.resolve_effective_gantry_hardware_kit()
+
+    if option_id == "kit":
+        was_fitted = g.xy_joints != "kit"
+        g.xy_joints = "kit"
+        if not was_fitted:
+            return []
+        settings = (GANTRY_HARDWARE_KIT_CATALOG.get(kit_id) or {}).get("kit_settings") or {}
+        label = str(meta["short_name"])
+    else:
+        if kit_id not in meta["compatible_kits"]:
+            kit_name = (GANTRY_HARDWARE_KIT_CATALOG.get(kit_id) or {}).get("short_name", kit_id)
+            fits = ", ".join(meta["compatible_kits"])
+            raise ValueError(
+                f"{meta['short_name']} XY-joints do not fit the {kit_name} gantry kit (fits: {fits})"
+            )
+        g.xy_joints = option_id
+        settings = meta["settings"]
+        label = str(meta["short_name"])
+
+    changes: list[str] = [f"{label} XY-Joints"]
+    rail_changed = False
+    if "y_rail_profile" in settings and g.y_rail_profile != settings["y_rail_profile"]:
+        g.y_rail_profile = settings["y_rail_profile"]
+        rail_changed = True
+    if "rail_block_type" in settings and g.rail_block_type != settings["rail_block_type"]:
+        g.rail_block_type = settings["rail_block_type"]
+        rail_changed = True
+    if rail_changed:
+        y_short = g.y_rail_profile.replace("_rail", "").upper()
+        changes.append(f"{g.y_rail_mount.title()} {y_short}{g.rail_block_type} Y-Rails")
+    if "carriage_mass_g" in settings and abs(g.carriage_mass_g - float(settings["carriage_mass_g"])) > 0.05:
+        g.carriage_mass_g = float(settings["carriage_mass_g"])
+        changes.append(f"Y-Carriages {g.carriage_mass_g:g} g")
     return changes
