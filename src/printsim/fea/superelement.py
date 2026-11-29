@@ -27,6 +27,7 @@ from scipy.sparse import csc_matrix
 from scipy.sparse.linalg import LinearOperator, eigsh, splu
 
 from printsim.fea.bracket_designer import _bracket_axis_spacings_mm, _bracket_layout_dims
+from printsim.fea.memory_guard import guard_large_solve
 from printsim.fea.solid_fem import (
     FaceName,
     constitutive_matrix_3d,
@@ -237,7 +238,22 @@ def condense_craig_bampton(
 
     Supports both dense NumPy arrays and SciPy sparse matrices. Preserves the exact
     ordering of ``boundary_dofs`` in the first ``n_b`` coordinates of ``K_cb, M_cb``.
+    Solves of ``memory_guard.LARGE_SOLVE_DOFS`` unknowns or more run under the process memory
+    cap (``PRINTSIM_MEMORY_CAP_GB``), since SuperLU fill-in on a fine 3D mesh can exceed RAM.
     """
+    with guard_large_solve(K.shape[0], f"Craig-Bampton condensation of {name}"):
+        return _condense_craig_bampton(K, M, boundary_dofs, n_modes, name, source_hash, mass_kg)
+
+
+def _condense_craig_bampton(
+    K: np.ndarray | sparse.spmatrix,
+    M: np.ndarray | sparse.spmatrix,
+    boundary_dofs: Sequence[int] | np.ndarray,
+    n_modes: int,
+    name: str,
+    source_hash: str,
+    mass_kg: float | None,
+) -> CraigBamptonSuperelement:
     n_total = K.shape[0]
     if K.shape != (n_total, n_total) or M.shape != (n_total, n_total):
         raise ValueError(f"K and M must be square with matching shape, got {K.shape} and {M.shape}")

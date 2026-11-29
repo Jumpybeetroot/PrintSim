@@ -12,6 +12,7 @@ import numpy as np
 from scipy import sparse
 from scipy.sparse.linalg import spsolve
 
+from printsim.fea.memory_guard import guard_large_solve
 from printsim.schema import MaterialSpec, get_material
 
 PartPreset = Literal["corner_gusset", "xy_motor_mount", "toolhead_carriage", "cantilever_bar"]
@@ -552,7 +553,8 @@ def solve_solid_voxel_fea(
     # Add microscopic diagonal stabilization only for disconnected floating voxels if any
     diag_floor = float(np.max(ke_classes[:, 0, 0])) * 1e-10
     K_ff = K_ff + sparse.diags(np.full(len(free_dofs), diag_floor), format="csr")
-    u_f = spsolve(K_ff, F[free_dofs])
+    with guard_large_solve(len(free_dofs), "solid voxel FEA solve"):
+        u_f = spsolve(K_ff, F[free_dofs])
     u = np.zeros(n_dof, dtype=float)
     u[free_dofs] = u_f
 

@@ -281,6 +281,7 @@ When the `onshape` MCP server is connected and authenticated (verify with `onsha
 - **`onshape_shaded_view`:** Always pass an explicit writable `out` path (e.g., `/tmp/onshape_preview.png`), because the server's default output path can hit a read-only root directory.
 - **Assemblies vs. Part Studios:** Pass `kind: "assemblies"` on `onshape_export` / `onshape_shaded_view` (or `--kind assemblies` on `printsim cad fetch-onshape`) when targeting an Assembly tab.
 - **Units:** Onshape MCP tool parameters use **inches and degrees**; exported STEP files preserve exact physical geometry and are read in **mm** by `build123d` / `printsim cad`.
+- **Memory cap on large solves:** Any FE solve of 50,000+ unknowns (CAD bakes, Tet FEA, solid voxel FEA) stops itself with exit code 86 and a `printsim memory cap: stopped ...` message once the process passes half of physical RAM (`PRINTSIM_MEMORY_CAP_GB` overrides; `0` turns it off), or once the machine is nearly out of memory while it holds over 2 GB. Run one heavy bake at a time across every agent session, and check memory, not CPU load, before calling a machine free (`docs/CAD_AND_FEA_PITFALLS.md` §1K).
 - **Sandboxed agent sessions vs. host CLI:** Inside a sandboxed shell, `printsim cad fetch-onshape` cannot read `~/.onshape-mcp` or macOS Keychain unless `ONSHAPE_ACCESS_KEY`/`ONSHAPE_SECRET_KEY` are exported — use the MCP tool `onshape_export` directly instead. Outside the sandbox (user terminal), `printsim cad fetch-onshape` automatically resolves env vars, `~/.onshape-mcp/credentials.json`, or macOS Keychain.
 
 ---
