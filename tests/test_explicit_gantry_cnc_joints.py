@@ -267,32 +267,22 @@ def test_screws_into_a_tslot_mate_go_through_the_slot_joint(asset_id: str) -> No
     assert (m.get("mate_joint_model") == "tslot_fe") is (not vzbot_tube), asset_id
 
 
-def test_drive_chain_bracket_ceiling_is_dropped_only_when_every_mate_is_modelled(monkeypatch) -> None:
-    """The unsourced 8 / 12 MN/m ceiling stands for joint compliance an all-modelled kit already
-    carries (screws, contact faces, T-slot lips); with every station "mate_joint_model": "tslot_fe" the
-    drive chain takes the CAD series-parallel stiffness as it is, otherwise the ceiling stays in series."""
+def test_drive_chain_bracket_ceiling_stays_in_series_for_explicit_kits() -> None:
+    """The unsourced 8 / 12 MN/m ceiling stands in for the frame compliance between the pulleys that
+    the drive chain leaves out (the FE frame + brackets is far softer than the bracket sum), so it
+    stays in series for every kit, the explicit T-slot kits included, until the drive chain takes the
+    FE pulley-path stiffness."""
     from pathlib import Path
 
+    from printsim.cad_assets.registry import get_hardware_asset_manifest
     from printsim.schema import PrinterSpec
     from printsim.schema.overrides import _cad_gantry_bracket_stiffness_n_m
-    import printsim.cad_assets.registry as registry
 
     spec = PrinterSpec.from_yaml(Path(__file__).resolve().parents[1] / "examples" / "voron_monolith_awd.yaml")
     kit = spec.resolve_effective_gantry_hardware_kit()
+    assert (get_hardware_asset_manifest("gantry_brackets", "monolith_awd_rear_left") or {}).get("mate_joint_model") == "tslot_fe"
     k, st = _cad_gantry_bracket_stiffness_n_m(spec, kit)
     kr, kf, kxy = (st[s] * 1e3 for s in ("rear_left", "front_left", "xy_left"))
     k_series = 1.0 / (1.0 / (2.0 * kr + 2.0 * kf) + 1.0 / (2.0 * kxy))  # AWD: 4 corners in parallel, 2 joints
-    assert k == pytest.approx(k_series, rel=1e-3)
-
-    real = registry.get_hardware_asset_manifest
-
-    def not_modelled(category, asset_id):
-        m = dict(real(category, asset_id) or {})
-        m.pop("mate_joint_model", None)
-        return m
-
-    monkeypatch.setattr(registry, "get_hardware_asset_manifest", not_modelled)
-    k_kept, _ = _cad_gantry_bracket_stiffness_n_m(spec, kit)
     k_ceil = 12.0e6
-    assert k_kept == pytest.approx(k_series * k_ceil / (k_series + k_ceil), rel=1e-3)
-    assert k_kept < k
+    assert k == pytest.approx(k_series * k_ceil / (k_series + k_ceil), rel=1e-3)

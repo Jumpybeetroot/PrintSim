@@ -63,8 +63,9 @@ the next reader does not have to rediscover it):
 * CF tube X beam (VzBot): rigid, which overstates the tube wall under the clamp screws; a station
   with such a mate does not get ``"mate_joint_model": "tslot_fe"``.
 * A station whose every mate is a T-slot joint or adequately rigid (``PortDef.mate_rigid_adequate``)
-  is marked ``"mate_joint_model": "tslot_fe"``; the drive chain then drops its unsourced bracket
-  ceiling for a kit made only of such stations (``schema/overrides.py``).
+  is marked ``"mate_joint_model": "tslot_fe"``. The drive chain's unsourced bracket ceiling still
+  applies (``schema/overrides.py``): it stands in for the frame between the pulleys, which the
+  drive chain leaves out.
 """
 
 from __future__ import annotations

@@ -467,9 +467,17 @@ def test_a24_awd_sync_damping_psd_monotonic_accel() -> None:
         m_eq = results["position_equalizer"]
         assert m_eq.shaper_graph_x is not None and m_tm.shaper_graph_x is not None and m_none.shaper_graph_x is not None
         assert m_eq.shaper_graph_x.damping_ratio > m_tm.shaper_graph_x.damping_ratio > m_none.shaper_graph_x.damping_ratio
-        # Allow minor 200 mm/s^2 Klipper discrete frequency-grid accel rounding between adjacent sync modes
-        assert m_eq.recommended_max_accel_mm_s2 >= m_tm.recommended_max_accel_mm_s2 - 200.0
-        assert m_tm.recommended_max_accel_mm_s2 >= m_none.recommended_max_accel_mm_s2 - 200.0
+        # More sync never makes an axis softer or less damped, so per axis and within one shaper type it
+        # never lowers the allowed acceleration (200 mm/s^2: Klipper's discrete frequency grid). Across
+        # a type switch (Klipper's find_best_shaper 1.2x score rule moves ZV -> MZV as a wider-damped peak
+        # favours MZV) acceleration is not like-for-like; the frequency must then not drop (0.2 Hz grid).
+        for hi, lo in ((m_eq, m_tm), (m_tm, m_none)):
+            for ax in ("x", "y"):
+                s_hi, s_lo = getattr(hi, f"shaper_{ax}"), getattr(lo, f"shaper_{ax}")
+                if s_hi.recommended_shaper == s_lo.recommended_shaper:
+                    assert s_hi.max_accel_mm_s2 >= s_lo.max_accel_mm_s2 - 200.0, (dt, ax)
+                else:
+                    assert s_hi.effective_freq_hz >= s_lo.effective_freq_hz - 0.2, (dt, ax)
 
 
 # ---------------------------------------------------------------------------

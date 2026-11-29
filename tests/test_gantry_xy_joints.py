@@ -184,8 +184,15 @@ def test_lighter_joints_raise_the_y_axis_shaper_frequency() -> None:
     kit = evaluate_printer(kit_spec).to_dict()["modal_fea"]
     dderg = evaluate_printer(dderg_spec).to_dict()["modal_fea"]
     assert dderg["shaper_y"]["effective_freq_hz"] > kit["shaper_y"]["effective_freq_hz"]
-    assert dderg["shaper_y"]["max_accel_mm_s2"] > kit["shaper_y"]["max_accel_mm_s2"]
-    y_gain = dderg["shaper_y"]["max_accel_mm_s2"] / kit["shaper_y"]["max_accel_mm_s2"] - 1.0
+    # The measured +11.3 % is a ZV-to-ZV acceleration gain. Klipper's shaper choice can switch type
+    # between the two (find_best_shaper's 1.2x score rule), and across types acceleration is not a
+    # like-for-like quantity (see the X guard below). Within one type the acceleration a shaper allows
+    # scales with its frequency squared, so a type switch is compared on that.
+    if dderg["shaper_y"]["recommended_shaper"] == kit["shaper_y"]["recommended_shaper"]:
+        assert dderg["shaper_y"]["max_accel_mm_s2"] > kit["shaper_y"]["max_accel_mm_s2"]
+        y_gain = dderg["shaper_y"]["max_accel_mm_s2"] / kit["shaper_y"]["max_accel_mm_s2"] - 1.0
+    else:
+        y_gain = (dderg["shaper_y"]["effective_freq_hz"] / kit["shaper_y"]["effective_freq_hz"]) ** 2 - 1.0
     assert 0.02 < y_gain < 0.25  # same order as the measured +11.3 %
     assert dderg["shaper_x"]["effective_freq_hz"] == pytest.approx(
         kit["shaper_x"]["effective_freq_hz"], rel=0.02

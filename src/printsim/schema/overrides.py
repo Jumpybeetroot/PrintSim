@@ -521,25 +521,15 @@ def _cad_gantry_bracket_stiffness_n_m(
     k_cad_scaled = k_cad_raw * bolt_factor * ds_mult
     # UNSOURCED ASSUMPTION: the same "bolted fastener / bearing" ceiling as in
     # _material_bracket_stiffness_n_m (8555dd9, 73c361d; no reference, not calibrated, do not tune).
-    # What it can stand for, part by part:
-    # - bearings: already in the drive chain's idler and motor-shaft term, so counted twice;
-    # - the bracket's screws and clamped faces to the frame, motor and X beam: inside the station's
-    #   port stiffness for an explicit-joint asset (manifest "joint_model": "explicit"), missing from a
-    #   fused CAD asset;
-    # - the extrusion side of the frame and X-beam joints (2020 T-slot lip flexure under the T-nut):
-    #   modelled per screw by printsim.fea.tslot_joint (an HFS5-2020 Tet10 unit cell) in stations
-    #   whose every mate is modelled (manifest "mate_joint_model": "tslot_fe",
-    #   cad_recipes/_gantry_kit_explicit.py), and nowhere else.
-    # So the ceiling is dropped when every station read above carries "mate_joint_model": "tslot_fe",
-    # and kept for any other kit (a fused station, or a mate still held rigid such as a CF tube X beam).
-    from printsim.cad_assets.registry import get_hardware_asset_manifest
-
-    all_mates_modelled = all(
-        str((get_hardware_asset_manifest("gantry_brackets", stations[k]) or {}).get("mate_joint_model") or "") == "tslot_fe"
-        for k in loaded_k
-    )
-    if all_mates_modelled:
-        return float(k_cad_scaled), station_stiffs_n_mm
+    # What it was said to stand for is now represented elsewhere for the explicit kits (bearings in the
+    # idler and motor-shaft term; screws, contact faces and T-slot lips inside each "mate_joint_model":
+    # "tslot_fe" station). What it actually stands in for is the frame: the drive chain takes only the
+    # brackets, while the FE model's frame + brackets between the front and rear pulleys is far softer
+    # (equal and opposite forces along the pulley line: 6.1 MN/m on examples/voron_monolith_awd.yaml
+    # against 32.6 MN/m for the CAD bracket sum without this ceiling; Siboor Trident AWD 1.6 vs 7.2,
+    # VzBot 330 AWD 4.3 vs 9.3, corexy_voron_style 0.7 vs 1.2). Dropping it for the all-explicit kits
+    # (tried 2026-11-29) raised the benchmark MAPE by 0.29 pp. It stays for every kit until the drive
+    # chain takes the FE pulley-path stiffness instead of this bracket sum and ceiling.
     k_ceil = (12.0e6 if is_awd else 8.0e6) * bolt_factor
     k_eff = (k_cad_scaled * k_ceil) / max(k_cad_scaled + k_ceil, 1e-9)
     return float(k_eff), station_stiffs_n_mm
