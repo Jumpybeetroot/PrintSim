@@ -28,6 +28,7 @@ from printsim.geometry.builder import AssemblyModel, build_assembly
 from printsim.kinematics.collision import CollisionReport, check_frame_clearance
 from printsim.kinematics.solvers import KinematicsReport, analyze_kinematics
 from printsim.schema import (
+    GANTRY_XY_JOINT_CATALOG,
     PrinterSpec,
     build_effective_model_params,
     build_model_confidence_audit,
@@ -150,6 +151,34 @@ def _compute_motion_limits(
         "speed_limiting_factor": "motor_voltage" if motor_v < flow_v else "hotend_flow",
         "shaper_l1_accel_factor": round(kinematics.shaper_l1_accel_factor, 3),
     }
+
+
+def _xy_joint_diagnostics(spec: PrinterSpec, assembly: AssemblyModel) -> list[str]:
+    """Say what the model assumes for aftermarket XY-joints and flag a spec that names them half-applied."""
+    requested = spec.gantry.xy_joints
+    if requested == "kit":
+        return []
+    opt = GANTRY_XY_JOINT_CATALOG[requested]
+    if spec.resolve_effective_gantry_xy_joints() == "kit":
+        return [
+            f"XY-joints: {opt['short_name']} do not fit the "
+            f"{spec.resolve_effective_gantry_hardware_kit()} gantry kit, so the kit's own XY-joints are modeled."
+        ]
+    settings = opt["settings"]
+    target_g = float(opt["dressed_pair_mass_g"])
+    dressed_g = float(assembly.y_carriage_joints_mass_kg) * 1e3
+    out = [
+        f"XY-joints: {opt['short_name']} at {dressed_g:.1f} g dressed per pair ({opt['verification']} mass). "
+        "No CAD or stiffness measurement is published for them, so XY-station stiffness is still the kit's "
+        "CAD joint; the maker states they are not designed for torsional loads and need a balanced toolhead."
+    ]
+    if spec.gantry.y_rail_profile != settings["y_rail_profile"] or abs(dressed_g - target_g) > 1.0:
+        out.append(
+            f"XY-joints: spec does not match {opt['short_name']} as weighed ({target_g:.1f} g dressed on "
+            f"{settings['y_rail_profile']}): it has {dressed_g:.1f} g on {spec.gantry.y_rail_profile}. "
+            "Use apply_gantry_xy_joints (or re-pick the option in Studio) to sync Y rails and carriage mass."
+        )
+    return out
 
 
 def _compute_scores_and_diagnostics(
@@ -341,6 +370,7 @@ def _compute_scores_and_diagnostics(
             - vel_derate_pen,
         ),
     )
+    diag.extend(_xy_joint_diagnostics(spec, assembly))
     if kinematics.step_skip_risk:
         diag.append(
             f"Stepper torque margin is low ({kinematics.torque_safety_margin:.2f}x): "

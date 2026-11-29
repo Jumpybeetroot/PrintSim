@@ -15,6 +15,7 @@ from printsim.schema import (
     FRONT_BRACE_CATALOG,
     GANTRY_BRACKET_CATALOG,
     GANTRY_HARDWARE_KIT_CATALOG,
+    GANTRY_XY_JOINT_CATALOG,
     HOTEND_CATALOG,
     PROFILE_CATALOG,
     TOOLHEAD_CONSTRUCTION_CATALOG,
@@ -580,6 +581,8 @@ class AssemblyModel:
         # CAD gantry hardware kit visual & stiffness metadata
         hw_kit_id = self.spec.resolve_effective_gantry_hardware_kit()
         hw_kit_meta = GANTRY_HARDWARE_KIT_CATALOG.get(hw_kit_id, {})
+        xy_joint_id = self.spec.resolve_effective_gantry_xy_joints()
+        xy_joint_meta = GANTRY_XY_JOINT_CATALOG[xy_joint_id]
         hw_kit_stations: dict[str, str] = dict(hw_kit_meta.get("stations") or {})
         gantry_cad_assets: dict[str, dict[str, Any]] = {}
 
@@ -672,6 +675,11 @@ class AssemblyModel:
                 "hardware_kit": hw_kit_id,
                 "hardware_kit_requested": self.spec.gantry.hardware_kit,
                 "hardware_kit_label": str(hw_kit_meta.get("name") or hw_kit_id),
+                "xy_joints": xy_joint_id,
+                "xy_joints_requested": self.spec.gantry.xy_joints,
+                "xy_joints_label": str(xy_joint_meta["name"]),
+                "xy_joints_stiffness_model": str(xy_joint_meta["stiffness_model"]),
+                "xy_joints_dressed_pair_mass_g": xy_joint_meta.get("dressed_pair_mass_g"),
                 "cad_backed": bool(bkt_resolved.get("cad_backed", False)),
                 "cad_xy_fea_active": bool(
                     any(

@@ -59,9 +59,22 @@ Source: `#updates` — *"The XY-Joint Weigh-In - The Road to 50k"* & *"A 750g Co
 | **LDO CNC XY-Joint + MGN9H** | Dressed pair (add ~8 g X-beam fasteners → ~210 g) | 101.1 | **202.2** |
 | **LDO CNC XY-Joint + MGN12H** | Dressed pair (add ~8 g X-beam fasteners → **~256 g**) | 124.2 | **248.4** |
 | **SLM Al MGN12H XY-Joint + MGN12H** | Steel hardware (minus X-beam fasteners) | 96.2 | **192.4** |
+| **dderg Milled XY-Joint (bare)** | Ti hardware + hollow Ti live-shaft, no X-beam fasteners | 42.1 | 84.2 |
+| **dderg Milled XY-Joint (bare)** | Ti hardware + LDO steel live-shaft, no X-beam fasteners | 45.4 | 90.8 |
 | **dderg Lightweight Milled + MGN9H** | Ti hardware + hollow Ti live-shaft (−67.6 g/pair vs. LDO) | 67.3 | **134.6** |
+| **dderg Lightweight Milled + MGN9H** | Ti hardware + LDO steel live-shaft (45.4 + 25.2 g, summed, not weighed together) | 70.6 | 141.2 |
 | **Carbonara 350 mm CF X-Beam** | Bare 350 mm CF beam (`Eric Zimmerman`, 0.01 g scale) | 84.3 | — |
 | **Complete LDO CNC AWD Moving Y-Gantry** | 300 mm AWD, LDO CNC + Carbonara + Monolith TH (`CloakedWayne`) | **~750 g** | *(~682 g w/ dderg XY-joints)* |
+
+### dderg's milled XY-joints (`gantry.xy_joints`)
+
+Source: `#user-projects` thread **`dderg's milled xy joints`** ([opening post, 2026-02-06](https://discord.com/channels/1227971059764953230/1469242646307536967/1469242646307536967)) and `#updates` — [*The XY-Joint Weigh-In*](https://discord.com/channels/1227971059764953230/1333846047071539324/1539714719240167434), [*The First Results with Dderg XY-Joints*](https://discord.com/channels/1227971059764953230/1333846047071539324/1569453747724230696) (`CloakedWayne`). Local capture (untracked): `data/touchstones/discord_captures/20261128_dderg_milled_xy_joints.json`.
+
+- **What they are**: lightweight XY-joints milled from EN AW-6082 aluminium (7075 trialled) for the Monolith gantry, offered for MGN9 or MGN12 Y carriages and 9/10 mm or 12 mm belts, with 5 mm M3-threaded shafts. The bearing stack is exactly belt width (three bearings back to back, no spacers), bores are a clearance fit, and the 9/10 mm version does not take W5 bearings.
+- **Maker guidance** (`dderg`): MGN12 is [not recommended](https://discord.com/channels/1227971059764953230/1469242646307536967/1567663178991538299) ("I tried it and it's slower"); hollow aluminium shafts are [recommended](https://discord.com/channels/1227971059764953230/1469242646307536967/1559190774120452277) over the steel LDO ones; the part is ["not designed for torsional loads, so your toolhead should be balanced to benefit from it"](https://discord.com/channels/1227971059764953230/1469242646307536967/1571838138391855165).
+- **Measured effect** (`CloakedWayne`, same 300 mm machine): 67.6 g per pair lighter than the LDO CNC joints on MGN9H (dderg's own estimate: [60–70 g](https://discord.com/channels/1227971059764953230/1469242646307536967/1534484279797481512)); about 682 g vs about 750 g moving mass, about **11.3 % more recommended ZV acceleration**. They need more care in alignment than the LDO or SLM joints, and do not clean up a graph that is already messy with the LDO joints.
+- **Availability**: about 100–120 USD per set, first batch of about 9 sets in November 2026, files sent on request; the full assembly CAD is not published yet.
+- **In PrintSim**: selectable as **XY-Joints** on the Monolith × LDO CNC kits (`dderg_milled_mgn9h_ti` 142.2 g dressed, `dderg_milled_mgn9h_ldo_shaft` 148.8 g dressed, both including 7.6 g X-beam fasteners). Only the MGN9 9/10 mm build has been weighed, so the MGN12 and 12 mm versions are not offered. With no CAD or stiffness data the XY station keeps the LDO joint's stiffness as a stand-in.
 
 ## 6. Carbonara Carbon Fiber X-Beam & Two-Wall Clamped Internal Inserts
 Source: `#user-projects` thread **`[Read pins] Carbonara questions and help`** (`Brazuka`, `CloakedWayne`, `Scarecrow`, `Denald`, `HVFDesigns`, `Ingstronmentalist`, `Panzarkatten`, `count_mm`, `dderg`):
