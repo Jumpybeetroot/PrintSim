@@ -167,6 +167,68 @@ machines:
     source: "Monolith Discord #monolith-builds (Hanarius; docs/monolith_discord_benchmarks.md)"
     notes: "2020 Trident 250, 2WD 6 mm printed Monolith gantry."
 
+  - id: voron_trident_250_sheet_awd_sphinx_nef
+    name: Voron Trident 250 Sheet-Metal AWD + Sphinx (Nef / zyglotop)
+    tier: 1
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    overrides:
+      frame:
+        width_mm: 410
+        depth_mm: 410
+        height_mm: 430
+      gantry:
+        drive_mode: awd
+        belt_routing: monolith_short
+        double_shear_pulleys: true
+        bracket_material: sheet_metal_steel
+        x_rail_profile: mgn12_rail  # Airtac 12 mm rail on a 2020 X beam (gantry photo)
+        y_rail_profile: mgn12_rail
+        y_rail_mount: inner
+        carriage_mass_g: 235.0  # sheet-metal AWD XY-joints, as monolith_sheet_metal_v2.yaml
+        idler_axial_preload: disc_spring_m5
+        belt:
+          type: gt2_9mm  # photo shows 9-10 mm; 10 mm moves effective Y only +1.9 %
+          core: fiberglass
+          pretension_n: 56.7  # 225 Hz pluck on a 150 mm span
+      kinematics:
+        build_volume_mm: [250, 250, 250]
+        xy_stepper:
+          preset_id: excit3d_max
+          name: Excit3D Max (48 V)
+          holding_torque_nm: 0.56
+          rated_current_a: 4.0
+          run_current_a: 3.0
+          phase_resistance_ohm: 0.45
+          inductance_mh: 0.6
+          rotor_inertia_kg_m2: 8.2e-6
+          motor_mass_g: 370
+          supply_voltage_v: 48.0
+      toolhead:
+        preset_id: sphinx_tlw
+        hotend:
+          preset_id: mellow_goliath_air  # CHC XL stand-in: same Sphinx main body and M2.5 4-bolt seat
+          name: CHC XL (Goliath Air stand-in)
+          mount_style: dragon_4bolt_m25
+          structural_stiffness_n_per_mm: 750.0
+          mass_g: 96.0
+          overall_length_mm: 69.2
+          melt_zone_length_mm: 50.0
+          heater_power_w: 100.0
+          block_mass_g: 26.0
+          heatbreak_wall_mm: 0.3
+          heatsink_thermal_resistance_k_w: 2.8
+          max_temp_c: 400.0
+    measured:
+      x_freq_hz: 129.4
+      x_shaper: MZV
+      x_max_accel_mm_s2: 49110
+      y_freq_hz: 87.8
+      y_shaper: MZV
+      y_max_accel_mm_s2: 22480
+    source: "Monolith Discord thread \"Nef's 250 Trident Monolith Rebuild\" (zyglotop, 2026-08-17; 20261129_nef_trident250_awd_sphinx_shaper.json)"
+    notes: "Shake&Tune pulse-only, ADXL on Beacon. X w0 127.2 Hz, Y w0 85.3 Hz with a 2nd Y peak at 125.5 Hz. Run current 3.0 A stated 2026-09-08. The 2026-07-27 graphs (belts ~205 Hz, lower current) read X MZV 127.0 / Y MZV 85.8."
+
   - id: cw_monolith_300_awd_20250710
     name: CloakedWayne Monolith 300 Testbed AWD (LDO CNC MGN9H, 2.5A)
     tier: 1
