@@ -1347,7 +1347,7 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
             "trust_pct": 85,
             "basis": (
                 "ISO 2901 TR8×4 steel screw shaft EA/L (23.8 mm² root area) + POM nut chamber thermal softening "
-                "(11 N/µm) wired in series with baked voron_trident_z_mount_* explicit bolted bakes (7.69 MN/m left/right, 1.95 MN/m rear, ABS; +12 MN/m steel backbone) "
+                "(11 N/µm) wired in series with baked voron_trident_z_mount_* explicit bolted bakes (8.43 MN/m left/right, 2.05 MN/m rear, ABS; +12 MN/m steel backbone) "
                 "and 6 N Voron Tap elastic/gravity-preload verification (3.05 µm center tap)."
             ),
             "caveat": (

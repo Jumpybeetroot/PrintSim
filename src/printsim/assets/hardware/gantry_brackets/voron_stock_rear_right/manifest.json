@@ -5,7 +5,7 @@
   "name": "Voron Stock Printed A-Drive Mount (ABS/ASA)",
   "source_cad": "trident_assembly.step",
   "source_url": "https://github.com/VoronDesign/Voron-Trident",
-  "baked_at": "2026-11-29T05:37:47Z",
+  "baked_at": "2026-11-29T14:53:21Z",
   "reference_material_id": "abs_printed",
   "reference_youngs_modulus_pa": 2100000000.0,
   "reference_density_kg_m3": 1040.0,
@@ -17,7 +17,7 @@
   "num_dofs": 164364,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.006896,
+  "rigid_body_max_freq_hz": 0.007637,
   "mass_kg": 0.087623,
   "com_mm": [
     -41.5715,
@@ -35,22 +35,22 @@
     0.0
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 8892.011,
-    "ky": 5722.895,
-    "kz": 4433.77
+    "kx": 9448.789,
+    "ky": 6028.921,
+    "kz": 4759.186
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 1592.366,
-    "kry": 3403.554,
-    "krz": 7066.713
+    "krx": 1692.425,
+    "kry": 3652.099,
+    "krz": 7343.198
   },
   "fixed_interface_freqs_hz": [
-    1281.64,
-    2284.89,
-    2439.43,
-    2842.7,
-    2913.74,
-    3397.84
+    1336.21,
+    2355.3,
+    2511.45,
+    2922.65,
+    3012.55,
+    3479.1
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 23386,

@@ -5,7 +5,7 @@
   "name": "Voron Stock Printed XY-Joint Right MGN12 (ABS/ASA)",
   "source_cad": "trident_assembly.step",
   "source_url": "https://github.com/VoronDesign/Voron-Trident",
-  "baked_at": "2026-11-29T05:44:25Z",
+  "baked_at": "2026-11-29T14:56:59Z",
   "reference_material_id": "abs_printed",
   "reference_youngs_modulus_pa": 2100000000.0,
   "reference_density_kg_m3": 1040.0,
@@ -17,7 +17,7 @@
   "num_dofs": 118740,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.00425,
+  "rigid_body_max_freq_hz": 0.004377,
   "mass_kg": 0.054509,
   "com_mm": [
     -24.1153,
@@ -35,22 +35,22 @@
     0.0
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 400.955,
-    "ky": 855.763,
-    "kz": 179.545
+    "kx": 423.686,
+    "ky": 914.618,
+    "kz": 189.71
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 778.555,
-    "kry": 210.357,
-    "krz": 693.046
+    "krx": 845.307,
+    "kry": 222.935,
+    "krz": 727.325
   },
   "fixed_interface_freqs_hz": [
-    1809.22,
-    3160.62,
-    3282.84,
-    3487.25,
-    4511.99,
-    4968.59
+    1873.99,
+    3276.94,
+    3409.01,
+    3570.94,
+    4692.26,
+    5150.69
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 21980,

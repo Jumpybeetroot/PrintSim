@@ -5,7 +5,7 @@
   "name": "Voron Trident Z Leadscrew Motor Mount Right (ABS/ASA)",
   "source_cad": "trident_assembly.step",
   "source_url": "https://github.com/VoronDesign/Voron-Trident",
-  "baked_at": "2026-11-29T05:34:23Z",
+  "baked_at": "2026-11-29T14:50:39Z",
   "reference_material_id": "abs_printed",
   "reference_youngs_modulus_pa": 2100000000.0,
   "reference_density_kg_m3": 1040.0,
@@ -17,7 +17,7 @@
   "num_dofs": 95415,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.003213,
+  "rigid_body_max_freq_hz": 0.002041,
   "mass_kg": 0.034404,
   "com_mm": [
     -33.7274,
@@ -35,22 +35,22 @@
     0.0
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 11642.056,
-    "ky": 11232.837,
-    "kz": 7705.554
+    "kx": 12236.433,
+    "ky": 11830.114,
+    "kz": 8455.3
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 1260.025,
-    "kry": 1300.584,
-    "krz": 8676.306
+    "krx": 1344.997,
+    "kry": 1385.626,
+    "krz": 9069.168
   },
   "fixed_interface_freqs_hz": [
-    694.55,
-    1368.14,
-    1559.58,
-    1658.67,
-    2008.46,
-    2114.17
+    704.99,
+    1398.92,
+    1581.83,
+    1688.22,
+    2045.48,
+    2146.24
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 19992,
