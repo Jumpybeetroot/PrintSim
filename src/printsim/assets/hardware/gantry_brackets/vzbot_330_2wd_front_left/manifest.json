@@ -5,7 +5,7 @@
   "name": "VzBot 330 2WD Front-Left Idler Mount",
   "source_cad": "Vz-330_v1.2.zip / Vz-330_WEB v2.step",
   "source_url": "https://github.com/VzBoT3D/VzBoT-Vz330/tree/master/CAD/Full%20Printer",
-  "baked_at": "2026-11-29T06:22:35Z",
+  "baked_at": "2026-11-29T14:54:05Z",
   "reference_material_id": "aluminum_6061_t6",
   "reference_youngs_modulus_pa": 68900000000.0,
   "reference_density_kg_m3": 2700.0,
@@ -17,7 +17,7 @@
   "num_dofs": 89025,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.01475,
+  "rigid_body_max_freq_hz": 0.014155,
   "mass_kg": 0.083226,
   "com_mm": [
     32.6588,
@@ -35,22 +35,22 @@
     0.0
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 209634.764,
-    "ky": 222763.87,
-    "kz": 44442.801
+    "kx": 126416.694,
+    "ky": 100668.271,
+    "kz": 26821.319
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 9768.377,
-    "kry": 29482.323,
-    "krz": 29796.155
+    "krx": 6671.76,
+    "kry": 23216.83,
+    "krz": 24179.263
   },
   "fixed_interface_freqs_hz": [
-    5407.51,
-    9407.91,
-    12252.55,
-    13637.0,
-    15396.91,
-    16356.16
+    5039.18,
+    8250.62,
+    10284.42,
+    10902.85,
+    12142.19,
+    12538.14
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 21988,
@@ -139,7 +139,21 @@
         "shank": {
           "from": "PulleyMountLeftTop__1_",
           "to": "port0",
-          "length_mm": 9.7
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            97151.0,
+            654821.0,
+            123342.0
+          ],
+          "k_local_nm_per_rad": [
+            5824.0,
+            7102.0,
+            22992.0
+          ]
         }
       },
       {
@@ -164,7 +178,21 @@
         "shank": {
           "from": "PulleyMountLeftTop__1_",
           "to": "port0",
-          "length_mm": 9.7
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            97151.0,
+            654821.0,
+            123342.0
+          ],
+          "k_local_nm_per_rad": [
+            5824.0,
+            7102.0,
+            22992.0
+          ]
         }
       },
       {
@@ -189,7 +217,21 @@
         "shank": {
           "from": "PulleyMountLeftTop__1_",
           "to": "port0",
-          "length_mm": 9.7
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            654821.0,
+            97151.0,
+            123342.0
+          ],
+          "k_local_nm_per_rad": [
+            7102.0,
+            5824.0,
+            22992.0
+          ]
         }
       },
       {
@@ -214,7 +256,21 @@
         "shank": {
           "from": "PulleyMountLeftBottom__1_",
           "to": "port0",
-          "length_mm": 9.7
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            97151.0,
+            654821.0,
+            123342.0
+          ],
+          "k_local_nm_per_rad": [
+            5824.0,
+            7102.0,
+            22992.0
+          ]
         }
       },
       {
@@ -239,7 +295,21 @@
         "shank": {
           "from": "PulleyMountLeftBottom__1_",
           "to": "port0",
-          "length_mm": 9.7
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            97151.0,
+            654821.0,
+            123342.0
+          ],
+          "k_local_nm_per_rad": [
+            5824.0,
+            7102.0,
+            22992.0
+          ]
         }
       },
       {
@@ -327,10 +397,19 @@
       "body_roughness_rms_um": 2.0,
       "rigid_seat_k_n_per_mm": 10000000.0
     },
+    "tslot_joints": {
+      "port0": {
+        "tnut_length_mm": 10.25,
+        "tnut_length_source": "T-nut solids in the CAD",
+        "model": "printsim.fea.tslot_joint (HFS5-2020 Tet10 unit cell, local slot compliance)",
+        "lip_mesh_mm": 0.5
+      }
+    },
     "mates": {
       "port0": "frame top-ring extrusions",
       "port1": "two 20T idlers on shoulder bolts, seated in both plates (rigid; axle bending and bearings are in the drive-train model)",
       "treatment": "rigid bodies; see cad_recipes/_gantry_kit_explicit.py for what that covers and leaves out"
     }
-  }
+  },
+  "mate_joint_model": "tslot_fe"
 }

@@ -524,16 +524,22 @@ def _cad_gantry_bracket_stiffness_n_m(
     # What it can stand for, part by part:
     # - bearings: already in the drive chain's idler and motor-shaft term, so counted twice;
     # - the bracket's screws and clamped faces to the frame, motor and X beam: inside the station's
-    #   port stiffness for an explicit-joint asset (manifest "joint_model": "explicit"), so counted
-    #   twice there, and missing from a fused CAD asset;
-    # - the extrusion side of those frame and X-beam joints (2020 T-slot lip flexure under the
-    #   T-nut, T-nut bearing and thread): real compliance that no part of the model represents (the
-    #   explicit assets hold the extrusion rigid). Modelling it needs the extrusion profile with its
-    #   slot lips and the T-nut meshed as bodies under each bracket's screws.
-    # It is kept, also for all-explicit kits, because dropping it sets that last compliance to zero,
-    # which is no better sourced than this ceiling; replace both with the modelled T-slot joint.
-    # (For the record, dropping it for all-explicit kits, tried 2026-11-29, moved the Monolith,
-    # Siboor and VzBot shaper predictions up 0.3-1.4 %; measurements are a held-out check only.)
+    #   port stiffness for an explicit-joint asset (manifest "joint_model": "explicit"), missing from a
+    #   fused CAD asset;
+    # - the extrusion side of the frame and X-beam joints (2020 T-slot lip flexure under the T-nut):
+    #   modelled per screw by printsim.fea.tslot_joint (an HFS5-2020 Tet10 unit cell) in stations
+    #   whose every mate is modelled (manifest "mate_joint_model": "tslot_fe",
+    #   cad_recipes/_gantry_kit_explicit.py), and nowhere else.
+    # So the ceiling is dropped when every station read above carries "mate_joint_model": "tslot_fe",
+    # and kept for any other kit (a fused station, or a mate still held rigid such as a CF tube X beam).
+    from printsim.cad_assets.registry import get_hardware_asset_manifest
+
+    all_mates_modelled = all(
+        str((get_hardware_asset_manifest("gantry_brackets", stations[k]) or {}).get("mate_joint_model") or "") == "tslot_fe"
+        for k in loaded_k
+    )
+    if all_mates_modelled:
+        return float(k_cad_scaled), station_stiffs_n_mm
     k_ceil = (12.0e6 if is_awd else 8.0e6) * bolt_factor
     k_eff = (k_cad_scaled * k_ceil) / max(k_cad_scaled + k_ceil, 1e-9)
     return float(k_eff), station_stiffs_n_mm

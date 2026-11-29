@@ -80,6 +80,9 @@ _ALIASES = {
     440.8: "unidentified_hw",  # one small part on the right rear motor mount, outside the plates
 }
 _FUSED_REAR = {48930.9: ("2WD-AB电机座-装配", "B电机座"), 48667.2: ("2WD-AB电机座-装配", "A电机座")}
+# The STEP draws no T-nuts (the Siboor BOM lists "M5 Post-install T-nut" without a size); the LDO
+# drop-in M5 2020 T-nut of the Monolith STEP, 13 mm long, is taken. A stated input.
+TNUT_SOURCE = "stated: Siboor STEP has no T-nuts (BOM: M5 post-install T-nut); LDO drop-in M5 2020 T-nut, 13 mm, from the Monolith STEP"
 _BODY = re.compile(r"(滑车-[左右]|电机座|电机滑块|电机盖(-带缺口)?|前惰轮|电机座【B版本】-[左右])$")
 
 
@@ -186,9 +189,9 @@ def _xy(asset_id: str, group: str, left: bool) -> Station:
     sgn = 1.0 if left else -1.0
     return Station(
         asset_id=asset_id, step=STEP, to_asset=_transform(0.0 if left else -390.0, -183.6),
-        is_body=lambda leaf: False, classify=classify, solids=_group_solids(group, left),
-        port0=PortDef((0.0, -14.0, -14.0), from_solids=("MGN9H",), label="MGN9H Y-rail carriage (steel)"),
-        port1=PortDef((32.0 * sgn, 0.0, 0.0), from_solids=("HFS5",), label="X beam (HFS5-2020-330 extrusion)"),
+        is_body=lambda leaf: False, classify=classify, tnut_source_if_not_in_cad=TNUT_SOURCE, solids=_group_solids(group, left),
+        port0=PortDef((0.0, -14.0, -14.0), from_solids=("MGN9H",), label="MGN9H Y-rail carriage (steel)", mate_rigid_adequate=True),
+        port1=PortDef((32.0 * sgn, 0.0, 0.0), from_solids=("HFS5",), label="X beam (HFS5-2020-330 extrusion)", tslot=True),
         mesh_mm=THIN_PART_MESH_MM,
     )
 
@@ -197,9 +200,9 @@ def _motor_corner(asset_id: str, group: str, left: bool, shift_y: float, port1_m
     sgn = 1.0 if left else -1.0
     return Station(
         asset_id=asset_id, step=STEP, to_asset=_transform(0.0 if left else -390.0, shift_y),
-        is_body=lambda leaf: False, classify=classify, solids=_group_solids(group, left, with_extrusions=True),
-        port0=PortDef((0.0, 0.0, 0.0), from_solids=("HFS5",), label="frame extrusions (HFS5-2020 Y and rear X)"),
-        port1=PortDef((port1_mm[0] * sgn, port1_mm[1], 0.0), from_solids=("4248电机",), shaft_axis=(0.0, 0.0, 1.0),
+        is_body=lambda leaf: False, classify=classify, tnut_source_if_not_in_cad=TNUT_SOURCE, solids=_group_solids(group, left, with_extrusions=True),
+        port0=PortDef((0.0, 0.0, 0.0), from_solids=("HFS5",), label="frame extrusions (HFS5-2020 Y and rear X)", tslot=True),
+        port1=PortDef((port1_mm[0] * sgn, port1_mm[1], 0.0), from_solids=("4248电机",), shaft_axis=(0.0, 0.0, 1.0), mate_rigid_adequate=True,
                       shaft_point_mm=(shaft_xy[0] * sgn, shaft_xy[1], 0.0),
                       label="motor can + shaft (rigid; shaft bending and bearings are in the drive-train model)"),
     )
@@ -209,9 +212,9 @@ def _idler(asset_id: str, left: bool) -> Station:
     sgn = 1.0 if left else -1.0
     return Station(
         asset_id=asset_id, step=STEP, to_asset=_transform(0.0 if left else -390.0, 10.0),
-        is_body=lambda leaf: False, classify=classify, solids=_group_solids("2WD前惰轮-装配", left, with_extrusions=True),
-        port0=PortDef((0.0, 18.0, 0.0), from_solids=("HFS5",), label="frame Y extrusion (HFS5-2020-370)"),
-        port1=PortDef((18.0 * sgn, 12.0, 0.0), from_solids=("非标轴承柱",),
+        is_body=lambda leaf: False, classify=classify, tnut_source_if_not_in_cad=TNUT_SOURCE, solids=_group_solids("2WD前惰轮-装配", left, with_extrusions=True),
+        port0=PortDef((0.0, 18.0, 0.0), from_solids=("HFS5",), label="frame Y extrusion (HFS5-2020-370)", tslot=True),
+        port1=PortDef((18.0 * sgn, 12.0, 0.0), from_solids=("非标轴承柱",), mate_rigid_adequate=True,
                       label="idler bearing post, clamped between the plates (rigid; post bending and bearings are in the drive-train model)"),
         ports_between_bodies=True,
     )

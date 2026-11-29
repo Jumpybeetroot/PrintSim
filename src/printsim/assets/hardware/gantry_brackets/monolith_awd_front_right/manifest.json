@@ -5,7 +5,7 @@
   "name": "LDO Monolith CNC 6061 Front-Right Drive (AWD 9mm)",
   "source_cad": "front_right.step",
   "source_url": "https://cad.onshape.com/documents/739b76283701789caa9999c7/w/434ca8ef5e541eb4a503de27",
-  "baked_at": "2026-11-29T05:24:17Z",
+  "baked_at": "2026-11-29T14:31:31Z",
   "reference_material_id": "aluminum_6061_t6",
   "reference_youngs_modulus_pa": 68900000000.0,
   "reference_density_kg_m3": 2700.0,
@@ -17,7 +17,7 @@
   "num_dofs": 107691,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.012855,
+  "rigid_body_max_freq_hz": 0.013098,
   "mass_kg": 0.111624,
   "com_mm": [
     -21.4605,
@@ -35,22 +35,22 @@
     0.0
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 191530.791,
-    "ky": 122397.246,
-    "kz": 61096.491
+    "kx": 72708.301,
+    "ky": 52767.942,
+    "kz": 14492.0
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 57083.982,
-    "kry": 60929.189,
-    "krz": 53379.492
+    "krx": 30566.494,
+    "kry": 15702.236,
+    "krz": 32828.165
   },
   "fixed_interface_freqs_hz": [
-    12568.36,
-    13855.51,
-    15340.61,
-    17273.89,
-    19919.2,
-    21369.16
+    10317.53,
+    12324.63,
+    14198.86,
+    15636.01,
+    17215.27,
+    18013.56
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 21982,
@@ -165,7 +165,21 @@
         "shank": {
           "from": "VT9-FRA",
           "to": "port0",
-          "length_mm": 9.7
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            774248.0,
+            115361.0,
+            138245.0
+          ],
+          "k_local_nm_per_rad": [
+            8682.0,
+            7935.0,
+            28597.0
+          ]
         }
       },
       {
@@ -190,7 +204,21 @@
         "shank": {
           "from": "VT9-FRA",
           "to": "port0",
-          "length_mm": 9.7
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            774248.0,
+            115361.0,
+            138245.0
+          ],
+          "k_local_nm_per_rad": [
+            8682.0,
+            7935.0,
+            28597.0
+          ]
         }
       },
       {
@@ -255,7 +283,21 @@
         "shank": {
           "from": "VT9-FRB",
           "to": "port0",
-          "length_mm": 9.7
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            774248.0,
+            115361.0,
+            138245.0
+          ],
+          "k_local_nm_per_rad": [
+            8682.0,
+            7935.0,
+            28597.0
+          ]
         }
       },
       {
@@ -316,7 +358,21 @@
         "shank": {
           "from": "VT9-FRB",
           "to": "port0",
-          "length_mm": 9.7
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            774248.0,
+            115361.0,
+            138245.0
+          ],
+          "k_local_nm_per_rad": [
+            8682.0,
+            7935.0,
+            28597.0
+          ]
         }
       },
       {
@@ -441,10 +497,19 @@
       "body_roughness_rms_um": 2.0,
       "rigid_seat_k_n_per_mm": 10000000.0
     },
+    "tslot_joints": {
+      "port0": {
+        "tnut_length_mm": 13.0,
+        "tnut_length_source": "T-nut solids in the CAD",
+        "model": "printsim.fea.tslot_joint (HFS5-2020 Tet10 unit cell, local slot compliance)",
+        "lip_mesh_mm": 0.5
+      }
+    },
     "mates": {
       "port0": "frame Y 2020 extrusion",
       "port1": "NEMA17 can + shaft (rigid; shaft bending and bearings are in the drive-train model)",
       "treatment": "rigid bodies; see cad_recipes/_gantry_kit_explicit.py for what that covers and leaves out"
     }
-  }
+  },
+  "mate_joint_model": "tslot_fe"
 }

@@ -5,7 +5,7 @@
   "name": "Siboor CNC 6061 XY-Joint Right (AWD)",
   "source_cad": "Voron-Trident-CNC-Gantry v1.stp",
   "source_url": "https://github.com/GKD-Team/Voron-Trident-CNC-Gantry",
-  "baked_at": "2026-11-29T06:16:55Z",
+  "baked_at": "2026-11-29T14:43:07Z",
   "reference_material_id": "aluminum_6061_t6",
   "reference_youngs_modulus_pa": 68900000000.0,
   "reference_density_kg_m3": 2700.0,
@@ -17,7 +17,7 @@
   "num_dofs": 137430,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.012661,
+  "rigid_body_max_freq_hz": 0.012776,
   "mass_kg": 0.052832,
   "com_mm": [
     -27.8352,
@@ -35,22 +35,22 @@
     0.0
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 2417.757,
-    "ky": 8358.847,
-    "kz": 2775.654
+    "kx": 2402.461,
+    "ky": 7781.945,
+    "kz": 2720.848
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 2615.728,
-    "kry": 884.739,
-    "krz": 8813.646
+    "krx": 2183.844,
+    "kry": 865.405,
+    "krz": 7275.09
   },
   "fixed_interface_freqs_hz": [
-    5435.89,
-    6700.89,
-    12484.88,
-    12718.7,
-    16289.36,
-    17743.77
+    4751.6,
+    6115.64,
+    8386.13,
+    11589.1,
+    11835.9,
+    14773.86
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 21992,
@@ -139,7 +139,21 @@
         "shank": {
           "from": "Y\u6ed1\u8f66-\u53f3_2",
           "to": "port1",
-          "length_mm": 13.7
+          "length_mm": 13.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port1",
+          "k_local_n_per_mm": [
+            146180.0,
+            974631.0,
+            169567.0
+          ],
+          "k_local_nm_per_rad": [
+            13763.0,
+            12274.0,
+            43778.0
+          ]
         }
       },
       {
@@ -164,7 +178,21 @@
         "shank": {
           "from": "Y\u6ed1\u8f66-\u53f3_2",
           "to": "port1",
-          "length_mm": 13.7
+          "length_mm": 13.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port1",
+          "k_local_n_per_mm": [
+            146180.0,
+            974631.0,
+            169567.0
+          ],
+          "k_local_nm_per_rad": [
+            13763.0,
+            12274.0,
+            43778.0
+          ]
         }
       },
       {
@@ -189,7 +217,21 @@
         "shank": {
           "from": "Y\u6ed1\u8f66-\u53f3",
           "to": "port1",
-          "length_mm": 11.7
+          "length_mm": 11.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port1",
+          "k_local_n_per_mm": [
+            131715.0,
+            888941.0,
+            155132.0
+          ],
+          "k_local_nm_per_rad": [
+            10689.0,
+            10900.0,
+            36734.0
+          ]
         }
       },
       {
@@ -451,10 +493,19 @@
       "body_roughness_rms_um": 2.0,
       "rigid_seat_k_n_per_mm": 10000000.0
     },
+    "tslot_joints": {
+      "port1": {
+        "tnut_length_mm": 13.0,
+        "tnut_length_source": "stated: Siboor STEP has no T-nuts (BOM: M5 post-install T-nut); LDO drop-in M5 2020 T-nut, 13 mm, from the Monolith STEP",
+        "model": "printsim.fea.tslot_joint (HFS5-2020 Tet10 unit cell, local slot compliance)",
+        "lip_mesh_mm": 0.5
+      }
+    },
     "mates": {
       "port0": "MGN9H Y-rail carriage (steel)",
       "port1": "X beam (HFS5-2020-330 extrusion)",
       "treatment": "rigid bodies; see cad_recipes/_gantry_kit_explicit.py for what that covers and leaves out"
     }
-  }
+  },
+  "mate_joint_model": "tslot_fe"
 }

@@ -48,16 +48,23 @@ the next reader does not have to rediscover it):
   ``y_car_*`` to ``y_rail_car_*``), so they are neither repeated nor lost.
 * Motor (NEMA17 can, steel/aluminium housing, its pilot boss in the plate) and shaft: rigid,
   for the reason given under ``RIGID_SEAT_K_N_PER_M``.
-* Frame extrusion and X beam (hollow 6063 2020, about as stiff as the bracket): the contact
-  patch is still right, but a rigid box overstates the extrusion's local compliance under the
-  T-nuts (slot-lip bending and the T-nut's own bearing). The builder models those beams with
-  beam elements, which carry global bending and torsion but no slot-lip deformation. The
-  builder's XY-joint seam compliances (``fea/components.py::xy_joint_bolted_seam_compliances``,
-  applied in ``geometry/_builder_gantry.py::_assemble_xy_joint_with_bolted_seams``) do contain
-  an extrusion-side term (``e_base1 = E_xbeam``, ``t_base1 = 6 mm``), but lumped with the
-  bracket-side and surface terms that this bake now models; keeping it for an explicit asset
-  counts the interface twice. No factor is added here for the slot lips; it is reported as a
-  modelling gap.
+* Frame extrusion and X beam (hollow 6063 2020, about as stiff as the bracket): held rigid as a
+  body, but a screw that threads into one through a T-nut (``PortDef.tslot``) joins it through the
+  slot's local stiffness, computed from the HFS5-2020 section by ``printsim.fea.tslot_joint`` (Tet10
+  unit cell: lip tops inside the screw's pressure cone and lip undersides over the T-nut held as one
+  body, the section's own beam stiffness removed by a second solve with the whole slice rigid). Per
+  M5 drop-in T-nut and a 7.5 mm clamped zone that is about 138 kN/mm along the screw, 115 kN/mm
+  across the slot, 774 kN/mm along the extrusion and 8-9 kN*m/rad in rocking, against about
+  5800 kN/mm for the screw's contact patch, so the slot lips are the soft part of these joints. The
+  extrusion's global bending and torsion stay with the builder's beam elements. The builder's
+  XY-joint seam compliances (``fea/components.py::xy_joint_bolted_seam_compliances``, applied in
+  ``geometry/_builder_gantry.py::_assemble_xy_joint_with_bolted_seams``) lump the same interface and
+  count it twice for an explicit asset.
+* CF tube X beam (VzBot): rigid, which overstates the tube wall under the clamp screws; a station
+  with such a mate does not get ``"mate_joint_model": "tslot_fe"``.
+* A station whose every mate is a T-slot joint or adequately rigid (``PortDef.mate_rigid_adequate``)
+  is marked ``"mate_joint_model": "tslot_fe"``; the drive chain then drops its unsourced bracket
+  ceiling for a kit made only of such stations (``schema/overrides.py``).
 """
 
 from __future__ import annotations
@@ -101,6 +108,7 @@ RIGID_SEAT_K_N_PER_M = 1.0e10
 DEFAULT_MESH_MM = 1.8
 THIN_PART_MESH_MM = 1.3
 CATEGORY = "gantry_brackets"
+TSLOT_LIP_MESH_MM = 0.5  # unit-cell lip mesh: 0.7 -> 0.5 mm moves every term by <= 3 %
 SHAFT_RADIUS_MM = 3.0  # a 5 mm motor or idler shaft, with tessellation margin
 BOSS_RADIUS_MM = 12.0  # NEMA17 pilot boss, 22 mm diameter, with margin
 
@@ -133,6 +141,16 @@ class PortDef:
     # (centre_mm, axis, radius_mm, half_length_mm) each; they hold radially, and along and about
     # the axis when ``seats_hold_axial_and_spin``
     bore_seats: list = field(default_factory=list)
+    # The port is 2020 T-slot extrusion (frame member or X beam): a screw threading into it through
+    # a T-nut joins it through the slot's local stiffness (``printsim.fea.tslot_joint``), not rigidly.
+    # The T-nut's length is read from T-nut solids in the CAD where there are any; this is the value
+    # used where the CAD draws none.
+    tslot: bool = False
+    tnut_length_mm_if_not_in_cad: float = 13.0
+    # Rigid is an adequate model of this mate: a hardened-steel rail carriage (its ball contacts are
+    # the builder's Hertzian rail spring), or a motor or idler axle (shaft bending and bearings are in
+    # the drive-train model). False for an extrusion without ``tslot``, a CF tube, a gantry corner.
+    mate_rigid_adequate: bool = False
 
 
 # What a CAD solid is, for ``Station.classify``
@@ -163,6 +181,8 @@ class Station:
     # surface nodes within this of a port's volume touch it; True: one voxel, as between bodies
     # (a CAD that draws clearance pockets around a mate); False keeps 0.3 mm
     port_touch_by_voxel: bool = False
+    # where the T-nut length used when the CAD draws none comes from (stated in the manifest)
+    tnut_source_if_not_in_cad: str = ""
     # leaf -> nominal screw diameter (mm) when the CAD models threads (the measured shank then
     # reads the thread, not the size); None measures it
     nominal_d_mm: Callable[[str], float | None] | None = None
@@ -295,10 +315,15 @@ def collect(st: Station, body_roughness_m: float = MACHINED_AL_RMS_ROUGHNESS_M):
     bearings: list[tuple[str, np.ndarray]] = []
     port_boxes: dict[int, list[Box]] = {0: list(st.port0.boxes_mm), 1: list(st.port1.boxes_mm)}
     names_seen: dict[str, int] = {}
+    tnut_lengths: list[float] = []
     for path, solid in pairs:
         if not st.path_filter(path):
             continue
         leaf = _leaf(path)
+        if "t-nut" in leaf.lower() or "t_nut" in leaf.lower():
+            v_tn = np.asarray(_tess(solid, 0.3).vertices, dtype=float)
+            if len(v_tn):
+                tnut_lengths.append(float(np.ptp(v_tn, axis=0).max()))
         kind = (st.classify(leaf) if st.classify else None) or _default_kind(st, leaf)
         for k, pdef in ((0, st.port0), (1, st.port1)):
             if pdef.from_solids and any(f.lower() in path.lower() for f in pdef.from_solids):
@@ -402,7 +427,41 @@ def collect(st: Station, body_roughness_m: float = MACHINED_AL_RMS_ROUGHNESS_M):
                 k_axial_n_per_m=RIGID_SEAT_K_N_PER_M if pdef.seats_hold_axial_and_spin else 0.0,
                 k_twist_nm_per_rad=RIGID_SEAT_K_N_PER_M * 1e-4 if pdef.seats_hold_axial_and_spin else 0.0,
             ))
+    st._tnut_lengths_mm = tnut_lengths  # read by bake()
     return bodies, bolts, ports, seats, spacers
+
+
+def _tslot_port_joint(port: RigidPort, tnut_half_length_mm: float):
+    """``f(cone_radius_mm, axis, point_mm) -> 6x6`` for ``build_explicit_assembly(port_joints=...)``."""
+    from printsim.fea.tslot_joint import tslot_joint_stiffness_isolated
+
+    def k6(cone_radius_mm: float, axis: np.ndarray, point_mm: np.ndarray) -> np.ndarray:
+        # the extrusion the screw is in: the port volume nearest the clamp point; its axis is its long side
+        p = np.asarray(point_mm, dtype=float)
+
+        def dist(box):
+            lo = np.array([b[0] for b in box])
+            hi = np.array([b[1] for b in box])
+            return float(np.linalg.norm(np.maximum(0.0, np.maximum(lo - p, p - hi))))
+
+        box = min(port.boxes_mm, key=dist)
+        ext = np.array([b[1] - b[0] for b in box])
+        x_axis = np.eye(3)[int(np.argmax(ext))]
+        z_axis = np.asarray(axis, dtype=float) / np.linalg.norm(axis)
+        x_axis = x_axis - (x_axis @ z_axis) * z_axis
+        x_axis /= np.linalg.norm(x_axis)
+        y_axis = np.cross(z_axis, x_axis)
+        # the clamped zone on the slot face cannot be wider than the 20 mm face
+        r = float(np.clip(round(2.0 * min(cone_radius_mm, 10.0)) / 2.0, 3.5, 10.0))
+        res = tslot_joint_stiffness_isolated(r, round(2.0 * tnut_half_length_mm) / 2.0, h_lip_mm=TSLOT_LIP_MESH_MM,
+                                             cache_dir=str(REPO_ROOT / ".cache" / "tslot_joint"))
+        R = np.column_stack([x_axis, y_axis, z_axis])
+        T = np.zeros((6, 6))
+        T[:3, :3] = R
+        T[3:, 3:] = R
+        return T @ res.k_local @ T.T
+
+    return k6
 
 
 def bake(st: Station, out_root: Path | None = None, joint: JointInputs | None = None,
@@ -412,15 +471,37 @@ def bake(st: Station, out_root: Path | None = None, joint: JointInputs | None = 
     root = Path(out_root) if out_root is not None else ASSETS_ROOT
     bodies, bolts, ports, seats, spacers = collect(st, body_roughness_m)
     joint = joint or kit_joint_inputs()
+    tnut = getattr(st, "_tnut_lengths_mm", [])
+    port_joints = {}
+    tslot_info = {}
+    for k, pdef in ((0, st.port0), (1, st.port1)):
+        if not pdef.tslot:
+            continue
+        length = float(np.median(tnut)) if tnut else pdef.tnut_length_mm_if_not_in_cad
+        port_joints[f"port{k}"] = _tslot_port_joint(ports[k], 0.5 * length)
+        tslot_info[f"port{k}"] = {
+            "tnut_length_mm": round(length, 2),
+            "tnut_length_source": "T-nut solids in the CAD" if tnut else (st.tnut_source_if_not_in_cad or "stated input"),
+            "model": "printsim.fea.tslot_joint (HFS5-2020 Tet10 unit cell, local slot compliance)",
+            "lip_mesh_mm": TSLOT_LIP_MESH_MM,
+        }
     res = build_explicit_assembly(
         bodies, bolts, ports, mesh_size_mm=mesh_mm or st.mesh_mm, joint=joint, n_modes=6, name=st.asset_id,
         seats=seats, spacers=spacers, ports_between_bodies=st.ports_between_bodies,
         tip_port_margin_mm=st.tip_port_margin_mm,
         port_touch_tol_mm=float(np.clip((mesh_mm or st.mesh_mm) * 0.62, 0.75, 3.20)) if st.port_touch_by_voxel else None,
+        port_joints=port_joints or None,
     )
     tracked = ASSETS_ROOT / CATEGORY / st.asset_id
     base = json.loads((tracked / "manifest.json").read_text(encoding="utf-8"))
     base.pop("stiffness_note", None)
+    base.pop("mate_joint_model", None)
+    if tslot_info:
+        res.report["tslot_joints"] = tslot_info
+        # every mate of the station is either a rigid steel part or a T-slot joint modelled here
+        mates_modelled = all(p.tslot or p.mate_rigid_adequate for p in (st.port0, st.port1))
+        if mates_modelled:
+            base["mate_joint_model"] = "tslot_fe"
     res.report["mates"] = {
         "port0": st.port0.label, "port1": st.port1.label,
         "treatment": "rigid bodies; see cad_recipes/_gantry_kit_explicit.py for what that covers and leaves out",

@@ -169,7 +169,7 @@ def _xy(side: str, sgn: float, sub: str, block: str) -> Station:
     return Station(
         asset_id=aid, step=PARTS_PKL, to_asset=_shifted(origin), is_body=lambda leaf: False, classify=classify, nominal_d_mm=nominal_d_mm, tip_port_margin_mm=0.0, port_touch_by_voxel=True,
         solids=_solids((GANTRY + sub, GANTRY + block, GANTRY + "CF_square_tube/tube_end", GANTRY + "CF_square_tube/CF_tube"), sgn),
-        port0=PortDef(p0, from_solids=(block,), label="MGN12H Y-rail carriage (steel)"),
+        port0=PortDef(p0, from_solids=(block,), label="MGN12H Y-rail carriage (steel)", mate_rigid_adequate=True),
         port1=PortDef(p1, from_solids=("CF_tube_440mm", "tube_end"), label="20x20x1 CF tube end with its tube_end plug (rigid)"),
         ports_between_bodies=True, mesh_mm=THIN_PART_MESH_MM,
     )
@@ -208,8 +208,8 @@ def _rear(side: str, sgn: float, sub: str) -> Station:
     return Station(
         asset_id=aid, step=PARTS_PKL, to_asset=_shifted(origin), is_body=lambda leaf: False, classify=classify, nominal_d_mm=nominal_d_mm, tip_port_margin_mm=0.0, port_touch_by_voxel=True,
         solids=_solids((prefix,)),
-        port0=PortDef(p0, boxes_mm=_frame_boxes(sgn, "rear"), label="frame top-ring extrusions"),
-        port1=PortDef(p1, from_solids=("NEMA17",), shaft_axis=(0.0, 0.0, 1.0), shaft_point_mm=(sx, sy, 0.0),
+        port0=PortDef(p0, boxes_mm=_frame_boxes(sgn, "rear"), label="frame top-ring extrusions", tslot=True),
+        port1=PortDef(p1, from_solids=("NEMA17",), shaft_axis=(0.0, 0.0, 1.0), mate_rigid_adequate=True, shaft_point_mm=(sx, sy, 0.0),
                       label="NEMA17 can + shaft (rigid; shaft bending and bearings are in the drive-train model)"),
     )
 
@@ -223,8 +223,8 @@ def _awd_front(side: str, sgn: float, sub: str) -> Station:
     return Station(
         asset_id=aid, step=PARTS_PKL, to_asset=_shifted(origin), is_body=lambda leaf: False, classify=classify, nominal_d_mm=nominal_d_mm, tip_port_margin_mm=0.0, port_touch_by_voxel=True,
         solids=_solids((prefix,)),
-        port0=PortDef(p0, boxes_mm=_frame_boxes(sgn, "front"), label="frame top-ring extrusions"),
-        port1=PortDef(p1, from_solids=("NEMA17",), shaft_axis=(0.0, 0.0, 1.0), shaft_point_mm=(sx, sy, 0.0),
+        port0=PortDef(p0, boxes_mm=_frame_boxes(sgn, "front"), label="frame top-ring extrusions", tslot=True),
+        port1=PortDef(p1, from_solids=("NEMA17",), shaft_axis=(0.0, 0.0, 1.0), mate_rigid_adequate=True, shaft_point_mm=(sx, sy, 0.0),
                       label="second NEMA17 can + shaft (rigid; shaft bending and bearings are in the drive-train model)"),
     )
 
@@ -251,8 +251,8 @@ def _2wd_front(side: str, sgn: float, sub: str) -> Station:
     return Station(
         asset_id=aid, step=PARTS_PKL, to_asset=_shifted(origin), is_body=lambda leaf: False, classify=classify, nominal_d_mm=nominal_d_mm, tip_port_margin_mm=0.0, port_touch_by_voxel=True,
         solids=_solids((prefix,)),
-        port0=PortDef(p0, boxes_mm=_frame_boxes(sgn, "front"), label="frame top-ring extrusions"),
-        port1=PortDef(p1, from_solids=("shoulder_bolt", "Idler_Pulley"), bore_seats=seats, seats_hold_axial_and_spin=True,
+        port0=PortDef(p0, boxes_mm=_frame_boxes(sgn, "front"), label="frame top-ring extrusions", tslot=True),
+        port1=PortDef(p1, from_solids=("shoulder_bolt", "Idler_Pulley"), bore_seats=seats, seats_hold_axial_and_spin=True, mate_rigid_adequate=True,
                       label="two 20T idlers on shoulder bolts, seated in both plates (rigid; axle bending and bearings are in the drive-train model)"),
     )
 

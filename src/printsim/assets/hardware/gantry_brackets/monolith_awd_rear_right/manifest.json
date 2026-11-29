@@ -5,7 +5,7 @@
   "name": "LDO Monolith CNC 6061 Rear-Right Drive (AWD 9mm)",
   "source_cad": "rear_right.step",
   "source_url": "https://cad.onshape.com/documents/739b76283701789caa9999c7/w/434ca8ef5e541eb4a503de27",
-  "baked_at": "2026-11-29T05:29:11Z",
+  "baked_at": "2026-11-29T14:33:14Z",
   "reference_material_id": "aluminum_6061_t6",
   "reference_youngs_modulus_pa": 68900000000.0,
   "reference_density_kg_m3": 2700.0,
@@ -17,7 +17,7 @@
   "num_dofs": 211116,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.014377,
+  "rigid_body_max_freq_hz": 0.012816,
   "mass_kg": 0.20623,
   "com_mm": [
     -49.1952,
@@ -35,22 +35,22 @@
     0.0
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 774718.821,
-    "ky": 407203.982,
-    "kz": 163648.684
+    "kx": 421772.194,
+    "ky": 241153.78,
+    "kz": 96624.847
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 110032.553,
-    "kry": 262463.887,
-    "krz": 315905.572
+    "krx": 59238.061,
+    "kry": 166059.045,
+    "krz": 200887.619
   },
   "fixed_interface_freqs_hz": [
-    1130.09,
-    1564.09,
-    1895.62,
-    4309.81,
-    4508.43,
-    4605.75
+    1127.81,
+    1531.59,
+    1877.63,
+    3694.51,
+    4380.15,
+    4437.35
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 21976,
@@ -179,7 +179,21 @@
         "shank": {
           "from": "VT9-RRA",
           "to": "port0",
-          "length_mm": 9.7
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            115361.0,
+            774248.0,
+            138245.0
+          ],
+          "k_local_nm_per_rad": [
+            7935.0,
+            8682.0,
+            28597.0
+          ]
         }
       },
       {
@@ -238,7 +252,21 @@
         "shank": {
           "from": "VT9-RRA",
           "to": "port0",
-          "length_mm": 9.7
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            115361.0,
+            774248.0,
+            138245.0
+          ],
+          "k_local_nm_per_rad": [
+            7935.0,
+            8682.0,
+            28597.0
+          ]
         }
       },
       {
@@ -263,7 +291,21 @@
         "shank": {
           "from": "VT9-RRA",
           "to": "port0",
-          "length_mm": 9.7
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            774248.0,
+            115361.0,
+            138245.0
+          ],
+          "k_local_nm_per_rad": [
+            8682.0,
+            7935.0,
+            28597.0
+          ]
         }
       },
       {
@@ -314,7 +356,21 @@
         "shank": {
           "from": "VT9-RRA",
           "to": "port0",
-          "length_mm": 9.7
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            774248.0,
+            115361.0,
+            138245.0
+          ],
+          "k_local_nm_per_rad": [
+            8682.0,
+            7935.0,
+            28597.0
+          ]
         }
       },
       {
@@ -385,7 +441,21 @@
         "shank": {
           "from": "VT9-RRB",
           "to": "port0",
-          "length_mm": 9.7
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            774248.0,
+            115361.0,
+            138245.0
+          ],
+          "k_local_nm_per_rad": [
+            8682.0,
+            7935.0,
+            28597.0
+          ]
         }
       },
       {
@@ -410,7 +480,21 @@
         "shank": {
           "from": "VT9-RRB",
           "to": "port0",
-          "length_mm": 9.7
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            115361.0,
+            774248.0,
+            138245.0
+          ],
+          "k_local_nm_per_rad": [
+            7935.0,
+            8682.0,
+            28597.0
+          ]
         }
       },
       {
@@ -461,7 +545,21 @@
         "shank": {
           "from": "VT9-RRB",
           "to": "port0",
-          "length_mm": 9.7
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            774248.0,
+            115361.0,
+            138245.0
+          ],
+          "k_local_nm_per_rad": [
+            8682.0,
+            7935.0,
+            28597.0
+          ]
         }
       },
       {
@@ -486,7 +584,21 @@
         "shank": {
           "from": "VT9-RRB",
           "to": "port0",
-          "length_mm": 9.7
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            115361.0,
+            774248.0,
+            138245.0
+          ],
+          "k_local_nm_per_rad": [
+            7935.0,
+            8682.0,
+            28597.0
+          ]
         }
       },
       {
@@ -612,10 +724,19 @@
       "body_roughness_rms_um": 2.0,
       "rigid_seat_k_n_per_mm": 10000000.0
     },
+    "tslot_joints": {
+      "port0": {
+        "tnut_length_mm": 13.0,
+        "tnut_length_source": "T-nut solids in the CAD",
+        "model": "printsim.fea.tslot_joint (HFS5-2020 Tet10 unit cell, local slot compliance)",
+        "lip_mesh_mm": 0.5
+      }
+    },
     "mates": {
       "port0": "frame corner: Y and rear X 2020 extrusions",
       "port1": "NEMA17 can + shaft (rigid; shaft bending and bearings are in the drive-train model)",
       "treatment": "rigid bodies; see cad_recipes/_gantry_kit_explicit.py for what that covers and leaves out"
     }
-  }
+  },
+  "mate_joint_model": "tslot_fe"
 }

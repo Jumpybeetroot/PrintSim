@@ -499,12 +499,70 @@ class _Model:
         G = np.hstack([a[1], -b[1]])
         self.blocks.append((np.concatenate([a[0], b[0]]), G.T @ k6 @ G))
 
+    def connect_multi(self, anchors: list[tuple[np.ndarray, np.ndarray]], k: np.ndarray) -> None:
+        """A stiffness ``k`` (6n x 6n) on the 6-DOF motions of ``n`` anchors."""
+        sizes = [a[1].shape[1] for a in anchors]
+        G = np.zeros((6 * len(anchors), sum(sizes)))
+        col = 0
+        for i, (a, n) in enumerate(zip(anchors, sizes)):
+            G[6 * i : 6 * i + 6, col : col + n] = a[1]
+            col += n
+        self.blocks.append((np.concatenate([a[0] for a in anchors]), G.T @ k @ G))
+
     def connect_beam(self, a: tuple[np.ndarray, np.ndarray], b: tuple[np.ndarray, np.ndarray], k12: np.ndarray) -> None:
         na, nb = a[1].shape[1], b[1].shape[1]
         G = np.zeros((12, na + nb))
         G[:6, :na] = a[1]
         G[6:, na:] = b[1]
         self.blocks.append((np.concatenate([a[0], b[0]]), G.T @ k12 @ G))
+
+
+def _rigid_transfer(r_m: np.ndarray) -> np.ndarray:
+    """6x6 map from the 6-DOF motion at a point to the motion ``r_m`` away on the same rigid body."""
+    S = np.eye(6)
+    S[:3, 3:] = -_skew(np.asarray(r_m, dtype=float))
+    return S
+
+
+def _to_local(k6: np.ndarray, axis: np.ndarray) -> np.ndarray:
+    from printsim.fea.bolted_joint import local_frame
+
+    R = local_frame(axis)
+    T = np.zeros((6, 6))
+    T[:3, :3] = R
+    T[3:, 3:] = R
+    return T.T @ k6 @ T
+
+
+def _clamp_node_block(anc_h, k12, x_thread_mm, anc_c, k_c, anc_p, k_u, x_j_mm):
+    """Condense a rigid clamp node J at ``x_j``: the shank joins the head anchor to J (its thread end
+    at ``x_thread`` rides on J), the contact patch ``k_c`` joins the clamped body to J, ``k_u`` joins
+    J to the port. Returns the block on the remaining anchors (head, [contact], port) and them."""
+    S = _rigid_transfer((np.asarray(x_thread_mm, dtype=float) - np.asarray(x_j_mm, dtype=float)) * 1e-3)
+    anchors = [anc_h] + ([anc_c] if anc_c is not None else []) + [anc_p]
+    n = len(anchors) + 1  # J last
+    K = np.zeros((6 * n, 6 * n))
+    iH, iJ, iP = 0, n - 1, n - 2
+    iC = 1 if anc_c is not None else None
+
+    def sl(i: int) -> slice:
+        return slice(6 * i, 6 * i + 6)
+
+    K[sl(iH), sl(iH)] += k12[:6, :6]
+    K[sl(iH), sl(iJ)] += k12[:6, 6:] @ S
+    K[sl(iJ), sl(iH)] += S.T @ k12[6:, :6]
+    K[sl(iJ), sl(iJ)] += S.T @ k12[6:, 6:] @ S
+    for i_other, k6 in ((iC, k_c), (iP, k_u)):
+        if i_other is None:
+            continue
+        K[sl(i_other), sl(i_other)] += k6
+        K[sl(iJ), sl(iJ)] += k6
+        K[sl(i_other), sl(iJ)] -= k6
+        K[sl(iJ), sl(i_other)] -= k6
+    o = np.r_[0 : 6 * (n - 1)]
+    j = np.r_[6 * (n - 1) : 6 * n]
+    Kc = K[np.ix_(o, o)] - K[np.ix_(o, j)] @ np.linalg.solve(K[np.ix_(j, j)], K[np.ix_(j, o)])
+    return 0.5 * (Kc + Kc.T), anchors
 
 
 def _port_for_point(ports: list[RigidPort], point_mm: np.ndarray, margin_mm: float = 0.5) -> str | None:
@@ -528,6 +586,7 @@ def build_explicit_assembly(
     ports_between_bodies: bool = False,
     tip_port_margin_mm: float = 0.5,
     port_touch_tol_mm: float | None = None,
+    port_joints: dict[str, Any] | None = None,
 ) -> ExplicitAssemblyResult:
     """Mesh the bodies, join them at the bolts, and reduce to a two-port superelement.
 
@@ -535,6 +594,10 @@ def build_explicit_assembly(
     bodies) are optional; without them the result is the bolts-only model. With
     ``ports_between_bodies`` a rigid port that a screw passes through between two of the bodies it
     clamps (an idler post held between two plates) gets a contact patch on each side.
+    ``port_joints`` maps a port name to ``f(cone_radius_mm, axis, point_mm) -> 6x6`` (global axes, SI,
+    about ``point_mm``): the local stiffness of the mate where a screw threads into it (a T-nut in an
+    extrusion slot, ``printsim.fea.tslot_joint``). Such a screw's contact patch and shank then end on
+    a rigid clamp node that joins the port through that stiffness, instead of on the rigid port.
     """
     from scipy import sparse
     from scipy.spatial import cKDTree
@@ -620,6 +683,8 @@ def build_explicit_assembly(
                     interfaces.append((b, mid_port, float(s_in.max()) if len(s_in) else b_in - 0.25))
         if tip_port is not None:
             interfaces.append((stack[-1][0], tip_port, stack[-1][2] + 0.25))
+        via_joint = bool(port_joints) and tip_port is not None and tip_port in port_joints
+        joint_contact: dict[str, Any] | None = None
         for a, b, s_c in interfaces:
             x_c = head + s_c * axis
             r_cone = min(pressure_cone_radius_m(bolt.bearing_d_mm * 1e-3, s_c * 1e-3) * 1e3, 2.0 * bolt.bearing_d_mm)
@@ -633,7 +698,10 @@ def build_explicit_assembly(
             if anc_a is None or anc_b is None:
                 entry["contacts"].append({"between": [a, b], "skipped": "no mesh nodes in the clamped zone"})
                 continue
-            model.connect(anc_a, anc_b, rotate_6dof_to_global(k_local, axis))
+            if via_joint and b == tip_port and joint_contact is None:
+                joint_contact = {"anchor": anc_a, "k": rotate_6dof_to_global(k_local, axis), "x_c": x_c, "r_cone": r_cone}
+            else:
+                model.connect(anc_a, anc_b, rotate_6dof_to_global(k_local, axis))
             model.links.append((a, b))
             entry["contacts"].append({"between": [a, b], "s_mm": round(s_c, 1), "cone_radius_mm": round(r_cone, 2), "k_normal_n_per_mm": round(float(k_local[2, 2]) * 1e-3, 0)})
 
@@ -646,7 +714,26 @@ def build_explicit_assembly(
         if joint.include_shanks and (thread_owner != head_owner or len(stack) > 1):
             anc_h = model.anchor(head_owner, x_head, axis, 0.5 * bolt.bearing_d_mm + 0.5 * voxel_mm, voxel_mm)
             anc_t = model.anchor(thread_owner, x_thread, axis, 1.5 * bolt.d_mm + 0.5 * voxel_mm, 1.5 * voxel_mm)
-            if anc_h is not None and anc_t is not None and free_len > 1.0:
+            if anc_h is not None and anc_t is not None and free_len > 1.0 and via_joint:
+                k12 = rotate_6dof_to_global(bolt_beam_stiffness(free_len * 1e-3, bolt.d_mm * 1e-3), axis)
+                x_j = joint_contact["x_c"] if joint_contact else head + (stack[-1][2] + 0.25) * axis
+                r_cone_j = joint_contact["r_cone"] if joint_contact else 0.5 * bolt.bearing_d_mm
+                k_u = np.asarray(port_joints[tip_port](r_cone_j, axis, x_j), dtype=float)
+                anc_p = model.anchor(tip_port, x_j, axis, 0.0, 0.0)
+                block, anchors = _clamp_node_block(
+                    anc_h, k12, x_thread, joint_contact["anchor"] if joint_contact else None,
+                    joint_contact["k"] if joint_contact else None, anc_p, k_u, x_j,
+                )
+                model.connect_multi(anchors, block)
+                model.links.append((head_owner, thread_owner))
+                entry["shank"] = {"from": head_owner, "to": thread_owner, "length_mm": round(free_len, 1), "via": "port_joint"}
+                k_u_loc = np.diag(_to_local(k_u, axis))
+                entry["port_joint"] = {
+                    "port": tip_port,
+                    "k_local_n_per_mm": [round(float(v) * 1e-3, 0) for v in k_u_loc[:3]],
+                    "k_local_nm_per_rad": [round(float(v), 0) for v in k_u_loc[3:]],
+                }
+            elif anc_h is not None and anc_t is not None and free_len > 1.0:
                 k12 = rotate_6dof_to_global(bolt_beam_stiffness(free_len * 1e-3, bolt.d_mm * 1e-3), axis)
                 model.connect_beam(anc_h, anc_t, k12)
                 model.links.append((head_owner, thread_owner))

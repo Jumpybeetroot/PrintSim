@@ -5,7 +5,7 @@
   "name": "Siboor CNC 6061 Rear-Left Drive (2WD)",
   "source_cad": "Voron-Trident-CNC-Gantry v1.stp",
   "source_url": "https://github.com/GKD-Team/Voron-Trident-CNC-Gantry",
-  "baked_at": "2026-11-29T06:11:12Z",
+  "baked_at": "2026-11-29T14:42:12Z",
   "reference_material_id": "aluminum_6061_t6",
   "reference_youngs_modulus_pa": 68900000000.0,
   "reference_density_kg_m3": 2700.0,
@@ -17,7 +17,7 @@
   "num_dofs": 210879,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.010475,
+  "rigid_body_max_freq_hz": 0.011113,
   "mass_kg": 0.20108,
   "com_mm": [
     48.096,
@@ -35,22 +35,22 @@
     0.0
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 549161.485,
-    "ky": 267858.53,
-    "kz": 118521.039
+    "kx": 331240.882,
+    "ky": 139580.685,
+    "kz": 88482.293
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 103231.471,
-    "kry": 286009.878,
-    "krz": 311724.785
+    "krx": 52146.169,
+    "kry": 210735.137,
+    "krz": 196956.656
   },
   "fixed_interface_freqs_hz": [
-    2001.74,
-    2261.09,
-    2731.59,
-    5835.4,
-    8933.57,
-    12208.2
+    2001.5,
+    2261.03,
+    2730.14,
+    5834.05,
+    8808.03,
+    9147.94
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 23982,
@@ -467,7 +467,21 @@
         "shank": {
           "from": "B\u7535\u673a\u5ea7_2",
           "to": "port0",
-          "length_mm": 11.7
+          "length_mm": 11.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            888941.0,
+            131715.0,
+            155132.0
+          ],
+          "k_local_nm_per_rad": [
+            10900.0,
+            10689.0,
+            36734.0
+          ]
         }
       },
       {
@@ -492,7 +506,21 @@
         "shank": {
           "from": "B\u7535\u673a\u5ea7_2",
           "to": "port0",
-          "length_mm": 11.7
+          "length_mm": 11.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            888941.0,
+            131715.0,
+            155132.0
+          ],
+          "k_local_nm_per_rad": [
+            10900.0,
+            10689.0,
+            36734.0
+          ]
         }
       },
       {
@@ -517,7 +545,21 @@
         "shank": {
           "from": "B\u7535\u673a\u5ea7_2",
           "to": "port0",
-          "length_mm": 11.7
+          "length_mm": 11.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            131715.0,
+            888941.0,
+            155132.0
+          ],
+          "k_local_nm_per_rad": [
+            10689.0,
+            10900.0,
+            36734.0
+          ]
         }
       },
       {
@@ -542,7 +584,21 @@
         "shank": {
           "from": "B\u7535\u673a\u5ea7_2",
           "to": "port0",
-          "length_mm": 11.7
+          "length_mm": 11.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            131715.0,
+            888941.0,
+            155132.0
+          ],
+          "k_local_nm_per_rad": [
+            10689.0,
+            10900.0,
+            36734.0
+          ]
         }
       },
       {
@@ -567,7 +623,21 @@
         "shank": {
           "from": "B\u7535\u673a\u5ea7",
           "to": "port0",
-          "length_mm": 11.7
+          "length_mm": 11.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            888941.0,
+            131715.0,
+            155132.0
+          ],
+          "k_local_nm_per_rad": [
+            10900.0,
+            10689.0,
+            36734.0
+          ]
         }
       },
       {
@@ -592,7 +662,21 @@
         "shank": {
           "from": "B\u7535\u673a\u5ea7",
           "to": "port0",
-          "length_mm": 11.7
+          "length_mm": 11.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            131715.0,
+            888941.0,
+            155132.0
+          ],
+          "k_local_nm_per_rad": [
+            10689.0,
+            10900.0,
+            36734.0
+          ]
         }
       },
       {
@@ -617,7 +701,21 @@
         "shank": {
           "from": "B\u7535\u673a\u5ea7",
           "to": "port0",
-          "length_mm": 11.7
+          "length_mm": 11.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            131715.0,
+            888941.0,
+            155132.0
+          ],
+          "k_local_nm_per_rad": [
+            10689.0,
+            10900.0,
+            36734.0
+          ]
         }
       },
       {
@@ -642,7 +740,21 @@
         "shank": {
           "from": "B\u7535\u673a\u5ea7",
           "to": "port0",
-          "length_mm": 11.7
+          "length_mm": 11.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            888941.0,
+            131715.0,
+            155132.0
+          ],
+          "k_local_nm_per_rad": [
+            10900.0,
+            10689.0,
+            36734.0
+          ]
         }
       }
     ],
@@ -701,10 +813,19 @@
       "body_roughness_rms_um": 2.0,
       "rigid_seat_k_n_per_mm": 10000000.0
     },
+    "tslot_joints": {
+      "port0": {
+        "tnut_length_mm": 13.0,
+        "tnut_length_source": "stated: Siboor STEP has no T-nuts (BOM: M5 post-install T-nut); LDO drop-in M5 2020 T-nut, 13 mm, from the Monolith STEP",
+        "model": "printsim.fea.tslot_joint (HFS5-2020 Tet10 unit cell, local slot compliance)",
+        "lip_mesh_mm": 0.5
+      }
+    },
     "mates": {
       "port0": "frame extrusions (HFS5-2020 Y and rear X)",
       "port1": "motor can + shaft (rigid; shaft bending and bearings are in the drive-train model)",
       "treatment": "rigid bodies; see cad_recipes/_gantry_kit_explicit.py for what that covers and leaves out"
     }
-  }
+  },
+  "mate_joint_model": "tslot_fe"
 }

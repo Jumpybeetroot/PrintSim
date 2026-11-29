@@ -5,7 +5,7 @@
   "name": "VzBot 330 Rear-Left Motor Mount + Tensioner",
   "source_cad": "Vz-330_v1.2.zip / Vz-330_WEB v2.step",
   "source_url": "https://github.com/VzBoT3D/VzBoT-Vz330/tree/master/CAD/Full%20Printer",
-  "baked_at": "2026-11-29T06:22:09Z",
+  "baked_at": "2026-11-29T14:52:15Z",
   "reference_material_id": "aluminum_6061_t6",
   "reference_youngs_modulus_pa": 68900000000.0,
   "reference_density_kg_m3": 2700.0,
@@ -17,7 +17,7 @@
   "num_dofs": 100050,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.016636,
+  "rigid_body_max_freq_hz": 0.016802,
   "mass_kg": 0.088536,
   "com_mm": [
     28.6159,
@@ -35,22 +35,22 @@
     -2.0
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 97738.136,
-    "ky": 121578.221,
-    "kz": 71267.78
+    "kx": 67041.657,
+    "ky": 89793.273,
+    "kz": 52356.843
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 21417.697,
-    "kry": 25906.719,
-    "krz": 109285.353
+    "krx": 17120.094,
+    "kry": 21986.474,
+    "krz": 73455.112
   },
   "fixed_interface_freqs_hz": [
-    8589.94,
-    10077.69,
-    15832.74,
-    17076.97,
-    17608.08,
-    19275.13
+    8548.29,
+    8697.44,
+    10364.33,
+    12755.92,
+    14931.2,
+    15381.48
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 21975,
@@ -159,7 +159,21 @@
         "shank": {
           "from": "X_motor_mount_part_A",
           "to": "port0",
-          "length_mm": 7.7
+          "length_mm": 7.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            593891.0,
+            83471.0,
+            112851.0
+          ],
+          "k_local_nm_per_rad": [
+            5391.0,
+            4994.0,
+            19299.0
+          ]
         }
       },
       {
@@ -194,7 +208,21 @@
         "shank": {
           "from": "Motor_plate",
           "to": "port0",
-          "length_mm": 8.7
+          "length_mm": 8.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            144945.0,
+            960185.0,
+            169040.0
+          ],
+          "k_local_nm_per_rad": [
+            13611.0,
+            12198.0,
+            43498.0
+          ]
         }
       },
       {
@@ -359,7 +387,21 @@
         "shank": {
           "from": "X_motor_mount_part_A",
           "to": "port0",
-          "length_mm": 6.6
+          "length_mm": 6.6,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            81437.0,
+            584885.0,
+            112353.0
+          ],
+          "k_local_nm_per_rad": [
+            4906.0,
+            4930.0,
+            18774.0
+          ]
         }
       },
       {
@@ -384,7 +426,21 @@
         "shank": {
           "from": "X_motor_mount_part_B__top_",
           "to": "port0",
-          "length_mm": 9.7
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            654821.0,
+            97151.0,
+            123342.0
+          ],
+          "k_local_nm_per_rad": [
+            7102.0,
+            5824.0,
+            22992.0
+          ]
         }
       },
       {
@@ -409,7 +465,21 @@
         "shank": {
           "from": "X_motor_mount_part_B__top_",
           "to": "port0",
-          "length_mm": 9.7
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            97151.0,
+            654821.0,
+            123342.0
+          ],
+          "k_local_nm_per_rad": [
+            5824.0,
+            7102.0,
+            22992.0
+          ]
         }
       },
       {
@@ -434,7 +504,21 @@
         "shank": {
           "from": "X_motor_mount_part_B__top_",
           "to": "port0",
-          "length_mm": 9.7
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            97151.0,
+            654821.0,
+            123342.0
+          ],
+          "k_local_nm_per_rad": [
+            5824.0,
+            7102.0,
+            22992.0
+          ]
         }
       },
       {
@@ -459,7 +543,21 @@
         "shank": {
           "from": "X_motor_mount_part_A",
           "to": "port0",
-          "length_mm": 6.6
+          "length_mm": 6.6,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            81437.0,
+            584885.0,
+            112353.0
+          ],
+          "k_local_nm_per_rad": [
+            4906.0,
+            4930.0,
+            18774.0
+          ]
         }
       }
     ],
@@ -483,10 +581,19 @@
       "body_roughness_rms_um": 2.0,
       "rigid_seat_k_n_per_mm": 10000000.0
     },
+    "tslot_joints": {
+      "port0": {
+        "tnut_length_mm": 10.25,
+        "tnut_length_source": "T-nut solids in the CAD",
+        "model": "printsim.fea.tslot_joint (HFS5-2020 Tet10 unit cell, local slot compliance)",
+        "lip_mesh_mm": 0.5
+      }
+    },
     "mates": {
       "port0": "frame top-ring extrusions",
       "port1": "NEMA17 can + shaft (rigid; shaft bending and bearings are in the drive-train model)",
       "treatment": "rigid bodies; see cad_recipes/_gantry_kit_explicit.py for what that covers and leaves out"
     }
-  }
+  },
+  "mate_joint_model": "tslot_fe"
 }

@@ -78,10 +78,10 @@ def xy_station(asset_id: str, step: Path, sgn: float, shift_x_mm: float) -> Stat
         step=step,
         to_asset=shifted((shift_x_mm, -23.5, 0.0)),
         is_body=is_ldo_body,
-        port0=PortDef((18.0 * sgn, -18.5, 0.0), from_solids=("MGN9H",), label="MGN9H Y-rail carriage (steel)"),
+        port0=PortDef((18.0 * sgn, -18.5, 0.0), from_solids=("MGN9H",), label="MGN9H Y-rail carriage (steel)", mate_rigid_adequate=True),
         port1=PortDef((45.0 * sgn, 0.0, 0.0),
                       boxes_mm=[(beam, (-EXT_HALF_MM, EXT_HALF_MM), (-EXT_HALF_MM, EXT_HALF_MM))],
-                      label="X beam (2020 extrusion end)"),
+                      label="X beam (2020 extrusion end)", tslot=True),
         mesh_mm=THIN_PART_MESH_MM,
     )
 
@@ -112,10 +112,10 @@ def corner_station(asset_id: str, step: Path, shift: tuple[float, float, float],
         step=step,
         to_asset=shifted(shift),
         is_body=is_ldo_body,
-        port0=PortDef((0.0, 0.0, 0.0), boxes_mm=boxes,
+        port0=PortDef((0.0, 0.0, 0.0), boxes_mm=boxes, tslot=True,
                       label="frame corner: Y and rear X 2020 extrusions" if rear else "frame Y 2020 extrusion"),
         port1=PortDef(port1_mm, from_solids=("NEMA17", "Stepper") if motor else idler_solids,
-                      shaft_axis=(0.0, 0.0, 1.0),
+                      shaft_axis=(0.0, 0.0, 1.0), mate_rigid_adequate=True,
                       label="NEMA17 can + shaft (rigid; shaft bending and bearings are in the drive-train model)"
                       if motor else "idler shaft stack (rigid; shaft bending and bearings are in the drive-train model)"),
     )
@@ -137,7 +137,7 @@ STATIONS: dict[str, Station] = {
         step=LDO / "Z_joint" / "LDO_Milled_V2_9mm_S_FT.step",
         to_asset=shifted((-195.0, 195.0, 0.0)),
         is_body=is_ldo_body,
-        port0=PortDef((0.0, 20.0, 37.0), from_solids=("MGN9H",), label="MGN9H Z-rail carriage (steel)"),
+        port0=PortDef((0.0, 20.0, 37.0), from_solids=("MGN9H",), label="MGN9H Z-rail carriage (steel)", mate_rigid_adequate=True),
         # gantry corner under V29-ZSA (x -10..10, y 20..39 in this frame), up to its seat at z = 19,
         # including the M5x4 spacer the M5x40 clamps
         port1=PortDef((0.0, 30.0, 20.0), boxes_mm=[((-15.0, 15.0), (18.0, 45.0), (-10.0, 19.0))],

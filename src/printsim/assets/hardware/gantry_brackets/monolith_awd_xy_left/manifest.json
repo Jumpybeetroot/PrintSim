@@ -5,7 +5,7 @@
   "name": "LDO Monolith CNC 6061 XY-Joint Left (AWD 9mm)",
   "source_cad": "xy_left.step",
   "source_url": "https://cad.onshape.com/documents/739b76283701789caa9999c7/w/434ca8ef5e541eb4a503de27",
-  "baked_at": "2026-11-29T05:02:22Z",
+  "baked_at": "2026-11-29T14:30:17Z",
   "reference_material_id": "aluminum_6061_t6",
   "reference_youngs_modulus_pa": 68900000000.0,
   "reference_density_kg_m3": 2700.0,
@@ -17,7 +17,7 @@
   "num_dofs": 123180,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.017854,
+  "rigid_body_max_freq_hz": 0.017773,
   "mass_kg": 0.045556,
   "com_mm": [
     32.2629,
@@ -35,22 +35,22 @@
     0.0
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 31129.944,
-    "ky": 14796.982,
-    "kz": 10478.159
+    "kx": 27417.17,
+    "ky": 12356.407,
+    "kz": 9818.535
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 20971.965,
-    "kry": 9320.81,
-    "krz": 7885.096
+    "krx": 8331.511,
+    "kry": 8183.658,
+    "krz": 7114.517
   },
   "fixed_interface_freqs_hz": [
-    7134.73,
-    12507.57,
-    13797.24,
-    19050.74,
-    21465.84,
-    22532.47
+    6921.62,
+    10010.15,
+    10731.87,
+    14100.5,
+    14929.16,
+    18304.67
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 21982,
@@ -236,7 +236,21 @@
         "shank": {
           "from": "VC9-JLB",
           "to": "port1",
-          "length_mm": 9.7
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port1",
+          "k_local_n_per_mm": [
+            115361.0,
+            774248.0,
+            138245.0
+          ],
+          "k_local_nm_per_rad": [
+            7935.0,
+            8682.0,
+            28597.0
+          ]
         }
       },
       {
@@ -306,7 +320,21 @@
         "shank": {
           "from": "VC9-JLA",
           "to": "port1",
-          "length_mm": 9.7
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port1",
+          "k_local_n_per_mm": [
+            115361.0,
+            774248.0,
+            138245.0
+          ],
+          "k_local_nm_per_rad": [
+            7935.0,
+            8682.0,
+            28597.0
+          ]
         }
       },
       {
@@ -382,7 +410,21 @@
         "shank": {
           "from": "VC9-JLA",
           "to": "port1",
-          "length_mm": 9.7
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port1",
+          "k_local_n_per_mm": [
+            115361.0,
+            774248.0,
+            138245.0
+          ],
+          "k_local_nm_per_rad": [
+            7935.0,
+            8682.0,
+            28597.0
+          ]
         }
       },
       {
@@ -471,10 +513,19 @@
       "body_roughness_rms_um": 2.0,
       "rigid_seat_k_n_per_mm": 10000000.0
     },
+    "tslot_joints": {
+      "port1": {
+        "tnut_length_mm": 13.0,
+        "tnut_length_source": "T-nut solids in the CAD",
+        "model": "printsim.fea.tslot_joint (HFS5-2020 Tet10 unit cell, local slot compliance)",
+        "lip_mesh_mm": 0.5
+      }
+    },
     "mates": {
       "port0": "MGN9H Y-rail carriage (steel)",
       "port1": "X beam (2020 extrusion end)",
       "treatment": "rigid bodies; see cad_recipes/_gantry_kit_explicit.py for what that covers and leaves out"
     }
-  }
+  },
+  "mate_joint_model": "tslot_fe"
 }

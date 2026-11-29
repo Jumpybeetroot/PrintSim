@@ -5,7 +5,7 @@
   "name": "Siboor CNC 6061 Front-Right Idler (2WD)",
   "source_cad": "Voron-Trident-CNC-Gantry v1.stp",
   "source_url": "https://github.com/GKD-Team/Voron-Trident-CNC-Gantry",
-  "baked_at": "2026-11-29T06:15:33Z",
+  "baked_at": "2026-11-29T14:47:59Z",
   "reference_material_id": "aluminum_6061_t6",
   "reference_youngs_modulus_pa": 68900000000.0,
   "reference_density_kg_m3": 2700.0,
@@ -17,7 +17,7 @@
   "num_dofs": 42135,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.013763,
+  "rigid_body_max_freq_hz": 0.013853,
   "mass_kg": 0.040365,
   "com_mm": [
     -4.0484,
@@ -35,22 +35,22 @@
     0.0
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 114073.405,
-    "ky": 72363.733,
-    "kz": 52237.783
+    "kx": 68008.482,
+    "ky": 66109.732,
+    "kz": 26479.502
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 23373.634,
-    "kry": 31179.939,
-    "krz": 3340.938
+    "krx": 29820.6,
+    "kry": 15166.925,
+    "krz": 5420.576
   },
   "fixed_interface_freqs_hz": [
-    25050.86,
-    25660.0,
-    35435.45,
-    36817.34,
-    37454.88,
-    38295.0
+    14730.65,
+    15121.46,
+    20787.43,
+    21369.92,
+    23579.62,
+    24198.91
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 21992,
@@ -131,8 +131,8 @@
               "A\u524d\u60f0\u8f6e_2",
               "port1"
             ],
-            "s_mm": 6.5,
-            "cone_radius_mm": 8.72,
+            "s_mm": 4.0,
+            "cone_radius_mm": 7.29,
             "k_normal_n_per_mm": 2114853.0
           },
           {
@@ -140,7 +140,7 @@
               "A\u524d\u60f0\u8f6e",
               "port1"
             ],
-            "s_mm": 31.5,
+            "s_mm": 33.9,
             "cone_radius_mm": 19.88,
             "k_normal_n_per_mm": 2114853.0
           }
@@ -174,7 +174,21 @@
         "shank": {
           "from": "A\u524d\u60f0\u8f6e_2",
           "to": "port0",
-          "length_mm": 11.7
+          "length_mm": 11.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            854704.0,
+            127547.0,
+            150307.0
+          ],
+          "k_local_nm_per_rad": [
+            10322.0,
+            9499.0,
+            33976.0
+          ]
         }
       },
       {
@@ -199,7 +213,21 @@
         "shank": {
           "from": "A\u524d\u60f0\u8f6e_2",
           "to": "port0",
-          "length_mm": 11.7
+          "length_mm": 11.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            854704.0,
+            127547.0,
+            150307.0
+          ],
+          "k_local_nm_per_rad": [
+            10322.0,
+            9499.0,
+            33976.0
+          ]
         }
       },
       {
@@ -224,7 +252,21 @@
         "shank": {
           "from": "A\u524d\u60f0\u8f6e",
           "to": "port0",
-          "length_mm": 11.7
+          "length_mm": 11.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            888941.0,
+            131715.0,
+            155132.0
+          ],
+          "k_local_nm_per_rad": [
+            10900.0,
+            10689.0,
+            36734.0
+          ]
         }
       },
       {
@@ -249,7 +291,21 @@
         "shank": {
           "from": "A\u524d\u60f0\u8f6e",
           "to": "port0",
-          "length_mm": 11.7
+          "length_mm": 11.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            888941.0,
+            131715.0,
+            155132.0
+          ],
+          "k_local_nm_per_rad": [
+            10900.0,
+            10689.0,
+            36734.0
+          ]
         }
       }
     ],
@@ -273,10 +329,19 @@
       "body_roughness_rms_um": 2.0,
       "rigid_seat_k_n_per_mm": 10000000.0
     },
+    "tslot_joints": {
+      "port0": {
+        "tnut_length_mm": 13.0,
+        "tnut_length_source": "stated: Siboor STEP has no T-nuts (BOM: M5 post-install T-nut); LDO drop-in M5 2020 T-nut, 13 mm, from the Monolith STEP",
+        "model": "printsim.fea.tslot_joint (HFS5-2020 Tet10 unit cell, local slot compliance)",
+        "lip_mesh_mm": 0.5
+      }
+    },
     "mates": {
       "port0": "frame Y extrusion (HFS5-2020-370)",
       "port1": "idler bearing post, clamped between the plates (rigid; post bending and bearings are in the drive-train model)",
       "treatment": "rigid bodies; see cad_recipes/_gantry_kit_explicit.py for what that covers and leaves out"
     }
-  }
+  },
+  "mate_joint_model": "tslot_fe"
 }

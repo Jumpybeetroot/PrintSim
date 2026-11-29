@@ -202,3 +202,97 @@ def test_a_port_may_be_several_volumes() -> None:
     assert _port_for_point([corner], np.array([50.0, -50.0, 5.0])) is None  # between them
 
 
+
+
+def test_clamp_node_puts_the_port_joint_in_series_with_contact_and_shank() -> None:
+    """Pull the head and the clamped body together along the screw against a fixed port: the clamp
+    node carries contact and shank in parallel, then the port joint in series."""
+    from printsim.cad_assets.explicit_assembly import _clamp_node_block
+
+    axis = np.array([0.0, 0.0, 1.0])
+    k_c = rotate_6dof_to_global(contact_patch_stiffness(5900.0, 2.56e-6, 0.33, 0.006, 0.0025), axis)
+    k12 = rotate_6dof_to_global(bolt_beam_stiffness(0.010, 0.005), axis)
+    k_u = np.diag([4e8, 9e7, 1.2e8, 6e3, 7e3, 2.4e4])
+    x_j = np.array([0.0, 0.0, 10.0])
+    x_t = np.array([0.0, 0.0, 14.0])
+    eye = (np.arange(0), np.eye(6))  # anchors are only used for their transforms here
+    block, anchors = _clamp_node_block(eye, k12, x_t, eye, k_c, eye, k_u, x_j)
+    assert len(anchors) == 3 and block.shape == (18, 18)
+    # head and body move together by u along z, port fixed: k = 1 / (1 / (k_c + k_shank_axial) + 1 / k_u)
+    u = np.zeros(18)
+    u[2] = u[8] = 1.0
+    k_axial_shank = k12[2, 2]
+    k_expect = 1.0 / (1.0 / (k_c[2, 2] + k_axial_shank) + 1.0 / k_u[2, 2])
+    assert float(u @ block @ u) == pytest.approx(k_expect, rel=1e-9)
+    # a rigid motion of the whole joint strains nothing (head anchor at the shank's head end, 10 mm
+    # above the thread end; contact and port anchors at the clamp node)
+    from printsim.cad_assets.explicit_assembly import _rigid_transfer
+
+    x_h = x_t - 10.0 * axis
+    for v in np.eye(6):
+        q = np.concatenate([_rigid_transfer(x_h * 1e-3) @ v, _rigid_transfer(x_j * 1e-3) @ v, _rigid_transfer(x_j * 1e-3) @ v])
+        assert np.linalg.norm(block @ q) < 1e-9 * np.abs(block).max()
+
+
+def test_tslot_unit_cell_is_positive_and_stiffens_with_a_larger_clamped_zone(tmp_path) -> None:
+    """The local slot stiffness is positive definite, and a wider clamped zone (pressure cone) with a
+    longer T-nut gives a stiffer joint in every direction (monotonic physical check)."""
+    from printsim.fea.tet_fem import is_tet_fea_available
+
+    if not is_tet_fea_available():
+        pytest.skip("needs --extra tetfea (gmsh, scikit-fem)")
+    from printsim.fea.tslot_joint import tslot_joint_stiffness_isolated
+
+    small = tslot_joint_stiffness_isolated(5.0, 5.0, stub_length_mm=60.0, h_lip_mm=1.0, cache_dir=str(tmp_path))
+    large = tslot_joint_stiffness_isolated(8.0, 6.5, stub_length_mm=60.0, h_lip_mm=1.0, cache_dir=str(tmp_path))
+    for res in (small, large):
+        assert np.all(np.linalg.eigvalsh(res.k_local) > 0.0)
+        np.testing.assert_allclose(res.k_local, res.k_local.T, rtol=1e-9, atol=1e-9 * np.abs(res.k_local).max())
+    assert np.all(np.diag(large.k_local) > np.diag(small.k_local))
+    # the local joint is softer than the whole clamped stub it sits in (the section's own stiffness removed)
+    assert np.all(np.diag(small.k_local)[:3] > 0.0)
+
+
+@pytest.mark.parametrize("asset_id", sorted(a for a in CNC_EXPLICIT if not a.startswith("monolith_v24")))
+def test_screws_into_a_tslot_mate_go_through_the_slot_joint(asset_id: str) -> None:
+    m = _manifest(asset_id)
+    rep = m["explicit_joint_report"]
+    tslot_ports = set(rep.get("tslot_joints", {}))
+    for j in rep["joints"]:
+        to = (j.get("shank") or {}).get("to")
+        if to in tslot_ports:
+            assert j.get("port_joint", {}).get("port") == to, j["bolt"]
+            assert (j.get("shank") or {}).get("via") == "port_joint"
+    vzbot_tube = asset_id.startswith("vzbot_330_xy")
+    assert (m.get("mate_joint_model") == "tslot_fe") is (not vzbot_tube), asset_id
+
+
+def test_drive_chain_bracket_ceiling_is_dropped_only_when_every_mate_is_modelled(monkeypatch) -> None:
+    """The unsourced 8 / 12 MN/m ceiling stands for joint compliance an all-modelled kit already
+    carries (screws, contact faces, T-slot lips); with every station "mate_joint_model": "tslot_fe" the
+    drive chain takes the CAD series-parallel stiffness as it is, otherwise the ceiling stays in series."""
+    from pathlib import Path
+
+    from printsim.schema import PrinterSpec
+    from printsim.schema.overrides import _cad_gantry_bracket_stiffness_n_m
+    import printsim.cad_assets.registry as registry
+
+    spec = PrinterSpec.from_yaml(Path(__file__).resolve().parents[1] / "examples" / "voron_monolith_awd.yaml")
+    kit = spec.resolve_effective_gantry_hardware_kit()
+    k, st = _cad_gantry_bracket_stiffness_n_m(spec, kit)
+    kr, kf, kxy = (st[s] * 1e3 for s in ("rear_left", "front_left", "xy_left"))
+    k_series = 1.0 / (1.0 / (2.0 * kr + 2.0 * kf) + 1.0 / (2.0 * kxy))  # AWD: 4 corners in parallel, 2 joints
+    assert k == pytest.approx(k_series, rel=1e-3)
+
+    real = registry.get_hardware_asset_manifest
+
+    def not_modelled(category, asset_id):
+        m = dict(real(category, asset_id) or {})
+        m.pop("mate_joint_model", None)
+        return m
+
+    monkeypatch.setattr(registry, "get_hardware_asset_manifest", not_modelled)
+    k_kept, _ = _cad_gantry_bracket_stiffness_n_m(spec, kit)
+    k_ceil = 12.0e6
+    assert k_kept == pytest.approx(k_series * k_ceil / (k_series + k_ceil), rel=1e-3)
+    assert k_kept < k

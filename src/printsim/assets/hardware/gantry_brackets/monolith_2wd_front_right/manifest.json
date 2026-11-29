@@ -5,7 +5,7 @@
   "name": "LDO Monolith CNC 6061 Front-Right Idler (2WD 9mm)",
   "source_cad": "LDO_2WD_VT_9mm.step",
   "source_url": "https://github.com/Monolith3D/LDO_Monolith_Gantry_Kits",
-  "baked_at": "2026-11-29T05:23:24Z",
+  "baked_at": "2026-11-29T14:34:37Z",
   "reference_material_id": "aluminum_6061_t6",
   "reference_youngs_modulus_pa": 68900000000.0,
   "reference_density_kg_m3": 2700.0,
@@ -17,7 +17,7 @@
   "num_dofs": 66432,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.013369,
+  "rigid_body_max_freq_hz": 0.013199,
   "mass_kg": 0.066165,
   "com_mm": [
     -10.4973,
@@ -35,22 +35,22 @@
     0.0
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 82358.717,
-    "ky": 140198.676,
-    "kz": 17431.064
+    "kx": 44261.463,
+    "ky": 76467.674,
+    "kz": 10189.57
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 61194.154,
-    "kry": 48097.121,
-    "krz": 17573.858
+    "krx": 35507.748,
+    "kry": 14511.302,
+    "krz": 14889.506
   },
   "fixed_interface_freqs_hz": [
-    9129.03,
-    11936.2,
-    12598.19,
-    19269.79,
-    19551.07,
-    22609.49
+    7307.62,
+    9451.61,
+    11555.44,
+    13851.46,
+    14608.96,
+    17241.82
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 21984,
@@ -139,7 +139,21 @@
         "shank": {
           "from": "VT9-FIA",
           "to": "port0",
-          "length_mm": 9.7
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            774248.0,
+            115361.0,
+            138245.0
+          ],
+          "k_local_nm_per_rad": [
+            8682.0,
+            7935.0,
+            28597.0
+          ]
         }
       },
       {
@@ -164,7 +178,21 @@
         "shank": {
           "from": "VT9-FIB",
           "to": "port0",
-          "length_mm": 9.7
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            774248.0,
+            115361.0,
+            138245.0
+          ],
+          "k_local_nm_per_rad": [
+            8682.0,
+            7935.0,
+            28597.0
+          ]
         }
       },
       {
@@ -189,7 +217,21 @@
         "shank": {
           "from": "VT9-FIA",
           "to": "port0",
-          "length_mm": 9.7
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            774248.0,
+            115361.0,
+            138245.0
+          ],
+          "k_local_nm_per_rad": [
+            8682.0,
+            7935.0,
+            28597.0
+          ]
         }
       },
       {
@@ -214,7 +256,21 @@
         "shank": {
           "from": "VT9-FIB",
           "to": "port0",
-          "length_mm": 9.7
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            774248.0,
+            115361.0,
+            138245.0
+          ],
+          "k_local_nm_per_rad": [
+            8682.0,
+            7935.0,
+            28597.0
+          ]
         }
       },
       {
@@ -324,10 +380,19 @@
       "body_roughness_rms_um": 2.0,
       "rigid_seat_k_n_per_mm": 10000000.0
     },
+    "tslot_joints": {
+      "port0": {
+        "tnut_length_mm": 13.0,
+        "tnut_length_source": "T-nut solids in the CAD",
+        "model": "printsim.fea.tslot_joint (HFS5-2020 Tet10 unit cell, local slot compliance)",
+        "lip_mesh_mm": 0.5
+      }
+    },
     "mates": {
       "port0": "frame Y 2020 extrusion",
       "port1": "D5x36 idler pin in two F695 seats (rigid; pin bending and bearings are in the drive-train model)",
       "treatment": "rigid bodies; see cad_recipes/_gantry_kit_explicit.py for what that covers and leaves out"
     }
-  }
+  },
+  "mate_joint_model": "tslot_fe"
 }

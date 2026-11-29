@@ -42,9 +42,9 @@ def idler_station(asset_id: str, step: Path, shift, port1_mm) -> Station:
         step=step,
         to_asset=shifted(shift),
         is_body=is_ldo_body,
-        port0=PortDef((0.0, 18.0, 0.0), boxes_mm=[y_extrusion_box(+1.0)], label="frame Y 2020 extrusion"),
+        port0=PortDef((0.0, 18.0, 0.0), boxes_mm=[y_extrusion_box(+1.0)], label="frame Y 2020 extrusion", tslot=True),
         port1=PortDef(port1_mm, from_solids=("D5x36mm_pin",), shaft_axis=(0.0, 0.0, 1.0),
-                      seats_hold_axial_and_spin=True,
+                      seats_hold_axial_and_spin=True, mate_rigid_adequate=True,
                       label="D5x36 idler pin in two F695 seats (rigid; pin bending and bearings are in the drive-train model)"),
     )
 
