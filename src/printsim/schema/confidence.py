@@ -128,15 +128,19 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
             "trust_pct": 84,
             "basis": (
                 "Official STEP CAD (micreathonn/Microwaved-Bowden-Toolhead MBT_Chube_V1.STEP) exact "
-                "geometry & 75.3k-elem Tet4 FEA calibration (3,499 X / 2,611 Y N/mm, 2,990 N/mm "
-                "harmonic mean in SLM Al 6061-T6/AlSi10Mg; scales to Ti-6Al-4V or polymers by E ratio): "
+                "geometry & 75.4k-elem Tet4 model of the chassis held by its CAD screws (4x M3 into the MGN12H "
+                "block, 6x M3 through the flange into the Chube) through roughness-limited contact patches and "
+                "steel shanks on rigid carriage and hotend bodies, no factor or pre-scale (7,229 X / 3,708 Y N/mm "
+                "at the hotend seat in Al 6061-T6/AlSi10Mg; scales to Ti-6Al-4V or polymers by E ratio): "
                 "Main_Body (~56.5 g SLM Al), integrated 6× M3 Ø18 mm PCD Chube conduction mount at "
                 "Port 1 [0, -12.76, +27.50] mm, LDO MGN12H (48.3 g), Monolith SLM belt clamp (6.6 g Al / "
                 "19.7 g 316L SS), Beacon RevH, and ECAS/screws = 135 g on-rail excl. hotend (-38.5 mm nozzle drop)."
             ),
             "caveat": (
                 "16 mm CPAP hose, Bowden PTFE/Kevlar sheath dynamic drag, and SLM porosity (~99% dense) "
-                "are not explicitly modeled; live CAD CMS raises trust to 86%."
+                "are not explicitly modeled; live CAD CMS raises trust to 86%. The designer publishes no surface "
+                "finish or torque: mating faces are assumed as built by laser sintering (12.5 um rms) and M3 "
+                "screws at 0.6 N.m."
             ),
         },
         "vz_printhead_cnc": {
