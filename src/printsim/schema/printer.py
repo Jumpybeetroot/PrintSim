@@ -407,7 +407,7 @@ BELT_CATALOG: dict[str, dict[str, Any]] = {
         "ea_static_n": 39600.0,  # Gates Table 6 LL3MGT09: 8.9 lb at 0.1 % elongation (PrintDB gates-3gt-9mm)
         "dynamic_stiffening_factor": GATES_FIBERGLASS_DYNAMIC_STIFFENING,
         "ea_default_core_n": 39600.0 * GATES_FIBERGLASS_DYNAMIC_STIFFENING,  # ea_static_n * dynamic_stiffening_factor
-        "linear_mass_kg_m": 0.0180,
+        "linear_mass_kg_m": 0.0206,  # Gates long-length 3MR glass-fibre belting, 2.29 g/m per mm width (Sonic Tension Meter manual p. 9; PrintDB gates-3gt-9mm)
         "max_working_tension_n": 180.0,
         "tooth_shear_k_n_per_m_mm": 41378.2,  # 3D Tet10 pitch-cell FEA k_t_full (3GT)
         "min_pulley_teeth": 14,
@@ -435,7 +435,7 @@ BELT_CATALOG: dict[str, dict[str, Any]] = {
         "ea_static_n": 56500.0,  # Between the Table 6 9 mm and 15 mm rows; 3M modulus x 12/25.4 x 0.90 gives 56.7 kN
         "dynamic_stiffening_factor": GATES_FIBERGLASS_DYNAMIC_STIFFENING,
         "ea_default_core_n": 56500.0 * GATES_FIBERGLASS_DYNAMIC_STIFFENING,  # ea_static_n * dynamic_stiffening_factor
-        "linear_mass_kg_m": 0.0240,
+        "linear_mass_kg_m": 0.0275,  # Gates long-length 3MR glass-fibre belting, 2.29 g/m per mm width (Sonic Tension Meter manual p. 9; PrintDB gates-3gt-12mm)
         "max_working_tension_n": 240.0,
         "tooth_shear_k_n_per_m_mm": 41378.2,
         "min_pulley_teeth": 14,
@@ -448,7 +448,7 @@ BELT_CATALOG: dict[str, dict[str, Any]] = {
             "Coarser 3 mm tooth pitch worsens VFA surface ripple and chordal polygon excitation relative to 2GT.",
             "Larger 3 mm-pitch pulleys (60 mm/rev @ 20T) cut motor mechanical advantage & step resolution by 1.5× without gear reduction.",
             "Requires ≥20 mm smooth back-idlers and heavy custom CNC double-shear brackets for 12 mm-wide 3GT hardware.",
-            "Higher belt mass (24 g/m) and bending resistance add parasitic drag on NEMA17 drives.",
+            "Higher belt mass (27.5 g/m) and bending resistance add parasitic drag on NEMA17 drives.",
         ],
     },
     "3gt_15mm": {
@@ -463,7 +463,7 @@ BELT_CATALOG: dict[str, dict[str, Any]] = {
         "ea_static_n": 73400.0,  # Gates Table 6 LL3MGT15: 16.5 lb at 0.1 % elongation (PrintDB gates-3gt-15mm)
         "dynamic_stiffening_factor": GATES_FIBERGLASS_DYNAMIC_STIFFENING,
         "ea_default_core_n": 73400.0 * GATES_FIBERGLASS_DYNAMIC_STIFFENING,  # ea_static_n * dynamic_stiffening_factor
-        "linear_mass_kg_m": 0.0300,
+        "linear_mass_kg_m": 0.0344,  # Gates long-length 3MR glass-fibre belting, 2.29 g/m per mm width (Sonic Tension Meter manual p. 9; PrintDB gates-3gt-15mm)
         "max_working_tension_n": 300.0,
         "tooth_shear_k_n_per_m_mm": 41378.2,
         "min_pulley_teeth": 14,
@@ -475,7 +475,7 @@ BELT_CATALOG: dict[str, dict[str, Any]] = {
         "practical_issues": [
             "3 mm tooth pitch degrades fine VFA surface quality and cuts stepper torque advantage by 1.5× vs. 20T 2GT.",
             "Requires ≥20 mm OD back-idlers, 15 mm custom CNC pulleys/idlers, and rigid live-shaft mounts — does not fit standard Voron/VzBot frames.",
-            "Heavy 30 g/m belt mass and high bending stiffness increase bearing friction and frame preload.",
+            "Heavy 34.4 g/m belt mass and high bending stiffness increase bearing friction and frame preload.",
         ],
     },
     "at3_10mm": {

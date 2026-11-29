@@ -737,7 +737,7 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "and 3D Tet10 3GT pitch-cell FEA (k_t=41,378 N/(m·mm), EI=0.01289 N·m²/m)."
             ),
             "caveat": (
-                "Unproven on 3D printers; 30 g/m belt mass, high bending drag, and custom CNC pulley stacks remain theoretical."
+                "Unproven on 3D printers; 34.4 g/m belt mass, high bending drag, and custom CNC pulley stacks remain theoretical."
             ),
         },
         "at3_10mm": {
