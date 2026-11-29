@@ -36,9 +36,12 @@ CAL02_TOOLHEADS = (
     # (asset_id, expected_port1_mm, expected_trust_pct, expected_body_range_n_per_mm, expected_tip_range_n_per_mm)
     ("xol_compact", (-0.1, -24.35, 4.68), 86, (100.0, 340.0), (50.0, 140.0)),
     ("a4t_beacon", (0.0, -24.35, 4.88), 84, (85.0, 300.0), (45.0, 130.0)),
+    # Fused body with its print structure since 2026-11-29 (skin, infill and build direction per element,
+    # no 0.55x factor): 231 / 88 N/mm at PA12-CF 3.31 GPa. Its seams are welded (no screws in the STEP),
+    # so this is an upper bound; it read 210 / 85 with the solid bake and 0.55x.
     ("dragon_burner", (0.0, -20.0, -3.54), 83, (100.0, 340.0), (50.0, 140.0)),
     # Rigid (RBE2) carriage-face and hotend-shelf patches since 2026-11-29: 273 / 86 N/mm, in line with
-    # XOL (274 / 95) and Dragon Burner (262 / 93); the warping-patch bake read 120 / 60.
+    # XOL (274 / 95); the warping-patch bake read 120 / 60.
     ("archetype_cpap", (0.0, -21.7, 13.5), 82, (100.0, 340.0), (50.0, 140.0)),
 )
 

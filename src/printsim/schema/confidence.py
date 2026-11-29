@@ -92,10 +92,13 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
             "basis": (
                 "Official Dragon_Burner_v0.2_v8.step solid volumes (27.7 cm³ core + ~18 cm³ MGN12H carriage = 37.5 g ABS) "
                 "+ PrintDB datasheets (54 g MGN12H, 135 g Orbiter v2.0, 24 g 2×4010, 8 g 3010) = 272 g on-rail excl. "
-                "hotend (318 g w/ Dragon HF; 264 g off-rail matching community 253-272 g weigh-ins); CoG [0, -14, +4.5] mm."
+                "hotend (318 g w/ Dragon HF; 264 g off-rail matching community 253-272 g weigh-ins); CoG [0, -14, +4.5] mm. "
+                "CAD CMS: one fused Tet4 body with its print structure (Voron default settings per the README, build "
+                "directions assumed), 39.0 g printed chassis; X-carriage a reconstructed plate clear of the MGN12H block."
             ),
             "caveat": (
-                "Modular carriage adapters and extruder swaps (Orbiter 2 vs Sherpa Micro -30 g) shift mass and CoG by ±25 g / ±4 mm."
+                "Modular carriage adapters and extruder swaps (Orbiter 2 vs Sherpa Micro -30 g) shift mass and CoG by ±25 g / ±4 mm. "
+                "Seams between the printed parts are welded in the CAD CMS (no screws in the STEP)."
             ),
         },
         "archetype_cpap": {

@@ -28,6 +28,14 @@ from scipy.linalg import cho_factor, cho_solve, eigh
 import trimesh
 
 from printsim.cad_assets.registry import ASSETS_ROOT, clear_asset_cache
+from printsim.fea.print_structure import (
+    GYROID_INFILL_COEFFICIENT,
+    GYROID_INFILL_EXPONENT,
+    PrintSettings,
+    element_constitutive,
+    element_density,
+    skin_fraction_from_surface,
+)
 from printsim.fea.solid_fem import constitutive_matrix_3d
 from printsim.fea.superelement import (
     condense_solid_patch_to_vp,
@@ -39,8 +47,26 @@ PortSelectorFn = Callable[[np.ndarray], np.ndarray]
 
 
 @dataclass
+class PrintedPart:
+    """One printed part inside a fused region: its surface (mm, asset frame) and build direction."""
+
+    name: str
+    mesh_mm: Any  # trimesh.Trimesh, closed, outward normals
+    build_dir: tuple[float, float, float]
+
+
+@dataclass
 class MaterialRegion:
-    """A single B-Rep solid paired with its structural material and visual PBR styling."""
+    """A single B-Rep solid paired with its structural material and visual PBR styling.
+
+    ``print_settings`` with ``print_parts`` bakes the region as printed rather than solid: each
+    element belongs to the printed part it lies deepest inside and gets that part's printed
+    stiffness and density (``printsim.fea.print_structure``: solid skin within the shell thickness
+    of the part's own surface, gyroid infill deeper, layer-direction weakness along the part's build
+    direction). Use it for a fused printed body whose CAD has no screws to model it as an explicit
+    bolted assembly; the manifest then carries ``print_structure`` and the builder applies no
+    infill or layer-direction knockdown to the asset.
+    """
 
     solid: Any
     material_id: str
@@ -49,6 +75,8 @@ class MaterialRegion:
     color_hex: str | None = None
     metallic: float = 0.85
     roughness: float = 0.35
+    print_settings: PrintSettings | None = None
+    print_parts: tuple[PrintedPart, ...] = ()
 
 
 @dataclass
@@ -1342,14 +1370,159 @@ def build_visual_glb(
 # ---------------------------------------------------------------------------
 
 
+@dataclass
+class _PrintFields:
+    """Printed stiffness and density of every element of one print-structure region."""
+
+    eids: np.ndarray  # element indices of the region, ascending
+    part_idx: np.ndarray  # index into the region's print_parts, per element
+    skin_fraction: np.ndarray
+    D_el: np.ndarray  # (n, 6, 6) Pa
+    rho_el: np.ndarray  # (n,) kg/m^3
+
+
+def _part_surface_samples(
+    mesh_mm: trimesh.Trimesh, spacing_mm: float = 0.5
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Dense surface samples of one part (mm): ``(face points, their outward normals, all points)``.
+
+    "All points" adds the mesh vertices to the face samples (as ``explicit_assembly`` does) so thin
+    edges and corners are represented in the skin test.
+    """
+    count = int(np.clip(float(mesh_mm.area) / spacing_mm**2, 4000, 400000))
+    pts, face_idx = trimesh.sample.sample_surface(mesh_mm, count, seed=0)
+    pts = np.asarray(pts, dtype=float)
+    normals = np.asarray(mesh_mm.face_normals, dtype=float)[face_idx]
+    if float(mesh_mm.volume) < 0.0:  # inward-wound shell
+        normals = -normals
+    return pts, normals, np.vstack([pts, np.asarray(mesh_mm.vertices, dtype=float)])
+
+
+def _print_structure_fields(
+    points_mm: np.ndarray,
+    tets: np.ndarray,
+    region_ids: np.ndarray,
+    regions: list[MaterialRegion],
+) -> dict[int, _PrintFields]:
+    """Per-element printed elasticity and density for every region that has ``print_settings``.
+
+    An element belongs to the printed part whose surface it lies deepest inside (distance to the
+    nearest surface sample, counted negative on the outer side of that sample's face); an element
+    the voxel mesher put just outside every part goes to the nearest one. Its skin fraction is
+    measured against that part's own surface, faces that touch another part included, because each
+    part is sliced and printed on its own. Five interior points per element, as in
+    ``explicit_assembly.mesh_printed_body``.
+    """
+    from scipy.spatial import cKDTree
+
+    pts = np.asarray(points_mm, dtype=float)
+    t = np.asarray(tets, dtype=np.int64)
+    out: dict[int, _PrintFields] = {}
+    for reg_idx, reg in enumerate(regions):
+        if reg.print_settings is None:
+            continue
+        if not reg.print_parts:
+            raise ValueError(f"Region '{reg.label}' has print_settings but no print_parts")
+        eids = np.where(region_ids == reg_idx)[0]
+        verts = pts[t[eids]]  # (n, 4, 3) mm
+        centroid = verts.mean(axis=1)
+        samples = np.concatenate([centroid[:, None, :], 0.5 * (verts + centroid[:, None, :])], axis=1)
+
+        depth = np.empty((len(eids), len(reg.print_parts)), dtype=float)
+        skin_surfaces: list[np.ndarray] = []
+        for k, part in enumerate(reg.print_parts):
+            s_pts, s_nrm, s_all = _part_surface_samples(part.mesh_mm)
+            skin_surfaces.append(s_all)
+            dist, idx = cKDTree(s_pts).query(centroid)
+            inside = np.einsum("ij,ij->i", centroid - s_pts[idx], s_nrm[idx]) < 0.0
+            depth[:, k] = np.where(inside, dist, -dist)
+        part_idx = np.argmax(depth, axis=1)
+
+        mat = get_material(reg.material_id)
+        f = np.zeros(len(eids), dtype=float)
+        D_el = np.zeros((len(eids), 6, 6), dtype=float)
+        rho_el = np.zeros(len(eids), dtype=float)
+        for k, part in enumerate(reg.print_parts):
+            sel = part_idx == k
+            if not np.any(sel):
+                continue
+            bdir = np.asarray(part.build_dir, dtype=float)
+            is_skin = skin_fraction_from_surface(
+                samples[sel].reshape(-1, 3) * 1e-3, skin_surfaces[k] * 1e-3, bdir, reg.print_settings
+            ).reshape(-1, 5)
+            f[sel] = is_skin.mean(axis=1)
+            D_el[sel] = element_constitutive(mat, bdir, reg.print_settings, f[sel])
+            rho_el[sel] = element_density(mat, reg.print_settings, f[sel])
+        out[reg_idx] = _PrintFields(eids=eids, part_idx=part_idx, skin_fraction=f, D_el=D_el, rho_el=rho_el)
+    return out
+
+
+def _print_structure_manifest(
+    regions: list[MaterialRegion],
+    print_fields: dict[int, _PrintFields],
+    tets: np.ndarray,
+    points_mm: np.ndarray,
+) -> dict[str, Any] | None:
+    """Manifest record of the print inputs and the printed mass per part, or None if not used."""
+    if not print_fields:
+        return None
+    t = np.asarray(tets, dtype=np.int64)
+    x = np.asarray(points_mm, dtype=float) * 1e-3
+    vol = np.abs(np.linalg.det(np.stack([x[t[:, 1]] - x[t[:, 0]], x[t[:, 2]] - x[t[:, 0]], x[t[:, 3]] - x[t[:, 0]]], axis=2))) / 6.0
+    rec: dict[str, Any] = {
+        "model": "skin_infill",
+        "infill_law": {"coefficient": GYROID_INFILL_COEFFICIENT, "exponent": GYROID_INFILL_EXPONENT},
+        "regions": [],
+    }
+    for reg_idx, fld in print_fields.items():
+        reg = regions[reg_idx]
+        s = reg.print_settings
+        assert s is not None
+        mat = get_material(reg.material_id)
+        parts_out = []
+        for k, part in enumerate(reg.print_parts):
+            sel = fld.part_idx == k
+            v = vol[fld.eids[sel]]
+            parts_out.append(
+                {
+                    "name": part.name,
+                    "build_dir": [float(c) for c in part.build_dir],
+                    "num_elements": int(np.sum(sel)),
+                    "skin_fraction": round(float(np.sum(fld.skin_fraction[sel] * v) / max(float(np.sum(v)), 1e-18)), 4),
+                    "meshed_volume_cm3": round(float(np.sum(v)) * 1e6, 3),
+                    "cad_volume_cm3": round(abs(float(part.mesh_mm.volume)) * 1e-3, 3),
+                    "printed_mass_g": round(float(np.sum(fld.rho_el[sel] * v)) * 1e3, 2),
+                    "solid_mass_g": round(float(np.sum(v)) * float(mat.density_kg_m3) * 1e3, 2),
+                }
+            )
+        rec["regions"].append(
+            {
+                "label": reg.label,
+                "material_id": reg.material_id,
+                "walls": int(s.walls),
+                "top_bottom_layers": int(s.top_bottom_layers),
+                "infill_fraction": float(s.infill_fraction),
+                "line_width_mm": round(float(s.line_width_m) * 1e3, 4),
+                "layer_height_mm": round(float(s.layer_height_m) * 1e3, 4),
+                "parts": parts_out,
+            }
+        )
+    return rec
+
+
 def _assemble_tet4_km(
     points_m: np.ndarray,
     tets: np.ndarray,
     region_ids: np.ndarray,
     regions: list[MaterialRegion],
     default_fdm_anisotropic: bool,
+    print_fields: dict[int, _PrintFields] | None = None,
 ) -> tuple[Any, np.ndarray, np.ndarray, np.ndarray]:
-    """Assemble global SI ``(K, M)`` matrices using ``skfem`` ``ElementTetP1()``."""
+    """Assemble global SI ``(K, M)`` matrices using ``skfem`` ``ElementTetP1()``.
+
+    Regions in ``print_fields`` are assembled with their per-element elasticity and density
+    (``explicit_assembly.assemble_tet4``, the same linear tetrahedron and consistent mass).
+    """
     import skfem
 
     mesh = skfem.MeshTet(points_m.T, tets.T).oriented()
@@ -1405,11 +1578,12 @@ def _assemble_tet4_km(
 
         return elast_form
 
+    print_fields = print_fields or {}
     K_total = None
     M_total = None
     for reg_idx, reg in enumerate(regions):
         elem_ids = np.where(region_ids == reg_idx)[0]
-        if len(elem_ids) == 0:
+        if len(elem_ids) == 0 or reg_idx in print_fields:
             continue
         mat = get_material(reg.material_id)
         is_fdm = (
@@ -1431,15 +1605,28 @@ def _assemble_tet4_km(
         K_total = K_r if K_total is None else (K_total + K_r)
         M_total = M_r if M_total is None else (M_total + M_r)
 
-    if K_total is None or M_total is None:
+    if (K_total is None or M_total is None) and not print_fields:
         raise RuntimeError("No tetrahedral elements assembled across material regions")
 
     # Guarantee canonical DOF permutation [3*node + 0, 3*node + 1, 3*node + 2]
     nodal_dofs = basis_k.nodal_dofs  # (3, n_vertices)
     perm = nodal_dofs.T.ravel()
-    if not np.array_equal(perm, np.arange(basis_k.N)):
+    if K_total is not None and M_total is not None and not np.array_equal(perm, np.arange(basis_k.N)):
         K_total = K_total[perm, :][:, perm]
         M_total = M_total[perm, :][:, perm]
+
+    if print_fields:
+        from printsim.cad_assets.explicit_assembly import assemble_tet4
+
+        coords = np.asarray(mesh.p.T, dtype=float)
+        for fld in print_fields.values():
+            if len(fld.eids) == 0:
+                continue
+            K_r, M_r = assemble_tet4(coords, np.asarray(tets, dtype=np.int64)[fld.eids], fld.D_el, fld.rho_el)
+            K_total = K_r if K_total is None else (K_total + K_r)
+            M_total = M_r if M_total is None else (M_total + M_r)
+        if K_total is None or M_total is None:
+            raise RuntimeError("No tetrahedral elements assembled across material regions")
 
     return mesh, K_total, M_total, mesh.p.T
 
@@ -1454,13 +1641,15 @@ def _compute_subpart_recovery(
     port0_vp_m: np.ndarray,
     port1_vp_m: np.ndarray,
     default_fdm_anisotropic: bool,
+    print_fields: dict[int, _PrintFields] | None = None,
 ) -> tuple[dict[str, np.ndarray], list[dict[str, Any]]]:
     """Compute exact Craig-Bampton boundary-to-subpart recovery operators (strict SI).
 
     Partitions all Tet4 elements into disjoint physical sub-parts (one per material
     region when multi-region, or structural zones along the Port 0 -> Port 1 load path
     when single-region) so ``sum(subpart_K_bb) == K_bb`` and ``sum(subpart_M_bb) == M_bb``
-    identically.
+    identically. A print-structure region is partitioned by its printed parts instead, each with
+    its per-element elasticity and density.
     """
     import skfem
 
@@ -1468,17 +1657,25 @@ def _compute_subpart_recovery(
     if n_elems == 0 or Psi_b.shape[1] < 12:
         return {}, []
     Psi = np.asarray(Psi_b[:, :12], dtype=np.float64)
+    print_fields = print_fields or {}
 
     # Element centroids in meters
     tet_nodes = np.asarray(mesh.t.T, dtype=np.int64)  # (E, 4) oriented
     centroids_m = coords_m[tet_nodes].mean(axis=1)  # (E, 3)
 
-    # Build disjoint element partitions: list of (name, material_id, D_mat, rho, elem_indices)
-    partitions: list[tuple[str, str, np.ndarray, float, np.ndarray]] = []
+    # Build disjoint element partitions: list of (name, material_id, D_mat, rho, elem_indices).
+    # D_mat is (6, 6) and rho a float, or (n, 6, 6) and (n,) per element of a print-structure part.
+    partitions: list[tuple[str, str, np.ndarray, Any, np.ndarray]] = []
+    for reg_idx, fld in print_fields.items():
+        reg = regions[reg_idx]
+        for k, part in enumerate(reg.print_parts):
+            sel = fld.part_idx == k
+            if np.any(sel):
+                partitions.append((part.name, reg.material_id, fld.D_el[sel], fld.rho_el[sel], fld.eids[sel]))
     if len(regions) > 1:
         for reg_idx, reg in enumerate(regions):
             eids = np.where(region_ids == reg_idx)[0]
-            if len(eids) == 0:
+            if len(eids) == 0 or reg_idx in print_fields:
                 continue
             mat = get_material(reg.material_id)
             is_fdm = (
@@ -1490,7 +1687,7 @@ def _compute_subpart_recovery(
             partitions.append(
                 (reg.label or f"region_{reg_idx}", reg.material_id, D, float(mat.density_kg_m3), eids)
             )
-    else:
+    elif not print_fields:
         reg = regions[0]
         mat = get_material(reg.material_id)
         is_fdm = (
@@ -1605,13 +1802,19 @@ def _compute_subpart_recovery(
     field_sp_idx_list: list[int] = []
 
     for part_idx, (pname, mat_id, D_mat, rho, eids) in enumerate(partitions):
-        bk = skfem.CellBasis(mesh, elem, intorder=1, elements=eids)
-        bm = skfem.CellBasis(mesh, elem, intorder=2, elements=eids)
-        K_p = _make_elast_form(D_mat).assemble(bk)
-        M_p = mass_form.assemble(bm, rho=rho)
-        if need_perm:
-            K_p = K_p[perm, :][:, perm]
-            M_p = M_p[perm, :][:, perm]
+        per_element = np.ndim(D_mat) == 3  # a print-structure part
+        if per_element:
+            from printsim.cad_assets.explicit_assembly import assemble_tet4
+
+            K_p, M_p = assemble_tet4(coords_m, tet_nodes[eids], D_mat, rho)
+        else:
+            bk = skfem.CellBasis(mesh, elem, intorder=1, elements=eids)
+            bm = skfem.CellBasis(mesh, elem, intorder=2, elements=eids)
+            K_p = _make_elast_form(D_mat).assemble(bk)
+            M_p = mass_form.assemble(bm, rho=rho)
+            if need_perm:
+                K_p = K_p[perm, :][:, perm]
+                M_p = M_p[perm, :][:, perm]
 
         K_p_bb = Psi.T @ (K_p @ Psi)
         K_p_bb = 0.5 * (K_p_bb + K_p_bb.T)
@@ -1619,11 +1822,16 @@ def _compute_subpart_recovery(
         M_p_bb = 0.5 * (M_p_bb + M_p_bb.T)
 
         part_vols = vols_m3[eids]
-        vol_sum = float(np.sum(part_vols))
-        mass_p = max(vol_sum * rho, 1e-9)
+        if per_element:
+            part_w = part_vols * np.asarray(rho, dtype=float)  # element masses
+            mass_p = max(float(np.sum(part_w)), 1e-9)
+        else:
+            part_w = part_vols
+            mass_p = max(float(np.sum(part_vols)) * rho, 1e-9)
+        w_sum = float(np.sum(part_w))
         com_p = (
-            (part_vols[:, None] * centroids_m[eids]).sum(axis=0) / vol_sum
-            if vol_sum > 1e-18
+            (part_w[:, None] * centroids_m[eids]).sum(axis=0) / w_sum
+            if w_sum > 1e-18
             else centroids_m[eids].mean(axis=0)
         )
 
@@ -1692,7 +1900,8 @@ def _compute_subpart_recovery(
                     ],
                     dtype=np.int64,
                 )
-                s_op = D_mat @ (B_e @ Psi[edofs, :])  # (6, 12)
+                D_e = D_mat[int(np.searchsorted(eids, eid))] if per_element else D_mat
+                s_op = D_e @ (B_e @ Psi[edofs, :])  # (6, 12)
                 s_ops.append(s_op)
                 sig = s_op @ q_probes  # (6, 3)
                 vm_max = 0.0
@@ -1952,6 +2161,9 @@ def bake_solid_superelement(
     )
     pts_m = pts_mm * 1e-3
 
+    # 1b. Printed stiffness and density per element for print-structure regions
+    print_fields = _print_structure_fields(pts_mm, tets, region_ids, regions)
+
     # 2. Assemble SI (K, M) using skfem ElementTetP1 + constitutive_matrix_3d
     mesh, K, M, coords_m = _assemble_tet4_km(
         points_m=pts_m,
@@ -1959,7 +2171,9 @@ def bake_solid_superelement(
         region_ids=region_ids,
         regions=regions,
         default_fdm_anisotropic=spec.is_fdm_anisotropic,
+        print_fields=print_fields,
     )
+    print_structure_rec = _print_structure_manifest(regions, print_fields, tets, pts_mm)
     coords_mm = coords_m * 1000.0
 
     # 3. Exact SI mass, center of mass, and rotational inertia tensor
@@ -2020,6 +2234,8 @@ def bake_solid_superelement(
     }
     if spec.interface_mode != "rbe3":  # keep the hash of every default-mode asset unchanged
         hash_payload["interface_mode"] = spec.interface_mode
+    if print_structure_rec is not None:  # likewise for every asset baked solid
+        hash_payload["print_structure"] = print_structure_rec
     source_hash = hashlib.sha256(
         json.dumps(hash_payload, sort_keys=True).encode("utf-8")
     ).hexdigest()
@@ -2055,6 +2271,7 @@ def bake_solid_superelement(
         port0_vp_m=p0_vp_m,
         port1_vp_m=p1_vp_m,
         default_fdm_anisotropic=spec.is_fdm_anisotropic,
+        print_fields=print_fields,
     )
 
     # 8. Build decimated PBR visual.glb in strict SI meters
@@ -2090,6 +2307,7 @@ def bake_solid_superelement(
                 "label": r.label or f"region_{i}",
                 "material_id": r.material_id,
                 "fdm_anisotropic": r.fdm_anisotropic,
+                **({"print_parts": [p.name for p in r.print_parts]} if r.print_settings is not None else {}),
             }
             for i, r in enumerate(regions)
         ],
@@ -2147,6 +2365,8 @@ def bake_solid_superelement(
     }
     if spec.interface_mode != "rbe3":
         manifest["interface_mode"] = spec.interface_mode
+    if print_structure_rec is not None:
+        manifest["print_structure"] = print_structure_rec
     manifest.update(
         placement_rules_for_manifest(spec.part_recipe, _read_json_or_empty(asset_dir / "manifest.json"))
     )
