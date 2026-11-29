@@ -47,8 +47,10 @@ from printsim.fea.klipper_shaper import (
     synthesize_axis_psd,
 )
 from printsim.fea.modal_damping import (
+    axis_guideway_friction_n,
     belt_damping_breakdown,
     bracket_damping_ratio,
+    coulomb_friction_damping_ratio,
     structural_damping_from_parts,
 )
 from printsim.fea.shell_mitc4 import fastener_spring_matrices, mitc4_shell_matrices
@@ -506,6 +508,33 @@ def _recommend_shaper(
         zeta_belt_lin = zeta_belt_mat
         # ASSUMED (no source): stepper/servo electromagnetic damping of the drive mode.
         zeta_motor_lin = 0.080 if is_foc else 0.050
+        # Rail-carriage Coulomb friction (THK seal resistance + HIWIN mu, fea/modal_damping.py) as the
+        # equivalent damping at the shaker-test resonance, closed with the mode's other linear damping.
+        # It replaces the former assumed carriage damping (0.010) of the nonlinear belt solver.
+        f_rail_n, _ = axis_guideway_friction_n(assembly, axis)
+        shares_lin, _ = _compute_compliance_shares(
+            c_struct,
+            k_belt_eff,
+            k_motor_n_m,
+            k_bracket_eff,
+            c_drive_override=float(sol["c_drive_n_inv"]),
+            drive_energy_fracs=(
+                float(sol["u_belt_frac"]),
+                float(sol["u_motor_frac"]),
+                float(sol["u_bracket_frac"]),
+            ),
+        )
+        zeta_other_lin = (
+            (shares_lin["frame"] / 100.0) * zeta_frame
+            + (shares_lin["belt"] / 100.0) * zeta_belt_lin
+            + (shares_lin["motor"] / 100.0) * zeta_motor_lin
+            + (shares_lin["bracket"] / 100.0)
+            * bracket_damping_ratio(get_material(spec.gantry.bracket_material), t_ch)
+        )
+        f_drive_lin_hz = 1.0 / (
+            2.0 * math.pi * math.sqrt(max(m_eff * (c_struct + float(sol["c_drive_n_inv"])), 1e-15))
+        )
+        zeta_friction = coulomb_friction_damping_ratio(f_rail_n, m_eff, f_drive_lin_hz, zeta_other_lin)
 
         profile_family = str(belt.catalog_entry.get("profile_family", "2gt"))
         width_mm = float(belt.width_mm)
@@ -541,7 +570,7 @@ def _recommend_shaper(
             pulley_eccentricity_m=0.0,
             zeta_belt_base=zeta_belt_mat,
             zeta_motor=zeta_motor_lin,
-            zeta_car=0.010,
+            zeta_car=zeta_friction,
         )
         nl_res = solve_nonlinear_belt_shaker_response(
             nl_drive,
@@ -619,6 +648,7 @@ def _recommend_shaper(
             + (shares_pct["belt"] / 100.0) * zeta_belt_lin
             + (shares_pct["motor"] / 100.0) * zeta_motor_lin
             + (shares_pct["bracket"] / 100.0) * zeta_bracket
+            + zeta_friction  # rail friction acts on the carriage directly, not through a series share
         )
         # 1e-3 is a numerical guard for the PSD grid only, not a damping assumption
         zeta_base = float(min(0.22, max(1e-3, zeta_lin + nl_zeta_delta)))

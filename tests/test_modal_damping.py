@@ -206,3 +206,53 @@ def test_cited_fallbacks_match_printdb_record() -> None:
         assert specs[f"{key}_loss_factor_ratio"] == pytest.approx(lf.eta), key
         if lf.eta_hot is not None:
             assert specs[f"{key}_hot_loss_factor_ratio"] == pytest.approx(lf.eta_hot), key
+
+
+def test_coulomb_friction_damping_matches_time_integration() -> None:
+    """Forced SDOF with viscous damping and dry friction at resonance: steady amplitude agrees with
+    zeta = zeta0 / (1 - beta), beta = 4 F / (pi m a1) (energy balance of the describing function)."""
+    import math
+
+    from printsim.fea.modal_damping import coulomb_friction_damping_ratio
+
+    m, f_n, zeta0, f_fric = 0.6, 50.0, 0.03, 0.5
+    accel_per_hz = 75.0
+    a1 = (4.0 / math.pi) * accel_per_hz * 1e-3 * f_n
+    w = 2.0 * math.pi * f_n
+    k, c = m * w * w, 2.0 * zeta0 * m * w
+    zeta_f = coulomb_friction_damping_ratio(f_fric, m, f_n, zeta0, accel_per_hz_mm_s2=accel_per_hz)
+    x_pred = a1 / (2.0 * (zeta0 + zeta_f) * w * w)
+
+    dt = 1.0 / (f_n * 400.0)
+    x = v = 0.0
+    eps_v = 1e-4  # smoothed sign for the friction force
+    amps = []
+    for i in range(int(400 * 220)):
+        t = i * dt
+
+        def acc(xx: float, vv: float, tt: float) -> float:
+            return (m * a1 * math.sin(w * tt) - c * vv - k * xx - f_fric * math.tanh(vv / eps_v)) / m
+
+        k1v, k1x = acc(x, v, t), v
+        k2v, k2x = acc(x + 0.5 * dt * k1x, v + 0.5 * dt * k1v, t + 0.5 * dt), v + 0.5 * dt * k1v
+        k3v, k3x = acc(x + 0.5 * dt * k2x, v + 0.5 * dt * k2v, t + 0.5 * dt), v + 0.5 * dt * k2v
+        k4v, k4x = acc(x + dt * k3x, v + dt * k3v, t + dt), v + dt * k3v
+        x += dt * (k1x + 2 * k2x + 2 * k3x + k4x) / 6.0
+        v += dt * (k1v + 2 * k2v + 2 * k3v + k4v) / 6.0
+        if i > 400 * 180:
+            amps.append(abs(x))
+    assert max(amps) == pytest.approx(x_pred, rel=0.05)
+    # Friction adds damping; a fast bias sweep removes it; no friction gives none
+    assert zeta_f > 0.0
+    assert coulomb_friction_damping_ratio(0.0, m, f_n, zeta0) == 0.0
+    assert coulomb_friction_damping_ratio(f_fric, m, f_n, zeta0, sweep_peak_velocity_mm_s=1e6) < 1e-3 * zeta_f
+
+
+def test_guideway_friction_uses_cited_seal_resistance() -> None:
+    from printsim.fea.modal_damping import GUIDEWAY_FRICTION_COEFFICIENT, guideway_block_friction_n
+
+    f, cited = guideway_block_friction_n("mgn12_rail", "ZF", "H", 0.0)
+    assert cited
+    assert f >= 0.4  # THK RSR12 maximum seal resistance
+    f_load, _ = guideway_block_friction_n("mgn12_rail", "ZF", "H", 100.0)
+    assert f_load - f == pytest.approx(GUIDEWAY_FRICTION_COEFFICIENT * 100.0, rel=1e-9)

@@ -21,6 +21,7 @@ cached ``K_ff`` factorization instead of assembling anything.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -580,6 +581,135 @@ def bracket_damping_ratio(material: Any, chamber_temp_c: float = 25.0) -> float:
     return 0.5 * _eta_or_fallback(key, material, chamber_temp_c)
 
 
+# --------------------------------------------------------------------------------------------------
+# Rail-carriage Coulomb friction as equivalent damping of the drive mode
+# --------------------------------------------------------------------------------------------------
+
+# Guideway friction F = mu W + S (HIWIN Linear Guideways catalogue GW-11-7-EN-2401-K, sec. 2.6.1,
+# eq. F 2.8: "the friction coefficient is about 0.004"; below 10 % of C_dyn the load-independent
+# resistance S from wipers, grease and ball-to-ball friction dominates).
+GUIDEWAY_FRICTION_COEFFICIENT = 0.004
+# S per block: THK Miniature LM Guide RSR catalogue, Table 5 "Maximum Seal Resistance Value of Seals
+# RSR...UU" (per LM block, lubricant applied on seals): RSR7 0.08, RSR9 0.1, RSR12 0.4, RSR15 0.8 N;
+# THK RSR is the same miniature 2-row Gothic-arch class and size series as HIWIN MGN. Maximum values,
+# so the friction (and its damping) is an upper bound for a run-in block.
+SEAL_RESISTANCE_MAX_N: dict[str, float] = {"mgn7": 0.08, "mgn9": 0.1, "mgn12": 0.4, "mgn15": 0.8}
+# Klipper / Kalico resonance test: acceleration square wave of amplitude accel_per_hz * f
+# (PrintDB references/dynamics/klipper-resonance-measurement-shaper-autotune); fundamental 4/pi of it.
+KLIPPER_ACCEL_PER_HZ_MM_S2 = 75.0
+
+
+def _rail_size_key(rail_profile_id: str) -> str:
+    key = str(rail_profile_id).lower().strip().removesuffix("_rail")
+    for size in ("mgn15", "mgn12", "mgn9", "mgn7"):
+        if key.startswith(size):
+            return size
+    return key
+
+
+def guideway_block_friction_n(
+    rail_profile_id: str, preload: str, block_type: str, load_n: float
+) -> tuple[float, bool]:
+    """Coulomb friction of one carriage block, ``(force_n, cited)``.
+
+    ``S`` from THK's maximum seal resistance for the equivalent miniature size; ``mu (W + F_pre)``
+    with HIWIN's mu. Counting the internal preload as load is the inference the friction reference
+    makes (HIWIN gives no preload-friction formula). Sizes without a cited S (HGH15, round rods) use
+    PrintSim's rail catalog seal drag and are flagged as not cited.
+    """
+    from printsim.fea.components import _RAIL_CARRIAGE_CATALOG
+    from printsim.schema.printer import rail_preload_fraction
+
+    size = _rail_size_key(rail_profile_id)
+    cat_key = str(rail_profile_id).lower().strip()
+    if not cat_key.endswith("_rail") and not cat_key.startswith("steel_rod"):
+        cat_key = f"{cat_key}_rail"
+    entry = _RAIL_CARRIAGE_CATALOG.get(cat_key) or _RAIL_CARRIAGE_CATALOG.get(f"{size}_rail")
+    if entry is None:
+        return 0.0, False
+    c_dyn = float(entry[6] if str(block_type).upper() == "H" else entry[4])
+    f_pre = float(rail_preload_fraction(cat_key, str(preload).upper()))
+    cited = size in SEAL_RESISTANCE_MAX_N
+    s_n = SEAL_RESISTANCE_MAX_N[size] if cited else float(entry[7])
+    return s_n + GUIDEWAY_FRICTION_COEFFICIENT * (max(load_n, 0.0) + f_pre * c_dyn), cited
+
+
+def axis_guideway_friction_n(assembly: Any, axis: str) -> tuple[float, dict[str, Any]]:
+    """Total rail friction resisting motion of one axis during the resonance test (N)."""
+    spec = assembly.spec
+    g = spec.gantry
+    arch = spec.architecture
+    g_acc = 9.80665
+    axis = axis.upper()
+    if arch == "delta":
+        rail = spec.bed.z_rail_profile
+        if rail == "none":
+            return 0.0, {"blocks": 0, "rail": "none", "cited": False}
+        from printsim.kinematics.solvers import _delta_center_j_norm
+
+        f_blk, cited = guideway_block_friction_n(rail, g.rail_preload, g.rail_block_type, 0.0)
+        j = max(float(_delta_center_j_norm(spec)), 1.0)
+        return 3.0 * f_blk * j / 3.0, {"blocks": 3, "rail": rail, "cited": cited, "jacobian_norm": j}
+    if axis == "X":
+        rail, n_blk = g.x_rail_profile, (2 if g.effective_dual_x_rails else 1)
+        load = assembly.toolhead_moving_mass_kg * g_acc / n_blk
+    else:
+        rail, n_blk = g.y_rail_profile, 2
+        load = assembly.y_moving_mass_kg * g_acc / n_blk
+    f_blk, cited = guideway_block_friction_n(rail, g.rail_preload, g.rail_block_type, load)
+    return n_blk * f_blk, {"blocks": n_blk, "rail": rail, "cited": cited, "per_block_n": round(f_blk, 4)}
+
+
+def coulomb_friction_damping_ratio(
+    friction_n: float,
+    moving_mass_kg: float,
+    freq_hz: float,
+    zeta_other: float,
+    accel_per_hz_mm_s2: float = KLIPPER_ACCEL_PER_HZ_MM_S2,
+    sweep_peak_velocity_mm_s: float = 0.0,
+    beta_max: float = 0.9,
+) -> float:
+    """Equivalent viscous damping ratio of Coulomb friction at the resonance of a forced axis.
+
+    Friction ``F`` dissipates ``4 F X`` per cycle, a viscous damper ``pi c omega X^2`` (friction
+    reference sec. 5), so ``zeta_f = 2 F / (pi k X)``. At resonance under the test's acceleration
+    fundamental ``a1 = (4/pi) accel_per_hz f`` the amplitude is ``X = a1 / (2 zeta omega^2)`` with
+    ``zeta = zeta_other + zeta_f``, which closes to
+
+        zeta_f = zeta_other * beta / (1 - beta),   beta = 4 F / (pi m a1).
+
+    ``beta >= 1`` means friction alone dissipates more than the test can feed in (no resonant
+    build-up); it is capped at ``beta_max`` and that case is the model's limit, not a number.
+    A slow superimposed sweep of peak speed ``v_s`` (Klipper master) stops the friction force from
+    reversing whenever the sweep speed exceeds the vibration speed ``V``: the dissipated work falls by
+    ``sqrt(1 - (v_b/V)^2)`` at bias ``v_b`` (zero for ``v_b >= V``), averaged over the triangular
+    sweep (``v_b`` uniform on ``[0, v_s]``) by fixed-point iteration on ``V``.
+    """
+    m = max(float(moving_mass_kg), 1e-6)
+    f = max(float(freq_hz), 1.0)
+    a1 = (4.0 / math.pi) * float(accel_per_hz_mm_s2) * 1e-3 * f
+    beta0 = 4.0 * max(float(friction_n), 0.0) / (math.pi * m * max(a1, 1e-9))
+    z0 = max(float(zeta_other), 1e-4)
+    v_s = max(float(sweep_peak_velocity_mm_s), 0.0) * 1e-3
+    omega = 2.0 * math.pi * f
+    phi = 1.0
+    zeta_f = 0.0
+    for _ in range(60):
+        beta = min(beta0 * phi, beta_max)
+        zeta_f = z0 * beta / (1.0 - beta)
+        if v_s <= 0.0:
+            break
+        v_amp = a1 / (2.0 * (z0 + zeta_f) * omega)
+        r = min(1.0, v_s / max(v_amp, 1e-12))
+        # (1/v_s) * integral_0^{min(V, v_s)} sqrt(1 - (u/V)^2) du
+        phi_new = (v_amp / v_s) * 0.5 * (math.asin(r) + r * math.sqrt(max(1.0 - r * r, 0.0)))
+        if abs(phi_new - phi) < 1e-6:
+            phi = phi_new
+            break
+        phi = 0.5 * (phi + phi_new)
+    return float(zeta_f)
+
+
 def loss_factor_audit() -> list[dict[str, Any]]:
     """Every component loss factor with its basis and source (for reports and the docs)."""
     rows = []
@@ -598,15 +728,20 @@ def loss_factor_audit() -> list[dict[str, Any]]:
 
 
 __all__ = [
+    "GUIDEWAY_FRICTION_COEFFICIENT",
     "LOSS_FACTOR_TABLE",
+    "SEAL_RESISTANCE_MAX_N",
     "DampingBreakdown",
     "ElementClasses",
     "LossFactor",
+    "axis_guideway_friction_n",
     "belt_damping_breakdown",
     "bracket_damping_ratio",
     "classify_elements",
     "component_loss_factor",
+    "coulomb_friction_damping_ratio",
     "element_strain_energies",
+    "guideway_block_friction_n",
     "loss_factor_audit",
     "modal_damping_ratios",
     "series_energy_shares",
