@@ -3474,9 +3474,18 @@ class StepperSpec(BaseModel):
         i_q = (-r_ohm * v_bemf + math.sqrt(max(0.0, disc))) / max(z2, 1e-12)
         return max(0.0, min(1.0, i_q / max(i_pk, 1e-9)))
 
-    def torsional_stiffness_nm_per_rad(self, rpm: float = 250.0) -> float:
-        """Electromagnetic torsional stiffness k_theta = p * T_hold(I) * eta_V (N·m/rad)."""
-        return self.pole_pairs * self.effective_holding_torque_nm * self.dynamic_voltage_efficiency(rpm)
+    def torsional_stiffness_nm_per_rad(self, rpm: float = 0.0) -> float:
+        """Small-signal electromagnetic torsional stiffness ``k_theta = N_r * h`` (N·m/rad).
+
+        Jones, Control of Stepping Motors, section 2: ``T = -h sin(N_r theta)`` gives
+        ``k_theta = N_r h`` with ``N_r = steps_per_rev / 4``. ``h`` is the torque-curve peak at
+        the current the driver actually delivers at ``rpm``: the run current while the phasor
+        voltage ``|(R + j w_e L) I + E|`` fits the bus (chopper current regulation), reduced
+        above the corner speed (``pullout_torque_efficiency``). Holding torque scales linearly
+        with current below rated current.
+        """
+        i_delivered = self.run_current_a * self.pullout_torque_efficiency(rpm)
+        return self.pole_pairs * self.torque_at_rms_current_nm(i_delivered)
 
     @property
     def power_dissipation_w(self) -> float:

@@ -426,6 +426,36 @@ def _compute_motor_max_velocity_mm_s(
     return lo * 1000.0
 
 
+def resonance_test_peak_speed_mm_s(accel_per_hz_mm_s2: float | None = None) -> float:
+    """Peak toolhead speed of Klipper's resonance test (mm/s): ``accel_per_hz / 4``.
+
+    ``klippy/extras/resonance_tester.py`` (Klipper; same code in Kalico) builds each test period
+    from segments of ``t_seg = 0.25 / f`` at acceleration ``+/- accel_per_hz * f``, so the
+    velocity is a triangle wave of peak ``accel_per_hz * f * t_seg = accel_per_hz / 4``, the same
+    at every frequency, reversing through zero twice per period. With the default
+    ``accel_per_hz = 75`` that is 18.75 mm/s.
+    """
+    from printsim.fea.belt_nonlinear import KLIPPER_DEFAULT_ACCEL_PER_HZ_MM_S2
+
+    a = KLIPPER_DEFAULT_ACCEL_PER_HZ_MM_S2 if accel_per_hz_mm_s2 is None else float(accel_per_hz_mm_s2)
+    return max(a, 0.0) / 4.0
+
+
+def resonance_test_motor_rpm(spec, pulley_radius_m: float, test_speed_mm_s: float | None = None) -> float:
+    """Motor speed (rpm) during a single-axis resonance test at ``test_speed_mm_s``.
+
+    CoreXY X or Y moves turn each motor at the toolhead speed (``A = X + Y``, ``B = X - Y``);
+    Cartesian drives are direct; a delta's carriages move at the centre Jacobian ratio.
+    """
+    v = resonance_test_peak_speed_mm_s() if test_speed_mm_s is None else max(float(test_speed_mm_s), 0.0)
+    if spec.architecture == "delta":
+        j_xy_center = _delta_jacobian(spec, 0.0, 0.0)[:, :2]
+        scale = max(float(np.max(np.linalg.norm(j_xy_center, axis=1))), 1e-6)
+    else:
+        scale = 1.0
+    return (v * 1e-3 * scale) / (2.0 * math.pi * max(float(pulley_radius_m), 1e-6)) * 60.0
+
+
 def compute_bracket_stiffness_n_per_m(assembly: AssemblyModel) -> float:
     """Compute effective gantry bracket / motor-mount stiffness in series (N/m), scaled by E(T)."""
     return float(resolve_gantry_bracket(assembly.spec)["stiffness_n_m"])
@@ -587,6 +617,7 @@ def compute_drive_stiffness_details_n_per_m(
     u_rel: float | None = None,
     v_rel: float | None = None,
     belt_override: BeltSpec | None = None,
+    test_speed_mm_s: float | None = None,
 ) -> dict[str, object]:
     """Compute detailed series drive-train stiffness components using exact 3D pulley-to-pulley free spans.
 
@@ -595,7 +626,10 @@ def compute_drive_stiffness_details_n_per_m(
     stations when present, and per-idler Euler-Bernoulli bolt cantilever vs live-shaft
     compliance. ``belt_override`` evaluates the same drive with a different belt state (e.g.
     the A or B loop of a CoreXY with mismatched tension); ``u_rel`` / ``v_rel`` default to
-    the toolhead position the assembly was built at.
+    the toolhead position the assembly was built at. ``test_speed_mm_s`` is the peak toolhead
+    speed of the resonance test at which the motor's electromagnetic spring is evaluated
+    (default: Klipper's ``accel_per_hz / 4``). The configured ``max_velocity_mm_s`` does not
+    enter: the measured shaper frequency is taken at the test condition, not at cruise.
     """
     from printsim.fea.components import (
         operating_belt,
@@ -880,19 +914,16 @@ def compute_drive_stiffness_details_n_per_m(
         branch_stiffnesses = (k_belt_subsystem,)
 
     r_p = belt.pitch_radius_m
-    if spec.architecture == "corexy":
-        vel_scale = 1.4142
-    elif spec.architecture == "delta":
-        # Drive stiffness is evaluated at bed center (where ADXL resonance testing occurs):
-        # center carriage-to-effector velocity ratio is R / h0 (not extreme perimeter 2.5x).
-        j_xy_center = _delta_jacobian(spec, 0.0, 0.0)[:, :2]
-        vel_scale = max(float(np.max(np.linalg.norm(j_xy_center, axis=1))), 1e-6)
-    else:
-        vel_scale = 1.0
-    motor_lin_v = (kin.max_velocity_mm_s * 1e-3) * vel_scale
-    max_rpm = (motor_lin_v / (2.0 * math.pi * r_p)) * 60.0
-    rpm_op = max(120.0, 0.35 * max_rpm)
-    k_theta = kin.xy_stepper.torsional_stiffness_nm_per_rad(rpm=rpm_op)
+    # Electromagnetic spring at the condition the shaper is measured in: Klipper's resonance
+    # test, where the motors hold position and reverse at low speed (see
+    # ``resonance_test_motor_rpm``). Below the driver's corner speed the chopper holds the set
+    # current, so k_theta = N_r * h(I_run) (Jones). Delta: evaluated at bed centre, where the
+    # accelerometer test runs (carriage-to-effector ratio R / h0).
+    test_speed = (
+        resonance_test_peak_speed_mm_s() if test_speed_mm_s is None else max(float(test_speed_mm_s), 0.0)
+    )
+    rpm_test = resonance_test_motor_rpm(spec, r_p, test_speed)
+    k_theta = kin.xy_stepper.torsional_stiffness_nm_per_rad(rpm=rpm_test)
     k_motor_single = k_theta / (r_p**2)
 
     if spec.architecture == "corexy":
@@ -922,6 +953,9 @@ def compute_drive_stiffness_details_n_per_m(
         "k_motor_axis_n_m": k_motor_axis,
         "k_bracket_n_m": k_bracket,
         "k_drive_n_m": k_drive,
+        "k_theta_nm_per_rad": k_theta,
+        "motor_test_speed_mm_s": test_speed,
+        "motor_test_rpm": rpm_test,
         "idler_info": idler_info,
         "bracket_retention_pct": bracket_retention_pct,
         "k_A_n_m": k_a_loop,

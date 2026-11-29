@@ -45,7 +45,7 @@ def _base_corexy(
 
 
 def test_stepper_electromagnetic_stiffness_analytical_and_current_sweep() -> None:
-    """Verify exact k_theta = p*T_hold(I)*eta_V, series belt+motor coupling, and run_current_a monotonicity."""
+    """Verify exact k_theta = N_r*h(I_run) at the resonance-test speed, series belt+motor coupling, and run_current_a monotonicity."""
     spec = _base_corexy()
     spec.gantry.drive_mode = "awd"
     spec.gantry.belt.type = "gt2_9mm"
@@ -56,12 +56,15 @@ def test_stepper_electromagnetic_stiffness_analytical_and_current_sweep() -> Non
     asm_check = build_assembly(spec)
     st = spec.kinematics.xy_stepper
     r_p = spec.gantry.belt.pitch_radius_m
-    motor_lin_v = (spec.kinematics.max_velocity_mm_s * 1e-3) * 1.4142
-    max_rpm = (motor_lin_v / (2.0 * math.pi * r_p)) * 60.0
-    rpm_op = max(120.0, 0.35 * max_rpm)
+    # Re-pointed (2026-11-29): the spring is evaluated at Klipper's resonance-test speed
+    # (accel_per_hz / 4), where the chopper holds the run current, so k_theta = N_r * h(I_run)
+    # (Jones) with no speed-dependent efficiency factor. Same exactness (rel 1e-9).
+    from printsim.kinematics.solvers import resonance_test_motor_rpm
 
-    k_theta_expected = (st.steps_per_rev / 4.0) * st.effective_holding_torque_nm * st.dynamic_voltage_efficiency(rpm_op)
-    assert st.torsional_stiffness_nm_per_rad(rpm=rpm_op) == pytest.approx(k_theta_expected, rel=1e-9)
+    rpm_test = resonance_test_motor_rpm(spec, r_p)
+    assert st.pullout_torque_efficiency(rpm_test) == 1.0
+    k_theta_expected = (st.steps_per_rev / 4.0) * st.effective_holding_torque_nm
+    assert st.torsional_stiffness_nm_per_rad(rpm=rpm_test) == pytest.approx(k_theta_expected, rel=1e-9)
 
     k_belt, k_motor_axis, k_drive = compute_drive_stiffness_n_per_m(asm_check, "X")
     k_bracket = compute_bracket_stiffness_n_per_m(asm_check)
