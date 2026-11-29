@@ -1078,6 +1078,36 @@ voron_trident_300 the hard-coded J1 rotation contributes 30.2 of 57.0 µm/N whil
   1% weight cut, 10–215 Hz window) create jumps: a 1.4% structural change moved doomcube X accel
   76 600 → 60 500, and delta_racer accel rose 28 600 → 35 300 when its frequency fell 1.5%. This
   hurts optimizer use.
+  **Partly done (2026-11-28):** three of the four limits are now ramps. `fea/klipper_shaper.py`
+  `secondary_mode_amplitude` gates each mode on sensor band (fades in 8–10 Hz, out 215–220 Hz),
+  participation (fades in 0.10–0.15) and separation from the primary peak; `fea/modal.py`
+  `_receptance_structural_freq_and_psd` scales each mode by how well it resolves from the
+  dominant mode. Separation uses `resolved_peak_fraction`: merged inside 3 Hz, full at the
+  reference peak's half-power bandwidth `2ζf`. The 3 Hz exclusion around the weighted structural
+  frequency is gone, since that value is an average and not a resonance (B-02). First found on
+  `voron_monolith_awd.yaml`, whose X twin modes (180.5 / 183.5 Hz) crossed 2.99 → 3.00 Hz when
+  the Y carriages lost 5 g, flipping X from ZV 45 800 to MZV 37 600 at an unchanged 108 Hz.
+  Against the 42 measured machines: matched-type frequency MAPE 8.69% → 8.65%, recommended
+  shaper type equal to the measured one on 38 → 40 of 75 axes (FLSUN V400 X and Y, now MZV).
+  **On the 2 Hz PSD grid this did not reduce the jump count** (±15% moving-mass sweep in 1% steps
+  over the 22 examples: 15 → 14 acceleration jumps), because most of what remained was
+  elsewhere: (i) the ZV/MZV choice itself sits on a tie for several machines and flipped back and
+  forth while the mode list changed by under 1% (`corexy_fixed_gantry_300` X: MZV 9 900 →
+  ZV 11 800 → MZV 9 300 → ZV 11 300 over 6% of mass). **Fixed (2026-11-28):** this was the 2 Hz
+  PSD grid. The primary peak is a few bins wide, so it sampled differently as it moved between
+  bins and rippled the ZV/MZV score ratio by about 3% around Klipper's 1.2 switching ratio.
+  `NUM_FREQ_BINS` is now 216 (1.0 Hz): on the five jumpiest examples a ±15% moving-mass sweep in
+  0.5% steps went from 26 type flips and 16 acceleration jumps to 6 and 6, the same as at 0.5 Hz,
+  so what is left are single real crossings. Evaluation is about 8% slower. With the grid fixed
+  the ramps above also show up: over all 22 examples (±15% moving mass, 1% steps) type flips
+  went 20 → 6 and acceleration jumps 15 → 9 (grid alone: 8 and 11), and the doomcube case
+  from this item is gone (2 flips, worst step 23% → none, worst 1.3%);
+  (ii) which mode counts as dominant can switch (`ldo_voron_trident_revd_300` Y); (iii) the 1%
+  weight cut, left hard on purpose: on machines whose top weight is a low-frequency mount mode
+  (VzBot 330, 21 Hz) it sits on high-residue modes near 200 Hz, and a fade made the sweep worse
+  (3 jumps, worst 27% with the cut; 5 jumps, worst 45% with a 0.75–1.25% fade). That cut needs a
+  different significance measure, not a ramp. Also stepwise: the belt slack-branch duty
+  threshold and rounding to 100 mm/s².
 - Track gravity-sag peak-to-valley over XY (16 µm on the example) and gantry tilt rather than the
   absolute value.
 - Z-belt stiffness is a constant 0.18 N/µm per corner (`builder.py:3314-3315`) while leadscrews

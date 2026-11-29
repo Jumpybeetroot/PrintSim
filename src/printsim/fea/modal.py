@@ -44,6 +44,7 @@ from printsim.fea.klipper_shaper import (
     estimate_psd_damping_ratio,
     estimate_shaper,
     get_shaper_pulses,
+    resolved_peak_fraction,
     synthesize_axis_psd,
 )
 from printsim.fea.shell_mitc4 import fastener_spring_matrices, mitc4_shell_matrices
@@ -566,12 +567,12 @@ def _recommend_shaper(
         # Upper 2-DOF rotor-belt antiphase mode if inside the shaper band with meaningful carriage weight
         f2_hz = math.sqrt(float(sol["w2_sq"])) / (2.0 * math.pi)
         m2_part = float(sol["mode2_car_part"])
-        if 10.0 <= f2_hz <= 215.0 and abs(f2_hz - f_eff) >= 3.0 and m2_part > 0.15:
+        if m2_part > 0.0:
             extra_belt_modes.append((f2_hz, m2_part))
 
         # Add first-principles nonlinear softening-shoulder and Beikmann-Perkins-Ulsoy whip sidebands
         for mf_nl, part_nl in nl_res.extra_modes:
-            if 10.0 <= mf_nl <= 215.0 and abs(mf_nl - f_eff) >= 3.0 and part_nl > 0.15:
+            if part_nl > 0.0:
                 extra_belt_modes.append((float(mf_nl), float(part_nl)))
 
         # During deep intermittent slack-branch unloading (slack_duty_cycle > 0.28 with meaningful
@@ -585,8 +586,7 @@ def _recommend_shaper(
             f_slack = max(10.0, f_eff / math.sqrt(1.0 + c_slack_ratio))
             # Convert duty-cycle PSD fraction into synthesize_axis_psd participation space (0.45 * p^2)
             p_slack = min(1.15, math.sqrt((1.5 * duty) / 0.45))
-            if abs(f_slack - f_eff) >= 3.0 and p_slack > 0.15:
-                extra_belt_modes.append((f_slack, p_slack))
+            extra_belt_modes.append((f_slack, p_slack))
     else:
         c_total = c_struct + 1.0 / max(k_drive_n_m, 1.0)
         f_eff = 1.0 / (2.0 * math.pi * math.sqrt(max(m_eff * c_total, 1e-15)))
@@ -594,10 +594,12 @@ def _recommend_shaper(
             c_struct, k_belt_eff, k_motor_n_m, k_bracket_eff
         )
 
+    # No cuts here: synthesize_axis_psd gates each mode continuously on sensor band, participation
+    # and separation from the primary peak (klipper_shaper.secondary_mode_amplitude).
     secondary_modes = [
         (mf, part_val)
         for mf, part_val in list(scanned_modes or []) + extra_belt_modes
-        if abs(mf - f_eff) >= 3.0 and 10.0 <= mf <= 215.0 and part_val > 0.15
+        if part_val > 0.0
     ]
 
     if assembly is not None:
@@ -1686,7 +1688,9 @@ def _solve_generalized_eigenproblem(
 
 
 def _receptance_structural_freq_and_psd(
-    rmodes: list[tuple[float, float]], fallback_hz: float
+    rmodes: list[tuple[float, float]],
+    fallback_hz: float,
+    damping_ratio: float | None = None,
 ) -> tuple[float, list[tuple[float, float]]]:
     """Compute acceleration-weighted structural frequency & secondary PSD modes (B-02).
 
@@ -1695,6 +1699,18 @@ def _receptance_structural_freq_and_psd(
     w_k = R_k / f_k^2. Secondary PSD amplitudes are normalized by max(R_k) across
     significant modes so soft low-frequency feet-bounce modes with small residues
     cannot saturate internal structural modes to 1.0.
+
+    Each secondary amplitude is scaled by how well the mode resolves from the dominant one
+    (``resolved_peak_fraction`` with ``damping_ratio``, the PSD damping of secondary modes), so a
+    neighbour fades in with separation instead of switching on. The dominant mode itself is left
+    out because the primary peak already carries it. The weighted frequency returned is an
+    average, not a resonance, so modes near it are not excluded.
+
+    The 1 % weight cut is deliberately still a hard cut. A fade was tried (0.5-1 %, 0.75-1.25 %,
+    0.5-2 % of the top weight) and made things worse: on machines whose top weight is a
+    low-frequency mount mode (VzBot 330: 21 Hz) the cut sits on high-residue modes near 200 Hz,
+    and passing those through intermediate strengths walked the shaper choice through more types
+    (mass sweep: 3 jumps, worst 27 % with the cut; 5 jumps, worst 45 % with the fade).
     """
     weighted = [(f, abs(r), abs(r) / (f * f)) for f, r in rmodes if f >= 5.0 and abs(r) > 1e-24]
     if not weighted:
@@ -1711,11 +1727,11 @@ def _receptance_structural_freq_and_psd(
 
     dom_f, _, _ = max(sig, key=lambda item: item[2])
     r_max = max(r for _, r, _ in sig)
-    sec_modes = [
-        (f, min(1.0, math.sqrt(r / max(r_max, 1e-18))))
-        for f, r, _ in sig
-        if abs(f - dom_f) >= 3.0 and abs(f - eff_hz) >= 3.0
-    ]
+    sec_modes = []
+    for f, r, _ in sig:
+        resolved = resolved_peak_fraction(f - dom_f, dom_f, damping_ratio)
+        if resolved > 0.0:
+            sec_modes.append((f, resolved * min(1.0, math.sqrt(r / max(r_max, 1e-18)))))
     return eff_hz, sec_modes
 
 
@@ -2936,9 +2952,6 @@ def solve_modal_fea(
 
     # B-02 & B-14: Signed nozzle-to-bed modal receptance directly from the FE model
     # (no _geometric_car_freq truncation, no redundant Dunkerley overhang double-count).
-    struct_x, norm_scanned_x = _receptance_structural_freq_and_psd(receptance_x, fundamental)
-    struct_y, norm_scanned_y = _receptance_structural_freq_and_psd(receptance_y, fundamental)
-
     cf_insert_dd = (
         0.006
         if assembly.spec.gantry.effective_cf_rail_mounting == "two_wall_clamped_inserts"
@@ -2950,6 +2963,13 @@ def solve_modal_fea(
     else:
         psd_zeta = min(0.14, max(0.025, assembly.frame_damping_ratio + cf_insert_dd))
     modal_frame_zeta = min(0.14, max(0.025, assembly.frame_damping_ratio + cf_insert_dd))
+
+    struct_x, norm_scanned_x = _receptance_structural_freq_and_psd(
+        receptance_x, fundamental, damping_ratio=psd_zeta
+    )
+    struct_y, norm_scanned_y = _receptance_structural_freq_and_psd(
+        receptance_y, fundamental, damping_ratio=psd_zeta
+    )
 
     if nozzle_twist_freq is None:
         nozzle_twist_freq = (
@@ -3080,10 +3100,10 @@ def solve_modal_fea(
     adxl_vs_nozzle_diagnostic: dict | None = None
     if include_adxl_diagnostic and noz_idx != th_idx:
         struct_car_x, norm_scanned_car_x = _receptance_structural_freq_and_psd(
-            carriage_rec_x, fundamental
+            carriage_rec_x, fundamental, damping_ratio=psd_zeta
         )
         struct_car_y, norm_scanned_car_y = _receptance_structural_freq_and_psd(
-            carriage_rec_y, fundamental
+            carriage_rec_y, fundamental, damping_ratio=psd_zeta
         )
         c_struct_carriage_x = float(
             solve_mount_coupled_axis(

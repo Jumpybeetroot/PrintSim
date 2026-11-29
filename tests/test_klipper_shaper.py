@@ -18,6 +18,7 @@ from printsim.fea import (
     get_shaper_smoothing,
     synthesize_axis_psd,
 )
+from printsim.fea.klipper_shaper import NUM_FREQ_BINS
 from printsim.schema import PrinterSpec
 
 EXAMPLES_DIR = Path(__file__).resolve().parents[1] / "examples"
@@ -83,7 +84,8 @@ def test_multipeak_psd_robustness_ei_mzv_beat_zv() -> None:
         primary_freq_hz=55.0,
         secondary_modes=[(68.0, 1.0)],
     )
-    assert len(freqs) == 108
+    assert len(freqs) == NUM_FREQ_BINS == 216  # 1 Hz bins over 5-220 Hz
+    assert float(np.diff(freqs).max()) == pytest.approx(1.0)
     assert float(np.max(psd)) == pytest.approx(100.0, rel=1e-9)
 
     graph = calibrate_axis_shapers(
@@ -129,7 +131,7 @@ def test_monolith_high_freq_above_150hz_and_explicit_choice() -> None:
 
 
 def test_evaluate_printer_shaper_graphs_schema_and_speed() -> None:
-    """evaluate_printer emits locked shaper_graphs schema with 108 bins up to 220 Hz and <35ms runtime."""
+    """evaluate_printer emits locked shaper_graphs schema with 216 bins (1 Hz) up to 220 Hz and <35ms runtime."""
     spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "voron_monolith_awd.yaml")
     rep = evaluate_printer(spec)
     modal_dict = rep.modal_fea.to_dict()
@@ -166,18 +168,18 @@ def test_evaluate_printer_shaper_graphs_schema_and_speed() -> None:
         assert g is not None
         assert set(g.keys()) == expected_graph_keys
         assert g["axis"] == expected_axis
-        assert len(g["freqs_hz"]) == 108
+        assert len(g["freqs_hz"]) == NUM_FREQ_BINS
         assert g["freqs_hz"][0] == pytest.approx(5.0, abs=1e-6)
         assert g["freqs_hz"][-1] == pytest.approx(220.0, abs=1e-6)
-        assert len(g["raw_psd"]) == 108
-        assert len(g["shaped_psd"]) == 108
+        assert len(g["raw_psd"]) == NUM_FREQ_BINS
+        assert len(g["shaped_psd"]) == NUM_FREQ_BINS
         assert max(g["raw_psd"]) == pytest.approx(100.0, abs=0.01)
         assert 0.01 < g["damping_ratio"] < 0.30
         assert len(g["candidates"]) == 5
         assert [c["name"] for c in g["candidates"]] == list(SHAPER_NAMES)
         for cand in g["candidates"]:
             assert set(cand.keys()) == expected_cand_keys
-            assert len(cand["attenuation_curve"]) == 108
+            assert len(cand["attenuation_curve"]) == NUM_FREQ_BINS
             assert 0.0 <= cand["vibrations_pct"] <= 100.0
             assert cand["max_accel_mm_s2"] >= 100.0
 
