@@ -191,11 +191,14 @@ def test_lighter_joints_raise_the_y_axis_shaper_frequency() -> None:
         kit["shaper_x"]["effective_freq_hz"], rel=0.02
     )
     # Lighter Y carriages must not cost X acceleration (see tests/test_shaper_mode_resolution.py).
-    # Acceleration is only comparable within one shaper family: ZV allows about 25 % more than MZV at
-    # the same frequency, and with the Archetype as bolted printed bodies the two specs sit either
-    # side of that choice on X (ZV vs MZV at the same 126.2 Hz).
+    # Both specs get MZV at 128.5 Hz on X, so the accelerations compare directly. The guard is not a
+    # modal-label workaround: recommended acceleration depends on the shaper type as well as the
+    # frequency (ZV allows about 25 % more than MZV at the same frequency), so across two shaper
+    # types "not slower" is not a physical statement and only the frequency check above applies.
     if dderg["shaper_x"]["recommended_shaper"] == kit["shaper_x"]["recommended_shaper"]:
         assert dderg["shaper_x"]["max_accel_mm_s2"] >= 0.97 * kit["shaper_x"]["max_accel_mm_s2"]
+    # The toolhead and X beam are identical, so the pitch-twist mode does not move with Y mass
+    assert dderg["nozzle_pitch_twist_freq_hz"] == pytest.approx(kit["nozzle_pitch_twist_freq_hz"], rel=0.01)
 
 
 def test_api_and_wasm_catalogs_expose_xy_joints() -> None:

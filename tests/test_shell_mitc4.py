@@ -339,11 +339,10 @@ def test_benchmark4_monolith_awd_panel_sweep_and_drum_frequency_scaling() -> Non
     )
     assert r_al40.modal_fea.fundamental_freq_hz > r_al15.modal_fea.fundamental_freq_hz
 
-    # Aluminum panel drum frequency climbs linearly with thickness (40.5 / 53.9 / 79.2 / 102.5 Hz at
-    # 1.5 / 2 / 3 / 4 mm). KNOWN LIMITATION: `panel_drum_freq_hz` is the first mode that passes a
-    # mode-shape threshold, and at 5 mm the true drum mode (about 124 Hz) sits on the 125 Hz gantry
-    # mode and the Archetype's 127 Hz mode, mixes with them, and the picker returns a 321 Hz panel
-    # mode instead. The linear law is therefore checked up to 4 mm; 5 mm only has to stay above 4 mm.
+    # Aluminum panel drum frequency climbs linearly with thickness (40.4 / 53.7 / 79.2 / 102.9 /
+    # 124.7 Hz at 1.5 / 2 / 3 / 4 / 5 mm). At 5 mm the drum mode sits within 1 Hz of the 125 Hz
+    # gantry mode and the Archetype's 127 Hz mode and the eigenvectors are mixtures of the three;
+    # `panel_drum_freq_hz` is read from the panel energy share of that group, so it stays on the law.
     assert r_open.modal_fea.panel_drum_freq_hz == 0.0
     assert (
         r_al15.modal_fea.panel_drum_freq_hz
@@ -352,8 +351,10 @@ def test_benchmark4_monolith_awd_panel_sweep_and_drum_frequency_scaling() -> Non
         < r_al40.modal_fea.panel_drum_freq_hz
         < r_al50.modal_fea.panel_drum_freq_hz
     )
-    ratio_4_to_15 = r_al40.modal_fea.panel_drum_freq_hz / r_al15.modal_fea.panel_drum_freq_hz
-    assert 2.2 < ratio_4_to_15 < 3.0  # analytical f11 ~ t -> 4/1.5 = 2.67x
+    ratio_5_to_15 = r_al50.modal_fea.panel_drum_freq_hz / r_al15.modal_fea.panel_drum_freq_hz
+    assert 2.6 < ratio_5_to_15 < 3.6  # analytical f11 ~ t -> 5/1.5 = 3.33x
+    ratio_5_to_4 = r_al50.modal_fea.panel_drum_freq_hz / r_al40.modal_fea.panel_drum_freq_hz
+    assert ratio_5_to_4 == pytest.approx(5.0 / 4.0, rel=0.05)
 
     # Bolted 1.5mm Al & 3mm Acrylic (< 65 Hz) trigger oil-canning diagnostic; 4-5mm Al (> 65 Hz) do not
     assert 0.0 < r_al15.modal_fea.panel_drum_freq_hz < 65.0
@@ -464,13 +465,9 @@ def test_benchmark6_aluminum_thickness_monotonic_no_shaper_cliffs() -> None:
                     assert fxe >= prev_fxs * 0.99, f"{yaml_name} n={mesh_n} Al {thk}mm fXe {fxe} dropped >1% vs {prev_fxs}"
                 else:
                     assert fxs > 100.0 if "monolith" in yaml_name else fxs > 60.0
-                # Drum frequency rises with thickness. Above 4 mm the drum mode can sit on a gantry or
-                # toolhead mode and the mode-shape picker then returns a different panel mode (see
-                # benchmark 4), so there it only has to stay clear of the 65 Hz oil-canning limit.
-                if thk <= 4.0:
-                    assert drum > prev_drum, f"{yaml_name} n={mesh_n} Al {thk}mm drum {drum} <= {prev_drum}"
-                else:
-                    assert drum > 100.0, f"{yaml_name} n={mesh_n} Al {thk}mm drum {drum}"
+                # Drum frequency rises with thickness across the whole range, including 5-6 mm where
+                # the drum mode crosses a gantry or toolhead mode (see benchmark 4)
+                assert drum > prev_drum, f"{yaml_name} n={mesh_n} Al {thk}mm drum {drum} <= {prev_drum}"
                 # Panel drum mode at 5-6mm must never hijack f1 downward
                 # (stock printed ABS XY-joint 3D CMS + exact 2020 warping-FEM J caps bolted-panel Trident near ~88.8 Hz; CNC Monolith >140 Hz)
                 # (76 Hz ceiling since the toolhead CoG sits at its true distance from the X-beam axis; was ~88.8 Hz)

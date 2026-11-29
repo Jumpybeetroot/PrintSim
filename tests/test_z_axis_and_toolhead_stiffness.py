@@ -1271,7 +1271,7 @@ def test_hotend_mass_g_presets_nozzle_cantilever_resonance_and_mass_conservation
     masses_g = [30.0, 60.0, 120.0]
     asms = []
     modals = []
-    cantilever_hzs: list[float] = []
+    whip_bands_hz: list[tuple[float, float]] = []
 
     for m_g in masses_g:
         s = base.model_copy(deep=True)
@@ -1316,7 +1316,7 @@ def test_hotend_mass_g_presets_nozzle_cantilever_resonance_and_mass_conservation
             if md.subsystem_share_pct.get("toolhead", 0.0) > 50.0 and md.nozzle_whip_ratio > 2.5
         ]
         assert len(whip_modes) >= 1
-        cantilever_hzs.append(min(whip_modes))
+        whip_bands_hz.append((min(whip_modes), max(whip_modes)))
 
     for idx in range(len(masses_g) - 1):
         dm_kg = (masses_g[idx + 1] - masses_g[idx]) * 1e-3
@@ -1333,15 +1333,17 @@ def test_hotend_mass_g_presets_nozzle_cantilever_resonance_and_mass_conservation
             asms[idx + 1].node_map["nozzle_tip"].lumped_mass_kg
             > asms[idx].node_map["nozzle_tip"].lumped_mass_kg
         )
-        assert cantilever_hzs[idx + 1] < cantilever_hzs[idx]
-    # `nozzle_pitch_twist_freq_hz` is the first mode that passes a whip-shape threshold. With the
-    # Archetype as bolted printed bodies it lands on the strong-whip nozzle mode at 30 and 120 g
-    # (224 / 177 Hz) but on the weaker carriage-rocking mode at 60 g (130 Hz), so it is not monotonic
-    # here. It must still be a mode that is mostly toolhead in its own run, by the same majority
-    # rule as above (at 30 g it is the 67 % half of the near-degenerate pair).
-    for mo in modals:
-        toolhead_modes = [md.frequency_hz for md in mo.modes if md.subsystem_share_pct.get("toolhead", 0.0) > 50.0]
-        assert min(abs(mo.nozzle_pitch_twist_freq_hz - f) for f in toolhead_modes) < 0.5
+        # A heavier hotend lowers the pitch-twist label at every step
+        assert modals[idx + 1].nozzle_pitch_twist_freq_hz < modals[idx].nozzle_pitch_twist_freq_hz
+    # `nozzle_pitch_twist_freq_hz` is the resonance holding most of the toolhead's tilt compliance,
+    # pooled over eigenvectors within its half-power bandwidth. Here that is the nozzle cantilever
+    # resonance at every mass, never the weaker carriage-rocking mode below it, in which the toolhead
+    # mostly translates. When the cantilever resonance is split between two hybrid eigenvectors the
+    # label lies between them, so it is compared with the band of this run's toolhead-majority
+    # strong-whip modes and with the lowest of them, not with one eigenfrequency to 1 %.
+    for mo, (whip_lo_hz, whip_hi_hz) in zip(modals, whip_bands_hz):
+        assert whip_lo_hz - 0.5 <= mo.nozzle_pitch_twist_freq_hz <= whip_hi_hz + 0.5
+        assert mo.nozzle_pitch_twist_freq_hz == pytest.approx(whip_lo_hz, rel=0.03)
 
 
 def test_all_12_z_drive_mechanisms_metadata_eval_fem_and_bom() -> None:
