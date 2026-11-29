@@ -274,6 +274,7 @@ EXPLICIT_TOOLHEADS = [
     ("microwaved_bowden", "chassis", 4, 4),
     ("microwaved_bowden_chube", "chassis", 4, 6),  # Chube flange: 6x M3 on an 18 mm circle
     ("trinity_1_6_dav", "unibody", 4, 4),
+    ("trinity_1_6_chube", "unibody", 4, 4),
 ]
 
 

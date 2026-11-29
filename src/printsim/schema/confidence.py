@@ -195,13 +195,20 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
             "basis": (
                 "Official WV-design/Trinity-toolhead 1.6-stable STEP (Trinity Chube 1.6 - 10mm belts.step, Prooda/Martin) "
                 "exact solid volume rollup (78.08 cm³ unibody + 24.23 cm³ wider ducts = 100.7 g ABS-GF/PPA-CF), "
-                "75.2k-elem Tet4 Craig-Bampton CMS with 0.55× monolithic FDM unibody knockdown, coupled Ti-shell-braced "
+                "139.4k-elem Tet4 Craig-Bampton CMS of the unibody and ducts as printed (5 walls / 6 top-bottom "
+                "layers / 40 % infill per the designer) held by the CAD screws (4x M3x25 through the metal belt-clamp "
+                "plate into the MGN12H block, 4x M2.5x10 into the Chube, 6x M3x35 for the ducts) through "
+                "roughness-limited contact patches and steel shanks on rigid carriage and hotend bodies, with no "
+                "knockdown factor, coupled Ti-shell-braced "
                 "Chube Compact assembly SE, and Monolith Discord ADXL touchstone (jeremytodd1 350mm Trident 10mm AWD CNC: "
                 "X MZV 127.6 Hz, Y MZV 86.0 Hz @ 22k accel)."
             ),
             "caveat": (
                 "Unibody wrap clamps Chube Compact's Ø22.23 mm Ti shell below its cooling cutouts; real plastic-to-Ti "
-                "interference fit compliance can soften the coupled shell brace relative to an ideal rigid collar."
+                "interference fit compliance can soften the coupled shell brace relative to an ideal rigid collar. "
+                "The designer publishes no print orientation: both parts are assumed built on their rear face. The "
+                "duct screws pass through the fan frames, which are not modelled, so the ducts hang on the screw "
+                "shanks alone."
             ),
         },
         "dreadnaught_cpap": {

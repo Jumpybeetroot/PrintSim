@@ -4548,7 +4548,7 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
             "dual Delta FFB03612EHNYCL 3628 12V PWM fans (64.4 g, ~20 CFM effective), Delta 2510 HEF (6.4 g), "
             "Monolith SLM Al belt clamp (6.6 g), Beacon Rev H (8 g), fasteners/Apex clips (18 g) + HIWIN MGN12H "
             "(54 g) = 394 g on-rail excl. hotend (403 g off-rail dressed w/ 63 g Chube Compact; dressed CoG Z -5.9 mm). "
-            "Unibody wraps upper 25.7 mm of Chube Compact Ti shell below its cooling cutouts (Tet4 CMS w/ 0.55× FDM unibody)."
+            "Unibody wraps upper 25.7 mm of Chube Compact Ti shell below its cooling cutouts (Tet4 CMS of the printed unibody and ducts held by their CAD screws, no knockdown factor)."
         ),
     },
     "dreadnaught_cpap": {
