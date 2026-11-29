@@ -377,7 +377,10 @@ def compute_toolhead_link_props(
     k_plate_t_0 = 5000.0 * k_body_n_m * (car_ratio**0.35)
     k_t_spring = (
         (10.0 * k_rad_car * k_plate_t_0) / max(10.0 * k_rad_car + k_plate_t_0, 1e-9)
-    ) * probe_comp
+    ) * non_tap_probe_comp
+    if tap_stiff is not None:
+        # A sliding-rail Tap is its rail and seat in series, as in Stage 1 above, not a flat factor
+        k_t_spring = 1.0 / (1.0 / max(k_t_spring, 1.0) + 1.0 / max(k_tap_t, 1.0))
     k_r_spring = 1.35 * max(k_stage12_rot_y, k_stage12_rot_z)
 
     e_mount_eff = math.sqrt(max(e_car, 1.0e5) * max(e_body, 1.0e5))
@@ -467,6 +470,7 @@ def compute_toolhead_link_props(
         "k_ry_car": k_ry_car,
         "k_rz_car": k_rz_car,
         "probe_comp": probe_comp,
+        "non_tap_probe_comp": non_tap_probe_comp,
         "tap_stiff": tap_stiff,
     }
 
@@ -994,8 +998,10 @@ def _inject_cad_toolhead_superelements(model: AssemblyModel) -> None:
                 and spec.toolhead.body_material is not None
             ):
                 hm_mat_eff = get_material(spec.toolhead.effective_body_material)
+                # Same factor as the lumped Stage 3 (e_hm): 1.0 for a sliding-rail Tap, whose rail and
+                # seat are a series stage at Port 0 and must not also soften the hotend clamp.
                 hm_ratio_eff = max(
-                    (hm_mat_eff.effective_modulus_pa(chamber_c) * float(props.get("probe_comp", 1.0)))
+                    (hm_mat_eff.effective_modulus_pa(chamber_c) * float(props.get("non_tap_probe_comp", 1.0)))
                     / 2.1e9,
                     0.04,
                 )
