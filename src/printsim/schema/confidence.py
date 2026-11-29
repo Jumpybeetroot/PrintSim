@@ -605,23 +605,30 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
         "gt2_6mm": {
             "trust_pct": 87,
             "basis": (
-                "Gates PowerGrip 2GT 6 mm Table 6 datasheet EA (16.9 kN × 1.85 dynamic factor) paired with "
-                "Costello helical-cord micromechanics (matched to Wang et al. 2018 0–100 N 11.7→22.6 kN), "
-                "3D Tet10 pitch-cell FEA tooth-mesh shear & seating (k_t=32,934 N/(m·mm), s0=0.76, q_s=5.85 N/mm) "
-                "and composite ABD bending (EI=0.001917 N·m²/m), Ling et al. (2020) EPDM DMA (tan δ≈0.06–0.08, "
-                "56% E' @ 120 °C), and first-principles nonlinear coupled shaker dynamics (solve_nonlinear_belt_shaker_response), "
-                "validated on Voron Trident/2.4 ADXL logs (jeff.k 6.2→9.8 N ratio within +2.7% X / -0.8% Y)."
+                "Axial EA from the belt's construction (audit 2026-11-29, no printer fit): Costello tangent of "
+                "the fiberglass cords at the operating tension plus the backing rubber, capped at the locked-cord "
+                "ceiling (26.2 kN); evaluated as a 0.1 % secant it gives 17.6 kN against the Gates Table 6 "
+                "LL2MGT06 16.9 kN (+4.3 %). Other terms: 3D Tet10 pitch-cell FEA tooth-mesh shear & seating "
+                "(k_t=32,934 N/(m·mm), s0=0.76, q_s=5.85 N/mm) and composite ABD bending (EI=0.001917 N·m²/m), "
+                "Ling et al. (2020) EPDM DMA (tan δ≈0.06–0.08, 56% E' @ 120 °C), and first-principles nonlinear "
+                "coupled shaker dynamics (solve_nonlinear_belt_shaker_response), held-out check: Voron "
+                "Trident/2.4 ADXL logs (jeff.k 6.2→9.8 N ratio within +2.7% X / -0.8% Y). Against the Wang et al. "
+                "(2018) bench tensile test of a 6 mm GT-2 belt (quasi-static, non-Gates) the model tangent is "
+                "stiffer (quasi-static elastomer): 18.6 vs 13.5 kN at 10 N, 25.3 vs 17.5 kN at 40 N, 26.2 vs 21.8 kN at 89 N."
             ),
             "caveat": (
-                "Actual belt peak shifts with tension gauge accuracy, pulley runout, and dynamic cord stiffening ratio (1.6–2.0× supported range)."
+                "Cord tex, cord pitch, lay angle and the toe constants (confinement, clearance) are assumed; Gates does not publish them, and a sectioned belt would settle them. Actual belt peak shifts with tension gauge accuracy and pulley runout; the shaper-band elastomer factor 1.45 is assumed."
             ),
         },
         "gt2_9mm": {
             "trust_pct": 85,
             "basis": (
-                "Gates PowerGrip 2GT 9 mm Table 6 datasheet EA (25.5 kN × 1.85 dynamic factor) with Costello "
-                "helical-cord micromechanics, 3D Tet10 pitch-cell FEA tooth-mesh/EI (32,934 N/(m·mm), 0.001917 N·m²/m), "
-                "Ling et al. (2020) EPDM DMA, and coupled nonlinear shaker solver calibrated against RatRig, Monolith, and VzBot ADXL logs."
+                "Axial EA from the belt's construction (audit 2026-11-29, no printer fit): Costello tangent of "
+                "the fiberglass cords at the operating tension plus the backing rubber, capped at the locked-cord "
+                "ceiling (39.3 kN); evaluated as a 0.1 % secant it gives 26.4 kN against the Gates Table 6 "
+                "LL2MGT09 25.4 kN (+4.3 %). Other terms: 3D Tet10 pitch-cell FEA tooth-mesh/EI (32,934 N/(m·mm), "
+                "0.001917 N·m²/m), Ling et al. (2020) EPDM DMA, and coupled nonlinear shaker solver checked "
+                "against RatRig, Monolith, and VzBot ADXL logs."
             ),
             "caveat": (
                 "Real resonance depends on accurate tension balancing and stiffer double-shear idlers at >80 N preload."
@@ -630,9 +637,11 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
         "gt2_10mm": {
             "trust_pct": 86,
             "basis": (
-                "Gates PowerGrip 2GT 10 mm EPDM fiberglass (28.3 kN × 1.85 dynamic EA, scale-weighed 12.36 g/m "
-                "across Monolith 2×1658 mm belts) with Costello cord micromechanics, 3D Tet10 pitch-cell FEA, and "
-                "coupled nonlinear shaker solver validated on CloakedWayne AWD/2WD, 1.0–2.8 A current sweep (+0.3% ratio err), "
+                "Axial EA from the belt's construction (audit 2026-11-29, no printer fit): Costello tangent of "
+                "the fiberglass cords at the operating tension plus the backing rubber, capped at the locked-cord "
+                "ceiling (43.7 kN); evaluated as a 0.1 % secant it gives 29.4 kN against the Gates Table "
+                "6-proportional 28.3 kN (+3.8 %). Other terms: 3D Tet10 pitch-cell FEA, and coupled nonlinear "
+                "shaker solver held-out check: CloakedWayne AWD/2WD, 1.0–2.8 A current sweep (+0.3% ratio err), "
                 "and matched-tension belt shootouts (113.8 Hz ZV @ 89 N)."
             ),
             "caveat": (
@@ -642,9 +651,13 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
         "gt3_10mm": {
             "trust_pct": 84,
             "basis": (
-                "Gates PowerGrip GT3 (2MGT) 10 mm fiberglass (scale-weighed 14.99 g/m, 2GT Tet10 pitch-cell FEA "
-                "with 0.90× softer-compound seating factor & 1.18× rolling drag) validated on CloakedWayne 10 mm "
-                "GT3 vs GT2 EPDM matched-tension shootout (110.6 vs 113.8 Hz ZV, -1.1% ratio err) & 12 mm GT3 89→200 N capture."
+                "Axial EA from the belt's construction (audit 2026-11-29, no printer fit): Costello tangent of "
+                "the fiberglass cords at the operating tension plus the backing rubber, capped at the locked-cord "
+                "ceiling (43.7 kN); evaluated as a 0.1 % secant it gives 29.4 kN against the Gates Table "
+                "6-proportional 28.3 kN (+3.8 %). Other terms: 0.90× softer-compound seating factor on the "
+                "elastomer only (itself from the Monolith GT2/GT3 shootout, a printer comparison) & 1.18× rolling "
+                "drag) held-out check: CloakedWayne 10 mm GT3 vs GT2 EPDM matched-tension shootout (110.6 vs "
+                "113.8 Hz ZV, -1.1% ratio err) & 12 mm GT3 89→200 N capture."
             ),
             "caveat": (
                 "Softer GT3 base elastomer approaches GT2 EPDM stiffness only at high tension (~200 N on 12 mm) and varies with chamber soak."
@@ -653,9 +666,12 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
         "gt2_12mm": {
             "trust_pct": 80,
             "basis": (
-                "Gates PowerGrip 2GT 12 mm EA (34.0 kN narrow-belt rule × 1.85 dynamic factor) with Costello "
-                "cord micromechanics, 3D Tet10 pitch-cell FEA (32,934 N/(m·mm), 0.001917 N·m²/m), and coupled "
-                "nonlinear shaker solver benchmarked against high-tension AWD builds (dderg, CloakedWayne 12 mm)."
+                "Axial EA from the belt's construction (audit 2026-11-29, no printer fit): Costello tangent of "
+                "the fiberglass cords at the operating tension plus the backing rubber, capped at the locked-cord "
+                "ceiling (52.4 kN); evaluated as a 0.1 % secant it gives 35.3 kN against the Gates "
+                "narrow-belt-rule 34.0 kN (+3.7 %). Other terms: 3D Tet10 pitch-cell FEA (32,934 N/(m·mm), "
+                "0.001917 N·m²/m), and coupled nonlinear shaker solver held-out check: high-tension AWD builds "
+                "(dderg, CloakedWayne 12 mm)."
             ),
             "caveat": (
                 "Fewer empirical ADXL datasets than 6/9/10 mm 2GT; assumes rigid double-shear 12 mm idler stacks."
@@ -664,8 +680,12 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
         "gt2_15mm": {
             "trust_pct": 62,
             "basis": (
-                "Gates 2M unit-strain modulus at 15 mm (47.25 kN × 1.85) with Costello cord micromechanics "
-                "and 3D Tet10 2GT pitch-cell FEA tooth-mesh & ABD bending stiffness."
+                "Axial EA from the belt's construction (audit 2026-11-29, no printer fit): Costello tangent of "
+                "the fiberglass cords at the operating tension plus the backing rubber, capped at the locked-cord "
+                "ceiling (65.5 kN); evaluated as a 0.1 % secant it gives 44.1 kN against the Gates "
+                "unit-strain-rule 47.3 kN (-6.7 %; Gates rates belts over 1/2 in about 11 % stiffer per mm, which "
+                "this construction does not reproduce). Other terms: 3D Tet10 2GT pitch-cell FEA tooth-mesh & ABD "
+                "bending stiffness."
             ),
             "caveat": (
                 "Experimental custom wide-belt hardware; very sparse CoreXY ADXL data and extreme radial shaft/bearing loads."
@@ -674,8 +694,10 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
         "gt2_dual_9mm": {
             "trust_pct": 55,
             "basis": (
-                "Experimental parallel-belt concept modeled as ideal 2× Gates 2GT 9 mm (51.0 kN × 1.85) with "
-                "Costello cord micromechanics and 3D Tet10 2GT pitch-cell FEA."
+                "Axial EA from the belt's construction (audit 2026-11-29, no printer fit): Costello tangent of "
+                "the fiberglass cords at the operating tension plus the backing rubber, capped at the locked-cord "
+                "ceiling (78.6 kN); evaluated as a 0.1 % secant it gives 52.9 kN against the Gates 2 x Table 6 "
+                "LL2MGT09 51.0 kN (+3.7 %). Other terms: 3D Tet10 2GT pitch-cell FEA."
             ),
             "caveat": (
                 "Assumes perfect tension equalization between two stacked loops; real mismatch and tracking error lower stiffness."
@@ -684,8 +706,11 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
         "3gt_9mm": {
             "trust_pct": 52,
             "basis": (
-                "Gates Table 6 3GT (3MGT) 9 mm datasheet EA (39.6 kN × 1.85) paired with Costello 270-tex E-glass "
-                "cord micromechanics and 3D Tet10 3GT pitch-cell FEA (k_t=41,378 N/(m·mm), s0=0.32, EI=0.01289 N·m²/m)."
+                "Axial EA from the belt's construction (audit 2026-11-29, no printer fit): Costello tangent of "
+                "the fiberglass cords at the operating tension plus the backing rubber, capped at the locked-cord "
+                "ceiling (58.2 kN); evaluated as a 0.1 % secant it gives 39.4 kN against the Gates Table 6 "
+                "LL3MGT09 39.6 kN (-0.5 %). Other terms: 3D Tet10 3GT pitch-cell FEA (k_t=41,378 N/(m·mm), "
+                "s0=0.32, EI=0.01289 N·m²/m)."
             ),
             "caveat": (
                 "Unproven on high-reversal CoreXY printers; 3 mm pitch VFA ripple, chordal action, and ≥20 mm idler fit lack ADXL validation."
@@ -694,8 +719,11 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
         "3gt_12mm": {
             "trust_pct": 50,
             "basis": (
-                "Gates 3GT 12 mm static EA (56.5 kN × 1.85) paired with Costello 270-tex cord micromechanics "
-                "and 3D Tet10 3GT pitch-cell FEA (k_t=41,378 N/(m·mm), EI=0.01289 N·m²/m)."
+                "Axial EA from the belt's construction (audit 2026-11-29, no printer fit): Costello tangent of "
+                "the fiberglass cords at the operating tension plus the backing rubber, capped at the locked-cord "
+                "ceiling (77.6 kN); evaluated as a 0.1 % secant it gives 52.6 kN against the Gates "
+                "unit-strain-rule 56.5 kN (-7.0 %; the rule itself sits 7 % above Table 6 at 9 mm). Other terms: "
+                "3D Tet10 3GT pitch-cell FEA (k_t=41,378 N/(m·mm), EI=0.01289 N·m²/m)."
             ),
             "caveat": (
                 "No CoreXY ADXL validation; heavy 2.41 mm backing bending stiffness and custom 12 mm 3GT pulley mechanics are untested."
@@ -704,8 +732,12 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
         "3gt_15mm": {
             "trust_pct": 48,
             "basis": (
-                "Gates Table 6 3GT 15 mm datasheet EA (73.4 kN × 1.85) paired with Costello 270-tex cord micromechanics "
-                "and 3D Tet10 3GT pitch-cell FEA (k_t=41,378 N/(m·mm), EI=0.01289 N·m²/m)."
+                "Axial EA from the belt's construction (audit 2026-11-29, no printer fit): Costello tangent of "
+                "the fiberglass cords at the operating tension plus the backing rubber, capped at the locked-cord "
+                "ceiling (97.1 kN); evaluated as a 0.1 % secant it gives 65.7 kN against the Gates Table 6 "
+                "LL3MGT15 73.4 kN (-10.5 %; Gates rates belts over 1/2 in about 11 % stiffer per mm, which this "
+                "construction does not reproduce). Other terms: 3D Tet10 3GT pitch-cell FEA (k_t=41,378 N/(m·mm), "
+                "EI=0.01289 N·m²/m)."
             ),
             "caveat": (
                 "Unproven on 3D printers; 30 g/m belt mass, high bending drag, and custom CNC pulley stacks remain theoretical."

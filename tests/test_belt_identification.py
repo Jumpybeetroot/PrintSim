@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from printsim.fea import solve_modal_fea
+from printsim.fea.components import belt_tangent_ea_n, operating_belt
 from printsim.fea.belt_identification import (
     axis_compliance_m_per_n,
     belt_share_from_swap,
@@ -129,7 +130,13 @@ def test_geometry_factor_follows_perimeter_routing_and_feeds_the_forward_model()
         d = compute_drive_stiffness_details_n_per_m(asm_c, "X", u_rel=u, v_rel=v)
         ea_vals.append(float(d["k_belt_cord_n_m"]) * float(d["cord_geometry_factor_m"]))
     assert max(ea_vals) / min(ea_vals) < 1.04
-    assert 16900.0 < ea_vals[0] < 16900.0 * 1.85
+    # Re-pointed 2026-11-29: the window 16.9 kN < EA < 16.9 kN x 1.85 encoded the printer-fitted
+    # 1.85. The in-situ EA is now bounded by the strand's own tangent at its operating tension
+    # (wrap bending and sag only soften it) and stays within 25 % of it at this tension.
+    belt_op = operating_belt(spec)
+    ea_strand = belt_tangent_ea_n(belt_op, belt_op.pretension_n, chamber_temp_c=spec.frame.chamber_temp_c)
+    assert 0.75 * ea_strand < ea_vals[0] <= ea_strand
+    assert ea_strand <= belt_op.stiffness_ea_n
 
     # The assembly's own position is the default for belt geometry
     asm_back = build_assembly(spec, toolhead_rel_pos=(0.5, 0.9, 0.5))

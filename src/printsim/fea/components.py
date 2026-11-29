@@ -26,7 +26,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from printsim.fea.belt_micromechanics import (
-    cord_crimp_factor_micromechanics,
+    ELASTOMER_DYNAMIC_MODULUS_FACTOR,
+    belt_axial_stiffness,
     pitch_cell_flexural_rigidity_nm2,
     pitch_cell_gerbert_mesh_stiffness_n_m,
 )
@@ -1175,24 +1176,57 @@ def belt_crimp_factor(
     belt: BeltSpec,
     tension_n: float,
     chamber_temp_c: float = 25.0,
+    dynamic: bool = True,
 ) -> float:
-    """Costello helical-cord crimp-straightening ratio EA_tan(T) / EA_inf in (0, 1].
+    """Straightening ratio EA_tan(T) / EA_locked of the belt section, in (0, 1].
 
-    Replaces empirical ``1 - a * exp(-q0 / q_crimp)`` fits with first-principles Costello
-    helical-strand radial compaction against fiber-core and elastomeric matrix confinement
-    (``printsim.fea.belt_micromechanics.cord_crimp_factor_micromechanics``).
+    Costello helical-cord tangent at the cord share of ``tension_n`` plus the backing rubber,
+    over the locked-cord ceiling plus the same backing
+    (``printsim.fea.belt_micromechanics.belt_axial_stiffness``). ``belt.stiffness_ea_n`` is that
+    ceiling, so ``stiffness_ea_n * belt_crimp_factor(T)`` is the in-service tangent and the
+    straightening toe is counted once. The elastomer runs at its shaper-band modulus when
+    ``dynamic`` is True and at its quasi-static modulus otherwise; the cords are not
+    frequency dependent.
     """
-    profile_family = str(belt.catalog_entry.get("profile_family", "2gt"))
-    ret = belt.tooth_modulus_retention(chamber_temp_c)
-    e_seat = max(float(belt.elastomer_seating_factor), 0.1)
-    return cord_crimp_factor_micromechanics(
+    st = belt_axial_stiffness(
+        str(belt.catalog_entry.get("profile_family", "2gt")),
+        float(belt.width_mm),
         max(float(tension_n), 0.0),
-        profile_family=profile_family,
-        width_mm=float(belt.width_mm),
         core=belt.core,
-        matrix_modulus_retention=ret,
-        elastomer_modulus_scale=e_seat,
+        body_material=belt.body_material,
+        matrix_modulus_retention=belt.tooth_modulus_retention(chamber_temp_c),
+        elastomer_modulus_scale=max(float(belt.elastomer_seating_factor), 0.1),
+        dynamic=dynamic,
     )
+    return float(st.straightening_ratio)
+
+
+def belt_tangent_ea_n(
+    belt: BeltSpec,
+    tension_n: float,
+    chamber_temp_c: float = 25.0,
+    dynamic: bool = True,
+) -> float:
+    """In-service tangent axial stiffness EA(T) (N) of one belt strand, before span effects.
+
+    Gates fiberglass belts: cord tangent + backing band from their construction. Linear
+    steel/TPU belts: manufacturer C_spez (the locked ceiling) times the straightening ratio.
+    Never exceeds the locked ceiling. Tooth mesh, pulley wrap and sag are separate series terms.
+    """
+    if belt.axial_model == "cord_micromechanics":
+        return float(
+            belt_axial_stiffness(
+                str(belt.catalog_entry.get("profile_family", "2gt")),
+                float(belt.width_mm),
+                max(float(tension_n), 0.0),
+                core=belt.core,
+                body_material=belt.body_material,
+                matrix_modulus_retention=belt.tooth_modulus_retention(chamber_temp_c),
+                elastomer_modulus_scale=max(float(belt.elastomer_seating_factor), 0.1),
+                dynamic=dynamic,
+            ).total_ea_n
+        )
+    return float(belt.stiffness_ea_n) * belt_crimp_factor(belt, tension_n, chamber_temp_c, dynamic=dynamic)
 
 
 # Axial thermal expansion of the belt tension member (1/K): E-glass cord, para-aramid (negative
@@ -1204,10 +1238,13 @@ def belt_thermal_tension_delta_n(spec: PrinterSpec) -> float:
     """Belt tension change (N) between the tension-setting temperature and the hot chamber.
 
     A belt loop tensioned on a cold frame is stretched further when the frame grows more than
-    the cord: ``dT = EA_static * crimp(T0) * (alpha_frame - alpha_cord) * (T_chamber - T_set)``,
-    with the whole belt path assumed to ride on the frame material at chamber temperature.
+    the cord: ``dT = EA_qs(T0) * (alpha_frame - alpha_cord) * (T_chamber - T_set)``, with
+    ``EA_qs`` the quasi-static tangent from the cord construction (``belt_tangent_ea_n``) and the
+    whole belt path assumed to ride on the frame material at chamber temperature.
     Voron 2.4 owners measure ~100 Hz -> ~145 Hz pluck (7.6 N -> 15.9 N on a 150 mm span of 6 mm
-    2GT) from 21 C to a >50 C chamber; this expression gives +8 N for the same case.
+    2GT) from 21 C to a >50 C chamber (+8.3 N); this expression gives +10.3 N at 53 C on an
+    aluminium frame (it gave +8 N with the datasheet secant times the toe, which counted the toe
+    twice).
     Returns 0 when ``belt.pretension_set_temp_c`` is None.
     """
     belt = spec.gantry.belt
@@ -1221,7 +1258,10 @@ def belt_thermal_tension_delta_n(spec: PrinterSpec) -> float:
     alpha_cord = BELT_CORD_CTE_1_K.get(belt.core, 5.0e-6)
     t0 = max(float(belt.pretension_n), 0.25)
     t_mid = 0.5 * (float(spec.frame.chamber_temp_c) + float(t_set))
-    ea_static = float(belt.static_stiffness_ea_n) * belt_crimp_factor(belt, t0, chamber_temp_c=t_mid)
+    # Quasi-static tangent at the installed tension (the frame heats over minutes, so the
+    # elastomer is at its quasi-static modulus); a datasheet secant times the toe would count
+    # the straightening toe twice.
+    ea_static = belt_tangent_ea_n(belt, t0, chamber_temp_c=t_mid, dynamic=False)
     return ea_static * (alpha_frame - alpha_cord) * d_temp
 
 
@@ -1241,11 +1281,12 @@ def operating_belt(spec: PrinterSpec, pretension_scale: float = 1.0) -> BeltSpec
     return belt.model_copy(update={"pretension_n": t_op})
 
 
-# Ling et al. (2020) DMA dynamic-to-static storage modulus factor for carbon-black-filled
-# EPDM/polychloroprene timing-belt teeth at 40-150 Hz small-amplitude shaker strains
-# (E'(25 C) = 24.8 MPa vs quasi-static Shore 75A E_matrix = 12-14 MPa used in the 3D Tet10
-# pitch-cell FEA table; 92 ShA TPU already operates near its dynamic modulus).
-EPDM_DYNAMIC_TOOTH_MODULUS_FACTOR = 1.45
+# Shaper-band to quasi-static storage-modulus ratio of the EPDM/polychloroprene tooth
+# elastomer. ASSUMED (see ``ELASTOMER_DYNAMIC_MODULUS_FACTOR``): the cited Ling et al. (2020)
+# DMA study was not found in the 2026-11-29 audit, and its quoted E' = 24.8 MPa over 12 MPa
+# would give 2.07, not 1.45. Shared with the axial chain so the tooth and the belt body use
+# one elastomer modulus.
+EPDM_DYNAMIC_TOOTH_MODULUS_FACTOR = ELASTOMER_DYNAMIC_MODULUS_FACTOR["epdm"]
 
 # Nominal belt total thickness (m) per profile family (ISO 17396 / Gates PowerGrip / ContiTech
 # Synchroflex, matching data/touchstones/belt_pitch_cell_fea.json) for serpentine back-idler
@@ -1275,8 +1316,10 @@ def belt_effective_ea_n(
     """Effective belt tensile modulus EA (N) vs pretension, width, pulley wrap bending, & sag.
 
     Combines three physical compliance mechanisms in series:
-      1. Costello helical-cord crimp straightening (``belt_crimp_factor``, Wang et al. 2018;
-         Costello 1997) scaling catalog/overridden dynamic ``EA``.
+      1. Axial tangent of the belt at its operating tension: the locked ``EA``
+         (``belt.stiffness_ea_n`` or an override) times the Costello straightening ratio
+         (``belt_crimp_factor``), so the cord toe is counted once and EA never exceeds the
+         locked ceiling.
       2. Euler-Bernoulli pulley/idler wrap flexural-fillet seating compliance around effective
          serpentine bend radius ``R_eff = 0.5 * (R_pulley + R_back_idler + h_belt)`` using 3D
          Tet10 ABD flexural rigidity ``EI_b`` (Gerbert 1981 / Kong & Parker 2005):
@@ -1295,12 +1338,12 @@ def belt_effective_ea_n(
     )
     span = max(float(span_m), 0.05)
 
-    # 1. Costello helical-cord crimp straightening + elastomer compound seating
+    # 1. Cord straightening at the operating tension, applied once to the locked EA
+    #    (``belt.stiffness_ea_n`` or an explicit override of it). The elastomer seating factor
+    #    acts on the elastomer modulus inside ``belt_crimp_factor``, not on the cords.
     crimp_factor = belt_crimp_factor(belt, t0, chamber_temp_c=chamber_temp_c)
-    elastomer_seating = max(float(belt.elastomer_seating_factor), 0.1)
-
     ea_raw = float(ea_override_n) if ea_override_n is not None else belt.stiffness_ea_n
-    ea_cord = max(ea_raw * crimp_factor * elastomer_seating, 1.0)
+    ea_cord = max(ea_raw * crimp_factor, 1.0)
 
     # 2. Pulley/idler wrap flexural-fillet seating compliance (3D Tet10 pitch-cell EI_b)
     #    Half the serpentine tangents wrap toothed pulleys (R_p) and half reverse-bend over
@@ -1339,8 +1382,8 @@ def gerbert_tooth_mesh_stiffness_n_m(
 
     Uses active-set radial pulley-groove seating curves (``data/touchstones/belt_pitch_cell_fea.json``)
     accounting for line tension ``q0 = T0 / width_mm``, pulley wrap pressure ratio ``20 / pulley_teeth``,
-    Ling et al. (2020) DMA filled-EPDM small-strain dynamic storage-modulus stiffening
-    (``EPDM_DYNAMIC_TOOTH_MODULUS_FACTOR = 1.45`` at 40-150 Hz vs quasi-static Shore 75A), and
+    the shaper-band elastomer modulus ratio (``EPDM_DYNAMIC_TOOTH_MODULUS_FACTOR``, assumed 1.45
+    at 40-150 Hz vs quasi-static Shore 75A; source not found), and
     thermal elastomer modulus retention, while honoring explicit user ``tooth_shear_override``.
     """
     profile_family = str(belt.catalog_entry.get("profile_family", "2gt"))

@@ -118,13 +118,17 @@ def test_costello_monotonic_stiffening_and_gates_2gt_physical_range() -> None:
             f"Non-monotonic tangent EA for {(profile, core)}: {vals}"
         )
 
-    # Gates 2GT 6 mm E-glass 135 tex physical touchstones:
-    # - Glass elastic ceiling ~21-24 kN
+    # Gates 2GT 6 mm E-glass physical touchstones:
+    # - Locked-cord ceiling at least the tangent Wang et al. (2018) measured on a 6 mm GT-2
+    #   rubber-fiberglass belt at 100 N (22.6 kN; PrintDB generic-2gt-6mm-wang2018) and below
+    #   30 kN. Re-pointed 2026-11-29 from a 21-24 kN window that encoded an unsourced 0.55 mm
+    #   cord-free edge and 72 GPa glass; Gates Table 6 shows no edge loss and the opened glass
+    #   source gives 76 GPa (ceiling now 26.2 kN).
     # - 0.1% strain secant EA (at ~16.9 N) near Gates Table 6 static EA (16.9 kN)
     cspec = get_cord_micromechanics_spec("2gt", "fiberglass")
     n_c_6mm = cspec.n_cords_for_width(6.0)
     ea_ceil_6mm = n_c_6mm * cspec.filament_modulus_pa * cspec.filament_area_m2 * (math.cos(cspec.helix_angle_rad) ** 3)
-    assert 21_000.0 <= ea_ceil_6mm <= 24_000.0
+    assert 22_600.0 <= ea_ceil_6mm <= 30_000.0
 
     ea_sec_16_9 = cord_crimp_secant_ea_n(
         16.9,

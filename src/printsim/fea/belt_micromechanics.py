@@ -198,21 +198,38 @@ class CordMicromechanicsSpec:
         return eff_w / self.cord_pitch_mm
 
 
-# Datasheet-backed cord constructions:
-# - 2GT fiberglass: NGF E-glass 135 tex (A_f = 0.05294 mm^2, E_f = 72 GPa, alpha = 16 deg ->
-#   3.38 kN/cord; 6 mm belt ~6.7 eff. cords -> 22.6 kN elastic ceiling, 16.9 kN @ 0.1% strain).
-# - 3GT fiberglass: NGF E-glass 270 tex (A_f = 0.0955 mm^2, E_f = 72 GPa, alpha = 16 deg ->
-#   6.10 kN/cord; 9 mm belt ~8.4 eff. cords -> 51.2 kN elastic ceiling, 39.6 kN @ 0.1% strain).
-# - Aramid (Kevlar 49 / Twaron): E_f = 124 GPa, A_f = 0.0445 mm^2, alpha = 15 deg.
-# - AT3 steel: 7x3 galvanized steel strand (21 x 0.053 mm wires, A_f = 0.0463 mm^2, E_f = 205 GPa,
-#   alpha = 11 deg -> 8.98 kN/cord; 10 mm belt ~9.0 eff. cords -> 80.8 kN ceiling).
+# Tensile-cord constructions. What is sourced and what is assumed (audit 2026-11-29):
+# - E-glass filament modulus 76.0 GPa and density 2.58 g/cm^3: Wikipedia "Glass fiber",
+#   Selected properties table (citing Wallenberger & Bingham 2009, Fiberglass and Glass
+#   Technology, Springer, p. 211 ff.), opened 2026-11-29. Other handbooks quote 72-73 GPa, so
+#   the cord ceiling carries about +/-3 % from this value alone. Glass has no frequency
+#   stiffening in the 40-150 Hz band; only the elastomer does (ELASTOMER_DYNAMIC_MODULUS_FACTOR).
+# - Para-aramid 124 GPa and steel 205 GPa: handbook values, not opened in this audit.
+# - edge_margin_mm = 0 for the 2GT and 3GT families: Gates Light Power & Precision manual
+#   Table 6 (printed p. 59) lists tension for 0.1 % elongation proportional to width
+#   (2MGT 4/6/9 mm: 2.6/3.8/5.7 lb = 0.650/0.633/0.633 lb per mm, regression intercept
+#   -0.16 mm; 3MGT 6/9 mm: 1.000/0.989 lb per mm). A cord-free edge band of 0.55 mm, used
+#   before without a source, would make the 4 mm row 16 % softer than the table.
+# - ASSUMED, no source found: cord glass area per cord (2GT 0.05294 mm^2 = 137 tex at
+#   2.58 g/cm^3; 3GT 0.0955 mm^2 = 246 tex, previously labelled 270 tex), cord pitch across
+#   the width (0.82 / 1.00 mm), lay (helix) angle 16 deg, strand helix radius, core
+#   transverse stiffness, matrix confinement factor (14) and radial compaction clearance
+#   (5.8e-7 m). Gates does not publish cord count, tex or twist (manual printed p. 63: belt
+#   tensile modulus data is available from Gates Product Application Engineering). The
+#   lay angle sets both the locked-cord ceiling (cos^3) and the size of the straightening
+#   toe (sin^4); a sectioned belt would settle it.
+# - The AT3 steel / TPU entry is likewise assumed (it reproduces the Elatech C_spez of
+#   80 kN at 10 mm as its ceiling).
+E_GLASS_MODULUS_PA = 76.0e9
+E_GLASS_DENSITY_KG_M3 = 2580.0
+
 CORD_MICROMECHANICS_CATALOG: dict[tuple[str, str], CordMicromechanicsSpec] = {
     ("2gt", "fiberglass"): CordMicromechanicsSpec(
         core="fiberglass",
-        filament_modulus_pa=72.0e9,
+        filament_modulus_pa=E_GLASS_MODULUS_PA,
         filament_area_m2=5.294e-8,
         cord_pitch_mm=0.82,
-        edge_margin_mm=0.55,
+        edge_margin_mm=0.0,
         helix_angle_rad=math.radians(16.0),
         helix_radius_m=1.10e-4,
         core_transverse_stiffness_pa=1.95e9,
@@ -225,7 +242,7 @@ CORD_MICROMECHANICS_CATALOG: dict[tuple[str, str], CordMicromechanicsSpec] = {
         filament_modulus_pa=124.0e9,
         filament_area_m2=4.450e-8,
         cord_pitch_mm=0.82,
-        edge_margin_mm=0.55,
+        edge_margin_mm=0.0,
         helix_angle_rad=math.radians(15.5),
         helix_radius_m=1.10e-4,
         core_transverse_stiffness_pa=2.30e9,
@@ -238,7 +255,7 @@ CORD_MICROMECHANICS_CATALOG: dict[tuple[str, str], CordMicromechanicsSpec] = {
         filament_modulus_pa=205.0e9,
         filament_area_m2=3.400e-8,
         cord_pitch_mm=0.85,
-        edge_margin_mm=0.60,
+        edge_margin_mm=0.0,
         helix_angle_rad=math.radians(11.0),
         helix_radius_m=1.00e-4,
         core_transverse_stiffness_pa=2.15e9,
@@ -248,10 +265,10 @@ CORD_MICROMECHANICS_CATALOG: dict[tuple[str, str], CordMicromechanicsSpec] = {
     ),
     ("3gt", "fiberglass"): CordMicromechanicsSpec(
         core="fiberglass",
-        filament_modulus_pa=72.0e9,
+        filament_modulus_pa=E_GLASS_MODULUS_PA,
         filament_area_m2=9.550e-8,
         cord_pitch_mm=1.00,
-        edge_margin_mm=0.60,
+        edge_margin_mm=0.0,
         helix_angle_rad=math.radians(16.0),
         helix_radius_m=1.55e-4,
         core_transverse_stiffness_pa=1.80e9,
@@ -264,7 +281,7 @@ CORD_MICROMECHANICS_CATALOG: dict[tuple[str, str], CordMicromechanicsSpec] = {
         filament_modulus_pa=124.0e9,
         filament_area_m2=7.800e-8,
         cord_pitch_mm=1.00,
-        edge_margin_mm=0.60,
+        edge_margin_mm=0.0,
         helix_angle_rad=math.radians(15.5),
         helix_radius_m=1.55e-4,
         core_transverse_stiffness_pa=2.15e9,
@@ -492,6 +509,179 @@ def belt_cord_tangent_ea_n(
 
 
 # ---------------------------------------------------------------------------
+# 2b. Belt axial stiffness from construction and operating tension (no printer fit)
+# ---------------------------------------------------------------------------
+
+# Elastomer storage modulus in the 40-150 Hz shaper band relative to the quasi-static modulus
+# ``e_matrix_25c_pa`` used by the cord model and the Tet10 pitch-cell table. ASSUMED: the 1.45
+# for the polychloroprene/EPDM body was attributed to a Ling et al. (2020) DMA study (E'(25 C)
+# = 24.8 MPa) that could not be located in the 2026-11-29 audit, and 24.8 / 12 MPa would be
+# 2.07, not 1.45. 92 ShA TPU is taken to sit at its dynamic modulus already. Only the elastomer
+# carries this factor: E-glass, aramid and steel cords have no frequency stiffening here. In
+# the axial chain it enters the cord confinement and the backing band (about 0.3 % of EA).
+ELASTOMER_DYNAMIC_MODULUS_FACTOR: dict[str, float] = {"epdm": 1.45, "tpu": 1.0}
+
+
+def elastomer_dynamic_modulus_factor(body_material: str, dynamic: bool = True) -> float:
+    """E'(shaper band) / E(quasi-static) for the belt body (1.0 when ``dynamic`` is False)."""
+    if not dynamic:
+        return 1.0
+    return float(ELASTOMER_DYNAMIC_MODULUS_FACTOR.get(str(body_material).strip().lower(), 1.0))
+
+
+@dataclass(frozen=True)
+class BeltAxialStiffness:
+    """Axial stiffness of a belt section at one tension (N per unit strain).
+
+    ``cord_tangent_ea_n`` is the Costello tangent of the tensile cords at the cord tension;
+    ``cord_locked_ea_n`` is the locked-cord ceiling ``N * E_f * A_f * cos^3(alpha)`` it never
+    exceeds; ``elastomer_band_ea_n`` is the continuous backing rubber acting in parallel.
+    """
+
+    tension_n: float
+    cord_tension_n: float
+    cord_tangent_ea_n: float
+    cord_locked_ea_n: float
+    elastomer_band_ea_n: float
+    elastomer_modulus_pa: float
+
+    @property
+    def total_ea_n(self) -> float:
+        return self.cord_tangent_ea_n + self.elastomer_band_ea_n
+
+    @property
+    def ceiling_ea_n(self) -> float:
+        return self.cord_locked_ea_n + self.elastomer_band_ea_n
+
+    @property
+    def straightening_ratio(self) -> float:
+        """Total tangent EA over the locked ceiling, in (0, 1]."""
+        return self.total_ea_n / max(self.ceiling_ea_n, 1e-9)
+
+
+def _cord_kwargs(cspec: CordMicromechanicsSpec, n_c: float, e_m: float) -> dict[str, float]:
+    return {
+        "n_cords": n_c,
+        "filament_modulus_pa": cspec.filament_modulus_pa,
+        "filament_area_m2": cspec.filament_area_m2,
+        "helix_angle_rad": cspec.helix_angle_rad,
+        "helix_radius_m": cspec.helix_radius_m,
+        "matrix_modulus_pa": e_m,
+        "core_transverse_stiffness_pa": cspec.core_transverse_stiffness_pa,
+        "matrix_confinement_factor": cspec.matrix_confinement_factor,
+        "radial_compaction_clearance_m": cspec.radial_compaction_clearance_m,
+    }
+
+
+def belt_cord_locked_ea_n(profile_family: str, width_mm: float, core: str = "fiberglass") -> float:
+    """Locked-cord ceiling ``N_cords * E_f * A_f * cos^3(alpha)`` (N) for a belt width."""
+    cspec = get_cord_micromechanics_spec(profile_family, core=core)
+    n_c = cspec.n_cords_for_width(width_mm)
+    return float(n_c * cspec.filament_modulus_pa * cspec.filament_area_m2 * math.cos(cspec.helix_angle_rad) ** 3)
+
+
+def belt_backing_area_m2(profile_family: str, width_mm: float, core: str = "fiberglass") -> float:
+    """Continuous backing elastomer cross-section (m^2): width x (total - tooth height) less glass.
+
+    The teeth are interrupted every pitch and carry no steady axial load; the tooth-facing
+    fabric is left out (it is woven to stretch over the tooth and is not modelled).
+    """
+    key = _resolve_profile_key(profile_family, core=core)
+    cal = _EMBEDDED_PITCH_CELL_CALIBRATION[key]
+    cspec = get_cord_micromechanics_spec(profile_family, core=core)
+    w_m = max(float(width_mm), 0.0) * 1e-3
+    h_back_m = max(cal.total_height_mm - cal.tooth_height_mm, 0.0) * 1e-3
+    glass_m2 = cspec.n_cords_for_width(width_mm) * cspec.filament_area_m2
+    return float(max(w_m * h_back_m - glass_m2, 0.0))
+
+
+def belt_axial_stiffness(
+    profile_family: str,
+    width_mm: float,
+    tension_n: float,
+    *,
+    core: str = "fiberglass",
+    body_material: str = "epdm",
+    matrix_modulus_retention: float = 1.0,
+    elastomer_modulus_scale: float = 1.0,
+    dynamic: bool = True,
+) -> BeltAxialStiffness:
+    """Tangent axial stiffness of a belt at ``tension_n`` from its construction.
+
+    ``EA(T) = EA_cord,tan(T_c) + E_el * A_backing`` where ``EA_cord,tan`` is the Costello
+    helical-cord tangent (``cord_crimp_tangent_ea_n``) at the cord share ``T_c`` of the belt
+    tension, ``E_el = e_matrix_25c * retention * scale * (dynamic factor if dynamic)`` is the
+    elastomer modulus (the only frequency-dependent term), and the cord tangent never exceeds
+    the locked-cord ceiling. ``dynamic=False`` gives the quasi-static belt (datasheet tests).
+    """
+    cspec = get_cord_micromechanics_spec(profile_family, core=core)
+    n_c = cspec.n_cords_for_width(width_mm)
+    e_el = (
+        cspec.e_matrix_25c_pa
+        * max(float(matrix_modulus_retention), 0.05)
+        * max(float(elastomer_modulus_scale), 0.1)
+        * elastomer_dynamic_modulus_factor(body_material, dynamic)
+    )
+    kw = _cord_kwargs(cspec, n_c, e_el)
+    ea_band = e_el * belt_backing_area_m2(profile_family, width_mm, core=core)
+    t = max(float(tension_n), 0.0)
+    # The band carries E_el * A_b * eps; the cords carry the rest of T, and eps is set by the
+    # cords. Fixed point T_c = T - EA_band * eps(T_c): the band is well under 1 % of the cord
+    # stiffness, so each pass shrinks the error by that ratio (three passes: < 1e-6 relative).
+    t_c = t
+    for _ in range(3):
+        if t_c <= 0.0:
+            break
+        eps = t_c / max(cord_crimp_secant_ea_n(t_c, **kw), 1e-9)
+        t_c = max(t - ea_band * eps, 0.0)
+    ea_locked = n_c * cspec.filament_modulus_pa * cspec.filament_area_m2 * (math.cos(cspec.helix_angle_rad) ** 3)
+    ea_tan = min(cord_crimp_tangent_ea_n(t_c, **kw), ea_locked)
+    return BeltAxialStiffness(
+        tension_n=t,
+        cord_tension_n=float(t_c),
+        cord_tangent_ea_n=float(ea_tan),
+        cord_locked_ea_n=float(ea_locked),
+        elastomer_band_ea_n=float(ea_band),
+        elastomer_modulus_pa=float(e_el),
+    )
+
+
+def belt_axial_secant_ea_n(
+    profile_family: str,
+    width_mm: float,
+    strain: float = 1e-3,
+    *,
+    core: str = "fiberglass",
+    body_material: str = "epdm",
+    matrix_modulus_retention: float = 1.0,
+    dynamic: bool = False,
+) -> float:
+    """Secant ``F(strain) / strain`` (N) from zero tension, the way a datasheet states it.
+
+    Gates Table 6 gives the tension for 0.1 % elongation; this evaluates the same model as
+    ``belt_axial_stiffness`` with the quasi-static elastomer by default.
+    """
+    eps_target = max(float(strain), 1e-9)
+    cspec = get_cord_micromechanics_spec(profile_family, core=core)
+    n_c = cspec.n_cords_for_width(width_mm)
+    e_el = cspec.e_matrix_25c_pa * max(float(matrix_modulus_retention), 0.05) * elastomer_dynamic_modulus_factor(
+        body_material, dynamic
+    )
+    kw = _cord_kwargs(cspec, n_c, e_el)
+    ea_band = e_el * belt_backing_area_m2(profile_family, width_mm, core=core)
+    ea_locked = n_c * cspec.filament_modulus_pa * cspec.filament_area_m2 * (math.cos(cspec.helix_angle_rad) ** 3)
+    lo, hi = 0.0, 2.0 * ea_locked * eps_target
+    for _ in range(80):
+        t_c = 0.5 * (lo + hi)
+        if t_c / cord_crimp_secant_ea_n(t_c, **kw) < eps_target:
+            lo = t_c
+        else:
+            hi = t_c
+    t_c = 0.5 * (lo + hi)
+    return float((t_c + ea_band * eps_target) / eps_target)
+
+
+# ---------------------------------------------------------------------------
 # 3. 3D Tet10 Pitch-Cell Tooth-Mesh Shear Stiffness & Composite Bending EI_b
 # ---------------------------------------------------------------------------
 
@@ -655,9 +845,18 @@ def pitch_cell_flexural_rigidity_nm2(
 
 __all__ = [
     "CORD_MICROMECHANICS_CATALOG",
+    "BeltAxialStiffness",
     "CordMicromechanicsSpec",
+    "E_GLASS_DENSITY_KG_M3",
+    "E_GLASS_MODULUS_PA",
+    "ELASTOMER_DYNAMIC_MODULUS_FACTOR",
     "PitchCellFEACalibration",
+    "belt_axial_secant_ea_n",
+    "belt_axial_stiffness",
+    "belt_backing_area_m2",
+    "belt_cord_locked_ea_n",
     "belt_cord_tangent_ea_n",
+    "elastomer_dynamic_modulus_factor",
     "cord_crimp_factor_micromechanics",
     "cord_crimp_secant_ea_n",
     "cord_crimp_tangent_ea_n",

@@ -135,7 +135,13 @@ def test_z_probe_monotonic_stiffness_pitch_freq_and_tap_compliance() -> None:
     r_eddy = reports["static_eddy"]
     assert r_tap.modal_fea.modes[0].subsystem_share_pct["toolhead"] > r_eddy.modal_fea.modes[0].subsystem_share_pct["toolhead"]
     assert r_tap.static_fea.nozzle_twist_amplification_pct > r_eddy.static_fea.nozzle_twist_amplification_pct
-    assert r_tap.modal_fea.recommended_max_accel_mm_s2 < r_eddy.modal_fea.recommended_max_accel_mm_s2
+    # Re-pointed 2026-11-29: with the printer-fitted belt factor removed, the recommendation is
+    # set by Y, where the tap lowers the shaper frequency by about 0.9 % (about 95 mm/s^2), less
+    # than the 100 mm/s^2 rounding step. The lower shaper frequency on both axes is the unrounded
+    # form of the same claim; the rounded accel must still not rise.
+    for ax in ("shaper_x", "shaper_y"):
+        assert getattr(r_tap.modal_fea, ax).effective_freq_hz < getattr(r_eddy.modal_fea, ax).effective_freq_hz
+    assert r_tap.modal_fea.recommended_max_accel_mm_s2 <= r_eddy.modal_fea.recommended_max_accel_mm_s2
     assert r_tap.assembly.x_moving_mass_kg == pytest.approx(r_eddy.assembly.x_moving_mass_kg, rel=1e-12)
     assert r_tap.assembly.y_moving_mass_kg == pytest.approx(r_eddy.assembly.y_moving_mass_kg, rel=1e-12)
     assert r_tap.assembly.total_mass_kg == pytest.approx(r_eddy.assembly.total_mass_kg, abs=1e-8)

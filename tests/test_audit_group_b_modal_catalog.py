@@ -10,6 +10,7 @@ import pytest
 
 from printsim.fea import solve_modal_fea
 from printsim.fea.beam3d import assemble_global_matrices, node_rotational_inertia_xyz
+from printsim.fea.belt_micromechanics import belt_axial_stiffness
 from printsim.fea.components import (
     compute_bed_thermal_bow_and_taco_um,
     hertzian_rail_carriage_stiffness,
@@ -40,17 +41,21 @@ EXAMPLES_DIR = Path(__file__).resolve().parents[1] / "examples"
 
 def test_d01_through_d05_datasheet_catalog_values() -> None:
     """Verify exact datasheet values for GT2 EA (D-01), CF G (D-02), MGN (D-03), 2020 (D-04), flat bar J (D-05)."""
-    # D-01: Gates Table 6 quasi-static EA (16.9 kN at 6 mm, 3.8 lb at 0.1 % elongation) x the 1.85
-    # dynamic small-amplitude ratio fitted to controlled same-machine measurements
+    # D-01: Gates Table 6 quasi-static EA (16.9 kN at 6 mm, 3.8 lb at 0.1 % elongation) stays the
+    # datasheet secant. Re-pointed 2026-11-29: the in-service locked EA now follows from the cord
+    # construction (belt_axial_stiffness), not 16.9 kN x a 1.85 factor fitted to printer shaper
+    # measurements; tests/test_belt_axial_stiffness_chain.py checks it reproduces the datasheet.
     assert BeltSpec(type="gt2_6mm").static_stiffness_ea_n == pytest.approx(16900.0)
-    assert BeltSpec(type="gt2_6mm").stiffness_ea_n == pytest.approx(16900.0 * 1.85)
-    assert BeltSpec(type="gt2_9mm").stiffness_ea_n == pytest.approx(25500.0 * 1.85)
-    assert BeltSpec(type="gt2_12mm").stiffness_ea_n == pytest.approx(34000.0 * 1.85)
-    assert BeltSpec(type="gt2_dual_9mm").stiffness_ea_n == pytest.approx(51000.0 * 1.85)
-    assert BeltSpec(type="gt2_15mm").stiffness_ea_n == pytest.approx(47250.0 * 1.85)
+    for key in ("gt2_6mm", "gt2_9mm", "gt2_12mm", "gt2_dual_9mm", "gt2_15mm", "3gt_9mm"):
+        b = BeltSpec(type=key)
+        ceiling = belt_axial_stiffness(
+            b.profile_family, b.width_mm, 0.0, core=b.core, body_material=b.body_material
+        ).ceiling_ea_n
+        assert b.stiffness_ea_n == pytest.approx(ceiling, rel=1e-9)
+        assert b.stiffness_ea_n > b.static_stiffness_ea_n
     assert BeltSpec(type="gt2_9mm").stiffness_ea_n < BeltSpec(type="at3_10mm").stiffness_ea_n
     # Gates Table 6: 3GT 9 mm 8.9 lb vs 2GT 9 mm 5.7 lb at 0.1 % elongation
-    assert BeltSpec(type="3gt_9mm").stiffness_ea_n / BeltSpec(type="gt2_9mm").stiffness_ea_n == pytest.approx(
+    assert BeltSpec(type="3gt_9mm").static_stiffness_ea_n / BeltSpec(type="gt2_9mm").static_stiffness_ea_n == pytest.approx(
         39600.0 / 25500.0, rel=1e-6
     )
 

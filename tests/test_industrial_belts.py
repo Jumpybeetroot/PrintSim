@@ -30,22 +30,24 @@ def test_belt_catalog_ea_and_datasheet_ratios() -> None:
     b_htd3m_15 = BeltSpec(type="htd3m_15mm")
     b_at5_16 = BeltSpec(type="at5_16mm")
 
-    # D-01: Gates Table 6 quasi-static EA (16.9 kN at 6 mm) x the 1.85 small-amplitude dynamic ratio
-    # fitted to controlled same-machine AWD / 2WD and motor-current measurements
+    # D-01: Gates Table 6 quasi-static EA (16.9 kN at 6 mm) is the datasheet secant. Re-pointed
+    # 2026-11-29: the 1.85 ratio was fitted to printer shaper measurements and is gone. The locked
+    # EA now follows from the cord construction and the reported in-service/datasheet ratio is a
+    # model output (tangent at the operating tension over the 0.1 % secant from zero).
     assert b_gt2_6.static_stiffness_ea_n == pytest.approx(16900.0)
-    assert b_gt2_6.dynamic_stiffening_factor == pytest.approx(1.85)
-    assert b_gt2_6.stiffness_ea_n == pytest.approx(16900.0 * 1.85)
-    assert b_gt2_9.stiffness_ea_n == pytest.approx(25500.0 * 1.85)
-    assert b_gt2_12.stiffness_ea_n == pytest.approx(34000.0 * 1.85)
-    assert b_gt2_15.stiffness_ea_n == pytest.approx(47250.0 * 1.85)
-    assert b_gt2_dual9.stiffness_ea_n == pytest.approx(51000.0 * 1.85)
+    for b in (b_gt2_6, b_gt2_9, b_gt2_12, b_gt2_15, b_gt2_dual9, b_3gt_9, b_3gt_15):
+        assert b.axial_model == "cord_micromechanics"
+        assert b.stiffness_ea_n > b.static_stiffness_ea_n
+        assert 0.5 < b.dynamic_stiffening_factor <= b.stiffness_ea_n / b.static_stiffness_ea_n
+    # Two 9 mm belts carry exactly twice one 9 mm belt (same cords, same backing)
+    assert b_gt2_dual9.stiffness_ea_n == pytest.approx(2.0 * b_gt2_9.stiffness_ea_n, rel=1e-9)
     assert b_gt2_9.stiffness_ea_n < b_at3_10.stiffness_ea_n
 
     # Gates Table 6 at 0.1 % elongation: 3GT 9 mm 8.9 lb vs 2GT 9 mm 5.7 lb (1.55x; the 30k / 18k
     # unit-strain ratio of 1.667x only holds for belts wider than 1/2 in)
     assert b_3gt_9.pitch_mm == pytest.approx(3.0)
     assert b_3gt_9.core == "fiberglass"
-    assert b_3gt_9.stiffness_ea_n / b_gt2_9.stiffness_ea_n == pytest.approx(39600.0 / 25500.0, rel=1e-6)
+    assert b_3gt_9.static_stiffness_ea_n / b_gt2_9.static_stiffness_ea_n == pytest.approx(39600.0 / 25500.0, rel=1e-6)
     assert b_3gt_15.stiffness_ea_n > b_gt2_15.stiffness_ea_n
 
     # Elatech / ContiTech steel-cord TPU exact datasheet C_spez values (Hookean steel -> dynamic factor 1.0)

@@ -194,7 +194,7 @@ BeltValidationTierType = Literal["proven", "experimental", "theoretical"]
 #   HTD 3M 15mm=127.5kN; AT5 16mm=280kN)
 # - ContiTech Synchroflex AT3 Gen III technical sheet (F_zul 16mm=1002N @ 0.4% -> C_spez~250kN, z_min=20, d_min=20mm)
 # - Breco / Mulco contraflexure (reverse-bend back-idler) minimum diameter guidelines
-# NOTE: 2GT 6/9/12 mm belts are empirically calibrated against community CoreXY ADXL shaper logs;
+# NOTE: no belt stiffness here is fitted to printer measurements (shaper logs are a held-out check);
 # 2GT 15 mm / Dual 9 mm are experimental custom-hardware builds; 3GT / AT3 / HTD3M / AT5 entries are
 # THEORETICAL datasheet-extrapolated models (unproven on real CoreXY 3D printers).
 #
@@ -205,18 +205,18 @@ BeltValidationTierType = Literal["proven", "experimental", "theoretical"]
 # width) with its narrow-belt rule (-10 % for 1/4-1/2 in wide; none above 1/2 in). The earlier
 # catalog used the underated 18,000 lb/in figure at every width (18.9 kN at 6 mm).
 #
-# Small-amplitude 40-150 Hz dynamic-to-static stiffness ratio of Gates neoprene/fiberglass belting
-# as installed. Fitted 2026-11-26 to controlled same-machine measurements on the Monolith 300 mm
-# testbed (10 mm Gates EPDM at 89 N): AWD vs 2WD on one day (178.6 / 114.4 Hz vs 129.0 / 83.2 Hz)
-# and a stepper-current sweep in AWD (Y ZV 97.4 -> 111.6 Hz from 1 A to 2.8 A). The nine
-# measurements are reproduced within 3.5 % rms; values from 1.6 to 2.0 fit about equally well.
-# Earlier values (2.0 on underated statics, then 2.23) were fitted across different machines with
-# a 2WD belt routing that was one third too stiff.
-GATES_FIBERGLASS_DYNAMIC_STIFFENING = 1.85
-# GT3 (2MGT) softer base elastomer vs 2GT EPDM at matched tension (Monolith shootout: 110.6 Hz vs
-# 113.8 Hz ZV), applied on top of the family ratio above.
-GT3_2MGT_DYNAMIC_STIFFENING = round(GATES_FIBERGLASS_DYNAMIC_STIFFENING * 0.97, 4)
-
+# Axial stiffness (audit 2026-11-29). Gates fiberglass entries carry
+# ``axial_model = "cord_micromechanics"``: their in-service EA is the Costello tangent of the
+# tensile cords at the operating tension plus the backing rubber, from the cord construction in
+# ``printsim.fea.belt_micromechanics`` (``belt_axial_stiffness``). ``stiffness_ea_n`` is the
+# locked-cord ceiling plus the backing band at the shaper-band elastomer modulus, and the
+# tension-dependent straightening ratio is applied once downstream (``belt_crimp_factor``).
+# ``ea_static_n`` stays the Gates datasheet secant, used as the check the model must reproduce
+# (tests/test_belt_axial_stiffness_chain.py). The earlier dynamic-to-static factor 1.85 (and
+# x0.97 for GT3), fitted 2026-11-26 to nine Monolith testbed shaper measurements, is removed.
+# ``ea_default_core_n`` for these entries is the value of ``BeltSpec.stiffness_ea_n`` for the
+# default core (asserted equal in the tests); for the steel/TPU linear belts it is the
+# manufacturer C_spez taken as the locked ceiling.
 BELT_CATALOG: dict[str, dict[str, Any]] = {
     "gt2_6mm": {
         "id": "gt2_6mm",
@@ -228,8 +228,8 @@ BELT_CATALOG: dict[str, dict[str, Any]] = {
         "default_core": "fiberglass",
         "body_material": "epdm",
         "ea_static_n": 16900.0,  # Gates Table 6 LL2MGT06: 3.8 lb at 0.1 % elongation (PrintDB gates-2gt-6mm-ll)
-        "dynamic_stiffening_factor": GATES_FIBERGLASS_DYNAMIC_STIFFENING,
-        "ea_default_core_n": 16900.0 * GATES_FIBERGLASS_DYNAMIC_STIFFENING,  # ea_static_n * dynamic_stiffening_factor
+        "axial_model": "cord_micromechanics",
+        "ea_default_core_n": 26208.3,  # BeltSpec.stiffness_ea_n (locked cords + backing at E'(shaper band))
         "linear_mass_kg_m": 0.0083,
         "max_working_tension_n": 58.0,
         "tooth_shear_k_n_per_m_mm": 32934.4,  # 3D Tet10 pitch-cell FEA k_t_full (data/touchstones/belt_pitch_cell_fea.json)
@@ -238,7 +238,7 @@ BELT_CATALOG: dict[str, dict[str, Any]] = {
         "max_temp_c": 110.0,
         "cost_usd_per_m": 4.50,
         "validation_tier": "proven",
-        "theoretical_summary": "Gates PowerGrip 2GT 6mm (16.9 kN quasi-static datasheet EA x 1.85 dynamic small-amplitude factor, Costello cord micromechanics & 3D Tet10 pitch-cell FEA).",
+        "theoretical_summary": "Gates PowerGrip 2GT 6mm (EA from cord construction: Costello cord tangent at operating tension, 26.2 kN locked ceiling; reproduces the Gates 16.9 kN 0.1 % secant within +4.3 %; 3D Tet10 pitch-cell tooth mesh).",
         "practical_issues": [],
     },
     "gt2_9mm": {
@@ -251,8 +251,8 @@ BELT_CATALOG: dict[str, dict[str, Any]] = {
         "default_core": "fiberglass",
         "body_material": "epdm",
         "ea_static_n": 25500.0,  # Gates Table 6 LL2MGT09: 5.7 lb at 0.1 % elongation = 25.4 kN (PrintDB gates-2gt-9mm-ll)
-        "dynamic_stiffening_factor": GATES_FIBERGLASS_DYNAMIC_STIFFENING,
-        "ea_default_core_n": 25500.0 * GATES_FIBERGLASS_DYNAMIC_STIFFENING,  # ea_static_n * dynamic_stiffening_factor
+        "axial_model": "cord_micromechanics",
+        "ea_default_core_n": 39312.5,  # BeltSpec.stiffness_ea_n (locked cords + backing at E'(shaper band))
         "linear_mass_kg_m": 0.01245,
         "max_working_tension_n": 92.8,
         "tooth_shear_k_n_per_m_mm": 32934.4,
@@ -261,7 +261,7 @@ BELT_CATALOG: dict[str, dict[str, Any]] = {
         "max_temp_c": 110.0,
         "cost_usd_per_m": 6.50,
         "validation_tier": "proven",
-        "theoretical_summary": "Gates PowerGrip 2GT 9mm (25.5 kN quasi-static datasheet EA x 1.85 dynamic factor, Costello cord micromechanics & 3D Tet10 pitch-cell FEA).",
+        "theoretical_summary": "Gates PowerGrip 2GT 9mm (EA from cord construction: Costello cord tangent at operating tension, 39.3 kN locked ceiling; reproduces the Gates 25.4 kN 0.1 % secant within +4.3 %; 3D Tet10 pitch-cell tooth mesh).",
         "practical_issues": [],
     },
     "gt2_10mm": {
@@ -274,8 +274,8 @@ BELT_CATALOG: dict[str, dict[str, Any]] = {
         "default_core": "fiberglass",
         "body_material": "epdm",
         "ea_static_n": 28300.0,  # 10/9 x the 9 mm value (PrintDB gates-2gt-10mm-ll)
-        "dynamic_stiffening_factor": GATES_FIBERGLASS_DYNAMIC_STIFFENING,
-        "ea_default_core_n": 28300.0 * GATES_FIBERGLASS_DYNAMIC_STIFFENING,  # ea_static_n * dynamic_stiffening_factor
+        "axial_model": "cord_micromechanics",
+        "ea_default_core_n": 43680.5,  # BeltSpec.stiffness_ea_n (locked cords + backing at E'(shaper band))
         "linear_mass_kg_m": 0.01236,  # Scale-weighed Monolith 2x1658 mm = 41.0 g (12.36 g/m)
         "max_working_tension_n": 105.0,
         "tooth_shear_k_n_per_m_mm": 32934.4,
@@ -298,13 +298,16 @@ BELT_CATALOG: dict[str, dict[str, Any]] = {
         "hardware_width_mm": 10.0,
         "default_core": "fiberglass",
         "body_material": "epdm",
-        "ea_static_n": 28300.0,  # Same tension cords as 2GT 10 mm; softer elastomer enters through the dynamic ratio
-        "dynamic_stiffening_factor": GT3_2MGT_DYNAMIC_STIFFENING,
-        "ea_default_core_n": 28300.0 * GT3_2MGT_DYNAMIC_STIFFENING,  # ea_static_n * dynamic_stiffening_factor
+        "ea_static_n": 28300.0,  # Same tension cords as 2GT 10 mm; the softer elastomer enters the cord confinement and backing band
+        "axial_model": "cord_micromechanics",
+        "ea_default_core_n": 43670.7,  # BeltSpec.stiffness_ea_n (locked cords + backing at E'(shaper band))
         "linear_mass_kg_m": 0.01499,  # Scale-weighed Monolith 2x1658 mm = 49.7 g (14.99 g/m)
         "max_working_tension_n": 105.0,
         "tooth_shear_k_n_per_m_mm": 32934.4,  # 2GT Tet10 k_t_full; softer GT3 compound enters via elastomer_seating_factor=0.90
-        "elastomer_seating_factor": 0.90,  # Softer elastomer needs more tension/elongation to reach cord stiffness
+        # Softer elastomer: scales the elastomer modulus (cord confinement, backing band, tooth
+        # mesh), never the cords. The 0.90 itself comes from the Monolith GT2/GT3 shootout, a
+        # printer comparison (flagged in the 2026-11-29 belt audit, not yet replaced).
+        "elastomer_seating_factor": 0.90,
         "rolling_drag_mult": 1.18,  # Higher pulley-wrap hysteresis & rolling resistance (Monolith belt shootout)
         "min_pulley_teeth": 16,
         "min_back_idler_mm": 12.0,
@@ -326,8 +329,8 @@ BELT_CATALOG: dict[str, dict[str, Any]] = {
         "default_core": "fiberglass",
         "body_material": "epdm",
         "ea_static_n": 34000.0,  # 2M modulus 18,000 lb/in per inch x 12/25.4 x 0.90 narrow-belt factor
-        "dynamic_stiffening_factor": GATES_FIBERGLASS_DYNAMIC_STIFFENING,
-        "ea_default_core_n": 34000.0 * GATES_FIBERGLASS_DYNAMIC_STIFFENING,  # ea_static_n * dynamic_stiffening_factor
+        "axial_model": "cord_micromechanics",
+        "ea_default_core_n": 52416.6,  # BeltSpec.stiffness_ea_n (locked cords + backing at E'(shaper band))
         "linear_mass_kg_m": 0.0166,
         "max_working_tension_n": 127.6,
         "tooth_shear_k_n_per_m_mm": 32934.4,
@@ -336,7 +339,7 @@ BELT_CATALOG: dict[str, dict[str, Any]] = {
         "max_temp_c": 110.0,
         "cost_usd_per_m": 8.50,
         "validation_tier": "proven",
-        "theoretical_summary": "Gates PowerGrip 2GT 12mm (34.0 kN quasi-static EA from the Gates narrow-belt rule x 1.85 dynamic factor) on high-tension AWD CoreXY builds.",
+        "theoretical_summary": "Gates PowerGrip 2GT 12mm (EA from cord construction, 52.4 kN locked ceiling; Gates narrow-belt rule gives a 34.0 kN 0.1 % secant) on high-tension AWD CoreXY builds.",
         "practical_issues": [
             "Requires 12 mm pulleys/idlers, double-shear motor supports, and taller XY-joint belt paths than stock 6 mm Voron kits.",
         ],
@@ -351,8 +354,8 @@ BELT_CATALOG: dict[str, dict[str, Any]] = {
         "default_core": "fiberglass",
         "body_material": "epdm",
         "ea_static_n": 47250.0,  # 2M modulus 18,000 lb/in per inch x 15/25.4 (wider than 1/2 in: no narrow-belt factor)
-        "dynamic_stiffening_factor": GATES_FIBERGLASS_DYNAMIC_STIFFENING,
-        "ea_default_core_n": 47250.0 * GATES_FIBERGLASS_DYNAMIC_STIFFENING,  # ea_static_n * dynamic_stiffening_factor
+        "axial_model": "cord_micromechanics",
+        "ea_default_core_n": 65520.8,  # BeltSpec.stiffness_ea_n (locked cords + backing at E'(shaper band))
         "linear_mass_kg_m": 0.02075,
         "max_working_tension_n": 162.0,
         "tooth_shear_k_n_per_m_mm": 32934.4,
@@ -378,8 +381,8 @@ BELT_CATALOG: dict[str, dict[str, Any]] = {
         "default_core": "fiberglass",
         "body_material": "epdm",
         "ea_static_n": 51000.0,  # 2 x the 9 mm value (ideal load sharing)
-        "dynamic_stiffening_factor": GATES_FIBERGLASS_DYNAMIC_STIFFENING,
-        "ea_default_core_n": 51000.0 * GATES_FIBERGLASS_DYNAMIC_STIFFENING,  # ea_static_n * dynamic_stiffening_factor
+        "axial_model": "cord_micromechanics",
+        "ea_default_core_n": 78625.0,  # BeltSpec.stiffness_ea_n (locked cords + backing at E'(shaper band))
         "linear_mass_kg_m": 0.0249,
         "max_working_tension_n": 185.6,
         "tooth_shear_k_n_per_m_mm": 32934.4,
@@ -405,8 +408,8 @@ BELT_CATALOG: dict[str, dict[str, Any]] = {
         "default_core": "fiberglass",
         "body_material": "epdm",
         "ea_static_n": 39600.0,  # Gates Table 6 LL3MGT09: 8.9 lb at 0.1 % elongation (PrintDB gates-3gt-9mm)
-        "dynamic_stiffening_factor": GATES_FIBERGLASS_DYNAMIC_STIFFENING,
-        "ea_default_core_n": 39600.0 * GATES_FIBERGLASS_DYNAMIC_STIFFENING,  # ea_static_n * dynamic_stiffening_factor
+        "axial_model": "cord_micromechanics",
+        "ea_default_core_n": 58235.5,  # BeltSpec.stiffness_ea_n (locked cords + backing at E'(shaper band))
         "linear_mass_kg_m": 0.0180,
         "max_working_tension_n": 180.0,
         "tooth_shear_k_n_per_m_mm": 41378.2,  # 3D Tet10 pitch-cell FEA k_t_full (3GT)
@@ -433,8 +436,8 @@ BELT_CATALOG: dict[str, dict[str, Any]] = {
         "default_core": "fiberglass",
         "body_material": "epdm",
         "ea_static_n": 56500.0,  # Between the Table 6 9 mm and 15 mm rows; 3M modulus x 12/25.4 x 0.90 gives 56.7 kN
-        "dynamic_stiffening_factor": GATES_FIBERGLASS_DYNAMIC_STIFFENING,
-        "ea_default_core_n": 56500.0 * GATES_FIBERGLASS_DYNAMIC_STIFFENING,  # ea_static_n * dynamic_stiffening_factor
+        "axial_model": "cord_micromechanics",
+        "ea_default_core_n": 77647.3,  # BeltSpec.stiffness_ea_n (locked cords + backing at E'(shaper band))
         "linear_mass_kg_m": 0.0240,
         "max_working_tension_n": 240.0,
         "tooth_shear_k_n_per_m_mm": 41378.2,
@@ -461,8 +464,8 @@ BELT_CATALOG: dict[str, dict[str, Any]] = {
         "default_core": "fiberglass",
         "body_material": "epdm",
         "ea_static_n": 73400.0,  # Gates Table 6 LL3MGT15: 16.5 lb at 0.1 % elongation (PrintDB gates-3gt-15mm)
-        "dynamic_stiffening_factor": GATES_FIBERGLASS_DYNAMIC_STIFFENING,
-        "ea_default_core_n": 73400.0 * GATES_FIBERGLASS_DYNAMIC_STIFFENING,  # ea_static_n * dynamic_stiffening_factor
+        "axial_model": "cord_micromechanics",
+        "ea_default_core_n": 97059.1,  # BeltSpec.stiffness_ea_n (locked cords + backing at E'(shaper band))
         "linear_mass_kg_m": 0.0300,
         "max_working_tension_n": 300.0,
         "tooth_shear_k_n_per_m_mm": 41378.2,
@@ -487,8 +490,7 @@ BELT_CATALOG: dict[str, dict[str, Any]] = {
         "hardware_width_mm": 10.0,
         "default_core": "steel",
         "body_material": "tpu",
-        "ea_static_n": 80000.0,  # Exact Elatech/SIT C_spez = 80 kN (Hookean steel cords -> dynamic factor 1.0)
-        "dynamic_stiffening_factor": 1.0,
+        "ea_static_n": 80000.0,  # Elatech/SIT C_spez = 80 kN, taken as the locked steel-cord ceiling
         "ea_default_core_n": 80000.0,
         "linear_mass_kg_m": 0.0220,
         "max_working_tension_n": 320.0,
@@ -3084,7 +3086,8 @@ class BeltSpec(BaseModel):
         if self.body_material == "tpu":
             if t <= 45.0:
                 return 1.0
-            # ~0.72 at 65 C, ~0.50 at 80 C, floor 0.35
+            # ~0.72 at 65 C, ~0.50 at 80 C, floor 0.35. ASSUMED: the 45 C knee and the
+            # 0.014 /K slope have no opened source (audit 2026-11-29).
             return max(0.35, 1.0 - 0.014 * (t - 45.0))
         # EPDM / polychloroprene: rated plateau <= 80 C, then Ling et al. (2020) DMA slope (~0.56 @ 120 C)
         if t <= 80.0:
@@ -3092,26 +3095,89 @@ class BeltSpec(BaseModel):
         return max(0.55, 1.0 - 0.011 * (t - 80.0))
 
     @property
-    def static_stiffness_ea_n(self) -> float:
-        """Quasi-static manufacturer datasheet tensile modulus EA (Newtons)."""
-        entry = self.catalog_entry
-        base_static = float(entry.get("ea_static_n", entry["ea_default_core_n"]))
-        default_core = str(entry["default_core"])
-        if self.core == default_core:
-            return base_static
-        core_rel = {"fiberglass": 1.0, "aramid": 1.45, "steel": 2.70}
-        return base_static * (core_rel[self.core] / core_rel[default_core])
+    def axial_model(self) -> str:
+        """``cord_micromechanics`` (EA from cord construction) or ``datasheet`` (C_spez as ceiling)."""
+        return str(self.catalog_entry.get("axial_model", "datasheet"))
 
     @property
-    def dynamic_stiffening_factor(self) -> float:
-        """Small-amplitude 40-150 Hz dynamic-to-static tangent modulus factor."""
+    def profile_family(self) -> str:
+        return str(self.catalog_entry.get("profile_family", "2gt"))
+
+    def _cord_ceiling_ratio(self) -> float:
+        """Locked-cord ceiling of ``self.core`` over the catalog default core, from construction."""
+        from printsim.fea.belt_micromechanics import belt_cord_locked_ea_n
+
+        default_core = str(self.catalog_entry["default_core"])
+        if self.core == default_core:
+            return 1.0
+        w = self.width_mm
+        return belt_cord_locked_ea_n(self.profile_family, w, self.core) / belt_cord_locked_ea_n(
+            self.profile_family, w, default_core
+        )
+
+    @property
+    def static_stiffness_ea_n(self) -> float:
+        """Quasi-static tensile EA (N) as a datasheet states it (secant to 0.1 % elongation).
+
+        Default core: the manufacturer value (Gates Table 6 or Elatech C_spez). Other cores on a
+        Gates profile: the same construction model evaluated as a 0.1 % secant; on a linear
+        steel/TPU belt: C_spez times the locked-cord ceiling ratio of the two constructions.
+        """
+        from printsim.fea.belt_micromechanics import belt_axial_secant_ea_n
+
         entry = self.catalog_entry
-        return float(entry.get("dynamic_stiffening_factor", 1.0))
+        base_static = float(entry.get("ea_static_n", entry["ea_default_core_n"]))
+        if self.core == str(entry["default_core"]):
+            return base_static
+        if self.axial_model == "cord_micromechanics":
+            return belt_axial_secant_ea_n(
+                self.profile_family, self.width_mm, 1e-3, core=self.core, body_material=self.body_material
+            )
+        return base_static * self._cord_ceiling_ratio()
 
     @property
     def stiffness_ea_n(self) -> float:
-        """Dynamic small-amplitude tensile modulus EA (Newtons) = static_stiffness_ea_n * dynamic_stiffening_factor."""
-        return self.static_stiffness_ea_n * self.dynamic_stiffening_factor
+        """Locked axial stiffness EA (N) at the shaper-band elastomer modulus, 25 C.
+
+        The in-service tangent at tension T is ``stiffness_ea_n * belt_crimp_factor(T)``
+        (``printsim.fea.components``), which is the Costello cord tangent plus the backing band
+        and never exceeds this value. Gates entries: locked cords + backing rubber from
+        ``belt_axial_stiffness``; linear steel/TPU belts: manufacturer C_spez.
+        """
+        if self.axial_model == "cord_micromechanics":
+            from printsim.fea.belt_micromechanics import belt_axial_stiffness
+
+            return belt_axial_stiffness(
+                self.profile_family,
+                self.width_mm,
+                0.0,
+                core=self.core,
+                body_material=self.body_material,
+                elastomer_modulus_scale=self.elastomer_seating_factor,
+                dynamic=True,
+            ).ceiling_ea_n
+        return float(self.catalog_entry["ea_default_core_n"]) * self._cord_ceiling_ratio()
+
+    @property
+    def dynamic_stiffening_factor(self) -> float:
+        """Reported only, never applied: in-service tangent EA at ``pretension_n`` over the datasheet secant.
+
+        Follows from the cord model (tangent at operating tension vs secant from zero), not a fit.
+        """
+        if self.axial_model != "cord_micromechanics":
+            return 1.0
+        from printsim.fea.belt_micromechanics import belt_axial_stiffness
+
+        tan = belt_axial_stiffness(
+            self.profile_family,
+            self.width_mm,
+            float(self.pretension_n),
+            core=self.core,
+            body_material=self.body_material,
+            elastomer_modulus_scale=self.elastomer_seating_factor,
+            dynamic=True,
+        ).total_ea_n
+        return float(tan / max(self.static_stiffness_ea_n, 1.0))
 
     @property
     def linear_mass_kg_m(self) -> float:

@@ -360,8 +360,8 @@ _GATES_FIBERGLASS = (
 )
 
 
-def test_gates_static_ea_follows_datasheet_with_one_measured_dynamic_ratio() -> None:
-    """Table 6: 3.8 / 5.7 / 8.9 / 16.5 lb at 0.1 % elongation; one family ratio from controlled tests."""
+def test_gates_static_ea_follows_datasheet_and_in_service_ea_follows_construction() -> None:
+    """Table 6: 3.8 / 5.7 / 8.9 / 16.5 lb at 0.1 % elongation; in-service EA from the cord model."""
     lb = 4.44822
     assert BeltSpec(type="gt2_6mm").static_stiffness_ea_n == pytest.approx(3.8 * lb / 0.001, rel=0.002)
     assert BeltSpec(type="gt2_9mm").static_stiffness_ea_n == pytest.approx(5.7 * lb / 0.001, rel=0.007)
@@ -372,19 +372,16 @@ def test_gates_static_ea_follows_datasheet_with_one_measured_dynamic_ratio() -> 
     assert BeltSpec(type="gt2_12mm").static_stiffness_ea_n == pytest.approx(nominal_per_mm * 12 * 0.90, rel=0.002)
     assert BeltSpec(type="gt2_15mm").static_stiffness_ea_n == pytest.approx(nominal_per_mm * 15, rel=0.002)
 
-    # One dynamic/static ratio for the 2GT / 3GT neoprene-fiberglass family (GT3 2MGT 3 % softer)
-    ratios = {k: BeltSpec(type=k).dynamic_stiffening_factor for k in _GATES_FIBERGLASS}
-    family = {v for k, v in ratios.items() if k != "gt3_10mm"}
-    assert family == {1.85}
-    assert ratios["gt3_10mm"] == pytest.approx(1.85 * 0.97, rel=1e-4)
+    # Re-pointed 2026-11-29: there is no fitted family ratio any more (the 1.85 and x0.97 came
+    # from printer shaper measurements). The in-service/datasheet ratio is a model output: the
+    # cord tangent at the operating tension over the 0.1 % secant, bounded by the locked ceiling.
     for k in _GATES_FIBERGLASS:
         b = BeltSpec(type=k)
-        assert b.stiffness_ea_n == pytest.approx(b.static_stiffness_ea_n * b.dynamic_stiffening_factor)
-        assert BELT_CATALOG[k]["ea_default_core_n"] == pytest.approx(b.stiffness_ea_n)
-
-    # The ratio sits inside the range the controlled testbed measurements support (1.6 - 2.0):
-    # stiffer in place than the datasheet figure, softer than the earlier fitted 2.23
-    assert 1.6 <= BeltSpec(type="gt2_10mm").dynamic_stiffening_factor <= 2.0
+        assert b.axial_model == "cord_micromechanics"
+        assert BELT_CATALOG[k]["ea_default_core_n"] == pytest.approx(b.stiffness_ea_n, abs=0.1)
+        assert "dynamic_stiffening_factor" not in BELT_CATALOG[k]
+        # At the 25 N default tension a wide belt is still in its toe, so the ratio can dip below 1
+        assert 0.5 < b.dynamic_stiffening_factor <= b.stiffness_ea_n / b.static_stiffness_ea_n + 1e-9
     # Stiffness per mm of width still rises monotonically with width inside each pitch family
     two_gt = [BeltSpec(type=k).static_stiffness_ea_n for k in ("gt2_6mm", "gt2_9mm", "gt2_10mm", "gt2_12mm", "gt2_15mm")]
     three_gt = [BeltSpec(type=k).static_stiffness_ea_n for k in ("3gt_9mm", "3gt_12mm", "3gt_15mm")]

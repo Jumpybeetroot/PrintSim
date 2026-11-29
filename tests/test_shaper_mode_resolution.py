@@ -188,8 +188,11 @@ def test_shaper_choice_does_not_flip_flop_across_a_small_mass_sweep() -> None:
     raw = yaml.safe_load((EXAMPLES / "corexy_fixed_gantry_300.yaml").read_text())
     picks = []
     freqs = []
+    # Re-pointed 2026-11-29: removing the printer-fitted belt factor 1.85 lowered this machine's
+    # X frequency, which moved its ZV/MZV tie from about 1.0 x to about 0.56 x moving mass. The
+    # window follows the tie (same 10 points, about 2.7 Hz wide); the check itself is unchanged.
     for i in range(10):
-        scale = 0.92 + 0.01 * i
+        scale = 0.524 + 0.008 * i
         spec = PrinterSpec.model_validate(raw)
         spec.toolhead.total_mass_g *= scale
         spec.gantry.carriage_mass_g *= scale

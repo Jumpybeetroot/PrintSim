@@ -240,7 +240,11 @@ def test_gt2_10mm_outperforms_gt3_10mm_at_matched_89n_tension() -> None:
 
     ea_gt2 = belt_effective_ea_n(spec_gt2.gantry.belt, span_m=0.45)
     ea_gt3 = belt_effective_ea_n(spec_gt3.gantry.belt, span_m=0.45)
-    assert ea_gt2 > ea_gt3
+    # Re-pointed 2026-11-29: both belts use the same fiberglass tension cords, so their axial EA
+    # at 89 N is the same within the elastomer's tiny share. The earlier ``ea_gt2 > ea_gt3``
+    # held only through the printer-fitted x0.97 dynamic factor and x0.90 seating multiplier
+    # on the cords, both removed. The softer GT3 compound still shows in the tooth mesh below.
+    assert ea_gt2 == pytest.approx(ea_gt3, rel=0.01)
 
     kt_gt2 = gerbert_tooth_mesh_stiffness_n_m(spec_gt2.gantry.belt, ea_gt2)
     kt_gt3 = gerbert_tooth_mesh_stiffness_n_m(spec_gt3.gantry.belt, ea_gt3)

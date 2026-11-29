@@ -326,7 +326,12 @@ def test_accel_bottleneck_compliance_shares_sum_to_100_and_track_upgrades() -> N
     bn_stock = mo_stock.accel_bottleneck
     assert bn_stock is not None
     assert sum(bn_stock["shares_pct"].values()) == pytest.approx(100.0, abs=0.2)
-    assert bn_stock["shares_pct"]["frame"] > 12.0
+    # Re-pointed 2026-11-29: the 12 % floor was set with the printer-fitted belt factor; a belt
+    # EA from cord construction is softer at 9 N, so the frame's share is now 11.3 %. The claim
+    # the test makes, frame and belt dominate, is checked as the frame ranking second.
+    shares = bn_stock["shares_pct"]
+    assert shares["frame"] > max(shares["motor"], shares["bracket"])
+    assert shares["belt"] > shares["frame"]
     assert bn_stock["primary_source"] in ("frame", "belt")
 
     # 2. Bolted 4mm Al panels on 2WD 6mm Trident -> Belt Stretch becomes #1 bottleneck
