@@ -414,7 +414,8 @@ MATERIAL_CATALOG: dict[str, MaterialSpec] = {
     "pa12_cf_printed": MaterialSpec(
         id="pa12_cf_printed",
         name="3D-Printed PA12-CF15 (Stiff High-Temp Parts)",
-        youngs_modulus_pa=6.2e9,
+        # Fiberon PA12-CF10 TDS V1.1, dry, ISO 527: X-Y 3311.2 MPa, Z 1806.6 MPa (no PA12-CF15 sheet gives both)
+        youngs_modulus_pa=3.3112e9,
         poisson_ratio=0.36,
         density_kg_m3=1180.0,
         yield_strength_pa=68e6,
@@ -425,7 +426,7 @@ MATERIAL_CATALOG: dict[str, MaterialSpec] = {
         cost_per_kg_usd=85.0,
         color_hex="#333840",
         e2_ratio=0.42,
-        e3_ratio=0.32,
+        e3_ratio=0.55,
         tg_c=56.0,
         hdt_c=135.0,
         e_rubbery_ratio=0.30,

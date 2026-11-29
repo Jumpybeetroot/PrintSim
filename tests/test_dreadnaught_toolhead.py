@@ -77,9 +77,11 @@ def test_dreadnaught_vs_monolith_toolhead_matches_measured_same_machine_swap() -
 def test_pitch_twist_mode_rises_with_body_stiffness_and_sits_below_the_metal_toolhead() -> None:
     """Monotonic sanity check on the bolted-body asset: a stiffer print filament raises the mode.
 
-    The label is the resonance holding most of the toolhead's tilt compliance (117 / 151 / 157 /
-    194 Hz for ABS / PET-CF / PA12-CF / aluminium at the same 301 g), in the same order as the
+    The label is the resonance holding most of the toolhead's tilt compliance (124 / 142 / 157 /
+    195 Hz for ABS / PA12-CF / PET-CF / aluminium at the same 301 g), in the same order as the
     static nozzle stiffness, and the printed toolhead stays below the SLM metal one (314 Hz).
+    The materials are listed by modulus: PA12-CF is 3.31 GPa (Fiberon PA12-CF10 datasheet), below
+    PET-CF's 5.2 GPa.
     """
     from printsim.fea.modal import solve_modal_fea
     from printsim.fea.solver import solve_static_fea
@@ -87,7 +89,7 @@ def test_pitch_twist_mode_rises_with_body_stiffness_and_sits_below_the_metal_too
 
     twist_hz: list[float] = []
     stiffness_y: list[float] = []
-    for material in ("abs_printed", "pet_cf_printed", "pa12_cf_printed", "aluminum_6061_t6"):
+    for material in ("abs_printed", "pa12_cf_printed", "pet_cf_printed", "aluminum_6061_t6"):
         spec = _spec_with("dreadnaught_cpap", "chube_air", total_mass_g=301.0)
         spec.toolhead.body_material = material  # type: ignore[assignment]
         asm = build_assembly(spec)

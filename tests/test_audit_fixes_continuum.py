@@ -192,8 +192,10 @@ def test_superelement_coarse_bracket_bbox_guyan_rbe3_and_singular_shift_invert()
         "pa12_cf_printed",
     )
     assert se_default.source_hash != se_iso.source_hash
-    # Z-interlayer e3_ratio=0.32 makes FDM anisotropic bracket significantly softer in Z than isotropic
-    assert se_default.port_stiffness_diag["k_z_n_m"] < se_iso.port_stiffness_diag["k_z_n_m"] * 0.75
+    # The softer build direction (E3/E1 = e3_ratio, 0.55 for PA12-CF) makes the FDM bracket softer in Z than the
+    # isotropic one, but not by the full ratio: only part of the Z compliance is through-layer strain (0.80x here).
+    kz_ratio = se_default.port_stiffness_diag["k_z_n_m"] / se_iso.port_stiffness_diag["k_z_n_m"]
+    assert get_material("pa12_cf_printed").e3_ratio < kz_ratio < 0.9
 
     # Free-free RBE3 equilibrium: exactly 6 zero rigid body modes and 12 positive deformation modes
     k_eigs = np.linalg.eigvalsh(se_default.K_cb)

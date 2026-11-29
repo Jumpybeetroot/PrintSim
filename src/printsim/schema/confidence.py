@@ -69,7 +69,8 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "Body stiffness comes from an explicit model, not a factor: the carriage, Rapido HF hotend mount and "
                 "Sherpa Mini mount meshed with skin and infill per element and joined by the CAD screws (4 into the "
                 "MGN12H block, 4 into the hotend, 7 between the printed parts) through roughness-limited contact "
-                "patches and steel shanks, on rigid carriage and hotend bodies (203 N/mm at the nozzle). The Xol "
+                "patches and steel shanks, on rigid carriage and hotend bodies (152 N/mm at the nozzle in PA12-CF on "
+                "voron_monolith_awd). The Xol "
                 "printing guide publishes no wall or infill counts and no orientations, so 4 walls, 5 top/bottom "
                 "layers, 40 % infill and each part on its largest flat face are assumed."
             ),
@@ -911,12 +912,16 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
         "pa12_cf_printed": {
             "trust_pct": 82,
             "basis": (
-                "PrintDB-hydrated conditioned PA12-CF15 (materials/generic-pa12-cf15: 6.2 GPa, 135 °C HDT, 65 N creep limit, "
-                "1.60% water absorption) with calibrated FDM orthotropic, moisture plasticization (0.850×), thermal HDT, "
-                "and creep knockdown (gantry_bracket_polymer_knockdown: 0.427× @ 25 °C / 0.410× @ 75 °C, 60 N)."
+                "PrintDB-hydrated PA12-CF (materials/generic-pa12-cf15: 3.3 GPa, 135 °C HDT, 65 N creep limit, "
+                "1.60% water absorption) with calibrated FDM orthotropic (X-Y modulus and layer ratio E3/E1 = 0.55 from "
+                "one dry ISO 527 specimen series, Fiberon PA12-CF10 TDS V1.1: 3311.2 / 1806.6 MPa), moisture "
+                "plasticization (0.850×), thermal HDT, and creep knockdown "
+                "(gantry_bracket_polymer_knockdown: 0.452× @ 25 °C / 0.434× @ 75 °C, 60 N)."
             ),
             "caveat": (
-                "Ambient humidity equilibration and nylon moisture uptake vary ±12–15% under sustained AWD belt tension."
+                "No PA12-CF15 sheet gives printed X-Y and Z moduli, so a 10 % CF grade stands in; Bambu PAHT-CF "
+                "(3.86 GPa) and Filalab PA12 CF15 (3.65 GPa as printed) are up to 17 % stiffer. Ambient humidity "
+                "equilibration and nylon moisture uptake vary ±12–15% under sustained AWD belt tension."
             ),
         },
         "pc_pbt_gf_printed": {
