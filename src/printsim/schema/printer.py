@@ -4461,6 +4461,43 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
             "hose boss with a 13.8 mm bore."
         ),
     },
+    "sphinx_tlw": {
+        "preset_id": "sphinx_tlw",
+        "name": "Sphinx tLW CPAP (Sherpa Mini, Micro Bowden)",
+        "total_mass_g": 369.0,
+        "cog_offset_mm": [0.0, -13.6, 5.4],
+        "nozzle_offset_mm": [0.0, -33.0, -84.49],
+        "mount_material": "pet_cf_printed",
+        "body_construction": "compact_cage",
+        "internal_stiffness_n_per_mm": 900.0,
+        "z_probe_type": "static_eddy",
+        "cpap_blower_id": "ws7040_24v",
+        "cpap_hose_id_mm": 15.0,
+        "extruder_type": "direct_drive",
+        "extruder_gear_ratio": 5.0,
+        "default_hotend_preset_id": "mellow_goliath_air",
+        "envelope_mm": [65.0, 81.7, 140.2],
+        "default_hardware_summary": (
+            "Official riley-github/Sphinx-Toolhead STEP (voron_sphinx_tLW.step, Goliath main body; seven "
+            "printed solids, 166.4 cm³): main body 96.0 + rear CPAP duct 31.9 + extruder plate 14.3 + Sherpa "
+            "bracket 15.8 + mid support 6.1 + 2 belt clamps 2.3 cm³ = 166 g in ABS-CF at the designer's slicer "
+            "masses (8 walls, 40 % infill; extruder plate capped at its 15.9 g solid mass), Sherpa Mini w/ "
+            "36STH20 (115 g, 5:1), HIWIN MGN12H (54 g), Beacon (3.3 g), 64 BOM fasteners and inserts (~30 g, "
+            "extrapolated from ISO 7380 masses; none are in the CAD) = 369 g on-rail excl. hotend (454 g w/ "
+            "85 g Goliath Air). The body wraps the X beam: main body in front of the carriage, extruder plate "
+            "over the beam, CPAP duct behind it. The main body bolts straight to the MGN12H block and carries "
+            "the hotend seat, so it takes the one-piece printed CMS treatment (0.55x); the six bolted-on parts "
+            "add 3-6 % to its translational port stiffness. Hotend axis 10 mm in front of the carriage bolt "
+            "face; each hotend has its own main body and the ducts are shared, so the nozzle sits on one datum, "
+            "Z -84.49 mm, 2.9 mm under the duct outlets (Goliath seat at Z -15.25 mm + 69.24 mm Goliath Air). "
+            "Extruder CoM is an estimate (no Sherpa CAD in the STEP); with a 62 g Tricorn the dressed CoG "
+            "computes 1.3 mm from the designer's Onshape value, which sits 0.4 mm from the carriage block "
+            "centre. Designer's Onshape total: 410 g with Tricorn and CNC Sherpa Mini (selection not shown); "
+            "no scale reading exists. Modelled in PET-CF15, the catalog entry nearest ABS-CF's 5.2 GPa. "
+            "19 mm CPAP hose socket (15 mm ID hose assumed); WS7040 or WS9290 duct options. Micro-bowden "
+            "Sherpa Mini rides on the toolhead."
+        ),
+    },
     "heavy_uhf_long": {
         "preset_id": "heavy_uhf_long",
         "name": "Heavy Long-Nozzle UHF Toolhead",

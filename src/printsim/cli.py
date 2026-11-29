@@ -1552,7 +1552,8 @@ _PREVIEW_EXPECTATIONS: dict[str, str] = {
     "hotends": "Expect: P0 at the origin on the top flange; P1 straight below it at the nozzle tip, the lowest point.",
     "assemblies": "Expect: P0 at the origin on the top flange; P1 straight below it at the nozzle tip, the lowest point.",
     "toolheads": "Expect: P0 at the origin on the carriage bolt face; body and P1 (hotend seat, inside the body) "
-    "on the FRONT (-Y) side; symmetric about X = 0; fan ducts at the bottom.",
+    "on the FRONT (-Y) side (CoG may be behind P0 only if the body wraps the X beam); symmetric about X = 0; "
+    "fan ducts at the bottom.",
     "gantry_brackets": "Expect: P0 and P1 on the two bolted mating faces; a *_left station mirrors its *_right about X.",
     "carriages": "Expect: P0 on the raceway, P1 on the top bolt face; block symmetric about X = 0 and Y = 0.",
 }

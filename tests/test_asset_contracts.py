@@ -216,6 +216,32 @@ def test_toolhead_rotated_180_about_z_is_caught(tmp_path):
     assert {"toolhead_nozzle_in_front", "toolhead_body_in_front"} <= failed
 
 
+def test_toolhead_that_wraps_the_x_beam_may_carry_its_mass_behind_the_bolt_face(tmp_path):
+    # Sphinx tLW: hotend seat 10 mm in front of the face, mesh from 26 mm in front to 55 mm behind
+    # (past the beam's rear face at +33 mm), printed centre of mass 12.7 mm behind the face.
+    wrap_box = ((-32.0, -26.0, -82.0), (32.0, 55.0, 58.0))
+    _write_bundle(tmp_path, "toolheads", "wraps", wrap_box, port1_mm=(0.0, -10.0, -15.0), com_mm=(0.0, 12.7, -23.0))
+    assert not _failed(check_asset_contracts("toolheads", "wraps", tmp_path))
+
+    # Mass behind the beam itself is not a wrap-around toolhead
+    _write_bundle(tmp_path, "toolheads", "tail_heavy", wrap_box, port1_mm=(0.0, -10.0, -15.0), com_mm=(0.0, 40.0, -23.0))
+    assert "toolhead_body_in_front" in _failed(check_asset_contracts("toolheads", "tail_heavy", tmp_path))
+
+    # A body that stops short of the beam's rear face must still hang in front
+    _write_bundle(
+        tmp_path, "toolheads", "short", ((-32.0, -26.0, -82.0), (32.0, 30.0, 58.0)),
+        port1_mm=(0.0, -10.0, -15.0), com_mm=(0.0, 5.0, -23.0),
+    )
+    assert "toolhead_body_in_front" in _failed(check_asset_contracts("toolheads", "short", tmp_path))
+
+    # The same wrap-around body turned 180 deg about Z: hotend seat behind the carriage
+    _write_bundle(
+        tmp_path, "toolheads", "wraps_backwards", ((-32.0, -55.0, -82.0), (32.0, 26.0, 58.0)),
+        port1_mm=(0.0, 10.0, -15.0), com_mm=(0.0, -12.7, -23.0),
+    )
+    assert "toolhead_nozzle_in_front" in _failed(check_asset_contracts("toolheads", "wraps_backwards", tmp_path))
+
+
 def test_toolhead_rotated_90_about_z_is_caught(tmp_path):
     _write_bundle(
         tmp_path, "toolheads", "quarter_turn", ((-60, -30, -45), (15, 30, 40)),

@@ -195,6 +195,26 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "benchmark set."
             ),
         },
+        "sphinx_tlw": {
+            "trust_pct": 76,
+            "basis": (
+                "Official riley-github/Sphinx-Toolhead STEP (voron_sphinx_tLW.step, Goliath main body) exact solid "
+                "volume rollup (seven printed solids, 166.4 cm³), 127k-elem voxel Tet4 Craig-Bampton CMS with the "
+                "0.55× one-piece printed knockdown (the main body alone carries the carriage bolts and the hotend "
+                "seat; the six bolted-on parts add 3-6 % to its translational port stiffness), carriage bolt pattern, "
+                "hotend seat and duct-outlet datums measured in the STEP, a nozzle datum that two main bodies agree "
+                "on, PrintDB component masses, and the designer's Onshape mass and centre-of-mass screenshot "
+                "(410 g; the modelled dressed CoG lands 1.3 mm from it)."
+            ),
+            "caveat": (
+                "No scale reading of a built Sphinx exists, and the designer's 410 g Onshape total does not show "
+                "which parts it includes; the bottom-up 369 g on-rail mass excludes the hotend and estimates the "
+                "64 BOM fasteners at 30 g. The STEP holds printed parts only, so the Sherpa Mini CoM is estimated. "
+                "The designer prints in ABS-CF, which the material catalog lacks: PET-CF15 (same 5.2 GPa modulus, "
+                "16 % denser) stands in. The fused mesh credits the bolted-on parts with 42 % more yaw stiffness "
+                "than the main body alone. No shaper measurement on a documented machine is in the benchmark set."
+            ),
+        },
         "el_fuego": {
             "trust_pct": 83,
             "basis": (

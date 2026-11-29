@@ -48,6 +48,14 @@ MIN_NOZZLE_CLEARANCE_FROM_FACE_MM = 5.0
 # 2.05 mm in front of the face, 20.8 mm below the block centre). An MGN12H block is 27 mm wide
 # across the rail. Every other toolhead keeps the 5 mm rule.
 CARRIAGE_BLOCK_HALF_WIDTH_MM = 13.5
+# The reference mounting's X beam is 20 mm deep (see `port0_from_xbeam_axis_mm`), so its rear face is
+# 33 mm behind a front carriage's bolt face. A toolhead whose visual mesh reaches past that face wraps
+# the beam (Sphinx tLW: extruder plate over the beam, CPAP duct behind it, mesh to 55 mm behind the
+# face), and its printed centre of mass can then sit behind the bolt face (Sphinx: 12.7 mm).
+REFERENCE_XBEAM_DEPTH_MM = 20.0
+# Smallest baked hotend radius: a toolhead body encloses its hotend, so it reaches at least this far
+# in front of the hotend axis.
+MIN_HOTEND_RADIUS_MM = 8.0
 
 
 def port0_from_xbeam_axis_mm() -> dict[str, tuple[float, float, float]]:
@@ -371,12 +379,28 @@ def check_asset_contracts(
             f"{_PITFALLS} §1D",
         )
         if datum == "front" and com is not None:
+            # A body normally hangs in front of the carriage. The one physical exception is read
+            # from the CAD, never from a flag: a body that wraps the X beam. It must still hold its
+            # hotend in front of the carriage and enclose it, and its centre of mass must stay in
+            # front of the beam's rear face. A conventional toolhead turned 180 deg about Z has its
+            # hotend seat behind the carriage, so it never qualifies.
+            beam_rear_y = -float(port0_from_xbeam_axis_mm()["front"][1]) + 0.5 * REFERENCE_XBEAM_DEPTH_MM
+            wraps_beam = (
+                float(p1[1]) < 0.0
+                and float(bounds[1][1]) >= beam_rear_y
+                and float(bounds[0][1]) <= float(p1[1]) - MIN_HOTEND_RADIUS_MM
+            )
+            measured = {"com_y_mm": round(float(com[1]), 2)}
+            if wraps_beam and float(com[1]) >= 0.0:
+                measured["visual_bbox_y_mm"] = [round(float(bounds[0][1]), 2), round(float(bounds[1][1]), 2)]
+                measured["beam_rear_face_y_mm"] = round(beam_rear_y, 2)
             rec(
                 "toolhead_body_in_front",
-                float(com[1]) < 0.0,
-                {"com_y_mm": round(float(com[1]), 2)},
-                "chassis centre of mass at -Y for a front-carriage toolhead",
-                ref=f"{_PITFALLS} §3C",
+                float(com[1]) < 0.0 or (wraps_beam and float(com[1]) < beam_rear_y),
+                measured,
+                "chassis centre of mass at -Y for a front-carriage toolhead, or in front of the X beam's "
+                f"rear face (Y < {beam_rear_y:g} mm) for a body whose mesh wraps the beam with its hotend in front",
+                ref=f"{_PITFALLS} §3C, §6B",
             )
         offsets = {
             "port1_x_mm": round(float(p1[0]), 2),

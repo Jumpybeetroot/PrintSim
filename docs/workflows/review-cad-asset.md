@@ -46,8 +46,19 @@ That is not a frame error; the gate's numbers are the exact ones.
 - Green P0 on the dotted cross, on a flat face that would bolt to the carriage.
 - In the side view the red P1, the blue CoG and the bulk of the body (gears, fans, faceplate)
   are to the left of the vertical dotted line (the front, `−Y`). Carriage wrap, belt wings and
-  a rear board mount may reach up to about 40 mm to the right of it; shipped front-carriage
+  a rear board mount may reach up to about 40 mm to the right of it; shipped front-hanging
   toolheads range from 6 to 40 mm.
+- The one exception is a body that wraps the X beam (Sphinx tLW: extruder plate over the beam,
+  CPAP duct behind it). Accept the CoG and part of the body to the right of the line only if you
+  see all of this yourself: P1 is still left of the line; the body reaches in front of P1 and
+  encloses it; the mesh reaches at least 33 mm right of the line (the rear face of a 20 mm beam
+  behind a front MGN12H); between the bolt face and that rear part there is an empty channel,
+  about 27 mm tall behind the face for the carriage block and 20 mm tall for the beam, with the
+  body passing over and under it; and the CoG is left of 33 mm. The side view shows the channel
+  when it runs the full width; if it does not, cut a section of `visual.glb`. A body that is
+  solid behind the line, or whose CoG is right of 33 mm, is a rotated or mis-framed toolhead,
+  not a wrap-around one. When the exception applies, the gate's `toolhead_body_in_front` entry
+  lists `visual_bbox_y_mm` and `beam_rear_face_y_mm`; quote them.
 - In the front view the body is symmetric about the vertical dotted line.
 - The fan ducts are at the bottom; the extruder or motor at the top. A toolhead asset contains
   no hotend, so no nozzle is drawn.

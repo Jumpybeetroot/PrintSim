@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "category": "toolheads",
+  "asset_id": "sphinx_tlw",
+  "source_cad": "voron_sphinx_tLW.step",
+  "source_url": "https://github.com/riley-github/Sphinx-Toolhead",
+  "regions": [
+    {
+      "label": "sphinx_body",
+      "material_id": "pet_cf_printed",
+      "fdm_anisotropic": true
+    }
+  ],
+  "origin": "MGN12H carriage bolt face, centre of the 20 x 20 mm bolt pattern (0,0,0)",
+  "hotend_port_mm": [
+    0.0,
+    -10.0,
+    -15.25
+  ],
+  "x_rail_mount": "front",
+  "one_piece_load_path": true,
+  "cad_main_body": "sphinx_main_body_Goliath",
+  "printed_volume_cm3": 166.407,
+  "target_nozzle_tip_z_mm": -84.49,
+  "hotend_seat": {
+    "nozzle_datum_z_mm": -84.49,
+    "port1_z_max_mm": -11.5
+  }
+}

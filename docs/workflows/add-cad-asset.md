@@ -47,7 +47,9 @@ uv run printsim cad bake cad_recipes/<asset>.yaml
 
 Exits 1 if matrix QA or an orientation, unit or datum contract fails, and prints which one.
 Fix the recipe (transform, port selectors) and bake again. Prefer a recipe in `cad_recipes/` over
-an ad-hoc script; if you must script it, the script has to write the same manifest keys.
+an ad-hoc script; if you must script it, the script has to write the same manifest keys. A printed
+assembly of several loose solids is the usual reason to script it: the recipe path fails with
+`Gmsh multi-region generated 0 Tet4 elements` (§6B); copy `cad_recipes/bake_sphinx.py`.
 
 ### 3. Gate the asset
 
@@ -141,6 +143,7 @@ run it, the benchmark delta, the reviewer's verdict, and anything you waived and
 | `hotend_nozzle_is_lowest_point` | Port 1 picked on the heater block, or a visual part (sock, shield) drawn past the nozzle | `uv run printsim cad parts <category>/<asset_id>` shows which; select the nozzle tip face for Port 1, or trim the visual part |
 | `hotend_mass_near_catalog` | Wrong solids or material in the bake, or a wrong catalog mass | Compare the manifest `subparts` masses with the real components |
 | `toolhead_nozzle_in_front`, `toolhead_body_in_front` | Toolhead rotated 180° about Z | Rotate the recipe transform |
+| `toolhead_body_in_front` alone, on a body that wraps the X beam | Port 1 is behind the face, or the visual mesh stops short of the beam's rear face (33 mm behind the bolt face) | Check Port 1 and that the visual holds every printed part; a real wrap-around body passes without a waiver (§6B) |
 | `toolhead_lateral_symmetry` | Toolhead rotated 90° about Z, or origin off the centre plane | Fix rotation or origin |
 | `mirror_pair_*` | Right station is a copy of the left, or port selections differ | Bake each side from its own CAD in assembled coordinates |
 | `matrix_health` | Port patches overlap or are rank deficient | Select disjoint planar bolt pads (§1G) |
