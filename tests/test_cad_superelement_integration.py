@@ -1245,12 +1245,28 @@ def test_braced_microwaved_chassis_pitch_stiffness_nozzle_load_and_accessories()
     sen_on = compute_structural_sensitivities(asm_on, static_res=st_on, modal_res=mo_on)
     sen_off = compute_structural_sensitivities(asm_off, static_res=st_off, modal_res=mo_off)
 
-    # 1. Al 6061-T6 Microwaved bulk monoblock chassis stays invariant (~2000-2800 N/mm) when
-    #    toggling the hotend bottom brace OFF (only hotend_total_n_per_mm & nozzle whip drop!)
+    # 1. Al 6061-T6 Microwaved chassis stiffness at the nozzle stays invariant when toggling the
+    #    hotend bottom brace OFF (only hotend_total_n_per_mm & nozzle whip drop!). The asset is an
+    #    explicit-joint bake (metal chassis held by its CAD screws on rigid carriage and hotend
+    #    bodies), so the builder applies no elevated-port pre-scale or other factor to it: the
+    #    former 2000-2800 N/mm band came from that 3.2x pre-scale. What must hold instead is that
+    #    the stage value is the baked port compliance carried rigidly to the nozzle, i.e. it scales
+    #    with the body modulus and with nothing else.
+    from printsim.cad_assets.registry import get_hardware_asset_manifest
+    from printsim.schema import get_material
+
+    mbt_manifest = get_hardware_asset_manifest("toolheads", "microwaved_bowden")
+    assert mbt_manifest is not None and mbt_manifest.get("joint_model") == "explicit"
     body_k_on = asm_on.toolhead_stage_stiffnesses_n_per_mm["body_n_per_mm"]
     body_k_off = asm_off.toolhead_stage_stiffnesses_n_per_mm["body_n_per_mm"]
-    assert 2000.0 <= body_k_on <= 2800.0
     assert body_k_on == pytest.approx(body_k_off, rel=0.02)
+    s_ti_body = s_on.model_copy(deep=True)
+    s_ti_body.toolhead.body_material = "titanium_grade5"
+    body_k_ti = build_assembly(s_ti_body).toolhead_stage_stiffnesses_n_per_mm["body_n_per_mm"]
+    e_ratio = get_material("aluminum_6061_t6").youngs_modulus_pa / get_material("titanium_grade5").youngs_modulus_pa
+    assert body_k_on / body_k_ti == pytest.approx(e_ratio, rel=0.03)
+    # Softer at the nozzle than at the hotend seat (the nozzle hangs a hotend length below it)
+    assert body_k_on < min(mbt_manifest["port_stiffness_n_per_mm"][k] for k in ("kx", "ky")) * e_ratio
     assert (
         asm_on.toolhead_stage_stiffnesses_n_per_mm["hotend_total_n_per_mm"]
         > asm_off.toolhead_stage_stiffnesses_n_per_mm["hotend_total_n_per_mm"] * 5.0

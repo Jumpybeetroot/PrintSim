@@ -73,6 +73,13 @@ class PrintedBody:
     material_id: str
     build_dir: tuple[float, float, float]
     settings: PrintSettings = field(default_factory=PrintSettings)
+    # Rms roughness of this body's mating faces. None means an FDM surface
+    # (``JointInputs.printed_roughness_m``); set it for a metal body (machined, cast, laser-sintered).
+    surface_roughness_m: float | None = None
+    # Mesh size for this body alone. None means the assembly's. A part whose halves are joined by a
+    # web thinner than the voxel loses one half to the mesher (it keeps the largest connected piece);
+    # give such a part a finer mesh and check its printed mass in the report.
+    mesh_size_mm: float | None = None
 
 
 @dataclass
@@ -465,7 +472,7 @@ def build_explicit_assembly(
     body_data: list[dict[str, Any]] = []
     surfaces: dict[str, tuple[Any, np.ndarray]] = {}
     for body in bodies:
-        pts_mm, tets, D_el, rho_el, f = mesh_printed_body(body, mesh_size_mm, snap_coords_mm=snap)
+        pts_mm, tets, D_el, rho_el, f = mesh_printed_body(body, body.mesh_size_mm or mesh_size_mm, snap_coords_mm=snap)
         K_b, M_b = assemble_tet4(pts_mm * 1e-3, tets, D_el, rho_el)
         model.add_body(body.name, pts_mm)
         model.node_area[body.name] = boundary_node_areas(pts_mm, tets)
@@ -491,6 +498,9 @@ def build_explicit_assembly(
     model.gap_tol_mm = voxel_mm
 
     nu_printed = float(get_material(bodies[0].material_id).poisson_ratio)
+    body_roughness = {b.name: float(b.surface_roughness_m) for b in bodies if b.surface_roughness_m is not None}
+    for b_name, sigma in body_roughness.items():
+        body_report[b_name]["surface_roughness_um"] = round(sigma * 1e6, 3)
     joint_report: list[dict[str, Any]] = []
     for bolt in bolts:
         head, tip = np.asarray(bolt.head_mm, dtype=float), np.asarray(bolt.tip_mm, dtype=float)
@@ -516,8 +526,8 @@ def build_explicit_assembly(
         for a, b, s_c in interfaces:
             x_c = head + s_c * axis
             r_cone = min(pressure_cone_radius_m(bolt.bearing_d_mm * 1e-3, s_c * 1e-3) * 1e3, 2.0 * bolt.bearing_d_mm)
-            sig_a = joint.printed_roughness_m
-            sig_b = joint.metal_roughness_m if b in model.ports else joint.printed_roughness_m
+            sig_a = body_roughness.get(a, joint.printed_roughness_m)
+            sig_b = joint.metal_roughness_m if b in model.ports else body_roughness.get(b, joint.printed_roughness_m)
             k_local = contact_patch_stiffness(
                 preload, combined_roughness_m(sig_a, sig_b), nu_printed, r_cone * 1e-3, 0.5 * bolt.d_mm * 1e-3
             )

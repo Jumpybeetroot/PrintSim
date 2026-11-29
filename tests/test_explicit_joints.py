@@ -32,11 +32,35 @@ from printsim.fea.solid_fem import constitutive_matrix_3d
 from printsim.schema.materials import get_material
 
 
-def test_infill_modulus_follows_gibson_ashby_open_cell_law() -> None:
-    assert infill_relative_modulus(1.0) == pytest.approx(1.0)
+def test_infill_modulus_follows_measured_gyroid_law() -> None:
+    assert infill_relative_modulus(1.0) == pytest.approx(1.0)  # 100 % is printed as solid layers
     assert infill_relative_modulus(0.0) == pytest.approx(0.0)
-    assert infill_relative_modulus(0.40) == pytest.approx(0.16)  # rho^2
+    assert infill_relative_modulus(0.40) == pytest.approx(0.8 * 0.40**1.7)
     assert infill_relative_modulus(0.20) < infill_relative_modulus(0.40) < infill_relative_modulus(0.80)
+
+
+# Bean, Lopez-Anido & Vel, Appl. Sci. 12, 2180 (2022), Table 1: bare Tough PLA gyroid infill in
+# compression (relative density, modulus MPa) and the same test on the 100 % print.
+BEAN_2022_GYROID = ((0.22, 145.0), (0.25, 191.0), (0.47, 490.0), (0.51, 520.0), (0.59, 639.0), (0.75, 1420.0))
+BEAN_2022_SOLID_MPA = 2300.0
+# Bisin et al., 8th EUCASS (2019), Tables 6-8: published fit E/Es = 1.00 rho^1.72 over 7.8-17.5 %.
+BISIN_2019_FIT = (1.00, 1.72)
+
+
+def test_infill_law_reproduces_bare_gyroid_compression_tests() -> None:
+    # Within one test series (Bean's own 100 % print as Es) the law matches every infill block to
+    # within the spread between single- and double-bead specimens of the same density.
+    for rho, e_mpa in BEAN_2022_GYROID:
+        assert infill_relative_modulus(rho) * BEAN_2022_SOLID_MPA == pytest.approx(e_mpa, rel=0.30)
+    errs = [math.log(infill_relative_modulus(r) * BEAN_2022_SOLID_MPA / e) for r, e in BEAN_2022_GYROID]
+    assert abs(float(np.mean(errs))) < 0.05  # no bias across 22-75 %
+    # The textbook rho^2 law is biased low at the low-density end, where the exponent matters.
+    low = BEAN_2022_GYROID[:2]
+    assert all(r**2 * BEAN_2022_SOLID_MPA < 0.80 * e for r, e in low)
+    # At Bisin's lower densities the law stays within 20 % of his published fit.
+    c, n = BISIN_2019_FIT
+    for rho in (0.078, 0.10, 0.146, 0.175):
+        assert infill_relative_modulus(rho) == pytest.approx(c * rho**n, rel=0.20)
 
 
 def test_skin_thickness_is_wall_sideways_and_top_bottom_along_build_direction() -> None:
@@ -85,7 +109,9 @@ def test_element_stiffness_mixes_skin_and_infill_by_volume() -> None:
     b = np.array([0.0, 0.0, 1.0])
     D = element_constitutive(mat, b, settings, np.array([0.0, 0.5, 1.0]))
     np.testing.assert_allclose(D[2], skin_constitutive(mat, b), rtol=1e-12)
-    np.testing.assert_allclose(D[0], constitutive_matrix_3d(mat, fdm_anisotropic=False) * 0.16, rtol=1e-12)
+    np.testing.assert_allclose(
+        D[0], constitutive_matrix_3d(mat, fdm_anisotropic=False) * infill_relative_modulus(0.4), rtol=1e-12
+    )
     np.testing.assert_allclose(D[1], 0.5 * (D[0] + D[2]), rtol=1e-12)
 
 
@@ -266,27 +292,49 @@ def test_two_blocks_joined_by_a_contact_patch_match_the_series_stiffness() -> No
     assert expected < E * area / (2.0 * length)
 
 
-def test_baked_bolted_assets_tie_both_metal_bodies_through_their_cad_screws() -> None:
-    """The Dreadnaught and Archetype assets carry the joints the model found in their CAD."""
+# (asset id, the body that carries the hotend seat, screws into the carriage, screws into the hotend)
+EXPLICIT_TOOLHEADS = [
+    ("dreadnaught_cpap", "core_1", 4, 4),
+    ("archetype_cpap", "hotend_core_4", 4, 4),
+    ("xol_compact", "hotend_mount", 4, 4),
+    ("microwaved_bowden", "chassis", 4, 4),
+    ("microwaved_bowden_chube", "chassis", 4, 6),  # Chube flange: 6x M3 on an 18 mm circle
+    ("trinity_1_6_dav", "unibody", 4, 4),
+    ("trinity_1_6_chube", "unibody", 4, 4),
+    ("stealthburner", "printhead_front", 4, 4),
+]
+
+
+@pytest.mark.parametrize(("asset_id", "core", "n_carriage", "n_hotend"), EXPLICIT_TOOLHEADS)
+def test_baked_bolted_assets_tie_both_metal_bodies_through_their_cad_screws(
+    asset_id: str, core: str, n_carriage: int, n_hotend: int
+) -> None:
+    """Each explicit-joint toolhead carries the joints the model found in its CAD."""
     from printsim.cad_assets.registry import get_hardware_asset_manifest, load_superelement
 
-    for asset_id, core in (("dreadnaught_cpap", "core_1"), ("archetype_cpap", "hotend_core_4")):
-        manifest = get_hardware_asset_manifest("toolheads", asset_id)
-        assert manifest is not None and manifest.get("joint_model") == "explicit"
-        joints = [j for j in manifest["explicit_joint_report"]["joints"] if "skipped" not in j]
-        ends = [(j.get("shank") or {}).get("to") for j in joints]
-        assert ends.count("port0") == 4 and ends.count("port1") == 4, asset_id
-        inputs = manifest["explicit_joint_report"]["inputs"]
-        assert inputs["m3_preload_n"] == pytest.approx(1000.0) and inputs["printed_roughness_um"] == pytest.approx(15.0)
-        assert inputs["rough_contact_gamma"] == pytest.approx(0.4)
+    manifest = get_hardware_asset_manifest("toolheads", asset_id)
+    assert manifest is not None and manifest.get("joint_model") == "explicit"
+    # No scalar stiffness correction is flagged on an explicit-joint asset
+    assert not manifest.get("is_unibody") and not manifest.get("multi_piece_bolted")
+    joints = [j for j in manifest["explicit_joint_report"]["joints"] if "skipped" not in j]
+    ends = [(j.get("shank") or {}).get("to") for j in joints]
+    assert n_carriage >= 4 and n_hotend >= 4  # CAD_AND_FEA_PITFALLS 1I item 7
+    assert ends.count("port0") == n_carriage and ends.count("port1") == n_hotend, asset_id
+    inputs = manifest["explicit_joint_report"]["inputs"]
+    assert inputs["m3_preload_n"] == pytest.approx(1000.0) and inputs["printed_roughness_um"] == pytest.approx(15.0)
+    assert inputs["rough_contact_gamma"] == pytest.approx(0.4)
 
-        se = load_superelement("toolheads", asset_id)
-        rec = se.subpart_recovery
-        assert rec is not None and "bolted_joints" in rec.names and core in rec.names
-        # the parts, joints included, account for all of the boundary stiffness
-        np.testing.assert_allclose(rec.K_bb.sum(axis=0), se.K_cb[:12, :12], rtol=1e-6, atol=1e-6 * np.abs(se.K_cb[:12, :12]).max())
-        share = {n: float(np.trace(k)) for n, k in zip(rec.names, rec.K_bb)}
-        assert share["bolted_joints"] > 0.2 * sum(share.values())  # joints carry a real part of the strain energy
+    se = load_superelement("toolheads", asset_id)
+    rec = se.subpart_recovery
+    assert rec is not None and "bolted_joints" in rec.names and core in rec.names
+    # the parts, joints included, account for all of the boundary stiffness
+    np.testing.assert_allclose(rec.K_bb.sum(axis=0), se.K_cb[:12, :12], rtol=1e-6, atol=1e-6 * np.abs(se.K_cb[:12, :12]).max())
+    share = {n: float(np.trace(k)) for n, k in zip(rec.names, rec.K_bb)}
+    # joints carry a real part of the strain energy. Less on the aluminium Chube chassis, whose six
+    # hotend screws are stiff next to a chassis 0.6x as stiff as the titanium one (0.19 of the total),
+    # and least on the StealthBurner, where seven printed bodies in a row share it (0.14).
+    min_share = {"microwaved_bowden_chube": 0.15, "stealthburner": 0.10}.get(asset_id, 0.2)
+    assert share["bolted_joints"] > min_share * sum(share.values())
 
 
 def test_boundary_node_areas_sum_to_the_surface_area_and_vanish_inside() -> None:
@@ -298,3 +346,150 @@ def test_boundary_node_areas_sum_to_the_surface_area_and_vanish_inside() -> None
     assert area.sum() == pytest.approx(6.0 * (3 * h) ** 2, rel=1e-12)
     inside = np.all((pts > 1e-9) & (pts < 3 * h - 1e-9), axis=1)
     assert inside.sum() == 8 and np.all(area[inside] == 0.0) and np.all(area[~inside] > 0.0)
+
+
+def test_explicit_toolhead_asset_has_no_second_hotend_clamp_in_series() -> None:
+    """The hotend seat joint is in an explicit-joint asset once, not again as a lumped clamp stage.
+
+    An explicit asset ends at a rigid hotend body and contains the hotend screws and their contact
+    patches. The builder's lumped hotend clamp models that same joint, so it must not be added in
+    series: the hotend stage is then the hotend's own superelement, whatever the clamp settings.
+    A fused-body asset still gets the stage.
+    """
+    from pathlib import Path
+
+    from printsim.cad_assets.registry import get_hardware_asset_manifest, load_superelement
+    from printsim.geometry import build_assembly
+    from printsim.schema.printer import PrinterSpec
+
+    examples = Path(__file__).resolve().parent.parent / "examples"
+
+    def stages(spec: PrinterSpec, clamp_base: float | None = None, mount_mm: float | None = None) -> dict:
+        s = spec.model_copy(deep=True)
+        if clamp_base is not None:
+            s.model_overrides.hotend_clamp.clamp_stiffness_base_n_per_mm = clamp_base
+        if mount_mm is not None:
+            s.toolhead.hotend_mount_thickness_mm = mount_mm
+        return dict(build_assembly(s).toolhead_stage_stiffnesses_n_per_mm)
+
+    explicit = PrinterSpec.from_yaml(examples / "voron_monolith_awd.yaml")  # Archetype CPAP
+    manifest = get_hardware_asset_manifest("toolheads", explicit.toolhead.preset_id)
+    assert manifest is not None and manifest.get("joint_model") == "explicit"
+    ref = stages(explicit)
+    assert ref["hotend_clamp_n_per_mm"] == 0.0
+    for other in (stages(explicit, clamp_base=300.0), stages(explicit, clamp_base=12000.0), stages(explicit, mount_mm=4.0)):
+        assert other["hotend_clamp_n_per_mm"] == 0.0
+        assert other["hotend_total_n_per_mm"] == pytest.approx(ref["hotend_total_n_per_mm"], rel=1e-12)
+    # With nothing in series the stage is the hotend superelement itself: harmonic mean of its X and Y
+    # nozzle stiffness with the top flange clamped (same definition the builder reports).
+    he = load_superelement("hotends", explicit.toolhead.hotend.preset_id)
+    C = np.linalg.inv(0.5 * (he.K_bb[6:12, 6:12] + he.K_bb[6:12, 6:12].T))
+    k_he_n_per_mm = 2.0 / (C[0, 0] + C[1, 1]) * 1e-3
+    assert ref["hotend_total_n_per_mm"] == pytest.approx(k_he_n_per_mm, rel=0.02)
+
+    fused = PrinterSpec.from_yaml(examples / "doomcube_4040.yaml")  # A4T, still a fused body
+    fused_manifest = get_hardware_asset_manifest("toolheads", fused.toolhead.preset_id)
+    assert fused_manifest is not None and fused_manifest.get("joint_model") != "explicit"
+    soft, stiff = stages(fused, clamp_base=300.0), stages(fused, clamp_base=12000.0)
+    assert 0.0 < soft["hotend_clamp_n_per_mm"] < stiff["hotend_clamp_n_per_mm"]
+    assert soft["hotend_total_n_per_mm"] < stiff["hotend_total_n_per_mm"]
+
+
+def _random_spd(rng: np.random.Generator, n: int = 6) -> np.ndarray:
+    a = rng.normal(size=(n, n))
+    return a @ a.T + n * np.eye(n)
+
+
+def test_compliance_reweighting_is_exact_in_series_and_a_lower_bound_in_parallel() -> None:
+    """``reweight_subpart_compliance`` against the two cases with a closed form."""
+    from printsim.geometry._builder_toolhead import _skew_3x3, reweight_subpart_compliance
+
+    rng = np.random.default_rng(7)
+    dp = np.array([0.004, -0.021, 0.013])
+    T = np.eye(6)
+    T[:3, 3:6] = -_skew_3x3(dp)
+    B = np.hstack([-T, np.eye(6)])
+
+    # Series: two bodies with compliances Ca, Cb between the ports. Body p's share of the boundary
+    # stiffness is K Cp K, and stiffening body a by s gives exactly (Ca / s + Cb)^-1.
+    Ca, Cb = np.linalg.inv(_random_spd(rng)), np.linalg.inv(_random_spd(rng))
+    K = np.linalg.inv(Ca + Cb)
+    parts = np.stack([B.T @ (K @ Ca @ K) @ B, B.T @ (K @ Cb @ K) @ B])
+    k_same, parts_same = reweight_subpart_compliance(parts, np.array([1.0, 1.0]), dp)
+    np.testing.assert_allclose(k_same, B.T @ K @ B, rtol=1e-9, atol=1e-9)
+    np.testing.assert_allclose(parts_same, parts, rtol=1e-9, atol=1e-9)
+    k_new, parts_new = reweight_subpart_compliance(parts, np.array([11.0, 1.0]), dp)
+    np.testing.assert_allclose(k_new[6:12, 6:12], np.linalg.inv(Ca / 11.0 + Cb), rtol=1e-9)
+    np.testing.assert_allclose(parts_new.sum(axis=0), k_new, rtol=1e-9, atol=1e-9)
+    # rigid motion of both ports (Port 1 follows Port 0 through T) still strains nothing
+    rigid = np.vstack([np.eye(6), T])
+    assert np.abs(k_new @ rigid).max() < 1e-9 * np.abs(k_new).max()
+
+    # Parallel: both bodies span the ports side by side; the exact answer is s Ka + Kb. Keeping the
+    # force split gives less than that, never more (it is the lower bound), and more than no change.
+    Ka, Kb = _random_spd(rng), _random_spd(rng)
+    parts_par = np.stack([B.T @ Ka @ B, B.T @ Kb @ B])
+    k_par, _ = reweight_subpart_compliance(parts_par, np.array([11.0, 1.0]), dp)
+    exact = 11.0 * Ka + Kb
+    gap = exact - k_par[6:12, 6:12]
+    assert np.linalg.eigvalsh(0.5 * (gap + gap.T)).min() > 0.0
+    gain = k_par[6:12, 6:12] - (Ka + Kb)
+    assert np.linalg.eigvalsh(0.5 * (gain + gain.T)).min() > 0.0
+
+
+def test_explicit_assets_respond_to_a_separate_x_carriage_material() -> None:
+    """A CNC X-carriage under a printed body stiffens an explicit asset through its carriage bodies.
+
+    Held-out reference, not a test input: an exact re-bake of the Xol with an aluminium carriage
+    gives 339 / 251 N/mm at the nozzle (X / Y) against 250 / 168 printed; the re-weighting gives
+    310 / 231, the conservative side.
+    """
+    from pathlib import Path
+
+    from printsim.cad_assets.registry import get_hardware_asset_manifest
+    from printsim.geometry import build_assembly
+    from printsim.schema.printer import TOOLHEAD_PRESETS, PrinterSpec, ToolheadSpec
+
+    base = PrinterSpec.from_yaml(Path(__file__).resolve().parent.parent / "examples" / "voron_monolith_awd.yaml")
+
+    def body_stage(toolhead_id: str, carriage: str | None = None, body: str | None = None) -> tuple[float, bool]:
+        data = base.model_dump(mode="json")
+        fields = set(ToolheadSpec.model_fields)
+        toolhead = {k: v for k, v in data["toolhead"].items() if k in ("extruder", "hotend")}
+        toolhead.update({k: v for k, v in TOOLHEAD_PRESETS[toolhead_id].items() if k in fields})
+        toolhead["preset_id"] = toolhead_id
+        data["toolhead"] = toolhead
+        spec = PrinterSpec.model_validate(data)
+        if carriage is not None:
+            spec.toolhead.carriage_mount_material = (
+                str(spec.toolhead.effective_body_material) if carriage == "same as body" else carriage
+            )
+        if body is not None:
+            spec.toolhead.body_material = body
+        asm = build_assembly(spec)
+        split = bool(asm.to_geometry_dict()["toolhead_structure"]["cad_split_carriage_compatible"])
+        return float(asm.toolhead_stage_stiffnesses_n_per_mm["body_n_per_mm"]), split
+
+    for toolhead_id in ("xol_compact", "archetype_cpap", "stealthburner"):
+        manifest = get_hardware_asset_manifest("toolheads", toolhead_id)
+        carriage_parts = manifest["carriage_mount_subparts"]
+        assert carriage_parts and set(carriage_parts) <= {p["id"] for p in manifest["subparts"]}
+        k_printed, split = body_stage(toolhead_id)
+        assert split
+        k_cnc_carriage, _ = body_stage(toolhead_id, carriage="aluminum_6061_t6")
+        k_all_metal, _ = body_stage(toolhead_id, carriage="aluminum_6061_t6", body="aluminum_6061_t6")
+        # stiffer than all printed, but the printed body still limits it: far below an all-metal one
+        assert k_printed * 1.1 < k_cnc_carriage < k_printed * 2.0, toolhead_id
+        assert k_cnc_carriage < 0.5 * k_all_metal, toolhead_id
+        # same material named explicitly changes nothing
+        same, _ = body_stage(toolhead_id, carriage="same as body")
+        assert same == pytest.approx(k_printed, rel=1e-9)
+
+    # Explicit assets with no separate carriage bodies bolt straight to the rail block: the setting
+    # is not offered and has no effect.
+    for toolhead_id in ("trinity_1_6_dav", "dreadnaught_cpap", "microwaved_bowden"):
+        manifest = get_hardware_asset_manifest("toolheads", toolhead_id)
+        assert manifest.get("joint_model") == "explicit" and not manifest.get("carriage_mount_subparts")
+        k_ref, split = body_stage(toolhead_id)
+        assert not split
+        assert body_stage(toolhead_id, carriage="aluminum_6061_t6")[0] == pytest.approx(k_ref, rel=1e-9)

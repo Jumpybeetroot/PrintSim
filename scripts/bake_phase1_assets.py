@@ -1766,6 +1766,16 @@ def main() -> None:
         mode_lbl = "Refreshing visuals for" if vo else "Baking"
         console.print(f"[cyan]{mode_lbl}[/cyan] {aid}...")
         res = fn()
+        if aid in ("microwaved_bowden", "microwaved_bowden_chube") and not vo:
+            # Structural part: replace the superelement written above (free RBE3 port patches) with
+            # the metal chassis held by its CAD screws against rigid carriage and hotend bodies
+            # (docs/CAD_AND_FEA_PITFALLS.md §1I). The bake above supplies visual.glb and the datums.
+            import sys
+
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cad_recipes"))
+            import bake_microwaved_bowden_explicit
+
+            res.manifest.update(bake_microwaved_bowden_explicit.bake(aid, args.out_dir))
         dt = time.perf_counter() - t0
         results.append((res, dt))
 

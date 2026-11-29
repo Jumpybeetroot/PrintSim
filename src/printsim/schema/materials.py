@@ -403,7 +403,8 @@ MATERIAL_CATALOG: dict[str, MaterialSpec] = {
         cost_per_kg_usd=24.0,
         color_hex="#e63946",
         e2_ratio=0.88,
-        e3_ratio=0.75,
+        # PrintDB generic-abs z_modulus_ratio: Bambu ABS 0.89, PolyLite ABS 0.93 (ISO 527 Z / X-Y).
+        e3_ratio=0.91,
         tg_c=102.0,
         hdt_c=88.0,
         e_rubbery_ratio=0.02,
@@ -445,7 +446,8 @@ MATERIAL_CATALOG: dict[str, MaterialSpec] = {
         cost_per_kg_usd=55.0,
         color_hex="#3b4252",
         e2_ratio=0.45,
-        e3_ratio=0.34,
+        # PrintDB generic-pet-cf15-annealed z_modulus_ratio: Bambu PET-CF 0.46, Fiberon PET-CF17 0.65.
+        e3_ratio=0.55,
         tg_c=78.0,
         hdt_c=185.0,
         e_rubbery_ratio=0.35,
@@ -467,7 +469,8 @@ MATERIAL_CATALOG: dict[str, MaterialSpec] = {
         cost_per_kg_usd=135.0,
         color_hex="#2d333b",
         e2_ratio=0.42,
-        e3_ratio=0.33,
+        # PrintDB generic-ppa-cf-annealed z_modulus_ratio: Bambu PPA-CF 4300 / 11800 MPa.
+        e3_ratio=0.36,
         tg_c=130.0,
         hdt_c=210.0,
         e_rubbery_ratio=0.35,
@@ -489,6 +492,7 @@ MATERIAL_CATALOG: dict[str, MaterialSpec] = {
         cost_per_kg_usd=165.0,
         color_hex="#23272e",
         e2_ratio=0.44,
+        # PrintDB generic-pps-cf-annealed z_modulus_ratio: Bambu PPS-CF 2850 / 8230 MPa.
         e3_ratio=0.35,
         tg_c=98.0,
         hdt_c=252.0,

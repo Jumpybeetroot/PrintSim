@@ -129,6 +129,9 @@ def bake(
     res = build_explicit_assembly(bodies, bolts, ports, mesh_size_mm=mesh_size_mm, joint=joint, name=ASSET_ID)
     tracked = ASSETS_ROOT / "toolheads" / ASSET_ID
     base = json.loads((tracked / "manifest.json").read_text(encoding="utf-8"))
+    # The bodies that are the X-carriage: the builder re-weights their compliance share when the
+    # spec gives the carriage its own material (CAD_AND_FEA_PITFALLS 1I item 14).
+    base["carriage_mount_subparts"] = [b.name for b in bodies if b.name.startswith("carriage_mount_")]
     manifest = write_explicit_bundle(res, root / "toolheads" / ASSET_ID, base, tracked / "visual.glb")
     _print_report(res.report, manifest, time.perf_counter() - t0)
     return manifest

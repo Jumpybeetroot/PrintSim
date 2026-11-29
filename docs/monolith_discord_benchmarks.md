@@ -45,6 +45,7 @@ Read-only community test data compiled from the **Monolith** Discord server (`#p
 | **Beattune** | Stiff CoreXY | AWD, 9–10 mm (217–285 Hz) | Kalico >150 Hz scan | Raw **~136 Hz** (46k) | Raw **~83 Hz** |
 | **CloakedWayne** (300mm) | Stiff 300mm | AWD, 10 mm | Monolith testbed | MZV @ **175 Hz** | ZV @ **115 Hz** |
 | **dderg** (VT 300 AWD) | 4040 Trident 300 | AWD, 12 mm, 48V 5160Plus | K3Z SLM milled gantry | `smooth_mzv` @ **186 Hz** (50k) | `smooth_zv` @ **122 Hz** (50k) |
+| **Nef / zyglotop** (VT 250 AWD, 2026-08-17) | 2020 Trident 250 | AWD, 9–10 mm @ 225 Hz, Excit3d Max 48 V @ 3.0 A | Sheet-metal AWD joints, 2020 X-beam + Airtac 12 mm, Sphinx + CHC XL, ADXL on Beacon | MZV @ **129.4 Hz** (49.1k) | MZV @ **87.8 Hz** (22.5k), 2nd peak 125.5 Hz |
 
 **Key Calibration Rule of Thumb:** Across real CoreXY builds, **X resonance is consistently ~1.4×–1.6× higher than Y resonance** (toolhead-only mass vs full X-beam + rail + carriage mass), and **side structural panels (4–5 mm Al 5052 or 3 mm steel)** provide ~+16–19% real-world IS frequency gain.
 

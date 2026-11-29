@@ -24,6 +24,7 @@ from printsim.schema.printdb_bridge import (
     PROFILE_PRINTDB_MAP,
     get_record_specs,
     get_reference_constant,
+    interlayer_modulus_ratio,
 )
 from printsim.thermal.filaments import FILAMENT_CATALOG
 
@@ -112,6 +113,35 @@ def test_printdb_hydrated_catalogs_when_available() -> None:
     assert db.get("assemblies/gantries/carbonara-300-cf-x-beam-kit").specs["dressed_mass_g"] == pytest.approx(121.0)
     assert db.get("assemblies/toolheads/microwaved-bowden-chube-v1").specs["dressed_mass_g"] == pytest.approx(225.0)
     assert db.get("references/dynamics/empirical-printer-shaper-benchmarks").specs["voron_trident_300_x_mzv_hz"] == pytest.approx(52.5)
+
+
+def test_interlayer_modulus_ratio_from_record_fields() -> None:
+    # A generic grade's representative ratio wins; a vendor sheet's Z / X-Y modulus is the fallback.
+    assert interlayer_modulus_ratio({"z_modulus_ratio": 0.5, "z_tensile_modulus_pa": 1e9, "tensile_modulus_pa": 4e9}) == 0.5
+    assert interlayer_modulus_ratio({"z_tensile_modulus_pa": 1.96e9, "tensile_modulus_pa": 2.2e9}) == pytest.approx(0.891, abs=1e-3)
+    assert interlayer_modulus_ratio({"tensile_modulus_pa": 2.2e9}) is None
+
+
+def test_printed_layer_ratio_comes_from_printdb_datasheets() -> None:
+    if not is_printdb_available():
+        pytest.skip("PrintDB repository not accessible in this sandbox")
+    import printsim.schema.materials as materials_module
+
+    catalog_src = open(materials_module.__file__, encoding="utf-8").read()
+    # Vendor sheets publish X-Y and Z moduli from one specimen series (ISO 527).
+    assert interlayer_modulus_ratio(get_record_specs("materials/bambu-abs", si=True)) == pytest.approx(1960 / 2200)
+    assert interlayer_modulus_ratio(get_record_specs("materials/bambu-ppa-cf", si=True)) == pytest.approx(4300 / 11800)
+    for key in ("abs_printed", "pet_cf_printed", "ppa_cf_printed", "pps_cf_printed"):
+        si = get_record_specs(MATERIAL_PRINTDB_MAP[key], si=True)
+        expected = interlayer_modulus_ratio(si)
+        assert expected is not None, f"{MATERIAL_PRINTDB_MAP[key]} has no z_modulus_ratio"
+        assert MATERIAL_CATALOG[key].e3_ratio == pytest.approx(expected)
+        # The built-in fallback (CI, Pyodide) must give the same number as the PrintDB path.
+        block = catalog_src.split(f'id="{key}"', 1)[1].split("is_printed_polymer", 1)[0]
+        assert f"e3_ratio={expected:g}," in block, f"{key} fallback e3_ratio != PrintDB {expected}"
+    # Unfilled ABS keeps most of its modulus across layers; short carbon fibre roughly halves it.
+    assert MATERIAL_CATALOG["abs_printed"].e3_ratio > 0.85
+    assert MATERIAL_CATALOG["ppa_cf_printed"].e3_ratio < 0.5
 
 
 def test_printdb_100pct_catalog_parity_and_no_unpromoted_local_drift() -> None:

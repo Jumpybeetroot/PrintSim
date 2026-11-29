@@ -483,10 +483,13 @@ def test_toolhead_zprobe_and_hotend_clamp_overrides() -> None:
             > rep_tc_lo.static_fea.toolhead_stiffness_x_n_per_mm
         )
 
-    # 3. hotend_clamp.clamp_stiffness_base_n_per_mm
-    spec_hc_lo = spec_base.model_copy(deep=True)
+    # 3. hotend_clamp.clamp_stiffness_base_n_per_mm, on a toolhead whose asset is a fused body (A4T):
+    #    an explicit-joint asset such as the StealthBurner has no lumped clamp stage to override
+    #    (tests/test_explicit_joints.py)
+    spec_hc_base = _load_preset("doomcube_4040.yaml")
+    spec_hc_lo = spec_hc_base.model_copy(deep=True)
     spec_hc_lo.model_overrides.hotend_clamp.clamp_stiffness_base_n_per_mm = 300.0
-    spec_hc_hi = spec_base.model_copy(deep=True)
+    spec_hc_hi = spec_hc_base.model_copy(deep=True)
     spec_hc_hi.model_overrides.hotend_clamp.clamp_stiffness_base_n_per_mm = 12000.0
 
     rep_hc_lo = evaluate_printer(spec_hc_lo, include_advanced_analysis=False)
@@ -909,7 +912,10 @@ def test_per_item_confidence_differentiation_and_options_breakdown() -> None:
     assert e_mb_tc["cad_superelement_active"] is True
     assert e_mb_tc["trust_pct"] == 85
     assert e_mb_tc["active_selection"] == "CAD Superelement (Microwaved Bowden Toolhead (SLM Ti-6Al-4V))"
-    assert "75,638-elem Tet4" in e_mb_tc["active_values"]
+    from printsim.cad_assets.registry import get_hardware_asset_manifest
+
+    mbt_elems = int(get_hardware_asset_manifest("toolheads", "microwaved_bowden")["num_elements"])
+    assert mbt_elems > 40_000 and f"{mbt_elems:,}-elem Tet4" in e_mb_tc["active_values"]
     assert "Kx =" in e_mb_tc["active_values"] and "Ky =" in e_mb_tc["active_values"]
     assert "Body wall" not in e_mb_tc["active_values"]
     assert [x for x in e_mb_tc["options_breakdown"] if x["active"]] == []

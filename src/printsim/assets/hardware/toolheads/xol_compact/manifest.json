@@ -5,24 +5,24 @@
   "name": "XOL 2 Compact Dual-4010 (PA12-CF / ASA)",
   "source_cad": "Xol Toolhead Assembly Guide 20240615.step",
   "source_url": "https://github.com/Armchair-Heavy-Industries/Xol-Toolhead",
-  "baked_at": "2026-11-27T15:13:08Z",
+  "baked_at": "2026-11-29T06:10:18Z",
   "reference_material_id": "pa12_cf_printed",
   "reference_youngs_modulus_pa": 6200000000.0,
   "reference_density_kg_m3": 1180.0,
   "is_multi_material": false,
   "is_fdm_anisotropic": true,
   "element_type": "Tet4",
-  "num_vertices": 9944,
-  "num_elements": 27850,
-  "num_dofs": 29832,
+  "num_vertices": 15460,
+  "num_elements": 42065,
+  "num_dofs": 46380,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.003166,
-  "mass_kg": 0.067161,
+  "rigid_body_max_freq_hz": 0.002162,
+  "mass_kg": 0.054353,
   "com_mm": [
-    -0.2244,
-    -17.5135,
-    -2.5348
+    -0.1822,
+    -18.6324,
+    -3.6538
   ],
   "port0_mm": [
     0.0,
@@ -35,22 +35,22 @@
     4.68
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 7888.935,
-    "ky": 61079.783,
-    "kz": 6546.855
+    "kx": 3542.583,
+    "ky": 10865.765,
+    "kz": 2058.772
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 1549.601,
-    "kry": 1977.721,
-    "krz": 4084.819
+    "krx": 544.31,
+    "kry": 844.11,
+    "krz": 1688.418
   },
   "fixed_interface_freqs_hz": [
-    993.01,
-    1241.5,
-    1416.62,
-    1601.13,
-    1807.48,
-    2190.45
+    1057.48,
+    1189.65,
+    1407.8,
+    1514.76,
+    1905.61,
+    2009.35
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 30232,
@@ -58,53 +58,654 @@
   "cad_trust_pct": 86,
   "subparts": [
     {
-      "id": "carriage_mount_zone",
-      "name": "Carriage Mount Zone",
+      "id": "carriage",
+      "name": "Carriage",
       "material_id": "pa12_cf_printed",
-      "mass_g": 19.35,
+      "mass_g": 16.47,
       "com_mm": [
-        0.17,
-        -0.68,
-        -5.5
+        0.19,
+        -0.93,
+        -2.89
       ],
-      "num_elements": 8020
+      "num_elements": 13565
     },
     {
-      "id": "main_chassis",
-      "name": "Main Chassis",
+      "id": "hotend_mount",
+      "name": "Hotend Mount",
       "material_id": "pa12_cf_printed",
-      "mass_g": 9.86,
+      "mass_g": 26.56,
       "com_mm": [
-        -0.26,
-        -14.08,
-        -9.91
+        -0.55,
+        -29.79,
+        -11.86
       ],
-      "num_elements": 4111
+      "num_elements": 19220
     },
     {
-      "id": "hotend_mount_zone",
-      "name": "Hotend Mount Zone",
+      "id": "extruder_mount",
+      "name": "Extruder Mount",
       "material_id": "pa12_cf_printed",
-      "mass_g": 27.24,
+      "mass_g": 11.32,
       "com_mm": [
-        -0.51,
-        -34.47,
-        -5.78
+        0.13,
+        -18.21,
+        14.51
       ],
-      "num_elements": 11305
+      "num_elements": 9280
     },
     {
-      "id": "upper_extruder_zone",
-      "name": "Upper Extruder Zone",
-      "material_id": "pa12_cf_printed",
-      "mass_g": 10.71,
+      "id": "bolted_joints",
+      "name": "Bolted Joints",
+      "material_id": "steel_4140",
+      "mass_g": 0.0,
       "com_mm": [
-        -0.17,
-        -7.94,
-        17.89
+        -0.09,
+        -19.04,
+        12.95
       ],
-      "num_elements": 4414
+      "num_elements": 0
     }
   ],
-  "source_hash": "4ea0cbe961423cf00fe70dbe2795f41305a19c289331e936440790d3402915d1"
+  "source_hash": "4ea0cbe961423cf00fe70dbe2795f41305a19c289331e936440790d3402915d1",
+  "joint_model": "explicit",
+  "carriage_mount_subparts": [
+    "carriage"
+  ],
+  "explicit_joint_report": {
+    "bodies": {
+      "carriage": {
+        "nodes": 4616,
+        "elements": 13565,
+        "skin_volume_fraction": 0.666,
+        "printed_mass_g": 16.47,
+        "solid_mass_g": 23.11
+      },
+      "hotend_mount": {
+        "nodes": 7775,
+        "elements": 19220,
+        "skin_volume_fraction": 0.849,
+        "printed_mass_g": 26.56,
+        "solid_mass_g": 29.98
+      },
+      "extruder_mount": {
+        "nodes": 3069,
+        "elements": 9280,
+        "skin_volume_fraction": 0.673,
+        "printed_mass_g": 11.32,
+        "solid_mass_g": 14.33
+      }
+    },
+    "floating_bodies_excluded_from_stiffness": [],
+    "joints": [
+      {
+        "bolt": "m3x8_shcs@[10, -3, 10]",
+        "d_mm": 2.42,
+        "preload_n": 651.0,
+        "stack": [
+          "carriage"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "carriage",
+              "port0"
+            ],
+            "s_mm": 5.0,
+            "cone_radius_mm": 5.64,
+            "k_normal_n_per_mm": 107840.0
+          }
+        ],
+        "shank": {
+          "from": "carriage",
+          "to": "port0",
+          "length_mm": 7.7
+        }
+      },
+      {
+        "bolt": "m3x8_shcs@[-10, -3, 10]",
+        "d_mm": 2.42,
+        "preload_n": 651.0,
+        "stack": [
+          "carriage"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "carriage",
+              "port0"
+            ],
+            "s_mm": 5.0,
+            "cone_radius_mm": 5.64,
+            "k_normal_n_per_mm": 107840.0
+          }
+        ],
+        "shank": {
+          "from": "carriage",
+          "to": "port0",
+          "length_mm": 7.7
+        }
+      },
+      {
+        "bolt": "m3x8_shcs@[8, 10, 17]",
+        "d_mm": 2.42,
+        "preload_n": 651.0,
+        "stack": [
+          "carriage"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "m3x8_shcs@[-8, 10, 17]",
+        "d_mm": 2.42,
+        "preload_n": 651.0,
+        "stack": [
+          "carriage"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "m3x8_shcs@[10, -3, -10]",
+        "d_mm": 2.42,
+        "preload_n": 651.0,
+        "stack": [
+          "carriage"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "carriage",
+              "port0"
+            ],
+            "s_mm": 5.0,
+            "cone_radius_mm": 5.64,
+            "k_normal_n_per_mm": 107840.0
+          }
+        ],
+        "shank": {
+          "from": "carriage",
+          "to": "port0",
+          "length_mm": 7.7
+        }
+      },
+      {
+        "bolt": "m3x8_shcs@[-10, -3, -10]",
+        "d_mm": 2.42,
+        "preload_n": 651.0,
+        "stack": [
+          "carriage"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "carriage",
+              "port0"
+            ],
+            "s_mm": 5.0,
+            "cone_radius_mm": 5.64,
+            "k_normal_n_per_mm": 107840.0
+          }
+        ],
+        "shank": {
+          "from": "carriage",
+          "to": "port0",
+          "length_mm": 7.7
+        }
+      },
+      {
+        "bolt": "m2_5x16_shcs@[-10, -51, -24]",
+        "d_mm": 2.21,
+        "preload_n": 543.0,
+        "stack": [
+          "hotend_mount"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "m2_5x8_shcs@[19, -52, 3]",
+        "d_mm": 2.0,
+        "preload_n": 444.0,
+        "stack": [
+          "hotend_mount"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "m2_5x16_shcs@[10, -51, -4]",
+        "d_mm": 2.21,
+        "preload_n": 543.0,
+        "stack": [
+          "hotend_mount"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "m2_5x8_shcs@[-31, -19, 3]",
+        "d_mm": 2.0,
+        "preload_n": 444.0,
+        "stack": [
+          "hotend_mount"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "m2_5x16_shcs@[-10, -51, -4]",
+        "d_mm": 2.21,
+        "preload_n": 543.0,
+        "stack": [
+          "hotend_mount"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "m2_5x8_shcs@[-19, -52, 3]",
+        "d_mm": 2.0,
+        "preload_n": 444.0,
+        "stack": [
+          "hotend_mount"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "m2_5x8_shcs@[31, -19, 3]",
+        "d_mm": 2.0,
+        "preload_n": 444.0,
+        "stack": [
+          "hotend_mount"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "m2_5x16_shcs@[10, -51, -24]",
+        "d_mm": 2.21,
+        "preload_n": 543.0,
+        "stack": [
+          "hotend_mount"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "m2_5x8_shcs@[-3, -17, 7]",
+        "d_mm": 2.0,
+        "preload_n": 444.0,
+        "stack": [
+          "hotend_mount"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "hotend_mount",
+              "port1"
+            ],
+            "s_mm": 5.0,
+            "cone_radius_mm": 5.15,
+            "k_normal_n_per_mm": 73656.0
+          }
+        ],
+        "shank": {
+          "from": "hotend_mount",
+          "to": "port1",
+          "length_mm": 7.7
+        }
+      },
+      {
+        "bolt": "m3x8_shcs@[16, -12, -32]",
+        "d_mm": 2.42,
+        "preload_n": 651.0,
+        "stack": [
+          "hotend_mount",
+          "carriage"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "hotend_mount",
+              "carriage"
+            ],
+            "s_mm": 3.0,
+            "cone_radius_mm": 4.49,
+            "k_normal_n_per_mm": 76687.0
+          }
+        ],
+        "shank": {
+          "from": "hotend_mount",
+          "to": "carriage",
+          "length_mm": 7.5
+        }
+      },
+      {
+        "bolt": "m3x8_shcs@[-16, -12, -32]",
+        "d_mm": 2.42,
+        "preload_n": 651.0,
+        "stack": [
+          "hotend_mount",
+          "carriage"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "hotend_mount",
+              "carriage"
+            ],
+            "s_mm": 3.0,
+            "cone_radius_mm": 4.49,
+            "k_normal_n_per_mm": 76687.0
+          }
+        ],
+        "shank": {
+          "from": "hotend_mount",
+          "to": "carriage",
+          "length_mm": 7.5
+        }
+      },
+      {
+        "bolt": "m2_5x8_shcs@[7, -21, 7]",
+        "d_mm": 2.0,
+        "preload_n": 444.0,
+        "stack": [
+          "hotend_mount"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "hotend_mount",
+              "port1"
+            ],
+            "s_mm": 5.0,
+            "cone_radius_mm": 5.15,
+            "k_normal_n_per_mm": 73656.0
+          }
+        ],
+        "shank": {
+          "from": "hotend_mount",
+          "to": "port1",
+          "length_mm": 7.7
+        }
+      },
+      {
+        "bolt": "m2_5x8_shcs@[3, -32, 7]",
+        "d_mm": 2.0,
+        "preload_n": 444.0,
+        "stack": [
+          "hotend_mount"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "hotend_mount",
+              "port1"
+            ],
+            "s_mm": 5.0,
+            "cone_radius_mm": 5.15,
+            "k_normal_n_per_mm": 73656.0
+          }
+        ],
+        "shank": {
+          "from": "hotend_mount",
+          "to": "port1",
+          "length_mm": 7.7
+        }
+      },
+      {
+        "bolt": "m2_5x8_shcs@[-7, -27, 7]",
+        "d_mm": 2.0,
+        "preload_n": 444.0,
+        "stack": [
+          "hotend_mount"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "hotend_mount",
+              "port1"
+            ],
+            "s_mm": 5.0,
+            "cone_radius_mm": 5.15,
+            "k_normal_n_per_mm": 73656.0
+          }
+        ],
+        "shank": {
+          "from": "hotend_mount",
+          "to": "port1",
+          "length_mm": 7.7
+        }
+      },
+      {
+        "bolt": "m3x8_shcs@[-16, 0, 19]",
+        "d_mm": 2.42,
+        "preload_n": 651.0,
+        "stack": [
+          "carriage",
+          "extruder_mount"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "carriage",
+              "extruder_mount"
+            ],
+            "s_mm": 3.0,
+            "cone_radius_mm": 4.49,
+            "k_normal_n_per_mm": 76687.0
+          }
+        ],
+        "shank": {
+          "from": "carriage",
+          "to": "extruder_mount",
+          "length_mm": 7.5
+        }
+      },
+      {
+        "bolt": "m3x8_shcs@[16, 0, 19]",
+        "d_mm": 2.42,
+        "preload_n": 651.0,
+        "stack": [
+          "carriage",
+          "extruder_mount"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "carriage",
+              "extruder_mount"
+            ],
+            "s_mm": 3.0,
+            "cone_radius_mm": 4.49,
+            "k_normal_n_per_mm": 76687.0
+          }
+        ],
+        "shank": {
+          "from": "carriage",
+          "to": "extruder_mount",
+          "length_mm": 7.5
+        }
+      },
+      {
+        "bolt": "m3x6_bhcs@[0, -39, 6]",
+        "d_mm": 2.73,
+        "preload_n": 828.0,
+        "stack": [
+          "extruder_mount",
+          "hotend_mount"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "extruder_mount",
+              "hotend_mount"
+            ],
+            "s_mm": 1.5,
+            "cone_radius_mm": 3.72,
+            "k_normal_n_per_mm": 97593.0
+          }
+        ],
+        "shank": {
+          "from": "extruder_mount",
+          "to": "hotend_mount",
+          "length_mm": 3.5
+        }
+      },
+      {
+        "bolt": "m3x16_shcs@[-16, -20, 11]",
+        "d_mm": 2.67,
+        "preload_n": 792.0,
+        "stack": [
+          "extruder_mount",
+          "hotend_mount",
+          "carriage"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "extruder_mount",
+              "hotend_mount"
+            ],
+            "s_mm": 10.5,
+            "cone_radius_mm": 8.82,
+            "k_normal_n_per_mm": 93350.0
+          },
+          {
+            "between": [
+              "hotend_mount",
+              "carriage"
+            ],
+            "s_mm": 13.0,
+            "cone_radius_mm": 10.26,
+            "k_normal_n_per_mm": 93350.0
+          }
+        ],
+        "shank": {
+          "from": "extruder_mount",
+          "to": "carriage",
+          "length_mm": 14.0
+        }
+      },
+      {
+        "bolt": "m3x8_shcs@[0, 13, 22]",
+        "d_mm": 2.42,
+        "preload_n": 651.0,
+        "stack": [
+          "carriage"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "m3x16_shcs@[15, -20, 11]",
+        "d_mm": 2.67,
+        "preload_n": 792.0,
+        "stack": [
+          "extruder_mount",
+          "hotend_mount",
+          "carriage"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "extruder_mount",
+              "hotend_mount"
+            ],
+            "s_mm": 10.5,
+            "cone_radius_mm": 8.82,
+            "k_normal_n_per_mm": 93350.0
+          },
+          {
+            "between": [
+              "hotend_mount",
+              "carriage"
+            ],
+            "s_mm": 13.0,
+            "cone_radius_mm": 10.26,
+            "k_normal_n_per_mm": 93350.0
+          }
+        ],
+        "shank": {
+          "from": "extruder_mount",
+          "to": "carriage",
+          "length_mm": 14.0
+        }
+      },
+      {
+        "bolt": "m3x6_bhcs@[-4, -38, 14]",
+        "d_mm": 2.73,
+        "preload_n": 828.0,
+        "stack": [
+          "extruder_mount"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "m3x20_shcs@[-22, -24, 21]",
+        "d_mm": 2.42,
+        "preload_n": 651.0,
+        "stack": [
+          "extruder_mount"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "m3x20_shcs@[22, -24, 21]",
+        "d_mm": 2.42,
+        "preload_n": 651.0,
+        "stack": [
+          "extruder_mount"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "m3x16_shcs@[-22, 17, 45]",
+        "skipped": "passes through no printed body"
+      },
+      {
+        "bolt": "m3x20_shcs@[22, -17, 45]",
+        "skipped": "passes through no printed body"
+      },
+      {
+        "bolt": "m3x16_shcs@[22, 17, 45]",
+        "skipped": "passes through no printed body"
+      },
+      {
+        "bolt": "m3x20_shcs@[-22, -17, 45]",
+        "skipped": "passes through no printed body"
+      },
+      {
+        "bolt": "socket_button_head_s@[22, -20, 45]",
+        "skipped": "passes through no printed body"
+      },
+      {
+        "bolt": "socket_button_head_s@[-18, -27, 22]",
+        "skipped": "passes through no printed body"
+      },
+      {
+        "bolt": "socket_button_head_s@[-4, -38, 23]",
+        "skipped": "passes through no printed body"
+      },
+      {
+        "bolt": "socket_button_head_s@[18, -27, 22]",
+        "skipped": "passes through no printed body"
+      },
+      {
+        "bolt": "socket_button_head_s@[-22, -20, 45]",
+        "skipped": "passes through no printed body"
+      },
+      {
+        "bolt": "socket_button_head_s@[-4, -38, 41]",
+        "skipped": "passes through no printed body"
+      },
+      {
+        "bolt": "thumbscrew^thumbscre@[16, -28, 41]",
+        "skipped": "passes through no printed body"
+      },
+      {
+        "bolt": "m3_set_screw^drive_c@[-5, -28, 35]",
+        "skipped": "passes through no printed body"
+      }
+    ],
+    "inputs": {
+      "mesh_size_mm": 3.0,
+      "m3_torque_nm": 0.6,
+      "m3_preload_n": 1000.0,
+      "printed_roughness_um": 15.0,
+      "metal_roughness_um": 1.6,
+      "rough_contact_gamma": 0.4
+    }
+  }
 }
