@@ -57,8 +57,8 @@ def test_hiwin_mgn_linear_mass_and_polymer_bracket_tds() -> None:
     # Strict monotonic bracket modulus hierarchy
     ordered = (
         "abs_printed",
-        "pet_cf_printed",
         "pa12_cf_printed",
+        "pet_cf_printed",
         "pps_cf_printed",
         "ppa_cf_printed",
         "aluminum_6061_t6",

@@ -806,22 +806,29 @@ def _inject_cad_toolhead_superelements(model: AssemblyModel) -> None:
             # An asset baked by cad_assets.explicit_assembly already models its print structure,
             # bolts and contact faces, so none of the scalar corrections below apply to it.
             has_explicit_joints = str(asset_th.manifest.get("joint_model") or "") == "explicit"
+            # A fused asset baked with its print structure (manifest "print_structure": skin, infill
+            # and build direction per element, cad_assets.baker) already carries the 0.55x infill and
+            # layer-direction loss, so a printed body keeps only the bolted-seam factor (0.58x on a
+            # multi-piece body, none on a compact one-piece one), the same as a metal body.
+            has_print_structure = bool(asset_th.manifest.get("print_structure"))
+            polymer_onepiece_mult = 1.0 if has_print_structure else 0.55
+            polymer_multipiece_mult = 0.58 if has_print_structure else 0.32
             if not has_explicit_joints and (
                 is_split_carriage
                 or (is_unibody_manifest and bool(asset_th.manifest.get("is_fdm_anisotropic", False)))
             ):
                 if is_unibody_manifest:
                     clamshell_mult = (
-                        0.55 if float(eff_body_mat.youngs_modulus_pa) < 25e9 else 1.0
+                        polymer_onepiece_mult if float(eff_body_mat.youngs_modulus_pa) < 25e9 else 1.0
                     )
                 else:
                     if is_compact_onepiece_body:
                         body_clamshell_mult = (
-                            0.55 if float(eff_body_mat.youngs_modulus_pa) < 25e9 else 1.0
+                            polymer_onepiece_mult if float(eff_body_mat.youngs_modulus_pa) < 25e9 else 1.0
                         )
                     else:
                         body_clamshell_mult = (
-                            0.32 if float(eff_body_mat.youngs_modulus_pa) < 25e9 else 0.58
+                            polymer_multipiece_mult if float(eff_body_mat.youngs_modulus_pa) < 25e9 else 0.58
                         )
                     car_mat_id = spec.toolhead.effective_carriage_mount_material
                     body_mat_id = spec.toolhead.effective_body_material
@@ -838,7 +845,7 @@ def _inject_cad_toolhead_superelements(model: AssemblyModel) -> None:
                             1e6,
                         )
                         car_clamshell_mult = (
-                            0.32 if float(eff_car_mat.youngs_modulus_pa) < 25e9 else 0.58
+                            polymer_multipiece_mult if float(eff_car_mat.youngs_modulus_pa) < 25e9 else 0.58
                         )
                         # Series split: 35% X-carriage root compliance + 65% forward body/clamshell
                         # compliance (CW2 + hotend mount), expressed relative to asset_th.K_bb

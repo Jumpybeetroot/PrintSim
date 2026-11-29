@@ -820,6 +820,14 @@ def write_explicit_bundle(
     asset_dir.mkdir(parents=True, exist_ok=True)
     rigid_max_hz, K_bb, port_k, port_kr = _verify_and_extract_tip_stiffness(result.K_cb, result.M_cb)
     manifest = dict(base_manifest)
+    # The registry rescales K by E(material) / reference_youngs_modulus_pa, so the reference must be the
+    # modulus this bake used, not the one copied from an earlier manifest (a material edit would
+    # otherwise soften or stiffen the new superelement a second time).
+    ref_id = manifest.get("reference_material_id")
+    if ref_id:
+        ref_mat = get_material(str(ref_id))
+        manifest["reference_youngs_modulus_pa"] = float(ref_mat.youngs_modulus_pa)
+        manifest["reference_density_kg_m3"] = float(ref_mat.density_kg_m3)
     manifest.pop("is_unibody", None)
     manifest.pop("multi_piece_bolted", None)
     manifest.pop("interface_mode", None)

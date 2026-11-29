@@ -5,24 +5,24 @@
   "name": "Dragon Burner V8 + Orbiter 2 Mount (PA12-CF / ABS)",
   "source_cad": "dragon_burner_v8.step",
   "source_url": "https://github.com/chirpy2605/voron/tree/main/V0/Dragon_Burner",
-  "baked_at": "2026-11-27T15:13:48Z",
+  "baked_at": "2026-11-29T16:48:19Z",
   "reference_material_id": "pa12_cf_printed",
-  "reference_youngs_modulus_pa": 6200000000.0,
+  "reference_youngs_modulus_pa": 3311200000.0,
   "reference_density_kg_m3": 1180.0,
   "is_multi_material": false,
   "is_fdm_anisotropic": true,
   "element_type": "Tet4",
-  "num_vertices": 8931,
-  "num_elements": 30365,
-  "num_dofs": 26793,
+  "num_vertices": 8386,
+  "num_elements": 28415,
+  "num_dofs": 25158,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.002412,
-  "mass_kg": 0.055964,
+  "rigid_body_max_freq_hz": 0.001344,
+  "mass_kg": 0.039028,
   "com_mm": [
-    -0.2112,
-    -16.7536,
-    4.6957
+    -0.3322,
+    -19.4956,
+    4.9053
   ],
   "port0_mm": [
     0.0,
@@ -35,76 +35,152 @@
     -3.54
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 11803.83,
-    "ky": 14340.022,
-    "kz": 6663.767
+    "kx": 3452.289,
+    "ky": 5230.287,
+    "kz": 2682.155
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 974.322,
-    "kry": 2013.087,
-    "krz": 3844.552
+    "krx": 490.789,
+    "kry": 1231.714,
+    "krz": 1475.913
   },
   "fixed_interface_freqs_hz": [
-    225.97,
-    855.25,
-    991.58,
-    1382.9,
-    1692.61,
-    2361.26
+    266.31,
+    933.85,
+    967.02,
+    978.21,
+    1182.55,
+    1985.27
   ],
   "visual_glb": "visual.glb",
-  "visual_triangles": 27997,
-  "visual_bytes": 977344,
+  "visual_triangles": 27993,
+  "visual_bytes": 981856,
   "cad_trust_pct": 83,
   "subparts": [
     {
-      "id": "carriage_mount_zone",
-      "name": "Carriage Mount Zone",
+      "id": "db_mgn12h_carriage",
+      "name": "Db Mgn12H Carriage",
       "material_id": "pa12_cf_printed",
-      "mass_g": 14.97,
+      "mass_g": 10.45,
       "com_mm": [
-        0.0,
-        -1.71,
-        3.1
+        -0.11,
+        -3.9,
+        0.65
       ],
-      "num_elements": 8118
+      "num_elements": 9698
     },
     {
-      "id": "main_chassis",
-      "name": "Main Chassis",
+      "id": "db_cowl",
+      "name": "Db Cowl",
       "material_id": "pa12_cf_printed",
-      "mass_g": 9.34,
+      "mass_g": 11.36,
       "com_mm": [
-        -0.17,
-        -8.64,
-        -3.37
+        -0.91,
+        -34.56,
+        1.94
       ],
-      "num_elements": 5085
+      "num_elements": 7323
     },
     {
-      "id": "hotend_mount_zone",
-      "name": "Hotend Mount Zone",
+      "id": "db_orbiter_mount",
+      "name": "Db Orbiter Mount",
       "material_id": "pa12_cf_printed",
-      "mass_g": 25.03,
+      "mass_g": 6.11,
       "com_mm": [
-        -0.39,
-        -29.82,
-        5.85
+        -0.47,
+        -18.88,
+        16.28
       ],
-      "num_elements": 13572
+      "num_elements": 4085
     },
     {
-      "id": "upper_extruder_zone",
-      "name": "Upper Extruder Zone",
+      "id": "db_dragon_mount",
+      "name": "Db Dragon Mount",
       "material_id": "pa12_cf_printed",
-      "mass_g": 6.62,
+      "mass_g": 11.1,
       "com_mm": [
-        -0.08,
-        -12.82,
-        15.32
+        0.13,
+        -19.1,
+        5.68
       ],
-      "num_elements": 3590
+      "num_elements": 7309
     }
   ],
-  "source_hash": "f54e8a0dd6940e6efb246a77525b5c0f22df42abe9ded46408d7b687a0d77636"
+  "source_hash": "e683e62aad87977451007707f26c7fc3914c8bfdbb3d37e95b7726b9c3bf2faf",
+  "print_structure": {
+    "model": "skin_infill",
+    "infill_law": {
+      "coefficient": 0.8,
+      "exponent": 1.7
+    },
+    "regions": [
+      {
+        "label": "dragon_burner_body",
+        "material_id": "pa12_cf_printed",
+        "walls": 4,
+        "top_bottom_layers": 5,
+        "infill_fraction": 0.4,
+        "line_width_mm": 0.4,
+        "layer_height_mm": 0.2,
+        "parts": [
+          {
+            "name": "db_mgn12h_carriage",
+            "build_dir": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "num_elements": 9698,
+            "skin_fraction": 0.3137,
+            "meshed_volume_cm3": 15.058,
+            "cad_volume_cm3": 16.578,
+            "printed_mass_g": 10.45,
+            "solid_mass_g": 17.77
+          },
+          {
+            "name": "db_cowl",
+            "build_dir": [
+              1.0,
+              0.0,
+              0.0
+            ],
+            "num_elements": 7323,
+            "skin_fraction": 0.7353,
+            "meshed_volume_cm3": 11.449,
+            "cad_volume_cm3": 11.999,
+            "printed_mass_g": 11.36,
+            "solid_mass_g": 13.51
+          },
+          {
+            "name": "db_orbiter_mount",
+            "build_dir": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "num_elements": 4085,
+            "skin_fraction": 0.6626,
+            "meshed_volume_cm3": 6.496,
+            "cad_volume_cm3": 5.869,
+            "printed_mass_g": 6.11,
+            "solid_mass_g": 7.67
+          },
+          {
+            "name": "db_dragon_mount",
+            "build_dir": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "num_elements": 7309,
+            "skin_fraction": 0.711,
+            "meshed_volume_cm3": 11.378,
+            "cad_volume_cm3": 10.908,
+            "printed_mass_g": 11.1,
+            "solid_mass_g": 13.43
+          }
+        ]
+      }
+    ]
+  }
 }

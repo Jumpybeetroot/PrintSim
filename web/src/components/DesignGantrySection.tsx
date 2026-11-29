@@ -208,9 +208,9 @@ export const FALLBACK_GANTRY_BRACKETS: GantryBracketInfo[] = [
   },
   {
     id: "pa12_cf_printed",
-    name: "3D-Printed PA12-CF15 (6.2 GPa)",
+    name: "3D-Printed PA12-CF15 (3.3 GPa)",
     short_name: "Printed PA12-CF",
-    youngs_modulus_gpa: 6.2,
+    youngs_modulus_gpa: 3.3,
     hdt_c: 155,
     creep_tension_limit_n: 65,
     cnc_machined: false,
