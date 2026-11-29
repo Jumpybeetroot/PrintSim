@@ -68,7 +68,12 @@ def test_all_catalog_motors_evaluate_cleanly_across_physics_and_bom() -> None:
         assert math.isfinite(rep.kinematics.motor_max_velocity_mm_s) and rep.kinematics.motor_max_velocity_mm_s > 200.0
         assert math.isfinite(rep.kinematics.motor_max_accel_mm_s2) and rep.kinematics.motor_max_accel_mm_s2 > 500.0
         assert math.isfinite(rep.kinematics.motor_stiffness_n_per_mm) and rep.kinematics.motor_stiffness_n_per_mm > 10.0
-        assert math.isfinite(rep.kinematics.motor_heat_w_each) and rep.kinematics.motor_heat_w_each > 0.5
+        assert math.isfinite(rep.kinematics.motor_heat_w_each)
+        if spec.kinematics.drive_type == "foc_servo":
+            # FOC draws only the current the peak torque needs (kinematics/motor_heat.py)
+            assert 0.0 < rep.kinematics.motor_heat_w_each <= stepper.power_dissipation_w
+        else:
+            assert rep.kinematics.motor_heat_w_each > 0.5
         assert rep.kinematics.motor_est_temp_c > spec.frame.chamber_temp_c
         assert rep.kinematics.motor_overcurrent_risk is False
 

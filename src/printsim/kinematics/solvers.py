@@ -56,6 +56,11 @@ class KinematicsReport:
     drive_stiffness_n_per_mm: float = 0.0
     motor_voltage_efficiency_pct: float = 100.0
     motor_heat_w_each: float = 0.0
+    # Per-motor RMS phase current behind motor_heat_w_each (A): run_current_a for open- and
+    # closed-loop steppers; the current the peak torque needs (capped at run_current_a) for FOC.
+    motor_rms_current_a: float = 0.0
+    # Per-motor worst-direction torque at max_accel incl. rotor inertia & friction (N*m).
+    required_torque_peak_nm: float = 0.0
     motor_est_temp_c: float = 50.0
     motor_max_winding_temp_c: float = 130.0
     motor_thermal_risk: bool = False
@@ -140,6 +145,8 @@ class KinematicsReport:
             "drive_stiffness_n_per_mm": round(self.drive_stiffness_n_per_mm, 1),
             "motor_voltage_efficiency_pct": round(self.motor_voltage_efficiency_pct, 1),
             "motor_heat_w_each": round(self.motor_heat_w_each, 2),
+            "motor_rms_current_a": round(self.motor_rms_current_a, 3),
+            "required_torque_peak_nm": round(self.required_torque_peak_nm, 4),
             "motor_est_temp_c": round(self.motor_est_temp_c, 1),
             "motor_max_winding_temp_c": round(self.motor_max_winding_temp_c, 0),
             "motor_thermal_risk": self.motor_thermal_risk,
@@ -378,6 +385,16 @@ def _solve_worst_dir_corexy_accel(
     return (-b_q + math.sqrt(max(b_q * b_q - 4.0 * a_q * c_q, 0.0))) / (2.0 * a_q)
 
 
+#: (torque utilization, dual-H-bridge bus utilization) per drive type. 2-phase steppers have no
+#: 3-phase SVPWM boost. Torque utilization is the share of the static current-torque curve the drive
+#: turns into usable shaft torque.
+DRIVE_UTILIZATION: dict[str, tuple[float, float]] = {
+    "foc_servo": (0.95, 0.98),
+    "closed_loop_stepper": (0.85, 0.92),
+    "open_loop_stepper": (0.72, 0.90),
+}
+
+
 def stepper_available_torque_nm(
     stepper: StepperSpec,
     rpm: float,
@@ -388,13 +405,7 @@ def stepper_available_torque_nm(
     Evaluates iron saturation at the actual voltage-limited quadrature RMS current I_q / sqrt(2),
     so high-speed torque remains monotonically non-decreasing even if run_current_a > rated_current_a.
     """
-    # Utilization & dual-H-bridge bus efficiency (2-phase steppers have no 3-phase SVPWM boost)
-    if drive_type == "foc_servo":
-        util, bus_util = 0.95, 0.98
-    elif drive_type == "closed_loop_stepper":
-        util, bus_util = 0.85, 0.92
-    else:
-        util, bus_util = 0.72, 0.90
+    util, bus_util = DRIVE_UTILIZATION.get(drive_type, DRIVE_UTILIZATION["open_loop_stepper"])
     eta_pullout = stepper.pullout_torque_efficiency(rpm, bus_utilization=bus_util)
     i_q_rms = stepper.run_current_a * eta_pullout
     return stepper.torque_at_rms_current_nm(i_q_rms) * util
@@ -1310,8 +1321,13 @@ def analyze_kinematics(assembly: AssemblyModel) -> KinematicsReport:
     bkt_resolved = resolve_gantry_bracket(spec)
     bracket_creep = belt.pretension_n > float(bkt_resolved["creep_tension_limit_n"])
     motor_volt_eff_pct = stepper.dynamic_voltage_efficiency(max_rpm * 0.7) * 100.0
-    motor_heat_w = stepper.power_dissipation_w
-    motor_est_temp_c = stepper.estimated_winding_temp_c(spec.frame.chamber_temp_c)
+    # Copper heat at the drive's RMS current: constant run current for open- and closed-loop
+    # steppers; for FOC the current the worst-direction peak torque needs (kinematics/motor_heat.py).
+    from printsim.kinematics.motor_heat import xy_motor_rms_current_a
+
+    motor_rms_current_a = xy_motor_rms_current_a(stepper, drive_type, t_req_max)
+    motor_heat_w = stepper.copper_loss_w(motor_rms_current_a)
+    motor_est_temp_c = stepper.estimated_winding_temp_c(spec.frame.chamber_temp_c, heat_w=motor_heat_w)
     motor_max_temp_c = stepper.max_winding_temp_c
     motor_thermal_risk = motor_est_temp_c > (motor_max_temp_c - 10.0)
     motor_overcurrent = stepper.run_current_a > stepper.rated_current_a * 1.05
@@ -1402,6 +1418,8 @@ def analyze_kinematics(assembly: AssemblyModel) -> KinematicsReport:
         drive_stiffness_n_per_mm=k_drive_n_m * 1e-3,
         motor_voltage_efficiency_pct=motor_volt_eff_pct,
         motor_heat_w_each=motor_heat_w,
+        motor_rms_current_a=motor_rms_current_a,
+        required_torque_peak_nm=t_req_max,
         motor_est_temp_c=motor_est_temp_c,
         motor_max_winding_temp_c=motor_max_temp_c,
         motor_thermal_risk=motor_thermal_risk,

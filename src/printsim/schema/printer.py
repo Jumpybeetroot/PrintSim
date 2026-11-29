@@ -3478,18 +3478,49 @@ class StepperSpec(BaseModel):
         """Electromagnetic torsional stiffness k_theta = p * T_hold(I) * eta_V (N·m/rad)."""
         return self.pole_pairs * self.effective_holding_torque_nm * self.dynamic_voltage_efficiency(rpm)
 
+    def rms_current_for_torque_a(self, torque_nm: float) -> float:
+        """RMS phase current (A) that makes ``torque_nm``: the inverse of ``torque_at_rms_current_nm``.
+
+        Linear below the holding torque; inverts the tanh saturation above it. Torque beyond the
+        saturation asymptote T_hold * (1 + 1/1.8) cannot be reached and returns +inf.
+        """
+        import math
+
+        t = max(float(torque_nm), 0.0)
+        i_rated = max(self.rated_current_a, 0.1)
+        if t <= self.holding_torque_nm:
+            return i_rated * t / self.holding_torque_nm
+        sat = 1.8
+        x = sat * (t / self.holding_torque_nm - 1.0)
+        if x >= 1.0:
+            return math.inf
+        return i_rated * (1.0 + math.atanh(x) / sat)
+
+    def copper_loss_w(self, i_rms_a: float) -> float:
+        """Two-phase 25°C copper loss P = 2 * I_rms^2 * R (W) at RMS phase current ``i_rms_a``."""
+        return 2.0 * (max(float(i_rms_a), 0.0) ** 2) * self.phase_resistance_ohm
+
     @property
     def power_dissipation_w(self) -> float:
-        """Steady-state 2-phase 25°C copper heat dissipation P = 2 * I_rms^2 * R (W)."""
-        return 2.0 * (self.run_current_a**2) * self.phase_resistance_ohm
+        """Steady-state 2-phase 25°C copper heat at the configured run current, P = 2 * I_run^2 * R (W).
 
-    def estimated_winding_temp_c(self, ambient_temp_c: float = 25.0) -> float:
+        This is the heat of a driver that holds ``run_current_a`` all the time (open-loop and
+        closed-loop steppers). An FOC drive draws only the current the load needs: use
+        ``printsim.kinematics.motor_heat`` for the drive-aware value.
+        """
+        return self.copper_loss_w(self.run_current_a)
+
+    def estimated_winding_temp_c(
+        self, ambient_temp_c: float = 25.0, heat_w: float | None = None
+    ) -> float:
         """Self-consistent steady-state winding temperature including copper TCR (+0.3854%/K at 25°C).
 
-        Solves T_w = T_amb + R_th * P_25 * (1 + alpha_cu * (T_w - 25)) in closed form.
+        Solves T_w = T_amb + R_th * P_25 * (1 + alpha_cu * (T_w - 25)) in closed form. ``heat_w`` is
+        the 25°C copper loss P_25; it defaults to ``power_dissipation_w`` (constant run current).
         """
         alpha_cu = 0.003854  # Copper TCR referenced to 25°C (0.00393 / (1 + 5*0.00393))
-        r_th_p = self.thermal_resistance_k_per_w * self.power_dissipation_w
+        p_25 = self.power_dissipation_w if heat_w is None else max(float(heat_w), 0.0)
+        r_th_p = self.thermal_resistance_k_per_w * p_25
         denom = max(1.0 - r_th_p * alpha_cu, 0.15)
         t_w = (ambient_temp_c + r_th_p * (1.0 - 25.0 * alpha_cu)) / denom
         return max(ambient_temp_c, min(t_w, 300.0))
