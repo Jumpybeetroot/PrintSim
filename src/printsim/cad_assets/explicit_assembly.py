@@ -96,6 +96,18 @@ class RigidPort:
     name: str
     vp_mm: tuple[float, float, float]
     box_mm: tuple[tuple[float, float], tuple[float, float], tuple[float, float]]
+    # Further boxes of the same rigid body, for a port that is not one box (a frame corner is two
+    # extrusions bolted together). Empty for a single box, which is how every port was read before.
+    extra_boxes_mm: tuple[tuple[tuple[float, float], tuple[float, float], tuple[float, float]], ...] = ()
+    # How far outside the box a printed body's mesh node may lie and still count as touching it.
+    # None keeps the original 0.3 mm. A voxel mesh puts a flat face anywhere within half a voxel of
+    # the true face, so a bake that wants mesh-independent contact sets this to half a voxel plus
+    # 0.3 mm (``voxel_contact_tolerance_mm``).
+    contact_tol_mm: float | None = None
+
+    @property
+    def boxes_mm(self) -> tuple[tuple[tuple[float, float], tuple[float, float], tuple[float, float]], ...]:
+        return (self.box_mm, *self.extra_boxes_mm)
 
 
 @dataclass
@@ -374,10 +386,14 @@ class _Model:
     def _touches(self, pts_mm: np.ndarray, mate: str) -> np.ndarray:
         """True for points that lie on the surface ``mate`` presents to them (a body or a rigid port)."""
         if mate in self.ports:
-            box = self.ports[mate].box_mm
-            return np.all(
-                [(pts_mm[:, i] >= lo - 0.3) & (pts_mm[:, i] <= hi + 0.3) for i, (lo, hi) in enumerate(box)], axis=0
-            )
+            port = self.ports[mate]
+            tol = 0.3 if port.contact_tol_mm is None else float(port.contact_tol_mm)
+            inside = np.zeros(len(pts_mm), dtype=bool)
+            for box in port.boxes_mm:
+                inside |= np.all(
+                    [(pts_mm[:, i] >= lo - tol) & (pts_mm[:, i] <= hi + tol) for i, (lo, hi) in enumerate(box)], axis=0
+                )
+            return inside
         tree, _ = self.surfaces[mate]
         dist, _ = tree.query(pts_mm)
         return dist <= self.gap_tol_mm
@@ -435,10 +451,16 @@ class _Model:
         self.blocks.append((np.concatenate([a[0], b[0]]), G.T @ k12 @ G))
 
 
+def voxel_contact_tolerance_mm(mesh_size_mm: float) -> float:
+    """Port contact tolerance that does not depend on where the voxel grid falls (half a voxel + 0.3 mm)."""
+    return 0.5 * float(np.clip(mesh_size_mm * 0.62, 0.75, 3.20)) + 0.3
+
+
 def _port_for_point(ports: list[RigidPort], point_mm: np.ndarray, margin_mm: float = 0.5) -> str | None:
     for p in ports:
-        if all(lo - margin_mm <= float(point_mm[i]) <= hi + margin_mm for i, (lo, hi) in enumerate(p.box_mm)):
-            return p.name
+        for box in p.boxes_mm:
+            if all(lo - margin_mm <= float(point_mm[i]) <= hi + margin_mm for i, (lo, hi) in enumerate(box)):
+                return p.name
     return None
 
 
@@ -842,5 +864,6 @@ __all__ = [
     "bolt_from_vertices",
     "build_explicit_assembly",
     "mesh_printed_body",
+    "voxel_contact_tolerance_mm",
     "write_explicit_bundle",
 ]
