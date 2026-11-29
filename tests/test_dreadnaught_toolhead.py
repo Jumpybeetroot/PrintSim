@@ -6,8 +6,10 @@ printed CPAP Dreadnaught (Chube + Sherpa) reached 50k mm/s^2 on X and 20k on Y w
 SLM toolhead reached 70k and 26k on the same printer. Recommended acceleration scales with the
 square of the shaper frequency, so the frequency ratios are about 0.85 (X) and 0.88 (Y).
 
-The first bake used warping (RBE3) port patches and the bolted multi-piece factor and predicted
-0.65 / 0.81. Rigid patches on the two metal-clamped faces and the one-piece factor give 0.76 / 0.87.
+The asset is baked as separate printed bodies joined by its CAD bolts
+(``printsim.cad_assets.explicit_assembly``) with no knockdown factor, and predicts 0.835 / 0.896.
+Earlier fused bakes with scalar factors predicted 0.65 / 0.81 and 0.76 / 0.87. The measurement is
+a check on the model here, never an input to it.
 """
 
 from __future__ import annotations
@@ -39,12 +41,19 @@ def _spec_with(toolhead_id: str, hotend_id: str, total_mass_g: float | None = No
     return PrinterSpec.model_validate(data)
 
 
-def test_dreadnaught_asset_uses_rigid_patches_on_metal_clamped_faces() -> None:
+def test_dreadnaught_asset_is_baked_as_bolted_printed_bodies() -> None:
     manifest = get_hardware_asset_manifest("toolheads", "dreadnaught_cpap")
     assert manifest is not None
-    assert manifest.get("interface_mode") == "rbe2"
-    assert manifest.get("is_unibody") is True
-    assert not manifest.get("multi_piece_bolted")
+    assert manifest.get("joint_model") == "explicit"
+    # No scalar stiffness correction is flagged or applied to an explicit-joint asset
+    assert not manifest.get("is_unibody") and not manifest.get("multi_piece_bolted")
+    parts = {p["id"] for p in manifest["subparts"]}
+    assert {"core_1", "ducts_1", "nut_holder_1", "bolted_joints"} <= parts
+    report = manifest["explicit_joint_report"]
+    assert report["floating_bodies_excluded_from_stiffness"] == []
+    to_carriage = [j for j in report["joints"] if (j.get("shank") or {}).get("to") == "port0"]
+    to_hotend = [j for j in report["joints"] if (j.get("shank") or {}).get("to") == "port1"]
+    assert len(to_carriage) == 4 and len(to_hotend) == 4  # 4 rail bolts, 4 hotend bolts
 
 
 def test_dreadnaught_vs_monolith_toolhead_matches_measured_same_machine_swap() -> None:
@@ -59,7 +68,7 @@ def test_dreadnaught_vs_monolith_toolhead_matches_measured_same_machine_swap() -
 
     for axis, measured in MEASURED_FREQ_RATIO.items():
         ratio = shaper_hz(dreadnaught, axis) / shaper_hz(reference, axis)
-        # Never stiffer than the metal toolhead, and within 15 % of the measured ratio (the first
-        # bake was 23 % low on X). The comparison printer itself is not documented, so the band is wide.
+        # Never stiffer than the metal toolhead, and within 8 % of the measured ratio (the first
+        # fused bake was 23 % low on X). The comparison printer itself is not documented.
         assert ratio < 1.0, f"{axis}: printed Dreadnaught predicted stiffer than the SLM toolhead"
-        assert ratio == pytest.approx(measured, rel=0.15), f"{axis}: {ratio:.3f} vs measured {measured:.3f}"
+        assert ratio == pytest.approx(measured, rel=0.08), f"{axis}: {ratio:.3f} vs measured {measured:.3f}"

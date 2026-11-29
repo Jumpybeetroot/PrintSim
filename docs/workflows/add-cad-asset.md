@@ -51,6 +51,13 @@ an ad-hoc script; if you must script it, the script has to write the same manife
 assembly of several loose solids is the usual reason to script it: the recipe path fails with
 `Gmsh multi-region generated 0 Tet4 elements` (§6B); copy `cad_recipes/bake_sphinx.py`.
 
+For a printed toolhead whose bodies are screwed together, prefer the explicit bolted-assembly
+bake over a fused body with a knockdown factor (§1I): copy `cad_recipes/bake_dreadnaught_explicit.py`,
+give each printed body its build direction and the designer's print settings, and let it read the
+screws from the CAD. Its report must show at least one screw reaching each port and list any body
+no screw reaches. Never adjust its inputs (roughness, torque, infill law, print settings) to move
+a result toward a measured machine; measurements are a check after the fact.
+
 ### 3. Gate the asset
 
 ```bash

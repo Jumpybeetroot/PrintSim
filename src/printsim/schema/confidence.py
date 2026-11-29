@@ -88,10 +88,13 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
             ),
             "caveat": (
                 "19 mm corrugated CPAP hose dynamic mass/stiffness and Sherpa Micro vs VZ-Hextrudort/Orbiter 2 swaps (+25-30 g) are lumped. "
-                "Body stiffness has no measured machine behind it: the CMS uses rigid (RBE2) surface patches on the "
-                "steel-carriage face and the hotend shelf (273 N/mm body stiffness at the nozzle, in line with XOL "
-                "and Dragon Burner; the earlier warping-patch bake read 120 N/mm), justified by the Dreadnaught "
-                "same-machine comparison, not by an Archetype measurement."
+                "Body stiffness comes from an explicit model, not a factor: 13 printed bodies with skin and "
+                "infill per element, joined by the 38 CAD screws through roughness-limited contact patches and "
+                "steel shanks, on rigid carriage and hotend bodies (172 N/mm at the nozzle; 3 small bodies no "
+                "screw reaches ride along as mass). The Archetype docs publish no print settings, so 4 walls, 5 "
+                "top/bottom layers, 40 % infill and build direction +Z are assumed. Held-out check, not used to "
+                "set anything: one AWD Voron 2.4 with this toolhead measured 119.4 Hz on X; a similar simulated "
+                "machine gives 124-132 Hz depending on frame profile and size, which are not documented."
             ),
         },
         "microwaved_bowden": {
@@ -184,19 +187,22 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
             "basis": (
                 "Official Thescarecow/Dreadnaught-Toolhead STEP (Dreadnaught Toolhead CPAP v1.02, Chube/Tricore "
                 "assembly) exact solid volume rollup (74.89 cm³ printed = 79.2 g annealed PET-CF; 51 CAD fasteners "
-                "5.48 cm³ = 43.0 g), 55.6k-elem voxel Tet4 Craig-Bampton CMS with rigid (RBE2) surface patches on "
-                "the steel-carriage seat face and the hotend seat and the 0.55× one-piece printed knockdown (both "
-                "ports are on the single-piece core), carriage seat and hotend bolt-pattern datums measured in the "
-                "STEP, a same-machine comparison against the Monolith SLM toolhead from the Monolith Discord thread "
-                "(printed Dreadnaught 50k vs 70k mm/s² on X, 20k vs 26k on Y; model ratio within 1.5 % on Y and "
-                "about 10 % low on X in frequency), PrintDB component masses, and the designer's "
+                "5.48 cm³ = 43.0 g), 55.6k-elem voxel Tet4 Craig-Bampton CMS of the 7 printed bodies as printed "
+                "(6 walls / 6 top-bottom layers / 40 % infill per the designer: solid skin and open-cell infill per "
+                "element, layer direction per part) joined by the 25 CAD screws through roughness-limited contact "
+                "patches and steel shanks onto rigid carriage and hotend bodies, with no knockdown factor, "
+                "carriage seat and hotend bolt-pattern datums measured in the STEP, a same-machine comparison "
+                "against the Monolith SLM toolhead from the Monolith Discord thread kept as a held-out check "
+                "(printed Dreadnaught 50k vs 70k mm/s² on X, 20k vs 26k on Y, frequency ratios 0.85 / 0.90; "
+                "the model gives 0.84 / 0.90 with every input at its default), PrintDB component masses, and the designer's "
                 "Monolith Discord scale photos (309 g printed beta + Chube Conduction + Orbiter off-rail; "
                 "350 / 416 g fully loaded with a metal body) and CoM render (CoM inside the carriage block)."
             ),
             "caveat": (
-                "Still conservative on X: the two M3x45 steel hotend through-bolts are not in the mesh, and the "
-                "comparison machine's details are not documented. Meshing the core alone instead of the fused body "
-                "moves shaper X/Y by 2-3 %. No scale reading exists for the released printed v1.02 on the rail: the "
+                "The comparison machine's details are not documented, so the held-out check is a ratio on one "
+                "machine. Surface roughness (15 µm printed, 1.6 µm metal) and screw torque (0.6 N·m on M3) are "
+                "stated inputs, not measurements: across 5-30 µm and 0.3-1.0 N·m the shaper frequency moves "
+                "about 1 %. Preload loss from creep is not modelled. No scale reading exists for the released printed v1.02 on the rail: the "
                 "bottom-up 321 g sits about 5-8 % above what the 309 g beta photo implies. Extruder CoM is estimated (no Orbiter CAD in "
                 "the STEP), and no shaper measurement of a printed v1.02 on a documented machine is in the "
                 "benchmark set."

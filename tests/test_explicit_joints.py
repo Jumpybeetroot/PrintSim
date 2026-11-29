@@ -1,0 +1,300 @@
+"""Closed-form checks for the print-structure and bolted-joint models (docs/physics: explicit joints)."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from printsim.cad_assets.explicit_assembly import assemble_tet4
+from printsim.fea.bolted_joint import (
+    bolt_beam_stiffness,
+    combined_roughness_m,
+    contact_patch_stiffness,
+    mindlin_tangential_ratio,
+    preload_from_torque_n,
+    pressure_cone_radius_m,
+    rotate_6dof_to_global,
+)
+from printsim.fea.print_structure import (
+    PrintSettings,
+    element_constitutive,
+    element_density,
+    infill_relative_modulus,
+    rotate_voigt_stiffness,
+    skin_constitutive,
+    skin_fraction_from_surface,
+    skin_thickness_m,
+    solid_wall_equivalent_fill,
+)
+from printsim.fea.solid_fem import constitutive_matrix_3d
+from printsim.schema.materials import get_material
+
+
+def test_infill_modulus_follows_gibson_ashby_open_cell_law() -> None:
+    assert infill_relative_modulus(1.0) == pytest.approx(1.0)
+    assert infill_relative_modulus(0.0) == pytest.approx(0.0)
+    assert infill_relative_modulus(0.40) == pytest.approx(0.16)  # rho^2
+    assert infill_relative_modulus(0.20) < infill_relative_modulus(0.40) < infill_relative_modulus(0.80)
+
+
+def test_skin_thickness_is_wall_sideways_and_top_bottom_along_build_direction() -> None:
+    s = PrintSettings(walls=6, top_bottom_layers=6, line_width_m=0.45e-3, layer_height_m=0.2e-3)
+    assert float(skin_thickness_m(0.0, s)) == pytest.approx(2.7e-3)
+    assert float(skin_thickness_m(1.0, s)) == pytest.approx(1.2e-3)
+    mid = float(skin_thickness_m(math.cos(math.radians(45.0)), s))
+    assert 1.2e-3 < mid < 2.7e-3
+
+
+def test_rotating_printed_material_moves_the_weak_axis_to_the_build_direction() -> None:
+    mat = get_material("pet_cf_printed")
+    D_z = constitutive_matrix_3d(mat, fdm_anisotropic=True)
+    assert D_z[2, 2] < D_z[0, 0]  # weak across layers
+    D_x = skin_constitutive(mat, np.array([1.0, 0.0, 0.0]))
+    D_y = skin_constitutive(mat, np.array([0.0, 1.0, 0.0]))
+    assert D_x[0, 0] == pytest.approx(D_z[2, 2], rel=1e-9)
+    assert D_x[1, 1] == pytest.approx(D_z[0, 0], rel=1e-9)
+    assert D_y[1, 1] == pytest.approx(D_z[2, 2], rel=1e-9)
+    # build direction +Z is the unrotated material; an isotropic matrix does not change under rotation
+    np.testing.assert_allclose(skin_constitutive(mat, np.array([0.0, 0.0, 1.0])), D_z, rtol=1e-9, atol=1e-3)
+    D_iso = constitutive_matrix_3d(mat, fdm_anisotropic=False)
+    c, s_ = math.cos(0.7), math.sin(0.7)
+    R = np.array([[c, -s_, 0.0], [s_, c, 0.0], [0.0, 0.0, 1.0]]) @ np.array([[1.0, 0.0, 0.0], [0.0, c, -s_], [0.0, s_, c]])
+    np.testing.assert_allclose(rotate_voigt_stiffness(D_iso, R), D_iso, rtol=1e-9, atol=1e-3)
+
+
+def test_skin_fraction_and_mass_of_a_printed_slab_match_the_closed_form() -> None:
+    settings = PrintSettings(walls=4, top_bottom_layers=5, infill_fraction=0.4, line_width_m=0.45e-3, layer_height_m=0.2e-3)
+    t = 10.0e-3  # slab 10 mm thick in X, printed upright (build direction Z), large in Y and Z
+    ys, zs = np.meshgrid(np.linspace(-0.05, 0.05, 201), np.linspace(-0.05, 0.05, 201), indexing="ij")
+    faces = [np.column_stack([np.full(ys.size, x), ys.ravel(), zs.ravel()]) for x in (0.0, t)]
+    xs = np.linspace(0.0, t, 2001)[1:-1]
+    pts = np.column_stack([xs, np.zeros_like(xs), np.zeros_like(xs)])
+    f = skin_fraction_from_surface(pts, np.vstack(faces), np.array([0.0, 0.0, 1.0]), settings)
+    assert f.mean() == pytest.approx(2.0 * 1.8e-3 / t, abs=2e-3)  # two 1.8 mm walls
+    mat = get_material("pet_cf_printed")
+    fill = float(element_density(mat, settings, f).mean() / mat.density_kg_m3)
+    assert fill == pytest.approx(solid_wall_equivalent_fill(t, settings), abs=2e-3)
+    assert solid_wall_equivalent_fill(3.0e-3, settings) == pytest.approx(1.0)  # thinner than two walls: solid
+
+
+def test_element_stiffness_mixes_skin_and_infill_by_volume() -> None:
+    mat = get_material("pet_cf_printed")
+    settings = PrintSettings(infill_fraction=0.4)
+    b = np.array([0.0, 0.0, 1.0])
+    D = element_constitutive(mat, b, settings, np.array([0.0, 0.5, 1.0]))
+    np.testing.assert_allclose(D[2], skin_constitutive(mat, b), rtol=1e-12)
+    np.testing.assert_allclose(D[0], constitutive_matrix_3d(mat, fdm_anisotropic=False) * 0.16, rtol=1e-12)
+    np.testing.assert_allclose(D[1], 0.5 * (D[0] + D[2]), rtol=1e-12)
+
+
+def test_contact_stiffness_is_preload_over_roughness_with_mindlin_ratio() -> None:
+    k = contact_patch_stiffness(1000.0, 15.0e-6, 0.36, outer_radius_m=5.0e-3, inner_radius_m=1.5e-3)
+    # Persson / Akarapu-Sharp-Robbins: k_n = F / (gamma h_rms), gamma = 0.4
+    assert k[2, 2] == pytest.approx(1000.0 / (0.4 * 15.0e-6))
+    assert contact_patch_stiffness(1000.0, 15.0e-6, 0.36, 5e-3, gamma=1.0)[2, 2] == pytest.approx(1000.0 / 15.0e-6)
+    assert k[0, 0] / k[2, 2] == pytest.approx(2.0 * (1 - 0.36) / (2 - 0.36))
+    assert mindlin_tangential_ratio(0.36) == pytest.approx(0.7805, abs=1e-4)
+    r2 = (5.0e-3) ** 2 + (1.5e-3) ** 2
+    assert k[3, 3] == pytest.approx(0.25 * k[2, 2] * r2)
+    # more clamp load or a smoother surface is a stiffer contact
+    assert contact_patch_stiffness(2000.0, 15.0e-6, 0.36, 5e-3)[2, 2] > k[2, 2]
+    assert contact_patch_stiffness(1000.0, 5.0e-6, 0.36, 5e-3)[2, 2] > k[2, 2]
+    assert combined_roughness_m(3.0e-6, 4.0e-6) == pytest.approx(5.0e-6)
+    assert preload_from_torque_n(0.6, 3.0e-3) == pytest.approx(1000.0)
+    assert pressure_cone_radius_m(5.5e-3, 10.0e-3) == pytest.approx(2.75e-3 + 10.0e-3 * math.tan(math.radians(30.0)))
+
+
+def test_bolt_beam_matches_cantilever_and_axial_closed_forms_and_has_rigid_body_modes() -> None:
+    L, d, E = 40.0e-3, 3.0e-3, 200.0e9
+    K = bolt_beam_stiffness(L, d, E)
+    np.testing.assert_allclose(K, K.T, atol=1e-6)
+    A, I = math.pi * d**2 / 4.0, math.pi * d**4 / 64.0
+    free = np.arange(6, 12)  # clamp the head end
+    Kff = K[np.ix_(free, free)]
+    for axis_idx in (0, 1):  # tip force along x or y: delta = P L^3 / (3 E I)
+        f = np.zeros(6)
+        f[axis_idx] = 1.0
+        u = np.linalg.solve(Kff, f)
+        assert u[axis_idx] == pytest.approx(L**3 / (3.0 * E * I), rel=1e-9)
+    f = np.zeros(6)
+    f[2] = 1.0
+    assert np.linalg.solve(Kff, f)[2] == pytest.approx(L / (E * A), rel=1e-9)
+    # six rigid-body motions of the two ends produce no force
+    for mode in range(6):
+        q = np.zeros(12)
+        if mode < 3:
+            q[mode] = q[6 + mode] = 1.0
+        else:
+            theta = np.zeros(3)
+            theta[mode - 3] = 1.0
+            q[3:6] = q[9:12] = theta
+            q[6:9] = np.cross(theta, np.array([0.0, 0.0, L]))
+        assert np.abs(K @ q).max() < 1e-6 * np.abs(K).max()
+    # turning the bolt to lie along X swaps the axial stiffness into the X slot
+    Kx = rotate_6dof_to_global(K, np.array([1.0, 0.0, 0.0]))
+    assert Kx[0, 0] == pytest.approx(E * A / L, rel=1e-9)
+
+
+def test_tet4_assembly_reproduces_bar_stiffness_mass_and_rigid_body_modes() -> None:
+    # A 10 x 10 x 40 mm bar of 1 x 1 x 4 cubes, 5 tets each, isotropic
+    E, nu, rho = 5.0e9, 0.0, 1300.0
+    nx, ny, nz, h = 1, 1, 4, 10.0e-3
+    pts = np.array([[i * h, j * h, k * h] for k in range(nz + 1) for j in range(ny + 1) for i in range(nx + 1)], dtype=float)
+    nid = lambda i, j, k: i + (nx + 1) * (j + (ny + 1) * k)
+    tets = []
+    for k in range(nz):
+        c = [nid(0, 0, k), nid(1, 0, k), nid(0, 1, k), nid(1, 1, k), nid(0, 0, k + 1), nid(1, 0, k + 1), nid(0, 1, k + 1), nid(1, 1, k + 1)]
+        split = [(0, 1, 2, 4), (1, 3, 2, 7), (1, 4, 5, 7), (2, 4, 6, 7), (1, 2, 4, 7)] if k % 2 == 0 else [(0, 1, 3, 5), (0, 3, 2, 6), (0, 4, 5, 6), (3, 5, 6, 7), (0, 3, 5, 6)]
+        tets += [[c[a] for a in t] for t in split]
+    tets = np.asarray(tets)
+    c0 = E / ((1 + nu) * (1 - 2 * nu))
+    D = np.zeros((6, 6))
+    D[:3, :3] = c0 * np.array([[1 - nu, nu, nu], [nu, 1 - nu, nu], [nu, nu, 1 - nu]])
+    D[3, 3] = D[4, 4] = D[5, 5] = E / (2 * (1 + nu))
+    K, M = assemble_tet4(pts, tets, np.repeat(D[None], len(tets), axis=0), np.full(len(tets), rho))
+    K, M = K.toarray(), M.toarray()
+    assert M.sum() / 3.0 == pytest.approx(rho * h * h * nz * h, rel=1e-12)
+    for mode in range(3):  # rigid translations carry no strain energy
+        q = np.zeros(K.shape[0])
+        q[mode::3] = 1.0
+        assert np.abs(K @ q).max() < 1e-6 * np.abs(K).max()
+    # uniform axial stretch (nu = 0): strain energy 0.5 * (E A / L) * delta^2
+    delta = 1.0e-6
+    q = np.zeros(K.shape[0])
+    q[2::3] = pts[:, 2] / (nz * h) * delta
+    energy = 0.5 * q @ K @ q
+    assert energy == pytest.approx(0.5 * E * (h * h) / (nz * h) * delta**2, rel=1e-9)
+
+
+def _brick(nx: int, ny: int, nz: int, h: float, origin: tuple[float, float, float]) -> tuple[np.ndarray, np.ndarray]:
+    """Structured brick of cubes with side ``h``, 5 conforming tetrahedra per cube."""
+    pts = np.array(
+        [[origin[0] + i * h, origin[1] + j * h, origin[2] + k * h] for k in range(nz + 1) for j in range(ny + 1) for i in range(nx + 1)],
+        dtype=float,
+    )
+    nid = lambda i, j, k: i + (nx + 1) * (j + (ny + 1) * k)
+    even = [(0, 1, 2, 4), (1, 3, 2, 7), (1, 4, 5, 7), (2, 4, 6, 7), (1, 2, 4, 7)]
+    odd = [(0, 1, 3, 5), (0, 3, 2, 6), (0, 4, 5, 6), (3, 5, 6, 7), (0, 3, 5, 6)]
+    tets = []
+    for k in range(nz):
+        for j in range(ny):
+            for i in range(nx):
+                c = [nid(i + a, j + b, k + d) for d in (0, 1) for b in (0, 1) for a in (0, 1)]
+                tets += [[c[a] for a in t] for t in (even if (i + j + k) % 2 == 0 else odd)]
+    return pts, np.asarray(tets)
+
+
+def test_two_blocks_joined_by_a_contact_patch_match_the_series_stiffness() -> None:
+    """Port - block A - contact - block B - port: axial stiffness is the closed-form series value.
+
+    Exercises the same pieces a baked asset uses (separate bodies, RBE3 contact anchors, a 6-DOF
+    contact spring, rigid ports, Craig-Bampton reduction) on a case with an exact answer. With
+    nu = 0 a uniform axial load gives uniform stress, so 1/k = L_A/(E A) + 1/k_c + L_B/(E A).
+    """
+    from scipy import sparse
+
+    from printsim.cad_assets.explicit_assembly import RigidPort, _Model
+    from printsim.fea.superelement import condense_craig_bampton
+
+    E, h, n = 5.0e9, 5.0e-3, 2
+    area, length = (n * h) ** 2, 3 * h
+    D = np.zeros((6, 6))
+    D[:3, :3] = E * np.eye(3)
+    D[3, 3] = D[4, 4] = D[5, 5] = E / 2.0  # nu = 0
+
+    pts_a, tets_a = _brick(n, n, 3, h, (0.0, 0.0, 0.0))
+    pts_b, tets_b = _brick(n, n, 3, h, (0.0, 0.0, length))
+    K_a, M_a = assemble_tet4(pts_a, tets_a, np.repeat(D[None], len(tets_a), 0), np.full(len(tets_a), 1300.0))
+    K_b, M_b = assemble_tet4(pts_b, tets_b, np.repeat(D[None], len(tets_b), 0), np.full(len(tets_b), 1300.0))
+
+    centre = np.array([0.5 * n * h, 0.5 * n * h, 0.0])
+    model = _Model()
+    model.add_body("a", pts_a * 1e3)
+    model.add_body("b", pts_b * 1e3)
+    model.add_port(RigidPort("port0", tuple(centre * 1e3), ((0, 0), (0, 0), (0, 0))))
+    model.add_port(RigidPort("port1", tuple((centre + [0, 0, 2 * length]) * 1e3), ((0, 0), (0, 0), (0, 0))))
+    axis = np.array([0.0, 0.0, 1.0])
+    k_contact = 4.0e7  # N/m normal, the quantity under test
+    stiff = np.diag([1e12, 1e12, 1e12, 1e9, 1e9, 1e9])  # port ties: effectively rigid
+    joint = np.diag([1e12, 1e12, k_contact, 1e9, 1e9, 1e9])
+
+    from printsim.fea.superelement import virtual_point_filter_rbe3, virtual_point_transform
+
+    def face(owner: str, z_m: float):
+        """Anchor on a whole end face. Body nodes are weighted by the area of the element faces
+        they carry, so the anchor load is a uniform pressure, the closed-form case."""
+        point = centre + [0, 0, z_m]
+        if owner in model.ports:
+            return model.anchor(owner, point * 1e3, axis, radius_mm=1e3, axial_tol_mm=0.1)
+        lo, hi = model.offsets[owner]
+        pts = model.coords_mm[lo:hi] * 1e-3
+        on_plane = np.abs(pts[:, 2] - z_m) < 1e-9
+        # area each node carries on this end face only (side-face triangles must not count)
+        tets = tets_a if owner == "a" else tets_b
+        tributary = np.zeros(len(pts))
+        for tet in tets:
+            for tri in ((0, 1, 2), (0, 1, 3), (0, 2, 3), (1, 2, 3)):
+                nodes3 = tet[list(tri)]
+                if on_plane[nodes3].all():
+                    p0_, p1_, p2_ = pts[nodes3]
+                    tributary[nodes3] += np.linalg.norm(np.cross(p1_ - p0_, p2_ - p0_)) / 6.0
+        sel = np.flatnonzero(on_plane)
+        T = virtual_point_filter_rbe3(virtual_point_transform(pts[sel], point), weights=tributary[sel])
+        nodes = lo + sel
+        return (3 * nodes[:, None] + np.arange(3)[None, :]).ravel(), T
+
+    model.connect(face("a", 0.0), face("port0", 0.0), stiff)
+    model.connect(face("a", length), face("b", length), joint)
+    model.connect(face("b", 2 * length), face("port1", 2 * length), stiff)
+
+    n_dof = 3 * model.n_nodes + 12
+    K = sparse.block_diag([K_a, K_b, sparse.csr_matrix((12, 12))], format="lil")
+    for dofs, block in model.blocks:
+        K[np.ix_(dofs, dofs)] += block
+    M = sparse.block_diag([M_a, M_b, sparse.csr_matrix((12, 12))], format="csr")
+    se = condense_craig_bampton(K.tocsr(), M, boundary_dofs=np.arange(n_dof - 12, n_dof), n_modes=4)
+
+    # ground port 0 and pull port 1 along the axis
+    K_11 = se.K_cb[6:12, 6:12]  # port 1 block: port 0 clamped
+    k_axial = 1.0 / np.linalg.inv(K_11)[2, 2]
+    expected = 1.0 / (2.0 * length / (E * area) + 1.0 / k_contact)
+    assert k_axial == pytest.approx(expected, rel=0.01)
+
+    # a softer contact lowers the stiffness, a rigid one recovers the plain bar
+    assert expected < E * area / (2.0 * length)
+
+
+def test_baked_bolted_assets_tie_both_metal_bodies_through_their_cad_screws() -> None:
+    """The Dreadnaught and Archetype assets carry the joints the model found in their CAD."""
+    from printsim.cad_assets.registry import get_hardware_asset_manifest, load_superelement
+
+    for asset_id, core in (("dreadnaught_cpap", "core_1"), ("archetype_cpap", "hotend_core_4")):
+        manifest = get_hardware_asset_manifest("toolheads", asset_id)
+        assert manifest is not None and manifest.get("joint_model") == "explicit"
+        joints = [j for j in manifest["explicit_joint_report"]["joints"] if "skipped" not in j]
+        ends = [(j.get("shank") or {}).get("to") for j in joints]
+        assert ends.count("port0") == 4 and ends.count("port1") == 4, asset_id
+        inputs = manifest["explicit_joint_report"]["inputs"]
+        assert inputs["m3_preload_n"] == pytest.approx(1000.0) and inputs["printed_roughness_um"] == pytest.approx(15.0)
+        assert inputs["rough_contact_gamma"] == pytest.approx(0.4)
+
+        se = load_superelement("toolheads", asset_id)
+        rec = se.subpart_recovery
+        assert rec is not None and "bolted_joints" in rec.names and core in rec.names
+        # the parts, joints included, account for all of the boundary stiffness
+        np.testing.assert_allclose(rec.K_bb.sum(axis=0), se.K_cb[:12, :12], rtol=1e-6, atol=1e-6 * np.abs(se.K_cb[:12, :12]).max())
+        share = {n: float(np.trace(k)) for n, k in zip(rec.names, rec.K_bb)}
+        assert share["bolted_joints"] > 0.2 * sum(share.values())  # joints carry a real part of the strain energy
+
+
+def test_boundary_node_areas_sum_to_the_surface_area_and_vanish_inside() -> None:
+    from printsim.cad_assets.explicit_assembly import boundary_node_areas
+
+    h = 2.0
+    pts, tets = _brick(3, 3, 3, h, (0.0, 0.0, 0.0))
+    area = boundary_node_areas(pts, tets)
+    assert area.sum() == pytest.approx(6.0 * (3 * h) ** 2, rel=1e-12)
+    inside = np.all((pts > 1e-9) & (pts < 3 * h - 1e-9), axis=1)
+    assert inside.sum() == 8 and np.all(area[inside] == 0.0) and np.all(area[~inside] > 0.0)

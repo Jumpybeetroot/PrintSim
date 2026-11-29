@@ -4577,7 +4577,7 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
             "inside the carriage block, matching the designer's CoM render). Hotend is underslung: its axis (the "
             "4x M3 bolt-pattern centre) is 2.05 mm in front of the carriage bolt face and the seat 20.8 mm below "
             "the block centre; Chube Air / Tricorn Long (66 mm) put the nozzle at Z -86.8 mm, 2.3 mm under the "
-            "duct lip. One-piece printed CMS (0.55x) with rigid carriage-face and hotend-seat patches. Extruder CoM is an estimate (no Orbiter CAD in the "
+            "duct lip. CMS of the separate printed bodies (6 walls, 40 % infill) joined by their CAD screws, no knockdown factor. Extruder CoM is an estimate (no Orbiter CAD in the "
             "STEP). Designer scale photos: 309 g printed beta + Chube "
             "Conduction + Orbiter off-rail; 350-416 g fully loaded with a metal body (PrintDB). 16 mm CPAP "
             "hose boss with a 13.8 mm bore."

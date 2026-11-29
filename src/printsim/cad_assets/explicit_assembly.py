@@ -1,0 +1,840 @@
+"""Bake a printed, bolted assembly as what it is: separate printed bodies joined by bolts.
+
+The standard baker fuses every printed part into one solid and leaves the builder to correct it with
+scalar factors (infill and layer direction, bolted seams) and a choice of rigid or free mounting
+faces. This module models those things instead:
+
+* every printed body is meshed on its own, with a solid skin, sparse infill and its own build
+  direction (``printsim.fea.print_structure``);
+* bodies touch only inside the clamped zone of each bolt, through a contact stiffness, in parallel
+  with the bolt's steel shank (``printsim.fea.bolted_joint``);
+* the two ports are the rigid metal bodies the assembly bolts to (rail carriage, hotend), joined to
+  the printed bodies by the same bolt-and-contact model.
+
+The result is an ordinary two-port Craig-Bampton superelement, so the builder loads it like any
+other asset. Its manifest carries ``"joint_model": "explicit"`` and the builder then applies no
+knockdown factor to it. Changing the body material in a spec still rescales the whole superelement
+by the modulus ratio, which is exact for the printed bodies and an approximation for the steel
+shanks and contact patches (they add about a third of the Dreadnaught's seat stiffness).
+
+Units: millimetres in the public dataclasses (as in recipes and manifests), SI inside.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from printsim.fea.bolted_joint import (
+    bolt_beam_stiffness,
+    ROUGH_CONTACT_GAMMA,
+    combined_roughness_m,
+    contact_patch_stiffness,
+    preload_from_torque_n,
+    pressure_cone_radius_m,
+    rotate_6dof_to_global,
+)
+from printsim.fea.print_structure import (
+    PrintSettings,
+    element_constitutive,
+    element_density,
+    skin_fraction_from_surface,
+)
+from printsim.fea.superelement import (
+    condense_craig_bampton,
+    virtual_point_filter_rbe3,
+    virtual_point_transform,
+)
+from printsim.schema.materials import get_material
+
+# Rms roughness of the mating faces. An FDM side wall at 0.2 mm layers is bounded above by round
+# bead edges of radius layer_height / 2, whose rms height is 0.223 * 0.1 mm = 22 um; real beads are
+# flattened, so 15 um is taken. A ground rail-carriage or turned hotend face is about 1.6 um (N7).
+# Inputs, not fitted values. Over 5-30 um the port stiffness moves by roughly +/-15 % and a machine's
+# shaper frequency by about 1 %, because the printed bodies and the gantry are the softer springs.
+PRINTED_SURFACE_ROUGHNESS_M = 15.0e-6
+METAL_SURFACE_ROUGHNESS_M = 1.6e-6
+# Tightening torque for an M3 screw into a heat-set insert or square nut in a printed part.
+DEFAULT_M3_TORQUE_NM = 0.6
+
+
+@dataclass
+class PrintedBody:
+    """One printed part: its surface mesh (mm, asset frame), material, build direction and settings."""
+
+    name: str
+    mesh_mm: Any  # trimesh.Trimesh
+    material_id: str
+    build_dir: tuple[float, float, float]
+    settings: PrintSettings = field(default_factory=PrintSettings)
+
+
+@dataclass
+class BoltSpec:
+    """One screw: under-head point, thread tip, shank and bearing diameters (mm, asset frame)."""
+
+    name: str
+    head_mm: tuple[float, float, float]
+    tip_mm: tuple[float, float, float]
+    d_mm: float = 3.0
+    bearing_d_mm: float = 5.5
+
+
+@dataclass
+class RigidPort:
+    """A metal body the assembly bolts to. ``box_mm`` is the volume it occupies (asset frame)."""
+
+    name: str
+    vp_mm: tuple[float, float, float]
+    box_mm: tuple[tuple[float, float], tuple[float, float], tuple[float, float]]
+
+
+@dataclass
+class JointInputs:
+    """Physical inputs of the bolted joints. None of these is fitted to a printer measurement."""
+
+    torque_nm_per_m3: float = DEFAULT_M3_TORQUE_NM
+    printed_roughness_m: float = PRINTED_SURFACE_ROUGHNESS_M
+    metal_roughness_m: float = METAL_SURFACE_ROUGHNESS_M
+    include_shanks: bool = True  # False only for consistency checks against a model without bolts
+
+    def preload_n(self, d_mm: float) -> float:
+        # Same thread stress as the M3 reference: torque scales with d^3, preload with d^2.
+        torque = self.torque_nm_per_m3 * (float(d_mm) / 3.0) ** 3
+        return preload_from_torque_n(torque, float(d_mm) * 1e-3)
+
+
+@dataclass
+class ExplicitAssemblyResult:
+    K_cb: np.ndarray
+    M_cb: np.ndarray
+    fixed_interface_freqs_hz: list[float]
+    port_coords_m: np.ndarray
+    mass_kg: float
+    com_m: np.ndarray
+    inertia_kg_m2: np.ndarray
+    report: dict[str, Any]
+    subpart_npz: dict[str, np.ndarray] = field(default_factory=dict)
+    manifest_subparts: list[dict[str, Any]] = field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Meshing and element matrices
+# ---------------------------------------------------------------------------
+
+
+def _surface_samples_mm(mesh_mm: Any, spacing_mm: float = 0.5) -> np.ndarray:
+    import trimesh
+
+    count = int(np.clip(float(mesh_mm.area) / spacing_mm**2, 4000, 400000))
+    pts, _ = trimesh.sample.sample_surface(mesh_mm, count, seed=0)
+    return np.vstack([np.asarray(pts, dtype=float), np.asarray(mesh_mm.vertices, dtype=float)])
+
+
+def mesh_printed_body(
+    body: PrintedBody,
+    mesh_size_mm: float,
+    snap_coords_mm: tuple[tuple[float, float, float], ...] = (),
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Mesh one body. Returns ``(points_mm, tets, D_el, rho_el, skin_fraction)``."""
+    from printsim.cad_assets.baker import _mesh_solid_voxel_tet4
+
+    pts_mm, tets = _mesh_solid_voxel_tet4(body.mesh_mm, mesh_size_mm, snap_coords_mm=snap_coords_mm)
+    pts_mm = np.asarray(pts_mm, dtype=float)
+    tets = np.asarray(tets, dtype=np.int64)
+
+    # Skin fraction per element from 5 interior sample points (centroid + 4 points toward the vertices)
+    verts = pts_mm[tets]  # (n, 4, 3)
+    centroid = verts.mean(axis=1)
+    samples = np.concatenate([centroid[:, None, :], 0.5 * (verts + centroid[:, None, :])], axis=1)
+    surf = _surface_samples_mm(body.mesh_mm)
+    is_skin = skin_fraction_from_surface(
+        samples.reshape(-1, 3) * 1e-3, surf * 1e-3, np.asarray(body.build_dir, dtype=float), body.settings
+    ).reshape(-1, 5)
+    f = is_skin.mean(axis=1)
+
+    mat = get_material(body.material_id)
+    D_el = element_constitutive(mat, np.asarray(body.build_dir, dtype=float), body.settings, f)
+    rho_el = element_density(mat, body.settings, f)
+    return pts_mm, tets, D_el, rho_el, f
+
+
+def tet4_strain_matrices(points_m: np.ndarray, tets: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Strain-displacement matrices ``B`` (n, 6, 12) and volumes (n,) of linear tetrahedra."""
+    x = np.asarray(points_m, dtype=float)[np.asarray(tets, dtype=np.int64)]  # (n, 4, 3)
+    n_el = x.shape[0]
+    J = np.stack([x[:, 1] - x[:, 0], x[:, 2] - x[:, 0], x[:, 3] - x[:, 0]], axis=2)  # columns = edges
+    vol = np.abs(np.linalg.det(J)) / 6.0
+    invJ = np.linalg.inv(J)  # rows are grad of N1..N3
+    grads = np.empty((n_el, 4, 3), dtype=float)
+    grads[:, 1:, :] = invJ
+    grads[:, 0, :] = -invJ.sum(axis=1)
+
+    B = np.zeros((n_el, 6, 12), dtype=float)
+    for a in range(4):
+        gx, gy, gz = grads[:, a, 0], grads[:, a, 1], grads[:, a, 2]
+        c = 3 * a
+        B[:, 0, c] = gx
+        B[:, 1, c + 1] = gy
+        B[:, 2, c + 2] = gz
+        B[:, 3, c], B[:, 3, c + 1] = gy, gx
+        B[:, 4, c + 1], B[:, 4, c + 2] = gz, gy
+        B[:, 5, c], B[:, 5, c + 2] = gz, gx
+    return B, vol
+
+
+def boundary_node_areas(points: np.ndarray, tets: np.ndarray) -> np.ndarray:
+    """Surface area carried by each node (a third of every boundary triangle it belongs to).
+
+    A contact pressure that is uniform over a patch loads each node in proportion to this area, so
+    contact anchors are weighted by it. Interior nodes get zero.
+    """
+    t = np.asarray(tets, dtype=np.int64)
+    faces = np.concatenate([t[:, [0, 1, 2]], t[:, [0, 1, 3]], t[:, [0, 2, 3]], t[:, [1, 2, 3]]], axis=0)
+    key = np.sort(faces, axis=1)
+    _, first, counts = np.unique(key, axis=0, return_index=True, return_counts=True)
+    boundary = faces[first[counts == 1]]
+    x = np.asarray(points, dtype=float)
+    tri_area = 0.5 * np.linalg.norm(np.cross(x[boundary[:, 1]] - x[boundary[:, 0]], x[boundary[:, 2]] - x[boundary[:, 0]]), axis=1)
+    out = np.zeros(len(x), dtype=float)
+    np.add.at(out, boundary.ravel(), np.repeat(tri_area / 3.0, 3))
+    return out
+
+
+def _element_dofs(tets: np.ndarray) -> np.ndarray:
+    t = np.asarray(tets, dtype=np.int64)
+    return (3 * t[:, :, None] + np.arange(3)[None, None, :]).reshape(len(t), 12)
+
+
+def assemble_tet4(
+    points_m: np.ndarray, tets: np.ndarray, D_el: np.ndarray, rho_el: np.ndarray
+) -> tuple[Any, Any]:
+    """Assemble sparse ``(K, M)`` for linear tetrahedra with a 6x6 elasticity matrix per element."""
+    from scipy import sparse
+
+    B, vol = tet4_strain_matrices(points_m, tets)
+    n_el = len(vol)
+    dofs = _element_dofs(tets)
+    n_dof = 3 * int(points_m.shape[0])
+    rows = np.repeat(dofs, 12, axis=1).ravel()
+    cols = np.tile(dofs, (1, 12)).ravel()
+
+    Ke = np.einsum("eji,ejk,ekl->eil", B, D_el, B, optimize=True) * vol[:, None, None]
+    K = sparse.coo_matrix((Ke.ravel(), (rows, cols)), shape=(n_dof, n_dof)).tocsr()
+
+    m_node = np.full((4, 4), 1.0 / 20.0) + np.eye(4) / 20.0  # consistent mass: (1 + delta) / 20
+    Me = np.zeros((n_el, 12, 12), dtype=float)
+    mass = (np.asarray(rho_el, dtype=float) * vol)[:, None, None] * m_node[None, :, :]
+    for c in range(3):
+        Me[:, c::3, c::3] = mass
+    M = sparse.coo_matrix((Me.ravel(), (rows, cols)), shape=(n_dof, n_dof)).tocsr()
+    return K, M
+
+
+# ---------------------------------------------------------------------------
+# Bolts: geometry from the CAD and which bodies each one clamps
+# ---------------------------------------------------------------------------
+
+
+def bolt_from_vertices(name: str, vertices_mm: np.ndarray) -> BoltSpec | None:
+    """Recover a screw's axis, head end and diameters from the vertices of its CAD solid."""
+    v = np.asarray(vertices_mm, dtype=float)
+    if len(v) < 8:
+        return None
+    c = v.mean(axis=0)
+    _, _, vt = np.linalg.svd(v - c, full_matrices=False)
+    axis = vt[0]
+    s = (v - c) @ axis
+    radial = np.linalg.norm((v - c) - np.outer(s, axis), axis=1)
+    length = float(s.max() - s.min())
+    if length < 3.0:
+        return None
+    lo, hi = s.min(), s.max()
+    r_lo = float(radial[s < lo + 0.2 * length].max())
+    r_hi = float(radial[s > hi - 0.2 * length].max())
+    if r_hi > r_lo:  # head at the +axis end: flip so s runs from head to tip
+        axis, s = -axis, -s
+        lo, hi = s.min(), s.max()
+    r_head = max(r_lo, r_hi)
+    r_shank = float(np.median(radial[s > lo + 0.6 * length]))
+    # under-head point: last station along the axis where the solid is still at head radius
+    wide = s[radial > 0.5 * (r_head + r_shank)]
+    head_len = float(wide.max() - lo) if len(wide) else 0.0
+    head_pt = c + axis * (lo + head_len)
+    tip_pt = c + axis * hi
+    return BoltSpec(
+        name=name,
+        head_mm=tuple(float(x) for x in head_pt),
+        tip_mm=tuple(float(x) for x in tip_pt),
+        d_mm=round(2.0 * r_shank, 2),
+        bearing_d_mm=round(2.0 * r_head, 2),
+    )
+
+
+def _coverage_along_axis(
+    tree: Any, surf_mm: np.ndarray, stations_mm: np.ndarray, axis: np.ndarray, reach_mm: float
+) -> np.ndarray:
+    """True at each station where a body's surface surrounds the bolt axis (a hole through it)."""
+    out = np.zeros(len(stations_mm), dtype=bool)
+    ref = np.array([1.0, 0.0, 0.0]) if abs(axis[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+    e1 = np.cross(axis, ref)
+    e1 /= np.linalg.norm(e1)
+    e2 = np.cross(axis, e1)
+    for i, p in enumerate(stations_mm):
+        idx = tree.query_ball_point(p, reach_mm)
+        if len(idx) < 6:
+            continue
+        d = surf_mm[idx] - p
+        d = d[np.abs(d @ axis) < 0.6]
+        if len(d) < 6:
+            continue
+        ang = np.arctan2(d @ e2, d @ e1)
+        sectors = np.unique(np.floor((ang + math.pi) / (math.pi / 4.0)).astype(int) % 8)
+        out[i] = len(sectors) >= 6
+    return out
+
+
+def bodies_along_bolt(bolt: BoltSpec, surfaces: dict[str, tuple[Any, np.ndarray]]) -> list[tuple[str, float, float]]:
+    """Ordered ``(body, s_enter_mm, s_exit_mm)`` runs of the bodies a bolt passes through, head first."""
+    head, tip = np.asarray(bolt.head_mm), np.asarray(bolt.tip_mm)
+    length = float(np.linalg.norm(tip - head))
+    axis = (tip - head) / max(length, 1e-9)
+    s = np.arange(0.25, length, 0.5)
+    stations = head[None, :] + s[:, None] * axis[None, :]
+    reach = 0.5 * bolt.d_mm + 1.3
+    runs: list[tuple[str, float, float]] = []
+    for name, (tree, surf) in surfaces.items():
+        cov = _coverage_along_axis(tree, surf, stations, axis, reach)
+        if not cov.any():
+            continue
+        idx = np.flatnonzero(cov)
+        start = prev = idx[0]
+        for j in idx[1:]:
+            if j - prev > 3:  # gap of more than 1.5 mm: a second, separate run through this body
+                runs.append((name, float(s[start]), float(s[prev])))
+                start = j
+            prev = j
+        runs.append((name, float(s[start]), float(s[prev])))
+    runs = [r for r in runs if r[2] - r[1] >= 1.0]
+    return sorted(runs, key=lambda r: r[1])
+
+
+# ---------------------------------------------------------------------------
+# Assembly
+# ---------------------------------------------------------------------------
+
+
+def _skew(r: np.ndarray) -> np.ndarray:
+    return np.array([[0.0, -r[2], r[1]], [r[2], 0.0, -r[0]], [-r[1], r[0], 0.0]])
+
+
+class _Model:
+    """Global DOF bookkeeping: 3 DOF per mesh node, then 6 DOF per rigid port."""
+
+    def __init__(self) -> None:
+        self.points_mm: list[np.ndarray] = []
+        self.offsets: dict[str, tuple[int, int]] = {}
+        self.blocks: list[tuple[np.ndarray, np.ndarray]] = []  # (dofs, dense K block)
+        self.n_nodes = 0
+        self.ports: dict[str, RigidPort] = {}
+        self.port_index: dict[str, int] = {}
+        self.links: list[tuple[str, str]] = []
+        self._coords: np.ndarray | None = None
+        self.surfaces: dict[str, tuple[Any, np.ndarray]] = {}
+        self.gap_tol_mm = 1.0
+        self.node_area: dict[str, np.ndarray] = {}
+
+    def add_body(self, name: str, pts_mm: np.ndarray) -> None:
+        self.offsets[name] = (self.n_nodes, self.n_nodes + len(pts_mm))
+        self.points_mm.append(pts_mm)
+        self.n_nodes += len(pts_mm)
+
+    def add_port(self, port: RigidPort) -> None:
+        self.port_index[port.name] = len(self.ports)
+        self.ports[port.name] = port
+
+    @property
+    def coords_mm(self) -> np.ndarray:
+        if self._coords is None or len(self._coords) != self.n_nodes:
+            self._coords = np.vstack(self.points_mm)
+        return self._coords
+
+    def port_dofs(self, name: str) -> np.ndarray:
+        return 3 * self.n_nodes + 6 * self.port_index[name] + np.arange(6)
+
+    def _touches(self, pts_mm: np.ndarray, mate: str) -> np.ndarray:
+        """True for points that lie on the surface ``mate`` presents to them (a body or a rigid port)."""
+        if mate in self.ports:
+            box = self.ports[mate].box_mm
+            return np.all(
+                [(pts_mm[:, i] >= lo - 0.3) & (pts_mm[:, i] <= hi + 0.3) for i, (lo, hi) in enumerate(box)], axis=0
+            )
+        tree, _ = self.surfaces[mate]
+        dist, _ = tree.query(pts_mm)
+        return dist <= self.gap_tol_mm
+
+    def anchor(
+        self,
+        owner: str,
+        point_mm: np.ndarray,
+        axis: np.ndarray,
+        radius_mm: float,
+        axial_tol_mm: float,
+        mate: str | None = None,
+    ) -> tuple[np.ndarray, np.ndarray] | None:
+        """``(dofs, T)`` with ``T`` (6 x n) giving the 6-DOF motion at ``point_mm`` of ``owner``.
+
+        With ``mate`` the anchor is a contact patch: only nodes that actually lie against that
+        body or port count. Without it every node in the cylinder counts (bolt head, thread).
+        """
+        if owner in self.ports:
+            r = (np.asarray(point_mm) - np.asarray(self.ports[owner].vp_mm)) * 1e-3
+            T = np.eye(6)
+            T[:3, 3:] = -_skew(r)
+            return self.port_dofs(owner), T
+        lo, hi = self.offsets[owner]
+        pts = self.coords_mm[lo:hi]
+        d = pts - np.asarray(point_mm)[None, :]
+        ax = d @ axis
+        rad = np.linalg.norm(d - np.outer(ax, axis), axis=1)
+        touching = self._touches(pts, mate) if mate is not None else np.ones(len(pts), dtype=bool)
+        area = self.node_area.get(owner) if mate is not None else None
+        if area is not None:
+            touching = touching & (area > 0.0)  # a contact patch is made of surface nodes
+        for grow in (1.0, 1.5, 2.25):
+            sel = np.flatnonzero(touching & (rad <= radius_mm * grow) & (np.abs(ax) <= axial_tol_mm * grow))
+            if len(sel) >= 6:
+                R_u = virtual_point_transform(pts[sel] * 1e-3, np.asarray(point_mm) * 1e-3)
+                if np.linalg.matrix_rank(R_u, tol=1e-9) == 6:
+                    nodes = lo + sel
+                    dofs = (3 * nodes[:, None] + np.arange(3)[None, :]).ravel()
+                    # uniform contact pressure: weight each node by the surface area it carries
+                    weights = area[sel] if area is not None else None
+                    return dofs, virtual_point_filter_rbe3(R_u, weights=weights)
+        return None
+
+    def connect(self, a: tuple[np.ndarray, np.ndarray], b: tuple[np.ndarray, np.ndarray], k6: np.ndarray) -> None:
+        """6-DOF spring between two anchors: ``K += G^T k G`` with ``G = [T_a, -T_b]``."""
+        G = np.hstack([a[1], -b[1]])
+        self.blocks.append((np.concatenate([a[0], b[0]]), G.T @ k6 @ G))
+
+    def connect_beam(self, a: tuple[np.ndarray, np.ndarray], b: tuple[np.ndarray, np.ndarray], k12: np.ndarray) -> None:
+        na, nb = a[1].shape[1], b[1].shape[1]
+        G = np.zeros((12, na + nb))
+        G[:6, :na] = a[1]
+        G[6:, na:] = b[1]
+        self.blocks.append((np.concatenate([a[0], b[0]]), G.T @ k12 @ G))
+
+
+def _port_for_point(ports: list[RigidPort], point_mm: np.ndarray, margin_mm: float = 0.5) -> str | None:
+    for p in ports:
+        if all(lo - margin_mm <= float(point_mm[i]) <= hi + margin_mm for i, (lo, hi) in enumerate(p.box_mm)):
+            return p.name
+    return None
+
+
+def build_explicit_assembly(
+    bodies: list[PrintedBody],
+    bolts: list[BoltSpec],
+    ports: list[RigidPort],
+    mesh_size_mm: float = 3.0,
+    joint: JointInputs | None = None,
+    n_modes: int = 6,
+    name: str = "explicit_assembly",
+) -> ExplicitAssemblyResult:
+    """Mesh the bodies, join them at the bolts, and reduce to a two-port superelement."""
+    from scipy import sparse
+    from scipy.spatial import cKDTree
+
+    from printsim.cad_assets.baker import _compute_mass_com_inertia
+
+    if len(ports) != 2:
+        raise ValueError("exactly two rigid ports are required")
+    joint = joint or JointInputs()
+    voxel_mm = float(np.clip(mesh_size_mm * 0.62, 0.75, 3.20))
+    snap = tuple(p.vp_mm for p in ports)
+
+    model = _Model()
+    K_parts, M_parts, body_report = [], [], {}
+    body_data: list[dict[str, Any]] = []
+    surfaces: dict[str, tuple[Any, np.ndarray]] = {}
+    for body in bodies:
+        pts_mm, tets, D_el, rho_el, f = mesh_printed_body(body, mesh_size_mm, snap_coords_mm=snap)
+        K_b, M_b = assemble_tet4(pts_mm * 1e-3, tets, D_el, rho_el)
+        model.add_body(body.name, pts_mm)
+        model.node_area[body.name] = boundary_node_areas(pts_mm, tets)
+        K_parts.append(K_b)
+        M_parts.append(M_b)
+        body_data.append(
+            {"name": body.name, "material_id": body.material_id, "points_m": pts_mm * 1e-3, "tets": tets,
+             "D_el": D_el, "K": K_b, "M": M_b}
+        )
+        surf = _surface_samples_mm(body.mesh_mm)
+        surfaces[body.name] = (cKDTree(surf), surf)
+        mass_g = float(M_b.sum() / 3.0 * 1e3)
+        body_report[body.name] = {
+            "nodes": int(len(pts_mm)),
+            "elements": int(len(tets)),
+            "skin_volume_fraction": round(float(f.mean()), 3),
+            "printed_mass_g": round(mass_g, 2),
+            "solid_mass_g": round(float(get_material(body.material_id).density_kg_m3 * body.mesh_mm.volume * 1e-6), 2),
+        }
+    for port in ports:
+        model.add_port(port)
+    model.surfaces = surfaces
+    model.gap_tol_mm = voxel_mm
+
+    nu_printed = float(get_material(bodies[0].material_id).poisson_ratio)
+    joint_report: list[dict[str, Any]] = []
+    for bolt in bolts:
+        head, tip = np.asarray(bolt.head_mm, dtype=float), np.asarray(bolt.tip_mm, dtype=float)
+        length = float(np.linalg.norm(tip - head))
+        axis = (tip - head) / max(length, 1e-9)
+        runs = bodies_along_bolt(bolt, surfaces)
+        tip_port = _port_for_point(ports, tip)
+        if not runs:
+            joint_report.append({"bolt": bolt.name, "skipped": "passes through no printed body"})
+            continue
+
+        preload = joint.preload_n(bolt.d_mm)
+        stack: list[tuple[str, float, float]] = list(runs)
+        entry: dict[str, Any] = {"bolt": bolt.name, "d_mm": bolt.d_mm, "preload_n": round(preload, 0), "stack": [r[0] for r in runs], "contacts": []}
+
+        # 1. contact patches between consecutive clamped bodies, and against the port if it threads into one
+        interfaces: list[tuple[str, str, float]] = []
+        for (a, _, a_out), (b, b_in, _) in zip(stack[:-1], stack[1:]):
+            if a != b and b_in - a_out <= 2.0 * voxel_mm:
+                interfaces.append((a, b, 0.5 * (a_out + b_in)))
+        if tip_port is not None:
+            interfaces.append((stack[-1][0], tip_port, stack[-1][2] + 0.25))
+        for a, b, s_c in interfaces:
+            x_c = head + s_c * axis
+            r_cone = min(pressure_cone_radius_m(bolt.bearing_d_mm * 1e-3, s_c * 1e-3) * 1e3, 2.0 * bolt.bearing_d_mm)
+            sig_a = joint.printed_roughness_m
+            sig_b = joint.metal_roughness_m if b in model.ports else joint.printed_roughness_m
+            k_local = contact_patch_stiffness(
+                preload, combined_roughness_m(sig_a, sig_b), nu_printed, r_cone * 1e-3, 0.5 * bolt.d_mm * 1e-3
+            )
+            anc_a = model.anchor(a, x_c, axis, r_cone, voxel_mm, mate=b)
+            anc_b = model.anchor(b, x_c, axis, r_cone, voxel_mm, mate=a)
+            if anc_a is None or anc_b is None:
+                entry["contacts"].append({"between": [a, b], "skipped": "no mesh nodes in the clamped zone"})
+                continue
+            model.connect(anc_a, anc_b, rotate_6dof_to_global(k_local, axis))
+            model.links.append((a, b))
+            entry["contacts"].append({"between": [a, b], "s_mm": round(s_c, 1), "cone_radius_mm": round(r_cone, 2), "k_normal_n_per_mm": round(float(k_local[2, 2]) * 1e-3, 0)})
+
+        # 2. the steel shank, from the bearing face under the head to the thread engagement
+        head_owner = stack[0][0]
+        x_head = head + stack[0][1] * axis
+        thread_owner = tip_port if tip_port is not None else stack[-1][0]
+        x_thread = tip if tip_port is not None else head + stack[-1][2] * axis
+        free_len = float(np.linalg.norm(x_thread - x_head))
+        if joint.include_shanks and (thread_owner != head_owner or len(stack) > 1):
+            anc_h = model.anchor(head_owner, x_head, axis, 0.5 * bolt.bearing_d_mm + 0.5 * voxel_mm, voxel_mm)
+            anc_t = model.anchor(thread_owner, x_thread, axis, 1.5 * bolt.d_mm + 0.5 * voxel_mm, 1.5 * voxel_mm)
+            if anc_h is not None and anc_t is not None and free_len > 1.0:
+                k12 = rotate_6dof_to_global(bolt_beam_stiffness(free_len * 1e-3, bolt.d_mm * 1e-3), axis)
+                model.connect_beam(anc_h, anc_t, k12)
+                model.links.append((head_owner, thread_owner))
+                entry["shank"] = {"from": head_owner, "to": thread_owner, "length_mm": round(free_len, 1)}
+            else:
+                entry["shank"] = {"skipped": "no mesh nodes at the head or thread"}
+        joint_report.append(entry)
+
+    # Bodies that no joint ties to the ports would leave the model singular: keep only the connected set
+    parent = {n: n for n in list(model.offsets) + list(model.ports)}
+
+    def find(n: str) -> str:
+        while parent[n] != n:
+            parent[n] = parent[parent[n]]
+            n = parent[n]
+        return n
+
+    for a, b in model.links:
+        parent[find(a)] = find(b)
+    root = find(ports[0].name)
+    if find(ports[1].name) != root:
+        lines = []
+        for j in joint_report:
+            if "skipped" in j:
+                lines.append(f"{j['bolt']}: {j['skipped']}")
+            else:
+                made = [c["between"] for c in j["contacts"] if "k_normal_n_per_mm" in c]
+                lines.append(f"{j['bolt']}: stack={j['stack']} contacts={made} shank={j.get('shank')}")
+        raise RuntimeError(
+            "the two ports are not connected through any chain of bolted joints.\n  "
+            + "\n  ".join(lines)
+        )
+    floating = [n for n in model.offsets if find(n) != root]
+
+    n_part_dofs = 3 * model.n_nodes
+    n_dof = n_part_dofs + 12
+    port_zero = sparse.csr_matrix((12, 12))
+    K = sparse.block_diag([*K_parts, port_zero], format="csr")
+    M = sparse.block_diag(M_parts, format="csr")
+    rows, cols, vals = [], [], []
+    for dofs, block in model.blocks:
+        rr, cc = np.meshgrid(dofs, dofs, indexing="ij")
+        rows.append(rr.ravel())
+        cols.append(cc.ravel())
+        vals.append(block.ravel())
+    if rows:
+        K = K + sparse.coo_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))), shape=(n_dof, n_dof)).tocsr()
+    M_full = sparse.block_diag([M, port_zero], format="csr")
+
+    keep = np.ones(n_dof, dtype=bool)
+    for name_f in floating:
+        lo, hi = model.offsets[name_f]
+        keep[3 * lo : 3 * hi] = False
+    keep_idx = np.flatnonzero(keep)
+    K_red = K[keep_idx][:, keep_idx]
+    M_red = M_full[keep_idx][:, keep_idx]
+    boundary = np.arange(len(keep_idx) - 12, len(keep_idx))
+
+    se = condense_craig_bampton(K_red, M_red, boundary_dofs=boundary, n_modes=n_modes, name=name)
+
+    mass_kg, com_m, inertia = _compute_mass_com_inertia(M, model.coords_mm * 1e-3)
+
+    # Static constraint modes on every DOF (bodies no bolt ties in stay at zero), then the per-part
+    # recovery operators the Studio's part view uses. The bolted joints are a part of their own so the
+    # parts' boundary stiffnesses still sum to the superelement's.
+    Psi_full = np.zeros((n_dof, 12), dtype=float)
+    Psi_full[keep_idx, :] = np.asarray(se.T_cb[:, :12], dtype=float)
+    # A body no bolt ties in carries no load; let it ride rigidly with Port 0 so a rigid motion of the
+    # whole assembly still recovers zero strain and zero elastic deflection in it.
+    p0_m = np.asarray(ports[0].vp_mm, dtype=float) * 1e-3
+    for name_f in floating:
+        lo, hi = model.offsets[name_f]
+        r = model.coords_mm[lo:hi] * 1e-3 - p0_m[None, :]
+        rows = np.zeros((hi - lo, 3, 12), dtype=float)
+        rows[:, :, 0:3] = np.eye(3)[None, :, :]
+        rows[:, 0, 4], rows[:, 0, 5] = r[:, 2], -r[:, 1]
+        rows[:, 1, 3], rows[:, 1, 5] = -r[:, 2], r[:, 0]
+        rows[:, 2, 3], rows[:, 2, 4] = r[:, 1], -r[:, 0]
+        Psi_full[3 * lo : 3 * hi, :] = rows.reshape(-1, 12)
+    K_joints = K - sparse.block_diag([*K_parts, port_zero], format="csr")
+    bolt_points_m = np.array(
+        [0.5 * (np.asarray(b.head_mm) + np.asarray(b.tip_mm)) * 1e-3 for b in bolts] or [[0.0, 0.0, 0.0]]
+    )
+    subpart_npz, manifest_subparts = _subpart_recovery(
+        body_data, model.offsets, Psi_full, np.asarray(ports[0].vp_mm, dtype=float) * 1e-3, K_joints, bolt_points_m
+    )
+    report = {
+        "bodies": body_report,
+        "floating_bodies_excluded_from_stiffness": floating,
+        "joints": joint_report,
+        "inputs": {
+            "mesh_size_mm": mesh_size_mm,
+            "m3_torque_nm": joint.torque_nm_per_m3,
+            "m3_preload_n": round(joint.preload_n(3.0), 0),
+            "printed_roughness_um": round(joint.printed_roughness_m * 1e6, 3),
+            "metal_roughness_um": round(joint.metal_roughness_m * 1e6, 3),
+            "rough_contact_gamma": ROUGH_CONTACT_GAMMA,
+        },
+    }
+    return ExplicitAssemblyResult(
+        K_cb=np.asarray(se.K_cb, dtype=float),
+        M_cb=np.asarray(se.M_cb, dtype=float),
+        fixed_interface_freqs_hz=[float(x) for x in se.fixed_interface_freqs_hz],
+        port_coords_m=np.vstack([np.asarray(p.vp_mm, dtype=float) * 1e-3 for p in ports]),
+        mass_kg=float(mass_kg),
+        com_m=np.asarray(com_m, dtype=float),
+        inertia_kg_m2=np.asarray(inertia, dtype=float),
+        report=report,
+        subpart_npz=subpart_npz,
+        manifest_subparts=manifest_subparts,
+    )
+
+
+def _subpart_recovery(
+    body_data: list[dict[str, Any]],
+    offsets: dict[str, tuple[int, int]],
+    Psi_full: np.ndarray,
+    port0_vp_m: np.ndarray,
+    K_joints: Any,
+    bolt_points_m: np.ndarray,
+) -> tuple[dict[str, np.ndarray], list[dict[str, Any]]]:
+    """Boundary-to-part recovery operators in the layout ``registry.SubpartRecoveryData`` reads.
+
+    One part per printed body, plus ``bolted_joints`` carrying the strain energy of the contact
+    patches and bolt shanks.
+    """
+    q_probes = np.zeros((12, 3), dtype=float)
+    q_probes[6, 0] = q_probes[7, 1] = q_probes[8, 2] = 1e-4  # 0.1 mm at Port 1 along X, Y, Z
+    n_total_el = sum(len(b["tets"]) for b in body_data)
+
+    def minus_port0_rigid(op: np.ndarray, point_m: np.ndarray) -> np.ndarray:
+        rx, ry, rz = (float(v) for v in (point_m - port0_vp_m))
+        out = op.copy()
+        out[:, 0:3] -= np.eye(3)
+        out[:, 3:6] -= np.array([[0.0, rz, -ry], [-rz, 0.0, rx], [ry, -rx, 0.0]])
+        return out
+
+    names, mats, masses, coms, K_list, M_list, disp_ops, stress_ops = [], [], [], [], [], [], [], []
+    f_pts, f_disp, f_stress, f_idx = [], [], [], []
+    manifest_subparts: list[dict[str, Any]] = []
+    for part_idx, b in enumerate(body_data):
+        lo, hi = offsets[b["name"]]
+        Psi_p = Psi_full[3 * lo : 3 * hi, :]
+        K_bb = Psi_p.T @ (b["K"] @ Psi_p)
+        M_bb = Psi_p.T @ (b["M"] @ Psi_p)
+        pts = b["points_m"]
+        node_mass = np.asarray(b["M"].sum(axis=1)).ravel()[0::3]
+        mass = max(float(node_mass.sum()), 1e-9)
+        com = (node_mass[:, None] * pts).sum(axis=0) / mass
+
+        psi_nodes = Psi_p.reshape(-1, 3, 12)
+        mags = np.linalg.norm(np.einsum("kij,jp->kip", psi_nodes, q_probes), axis=(1, 2))
+        i95 = int(np.argsort(mags)[min(len(mags) - 1, int(0.95 * (len(mags) - 1)))])
+        disp_op = minus_port0_rigid(psi_nodes[i95], pts[i95])
+
+        tets = b["tets"]
+        sample = np.arange(len(tets))[:: max(1, len(tets) // 2000)]
+        B, _ = tet4_strain_matrices(pts, tets[sample])
+        Psi_e = Psi_p[_element_dofs(tets[sample])]  # (S, 12, 12)
+        s_ops = np.einsum("sij,sjk,skl->sil", b["D_el"][sample], B, Psi_e, optimize=True)  # (S, 6, 12)
+        sig = np.einsum("sil,lp->sip", s_ops, q_probes)  # (S, 6, 3)
+        vm2 = 0.5 * ((sig[:, 0] - sig[:, 1]) ** 2 + (sig[:, 1] - sig[:, 2]) ** 2 + (sig[:, 2] - sig[:, 0]) ** 2) + 3.0 * (
+            sig[:, 3] ** 2 + sig[:, 4] ** 2 + sig[:, 5] ** 2
+        )
+        vm = np.sqrt(np.maximum(vm2, 0.0)).max(axis=1)
+        s95 = int(np.argsort(vm)[min(len(vm) - 1, int(0.95 * (len(vm) - 1)))])
+
+        centroids = pts[tets[sample]].mean(axis=1)
+        k_target = min(len(sample), max(16, min(64, int(round(180.0 * len(tets) / max(n_total_el, 1))))))
+        chosen = [s95]
+        min_d2 = np.sum((centroids - centroids[s95]) ** 2, axis=1)
+        for _ in range(1, k_target):
+            nxt = int(np.argmax(min_d2))
+            if min_d2[nxt] <= 1e-12:
+                break
+            chosen.append(nxt)
+            np.minimum(min_d2, np.sum((centroids - centroids[nxt]) ** 2, axis=1), out=min_d2)
+        for loc in chosen:
+            tn = tets[sample[loc]]
+            psi_c = psi_nodes[tn].mean(axis=0)
+            f_pts.append(centroids[loc])
+            f_disp.append(minus_port0_rigid(psi_c, centroids[loc]))
+            f_stress.append(s_ops[loc])
+            f_idx.append(part_idx)
+
+        names.append(b["name"])
+        mats.append(b["material_id"])
+        masses.append(mass)
+        coms.append(com)
+        K_list.append(0.5 * (K_bb + K_bb.T))
+        M_list.append(0.5 * (M_bb + M_bb.T))
+        disp_ops.append(disp_op)
+        stress_ops.append(s_ops[s95])
+        manifest_subparts.append(
+            {"id": b["name"], "name": b["name"].replace("_", " ").title(), "material_id": b["material_id"],
+             "mass_g": round(mass * 1e3, 2), "com_mm": [round(float(v) * 1e3, 2) for v in com], "num_elements": int(len(tets))}
+        )
+
+    K_j_bb = Psi_full.T @ (K_joints @ Psi_full)
+    names.append("bolted_joints")
+    mats.append("steel_4140")
+    masses.append(1e-9)
+    coms.append(bolt_points_m.mean(axis=0))
+    K_list.append(0.5 * (K_j_bb + K_j_bb.T))
+    M_list.append(np.zeros((12, 12)))
+    disp_ops.append(np.zeros((3, 12)))
+    stress_ops.append(np.zeros((6, 12)))
+    manifest_subparts.append(
+        {"id": "bolted_joints", "name": "Bolted Joints", "material_id": "steel_4140", "mass_g": 0.0,
+         "com_mm": [round(float(v) * 1e3, 2) for v in bolt_points_m.mean(axis=0)], "num_elements": 0}
+    )
+
+    npz = {
+        "subpart_names": np.asarray(names, dtype="<U64"),
+        "subpart_materials": np.asarray(mats, dtype="<U64"),
+        "subpart_mass_kg": np.asarray(masses, dtype=np.float64),
+        "subpart_com_m": np.asarray(coms, dtype=np.float64),
+        "subpart_K_bb": np.asarray(K_list, dtype=np.float64),
+        "subpart_M_bb": np.asarray(M_list, dtype=np.float64),
+        "subpart_disp_op": np.asarray(disp_ops, dtype=np.float64),
+        "subpart_stress_op": np.asarray(stress_ops, dtype=np.float64),
+        "field_points_m": np.asarray(f_pts, dtype=np.float32),
+        "field_disp_op": np.asarray(f_disp, dtype=np.float32),
+        "field_stress_op": np.asarray(f_stress, dtype=np.float32),
+        "field_subpart_idx": np.asarray(f_idx, dtype=np.int16),
+    }
+    return npz, manifest_subparts
+
+
+def write_explicit_bundle(
+    result: ExplicitAssemblyResult,
+    asset_dir: Path,
+    base_manifest: dict[str, Any],
+    visual_glb: Path | None = None,
+) -> dict[str, Any]:
+    """Write ``manifest.json`` + ``superelement.npz`` (+ ``visual.glb``) for an explicit-joint asset."""
+    import shutil
+
+    from printsim.cad_assets.baker import _verify_and_extract_tip_stiffness
+
+    asset_dir.mkdir(parents=True, exist_ok=True)
+    rigid_max_hz, K_bb, port_k, port_kr = _verify_and_extract_tip_stiffness(result.K_cb, result.M_cb)
+    manifest = dict(base_manifest)
+    manifest.pop("is_unibody", None)
+    manifest.pop("multi_piece_bolted", None)
+    manifest.pop("interface_mode", None)
+    manifest["subparts"] = result.manifest_subparts
+    manifest.update(
+        {
+            "baked_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "joint_model": "explicit",
+            "element_type": "Tet4",
+            "num_elements": int(sum(b["elements"] for b in result.report["bodies"].values())),
+            "num_vertices": int(sum(b["nodes"] for b in result.report["bodies"].values())),
+            "num_dofs": int(3 * sum(b["nodes"] for b in result.report["bodies"].values())),
+            "n_boundary_dofs": 12,
+            "n_internal_modes": int(result.K_cb.shape[0] - 12),
+            "rigid_body_max_freq_hz": round(float(rigid_max_hz), 6),
+            "mass_kg": round(float(result.mass_kg), 6),
+            "com_mm": [round(float(v) * 1e3, 4) for v in result.com_m],
+            "port_stiffness_n_per_mm": port_k,
+            "port_rot_stiffness_nm_per_rad": port_kr,
+            "fixed_interface_freqs_hz": [round(float(f), 2) for f in result.fixed_interface_freqs_hz],
+            "explicit_joint_report": result.report,
+        }
+    )
+    (asset_dir / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    np.savez(
+        asset_dir / "superelement.npz",
+        K_cb=result.K_cb,
+        M_cb=result.M_cb,
+        K_bb=np.asarray(K_bb, dtype=np.float64),
+        port_coords_m=result.port_coords_m,
+        fixed_interface_freqs_hz=np.asarray(result.fixed_interface_freqs_hz, dtype=np.float64),
+        com_m=result.com_m,
+        inertia_kg_m2=result.inertia_kg_m2,
+        **result.subpart_npz,
+    )
+    target_glb = asset_dir / "visual.glb"
+    if visual_glb is not None and Path(visual_glb).is_file() and Path(visual_glb).resolve() != target_glb.resolve():
+        shutil.copyfile(visual_glb, target_glb)
+    return manifest
+
+
+__all__ = [
+    "BoltSpec",
+    "ExplicitAssemblyResult",
+    "JointInputs",
+    "PrintedBody",
+    "RigidPort",
+    "assemble_tet4",
+    "bodies_along_bolt",
+    "boundary_node_areas",
+    "bolt_from_vertices",
+    "build_explicit_assembly",
+    "mesh_printed_body",
+    "write_explicit_bundle",
+]

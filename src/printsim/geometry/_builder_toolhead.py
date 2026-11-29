@@ -741,8 +741,12 @@ def _inject_cad_toolhead_superelements(model: AssemblyModel) -> None:
                 and not bool(asset_th.manifest.get("multi_piece_bolted", False))
             )
             is_split_carriage = is_split_carriage_cad_manifest(asset_th.manifest)
-            if is_split_carriage or (
-                is_unibody_manifest and bool(asset_th.manifest.get("is_fdm_anisotropic", False))
+            # An asset baked by cad_assets.explicit_assembly already models its print structure,
+            # bolts and contact faces, so none of the scalar corrections below apply to it.
+            has_explicit_joints = str(asset_th.manifest.get("joint_model") or "") == "explicit"
+            if not has_explicit_joints and (
+                is_split_carriage
+                or (is_unibody_manifest and bool(asset_th.manifest.get("is_fdm_anisotropic", False)))
             ):
                 if is_unibody_manifest:
                     clamshell_mult = (
@@ -836,7 +840,9 @@ def _inject_cad_toolhead_superelements(model: AssemblyModel) -> None:
             # Keep bulk toolhead_mount stiffness invariant to hotend brace toggles so removing
             # a hotend brace increases hotend whip rather than softening the whole toolhead body!
             has_elevated_hotend_port = (
-                dp_cad_th is not None and float(dp_cad_th[2] - dp_asm_th[2]) > 0.015
+                not has_explicit_joints
+                and dp_cad_th is not None
+                and float(dp_cad_th[2] - dp_asm_th[2]) > 0.015
             )
             c_pre_scale = (
                 np.array([1.0, 1.0, 1.0, 1.0 / 3.2, 1.0 / 3.2, 1.0], dtype=float)

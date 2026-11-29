@@ -778,10 +778,10 @@ def bake_archetype_cpap() -> Any:
 
     # Port 0: MGN12H 4x M3 front carriage face (Y=0.0, X=+-10, Z=+-10)
     # Port 1: Rapido/UHF hotend top mounting flange shelf inside rapido_mount (0.0, -21.7, +13.5)
-    # Both faces are clamped against metal (steel MGN12H block, hotend top flange), which printed
-    # PPA-CF cannot warp, so the patches are rigid (RBE2) and take only the surface layer of nodes.
-    # With the baker's default warping patches the hotend shelf rotated locally: body stiffness at
-    # the nozzle read 123 N/mm and shaper X 118 Hz on a Monolith AWD 300 (docs/CAD_AND_FEA_PITFALLS.md §1H).
+    # This fused, single-body bake supplies visual.glb and the datums only. Its superelement is
+    # replaced at the end of this function by bake_archetype_explicit (separate printed bodies, CAD
+    # screws, contact patches; docs/CAD_AND_FEA_PITFALLS.md §1I), so the patch settings here do not
+    # reach the shipped asset.
     port0_mm = (0.0, 0.0, 0.0)
     port1_mm = (0.0, -21.7, 13.5)
 
@@ -832,6 +832,11 @@ def bake_archetype_cpap() -> Any:
         visual_parts=visual_parts,
     )
     _print_result("archetype_cpap", res, time.perf_counter() - t0)
+    # Structural part: replace the fused superelement written above with the bolted-body model
+    # (print structure, bolts, contact patches). The fused bake above supplies visual.glb only.
+    import bake_archetype_explicit
+
+    bake_archetype_explicit.bake()
     return res
 
 

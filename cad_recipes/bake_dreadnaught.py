@@ -209,12 +209,12 @@ def main() -> None:
     print(f"  structural bounds (mm): min={np.round(bmin, 2)} max={np.round(bmax, 2)} | port1={PORT1_MM}")
     print(f"  dropped {len(dropped)} solids: {sorted(set(dropped))[:6]}")
 
-    # Both ports are clamped against metal: Port 0 is the core's seat face on the steel MGN12H block
-    # (4x M3), Port 1 the seat face under the hotend's top flange (4x M3). Printed PET-CF is far
-    # softer than either, so the patches are held rigid (interface_mode="rbe2") and limited to the
-    # surface layer of nodes on the contact face. With warping patches (the baker's default) the
-    # small seat rotates locally and the toolhead reads 1.6-2.0x too soft at the hotend seat.
-    # Port 0 stops short of the pocket floor so it stays clear of the Port 1 patch below it (§1G).
+    # This fused, single-body bake supplies visual.glb, the datums and the attribution only. Its
+    # superelement is replaced further down by bake_dreadnaught_explicit (separate printed bodies,
+    # CAD screws, contact patches), so the patch settings here do not reach the shipped asset.
+    # Port 0 is the core's seat face on the steel MGN12H block (4x M3), Port 1 the seat face under
+    # the hotend's top flange (4x M3). Port 0 stops short of the pocket floor so it stays clear of
+    # the Port 1 patch below it (§1G).
     spec = BakedAssetSpec(
         category="toolheads",
         asset_id="dreadnaught_cpap",
@@ -270,11 +270,8 @@ def main() -> None:
         ],
         visual_parts=visual_parts,
     )
-    # Both ports sit on the single-piece core, so the load path has no bolted seam: one-piece printed
-    # treatment (0.55x), as for Trinity. The mesh also fuses the bolted-in nut holder, belt clamps,
-    # ducts and braces, which keeps the chassis mass and centre of mass right; with rigid patches
-    # they change the machine-level result by 2-3 % (core only: 125.2 / 86.8 Hz vs 127.3 / 89.3 Hz
-    # shaper X/Y on a Monolith AWD 300 with a Sherpa).
+    # Placeholder flags for the fused bake; write_explicit_bundle() removes them and sets
+    # joint_model = "explicit", which makes the builder skip every printed/bolted knockdown factor.
     manifest: dict[str, Any] = res.manifest
     manifest["is_unibody"] = True
     manifest.pop("multi_piece_bolted", None)
@@ -285,6 +282,12 @@ def main() -> None:
     (res.asset_dir / "ATTRIBUTION.md").write_text(ATTRIBUTION_MD, encoding="utf-8")
     (res.asset_dir / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
+    # Structural part: replace the fused superelement written above with the bolted-body model
+    # (print structure, bolts, contact patches). The fused bake above supplies visual.glb only.
+    import bake_dreadnaught_explicit
+
+    manifest = bake_dreadnaught_explicit.bake()
+
     clear_asset_cache()
     qa = verify_baked_asset("toolheads", "dreadnaught_cpap")
     print(f"Baked dreadnaught_cpap in {time.perf_counter() - t0:.1f}s | QA passed={qa.passed}")
@@ -292,7 +295,7 @@ def main() -> None:
     print(f"  k_t={manifest['port_stiffness_n_per_mm']}")
     print(f"  k_r={manifest['port_rot_stiffness_nm_per_rad']}")
     print(
-        f"  mass={manifest['mass_kg'] * 1000:.1f} g (solid reference) | com_mm={manifest['com_mm']} | "
+        f"  mass={manifest['mass_kg'] * 1000:.1f} g (as printed: skin + infill) | com_mm={manifest['com_mm']} | "
         f"rigid_max={manifest['rigid_body_max_freq_hz']:.4f} Hz | elems={manifest['num_elements']}"
     )
 
