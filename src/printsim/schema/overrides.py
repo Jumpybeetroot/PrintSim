@@ -2585,7 +2585,12 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
                 "shaker dynamics (unilateral tension-only branches + Beikmann–Perkins–Ulsoy transverse whip), & "
                 "upstream Klipper shaper_defs.py convolution math."
             ),
-            caveat="Solver & shaper math are exact for the assembled model; real print ringing inherits upstream structural/belt estimates.",
+            caveat=(
+                "Solver & shaper math are exact for the assembled model; real print ringing inherits upstream structural/belt estimates. "
+                "Frame damping is a calibrated ratio: the per-mode strain-energy budget (modal_fea.strain_energy_damping) shows that "
+                "measured material and contact loss factors account for only a small part of it, because bolted-joint and "
+                "panel-fastener losses have no per-joint measurement."
+            ),
         ),
     ]
 

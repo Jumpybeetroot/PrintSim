@@ -48,6 +48,11 @@ from printsim.fea.klipper_shaper import (
     synthesize_axis_psd,
 )
 from printsim.fea.shell_mitc4 import fastener_spring_matrices, mitc4_shell_matrices
+from printsim.fea.strain_energy_damping import (
+    build_damping_element_models,
+    mode_damping_budget,
+    summarize_against_calibrated,
+)
 from printsim.fea.solver import classify_part_group
 from printsim.geometry.builder import AssemblyModel
 from printsim.kinematics.solvers import (
@@ -117,6 +122,9 @@ class ModeShape:
     toolhead_part_flex: list[dict] = field(default_factory=list)
     toolhead_mode_fields: dict[str, dict] = field(default_factory=dict)
     mode_part_fields: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Damping accounted for by PrintDB measured loss factors, weighted by this mode's strain energy
+    # (fea/strain_energy_damping.py). Reported beside the calibrated frame damping, not instead of it.
+    damping_budget: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -162,6 +170,8 @@ class ModalResult:
     raw_eigen_freqs_hz: tuple[float, ...] = ()
     mounting_dynamics: dict | None = None
     belt_dynamics: dict | None = None
+    # Strain-energy damping budget of the primary limiting mode versus the calibrated frame damping
+    strain_energy_damping: dict | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -176,6 +186,7 @@ class ModalResult:
             "adxl_vs_nozzle_diagnostic": self.adxl_vs_nozzle_diagnostic,
             "mounting_dynamics": self.mounting_dynamics,
             "belt_dynamics": self.belt_dynamics,
+            "strain_energy_damping": self.strain_energy_damping,
             "shaper_x": _shaper_dict(self.shaper_x) if self.shaper_x else None,
             "shaper_y": _shaper_dict(self.shaper_y) if self.shaper_y else None,
             "shaper_graphs": {
@@ -211,6 +222,7 @@ class ModalResult:
                     "toolhead_part_flex": m.toolhead_part_flex,
                     "toolhead_mode_fields": m.toolhead_mode_fields,
                     "mode_part_fields": m.mode_part_fields,
+                    "damping_budget": m.damping_budget,
                 }
                 for m in self.modes
             ],
@@ -3460,8 +3472,10 @@ def solve_modal_fea(
     elem_blocks, lumped_blocks = _precompute_modal_element_blocks(
         assembly, node_idx, system=system
     )
+    damping_models = build_damping_element_models(assembly, system)
     mode_energy_data: list[tuple[dict[str, dict], float, dict[str, dict], float, float]] = []
     for m, c_m in zip(modes, selected_candidates):
+        m.damping_budget = mode_damping_budget(c_m["full_vec"], m.frequency_hz, damping_models)
         top_causes, u_groups, u_total, t_groups, t_total = _compute_mode_root_causes(
             full_vec=c_m["full_vec"],
             lam=float(c_m["lam"]),
@@ -3547,6 +3561,17 @@ def solve_modal_fea(
         feet_rock_frac=feet_rock_frac,
     )
 
+    strain_energy_damping = (
+        summarize_against_calibrated(
+            primary_mode.damping_budget,
+            mode_number=primary_mode.mode_number,
+            frequency_hz=primary_mode.frequency_hz,
+            calibrated_frame_damping_ratio=modal_frame_zeta,
+        )
+        if primary_mode is not None and primary_mode.damping_budget
+        else None
+    )
+
     return ModalResult(
         fundamental_freq_hz=fundamental,
         raw_eigen_freqs_hz=tuple(
@@ -3567,4 +3592,5 @@ def solve_modal_fea(
         adxl_vs_nozzle_diagnostic=adxl_vs_nozzle_diagnostic,
         mounting_dynamics=mounting_dynamics,
         belt_dynamics=belt_dynamics,
+        strain_energy_damping=strain_energy_damping,
     )

@@ -14,6 +14,7 @@ This document is the master index for PrintSim's internal multiphysics reference
 | [04 — Solid FEM (Hex8/Tet10), CMS & SIMP Topology](physics/04_solid_fem_cms_topology.md) | Isoparametric Hex8, conformal `scikit-fem` Tet10, FDM Z-anisotropy, Craig–Bampton CMS + RBE3 VPT, 3D SIMP | `fea/solid_fem.py`, `fea/tet_fem.py`, `fea/superelement.py`, `fea/topology.py`, `fea/bracket_designer.py` |
 | [05 — Hotend Thermal FVM, Rheology & Catalogs](physics/05_thermal_rheology_materials.md) | Multi-node hotend FVM, heat creep, melt-zone flow, nozzle pressure drop, pressure advance & filament-path compliance, filament/material/profile datasheets | `thermal/hotend.py`, `thermal/pressure_advance.py`, `thermal/filaments.py`, `schema/materials.py`, `schema/profiles.py`, `schema/printer.py` |
 | [06 — Real-World Printer Construction & Presets](physics/06_hardware_and_presets_audit.md) | Real printer topology vs. `builder.py` across Voron 2.4, Trident, Monolith AWD, DoomCube, VzBot, Bedslinger, Delta + all 8 YAMLs | `examples/*.yaml`, `geometry/builder.py`, `schema/printer.py`, `geometry/bom.py` |
+| [08 — Modal Damping From Strain-Energy Shares](physics/08_strain_energy_damping.md) | Modal strain energy method with PrintDB measured loss factors (Zener thermoelastic aluminium, printed-polymer DMA, carbon/epoxy, rail contacts, Sorbothane); per-mode accounted damping, coverage tiers, and the gap to the calibrated frame damping | `fea/strain_energy_damping.py`, `fea/modal.py` |
 
 ---
 

@@ -242,6 +242,14 @@ Reference build: `examples/vzbot_330_awd.yaml` (official VzBoT3D BOM + `Vz-330_v
 modes, frame recoil per axis and, when suspended, line tension and safety factor.
 `modal_fea.belt_dynamics` reports installed and operating tension, pluck frequency on a 150 mm
 span, and the A/B coupling and cross-axis peaks.
+`modal_fea.strain_energy_damping` and each `modal_fea.modes[].damping_budget` give the damping
+accounted for by PrintDB measured loss factors, weighted by the mode's strain energy:
+`accounted_damping_ratio_low` / `_high`, the strain-energy share that is `measured`,
+`extrapolated` or `uncovered` (`*_strain_share_pct`), and `contributors[]` with a PrintDB
+`reference_id` each. Parts with no measurement count as zero, so this is a diagnostic beside
+`frame_damping_ratio` (still the calibrated value the shaper uses), not a replacement; the summary
+adds `calibrated_frame_damping_ratio` and `accounted_share_of_calibrated_*_pct`. See
+`docs/physics/08_strain_energy_damping.md`.
 `static_fea.toolhead_flex_breakdown` stage stiffnesses (`rail_carriage_stiffness_n_per_mm`,
 `body_stiffness_n_per_mm`, `hotend_stiffness_n_per_mm`, and `sub_causes[].stiffness_n_per_mm`)
 report the stiffness **realised by the FEA solve**, so the four compliance stages combine in series
