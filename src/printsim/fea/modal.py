@@ -1787,6 +1787,47 @@ def _unresolved_mode_band(freqs_hz: np.ndarray, centre: int, damping_ratio: floa
     return np.flatnonzero(np.abs(freqs_hz - f_c) <= 2.0 * damping_ratio * f_c)
 
 
+def _resonance_pooled_residues(
+    freqs_hz: np.ndarray,
+    moving_part_motion: np.ndarray,
+    residues: np.ndarray,
+    damping_ratio: float,
+) -> np.ndarray:
+    """Receptance residue per mode, with a shared resonance counted once at its main member.
+
+    When a local mode that does not move the nozzle (a panel drum mode) is tuned onto a structural
+    mode ``g``, the two eigenvectors become ``sin(t) g + cos(t) d`` and ``cos(t) g - sin(t) d`` and
+    the structural mode's nozzle residue is shared between them as ``sin(t)^2`` and ``cos(t)^2``.
+    The sum is the residue of the one structural resonance; either share alone understates it, and
+    a test of the form "residue below x % of the largest" then drops both hybrids at once.
+
+    Hybrids of one structural mode move the gantry, toolhead and bed in the same shape. Modes
+    inside one unresolved band (``_unresolved_mode_band``) whose motion over those nodes
+    (``moving_part_motion``, one row per mode) has a modal assurance criterion of at least 0.9,
+    the usual same-mode limit, are one resonance. Its whole residue is given to the member that
+    holds the largest share, and the other members keep their own, so the resonance is reported
+    once. Where a hybrid partner drops below the 0.9 limit it holds almost none of the structural
+    mode, so the residue it stops contributing is negligible.
+    """
+    own = np.asarray(residues, dtype=float)
+    n_modes = own.shape[0]
+    if n_modes < 2 or moving_part_motion.size == 0:
+        return own.copy()
+    freqs = np.asarray(freqs_hz, dtype=float)
+    gram = moving_part_motion @ moving_part_motion.T
+    norm2 = np.diag(gram)
+    valid = (freqs > 0.0) & (norm2 > 1e-30)
+    in_band = np.abs(freqs[None, :] - freqs[:, None]) <= 2.0 * damping_ratio * freqs[:, None]
+    partner = in_band & (gram**2 >= 0.9 * np.outer(norm2, norm2)) & valid[:, None] & valid[None, :]
+    np.fill_diagonal(partner, False)
+    order = np.arange(n_modes)
+    beats = (own[:, None] > own[None, :]) | (
+        (own[:, None] == own[None, :]) & (order[:, None] < order[None, :])
+    )
+    is_main = np.all(beats | ~partner, axis=1) & np.any(partner, axis=1)
+    return own + np.where(is_main, partner @ own, 0.0)
+
+
 def _panel_drum_frequency_hz(
     eigvals: np.ndarray,
     eigvecs: np.ndarray,
@@ -2806,8 +2847,32 @@ def solve_modal_fea(
             }
         )
 
-    rx_max = max((c["rec_x"] for c in candidates), default=0.0)
-    ry_max = max((c["rec_y"] for c in candidates), default=0.0)
+    # Nozzle residue used by the vertical-mode filter below: the mode's own residue, except that a
+    # structural resonance shared between hybrid eigenvectors is counted whole at its main member
+    # (`_resonance_pooled_residues`).
+    cf_insert_dd = (
+        0.006
+        if assembly.spec.gantry.effective_cf_rail_mounting == "two_wall_clamped_inserts"
+        else 0.0
+    )
+    modal_frame_zeta = min(0.14, max(0.025, assembly.frame_damping_ratio + cf_insert_dd))
+    moving_part_dofs = [
+        6 * i + d for i in (*gantry_only_indices, *th_all_indices, *bed_all_indices) for d in range(3)
+    ]
+    cand_freqs = np.array([float(c["freq_hz"]) for c in candidates], dtype=float)
+    cand_motion = (
+        np.array([c["full_vec"][moving_part_dofs] for c in candidates], dtype=float)
+        if candidates and moving_part_dofs
+        else np.zeros((len(candidates), 0), dtype=float)
+    )
+    res_rec_x = _resonance_pooled_residues(
+        cand_freqs, cand_motion, np.array([c["rec_x"] for c in candidates], dtype=float), modal_frame_zeta
+    )
+    res_rec_y = _resonance_pooled_residues(
+        cand_freqs, cand_motion, np.array([c["rec_y"] for c in candidates], dtype=float), modal_frame_zeta
+    )
+    rx_max = float(np.max(res_rec_x)) if candidates else 0.0
+    ry_max = float(np.max(res_rec_y)) if candidates else 0.0
     rot_node_ids: list[str] = []
     for nid in (
         assembly.toolhead_node_id,
@@ -2998,7 +3063,7 @@ def solve_modal_fea(
     fallback_cks: list[float] = []
     fallback_candidates: list[dict] = []
 
-    for c in candidates:
+    for cand_i, c in enumerate(candidates):
         dom_axis = c["dom_axis"]
         noz_rel = c["noz_rel"]
         rec_x = float(c["rec_x"])
@@ -3024,8 +3089,8 @@ def solve_modal_fea(
             or (
                 rx_max > 1e-18
                 and ry_max > 1e-18
-                and rec_x < 0.05 * rx_max
-                and rec_y < 0.05 * ry_max
+                and float(res_rec_x[cand_i]) < 0.05 * rx_max
+                and float(res_rec_y[cand_i]) < 0.05 * ry_max
             )
         )
 
@@ -3091,17 +3156,11 @@ def solve_modal_fea(
 
     # B-02 & B-14: Signed nozzle-to-bed modal receptance directly from the FE model
     # (no _geometric_car_freq truncation, no redundant Dunkerley overhang double-count).
-    cf_insert_dd = (
-        0.006
-        if assembly.spec.gantry.effective_cf_rail_mounting == "two_wall_clamped_inserts"
-        else 0.0
-    )
     feet_dd = float(feet_cfg.get("damping_delta", 0.0)) if has_feet else 0.0
     if has_feet:
         psd_zeta = min(0.14, max(0.025, assembly.frame_damping_ratio - feet_dd) + cf_insert_dd)
     else:
         psd_zeta = min(0.14, max(0.025, assembly.frame_damping_ratio + cf_insert_dd))
-    modal_frame_zeta = min(0.14, max(0.025, assembly.frame_damping_ratio + cf_insert_dd))
 
     struct_x, norm_scanned_x = _receptance_structural_freq_and_psd(
         receptance_x, fundamental, damping_ratio=psd_zeta

@@ -6,7 +6,11 @@ modes closer than one half-power bandwidth as a single resonance, so the label f
 through a crossing instead of landing on whichever eigenvector passes a threshold first.
 
 The first four tests are closed-form: small hand-built systems whose answer is known exactly. The
-last two sweep a real printer through the crossing that used to make the label jump.
+next two sweep a real printer through the crossing that used to make the label jump.
+
+The last two cover the reported mode list. A Z-dominant mode is dropped from it when its X and Y
+nozzle residues are under 5 % of the largest. At a crossing one structural mode's residue is split
+between two hybrid eigenvectors; the resonance is counted once, at the hybrid holding most of it.
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ from scipy.linalg import eigh
 
 from printsim.fea.modal import (
     _panel_drum_frequency_hz,
+    _resonance_pooled_residues,
     _toolhead_tilt_frequency_hz,
     solve_modal_fea,
 )
@@ -191,3 +196,65 @@ def test_pitch_twist_label_falls_steadily_with_hotend_mass_and_rises_with_mount_
             s.toolhead.mount_material = material  # type: ignore[assignment]
             by_mount.append(solve_modal_fea(build_assembly(s)).nozzle_pitch_twist_freq_hz)
         assert all(b > a for a, b in zip(by_mount, by_mount[1:])), f"{yaml_name}: {by_mount}"
+
+
+def test_shared_resonance_residue_is_counted_once_at_its_main_member() -> None:
+    """Two hybrids of one structural mode share its residue as sin^2 and cos^2; the sum is exact."""
+    theta = math.radians(40.0)
+    residue_g = 7.6e-8
+    shape_g = np.array([0.0, 0.53, 0.85, 0.0, 0.40, 0.70])  # gantry/toolhead motion of the structural mode
+    shape_other = np.array([0.53, 0.01, 0.0, 0.60, 0.0, 0.0])  # an unrelated X mode in the same band
+    motion = np.array(
+        [
+            math.sin(theta) * shape_g,  # mostly-panel hybrid: moves the gantry with the same shape
+            math.cos(theta) * shape_g,
+            shape_other,
+            shape_g,  # same shape, but 40 % higher in frequency: a different resonance
+        ]
+    )
+    freqs = np.array([125.6, 125.9, 130.0, 176.0])
+    own = np.array([math.sin(theta) ** 2 * residue_g, math.cos(theta) ** 2 * residue_g, 1.1e-7, 3.0e-8])
+    pooled = _resonance_pooled_residues(freqs, motion, own, ZETA)
+
+    assert pooled[1] == pytest.approx(residue_g, rel=1e-12)  # main member carries the whole resonance
+    assert pooled[0] == own[0]  # the other hybrid keeps its own share: reported once, not twice
+    assert pooled[2] == own[2] and pooled[3] == own[3]
+    # Either share alone is under 5 % of a 1e-6 reference; the resonance (7.6 %) is not
+    assert own[0] < 0.05e-6 and own[1] < 0.05e-6 < pooled[1]
+
+    # No hybrid partner, or no moving-part nodes at all: nothing changes
+    assert np.array_equal(_resonance_pooled_residues(freqs[2:], motion[2:], own[2:], ZETA), own[2:])
+    assert np.array_equal(_resonance_pooled_residues(freqs, np.zeros((4, 0)), own, ZETA), own)
+
+
+def test_fundamental_does_not_step_when_a_panel_mode_crosses_the_first_structural_mode() -> None:
+    """Monolith AWD, bolted aluminium panels: the 125.7 Hz gantry mode is the first reported mode.
+
+    It is Z-dominant with a Y residue of 7.6 % of the largest. Panel modes cross it near 3.25 mm
+    and 5.05 mm, where each hybrid alone falls under the 5 % cut; the reported fundamental used to
+    jump to the next mode there (147.8 Hz and 130.0 Hz). It must stay on the gantry mode, within the
+    0.5 Hz the two hybrids are split by.
+    """
+    base = PrinterSpec.from_yaml(EXAMPLES_DIR / "voron_monolith_awd.yaml")
+
+    def solve(thk_mm: float):
+        s = base.model_copy(deep=True)
+        s.frame.enclosed_panels = True
+        s.frame.panel_mounting = "bolted_structural"
+        s.frame.panel_material = "aluminum_5052_sheet"
+        s.frame.panel_thickness_mm = thk_mm
+        return solve_modal_fea(build_assembly(s, panel_mesh_n=3))
+
+    crossing = {thk: solve(thk) for thk in (4.95, 5.0, 5.025, 5.05, 5.075, 5.1, 5.15)}
+    fundamentals = [mo.fundamental_freq_hz for mo in crossing.values()]
+    assert max(fundamentals) - min(fundamentals) < 0.5, fundamentals
+    assert all(125.0 < f < 126.5 for f in fundamentals), fundamentals
+    # The gantry mode appears once in the list at the crossing, not as two hybrids
+    listed = [m.frequency_hz for m in crossing[5.05].modes]
+    assert sum(1 for f in listed if 125.0 < f < 126.5) == 1, listed
+    # What goes into the shaper does not depend on the mode list
+    fx = [mo.shaper_x.effective_freq_hz for mo in crossing.values()]
+    assert max(fx) - min(fx) < 0.3, fx
+
+    assert solve(3.25).fundamental_freq_hz == pytest.approx(solve(3.0).fundamental_freq_hz, rel=0.01)
+
