@@ -428,7 +428,11 @@ def test_bonded_vs_unbonded_stiffness_and_monotonic_damping() -> None:
     assert gdict["extrusion_filling"]["added_mass_kg"] == pytest.approx(asms["epoxy_granite"].extrusion_fill_mass_kg, abs=1e-3)
     expected_eg_zeta = 0.039 + 0.003 + 0.004 + float(EXTRUSION_FILLINGS["epoxy_granite"]["damping_boost"])
     assert gdict["extrusion_filling"]["damping_ratio"] == pytest.approx(expected_eg_zeta, abs=1e-4)
-    assert modals["epoxy_granite"].to_dict()["frame_damping_ratio"] == pytest.approx(expected_eg_zeta, abs=1e-4)
+    # The modal frame damping is the strain-energy-weighted sum over the parts (fea/modal_damping.py):
+    # the fill adds 2 x damping_boost to the loss factor of each filled member, weighted by its energy share.
+    boost_eg = float(EXTRUSION_FILLINGS["epoxy_granite"]["damping_boost"])
+    d_eg = modals["epoxy_granite"].to_dict()["frame_damping_ratio"] - modals["none"].to_dict()["frame_damping_ratio"]
+    assert 0.0 < d_eg <= boost_eg + 1e-4
 
     # Backward compatibility: calibrate_axis_shapers without psd_damping_ratio defaults to 0.055
     g_default = calibrate_axis_shapers("X", 85.0)
@@ -497,9 +501,12 @@ def test_api_catalog_and_simulate_expose_fillings_and_brackets() -> None:
     assert sim["geometry"]["extrusion_filling"]["id"] == "uhpc_grout"
     assert sim["geometry"]["extrusion_filling"]["bonded"] is True
     assert sim["geometry"]["gantry_brackets"]["material_id"] == "aluminum_6061_t6"
-    # Base 0.039 + 0.003 joint - 0.003 CNC + UHPC damping_boost + 0.006 CF two-wall clamped rail inserts
-    expected_uhpc_zeta = 0.039 + float(EXTRUSION_FILLINGS["uhpc_grout"]["damping_boost"]) + 0.006
-    assert sim["modal_fea"]["frame_damping_ratio"] == pytest.approx(expected_uhpc_zeta, abs=1e-4)
+    # Strain-energy damping of the parts + UHPC fill on the filled members + 0.006 CF two-wall inserts
+    spec_none = spec.model_copy(deep=True)
+    spec_none.frame.extrusion_filling = "none"
+    sim_none = client.post("/api/simulate", json={"spec": spec_none.model_dump(mode="json")}).json()
+    d_uhpc = sim["modal_fea"]["frame_damping_ratio"] - sim_none["modal_fea"]["frame_damping_ratio"]
+    assert 0.0 < d_uhpc <= float(EXTRUSION_FILLINGS["uhpc_grout"]["damping_boost"]) + 1e-4
     assert sim["kinematics"]["bracket_material"] == "aluminum_6061_t6"
     assert sim["kinematics"]["bracket_stiffness_n_per_mm"] > 5000.0
     assert sim["kinematics"]["bracket_creep_risk"] is False

@@ -480,6 +480,26 @@ def _lighten_why(group_id: str, hz_gain_100g: float, is_moving: bool) -> str:
     return f"Upper-frame mass lowers structural frequency — trimming 100 g adds +{hz_gain_100g:.2f} Hz"
 
 
+def _band_zeta(assembly: AssemblyModel, system: GlobalSystem, modal_res: ModalResult | None) -> float:
+    if modal_res is not None and modal_res.frame_damping_ratio > 0.0:
+        return float(modal_res.frame_damping_ratio)
+    from printsim.fea.modal_damping import structural_damping_from_parts
+    from printsim.schema import resolve_frame_feet
+
+    th = system.node_idx[assembly.toolhead_node_id]
+    loads = []
+    for d in (0, 1):
+        f = np.zeros(system.K.shape[0], dtype=float)
+        f[6 * th + d] = 1.0
+        loads.append(f)
+    zeta = structural_damping_from_parts(assembly, system, loads).damping_ratio
+    if assembly.spec.gantry.effective_cf_rail_mounting == "two_wall_clamped_inserts":
+        zeta += 0.006  # ASSUMED, as in solve_modal_fea
+    if any(sp.bay == "feet" for sp in assembly.fastener_springs):
+        zeta += float(resolve_frame_feet(assembly.spec).get("damping_delta", 0.0))
+    return min(0.14, zeta)
+
+
 def compute_structural_sensitivities(
     assembly: AssemblyModel,
     static_res: StaticFEAResult | None = None,
@@ -714,9 +734,10 @@ def compute_structural_sensitivities(
         if n.role in ("gantry", "toolhead", "cog", "nozzle", "bed")
         for d in range(3)
     ]
-    band_zeta = min(0.14, max(0.025, assembly.frame_damping_ratio + (
-        0.006 if assembly.spec.gantry.effective_cf_rail_mounting == "two_wall_clamped_inserts" else 0.0
-    )))
+    # Same half-power band as `solve_modal_fea`: its reported frame damping (from the parts,
+    # fea/modal_damping.py); without a modal result, the same strain-energy damping of the static
+    # deflection under unit toolhead loads.
+    band_zeta = _band_zeta(assembly, system, modal_res)
     cand_freqs = np.array([float(c["freq_hz"]) for c in struct_candidates], dtype=float)
     cand_motion = (
         np.asarray(full_vecs[moving_part_dofs, : len(struct_candidates)].T, dtype=float)
