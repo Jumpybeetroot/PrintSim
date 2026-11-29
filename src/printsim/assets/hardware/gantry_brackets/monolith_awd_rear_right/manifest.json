@@ -5,7 +5,7 @@
   "name": "LDO Monolith CNC 6061 Rear-Right Drive (AWD 9mm)",
   "source_cad": "rear_right.step",
   "source_url": "https://cad.onshape.com/documents/739b76283701789caa9999c7/w/434ca8ef5e541eb4a503de27",
-  "baked_at": "2026-11-29T05:09:59Z",
+  "baked_at": "2026-11-29T05:29:11Z",
   "reference_material_id": "aluminum_6061_t6",
   "reference_youngs_modulus_pa": 68900000000.0,
   "reference_density_kg_m3": 2700.0,
@@ -17,7 +17,7 @@
   "num_dofs": 211116,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.014924,
+  "rigid_body_max_freq_hz": 0.014377,
   "mass_kg": 0.20623,
   "com_mm": [
     -49.1952,
@@ -35,22 +35,22 @@
     0.0
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 774330.958,
-    "ky": 406731.11,
-    "kz": 163327.849
+    "kx": 774718.821,
+    "ky": 407203.982,
+    "kz": 163648.684
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 109702.991,
-    "kry": 262341.217,
-    "krz": 316014.174
+    "krx": 110032.553,
+    "kry": 262463.887,
+    "krz": 315905.572
   },
   "fixed_interface_freqs_hz": [
-    1130.11,
-    1564.7,
-    1896.12,
-    4313.1,
-    4508.13,
-    4605.37
+    1130.09,
+    1564.09,
+    1895.62,
+    4309.81,
+    4508.43,
+    4605.75
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 21976,
@@ -613,7 +613,7 @@
       "rigid_seat_k_n_per_mm": 10000000.0
     },
     "mates": {
-      "port0": "frame corner: Y and X 2020 extrusions",
+      "port0": "frame corner: Y and rear X 2020 extrusions",
       "port1": "NEMA17 can + shaft (rigid; shaft bending and bearings are in the drive-train model)",
       "treatment": "rigid bodies; see cad_recipes/_gantry_kit_explicit.py for what that covers and leaves out"
     }

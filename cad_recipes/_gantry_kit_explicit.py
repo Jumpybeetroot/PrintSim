@@ -120,6 +120,11 @@ class PortDef:
     # A shaft on this port along this axis through vp: bearings on it become radial seats
     shaft_axis: tuple[float, float, float] | None = None
     label: str = ""
+    # A live idler pin held only by its bearings: the seats also hold it along its axis (the
+    # F695 flanges shoulder on the plates) and about it (the pulley node is the shaft centre in
+    # the frame model; the pulley's spin is a belt-path freedom of the drive-train model, so the
+    # structural model locks it, as it does for a motor shaft through the motor's screws).
+    seats_hold_axial_and_spin: bool = False
 
 
 @dataclass
@@ -267,6 +272,8 @@ def collect(st: Station, body_roughness_m: float = MACHINED_AL_RMS_ROUGHNESS_M):
                 centre_mm=tuple(float(x) for x in c), axis=tuple(float(x) for x in ax),
                 radius_mm=float(np.percentile(radial, 90)), half_length_mm=0.5 * float(span.max() - span.min()) + 0.3,
                 k_radial_n_per_m=RIGID_SEAT_K_N_PER_M,
+                k_axial_n_per_m=RIGID_SEAT_K_N_PER_M if pdef.seats_hold_axial_and_spin else 0.0,
+                k_twist_nm_per_rad=RIGID_SEAT_K_N_PER_M * 1e-4 if pdef.seats_hold_axial_and_spin else 0.0,
             ))
     return bodies, bolts, ports, seats, spacers
 

@@ -20,7 +20,8 @@ What each port is:
 
     XY joint     port0 = MGN9H Y carriage (4 M3x6 FHCS through the spine)
                  port1 = X beam, 2020 extrusion from the spine face outward (M5 LP SHCS into T-nuts)
-    corner       port0 = frame corner: the Y extrusion and the X extrusion (M5x10 LP SHCS into T-nuts)
+    corner       port0 = the frame Y extrusion (4 M5x10 LP SHCS into T-nuts) and, at the rear corners,
+                         the rear X extrusion (4 more)
                  port1 = NEMA17 can and shaft (4 M3x40 FHCS through plate, spacer, plate into the can),
                          and the F695 under the pulley that carries the shaft in the far plate
     Z joint      port0 = MGN9H Z carriage (4 M3x16 LP SHCS)
@@ -85,28 +86,34 @@ def xy_station(asset_id: str, step: Path, sgn: float, shift_x_mm: float) -> Stat
     )
 
 
-def corner_boxes(sx: float, sy: float, reach_x_mm: float = EXT_REACH_MM, reach_y_mm: float = EXT_REACH_MM):
-    """Y extrusion and X extrusion of a frame corner at the asset origin.
-
-    ``sx`` +1 when the X extrusion runs toward +x from the corner (left corners), ``sy`` +1 when
-    the Y extrusion runs toward +y (front corners).
-    """
+def y_extrusion_box(sy: float, reach_mm: float = EXT_REACH_MM):
+    """The frame Y extrusion through the corner at the asset origin (``sy`` +1: it runs toward +y, a
+    front corner). The front X extrusion is not drawn: the CAD puts the idler or motor spacers and
+    standoffs in that space, so nothing of the bracket clamps a member there."""
     h = EXT_HALF_MM
-    y_ext = ((-h, h), tuple(sorted((-h * sy, (h + reach_y_mm) * sy))), (-h, h))
-    x_ext = (tuple(sorted((-h * sx, (h + reach_x_mm) * sx))), (-h, h), (-h, h))
-    return [y_ext, x_ext]
+    return ((-h, h), tuple(sorted((-h * sy, (h + reach_mm) * sy))), (-h, h))
+
+
+def rear_x_extrusion_box(sx: float, x_from_mm: float = 55.0, x_to_mm: float = 130.0, y_centre_mm: float = 4.0):
+    """The rear X extrusion a rear corner clamps with four M5 screws. Its centreline is where the
+    CAD puts those screws' T-nuts (y = +4 mm in the asset frame, 224 mm in the STEP); it starts
+    beyond the plate spacers (outermost at |x| = 51 mm)."""
+    h = EXT_HALF_MM
+    xs = (x_from_mm, x_to_mm) if sx > 0 else (-x_to_mm, -x_from_mm)
+    return (xs, (y_centre_mm - h, y_centre_mm + h), (-h, h))
 
 
 def corner_station(asset_id: str, step: Path, shift: tuple[float, float, float], port1_mm: tuple[float, float, float],
-                   sx: float, sy: float, reach_x_mm: float = EXT_REACH_MM, motor: bool = True,
-                   idler_solids: tuple[str, ...] = ()) -> Station:
+                   sx: float, sy: float, motor: bool = True, idler_solids: tuple[str, ...] = ()) -> Station:
+    rear = sy < 0
+    boxes = [y_extrusion_box(sy)] + ([rear_x_extrusion_box(sx)] if rear else [])
     return Station(
         asset_id=asset_id,
         step=step,
         to_asset=shifted(shift),
         is_body=is_ldo_body,
-        port0=PortDef((0.0, 0.0, 0.0), boxes_mm=corner_boxes(sx, sy, reach_x_mm),
-                      label="frame corner: Y and X 2020 extrusions"),
+        port0=PortDef((0.0, 0.0, 0.0), boxes_mm=boxes,
+                      label="frame corner: Y and rear X 2020 extrusions" if rear else "frame Y 2020 extrusion"),
         port1=PortDef(port1_mm, from_solids=("NEMA17", "Stepper") if motor else idler_solids,
                       shaft_axis=(0.0, 0.0, 1.0),
                       label="NEMA17 can + shaft (rigid; shaft bending and bearings are in the drive-train model)"
@@ -122,9 +129,9 @@ STATIONS: dict[str, Station] = {
     "monolith_awd_front_right": corner_station("monolith_awd_front_right", ONSHAPE / "front_right.step",
                                                (-220.0, 220.0, 0.0), (-32.5, 7.5, 0.0), -1.0, +1.0),
     "monolith_awd_rear_left": corner_station("monolith_awd_rear_left", ONSHAPE / "rear_left.step",
-                                             (220.0, -220.0, 0.0), (32.5, -8.0, 0.0), +1.0, -1.0, reach_x_mm=125.0),
+                                             (220.0, -220.0, 0.0), (32.5, -8.0, 0.0), +1.0, -1.0),
     "monolith_awd_rear_right": corner_station("monolith_awd_rear_right", ONSHAPE / "rear_right.step",
-                                              (-220.0, -220.0, 0.0), (-32.5, -8.0, 0.0), -1.0, -1.0, reach_x_mm=125.0),
+                                              (-220.0, -220.0, 0.0), (-32.5, -8.0, 0.0), -1.0, -1.0),
     "monolith_v24_z_joint": Station(
         asset_id="monolith_v24_z_joint",
         step=LDO / "Z_joint" / "LDO_Milled_V2_9mm_S_FT.step",

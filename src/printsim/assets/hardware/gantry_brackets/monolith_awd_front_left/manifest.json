@@ -5,7 +5,7 @@
   "name": "LDO Monolith CNC 6061 Front-Left Drive (AWD 9mm)",
   "source_cad": "front_left.step",
   "source_url": "https://cad.onshape.com/documents/739b76283701789caa9999c7/w/434ca8ef5e541eb4a503de27",
-  "baked_at": "2026-11-29T05:03:40Z",
+  "baked_at": "2026-11-29T05:23:51Z",
   "reference_material_id": "aluminum_6061_t6",
   "reference_youngs_modulus_pa": 68900000000.0,
   "reference_density_kg_m3": 2700.0,
@@ -17,7 +17,7 @@
   "num_dofs": 107748,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.01458,
+  "rigid_body_max_freq_hz": 0.014574,
   "mass_kg": 0.111725,
   "com_mm": [
     21.4682,
@@ -442,7 +442,7 @@
       "rigid_seat_k_n_per_mm": 10000000.0
     },
     "mates": {
-      "port0": "frame corner: Y and X 2020 extrusions",
+      "port0": "frame Y 2020 extrusion",
       "port1": "NEMA17 can + shaft (rigid; shaft bending and bearings are in the drive-train model)",
       "treatment": "rigid bodies; see cad_recipes/_gantry_kit_explicit.py for what that covers and leaves out"
     }

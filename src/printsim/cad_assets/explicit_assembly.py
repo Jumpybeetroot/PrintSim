@@ -124,6 +124,10 @@ class BoreSeat:
     half_length_mm: float
     k_radial_n_per_m: float
     body: str | None = None
+    # Optional axial (a flanged bearing shouldered on the body) and twist-about-the-axis terms;
+    # zero leaves the seat a pure radial support.
+    k_axial_n_per_m: float = 0.0
+    k_twist_nm_per_rad: float = 0.0
 
 
 @dataclass
@@ -793,11 +797,13 @@ def _add_seats_and_spacers(
             seat_report.append({"seat": seat.name, "skipped": "no bore-wall nodes"})
             continue
         anc_p = model.anchor(seat.port, c, axis, 0.0, 0.0)
-        k_local = np.diag([seat.k_radial_n_per_m, seat.k_radial_n_per_m, 0.0, 0.0, 0.0, 0.0])
+        k_local = np.diag([seat.k_radial_n_per_m, seat.k_radial_n_per_m, seat.k_axial_n_per_m, 0.0, 0.0, seat.k_twist_nm_per_rad])
         model.connect(best[1], anc_p, rotate_6dof_to_global(k_local, axis))
         model.links.append((best[0], seat.port))
         seat_report.append({"seat": seat.name, "body": best[0], "port": seat.port, "nodes": int(len(best[1][0]) // 3),
-                            "k_radial_n_per_mm": round(seat.k_radial_n_per_m * 1e-3, 0)})
+                            "k_radial_n_per_mm": round(seat.k_radial_n_per_m * 1e-3, 0),
+                            **({"k_axial_n_per_mm": round(seat.k_axial_n_per_m * 1e-3, 0)} if seat.k_axial_n_per_m else {}),
+                            **({"k_twist_nm_per_rad": round(seat.k_twist_nm_per_rad, 0)} if seat.k_twist_nm_per_rad else {})})
 
     spacer_report: list[dict[str, Any]] = []
     extra_mass: dict[int, float] = {}

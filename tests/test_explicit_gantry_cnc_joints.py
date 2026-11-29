@@ -37,6 +37,11 @@ CNC_EXPLICIT: dict[str, tuple[int, int, int]] = {
     "monolith_awd_rear_left": (8, 4, 1),  # 4x M5 -> Y extrusion + 4x M5 -> rear X extrusion
     "monolith_awd_rear_right": (8, 4, 1),
     "monolith_v24_z_joint": (4, 1, 0),  # 4x M3x16 LP -> MGN9H; one M5x40 LP -> gantry
+    # LDO Monolith 2WD 9 mm (rear corners and Z joint shared with the AWD kit)
+    "monolith_2wd_xy_left": (4, 3, 0),
+    "monolith_2wd_xy_right": (4, 3, 0),
+    "monolith_2wd_front_left": (4, 0, 2),  # 4x M5x10 LP -> Y extrusion; D5 idler pin in two F695 seats
+    "monolith_2wd_front_right": (4, 0, 2),
 }
 MIRROR_PAIRS = sorted({aid.rsplit("_", 1)[0] for aid in CNC_EXPLICIT if aid.endswith(("_left", "_right"))})
 
@@ -69,6 +74,8 @@ def test_every_cad_screw_to_a_mating_body_reaches_its_port(asset_id: str) -> Non
     rep = m["explicit_joint_report"]
     seats = [s for s in rep.get("bore_seats", []) if "skipped" not in s]
     assert len(seats) == n_seats and all(s["port"] == "port1" for s in seats)
+    if n1 == 0:  # a live idler pin with no screw: its seats hold it along and about its axis too
+        assert all(s.get("k_axial_n_per_mm", 0) > 0 and s.get("k_twist_nm_per_rad", 0) > 0 for s in seats)
     # every shank that ends on a port ends on the port its contact patch touches
     for j in rep["joints"]:
         to = (j.get("shank") or {}).get("to")
