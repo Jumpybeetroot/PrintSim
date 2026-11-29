@@ -113,6 +113,10 @@ Ground truth: official VzBoT3D `Vz-330_v1.2` full-printer STEP (Z-up, `-Y` front
 - **Populated rail-fastener pitch (`gantry.x_rail_bolt_pitch_mm`, `y_rail_bolt_pitch_mm`)**: the Newmark partial-composite slip stiffness of a bolted rail uses the spacing of the screws actually installed, not the rail's hole pitch. VzBot: 6× M3 into in-tube nuts on the MGN9 (every 4th 20 mm hole, CAD x = ±30/110/190 → 80 mm) and every other 25 mm hole on the MGN12 Y rails (manual → 50 mm). The X-rail composite factor drops from $\gamma = 0.54$ (25 mm) to $0.27$; shapers move X 106.0 → 105.9, Y 64.9 → 64.5 Hz; the BOM's rail screws fall from 51 to 23 (official BOM: "M3 8mm ×20 or more"). Unset fields fall back to the shared `rail_bolt_pitch_mm`, so every other preset is unchanged.
 - **Belt tension**: VzBot tensions 6 mm GT2 to 150–189 Hz over a 150 mm span; $T = 4L^2 f^2 \mu$ with Gates 6 mm $\mu = 8.3$ g/m gives 16.8–26.7 N (22 N ≈ 171 Hz used).
 
+## Modal Damping From the Parts (2026-11-29)
+
+- Modal damping is now the strain-energy-weighted average of cited part loss factors ($\zeta = \tfrac12 \sum_e \eta_e U_e / \sum_e U_e$, `fea/modal_damping.py`), replacing the assumed frame base 0.039 + deltas, the bracket constants 0.044 / 0.024 / 0.020, and the partly machine-fitted belt base material values. Rail-carriage Coulomb friction (HIWIN $\mu$, THK seal resistance) adds an amplitude-dependent equivalent damping at the shaker resonance. Method, sources, what is still assumed, and benchmark effect: [`physics/02_modal_adjoint_shaper.md` §1.2](physics/02_modal_adjoint_shaper.md).
+
 ## November 2026 Full Multiphysics Audit & Solver Upgrade (`docs/PHYSICS_AUDIT_2026-11.md`)
 
 All Group A (`A-01`–`A-23`, `A-25`, `A-26`), Group B (`B-01`–`B-20`), Group C (`C-01`–`C-09`), verified Group D (`D-01`–`D-06`), and Group E findings were implemented and locked down with 8 new regression suites (`tests/test_audit_group_*.py`, **487 passing tests**):

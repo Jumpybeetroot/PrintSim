@@ -27,7 +27,6 @@ from printsim.fea.belt_nonlinear import (
     solve_nonlinear_belt_shaker_response,
 )
 from printsim.fea.components import (
-    belt_damping_ratio,
     belt_flexural_rigidity_nm2,
     belt_operating_pretension_n,
     belt_thermal_tension_delta_n,
@@ -46,6 +45,13 @@ from printsim.fea.klipper_shaper import (
     get_shaper_pulses,
     resolved_peak_fraction,
     synthesize_axis_psd,
+)
+from printsim.fea.modal_damping import (
+    axis_guideway_friction_n,
+    belt_damping_breakdown,
+    bracket_damping_ratio,
+    coulomb_friction_damping_ratio,
+    structural_damping_from_parts,
 )
 from printsim.fea.shell_mitc4 import fastener_spring_matrices, mitc4_shell_matrices
 from printsim.fea.solver import classify_part_group
@@ -494,16 +500,41 @@ def _recommend_shaper(
         t0 = max(float(belt.pretension_n), 0.25)
         l_free = max(float(details.get("longest_free_span_m", 0.35)), 0.10)
         ei_belt = belt_flexural_rigidity_nm2(belt, chamber_temp_c=t_ch)
-        zeta_belt_lin = belt_damping_ratio(belt, chamber_temp_c=t_ch, slack_margin_ratio=1.0)
-        # Pure viscoelastic material + thermal damping (Ling et al. 2020 DMA tan delta ~ 0.06-0.08)
-        # without the empirical low-tension proxy, so NonlinearBeltDriveSpec captures low-tension
-        # slackening and transverse-whip broadening from first principles without double-damping.
+        # Belt material damping from the parts: strain-energy shares of cord stretch, tooth/elastomer
+        # mesh shear and idler shafts, each with its cited loss factor (fea/modal_damping.py). Low
+        # tension slackening and transverse whip come from NonlinearBeltDriveSpec (nl_zeta_delta).
         ret_t = belt.tooth_modulus_retention(t_ch)
-        z_belt_base_mat = (
-            0.052 if belt.core == "aramid" else (0.036 if belt.body_material == "tpu" else 0.044)
-        )
-        zeta_belt_mat = z_belt_base_mat + 0.040 * max(0.0, 1.0 - ret_t)
+        zeta_belt_mat = belt_damping_breakdown(belt, details, chamber_temp_c=t_ch).damping_ratio
+        zeta_belt_lin = zeta_belt_mat
+        # ASSUMED (no source): stepper/servo electromagnetic damping of the drive mode.
         zeta_motor_lin = 0.080 if is_foc else 0.050
+        # Rail-carriage Coulomb friction (THK seal resistance + HIWIN mu, fea/modal_damping.py) as the
+        # equivalent damping at the shaker-test resonance, closed with the mode's other linear damping.
+        # It replaces the former assumed carriage damping (0.010) of the nonlinear belt solver.
+        f_rail_n, _ = axis_guideway_friction_n(assembly, axis)
+        shares_lin, _ = _compute_compliance_shares(
+            c_struct,
+            k_belt_eff,
+            k_motor_n_m,
+            k_bracket_eff,
+            c_drive_override=float(sol["c_drive_n_inv"]),
+            drive_energy_fracs=(
+                float(sol["u_belt_frac"]),
+                float(sol["u_motor_frac"]),
+                float(sol["u_bracket_frac"]),
+            ),
+        )
+        zeta_other_lin = (
+            (shares_lin["frame"] / 100.0) * zeta_frame
+            + (shares_lin["belt"] / 100.0) * zeta_belt_lin
+            + (shares_lin["motor"] / 100.0) * zeta_motor_lin
+            + (shares_lin["bracket"] / 100.0)
+            * bracket_damping_ratio(get_material(spec.gantry.bracket_material), t_ch)
+        )
+        f_drive_lin_hz = 1.0 / (
+            2.0 * math.pi * math.sqrt(max(m_eff * (c_struct + float(sol["c_drive_n_inv"])), 1e-15))
+        )
+        zeta_friction = coulomb_friction_damping_ratio(f_rail_n, m_eff, f_drive_lin_hz, zeta_other_lin)
 
         profile_family = str(belt.catalog_entry.get("profile_family", "2gt"))
         width_mm = float(belt.width_mm)
@@ -539,7 +570,7 @@ def _recommend_shaper(
             pulley_eccentricity_m=0.0,
             zeta_belt_base=zeta_belt_mat,
             zeta_motor=zeta_motor_lin,
-            zeta_car=0.010,
+            zeta_car=zeta_friction,
         )
         nl_res = solve_nonlinear_belt_shaker_response(
             nl_drive,
@@ -608,20 +639,19 @@ def _recommend_shaper(
 
     if assembly is not None:
         # Ross-Ungar-Kerwin modal strain-energy weighted linear damping + first-principles nonlinear broadening
+        # (series springs share one force, so the compliance shares are the strain-energy shares).
+        # Bracket: half the loss factor of its body material (bolted-joint slip inside is not split out).
         bkt_mat = get_material(assembly.spec.gantry.bracket_material)
-        if bkt_mat.is_printed_polymer:
-            zeta_bracket = 0.044
-        elif bkt_mat.is_slm_metal:
-            zeta_bracket = 0.024
-        else:
-            zeta_bracket = 0.020
+        zeta_bracket = bracket_damping_ratio(bkt_mat, float(assembly.spec.frame.chamber_temp_c))
         zeta_lin = (
             (shares_pct["frame"] / 100.0) * zeta_frame
             + (shares_pct["belt"] / 100.0) * zeta_belt_lin
             + (shares_pct["motor"] / 100.0) * zeta_motor_lin
             + (shares_pct["bracket"] / 100.0) * zeta_bracket
+            + zeta_friction  # rail friction acts on the carriage directly, not through a series share
         )
-        zeta_base = float(min(0.22, max(0.025, zeta_lin + nl_zeta_delta)))
+        # 1e-3 is a numerical guard for the PSD grid only, not a damping assumption
+        zeta_base = float(min(0.22, max(1e-3, zeta_lin + nl_zeta_delta)))
     else:
         zeta_base = zeta_frame
 
@@ -2850,12 +2880,27 @@ def solve_modal_fea(
     # Nozzle residue used by the vertical-mode filter below: the mode's own residue, except that a
     # structural resonance shared between hybrid eigenvectors is counted whole at its main member
     # (`_resonance_pooled_residues`).
+    # Structural damping from the parts: modal strain energy of the static deflection under the X and
+    # Y inertial load patterns, each element weighted by its cited loss factor (fea/modal_damping.py).
+    # Feet are left out: the mount modes carry the isolator loss factor (mount_zeta below).
+    # Frequency-dependent losses (Zener loss of aluminium panels) at the lowest FE eigenfrequency.
+    f_fe_hz = [math.sqrt(float(lam)) / (2.0 * math.pi) for lam in eigvals if float(lam) > 0.0]
+    f_fe_hz = [f for f in f_fe_hz if f >= 5.0]
+    struct_damping = structural_damping_from_parts(
+        assembly, system, (fx_exc, fy_exc), lu_solver=lu_solver, freq_hz=(f_fe_hz[0] if f_fe_hz else None)
+    )
+    system.store(("modal_damping", "structural"), struct_damping)
+    # ASSUMED (no source): extra damping of two-wall clamped CF-tube rail inserts.
     cf_insert_dd = (
         0.006
         if assembly.spec.gantry.effective_cf_rail_mounting == "two_wall_clamped_inserts"
         else 0.0
     )
-    modal_frame_zeta = min(0.14, max(0.025, assembly.frame_damping_ratio + cf_insert_dd))
+    struct_zeta = min(0.14, struct_damping.damping_ratio + cf_insert_dd)
+    # Reported frame damping (and the half-power band that pools hybrid modes) keeps the feet
+    # increment (ASSUMED catalog / override value) on top, as before.
+    feet_dd = float(feet_cfg.get("damping_delta", 0.0)) if has_feet else 0.0
+    modal_frame_zeta = min(0.14, struct_zeta + feet_dd)
     moving_part_dofs = [
         6 * i + d for i in (*gantry_only_indices, *th_all_indices, *bed_all_indices) for d in range(3)
     ]
@@ -3156,11 +3201,7 @@ def solve_modal_fea(
 
     # B-02 & B-14: Signed nozzle-to-bed modal receptance directly from the FE model
     # (no _geometric_car_freq truncation, no redundant Dunkerley overhang double-count).
-    feet_dd = float(feet_cfg.get("damping_delta", 0.0)) if has_feet else 0.0
-    if has_feet:
-        psd_zeta = min(0.14, max(0.025, assembly.frame_damping_ratio - feet_dd) + cf_insert_dd)
-    else:
-        psd_zeta = min(0.14, max(0.025, assembly.frame_damping_ratio + cf_insert_dd))
+    psd_zeta = struct_zeta  # shaper PSD and mount modes: structure only, no feet increment
 
     struct_x, norm_scanned_x = _receptance_structural_freq_and_psd(
         receptance_x, fundamental, damping_ratio=psd_zeta
