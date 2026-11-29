@@ -5,24 +5,24 @@
   "name": "VzBot 330 2WD Front-Right Idler Mount",
   "source_cad": "Vz-330_v1.2.zip / Vz-330_WEB v2.step",
   "source_url": "https://github.com/VzBoT3D/VzBoT-Vz330/tree/master/CAD/Full%20Printer",
-  "baked_at": "2026-11-29T06:23:34Z",
+  "baked_at": "2026-11-29T06:30:16Z",
   "reference_material_id": "aluminum_6061_t6",
   "reference_youngs_modulus_pa": 68900000000.0,
   "reference_density_kg_m3": 2700.0,
   "is_multi_material": false,
   "is_fdm_anisotropic": false,
   "element_type": "Tet4",
-  "num_vertices": 29656,
-  "num_elements": 110965,
-  "num_dofs": 88968,
+  "num_vertices": 29675,
+  "num_elements": 110885,
+  "num_dofs": 89025,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.015229,
-  "mass_kg": 0.083286,
+  "rigid_body_max_freq_hz": 0.014937,
+  "mass_kg": 0.083226,
   "com_mm": [
-    -32.7335,
-    6.9809,
-    0.9072
+    -32.6588,
+    7.0143,
+    0.9011
   ],
   "port0_mm": [
     0.0,
@@ -35,22 +35,22 @@
     0.0
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 229944.52,
-    "ky": 239115.276,
-    "kz": 43900.777
+    "kx": 210454.857,
+    "ky": 223897.761,
+    "kz": 44473.225
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 10384.445,
-    "kry": 32333.785,
-    "krz": 32617.87
+    "krx": 9793.938,
+    "kry": 29599.053,
+    "krz": 30264.502
   },
   "fixed_interface_freqs_hz": [
-    5382.37,
-    9648.54,
-    12262.38,
-    13714.94,
-    15620.31,
-    16426.3
+    5423.84,
+    9404.77,
+    12322.8,
+    13642.3,
+    15414.22,
+    16358.12
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 21990,
@@ -58,28 +58,28 @@
   "cad_trust_pct": 84,
   "subparts": [
     {
-      "id": "PulleyMountRightBottom__1_",
-      "name": "Pulleymountrightbottom  1 ",
+      "id": "PulleyMountLeftBottom__1_",
+      "name": "Pulleymountleftbottom  1 ",
       "material_id": "aluminum_6061_t6",
       "mass_g": 38.57,
       "com_mm": [
-        -35.15,
+        -35.33,
         6.51,
         -10.13
       ],
       "num_elements": 51385
     },
     {
-      "id": "PulleyMountRightTop__1_",
-      "name": "Pulleymountrighttop  1 ",
+      "id": "PulleyMountLeftTop__1_",
+      "name": "Pulleymountlefttop  1 ",
       "material_id": "aluminum_6061_t6",
-      "mass_g": 44.72,
+      "mass_g": 44.66,
       "com_mm": [
-        -30.65,
-        7.39,
+        -30.35,
+        7.45,
         10.42
       ],
-      "num_elements": 59580
+      "num_elements": 59500
     },
     {
       "id": "bolted_joints",
@@ -87,7 +87,7 @@
       "material_id": "steel_4140",
       "mass_g": 0.0,
       "com_mm": [
-        -31.45,
+        -31.44,
         0.1,
         1.66
       ],
@@ -98,7 +98,7 @@
   "joint_model": "explicit",
   "explicit_joint_report": {
     "bodies": {
-      "PulleyMountRightBottom__1_": {
+      "PulleyMountLeftBottom__1_": {
         "nodes": 13732,
         "elements": 51385,
         "skin_volume_fraction": 1.0,
@@ -106,38 +106,88 @@
         "solid_mass_g": 41.27,
         "surface_roughness_um": 2.0
       },
-      "PulleyMountRightTop__1_": {
-        "nodes": 15924,
-        "elements": 59580,
+      "PulleyMountLeftTop__1_": {
+        "nodes": 15943,
+        "elements": 59500,
         "skin_volume_fraction": 1.0,
-        "printed_mass_g": 44.72,
-        "solid_mass_g": 48.05,
+        "printed_mass_g": 44.66,
+        "solid_mass_g": 48.07,
         "surface_roughness_um": 2.0
       }
     },
     "floating_bodies_excluded_from_stiffness": [],
     "joints": [
       {
-        "bolt": "M4_10mm_Button_Head_v1_M@[-20, -10, -10]",
+        "bolt": "M4_10mm_Button_Head_v1@[-45, -10, 10]",
         "d_mm": 4.0,
         "preload_n": 3750.0,
         "stack": [
-          "PulleyMountRightBottom__1_"
+          "PulleyMountLeftTop__1_"
         ],
         "contacts": [
           {
             "between": [
-              "PulleyMountRightBottom__1_",
+              "PulleyMountLeftTop__1_",
               "port0"
             ],
             "s_mm": 5.5,
-            "cone_radius_mm": 6.99,
+            "cone_radius_mm": 7.0,
             "k_normal_n_per_mm": 3660323.0
           }
         ],
         "nominal_d_mm": 4.0,
         "shank": {
-          "from": "PulleyMountRightBottom__1_",
+          "from": "PulleyMountLeftTop__1_",
+          "to": "port0",
+          "length_mm": 9.7
+        }
+      },
+      {
+        "bolt": "M4_10mm_Button_Head_v1@[-20, -10, 10]",
+        "d_mm": 4.0,
+        "preload_n": 3750.0,
+        "stack": [
+          "PulleyMountLeftTop__1_"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "PulleyMountLeftTop__1_",
+              "port0"
+            ],
+            "s_mm": 5.5,
+            "cone_radius_mm": 7.0,
+            "k_normal_n_per_mm": 3660323.0
+          }
+        ],
+        "nominal_d_mm": 4.0,
+        "shank": {
+          "from": "PulleyMountLeftTop__1_",
+          "to": "port0",
+          "length_mm": 9.7
+        }
+      },
+      {
+        "bolt": "M4_10mm_Button_Head_v1@[0, 18, 10]",
+        "d_mm": 4.0,
+        "preload_n": 3750.0,
+        "stack": [
+          "PulleyMountLeftTop__1_"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "PulleyMountLeftTop__1_",
+              "port0"
+            ],
+            "s_mm": 5.5,
+            "cone_radius_mm": 7.0,
+            "k_normal_n_per_mm": 3660323.0
+          }
+        ],
+        "nominal_d_mm": 4.0,
+        "shank": {
+          "from": "PulleyMountLeftTop__1_",
           "to": "port0",
           "length_mm": 9.7
         }
@@ -147,37 +197,12 @@
         "d_mm": 4.0,
         "preload_n": 3750.0,
         "stack": [
-          "PulleyMountRightBottom__1_"
+          "PulleyMountLeftBottom__1_"
         ],
         "contacts": [
           {
             "between": [
-              "PulleyMountRightBottom__1_",
-              "port0"
-            ],
-            "s_mm": 5.5,
-            "cone_radius_mm": 6.99,
-            "k_normal_n_per_mm": 3660323.0
-          }
-        ],
-        "nominal_d_mm": 4.0,
-        "shank": {
-          "from": "PulleyMountRightBottom__1_",
-          "to": "port0",
-          "length_mm": 9.7
-        }
-      },
-      {
-        "bolt": "M4_10mm_Button_Head_v1_M@[-20, -10, 10]",
-        "d_mm": 4.0,
-        "preload_n": 3750.0,
-        "stack": [
-          "PulleyMountRightTop__1_"
-        ],
-        "contacts": [
-          {
-            "between": [
-              "PulleyMountRightTop__1_",
+              "PulleyMountLeftBottom__1_",
               "port0"
             ],
             "s_mm": 5.5,
@@ -187,22 +212,22 @@
         ],
         "nominal_d_mm": 4.0,
         "shank": {
-          "from": "PulleyMountRightTop__1_",
+          "from": "PulleyMountLeftBottom__1_",
           "to": "port0",
           "length_mm": 9.7
         }
       },
       {
-        "bolt": "M4_10mm_Button_Head_v1_M@[0, 18, 10]",
+        "bolt": "M4_10mm_Button_Head_v1_M@[-20, -10, -10]",
         "d_mm": 4.0,
         "preload_n": 3750.0,
         "stack": [
-          "PulleyMountRightTop__1_"
+          "PulleyMountLeftBottom__1_"
         ],
         "contacts": [
           {
             "between": [
-              "PulleyMountRightTop__1_",
+              "PulleyMountLeftBottom__1_",
               "port0"
             ],
             "s_mm": 5.5,
@@ -212,49 +237,24 @@
         ],
         "nominal_d_mm": 4.0,
         "shank": {
-          "from": "PulleyMountRightTop__1_",
+          "from": "PulleyMountLeftBottom__1_",
           "to": "port0",
           "length_mm": 9.7
         }
       },
       {
-        "bolt": "M4_10mm_Button_Head_v1_M@[-45, -10, 10]",
-        "d_mm": 4.0,
-        "preload_n": 3750.0,
-        "stack": [
-          "PulleyMountRightTop__1_"
-        ],
-        "contacts": [
-          {
-            "between": [
-              "PulleyMountRightTop__1_",
-              "port0"
-            ],
-            "s_mm": 5.5,
-            "cone_radius_mm": 7.0,
-            "k_normal_n_per_mm": 3660323.0
-          }
-        ],
-        "nominal_d_mm": 4.0,
-        "shank": {
-          "from": "PulleyMountRightTop__1_",
-          "to": "port0",
-          "length_mm": 9.7
-        }
-      },
-      {
-        "bolt": "M3_30mm_Button_Head_v1_M@[-59, 23, 0]",
+        "bolt": "M3_30mm_Button_Head_v1@[-59, 23, 0]",
         "d_mm": 3.0,
         "preload_n": 2167.0,
         "stack": [
-          "PulleyMountRightTop__1_",
-          "PulleyMountRightBottom__1_"
+          "PulleyMountLeftTop__1_",
+          "PulleyMountLeftBottom__1_"
         ],
         "contacts": [
           {
             "between": [
-              "PulleyMountRightTop__1_",
-              "PulleyMountRightBottom__1_"
+              "PulleyMountLeftTop__1_",
+              "PulleyMountLeftBottom__1_"
             ],
             "s_mm": 15.0,
             "cone_radius_mm": 11.48,
@@ -263,45 +263,45 @@
         ],
         "nominal_d_mm": 3.0,
         "shank": {
-          "from": "PulleyMountRightTop__1_",
-          "to": "PulleyMountRightBottom__1_",
+          "from": "PulleyMountLeftTop__1_",
+          "to": "PulleyMountLeftBottom__1_",
           "length_mm": 27.5
         }
       }
     ],
     "bore_seats": [
       {
-        "seat": "bore0@[-45, 10, -7]",
-        "body": "PulleyMountRightBottom__1_",
+        "seat": "bore0@[-31, 10, -7]",
+        "body": "PulleyMountLeftBottom__1_",
         "port": "port1",
-        "nodes": 110,
+        "nodes": 117,
         "k_radial_n_per_mm": 10000000.0,
         "k_axial_n_per_mm": 10000000.0,
         "k_twist_nm_per_rad": 1000000.0
       },
       {
-        "seat": "bore1@[-45, 10, 7]",
-        "body": "PulleyMountRightTop__1_",
+        "seat": "bore1@[-31, 10, 7]",
+        "body": "PulleyMountLeftTop__1_",
         "port": "port1",
-        "nodes": 289,
+        "nodes": 284,
         "k_radial_n_per_mm": 10000000.0,
         "k_axial_n_per_mm": 10000000.0,
         "k_twist_nm_per_rad": 1000000.0
       },
       {
-        "seat": "bore2@[-31, 10, -7]",
-        "body": "PulleyMountRightBottom__1_",
+        "seat": "bore2@[-45, 10, -7]",
+        "body": "PulleyMountLeftBottom__1_",
         "port": "port1",
-        "nodes": 326,
+        "nodes": 311,
         "k_radial_n_per_mm": 10000000.0,
         "k_axial_n_per_mm": 10000000.0,
         "k_twist_nm_per_rad": 1000000.0
       },
       {
-        "seat": "bore3@[-31, 10, 7]",
-        "body": "PulleyMountRightTop__1_",
+        "seat": "bore3@[-45, 10, 7]",
+        "body": "PulleyMountLeftTop__1_",
         "port": "port1",
-        "nodes": 93,
+        "nodes": 73,
         "k_radial_n_per_mm": 10000000.0,
         "k_axial_n_per_mm": 10000000.0,
         "k_twist_nm_per_rad": 1000000.0

@@ -11,10 +11,10 @@ own as fully dense 6061, and the screws of the CAD join them. Origins (frame-cor
 datums) and port datums are the existing assets' (``part_recipe.json`` ``origin_cad_mm``).
 
     vzbot_330_xy_left/right         gantry_bottom + gantry_top, clamping the 20x20 CF tube end (the right
-                                    joint is the left one mirrored in X, see ``_mirrored_xy``)
+                                    joint is the left one mirrored in X, see ``_mirrored``)
     vzbot_330_rear_left/right       X_motor_mount_part_A + part_B (top) + tensioner Motor_plate
     vzbot_330_awd_front_left/right  PulleyMount top + bottom, second motor below
-    vzbot_330_2wd_front_left/right  PulleyMount top + bottom, two stacked 20T idlers
+    vzbot_330_2wd_front_left/right  PulleyMount top + bottom, two stacked 20T idlers (right = left mirrored)
 
 What each port is:
 
@@ -175,14 +175,15 @@ def _xy(side: str, sgn: float, sub: str, block: str) -> Station:
     )
 
 
-def _mirrored_xy(left: Station, right_origin: np.ndarray):
-    """The left XY joint's solids mirrored in X into the right joint's frame.
+def _mirrored(left: Station, left_id: str, right_origin: np.ndarray):
+    """The left station's solids mirrored in X into the right station's frame.
 
-    The CAD's two joints hold the same parts (gantry_bottom 11032.7 / 11045.2 mm3, gantry_top
-    4701.2 mm3 both), but the voxel mesh of the thin 4.7 cm3 top part falls on the grid differently
-    on each side (10.5 / 11.6 g), so the right joint is baked as the mirror image of the left one.
+    Used where the CAD's two sides hold the same parts but the voxel mesh lands on the grid
+    differently: the XY joints (gantry_bottom 11032.7 / 11045.2 mm3, gantry_top 4701.2 mm3 both;
+    the thin top part filled 10.5 / 11.6 g) and the 2WD idlers (15284.4 / 15284.4 and 17805.2 /
+    17796.5 mm3; the shoulder-bolt bores took 117 / 110 and 73 / 93 nodes, 9 % apart in kx).
     """
-    left_origin = _origin("vzbot_330_xy_left")
+    left_origin = _origin(left_id)
 
     def gen():
         out = []
@@ -267,12 +268,16 @@ def _build() -> None:
                                                "Y_sliding_block_left" if sgn < 0 else "Y_sliding_block_right")
         if sgn > 0:
             right = STATIONS["vzbot_330_xy_right"]
-            right.solids = _mirrored_xy(STATIONS["vzbot_330_xy_left"], _origin("vzbot_330_xy_right"))
+            right.solids = _mirrored(STATIONS["vzbot_330_xy_left"], "vzbot_330_xy_left", _origin("vzbot_330_xy_right"))
             right.port0.from_solids = ("Y_sliding_block_left",)  # the mirrored left block
         STATIONS[f"vzbot_330_rear_{side}"] = _rear(side, sgn, "Motor_Mount_Left" if sgn < 0 else "Motor_Mount_right")
         STATIONS[f"vzbot_330_awd_front_{side}"] = _awd_front(side, sgn, "AWD_idler_left" if sgn < 0 else "AWD_idler_right")
         STATIONS[f"vzbot_330_2wd_front_{side}"] = _2wd_front(side, sgn, "2WD_Front_Idlers_mounts_Left" if sgn < 0
                                                              else "2WD_Front_Idlers_mounts_right")
+        if sgn > 0:
+            left, right = STATIONS["vzbot_330_2wd_front_left"], STATIONS["vzbot_330_2wd_front_right"]
+            right.solids = _mirrored(left, "vzbot_330_2wd_front_left", _origin("vzbot_330_2wd_front_right"))
+            right.port1.bore_seats = [((-c[0], c[1], c[2]), ax, r, hl) for c, ax, r, hl in left.port1.bore_seats]
 
 
 def main() -> None:
