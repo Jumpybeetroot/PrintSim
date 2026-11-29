@@ -2433,8 +2433,16 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
             active_values=mot_vals,
             trust_pct=88,
             override_group=None,
-            basis="Datasheet two-phase winding L/R pull-out curve & pole-pair electromagnetic torsional spring.",
-            caveat="Driver microstepping, PWM chopper current ripple, and mid-band resonance damping vary ~15%.",
+            basis=(
+                "Datasheet two-phase winding L/R pull-out curve & pole-pair electromagnetic torsional spring. "
+                "Copper heat 2*I^2*R at run current (open/closed-loop drivers) or, for FOC, at the current the "
+                "worst-direction peak torque needs (capped at run current)."
+            ),
+            caveat=(
+                "Driver microstepping, PWM chopper current ripple, and mid-band resonance damping vary ~15%. "
+                "FOC heat is copper loss only (no iron, driver or PSU loss) and assumes peak-accel torque all "
+                "the time; measured FOC wall power is 3-8 W/motor vs ~25 W for a TMC5160 at 2.5 A / 48 V."
+            ),
         ),
         _make_confidence_entry(
             spec,

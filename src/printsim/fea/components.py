@@ -1379,8 +1379,11 @@ def compute_stepper_mount_temp_c(spec: PrinterSpec) -> tuple[float, float]:
       - Bare mount:        R_mount = 1.06 K/W (+26.5 °C @ 25 W)
       - 2 mm PTFE gasket:  R_mount = 0.50 K/W (+12.5 °C @ 25 W, ~14 °C reduction)
     """
+    from printsim.kinematics.motor_heat import xy_motor_heat_w
+
     chamber_c = float(spec.frame.chamber_temp_c)
-    p_w = min(max(float(spec.kinematics.xy_stepper.power_dissipation_w), 0.0), 40.0)
+    # Drive-aware copper heat: run current for open/closed-loop steppers, load-based for FOC.
+    p_w = min(max(xy_motor_heat_w(spec), 0.0), 40.0)
     r_mount = 0.50 if spec.gantry.stepper_thermal_gasket == "ptfe_2mm" else 1.06
     rise_c = max(0.0, p_w * r_mount)
     mount_temp_c = max(chamber_c, chamber_c + rise_c)
