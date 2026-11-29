@@ -840,10 +840,18 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
             "trust_pct": 66,
             "basis": (
                 "Predictable 68.9 GPa 6061-T6 alloy modulus, zero thermal creep ceiling (250 N), and "
-                "CloakedWayne LDO Monolith CNC XY-joint scale weights (+42 g delta)."
+                "CloakedWayne LDO Monolith CNC XY-joint scale weights (+42 g delta). The baked CNC kit stations "
+                "(LDO Monolith AWD/2WD + V2.4 Z joint, Siboor/GKD AWD/2WD, VzBot 330) are explicit bolted "
+                "assemblies: each machined body meshed on its own, every CAD screw a contact patch (preload over "
+                "0.4x rms roughness, Mindlin shear) plus steel shank, clamped spacers as tube beams, rigid mates "
+                "(cad_recipes/_gantry_kit_explicit.py); inputs are stated (milled Ra 1.6 um, ISO 4762 class 8.8 "
+                "torque M3 1.3 / M4 3.0 / M5 5.9 N*m), not fitted."
             ),
             "caveat": (
-                "Lumped 500 N/mm-scaled baseline does not resolve specific pocket cutouts, wall ribs, or M3/M5 bolt-boss preload without STEP FEA."
+                "Lumped 500 N/mm-scaled baseline does not resolve specific pocket cutouts, wall ribs, or M3/M5 bolt-boss "
+                "preload without STEP FEA. On the explicit kit stations the frame extrusion, X beam (2020 or CF tube), "
+                "rail carriage and motor are rigid, so T-slot lip flexure, T-nut bearing and CF tube-wall crushing under "
+                "the clamp screws are not modelled; the VzBot stations use the v1.2 printed-gantry envelope at 6061."
             ),
         },
         "aluminum_7075_t6": {

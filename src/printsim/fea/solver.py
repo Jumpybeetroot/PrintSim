@@ -13,7 +13,8 @@ from scipy.sparse.linalg import splu, spsolve
 
 from printsim.fea.beam3d import (
     GlobalSystem,
-    assemble_global_system,
+    register_shared_global_system,
+    shared_global_system,
     element_internal_forces,
 )
 from printsim.fea.shell_mitc4 import mitc4_shell_von_mises_mpa
@@ -420,7 +421,9 @@ def solve_static_fea(
     matrices and ``K_ff`` factorization with the modal and sensitivity solvers.
     """
     if system is None:
-        system = assemble_global_system(assembly)
+        system = shared_global_system(assembly)
+    else:
+        register_shared_global_system(assembly, system)
     K, _, F_grav, node_idx, free_dofs = system.as_tuple()
     n_dof = K.shape[0]
     th_idx = node_idx[assembly.toolhead_node_id]

@@ -93,17 +93,22 @@ def bolt_beam_stiffness(
     diameter_m: float,
     youngs_modulus_pa: float = STEEL_YOUNGS_MODULUS_PA,
     poisson_ratio: float = STEEL_POISSON_RATIO,
+    inner_diameter_m: float = 0.0,
 ) -> np.ndarray:
     """12x12 Euler-Bernoulli beam stiffness of a bolt shank between its head and thread ends.
+
+    With ``inner_diameter_m`` > 0 the section is a tube (a spacer or standoff the screw passes
+    through): ``A = pi (D^2 - d^2) / 4``, ``I = pi (D^4 - d^4) / 64``.
 
     DOF order ``[u1(3), theta1(3), u2(3), theta2(3)]`` in the local frame, z along the bolt.
     """
     L = max(float(length_m), 1e-6)
     d = max(float(diameter_m), 1e-6)
+    d_i = min(max(float(inner_diameter_m), 0.0), 0.98 * d)
     E = float(youngs_modulus_pa)
     G = E / (2.0 * (1.0 + float(poisson_ratio)))
-    A = 0.25 * math.pi * d**2
-    I = math.pi * d**4 / 64.0
+    A = 0.25 * math.pi * (d**2 - d_i**2)
+    I = math.pi * (d**4 - d_i**4) / 64.0
     J = 2.0 * I
     k_ax, k_tor = E * A / L, G * J / L
     a, b, c, e = 12.0 * E * I / L**3, 6.0 * E * I / L**2, 4.0 * E * I / L, 2.0 * E * I / L

@@ -5,24 +5,24 @@
   "name": "Siboor CNC 6061 Rear-Right Drive (2WD)",
   "source_cad": "Voron-Trident-CNC-Gantry v1.stp",
   "source_url": "https://github.com/GKD-Team/Voron-Trident-CNC-Gantry",
-  "baked_at": "2026-11-28T15:40:18Z",
+  "baked_at": "2026-11-29T14:47:07Z",
   "reference_material_id": "aluminum_6061_t6",
   "reference_youngs_modulus_pa": 68900000000.0,
   "reference_density_kg_m3": 2700.0,
   "is_multi_material": false,
   "is_fdm_anisotropic": false,
   "element_type": "Tet4",
-  "num_vertices": 3261,
-  "num_elements": 8275,
-  "num_dofs": 9783,
+  "num_vertices": 70030,
+  "num_elements": 263445,
+  "num_dofs": 210090,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.003467,
-  "mass_kg": 0.133121,
+  "rigid_body_max_freq_hz": 0.010773,
+  "mass_kg": 0.200104,
   "com_mm": [
-    -47.9414,
-    -13.7608,
-    3.5673
+    -48.3305,
+    -14.5623,
+    1.4403
   ],
   "port0_mm": [
     0.0,
@@ -35,22 +35,22 @@
     0.0
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 48941.058,
-    "ky": 9107.595,
-    "kz": 2223.927
+    "kx": 316854.234,
+    "ky": 130454.446,
+    "kz": 80563.64
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 2215.451,
-    "kry": 24453.642,
-    "krz": 19550.283
+    "krx": 43471.084,
+    "kry": 204454.684,
+    "krz": 188855.822
   },
   "fixed_interface_freqs_hz": [
-    2049.54,
-    2315.13,
-    3124.74,
-    3183.35,
-    3598.64,
-    4749.37
+    2001.07,
+    2261.08,
+    2732.21,
+    5831.85,
+    8922.86,
+    9330.59
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 23978,
@@ -58,53 +58,735 @@
   "cad_trust_pct": 88,
   "subparts": [
     {
-      "id": "carriage_mount_zone",
-      "name": "Carriage Mount Zone",
+      "id": "A\u7535\u673a\u5ea7",
+      "name": "A\u7535\u673a\u5ea7",
       "material_id": "aluminum_6061_t6",
-      "mass_g": 20.51,
+      "mass_g": 67.3,
       "com_mm": [
-        0.65,
-        -21.79,
-        -3.83
+        -46.94,
+        -13.99,
+        -16.02
       ],
-      "num_elements": 1272
+      "num_elements": 89660
     },
     {
-      "id": "main_chassis",
-      "name": "Main Chassis",
+      "id": "A\u7535\u673a\u5ea7_2",
+      "name": "A\u7535\u673a\u5ea7 2",
       "material_id": "aluminum_6061_t6",
-      "mass_g": 14.09,
+      "mass_g": 67.63,
       "com_mm": [
-        -22.68,
-        -15.17,
-        -13.45
+        -46.26,
+        -14.35,
+        16.09
       ],
-      "num_elements": 878
+      "num_elements": 90110
     },
     {
-      "id": "hotend_mount_zone",
-      "name": "Hotend Mount Zone",
+      "id": "A\u7535\u673a\u5ea7_3",
+      "name": "A\u7535\u673a\u5ea7 3",
       "material_id": "aluminum_6061_t6",
-      "mass_g": 68.56,
+      "mass_g": 3.06,
       "com_mm": [
-        -77.05,
-        -10.41,
-        2.94
+        -83.63,
+        -18.32,
+        -0.0
       ],
-      "num_elements": 4264
+      "num_elements": 4080
     },
     {
-      "id": "upper_extruder_zone",
-      "name": "Upper Extruder Zone",
+      "id": "AB\u7535\u673a\u6ed1\u5757",
+      "name": "Ab\u7535\u673a\u6ed1\u5757",
       "material_id": "aluminum_6061_t6",
-      "mass_g": 29.96,
+      "mass_g": 43.57,
       "com_mm": [
-        -26.48,
-        -15.26,
-        18.08
+        -53.37,
+        -15.55,
+        -1.89
       ],
-      "num_elements": 1861
+      "num_elements": 58045
+    },
+    {
+      "id": "AB\u7535\u673a\u76d6",
+      "name": "Ab\u7535\u673a\u76d6",
+      "material_id": "aluminum_6061_t6",
+      "mass_g": 16.17,
+      "com_mm": [
+        -46.84,
+        -15.08,
+        22.3
+      ],
+      "num_elements": 21550
+    },
+    {
+      "id": "bolted_joints",
+      "name": "Bolted Joints",
+      "material_id": "steel_4140",
+      "mass_g": 0.0,
+      "com_mm": [
+        -48.32,
+        -13.3,
+        0.68
+      ],
+      "num_elements": 0
     }
   ],
-  "source_hash": "14c39844ed416a5e23cd1d98dcf5b1b8dbd5d8224eafe87afed19a81eb4aa64c"
+  "source_hash": "14c39844ed416a5e23cd1d98dcf5b1b8dbd5d8224eafe87afed19a81eb4aa64c",
+  "joint_model": "explicit",
+  "explicit_joint_report": {
+    "bodies": {
+      "A\u7535\u673a\u5ea7": {
+        "nodes": 23432,
+        "elements": 89660,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 67.3,
+        "solid_mass_g": 64.28,
+        "surface_roughness_um": 2.0
+      },
+      "A\u7535\u673a\u5ea7_2": {
+        "nodes": 23463,
+        "elements": 90110,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 67.63,
+        "solid_mass_g": 64.22,
+        "surface_roughness_um": 2.0
+      },
+      "A\u7535\u673a\u5ea7_3": {
+        "nodes": 1262,
+        "elements": 4080,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 3.06,
+        "solid_mass_g": 2.91,
+        "surface_roughness_um": 2.0
+      },
+      "AB\u7535\u673a\u6ed1\u5757": {
+        "nodes": 15846,
+        "elements": 58045,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 43.57,
+        "solid_mass_g": 45.8,
+        "surface_roughness_um": 2.0
+      },
+      "AB\u7535\u673a\u76d6": {
+        "nodes": 6027,
+        "elements": 21550,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 16.17,
+        "solid_mass_g": 18.19,
+        "surface_roughness_um": 2.0
+      }
+    },
+    "floating_bodies_excluded_from_stiffness": [],
+    "joints": [
+      {
+        "bolt": "M3x40-\u676f\u5934@[-19, -22, 8]+washer",
+        "d_mm": 2.8,
+        "preload_n": 2167.0,
+        "stack": [
+          "A\u7535\u673a\u5ea7_2",
+          "A\u7535\u673a\u5ea7"
+        ],
+        "contacts": [],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "A\u7535\u673a\u5ea7_2",
+          "to": "A\u7535\u673a\u5ea7",
+          "length_mm": 39.0
+        }
+      },
+      {
+        "bolt": "M3x40-\u676f\u5934@[-19, 0, 8]+washer",
+        "d_mm": 2.8,
+        "preload_n": 2167.0,
+        "stack": [
+          "A\u7535\u673a\u5ea7_2",
+          "A\u7535\u673a\u5ea7"
+        ],
+        "contacts": [],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "A\u7535\u673a\u5ea7_2",
+          "to": "A\u7535\u673a\u5ea7",
+          "length_mm": 39.0
+        }
+      },
+      {
+        "bolt": "M3x45-\u676f\u5934@[-62, 0, 8]",
+        "d_mm": 2.8,
+        "preload_n": 2167.0,
+        "stack": [
+          "AB\u7535\u673a\u76d6",
+          "A\u7535\u673a\u5ea7_2",
+          "AB\u7535\u673a\u6ed1\u5757",
+          "A\u7535\u673a\u5ea7"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "AB\u7535\u673a\u76d6",
+              "A\u7535\u673a\u5ea7_2"
+            ],
+            "s_mm": 2.0,
+            "cone_radius_mm": 3.9,
+            "k_normal_n_per_mm": 1915081.0
+          },
+          {
+            "between": [
+              "A\u7535\u673a\u5ea7_2",
+              "AB\u7535\u673a\u6ed1\u5757"
+            ],
+            "s_mm": 7.0,
+            "cone_radius_mm": 6.79,
+            "k_normal_n_per_mm": 1915081.0
+          },
+          {
+            "between": [
+              "AB\u7535\u673a\u6ed1\u5757",
+              "A\u7535\u673a\u5ea7"
+            ],
+            "s_mm": 37.0,
+            "cone_radius_mm": 11.0,
+            "k_normal_n_per_mm": 1915081.0
+          },
+          {
+            "between": [
+              "A\u7535\u673a\u5ea7",
+              "port1"
+            ],
+            "s_mm": 42.5,
+            "cone_radius_mm": 11.0,
+            "k_normal_n_per_mm": 2114853.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "AB\u7535\u673a\u76d6",
+          "to": "port1",
+          "length_mm": 44.7
+        }
+      },
+      {
+        "bolt": "M3x45-\u676f\u5934@[-62, -31, 8]",
+        "d_mm": 2.8,
+        "preload_n": 2167.0,
+        "stack": [
+          "AB\u7535\u673a\u76d6",
+          "A\u7535\u673a\u5ea7_2",
+          "AB\u7535\u673a\u6ed1\u5757",
+          "A\u7535\u673a\u5ea7"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "AB\u7535\u673a\u76d6",
+              "A\u7535\u673a\u5ea7_2"
+            ],
+            "s_mm": 2.0,
+            "cone_radius_mm": 3.9,
+            "k_normal_n_per_mm": 1915081.0
+          },
+          {
+            "between": [
+              "A\u7535\u673a\u5ea7_2",
+              "AB\u7535\u673a\u6ed1\u5757"
+            ],
+            "s_mm": 7.0,
+            "cone_radius_mm": 6.79,
+            "k_normal_n_per_mm": 1915081.0
+          },
+          {
+            "between": [
+              "AB\u7535\u673a\u6ed1\u5757",
+              "A\u7535\u673a\u5ea7"
+            ],
+            "s_mm": 37.0,
+            "cone_radius_mm": 11.0,
+            "k_normal_n_per_mm": 1915081.0
+          },
+          {
+            "between": [
+              "A\u7535\u673a\u5ea7",
+              "port1"
+            ],
+            "s_mm": 42.5,
+            "cone_radius_mm": 11.0,
+            "k_normal_n_per_mm": 2114853.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "AB\u7535\u673a\u76d6",
+          "to": "port1",
+          "length_mm": 44.7
+        }
+      },
+      {
+        "bolt": "M3x45-\u676f\u5934@[-31, -30, 8]",
+        "d_mm": 2.8,
+        "preload_n": 2167.0,
+        "stack": [
+          "AB\u7535\u673a\u76d6",
+          "A\u7535\u673a\u5ea7_2",
+          "AB\u7535\u673a\u6ed1\u5757",
+          "A\u7535\u673a\u5ea7"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "AB\u7535\u673a\u76d6",
+              "A\u7535\u673a\u5ea7_2"
+            ],
+            "s_mm": 2.0,
+            "cone_radius_mm": 3.9,
+            "k_normal_n_per_mm": 1915081.0
+          },
+          {
+            "between": [
+              "A\u7535\u673a\u5ea7_2",
+              "AB\u7535\u673a\u6ed1\u5757"
+            ],
+            "s_mm": 7.0,
+            "cone_radius_mm": 6.79,
+            "k_normal_n_per_mm": 1915081.0
+          },
+          {
+            "between": [
+              "AB\u7535\u673a\u6ed1\u5757",
+              "A\u7535\u673a\u5ea7"
+            ],
+            "s_mm": 37.0,
+            "cone_radius_mm": 11.0,
+            "k_normal_n_per_mm": 1915081.0
+          },
+          {
+            "between": [
+              "A\u7535\u673a\u5ea7",
+              "port1"
+            ],
+            "s_mm": 42.5,
+            "cone_radius_mm": 11.0,
+            "k_normal_n_per_mm": 2114853.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "AB\u7535\u673a\u76d6",
+          "to": "port1",
+          "length_mm": 44.7
+        }
+      },
+      {
+        "bolt": "M3x45-\u676f\u5934@[-31, 1, 8]",
+        "d_mm": 2.8,
+        "preload_n": 2167.0,
+        "stack": [
+          "AB\u7535\u673a\u76d6",
+          "A\u7535\u673a\u5ea7_2",
+          "AB\u7535\u673a\u6ed1\u5757",
+          "A\u7535\u673a\u5ea7"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "AB\u7535\u673a\u76d6",
+              "A\u7535\u673a\u5ea7_2"
+            ],
+            "s_mm": 2.0,
+            "cone_radius_mm": 3.9,
+            "k_normal_n_per_mm": 1915081.0
+          },
+          {
+            "between": [
+              "A\u7535\u673a\u5ea7_2",
+              "AB\u7535\u673a\u6ed1\u5757"
+            ],
+            "s_mm": 7.0,
+            "cone_radius_mm": 6.79,
+            "k_normal_n_per_mm": 1915081.0
+          },
+          {
+            "between": [
+              "AB\u7535\u673a\u6ed1\u5757",
+              "A\u7535\u673a\u5ea7"
+            ],
+            "s_mm": 37.0,
+            "cone_radius_mm": 11.0,
+            "k_normal_n_per_mm": 1915081.0
+          },
+          {
+            "between": [
+              "A\u7535\u673a\u5ea7",
+              "port1"
+            ],
+            "s_mm": 42.5,
+            "cone_radius_mm": 11.0,
+            "k_normal_n_per_mm": 2114853.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "AB\u7535\u673a\u76d6",
+          "to": "port1",
+          "length_mm": 44.7
+        }
+      },
+      {
+        "bolt": "M4x20-\u5706\u5934@[-82, -18, 0]",
+        "d_mm": 3.72,
+        "preload_n": 3750.0,
+        "stack": [
+          "A\u7535\u673a\u5ea7_3",
+          "AB\u7535\u673a\u6ed1\u5757"
+        ],
+        "contacts": [],
+        "nominal_d_mm": 4.0,
+        "shank": {
+          "from": "A\u7535\u673a\u5ea7_3",
+          "to": "AB\u7535\u673a\u6ed1\u5757",
+          "length_mm": 19.5
+        }
+      },
+      {
+        "bolt": "M5x12-\u5706\u5934@[-102, -4, 16]",
+        "d_mm": 4.58,
+        "preload_n": 5900.0,
+        "stack": [
+          "A\u7535\u673a\u5ea7_2"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "A\u7535\u673a\u5ea7_2",
+              "port0"
+            ],
+            "s_mm": 7.5,
+            "cone_radius_mm": 9.09,
+            "k_normal_n_per_mm": 5758907.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "A\u7535\u673a\u5ea7_2",
+          "to": "port0",
+          "length_mm": 11.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            131715.0,
+            888941.0,
+            155132.0
+          ],
+          "k_local_nm_per_rad": [
+            10689.0,
+            10900.0,
+            36734.0
+          ]
+        }
+      },
+      {
+        "bolt": "M5x12-\u5706\u5934@[-87, -4, 16]",
+        "d_mm": 4.58,
+        "preload_n": 5900.0,
+        "stack": [
+          "A\u7535\u673a\u5ea7_2"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "A\u7535\u673a\u5ea7_2",
+              "port0"
+            ],
+            "s_mm": 7.5,
+            "cone_radius_mm": 9.09,
+            "k_normal_n_per_mm": 5758907.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "A\u7535\u673a\u5ea7_2",
+          "to": "port0",
+          "length_mm": 11.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            131715.0,
+            888941.0,
+            155132.0
+          ],
+          "k_local_nm_per_rad": [
+            10689.0,
+            10900.0,
+            36734.0
+          ]
+        }
+      },
+      {
+        "bolt": "M5x12-\u5706\u5934@[0, -18, 16]",
+        "d_mm": 4.58,
+        "preload_n": 5900.0,
+        "stack": [
+          "A\u7535\u673a\u5ea7_2"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "A\u7535\u673a\u5ea7_2",
+              "port0"
+            ],
+            "s_mm": 7.5,
+            "cone_radius_mm": 9.09,
+            "k_normal_n_per_mm": 5758907.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "A\u7535\u673a\u5ea7_2",
+          "to": "port0",
+          "length_mm": 11.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            888941.0,
+            131715.0,
+            155132.0
+          ],
+          "k_local_nm_per_rad": [
+            10900.0,
+            10689.0,
+            36734.0
+          ]
+        }
+      },
+      {
+        "bolt": "M5x12-\u5706\u5934@[0, -34, 16]",
+        "d_mm": 4.58,
+        "preload_n": 5900.0,
+        "stack": [
+          "A\u7535\u673a\u5ea7_2"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "A\u7535\u673a\u5ea7_2",
+              "port0"
+            ],
+            "s_mm": 7.5,
+            "cone_radius_mm": 9.09,
+            "k_normal_n_per_mm": 5758907.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "A\u7535\u673a\u5ea7_2",
+          "to": "port0",
+          "length_mm": 11.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            888941.0,
+            131715.0,
+            155132.0
+          ],
+          "k_local_nm_per_rad": [
+            10900.0,
+            10689.0,
+            36734.0
+          ]
+        }
+      },
+      {
+        "bolt": "M5x12-\u5706\u5934@[-102, -4, -16]",
+        "d_mm": 4.58,
+        "preload_n": 5900.0,
+        "stack": [
+          "A\u7535\u673a\u5ea7"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "A\u7535\u673a\u5ea7",
+              "port0"
+            ],
+            "s_mm": 7.5,
+            "cone_radius_mm": 9.09,
+            "k_normal_n_per_mm": 5758907.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "A\u7535\u673a\u5ea7",
+          "to": "port0",
+          "length_mm": 11.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            131715.0,
+            888941.0,
+            155132.0
+          ],
+          "k_local_nm_per_rad": [
+            10689.0,
+            10900.0,
+            36734.0
+          ]
+        }
+      },
+      {
+        "bolt": "M5x12-\u5706\u5934@[-86, -4, -16]",
+        "d_mm": 4.58,
+        "preload_n": 5900.0,
+        "stack": [
+          "A\u7535\u673a\u5ea7"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "A\u7535\u673a\u5ea7",
+              "port0"
+            ],
+            "s_mm": 7.5,
+            "cone_radius_mm": 9.09,
+            "k_normal_n_per_mm": 5758907.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "A\u7535\u673a\u5ea7",
+          "to": "port0",
+          "length_mm": 11.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            131715.0,
+            888941.0,
+            155132.0
+          ],
+          "k_local_nm_per_rad": [
+            10689.0,
+            10900.0,
+            36734.0
+          ]
+        }
+      },
+      {
+        "bolt": "M5x12-\u5706\u5934@[0, -20, -16]",
+        "d_mm": 4.58,
+        "preload_n": 5900.0,
+        "stack": [
+          "A\u7535\u673a\u5ea7"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "A\u7535\u673a\u5ea7",
+              "port0"
+            ],
+            "s_mm": 7.5,
+            "cone_radius_mm": 9.09,
+            "k_normal_n_per_mm": 5758907.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "A\u7535\u673a\u5ea7",
+          "to": "port0",
+          "length_mm": 11.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            888941.0,
+            131715.0,
+            155132.0
+          ],
+          "k_local_nm_per_rad": [
+            10900.0,
+            10689.0,
+            36734.0
+          ]
+        }
+      }
+    ],
+    "bore_seats": [
+      {
+        "seat": "\u8f74\u627f-F695ZZ@[-47, -15, 22]",
+        "body": "AB\u7535\u673a\u76d6",
+        "port": "port1",
+        "nodes": 198,
+        "k_radial_n_per_mm": 10000000.0
+      }
+    ],
+    "spacers": [
+      {
+        "spacer": "\u975e\u6807\u8f74\u627f\u67f1@[-19, 1, 0]",
+        "between": [
+          "A\u7535\u673a\u5ea7",
+          "A\u7535\u673a\u5ea7_2"
+        ],
+        "length_mm": 32.0,
+        "od_mm": 5.2,
+        "id_mm": 3.1,
+        "preload_n": 2167.0,
+        "k_axial_n_per_mm": 28595.0
+      },
+      {
+        "spacer": "\u975e\u6807\u8f74\u627f\u67f1@[-19, -22, 0]",
+        "between": [
+          "A\u7535\u673a\u5ea7_2",
+          "A\u7535\u673a\u5ea7"
+        ],
+        "length_mm": 32.0,
+        "od_mm": 5.2,
+        "id_mm": 3.1,
+        "preload_n": 2167.0,
+        "k_axial_n_per_mm": 28595.0
+      }
+    ],
+    "inputs": {
+      "mesh_size_mm": 1.8,
+      "m3_torque_nm": 0.6,
+      "m3_preload_n": 2167.0,
+      "torque_nm_by_d_mm": {
+        "3.0": 1.3,
+        "4.0": 3.0,
+        "5.0": 5.9
+      },
+      "preload_n_by_d_mm": {
+        "3.0": 2167.0,
+        "4.0": 3750.0,
+        "5.0": 5900.0
+      },
+      "printed_roughness_um": 15.0,
+      "metal_roughness_um": 1.6,
+      "rough_contact_gamma": 0.4,
+      "body_roughness_rms_um": 2.0,
+      "rigid_seat_k_n_per_mm": 10000000.0
+    },
+    "tslot_joints": {
+      "port0": {
+        "tnut_length_mm": 13.0,
+        "tnut_length_source": "stated: Siboor STEP has no T-nuts (BOM: M5 post-install T-nut); LDO drop-in M5 2020 T-nut, 13 mm, from the Monolith STEP",
+        "model": "printsim.fea.tslot_joint (HFS5-2020 Tet10 unit cell, local slot compliance)",
+        "lip_mesh_mm": 0.5
+      }
+    },
+    "mates": {
+      "port0": "frame extrusions (HFS5-2020 Y and rear X)",
+      "port1": "motor can + shaft (rigid; shaft bending and bearings are in the drive-train model)",
+      "treatment": "rigid bodies; see cad_recipes/_gantry_kit_explicit.py for what that covers and leaves out"
+    }
+  },
+  "mate_joint_model": "tslot_fe"
 }

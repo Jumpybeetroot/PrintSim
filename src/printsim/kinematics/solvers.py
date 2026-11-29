@@ -48,6 +48,10 @@ class KinematicsReport:
     belt_stiffness_n_per_mm: float = 0.0
     bracket_material: str = "abs_printed"
     bracket_stiffness_n_per_mm: float = 0.0
+    # Structure in series with the belts and motors on X (N/mm): the FE stiffness between the belt
+    # pulleys for a CoreXY (brackets + frame + XY joints), the bracket term otherwise.
+    drive_structure_stiffness_n_per_mm: float = 0.0
+    drive_structure_source: str = "material_bracket"
     bracket_creep_risk: bool = False
     drive_stiffness_n_per_mm: float = 0.0
     motor_voltage_efficiency_pct: float = 100.0
@@ -130,6 +134,8 @@ class KinematicsReport:
             "belt_stiffness_n_per_mm": round(self.belt_stiffness_n_per_mm, 1),
             "bracket_material": self.bracket_material,
             "bracket_stiffness_n_per_mm": round(self.bracket_stiffness_n_per_mm, 1),
+            "drive_structure_stiffness_n_per_mm": round(self.drive_structure_stiffness_n_per_mm, 1),
+            "drive_structure_source": self.drive_structure_source,
             "bracket_creep_risk": self.bracket_creep_risk,
             "drive_stiffness_n_per_mm": round(self.drive_stiffness_n_per_mm, 1),
             "motor_voltage_efficiency_pct": round(self.motor_voltage_efficiency_pct, 1),
@@ -427,8 +433,87 @@ def _compute_motor_max_velocity_mm_s(
 
 
 def compute_bracket_stiffness_n_per_m(assembly: AssemblyModel) -> float:
-    """Compute effective gantry bracket / motor-mount stiffness in series (N/m), scaled by E(T)."""
+    """Gantry bracket / motor-mount stiffness alone (N/m), scaled by E(T): the lumped bracket term.
+
+    For a CoreXY with CAD corner stations the drive chain does not use it; it takes
+    ``compute_drive_structure_stiffness_n_per_m`` (the FE stiffness between the belt pulleys,
+    which holds the same brackets as superelements plus the frame between them).
+    """
     return float(resolve_gantry_bracket(assembly.spec)["stiffness_n_m"])
+
+
+def compute_drive_structure_stiffness_n_per_m(
+    assembly: AssemblyModel,
+    axis: str = "X",
+    belt_graph_3d=None,
+    branch_k_by_id: dict[str, float] | None = None,
+) -> dict[str, object]:
+    """Structure stiffness (N/m) in series with the belts and motors on ``axis``.
+
+    - User bracket override (``gantry.custom_bracket_override`` or
+      ``model_overrides.gantry_bracket.stiffness_n_per_mm``): that value (``source="override"``).
+    - CoreXY: the FE stiffness between the belt pulleys, ``1 / (f^T K^-1 f)`` for the
+      self-equilibrated pulley/idler/clamp loads of a unit carriage force (``fea/drive_frame_path``).
+      CAD corner stations are superelements inside ``K``, so they are not added again. Without CAD
+      corner stations the loads go on the frame corner nodes ``g_*`` and the lumped material
+      bracket term (``_material_bracket_stiffness_n_m``) is added in series for the brackets the
+      FE model does not hold (``source="fe_belt_path+material_bracket"``).
+    - Bedslinger and delta: the lumped material bracket term (``source="material_bracket"``); their
+      FE models have no belt pulley nodes.
+    """
+    from printsim.schema.overrides import (
+        _cad_gantry_bracket_stiffness_n_m,
+        _material_bracket_stiffness_n_m,
+    )
+
+    spec = assembly.spec
+    gb = resolve_gantry_bracket(spec)
+    overridden = spec.gantry.custom_bracket_override is not None or (
+        spec.model_overrides.gantry_bracket.stiffness_n_per_mm is not None
+    )
+    k_lumped = float(gb["stiffness_n_m"])
+    if spec.architecture != "corexy" or belt_graph_3d is None or not branch_k_by_id:
+        return {"k_n_m": k_lumped, "source": "override" if overridden else "material_bracket"}
+
+    from printsim.fea.drive_frame_path import corexy_belt_path_stiffness_n_m
+
+    node_ids = {n.id for n in assembly.nodes}
+    has_cad_corners = all(f"pulley_{t}" in node_ids for t in ("fl", "fr", "rl", "rr"))
+    try:
+        res = corexy_belt_path_stiffness_n_m(assembly, belt_graph_3d, branch_k_by_id, axis)
+    except KeyError:
+        # custom truss without the CoreXY corner / gantry nodes: nothing to load in the FE model
+        return {"k_n_m": k_lumped, "source": "override" if overridden else "material_bracket"}
+    k_fe = float(res["k_n_m"])
+    out: dict[str, object] = {
+        "k_fe_belt_path_n_m": k_fe,
+        "branch_tension_per_n": res["branch_tension_per_n"],
+        "load_nodes": res["load_nodes"],
+    }
+    k_mat = _material_bracket_stiffness_n_m(spec)
+    if has_cad_corners:
+        k_struct = k_fe
+        out["source"] = "fe_belt_path"
+    else:
+        k_struct = 1.0 / (1.0 / k_fe + 1.0 / max(k_mat, 1.0))
+        out.update({"k_material_bracket_n_m": k_mat, "source": "fe_belt_path+material_bracket"})
+    if overridden:
+        # A bracket override (stiffness of the brackets, N/mm) scales the structure term by its ratio
+        # to the bracket stiffness it replaces, so an override equal to the default changes nothing.
+        k_default = k_mat
+        if bool(getattr(spec, "use_cad_superelements", True)):
+            k_cad, _ = _cad_gantry_bracket_stiffness_n_m(spec, spec.resolve_effective_gantry_hardware_kit())
+            if k_cad is not None:
+                k_default = float(k_cad)
+        out.update(
+            {
+                "override_scale": k_lumped / max(k_default, 1.0),
+                "source": "override",
+            }
+        )
+        k_struct *= k_lumped / max(k_default, 1.0)
+    out["k_n_m"] = k_struct
+    return out
 
 
 def compute_per_idler_stiffness_n_m(
@@ -652,6 +737,7 @@ def compute_drive_stiffness_details_n_per_m(
     k_idler_single = float(idler_info["k_idler_n_m"])
 
     belt_graph_3d = None
+    branch_k_by_id: dict[str, float] = {}
     idler_arch_summary = "live_shaft" if spec.gantry.belt_routing == "monolith_short" else (
         "double_shear_bolt" if spec.gantry.double_shear_pulleys else "single_shear_bolt"
     )
@@ -735,6 +821,7 @@ def compute_drive_stiffness_details_n_per_m(
             k_a_loop = kb_a1 + kb_a2
             k_b_loop = kb_b1 + kb_b2
             branch_stiffnesses = (kb_a1, kb_a2, kb_b1, kb_b2)
+            branch_k_by_id = {"A1": kb_a1, "A2": kb_a2, "B1": kb_b1, "B2": kb_b2}
             k_tooth_mesh = k_mesh_a1 + k_mesh_a2 + k_mesh_b1 + k_mesh_b2
             k_idler_shaft = ki_a1 + ki_a2 + ki_b1 + ki_b2
             worst_defl_um = max(
@@ -788,6 +875,18 @@ def compute_drive_stiffness_details_n_per_m(
             k_a_loop = 1.0 / (1.0 / max(ka_br_par, 1e-9) + 1.0 / k_mesh_a + 1.0 / k_drv_a)
             k_b_loop = 1.0 / (1.0 / max(kb_br_par, 1e-9) + 1.0 / k_mesh_b + 1.0 / k_drv_b)
             branch_stiffnesses = (k_a_loop, k_b_loop)
+            # Per-branch share of each loop (the branches are in parallel up to the shared drive):
+            # branch cord + idler stiffness, scaled so each loop's branches sum to the loop stiffness.
+            kbr = {
+                "A1": 1.0 / (1.0 / kc_a1 + 1.0 / ki_a1),
+                "A2": 1.0 / (1.0 / kc_a2 + 1.0 / ki_a2),
+                "B1": 1.0 / (1.0 / kc_b1 + 1.0 / ki_b1),
+                "B2": 1.0 / (1.0 / kc_b2 + 1.0 / ki_b2),
+            }
+            branch_k_by_id = {
+                b: kbr[b] * (k_a_loop if b[0] == "A" else k_b_loop) / max(ka_br_par if b[0] == "A" else kb_br_par, 1e-9)
+                for b in kbr
+            }
             k_tooth_mesh = k_mesh_a + k_mesh_b
             ki_a_eff = 1.0 / (1.0 / max(ki_a1 + ki_a2, 1e-9) + 1.0 / max(k_drv_a, 1e-9))
             ki_b_eff = 1.0 / (1.0 / max(ki_b1 + ki_b2, 1e-9) + 1.0 / max(k_drv_b, 1e-9))
@@ -904,8 +1003,17 @@ def compute_drive_stiffness_details_n_per_m(
 
     k_motor_axis = motor_factor * k_motor_single
     override = spec.gantry.custom_bracket_override
-    k_bracket = compute_bracket_stiffness_n_per_m(assembly)
-    if override is not None or spec.model_overrides.gantry_bracket.stiffness_n_per_mm is not None:
+    bracket_overridden = (
+        override is not None or spec.model_overrides.gantry_bracket.stiffness_n_per_mm is not None
+    )
+    k_struct = compute_drive_structure_stiffness_n_per_m(
+        assembly,
+        axis,
+        belt_graph_3d=belt_graph_3d,
+        branch_k_by_id=branch_k_by_id if belt_graph_3d is not None else None,
+    )
+    k_bracket = float(k_struct["k_n_m"])
+    if bracket_overridden:
         bracket_retention_pct = 100.0
     else:
         bracket_retention_pct = bkt_mat.modulus_retention_at_temp(motor_mount_temp_c) * 100.0
@@ -920,7 +1028,12 @@ def compute_drive_stiffness_details_n_per_m(
         "k_idler_shaft_n_m": k_idler_shaft,
         "k_belt_subsystem_n_m": k_belt_subsystem,
         "k_motor_axis_n_m": k_motor_axis,
+        # Structure between the belt pulleys (k_struct["source"]): the FE belt-path stiffness for
+        # CoreXY (brackets, frame, XY joints; fea/drive_frame_path.py), the lumped bracket term for
+        # bedslinger and delta, or the user's bracket override. Kept under the bracket key.
         "k_bracket_n_m": k_bracket,
+        "k_structure_source": k_struct["source"],
+        "k_structure_detail": k_struct,
         "k_drive_n_m": k_drive,
         "idler_info": idler_info,
         "bracket_retention_pct": bracket_retention_pct,
@@ -1282,7 +1395,9 @@ def analyze_kinematics(assembly: AssemblyModel) -> KinematicsReport:
         motor_stiffness_n_per_mm=k_motor_n_m * 1e-3,
         belt_stiffness_n_per_mm=k_belt_n_m * 1e-3,
         bracket_material=bkt_id,
-        bracket_stiffness_n_per_mm=k_bracket_n_m * 1e-3,
+        bracket_stiffness_n_per_mm=compute_bracket_stiffness_n_per_m(assembly) * 1e-3,
+        drive_structure_stiffness_n_per_mm=k_bracket_n_m * 1e-3,
+        drive_structure_source=str(details.get("k_structure_source", "material_bracket")),
         bracket_creep_risk=bracket_creep,
         drive_stiffness_n_per_mm=k_drive_n_m * 1e-3,
         motor_voltage_efficiency_pct=motor_volt_eff_pct,

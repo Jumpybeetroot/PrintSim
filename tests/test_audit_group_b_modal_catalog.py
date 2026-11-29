@@ -122,8 +122,9 @@ def test_b01_coupled_series_compliance_and_consistent_shares() -> None:
     c_struct_x = c_car_x + abs(c_noz_x - c_car_x)
 
     k_belt_x, k_motor_x, _ = compute_drive_stiffness_n_per_m(asm, "X")
-    k_bracket = compute_bracket_stiffness_n_per_m(asm)
     det_x = compute_drive_stiffness_details_n_per_m(asm, "X")
+    # structure term of the drive chain: FE stiffness between the belt pulleys
+    k_bracket = float(det_x["k_bracket_n_m"])
     r_p = spec.gantry.belt.pitch_radius_m
     m_rot = 2.0 * (spec.kinematics.xy_stepper.rotor_inertia_kg_m2 / (r_p**2))
     m_x = asm.x_moving_mass_kg + float(det_x["belt_moving_mass_kg"])
