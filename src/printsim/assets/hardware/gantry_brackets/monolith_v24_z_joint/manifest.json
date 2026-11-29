@@ -5,24 +5,24 @@
   "name": "LDO Monolith Milled CNC 6061 V2.4 Z-Joint",
   "source_cad": "LDO_Milled_V2_9mm_S_FT.step",
   "source_url": "https://github.com/Monolith3D/LDO_Monolith_Gantry_Kits",
-  "baked_at": "2026-11-28T15:41:35Z",
+  "baked_at": "2026-11-29T05:11:58Z",
   "reference_material_id": "aluminum_6061_t6",
   "reference_youngs_modulus_pa": 68900000000.0,
   "reference_density_kg_m3": 2700.0,
   "is_multi_material": false,
   "is_fdm_anisotropic": false,
   "element_type": "Tet4",
-  "num_vertices": 806,
-  "num_elements": 2290,
-  "num_dofs": 2418,
+  "num_vertices": 21752,
+  "num_elements": 87440,
+  "num_dofs": 65256,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.01521,
-  "mass_kg": 0.028687,
+  "rigid_body_max_freq_hz": 0.026268,
+  "mass_kg": 0.024723,
   "com_mm": [
     0.0,
-    29.0604,
-    35.686
+    28.6649,
+    35.7685
   ],
   "port0_mm": [
     0.0,
@@ -35,22 +35,22 @@
     20.0
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 322432.915,
-    "ky": 250554.264,
-    "kz": 1516050.652
+    "kx": 169892.119,
+    "ky": 292794.627,
+    "kz": 435754.072
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 46342.566,
-    "kry": 64379.974,
-    "krz": 50638.318
+    "krx": 28722.281,
+    "kry": 29595.731,
+    "krz": 29250.709
   },
   "fixed_interface_freqs_hz": [
-    44961.75,
-    51898.5,
-    64371.66,
-    67029.34,
-    73969.1,
-    74403.72
+    23723.71,
+    41390.63,
+    43867.6,
+    51656.78,
+    63008.06,
+    63907.11
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 20486,
@@ -58,41 +58,208 @@
   "cad_trust_pct": 90,
   "subparts": [
     {
-      "id": "carriage_mount_zone",
-      "name": "Carriage Mount Zone",
+      "id": "V29-ZSA",
+      "name": "V29-Zsa",
       "material_id": "aluminum_6061_t6",
-      "mass_g": 13.9,
+      "mass_g": 24.72,
       "com_mm": [
-        0.0,
-        27.75,
-        43.67
+        -0.0,
+        28.66,
+        35.77
       ],
-      "num_elements": 1112
+      "num_elements": 87440
     },
     {
-      "id": "main_chassis",
-      "name": "Main Chassis",
-      "material_id": "aluminum_6061_t6",
-      "mass_g": 9.19,
+      "id": "bolted_joints",
+      "name": "Bolted Joints",
+      "material_id": "steel_4140",
+      "mass_g": 0.0,
       "com_mm": [
         0.0,
-        29.05,
-        30.81
+        29.75,
+        21.87
       ],
-      "num_elements": 728
-    },
-    {
-      "id": "hotend_mount_zone",
-      "name": "Hotend Mount Zone",
-      "material_id": "aluminum_6061_t6",
-      "mass_g": 5.6,
-      "com_mm": [
-        0.0,
-        32.33,
-        23.85
-      ],
-      "num_elements": 450
+      "num_elements": 0
     }
   ],
-  "source_hash": "898019727c9360399f445a971f4138aafba23a1af9cc109f5170be3f9c13983b"
+  "source_hash": "898019727c9360399f445a971f4138aafba23a1af9cc109f5170be3f9c13983b",
+  "joint_model": "explicit",
+  "explicit_joint_report": {
+    "bodies": {
+      "V29-ZSA": {
+        "nodes": 21752,
+        "elements": 87440,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 24.72,
+        "solid_mass_g": 25.48,
+        "surface_roughness_um": 2.0
+      }
+    },
+    "floating_bodies_excluded_from_stiffness": [],
+    "joints": [
+      {
+        "bolt": "M5x40_LP_SHCS@[0, 26, 36]",
+        "d_mm": 4.58,
+        "preload_n": 5900.0,
+        "stack": [
+          "V29-ZSA"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "V29-ZSA",
+              "port1"
+            ],
+            "s_mm": 26.5,
+            "cone_radius_mm": 17.06,
+            "k_normal_n_per_mm": 5758907.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "V29-ZSA",
+          "to": "port1",
+          "length_mm": 39.7
+        }
+      },
+      {
+        "bolt": "M5x10_LP_SHCS@[0, 42, -14]",
+        "skipped": "passes through no printed body"
+      },
+      {
+        "bolt": "M5x10_LP_SHCS@[0, 26, -14]",
+        "skipped": "passes through no printed body"
+      },
+      {
+        "bolt": "M3x16_LP_SHCS@[-7, 30, 32]",
+        "d_mm": 2.74,
+        "preload_n": 2167.0,
+        "stack": [
+          "V29-ZSA"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "V29-ZSA",
+              "port0"
+            ],
+            "s_mm": 14.0,
+            "cone_radius_mm": 10.84,
+            "k_normal_n_per_mm": 2114853.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "V29-ZSA",
+          "to": "port0",
+          "length_mm": 15.7
+        }
+      },
+      {
+        "bolt": "M3x16_LP_SHCS@[8, 30, 32]",
+        "d_mm": 2.74,
+        "preload_n": 2167.0,
+        "stack": [
+          "V29-ZSA"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "V29-ZSA",
+              "port0"
+            ],
+            "s_mm": 14.0,
+            "cone_radius_mm": 10.84,
+            "k_normal_n_per_mm": 2114853.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "V29-ZSA",
+          "to": "port0",
+          "length_mm": 15.7
+        }
+      },
+      {
+        "bolt": "M3x16_LP_SHCS@[-7, 30, 48]",
+        "d_mm": 2.74,
+        "preload_n": 2167.0,
+        "stack": [
+          "V29-ZSA"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "V29-ZSA",
+              "port0"
+            ],
+            "s_mm": 14.0,
+            "cone_radius_mm": 10.84,
+            "k_normal_n_per_mm": 2114853.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "V29-ZSA",
+          "to": "port0",
+          "length_mm": 15.7
+        }
+      },
+      {
+        "bolt": "M3x16_LP_SHCS@[8, 30, 48]",
+        "d_mm": 2.74,
+        "preload_n": 2167.0,
+        "stack": [
+          "V29-ZSA"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "V29-ZSA",
+              "port0"
+            ],
+            "s_mm": 14.0,
+            "cone_radius_mm": 10.84,
+            "k_normal_n_per_mm": 2114853.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "V29-ZSA",
+          "to": "port0",
+          "length_mm": 15.7
+        }
+      },
+      {
+        "bolt": "M5x10_LP_SHCS@[0, 42, 14]",
+        "skipped": "passes through no printed body"
+      }
+    ],
+    "inputs": {
+      "mesh_size_mm": 1.3,
+      "m3_torque_nm": 0.6,
+      "m3_preload_n": 2167.0,
+      "torque_nm_by_d_mm": {
+        "3.0": 1.3,
+        "4.0": 3.0,
+        "5.0": 5.9
+      },
+      "preload_n_by_d_mm": {
+        "3.0": 2167.0,
+        "4.0": 3750.0,
+        "5.0": 5900.0
+      },
+      "printed_roughness_um": 15.0,
+      "metal_roughness_um": 1.6,
+      "rough_contact_gamma": 0.4,
+      "body_roughness_rms_um": 2.0,
+      "rigid_seat_k_n_per_mm": 10000000.0
+    },
+    "mates": {
+      "port0": "MGN9H Z-rail carriage (steel)",
+      "port1": "gantry corner under the joint, with its M5x4 spacer (rigid)",
+      "treatment": "rigid bodies; see cad_recipes/_gantry_kit_explicit.py for what that covers and leaves out"
+    },
+    "notes": "One M5x40 LP SHCS ties V29-ZSA to the gantry; the CAD has no second screw on that face."
+  }
 }

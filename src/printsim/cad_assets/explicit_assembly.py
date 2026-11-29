@@ -96,6 +96,54 @@ class RigidPort:
     name: str
     vp_mm: tuple[float, float, float]
     box_mm: tuple[tuple[float, float], tuple[float, float], tuple[float, float]]
+    # Further volumes of the same rigid body, for a mate that is not one box (a frame corner: the
+    # Y extrusion and the X extrusion a corner bracket clamps; a motor: its can and its shaft).
+    extra_boxes_mm: tuple[tuple[tuple[float, float], tuple[float, float], tuple[float, float]], ...] = ()
+
+    @property
+    def boxes_mm(self) -> tuple:
+        return (self.box_mm, *self.extra_boxes_mm)
+
+
+@dataclass
+class BoreSeat:
+    """A bearing or shaft seated in a bore of a body, tied to a rigid port in the radial directions.
+
+    Used where a port's shaft (a motor or idler shaft) is carried by a bearing pressed into a
+    machined body: the seat passes radial load only, about a point on the bore axis. ``body`` None
+    takes the body with the most bore-wall nodes. ``k_radial_n_per_m`` is the stiffness of the
+    seat itself; the recipe states what it stands for (a rigid seat when the bearing and shaft
+    compliance are modelled elsewhere).
+    """
+
+    name: str
+    port: str
+    centre_mm: tuple[float, float, float]
+    axis: tuple[float, float, float]
+    radius_mm: float
+    half_length_mm: float
+    k_radial_n_per_m: float
+    body: str | None = None
+
+
+@dataclass
+class SpacerSpec:
+    """A tube (spacer or standoff) clamped between two bodies by the screw preload through it.
+
+    Modelled as two contact patches (annulus ``od`` x ``id``, preload of a ``preload_d_mm``
+    screw) in series with a tube beam, condensed to one 12x12 link between the two clamped faces.
+    Its mass is lumped on the contact nodes at both ends.
+    """
+
+    name: str
+    end_a_mm: tuple[float, float, float]
+    end_b_mm: tuple[float, float, float]
+    od_mm: float
+    id_mm: float
+    material_id: str = "aluminum_6061_t6"
+    preload_d_mm: float = 3.0
+    mass_kg: float = 0.0
+    surface_roughness_m: float | None = None
 
 
 @dataclass
@@ -106,8 +154,23 @@ class JointInputs:
     printed_roughness_m: float = PRINTED_SURFACE_ROUGHNESS_M
     metal_roughness_m: float = METAL_SURFACE_ROUGHNESS_M
     include_shanks: bool = True  # False only for consistency checks against a model without bolts
+    # Published tightening torque per nominal screw size {d_mm: N*m}. None keeps the M3 reference
+    # scaled by d^3. A screw whose measured diameter is within 0.8 mm of a listed size gets that
+    # size's torque (and preload torque / (0.2 d_nominal)); any other falls back to the scaling.
+    torque_nm_by_d_mm: dict[float, float] | None = None
+
+    def nominal_d_mm(self, d_mm: float) -> float:
+        if self.torque_nm_by_d_mm:
+            d_nom = min(self.torque_nm_by_d_mm, key=lambda k: abs(float(k) - float(d_mm)))
+            if abs(float(d_nom) - float(d_mm)) <= 0.8:
+                return float(d_nom)
+        return float(d_mm)
 
     def preload_n(self, d_mm: float) -> float:
+        d_nom = self.nominal_d_mm(d_mm)
+        if self.torque_nm_by_d_mm and d_nom in {float(k) for k in self.torque_nm_by_d_mm}:
+            torque = {float(k): float(v) for k, v in self.torque_nm_by_d_mm.items()}[d_nom]
+            return preload_from_torque_n(torque, d_nom * 1e-3)
         # Same thread stress as the M3 reference: torque scales with d^3, preload with d^2.
         torque = self.torque_nm_per_m3 * (float(d_mm) / 3.0) ** 3
         return preload_from_torque_n(torque, float(d_mm) * 1e-3)
@@ -374,10 +437,12 @@ class _Model:
     def _touches(self, pts_mm: np.ndarray, mate: str) -> np.ndarray:
         """True for points that lie on the surface ``mate`` presents to them (a body or a rigid port)."""
         if mate in self.ports:
-            box = self.ports[mate].box_mm
-            return np.all(
-                [(pts_mm[:, i] >= lo - 0.3) & (pts_mm[:, i] <= hi + 0.3) for i, (lo, hi) in enumerate(box)], axis=0
-            )
+            hit = np.zeros(len(pts_mm), dtype=bool)
+            for box in self.ports[mate].boxes_mm:
+                hit |= np.all(
+                    [(pts_mm[:, i] >= lo - 0.3) & (pts_mm[:, i] <= hi + 0.3) for i, (lo, hi) in enumerate(box)], axis=0
+                )
+            return hit
         tree, _ = self.surfaces[mate]
         dist, _ = tree.query(pts_mm)
         return dist <= self.gap_tol_mm
@@ -390,6 +455,7 @@ class _Model:
         radius_mm: float,
         axial_tol_mm: float,
         mate: str | None = None,
+        surface_only: bool = False,
     ) -> tuple[np.ndarray, np.ndarray] | None:
         """``(dofs, T)`` with ``T`` (6 x n) giving the 6-DOF motion at ``point_mm`` of ``owner``.
 
@@ -407,7 +473,7 @@ class _Model:
         ax = d @ axis
         rad = np.linalg.norm(d - np.outer(ax, axis), axis=1)
         touching = self._touches(pts, mate) if mate is not None else np.ones(len(pts), dtype=bool)
-        area = self.node_area.get(owner) if mate is not None else None
+        area = self.node_area.get(owner) if (mate is not None or surface_only) else None
         if area is not None:
             touching = touching & (area > 0.0)  # a contact patch is made of surface nodes
         for grow in (1.0, 1.5, 2.25):
@@ -437,8 +503,9 @@ class _Model:
 
 def _port_for_point(ports: list[RigidPort], point_mm: np.ndarray, margin_mm: float = 0.5) -> str | None:
     for p in ports:
-        if all(lo - margin_mm <= float(point_mm[i]) <= hi + margin_mm for i, (lo, hi) in enumerate(p.box_mm)):
-            return p.name
+        for box in p.boxes_mm:
+            if all(lo - margin_mm <= float(point_mm[i]) <= hi + margin_mm for i, (lo, hi) in enumerate(box)):
+                return p.name
     return None
 
 
@@ -450,8 +517,14 @@ def build_explicit_assembly(
     joint: JointInputs | None = None,
     n_modes: int = 6,
     name: str = "explicit_assembly",
+    seats: list[BoreSeat] | None = None,
+    spacers: list[SpacerSpec] | None = None,
 ) -> ExplicitAssemblyResult:
-    """Mesh the bodies, join them at the bolts, and reduce to a two-port superelement."""
+    """Mesh the bodies, join them at the bolts, and reduce to a two-port superelement.
+
+    ``seats`` (bearing bores tied radially to a port) and ``spacers`` (tubes clamped between two
+    bodies) are optional; without them the result is the bolts-only model.
+    """
     from scipy import sparse
     from scipy.spatial import cKDTree
 
@@ -511,6 +584,8 @@ def build_explicit_assembly(
         preload = joint.preload_n(bolt.d_mm)
         stack: list[tuple[str, float, float]] = list(runs)
         entry: dict[str, Any] = {"bolt": bolt.name, "d_mm": bolt.d_mm, "preload_n": round(preload, 0), "stack": [r[0] for r in runs], "contacts": []}
+        if joint.torque_nm_by_d_mm:
+            entry["nominal_d_mm"] = joint.nominal_d_mm(bolt.d_mm)
 
         # 1. contact patches between consecutive clamped bodies, and against the port if it threads into one
         interfaces: list[tuple[str, str, float]] = []
@@ -554,6 +629,10 @@ def build_explicit_assembly(
                 entry["shank"] = {"skipped": "no mesh nodes at the head or thread"}
         joint_report.append(entry)
 
+    seat_report, spacer_report, extra_mass = _add_seats_and_spacers(
+        model, seats or [], spacers or [], joint, body_roughness, nu_printed, voxel_mm
+    )
+
     # Bodies that no joint ties to the ports would leave the model singular: keep only the connected set
     parent = {n: n for n in list(model.offsets) + list(model.ports)}
 
@@ -585,6 +664,11 @@ def build_explicit_assembly(
     port_zero = sparse.csr_matrix((12, 12))
     K = sparse.block_diag([*K_parts, port_zero], format="csr")
     M = sparse.block_diag(M_parts, format="csr")
+    if extra_mass:
+        idx = np.fromiter(extra_mass.keys(), dtype=np.int64)
+        val = np.fromiter(extra_mass.values(), dtype=float)
+        n_p = 3 * model.n_nodes
+        M = M + sparse.coo_matrix((val, (idx, idx)), shape=(n_p, n_p)).tocsr()
     rows, cols, vals = [], [], []
     for dofs, block in model.blocks:
         rr, cc = np.meshgrid(dofs, dofs, indexing="ij")
@@ -636,10 +720,17 @@ def build_explicit_assembly(
         "bodies": body_report,
         "floating_bodies_excluded_from_stiffness": floating,
         "joints": joint_report,
+        **({"bore_seats": seat_report} if seats else {}),
+        **({"spacers": spacer_report} if spacers else {}),
         "inputs": {
             "mesh_size_mm": mesh_size_mm,
             "m3_torque_nm": joint.torque_nm_per_m3,
             "m3_preload_n": round(joint.preload_n(3.0), 0),
+            **(
+                {"torque_nm_by_d_mm": {str(k): v for k, v in joint.torque_nm_by_d_mm.items()},
+                 "preload_n_by_d_mm": {str(k): round(joint.preload_n(float(k)), 0) for k in joint.torque_nm_by_d_mm}}
+                if joint.torque_nm_by_d_mm else {}
+            ),
             "printed_roughness_um": round(joint.printed_roughness_m * 1e6, 3),
             "metal_roughness_um": round(joint.metal_roughness_m * 1e6, 3),
             "rough_contact_gamma": ROUGH_CONTACT_GAMMA,
@@ -657,6 +748,128 @@ def build_explicit_assembly(
         subpart_npz=subpart_npz,
         manifest_subparts=manifest_subparts,
     )
+
+
+def _spacer_end_body(model: _Model, end_mm: np.ndarray, axis_out: np.ndarray, od_mm: float, id_mm: float, tol_mm: float) -> str | None:
+    """The body whose surface the spacer's end face sits on (looked for just beyond the end)."""
+    ref = np.array([1.0, 0.0, 0.0]) if abs(axis_out[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+    e1 = np.cross(axis_out, ref)
+    e1 /= np.linalg.norm(e1)
+    e2 = np.cross(axis_out, e1)
+    r = 0.25 * (od_mm + id_mm)
+    ang = np.linspace(0.0, 2.0 * math.pi, 12, endpoint=False)
+    ring = end_mm[None, :] + r * (np.cos(ang)[:, None] * e1 + np.sin(ang)[:, None] * e2) + 0.3 * axis_out[None, :]
+    best, best_d = None, float("inf")
+    for name, (tree, _) in model.surfaces.items():
+        d, _ = tree.query(ring)
+        med = float(np.median(d))
+        if med < best_d:
+            best, best_d = name, med
+    return best if best_d <= tol_mm else None
+
+
+def _add_seats_and_spacers(
+    model: _Model,
+    seats: list[BoreSeat],
+    spacers: list[SpacerSpec],
+    joint: JointInputs,
+    body_roughness: dict[str, float],
+    nu: float,
+    voxel_mm: float,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[int, float]]:
+    """Add bearing-bore seats and clamped spacers to ``model``. Returns reports and lumped node masses."""
+    seat_report: list[dict[str, Any]] = []
+    for seat in seats:
+        axis = np.asarray(seat.axis, dtype=float)
+        axis = axis / max(float(np.linalg.norm(axis)), 1e-12)
+        c = np.asarray(seat.centre_mm, dtype=float)
+        candidates = [seat.body] if seat.body else list(model.offsets)
+        best = None
+        for b in candidates:
+            anc = model.anchor(b, c, axis, seat.radius_mm + voxel_mm, seat.half_length_mm, surface_only=True)
+            if anc is not None and (best is None or len(anc[0]) > len(best[1][0])):
+                best = (b, anc)
+        if best is None:
+            seat_report.append({"seat": seat.name, "skipped": "no bore-wall nodes"})
+            continue
+        anc_p = model.anchor(seat.port, c, axis, 0.0, 0.0)
+        k_local = np.diag([seat.k_radial_n_per_m, seat.k_radial_n_per_m, 0.0, 0.0, 0.0, 0.0])
+        model.connect(best[1], anc_p, rotate_6dof_to_global(k_local, axis))
+        model.links.append((best[0], seat.port))
+        seat_report.append({"seat": seat.name, "body": best[0], "port": seat.port, "nodes": int(len(best[1][0]) // 3),
+                            "k_radial_n_per_mm": round(seat.k_radial_n_per_m * 1e-3, 0)})
+
+    spacer_report: list[dict[str, Any]] = []
+    extra_mass: dict[int, float] = {}
+    for sp in spacers:
+        a, b = np.asarray(sp.end_a_mm, dtype=float), np.asarray(sp.end_b_mm, dtype=float)
+        length = float(np.linalg.norm(b - a))
+        axis = (b - a) / max(length, 1e-9)
+        tol = voxel_mm + 0.6
+        body_a = _spacer_end_body(model, a, -axis, sp.od_mm, sp.id_mm, tol)
+        body_b = _spacer_end_body(model, b, axis, sp.od_mm, sp.id_mm, tol)
+        if body_a is None or body_b is None or body_a == body_b:
+            spacer_report.append({"spacer": sp.name, "skipped": f"ends do not sit on two bodies ({body_a}, {body_b})"})
+            continue
+        r_face = 0.5 * sp.od_mm + 0.5 * voxel_mm
+        anc_a = model.anchor(body_a, a, axis, r_face, voxel_mm, surface_only=True)
+        anc_b = model.anchor(body_b, b, axis, r_face, voxel_mm, surface_only=True)
+        if anc_a is None or anc_b is None:
+            spacer_report.append({"spacer": sp.name, "skipped": "no mesh nodes on an end face"})
+            continue
+        mat = get_material(sp.material_id)
+        preload = joint.preload_n(sp.preload_d_mm)
+        sig_sp = sp.surface_roughness_m if sp.surface_roughness_m is not None else joint.metal_roughness_m
+        k_beam = rotate_6dof_to_global(
+            bolt_beam_stiffness(length * 1e-3, sp.od_mm * 1e-3, float(mat.youngs_modulus_pa), float(mat.poisson_ratio),
+                                inner_diameter_m=sp.id_mm * 1e-3),
+            axis,
+        )
+        k_c = {}
+        for end, body in (("a", body_a), ("b", body_b)):
+            sig = combined_roughness_m(body_roughness.get(body, joint.printed_roughness_m), sig_sp)
+            k_c[end] = rotate_6dof_to_global(
+                contact_patch_stiffness(preload, sig, nu, 0.5 * sp.od_mm * 1e-3, 0.5 * sp.id_mm * 1e-3), axis
+            )
+        k12 = series_spacer_link(k_c["a"], k_beam, k_c["b"])
+        model.connect_beam(anc_a, anc_b, k12)
+        model.links.append((body_a, body_b))
+        if sp.mass_kg > 0.0:
+            for anc in (anc_a, anc_b):
+                dofs = anc[0]
+                share = 0.5 * float(sp.mass_kg) / (len(dofs) // 3)
+                for d in dofs:
+                    extra_mass[int(d)] = extra_mass.get(int(d), 0.0) + share
+        spacer_report.append({"spacer": sp.name, "between": [body_a, body_b], "length_mm": round(length, 1),
+                              "od_mm": sp.od_mm, "id_mm": sp.id_mm, "preload_n": round(preload, 0),
+                              "k_axial_n_per_mm": round(_axial_of_link(k12, axis) * 1e-3, 0)})
+    return seat_report, spacer_report, extra_mass
+
+
+def _axial_of_link(k12: np.ndarray, axis: np.ndarray) -> float:
+    """Axial stiffness of a 12x12 two-point link: end b pulled along ``axis`` with end a held."""
+    k11 = k12[6:12, 6:12]
+    c = np.linalg.pinv(k11, rcond=1e-14)
+    n = np.concatenate([axis, np.zeros(3)])
+    return 1.0 / max(float(n @ c @ n), 1e-30)
+
+
+def series_spacer_link(k_contact_a: np.ndarray, k_beam12: np.ndarray, k_contact_b: np.ndarray) -> np.ndarray:
+    """12x12 link between faces A and B: contact A, then a beam, then contact B, in series.
+
+    The beam's end nodes are condensed out statically. All matrices are in global axes; each
+    contact is a 6x6 spring between coincident points (a face and the spacer's end).
+    """
+    K = np.zeros((24, 24), dtype=float)  # DOF blocks: A, s1, s2, B
+    G = np.hstack([np.eye(6), -np.eye(6)])
+    K[np.ix_(range(0, 12), range(0, 12))] += G.T @ k_contact_a @ G
+    K[np.ix_(range(6, 18), range(6, 18))] += k_beam12
+    K[np.ix_(range(12, 24), range(12, 24))] += G.T @ k_contact_b @ G
+    o = np.r_[0:6, 18:24]
+    i = np.r_[6:18]
+    K_oo, K_oi, K_ii = K[np.ix_(o, o)], K[np.ix_(o, i)], K[np.ix_(i, i)]
+    out = K_oo - K_oi @ np.linalg.solve(K_ii, K_oi.T)
+    return 0.5 * (out + out.T)
 
 
 def _subpart_recovery(
@@ -832,6 +1045,9 @@ def write_explicit_bundle(
 
 __all__ = [
     "BoltSpec",
+    "BoreSeat",
+    "SpacerSpec",
+    "series_spacer_link",
     "ExplicitAssemblyResult",
     "JointInputs",
     "PrintedBody",
