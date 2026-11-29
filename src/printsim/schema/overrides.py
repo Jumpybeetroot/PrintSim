@@ -399,14 +399,11 @@ def _material_bracket_stiffness_n_m(spec: PrinterSpec) -> float:
     ds_mult = 1.45 if spec.gantry.double_shear_pulleys else 1.0
     awd_mult = 1.65 if (spec.architecture == "corexy" and spec.gantry.drive_mode == "awd") else 1.0
     k_mat = k_ref * ds_mult * awd_mult * (e_bkt / 2.1e9)
-    # UNSOURCED ASSUMPTION (added in 8555dd9 as a "bolted fastener / bearing compliance ceiling",
-    # 8,000 N/mm, no reference). In this lumped material model it stands for the screw joints of the
-    # corner and XY brackets to the frame, motor and X beam, which the model does not resolve. Its
-    # bearing half double counts the drive chain's idler and motor-shaft term
-    # (kinematics/solvers.py, idler_shaft_and_bearing_stiffness). Not a calibrated value: do not tune
-    # it toward a machine; replace it when the joints are modelled.
-    k_ceil = 8.0e6
-    return (k_mat * k_ceil) / max(k_mat + k_ceil, 1e-9)
+    # The former 8 MN/m "bolted fastener / bearing compliance ceiling" in series (8555dd9, no
+    # source) is gone: bearings are in the drive chain's idler and motor-shaft term, and for a
+    # CoreXY the drive chain takes the FE stiffness between the belt pulleys
+    # (kinematics/solvers.py::compute_drive_structure_stiffness_n_per_m), which holds the frame.
+    return float(k_mat)
 
 
 def _cad_gantry_bracket_stiffness_n_m(
@@ -519,20 +516,12 @@ def _cad_gantry_bracket_stiffness_n_m(
     )
     ds_mult = 1.45 if (spec.gantry.double_shear_pulleys and not cad_is_double_shear) else 1.0
     k_cad_scaled = k_cad_raw * bolt_factor * ds_mult
-    # UNSOURCED ASSUMPTION: the same "bolted fastener / bearing" ceiling as in
-    # _material_bracket_stiffness_n_m (8555dd9, 73c361d; no reference, not calibrated, do not tune).
-    # What it was said to stand for is now represented elsewhere for the explicit kits (bearings in the
-    # idler and motor-shaft term; screws, contact faces and T-slot lips inside each "mate_joint_model":
-    # "tslot_fe" station). What it actually stands in for is the frame: the drive chain takes only the
-    # brackets, while the FE model's frame + brackets between the front and rear pulleys is far softer
-    # (equal and opposite forces along the pulley line: 6.1 MN/m on examples/voron_monolith_awd.yaml
-    # against 32.6 MN/m for the CAD bracket sum without this ceiling; Siboor Trident AWD 1.6 vs 7.2,
-    # VzBot 330 AWD 4.3 vs 9.3, corexy_voron_style 0.7 vs 1.2). Dropping it for the all-explicit kits
-    # (tried 2026-11-29) raised the benchmark MAPE by 0.29 pp. It stays for every kit until the drive
-    # chain takes the FE pulley-path stiffness instead of this bracket sum and ceiling.
-    k_ceil = (12.0e6 if is_awd else 8.0e6) * bolt_factor
-    k_eff = (k_cad_scaled * k_ceil) / max(k_cad_scaled + k_ceil, 1e-9)
-    return float(k_eff), station_stiffs_n_mm
+    # The series-parallel sum of the bracket stations alone: a readout (Studio, effective-params
+    # payload). The drive chain does not use it for a CoreXY with CAD corner stations; it takes the FE
+    # stiffness between the belt pulleys, in which these stations are superelements together with the
+    # frame (kinematics/solvers.py::compute_drive_structure_stiffness_n_per_m). The former unsourced
+    # 8 / 12 MN/m ceiling in series (8555dd9, 73c361d) stood in for that frame and is gone.
+    return float(k_cad_scaled), station_stiffs_n_mm
 
 
 # Trust points taken off the gantry-bracket model when aftermarket XY-joints are fitted whose

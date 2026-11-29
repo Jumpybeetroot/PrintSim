@@ -182,6 +182,14 @@ def test_mahieux_reifsnider_modulus_retention_and_chamber_softening() -> None:
     ev_ppa_60 = evaluate_printer(s_ppa_60)
 
     assert ev_pa12_60.kinematics.bracket_stiffness_n_per_mm < ev_pa12_25.kinematics.bracket_stiffness_n_per_mm * 0.75
+    # The drive chain's structure term (FE brackets + frame between the belt pulleys; the aluminium
+    # frame does not soften) drops with the brackets, by less
+    k_bkt_ratio = ev_pa12_60.kinematics.bracket_stiffness_n_per_mm / ev_pa12_25.kinematics.bracket_stiffness_n_per_mm
+    k_drv_ratio = (
+        ev_pa12_60.kinematics.drive_structure_stiffness_n_per_mm
+        / ev_pa12_25.kinematics.drive_structure_stiffness_n_per_mm
+    )
+    assert k_bkt_ratio < k_drv_ratio < 0.9
     assert ev_pa12_60.kinematics.bracket_modulus_retention_pct < 70.0
     assert ev_pa12_60.thermal_structural.bracket_tg_warning is True
     assert any("tg" in d.lower() or "softening" in d.lower() for d in ev_pa12_60.diagnostics)

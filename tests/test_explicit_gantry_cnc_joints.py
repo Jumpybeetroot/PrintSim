@@ -267,14 +267,15 @@ def test_screws_into_a_tslot_mate_go_through_the_slot_joint(asset_id: str) -> No
     assert (m.get("mate_joint_model") == "tslot_fe") is (not vzbot_tube), asset_id
 
 
-def test_drive_chain_bracket_ceiling_stays_in_series_for_explicit_kits() -> None:
-    """The unsourced 8 / 12 MN/m ceiling stands in for the frame compliance between the pulleys that
-    the drive chain leaves out (the FE frame + brackets is far softer than the bracket sum), so it
-    stays in series for every kit, the explicit T-slot kits included, until the drive chain takes the
-    FE pulley-path stiffness."""
+def test_drive_chain_takes_the_fe_belt_path_and_no_bracket_ceiling() -> None:
+    """The unsourced 8 / 12 MN/m ceiling stood in for the frame compliance between the pulleys. The
+    drive chain now takes the FE stiffness between the belt pulleys (brackets and frame together), so
+    the bracket sum is a plain readout with no ceiling in series."""
     from pathlib import Path
 
     from printsim.cad_assets.registry import get_hardware_asset_manifest
+    from printsim.geometry import build_assembly
+    from printsim.kinematics.solvers import compute_drive_stiffness_details_n_per_m
     from printsim.schema import PrinterSpec
     from printsim.schema.overrides import _cad_gantry_bracket_stiffness_n_m
 
@@ -284,5 +285,7 @@ def test_drive_chain_bracket_ceiling_stays_in_series_for_explicit_kits() -> None
     k, st = _cad_gantry_bracket_stiffness_n_m(spec, kit)
     kr, kf, kxy = (st[s] * 1e3 for s in ("rear_left", "front_left", "xy_left"))
     k_series = 1.0 / (1.0 / (2.0 * kr + 2.0 * kf) + 1.0 / (2.0 * kxy))  # AWD: 4 corners in parallel, 2 joints
-    k_ceil = 12.0e6
-    assert k == pytest.approx(k_series * k_ceil / (k_series + k_ceil), rel=1e-3)
+    assert k == pytest.approx(k_series, rel=1e-3)
+    det = compute_drive_stiffness_details_n_per_m(build_assembly(spec), "X")
+    assert det["k_structure_source"] == "fe_belt_path"
+    assert det["k_bracket_n_m"] == pytest.approx(det["k_structure_detail"]["k_fe_belt_path_n_m"], rel=1e-12)

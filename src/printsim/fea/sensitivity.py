@@ -24,7 +24,8 @@ from scipy.sparse.linalg import LinearOperator, eigsh, splu
 
 from printsim.fea.beam3d import (
     GlobalSystem,
-    assemble_global_system,
+    register_shared_global_system,
+    shared_global_system,
     node_rotational_inertia_xyz,
 )
 from printsim.fea.modal import ModalResult, _resonance_pooled_residues
@@ -513,7 +514,9 @@ def compute_structural_sensitivities(
     """
     _ = static_res  # static fields are solved exactly with one factorization of K_ff
     if system is None:
-        system = assemble_global_system(assembly)
+        system = shared_global_system(assembly)
+    else:
+        register_shared_global_system(assembly, system)
     K, M, _, node_idx, free_dofs = system.as_tuple()
     n_dof = K.shape[0]
     n_free = len(free_dofs)

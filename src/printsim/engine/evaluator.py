@@ -7,7 +7,7 @@ import math
 import time
 from typing import Any
 
-from printsim.fea.beam3d import assemble_global_system
+from printsim.fea.beam3d import shared_global_system
 from printsim.fea.bed_plate_fem import BedPlateFEAResult, solve_bed_plate_fem
 from printsim.fea.components import ThermalStructuralReport, compute_thermal_structural_report
 from printsim.fea.klipper_shaper import biquad_notch_params_from_db_q
@@ -1205,7 +1205,7 @@ def evaluate_printer(
     collision = check_frame_clearance(assembly)
     # Assemble K/M and element blocks once; static, modal, and sensitivity solves share them
     # (plus the K_ff factorization and eigenpairs) instead of rebuilding identical matrices.
-    fe_system = assemble_global_system(assembly)
+    fe_system = shared_global_system(assembly)
     static_fea = solve_static_fea(assembly, accel_mm_s2=accel_override_mm_s2, system=fe_system)
     modal_fea = solve_modal_fea(
         assembly,

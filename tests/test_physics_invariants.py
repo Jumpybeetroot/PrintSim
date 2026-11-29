@@ -261,14 +261,14 @@ def test_evaluator_reports_a_singular_stiffness_matrix(monkeypatch):
     clean = evaluate_printer(spec, include_advanced_analysis=False)
     assert not any(d.startswith("Numerical health") for d in clean.diagnostics)
 
-    real = evaluator.assemble_global_system
+    real = evaluator.shared_global_system
 
     def flagged(assembly, *args, **kwargs):
         system = real(assembly, *args, **kwargs)
         system.store("stiffness_regularized", True)
         return system
 
-    monkeypatch.setattr(evaluator, "assemble_global_system", flagged)
+    monkeypatch.setattr(evaluator, "shared_global_system", flagged)
     report = evaluate_printer(spec, include_advanced_analysis=False)
     assert report.diagnostics[0].startswith("Numerical health: the stiffness matrix is singular or indefinite")
     assert "Tikhonov regularization" in report.diagnostics[0]

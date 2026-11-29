@@ -15,6 +15,7 @@ from printsim.geometry import build_assembly, generate_bom
 from printsim.kinematics import analyze_kinematics
 from printsim.kinematics.solvers import (
     compute_bracket_stiffness_n_per_m,
+    compute_drive_stiffness_details_n_per_m,
     compute_drive_stiffness_n_per_m,
 )
 from printsim.schema import (
@@ -95,16 +96,26 @@ def test_all_seven_bracket_materials_stiffness_order_and_series_formula() -> Non
         mat_obj = get_material(mat_id)
         e_bkt = mat_obj.effective_modulus_pa(mount_t) * float(mat_obj.bolted_joint_stiffness_factor)
         k_mat = 5.0e5 * 1.45 * 1.65 * (e_bkt / 2.1e9)
-        expected_k_bkt = (k_mat * 8.0e6) / (k_mat + 8.0e6)
+        # No series ceiling: the lumped material term is the bracket alone
+        expected_k_bkt = k_mat
         k_bkt = compute_bracket_stiffness_n_per_m(asm)
         assert k_bkt == pytest.approx(expected_k_bkt, rel=1e-9)
 
+        # Without CAD corner stations the FE model holds no bracket, so the drive chain's structure
+        # term is the FE belt-path stiffness (loads on the frame corner nodes) in series with it.
+        det = compute_drive_stiffness_details_n_per_m(asm, "X")
+        assert det["k_structure_source"] == "fe_belt_path+material_bracket"
+        k_fe = float(det["k_structure_detail"]["k_fe_belt_path_n_m"])
+        k_struct = float(det["k_bracket_n_m"])
+        assert k_struct == pytest.approx(1.0 / (1.0 / k_fe + 1.0 / k_bkt), rel=1e-9)
+
         k_belt, k_motor, k_drive = compute_drive_stiffness_n_per_m(asm, "X")
-        expected_k_drive = 1.0 / (1.0 / k_belt + 1.0 / k_motor + 1.0 / k_bkt)
+        expected_k_drive = 1.0 / (1.0 / k_belt + 1.0 / k_motor + 1.0 / k_struct)
         assert k_drive == pytest.approx(expected_k_drive, rel=1e-9)
 
         assert kin.bracket_material == mat_id
         assert kin.bracket_stiffness_n_per_mm == pytest.approx(k_bkt * 1e-3, rel=1e-6)
+        assert kin.drive_structure_stiffness_n_per_mm == pytest.approx(k_struct * 1e-3, rel=1e-6)
         assert kin.drive_stiffness_n_per_mm == pytest.approx(k_drive * 1e-3, rel=1e-6)
 
         k_bkts.append(k_bkt)
