@@ -28,11 +28,13 @@ from printsim.cad_assets import (
     BakedAssetSpec,
     MaterialRegion,
     PortDefinition,
+    PrintedPart,
     VisualPart,
     bake_solid_superelement,
     clear_asset_cache,
 )
 from printsim.cad_assets.recipes import verify_baked_asset
+from printsim.fea.print_structure import PrintSettings
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 AUDIT_DIR = REPO_ROOT / "cad_sources" / "toolhead_audit"
@@ -541,30 +543,99 @@ def bake_a4t_beacon(xol_items: list[tuple[str, Any]] | None = None) -> tuple[Any
 # =============================================================================
 # 3. Dragon Burner V8 + Orbiter 2 Mount + MGN12H X-Carriage Plate
 # =============================================================================
-def _build_dragon_burner_mgn12h_carriage() -> b3d.Solid:
-    """Parametric Voron-style MGN12H X-carriage adapter mating Dragon Burner's rear face (Y=-8.65 mm).
+# HIWIN MGN12H block and MGN12 rail (HIWIN MGN catalogue GW-11-5-EN-2207-K, Tables 3.76-3.77; PrintDB
+# components/linear_rails/hiwin-mgn12h holds W, L, L1, H): block 27 wide (W) and 45.4 long (L: the
+# 32.4 mm steel body L1 plus an end cap and seal at each end), 13 mm from the rail base to the block
+# top (H) with 3 mm under the block (H1); rail 12 wide (WR) and 8 high (HR). Asset frame: the block's
+# top is the Port 0 bolt face at Y = 0, the block and rail lie behind it (+Y), the rail runs along X.
+MGN12H_BLOCK_L_MM = 45.4
+MGN12H_BLOCK_W_MM = 27.0
+MGN12H_H_MM = 13.0
+MGN12H_H1_MM = 3.0
+MGN12_RAIL_W_MM = 12.0
+MGN12_RAIL_H_MM = 8.0
+# The volumes the carriage must stay out of (same block box as bake_stealthburner_explicit.py)
+MGN12H_BLOCK_BOX_MM = (
+    (-MGN12H_BLOCK_L_MM / 2.0, MGN12H_BLOCK_L_MM / 2.0),
+    (0.0, MGN12H_H_MM - MGN12H_H1_MM),
+    (-MGN12H_BLOCK_W_MM / 2.0, MGN12H_BLOCK_W_MM / 2.0),
+)
+MGN12_RAIL_BOX_MM = (
+    (-200.0, 200.0),
+    (MGN12H_H_MM - MGN12_RAIL_H_MM, MGN12H_H_MM),
+    (-MGN12_RAIL_W_MM / 2.0, MGN12_RAIL_W_MM / 2.0),
+)
+# Dragon Burner faces the plate meets, in the asset frame (from the STEP): the rear faces of the cowl
+# (X +-16.5, Z -35 .. 5), hotend mount (Z -3.5 .. 13) and Orbiter 2 mount (Z 13 .. 19.9) at Y = -8.65;
+# the Orbiter 2 mount's rear lip (203 mm3, X +-25, Z 13.0 .. 19.9) reaches back to Y = -5.6.
+DB_REAR_FACE_Y_MM = -8.65
+DB_TOP_Z_MM = 19.86
+CARRIAGE_BOND_MM = 0.2  # overlap into each mating Dragon Burner face so the voxel mesh joins them
 
-    Front carriage bolt face sits at Y=0.0 mm (MGN12H 4x M3 20x20 mm pattern), body spans Y=[-8.85, 0.0]
-    (with 0.2 mm overlap into Dragon Burner rear face at Y=-8.65 for clean voxel Tet4 bonding) plus
-    side belt-clamp tabs extending to Y=+4.0 mm behind the MGN12H block sides (|X| in [16.5, 24.0]).
-    Volume ~15.8 cm3 matching community MGN12H printed carriage adapters (~15-18 cm3).
+# Print inputs. The Dragon Burner README (https://github.com/chirpy2605/voron/tree/main/V0/Dragon_Burner,
+# read 2026-11-29) says "Use the Voron defaults" and that the STLs are supplied oriented. Voron's
+# defaults (https://docs.vorondesign.com/sourcing.html, "Print Settings", read 2026-11-29): 4 walls,
+# 5 solid top and bottom layers, 40 % infill, 0.2 mm layers, extrusion width 0.4 mm forced.
+DB_PRINT_SETTINGS = PrintSettings(walls=4, top_bottom_layers=5, infill_fraction=0.40, line_width_m=0.40e-3)
+# Build directions are ASSUMED (the STEP holds the parts as assembled and the README states none),
+# by the rule of bake_stealthburner_explicit.py and bake_xol_compact_explicit.py: each part on its
+# largest flat face. Measured on the STEP: cowl side faces 2466 / 2438 mm2 (next: rear 1579 mm2),
+# hotend mount underside 1208 mm2, Orbiter 2 mount underside 978 mm2; the carriage plate's largest
+# faces are its front and rear. Swapping these between X, Y and Z moves the nozzle body stiffness < 2.6 %.
+DB_BUILD_DIRS = {
+    "db_cowl": (1.0, 0.0, 0.0),
+    "db_dragon_mount": (0.0, 0.0, 1.0),
+    "db_orbiter_mount": (0.0, 0.0, 1.0),
+    "db_mgn12h_carriage": (0.0, 1.0, 0.0),
+}
+
+
+def _build_dragon_burner_mgn12h_carriage(cutouts: tuple[Any, ...] = ()) -> b3d.Solid:
+    """Flat printed X-carriage plate between the MGN12H block and the Dragon Burner (reconstructed).
+
+    No CAD of the carriage is on disk: the Dragon Burner STEP is the toolhead alone and the README
+    puts the large-Voron mounts in a separate folder. So this is a plate, not a copy of a real part.
+    Its rear face is the Port 0 bolt face (Y = 0) and it bolts to the block's 4 x M3 pattern
+    (20 x 20 mm). Nothing of it lies behind that face, so the face sits flat on the block, its end
+    caps and seals, and clears the rail. It used to carry two belt tabs behind the face at
+    |X| 16.5-24 mm, inside the block's end caps (|X| 16.2-22.7 mm) and 1 mm into the rail.
+
+    Its extent follows the README's screws, which the STEP does not draw: two M3x35 from the cowl
+    front at (X +-12.5, Z 6.0) end 6.2 mm into the carriage, and one M3x20 "from the rear" at
+    (X 0, Z 16.1) passes through the carriage into the Orbiter 2 mount. So the plate covers the
+    toolhead's rear faces from Z = -22 up to the top (Z = 19.86), front face 0.2 mm into the
+    Dragon Burner rear face (Y = -8.85), with ``cutouts`` (the Orbiter 2 mount) removed so its rear
+    lip sits in a notch instead of inside the plate. 12 mm relief slot at the bottom centre.
     """
-    # Keep carriage focused on MGN12H 4x M3 bolt pad + belt wings (no floating lower spine)
-    main_plate = b3d.Box(48.0, 8.85, 44.0).translate((0.0, -4.425, 0.0))
-    left_wing = b3d.Box(7.5, 6.0, 26.0).translate((-20.25, 3.0, 0.0))
-    right_wing = b3d.Box(7.5, 6.0, 26.0).translate((20.25, 3.0, 0.0))
-    plate = main_plate + left_wing + right_wing
+    z_top = DB_TOP_Z_MM
+    z_bot = -22.0
+    depth = -DB_REAR_FACE_Y_MM + CARRIAGE_BOND_MM
+    plate = b3d.Box(48.0, depth, z_top - z_bot).translate((0.0, -depth / 2.0, 0.5 * (z_top + z_bot)))
 
-    # Cut standard MGN12H 4x M3 clearance holes at (+-10, 0, +-10)
+    # Standard MGN12H 4x M3 clearance holes at (+-10, 0, +-10)
     for sx in (-10.0, 10.0):
         for sz in (-10.0, 10.0):
             hole = b3d.Cylinder(radius=1.7, height=14.0).rotate(b3d.Axis.X, 90.0).translate((sx, -4.4, sz))
             plate = plate - hole
-    # Central weight-relief slot behind hotend area
+    # Central weight-relief slot behind the hotend
     relief = b3d.Box(12.0, 12.0, 12.0).translate((0.0, -4.4, -22.0))
     plate = plate - relief
-    solids = plate.solids()
+    for cut in cutouts:
+        plate = plate - cut
+    solids = sorted(plate.solids(), key=lambda so: -float(so.volume))
     return solids[0] if solids else plate
+
+
+def dragon_burner_carriage_clearance_mm3(carriage: Any | None = None) -> dict[str, float]:
+    """Volume of the carriage inside the MGN12H block and inside the rail (both must be 0)."""
+    car = carriage if carriage is not None else _build_dragon_burner_mgn12h_carriage()
+    out: dict[str, float] = {}
+    for name, box in (("block", MGN12H_BLOCK_BOX_MM), ("rail", MGN12_RAIL_BOX_MM)):
+        (x0, x1), (y0, y1), (z0, z1) = box
+        env = b3d.Box(x1 - x0, y1 - y0, z1 - z0).translate((0.5 * (x0 + x1), 0.5 * (y0 + y1), 0.5 * (z0 + z1)))
+        inter = car & env
+        out[name] = float(inter.volume) if inter is not None else 0.0
+    return out
 
 
 def bake_dragon_burner() -> Any:
@@ -580,12 +651,7 @@ def bake_dragon_burner() -> Any:
 
     visual_parts: list[VisualPart] = []
     structural_meshes: list[trimesh.Trimesh] = []
-
-    # Add Voron MGN12H carriage plate bridging Port 0 (Y=0) to Dragon Burner rear face (Y=-8.65)
-    carriage_solid = _build_dragon_burner_mgn12h_carriage()
-    tm_car = _shape_to_trimesh(carriage_solid, deflection=0.45)
-    structural_meshes.append(tm_car)
-    visual_parts.append(VisualPart(tm_car, "db_mgn12h_carriage", COL_CHARCOAL, metallic=0.14, roughness=0.48))
+    print_parts: list[PrintedPart] = []
 
     # Select ONE clean canonical configuration: load-bearing chassis (MainBody + Orbiter2 Dragon_Mount
     # + Orbiter2_Mount + MGN12H carriage) in structural FEA; cosmetic lower cooling ducts, rear brace,
@@ -603,17 +669,34 @@ def bake_dragon_burner() -> Any:
         "led_holder_v41/[c]_voron_diffuser": ("db_led_diffuser", COL_LED_WHITE, 0.10, 0.28),
     }
 
+    orbiter_mount_solid = None
     for path, solid in items:
         sub = path.split("/", 1)[1].lower() if "/" in path else path.lower()
         if sub in exact_structural:
             lbl, col, met, rgh = exact_structural[sub]
             tm = _transform_mesh(_shape_to_trimesh(solid, deflection=0.45), translate_mm=shift)
             structural_meshes.append(tm)
+            print_parts.append(PrintedPart(lbl, tm, DB_BUILD_DIRS[lbl]))
             visual_parts.append(VisualPart(tm, lbl, col, metallic=met, roughness=rgh))
+            if lbl == "db_orbiter_mount":
+                orbiter_mount_solid = solid.moved(b3d.Location(shift))
         elif sub in exact_visual_only:
             lbl, col, met, rgh = exact_visual_only[sub]
             tm = _transform_mesh(_shape_to_trimesh(solid, deflection=0.50), translate_mm=shift)
             visual_parts.append(VisualPart(tm, lbl, col, metallic=met, roughness=rgh))
+    if orbiter_mount_solid is None:
+        raise RuntimeError("Orbiter2_Mount__4_ not found in the Dragon Burner STEP")
+
+    # Voron MGN12H carriage plate bridging Port 0 (Y=0) to the Dragon Burner rear face (Y=-8.65)
+    carriage_solid = _build_dragon_burner_mgn12h_carriage(cutouts=(orbiter_mount_solid,))
+    clearance = dragon_burner_carriage_clearance_mm3(carriage_solid)
+    if max(clearance.values()) > 1e-6:
+        raise RuntimeError(f"Dragon Burner carriage intrudes into the MGN12H block or rail: {clearance} mm3")
+    print(f"  MGN12H carriage plate: {carriage_solid.volume / 1000.0:.2f} cm3, inside block/rail {clearance} mm3")
+    tm_car = _shape_to_trimesh(carriage_solid, deflection=0.45)
+    structural_meshes.insert(0, tm_car)
+    print_parts.insert(0, PrintedPart("db_mgn12h_carriage", tm_car, DB_BUILD_DIRS["db_mgn12h_carriage"]))
+    visual_parts.insert(0, VisualPart(tm_car, "db_mgn12h_carriage", COL_CHARCOAL, metallic=0.14, roughness=0.48))
 
     struct_combined = _combine_meshes(structural_meshes)
     bmin, bmax = struct_combined.bounds
@@ -650,6 +733,9 @@ def bake_dragon_burner() -> Any:
             "multi_piece_bolted": True,
             "duct_bottom_z_mm": -47.50,
             "target_nozzle_tip_z_mm": -50.0,
+            "carriage": "reconstructed plate, nothing behind the Port 0 bolt face, notched for the Orbiter 2 mount (no CAD on disk)",
+            "print_settings_source": "Dragon Burner README: Voron defaults (docs.vorondesign.com/sourcing.html)",
+            "build_directions": "assumed: each part on its largest flat face",
         },
         visual_max_triangles=28000,
     )
@@ -662,11 +748,21 @@ def bake_dragon_burner() -> Any:
                 material_id="pa12_cf_printed",
                 label="dragon_burner_body",
                 fdm_anisotropic=True,
+                print_settings=DB_PRINT_SETTINGS,
+                print_parts=tuple(print_parts),
             )
         ],
         visual_parts=visual_parts,
     )
     _print_result("dragon_burner", res, time.perf_counter() - t0)
+    for reg in res.manifest["print_structure"]["regions"]:
+        for part in reg["parts"]:
+            print(
+                f"    {part['name']:<20s} build {part['build_dir']}: {part['num_elements']:>6d} tets, "
+                f"skin {part['skin_fraction']:.2f}, meshed {part['meshed_volume_cm3']:.2f} cm3 "
+                f"(CAD {part['cad_volume_cm3']:.2f}), printed {part['printed_mass_g']:.1f} g "
+                f"(solid {part['solid_mass_g']:.1f} g)"
+            )
     return res
 
 
