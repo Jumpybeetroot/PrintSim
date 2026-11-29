@@ -318,3 +318,50 @@ def test_boundary_node_areas_sum_to_the_surface_area_and_vanish_inside() -> None
     assert area.sum() == pytest.approx(6.0 * (3 * h) ** 2, rel=1e-12)
     inside = np.all((pts > 1e-9) & (pts < 3 * h - 1e-9), axis=1)
     assert inside.sum() == 8 and np.all(area[inside] == 0.0) and np.all(area[~inside] > 0.0)
+
+
+def test_explicit_toolhead_asset_has_no_second_hotend_clamp_in_series() -> None:
+    """The hotend seat joint is in an explicit-joint asset once, not again as a lumped clamp stage.
+
+    An explicit asset ends at a rigid hotend body and contains the hotend screws and their contact
+    patches. The builder's lumped hotend clamp models that same joint, so it must not be added in
+    series: the hotend stage is then the hotend's own superelement, whatever the clamp settings.
+    A fused-body asset still gets the stage.
+    """
+    from pathlib import Path
+
+    from printsim.cad_assets.registry import get_hardware_asset_manifest, load_superelement
+    from printsim.geometry import build_assembly
+    from printsim.schema.printer import PrinterSpec
+
+    examples = Path(__file__).resolve().parent.parent / "examples"
+
+    def stages(spec: PrinterSpec, clamp_base: float | None = None, mount_mm: float | None = None) -> dict:
+        s = spec.model_copy(deep=True)
+        if clamp_base is not None:
+            s.model_overrides.hotend_clamp.clamp_stiffness_base_n_per_mm = clamp_base
+        if mount_mm is not None:
+            s.toolhead.hotend_mount_thickness_mm = mount_mm
+        return dict(build_assembly(s).toolhead_stage_stiffnesses_n_per_mm)
+
+    explicit = PrinterSpec.from_yaml(examples / "voron_monolith_awd.yaml")  # Archetype CPAP
+    manifest = get_hardware_asset_manifest("toolheads", explicit.toolhead.preset_id)
+    assert manifest is not None and manifest.get("joint_model") == "explicit"
+    ref = stages(explicit)
+    assert ref["hotend_clamp_n_per_mm"] == 0.0
+    for other in (stages(explicit, clamp_base=300.0), stages(explicit, clamp_base=12000.0), stages(explicit, mount_mm=4.0)):
+        assert other["hotend_clamp_n_per_mm"] == 0.0
+        assert other["hotend_total_n_per_mm"] == pytest.approx(ref["hotend_total_n_per_mm"], rel=1e-12)
+    # With nothing in series the stage is the hotend superelement itself: harmonic mean of its X and Y
+    # nozzle stiffness with the top flange clamped (same definition the builder reports).
+    he = load_superelement("hotends", explicit.toolhead.hotend.preset_id)
+    C = np.linalg.inv(0.5 * (he.K_bb[6:12, 6:12] + he.K_bb[6:12, 6:12].T))
+    k_he_n_per_mm = 2.0 / (C[0, 0] + C[1, 1]) * 1e-3
+    assert ref["hotend_total_n_per_mm"] == pytest.approx(k_he_n_per_mm, rel=0.02)
+
+    fused = PrinterSpec.from_yaml(examples / "corexy_voron_style.yaml")  # StealthBurner, fused body
+    fused_manifest = get_hardware_asset_manifest("toolheads", fused.toolhead.preset_id)
+    assert fused_manifest is not None and fused_manifest.get("joint_model") != "explicit"
+    soft, stiff = stages(fused, clamp_base=300.0), stages(fused, clamp_base=12000.0)
+    assert 0.0 < soft["hotend_clamp_n_per_mm"] < stiff["hotend_clamp_n_per_mm"]
+    assert soft["hotend_total_n_per_mm"] < stiff["hotend_total_n_per_mm"]

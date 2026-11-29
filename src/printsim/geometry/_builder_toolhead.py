@@ -1041,6 +1041,19 @@ def _inject_cad_toolhead_superelements(model: AssemblyModel) -> None:
                     1.0 / k_clamp_r,
                 ]
             )
+            # An explicit-joint toolhead asset (cad_assets.explicit_assembly) ends at a rigid hotend
+            # body and already contains the hotend screws, their contact patches and the printed seat
+            # under them. The lumped clamp above stands for that same joint, so adding it in series
+            # would count the joint twice: it is left out and the stage reads 0 (no separate stage,
+            # like backplate_only_n_per_mm). A braced toolhead + hotend combo keeps it: the explicit
+            # asset models the top screws only, not the lower brace the combo's clamp value includes.
+            th_has_explicit_joints = (
+                asset_th is not None
+                and str(asset_th.manifest.get("joint_model") or "") == "explicit"
+            )
+            if th_has_explicit_joints and not is_braced_combo:
+                C_clamp = np.zeros((6, 6), dtype=float)
+                model.toolhead_stage_stiffnesses_n_per_mm["hotend_clamp_n_per_mm"] = 0.0
             K_12_eff_he, _, C_eff_he = _series_combine_superelement_kbb(
                 asset_he.K_bb, C_clamp, dp_asm_he
             )
