@@ -5,7 +5,7 @@
   "name": "XOL 2 Compact Dual-4010 (PA12-CF / ASA)",
   "source_cad": "Xol Toolhead Assembly Guide 20240615.step",
   "source_url": "https://github.com/Armchair-Heavy-Industries/Xol-Toolhead",
-  "baked_at": "2026-11-29T04:26:48Z",
+  "baked_at": "2026-11-29T06:10:18Z",
   "reference_material_id": "pa12_cf_printed",
   "reference_youngs_modulus_pa": 6200000000.0,
   "reference_density_kg_m3": 1180.0,
@@ -17,7 +17,7 @@
   "num_dofs": 46380,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.00217,
+  "rigid_body_max_freq_hz": 0.002162,
   "mass_kg": 0.054353,
   "com_mm": [
     -0.1822,
@@ -35,22 +35,22 @@
     4.68
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 3516.457,
-    "ky": 10794.608,
-    "kz": 2042.834
+    "kx": 3542.583,
+    "ky": 10865.765,
+    "kz": 2058.772
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 541.714,
-    "kry": 839.938,
-    "krz": 1680.622
+    "krx": 544.31,
+    "kry": 844.11,
+    "krz": 1688.418
   },
   "fixed_interface_freqs_hz": [
-    1056.06,
-    1187.67,
-    1405.87,
-    1512.85,
-    1903.78,
-    2008.46
+    1057.48,
+    1189.65,
+    1407.8,
+    1514.76,
+    1905.61,
+    2009.35
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 30232,
@@ -108,6 +108,9 @@
   ],
   "source_hash": "4ea0cbe961423cf00fe70dbe2795f41305a19c289331e936440790d3402915d1",
   "joint_model": "explicit",
+  "carriage_mount_subparts": [
+    "carriage"
+  ],
   "explicit_joint_report": {
     "bodies": {
       "carriage": {

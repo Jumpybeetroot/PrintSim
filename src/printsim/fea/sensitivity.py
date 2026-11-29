@@ -27,7 +27,7 @@ from printsim.fea.beam3d import (
     assemble_global_system,
     node_rotational_inertia_xyz,
 )
-from printsim.fea.modal import ModalResult
+from printsim.fea.modal import ModalResult, _resonance_pooled_residues
 from printsim.fea.solver import (
     StaticFEAResult,
     build_inertial_load_vectors,
@@ -480,6 +480,26 @@ def _lighten_why(group_id: str, hz_gain_100g: float, is_moving: bool) -> str:
     return f"Upper-frame mass lowers structural frequency — trimming 100 g adds +{hz_gain_100g:.2f} Hz"
 
 
+def _band_zeta(assembly: AssemblyModel, system: GlobalSystem, modal_res: ModalResult | None) -> float:
+    if modal_res is not None and modal_res.frame_damping_ratio > 0.0:
+        return float(modal_res.frame_damping_ratio)
+    from printsim.fea.modal_damping import structural_damping_from_parts
+    from printsim.schema import resolve_frame_feet
+
+    th = system.node_idx[assembly.toolhead_node_id]
+    loads = []
+    for d in (0, 1):
+        f = np.zeros(system.K.shape[0], dtype=float)
+        f[6 * th + d] = 1.0
+        loads.append(f)
+    zeta = structural_damping_from_parts(assembly, system, loads).damping_ratio
+    if assembly.spec.gantry.effective_cf_rail_mounting == "two_wall_clamped_inserts":
+        zeta += 0.006  # ASSUMED, as in solve_modal_fea
+    if any(sp.bay == "feet" for sp in assembly.fastener_springs):
+        zeta += float(resolve_frame_feet(assembly.spec).get("damping_delta", 0.0))
+    return min(0.14, zeta)
+
+
 def compute_structural_sensitivities(
     assembly: AssemblyModel,
     static_res: StaticFEAResult | None = None,
@@ -705,8 +725,33 @@ def compute_structural_sensitivities(
             }
         )
 
-    rx_max = max((c["rec_x"] for c in struct_candidates), default=0.0)
-    ry_max = max((c["rec_y"] for c in struct_candidates), default=0.0)
+    # A structural resonance shared between hybrid eigenvectors (a panel mode tuned onto it) is
+    # counted whole at its main member, as in `solve_modal_fea`, so the residue cut below sees the
+    # resonance and the two solvers keep the same mode list.
+    moving_part_dofs = [
+        6 * i + d
+        for i, n in enumerate(assembly.nodes)
+        if n.role in ("gantry", "toolhead", "cog", "nozzle", "bed")
+        for d in range(3)
+    ]
+    # Same half-power band as `solve_modal_fea`: its reported frame damping (from the parts,
+    # fea/modal_damping.py); without a modal result, the same strain-energy damping of the static
+    # deflection under unit toolhead loads.
+    band_zeta = _band_zeta(assembly, system, modal_res)
+    cand_freqs = np.array([float(c["freq_hz"]) for c in struct_candidates], dtype=float)
+    cand_motion = (
+        np.asarray(full_vecs[moving_part_dofs, : len(struct_candidates)].T, dtype=float)
+        if struct_candidates and moving_part_dofs
+        else np.zeros((len(struct_candidates), 0), dtype=float)
+    )
+    res_rec_x = _resonance_pooled_residues(
+        cand_freqs, cand_motion, np.array([c["rec_x"] for c in struct_candidates], dtype=float), band_zeta
+    )
+    res_rec_y = _resonance_pooled_residues(
+        cand_freqs, cand_motion, np.array([c["rec_y"] for c in struct_candidates], dtype=float), band_zeta
+    )
+    rx_max = float(np.max(res_rec_x)) if struct_candidates else 0.0
+    ry_max = float(np.max(res_rec_y)) if struct_candidates else 0.0
     filtered = [
         c
         for c in struct_candidates
@@ -719,8 +764,8 @@ def compute_structural_sensitivities(
                 or (
                     rx_max > 1e-18
                     and ry_max > 1e-18
-                    and c["rec_x"] < 0.03 * rx_max
-                    and c["rec_y"] < 0.03 * ry_max
+                    and float(res_rec_x[c["idx"]]) < 0.03 * rx_max
+                    and float(res_rec_y[c["idx"]]) < 0.03 * ry_max
                 )
             )
         )

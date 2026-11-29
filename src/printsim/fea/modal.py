@@ -27,7 +27,6 @@ from printsim.fea.belt_nonlinear import (
     solve_nonlinear_belt_shaker_response,
 )
 from printsim.fea.components import (
-    belt_damping_ratio,
     belt_flexural_rigidity_nm2,
     belt_operating_pretension_n,
     belt_thermal_tension_delta_n,
@@ -46,6 +45,13 @@ from printsim.fea.klipper_shaper import (
     get_shaper_pulses,
     resolved_peak_fraction,
     synthesize_axis_psd,
+)
+from printsim.fea.modal_damping import (
+    axis_guideway_friction_n,
+    belt_damping_breakdown,
+    bracket_damping_ratio,
+    coulomb_friction_damping_ratio,
+    structural_damping_from_parts,
 )
 from printsim.fea.shell_mitc4 import fastener_spring_matrices, mitc4_shell_matrices
 from printsim.fea.solver import classify_part_group
@@ -144,7 +150,11 @@ class ModalResult:
     shaper_graph_x: AxisShaperGraph | None = None
     shaper_graph_y: AxisShaperGraph | None = None
     recommended_max_accel_mm_s2: float = 0.0
+    # Resonance holding the largest share of the toolhead's tilt compliance (pitch about X or roll
+    # about Y, whichever is lower); see `_toolhead_tilt_frequency_hz`.
     nozzle_pitch_twist_freq_hz: float = 0.0
+    # Lowest resonance with more than half its energy in the enclosure panels (0.0 = none scanned);
+    # see `_panel_drum_frequency_hz`.
     panel_drum_freq_hz: float = 0.0
     frame_damping_ratio: float = 0.042
     accel_bottleneck: dict | None = None
@@ -490,16 +500,41 @@ def _recommend_shaper(
         t0 = max(float(belt.pretension_n), 0.25)
         l_free = max(float(details.get("longest_free_span_m", 0.35)), 0.10)
         ei_belt = belt_flexural_rigidity_nm2(belt, chamber_temp_c=t_ch)
-        zeta_belt_lin = belt_damping_ratio(belt, chamber_temp_c=t_ch, slack_margin_ratio=1.0)
-        # Pure viscoelastic material + thermal damping (Ling et al. 2020 DMA tan delta ~ 0.06-0.08)
-        # without the empirical low-tension proxy, so NonlinearBeltDriveSpec captures low-tension
-        # slackening and transverse-whip broadening from first principles without double-damping.
+        # Belt material damping from the parts: strain-energy shares of cord stretch, tooth/elastomer
+        # mesh shear and idler shafts, each with its cited loss factor (fea/modal_damping.py). Low
+        # tension slackening and transverse whip come from NonlinearBeltDriveSpec (nl_zeta_delta).
         ret_t = belt.tooth_modulus_retention(t_ch)
-        z_belt_base_mat = (
-            0.052 if belt.core == "aramid" else (0.036 if belt.body_material == "tpu" else 0.044)
-        )
-        zeta_belt_mat = z_belt_base_mat + 0.040 * max(0.0, 1.0 - ret_t)
+        zeta_belt_mat = belt_damping_breakdown(belt, details, chamber_temp_c=t_ch).damping_ratio
+        zeta_belt_lin = zeta_belt_mat
+        # ASSUMED (no source): stepper/servo electromagnetic damping of the drive mode.
         zeta_motor_lin = 0.080 if is_foc else 0.050
+        # Rail-carriage Coulomb friction (THK seal resistance + HIWIN mu, fea/modal_damping.py) as the
+        # equivalent damping at the shaker-test resonance, closed with the mode's other linear damping.
+        # It replaces the former assumed carriage damping (0.010) of the nonlinear belt solver.
+        f_rail_n, _ = axis_guideway_friction_n(assembly, axis)
+        shares_lin, _ = _compute_compliance_shares(
+            c_struct,
+            k_belt_eff,
+            k_motor_n_m,
+            k_bracket_eff,
+            c_drive_override=float(sol["c_drive_n_inv"]),
+            drive_energy_fracs=(
+                float(sol["u_belt_frac"]),
+                float(sol["u_motor_frac"]),
+                float(sol["u_bracket_frac"]),
+            ),
+        )
+        zeta_other_lin = (
+            (shares_lin["frame"] / 100.0) * zeta_frame
+            + (shares_lin["belt"] / 100.0) * zeta_belt_lin
+            + (shares_lin["motor"] / 100.0) * zeta_motor_lin
+            + (shares_lin["bracket"] / 100.0)
+            * bracket_damping_ratio(get_material(spec.gantry.bracket_material), t_ch)
+        )
+        f_drive_lin_hz = 1.0 / (
+            2.0 * math.pi * math.sqrt(max(m_eff * (c_struct + float(sol["c_drive_n_inv"])), 1e-15))
+        )
+        zeta_friction = coulomb_friction_damping_ratio(f_rail_n, m_eff, f_drive_lin_hz, zeta_other_lin)
 
         profile_family = str(belt.catalog_entry.get("profile_family", "2gt"))
         width_mm = float(belt.width_mm)
@@ -535,7 +570,7 @@ def _recommend_shaper(
             pulley_eccentricity_m=0.0,
             zeta_belt_base=zeta_belt_mat,
             zeta_motor=zeta_motor_lin,
-            zeta_car=0.010,
+            zeta_car=zeta_friction,
         )
         nl_res = solve_nonlinear_belt_shaker_response(
             nl_drive,
@@ -604,20 +639,19 @@ def _recommend_shaper(
 
     if assembly is not None:
         # Ross-Ungar-Kerwin modal strain-energy weighted linear damping + first-principles nonlinear broadening
+        # (series springs share one force, so the compliance shares are the strain-energy shares).
+        # Bracket: half the loss factor of its body material (bolted-joint slip inside is not split out).
         bkt_mat = get_material(assembly.spec.gantry.bracket_material)
-        if bkt_mat.is_printed_polymer:
-            zeta_bracket = 0.044
-        elif bkt_mat.is_slm_metal:
-            zeta_bracket = 0.024
-        else:
-            zeta_bracket = 0.020
+        zeta_bracket = bracket_damping_ratio(bkt_mat, float(assembly.spec.frame.chamber_temp_c))
         zeta_lin = (
             (shares_pct["frame"] / 100.0) * zeta_frame
             + (shares_pct["belt"] / 100.0) * zeta_belt_lin
             + (shares_pct["motor"] / 100.0) * zeta_motor_lin
             + (shares_pct["bracket"] / 100.0) * zeta_bracket
+            + zeta_friction  # rail friction acts on the carriage directly, not through a series share
         )
-        zeta_base = float(min(0.22, max(0.025, zeta_lin + nl_zeta_delta)))
+        # 1e-3 is a numerical guard for the PSD grid only, not a damping assumption
+        zeta_base = float(min(0.22, max(1e-3, zeta_lin + nl_zeta_delta)))
     else:
         zeta_base = zeta_frame
 
@@ -1771,6 +1805,214 @@ def _eval_panel_drum_status(
     return is_drum, ke_panel, gantry_max, ke_panel > 0.50
 
 
+def _unresolved_mode_band(freqs_hz: np.ndarray, centre: int, damping_ratio: float) -> np.ndarray:
+    """Indices of the modes that a damped response cannot tell apart from mode ``centre``.
+
+    Two resonances closer than the half-power bandwidth ``2 * zeta * f`` merge into one peak. When
+    a parameter sweep carries one mode across another, the eigensolver returns arbitrary mixtures
+    of the two inside that band, so a label must be read from the band as a whole and never from
+    one of its eigenvectors.
+    """
+    f_c = float(freqs_hz[centre])
+    return np.flatnonzero(np.abs(freqs_hz - f_c) <= 2.0 * damping_ratio * f_c)
+
+
+def _resonance_pooled_residues(
+    freqs_hz: np.ndarray,
+    moving_part_motion: np.ndarray,
+    residues: np.ndarray,
+    damping_ratio: float,
+) -> np.ndarray:
+    """Receptance residue per mode, with a shared resonance counted once at its main member.
+
+    When a local mode that does not move the nozzle (a panel drum mode) is tuned onto a structural
+    mode ``g``, the two eigenvectors become ``sin(t) g + cos(t) d`` and ``cos(t) g - sin(t) d`` and
+    the structural mode's nozzle residue is shared between them as ``sin(t)^2`` and ``cos(t)^2``.
+    The sum is the residue of the one structural resonance; either share alone understates it, and
+    a test of the form "residue below x % of the largest" then drops both hybrids at once.
+
+    Hybrids of one structural mode move the gantry, toolhead and bed in the same shape. Modes
+    inside one unresolved band (``_unresolved_mode_band``) whose motion over those nodes
+    (``moving_part_motion``, one row per mode) has a modal assurance criterion of at least 0.9,
+    the usual same-mode limit, are one resonance. Its whole residue is given to the member that
+    holds the largest share, and the other members keep their own, so the resonance is reported
+    once. Where a hybrid partner drops below the 0.9 limit it holds almost none of the structural
+    mode, so the residue it stops contributing is negligible.
+    """
+    own = np.asarray(residues, dtype=float)
+    n_modes = own.shape[0]
+    if n_modes < 2 or moving_part_motion.size == 0:
+        return own.copy()
+    freqs = np.asarray(freqs_hz, dtype=float)
+    gram = moving_part_motion @ moving_part_motion.T
+    norm2 = np.diag(gram)
+    valid = (freqs > 0.0) & (norm2 > 1e-30)
+    in_band = np.abs(freqs[None, :] - freqs[:, None]) <= 2.0 * damping_ratio * freqs[:, None]
+    partner = in_band & (gram**2 >= 0.9 * np.outer(norm2, norm2)) & valid[:, None] & valid[None, :]
+    np.fill_diagonal(partner, False)
+    order = np.arange(n_modes)
+    beats = (own[:, None] > own[None, :]) | (
+        (own[:, None] == own[None, :]) & (order[:, None] < order[None, :])
+    )
+    is_main = np.all(beats | ~partner, axis=1) & np.any(partner, axis=1)
+    return own + np.where(is_main, partner @ own, 0.0)
+
+
+def _panel_drum_frequency_hz(
+    eigvals: np.ndarray,
+    eigvecs: np.ndarray,
+    m_ff: np.ndarray,
+    free_dofs: list[int],
+    n_dof: int,
+    free_panel_mask: np.ndarray,
+    shell_blocks: list[tuple[list[int], np.ndarray, np.ndarray]],
+    damping_ratio: float,
+) -> float:
+    """Lowest enclosure-panel drum frequency [Hz], or 0.0 when the scanned band holds none.
+
+    A drum mode is a resonance of the panels themselves: over one cycle most of its mechanical
+    energy sits in the panel shells. For a mass-normalised mode that share is
+    ``(T_panel + U_shell) / 2``, the kinetic energy of the panel nodes plus the strain energy of
+    the shell elements. Kinetic energy alone is not enough: panels riding on a frame mode carry
+    kinetic energy without bending, and so do panels bouncing as rigid masses on the extrusions.
+
+    Where the drum mode sits within one half-power bandwidth of a gantry or toolhead mode the
+    eigenvectors are mixtures (see ``_unresolved_mode_band``). Inside each band the share operator
+    is diagonalised, the combinations holding more than half their energy in the panels are kept,
+    and their frequencies are the Rayleigh-Ritz values of that subspace. A band's answer is only
+    accepted within half a bandwidth of its centre, so every mode it could be mixed with was in
+    the band. The result follows the drum mode through a crossing instead of jumping to the next
+    panel-heavy mode.
+    """
+    lam = np.maximum(np.asarray(eigvals, dtype=float), 0.0)
+    n_modes = lam.shape[0]
+    if n_modes == 0 or not shell_blocks or not bool(np.any(free_panel_mask)):
+        return 0.0
+    freqs = np.sqrt(lam) / (2.0 * math.pi)
+
+    # Kinetic energy operator of the panel nodes in modal coordinates (modes are M-orthonormal)
+    phi_p = eigvecs[free_panel_mask, :]
+    t_op = phi_p.T @ (m_ff[free_panel_mask] @ eigvecs)
+    t_op = 0.5 * (t_op + t_op.T)
+
+    # Strain energy operator of the shell elements: sum over elements of Phi_e^T K_e Phi_e
+    full = np.zeros((n_dof, n_modes), dtype=float)
+    full[np.asarray(free_dofs), :] = eigvecs
+    dofs_e = np.asarray([blk[0] for blk in shell_blocks], dtype=int)
+    k_e = np.asarray([blk[1] for blk in shell_blocks], dtype=float)
+    phi_e = full[dofs_e]
+    u_op = np.einsum("eim,ein->mn", phi_e, k_e @ phi_e, optimize=True)
+    u_op = 0.5 * (u_op + u_op.T)
+
+    inv_omega = np.where(lam > 1.0, 1.0 / np.sqrt(np.maximum(lam, 1e-30)), 0.0)
+    share_op = 0.5 * (t_op + u_op * np.outer(inv_omega, inv_omega))
+
+    for centre in range(n_modes):
+        if lam[centre] <= 1.0:
+            continue
+        band = _unresolved_mode_band(freqs, centre, damping_ratio)
+        band = band[lam[band] > 1.0]
+        share, vecs = np.linalg.eigh(share_op[np.ix_(band, band)])
+        keep = share > 0.5
+        if not bool(np.any(keep)):
+            continue
+        v_drum = vecs[:, keep]
+        ritz = np.linalg.eigvalsh(v_drum.T @ (lam[band][:, None] * v_drum))
+        for lam_r in ritz:
+            f_r = math.sqrt(max(float(lam_r), 0.0)) / (2.0 * math.pi)
+            if abs(f_r - float(freqs[centre])) <= damping_ratio * float(freqs[centre]):
+                return f_r
+    return 0.0
+
+
+def _toolhead_tilt_frequency_hz(
+    eigvals: np.ndarray,
+    eigvecs: np.ndarray,
+    m_ff: np.ndarray,
+    free_dofs: list[int],
+    n_dof: int,
+    node_positions_m: list[np.ndarray],
+    toolhead_node_indices: list[int],
+    damping_ratio: float,
+    mount_mode_mask: np.ndarray | None = None,
+) -> float | None:
+    """Frequency [Hz] of the resonance that dominates the toolhead's tilt response.
+
+    The nozzle swings relative to the carriage when the toolhead assembly (carriage, body, hotend,
+    nozzle) rotates about a horizontal axis: pitch about X, roll about Y. For each axis the rigid
+    rotation of the toolhead nodes about their centre of mass is the pattern ``r`` (rotation about
+    any point, made M-orthogonal to the three rigid translations, so a mode in which the toolhead
+    only rides along with the gantry scores zero). Mode ``k`` carries the share
+    ``g_k = (phi_k^T M r)^2 / (r^T M r)`` of the toolhead's tilt inertia (the shares of a complete
+    mode set sum to 1) and adds ``g_k / lambda_k`` to its static tilt compliance, which is also its
+    peak height in the tilt receptance at equal damping. The pitch-twist mode is the tallest of
+    those peaks.
+
+    Modes within one half-power bandwidth of that peak are one resonance
+    (``_unresolved_mode_band``); the reported frequency is the Rayleigh quotient of the projection
+    of ``r`` onto the band, ``sum(g_k lambda_k) / sum(g_k)``.
+
+    An axis only counts when the scan proves it: the modes above the scanned band hold the
+    remaining inertia share ``1 - sum(g_k)`` at eigenvalues above the last scanned one, so none of
+    them can exceed ``(1 - sum(g_k)) / lambda_max``. A peak below that bound is discarded (a stiff
+    mount puts the roll resonance above the scan and leaves only round-off in it). Rigid-body
+    modes of the whole printer on its feet or suspension (``mount_mode_mask``) rotate the toolhead
+    with everything else and are not candidates.
+
+    The lower of the pitch and roll answers is returned, or ``None`` when neither axis is
+    resolved or the toolhead has no rotational inertia to project (a single point mass).
+    """
+    lam = np.maximum(np.asarray(eigvals, dtype=float), 0.0)
+    if lam.shape[0] == 0 or not toolhead_node_indices:
+        return None
+    freqs = np.sqrt(lam) / (2.0 * math.pi)
+    free = np.asarray(free_dofs)
+    th = np.asarray(toolhead_node_indices, dtype=int)
+    pos = np.asarray([node_positions_m[i] for i in toolhead_node_indices], dtype=float)
+    rel = pos - pos.mean(axis=0)
+
+    trans = np.zeros((n_dof, 3), dtype=float)
+    for axis in range(3):
+        trans[6 * th + axis, axis] = 1.0
+    trans_f = trans[free]
+    m_trans = m_ff @ trans_f
+    gram = trans_f.T @ m_trans
+
+    best: float | None = None
+    for axis in (0, 1):
+        omega = np.zeros(3, dtype=float)
+        omega[axis] = 1.0
+        rot = np.zeros(n_dof, dtype=float)
+        lever = np.cross(omega, rel)
+        for comp in range(3):
+            rot[6 * th + comp] = lever[:, comp]
+        rot[6 * th + 3 + axis] = 1.0
+        r_f = rot[free]
+        coeff = np.linalg.lstsq(gram, m_trans.T @ r_f, rcond=None)[0]
+        r_f = r_f - trans_f @ coeff
+        m_r = m_ff @ r_f
+        inertia = float(r_f @ m_r)
+        if inertia <= 1e-10:
+            continue
+        g = (eigvecs.T @ m_r) ** 2 / inertia
+        eligible = lam > 1.0
+        if mount_mode_mask is not None:
+            eligible &= ~mount_mode_mask
+        residue = np.where(eligible, g / np.maximum(lam, 1e-30), 0.0)
+        peak = int(np.argmax(residue))
+        if residue[peak] <= 0.0:
+            continue
+        band = _unresolved_mode_band(freqs, peak, damping_ratio)
+        band = band[eligible[band]]
+        g_band = g[band]
+        unscanned_bound = max(0.0, 1.0 - float(np.sum(g))) / max(float(lam[-1]), 1e-30)
+        if float(np.sum(residue[band])) < unscanned_bound:
+            continue
+        f_axis = math.sqrt(float(g_band @ lam[band]) / float(np.sum(g_band))) / (2.0 * math.pi)
+        best = f_axis if best is None else min(best, f_axis)
+    return best
+
+
 # Mount (feet / suspension-line) rigid-body modes: a mode counts as a mount mode when at least
 # this share of its strain energy sits in the mount springs.
 MOUNT_MODE_STRAIN_SHARE = 0.50
@@ -2404,8 +2646,6 @@ def solve_modal_fea(
     receptance_y: list[tuple[float, float]] = []
     carriage_rec_x: list[tuple[float, float]] = []
     carriage_rec_y: list[tuple[float, float]] = []
-    panel_drum_freq: float | None = None
-    panel_drum_fallback_freq: float | None = None
 
     for idx in range(len(eigvals)):
         lam = max(float(eigvals[idx]), 0.0)
@@ -2432,7 +2672,7 @@ def solve_modal_fea(
             noz_rel_all = np.abs(trans[noz_idx])
         noz_norm_all = float(np.linalg.norm(noz_rel_all))
 
-        is_isolated_panel_drum, ke_panel, gantry_max_mode, above_drum_thresh = _eval_panel_drum_status(
+        is_isolated_panel_drum, ke_panel, gantry_max_mode, _ = _eval_panel_drum_status(
             phi=phi,
             m_phi=m_phi,
             m_gen=m_gen,
@@ -2446,11 +2686,6 @@ def solve_modal_fea(
             free_th_mask=free_th_mask,
         )
         if has_panels:
-            if above_drum_thresh and panel_drum_fallback_freq is None:
-                panel_drum_fallback_freq = freq_hz
-            if is_isolated_panel_drum and panel_drum_freq is None:
-                panel_drum_freq = freq_hz
-
             tr_struct = trans_raw[non_panel_indices]
             max_struct = max(float(np.max(np.linalg.norm(tr_struct, axis=1))), 1e-12)
             if bed_idx is not None:
@@ -2642,8 +2877,47 @@ def solve_modal_fea(
             }
         )
 
-    rx_max = max((c["rec_x"] for c in candidates), default=0.0)
-    ry_max = max((c["rec_y"] for c in candidates), default=0.0)
+    # Nozzle residue used by the vertical-mode filter below: the mode's own residue, except that a
+    # structural resonance shared between hybrid eigenvectors is counted whole at its main member
+    # (`_resonance_pooled_residues`).
+    # Structural damping from the parts: modal strain energy of the static deflection under the X and
+    # Y inertial load patterns, each element weighted by its cited loss factor (fea/modal_damping.py).
+    # Feet are left out: the mount modes carry the isolator loss factor (mount_zeta below).
+    # Frequency-dependent losses (Zener loss of aluminium panels) at the lowest FE eigenfrequency.
+    f_fe_hz = [math.sqrt(float(lam)) / (2.0 * math.pi) for lam in eigvals if float(lam) > 0.0]
+    f_fe_hz = [f for f in f_fe_hz if f >= 5.0]
+    struct_damping = structural_damping_from_parts(
+        assembly, system, (fx_exc, fy_exc), lu_solver=lu_solver, freq_hz=(f_fe_hz[0] if f_fe_hz else None)
+    )
+    system.store(("modal_damping", "structural"), struct_damping)
+    # ASSUMED (no source): extra damping of two-wall clamped CF-tube rail inserts.
+    cf_insert_dd = (
+        0.006
+        if assembly.spec.gantry.effective_cf_rail_mounting == "two_wall_clamped_inserts"
+        else 0.0
+    )
+    struct_zeta = min(0.14, struct_damping.damping_ratio + cf_insert_dd)
+    # Reported frame damping (and the half-power band that pools hybrid modes) keeps the feet
+    # increment (ASSUMED catalog / override value) on top, as before.
+    feet_dd = float(feet_cfg.get("damping_delta", 0.0)) if has_feet else 0.0
+    modal_frame_zeta = min(0.14, struct_zeta + feet_dd)
+    moving_part_dofs = [
+        6 * i + d for i in (*gantry_only_indices, *th_all_indices, *bed_all_indices) for d in range(3)
+    ]
+    cand_freqs = np.array([float(c["freq_hz"]) for c in candidates], dtype=float)
+    cand_motion = (
+        np.array([c["full_vec"][moving_part_dofs] for c in candidates], dtype=float)
+        if candidates and moving_part_dofs
+        else np.zeros((len(candidates), 0), dtype=float)
+    )
+    res_rec_x = _resonance_pooled_residues(
+        cand_freqs, cand_motion, np.array([c["rec_x"] for c in candidates], dtype=float), modal_frame_zeta
+    )
+    res_rec_y = _resonance_pooled_residues(
+        cand_freqs, cand_motion, np.array([c["rec_y"] for c in candidates], dtype=float), modal_frame_zeta
+    )
+    rx_max = float(np.max(res_rec_x)) if candidates else 0.0
+    ry_max = float(np.max(res_rec_y)) if candidates else 0.0
     rot_node_ids: list[str] = []
     for nid in (
         assembly.toolhead_node_id,
@@ -2833,10 +3107,8 @@ def solve_modal_fea(
     fallback_modes: list[ModeShape] = []
     fallback_cks: list[float] = []
     fallback_candidates: list[dict] = []
-    nozzle_twist_freq: float | None = None
-    nozzle_twist_fallback_freq: float | None = None
 
-    for c in candidates:
+    for cand_i, c in enumerate(candidates):
         dom_axis = c["dom_axis"]
         noz_rel = c["noz_rel"]
         rec_x = float(c["rec_x"])
@@ -2862,8 +3134,8 @@ def solve_modal_fea(
             or (
                 rx_max > 1e-18
                 and ry_max > 1e-18
-                and rec_x < 0.05 * rx_max
-                and rec_y < 0.05 * ry_max
+                and float(res_rec_x[cand_i]) < 0.05 * rx_max
+                and float(res_rec_y[cand_i]) < 0.05 * ry_max
             )
         )
 
@@ -2875,24 +3147,6 @@ def solve_modal_fea(
             and (mount_is_suspended or freq_hz < MOUNT_MODE_BAND_FLOOR_HZ)
         )
         if not c["is_isolated_panel_drum"] and not is_pure_vertical_z and not is_extra_feet_mode:
-            is_whip_shape = (
-                has_nozzle
-                and not c["is_bed_z_mode"]
-                and noz_norm > 0.25
-                and noz_norm > 1.25 * max(th_norm, 1e-6)
-                and (part[0] > 0.50 or part[1] > 0.50)
-            )
-            if is_whip_shape:
-                if nozzle_twist_fallback_freq is None:
-                    nozzle_twist_fallback_freq = freq_hz
-                if (
-                    nozzle_twist_freq is None
-                    and float(c["th_ke_share"]) >= 0.15
-                    and float(c["noz_th_diff_norm"]) >= 0.25
-                    and (float(c["frame_ke_share"]) + float(c["bed_ke_share"])) < 0.55
-                ):
-                    nozzle_twist_freq = freq_hz
-
             if len(modes) < k_ret:
                 ms, c_k = _build_mode_shape(
                     c, len(modes) + 1, dom_axis, excited_axis, noz_norm, th_norm, part
@@ -2944,25 +3198,10 @@ def solve_modal_fea(
         else 1
     )
     fundamental = modes[0].frequency_hz if modes else 0.0
-    resolved_panel_drum = (
-        panel_drum_freq
-        if panel_drum_freq is not None
-        else (panel_drum_fallback_freq if panel_drum_fallback_freq is not None else 0.0)
-    )
 
     # B-02 & B-14: Signed nozzle-to-bed modal receptance directly from the FE model
     # (no _geometric_car_freq truncation, no redundant Dunkerley overhang double-count).
-    cf_insert_dd = (
-        0.006
-        if assembly.spec.gantry.effective_cf_rail_mounting == "two_wall_clamped_inserts"
-        else 0.0
-    )
-    feet_dd = float(feet_cfg.get("damping_delta", 0.0)) if has_feet else 0.0
-    if has_feet:
-        psd_zeta = min(0.14, max(0.025, assembly.frame_damping_ratio - feet_dd) + cf_insert_dd)
-    else:
-        psd_zeta = min(0.14, max(0.025, assembly.frame_damping_ratio + cf_insert_dd))
-    modal_frame_zeta = min(0.14, max(0.025, assembly.frame_damping_ratio + cf_insert_dd))
+    psd_zeta = struct_zeta  # shaper PSD and mount modes: structure only, no feet increment
 
     struct_x, norm_scanned_x = _receptance_structural_freq_and_psd(
         receptance_x, fundamental, damping_ratio=psd_zeta
@@ -2971,12 +3210,41 @@ def solve_modal_fea(
         receptance_y, fundamental, damping_ratio=psd_zeta
     )
 
-    if nozzle_twist_freq is None:
-        nozzle_twist_freq = (
-            nozzle_twist_fallback_freq
-            if nozzle_twist_fallback_freq is not None
-            else min(struct_x, struct_y)
+    # Labels read from the eigen-solution by energy and inertia shares, never by first match
+    # (`_panel_drum_frequency_hz`, `_toolhead_tilt_frequency_hz`).
+    resolved_panel_drum = (
+        _panel_drum_frequency_hz(
+            eigvals,
+            eigvecs,
+            M_ff,
+            free_dofs,
+            n_dof,
+            free_panel_mask,
+            system.shell_blocks,
+            modal_frame_zeta,
         )
+        if has_panels
+        else 0.0
+    )
+    nozzle_twist_freq = (
+        _toolhead_tilt_frequency_hz(
+            eigvals,
+            eigvecs,
+            M_ff,
+            free_dofs,
+            n_dof,
+            [n.position_m for n in assembly.nodes],
+            th_all_indices,
+            modal_frame_zeta,
+            mount_mode_mask=np.array(
+                [float(c["u_feet_share"]) >= MOUNT_MODE_STRAIN_SHARE for c in candidates], dtype=bool
+            ),
+        )
+        if has_nozzle
+        else None
+    )
+    if nozzle_twist_freq is None:
+        nozzle_twist_freq = min(struct_x, struct_y)
 
     k_belt_x, k_motor_x, k_bracket_x, k_drive_x, m_x_eff = _drive_axis_stiffness_n_per_m(assembly, "X")
     k_belt_y, k_motor_y, k_bracket_y, k_drive_y, m_y_eff = _drive_axis_stiffness_n_per_m(assembly, "Y")

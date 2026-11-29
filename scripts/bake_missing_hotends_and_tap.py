@@ -692,9 +692,18 @@ def bake_stealthburner_tap(assets_root: Path = ASSETS_ROOT) -> BakedAssetResult:
     # Build Voron Tap R8 mechanical interface bridging Port 0 (MGN12H face at Y=0) to shifted StealthBurner:
     # 1. Rear Tap R8 Center Plate (bolted to MGN12H 4x M3 @ Y=0): 48 x 5.0 x 48 mm
     tap_rear_plate = b3d.Solid.make_box(48.0, 5.0, 48.0, plane=b3d.Plane(origin=(-24.0, -5.0, -24.0)))
-    # 2. Compliant vertical MGN9H sliding-rail + magnet-preloaded flexure interface (20 x 9.5 x 28.9 mm
-    #    matching the real MGN9H sliding carriage block footprint): yields ~26-30 N/mm ABS body stiffness
-    #    (~0.34x rigid StealthBurner's 80 N/mm) and ~45-52 N/mm for CNC Al Tap V2!
+    # 2. Block that joins the two plates over the MGN9H carriage footprint (20 x 9.5 x 28.9 mm). On the
+    #    printer that volume is the steel rail block; here it is meshed in the body material, because
+    #    the standard baker cannot mesh a second material into tessellated bodies and a multi-material
+    #    asset loses material and chamber-temperature scaling. It is NOT the Tap's rail compliance:
+    #    the builder adds the MGN9H rail (Hertzian) and the magnet seat as a series stage at Port 0
+    #    (fea/components.py tap_sliding_rail_stiffness). Measured 2026-11-29 on
+    #    examples/corexy_voron_style.yaml, body stiffness at the nozzle: stock StealthBurner 106.4 N/mm,
+    #    this asset alone 97.7 (the two plates and this block cost 8 %), with the series stage 47.8
+    #    (printed Tap) / 60.9 (CNC Tap). An earlier note here said the block was sized to give 0.34x;
+    #    the baked asset does not do that. The 8 % is the part of the Tap that is counted without CAD:
+    #    rear plate, front plate and this block are reconstructions, since no Tap STEP is in
+    #    cad_sources/. Replace all three with the real Tap parts and screws when it is.
     tap_flex_neck = b3d.Solid.make_box(20.0, 9.5, 28.9, plane=b3d.Plane(origin=(-10.0, -14.0, -14.45)))
     # 3. Front Tap R8 Carriage (bolted to StealthBurner revovoron_rear Y=-23.0 & cw2_5_motor_plate Y=-15.2)
     tap_front_plate = b3d.Solid.make_box(50.0, 12.0, 52.0, plane=b3d.Plane(origin=(-25.0, -25.0, -30.0)))

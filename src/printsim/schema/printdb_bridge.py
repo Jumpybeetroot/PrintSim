@@ -378,6 +378,24 @@ def hydrate_material_catalog(catalog: dict[str, Any]) -> None:
                 mat.shear_modulus_pa = float(si["shear_modulus_pa"])
             if si.get("damping_ratio") is not None:
                 mat.damping_ratio = float(si["damping_ratio"])
+        e3 = interlayer_modulus_ratio(si)
+        if e3 is not None:
+            mat.e3_ratio = e3
+
+
+def interlayer_modulus_ratio(si: dict[str, Any]) -> float | None:
+    """Build-direction over in-plane modulus ``E3 / E1`` from a PrintDB material record (SI specs).
+
+    A generic grade carries a representative ``z_modulus_ratio``; a vendor datasheet record carries
+    ``z_tensile_modulus`` from the same specimen series as its X-Y ``tensile_modulus``. ``None`` when
+    the record has neither, which leaves the built-in catalog value in place.
+    """
+    if si.get("z_modulus_ratio") is not None:
+        return float(si["z_modulus_ratio"])
+    ez, exy = si.get("z_tensile_modulus_pa"), si.get("tensile_modulus_pa")
+    if ez is not None and exy:
+        return float(ez) / float(exy)
+    return None
 
 
 FILAMENT_PRINTDB_MAP: dict[str, str] = {
