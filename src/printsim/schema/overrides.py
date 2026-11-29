@@ -399,6 +399,12 @@ def _material_bracket_stiffness_n_m(spec: PrinterSpec) -> float:
     ds_mult = 1.45 if spec.gantry.double_shear_pulleys else 1.0
     awd_mult = 1.65 if (spec.architecture == "corexy" and spec.gantry.drive_mode == "awd") else 1.0
     k_mat = k_ref * ds_mult * awd_mult * (e_bkt / 2.1e9)
+    # UNSOURCED ASSUMPTION (added in 8555dd9 as a "bolted fastener / bearing compliance ceiling",
+    # 8,000 N/mm, no reference). In this lumped material model it stands for the screw joints of the
+    # corner and XY brackets to the frame, motor and X beam, which the model does not resolve. Its
+    # bearing half double counts the drive chain's idler and motor-shaft term
+    # (kinematics/solvers.py, idler_shaft_and_bearing_stiffness). Not a calibrated value: do not tune
+    # it toward a machine; replace it when the joints are modelled.
     k_ceil = 8.0e6
     return (k_mat * k_ceil) / max(k_mat + k_ceil, 1e-9)
 
@@ -513,6 +519,21 @@ def _cad_gantry_bracket_stiffness_n_m(
     )
     ds_mult = 1.45 if (spec.gantry.double_shear_pulleys and not cad_is_double_shear) else 1.0
     k_cad_scaled = k_cad_raw * bolt_factor * ds_mult
+    # UNSOURCED ASSUMPTION: the same "bolted fastener / bearing" ceiling as in
+    # _material_bracket_stiffness_n_m (8555dd9, 73c361d; no reference, not calibrated, do not tune).
+    # What it can stand for, part by part:
+    # - bearings: already in the drive chain's idler and motor-shaft term, so counted twice;
+    # - the bracket's screws and clamped faces to the frame, motor and X beam: inside the station's
+    #   port stiffness for an explicit-joint asset (manifest "joint_model": "explicit"), so counted
+    #   twice there, and missing from a fused CAD asset;
+    # - the extrusion side of those frame and X-beam joints (2020 T-slot lip flexure under the
+    #   T-nut, T-nut bearing and thread): real compliance that no part of the model represents (the
+    #   explicit assets hold the extrusion rigid). Modelling it needs the extrusion profile with its
+    #   slot lips and the T-nut meshed as bodies under each bracket's screws.
+    # It is kept, also for all-explicit kits, because dropping it sets that last compliance to zero,
+    # which is no better sourced than this ceiling; replace both with the modelled T-slot joint.
+    # (For the record, dropping it for all-explicit kits, tried 2026-11-29, moved the Monolith,
+    # Siboor and VzBot shaper predictions up 0.3-1.4 %; measurements are a held-out check only.)
     k_ceil = (12.0e6 if is_awd else 8.0e6) * bolt_factor
     k_eff = (k_cad_scaled * k_ceil) / max(k_cad_scaled + k_ceil, 1e-9)
     return float(k_eff), station_stiffs_n_mm
