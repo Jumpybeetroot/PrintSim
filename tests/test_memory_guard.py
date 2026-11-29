@@ -25,14 +25,28 @@ needs_reading = pytest.mark.skipif(not SUPPORTED, reason="no process memory read
 
 @needs_reading
 def test_footprint_reading_tracks_an_allocation() -> None:
-    before = mg.process_memory_bytes()
-    block = np.ones(200 * 1024**2 // 8)  # 200 MB, every page touched
-    after = mg.process_memory_bytes()
-    assert before is not None and after is not None
+    # Measure in a fresh interpreter. A pytest-xdist worker that already ran memory-heavy tests
+    # can serve a new 200 MB block from pages it still holds, so its footprint barely moves and
+    # an in-process check fails at random under `pytest -n`.
+    code = textwrap.dedent(
+        """
+        import numpy as np
+        from printsim.fea import memory_guard as mg
+
+        before = mg.process_memory_bytes()
+        block = np.ones(200 * 1024**2 // 8)  # 200 MB, every page touched
+        after = mg.process_memory_bytes()
+        print(before, after)
+        """
+    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    before_text, after_text = result.stdout.split()
+    assert before_text != "None" and after_text != "None"
+    before, after = int(before_text), int(after_text)
     assert after - before > 150 * 1024**2
     ram = mg.physical_memory_bytes()
     assert ram is None or after < ram
-    del block
 
 
 def test_cap_setting_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
