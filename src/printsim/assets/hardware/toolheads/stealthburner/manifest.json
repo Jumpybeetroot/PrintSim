@@ -5,7 +5,7 @@
   "name": "Voron StealthBurner + Clockwork 2.5 (ABS/ASA)",
   "source_cad": "Stealthburner_CW2.5_Assembly.step",
   "source_url": "https://github.com/VoronDesign/Voron-Stealthburner",
-  "baked_at": "2026-11-29T05:30:03Z",
+  "baked_at": "2026-11-29T06:12:17Z",
   "reference_material_id": "abs_printed",
   "reference_youngs_modulus_pa": 2100000000.0,
   "reference_density_kg_m3": 1040.0,
@@ -17,7 +17,7 @@
   "num_dofs": 133116,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.001164,
+  "rigid_body_max_freq_hz": 0.000773,
   "mass_kg": 0.140777,
   "com_mm": [
     -0.056,
@@ -35,22 +35,22 @@
     -1.9
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 1336.748,
-    "ky": 3922.062,
-    "kz": 1579.854
+    "kx": 1447.768,
+    "ky": 4255.608,
+    "kz": 1674.438
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 524.861,
-    "kry": 803.41,
-    "krz": 1081.357
+    "krx": 561.672,
+    "kry": 854.031,
+    "krz": 1184.137
   },
   "fixed_interface_freqs_hz": [
-    274.82,
-    278.43,
-    382.84,
-    529.89,
-    677.85,
-    767.93
+    284.18,
+    288.41,
+    395.04,
+    548.53,
+    696.54,
+    793.11
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 31985,

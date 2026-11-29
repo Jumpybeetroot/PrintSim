@@ -5,7 +5,7 @@
   "name": "Archetype Breakneck v24 CPAP (PPA-CF / ASA)",
   "source_cad": "Archetype Public CAD STEP.step",
   "source_url": "https://github.com/Armchair-Heavy-Industries/Archetype",
-  "baked_at": "2026-11-29T04:05:28Z",
+  "baked_at": "2026-11-29T06:11:15Z",
   "reference_material_id": "ppa_cf_printed",
   "reference_youngs_modulus_pa": 10800000000.0,
   "reference_density_kg_m3": 1250.0,
@@ -17,7 +17,7 @@
   "num_dofs": 64269,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.002945,
+  "rigid_body_max_freq_hz": 0.002038,
   "mass_kg": 0.074535,
   "com_mm": [
     -0.0809,
@@ -35,22 +35,22 @@
     13.5
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 3672.9,
-    "ky": 9750.122,
-    "kz": 2530.772
+    "kx": 3768.421,
+    "ky": 9975.675,
+    "kz": 2655.187
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 798.613,
-    "kry": 978.31,
-    "krz": 2178.106
+    "krx": 836.402,
+    "kry": 1024.411,
+    "krz": 2231.94
   },
   "fixed_interface_freqs_hz": [
-    573.78,
-    600.48,
-    707.8,
-    729.06,
-    1109.25,
-    1136.85
+    590.61,
+    618.96,
+    733.96,
+    755.13,
+    1152.75,
+    1181.53
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 29947,
