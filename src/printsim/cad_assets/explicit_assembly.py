@@ -80,6 +80,11 @@ class PrintedBody:
     # web thinner than the voxel loses one half to the mesher (it keeps the largest connected piece);
     # give such a part a finer mesh and check its printed mass in the report.
     mesh_size_mm: float | None = None
+    # The CAD solid itself (a build123d / OCP shape), for the body-fitted mesher that
+    # ``element="tet10"`` uses, and the map from its coordinates (mm) to the asset frame (None: it
+    # is already there). The voxel mesher does not need them.
+    solid: Any | None = None
+    solid_to_asset: Any | None = None
 
 
 @dataclass
@@ -91,6 +96,10 @@ class BoltSpec:
     tip_mm: tuple[float, float, float]
     d_mm: float = 3.0
     bearing_d_mm: float = 5.5
+    # A through bolt with a nut: the nut's bearing face (on the axis) and its bearing diameter
+    # (across flats). None: the screw threads into the last part it reaches.
+    nut_seat_mm: tuple[float, float, float] | None = None
+    nut_bearing_d_mm: float | None = None
 
 
 @dataclass
@@ -232,8 +241,14 @@ def mesh_printed_body(
     pts_mm = np.asarray(pts_mm, dtype=float)
     tets = np.asarray(tets, dtype=np.int64)
 
+    D_el, rho_el, f = _element_properties(body, pts_mm, tets)
+    return pts_mm, tets, D_el, rho_el, f
+
+
+def _element_properties(body: PrintedBody, pts_mm: np.ndarray, corners: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """``(D_el, rho_el, skin_fraction)`` per element, from its four corner nodes."""
     # Skin fraction per element from 5 interior sample points (centroid + 4 points toward the vertices)
-    verts = pts_mm[tets]  # (n, 4, 3)
+    verts = pts_mm[corners]  # (n, 4, 3)
     centroid = verts.mean(axis=1)
     samples = np.concatenate([centroid[:, None, :], 0.5 * (verts + centroid[:, None, :])], axis=1)
     surf = _surface_samples_mm(body.mesh_mm)
@@ -245,7 +260,84 @@ def mesh_printed_body(
     mat = get_material(body.material_id)
     D_el = element_constitutive(mat, np.asarray(body.build_dir, dtype=float), body.settings, f)
     rho_el = element_density(mat, body.settings, f)
-    return pts_mm, tets, D_el, rho_el, f
+    return D_el, rho_el, f
+
+
+# Body-fitted meshing. Element size on a curved face is the smaller of the requested size and a
+# tenth of a turn of arc, but never under 0.4 of the requested size, so fillets and bores do not
+# multiply the element count.
+CONFORMAL_MIN_SIZE_FACTOR = 0.4
+CONFORMAL_ELEMENTS_PER_TURN = 10
+
+
+def mesh_printed_body_conformal(body: PrintedBody, mesh_size_mm: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Body-fitted quadratic mesh of ``body.solid``: ``(points_mm, tets10, D_el, rho_el, skin_fraction)``.
+
+    Gmsh meshes the CAD solid itself, so a wall keeps its thickness at any element size (a voxel
+    mesh rounds it to whole voxels and cannot go under 0.75 mm). Elements are straight-sided Tet10
+    (``printsim.fea.tet10``), in the asset frame. Needs the ``cad`` and ``tetfea`` extras.
+    """
+    import tempfile
+
+    import gmsh
+
+    if body.solid is None:
+        raise ValueError(f"{body.name}: element='tet10' needs the body's CAD solid (PrintedBody.solid)")
+    from build123d import export_brep
+
+    with tempfile.TemporaryDirectory() as tmp:
+        brep = Path(tmp) / "body.brep"
+        export_brep(body.solid, str(brep))
+        gmsh.initialize()
+        try:
+            gmsh.option.setNumber("General.Terminal", 0)
+            gmsh.model.occ.importShapes(str(brep))
+            gmsh.model.occ.synchronize()
+            gmsh.option.setNumber("Mesh.MeshSizeMax", float(mesh_size_mm))
+            gmsh.option.setNumber("Mesh.MeshSizeMin", CONFORMAL_MIN_SIZE_FACTOR * float(mesh_size_mm))
+            gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", CONFORMAL_ELEMENTS_PER_TURN)
+            gmsh.option.setNumber("Mesh.Algorithm3D", 10)
+            gmsh.option.setNumber("Mesh.Optimize", 1)
+            gmsh.option.setNumber("Mesh.SecondOrderLinear", 1)  # straight-sided: affine geometry map
+            gmsh.model.mesh.generate(3)
+            gmsh.model.mesh.setOrder(2)
+            tags, coords, _ = gmsh.model.mesh.getNodes()
+            etypes, _, enodes = gmsh.model.mesh.getElements(dim=3)
+            if 11 not in list(etypes):
+                raise RuntimeError(f"{body.name}: Gmsh produced no Tet10 elements")
+            conn = np.asarray(enodes[list(etypes).index(11)], dtype=np.int64).reshape(-1, 10)
+        finally:
+            gmsh.finalize()
+    index = np.zeros(int(np.max(tags)) + 1, dtype=np.int64)
+    index[np.asarray(tags, dtype=np.int64)] = np.arange(len(tags))
+    pts_mm = np.asarray(coords, dtype=float).reshape(-1, 3)
+    if body.solid_to_asset is not None:
+        pts_mm = np.asarray(body.solid_to_asset(pts_mm), dtype=float)
+    tets10 = index[conn]
+    used = np.unique(tets10)
+    remap = np.full(len(pts_mm), -1, dtype=np.int64)
+    remap[used] = np.arange(len(used))
+    pts_mm, tets10 = pts_mm[used], remap[tets10]
+    D_el, rho_el, f = _element_properties(body, pts_mm, tets10[:, :4])
+    return pts_mm, tets10, D_el, rho_el, f
+
+
+def clamp_cone_radius_mm(bolt: BoltSpec, s_mm: float) -> float:
+    """Radius of the clamped zone at distance ``s_mm`` along the bolt from its under-head seat.
+
+    A screw that threads into the last part spreads its clamp load in one pressure cone from the
+    head. A through bolt with a nut (``BoltSpec.nut_seat_mm``) clamps from both ends: a second cone
+    spreads from the nut, and the clamped zone is where the two overlap, so the plate under the nut
+    is held as locally as the plate under the head. Capped at two bearing diameters.
+    """
+    r = pressure_cone_radius_m(bolt.bearing_d_mm * 1e-3, s_mm * 1e-3) * 1e3
+    if bolt.nut_seat_mm is not None:
+        head, tip = np.asarray(bolt.head_mm, dtype=float), np.asarray(bolt.tip_mm, dtype=float)
+        axis = (tip - head) / max(float(np.linalg.norm(tip - head)), 1e-12)
+        s_nut = float((np.asarray(bolt.nut_seat_mm, dtype=float) - head) @ axis)
+        d_nut = float(bolt.nut_bearing_d_mm or bolt.bearing_d_mm)
+        r = min(r, pressure_cone_radius_m(d_nut * 1e-3, max(s_nut - s_mm, 0.0) * 1e-3) * 1e3)
+    return float(min(r, 2.0 * bolt.bearing_d_mm))
 
 
 def tet4_strain_matrices(points_m: np.ndarray, tets: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -433,6 +525,10 @@ class _Model:
         self.gap_tol_mm = 1.0
         self.port_touch_tol_mm = 0.3
         self.node_area: dict[str, np.ndarray] = {}
+        # Quadratic meshes only: True for a body's element-corner nodes, and which nodes a contact
+        # face may use ("mid", "corner" or "all"). See ``anchor``.
+        self.node_is_corner: dict[str, np.ndarray] = {}
+        self.anchor_nodes = "mid"
 
     def add_body(self, name: str, pts_mm: np.ndarray) -> None:
         self.offsets[name] = (self.n_nodes, self.n_nodes + len(pts_mm))
@@ -482,6 +578,15 @@ class _Model:
 
         With ``mate`` the anchor is a contact patch: only nodes that actually lie against that
         body or port count. Without it every node in the cylinder counts (bolt head, thread).
+
+        On a quadratic mesh an anchor uses one node family (``anchor_nodes``). Every anchor is one
+        dense stiffness block over its nodes' DOFs and a dense clique in the interior factorisation,
+        and a Tet10 mesh has four times the surface nodes and seven times the volume nodes of a
+        linear mesh of the same size, so with every node eligible the blocks outgrow the machine's
+        memory. A contact face uses its mid-edge nodes: a uniform pressure on a straight quadratic
+        triangle loads its three mid-edge nodes with a third of the face each and its corners with
+        nothing, and ``node_area`` gives mid-edge nodes exactly that proportion. A bolt head or
+        thread volume, in series with the bolt shank, uses corner nodes.
         """
         if owner in self.ports:
             r = (np.asarray(point_mm) - np.asarray(self.ports[owner].vp_mm)) * 1e-3
@@ -497,6 +602,10 @@ class _Model:
         area = self.node_area.get(owner) if (mate is not None or surface_only) else None
         if area is not None:
             touching = touching & (area > 0.0)  # a contact patch is made of surface nodes
+        is_corner = self.node_is_corner.get(owner)
+        if is_corner is not None and self.anchor_nodes != "all":
+            on_face = area is not None
+            touching = touching & (~is_corner if (on_face and self.anchor_nodes == "mid") else is_corner)
         for grow in (1.0, 1.5, 2.25):
             sel = np.flatnonzero(touching & (rad <= radius_mm * grow) & (np.abs(ax) <= axial_tol_mm * grow))
             if len(sel) >= 6:
@@ -608,8 +717,16 @@ def build_explicit_assembly(
     tip_port_margin_mm: float = 0.5,
     port_touch_tol_mm: float | None = None,
     port_joints: dict[str, Any] | None = None,
+    element: str = "tet4",
+    anchor_nodes: str = "mid",
 ) -> ExplicitAssemblyResult:
     """Mesh the bodies, join them at the bolts, and reduce to a two-port superelement.
+
+    ``element`` is ``"tet4"`` (voxel mesh of linear tetrahedra, the default) or ``"tet10"``
+    (body-fitted quadratic tetrahedra from each body's CAD solid). Linear elements are far too
+    stiff in a wall only a few elements thick (``printsim.fea.tet10``); use ``"tet10"`` for
+    thin-walled machined or sheet parts. ``anchor_nodes`` (``"mid"``, ``"corner"``, ``"all"``)
+    applies to ``"tet10"`` only: see ``_Model.anchor``.
 
     ``seats`` (bearing bores tied radially to a port) and ``spacers`` (tubes clamped between two
     bodies) are optional; without them the result is the bolts-only model. With
@@ -627,17 +744,38 @@ def build_explicit_assembly(
 
     if len(ports) != 2:
         raise ValueError("exactly two rigid ports are required")
+    if element not in ("tet4", "tet10"):
+        raise ValueError(f"element must be 'tet4' or 'tet10', got {element!r}")
+    if anchor_nodes not in ("mid", "corner", "all"):
+        raise ValueError(f"anchor_nodes must be 'mid', 'corner' or 'all', got {anchor_nodes!r}")
     joint = joint or JointInputs()
     voxel_mm = float(np.clip(mesh_size_mm * 0.62, 0.75, 3.20))
     snap = tuple(p.vp_mm for p in ports)
 
     model = _Model()
+    model.anchor_nodes = anchor_nodes
     K_parts, M_parts, body_report = [], [], {}
     body_data: list[dict[str, Any]] = []
     surfaces: dict[str, tuple[Any, np.ndarray]] = {}
     for body in bodies:
-        pts_mm, tets, D_el, rho_el, f = mesh_printed_body(body, body.mesh_size_mm or mesh_size_mm, snap_coords_mm=snap)
-        K_b, M_b = assemble_tet4(pts_mm * 1e-3, tets, D_el, rho_el)
+        n_elements = None
+        if element == "tet10":
+            from printsim.fea.tet10 import assemble_tet10, subdivide
+
+            pts_mm, tets10, D_10, rho_10, f = mesh_printed_body_conformal(body, body.mesh_size_mm or mesh_size_mm)
+            K_b, M_b = assemble_tet10(pts_mm * 1e-3, tets10, D_10, rho_10)
+            # Everything after the stiffness (boundary areas, contact patches, the sampled strains
+            # kept for display) works on linear connectivity: eight sub-tetrahedra per element over
+            # the same nodes, each with its parent's material.
+            tets = subdivide(tets10)
+            D_el, rho_el = np.repeat(D_10, 8, axis=0), np.repeat(rho_10, 8)
+            n_elements = int(len(tets10))
+            is_corner = np.zeros(len(pts_mm), dtype=bool)
+            is_corner[np.unique(tets10[:, :4])] = True
+            model.node_is_corner[body.name] = is_corner
+        else:
+            pts_mm, tets, D_el, rho_el, f = mesh_printed_body(body, body.mesh_size_mm or mesh_size_mm, snap_coords_mm=snap)
+            K_b, M_b = assemble_tet4(pts_mm * 1e-3, tets, D_el, rho_el)
         model.add_body(body.name, pts_mm)
         model.node_area[body.name] = boundary_node_areas(pts_mm, tets)
         K_parts.append(K_b)
@@ -651,7 +789,7 @@ def build_explicit_assembly(
         mass_g = float(M_b.sum() / 3.0 * 1e3)
         body_report[body.name] = {
             "nodes": int(len(pts_mm)),
-            "elements": int(len(tets)),
+            "elements": int(len(tets)) if n_elements is None else n_elements,
             "skin_volume_fraction": round(float(f.mean()), 3),
             "printed_mass_g": round(mass_g, 2),
             "solid_mass_g": round(float(get_material(body.material_id).density_kg_m3 * body.mesh_mm.volume * 1e-6), 2),
@@ -708,7 +846,7 @@ def build_explicit_assembly(
         joint_contact: dict[str, Any] | None = None
         for a, b, s_c in interfaces:
             x_c = head + s_c * axis
-            r_cone = min(pressure_cone_radius_m(bolt.bearing_d_mm * 1e-3, s_c * 1e-3) * 1e3, 2.0 * bolt.bearing_d_mm)
+            r_cone = clamp_cone_radius_mm(bolt, s_c)
             sig_a = body_roughness.get(a, joint.printed_roughness_m)
             sig_b = joint.metal_roughness_m if b in model.ports else body_roughness.get(b, joint.printed_roughness_m)
             k_local = contact_patch_stiffness(
@@ -858,6 +996,7 @@ def build_explicit_assembly(
         **({"spacers": spacer_report} if spacers else {}),
         "inputs": {
             "mesh_size_mm": mesh_size_mm,
+            **({"element": "Tet10", "mesher": "gmsh_conformal", "anchor_nodes": anchor_nodes} if element == "tet10" else {}),
             "m3_torque_nm": joint.torque_nm_per_m3,
             "m3_preload_n": round(joint.preload_n(3.0), 0),
             **(
@@ -1154,7 +1293,7 @@ def write_explicit_bundle(
         {
             "baked_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "joint_model": "explicit",
-            "element_type": "Tet4",
+            "element_type": str(result.report.get("inputs", {}).get("element", "Tet4")),
             "num_elements": int(sum(b["elements"] for b in result.report["bodies"].values())),
             "num_vertices": int(sum(b["nodes"] for b in result.report["bodies"].values())),
             "num_dofs": int(3 * sum(b["nodes"] for b in result.report["bodies"].values())),
@@ -1202,6 +1341,8 @@ __all__ = [
     "bolt_from_vertices",
     "build_explicit_assembly",
     "mesh_printed_body",
+    "mesh_printed_body_conformal",
+    "clamp_cone_radius_mm",
     "voxel_contact_tolerance_mm",
     "write_explicit_bundle",
 ]
