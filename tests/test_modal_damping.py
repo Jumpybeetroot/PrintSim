@@ -203,9 +203,9 @@ def test_cited_fallbacks_match_printdb_record() -> None:
     for key, lf in LOSS_FACTOR_TABLE.items():
         if lf.basis != "cited" or key in ("rigid_tie", "hotend_metal", "idler_shaft_steel"):
             continue
-        assert specs[f"{key}_loss_factor_ratio"] == pytest.approx(lf.eta), key
+        assert specs[f"{lf.db_key}_loss_factor_ratio"] == pytest.approx(lf.eta), key
         if lf.eta_hot is not None:
-            assert specs[f"{key}_hot_loss_factor_ratio"] == pytest.approx(lf.eta_hot), key
+            assert specs[f"{lf.db_key}_hot_loss_factor_ratio"] == pytest.approx(lf.eta_hot), key
 
 
 def test_coulomb_friction_damping_matches_time_integration() -> None:

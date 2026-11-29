@@ -44,14 +44,19 @@ class LossFactor:
     t_ref_c: float = 23.0
     eta_hot: float | None = None  # at ``t_hot_c`` (polymers near a heated chamber)
     t_hot_c: float = 60.0
+    printdb_key: str | None = None  # PrintDB constant name stem when it differs from ``key``
     eta_low: float | None = None  # spread between sources (reported as a damping range only)
     eta_high: float | None = None
 
+    @property
+    def db_key(self) -> str:
+        return self.printdb_key or self.key
+
     def at(self, temp_c: float) -> float:
-        eta0 = get_reference_constant(_PRINTDB_REF, f"{self.key}_loss_factor_ratio", self.eta)
+        eta0 = get_reference_constant(_PRINTDB_REF, f"{self.db_key}_loss_factor_ratio", self.eta)
         if self.eta_hot is None:
             return float(eta0)
-        eta1 = get_reference_constant(_PRINTDB_REF, f"{self.key}_hot_loss_factor_ratio", self.eta_hot)
+        eta1 = get_reference_constant(_PRINTDB_REF, f"{self.db_key}_hot_loss_factor_ratio", self.eta_hot)
         span = max(self.t_hot_c - self.t_ref_c, 1e-6)
         w = min(max((float(temp_c) - self.t_ref_c) / span, 0.0), 1.0)
         return float(eta0 + w * (eta1 - eta0))
@@ -65,6 +70,13 @@ _STRUZ = (
     "Struz et al., 'Wear and Dynamic Mechanical Analysis (DMA) of Samples Produced via FDM', "
     "Polymers 16(21):3018 (2024) doi:10.3390/polym16213018, Table 9 (3-pt bending, 3 Hz, 20-40 C, "
     "printed, 100 % infill)"
+)
+_PELISSON = (
+    "Pelisson, Fily, Butaud, Placet, Ouisse, 'New insights into the damping behavior of inorganic, "
+    "synthetic and plant single fibres using vibration method under vacuum conditions' (Femto-ST, 2025; "
+    "author version publiweb.femto-st.fr entry 21925), Fig. 10 / Sec. 3: cantilevered single fibre, "
+    "first bending mode, free decay at 5e-3 mbar; reviewed in Pelisson et al., C. R. Mecanique 353 "
+    "(2025) 1405-1423, doi:10.5802/crmeca.341 (Stauff et al.: glass ~0.8 % under vacuum)"
 )
 # Present (pre-MSE) values kept where no openable source exists: the old frame base damping ratio
 # 0.039 and the old belt base ratios, converted to loss factors (eta = 2 zeta).
@@ -170,23 +182,15 @@ LOSS_FACTOR_TABLE: dict[str, LossFactor] = {
         "isolator", 0.12, "assumed", "feet: excluded from the structural sum; mount modes use the feet catalog loss factor"
     ),
     # ---- timing belt ----
+    # Cords: intrinsic single-fibre loss factors. A twisted, RFL-bonded cord adds filament friction and
+    # adhesive hysteresis, so these are lower bounds for the cord (no cord-level source could be opened).
     "belt_cord_fiberglass": LossFactor(
-        "belt_cord_fiberglass",
-        0.088,
-        "assumed",
-        "ASSUMED: no openable cord-level or belt-span source; keeps previous belt base zeta 0.044 (partly "
-        "fitted to machine ADXL data). Intrinsic single-fibre values exist (glass 0.0011, aramid 0.015; "
-        "Pelisson et al. 2025, PrintDB glass_fibre_intrinsic / aramid_fibre_intrinsic) but are lower bounds "
-        "for a twisted, rubber-bonded cord; using them makes the belt go slack in the shaker model and "
-        "regresses the shaper benchmark +2.10 pp with rail friction included (branch "
-        "claude/physical-damping-cord-fibre), pending a decision",
+        "belt_cord_fiberglass", 0.0011, "cited", _PELISSON + ": glass fibre 0.11 %", printdb_key="glass_fibre_intrinsic"
     ),
     "belt_cord_aramid": LossFactor(
-        "belt_cord_aramid", 0.104, "assumed", "ASSUMED: keeps previous aramid belt base zeta 0.052 (see fiberglass)"
+        "belt_cord_aramid", 0.015, "cited", _PELISSON + ": aramid (Kevlar 29) 1.5 %", printdb_key="aramid_fibre_intrinsic"
     ),
-    "belt_cord_steel": LossFactor(
-        "belt_cord_steel", 0.072, "assumed", "ASSUMED: keeps previous TPU/steel belt base zeta 0.036 (see fiberglass)"
-    ),
+    "belt_cord_steel": LossFactor("belt_cord_steel", 2.0e-4, "cited", "steel wire, see 'steel'", printdb_key="steel"),
     "belt_elastomer_epdm": LossFactor(
         "belt_elastomer_epdm",
         0.070,
