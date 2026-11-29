@@ -1328,7 +1328,7 @@ def _fmt_belt_values(
 ) -> str:
     mass_str = f"{linear_mass_kg_m * 1e3:.2f}".rstrip("0").rstrip(".")
     return (
-        f"EA = {ea_n:,.0f} N, "
+        f"Locked EA = {ea_n:,.0f} N, "
         f"Tooth k = {tooth_k:,.0f} N/(m·mm), "
         f"Mass = {mass_str} g/m, "
         f"Max T = {max_tension_n:.0f} N"
@@ -1673,6 +1673,19 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
         float(bl["tooth_shear_k_n_per_m_mm"]),
         float(bl["linear_mass_kg_m"]),
         float(bl["max_working_tension_n"]),
+    )
+    # Locked EA is the fully straightened cord ceiling; the in-service tangent at the operating
+    # tension follows from the cord construction (no printer-fitted factor since 2026-11-29).
+    from printsim.fea.components import belt_crimp_factor, operating_belt
+
+    op_belt = operating_belt(spec)
+    t_op = float(op_belt.pretension_n)
+    ea_in_service = float(bl["stiffness_ea_n"]) * belt_crimp_factor(
+        op_belt, t_op, chamber_temp_c=float(spec.frame.chamber_temp_c)
+    )
+    belt_vals += (
+        f", in-service EA at {t_op:.0f} N = {ea_in_service:,.0f} N"
+        f" (datasheet 0.1 % secant {float(belt.static_stiffness_ea_n):,.0f} N)"
     )
     belt_conf = get_item_confidence("belts", belt.type)
     belt_breakdown = [

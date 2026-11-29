@@ -207,3 +207,34 @@ def test_locked_ceiling_formula() -> None:
     cspec = get_cord_micromechanics_spec("2gt", "fiberglass")
     expect = 6.0 / cspec.cord_pitch_mm * cspec.filament_modulus_pa * cspec.filament_area_m2 * math.cos(cspec.helix_angle_rad) ** 3
     assert belt_cord_locked_ea_n("2gt", 6.0) == pytest.approx(expect, rel=1e-12)
+
+
+@pytest.mark.parametrize("key", ["gt2_10mm", "gt3_10mm", "gt2_6mm", "3gt_9mm", "at3_10mm"])
+def test_nonlinear_shaker_belt_ea_matches_linear_drive_path(key: str) -> None:
+    """The nonlinear shaker's EA(T) and the linear drive path use one straightening definition.
+
+    Regression (2026-11-29): ``modal._belt_ea_fn`` multiplied by ``elastomer_seating_factor``
+    on top of a straightening ratio that already contained it, putting GT3 (seating 0.90)
+    10 % below its linear-path EA.
+    """
+    from printsim.fea.modal import nonlinear_belt_ea_fn
+
+    for tension in (9.0, 40.0, 89.0):
+        b = BeltSpec(type=key, pretension_n=tension)
+        fn = nonlinear_belt_ea_fn(b, b.stiffness_ea_n, chamber_temp_c=40.0)
+        expect = belt_tangent_ea_n(b, tension, chamber_temp_c=40.0)
+        if b.axial_model != "cord_micromechanics":
+            expect = b.stiffness_ea_n * belt_crimp_factor(b, tension, chamber_temp_c=40.0)
+        assert fn(tension) == pytest.approx(expect, rel=2e-3)
+        assert fn(tension) <= b.stiffness_ea_n
+
+
+def test_gt3_and_gt2_share_cord_stiffness_in_the_nonlinear_path() -> None:
+    """GT3 and GT2 10 mm use the same tension cords; only the elastomer differs (well under 1 %)."""
+    from printsim.fea.modal import nonlinear_belt_ea_fn
+
+    gt2 = BeltSpec(type="gt2_10mm", pretension_n=89.0)
+    gt3 = BeltSpec(type="gt3_10mm", pretension_n=89.0)
+    ea2 = nonlinear_belt_ea_fn(gt2, gt2.stiffness_ea_n)(89.0)
+    ea3 = nonlinear_belt_ea_fn(gt3, gt3.stiffness_ea_n)(89.0)
+    assert ea3 == pytest.approx(ea2, rel=0.01)

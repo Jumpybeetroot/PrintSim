@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 from scipy.linalg import eigh
@@ -21,12 +23,12 @@ from printsim.fea.beam3d import (
     superelement_element_matrices,
     transformation_12x12,
 )
-from printsim.fea.belt_micromechanics import cord_crimp_factor_micromechanics
 from printsim.fea.belt_nonlinear import (
     NonlinearBeltDriveSpec,
     solve_nonlinear_belt_shaker_response,
 )
 from printsim.fea.components import (
+    belt_crimp_factor,
     belt_damping_ratio,
     belt_flexural_rigidity_nm2,
     belt_operating_pretension_n,
@@ -211,6 +213,24 @@ class ModalResult:
                 for m in self.modes
             ],
         }
+
+
+def nonlinear_belt_ea_fn(belt: Any, ea_locked_n: float, chamber_temp_c: float = 25.0) -> Callable[[float], float]:
+    """Tangent belt EA(T) (N) at instantaneous tension T for the nonlinear shaker solver.
+
+    The locked EA (``belt.stiffness_ea_n`` or a ``model_overrides`` value) times the same
+    straightening ratio the linear drive path uses (``components.belt_crimp_factor``), so both
+    paths share one definition and the elastomer seating factor acts once, inside the ratio.
+    Before 2026-11-29 this multiplied by ``elastomer_seating_factor`` a second time, which put
+    the GT3 (2MGT) belt 10 % below its linear-path EA.
+    """
+    ea_locked = float(ea_locked_n)
+
+    def _fn(tension_n: float) -> float:
+        ratio = belt_crimp_factor(belt, max(float(tension_n), 0.05), chamber_temp_c=chamber_temp_c)
+        return max(ea_locked * ratio, 100.0)
+
+    return _fn
 
 
 def _shaper_dict(s: InputShaperRecommendation) -> dict:
@@ -501,21 +521,7 @@ def _recommend_shaper(
         zeta_belt_mat = z_belt_base_mat + 0.040 * max(0.0, 1.0 - ret_t)
         zeta_motor_lin = 0.080 if is_foc else 0.050
 
-        profile_family = str(belt.catalog_entry.get("profile_family", "2gt"))
-        width_mm = float(belt.width_mm)
-        core = belt.core
-        e_seat = max(float(belt.elastomer_seating_factor), 0.1)
-
-        def _belt_ea_fn(tension_n: float) -> float:
-            c_t = cord_crimp_factor_micromechanics(
-                max(tension_n, 0.05),
-                profile_family=profile_family,
-                width_mm=width_mm,
-                core=core,
-                matrix_modulus_retention=ret_t,
-                elastomer_modulus_scale=e_seat,
-            )
-            return max(ea_override_n * c_t * e_seat, 100.0)
+        _belt_ea_fn = nonlinear_belt_ea_fn(belt, ea_override_n, chamber_temp_c=t_ch)
 
         nl_drive = NonlinearBeltDriveSpec(
             m_car_eff_kg=m_eff,
