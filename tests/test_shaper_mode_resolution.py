@@ -180,8 +180,9 @@ def test_receptance_modes_near_the_weighted_average_are_kept() -> None:
 def test_shaper_choice_does_not_flip_flop_across_a_small_mass_sweep() -> None:
     """A machine near Klipper's ZV/MZV switching ratio changes type once, not back and forth.
 
-    ``corexy_fixed_gantry_300`` X sits at a ZV/MZV score ratio of about 1.2, Klipper's switching
-    ratio. On the former 2 Hz PSD grid the primary peak (a few bins wide) sampled differently as it
+    ``corexy_fixed_gantry_300`` X crosses Klipper's ZV/MZV switching ratio (score ratio about 1.2)
+    at about 1.2x its moving mass since its printed gantry parts became explicit bolted bakes (it
+    was at 0.92-1.01x before), so the sweep is centred there. On the former 2 Hz PSD grid the primary peak (a few bins wide) sampled differently as it
     moved between bins, which rippled that ratio by about 3 % with a 2 Hz period: over this sweep
     the recommendation went MZV, ZV, MZV, ZV. On the 1 Hz grid it crosses once.
     """
@@ -189,7 +190,7 @@ def test_shaper_choice_does_not_flip_flop_across_a_small_mass_sweep() -> None:
     picks = []
     freqs = []
     for i in range(10):
-        scale = 0.92 + 0.01 * i
+        scale = 1.13 + 0.01 * i
         spec = PrinterSpec.model_validate(raw)
         spec.toolhead.total_mass_g *= scale
         spec.gantry.carriage_mass_g *= scale
