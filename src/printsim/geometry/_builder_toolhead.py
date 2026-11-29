@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import math
 from typing import TYPE_CHECKING, Any
 
@@ -590,6 +592,44 @@ _LEGACY_PRE_FEA_HOTEND_STIFFNESS: dict[str, tuple[float, ...]] = {
 }
 
 
+def reweight_subpart_compliance(
+    subpart_k_bb: np.ndarray,
+    stiffness_scales: np.ndarray,
+    dp_cad_m: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Change the modulus of some bodies of a two-port superelement from its per-body stiffness shares.
+
+    ``subpart_k_bb`` (P, 12, 12) are the bodies' shares of the boundary stiffness (they sum to it),
+    ``stiffness_scales`` (P,) the factor by which each body's modulus changes, ``dp_cad_m`` the vector
+    from Port 0 to Port 1. With Port 0 held, ``C = K11^-1`` and a load ``f`` at Port 1 stores
+    ``1/2 f^T (C K11_p C) f`` in body ``p``, so ``C_p = C K11_p C`` are compliance shares that sum to
+    ``C``. Keeping the internal force distribution and scaling body ``p`` by ``s_p`` gives
+
+        C' = sum_p C_p / s_p
+
+    This is exact when the scaled bodies carry the whole load in series with the rest (a carriage
+    between the rail block and the body) and otherwise a lower bound on the new stiffness: forces
+    that would move into a stiffened body are left where they were (minimum complementary energy).
+
+    Returns ``(K_bb', subpart_k_bb')`` with the bodies' new shares summing to ``K_bb'``.
+    """
+    k_parts = np.asarray(subpart_k_bb, dtype=float)
+    scales = np.maximum(np.asarray(stiffness_scales, dtype=float).reshape(-1), 1e-9)
+    k11_parts = 0.5 * (k_parts[:, 6:12, 6:12] + np.transpose(k_parts[:, 6:12, 6:12], (0, 2, 1)))
+    C = _invert_6x6_spd(k11_parts.sum(axis=0))
+    c_parts_new = np.einsum("ij,pjk,kl->pil", C, k11_parts, C) / scales[:, None, None]
+    C_new = c_parts_new.sum(axis=0)
+    K11_new = _invert_6x6_spd(0.5 * (C_new + C_new.T))
+
+    T_01 = np.eye(6, dtype=float)
+    T_01[:3, 3:6] = -_skew_3x3(np.asarray(dp_cad_m, dtype=float))
+    B = np.hstack([-T_01, np.eye(6, dtype=float)])
+    k11_parts_new = np.einsum("ij,pjk,kl->pil", K11_new, c_parts_new, K11_new)
+    k_parts_new = np.einsum("ji,pjk,kl->pil", B, k11_parts_new, B)
+    k_parts_new = 0.5 * (k_parts_new + np.transpose(k_parts_new, (0, 2, 1)))
+    return k_parts_new.sum(axis=0), k_parts_new
+
+
 _TOOLHEAD_CAD_ASSET_ALIASES: dict[str, str] = {}
 
 # Rigid tie between the X-beam axis node and the carriage block-centre node: two orders of
@@ -622,6 +662,10 @@ def is_split_carriage_cad_manifest(manifest: dict[str, Any] | None) -> bool:
     """
     if not isinstance(manifest, dict):
         return False
+    if str(manifest.get("joint_model") or "") == "explicit":
+        # An explicit-joint asset says which of its bodies are the X-carriage; one without such
+        # bodies (Trinity, Dreadnaught, Microwaved Bowden) bolts straight onto the rail block.
+        return bool(manifest.get("carriage_mount_subparts"))
     if bool(manifest.get("is_unibody", False)):
         return False
     return bool(manifest.get("is_fdm_anisotropic", False)) or bool(
@@ -796,6 +840,37 @@ def _inject_cad_toolhead_superelements(model: AssemblyModel) -> None:
                     asset_th.stiffness_scale_applied = (
                         float(getattr(asset_th, "stiffness_scale_applied", 1.0)) * clamshell_mult
                     )
+            # Explicit-joint asset with a separate X-carriage material (CNC carriage under a printed
+            # body): the loader has scaled the whole superelement to the body material, so re-weight
+            # the carriage bodies' compliance shares by E_carriage / E_body. No fixed 35 % / 65 %
+            # split: the shares are the asset's own load path.
+            if has_explicit_joints:
+                car_parts = {str(n) for n in (asset_th.manifest.get("carriage_mount_subparts") or [])}
+                rec_th = getattr(asset_th, "subpart_recovery", None)
+                car_mat_id = spec.toolhead.effective_carriage_mount_material
+                body_mat_id = spec.toolhead.effective_body_material
+                if (
+                    car_parts
+                    and rec_th is not None
+                    and car_mat_id != body_mat_id
+                    and asset_th.port_coords_m is not None
+                    and len(asset_th.port_coords_m) >= 2
+                ):
+                    e_body_eff = max(float(eff_body_mat.effective_modulus_pa(chamber_c)), 1e6)
+                    e_car_eff = max(float(get_material(car_mat_id).effective_modulus_pa(chamber_c)), 1e6)
+                    scales = np.array(
+                        [e_car_eff / e_body_eff if str(n) in car_parts else 1.0 for n in rec_th.names],
+                        dtype=float,
+                    )
+                    k_bb_before = np.asarray(asset_th.K_bb, dtype=float)
+                    k_bb_new, k_parts_new = reweight_subpart_compliance(
+                        rec_th.K_bb, scales, asset_th.port_coords_m[1] - asset_th.port_coords_m[0]
+                    )
+                    asset_th.K_bb = k_bb_new
+                    asset_th.subpart_recovery = dataclasses.replace(rec_th, K_bb=k_parts_new)
+                    asset_th.stiffness_scale_applied = float(
+                        getattr(asset_th, "stiffness_scale_applied", 1.0)
+                    ) * float(np.trace(k_bb_new[6:9, 6:9]) / max(np.trace(k_bb_before[6:9, 6:9]), 1e-12))
             dp_asm_th = p_junc - p_base
             # Only Hertzian MGN linear rail carriage ball-raceway compliance in series
             # (do NOT double-count generic Stage 1 backplate compliance on self-contained CAD toolheads).

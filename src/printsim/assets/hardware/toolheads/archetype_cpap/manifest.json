@@ -62,6 +62,10 @@
     "port1_z_max_mm": 15.0
   },
   "joint_model": "explicit",
+  "carriage_mount_subparts": [
+    "carriage_mount_1",
+    "carriage_mount_2"
+  ],
   "explicit_joint_report": {
     "bodies": {
       "carriage_mount_1": {

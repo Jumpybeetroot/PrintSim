@@ -365,3 +365,103 @@ def test_explicit_toolhead_asset_has_no_second_hotend_clamp_in_series() -> None:
     soft, stiff = stages(fused, clamp_base=300.0), stages(fused, clamp_base=12000.0)
     assert 0.0 < soft["hotend_clamp_n_per_mm"] < stiff["hotend_clamp_n_per_mm"]
     assert soft["hotend_total_n_per_mm"] < stiff["hotend_total_n_per_mm"]
+
+
+def _random_spd(rng: np.random.Generator, n: int = 6) -> np.ndarray:
+    a = rng.normal(size=(n, n))
+    return a @ a.T + n * np.eye(n)
+
+
+def test_compliance_reweighting_is_exact_in_series_and_a_lower_bound_in_parallel() -> None:
+    """``reweight_subpart_compliance`` against the two cases with a closed form."""
+    from printsim.geometry._builder_toolhead import _skew_3x3, reweight_subpart_compliance
+
+    rng = np.random.default_rng(7)
+    dp = np.array([0.004, -0.021, 0.013])
+    T = np.eye(6)
+    T[:3, 3:6] = -_skew_3x3(dp)
+    B = np.hstack([-T, np.eye(6)])
+
+    # Series: two bodies with compliances Ca, Cb between the ports. Body p's share of the boundary
+    # stiffness is K Cp K, and stiffening body a by s gives exactly (Ca / s + Cb)^-1.
+    Ca, Cb = np.linalg.inv(_random_spd(rng)), np.linalg.inv(_random_spd(rng))
+    K = np.linalg.inv(Ca + Cb)
+    parts = np.stack([B.T @ (K @ Ca @ K) @ B, B.T @ (K @ Cb @ K) @ B])
+    k_same, parts_same = reweight_subpart_compliance(parts, np.array([1.0, 1.0]), dp)
+    np.testing.assert_allclose(k_same, B.T @ K @ B, rtol=1e-9, atol=1e-9)
+    np.testing.assert_allclose(parts_same, parts, rtol=1e-9, atol=1e-9)
+    k_new, parts_new = reweight_subpart_compliance(parts, np.array([11.0, 1.0]), dp)
+    np.testing.assert_allclose(k_new[6:12, 6:12], np.linalg.inv(Ca / 11.0 + Cb), rtol=1e-9)
+    np.testing.assert_allclose(parts_new.sum(axis=0), k_new, rtol=1e-9, atol=1e-9)
+    # rigid motion of both ports (Port 1 follows Port 0 through T) still strains nothing
+    rigid = np.vstack([np.eye(6), T])
+    assert np.abs(k_new @ rigid).max() < 1e-9 * np.abs(k_new).max()
+
+    # Parallel: both bodies span the ports side by side; the exact answer is s Ka + Kb. Keeping the
+    # force split gives less than that, never more (it is the lower bound), and more than no change.
+    Ka, Kb = _random_spd(rng), _random_spd(rng)
+    parts_par = np.stack([B.T @ Ka @ B, B.T @ Kb @ B])
+    k_par, _ = reweight_subpart_compliance(parts_par, np.array([11.0, 1.0]), dp)
+    exact = 11.0 * Ka + Kb
+    gap = exact - k_par[6:12, 6:12]
+    assert np.linalg.eigvalsh(0.5 * (gap + gap.T)).min() > 0.0
+    gain = k_par[6:12, 6:12] - (Ka + Kb)
+    assert np.linalg.eigvalsh(0.5 * (gain + gain.T)).min() > 0.0
+
+
+def test_explicit_assets_respond_to_a_separate_x_carriage_material() -> None:
+    """A CNC X-carriage under a printed body stiffens an explicit asset through its carriage bodies.
+
+    Held-out reference, not a test input: an exact re-bake of the Xol with an aluminium carriage
+    gives 339 / 251 N/mm at the nozzle (X / Y) against 250 / 168 printed; the re-weighting gives
+    310 / 231, the conservative side.
+    """
+    from pathlib import Path
+
+    from printsim.cad_assets.registry import get_hardware_asset_manifest
+    from printsim.geometry import build_assembly
+    from printsim.schema.printer import TOOLHEAD_PRESETS, PrinterSpec, ToolheadSpec
+
+    base = PrinterSpec.from_yaml(Path(__file__).resolve().parent.parent / "examples" / "voron_monolith_awd.yaml")
+
+    def body_stage(toolhead_id: str, carriage: str | None = None, body: str | None = None) -> tuple[float, bool]:
+        data = base.model_dump(mode="json")
+        fields = set(ToolheadSpec.model_fields)
+        toolhead = {k: v for k, v in data["toolhead"].items() if k in ("extruder", "hotend")}
+        toolhead.update({k: v for k, v in TOOLHEAD_PRESETS[toolhead_id].items() if k in fields})
+        toolhead["preset_id"] = toolhead_id
+        data["toolhead"] = toolhead
+        spec = PrinterSpec.model_validate(data)
+        if carriage is not None:
+            spec.toolhead.carriage_mount_material = (
+                str(spec.toolhead.effective_body_material) if carriage == "same as body" else carriage
+            )
+        if body is not None:
+            spec.toolhead.body_material = body
+        asm = build_assembly(spec)
+        split = bool(asm.to_geometry_dict()["toolhead_structure"]["cad_split_carriage_compatible"])
+        return float(asm.toolhead_stage_stiffnesses_n_per_mm["body_n_per_mm"]), split
+
+    for toolhead_id in ("xol_compact", "archetype_cpap"):
+        manifest = get_hardware_asset_manifest("toolheads", toolhead_id)
+        carriage_parts = manifest["carriage_mount_subparts"]
+        assert carriage_parts and set(carriage_parts) <= {p["id"] for p in manifest["subparts"]}
+        k_printed, split = body_stage(toolhead_id)
+        assert split
+        k_cnc_carriage, _ = body_stage(toolhead_id, carriage="aluminum_6061_t6")
+        k_all_metal, _ = body_stage(toolhead_id, carriage="aluminum_6061_t6", body="aluminum_6061_t6")
+        # stiffer than all printed, but the printed body still limits it: far below an all-metal one
+        assert k_printed * 1.1 < k_cnc_carriage < k_printed * 2.0, toolhead_id
+        assert k_cnc_carriage < 0.5 * k_all_metal, toolhead_id
+        # same material named explicitly changes nothing
+        same, _ = body_stage(toolhead_id, carriage="same as body")
+        assert same == pytest.approx(k_printed, rel=1e-9)
+
+    # Explicit assets with no separate carriage bodies bolt straight to the rail block: the setting
+    # is not offered and has no effect.
+    for toolhead_id in ("trinity_1_6_dav", "dreadnaught_cpap", "microwaved_bowden"):
+        manifest = get_hardware_asset_manifest("toolheads", toolhead_id)
+        assert manifest.get("joint_model") == "explicit" and not manifest.get("carriage_mount_subparts")
+        k_ref, split = body_stage(toolhead_id)
+        assert not split
+        assert body_stage(toolhead_id, carriage="aluminum_6061_t6")[0] == pytest.approx(k_ref, rel=1e-9)

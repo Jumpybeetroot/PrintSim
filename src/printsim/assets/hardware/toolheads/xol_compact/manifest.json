@@ -108,6 +108,9 @@
   ],
   "source_hash": "4ea0cbe961423cf00fe70dbe2795f41305a19c289331e936440790d3402915d1",
   "joint_model": "explicit",
+  "carriage_mount_subparts": [
+    "carriage"
+  ],
   "explicit_joint_report": {
     "bodies": {
       "carriage": {
