@@ -59,8 +59,8 @@ def test_all_seven_bracket_materials_stiffness_order_and_series_formula() -> Non
     """Verify exact series bracket compliance across all gantry bracket materials (FDM, SLM, CNC, sheet steel)."""
     ordered_materials = [
         "abs_printed",
-        "pet_cf_printed",
         "pa12_cf_printed",
+        "pet_cf_printed",
         "pc_pbt_gf_printed",
         "pps_cf_printed",
         "ppa_cf_printed",

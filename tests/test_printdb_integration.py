@@ -131,7 +131,7 @@ def test_printed_layer_ratio_comes_from_printdb_datasheets() -> None:
     # Vendor sheets publish X-Y and Z moduli from one specimen series (ISO 527).
     assert interlayer_modulus_ratio(get_record_specs("materials/bambu-abs", si=True)) == pytest.approx(1960 / 2200)
     assert interlayer_modulus_ratio(get_record_specs("materials/bambu-ppa-cf", si=True)) == pytest.approx(4300 / 11800)
-    for key in ("abs_printed", "pet_cf_printed", "ppa_cf_printed", "pps_cf_printed"):
+    for key in ("abs_printed", "pet_cf_printed", "ppa_cf_printed", "pps_cf_printed", "pa12_cf_printed"):
         si = get_record_specs(MATERIAL_PRINTDB_MAP[key], si=True)
         expected = interlayer_modulus_ratio(si)
         assert expected is not None, f"{MATERIAL_PRINTDB_MAP[key]} has no z_modulus_ratio"
@@ -142,6 +142,29 @@ def test_printed_layer_ratio_comes_from_printdb_datasheets() -> None:
     # Unfilled ABS keeps most of its modulus across layers; short carbon fibre roughly halves it.
     assert MATERIAL_CATALOG["abs_printed"].e3_ratio > 0.85
     assert MATERIAL_CATALOG["ppa_cf_printed"].e3_ratio < 0.5
+
+
+def test_pa12_cf_modulus_and_layer_ratio_trace_to_one_datasheet() -> None:
+    """No PA12-CF15 sheet gives printed X-Y and Z moduli, so both come from Fiberon PA12-CF10 TDS V1.1."""
+    if not is_printdb_available():
+        pytest.skip("PrintDB repository not accessible in this sandbox")
+    import printsim.schema.materials as materials_module
+    import printsim.thermal.filaments as filaments_module
+
+    sheet = get_record_specs("materials/polymaker-fiberon-pa12-cf10", si=True)
+    assert sheet["tensile_modulus_pa"] == pytest.approx(3311.2e6)
+    assert interlayer_modulus_ratio(sheet) == pytest.approx(1806.6 / 3311.2)
+    generic = get_record_specs(MATERIAL_PRINTDB_MAP["pa12_cf_printed"], si=True)
+    assert generic["tensile_modulus_pa"] == pytest.approx(sheet["tensile_modulus_pa"])
+    assert interlayer_modulus_ratio(generic) == pytest.approx(round(interlayer_modulus_ratio(sheet), 2))
+    assert MATERIAL_CATALOG["pa12_cf_printed"].youngs_modulus_pa == pytest.approx(3311.2e6)
+    assert FILAMENT_CATALOG["pa12_cf"].youngs_modulus_pa == pytest.approx(3311.2e6)
+    # Built-in fallbacks (CI, Pyodide) carry the same modulus as the PrintDB path.
+    for module, key in ((materials_module, "pa12_cf_printed"), (filaments_module, "pa12_cf")):
+        src = open(module.__file__, encoding="utf-8").read()
+        block = src.split(f'id="{key}"', 1)[1]
+        fallback_e = float(block.split("youngs_modulus_pa=", 1)[1].split(",", 1)[0])
+        assert fallback_e == pytest.approx(generic["tensile_modulus_pa"]), f"{key} fallback E != PrintDB"
 
 
 def test_printdb_100pct_catalog_parity_and_no_unpromoted_local_drift() -> None:
