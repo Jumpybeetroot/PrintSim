@@ -510,14 +510,21 @@ def _joint_loss_increments(spec: Any) -> tuple[float, float, float]:
     user override) go on the frame members, the bed-mount deltas on the bed-mount springs. Gantry
     bracket catalog deltas are not applied, because the bracket's own body material loss factor now
     carries the printed-vs-metal difference they encoded; a user ``gantry_bracket.damping_delta``
-    override is applied to the bracket superelements.
+    override is applied to the bracket superelements as its change from that catalog delta (the
+    baseline the override inspector shows), so pinning an override at its baseline changes nothing.
     """
-    from printsim.schema.overrides import resolve_bed_mount, resolve_corner_joint
+    from printsim.schema.overrides import (
+        gantry_bracket_catalog_damping_delta,
+        resolve_bed_mount,
+        resolve_corner_joint,
+    )
 
     joint = 2.0 * float(resolve_corner_joint(spec).get("damping_delta", 0.0))
     ov_bkt = getattr(getattr(spec, "model_overrides", None), "gantry_bracket", None)
     bkt_dd = getattr(ov_bkt, "damping_delta", None) if ov_bkt is not None else None
-    bracket = 2.0 * float(bkt_dd) if bkt_dd is not None else 0.0
+    bracket = (
+        2.0 * (float(bkt_dd) - gantry_bracket_catalog_damping_delta(spec)) if bkt_dd is not None else 0.0
+    )
     try:
         bed = 2.0 * float(resolve_bed_mount(spec).get("damping_delta", 0.0))
     except (AttributeError, KeyError, TypeError, ValueError):  # no bed mount on this machine
