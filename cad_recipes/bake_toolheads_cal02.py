@@ -411,6 +411,12 @@ def bake_xol_compact(xol_items: list[tuple[str, Any]] | None = None) -> tuple[An
         visual_parts=visual_parts,
     )
     _print_result("xol_compact", res, time.perf_counter() - t0)
+    # Structural part: replace the fused superelement written above with the bolted-body model
+    # (print structure, bolts, contact patches; docs/CAD_AND_FEA_PITFALLS.md §1I). The fused bake
+    # above supplies visual.glb and the datums only.
+    import bake_xol_compact_explicit
+
+    bake_xol_compact_explicit.bake(items=xol_items)
     return res, xol_items
 
 

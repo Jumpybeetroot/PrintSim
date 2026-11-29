@@ -52,7 +52,13 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "CoG [0, -18, +10] mm."
             ),
             "caveat": (
-                "Optional EBB36/SHT36 toolboard, 17 mm vs 20 mm pancake motor, and UHF hotend swap shift mass/CoG by ±15 g / ±3 mm."
+                "Optional EBB36/SHT36 toolboard, 17 mm vs 20 mm pancake motor, and UHF hotend swap shift mass/CoG by ±15 g / ±3 mm. "
+                "Body stiffness comes from an explicit model, not a factor: the carriage, Rapido HF hotend mount and "
+                "Sherpa Mini mount meshed with skin and infill per element and joined by the CAD screws (4 into the "
+                "MGN12H block, 4 into the hotend, 7 between the printed parts) through roughness-limited contact "
+                "patches and steel shanks, on rigid carriage and hotend bodies (202 N/mm at the nozzle). The Xol "
+                "printing guide publishes no wall or infill counts and no orientations, so 4 walls, 5 top/bottom "
+                "layers, 40 % infill and each part on its largest flat face are assumed."
             ),
         },
         "a4t_beacon": {

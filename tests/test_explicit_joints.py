@@ -266,27 +266,37 @@ def test_two_blocks_joined_by_a_contact_patch_match_the_series_stiffness() -> No
     assert expected < E * area / (2.0 * length)
 
 
-def test_baked_bolted_assets_tie_both_metal_bodies_through_their_cad_screws() -> None:
-    """The Dreadnaught and Archetype assets carry the joints the model found in their CAD."""
+# (asset id, the printed body that carries the hotend seat)
+EXPLICIT_TOOLHEADS = [
+    ("dreadnaught_cpap", "core_1"),
+    ("archetype_cpap", "hotend_core_4"),
+    ("xol_compact", "hotend_mount"),
+]
+
+
+@pytest.mark.parametrize(("asset_id", "core"), EXPLICIT_TOOLHEADS)
+def test_baked_bolted_assets_tie_both_metal_bodies_through_their_cad_screws(asset_id: str, core: str) -> None:
+    """Each explicit-joint toolhead carries the joints the model found in its CAD."""
     from printsim.cad_assets.registry import get_hardware_asset_manifest, load_superelement
 
-    for asset_id, core in (("dreadnaught_cpap", "core_1"), ("archetype_cpap", "hotend_core_4")):
-        manifest = get_hardware_asset_manifest("toolheads", asset_id)
-        assert manifest is not None and manifest.get("joint_model") == "explicit"
-        joints = [j for j in manifest["explicit_joint_report"]["joints"] if "skipped" not in j]
-        ends = [(j.get("shank") or {}).get("to") for j in joints]
-        assert ends.count("port0") == 4 and ends.count("port1") == 4, asset_id
-        inputs = manifest["explicit_joint_report"]["inputs"]
-        assert inputs["m3_preload_n"] == pytest.approx(1000.0) and inputs["printed_roughness_um"] == pytest.approx(15.0)
-        assert inputs["rough_contact_gamma"] == pytest.approx(0.4)
+    manifest = get_hardware_asset_manifest("toolheads", asset_id)
+    assert manifest is not None and manifest.get("joint_model") == "explicit"
+    # No scalar stiffness correction is flagged on an explicit-joint asset
+    assert not manifest.get("is_unibody") and not manifest.get("multi_piece_bolted")
+    joints = [j for j in manifest["explicit_joint_report"]["joints"] if "skipped" not in j]
+    ends = [(j.get("shank") or {}).get("to") for j in joints]
+    assert ends.count("port0") == 4 and ends.count("port1") == 4, asset_id
+    inputs = manifest["explicit_joint_report"]["inputs"]
+    assert inputs["m3_preload_n"] == pytest.approx(1000.0) and inputs["printed_roughness_um"] == pytest.approx(15.0)
+    assert inputs["rough_contact_gamma"] == pytest.approx(0.4)
 
-        se = load_superelement("toolheads", asset_id)
-        rec = se.subpart_recovery
-        assert rec is not None and "bolted_joints" in rec.names and core in rec.names
-        # the parts, joints included, account for all of the boundary stiffness
-        np.testing.assert_allclose(rec.K_bb.sum(axis=0), se.K_cb[:12, :12], rtol=1e-6, atol=1e-6 * np.abs(se.K_cb[:12, :12]).max())
-        share = {n: float(np.trace(k)) for n, k in zip(rec.names, rec.K_bb)}
-        assert share["bolted_joints"] > 0.2 * sum(share.values())  # joints carry a real part of the strain energy
+    se = load_superelement("toolheads", asset_id)
+    rec = se.subpart_recovery
+    assert rec is not None and "bolted_joints" in rec.names and core in rec.names
+    # the parts, joints included, account for all of the boundary stiffness
+    np.testing.assert_allclose(rec.K_bb.sum(axis=0), se.K_cb[:12, :12], rtol=1e-6, atol=1e-6 * np.abs(se.K_cb[:12, :12]).max())
+    share = {n: float(np.trace(k)) for n, k in zip(rec.names, rec.K_bb)}
+    assert share["bolted_joints"] > 0.2 * sum(share.values())  # joints carry a real part of the strain energy
 
 
 def test_boundary_node_areas_sum_to_the_surface_area_and_vanish_inside() -> None:
