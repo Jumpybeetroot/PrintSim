@@ -271,6 +271,7 @@ EXPLICIT_TOOLHEADS = [
     ("dreadnaught_cpap", "core_1"),
     ("archetype_cpap", "hotend_core_4"),
     ("xol_compact", "hotend_mount"),
+    ("microwaved_bowden", "chassis"),
 ]
 
 

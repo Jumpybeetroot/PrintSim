@@ -5,24 +5,24 @@
   "name": "Microwaved Bowden Toolhead (SLM Ti-6Al-4V)",
   "source_cad": "mbt_tricorn_v2.step",
   "source_url": "https://github.com/micreathonn/Microwaved-Bowden-Toolhead",
-  "baked_at": "2026-11-27T15:17:37Z",
+  "baked_at": "2026-11-29T04:30:32Z",
   "reference_material_id": "titanium_grade5",
   "reference_youngs_modulus_pa": 113800000000.0,
   "reference_density_kg_m3": 4430.0,
   "is_multi_material": false,
   "is_fdm_anisotropic": false,
   "element_type": "Tet4",
-  "num_vertices": 24724,
-  "num_elements": 75638,
-  "num_dofs": 74172,
+  "num_vertices": 22134,
+  "num_elements": 58510,
+  "num_dofs": 66402,
   "n_boundary_dofs": 12,
   "n_internal_modes": 8,
-  "rigid_body_max_freq_hz": 0.005821,
-  "mass_kg": 0.071867,
+  "rigid_body_max_freq_hz": 0.011783,
+  "mass_kg": 0.072054,
   "com_mm": [
-    0.0185,
-    -1.9817,
-    5.2708
+    0.0198,
+    -1.8801,
+    4.1618
   ],
   "port0_mm": [
     0.0,
@@ -35,24 +35,24 @@
     30.5
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 10727.514,
-    "ky": 3563.141,
-    "kz": 24677.766
+    "kx": 11758.702,
+    "ky": 5128.922,
+    "kz": 27770.909
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 2185.045,
-    "kry": 12513.718,
-    "krz": 2775.822
+    "krx": 2342.95,
+    "kry": 9352.501,
+    "krz": 3341.892
   },
   "fixed_interface_freqs_hz": [
-    2794.06,
-    3591.6,
-    5514.1,
-    7162.11,
-    8520.7,
-    9317.64,
-    10051.6,
-    10831.13
+    2991.75,
+    3540.34,
+    5304.36,
+    6866.82,
+    7976.77,
+    8272.24,
+    8803.66,
+    10058.02
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 23998,
@@ -60,56 +60,300 @@
   "cad_trust_pct": 85,
   "subparts": [
     {
-      "id": "carriage_mount_zone",
-      "name": "Carriage Mount Zone",
+      "id": "chassis",
+      "name": "Chassis",
       "material_id": "titanium_grade5",
-      "mass_g": 36.18,
+      "mass_g": 72.05,
       "com_mm": [
-        0.01,
-        -1.05,
-        -18.2
+        0.02,
+        -1.88,
+        4.16
       ],
-      "num_elements": 37139
+      "num_elements": 58510
     },
     {
-      "id": "main_chassis",
-      "name": "Main Chassis",
-      "material_id": "titanium_grade5",
-      "mass_g": 1.19,
+      "id": "bolted_joints",
+      "name": "Bolted Joints",
+      "material_id": "steel_4140",
+      "mass_g": 0.0,
       "com_mm": [
-        -0.3,
-        -8.28,
-        8.35
+        0.43,
+        -2.12,
+        4.25
       ],
-      "num_elements": 1309
-    },
-    {
-      "id": "hotend_mount_zone",
-      "name": "Hotend Mount Zone",
-      "material_id": "titanium_grade5",
-      "mass_g": 22.78,
-      "com_mm": [
-        -0.01,
-        -2.97,
-        34.49
-      ],
-      "num_elements": 25210
-    },
-    {
-      "id": "upper_extruder_zone",
-      "name": "Upper Extruder Zone",
-      "material_id": "titanium_grade5",
-      "mass_g": 11.71,
-      "com_mm": [
-        0.12,
-        -2.3,
-        20.64
-      ],
-      "num_elements": 11980
+      "num_elements": 0
     }
   ],
   "source_hash": "61b19932e72b92d9013faa614646628fd862250115ff3c81355e78b432eab22b",
   "standalone_hotend_yaw_deg": {
     "tricorn_": 180.0
+  },
+  "joint_model": "explicit",
+  "explicit_joint_report": {
+    "bodies": {
+      "chassis": {
+        "nodes": 22134,
+        "elements": 58510,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 72.05,
+        "solid_mass_g": 71.58,
+        "surface_roughness_um": 12.5
+      }
+    },
+    "floating_bodies_excluded_from_stiffness": [],
+    "joints": [
+      {
+        "bolt": "hex_socket_button_head@[16, 19, -33]",
+        "d_mm": 2.8,
+        "preload_n": 871.0,
+        "stack": [
+          "chassis"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "hex_socket_button_head@[-16, 19, -33]",
+        "d_mm": 2.8,
+        "preload_n": 871.0,
+        "stack": [
+          "chassis"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "hex_socket_button_head@[10, -1, 10]",
+        "d_mm": 2.8,
+        "preload_n": 871.0,
+        "stack": [
+          "chassis"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "chassis",
+              "port0"
+            ],
+            "s_mm": 2.5,
+            "cone_radius_mm": 4.29,
+            "k_normal_n_per_mm": 172812.0
+          }
+        ],
+        "shank": {
+          "from": "chassis",
+          "to": "port0",
+          "length_mm": 7.7
+        }
+      },
+      {
+        "bolt": "hex_socket_button_head@[-10, -1, 10]",
+        "d_mm": 2.8,
+        "preload_n": 871.0,
+        "stack": [
+          "chassis"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "chassis",
+              "port0"
+            ],
+            "s_mm": 2.5,
+            "cone_radius_mm": 4.29,
+            "k_normal_n_per_mm": 172812.0
+          }
+        ],
+        "shank": {
+          "from": "chassis",
+          "to": "port0",
+          "length_mm": 7.7
+        }
+      },
+      {
+        "bolt": "hex_socket_button_head@[10, -1, -10]",
+        "d_mm": 2.8,
+        "preload_n": 871.0,
+        "stack": [
+          "chassis"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "chassis",
+              "port0"
+            ],
+            "s_mm": 2.5,
+            "cone_radius_mm": 4.29,
+            "k_normal_n_per_mm": 172812.0
+          }
+        ],
+        "shank": {
+          "from": "chassis",
+          "to": "port0",
+          "length_mm": 7.7
+        }
+      },
+      {
+        "bolt": "hex_socket_button_head@[-10, -1, -10]",
+        "d_mm": 2.8,
+        "preload_n": 871.0,
+        "stack": [
+          "chassis"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "chassis",
+              "port0"
+            ],
+            "s_mm": 2.5,
+            "cone_radius_mm": 4.29,
+            "k_normal_n_per_mm": 172812.0
+          }
+        ],
+        "shank": {
+          "from": "chassis",
+          "to": "port0",
+          "length_mm": 7.7
+        }
+      },
+      {
+        "bolt": "M3x2_5@[5, -12, 37]",
+        "skipped": "passes through no printed body"
+      },
+      {
+        "bolt": "M3x2_5@[-3, -14, 37]",
+        "skipped": "passes through no printed body"
+      },
+      {
+        "bolt": "M3x0_5_FHCS@[0, -3, -17]",
+        "skipped": "passes through no printed body"
+      },
+      {
+        "bolt": "M3x0_5_FHCS@[11, 2, -17]",
+        "d_mm": 2.82,
+        "preload_n": 884.0,
+        "stack": [
+          "chassis"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "M3x0_5_FHCS@[-11, 2, -17]",
+        "d_mm": 2.82,
+        "preload_n": 884.0,
+        "stack": [
+          "chassis"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "hex_socket_button_head@[-2, -2, 35]",
+        "d_mm": 2.8,
+        "preload_n": 871.0,
+        "stack": [
+          "chassis"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "chassis",
+              "port1"
+            ],
+            "s_mm": 5.5,
+            "cone_radius_mm": 6.03,
+            "k_normal_n_per_mm": 172812.0
+          }
+        ],
+        "shank": {
+          "from": "chassis",
+          "to": "port1",
+          "length_mm": 7.7
+        }
+      },
+      {
+        "bolt": "hex_socket_button_head@[-8, -12, 35]",
+        "d_mm": 2.8,
+        "preload_n": 871.0,
+        "stack": [
+          "chassis"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "chassis",
+              "port1"
+            ],
+            "s_mm": 5.5,
+            "cone_radius_mm": 6.03,
+            "k_normal_n_per_mm": 172812.0
+          }
+        ],
+        "shank": {
+          "from": "chassis",
+          "to": "port1",
+          "length_mm": 7.7
+        }
+      },
+      {
+        "bolt": "hex_socket_button_head@[2, -17, 35]",
+        "d_mm": 2.8,
+        "preload_n": 871.0,
+        "stack": [
+          "chassis"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "chassis",
+              "port1"
+            ],
+            "s_mm": 5.5,
+            "cone_radius_mm": 6.03,
+            "k_normal_n_per_mm": 172812.0
+          }
+        ],
+        "shank": {
+          "from": "chassis",
+          "to": "port1",
+          "length_mm": 7.7
+        }
+      },
+      {
+        "bolt": "hex_socket_button_head@[8, -8, 35]",
+        "d_mm": 2.8,
+        "preload_n": 871.0,
+        "stack": [
+          "chassis"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "chassis",
+              "port1"
+            ],
+            "s_mm": 5.5,
+            "cone_radius_mm": 6.03,
+            "k_normal_n_per_mm": 172812.0
+          }
+        ],
+        "shank": {
+          "from": "chassis",
+          "to": "port1",
+          "length_mm": 7.7
+        }
+      },
+      {
+        "bolt": "Hex_socket_countersunk@[6, -13, -17]",
+        "skipped": "passes through no printed body"
+      }
+    ],
+    "inputs": {
+      "mesh_size_mm": 1.8,
+      "m3_torque_nm": 0.6,
+      "m3_preload_n": 1000.0,
+      "printed_roughness_um": 15.0,
+      "metal_roughness_um": 1.6,
+      "rough_contact_gamma": 0.4
+    }
   }
 }

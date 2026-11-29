@@ -107,15 +107,21 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
             "trust_pct": 84,
             "basis": (
                 "Official STEP CAD (micreathonn/Microwaved-Bowden-Toolhead MBT_Tricorn_V2.STEP) exact "
-                "solid volume rollup & 75.6k-elem Tet4 FEA calibration (10,728 X / 3,563 Y N/mm, "
-                "5,340 N/mm harmonic mean in SLM Ti-6Al-4V; scaled to AlSi10Mg/6061-T6 by E ratio): "
+                "solid volume rollup & 58.5k-elem Tet4 model of the chassis held by its CAD screws (4x M3 into "
+                "the MGN12H block, 4x M3 through the crown into the Tricorn) through roughness-limited contact "
+                "patches and steel shanks on rigid carriage and hotend bodies, no factor or pre-scale "
+                "(11,759 X / 5,129 Y N/mm at the hotend seat in SLM Ti-6Al-4V; scaled to AlSi10Mg/6061-T6 by "
+                "E ratio): "
                 "MBTCFD 16,259 mm³ (43.4 g SLM AlSi10Mg), Ti brace/shield (1.1 g), LDO MGN12H (48.3 g), "
                 "Monolith SLM belt clamp (6.6 g Al / 19.7 g 316L SS), Beacon H, and ECAS/screws = 130 g on-rail "
                 "excl. hotend; CoM centered between belts (-2 mm Z, -35.5 mm nozzle drop)."
             ),
             "caveat": (
                 "16 mm CPAP hose, Bowden PTFE/Kevlar sheath dynamic drag, and SLM porosity (~99% dense) "
-                "are not explicitly modeled; scale-weighing an assembled build would raise mass confidence >92%."
+                "are not explicitly modeled; scale-weighing an assembled build would raise mass confidence >92%. "
+                "The designer publishes no surface finish or torque: mating faces are assumed as built by laser "
+                "sintering (12.5 um rms) and M3 screws at 0.6 N.m; machined faces (1.6 um) would raise the seat "
+                "stiffness by 18-45 %."
             ),
         },
         "microwaved_bowden_chube": {

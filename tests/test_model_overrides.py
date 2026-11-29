@@ -909,7 +909,10 @@ def test_per_item_confidence_differentiation_and_options_breakdown() -> None:
     assert e_mb_tc["cad_superelement_active"] is True
     assert e_mb_tc["trust_pct"] == 85
     assert e_mb_tc["active_selection"] == "CAD Superelement (Microwaved Bowden Toolhead (SLM Ti-6Al-4V))"
-    assert "75,638-elem Tet4" in e_mb_tc["active_values"]
+    from printsim.cad_assets.registry import get_hardware_asset_manifest
+
+    mbt_elems = int(get_hardware_asset_manifest("toolheads", "microwaved_bowden")["num_elements"])
+    assert mbt_elems > 40_000 and f"{mbt_elems:,}-elem Tet4" in e_mb_tc["active_values"]
     assert "Kx =" in e_mb_tc["active_values"] and "Ky =" in e_mb_tc["active_values"]
     assert "Body wall" not in e_mb_tc["active_values"]
     assert [x for x in e_mb_tc["options_breakdown"] if x["active"]] == []
