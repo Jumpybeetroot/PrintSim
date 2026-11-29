@@ -160,6 +160,9 @@ class Station:
     ports_between_bodies: bool = False
     # how far beyond a port's volume a screw tip may end and still count as threading into it
     tip_port_margin_mm: float = 0.5
+    # surface nodes within this of a port's volume touch it; True: one voxel, as between bodies
+    # (a CAD that draws clearance pockets around a mate); False keeps 0.3 mm
+    port_touch_by_voxel: bool = False
     # leaf -> nominal screw diameter (mm) when the CAD models threads (the measured shank then
     # reads the thread, not the size); None measures it
     nominal_d_mm: Callable[[str], float | None] | None = None
@@ -413,6 +416,7 @@ def bake(st: Station, out_root: Path | None = None, joint: JointInputs | None = 
         bodies, bolts, ports, mesh_size_mm=mesh_mm or st.mesh_mm, joint=joint, n_modes=6, name=st.asset_id,
         seats=seats, spacers=spacers, ports_between_bodies=st.ports_between_bodies,
         tip_port_margin_mm=st.tip_port_margin_mm,
+        port_touch_tol_mm=float(np.clip((mesh_mm or st.mesh_mm) * 0.62, 0.75, 3.20)) if st.port_touch_by_voxel else None,
     )
     tracked = ASSETS_ROOT / CATEGORY / st.asset_id
     base = json.loads((tracked / "manifest.json").read_text(encoding="utf-8"))

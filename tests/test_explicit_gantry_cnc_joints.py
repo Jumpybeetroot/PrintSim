@@ -55,6 +55,15 @@ CNC_EXPLICIT: dict[str, tuple[int, int, int]] = {
     "siboor_2wd_rear_right": (7, 4, 1),
     "siboor_2wd_front_left": (4, 2, 0),  # idler post clamped between the plates by one M3x40: a patch each side
     "siboor_2wd_front_right": (4, 2, 0),
+    # VzBot 330 (v1.2 printed-gantry envelope at 6061, as the Mellow CNC kit)
+    "vzbot_330_xy_left": (4, 4, 0),  # 4x M3x10 -> MGN12H; 2x M3x30 through top, CF tube, bottom: a patch each side
+    "vzbot_330_xy_right": (4, 4, 0),
+    "vzbot_330_rear_left": (7, 4, 0),  # M4 BHCS/FHCS -> frame T-nuts; M3x35 BHCS through the stack -> motor
+    "vzbot_330_rear_right": (7, 4, 0),
+    "vzbot_330_awd_front_left": (5, 3, 0),  # M4 BHCS -> frame; 3x M3x8 -> motor
+    "vzbot_330_awd_front_right": (5, 3, 0),
+    "vzbot_330_2wd_front_left": (5, 0, 4),  # two shoulder-bolt idlers, each in a bore of both plates
+    "vzbot_330_2wd_front_right": (5, 0, 4),
 }
 MIRROR_PAIRS = sorted({aid.rsplit("_", 1)[0] for aid in CNC_EXPLICIT if aid.endswith(("_left", "_right"))})
 

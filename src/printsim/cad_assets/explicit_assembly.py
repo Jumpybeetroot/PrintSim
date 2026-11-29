@@ -418,6 +418,7 @@ class _Model:
         self._coords: np.ndarray | None = None
         self.surfaces: dict[str, tuple[Any, np.ndarray]] = {}
         self.gap_tol_mm = 1.0
+        self.port_touch_tol_mm = 0.3
         self.node_area: dict[str, np.ndarray] = {}
 
     def add_body(self, name: str, pts_mm: np.ndarray) -> None:
@@ -443,8 +444,9 @@ class _Model:
         if mate in self.ports:
             hit = np.zeros(len(pts_mm), dtype=bool)
             for box in self.ports[mate].boxes_mm:
+                t = self.port_touch_tol_mm
                 hit |= np.all(
-                    [(pts_mm[:, i] >= lo - 0.3) & (pts_mm[:, i] <= hi + 0.3) for i, (lo, hi) in enumerate(box)], axis=0
+                    [(pts_mm[:, i] >= lo - t) & (pts_mm[:, i] <= hi + t) for i, (lo, hi) in enumerate(box)], axis=0
                 )
             return hit
         tree, _ = self.surfaces[mate]
@@ -525,6 +527,7 @@ def build_explicit_assembly(
     spacers: list[SpacerSpec] | None = None,
     ports_between_bodies: bool = False,
     tip_port_margin_mm: float = 0.5,
+    port_touch_tol_mm: float | None = None,
 ) -> ExplicitAssemblyResult:
     """Mesh the bodies, join them at the bolts, and reduce to a two-port superelement.
 
@@ -573,6 +576,11 @@ def build_explicit_assembly(
         model.add_port(port)
     model.surfaces = surfaces
     model.gap_tol_mm = voxel_mm
+    # how close a surface node must be to a rigid port's volume to touch it; None keeps 0.3 mm,
+    # "voxel" (pass the voxel size) treats a port like a body, whose surfaces the voxel mesh
+    # resolves to about a voxel
+    if port_touch_tol_mm is not None:
+        model.port_touch_tol_mm = float(port_touch_tol_mm)
 
     nu_printed = float(get_material(bodies[0].material_id).poisson_ratio)
     body_roughness = {b.name: float(b.surface_roughness_m) for b in bodies if b.surface_roughness_m is not None}
@@ -603,8 +611,13 @@ def build_explicit_assembly(
             elif ports_between_bodies and b_in - a_out > 2.0 * voxel_mm:
                 mid_port = _port_for_point(ports, head + 0.5 * (a_out + b_in) * axis, margin_mm=0.0)
                 if mid_port is not None:
-                    interfaces.append((a, mid_port, a_out + 0.25))
-                    interfaces.append((b, mid_port, b_in - 0.25))
+                    # the patches sit where the axis enters and leaves the port's volume (its faces),
+                    # which a body's detected hole exit can miss by a voxel or two
+                    s_scan = np.arange(a_out - 2.0 * voxel_mm, b_in + 2.0 * voxel_mm, 0.1)
+                    inside = np.array([_port_for_point(ports, head + si * axis, margin_mm=0.0) == mid_port for si in s_scan])
+                    s_in = s_scan[inside]
+                    interfaces.append((a, mid_port, float(s_in.min()) if len(s_in) else a_out + 0.25))
+                    interfaces.append((b, mid_port, float(s_in.max()) if len(s_in) else b_in - 0.25))
         if tip_port is not None:
             interfaces.append((stack[-1][0], tip_port, stack[-1][2] + 0.25))
         for a, b, s_c in interfaces:
