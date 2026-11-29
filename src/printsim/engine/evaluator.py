@@ -342,16 +342,29 @@ def _compute_scores_and_diagnostics(
         if spec.kinematics.drive_type == "foc_servo"
         else (1.20 if spec.kinematics.drive_type == "closed_loop_stepper" else 1.35)
     )
+    # Torque headroom is scored at the hardware's reference speed (the one vel_derate_pen below
+    # measures derating against), not at the configured top speed: the stepper's available torque
+    # falls with speed, so scoring it at the configured speed rewarded lowering that speed, which
+    # the derating penalty only covers below the reference.
+    ref_vel = min(450.0, float(kinematics.motor_max_velocity_mm_s))
+    kin_torque = kinematics
+    if abs(float(spec.kinematics.max_velocity_mm_s) - ref_vel) > 1e-9:
+        import copy
+
+        spec_ref = spec.model_copy(deep=True)
+        spec_ref.kinematics.max_velocity_mm_s = ref_vel
+        asm_ref = copy.copy(assembly)
+        asm_ref.spec = spec_ref
+        kin_torque = analyze_kinematics(asm_ref)
     intrinsic_torque_margin = drive_sf * (
-        float(kinematics.motor_max_accel_mm_s2) / max(achievable_a, 1.0)
+        float(kin_torque.motor_max_accel_mm_s2) / max(achievable_a, 1.0)
     )
-    eff_torque_margin = min(float(kinematics.torque_safety_margin), intrinsic_torque_margin)
+    eff_torque_margin = min(float(kin_torque.torque_safety_margin), intrinsic_torque_margin)
     torque_score = min(30.0, eff_torque_margin * 15.0)
     belt_score = 0.0 if kinematics.belt_slip_risk else 15.0
     belt_overtension_pen = 8.0 if kinematics.belt_overtension_risk else 0.0
     shaft_bend_pen = 6.0 if kinematics.shaft_bending_risk else 0.0
     bracket_creep_pen = 5.0 if kinematics.bracket_creep_risk else 0.0
-    ref_vel = min(450.0, float(kinematics.motor_max_velocity_mm_s))
     vel_derate_pen = (
         10.0 * max(0.0, 1.0 - float(spec.kinematics.max_velocity_mm_s) / max(ref_vel, 1.0))
         if float(spec.kinematics.max_velocity_mm_s) < ref_vel
