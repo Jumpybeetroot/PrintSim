@@ -104,6 +104,10 @@ class RigidPort:
     # the true face, so a bake that wants mesh-independent contact sets this to half a voxel plus
     # 0.3 mm (``voxel_contact_tolerance_mm``).
     contact_tol_mm: float | None = None
+    # A screw counts as threading into this port only when its tip is at least this far inside a
+    # box. None keeps the original rule (tip within 0.5 mm of a box). Set it when a screw that
+    # threads into a printed insert happens to end flush with the port's face.
+    min_thread_engagement_mm: float | None = None
 
     @property
     def boxes_mm(self) -> tuple[tuple[tuple[float, float], tuple[float, float], tuple[float, float]], ...]:
@@ -458,8 +462,9 @@ def voxel_contact_tolerance_mm(mesh_size_mm: float) -> float:
 
 def _port_for_point(ports: list[RigidPort], point_mm: np.ndarray, margin_mm: float = 0.5) -> str | None:
     for p in ports:
+        m = margin_mm if p.min_thread_engagement_mm is None else -float(p.min_thread_engagement_mm)
         for box in p.boxes_mm:
-            if all(lo - margin_mm <= float(point_mm[i]) <= hi + margin_mm for i, (lo, hi) in enumerate(box)):
+            if all(lo - m <= float(point_mm[i]) <= hi + m for i, (lo, hi) in enumerate(box)):
                 return p.name
     return None
 
