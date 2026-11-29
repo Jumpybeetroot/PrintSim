@@ -30,28 +30,36 @@ export function stressColor(t: number): THREE.Color {
 
 const SENS_NEG_MAX = new THREE.Color("#06b6d4"); // electric cyan (-1.0)
 const SENS_NEG_MID = new THREE.Color("#38bdf8"); // sky (-0.5)
-const SENS_NEUTRAL = new THREE.Color("#334155"); // slate (0.0)
-const SENS_POS_MID = new THREE.Color("#f59e0b"); // amber (+0.5)
+const SENS_NEUTRAL = new THREE.Color("#475569"); // clean slate (0.0)
+const SENS_POS_MID = new THREE.Color("#f97316"); // vivid orange (+0.5)
 const SENS_POS_MAX = new THREE.Color("#ef4444"); // blazing crimson (+1.0)
 
 /**
  * Diverging adjoint sensitivity colormap for score in [-1, +1]:
- * negative (lighten mass) = cyan/sky, neutral = slate, positive (stiffen) = amber/crimson.
+ * negative (lighten mass) = cyan/sky, neutral = clean slate, positive (stiffen) = orange/crimson.
+ * Uses a small neutral deadzone (|score| <= 0.15) and vivid orange (not dark yellow-amber)
+ * so low-impact parts stay crisp slate instead of muddy brown.
  */
 export function sensitivityColorInto(score: number, out: THREE.Color): THREE.Color {
   const s = Math.max(-1, Math.min(1, Number.isFinite(score) ? score : 0));
-  if (s >= 0) {
-    if (s < 0.5) {
-      out.lerpColors(SENS_NEUTRAL, SENS_POS_MID, s / 0.5);
+  const deadzone = 0.15;
+  const a = Math.abs(s);
+  if (a <= deadzone) {
+    out.copy(SENS_NEUTRAL);
+    return out;
+  }
+  const u = (a - deadzone) / (1 - deadzone);
+  if (s > 0) {
+    if (u < 0.5) {
+      out.lerpColors(SENS_NEUTRAL, SENS_POS_MID, Math.pow(u / 0.5, 0.75));
     } else {
-      out.lerpColors(SENS_POS_MID, SENS_POS_MAX, (s - 0.5) / 0.5);
+      out.lerpColors(SENS_POS_MID, SENS_POS_MAX, (u - 0.5) / 0.5);
     }
   } else {
-    const a = -s;
-    if (a < 0.5) {
-      out.lerpColors(SENS_NEUTRAL, SENS_NEG_MID, a / 0.5);
+    if (u < 0.5) {
+      out.lerpColors(SENS_NEUTRAL, SENS_NEG_MID, Math.pow(u / 0.5, 0.75));
     } else {
-      out.lerpColors(SENS_NEG_MID, SENS_NEG_MAX, (a - 0.5) / 0.5);
+      out.lerpColors(SENS_NEG_MID, SENS_NEG_MAX, (u - 0.5) / 0.5);
     }
   }
   return out;

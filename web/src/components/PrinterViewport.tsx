@@ -4417,6 +4417,10 @@ export const PrinterViewport: React.FC<Props> = ({
       const bodyEmissive = new THREE.Color(0x000000);
       let bodyEmissiveInt = 0;
 
+      const nonStructBodyColorObj = new THREE.Color(bodyApp.hex);
+      const nonStructBodyEmissive = new THREE.Color(0x000000);
+      let nonStructBodyEmissiveInt = 0;
+
       const clampColorObj = new THREE.Color(clampApp.hex);
       const clampEmissive = new THREE.Color(0x000000);
       let clampEmissiveInt = 0;
@@ -4504,21 +4508,55 @@ export const PrinterViewport: React.FC<Props> = ({
             ? getLensScore(thMountEntry, "mass")
             : 0;
 
-        sensitivityColorInto(mountScore, mgnBlockColorObj);
-        sensitivityColorInto(mountScore, backplateColorObj);
-        const absMount = Math.min(1, Math.abs(mountScore));
-        if (absMount > 0.15) {
-          backplateEmissive.copy(backplateColorObj);
-          backplateEmissiveInt = absMount * 0.45;
+        // Split toolhead_mount compliance across its 3 real physical stages (MGN rail,
+        // X-carriage backplate, and toolhead chassis body) so a stiff CNC 6061-T6 carriage
+        // stays cool while a flexible printed ABS body lights up amber/red.
+        const mountPos = Math.max(0, mountScore);
+        const railScore =
+          adjointLens === "mass"
+            ? Math.min(0, mountScore) * 0.2
+            : mountPos * stageRailFrac;
+        const plateScore =
+          adjointLens === "mass"
+            ? Math.min(0, mountScore) * 0.15
+            : mountPos * stagePlateFrac;
+        const bodyCompScore = mountPos * stageBodyFrac;
+        const bodyScore =
+          adjointLens === "compliance"
+            ? bodyCompScore
+            : adjointLens === "mass"
+              ? cogMassScore
+              : bodyCompScore >= 0.25
+                ? bodyCompScore
+                : cogMassScore;
+        const nonStructBodyScore = adjointLens === "compliance" ? 0 : cogMassScore;
+
+        sensitivityColorInto(railScore, mgnBlockColorObj);
+        const absRail = Math.min(1, Math.abs(railScore));
+        if (absRail > 0.15) {
           mgnBlockEmissive.copy(mgnBlockColorObj);
-          mgnBlockEmissiveInt = absMount * 0.35;
+          mgnBlockEmissiveInt = absRail * 0.35;
         }
 
-        sensitivityColorInto(cogMassScore, bodyColorObj);
-        const absCog = Math.min(1, Math.abs(cogMassScore));
-        if (absCog > 0.12) {
+        sensitivityColorInto(plateScore, backplateColorObj);
+        const absPlate = Math.min(1, Math.abs(plateScore));
+        if (absPlate > 0.15) {
+          backplateEmissive.copy(backplateColorObj);
+          backplateEmissiveInt = absPlate * 0.45;
+        }
+
+        sensitivityColorInto(bodyScore, bodyColorObj);
+        const absBody = Math.min(1, Math.abs(bodyScore));
+        if (absBody > 0.12) {
           bodyEmissive.copy(bodyColorObj);
-          bodyEmissiveInt = absCog * 0.42;
+          bodyEmissiveInt = absBody * 0.42;
+        }
+
+        sensitivityColorInto(nonStructBodyScore, nonStructBodyColorObj);
+        const absNonStruct = Math.min(1, Math.abs(nonStructBodyScore));
+        if (absNonStruct > 0.12) {
+          nonStructBodyEmissive.copy(nonStructBodyColorObj);
+          nonStructBodyEmissiveInt = absNonStruct * 0.38;
         }
 
         sensitivityColorInto(stemScore, clampColorObj);
@@ -4584,9 +4622,12 @@ export const PrinterViewport: React.FC<Props> = ({
           stressMap["toolhead_mount"] ?? stressMap["toolhead_cog_spring"] ?? 0.35;
         const stemStress =
           stressMap["nozzle_stem"] ?? stressMap["nozzle_stem_spring"] ?? mountStress * 0.8;
-        stressColorInto(mountStress * 0.7, mgnBlockColorObj);
-        stressColorInto(mountStress, backplateColorObj);
-        stressColorInto(0.5 * (mountStress + stemStress), bodyColorObj);
+        stressColorInto(mountStress * Math.min(1, 0.2 + stageRailFrac * 0.8), mgnBlockColorObj);
+        stressColorInto(mountStress * Math.min(1, 0.15 + stagePlateFrac * 0.95), backplateColorObj);
+        stressColorInto(
+          Math.max(mountStress * Math.min(1, 0.25 + stageBodyFrac * 0.75), 0.5 * (mountStress + stemStress)),
+          bodyColorObj
+        );
         stressColorInto(stemStress, clampColorObj);
         stressColorInto(stemStress, hotendShellColorObj);
         stressColorInto(stemStress, heaterBlockColorObj);
@@ -5641,23 +5682,36 @@ export const PrinterViewport: React.FC<Props> = ({
               cadPort0Mm: [0, 0, 0],
               cadPort1Mm: cadToolheadPort1Mm ?? [0, -22, 0],
             };
-            return isToolheadPerPartHeat
-              ? {
-                  heatColor: rv.heatColor,
-                  heatEmissive: rv.heatEmissive,
-                  heatEmissiveIntensity: rv.heatEmissiveIntensity,
-                  inspectInfo: subInspect,
-                  vertexColorFn: createIntraPartVertexColorFn({
-                    isStructural: rv.inspectInfo.isStructural ?? true,
-                    baseHeat01: rv.heatScore01,
-                    isModalMode: viewMode === "modal",
-                    defaultStage: "chassis",
-                    preparedField: preparedToolheadField,
-                    port0Mm: [0, 0, 0],
-                    port1Mm: cadToolheadPort1Mm ?? [0, -22, 0],
-                  }),
-                }
-              : { inspectInfo: subInspect };
+            if (isToolheadPerPartHeat) {
+              return {
+                heatColor: rv.heatColor,
+                heatEmissive: rv.heatEmissive,
+                heatEmissiveIntensity: rv.heatEmissiveIntensity,
+                inspectInfo: subInspect,
+                vertexColorFn: createIntraPartVertexColorFn({
+                  isStructural: rv.inspectInfo.isStructural ?? true,
+                  baseHeat01: rv.heatScore01,
+                  isModalMode: viewMode === "modal",
+                  defaultStage: "chassis",
+                  preparedField: preparedToolheadField,
+                  port0Mm: [0, 0, 0],
+                  port1Mm: cadToolheadPort1Mm ?? [0, -22, 0],
+                }),
+              };
+            }
+            if (viewMode === "sensitivity") {
+              const isMassOnlySub =
+                rv.inspectInfo.isStructural === false ||
+                stage === "cooling_shroud" ||
+                stage === "extruder_upper";
+              return {
+                heatColor: isMassOnlySub ? nonStructBodyColorObj : bodyColorObj,
+                heatEmissive: isMassOnlySub ? nonStructBodyEmissive : bodyEmissive,
+                heatEmissiveIntensity: isMassOnlySub ? nonStructBodyEmissiveInt : bodyEmissiveInt,
+                inspectInfo: subInspect,
+              };
+            }
+            return { inspectInfo: subInspect };
           },
         });
         cadToolhead.scale.setScalar(CAD_M_TO_THREE);
