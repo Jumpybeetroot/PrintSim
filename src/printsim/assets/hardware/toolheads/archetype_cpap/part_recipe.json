@@ -19,5 +19,9 @@
   ],
   "multi_piece_bolted": true,
   "duct_bottom_z_mm": -53.0,
-  "target_nozzle_tip_z_mm": -57.5
+  "target_nozzle_tip_z_mm": -57.5,
+  "hotend_seat": {
+    "nozzle_datum_z_mm": -57.5,
+    "port1_z_max_mm": 15.0
+  }
 }

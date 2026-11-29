@@ -87,7 +87,11 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "Y=-21 mm, Z=-64 mm UHF (-74 mm Goliath), CoG [0, -15.5, +12] mm."
             ),
             "caveat": (
-                "19 mm corrugated CPAP hose dynamic mass/stiffness and Sherpa Micro vs VZ-Hextrudort/Orbiter 2 swaps (+25-30 g) are lumped."
+                "19 mm corrugated CPAP hose dynamic mass/stiffness and Sherpa Micro vs VZ-Hextrudort/Orbiter 2 swaps (+25-30 g) are lumped. "
+                "Body stiffness has no measured machine behind it: the CMS uses rigid (RBE2) surface patches on the "
+                "steel-carriage face and the hotend shelf (273 N/mm body stiffness at the nozzle, in line with XOL "
+                "and Dragon Burner; the earlier warping-patch bake read 120 N/mm), justified by the Dreadnaught "
+                "same-machine comparison, not by an Archetype measurement."
             ),
         },
         "microwaved_bowden": {

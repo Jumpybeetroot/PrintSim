@@ -1299,10 +1299,14 @@ def test_hotend_mass_g_presets_nozzle_cantilever_resonance_and_mass_conservation
             s.toolhead.total_mass_g + m_g, abs=1e-9
         )
 
+        # Nozzle cantilever mode: toolhead-dominated with strong nozzle whip (ratio 3.3 / 3.9 / 4.2 at
+        # 30 / 60 / 120 g). The 2.5 threshold leaves out the toolhead rocking on its carriage (137 /
+        # 131 Hz, whip 1.6-1.7), which at 120 g merges into the 125 Hz gantry mode and stops being
+        # toolhead-dominated, so the lowest mode over a 1.5 threshold is not the same mode throughout.
         whip_modes = [
             md.frequency_hz
             for md in mo.modes
-            if md.subsystem_share_pct.get("toolhead", 0.0) > 80.0 and md.nozzle_whip_ratio > 1.5
+            if md.subsystem_share_pct.get("toolhead", 0.0) > 80.0 and md.nozzle_whip_ratio > 2.5
         ]
         assert len(whip_modes) >= 1
         cantilever_hzs.append(min(whip_modes))

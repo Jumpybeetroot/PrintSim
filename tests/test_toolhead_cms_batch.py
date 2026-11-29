@@ -37,7 +37,9 @@ CAL02_TOOLHEADS = (
     ("xol_compact", (-0.1, -24.35, 4.68), 86, (100.0, 340.0), (50.0, 140.0)),
     ("a4t_beacon", (0.0, -24.35, 4.88), 84, (85.0, 300.0), (45.0, 130.0)),
     ("dragon_burner", (0.0, -20.0, -3.54), 83, (100.0, 340.0), (50.0, 140.0)),
-    ("archetype_cpap", (0.0, -21.7, 13.5), 82, (45.0, 220.0), (30.0, 110.0)),
+    # Rigid (RBE2) carriage-face and hotend-shelf patches since 2026-11-29: 273 / 86 N/mm, in line with
+    # XOL (274 / 95) and Dragon Burner (262 / 93); the warping-patch bake read 120 / 60.
+    ("archetype_cpap", (0.0, -21.7, 13.5), 82, (100.0, 340.0), (50.0, 140.0)),
 )
 
 

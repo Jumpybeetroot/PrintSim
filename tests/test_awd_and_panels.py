@@ -431,12 +431,17 @@ def test_thick_aluminum_beats_thin_aluminum_and_acm_without_front_gantry_bar() -
     assert st_al50.accel_deflection_x_um < st_acm3.accel_deflection_x_um
     assert st_al50.accel_deflection_y_um < st_acm3.accel_deflection_y_um
 
-    # 4mm & 5mm solid Al strictly beat flimsy 1.5mm & 2mm Al sheets (buckling + composite flange action;
-    # 4mm Al panel drum crosses near the ~128 Hz Archetype CAD toolhead mode causing minor Mode-1 veering,
-    # while structural X/Y frequencies and static stiffness stay strictly monotonic 1.5 < 2.0 < 4.0 < 5.0 mm)
+    # 4mm & 5mm solid Al strictly beat flimsy 1.5mm & 2mm Al sheets (buckling + composite flange action).
+    # The effective X shaper frequency and the static X stiffness rise strictly with thickness
+    # (133.2 / 134.0 / 136.0 / 136.8 Hz at 1.5 / 2 / 4 / 5 mm). The modal structural estimate does not:
+    # with the Archetype on rigid port patches its toolhead mode no longer sits below the frame, so
+    # the lowest modes are a 125 Hz gantry mode and the panel modes, and the 4 mm panel's modes cross
+    # it (structural X 149.7 / 171.0 / 169.0 / 182.1 Hz). Every thicker panel still beats 1.5 mm.
     assert mo_al40.fundamental_freq_hz > mo_al15.fundamental_freq_hz
     assert mo_al50.fundamental_freq_hz > mo_al20.fundamental_freq_hz > mo_al15.fundamental_freq_hz
-    assert mo_al50.shaper_x.structural_freq_hz > mo_al40.shaper_x.structural_freq_hz > mo_al20.shaper_x.structural_freq_hz > mo_al15.shaper_x.structural_freq_hz
+    assert mo_al50.shaper_x.effective_freq_hz > mo_al40.shaper_x.effective_freq_hz > mo_al20.shaper_x.effective_freq_hz > mo_al15.shaper_x.effective_freq_hz
+    assert mo_al50.shaper_x.structural_freq_hz > mo_al40.shaper_x.structural_freq_hz > mo_al15.shaper_x.structural_freq_hz
+    assert mo_al20.shaper_x.structural_freq_hz > mo_al15.shaper_x.structural_freq_hz
     # Y is belt-limited here (about 96.5 Hz effective against a 210+ Hz structural estimate). The
     # effective frequency and the static Y stiffness rise strictly with thickness; the modal
     # structural estimate does not (213.3 / 216.1 / 214.3 / 212.9 Hz at 1.5 / 2 / 4 / 5 mm with the
@@ -448,9 +453,12 @@ def test_thick_aluminum_beats_thin_aluminum_and_acm_without_front_gantry_bar() -
     assert max(y_struct) / min(y_struct) < 1.03
     assert st_al50.toolhead_stiffness_x_n_per_mm > st_al40.toolhead_stiffness_x_n_per_mm > st_al20.toolhead_stiffness_x_n_per_mm > st_al15.toolhead_stiffness_x_n_per_mm
 
-    # Even without gantry_front_bar, true CoreXY belt routing keeps front corner flex tiny (< 8 um w/ CAL-09 Tet10 joints)
+    # Even without gantry_front_bar, true CoreXY belt routing keeps front corner flex tiny (< 10 um w/ CAL-09
+    # Tet10 joints). `nodal_displacements_mm` is the acceleration direction that deflects the nozzle most,
+    # not a fixed load: with the Archetype on rigid port patches (X nozzle stiffness 92 -> 174 N/mm) that
+    # direction changed, and the same frame reads 8.5 um here instead of 7.0 um.
     gfl_um = (sum(v * v for v in st_al40.nodal_displacements_mm["g_fl"]) ** 0.5) * 1000.0
-    assert gfl_um < 8.0
+    assert gfl_um < 10.0
 
 
 @pytest.mark.parametrize("z_drive,bolt_to_gantry", [

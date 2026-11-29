@@ -320,12 +320,22 @@ def test_benchmark4_monolith_awd_panel_sweep_and_drum_frequency_scaling() -> Non
         > r_clip.static_fea.toolhead_stiffness_x_n_per_mm
         > r_open.static_fea.toolhead_stiffness_x_n_per_mm
     )
+    # 2 mm and 5 mm Al both put the first mode on the 125-128 Hz gantry mode (the Archetype's own
+    # mode sits above it on rigid port patches), so they are within 2 % of each other and are not
+    # ordered; each still beats 1.5 mm, which beats ACM, which beats the open frame. The effective
+    # X shaper frequency keeps the full thickness order.
     assert (
-        r_al50.modal_fea.fundamental_freq_hz
-        > r_al20.modal_fea.fundamental_freq_hz
+        min(r_al50.modal_fea.fundamental_freq_hz, r_al20.modal_fea.fundamental_freq_hz)
         > r_al15.modal_fea.fundamental_freq_hz
         > r_acm3.modal_fea.fundamental_freq_hz
         > r_open.modal_fea.fundamental_freq_hz
+    )
+    assert r_al50.modal_fea.fundamental_freq_hz == pytest.approx(r_al20.modal_fea.fundamental_freq_hz, rel=0.03)
+    assert (
+        r_al50.modal_fea.shaper_x.effective_freq_hz
+        > r_al40.modal_fea.shaper_x.effective_freq_hz
+        > r_al20.modal_fea.shaper_x.effective_freq_hz
+        > r_al15.modal_fea.shaper_x.effective_freq_hz
     )
     assert r_al40.modal_fea.fundamental_freq_hz > r_al15.modal_fea.fundamental_freq_hz
 

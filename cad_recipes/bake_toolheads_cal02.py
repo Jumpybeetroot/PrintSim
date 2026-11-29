@@ -193,6 +193,41 @@ def _selector_box(
     return _sel
 
 
+def _surface_patch(
+    x_rng: tuple[float, float],
+    y_rng: tuple[float, float],
+    z_rng: tuple[float, float],
+    label: str,
+    min_nodes: int = 12,
+):
+    """Strict box selector for a rigid (RBE2) contact-face patch: no fallback, and it reports its extent.
+
+    Meant for the surface layer of nodes on a face clamped against metal. A box that also takes the
+    next node layer makes a rigid slab and overstates the stiffness.
+    """
+
+    def _sel(coords_mm: np.ndarray) -> np.ndarray:
+        mask = (
+            (coords_mm[:, 0] >= x_rng[0])
+            & (coords_mm[:, 0] <= x_rng[1])
+            & (coords_mm[:, 1] >= y_rng[0])
+            & (coords_mm[:, 1] <= y_rng[1])
+            & (coords_mm[:, 2] >= z_rng[0])
+            & (coords_mm[:, 2] <= z_rng[1])
+        )
+        n = int(np.sum(mask))
+        if n < min_nodes:
+            raise RuntimeError(f"{label}: {n} boundary nodes in the patch box (need >= {min_nodes})")
+        sel = coords_mm[mask]
+        print(
+            f"  {label}: {n} nodes, X {sel[:, 0].min():.1f}..{sel[:, 0].max():.1f}, "
+            f"Y {sel[:, 1].min():.1f}..{sel[:, 1].max():.1f}, Z {sel[:, 2].min():.1f}..{sel[:, 2].max():.1f} mm"
+        )
+        return mask
+
+    return _sel
+
+
 def _is_fastener_leaf(leaf: str) -> bool:
     return any(
         k in leaf
@@ -743,6 +778,10 @@ def bake_archetype_cpap() -> Any:
 
     # Port 0: MGN12H 4x M3 front carriage face (Y=0.0, X=+-10, Z=+-10)
     # Port 1: Rapido/UHF hotend top mounting flange shelf inside rapido_mount (0.0, -21.7, +13.5)
+    # Both faces are clamped against metal (steel MGN12H block, hotend top flange), which printed
+    # PPA-CF cannot warp, so the patches are rigid (RBE2) and take only the surface layer of nodes.
+    # With the baker's default warping patches the hotend shelf rotated locally: body stiffness at
+    # the nozzle read 123 N/mm and shaper X 118 Hz on a Monolith AWD 300 (docs/CAD_AND_FEA_PITFALLS.md §1H).
     port0_mm = (0.0, 0.0, 0.0)
     port1_mm = (0.0, -21.7, 13.5)
 
@@ -756,16 +795,17 @@ def bake_archetype_cpap() -> Any:
         cad_trust_pct=82,
         port0=PortDefinition(
             vp_coord_mm=port0_mm,
-            selector=_selector_box((-16.0, 16.0), (-2.5, 2.5), (-14.0, 14.0), port0_mm),
+            selector=_surface_patch((-16.0, 16.0), (-1.6, 1.6), (-14.0, 14.0), "archetype Port 0"),
         ),
         port1=PortDefinition(
             vp_coord_mm=port1_mm,
-            selector=_selector_box((-12.0, 12.0), (-32.0, -11.5), (11.0, 16.5), port1_mm),
+            selector=_surface_patch((-12.0, 12.0), (-32.0, -11.5), (12.5, 14.5), "archetype Port 1"),
         ),
         n_internal_modes=6,
         mesh_size_mm=3.0,
         is_multi_material=False,
         is_fdm_anisotropic=True,
+        interface_mode="rbe2",
         part_recipe={
             "origin": "MGN12H front carriage face (0,0,0)",
             "hotend_port_mm": list(port1_mm),
