@@ -76,6 +76,10 @@ class PrintedBody:
     # Rms roughness of this body's mating faces. None means an FDM surface
     # (``JointInputs.printed_roughness_m``); set it for a metal body (machined, cast, laser-sintered).
     surface_roughness_m: float | None = None
+    # Mesh size for this body alone. None means the assembly's. A part whose halves are joined by a
+    # web thinner than the voxel loses one half to the mesher (it keeps the largest connected piece);
+    # give such a part a finer mesh and check its printed mass in the report.
+    mesh_size_mm: float | None = None
 
 
 @dataclass
@@ -468,7 +472,7 @@ def build_explicit_assembly(
     body_data: list[dict[str, Any]] = []
     surfaces: dict[str, tuple[Any, np.ndarray]] = {}
     for body in bodies:
-        pts_mm, tets, D_el, rho_el, f = mesh_printed_body(body, mesh_size_mm, snap_coords_mm=snap)
+        pts_mm, tets, D_el, rho_el, f = mesh_printed_body(body, body.mesh_size_mm or mesh_size_mm, snap_coords_mm=snap)
         K_b, M_b = assemble_tet4(pts_mm * 1e-3, tets, D_el, rho_el)
         model.add_body(body.name, pts_mm)
         model.node_area[body.name] = boundary_node_areas(pts_mm, tets)

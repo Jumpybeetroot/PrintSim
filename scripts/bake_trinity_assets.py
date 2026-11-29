@@ -714,10 +714,20 @@ def _bake_trinity_toolhead_variant(
         visual_parts=visual_parts,
         assets_root=assets_root,
     )
-    # Mark explicit monolithic unibody flag in manifest so _builder_toolhead.py applies FDM infill/anisotropy
-    # knockdown (0.55x) WITHOUT the multi-piece bolted-clamshell seam penalty (0.58x)!
+    # Placeholder flag for the fused bake; write_explicit_bundle() below removes it and sets
+    # joint_model = "explicit", which makes the builder skip every printed/bolted knockdown factor.
     res.manifest["is_unibody"] = True
     (res.asset_dir / "manifest.json").write_text(json.dumps(res.manifest, indent=2), encoding="utf-8")
+
+    # Structural part: replace the fused superelement written above with the printed unibody and
+    # ducts held by their CAD screws on rigid carriage and hotend bodies (print structure, bolts,
+    # contact patches; docs/CAD_AND_FEA_PITFALLS.md §1I). The bake above supplies visual.glb only.
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cad_recipes"))
+    import bake_trinity_explicit
+
+    res.manifest.update(bake_trinity_explicit.bake(asset_id, assets_root))
 
     print(
         f"  Baked {asset_id} in {time.perf_counter() - t0:.1f}s | elems={res.manifest['num_elements']} | "

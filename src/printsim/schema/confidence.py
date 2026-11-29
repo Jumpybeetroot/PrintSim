@@ -173,15 +173,21 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
             "trust_pct": 88,
             "basis": (
                 "Official WV-design/Trinity-toolhead 1.6-stable STEP (Trinity DAV 1.6 - 10mm belts.STEP) exact "
-                "solid volume rollup (65.94 cm³ unibody + 24.44 cm³ ducts_v3 = 88.9 g ABS-GF/PPA-CF), 62.8k-elem "
-                "Tet4 Craig-Bampton CMS with 0.55× monolithic FDM infill/anisotropy knockdown (zero split-clamshell seam), "
+                "solid volume rollup (65.94 cm³ unibody + 24.44 cm³ ducts_v3 = 88.9 g ABS-GF/PPA-CF), 86.0k-elem "
+                "Tet4 Craig-Bampton CMS of the unibody and ducts as printed (5 walls / 6 top-bottom layers / 40 % "
+                "infill per the designer: solid skin and open-cell infill per element) held by the CAD screws (4x "
+                "M3x25 through the metal belt-clamp plate into the MGN12H block, 4x M2.5x10 into the heatsink, 6x "
+                "M3x35 for the ducts) through roughness-limited contact patches and steel shanks on rigid carriage "
+                "and hotend bodies, with no knockdown factor, "
                 "coupled heatsink-braced DAV assembly SE (3,126/3,147 N/mm), DigiKey Delta 3628/2510 datasheets, "
                 "and Monolith Discord thread scale weights (~369–400 g off-rail) & ADXL shaper touchstones "
                 "(X MZV 111–128 Hz, Y 86–109 Hz)."
             ),
             "caveat": (
                 "Sherpa Mini v3 extruder CoM is positioned from the official top mounting bolt datum (+32.1 mm); "
-                "printed polymer stiffness varies ±15% with fiber fill, annealing, and layer adhesion."
+                "printed polymer stiffness varies ±15% with fiber fill, annealing, and layer adhesion. The designer "
+                "publishes no print orientation: both parts are assumed built on their rear face. The duct screws "
+                "pass through the fan frames, which are not modelled, so the ducts hang on the screw shanks alone."
             ),
         },
         "trinity_1_6_chube": {
