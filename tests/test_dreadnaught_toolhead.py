@@ -72,3 +72,32 @@ def test_dreadnaught_vs_monolith_toolhead_matches_measured_same_machine_swap() -
         # fused bake was 23 % low on X). The comparison printer itself is not documented.
         assert ratio < 1.0, f"{axis}: printed Dreadnaught predicted stiffer than the SLM toolhead"
         assert ratio == pytest.approx(measured, rel=0.08), f"{axis}: {ratio:.3f} vs measured {measured:.3f}"
+
+
+def test_pitch_twist_mode_rises_with_body_stiffness_and_sits_below_the_metal_toolhead() -> None:
+    """Monotonic sanity check on the bolted-body asset: a stiffer print filament raises the mode.
+
+    The label is the resonance holding most of the toolhead's tilt compliance (117 / 151 / 157 /
+    194 Hz for ABS / PET-CF / PA12-CF / aluminium at the same 301 g), in the same order as the
+    static nozzle stiffness, and the printed toolhead stays below the SLM metal one (314 Hz).
+    """
+    from printsim.fea.modal import solve_modal_fea
+    from printsim.fea.solver import solve_static_fea
+    from printsim.geometry.builder import build_assembly
+
+    twist_hz: list[float] = []
+    stiffness_y: list[float] = []
+    for material in ("abs_printed", "pet_cf_printed", "pa12_cf_printed", "aluminum_6061_t6"):
+        spec = _spec_with("dreadnaught_cpap", "chube_air", total_mass_g=301.0)
+        spec.toolhead.body_material = material  # type: ignore[assignment]
+        asm = build_assembly(spec)
+        twist_hz.append(solve_modal_fea(asm).nozzle_pitch_twist_freq_hz)
+        stiffness_y.append(solve_static_fea(asm).toolhead_stiffness_y_n_per_mm)
+
+    assert all(b > a for a, b in zip(stiffness_y, stiffness_y[1:])), stiffness_y
+    assert all(b > a for a, b in zip(twist_hz, twist_hz[1:])), twist_hz
+
+    metal = build_assembly(_spec_with("monolith_toolhead_cpap", "monolith_50mm_hf"))
+    printed = build_assembly(_spec_with("dreadnaught_cpap", "chube_air", total_mass_g=301.0))
+    assert solve_modal_fea(printed).nozzle_pitch_twist_freq_hz < solve_modal_fea(metal).nozzle_pitch_twist_freq_hz
+

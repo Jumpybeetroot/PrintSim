@@ -197,3 +197,40 @@ def test_mgn7_and_tap_sliding_rail_series_physics() -> None:
     assert r_tap.assembly.toolhead_stage_stiffnesses_n_per_mm["hotend_total_n_per_mm"] == pytest.approx(
         r_eddy.assembly.toolhead_stage_stiffnesses_n_per_mm["hotend_total_n_per_mm"], rel=1e-4
     )
+
+    # The same must hold when the body material is set explicitly: that path used to scale the clamp
+    # modulus by the probe's flat 0.34 / 0.58 compliance factor (3,200 -> 1,969 N/mm on a printed Tap)
+    # on top of the Tap's own series stage.
+    for probe in ("printed_tap", "cnc_tap"):
+        s_mat_eddy = s_eddy.model_copy(deep=True)
+        s_mat_eddy.toolhead.body_material = "abs_printed"
+        s_mat_tap = s_mat_eddy.model_copy(deep=True)
+        s_mat_tap.toolhead.z_probe_type = probe
+        st_eddy = evaluate_printer(s_mat_eddy, include_advanced_analysis=False).assembly.toolhead_stage_stiffnesses_n_per_mm
+        st_tap = evaluate_printer(s_mat_tap, include_advanced_analysis=False).assembly.toolhead_stage_stiffnesses_n_per_mm
+        assert st_tap["hotend_clamp_n_per_mm"] == pytest.approx(st_eddy["hotend_clamp_n_per_mm"], rel=1e-9), probe
+        assert st_tap["hotend_total_n_per_mm"] == pytest.approx(st_eddy["hotend_total_n_per_mm"], rel=1e-4), probe
+        # ...while the Tap itself still softens the carriage-to-body path once
+        assert st_tap["body_n_per_mm"] < st_eddy["body_n_per_mm"], probe
+
+
+def test_tap_zero_cog_fallback_spring_is_the_rail_and_seat_in_series_not_a_flat_factor() -> None:
+    """The zero-CoG fallback spring carries a sliding Tap as its rail-and-seat stage, once.
+
+    It used to be multiplied by the probe's flat compliance factor (0.34 printed, 0.58 CNC) although
+    the lumped model already puts the Tap's rail and seat in series in Stage 1.
+    """
+    from printsim.fea.components import tap_sliding_rail_stiffness
+    from printsim.geometry._builder_toolhead import compute_toolhead_link_props
+
+    base = PrinterSpec.from_yaml(EXAMPLES_DIR / "corexy_voron_style.yaml")
+    base.toolhead.z_probe_type = "static_eddy"
+    k_rigid = compute_toolhead_link_props(base, l_mount_m=0.025, l_stem_m=0.040)["k_t_spring"]
+    for probe in ("printed_tap", "cnc_tap"):
+        s = base.model_copy(deep=True)
+        s.toolhead.z_probe_type = probe
+        props = compute_toolhead_link_props(s, l_mount_m=0.025, l_stem_m=0.040)
+        tap = tap_sliding_rail_stiffness(probe, chamber_temp_c=s.frame.chamber_temp_c, rail_quality=s.gantry.rail_quality)
+        k_tap_t = 0.5 * (tap["k_x_n_m"] + tap["k_y_n_m"])
+        assert props["k_t_spring"] == pytest.approx(1.0 / (1.0 / k_rigid + 1.0 / k_tap_t), rel=1e-9), probe
+        assert props["non_tap_probe_comp"] == 1.0

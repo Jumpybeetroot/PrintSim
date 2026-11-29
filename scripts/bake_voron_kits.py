@@ -586,6 +586,15 @@ def bake_stealthburner() -> None:
         f"k=({ps['kx']:.0f},{ps['ky']:.0f},{ps['kz']:.0f}) N/mm, "
         f"glb={res.manifest['visual_bytes']/1024:.0f}KiB ({dt:.1f}s)"
     )
+    # Structural part: replace the fused superelement written above with the bolted-body model
+    # (print structure, bolts, contact patches; docs/CAD_AND_FEA_PITFALLS.md §1I). The fused bake
+    # above supplies visual.glb and the datums only.
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cad_recipes"))
+    import bake_stealthburner_explicit
+
+    bake_stealthburner_explicit.bake()
 
 
 # =============================================================================

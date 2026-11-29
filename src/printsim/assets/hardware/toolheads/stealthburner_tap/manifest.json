@@ -110,5 +110,7 @@
   "hotend_seat": {
     "nozzle_datum_z_mm": -51.0,
     "port1_z_max_mm": 10.6
-  }
+  },
+  "structural_asset_id": "stealthburner",
+  "structural_stand_in_note": "No CAD of the Tap's printed centre and front parts is available. The builder takes the structure from toolheads/stealthburner (its printed bodies and CAD screws, with the stock X-carriage frames standing in for the two Tap parts) and adds the Tap's MGN9H rail and magnet seat as a series stage. superelement.npz in this folder is the earlier fused reconstruction and is no longer used by the builder."
 }

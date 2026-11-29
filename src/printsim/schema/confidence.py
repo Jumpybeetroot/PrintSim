@@ -29,7 +29,17 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "nozzle [0, -34, -60] mm."
             ),
             "caveat": (
-                "Wiring harness/CAN toolboard mass, LED strip, and extruder motor variants shift real mass by ±12 g."
+                "Wiring harness/CAN toolboard mass, LED strip, and extruder motor variants shift real mass by ±12 g. "
+                "Body stiffness comes from an explicit model, not a factor: the two X-carriage frames, printhead "
+                "front and rear, Clockwork 2.5 main body and motor plate and the fan shroud meshed with skin and "
+                "infill per element at Voron's 4 walls / 5 top-bottom layers / 40 % infill, joined by the CAD screws "
+                "(4 into the MGN12H block, 4 into the hotend, 18 between printed parts) through roughness-limited "
+                "contact patches and steel shanks on rigid carriage and hotend bodies. Voron publishes no print "
+                "orientation in words, so each part is assumed built on its largest flat face. A separate "
+                "X-carriage material re-weights the two carriage frames' share of the compliance. Held-out result: "
+                "with this asset the 43-machine benchmark's overall error is 8.76 % (8.65 % with the fused body) "
+                "and one same-machine sweep (2020 -> Carbonara X-beam, X axis, measured 1.042x) reads 0.997x "
+                "instead of 1.000x."
             ),
         },
         "stealthburner_tap": {
@@ -40,7 +50,10 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "(+40 g net over stock 33 g printed X-carriage = 438 g on-rail excl. hotend, 484 g w/ Dragon HF)."
             ),
             "caveat": (
-                "Printed Tap rail carriage hardware, magnet stack, and optical PCB mass vary ±15 g by print infill and fasteners."
+                "Printed Tap rail carriage hardware, magnet stack, and optical PCB mass vary ±15 g by print infill and fasteners. "
+                "No CAD of the Tap's two printed carriage parts is on hand: the structure is the StealthBurner's "
+                "explicit assembly, its stock X-carriage frames standing in for them, plus the Tap's MGN9H rail "
+                "and magnet seat in series. The seat constants are unsourced."
             ),
         },
         "xol_compact": {
@@ -56,7 +69,7 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "Body stiffness comes from an explicit model, not a factor: the carriage, Rapido HF hotend mount and "
                 "Sherpa Mini mount meshed with skin and infill per element and joined by the CAD screws (4 into the "
                 "MGN12H block, 4 into the hotend, 7 between the printed parts) through roughness-limited contact "
-                "patches and steel shanks, on rigid carriage and hotend bodies (202 N/mm at the nozzle). The Xol "
+                "patches and steel shanks, on rigid carriage and hotend bodies (203 N/mm at the nozzle). The Xol "
                 "printing guide publishes no wall or infill counts and no orientations, so 4 walls, 5 top/bottom "
                 "layers, 40 % infill and each part on its largest flat face are assumed."
             ),
@@ -96,7 +109,7 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "19 mm corrugated CPAP hose dynamic mass/stiffness and Sherpa Micro vs VZ-Hextrudort/Orbiter 2 swaps (+25-30 g) are lumped. "
                 "Body stiffness comes from an explicit model, not a factor: 13 printed bodies with skin and "
                 "infill per element, joined by the 38 CAD screws through roughness-limited contact patches and "
-                "steel shanks, on rigid carriage and hotend bodies (172 N/mm at the nozzle; 3 small bodies no "
+                "steel shanks, on rigid carriage and hotend bodies (180 N/mm at the nozzle; 3 small bodies no "
                 "screw reaches ride along as mass). The Archetype docs publish no print settings, so 4 walls, 5 "
                 "top/bottom layers, 40 % infill and build direction +Z are assumed. Held-out check, not used to "
                 "set anything: one AWD Voron 2.4 with this toolhead measured 119.4 Hz on X; a similar simulated "
@@ -173,15 +186,21 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
             "trust_pct": 88,
             "basis": (
                 "Official WV-design/Trinity-toolhead 1.6-stable STEP (Trinity DAV 1.6 - 10mm belts.STEP) exact "
-                "solid volume rollup (65.94 cm³ unibody + 24.44 cm³ ducts_v3 = 88.9 g ABS-GF/PPA-CF), 62.8k-elem "
-                "Tet4 Craig-Bampton CMS with 0.55× monolithic FDM infill/anisotropy knockdown (zero split-clamshell seam), "
+                "solid volume rollup (65.94 cm³ unibody + 24.44 cm³ ducts_v3 = 88.9 g ABS-GF/PPA-CF), 86.0k-elem "
+                "Tet4 Craig-Bampton CMS of the unibody and ducts as printed (5 walls / 6 top-bottom layers / 40 % "
+                "infill per the designer: solid skin and open-cell infill per element) held by the CAD screws (4x "
+                "M3x25 through the metal belt-clamp plate into the MGN12H block, 4x M2.5x10 into the heatsink, 6x "
+                "M3x35 for the ducts) through roughness-limited contact patches and steel shanks on rigid carriage "
+                "and hotend bodies, with no knockdown factor, "
                 "coupled heatsink-braced DAV assembly SE (3,126/3,147 N/mm), DigiKey Delta 3628/2510 datasheets, "
                 "and Monolith Discord thread scale weights (~369–400 g off-rail) & ADXL shaper touchstones "
                 "(X MZV 111–128 Hz, Y 86–109 Hz)."
             ),
             "caveat": (
                 "Sherpa Mini v3 extruder CoM is positioned from the official top mounting bolt datum (+32.1 mm); "
-                "printed polymer stiffness varies ±15% with fiber fill, annealing, and layer adhesion."
+                "printed polymer stiffness varies ±15% with fiber fill, annealing, and layer adhesion. The designer "
+                "publishes no print orientation: both parts are assumed built on their rear face. The duct screws "
+                "pass through the fan frames, which are not modelled, so the ducts hang on the screw shanks alone."
             ),
         },
         "trinity_1_6_chube": {
@@ -189,13 +208,20 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
             "basis": (
                 "Official WV-design/Trinity-toolhead 1.6-stable STEP (Trinity Chube 1.6 - 10mm belts.step, Prooda/Martin) "
                 "exact solid volume rollup (78.08 cm³ unibody + 24.23 cm³ wider ducts = 100.7 g ABS-GF/PPA-CF), "
-                "75.2k-elem Tet4 Craig-Bampton CMS with 0.55× monolithic FDM unibody knockdown, coupled Ti-shell-braced "
+                "139.4k-elem Tet4 Craig-Bampton CMS of the unibody and ducts as printed (5 walls / 6 top-bottom "
+                "layers / 40 % infill per the designer) held by the CAD screws (4x M3x25 through the metal belt-clamp "
+                "plate into the MGN12H block, 4x M2.5x10 into the Chube, 6x M3x35 for the ducts) through "
+                "roughness-limited contact patches and steel shanks on rigid carriage and hotend bodies, with no "
+                "knockdown factor, coupled Ti-shell-braced "
                 "Chube Compact assembly SE, and Monolith Discord ADXL touchstone (jeremytodd1 350mm Trident 10mm AWD CNC: "
                 "X MZV 127.6 Hz, Y MZV 86.0 Hz @ 22k accel)."
             ),
             "caveat": (
                 "Unibody wrap clamps Chube Compact's Ø22.23 mm Ti shell below its cooling cutouts; real plastic-to-Ti "
-                "interference fit compliance can soften the coupled shell brace relative to an ideal rigid collar."
+                "interference fit compliance can soften the coupled shell brace relative to an ideal rigid collar. "
+                "The designer publishes no print orientation: both parts are assumed built on their rear face. The "
+                "duct screws pass through the fan frames, which are not modelled, so the ducts hang on the screw "
+                "shanks alone."
             ),
         },
         "dreadnaught_cpap": {
@@ -724,7 +750,7 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "and 3D Tet10 3GT pitch-cell FEA (k_t=41,378 N/(m·mm), EI=0.01289 N·m²/m)."
             ),
             "caveat": (
-                "Unproven on 3D printers; 30 g/m belt mass, high bending drag, and custom CNC pulley stacks remain theoretical."
+                "Unproven on 3D printers; 34.4 g/m belt mass, high bending drag, and custom CNC pulley stacks remain theoretical."
             ),
         },
         "at3_10mm": {
@@ -829,13 +855,14 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
         "abs_printed": {
             "trust_pct": 82,
             "basis": (
-                "PrintDB-hydrated ABS/ASA (materials/generic-abs: 2.1 GPa, 95 °C HDT, 45 N creep limit). The stock Voron "
+                "PrintDB-hydrated ABS/ASA (materials/generic-abs: 2.1 GPa, 95 °C HDT, 45 N creep limit; layer ratio "
+                "E3/E1 = 0.91 from the Bambu ABS and PolyLite ABS ISO 527 Z / X-Y moduli). The stock Voron "
                 "XY joints, A/B drives and Trident Z mounts are explicit bolted bakes (pitfalls §1I): each printed body "
                 "meshed with Voron's 4 walls / 5 top-bottom / 40 % infill and its build direction from Voron's "
                 "print-oriented STL, every CAD screw as a contact patch plus steel shank, frame, beam, carriage and "
                 "motor as rigid ports; only moisture, HDT and belt-tension creep remain as factors. The front idlers, "
                 "Trident bed arms and Voron 2.4 Z drives and Z joints are still fused bakes with the full "
-                "gantry_bracket_polymer_knockdown (0.597× @ 25 °C / 0.528× @ 75 °C, 60 N)."
+                "gantry_bracket_polymer_knockdown (0.615× @ 25 °C / 0.544× @ 75 °C, 60 N)."
             ),
             "caveat": (
                 "Explicit bakes model contact only inside the screws' clamped zones (a beam end pressed into its "
@@ -847,8 +874,9 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
             "trust_pct": 84,
             "basis": (
                 "PrintDB-hydrated annealed PPA-CF (materials/bambu-ppa-cf: 10.8 GPa, 196 °C HDT, 120 N creep limit) "
-                "with calibrated FDM orthotropic, moisture (1.30%/0.65% annealed), thermal HDT, and creep knockdown "
-                "(gantry_bracket_polymer_knockdown: 0.505× @ 25 °C / 0.499× @ 75 °C, 60 N)."
+                "with calibrated FDM orthotropic (layer ratio E3/E1 = 0.36, Bambu PPA-CF ISO 527 Z / X-Y modulus), "
+                "moisture (1.30%/0.65% annealed), thermal HDT, and creep knockdown "
+                "(gantry_bracket_polymer_knockdown: 0.509× @ 25 °C / 0.503× @ 75 °C, 60 N)."
             ),
             "caveat": (
                 "Annealing protocol, fiber orientation around M5 bosses, and bracket CAD rib geometry add ±10–12% spread."
@@ -858,7 +886,8 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
             "trust_pct": 84,
             "basis": (
                 "PrintDB-hydrated annealed PPS-CF (materials/bambu-pps-cf: 9.2 GPa, 235 °C HDT, 140 N creep limit, "
-                "0.05% water absorption) with calibrated FDM orthotropic, moisture, thermal HDT, and creep knockdown "
+                "0.05% water absorption) with calibrated FDM orthotropic (layer ratio E3/E1 = 0.35, Bambu PPS-CF ISO 527 "
+                "Z / X-Y modulus), moisture, thermal HDT, and creep knockdown "
                 "(gantry_bracket_polymer_knockdown: 0.546× @ 25 °C / 0.542× @ 75 °C, 60 N)."
             ),
             "caveat": (
@@ -869,8 +898,9 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
             "trust_pct": 83,
             "basis": (
                 "PrintDB-hydrated annealed PET-CF15 (materials/bambu-pet-cf: 5.2 GPa, 182 °C HDT, 85 N creep limit, "
-                "0.37% water absorption) with calibrated FDM orthotropic, moisture, thermal HDT, and creep knockdown "
-                "(gantry_bracket_polymer_knockdown: 0.523× @ 25 °C / 0.515× @ 75 °C, 60 N)."
+                "0.37% water absorption) with calibrated FDM orthotropic (layer ratio E3/E1 = 0.55, mean of the Bambu "
+                "PET-CF and Fiberon PET-CF17 ISO 527 Z / X-Y moduli), moisture, thermal HDT, and creep knockdown "
+                "(gantry_bracket_polymer_knockdown: 0.550× @ 25 °C / 0.541× @ 75 °C, 60 N)."
             ),
             "caveat": (
                 "Printed perimeter count, M5 bearing stack clamping, and non-kit bracket CAD topology add ±10–12% spread."

@@ -194,10 +194,17 @@ def test_stealthburner_cw2_stiffness_realism_clamshell_and_tap_parity() -> None:
     k_body_abs = rep_abs.assembly.toolhead_stage_stiffnesses_n_per_mm["body_n_per_mm"]
     k_tip_abs = rep_abs.static_fea.toolhead_flex_breakdown["effective_tip_stiffness_n_per_mm"]
 
-    # Disjoint MGN12H->Revo shelf ABS clamshell lands near ~80 N/mm body (~51 N/mm tip),
-    # matching the analytical multi-piece clamshell heuristic (~79 N/mm body / ~51 N/mm tip).
-    assert 55.0 <= k_body_abs <= 110.0
-    assert 40.0 <= k_tip_abs <= 65.0
+    # The StealthBurner is an explicit-joint asset (7 printed bodies on their CAD screws), so the
+    # 55-110 N/mm body band that pinned the 0.32x fused-body path no longer applies. What must hold:
+    # the asset is the explicit one, the body at the nozzle is softer than at the hotend seat, and the
+    # whole chain to the nozzle tip is softer than the body alone.
+    from printsim.cad_assets.registry import get_hardware_asset_manifest
+
+    sb_manifest = get_hardware_asset_manifest("toolheads", "stealthburner")
+    assert sb_manifest is not None and sb_manifest.get("joint_model") == "explicit"
+    assert sb_manifest["carriage_mount_subparts"] == ["carriage_frame_left", "carriage_frame_right"]
+    assert k_body_abs < min(sb_manifest["port_stiffness_n_per_mm"][k] for k in ("kx", "ky"))
+    assert 0.0 < k_tip_abs < k_body_abs
 
     # Printed Tap on stealthburner and stealthburner_tap preset both attach the stealthburner CAD SE
     # and strictly soften both stiffness and X/Y shaper frequencies vs static_eddy.
@@ -225,28 +232,35 @@ def test_stealthburner_cw2_stiffness_realism_clamshell_and_tap_parity() -> None:
         rep_tap_probe.assembly.toolhead_stage_stiffnesses_n_per_mm["body_n_per_mm"], rel=0.05
     )
 
-    # Upgrading ONLY the X-carriage to CNC Al 6061 while keeping the ABS StealthBurner body
-    # combines 35% X-carriage + 65% forward body compliance in series: measurably stiffer than
-    # all-ABS (~1.5x) yet still bounded by the printed body, and clears polymer belt creep warnings.
+    # Upgrading ONLY the X-carriage to CNC Al 6061 while keeping the ABS StealthBurner body re-weights
+    # the two carriage frames' share of the compliance (no fixed 35 % / 65 % split): measurably stiffer
+    # than all-ABS yet still bounded by the printed body, and clears polymer belt creep warnings.
     spec_cnc_car = base.model_copy(deep=True)
     spec_cnc_car.toolhead.carriage_mount_material = "aluminum_6061_t6"
     spec_cnc_car.gantry.belt.pretension_n = 65.0
     rep_cnc_car = evaluate_printer(spec_cnc_car, include_advanced_analysis=False)
     k_body_cnc_car = rep_cnc_car.assembly.toolhead_stage_stiffnesses_n_per_mm["body_n_per_mm"]
     assert rep_cnc_car.assembly.to_geometry_dict()["toolhead_structure"]["cad_split_carriage_compatible"] is True
-    assert k_body_abs * 1.35 < k_body_cnc_car < k_body_abs * 1.75
+    assert k_body_abs * 1.15 < k_body_cnc_car < k_body_abs * 2.0
     assert not any("printed mount creep warning" in d.lower() for d in rep_cnc_car.diagnostics)
 
-    # Upgrading StealthBurner chassis material to CNC Al 6061 retains multi-piece bolted seam compliance
-    # (0.58x) rather than jumping to a welded solid billet (> 10,000 N/mm).
+    # Upgrading the whole StealthBurner to CNC Al 6061 scales the explicit asset by the modulus ratio
+    # and by nothing else: no seam factor, and no jump to a welded billet either, because the bodies
+    # stay joined only at their screws.
     spec_al = base.model_copy(deep=True)
     spec_al.toolhead.body_material = "aluminum_6061_t6"
     spec_al.toolhead.carriage_mount_material = "aluminum_6061_t6"
     spec_al.toolhead.hotend_mount_material = "aluminum_6061_t6"
     rep_al = evaluate_printer(spec_al, include_advanced_analysis=False)
     k_body_al = rep_al.assembly.toolhead_stage_stiffnesses_n_per_mm["body_n_per_mm"]
-    assert k_body_cnc_car * 5.0 < k_body_al < 7000.0
-    assert k_body_abs * 10.0 < k_body_al < 7000.0
+    from printsim.schema import get_material
+
+    chamber_c = float(base.frame.chamber_temp_c)
+    e_ratio = get_material("aluminum_6061_t6").effective_modulus_pa(chamber_c) / get_material(
+        "abs_printed"
+    ).effective_modulus_pa(chamber_c)
+    assert k_body_al / k_body_abs == pytest.approx(e_ratio, rel=0.03)
+    assert k_body_cnc_car * 5.0 < k_body_al
 
 
 def test_cad_xy_joint_superelements_wired_into_3d_corexy_fea() -> None:
@@ -348,7 +362,13 @@ def test_cad_xy_joint_superelements_wired_into_3d_corexy_fea() -> None:
     mo_t = solve_modal_fea(asm_t)
     sen_t = compute_structural_sensitivities(asm_t, static_res=st_t, modal_res=mo_t)
     assert "xy_joint_l" in sen_t.member_sensitivities
-    assert sen_t.member_sensitivities["xy_joint_l"]["compliance_share_pct"] > 2.0
+    # The share is the signed fraction of the nozzle-to-bed deflection a member accounts for. With
+    # the explicit StealthBurner the Y part of that deflection is small (1.4 um: the toolhead's pitch
+    # moves the nozzle against the gantry's lag and the two nearly cancel), so the joint's share is
+    # its X part alone, about 0.9 % (it was 7.3 % when the Y deflection was -3.4 um). The finite-
+    # difference check below is what tests the derivative.
+    assert sen_t.member_sensitivities["xy_joint_l"]["compliance_share_pct"] > 0.5
+    assert abs(sen_t.member_sensitivities["xy_joint_l"]["du_rel_dlnE_m"]) > 1e-8
 
     eps = 1e-3
     dln = math.log(1.0 + eps) - math.log(1.0 - eps)

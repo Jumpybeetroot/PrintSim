@@ -706,6 +706,22 @@ def _build_material_regions(
     return regions, len(mat_ids) > 1
 
 
+def _material_bake_inputs(material_id: str) -> dict[str, Any]:
+    """The material properties a solid bake reads, so the cache key changes when any of them does."""
+    mat = get_material(material_id)
+    fields = (
+        "youngs_modulus_pa",
+        "poisson_ratio",
+        "density_kg_m3",
+        "shear_modulus_pa",
+        "e2_ratio",
+        "e3_ratio",
+        "is_printed_polymer",
+        "is_slm_metal",
+    )
+    return {f: getattr(mat, f, None) for f in fields}
+
+
 def _compute_recipe_content_hash(
     step_bytes: bytes,
     recipe: CadAssetRecipe,
@@ -714,12 +730,16 @@ def _compute_recipe_content_hash(
     eff_vis_tris: int,
 ) -> str:
     step_sha = hashlib.sha256(step_bytes).hexdigest()
+    mat_ids = sorted({recipe.reference_material_id, *(r.material_id for r in recipe.regions)})
     payload = {
         "schema_version": 1,
         "step_sha256": step_sha,
         "category": recipe.category,
         "asset_id": recipe.asset_id,
         "reference_material_id": recipe.reference_material_id,
+        # The stiffness a bake stores depends on each material's properties, not only on its id: a
+        # catalog or PrintDB edit to E, nu, density or the layer ratios must miss the cache.
+        "materials": {mid: _material_bake_inputs(mid) for mid in mat_ids},
         "is_fdm_anisotropic": recipe.is_fdm_anisotropic,
         "mesh_size_mm": float(eff_mesh_size_mm),
         "n_internal_modes": int(eff_n_modes),
