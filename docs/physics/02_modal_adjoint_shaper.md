@@ -98,6 +98,23 @@ Because $c_{\text{norm},m}$ is purely relative to the worst mode in the retained
 
 ---
 
+### 1.2 Modal Damping From the Parts (`src/printsim/fea/modal_damping.py`)
+
+Damping is computed from the parts by the modal strain energy method (Ungar & Kerwin 1962; Johnson & Kienholz 1982), not assumed or fitted. For a shape $u$ of the assembled FE model every block of the shared `GlobalSystem` (beams, MITC4 shells, fastener springs by bay, Craig–Bampton superelements) stores $U_e = \tfrac12 u_e^T K_e u_e$, and
+
+$$
+\eta = \frac{\sum_e \eta_e U_e}{\sum_e U_e}, \qquad \zeta = \frac{\eta}{2}.
+$$
+
+It is the first-order perturbation of the complex eigenvalue of $K^* = \sum_e K_e (1 + i\eta_e)$; a uniform $\eta$ gives $\zeta = \eta/2$ on every mode, and the element energies sum exactly to $\tfrac12 u^T K u$ (`tests/test_modal_damping.py`).
+
+- **Structure** (`psd_zeta`, `modal_frame_zeta`): the shape is the static deflection under the X and Y inertial load patterns (`fx_exc`, `fy_exc`), because the structure's own modes lie above the drive mode. Feet are left out (the mount modes keep the isolator loss factor). Assumed extras stay on top: CF two-wall insert $+0.006$; the reported frame damping adds the feet increment. The same value sets the half-power band $2\zeta f$ that pools hybrid modes, in `modal.py` and `sensitivity.py`.
+- **Belt**: cord stretch, tooth/elastomer mesh shear and idler shafts are springs in series, so their compliance shares are their energy shares.
+- **Bracket**: half the loss factor of its body material.
+- **Rail carriages**: Coulomb friction $F = S + \mu(W + F_{\text{pre}})$ per block, $\mu = 0.004$ (HIWIN GW-11-7-EN-2401-K §2.6.1), $S$ = THK RSR Table 5 maximum seal resistance (RSR7/9/12/15: 0.08 / 0.1 / 0.4 / 0.8 N). Dissipating $4FX$ per cycle against $\pi c\omega X^2$ at the resonance of the test excitation $a_1 = (4/\pi)\,a_{hz} f$ gives $\zeta_f = \zeta_{\text{other}}\,\beta/(1-\beta)$, $\beta = 4F/(\pi m a_1)$. It replaces the former assumed carriage damping 0.010 in the nonlinear belt solver. Klipper master's slow sweep is an option, off by default (same excitation as the belt solver).
+- **Still assumed** (kept at their previous values and flagged): bolted joints and panel fasteners, round-rod bushings ($\eta = 0.078$, the old frame base $\zeta = 0.039$), belt cords (old belt base), TPU belts, polycarbonate, PPA/PPS-CF, titanium, motor/driver electromagnetic damping (0.05 / 0.08), corner-joint and bed-mount increments. Cited loss factors and sources are in `LOSS_FACTOR_TABLE` and PrintDB `references/dynamics/component-loss-factors-modal-strain-energy`. Breakdowns report the extrapolated energy share, the share of the loss factor from assumed values, and a low/high range where sources disagree.
+- **Result** (42-machine shaper benchmark): structural $\zeta$ 0.003–0.024 (was 0.037–0.046), primary-peak $\zeta$ median 0.049; MAPE 8.57 % → 8.66 %, 19/19 sweeps. Held out: Trident R2 measured 0.12 / 0.10–0.11, predicted 0.056 / 0.050 — the drive train still lacks dissipation (cord-level and motor/driver damping). Intrinsic single-fibre cord values (glass 0.0011, aramid 0.015; Pelisson et al. 2025) make the belt go slack in the shaker model and raise MAPE to 10.76 %; not used.
+
 ## 2. Analytical Adjoint Static & Fox–Kapoor Modal Sensitivities (`src/printsim/fea/sensitivity.py`)
 
 ### 2.1 Governing Equations & Derivations
