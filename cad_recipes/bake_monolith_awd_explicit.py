@@ -31,7 +31,7 @@ What each port is:
 Inputs (roughness, torque, rigid seats, rigid mates) and why: ``cad_recipes/_gantry_kit_explicit.py``.
 
     uv run python cad_recipes/bake_monolith_awd_explicit.py [--only monolith_awd_xy_left] [--out-dir DIR]
-        [--mesh-mm 2.5] [--body-roughness-um 2.0]
+        [--mesh-mm 2.5] [--body-roughness-um 2.0] [--element tet10]
 """
 
 from __future__ import annotations
@@ -154,12 +154,17 @@ def main() -> None:
     ap.add_argument("--out-dir", type=Path, default=None, help="hardware assets root (default: the repo's)")
     ap.add_argument("--mesh-mm", type=float, default=None)
     ap.add_argument("--body-roughness-um", type=float, default=MACHINED_AL_RMS_ROUGHNESS_M * 1e6)
+    ap.add_argument("--element", choices=("tet4", "tet10"), default=None,
+                    help="tet10: body-fitted quadratic tetrahedra (comparison; the tracked assets are tet4)")
     args = ap.parse_args()
     if abs(args.body_roughness_um * 1e-6 - MACHINED_AL_RMS_ROUGHNESS_M) > 1e-12 and args.out_dir is None:
         ap.error("comparison options need --out-dir so the tracked asset is not overwritten")
+    if args.element == "tet10" and args.out_dir is None:
+        ap.error("--element tet10 needs --out-dir so the tracked asset is not overwritten")
     ids = [s for s in args.only.split(",") if s] or list(STATIONS)
     for aid in ids:
-        bake(STATIONS[aid], args.out_dir, body_roughness_m=args.body_roughness_um * 1e-6, mesh_mm=args.mesh_mm)
+        bake(STATIONS[aid], args.out_dir, body_roughness_m=args.body_roughness_um * 1e-6, mesh_mm=args.mesh_mm,
+             element=args.element)
 
 
 if __name__ == "__main__":

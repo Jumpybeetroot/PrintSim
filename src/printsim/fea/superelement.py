@@ -27,7 +27,7 @@ from scipy.sparse import csc_matrix
 from scipy.sparse.linalg import LinearOperator, eigsh, splu
 
 from printsim.fea.bracket_designer import _bracket_axis_spacings_mm, _bracket_layout_dims
-from printsim.fea.memory_guard import guard_large_solve
+from printsim.fea.memory_guard import LARGE_SOLVE_DOFS, guard_large_solve
 from printsim.fea.solid_fem import (
     FaceName,
     constitutive_matrix_3d,
@@ -225,6 +225,30 @@ def _estimate_mass_from_matrix(M: np.ndarray | sparse.spmatrix) -> float:
     return float(r_x @ (M @ r_x))
 
 
+def factor_interior_stiffness(K_ii_csc: Any, min_dofs: int = LARGE_SOLVE_DOFS) -> Any:
+    """SuperLU factorisation of an interior stiffness block, with a symmetric ordering when it is large.
+
+    SuperLU's default column ordering (COLAMD) is meant for unsymmetric matrices and fills in badly
+    on a symmetric 3D stiffness. From ``min_dofs`` unknowns up, minimum degree on ``A + A^T`` with
+    no off-diagonal pivoting is tried first: on a 32 x 32 x 32 grid Laplacian (32 768 unknowns) the
+    factors have 49 % of the non-zeros and take 0.57 s instead of 1.32 s, for the same solution.
+    Without pivoting a matrix that is not positive definite can factor badly, so the factors are
+    checked on one right-hand side and the default ordering is used if the residual is not small.
+    Below ``min_dofs`` the default ordering is kept, so small solves are unchanged.
+    """
+    n = int(K_ii_csc.shape[0])
+    if n >= int(min_dofs):
+        try:
+            lu = splu(K_ii_csc, permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options={"SymmetricMode": True})
+            probe = np.random.default_rng(0).standard_normal(n)
+            x = lu.solve(probe)
+            if np.all(np.isfinite(x)) and np.linalg.norm(K_ii_csc @ x - probe) <= 1e-8 * np.linalg.norm(probe):
+                return lu
+        except RuntimeError:
+            pass
+    return splu(K_ii_csc)
+
+
 def condense_craig_bampton(
     K: np.ndarray | sparse.spmatrix,
     M: np.ndarray | sparse.spmatrix,
@@ -316,14 +340,14 @@ def _condense_craig_bampton(
     if is_sparse or n_i > 350:
         K_ii_csc = K_ii_sp if is_sparse else csc_matrix(K_ii_den)
         try:
-            lu_kii = splu(K_ii_csc)
+            lu_kii = factor_interior_stiffness(K_ii_csc)
             K_ii_solve = K_ii_csc
             Psi_cb = lu_kii.solve(-K_ib_dense) if n_b > 0 else np.zeros((n_i, 0), dtype=float)
         except RuntimeError:
             k_diag = np.asarray(K_ii_csc.diagonal(), dtype=float)
             reg = 1e-9 * max(float(np.max(k_diag)), 1.0)
             K_ii_solve = (K_ii_csc + sparse.diags(np.full(n_i, reg), format="csc")).tocsc()
-            lu_kii = splu(K_ii_solve)
+            lu_kii = factor_interior_stiffness(K_ii_solve)
             Psi_cb = lu_kii.solve(-K_ib_dense) if n_b > 0 else np.zeros((n_i, 0), dtype=float)
     else:
         try:

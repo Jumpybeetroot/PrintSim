@@ -70,8 +70,9 @@ the next reader does not have to rediscover it):
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import json
+import re
 from pathlib import Path
 import sys
 import time
@@ -156,6 +157,7 @@ class PortDef:
 
 # What a CAD solid is, for ``Station.classify``
 BODY, SCREW, SPACER, BEARING, WASHER, SKIP = "body", "screw", "spacer", "bearing", "washer", "skip"
+NUT = "nut"  # a hex nut on a through bolt; only read when ``Station.through_bolt_nuts`` is set
 
 
 @dataclass
@@ -187,6 +189,15 @@ class Station:
     # leaf -> nominal screw diameter (mm) when the CAD models threads (the measured shank then
     # reads the thread, not the size); None measures it
     nominal_d_mm: Callable[[str], float | None] | None = None
+    # "tet4": voxel mesh of linear tetrahedra. "tet10": body-fitted quadratic tetrahedra from the CAD
+    # solids, for thin-walled plates (a wall of one to three linear elements is far too stiff in
+    # bending; ``printsim.fea.tet10``). ``mesh_mm`` is then the largest element edge.
+    element: str = "tet4"
+    # Read hex nuts (kind NUT: ``classify``, or a leaf name with "nut" that is not a T-nut) and seat
+    # them on the through bolt they sit on, so the plate under the nut is clamped as locally as the
+    # plate under the head (``explicit_assembly.clamp_cone_radius_mm``). Off by default: a station
+    # baked without it keeps its numbers.
+    through_bolt_nuts: bool = False
 
 
 @dataclass
@@ -205,6 +216,17 @@ def _tess(solid, deflection: float):
 
 def _leaf(path: str) -> str:
     return path.rsplit("/", 1)[-1]
+
+
+_HEX_NUT = re.compile(r"(^|[^a-z])(hex|lock|jam|nyloc|nylock|flange)?nuts?($|[^a-z])")
+
+
+def _is_hex_nut(leaf: str) -> bool:
+    """A leaf named as a nut ("M5 Nut", "Ti_M5_Nut", "M5 locknut"), not a T-nut or other slot nut."""
+    lo = leaf.lower().replace("_", " ").replace("-", " ")
+    if any(k in lo for k in ("t nut", "tnut", "hammer", "roll in", "slot", "spring nut", "insert")):
+        return False
+    return bool(_HEX_NUT.search(lo))
 
 
 def _is_screw(leaf: str) -> bool:
@@ -260,6 +282,8 @@ def _default_kind(st: Station, leaf: str) -> str:
         return BEARING
     if _is_screw(leaf):
         return SCREW
+    if st.through_bolt_nuts and _is_hex_nut(leaf):
+        return NUT
     return SKIP
 
 
@@ -273,6 +297,34 @@ def _washer_from_vertices(v: np.ndarray) -> tuple[np.ndarray, np.ndarray, float,
     if float(s.max() - s.min()) <= 0.2:
         return None
     return c, axis, 2.0 * float(radial.max()), v
+
+
+def _seat_nuts(bolts: list[BoltSpec], nuts: list[np.ndarray]) -> list[BoltSpec]:
+    """Give each through bolt the nut that sits on its axis: bearing face and across-flats size.
+
+    A nut is taken when its centre is within 0.6 mm of the bolt axis and all of it lies beyond the
+    under-head seat. Its bearing face is its face nearest the head; its bearing diameter is the
+    width across flats, read from the widest radius (the corners) times cos 30 deg.
+    """
+    out = []
+    for b in bolts:
+        head, tip = np.asarray(b.head_mm, dtype=float), np.asarray(b.tip_mm, dtype=float)
+        ax = (tip - head) / max(float(np.linalg.norm(tip - head)), 1e-9)
+        for nv in nuts:
+            c = nv.mean(axis=0)
+            if np.linalg.norm((c - head) - ((c - head) @ ax) * ax) > 0.6:
+                continue
+            d = nv - head[None, :]
+            along = d @ ax
+            if along.min() < 1.0:
+                continue
+            radial = np.linalg.norm(d - np.outer(along, ax), axis=1)
+            seat = head + float(along.min()) * ax
+            b = replace(b, name=b.name + "+nut", nut_seat_mm=tuple(float(x) for x in seat),
+                        nut_bearing_d_mm=round(2.0 * float(radial.max()) * float(np.cos(np.pi / 6.0)), 2))
+            break
+        out.append(b)
+    return out
 
 
 def _seat_washers(bolts: list[BoltSpec], washers: list) -> list[BoltSpec]:
@@ -313,6 +365,7 @@ def collect(st: Station, body_roughness_m: float = MACHINED_AL_RMS_ROUGHNESS_M):
     bolts: list[BoltSpec] = []
     spacers: list[SpacerSpec] = []
     washers: list[tuple[np.ndarray, np.ndarray, float, float]] = []
+    nuts: list[np.ndarray] = []
     bearings: list[tuple[str, np.ndarray]] = []
     port_boxes: dict[int, list[Box]] = {0: list(st.port0.boxes_mm), 1: list(st.port1.boxes_mm)}
     names_seen: dict[str, int] = {}
@@ -358,7 +411,9 @@ def collect(st: Station, body_roughness_m: float = MACHINED_AL_RMS_ROUGHNESS_M):
                 names_seen[base] = n + 1
                 name = base if n == 0 else f"{base}_{n + 1}"
                 bodies.append(PrintedBody(name, mesh, st.material_id, (0.0, 0.0, 1.0), SOLID_METAL,
-                                          surface_roughness_m=body_roughness_m))
+                                          surface_roughness_m=body_roughness_m,
+                                          solid=None if isinstance(solid, PreMeshed) else solid,
+                                          solid_to_asset=st.to_asset))
                 continue
             if float(solid.volume) > 2000.0:
                 continue
@@ -368,6 +423,10 @@ def collect(st: Station, body_roughness_m: float = MACHINED_AL_RMS_ROUGHNESS_M):
                                            st.material_id, float(solid.volume))
                 if sp is not None:
                     spacers.append(sp)
+                continue
+            if kind == NUT:
+                if st.through_bolt_nuts:
+                    nuts.append(st.to_asset(np.asarray(_tess(solid, 0.05).vertices, dtype=float)))
                 continue
             if kind == WASHER:
                 w = _washer_from_vertices(st.to_asset(np.asarray(_tess(solid, 0.05).vertices, dtype=float)))
@@ -390,6 +449,7 @@ def collect(st: Station, body_roughness_m: float = MACHINED_AL_RMS_ROUGHNESS_M):
                 if bolt is not None and 2.5 <= bolt.d_mm <= 6.5:
                     bolts.append(bolt)
     bolts = _seat_washers(bolts, washers)
+    bolts = _seat_nuts(bolts, nuts)
     ports = []
     for k, pdef in ((0, st.port0), (1, st.port1)):
         boxes = port_boxes[k]
@@ -466,8 +526,12 @@ def _tslot_port_joint(port: RigidPort, tnut_half_length_mm: float):
 
 
 def bake(st: Station, out_root: Path | None = None, joint: JointInputs | None = None,
-         body_roughness_m: float = MACHINED_AL_RMS_ROUGHNESS_M, mesh_mm: float | None = None) -> dict:
-    """Bake one station into ``<out_root>/gantry_brackets/<asset_id>`` (default: the tracked asset)."""
+         body_roughness_m: float = MACHINED_AL_RMS_ROUGHNESS_M, mesh_mm: float | None = None,
+         element: str | None = None) -> dict:
+    """Bake one station into ``<out_root>/gantry_brackets/<asset_id>`` (default: the tracked asset).
+
+    ``element`` overrides ``Station.element`` (``"tet4"`` or ``"tet10"``).
+    """
     t0 = time.perf_counter()
     root = Path(out_root) if out_root is not None else ASSETS_ROOT
     bodies, bolts, ports, seats, spacers = collect(st, body_roughness_m)
@@ -492,6 +556,7 @@ def bake(st: Station, out_root: Path | None = None, joint: JointInputs | None = 
         tip_port_margin_mm=st.tip_port_margin_mm,
         port_touch_tol_mm=float(np.clip((mesh_mm or st.mesh_mm) * 0.62, 0.75, 3.20)) if st.port_touch_by_voxel else None,
         port_joints=port_joints or None,
+        element=element or st.element,
     )
     tracked = ASSETS_ROOT / CATEGORY / st.asset_id
     base = json.loads((tracked / "manifest.json").read_text(encoding="utf-8"))

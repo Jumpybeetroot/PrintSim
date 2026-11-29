@@ -67,7 +67,9 @@ body, but bake it with its print structure: give the `MaterialRegion` `print_set
 `PrintedPart` per printed solid with its build direction (copy `bake_dragon_burner` in
 `cad_recipes/bake_toolheads_cal02.py`); the builder then applies no infill factor to it. A part you
 reconstruct because the CAD lacks it (a carriage plate) must stay out of the rail block, the rail
-and every CAD part: intersect it with them in the bake and fail on any overlap. Never adjust its inputs (roughness, torque, infill law, print settings) to move
+and every CAD part: intersect it with them in the bake and fail on any overlap. For thin-walled machined or
+sheet-metal bodies (walls of 1-3 mm) bake with `element="tet10"`, at two mesh sizes, one bake at a time: the
+default linear elements are more than twice too stiff across such a wall (§1L). Never adjust its inputs (roughness, torque, infill law, print settings) to move
 a result toward a measured machine; measurements are a check after the fact.
 
 ### 3. Gate the asset
