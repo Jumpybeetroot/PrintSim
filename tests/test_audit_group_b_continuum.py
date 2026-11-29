@@ -213,7 +213,10 @@ def test_b09_tet10_surface_bending_and_z_tensile_stress_recovery(tmp_path: Path)
         fdm_anisotropic=True,
     )
     ratio_z = res_z.max_z_tensile_mpa / sigma_nom_mpa
-    assert 0.90 <= ratio_z <= 1.05, f"Tet10 vertical bar Z-tensile ratio={ratio_z:.4f}"
+    # The clamped root restrains Poisson contraction, so the root stress exceeds 6PL/(bh^2) by more as
+    # E_z/E_xy approaches 1 (measured on this bar: 1.042 at 0.32, 1.056 at 0.55, 1.082 at 0.91, 1.096 for
+    # isotropic aluminium). PA12-CF is at 0.55.
+    assert 0.90 <= ratio_z <= 1.07, f"Tet10 vertical bar Z-tensile ratio={ratio_z:.4f}"
 
 
 # ---------------------------------------------------------------------------

@@ -235,7 +235,7 @@ FILAMENT_CATALOG: dict[str, FilamentSpec] = {
     ),
     "pa12_cf": FilamentSpec(
         id="pa12_cf",
-        youngs_modulus_pa=6.2e9,  # PrintDB pa12_cf tensile_modulus_mpa
+        youngs_modulus_pa=3.3112e9,  # PrintDB pa12_cf tensile_modulus_mpa
         name="PA12-CF15 (Carbon Nylon)",
         print_temp_c=285.0,
         bed_temp_c=100.0,

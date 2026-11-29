@@ -332,8 +332,10 @@ def test_baked_bolted_assets_tie_both_metal_bodies_through_their_cad_screws(
     share = {n: float(np.trace(k)) for n, k in zip(rec.names, rec.K_bb)}
     # joints carry a real part of the strain energy. Less on the aluminium Chube chassis, whose six
     # hotend screws are stiff next to a chassis 0.6x as stiff as the titanium one (0.19 of the total),
-    # and least on the StealthBurner, where seven printed bodies in a row share it (0.14).
-    min_share = {"microwaved_bowden_chube": 0.15, "stealthburner": 0.10}.get(asset_id, 0.2)
+    # less on the Xol, whose PA12-CF bodies (3.3 GPa) are compliant next to the same steel shanks
+    # (0.18; 0.21 at the old, uncited 6.2 GPa), and least on the StealthBurner, where seven printed
+    # bodies in a row share it (0.14).
+    min_share = {"microwaved_bowden_chube": 0.15, "xol_compact": 0.15, "stealthburner": 0.10}.get(asset_id, 0.2)
     assert share["bolted_joints"] > min_share * sum(share.values())
 
 
@@ -442,7 +444,7 @@ def test_explicit_assets_respond_to_a_separate_x_carriage_material() -> None:
 
     Held-out reference, not a test input: an exact re-bake of the Xol with an aluminium carriage
     gives 339 / 251 N/mm at the nozzle (X / Y) against 250 / 168 printed; the re-weighting gives
-    310 / 231, the conservative side.
+    310 / 231, the conservative side (all with PA12-CF at the old 6.2 GPa).
     """
     from pathlib import Path
 
@@ -493,3 +495,34 @@ def test_explicit_assets_respond_to_a_separate_x_carriage_material() -> None:
         k_ref, split = body_stage(toolhead_id)
         assert not split
         assert body_stage(toolhead_id, carriage="aluminum_6061_t6")[0] == pytest.approx(k_ref, rel=1e-9)
+
+
+def test_explicit_bundle_records_the_modulus_it_was_baked_with(tmp_path) -> None:
+    """The registry rescales K by E(material) / reference E, so a re-bake after a material edit must not
+    keep the reference modulus of the manifest it started from (that would soften the new K twice)."""
+    import json
+    from pathlib import Path
+
+    from printsim.cad_assets.explicit_assembly import ExplicitAssemblyResult, write_explicit_bundle
+    from printsim.cad_assets.registry import ASSETS_ROOT
+
+    src = ASSETS_ROOT / "toolheads" / "xol_compact"
+    tracked = json.loads((src / "manifest.json").read_text(encoding="utf-8"))
+    npz = np.load(src / "superelement.npz")
+    result = ExplicitAssemblyResult(
+        K_cb=npz["K_cb"],
+        M_cb=npz["M_cb"],
+        fixed_interface_freqs_hz=[float(f) for f in npz["fixed_interface_freqs_hz"]],
+        port_coords_m=npz["port_coords_m"],
+        mass_kg=float(tracked["mass_kg"]),
+        com_m=npz["com_m"],
+        inertia_kg_m2=npz["inertia_kg_m2"],
+        report=tracked["explicit_joint_report"],
+    )
+    stale = dict(tracked, reference_youngs_modulus_pa=1.0e9, reference_density_kg_m3=500.0)
+    written = write_explicit_bundle(result, Path(tmp_path) / "xol_compact", stale)
+    mat = get_material(tracked["reference_material_id"])
+    assert written["reference_youngs_modulus_pa"] == pytest.approx(mat.youngs_modulus_pa)
+    assert written["reference_density_kg_m3"] == pytest.approx(mat.density_kg_m3)
+    # The tracked bundle was baked with the catalog material, so it carries the same reference.
+    assert tracked["reference_youngs_modulus_pa"] == pytest.approx(mat.youngs_modulus_pa)
