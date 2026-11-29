@@ -486,7 +486,7 @@ const FALLBACK_TOOLHEAD_PRESETS: ToolheadPresetItem[] = [
     nozzle_offset_mm: [0, -25.05, -86.8],
     mount_material: "pet_cf_printed",
     body_construction: "compact_cage",
-    internal_stiffness_n_per_mm: 800,
+    internal_stiffness_n_per_mm: 1000,
     z_probe_type: "static_eddy",
     belt_plane_z_offset_mm: 0,
     cpap_blower_id: "ws7040_24v",

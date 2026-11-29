@@ -21,7 +21,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 import numpy as np
 from scipy.linalg import cho_factor, cho_solve, eigh
@@ -91,6 +91,12 @@ class BakedAssetSpec:
     part_recipe: dict[str, Any] = field(default_factory=dict)
     visual_max_triangles: int = 9000
     fea_surface_max_triangles: int = 60000
+    # How each port patch follows its virtual point. "rbe3" (default) lets the patch warp, which
+    # suits a patch on a part that mates with something no stiffer than itself. "rbe2" holds the
+    # patch rigid: use it when the patch is clamped against a much stiffer part (a steel rail
+    # carriage, a metal hotend flange on a printed seat). On a small flat seat the difference is
+    # large: the Dreadnaught's seat rotation stiffness is 1.6-2.0x higher with rigid patches.
+    interface_mode: Literal["rbe3", "rbe2"] = "rbe3"
 
 
 @dataclass
@@ -2012,6 +2018,8 @@ def bake_solid_superelement(
         "port1_mm": list(spec.port1.vp_coord_mm),
         "recipe": spec.part_recipe,
     }
+    if spec.interface_mode != "rbe3":  # keep the hash of every default-mode asset unchanged
+        hash_payload["interface_mode"] = spec.interface_mode
     source_hash = hashlib.sha256(
         json.dumps(hash_payload, sort_keys=True).encode("utf-8")
     ).hexdigest()
@@ -2027,7 +2035,7 @@ def bake_solid_superelement(
         n_modes=spec.n_internal_modes,
         name=spec.asset_id,
         source_hash=source_hash,
-        interface_mode="rbe3",
+        interface_mode=spec.interface_mode,
         mass_kg=mass_kg,
     )
 
@@ -2137,6 +2145,8 @@ def bake_solid_superelement(
         "subparts": manifest_subparts,
         "source_hash": source_hash,
     }
+    if spec.interface_mode != "rbe3":
+        manifest["interface_mode"] = spec.interface_mode
     manifest.update(
         placement_rules_for_manifest(spec.part_recipe, _read_json_or_empty(asset_dir / "manifest.json"))
     )

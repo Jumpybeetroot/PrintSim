@@ -5,7 +5,7 @@
   "name": "Dreadnaught Multicore CPAP v1 (PET-CF)",
   "source_cad": "dreadnaught_cpap_v1_02.step",
   "source_url": "https://github.com/Thescarecow/Dreadnaught-Toolhead",
-  "baked_at": "2026-11-29T01:00:46Z",
+  "baked_at": "2026-11-29T01:56:09Z",
   "reference_material_id": "pet_cf_printed",
   "reference_youngs_modulus_pa": 5200000000.0,
   "reference_density_kg_m3": 1290.0,
@@ -17,7 +17,7 @@
   "num_dofs": 51693,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.002418,
+  "rigid_body_max_freq_hz": 0.002421,
   "mass_kg": 0.09224,
   "com_mm": [
     -0.5249,
@@ -35,22 +35,22 @@
     -20.8
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 8543.46,
-    "ky": 4706.365,
-    "kz": 14955.786
+    "kx": 11497.333,
+    "ky": 7591.081,
+    "kz": 23859.455
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 735.171,
-    "kry": 1839.737,
-    "krz": 1647.186
+    "krx": 962.819,
+    "kry": 2338.017,
+    "krz": 2615.759
   },
   "fixed_interface_freqs_hz": [
-    576.86,
-    844.67,
-    930.81,
-    1019.87,
-    1238.3,
-    1749.73
+    589.44,
+    851.86,
+    993.89,
+    1076.42,
+    1238.34,
+    1750.14
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 29996,
@@ -94,8 +94,9 @@
       "num_elements": 27745
     }
   ],
-  "source_hash": "8b34e3023a1115dc4436240fd2d472ab63ec0d536f0c7dba7998681e7646b24a",
-  "multi_piece_bolted": true,
+  "source_hash": "9a50c57f5a3cf493358837117463c9b56e16a24b2fd6f8acea0d5e9273a3faf7",
+  "interface_mode": "rbe2",
+  "is_unibody": true,
   "source_license": "CC BY-NC-SA 4.0",
   "source_license_url": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
   "source_author": "Thescarecow (Scarecrow)",

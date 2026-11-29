@@ -18,7 +18,7 @@
     -20.8
   ],
   "x_rail_mount": "front",
-  "multi_piece_bolted": true,
+  "is_unibody": true,
   "cad_hotend": "none in the STEP (third-party CAD is not distributed)",
   "source_license": "CC BY-NC-SA 4.0",
   "source_author": "Thescarecow (Scarecrow)",

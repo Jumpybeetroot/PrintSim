@@ -126,6 +126,12 @@ def _selector_box(
             & (pts_mm[:, 2] <= z_lim[1])
         )
         if int(np.sum(mask)) >= 6:
+            sel = pts_mm[mask]
+            print(
+                f"  port patch at {vp_mm}: {int(np.sum(mask))} nodes, "
+                f"X {sel[:, 0].min():.1f}..{sel[:, 0].max():.1f}, Y {sel[:, 1].min():.1f}..{sel[:, 1].max():.1f}, "
+                f"Z {sel[:, 2].min():.1f}..{sel[:, 2].max():.1f} mm"
+            )
             return mask
         raise RuntimeError(
             f"Port selector at {vp_mm} found {int(np.sum(mask))} boundary nodes (need >= 6); "
@@ -203,9 +209,12 @@ def main() -> None:
     print(f"  structural bounds (mm): min={np.round(bmin, 2)} max={np.round(bmax, 2)} | port1={PORT1_MM}")
     print(f"  dropped {len(dropped)} solids: {sorted(set(dropped))[:6]}")
 
-    # Port 0: MGN12H seat face (Y = 0 after the shift), inside the 4-bolt pattern. The Z range stops
-    # short of the pocket floor so the patch stays 5 mm clear of the Port 1 patch below it (§1G).
-    # Port 1: the hotend seat, the downward core face the hotend's top face bolts to.
+    # Both ports are clamped against metal: Port 0 is the core's seat face on the steel MGN12H block
+    # (4x M3), Port 1 the seat face under the hotend's top flange (4x M3). Printed PET-CF is far
+    # softer than either, so the patches are held rigid (interface_mode="rbe2") and limited to the
+    # surface layer of nodes on the contact face. With warping patches (the baker's default) the
+    # small seat rotates locally and the toolhead reads 1.6-2.0x too soft at the hotend seat.
+    # Port 0 stops short of the pocket floor so it stays clear of the Port 1 patch below it (§1G).
     spec = BakedAssetSpec(
         category="toolheads",
         asset_id="dreadnaught_cpap",
@@ -216,14 +225,14 @@ def main() -> None:
         cad_trust_pct=84,
         port0=PortDefinition(
             vp_coord_mm=PORT0_MM,
-            selector=_selector_box((-16.0, 16.0), (-2.5, 2.5), (-11.5, 12.5), PORT0_MM),
+            selector=_selector_box((-16.0, 16.0), (-1.6, 1.6), (-11.5, 12.5), PORT0_MM),
         ),
         port1=PortDefinition(
             vp_coord_mm=PORT1_MM,
             selector=_selector_box(
-                (PORT1_MM[0] - 11.0, PORT1_MM[0] + 11.0),
-                (PORT1_MM[1] - 11.0, PORT1_MM[1] + 11.0),
-                (PORT1_MM[2] - 0.7, PORT1_MM[2] + 4.3),
+                (PORT1_MM[0] - 10.0, PORT1_MM[0] + 10.0),
+                (PORT1_MM[1] - 10.0, PORT1_MM[1] + 10.0),
+                (PORT1_MM[2] - 0.7, PORT1_MM[2] + 1.6),
                 PORT1_MM,
             ),
         ),
@@ -231,11 +240,12 @@ def main() -> None:
         mesh_size_mm=3.0,
         is_multi_material=False,
         is_fdm_anisotropic=True,
+        interface_mode="rbe2",
         part_recipe={
             "origin": "MGN12H front carriage bolt-face centre (0,0,0)",
             "hotend_port_mm": list(PORT1_MM),
             "x_rail_mount": "front",
-            "multi_piece_bolted": True,
+            "is_unibody": True,
             "cad_hotend": "none in the STEP (third-party CAD is not distributed)",
             "source_license": SOURCE_LICENSE,
             "source_author": SOURCE_AUTHOR,
@@ -260,15 +270,14 @@ def main() -> None:
         ],
         visual_parts=visual_parts,
     )
-    # The single-piece core carries both the carriage bolts and the hotend seat, but the meshed body
-    # also fuses the bolted-in nut holder, belt clamps, ducts and braces, which stiffen it by 29-79 %
-    # over the core alone (core only: kx 6636, ky 2630, kz 8633 N/mm; fused: 8543 / 4706 / 14956).
-    # Those joints are bolted, not bonded, so the asset takes the printed multi-piece treatment
-    # (0.32x) like every other bolted printed toolhead. On a Monolith AWD 300 that predicts shaper
-    # X/Y 100.4 / 80.6 Hz; a core-only body with the one-piece 0.55x factor gives 98.7 / 79.6 Hz, and
-    # crediting the fused body as one piece would give 112.7 / 85.1 Hz.
+    # Both ports sit on the single-piece core, so the load path has no bolted seam: one-piece printed
+    # treatment (0.55x), as for Trinity. The mesh also fuses the bolted-in nut holder, belt clamps,
+    # ducts and braces, which keeps the chassis mass and centre of mass right; with rigid patches
+    # they change the machine-level result by 2-3 % (core only: 125.2 / 86.8 Hz vs 127.3 / 89.3 Hz
+    # shaper X/Y on a Monolith AWD 300 with a Sherpa).
     manifest: dict[str, Any] = res.manifest
-    manifest["multi_piece_bolted"] = True
+    manifest["is_unibody"] = True
+    manifest.pop("multi_piece_bolted", None)
     manifest["source_license"] = SOURCE_LICENSE
     manifest["source_license_url"] = SOURCE_LICENSE_URL
     manifest["source_author"] = SOURCE_AUTHOR
