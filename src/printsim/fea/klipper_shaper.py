@@ -82,6 +82,9 @@ class AxisShaperGraph:
     recommended_max_accel_mm_s2: float
     candidates: list[ShaperCandidate]
     step_response: dict | None = None
+    # Set when the automatic choice was near one of Klipper's thresholds: see
+    # ``klipper_selection_close_call``. None when it was clear, or a shaper was chosen by hand.
+    close_call: dict | None = None
 
     def to_dict(self) -> dict:
         data = {
@@ -95,6 +98,7 @@ class AxisShaperGraph:
             "recommended_freq_hz": round(float(self.recommended_freq_hz), 2),
             "recommended_max_accel_mm_s2": round(float(self.recommended_max_accel_mm_s2), 0),
             "candidates": [c.to_dict() for c in self.candidates],
+            "close_call": self.close_call,
         }
         if self.step_response is not None:
             data["step_response"] = self.step_response
@@ -734,6 +738,75 @@ def _select_klipper_best_shaper(candidates: Sequence[ShaperCandidate]) -> Shaper
     return best
 
 
+# A choice counts as a close call when the deciding comparison was within this fraction of Klipper's
+# threshold. The thresholds are step functions, so inside this band a small change in the machine
+# (a stiffer part, a few grams) can swap the recommended shaper and with it the acceleration limit.
+CLOSE_CALL_MARGIN = 0.15
+
+
+def _challenge_strength(best: ShaperCandidate, challenger: ShaperCandidate) -> float:
+    """How strongly ``challenger`` beats ``best`` under Klipper's rule; it replaces ``best`` above 1.
+
+    The rule (``_select_klipper_best_shaper``) replaces ``best`` when the challenger's score is 20 %
+    lower, or 5 % lower with 10 % less smoothing. Each condition is written as a ratio that crosses 1
+    at its threshold; the second needs both of its ratios above 1, so it counts as their minimum.
+    """
+    if challenger.score <= 0.0:
+        return float("inf")
+    by_score = best.score / (challenger.score * 1.2)
+    by_score_and_smoothing = min(
+        best.score / (challenger.score * 1.05),
+        best.smoothing / (challenger.smoothing * 1.1) if challenger.smoothing > 0.0 else float("inf"),
+    )
+    return max(by_score, by_score_and_smoothing)
+
+
+def klipper_selection_close_call(
+    candidates: Sequence[ShaperCandidate], margin: float = CLOSE_CALL_MARGIN
+) -> dict | None:
+    """The comparison that came closest to changing Klipper's choice, if it was within ``margin``.
+
+    Klipper walks the shapers in order (ZV, MZV, EI, ...) and lets each one replace the current best
+    only past a fixed threshold. This replays that walk and looks at every comparison the final
+    choice took part in: the shaper it displaced, and the later ones that failed to displace it.
+    The closest of those is returned when it was within ``margin`` of its threshold:
+
+    * ``relation`` ``"displaced"``: the other shaper was leading and lost by ``margin_pct``;
+    * ``relation`` ``"held_off"``: the other shaper fell ``margin_pct`` short of taking over.
+
+    ``other_*`` describe that other shaper, so a reader can see what the recommendation would have
+    been on the other side of the threshold.
+    """
+    if len(candidates) < 2:
+        return None
+    best = candidates[0]
+    decisions: list[tuple[ShaperCandidate, ShaperCandidate, float, str]] = []  # (winner, loser, closeness, relation)
+    for challenger in candidates[1:]:
+        strength = _challenge_strength(best, challenger)
+        if strength > 1.0:
+            decisions.append((challenger, best, strength - 1.0, "displaced"))
+            best = challenger
+        else:
+            decisions.append((best, challenger, 1.0 - strength, "held_off"))
+    assert best is _select_klipper_best_shaper(candidates)
+    involving = [d for d in decisions if d[0] is best]
+    if not involving:
+        return None
+    _, other, closeness, relation = min(involving, key=lambda d: d[2])
+    if closeness > margin:
+        return None
+    return {
+        "selected_shaper": best.name,
+        "selected_max_accel_mm_s2": round(float(best.max_accel_mm_s2), 0),
+        "other_shaper": other.name,
+        "other_freq_hz": round(float(other.freq_hz), 2),
+        "other_max_accel_mm_s2": round(float(other.max_accel_mm_s2), 0),
+        "other_vibrations_pct": round(float(other.vibrations_pct), 2),
+        "relation": relation,
+        "margin_pct": round(100.0 * float(closeness), 1),
+    }
+
+
 def _fit_single_shaper(
     name: str,
     freqs_hz: np.ndarray,
@@ -1114,8 +1187,10 @@ def calibrate_axis_shapers(
     ]
 
     choice_norm = shaper_choice.strip().upper()
+    close_call: dict | None = None
     if choice_norm == "AUTO":
         selected = _select_klipper_best_shaper(candidates)
+        close_call = klipper_selection_close_call(candidates)
         shaped_psd = psd * selected.attenuation_curve
         rec_name = selected.name
         rec_freq = selected.freq_hz
@@ -1173,4 +1248,5 @@ def calibrate_axis_shapers(
         recommended_max_accel_mm_s2=rec_accel,
         candidates=candidates,
         step_response=step_response,
+        close_call=close_call,
     )

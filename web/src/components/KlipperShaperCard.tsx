@@ -1360,6 +1360,33 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
         </button>
       </div>
 
+      {/* Close call: the recommended shaper was near one of Klipper's selection thresholds */}
+      {(() => {
+        const axes = (["x", "y"] as const).filter((ax) => graphs[ax].close_call);
+        if (axes.length === 0) return null;
+        return (
+          <div className="psd-close-call" role="note">
+            {axes.map((ax) => {
+              const call = graphs[ax].close_call;
+              if (!call) return null;
+              const outcome =
+                call.relation === "displaced"
+                  ? `missed Klipper's cut by ${call.margin_pct.toFixed(0)}%`
+                  : `came within ${call.margin_pct.toFixed(0)}% of replacing it`;
+              return (
+                <div key={ax}>
+                  <strong>{ax.toUpperCase()} close call:</strong> {call.selected_shaper} ≤
+                  {Math.round(call.selected_max_accel_mm_s2).toLocaleString()} mm/s²;{" "}
+                  {call.other_shaper} (≤{Math.round(call.other_max_accel_mm_s2).toLocaleString()}{" "}
+                  mm/s², {call.other_vibrations_pct.toFixed(2)}% residual) {outcome}.
+                </div>
+              );
+            })}
+            <div>A small design change can flip a close call and move the acceleration limit.</div>
+          </div>
+        );
+      })()}
+
       {/* Single-Axis Mode (X Axis or Y Axis) */}
       {axis !== "both" && (
         <>

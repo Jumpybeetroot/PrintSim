@@ -151,6 +151,7 @@ def test_evaluate_printer_shaper_graphs_schema_and_speed() -> None:
         "recommended_freq_hz",
         "recommended_max_accel_mm_s2",
         "candidates",
+        "close_call",
         "step_response",
     }
     expected_cand_keys = {
