@@ -393,6 +393,21 @@ def test_scene_check_is_not_applicable_when_there_is_nothing_to_compare():
     assert check({"view_mode": "assembly"}, _spec_data("vzbot_330_awd"))["status"] == "not_applicable"
 
 
+def test_scene_check_catches_a_toolhead_hinged_off_its_carriage_in_a_deformed_view():
+    """Static FEA view: no rest datums to compare, but the bolt face must stay shut."""
+    check = invariants.check_scene_against_model
+    spec = _spec_data("vzbot_330_awd")
+    flush = check(_scene(dict(SCENE_VZBOT, carriage_bolt_face_gap_mm=0.0), rest_pose=False), spec)
+    assert flush["status"] == "pass" and flush["pose"] == "deformed" and flush["failing"] == []
+    # about 1.19 mm is what a ~7 deg swing about Port 0 (the old static view at x600) opens at the probes
+    hinged = check(_scene(dict(SCENE_VZBOT, carriage_bolt_face_gap_mm=1.19), rest_pose=False), spec)
+    assert hinged["status"] == "fail" and hinged["failing"] == ["carriage_bolt_face_gap_mm"]
+    assert hinged["gaps"] == {"carriage_bolt_face_gap_mm": 1.19}
+    # Exploded view or a procedural toolhead reports no gap: nothing to check
+    none = check(_scene(dict(SCENE_VZBOT, carriage_bolt_face_gap_mm=None), rest_pose=False), spec)
+    assert none["status"] == "not_applicable"
+
+
 def test_live_session_reports_the_scene_check(tmp_path, monkeypatch):
     from printsim.api import session as live
 

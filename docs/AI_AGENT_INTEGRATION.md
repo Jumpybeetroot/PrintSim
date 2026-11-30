@@ -343,7 +343,8 @@ uv run printsim check --physics                              # asset registry + 
 # 2d. Did the Studio draw the toolhead where the model says it is? With a Studio tab open (Assembly view)
 #     the viewport reports Port 0, hotend mount and nozzle tip; `scene_check` compares them with the
 #     backend's `toolhead_structure.visual_placement` (0.5 mm). Also returned by the `get_live_studio_state`
-#     MCP tool and `GET /api/studio/state`.
+#     MCP tool and `GET /api/studio/state`. In the FEA view (deformed pose) the check is instead that the
+#     toolhead's bolt face is still drawn on the carriage block (`carriage_bolt_face_gap_mm` <= 0.5 mm).
 uv run printsim studio-state --json                          # -> scene_state, scene_check.status pass|fail|not_applicable
 
 # 2e. Standard review image & sub-mesh extent table for a baked asset: four views with Port 0 / Port 1 /

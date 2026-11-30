@@ -2100,6 +2100,8 @@ export interface GeometryData {
   toolhead_node_id: string;
   nozzle_node_id?: string;
   toolhead_cog_node_id?: string;
+  /** Rail-height node where the toolhead body leaves the carriage mount (`toolhead_chassis`, else the CoG node) */
+  toolhead_junction_node_id?: string;
   cog_offset_mm?: [number, number, number];
   nozzle_offset_mm?: [number, number, number];
   mount_material?: string;
@@ -2161,6 +2163,11 @@ export interface StaticFeaData {
   nodal_displacements_x_mm?: Record<string, [number, number, number]>;
   nodal_displacements_y_mm?: Record<string, [number, number, number]>;
   nodal_displacements_xy_mm?: Record<string, [number, number, number]>;
+  /** Node rotation vectors [rx, ry, rz] (mrad, backend axes) for the same load cases as the displacement maps */
+  nodal_rotations_mrad?: Record<string, [number, number, number]>;
+  nodal_rotations_x_mrad?: Record<string, [number, number, number]>;
+  nodal_rotations_y_mrad?: Record<string, [number, number, number]>;
+  nodal_rotations_xy_mrad?: Record<string, [number, number, number]>;
   shell_panel_stresses?: ShellPanelStressData[];
   superelement_metrics?: Record<string, SuperelementStaticMetrics>;
   member_stresses: Array<{

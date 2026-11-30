@@ -9,6 +9,11 @@ import {
 } from "../utils/studioStorage";
 import { publishSceneState } from "../viewport/sceneState";
 import {
+  boltedFaceGap,
+  computeStaticCarriagePose,
+  staticRotationToThree,
+} from "../viewport/staticToolheadPose";
+import {
   ADJOINT_LENS_OPTIONS,
   CAD_M_TO_THREE,
   CAUSE_CATEGORY_COLORS,
@@ -2544,6 +2549,16 @@ export const PrinterViewport: React.FC<Props> = ({
           : feaLoadCase === "gravity"
             ? sim.static_fea.nodal_displacements_mm
             : sim.static_fea.nodal_displacements_xy_mm ?? sim.static_fea.nodal_displacements_mm;
+
+    // Solver node rotations for the same load case (absent on results from an older backend)
+    const activeNodalRotations: Record<string, [number, number, number]> | undefined =
+      feaLoadCase === "x"
+        ? sim.static_fea.nodal_rotations_x_mrad
+        : feaLoadCase === "y"
+          ? sim.static_fea.nodal_rotations_y_mrad
+          : feaLoadCase === "gravity"
+            ? sim.static_fea.nodal_rotations_mrad
+            : sim.static_fea.nodal_rotations_xy_mrad;
 
     for (const n of geom.nodes) {
       const p0 = toThree(n.position_mm, cx, cy);
@@ -5493,10 +5508,57 @@ export const PrinterViewport: React.FC<Props> = ({
         }
       }
 
+      // MGN ball-raceway contact line relative to the X-beam axis node: the carriage block rolls
+      // about this line, in the static FEA view and in the modal animation alike.
+      const railPivotLocal = new THREE.Vector3();
+      if (!isDeltaArch) {
+        if (xRailMountTool === "front") {
+          railPivotLocal.set(0, 0, beamHalfZ + railThickTool * 0.5);
+        } else if (xRailMountTool === "top") {
+          railPivotLocal.set(0, beamHalfY + railThickTool * 0.5, 0);
+        } else if (xRailMountTool === "bottom") {
+          railPivotLocal.set(0, -(beamHalfY + railThickTool * 0.5), 0);
+        }
+      }
+
+      // Static FEA view (Pitfall 4C-3): roll the carriage block by the solver's own rotations so
+      // the block and whatever is bolted to its face move as one body. Without rotations in the
+      // result (older backend) the block stays square as before.
+      const staticExploded = toolheadPunchIn && toolheadExplode;
+      const staticRotBeam =
+        viewMode === "fea_stress" && !isDeltaArch
+          ? staticRotationToThree(activeNodalRotations?.[thNodeId], feaScale)
+          : null;
+      const staticRotJunction =
+        viewMode === "fea_stress" && !isDeltaArch
+          ? staticRotationToThree(
+              activeNodalRotations?.[geom.toolhead_junction_node_id || cogNodeId],
+              feaScale
+            )
+          : null;
+      const staticCarriagePose =
+        staticRotBeam && staticRotJunction
+          ? computeStaticCarriagePose({
+              thAnchor,
+              rotBeam: staticRotBeam,
+              rotJunction: staticRotJunction,
+              railFrac: stageRailFrac,
+              railPivotLocal,
+              maxAngleRad: 0.34,
+            })
+          : null;
+
       thGroup.position.copy(thAnchor);
+      if (staticCarriagePose) {
+        thGroup.position.copy(staticCarriagePose.carriageOrigin);
+        thGroup.quaternion.copy(staticCarriagePose.carriageQuat);
+      }
       addLayered(thGroup, "toolhead");
       if (railShoeGroup.children.length > 0) {
         railShoeGroup.position.copy(thAnchor);
+        if (staticCarriagePose) {
+          railShoeGroup.quaternion.copy(staticCarriagePose.beamQuat);
+        }
         addLayered(railShoeGroup, "toolhead");
       }
 
@@ -5515,7 +5577,11 @@ export const PrinterViewport: React.FC<Props> = ({
       }
 
       backplateGroup.position.copy(thAnchor);
-      if (viewMode === "fea_stress") {
+      if (staticCarriagePose) {
+        // The backplate is bolted flat on the carriage block: same pose, no wedge between them
+        backplateGroup.position.copy(staticCarriagePose.carriageOrigin);
+        backplateGroup.quaternion.copy(staticCarriagePose.carriageQuat);
+      } else if (viewMode === "fea_stress") {
         backplateGroup.quaternion.identity().slerp(stage1FeaQuat, 0.4);
       }
       addLayered(backplateGroup, "toolhead");
@@ -6142,18 +6208,31 @@ export const PrinterViewport: React.FC<Props> = ({
       }
 
       cogGroup.position.copy(cogAnchor).add(stage2Offset);
+      const cadBoltedToCarriage = isCadSelfContainedToolhead || isCadTopMountToolhead;
       if (viewMode === "fea_stress") {
         cogGroup.quaternion.copy(stage1FeaQuat);
         if (cadPort1Three && !isDeltaArch) {
-          // Pivot CAD toolhead cleanly around Port 0 / carriage bolt face (not Port 1!)
-          // so microwaved_bowden stays seated flush on the MGN12 carriage instead of swinging off.
           const port0LocalInTh = cadPort0LocalInTh.clone();
-          const port0World =
-            isCadSelfContainedToolhead || isCadTopMountToolhead
+          if (staticCarriagePose && cadBoltedToCarriage) {
+            // Bolted straight onto the carriage block: the rigid CAD body takes the block's pose,
+            // so the 4x M3 face stays shut. Its own flex shows as the hotend lean below.
+            cogGroup.quaternion.copy(staticCarriagePose.carriageQuat);
+            cogGroup.position
+              .copy(port0LocalInTh)
+              .add(cadPort1Three)
+              .applyQuaternion(staticCarriagePose.carriageQuat)
+              .add(staticCarriagePose.carriageOrigin);
+          } else {
+            // Pivot CAD toolhead cleanly around Port 0 / carriage bolt face (not Port 1!)
+            // so microwaved_bowden stays seated flush on the MGN12 carriage instead of swinging off.
+            const port0World = cadBoltedToCarriage
               ? thAnchor.clone().add(port0LocalInTh)
-              : port0LocalInTh.applyQuaternion(backplateGroup.quaternion).add(thAnchor);
-          const port1FromPort0 = cadPort1Three.clone().applyQuaternion(stage1FeaQuat);
-          cogGroup.position.copy(port0World).add(port1FromPort0);
+              : port0LocalInTh
+                  .applyQuaternion(backplateGroup.quaternion)
+                  .add(backplateGroup.position);
+            const port1FromPort0 = cadPort1Three.clone().applyQuaternion(stage1FeaQuat);
+            cogGroup.position.copy(port0World).add(port1FromPort0);
+          }
         }
       }
       if (toolheadPunchIn && toolheadExplode) {
@@ -6706,9 +6785,22 @@ export const PrinterViewport: React.FC<Props> = ({
       }
       nozzleGroup.position.copy(nozAnchor).add(stage3Offset);
       if (viewMode === "fea_stress") {
-        const curHotendDir = new THREE.Vector3().subVectors(cogAnchor, nozAnchor);
+        // On a carriage-bolted CAD toolhead the hotend runs from its drawn seat (Port 1) to the
+        // solver's nozzle position, so the tip lands on the solved node and the body's own flex
+        // reads as hotend lean. Otherwise it follows the CoG -> nozzle node line as before.
+        const hotendAimsFromSeat =
+          staticCarriagePose != null &&
+          cadBoltedToCarriage &&
+          Boolean(cadPort1Three) &&
+          !staticExploded;
+        const hotendRefDir = hotendAimsFromSeat
+          ? stage2RestPos.clone().sub(stage3RestPos).normalize()
+          : baseHotendRefDir;
+        const curHotendDir = hotendAimsFromSeat
+          ? cogGroup.position.clone().sub(nozAnchor).sub(stage3Offset)
+          : new THREE.Vector3().subVectors(cogAnchor, nozAnchor);
         if (curHotendDir.lengthSq() > 1e-6) {
-          nozzleGroup.quaternion.setFromUnitVectors(baseHotendRefDir, curHotendDir.normalize());
+          nozzleGroup.quaternion.setFromUnitVectors(hotendRefDir, curHotendDir.normalize());
           const qAng = 2 * Math.acos(Math.min(1, Math.abs(nozzleGroup.quaternion.w)));
           if (qAng > 0.42) {
             nozzleGroup.quaternion.slerp(new THREE.Quaternion(), 1 - 0.42 / qAng);
@@ -6748,6 +6840,42 @@ export const PrinterViewport: React.FC<Props> = ({
         ];
         const cadSeated =
           Boolean(cadPort1Three) && !isDeltaArch && (isCadSelfContainedToolhead || isCadTopMountToolhead);
+        // How far the toolhead's bolt face is drawn from the carriage block's, at four points
+        // 10 mm out from Port 0: zero when the two are drawn as one bolted body.
+        let boltFaceGapMm: number | null = null;
+        if (cadSeated && cadPort1Three && !staticExploded) {
+          const d = 10 * SCALE;
+          const probes = (
+            isCadTopMountToolhead
+              ? [
+                  [d, 0, d],
+                  [-d, 0, d],
+                  [d, 0, -d],
+                  [-d, 0, -d],
+                ]
+              : [
+                  [d, d, 0],
+                  [-d, d, 0],
+                  [d, -d, 0],
+                  [-d, -d, 0],
+                ]
+          ).map(([px, py, pz]) => new THREE.Vector3(px, py, pz).add(cadPort0LocalInTh));
+          // Port 0 is at -Port 1 inside the hotend-mount group
+          const offsetInToolhead = cadPort0LocalInTh.clone().add(cadPort1Three).negate();
+          boltFaceGapMm =
+            Math.round(
+              (boltedFaceGap(
+                thGroup.position,
+                thGroup.quaternion,
+                cogGroup.position,
+                cogGroup.quaternion,
+                probes,
+                offsetInToolhead
+              ) /
+                SCALE) *
+                1000
+            ) / 1000;
+        }
         publishSceneState({
           view_mode: viewMode,
           rest_pose: viewMode !== "fea_stress" && !(toolheadPunchIn && toolheadExplode),
@@ -6757,7 +6885,14 @@ export const PrinterViewport: React.FC<Props> = ({
             hotend_asset_url: hotendGlbLoaded ? (hotendVisualGlbUrl ?? null) : null,
             // The CAD mesh sits at -Port 1 inside the hotend-mount group, so its origin (Port 0) is:
             port0_from_xbeam_axis_mm:
-              cadSeated && cadPort1Three ? toBackendMm(cogGroup.position.clone().sub(cadPort1Three)) : null,
+              cadSeated && cadPort1Three
+                ? toBackendMm(
+                    cogGroup.position
+                      .clone()
+                      .sub(cadPort1Three.clone().applyQuaternion(cogGroup.quaternion))
+                  )
+                : null,
+            carriage_bolt_face_gap_mm: boltFaceGapMm,
             hotend_mount_from_xbeam_axis_mm: toBackendMm(cogGroup.position),
             nozzle_tip_from_xbeam_axis_mm: toBackendMm(nozzleGroup.position),
             hotend_drop_mm: Math.round((hotendLen / SCALE) * 1000) / 1000,
@@ -7188,17 +7323,7 @@ export const PrinterViewport: React.FC<Props> = ({
         stateRef.current.modalHotendStyle = resolvedModalHotendStyle;
         stateRef.current.modalHotendBraced = Boolean(thStruct?.cad_hotend_braced);
         stateRef.current.modalBackplatePivotLocal.copy(bpPivotLocal);
-        if (isDeltaArch) {
-          stateRef.current.modalRailPivotLocal.set(0, 0, 0);
-        } else if (xRailMountTool === "front") {
-          stateRef.current.modalRailPivotLocal.set(0, 0, beamHalfZ + railThickTool * 0.5);
-        } else if (xRailMountTool === "top") {
-          stateRef.current.modalRailPivotLocal.set(0, beamHalfY + railThickTool * 0.5, 0);
-        } else if (xRailMountTool === "bottom") {
-          stateRef.current.modalRailPivotLocal.set(0, -(beamHalfY + railThickTool * 0.5), 0);
-        } else {
-          stateRef.current.modalRailPivotLocal.set(0, 0, 0);
-        }
+        stateRef.current.modalRailPivotLocal.copy(railPivotLocal);
         stateRef.current.modalBodyRootLocal.copy(bodyRootLocal);
         stateRef.current.modalCollarRelToTh.copy(collarRelToTh);
         stateRef.current.modalBodyDepthRef = isDeltaArch ? 0.22 : Math.max(Math.abs(rearBridgeZ) + 0.12, 0.24);
