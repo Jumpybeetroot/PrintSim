@@ -1174,6 +1174,25 @@ SECONDARY_MERGE_HZ = 3.0  # closer than this to a reference peak: the same peak
 SECONDARY_PARTICIPATION_FADE = (0.10, 0.15)  # fades in between these; full from 0.15 up
 SECONDARY_BAND_FADE_IN_HZ = (8.0, 10.0)  # fades in between these; full from 10 Hz up
 SECONDARY_BAND_FADE_OUT_HZ = (215.0, 220.0)  # full up to 215 Hz; gone at the 220 Hz grid edge
+# PrintDB record holding the measured evidence for the next three constants (its section 4).
+_SHAPER_BENCHMARKS_REF = "references/dynamics/empirical-printer-shaper-benchmarks"
+# Tallest a secondary FE mode is drawn, as a fraction of the main peak. Calibrated 2026-11-30 (was 0.85) on
+# the measured Shake&Tune legends: on the two Voron X axes with a strong FE mode at 1.55-1.67x, the 0.85
+# cap left ZV 12-13 % where the graphs show 4.1 and 7.5 %; inverting richardjm's X legend puts that
+# content at 25-35 % of the main peak.
+SECONDARY_PEAK_CAP: float = _get_printdb_const(_SHAPER_BENCHMARKS_REF, "fe_secondary_peak_cap_ratio", 0.25)
+# Content above the main resonance that the structural FE does not resolve (calibrated 2026-11-30).
+# Most toolhead-accelerometer graphs in the benchmark's evidence carry a peak or shoulder above the
+# main belt resonance: the toolhead pitching on its carriage (Achilles Trident Y, in psd_z at 1.37x,
+# 75 % above a clean peak), the other CoreXY axis, or a heavy upper skirt (Annex K3 X, +14 % at 1.07x;
+# Achilles X, +6 % at 1.6x). richardjm's Shake&Tune Y legend (ZV 5.9 %, MZV 0.7 %, EI 0 %) needs
+# 18-35 % at 1.30-1.35x on a peak of its own width (Shake&Tune's damping ratio / 0.644: it reads the
+# width at P_max / sqrt(2)). The FE resolves such modes only where the structure is soft enough. A machine
+# graph (`calibrate_axis_shapers(upper_mode_height=...)` from the modal solver) draws one mode at
+# UNRESOLVED_UPPER_MODE_RATIO times the main frequency, UNRESOLVED_UPPER_MODE_HEIGHT as tall, at the
+# main peak's damping. ZV passes it (|V_ZV(1.4 f)| ~ 0.6), MZV and EI damp it, as on the real graphs.
+UNRESOLVED_UPPER_MODE_RATIO: float = _get_printdb_const(_SHAPER_BENCHMARKS_REF, "unresolved_upper_mode_freq_ratio", 1.4)
+UNRESOLVED_UPPER_MODE_HEIGHT: float = _get_printdb_const(_SHAPER_BENCHMARKS_REF, "unresolved_upper_mode_height_ratio", 0.15)
 
 
 def _ramp(x: float, lo: float, hi: float) -> float:
@@ -1235,10 +1254,14 @@ def synthesize_axis_psd(
     damping_primary: float = 0.055,
     damping_secondary: float = 0.055,
     freqs_hz: np.ndarray | None = None,
+    upper_mode_height: float = 0.0,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Synthesize a multi-mode ADXL345-style receptance/mobility PSD normalized to max=100.0.
 
     Returns `(freqs_hz, raw_psd)` over `[5, 220] Hz` (`NUM_FREQ_BINS` = 216 bins, 1 Hz, by default).
+    ``upper_mode_height`` > 0 adds the unresolved upper mode (``UNRESOLVED_UPPER_MODE_RATIO`` times
+    the primary frequency, this tall relative to the primary peak, at ``damping_primary``). The
+    default 0 keeps a clean single peak a clean single peak.
     """
     _ = axis  # reserved for future axis-specific sensor noise profiles
     freqs = (
@@ -1250,6 +1273,10 @@ def synthesize_axis_psd(
     psd = np.full_like(freqs, 0.008, dtype=float)
     f_primary = max(float(primary_freq_hz), 1.0)
     psd += _mobility_psd(freqs, f_primary, damping_primary)
+    if upper_mode_height > 0.0:
+        psd += float(upper_mode_height) * _mobility_psd(
+            freqs, UNRESOLVED_UPPER_MODE_RATIO * f_primary, damping_primary
+        )
 
     for mode_freq_hz, participation in secondary_modes:
         part_eff = secondary_mode_amplitude(mode_freq_hz, participation, f_primary, damping_primary)
@@ -1258,7 +1285,7 @@ def synthesize_axis_psd(
             # rolled off above ~1.75 * f_primary where belt/gantry compliance isolates local modes.
             freq_ratio = float(mode_freq_hz) / f_primary
             drive_isolation = 1.0 / (1.0 + (freq_ratio / 1.75) ** 8)
-            weight = min(0.85, (part_eff**2) * 0.45 * freq_ratio * drive_isolation)
+            weight = min(SECONDARY_PEAK_CAP, (part_eff**2) * 0.45 * freq_ratio * drive_isolation)
             psd += weight * _mobility_psd(freqs, float(mode_freq_hz), damping_secondary)
 
     peak = float(np.max(psd))
@@ -2095,9 +2122,13 @@ def calibrate_axis_shapers(
     shaper_firmware: str | None = None,
     ref_raw_psd: np.ndarray | None = None,
     include_zv_readiness: bool = True,
+    upper_mode_height: float = 0.0,
     max_smoothing_mm: float | None = None,
 ) -> AxisShaperGraph:
     """Run full Klipper `shaper_calibrate` optimization over `[5, 220] Hz` for one axis.
+
+    ``upper_mode_height`` (synthesized PSD only) adds the unresolved upper mode of
+    ``synthesize_axis_psd``; the modal solver passes ``UNRESOLVED_UPPER_MODE_HEIGHT``.
 
     ``max_smoothing_mm`` is the firmware's ``[resonance_tester] max_smoothing`` (``SHAPER_CALIBRATE
     MAX_SMOOTHING=``; at least ``MAX_SMOOTHING_MIN_MM``, None for no limit), applied to every shaper's
@@ -2133,6 +2164,7 @@ def calibrate_axis_shapers(
             damping_primary=psd_zeta,
             damping_secondary=psd_zeta_sec,
             freqs_hz=freqs_hz,
+            upper_mode_height=upper_mode_height,
         )
     else:
         freqs = (
@@ -2165,6 +2197,7 @@ def calibrate_axis_shapers(
             damping_primary=psd_zeta,
             damping_secondary=psd_zeta_sec,
             freqs_hz=fine_freqs,
+            upper_mode_height=upper_mode_height,
         )
         measured_zeta = estimate_psd_damping_ratio(fine_freqs, fine_psd)
     else:
@@ -2315,6 +2348,11 @@ def calibrate_axis_shapers(
             # a max_smoothing fit stops early, so its rows are not the whole fit readiness re-picks
             klipper_fits=(
                 fitted if (normalize_psd and firmware != "kalico" and not tie_w and max_smoothing_mm is None) else None
+            ),
+            stand_in_freq_hz=(
+                UNRESOLVED_UPPER_MODE_RATIO * float(primary_freq_hz)
+                if (raw_psd is None and upper_mode_height > 0.0)
+                else None
             ),
         )
     return graph

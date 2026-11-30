@@ -40,12 +40,13 @@
 #           Shake&Tune graph that is the firmware's line, not Shake&Tune's own: "performance" /
 #           "best" up to v3, "low vibrations" or the only line in v4, "For low vibrations" /
 #           "Best shaper" from v5. A SAVE_CONFIG block holds SHAPER_CALIBRATE's recommendation.
-#   x_peak_hz / x_damping_ratio: raw PSD peak (or Shake&Tune w0) and its damping ratio.
+#   x_peak_hz / x_damping_ratio: raw PSD peak (or Shake&Tune w0) and its damping ratio. Shake&Tune reads
+#           the width at P_max / sqrt(2), not the half-power P_max / 2, so its damping ratio is about
+#           0.64 of the half-power value (compute_mechanical_parameters); record it as printed.
 #   damping_estimator (one per row): how x_/y_damping_ratio were read, so the benchmark reads
-#           PrintSim's predicted PSD the same way. `shaketune` (default on Shake&Tune rows) is the
-#           legend's zeta, read at peak/sqrt(2) of the PSD: about 0.64x the half-power value for one
-#           clean peak. `half_power` (default otherwise) is the peak/2 band, as
-#           `printsim calibrate-adxl` reports it from a raw CSV. Damping is shown, never gated.
+#           PrintSim's predicted PSD the same way: `shaketune` (default on Shake&Tune rows) or
+#           `half_power` (default otherwise: the peak/2 band, as `printsim calibrate-adxl` reports it
+#           from a raw CSV). Damping is shown, never gated.
 #
 # firmware: {name: klipper|kalico, run_date: YYYY-MM-DD, version: optional,
 #            pick_rule: optional pre_2025_10|post_2025_10 (Klipper) or pre_2026_11 (Kalico),
@@ -758,21 +759,21 @@ machines:
       x_shaper: SMOOTH_MZV  # 'smooth_mzv @ 186 Hz (50k)', docs/monolith_discord_benchmarks.md section 4
       x_max_accel_mm_s2: 50000
       y_freq_hz: 122.0
-      y_shaper: ZV  # the source says 'smooth_zv @ 122 Hz (50k)'; compared with plain ZV because Kalico's own default smooth_zv fit on this PSD is 20.4 Hz (see notes)
+      y_shaper: ZV  # the source says 'smooth_zv @ 122 Hz (50k)'; compared with plain ZV because Kalico's own default smooth_zv fit on this PSD is 22.0 Hz (see notes)
       y_max_accel_mm_s2: 50000
     source: "Monolith Discord #monolith-builds (dderg; docs/monolith_discord_benchmarks.md)"
     notes: >-
       4040 Trident 300 AWD, 12 mm belts, 48 V TMC5160Plus, K3Z SLM milled gantry. The source lists Kalico
       smoothers (smooth_mzv / smooth_zv); until 2026-11-30 this row recorded both as plain MZV / ZV because
       PrintSim did not fit smoothers. X is now compared with PrintSim's smooth_mzv fit under the kalico rule.
-      Y stays on plain ZV. PrintSim's smooth_zv fit on this row is 20.4 Hz (X 27.0 Hz) with max accel 0, and
+      Y stays on plain ZV. PrintSim's smooth_zv fit on this row is 22.0 Hz (X 27.0 Hz) with max accel 0, and
       that is Kalico's own result: Kalico main b24155fd's fit_shaper on the same PSD at scv 50 gives
-      20.4 / 27.0 Hz and max accel 0 too (a smoother tuned near 20 Hz filters a clean peak above ~95 Hz away;
+      22.0 / 27.0 Hz and max accel 0 too (20.4 Hz on Y before the PSD carried the unresolved upper mode) (a smoother tuned near 20 Hz filters a clean peak above ~95 Hz away;
       at scv 50 the corner term alone exceeds Kalico's 0.12 mm target smoothing). A smooth_zv near 122 Hz
       comes only from a run off Kalico's defaults: with any max_smoothing from 0.1 to 0.3, Kalico stops its
-      sweep early and returns 127.0 Hz on this PSD (PrintSim reproduces it with firmware.max_smoothing_mm);
+      sweep early and returns 128.6 Hz on this PSD (PrintSim reproduces it with firmware.max_smoothing_mm);
       or he set the value by hand. His run's max_smoothing is not known, so none is recorded: comparing
-      smooth_zv would score a guessed setting, not the machine, and plain ZV (128.4 Hz) stands in for a
+      smooth_zv would score a guessed setting, not the machine, and plain ZV (129.9 Hz) stands in for a
       smooth_zv near the peak. Both values are at 50k accel, so they read as what he set, not a recommendation; the original post
       is not in the archive.
 

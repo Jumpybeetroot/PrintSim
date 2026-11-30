@@ -122,6 +122,10 @@ def test_shaper_benchmarks_accuracy_and_controlled_sweeps() -> None:
                 assert r[f"predicted_{ax}_damping_ratio"] is not None, (r["id"], ax)
 
     _check_type_agreement_all_rows(rep)
+    # Shaper type under the rule that made the pick, on rows run on Klipper before c339bb0c: 26 of 34
+    # since the graphs carry the unresolved upper mode (2026-11-30); 17 of 34 on bare single peaks.
+    pre = rep["summary"]["type_agreement_all_rows"]["by_pick_rule"]["klipper_pre_2025_10"]
+    assert pre["matching"] >= 0.7 * pre["axes"]
 
 
 def _check_type_agreement_all_rows(rep: dict) -> None:
