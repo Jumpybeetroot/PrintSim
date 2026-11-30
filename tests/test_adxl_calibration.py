@@ -362,8 +362,9 @@ def _build_perturbed_trident_csvs() -> tuple[PrinterSpec, str, str]:
     perturbed = stock_spec.model_copy(deep=True)
     # 2026-11-29: was 16 N. With the pulley-wrap transition coefficient corrected (3/8 -> 1/8) the
     # 9 -> 16 N step moves this synthetic machine's peaks by 2.3 % only, below the fitter's
-    # threshold; 20 N gives the 4.6 % miss this round-trip test needs. The assertions are unchanged.
-    perturbed.gantry.belt.pretension_n = 20.0
+    # threshold. 25 N gives a 6.9 % miss here and 4.5 % with the drive-train change of PR #4 as
+    # well (20 N would give 2.2 % there). The assertions are unchanged.
+    perturbed.gantry.belt.pretension_n = 25.0
     perturbed.gantry.rail_quality = "budget_generic"
     perturbed.gantry.rail_preload = "ZF"
     perturbed.frame.corner_joint_type = "l_bracket"
