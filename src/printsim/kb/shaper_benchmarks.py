@@ -18,6 +18,7 @@ from typing import Any
 import yaml
 
 from printsim.engine import evaluate_printer
+from printsim.fea.klipper_shaper import SHAPER_FIRMWARE_RULES, refit_axis_shapers
 from printsim.schema import PrinterSpec
 
 # Where a row's measured numbers came from. Only the first four can carry a gold row: they are the
@@ -223,14 +224,15 @@ def shaper_pick_rule(entry: dict[str, Any]) -> str:
     ``klipper_pre_2025_10`` and ``klipper_post_2025_10`` are Klipper before and after c339bb0c, and
     the runner evaluates them under that rule (``PICK_RULE_SHAPER_FIRMWARE``). ``klipper_unknown`` is a Klipper run
     on or after 2025-11-21 without ``firmware.pick_rule``: it may be on either rule. ``kalico`` has
-    its own shaper list. ``shaketune`` is a Shake&Tune graph, whose "recommended for performance"
-    pick is Shake&Tune's own, whatever the firmware. ``unknown`` means no firmware was recorded.
+    its own shaper list. ``unknown`` means no firmware was recorded.
+
+    A Shake&Tune graph is classified like any other run: Shake&Tune calls the installed firmware's
+    ``find_best_shaper`` and prints that pick (see ``measurement_tool``), so its rule is the
+    firmware's.
     """
     fw = entry.get("firmware") or {}
     name = str(fw.get("name") or "").strip().lower()
     explicit = str(fw.get("pick_rule") or "").strip().lower()
-    if entry.get("evidence") == "shaketune_graph" or str(fw.get("tool") or "").lower() == "shaketune":
-        return "shaketune"
     if name == "kalico":
         return "kalico"
     if name == "klipper":
@@ -241,6 +243,23 @@ def shaper_pick_rule(entry: dict[str, Any]) -> str:
             return "klipper_pre_2025_10"
         return "klipper_unknown"
     return "unknown"
+
+
+def measurement_tool(entry: dict[str, Any]) -> str:
+    """``shaketune`` for a Shake&Tune run, else ``firmware`` (the firmware's own SHAPER_CALIBRATE).
+
+    Shake&Tune prints the firmware's own pick next to its own one, and which legend line is the
+    firmware's depends on its version. A row's ``x_recommended`` is the firmware's line:
+    - v2 and v3: "Recommended performance shaper" (or "best shaper"). "Low vibrations" is
+      Shake&Tune's own pick.
+    - v4: "Recommended low vibrations shaper", or the only line when there is one. "Performance" is
+      Shake&Tune's own pick.
+    - v5 and later: "For low vibrations" or "Best shaper". "For performance" is Shake&Tune's own.
+    """
+    fw = entry.get("firmware") or {}
+    if entry.get("evidence") == "shaketune_graph" or str(fw.get("tool") or "").lower() == "shaketune":
+        return "shaketune"
+    return "firmware"
 
 
 def _get_path(tree: dict[str, Any], path: tuple[str, ...]) -> Any:
@@ -448,8 +467,9 @@ def _summarize_type_agreement(rows: list[dict[str, Any]]) -> dict[str, dict[str,
     """Recommended-shaper agreement, split by the firmware rule that made the measured pick.
 
     Rows whose rule is known (Klipper before or after c339bb0c, Kalico) are evaluated under that
-    rule, so those groups compare like with like; read a mismatch in ``klipper_unknown``,
-    ``shaketune`` or ``unknown`` as a possible firmware difference first.
+    rule, so those groups compare like with like; read a mismatch in ``klipper_unknown`` or
+    ``unknown`` as a possible firmware difference first. Shake&Tune rows are in their firmware's
+    group (``measurement_tool``). ``_summarize_type_agreement_all_rows`` covers every named type.
     """
     out: dict[str, dict[str, int]] = {}
     for r in rows:
@@ -461,6 +481,80 @@ def _summarize_type_agreement(rows: list[dict[str, Any]]) -> dict[str, dict[str,
             group["axes"] += 1
             group["matching"] += int(bool(match))
     return out
+
+
+def _picks_by_firmware(axis_graph: Any) -> dict[str, str] | None:
+    """PrintSim's automatic pick on this axis under each firmware rule (``SHAPER_FIRMWARE_RULES``).
+
+    The graph's own pick is reused for the rule it was made with; the other rules refit the same
+    PSD (``refit_axis_shapers``), which gives what ``kinematics.shaper_firmware: <rule>`` would.
+    """
+    if axis_graph is None or getattr(axis_graph, "fit_inputs", None) is None:
+        return None
+    own_auto = str(axis_graph.fit_inputs.get("shaper_choice", "auto")).strip().lower() == "auto"
+    picks: dict[str, str] = {}
+    for rule in SHAPER_FIRMWARE_RULES:
+        if own_auto and axis_graph.shaper_firmware == rule:
+            picks[rule] = str(axis_graph.recommended_shaper).upper()
+        else:
+            picks[rule] = str(refit_axis_shapers(axis_graph, rule).recommended_shaper).upper()
+    return picks
+
+
+def _type_label(measured: dict[str, Any], ax: str) -> str | None:
+    """The type an axis is compared on over all rows: the recorded recommendation, else the
+    recorded shaper. None for RAW, no data, or a Kalico smoother (not in PrintSim's pick)."""
+    label = measured.get(f"{ax}_recommended") or measured.get(f"{ax}_shaper")
+    label = str(label).strip().upper() if label else None
+    if not label or label == "RAW" or label.startswith("SMOOTH_"):
+        return None
+    return label
+
+
+def _summarize_type_agreement_all_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Shaper-type agreement over every axis with a named type, not only recorded recommendations.
+
+    An axis without ``<axis>_recommended`` is compared on the shaper it records, which the owner may
+    have chosen (a printer.cfg value, or one fit out of several), so read these as how often
+    PrintSim's pick names the shaper the source reports. ``own_rule`` judges each row under the
+    firmware it was evaluated with; ``by_firmware`` judges every axis under each rule.
+    """
+
+    def _count() -> dict[str, int]:
+        return {"axes": 0, "matching": 0}
+
+    own = _count()
+    recommended = 0
+    by_firmware = {rule: _count() for rule in SHAPER_FIRMWARE_RULES}
+    by_pick_rule: dict[str, dict[str, int]] = {}
+    via_shaketune = _count()
+    for r in rows:
+        for ax in ("x", "y"):
+            label = r.get(f"{ax}_type_label")
+            picks = r.get(f"predicted_{ax}_recommended_by_firmware")
+            if not label or not picks:
+                continue
+            hit = int(picks.get(r["shaper_firmware"]) == label)
+            own["axes"] += 1
+            own["matching"] += hit
+            recommended += int(r.get(f"{ax}_recommended") is not None)
+            for rule in SHAPER_FIRMWARE_RULES:
+                by_firmware[rule]["axes"] += 1
+                by_firmware[rule]["matching"] += int(picks[rule] == label)
+            group = by_pick_rule.setdefault(r["shaper_pick_rule"], _count())
+            group["axes"] += 1
+            group["matching"] += hit
+            if r.get("measurement_tool") == "shaketune":
+                via_shaketune["axes"] += 1
+                via_shaketune["matching"] += hit
+    return {
+        "axes": own["axes"],
+        "recommended_axes": recommended,
+        "own_rule": own,
+        "by_firmware": by_firmware,
+        "by_pick_rule": by_pick_rule,
+        "via_shaketune": via_shaketune,
+    }
 
 
 def run_shaper_benchmarks(
@@ -547,6 +641,7 @@ def run_shaper_benchmarks(
             "gold": entry.get("gold") is True,
             "evidence": str(entry.get("evidence") or "unset"),
             "shaper_pick_rule": pick_rule,
+            "measurement_tool": measurement_tool(entry),
             "shaper_firmware": str(spec.kinematics.shaper_firmware),
             "architecture": str(entry.get("architecture", spec.architecture)),
             "base_preset": str(entry["base_preset"]),
@@ -580,6 +675,10 @@ def run_shaper_benchmarks(
         cap_hz = max_shaper_freq_hz(entry)
         row.update(_axis_detail(meas, "x", modal.shaper_graph_x, cap_hz, reported=reported))
         row.update(_axis_detail(meas, "y", modal.shaper_graph_y, cap_hz, reported=reported))
+        for ax, graph, meas_hz in (("x", modal.shaper_graph_x, meas_x), ("y", modal.shaper_graph_y, meas_y)):
+            label = _type_label(meas, ax) if meas_hz is not None else None
+            row[f"{ax}_type_label"] = label
+            row[f"predicted_{ax}_recommended_by_firmware"] = _picks_by_firmware(graph) if label else None
         results.append(row)
         by_id[row["id"]] = row
 
@@ -640,6 +739,7 @@ def run_shaper_benchmarks(
             },
             "fits": _summarize_fits(results),
             "type_agreement": _summarize_type_agreement(results),
+            "type_agreement_all_rows": _summarize_type_agreement_all_rows(results),
             "sweeps_evaluated": len(sweep_results),
             "sweeps_direction_match": sum(1 for s in sweep_results if s["direction_match"]),
             "sweeps_ratio_mape_pct": (

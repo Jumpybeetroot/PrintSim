@@ -22,6 +22,9 @@ Three text formats are understood, and a measurement CSV is read by its header:
 
 - ``calibration_data_<axis>_*.csv`` from ``SHAPER_CALIBRATE``: header columns ``zv(59.0)``,
   ``mzv(53.0)`` and so on give each fitted frequency (no vibrations or smoothing).
+
+Shake&Tune graphs use the same shaper lines in their legend, and print the firmware's own pick next
+to Shake&Tune's own one. ``recommended`` is the firmware's (see ``shaketune_firmware_pick``).
 """
 
 from __future__ import annotations
@@ -57,6 +60,43 @@ _RECOMMENDED_PLAIN = re.compile(
     rf"Recommended shaper(?:\s+is|\s*:)\s*({_SHAPER})\b(?:\s*@\s*(\d+(?:\.\d+)?)\s*Hz)?",
     re.IGNORECASE,
 )
+
+_HZ = r"\s*@\s*(\d+(?:\.\d+)?)\s*Hz"
+_ST_PERFORMANCE = re.compile(rf"Recommended performance shaper:\s*({_SHAPER}){_HZ}", re.IGNORECASE)
+_ST_LOW_VIBRATIONS = re.compile(rf"Recommended low vibrations shaper:\s*({_SHAPER}){_HZ}", re.IGNORECASE)
+_ST_BEST = re.compile(rf"(?:Recommended best shaper|Best shaper):\s*({_SHAPER}){_HZ}", re.IGNORECASE)
+_ST_V5_LOW_VIBRATIONS = re.compile(rf"For low vibrations:\s*({_SHAPER}){_HZ}", re.IGNORECASE)
+_ST_VERSION = re.compile(r"\bv(\d+)\.\d+\.\d+")
+
+
+def shaketune_firmware_pick(text: str) -> tuple[str, float] | None:
+    """The firmware's own pick on a Shake&Tune graph legend or console, or None.
+
+    Shake&Tune calls the installed firmware's ``find_best_shaper`` and prints that pick beside its
+    own one. Which line is the firmware's depends on the version (``klippain-shaketune`` source):
+    - v2 and v3: "Recommended performance shaper" (beside "low vibrations", Shake&Tune's own), or
+      "Recommended best shaper" when the two agree.
+    - v4: "Recommended low vibrations shaper" (beside "performance", Shake&Tune's own), or a single
+      "Recommended performance shaper" line when they agree.
+    - v5 and later: "For low vibrations" (beside "For performance"), or "Best shaper".
+    A two-line v2-v4 legend without the version string (printed only from a git install) is
+    ambiguous, and gives None.
+    """
+    for pattern in (_ST_V5_LOW_VIBRATIONS, _ST_BEST):
+        m = pattern.search(text)
+        if m:
+            return m.group(1).upper(), float(m.group(2))
+    perf = _ST_PERFORMANCE.search(text)
+    low = _ST_LOW_VIBRATIONS.search(text)
+    if perf and not low:
+        return perf.group(1).upper(), float(perf.group(2))  # v4 single line
+    if perf and low:
+        version = _ST_VERSION.search(text)
+        if version is None:
+            return None
+        pick = low if int(version.group(1)) >= 4 else perf
+        return pick.group(1).upper(), float(pick.group(2))
+    return None
 
 
 def _in_reading_order(text: str) -> str:
@@ -115,6 +155,10 @@ def _parse_block(text: str, axis: str) -> dict[str, Any]:
         if m:
             recommended = m.group(1).upper()
             rec_freq = float(m.group(2)) if m.group(2) else None
+    if recommended is None:
+        st_pick = shaketune_firmware_pick(text)
+        if st_pick is not None:
+            recommended, rec_freq = st_pick
     if recommended is not None and rec_freq is None and recommended in fits:
         rec_freq = fits[recommended]["freq_hz"]
     return {"fits": fits, "recommended": recommended, "recommended_freq_hz": rec_freq}

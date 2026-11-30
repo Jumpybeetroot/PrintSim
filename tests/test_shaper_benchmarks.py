@@ -111,6 +111,35 @@ def test_shaper_benchmarks_accuracy_and_controlled_sweeps() -> None:
     )
     assert rep["summary"]["sweeps_ratio_mape_pct"] < 8.0
 
+    _check_type_agreement_all_rows(rep)
+
+
+def _check_type_agreement_all_rows(rep: dict) -> None:
+    """The all-rows type summary recounts from the per-row picks, under each rule and each row's own."""
+    from printsim.fea.klipper_shaper import SHAPER_FIRMWARE_RULES
+
+    st = rep["summary"]["type_agreement_all_rows"]
+    named = [
+        (r, ax)
+        for r in rep["machines"]
+        for ax in ("x", "y")
+        if r[f"{ax}_type_label"] and r[f"predicted_{ax}_recommended_by_firmware"]
+    ]
+    assert st["axes"] == st["own_rule"]["axes"] == len(named) > 0
+    assert st["recommended_axes"] == sum(r[f"{ax}_recommended"] is not None for r, ax in named)
+    own = [r[f"predicted_{ax}_recommended_by_firmware"][r["shaper_firmware"]] == r[f"{ax}_type_label"] for r, ax in named]
+    assert st["own_rule"]["matching"] == sum(own)
+    assert sum(g["axes"] for g in st["by_pick_rule"].values()) == st["axes"]
+    assert sum(g["matching"] for g in st["by_pick_rule"].values()) == sum(own)
+    for rule in SHAPER_FIRMWARE_RULES:
+        assert st["by_firmware"][rule]["matching"] == sum(
+            r[f"predicted_{ax}_recommended_by_firmware"][rule] == r[f"{ax}_type_label"] for r, ax in named
+        )
+    for r, ax in named:  # the evaluated graph's own pick is the entry for the row's own rule
+        assert r[f"predicted_{ax}_recommended_by_firmware"][r["shaper_firmware"]] == r[f"predicted_{ax}_recommended"]
+    # Kalico never auto-picks plain ZV.
+    assert not any(r[f"predicted_{ax}_recommended_by_firmware"]["kalico"] == "ZV" for r, ax in named)
+
 
 def test_compare_benchmark_reports_tracks_improvements_and_regressions() -> None:
     """Baseline diff engine detects improved, regressed, and unchanged axes accurately."""
@@ -356,8 +385,52 @@ def test_shaper_pick_rule_follows_firmware_and_run_date() -> None:
     assert shaper_pick_rule(klipper_new) == "klipper_post_2025_10"
     assert shaper_pick_rule({"firmware": {"name": "kalico"}}) == "kalico"
     assert shaper_pick_rule({}) == "unknown"
-    # Shake&Tune makes its own "recommended for performance" pick, whatever the firmware.
-    assert shaper_pick_rule({"evidence": "shaketune_graph", "firmware": {"name": "kalico"}}) == "shaketune"
+    # Shake&Tune prints the installed firmware's own pick, so its rows follow their firmware.
+    from printsim.kb.shaper_benchmarks import measurement_tool
+
+    st_kalico = {"evidence": "shaketune_graph", "firmware": {"name": "kalico"}}
+    st_old = {"evidence": "discord_report", "firmware": {"name": "klipper", "run_date": "2024-07-14", "tool": "shaketune"}}
+    assert shaper_pick_rule(st_kalico) == "kalico" and measurement_tool(st_kalico) == "shaketune"
+    assert shaper_pick_rule(st_old) == "klipper_pre_2025_10" and measurement_tool(st_old) == "shaketune"
+    assert measurement_tool(klipper_old) == "firmware"
+
+
+def test_shaketune_legend_gives_the_firmware_pick_by_version() -> None:
+    """Shake&Tune's "performance" line is the firmware's pick up to v3 and its own pick from v4."""
+    from printsim.kb.klipper_output import parse_klipper_shaper_output, shaketune_firmware_pick
+
+    two_lines = "Recommended performance shaper: MZV @ 49.6 Hz\nRecommended low vibrations shaper: EI @ 59.8 Hz"
+    assert shaketune_firmware_pick("v2.5.0\n" + two_lines) == ("MZV", 49.6)
+    assert shaketune_firmware_pick("v4.1.0-1-g66f5e32\n" + two_lines) == ("EI", 59.8)
+    assert shaketune_firmware_pick(two_lines) is None  # no version string: ambiguous
+    assert shaketune_firmware_pick("Recommended performance shaper: MZV @ 65.8 Hz") == ("MZV", 65.8)
+    assert shaketune_firmware_pick("Recommended best shaper: MZV @ 39.0 Hz") == ("MZV", 39.0)
+    v5 = "Recommended filters:\n    -> For performance: ZV @ 70.0 Hz\n    -> For low vibrations: MZV @ 65.8 Hz"
+    assert shaketune_firmware_pick(v5) == ("MZV", 65.8)
+    assert shaketune_firmware_pick("    -> Best shaper: EI @ 56.4 Hz") == ("EI", 56.4)
+    legend = (
+        "ZV (66.8 Hz, vibr=7.5%, sm~=0.04, accel<=17200)\n"
+        "MZV (65.8 Hz, vibr=2.7%, sm~=0.05, accel<=12600)\n"
+        "Recommended performance shaper: MZV @ 65.8 Hz\n"
+    )
+    parsed = parse_klipper_shaper_output(legend, axis="x")["x"]
+    assert (parsed["recommended"], parsed["recommended_freq_hz"]) == ("MZV", 65.8)
+    assert set(parsed["fits"]) == {"ZV", "MZV"}
+
+
+def test_shaketune_rows_run_under_their_firmware_rule() -> None:
+    """richardjm's 2024 Shake&Tune run is scored under Klipper's pre-c339bb0c rule, like for like."""
+    from printsim.fea.klipper_shaper import SHAPER_FIRMWARE_RULES
+
+    rep = run_shaper_benchmarks(machine_ids=["voron_24_250_tap_richardjm"], include_sweeps=False)
+    row = rep["machines"][0]
+    assert row["measurement_tool"] == "shaketune"
+    assert row["shaper_pick_rule"] == "klipper_pre_2025_10" and row["shaper_firmware"] == "klipper_legacy"
+    for ax in ("x", "y"):
+        picks = row[f"predicted_{ax}_recommended_by_firmware"]
+        assert set(picks) == set(SHAPER_FIRMWARE_RULES)
+        assert picks["klipper_legacy"] == row[f"predicted_{ax}_recommended"]  # the graph's own pick
+    assert set(rep["summary"]["type_agreement"]) == {"klipper_pre_2025_10"}
 
 
 def test_fits_pinned_at_the_firmware_ceiling_are_not_scored() -> None:
