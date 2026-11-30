@@ -818,7 +818,9 @@ brackets, and what the composite score and Pareto objectives actually measure.
   - `klipper_legacy` is the rule before it, with its exact `1.1x` frequency choice;
   - `kalico` is Kalico main: step-response vibration estimate, frequency-weighted threshold, its
     own score and smoothing, no plain ZV. Its six polynomial smoothers (`KALICO_SMOOTH_*`) and its
-    own EI / 2HUMP_EI were added later the same day.
+    own EI / 2HUMP_EI were added later the same day. Upstream Kalico (bleeding-edge-v2) has had
+    this calibration since 2026-11-02; before that it ran Klipper's legacy code (fb200af0), so the
+    shaper benchmark evaluates earlier Kalico rows under `klipper_legacy` (`kalico_pre_2026_11`).
   The Kalico port was checked against Kalico's own `find_best_shaper`: picks 10/10 with Kalico's
   default list (a smoother on all ten) and 10/10 with the classic list; smoother fits agree to
   1e-12, classic fits within 0.18 Hz and 0.01 pp. Shaper-type agreement with 74 measured axes went from 36 to 63, with

@@ -1,32 +1,32 @@
 {
-  "generated_at": "2026-11-30T21:56:37+00:00",
+  "generated_at": "2026-11-30T22:42:46+00:00",
   "manifest_version": 1,
   "summary": {
     "all": {
-      "machines_evaluated": 41,
-      "axes_evaluated": 73,
-      "x_mape_pct": 8.6,
-      "y_mape_pct": 6.56,
-      "overall_mape_pct": 7.51,
-      "x_mean_signed_error_pct": -0.31,
-      "y_mean_signed_error_pct": 0.86,
+      "machines_evaluated": 43,
+      "axes_evaluated": 77,
+      "x_mape_pct": 8.57,
+      "y_mape_pct": 6.38,
+      "overall_mape_pct": 7.4,
+      "x_mean_signed_error_pct": -0.74,
+      "y_mean_signed_error_pct": 0.89,
       "max_abs_error_pct": 26.34,
-      "within_10pct": 48,
-      "within_15pct": 60,
-      "within_20pct": 69
+      "within_10pct": 52,
+      "within_15pct": 64,
+      "within_20pct": 73
     },
     "tier1": {
-      "machines_evaluated": 39,
-      "axes_evaluated": 69,
-      "x_mape_pct": 8.19,
-      "y_mape_pct": 6.87,
-      "overall_mape_pct": 7.48,
-      "x_mean_signed_error_pct": -1.29,
-      "y_mean_signed_error_pct": 0.95,
+      "machines_evaluated": 41,
+      "axes_evaluated": 73,
+      "x_mape_pct": 8.17,
+      "y_mape_pct": 6.66,
+      "overall_mape_pct": 7.37,
+      "x_mean_signed_error_pct": -1.68,
+      "y_mean_signed_error_pct": 0.98,
       "max_abs_error_pct": 26.34,
-      "within_10pct": 46,
-      "within_15pct": 57,
-      "within_20pct": 65
+      "within_10pct": 50,
+      "within_15pct": 61,
+      "within_20pct": 69
     },
     "tier2": {
       "machines_evaluated": 2,
@@ -128,29 +128,29 @@
         "within_20pct": 2
       },
       "shaketune_graph": {
-        "machines_evaluated": 6,
-        "axes_evaluated": 12,
-        "x_mape_pct": 7.78,
-        "y_mape_pct": 3.61,
-        "overall_mape_pct": 5.7,
-        "x_mean_signed_error_pct": -7.78,
-        "y_mean_signed_error_pct": -1.71,
+        "machines_evaluated": 8,
+        "axes_evaluated": 16,
+        "x_mape_pct": 7.83,
+        "y_mape_pct": 3.45,
+        "overall_mape_pct": 5.64,
+        "x_mean_signed_error_pct": -7.83,
+        "y_mean_signed_error_pct": -0.9,
         "max_abs_error_pct": 16.78,
-        "within_10pct": 8,
-        "within_15pct": 11,
-        "within_20pct": 12
+        "within_10pct": 12,
+        "within_15pct": 15,
+        "within_20pct": 16
       }
     },
     "fits": {
-      "fits_evaluated": 99,
-      "fits_capped_skipped": 25,
-      "fit_mape_pct": 7.33,
+      "fits_evaluated": 115,
+      "fits_capped_skipped": 29,
+      "fit_mape_pct": 7.15,
       "fit_mape_by_shaper_pct": {
-        "2HUMP_EI": 9.28,
-        "3HUMP_EI": 18.21,
-        "EI": 4.0,
-        "MZV": 4.89,
-        "ZV": 7.06
+        "2HUMP_EI": 8.51,
+        "3HUMP_EI": 16.17,
+        "EI": 4.37,
+        "MZV": 4.97,
+        "ZV": 7.21
       }
     },
     "type_agreement": {
@@ -165,26 +165,30 @@
       "unknown": {
         "axes": 10,
         "matching": 7
+      },
+      "kalico_pre_2026_11": {
+        "axes": 4,
+        "matching": 0
       }
     },
     "type_agreement_all_rows": {
-      "axes": 71,
-      "recommended_axes": 32,
+      "axes": 75,
+      "recommended_axes": 36,
       "own_rule": {
-        "axes": 71,
+        "axes": 75,
         "matching": 44
       },
       "by_firmware": {
         "klipper": {
-          "axes": 71,
+          "axes": 75,
           "matching": 53
         },
         "klipper_legacy": {
-          "axes": 71,
+          "axes": 75,
           "matching": 36
         },
         "kalico": {
-          "axes": 71,
+          "axes": 75,
           "matching": 1
         }
       },
@@ -204,16 +208,20 @@
         "kalico": {
           "axes": 2,
           "matching": 1
+        },
+        "kalico_pre_2026_11": {
+          "axes": 4,
+          "matching": 0
         }
       },
       "via_shaketune": {
-        "axes": 16,
+        "axes": 20,
         "matching": 11
       }
     },
-    "sweeps_evaluated": 19,
-    "sweeps_direction_match": 19,
-    "sweeps_ratio_mape_pct": 2.84
+    "sweeps_evaluated": 21,
+    "sweeps_direction_match": 21,
+    "sweeps_ratio_mape_pct": 3.06
   },
   "machines": [
     {
@@ -2598,6 +2606,148 @@
       "predicted_y_recommended_by_firmware": null
     },
     {
+      "id": "tridentbert_trident300_awd_elfuego_water_20261011",
+      "name": "Tridentbert Trident 300 Monolith LDO CNC AWD (El Fuego water body, StepperOnline 2504S)",
+      "tier": 1,
+      "gold": false,
+      "evidence": "shaketune_graph",
+      "shaper_pick_rule": "kalico_pre_2026_11",
+      "measurement_tool": "shaketune",
+      "shaper_firmware": "klipper_legacy",
+      "architecture": "corexy",
+      "base_preset": "cw_fixed_gantry_300.yaml",
+      "source": "Monolith Discord thread Tridentbert (jaak0b), graphs msg 1558933942671773741 (2026-10-11); 20261130_tridentbert_evidence.json",
+      "x_shaper": "MZV",
+      "matched_x_shaper": "MZV",
+      "measured_x_hz": 142.0,
+      "predicted_x_hz": 127.98,
+      "predicted_x_eff_hz": 123.82,
+      "x_error_pct": -9.87,
+      "y_shaper": "MZV",
+      "matched_y_shaper": "MZV",
+      "measured_y_hz": 87.8,
+      "predicted_y_hz": 86.58,
+      "predicted_y_eff_hz": 83.09,
+      "y_error_pct": -1.4,
+      "measured_xy_ratio": 1.617,
+      "predicted_xy_ratio": 1.478,
+      "predicted_rec_x": "MZV@128.0",
+      "predicted_rec_y": "MZV@86.6",
+      "predicted_max_accel_mm_s2": 5700.0,
+      "x_recommended": "EI",
+      "predicted_x_recommended": "MZV",
+      "x_type_match": false,
+      "x_fit_errors_pct": {
+        "ZV": -13.77,
+        "MZV": -9.87,
+        "EI": -8.37
+      },
+      "x_capped_fits": [
+        "2HUMP_EI",
+        "3HUMP_EI"
+      ],
+      "measured_x_peak_hz": 140.8,
+      "predicted_x_peak_hz": 124.0,
+      "x_peak_error_pct": -11.93,
+      "y_recommended": "EI",
+      "predicted_y_recommended": "MZV",
+      "y_type_match": false,
+      "y_fit_errors_pct": {
+        "ZV": -6.46,
+        "MZV": -1.4,
+        "EI": 2.98,
+        "2HUMP_EI": -3.96,
+        "3HUMP_EI": -8.09
+      },
+      "y_capped_fits": null,
+      "measured_y_peak_hz": 86.4,
+      "predicted_y_peak_hz": 83.0,
+      "y_peak_error_pct": -3.94,
+      "x_type_label": "EI",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "EI",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      }
+    },
+    {
+      "id": "tridentbert_trident300_awd_elfuego_air_20261101",
+      "name": "Tridentbert Trident 300 Monolith LDO CNC AWD (El Fuego Air, LDO 2504 Monolith)",
+      "tier": 1,
+      "gold": false,
+      "evidence": "shaketune_graph",
+      "shaper_pick_rule": "kalico_pre_2026_11",
+      "measurement_tool": "shaketune",
+      "shaper_firmware": "klipper_legacy",
+      "architecture": "corexy",
+      "base_preset": "cw_fixed_gantry_300.yaml",
+      "source": "Monolith Discord thread Tridentbert (jaak0b), graphs msg 1566552315517997157 (2026-11-01); 20261130_tridentbert_evidence.json",
+      "x_shaper": "MZV",
+      "matched_x_shaper": "MZV",
+      "measured_x_hz": 134.2,
+      "predicted_x_hz": 126.06,
+      "predicted_x_eff_hz": 121.76,
+      "x_error_pct": -6.06,
+      "y_shaper": "MZV",
+      "matched_y_shaper": "MZV",
+      "measured_y_hz": 82.0,
+      "predicted_y_hz": 85.68,
+      "predicted_y_eff_hz": 82.37,
+      "y_error_pct": 4.49,
+      "measured_xy_ratio": 1.637,
+      "predicted_xy_ratio": 1.471,
+      "predicted_rec_x": "MZV@126.1",
+      "predicted_rec_y": "MZV@85.7",
+      "predicted_max_accel_mm_s2": 5300.0,
+      "x_recommended": "EI",
+      "predicted_x_recommended": "MZV",
+      "x_type_match": false,
+      "x_fit_errors_pct": {
+        "ZV": -10.97,
+        "MZV": -6.06,
+        "EI": -6.77
+      },
+      "x_capped_fits": [
+        "2HUMP_EI",
+        "3HUMP_EI"
+      ],
+      "measured_x_peak_hz": 134.4,
+      "predicted_x_peak_hz": 122.0,
+      "x_peak_error_pct": -9.23,
+      "y_recommended": "EI",
+      "predicted_y_recommended": "MZV",
+      "y_type_match": false,
+      "y_fit_errors_pct": {
+        "ZV": -1.55,
+        "MZV": 4.49,
+        "EI": 7.15,
+        "2HUMP_EI": 0.72,
+        "3HUMP_EI": -3.81
+      },
+      "y_capped_fits": null,
+      "measured_y_peak_hz": 81.6,
+      "predicted_y_peak_hz": 82.0,
+      "y_peak_error_pct": 0.49,
+      "x_type_label": "EI",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "EI",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      }
+    },
+    {
       "id": "ratrig_vcore31_300",
       "name": "RatRig V-Core 3.1 300 (Community Reference)",
       "tier": 2,
@@ -2942,6 +3092,30 @@
       "ratio_error_pct": 7.86,
       "direction_match": true,
       "source": "VORONDesign #voron_resonance_basic_help bsmt 2024-12-21 -> 2025-08-28"
+    },
+    {
+      "id": "tridentbert_motor_and_toolhead_swap_x",
+      "name": "Tridentbert: StepperOnline 2504S + El Fuego water -> LDO 2504 Monolith + El Fuego Air (X-axis)",
+      "axis": "X",
+      "baseline_machine": "tridentbert_trident300_awd_elfuego_water_20261011",
+      "variant_machine": "tridentbert_trident300_awd_elfuego_air_20261101",
+      "measured_ratio": 0.945,
+      "predicted_ratio": 0.985,
+      "ratio_error_pct": 4.23,
+      "direction_match": true,
+      "source": "Monolith Discord Tridentbert thread (jaak0b) 2026-10-11 -> 2026-11-01"
+    },
+    {
+      "id": "tridentbert_motor_and_toolhead_swap_y",
+      "name": "Tridentbert: StepperOnline 2504S + El Fuego water -> LDO 2504 Monolith + El Fuego Air (Y-axis)",
+      "axis": "Y",
+      "baseline_machine": "tridentbert_trident300_awd_elfuego_water_20261011",
+      "variant_machine": "tridentbert_trident300_awd_elfuego_air_20261101",
+      "measured_ratio": 0.934,
+      "predicted_ratio": 0.99,
+      "ratio_error_pct": 6.0,
+      "direction_match": true,
+      "source": "Monolith Discord Tridentbert thread (jaak0b) 2026-10-11 -> 2026-11-01"
     }
   ]
 }
