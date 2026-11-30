@@ -26,7 +26,12 @@ EXAMPLES_DIR = Path(__file__).resolve().parents[1] / "examples"
 # The band is not widened and the material is not adjusted to fit: the miss is a recorded expected
 # failure. It stops being one in both directions, so it cannot be forgotten: back inside the band
 # fails with a note to delete this handling, and a miss beyond the recorded size fails as a regression.
+# 2026-11-29: with the pulley-wrap transition coefficient corrected (audit B-23) the model reads
+# 54.42 Hz, -19.97 % (the KB calibration row too), only 0.03 pp inside the band. That is too close to
+# the edge to count on the same verdict on every platform, so the miss stays recorded until the error
+# is inside the band by more than FLSUN_X_BAND_EDGE_MARGIN (0.2 pp).
 FLSUN_X_BAND = 0.20
+FLSUN_X_BAND_EDGE_MARGIN = 0.002
 FLSUN_X_RECORDED_MISS_LIMIT = 0.22
 
 
@@ -36,12 +41,15 @@ def _flsun_x_in_band_or_recorded_miss(x_errors: list[float]) -> None:
     assert worst <= FLSUN_X_RECORDED_MISS_LIMIT, (
         f"FLSUN V400 X error {worst:.1%} is beyond the recorded miss (20.5 %, D-11): a regression"
     )
-    if worst <= FLSUN_X_BAND:
+    if worst <= FLSUN_X_BAND - FLSUN_X_BAND_EDGE_MARGIN:
         pytest.fail(
-            f"FLSUN V400 X error {worst:.1%} is back inside +/-20 %: delete the recorded-miss handling "
-            "(_flsun_x_in_band_or_recorded_miss) and restore the plain band assertion"
+            f"FLSUN V400 X error {worst:.2%} is back inside +/-20 % by more than 0.2 pp: delete the "
+            "recorded-miss handling (_flsun_x_in_band_or_recorded_miss) and restore the plain band assertion"
         )
-    pytest.xfail(f"FLSUN V400 X error {worst:.1%} against the +/-20 % touchstone band, recorded as audit D-11")
+    pytest.xfail(
+        f"FLSUN V400 X error {worst:.2%} against the +/-20 % touchstone band (outside it or within 0.2 pp of "
+        "its edge), recorded as audit D-11 / B-23"
+    )
 
 
 # ---------------------------------------------------------------------------

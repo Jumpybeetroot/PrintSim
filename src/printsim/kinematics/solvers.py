@@ -775,18 +775,22 @@ def compute_drive_stiffness_details_n_per_m(
         ea_a1 = belt_effective_ea_n(
             belt, l_a1, ea_override_n=belt_ea_n, linear_mass_override_kg_m=belt_mu_kg_m,
             n_pulley_tangents=br_a1.n_pulley_tangents, chamber_temp_c=t_ch,
+            wrap_transition_radii_m=br_a1.wrap_transition_radii_m,
         )
         ea_a2 = belt_effective_ea_n(
             belt, l_a2, ea_override_n=belt_ea_n, linear_mass_override_kg_m=belt_mu_kg_m,
             n_pulley_tangents=br_a2.n_pulley_tangents, chamber_temp_c=t_ch,
+            wrap_transition_radii_m=br_a2.wrap_transition_radii_m,
         )
         ea_b1 = belt_effective_ea_n(
             belt, l_b1, ea_override_n=belt_ea_n, linear_mass_override_kg_m=belt_mu_kg_m,
             n_pulley_tangents=br_b1.n_pulley_tangents, chamber_temp_c=t_ch,
+            wrap_transition_radii_m=br_b1.wrap_transition_radii_m,
         )
         ea_b2 = belt_effective_ea_n(
             belt, l_b2, ea_override_n=belt_ea_n, linear_mass_override_kg_m=belt_mu_kg_m,
             n_pulley_tangents=br_b2.n_pulley_tangents, chamber_temp_c=t_ch,
+            wrap_transition_radii_m=br_b2.wrap_transition_radii_m,
         )
         kc_a1, kc_a2 = ea_a1 / l_a1, ea_a2 / l_a2
         kc_b1, kc_b2 = ea_b1 / l_b1, ea_b2 / l_b2
@@ -930,13 +934,15 @@ def compute_drive_stiffness_details_n_per_m(
         span_len = max(0.75 * spec.frame.height_mm * 1e-3, 0.38)
         span_short = 0.5 * span_len
         span_long = 1.5 * span_len
+        # Transitions (none at the carriage clamp): the short strand enters the motor pulley; the
+        # long strand wraps the top idler (in and out) and enters the motor pulley.
         ea_short = belt_effective_ea_n(
             belt, span_short, ea_override_n=belt_ea_n, linear_mass_override_kg_m=belt_mu_kg_m,
-            n_pulley_tangents=2.0, chamber_temp_c=t_ch,
+            n_pulley_tangents=1.0, chamber_temp_c=t_ch,
         )
         ea_long = belt_effective_ea_n(
             belt, span_long, ea_override_n=belt_ea_n, linear_mass_override_kg_m=belt_mu_kg_m,
-            n_pulley_tangents=2.0, chamber_temp_c=t_ch,
+            n_pulley_tangents=3.0, chamber_temp_c=t_ch,
         )
         kc_s, kc_l = ea_short / span_short, ea_long / span_long
         k_belt_cord = j_norm * (kc_s + kc_l)
@@ -954,13 +960,14 @@ def compute_drive_stiffness_details_n_per_m(
         span_total = max(wp if axis.upper() == "X" else dp, 0.22)
         l1 = max(pos_rel * span_total, 0.05)
         l2 = max((1.0 - pos_rel) * span_total, 0.05)
+        # Each modelled strand runs from the carriage clamp (no transition) onto one pulley.
         ea1 = belt_effective_ea_n(
             belt, l1, ea_override_n=belt_ea_n, linear_mass_override_kg_m=belt_mu_kg_m,
-            n_pulley_tangents=2.0, chamber_temp_c=t_ch,
+            n_pulley_tangents=1.0, chamber_temp_c=t_ch,
         )
         ea2 = belt_effective_ea_n(
             belt, l2, ea_override_n=belt_ea_n, linear_mass_override_kg_m=belt_mu_kg_m,
-            n_pulley_tangents=2.0, chamber_temp_c=t_ch,
+            n_pulley_tangents=1.0, chamber_temp_c=t_ch,
         )
         kc1, kc2 = ea1 / l1, ea2 / l2
         k_belt_cord = kc1 + kc2

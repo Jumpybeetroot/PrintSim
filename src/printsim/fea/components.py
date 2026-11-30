@@ -20,6 +20,7 @@ References
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -29,6 +30,7 @@ from printsim.fea.belt_micromechanics import (
     cord_crimp_factor_micromechanics,
     pitch_cell_flexural_rigidity_nm2,
     pitch_cell_gerbert_mesh_stiffness_n_m,
+    wrap_transition_compliance_m_per_n,
 )
 from printsim.schema import get_material, get_profile
 from printsim.schema.overrides import resolve_bed_mount, resolve_rail_quality
@@ -1247,23 +1249,6 @@ def operating_belt(spec: PrinterSpec, pretension_scale: float = 1.0) -> BeltSpec
 # pitch-cell FEA table; 92 ShA TPU already operates near its dynamic modulus).
 EPDM_DYNAMIC_TOOTH_MODULUS_FACTOR = 1.45
 
-# Nominal belt total thickness (m) per profile family (ISO 17396 / Gates PowerGrip / ContiTech
-# Synchroflex, matching data/touchstones/belt_pitch_cell_fea.json) for serpentine back-idler
-# neutral-axis bend-radius offset.
-_BELT_TOTAL_HEIGHT_M: dict[str, float] = {
-    "2gt": 0.00138,
-    "2mgt": 0.00138,
-    "gt2": 0.00138,
-    "gt3": 0.00138,
-    "3gt": 0.00241,
-    "3mgt": 0.00241,
-    "at3": 0.00190,
-    "at3_gen3": 0.00190,
-    "htd3m": 0.00240,
-    "at5": 0.00270,
-}
-
-
 def belt_effective_ea_n(
     belt: BeltSpec,
     span_m: float,
@@ -1271,17 +1256,20 @@ def belt_effective_ea_n(
     linear_mass_override_kg_m: float | None = None,
     n_pulley_tangents: float = 4.0,
     chamber_temp_c: float = 25.0,
+    wrap_transition_radii_m: Sequence[float] | None = None,
 ) -> float:
     """Effective belt tensile modulus EA (N) vs pretension, width, pulley wrap bending, & sag.
 
     Combines three physical compliance mechanisms in series:
       1. Costello helical-cord crimp straightening (``belt_crimp_factor``, Wang et al. 2018;
          Costello 1997) scaling catalog/overridden dynamic ``EA``.
-      2. Euler-Bernoulli pulley/idler wrap flexural-fillet seating compliance around effective
-         serpentine bend radius ``R_eff = 0.5 * (R_pulley + R_back_idler + h_belt)`` using 3D
-         Tet10 ABD flexural rigidity ``EI_b`` (Gerbert 1981 / Kong & Parker 2005):
-         ``c_wrap = n_tan * 3/8 * EI^1.5 / (R_eff^2 * T_reg^2.5)``, regularized by
-         ``T_wrap = EI / R_eff^2``.
+      2. Pulley-wrap bending transitions: every place the belt joins or leaves a pulley adds
+         ``EI^1.5 / (8 R_i^2 T^2.5)`` (``wrap_transition_compliance_m_per_n``; Kong & Parker
+         2005 for the mechanism), with ``EI`` the 3D Tet10 ABD flexural rigidity and ``R_i`` that
+         pulley's cord-line radius. ``wrap_transition_radii_m`` lists one radius per transition
+         (the CoreXY belt graph gives them per branch: two per wrapped idler, one at the drive,
+         none at the straight carriage clamp). Without it, ``n_pulley_tangents`` transitions at
+         the belt's own pulley pitch radius (teeth on a toothed pulley) are used.
       3. Ernst (1965) gravity catenary sag axial compliance: ``EA_cat = 12 * T0^3 / ((mu * g * L)^2)``.
     """
     t0 = max(float(belt.pretension_n), 0.25)
@@ -1302,22 +1290,21 @@ def belt_effective_ea_n(
     ea_raw = float(ea_override_n) if ea_override_n is not None else belt.stiffness_ea_n
     ea_cord = max(ea_raw * crimp_factor * elastomer_seating, 1.0)
 
-    # 2. Pulley/idler wrap flexural-fillet seating compliance (3D Tet10 pitch-cell EI_b)
-    #    Half the serpentine tangents wrap toothed pulleys (R_p) and half reverse-bend over
-    #    smooth back-idlers (R_back + h_belt outer-envelope offset); typical 90 deg corner
-    #    idlers also have shorter curvature-transition zones than a 180 deg full-wrap pulley
-    #    (effective serpentine radius >= R_p + 0.75 * h_belt).
-    n_tan = max(float(n_pulley_tangents), 0.0)
-    if n_tan > 0.0:
+    # 2. Pulley-wrap bending transitions, each at its own pulley's cord-line radius
+    #    (EI^1.5 / (8 R^2 T^2.5) per transition, ``wrap_transition_compliance_m_per_n``).
+    if wrap_transition_radii_m is not None:
+        radii = [float(r) for r in wrap_transition_radii_m]
+        n_default = 0.0
+    else:
+        radii = []
+        n_default = max(float(n_pulley_tangents), 0.0)
+    if radii or n_default > 0.0:
         ei_b = belt_flexural_rigidity_nm2(belt, chamber_temp_c=chamber_temp_c)
-        r_p = max(float(belt.pitch_radius_m), 0.003)
-        profile_family = str(belt.catalog_entry.get("profile_family", "2gt")).lower()
-        h_belt_m = _BELT_TOTAL_HEIGHT_M.get(profile_family, 0.00138)
-        r_back = max(0.5 * float(belt.effective_back_idler_diameter_mm) * 1e-3 + h_belt_m, r_p)
-        r_eff = max(0.5 * (r_p + r_back), r_p + 0.75 * h_belt_m)
-        t_wrap = ei_b / (r_eff**2)
-        t_reg = t0 + 0.85 * t_wrap
-        c_wrap = n_tan * 0.375 * (ei_b**1.5) / ((r_eff**2) * (t_reg**2.5))
+        c_wrap = sum(wrap_transition_compliance_m_per_n(ei_b, t0, r) for r in radii)
+        if n_default > 0.0:
+            c_wrap += n_default * wrap_transition_compliance_m_per_n(
+                ei_b, t0, max(float(belt.pitch_radius_m), 0.003)
+            )
         inv_ea_wrap = c_wrap / span
     else:
         inv_ea_wrap = 0.0
