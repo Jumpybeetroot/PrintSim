@@ -754,11 +754,22 @@ def extract_structured_records(
 def parse_klipper_shaper_csv(csv_path: Path) -> dict[str, Any]:
     """Parse Klipper ``resonances_*.csv`` or ``calibration_data_*.csv`` files.
 
-    Detects ``freq`` + ``psd_x``/``psd_y``/``psd_z``/``psd_xyz`` columns, computes the
-    dominant peak frequency (Hz), peak PSD magnitude, secondary peaks, and axis (X/Y).
+    Detects ``freq`` + ``psd_x``/``psd_y``/``psd_z``/``psd_xyz`` columns and reports the
+    dominant peak frequency (Hz), peak PSD, secondary peaks, fitted shaper columns and axis (X/Y).
+
+    Peaks are found on the PSD that SHAPER_CALIBRATE fits, read by
+    ``printsim.fea.adxl_calibration.load_shaper_fit_psd``: ``psd_xyz`` (else the sum of the axis
+    columns) within Klipper's 5-200 Hz fit band, divided by frequency unless the file already has
+    shaper columns. TEST_RESONANCES output (``resonances_*.csv``) is saved before that division,
+    so its stored ``psd_xyz`` leans toward higher-frequency peaks and, read as stored, can peak far
+    from the graph Klipper draws for it. ``peak_psd`` and the secondary peaks' ``psd`` are in the
+    fitted PSD's units; ``psd_column`` and ``psd_divided_by_frequency`` record how it was read.
     """
+    from printsim.fea.adxl_calibration import load_shaper_fit_psd  # FEA stack: keep ``printsim.kb`` import light
+
     path = Path(csv_path)
-    raw_lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    csv_text = path.read_text(encoding="utf-8", errors="replace")
+    raw_lines = csv_text.splitlines()
 
     header_idx: int | None = None
     header_cols: list[str] = []
@@ -780,10 +791,9 @@ def parse_klipper_shaper_csv(csv_path: Path) -> dict[str, Any]:
     lower_cols = [c.lower() for c in header_cols]
     freq_col = lower_cols.index("freq")
 
-    psd_xyz_col = lower_cols.index("psd_xyz") if "psd_xyz" in lower_cols else None
+    # psd_x / psd_y only feed the axis guess below; the peaks come from load_shaper_fit_psd.
     psd_x_col = lower_cols.index("psd_x") if "psd_x" in lower_cols else None
     psd_y_col = lower_cols.index("psd_y") if "psd_y" in lower_cols else None
-    psd_z_col = lower_cols.index("psd_z") if "psd_z" in lower_cols else None
 
     # Parse any Klipper fitted shaper columns like "mzv(64.2)" or "zv(72.0)"
     fitted_shapers: dict[str, float] = {}
@@ -793,7 +803,6 @@ def parse_klipper_shaper_csv(csv_path: Path) -> dict[str, Any]:
             fitted_shapers[sm.group(1).lower()] = float(sm.group(2))
 
     freqs: list[float] = []
-    psds: list[float] = []
     psd_x_vals: list[float] = []
     psd_y_vals: list[float] = []
 
@@ -813,14 +822,8 @@ def parse_klipper_shaper_csv(csv_path: Path) -> dict[str, Any]:
 
         px = float(row[psd_x_col]) if psd_x_col is not None and len(row) > psd_x_col else 0.0
         py = float(row[psd_y_col]) if psd_y_col is not None and len(row) > psd_y_col else 0.0
-        pz = float(row[psd_z_col]) if psd_z_col is not None and len(row) > psd_z_col else 0.0
-        if psd_xyz_col is not None and len(row) > psd_xyz_col:
-            pxyz = float(row[psd_xyz_col])
-        else:
-            pxyz = px + py + pz
 
         freqs.append(f)
-        psds.append(pxyz)
         psd_x_vals.append(px)
         psd_y_vals.append(py)
 
@@ -838,17 +841,25 @@ def parse_klipper_shaper_csv(csv_path: Path) -> dict[str, Any]:
     else:
         axis = "Y"
 
+    # Peaks on the spectrum SHAPER_CALIBRATE fits, not on the stored column.
+    try:
+        fit = load_shaper_fit_psd(csv_text, axis=axis)
+    except ValueError as exc:
+        raise ValueError(f"{exc} ({path})") from exc
+    fit_freqs = [float(f) for f in fit.freqs_hz]
+    fit_psds = [float(p) for p in fit.psd]
+
     # Primary peak
-    peak_idx = max(range(len(psds)), key=lambda i: psds[i])
-    peak_freq_hz = round(freqs[peak_idx], 2)
-    peak_psd = psds[peak_idx]
+    peak_idx = max(range(len(fit_psds)), key=lambda i: fit_psds[i])
+    peak_freq_hz = round(fit_freqs[peak_idx], 2)
+    peak_psd = fit_psds[peak_idx]
 
     # Local maxima for secondary peaks (>= 15% of primary peak, >= 5 Hz separation)
     local_peaks: list[tuple[float, float]] = []
-    for i in range(1, len(psds) - 1):
-        if psds[i] > psds[i - 1] and psds[i] >= psds[i + 1]:
-            if i != peak_idx and peak_psd > 0 and psds[i] >= 0.15 * peak_psd:
-                local_peaks.append((freqs[i], psds[i]))
+    for i in range(1, len(fit_psds) - 1):
+        if fit_psds[i] > fit_psds[i - 1] and fit_psds[i] >= fit_psds[i + 1]:
+            if i != peak_idx and peak_psd > 0 and fit_psds[i] >= 0.15 * peak_psd:
+                local_peaks.append((fit_freqs[i], fit_psds[i]))
     local_peaks.sort(key=lambda t: t[1], reverse=True)
 
     secondary_peaks: list[dict[str, float]] = []
@@ -874,6 +885,8 @@ def parse_klipper_shaper_csv(csv_path: Path) -> dict[str, Any]:
         "peak_psd": round(peak_psd, 6),
         "secondary_peaks": secondary_peaks,
         "fitted_shapers": fitted_shapers,
+        "psd_column": fit.column,
+        "psd_divided_by_frequency": fit.divided_by_frequency,
         "min_freq_hz": round(min(freqs), 2),
         "max_freq_hz": round(max(freqs), 2),
         "sample_count": len(freqs),
