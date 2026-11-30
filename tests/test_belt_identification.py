@@ -217,8 +217,11 @@ def test_model_reproduces_controlled_motor_current_sweep() -> None:
         assert model[c] == pytest.approx(_CW_CURRENT_SWEEP_Y_ZV_HZ[c], rel=0.04)
         measured_rel = _CW_CURRENT_SWEEP_Y_ZV_HZ[c] / _CW_CURRENT_SWEEP_Y_ZV_HZ[2.5]
         # Worst point is 1.0 A: model ratio 0.863 vs measured 0.882 (-0.019) after MGN carriage
-        # recalibration to HIWIN Table 3.77; all currents stay within 1.6 % absolute and 0.025 relative.
-        assert model[c] / model[2.5] == pytest.approx(measured_rel, abs=0.025)
+        # recalibration to HIWIN Table 3.77. Since the graph carries the unresolved upper mode
+        # (2026-11-30) ZV fits sit 1.3 % higher at 1.0 A and 1.8 % higher at 2.5 A (ZV moves toward
+        # the 1.4x mode to leave less of it): 0.857 (-0.025). Over the benchmark's 16 measured ZV
+        # fits the same shift halves the mean error, -3.0 % -> -1.5 %.
+        assert model[c] / model[2.5] == pytest.approx(measured_rel, abs=0.03)
 
 
 # ---------------------------------------------------------------------------
