@@ -286,22 +286,30 @@ machines:
     measured:
       x_freq_hz: 129.4
       x_shaper: MZV
-      x_fits:  # every fit read off the same graph
-        MZV: {freq_hz: 129.4, max_accel_mm_s2: 49110}
-        ZV: {freq_hz: 135.2, max_accel_mm_s2: 70830}
+      x_recommended: MZV  # S&T v5.2.1 legend 'For low vibrations: MZV @ 129.4 Hz' (the firmware's line; 'For performance: ZV @ 135.2' is S&T's own), msg 1539016361949265930
+      x_fits:  # S&T v5.2.1 table on inputshaper_20260730_005127_axis_X.png, msg 1539016361949265930
+        ZV: {freq_hz: 135.2, vibrations_pct: 4.7, smoothing: 0.013, max_accel_mm_s2: 70830}
+        MZV: {freq_hz: 129.4, vibrations_pct: 0.1, smoothing: 0.015, max_accel_mm_s2: 49110}
+        EI: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.018, max_accel_mm_s2: 40820}
+        2HUMP_EI: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.028, max_accel_mm_s2: 23820}
+        3HUMP_EI: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.041, max_accel_mm_s2: 15220}
       x_peak_hz: 127.2  # Shake&Tune w0
       x_damping_ratio: 0.078
       x_max_accel_mm_s2: 49110
       y_freq_hz: 87.8
       y_shaper: MZV
-      y_fits:  # every fit read off the same graph
-        MZV: {freq_hz: 87.8, max_accel_mm_s2: 22480}
-        ZV: {freq_hz: 98.8, max_accel_mm_s2: 37540}
+      y_recommended: MZV  # S&T v5.2.1 legend 'Best shaper: MZV @ 87.8 Hz', msg 1539016361949265930
+      y_fits:  # S&T v5.2.1 table on inputshaper_20260730_005127_axis_Y.png, msg 1539016361949265930
+        ZV: {freq_hz: 98.8, vibrations_pct: 11.3, smoothing: 0.021, max_accel_mm_s2: 37540}
+        MZV: {freq_hz: 87.8, vibrations_pct: 1.0, smoothing: 0.028, max_accel_mm_s2: 22480}
+        EI: {freq_hz: 97.4, vibrations_pct: 0.0, smoothing: 0.035, max_accel_mm_s2: 17290}
+        2HUMP_EI: {freq_hz: 129.2, vibrations_pct: 0.0, smoothing: 0.036, max_accel_mm_s2: 17880}
+        3HUMP_EI: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.039, max_accel_mm_s2: 15450}
       y_peak_hz: 85.3  # Shake&Tune w0
       y_damping_ratio: 0.031
       y_max_accel_mm_s2: 22480
     source: "Monolith Discord thread \"Nef's 250 Trident Monolith Rebuild\" (zyglotop, 2026-08-17; 20261129_nef_trident250_awd_sphinx_shaper.json)"
-    notes: "Shake&Tune pulse-only, ADXL on Beacon. X w0 127.2 Hz, Y w0 85.3 Hz with a 2nd Y peak at 125.5 Hz. Run current 3.0 A stated 2026-09-08. The 2026-07-27 graphs (belts ~205 Hz, lower current) read X MZV 127.0 / Y MZV 85.8."
+    notes: "Shake&Tune pulse-only, ADXL on Beacon. X w0 127.2 Hz, Y w0 85.3 Hz with a 2nd Y peak at 125.5 Hz. Run current 3.0 A stated 2026-09-08. The 2026-07-27 graphs (belts ~205 Hz, lower current) read X MZV 127.0 / Y MZV 85.8. The graphs are stamped 07/30/26 00:51, but the printer clock runs about 17 days behind (a graph stamped 07/29 23:41 was posted 2026-08-15, msg 1538311993587662858), so run_date is the post date."
 
   - id: cw_monolith_300_awd_20250710
     name: CloakedWayne Monolith 300 Testbed AWD (LDO CNC MGN9H, 2.5A)
@@ -310,6 +318,7 @@ machines:
     firmware:
       name: klipper  # Klipper graphs; his V2 (this testbed) went back to vanilla Klipper after a Kalico try (msg 1421101240527618089)
       run_date: 2025-07-10
+      max_shaper_freq_hz: 200  # EI, 2HUMP_EI and 3HUMP_EI all pinned at 199.8 Hz on the graph (msg 1426228951801663611)
     architecture: corexy
     base_preset: cw_fixed_gantry_300.yaml
     overrides:
@@ -329,17 +338,25 @@ machines:
     measured:
       x_freq_hz: 178.4
       x_shaper: MZV
-      x_fits:  # every fit read off the same graph
-        ZV: {freq_hz: 178.6, max_accel_mm_s2: 124300}
-        MZV: {freq_hz: 178.4, max_accel_mm_s2: 93800}
+      x_recommended: MZV  # legend 'Recommended shaper: MZV', 'CNC MGN9H' resonances_x_20250710_144400 panel of SLM_vs_CNC_XY_joints.png, msg 1426228951801663611
+      x_fits:  # legend of the same panel
+        ZV: {freq_hz: 178.6, vibrations_pct: 1.7, smoothing: 0.01, max_accel_mm_s2: 124300}
+        MZV: {freq_hz: 178.4, vibrations_pct: 0.0, smoothing: 0.01, max_accel_mm_s2: 93800}
+        EI: {freq_hz: 199.8, vibrations_pct: 0.0, smoothing: 0.01, max_accel_mm_s2: 74400}
+        2HUMP_EI: {freq_hz: 199.8, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 44400}
+        3HUMP_EI: {freq_hz: 199.8, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 29200}
       x_max_accel_mm_s2: 93800
       y_freq_hz: 117.4
-      y_shaper: MZV
-      y_fits:  # every fit read off the same graph
-        ZV: {freq_hz: 114.4, max_accel_mm_s2: 51000}
-        MZV: {freq_hz: 117.4, max_accel_mm_s2: 40600}
+      y_shaper: MZV  # compared on the MZV fit, as before; Klipper recommended ZV
+      y_recommended: ZV  # legend 'Recommended shaper: ZV', 'CNC MGN9H' resonances_y_20250710_150443 panel, msg 1426228951801663611
+      y_fits:  # legend of the same panel
+        ZV: {freq_hz: 114.4, vibrations_pct: 0.7, smoothing: 0.02, max_accel_mm_s2: 51000}
+        MZV: {freq_hz: 117.4, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 40600}
+        EI: {freq_hz: 140.4, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 36700}
+        2HUMP_EI: {freq_hz: 174.4, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 33800}
+        3HUMP_EI: {freq_hz: 199.8, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 29200}
       y_max_accel_mm_s2: 40600
-    source: "Monolith Discord #updates (CloakedWayne, 2025-07-10; 20261126_cw_belt_awd_2wd_current_sweep.json)"
+    source: "Monolith Discord #updates (CloakedWayne, graphs 2025-07-10, posted 2025-10-10, msg 1426228951801663611; 20261126_cw_belt_awd_2wd_current_sweep.json)"
     notes: "Controlled same-day AWD vs 2WD testbed: 300 mm, 4040/2040, 3 mm Al panels, Carbonara, 10 mm EPDM @ 89 N, LDO 2504 @ 2.5 A / 36 V."
 
   - id: cw_monolith_300_2wd_20250710
@@ -368,17 +385,25 @@ machines:
     measured:
       x_freq_hz: 127.8
       x_shaper: MZV
-      x_fits:  # every fit read off the same graph
-        ZV: {freq_hz: 129.0, max_accel_mm_s2: 64900}
-        MZV: {freq_hz: 127.8, max_accel_mm_s2: 48100}
+      x_recommended: MZV  # legend 'Recommended shaper: MZV', shaper_calibrate_x-dr_NA-v20250710_1822.png, msg 1417063598223786015
+      x_fits:  # legend of the same graph; EI / 2HUMP_EI / 3HUMP_EI sit on the 150 Hz ceiling
+        ZV: {freq_hz: 129.0, vibrations_pct: 2.1, smoothing: 0.01, max_accel_mm_s2: 64900}
+        MZV: {freq_hz: 127.8, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 48100}
+        EI: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 41800}
+        2HUMP_EI: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.03, max_accel_mm_s2: 25000}
+        3HUMP_EI: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.04, max_accel_mm_s2: 16400}
       x_max_accel_mm_s2: 48100
       y_freq_hz: 84.6
       y_shaper: MZV
-      y_fits:  # every fit read off the same graph
-        ZV: {freq_hz: 83.2, max_accel_mm_s2: 27000}
-        MZV: {freq_hz: 84.6, max_accel_mm_s2: 21100}
+      y_recommended: MZV  # legend 'Recommended shaper: MZV', shaper_calibrate_y-dr_0.0508-v20250710_1717.png, msg 1417063598223786015
+      y_fits:  # legend of the same graph. 3HUMP_EI 153.2 Hz is above the 150 Hz ceiling the X run hit, so this run's ceiling was higher; it is not scored (row ceiling 150)
+        ZV: {freq_hz: 83.2, vibrations_pct: 1.2, smoothing: 0.03, max_accel_mm_s2: 27000}
+        MZV: {freq_hz: 84.6, vibrations_pct: 0.0, smoothing: 0.03, max_accel_mm_s2: 21100}
+        EI: {freq_hz: 101.6, vibrations_pct: 0.0, smoothing: 0.03, max_accel_mm_s2: 19200}
+        2HUMP_EI: {freq_hz: 127.0, vibrations_pct: 0.0, smoothing: 0.04, max_accel_mm_s2: 17900}
+        3HUMP_EI: {freq_hz: 153.2, vibrations_pct: 0.0, smoothing: 0.04, max_accel_mm_s2: 17200}
       y_max_accel_mm_s2: 21100
-    source: "Monolith Discord #updates (CloakedWayne, 2025-07-10; 20261126_cw_belt_awd_2wd_current_sweep.json)"
+    source: "Monolith Discord #updates (CloakedWayne, graphs 2025-07-10, posted 2025-09-15, msg 1417063598223786015; 20261126_cw_belt_awd_2wd_current_sweep.json)"
     notes: "Exact same testbed as cw_monolith_300_awd_20250710 reconfigured in 2WD."
 
   - id: cw_monolith_300_awd_1p0a
@@ -409,10 +434,14 @@ machines:
       x_shaper: null
       y_freq_hz: 98.8
       y_shaper: MZV
-      y_fits:  # every fit read off the same graph
-        ZV: {freq_hz: 97.4}
-        MZV: {freq_hz: 98.8}
-    source: "Monolith Discord #updates (CloakedWayne, 2025-08-12; 20261126_cw_belt_awd_2wd_current_sweep.json)"
+      y_recommended: MZV  # legend 'Recommended shaper: MZV', 1A.png (resonances_y_20250812_180722), msg 1427364794754666567
+      y_fits:  # legend of the same graph; 3HUMP_EI sits on the 150 Hz ceiling
+        ZV: {freq_hz: 97.4, vibrations_pct: 1.0, smoothing: 0.02, max_accel_mm_s2: 37000}
+        MZV: {freq_hz: 98.8, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 28800}
+        EI: {freq_hz: 118.0, vibrations_pct: 0.0, smoothing: 0.03, max_accel_mm_s2: 25900}
+        2HUMP_EI: {freq_hz: 146.6, vibrations_pct: 0.0, smoothing: 0.03, max_accel_mm_s2: 23900}
+        3HUMP_EI: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.04, max_accel_mm_s2: 16400}
+    source: "Monolith Discord #updates (CloakedWayne, graphs 2025-08-12, posted 2025-10-13, msg 1427364794754666567; 20261126_cw_belt_awd_2wd_current_sweep.json)"
     notes: "Controlled stepper run-current sweep Y-axis point at 1.0 A."
 
   - id: cw_monolith_300_awd_2p8a
@@ -442,11 +471,15 @@ machines:
       x_freq_hz: null
       x_shaper: null
       y_freq_hz: 115.6
-      y_shaper: MZV
-      y_fits:  # every fit read off the same graph
-        ZV: {freq_hz: 111.6}
-        MZV: {freq_hz: 115.6}
-    source: "Monolith Discord #updates (CloakedWayne, 2025-08-12; 20261126_cw_belt_awd_2wd_current_sweep.json)"
+      y_shaper: MZV  # compared on the MZV fit, as before; Klipper recommended ZV
+      y_recommended: ZV  # legend 'Recommended shaper: ZV', 2.8A.png (resonances_y_20250812_182532), msg 1427364794754666567
+      y_fits:  # legend of the same graph; 2HUMP_EI and 3HUMP_EI sit on the 150 Hz ceiling
+        ZV: {freq_hz: 111.6, vibrations_pct: 0.7, smoothing: 0.02, max_accel_mm_s2: 48500}
+        MZV: {freq_hz: 115.6, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 39400}
+        EI: {freq_hz: 138.2, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 35600}
+        2HUMP_EI: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.03, max_accel_mm_s2: 25000}
+        3HUMP_EI: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.04, max_accel_mm_s2: 16400}
+    source: "Monolith Discord #updates (CloakedWayne, graphs 2025-08-12, posted 2025-10-13, msg 1427364794754666567; 20261126_cw_belt_awd_2wd_current_sweep.json)"
     notes: "Controlled stepper run-current sweep Y-axis point at 2.8 A."
 
   - id: monolith_zero_m0_awd_zruncho
@@ -476,9 +509,9 @@ machines:
   - id: monolith_zero_m0_2wd_zruncho
     name: Monolith Zero (M0) 120 2WD (zruncho, OMC 2504 @ 3.3A)
     tier: 1
-    evidence: discord_report
+    evidence: klipper_graph  # calibrate_shaper.py graphs calibrate_x/y_2026-05-25-m0-2wd-omc-2504-monolith-pf3_3_3A.png, msg 1574820238397153381
     firmware:
-      run_date: 2026-05-25  # firmware not stated (capture 1574820238397153381)
+      run_date: 2026-05-25  # raw_data_x_20260525_183453.csv / raw_data_y_20260525_183647.csv in the graph titles; firmware not stated
     architecture: corexy
     base_preset: monolith_zero_m0.yaml
     overrides:
@@ -490,15 +523,31 @@ machines:
     measured:
       x_freq_hz: 142.2
       x_shaper: MZV
+      x_recommended: MZV  # legend 'Recommended shaper: MZV', calibrate_x graph, msg 1574820238397153381
+      x_fits:  # legend of the same graph; 2HUMP_EI / 3HUMP_EI above 150 Hz (this run's ceiling was raised) are not scored
+        ZV: {freq_hz: 144.6, vibrations_pct: 2.8, smoothing: 0.01, max_accel_mm_s2: 81500}
+        MZV: {freq_hz: 142.2, vibrations_pct: 0.0, smoothing: 0.01, max_accel_mm_s2: 59600}
+        EI: {freq_hz: 170.8, vibrations_pct: 0.0, smoothing: 0.01, max_accel_mm_s2: 54300}
+        2HUMP_EI: {freq_hz: 213.6, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 50700}
+        3HUMP_EI: {freq_hz: 257.2, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 48400}
       x_max_accel_mm_s2: 59600
       y_freq_hz: 104.0
-      y_shaper: MZV
+      y_shaper: MZV  # compared on the MZV fit, as before; Klipper recommended ZV
+      y_recommended: ZV  # legend 'Recommended shaper: ZV', calibrate_y graph, msg 1574820238397153381
+      y_fits:  # legend of the same graph
+        ZV: {freq_hz: 101.0, vibrations_pct: 0.6, smoothing: 0.02, max_accel_mm_s2: 39800}
+        MZV: {freq_hz: 104.0, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 31900}
+        EI: {freq_hz: 124.2, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 28700}
+        2HUMP_EI: {freq_hz: 154.4, vibrations_pct: 0.0, smoothing: 0.03, max_accel_mm_s2: 26500}
+        3HUMP_EI: {freq_hz: 185.2, vibrations_pct: 0.0, smoothing: 0.03, max_accel_mm_s2: 25100}
       y_max_accel_mm_s2: 31900
-    source: "Monolith Discord (zruncho, 2026-05-25; 20261126_cw_fixed_gantry_conversion.json)"
+    source: "Monolith Discord (zruncho, 2026-05-25 graphs posted 2026-11-24, msg 1574820238397153381; 20261126_cw_fixed_gantry_conversion.json)"
     notes: >-
-      Monolith Zero 120 2WD baseline pre-Simpla feet. The capture lists X MZV 142.2 Hz (ZV 144.6) and
-      Y ZV 101.0 Hz (MZV 104.0); this row compares Y against the MZV fit. Which shaper Klipper
-      recommended is not recorded, so x_recommended / y_recommended are left unset.
+      Monolith Zero 120 2WD baseline pre-Simpla feet. Klipper calibrate_shaper.py graphs read 2026-11-30:
+      X recommends MZV 142.2 Hz (ZV 144.6), Y recommends ZV 101.0 Hz (MZV 104.0). This row still compares
+      Y against the MZV fit. The run fitted shapers above 150 Hz, so its frequency ceiling was raised (not
+      stated by how much); fits above 149.5 Hz are left out of the fit score. The file names say
+      'omc-2504 ... 3_3A' (3.3 A?) while overrides keep 2.5 A.
 
   - id: vzbot_330_awd_travis90x
     name: VzBot 330 AWD Mellow CNC (Travis90x)
@@ -538,29 +587,56 @@ machines:
     source: "GitHub techyg/VzBot (Config/printer.cfg)"
     notes: "VzBot 330 AWD, CF tube + MGN9H, Vz-Printhead + Beacon."
 
-  - id: vzbot_330_2wd_community
-    name: VzBot 330 2WD (FlashSavage / ckvsoft)
+  # vzbot_330_2wd_community (until 2026-11-30) averaged these two machines; split into one row each.
+  - id: vzbot_330_2wd_flashsavage
+    name: VzBot 330 2WD + Klicky (FlashSavage)
     tier: 1
     evidence: printer_cfg
+    firmware:
+      run_date: 2025-03-02  # 2ac139e8: commit that set these values by hand; the run is on or before it. Firmware not stated
     architecture: corexy
     base_preset: vzbot_330_awd.yaml
     overrides:
       gantry:
-        drive_mode: 2wd
+        drive_mode: 2wd  # printer.cfg has one [stepper_x] and one [stepper_y]
+      kinematics:
+        xy_stepper:
+          run_current_a: 1.1  # [stepper_x] / [stepper_y] run_current: 1.100
     measured:
-      x_freq_hz: 83.1
-      x_shaper: MZV
-      x_range_hz: [82.4, 83.8]
-      y_freq_hz: 63.0
-      y_shaper: MZV
-      y_range_hz: [58.2, 67.8]
-    source: "GitHub FlashSavage/VZbot-config & ckvsoft/KlipperConfigs (docs/community_touchstones.md)"
+      x_freq_hz: 83.8
+      x_shaper: ZV  # [input_shaper] shaper_type_x: zv, shaper_freq_x: 83.8 (hand-written, outside SAVE_CONFIG)
+      y_freq_hz: 67.8
+      y_shaper: ZV  # shaper_type_y: zv, shaper_freq_y: 67.8
+    source: "GitHub FlashSavage/VZbot-config printer_data/config/printer.cfg L30-34 (commit 2ac139e8, 2025-03-02; docs/community_touchstones.md)"
     notes: >-
-      VzBot 330 in 2WD configuration with 6 mm GT2 and CF tube. Configs read 2026-11-30: the frequency
-      ranges span two machines. FlashSavage/VZbot-config sets ZV on both axes by hand (83.8 / 67.8 Hz,
-      commit 2ac139e8, 2025-03-02); ckvsoft/KlipperConfigs vz73 has a SAVE_CONFIG block with MZV on both
-      (82.4 / 58.2 Hz, saved between 2025-05-05 and 2026-10-19). The MZV types follow ckvsoft only, so no
-      firmware or recommendation is recorded for the row.
+      VzBoT 330 (printer.cfg header), 2WD, Klicky probe, ADXL345 on the Pi, max_accel 17900. The values are
+      hand-written in [input_shaper], so ZV is the owner's choice, not a recorded recommendation; commit
+      2ac139e8 replaced 2HUMP_EI 111.2 / MZV 68.6 Hz with them. Belts, X beam and toolhead are not stated
+      in the config and follow the VzBot 330 preset.
+
+  - id: vzbot_330_2wd_ckvsoft
+    name: VzBot 330 2WD, Tronxy X5SA conversion (ckvsoft vz73)
+    tier: 1
+    evidence: printer_cfg
+    firmware:
+      run_date: 2026-10-19  # 12b23d4aa2: first commit holding this SAVE_CONFIG block (the 2025-05-05 backup 2c3f74611b had EI 100.0 / EI 99.6). Firmware not stated
+    architecture: corexy
+    base_preset: vzbot_330_awd.yaml
+    overrides:
+      gantry:
+        drive_mode: 2wd  # printer.cfg has one [stepper_x] and one [stepper_y]; run_current 1.9 A as the preset
+    measured:
+      x_freq_hz: 82.4
+      x_shaper: MZV
+      x_recommended: MZV  # SAVE_CONFIG block (shaper_type_x = mzv, shaper_freq_x = 82.4): what SHAPER_CALIBRATE recommended
+      y_freq_hz: 58.2
+      y_shaper: MZV
+      y_recommended: MZV  # SAVE_CONFIG block (shaper_type_y = mzv, shaper_freq_y = 58.2)
+    source: "GitHub ckvsoft/KlipperConfigs VzBot330/vz73/printer.cfg SAVE_CONFIG L286-290 (commit 12b23d4aa2, 2026-10-19; docs/community_touchstones.md)"
+    notes: >-
+      README: 'VzBot 330 (tronxy x5sa)', Mellow Super Infinity V1.1, TMC2209. The same commit added a
+      Cartographer probe, so the run is between 2025-05-05 and 2026-10-19, on either side of Klipper's
+      2025-11-21 rule change. Frame, belts, X beam and toolhead are not stated and follow the VzBot 330 preset.
 
   - id: vzbot_235_awd_andersevenrud
     name: VzBot 235 AWD (andersevenrud)
@@ -611,19 +687,27 @@ machines:
           pretension_n: 35.0
     measured:
       x_freq_hz: 100.4
-      x_shaper: MZV
-      x_fits:  # read off the same graph (agent note in 20261128_adxl.json)
-        ZV: {freq_hz: 96.6}
-        MZV: {freq_hz: 100.4, max_accel_mm_s2: 29700}
+      x_shaper: MZV  # compared on the MZV fit, as before; Klipper recommended ZV
+      x_recommended: ZV  # legend 'Recommended shaper: ZV', calibration_data_x_20250406_031957 panel of nitehawkadxl.png, msg 1358390985343766608
+      x_fits:  # legend of the same panel
+        ZV: {freq_hz: 96.6, vibrations_pct: 0.4, smoothing: 0.02, max_accel_mm_s2: 36400}
+        MZV: {freq_hz: 100.4, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 29700}
+        EI: {freq_hz: 120.0, vibrations_pct: 0.0, smoothing: 0.03, max_accel_mm_s2: 26800}
+        2HUMP_EI: {freq_hz: 149.0, vibrations_pct: 0.0, smoothing: 0.03, max_accel_mm_s2: 24700}
+        3HUMP_EI: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.04, max_accel_mm_s2: 16400}
       x_max_accel_mm_s2: 29700
       y_freq_hz: 67.0
-      y_shaper: MZV
-      y_fits:  # read off the same graph (agent note in 20261128_adxl.json)
-        ZV: {freq_hz: 65.0}
-        MZV: {freq_hz: 67.0, max_accel_mm_s2: 13200}
+      y_shaper: MZV  # compared on the MZV fit, as before; Klipper recommended ZV
+      y_recommended: ZV  # legend 'Recommended shaper: ZV', calibration_data_y_20250406_031957 panel, msg 1358390985343766608
+      y_fits:  # legend of the same panel
+        ZV: {freq_hz: 65.0, vibrations_pct: 0.6, smoothing: 0.04, max_accel_mm_s2: 16500}
+        MZV: {freq_hz: 67.0, vibrations_pct: 0.0, smoothing: 0.05, max_accel_mm_s2: 13200}
+        EI: {freq_hz: 80.0, vibrations_pct: 0.0, smoothing: 0.05, max_accel_mm_s2: 11900}
+        2HUMP_EI: {freq_hz: 99.4, vibrations_pct: 0.0, smoothing: 0.06, max_accel_mm_s2: 11000}
+        3HUMP_EI: {freq_hz: 118.8, vibrations_pct: 0.0, smoothing: 0.06, max_accel_mm_s2: 10300}
       y_max_accel_mm_s2: 13200
     source: "Monolith Discord #Onewaynes Doomish 9mm AWD Trident (onewayne, 2025-04-06, msg 1358390985343766608)"
-    notes: "4040+2020 Doomish Trident, printed Monolith AWD 9 mm, 2020 X-beam; Klipper calibration_data 2025-04-06 (2 months before 4 mm Al panels added 2025-06-05): X MZV 100.4 Hz (ZV 96.6 Hz), Y MZV 67.0 Hz (ZV 65.0 Hz)."
+    notes: "4040+2020 Doomish Trident, printed Monolith AWD 9 mm, 2020 X-beam; Klipper calibration_data 2025-04-06 (2 months before 4 mm Al panels added 2025-06-05), processed with calibrate_shaper.py on the owner's PC: Klipper recommended ZV on both axes (X ZV 96.6 Hz, MZV 100.4; Y ZV 65.0 Hz, MZV 67.0), read from the graph legends 2026-11-30. The row keeps comparing the MZV fits."
 
   - id: dderg_vt300_awd_12mm
     name: dderg VT 300 AWD (4040, 12mm, K3Z SLM)
@@ -650,16 +734,26 @@ machines:
           supply_voltage_v: 48.0
     measured:
       x_freq_hz: 186.0
-      x_shaper: MZV
+      x_shaper: SMOOTH_MZV  # 'smooth_mzv @ 186 Hz (50k)', docs/monolith_discord_benchmarks.md section 4
       x_max_accel_mm_s2: 50000
       y_freq_hz: 122.0
-      y_shaper: ZV
+      y_shaper: ZV  # the source says 'smooth_zv @ 122 Hz (50k)'; compared with plain ZV because Kalico's own default smooth_zv fit on this PSD is 20.4 Hz (see notes)
       y_max_accel_mm_s2: 50000
     source: "Monolith Discord #monolith-builds (dderg; docs/monolith_discord_benchmarks.md)"
     notes: >-
-      4040 Trident 300 AWD, 12 mm belts, 48 V TMC5160Plus, K3Z SLM milled gantry. The types recorded here
-      as MZV / ZV are smooth_mzv / smooth_zv in docs/monolith_discord_benchmarks.md, Kalico smoothers that
-      PrintSim does not fit; the frequencies are compared with plain MZV / ZV fits.
+      4040 Trident 300 AWD, 12 mm belts, 48 V TMC5160Plus, K3Z SLM milled gantry. The source lists Kalico
+      smoothers (smooth_mzv / smooth_zv); until 2026-11-30 this row recorded both as plain MZV / ZV because
+      PrintSim did not fit smoothers. X is now compared with PrintSim's smooth_mzv fit under the kalico rule.
+      Y stays on plain ZV. PrintSim's smooth_zv fit on this row is 20.4 Hz (X 27.0 Hz) with max accel 0, and
+      that is Kalico's own result: Kalico main b24155fd's fit_shaper on the same PSD at scv 50 gives
+      20.4 / 27.0 Hz and max accel 0 too (a smoother tuned near 20 Hz filters a clean peak above ~95 Hz away;
+      at scv 50 the corner term alone exceeds Kalico's 0.12 mm target smoothing). A smooth_zv near 122 Hz
+      comes only from a run off Kalico's defaults: with any max_smoothing from 0.1 to 0.3, Kalico stops its
+      sweep early and returns 127.0 Hz on this PSD (PrintSim reproduces it with firmware.max_smoothing_mm);
+      or he set the value by hand. His run's max_smoothing is not known, so none is recorded: comparing
+      smooth_zv would score a guessed setting, not the machine, and plain ZV (128.4 Hz) stands in for a
+      smooth_zv near the peak. Both values are at 50k accel, so they read as what he set, not a recommendation; the original post
+      is not in the archive.
 
   - id: hvf_siboor_2020_before
     name: Siboor CoreXY 2020 X-Beam Baseline (HVFDesigns)
@@ -709,10 +803,10 @@ machines:
   - id: voron_24_300_a4t_yamisam
     name: Voron 2.4 300 Formbot Flying Gantry + A4T (yami_sam)
     tier: 1
-    evidence: printer_cfg
+    evidence: shaketune_graph  # inputshaper_20261027_195508_axis_X/Y.png, msgs 1564720443859144745 / 1564720500217872434
     firmware:
-      run_date: 2026-10-27  # msg 1564719998914789386: 'Input shaper in printer.cfg: EI, X 102.2 Hz / Y 54.4 Hz'
-      tool: shaketune  # v6 graphs in the same post
+      run_date: 2026-10-27  # graph headers 10/27/26 19:55:08 (X) / 19:58:15 (Y), posted 2026-10-27; firmware not stated
+      tool: shaketune  # v6.0.0 (graph corner)
     architecture: corexy
     base_preset: corexy_voron_style.yaml
     overrides:
@@ -729,14 +823,36 @@ machines:
         umbilical_type: can_umbilical
         z_probe_type: static_eddy
     measured:
-      x_freq_hz: 102.2
+      x_freq_hz: 101.0
       x_shaper: EI
-      x_max_accel_mm_s2: 19000
-      y_freq_hz: 54.4
-      y_shaper: EI
-      y_max_accel_mm_s2: 5500
-    source: "VORONDesign Discord #resonance (yami_sam, 2026-10-15; 20261126_adxl_benchmarks.json)"
-    notes: "Formbot V2.4 300 flying gantry, 2WD 6 mm Gates @ 2.2 PFMakes, CNC XOL carriage + A4T + Beacon."
+      x_recommended: EI  # S&T v6.0.0 legend 'For low vibrations: EI @ 101.0 Hz' (the firmware's line; 'For performance: MZV @ 80.6' is S&T's own), msg 1564720443859144745
+      x_fits:  # S&T v6.0.0 table on inputshaper_20261027_195508_axis_X.png, msg 1564720443859144745
+        ZV: {freq_hz: 83.2, vibrations_pct: 8.9, smoothing: 0.027, max_accel_mm_s2: 26630}
+        MZV: {freq_hz: 80.6, vibrations_pct: 3.0, smoothing: 0.033, max_accel_mm_s2: 18950}
+        EI: {freq_hz: 101.0, vibrations_pct: 2.2, smoothing: 0.033, max_accel_mm_s2: 18580}
+        2HUMP_EI: {freq_hz: 96.8, vibrations_pct: 0.0, smoothing: 0.060, max_accel_mm_s2: 10020}
+        3HUMP_EI: {freq_hz: 121.0, vibrations_pct: 0.0, smoothing: 0.060, max_accel_mm_s2: 10030}
+      x_peak_hz: 81.0  # Shake&Tune w0
+      x_damping_ratio: 0.036
+      x_max_accel_mm_s2: 18580
+      y_freq_hz: 53.8
+      y_shaper: EI  # compared on the EI fit, as the printer.cfg value was; the firmware recommended MZV
+      y_recommended: MZV  # S&T v6.0.0 legend 'Best shaper: MZV @ 43.8 Hz', msg 1564720500217872434
+      y_fits:  # S&T v6.0.0 table on inputshaper_20261027_195508_axis_Y.png, msg 1564720500217872434
+        ZV: {freq_hz: 44.6, vibrations_pct: 5.7, smoothing: 0.081, max_accel_mm_s2: 7700}
+        MZV: {freq_hz: 43.8, vibrations_pct: 0.3, smoothing: 0.107, max_accel_mm_s2: 5620}
+        EI: {freq_hz: 53.8, vibrations_pct: 0.0, smoothing: 0.114, max_accel_mm_s2: 5260}
+        2HUMP_EI: {freq_hz: 69.4, vibrations_pct: 0.0, smoothing: 0.117, max_accel_mm_s2: 5120}
+        3HUMP_EI: {freq_hz: 86.8, vibrations_pct: 0.0, smoothing: 0.119, max_accel_mm_s2: 5060}
+      y_peak_hz: 43.8  # Shake&Tune w0
+      y_damping_ratio: 0.074
+      y_max_accel_mm_s2: 5260
+    source: "VORONDesign Discord #voron_resonance_basic_help thread 'V2.4 300: want faster accels...' (yami_sam, 2026-10-27, msgs 1564719998914789386 / 1564720443859144745 / 1564720500217872434; 20261126_adxl_benchmarks.json)"
+    notes: >-
+      Formbot V2.4 300 flying gantry, 2WD 6 mm Gates @ 2.2 PFMakes, CNC XOL carriage + A4T + Beacon, Moons XY
+      motors @ 0.8 A (not modelled here). Until 2026-11-30 this row used the printer.cfg values in the
+      opening post (EI, X 102.2 Hz / Y 54.4 Hz), which differ from the same day's Shake&Tune v6 graphs
+      posted a minute later; it now uses the graphs (X EI 101.0, Y EI 53.8 Hz).
 
   - id: voron_24_300_tap_turtdev
     name: Voron 2.4 300 Flying Gantry + Tap (TurtDev V2-2891)
@@ -865,10 +981,10 @@ machines:
   - id: voron_24_350_cnctap_sb_bsmt
     name: Voron 2.4 350 + Vitalii CNC Tap + StealthBurner (bsmt)
     tier: 1
-    evidence: discord_report
+    evidence: shaketune_graph  # inputshaper_20241221_195949_X/Y.png, msg 1320123565785223288
     firmware:
-      run_date: 2024-12-21  # thread 1320123565785223288
-      tool: shaketune
+      run_date: 2024-12-21  # graph header 12/21/24 19:59:49, posted 2024-12-21 (thread 1320123565785223288); firmware not stated
+      tool: shaketune  # v4.1.0-1-g66f5e32 (graph corner)
     architecture: corexy
     base_preset: corexy_voron_style.yaml
     overrides:
@@ -892,9 +1008,27 @@ machines:
     measured:
       x_freq_hz: 49.8
       x_shaper: MZV
+      x_recommended: MZV  # S&T v4 single legend line 'Recommended performance shaper: MZV @ 49.8 Hz' (the firmware's pick), msg 1320123565785223288
+      x_fits:  # legend of inputshaper_20241221_195949_X.png, msg 1320123565785223288
+        ZV: {freq_hz: 50.4, vibrations_pct: 5.8, smoothing: 0.06, max_accel_mm_s2: 9800}
+        MZV: {freq_hz: 49.8, vibrations_pct: 0.9, smoothing: 0.08, max_accel_mm_s2: 7200}
+        EI: {freq_hz: 60.2, vibrations_pct: 0.0, smoothing: 0.09, max_accel_mm_s2: 6700}
+        2HUMP_EI: {freq_hz: 77.8, vibrations_pct: 0.0, smoothing: 0.09, max_accel_mm_s2: 6600}
+        3HUMP_EI: {freq_hz: 96.2, vibrations_pct: 0.0, smoothing: 0.09, max_accel_mm_s2: 6500}
+      x_peak_hz: 50.1  # Shake&Tune w0
+      x_damping_ratio: 0.050
       x_max_accel_mm_s2: 7200
       y_freq_hz: 36.0
-      y_shaper: RAW
+      y_shaper: RAW  # compared on the w0 peak, as before
+      y_recommended: 2HUMP_EI  # S&T v4 single legend line 'Recommended performance shaper: 2HUMP_EI @ 39.2 Hz', msg 1320123565785223288
+      y_fits:  # legend of inputshaper_20241221_195949_Y.png, msg 1320123565785223288
+        ZV: {freq_hz: 38.8, vibrations_pct: 29.4, smoothing: 0.11, max_accel_mm_s2: 5900}
+        MZV: {freq_hz: 31.6, vibrations_pct: 10.6, smoothing: 0.20, max_accel_mm_s2: 2900}
+        EI: {freq_hz: 40.2, vibrations_pct: 10.7, smoothing: 0.20, max_accel_mm_s2: 3000}
+        2HUMP_EI: {freq_hz: 39.2, vibrations_pct: 2.5, smoothing: 0.35, max_accel_mm_s2: 1600}
+        3HUMP_EI: {freq_hz: 48.0, vibrations_pct: 2.7, smoothing: 0.36, max_accel_mm_s2: 1500}
+      y_peak_hz: 36.0  # Shake&Tune w0
+      y_damping_ratio: 0.093
       y_max_accel_mm_s2: 2900
     source: "VORONDesign Discord #voron_resonance_basic_help (bsmt, 2024-12-21, thread 1320123565785223288)"
     notes: "Voron 2.4 350 flying gantry, Vitalii CNC Tap, Rama idlers, pin mod, GE5C Z-joints, 108 Hz cold belts, cable chains; Shake&Tune X w0=50.1 Hz (MZV 49.8 Hz, Peak 2 @ 131 Hz Tap mode), Y w0=36.0 Hz."
@@ -902,10 +1036,10 @@ machines:
   - id: voron_24_350_cnctap_xol_bsmt
     name: Voron 2.4 350 + Vitalii CNC Tap + XOL Umbilical (bsmt)
     tier: 1
-    evidence: discord_report
+    evidence: shaketune_graph  # inputshaper_20250828_020901_X/Y.png, msg 1410449166915600456
     firmware:
-      run_date: 2025-08-28  # msg 1410449166915600456
-      tool: shaketune
+      run_date: 2025-08-28  # graph header 08/28/25 02:09:01, posted 2025-08-28 (msg 1410449166915600456); firmware not stated
+      tool: shaketune  # v4.1.0-1-g66f5e32 (graph corner)
     architecture: corexy
     base_preset: corexy_voron_style.yaml
     overrides:
@@ -932,9 +1066,27 @@ machines:
     measured:
       x_freq_hz: 55.4
       x_shaper: MZV
+      x_recommended: MZV  # S&T v4 single legend line 'Recommended performance shaper: MZV @ 55.4 Hz', msg 1410449166915600456
+      x_fits:  # legend of inputshaper_20250828_020901_X.png, msg 1410449166915600456
+        ZV: {freq_hz: 56.4, vibrations_pct: 6.5, smoothing: 0.05, max_accel_mm_s2: 12300}
+        MZV: {freq_hz: 55.4, vibrations_pct: 1.0, smoothing: 0.07, max_accel_mm_s2: 9000}
+        EI: {freq_hz: 67.0, vibrations_pct: 0.0, smoothing: 0.07, max_accel_mm_s2: 8200}
+        2HUMP_EI: {freq_hz: 87.2, vibrations_pct: 0.0, smoothing: 0.07, max_accel_mm_s2: 8300}
+        3HUMP_EI: {freq_hz: 108.2, vibrations_pct: 0.0, smoothing: 0.07, max_accel_mm_s2: 8300}
+      x_peak_hz: 55.3  # Shake&Tune w0
+      x_damping_ratio: 0.046
       x_max_accel_mm_s2: 9000
       y_freq_hz: 38.0
       y_shaper: MZV
+      y_recommended: MZV  # S&T v4 single legend line 'Recommended performance shaper: MZV @ 38.0 Hz', msg 1410449166915600456
+      y_fits:  # legend of inputshaper_20250828_020901_Y.png, msg 1410449166915600456
+        ZV: {freq_hz: 53.6, vibrations_pct: 25.9, smoothing: 0.06, max_accel_mm_s2: 11100}
+        MZV: {freq_hz: 38.0, vibrations_pct: 1.0, smoothing: 0.14, max_accel_mm_s2: 4200}
+        EI: {freq_hz: 48.0, vibrations_pct: 3.4, smoothing: 0.14, max_accel_mm_s2: 4200}
+        2HUMP_EI: {freq_hz: 55.8, vibrations_pct: 0.0, smoothing: 0.18, max_accel_mm_s2: 3400}
+        3HUMP_EI: {freq_hz: 68.8, vibrations_pct: 0.0, smoothing: 0.18, max_accel_mm_s2: 3400}
+      y_peak_hz: 37.9  # Shake&Tune w0
+      y_damping_ratio: 0.061
       y_max_accel_mm_s2: 4200
     source: "VORONDesign Discord #voron_resonance_basic_help (bsmt, 2025-08-28, msg 1410449166915600456)"
     notes: "Same Voron 2.4 350 + Vitalii CNC Tap + untouched 108 Hz belts, swapped StealthBurner + drag chains -> XOL + rear umbilical; Shake&Tune X w0=55.3 Hz (MZV 55.4 Hz, Peak 2 @ 131 Hz Tap mode), Y w0=37.9 Hz (MZV 38.0 Hz)."
@@ -1133,6 +1285,7 @@ machines:
     firmware:
       name: klipper  # Klipper graphs; his V2 (this testbed) went back to vanilla Klipper after a Kalico try (msg 1421101240527618089)
       run_date: 2025-07-05
+      max_shaper_freq_hz: 200  # EI, 2HUMP_EI and 3HUMP_EI pinned at 199.8 Hz on X (msg 1426228951801663611)
     architecture: corexy
     base_preset: cw_fixed_gantry_300.yaml
     overrides:
@@ -1152,15 +1305,25 @@ machines:
     measured:
       x_freq_hz: 182.2
       x_shaper: MZV
-      x_fits:  # every fit read off the same graph
-        ZV: {freq_hz: 181.6}
-        MZV: {freq_hz: 182.2}
+      x_recommended: MZV  # legend 'Recommended shaper: MZV', 'SLM MGN12H' resonances_x_20250705_142423 panel of SLM_vs_CNC_XY_joints.png, msg 1426228951801663611
+      x_fits:  # legend of the same panel
+        ZV: {freq_hz: 181.6, vibrations_pct: 1.6, smoothing: 0.01, max_accel_mm_s2: 128500}
+        MZV: {freq_hz: 182.2, vibrations_pct: 0.0, smoothing: 0.01, max_accel_mm_s2: 97800}
+        EI: {freq_hz: 199.8, vibrations_pct: 0.0, smoothing: 0.01, max_accel_mm_s2: 74400}
+        2HUMP_EI: {freq_hz: 199.8, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 44400}
+        3HUMP_EI: {freq_hz: 199.8, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 29200}
+      x_max_accel_mm_s2: 97800
       y_freq_hz: 117.4
       y_shaper: MZV
-      y_fits:  # every fit read off the same graph
-        ZV: {freq_hz: 116.0}
-        MZV: {freq_hz: 117.4}
-    source: "Monolith Discord #updates (CloakedWayne, 2025-07-05; 20261126_cw_belt_awd_2wd_current_sweep.json)"
+      y_recommended: MZV  # legend 'Recommended shaper: MZV', 'SLM MGN12H' resonances_y_20250705_131204 panel, msg 1426228951801663611
+      y_fits:  # legend of the same panel
+        ZV: {freq_hz: 116.0, vibrations_pct: 1.3, smoothing: 0.02, max_accel_mm_s2: 52400}
+        MZV: {freq_hz: 117.4, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 40600}
+        EI: {freq_hz: 140.0, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 36500}
+        2HUMP_EI: {freq_hz: 174.6, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 33900}
+        3HUMP_EI: {freq_hz: 199.8, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 29200}
+      y_max_accel_mm_s2: 40600
+    source: "Monolith Discord #updates (CloakedWayne, graphs 2025-07-05, posted 2025-10-10, msg 1426228951801663611; 20261126_cw_belt_awd_2wd_current_sweep.json)"
     notes: "Same 300 mm Monolith AWD testbed with SLM MGN12H XY-joints vs LDO CNC MGN9H."
 
   - id: cw_belt_shootout_epdm_fg
@@ -1538,19 +1701,19 @@ controlled_sweeps:
 
   - id: vzbot_330_awd_vs_2wd_x
     name: "VzBot 330: AWD (techyg) vs 2WD (X-axis)"
-    baseline_machine: vzbot_330_2wd_community
+    baseline_machine: vzbot_330_2wd_ckvsoft
     variant_machine: vzbot_330_awd_techyg
     axis: X
-    measured_ratio: 1.292  # 107.4 / 83.1 MZV
-    source: "VzBot 330 community Klipper configs"
+    measured_ratio: 1.303  # 107.4 / 82.4 MZV (both SAVE_CONFIG recommendations); was 107.4 / 83.1, the two-machine average
+    source: "VzBot 330 community Klipper configs (two different machines, not a same-machine A/B)"
 
   - id: vzbot_330_awd_vs_2wd_y
     name: "VzBot 330: AWD (techyg) vs 2WD (Y-axis)"
-    baseline_machine: vzbot_330_2wd_community
+    baseline_machine: vzbot_330_2wd_ckvsoft
     variant_machine: vzbot_330_awd_techyg
     axis: Y
-    measured_ratio: 1.206  # 76.0 / 63.0 MZV
-    source: "VzBot 330 community Klipper configs"
+    measured_ratio: 1.306  # 76.0 / 58.2 MZV (both SAVE_CONFIG recommendations); was 76.0 / 63.0, the two-machine average
+    source: "VzBot 330 community Klipper configs (two different machines, not a same-machine A/B)"
 
   - id: ratrig_300_vs_400_x
     name: "RatRig V-Core 3.1: 300 mm vs 400 mm span (X-axis)"

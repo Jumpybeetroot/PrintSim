@@ -1388,8 +1388,12 @@ def kalico_test_freqs(name: str, step_hz: float = KALICO_TEST_FREQ_STEP_HZ) -> n
     """Kalico ``fit_shaper``'s test frequencies (``firmware_test_freqs``), used for its smoothers.
 
     A smoother is a low-pass filter, so a low frequency that filters the whole resonance away can
-    leave the least vibration (Kalico fits smooth_zv near 20 Hz on a clean 120 Hz peak). The grid
-    around the peak that the other shapers use would miss that, so smoothers get Kalico's whole grid.
+    leave the least vibration. The grid around the peak that the other shapers use would miss that,
+    so smoothers get Kalico's whole grid. This is not a fault: Kalico's own ``fit_shaper`` puts
+    smooth_zv at 20.2 / 20.8 / 27.0 Hz on clean 120 / 125 / 178 Hz peaks (zeta 0.05), and at a high
+    ``square_corner_velocity`` its max accel there is 0 (``KALICO_REFERENCE``). On a clean zeta 0.05
+    peak smooth_zv's fit stays on the peak up to about 92 Hz and drops to the grid floor from about
+    96 Hz. Kalico's ``max_smoothing`` (``max_smoothing_mm``) stops the sweep before it gets there.
     """
     return firmware_test_freqs(name, step_hz)
 
