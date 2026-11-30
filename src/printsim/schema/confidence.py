@@ -25,8 +25,8 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
             "basis": (
                 "Official Voron Stealthburner_CW2.5_Assembly.step exact solid volume rollup (198 cm³ ABS ~158 g) "
                 "+ PrintDB datasheets (54 g MGN12H, 85 g LDO-36STH20, 27 g 5015, 15 g 4010) = 398 g on-rail excl. "
-                "hotend (444 g w/ Dragon HF, matching Voron 433-450 g on-rail weigh-ins); CAD CoG [0, -24, +16] mm, "
-                "nozzle [0, -34, -60] mm."
+                "hotend (444 g w/ Dragon HF, matching Voron 433-450 g on-rail weigh-ins); CAD CoG [0, -42, +16] mm, "
+                "nozzle [0, -52, -51] mm from the X-beam centreline."
             ),
             "caveat": (
                 "Wiring harness/CAN toolboard mass, LED strip, and extruder motor variants shift real mass by ±12 g. "
@@ -61,8 +61,8 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
             "basis": (
                 "Official Xol Toolhead Assembly Guide 20240615.step exact solid volume rollup (60.4 cm³ ASA ~51 g) "
                 "+ PrintDB datasheets (54 g MGN12H, 115 g Sherpa Mini, 30 g 2×4010, 6.4 g 2510) = 278 g on-rail excl. "
-                "hotend (328 g w/ Rapido HF; 274 g off-rail vs AHI ~260 g bare); exact CAD nozzle [0, -29, -49.5] mm, "
-                "CoG [0, -18, +10] mm."
+                "hotend (328 g w/ Rapido HF; 274 g off-rail vs AHI ~260 g bare); exact CAD nozzle [0, -47, -49.5] mm, "
+                "CoG [0, -36, +10] mm from the X-beam centreline."
             ),
             "caveat": (
                 "Optional EBB36/SHT36 toolboard, 17 mm vs 20 mm pancake motor, and UHF hotend swap shift mass/CoG by ±15 g / ±3 mm. "
@@ -81,7 +81,7 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "Official A4T Cowling (47.3 cm³) + Dragon HE Duct (4.9 cm³) + Xol Carriage (19.55 cm³) STEP CAD "
                 "(71.8 cm³ total, ~60 g ASA) + PrintDB datasheets (54 g MGN12H, ~134 g WW-BMG/WWG2, 30 g 2×4010, "
                 "6.4 g Delta 2510, 3.3 g Beacon) = 298 g on-rail excl. hotend (344 g w/ Dragon HF; 290 g off-rail); "
-                "CoG [0, -19, +8] mm, nozzle [0, -28, -50] mm."
+                "CoG [0, -37, +8] mm, nozzle [0, -46, -50] mm from the X-beam centreline."
             ),
             "caveat": (
                 "WW-BMG (~125 g) vs WWG2 (~150 g) and ASA vs PPA-CF (+7 g) shift dressed mass by ±15 g."
@@ -92,7 +92,8 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
             "basis": (
                 "Official Dragon_Burner_v0.2_v8.step solid volumes (27.7 cm³ core + ~18 cm³ MGN12H carriage = 37.5 g ABS) "
                 "+ PrintDB datasheets (54 g MGN12H, 135 g Orbiter v2.0, 24 g 2×4010, 8 g 3010) = 272 g on-rail excl. "
-                "hotend (318 g w/ Dragon HF; 264 g off-rail matching community 253-272 g weigh-ins); CoG [0, -14, +4.5] mm. "
+                "hotend (318 g w/ Dragon HF; 264 g off-rail matching community 253-272 g weigh-ins); CoG [0, -37, +4.5] mm "
+                "from the X-beam centreline. "
                 "CAD CMS: one fused Tet4 body with its print structure (Voron default settings per the README, build "
                 "directions assumed), 39.0 g printed chassis; X-carriage a reconstructed plate clear of the MGN12H block."
             ),
@@ -106,8 +107,9 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
             "basis": (
                 "Official Archetype Public CAD STEP.step (Breakneck v24: 81.5 cm³ printed core/duct/rear micro-Bowden "
                 "bar ~68.4 g) + PrintDB datasheets (54 g MGN12H, 105 g Sherpa Micro, 6.4 g 2510 heatsink fan, 3.3 g "
-                "Beacon) = 248 g on-rail excl. hotend (344 g w/ Goliath Air, 298 g w/ Rapido HF); exact CAD nozzle "
-                "Y=-21 mm, Z=-64 mm UHF (-74 mm Goliath), CoG [0, -15.5, +12] mm."
+                "Beacon) = 248 g on-rail excl. hotend (344 g w/ Goliath Air, 298 g w/ Rapido HF); CAD nozzle "
+                "[0, -45, -57.5] mm for every long hotend (the long Breakneck duct and Beacon set it, measured in "
+                "the STEP), CoG [0, -38.5, +12] mm, both from the X-beam centreline."
             ),
             "caveat": (
                 "19 mm corrugated CPAP hose dynamic mass/stiffness and Sherpa Micro vs VZ-Hextrudort/Orbiter 2 swaps (+25-30 g) are lumped. "
@@ -150,7 +152,7 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "steel shanks on rigid carriage and hotend bodies, no factor or pre-scale (7,229 X / 3,708 Y N/mm "
                 "at the hotend seat in Al 6061-T6/AlSi10Mg; scales to Ti-6Al-4V or polymers by E ratio): "
                 "Main_Body (~56.5 g SLM Al), integrated 6× M3 Ø18 mm PCD Chube conduction mount at "
-                "Port 1 [0, -12.76, +27.50] mm, LDO MGN12H (48.3 g), Monolith SLM belt clamp (6.6 g Al / "
+                "Port 1 [0, -12.76, +27.50] mm from the carriage seat face, LDO MGN12H (48.3 g), Monolith SLM belt clamp (6.6 g Al / "
                 "19.7 g 316L SS), Beacon RevH, and ECAS/screws = 135 g on-rail excl. hotend (-38.5 mm nozzle drop)."
             ),
             "caveat": (
@@ -281,7 +283,8 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "Belt Plate Rev1 6.87 g Al / 19.97 g Steel, Titanium Sherpa Micro extruder plate 3.62 g) "
                 "+ GOM Scan 1 MV200 pre-machine metrology report (Aire Fuego GS1, <=20 µm contact-face "
                 "deviation, 50.67 mm mount-to-duct height) + 241.9k-elem Tet4 Craig-Bampton CMS "
-                "(42,319 X / 127,968 Y / 21,366 Z N/mm at Port 1 [-0.32, -19.93, +2.28] mm; "
+                "(42,319 X / 127,968 Y / 21,366 Z N/mm at Port 1 [-0.32, -19.93, +2.28] mm "
+                "from the carriage seat face; "
                 "1,540 X / 748 Y N/mm, 1,007 N/mm harmonic projected at 66 mm Chube/Tricorn nozzle tip; "
                 "scales across AlSi10Mg / Ti-6Al-4V / 316L / 17-4PH by E ratio). Dressed baseline 262 g "
                 "on-rail excl. hotend (94.2 g 3-part CAD + 48.3 g LDO MGN12H + 105 g Sherpa Micro w/ pancake + "

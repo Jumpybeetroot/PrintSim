@@ -23,6 +23,7 @@ from printsim.engine import (
 )
 from printsim.engine.evaluator import verify_printer_deep
 from printsim.fea.adxl_calibration import calibrate_printer_against_adxl, fit_printer_to_adxl
+from printsim.fea.kalico_features import kalico_feature_status_payload
 from printsim.fea.solid_fem import (
     solve_preset_part_fea,
     solve_solid_voxel_fea,
@@ -235,10 +236,19 @@ def build_catalog_payload() -> dict[str, Any]:
             {"id": "2hump_ei", "name": "2HUMP_EI (Two-Hump EI)", "short_name": "2HUMP_EI"},
             {"id": "3hump_ei", "name": "3HUMP_EI (Three-Hump EI)", "short_name": "3HUMP_EI"},
             {"id": "zvdd", "name": "ZVDD (Zero Vibration Double-Derivative)", "short_name": "ZVDD"},
-            {"id": "smooth_zv", "name": "SMOOTH_ZV (Kalico C1/C2 Smooth ZV)", "short_name": "SMOOTH_ZV"},
-            {"id": "smooth_ei", "name": "SMOOTH_EI (Kalico C1/C2 Smooth EI)", "short_name": "SMOOTH_EI"},
-            {"id": "smooth_flatness", "name": "SMOOTH_FLATNESS (Kalico Exact Flatness Bell)", "short_name": "SMOOTH_FLATNESS"},
+            {"id": "smooth_zv", "name": "SMOOTH_ZV (PrintSim sin² approximation of a smooth ZV)", "short_name": "SMOOTH_ZV"},
+            {"id": "smooth_ei", "name": "SMOOTH_EI (PrintSim sin² approximation of a smooth EI)", "short_name": "SMOOTH_EI"},
+            {"id": "smooth_flatness", "name": "SMOOTH_FLATNESS (Kalico single-zero inverse-model smoother, not robust)", "short_name": "SMOOTH_FLATNESS"},
+            {"id": "smooth_flatness_zvd", "name": "SMOOTH_FLATNESS_ZVD (Kalico double-zero inverse-model smoother)", "short_name": "SMOOTH_FLATNESS_ZVD"},
+            {"id": "smooth_flatness_ei", "name": "SMOOTH_FLATNESS_EI (Kalico split-zero inverse-model smoother)", "short_name": "SMOOTH_FLATNESS_EI"},
+            {"id": "kalico_smooth_zv", "name": "smooth_zv (Kalico polynomial smoother)", "short_name": "smooth_zv"},
+            {"id": "kalico_smooth_mzv", "name": "smooth_mzv (Kalico polynomial smoother)", "short_name": "smooth_mzv"},
+            {"id": "kalico_smooth_ei", "name": "smooth_ei (Kalico polynomial smoother)", "short_name": "smooth_ei"},
+            {"id": "kalico_smooth_2hump_ei", "name": "smooth_2hump_ei (Kalico polynomial smoother)", "short_name": "smooth_2hump_ei"},
+            {"id": "kalico_smooth_zvd_ei", "name": "smooth_zvd_ei (Kalico polynomial smoother)", "short_name": "smooth_zvd_ei"},
+            {"id": "kalico_smooth_si", "name": "smooth_si (Kalico polynomial smoother)", "short_name": "smooth_si"},
         ],
+        "kalico_features": kalico_feature_status_payload(),
         "part_presets": [
             {"id": "corner_gusset", "name": "40mm L-Corner Gusset Bracket"},
             {"id": "xy_motor_mount", "name": "CoreXY NEMA17 Motor Mount Plate"},

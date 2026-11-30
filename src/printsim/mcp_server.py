@@ -23,6 +23,7 @@ from printsim.fea.adxl_calibration import (
     shaper_readiness_from_csv,
 )
 from printsim.fea.bracket_designer import design_and_evaluate_bracket
+from printsim.fea.kalico_features import kalico_feature_status_payload
 from printsim.fea.solid_fem import solve_preset_part_fea, solve_solid_voxel_fea, voxelize_stl_file
 from printsim.fea.superelement import condense_parametric_bracket
 from printsim.fea.tet_fem import solve_preset_tet_fea, solve_step_tet_fea
@@ -650,8 +651,9 @@ TOOLS_SCHEMA = [
             "Read one axis's Klipper/Kalico resonances CSV (or raw ADXL345 log) the way SHAPER_CALIBRATE "
             "does, report the shaper the chosen firmware recommends, and say what stands between the graph "
             "and ZV: each peak's share of ZV's leftover vibration, whether ZV wins without it, main-peak "
-            "width against ZV's limit, and ordered causes and fixes. Firmware: klipper (since Oct 2025, "
-            "almost never auto-picks ZV), klipper_legacy, or kalico (no plain ZV in its automatic list)."
+            "width against ZV's limit, and ordered causes and fixes. Firmware: klipper (since Nov 2025, "
+            "almost never auto-picks ZV), klipper_legacy, or kalico (its polynomial smoothers first, then "
+            "MZV / EI / 2HUMP_EI; no plain ZV)."
         ),
         "inputSchema": {
             "type": "object",
@@ -823,7 +825,16 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 "smooth_zv",
                 "smooth_ei",
                 "smooth_flatness",
+                "smooth_flatness_zvd",
+                "smooth_flatness_ei",
+                "kalico_smooth_zv",
+                "kalico_smooth_mzv",
+                "kalico_smooth_ei",
+                "kalico_smooth_2hump_ei",
+                "kalico_smooth_zvd_ei",
+                "kalico_smooth_si",
             ],
+            "kalico_features": kalico_feature_status_payload(),
             "part_presets": ["corner_gusset", "xy_motor_mount", "toolhead_carriage", "cantilever_bar"],
             "presets": _list_preset_ids(),
             "presets_by_status": {

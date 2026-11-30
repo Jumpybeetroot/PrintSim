@@ -431,7 +431,7 @@ def shaper_readiness_cmd(
     spec_path: Optional[Path] = typer.Option(None, "--spec", exists=True, help="Check a printer spec's simulated graphs instead"),
     axis: Optional[str] = typer.Option(None, "--axis", help="Axis of every CSV (X or Y); default: guessed from each file name"),
     firmware: Optional[str] = typer.Option(
-        None, "--firmware", help="klipper (since Oct 2025), klipper_legacy or kalico; default: the spec's, else klipper"
+        None, "--firmware", help="klipper (since Nov 2025), klipper_legacy or kalico; default: the spec's, else klipper"
     ),
     scv: float = typer.Option(5.0, "--scv", min=0.1, help="square_corner_velocity (mm/s) for CSV checks"),
     json_out: bool = typer.Option(False, "--json", help="Emit machine-readable JSON"),
@@ -2060,6 +2060,19 @@ def shaper_benchmark_cmd(
     no_sweeps: bool = typer.Option(
         False, "--no-sweeps", help="Skip controlled same-machine A/B sweep table"
     ),
+    evidence: Optional[list[str]] = typer.Option(
+        None,
+        "--evidence",
+        "-e",
+        help="Filter to rows whose numbers came from this source kind (raw_csv, klipper_graph, "
+        "klipper_console, shaketune_graph, discord_report, printer_cfg, community_consensus)",
+    ),
+    gold: bool = typer.Option(False, "--gold", help="Only gold-standard machines"),
+    gold_audit: bool = typer.Option(
+        False,
+        "--gold-audit",
+        help="List what each machine still lacks to count as gold standard, without running physics",
+    ),
     save: Optional[Path] = typer.Option(
         None, "--save", help="Save JSON benchmark snapshot to this path for later before/after diffs"
     ),
@@ -2077,9 +2090,38 @@ def shaper_benchmark_cmd(
     """Test PrintSim against the curated suite of known real machines with shaper data."""
     from printsim.kb.shaper_benchmarks import (
         compare_benchmark_reports,
+        gold_readiness,
+        load_shaper_benchmarks,
         run_shaper_benchmarks,
         save_benchmark_report,
     )
+
+    if gold_audit:
+        entries = load_shaper_benchmarks(manifest).get("machines", [])
+        audit = [
+            {
+                "id": str(e["id"]),
+                "evidence": str(e.get("evidence") or "unset"),
+                "gold": e.get("gold") is True,
+                "missing": gold_readiness(e),
+            }
+            for e in entries
+            if (not machine or str(e["id"]) in machine)
+        ]
+        if json_out:
+            print(json.dumps(audit, indent=2))
+            return
+        atbl = Table(title="Gold-standard checklist", show_header=True, header_style="bold magenta")
+        atbl.add_column("Machine")
+        atbl.add_column("Evidence")
+        atbl.add_column("Missing", overflow="fold")
+        for a in sorted(audit, key=lambda a: len(a["missing"])):
+            status = "[green]GOLD[/green]" if a["gold"] else (
+                "[yellow]ready, set gold: true[/yellow]" if not a["missing"] else "; ".join(a["missing"])
+            )
+            atbl.add_row(a["id"], a["evidence"], status)
+        console.print(atbl)
+        return
 
     rep = run_shaper_benchmarks(
         manifest_path=manifest,
@@ -2087,6 +2129,8 @@ def shaper_benchmark_cmd(
         architectures=arch or None,
         machine_ids=machine or None,
         include_sweeps=not no_sweeps,
+        evidence=evidence or None,
+        gold_only=gold,
     )
 
     if save is not None:
@@ -2117,6 +2161,18 @@ def shaper_benchmark_cmd(
             baseline["summary"].get("sweeps_evaluated", 0)
         ):
             regression.append(f"controlled sweeps matching direction fell from {base_dir} to {now_dir}")
+        # Gold rows are gated on their own: a handful of trusted machines must not get worse just
+        # because the much larger set of less certain rows got better.
+        base_gold = baseline["summary"].get("gold") or {}
+        now_gold = rep["summary"].get("gold") or {}
+        for key, label in (("overall_mape_pct", "gold MAPE"), ("fit_mape_pct", "gold all-fit MAPE")):
+            b, n = base_gold.get(key), now_gold.get(key)
+            same_set = base_gold.get("machines_evaluated") == now_gold.get("machines_evaluated")
+            if b is not None and n is not None and same_set and float(n) - float(b) > max_regression_pp:
+                regression.append(
+                    f"{label} {float(b):.2f} % -> {float(n):.2f} % (+{float(n) - float(b):.2f} pp, "
+                    f"limit +{max_regression_pp:g} pp)"
+                )
         rep["regression"] = {"failed": bool(regression), "reasons": regression}
 
     if json_out:
@@ -2153,6 +2209,31 @@ def shaper_benchmark_cmd(
             f"Overall MAPE [bold yellow]{s_t2['overall_mape_pct']}%[/bold yellow] "
             f"(X: {s_t2['x_mape_pct']}% | Y: {s_t2['y_mape_pct']}%)"
         )
+    s_gold = rep["summary"]["gold"]
+    if s_gold["machines_evaluated"] > 0:
+        # rows whose firmware rule is known were evaluated under it, so these compare like with like
+        known = [v for k, v in s_gold["type_agreement"].items() if k in ("klipper_pre_2025_10", "klipper_post_2025_10", "kalico")]
+        agree = {"axes": sum(v["axes"] for v in known), "matching": sum(v["matching"] for v in known)}
+        summary_lines.append(
+            f"Gold Standard ({s_gold['machines_evaluated']} machines): "
+            f"recommended-shaper MAPE [bold green]{s_gold['overall_mape_pct']}%[/bold green] | "
+            f"all {s_gold['fits_evaluated']} fitted shapers: {s_gold['fit_mape_pct']}% | "
+            f"shaper pick (firmware rule known): {agree['matching']}/{agree['axes']}"
+        )
+    else:
+        summary_lines.append(
+            "Gold Standard: [dim]no machines yet (printsim shaper-benchmark --gold-audit)[/dim]"
+        )
+    by_ev = rep["summary"].get("by_evidence") or {}
+    if by_ev:
+        summary_lines.append(
+            "By source: "
+            + " | ".join(
+                f"{kind} {v['overall_mape_pct']}% ({v['axes_evaluated']} axes)"
+                for kind, v in by_ev.items()
+                if v["axes_evaluated"]
+            )
+        )
     if sw_eval > 0:
         summary_lines.append(
             f"Controlled A/B Sweeps: {sw_dir}/{sw_eval} direction match | "
@@ -2173,6 +2254,7 @@ def shaper_benchmark_cmd(
     tbl = Table(show_header=True, header_style="bold magenta")
     tbl.add_column("T", justify="center")
     tbl.add_column("Machine")
+    tbl.add_column("Source")
     tbl.add_column("Shaper X/Y")
     tbl.add_column("Meas X", justify="right")
     tbl.add_column("Pred X", justify="right")
@@ -2185,8 +2267,9 @@ def shaper_benchmark_cmd(
         sx = r["x_shaper"] or "-"
         sy = r["y_shaper"] or "-"
         tbl.add_row(
-            str(r["tier"]),
+            "G" if r.get("gold") else str(r["tier"]),
             str(r["name"]),
+            str(r.get("evidence", "")),
             f"{sx}/{sy}",
             f"{r['measured_x_hz']:.1f}" if r["measured_x_hz"] is not None else "-",
             f"{r['predicted_x_hz']:.1f}" if r["measured_x_hz"] is not None else "-",
@@ -2261,6 +2344,49 @@ def shaper_benchmark_cmd(
                 console.print(f"[bold red]REGRESSION[/bold red] {reason}")
             raise typer.Exit(code=1)
         console.print(f"[bold green]No regression[/bold green] against the baseline (limit +{max_regression_pp:g} pp)")
+
+
+@app.command("parse-shaper-output")
+def parse_shaper_output_cmd(
+    path: Path = typer.Argument(
+        ...,
+        exists=True,
+        help="Text file with pasted SHAPER_CALIBRATE console output or graph legend lines, "
+        "or a calibration_data_*.csv",
+    ),
+    axis: Optional[str] = typer.Option(
+        None, "--axis", help="x or y, for text with no '... for x axis' header (a single graph legend)"
+    ),
+    json_out: bool = typer.Option(False, "--json", help="Emit JSON instead of YAML"),
+) -> None:
+    """Turn Klipper / Kalico shaper output into the measured: fields of a benchmark row.
+
+    Prints every fitted shaper (frequency, vibrations, smoothing, max accel) and the recommended
+    one, ready to paste under ``measured:`` in data/touchstones/shaper_benchmarks.yaml.
+    """
+    import yaml
+
+    from printsim.kb.klipper_output import (
+        fits_to_benchmark_yaml,
+        parse_klipper_calibration_csv,
+        parse_klipper_shaper_output,
+    )
+
+    ax = axis.lower() if axis else None
+    if path.suffix.lower() == ".csv":
+        parsed = parse_klipper_calibration_csv(path, axis=ax)
+    else:
+        parsed = parse_klipper_shaper_output(path.read_text(encoding="utf-8", errors="replace"), axis=ax)
+    measured = fits_to_benchmark_yaml(parsed)
+    if not measured:
+        console.print("[red]No fitted shapers or recommendation found in the file.[/red]")
+        raise typer.Exit(code=1)
+    if "?_fits" in measured or "?_freq_hz" in measured:
+        console.print("[yellow]No axis header found: pass --axis x or --axis y.[/yellow]")
+    if json_out:
+        print(json.dumps(measured, indent=2))
+        return
+    print(yaml.safe_dump({"measured": measured}, sort_keys=False, default_flow_style=None).rstrip())
 
 
 if __name__ == "__main__":

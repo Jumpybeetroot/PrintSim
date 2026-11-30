@@ -346,6 +346,38 @@ def _install_mock_cad_registry(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
     monkeypatch.setitem(sys.modules, "printsim.cad_assets.registry", mod)
 
 
+def test_no_module_level_cad_registry_imports_outside_cad_assets() -> None:
+    """The mock registry above must not outlive its test (docs/CAD_AND_FEA_PITFALLS.md §2D).
+
+    ``_install_mock_cad_registry`` swaps ``printsim.cad_assets`` in ``sys.modules`` and the
+    monkeypatch undoes that afterwards. A module that imports registry names at module level
+    and is first imported while the mock is installed (``builder.py`` loads several builder
+    modules lazily) would keep the mock for the rest of the process, so every such import
+    outside the ``cad_assets`` package has to happen inside a function.
+    """
+    import ast
+
+    swapped = {"printsim.cad_assets", "printsim.cad_assets.registry"}
+    src_root = Path(__file__).resolve().parents[1] / "src" / "printsim"
+    offenders: list[str] = []
+    for path in sorted(src_root.rglob("*.py")):
+        if "cad_assets" in path.relative_to(src_root).parts:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in tree.body:  # module-level statements only; TYPE_CHECKING blocks are `If` nodes
+            names: list[str] = []
+            if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                names = [node.module] + [f"{node.module}.{a.name}" for a in node.names]
+            elif isinstance(node, ast.Import):
+                names = [a.name for a in node.names]
+            if any(n in swapped for n in names):
+                offenders.append(f"{path.relative_to(src_root)}:{node.lineno}")
+    assert not offenders, (
+        "Import printsim.cad_assets / printsim.cad_assets.registry inside the function that "
+        f"uses it, not at module level: {offenders}"
+    )
+
+
 # ---------------------------------------------------------------------------
 # 1. Exact Rigid-Arm Port Transform & Series Equilibrium Math
 # ---------------------------------------------------------------------------

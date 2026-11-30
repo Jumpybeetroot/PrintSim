@@ -102,14 +102,48 @@ export const SHAPER_LABELS: Record<InputShaperType, string> = {
   "2hump_ei": "2HUMP_EI",
   "3hump_ei": "3HUMP_EI",
   zvdd: "ZVDD",
-  smooth_zv: "SMOOTH_ZV (Kalico)",
-  smooth_ei: "SMOOTH_EI (Kalico)",
-  smooth_flatness: "SMOOTH_FLATNESS (Kalico C4 Beta)",
+  smooth_zv: "SMOOTH_ZV (sin² approx.)",
+  smooth_ei: "SMOOTH_EI (sin² approx.)",
+  smooth_flatness: "SMOOTH_FLATNESS (Kalico, single zero)",
+  smooth_flatness_zvd: "SMOOTH_FLATNESS_ZVD (Kalico, double zero)",
+  smooth_flatness_ei: "SMOOTH_FLATNESS_EI (Kalico, split zeros)",
+  kalico_smooth_zv: "smooth_zv (Kalico)",
+  kalico_smooth_mzv: "smooth_mzv (Kalico)",
+  kalico_smooth_ei: "smooth_ei (Kalico)",
+  kalico_smooth_2hump_ei: "smooth_2hump_ei (Kalico)",
+  kalico_smooth_zvd_ei: "smooth_zvd_ei (Kalico)",
+  kalico_smooth_si: "smooth_si (Kalico)",
 };
 
+/**
+ * Kalico's polynomial smoothers: the backend's shaper name -> Kalico's own name, which is also the
+ * `shaper_type` to write in its config. The `KALICO_` prefix keeps them apart from PrintSim's own
+ * `SMOOTH_ZV` / `SMOOTH_EI` approximations.
+ */
+export const KALICO_SMOOTHER_NAMES: Record<string, string> = {
+  KALICO_SMOOTH_ZV: "smooth_zv",
+  KALICO_SMOOTH_MZV: "smooth_mzv",
+  KALICO_SMOOTH_EI: "smooth_ei",
+  KALICO_SMOOTH_2HUMP_EI: "smooth_2hump_ei",
+  KALICO_SMOOTH_ZVD_EI: "smooth_zvd_ei",
+  KALICO_SMOOTH_SI: "smooth_si",
+};
+
+/** The `shaper_type` to write in printer.cfg for a backend shaper name (`MZV` -> `mzv`). */
+export function shaperConfigName(name: string | null | undefined): string {
+  const key = String(name ?? "").trim().toUpperCase();
+  return KALICO_SMOOTHER_NAMES[key] ?? key.toLowerCase();
+}
+
+/** A backend shaper name as shown: Kalico's smoothers by Kalico's own name, the others unchanged. */
+export function shaperDisplayName(name: string | null | undefined): string {
+  const raw = String(name ?? "");
+  return KALICO_SMOOTHER_NAMES[raw.trim().toUpperCase()] ?? raw;
+}
+
 export const SHAPER_FIRMWARE_LABELS: Record<ShaperFirmwareType, string> = {
-  klipper: "Klipper (Oct 2025 on)",
-  klipper_legacy: "Klipper (before Oct 2025)",
+  klipper: "Klipper (Nov 2025 on)",
+  klipper_legacy: "Klipper (before Nov 2025)",
   kalico: "Kalico",
 };
 

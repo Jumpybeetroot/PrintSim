@@ -126,9 +126,20 @@ InputShaperType = Literal[
     "smooth_zv",
     "smooth_ei",
     "smooth_flatness",
+    "smooth_flatness_zvd",
+    "smooth_flatness_ei",
+    # Kalico's own polynomial smoothers (``shaper_type: smooth_mzv`` etc. in Kalico's config).
+    # ``smooth_zv`` / ``smooth_ei`` above are PrintSim's sin^2 approximations, not these.
+    "kalico_smooth_zv",
+    "kalico_smooth_mzv",
+    "kalico_smooth_ei",
+    "kalico_smooth_2hump_ei",
+    "kalico_smooth_zvd_ei",
+    "kalico_smooth_si",
 ]
 # Firmware whose SHAPER_CALIBRATE automatic pick ``input_shaper: auto`` reproduces: current Klipper
-# (since commit c339bb0c, October 2025), Klipper before that change, or Kalico (classic shapers only).
+# (since commit c339bb0c, on master 2025-11-21), Klipper before that change, or Kalico (its polynomial
+# smoothers first, then MZV / EI / 2HUMP_EI).
 ShaperFirmwareType = Literal["klipper", "klipper_legacy", "kalico"]
 CornerJointType = Literal["rigid", "l_bracket", "blind_joint", "gusset_plate", "corner_cube"]
 RailPreloadType = Literal["ZF", "Z0", "Z1", "ZA", "ZB"]

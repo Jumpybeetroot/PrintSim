@@ -451,7 +451,15 @@ export type InputShaperType =
   | "zvdd"
   | "smooth_zv"
   | "smooth_ei"
-  | "smooth_flatness";
+  | "smooth_flatness"
+  | "smooth_flatness_zvd"
+  | "smooth_flatness_ei"
+  | "kalico_smooth_zv"
+  | "kalico_smooth_mzv"
+  | "kalico_smooth_ei"
+  | "kalico_smooth_2hump_ei"
+  | "kalico_smooth_zvd_ei"
+  | "kalico_smooth_si";
 
 /** Whose SHAPER_CALIBRATE automatic shaper pick is reproduced (`kinematics.shaper_firmware`). */
 export type ShaperFirmwareType = "klipper" | "klipper_legacy" | "kalico";
@@ -673,8 +681,17 @@ export interface HotendMountStyleCatalogItem {
   clamp_stiffness_base_n_per_mm: number;
 }
 
+/** Kalico / FOC feature status from the catalog: whether the firmware has it, and what it buys. */
+export interface KalicoFeatureStatusItem {
+  id: string;
+  label: string;
+  built: boolean;
+  note: string;
+}
+
 export interface CatalogResponse {
   materials: MaterialItem[];
+  kalico_features?: KalicoFeatureStatusItem[];
   profiles: ProfileItem[];
   filaments: FilamentItem[];
   part_presets: PartPresetItem[];

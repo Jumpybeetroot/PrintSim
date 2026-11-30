@@ -644,6 +644,11 @@ function describeSpecDiff(
   if (nextDriveType !== "open_loop_stepper" && Math.round(prevVelBw) !== Math.round(nextVelBw)) {
     diffs.push(`Servo Vel BW: ${Math.round(prevVelBw)} Hz → ${Math.round(nextVelBw)} Hz`);
   }
+  const prevPosBw = prev.kinematics.servo_pos_bw_hz ?? 25;
+  const nextPosBw = next.kinematics.servo_pos_bw_hz ?? 25;
+  if (nextDriveType !== "open_loop_stepper" && Math.round(prevPosBw) !== Math.round(nextPosBw)) {
+    diffs.push(`Servo Pos BW: ${Math.round(prevPosBw)} Hz → ${Math.round(nextPosBw)} Hz`);
+  }
   const prevLpv = Boolean(prev.kinematics.lpv_workspace_scheduling ?? false);
   const nextLpv = Boolean(next.kinematics.lpv_workspace_scheduling ?? false);
   if (prevLpv !== nextLpv) {
