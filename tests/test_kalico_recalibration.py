@@ -436,6 +436,10 @@ def test_feature_status_labels_and_diagnostics() -> None:
         "notch_filter_hz",
         "awd_sync_mode",
         "symmetric_feedforward",
+        # Belt-stretch compensation inputs (fea/kalico_usable_accel.py), built but not run on a board
+        "foc_ff_source",
+        "belt_freq_map",
+        "smoother_window_belt_periods",
     } == built
     assert set(UNBUILT_KALICO_FEATURES) == {
         "lpv_workspace_scheduling",
@@ -458,16 +462,17 @@ def test_feature_status_labels_and_diagnostics() -> None:
         assert label in unbuilt_lines[0]
     assert "Mode-space" not in unbuilt_lines[0]
 
-    # FOC results say they depend on the position-loop bandwidth, and that 2WD has no feedforward
+    # FOC results say they depend on the position-loop bandwidth, and that on 2WD only the host
+    # feedforward table exists (the MCU's built-in feedforward is for a leader/follower pair)
     bw_lines = [d for d in rep.diagnostics if "servo_pos_bw_hz" in d]
     assert len(bw_lines) == 1
     assert "25 Hz" in bw_lines[0] and "62,500" in bw_lines[0] and "24,500" in bw_lines[0]
-    assert "no feedforward" in bw_lines[0]
+    assert "built into the MCU is not available" in bw_lines[0] and "host_table" in bw_lines[0]
 
     awd = PrinterSpec.from_yaml(EXAMPLES_DIR / "voron_monolith_awd.yaml")
     awd.kinematics.drive_type = "foc_servo"
     rep_awd = evaluate_printer(awd, panel_mesh_n=2)
-    assert any("servo_pos_bw_hz" in d and "no feedforward" not in d for d in rep_awd.diagnostics)
+    assert any("servo_pos_bw_hz" in d and "host_table" not in d for d in rep_awd.diagnostics)
     assert not any(d.startswith("Not built in the Kalico firmware") for d in rep_awd.diagnostics)
 
     # Open-loop builds get none of it

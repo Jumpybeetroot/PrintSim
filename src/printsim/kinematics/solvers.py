@@ -677,7 +677,41 @@ def compute_branch_idler_stiffness_n_m(
     }
 
 
+_DRIVE_DETAILS_CACHE_ATTR = "_printsim_drive_details_cache"
+
+
 def compute_drive_stiffness_details_n_per_m(
+    assembly: AssemblyModel,
+    axis: str = "X",
+    u_rel: float | None = None,
+    v_rel: float | None = None,
+    belt_override: BeltSpec | None = None,
+) -> dict[str, object]:
+    """`_compute_drive_stiffness_details_n_per_m`, memoised on the assembly.
+
+    The workspace map, the gantry racking model and the large-deflection belt check ask for the same
+    positions and belt states many times per evaluation. The result depends only on the assembly, the
+    axis, the position and the belt state, so each is computed once (a shallow copy is returned).
+    """
+    from printsim.fea.beam3d import _assembly_fingerprint
+
+    key = (
+        _assembly_fingerprint(assembly),
+        axis.upper(),
+        None if u_rel is None else float(u_rel),
+        None if v_rel is None else float(v_rel),
+        None if belt_override is None else belt_override.model_dump_json(),
+    )
+    cache = getattr(assembly, _DRIVE_DETAILS_CACHE_ATTR, None)
+    if cache is None:
+        cache = {}
+        object.__setattr__(assembly, _DRIVE_DETAILS_CACHE_ATTR, cache)
+    if key not in cache:
+        cache[key] = _compute_drive_stiffness_details_n_per_m(assembly, axis, u_rel, v_rel, belt_override)
+    return dict(cache[key])
+
+
+def _compute_drive_stiffness_details_n_per_m(
     assembly: AssemblyModel,
     axis: str = "X",
     u_rel: float | None = None,
@@ -1058,6 +1092,8 @@ def compute_drive_stiffness_details_n_per_m(
         "k_A_n_m": k_a_loop,
         "k_B_n_m": k_b_loop,
         "branch_stiffnesses_n_m": branch_stiffnesses,
+        # CoreXY per-branch belt stiffness (clamp to drive, before the structure): A1, A2, B1, B2
+        "branch_k_by_id_n_m": dict(branch_k_by_id),
         "belt_moving_mass_kg": belt_moving_mass_kg,
         "longest_free_span_m": longest_free_span_m,
         "slack_load_share": slack_load_share,

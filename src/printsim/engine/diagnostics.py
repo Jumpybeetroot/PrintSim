@@ -13,6 +13,7 @@ from pydantic import BaseModel
 import yaml
 
 from printsim.engine.evaluator import SimulationReport, evaluate_printer
+from printsim.fea.kalico_usable_accel import usable_accel_summary
 from printsim.schema import PrinterSpec
 
 PROJECT_ROOT: Path = Path(__file__).resolve().parents[3]
@@ -323,6 +324,9 @@ class PrinterDiagnosis:
     top_adjoint_hotspots: list[dict[str, Any]] = field(default_factory=list)
     diagnostics: list[str] = field(default_factory=list)
     virtual_print: dict[str, Any] | None = None
+    # Kalico belt-stretch compensation per axis (`fea.kalico_usable_accel.usable_accel_summary`):
+    # simulated, not hardware-verified.
+    kalico_usable_accel: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -368,6 +372,24 @@ class PrinterDiagnosis:
                 f"(dom: {th.get('dominant_flex_source', 'n/a')})"
             ),
         ]
+        usable = self.kalico_usable_accel or {}
+        usable_parts = []
+        for key in ("x", "y"):
+            ax = usable.get(key)
+            if not ax:
+                continue
+            window = ax.get("best_window_belt_periods")
+            flags = f", {'/'.join(ax['flags'])}" if ax.get("flags") else ""
+            usable_parts.append(
+                f"{key.upper()} {ax['usable_accel_predicted_mm_s2']:.0f} / {ax['usable_accel_expected_mm_s2']:.0f} "
+                f"({ax['gain_expected']:.2f}x, window {'-' if window is None else f'{window:.2f}'}, "
+                f"{ax['limiting_factor']}{flags})"
+            )
+        if usable_parts:
+            lines.append(
+                "- Kalico stretch comp, predicted / expected mm/s² (simulated, not hardware-verified): "
+                + " | ".join(usable_parts)
+            )
         if self.virtual_print is not None:
             vp = self.virtual_print
             lines.append(
@@ -512,6 +534,7 @@ def extract_diagnosis_from_report(
         top_adjoint_hotspots=hotspots,
         diagnostics=list(report.diagnostics),
         virtual_print=vp_summary,
+        kalico_usable_accel=usable_accel_summary(getattr(report, "kalico_usable_accel", None)),
     )
 
 
@@ -540,11 +563,24 @@ _COMPARE_METRIC_DEFS: tuple[tuple[str, str, str, int], ...] = (
     ("total_mass_kg", "Total Mass", "kg", 3),
     ("max_volumetric_flow_mm3_s", "Max Vol Flow", "mm³/s", 1),
     ("bom_cost_usd", "BOM Cost", "USD", 2),
+    ("kalico_usable_accel_x_predicted_mm_s2", "Kalico Usable Accel X, predicted (sim)", "mm/s²", 0),
+    ("kalico_usable_accel_x_expected_mm_s2", "Kalico Usable Accel X, expected (sim)", "mm/s²", 0),
+    ("kalico_usable_accel_y_predicted_mm_s2", "Kalico Usable Accel Y, predicted (sim)", "mm/s²", 0),
+    ("kalico_usable_accel_y_expected_mm_s2", "Kalico Usable Accel Y, expected (sim)", "mm/s²", 0),
 )
+
+
+def _usable_value(diag: PrinterDiagnosis, axis: str, key: str) -> float:
+    ax = (diag.kalico_usable_accel or {}).get(axis) or {}
+    return float(ax.get(key) or 0.0)
 
 
 def _diag_compare_values(diag: PrinterDiagnosis) -> dict[str, float]:
     return {
+        "kalico_usable_accel_x_predicted_mm_s2": _usable_value(diag, "x", "usable_accel_predicted_mm_s2"),
+        "kalico_usable_accel_x_expected_mm_s2": _usable_value(diag, "x", "usable_accel_expected_mm_s2"),
+        "kalico_usable_accel_y_predicted_mm_s2": _usable_value(diag, "y", "usable_accel_predicted_mm_s2"),
+        "kalico_usable_accel_y_expected_mm_s2": _usable_value(diag, "y", "usable_accel_expected_mm_s2"),
         "overall_score": float(diag.overall_score),
         "fundamental_freq_hz": float(diag.fundamental_freq_hz),
         "shaper_x_hz": float(diag.shaper_x["freq_hz"]),

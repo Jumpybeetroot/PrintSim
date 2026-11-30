@@ -1,0 +1,1093 @@
+"""Usable acceleration of Kalico's belt-stretch compensation, scored on what the toolhead does.
+
+PrintSim's own implementation of the toolhead-side rule in Kalico's ``klippy/extras/usable_accel.py``
+(``recommend()``, branch ``feat/awd-equalizer-and-flatness``; ``README_AWD.md``, "Usable acceleration
+on the toolhead side" and "Belt-frequency map"). Kalico is not imported at runtime;
+``tests/test_kalico_usable_accel.py`` cross-checks this module against a Kalico checkout when one is
+present.
+
+The stock recommendation scores every kernel on what is sent to the motor, and PrintSim keeps it.
+A belt changes what reaches the toolhead in two ways that score ignores:
+
+* **Rounding.** The belt stretches under acceleration and throws the toolhead long, which takes
+  ``2 / w^2`` off the second moment of whatever kernel the motor received (``w`` = belt resonance,
+  rad/s). A kernel that already contains that stretch (``smooth_flatness``) is charged for it on the
+  motor side although the toolhead never sees it.
+* **Ringing.** A resonance the kernel does not quite cancel rings at ``residual * a / w^2``, which
+  grows with acceleration whatever the rounding.
+
+Both are tied to one anchor: ``smooth_mzv``, at the frequency Kalico's calibrator fits it to on the
+axis PSD, at PrintSim's stock recommended acceleration for the axis, on a bed whose belt frequency is
+not mapped. A kernel's usable acceleration is the highest one at which it rounds a corner no more
+than the anchor does and rings no more (in microns) than the anchor does, each at its worst over the
+belt-frequency error that applies to it and +/-0.02 of damping ratio. The anchor scores exactly the
+stock figure; everything else is relative to it.
+
+Simulated, not hardware-verified: one belt mode per axis, a linear belt, a drive that follows its
+command.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from functools import lru_cache
+from typing import TYPE_CHECKING, Any, Sequence
+
+import numpy as np
+
+from printsim.fea.kalico_features import (
+    BELT_FREQ_MAP_RESIDUAL_SPREAD_PCT,
+    FOC_INTERNAL_FF_GAIN,
+    FOC_INTERNAL_FF_GAIN_RANGE,
+    SECOND_MODE_AMPLITUDE_SHARE,
+    SECOND_MODE_NEAR_FRACTION,
+    WHOLE_CHAIN_GAIN_SHARE,
+)
+from printsim.fea.klipper_shaper import INVERSE_MODEL_FREQ_SPREAD
+
+if TYPE_CHECKING:  # pragma: no cover
+    from printsim.fea.mechatronics import WorkspaceFRFMap
+    from printsim.fea.modal import ModalResult
+    from printsim.schema import PrinterSpec
+
+# Label carried by every figure this module reports.
+VERIFICATION_LABEL = "simulated, not hardware-verified"
+
+# Belt-frequency error of an unmapped bed: the +/-12.3% corner-to-centre shift of a 300 mm AWD CoreXY
+# (Kalico `shaper_defs.DEFAULT_INVERSE_MODEL_FREQ_SPREAD`).
+DEFAULT_BED_SPREAD: float = INVERSE_MODEL_FREQ_SPREAD
+# The anchor is granted at least the residual stock shapers are designed for.
+RESIDUAL_FLOOR: float = 0.05
+# Uncertainty of the belt damping ratio (absolute), applied to every kernel.
+DAMPING_SPREAD: float = 0.02
+# Largest motor acceleration, as a multiple of the toolhead's, a window may ask for.
+DEFAULT_MAX_MOTOR_ACCEL_FACTOR: float = 2.0
+SPREAD_POINTS: int = 9
+# smooth_flatness windows scanned, in belt periods: 0.35 .. 1.30 in 0.05 steps.
+WINDOWS: tuple[float, ...] = tuple(round(0.35 + 0.05 * i, 2) for i in range(20))
+# Range Kalico accepts for a fixed `smoother_window_x/_y`.
+WINDOW_MIN: float = 0.30
+WINDOW_MAX: float = 1.50
+
+# Kalico `shaper_defs.get_mzv_smoother`: descending powers of tau = t / t_sm on [-1/2, 1/2].
+SMOOTH_MZV_COEFFS: tuple[float, ...] = (
+    -1906.717580206364,
+    125.8892756660212,
+    698.0200035767849,
+    -37.75923018121473,
+    -62.18762409216703,
+    1.57172781617736,
+    1.713117990217123,
+)
+SMOOTH_MZV_WINDOW: float = 0.95625  # t_sm * f
+
+# Kalico's calibrator, as it fits `smooth_mzv` (`shaper_calibrate.fit_shaper`).
+FIT_TEST_DAMPING_RATIOS: tuple[float, ...] = (0.075, 0.1, 0.15)
+FIT_MIN_FREQ_HZ: float = 20.0  # smooth_mzv min_freq
+FIT_MAX_FREQ_HZ: float = 150.0  # MAX_SHAPER_FREQ
+FIT_FREQ_STEP_HZ: float = 0.2
+FIT_MAX_PSD_FREQ_HZ: float = 200.0  # MAX_FREQ
+FIT_SCV_MM_S: float = 5.0
+FIT_SMOOTHING_ACCEL_MM_S2: float = 5000.0
+_VIBR_THRESHOLD_MIN_FREQ_HZ = 5.0
+_VIBR_THRESHOLD_DIVISOR = 33.3
+_ESTIMATE_POINTS = 1000
+
+_trapz = getattr(np, "trapezoid", None) or getattr(np, "trapz")
+
+# A smoother kernel: polynomial coefficients in descending powers of tau = t / t_sm on [-1/2, 1/2],
+# and the window t_sm in seconds. The kernel is w(t) = P(t / t_sm) / t_sm.
+Kernel = tuple[tuple[float, ...], float]
+
+
+def smooth_mzv_kernel(freq_hz: float) -> Kernel:
+    """Kalico ``smooth_mzv`` tuned to ``freq_hz``."""
+    return SMOOTH_MZV_COEFFS, SMOOTH_MZV_WINDOW / float(freq_hz)
+
+
+def smooth_flatness_kernel(freq_hz: float, damping_ratio: float, window: float) -> Kernel:
+    """Kalico ``smooth_flatness`` with its smoothing window ``window`` (belt periods).
+
+    The belt's inverse ``1 + (2 zeta / w) D + D^2 / w^2`` applied to the sextic bell
+    ``(35/16)(1 - 4 tau^2)^3``; in tau units ``w t_sm = 2 pi window``.
+    """
+    alpha = float(window)
+    scale = 35.0 / 16.0
+    inv_w2 = 1.0 / ((2.0 * math.pi * alpha) ** 2)
+    damp_c = float(damping_ratio) / (math.pi * alpha)
+    coeffs = (
+        scale * -64.0,
+        scale * (-384.0 * damp_c),
+        scale * (48.0 - 1920.0 * inv_w2),
+        scale * (192.0 * damp_c),
+        scale * (-12.0 + 576.0 * inv_w2),
+        scale * (-24.0 * damp_c),
+        scale * (1.0 - 24.0 * inv_w2),
+    )
+    return coeffs, alpha / float(freq_hz)
+
+
+def _kernel_at(kernel: Kernel, t: np.ndarray) -> np.ndarray:
+    coeffs, t_sm = kernel
+    return np.polyval(coeffs, t / t_sm) / t_sm
+
+
+def kernel_moments(kernel: Kernel, points: int = 2001) -> tuple[float, float]:
+    """(second central moment in s^2, L1 norm) of a kernel normalised to unit area.
+
+    The L1 norm is the worst-case motor acceleration as a multiple of the toolhead's, reached on
+    back-to-back short moves.
+    """
+    _, t_sm = kernel
+    t = np.linspace(-0.5 * t_sm, 0.5 * t_sm, points)
+    dt = float(t[1] - t[0])
+    w = _kernel_at(kernel, t)
+    w = w / float(_trapz(w, dx=dt))
+    mean = float(_trapz(t * w, dx=dt))
+    second = float(_trapz((t - mean) ** 2 * w, dx=dt))
+    return second, float(_trapz(np.abs(w), dx=dt))
+
+
+def _min_step_velocity(damping_ratio: float) -> float:
+    """Magnitude of the most negative velocity (per unit omega) of an underdamped unit step response.
+
+    The velocity is ``exp(-d x) sin(x) / sqrt(1 - zeta^2)`` with ``x = omega_d t`` and
+    ``d = zeta / sqrt(1 - zeta^2)``; its first minimum is at ``x = pi + acos(zeta)``, where it is
+    ``-exp(-d (pi + acos(zeta)))``.
+    """
+    zeta = float(damping_ratio)
+    d = zeta / math.sqrt(1.0 - zeta * zeta)
+    return math.exp(-d * (math.pi + math.acos(zeta)))
+
+
+def _step_response(t: np.ndarray, omega: np.ndarray, damping_ratio: float) -> np.ndarray:
+    """Underdamped unit step response, one row per natural frequency ``omega`` (rad/s)."""
+    t = np.maximum(t, 0.0)
+    omega = np.asarray(omega, dtype=float)[:, None]
+    phase = math.acos(damping_ratio)
+    omega_d = omega * math.sqrt(1.0 - damping_ratio**2)
+    return 1.0 - np.exp(-damping_ratio * omega * t) * np.sin(omega_d * t + phase) / math.sin(phase)
+
+
+def residual_vibration_many(
+    kernels: Sequence[Kernel], damping_ratio: float, freqs_hz: Sequence[float] | np.ndarray
+) -> np.ndarray:
+    """Residual vibration of each kernel on resonances at ``freqs_hz`` (shape kernels x freqs).
+
+    The step response of each resonance is smoothed by the kernel, and its largest backswing velocity
+    is compared with that of the unshaped step: Kalico's ``shaper_calibrate.estimate_smoother``. Each
+    kernel is one Kalico call: the time grid (1000 points from ``-t_sm`` to ``t_sm / 2 +
+    max(1.5 / f, 2 t_sm)`` per frequency, its ``span / 1000`` step, and the kernel samples that call
+    shares across its frequencies) is the same, so the two agree to rounding. The convolutions of all
+    kernels run as one FFT batch. A frequency of 0 or below scores 1.
+    """
+    freqs = np.asarray(freqs_hz, dtype=float)
+    n_k = len(kernels)
+    out = np.ones((n_k, freqs.size), dtype=float)
+    positive = freqs > 0.0
+    f = freqs[positive]
+    if f.size == 0 or n_k == 0:
+        return out
+    n_t = _ESTIMATE_POINTS
+    t_sm = np.array([float(k[1]) for k in kernels])[:, None]  # (K, 1)
+    hst = 0.5 * t_sm
+    t_start = -t_sm
+    t_end = hst + np.maximum(1.5 / f[None, :], 2.0 * t_sm)  # (K, F)
+    time = (t_end[..., None] - t_start[..., None]) * np.linspace(0.0, 1.0, n_t) + t_start[..., None]
+    dt = (time[..., -1] - time[..., 0]) / n_t  # (K, F)
+    inside = (time >= -hst[..., None]) & (time <= hst[..., None])
+    w = np.zeros_like(time)
+    for i, kernel in enumerate(kernels):
+        w[i] = np.where(inside[i], _kernel_at(kernel, np.where(inside[i], time[i], 0.0)), 0.0)
+    norms = np.sum(w * dt[..., None], axis=-1)
+    # Kernel samples each Kalico call shares across its frequencies
+    lo = np.count_nonzero(time < -hst[..., None], axis=-1).min(axis=-1)  # (K,)
+    hi = np.count_nonzero(time <= hst[..., None], axis=-1).max(axis=-1)
+    width = hi - lo
+    l_max = int(width.max())
+    taps = np.zeros((n_k, f.size, l_max), dtype=float)
+    for i in range(n_k):
+        taps[i, :, : width[i]] = w[i, :, lo[i] : hi[i]] * (dt[i] / norms[i])[:, None]
+    omega = 2.0 * math.pi * f
+    step = np.stack([_step_response(time[i], omega, damping_ratio) for i in range(n_k)])
+    n_fft = 1 << int(math.ceil(math.log2(n_t + l_max - 1)))
+    full = np.fft.irfft(np.fft.rfft(step, n_fft) * np.fft.rfft(taps, n_fft), n_fft)[..., :n_t]
+    # Valid convolution samples start at index width - 1 (Kalico's sliding window)
+    velocity = np.diff(full, axis=-1) / (omega[None, :] * dt)[..., None]
+    first_valid = (width - 1)[:, None, None]
+    velocity = np.where(np.arange(n_t - 1)[None, None, :] >= first_valid, velocity, np.inf)
+    out[:, positive] = -velocity.min(axis=-1) / _min_step_velocity(damping_ratio)
+    return out
+
+
+def residual_vibration(kernel: Kernel, damping_ratio: float, freqs_hz: Sequence[float] | np.ndarray) -> np.ndarray:
+    """Residual vibration a kernel leaves on resonances at ``freqs_hz`` (``residual_vibration_many``)."""
+    return residual_vibration_many([kernel], damping_ratio, freqs_hz)[0]
+
+
+def spread_shifts(spread: float) -> list[float]:
+    """Symmetric fractional frequency shifts covering +/-spread (``SPREAD_POINTS`` of them)."""
+    spread = abs(float(spread))
+    if spread <= 0.0:
+        return [0.0]
+    half = SPREAD_POINTS // 2
+    return [spread * (i - half) / half for i in range(SPREAD_POINTS)]
+
+
+def toolhead_rounding(second_moment_s2: float, plant_freq_hz: float, spread: float) -> float:
+    """Worst toolhead-side second moment (s^2) over the belt-frequency error.
+
+    The belt takes ``2 / w^2`` off the motor-side second moment; a kernel whose own stretch term is
+    off leaves the difference, in either direction.
+    """
+    worst = 0.0
+    for shift in spread_shifts(spread):
+        omega = 2.0 * math.pi * plant_freq_hz * (1.0 + shift)
+        worst = max(worst, abs(second_moment_s2 - 2.0 / (omega * omega)))
+    return worst
+
+
+def worst_residuals(
+    kernels: Sequence[Kernel],
+    plant_freq_hz: float,
+    damping_ratio: float,
+    spread: float,
+    damping_spread: float = DAMPING_SPREAD,
+) -> np.ndarray:
+    """Worst residual of each kernel over the frequency error and the damping error (one batch)."""
+    freqs = np.array([plant_freq_hz * (1.0 + s) for s in spread_shifts(spread)])
+    dampings = sorted({max(0.005, damping_ratio - damping_spread), damping_ratio, damping_ratio + damping_spread})
+    return np.max(
+        np.stack([residual_vibration_many(kernels, zeta, freqs).max(axis=-1) for zeta in dampings]), axis=0
+    )
+
+
+def worst_residual(
+    kernel: Kernel,
+    plant_freq_hz: float,
+    damping_ratio: float,
+    spread: float,
+    damping_spread: float = DAMPING_SPREAD,
+) -> float:
+    """Worst residual vibration (fraction of the belt stretch) over the frequency and damping errors."""
+    return float(worst_residuals([kernel], plant_freq_hz, damping_ratio, spread, damping_spread)[0])
+
+
+def score_kernels(
+    kernels: Sequence[Kernel],
+    plant_freq_hz: float,
+    damping_ratio: float,
+    spread: float,
+    damping_spread: float = DAMPING_SPREAD,
+) -> list[dict[str, float]]:
+    """Toolhead-side figures of each kernel against a belt at ``plant_freq_hz``."""
+    residuals = worst_residuals(kernels, plant_freq_hz, damping_ratio, spread, damping_spread)
+    out = []
+    for kernel, residual in zip(kernels, residuals):
+        second, l1 = kernel_moments(kernel)
+        out.append(
+            {
+                "rounding": toolhead_rounding(second, plant_freq_hz, spread),
+                "residual": float(residual),
+                "motor_accel_factor": max(1.0, l1),
+                "spread": float(spread),
+            }
+        )
+    return out
+
+
+def score_kernel(
+    kernel: Kernel,
+    plant_freq_hz: float,
+    damping_ratio: float,
+    spread: float,
+    damping_spread: float = DAMPING_SPREAD,
+) -> dict[str, float]:
+    """Toolhead-side figures of one kernel against a belt at ``plant_freq_hz``."""
+    return score_kernels([kernel], plant_freq_hz, damping_ratio, spread, damping_spread)[0]
+
+
+def usable_vs_anchor(anchor: dict[str, float], anchor_accel: float, candidate: dict[str, float]) -> dict[str, Any]:
+    """Usable acceleration of ``candidate`` relative to the anchor (both ``score_kernel`` results)."""
+    allowance = max(anchor["residual"], RESIDUAL_FLOOR)
+    rounding_accel = anchor_accel * anchor["rounding"] / max(candidate["rounding"], 1e-12)
+    ring_accel = anchor_accel * allowance / max(candidate["residual"], 1e-4)
+    accel = min(rounding_accel, ring_accel)
+    return {
+        "accel": accel,
+        "rounding_accel": rounding_accel,
+        "ring_accel": ring_accel,
+        "limit": "rounding" if rounding_accel <= ring_accel else "ringing",
+        "gain": accel / anchor_accel if anchor_accel > 0.0 else 0.0,
+    }
+
+
+@lru_cache(maxsize=64)
+def window_scores(
+    plant_freq_hz: float,
+    damping_ratio: float,
+    spread: float,
+    windows: tuple[float, ...] = WINDOWS,
+    damping_spread: float = DAMPING_SPREAD,
+) -> tuple[dict[str, float], ...]:
+    """``score_kernels`` of ``smooth_flatness`` at each window (cached: they do not depend on the anchor)."""
+    kernels = [smooth_flatness_kernel(plant_freq_hz, damping_ratio, w) for w in windows]
+    return tuple(score_kernels(kernels, plant_freq_hz, damping_ratio, spread, damping_spread))
+
+
+def stretch_comp_recommendation(
+    plant_freq_hz: float,
+    damping_ratio: float,
+    anchor_kernel: Kernel,
+    anchor_accel: float,
+    *,
+    bed_spread: float = DEFAULT_BED_SPREAD,
+    mapped_spread: float | None = None,
+    damping_spread: float = DAMPING_SPREAD,
+    max_motor_accel_factor: float = DEFAULT_MAX_MOTOR_ACCEL_FACTOR,
+    windows: Sequence[float] = WINDOWS,
+    anchor_score: dict[str, float] | None = None,
+) -> dict[str, Any]:
+    """Usable acceleration of the best ``smooth_flatness`` window against the anchor.
+
+    The anchor, a fixed kernel, sees the whole bed spread; the stretch-compensating kernel sees
+    ``mapped_spread`` (what a belt-frequency map leaves), or the whole bed when that is ``None``.
+    ``best`` is the window with the highest usable acceleration whose motor acceleration factor is
+    within ``max_motor_accel_factor`` and which beats the anchor, or ``None``.
+    """
+    if plant_freq_hz <= 0.0 or anchor_accel <= 0.0:
+        raise ValueError("plant frequency and anchor acceleration must be positive")
+    comp_spread = bed_spread if mapped_spread is None else mapped_spread
+    ref = anchor_score or score_kernel(anchor_kernel, plant_freq_hz, damping_ratio, bed_spread, damping_spread)
+    result: dict[str, Any] = {
+        "plant_freq_hz": plant_freq_hz,
+        "damping_ratio": damping_ratio,
+        "bed_spread": bed_spread,
+        "mapped_spread": mapped_spread,
+        "anchor_accel": anchor_accel,
+        "anchor": ref,
+        # Ringing the anchor allows, in microns at the anchor acceleration (mm/s^2 / (rad/s)^2 = mm)
+        "ring_allowance_um": max(ref["residual"], RESIDUAL_FLOOR)
+        * anchor_accel
+        / (2.0 * math.pi * plant_freq_hz) ** 2
+        * 1e3,
+        "windows": [],
+        "best": None,
+    }
+    scores = window_scores(plant_freq_hz, damping_ratio, comp_spread, tuple(windows), damping_spread)
+    for window, cand in zip(windows, scores):
+        row: dict[str, Any] = dict(cand, window=float(window))
+        row.update(usable_vs_anchor(ref, anchor_accel, cand))
+        row["within_motor_limit"] = cand["motor_accel_factor"] <= max_motor_accel_factor + 1e-9
+        result["windows"].append(row)
+        if (
+            row["within_motor_limit"]
+            and row["gain"] > 1.0
+            and (result["best"] is None or row["accel"] > result["best"]["accel"])
+        ):
+            result["best"] = row
+    return result
+
+
+# ---------------------------------------------------------------------------------------------
+# The anchor's frequency: smooth_mzv as Kalico's calibrator fits it to the axis PSD
+# ---------------------------------------------------------------------------------------------
+
+
+@lru_cache(maxsize=1)
+def _smooth_mzv_unit_response() -> tuple[np.ndarray, np.ndarray]:
+    """Worst residual of ``smooth_mzv`` tuned to 1 Hz over 0-10 Hz, across the fit damping ratios.
+
+    Time scales with the tuning, so the fit reads every tuning off this one curve.
+    """
+    bins = np.arange(0.0, 10.0, 0.01)
+    kernel = smooth_mzv_kernel(1.0)
+    vals = np.zeros_like(bins)
+    for zeta in FIT_TEST_DAMPING_RATIOS:
+        vals = np.maximum(vals, residual_vibration(kernel, zeta, bins))
+    return bins, vals
+
+
+def _smoothing_integrals(kernel: Kernel) -> tuple[float, float, float, float, float]:
+    """Kalico ``_calc_smoother_integrals``: (int t^2 w, int_{t>=0} t w, int_{t>=0} t^2 w, int_{t<0} t w, int_{t<0} t^2 w)."""
+    _, t_sm = kernel
+    t = np.linspace(-0.5 * t_sm, 0.5 * t_sm, 100)
+    dt = float(t[1] - t[0])
+    w = _kernel_at(kernel, -t)
+    w = w / float(_trapz(w, dx=dt))
+    t = t - float(_trapz(t * w, dx=dt))
+    tw = t * w
+    t2w = t * tw
+    pos = t >= 0
+    neg = t < 0
+    return (
+        float(_trapz(t2w, dx=dt)),
+        float(_trapz(tw[pos], dx=dt)),
+        float(_trapz(t2w[pos], dx=dt)),
+        float(_trapz(tw[neg], dx=dt)),
+        float(_trapz(t2w[neg], dx=dt)),
+    )
+
+
+def _smoothing_from_integrals(
+    integrals: tuple[float, float, float, float, float], accel_mm_s2: float, scv_mm_s: float
+) -> float:
+    i_180, jp1, jp2, jn1, jn2 = integrals
+    half_accel = 0.5 * float(accel_mm_s2)
+    offset_90_x = scv_mm_s * jp1 + half_accel * jp2
+    offset_90_y = scv_mm_s * jn1 - half_accel * jn2
+    return max(math.hypot(offset_90_x, offset_90_y), abs(half_accel * i_180))
+
+
+def kernel_smoothing_mm(kernel: Kernel, accel_mm_s2: float = FIT_SMOOTHING_ACCEL_MM_S2, scv_mm_s: float = FIT_SCV_MM_S) -> float:
+    """Corner smoothing (mm) Kalico's calibrator scores a kernel by (``_get_smoother_smoothing``)."""
+    return _smoothing_from_integrals(_smoothing_integrals(kernel), accel_mm_s2, scv_mm_s)
+
+
+@lru_cache(maxsize=1)
+def _smooth_mzv_unit_integrals() -> tuple[float, float, float, float, float]:
+    """`_smoothing_integrals` of ``smooth_mzv`` tuned to 1 Hz. Tuning to ``f`` only rescales time, so the
+    t-weighted integrals scale as ``1 / f`` and the t^2-weighted ones as ``1 / f^2``."""
+    return _smoothing_integrals(smooth_mzv_kernel(1.0))
+
+
+def _smooth_mzv_smoothing_mm(freq_hz: float) -> float:
+    i_180, jp1, jp2, jn1, jn2 = _smooth_mzv_unit_integrals()
+    s1, s2 = 1.0 / freq_hz, 1.0 / (freq_hz * freq_hz)
+    return _smoothing_from_integrals(
+        (i_180 * s2, jp1 * s1, jp2 * s2, jn1 * s1, jn2 * s2), FIT_SMOOTHING_ACCEL_MM_S2, FIT_SCV_MM_S
+    )
+
+
+def fit_smooth_mzv_freq_hz(freqs_hz: Sequence[float] | np.ndarray, psd: Sequence[float] | np.ndarray) -> float:
+    """Frequency Kalico's calibrator would tune ``smooth_mzv`` to on this PSD.
+
+    Test frequencies 20-150 Hz in 0.2 Hz steps; remaining vibrations above Kalico's rising threshold,
+    ``f^2``-weighted; the lowest-score frequency within 1.2x (or +0.0075) of the least vibration.
+    """
+    f = np.asarray(freqs_hz, dtype=float)
+    p = np.asarray(psd, dtype=float)
+    keep = f <= FIT_MAX_PSD_FREQ_HZ
+    f, p = f[keep], p[keep]
+    bins, unit_vals = _smooth_mzv_unit_response()
+    nz = f > 0.0
+    threshold = float(np.max(p[nz] / f[nz])) * (f + _VIBR_THRESHOLD_MIN_FREQ_HZ) / _VIBR_THRESHOLD_DIVISOR
+    f2 = f * f
+    all_vibrations = float(np.sum(p * f2))
+    test_freqs = np.arange(FIT_MIN_FREQ_HZ, FIT_MAX_FREQ_HZ, FIT_FREQ_STEP_HZ)
+    rows: list[tuple[float, float, float]] = []  # (freq, vibrations, score), high to low frequency
+    best: tuple[float, float, float] | None = None
+    for test_freq in test_freqs[::-1]:
+        vals = np.interp(f, bins * test_freq, unit_vals)
+        vibr = float(np.sum(np.maximum(vals * p - threshold, 0.0) * f2)) / all_vibrations
+        smoothing = _smooth_mzv_smoothing_mm(float(test_freq))
+        score = smoothing * (2.0 * vibr**1.5 + 0.2 * vibr + 0.001 + 0.002 * smoothing)
+        row = (float(test_freq), vibr, score)
+        rows.append(row)
+        if best is None or best[1] > vibr:
+            best = row
+    assert best is not None
+    selected = best
+    for row in rows[::-1]:
+        if row[2] < selected[2] and (row[1] < best[1] * 1.2 or row[1] < best[1] + 0.0075):
+            selected = row
+    return selected[0]
+
+
+def estimate_resonance(
+    freqs_hz: Sequence[float] | np.ndarray,
+    psd: Sequence[float] | np.ndarray,
+    min_freq_hz: float = 5.0,
+    max_freq_hz: float = 200.0,
+) -> tuple[float | None, float | None]:
+    """(frequency, damping ratio) of the strongest PSD peak, as Kalico's calibrator reads them.
+
+    Parabolic interpolation of the peak bin, and the half-power (-3 dB) width for the damping ratio.
+    ``(None, None)`` without a usable peak; the damping alone is ``None`` when a half-power point
+    falls outside the data.
+    """
+    f = np.asarray(freqs_hz, dtype=float)
+    p = np.asarray(psd, dtype=float)
+    band = np.nonzero((f >= min_freq_hz) & (f <= max_freq_hz))[0]
+    if band.size < 3:
+        return None, None
+    k = int(band[int(np.argmax(p[band]))])
+    peak = float(p[k])
+    if peak <= 0.0:
+        return None, None
+    freq = float(f[k])
+    if 0 < k < p.size - 1:
+        y0, y1, y2 = float(p[k - 1]), peak, float(p[k + 1])
+        curvature = y0 - 2.0 * y1 + y2
+        if curvature < 0.0:
+            offset = 0.5 * (y0 - y2) / curvature
+            freq += offset * float(f[k + 1] - f[k])
+            peak = y1 - 0.25 * (y0 - y2) * offset
+    half = 0.5 * peak
+
+    def half_power_point(step: int) -> float | None:
+        i = k
+        while 0 <= i + step < p.size and min_freq_hz <= f[i + step] <= max_freq_hz:
+            if p[i + step] <= half:
+                f0, f1, p0, p1 = float(f[i]), float(f[i + step]), float(p[i]), float(p[i + step])
+                return f0 + (f1 - f0) * (p0 - half) / (p0 - p1) if p0 != p1 else f1
+            i += step
+        return None
+
+    lo, hi = half_power_point(-1), half_power_point(1)
+    if lo is None or hi is None or freq <= 0.0:
+        return freq, None
+    return freq, max(0.0, (hi - lo) / (2.0 * freq))
+
+
+def recommend_from_psd(
+    freqs_hz: Sequence[float] | np.ndarray,
+    psd: Sequence[float] | np.ndarray,
+    anchor_accel: float,
+    *,
+    mapped_spread: float | None = None,
+    bed_spread: float = DEFAULT_BED_SPREAD,
+    max_motor_accel_factor: float = DEFAULT_MAX_MOTOR_ACCEL_FACTOR,
+) -> dict[str, Any]:
+    """The rule on a measured PSD, the way Kalico's ``SHAPER_CALIBRATE USABLE_ACCEL=1`` runs it.
+
+    The anchor is ``smooth_mzv`` fitted to the PSD at ``anchor_accel``; the belt frequency and
+    damping ratio are read off the PSD peak (damping clamped to 0.01-0.3, 0.05 when unreadable).
+    """
+    plant, zeta = estimate_resonance(freqs_hz, psd)
+    if plant is None:
+        raise ValueError("no resonance peak in the PSD")
+    zeta = min(0.3, max(0.01, 0.05 if zeta is None else zeta))
+    anchor_freq = fit_smooth_mzv_freq_hz(freqs_hz, psd)
+    result = stretch_comp_recommendation(
+        plant,
+        zeta,
+        smooth_mzv_kernel(anchor_freq),
+        anchor_accel,
+        bed_spread=bed_spread,
+        mapped_spread=mapped_spread,
+        max_motor_accel_factor=max_motor_accel_factor,
+    )
+    result["anchor_freq_hz"] = anchor_freq
+    return result
+
+
+# ---------------------------------------------------------------------------------------------
+# A machine spec
+# ---------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class UsableAccelSettings:
+    """Inputs of the usable-acceleration figures, resolved from ``spec.kinematics``."""
+
+    belt_freq_map: bool = False
+    map_residual_spread: float = BELT_FREQ_MAP_RESIDUAL_SPREAD_PCT / 100.0
+    bed_spread_source: str = "workspace"
+    bed_spread: float = DEFAULT_BED_SPREAD
+    window: float | None = None  # None = scan for the best window
+    max_motor_accel_factor: float = DEFAULT_MAX_MOTOR_ACCEL_FACTOR
+    drive_type: str = "open_loop_stepper"
+    ff_source: str = "internal"
+    architecture: str = "corexy"
+
+    @classmethod
+    def from_spec(cls, spec: PrinterSpec) -> UsableAccelSettings:
+        kin = spec.kinematics
+        window = kin.smoother_window_belt_periods
+        return cls(
+            belt_freq_map=bool(kin.belt_freq_map),
+            map_residual_spread=float(kin.belt_freq_map_residual_spread_pct) / 100.0,
+            bed_spread_source=str(kin.belt_freq_bed_spread),
+            bed_spread=float(kin.belt_freq_bed_spread_pct) / 100.0,
+            window=None if window == "auto" else float(window),
+            max_motor_accel_factor=float(kin.smoother_max_motor_accel_factor),
+            drive_type=str(kin.drive_type),
+            ff_source=str(kin.foc_ff_source),
+            architecture=str(spec.architecture),
+        )
+
+    @property
+    def is_foc(self) -> bool:
+        return self.drive_type in ("foc_servo", "closed_loop_stepper")
+
+    @property
+    def drive_follows_command(self) -> bool:
+        """Whether the drive follows a stretch-compensating motor command (README_AWD.md, feedforward)."""
+        if not self.is_foc:
+            return True
+        return self.ff_source == "host_table" and self.architecture in ("corexy", "cartesian_bedslinger")
+
+
+def workspace_spread(workspace_frf: WorkspaceFRFMap | None, axis: str) -> float | None:
+    """+/- spread of PrintSim's workspace frequency grid for ``axis``, Kalico's way: (max - min) / (max + min)."""
+    if workspace_frf is None:
+        return None
+    grid = workspace_frf.freq_x_grid_hz if axis.upper() == "X" else workspace_frf.freq_y_grid_hz
+    vals = [float(v) for row in grid for v in row if float(v) > 0.0]
+    if not vals:
+        return None
+    return (max(vals) - min(vals)) / (max(vals) + min(vals))
+
+
+def resolve_bed_spread(settings: UsableAccelSettings, workspace: float | None) -> float:
+    """Belt-frequency error an unmapped bed leaves, per ``belt_freq_bed_spread``."""
+    if settings.bed_spread_source == "workspace" and workspace is not None:
+        return workspace
+    if settings.bed_spread_source == "larger" and workspace is not None:
+        return max(workspace, settings.bed_spread)
+    return settings.bed_spread
+
+
+# ---------------------------------------------------------------------------------------------
+# Belt stiffness at large deflection
+# ---------------------------------------------------------------------------------------------
+
+# Klipper's resonance test drives the axis at 75 mm/s^2 per Hz (resonance_tester accel_per_hz):
+# the tension swing a calibration measures the belt frequency at.
+KLIPPER_TEST_ACCEL_PER_HZ_MM_S2: float = 75.0
+
+
+def large_deflection_shift(
+    assembly: Any,
+    axis: str,
+    rec: Any,
+    accel_mm_s2: float,
+    _cache: dict[float, float] | None = None,
+) -> dict[str, Any] | None:
+    """Axis-frequency shift between the resonance test and a move at ``accel_mm_s2``.
+
+    The belt's stiffness depends on its tension (cord crimp, pulley-wrap bending, catenary sag:
+    `kinematics.solvers.compute_drive_stiffness_details_n_per_m` with the belt at another
+    pretension). Under acceleration ``a`` the branches pulling the toolhead gain and the others lose
+    ``m a / n`` of tension (``m`` the axis' moving mass, ``n`` its belt branches: 4 on CoreXY, 2 on
+    a Cartesian belt). Half the branches then sit at each tension, the belt's share of the axis
+    compliance scales with the mean of their small-signal stiffnesses, and the axis mode moves with
+    the square root. The reference is the tension swing of Klipper's own test, 75 mm/s^2 per Hz.
+    A branch whose tension reaches zero goes slack and carries nothing. Negative = softer. ``None``
+    on a delta or without an assembly.
+    """
+    if assembly is None or rec is None:
+        return None
+    spec = assembly.spec
+    if spec.architecture not in ("corexy", "cartesian_bedslinger"):
+        return None
+    from printsim.fea.components import belt_operating_pretension_n, operating_belt
+    from printsim.kinematics.solvers import compute_drive_stiffness_details_n_per_m
+
+    cache = {} if _cache is None else _cache
+    t0 = max(float(belt_operating_pretension_n(spec)), 0.25)
+    n_branch = 4.0 if spec.architecture == "corexy" else 2.0
+    mass = max(float(rec.moving_mass_kg), 1e-3)
+    share = min(1.0, max(0.0, float((rec.compliance_share_pct or {}).get("belt", 0.0)) / 100.0))
+
+    def k_at(tension: float) -> float:
+        if tension <= 0.25:
+            return 0.0  # slack
+        key = round(tension / t0, 4)
+        if key not in cache:
+            belt = operating_belt(spec, key)
+            cache[key] = float(
+                compute_drive_stiffness_details_n_per_m(assembly, axis.upper(), belt_override=belt)["k_belt_subsystem_n_m"]
+            )
+        return cache[key]
+
+    k0 = max(k_at(t0), 1e-9)
+
+    def rel_compliance(accel: float) -> tuple[float, float, bool]:
+        d_t = mass * accel * 1e-3 / n_branch
+        k_tight, k_slack = k_at(t0 + d_t), k_at(t0 - d_t)
+        k_mean = 0.5 * (k_tight + k_slack)
+        return (1.0 - share) + share * k0 / max(k_mean, 1e-9), d_t, k_slack <= 0.0
+
+    a_test = KLIPPER_TEST_ACCEL_PER_HZ_MM_S2 * float(rec.effective_freq_hz)
+    c_test, dt_test, _ = rel_compliance(a_test)
+    c_move, dt_move, slack = rel_compliance(max(float(accel_mm_s2), 0.0))
+    shift = math.sqrt(c_test / c_move) - 1.0
+    return {
+        "shift": shift,
+        "pretension_n": round(t0, 2),
+        "test_accel_mm_s2": round(a_test, 0),
+        "test_tension_swing_n": round(dt_test, 2),
+        "accel_mm_s2": round(float(accel_mm_s2), 0),
+        "tension_swing_n": round(dt_move, 2),
+        "belt_compliance_share_pct": round(100.0 * share, 1),
+        "branch_goes_slack": bool(slack),
+    }
+
+
+# ---------------------------------------------------------------------------------------------
+# One axis
+# ---------------------------------------------------------------------------------------------
+
+
+def _best_row(result: dict[str, Any], fixed_window: float | None) -> dict[str, Any] | None:
+    if fixed_window is None:
+        return result["best"]
+    return result["windows"][0] if result["windows"] else None
+
+
+def _expected_gain(gain: float) -> float:
+    return 1.0 + WHOLE_CHAIN_GAIN_SHARE * (gain - 1.0) if gain > 1.0 else gain
+
+
+def _summary(result: dict[str, Any], fixed_window: float | None) -> dict[str, Any]:
+    row = _best_row(result, fixed_window)
+    if row is None:
+        return {"gain": 1.0, "window_belt_periods": None, "limiting_factor": "anchor", "motor_accel_factor": 1.0}
+    return {
+        "gain": float(row["gain"]),
+        "window_belt_periods": float(row["window"]),
+        "limiting_factor": str(row["limit"]),
+        "motor_accel_factor": float(row["motor_accel_factor"]),
+        "within_motor_limit": bool(row["within_motor_limit"]),
+    }
+
+
+def second_mode_check(
+    axis: str,
+    modal_fea: Any = None,
+    position_modes: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """The second-mode test per bed position (`gantry_racking.scan_axis_modes_by_position`).
+
+    Without a position scan, the main modal result's modes at the toolhead position it was built at.
+    The test uses each mode's peak toolhead acceleration in the axis direction relative to the axis
+    mode's, not its compliance share.
+    """
+    from printsim.fea.gantry_racking import second_mode_verdict
+
+    by_position: dict[str, Any] = {}
+    if position_modes:
+        for p in position_modes.get("positions", []):
+            ax = p.get(axis)
+            if ax:
+                by_position[p["position"]] = ax["verdict"]
+    elif modal_fea is not None and modal_fea.axis_mode_amplitudes:
+        rec = modal_fea.shaper_x if axis == "x" else modal_fea.shaper_y
+        f_axis = float(rec.effective_freq_hz) if rec else 1.0
+        rows = [dict(m, freq_ratio=m["freq_hz"] / f_axis) for m in modal_fea.axis_mode_amplitudes.get(axis, [])]
+        by_position["toolhead_position"] = second_mode_verdict(rows)
+    failing = [name for name, v in by_position.items() if not v["passes"]]
+    worst = None
+    for name, v in by_position.items():
+        m = v.get("worst_mode")
+        if m and (worst is None or m["toolhead_share"] > worst["toolhead_share"]):
+            worst = dict(m, position=name)
+    return {
+        "passes": not failing,
+        "failing_positions": failing,
+        "worst_mode": worst,
+        "by_position": {
+            name: {"passes": v["passes"], "worst_mode": v.get("worst_mode")} for name, v in by_position.items()
+        },
+        "rule": (
+            f"another mode within {100 * SECOND_MODE_NEAR_FRACTION:.0f}% of the axis mode, ringing above "
+            f"{100 * SECOND_MODE_AMPLITUDE_SHARE:.0f}% of its peak toolhead acceleration, fails it"
+        ),
+    }
+
+
+def axis_usable_accel(
+    axis: str,
+    rec: Any,
+    graph: Any,
+    settings: UsableAccelSettings,
+    workspace: float | None = None,
+    *,
+    second_mode: dict[str, Any] | None = None,
+    assembly: Any = None,
+) -> dict[str, Any] | None:
+    """Usable-acceleration figures for one axis, or ``None`` without a belt mode or stock figure.
+
+    ``second_mode`` is a `second_mode_check` result; ``assembly`` enables the large-deflection
+    shift, which is added to the map's residual error.
+    """
+    if rec is None or graph is None:
+        return None
+    plant = float(rec.effective_freq_hz)
+    stock = float(rec.max_accel_mm_s2)
+    if plant <= 0.0 or stock <= 0.0:
+        return None
+    zeta = float(min(0.3, max(0.01, float(getattr(graph, "damping_ratio", 0.05) or 0.05))))
+    anchor_freq = fit_smooth_mzv_freq_hz(graph.freqs_hz, graph.raw_psd)
+    anchor_kernel = smooth_mzv_kernel(anchor_freq)
+    windows = WINDOWS if settings.window is None else (settings.window,)
+    k_cache: dict[float, float] = {}
+
+    def scenario(bed_spread: float) -> dict[str, Any]:
+        anchor = score_kernel(anchor_kernel, plant, zeta, bed_spread)
+        common = dict(
+            bed_spread=bed_spread,
+            max_motor_accel_factor=settings.max_motor_accel_factor,
+            windows=windows,
+            anchor_score=anchor,
+        )
+        no_map = stretch_comp_recommendation(plant, zeta, anchor_kernel, stock, mapped_spread=None, **common)
+        out = {"bed_spread": bed_spread, "no_map": _summary(no_map, settings.window), "ring_um": no_map["ring_allowance_um"]}
+        if not settings.belt_freq_map:
+            out.update(mapped=out["no_map"], error=bed_spread, shift=None)
+            return out
+        # The map leaves its residual, and a move at the usable acceleration adds the large-deflection
+        # shift, which depends on that acceleration: iterate to a consistent pair. A map whose error is
+        # larger than the bed's own spread would not be used, so the kernel never sees more than that.
+        # (Kalico's calibrator instead raises the bed spread to the map's residual, because there the
+        # bed spread is the map's own measurement; here it is modelled.)
+        error, shift = min(settings.map_residual_spread, bed_spread), None
+        mapped_s = None
+        for _ in range(5):
+            mapped = stretch_comp_recommendation(plant, zeta, anchor_kernel, stock, mapped_spread=error, **common)
+            mapped_s = _summary(mapped, settings.window)
+            shift = large_deflection_shift(assembly, axis, rec, stock * mapped_s["gain"], k_cache)
+            new_error = min(settings.map_residual_spread + (abs(shift["shift"]) if shift else 0.0), bed_spread)
+            if abs(new_error - error) < 2e-4:
+                break
+            error = new_error
+        out.update(mapped=mapped_s, error=error, shift=shift)
+        return out
+
+    bed_spread = resolve_bed_spread(settings, workspace)
+    main = scenario(bed_spread)
+    kalico = main if abs(bed_spread - DEFAULT_BED_SPREAD) < 1e-9 else scenario(DEFAULT_BED_SPREAD)
+    second = second_mode or {"passes": True, "failing_positions": [], "worst_mode": None, "by_position": {}}
+
+    def finish(sc: dict[str, Any], flags: list[dict[str, Any]] | None) -> dict[str, Any]:
+        no_map_s, mapped_s = sc["no_map"], sc["mapped"]
+        chosen = dict(mapped_s)
+        if not second["passes"] and chosen["gain"] > no_map_s["gain"]:
+            chosen = dict(no_map_s)
+        if settings.drive_follows_command:
+            gain_pred, gain_exp, limiting = chosen["gain"], _expected_gain(chosen["gain"]), chosen["limiting_factor"]
+            nm_pred, nm_exp, nm_limit = no_map_s["gain"], _expected_gain(no_map_s["gain"]), no_map_s["limiting_factor"]
+        else:
+            gain_pred = gain_exp = nm_pred = nm_exp = FOC_INTERNAL_FF_GAIN
+            limiting = nm_limit = "drive"
+        out = {
+            "bed_spread_pct": round(100.0 * sc["bed_spread"], 2),
+            "freq_error_pct": round(100.0 * sc["error"], 2),
+            "large_deflection_shift_pct": None if not sc["shift"] else round(100.0 * sc["shift"]["shift"], 3),
+            "usable_accel_predicted_mm_s2": round(stock * gain_pred, 0),
+            "usable_accel_expected_mm_s2": round(stock * gain_exp, 0),
+            "gain_predicted": round(gain_pred, 3),
+            "gain_expected": round(gain_exp, 3),
+            "best_window_belt_periods": chosen["window_belt_periods"],
+            "limiting_factor": limiting,
+            "motor_accel_factor": round(chosen["motor_accel_factor"], 3),
+            "no_map": {
+                "gain_predicted": round(nm_pred, 3),
+                "gain_expected": round(nm_exp, 3),
+                "usable_accel_predicted_mm_s2": round(stock * nm_pred, 0),
+                "usable_accel_expected_mm_s2": round(stock * nm_exp, 0),
+                "best_window_belt_periods": no_map_s["window_belt_periods"],
+                "limiting_factor": nm_limit,
+            },
+        }
+        if flags is not None and settings.window is not None and not mapped_s.get("within_motor_limit", True):
+            flags.append(
+                {
+                    "id": "motor_accel_limit",
+                    "text": (
+                        f"The fixed window of {settings.window:.2f} belt periods asks the motors for "
+                        f"{mapped_s['motor_accel_factor']:.2f}x the commanded acceleration, above the "
+                        f"{settings.max_motor_accel_factor:.2f}x limit."
+                    ),
+                }
+            )
+        return out
+
+    flags: list[dict[str, Any]] = []
+    if not second["passes"]:
+        worst = second["worst_mode"] or {}
+        flags.append(
+            {
+                "id": "second_mode",
+                "freq_hz": worst.get("freq_hz"),
+                "label": worst.get("label"),
+                "amplitude_share_pct": round(100.0 * float(worst.get("toolhead_share", 0.0)), 1),
+                "separation_pct": round(100.0 * abs(float(worst.get("freq_ratio", 1.0)) - 1.0), 0),
+                "positions": second["failing_positions"],
+                "text": (
+                    f"Another mode ({worst.get('label')}) at {worst.get('freq_hz')} Hz rings at "
+                    f"{100.0 * float(worst.get('toolhead_share', 0.0)):.0f}% of the axis mode's peak toolhead "
+                    f"acceleration, {100.0 * abs(float(worst.get('freq_ratio', 1.0)) - 1.0):.0f}% away from it "
+                    f"(at {', '.join(second['failing_positions'])}). One stretch term cancels one mode, so no gain "
+                    "beyond the no-map figure is reported for this axis."
+                ),
+            }
+        )
+    main_out = finish(main, flags)
+    kalico_out = finish(kalico, None)
+
+    shift = main["shift"]
+    if shift and shift["branch_goes_slack"]:
+        flags.append(
+            {
+                "id": "belt_slack",
+                "text": (
+                    f"At {shift['accel_mm_s2']:.0f} mm/s^2 the slack-side belt branches lose {shift['tension_swing_n']:.1f} N "
+                    f"of their {shift['pretension_n']:.1f} N pretension and go slack."
+                ),
+            }
+        )
+    if settings.drive_follows_command:
+        if settings.is_foc:
+            flags.append(
+                {
+                    "id": "foc_host_table",
+                    "text": (
+                        "FOC with the host feedforward table (ff_source: host_table): Kalico's simulator "
+                        "follows the compensating kernel, but the table has never run on a board."
+                    ),
+                }
+            )
+    else:
+        lo, hi = FOC_INTERNAL_FF_GAIN_RANGE
+        reason = (
+            "the host feedforward table supports CoreXY and Cartesian only"
+            if settings.ff_source == "host_table"
+            else "the feedforward built into the MCU (ff_source: internal)"
+        )
+        flags.append(
+            {
+                "id": "foc_internal_ff",
+                "text": (
+                    f"FOC with {reason} does not follow the sharper motor command: in Kalico's simulator the "
+                    f"compensating kernels came out at {lo:.1f}-{hi:.1f}x of smooth_mzv. Counted as a "
+                    f"{FOC_INTERNAL_FF_GAIN:.1f}x penalty; set foc_ff_source: host_table for the drive to follow."
+                ),
+            }
+        )
+
+    mapped_s = main["mapped"]
+    single_mode = {
+        "usable_accel_predicted_mm_s2": round(stock * mapped_s["gain"], 0),
+        "usable_accel_expected_mm_s2": round(stock * _expected_gain(mapped_s["gain"]), 0),
+        "gain_predicted": round(mapped_s["gain"], 3),
+        "gain_expected": round(_expected_gain(mapped_s["gain"]), 3),
+        "best_window_belt_periods": mapped_s["window_belt_periods"],
+        "limiting_factor": mapped_s["limiting_factor"],
+        "motor_accel_factor": round(mapped_s["motor_accel_factor"], 3),
+    }
+    return {
+        "axis": axis.upper(),
+        "verification": VERIFICATION_LABEL,
+        "belt_freq_hz": round(plant, 2),
+        "damping_ratio": round(zeta, 4),
+        "stock_shaper": str(rec.recommended_shaper),
+        "stock_max_accel_mm_s2": round(stock, 0),
+        "anchor": {
+            "kernel": "smooth_mzv",
+            "kernel_freq_hz": round(anchor_freq, 2),
+            "accel_mm_s2": round(stock, 0),
+            "ring_allowance_um": round(float(main["ring_um"]), 2),
+        },
+        "bed_spread_source": settings.bed_spread_source,
+        "workspace_spread_pct": None if workspace is None else round(100.0 * workspace, 2),
+        "belt_freq_map": settings.belt_freq_map,
+        "map_residual_spread_pct": round(100.0 * settings.map_residual_spread, 2) if settings.belt_freq_map else None,
+        "large_deflection": (
+            None
+            if shift is None
+            else dict({k: v for k, v in shift.items() if k != "shift"}, shift_pct=round(100.0 * shift["shift"], 3))
+        ),
+        **main_out,
+        "window_mode": "auto" if settings.window is None else "fixed",
+        "kalico_default_spread": kalico_out,
+        "second_mode": second,
+        "single_mode_drive_follows": single_mode,
+        "flags": flags,
+    }
+
+
+SUMMARY_KEYS: tuple[str, ...] = (
+    "stock_max_accel_mm_s2",
+    "usable_accel_predicted_mm_s2",
+    "usable_accel_expected_mm_s2",
+    "gain_predicted",
+    "gain_expected",
+    "best_window_belt_periods",
+    "limiting_factor",
+    "motor_accel_factor",
+    "bed_spread_pct",
+    "freq_error_pct",
+)
+
+
+def usable_accel_summary(usable: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Compact per-axis view of a ``compute_kalico_usable_accel`` result, for diagnose / compare / MCP."""
+    if not usable:
+        return None
+    out: dict[str, Any] = {"verification": VERIFICATION_LABEL}
+    for key in ("x", "y"):
+        ax = usable.get(key)
+        if not ax:
+            out[key] = None
+            continue
+        row = {k: ax[k] for k in SUMMARY_KEYS}
+        kd = ax.get("kalico_default_spread") or {}
+        row["kalico_default_spread_expected_mm_s2"] = kd.get("usable_accel_expected_mm_s2")
+        row["second_mode_passes"] = (ax.get("second_mode") or {}).get("passes")
+        row["flags"] = [f["id"] for f in ax.get("flags") or []]
+        out[key] = row
+    return out
+
+
+def compute_kalico_usable_accel(
+    spec: PrinterSpec,
+    modal_fea: ModalResult,
+    workspace_frf: WorkspaceFRFMap | None = None,
+    *,
+    assembly: Any = None,
+    position_modes: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Per-axis usable acceleration Kalico's belt-stretch compensation could reach on this machine.
+
+    ``position_modes`` (`gantry_racking.scan_axis_modes_by_position`) decides the second-mode test;
+    ``assembly`` enables the large-deflection belt-stiffness shift.
+    """
+    settings = UsableAccelSettings.from_spec(spec)
+    axes: dict[str, Any] = {}
+    for axis, rec, graph in (
+        ("x", modal_fea.shaper_x, modal_fea.shaper_graph_x),
+        ("y", modal_fea.shaper_y, modal_fea.shaper_graph_y),
+    ):
+        axes[axis] = axis_usable_accel(
+            axis,
+            rec,
+            graph,
+            settings,
+            workspace_spread(workspace_frf, axis),
+            second_mode=second_mode_check(axis, modal_fea, position_modes),
+            assembly=assembly,
+        )
+    return {
+        "verification": VERIFICATION_LABEL,
+        "note": (
+            "Toolhead-side usable acceleration of Kalico's belt-stretch compensation (smooth_flatness with a "
+            "chosen window), anchored to smooth_mzv at PrintSim's stock recommendation for each axis. "
+            "'predicted' is Kalico's rule (usable_accel.py) for a drive that follows its command; 'expected' "
+            f"keeps {WHOLE_CHAIN_GAIN_SHARE:.2f} of its gain, as Kalico's whole-chain simulation held about "
+            "75-100%. The unmapped bed spread is PrintSim's own workspace map unless set otherwise; "
+            "'kalico_default_spread' repeats the figures at Kalico's +/-12.3%. With a map, the large-deflection "
+            "belt-stiffness shift is added to the map's error. One belt mode per axis (checked by the "
+            "second-mode test over bed positions), linear belt otherwise. Simulated, not hardware-verified. "
+            "The stock recommendation is unchanged."
+        ),
+        "inputs": {
+            "belt_freq_map": settings.belt_freq_map,
+            "belt_freq_map_residual_spread_pct": round(100.0 * settings.map_residual_spread, 2),
+            "belt_freq_bed_spread": settings.bed_spread_source,
+            "belt_freq_bed_spread_pct": round(100.0 * settings.bed_spread, 2),
+            "smoother_window_belt_periods": "auto" if settings.window is None else settings.window,
+            "smoother_max_motor_accel_factor": settings.max_motor_accel_factor,
+            "drive_type": settings.drive_type,
+            "foc_ff_source": settings.ff_source,
+        },
+        "drive_follows_command": settings.drive_follows_command,
+        "whole_chain_gain_share": WHOLE_CHAIN_GAIN_SHARE,
+        "x": axes["x"],
+        "y": axes["y"],
+    }
+
+

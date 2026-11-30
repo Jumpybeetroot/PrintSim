@@ -1419,6 +1419,12 @@ def _kalico_feature_solver_confidence(spec: PrinterSpec) -> tuple[int, str]:
             "Inverse-model smoother scored as Kalico's calibrator does (kernel sent to the motor, worst case over "
             "a +/-12.3% belt-frequency spread); simulation only."
         )
+    if kin.belt_freq_map or kin.foc_ff_source == "host_table" or kin.smoother_window_belt_periods != "auto":
+        # Inputs of the usable-acceleration figures only: the stock figure and its trust are unchanged
+        notes.append(
+            "Belt-stretch compensation inputs set: the usable-acceleration figures (kalico_usable_accel) are "
+            "Kalico's toolhead-side rule, simulation only; the recommended acceleration does not use them."
+        )
     if kin.drive_type in ("foc_servo", "closed_loop_stepper"):
         unbuilt = [
             str(KALICO_FEATURE_STATUS[key]["label"])
