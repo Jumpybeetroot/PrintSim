@@ -463,7 +463,8 @@ $$\text{share}_k = m_{\text{eff}}\,A_k\,\frac{\zeta_{\text{axis}}}{\zeta_k}$$
 ($m_{\text{gen},1}/m_{\text{gen},2}$) and the A/B-mismatch cross mode (accelerance ratio) are on the
 same basis. `gantry_racking.scan_axis_modes_by_position` evaluates the test at bed centre and both X
 edges: the FE mode list there (`solve_modal_fea(..., modes_only=True)` on the assembly rebuilt with the
-toolhead at that position, about 35 ms each), with the axis mode's frequency from the workspace map.
+toolhead at that position, same panel mesh, at most 32 eigenpairs), with the axis mode's frequency
+from the workspace map. A full evaluation costs about 80 ms more than before on a fresh spec.
 
 **Gantry racking** (`gantry_racking.corexy_gantry_modes`). The FE holds each Y carriage to its rail
 in Y with a 1e9 N/m lock standing in for the drive, so it has no beam-yaw mode. A rigid-gantry model

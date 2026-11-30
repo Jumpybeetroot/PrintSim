@@ -127,6 +127,16 @@ def gantry_yaw_inertia_kg_m2(assembly: AssemblyModel) -> tuple[float, float, flo
     return max(i_total - m_th * d_base * d_base, 1e-6), float(r_y @ m_full @ r_y), m_th
 
 
+def xy_joint_x_m(assembly: AssemblyModel) -> tuple[float, float]:
+    """X of the left and right Y belt runs at the XY joints (the routing graph's; independent of position)."""
+    from printsim.geometry._builder_gantry import build_corexy_belt_routing_graph_3d
+
+    graph = build_corexy_belt_routing_graph_3d(assembly, include_stock_comparison=False)
+    x_l = min(float(p.position_m[0]) for p in graph.pulleys.values() if p.station == "xy_l")
+    x_r = max(float(p.position_m[0]) for p in graph.pulleys.values() if p.station == "xy_r")
+    return x_l, x_r
+
+
 def structural_yaw_compliance_rad_per_nm(assembly: AssemblyModel) -> float:
     """Beam yaw per unit moment from the FE with the Y carriages held (rad / (N m)).
 
@@ -177,6 +187,7 @@ def corexy_gantry_modes(
     branch_scales: tuple[float, float] | None = None,
     inertia: tuple[float, float, float] | None = None,
     yaw_compliance: float | None = None,
+    joint_x: tuple[float, float] | None = None,
 ) -> dict[str, Any] | None:
     """Rigid-gantry modes at toolhead position ``(u_rel, v_rel)`` (CoreXY only, else ``None``).
 
@@ -190,7 +201,6 @@ def corexy_gantry_modes(
         return None
     from printsim.fea.mechatronics import _xy_coordinates_m
     from printsim.fea.modal import _foc_motor_stiffness_multiplier
-    from printsim.geometry._builder_gantry import build_corexy_belt_routing_graph_3d
     from printsim.kinematics.solvers import compute_drive_stiffness_details_n_per_m
 
     mode = "awd" if spec.gantry.drive_mode == "awd" else "2wd"
@@ -209,9 +219,7 @@ def corexy_gantry_modes(
     k_struct = max(float(det["k_bracket_n_m"]), 1.0)
     k_eff = {b: 1.0 / (1.0 / max(k, 1.0) + 4.0 / k_struct) for b, k in k_branch.items()}
 
-    graph = build_corexy_belt_routing_graph_3d(assembly, u_rel=u_rel, v_rel=v_rel, include_stock_comparison=False)
-    x_l = min(float(p.position_m[0]) for p in graph.pulleys.values() if p.station == "xy_l")
-    x_r = max(float(p.position_m[0]) for p in graph.pulleys.values() if p.station == "xy_r")
+    x_l, x_r = joint_x if joint_x is not None else xy_joint_x_m(assembly)
     a = 0.5 * (x_r - x_l)
     x_th, _, _, _ = _xy_coordinates_m(assembly, u_rel, v_rel)
     d = x_th - 0.5 * (x_l + x_r)
@@ -398,6 +406,7 @@ def scan_axis_modes_by_position(
     is_corexy = spec.architecture == "corexy"
     inertia = gantry_yaw_inertia_kg_m2(assembly) if is_corexy else None
     yaw_c = structural_yaw_compliance_rad_per_nm(assembly) if is_corexy else None
+    joint_x = xy_joint_x_m(assembly) if is_corexy else None
     recs = {"x": modal_fea.shaper_x, "y": modal_fea.shaper_y}
 
     positions: list[dict[str, Any]] = []
@@ -405,10 +414,11 @@ def scan_axis_modes_by_position(
         if name == "centre":
             fe_modes, fe_zeta = modal_fea.modes, float(modal_fea.structural_psd_damping_ratio)
         else:
+            # Same panel mesh as the main solve: a coarser one relabels frame modes between positions
             asm_p = build_assembly(spec, toolhead_rel_pos=(u, v, 0.5), panel_mesh_n=panel_mesh_n)
             mo = solve_modal_fea(asm_p, include_adxl_diagnostic=False, modes_only=True)
             fe_modes, fe_zeta = mo.modes, float(mo.structural_psd_damping_ratio)
-        lumped = corexy_gantry_modes(assembly, u, v, inertia=inertia, yaw_compliance=yaw_c) if is_corexy else None
+        lumped = corexy_gantry_modes(assembly, u, v, inertia=inertia, yaw_compliance=yaw_c, joint_x=joint_x) if is_corexy else None
         entry: dict[str, Any] = {"position": name, "u_rel": u, "v_rel": v}
         for axis in ("x", "y"):
             rec = recs[axis]
@@ -456,7 +466,9 @@ def scan_axis_modes_by_position(
     if is_corexy and workspace_frf is not None:
         for v in workspace_frf.v_coords:
             for u in workspace_frf.u_coords:
-                lumped = corexy_gantry_modes(assembly, float(u), float(v), inertia=inertia, yaw_compliance=yaw_c)
+                lumped = corexy_gantry_modes(
+                    assembly, float(u), float(v), inertia=inertia, yaw_compliance=yaw_c, joint_x=joint_x
+                )
                 if lumped is None:
                     continue
                 for axis in ("x", "y"):

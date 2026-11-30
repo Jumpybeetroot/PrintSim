@@ -2465,6 +2465,9 @@ def solve_modal_fea(
 
     k_ret = min(num_modes, n_free)
     target_scan = max(56 if has_panels else (32 if has_feet else 24), min(n_free, k_ret * 2))
+    if modes_only:
+        # Position scans need the modes up to 1.5x the axis mode, below the panel-drum crowd
+        target_scan = min(target_scan, 32)
     eigvals, eigvecs, lu_solver = _solve_generalized_eigenproblem(
         K_ff, M_ff, target_scan, system=system
     )
@@ -3078,15 +3081,18 @@ def solve_modal_fea(
         rel_noz_bed = round(noz_norm, 3)
 
         trans = c["trans"]
-        nodal_vectors = {
-            node.id: [round(float(v), 4) for v in trans[i]]
-            for i, node in enumerate(assembly.nodes)
-        }
+        # Position scans (`modes_only`) do not draw the mode, so they skip its per-node vectors
+        nodal_vectors = (
+            {}
+            if modes_only
+            else {node.id: [round(float(v), 4) for v in trans[i]] for i, node in enumerate(assembly.nodes)}
+        )
         rot = c["rot"]
-        nodal_rotations = {
-            nid: [round(float(v), 4) for v in rot[node_idx[nid]]]
-            for nid in rot_node_ids
-        }
+        nodal_rotations = (
+            {}
+            if modes_only
+            else {nid: [round(float(v), 4) for v in rot[node_idx[nid]]] for nid in rot_node_ids}
+        )
         m_lbl, m_shake, m_fix, m_sev = _classify_mode_diagnosis(
             assembly=assembly,
             freq_hz=freq_hz,

@@ -114,6 +114,14 @@ def test_spread_shifts_and_window_scan() -> None:
     assert all(abs(b - a - 0.05) < 1e-9 for a, b in zip(ua.WINDOWS, ua.WINDOWS[1:]))
 
 
+def test_stored_smooth_mzv_unit_response_matches_a_fresh_computation() -> None:
+    bins, stored = ua._smooth_mzv_unit_response()
+    fresh_bins, fresh = ua.compute_smooth_mzv_unit_response()
+    assert np.array_equal(bins, fresh_bins)
+    # Run scripts/gen_smooth_mzv_unit_table.py if this fails after a change to the kernel or the estimate
+    assert np.allclose(stored, fresh, rtol=0.0, atol=1e-12)
+
+
 def test_smooth_mzv_fit_lands_where_kalico_puts_it() -> None:
     # Kalico's calibrator fits smooth_mzv at 104.4 Hz on this 100 Hz PSD (and stock-scores it at
     # about 31,000 mm/s^2): above the peak, which is what makes the anchor round as little as it does.

@@ -173,18 +173,26 @@ def _step_response(t: np.ndarray, omega: np.ndarray, damping_ratio: float) -> np
 def residual_vibration_many(
     kernels: Sequence[Kernel], damping_ratio: float, freqs_hz: Sequence[float] | np.ndarray
 ) -> np.ndarray:
-    """Residual vibration of each kernel on resonances at ``freqs_hz`` (shape kernels x freqs).
+    """`residual_vibration_dampings` at one damping ratio (shape kernels x freqs)."""
+    return residual_vibration_dampings(kernels, (damping_ratio,), freqs_hz)[0]
+
+
+def residual_vibration_dampings(
+    kernels: Sequence[Kernel], damping_ratios: Sequence[float], freqs_hz: Sequence[float] | np.ndarray
+) -> np.ndarray:
+    """Residual vibration of each kernel on resonances at ``freqs_hz`` (shape dampings x kernels x freqs).
 
     The step response of each resonance is smoothed by the kernel, and its largest backswing velocity
     is compared with that of the unshaped step: Kalico's ``shaper_calibrate.estimate_smoother``. Each
-    kernel is one Kalico call: the time grid (1000 points from ``-t_sm`` to ``t_sm / 2 +
-    max(1.5 / f, 2 t_sm)`` per frequency, its ``span / 1000`` step, and the kernel samples that call
-    shares across its frequencies) is the same, so the two agree to rounding. The convolutions of all
+    kernel at each damping ratio is one Kalico call: the time grid (1000 points from ``-t_sm`` to
+    ``t_sm / 2 + max(1.5 / f, 2 t_sm)`` per frequency, its ``span / 1000`` step, and the kernel samples
+    that call shares across its frequencies) is the same, so the two agree to rounding. The grid and
+    the kernel taps do not depend on the damping ratio and are built once; the convolutions of all
     kernels run as one FFT batch. A frequency of 0 or below scores 1.
     """
     freqs = np.asarray(freqs_hz, dtype=float)
     n_k = len(kernels)
-    out = np.ones((n_k, freqs.size), dtype=float)
+    out = np.ones((len(damping_ratios), n_k, freqs.size), dtype=float)
     positive = freqs > 0.0
     f = freqs[positive]
     if f.size == 0 or n_k == 0:
@@ -210,14 +218,21 @@ def residual_vibration_many(
     for i in range(n_k):
         taps[i, :, : width[i]] = w[i, :, lo[i] : hi[i]] * (dt[i] / norms[i])[:, None]
     omega = 2.0 * math.pi * f
-    step = np.stack([_step_response(time[i], omega, damping_ratio) for i in range(n_k)])
     n_fft = 1 << int(math.ceil(math.log2(n_t + l_max - 1)))
-    full = np.fft.irfft(np.fft.rfft(step, n_fft) * np.fft.rfft(taps, n_fft), n_fft)[..., :n_t]
+    taps_fft = np.fft.rfft(taps, n_fft)
     # Valid convolution samples start at index width - 1 (Kalico's sliding window)
-    velocity = np.diff(full, axis=-1) / (omega[None, :] * dt)[..., None]
-    first_valid = (width - 1)[:, None, None]
-    velocity = np.where(np.arange(n_t - 1)[None, None, :] >= first_valid, velocity, np.inf)
-    out[:, positive] = -velocity.min(axis=-1) / _min_step_velocity(damping_ratio)
+    valid = np.arange(n_t - 1)[None, None, :] >= (width - 1)[:, None, None]
+    t_pos = np.maximum(time, 0.0)
+    omega_t = omega[None, :, None] * t_pos  # (K, F, N)
+    scale = (omega[None, :] * dt)[..., None]
+    for j, zeta in enumerate(damping_ratios):
+        zeta = float(zeta)
+        phase = math.acos(zeta)
+        # Underdamped unit step response (as `_step_response`), all kernels at once
+        step = 1.0 - np.exp(-zeta * omega_t) * np.sin(math.sqrt(1.0 - zeta * zeta) * omega_t + phase) / math.sin(phase)
+        full = np.fft.irfft(np.fft.rfft(step, n_fft) * taps_fft, n_fft)[..., :n_t]
+        velocity = np.where(valid, np.diff(full, axis=-1) / scale, np.inf)
+        out[j][:, positive] = -velocity.min(axis=-1) / _min_step_velocity(zeta)
     return out
 
 
@@ -258,9 +273,7 @@ def worst_residuals(
     """Worst residual of each kernel over the frequency error and the damping error (one batch)."""
     freqs = np.array([plant_freq_hz * (1.0 + s) for s in spread_shifts(spread)])
     dampings = sorted({max(0.005, damping_ratio - damping_spread), damping_ratio, damping_ratio + damping_spread})
-    return np.max(
-        np.stack([residual_vibration_many(kernels, zeta, freqs).max(axis=-1) for zeta in dampings]), axis=0
-    )
+    return residual_vibration_dampings(kernels, dampings, freqs).max(axis=-1).max(axis=0)
 
 
 def worst_residual(
@@ -395,11 +408,11 @@ def stretch_comp_recommendation(
 # ---------------------------------------------------------------------------------------------
 
 
-@lru_cache(maxsize=1)
-def _smooth_mzv_unit_response() -> tuple[np.ndarray, np.ndarray]:
+def compute_smooth_mzv_unit_response() -> tuple[np.ndarray, np.ndarray]:
     """Worst residual of ``smooth_mzv`` tuned to 1 Hz over 0-10 Hz, across the fit damping ratios.
 
-    Time scales with the tuning, so the fit reads every tuning off this one curve.
+    Time scales with the tuning, so the fit reads every tuning off this one curve. About 70 ms; the
+    result is stored in `_smooth_mzv_unit_table` (`scripts/gen_smooth_mzv_unit_table.py`).
     """
     bins = np.arange(0.0, 10.0, 0.01)
     kernel = smooth_mzv_kernel(1.0)
@@ -407,6 +420,14 @@ def _smooth_mzv_unit_response() -> tuple[np.ndarray, np.ndarray]:
     for zeta in FIT_TEST_DAMPING_RATIOS:
         vals = np.maximum(vals, residual_vibration(kernel, zeta, bins))
     return bins, vals
+
+
+@lru_cache(maxsize=1)
+def _smooth_mzv_unit_response() -> tuple[np.ndarray, np.ndarray]:
+    """`compute_smooth_mzv_unit_response`, read from its stored table."""
+    from printsim.fea._smooth_mzv_unit_table import SMOOTH_MZV_UNIT_RESIDUAL
+
+    return np.arange(0.0, 10.0, 0.01), np.array(SMOOTH_MZV_UNIT_RESIDUAL, dtype=float)
 
 
 def _smoothing_integrals(kernel: Kernel) -> tuple[float, float, float, float, float]:
