@@ -240,7 +240,7 @@ if call:
 **Which firmware's pick.** `kinematics.shaper_firmware` selects whose automatic choice is reproduced:
 - `"klipper"` (default): Klipper since commit c339bb0c (on master 2025-11-21). It hands ZV's recommendation to any shaper that leaves 10 % less vibration, so it almost never recommends ZV.
 - `"klipper_legacy"`: Klipper before that change.
-- `"kalico"`: Kalico's MZV / EI / 2HUMP_EI only; its smoothers are not modelled.
+- `"kalico"`: Kalico main's own list: its six polynomial smoothers first, then MZV / EI / 2HUMP_EI (Kalico's EI definitions), no plain ZV. On a clean peak it recommends `KALICO_SMOOTH_MZV`, which Kalico's config calls `smooth_mzv` (`kalico_config_shaper_name`). An explicit `shaper_names` list is Kalico's whole pool, as `SHAPER_CALIBRATE SHAPERS=...` is.
 
 `shaper_graphs.{x,y}.shaper_firmware` echoes the rule. A close call's `test` is `"score"` (the 20 % / 5 % + 10 % rule) or `"zv_vibration"` (the ZV hand-over).
 

@@ -453,7 +453,13 @@ export type InputShaperType =
   | "smooth_ei"
   | "smooth_flatness"
   | "smooth_flatness_zvd"
-  | "smooth_flatness_ei";
+  | "smooth_flatness_ei"
+  | "kalico_smooth_zv"
+  | "kalico_smooth_mzv"
+  | "kalico_smooth_ei"
+  | "kalico_smooth_2hump_ei"
+  | "kalico_smooth_zvd_ei"
+  | "kalico_smooth_si";
 
 /** Whose SHAPER_CALIBRATE automatic shaper pick is reproduced (`kinematics.shaper_firmware`). */
 export type ShaperFirmwareType = "klipper" | "klipper_legacy" | "kalico";

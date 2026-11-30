@@ -38,8 +38,10 @@ Three more things change what a recorded number means:
    ceiling (149.8 Hz on a stock install) are the ceiling, not a measurement, and are not scored.
    A Shake&Tune run can add `tool: shaketune`.
 3. **Every fitted shaper and the recommended one**, per measured axis: `x_fits` with every
-   shaper the firmware fits (Klipper: ZV, MZV, EI, 2HUMP_EI, 3HUMP_EI; Kalico: MZV, EI,
-   2HUMP_EI) and `x_recommended`. `x_freq_hz` / `x_shaper` stay the headline pair and must equal
+   shaper the firmware fits (Klipper: ZV, MZV, EI, 2HUMP_EI, 3HUMP_EI; Kalico: SMOOTH_ZV,
+   SMOOTH_MZV, SMOOTH_EI, SMOOTH_2HUMP_EI, SMOOTH_ZVD_EI, SMOOTH_SI, MZV, EI, 2HUMP_EI) and
+   `x_recommended`. A Kalico row is evaluated under `shaper_firmware: kalico`, which fits the same
+   nine, so each is scored against PrintSim's own fit of it. `x_freq_hz` / `x_shaper` stay the headline pair and must equal
    one of the fits.
 4. **How the hardware was known**: `hardware_evidence` with a short note for `toolhead_mass`,
    `belt_tension`, `xy_motors`, `drive_mode` and `accelerometer` ("weighed 412 g on a scale",
@@ -90,7 +92,8 @@ Copy this into a message:
 > Could you share your input shaper results for PrintSim's benchmark? What helps most:
 >
 > 1. The shaper graph images for X and Y, or the console text from `SHAPER_CALIBRATE`
->    (every "Fitted shaper ..." line and the "Recommended ..." line). The raw
+>    (every "Fitted shaper ..." and, on Kalico, "Fitted smoother ..." line, and the "Recommended ..."
+   line). The raw
 >    `calibration_data_*.csv` / `resonances_*.csv` files are even better if you still have them.
 > 2. Klipper or Kalico, and the date of the run (the version string from Mainsail/Fluidd's
 >    machine page if you have it).
