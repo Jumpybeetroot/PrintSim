@@ -1159,7 +1159,11 @@ def analyze_kinematics(assembly: AssemblyModel) -> KinematicsReport:
     # Available torque at 70% peak speed (typical accel-to-cruise knee)
     t_avail = stepper_available_torque_nm(kin.xy_stepper, op_rpm, drive_type=drive_type)
     sf = 1.15 if drive_type == "foc_servo" else (1.20 if drive_type == "closed_loop_stepper" else 1.35)
-    shaper_l1_factor = 1.169 if kin.input_shaper == "smooth_flatness" else 1.0
+    # Motor acceleration overhead of an inverse-model smoother (its kernel's L1 norm): 1.169 single
+    # zero, 1.127 double zero, 1.087 split zeros. 1.0 for every non-negative kernel.
+    from printsim.fea.klipper_shaper import INVERSE_MODEL_L1_ACCEL_FACTOR
+
+    shaper_l1_factor = INVERSE_MODEL_L1_ACCEL_FACTOR.get(kin.input_shaper.strip().upper(), 1.0)
     a_reserve_m_s2 = 0.5  # 500 mm/s^2 cruise accel reserve
 
     if spec.architecture == "corexy":

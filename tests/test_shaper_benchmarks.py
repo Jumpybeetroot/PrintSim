@@ -198,3 +198,286 @@ def test_cli_shaper_benchmark_smoke_and_compare(tmp_path) -> None:
     data2 = json.loads(res2.output)
     assert data2["diff"]["overall_mape_delta_pct"] == 0.0
     assert data2["diff"]["regressed_axes"] == 0
+
+
+# --------------------------------------------------------------------------------------------
+# Gold-standard machines, evidence kinds and full shaper fits
+# --------------------------------------------------------------------------------------------
+
+KLIPPER_CONSOLE = """\
+Calculating the best input shaper parameters for x axis
+Fitted shaper 'zv' frequency = 59.0 Hz (vibrations = 4.6%, smoothing ~= 0.050)
+To avoid too much smoothing with 'zv', suggested max_accel <= 14000 mm/sec^2
+Fitted shaper 'mzv' frequency = 53.0 Hz (vibrations = 0.9%, smoothing ~= 0.070)
+To avoid too much smoothing with 'mzv', suggested max_accel <= 9600 mm/sec^2
+Fitted shaper 'ei' frequency = 64.2 Hz (vibrations = 0.5%, smoothing ~= 0.081)
+To avoid too much smoothing with 'ei', suggested max_accel <= 8300 mm/sec^2
+Fitted shaper '2hump_ei' frequency = 77.8 Hz (vibrations = 0.0%, smoothing ~= 0.091)
+To avoid too much smoothing with '2hump_ei', suggested max_accel <= 7400 mm/sec^2
+Fitted shaper '3hump_ei' frequency = 92.4 Hz (vibrations = 0.0%, smoothing ~= 0.099)
+To avoid too much smoothing with '3hump_ei', suggested max_accel <= 6700 mm/sec^2
+Recommended shaper_type_x = mzv, shaper_freq_x = 53.0 Hz
+Calculating the best input shaper parameters for y axis
+Fitted shaper 'zv' frequency = 41.0 Hz (vibrations = 9.1%, smoothing ~= 0.103)
+To avoid too much smoothing with 'zv', suggested max_accel <= 6800 mm/sec^2
+Fitted shaper 'mzv' frequency = 38.2 Hz (vibrations = 2.4%, smoothing ~= 0.134)
+To avoid too much smoothing with 'mzv', suggested max_accel <= 5000 mm/sec^2
+Fitted shaper 'ei' frequency = 46.0 Hz (vibrations = 1.6%, smoothing ~= 0.158)
+To avoid too much smoothing with 'ei', suggested max_accel <= 4300 mm/sec^2
+Fitted shaper '2hump_ei' frequency = 55.6 Hz (vibrations = 0.3%, smoothing ~= 0.178)
+To avoid too much smoothing with '2hump_ei', suggested max_accel <= 3800 mm/sec^2
+Fitted shaper '3hump_ei' frequency = 66.0 Hz (vibrations = 0.1%, smoothing ~= 0.193)
+To avoid too much smoothing with '3hump_ei', suggested max_accel <= 3500 mm/sec^2
+Recommended shaper_type_y = ei, shaper_freq_y = 46.0 Hz
+"""
+
+KALICO_CONSOLE = """\
+Calculating the best input shaper parameters for y axis
+Fitted shaper 'mzv' frequency = 84.6 Hz (vibration score = 2.10%, smoothing ~= 0.022, combined score = 1.234e-02)
+To avoid too much smoothing with 'mzv', suggested max_accel <= 21100 mm/sec^2
+Fitted shaper 'ei' frequency = 101.0 Hz (vibration score = 0.80%, smoothing ~= 0.024, combined score = 9.1e-03)
+To avoid too much smoothing with 'ei', suggested max_accel <= 19000 mm/sec^2
+Fitted shaper '2hump_ei' frequency = 121.4 Hz (vibration score = 0.10%, smoothing ~= 0.027, combined score = 8.0e-03)
+To avoid too much smoothing with '2hump_ei', suggested max_accel <= 16700 mm/sec^2
+Recommended shaper_type_y = mzv, shaper_freq_y = 84.6 Hz
+"""
+
+GRAPH_LEGEND = """\
+ZV (114.4 Hz, vibr=0.9%, sm~=0.01, accel<=51000)
+MZV (117.4 Hz, vibr=0.0%, sm~=0.02, accel<=40600)
+EI (140.4 Hz, vibr=0.0%, sm~=0.02, accel<=36700)
+2HUMP_EI (167.0 Hz, vibr=0.0%, sm~=0.02, accel<=33000)
+3HUMP_EI (190.2 Hz, vibr=0.0%, sm~=0.03, accel<=29000)
+Recommended shaper: MZV
+"""
+
+
+def _gold_entry(**changes):
+    """A synthetic row that meets every gold requirement."""
+    fits = {
+        name: {"freq_hz": f}
+        for name, f in (("ZV", 59.0), ("MZV", 53.0), ("EI", 64.2), ("2HUMP_EI", 77.8), ("3HUMP_EI", 92.4))
+    }
+    entry = {
+        "id": "t_gold",
+        "name": "Synthetic gold row",
+        "tier": 1,
+        "gold": True,
+        "evidence": "klipper_console",
+        "architecture": "corexy",
+        "base_preset": "corexy_voron_style.yaml",
+        "firmware": {"name": "klipper", "run_date": "2025-07-10"},
+        "hardware_evidence": {
+            "toolhead_mass": "weighed 455 g",
+            "belt_tension": "110 Hz pluck on 150 mm",
+            "xy_motors": "LDO 2504AH @ 1.4 A",
+            "drive_mode": "2WD",
+            "accelerometer": "ADXL345 on the toolhead board",
+        },
+        "overrides": {
+            "toolhead": {"total_mass_g": 455.0},
+            "gantry": {"drive_mode": "2wd", "belt": {"pretension_n": 9.0}},
+            "kinematics": {"xy_stepper": {"run_current_a": 1.4}},
+        },
+        "measured": {
+            "x_freq_hz": 53.0,
+            "x_shaper": "MZV",
+            "x_recommended": "MZV",
+            "x_fits": fits,
+            "y_freq_hz": None,
+            "y_shaper": None,
+        },
+    }
+    entry.update(changes)
+    return entry
+
+
+def _write_manifest(path, machines):
+    import yaml
+
+    path.write_text(yaml.safe_dump({"version": 1, "machines": machines}), encoding="utf-8")
+    return path
+
+
+def test_every_row_records_evidence_and_consistent_fits() -> None:
+    """Every row says where its numbers came from, and its fits agree with its headline number."""
+    from printsim.kb.shaper_benchmarks import (
+        EVIDENCE_KINDS,
+        gold_readiness,
+        measured_consistency_errors,
+    )
+
+    for entry in load_shaper_benchmarks()["machines"]:
+        assert entry.get("evidence") in EVIDENCE_KINDS, f"{entry['id']}: evidence {entry.get('evidence')!r}"
+        assert not measured_consistency_errors(entry), (entry["id"], measured_consistency_errors(entry))
+        if entry.get("gold") is True:
+            assert not gold_readiness(entry), (entry["id"], gold_readiness(entry))
+        if entry.get("tier") == 2:
+            assert entry["evidence"] == "community_consensus", entry["id"]
+
+
+def test_gold_readiness_names_each_missing_item() -> None:
+    from printsim.kb.shaper_benchmarks import gold_readiness
+
+    assert gold_readiness(_gold_entry()) == []
+
+    cfg = _gold_entry(evidence="printer_cfg")
+    assert any("evidence is 'printer_cfg'" in m for m in gold_readiness(cfg))
+
+    no_fw = _gold_entry(firmware={})
+    assert {"firmware.name", "firmware.run_date"} <= set(gold_readiness(no_fw))
+
+    partial = _gold_entry()
+    partial["measured"] = {**partial["measured"], "x_fits": {"MZV": {"freq_hz": 53.0}}}
+    assert "x_fits for ZV, EI, 2HUMP_EI, 3HUMP_EI" in gold_readiness(partial)
+
+    # Kalico does not fit plain ZV or 3HUMP_EI, so a Kalico row needs only its own three.
+    kalico = _gold_entry(firmware={"name": "kalico", "run_date": "2026-09-01"})
+    kalico["measured"] = {
+        **kalico["measured"],
+        "x_fits": {k: {"freq_hz": v} for k, v in (("MZV", 53.0), ("EI", 64.2), ("2HUMP_EI", 77.8))},
+    }
+    assert gold_readiness(kalico) == []
+
+    inherited = _gold_entry(overrides={"toolhead": {"total_mass_g": 455.0}})
+    assert any(
+        m.startswith("overrides to state gantry.belt.pretension_n") for m in gold_readiness(inherited)
+    )
+
+
+def test_shaper_pick_rule_follows_firmware_and_run_date() -> None:
+    from printsim.kb.shaper_benchmarks import shaper_pick_rule
+
+    klipper_old = {"firmware": {"name": "klipper", "run_date": "2025-07-10"}}
+    klipper_late = {"firmware": {"name": "klipper", "run_date": "2026-02-01"}}
+    klipper_new = {"firmware": {"name": "klipper", "run_date": "2026-02-01", "pick_rule": "post_2025_10"}}
+    assert shaper_pick_rule(klipper_old) == "klipper_pre_2025_10"
+    assert shaper_pick_rule(klipper_late) == "klipper_unknown"
+    assert shaper_pick_rule(klipper_new) == "klipper_post_2025_10"
+    assert shaper_pick_rule({"firmware": {"name": "kalico"}}) == "kalico"
+    assert shaper_pick_rule({}) == "unknown"
+    # Shake&Tune makes its own "recommended for performance" pick, whatever the firmware.
+    assert shaper_pick_rule({"evidence": "shaketune_graph", "firmware": {"name": "kalico"}}) == "shaketune"
+
+
+def test_fits_pinned_at_the_firmware_ceiling_are_not_scored() -> None:
+    """Tridentbert R7 (Shake&Tune, 2026-10-08): 2HUMP_EI and 3HUMP_EI sit at the raised 200 Hz cap."""
+    from types import SimpleNamespace
+
+    from printsim.kb.shaper_benchmarks import _axis_detail, max_shaper_freq_hz
+
+    measured = {
+        "x_fits": {
+            "ZV": {"freq_hz": 147.2},
+            "MZV": {"freq_hz": 144.2},
+            "EI": {"freq_hz": 167.0},
+            "2HUMP_EI": {"freq_hz": 199.8},
+            "3HUMP_EI": {"freq_hz": 199.8},
+        }
+    }
+    graph = SimpleNamespace(
+        candidates=[SimpleNamespace(name=n, freq_hz=150.0) for n in measured["x_fits"]],
+        recommended_shaper="MZV",
+        peak_freq_hz=140.0,
+    )
+    raised = {"firmware": {"name": "kalico", "max_shaper_freq_hz": 200.0}}
+    detail = _axis_detail(measured, "x", graph, max_shaper_freq_hz(raised))
+    assert set(detail["x_fit_errors_pct"]) == {"ZV", "MZV", "EI"}
+    assert detail["x_capped_fits"] == ["2HUMP_EI", "3HUMP_EI"]
+
+    # With the stock 150 Hz ceiling the same EI fit would be scored, and a fit at 149.8 would not.
+    stock = _axis_detail({"x_fits": {"EI": {"freq_hz": 149.8}}}, "x", graph, max_shaper_freq_hz({}))
+    assert stock["x_capped_fits"] == ["EI"] and stock["x_fit_errors_pct"] is None
+
+
+def test_parse_klipper_console_kalico_console_and_graph_legend() -> None:
+    from printsim.kb.klipper_output import fits_to_benchmark_yaml, parse_klipper_shaper_output
+    from printsim.kb.shaper_benchmarks import measured_consistency_errors
+
+    both = parse_klipper_shaper_output(KLIPPER_CONSOLE)
+    assert set(both) == {"x", "y"}
+    assert set(both["x"]["fits"]) == {"ZV", "MZV", "EI", "2HUMP_EI", "3HUMP_EI"}
+    assert both["x"]["fits"]["ZV"] == {
+        "freq_hz": 59.0,
+        "vibrations_pct": 4.6,
+        "smoothing": 0.05,
+        "max_accel_mm_s2": 14000.0,
+    }
+    assert (both["x"]["recommended"], both["x"]["recommended_freq_hz"]) == ("MZV", 53.0)
+    assert (both["y"]["recommended"], both["y"]["recommended_freq_hz"]) == ("EI", 46.0)
+
+    measured = fits_to_benchmark_yaml(both)
+    assert measured["x_freq_hz"] == 53.0 and measured["x_shaper"] == "MZV"
+    assert measured["y_freq_hz"] == 46.0 and measured["y_recommended"] == "EI"
+    assert not measured_consistency_errors({"measured": measured})
+
+    # Mainsail shows the console newest-first; a pasted copy arrives upside down.
+    flipped = parse_klipper_shaper_output("\n".join(reversed(KLIPPER_CONSOLE.splitlines())))
+    assert flipped == both
+
+    kalico = parse_klipper_shaper_output(KALICO_CONSOLE)
+    assert set(kalico["y"]["fits"]) == {"MZV", "EI", "2HUMP_EI"}
+    assert kalico["y"]["fits"]["EI"]["vibrations_pct"] == 0.8
+    assert kalico["y"]["fits"]["2HUMP_EI"]["max_accel_mm_s2"] == 16700.0
+
+    legend = parse_klipper_shaper_output(GRAPH_LEGEND, axis="y")
+    assert set(legend["y"]["fits"]) == {"ZV", "MZV", "EI", "2HUMP_EI", "3HUMP_EI"}
+    assert legend["y"]["fits"]["EI"]["freq_hz"] == 140.4
+    assert (legend["y"]["recommended"], legend["y"]["recommended_freq_hz"]) == ("MZV", 117.4)
+
+
+def test_runner_scores_every_fit_and_rejects_incomplete_gold(tmp_path) -> None:
+    rep = run_shaper_benchmarks(machine_ids=["cw_belt_shootout_epdm_fg"], include_sweeps=False)
+    row = rep["machines"][0]
+    assert row["evidence"] == "klipper_graph"
+    assert set(row["y_fit_errors_pct"]) == {"ZV", "MZV", "EI"}
+    assert rep["summary"]["fits"]["fits_evaluated"] == 3
+    # The headline score still uses the one recorded shaper (ZV for this row).
+    assert row["y_error_pct"] == row["y_fit_errors_pct"]["ZV"]
+
+    rep_gold = run_shaper_benchmarks(manifest_path=_write_manifest(tmp_path / "g.yaml", [_gold_entry()]))
+    s_gold = rep_gold["summary"]["gold"]
+    assert s_gold["machines_evaluated"] == 1 and s_gold["fits_evaluated"] == 5
+    assert rep_gold["machines"][0]["x_type_match"] is not None
+    assert set(s_gold["type_agreement"]) == {"klipper_pre_2025_10"}
+
+    bad = _gold_entry(firmware={})
+    with pytest.raises(ValueError, match="says gold: true but is missing"):
+        run_shaper_benchmarks(manifest_path=_write_manifest(tmp_path / "b.yaml", [bad]))
+
+
+def test_cli_parse_shaper_output_and_gold_audit(tmp_path) -> None:
+    import yaml
+
+    runner = CliRunner()
+    pasted = tmp_path / "console.txt"
+    pasted.write_text(KLIPPER_CONSOLE, encoding="utf-8")
+    res = runner.invoke(app, ["parse-shaper-output", str(pasted)])
+    assert res.exit_code == 0, res.output
+    measured = yaml.safe_load(res.output)["measured"]
+    assert measured["x_recommended"] == "MZV"
+    assert measured["y_fits"]["3HUMP_EI"]["freq_hz"] == 66.0
+
+    res = runner.invoke(app, ["shaper-benchmark", "--gold-audit", "--json"])
+    assert res.exit_code == 0, res.output
+    audit = json.loads(res.output)
+    assert len(audit) == len(load_shaper_benchmarks()["machines"])
+    assert all(a["missing"] for a in audit if a["evidence"] == "printer_cfg")
+
+
+def test_rows_are_evaluated_under_the_firmware_rule_that_made_their_pick(tmp_path) -> None:
+    """A row whose pick rule is known runs under the matching ``kinematics.shaper_firmware``."""
+    machines = [
+        _gold_entry(id="t_pre", firmware={"name": "klipper", "run_date": "2025-07-10"}),
+        _gold_entry(id="t_post", firmware={"name": "klipper", "run_date": "2026-03-01", "pick_rule": "post_2025_10"}),
+        _gold_entry(id="t_kal", gold=False, firmware={"name": "kalico", "run_date": "2026-03-01"}),
+        _gold_entry(id="t_unk", gold=False, firmware={}),
+    ]
+    rep = run_shaper_benchmarks(manifest_path=_write_manifest(tmp_path / "fw.yaml", machines), include_sweeps=False)
+    used = {r["id"]: (r["shaper_pick_rule"], r["shaper_firmware"]) for r in rep["machines"]}
+    assert used == {
+        "t_pre": ("klipper_pre_2025_10", "klipper_legacy"),
+        "t_post": ("klipper_post_2025_10", "klipper"),
+        "t_kal": ("kalico", "kalico"),
+        "t_unk": ("unknown", "klipper"),
+    }

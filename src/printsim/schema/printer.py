@@ -126,9 +126,11 @@ InputShaperType = Literal[
     "smooth_zv",
     "smooth_ei",
     "smooth_flatness",
+    "smooth_flatness_zvd",
+    "smooth_flatness_ei",
 ]
 # Firmware whose SHAPER_CALIBRATE automatic pick ``input_shaper: auto`` reproduces: current Klipper
-# (since commit c339bb0c, October 2025), Klipper before that change, or Kalico (classic shapers only).
+# (since commit c339bb0c, on master 2025-11-21), Klipper before that change, or Kalico (classic shapers only).
 ShaperFirmwareType = Literal["klipper", "klipper_legacy", "kalico"]
 CornerJointType = Literal["rigid", "l_bracket", "blind_joint", "gusset_plate", "corner_cube"]
 RailPreloadType = Literal["ZF", "Z0", "Z1", "ZA", "ZB"]

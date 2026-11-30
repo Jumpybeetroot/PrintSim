@@ -340,6 +340,9 @@ function computeStepSvgData(
   };
 }
 
+/** Suffix for config comments on features the Kalico firmware does not have. */
+const NOT_BUILT_NOTE = "not built in Kalico firmware, what-if only";
+
 function buildKlipperPrinterCfg(
   graphs: { x: AxisShaperGraph; y: AxisShaperGraph },
   spec?: PrinterSpecData,
@@ -419,11 +422,21 @@ function buildKlipperPrinterCfg(
 
   const kin = spec?.kinematics;
   const betaNotes: string[] = [];
+  // The flatness smoothers reduce ringing; they do not raise max_accel. Every shaper is scored on
+  // the kernel sent to the motor.
   if (kin?.input_shaper === "smooth_flatness") {
-    betaNotes.push(`#   shaper_type: smooth_flatness (Kalico C4 Beta)`);
+    betaNotes.push(
+      `#   shaper_type: smooth_flatness (single zero; not robust to belt-frequency spread, 1.169x motor accel)`
+    );
+  } else if (kin?.input_shaper === "smooth_flatness_zvd") {
+    betaNotes.push(`#   shaper_type: smooth_flatness_zvd (double zero; 1.127x motor accel)`);
+  } else if (kin?.input_shaper === "smooth_flatness_ei") {
+    betaNotes.push(`#   shaper_type: smooth_flatness_ei (split zeros; 1.087x motor accel)`);
   }
   if (kin?.lpv_workspace_scheduling) {
-    betaNotes.push(`#   lpv_workspace_scheduling: True (3x3 bed smoother_freq(x, y) map)`);
+    betaNotes.push(
+      `#   lpv_workspace_scheduling: True (3x3 bed smoother_freq(x, y) map; ${NOT_BUILT_NOTE})`
+    );
   }
   if (kin?.awd_sync_mode && kin.awd_sync_mode !== "none") {
     if (kin.awd_sync_mode === "position_equalizer") {
@@ -438,20 +451,35 @@ function buildKlipperPrinterCfg(
     const nf = Math.round(kin!.notch_filter_hz!);
     const depthDb = (kin!.notch_depth_db ?? 12.0).toFixed(1);
     const qVal = (kin!.notch_q ?? 1.75).toFixed(2);
-    betaNotes.push(`#   tmc4671_biquad_t_notch: ${nf} Hz (depth: ${depthDb} dB, Q: ${qVal})`);
+    betaNotes.push(
+      `#   tmc4671_biquad_t_notch: ${nf} Hz (depth: ${depthDb} dB, Q: ${qVal}; loop stability only, no effect on max_accel)`
+    );
   }
   if (kin?.pin_rotor_ff) {
-    betaNotes.push(`#   pin_rotor_ff (0x65): True (belt-reaction cancellation)`);
+    betaNotes.push(`#   pin_rotor_ff (0x65): True (rotor recoil cancellation; ${NOT_BUILT_NOTE})`);
   }
   if (kin?.toolhead_imu_active_damping) {
-    betaNotes.push(`#   toolhead_imu_active_damping (ICM-42688-P -> 0x65): True (+0.07 zeta)`);
+    betaNotes.push(
+      `#   toolhead_imu_active_damping (ICM-42688-P -> 0x65): True (+0.07 zeta; ${NOT_BUILT_NOTE})`
+    );
   }
   if (kin?.mode_space_torque_ff) {
-    betaNotes.push(`#   mode_space_torque_ff: True (CoreXY direction-split torque FF)`);
+    betaNotes.push(
+      `#   mode_space_torque_ff: True (CoreXY direction-split torque FF; ${NOT_BUILT_NOTE})`
+    );
   }
 
   if (betaNotes.length > 0) {
-    lines.push(``, `# Kalico / FOC Beta Features:`, ...betaNotes);
+    lines.push(
+      ``,
+      `# Kalico / FOC Beta Features (simulation only, not hardware-verified):`,
+      ...betaNotes
+    );
+    if (kin?.drive_type === "foc_servo") {
+      lines.push(
+        `#   FOC results depend on the position-loop bandwidth (servo_pos_bw_hz: ${Math.round(kin.servo_pos_bw_hz ?? 25)} Hz); measure it on the machine.`
+      );
+    }
   }
 
   return lines.join("\n");

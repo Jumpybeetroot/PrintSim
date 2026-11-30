@@ -166,7 +166,7 @@ def test_corexy_2wd_corner_cross_coupling_and_awd_improvement() -> None:
 
 
 def test_drive_control_modes_midband_instability_and_notch() -> None:
-    """24V high-inductance stepper triggers mid-band risk; 48V / FOC servo clears it; notch cuts peak."""
+    """24V high-inductance stepper triggers mid-band risk; 48V / FOC servo clears it; the notch is not a prefilter."""
     spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "corexy_voron_style.yaml")
     spec.kinematics.max_velocity_mm_s = 560.0
     spec.kinematics.xy_stepper = StepperSpec(
@@ -205,7 +205,9 @@ def test_drive_control_modes_midband_instability_and_notch() -> None:
     assert mdl_foc.midband_instability_risk is False
     assert mdl_foc.coupled_damping_x > mdl_24.coupled_damping_x
 
-    # Biquad notch placed at coupled_freq_x_hz strongly attenuates FRF peak while preserving DC=1
+    # The BIQUAD_T notch sits inside the velocity loop. It is not cascaded on the position command
+    # any more (that made it a prefilter that cut the nozzle response at the notch to under 20%):
+    # no extra states, same response, DC gain still 1.
     f_notch = mdl_24.coupled_freq_x_hz
     mdl_notch = build_coupled_state_space(
         asm_24,
@@ -214,13 +216,13 @@ def test_drive_control_modes_midband_instability_and_notch() -> None:
         0.5,
         drive_cfg=DriveControlConfig(drive_type="foc_servo", notch_filter_hz=f_notch),
     )
-    assert mdl_notch.state_dim == mdl_foc.state_dim + 4
+    assert mdl_notch.state_dim == mdl_foc.state_dim
     dc_notch = -mdl_notch.C_noz @ np.linalg.solve(mdl_notch.A, mdl_notch.B) + mdl_notch.D
     assert np.allclose(dc_notch, np.eye(2), atol=1e-9)
 
     h_no_notch = mdl_foc.evaluate_frf(np.array([f_notch]))[0, 0, 0]
     h_with_notch = mdl_notch.evaluate_frf(np.array([f_notch]))[0, 0, 0]
-    assert abs(h_with_notch) < abs(h_no_notch) * 0.20
+    assert abs(h_with_notch) == pytest.approx(abs(h_no_notch), rel=1e-12)
 
 
 # ---------------------------------------------------------------------------

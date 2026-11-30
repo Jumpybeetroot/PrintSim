@@ -81,7 +81,7 @@ Add to `~/.gemini/settings.json`:
 
 | # | Tool Name | Key Inputs | When to Use |
 | :--- | :--- | :--- | :--- |
-| 1 | `list_catalog` | `{}` | First step in any agent session: lists all `materials`, `profiles`, `filaments`, `steppers`, `toolhead_presets`, `extrusion_fillings` (with notes), `gantry_brackets` (with GPa & creep limits), `x_rail_mounts`, `y_rail_mounts`, `part_presets`, and `presets`. |
+| 1 | `list_catalog` | `{}` | First step in any agent session: lists all `materials`, `profiles`, `filaments`, `steppers`, `toolhead_presets`, `extrusion_fillings` (with notes), `gantry_brackets` (with GPa & creep limits), `x_rail_mounts`, `y_rail_mounts`, `input_shapers`, `kalico_features` (which Kalico / FOC features exist in the firmware), `part_presets`, and `presets`. |
 | 2 | `get_preset_yaml` | `preset_id` | Fetch a ready-to-simulate printer YAML baseline (e.g., `voron_trident_300`, `voron_monolith_awd`, `corexy_voron_style`, `cartesian_bedslinger`, `delta_racer`, `hyper_corexy_carbon`). |
 | 3 | `evaluate_printer_yaml` | `yaml_text`, `filament_id?`, `gcode_text?`, `toolhead_rel_pos?` | Full multiphysics simulation (3D frame FEA + nozzle-tip lever twist, modal resonance + Klipper ADXL345 shaper, belt/stepper dynamics, FVM hotend thermal, `pressure_advance` filament-path compliance / Klipper `K` / ooze / retraction floor / buckling report, virtual G-code print). Use `toolhead_rel_pos` (e.g., `[0.5, 0.5, 0.05]` vs `[0.5, 0.5, 0.95]`) to probe bed/gantry Z-height sensitivity. |
 | 4 | `mutate_and_compare_printer` | `yaml_text`, `candidates`, `rank_by?`, `filament_id?`, `toolhead_rel_pos?` | Batch-evaluate multiple design hypotheses in one call using dot-path overrides (e.g., `frame.extrusion_filling`, `gantry.bracket_material`, `gantry.x_rail_mount`, `toolhead.cog_offset_mm`, `frame.custom_members`). Returns baseline, ranked candidates with exact deltas (`delta_score`, `delta_freq_hz`, `delta_accel_mm_s2`, `delta_deflection_um`, `delta_cost_usd`), and `best_yaml`. |
@@ -238,7 +238,7 @@ if call:
 ```
 
 **Which firmware's pick.** `kinematics.shaper_firmware` selects whose automatic choice is reproduced:
-- `"klipper"` (default): Klipper since October 2025, commit c339bb0c. It hands ZV's recommendation to any shaper that leaves 10 % less vibration, so it almost never recommends ZV.
+- `"klipper"` (default): Klipper since commit c339bb0c (on master 2025-11-21). It hands ZV's recommendation to any shaper that leaves 10 % less vibration, so it almost never recommends ZV.
 - `"klipper_legacy"`: Klipper before that change.
 - `"kalico"`: Kalico's MZV / EI / 2HUMP_EI only; its smoothers are not modelled.
 
@@ -250,9 +250,9 @@ if call:
 - `peaks`, each with `kind` and `zv_leftover_share_pct`, and `zv_wins_without` when a refit with that peak flattened was run;
 - ordered `actions` (`cause`, `try`), and a `firmware_note` saying what the chosen firmware does with it.
 
-The verdict uses Klipper's rule from before October 2025, the one under which cleaning the graph alone earns ZV. Under the other two, a ready graph means ZV can be set by hand. From a shell: `uv run printsim shaper-readiness resonances_x.csv --firmware klipper`, or `--spec printer.yaml` for simulated graphs.
+The verdict uses Klipper's rule from before November 2025, the one under which cleaning the graph alone earns ZV. Under the other two, a ready graph means ZV can be set by hand. From a shell: `uv run printsim shaper-readiness resonances_x.csv --firmware klipper`, or `--spec printer.yaml` for simulated graphs.
 
-**How measured CSVs are read.** `calibrate_adxl_csv`, `shaper_zv_readiness` and their REST routes read a CSV the way Klipper's `calibrate_shaper.py` does. They take `psd_xyz` (all three sensor axes, so a rotated sensor still works) and divide it by frequency, using Kalico's low-frequency roll-off when `kinematics.shaper_firmware` is `kalico`. The division is skipped when the file has shaper columns, meaning SHAPER_CALIBRATE output, which is saved after that step. The band is 5–200 Hz. Every measured number in the ADXL report comes from that one PSD: peak, damping ratio, overlay, shaper pick, ZV readiness and the fit loss. So `measured_shaper` equals what `shaper_zv_readiness` returns for the same file and firmware. Each axis also reports `measured_psd_column` (`psd_xyz`, `psd_x+psd_y+psd_z`, or `sum of accelerometer axes` for a raw log) and `measured_psd_divided_by_frequency`. Before 2026-11-30 the report used the axis column (`psd_x` / `psd_y`) without the division; see `docs/physics/02_modal_adjoint_shaper.md` §4.3 for how results moved.
+**How measured CSVs are read.** `calibrate_adxl_csv`, `shaper_zv_readiness` and their REST routes read a CSV the way Klipper's `calibrate_shaper.py` does. They take `psd_xyz` (all three sensor axes, so a rotated sensor still works) and divide it by frequency, using Kalico's low-frequency roll-off when `kinematics.shaper_firmware` is `kalico`. The division is skipped when the file has shaper columns, meaning SHAPER_CALIBRATE output, which is saved after that step. The band is 5–200 Hz. Every measured number in the ADXL report comes from that one PSD: peak, damping ratio, overlay, shaper pick, ZV readiness and the fit loss. So `measured_shaper` equals what `shaper_zv_readiness` returns for the same file and firmware. Each axis also reports `measured_psd_column` (`psd_xyz`, `psd_x+psd_y+psd_z`, or `sum of accelerometer axes` for a raw log) and `measured_psd_divided_by_frequency`. Before 2026-11-30 the report used the axis column (`psd_x` / `psd_y`) without the division; see `docs/physics/02_modal_adjoint_shaper.md` §4.4 for how results moved.
 
 ---
 
@@ -265,6 +265,26 @@ The verdict uses Klipper's rule from before October 2025, the one under which cl
 | `frame.ballast_mass_kg`, `frame.ballast_location` | 0–200 kg; `base`, `top`, `distributed` | Dead weight on the frame corners |
 | `gantry.belt.pretension_set_temp_c` | °C or null | Temperature at which `pretension_n` was set; null = already the operating tension |
 | `gantry.belt.tension_mismatch_pct` | 0–80 % | CoreXY A/B belt tension difference |
+
+### Kalico / Closed-Loop FOC Fields (simulation only, not hardware-verified)
+
+Calibrated against Kalico's own simulator and shaper calibrator (2026-11-30); see
+[`physics/02_modal_adjoint_shaper.md` §4.3](physics/02_modal_adjoint_shaper.md). `list_catalog` and
+`/api/catalog` return `kalico_features: [{id, label, built, note}]`, which says which of these exist
+in the Kalico firmware. Do not present a result that uses a `built: false` feature as something the
+machine can run.
+
+| Field | Values | Effect |
+| :--- | :--- | :--- |
+| `kinematics.drive_type` | `open_loop_stepper` (default), `closed_loop_stepper`, `foc_servo` | FOC results depend on `servo_pos_bw_hz`; the recommended acceleration is the shaper smoothing budget and does not include servo tracking error |
+| `kinematics.servo_pos_bw_hz` | 5-150 Hz (default 25) | Position-loop bandwidth, an assumption until measured. In Kalico's simulator it moves usable acceleration more than the smoother does (25 / 50 / 100 Hz: `smooth_mzv` 21,000 / 42,500 / 70,000 mm/s², `smooth_flatness_zvd` 62,500 / 42,500 / 24,500) |
+| `kinematics.input_shaper` | `smooth_flatness`, `smooth_flatness_zvd`, `smooth_flatness_ei` (plus the stock ids) | Kalico inverse-model smoothers, never auto-selected. They reduce ringing; they do not raise acceleration. `_zvd` / `_ei` are robust (about 0.64 / 0.69 of MZV's acceleration). Single-zero `smooth_flatness` is not robust to the ±12.3% bed spread and is derated to about a third. Motor acceleration overhead 1.169 / 1.127 / 1.087 (`motion_limits.shaper_l1_accel_factor`) |
+| `kinematics.notch_filter_hz`, `notch_depth_db`, `notch_q` | Hz or null; 3-30 dB; 0.5-8 | TMC4671 `BIQUAD_T` notch. Built. A loop-stability device: no effect on recommended acceleration or the nozzle response; only its phase lag is checked |
+| `kinematics.awd_sync_mode`, `awd_equalizer_bw_hz` | `none`, `torque_mirror`, `position_equalizer`; 0.5-15 Hz | Built, four-motor builds only |
+| `kinematics.lpv_workspace_scheduling` | `true` / `false` | **Not built.** Shrinks the belt-frequency spread to 15%: restores single-zero `smooth_flatness` to about ZV level, about +25% on the robust kernels (still below MZV) |
+| `kinematics.pin_rotor_ff` | `true` / `false` | **Not built.** Rotor recoil cancellation: motor stiffness ×2.0, about +10% acceleration, bounded by removing the motor's compliance share (at most about +11% frequency, +23% acceleration) |
+| `kinematics.mode_space_torque_ff` | `true` / `false` | **Not built.** Cross-coupling and ballbar figures only |
+| `kinematics.toolhead_imu_active_damping` | `true` / `false` | **Not built.** +0.07 damping ratio on the PSD graph and ballbar; no effect on recommended acceleration |
 
 ### Frame Topology & Panel Fields (VzBot-style builds)
 
@@ -383,8 +403,15 @@ uv run printsim cad preview --asset toolheads/my_toolhead -o /tmp/my_toolhead_sh
 uv run printsim cad parts toolheads/my_toolhead --json
 
 # 2f. Accuracy against the 43 measured machines and 19 controlled sweeps as a pass/fail verdict (exit 1
-#     if overall MAPE rose > 0.3 pp or a controlled sweep stopped matching direction).
+#     if overall MAPE rose > 0.3 pp, a controlled sweep stopped matching direction, or the gold-standard
+#     machines' MAPE rose > 0.3 pp).
 uv run printsim shaper-benchmark --compare data/touchstones/shaper_baseline.json --max-regression-pp 0.3
+
+# 2g. Adding real-machine shaper data: paste the owner's SHAPER_CALIBRATE console text or graph legend
+#     into a file and turn it into every fitted shaper + the recommendation; then see what the row still
+#     lacks to be gold standard (checklist and owner request template: docs/GOLD_STANDARD_MACHINES.md).
+uv run printsim parse-shaper-output pasted.txt --axis y
+uv run printsim shaper-benchmark --gold-audit
 ```
 
 The full procedure for adding or changing a CAD asset is `docs/workflows/add-cad-asset.md` (skill `add-cad-asset`, available to Claude Code and Antigravity through identical pointers), and the independent review is `docs/workflows/review-cad-asset.md` (agent `asset-reviewer`).

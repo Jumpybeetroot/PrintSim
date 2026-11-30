@@ -2,7 +2,7 @@
 
 * ``klipper_legacy``: Klipper before c339bb0c. ZV keeps the lead unless a later shaper's score is 20 %
   lower (or 5 % lower with 10 % less smoothing).
-* ``klipper``: Klipper since c339bb0c (2025-10-19). A frequency that beats the leader on both vibration
+* ``klipper``: Klipper since c339bb0c (on master 2025-11-21). A frequency that beats the leader on both vibration
   and smoothing takes over, and a ZV leader gives way to any shaper leaving 10 % less vibration.
 * ``kalico``: Kalico main. Step-response vibration estimate, frequency-weighted threshold, its own
   score / smoothing, thresholds 20 % / (3 % and 1 %), and no plain ZV in the automatic list.
