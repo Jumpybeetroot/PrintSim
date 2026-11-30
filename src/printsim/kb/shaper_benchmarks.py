@@ -193,8 +193,15 @@ def _match_shaper_freq_hz(
         return eff_hz, "RAW"
 
     target = shaper_type.strip().upper()
+    candidates = list(getattr(axis_graph, "candidates", ()) or ())
     if target.startswith("SMOOTH_"):
-        target = target.removeprefix("SMOOTH_")
+        # A Kalico smoother: its own fit when the graph has one (``shaper_firmware: kalico``), else
+        # the classic shaper it is named after
+        kalico_name = f"KALICO_{target}"
+        if any(str(c.name).strip().upper() == kalico_name for c in candidates):
+            target = kalico_name
+        else:
+            target = target.removeprefix("SMOOTH_")
 
     # The shaper's own fitted frequency unless the measurement came from current Klipper's console,
     # which prints where its ZV hand-over moved the shaper (``reported``).
