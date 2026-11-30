@@ -666,6 +666,11 @@ TOOLS_SCHEMA = [
                     "description": "Firmware whose automatic pick to reproduce (default klipper)",
                 },
                 "scv_mm_s": {"type": "number", "default": 5.0, "description": "square_corner_velocity (mm/s)"},
+                "max_smoothing_mm": {
+                    "type": "number",
+                    "minimum": 0.05,
+                    "description": "The firmware's [resonance_tester] max_smoothing (mm); omit for no limit",
+                },
             },
             "required": ["csv_text"],
         },
@@ -1306,6 +1311,9 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             axis=str(args.get("axis", "X")).upper(),
             firmware=args.get("shaper_firmware"),
             scv=float(args.get("scv_mm_s", 5.0)),
+            max_smoothing_mm=(
+                float(args["max_smoothing_mm"]) if args.get("max_smoothing_mm") is not None else None
+            ),
         )
 
     if name == "get_live_studio_state":

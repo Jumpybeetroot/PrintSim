@@ -407,6 +407,15 @@ def max_shaper_freq_hz(entry: dict[str, Any]) -> float:
     return float(value) if value is not None else DEFAULT_MAX_SHAPER_FREQ_HZ
 
 
+def max_smoothing_mm(entry: dict[str, Any]) -> float | None:
+    """The run's ``[resonance_tester] max_smoothing`` (mm), when the row records it (None: no limit).
+
+    Only set from a source that shows it; it becomes ``kinematics.shaper_max_smoothing_mm``.
+    """
+    value = (entry.get("firmware") or {}).get("max_smoothing_mm")
+    return float(value) if value is not None else None
+
+
 def _fit_is_capped(fit: dict[str, Any], cap_hz: float) -> bool:
     return bool(fit.get("capped")) or float(fit["freq_hz"]) >= cap_hz - CAPPED_FIT_MARGIN_HZ
 
@@ -636,6 +645,9 @@ def run_shaper_benchmarks(
         pick_rule = shaper_pick_rule(entry)
         if pick_rule in PICK_RULE_SHAPER_FIRMWARE:
             spec.kinematics.shaper_firmware = PICK_RULE_SHAPER_FIRMWARE[pick_rule]  # type: ignore[assignment]
+        row_max_smoothing = max_smoothing_mm(entry)
+        if row_max_smoothing is not None:
+            spec.kinematics.shaper_max_smoothing_mm = row_max_smoothing
         reported = pick_rule == "klipper_post_2025_10"
         report = evaluate_printer(spec, include_advanced_analysis=False)
         modal = report.modal_fea
@@ -699,6 +711,8 @@ def run_shaper_benchmarks(
             ),
             "predicted_max_accel_mm_s2": round(float(modal.recommended_max_accel_mm_s2), 0),
         }
+        if row_max_smoothing is not None:
+            row["max_smoothing_mm"] = row_max_smoothing
         cap_hz = max_shaper_freq_hz(entry)
         row.update(_axis_detail(meas, "x", modal.shaper_graph_x, cap_hz, reported=reported))
         row.update(_axis_detail(meas, "y", modal.shaper_graph_y, cap_hz, reported=reported))

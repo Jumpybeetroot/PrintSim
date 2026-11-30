@@ -489,6 +489,9 @@ def dispatch_api_request(
                     axis=str(payload.get("axis", "X")).upper(),
                     firmware=payload.get("shaper_firmware"),
                     scv=float(payload.get("scv_mm_s", 5.0)),
+                    max_smoothing_mm=(
+                        float(payload["max_smoothing_mm"]) if payload.get("max_smoothing_mm") is not None else None
+                    ),
                 )
             except ValueError as exc:
                 return _err_json(str(exc), status=400)

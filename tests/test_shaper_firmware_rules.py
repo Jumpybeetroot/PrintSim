@@ -254,3 +254,168 @@ def test_refit_axis_shapers_needs_a_calibrated_graph() -> None:
     graph.fit_inputs = None
     with pytest.raises(ValueError, match="cannot be refitted"):
         refit_axis_shapers(graph, "klipper")
+
+
+# max_smoothing ([resonance_tester] max_smoothing / SHAPER_CALIBRATE MAX_SMOOTHING=). The numbers were
+# produced on 2026-11-30 by each firmware's own find_best_shaper on the same synthesized PSDs (test
+# frequencies up to 215 Hz, PSD up to 220 Hz): Kalico main b24155fd, Klipper 16b4b6b302 (the last
+# shaper_calibrate.py before c339bb0c: ``klipper_legacy``) and Klipper baf188bd62 (master on
+# 2025-11-21, c339bb0c's rule: ``klipper``). Every rule walks its grid from the top down and, at the
+# first frequency whose smoothing exceeds the limit, returns the least-vibration one walked so far.
+# Klipper's EI / 2HUMP_EI / 3HUMP_EI changed definition in 5da026a337 (2025-09-22), which PrintSim's
+# ``klipper`` rule does not model, so its rows only check ZV, MZV and the pick.
+# case -> ((f0, zeta, modes), scv, rule, max_smoothing_mm, pick, pick max accel (rounded to 100),
+#          {fit: (freq Hz, vibrations %)})
+MAX_SMOOTHING_REFERENCE = {
+    "kalico/clean126_scv50": ((126.0, 0.05, ()), 50.0, "kalico", 0.2, "KALICO_SMOOTH_MZV", 26300,
+                              {"KALICO_SMOOTH_ZV": (126.6, 1.58326), "KALICO_SMOOTH_MZV": (124.6, 0.01976),
+                               "KALICO_SMOOTH_EI": (88.4, 0.00268), "MZV": (124.6, 0.21349),
+                               "EI": (144.4, 0.00333)}),
+    "kalico/clean40": ((40.0, 0.03, ()), 5.0, "kalico", 0.1, "KALICO_SMOOTH_ZV", 6000,
+                       {"KALICO_SMOOTH_ZV": (41.0, 0.212), "KALICO_SMOOTH_MZV": (46.0, 1.0266),
+                        "KALICO_SMOOTH_EI": (48.8, 1.30666), "MZV": (45.2, 0.88937), "EI": (57.6, 1.22823)}),
+    "kalico/clean60": ((60.0, 0.05, ()), 5.0, "kalico", 0.08, "KALICO_SMOOTH_MZV", 10100,
+                       {"KALICO_SMOOTH_ZV": (60.2, 0.77956), "KALICO_SMOOTH_MZV": (59.4, 0.00065),
+                        "KALICO_SMOOTH_EI": (56.4, 0.00062), "EI": (68.2, 0.00062)}),
+    "kalico/wide60": ((60.0, 0.11, ()), 5.0, "kalico", 0.1, "KALICO_SMOOTH_EI", 8100,
+                      {"KALICO_SMOOTH_ZV": (61.4, 3.02391), "KALICO_SMOOTH_MZV": (58.2, 0.59151),
+                       "KALICO_SMOOTH_EI": (56.8, 0.02991), "MZV": (58.2, 0.84925), "EI": (67.8, 0.07528)}),
+    "klipper_legacy/clean60": ((60.0, 0.05, ()), 5.0, "klipper_legacy", 0.05, "ZV", 14000,
+                               {"ZV": (60.0, 0.4795), "MZV": (64.2, 0.62098), "EI": (80.4, 2.34645),
+                                "2HUMP_EI": (106.2, 4.67564), "3HUMP_EI": (131.2, 5.20189)}),
+    "klipper_legacy/clean40": ((40.0, 0.03, ()), 5.0, "klipper_legacy", 0.08, "ZV", 8100,
+                               {"ZV": (45.6, 8.77782), "MZV": (50.6, 11.99653), "EI": (63.6, 13.71694),
+                                "2HUMP_EI": (82.2, 14.44497), "3HUMP_EI": (101.4, 14.53977)}),
+    "klipper_legacy/clean40_0.1": ((40.0, 0.03, ()), 5.0, "klipper_legacy", 0.1, "ZV", 6300,
+                                   {"ZV": (40.2, 0.44366), "MZV": (45.2, 3.17652), "EI": (56.8, 5.49514),
+                                    "2HUMP_EI": (73.6, 6.77007), "3HUMP_EI": (90.6, 7.02479)}),
+    # current Klipper: ZV leads, then MZV takes over through c339bb0c's ZV hand-over
+    "klipper/clean60": ((60.0, 0.05, ()), 5.0, "klipper", 0.08, "MZV", 11500,
+                        {"ZV": (60.0, 0.4795), "MZV": (62.4, 0.0)}),
+    "klipper/clean40": ((40.0, 0.03, ()), 5.0, "klipper", 0.08, "ZV", 8100,
+                        {"ZV": (45.6, 8.77782), "MZV": (50.6, 11.99653)}),
+    "klipper/clean40_0.15": ((40.0, 0.03, ()), 5.0, "klipper", 0.15, "MZV", 5100,
+                             {"ZV": (40.0, 0.43582), "MZV": (41.8, 0.0)}),
+    "klipper/clean126_scv50": ((126.0, 0.05, ()), 50.0, "klipper", 0.1, "MZV", 27500,
+                               {"ZV": (126.2, 0.48107), "MZV": (125.4, 0.0)}),
+}
+
+
+def _ms_graph(f0, zeta, modes, scv, rule, max_smoothing_mm):
+    f, p = synthesize_axis_psd("x", f0, secondary_modes=modes, damping_primary=zeta)
+    return calibrate_axis_shapers(
+        "X", float(f[int(np.argmax(p))]), freqs_hz=f, raw_psd=p, scv=scv, shaper_firmware=rule,
+        include_zv_readiness=False, max_smoothing_mm=max_smoothing_mm,
+    )
+
+
+@pytest.mark.parametrize("case", sorted(MAX_SMOOTHING_REFERENCE))
+def test_max_smoothing_matches_the_firmwares_own_fit(case) -> None:
+    (f0, zeta, modes), scv, rule, max_sm, pick, accel, fits = MAX_SMOOTHING_REFERENCE[case]
+    g = _ms_graph(f0, zeta, modes, scv, rule, max_sm)
+    by = {c.name: c for c in g.candidates}
+    assert g.recommended_shaper == pick
+    assert round(g.recommended_max_accel_mm_s2 / 100.0) * 100.0 == accel
+    assert g.max_smoothing_mm == max_sm and g.to_dict()["max_smoothing_mm"] == max_sm
+    for name, (freq, vib) in fits.items():
+        # the limited fit walks the firmware's own 0.2 Hz grid, so every shaper lands on its frequency
+        assert by[name].freq_hz == pytest.approx(freq, abs=1e-6), name
+        assert by[name].vibrations_pct == pytest.approx(vib, abs=0.0005), name
+
+
+def test_max_smoothing_fit_stops_where_smoothing_passes_the_limit() -> None:
+    """Every frequency the walk kept (all but the top one) is within the limit, and the fit is the
+    least-vibration one among them, ties going to the higher frequency as the firmware walks."""
+    max_sm = 0.08
+    g = _ms_graph(40.0, 0.03, (), 5.0, "klipper_legacy", max_sm)
+    for c in g.candidates:
+        rows = c.fit_rows
+        assert all(r[2] <= max_sm for r in rows[:-1]), c.name
+        assert rows[-1][0] == pytest.approx(214.8)
+        lowest = min(rows, key=lambda r: (r[1], -r[0]))
+        assert c.freq_hz == lowest[0] and c.vibrations_pct == pytest.approx(lowest[1] * 100.0)
+
+
+@pytest.mark.parametrize("rule", SHAPER_FIRMWARE_RULES)
+def test_a_max_smoothing_that_never_binds_leaves_the_fit_as_it_was(rule) -> None:
+    def _summary(g):
+        return (
+            g.recommended_shaper, g.recommended_freq_hz, g.recommended_max_accel_mm_s2,
+            [(c.name, c.freq_hz, c.vibrations_pct, c.smoothing, c.max_accel_mm_s2) for c in g.candidates],
+        )
+
+    plain = _ms_graph(60.0, 0.05, (), 5.0, rule, None)
+    loose = _ms_graph(60.0, 0.05, (), 5.0, rule, 100.0)  # far above any shaper's smoothing at 18 Hz
+    assert _summary(loose) == _summary(plain)
+    assert "max_smoothing_mm" not in plain.to_dict()
+
+
+def test_max_smoothing_below_the_firmware_minimum_is_rejected() -> None:
+    from pydantic import ValidationError
+
+    from printsim.fea.klipper_shaper import MAX_SMOOTHING_MIN_MM
+
+    with pytest.raises(ValueError, match="at least 0.05"):
+        _ms_graph(60.0, 0.05, (), 5.0, "klipper", 0.01)
+    base = PrinterSpec.from_yaml("examples/corexy_voron_style.yaml").model_dump()
+    base["kinematics"]["shaper_max_smoothing_mm"] = 0.01
+    with pytest.raises(ValidationError):
+        PrinterSpec.model_validate(base)
+    assert MAX_SMOOTHING_MIN_MM == 0.05
+
+
+@pytest.fixture(scope="module")
+def dderg_kalico_y_graph():
+    """dderg VT 300 AWD's Y graph under Kalico (scv 50), as the shaper benchmark evaluates the row."""
+    from printsim.engine import evaluate_printer
+    from printsim.kb.shaper_benchmarks import build_benchmark_spec, load_shaper_benchmarks
+
+    entry = next(e for e in load_shaper_benchmarks()["machines"] if e["id"] == "dderg_vt300_awd_12mm")
+    spec = build_benchmark_spec(entry)
+    spec.kinematics.shaper_firmware = "kalico"  # type: ignore[assignment]
+    return evaluate_printer(spec, include_advanced_analysis=False).modal_fea.shaper_graph_y
+
+
+@pytest.mark.parametrize("max_sm", [0.1, 0.2, 0.3])
+def test_max_smoothing_brings_kalico_smooth_zv_back_to_ddergs_peak(dderg_kalico_y_graph, max_sm) -> None:
+    """On dderg's Y PSD (peak 126 Hz, scv 50) Kalico b24155fd's own fit puts smooth_zv at 20.4 Hz with
+    no limit (it filters the whole peak away; max accel 0) and at 127.0 Hz with any max_smoothing from
+    0.08 to 0.3 mm (1.5337 % vibration, max accel 35700). Kalico's pick stays smooth_mzv (125.2 Hz, then
+    125.0 Hz). If the model moves this row's PSD, rerun Kalico's find_best_shaper on the new one."""
+    from printsim.fea.klipper_shaper import refit_axis_shapers
+
+    g = dderg_kalico_y_graph
+    assert g.peak_freq_hz == pytest.approx(126.0) and g.fit_inputs["scv"] == 50.0
+    plain = {c.name: c for c in g.candidates}
+    assert plain["KALICO_SMOOTH_ZV"].freq_hz == pytest.approx(20.4, abs=1e-6)
+    assert plain["KALICO_SMOOTH_ZV"].vibrations_pct == pytest.approx(0.1364, abs=0.0005)
+    assert g.recommended_shaper == "KALICO_SMOOTH_MZV" and g.recommended_freq_hz == pytest.approx(125.2, abs=1e-6)
+
+    limited = refit_axis_shapers(g, "kalico", max_smoothing_mm=max_sm)
+    by = {c.name: c for c in limited.candidates}
+    zv = by["KALICO_SMOOTH_ZV"]
+    assert zv.freq_hz == pytest.approx(127.0, abs=1e-6)
+    assert zv.vibrations_pct == pytest.approx(1.5337, abs=0.0005)
+    assert round(zv.max_accel_mm_s2 / 100.0) * 100.0 == 35700
+    assert limited.recommended_shaper == "KALICO_SMOOTH_MZV"
+    assert limited.recommended_freq_hz == pytest.approx(125.0, abs=1e-6)
+    # the limit is kept by a later refit under another rule, and can be dropped again
+    assert refit_axis_shapers(limited, "kalico").max_smoothing_mm == max_sm
+    again = refit_axis_shapers(limited, "kalico", max_smoothing_mm=None)
+    assert {c.name: c.freq_hz for c in again.candidates} == {c.name: c.freq_hz for c in g.candidates}
+
+
+def test_spec_max_smoothing_reaches_the_modal_shaper_graphs() -> None:
+    from printsim.fea.modal import solve_modal_fea
+    from printsim.geometry.builder import build_assembly
+
+    spec = PrinterSpec.from_yaml("examples/corexy_voron_style.yaml")
+    assert spec.kinematics.shaper_max_smoothing_mm is None
+    spec.kinematics.shaper_max_smoothing_mm = 0.1
+    mod = solve_modal_fea(build_assembly(spec))
+    for g in (mod.shaper_graph_x, mod.shaper_graph_y):
+        assert g.max_smoothing_mm == 0.1
+        assert g.fit_inputs["max_smoothing_mm"] == 0.1
+        # walked from 215 Hz down: no kept frequency smooths more than the limit
+        for c in g.candidates:
+            assert all(r[2] <= 0.1 for r in c.fit_rows[:-1]), c.name

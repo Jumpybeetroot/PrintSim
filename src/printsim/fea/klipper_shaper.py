@@ -23,6 +23,7 @@ import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
+from typing import Any
 
 import numpy as np
 
@@ -102,10 +103,18 @@ KALICO_AUTOTUNE_SHAPERS: tuple[str, ...] = KALICO_SMOOTHER_NAMES + ("MZV", "EI",
 # What the kalico rule fits when no shaper list is given: its automatic list plus the shapers it reports
 # without considering (ZV, 3HUMP_EI), smoothers first as Kalico walks them.
 KALICO_FIT_SHAPERS: tuple[str, ...] = KALICO_SMOOTHER_NAMES + SHAPER_NAMES
-# Highest test frequency of every Kalico fit (Kalico's MAX_SHAPER_FREQ is 150 Hz; PrintSim's grid goes
-# to 215 Hz for stiff AWD machines, as for the other shapers) and Kalico's frequency step.
-KALICO_MAX_TEST_FREQ_HZ: float = 215.0
+# Highest test frequency of every firmware-grid fit (Klipper's and Kalico's MAX_SHAPER_FREQ is 150 Hz;
+# PrintSim's grid goes to 215 Hz for stiff AWD machines, as the coarse grid does) and the firmware's
+# frequency step. Kalico smoothers are always fitted on this grid; every shaper is when a
+# ``max_smoothing`` limit is set (``firmware_test_freqs``).
+MAX_TEST_FREQ_HZ: float = 215.0
+KALICO_MAX_TEST_FREQ_HZ: float = MAX_TEST_FREQ_HZ
 KALICO_TEST_FREQ_STEP_HZ: float = 0.2
+# ``[resonance_tester] max_smoothing`` / ``SHAPER_CALIBRATE MAX_SMOOTHING=`` (mm), Klipper and Kalico:
+# ``minval=0.05``, default None (no limit). ``fit_shaper`` walks its test frequencies from the top down
+# and, at the first one whose smoothing exceeds the limit, returns the least-vibration frequency seen
+# so far instead of its score-based choice (``calibrate_axis_shapers(max_smoothing_mm=...)``).
+MAX_SMOOTHING_MIN_MM: float = 0.05
 KLIPPER_ZV_DEMOTION_RATIO: float = 1.1  # c339bb0c: other.vibrs * 1.1 < zv.vibrs replaces ZV
 # (score ratio, score ratio with smoothing, smoothing ratio) a challenger must beat to replace the leader
 _SELECTION_THRESHOLDS: dict[str, tuple[float, float, float]] = {
@@ -180,6 +189,8 @@ class AxisShaperGraph:
     # The ``calibrate_axis_shapers`` arguments that produced this graph, so ``refit_axis_shapers``
     # can replay the same fit under another firmware's rule. Not serialized.
     fit_inputs: dict | None = field(default=None, repr=False, compare=False)
+    # The firmware's ``max_smoothing`` the fits were limited to (mm); None when there was no limit.
+    max_smoothing_mm: float | None = None
 
     def to_dict(self) -> dict:
         data = {
@@ -199,6 +210,8 @@ class AxisShaperGraph:
         }
         if self.step_response is not None:
             data["step_response"] = self.step_response
+        if self.max_smoothing_mm is not None:
+            data["max_smoothing_mm"] = round(float(self.max_smoothing_mm), 4)
         return data
 
 
@@ -1361,15 +1374,24 @@ def _shaper_candidate_freqs(name: str, center_f: float, step_hz: float = 1.25) -
     return np.linspace(lo_f, hi_f, n_coarse, dtype=float)
 
 
+def firmware_test_freqs(name: str, step_hz: float = KALICO_TEST_FREQ_STEP_HZ) -> np.ndarray:
+    """``fit_shaper``'s test frequencies (Klipper and Kalico): ``min_freq`` up to ``MAX_TEST_FREQ_HZ``.
+
+    ``np.arange(min_freq, MAX_TEST_FREQ_HZ, step_hz)``, ascending, as the firmware builds them; the
+    firmware walks them from the top down.
+    """
+    min_freq = float(SHAPER_REGISTRY[str(name).strip().upper()]["min_freq_hz"])  # type: ignore[arg-type]
+    return np.arange(min_freq, MAX_TEST_FREQ_HZ, float(step_hz), dtype=float)
+
+
 def kalico_test_freqs(name: str, step_hz: float = KALICO_TEST_FREQ_STEP_HZ) -> np.ndarray:
-    """Kalico ``fit_shaper``'s test frequencies: ``min_freq`` up to ``KALICO_MAX_TEST_FREQ_HZ``.
+    """Kalico ``fit_shaper``'s test frequencies (``firmware_test_freqs``), used for its smoothers.
 
     A smoother is a low-pass filter, so a low frequency that filters the whole resonance away can
     leave the least vibration (Kalico fits smooth_zv near 20 Hz on a clean 120 Hz peak). The grid
     around the peak that the other shapers use would miss that, so smoothers get Kalico's whole grid.
     """
-    min_freq = float(SHAPER_REGISTRY[str(name).strip().upper()]["min_freq_hz"])  # type: ignore[arg-type]
-    return np.arange(min_freq, KALICO_MAX_TEST_FREQ_HZ, float(step_hz), dtype=float)
+    return firmware_test_freqs(name, step_hz)
 
 
 def _fit_freq_grid(name: str, center_f: float, step_hz: float, firmware: str, fast: bool) -> tuple[np.ndarray, bool]:
@@ -1455,6 +1477,7 @@ def _candidate_from_row(name: str, row: tuple, scv: float, firmware: str, rows: 
 
 
 KLIPPER_TEST_FREQ_STEP_HZ: float = 0.2  # fit_shaper's default frequency step
+_MAX_SMOOTHING_WALK_CHUNK: int = 64  # firmware-grid frequencies evaluated at a time by the max_smoothing walk
 
 
 def _row_beats(row: tuple, leader: ShaperCandidate) -> bool:
@@ -1637,8 +1660,16 @@ def _fit_single_shaper(
     freq_spread: float | None = None,
     shaper_firmware: str = "klipper",
     ref_psd: np.ndarray | None = None,
+    max_smoothing_mm: float | None = None,
+    walk_step_hz: float = KLIPPER_TEST_FREQ_STEP_HZ,
 ) -> ShaperCandidate:
     """Fit one shaper's frequency the way ``shaper_firmware``'s ``fit_shaper`` does.
+
+    ``max_smoothing_mm`` (``[resonance_tester] max_smoothing``, every rule): the fit walks the
+    firmware's own grid (``firmware_test_freqs`` at ``walk_step_hz``) from the top down, and at the
+    first frequency whose smoothing exceeds the limit returns the least-vibration frequency walked so
+    far (``fit_rows`` then holds only those, as Klipper's ``results`` do). A limit that never binds
+    leaves the fit as it is without one, on PrintSim's usual grid.
 
     Klipper (both rules): vibrations pessimised over the test damping ratios against the flat
     ``vibr_threshold``, score ``s * (v^1.5 + 0.2 v + 0.01)``; the chosen frequency is the lowest-score
@@ -1688,18 +1719,18 @@ def _fit_single_shaper(
     evaluated: dict[
         float, tuple[float, float, float, float, np.ndarray, tuple[np.ndarray, np.ndarray]]
     ] = {}
-    seen_fcs: set[float] = set()
 
     def _kalico_vibs(vals: np.ndarray) -> np.ndarray:
         rem = np.sum(np.maximum(vals * raw_psd[None, :] - kal_thr[None, :], 0.0) * kal_f2, axis=1)
         return rem / kal_all
 
-    def _eval_grid(grid: np.ndarray) -> None:
+    def _eval_grid(grid: np.ndarray, into: dict = evaluated) -> None:
         new_fcs: list[float] = []
         shapers: list[tuple[np.ndarray, np.ndarray]] = []
+        seen_fcs: set[float] = set()
         for fc in grid:
             fc_f = round(float(fc), 6)
-            if fc_f in seen_fcs:
+            if fc_f in into or fc_f in seen_fcs:
                 continue
             seen_fcs.add(fc_f)
             new_fcs.append(fc_f)
@@ -1781,7 +1812,7 @@ def _fit_single_shaper(
             scores = smoothings * (vr_eff ** 1.5 + vr_eff * 0.2 + 0.01)
 
         for idx, fc_f in enumerate(new_fcs):
-            evaluated[fc_f] = (
+            into[fc_f] = (
                 fc_f,
                 float(max_vib_ratios[idx]),
                 float(smoothings[idx]),
@@ -1794,6 +1825,43 @@ def _fit_single_shaper(
         rows: list[tuple[float, float, float, float, np.ndarray, tuple[np.ndarray, np.ndarray]]],
     ) -> tuple[float, float, float, float, np.ndarray, tuple[np.ndarray, np.ndarray]]:
         return _pick_row_within_shaper(rows, shaper_firmware)
+
+    def _candidate(row: tuple, rows: list) -> ShaperCandidate:
+        freq, vib_ratio, smoothing, score, attenuation, pulses = row
+        if is_kalico_smoother:
+            max_accel = kalico_smoother_max_accel(name_key, freq, scv=scv)
+        else:
+            max_accel = shaper_max_accel_for_firmware(pulses, scv, shaper_firmware)
+        return ShaperCandidate(
+            name=name,
+            freq_hz=freq,
+            vibrations_pct=vib_ratio * 100.0,
+            smoothing=smoothing,
+            max_accel_mm_s2=max_accel,
+            score=score,
+            attenuation_curve=attenuation,
+            fit_rows=rows,
+        )
+
+    if max_smoothing_mm:
+        # fit_shaper (Klipper and Kalico): `for test_freq in test_freqs[::-1]: ... if max_smoothing and
+        # shaper_smoothing > max_smoothing and best_res: return best_res`. Walk the firmware's own grid in
+        # its order, a chunk at a time so a limit that binds near the top costs only the rows above it.
+        walk_rows: dict = {}
+        walk = firmware_test_freqs(name_key, walk_step_hz)[::-1]
+        walked: list = []
+        best_res: tuple | None = None
+        for start in range(0, len(walk), _MAX_SMOOTHING_WALK_CHUNK):
+            chunk = walk[start : start + _MAX_SMOOTHING_WALK_CHUNK]
+            _eval_grid(chunk, walk_rows)
+            for fc in chunk:
+                row = walk_rows[round(float(fc), 6)]
+                if best_res is not None and row[2] > max_smoothing_mm:
+                    return _candidate(best_res, sorted(walked, key=lambda r: r[0]))
+                walked.append(row)
+                if best_res is None or best_res[1] > row[1]:
+                    best_res = row
+        # The limit never bound: fit_shaper's usual choice, on PrintSim's usual grid below
 
     # Stage 1: coarse sweep across [lo_f, hi_f]
     _eval_grid(candidate_freqs)
@@ -1816,23 +1884,7 @@ def _fit_single_shaper(
                 _eval_grid(fine_grid)
 
     all_rows = sorted(evaluated.values(), key=lambda r: r[0])
-    best_freq, best_vib_ratio, best_smoothing, best_score, best_attenuation, best_shaper = (
-        _pick_within_shaper(all_rows)
-    )
-    if is_kalico_smoother:
-        max_accel = kalico_smoother_max_accel(name_key, best_freq, scv=scv)
-    else:
-        max_accel = shaper_max_accel_for_firmware(best_shaper, scv, shaper_firmware)
-    return ShaperCandidate(
-        name=name,
-        freq_hz=best_freq,
-        vibrations_pct=best_vib_ratio * 100.0,
-        smoothing=best_smoothing,
-        max_accel_mm_s2=max_accel,
-        score=best_score,
-        attenuation_curve=best_attenuation,
-        fit_rows=all_rows,
-    )
+    return _candidate(_pick_within_shaper(all_rows), all_rows)
 
 
 def compute_step_response(
@@ -1999,8 +2051,13 @@ def calibrate_axis_shapers(
     shaper_firmware: str | None = None,
     ref_raw_psd: np.ndarray | None = None,
     include_zv_readiness: bool = True,
+    max_smoothing_mm: float | None = None,
 ) -> AxisShaperGraph:
     """Run full Klipper `shaper_calibrate` optimization over `[5, 220] Hz` for one axis.
+
+    ``max_smoothing_mm`` is the firmware's ``[resonance_tester] max_smoothing`` (``SHAPER_CALIBRATE
+    MAX_SMOOTHING=``; at least ``MAX_SMOOTHING_MIN_MM``, None for no limit), applied to every shaper's
+    fit under every rule (see ``_fit_single_shaper``). ZV readiness ignores it: it judges the graph.
 
     `inverse_model_freq_spread` overrides the +/- belt-frequency spread the inverse-model smoothers
     (`INVERSE_MODEL_SHAPER_NAMES`) are scored over; `None` uses `INVERSE_MODEL_FREQ_SPREAD`.
@@ -2015,6 +2072,13 @@ def calibrate_axis_shapers(
     """
     call_args = dict(locals())  # the arguments only: kept on the graph for refit_axis_shapers
     firmware = normalize_shaper_firmware(shaper_firmware)
+    if max_smoothing_mm is not None:
+        max_smoothing_mm = float(max_smoothing_mm)
+        if not max_smoothing_mm >= MAX_SMOOTHING_MIN_MM:
+            raise ValueError(
+                f"max_smoothing_mm must be at least {MAX_SMOOTHING_MIN_MM} mm (the firmware's minval), "
+                f"got {max_smoothing_mm}."
+            )
     psd_zeta = 0.055 if psd_damping_ratio is None else float(psd_damping_ratio)
     psd_zeta_sec = psd_zeta if psd_damping_secondary is None else float(psd_damping_secondary)
     if raw_psd is None:
@@ -2100,6 +2164,8 @@ def calibrate_axis_shapers(
             freq_spread=freq_spread,
             shaper_firmware=firmware,
             ref_psd=ref_raw_psd,
+            max_smoothing_mm=max_smoothing_mm,
+            walk_step_hz=1.0 if fast_diagnostic else KLIPPER_TEST_FREQ_STEP_HZ,
         )
 
     fitted = [_fit(name) for name in eval_names]
@@ -2188,6 +2254,7 @@ def calibrate_axis_shapers(
         close_call=close_call,
         shaper_firmware=firmware,
         fit_inputs=call_args,
+        max_smoothing_mm=max_smoothing_mm,
     )
     if include_zv_readiness and not fast_diagnostic:
         from printsim.fea.shaper_readiness import zv_readiness
@@ -2201,22 +2268,30 @@ def calibrate_axis_shapers(
             main_damping_ratio=measured_zeta,
             axis=axis,
             firmware_pick=next((c for c in candidates if c.name == rec_name), None) if choice_norm == "AUTO" else None,
-            klipper_fits=fitted if (normalize_psd and firmware != "kalico" and not tie_w) else None,
+            # a max_smoothing fit stops early, so its rows are not the whole fit readiness re-picks
+            klipper_fits=(
+                fitted if (normalize_psd and firmware != "kalico" and not tie_w and max_smoothing_mm is None) else None
+            ),
         )
     return graph
+
+
+_KEEP_MAX_SMOOTHING: Any = object()  # refit_axis_shapers: keep the graph's own max_smoothing
 
 
 def refit_axis_shapers(
     graph: AxisShaperGraph,
     shaper_firmware: str,
     shaper_choice: str = "auto",
+    max_smoothing_mm: float | None = _KEEP_MAX_SMOOTHING,
 ) -> AxisShaperGraph:
     """Replay the fit that produced ``graph`` under another firmware's rule.
 
-    Same PSD, damping, square corner velocity and candidate grid; only ``shaper_firmware`` (and
-    ``shaper_choice``, ``auto`` by default) change. The step response and ZV readiness are skipped.
-    ``recommended_shaper`` is then what that firmware's ``SHAPER_CALIBRATE`` would pick for the
-    same machine, as if ``kinematics.shaper_firmware`` had been set to it.
+    Same PSD, damping, square corner velocity, candidate grid and ``max_smoothing_mm``; only
+    ``shaper_firmware`` (and ``shaper_choice``, ``auto`` by default) change. The step response and ZV
+    readiness are skipped. ``recommended_shaper`` is then what that firmware's ``SHAPER_CALIBRATE``
+    would pick for the same machine, as if ``kinematics.shaper_firmware`` had been set to it.
+    Passing ``max_smoothing_mm`` (a limit in mm, or None for none) replays it with that limit instead.
     """
     if graph.fit_inputs is None:
         raise ValueError("This graph was not made by calibrate_axis_shapers, so it cannot be refitted.")
@@ -2227,4 +2302,6 @@ def refit_axis_shapers(
         include_step_response=False,
         include_zv_readiness=False,
     )
+    if max_smoothing_mm is not _KEEP_MAX_SMOOTHING:
+        kwargs["max_smoothing_mm"] = max_smoothing_mm
     return calibrate_axis_shapers(**kwargs)

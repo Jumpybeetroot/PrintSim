@@ -178,3 +178,32 @@ def test_readiness_over_api_mcp_and_wasm() -> None:
     assert env["status"] == 200
     wasm = json.loads(env["body_text"])
     assert wasm["recommended_shaper"] == "ZV" and wasm["zv_readiness"]["status"] == "ready"
+
+
+def test_readiness_takes_the_firmwares_max_smoothing() -> None:
+    """``max_smoothing_mm`` limits the fits the same way over the function, REST, MCP and WASM."""
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from printsim.api.server import create_app
+    from printsim.mcp_server import dispatch_tool
+    from printsim.wasm_dispatch import dispatch_api_request
+
+    csv_text = _clean_csv()
+    plain = shaper_readiness_from_csv(csv_text, axis="X", firmware="klipper_legacy")
+    limited = shaper_readiness_from_csv(csv_text, axis="X", firmware="klipper_legacy", max_smoothing_mm=0.08)
+    assert "max_smoothing_mm" not in plain and limited["max_smoothing_mm"] == 0.08
+    assert limited["candidates"] != plain["candidates"]
+    assert limited["zv_readiness"]["status"] == plain["zv_readiness"]["status"]  # readiness judges the graph
+
+    body = {"csv_text": csv_text, "axis": "X", "shaper_firmware": "klipper_legacy", "max_smoothing_mm": 0.08}
+    client = TestClient(create_app())
+    res = client.post("/api/shaper/readiness", json=body)
+    assert res.status_code == 200 and res.json()["candidates"] == limited["candidates"]
+    assert client.post("/api/shaper/readiness", json=dict(body, max_smoothing_mm=0.01)).status_code == 422
+    assert dispatch_tool("shaper_zv_readiness", body)["candidates"] == limited["candidates"]
+    env = dispatch_api_request("POST", "/api/shaper/readiness", json.dumps(body))
+    assert env["status"] == 200 and json.loads(env["body_text"])["candidates"] == limited["candidates"]
+    bad = dispatch_api_request("POST", "/api/shaper/readiness", json.dumps(dict(body, max_smoothing_mm=0.01)))
+    assert bad["status"] == 400

@@ -44,13 +44,15 @@
 #
 # firmware: {name: klipper|kalico, run_date: YYYY-MM-DD, version: optional,
 #            pick_rule: optional pre_2025_10|post_2025_10, max_shaper_freq_hz: optional (150),
-#            tool: optional shaketune}
+#            max_smoothing_mm: optional, tool: optional shaketune}
 #   Klipper changed how it fits and picks shapers on 2025-11-21 (commit c339bb0c, on master). A row whose
 #   rule is known (Klipper before/after it, Kalico) is evaluated under that rule
 #   (kinematics.shaper_firmware), and recommended-shaper agreement is scored per rule. A
 #   Shake&Tune run (`tool: shaketune`) follows its firmware's rule: it prints the firmware's own
 #   pick. Fits pinned at max_shaper_freq_hz (149.8 Hz on a stock install) are the search
-#   ceiling, not a measurement, and are not scored.
+#   ceiling, not a measurement, and are not scored. max_smoothing_mm is the run's
+#   [resonance_tester] max_smoothing / SHAPER_CALIBRATE MAX_SMOOTHING= (kinematics.shaper_max_smoothing_mm);
+#   record it only when the source shows it (unset: no limit, the firmware default).
 #
 # Gold standard (`gold: true`): a machine we are sure of. `printsim shaper-benchmark --gold-audit`
 # lists what each row still lacks; a row that says gold: true and fails the checklist is an error.

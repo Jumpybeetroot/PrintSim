@@ -36,6 +36,8 @@ Three more things change what a recorded number means:
    2025-11-21 (c339bb0c on master) is known to be on one rule. If the owner edited `MAX_SHAPER_FREQ` in
    `shaper_calibrate.py` (stock 150 Hz), record it as `max_shaper_freq_hz`: fits pinned at that
    ceiling (149.8 Hz on a stock install) are the ceiling, not a measurement, and are not scored.
+   If the run set `[resonance_tester] max_smoothing` or `SHAPER_CALIBRATE MAX_SMOOTHING=`, record it as
+   `max_smoothing_mm`, but only when the source shows the value: it changes every fit (`kinematics.shaper_max_smoothing_mm`).
    A Shake&Tune run can add `tool: shaketune`.
 3. **Every fitted shaper and the recommended one**, per measured axis: `x_fits` with every
    shaper the firmware fits (Klipper: ZV, MZV, EI, 2HUMP_EI, 3HUMP_EI; Kalico: SMOOTH_ZV,
