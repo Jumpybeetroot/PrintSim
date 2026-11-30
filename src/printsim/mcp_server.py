@@ -17,8 +17,13 @@ from printsim.api.session import (
 )
 from printsim.engine import evaluate_printer, optimize_design, optimize_pareto_front
 from printsim.engine.evaluator import verify_printer_deep
-from printsim.fea.adxl_calibration import calibrate_printer_against_adxl, fit_printer_to_adxl
+from printsim.fea.adxl_calibration import (
+    calibrate_printer_against_adxl,
+    fit_printer_to_adxl,
+    shaper_readiness_from_csv,
+)
 from printsim.fea.bracket_designer import design_and_evaluate_bracket
+from printsim.fea.kalico_features import kalico_feature_status_payload
 from printsim.fea.solid_fem import solve_preset_part_fea, solve_solid_voxel_fea, voxelize_stl_file
 from printsim.fea.superelement import condense_parametric_bracket
 from printsim.fea.tet_fem import solve_preset_tet_fea, solve_step_tet_fea
@@ -640,6 +645,30 @@ TOOLS_SCHEMA = [
         },
     },
     {
+        "name": "shaper_zv_readiness",
+        "description": (
+            "Read one axis's Klipper/Kalico resonances CSV (or raw ADXL345 log) the way SHAPER_CALIBRATE "
+            "does, report the shaper the chosen firmware recommends, and say what stands between the graph "
+            "and ZV: each peak's share of ZV's leftover vibration, whether ZV wins without it, main-peak "
+            "width against ZV's limit, and ordered causes and fixes. Firmware: klipper (since Nov 2025, "
+            "almost never auto-picks ZV), klipper_legacy, or kalico (no plain ZV in its automatic list)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "csv_text": {"type": "string", "description": "Resonances CSV or raw ADXL345 time-series CSV text"},
+                "axis": {"type": "string", "enum": ["X", "Y"], "default": "X"},
+                "shaper_firmware": {
+                    "type": "string",
+                    "enum": ["klipper", "klipper_legacy", "kalico"],
+                    "description": "Firmware whose automatic pick to reproduce (default klipper)",
+                },
+                "scv_mm_s": {"type": "number", "default": 5.0, "description": "square_corner_velocity (mm/s)"},
+            },
+            "required": ["csv_text"],
+        },
+    },
+    {
         "name": "get_live_studio_state",
         "description": (
             "Inspect the user's live PrintSim Web Studio session: active printer YAML/spec, "
@@ -794,7 +823,10 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 "smooth_zv",
                 "smooth_ei",
                 "smooth_flatness",
+                "smooth_flatness_zvd",
+                "smooth_flatness_ei",
             ],
+            "kalico_features": kalico_feature_status_payload(),
             "part_presets": ["corner_gusset", "xy_motor_mount", "toolhead_carriage", "cantilever_bar"],
             "presets": _list_preset_ids(),
             "presets_by_status": {
@@ -1259,6 +1291,14 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             max_freq_hz=max_freq_hz,
         )
         return report.to_dict()
+
+    if name == "shaper_zv_readiness":
+        return shaper_readiness_from_csv(
+            str(args["csv_text"]),
+            axis=str(args.get("axis", "X")).upper(),
+            firmware=args.get("shaper_firmware"),
+            scv=float(args.get("scv_mm_s", 5.0)),
+        )
 
     if name == "get_live_studio_state":
         include_yaml = bool(args.get("include_yaml", True))

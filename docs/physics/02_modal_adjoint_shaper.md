@@ -231,6 +231,7 @@ Let $d_f = \sqrt{1-\zeta^2}$, $T_d = (f_s d_f)^{-1}$, $K = \exp(-\zeta\pi/d_f)$,
 | `3HUMP_EI` | $a_1=\tfrac{1}{16}(1+3v+2\sqrt{2(v+1)v})$, $a_2=\tfrac{1-v}{4}K$, $a_3=(\tfrac{1+v}{2}-2a_1)K^2$, $[a_1, a_2, a_3, a_2 K^2, a_1 K^4]$ | $[0,\; 0.5 T_d,\; T_d,\; 1.5 T_d,\; 2 T_d]$ | Exact `shaper_defs.py` (unnormalized) |
 | `ZVDD` | $[1,\; 3K,\; 3K^2,\; K^3]/(1+K)^3$ | $[0,\; 0.5 T_d,\; T_d,\; 1.5 T_d]$ | Exact Singhose (1994) (normalized) |
 | `SMOOTH_ZV` / `SMOOTH_EI` | Discrete convolution of `ZV`/`EI` with normalized $\sin^2(\pi u)$ Hann kernel ($\tau = 0.75 T_d$, $32\text{ steps}/T_d$) | Uniform grid $\Delta t = T_d / 32$ | Approximation (longer than Kalico compact-support smoothers) |
+| `SMOOTH_FLATNESS` / `SMOOTH_FLATNESS_ZVD` / `SMOOTH_FLATNESS_EI` | Kalico inverse-model kernels $L(D)\,w_0(\tau)$ sampled at 65 Simpson nodes (§4.3) | $[0,\; 0.70/f]$ or $[0,\; 1.18/f]$ | Exact Kalico `shaper_defs.py` polynomials (never auto-selected) |
 
 #### Residual Vibration $V(f)$, Smoothing $S$, and Max Accel (`klipper_shaper.py:295–370`)
 With $D = \sum_i A_i$, $\omega = 2\pi f$, $\omega_d = \omega\sqrt{1-\zeta^2}$, $t_{\text{last}} = T_n$, and shaper centroid $t_s = \frac{1}{D}\sum_i A_i T_i$:
@@ -252,6 +253,185 @@ $$S_{90} = \frac{\sqrt{2}}{D}\sum_{T_i \ge t_s} A_i\!\left(v_{\text{scv}} + \tfr
 | `ZVDD` | 1.00000 | 1.00000 | 1.5000 | **0.000000** | **0.000000** | 0.18475 | 3200 |
 | `SMOOTH_ZV` | 1.00000 | 1.00000 | 1.1875 | **0.000000** | **0.000000** | 0.08015 | 7500 |
 | `SMOOTH_EI` | 1.00000 | 1.00000 | 1.6875 | 0.019705 | 0.034298 | 0.14741 | 4100 |
+
+### 4.3 Kalico Inverse-Model Smoothers and FOC Features (recalibrated 2026-11-30, simulation only)
+
+Everything in this section is calibrated against Kalico's own simulation results: its shaper
+calibrator (`klippy/extras/shaper_calibrate.py`), its firmware-in-the-loop simulator
+(`scripts/sim_awd_corexy.py --machines` and `--damping`) and an ideal-motor check. **Nothing here is
+hardware-verified.** Constants and the built / not-built labels live in `src/printsim/fea/kalico_features.py`.
+
+**Kernels** (`klipper_shaper.py`, mirroring Kalico `shaper_defs.py`). With the belt's inverse operator
+$L_i(D) = 1 + \tfrac{2\zeta}{\omega_i}D + \tfrac{1}{\omega_i^2}D^2$:
+
+| Shaper | Kernel sent to the motor | Window | Zeros | Motor accel overhead ($L_1$ norm) | Residual over the bed |
+| :--- | :--- | :---: | :--- | :---: | :--- |
+| `SMOOTH_FLATNESS` | $L(D)\,\tfrac{35}{16}(1-4\tau^2)^3$ | $0.70/f$ | one pair at $f$ | 1.169 | about 15% at $\pm12.3\%$ |
+| `SMOOTH_FLATNESS_ZVD` | $L(D)^2\,\tfrac{693}{256}(1-4\tau^2)^5$ | $1.18/f$ | double pair at $f$ | 1.127 | under 3% over $\pm12.3\%$ |
+| `SMOOTH_FLATNESS_EI` | $L_1(D)L_2(D)\,\tfrac{693}{256}(1-4\tau^2)^5$ | $1.18/f$ | pairs at $f/1.16$ and $1.16f$ | 1.087 | under 4.5% over $\pm20\%$ |
+
+**Scoring: every kernel on the motor side.** Until 2026-11-30 `SMOOTH_FLATNESS` smoothing and
+$a_{\max}$ were scored on the bell the toolhead follows, while every other shaper was scored on the
+kernel sent to the motor. That is not like-for-like. Passing any kernel through the belt plant
+$1/L(s)$ takes the same amount off its second moment,
+
+$$\sigma^2_{\text{toolhead}} = \sigma^2_{\text{motor}} - \frac{2}{\omega_b^2}\,(1 - 2\zeta^2),$$
+
+for a conventional shaper as much as for an inverse-model one, so the bell favoured the flatness
+smoother by exactly that amount (a 3.8x higher recommended acceleration). On the motor side
+PrintSim reproduces Kalico's calibrator, relative to Kalico's `smooth_mzv` at one frequency:
+
+| Kernel | `smooth_zv` | `smooth_ei` | `smooth_zvd_ei` | `SMOOTH_FLATNESS` | `SMOOTH_FLATNESS_ZVD` | `SMOOTH_FLATNESS_EI` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Kalico calibrator | 1.26 | 0.88 | 0.57 | 1.32 | 0.66 | 0.64 |
+| PrintSim (`find_shaper_max_accel`, 60 / 100 / 140 Hz) | 1.26 | 0.88-0.89 | 0.57 | 1.32 | 0.66-0.67 | 0.64 |
+
+`get_flatness_toolhead_bell` is kept as the kernel the nozzle follows (extruder synchronisation); it
+is not used for scoring anywhere.
+
+**Robustness.** An exact zero is only as good as the frequency it sits at. As in Kalico's
+calibrator, the three inverse-model smoothers are fitted on their worst-case remaining vibration over
+a belt-frequency spread of $\pm12.3\%$ (`INVERSE_MODEL_FREQ_SPREAD`, five points; the
+corner-to-centre shift of a 300 mm CoreXY). Every other shaper is fitted at the measured peak alone,
+so stock results are unchanged. The recommended acceleration is then derated to ringing parity with
+Klipper's 5% tolerance: ringing after a move scales with residual times acceleration, so
+
+$$a_{\text{rec}} = a_{\text{smoothing}} \cdot \min\!\left(1,\; \frac{0.05}{V_{\text{worst}}}\right),$$
+
+where $V_{\text{worst}}$ is the kernel's residual at the worst point of $f(1 \pm \text{spread})$
+(`modal.inverse_model_robustness_derate`). The robust kernels stay under 5% and are not derated; the
+single-zero kernel reaches about 15% and keeps about a third. Kalico's own calibrator goes further
+and rejects it (it retreats to its minimum frequency). The previous derate was
+`max(0.60, 1 - 0.02 (V% - 5))` on a narrower spread.
+
+**What the smoothers buy** (Kalico ideal-motor check: one belt mode at 100 Hz, $\zeta = 0.05$,
+25,000 mm/s², 300 mm/s reversal; turnaround miss / ring left over $\pm12.3\%$): `smooth_mzv`
+30 / 9-11 µm, `smooth_ei` 42 / 9-12, `smooth_zvd_ei` 100 / 9-17, `smooth_flatness` 15 / 3-10,
+`smooth_flatness_zvd` 91 / 2-6, `smooth_flatness_ei` 96 / 4-8. The double-zero kernel is a robust
+low-ringing smoother, on a par with `smooth_zvd_ei` for rounding with roughly half the ringing. It
+does not raise acceleration at a given corner accuracy.
+
+**Feature by feature**
+
+| Feature (`kinematics.*`) | In the firmware? | Effect on recommended acceleration | Why |
+| :--- | :---: | :--- | :--- |
+| `input_shaper: smooth_flatness` | built | about a third of its ZV-class smoothing limit | not robust to the bed spread (above) |
+| `input_shaper: smooth_flatness_zvd` / `_ei` | built | about 0.64 / 0.69 of MZV | motor-side scoring; robust, so no derate |
+| `notch_filter_hz` (TMC4671 `BIQUAD_T`) | built | none | A loop-stability device inside the velocity loop. In Kalico's simulator it gave no corner-error benefit, roughly halved belt-mode damping (0.13 to 0.07) and lowered the coupled mode about 7%. It used to be carved out of the resonance PSD (+35% to +79%) and cascaded on the position command in `mechatronics.py`. Its damping and frequency cost is **not** modelled: the servo here is a fixed impedance, see finding M8 in [03](03_kinematics_mechatronics_components.md). |
+| `awd_sync_mode` | built (four motors) | unchanged model (motor stiffness x1.06 / x1.12, small damping) | not part of this recalibration |
+| velocity / acceleration feedforward | built for a leader/follower pair only, so not on 2WD | no switch in PrintSim | FOC results assume the tracking set by `servo_pos_bw_hz` |
+| `lpv_workspace_scheduling` | **not built** | restores single-zero `smooth_flatness` to its tuned score (about ZV level); about +25% on the robust kernels, still below MZV | spread x0.15 (`LPV_RESIDUAL_SPREAD_FRACTION`); bounded by the kernel's own at-peak score |
+| `pin_rotor_ff` (rotor recoil cancellation) | **not built** | about +10% (motor stiffness x2.0, was x3.5) | Hard ceiling is removing the motor's compliance share: about 19% of Y compliance on a Monolith-class CoreXY, so at most about +11% frequency, +23% acceleration. Half of it is credited: in Kalico's simulator it lowered corner error at bed centre and with a softer belt, raised it with a stiffer belt and did not shorten settling. |
+| `mode_space_torque_ff` | **not built** | none (cross-coupling and ballbar figures only) | left as it was |
+| `toolhead_imu_active_damping` | **not built** | none (was +27% to +46%) | No printer precedent; needs a 4 kHz loop with under about 0.78 ms end-to-end delay. The recommended acceleration is a corner-smoothing budget, which damping does not change, and doubling belt-mode damping in Kalico's damping study changed the error after a move by a fraction of a micrometre. The damping ($+0.07\,\zeta$) is still drawn on the PSD graph and step response. |
+
+**Servo bandwidth matters more than the smoother.** Kalico's `--machines` suite, four-motor
+Monolith with feedforward, usable acceleration at a 100 µm corner-error limit:
+
+| FOC position loop (`servo_pos_bw_hz`) | `smooth_mzv` | `smooth_flatness_zvd` |
+| :---: | :---: | :---: |
+| 25 Hz (PrintSim default) | 21,000 | 62,500 |
+| 50 Hz | 42,500 | 42,500 |
+| 100 Hz | 70,000 | 24,500 |
+
+PrintSim's recommended acceleration is the shaper smoothing budget (0.12 mm on the motor-side
+kernel). It does **not** include servo tracking error, so for `foc_servo` it is neither an upper nor
+a lower bound on what the Kalico simulator calls usable acceleration; every FOC evaluation says so in
+`diagnostics`, and the `shaper_and_solver` confidence entry drops from 96% to 70% (60% with an
+inverse-model smoother, 40% with a feature that is not built).
+
+**Before / after** on the build the recalibration was done on (`examples/voron_monolith_awd.yaml`
+with `gantry.drive_mode: 2wd`, `kinematics.drive_type: foc_servo`; Y axis 70.8 Hz limits),
+recommended max accel in mm/s². Rows without their own `input_shaper` use the automatic pick under
+`shaper_firmware: klipper_legacy`, which the recalibration used and which picks ZV here. Under
+the default current-Klipper rule (§4.4) the baseline is MZV at 16,000, and under `kalico` it is EI at
+12,700:
+
+| Build | Before | After |
+| :--- | ---: | ---: |
+| baseline, features off (auto: ZV) | 19,700 | 19,700 |
+| `input_shaper: mzv` | 16,000 | 16,000 |
+| `input_shaper: smooth_flatness` | 74,600 | 6,100 |
+| + `lpv_workspace_scheduling` | 88,800 | 19,100 |
+| `input_shaper: smooth_flatness_zvd` | n/a | 10,300 |
+| `input_shaper: smooth_flatness_ei` | n/a | 11,100 |
+| `pin_rotor_ff` only | 22,300 | 21,600 |
+| `mode_space_torque_ff` only | 19,700 | 19,700 |
+| `notch_filter_hz: 80` only | 26,600 | 19,700 |
+| `toolhead_imu_active_damping` only | 25,000 | 19,700 |
+| old stack (`smooth_flatness` + LPV + pin-rotor + mode-space) | 101,200 | 20,800 |
+| `smooth_flatness_zvd` + pin-rotor + mode-space | n/a | 11,400 |
+
+For reference, Kalico's firmware-in-the-loop simulator on the same 2WD build (25 Hz position loop,
+100 µm corner-error limit): open-loop steppers 32,000 with `smooth_mzv` and 17,000 with
+`smooth_flatness_zvd`; FOC without feedforward under 10,000; FOC with a feedforward the firmware
+cannot run on two motors yet, 11,000 / 19,000 / 25,000 (`smooth_mzv` / `_flatness_zvd` / `_flatness_ei`).
+
+**Contract with Kalico's simulator.** `scripts/sim_awd_corexy.py --machines` reads
+`geometry.mass_summary.{x,y}_moving_mass_g`, `modal_fea.shaper_{x,y}.{belt,bracket,structural,effective}_freq_hz`,
+`max_accel_mm_s2`, `recommended_shaper`, `modal_fea.shaper_graphs.{x,y}.damping_ratio` and
+`kinematics.{drive_mode,xy_motor_count,pulley_circumference_mm}` from `printsim evaluate --json`.
+`tests/test_kalico_recalibration.py::test_evaluate_json_keeps_the_keys_kalico_simulator_reads` pins them.
+
+### 4.4 Automatic Selection per Firmware (`SHAPER_FIRMWARE_RULES`, `kinematics.shaper_firmware`)
+
+`input_shaper: auto` reproduces one firmware's `SHAPER_CALIBRATE` pick. The three rules share the shaper definitions above and differ in how a frequency is scored and how shapers are compared.
+
+**Klipper before c339bb0c (`klipper_legacy`).** With $P$ the fitted PSD, $\tau = P_{\max}/20$ and test damping ratios $\zeta_t \in \{0.075, 0.1, 0.15\}$:
+$$v_s = \max_{\zeta_t} \frac{\sum_f \max\big(V_s(f;\zeta_t)\,P(f) - \tau,\ 0\big)}{\sum_f \max\big(P(f) - \tau,\ 0\big)}, \qquad \text{score}_s = \sigma_s\,(v_s^{1.5} + 0.2\,v_s + 0.01)$$
+Each shaper takes the lowest-score frequency with $v < 1.1\,v_{\min}$. Shapers are then walked in the order ZV, MZV, EI, 2HUMP_EI, 3HUMP_EI, and a later one replaces the leader when $\text{score} \cdot 1.2 < \text{score}_{\text{best}}$, or $\text{score} \cdot 1.05 < \text{score}_{\text{best}}$ with $\sigma \cdot 1.1 < \sigma_{\text{best}}$.
+
+**Klipper since c339bb0c (`klipper`, default; "Reworked best shaper recommendations"; authored 2025-10-19, on master 2025-11-21).** The frequency choice allows $v < 1.1\,v_{\min} + 0.0005$. Two steps are added to the walk:
+1. After each shaper, its frequencies are walked upward. One with both less vibration and less smoothing than the leader takes the lead, and later ones must beat it in turn.
+2. If ZV still leads, the first other shaper with $1.1\,v < v_{\text{ZV}}$ replaces it.
+
+ZV's notch is exact only at the design damping 0.1, so pessimised over $\zeta_t$ a clean single peak leaves $v_{\text{ZV}} \approx 0.3$–$0.9\,\%$ and $v_{\text{MZV}} \approx 0$. Step 2 therefore fires on almost every graph: on the 74 benchmark axes PrintSim's synthesized graphs give ZV under this rule on none.
+
+Step 1 makes the MZV frequency a step function of the design. When MZV beats ZV on score, it stays at its own optimum. When it does not, the walk stops at the first MZV frequency whose smoothing just beats ZV's, which can sit below that optimum. On the dderg VT 300 X axis the ZV/MZV score ratio is 1.198, and MZV lands at 176.2 Hz instead of 185.5 Hz. PrintSim searches that crossing on Klipper's 0.2 Hz step (`refine` in `_walk_shaper_selection`); its own rows are 1.25 Hz apart there. The rule is implemented from the c339bb0c source (`find_best_shaper`, `fit_shaper`) and has not been run against Klipper itself.
+
+**Kalico main (`kalico`).** The vibration estimate is the shaped step response's worst backward velocity relative to the unshaped one: 1000 samples over the shaper plus two periods, pessimised over $\zeta_t$ before the sum and interpolated from a 1 Hz shaper over $f/f_s \in [0, 10)$. The threshold rises with frequency, and sums are weighted by $f^2$:
+$$\tau(f) = \max_f\!\big(P/f\big)\,\frac{f + 5}{33.3}, \qquad v_s = \frac{\sum_f \max\big(V_s P - \tau,\ 0\big) f^2}{\sum_f P f^2}, \qquad \text{score} = \sigma(2v^{1.5} + 0.2v + 0.001 + 0.002\,\sigma)$$
+- **Smoothing:** $S_{90} = \tfrac{1}{D}\sqrt{X^2 + Y^2}$, summing both sides of the centroid.
+- **Frequency choice:** the lowest score with $v < 1.2\,v_{\min}$ or $v < v_{\min} + 0.0075$.
+- **Replacement:** by 20 % score, or 3 % score with 1 % less smoothing.
+- **Automatic list:** the smoothers first, then `mzv`, `ei`, `2hump_ei`. There is no plain `zv`.
+
+The smoothers are not modelled, so this rule picks among MZV, EI and 2HUMP_EI only. Check against Kalico's own `find_best_shaper` on four synthesized PSDs (`tests/test_shaper_firmware_rules.py`):
+- Picks agree 4/4.
+- ZV and MZV vibrations agree within 0.01 percentage points, and their frequencies within 0.2 Hz.
+- EI and 2HUMP_EI frequencies differ by up to 15 Hz where vibration is zero over a wide band and the score is flat.
+
+**Benchmark.** Shaper-type agreement with the 74 measured axes is 36 under `klipper_legacy` and 63 under `klipper`. Matched-type frequency MAPE is unchanged (8.28 %), because the benchmark compares each shaper's own fit (`ShaperCandidate.own_fit`). A row that records which rule made its pick (`firmware`, see `docs/GOLD_STANDARD_MACHINES.md`) is evaluated under that rule (`PICK_RULE_SHAPER_FIRMWARE`). For current-Klipper rows the comparison uses the frequency Klipper's console prints, after the hand-over.
+
+**Reading a CSV (`load_shaper_fit_psd`).** This mirrors `scripts/calibrate_shaper.py`: `psd_xyz` (all three axes, so cross-axis motion counts), divided by $f + 0.1$ with Klipper's $e^{1 - (10/(f+0.1))^2}$ roll-off below 10 Hz, or Kalico's $\tanh(0.1 f)$. The division is skipped when the file already has shaper columns. The measured-vs-simulated comparison in `calibrate-adxl` still fits the axis column without that division. That gap predates this change.
+
+### 4.5 ZV Readiness (`fea/shaper_readiness.py`)
+
+ZV's residual is $|V_{\text{ZV}}(f)| \approx |\cos(\pi f / 2 f_s)|$: zero at $f_s$ and $3f_s$, and close to 1 near $2f_s$. MZV's three impulses damp the whole band above its frequency. Energy near twice the main frequency is therefore what ZV cannot shape.
+
+`zv_readiness` judges the graph under the legacy rule, the one under which cleaning the graph alone earns ZV:
+- **Status:** `ready` when the legacy walk picks ZV; `close` when the shaper that displaced ZV did so by at most `CLOSE_CALL_MARGIN`; otherwise `not_ready`.
+- **Attribution:** ZV's leftover $r(f) = \max(V_{\text{ZV}} P - \tau, 0)$ is split over the windows of the peaks above $\tau$ (valley to valley), plus a floor share.
+- **What-if:** each peak holding at least 5 % is flattened to the chord between its valleys, and ZV and MZV are refitted. `zv_wins_without` is true when MZV's challenge strength drops to at most 1.
+- **Width limit:** the main peak is compared with `zv_damping_limit(f)`, the damping ratio at which a clean single peak's ZV/MZV score ratio reaches 1.2. That limit is 0.087 at 35 Hz, 0.080 at 50, 0.074 at 70, 0.072 at 100, 0.070 at 140 and 0.068 at 180 Hz (re-derived in `tests/test_shaper_readiness.py`).
+
+Under current Klipper and Kalico the note says to set `shaper_type_<axis>: zv` by hand at the reported frequency.
+
+Measured on synthesized graphs with a 60 Hz main peak, legacy rule:
+
+| Graph feature | ZV lost when |
+| :--- | :--- |
+| Main peak width | damping ratio above ≈ 0.075 (half-power width ≈ 15 % of the frequency) |
+| Split main peak | two equal peaks more than ≈ 3 Hz (5 %) apart |
+| Peak at 1.3–2.2× the main frequency | taller than ≈ 6–10 % of the main peak |
+| Peak below the main one | taller than ≈ 20–40 % |
+| Flat floor | ignored below 5 % of the peak; above it the pick moves to EI / 3HUMP_EI rather than MZV |
+
+Real captures (`data/touchstones/adxl_csvs/`, read as above):
+- **Annex K3 Y:** ready. ZV 90.5 Hz at 31,900 mm/s² against current Klipper's MZV at 25,600 mm/s².
+- **Annex K3 X:** close. Score ratio 1.22, all of ZV's leftover is in the main peak.
+- **Achilles Trident X:** not ready. The main peak's damping ratio is 0.122 against a 0.080 limit and holds 79 % of ZV's leftover; a 75 Hz peak at 1.5× holds 23 %.
+- **Achilles Trident Y:** not ready. Twin peaks at 38 and 50 Hz, the second 89 % as tall.
 
 ---
 

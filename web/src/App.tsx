@@ -19,6 +19,7 @@ import {
   BELT_LABELS,
   BRACING_LABELS,
   FRONT_BRACE_LABELS,
+  SHAPER_FIRMWARE_LABELS,
   TOP_BRACE_LABELS,
   Z_DRIVE_LABELS,
 } from "./constants/printerLabels";
@@ -614,6 +615,15 @@ function describeSpecDiff(
   if (prev.kinematics.input_shaper !== next.kinematics.input_shaper) {
     diffs.push(`Input Shaper: ${prev.kinematics.input_shaper.toUpperCase()} → ${next.kinematics.input_shaper.toUpperCase()}`);
   }
+  const prevShaperFw = prev.kinematics.shaper_firmware ?? "klipper";
+  const nextShaperFw = next.kinematics.shaper_firmware ?? "klipper";
+  if (prevShaperFw !== nextShaperFw) {
+    diffs.push(
+      `Shaper Firmware: ${SHAPER_FIRMWARE_LABELS[prevShaperFw] ?? prevShaperFw} → ${
+        SHAPER_FIRMWARE_LABELS[nextShaperFw] ?? nextShaperFw
+      }`
+    );
+  }
   const prevDriveType = prev.kinematics.drive_type ?? "open_loop_stepper";
   const nextDriveType = next.kinematics.drive_type ?? "open_loop_stepper";
   if (prevDriveType !== nextDriveType) {
@@ -633,6 +643,11 @@ function describeSpecDiff(
   const nextVelBw = next.kinematics.servo_vel_bw_hz ?? 120;
   if (nextDriveType !== "open_loop_stepper" && Math.round(prevVelBw) !== Math.round(nextVelBw)) {
     diffs.push(`Servo Vel BW: ${Math.round(prevVelBw)} Hz → ${Math.round(nextVelBw)} Hz`);
+  }
+  const prevPosBw = prev.kinematics.servo_pos_bw_hz ?? 25;
+  const nextPosBw = next.kinematics.servo_pos_bw_hz ?? 25;
+  if (nextDriveType !== "open_loop_stepper" && Math.round(prevPosBw) !== Math.round(nextPosBw)) {
+    diffs.push(`Servo Pos BW: ${Math.round(prevPosBw)} Hz → ${Math.round(nextPosBw)} Hz`);
   }
   const prevLpv = Boolean(prev.kinematics.lpv_workspace_scheduling ?? false);
   const nextLpv = Boolean(next.kinematics.lpv_workspace_scheduling ?? false);

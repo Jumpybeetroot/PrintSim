@@ -23,6 +23,7 @@ from printsim.engine import (
 )
 from printsim.engine.evaluator import verify_printer_deep
 from printsim.fea.adxl_calibration import calibrate_printer_against_adxl, fit_printer_to_adxl
+from printsim.fea.kalico_features import kalico_feature_status_payload
 from printsim.fea.solid_fem import (
     solve_preset_part_fea,
     solve_solid_voxel_fea,
@@ -237,8 +238,11 @@ def build_catalog_payload() -> dict[str, Any]:
             {"id": "zvdd", "name": "ZVDD (Zero Vibration Double-Derivative)", "short_name": "ZVDD"},
             {"id": "smooth_zv", "name": "SMOOTH_ZV (Kalico C1/C2 Smooth ZV)", "short_name": "SMOOTH_ZV"},
             {"id": "smooth_ei", "name": "SMOOTH_EI (Kalico C1/C2 Smooth EI)", "short_name": "SMOOTH_EI"},
-            {"id": "smooth_flatness", "name": "SMOOTH_FLATNESS (Kalico Exact Flatness Bell)", "short_name": "SMOOTH_FLATNESS"},
+            {"id": "smooth_flatness", "name": "SMOOTH_FLATNESS (Kalico single-zero inverse-model smoother, not robust)", "short_name": "SMOOTH_FLATNESS"},
+            {"id": "smooth_flatness_zvd", "name": "SMOOTH_FLATNESS_ZVD (Kalico double-zero inverse-model smoother)", "short_name": "SMOOTH_FLATNESS_ZVD"},
+            {"id": "smooth_flatness_ei", "name": "SMOOTH_FLATNESS_EI (Kalico split-zero inverse-model smoother)", "short_name": "SMOOTH_FLATNESS_EI"},
         ],
+        "kalico_features": kalico_feature_status_payload(),
         "part_presets": [
             {"id": "corner_gusset", "name": "40mm L-Corner Gusset Bracket"},
             {"id": "xy_motor_mount", "name": "CoreXY NEMA17 Motor Mount Plate"},
@@ -466,6 +470,23 @@ def dispatch_api_request(
                 spec, axis_x_csv=axis_x, axis_y_csv=axis_y, max_freq_hz=max_freq
             )
             return _ok_json(rep.to_dict())
+
+        if verb == "POST" and clean_path == "/api/shaper/readiness":
+            from printsim.fea.adxl_calibration import shaper_readiness_from_csv
+
+            csv_text = payload.get("csv_text")
+            if not (csv_text and str(csv_text).strip()):
+                return _err_json("Provide 'csv_text' (a resonances CSV or raw ADXL log).", status=400)
+            try:
+                res = shaper_readiness_from_csv(
+                    str(csv_text),
+                    axis=str(payload.get("axis", "X")).upper(),
+                    firmware=payload.get("shaper_firmware"),
+                    scv=float(payload.get("scv_mm_s", 5.0)),
+                )
+            except ValueError as exc:
+                return _err_json(str(exc), status=400)
+            return _ok_json(res)
 
         if verb == "POST" and clean_path == "/api/fea/solid-part":
             force_raw = payload.get("force_n")

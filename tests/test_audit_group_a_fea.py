@@ -460,6 +460,11 @@ def test_a24_awd_sync_damping_psd_monotonic_accel() -> None:
             s = base.model_copy(deep=True)
             s.kinematics.drive_type = dt  # type: ignore[assignment]
             s.kinematics.awd_sync_mode = mode  # type: ignore[assignment]
+            # The like-for-like accel check below is about the damping branch, so it uses Klipper's rule
+            # before c339bb0c. Under current Klipper an MZV that takes over from ZV sits at a higher
+            # frequency than one that wins on score, so accel can step within one type (see
+            # tests/test_shaper_firmware_rules.py).
+            s.kinematics.shaper_firmware = "klipper_legacy"
             results[mode] = solve_modal_fea(build_assembly(s))
 
         m_none = results["none"]

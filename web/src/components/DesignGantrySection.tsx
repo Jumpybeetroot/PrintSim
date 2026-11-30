@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   AWD_SYNC_LABELS,
   BELT_LABELS,
+  SHAPER_FIRMWARE_LABELS,
   SHAPER_LABELS,
   getBeltDefaults,
   getBeltTensionSliderMax,
@@ -27,6 +28,7 @@ import {
   RailMountOption,
   RailPreloadType,
   RailQualityType,
+  ShaperFirmwareType,
   SimulationResponse,
   StepperThermalGasketType,
   XRailMountType,
@@ -58,6 +60,17 @@ const AWD_SYNC_OPTIONS: Array<{ id: AwdSyncMode; label: string; shortLabel: stri
   { id: "torque_mirror", label: AWD_SYNC_LABELS.torque_mirror, shortLabel: "Torque Mirror" },
   { id: "position_equalizer", label: AWD_SYNC_LABELS.position_equalizer, shortLabel: "Pos + Equalizer" },
 ];
+
+/** Kalico inverse-model ("flatness") smoothers. They reduce ringing; they do not raise acceleration. */
+const FLATNESS_SHAPER_IDS: ReadonlyArray<PrinterSpecData["kinematics"]["input_shaper"]> = [
+  "smooth_flatness",
+  "smooth_flatness_zvd",
+  "smooth_flatness_ei",
+];
+
+/** Tooltip for the pill on features the Kalico firmware does not have. */
+const NOT_BUILT_TITLE =
+  "This feature does not exist in the Kalico firmware. Its effect here is a bounded what-if from simulation, not something the machine can run today.";
 
 function computeNotchPhaseMetrics(depthDb: number, q: number): {
   maxLagDeg: number;
@@ -948,6 +961,7 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
     BELT_ROUTING_OPTIONS.find((o) => o.id === currentBeltRouting) ?? BELT_ROUTING_OPTIONS[0];
 
   const currentServoVelBw: number = spec.kinematics.servo_vel_bw_hz ?? 120;
+  const currentServoPosBw: number = spec.kinematics.servo_pos_bw_hz ?? 25;
 
   const commitNotchFilter = (raw: string) => {
     const trimmed = raw.trim();
@@ -987,8 +1001,9 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
   const currentImuDamping = Boolean(spec.kinematics.toolhead_imu_active_damping ?? false);
   const currentModeSpaceFf = Boolean(spec.kinematics.mode_space_torque_ff ?? false);
 
+  const isFlatnessShaper = FLATNESS_SHAPER_IDS.includes(spec.kinematics.input_shaper);
   const activeBetaCount =
-    (spec.kinematics.input_shaper === "smooth_flatness" ? 1 : 0) +
+    (isFlatnessShaper ? 1 : 0) +
     (currentLpv ? 1 : 0) +
     (currentAwdSync !== "none" ? 1 : 0) +
     (currentPinRotor ? 1 : 0) +
@@ -997,13 +1012,16 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
 
   const expectedBetaAwdSync: AwdSyncMode =
     driveMode === "awd" ? "position_equalizer" : "none";
+  // The stack is what the firmware can run: FOC, the robust smoother and (AWD) the equalizer,
+  // with every feature that is not built switched off.
   const isFocBetaStackActive =
     currentDriveType === "foc_servo" &&
-    spec.kinematics.input_shaper === "smooth_flatness" &&
-    currentLpv &&
+    spec.kinematics.input_shaper === "smooth_flatness_zvd" &&
     currentAwdSync === expectedBetaAwdSync &&
-    currentPinRotor &&
-    currentModeSpaceFf;
+    !currentLpv &&
+    !currentPinRotor &&
+    !currentImuDamping &&
+    !currentModeSpaceFf;
 
   const notchPhaseMetrics = computeNotchPhaseMetrics(notchDepthDraft, notchQDraft);
 
@@ -1068,22 +1086,25 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
         if (d.kinematics.servo_vel_bw_hz == null) {
           d.kinematics.servo_vel_bw_hz = 180;
         }
-        d.kinematics.input_shaper = "smooth_flatness";
-        d.kinematics.lpv_workspace_scheduling = true;
+        // Robust double-zero smoother; single-zero SMOOTH_FLATNESS cannot absorb the bed spread.
+        d.kinematics.input_shaper = "smooth_flatness_zvd";
         d.kinematics.awd_sync_mode =
           d.gantry.drive_mode === "awd" ? "position_equalizer" : "none";
         d.kinematics.awd_equalizer_bw_hz = 2.0;
-        d.kinematics.pin_rotor_ff = true;
-        d.kinematics.mode_space_torque_ff = true;
+        // Not built in the firmware: left off so the result is what the machine can run.
+        d.kinematics.lpv_workspace_scheduling = false;
+        d.kinematics.pin_rotor_ff = false;
+        d.kinematics.toolhead_imu_active_damping = false;
+        d.kinematics.mode_space_torque_ff = false;
       },
-      "Loaded Kalico FOC Beta Stack"
+      "Loaded Kalico FOC Stack (built features)"
     );
   };
 
   const handleDisableBetaStack = () => {
     update(
       (d) => {
-        if (d.kinematics.input_shaper === "smooth_flatness") {
+        if (FLATNESS_SHAPER_IDS.includes(d.kinematics.input_shaper)) {
           d.kinematics.input_shaper = "auto";
         }
         d.kinematics.lpv_workspace_scheduling = false;
@@ -2232,29 +2253,87 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                   <option value="zvdd">ZVDD</option>
                   <option value="smooth_zv">SMOOTH_ZV (Kalico)</option>
                   <option value="smooth_ei">SMOOTH_EI (Kalico)</option>
-                  <option value="smooth_flatness">SMOOTH_FLATNESS (Kalico C4 Beta)</option>
+                  <option value="smooth_flatness">SMOOTH_FLATNESS (Kalico, single zero)</option>
+                  <option value="smooth_flatness_zvd">SMOOTH_FLATNESS_ZVD (Kalico, double zero)</option>
+                  <option value="smooth_flatness_ei">SMOOTH_FLATNESS_EI (Kalico, split zeros)</option>
                 </select>
-                {spec.kinematics.input_shaper === "smooth_flatness" && (
+                {isFlatnessShaper && (
                   <div className="beta-guide-box">
                     <div className="beta-guide-head">
                       <span>SMOOTH_FLATNESS Guide</span>
-                      <span className="beta-pill">Kalico C⁴</span>
+                      {spec.kinematics.input_shaper === "smooth_flatness" ? (
+                        <span
+                          className="beta-pill warn"
+                          title="One exact zero is only as good as the frequency it sits at. Over the ±12.3% corner-to-centre belt-frequency spread of a 300 mm CoreXY its residual reaches about 15%."
+                        >
+                          Not robust
+                        </span>
+                      ) : (
+                        <span
+                          className="beta-pill ok"
+                          title={
+                            spec.kinematics.input_shaper === "smooth_flatness_ei"
+                              ? "Residual stays under 4.5% over a ±20% belt-frequency spread"
+                              : "Residual stays under 3% over a ±12.3% belt-frequency spread"
+                          }
+                        >
+                          Robust
+                        </span>
+                      )}
                     </div>
                     <p className="beta-guide-line">
-                      <strong>What it is:</strong> C⁴ septic differential-flatness smoother (
-                      <code>t_sm = 0.70 / f_n</code>) that pre-leads inertial belt stretch to cancel
-                      the primary resonance with ~35% less corner rounding than <code>MZV</code>.
+                      <strong>What they are:</strong> Kalico inverse-model smoothers. The kernel
+                      sent to the motor leads the predicted belt stretch and places exact zeros on
+                      the belt resonance. They reduce ringing; they do not raise acceleration at a
+                      given corner accuracy. Every shaper here is scored on the kernel sent to the
+                      motor.
                     </p>
                     <p className="beta-guide-line">
-                      <strong>How to set it:</strong> Use your <strong>locked-rotor</strong> belt
-                      frequency (<em>f</em><sub>b</sub>), ensure a clean single-peak spectrum and{" "}
-                      <code>≥ 1.25×</code> motor torque headroom (handles <code>1.17×</code> peak
-                      accel spikes on tight zig-zags), and enable{" "}
-                      <strong>LPV 3×3 Bed Scheduling</strong> below if corner resonance shifts &gt;
-                      5% (mandatory on 2WD CoreXY).
+                      <strong>Which one:</strong> <strong>Single zero</strong> (
+                      <code>t_sm = 0.70 / f</code>, <code>1.169×</code> motor acceleration) is not
+                      robust: PrintSim cuts its recommended acceleration to about a third and
+                      Kalico&apos;s calibrator rejects it. <strong>Double zero</strong> (ZVD,{" "}
+                      <code>t_sm = 1.18 / f</code>, <code>1.127×</code>) stays under 3% residual
+                      over ±12.3%. <strong>Split zeros</strong> (EI, <code>1.087×</code>) stays
+                      under 4.5% over ±20%. The two robust kernels give about two thirds of{" "}
+                      <code>MZV</code>&apos;s acceleration for roughly half the ringing.
+                    </p>
+                    <p className="beta-guide-line">
+                      <strong>How to set it:</strong> Tune to your <strong>locked-rotor</strong>{" "}
+                      belt frequency (<em>f</em><sub>b</sub>) and keep <code>≥ 1.25×</code> motor
+                      torque headroom for the motor acceleration overhead above. Simulation only,
+                      not hardware-verified.
                     </p>
                   </div>
                 )}
+              </div>
+
+              <div className="field-row">
+                <label
+                  htmlFor="dp-shaper-firmware"
+                  title="Whose automatic shaper choice (Input Shaper: Auto) to reproduce. Klipper since November 2025 hands ZV's pick to MZV whenever MZV leaves 10 % less vibration, so it almost never picks ZV. Older Klipper keeps ZV on a clean, narrow peak. Kalico leaves plain ZV out of its automatic list."
+                >
+                  Shaper Firmware
+                </label>
+                <select id="dp-shaper-firmware"
+                  value={spec.kinematics.shaper_firmware ?? "klipper"}
+                  onChange={(e) => {
+                    const prevVal = spec.kinematics.shaper_firmware ?? "klipper";
+                    const nextVal = e.target.value as ShaperFirmwareType;
+                    update(
+                      (d) => {
+                        d.kinematics.shaper_firmware = nextVal;
+                      },
+                      `Shaper Firmware: ${SHAPER_FIRMWARE_LABELS[prevVal] ?? prevVal} → ${SHAPER_FIRMWARE_LABELS[nextVal] ?? nextVal}`
+                    );
+                  }}
+                >
+                  {(Object.keys(SHAPER_FIRMWARE_LABELS) as ShaperFirmwareType[]).map((fw) => (
+                    <option key={fw} value={fw}>
+                      {SHAPER_FIRMWARE_LABELS[fw]}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <details className="sub-accordion">
@@ -3494,7 +3573,7 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                   </div>
 
                   {currentDriveType !== "open_loop_stepper" && (
-                    <div className="field-grid-2">
+                    <>
                       <div className="field-row">
                         <label htmlFor="dp-notch-filter-hz-29">
                           <span>Notch Filter (Hz)</span>
@@ -3522,27 +3601,60 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                           }}
                         />
                       </div>
-                      <div className="field-row">
-                        <label htmlFor="dp-vel-bw-hz-30">Vel BW (Hz)</label>
-                        <input id="dp-vel-bw-hz-30"
-                          type="number"
-                          min={20}
-                          max={1000}
-                          step={10}
-                          value={currentServoVelBw}
-                          onChange={(e) =>
-                            updatePositiveNum(
-                              e.target.value,
-                              (d, v) => {
-                                d.kinematics.servo_vel_bw_hz = Math.max(20, Math.min(1000, v));
-                              },
-                              (v) =>
-                                `Servo Vel BW: ${Math.round(currentServoVelBw)} Hz → ${Math.round(v)} Hz`
-                            )
-                          }
-                        />
+                      <div className="field-grid-2">
+                        <div className="field-row">
+                          <label htmlFor="dp-vel-bw-hz-30">Vel BW (Hz)</label>
+                          <input id="dp-vel-bw-hz-30"
+                            type="number"
+                            min={20}
+                            max={1000}
+                            step={10}
+                            value={currentServoVelBw}
+                            onChange={(e) =>
+                              updatePositiveNum(
+                                e.target.value,
+                                (d, v) => {
+                                  d.kinematics.servo_vel_bw_hz = Math.max(20, Math.min(1000, v));
+                                },
+                                (v) =>
+                                  `Servo Vel BW: ${Math.round(currentServoVelBw)} Hz → ${Math.round(v)} Hz`
+                              )
+                            }
+                          />
+                        </div>
+                        <div className="field-row">
+                          <label
+                            htmlFor="dp-pos-bw-hz-35"
+                            title="Servo position-loop bandwidth (5–150 Hz). An assumption until measured on the machine. Kalico simulation, four-motor Monolith with feedforward, usable acceleration at a 100 µm corner error (SMOOTH_MZV / SMOOTH_FLATNESS_ZVD): 25 Hz 21,000 / 62,500 mm/s²; 50 Hz 42,500 / 42,500; 100 Hz 70,000 / 24,500."
+                          >
+                            Position Loop BW (Hz)
+                          </label>
+                          <input id="dp-pos-bw-hz-35"
+                            type="number"
+                            min={5}
+                            max={150}
+                            step={5}
+                            value={currentServoPosBw}
+                            onChange={(e) =>
+                              updatePositiveNum(
+                                e.target.value,
+                                (d, v) => {
+                                  d.kinematics.servo_pos_bw_hz = Math.max(5, Math.min(150, v));
+                                },
+                                (v) =>
+                                  `Servo Pos BW: ${Math.round(currentServoPosBw)} Hz → ${Math.round(Math.max(5, Math.min(150, v)))} Hz`
+                              )
+                            }
+                          />
+                        </div>
                       </div>
-                    </div>
+                      <div className="hint-line">
+                        FOC results depend strongly on the position-loop bandwidth: in
+                        Kalico&apos;s simulator it moves usable acceleration more than the choice
+                        of smoother does. Measure it on the machine. The recommended acceleration
+                        is the shaper smoothing budget and does not include servo tracking error.
+                      </div>
+                    </>
                   )}
                 </div>
               </details>
@@ -3560,21 +3672,27 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                   </span>
                 </summary>
                 <div className="sub-accordion-body">
-                  {/* One-click Kalico FOC Beta Stack bar */}
+                  <div className="hint-line">
+                    Simulation only, not hardware-verified. Features marked Not built do not exist
+                    in the Kalico firmware; their effect is a bounded what-if.
+                  </div>
+
+                  {/* One-click Kalico FOC stack bar (built features only) */}
                   <div className="beta-stack-bar">
                     {!isFocBetaStackActive ? (
                       <button
                         type="button"
                         className="beta-stack-btn"
                         onClick={handleLoadFocBetaStack}
-                        title="Enable FOC Servo, SMOOTH_FLATNESS, LPV 3×3 scheduling, AWD Position Equalizer (2.0 Hz), Pin-Rotor FF, and Mode-Space Torque FF in one click"
+                        title="Sets what the Kalico firmware can run today: FOC Servo, SMOOTH_FLATNESS_ZVD (double zero, robust) and, on AWD, the Position Equalizer at 2.0 Hz. Switches off the features that are not built (LPV scheduling, Pin-Rotor FF, IMU damping, Mode-Space Torque FF)."
                       >
-                        Load Kalico FOC Beta Stack
+                        Load Kalico FOC Stack (built features)
                       </button>
                     ) : (
                       <span
                         className="beta-pill ok"
                         style={{ flex: "1 1 auto", justifyContent: "center", padding: "4px 7px" }}
+                        title="FOC Servo, SMOOTH_FLATNESS_ZVD and, on AWD, the Position Equalizer are set; every feature that is not built is off"
                       >
                         Kalico FOC Stack Active
                       </span>
@@ -3625,12 +3743,15 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                   <div className="beta-control-group">
                     <label
                       className={`beta-toggle-row ${currentLpv ? "active" : ""}`}
-                      title="Schedules smoother_freq(x, y) across a 3×3 bed map so narrow shapers (SMOOTH_FLATNESS / ZV) stay tuned in every corner"
+                      title="Not built in the Kalico firmware. Would retune the smoother frequency across a 3×3 bed map; mainly matters for single-zero SMOOTH_FLATNESS."
                     >
                       <div className="beta-toggle-main">
                         <span className="beta-toggle-head">
                           <span>LPV 3×3 Bed Resonance Scheduling</span>
                           <span className="beta-pill">f(x, y)</span>
+                          <span className="beta-pill warn" title={NOT_BUILT_TITLE}>
+                            Not built
+                          </span>
                         </span>
                       </div>
                       <input
@@ -3649,14 +3770,17 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                     </label>
                     <div className="beta-setting-note">
                       <span>
-                        <strong>What:</strong> Schedules <code>smoother_freq(x, y)</code> across a
-                        3×3 bed map so narrow shapers (<code>SMOOTH_FLATNESS</code> /{" "}
-                        <code>ZV</code>) stay tuned in every corner.
+                        <strong>What:</strong> Would schedule <code>smoother_freq(x, y)</code>{" "}
+                        across a 3×3 bed map so a kernel with one exact zero stays tuned in every
+                        corner.
                       </span>{" "}
                       <span>
-                        <strong>How to set:</strong> Turn ON for CoreXY with{" "}
-                        <code>SMOOTH_FLATNESS</code>; capture 9 ADXL sweeps across the bed on
-                        hardware to populate the map.
+                        <strong>What-if:</strong> Not in the firmware. PrintSim shrinks the ±12.3%
+                        belt-frequency spread to 15% of itself. That restores single-zero{" "}
+                        <code>SMOOTH_FLATNESS</code> to its tuned score (about <code>ZV</code>{" "}
+                        level). On <code>SMOOTH_FLATNESS_ZVD</code> and{" "}
+                        <code>SMOOTH_FLATNESS_EI</code> it is worth about a quarter more
+                        acceleration, still below <code>MZV</code>.
                       </span>
                     </div>
                   </div>
@@ -3758,6 +3882,11 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                         <strong>1.5–2.5 Hz</strong> (<code>2.0 Hz</code> default) with
                         velocity/accel freeze; keep <code>≤ 4 Hz</code> so it never chases 1×/rev
                         pulley runout (6–25 Hz).
+                      </span>{" "}
+                      <span>
+                        <strong>Feedforward:</strong> The firmware&apos;s velocity/acceleration
+                        feedforward (<code>0x67</code>/<code>0x65</code>) exists for a
+                        leader/follower pair only, so not on 2WD. PrintSim has no switch for it.
                       </span>
                     </div>
                   </div>
@@ -3848,8 +3977,12 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
 
                     <div className="beta-setting-note">
                       <span>
-                        <strong>What:</strong> Carves out belt/frame resonance inside the TMC4671
-                        velocity feedback loop at 25 kHz PWM.
+                        <strong>What:</strong> Depth-limited notch on the torque target inside the
+                        TMC4671 velocity loop (25 kHz). It is a loop-stability device: it does not
+                        raise the recommended acceleration and does not remove the resonance from
+                        the toolhead. In Kalico&apos;s simulator it roughly halved belt-mode damping
+                        (0.13 to 0.07) and lowered the coupled mode about 7%, with no corner-error
+                        benefit.
                       </span>{" "}
                       <span>
                         <strong>How to set:</strong> Set <strong>Freq</strong> to your primary
@@ -3867,12 +4000,15 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                       className={`beta-toggle-row ${currentPinRotor ? "active" : ""} ${
                         isOpenLoopDrive ? "foc-inactive" : ""
                       }`}
-                      title="Cancels belt recoil on the rotor via register 0x65, recovering locked-rotor belt resonance f_b without extra sensors"
+                      title="Not built in the Kalico firmware. Planned-trajectory torque offset (0x65) that would hold the rotor against belt recoil."
                     >
                       <div className="beta-toggle-main">
                         <span className="beta-toggle-head">
                           <span>Pin-Rotor Belt-Reaction FF</span>
                           <span className="beta-pill">0x65</span>
+                          <span className="beta-pill warn" title={NOT_BUILT_TITLE}>
+                            Not built
+                          </span>
                         </span>
                       </div>
                       <input
@@ -3891,15 +4027,17 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                     </label>
                     <div className="beta-setting-note">
                       <span>
-                        <strong>What:</strong> Sensorless 2-state belt-deflection observer in the
-                        servo ISR injecting torque offset (<code>0x65</code>) to cancel rotor
-                        recoil, raising resonance toward the stiffer locked-rotor frequency{" "}
-                        <em>f</em><sub>b</sub>.
+                        <strong>What:</strong> Planned-trajectory torque offset (<code>0x65</code>)
+                        that would hold the rotor against the belt&apos;s reaction, so the commanded
+                        path sees less of the motor&apos;s compliance.
                       </span>{" "}
                       <span>
-                        <strong>How to set:</strong> Enable on FOC/Closed-Loop drives; tune{" "}
-                        <code>pin_mass</code> &amp; <code>pin_lead_us</code> via encoder
-                        following-error sweep before measuring <em>f</em><sub>b</sub>.
+                        <strong>What-if:</strong> Not in the firmware. PrintSim credits half the
+                        motor compliance (motor stiffness <code>×2.0</code>). The ceiling is removing
+                        the motor&apos;s share entirely: about +11% frequency and +23% acceleration
+                        on a Monolith-class CoreXY. In Kalico&apos;s simulator it lowered corner
+                        error at bed centre, raised it with a stiffer belt and did not shorten
+                        settling.
                       </span>
                     </div>
                   </div>
@@ -3910,12 +4048,15 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                       className={`beta-toggle-row ${currentImuDamping ? "active" : ""} ${
                         isOpenLoopDrive ? "foc-inactive" : ""
                       }`}
-                      title="Injects real-time skyhook damping (+0.07 ζ) from an ICM-42688-P toolhead IMU via TIM6 -> 0x65"
+                      title="Not built in the Kalico firmware, and no printer has shipped it. Models skyhook damping (+0.07 ζ) from an ICM-42688-P toolhead IMU via TIM6 → 0x65."
                     >
                       <div className="beta-toggle-main">
                         <span className="beta-toggle-head">
                           <span>Stage 4 Toolhead IMU Active Damping</span>
-                          <span className="beta-pill ok">+0.07 ζ</span>
+                          <span className="beta-pill">+0.07 ζ</span>
+                          <span className="beta-pill warn" title={NOT_BUILT_TITLE}>
+                            Not built
+                          </span>
                         </span>
                       </div>
                       <input
@@ -3934,14 +4075,15 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                     </label>
                     <div className="beta-setting-note">
                       <span>
-                        <strong>What:</strong> Real-time toolhead accelerometer (
-                        <code>ICM-42688-P</code>) feedback into <code>TIM6 → 0x65</code> adding
-                        active skyhook damping (<code>+0.07 ζ</code>) to flatten PSD peaks.
+                        <strong>What:</strong> Toolhead accelerometer (<code>ICM-42688-P</code>)
+                        feedback into <code>TIM6 → 0x65</code>, modelled as <code>+0.07 ζ</code> of
+                        damping on the drive mode.
                       </span>{" "}
                       <span>
-                        <strong>How to set:</strong> Experimental — requires low-latency
-                        SPI/differential IMU link; start with conservative gain and verify stability
-                        before increasing accel.
+                        <strong>What-if:</strong> Not in the firmware, and no printer precedent. It
+                        needs a 4 kHz loop with under about 0.78 ms end-to-end delay. It does not
+                        change the recommended shaper or acceleration; the PSD graph shows a lower,
+                        broader peak.
                       </span>
                     </div>
                   </div>
@@ -3952,12 +4094,15 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                       className={`beta-toggle-row ${currentModeSpaceFf ? "active" : ""} ${
                         isOpenLoopDrive ? "foc-inactive" : ""
                       }`}
-                      title="Compensates pulling vs. pushing belt asymmetry and high-accel tracking lag in CoreXY mode space"
+                      title="Not built in the Kalico firmware. Would compensate pulling vs. pushing belt asymmetry and tracking lag in CoreXY mode space."
                     >
                       <div className="beta-toggle-main">
                         <span className="beta-toggle-head">
                           <span>Mode-Space CoreXY Torque FF</span>
                           <span className="beta-pill">Dir Split</span>
+                          <span className="beta-pill warn" title={NOT_BUILT_TITLE}>
+                            Not built
+                          </span>
                         </span>
                       </div>
                       <input
@@ -3976,14 +4121,14 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                     </label>
                     <div className="beta-setting-note">
                       <span>
-                        <strong>What:</strong> Injects CoreXY diagonal inertia/friction FF (
+                        <strong>What:</strong> CoreXY diagonal inertia and friction feedforward (
                         <code>0x67</code>/<code>0x65</code>) with pulling/pushing belt-span
                         compensation.
                       </span>{" "}
                       <span>
-                        <strong>How to set:</strong> Enable on FOC/Closed-Loop after steady-plateau
-                        inertia &amp; friction ID to cut corner tracking lag and circularity error (
-                        <code>G_XY</code>).
+                        <strong>What-if:</strong> Not in the firmware. It changes the cross-coupling
+                        and ballbar circularity (<code>G_XY</code>) figures only, not the
+                        recommended acceleration.
                       </span>
                     </div>
                   </div>

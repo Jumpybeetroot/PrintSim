@@ -77,11 +77,11 @@ Add to `~/.gemini/settings.json`:
 
 ---
 
-## 2. MCP Tool Reference (14 of 22 Tools Documented)
+## 2. MCP Tool Reference (15 of 23 Tools Documented)
 
 | # | Tool Name | Key Inputs | When to Use |
 | :--- | :--- | :--- | :--- |
-| 1 | `list_catalog` | `{}` | First step in any agent session: lists all `materials`, `profiles`, `filaments`, `steppers`, `toolhead_presets`, `extrusion_fillings` (with notes), `gantry_brackets` (with GPa & creep limits), `x_rail_mounts`, `y_rail_mounts`, `part_presets`, and `presets`. |
+| 1 | `list_catalog` | `{}` | First step in any agent session: lists all `materials`, `profiles`, `filaments`, `steppers`, `toolhead_presets`, `extrusion_fillings` (with notes), `gantry_brackets` (with GPa & creep limits), `x_rail_mounts`, `y_rail_mounts`, `input_shapers`, `kalico_features` (which Kalico / FOC features exist in the firmware), `part_presets`, and `presets`. |
 | 2 | `get_preset_yaml` | `preset_id` | Fetch a ready-to-simulate printer YAML baseline (e.g., `voron_trident_300`, `voron_monolith_awd`, `corexy_voron_style`, `cartesian_bedslinger`, `delta_racer`, `hyper_corexy_carbon`). |
 | 3 | `evaluate_printer_yaml` | `yaml_text`, `filament_id?`, `gcode_text?`, `toolhead_rel_pos?` | Full multiphysics simulation (3D frame FEA + nozzle-tip lever twist, modal resonance + Klipper ADXL345 shaper, belt/stepper dynamics, FVM hotend thermal, `pressure_advance` filament-path compliance / Klipper `K` / ooze / retraction floor / buckling report, virtual G-code print). Use `toolhead_rel_pos` (e.g., `[0.5, 0.5, 0.05]` vs `[0.5, 0.5, 0.95]`) to probe bed/gantry Z-height sensitivity. |
 | 4 | `mutate_and_compare_printer` | `yaml_text`, `candidates`, `rank_by?`, `filament_id?`, `toolhead_rel_pos?` | Batch-evaluate multiple design hypotheses in one call using dot-path overrides (e.g., `frame.extrusion_filling`, `gantry.bracket_material`, `gantry.x_rail_mount`, `toolhead.cog_offset_mm`, `frame.custom_members`). Returns baseline, ranked candidates with exact deltas (`delta_score`, `delta_freq_hz`, `delta_accel_mm_s2`, `delta_deflection_um`, `delta_cost_usd`), and `best_yaml`. |
@@ -95,6 +95,7 @@ Add to `~/.gemini/settings.json`:
 | 12 | `export_printer_stl` | `yaml_text`, `output_path` | Export a 3D solid STL/OBJ/GLB assembly mesh of the full printer. |
 | 13 | `export_printer_step` | `yaml_text`, `output_path` | Export an exact OpenCASCADE ISO-10303-21 B-Rep STEP CAD assembly (via `build123d`) for FreeCAD/Fusion 360/SolidWorks. |
 | 14 | `run_signoff_verification` | `yaml_text`, `filament_id?`, `deep_mesh_n?`, `deep_bed_mesh_n?`, `workspace_grid_n?`, `include_z_extremes?` | Final check before recommending a design: fine-mesh convergence, real multi-position workspace FEA (worst-case resonance and safe accel with their positions), 90% parametric uncertainty bands with ranked drivers (lumped stiffness + toolhead mass; a lower bound on total error), and five pass/caution/fail readiness gates. Returns `verdict`, `checks`, `workspace_fea`, `uncertainty`; see `docs/PHYSICS_AND_MATH.md` § Sign-Off Verification for the gate limits. |
+| 15 | `shaper_zv_readiness` | `csv_text`, `axis?`, `shaper_firmware?`, `scv_mm_s?` | Read one axis's resonances CSV (or raw ADXL log) the way SHAPER_CALIBRATE does. Returns the shaper that firmware recommends and `zv_readiness`: what stands between the graph and ZV (each peak's share of ZV's leftover vibration, whether ZV wins without it, main-peak width against ZV's limit) and ordered causes and fixes. |
 
 ---
 
@@ -134,6 +135,7 @@ Key endpoints for programmatic agents:
 | `POST /api/fea/tet-part` | Gmsh + `scikit-fem` curved `Tet10`/`Tet4` FEA on built-in B-Rep presets |
 | `POST /api/fea/tet-step` | Gmsh + `scikit-fem` curved `Tet10`/`Tet4` FEA on base64-encoded `.step` CAD uploads |
 | `POST /api/fea/topology-optimize` | 3D SIMP topology optimization (`POST /api/fea/topology-optimize/stl` for binary STL) |
+| `POST /api/shaper/readiness` | Firmware shaper pick and ZV readiness for one measured axis (`csv_text`, `axis`, `shaper_firmware`, `scv_mm_s`) |
 | `POST /api/export/step` | Full printer assembly ISO-10303-21 STEP export |
 | `POST /api/export/stl` | Full printer assembly STL mesh export |
 
@@ -233,6 +235,21 @@ if call:
     print(call["selected_shaper"], call["selected_max_accel_mm_s2"], "vs", call["other_shaper"], call["other_max_accel_mm_s2"])
 ```
 
+**Which firmware's pick.** `kinematics.shaper_firmware` selects whose automatic choice is reproduced:
+- `"klipper"` (default): Klipper since commit c339bb0c (on master 2025-11-21). It hands ZV's recommendation to any shaper that leaves 10 % less vibration, so it almost never recommends ZV.
+- `"klipper_legacy"`: Klipper before that change.
+- `"kalico"`: Kalico's MZV / EI / 2HUMP_EI only; its smoothers are not modelled.
+
+`shaper_graphs.{x,y}.shaper_firmware` echoes the rule. A close call's `test` is `"score"` (the 20 % / 5 % + 10 % rule) or `"zv_vibration"` (the ZV hand-over).
+
+**ZV readiness.** `shaper_graphs.{x,y}.zv_readiness` (and each axis of the ADXL calibration report, measured from the CSV) says how clean the graph is for ZV:
+- `status` (`ready` / `close` / `not_ready`), `summary`, and the ZV and MZV fits with `accel_gain_pct`;
+- `main_peak` (damping ratio against `damping_limit`);
+- `peaks`, each with `kind` and `zv_leftover_share_pct`, and `zv_wins_without` when a refit with that peak flattened was run;
+- ordered `actions` (`cause`, `try`), and a `firmware_note` saying what the chosen firmware does with it.
+
+The verdict uses Klipper's rule from before November 2025, the one under which cleaning the graph alone earns ZV. Under the other two, a ready graph means ZV can be set by hand. From a shell: `uv run printsim shaper-readiness resonances_x.csv --firmware klipper`, or `--spec printer.yaml` for simulated graphs.
+
 ---
 
 ### Mounting, Ballast & Belt Tension Fields
@@ -244,6 +261,26 @@ if call:
 | `frame.ballast_mass_kg`, `frame.ballast_location` | 0–200 kg; `base`, `top`, `distributed` | Dead weight on the frame corners |
 | `gantry.belt.pretension_set_temp_c` | °C or null | Temperature at which `pretension_n` was set; null = already the operating tension |
 | `gantry.belt.tension_mismatch_pct` | 0–80 % | CoreXY A/B belt tension difference |
+
+### Kalico / Closed-Loop FOC Fields (simulation only, not hardware-verified)
+
+Calibrated against Kalico's own simulator and shaper calibrator (2026-11-30); see
+[`physics/02_modal_adjoint_shaper.md` §4.3](physics/02_modal_adjoint_shaper.md). `list_catalog` and
+`/api/catalog` return `kalico_features: [{id, label, built, note}]`, which says which of these exist
+in the Kalico firmware. Do not present a result that uses a `built: false` feature as something the
+machine can run.
+
+| Field | Values | Effect |
+| :--- | :--- | :--- |
+| `kinematics.drive_type` | `open_loop_stepper` (default), `closed_loop_stepper`, `foc_servo` | FOC results depend on `servo_pos_bw_hz`; the recommended acceleration is the shaper smoothing budget and does not include servo tracking error |
+| `kinematics.servo_pos_bw_hz` | 5-150 Hz (default 25) | Position-loop bandwidth, an assumption until measured. In Kalico's simulator it moves usable acceleration more than the smoother does (25 / 50 / 100 Hz: `smooth_mzv` 21,000 / 42,500 / 70,000 mm/s², `smooth_flatness_zvd` 62,500 / 42,500 / 24,500) |
+| `kinematics.input_shaper` | `smooth_flatness`, `smooth_flatness_zvd`, `smooth_flatness_ei` (plus the stock ids) | Kalico inverse-model smoothers, never auto-selected. They reduce ringing; they do not raise acceleration. `_zvd` / `_ei` are robust (about 0.64 / 0.69 of MZV's acceleration). Single-zero `smooth_flatness` is not robust to the ±12.3% bed spread and is derated to about a third. Motor acceleration overhead 1.169 / 1.127 / 1.087 (`motion_limits.shaper_l1_accel_factor`) |
+| `kinematics.notch_filter_hz`, `notch_depth_db`, `notch_q` | Hz or null; 3-30 dB; 0.5-8 | TMC4671 `BIQUAD_T` notch. Built. A loop-stability device: no effect on recommended acceleration or the nozzle response; only its phase lag is checked |
+| `kinematics.awd_sync_mode`, `awd_equalizer_bw_hz` | `none`, `torque_mirror`, `position_equalizer`; 0.5-15 Hz | Built, four-motor builds only |
+| `kinematics.lpv_workspace_scheduling` | `true` / `false` | **Not built.** Shrinks the belt-frequency spread to 15%: restores single-zero `smooth_flatness` to about ZV level, about +25% on the robust kernels (still below MZV) |
+| `kinematics.pin_rotor_ff` | `true` / `false` | **Not built.** Rotor recoil cancellation: motor stiffness ×2.0, about +10% acceleration, bounded by removing the motor's compliance share (at most about +11% frequency, +23% acceleration) |
+| `kinematics.mode_space_torque_ff` | `true` / `false` | **Not built.** Cross-coupling and ballbar figures only |
+| `kinematics.toolhead_imu_active_damping` | `true` / `false` | **Not built.** +0.07 damping ratio on the PSD graph and ballbar; no effect on recommended acceleration |
 
 ### Frame Topology & Panel Fields (VzBot-style builds)
 

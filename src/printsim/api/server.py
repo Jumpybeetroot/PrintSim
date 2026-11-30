@@ -31,7 +31,12 @@ from printsim.engine import (
     run_signoff_verification,
 )
 from printsim.engine.evaluator import verify_printer_deep
-from printsim.fea.adxl_calibration import calibrate_printer_against_adxl, fit_printer_to_adxl
+from printsim.fea.adxl_calibration import (
+    calibrate_printer_against_adxl,
+    fit_printer_to_adxl,
+    shaper_readiness_from_csv,
+)
+from printsim.fea.kalico_features import kalico_feature_status_payload
 from printsim.fea.solid_fem import (
     FaceName,
     PartPreset,
@@ -152,6 +157,13 @@ class AdxlCalibrationRequest(BaseModel):
     axis_x_csv: str | None = None
     axis_y_csv: str | None = None
     max_freq_hz: float = Field(200.0, ge=20.0, le=500.0)
+
+
+class ShaperReadinessRequest(BaseModel):
+    csv_text: str = Field(..., description="Klipper/Kalico resonances CSV or raw ADXL345 log text")
+    axis: Literal["X", "Y", "x", "y"] = "X"
+    shaper_firmware: Literal["klipper", "klipper_legacy", "kalico"] | None = None
+    scv_mm_s: float = Field(5.0, gt=0.0, le=50.0)
 
 
 class OptimizeRequest(BaseModel):
@@ -496,8 +508,11 @@ def create_app() -> FastAPI:
                 {"id": "zvdd", "name": "ZVDD (Zero Vibration Double-Derivative)", "short_name": "ZVDD"},
                 {"id": "smooth_zv", "name": "SMOOTH_ZV (Kalico C1/C2 Smooth ZV)", "short_name": "SMOOTH_ZV"},
                 {"id": "smooth_ei", "name": "SMOOTH_EI (Kalico C1/C2 Smooth EI)", "short_name": "SMOOTH_EI"},
-                {"id": "smooth_flatness", "name": "SMOOTH_FLATNESS (Kalico Exact Flatness Bell)", "short_name": "SMOOTH_FLATNESS"},
+                {"id": "smooth_flatness", "name": "SMOOTH_FLATNESS (Kalico single-zero inverse-model smoother, not robust)", "short_name": "SMOOTH_FLATNESS"},
+                {"id": "smooth_flatness_zvd", "name": "SMOOTH_FLATNESS_ZVD (Kalico double-zero inverse-model smoother)", "short_name": "SMOOTH_FLATNESS_ZVD"},
+                {"id": "smooth_flatness_ei", "name": "SMOOTH_FLATNESS_EI (Kalico split-zero inverse-model smoother)", "short_name": "SMOOTH_FLATNESS_EI"},
             ],
+            "kalico_features": kalico_feature_status_payload(),
             "part_presets": [
                 {"id": "corner_gusset", "name": "40mm L-Corner Gusset Bracket"},
                 {"id": "xy_motor_mount", "name": "CoreXY NEMA17 Motor Mount Plate"},
@@ -685,6 +700,15 @@ def create_app() -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @api.post("/api/shaper/readiness")
+    def run_shaper_readiness(req: ShaperReadinessRequest) -> dict:
+        try:
+            return shaper_readiness_from_csv(
+                req.csv_text, axis=req.axis.upper(), firmware=req.shaper_firmware, scv=req.scv_mm_s
+            )
+        except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @api.post("/api/fea/solid-part")

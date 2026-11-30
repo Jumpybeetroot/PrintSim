@@ -11,7 +11,6 @@ from printsim.fea.klipper_shaper import (
     DEFAULT_SHAPER_DAMPING_RATIO,
     DEFAULT_TARGET_SMOOTHING,
     estimate_shaper,
-    get_flatness_toolhead_bell,
     get_shaper_pulses,
     get_shaper_smoothing,
 )
@@ -224,8 +223,10 @@ def _resolve_axis_shaper_response(
     sh_freq = float(rec_freq) if rec_freq and rec_freq > 0.0 else f_n
     sh_pulses = get_shaper_pulses(sh_name, sh_freq, damping_ratio=DEFAULT_SHAPER_DAMPING_RATIO)
     v_shaper = float(estimate_shaper(sh_pulses, [f_n], test_damping_ratio=zeta)[0])
-    smooth_shaper = get_flatness_toolhead_bell(sh_freq) if sh_name == "SMOOTH_FLATNESS" else sh_pulses
-    return f_n, zeta, v_shaper, smooth_shaper
+    # Corner smoothing is taken from the kernel sent to the motor for every shaper, the
+    # inverse-model smoothers included: the belt narrows what the toolhead does by the same amount
+    # for all of them, so the motor-side kernels are the like-for-like comparison.
+    return f_n, zeta, v_shaper, sh_pulses
 
 
 def simulate_gcode(

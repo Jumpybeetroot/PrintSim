@@ -10,13 +10,23 @@ from typing import Any
 from printsim.fea.beam3d import shared_global_system
 from printsim.fea.bed_plate_fem import BedPlateFEAResult, solve_bed_plate_fem
 from printsim.fea.components import ThermalStructuralReport, compute_thermal_structural_report
-from printsim.fea.klipper_shaper import biquad_notch_params_from_db_q
+from printsim.fea.kalico_features import (
+    KALICO_FEATURE_STATUS,
+    KALICO_USABLE_ACCEL_BY_POS_BW_HZ,
+    UNBUILT_KALICO_FEATURES,
+)
+from printsim.fea.klipper_shaper import INVERSE_MODEL_SHAPER_NAMES, biquad_notch_params_from_db_q
 from printsim.fea.mechatronics import (
     DriveControlConfig,
     WorkspaceFRFMap,
     compute_workspace_frf_map,
 )
-from printsim.fea.modal import ModalResult, solve_modal_fea
+from printsim.fea.modal import (
+    ModalResult,
+    inverse_model_freq_spread_for_spec,
+    inverse_model_robustness_derate,
+    solve_modal_fea,
+)
 from printsim.fea.rcsa import RCSAResult, analyze_toolhead_rcsa
 from printsim.fea.sensitivity import SensitivityReport, compute_structural_sensitivities
 from printsim.fea.solver import StaticFEAResult, solve_static_fea
@@ -121,6 +131,124 @@ class SimulationReport:
         }
 
 
+def _kalico_feature_diagnostics(
+    spec: PrinterSpec, modal_fea: ModalResult, kinematics: KinematicsReport
+) -> list[str]:
+    """Say what each Kalico / FOC feature does and does not buy, and which ones are not built.
+
+    All of it is simulation only (Kalico's firmware-in-the-loop simulator and calibrator); see
+    `printsim.fea.kalico_features`.
+    """
+    out: list[str] = []
+    kin_spec = spec.kinematics
+    shaper_id = kin_spec.input_shaper.strip().upper()
+    is_foc = kin_spec.drive_type in ("foc_servo", "closed_loop_stepper")
+
+    if shaper_id in INVERSE_MODEL_SHAPER_NAMES:
+        spread = inverse_model_freq_spread_for_spec(spec)
+        worst, derate = 0.0, 1.0
+        for rec, graph in (
+            (modal_fea.shaper_x, modal_fea.shaper_graph_x),
+            (modal_fea.shaper_y, modal_fea.shaper_graph_y),
+        ):
+            if rec is None or graph is None or graph.recommended_shaper != shaper_id:
+                continue
+            d_axis, v_axis = inverse_model_robustness_derate(
+                shaper_id, graph.recommended_freq_hz, rec.effective_freq_hz, spread
+            )
+            if v_axis > worst:
+                worst, derate = v_axis, d_axis
+        if derate < 1.0:
+            fix = (
+                "Use smooth_flatness_zvd or smooth_flatness_ei."
+                if shaper_id == "SMOOTH_FLATNESS"
+                else "Check the tuned frequency against the belt frequency across the bed."
+            )
+            lpv_note = (
+                " LPV bed-map scheduling would also fix it, but is not built in the firmware."
+                if (shaper_id == "SMOOTH_FLATNESS" and not kin_spec.lpv_workspace_scheduling)
+                else ""
+            )
+            out.append(
+                f"{shaper_id} is not robust to the +/-{100.0 * spread:.1f}% corner-to-centre belt-frequency "
+                f"spread: worst-case residual {100.0 * worst:.0f}% against a 5% tolerance, so the recommended "
+                f"acceleration is cut to {100.0 * derate:.0f}% of its smoothing limit (Kalico's SHAPER_CALIBRATE "
+                f"rejects it outright). {fix}{lpv_note}"
+            )
+        out.append(
+            f"{shaper_id} is an inverse-model smoother: it reduces ringing, it does not raise acceleration at a "
+            "given corner accuracy. Kalico simulation, ideal motor, 100 Hz belt, 25,000 mm/s^2, turnaround miss / "
+            "ring over +/-12.3%: smooth_mzv 30 / 9-11 um, smooth_flatness 15 / 3-10 um, smooth_flatness_zvd "
+            "91 / 2-6 um, smooth_flatness_ei 96 / 4-8 um. Not hardware-verified."
+        )
+        l1 = float(kinematics.shaper_l1_accel_factor)
+        if kinematics.torque_safety_margin < 1.25:
+            out.append(
+                f"{shaper_id} with low torque safety margin ({kinematics.torque_safety_margin:.2f}x < 1.25x): "
+                f"inverse-plant pre-lead creates a {l1:.3f}x worst-case L1 motor acceleration peak on tight zig-zags."
+            )
+
+    if kin_spec.awd_sync_mode == "position_equalizer" and kin_spec.awd_equalizer_bw_hz > 4.0:
+        out.append(
+            f"AWD position equalizer bandwidth ({kin_spec.awd_equalizer_bw_hz:.1f} Hz > 4.0 Hz) enters Report 1's "
+            "1x/rev pulley runout band (6.25-25 Hz at 300-1000 mm/s): recommend 1.5-2.5 Hz with velocity/accel freeze."
+        )
+    if kin_spec.notch_filter_hz is not None:
+        out.append(
+            f"TMC4671 BIQUAD_T notch ({kin_spec.notch_filter_hz:.0f} Hz) is a velocity-loop stability device and does "
+            "not change the recommended acceleration. In Kalico's simulator it gave no corner-error benefit, roughly "
+            "halved belt-mode damping (0.13 to 0.07) and lowered the coupled mode about 7%; that cost is not modelled here."
+        )
+        if kin_spec.notch_depth_db > 15.0:
+            _, _, notch_lag_deg = biquad_notch_params_from_db_q(kin_spec.notch_depth_db, kin_spec.notch_q)
+            out.append(
+                f"Excessive TMC4671 BIQUAD_T notch depth ({kin_spec.notch_depth_db:.1f} dB > 15 dB, Q={kin_spec.notch_q:.2f}) "
+                f"introduces -{notch_lag_deg:.1f} deg (> 50 deg) biquad phase lag, risking velocity-loop instability as belt "
+                "resonance shifts across the bed (recommend 10-12 dB, Q = 1.5-2.0)."
+            )
+    if kin_spec.drive_type == "open_loop_stepper" and (
+        kin_spec.pin_rotor_ff
+        or kin_spec.toolhead_imu_active_damping
+        or kin_spec.awd_sync_mode != "none"
+        or kin_spec.mode_space_torque_ff
+    ):
+        out.append(
+            "Closed-loop FOC (foc_servo or closed_loop_stepper) is required for real-time 0x65/0x67 firmware loops "
+            "(pin_rotor_ff, toolhead_imu_active_damping, awd_sync_mode, mode_space_torque_ff are ignored on open_loop_stepper)."
+        )
+
+    unbuilt = [
+        str(KALICO_FEATURE_STATUS[key]["label"])
+        for key in UNBUILT_KALICO_FEATURES
+        if bool(getattr(kin_spec, key, False))
+    ]
+    if unbuilt and is_foc:
+        out.append(
+            "Not built in the Kalico firmware: " + "; ".join(unbuilt) + ". Their effect here is a bounded "
+            "what-if estimate from simulation, not something the machine can run today."
+        )
+
+    if kin_spec.drive_type == "foc_servo":
+        by_bw = "; ".join(
+            f"{bw:.0f} Hz: {mzv:,.0f} / {zvd:,.0f}"
+            for bw, (mzv, zvd) in sorted(KALICO_USABLE_ACCEL_BY_POS_BW_HZ.items())
+        )
+        two_motor = (
+            " On a two-motor (2WD) build the firmware has no feedforward yet (it is built for a leader/follower "
+            "pair only)."
+            if (spec.architecture == "corexy" and spec.gantry.drive_mode != "awd")
+            else ""
+        )
+        out.append(
+            f"FOC results depend on the position-loop bandwidth (servo_pos_bw_hz = {kin_spec.servo_pos_bw_hz:.0f} Hz, "
+            "an assumption until measured on the machine). The recommended acceleration is the shaper smoothing "
+            "budget and does not include servo tracking error. Kalico simulation, four-motor Monolith with "
+            f"feedforward, usable acceleration at a 100 um corner error (smooth_mzv / smooth_flatness_zvd, mm/s^2): {by_bw}."
+            f"{two_motor}"
+        )
+    return out
+
+
 def _compute_motion_limits(
     spec: PrinterSpec,
     modal_fea: ModalResult,
@@ -178,11 +306,19 @@ def _shaper_close_call_diagnostics(modal_fea: ModalResult) -> list[str]:
         picked, other = float(call["selected_max_accel_mm_s2"]), float(call["other_max_accel_mm_s2"])
         if picked <= 0.0 or abs(other - picked) / picked < SHAPER_CLOSE_CALL_MIN_ACCEL_CHANGE:
             continue
-        outcome = (
-            f"missed Klipper's selection rule by {call['margin_pct']:.0f} %"
-            if call["relation"] == "displaced"
-            else f"came within {call['margin_pct']:.0f} % of replacing it"
-        )
+        if call.get("test") == "zv_vibration":
+            outcome = (
+                f"was replaced because current Klipper hands ZV over when another shaper leaves 10 % less "
+                f"vibration, a test it passed by only {call['margin_pct']:.0f} %"
+                if call["relation"] == "displaced"
+                else f"came within {call['margin_pct']:.0f} % of leaving the 10 % less vibration that would hand ZV over"
+            )
+        else:
+            outcome = (
+                f"missed Klipper's selection rule by {call['margin_pct']:.0f} %"
+                if call["relation"] == "displaced"
+                else f"came within {call['margin_pct']:.0f} % of replacing it"
+            )
         out.append(
             f"{graph.axis} shaper is a close call: {call['selected_shaper']} at {picked:.0f} mm/s^2 is recommended; "
             f"{call['other_shaper']} ({other:.0f} mm/s^2, {call['other_vibrations_pct']:.2f} % residual vibration) {outcome}. "
@@ -543,45 +679,7 @@ def _compute_scores_and_diagnostics(
             f"({th_mat_label}) and CoG/nozzle lever arm."
         )
 
-    kin_spec = spec.kinematics
-    if (
-        kin_spec.input_shaper == "smooth_flatness"
-        and spec.architecture == "corexy"
-        and spec.gantry.drive_mode == "2wd"
-        and not kin_spec.lpv_workspace_scheduling
-    ):
-        diag.append(
-            "SMOOTH_FLATNESS on 2WD CoreXY without LPV 3x3 workspace scheduling: 15-25% corner "
-            "belt-frequency shift across the bed causes ZV-class corner ringing (~13.8% @ -10% detune); "
-            "enable lpv_workspace_scheduling (LPV 3x3 Scheduling) or switch to MZV / SMOOTH_ZV."
-        )
-    if kin_spec.input_shaper == "smooth_flatness" and kinematics.torque_safety_margin < 1.25:
-        diag.append(
-            f"SMOOTH_FLATNESS with low torque safety margin ({kinematics.torque_safety_margin:.2f}x < 1.25x): "
-            "inverse-plant pre-lead creates a 1.169x worst-case L1 motor acceleration peak on tight zig-zags."
-        )
-    if kin_spec.awd_sync_mode == "position_equalizer" and kin_spec.awd_equalizer_bw_hz > 4.0:
-        diag.append(
-            f"AWD position equalizer bandwidth ({kin_spec.awd_equalizer_bw_hz:.1f} Hz > 4.0 Hz) enters Report 1's "
-            "1x/rev pulley runout band (6.25-25 Hz at 300-1000 mm/s): recommend 1.5-2.5 Hz with velocity/accel freeze."
-        )
-    if kin_spec.notch_filter_hz is not None and kin_spec.notch_depth_db > 15.0:
-        _, _, notch_lag_deg = biquad_notch_params_from_db_q(kin_spec.notch_depth_db, kin_spec.notch_q)
-        diag.append(
-            f"Excessive TMC4671 BIQUAD_T notch depth ({kin_spec.notch_depth_db:.1f} dB > 15 dB, Q={kin_spec.notch_q:.2f}) "
-            f"introduces -{notch_lag_deg:.1f} deg (> 50 deg) biquad phase lag, risking velocity-loop instability as belt "
-            "resonance shifts across the bed (recommend 10-12 dB, Q = 1.5-2.0)."
-        )
-    if kin_spec.drive_type == "open_loop_stepper" and (
-        kin_spec.pin_rotor_ff
-        or kin_spec.toolhead_imu_active_damping
-        or kin_spec.awd_sync_mode != "none"
-        or kin_spec.mode_space_torque_ff
-    ):
-        diag.append(
-            "Closed-loop FOC (foc_servo or closed_loop_stepper) is required for real-time 0x65/0x67 firmware loops "
-            "(pin_rotor_ff, toolhead_imu_active_damping, awd_sync_mode, mode_space_torque_ff are ignored on open_loop_stepper)."
-        )
+    diag.extend(_kalico_feature_diagnostics(spec, modal_fea, kinematics))
 
     shaper_a = float(modal_fea.recommended_max_accel_mm_s2)
     motor_a = float(kinematics.motor_max_accel_mm_s2)
