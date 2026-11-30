@@ -36,11 +36,22 @@ GOLD_EVIDENCE: frozenset[str] = frozenset(
     {"raw_csv", "klipper_graph", "klipper_console", "shaketune_graph"}
 )
 
-# The shapers each firmware fits during SHAPER_CALIBRATE (its auto-tune list). Kalico's list is
-# smooth_* plus mzv, ei and 2hump_ei; plain zv and 3hump_ei are not fitted.
+# The shapers each firmware fits during SHAPER_CALIBRATE (its auto-tune list), by the names its
+# output prints. Kalico's list is its six smoothers plus mzv, ei and 2hump_ei; plain zv and 3hump_ei
+# are not fitted.
 FIRMWARE_FITTED_SHAPERS: dict[str, tuple[str, ...]] = {
     "klipper": ("ZV", "MZV", "EI", "2HUMP_EI", "3HUMP_EI"),
-    "kalico": ("MZV", "EI", "2HUMP_EI"),
+    "kalico": (
+        "SMOOTH_ZV",
+        "SMOOTH_MZV",
+        "SMOOTH_EI",
+        "SMOOTH_2HUMP_EI",
+        "SMOOTH_ZVD_EI",
+        "SMOOTH_SI",
+        "MZV",
+        "EI",
+        "2HUMP_EI",
+    ),
 }
 
 # Klipper commit c339bb0c ("Reworked best shaper recommendations"; authored 2025-10-19, on master
@@ -164,14 +175,26 @@ def build_benchmark_spec(
     return PrinterSpec.model_validate(merged)
 
 
+def _firmware_shaper_name(name: Any) -> str:
+    """A PrintSim shaper name as the firmware prints it, upper-cased: ``KALICO_SMOOTH_MZV`` ->
+    ``SMOOTH_MZV``, ``MZV`` -> ``MZV``."""
+    return str(name).strip().upper().removeprefix("KALICO_")
+
+
 def _candidate_freqs_hz(axis_graph: Any, reported: bool = False) -> dict[str, float]:
-    """Each fitted shaper's frequency: its own fit, or (``reported``) where the firmware's selection
-    left it. They differ only under current Klipper, whose ZV hand-over can move one shaper to
-    another of its frequencies, and its console prints the moved one."""
+    """Each fitted shaper's frequency, by the name the firmware prints: its own fit, or
+    (``reported``) where the firmware's selection left it. They differ only under current Klipper,
+    whose ZV hand-over can move one shaper to another of its frequencies, and its console prints
+    the moved one. Kalico's smoothers (``KALICO_SMOOTH_*``) are keyed ``SMOOTH_*`` and win over
+    PrintSim's own ``SMOOTH_ZV`` / ``SMOOTH_EI`` approximations of the same name."""
     out: dict[str, float] = {}
     for cand in getattr(axis_graph, "candidates", None) or ():
         own = cand if reported else (getattr(cand, "own_fit", None) or cand)
-        out[str(cand.name).strip().upper()] = float(own.freq_hz)
+        raw = str(cand.name).strip().upper()
+        key = _firmware_shaper_name(raw)
+        if key in out and not raw.startswith("KALICO_"):
+            continue
+        out[key] = float(own.freq_hz)
     return out
 
 
@@ -193,19 +216,14 @@ def _match_shaper_freq_hz(
         return eff_hz, "RAW"
 
     target = shaper_type.strip().upper()
-    candidates = list(getattr(axis_graph, "candidates", ()) or ())
-    if target.startswith("SMOOTH_"):
-        # A Kalico smoother: its own fit when the graph has one (``shaper_firmware: kalico``), else
-        # the classic shaper it is named after
-        kalico_name = f"KALICO_{target}"
-        if any(str(c.name).strip().upper() == kalico_name for c in candidates):
-            target = kalico_name
-        else:
-            target = target.removeprefix("SMOOTH_")
+    freqs = _candidate_freqs_hz(axis_graph, reported=reported)
+    if target not in freqs and target.startswith("SMOOTH_"):
+        # A Kalico smoother on a graph that did not fit it (not run under ``kalico``): the classic
+        # shaper it is named after
+        target = target.removeprefix("SMOOTH_")
 
     # The shaper's own fitted frequency unless the measurement came from current Klipper's console,
     # which prints where its ZV hand-over moved the shaper (``reported``).
-    freqs = _candidate_freqs_hz(axis_graph, reported=reported)
     if target in freqs:
         return freqs[target], target
     return eff_hz, "RAW"
@@ -403,7 +421,7 @@ def _axis_detail(
 
     rec = measured.get(f"{ax}_recommended")
     rec = str(rec).upper() if rec else None
-    pred_rec = str(axis_graph.recommended_shaper).upper() if axis_graph is not None else None
+    pred_rec = _firmware_shaper_name(axis_graph.recommended_shaper) if axis_graph is not None else None
     peak = measured.get(f"{ax}_peak_hz")
     pred_peak = float(axis_graph.peak_freq_hz) if axis_graph is not None else None
     return {
