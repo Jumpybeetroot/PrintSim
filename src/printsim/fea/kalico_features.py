@@ -1,0 +1,147 @@
+"""Kalico / closed-loop FOC software features: what exists in the firmware, and how far to trust it.
+
+Single source for the feature constants `fea/modal.py` and `fea/mechatronics.py` share and for the
+"built / not built" labels the evaluator, the API catalogs and the Studio show.
+
+Everything here is calibrated against **simulation only**: Kalico's firmware-in-the-loop simulator
+(`scripts/sim_awd_corexy.py --machines` and `--damping`), its shaper calibrator
+(`klippy/extras/shaper_calibrate.py`) and an ideal-motor check. Nothing is hardware-verified.
+
+What the Kalico work established (2026-11):
+
+* The inverse-model ("flatness") smoothers do not raise usable acceleration at a given corner
+  accuracy; they reduce ringing. Scored on the kernel sent to the motor, like every other shaper,
+  Kalico's calibrator gives, relative to `smooth_mzv` at one frequency: `smooth_flatness` 1.32x,
+  `smooth_flatness_zvd` 0.66x, `smooth_flatness_ei` 0.64x.
+* With an ideal motor, one belt mode at 100 Hz, damping ratio 0.05, 25,000 mm/s^2 and a 300 mm/s
+  reversal, the miss at the turnaround / ring left over +/-12.3% belt frequency is: `smooth_mzv`
+  30 um / 9-11 um, `smooth_flatness` 15 / 3-10, `smooth_flatness_zvd` 91 / 2-6,
+  `smooth_flatness_ei` 96 / 4-8.
+* Servo bandwidth moves usable acceleration more than the smoother does. Four-motor Monolith with
+  feedforward, usable acceleration at a 100 um corner-error limit: position loop 25 Hz gives
+  `smooth_mzv` 21,000 and `smooth_flatness_zvd` 62,500 mm/s^2; 50 Hz gives 42,500 and 42,500;
+  100 Hz gives 70,000 and 24,500.
+"""
+
+from __future__ import annotations
+
+# Rotor recoil cancellation (`pin_rotor_ff`, not built): a planned-trajectory torque that holds the
+# rotor against the belt's reaction, so the commanded path sees less of the motor's compliance. It
+# can at best remove the motor's compliance share (about 19% of Y compliance on a Monolith-class
+# CoreXY: at most about +11% frequency, +23% acceleration), and any finite multiplier stays inside
+# that bound. In Kalico's simulator it lowered corner error at bed centre and with a softer belt,
+# raised it with a stiffer belt and did not shorten settling, so half the motor compliance is
+# credited (x2.0; this was x3.5 until 2026-11-30).
+PIN_ROTOR_MOTOR_STIFFNESS_MULT: float = 2.0
+
+# Toolhead IMU active damping (`toolhead_imu_active_damping`, not built, no printer precedent; it
+# needs a 4 kHz loop with under about 0.78 ms end-to-end delay). Modelled as extra damping on the
+# drive mode. It does not change the recommended shaper or acceleration (see `fea/modal.py`).
+IMU_ACTIVE_DAMPING_DELTA_ZETA: float = 0.07
+
+# Bed-map (LPV) scheduling of the smoother frequency (`lpv_workspace_scheduling`, not built): the
+# fraction of the belt-frequency spread left after interpolating a 3x3 map. It removes single-zero
+# `smooth_flatness`'s robustness derate (back to its tuned, ZV-class score). On the robust kernels
+# it lets the calibrator tune them about a quarter higher, which still leaves them below MZV.
+LPV_RESIDUAL_SPREAD_FRACTION: float = 0.15
+
+# Feature status in the Kalico firmware. `built` means the code exists on the AWD closed-loop FOC
+# branch; it does not mean hardware-verified. Keys are `kinematics.*` spec fields, or
+# `input_shaper:<id>` for a smoother.
+KALICO_FEATURE_STATUS: dict[str, dict[str, object]] = {
+    "input_shaper:smooth_flatness": {
+        "label": "SMOOTH_FLATNESS (single zero)",
+        "built": True,
+        "note": (
+            "Not robust: an exact zero is only as good as the frequency it sits at. Over the "
+            "+/-12.3% corner-to-centre belt-frequency spread of a 300 mm CoreXY its residual "
+            "reaches about 15%, and Kalico's calibrator rejects it."
+        ),
+    },
+    "input_shaper:smooth_flatness_zvd": {
+        "label": "SMOOTH_FLATNESS_ZVD (double zero)",
+        "built": True,
+        "note": (
+            "Robust low-ringing smoother (under 3% residual over +/-12.3%). About two thirds of "
+            "MZV's acceleration for roughly half the ringing; it does not raise acceleration."
+        ),
+    },
+    "input_shaper:smooth_flatness_ei": {
+        "label": "SMOOTH_FLATNESS_EI (split zeros)",
+        "built": True,
+        "note": "Robust over +/-20% (under 4.5% residual), lowest motor acceleration overhead (1.09x).",
+    },
+    "notch_filter_hz": {
+        "label": "TMC4671 BIQUAD_T notch",
+        "built": True,
+        "note": (
+            "Loop-stability device inside the velocity loop. No effect on recommended acceleration; "
+            "in Kalico's simulator it roughly halved belt-mode damping (0.13 to 0.07) and lowered "
+            "the coupled mode about 7%, with no corner-error benefit."
+        ),
+    },
+    "awd_sync_mode": {
+        "label": "AWD position equalizer / torque mirror",
+        "built": True,
+        "note": "Four-motor (AWD) builds only.",
+    },
+    "symmetric_feedforward": {
+        "label": "Velocity / acceleration feedforward (0x67 / 0x65)",
+        "built": True,
+        "note": (
+            "Built for a leader/follower pair only, so not available on 2WD. PrintSim has no "
+            "switch for it; FOC results assume the tracking set by servo_pos_bw_hz."
+        ),
+    },
+    "lpv_workspace_scheduling": {
+        "label": "Bed-map (LPV) smoother scheduling",
+        "built": False,
+        "note": (
+            "Restores single-zero SMOOTH_FLATNESS to its tuned score (about ZV level). On the robust "
+            "kernels it is worth about a quarter more acceleration, still below MZV."
+        ),
+    },
+    "pin_rotor_ff": {
+        "label": "Rotor recoil cancellation (pin-rotor feedforward)",
+        "built": False,
+        "note": (
+            "Bounded by removing the motor's compliance share (at most about +11% frequency, "
+            "+23% acceleration); half of it is credited."
+        ),
+    },
+    "mode_space_torque_ff": {
+        "label": "Mode-space torque feedforward",
+        "built": False,
+        "note": "Affects cross-coupling and ballbar figures only, not recommended acceleration.",
+    },
+    "toolhead_imu_active_damping": {
+        "label": "Toolhead IMU active damping",
+        "built": False,
+        "note": (
+            "No printer precedent; needs a 4 kHz loop with under about 0.78 ms end-to-end delay. "
+            "No effect on recommended acceleration."
+        ),
+    },
+}
+
+# `kinematics.*` switches that select a feature the firmware does not have.
+UNBUILT_KALICO_FEATURES: tuple[str, ...] = tuple(
+    key for key, info in KALICO_FEATURE_STATUS.items() if not info["built"] and ":" not in key
+)
+
+# Usable acceleration (mm/s^2) at a 100 um corner-error limit on the four-motor Monolith with
+# feedforward, from Kalico's `--machines` suite, by FOC position-loop bandwidth (Hz):
+# (smooth_mzv, smooth_flatness_zvd). Quoted in diagnostics; not used in any calculation.
+KALICO_USABLE_ACCEL_BY_POS_BW_HZ: dict[float, tuple[float, float]] = {
+    25.0: (21000.0, 62500.0),
+    50.0: (42500.0, 42500.0),
+    100.0: (70000.0, 24500.0),
+}
+
+
+def kalico_feature_status_payload() -> list[dict[str, object]]:
+    """JSON-ready feature status list for the API / MCP catalogs and the Studio."""
+    return [
+        {"id": key, "label": info["label"], "built": bool(info["built"]), "note": info["note"]}
+        for key, info in KALICO_FEATURE_STATUS.items()
+    ]

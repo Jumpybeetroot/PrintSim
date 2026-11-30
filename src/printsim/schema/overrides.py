@@ -1141,7 +1141,9 @@ _INPUT_SHAPER_LABELS: dict[str, str] = {
     "zvdd": "ZVDD (Zero Vibration Double-Derivative)",
     "smooth_zv": "Smooth ZV (Kalico)",
     "smooth_ei": "Smooth EI (Kalico)",
-    "smooth_flatness": "Smooth Flatness (Kalico)",
+    "smooth_flatness": "Smooth Flatness, single zero (Kalico)",
+    "smooth_flatness_zvd": "Smooth Flatness ZVD, double zero (Kalico)",
+    "smooth_flatness_ei": "Smooth Flatness EI, split zeros (Kalico)",
 }
 
 _SUPERSCRIPT_TRANS = str.maketrans("-0123456789", "⁻⁰¹²³⁴⁵⁶⁷⁸⁹")
@@ -1377,6 +1379,47 @@ def _fmt_z_drive_values(
         f"k_thrust = {k_thrust:.1f} N/µm, "
         f"Backlash = {backlash_um:.1f} µm"
     )
+
+
+# Trust in the recommended shaper / acceleration when Kalico / FOC features are involved. Their
+# effect is calibrated against Kalico's simulator and calibrator only (nothing hardware-verified),
+# so the entry cannot stay at the 96% of a stock open-loop machine.
+_SOLVER_TRUST_STOCK_PCT = 96
+_SOLVER_TRUST_FOC_PCT = 70  # recommended accel ignores servo tracking error (position-loop bandwidth)
+_SOLVER_TRUST_INVERSE_MODEL_PCT = 60  # inverse-model smoother, scored as Kalico's calibrator does
+_SOLVER_TRUST_UNBUILT_PCT = 40  # a feature the firmware does not have is switched on
+
+
+def _kalico_feature_solver_confidence(spec: PrinterSpec) -> tuple[int, str]:
+    """Return `(trust_pct, caveat_suffix)` for the shaper/solver entry given active Kalico features."""
+    from printsim.fea.kalico_features import KALICO_FEATURE_STATUS, UNBUILT_KALICO_FEATURES
+    from printsim.fea.klipper_shaper import INVERSE_MODEL_SHAPER_NAMES
+
+    kin = spec.kinematics
+    trust = _SOLVER_TRUST_STOCK_PCT
+    notes: list[str] = []
+    if kin.drive_type == "foc_servo":
+        trust = min(trust, _SOLVER_TRUST_FOC_PCT)
+        notes.append(
+            f"FOC: the recommended acceleration is the shaper smoothing budget and ignores servo tracking error, "
+            f"which depends on servo_pos_bw_hz ({kin.servo_pos_bw_hz:.0f} Hz assumed, not measured)."
+        )
+    if kin.input_shaper.strip().upper() in INVERSE_MODEL_SHAPER_NAMES:
+        trust = min(trust, _SOLVER_TRUST_INVERSE_MODEL_PCT)
+        notes.append(
+            "Inverse-model smoother scored as Kalico's calibrator does (kernel sent to the motor, worst case over "
+            "a +/-12.3% belt-frequency spread); simulation only."
+        )
+    if kin.drive_type in ("foc_servo", "closed_loop_stepper"):
+        unbuilt = [
+            str(KALICO_FEATURE_STATUS[key]["label"])
+            for key in UNBUILT_KALICO_FEATURES
+            if bool(getattr(kin, key, False))
+        ]
+        if unbuilt:
+            trust = min(trust, _SOLVER_TRUST_UNBUILT_PCT)
+            notes.append("Not built in the Kalico firmware (bounded what-if): " + "; ".join(unbuilt) + ".")
+    return trust, ((" " + " ".join(notes)) if notes else "")
 
 
 def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
@@ -2234,6 +2277,7 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
         f"Config accel = {spec.kinematics.max_accel_mm_s2:,.0f} mm/s², "
         f"SCV = {spec.kinematics.square_corner_velocity_mm_s:.1f} mm/s"
     )
+    solver_trust, solver_kalico_caveat = _kalico_feature_solver_confidence(spec)
 
     entries: list[dict[str, Any]] = [
         _make_confidence_entry(
@@ -2603,14 +2647,17 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
             name="Klipper Input Shaper & Modal Solver",
             active_selection=solver_sel,
             active_values=solver_vals,
-            trust_pct=96,
+            trust_pct=solver_trust,
             override_group=None,
             basis=(
                 "Exact generalized matrix eigensolver (K·φ = ω²·M·φ), coupled nonlinear belt-drive harmonic-balance "
                 "shaker dynamics (unilateral tension-only branches + Beikmann–Perkins–Ulsoy transverse whip), & "
                 "upstream Klipper shaper_defs.py convolution math."
             ),
-            caveat="Solver & shaper math are exact for the assembled model; real print ringing inherits upstream structural/belt estimates.",
+            caveat=(
+                "Solver & shaper math are exact for the assembled model; real print ringing inherits upstream "
+                "structural/belt estimates." + solver_kalico_caveat
+            ),
         ),
     ]
 
