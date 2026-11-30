@@ -124,6 +124,7 @@ brackets, and what the composite score and Pareto objectives actually measure.
 | B-22 | Low | builder | Moving-mass bookkeeping (bedslinger, delta) | REASONED |
 | B-23 | Med | belts | Pulley-wrap bending transition compliance 3x high, counted at the clamp, one averaged radius (**Fixed 2026-11-29**) | REPRODUCED |
 | B-24 | High | shaper / FOC | Kalico / FOC feature model 3.8-5.1x more optimistic than Kalico's own simulator: flatness smoother scored on the toolhead bell, notch carved from the PSD, unbuilt features unbounded (**Fixed 2026-11-30**) | REPRODUCED |
+| B-25 | Med | modal / belts | Y-axis gaps behind usable acceleration: modes at one position, no beam-yaw mode, second-mode amplitude from the wrong reference, A/B mismatch missing from the workspace map, no large-deflection check (**Fixed 2026-11-30**) | REPRODUCED |
 | C-01 | High | scoring | "Deflection under acceleration" is mostly gravity sag | REPRODUCED |
 | C-02 | High | scoring | Composite score rises when the machine is derated | REPRODUCED |
 | C-03 | Med | bed | Flatness and sag include rigid tilt and mount settlement | REVIEWER-RUN |
@@ -943,13 +944,45 @@ brackets, and what the composite score and Pareto objectives actually measure.
   - The recommended acceleration ignores servo tracking error. In Kalico's simulator the
     position-loop bandwidth moves usable acceleration more than the smoother does (25 / 50 / 100 Hz:
     `smooth_mzv` 21,000 / 42,500 / 70,000, `smooth_flatness_zvd` 62,500 / 42,500 / 24,500). PrintSim
-    states the dependence but has no servo-tracking acceleration limit, and no model of feedforward
-    being unavailable on two motors.
+    states the dependence but has no servo-tracking acceleration limit. (Feedforward on two motors:
+    the usable-acceleration figures now model the internal feedforward as a 0.8x penalty and the
+    host table as following the command, B-25.)
   - The notch's in-loop cost (belt-mode damping 0.13 → 0.07, coupled mode about −7%) is not modelled:
     the servo is a fixed impedance (M8).
-  - The ±12.3% spread is a constant, not taken from the workspace FRF map.
+  - The ±12.3% spread is a constant in the stock path. The usable-acceleration figures take the
+    workspace FRF map's spread by default (B-25).
   - `mode_space_torque_ff` (not built) still cuts cross-coupling 35% and ballbar friction 45%
     without a source.
+
+### B-25 — Y-axis gaps behind the usable-acceleration figures (**Fixed 2026-11-30**)
+- **Evidence:** REPRODUCED on `examples/voron_monolith_awd.yaml`.
+  - **Modes at one position only.** The mode list was solved at one toolhead position, and the
+    workspace FRF map carried one frequency per axis per grid point.
+  - **No beam-yaw mode.** The FE locks each Y carriage to its rail in Y (1e9 N/m, standing in for the
+    drive), so gantry racking could not appear at all.
+  - **Wrong amplitude for a second mode.** A secondary mode's PSD participation is a residue ratio
+    against the strongest structural mode, not against the axis mode. The toolhead pitch mode at
+    126 Hz (17% Y compliance share) read as 22% of the Y belt mode's amplitude this way; its peak
+    toolhead acceleration is 0.01% of the axis mode's (3.4% at the nozzle).
+  - **Belt A/B mismatch.** `tension_mismatch_pct` reached the static preload and, weakly, the modal
+    solve's X/Y coupling (belt A 529 vs B 515 N/mm at 30%), but not the workspace map: its
+    cross-coupling and frequencies were the same at 0, 10 and 30%.
+  - **Belt stiffness at large deflection** was not compared with the resonance test's.
+- **Fix:** see [`physics/02_modal_adjoint_shaper.md` §4.3.1](physics/02_modal_adjoint_shaper.md).
+  - `solve_modal_fea(..., modes_only=True)` at both X edges, and per-mode accelerance residues:
+    `axis_mode_amplitudes` gives each mode's peak toolhead (and nozzle) acceleration relative to the
+    axis mode, `m_eff A_k zeta_axis / zeta_k`.
+  - `fea/gantry_racking.py`: rigid-gantry belt-branch model with motors, carriage yaw stiffness and the
+    FE's beam / XY-joint yaw flexibility in series, over the workspace grid.
+  - Belt A and B at the stiffness of their own tension in the workspace map and the racking model;
+    0% reproduces the earlier numbers exactly (fixture test).
+  - `large_deflection_shift` from the tension-dependent belt stiffness, added to the map's error.
+- **Effect:** Monolith AWD Y: the second-mode test passes at bed centre and both X edges; racking at
+  1.62-1.92x the Y mode, toolhead share 0.06% at centre growing to 1.83% at the right edge. 30%
+  mismatch: X/Y cross-coupling 1.8-2.1% along mid-Y (was 0), maximum 22.7% (was 21.4%).
+  Large-deflection shift −0.05% to −0.32% at the usable accelerations. Stock numbers unchanged.
+- **Open:** the racking model's beam is rigid (its flexibility enters only as one series spring);
+  it has no damping of its own (equal to the belt mode's); no measured racking frequency to check it.
 
 ---
 

@@ -309,7 +309,8 @@ and rejects it (it retreats to its minimum frequency). The previous derate was
 30 / 9-11 µm, `smooth_ei` 42 / 9-12, `smooth_zvd_ei` 100 / 9-17, `smooth_flatness` 15 / 3-10,
 `smooth_flatness_zvd` 91 / 2-6, `smooth_flatness_ei` 96 / 4-8. The double-zero kernel is a robust
 low-ringing smoother, on a par with `smooth_zvd_ei` for rounding with roughly half the ringing. It
-does not raise acceleration at a given corner accuracy.
+does not raise acceleration at a given corner accuracy. The single-zero kernel's stretch term does,
+once the belt frequency is mapped: see §4.3.1.
 
 **Feature by feature**
 
@@ -319,7 +320,9 @@ does not raise acceleration at a given corner accuracy.
 | `input_shaper: smooth_flatness_zvd` / `_ei` | built | about 0.64 / 0.69 of MZV | motor-side scoring; robust, so no derate |
 | `notch_filter_hz` (TMC4671 `BIQUAD_T`) | built | none | A loop-stability device inside the velocity loop. In Kalico's simulator it gave no corner-error benefit, roughly halved belt-mode damping (0.13 to 0.07) and lowered the coupled mode about 7%. It used to be carved out of the resonance PSD (+35% to +79%) and cascaded on the position command in `mechatronics.py`. Its damping and frequency cost is **not** modelled: the servo here is a fixed impedance, see finding M8 in [03](03_kinematics_mechatronics_components.md). |
 | `awd_sync_mode` | built (four motors) | unchanged model (motor stiffness x1.06 / x1.12, small damping) | not part of this recalibration |
-| velocity / acceleration feedforward | built for a leader/follower pair only, so not on 2WD | no switch in PrintSim | FOC results assume the tracking set by `servo_pos_bw_hz` |
+| velocity / acceleration feedforward, built into the MCU (`ff_source: internal`) | built for a leader/follower pair only, so not on 2WD | none on the stock figure; FOC results assume the tracking set by `servo_pos_bw_hz` | with it the servo does not follow a stretch-compensating kernel (0.8x penalty on the usable figure, §4.3.1) |
+| `foc_ff_source: host_table` (host-computed feedforward table) | built, AWD and 2WD (`sync_mode: feedforward`); never run on a board | none on the stock figure | lets an FOC drive follow a stretch-compensating kernel (§4.3.1) |
+| `belt_freq_map`, `smoother_window_belt_periods` | built (`[belt_frequency_map]`, `smoother_window_x/_y`); tested as a library, not in a live Klipper | none on the stock figure | inputs of the usable-acceleration figures (§4.3.1) |
 | `lpv_workspace_scheduling` | **not built** | restores single-zero `smooth_flatness` to its tuned score (about ZV level); about +25% on the robust kernels, still below MZV | spread x0.15 (`LPV_RESIDUAL_SPREAD_FRACTION`); bounded by the kernel's own at-peak score |
 | `pin_rotor_ff` (rotor recoil cancellation) | **not built** | about +10% (motor stiffness x2.0, was x3.5) | Hard ceiling is removing the motor's compliance share: about 19% of Y compliance on a Monolith-class CoreXY, so at most about +11% frequency, +23% acceleration. Half of it is credited: in Kalico's simulator it lowered corner error at bed centre and with a softer belt, raised it with a stiffer belt and did not shorten settling. |
 | `mode_space_torque_ff` | **not built** | none (cross-coupling and ballbar figures only) | left as it was |
@@ -364,8 +367,155 @@ the default current-Klipper rule (§4.4) the baseline is MZV at 16,000, and unde
 
 For reference, Kalico's firmware-in-the-loop simulator on the same 2WD build (25 Hz position loop,
 100 µm corner-error limit): open-loop steppers 32,000 with `smooth_mzv` and 17,000 with
-`smooth_flatness_zvd`; FOC without feedforward under 10,000; FOC with a feedforward the firmware
-cannot run on two motors yet, 11,000 / 19,000 / 25,000 (`smooth_mzv` / `_flatness_zvd` / `_flatness_ei`).
+`smooth_flatness_zvd`; FOC without feedforward under 10,000; FOC with a per-motor feedforward run
+inside the simulator, 11,000 / 19,000 / 25,000 (`smooth_mzv` / `_flatness_zvd` / `_flatness_ei`).
+On 2WD the firmware now has that feedforward only as the host table (`sync_mode: feedforward`).
+
+#### 4.3.1 Usable Acceleration with Belt-Stretch Compensation (`fea/kalico_usable_accel.py`, `fea/gantry_racking.py`)
+
+The stock recommendation above scores every kernel on what is sent to the motor and is unchanged.
+Beside it, every evaluation with the advanced analysis reports per axis the acceleration Kalico's
+belt-stretch compensation could reach in theory (`kalico_usable_accel`), and the modes that decide
+whether that figure applies (`axis_modes_by_position`). The rule is Kalico's toolhead-side
+recommendation (`klippy/extras/usable_accel.py`, `recommend()`; `README_AWD.md`, "Usable
+acceleration on the toolhead side"), reimplemented in PrintSim. **Simulated, not hardware-verified**,
+and labelled so in the output.
+
+**Anchor.** `smooth_mzv` at the frequency Kalico's calibrator fits it to on the axis PSD
+(`fit_smooth_mzv_freq_hz`: test frequencies 20-150 Hz in 0.2 Hz steps, Kalico's remaining-vibration
+score and selection), at PrintSim's **stock** recommended acceleration for the axis, on a bed whose
+belt frequency is not mapped. The anchor scores exactly the stock figure; every other figure is a
+ratio to it.
+
+**Rule.** With $w$ the belt resonance (`shaper_{x,y}.effective_freq_hz`, rad/s), a kernel's usable
+acceleration is the highest at which it
+
+- rounds a corner no more than the anchor: toolhead-side second moment
+  $\sigma^2_{\text{toolhead}} = |\sigma^2_{\text{motor}} - 2/w'^2|$, worst over $w' = w(1 \pm e)$;
+- rings no more, in µm, than the anchor: residual vibration $\times\, a / w^2$, worst over the same
+  error and $\zeta \pm 0.02$ (Kalico's step-response residual estimate on the same time grid, batched
+  as one FFT convolution; it agrees with Kalico to 2e-13). The anchor is granted at least 5% residual.
+
+$$a_{\text{usable}} = a_{\text{stock}} \min\!\left(\frac{\sigma^2_{\text{anchor}}}{\sigma^2_{\text{kernel}}},\;
+\frac{\max(V_{\text{anchor}}, 0.05)}{V_{\text{kernel}}}\right),$$
+
+and the output names which of the two binds (`limiting_factor`: `rounding` or `ringing`).
+
+**Which error $e$.** A fixed kernel (the anchor, `smooth_flatness_zvd`, ...) sees the whole bed.
+`kinematics.belt_freq_bed_spread` picks `workspace` (the default: PrintSim's 5x5 workspace frequency
+map for the axis, $(f_{\max}-f_{\min})/(f_{\max}+f_{\min})$ as Kalico computes a map's spread),
+`fixed` (`belt_freq_bed_spread_pct`, default ±12.3%, Kalico's default) or `larger`. The same figures
+at Kalico's ±12.3% are always reported beside them (`kalico_default_spread`). `smooth_flatness` with
+`belt_freq_map: true` sees the map's residual (`belt_freq_map_residual_spread_pct`, default ±3%) plus
+the large-deflection shift below, because its stretch term follows the map; never more than the bed's
+own spread (a map worse than the bed would not be used). Without a map it sees the whole bed. Kalico's
+calibrator instead raises the bed spread to the map's residual, because there the bed spread is the
+map's own measurement; here it is modelled. On the Monolith the workspace map gives about ±3% per
+axis, so a ±3-5% map adds nothing there; at ±12.3% it is what buys acceleration.
+
+**Large deflection** (`large_deflection_shift`). The belt's small-signal stiffness depends on its
+tension (cord crimp, pulley-wrap bending, catenary sag: `compute_drive_stiffness_details_n_per_m` with
+the belt at another pretension). Under acceleration $a$ the branches pulling the toolhead gain and the
+others lose $\Delta T = m a / n$ ($n$ = 4 branches on CoreXY, 2 on a Cartesian belt); the belt's share
+$s_b$ of the axis compliance scales with the mean branch stiffness and the axis mode with the square
+root. The reference is the tension swing of Klipper's own test (75 mm/s² per Hz):
+
+$$\frac{\Delta f}{f} = \sqrt{\frac{C(a_{\text{test}})}{C(a)}} - 1,\qquad
+C(a) = (1 - s_b) + s_b\,\frac{k(T_0)}{\tfrac12\,[k(T_0+\Delta T) + k(T_0-\Delta T)]}.$$
+
+The shift depends on the usable acceleration it changes, so the mapped figure is iterated to a
+consistent pair (at most five passes). A branch whose tension reaches zero goes slack (flag).
+
+**Window.** `smoother_window_belt_periods: auto` scans 0.35-1.30 belt periods in 0.05 steps and keeps
+the window with the highest usable acceleration whose motor acceleration factor (kernel $L_1$ norm)
+is at most `smoother_max_motor_accel_factor` (default 2.0) and which beats the anchor (if none does,
+the figure is the stock one, `limiting_factor: anchor`). A fixed window is used as given and flagged if
+it exceeds the motor limit.
+
+**Drive.** Open-loop steppers follow the command. FOC (`foc_servo`, `closed_loop_stepper`) follows it
+only with `foc_ff_source: host_table` on CoreXY or Cartesian; with the feedforward built into the MCU
+the compensating kernels came out at 0.7-0.9x of `smooth_mzv` in Kalico's simulator, so the figure is
+a 0.8x penalty (`FOC_INTERNAL_FF_GAIN`), `limiting_factor: drive`. 2WD is not gated: the host table
+runs there (`sync_mode: feedforward`).
+
+**Second mode, by bed position.** One stretch term cancels one mode. The test (Kalico
+`ring_analysis.judge_modes`): another mode within 35% of the axis mode, ringing above 15% of its
+amplitude, means no gain beyond the no-map figure is reported for that axis. The amplitude is the
+mode's **peak toolhead acceleration in the axis direction relative to the axis mode's**, not its
+compliance share (`modal.axis_mode_amplitudes`): a structural mode with accelerance residue
+$A_k = |c_{\text{th}}\!\cdot\!\phi_k|\,|\phi_k^\top F|/m_{\text{gen},k}$ under the axis' unit inertial
+load $F$ peaks at $A_k / (2\zeta_k)$, the axis mode at $1/(2\zeta_{\text{axis}} m_{\text{eff}})$, so
+
+$$\text{share}_k = m_{\text{eff}}\,A_k\,\frac{\zeta_{\text{axis}}}{\zeta_k}$$
+
+(the nozzle row gives `nozzle_share`). The drive's rotor-belt antiphase mode
+($m_{\text{gen},1}/m_{\text{gen},2}$) and the A/B-mismatch cross mode (accelerance ratio) are on the
+same basis. `gantry_racking.scan_axis_modes_by_position` evaluates the test at bed centre and both X
+edges: the FE mode list there (`solve_modal_fea(..., modes_only=True)` on the assembly rebuilt with the
+toolhead at that position, about 35 ms each), with the axis mode's frequency from the workspace map.
+
+**Gantry racking** (`gantry_racking.corexy_gantry_modes`). The FE holds each Y carriage to its rail
+in Y with a 1e9 N/m lock standing in for the drive, so it has no beam-yaw mode. A rigid-gantry model
+supplies it: coordinates toolhead X, gantry Y, beam yaw and one belt-feed coordinate per motor; one
+spring per belt branch (clamp to drive, `branch_k_by_id_n_m`, with the FE belt-path structure in
+series), whose stretch is read off its route in `build_corexy_belt_routing_graph_3d` (which XY joint
+it turns at, front or rear). On 2WD both branches of a belt end on one motor, which cannot relieve a
+yaw that stretches both; on AWD each branch has its own motor. The Y carriages' yaw stiffness and the
+FE's own beam / XY-joint yaw flexibility (a unit couple at the beam ends, condensed in series) act on
+the yaw; the gantry's yaw inertia comes from the FE mass matrix, and an off-centre toolhead couples Y
+acceleration into yaw ($M_{y\theta} = m_{\text{th}} d$). The model is evaluated over the 5x5 workspace
+grid (`racking_grid`); `racking_notes` says whether racking grows toward the X edges and why it does
+not appear within 50% of the axis mode when it does not. Its X and Y rigid-body motions stretch no
+branch, which `tests/test_kalico_usable_accel.py` checks.
+
+**Belt A/B tension mismatch** (`gantry.belt.tension_mismatch_pct`). Each belt at the stiffness of its
+own tension (`gantry_racking.mismatch_branch_scales`: belt A at $T(1 + p/200)$, belt B at
+$T(1 - p/200)$) in the workspace map's branch stiffness (`mechatronics._corexy_branch_details`, so its
+X/Y cross-coupling and frequencies), in the gantry racking model, and, as before, in the modal solve's
+2-DOF X/Y coupling. A mismatch of 0 reproduces the earlier numbers exactly
+(`tests/fixtures/monolith_awd_belt_mismatch_zero_baseline.json`). On the Monolith AWD, 30% gives
+belt A 529 and belt B 515 N/mm: X/Y cross-coupling 1.8-2.1% along mid-Y (was 0), maximum 22.7% (was
+21.4%), Y frequency grid down about 0.1 Hz. The effect is small because the belt's stiffness changes
+little with tension above its crimp toe.
+
+**Predicted and expected.** "Predicted" is the rule. Kalico's whole-chain simulation (a belt whose
+frequency changes ±12.3% along the axis, the mapped smoother, map-following feedforward, the servo)
+held about 75-100% of the predicted gain, so "expected" is
+$a_{\text{stock}}\,(1 + 0.85\,(g_{\text{predicted}} - 1))$ (`WHOLE_CHAIN_GAIN_SHARE`); a penalty or a
+loss is not derated.
+
+**Reproduced reference** (clean 100 Hz axis, $\zeta = 0.05$, Kalico's synthetic PSD and calibrator
+path, `tests/test_kalico_usable_accel.py`):
+
+| Belt frequency known to | Window (periods) | Gain | Limited by | Kalico |
+| :--- | :---: | :---: | :--- | :--- |
+| ±12.3% (no map) | 0.85 | 1.13x | ringing | 0.85, 1.1x, ringing |
+| ±5% | 0.65 | 2.09x | ringing | 0.65, 2.1x, ringing |
+| ±3% | 0.60 | 2.95x | rounding | 0.60, 2.9x, rounding |
+| ±2% | 0.60 | 3.18x | rounding (window held by the motor limit) | 0.60, 3.2x, rounding |
+
+**Monolith, Y axis** (`examples/voron_monolith_awd.yaml`, usable mm/s², predicted / expected; map
+error includes the large-deflection shift).
+
+| Build | Drive | Stock | No map, PrintSim spread | Map ±5% at ±12.3% | Map ±3% at ±12.3% |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| AWD | open-loop steppers | 30,200 | 45,900 / 43,600 (±3.07%) | 56,100 / 52,200 | 72,500 / 66,200 |
+| AWD | FOC + host table | 30,200 | 30,200 / 30,200 (±12.19%) | 54,500 / 50,900 | 69,300 / 63,400 |
+| 2WD | open-loop steppers | 16,100 | 27,600 / 25,900 (±1.93%) | 30,100 / 28,000 | 39,300 / 35,800 |
+| 2WD | FOC + host table | 16,000 | 22,600 / 21,700 (±2.69%) | 28,900 / 27,000 | 36,900 / 33,800 |
+
+At PrintSim's own spread a ±3-5% map adds nothing on the open-loop builds (the bed already varies only
+±1.9-3.1%); on AWD with FOC the workspace map spreads Y ±12.2%, so the map matters as much as at
+Kalico's default. Kalico's whole chain on its 2WD stand-in: 27,000 / 34,500 at ±5% / ±3%. The
+second-mode test passes at bed centre and both X edges on every row: the nearest Y-excited FE mode is
+the toolhead pitch mode at 126.2 Hz against a 96.9 Hz axis mode (1.30x, inside 35%), at 0.01% of the
+axis mode's peak toolhead acceleration (3.4% at the nozzle); at the X edges the axis mode is 102.2 Hz
+and that mode moves to 155 Hz, outside the window. Racking sits at 1.62-1.92x the Y mode on AWD
+(2.2-2.5x on 2WD) and grows toward the X edges (AWD 0.06% at centre, 0.24% and 1.83% at the edges).
+
+`tests/test_kalico_usable_accel.py::test_cross_check_against_kalico_usable_accel` checks the
+kernels, the residual estimate, the moments, the anchor fit and every window of `recommend()`
+against a Kalico checkout (`$KALICO_DIR`, default `~/Projects/kalico`) and skips without one.
 
 **Contract with Kalico's simulator.** `scripts/sim_awd_corexy.py --machines` reads
 `geometry.mass_summary.{x,y}_moving_mass_g`, `modal_fea.shaper_{x,y}.{belt,bracket,structural,effective}_freq_hz`,
