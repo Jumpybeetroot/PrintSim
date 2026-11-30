@@ -32,33 +32,33 @@ def _cand(name: str, score: float, smoothing: float, accel: float, vibr: float =
 
 
 def test_displaced_shaper_is_reported_with_how_far_past_the_threshold_it_lost() -> None:
-    # MZV needs a score 20 % lower than ZV's: 3.46e-4 / (2.61e-4 * 1.2) = 1.105, so it wins by 10.5 %
+    # MZV needs a score 20 % lower than ZV's: 3.278e-4 / (2.614e-4 * 1.2) = 1.045, so it wins by 4.5 %
     cands = [
-        _cand("ZV", 3.46e-4, 0.02556, 40800.0, vibr=1.15),
-        _cand("MZV", 2.61e-4, 0.02605, 33300.0, vibr=0.02),
-        _cand("EI", 2.79e-4, 0.02787, 30000.0),
+        _cand("ZV", 3.278e-4, 0.02565, 40600.0, vibr=0.94),
+        _cand("MZV", 2.614e-4, 0.02605, 33300.0, vibr=0.02),
+        _cand("EI", 2.791e-4, 0.02787, 29900.0),
     ]
     assert _select_klipper_best_shaper(cands).name == "MZV"
     call = klipper_selection_close_call(cands)
     assert call is not None
     assert (call["selected_shaper"], call["other_shaper"], call["relation"]) == ("MZV", "ZV", "displaced")
-    assert call["margin_pct"] == pytest.approx(100.0 * (3.46e-4 / (2.61e-4 * 1.2) - 1.0), abs=0.05)
-    assert call["other_max_accel_mm_s2"] == 40800.0 and call["selected_max_accel_mm_s2"] == 33300.0
-    assert call["other_vibrations_pct"] == 1.15
+    assert call["margin_pct"] == pytest.approx(100.0 * (3.278e-4 / (2.614e-4 * 1.2) - 1.0), abs=0.05)
+    assert call["other_max_accel_mm_s2"] == 40600.0 and call["selected_max_accel_mm_s2"] == 33300.0
+    assert call["other_vibrations_pct"] == 0.94
 
 
 def test_challenger_that_fell_just_short_is_reported() -> None:
-    # 2.91e-4 / (2.63e-4 * 1.2) = 0.922: MZV falls 7.8 % short of displacing ZV
+    # 2.912e-4 / (2.632e-4 * 1.2) = 0.922: MZV falls 7.8 % short of displacing ZV
     cands = [
-        _cand("ZV", 2.91e-4, 0.02581, 40300.0, vibr=0.47),
-        _cand("MZV", 2.63e-4, 0.02630, 32900.0),
-        _cand("EI", 2.81e-4, 0.02809, 29600.0),
+        _cand("ZV", 2.912e-4, 0.02582, 40300.0, vibr=0.48),
+        _cand("MZV", 2.632e-4, 0.02630, 32900.0),
+        _cand("EI", 2.811e-4, 0.02809, 29600.0),
     ]
     assert _select_klipper_best_shaper(cands).name == "ZV"
     call = klipper_selection_close_call(cands)
     assert call is not None
     assert (call["selected_shaper"], call["other_shaper"], call["relation"]) == ("ZV", "MZV", "held_off")
-    assert call["margin_pct"] == pytest.approx(100.0 * (1.0 - 2.91e-4 / (2.63e-4 * 1.2)), abs=0.05)
+    assert call["margin_pct"] == pytest.approx(100.0 * (1.0 - 2.912e-4 / (2.632e-4 * 1.2)), abs=0.05)
 
 
 def test_the_second_rule_counts_when_it_is_the_one_that_decides() -> None:
@@ -94,14 +94,14 @@ def test_only_the_axis_that_limits_acceleration_gets_a_diagnostic_line() -> None
 
     def call(picked: str, accel: float, other: str, other_accel: float, relation: str = "displaced") -> dict:
         return {"selected_shaper": picked, "selected_max_accel_mm_s2": accel, "other_shaper": other,
-                "other_freq_hz": 100.0, "other_max_accel_mm_s2": other_accel, "other_vibrations_pct": 1.15,
+                "other_freq_hz": 100.0, "other_max_accel_mm_s2": other_accel, "other_vibrations_pct": 0.94,
                 "relation": relation, "margin_pct": 4.5}
 
     x = graph("X", 62900.0, call("MZV", 62900.0, "EI", 56700.0, "held_off"))
     y = graph("Y", 33300.0, call("MZV", 33300.0, "ZV", 40600.0))
     notes = _shaper_close_call_diagnostics(SimpleNamespace(shaper_graph_x=x, shaper_graph_y=y))
     assert len(notes) == 1
-    assert notes[0].startswith("Y shaper is a close call: MZV at 33300 mm/s^2 is recommended; ZV (40600 mm/s^2, 1.15 %")
+    assert notes[0].startswith("Y shaper is a close call: MZV at 33300 mm/s^2 is recommended; ZV (40600 mm/s^2, 0.94 %")
     assert "missed Klipper's selection rule by 4 %" in notes[0]
 
     # the limiting axis was clear: no line, even though the other axis was close
