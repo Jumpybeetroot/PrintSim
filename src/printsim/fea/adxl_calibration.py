@@ -15,11 +15,9 @@ import numpy as np
 # modules, incl. ``scipy.stats``) to the in-browser Pyodide engine boot, while only ADXL CSV
 # import / fit requests ever need them.
 from printsim.fea.klipper_shaper import (
-    MAX_FREQ_HZ,
     MIN_FREQ_HZ,
     AxisShaperGraph,
     calibrate_axis_shapers,
-    estimate_psd_damping_ratio,
 )
 from printsim.fea.modal import ModalResult, solve_modal_fea
 from printsim.geometry.builder import build_assembly
@@ -56,7 +54,13 @@ _ALL_ACCEL_COL_NAMES = frozenset(
         "signal",
     }
 )
-_HEADER_TOKEN_RE = re.compile(r"^[a-z0-9_().%/-]+$")
+# ':' because Klipper's SHAPER_CALIBRATE output (``save_calibration_data`` with shapers) puts a
+# ``shapers:`` column between ``psd_xyz`` and the shaper columns.
+_HEADER_TOKEN_RE = re.compile(r"^[a-z0-9_().%/:-]+$")
+
+# Klipper ``shaper_calibrate.MAX_FREQ``: ``fit_shaper`` keeps bins with ``freq <= max_freq`` and
+# ``calibrate_shaper.py`` defaults to it.
+KLIPPER_FIT_MAX_FREQ_HZ: float = 200.0
 
 
 @dataclass
@@ -96,9 +100,12 @@ class AxisCalibrationResult:
     spectral_correlation: float
     sample_count: int
     diagnostics: list[str]
-    # What stands between the measured graph and ZV (``printsim.fea.shaper_readiness``), read from the
-    # CSV the way SHAPER_CALIBRATE reads it. None when the CSV could not be read that way.
+    # What stands between the measured graph and ZV (``printsim.fea.shaper_readiness``).
     zv_readiness: dict | None = None
+    # How the measured PSD was read (``load_shaper_fit_psd``): the column SHAPER_CALIBRATE fits, and
+    # whether it was divided by frequency here (False: the CSV already was).
+    measured_psd_column: str = ""
+    measured_psd_divided_by_frequency: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -123,6 +130,8 @@ class AxisCalibrationResult:
             "sample_count": int(self.sample_count),
             "diagnostics": list(self.diagnostics),
             "zv_readiness": self.zv_readiness,
+            "measured_psd_column": self.measured_psd_column,
+            "measured_psd_divided_by_frequency": bool(self.measured_psd_divided_by_frequency),
         }
 
 
@@ -200,10 +209,10 @@ class AdxlFitReport:
 
 @dataclass
 class _MeasuredAxisContext:
-    """Pre-parsed and shaper-calibrated measured PSD context reused across fit evaluations."""
+    """Measured PSD, read as SHAPER_CALIBRATE reads it, and its graph, reused across fit evaluations."""
 
     axis: str
-    parsed: ParsedAdxlData
+    fit_psd: ShaperFitPsd
     meas_freqs_band: np.ndarray
     meas_psd_band: np.ndarray
     measured_damping: float
@@ -533,6 +542,7 @@ class ShaperFitPsd:
     source_format: SourceFormat
     column: str
     divided_by_frequency: bool  # True: divided here; False: the CSV already was (it carries shaper columns)
+    sample_count: int = 0  # frequency rows read (PSD CSV) or time samples (raw log), before the band cut
 
 
 def _normalize_to_frequencies(freqs: np.ndarray, psd: np.ndarray, firmware: str) -> np.ndarray:
@@ -545,20 +555,28 @@ def _normalize_to_frequencies(freqs: np.ndarray, psd: np.ndarray, firmware: str)
     return out
 
 
-def load_shaper_fit_psd(csv_text: str, firmware: str | None = None, max_freq_hz: float = MAX_FREQ_HZ) -> ShaperFitPsd:
+def load_shaper_fit_psd(
+    csv_text: str,
+    firmware: str | None = None,
+    max_freq_hz: float = KLIPPER_FIT_MAX_FREQ_HZ,
+    axis: str = "X",
+) -> ShaperFitPsd:
     """Read the PSD SHAPER_CALIBRATE fits from a Klipper/Kalico CSV or a raw accelerometer log.
 
     Mirrors ``scripts/calibrate_shaper.py``: from a resonances CSV it takes ``psd_xyz`` (the sum of
-    all three axes, so cross-axis motion counts), and divides by frequency unless the file already
-    has shaper columns (SHAPER_CALIBRATE output, saved after that step). A raw log's spectrum is
-    summed over its accelerometer columns and divided the same way. The result is cut to
-    ``[MIN_FREQ_HZ, max_freq_hz]``.
+    all three axes, so cross-axis motion and a rotated sensor count), and divides by frequency
+    unless the file already has shaper columns (SHAPER_CALIBRATE output, saved after that step:
+    ``mzv(..)`` in older Klipper, ``shapers:`` then the shapers in current Klipper). TEST_RESONANCES
+    output (``resonances_*.csv``) is saved before it, so it is divided here. A raw log's spectrum
+    is summed over its accelerometer columns and divided the same way. The result is cut to
+    ``[MIN_FREQ_HZ, max_freq_hz]``; the default is Klipper's own ``MAX_FREQ``. ``axis`` only names
+    the axis in error messages.
     """
     from printsim.fea.klipper_shaper import normalize_shaper_firmware
 
     fw = normalize_shaper_firmware(firmware)
     if not csv_text or not csv_text.strip():
-        raise ValueError("CSV input is empty.")
+        raise ValueError(f"CSV input for axis {axis} is empty.")
     lines = csv_text.lstrip("\ufeff").splitlines()
     header_idx, cols, delim, source_format = _detect_csv_header(lines)
     data_lines = lines[header_idx + 1 :]
@@ -578,7 +596,10 @@ def load_shaper_fit_psd(csv_text: str, firmware: str | None = None, max_freq_hz:
                 continue
             rows.append((f_val, vals))  # type: ignore[arg-type]
         if len(rows) < 3:
-            raise ValueError("Klipper PSD CSV needs at least 3 numeric frequency rows.")
+            raise ValueError(
+                f"Klipper PSD CSV for axis {axis} requires at least 3 numeric frequency rows (got {len(rows)})."
+            )
+        sample_count = len(rows)
         rows.sort(key=lambda r: r[0])
         freqs = np.asarray([r[0] for r in rows], dtype=float)
         if "psd_xyz" in psd_cols:
@@ -595,21 +616,48 @@ def load_shaper_fit_psd(csv_text: str, firmware: str | None = None, max_freq_hz:
         if divided:
             psd = _normalize_to_frequencies(freqs, psd, fw)
     else:
-        parsed = _parse_raw_accel_rows(data_lines, cols, delim, "X", min_freq_hz=0.0)
+        parsed = _parse_raw_accel_rows(data_lines, cols, delim, axis.strip().upper(), min_freq_hz=0.0)
         freqs = np.asarray(parsed.freqs_hz, dtype=float)
         # undo the plain 1/(f + 0.1) and apply the firmware's own normalization
         psd = _normalize_to_frequencies(freqs, np.asarray(parsed.psd, dtype=float) * (freqs + 0.1), fw)
         column = "sum of accelerometer axes"
         divided = True
+        sample_count = parsed.sample_count
     band = (freqs >= MIN_FREQ_HZ - 1e-9) & (freqs <= max_freq_hz + 1e-9)
-    if int(np.sum(band)) < 3 or float(np.max(psd[band])) <= 0.0:
-        raise ValueError(f"CSV has no PSD signal within [{MIN_FREQ_HZ}, {max_freq_hz}] Hz.")
+    if int(np.sum(band)) < 3:
+        raise ValueError(f"Axis {axis} CSV has fewer than 3 samples in [{MIN_FREQ_HZ}, {max_freq_hz}] Hz.")
+    if float(np.max(psd[band])) <= 0.0:
+        raise ValueError(f"Axis {axis} CSV has zero PSD signal energy within [{MIN_FREQ_HZ}, {max_freq_hz}] Hz.")
     return ShaperFitPsd(
         freqs_hz=freqs[band],
         psd=np.maximum(psd[band], 0.0),
         source_format=source_format,
         column=column,
         divided_by_frequency=divided,
+        sample_count=int(sample_count),
+    )
+
+
+def measured_shaper_graph(
+    fit_psd: ShaperFitPsd,
+    axis: str = "X",
+    firmware: str | None = None,
+    scv: float = 5.0,
+) -> AxisShaperGraph:
+    """The firmware's automatic shaper pick (with ZV readiness) on a PSD read by ``load_shaper_fit_psd``.
+
+    The one place a measured graph is built, so ``shaper_readiness_from_csv`` and the ADXL
+    calibration report cannot disagree about the same CSV.
+    """
+    return calibrate_axis_shapers(
+        axis=axis,
+        primary_freq_hz=float(fit_psd.freqs_hz[int(np.argmax(fit_psd.psd))]),
+        scv=scv,
+        shaper_choice="auto",
+        freqs_hz=fit_psd.freqs_hz,
+        raw_psd=fit_psd.psd,
+        shaper_firmware=firmware,
+        include_step_response=False,
     )
 
 
@@ -620,18 +668,8 @@ def shaper_readiness_from_csv(
     scv: float = 5.0,
 ) -> dict:
     """Firmware pick and ZV readiness for one measured axis, from its CSV (see ``load_shaper_fit_psd``)."""
-    fit_psd = load_shaper_fit_psd(csv_text, firmware=firmware)
-    peak_hz = float(fit_psd.freqs_hz[int(np.argmax(fit_psd.psd))])
-    graph = calibrate_axis_shapers(
-        axis=axis,
-        primary_freq_hz=peak_hz,
-        scv=scv,
-        shaper_choice="auto",
-        freqs_hz=fit_psd.freqs_hz,
-        raw_psd=fit_psd.psd,
-        shaper_firmware=firmware,
-        include_step_response=False,
-    )
+    fit_psd = load_shaper_fit_psd(csv_text, firmware=firmware, axis=axis)
+    graph = measured_shaper_graph(fit_psd, axis=axis, firmware=firmware, scv=scv)
     return {
         "axis": axis.upper(),
         "source_format": fit_psd.source_format,
@@ -653,7 +691,12 @@ def parse_adxl_csv(
     axis: str = "X",
     min_freq_hz: float = MIN_FREQ_HZ,
 ) -> ParsedAdxlData:
-    """Parse either a Klipper `TEST_RESONANCES` PSD CSV or a raw ADXL345 time-series CSV."""
+    """Parse either a Klipper `TEST_RESONANCES` PSD CSV or a raw ADXL345 time-series CSV.
+
+    For a PSD CSV this returns the axis column (``psd_x`` / ``psd_y``) as stored, not divided by
+    frequency. That is not what SHAPER_CALIBRATE fits: the calibration report reads CSVs with
+    ``load_shaper_fit_psd`` instead.
+    """
     axis_norm = axis.strip().upper()
     if axis_norm not in ("X", "Y"):
         raise ValueError(f"axis must be 'X' or 'Y', got {axis!r}")
@@ -804,49 +847,22 @@ def _prepare_measured_axis(
     csv_text: str,
     max_freq_hz: float,
 ) -> _MeasuredAxisContext:
-    parsed = parse_adxl_csv(csv_text, axis=axis, min_freq_hz=MIN_FREQ_HZ)
-
-    band_mask = (parsed.freqs_hz >= MIN_FREQ_HZ - 1e-9) & (parsed.freqs_hz <= max_freq_hz + 1e-9)
-    meas_freqs_band = parsed.freqs_hz[band_mask]
-    meas_psd_band = parsed.psd[band_mask]
-    if meas_freqs_band.size < 3:
-        raise ValueError(
-            f"Axis {axis} CSV has fewer than 3 samples in [{MIN_FREQ_HZ}, {max_freq_hz}] Hz."
-        )
-    if float(np.max(meas_psd_band)) <= 0.0:
-        raise ValueError(
-            f"Axis {axis} CSV has zero PSD signal energy within [{MIN_FREQ_HZ}, {max_freq_hz}] Hz."
-        )
-
-    measured_damping = estimate_psd_damping_ratio(meas_freqs_band, meas_psd_band)
-    raw_peak_guess = float(meas_freqs_band[int(np.argmax(meas_psd_band))])
-    meas_graph = calibrate_axis_shapers(
-        axis=axis,
-        primary_freq_hz=raw_peak_guess,
-        scv=spec.kinematics.square_corner_velocity_mm_s,
-        shaper_choice="auto",
-        freqs_hz=meas_freqs_band,
-        raw_psd=meas_psd_band,
-        shaper_firmware=spec.kinematics.shaper_firmware,
-        include_zv_readiness=False,
+    # The whole measured side (peak, damping, overlay, shaper pick, fit loss) is the PSD
+    # SHAPER_CALIBRATE fits: ``psd_xyz`` divided by frequency, as the simulated graph models it
+    # (``synthesize_axis_psd``) and as the shaper benchmark's measured picks were made.
+    firmware = spec.kinematics.shaper_firmware
+    fit_psd = load_shaper_fit_psd(csv_text, firmware=firmware, max_freq_hz=max_freq_hz, axis=axis)
+    meas_graph = measured_shaper_graph(
+        fit_psd, axis=axis, firmware=firmware, scv=spec.kinematics.square_corner_velocity_mm_s
     )
-    try:
-        zv_ready = shaper_readiness_from_csv(
-            csv_text,
-            axis=axis,
-            firmware=spec.kinematics.shaper_firmware,
-            scv=spec.kinematics.square_corner_velocity_mm_s,
-        )["zv_readiness"]
-    except ValueError:
-        zv_ready = None
     return _MeasuredAxisContext(
         axis=axis,
-        parsed=parsed,
-        meas_freqs_band=meas_freqs_band,
-        meas_psd_band=meas_psd_band,
-        measured_damping=measured_damping,
+        fit_psd=fit_psd,
+        meas_freqs_band=fit_psd.freqs_hz,
+        meas_psd_band=fit_psd.psd,
+        measured_damping=float(meas_graph.damping_ratio),
         meas_graph=meas_graph,
-        zv_readiness=zv_ready,
+        zv_readiness=meas_graph.zv_readiness,
     )
 
 
@@ -924,7 +940,7 @@ def _build_axis_result_from_context(
 
     result = AxisCalibrationResult(
         axis=ctx.axis,
-        source_format=ctx.parsed.source_format,
+        source_format=ctx.fit_psd.source_format,
         freqs_hz=[float(v) for v in grid_freqs],
         measured_psd_norm=[float(v) for v in meas_norm],
         simulated_psd_norm=[float(v) for v in sim_norm],
@@ -941,9 +957,11 @@ def _build_axis_result_from_context(
         simulated_shaper_freq_hz=float(sim_graph.recommended_freq_hz),
         simulated_max_accel_mm_s2=float(sim_graph.recommended_max_accel_mm_s2),
         spectral_correlation=spectral_corr,
-        sample_count=ctx.parsed.sample_count,
+        sample_count=ctx.fit_psd.sample_count,
         diagnostics=diags,
         zv_readiness=ctx.zv_readiness,
+        measured_psd_column=ctx.fit_psd.column,
+        measured_psd_divided_by_frequency=ctx.fit_psd.divided_by_frequency,
     )
     return result, adjustments
 

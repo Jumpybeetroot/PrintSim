@@ -606,7 +606,8 @@ TOOLS_SCHEMA = [
     {
         "name": "calibrate_adxl_csv",
         "description": (
-            "Import real Klipper TEST_RESONANCES / Shake&Tune PSD CSVs or raw ADXL345 time-series CSVs, "
+            "Import real Klipper TEST_RESONANCES / Shake&Tune PSD CSVs or raw ADXL345 time-series CSVs "
+            "(read as SHAPER_CALIBRATE reads them: psd_xyz divided by frequency unless the file has shaper columns), "
             "compare measured vs simulated PrintSim modal PSDs, compute Klipper shaper/damping deltas "
             "and spectral correlation, and return physical root-cause diagnostics (or auto-fit digital twin "
             "parameters with fit_parameters=true)."
