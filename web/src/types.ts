@@ -1670,6 +1670,21 @@ export interface AxisShaperGraph {
   recommended_max_accel_mm_s2: number;
   candidates: KlipperShaperCandidate[];
   step_response?: StepResponseData;
+  /** Set when the automatic choice was near one of Klipper's selection thresholds. */
+  close_call?: ShaperCloseCall | null;
+}
+
+/** The comparison that came closest to changing Klipper's shaper choice on one axis. */
+export interface ShaperCloseCall {
+  selected_shaper: string;
+  selected_max_accel_mm_s2: number;
+  other_shaper: string;
+  other_freq_hz: number;
+  other_max_accel_mm_s2: number;
+  other_vibrations_pct: number;
+  /** "displaced": the other shaper was leading and lost; "held_off": it fell short of taking over. */
+  relation: "displaced" | "held_off";
+  margin_pct: number;
 }
 
 export interface ParetoPointData {

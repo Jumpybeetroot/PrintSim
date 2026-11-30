@@ -214,6 +214,16 @@
   line-height: 1.32;
 }
 
+/* The recommended shaper was near one of Klipper's selection thresholds */
+.psd-close-call {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  line-height: 1.32;
+}
+
 .psd-adxl-diag {
   display: flex;
   flex-direction: column;
