@@ -996,11 +996,13 @@ def run_belt_scenario(
     include_series: bool = True,
     include_frames: bool = True,
     options: BeltSimOptions | None = None,
+    toolhead_rel_pos: tuple[float, float, float] | None = None,
 ) -> dict:
     """Build the assembly, run one scenario with the full belt (and lumped), return a JSON dict.
 
-    The assembly sits at the spec's toolhead position; ``corner`` and ``line`` are centred on it
-    so the animation offsets stay small. ``gcode`` uses the snippet's own coordinates.
+    The assembly sits at ``toolhead_rel_pos`` (fractions of travel; default the bed centre, as
+    the Studio's own default); ``corner`` and ``line`` are centred on it so the animation offsets
+    stay small. ``gcode`` uses the snippet's own coordinates.
     """
     from printsim.gcode.trajectory import (
         apply_input_shaper,
@@ -1017,7 +1019,11 @@ def run_belt_scenario(
     if spec.architecture != "corexy":
         raise ValueError("the belt drive simulator covers CoreXY machines only")
     opt = options or BeltSimOptions()
-    asm = build_assembly(spec)
+    asm = (
+        build_assembly(spec, toolhead_rel_pos=tuple(float(v) for v in toolhead_rel_pos))  # type: ignore[arg-type]
+        if toolhead_rel_pos is not None
+        else build_assembly(spec)
+    )
     kin = spec.kinematics
     bx, by, _ = [float(v) for v in kin.build_volume_mm]
     rel = asm.toolhead_rel_pos

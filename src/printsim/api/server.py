@@ -1215,6 +1215,12 @@ def create_app() -> FastAPI:
                 shaper_freq_hz=_num("shaper_freq_hz"),
                 include_series=bool(payload.get("include_series", True)),
                 include_frames=bool(payload.get("include_frames", True)),
+                toolhead_rel_pos=(
+                    tuple(float(v) for v in payload["toolhead_rel_pos"])[:3]  # type: ignore[arg-type]
+                    if isinstance(payload.get("toolhead_rel_pos"), (list, tuple))
+                    and len(payload["toolhead_rel_pos"]) == 3
+                    else None
+                ),
             )
         except Exception as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc

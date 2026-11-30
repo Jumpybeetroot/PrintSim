@@ -1903,3 +1903,263 @@
   color: var(--accent-text);
   font-weight: 600;
 }
+
+/* ==========================================================================
+   Belt Drive Simulation card (BeltSimPanel, Shaper tab) and its viewport HUD
+   ========================================================================== */
+
+.belt-sim-note {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.belt-sim-meta {
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.belt-sim-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+}
+
+.belt-play-btn {
+  min-width: 72px;
+}
+
+.belt-time-readout {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.belt-kpi-bad {
+  color: var(--red-text);
+}
+
+.belt-kpi-ok {
+  color: var(--green-text);
+}
+
+/* Charts: hand-rolled SVG; colours are data (belt A / B, full / lumped) */
+.belt-chart {
+  cursor: crosshair;
+}
+
+/* Plot area: fill only, no outline (no boxes inside the card) */
+.belt-chart-bg {
+  fill: var(--inset);
+}
+
+.belt-chart-grid {
+  stroke: var(--border);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+}
+
+.belt-chart-axis {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+
+.belt-chart-tick {
+  fill: var(--muted);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.belt-chart-marker {
+  stroke: var(--muted);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.belt-chart-ref {
+  stroke: var(--text-2);
+  stroke-width: 1;
+  stroke-opacity: 0.6;
+  stroke-dasharray: 4 3;
+}
+
+.belt-chart-cursor {
+  stroke: var(--text);
+  stroke-width: 1.2;
+  pointer-events: none;
+}
+
+.belt-chart-line {
+  fill: none;
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+  stroke-opacity: 0.85;
+}
+
+.belt-chart-line.plane-a,
+.belt-chart-line.full {
+  stroke: var(--accent);
+}
+
+.belt-chart-line.plane-b {
+  stroke: var(--teal);
+}
+
+.belt-chart-line.full {
+  stroke-width: 1.6;
+  stroke-opacity: 1;
+}
+
+.belt-chart-line.lumped {
+  stroke: var(--muted);
+  stroke-width: 1.4;
+  stroke-dasharray: 4 3;
+}
+
+.belt-chart-line.is-dim {
+  stroke-opacity: 0.22;
+}
+
+.belt-chart-line.is-hot {
+  stroke-width: 2.2;
+  stroke-opacity: 1;
+}
+
+.belt-chart-readout {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  line-height: 1.35;
+  min-height: 2.7em;
+  font-variant-numeric: tabular-nums;
+}
+
+.belt-chart-readout strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.psd-swatch.belt-a,
+.psd-swatch.belt-full {
+  background: var(--accent);
+}
+
+.psd-swatch.belt-b {
+  background: var(--teal);
+}
+
+.psd-swatch.belt-pretension {
+  background: repeating-linear-gradient(
+    90deg,
+    var(--text-2) 0,
+    var(--text-2) 4px,
+    transparent 4px,
+    transparent 6px
+  );
+}
+
+.psd-swatch.belt-lumped {
+  background: repeating-linear-gradient(
+    90deg,
+    var(--muted) 0,
+    var(--muted) 4px,
+    transparent 4px,
+    transparent 6px
+  );
+}
+
+.psd-swatch.belt-move-end {
+  width: 3px;
+  height: 10px;
+  background: var(--muted);
+}
+
+/* Span table: span name on its own row, its numbers on the next */
+.belt-span-table thead th {
+  vertical-align: bottom;
+  white-space: normal;
+}
+
+.belt-span-group th {
+  padding: 8px 4px 2px;
+  color: var(--text-2);
+  font-weight: 600;
+  border-bottom: none;
+}
+
+.belt-span-name th {
+  padding: 2px 4px 0;
+  text-transform: none;
+  letter-spacing: 0;
+  border-bottom: none;
+}
+
+.belt-span-vals td {
+  padding: 0 4px 4px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-2);
+}
+
+.belt-span-table tbody.selected th,
+.belt-span-table tbody.selected td {
+  background: rgb(var(--accent-rgb) / 0.08);
+}
+
+.belt-span-btn {
+  display: block;
+  width: 100%;
+  min-height: 24px;
+  padding: 2px 0;
+  background: none;
+  border: none;
+  color: var(--text);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.belt-span-btn:hover {
+  color: var(--accent-text);
+}
+
+.belt-span-btn[aria-pressed="true"] {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.belt-cell-bad {
+  color: var(--red-text);
+}
+
+/* Viewport HUD while a belt run plays back */
+.belt-hud-time {
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  min-width: 56px;
+}
+
+.belt-hud-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.belt-slack-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--red);
+}
+
+.legend-gradient.belt-tension {
+  width: 90px;
+  background: linear-gradient(90deg, var(--amber), var(--muted) 50%, var(--accent));
+}
