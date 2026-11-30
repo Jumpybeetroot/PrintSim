@@ -178,11 +178,19 @@ def _shaper_close_call_diagnostics(modal_fea: ModalResult) -> list[str]:
         picked, other = float(call["selected_max_accel_mm_s2"]), float(call["other_max_accel_mm_s2"])
         if picked <= 0.0 or abs(other - picked) / picked < SHAPER_CLOSE_CALL_MIN_ACCEL_CHANGE:
             continue
-        outcome = (
-            f"missed Klipper's selection rule by {call['margin_pct']:.0f} %"
-            if call["relation"] == "displaced"
-            else f"came within {call['margin_pct']:.0f} % of replacing it"
-        )
+        if call.get("test") == "zv_vibration":
+            outcome = (
+                f"was replaced because current Klipper hands ZV over when another shaper leaves 10 % less "
+                f"vibration, a test it passed by only {call['margin_pct']:.0f} %"
+                if call["relation"] == "displaced"
+                else f"came within {call['margin_pct']:.0f} % of leaving the 10 % less vibration that would hand ZV over"
+            )
+        else:
+            outcome = (
+                f"missed Klipper's selection rule by {call['margin_pct']:.0f} %"
+                if call["relation"] == "displaced"
+                else f"came within {call['margin_pct']:.0f} % of replacing it"
+            )
         out.append(
             f"{graph.axis} shaper is a close call: {call['selected_shaper']} at {picked:.0f} mm/s^2 is recommended; "
             f"{call['other_shaper']} ({other:.0f} mm/s^2, {call['other_vibrations_pct']:.2f} % residual vibration) {outcome}. "

@@ -679,6 +679,7 @@ def _recommend_shaper(
     need_custom_psd = (delta_zeta_active > 0.0) or (notch_hz is not None) or is_flatness_corexy
 
     corner_detune_freqs: tuple[float, float] | None = None
+    shaper_firmware = assembly.spec.kinematics.shaper_firmware if assembly is not None else None
     if not need_custom_psd:
         graph = calibrate_axis_shapers(
             axis=axis,
@@ -690,6 +691,7 @@ def _recommend_shaper(
             psd_damping_ratio=zeta_eff,
             psd_damping_secondary=zeta_frame,
             fast_diagnostic=fast_diagnostic,
+            shaper_firmware=shaper_firmware,
         )
     else:
         freqs, psd_base = synthesize_axis_psd(
@@ -775,6 +777,8 @@ def _recommend_shaper(
             ref_all_vibrations=ref_all_vib,
             measured_damping_override=measured_zeta_pre_notch,
             fast_diagnostic=fast_diagnostic,
+            shaper_firmware=shaper_firmware,
+            ref_raw_psd=None if normalize_flag else psd_base,
         )
 
     shaper = graph.recommended_shaper

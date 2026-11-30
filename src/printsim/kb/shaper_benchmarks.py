@@ -112,7 +112,8 @@ def _match_shaper_freq_hz(
 
     When ``shaper_type`` is ``"RAW"`` or ``None``, returns ``axis_shaper.effective_freq_hz``.
     Otherwise looks up the matching fitted candidate (e.g. ``MZV``, ``ZV``, ``EI``) in
-    ``axis_graph.candidates``, falling back to ``effective_freq_hz`` if unavailable.
+    ``axis_graph.candidates`` (its own fit, before any hand-over by current Klipper's selection),
+    falling back to ``effective_freq_hz`` if unavailable.
     """
     eff_hz = float(axis_shaper.effective_freq_hz)
     if not shaper_type or shaper_type.upper() == "RAW" or axis_graph is None:
@@ -124,7 +125,10 @@ def _match_shaper_freq_hz(
 
     for cand in getattr(axis_graph, "candidates", ()) or ():
         if str(cand.name).strip().upper() == target:
-            return float(cand.freq_hz), target
+            # The shaper's own fitted frequency, not where current Klipper's ZV hand-over moved it:
+            # which firmware each measurement ran is not recorded, and the fit is the physics.
+            own = getattr(cand, "own_fit", None) or cand
+            return float(own.freq_hz), target
     return eff_hz, "RAW"
 
 
