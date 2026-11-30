@@ -25,8 +25,8 @@ from printsim.fea.components import (
     gerbert_tooth_mesh_stiffness_n_m,
     idler_shaft_and_bearing_stiffness,
 )
+from printsim.fea.kalico_features import IMU_ACTIVE_DAMPING_DELTA_ZETA, PIN_ROTOR_MOTOR_STIFFNESS_MULT
 from printsim.fea.klipper_shaper import (
-    biquad_notch_params_from_db_q,
     compute_vfa_forcing_harmonics,
     get_shaper_pulses,
 )
@@ -506,36 +506,6 @@ def _eval_mimo_frf(
     return np.einsum("ij,fjk->fik", C.astype(complex), sol) + D[None, :, :]
 
 
-def _cascade_biquad_notch(
-    A_p: np.ndarray,
-    B_p: np.ndarray,
-    C_p: np.ndarray,
-    D_p: np.ndarray,
-    f_notch_hz: float,
-    zeta_zero: float,
-    zeta_pole: float,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Cascade 2-channel 2nd-order biquad notch filter onto inputs of plant `(A_p, B_p, C_p, D_p)`."""
-    wn = 2.0 * math.pi * max(float(f_notch_hz), 1.0)
-    # Per-channel realization: dz1=z2, dz2=-wn^2*z1 - 2*zp*wn*z2 + u, y = u + 2*(zz-zp)*wn*z2
-    a_1d = np.array([[0.0, 1.0], [-(wn * wn), -2.0 * zeta_pole * wn]], dtype=float)
-    b_1d = np.array([[0.0], [1.0]], dtype=float)
-    c_1d = np.array([[0.0, 2.0 * (zeta_zero - zeta_pole) * wn]], dtype=float)
-    d_1d = np.array([[1.0]], dtype=float)
-
-    A_f = np.block([[a_1d, np.zeros((2, 2))], [np.zeros((2, 2)), a_1d]])
-    B_f = np.block([[b_1d, np.zeros((2, 1))], [np.zeros((2, 1)), b_1d]])
-    C_f = np.block([[c_1d, np.zeros((1, 2))], [np.zeros((1, 2)), c_1d]])
-    D_f = np.block([[d_1d, np.zeros((1, 1))], [np.zeros((1, 1)), d_1d]])
-
-    n_p = A_p.shape[0]
-    A_aug = np.block([[A_p, B_p @ C_f], [np.zeros((4, n_p)), A_f]])
-    B_aug = np.vstack([B_p @ D_f, B_f])
-    C_aug = np.hstack([C_p, D_p @ C_f])
-    D_aug = D_p @ D_f
-    return A_aug, B_aug, C_aug, D_aug
-
-
 def build_coupled_state_space(
     assembly: AssemblyModel,
     modal_result: ModalResult,
@@ -648,7 +618,8 @@ def build_coupled_state_space(
     if is_foc:
         k_em_mult = 1.0
         if cfg.pin_rotor_ff:
-            k_em_mult *= 3.5
+            # Not built in the firmware; half the motor compliance, see kalico_features.py
+            k_em_mult *= PIN_ROTOR_MOTOR_STIFFNESS_MULT
         if arch_kind == "corexy_awd":
             sync_mode = str(cfg.awd_sync_mode).strip().lower()
             if sync_mode == "position_equalizer":
@@ -743,8 +714,8 @@ def build_coupled_state_space(
         omega_eff_y = 1.0 / math.sqrt(1.0 / (omega_sy**2) + 1.0 / (omega_dy**2))
         omega_sky_x = max(omega_eff_x, 0.95 * omega_dx)
         omega_sky_y = max(omega_eff_y, 0.95 * omega_dy)
-        C[2 + n_mot, 2 + n_mot] += 2.0 * 0.07 * (m_cx + m_belt_eff) * omega_sky_x
-        C[3 + n_mot, 3 + n_mot] += 2.0 * 0.07 * (m_cy + m_belt_eff) * omega_sky_y
+        C[2 + n_mot, 2 + n_mot] += 2.0 * IMU_ACTIVE_DAMPING_DELTA_ZETA * (m_cx + m_belt_eff) * omega_sky_x
+        C[3 + n_mot, 3 + n_mot] += 2.0 * IMU_ACTIVE_DAMPING_DELTA_ZETA * (m_cy + m_belt_eff) * omega_sky_y
 
     # Input matrix F_cmd (n_dof x 2): motor command u_cart = [u_x, u_y] -> T_cart @ u_cart
     F_cmd = np.zeros((n_dof, 2), dtype=float)
@@ -764,27 +735,14 @@ def build_coupled_state_space(
     C_mech[1, 3 + n_mot] = 1.0
     D_mech = np.zeros((2, 2), dtype=float)
 
-    if cfg.notch_filter_hz is not None and cfg.notch_filter_hz > 0.0:
-        use_db_q = getattr(cfg, "_use_db_q_notch", False) or (
-            cfg.notch_zeta_zero == 0.03
-            and cfg.notch_zeta_pole == 0.35
-            and (cfg.notch_depth_db != 12.0 or cfg.notch_q != 1.75)
-        )
-        if use_db_q:
-            zz, zp, _ = biquad_notch_params_from_db_q(cfg.notch_depth_db, cfg.notch_q)
-        else:
-            zz, zp = cfg.notch_zeta_zero, cfg.notch_zeta_pole
-        A, B, C_noz, D = _cascade_biquad_notch(
-            A_mech,
-            B_mech,
-            C_mech,
-            D_mech,
-            f_notch_hz=cfg.notch_filter_hz,
-            zeta_zero=zz,
-            zeta_pole=zp,
-        )
-    else:
-        A, B, C_noz, D = A_mech, B_mech, C_mech, D_mech
+    # The TMC4671 BIQUAD_T notch (`cfg.notch_filter_hz`) is deliberately not in this model. It used
+    # to be cascaded on the position command, which made it a feed-forward prefilter that removed
+    # the resonance from the nozzle response. The real filter sits on the torque target inside the
+    # velocity loop: a loop-stability device. In Kalico's firmware-in-the-loop simulator it gave no
+    # corner-error benefit, roughly halved belt-mode damping (0.13 to 0.07) and lowered the coupled
+    # mode about 7%. This fixed-impedance servo model cannot represent that cost, so the notch has
+    # no effect here; its phase lag is still reported by `biquad_notch_params_from_db_q`.
+    A, B, C_noz, D = A_mech, B_mech, C_mech, D_mech
 
     # Extract eigenvalues & identify dominant X and Y modes by nozzle receptance residue
     eigvals, eigvecs = np.linalg.eig(A_mech)

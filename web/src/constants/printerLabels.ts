@@ -104,7 +104,9 @@ export const SHAPER_LABELS: Record<InputShaperType, string> = {
   zvdd: "ZVDD",
   smooth_zv: "SMOOTH_ZV (Kalico)",
   smooth_ei: "SMOOTH_EI (Kalico)",
-  smooth_flatness: "SMOOTH_FLATNESS (Kalico C4 Beta)",
+  smooth_flatness: "SMOOTH_FLATNESS (Kalico, single zero)",
+  smooth_flatness_zvd: "SMOOTH_FLATNESS_ZVD (Kalico, double zero)",
+  smooth_flatness_ei: "SMOOTH_FLATNESS_EI (Kalico, split zeros)",
 };
 
 export const SHAPER_FIRMWARE_LABELS: Record<ShaperFirmwareType, string> = {

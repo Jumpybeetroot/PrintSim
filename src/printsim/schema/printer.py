@@ -126,6 +126,8 @@ InputShaperType = Literal[
     "smooth_zv",
     "smooth_ei",
     "smooth_flatness",
+    "smooth_flatness_zvd",
+    "smooth_flatness_ei",
 ]
 # Firmware whose SHAPER_CALIBRATE automatic pick ``input_shaper: auto`` reproduces: current Klipper
 # (since commit c339bb0c, on master 2025-11-21), Klipper before that change, or Kalico (classic shapers only).

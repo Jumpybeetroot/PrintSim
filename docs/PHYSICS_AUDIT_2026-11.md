@@ -123,6 +123,7 @@ brackets, and what the composite score and Pareto objectives actually measure.
 | B-21 | Low | builder | Frame nodes at outer dimensions, spans one profile too long | REASONED |
 | B-22 | Low | builder | Moving-mass bookkeeping (bedslinger, delta) | REASONED |
 | B-23 | Med | belts | Pulley-wrap bending transition compliance 3x high, counted at the clamp, one averaged radius (**Fixed 2026-11-29**) | REPRODUCED |
+| B-24 | High | shaper / FOC | Kalico / FOC feature model 3.8-5.1x more optimistic than Kalico's own simulator: flatness smoother scored on the toolhead bell, notch carved from the PSD, unbuilt features unbounded (**Fixed 2026-11-30**) | REPRODUCED |
 | C-01 | High | scoring | "Deflection under acceleration" is mostly gravity sag | REPRODUCED |
 | C-02 | High | scoring | Composite score rises when the machine is derated | REPRODUCED |
 | C-03 | Med | bed | Flatness and sag include rigid tilt and mount settlement | REVIEWER-RUN |
@@ -452,6 +453,9 @@ brackets, and what the composite score and Pareto objectives actually measure.
   `klipper_shaper.py` and causes a spurious ZV→MZV drop (`49 400 → 42 500 mm/s²` on
   `voron_monolith_awd`). Left on the normalized PSD path with an explanatory comment in
   `modal.py:322-326`; revisit only together with `B-17` / `B-18` shaper calibration.
+- **Update (2026-11-30, B-24):** the custom-PSD branch (`need_custom_psd`, `normalize_flag=False`,
+  `tie_w=0.02`) is no longer reached from `modal.py`. Notch, IMU damping and the flatness smoothers
+  all go through the normalized path now, so the abrupt switch described above is gone.
 
 ### A-25 — 3-point bed mount anchor detection breaks on odd `mesh_n`
 - **Where:** `src/printsim/fea/bed_plate_fem.py:206-222` (`kelvin_cone_vee_flat` and
@@ -809,7 +813,7 @@ brackets, and what the composite score and Pareto objectives actually measure.
   The Kalico port was checked against Kalico's own `find_best_shaper` (picks 4/4, ZV/MZV vibrations
   within 0.01 pp). Shaper-type agreement with 74 measured axes went from 36 to 63, with
   matched-type MAPE unchanged. ZVD is still left out of the automatic list, as Klipper's
-  `AUTOTUNE_SHAPERS` does. `docs/physics/02_modal_adjoint_shaper.md` §4.3.
+  `AUTOTUNE_SHAPERS` does. `docs/physics/02_modal_adjoint_shaper.md` §4.4.
 
 ### B-18 — Synthetic PSD secondary-mode weighting
 - **Where:** `src/printsim/fea/klipper_shaper.py:481-485`
@@ -905,6 +909,47 @@ brackets, and what the composite score and Pareto objectives actually measure.
     synthetic peaks by 0.9 %, below the fitter's 3 % threshold. Its assertions are unchanged.
 - **Open:** the belt's `EI` (the term scales as `EI^1.5`) is unmeasured. Per kit, it is not resolved
   which face of the belt meets each XY-joint and corner idler.
+
+### B-24 — Kalico / FOC feature model far more optimistic than Kalico's own simulator (**Fixed 2026-11-30**)
+- **Evidence:** REPRODUCED against Kalico's shaper calibrator and firmware-in-the-loop simulator
+  (`scripts/sim_awd_corexy.py --machines`, `--damping`) and an ideal-motor check. Simulation only;
+  nothing is hardware-verified.
+- **Was** (2WD Monolith-style FOC build, recommended max accel 19,700 mm/s² with features off):
+  - `smooth_flatness` 74,600 (3.8×): `klipper_shaper._fit_single_shaper` scored its smoothing and
+    max accel on the bell the toolhead follows, every other shaper on the kernel sent to the motor.
+    The belt takes the same `2/ω_b²` off the second moment of what the toolhead does for any kernel.
+  - Its bed-spread derate was floored at 0.60 on a ±8-10% spread.
+  - `notch_filter_hz: 80` 26,600 (+35%): the notch was carved out of the resonance PSD in `modal.py`
+    and cascaded on the position command in `mechatronics.py` (the prefilter of finding M8).
+  - `toolhead_imu_active_damping` 25,000 (+27%): PSD scaled by `(ζ_base/ζ_eff)²` against an undamped
+    reference.
+  - `pin_rotor_ff` 22,300 (+13%): motor stiffness ×3.5.
+  - The Studio's "Load Kalico FOC Beta Stack" (single-zero flatness + LPV + pin-rotor + mode-space)
+    read 101,200 (5.1×), with three of its four features not in the firmware.
+- **Fix:** see [`physics/02_modal_adjoint_shaper.md` §4.3](physics/02_modal_adjoint_shaper.md).
+  - Every kernel scored on the motor side; PrintSim now reproduces Kalico's calibrator ratios
+    (`smooth_flatness` 1.32×, `_zvd` 0.66×, `_ei` 0.64× of `smooth_mzv`) to two decimals.
+  - `smooth_flatness_zvd` and `smooth_flatness_ei` added. Inverse-model smoothers are fitted on their
+    worst case over a ±12.3% belt-frequency spread and derated to ringing parity with the 5%
+    tolerance (`min(1, 0.05 / V_worst)`).
+  - Notch and IMU damping no longer change the recommended acceleration. Pin-rotor credits half the
+    motor compliance (×2.0), inside the bound of removing it all.
+  - `src/printsim/fea/kalico_features.py` records which features exist in the firmware; diagnostics,
+    catalogs (`kalico_features`) and the Studio label the rest "not built".
+- **Effect:** `smooth_flatness` 6,100; with LPV 19,100; `_zvd` 10,300; `_ei` 11,100; notch and IMU
+  19,700; pin-rotor 21,600; old stack 20,800. Stock shapers and the measured-machine shaper
+  benchmark are unchanged (no benchmark machine uses these features).
+- **Open:**
+  - The recommended acceleration ignores servo tracking error. In Kalico's simulator the
+    position-loop bandwidth moves usable acceleration more than the smoother does (25 / 50 / 100 Hz:
+    `smooth_mzv` 21,000 / 42,500 / 70,000, `smooth_flatness_zvd` 62,500 / 42,500 / 24,500). PrintSim
+    states the dependence but has no servo-tracking acceleration limit, and no model of feedforward
+    being unavailable on two motors.
+  - The notch's in-loop cost (belt-mode damping 0.13 → 0.07, coupled mode about −7%) is not modelled:
+    the servo is a fixed impedance (M8).
+  - The ±12.3% spread is a constant, not taken from the workspace FRF map.
+  - `mode_space_torque_ff` (not built) still cuts cross-coupling 35% and ballbar friction 45%
+    without a source.
 
 ---
 
@@ -1204,8 +1249,9 @@ voron_trident_300 the hard-coded J1 rotation contributes 30.2 of 57.0 µm/N whil
   it. Ballbar friction uses the X-rail value on both axes.
 - FOC model has an ideal current loop. Add an R/L or current-loop-bandwidth pole and voltage
   saturation so `servo_vel_bw_hz` cannot be set arbitrarily high for free.
-- The notch filter is cascaded on the position command; a TMC4671 biquad sits inside the
-  velocity/torque loop where its 36.8° lag costs phase margin.
+- The notch filter was cascaded on the position command; a TMC4671 biquad sits inside the
+  velocity/torque loop where its 36.8° lag costs phase margin. The cascade was removed 2026-11-30
+  (B-24); the in-loop cost is still not modelled.
 
 **Thermal / extrusion**
 - Cross or Carreau–Yasuda viscosity with a WLF/Arrhenius shift. A pure power law has no Newtonian

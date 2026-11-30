@@ -33,16 +33,23 @@ from printsim.fea.components import (
     belt_thermal_tension_delta_n,
     operating_belt,
 )
+from printsim.fea.kalico_features import (
+    IMU_ACTIVE_DAMPING_DELTA_ZETA,
+    LPV_RESIDUAL_SPREAD_FRACTION,
+    PIN_ROTOR_MOTOR_STIFFNESS_MULT,
+)
 from printsim.fea.klipper_shaper import (
     DEFAULT_SHAPER_DAMPING_RATIO,
+    EI_SHAPER_VIB_TOL,
+    INVERSE_MODEL_FREQ_SPREAD,
+    INVERSE_MODEL_SHAPER_NAMES,
     MAX_FREQ_HZ,
-    SHAPER_VIBRATION_REDUCTION,
     AxisShaperGraph,
-    apply_biquad_notch,
-    biquad_notch_params_from_db_q,
     calibrate_axis_shapers,
+    compute_step_response,
     estimate_psd_damping_ratio,
     estimate_shaper,
+    freq_spread_shifts,
     get_shaper_pulses,
     resolved_peak_fraction,
     synthesize_axis_psd,
@@ -64,6 +71,7 @@ from printsim.kinematics.solvers import (
 )
 from printsim.schema import (
     GANTRY_BRACKET_CATALOG,
+    PrinterSpec,
     get_material,
     resolve_belt,
     resolve_frame_feet,
@@ -241,13 +249,106 @@ def _shaper_dict(s: InputShaperRecommendation) -> dict:
     }
 
 
+def inverse_model_freq_spread(assembly: AssemblyModel | None) -> float:
+    """+/- belt-frequency spread an inverse-model smoother has to absorb on this machine.
+
+    `INVERSE_MODEL_FREQ_SPREAD` (the corner-to-centre shift of a 300 mm CoreXY, Kalico's calibrator
+    default), reduced to `LPV_RESIDUAL_SPREAD_FRACTION` of that when bed-map scheduling retunes the
+    smoother across the bed.
+    """
+    return INVERSE_MODEL_FREQ_SPREAD if assembly is None else inverse_model_freq_spread_for_spec(assembly.spec)
+
+
+def inverse_model_freq_spread_for_spec(spec: PrinterSpec) -> float:
+    """`inverse_model_freq_spread` from a spec alone."""
+    spread = INVERSE_MODEL_FREQ_SPREAD
+    if spec.kinematics.lpv_workspace_scheduling:
+        spread *= LPV_RESIDUAL_SPREAD_FRACTION
+    return spread
+
+
+def inverse_model_robustness_derate(
+    shaper_name: str,
+    shaper_freq_hz: float,
+    resonance_hz: float,
+    freq_spread: float,
+    damping_ratio: float = DEFAULT_SHAPER_DAMPING_RATIO,
+) -> tuple[float, float]:
+    """Return `(derate, worst_residual)` for an inverse-model smoother over a belt-frequency spread.
+
+    `worst_residual` is the kernel's residual vibration ratio at the worst point of
+    `resonance_hz * (1 +/- freq_spread)`. Ringing left after a move scales with residual times
+    acceleration, so the acceleration at which that worst case rings no more than a kernel meeting
+    Klipper's 5% tolerance (`EI_SHAPER_VIB_TOL`) is `tolerance / worst_residual` of the smoothing-
+    limited one. The double-zero and split-zero kernels stay under 5% over +/-12.3% and are not
+    derated; the single-zero kernel reaches about 15% and loses about two thirds. Kalico's own
+    calibrator goes further and rejects it (it retreats to its minimum frequency). The derate was
+    `max(0.60, ...)` on a narrower spread until 2026-11-30.
+    """
+    pulses = get_shaper_pulses(shaper_name, float(shaper_freq_hz), damping_ratio=damping_ratio)
+    test_freqs = [float(resonance_hz) * (1.0 + shift) for shift in freq_spread_shifts(freq_spread)]
+    worst = float(np.max(estimate_shaper(pulses, test_freqs, test_damping_ratio=damping_ratio)))
+    if worst <= EI_SHAPER_VIB_TOL:
+        return 1.0, worst
+    return EI_SHAPER_VIB_TOL / worst, worst
+
+
+def _show_active_damping_on_graph(
+    graph: AxisShaperGraph,
+    axis: str,
+    f_eff: float,
+    secondary_modes: list[tuple[float, float]],
+    zeta_fit: float,
+    zeta_eff: float,
+    zeta_secondary: float,
+    shaper_damping: float,
+) -> None:
+    """Redraw a fitted shaper graph with active damping on; the recommendation is left as fitted.
+
+    The peak is scaled by `(zeta_fit / zeta_eff)^2` (resonant amplitude goes as `1 / zeta`), so it
+    reads against the same 0-100 scale as the loop-off sweep.
+    """
+    attenuation = graph.shaped_psd / np.maximum(graph.raw_psd, 1e-12)
+    _, psd_damped = synthesize_axis_psd(
+        axis=axis,
+        primary_freq_hz=f_eff,
+        secondary_modes=secondary_modes,
+        damping_primary=zeta_eff,
+        damping_secondary=zeta_secondary,
+        freqs_hz=graph.freqs_hz,
+    )
+    psd_damped = psd_damped * (zeta_fit / zeta_eff) ** 2
+    graph.raw_psd = psd_damped
+    graph.shaped_psd = psd_damped * attenuation
+
+    f_p = max(float(f_eff), 5.0)
+    fine_freqs = np.arange(max(2.0, f_p * 0.5), min(MAX_FREQ_HZ, max(f_p * 1.6, f_p + 12.0)) + 0.05, 0.15)
+    _, fine_psd = synthesize_axis_psd(
+        axis=axis,
+        primary_freq_hz=f_eff,
+        secondary_modes=secondary_modes,
+        damping_primary=zeta_eff,
+        damping_secondary=zeta_secondary,
+        freqs_hz=fine_freqs,
+    )
+    graph.damping_ratio = estimate_psd_damping_ratio(fine_freqs, fine_psd)
+    if graph.step_response is not None:
+        graph.step_response = compute_step_response(
+            freq_hz=graph.peak_freq_hz,
+            damping_ratio=graph.damping_ratio,
+            shaper_name=graph.recommended_shaper,
+            shaper_freq_hz=graph.recommended_freq_hz,
+            shaper_damping_ratio=shaper_damping,
+        )
+
+
 def _foc_motor_stiffness_multiplier(assembly: AssemblyModel) -> float:
     """Closed-loop FOC motor-loop stiffness multiplier from pin_rotor_ff and AWD sync."""
     spec = assembly.spec
     kin = spec.kinematics
     if kin.drive_type not in ("foc_servo", "closed_loop_stepper"):
         return 1.0
-    mult = 3.5 if kin.pin_rotor_ff else 1.0
+    mult = PIN_ROTOR_MOTOR_STIFFNESS_MULT if kin.pin_rotor_ff else 1.0
     if spec.architecture == "corexy" and spec.gantry.drive_mode == "awd":
         if kin.awd_sync_mode == "position_equalizer":
             mult *= 1.12
@@ -658,146 +759,60 @@ def _recommend_shaper(
 
     delta_zeta_awd = _awd_sync_damping_delta(assembly) if assembly is not None else 0.0
     delta_zeta_active = (
-        0.07
+        IMU_ACTIVE_DAMPING_DELTA_ZETA
         if (is_foc and assembly is not None and assembly.spec.kinematics.toolhead_imu_active_damping)
         else 0.0
     )
-    zeta_eff = float(min(0.25, zeta_base + delta_zeta_awd + delta_zeta_active))
-    shaper_damping = float(min(0.25, DEFAULT_SHAPER_DAMPING_RATIO + delta_zeta_awd + delta_zeta_active))
+    # The shaper is fitted with the active-damping loop off; see the notes below.
+    zeta_fit = float(min(0.25, zeta_base + delta_zeta_awd))
+    zeta_eff = float(min(0.25, zeta_fit + delta_zeta_active))
+    shaper_damping = float(min(0.25, DEFAULT_SHAPER_DAMPING_RATIO + delta_zeta_awd))
 
-    kin = assembly.spec.kinematics if assembly is not None else None
-    notch_hz = kin.notch_filter_hz if (kin is not None and kin.notch_filter_hz is not None and kin.notch_filter_hz > 0.0) else None
-    is_flatness_corexy = (
-        assembly is not None
-        and assembly.spec.architecture == "corexy"
-        and shaper_choice.strip().lower() == "smooth_flatness"
+    # Every Kalico / FOC feature goes through the same calibration as a stock machine: the PSD an
+    # accelerometer sweep would measure, normalised to its peak, and the shaper fit on it.
+    #
+    # - TMC4671 BIQUAD_T notch (`notch_filter_hz`): no effect here. It sits inside the velocity loop
+    #   and is a loop-stability device. In Kalico's simulator it gave no corner-error benefit,
+    #   roughly halved belt-mode damping (0.13 to 0.07) and lowered the coupled mode about 7%. It
+    #   used to be carved out of this PSD, which raised the recommended acceleration by a third or
+    #   more; a notch in the servo does not remove the resonance from the toolhead.
+    # - Toolhead IMU active damping (not built): no effect on the recommended shaper or
+    #   acceleration. It used to scale the PSD down against an undamped reference, worth about +30
+    #   to +45%. The recommended acceleration is a corner-smoothing budget, which damping does not
+    #   change, and in Kalico's damping study doubling the belt-mode damping changed the error after
+    #   a move by a fraction of a micrometre. Fitting on the broadened peak instead would push the
+    #   calibrator to a wider shaper and halve the figure, which is not a real loss either. The
+    #   damping is shown on the graph (lower, broader peak and a faster-decaying step response).
+    # - Inverse-model smoothers: scored on their worst case over the belt-frequency spread.
+    inverse_model = shaper_choice.strip().upper() in INVERSE_MODEL_SHAPER_NAMES
+    spread = inverse_model_freq_spread(assembly) if inverse_model else None
+    graph = calibrate_axis_shapers(
+        axis=axis,
+        primary_freq_hz=f_eff,
+        secondary_modes=secondary_modes,
+        scv=scv_mm_s,
+        shaper_choice=shaper_choice,
+        damping_ratio=shaper_damping,
+        psd_damping_ratio=zeta_fit,
+        psd_damping_secondary=zeta_frame,
+        fast_diagnostic=fast_diagnostic,
+        inverse_model_freq_spread=spread,
+        shaper_firmware=assembly.spec.kinematics.shaper_firmware if assembly is not None else None,
     )
-    # Only use custom PSD path when active skyhook damping, notch filtering, or CoreXY
-    # workspace flatness blending requires raw-amplitude PSD scaling / unnormalized fit.
-    # AWD sync delta_zeta_awd flows through zeta_eff and shaper_damping cleanly without
-    # disabling normalize_psd (which would enable tie_w=0.02 and trigger a ZV->MZV cliff).
-    need_custom_psd = (delta_zeta_active > 0.0) or (notch_hz is not None) or is_flatness_corexy
-
-    corner_detune_freqs: tuple[float, float] | None = None
-    shaper_firmware = assembly.spec.kinematics.shaper_firmware if assembly is not None else None
-    if not need_custom_psd:
-        graph = calibrate_axis_shapers(
-            axis=axis,
-            primary_freq_hz=f_eff,
-            secondary_modes=secondary_modes,
-            scv=scv_mm_s,
-            shaper_choice=shaper_choice,
-            damping_ratio=shaper_damping,
-            psd_damping_ratio=zeta_eff,
-            psd_damping_secondary=zeta_frame,
-            fast_diagnostic=fast_diagnostic,
-            shaper_firmware=shaper_firmware,
-        )
-    else:
-        freqs, psd_base = synthesize_axis_psd(
-            axis=axis,
-            primary_freq_hz=f_eff,
-            secondary_modes=secondary_modes,
-            damping_primary=zeta_base,
-            damping_secondary=zeta_base,
-        )
-        _, psd = synthesize_axis_psd(
-            axis=axis,
-            primary_freq_hz=f_eff,
-            secondary_modes=secondary_modes,
-            damping_primary=zeta_eff,
-            damping_secondary=zeta_eff,
-        )
-
-        # Measure damping ratio on fine pre-notch grid so notch dip does not distort half-power BW
-        f_p = max(float(f_eff), 5.0)
-        fine_lo = max(2.0, f_p * 0.5)
-        fine_hi = min(MAX_FREQ_HZ, max(f_p * 1.6, f_p + 12.0))
-        fine_freqs = np.arange(fine_lo, fine_hi + 0.05, 0.15, dtype=float)
-        _, fine_psd = synthesize_axis_psd(
-            axis=axis,
-            primary_freq_hz=f_eff,
-            secondary_modes=secondary_modes,
-            damping_primary=zeta_eff,
-            damping_secondary=zeta_eff,
-            freqs_hz=fine_freqs,
-        )
-        measured_zeta_pre_notch = estimate_psd_damping_ratio(fine_freqs, fine_psd)
-
-        if is_flatness_corexy and assembly is not None and kin is not None:
-            is_awd = assembly.spec.gantry.drive_mode == "awd"
-            base_spread = 0.06 if is_awd else 0.18
-            spread = base_spread * (0.15 if kin.lpv_workspace_scheduling else 1.0)
-            f_lo = max(10.0, f_eff * (1.0 - 0.55 * spread))
-            f_hi = min(215.0, f_eff * (1.0 + 0.45 * spread))
-            corner_detune_freqs = (f_lo, f_hi)
-            _, psd_lo = synthesize_axis_psd(
-                axis=axis,
-                primary_freq_hz=f_lo,
-                secondary_modes=secondary_modes,
-                damping_primary=zeta_eff,
-                damping_secondary=zeta_eff,
-            )
-            _, psd_hi = synthesize_axis_psd(
-                axis=axis,
-                primary_freq_hz=f_hi,
-                secondary_modes=secondary_modes,
-                damping_primary=zeta_eff,
-                damping_secondary=zeta_eff,
-            )
-            psd = 0.50 * psd + 0.25 * psd_lo + 0.25 * psd_hi
-            pk_blend = float(np.max(psd))
-            if pk_blend > 0.0:
-                psd *= 100.0 / pk_blend
-
-        # Physical resonance PSD flattening from active skyhook damping (|H|^2 ~ 1 / zeta^2)
-        if delta_zeta_active > 0.0 and zeta_base > 0.0:
-            psd *= (zeta_base / zeta_eff) ** 2
-
-        # TMC4671 BIQUAD_T depth-limited notch carving out resonance peak on Klipper PSD graph
-        if notch_hz is not None and kin is not None:
-            zz, zp, _ = biquad_notch_params_from_db_q(kin.notch_depth_db, kin.notch_q)
-            psd *= apply_biquad_notch(freqs, notch_hz, zeta_zero=zz, zeta_pole=zp) ** 2
-
-        normalize_flag = not ((delta_zeta_active > 0.0) or (notch_hz is not None))
-        ref_v_th = 100.0 / SHAPER_VIBRATION_REDUCTION
-        ref_all_vib = max(float(np.sum(np.maximum(psd_base - ref_v_th, 0.0))), 1e-12)
-        graph = calibrate_axis_shapers(
-            axis=axis,
-            primary_freq_hz=f_eff,
-            secondary_modes=secondary_modes,
-            scv=scv_mm_s,
-            shaper_choice=shaper_choice,
-            damping_ratio=shaper_damping,
-            freqs_hz=freqs,
-            raw_psd=psd,
-            psd_damping_ratio=zeta_eff,
-            normalize_psd=normalize_flag,
-            ref_peak=100.0,
-            ref_all_vibrations=ref_all_vib,
-            measured_damping_override=measured_zeta_pre_notch,
-            fast_diagnostic=fast_diagnostic,
-            shaper_firmware=shaper_firmware,
-            ref_raw_psd=None if normalize_flag else psd_base,
-        )
 
     shaper = graph.recommended_shaper
     max_accel = graph.recommended_max_accel_mm_s2
 
-    if (
-        is_flatness_corexy
-        and kin is not None
-        and not kin.lpv_workspace_scheduling
-        and corner_detune_freqs is not None
-        and shaper == "SMOOTH_FLATNESS"
-    ):
-        sh_flat = get_shaper_pulses("SMOOTH_FLATNESS", graph.recommended_freq_hz, damping_ratio=shaper_damping)
-        v_corner_pct = float(
-            np.max(estimate_shaper(sh_flat, list(corner_detune_freqs), test_damping_ratio=shaper_damping))
-        ) * 100.0
-        derate = max(0.60, 1.0 - max(0.0, v_corner_pct - 5.0) * 0.02)
-        max_accel = float(round((max_accel * derate) / 100.0) * 100.0)
-        graph.recommended_max_accel_mm_s2 = max_accel
+    if delta_zeta_active > 0.0:
+        _show_active_damping_on_graph(graph, axis, f_eff, secondary_modes, zeta_fit, zeta_eff, zeta_frame, shaper_damping)
+
+    if inverse_model and spread is not None and shaper in INVERSE_MODEL_SHAPER_NAMES:
+        derate, _ = inverse_model_robustness_derate(
+            shaper, graph.recommended_freq_hz, f_eff, spread, damping_ratio=shaper_damping
+        )
+        if derate < 1.0:
+            max_accel = float(round((max_accel * derate) / 100.0) * 100.0)
+            graph.recommended_max_accel_mm_s2 = max_accel
 
     # Estimate residual ringing risk (0 = crisp, >1 = visible ghosting)
     ringing_ratio = configured_accel / max(max_accel, 100.0)
