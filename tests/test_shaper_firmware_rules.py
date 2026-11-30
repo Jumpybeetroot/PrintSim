@@ -168,6 +168,14 @@ KALICO_REFERENCE = {
                  {"KALICO_SMOOTH_MZV": (158.4, 0.0239), "KALICO_SMOOTH_ZV": (24.8, 0.0741)}),
     "low30": ((30.0, 0.06, ()), None, "KALICO_SMOOTH_ZV", 3300,
               {"KALICO_SMOOTH_ZV": (30.4, 0.2562), "KALICO_SMOOTH_MZV": (30.0, 0.0034)}),
+    # Stiff-machine peaks (dderg's VT 300 AWD reads Y ~126 / X ~178 Hz). smooth_zv's fit sits at the
+    # bottom of the grid on both in Kalico's own code too: it is Kalico's behaviour, not a port fault
+    "clean125": ((125.0, 0.05, ()), None, "KALICO_SMOOTH_MZV", 43700,
+                 {"KALICO_SMOOTH_MZV": (123.8, 0.0202), "KALICO_SMOOTH_ZV": (20.8, 0.1956),
+                  "KALICO_SMOOTH_EI": (127.0, 0.0039)}),
+    "clean178": ((178.0, 0.05, ()), None, "KALICO_SMOOTH_MZV", 88400,
+                 {"KALICO_SMOOTH_MZV": (176.2, 0.0333), "KALICO_SMOOTH_ZV": (27.0, 0.0473),
+                  "KALICO_SMOOTH_EI": (180.6, 0.0050)}),
 }
 
 
@@ -185,6 +193,32 @@ def test_kalico_port_matches_kalico_find_best_shaper(case) -> None:
         tol_f, tol_v = (0.05, 0.0005) if name in KALICO_SMOOTHER_NAMES else (0.3, 0.02)
         assert by[name].freq_hz == pytest.approx(freq, abs=tol_f), name
         assert by[name].vibrations_pct == pytest.approx(vib, abs=tol_v), name
+
+
+def test_kalico_smooth_zv_low_pass_fit_matches_kalico_at_high_scv() -> None:
+    """smooth_zv at ~20 Hz with max accel 0 on a stiff peak is what Kalico itself prints.
+
+    Kalico b24155fd ``find_best_shaper`` on this PSD with ``square_corner_velocity`` 50 (dderg's row):
+    smooth_zv 20.8 Hz / 0.1822 % / max accel 0, smooth_mzv 124.8 Hz / 0.0206 % / 26400, pick smooth_mzv.
+    ``fit_shaper`` takes the lowest score within 1.2x or +0.75 pp of the least vibration. At 18 Hz the
+    smoother filters the whole 126 Hz peak away (0 %); its best frequency near the peak (126.6 Hz) leaves
+    1.58 %, outside that window, so the lowest score inside it is at 20.8 Hz. Max accel is 0 because the
+    scv term alone already exceeds Kalico's 0.12 mm target smoothing (``find_max_accel`` bisects from
+    0.01 mm/s^2 and returns 0 when even that fails).
+    """
+    f, p = synthesize_axis_psd("x", 126.0, damping_primary=0.05)
+    g = calibrate_axis_shapers(
+        "X", float(f[int(np.argmax(p))]), freqs_hz=f, raw_psd=p, scv=50.0,
+        shaper_firmware="kalico", include_zv_readiness=False,
+    )
+    by = {c.name: c for c in g.candidates}
+    assert g.recommended_shaper == "KALICO_SMOOTH_MZV"
+    assert g.recommended_max_accel_mm_s2 == 26400
+    zv = by["KALICO_SMOOTH_ZV"]
+    assert zv.freq_hz == pytest.approx(20.8, abs=0.05)
+    assert zv.vibrations_pct == pytest.approx(0.1822, abs=0.0005)
+    assert zv.max_accel_mm_s2 == 0.0
+    assert by["KALICO_SMOOTH_MZV"].freq_hz == pytest.approx(124.8, abs=0.05)
 
 
 def test_kalico_walks_smoothers_first_whatever_order_it_is_given() -> None:
