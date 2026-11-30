@@ -8,7 +8,7 @@ import {
   PrinterSpecData,
   StepResponseData,
 } from "../types";
-import { shaperFirmwareLabel } from "../constants/printerLabels";
+import { shaperConfigName, shaperDisplayName, shaperFirmwareLabel } from "../constants/printerLabels";
 import { ZvReadinessNote } from "./ZvReadinessNote";
 
 export interface KlipperShaperPsdCardProps {
@@ -40,6 +40,90 @@ interface VfaMarker {
 
 const DEFAULT_SHAPER_DAMPING = 0.1;
 const EI_VIB_TOL = 0.05;
+
+/**
+ * Kalico main `shaper_defs.INPUT_SMOOTHERS`: polynomial coefficients (highest power first, in
+ * `x = tau / t_sm`) and `t_sm * f`. Same table as `_KALICO_SMOOTHERS` in `fea/klipper_shaper.py`.
+ */
+const KALICO_SMOOTHER_DEFS: Record<string, { coeffs: number[]; tSmFactor: number }> = {
+  KALICO_SMOOTH_ZV: {
+    coeffs: [-118.4265334338076, 5.861885495127615, 29.52796003014231, -1.465471373781904, 0.01966833207740377],
+    tSmFactor: 0.8025,
+  },
+  KALICO_SMOOTH_MZV: {
+    coeffs: [
+      -1906.717580206364, 125.8892756660212, 698.0200035767849, -37.75923018121473, -62.18762409216703,
+      1.57172781617736, 1.713117990217123,
+    ],
+    tSmFactor: 0.95625,
+  },
+  KALICO_SMOOTH_EI: {
+    coeffs: [
+      -1797.048868963208, 120.5310596109878, 669.6653197989012, -35.71975707450795, -62.49388325512682,
+      1.396748042940248, 1.848276903900512,
+    ],
+    tSmFactor: 1.06625,
+  },
+  KALICO_SMOOTH_2HUMP_EI: {
+    coeffs: [
+      -22525.88434486782, 2524.826047114184, 10554.22832043971, -1051.778387878068, -1475.914693073253,
+      121.2177946817349, 57.95603221424528, -4.018706414213658, 0.8375784787864095,
+    ],
+    tSmFactor: 1.14875,
+  },
+  KALICO_SMOOTH_ZVD_EI: {
+    coeffs: [
+      -18835.07746719777, 1914.349309746547, 8786.608981369287, -807.3061869131075, -1209.429748155012,
+      96.48879052981883, 43.1595785340444, -3.577268915175282, 1.083220648523371,
+    ],
+    tSmFactor: 1.475,
+  },
+  KALICO_SMOOTH_SI: {
+    coeffs: [
+      -6186.76006449789, 1206.747198930197, 2579.985143622855, -476.8554763069169, -295.546608490564,
+      52.69679971161049, 4.234582468800491, -2.226157642004671, 1.267781046297883,
+    ],
+    tSmFactor: 1.245,
+  },
+};
+
+/** A shaper name that may wrap after its underscores (`smooth_2hump_ei`) in a narrow table cell. */
+function breakAtUnderscores(name: string): React.ReactNode {
+  const parts = name.split("_");
+  return parts.map((part, i) => (
+    <React.Fragment key={i}>
+      {part}
+      {i < parts.length - 1 && (
+        <>
+          _<wbr />
+        </>
+      )}
+    </React.Fragment>
+  ));
+}
+
+/** A Kalico smoother as 65 Simpson-weighted pulses over `[0, t_sm]` (`kalico_smoother_pulses`). */
+function kalicoSmootherPulses(
+  key: string,
+  shaperFreqHz: number,
+  nTaps: number = 65
+): { amps: number[]; timesSec: number[] } | null {
+  const def = KALICO_SMOOTHER_DEFS[key];
+  if (!def) return null;
+  const tSm = def.tSmFactor / shaperFreqHz;
+  const amps: number[] = [];
+  const timesSec: number[] = [];
+  for (let i = 0; i < nTaps; i++) {
+    const x = -0.5 + i / (nTaps - 1);
+    // w(x) = sum_k coeffs[n-1-k] x^k: Horner from the highest power, which is coeffs[0]
+    let w = 0;
+    for (const c of def.coeffs) w = w * x + c;
+    const simpson = i === 0 || i === nTaps - 1 ? 1 : i % 2 === 1 ? 4 : 2;
+    amps.push(Math.max(w, 0) * simpson);
+    timesSec.push((x + 0.5) * tSm);
+  }
+  return { amps, timesSec };
+}
 
 function resolveBeltPitchMm(spec?: PrinterSpecData): number {
   const explicit = spec?.gantry.belt.pitch_mm;
@@ -111,6 +195,11 @@ function getKlipperShaperPulses(
   } else if (key === "ZVDD") {
     rawAmps = [1, 3 * k, 3 * k * k, k * k * k];
     timesSec = [0, 0.5 * tD, tD, 1.5 * tD];
+  } else if (key in KALICO_SMOOTHER_DEFS) {
+    const smoother = kalicoSmootherPulses(key, shaperFreqHz);
+    if (!smoother) return null;
+    rawAmps = smoother.amps;
+    timesSec = smoother.timesSec;
   } else {
     return null;
   }
@@ -336,7 +425,7 @@ function computeStepSvgData(
     settleUnshapedMs,
     settleShapedMs,
     bandWorstOvershootPct,
-    shaperLabel: `${shaperName} @ ${shaperFreq.toFixed(1)} Hz`,
+    shaperLabel: `${shaperDisplayName(shaperName)} @ ${shaperFreq.toFixed(1)} Hz`,
   };
 }
 
@@ -391,9 +480,9 @@ function buildKlipperPrinterCfg(
     }
   }
 
-  const shaperX = (graphs.x.recommended_shaper || "mzv").toLowerCase();
+  const shaperX = shaperConfigName(graphs.x.recommended_shaper || "mzv");
   const freqX = graphs.x.recommended_freq_hz.toFixed(1);
-  const shaperY = (graphs.y.recommended_shaper || "mzv").toLowerCase();
+  const shaperY = shaperConfigName(graphs.y.recommended_shaper || "mzv");
   const freqY = graphs.y.recommended_freq_hz.toFixed(1);
 
   const rawRunCurrent =
@@ -909,7 +998,7 @@ const PsdSvgChart: React.FC<{
       fontWeight="700"
       textAnchor={svgData.markerLabelRight ? "start" : "end"}
     >
-      {markerName} @ {svgData.markerFreq.toFixed(1)} Hz
+      {shaperDisplayName(markerName)} @ {svgData.markerFreq.toFixed(1)} Hz
     </text>
   </svg>
 );
@@ -1343,14 +1432,14 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
  aria-pressed={axis === "x"}
           style={{ padding: "5px 6px" }}
           onClick={() => setAxis("x")}
-          title={`X Axis: ${graphs.x.recommended_shaper} @ ${graphs.x.recommended_freq_hz.toFixed(1)} Hz · ≤${Math.round(graphs.x.recommended_max_accel_mm_s2).toLocaleString()} mm/s²`}
+          title={`X Axis: ${shaperDisplayName(graphs.x.recommended_shaper)} @ ${graphs.x.recommended_freq_hz.toFixed(1)} Hz · ≤${Math.round(graphs.x.recommended_max_accel_mm_s2).toLocaleString()} mm/s²`}
         >
           <span className="psd-axis-top">
             <strong>X Axis</strong>
             <span className="psd-axis-peak">{graphs.x.peak_freq_hz.toFixed(0)} Hz</span>
           </span>
           <span className="psd-axis-rec" style={{ fontSize: 11 }}>
-            {graphs.x.recommended_shaper} {graphs.x.recommended_freq_hz.toFixed(0)}Hz
+            {shaperDisplayName(graphs.x.recommended_shaper)} {graphs.x.recommended_freq_hz.toFixed(0)}Hz
           </span>
         </button>
 
@@ -1360,14 +1449,14 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
  aria-pressed={axis === "y"}
           style={{ padding: "5px 6px" }}
           onClick={() => setAxis("y")}
-          title={`Y Axis: ${graphs.y.recommended_shaper} @ ${graphs.y.recommended_freq_hz.toFixed(1)} Hz · ≤${Math.round(graphs.y.recommended_max_accel_mm_s2).toLocaleString()} mm/s²`}
+          title={`Y Axis: ${shaperDisplayName(graphs.y.recommended_shaper)} @ ${graphs.y.recommended_freq_hz.toFixed(1)} Hz · ≤${Math.round(graphs.y.recommended_max_accel_mm_s2).toLocaleString()} mm/s²`}
         >
           <span className="psd-axis-top">
             <strong>Y Axis</strong>
             <span className="psd-axis-peak">{graphs.y.peak_freq_hz.toFixed(0)} Hz</span>
           </span>
           <span className="psd-axis-rec" style={{ fontSize: 11 }}>
-            {graphs.y.recommended_shaper} {graphs.y.recommended_freq_hz.toFixed(0)}Hz
+            {shaperDisplayName(graphs.y.recommended_shaper)} {graphs.y.recommended_freq_hz.toFixed(0)}Hz
           </span>
         </button>
 
@@ -1400,19 +1489,21 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
               const call = graphs[ax].close_call;
               if (!call) return null;
               const margin = call.margin_pct.toFixed(0);
+              const selected = shaperDisplayName(call.selected_shaper);
+              const other = shaperDisplayName(call.other_shaper);
               const outcome =
                 call.test === "zv_vibration"
                   ? call.relation === "displaced"
-                    ? `led, but current Klipper hands ZV's pick to ${call.selected_shaper} when ${call.selected_shaper} leaves 10% less vibration, and ${call.selected_shaper} did so with ${margin}% to spare`
+                    ? `led, but current Klipper hands ZV's pick to ${selected} when ${selected} leaves 10% less vibration, and ${selected} did so with ${margin}% to spare`
                     : `was ${margin}% short of leaving 10% less vibration than ZV, which is when current Klipper hands ZV's pick over`
                   : call.relation === "displaced"
                     ? `missed ${graphs[ax].shaper_firmware === "kalico" ? "Kalico" : "Klipper"}'s cut by ${margin}%`
                     : `came within ${margin}% of replacing it`;
               return (
                 <div key={ax}>
-                  <strong>{ax.toUpperCase()} close call:</strong> {call.selected_shaper} ≤
+                  <strong>{ax.toUpperCase()} close call:</strong> {selected} ≤
                   {Math.round(call.selected_max_accel_mm_s2).toLocaleString()} mm/s²;{" "}
-                  {call.other_shaper} (≤{Math.round(call.other_max_accel_mm_s2).toLocaleString()}{" "}
+                  {other} (≤{Math.round(call.other_max_accel_mm_s2).toLocaleString()}{" "}
                   mm/s², {call.other_vibrations_pct.toFixed(2)}% residual) {outcome}.
                 </div>
               );
@@ -1561,7 +1652,7 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
                   <span className="psd-swatch shaped" /> Shaped
                 </span>
                 <span className="psd-legend-item">
-                  <span className="psd-swatch att" /> V(f) {activeCandidate?.name ?? ""}
+                  <span className="psd-swatch att" /> V(f) {shaperDisplayName(activeCandidate?.name ?? "")}
                 </span>
                 {currentGhost && (
                   <span className="psd-legend-item">
@@ -1600,7 +1691,7 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
                 <div className="psd-adxl-diag-col">
                   <span className="psd-adxl-diag-lbl">Carriage ADXL</span>
                   <strong>
-                    {axisDiag.carriage_recommended_shaper} @{" "}
+                    {shaperDisplayName(axisDiag.carriage_recommended_shaper)} @{" "}
                     {axisDiag.carriage_recommended_freq_hz.toFixed(1)} Hz
                   </strong>
                   <span className="psd-adxl-diag-sub">
@@ -1611,7 +1702,7 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
                 <div className="psd-adxl-diag-col">
                   <span className="psd-adxl-diag-lbl">Nozzle Tip (Printed)</span>
                   <strong>
-                    {axisDiag.nozzle_recommended_shaper} @{" "}
+                    {shaperDisplayName(axisDiag.nozzle_recommended_shaper)} @{" "}
                     {axisDiag.nozzle_recommended_freq_hz.toFixed(1)} Hz
                   </strong>
                   <span className="psd-adxl-diag-sub">
@@ -1630,7 +1721,7 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
                   <span className="psd-swatch step-raw" /> Unshaped
                 </span>
                 <span className="psd-legend-item">
-                  <span className="psd-swatch shaped" /> Shaped ({activeCandidate?.name ?? singleGraph.recommended_shaper})
+                  <span className="psd-swatch shaped" /> Shaped ({shaperDisplayName(activeCandidate?.name ?? singleGraph.recommended_shaper)})
                 </span>
                 {bandDeltaHz > 0 && (
                   <span className="psd-legend-item">
@@ -1704,11 +1795,11 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
                         key={c.name}
                         className={`psd-row ${isSelected ? "selected" : ""} ${isRec ? "recommended" : ""}`}
                         onClick={() => setSelectedShaperName(c.name)}
-                        title={`Click to preview ${c.name} attenuation V(f) curve on chart`}
+                        title={`Click to preview ${shaperDisplayName(c.name)} attenuation V(f) curve on chart`}
                       >
                         <td>
                           <span className="psd-shaper-cell">
-                            <strong>{c.name}</strong>
+                            <strong>{breakAtUnderscores(shaperDisplayName(c.name))}</strong>
                             {isRec && <span className="psd-rec-badge">REC</span>}
                           </span>
                         </td>
@@ -1791,7 +1882,7 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
                       fontVariantNumeric: "tabular-nums",
                     }}
                   >
-                    {g.recommended_shaper} @ {g.recommended_freq_hz.toFixed(1)} Hz
+                    {shaperDisplayName(g.recommended_shaper)} @ {g.recommended_freq_hz.toFixed(1)} Hz
                   </div>
                   <div className="kpi-sub" style={{ display: "flex", justifyContent: "space-between", gap: 4 }}>
                     <span>≤{Math.round(g.recommended_max_accel_mm_s2).toLocaleString()}</span>

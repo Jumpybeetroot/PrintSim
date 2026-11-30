@@ -263,7 +263,11 @@ def calibrate_adxl_cmd(
     fit: bool = typer.Option(False, "--fit", help="Auto-fit belt pretension and rail/joint stiffness knobs to match measured peaks"),
     json_out: bool = typer.Option(False, "--json", help="Emit machine-readable JSON calibration report"),
 ) -> None:
-    """Compare real Klipper ADXL345 / Shake&Tune CSV measurements against PrintSim modal FEA."""
+    """Compare real Klipper ADXL345 / Shake&Tune CSV measurements against PrintSim modal FEA.
+
+    CSVs are read as SHAPER_CALIBRATE reads them: psd_xyz, divided by frequency unless the file
+    already carries shaper columns.
+    """
     if x_csv is None and y_csv is None:
         raise typer.BadParameter("Provide at least one measured CSV (--x-csv and/or --y-csv).")
 
@@ -2085,6 +2089,7 @@ def shaper_benchmark_cmd(
 ) -> None:
     """Test PrintSim against the curated suite of known real machines with shaper data."""
     from printsim.kb.shaper_benchmarks import (
+        PICK_RULE_SHAPER_FIRMWARE,
         compare_benchmark_reports,
         gold_readiness,
         load_shaper_benchmarks,
@@ -2208,7 +2213,7 @@ def shaper_benchmark_cmd(
     s_gold = rep["summary"]["gold"]
     if s_gold["machines_evaluated"] > 0:
         # rows whose firmware rule is known were evaluated under it, so these compare like with like
-        known = [v for k, v in s_gold["type_agreement"].items() if k in ("klipper_pre_2025_10", "klipper_post_2025_10", "kalico")]
+        known = [v for k, v in s_gold["type_agreement"].items() if k in PICK_RULE_SHAPER_FIRMWARE]
         agree = {"axes": sum(v["axes"] for v in known), "matching": sum(v["matching"] for v in known)}
         summary_lines.append(
             f"Gold Standard ({s_gold['machines_evaluated']} machines): "
@@ -2229,6 +2234,21 @@ def shaper_benchmark_cmd(
                 for kind, v in by_ev.items()
                 if v["axes_evaluated"]
             )
+        )
+    type_rec = rep["summary"].get("type_agreement") or {}
+    if type_rec:
+        summary_lines.append(
+            "Recommended shaper, like for like: "
+            + " | ".join(f"{rule} {v['matching']}/{v['axes']}" for rule, v in type_rec.items())
+        )
+    type_all = rep["summary"].get("type_agreement_all_rows") or {}
+    if type_all.get("axes"):
+        own = type_all["own_rule"]
+        per_fw = " | ".join(f"{fw} {v['matching']}" for fw, v in type_all["by_firmware"].items())
+        summary_lines.append(
+            f"Shaper type, all {type_all['axes']} named axes ({type_all['recommended_axes']} recorded "
+            f"recommendations): each row's own rule {own['matching']}/{own['axes']} | every axis under "
+            f"{per_fw}"
         )
     if sw_eval > 0:
         summary_lines.append(
