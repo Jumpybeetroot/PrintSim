@@ -606,7 +606,14 @@ def _recommend_shaper(
         # mesh shear and idler shafts, each with its cited loss factor (fea/modal_damping.py). Low
         # tension slackening and transverse whip come from NonlinearBeltDriveSpec (nl_zeta_delta).
         ret_t = belt.tooth_modulus_retention(t_ch)
-        zeta_belt_mat = belt_damping_breakdown(belt, details, chamber_temp_c=t_ch).damping_ratio
+        # Linear coupled drive-mode frequency (structure + 2-DOF drive in series): the frequency at
+        # which a frequency-proportional (Kelvin-Voigt) cord loss factor is evaluated.
+        f_drive_lin_hz = 1.0 / (
+            2.0 * math.pi * math.sqrt(max(m_eff * (c_struct + float(sol["c_drive_n_inv"])), 1e-15))
+        )
+        zeta_belt_mat = belt_damping_breakdown(
+            belt, details, chamber_temp_c=t_ch, freq_hz=f_drive_lin_hz
+        ).damping_ratio
         zeta_belt_lin = zeta_belt_mat
         # ASSUMED (no source): stepper/servo electromagnetic damping of the drive mode.
         zeta_motor_lin = 0.080 if is_foc else 0.050
@@ -632,9 +639,6 @@ def _recommend_shaper(
             + (shares_lin["motor"] / 100.0) * zeta_motor_lin
             + (shares_lin["bracket"] / 100.0)
             * bracket_damping_ratio(get_material(spec.gantry.bracket_material), t_ch)
-        )
-        f_drive_lin_hz = 1.0 / (
-            2.0 * math.pi * math.sqrt(max(m_eff * (c_struct + float(sol["c_drive_n_inv"])), 1e-15))
         )
         zeta_friction = coulomb_friction_damping_ratio(f_rail_n, m_eff, f_drive_lin_hz, zeta_other_lin)
 

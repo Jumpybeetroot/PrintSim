@@ -182,6 +182,49 @@ def test_belt_breakdown_series_shares() -> None:
     assert out.energy_share[cord_key] == pytest.approx(c["cord"] / sum(c.values()), rel=1e-12)
 
 
+def test_fiberglass_cord_loss_factor_is_proportional_to_frequency(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kelvin-Voigt cord: eta(f) = 2 pi f c_A / EA is linear through the origin and equals its
+    reference value at 100 Hz (Cepon, Manin & Boltezar 2011: 0.085, next to the constant 0.088)."""
+    import printsim.fea.modal_damping as md
+
+    lf = LOSS_FACTOR_TABLE["belt_cord_fiberglass"]
+    assert lf.f_ref_hz == 100.0
+    # Poly-V per-rib values: EA 30,400 N, c_A 4.1 N s
+    assert lf.eta_f_ref == pytest.approx(2.0 * np.pi * 100.0 * 4.1 / 30_400.0, abs=5e-4)
+    monkeypatch.setattr(md, "FREQUENCY_PROPORTIONAL_BELT_CORD_LOSS", True)
+    freqs = np.array([20.0, 40.0, 100.0, 150.0, 300.0])
+    etas = np.array([md.belt_cord_loss_factor("belt_cord_fiberglass", 25.0, f) for f in freqs])
+    assert etas / freqs == pytest.approx(np.full(freqs.size, lf.eta_f_ref / 100.0), rel=1e-12)
+    assert md.belt_cord_loss_factor("belt_cord_fiberglass", 25.0, 100.0) == pytest.approx(lf.eta_f_ref, rel=1e-12)
+    assert abs(lf.eta_f_ref - lf.eta) < 0.005  # within 0.003 of the constant it replaces at 100 Hz
+    # No frequency, or entries without a Kelvin-Voigt value: the constant table
+    assert md.belt_cord_loss_factor("belt_cord_fiberglass", 25.0, None) == lf.eta
+    assert md.belt_cord_loss_factor("belt_cord_aramid", 25.0, 40.0) == LOSS_FACTOR_TABLE["belt_cord_aramid"].eta
+
+
+def test_frequency_proportional_belt_loss_off_is_bit_identical(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With the switch off, passing the drive-mode frequency changes nothing; on, the cord term scales."""
+    import printsim.fea.modal_damping as md
+    from printsim.fea.components import operating_belt
+    from printsim.kinematics.solvers import compute_drive_stiffness_details_n_per_m
+
+    asm = build_assembly(PrinterSpec.from_yaml(EXAMPLES / "corexy_voron_style.yaml"))
+    det = compute_drive_stiffness_details_n_per_m(asm, "X")
+    belt = operating_belt(asm.spec)
+    assert belt.core == "fiberglass"
+    monkeypatch.setattr(md, "FREQUENCY_PROPORTIONAL_BELT_CORD_LOSS", False)
+    ref = belt_damping_breakdown(belt, det)
+    for f in (40.0, 100.0, 150.0):
+        assert belt_damping_breakdown(belt, det, freq_hz=f).loss_factor == ref.loss_factor
+    monkeypatch.setattr(md, "FREQUENCY_PROPORTIONAL_BELT_CORD_LOSS", True)
+    lo = belt_damping_breakdown(belt, det, freq_hz=40.0)
+    hi = belt_damping_breakdown(belt, det, freq_hz=150.0)
+    assert lo.loss_factor < ref.loss_factor < hi.loss_factor
+    assert hi.component_loss_factor["belt_cord_fiberglass"] == pytest.approx(
+        1.5 * LOSS_FACTOR_TABLE["belt_cord_fiberglass"].eta_f_ref, rel=1e-12
+    )
+
+
 def test_every_table_entry_has_a_basis_and_source() -> None:
     assert LOSS_FACTOR_TABLE, "loss factor table is empty"
     for row in loss_factor_audit():
