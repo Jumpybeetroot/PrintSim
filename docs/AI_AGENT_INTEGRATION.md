@@ -240,7 +240,7 @@ if call:
 **Which firmware's pick.** `kinematics.shaper_firmware` selects whose automatic choice is reproduced:
 - `"klipper"` (default): Klipper since commit c339bb0c (on master 2025-11-21). It hands ZV's recommendation to any shaper that leaves 10 % less vibration, so it almost never recommends ZV.
 - `"klipper_legacy"`: Klipper before that change.
-- `"kalico"`: Kalico main's own list: its six polynomial smoothers first, then MZV / EI / 2HUMP_EI (Kalico's EI definitions), no plain ZV. On a clean peak it recommends `KALICO_SMOOTH_MZV`, which Kalico's config calls `smooth_mzv` (`kalico_config_shaper_name`). An explicit `shaper_names` list is Kalico's whole pool, as `SHAPER_CALIBRATE SHAPERS=...` is.
+- `"kalico"`: Kalico main's own list: its six polynomial smoothers first, then MZV / EI / 2HUMP_EI (Kalico's EI definitions), no plain ZV. On a clean peak it recommends `KALICO_SMOOTH_MZV`, which Kalico's config calls `smooth_mzv` (`kalico_config_shaper_name`). An explicit `shaper_names` list is Kalico's whole pool, as `SHAPER_CALIBRATE SHAPERS=...` is. This is Kalico from 2026-11-02 on; before that Kalico ran Klipper's legacy calibration, so for an older Kalico install use `"klipper_legacy"` (the shaper benchmark does this for Kalico rows dated earlier).
 
 `shaper_graphs.{x,y}.shaper_firmware` echoes the rule. A close call's `test` is `"score"` (the 20 % / 5 % + 10 % rule) or `"zv_vibration"` (the ZV hand-over).
 
@@ -405,7 +405,7 @@ uv run printsim studio-state --json                          # -> scene_state, s
 uv run printsim cad preview --asset toolheads/my_toolhead -o /tmp/my_toolhead_sheet.png
 uv run printsim cad parts toolheads/my_toolhead --json
 
-# 2f. Accuracy against the 44 measured machines and 19 controlled sweeps as a pass/fail verdict (exit 1
+# 2f. Accuracy against the 46 measured machines and 21 controlled sweeps as a pass/fail verdict (exit 1
 #     if overall MAPE rose > 0.3 pp, a controlled sweep stopped matching direction, or the gold-standard
 #     machines' MAPE rose > 0.3 pp). The JSON also scores the shaper type: `summary.type_agreement`
 #     (recorded recommendations, by firmware rule) and `summary.type_agreement_all_rows` (every named
