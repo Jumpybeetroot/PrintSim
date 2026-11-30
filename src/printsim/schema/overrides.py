@@ -2671,7 +2671,10 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
             ),
             caveat=(
                 "Solver & shaper math are exact for the assembled model; real print ringing inherits upstream "
-                "structural/belt estimates." + solver_kalico_caveat
+                "structural/belt estimates. The simulated shaper graph adds one calibrated stand-in for the "
+                "content measured graphs show above the main resonance (a mode at 1.4x, 15 % as tall; FE "
+                "secondaries capped at 25 %), the same for every machine, so a machine whose real graph is "
+                "clean reads MZV where Klipper's pre-2025-11 rule would pick ZV." + solver_kalico_caveat
             ),
         ),
     ]
