@@ -33,6 +33,7 @@ from .components import (
 )
 from .klipper_shaper import (
     ADVANCED_SHAPER_NAMES,
+    KALICO_SMOOTHER_NAMES,
     SHAPER_NAMES,
     AxisShaperGraph,
     ShaperCandidate,
@@ -131,6 +132,7 @@ __all__ = [
     "iwan_joint_damping_delta",
     "newmark_rail_composite_gamma",
     "ADVANCED_SHAPER_NAMES",
+    "KALICO_SMOOTHER_NAMES",
     "SHAPER_NAMES",
     "AxisShaperGraph",
     "ShaperCandidate",

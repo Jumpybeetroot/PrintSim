@@ -6,6 +6,7 @@ import {
   PrinterSpecData,
 } from "../types";
 import { ZvReadinessNote } from "./ZvReadinessNote";
+import { shaperDisplayName } from "../constants/printerLabels";
 
 interface Props {
   spec: PrinterSpecData;
@@ -376,11 +377,11 @@ const AdxlAxisOverlayCard: React.FC<{ data: AdxlAxisCalibrationData }> = ({ data
           <span>Shaper (Meas vs Sim)</span>
           <span className="metric-val" style={{ textAlign: "right" }}>
             <span style={{ color: "#6ee7b7" }}>
-              {data.measured_shaper.toUpperCase()} @ {data.measured_shaper_freq_hz.toFixed(1)} Hz
+              {/^smooth_/i.test(data.measured_shaper) ? data.measured_shaper.toLowerCase() : data.measured_shaper.toUpperCase()} @ {data.measured_shaper_freq_hz.toFixed(1)} Hz
             </span>
             <span style={{ color: "var(--muted)", margin: "0 4px" }}>vs</span>
             <span style={{ color: "#fcd34d" }}>
-              {data.simulated_shaper.toUpperCase()} @ {data.simulated_shaper_freq_hz.toFixed(1)} Hz
+              {shaperDisplayName(data.simulated_shaper.toUpperCase())} @ {data.simulated_shaper_freq_hz.toFixed(1)} Hz
             </span>
           </span>
         </div>

@@ -53,7 +53,8 @@
 #   - evidence is the firmware's own output (raw_csv, klipper_graph, klipper_console, shaketune_graph)
 #   - firmware.name and firmware.run_date
 #   - every measured axis has x_fits for every shaper the firmware fits (Klipper: ZV, MZV, EI,
-#     2HUMP_EI, 3HUMP_EI; Kalico: MZV, EI, 2HUMP_EI) and x_recommended
+#     2HUMP_EI, 3HUMP_EI; Kalico: SMOOTH_ZV, SMOOTH_MZV, SMOOTH_EI, SMOOTH_2HUMP_EI, SMOOTH_ZVD_EI,
+#     SMOOTH_SI, MZV, EI, 2HUMP_EI) and x_recommended
 #   - hardware_evidence: {toolhead_mass, belt_tension, xy_motors, drive_mode, accelerometer},
 #     each a short note of how it was known ("weighed 412 g", "20 lbf gauge", ...)
 #   - overrides state toolhead.total_mass_g, gantry.belt.pretension_n,
