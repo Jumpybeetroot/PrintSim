@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -680,6 +682,25 @@ def compute_branch_idler_stiffness_n_m(
 _DRIVE_DETAILS_CACHE_ATTR = "_printsim_drive_details_cache"
 
 
+@contextmanager
+def drive_details_memo(assembly: AssemblyModel) -> Iterator[None]:
+    """Memoise `compute_drive_stiffness_details_n_per_m` on ``assembly`` for the block, then free it.
+
+    The workspace map, the gantry racking model and the large-deflection belt check ask for the same
+    positions and belt states many times. Outside such a block nothing is kept: a memo that stayed on
+    the assembly would hold every result (each with its belt routing graph) and set the garbage
+    collector off in unrelated solvers that visit many positions once (the ballbar path).
+    """
+    if getattr(assembly, _DRIVE_DETAILS_CACHE_ATTR, None) is not None:
+        yield  # already inside a memo block for this assembly
+        return
+    object.__setattr__(assembly, _DRIVE_DETAILS_CACHE_ATTR, {})
+    try:
+        yield
+    finally:
+        object.__setattr__(assembly, _DRIVE_DETAILS_CACHE_ATTR, None)
+
+
 def compute_drive_stiffness_details_n_per_m(
     assembly: AssemblyModel,
     axis: str = "X",
@@ -687,25 +708,20 @@ def compute_drive_stiffness_details_n_per_m(
     v_rel: float | None = None,
     belt_override: BeltSpec | None = None,
 ) -> dict[str, object]:
-    """`_compute_drive_stiffness_details_n_per_m`, memoised on the assembly.
+    """`_compute_drive_stiffness_details_n_per_m`, memoised inside a `drive_details_memo` block.
 
-    The workspace map, the gantry racking model and the large-deflection belt check ask for the same
-    positions and belt states many times per evaluation. The result depends only on the assembly, the
-    axis, the position and the belt state, so each is computed once (a shallow copy is returned).
+    The result depends only on the assembly, the axis, the position and the belt state; inside a memo
+    block each is computed once and a shallow copy returned.
     """
-    from printsim.fea.beam3d import _assembly_fingerprint
-
+    cache = getattr(assembly, _DRIVE_DETAILS_CACHE_ATTR, None)
+    if cache is None:
+        return _compute_drive_stiffness_details_n_per_m(assembly, axis, u_rel, v_rel, belt_override)
     key = (
-        _assembly_fingerprint(assembly),
         axis.upper(),
         None if u_rel is None else float(u_rel),
         None if v_rel is None else float(v_rel),
         None if belt_override is None else belt_override.model_dump_json(),
     )
-    cache = getattr(assembly, _DRIVE_DETAILS_CACHE_ATTR, None)
-    if cache is None:
-        cache = {}
-        object.__setattr__(assembly, _DRIVE_DETAILS_CACHE_ATTR, cache)
     if key not in cache:
         cache[key] = _compute_drive_stiffness_details_n_per_m(assembly, axis, u_rel, v_rel, belt_override)
     return dict(cache[key])

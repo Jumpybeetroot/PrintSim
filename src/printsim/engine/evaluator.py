@@ -38,7 +38,7 @@ from printsim.gcode.simulator import VirtualPrintReport, simulate_gcode
 from printsim.geometry.bom import generate_bom
 from printsim.geometry.builder import AssemblyModel, build_assembly
 from printsim.kinematics.collision import CollisionReport, check_frame_clearance
-from printsim.kinematics.solvers import KinematicsReport, analyze_kinematics
+from printsim.kinematics.solvers import KinematicsReport, analyze_kinematics, drive_details_memo
 from printsim.schema import (
     GANTRY_XY_JOINT_CATALOG,
     PrinterSpec,
@@ -1437,9 +1437,6 @@ def evaluate_printer(
             toolhead_imu_active_damping=spec.kinematics.toolhead_imu_active_damping,
             mode_space_torque_ff=spec.kinematics.mode_space_torque_ff,
         )
-        workspace_frf = compute_workspace_frf_map(
-            assembly, modal_fea, grid_n=5, drive_cfg=drive_cfg
-        )
         time_domain_metrology = simulate_time_domain_metrology(
             assembly, modal_fea, drive_cfg=drive_cfg
         )
@@ -1448,16 +1445,22 @@ def evaluate_printer(
             assembly, static_fea, modal_fea, system=fe_system
         )
         bed_plate_fea = solve_bed_plate_fem(spec, mesh_n=max(4, int(bed_mesh_n)))
-        axis_modes_by_position = scan_axis_modes_by_position(
-            assembly, modal_fea, workspace_frf, panel_mesh_n=panel_mesh_n
-        )
-        kalico_usable_accel = compute_kalico_usable_accel(
-            spec,
-            modal_fea,
-            workspace_frf,
-            assembly=assembly,
-            position_modes=axis_modes_by_position,
-        )
+        # The workspace map, the position scan and the usable-acceleration figures visit the same
+        # grid points and belt states: share the drive-stiffness details between them, then free them.
+        with drive_details_memo(assembly):
+            workspace_frf = compute_workspace_frf_map(
+                assembly, modal_fea, grid_n=5, drive_cfg=drive_cfg
+            )
+            axis_modes_by_position = scan_axis_modes_by_position(
+                assembly, modal_fea, workspace_frf, panel_mesh_n=panel_mesh_n
+            )
+            kalico_usable_accel = compute_kalico_usable_accel(
+                spec,
+                modal_fea,
+                workspace_frf,
+                assembly=assembly,
+                position_modes=axis_modes_by_position,
+            )
 
     motion_limits = _compute_motion_limits(spec, modal_fea, kinematics, thermal)
     bom = generate_bom(assembly)
