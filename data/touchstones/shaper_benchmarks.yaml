@@ -53,7 +53,8 @@
 #   - evidence is the firmware's own output (raw_csv, klipper_graph, klipper_console, shaketune_graph)
 #   - firmware.name and firmware.run_date
 #   - every measured axis has x_fits for every shaper the firmware fits (Klipper: ZV, MZV, EI,
-#     2HUMP_EI, 3HUMP_EI; Kalico: MZV, EI, 2HUMP_EI) and x_recommended
+#     2HUMP_EI, 3HUMP_EI; Kalico: SMOOTH_ZV, SMOOTH_MZV, SMOOTH_EI, SMOOTH_2HUMP_EI, SMOOTH_ZVD_EI,
+#     SMOOTH_SI, MZV, EI, 2HUMP_EI) and x_recommended
 #   - hardware_evidence: {toolhead_mass, belt_tension, xy_motors, drive_mode, accelerometer},
 #     each a short note of how it was known ("weighed 412 g", "20 lbf gauge", ...)
 #   - overrides state toolhead.total_mass_g, gantry.belt.pretension_n,
@@ -71,6 +72,10 @@ machines:
     name: Voron Trident 300 (jeff.k, Hot Chamber)
     tier: 1
     evidence: discord_report
+    firmware:
+      name: klipper  # stays on tagged releases (msg 1573388956840497290, 2026-11-20)
+      pick_rule: pre_2025_10  # latest tag before 2026-11-20 is v0.13.0 (2025-04-12); v0.14.0 is the first with c339bb0c
+      tool: shaketune
     architecture: corexy
     base_preset: voron_trident_300.yaml
     overrides:
@@ -100,6 +105,11 @@ machines:
     name: Voron Trident 300 (jeff.k, Cold 26 C)
     tier: 1
     evidence: discord_report
+    firmware:
+      name: klipper  # stays on tagged releases (msg 1573388956840497290, 2026-11-20)
+      run_date: 2026-09-11  # AXES_SHAPER_CALIBRATION post, msg 1547986648057516052
+      pick_rule: pre_2025_10  # latest tag before 2026-11-20 is v0.13.0 (2025-04-12); v0.14.0 is the first with c339bb0c
+      tool: shaketune
     architecture: corexy
     base_preset: voron_trident_300.yaml
     overrides:
@@ -214,6 +224,10 @@ machines:
     name: Voron Trident 250 Sheet-Metal AWD + Sphinx (Nef / zyglotop)
     tier: 1
     evidence: shaketune_graph
+    firmware:
+      name: klipper  # still mainline Klipper on 2026-11-23 ('maybe switch to kalico?', msg 1574462048421806162)
+      run_date: 2026-08-17
+      tool: shaketune  # v5.2.1
     architecture: corexy
     base_preset: voron_trident_300.yaml
     overrides:
@@ -288,7 +302,8 @@ machines:
     tier: 1
     evidence: klipper_graph
     firmware:
-      run_date: 2025-07-10  # firmware (Klipper or Kalico) not stated
+      name: klipper  # Klipper graphs; his V2 (this testbed) went back to vanilla Klipper after a Kalico try (msg 1421101240527618089)
+      run_date: 2025-07-10
     architecture: corexy
     base_preset: cw_fixed_gantry_300.yaml
     overrides:
@@ -326,7 +341,8 @@ machines:
     tier: 1
     evidence: klipper_graph
     firmware:
-      run_date: 2025-07-10  # firmware (Klipper or Kalico) not stated
+      name: klipper  # Klipper graphs; his V2 (this testbed) went back to vanilla Klipper after a Kalico try (msg 1421101240527618089)
+      run_date: 2025-07-10
     architecture: corexy
     base_preset: cw_fixed_gantry_300.yaml
     overrides:
@@ -363,6 +379,9 @@ machines:
     name: CloakedWayne Monolith 300 AWD Current Sweep @ 1.0 A
     tier: 1
     evidence: klipper_graph
+    firmware:
+      name: klipper  # Klipper graphs; his V2 (this testbed) went back to vanilla Klipper after a Kalico try (msg 1421101240527618089)
+      run_date: 2025-08-12  # capture 1427364794754666567
     architecture: corexy
     base_preset: cw_fixed_gantry_300.yaml
     overrides:
@@ -394,6 +413,9 @@ machines:
     name: CloakedWayne Monolith 300 AWD Current Sweep @ 2.8 A
     tier: 1
     evidence: klipper_graph
+    firmware:
+      name: klipper  # Klipper graphs; his V2 (this testbed) went back to vanilla Klipper after a Kalico try (msg 1421101240527618089)
+      run_date: 2025-08-12  # capture 1427364794754666567
     architecture: corexy
     base_preset: cw_fixed_gantry_300.yaml
     overrides:
@@ -425,6 +447,8 @@ machines:
     name: Monolith Zero (M0) 120 AWD (zruncho, 4x 2504 @ 2.5A)
     tier: 1
     evidence: discord_report
+    firmware:
+      run_date: 2025-10-04  # firmware not stated (capture 1574820238397153381)
     architecture: corexy
     base_preset: monolith_zero_m0.yaml
     overrides:
@@ -447,6 +471,8 @@ machines:
     name: Monolith Zero (M0) 120 2WD (zruncho, OMC 2504 @ 3.3A)
     tier: 1
     evidence: discord_report
+    firmware:
+      run_date: 2026-05-25  # firmware not stated (capture 1574820238397153381)
     architecture: corexy
     base_preset: monolith_zero_m0.yaml
     overrides:
@@ -463,12 +489,18 @@ machines:
       y_shaper: MZV
       y_max_accel_mm_s2: 31900
     source: "Monolith Discord (zruncho, 2026-05-25; 20261126_cw_fixed_gantry_conversion.json)"
-    notes: "Monolith Zero 120 2WD baseline pre-Simpla feet."
+    notes: >-
+      Monolith Zero 120 2WD baseline pre-Simpla feet. The capture lists X MZV 142.2 Hz (ZV 144.6) and
+      Y ZV 101.0 Hz (MZV 104.0); this row compares Y against the MZV fit. Which shaper Klipper
+      recommended is not recorded, so x_recommended / y_recommended are left unset.
 
   - id: vzbot_330_awd_travis90x
     name: VzBot 330 AWD Mellow CNC (Travis90x)
     tier: 1
     evidence: printer_cfg
+    firmware:
+      name: klipper  # no Kalico / Danger Klipper sections in the repo
+      run_date: 2024-07-18  # e647a451, the file's only commit: commit that saved these values; the run is on or before it
     architecture: corexy
     base_preset: vzbot_330_awd.yaml
     overrides: {}
@@ -484,14 +516,19 @@ machines:
     name: VzBot 330 AWD Beacon (techyg)
     tier: 1
     evidence: printer_cfg
+    firmware:
+      name: klipper
+      run_date: 2023-08-23  # b1f5b3ad, the file's only commit: commit that saved these values; the run is on or before it
     architecture: corexy
     base_preset: vzbot_330_awd.yaml
     overrides: {}
     measured:
       x_freq_hz: 107.4
       x_shaper: MZV
+      x_recommended: MZV  # SAVE_CONFIG block: what SHAPER_CALIBRATE recommended
       y_freq_hz: 76.0
       y_shaper: MZV
+      y_recommended: MZV  # SAVE_CONFIG block
     source: "GitHub techyg/VzBot (Config/printer.cfg)"
     notes: "VzBot 330 AWD, CF tube + MGN9H, Vz-Printhead + Beacon."
 
@@ -512,12 +549,20 @@ machines:
       y_shaper: MZV
       y_range_hz: [58.2, 67.8]
     source: "GitHub FlashSavage/VZbot-config & ckvsoft/KlipperConfigs (docs/community_touchstones.md)"
-    notes: "VzBot 330 in 2WD configuration with 6 mm GT2 and CF tube."
+    notes: >-
+      VzBot 330 in 2WD configuration with 6 mm GT2 and CF tube. Configs read 2026-11-30: the frequency
+      ranges span two machines. FlashSavage/VZbot-config sets ZV on both axes by hand (83.8 / 67.8 Hz,
+      commit 2ac139e8, 2025-03-02); ckvsoft/KlipperConfigs vz73 has a SAVE_CONFIG block with MZV on both
+      (82.4 / 58.2 Hz, saved between 2025-05-05 and 2026-10-19). The MZV types follow ckvsoft only, so no
+      firmware or recommendation is recorded for the row.
 
   - id: vzbot_235_awd_andersevenrud
     name: VzBot 235 AWD (andersevenrud)
     tier: 1
     evidence: printer_cfg
+    firmware:
+      name: klipper  # firmware/README.md: 'Runs on Klipper.'
+      run_date: 2026-04-11  # 00834164, hand-written values: commit that saved these values; the run is on or before it
     architecture: corexy
     base_preset: vzbot_330_awd.yaml
     overrides:
@@ -541,7 +586,10 @@ machines:
   - id: doomcube_onewayne_awd
     name: Doomish 4040+2020 Trident AWD (onewayne)
     tier: 1
-    evidence: discord_report
+    evidence: klipper_graph
+    firmware:
+      name: klipper  # 'using klipper shaper rather than shaketune' (msg 1358390985343766608)
+      run_date: 2025-04-06  # calibration_data_20250406
     architecture: corexy
     base_preset: doomcube_4040.yaml
     overrides:
@@ -558,9 +606,15 @@ machines:
     measured:
       x_freq_hz: 100.4
       x_shaper: MZV
+      x_fits:  # read off the same graph (agent note in 20261128_adxl.json)
+        ZV: {freq_hz: 96.6}
+        MZV: {freq_hz: 100.4, max_accel_mm_s2: 29700}
       x_max_accel_mm_s2: 29700
       y_freq_hz: 67.0
       y_shaper: MZV
+      y_fits:  # read off the same graph (agent note in 20261128_adxl.json)
+        ZV: {freq_hz: 65.0}
+        MZV: {freq_hz: 67.0, max_accel_mm_s2: 13200}
       y_max_accel_mm_s2: 13200
     source: "Monolith Discord #Onewaynes Doomish 9mm AWD Trident (onewayne, 2025-04-06, msg 1358390985343766608)"
     notes: "4040+2020 Doomish Trident, printed Monolith AWD 9 mm, 2020 X-beam; Klipper calibration_data 2025-04-06 (2 months before 4 mm Al panels added 2025-06-05): X MZV 100.4 Hz (ZV 96.6 Hz), Y MZV 67.0 Hz (ZV 65.0 Hz)."
@@ -569,6 +623,8 @@ machines:
     name: dderg VT 300 AWD (4040, 12mm, K3Z SLM)
     tier: 1
     evidence: discord_report
+    firmware:
+      name: kalico  # docs/monolith_discord_benchmarks.md lists smooth_mzv / smooth_zv (Kalico-only); he develops a Kalico fork (msg 1497877644870553630)
     architecture: corexy
     base_preset: cw_fixed_gantry_300.yaml
     overrides:
@@ -594,12 +650,17 @@ machines:
       y_shaper: ZV
       y_max_accel_mm_s2: 50000
     source: "Monolith Discord #monolith-builds (dderg; docs/monolith_discord_benchmarks.md)"
-    notes: "4040 Trident 300 AWD, 12 mm belts, 48 V TMC5160Plus, K3Z SLM milled gantry."
+    notes: >-
+      4040 Trident 300 AWD, 12 mm belts, 48 V TMC5160Plus, K3Z SLM milled gantry. The types recorded here
+      as MZV / ZV are smooth_mzv / smooth_zv in docs/monolith_discord_benchmarks.md, Kalico smoothers that
+      PrintSim does not fit; the frequencies are compared with plain MZV / ZV fits.
 
   - id: hvf_siboor_2020_before
     name: Siboor CoreXY 2020 X-Beam Baseline (HVFDesigns)
     tier: 1
     evidence: discord_report
+    firmware:
+      run_date: 2026-09-06  # firmware not stated
     architecture: corexy
     base_preset: siboor_voron_trident_awd_300.yaml
     overrides:
@@ -620,6 +681,8 @@ machines:
     name: Siboor CoreXY Carbonara CF X-Beam (HVFDesigns)
     tier: 1
     evidence: discord_report
+    firmware:
+      run_date: 2026-09-08  # firmware not stated
     architecture: corexy
     base_preset: siboor_voron_trident_awd_300.yaml
     overrides:
@@ -640,7 +703,10 @@ machines:
   - id: voron_24_300_a4t_yamisam
     name: Voron 2.4 300 Formbot Flying Gantry + A4T (yami_sam)
     tier: 1
-    evidence: discord_report
+    evidence: printer_cfg
+    firmware:
+      run_date: 2026-10-27  # msg 1564719998914789386: 'Input shaper in printer.cfg: EI, X 102.2 Hz / Y 54.4 Hz'
+      tool: shaketune  # v6 graphs in the same post
     architecture: corexy
     base_preset: corexy_voron_style.yaml
     overrides:
@@ -669,7 +735,11 @@ machines:
   - id: voron_24_300_tap_turtdev
     name: Voron 2.4 300 Flying Gantry + Tap (TurtDev V2-2891)
     tier: 1
-    evidence: printer_cfg
+    evidence: shaketune_graph
+    firmware:
+      name: klipper
+      run_date: 2024-01-09  # graphs committed with the values in bdadf8e3
+      tool: shaketune  # v2 era (no version on the graph); its 'performance' / 'best' line is Klipper's pick
     architecture: corexy
     base_preset: corexy_voron_style.yaml
     overrides:
@@ -679,15 +749,31 @@ machines:
     measured:
       x_freq_hz: 49.6
       x_shaper: MZV
+      x_fits:  # graph legend, K-ShakeTune_results/inputshaper/resonances_20240109_224312_X.png
+        ZV: {freq_hz: 51.4, vibrations_pct: 4.1, smoothing: 0.06, max_accel_mm_s2: 10300}
+        MZV: {freq_hz: 49.6, vibrations_pct: 0.0, smoothing: 0.08, max_accel_mm_s2: 7200}
+        EI: {freq_hz: 59.8, vibrations_pct: 0.0, smoothing: 0.09, max_accel_mm_s2: 6700}
+        2HUMP_EI: {freq_hz: 75.6, vibrations_pct: 0.0, smoothing: 0.09, max_accel_mm_s2: 6400}
+        3HUMP_EI: {freq_hz: 92.4, vibrations_pct: 0.0, smoothing: 0.10, max_accel_mm_s2: 6300}
+      x_recommended: MZV  # 'Recommended performance shaper: MZV @ 49.6 Hz' (S&T's own: low vibrations EI @ 59.8)
+      x_peak_hz: 52.2  # Shake&Tune w0
+      x_damping_ratio: 0.069
       y_freq_hz: 39.0
       y_shaper: MZV
+      y_recommended: MZV  # 'Recommended best shaper: MZV @ 39.0 Hz'
+      y_damping_ratio: 0.048
     source: "GitHub MakerBogans/KlipperConfig (TurtDev/V2-2891/printer.cfg)"
     notes: "Serialized Voron 2.4 300 flying gantry with StealthBurner + Voron Tap, 2WD 6 mm belts."
 
   - id: voron_24_250_tap_richardjm
     name: Voron 2.4 250 Flying Gantry + XOL + Tap (richardjm)
     tier: 1
-    evidence: printer_cfg
+    evidence: shaketune_graph
+    firmware:
+      name: klipper
+      run_date: 2024-07-14  # graphs committed with the values in c59b03ec
+      version: '0087f04'  # 'Klipper on commit: 0087f04' (backup commit message)
+      tool: shaketune  # v4.1.0-1-g66f5e32; a single recommendation line is Klipper's pick
     architecture: corexy
     base_preset: corexy_voron_style.yaml
     overrides:
@@ -715,8 +801,26 @@ machines:
     measured:
       x_freq_hz: 65.8
       x_shaper: MZV
+      x_fits:  # graph legend, ShakeTune_results/input_shaper/inputshaper_20240714_111434_X.png
+        ZV: {freq_hz: 66.8, vibrations_pct: 7.5, smoothing: 0.04, max_accel_mm_s2: 17200}
+        MZV: {freq_hz: 65.8, vibrations_pct: 2.7, smoothing: 0.05, max_accel_mm_s2: 12600}
+        EI: {freq_hz: 76.6, vibrations_pct: 1.6, smoothing: 0.06, max_accel_mm_s2: 10800}
+        2HUMP_EI: {freq_hz: 57.0, vibrations_pct: 1.2, smoothing: 0.17, max_accel_mm_s2: 3500}
+        3HUMP_EI: {freq_hz: 52.8, vibrations_pct: 0.9, smoothing: 0.31, max_accel_mm_s2: 2000}
+      x_recommended: MZV  # 'Recommended performance shaper: MZV @ 65.8 Hz', the only line
+      x_peak_hz: 64.9  # Shake&Tune w0
+      x_damping_ratio: 0.044
       y_freq_hz: 46.8
       y_shaper: MZV
+      y_fits:  # graph legend, inputshaper_20240714_111434_Y.png
+        ZV: {freq_hz: 49.2, vibrations_pct: 5.9, smoothing: 0.07, max_accel_mm_s2: 9300}
+        MZV: {freq_hz: 46.8, vibrations_pct: 0.7, smoothing: 0.09, max_accel_mm_s2: 6400}
+        EI: {freq_hz: 56.4, vibrations_pct: 0.0, smoothing: 0.10, max_accel_mm_s2: 5800}
+        2HUMP_EI: {freq_hz: 72.6, vibrations_pct: 0.0, smoothing: 0.10, max_accel_mm_s2: 5700}
+        3HUMP_EI: {freq_hz: 89.6, vibrations_pct: 0.0, smoothing: 0.11, max_accel_mm_s2: 5700}
+      y_recommended: MZV  # 'Recommended performance shaper: MZV @ 46.8 Hz', the only line
+      y_peak_hz: 46.4  # Shake&Tune w0
+      y_damping_ratio: 0.051
     source: "GitHub richardjm/voronpi-klipper-backup (README.md + printer.cfg)"
     notes: "Voron 2.4 250 flying gantry (v2.1906), OMC 17HS19-2004S1 @ 1.1 A, XOL toolhead + Voron Tap + Fly SHT36v3 CAN bus umbilical + Rama idlers + GE5C."
 
@@ -724,6 +828,9 @@ machines:
     name: Voron 2.4 350 Flying Gantry + Cartographer (DerHolgi)
     tier: 1
     evidence: printer_cfg
+    firmware:
+      name: klipper  # 2024 klippy.log tracks Klipper3d/klipper
+      run_date: 2025-09-10  # da7bd546: commit that saved these values; the run is on or before it
     architecture: corexy
     base_preset: corexy_voron_style.yaml
     overrides:
@@ -753,6 +860,9 @@ machines:
     name: Voron 2.4 350 + Vitalii CNC Tap + StealthBurner (bsmt)
     tier: 1
     evidence: discord_report
+    firmware:
+      run_date: 2024-12-21  # thread 1320123565785223288
+      tool: shaketune
     architecture: corexy
     base_preset: corexy_voron_style.yaml
     overrides:
@@ -787,6 +897,9 @@ machines:
     name: Voron 2.4 350 + Vitalii CNC Tap + XOL Umbilical (bsmt)
     tier: 1
     evidence: discord_report
+    firmware:
+      run_date: 2025-08-28  # msg 1410449166915600456
+      tool: shaketune
     architecture: corexy
     base_preset: corexy_voron_style.yaml
     overrides:
@@ -824,6 +937,9 @@ machines:
     name: Voron 2.4 350 Flying Gantry 0.9deg (squiidz)
     tier: 1
     evidence: printer_cfg
+    firmware:
+      name: klipper
+      run_date: 2022-09-27  # e845a2ae: commit that saved these values; the run is on or before it
     architecture: corexy
     base_preset: corexy_voron_style.yaml
     overrides:
@@ -845,12 +961,18 @@ machines:
       y_freq_hz: 45.0
       y_shaper: MZV
     source: "GitHub squiidz/voron_conf (printer.cfg.00)"
-    notes: "Voron 2.4 350 flying gantry, 0.9 deg steppers @ 0.8 A, Klicky/inductive probe, 2WD 6 mm belts."
+    notes: >-
+      Voron 2.4 350 flying gantry, 0.9 deg steppers @ 0.8 A, Klicky/inductive probe, 2WD 6 mm belts. The
+      cited printer.cfg.00 is a 2023-04-27 copy of hand-written values; the live printer.cfg (commit
+      f6655c46, 2023-05-24) has a SAVE_CONFIG block with MZV 60.8 / MZV 45.4 Hz.
 
   - id: voron_trident_350_alex3dlabs
     name: Voron Trident 350 + Beacon + EBB36 CAN (Alex3DLabs)
     tier: 1
     evidence: printer_cfg
+    firmware:
+      name: klipper  # the repo's Danger Klipper notes came later (2024-06-03)
+      run_date: 2023-11-19  # 070e7a71, the file's first commit: commit that saved these values; the run is on or before it
     architecture: corexy
     base_preset: voron_trident_300.yaml
     overrides:
@@ -871,8 +993,10 @@ machines:
     measured:
       x_freq_hz: 56.2
       x_shaper: MZV
+      x_recommended: MZV  # SAVE_CONFIG block: what SHAPER_CALIBRATE recommended
       y_freq_hz: 68.2
       y_shaper: 2HUMP_EI
+      y_recommended: 2HUMP_EI  # SAVE_CONFIG block
     source: "GitHub Alex3DLabs/Klipper_Configs (Voron/Trident/350/printer.cfg)"
     notes: "Voron Trident 350 fixed gantry, StealthBurner + Beacon RevD + EBB36 CAN, 2WD 6 mm belts @ 1.0 A."
 
@@ -880,6 +1004,9 @@ machines:
     name: RatRig V-Core 3.1 200 (PMarinov1994)
     tier: 1
     evidence: printer_cfg
+    firmware:
+      name: klipper  # RatOS
+      run_date: 2024-03-17  # 7f941788, the file's only commit: commit that saved these values; the run is on or before it
     architecture: corexy
     base_preset: ratrig_vcore31_300.yaml
     overrides:
@@ -916,6 +1043,9 @@ machines:
     name: RatRig V-Core 3 500 48V (heschlie)
     tier: 1
     evidence: printer_cfg
+    firmware:
+      name: klipper  # RatOS
+      run_date: 2023-07-29  # d135e898: commit that saved these values; the run is on or before it
     architecture: corexy
     base_preset: ratrig_vcore31_300.yaml
     overrides:
@@ -934,8 +1064,10 @@ machines:
     measured:
       x_freq_hz: 73.0
       x_shaper: ZV
+      x_recommended: ZV  # SAVE_CONFIG block: what SHAPER_CALIBRATE recommended
       y_freq_hz: 40.6
       y_shaper: MZV
+      y_recommended: MZV  # SAVE_CONFIG block
     source: "GitHub heschlie/vc3-klipper-configs (printer.cfg)"
     notes: >-
       RatRig V-Core 3 500, 3030 frame, 2WD 9 mm belts, LDO 2504AC @ 2.3 A / 48-50 V TMC5160.
@@ -947,6 +1079,9 @@ machines:
     name: Monolith V2.4 300 Flying Gantry 9mm AWD (CloakedWayne)
     tier: 1
     evidence: discord_report
+    firmware:
+      name: klipper  # his V2 ran vanilla Klipper (msg 1421101240527618089)
+      pick_rule: pre_2025_10  # posted before May 2025; exact date not located
     architecture: corexy
     base_preset: monolith_sheet_metal_v2.yaml
     overrides:
@@ -990,7 +1125,8 @@ machines:
     tier: 1
     evidence: klipper_graph
     firmware:
-      run_date: 2025-07-05  # firmware (Klipper or Kalico) not stated
+      name: klipper  # Klipper graphs; his V2 (this testbed) went back to vanilla Klipper after a Kalico try (msg 1421101240527618089)
+      run_date: 2025-07-05
     architecture: corexy
     base_preset: cw_fixed_gantry_300.yaml
     overrides:

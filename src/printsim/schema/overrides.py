@@ -1148,11 +1148,17 @@ _INPUT_SHAPER_LABELS: dict[str, str] = {
     "2hump_ei": "2-Hump EI (Two-Hump EI)",
     "3hump_ei": "3-Hump EI (Three-Hump EI)",
     "zvdd": "ZVDD (Zero Vibration Double-Derivative)",
-    "smooth_zv": "Smooth ZV (Kalico)",
-    "smooth_ei": "Smooth EI (Kalico)",
+    "smooth_zv": "Smooth ZV (sin² approximation)",
+    "smooth_ei": "Smooth EI (sin² approximation)",
     "smooth_flatness": "Smooth Flatness, single zero (Kalico)",
     "smooth_flatness_zvd": "Smooth Flatness ZVD, double zero (Kalico)",
     "smooth_flatness_ei": "Smooth Flatness EI, split zeros (Kalico)",
+    "kalico_smooth_zv": "smooth_zv (Kalico polynomial)",
+    "kalico_smooth_mzv": "smooth_mzv (Kalico polynomial)",
+    "kalico_smooth_ei": "smooth_ei (Kalico polynomial)",
+    "kalico_smooth_2hump_ei": "smooth_2hump_ei (Kalico polynomial)",
+    "kalico_smooth_zvd_ei": "smooth_zvd_ei (Kalico polynomial)",
+    "kalico_smooth_si": "smooth_si (Kalico polynomial)",
 }
 
 _SUPERSCRIPT_TRANS = str.maketrans("-0123456789", "⁻⁰¹²³⁴⁵⁶⁷⁸⁹")

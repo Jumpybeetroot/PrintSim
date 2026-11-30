@@ -6,6 +6,7 @@ import { FlexIsolationTarget } from "../viewport/flexIsolation";
 import { KlipperShaperPsdCard } from "./KlipperShaperCard";
 import { KalicoUsableAccelCard } from "./KalicoUsableAccelCard";
 import { prettifyDiagnostic, splitBomName } from "../utils/displayText";
+import { shaperDisplayName } from "../constants/printerLabels";
 import {
   AccelBottleneckData,
   AccelBottleneckShares,
@@ -1060,7 +1061,7 @@ const AccelBottleneckCard: React.FC<{
                       <strong>{f.toFixed(1)} Hz</strong>
                       <span className="limiting-xy-sep">·</span>
                       <span>{Math.round(a).toLocaleString()} mm/s²</span>
-                      {shaperName && <span className="limiting-xy-shaper">({shaperName})</span>}
+                      {shaperName && <span className="limiting-xy-shaper">({shaperDisplayName(shaperName)})</span>}
                       {isLim && <span className="limiting-tag-mini">LIMITING</span>}
                     </div>
                   );
@@ -2902,10 +2903,11 @@ export const MetricsPanel: React.FC<Props> = ({
         : "Y"
       : "Y");
   const limShaper = limAxis === "X" ? mod.shaper_x : mod.shaper_y;
-  const limShaperName =
+  const limShaperName = shaperDisplayName(
     mod.limiting_modal_summary?.recommended_shaper ??
     limShaper?.recommended_shaper ??
-    "ZV";
+    "ZV"
+  );
   const limEffHz =
     mod.limiting_modal_summary?.effective_freq_hz ??
     limShaper?.effective_freq_hz ??

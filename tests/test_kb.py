@@ -288,6 +288,68 @@ def test_parse_klipper_shaper_csv(tmp_path: Path) -> None:
     sec_freqs = [p["freq_hz"] for p in parsed["secondary_peaks"]]
     assert 105.0 in sec_freqs
     assert 40.0 in sec_freqs
+    # SHAPER_CALIBRATE output (shaper columns present) is already divided by frequency.
+    assert parsed["psd_column"] == "psd_xyz"
+    assert parsed["psd_divided_by_frequency"] is False
+
+
+# Raw psd_xyz peaks at 100 Hz; Klipper's normalize_to_frequencies (divide by f + 0.1, taper
+# below 10 Hz) puts the 40 Hz mode on top: 1000 / 40.1 = 24.9 against 1500 / 100.1 = 15.0.
+# The 5 Hz row would win at 300 / 5.1 = 58.8 without the low-frequency taper.
+_RESONANCE_ROWS = [
+    "5.0,10.0,280.0,10.0,300.0",
+    "20.0,5.0,90.0,5.0,100.0",
+    "30.0,10.0,280.0,10.0,300.0",
+    "40.0,20.0,960.0,20.0,1000.0",
+    "50.0,10.0,380.0,10.0,400.0",
+    "70.0,20.0,460.0,20.0,500.0",
+    "100.0,40.0,1420.0,40.0,1500.0",
+    "130.0,10.0,280.0,10.0,300.0",
+]
+
+
+def test_parse_klipper_shaper_csv_test_resonances_peaks_follow_klipper_division(tmp_path: Path) -> None:
+    csv_file = tmp_path / "resonances_y_20261130_120000.csv"
+    csv_file.write_text("\n".join(["freq,psd_x,psd_y,psd_z,psd_xyz", *_RESONANCE_ROWS]), encoding="utf-8")
+
+    parsed = parse_klipper_shaper_csv(csv_file)
+    assert parsed["axis"] == "Y"
+    assert parsed["psd_column"] == "psd_xyz"
+    assert parsed["psd_divided_by_frequency"] is True
+    assert parsed["peak_freq_hz"] == pytest.approx(40.0)
+    assert parsed["peak_psd"] == pytest.approx(1000.0 / 40.1, rel=1e-5)
+    assert [p["freq_hz"] for p in parsed["secondary_peaks"]] == [100.0]
+    assert parsed["secondary_peaks"][0]["ratio_to_primary"] == pytest.approx((1500.0 / 100.1) / (1000.0 / 40.1), abs=1e-3)
+    assert parsed["fitted_shapers"] == {}
+    assert parsed["sample_count"] == len(_RESONANCE_ROWS)
+
+
+@pytest.mark.parametrize(
+    "header, shaper_cells",
+    [
+        ("freq,psd_x,psd_y,psd_z,psd_xyz,zv(98.0),mzv(96.0)", ",0.1,0.1"),  # Klipper v0.12
+        ("freq,psd_x,psd_y,psd_z,psd_xyz,shapers:,zv(98.0),mzv(96.0)", ",,0.1,0.1"),  # current Klipper
+    ],
+)
+def test_parse_klipper_shaper_csv_shaper_calibrate_output_is_not_divided_again(
+    tmp_path: Path, header: str, shaper_cells: str
+) -> None:
+    # The same numbers saved by SHAPER_CALIBRATE: Klipper already divided them, so they are read as stored.
+    csv_file = tmp_path / "calibration_data_y_20261130_120000.csv"
+    csv_file.write_text("\n".join([header, *(r + shaper_cells for r in _RESONANCE_ROWS)]), encoding="utf-8")
+
+    parsed = parse_klipper_shaper_csv(csv_file)
+    assert parsed["psd_divided_by_frequency"] is False
+    assert parsed["peak_freq_hz"] == pytest.approx(100.0)
+    assert parsed["peak_psd"] == pytest.approx(1500.0)
+    assert [p["freq_hz"] for p in parsed["secondary_peaks"]] == [40.0]
+    assert parsed["fitted_shapers"] == {"zv": pytest.approx(98.0), "mzv": pytest.approx(96.0)}
+
+
+def test_parse_klipper_shaper_csv_axis_from_psd_columns_without_axis_in_name(tmp_path: Path) -> None:
+    csv_file = tmp_path / "resonances_20261130.csv"
+    csv_file.write_text("\n".join(["freq,psd_x,psd_y,psd_z,psd_xyz", *_RESONANCE_ROWS]), encoding="utf-8")
+    assert parse_klipper_shaper_csv(csv_file)["axis"] == "Y"
 
 
 # ---------------------------------------------------------------------------

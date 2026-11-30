@@ -77,7 +77,7 @@ Add to `~/.gemini/settings.json`:
 
 ---
 
-## 2. MCP Tool Reference (15 of 23 Tools Documented)
+## 2. MCP Tool Reference (16 of 23 Tools Documented)
 
 | # | Tool Name | Key Inputs | When to Use |
 | :--- | :--- | :--- | :--- |
@@ -96,6 +96,7 @@ Add to `~/.gemini/settings.json`:
 | 13 | `export_printer_step` | `yaml_text`, `output_path` | Export an exact OpenCASCADE ISO-10303-21 B-Rep STEP CAD assembly (via `build123d`) for FreeCAD/Fusion 360/SolidWorks. |
 | 14 | `run_signoff_verification` | `yaml_text`, `filament_id?`, `deep_mesh_n?`, `deep_bed_mesh_n?`, `workspace_grid_n?`, `include_z_extremes?` | Final check before recommending a design: fine-mesh convergence, real multi-position workspace FEA (worst-case resonance and safe accel with their positions), 90% parametric uncertainty bands with ranked drivers (lumped stiffness + toolhead mass; a lower bound on total error), and five pass/caution/fail readiness gates. Returns `verdict`, `checks`, `workspace_fea`, `uncertainty`; see `docs/PHYSICS_AND_MATH.md` § Sign-Off Verification for the gate limits. |
 | 15 | `shaper_zv_readiness` | `csv_text`, `axis?`, `shaper_firmware?`, `scv_mm_s?` | Read one axis's resonances CSV (or raw ADXL log) the way SHAPER_CALIBRATE does. Returns the shaper that firmware recommends and `zv_readiness`: what stands between the graph and ZV (each peak's share of ZV's leftover vibration, whether ZV wins without it, main-peak width against ZV's limit) and ordered causes and fixes. |
+| 16 | `calibrate_adxl_csv` | `yaml_spec`, `axis_x_csv?`, `axis_y_csv?`, `max_freq_hz?`, `fit_parameters?` | Compare measured resonances CSVs (or raw ADXL logs) with the simulated graphs: peak, damping ratio, overlay correlation, both shaper picks, `zv_readiness`, and root-cause diagnostics. With `fit_parameters=true` it also fits belt tension and the rail/corner knobs and returns `fitted_spec`. The measured side is read the way SHAPER_CALIBRATE reads it (see below). |
 
 ---
 
@@ -135,6 +136,7 @@ Key endpoints for programmatic agents:
 | `POST /api/fea/tet-part` | Gmsh + `scikit-fem` curved `Tet10`/`Tet4` FEA on built-in B-Rep presets |
 | `POST /api/fea/tet-step` | Gmsh + `scikit-fem` curved `Tet10`/`Tet4` FEA on base64-encoded `.step` CAD uploads |
 | `POST /api/fea/topology-optimize` | 3D SIMP topology optimization (`POST /api/fea/topology-optimize/stl` for binary STL) |
+| `POST /api/calibration/adxl` | Measured-vs-simulated ADXL report (`yaml_text` or `spec`, `axis_x_csv`, `axis_y_csv`, `max_freq_hz`); `POST /api/calibration/adxl/fit` adds the inverse fit |
 | `POST /api/shaper/readiness` | Firmware shaper pick and ZV readiness for one measured axis (`csv_text`, `axis`, `shaper_firmware`, `scv_mm_s`) |
 | `POST /api/export/step` | Full printer assembly ISO-10303-21 STEP export |
 | `POST /api/export/stl` | Full printer assembly STL mesh export |
@@ -238,7 +240,7 @@ if call:
 **Which firmware's pick.** `kinematics.shaper_firmware` selects whose automatic choice is reproduced:
 - `"klipper"` (default): Klipper since commit c339bb0c (on master 2025-11-21). It hands ZV's recommendation to any shaper that leaves 10 % less vibration, so it almost never recommends ZV.
 - `"klipper_legacy"`: Klipper before that change.
-- `"kalico"`: Kalico's MZV / EI / 2HUMP_EI only; its smoothers are not modelled.
+- `"kalico"`: Kalico main's own list: its six polynomial smoothers first, then MZV / EI / 2HUMP_EI (Kalico's EI definitions), no plain ZV. On a clean peak it recommends `KALICO_SMOOTH_MZV`, which Kalico's config calls `smooth_mzv` (`kalico_config_shaper_name`). An explicit `shaper_names` list is Kalico's whole pool, as `SHAPER_CALIBRATE SHAPERS=...` is.
 
 `shaper_graphs.{x,y}.shaper_firmware` echoes the rule. A close call's `test` is `"score"` (the 20 % / 5 % + 10 % rule) or `"zv_vibration"` (the ZV hand-over).
 
@@ -249,6 +251,8 @@ if call:
 - ordered `actions` (`cause`, `try`), and a `firmware_note` saying what the chosen firmware does with it.
 
 The verdict uses Klipper's rule from before November 2025, the one under which cleaning the graph alone earns ZV. Under the other two, a ready graph means ZV can be set by hand. From a shell: `uv run printsim shaper-readiness resonances_x.csv --firmware klipper`, or `--spec printer.yaml` for simulated graphs.
+
+**How measured CSVs are read.** `calibrate_adxl_csv`, `shaper_zv_readiness` and their REST routes read a CSV the way Klipper's `calibrate_shaper.py` does. They take `psd_xyz` (all three sensor axes, so a rotated sensor still works) and divide it by frequency, using Kalico's low-frequency roll-off when `kinematics.shaper_firmware` is `kalico`. The division is skipped when the file has shaper columns, meaning SHAPER_CALIBRATE output, which is saved after that step. The band is 5–200 Hz. Every measured number in the ADXL report comes from that one PSD: peak, damping ratio, overlay, shaper pick, ZV readiness and the fit loss. So `measured_shaper` equals what `shaper_zv_readiness` returns for the same file and firmware. Each axis also reports `measured_psd_column` (`psd_xyz`, `psd_x+psd_y+psd_z`, or `sum of accelerometer axes` for a raw log) and `measured_psd_divided_by_frequency`. Before 2026-11-30 the report used the axis column (`psd_x` / `psd_y`) without the division; see `docs/physics/02_modal_adjoint_shaper.md` §4.4 for how results moved.
 
 ---
 
@@ -376,6 +380,7 @@ The local SQLite + FTS5 touchstone KB (`data/touchstones/printsim_kb.db`, `print
     "records": {"component_weights": [{"category": "hotend", "component_name": "Chube Air", "mass_g": 79.0, "details": "with heater + thermistor"}]}}]
   ```
   Tables and fields: `component_weights` (`category`, `component_name`, `mass_g`, `details`), `builds` (`build_name`, `architecture`, `printer_model`, `frame_profile`, `frame_size_mm`, `panel_spec`, `drive_mode`, `belt_width_mm`, `belt_core`, `belt_pluck_hz`, `motors`, `voltage_v`, `toolhead`, `hotend`, `x_shaper_type`, `x_shaper_hz`, `x_max_accel`, `y_shaper_type`, `y_shaper_hz`, `y_max_accel`, `x_moving_mass_g`, `y_moving_mass_g`, `preset_hint`, `notes`), `material_tests` (`material_name`, `modulus_gpa`, `hdt_c`, `creep_limit_n`, `belt_pluck_hz`, `shaper_hz`, `test_notes`), `troubleshooting_cases` (`printer_class`, `symptom`, `measured_signature`, `root_cause`, `verified_fix`). Unknown tables/fields are ignored; a row without its name, or a weight without a positive `mass_g`, is dropped. A record with an empty `"records": {}` yields no structured rows at all, which is how a note or a verbatim quote keeps numbers it merely mentions from being extracted.
+- **Klipper shaper CSVs**: `kb ingest` reads any `.csv` with `freq` and `psd` columns through `parse_klipper_shaper_csv` (`printsim.kb.extract`). It finds the dominant peak and up to four secondary peaks (each at least 15 % of the dominant one, 5 Hz apart) on the PSD SHAPER_CALIBRATE fits, read by `load_shaper_fit_psd` exactly as the ADXL report reads it (see "How measured CSVs are read" in §5): `psd_xyz` in the 5–200 Hz band, divided by frequency for TEST_RESONANCES `resonances_*.csv` and read as stored when the header has shaper columns (`mzv(..)`, or current Klipper's `shapers:`). It also returns the fitted shaper columns, the axis (from the filename, else the larger of `psd_x` / `psd_y`), `psd_column` and `psd_divided_by_frequency`. Without fitted shaper columns the build row's `x_shaper_hz` / `y_shaper_hz` is the dominant peak, which `kb calibrate` then treats as the measured value. Before 2026-11-30 the peaks were found on `psd_xyz` as stored, so a `resonances_*.csv` could peak on a higher mode: the Achilles Trident Y capture gave 51.8 Hz (the X mode carried in `psd_xyz`) where Klipper's graph peaks at 37.7 Hz. To re-extract CSVs ingested before then, `kb forget` each of their raw items (`uv run printsim kb search "Shaper CSV"` lists them) and ingest the files again: a plain re-ingest adds the new rows beside the old ones.
 - **Re-seeding replaces, it does not accumulate**: `uv run printsim kb seed` re-reads `docs/*benchmark*.md` / `docs/*touchstone*.md`. When a doc has been edited, its earlier snapshot and every row derived from it are removed (`stale_snapshots_removed` in the summary), so a corrected value replaces the old one instead of sitting beside it.
 - **Retract a wrong entry**: `uv run printsim kb forget <raw_item_id>` removes one raw item together with every structured record derived from it.
 

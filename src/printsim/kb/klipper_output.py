@@ -14,7 +14,8 @@ Three text formats are understood, and a measurement CSV is read by its header:
     To avoid too much smoothing with 'zv', suggested max_accel <= 14000 mm/sec^2
     Recommended shaper_type_x = mzv, shaper_freq_x = 53.0 Hz
 
-- Kalico console: the same, with ``vibration score = 2.10%`` and a ``combined score``.
+- Kalico console: the same, with ``vibration score = 2.10%`` and a ``combined score``; its
+  smoothers print as ``Fitted smoother 'smooth_mzv' ...``.
 - ``scripts/calibrate_shaper.py`` graph legend (also printed on every Klipper graph image)::
 
     ZV (59.0 Hz, vibr=4.6%, sm~=0.05, accel<=14000)
@@ -36,7 +37,7 @@ _AXIS_HEADER = re.compile(
     r"(?:Calculating the best input shaper parameters for|Testing axis)\s+([xy])\b", re.IGNORECASE
 )
 _FITTED_CONSOLE = re.compile(
-    rf"Fitted shaper\s+'({_SHAPER})'\s+frequency\s*=\s*(\d+(?:\.\d+)?)\s*Hz\s*"
+    rf"Fitted (?:shaper|smoother)\s+'({_SHAPER})'\s+frequency\s*=\s*(\d+(?:\.\d+)?)\s*Hz\s*"
     r"\(\s*vibration(?:s| score)\s*=\s*(\d+(?:\.\d+)?)\s*%\s*,\s*smoothing\s*~?=\s*(\d+(?:\.\d+)?)",
     re.IGNORECASE,
 )

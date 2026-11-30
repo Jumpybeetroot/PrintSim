@@ -453,7 +453,13 @@ export type InputShaperType =
   | "smooth_ei"
   | "smooth_flatness"
   | "smooth_flatness_zvd"
-  | "smooth_flatness_ei";
+  | "smooth_flatness_ei"
+  | "kalico_smooth_zv"
+  | "kalico_smooth_mzv"
+  | "kalico_smooth_ei"
+  | "kalico_smooth_2hump_ei"
+  | "kalico_smooth_zvd_ei"
+  | "kalico_smooth_si";
 
 /** Whose SHAPER_CALIBRATE automatic shaper pick is reproduced (`kinematics.shaper_firmware`). */
 export type ShaperFirmwareType = "klipper" | "klipper_legacy" | "kalico";
@@ -3020,6 +3026,10 @@ export interface AdxlAxisCalibrationData {
   diagnostics: string[];
   /** ZV readiness of the measured graph, read from the CSV the way SHAPER_CALIBRATE reads it. */
   zv_readiness?: ZvReadiness | null;
+  /** Column SHAPER_CALIBRATE fits ("psd_xyz", "psd_x+psd_y+psd_z", or "sum of accelerometer axes"). */
+  measured_psd_column?: string;
+  /** True when the PSD was divided by frequency here; false when the CSV already was. */
+  measured_psd_divided_by_frequency?: boolean;
 }
 
 export interface AdxlCalibrationResponse {
