@@ -551,7 +551,11 @@ def test_toolhead_default_thicknesses_produce_zero_mass_delta() -> None:
 
 
 def test_carriage_plate_thickness_monotonic_stiffness_and_invariant_mass() -> None:
-    """Thicker carriage plate increases carriage_mount_n_per_mm while keeping user-entered mass strictly invariant."""
+    """Thicker carriage plate increases carriage_mount_n_per_mm while keeping user-entered mass strictly invariant.
+
+    A metal carriage mount on a preset's own weighed mass is the one stated exception: the printed
+    carriage is swapped for the CNC one, and the change is reported in the payload, not hidden.
+    """
     base = PrinterSpec.from_yaml(EXAMPLES_DIR / "corexy_voron_style.yaml")
     base.use_cad_superelements = False
     base.toolhead.hotend = HotendSpec(preset_id="chube_conduction")
@@ -584,7 +588,9 @@ def test_carriage_plate_thickness_monotonic_stiffness_and_invariant_mass() -> No
         assert tot_masses[idx + 1] == pytest.approx(tot_masses[0], abs=1e-8)
     assert all(d == 0.0 for d in deltas_g)
 
-    # Material swap (ABS vs Al 6061-T6 backplate) stiffens carriage mount without injecting hidden mass
+    # Material swap (ABS vs Al 6061-T6 backplate) stiffens the carriage mount. On the preset's weighed
+    # mass the printed carriage is swapped for the CNC one and the payload reports by how much; a
+    # mass entered by hand is left exactly as entered.
     s_abs = base.model_copy(deep=True)
     s_abs.toolhead.carriage_mount_material = "abs_printed"
     s_abs.toolhead.carriage_plate_thickness_mm = 10.0
@@ -600,10 +606,22 @@ def test_carriage_plate_thickness_monotonic_stiffness_and_invariant_mass() -> No
         > asm_abs.toolhead_stage_stiffnesses_n_per_mm["carriage_mount_n_per_mm"]
     )
     assert asm_abs.to_geometry_dict()["toolhead_structure"]["thickness_mass_delta_g"] == 0.0
-    assert asm_al.to_geometry_dict()["toolhead_structure"]["thickness_mass_delta_g"] == 0.0
-    assert asm_al.x_moving_mass_kg == pytest.approx(asm_abs.x_moving_mass_kg, rel=1e-12)
-    assert asm_al.y_moving_mass_kg == pytest.approx(asm_abs.y_moving_mass_kg, rel=1e-12)
-    assert asm_al.total_mass_kg == pytest.approx(asm_abs.total_mass_kg, abs=1e-8)
+    al_structure = asm_al.to_geometry_dict()["toolhead_structure"]
+    assert al_structure["thickness_mass_delta_g"] == 0.0
+    swap_g = float(al_structure["carriage_mount_mass_delta_g"])
+    assert al_structure["carriage_mount_mass_basis"] == "cnc_carriage_swapped" and swap_g != 0.0
+    assert asm_abs.to_geometry_dict()["toolhead_structure"]["carriage_mount_mass_delta_g"] == 0.0
+    assert asm_al.x_moving_mass_kg == pytest.approx(asm_abs.x_moving_mass_kg + swap_g * 1e-3, abs=1e-5)
+    assert asm_al.y_moving_mass_kg == pytest.approx(asm_abs.y_moving_mass_kg + swap_g * 1e-3, abs=1e-5)
+    assert asm_al.total_mass_kg == pytest.approx(asm_abs.total_mass_kg + swap_g * 1e-3, abs=1e-5)
+
+    s_abs_own, s_al_own = s_abs.model_copy(deep=True), s_al.model_copy(deep=True)
+    s_abs_own.toolhead.total_mass_g = s_al_own.toolhead.total_mass_g = base.toolhead.total_mass_g + 7.0
+    asm_abs_own, asm_al_own = build_assembly(s_abs_own), build_assembly(s_al_own)
+    assert asm_al_own.to_geometry_dict()["toolhead_structure"]["carriage_mount_mass_basis"] == "mass_entered_by_hand"
+    assert asm_al_own.x_moving_mass_kg == pytest.approx(asm_abs_own.x_moving_mass_kg, rel=1e-12)
+    assert asm_al_own.y_moving_mass_kg == pytest.approx(asm_abs_own.y_moving_mass_kg, rel=1e-12)
+    assert asm_al_own.total_mass_kg == pytest.approx(asm_abs_own.total_mass_kg, abs=1e-8)
 
 
 def test_body_wall_thickness_monotonic_stiffness_and_invariant_mass() -> None:
@@ -878,7 +896,6 @@ def test_body_construction_mass_deltas_and_geometry_export() -> None:
 
     # Changing body_material, hotend_mount_material, or z_probe_type also leaves masses invariant
     s_mat = base.model_copy(deep=True)
-    s_mat.toolhead.carriage_mount_material = "aluminum_6061_t6"
     s_mat.toolhead.body_material = "aluminum_6061_t6"
     s_mat.toolhead.hotend_mount_material = "titanium_grade5"
     s_mat.toolhead.z_probe_type = "printed_tap"
@@ -886,6 +903,16 @@ def test_body_construction_mass_deltas_and_geometry_export() -> None:
     assert asm_mat.x_moving_mass_kg == pytest.approx(base_asm.x_moving_mass_kg, rel=1e-12)
     assert asm_mat.y_moving_mass_kg == pytest.approx(base_asm.y_moving_mass_kg, rel=1e-12)
     assert asm_mat.total_mass_kg == pytest.approx(base_asm.total_mass_kg, abs=1e-8)
+
+    # A metal X-carriage mount is a different part, not the same part in another material: the
+    # printed carriage comes out and the CNC X-carriage goes in (tests/test_cnc_carriage_mass.py)
+    s_cnc = s_mat.model_copy(deep=True)
+    s_cnc.toolhead.carriage_mount_material = "aluminum_6061_t6"
+    asm_cnc = build_assembly(s_cnc)
+    swap_g = float(asm_cnc.to_geometry_dict()["toolhead_structure"]["carriage_mount_mass_delta_g"])
+    assert swap_g != 0.0
+    assert asm_cnc.x_moving_mass_kg == pytest.approx(base_asm.x_moving_mass_kg + swap_g * 1e-3, abs=1e-5)
+    assert asm_cnc.y_moving_mass_kg == pytest.approx(base_asm.y_moving_mass_kg + swap_g * 1e-3, abs=1e-5)
 
 
 def test_legacy_spec_without_body_construction_backward_compatible() -> None:

@@ -211,6 +211,14 @@ bracket = design_and_evaluate_bracket(
 print(bracket["stiffness_n_per_mm"], bracket["specific_stiffness_n_per_mm_per_g"])
 ```
 
+**Toolhead mass and a metal X-carriage.** `toolhead.carriage_mount_material` set to a metal swaps the
+printed X-carriage for the CNC one in mass as well as stiffness, when the toolhead still has its
+preset's `total_mass_g` and its CAD separates the carriage bodies. Read
+`geometry.toolhead_structure.carriage_mount_mass_delta_g` (g, signed) and
+`carriage_mount_mass_basis` (`cnc_carriage_swapped`, `printed_as_weighed`, `mass_entered_by_hand`,
+`printed_carriage_mass_unknown`, `cnc_carriage_not_modelled`) to see whether it was applied. A
+`total_mass_g` you set yourself is never changed.
+
 **Reading the recommended acceleration.** `modal_fea.recommended_max_accel_mm_s2` is the lower of the
 two axes' limits, and each axis's limit belongs to the shaper type Klipper's selection rule picks.
 That rule is a hard either/or, so compare designs on `shaper_graphs.{x,y}.recommended_freq_hz` (or the

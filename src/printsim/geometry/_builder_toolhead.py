@@ -47,8 +47,122 @@ _TRICORN_STOCK_SHIELD_MASS_G = 2.67
 _TRICORN_STOCK_SHIELD_REL_NOZ_MM = np.array([0.0, 0.47, 8.14], dtype=float)
 
 
+CNC_X_CARRIAGE_ASSET = ("gantry_brackets", "siboor_cnc_x_carriage")
+# Carriage bolt face from the X-beam centreline on the reference mounting the preset offsets are
+# quoted on (TOOLHEAD_PRESETS note in schema/printer.py): front MGN12H, or top MGN9H.
+_BOLT_FACE_FROM_BEAM_AXIS_MM = {"front": (0.0, -23.0, 0.0), "top": (0.0, 0.0, 20.0)}
+
+
+def cnc_x_carriage_is_modelled(spec: PrinterSpec) -> bool:
+    """True when a metal X-carriage mount means the CNC X-carriage asset replaces the printed one.
+
+    The same condition decides the carriage stage stiffness (``_inject_cad_toolhead_superelements``)
+    and the mesh the Studio draws, so mass, stiffness and picture change together.
+    """
+    return bool(
+        spec.architecture in ("corexy", "cartesian")
+        and spec.gantry.effective_x_rail_mount == "front"
+        and not bool(get_material(spec.toolhead.effective_carriage_mount_material).is_printed_polymer)
+        and _has_cad_asset(*CNC_X_CARRIAGE_ASSET)
+    )
+
+
+def resolve_carriage_mount_mass_swap(spec: PrinterSpec) -> dict[str, Any]:
+    """Mass and first moment a metal X-carriage mount changes, against the toolhead as weighed.
+
+    A preset's ``total_mass_g`` is the toolhead weighed with its own printed X-carriage. Choosing a
+    metal carriage mount swaps that carriage for the CNC one, so the printed carriage bodies come
+    out (their masses and centres are the ``carriage_mount_subparts`` of the toolhead's explicit
+    CAD asset) and the CNC carriage goes in (the asset's CAD mass, scaled by density for a metal
+    other than its 6061). The moment is about the X-beam centreline, as ``cog_offset_mm`` is.
+
+    Nothing changes, and ``basis`` says why, when the mount is printed (another filament for the
+    same part is within a gram or two of the weighed one, and its infill is not known), when the
+    CNC carriage is not the one modelled on this mount, when the toolhead mass is not its
+    preset's (a hand-entered mass is the user's own weighing), or when the toolhead's CAD does not
+    separate its carriage bodies (the printed mass to take out is then unknown).
+    """
+    out: dict[str, Any] = {
+        "delta_g": 0.0,
+        "moment_delta_g_mm": np.zeros(3, dtype=float),
+        "printed_carriage_mass_g": None,
+        "cnc_carriage_mass_g": None,
+        "basis": "printed_as_weighed",
+    }
+    car_mat = get_material(spec.toolhead.effective_carriage_mount_material)
+    if bool(car_mat.is_printed_polymer):
+        return out
+    # Not tied to ``use_cad_superelements``: that switch picks how stiffness is modelled, and the
+    # parts on the machine weigh the same either way.
+    if not cnc_x_carriage_is_modelled(spec):
+        out["basis"] = "cnc_carriage_not_modelled"
+        return out
+    # Only a preset's own weighed mass is known to include the printed carriage. A mass the user
+    # typed in is their toolhead as they weighed it, perhaps already with a metal carriage, and is
+    # never changed behind their back.
+    from printsim.schema.printer import TOOLHEAD_PRESETS
+
+    preset = TOOLHEAD_PRESETS.get((spec.toolhead.preset_id or "").lower().strip())
+    if preset is None or abs(float(spec.toolhead.total_mass_g) - float(preset["total_mass_g"])) > 0.05:
+        out["basis"] = "mass_entered_by_hand"
+        return out
+    try:
+        from printsim.cad_assets.registry import get_hardware_asset_manifest
+    except ImportError:
+        out["basis"] = "cnc_carriage_not_modelled"
+        return out
+
+    th_pid = (spec.toolhead.preset_id or "").lower().strip()
+    asset_id = resolve_toolhead_cad_asset_id(th_pid, z_probe_type=getattr(spec.toolhead, "z_probe_type", None))
+    manifest = (get_hardware_asset_manifest("toolheads", asset_id) or {}) if asset_id else {}
+    stand_in = str(manifest.get("structural_asset_id") or "")
+    if stand_in:
+        manifest = get_hardware_asset_manifest("toolheads", stand_in) or {}
+    names = [str(n) for n in (manifest.get("carriage_mount_subparts") or [])]
+    subparts = {str(s.get("id")): s for s in (manifest.get("subparts") or []) if isinstance(s, dict)}
+    bodies = [subparts[n] for n in names if n in subparts and s_has_mass(subparts[n])]
+    if not names or len(bodies) != len(names):
+        out["basis"] = "printed_carriage_mass_unknown"
+        return out
+
+    cnc = get_hardware_asset_manifest(*CNC_X_CARRIAGE_ASSET) or {}
+    cnc_ref_density = float(cnc.get("reference_density_kg_m3") or 0.0)
+    if float(cnc.get("mass_kg") or 0.0) <= 0.0 or cnc_ref_density <= 0.0:
+        out["basis"] = "cnc_carriage_not_modelled"
+        return out
+    cnc_g = float(cnc["mass_kg"]) * 1e3 * float(car_mat.density_kg_m3) / cnc_ref_density
+    cnc_com = np.asarray(cnc.get("com_mm") or (0.0, 0.0, 0.0), dtype=float)
+
+    face = np.asarray(
+        _BOLT_FACE_FROM_BEAM_AXIS_MM.get(str(getattr(spec.toolhead, "offset_datum_rail_mount", "front")), (0.0, -23.0, 0.0)),
+        dtype=float,
+    )
+    printed_g = 0.0
+    moment = cnc_g * (face + cnc_com)
+    for body in bodies:
+        m_g = float(body["mass_g"])
+        printed_g += m_g
+        moment -= m_g * (face + np.asarray(body.get("com_mm") or (0.0, 0.0, 0.0), dtype=float))
+    out.update(
+        delta_g=cnc_g - printed_g,
+        moment_delta_g_mm=moment,
+        printed_carriage_mass_g=printed_g,
+        cnc_carriage_mass_g=cnc_g,
+        basis="cnc_carriage_swapped",
+    )
+    return out
+
+
+def s_has_mass(subpart: dict[str, Any]) -> bool:
+    try:
+        return float(subpart.get("mass_g")) > 0.0
+    except (TypeError, ValueError):
+        return False
+
+
 def resolve_toolhead_hardware_accessories(spec: PrinterSpec) -> dict[str, Any]:
-    """Resolve optional CAD toolhead/hotend accessories (Ti bottom brace & nozzle shield) into exact mass and CoG."""
+    """Resolve what changes the weighed toolhead's mass and CoG: optional CAD accessories (Ti bottom
+    brace, nozzle shield) and a metal X-carriage mount (``resolve_carriage_mount_mass_swap``)."""
     th_pid = (spec.toolhead.preset_id or "").lower().strip()
     he_pid = (spec.toolhead.hotend.preset_id or "").lower().strip()
     is_mbt = th_pid == "microwaved_bowden"
@@ -107,6 +221,11 @@ def resolve_toolhead_hardware_accessories(spec: PrinterSpec) -> dict[str, Any]:
         hotend_delta_g -= _TRICORN_STOCK_SHIELD_MASS_G
         moment_delta_g_mm -= _TRICORN_STOCK_SHIELD_MASS_G * (noz_mm + _TRICORN_STOCK_SHIELD_REL_NOZ_MM)
 
+    accessory_body_delta_g = body_delta_g
+    carriage_swap = resolve_carriage_mount_mass_swap(spec)
+    body_delta_g += float(carriage_swap["delta_g"])
+    moment_delta_g_mm += carriage_swap["moment_delta_g_mm"]
+
     eff_body_g = max(base_body_g + body_delta_g, 10.0)
     eff_hotend_g = max(base_hotend_g + hotend_delta_g, 5.0)
     eff_total_g = eff_body_g + eff_hotend_g
@@ -118,7 +237,17 @@ def resolve_toolhead_hardware_accessories(spec: PrinterSpec) -> dict[str, Any]:
         "nozzle_shield_options": options,
         "body_delta_g": round(body_delta_g, 2),
         "hotend_delta_g": round(hotend_delta_g, 2),
-        "accessory_mass_delta_g": round(body_delta_g + hotend_delta_g, 2),
+        "accessory_mass_delta_g": round(accessory_body_delta_g + hotend_delta_g, 2),
+        "carriage_mount_mass_delta_g": round(float(carriage_swap["delta_g"]), 2),
+        "carriage_mount_mass_basis": str(carriage_swap["basis"]),
+        "printed_carriage_mass_g": (
+            None if carriage_swap["printed_carriage_mass_g"] is None
+            else round(float(carriage_swap["printed_carriage_mass_g"]), 2)
+        ),
+        "cnc_carriage_mass_g": (
+            None if carriage_swap["cnc_carriage_mass_g"] is None
+            else round(float(carriage_swap["cnc_carriage_mass_g"]), 2)
+        ),
         "effective_body_mass_g": eff_body_g,
         "effective_hotend_mass_g": eff_hotend_g,
         "effective_total_mass_g": eff_total_g,
@@ -968,15 +1097,7 @@ def _inject_cad_toolhead_superelements(model: AssemblyModel) -> None:
                 props["k_rail_carriage_n_per_mm"]
             )
             bp_cad_k_n_mm = 0.0
-            if (
-                is_split_carriage
-                and spec.architecture in ("corexy", "cartesian")
-                and spec.gantry.effective_x_rail_mount == "front"
-                and not bool(
-                    get_material(spec.toolhead.effective_carriage_mount_material).is_printed_polymer
-                )
-                and _has_cad_asset("gantry_brackets", "siboor_cnc_x_carriage")
-            ):
+            if is_split_carriage and cnc_x_carriage_is_modelled(spec):
                 asset_car = _load_cad_superelement(
                     "gantry_brackets",
                     "siboor_cnc_x_carriage",
