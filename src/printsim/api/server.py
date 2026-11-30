@@ -31,7 +31,11 @@ from printsim.engine import (
     run_signoff_verification,
 )
 from printsim.engine.evaluator import verify_printer_deep
-from printsim.fea.adxl_calibration import calibrate_printer_against_adxl, fit_printer_to_adxl
+from printsim.fea.adxl_calibration import (
+    calibrate_printer_against_adxl,
+    fit_printer_to_adxl,
+    shaper_readiness_from_csv,
+)
 from printsim.fea.kalico_features import kalico_feature_status_payload
 from printsim.fea.solid_fem import (
     FaceName,
@@ -153,6 +157,13 @@ class AdxlCalibrationRequest(BaseModel):
     axis_x_csv: str | None = None
     axis_y_csv: str | None = None
     max_freq_hz: float = Field(200.0, ge=20.0, le=500.0)
+
+
+class ShaperReadinessRequest(BaseModel):
+    csv_text: str = Field(..., description="Klipper/Kalico resonances CSV or raw ADXL345 log text")
+    axis: Literal["X", "Y", "x", "y"] = "X"
+    shaper_firmware: Literal["klipper", "klipper_legacy", "kalico"] | None = None
+    scv_mm_s: float = Field(5.0, gt=0.0, le=50.0)
 
 
 class OptimizeRequest(BaseModel):
@@ -689,6 +700,15 @@ def create_app() -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @api.post("/api/shaper/readiness")
+    def run_shaper_readiness(req: ShaperReadinessRequest) -> dict:
+        try:
+            return shaper_readiness_from_csv(
+                req.csv_text, axis=req.axis.upper(), firmware=req.shaper_firmware, scv=req.scv_mm_s
+            )
+        except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @api.post("/api/fea/solid-part")

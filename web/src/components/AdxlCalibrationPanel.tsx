@@ -5,6 +5,7 @@ import {
   AdxlFitResponse,
   PrinterSpecData,
 } from "../types";
+import { ZvReadinessNote } from "./ZvReadinessNote";
 
 interface Props {
   spec: PrinterSpecData;
@@ -420,6 +421,10 @@ const AdxlAxisOverlayCard: React.FC<{ data: AdxlAxisCalibrationData }> = ({ data
             <li key={idx}>{d}</li>
           ))}
         </ul>
+      )}
+
+      {data.zv_readiness && (
+        <ZvReadinessNote readiness={data.zv_readiness} heading="Measured Graph: ZV Readiness" />
       )}
     </div>
   );

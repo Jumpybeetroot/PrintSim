@@ -15,6 +15,7 @@ import numpy as np
 # modules, incl. ``scipy.stats``) to the in-browser Pyodide engine boot, while only ADXL CSV
 # import / fit requests ever need them.
 from printsim.fea.klipper_shaper import (
+    MAX_FREQ_HZ,
     MIN_FREQ_HZ,
     AxisShaperGraph,
     calibrate_axis_shapers,
@@ -95,6 +96,9 @@ class AxisCalibrationResult:
     spectral_correlation: float
     sample_count: int
     diagnostics: list[str]
+    # What stands between the measured graph and ZV (``printsim.fea.shaper_readiness``), read from the
+    # CSV the way SHAPER_CALIBRATE reads it. None when the CSV could not be read that way.
+    zv_readiness: dict | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -118,6 +122,7 @@ class AxisCalibrationResult:
             "spectral_correlation": round(float(self.spectral_correlation), 4),
             "sample_count": int(self.sample_count),
             "diagnostics": list(self.diagnostics),
+            "zv_readiness": self.zv_readiness,
         }
 
 
@@ -203,6 +208,7 @@ class _MeasuredAxisContext:
     meas_psd_band: np.ndarray
     measured_damping: float
     meas_graph: AxisShaperGraph
+    zv_readiness: dict | None = None
 
 
 _FIT_CORNER_JOINTS: tuple[CornerJointType, ...] = (
@@ -518,6 +524,130 @@ def _parse_raw_accel_rows(
     )
 
 
+@dataclass
+class ShaperFitPsd:
+    """The PSD a firmware's SHAPER_CALIBRATE fits, read from a CSV the way its own script reads it."""
+
+    freqs_hz: np.ndarray
+    psd: np.ndarray
+    source_format: SourceFormat
+    column: str
+    divided_by_frequency: bool  # True: divided here; False: the CSV already was (it carries shaper columns)
+
+
+def _normalize_to_frequencies(freqs: np.ndarray, psd: np.ndarray, firmware: str) -> np.ndarray:
+    """``CalibrationData.normalize_to_frequencies``: Klipper's, or Kalico's tanh low-frequency roll-off."""
+    if firmware == "kalico":
+        return psd * np.tanh(0.5 / MIN_FREQ_HZ * freqs) / (freqs + 0.1)
+    out = psd / (freqs + 0.1)
+    low = freqs < 2.0 * MIN_FREQ_HZ
+    out[low] *= np.exp(-((2.0 * MIN_FREQ_HZ / (freqs[low] + 0.1)) ** 2) + 1.0)
+    return out
+
+
+def load_shaper_fit_psd(csv_text: str, firmware: str | None = None, max_freq_hz: float = MAX_FREQ_HZ) -> ShaperFitPsd:
+    """Read the PSD SHAPER_CALIBRATE fits from a Klipper/Kalico CSV or a raw accelerometer log.
+
+    Mirrors ``scripts/calibrate_shaper.py``: from a resonances CSV it takes ``psd_xyz`` (the sum of
+    all three axes, so cross-axis motion counts), and divides by frequency unless the file already
+    has shaper columns (SHAPER_CALIBRATE output, saved after that step). A raw log's spectrum is
+    summed over its accelerometer columns and divided the same way. The result is cut to
+    ``[MIN_FREQ_HZ, max_freq_hz]``.
+    """
+    from printsim.fea.klipper_shaper import normalize_shaper_firmware
+
+    fw = normalize_shaper_firmware(firmware)
+    if not csv_text or not csv_text.strip():
+        raise ValueError("CSV input is empty.")
+    lines = csv_text.lstrip("\ufeff").splitlines()
+    header_idx, cols, delim, source_format = _detect_csv_header(lines)
+    data_lines = lines[header_idx + 1 :]
+    if source_format == "klipper_psd_csv":
+        freq_col = next(i for i, c in enumerate(cols) if c in _FREQ_COL_NAMES)
+        psd_cols = {c: i for i, c in enumerate(cols) if _is_psd_col(c)}
+        shaper_cols = [c for c in cols if c and c not in _FREQ_COL_NAMES and not _is_psd_col(c)]
+        rows: list[tuple[float, dict[str, float]]] = []
+        for row in csv.reader(data_lines, delimiter=delim):
+            if not row or not row[0].strip() or row[0].strip().startswith("#"):
+                continue
+            f_val = _parse_float_cell(row, freq_col)
+            if f_val is None:
+                continue
+            vals = {c: _parse_float_cell(row, i) for c, i in psd_cols.items()}
+            if any(v is None for v in vals.values()):
+                continue
+            rows.append((f_val, vals))  # type: ignore[arg-type]
+        if len(rows) < 3:
+            raise ValueError("Klipper PSD CSV needs at least 3 numeric frequency rows.")
+        rows.sort(key=lambda r: r[0])
+        freqs = np.asarray([r[0] for r in rows], dtype=float)
+        if "psd_xyz" in psd_cols:
+            column = "psd_xyz"
+            psd = np.asarray([r[1]["psd_xyz"] for r in rows], dtype=float)
+        elif all(c in psd_cols for c in ("psd_x", "psd_y", "psd_z")):
+            column = "psd_x+psd_y+psd_z"
+            psd = np.asarray([r[1]["psd_x"] + r[1]["psd_y"] + r[1]["psd_z"] for r in rows], dtype=float)
+        else:
+            column = max(psd_cols, key=lambda c: max(r[1][c] for r in rows))
+            psd = np.asarray([r[1][column] for r in rows], dtype=float)
+        psd = np.maximum(psd, 0.0)
+        divided = not shaper_cols
+        if divided:
+            psd = _normalize_to_frequencies(freqs, psd, fw)
+    else:
+        parsed = _parse_raw_accel_rows(data_lines, cols, delim, "X", min_freq_hz=0.0)
+        freqs = np.asarray(parsed.freqs_hz, dtype=float)
+        # undo the plain 1/(f + 0.1) and apply the firmware's own normalization
+        psd = _normalize_to_frequencies(freqs, np.asarray(parsed.psd, dtype=float) * (freqs + 0.1), fw)
+        column = "sum of accelerometer axes"
+        divided = True
+    band = (freqs >= MIN_FREQ_HZ - 1e-9) & (freqs <= max_freq_hz + 1e-9)
+    if int(np.sum(band)) < 3 or float(np.max(psd[band])) <= 0.0:
+        raise ValueError(f"CSV has no PSD signal within [{MIN_FREQ_HZ}, {max_freq_hz}] Hz.")
+    return ShaperFitPsd(
+        freqs_hz=freqs[band],
+        psd=np.maximum(psd[band], 0.0),
+        source_format=source_format,
+        column=column,
+        divided_by_frequency=divided,
+    )
+
+
+def shaper_readiness_from_csv(
+    csv_text: str,
+    axis: str = "X",
+    firmware: str | None = None,
+    scv: float = 5.0,
+) -> dict:
+    """Firmware pick and ZV readiness for one measured axis, from its CSV (see ``load_shaper_fit_psd``)."""
+    fit_psd = load_shaper_fit_psd(csv_text, firmware=firmware)
+    peak_hz = float(fit_psd.freqs_hz[int(np.argmax(fit_psd.psd))])
+    graph = calibrate_axis_shapers(
+        axis=axis,
+        primary_freq_hz=peak_hz,
+        scv=scv,
+        shaper_choice="auto",
+        freqs_hz=fit_psd.freqs_hz,
+        raw_psd=fit_psd.psd,
+        shaper_firmware=firmware,
+        include_step_response=False,
+    )
+    return {
+        "axis": axis.upper(),
+        "source_format": fit_psd.source_format,
+        "column": fit_psd.column,
+        "divided_by_frequency": fit_psd.divided_by_frequency,
+        "peak_freq_hz": round(float(graph.peak_freq_hz), 2),
+        "recommended_shaper": graph.recommended_shaper,
+        "recommended_freq_hz": round(float(graph.recommended_freq_hz), 2),
+        "recommended_max_accel_mm_s2": round(float(graph.recommended_max_accel_mm_s2), 0),
+        "candidates": [
+            {k: v for k, v in c.to_dict().items() if k != "attenuation_curve"} for c in graph.candidates
+        ],
+        "zv_readiness": graph.zv_readiness,
+    }
+
+
 def parse_adxl_csv(
     csv_text: str,
     axis: str = "X",
@@ -697,7 +827,18 @@ def _prepare_measured_axis(
         shaper_choice="auto",
         freqs_hz=meas_freqs_band,
         raw_psd=meas_psd_band,
+        shaper_firmware=spec.kinematics.shaper_firmware,
+        include_zv_readiness=False,
     )
+    try:
+        zv_ready = shaper_readiness_from_csv(
+            csv_text,
+            axis=axis,
+            firmware=spec.kinematics.shaper_firmware,
+            scv=spec.kinematics.square_corner_velocity_mm_s,
+        )["zv_readiness"]
+    except ValueError:
+        zv_ready = None
     return _MeasuredAxisContext(
         axis=axis,
         parsed=parsed,
@@ -705,6 +846,7 @@ def _prepare_measured_axis(
         meas_psd_band=meas_psd_band,
         measured_damping=measured_damping,
         meas_graph=meas_graph,
+        zv_readiness=zv_ready,
     )
 
 
@@ -801,6 +943,7 @@ def _build_axis_result_from_context(
         spectral_correlation=spectral_corr,
         sample_count=ctx.parsed.sample_count,
         diagnostics=diags,
+        zv_readiness=ctx.zv_readiness,
     )
     return result, adjustments
 

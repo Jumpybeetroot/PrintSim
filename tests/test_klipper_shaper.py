@@ -153,6 +153,8 @@ def test_evaluate_printer_shaper_graphs_schema_and_speed() -> None:
         "candidates",
         "close_call",
         "step_response",
+        "shaper_firmware",
+        "zv_readiness",
     }
     expected_cand_keys = {
         "name",

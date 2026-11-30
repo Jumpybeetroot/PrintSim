@@ -360,6 +360,29 @@ def test_shaper_pick_rule_follows_firmware_and_run_date() -> None:
     assert shaper_pick_rule({"evidence": "shaketune_graph", "firmware": {"name": "kalico"}}) == "shaketune"
 
 
+def test_shaketune_rows_are_fitted_under_their_firmware() -> None:
+    """Shake&Tune fits each shaper with the installed firmware's code, so the row is evaluated
+    under that firmware's rule even though the pick is Shake&Tune's own."""
+    from printsim.kb.shaper_benchmarks import fitting_pick_rule, shaper_pick_rule
+
+    kalico_st = {"evidence": "shaketune_graph", "firmware": {"name": "kalico", "tool": "shaketune"}}
+    assert shaper_pick_rule(kalico_st) == "shaketune"
+    assert fitting_pick_rule(kalico_st) == "kalico"
+    old_klipper_st = {"evidence": "shaketune_graph", "firmware": {"name": "klipper", "run_date": "2025-07-01"}}
+    assert fitting_pick_rule(old_klipper_st) == "klipper_pre_2025_10"
+    # No firmware recorded (Nef's row): nothing to evaluate it under but the spec's default.
+    assert fitting_pick_rule({"evidence": "shaketune_graph"}) == "unknown"
+    assert fitting_pick_rule({"firmware": {"name": "kalico"}}) == "kalico"
+
+    rows = {
+        r["id"]: r
+        for r in run_shaper_benchmarks(
+            machine_ids=["tridentbert_trident300_awd_elfuego_air_20261101"], include_sweeps=False
+        )["machines"]
+    }
+    assert rows["tridentbert_trident300_awd_elfuego_air_20261101"]["shaper_firmware"] == "kalico"
+
+
 def test_fits_pinned_at_the_firmware_ceiling_are_not_scored() -> None:
     """Tridentbert R7 (Shake&Tune, 2026-10-08): 2HUMP_EI and 3HUMP_EI sit at the raised 200 Hz cap."""
     from types import SimpleNamespace
@@ -463,3 +486,21 @@ def test_cli_parse_shaper_output_and_gold_audit(tmp_path) -> None:
     audit = json.loads(res.output)
     assert len(audit) == len(load_shaper_benchmarks()["machines"])
     assert all(a["missing"] for a in audit if a["evidence"] == "printer_cfg")
+
+
+def test_rows_are_evaluated_under_the_firmware_rule_that_made_their_pick(tmp_path) -> None:
+    """A row whose pick rule is known runs under the matching ``kinematics.shaper_firmware``."""
+    machines = [
+        _gold_entry(id="t_pre", firmware={"name": "klipper", "run_date": "2025-07-10"}),
+        _gold_entry(id="t_post", firmware={"name": "klipper", "run_date": "2026-03-01", "pick_rule": "post_2025_10"}),
+        _gold_entry(id="t_kal", gold=False, firmware={"name": "kalico", "run_date": "2026-03-01"}),
+        _gold_entry(id="t_unk", gold=False, firmware={}),
+    ]
+    rep = run_shaper_benchmarks(manifest_path=_write_manifest(tmp_path / "fw.yaml", machines), include_sweeps=False)
+    used = {r["id"]: (r["shaper_pick_rule"], r["shaper_firmware"]) for r in rep["machines"]}
+    assert used == {
+        "t_pre": ("klipper_pre_2025_10", "klipper_legacy"),
+        "t_post": ("klipper_post_2025_10", "klipper"),
+        "t_kal": ("kalico", "kalico"),
+        "t_unk": ("unknown", "klipper"),
+    }

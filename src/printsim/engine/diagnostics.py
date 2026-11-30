@@ -205,20 +205,29 @@ def _run_evaluate_printer(spec: PrinterSpec, *, include_gcode: bool) -> Simulati
     return evaluate_printer(spec)
 
 
-def _shaper_summary(shaper: Any) -> dict[str, Any]:
+def _shaper_summary(shaper: Any, graph: Any = None) -> dict[str, Any]:
     if shaper is None:
         return {
             "type": "none",
             "freq_hz": 0.0,
             "max_accel_mm_s2": 0.0,
             "limiting_cause": "none",
+            "zv_readiness": None,
         }
+    ready = getattr(graph, "zv_readiness", None) or {}
     return {
         "type": str(shaper.recommended_shaper),
         "freq_hz": round(float(shaper.effective_freq_hz), 2),
         "max_accel_mm_s2": round(float(shaper.max_accel_mm_s2), 0),
         "limiting_cause": str(shaper.primary_bottleneck),
+        # ready / close / not_ready: see printsim.fea.shaper_readiness
+        "zv_readiness": ready.get("status"),
     }
+
+
+def _zv_tag(summary: dict[str, Any]) -> str:
+    status = summary.get("zv_readiness")
+    return f", ZV {status.replace('_', ' ')}" if status else ""
 
 
 def _extract_toolhead_breakdown(report: SimulationReport) -> dict[str, Any]:
@@ -340,9 +349,9 @@ class PrinterDiagnosis:
             ),
             (
                 f"- Shaper X: {sx['type']} @ {sx['freq_hz']:.1f} Hz ({sx['max_accel_mm_s2']:.0f} mm/s², "
-                f"limit: {sx['limiting_cause']}) | "
+                f"limit: {sx['limiting_cause']}{_zv_tag(sx)}) | "
                 f"Y: {sy['type']} @ {sy['freq_hz']:.1f} Hz ({sy['max_accel_mm_s2']:.0f} mm/s², "
-                f"limit: {sy['limiting_cause']})"
+                f"limit: {sy['limiting_cause']}{_zv_tag(sy)})"
             ),
             (
                 f"- Deflection (µm): X={defl['x']:.1f}, Y={defl['y']:.1f}, Z={defl['z']:.1f}, "
@@ -484,8 +493,8 @@ def extract_diagnosis_from_report(
         bom_cost_usd=round(bom_cost_usd, 2),
         max_volumetric_flow_mm3_s=round(float(report.thermal.max_volumetric_flow_mm3_s), 1),
         fundamental_freq_hz=round(float(mf.fundamental_freq_hz), 2),
-        shaper_x=_shaper_summary(mf.shaper_x),
-        shaper_y=_shaper_summary(mf.shaper_y),
+        shaper_x=_shaper_summary(mf.shaper_x, mf.shaper_graph_x),
+        shaper_y=_shaper_summary(mf.shaper_y, mf.shaper_graph_y),
         recommended_max_accel_mm_s2=round(float(mf.recommended_max_accel_mm_s2), 0),
         static_tip_deflection_um={
             "x": round(float(sf.accel_deflection_x_um), 2),

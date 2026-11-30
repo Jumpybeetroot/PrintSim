@@ -124,6 +124,9 @@ def _proxy_2wd_foc(**kinematics: object) -> PrinterSpec:
     spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "voron_monolith_awd.yaml")
     spec.gantry.drive_mode = "2wd"
     spec.kinematics.drive_type = "foc_servo"
+    # Recalibrated against Kalico's simulator with Klipper's pre-c339bb0c automatic pick (ZV here); the
+    # default current-Klipper rule hands that ZV to MZV, which would move every "auto" baseline below.
+    spec.kinematics.shaper_firmware = "klipper_legacy"
     for key, value in kinematics.items():
         setattr(spec.kinematics, key, value)
     return PrinterSpec.model_validate(spec.model_dump())

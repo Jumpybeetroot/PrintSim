@@ -129,6 +129,9 @@ InputShaperType = Literal[
     "smooth_flatness_zvd",
     "smooth_flatness_ei",
 ]
+# Firmware whose SHAPER_CALIBRATE automatic pick ``input_shaper: auto`` reproduces: current Klipper
+# (since commit c339bb0c, on master 2025-11-21), Klipper before that change, or Kalico (classic shapers only).
+ShaperFirmwareType = Literal["klipper", "klipper_legacy", "kalico"]
 CornerJointType = Literal["rigid", "l_bracket", "blind_joint", "gusset_plate", "corner_cube"]
 RailPreloadType = Literal["ZF", "Z0", "Z1", "ZA", "ZB"]
 RailQualityType = Literal[
@@ -3926,6 +3929,7 @@ class KinematicsSpec(BaseModel):
     max_z_accel_mm_s2: float = Field(300.0, gt=0)
     square_corner_velocity_mm_s: float = Field(5.0, gt=0)
     input_shaper: InputShaperType = "auto"
+    shaper_firmware: ShaperFirmwareType = "klipper"
     drive_type: DriveType = "open_loop_stepper"
     servo_vel_bw_hz: float = Field(120.0, ge=20.0, le=500.0)
     servo_pos_bw_hz: float = Field(25.0, ge=5.0, le=150.0)

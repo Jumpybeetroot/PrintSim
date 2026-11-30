@@ -43,11 +43,19 @@ FIRMWARE_FITTED_SHAPERS: dict[str, tuple[str, ...]] = {
     "kalico": ("MZV", "EI", "2HUMP_EI"),
 }
 
-# Klipper commit c339bb0c ("Reworked best shaper recommendations", 2025-10-19) changed both how
-# each shaper's frequency is fitted and which shaper is recommended. PrintSim reproduces the rule
-# from before it, so a run dated before this day is directly comparable; a later run may be on
-# either rule, depending on when the owner updated.
-KLIPPER_PICK_RULE_CHANGED: date = date(2025, 10, 19)
+# Klipper commit c339bb0c ("Reworked best shaper recommendations"; authored 2025-10-19, on master
+# 2025-11-21) changed both how each shaper's frequency is fitted and which shaper is recommended.
+# A run dated before it reached master used the older rule; a later run may be on either rule,
+# depending on when the owner updated.
+KLIPPER_PICK_RULE_CHANGED: date = date(2025, 11, 21)
+
+# The ``kinematics.shaper_firmware`` rule a row is evaluated under, by the rule that made its
+# measured pick. Rows whose rule is not known keep the spec's own (default ``klipper``).
+PICK_RULE_SHAPER_FIRMWARE: dict[str, str] = {
+    "klipper_pre_2025_10": "klipper_legacy",
+    "klipper_post_2025_10": "klipper",
+    "kalico": "kalico",
+}
 
 # Klipper and Kalico stop each shaper's frequency search at MAX_SHAPER_FREQ (150 Hz unless the
 # owner edits shaper_calibrate.py). A fit within half a step of that ceiling is the ceiling, not a
@@ -156,16 +164,29 @@ def build_benchmark_spec(
     return PrinterSpec.model_validate(merged)
 
 
+def _candidate_freqs_hz(axis_graph: Any, reported: bool = False) -> dict[str, float]:
+    """Each fitted shaper's frequency: its own fit, or (``reported``) where the firmware's selection
+    left it. They differ only under current Klipper, whose ZV hand-over can move one shaper to
+    another of its frequencies, and its console prints the moved one."""
+    out: dict[str, float] = {}
+    for cand in getattr(axis_graph, "candidates", None) or ():
+        own = cand if reported else (getattr(cand, "own_fit", None) or cand)
+        out[str(cand.name).strip().upper()] = float(own.freq_hz)
+    return out
+
+
 def _match_shaper_freq_hz(
     axis_shaper: Any,
     axis_graph: Any,
     shaper_type: str | None,
+    reported: bool = False,
 ) -> tuple[float, str]:
     """Return PrintSim's predicted frequency matching the measured Klipper shaper type.
 
     When ``shaper_type`` is ``"RAW"`` or ``None``, returns ``axis_shaper.effective_freq_hz``.
     Otherwise looks up the matching fitted candidate (e.g. ``MZV``, ``ZV``, ``EI``) in
-    ``axis_graph.candidates``, falling back to ``effective_freq_hz`` if unavailable.
+    ``axis_graph.candidates`` (its own fit, before any hand-over by current Klipper's selection),
+    falling back to ``effective_freq_hz`` if unavailable.
     """
     eff_hz = float(axis_shaper.effective_freq_hz)
     if not shaper_type or shaper_type.upper() == "RAW" or axis_graph is None:
@@ -175,9 +196,11 @@ def _match_shaper_freq_hz(
     if target.startswith("SMOOTH_"):
         target = target.removeprefix("SMOOTH_")
 
-    for cand in getattr(axis_graph, "candidates", ()) or ():
-        if str(cand.name).strip().upper() == target:
-            return float(cand.freq_hz), target
+    # The shaper's own fitted frequency unless the measurement came from current Klipper's console,
+    # which prints where its ZV hand-over moved the shaper (``reported``).
+    freqs = _candidate_freqs_hz(axis_graph, reported=reported)
+    if target in freqs:
+        return freqs[target], target
     return eff_hz, "RAW"
 
 
@@ -197,8 +220,9 @@ def _as_date(value: Any) -> date | None:
 def shaper_pick_rule(entry: dict[str, Any]) -> str:
     """Which recommendation rule produced the row's measured shapers.
 
-    ``klipper_pre_2025_10`` is the rule PrintSim reproduces. ``klipper_unknown`` is a Klipper run
-    on or after 2025-10-19 without ``firmware.pick_rule``: it may be on either rule. ``kalico`` has
+    ``klipper_pre_2025_10`` and ``klipper_post_2025_10`` are Klipper before and after c339bb0c, and
+    the runner evaluates them under that rule (``PICK_RULE_SHAPER_FIRMWARE``). ``klipper_unknown`` is a Klipper run
+    on or after 2025-11-21 without ``firmware.pick_rule``: it may be on either rule. ``kalico`` has
     its own shaper list. ``shaketune`` is a Shake&Tune graph, whose "recommended for performance"
     pick is Shake&Tune's own, whatever the firmware. ``unknown`` means no firmware was recorded.
     """
@@ -217,6 +241,20 @@ def shaper_pick_rule(entry: dict[str, Any]) -> str:
             return "klipper_pre_2025_10"
         return "klipper_unknown"
     return "unknown"
+
+
+def fitting_pick_rule(entry: dict[str, Any]) -> str:
+    """The firmware rule that fitted the row's shapers, which the runner evaluates the row under.
+
+    Shake&Tune makes its own "for performance" pick but fits each shaper with the installed
+    firmware's shaper_calibrate code, so a Shake&Tune row is fitted under its firmware's rule
+    (Tridentbert: Kalico). Every other row is fitted by the rule that also made its pick.
+    """
+    rule = shaper_pick_rule(entry)
+    if rule != "shaketune":
+        return rule
+    firmware = {k: v for k, v in (entry.get("firmware") or {}).items() if k != "tool"}
+    return shaper_pick_rule({"firmware": firmware})
 
 
 def _get_path(tree: dict[str, Any], path: tuple[str, ...]) -> Any:
@@ -344,7 +382,11 @@ def _fit_is_capped(fit: dict[str, Any], cap_hz: float) -> bool:
 
 
 def _axis_detail(
-    measured: dict[str, Any], ax: str, axis_graph: Any, cap_hz: float = DEFAULT_MAX_SHAPER_FREQ_HZ
+    measured: dict[str, Any],
+    ax: str,
+    axis_graph: Any,
+    cap_hz: float = DEFAULT_MAX_SHAPER_FREQ_HZ,
+    reported: bool = False,
 ) -> dict[str, Any]:
     """Per-axis scoring beyond the headline number: every fitted shaper, the pick, the raw peak.
 
@@ -354,10 +396,7 @@ def _axis_detail(
     printer.cfg value is what the owner set, which is not the same thing.
     """
     fits = {str(k).upper(): v for k, v in (measured.get(f"{ax}_fits") or {}).items()}
-    cands = {
-        str(c.name).upper(): float(c.freq_hz)
-        for c in (getattr(axis_graph, "candidates", None) or ())
-    }
+    cands = _candidate_freqs_hz(axis_graph, reported=reported)
     fit_errors: dict[str, float] = {}
     capped: list[str] = []
     for name, fit in fits.items():
@@ -422,8 +461,9 @@ def _summarize_peaks(rows: list[dict[str, Any]]) -> dict[str, Any]:
 def _summarize_type_agreement(rows: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
     """Recommended-shaper agreement, split by the firmware rule that made the measured pick.
 
-    Only ``klipper_pre_2025_10`` uses the same rule as PrintSim; the other groups are shown so a
-    mismatch there is read as a firmware difference first.
+    Rows whose rule is known (Klipper before or after c339bb0c, Kalico) are evaluated under that
+    rule, so those groups compare like with like; read a mismatch in ``klipper_unknown``,
+    ``shaketune`` or ``unknown`` as a possible firmware difference first.
     """
     out: dict[str, dict[str, int]] = {}
     for r in rows:
@@ -486,6 +526,11 @@ def run_shaper_benchmarks(
 
     for entry in selected:
         spec = build_benchmark_spec(entry, examples_dir=examples_dir)
+        pick_rule = shaper_pick_rule(entry)
+        fit_rule = fitting_pick_rule(entry)
+        if fit_rule in PICK_RULE_SHAPER_FIRMWARE:
+            spec.kinematics.shaper_firmware = PICK_RULE_SHAPER_FIRMWARE[fit_rule]  # type: ignore[assignment]
+        reported = pick_rule == "klipper_post_2025_10"
         report = evaluate_printer(spec, include_advanced_analysis=False)
         modal = report.modal_fea
         meas = entry.get("measured") or {}
@@ -496,10 +541,10 @@ def run_shaper_benchmarks(
         y_shaper = meas.get("y_shaper")
 
         pred_x_matched, matched_x_type = _match_shaper_freq_hz(
-            modal.shaper_x, modal.shaper_graph_x, x_shaper
+            modal.shaper_x, modal.shaper_graph_x, x_shaper, reported=reported
         )
         pred_y_matched, matched_y_type = _match_shaper_freq_hz(
-            modal.shaper_y, modal.shaper_graph_y, y_shaper
+            modal.shaper_y, modal.shaper_graph_y, y_shaper, reported=reported
         )
         pred_x_eff = float(modal.shaper_x.effective_freq_hz)
         pred_y_eff = float(modal.shaper_y.effective_freq_hz)
@@ -516,7 +561,8 @@ def run_shaper_benchmarks(
             "tier": int(entry.get("tier", 2)),
             "gold": entry.get("gold") is True,
             "evidence": str(entry.get("evidence") or "unset"),
-            "shaper_pick_rule": shaper_pick_rule(entry),
+            "shaper_pick_rule": pick_rule,
+            "shaper_firmware": str(spec.kinematics.shaper_firmware),
             "architecture": str(entry.get("architecture", spec.architecture)),
             "base_preset": str(entry["base_preset"]),
             "source": str(entry.get("source", "")),
@@ -547,8 +593,8 @@ def run_shaper_benchmarks(
             "predicted_max_accel_mm_s2": round(float(modal.recommended_max_accel_mm_s2), 0),
         }
         cap_hz = max_shaper_freq_hz(entry)
-        row.update(_axis_detail(meas, "x", modal.shaper_graph_x, cap_hz))
-        row.update(_axis_detail(meas, "y", modal.shaper_graph_y, cap_hz))
+        row.update(_axis_detail(meas, "x", modal.shaper_graph_x, cap_hz, reported=reported))
+        row.update(_axis_detail(meas, "y", modal.shaper_graph_y, cap_hz, reported=reported))
         results.append(row)
         by_id[row["id"]] = row
 

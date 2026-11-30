@@ -797,6 +797,7 @@ def _recommend_shaper(
         psd_damping_secondary=zeta_frame,
         fast_diagnostic=fast_diagnostic,
         inverse_model_freq_spread=spread,
+        shaper_firmware=assembly.spec.kinematics.shaper_firmware if assembly is not None else None,
     )
 
     shaper = graph.recommended_shaper

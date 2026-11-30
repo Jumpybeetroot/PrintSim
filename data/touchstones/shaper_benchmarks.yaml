@@ -42,9 +42,10 @@
 # firmware: {name: klipper|kalico, run_date: YYYY-MM-DD, version: optional,
 #            pick_rule: optional pre_2025_10|post_2025_10, max_shaper_freq_hz: optional (150),
 #            tool: optional shaketune}
-#   Klipper changed how it fits and picks shapers on 2025-10-19 (commit c339bb0c). PrintSim
-#   reproduces the older rule, so recommended-shaper agreement is scored per rule; Shake&Tune's
-#   own pick is a separate group. Fits pinned at max_shaper_freq_hz (149.8 Hz on a stock
+#   Klipper changed how it fits and picks shapers on 2025-11-21 (commit c339bb0c, on master). A row whose
+#   rule is known (Klipper before/after it, Kalico) is evaluated under that rule
+#   (kinematics.shaper_firmware), and recommended-shaper agreement is scored per rule;
+#   Shake&Tune's own pick is a separate group. Fits pinned at max_shaper_freq_hz (149.8 Hz on a stock
 #   install) are the search ceiling, not a measurement, and are not scored.
 #
 # Gold standard (`gold: true`): a machine we are sure of. `printsim shaper-benchmark --gold-audit`
@@ -1417,7 +1418,7 @@ machines:
       y_peak_hz: 81.6
       y_damping_ratio: 0.033
     source: "Monolith Discord thread Tridentbert (jaak0b), graphs msg 1566552315517997157 (2026-11-01); 20261130_tridentbert_evidence.json"
-    notes: "Pulse mode at ApH 100 the next day (msg 1566841838768357387): X MZV 136.6 / Y MZV 82.8. A pulse run at ApH 75 that night gave a broken X graph (2HUMP_EI recommended); not used. Belt graph 99.5 % similarity. Model sensitivity (2026-11-30): toolhead +/-20 g moves MZV ~1.5 %; belt 12 N / 40 N moves it -5 to -6 % / +6.5 to +7 %; Carbonara X beam +3.6 % on Y only. Both axes fell ~6 % from the 2026-10-11 row while the model predicts ~1 %: a small belt-tension drop (planned 2026-10-12) would explain it, not confirmed."
+    notes: "Pulse mode at ApH 100 the next day (msg 1566841838768357387): X MZV 136.6 / Y MZV 82.8. A pulse run at ApH 75 that night gave a broken X graph (2HUMP_EI recommended); not used. Belt graph 99.5 % similarity. Fitted under Kalico's rule (Shake&Tune runs the installed firmware's fitting code). Model sensitivity (2026-11-30): toolhead +/-20 g moves MZV ~1.6 %; belt 12 N / 40 N moves it -5 to -6.5 % / +6.7 to +7.3 %; Carbonara X beam +3.2 % on Y only. Both axes fell ~6 % from the 2026-10-11 row while the model predicts ~1 %: a small belt-tension drop (planned 2026-10-12) would explain it, not confirmed."
 
   # =========================================================================
   # TIER 2: Community Multi-Build Consensus References
