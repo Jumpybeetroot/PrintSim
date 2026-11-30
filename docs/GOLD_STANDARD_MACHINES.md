@@ -19,8 +19,11 @@ Three more things change what a recorded number means:
 - **The firmware changed its rule.** Klipper commit c339bb0c (authored 2025-10-19, on master 2025-11-21) changed how each
   shaper's frequency is fitted and which shaper is recommended. PrintSim models both
   (`kinematics.shaper_firmware`: `klipper_legacy`, `klipper`) and evaluates a row under the one
-  that made its pick when the row says so. Kalico fits a different list (smooth shapers plus MZV, EI and 2HUMP_EI; no plain ZV or
-  3HUMP_EI). The firmware and the run date say which rule made the measured pick.
+  that made its pick when the row says so. Kalico since its 2026-11-02 rework (bleeding-edge-v2,
+  94d2a103 .. 7ffe179f) fits a different list (smooth shapers plus MZV, EI and 2HUMP_EI; no plain ZV or
+  3HUMP_EI). Before that Kalico's `shaper_calibrate.py` was Klipper's legacy code line for line
+  (fb200af0, 2026-10-05), so an earlier Kalico run is evaluated as `klipper_legacy`
+  (`kalico_pre_2026_11`). The firmware and the run date say which rule made the measured pick.
 - **Hardware defaults hide guesses.** A row that does not state the toolhead mass, belt tension or
   motor current inherits the base example's values, which may not be the real machine's.
 
@@ -32,15 +35,16 @@ Three more things change what a recorded number means:
 1. **Evidence is the firmware's own output**: `raw_csv`, `klipper_graph`, `klipper_console` or
    `shaketune_graph`. Not `discord_report`, `printer_cfg` or `community_consensus`.
 2. **Firmware and run date**: `firmware: {name: klipper|kalico, run_date: YYYY-MM-DD}`.
-   Add `version` when known, and `pick_rule: pre_2025_10|post_2025_10` when a run after
-   2025-11-21 (c339bb0c on master) is known to be on one rule. If the owner edited `MAX_SHAPER_FREQ` in
+   Add `version` when known, and `pick_rule: pre_2025_10|post_2025_10` when a Klipper run after
+   2025-11-21 (c339bb0c on master) is known to be on one rule, or `pick_rule: pre_2026_11` for a
+   Kalico run after 2026-11-02 still on the older code. If the owner edited `MAX_SHAPER_FREQ` in
    `shaper_calibrate.py` (stock 150 Hz), record it as `max_shaper_freq_hz`: fits pinned at that
    ceiling (149.8 Hz on a stock install) are the ceiling, not a measurement, and are not scored.
    A Shake&Tune run can add `tool: shaketune`.
 3. **Every fitted shaper and the recommended one**, per measured axis: `x_fits` with every
-   shaper the firmware fits (Klipper: ZV, MZV, EI, 2HUMP_EI, 3HUMP_EI; Kalico: SMOOTH_ZV,
-   SMOOTH_MZV, SMOOTH_EI, SMOOTH_2HUMP_EI, SMOOTH_ZVD_EI, SMOOTH_SI, MZV, EI, 2HUMP_EI) and
-   `x_recommended`. A Kalico row is evaluated under `shaper_firmware: kalico`, which fits the same
+   shaper the firmware fits (Klipper and Kalico before 2026-11-02: ZV, MZV, EI, 2HUMP_EI, 3HUMP_EI;
+   Kalico since: SMOOTH_ZV, SMOOTH_MZV, SMOOTH_EI, SMOOTH_2HUMP_EI, SMOOTH_ZVD_EI, SMOOTH_SI, MZV, EI,
+   2HUMP_EI) and `x_recommended`. A later Kalico row is evaluated under `shaper_firmware: kalico`, which fits the same
    nine, so each is scored against PrintSim's own fit of it. `x_freq_hz` / `x_shaper` stay the headline pair and must equal
    one of the fits.
 4. **How the hardware was known**: `hardware_evidence` with a short note for `toolhead_mass`,
@@ -75,7 +79,7 @@ Raw CSVs stay local in `data/touchstones/adxl_csvs/` (untracked).
   skipped and counted in `fits_capped_skipped`.
 - The raw peak, when recorded (`summary.gold.peak_mape_pct`).
 - Recommended-shaper agreement, split by the firmware rule (`summary.gold.type_agreement`). Rows
-  whose rule is known (`klipper_pre_2025_10`, `klipper_post_2025_10`, `kalico`) are evaluated under
+  whose rule is known (`klipper_pre_2025_10`, `klipper_post_2025_10`, `kalico_pre_2026_11`, `kalico`) are evaluated under
   that rule (`PICK_RULE_SHAPER_FIRMWARE`), so those groups compare like with like; read a mismatch
   in the other groups as a firmware difference first.
 - Shake&Tune rows are in their firmware's group (the row's `measurement_tool` says `shaketune`).
