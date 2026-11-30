@@ -240,7 +240,7 @@ machines:
       gantry:
         drive_mode: awd
         y_rail_profile: mgn9_rail
-        carriage_mass_g: 210.0  # LDO CNC XY-joints + MGN9H dressed pair (202.2 g + 8 g fasteners)
+        carriage_mass_g: 256.0  # models 210 g dressed (+10 g SLM delta, -56 g MGN9H): weighed LDO CNC + MGN9H pair 202.2 g + 8 g fasteners
         belt:
           type: gt2_10mm
           pretension_n: 89.0  # 20 lbf
@@ -269,7 +269,7 @@ machines:
       gantry:
         drive_mode: 2wd
         y_rail_profile: mgn9_rail
-        carriage_mass_g: 210.0
+        carriage_mass_g: 256.0  # models 210 g dressed (+10 g SLM delta, -56 g MGN9H): weighed LDO CNC + MGN9H pair 202.2 g + 8 g fasteners
         belt:
           type: gt2_10mm
           pretension_n: 89.0
@@ -298,7 +298,7 @@ machines:
       gantry:
         drive_mode: awd
         y_rail_profile: mgn9_rail
-        carriage_mass_g: 210.0
+        carriage_mass_g: 256.0  # models 210 g dressed (+10 g SLM delta, -56 g MGN9H): weighed LDO CNC + MGN9H pair 202.2 g + 8 g fasteners
         belt:
           type: gt2_10mm
           pretension_n: 89.0
@@ -325,7 +325,7 @@ machines:
       gantry:
         drive_mode: awd
         y_rail_profile: mgn9_rail
-        carriage_mass_g: 210.0
+        carriage_mass_g: 256.0  # models 210 g dressed (+10 g SLM delta, -56 g MGN9H): weighed LDO CNC + MGN9H pair 202.2 g + 8 g fasteners
         belt:
           type: gt2_10mm
           pretension_n: 89.0
@@ -895,7 +895,7 @@ machines:
       gantry:
         drive_mode: awd
         y_rail_profile: mgn12_rail
-        carriage_mass_g: 200.4  # SLM Al MGN12H XY-joints + MGN12H (192.4 g + 8 g fasteners)
+        carriage_mass_g: 190.4  # models 200.4 g dressed (+10 g SLM delta): weighed SLM Al + MGN12H pair 192.4 g + 8 g fasteners
         belt:
           type: gt2_10mm
           pretension_n: 89.0
@@ -922,7 +922,7 @@ machines:
       gantry:
         drive_mode: awd
         y_rail_profile: mgn9_rail
-        carriage_mass_g: 210.0
+        carriage_mass_g: 256.0  # models 210 g dressed (+10 g SLM delta, -56 g MGN9H): weighed LDO CNC + MGN9H pair 202.2 g + 8 g fasteners
         belt:
           type: gt2_10mm
           core: fiberglass
@@ -950,7 +950,7 @@ machines:
       gantry:
         drive_mode: awd
         y_rail_profile: mgn9_rail
-        carriage_mass_g: 210.0
+        carriage_mass_g: 256.0  # models 210 g dressed (+10 g SLM delta, -56 g MGN9H): weighed LDO CNC + MGN9H pair 202.2 g + 8 g fasteners
         belt:
           type: gt2_10mm
           core: aramid
@@ -978,7 +978,7 @@ machines:
       gantry:
         drive_mode: awd
         y_rail_profile: mgn9_rail
-        carriage_mass_g: 210.0
+        carriage_mass_g: 256.0  # models 210 g dressed (+10 g SLM delta, -56 g MGN9H): weighed LDO CNC + MGN9H pair 202.2 g + 8 g fasteners
         belt:
           type: gt3_10mm
           core: fiberglass

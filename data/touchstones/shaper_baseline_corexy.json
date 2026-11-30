@@ -1,15 +1,15 @@
 {
-  "generated_at": "2026-11-30T16:58:30+00:00",
+  "generated_at": "2026-11-30T17:22:34+00:00",
   "manifest_version": 1,
   "summary": {
     "all": {
       "machines_evaluated": 40,
       "axes_evaluated": 71,
       "x_mape_pct": 8.29,
-      "y_mape_pct": 6.63,
-      "overall_mape_pct": 7.4,
+      "y_mape_pct": 6.3,
+      "overall_mape_pct": 7.22,
       "x_mean_signed_error_pct": 0.54,
-      "y_mean_signed_error_pct": 1.94,
+      "y_mean_signed_error_pct": 1.46,
       "max_abs_error_pct": 27.18,
       "within_10pct": 47,
       "within_15pct": 61,
@@ -19,10 +19,10 @@
       "machines_evaluated": 38,
       "axes_evaluated": 67,
       "x_mape_pct": 7.84,
-      "y_mape_pct": 6.95,
-      "overall_mape_pct": 7.36,
+      "y_mape_pct": 6.6,
+      "overall_mape_pct": 7.17,
       "x_mean_signed_error_pct": -0.41,
-      "y_mean_signed_error_pct": 2.1,
+      "y_mean_signed_error_pct": 1.59,
       "max_abs_error_pct": 27.18,
       "within_10pct": 45,
       "within_15pct": 58,
@@ -43,7 +43,7 @@
     },
     "sweeps_evaluated": 19,
     "sweeps_direction_match": 19,
-    "sweeps_ratio_mape_pct": 3.31
+    "sweeps_ratio_mape_pct": 3.29
   },
   "machines": [
     {
@@ -212,14 +212,14 @@
       "y_shaper": "MZV",
       "matched_y_shaper": "MZV",
       "measured_y_hz": 117.4,
-      "predicted_y_hz": 120.62,
-      "predicted_y_eff_hz": 115.21,
-      "y_error_pct": 2.74,
+      "predicted_y_hz": 117.4,
+      "predicted_y_eff_hz": 112.38,
+      "y_error_pct": 0.0,
       "measured_xy_ratio": 1.52,
-      "predicted_xy_ratio": 1.396,
+      "predicted_xy_ratio": 1.434,
       "predicted_rec_x": "ZV@161.9",
-      "predicted_rec_y": "ZV@115.6",
-      "predicted_max_accel_mm_s2": 23900.0
+      "predicted_rec_y": "ZV@112.7",
+      "predicted_max_accel_mm_s2": 21800.0
     },
     {
       "id": "cw_monolith_300_2wd_20250710",
@@ -237,14 +237,14 @@
       "y_shaper": "MZV",
       "matched_y_shaper": "MZV",
       "measured_y_hz": 84.6,
-      "predicted_y_hz": 88.97,
-      "predicted_y_eff_hz": 85.07,
-      "y_error_pct": 5.16,
+      "predicted_y_hz": 86.33,
+      "predicted_y_eff_hz": 82.74,
+      "y_error_pct": 2.04,
       "measured_xy_ratio": 1.511,
-      "predicted_xy_ratio": 1.44,
+      "predicted_xy_ratio": 1.484,
       "predicted_rec_x": "ZV@123.1",
-      "predicted_rec_y": "ZV@85.6",
-      "predicted_max_accel_mm_s2": 5400.0
+      "predicted_rec_y": "ZV@83.1",
+      "predicted_max_accel_mm_s2": 4300.0
     },
     {
       "id": "cw_monolith_300_awd_1p0a",
@@ -262,14 +262,14 @@
       "y_shaper": "MZV",
       "matched_y_shaper": "MZV",
       "measured_y_hz": 98.8,
-      "predicted_y_hz": 103.22,
-      "predicted_y_eff_hz": 98.83,
-      "y_error_pct": 4.48,
+      "predicted_y_hz": 100.79,
+      "predicted_y_eff_hz": 96.66,
+      "y_error_pct": 2.02,
       "measured_xy_ratio": null,
-      "predicted_xy_ratio": 1.249,
+      "predicted_xy_ratio": 1.279,
       "predicted_rec_x": "MZV@134.2",
-      "predicted_rec_y": "ZV@99.3",
-      "predicted_max_accel_mm_s2": 12800.0
+      "predicted_rec_y": "ZV@97.1",
+      "predicted_max_accel_mm_s2": 11500.0
     },
     {
       "id": "cw_monolith_300_awd_2p8a",
@@ -287,14 +287,14 @@
       "y_shaper": "MZV",
       "matched_y_shaper": "MZV",
       "measured_y_hz": 115.6,
-      "predicted_y_hz": 121.75,
-      "predicted_y_eff_hz": 116.3,
-      "y_error_pct": 5.32,
+      "predicted_y_hz": 118.44,
+      "predicted_y_eff_hz": 113.42,
+      "y_error_pct": 2.46,
       "measured_xy_ratio": null,
-      "predicted_xy_ratio": 1.344,
+      "predicted_xy_ratio": 1.381,
       "predicted_rec_x": "ZV@164.3",
-      "predicted_rec_y": "ZV@116.6",
-      "predicted_max_accel_mm_s2": 24600.0
+      "predicted_rec_y": "ZV@114.0",
+      "predicted_max_accel_mm_s2": 22700.0
     },
     {
       "id": "monolith_zero_m0_awd_zruncho",
@@ -837,14 +837,14 @@
       "y_shaper": "MZV",
       "matched_y_shaper": "MZV",
       "measured_y_hz": 117.4,
-      "predicted_y_hz": 117.7,
-      "predicted_y_eff_hz": 112.79,
-      "y_error_pct": 0.25,
+      "predicted_y_hz": 118.2,
+      "predicted_y_eff_hz": 113.4,
+      "y_error_pct": 0.68,
       "measured_xy_ratio": 1.552,
-      "predicted_xy_ratio": 1.437,
+      "predicted_xy_ratio": 1.431,
       "predicted_rec_x": "ZV@162.7",
-      "predicted_rec_y": "ZV@113.2",
-      "predicted_max_accel_mm_s2": 22100.0
+      "predicted_rec_y": "ZV@113.7",
+      "predicted_max_accel_mm_s2": 22500.0
     },
     {
       "id": "cw_belt_shootout_epdm_fg",
@@ -862,14 +862,14 @@
       "y_shaper": "ZV",
       "matched_y_shaper": "ZV",
       "measured_y_hz": 113.8,
-      "predicted_y_hz": 115.64,
-      "predicted_y_eff_hz": 115.21,
-      "y_error_pct": 1.61,
+      "predicted_y_hz": 112.72,
+      "predicted_y_eff_hz": 112.38,
+      "y_error_pct": -0.95,
       "measured_xy_ratio": null,
-      "predicted_xy_ratio": 1.394,
+      "predicted_xy_ratio": 1.431,
       "predicted_rec_x": "ZV@161.9",
-      "predicted_rec_y": "ZV@115.6",
-      "predicted_max_accel_mm_s2": 23900.0
+      "predicted_rec_y": "ZV@112.7",
+      "predicted_max_accel_mm_s2": 21800.0
     },
     {
       "id": "cw_belt_shootout_rubber_aramid",
@@ -887,14 +887,14 @@
       "y_shaper": "ZV",
       "matched_y_shaper": "ZV",
       "measured_y_hz": 119.4,
-      "predicted_y_hz": 125.75,
-      "predicted_y_eff_hz": 125.24,
-      "y_error_pct": 5.32,
+      "predicted_y_hz": 122.83,
+      "predicted_y_eff_hz": 122.4,
+      "y_error_pct": 2.88,
       "measured_xy_ratio": null,
-      "predicted_xy_ratio": 1.353,
+      "predicted_xy_ratio": 1.385,
       "predicted_rec_x": "ZV@170.9",
-      "predicted_rec_y": "ZV@125.8",
-      "predicted_max_accel_mm_s2": 32100.0
+      "predicted_rec_y": "ZV@122.8",
+      "predicted_max_accel_mm_s2": 29600.0
     },
     {
       "id": "cw_belt_shootout_gt3_10mm",
@@ -912,14 +912,14 @@
       "y_shaper": "ZV",
       "matched_y_shaper": "ZV",
       "measured_y_hz": 110.6,
-      "predicted_y_hz": 111.29,
-      "predicted_y_eff_hz": 110.9,
-      "y_error_pct": 0.62,
+      "predicted_y_hz": 108.39,
+      "predicted_y_eff_hz": 108.1,
+      "y_error_pct": -2.0,
       "measured_xy_ratio": null,
-      "predicted_xy_ratio": 1.408,
+      "predicted_xy_ratio": 1.446,
       "predicted_rec_x": "ZV@157.2",
-      "predicted_rec_y": "ZV@111.3",
-      "predicted_max_accel_mm_s2": 20700.0
+      "predicted_rec_y": "ZV@108.4",
+      "predicted_max_accel_mm_s2": 18700.0
     },
     {
       "id": "voron_02_gabriel",
@@ -1067,8 +1067,8 @@
       "baseline_machine": "cw_monolith_300_2wd_20250710",
       "variant_machine": "cw_monolith_300_awd_20250710",
       "measured_ratio": 1.388,
-      "predicted_ratio": 1.356,
-      "ratio_error_pct": -2.31,
+      "predicted_ratio": 1.36,
+      "ratio_error_pct": -2.02,
       "direction_match": true,
       "source": "CloakedWayne 2025-07-10 same-day AWD/2WD test"
     },
@@ -1079,8 +1079,8 @@
       "baseline_machine": "cw_monolith_300_awd_1p0a",
       "variant_machine": "cw_monolith_300_awd_2p8a",
       "measured_ratio": 1.17,
-      "predicted_ratio": 1.18,
-      "ratio_error_pct": 0.85,
+      "predicted_ratio": 1.175,
+      "ratio_error_pct": 0.43,
       "direction_match": true,
       "source": "CloakedWayne 2025-08-12 stepper run-current sweep"
     },
@@ -1211,8 +1211,8 @@
       "baseline_machine": "cw_belt_shootout_epdm_fg",
       "variant_machine": "cw_belt_shootout_rubber_aramid",
       "measured_ratio": 1.049,
-      "predicted_ratio": 1.087,
-      "ratio_error_pct": 3.62,
+      "predicted_ratio": 1.09,
+      "ratio_error_pct": 3.91,
       "direction_match": true,
       "source": "CloakedWayne matched-tension 10 mm belt core shootout"
     },
