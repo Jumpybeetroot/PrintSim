@@ -161,6 +161,13 @@ class StaticFEAResult:
     nodal_displacements_x_mm: dict[str, list[float]] = field(default_factory=dict)
     nodal_displacements_y_mm: dict[str, list[float]] = field(default_factory=dict)
     nodal_displacements_xy_mm: dict[str, list[float]] = field(default_factory=dict)
+    # Node rotation vectors [rx, ry, rz] (mrad, right-hand rule about +X/+Y/+Z) for the same four
+    # load cases as the displacement maps above. The Studio uses them to roll the X-carriage block
+    # and the toolhead bolted to it as one body instead of guessing an angle from two node positions.
+    nodal_rotations_mrad: dict[str, list[float]] = field(default_factory=dict)
+    nodal_rotations_x_mrad: dict[str, list[float]] = field(default_factory=dict)
+    nodal_rotations_y_mrad: dict[str, list[float]] = field(default_factory=dict)
+    nodal_rotations_xy_mrad: dict[str, list[float]] = field(default_factory=dict)
     member_stresses: list[MemberStressResult] = field(default_factory=list)
     shell_panel_stresses: list[ShellStressResult] = field(default_factory=list)
     superelement_metrics: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -200,6 +207,10 @@ class StaticFEAResult:
             "nodal_displacements_x_mm": self.nodal_displacements_x_mm,
             "nodal_displacements_y_mm": self.nodal_displacements_y_mm,
             "nodal_displacements_xy_mm": self.nodal_displacements_xy_mm,
+            "nodal_rotations_mrad": self.nodal_rotations_mrad,
+            "nodal_rotations_x_mrad": self.nodal_rotations_x_mrad,
+            "nodal_rotations_y_mrad": self.nodal_rotations_y_mrad,
+            "nodal_rotations_xy_mrad": self.nodal_rotations_xy_mrad,
             "member_stresses": [
                 {
                     "member_id": ms.member_id,
@@ -815,6 +826,17 @@ def solve_static_fea(
     nodal_disp_y_mm = _to_disp_map(u_y)
     nodal_disp_xy_mm = _to_disp_map(u_xy_comb)
 
+    def _to_rot_map(u_vec: np.ndarray) -> dict[str, list[float]]:
+        return {
+            node.id: [round(float(v) * 1e3, 6) for v in u_vec[6 * i + 3 : 6 * i + 6]]
+            for i, node in enumerate(assembly.nodes)
+        }
+
+    nodal_rot_mrad = _to_rot_map(u_comb)
+    nodal_rot_x_mrad = _to_rot_map(u_x)
+    nodal_rot_y_mrad = _to_rot_map(u_y)
+    nodal_rot_xy_mrad = _to_rot_map(u_xy_comb)
+
     combined_nozzle_um = float(np.linalg.norm(_rel_disp_vec(u_comb))) * 1e6
     u_th_rel = u_comb[th_dof : th_dof + 3] - (
         _bed_wp_disp(u_comb, dr_th_bed) if has_bed else 0.0
@@ -1040,6 +1062,10 @@ def solve_static_fea(
         nodal_displacements_x_mm=nodal_disp_x_mm,
         nodal_displacements_y_mm=nodal_disp_y_mm,
         nodal_displacements_xy_mm=nodal_disp_xy_mm,
+        nodal_rotations_mrad=nodal_rot_mrad,
+        nodal_rotations_x_mrad=nodal_rot_x_mrad,
+        nodal_rotations_y_mrad=nodal_rot_y_mrad,
+        nodal_rotations_xy_mrad=nodal_rot_xy_mrad,
         member_stresses=member_stresses,
         shell_panel_stresses=shell_panel_stresses,
         superelement_metrics=superelement_metrics,
