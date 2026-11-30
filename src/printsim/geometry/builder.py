@@ -656,10 +656,21 @@ class AssemblyModel:
                         "port1_mm": [float(v) for v in p1_raw[:3]],
                     }
 
+        belt_paths = None
+        if self.spec.architecture == "corexy":
+            # Exact XY belt path (pulley circles, tangent spans, wrap arcs) for the Studio belts.
+            try:
+                from printsim.geometry.belt_path import belt_paths_to_dict, corexy_belt_layout
+
+                belt_paths = belt_paths_to_dict(corexy_belt_layout(self))
+            except (ValueError, KeyError):
+                belt_paths = None
+
         return {
             "architecture": self.spec.architecture,
             "drive_mode": self.spec.gantry.drive_mode,
             "belt_routing": self.spec.gantry.belt_routing,
+            "belt_paths": belt_paths,
             "double_shear_pulleys": self.spec.gantry.double_shear_pulleys,
             "extrusion_filling": {
                 "id": fill_id,
