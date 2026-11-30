@@ -281,7 +281,7 @@ The smoothers are not modelled, so this rule picks among MZV, EI and 2HUMP_EI on
 - ZV and MZV vibrations agree within 0.01 percentage points, and their frequencies within 0.2 Hz.
 - EI and 2HUMP_EI frequencies differ by up to 15 Hz where vibration is zero over a wide band and the score is flat.
 
-**Benchmark.** Shaper-type agreement with the 74 measured axes is 36 under `klipper_legacy` and 63 under `klipper`. Matched-type frequency MAPE is unchanged (8.28 %), because the benchmark compares each shaper's own fit (`ShaperCandidate.own_fit`): which firmware each measurement ran is not recorded.
+**Benchmark.** Shaper-type agreement with the 74 measured axes is 36 under `klipper_legacy` and 63 under `klipper`. Matched-type frequency MAPE is unchanged (8.28 %), because the benchmark compares each shaper's own fit (`ShaperCandidate.own_fit`). A row that records which rule made its pick (`firmware`, see `docs/GOLD_STANDARD_MACHINES.md`) is evaluated under that rule (`PICK_RULE_SHAPER_FIRMWARE`). For current-Klipper rows the comparison uses the frequency Klipper's console prints, after the hand-over.
 
 **Reading a CSV (`load_shaper_fit_psd`).** This mirrors `scripts/calibrate_shaper.py`: `psd_xyz` (all three axes, so cross-axis motion counts), divided by $f + 0.1$ with Klipper's $e^{1 - (10/(f+0.1))^2}$ roll-off below 10 Hz, or Kalico's $\tanh(0.1 f)$. The division is skipped when the file already has shaper columns. The measured-vs-simulated comparison in `calibrate-adxl` still fits the axis column without that division. That gap predates this change.
 

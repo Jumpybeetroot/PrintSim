@@ -21,6 +21,44 @@
 #   measurement (`ZV`, `MZV`, `EI`, `2HUMP_EI`, `3HUMP_EI`, or `RAW` for raw
 #   PSD peak). The runner compares against PrintSim's fitted candidate frequency
 #   for that same shaper (or `effective_freq_hz` for `RAW`).
+#   One accelerometer run gives a different frequency for every shaper (CloakedWayne's EPDM belt
+#   run: Y ZV 113.8, MZV 118.4, EI 141.2 Hz), so a number without its shaper is not comparable.
+#
+# Evidence (required on every row): where the measured numbers came from.
+#   raw_csv | klipper_graph | klipper_console | shaketune_graph   the firmware's own output
+#   discord_report        the owner's written summary of a run
+#   printer_cfg           [input_shaper] values in a published printer.cfg: what the owner set,
+#                         not necessarily what Klipper recommended, and maybe older hardware
+#   community_consensus   typical values across many builds
+#
+# Optional per-axis fields (x_ shown, y_ the same):
+#   x_fits: {ZV: {freq_hz, vibrations_pct, smoothing, max_accel_mm_s2}, MZV: {...}, ...}
+#           every shaper fitted in the same run; x_freq_hz must equal x_fits[x_shaper].freq_hz.
+#           `uv run printsim parse-shaper-output <pasted.txt>` writes this block from console
+#           output or graph-legend text.
+#   x_recommended: the shaper the firmware recommended (only when the output shows it).
+#   x_peak_hz / x_damping_ratio: raw PSD peak (or Shake&Tune w0) and its damping ratio.
+#
+# firmware: {name: klipper|kalico, run_date: YYYY-MM-DD, version: optional,
+#            pick_rule: optional pre_2025_10|post_2025_10, max_shaper_freq_hz: optional (150),
+#            tool: optional shaketune}
+#   Klipper changed how it fits and picks shapers on 2025-10-19 (commit c339bb0c). A row whose
+#   rule is known (Klipper before/after it, Kalico) is evaluated under that rule
+#   (kinematics.shaper_firmware), and recommended-shaper agreement is scored per rule;
+#   Shake&Tune's own pick is a separate group. Fits pinned at max_shaper_freq_hz (149.8 Hz on a stock
+#   install) are the search ceiling, not a measurement, and are not scored.
+#
+# Gold standard (`gold: true`): a machine we are sure of. `printsim shaper-benchmark --gold-audit`
+# lists what each row still lacks; a row that says gold: true and fails the checklist is an error.
+#   - evidence is the firmware's own output (raw_csv, klipper_graph, klipper_console, shaketune_graph)
+#   - firmware.name and firmware.run_date
+#   - every measured axis has x_fits for every shaper the firmware fits (Klipper: ZV, MZV, EI,
+#     2HUMP_EI, 3HUMP_EI; Kalico: MZV, EI, 2HUMP_EI) and x_recommended
+#   - hardware_evidence: {toolhead_mass, belt_tension, xy_motors, drive_mode, accelerometer},
+#     each a short note of how it was known ("weighed 412 g", "20 lbf gauge", ...)
+#   - overrides state toolhead.total_mass_g, gantry.belt.pretension_n,
+#     kinematics.xy_stepper.run_current_a and (CoreXY) gantry.drive_mode explicitly
+#   What to ask a machine owner for: docs/GOLD_STANDARD_MACHINES.md.
 
 version: 1
 
@@ -32,6 +70,7 @@ machines:
   - id: voron_trident_300_jeffk_hot
     name: Voron Trident 300 (jeff.k, Hot Chamber)
     tier: 1
+    evidence: discord_report
     architecture: corexy
     base_preset: voron_trident_300.yaml
     overrides:
@@ -60,6 +99,7 @@ machines:
   - id: voron_trident_300_jeffk_cold
     name: Voron Trident 300 (jeff.k, Cold 26 C)
     tier: 1
+    evidence: discord_report
     architecture: corexy
     base_preset: voron_trident_300.yaml
     overrides:
@@ -86,6 +126,7 @@ machines:
   - id: voron_trident_r2_tap_achilles
     name: Formbot Voron Trident R2 300 + Voron Tap (AchillesUltimate)
     tier: 1
+    evidence: raw_csv
     architecture: corexy
     base_preset: voron_trident_300.yaml
     overrides:
@@ -104,6 +145,7 @@ machines:
   - id: voron_24_250_cnc_xol_technocratic
     name: Voron 2.4 250 CNC + XOL + LW Gantry (TechnocraticBlight)
     tier: 1
+    evidence: discord_report
     architecture: corexy
     base_preset: corexy_voron_style.yaml
     overrides:
@@ -140,6 +182,7 @@ machines:
   - id: voron_trident_250_monolith_hanarius
     name: Voron Trident 250 Printed Monolith (Hanarius)
     tier: 1
+    evidence: discord_report
     architecture: corexy
     base_preset: voron_trident_300.yaml
     overrides:
@@ -170,6 +213,7 @@ machines:
   - id: voron_trident_250_sheet_awd_sphinx_nef
     name: Voron Trident 250 Sheet-Metal AWD + Sphinx (Nef / zyglotop)
     tier: 1
+    evidence: shaketune_graph
     architecture: corexy
     base_preset: voron_trident_300.yaml
     overrides:
@@ -222,9 +266,19 @@ machines:
     measured:
       x_freq_hz: 129.4
       x_shaper: MZV
+      x_fits:  # every fit read off the same graph
+        MZV: {freq_hz: 129.4, max_accel_mm_s2: 49110}
+        ZV: {freq_hz: 135.2, max_accel_mm_s2: 70830}
+      x_peak_hz: 127.2  # Shake&Tune w0
+      x_damping_ratio: 0.078
       x_max_accel_mm_s2: 49110
       y_freq_hz: 87.8
       y_shaper: MZV
+      y_fits:  # every fit read off the same graph
+        MZV: {freq_hz: 87.8, max_accel_mm_s2: 22480}
+        ZV: {freq_hz: 98.8, max_accel_mm_s2: 37540}
+      y_peak_hz: 85.3  # Shake&Tune w0
+      y_damping_ratio: 0.031
       y_max_accel_mm_s2: 22480
     source: "Monolith Discord thread \"Nef's 250 Trident Monolith Rebuild\" (zyglotop, 2026-08-17; 20261129_nef_trident250_awd_sphinx_shaper.json)"
     notes: "Shake&Tune pulse-only, ADXL on Beacon. X w0 127.2 Hz, Y w0 85.3 Hz with a 2nd Y peak at 125.5 Hz. Run current 3.0 A stated 2026-09-08. The 2026-07-27 graphs (belts ~205 Hz, lower current) read X MZV 127.0 / Y MZV 85.8."
@@ -232,6 +286,9 @@ machines:
   - id: cw_monolith_300_awd_20250710
     name: CloakedWayne Monolith 300 Testbed AWD (LDO CNC MGN9H, 2.5A)
     tier: 1
+    evidence: klipper_graph
+    firmware:
+      run_date: 2025-07-10  # firmware (Klipper or Kalico) not stated
     architecture: corexy
     base_preset: cw_fixed_gantry_300.yaml
     overrides:
@@ -251,9 +308,15 @@ machines:
     measured:
       x_freq_hz: 178.4
       x_shaper: MZV
+      x_fits:  # every fit read off the same graph
+        ZV: {freq_hz: 178.6, max_accel_mm_s2: 124300}
+        MZV: {freq_hz: 178.4, max_accel_mm_s2: 93800}
       x_max_accel_mm_s2: 93800
       y_freq_hz: 117.4
       y_shaper: MZV
+      y_fits:  # every fit read off the same graph
+        ZV: {freq_hz: 114.4, max_accel_mm_s2: 51000}
+        MZV: {freq_hz: 117.4, max_accel_mm_s2: 40600}
       y_max_accel_mm_s2: 40600
     source: "Monolith Discord #updates (CloakedWayne, 2025-07-10; 20261126_cw_belt_awd_2wd_current_sweep.json)"
     notes: "Controlled same-day AWD vs 2WD testbed: 300 mm, 4040/2040, 3 mm Al panels, Carbonara, 10 mm EPDM @ 89 N, LDO 2504 @ 2.5 A / 36 V."
@@ -261,6 +324,9 @@ machines:
   - id: cw_monolith_300_2wd_20250710
     name: CloakedWayne Monolith 300 Testbed 2WD (Same Machine, 2.5A)
     tier: 1
+    evidence: klipper_graph
+    firmware:
+      run_date: 2025-07-10  # firmware (Klipper or Kalico) not stated
     architecture: corexy
     base_preset: cw_fixed_gantry_300.yaml
     overrides:
@@ -280,9 +346,15 @@ machines:
     measured:
       x_freq_hz: 127.8
       x_shaper: MZV
+      x_fits:  # every fit read off the same graph
+        ZV: {freq_hz: 129.0, max_accel_mm_s2: 64900}
+        MZV: {freq_hz: 127.8, max_accel_mm_s2: 48100}
       x_max_accel_mm_s2: 48100
       y_freq_hz: 84.6
       y_shaper: MZV
+      y_fits:  # every fit read off the same graph
+        ZV: {freq_hz: 83.2, max_accel_mm_s2: 27000}
+        MZV: {freq_hz: 84.6, max_accel_mm_s2: 21100}
       y_max_accel_mm_s2: 21100
     source: "Monolith Discord #updates (CloakedWayne, 2025-07-10; 20261126_cw_belt_awd_2wd_current_sweep.json)"
     notes: "Exact same testbed as cw_monolith_300_awd_20250710 reconfigured in 2WD."
@@ -290,6 +362,7 @@ machines:
   - id: cw_monolith_300_awd_1p0a
     name: CloakedWayne Monolith 300 AWD Current Sweep @ 1.0 A
     tier: 1
+    evidence: klipper_graph
     architecture: corexy
     base_preset: cw_fixed_gantry_300.yaml
     overrides:
@@ -311,12 +384,16 @@ machines:
       x_shaper: null
       y_freq_hz: 98.8
       y_shaper: MZV
+      y_fits:  # every fit read off the same graph
+        ZV: {freq_hz: 97.4}
+        MZV: {freq_hz: 98.8}
     source: "Monolith Discord #updates (CloakedWayne, 2025-08-12; 20261126_cw_belt_awd_2wd_current_sweep.json)"
     notes: "Controlled stepper run-current sweep Y-axis point at 1.0 A."
 
   - id: cw_monolith_300_awd_2p8a
     name: CloakedWayne Monolith 300 AWD Current Sweep @ 2.8 A
     tier: 1
+    evidence: klipper_graph
     architecture: corexy
     base_preset: cw_fixed_gantry_300.yaml
     overrides:
@@ -338,12 +415,16 @@ machines:
       x_shaper: null
       y_freq_hz: 115.6
       y_shaper: MZV
+      y_fits:  # every fit read off the same graph
+        ZV: {freq_hz: 111.6}
+        MZV: {freq_hz: 115.6}
     source: "Monolith Discord #updates (CloakedWayne, 2025-08-12; 20261126_cw_belt_awd_2wd_current_sweep.json)"
     notes: "Controlled stepper run-current sweep Y-axis point at 2.8 A."
 
   - id: monolith_zero_m0_awd_zruncho
     name: Monolith Zero (M0) 120 AWD (zruncho, 4x 2504 @ 2.5A)
     tier: 1
+    evidence: discord_report
     architecture: corexy
     base_preset: monolith_zero_m0.yaml
     overrides:
@@ -365,6 +446,7 @@ machines:
   - id: monolith_zero_m0_2wd_zruncho
     name: Monolith Zero (M0) 120 2WD (zruncho, OMC 2504 @ 3.3A)
     tier: 1
+    evidence: discord_report
     architecture: corexy
     base_preset: monolith_zero_m0.yaml
     overrides:
@@ -386,6 +468,7 @@ machines:
   - id: vzbot_330_awd_travis90x
     name: VzBot 330 AWD Mellow CNC (Travis90x)
     tier: 1
+    evidence: printer_cfg
     architecture: corexy
     base_preset: vzbot_330_awd.yaml
     overrides: {}
@@ -400,6 +483,7 @@ machines:
   - id: vzbot_330_awd_techyg
     name: VzBot 330 AWD Beacon (techyg)
     tier: 1
+    evidence: printer_cfg
     architecture: corexy
     base_preset: vzbot_330_awd.yaml
     overrides: {}
@@ -414,6 +498,7 @@ machines:
   - id: vzbot_330_2wd_community
     name: VzBot 330 2WD (FlashSavage / ckvsoft)
     tier: 1
+    evidence: printer_cfg
     architecture: corexy
     base_preset: vzbot_330_awd.yaml
     overrides:
@@ -432,6 +517,7 @@ machines:
   - id: vzbot_235_awd_andersevenrud
     name: VzBot 235 AWD (andersevenrud)
     tier: 1
+    evidence: printer_cfg
     architecture: corexy
     base_preset: vzbot_330_awd.yaml
     overrides:
@@ -455,6 +541,7 @@ machines:
   - id: doomcube_onewayne_awd
     name: Doomish 4040+2020 Trident AWD (onewayne)
     tier: 1
+    evidence: discord_report
     architecture: corexy
     base_preset: doomcube_4040.yaml
     overrides:
@@ -481,6 +568,7 @@ machines:
   - id: dderg_vt300_awd_12mm
     name: dderg VT 300 AWD (4040, 12mm, K3Z SLM)
     tier: 1
+    evidence: discord_report
     architecture: corexy
     base_preset: cw_fixed_gantry_300.yaml
     overrides:
@@ -511,6 +599,7 @@ machines:
   - id: hvf_siboor_2020_before
     name: Siboor CoreXY 2020 X-Beam Baseline (HVFDesigns)
     tier: 1
+    evidence: discord_report
     architecture: corexy
     base_preset: siboor_voron_trident_awd_300.yaml
     overrides:
@@ -530,6 +619,7 @@ machines:
   - id: hvf_siboor_carbonara_after
     name: Siboor CoreXY Carbonara CF X-Beam (HVFDesigns)
     tier: 1
+    evidence: discord_report
     architecture: corexy
     base_preset: siboor_voron_trident_awd_300.yaml
     overrides:
@@ -550,6 +640,7 @@ machines:
   - id: voron_24_300_a4t_yamisam
     name: Voron 2.4 300 Formbot Flying Gantry + A4T (yami_sam)
     tier: 1
+    evidence: discord_report
     architecture: corexy
     base_preset: corexy_voron_style.yaml
     overrides:
@@ -578,6 +669,7 @@ machines:
   - id: voron_24_300_tap_turtdev
     name: Voron 2.4 300 Flying Gantry + Tap (TurtDev V2-2891)
     tier: 1
+    evidence: printer_cfg
     architecture: corexy
     base_preset: corexy_voron_style.yaml
     overrides:
@@ -595,6 +687,7 @@ machines:
   - id: voron_24_250_tap_richardjm
     name: Voron 2.4 250 Flying Gantry + XOL + Tap (richardjm)
     tier: 1
+    evidence: printer_cfg
     architecture: corexy
     base_preset: corexy_voron_style.yaml
     overrides:
@@ -630,6 +723,7 @@ machines:
   - id: voron_24_350_derholgi
     name: Voron 2.4 350 Flying Gantry + Cartographer (DerHolgi)
     tier: 1
+    evidence: printer_cfg
     architecture: corexy
     base_preset: corexy_voron_style.yaml
     overrides:
@@ -658,6 +752,7 @@ machines:
   - id: voron_24_350_cnctap_sb_bsmt
     name: Voron 2.4 350 + Vitalii CNC Tap + StealthBurner (bsmt)
     tier: 1
+    evidence: discord_report
     architecture: corexy
     base_preset: corexy_voron_style.yaml
     overrides:
@@ -691,6 +786,7 @@ machines:
   - id: voron_24_350_cnctap_xol_bsmt
     name: Voron 2.4 350 + Vitalii CNC Tap + XOL Umbilical (bsmt)
     tier: 1
+    evidence: discord_report
     architecture: corexy
     base_preset: corexy_voron_style.yaml
     overrides:
@@ -727,6 +823,7 @@ machines:
   - id: voron_24_350_squiidz
     name: Voron 2.4 350 Flying Gantry 0.9deg (squiidz)
     tier: 1
+    evidence: printer_cfg
     architecture: corexy
     base_preset: corexy_voron_style.yaml
     overrides:
@@ -753,6 +850,7 @@ machines:
   - id: voron_trident_350_alex3dlabs
     name: Voron Trident 350 + Beacon + EBB36 CAN (Alex3DLabs)
     tier: 1
+    evidence: printer_cfg
     architecture: corexy
     base_preset: voron_trident_300.yaml
     overrides:
@@ -781,6 +879,7 @@ machines:
   - id: ratrig_vcore31_200_pmarinov
     name: RatRig V-Core 3.1 200 (PMarinov1994)
     tier: 1
+    evidence: printer_cfg
     architecture: corexy
     base_preset: ratrig_vcore31_300.yaml
     overrides:
@@ -816,6 +915,7 @@ machines:
   - id: ratrig_vcore3_500_heschlie
     name: RatRig V-Core 3 500 48V (heschlie)
     tier: 1
+    evidence: printer_cfg
     architecture: corexy
     base_preset: ratrig_vcore31_300.yaml
     overrides:
@@ -846,6 +946,7 @@ machines:
   - id: cw_monolith_v24_flying_9mm_awd
     name: Monolith V2.4 300 Flying Gantry 9mm AWD (CloakedWayne)
     tier: 1
+    evidence: discord_report
     architecture: corexy
     base_preset: monolith_sheet_metal_v2.yaml
     overrides:
@@ -887,6 +988,9 @@ machines:
   - id: cw_monolith_300_awd_slm_mgn12h
     name: CloakedWayne Monolith 300 AWD SLM MGN12H XY-Joints
     tier: 1
+    evidence: klipper_graph
+    firmware:
+      run_date: 2025-07-05  # firmware (Klipper or Kalico) not stated
     architecture: corexy
     base_preset: cw_fixed_gantry_300.yaml
     overrides:
@@ -906,14 +1010,23 @@ machines:
     measured:
       x_freq_hz: 182.2
       x_shaper: MZV
+      x_fits:  # every fit read off the same graph
+        ZV: {freq_hz: 181.6}
+        MZV: {freq_hz: 182.2}
       y_freq_hz: 117.4
       y_shaper: MZV
+      y_fits:  # every fit read off the same graph
+        ZV: {freq_hz: 116.0}
+        MZV: {freq_hz: 117.4}
     source: "Monolith Discord #updates (CloakedWayne, 2025-07-05; 20261126_cw_belt_awd_2wd_current_sweep.json)"
     notes: "Same 300 mm Monolith AWD testbed with SLM MGN12H XY-joints vs LDO CNC MGN9H."
 
   - id: cw_belt_shootout_epdm_fg
     name: CloakedWayne 10mm Belt Shootout — Gates GT2 EPDM Fiberglass
     tier: 1
+    evidence: klipper_graph
+    firmware:
+      run_date: 2026-08-05  # firmware (Klipper or Kalico) not stated
     architecture: corexy
     base_preset: cw_fixed_gantry_300.yaml
     overrides:
@@ -936,12 +1049,19 @@ machines:
       x_shaper: null
       y_freq_hz: 113.8
       y_shaper: ZV
+      y_fits:  # every fit read off the same graph
+        ZV: {freq_hz: 113.8, max_accel_mm_s2: 50500}
+        MZV: {freq_hz: 118.4, max_accel_mm_s2: 41300}
+        EI: {freq_hz: 141.2, max_accel_mm_s2: 37100}
     source: "Monolith Discord Road to 50k belt shootout (CloakedWayne; docs/monolith_discord_benchmarks.md)"
     notes: "Matched ~20 lbf (89 N) 10 mm belt core shootout — Gates GT2 EPDM fiberglass baseline."
 
   - id: cw_belt_shootout_rubber_aramid
     name: CloakedWayne 10mm Belt Shootout — Rubber + Aramid (Kevlar)
     tier: 1
+    evidence: klipper_graph
+    firmware:
+      run_date: 2026-08-05  # firmware (Klipper or Kalico) not stated
     architecture: corexy
     base_preset: cw_fixed_gantry_300.yaml
     overrides:
@@ -964,12 +1084,19 @@ machines:
       x_shaper: null
       y_freq_hz: 119.4
       y_shaper: ZV
+      y_fits:  # every fit read off the same graph
+        ZV: {freq_hz: 119.4, max_accel_mm_s2: 55600}
+        MZV: {freq_hz: 123.8, max_accel_mm_s2: 45200}
+        EI: {freq_hz: 148.0, max_accel_mm_s2: 40800}
     source: "Monolith Discord Road to 50k belt shootout (CloakedWayne; docs/monolith_discord_benchmarks.md)"
     notes: "Matched ~20 lbf (89 N) 10 mm belt core shootout — Rubber + Aramid (+4.9% over fiberglass)."
 
   - id: cw_belt_shootout_gt3_10mm
     name: CloakedWayne 10mm Belt Shootout — Gates GT3 (2MGT) Fiberglass
     tier: 1
+    evidence: klipper_graph
+    firmware:
+      run_date: 2026-08-05  # firmware (Klipper or Kalico) not stated
     architecture: corexy
     base_preset: cw_fixed_gantry_300.yaml
     overrides:
@@ -992,6 +1119,10 @@ machines:
       x_shaper: null
       y_freq_hz: 110.6
       y_shaper: ZV
+      y_fits:  # every fit read off the same graph
+        ZV: {freq_hz: 110.6, max_accel_mm_s2: 47700}
+        MZV: {freq_hz: 114.6, max_accel_mm_s2: 38700}
+        EI: {freq_hz: 136.8, max_accel_mm_s2: 34900}
       y_max_accel_mm_s2: 47700
     source: "Monolith #updates Potentially Stiffer Belts pt.3 (CloakedWayne, measured 2026-08-05)"
     notes: "Matched ~20 lbf (89 N) 10 mm belt core shootout — Gates GT3 2MGT fiberglass (14.99 g/m; MZV 114.6 Hz, EI 136.8 Hz; -2.8% ZV vs GT2 EPDM fiberglass)."
@@ -999,6 +1130,7 @@ machines:
   - id: voron_02_gabriel
     name: Voron 0.2 120 (Gabriel Mermer)
     tier: 1
+    evidence: discord_report
     architecture: corexy
     base_preset: monolith_zero_m0.yaml
     overrides:
@@ -1046,6 +1178,7 @@ machines:
   - id: yak_monolith_bare_frame
     name: Yak Monolith Frame — Bare Frame (Panels Off)
     tier: 1
+    evidence: discord_report
     architecture: corexy
     base_preset: voron_monolith_awd.yaml
     overrides:
@@ -1064,6 +1197,7 @@ machines:
   - id: yak_monolith_full_al_panels
     name: Yak Monolith Frame — Full 4mm Bolted Al Panels
     tier: 1
+    evidence: discord_report
     architecture: corexy
     base_preset: voron_monolith_awd.yaml
     overrides:
@@ -1088,6 +1222,7 @@ machines:
   - id: ratrig_vcore31_300
     name: RatRig V-Core 3.1 300 (Community Reference)
     tier: 2
+    evidence: community_consensus
     architecture: corexy
     base_preset: ratrig_vcore31_300.yaml
     overrides: {}
@@ -1107,6 +1242,7 @@ machines:
   - id: ratrig_vcore31_400
     name: RatRig V-Core 3.1 400 (Community Reference)
     tier: 2
+    evidence: community_consensus
     architecture: corexy
     base_preset: ratrig_vcore31_300.yaml
     overrides:
@@ -1134,6 +1270,7 @@ machines:
   - id: ender3_v2_bedslinger
     name: Ender 3 V2 Klipper Bedslinger (Community Reference)
     tier: 2
+    evidence: community_consensus
     architecture: cartesian_bedslinger
     base_preset: cartesian_bedslinger.yaml
     overrides: {}
@@ -1150,6 +1287,7 @@ machines:
   - id: flsun_v400_delta
     name: FLSUN V400 Klipper Delta (Community Reference)
     tier: 2
+    evidence: community_consensus
     architecture: delta
     base_preset: flsun_v400_delta.yaml
     overrides: {}
@@ -1166,6 +1304,7 @@ machines:
   - id: doron_velta_delta
     name: Doron Velta Lightweight Delta (Community Reference)
     tier: 2
+    evidence: community_consensus
     architecture: delta
     base_preset: delta_racer.yaml
     overrides: {}

@@ -379,8 +379,15 @@ uv run printsim cad preview --asset toolheads/my_toolhead -o /tmp/my_toolhead_sh
 uv run printsim cad parts toolheads/my_toolhead --json
 
 # 2f. Accuracy against the 43 measured machines and 19 controlled sweeps as a pass/fail verdict (exit 1
-#     if overall MAPE rose > 0.3 pp or a controlled sweep stopped matching direction).
+#     if overall MAPE rose > 0.3 pp, a controlled sweep stopped matching direction, or the gold-standard
+#     machines' MAPE rose > 0.3 pp).
 uv run printsim shaper-benchmark --compare data/touchstones/shaper_baseline.json --max-regression-pp 0.3
+
+# 2g. Adding real-machine shaper data: paste the owner's SHAPER_CALIBRATE console text or graph legend
+#     into a file and turn it into every fitted shaper + the recommendation; then see what the row still
+#     lacks to be gold standard (checklist and owner request template: docs/GOLD_STANDARD_MACHINES.md).
+uv run printsim parse-shaper-output pasted.txt --axis y
+uv run printsim shaper-benchmark --gold-audit
 ```
 
 The full procedure for adding or changing a CAD asset is `docs/workflows/add-cad-asset.md` (skill `add-cad-asset`, available to Claude Code and Antigravity through identical pointers), and the independent review is `docs/workflows/review-cad-asset.md` (agent `asset-reviewer`).
