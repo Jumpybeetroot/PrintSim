@@ -1852,6 +1852,16 @@ export interface ToolheadStructureGeometryData {
   body_wall_thickness_mm?: number;
   hotend_mount_thickness_mm?: number;
   thickness_mass_delta_g?: number;
+  /** Mass a metal X-carriage mount adds to (or takes from) the weighed toolhead; 0 when not applied. */
+  carriage_mount_mass_delta_g?: number;
+  carriage_mount_mass_basis?:
+    | "printed_as_weighed"
+    | "cnc_carriage_swapped"
+    | "mass_entered_by_hand"
+    | "printed_carriage_mass_unknown"
+    | "cnc_carriage_not_modelled";
+  printed_carriage_mass_g?: number | null;
+  cnc_carriage_mass_g?: number | null;
   hotend_mass_g?: number;
   toolhead_body_mass_g?: number;
   assembled_toolhead_mass_g?: number;

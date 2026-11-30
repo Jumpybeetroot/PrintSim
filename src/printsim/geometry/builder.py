@@ -897,6 +897,10 @@ class AssemblyModel:
                     float(self.spec.toolhead.hotend_mount_thickness_mm), 2
                 ),
                 "thickness_mass_delta_g": 0.0,
+                "carriage_mount_mass_delta_g": float(th_acc["carriage_mount_mass_delta_g"]),
+                "carriage_mount_mass_basis": str(th_acc["carriage_mount_mass_basis"]),
+                "printed_carriage_mass_g": th_acc["printed_carriage_mass_g"],
+                "cnc_carriage_mass_g": th_acc["cnc_carriage_mass_g"],
                 "hotend_mass_g": round(float(th_acc["effective_hotend_mass_g"]), 2),
                 "toolhead_body_mass_g": round(float(th_acc["effective_body_mass_g"]), 2),
                 "assembled_toolhead_mass_g": round(float(th_acc["effective_total_mass_g"]), 2),

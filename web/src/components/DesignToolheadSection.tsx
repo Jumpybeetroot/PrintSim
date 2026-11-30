@@ -1493,6 +1493,23 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                           </option>
                         ))}
                       </select>
+                      {(() => {
+                        const th = sim?.geometry?.toolhead_structure;
+                        const basis = th?.carriage_mount_mass_basis;
+                        if (!th || !basis || basis === "printed_as_weighed") return null;
+                        const delta = th.carriage_mount_mass_delta_g ?? 0;
+                        const text =
+                          basis === "cnc_carriage_swapped"
+                            ? `CNC carriage ${fmtMassG(th.cnc_carriage_mass_g ?? 0)} g replaces the printed one (${fmtMassG(
+                                th.printed_carriage_mass_g ?? 0
+                              )} g): toolhead mass ${delta >= 0 ? "+" : "−"}${fmtMassG(Math.abs(delta))} g.`
+                            : basis === "mass_entered_by_hand"
+                              ? "Toolhead mass was entered by hand, so it is left as entered. Add or subtract the carriage difference yourself."
+                              : basis === "printed_carriage_mass_unknown"
+                                ? "This toolhead's CAD does not separate its printed carriage, so its mass is unchanged. Adjust the toolhead mass if you know the difference."
+                                : "The CNC carriage is not modelled on this rail mount, so the toolhead mass is unchanged.";
+                        return <div className="hint-line">{text}</div>;
+                      })()}
                     </div>
                   )}
 
