@@ -1186,6 +1186,39 @@ def create_app() -> FastAPI:
         except Exception as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    @api.post("/api/belt-sim")
+    def post_belt_sim(payload: dict) -> dict:
+        """Time-domain CoreXY belt drive simulation (local backend only; not in the WASM build)."""
+        from printsim.fea.belt_drive_sim import run_belt_scenario
+
+        try:
+            spec_raw = payload.get("spec")
+            yaml_text = payload.get("yaml_text")
+            if spec_raw is not None:
+                spec = PrinterSpec.model_validate(spec_raw)
+            elif yaml_text:
+                spec = PrinterSpec.model_validate(yaml.safe_load(str(yaml_text)))
+            else:
+                raise ValueError("Provide either 'spec' or 'yaml_text'.")
+
+            def _num(key: str) -> float | None:
+                return float(payload[key]) if payload.get(key) is not None else None
+
+            return run_belt_scenario(
+                spec,
+                str(payload.get("scenario", "corner")),
+                axis=str(payload.get("axis", "x")),
+                gcode_text=payload.get("gcode_text"),
+                speed_mm_s=_num("speed_mm_s"),
+                accel_mm_s2=_num("accel_mm_s2"),
+                shaper=payload.get("shaper") or None,
+                shaper_freq_hz=_num("shaper_freq_hz"),
+                include_series=bool(payload.get("include_series", True)),
+                include_frames=bool(payload.get("include_frames", True)),
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     @api.post("/api/studio/snapshot")
     def post_studio_snapshot(req: StudioSnapshotRequest) -> dict:
         try:

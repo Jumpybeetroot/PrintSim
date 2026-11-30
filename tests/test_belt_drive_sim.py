@@ -269,3 +269,28 @@ def test_plan_moves_corner_junction_is_square_corner_velocity() -> None:
     samp = sample_trajectory(plan, 5e-5, settle_s=0.0)
     integ = samp.pos_m[0] + np.cumsum(samp.vel_m_s, axis=0) * 5e-5
     assert np.max(np.abs(integ - samp.pos_m)) < 2e-5
+
+
+# ---------------------------------------------------------------------------
+# API and agent tool
+# ---------------------------------------------------------------------------
+
+
+def test_belt_sim_api_and_mcp_tool() -> None:
+    from fastapi.testclient import TestClient
+
+    from printsim.api.server import app
+    from printsim.mcp_server import dispatch_tool
+
+    yaml_text = (EXAMPLES / "voron_monolith_awd.yaml").read_text(encoding="utf-8")
+    out = dispatch_tool("belt_sim", {"yaml_text": yaml_text, "scenario": "corner"})
+    assert out["full"]["spans"] and out["lumped"]["spans"]
+    assert "layout" not in out and "frames" not in out
+
+    client = TestClient(app)
+    bad = client.post(
+        "/api/belt-sim",
+        json={"yaml_text": (EXAMPLES / "cartesian_bedslinger.yaml").read_text(encoding="utf-8")},
+    )
+    assert bad.status_code == 422
+    assert client.post("/api/belt-sim", json={}).status_code == 422

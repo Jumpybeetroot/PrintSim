@@ -671,6 +671,32 @@ TOOLS_SCHEMA = [
         },
     },
     {
+        "name": "belt_sim",
+        "description": (
+            "Time-domain CoreXY belt drive simulation along the exact belt path: tension in every "
+            "span over time (and where spans go slack), each free span's flapping and ringing "
+            "frequency, and nozzle error during and after the move, run with the full belt and with "
+            "today's lumped one-spring-per-branch belt for comparison. Scenarios: corner (40 mm +X "
+            "then +Y), line (long straight move), shaker (Klipper resonance sweep, slow), gcode "
+            "(first ~1.5 s of a snippet). Frame is rigid; CoreXY only."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "yaml_text": {"type": "string", "description": "Declarative PrintSim YAML specification"},
+                "scenario": {"type": "string", "enum": ["corner", "line", "shaker", "gcode"], "default": "corner"},
+                "axis": {"type": "string", "enum": ["x", "y"], "default": "x", "description": "Axis for line / shaker"},
+                "gcode_text": {"type": "string", "description": "G-code for the gcode scenario"},
+                "speed_mm_s": {"type": "number", "description": "Move speed (mm/s); default the spec's limit"},
+                "accel_mm_s2": {"type": "number", "description": "Acceleration (mm/s^2); default the spec's limit"},
+                "shaper": {"type": "string", "description": "Optional Klipper shaper name, e.g. mzv"},
+                "shaper_freq_hz": {"type": "number", "description": "Shaper frequency (Hz) when shaper is set"},
+                "include_series": {"type": "boolean", "default": False, "description": "Return the decimated time series"},
+            },
+            "required": ["yaml_text"],
+        },
+    },
+    {
         "name": "get_live_studio_state",
         "description": (
             "Inspect the user's live PrintSim Web Studio session: active printer YAML/spec, "
@@ -1307,6 +1333,25 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             firmware=args.get("shaper_firmware"),
             scv=float(args.get("scv_mm_s", 5.0)),
         )
+
+    if name == "belt_sim":
+        from printsim.fea.belt_drive_sim import run_belt_scenario
+
+        spec = PrinterSpec.model_validate(yaml.safe_load(args["yaml_text"]))
+        out = run_belt_scenario(
+            spec,
+            str(args.get("scenario", "corner")),
+            axis=str(args.get("axis", "x")),
+            gcode_text=args.get("gcode_text"),
+            speed_mm_s=args.get("speed_mm_s"),
+            accel_mm_s2=args.get("accel_mm_s2"),
+            shaper=args.get("shaper"),
+            shaper_freq_hz=args.get("shaper_freq_hz"),
+            include_series=bool(args.get("include_series", False)),
+            include_frames=False,
+        )
+        out.pop("layout", None)
+        return out
 
     if name == "get_live_studio_state":
         include_yaml = bool(args.get("include_yaml", True))
