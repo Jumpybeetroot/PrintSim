@@ -1816,6 +1816,23 @@ def generate_bom(
         unit_mass_g=130.0 if is_direct else 110.0,
     )
 
+    # X-carriage: the toolhead's own printed one, or the CNC one a metal carriage mount swaps in
+    from printsim.geometry._builder_toolhead import x_carriage_bom_part
+
+    x_carriage = x_carriage_bom_part(spec)
+    if x_carriage is not None:
+        _add_bom_item(
+            items,
+            sku=str(x_carriage["sku"]),
+            category="hotend",
+            name=str(x_carriage["name"]),
+            specification=str(x_carriage["specification"]),
+            quantity=1,
+            unit="pcs",
+            unit_cost_usd=float(x_carriage["cost_usd"]),
+            unit_mass_g=float(x_carriage["mass_g"]),
+        )
+
     cpap_id = spec.toolhead.cpap_blower_id
     if cpap_id != "none" and cpap_id in CPAP_BLOWER_CATALOG:
         cpap_info = CPAP_BLOWER_CATALOG[cpap_id]
