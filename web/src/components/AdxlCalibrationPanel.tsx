@@ -181,13 +181,20 @@ const AdxlAxisOverlayCard: React.FC<{ data: AdxlAxisCalibrationData }> = ({ data
   const deltaCls = peakDeltaClass(data.peak_error_pct);
   const deltaSign = data.peak_delta_hz >= 0 ? "+" : "";
   const formatLabel = data.source_format === "raw_accel_csv" ? "Raw ADXL" : "Klipper PSD";
+  const formatTitle = data.measured_psd_column
+    ? `Read as SHAPER_CALIBRATE reads it: ${data.measured_psd_column}, ${
+        data.measured_psd_divided_by_frequency ? "divided by frequency here" : "already divided by frequency in the file"
+      }`
+    : undefined;
 
   return (
     <div className="adxl-axis-card">
       <div className="adxl-axis-header">
         <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
           <strong className="adxl-axis-title">{data.axis}-Axis Overlay</strong>
-          <span className="adxl-format-tag">{formatLabel}</span>
+          <span className="adxl-format-tag" title={formatTitle}>
+            {formatLabel}
+          </span>
         </div>
         <span
           className={`badge-pill ${deltaCls}`}

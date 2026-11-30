@@ -21,6 +21,8 @@ from printsim.fea import (
     parse_adxl_csv,
     solve_modal_fea,
 )
+from printsim.fea.adxl_calibration import _normalize_to_frequencies, load_shaper_fit_psd
+from printsim.fea.klipper_shaper import _mobility_psd, calibrate_axis_shapers
 from printsim.geometry import build_assembly
 from printsim.mcp_server import handle_jsonrpc_message
 from printsim.schema import PrinterSpec
@@ -219,6 +221,8 @@ def test_calibrate_printer_against_adxl_contract_and_diagnostics() -> None:
         "sample_count",
         "diagnostics",
         "zv_readiness",
+        "measured_psd_column",
+        "measured_psd_divided_by_frequency",
     }
     ax_x = d["axes"]["X"]
     assert set(ax_x.keys()) == expected_axis_keys
@@ -344,16 +348,25 @@ def test_cli_and_mcp_adxl_calibration(tmp_path: Path) -> None:
     assert mcp_payload["axes"]["X"]["measured_peak_hz"] == pytest.approx(52.0, abs=0.1)
 
 
+def _klipper_normalization(freqs: np.ndarray) -> np.ndarray:
+    """Klipper ``normalize_to_frequencies`` factor: 1 / (f + 0.1), tapered below 10 Hz."""
+    return _normalize_to_frequencies(np.asarray(freqs, dtype=float), np.ones(len(freqs)), "klipper")
+
+
 def _modal_graph_to_klipper_csv(graph: object, axis_col: str) -> str:
-    """Serialize a simulated AxisShaperGraph PSD into a Klipper TEST_RESONANCES CSV."""
-    freqs = getattr(graph, "freqs_hz")
-    raw_psd = getattr(graph, "raw_psd")
+    """Serialize a simulated AxisShaperGraph PSD into a Klipper TEST_RESONANCES CSV.
+
+    The simulated PSD is what SHAPER_CALIBRATE fits, i.e. after ``normalize_to_frequencies``.
+    TEST_RESONANCES saves the PSD before that step, so the normalization is undone here.
+    """
+    freqs = np.asarray(getattr(graph, "freqs_hz"), dtype=float)
+    raw_psd = np.asarray(getattr(graph, "raw_psd"), dtype=float) / _klipper_normalization(freqs)
     lines = [
         "# Klipper TEST_RESONANCES simulated twin dump",
         f"freq,{axis_col}",
     ]
     for f_val, p_val in zip(freqs, raw_psd):
-        lines.append(f"{float(f_val):.2f},{float(p_val):.6f}")
+        lines.append(f"{float(f_val):.2f},{float(p_val):.6e}")
     return "\n".join(lines)
 
 
@@ -386,14 +399,14 @@ def test_fit_printer_to_adxl_perturbed_hardware_recovery(monkeypatch: pytest.Mon
     stock_spec, csv_x, csv_y = _build_perturbed_trident_csvs()
 
     parse_calls = 0
-    orig_parse = adxl_mod.parse_adxl_csv
+    orig_parse = adxl_mod.load_shaper_fit_psd
 
     def _counting_parse(*args: object, **kwargs: object) -> object:
         nonlocal parse_calls
         parse_calls += 1
         return orig_parse(*args, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(adxl_mod, "parse_adxl_csv", _counting_parse)
+    monkeypatch.setattr(adxl_mod, "load_shaper_fit_psd", _counting_parse)
 
     t0 = time.perf_counter()
     fit_report = fit_printer_to_adxl(stock_spec, axis_x_csv=csv_x, axis_y_csv=csv_y)
@@ -544,3 +557,109 @@ def test_cli_and_mcp_adxl_fit(tmp_path: Path) -> None:
     assert mcp_payload["after_mean_abs_error_pct"] < mcp_payload["before_mean_abs_error_pct"]
     assert len(mcp_payload["changes"]) > 0
     PrinterSpec.model_validate(mcp_payload["fitted_spec"])
+
+
+# ---------------------------------------------------------------------------
+# The measured side is the PSD SHAPER_CALIBRATE fits (``load_shaper_fit_psd``)
+# ---------------------------------------------------------------------------
+
+_KLIPPER_BINS_HZ = np.arange(0.0, 203.0, 1.5625)  # 3200 Hz ADXL345, 0.5 s window; runs past 200 Hz
+
+
+def _test_resonances_csv(
+    fit_x: np.ndarray, fit_y: np.ndarray, fit_z: np.ndarray, freqs: np.ndarray = _KLIPPER_BINS_HZ
+) -> str:
+    """Klipper TEST_RESONANCES output for given post-normalization per-axis PSDs.
+
+    TEST_RESONANCES saves the PSD before ``normalize_to_frequencies`` and without shaper columns,
+    with Klipper's ``%.1f`` / ``%.3e`` formats.
+    """
+    norm = _klipper_normalization(freqs)
+    undo = np.divide(1.0, norm, out=np.zeros_like(norm), where=norm > 1e-300)  # 0 Hz: tapered to 0
+    lines = ["freq,psd_x,psd_y,psd_z,psd_xyz"]
+    for f, x, y, z in zip(freqs, fit_x * undo, fit_y * undo, fit_z * undo):
+        lines.append(f"{f:.1f},{x:.3e},{y:.3e},{z:.3e},{x + y + z:.3e}")
+    return "\n".join(lines)
+
+
+def _two_mode_capture() -> tuple[str, float, float]:
+    """X capture: a 48 Hz main mode on the sensor's X, and a 75 Hz cross-axis mode on its Z."""
+    f_n, zeta = 48.0, 0.06
+    fq = np.maximum(_KLIPPER_BINS_HZ, 0.1)
+    main = 1e4 * (_mobility_psd(fq, f_n, zeta) + 0.01)
+    cross = 0.3e4 * _mobility_psd(fq, 75.0, 0.05)
+    return _test_resonances_csv(0.92 * main, 0.06 * main, 0.02 * main + cross), f_n, zeta
+
+
+@pytest.mark.parametrize("firmware", ["klipper", "kalico"])
+def test_report_measured_side_is_the_shaper_calibrate_fit(firmware: str) -> None:
+    """Measured peak, damping, shaper pick and ZV readiness all come from the PSD SHAPER_CALIBRATE fits."""
+    spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "corexy_voron_style.yaml")
+    spec.kinematics.shaper_firmware = firmware
+    csv_text, f_n, zeta = _two_mode_capture()
+
+    ax = calibrate_printer_against_adxl(spec, axis_x_csv=csv_text).axes["X"]
+
+    fit_psd = load_shaper_fit_psd(csv_text, firmware=firmware, max_freq_hz=200.0)
+    assert fit_psd.column == "psd_xyz" and fit_psd.divided_by_frequency
+    assert float(fit_psd.freqs_hz[-1]) <= 200.0  # Klipper's fit_shaper keeps freq <= MAX_FREQ
+    graph = calibrate_axis_shapers(
+        axis="X",
+        primary_freq_hz=float(fit_psd.freqs_hz[int(np.argmax(fit_psd.psd))]),
+        scv=spec.kinematics.square_corner_velocity_mm_s,
+        shaper_choice="auto",
+        freqs_hz=fit_psd.freqs_hz,
+        raw_psd=fit_psd.psd,
+        shaper_firmware=firmware,
+        include_step_response=False,
+    )
+    assert ax.measured_shaper == graph.recommended_shaper
+    assert ax.measured_shaper_freq_hz == graph.recommended_freq_hz
+    assert ax.measured_max_accel_mm_s2 == graph.recommended_max_accel_mm_s2
+    assert ax.measured_peak_hz == graph.peak_freq_hz
+    assert ax.measured_damping_ratio == graph.damping_ratio
+    assert ax.zv_readiness == graph.zv_readiness
+    assert ax.measured_psd_column == "psd_xyz" and ax.measured_psd_divided_by_frequency
+    assert ax.sample_count == len(_KLIPPER_BINS_HZ)
+
+    # Ground truth: the fitted PSD is an exact mobility Lorentzian, so its peak and half-power width
+    # give the mode back (to within the 1.5625 Hz bin and the 75 Hz neighbour's shoulder).
+    assert ax.measured_peak_hz == pytest.approx(f_n, abs=0.5 * 1.5625)
+    assert ax.measured_damping_ratio == pytest.approx(zeta, abs=0.004)
+
+
+def test_report_reads_a_rotated_sensor_like_klipper() -> None:
+    """An X capture whose resonance landed on the sensor's Y column is still read at its peak."""
+    spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "corexy_voron_style.yaml")
+    fq = np.maximum(_KLIPPER_BINS_HZ, 0.1)
+    main = 1e4 * (_mobility_psd(fq, 92.0, 0.06) + 0.01)
+    rng = np.random.default_rng(7)
+    noise = 50.0 * (1.0 + rng.random(fq.size))  # the sensor's X column carries only noise
+    csv_text = _test_resonances_csv(noise, main, 0.02 * main)
+
+    ax = calibrate_printer_against_adxl(spec, axis_x_csv=csv_text).axes["X"]
+    assert ax.measured_peak_hz == pytest.approx(92.0, abs=0.5 * 1.5625)
+    assert ax.measured_damping_ratio == pytest.approx(0.06, abs=0.004)
+    # The per-axis column (``parse_adxl_csv``) is noise here; the report does not use it.
+    assert parse_adxl_csv(csv_text, axis="X").selected_column == "psd_x"
+
+
+def test_current_klipper_shaper_calibrate_csv_is_read_without_dividing() -> None:
+    """Current Klipper writes ``shapers:`` before the shaper columns; that file is already normalized."""
+    fq = np.maximum(_KLIPPER_BINS_HZ, 0.1)
+    fit = 1e4 * (_mobility_psd(fq, 55.0, 0.05) + 0.01)
+    lines = ["freq,psd_x,psd_y,psd_z,psd_xyz,shapers:,zv(55.2),mzv(54.6)"]
+    for f, p in zip(_KLIPPER_BINS_HZ, fit):
+        lines.append(f"{f:.1f},{0.9 * p:.3e},{0.07 * p:.3e},{0.03 * p:.3e},{p:.3e},,0.500,0.400")
+    csv_text = "\n".join(lines)
+
+    fit_psd = load_shaper_fit_psd(csv_text)
+    assert fit_psd.column == "psd_xyz"
+    assert not fit_psd.divided_by_frequency
+    band = (_KLIPPER_BINS_HZ >= 5.0) & (_KLIPPER_BINS_HZ <= 200.0)
+    assert np.allclose(fit_psd.psd, fit[band], rtol=2e-3)  # %.3e in the file
+
+    spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "corexy_voron_style.yaml")
+    ax = calibrate_printer_against_adxl(spec, axis_x_csv=csv_text).axes["X"]
+    assert ax.measured_peak_hz == pytest.approx(55.0, abs=0.5 * 1.5625)
+    assert not ax.measured_psd_divided_by_frequency

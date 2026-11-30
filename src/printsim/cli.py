@@ -263,7 +263,11 @@ def calibrate_adxl_cmd(
     fit: bool = typer.Option(False, "--fit", help="Auto-fit belt pretension and rail/joint stiffness knobs to match measured peaks"),
     json_out: bool = typer.Option(False, "--json", help="Emit machine-readable JSON calibration report"),
 ) -> None:
-    """Compare real Klipper ADXL345 / Shake&Tune CSV measurements against PrintSim modal FEA."""
+    """Compare real Klipper ADXL345 / Shake&Tune CSV measurements against PrintSim modal FEA.
+
+    CSVs are read as SHAPER_CALIBRATE reads them: psd_xyz, divided by frequency unless the file
+    already carries shaper columns.
+    """
     if x_csv is None and y_csv is None:
         raise typer.BadParameter("Provide at least one measured CSV (--x-csv and/or --y-csv).")
 

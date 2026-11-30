@@ -77,7 +77,7 @@ Add to `~/.gemini/settings.json`:
 
 ---
 
-## 2. MCP Tool Reference (15 of 23 Tools Documented)
+## 2. MCP Tool Reference (16 of 23 Tools Documented)
 
 | # | Tool Name | Key Inputs | When to Use |
 | :--- | :--- | :--- | :--- |
@@ -96,6 +96,7 @@ Add to `~/.gemini/settings.json`:
 | 13 | `export_printer_step` | `yaml_text`, `output_path` | Export an exact OpenCASCADE ISO-10303-21 B-Rep STEP CAD assembly (via `build123d`) for FreeCAD/Fusion 360/SolidWorks. |
 | 14 | `run_signoff_verification` | `yaml_text`, `filament_id?`, `deep_mesh_n?`, `deep_bed_mesh_n?`, `workspace_grid_n?`, `include_z_extremes?` | Final check before recommending a design: fine-mesh convergence, real multi-position workspace FEA (worst-case resonance and safe accel with their positions), 90% parametric uncertainty bands with ranked drivers (lumped stiffness + toolhead mass; a lower bound on total error), and five pass/caution/fail readiness gates. Returns `verdict`, `checks`, `workspace_fea`, `uncertainty`; see `docs/PHYSICS_AND_MATH.md` § Sign-Off Verification for the gate limits. |
 | 15 | `shaper_zv_readiness` | `csv_text`, `axis?`, `shaper_firmware?`, `scv_mm_s?` | Read one axis's resonances CSV (or raw ADXL log) the way SHAPER_CALIBRATE does. Returns the shaper that firmware recommends and `zv_readiness`: what stands between the graph and ZV (each peak's share of ZV's leftover vibration, whether ZV wins without it, main-peak width against ZV's limit) and ordered causes and fixes. |
+| 16 | `calibrate_adxl_csv` | `yaml_spec`, `axis_x_csv?`, `axis_y_csv?`, `max_freq_hz?`, `fit_parameters?` | Compare measured resonances CSVs (or raw ADXL logs) with the simulated graphs: peak, damping ratio, overlay correlation, both shaper picks, `zv_readiness`, and root-cause diagnostics. With `fit_parameters=true` it also fits belt tension and the rail/corner knobs and returns `fitted_spec`. The measured side is read the way SHAPER_CALIBRATE reads it (see below). |
 
 ---
 
@@ -135,6 +136,7 @@ Key endpoints for programmatic agents:
 | `POST /api/fea/tet-part` | Gmsh + `scikit-fem` curved `Tet10`/`Tet4` FEA on built-in B-Rep presets |
 | `POST /api/fea/tet-step` | Gmsh + `scikit-fem` curved `Tet10`/`Tet4` FEA on base64-encoded `.step` CAD uploads |
 | `POST /api/fea/topology-optimize` | 3D SIMP topology optimization (`POST /api/fea/topology-optimize/stl` for binary STL) |
+| `POST /api/calibration/adxl` | Measured-vs-simulated ADXL report (`yaml_text` or `spec`, `axis_x_csv`, `axis_y_csv`, `max_freq_hz`); `POST /api/calibration/adxl/fit` adds the inverse fit |
 | `POST /api/shaper/readiness` | Firmware shaper pick and ZV readiness for one measured axis (`csv_text`, `axis`, `shaper_firmware`, `scv_mm_s`) |
 | `POST /api/export/step` | Full printer assembly ISO-10303-21 STEP export |
 | `POST /api/export/stl` | Full printer assembly STL mesh export |
@@ -249,6 +251,8 @@ if call:
 - ordered `actions` (`cause`, `try`), and a `firmware_note` saying what the chosen firmware does with it.
 
 The verdict uses Klipper's rule from before November 2025, the one under which cleaning the graph alone earns ZV. Under the other two, a ready graph means ZV can be set by hand. From a shell: `uv run printsim shaper-readiness resonances_x.csv --firmware klipper`, or `--spec printer.yaml` for simulated graphs.
+
+**How measured CSVs are read.** `calibrate_adxl_csv`, `shaper_zv_readiness` and their REST routes read a CSV the way Klipper's `calibrate_shaper.py` does. They take `psd_xyz` (all three sensor axes, so a rotated sensor still works) and divide it by frequency, using Kalico's low-frequency roll-off when `kinematics.shaper_firmware` is `kalico`. The division is skipped when the file has shaper columns, meaning SHAPER_CALIBRATE output, which is saved after that step. The band is 5–200 Hz. Every measured number in the ADXL report comes from that one PSD: peak, damping ratio, overlay, shaper pick, ZV readiness and the fit loss. So `measured_shaper` equals what `shaper_zv_readiness` returns for the same file and firmware. Each axis also reports `measured_psd_column` (`psd_xyz`, `psd_x+psd_y+psd_z`, or `sum of accelerometer axes` for a raw log) and `measured_psd_divided_by_frequency`. Before 2026-11-30 the report used the axis column (`psd_x` / `psd_y`) without the division; see `docs/physics/02_modal_adjoint_shaper.md` §4.4 for how results moved.
 
 ---
 

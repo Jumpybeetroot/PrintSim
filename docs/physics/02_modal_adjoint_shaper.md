@@ -421,7 +421,30 @@ Check against Kalico's own `find_best_shaper` (Kalico main b24155fd, run from th
 
 **Benchmark.** Shaper-type agreement with the 74 measured axes is 36 under `klipper_legacy` and 63 under `klipper`. Matched-type frequency MAPE is unchanged (8.28 %), because the benchmark compares each shaper's own fit (`ShaperCandidate.own_fit`). A row that records which rule made its pick (`firmware`, see `docs/GOLD_STANDARD_MACHINES.md`) is evaluated under that rule (`PICK_RULE_SHAPER_FIRMWARE`). For current-Klipper rows the comparison uses the frequency Klipper's console prints, after the hand-over. Once 21 rows recorded their firmware (14 Klipper before c339bb0c, 1 Kalico, the rest by name only), matched-type MAPE moved from 8.28 % to 8.34 %. The 14 pre-change rows each move by 0.02–1.6 Hz under the legacy rule's own frequency choice. The Kalico row (dderg VT 300) moves X 185.5 → 176.1 Hz under Kalico's fitting; its real shapers are Kalico smoothers, which PrintSim does not fit. Shake&Tune rows then followed their firmware's rule too, because Shake&Tune prints the firmware's own `find_best_shaper` pick beside its own one (`measurement_tool`). Four of them (jeff.k ×2, TurtDev, richardjm) moved to the legacy rule, and MAPE went to 8.31 %. Recorded recommendations agree 7 of 10, all under the pre-change rule. Over all 74 axes with a named type (`type_agreement_all_rows`: recommendation when recorded, else the recorded shaper), each row's own rule agrees on 46. Every axis under current Klipper / legacy / Kalico agrees on 63 / 36 / 0. Kalico agrees on none: with its smoothers modelled, its automatic pick is always a smoother, and no recorded type is one. The 34 axes on pre-change Klipper agree on 15 under that rule, and the 34 with unknown firmware on 28 under the default. This is the same over-clean-PSD pattern as the ZV picks above.
 
-**Reading a CSV (`load_shaper_fit_psd`).** This mirrors `scripts/calibrate_shaper.py`: `psd_xyz` (all three axes, so cross-axis motion counts), divided by $f + 0.1$ with Klipper's $e^{1 - (10/(f+0.1))^2}$ roll-off below 10 Hz, or Kalico's $\tanh(0.1 f)$. The division is skipped when the file already has shaper columns. The measured-vs-simulated comparison in `calibrate-adxl` still fits the axis column without that division. That gap predates this change.
+**Reading a CSV (`load_shaper_fit_psd`).** This mirrors `scripts/calibrate_shaper.py`: `psd_xyz` (all three axes, so cross-axis motion and a rotated sensor count), divided by $f + 0.1$ with Klipper's $e^{1 - (10/(f+0.1))^2}$ roll-off below 10 Hz, or Kalico's $\tanh(0.1 f)$.
+- TEST_RESONANCES saves `resonances_*.csv` before that step, so those files are divided.
+- SHAPER_CALIBRATE saves `calibration_data_*.csv` after it, with shaper columns, so those are not. Older Klipper writes `mzv(53.8)`-style columns. Current Klipper writes a `shapers:` column (empty in every row) and then the shapers; PrintSim rejected that header before 2026-11-30.
+- The fit band is $[5, 200]$ Hz. 200 Hz is Klipper's `MAX_FREQ`, and `fit_shaper` keeps bins with $f \le$ `max_freq`.
+
+**Measured vs simulated (`calibrate-adxl`, `fit_printer_to_adxl`).** The measured side of the report is all read this way: the peak, the damping ratio, the overlay and its correlation, the recommended shaper, ZV readiness, and the `--fit` loss. One graph per axis (`measured_shaper_graph`) feeds all of them. `shaper-readiness` builds it the same way, so the two commands agree on a CSV. Each axis reports `measured_psd_column` and `measured_psd_divided_by_frequency`. Until 2026-11-30 the report fitted the axis column (`psd_x` / `psd_y`) without the division. Peak and damping are read this way too, for three reasons:
+- The simulated PSD (`synthesize_axis_psd`) stands for this PSD. Its secondary-mode weights follow the $1/f$-normalised sweep, and its shaper pick is scored against picks Klipper made on this PSD (the 74-axis benchmark).
+- One read gives one damping ratio per axis. Before, the report's damping ratio and ZV readiness's could disagree (Achilles Trident Y: 0.098 against 0.129).
+- A rotated sensor puts the resonance in another column. On the Annex K3 captures, `psd_y` holds 99 % of the X file's main peak, and `psd_x` holds 95 % of the Y file's. The X axis column read gave a 91.5 Hz peak in cross-axis noise, and a damping ratio at the 0.02 floor.
+
+On a clean single mode the division alone changes little: at most one 1.56 Hz bin of peak, and about 1.5 % of damping ratio (40–100 Hz, $\zeta$ 0.05–0.10). The large moves on the real captures in `data/touchstones/adxl_csvs/` come from the column and from secondary peaks:
+
+| Capture | Before (axis column, not divided) | Now (`psd_xyz`, divided) |
+| :--- | :--- | :--- |
+| Achilles Trident X | 3HUMP_EI 91.5 Hz, 6,100 mm/s²; $\zeta$ 0.122 | MZV 50.2 Hz, 7,400 mm/s²; $\zeta$ 0.122 |
+| Achilles Trident Y | MZV 36.6 Hz, 4,000 mm/s²; peak 36.1 Hz, $\zeta$ 0.098 | EI 45.8 Hz, 3,900 mm/s²; peak 37.7 Hz, $\zeta$ 0.129 |
+| Annex K3 X | EI 114.9 Hz, 24,600 mm/s²; peak 91.5 Hz, $\zeta$ 0.020 | MZV 96.7 Hz, 27,600 mm/s²; peak 93.0 Hz, $\zeta$ 0.063 |
+| Annex K3 Y | MZV 96.0 Hz, 27,200 mm/s²; peak 91.5 Hz | MZV 93.3 Hz, 25,600 mm/s²; peak 89.9 Hz |
+
+- **Achilles Y:** `psd_xyz` carries the 50.3 Hz X mode at 89 % of the main peak. The pick moves to EI, and the correlation with the simulated Y graph drops from 0.88 to 0.69. SHAPER_CALIBRATE sees the same file this way.
+- **Achilles fit:** against `voron_trident_300` with the benchmark's Tap overrides, the mean peak error falls from 5.0 % to 3.0 %, below the 3 % at which `--fit` searches the discrete knobs. The fit changes nothing before or after.
+- **Annex K3 fit:** the K3 has no preset. Against `corexy_voron_style`, the fit makes the same two changes before and after.
+
+`parse_adxl_csv` still returns the axis column as stored, for callers that want it. The report does not use it. Tests: `tests/test_adxl_calibration.py` (report against `load_shaper_fit_psd` + `calibrate_axis_shapers` under Klipper and Kalico, rotated sensor, `shapers:` header).
 
 ### 4.5 ZV Readiness (`fea/shaper_readiness.py`)
 
