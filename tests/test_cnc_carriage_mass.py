@@ -170,3 +170,73 @@ def test_mass_alone_moves_the_belt_resonance_as_one_over_root_mass(monkeypatch: 
         assert (m_1 < m_0) == lighter
         assert belt_1 / belt_0 == pytest.approx(math.sqrt(m_0 / m_1), rel=2e-3), preset_id
         assert (eff_1 > eff_0) == lighter, preset_id
+
+
+# ---------------------------------------------------------------------------
+# Bill of materials: the X-carriage is a line, and it follows the mount choice
+# ---------------------------------------------------------------------------
+
+
+def _x_carriage_lines(spec: PrinterSpec) -> list:
+    from printsim.geometry.bom import generate_bom
+
+    bom = generate_bom(spec)
+    return [i for i in bom.items if i.sku.startswith("TH-XCAR")], bom
+
+
+@pytest.mark.parametrize("preset_id", SEPARATE_CARRIAGE_TOOLHEADS)
+def test_bom_lists_the_printed_carriage_or_the_cnc_one(preset_id: str) -> None:
+    from printsim.geometry._builder_toolhead import CNC_X_CARRIAGE_COST_USD
+
+    printed_g, cnc_g, bodies, _ = _cad_masses(preset_id)
+    printed_spec = _spec(preset_id)
+    lines, bom_printed = _x_carriage_lines(printed_spec)
+    assert [i.sku for i in lines] == ["TH-XCAR-PRINTED"]
+    assert lines[0].total_mass_g == pytest.approx(printed_g, abs=0.05)
+    filament = get_material(printed_spec.toolhead.effective_carriage_mount_material)
+    assert lines[0].total_cost_usd == pytest.approx(printed_g * 1e-3 * filament.cost_per_kg_usd, abs=0.01)
+    assert f"{len(bodies)} printed part" in lines[0].specification
+
+    lines, bom_cnc = _x_carriage_lines(_spec(preset_id, "aluminum_6061_t6"))
+    assert [i.sku for i in lines] == ["TH-XCAR-CNC"]
+    assert lines[0].total_mass_g == pytest.approx(cnc_g, abs=0.05)
+    assert lines[0].total_cost_usd == pytest.approx(CNC_X_CARRIAGE_COST_USD)
+    assert f"({printed_g:.1f} g)" in lines[0].specification
+
+    # the BOM moves by the difference between the two lines and nothing else: every other line is
+    # the same, the itemised masses differ by the swap (lines are kept to 0.1 g), and the total,
+    # which the BOM keeps to the gram, follows
+    def others(bom) -> list:
+        return [(i.sku, i.total_mass_g, i.total_cost_usd) for i in bom.items if not i.sku.startswith("TH-XCAR")]
+
+    assert others(bom_cnc) == others(bom_printed)
+    itemised = sum(i.total_mass_g for i in bom_cnc.items) - sum(i.total_mass_g for i in bom_printed.items)
+    assert itemised == pytest.approx(cnc_g - printed_g, abs=0.11)
+    assert (bom_cnc.total_mass_kg - bom_printed.total_mass_kg) * 1e3 == pytest.approx(cnc_g - printed_g, abs=1.01)
+    assert bom_cnc.total_cost_usd - bom_printed.total_cost_usd == pytest.approx(
+        CNC_X_CARRIAGE_COST_USD - printed_g * 1e-3 * filament.cost_per_kg_usd, abs=0.02
+    )
+
+    # and the evaluator's BOM total, which is what comparisons print as "Total Mass", follows
+    r_printed, r_cnc = evaluate_printer(_spec(preset_id)), evaluate_printer(_spec(preset_id, "aluminum_6061_t6"))
+    assert (r_cnc.bom_total_mass_kg - r_printed.bom_total_mass_kg) * 1e3 == pytest.approx(cnc_g - printed_g, abs=1.01)
+
+
+def test_bom_never_carries_a_guessed_carriage() -> None:
+    # a toolhead whose CAD does not separate its printed carriage: no printed line to give
+    lines, _ = _x_carriage_lines(_spec("dragon_burner"))
+    assert lines == []
+    # but a CNC carriage is a known part whatever the toolhead
+    lines, _ = _x_carriage_lines(_spec("dragon_burner", "aluminum_6061_t6"))
+    assert [i.sku for i in lines] == ["TH-XCAR-CNC"]
+    assert "replaces" not in lines[0].specification
+    # a hand-entered toolhead mass does not change which part is on the machine
+    own = _spec("xol_compact", "aluminum_6061_t6")
+    own.toolhead.total_mass_g = float(TOOLHEAD_PRESETS["xol_compact"]["total_mass_g"]) + 12.0
+    lines, _ = _x_carriage_lines(own)
+    assert [i.sku for i in lines] == ["TH-XCAR-CNC"]
+    # steel carriage: the CNC part's mass scales with density, the line follows
+    steel_lines, _ = _x_carriage_lines(_spec("xol_compact", "steel_4140"))
+    assert steel_lines[0].total_mass_g == pytest.approx(
+        resolve_carriage_mount_mass_swap(_spec("xol_compact", "steel_4140"))["cnc_carriage_mass_g"], abs=0.05
+    )
