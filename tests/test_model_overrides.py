@@ -228,6 +228,59 @@ def test_setting_overrides_equal_to_baseline_preserves_physics() -> None:
     )
 
 
+def _with_bracket_damping_override(spec: PrinterSpec, damping_delta: float) -> PrinterSpec:
+    return spec.model_copy(
+        update={
+            "model_overrides": ModelOverridesSpec.model_validate(
+                {"gantry_bracket": {"damping_delta": damping_delta}}
+            )
+        }
+    )
+
+
+@pytest.mark.parametrize("bracket_material", ["abs_printed", "slm_aluminum", "aluminum_6061_t6"])
+def test_bracket_damping_override_is_measured_from_its_inspected_baseline(bracket_material: str) -> None:
+    """The override inspector shows the bracket material's catalog damping delta as the baseline of
+    ``gantry_bracket.damping_delta``, but the strain-energy damping never applies that catalog delta
+    (the bracket body's material loss factor carries it). So the override must act as its change
+    from that baseline: pinned at the baseline it adds nothing, and each +0.001 of damping ratio
+    above it adds 0.002 of loss factor (eta = 2 zeta) to the bracket superelements."""
+    from printsim.fea.modal_damping import _joint_loss_increments
+    from printsim.schema import resolve_gantry_bracket
+
+    spec = _load_preset("voron_trident_300.yaml")
+    spec = spec.model_copy(
+        update={"gantry": spec.gantry.model_copy(update={"bracket_material": bracket_material})}
+    )
+    baseline = float(resolve_gantry_bracket(spec)["baseline_damping_delta"])
+
+    assert _joint_loss_increments(spec)[1] == 0.0
+    assert _joint_loss_increments(_with_bracket_damping_override(spec, baseline))[1] == 0.0
+    assert _joint_loss_increments(_with_bracket_damping_override(spec, baseline + 0.002))[1] == pytest.approx(
+        0.004, abs=1e-12
+    )
+
+
+def test_bracket_damping_override_pinned_at_baseline_leaves_modal_damping_unchanged() -> None:
+    """End to end on a printed-bracket machine: pinning only the bracket damping override at its
+    inspected baseline leaves the modal damping ratio exactly where it was. Before the fix it added
+    2 x 0.004 of loss factor to every printed bracket, which on this machine stayed inside one
+    100 mm/s^2 accel step, so the accel-level baseline check above could not see it."""
+    from printsim.schema import resolve_gantry_bracket
+
+    spec = _load_preset("voron_trident_300.yaml")
+    baseline = float(resolve_gantry_bracket(spec)["baseline_damping_delta"])
+    assert baseline > 0.0  # printed bracket, so the old double count added damping
+
+    rep_base = evaluate_printer(spec)
+    rep_pinned = evaluate_printer(_with_bracket_damping_override(spec, baseline))
+    assert rep_pinned.modal_fea.frame_damping_ratio == pytest.approx(
+        rep_base.modal_fea.frame_damping_ratio, rel=1e-12
+    )
+    rep_more = evaluate_printer(_with_bracket_damping_override(spec, baseline + 0.01))
+    assert rep_more.modal_fea.frame_damping_ratio > rep_base.modal_fea.frame_damping_ratio
+
+
 def test_yaml_omits_empty_overrides_and_roundtrips_nonempty() -> None:
     """Empty model_overrides must be omitted from YAML; non-empty overrides (including 0/False) round-trip."""
     spec = _load_preset("corexy_voron_style.yaml")

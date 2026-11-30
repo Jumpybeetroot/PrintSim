@@ -1146,6 +1146,13 @@ voron_trident_300 the hard-coded J1 rotation contributes 30.2 of 57.0 µm/N whil
 - `geometry/bom.py:350,1154-1228`: three different linear masses for 6 mm GT2 belt (`12`, `10`,
   `17 g/m`), and `belted_quad_z` with an explicit leadscrew prints the leadscrew short name inside a
   belt spec string.
+- Fixed 2026-11-30: `fea/modal_damping.py` `_joint_loss_increments` added the whole
+  `gantry_bracket.damping_delta` override to the bracket loss factor, but the override inspector
+  reports the bracket material's catalog delta (+0.004 printed, −0.003 CNC, −0.0015 SLM) as its
+  baseline and that delta is never applied (the body material's loss factor carries it). Pinning
+  the override at its baseline added 2 × 0.004 of loss factor to a printed bracket. It now adds
+  2 × (override − catalog delta); `tests/test_model_overrides.py` pins both the increment and the
+  modal damping ratio. No benchmark machine sets this override.
 
 ---
 

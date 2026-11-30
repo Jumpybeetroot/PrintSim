@@ -535,6 +535,19 @@ def _cad_gantry_bracket_stiffness_n_m(
 XY_JOINT_STAND_IN_TRUST_PENALTY_PCT = 10
 
 
+def gantry_bracket_catalog_damping_delta(spec: PrinterSpec) -> float:
+    """Catalog frame-damping delta of the bracket material (the ``gantry_bracket.damping_delta`` baseline)."""
+    from printsim.schema import printer as _p
+
+    bkt_info = _p.GANTRY_BRACKET_CATALOG.get(
+        spec.gantry.bracket_material, _p.GANTRY_BRACKET_CATALOG["abs_printed"]
+    )
+    if bkt_info.get("manufacturing_process") == "slm":
+        # As-sintered rough bolted interfaces & cellular microstructure damp slightly more than CNC billet
+        return -0.0015
+    return -0.003 if bool(bkt_info["cnc_machined"]) else 0.004
+
+
 def resolve_gantry_bracket(spec: PrinterSpec) -> dict[str, Any]:
     """Resolve XY gantry bracket stiffness (N/m), carriage mass delta, creep limit, and damping."""
     from printsim.schema import printer as _p
@@ -560,11 +573,7 @@ def resolve_gantry_bracket(spec: PrinterSpec) -> dict[str, Any]:
 
     base_mass_delta_g = float(bkt_info["carriage_mass_delta_g"])
     base_creep_n = float(bkt_info["creep_tension_limit_n"])
-    if bkt_info.get("manufacturing_process") == "slm":
-        # As-sintered rough bolted interfaces & cellular microstructure damp slightly more than CNC billet
-        base_damping = -0.0015
-    else:
-        base_damping = -0.003 if bool(bkt_info["cnc_machined"]) else 0.004
+    base_damping = gantry_bracket_catalog_damping_delta(spec)
 
     stiff_n_m = (
         float(ov.stiffness_n_per_mm) * 1e3
