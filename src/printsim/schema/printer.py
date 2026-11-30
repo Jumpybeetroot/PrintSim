@@ -4480,7 +4480,10 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
     "el_fuego": {
         "preset_id": "el_fuego",
         "name": "El Fuego SLM (CPAP + Sherpa Micro + Beacon)",
-        "total_mass_g": 262.0,
+        # Designer's scale reading, not a parts sum: 362 g finished head off the rail (Chube Air fitted)
+        # - 79 g dressed Chube Air - ~5 g loose leads + 48.3 g LDO MGN12H block = 326 g. The earlier
+        # 262 g parts sum was ~64 g light. CoG not re-derived for the extra mass.
+        "total_mass_g": 326.0,
         "cog_offset_mm": [0.0, -25.7, 2.0],
         "nozzle_offset_mm": [-0.3, -42.9, -63.7],
         "mount_material": "slm_aluminum",
@@ -4492,10 +4495,14 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
         "shared_heatsink_cpap_duct": True,
         "extruder_type": "direct_drive",
         "default_hardware_summary": (
-            "Sherpa Micro direct-drive extruder + NEMA14 pancake (~105 g, pulls CoG to Z +2.0 mm), "
-            "3-part SLM CAD chassis (94.2 g: AlSi10Mg main body + Al belt plate + Ti extruder plate), "
-            "LDO MGN12H carriage (48.3 g), Beacon RevH & fasteners, plus WM7575 CPAP (19 mm hose) w/ shared "
-            "heatsink bleed. Hotend added separately; 3D mesh renders chassis only."
+            "Designer's scale reading: KhaymKhaym weighed his finished El Fuego at 362 g (Fusion estimate "
+            "354 g; Monolith Discord, 2025-08-07) with the Agua Fuego SLM body, Burgo's metal SLM Sherpa Micro "
+            "+ NEMA14 pancake, Chube Air, Beacon and loose leads, and no rail block. 326 g on-rail excl. "
+            "hotend = 362 - 79 g dressed Chube Air - ~5 g leads + 48.3 g LDO MGN12H carriage. The 94.2 g "
+            "3-part SLM CAD chassis (AlSi10Mg main body + Al belt plate + Ti extruder plate) leaves ~183 g "
+            "for extruder, motor, Beacon and fasteners; a printed Sherpa Micro (~105 g w/ motor) is lighter. "
+            "WM7575 CPAP (19 mm hose) w/ shared heatsink bleed. Hotend added separately; 3D mesh renders "
+            "chassis only."
         ),
     },
     "vz_printhead_cnc": {

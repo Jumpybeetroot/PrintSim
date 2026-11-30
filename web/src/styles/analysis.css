@@ -1091,10 +1091,18 @@
   border-right: none;
 }
 
+/* Two columns while each chip fits on one line, one column in a narrow panel,
+   never more than two (four chips would split 3 + 1). A bare `1fr 1fr` track
+   cannot shrink below its no-wrap text, so the right-hand chips ran past the
+   card edge in the sidebar. */
 .bottleneck-legend {
+  --legend-gap: 10px;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px 10px;
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(100%, max(188px, (100% - var(--legend-gap)) / 2)), 1fr)
+  );
+  gap: 4px var(--legend-gap);
 }
 
 .bottleneck-legend-item {
@@ -1109,6 +1117,7 @@
   background: rgb(var(--inset-rgb) / 0.6);
   border: 1px solid transparent;
   font-variant-numeric: tabular-nums;
+  min-width: 0;
 }
 
 .bottleneck-legend-item.primary {
@@ -1117,14 +1126,12 @@
   border-color: rgba(255, 255, 255, 0.12);
 }
 
+/* If a chip is still too narrow, the name wraps rather than being cut off. */
 .bottleneck-legend-left {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .bottleneck-legend-pct {
