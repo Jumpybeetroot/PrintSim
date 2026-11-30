@@ -22,7 +22,39 @@ import numpy as np
 from printsim.schema.printdb_bridge import get_reference_constant as _get_printdb_const
 
 SHAPER_NAMES: tuple[str, ...] = ("ZV", "MZV", "EI", "2HUMP_EI", "3HUMP_EI")
-ADVANCED_SHAPER_NAMES: tuple[str, ...] = ("ZVD", "ZVDD", "SMOOTH_ZV", "SMOOTH_EI", "SMOOTH_FLATNESS")
+ADVANCED_SHAPER_NAMES: tuple[str, ...] = (
+    "ZVD",
+    "ZVDD",
+    "SMOOTH_ZV",
+    "SMOOTH_EI",
+    "SMOOTH_FLATNESS",
+    "SMOOTH_FLATNESS_ZVD",
+    "SMOOTH_FLATNESS_EI",
+)
+# Kalico's inverse-model ("differential flatness") smoothers: the kernel sent to the motor is the
+# belt's inverse operator L(D) applied to a smooth bell, so it places exact zeros on the belt
+# resonance. Reference: Kalico ``klippy/extras/shaper_defs.py`` (``get_flatness_smoother``,
+# ``get_flatness_zvd_smoother``, ``get_flatness_ei_smoother``, ``INVERSE_MODEL_SMOOTHERS``).
+INVERSE_MODEL_SHAPER_NAMES: tuple[str, ...] = (
+    "SMOOTH_FLATNESS",
+    "SMOOTH_FLATNESS_ZVD",
+    "SMOOTH_FLATNESS_EI",
+)
+# Belt-frequency spread (+/- fraction of the tuned frequency) the inverse-model smoothers are scored
+# over: the corner-to-centre shift of a 300 mm CoreXY, Kalico's ``DEFAULT_INVERSE_MODEL_FREQ_SPREAD``.
+# An exact zero is only as good as the frequency it sits at, so these kernels are scored on their
+# worst case over the spread instead of at the measured peak alone (Kalico ``shaper_calibrate.py``).
+INVERSE_MODEL_FREQ_SPREAD: float = 0.123
+# Motor acceleration relative to commanded toolhead acceleration (the kernel's L1 norm; the negative
+# lobes are the belt-stretch pre-lead). 1.0 for every non-negative kernel.
+INVERSE_MODEL_L1_ACCEL_FACTOR: dict[str, float] = {
+    "SMOOTH_FLATNESS": 1.169,
+    "SMOOTH_FLATNESS_ZVD": 1.127,
+    "SMOOTH_FLATNESS_EI": 1.087,
+}
+FLATNESS_WINDOW_ALPHA: float = 0.70  # single zero pair: t_sm = 0.70 / f
+FLATNESS_ZVD_WINDOW_ALPHA: float = 1.18  # double / split zero pairs: t_sm = 1.18 / f
+FLATNESS_EI_SPLIT_RATIO: float = 1.16  # split zeros at f / 1.16 and f * 1.16
 DEFAULT_SHAPER_DAMPING_RATIO: float = _get_printdb_const(
     "references/dynamics/input-shaping-zv-mzv-ei", "default_damping_ratio", 0.1
 )
@@ -206,6 +238,16 @@ def get_shaper_pulses(
     if key == "SMOOTH_FLATNESS":
         return _build_smooth_flatness_shaper(shaper_freq_hz, damping_ratio)
 
+    if key == "SMOOTH_FLATNESS_ZVD":
+        return _build_flatness_dual_shaper(shaper_freq_hz, shaper_freq_hz, damping_ratio)
+
+    if key == "SMOOTH_FLATNESS_EI":
+        return _build_flatness_dual_shaper(
+            shaper_freq_hz / FLATNESS_EI_SPLIT_RATIO,
+            shaper_freq_hz * FLATNESS_EI_SPLIT_RATIO,
+            damping_ratio,
+        )
+
     valid = SHAPER_NAMES + ADVANCED_SHAPER_NAMES
     raise ValueError(f"Unknown Klipper shaper name '{name}'. Expected one of {valid}.")
 
@@ -222,6 +264,8 @@ SHAPER_REGISTRY: dict[str, dict[str, object]] = {
     "SMOOTH_ZV": {"min_freq_hz": 21.0, "hi_mult": 1.35, "builder": lambda f, d=DEFAULT_SHAPER_DAMPING_RATIO: get_shaper_pulses("SMOOTH_ZV", f, d)},
     "SMOOTH_EI": {"min_freq_hz": 29.0, "hi_mult": 1.50, "builder": lambda f, d=DEFAULT_SHAPER_DAMPING_RATIO: get_shaper_pulses("SMOOTH_EI", f, d)},
     "SMOOTH_FLATNESS": {"min_freq_hz": 21.0, "hi_mult": 1.50, "builder": lambda f, d=DEFAULT_SHAPER_DAMPING_RATIO: get_shaper_pulses("SMOOTH_FLATNESS", f, d)},
+    "SMOOTH_FLATNESS_ZVD": {"min_freq_hz": 21.5, "hi_mult": 1.50, "builder": lambda f, d=DEFAULT_SHAPER_DAMPING_RATIO: get_shaper_pulses("SMOOTH_FLATNESS_ZVD", f, d)},
+    "SMOOTH_FLATNESS_EI": {"min_freq_hz": 21.5, "hi_mult": 1.50, "builder": lambda f, d=DEFAULT_SHAPER_DAMPING_RATIO: get_shaper_pulses("SMOOTH_FLATNESS_EI", f, d)},
 }
 
 
@@ -243,10 +287,18 @@ def get_flatness_toolhead_bell(
     shaper_freq_hz: float,
     n_taps: int = 65,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return pure septic bell `w0(tau) = (35/16)(1 - 4*tau^2)^3` traced by the nozzle."""
+    """Return the sextic bell `w0(tau) = (35/16)(1 - 4*tau^2)^3` the nozzle follows.
+
+    This is single-zero `SMOOTH_FLATNESS` after the belt plant, if the belt model holds. It is the
+    kernel to synchronise the extruder to. Do NOT score smoothing or max accel on it: the belt
+    narrows what the toolhead does for every kernel by the same `2 / omega_b^2` of second moment,
+    conventional shapers included, so the kernels sent to the motor are the like-for-like comparison
+    (Kalico `shaper_defs.INVERSE_MODEL_SMOOTHERS`). Scoring only this smoother on its toolhead side
+    was worth a 3.8x higher recommended acceleration until 2026-11-30.
+    """
     if shaper_freq_hz <= 0.0:
         raise ValueError(f"shaper_freq_hz must be positive, got {shaper_freq_hz}")
-    alpha = 0.70
+    alpha = FLATNESS_WINDOW_ALPHA
     t_sm = alpha / float(shaper_freq_hz)
     tau, weights = _flatness_quadrature(n_taps)
     w0 = (35.0 / 16.0) * ((1.0 - 4.0 * tau * tau) ** 3)
@@ -262,7 +314,7 @@ def _build_smooth_flatness_shaper(
     n_taps: int = 65,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Exact Kalico `SMOOTH_FLATNESS` inverse-plant kernel over `t_sm = 0.70 / f_n`."""
-    alpha = 0.70
+    alpha = FLATNESS_WINDOW_ALPHA
     t_sm = alpha / float(shaper_freq_hz)
     c = 1.0 / ((2.0 * math.pi * alpha) ** 2)
     d = float(damping_ratio) / (math.pi * alpha)
@@ -277,6 +329,52 @@ def _build_smooth_flatness_shaper(
         + (1.0 - 24.0 * c)
     )
     amps = w_flat * weights
+    amps /= float(np.sum(amps))
+    times = (tau + 0.5) * t_sm
+    return amps, times
+
+
+def _build_flatness_dual_shaper(
+    freq1_hz: float,
+    freq2_hz: float,
+    damping_ratio: float,
+    n_taps: int = 65,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Kalico degree-10 inverse-model kernel `L1(D) * L2(D) * w0(tau)` with two zero pairs.
+
+    `w0(tau) = (693/256) * (1 - 4*tau^2)^5` over `t_sm = 1.18 / sqrt(f1 * f2)`; each
+    `L_i(D) = 1 + (2*zeta/omega_i) D + D^2 / omega_i^2` is the inverse of one belt mode, so the
+    kernel has an exact zero pair at each of `freq1_hz` and `freq2_hz`. `f1 == f2` is
+    `smooth_flatness_zvd` (a double zero: residual and its slope both vanish at the tuned
+    frequency); `f / 1.16` and `f * 1.16` is `smooth_flatness_ei`. Mirrors Kalico
+    `shaper_defs.get_flatness_dual_smoother`. `w0` and its first four derivatives vanish at the
+    window ends, so the boundary terms of `L1 L2 w0` are zero and the kernel still sums to 1.
+    """
+    f1 = float(freq1_hz)
+    f2 = float(freq2_hz)
+    if f1 <= 0.0 or f2 <= 0.0:
+        raise ValueError(f"zero frequencies must be positive, got {freq1_hz}, {freq2_hz}")
+    zeta = float(damping_ratio)
+    t_sm = FLATNESS_ZVD_WINDOW_ALPHA / math.sqrt(f1 * f2)
+    w1 = 2.0 * math.pi * f1 * t_sm
+    w2 = 2.0 * math.pi * f2 * t_sm
+    a1, a2 = 2.0 * zeta / w1, 1.0 / (w1 * w1)
+    b1, b2 = 2.0 * zeta / w2, 1.0 / (w2 * w2)
+    # Derivatives are taken in the delay variable, so H(s) = L1(s) * L2(s) * W0(s).
+    bell = np.polynomial.Polynomial(
+        (693.0 / 256.0) * np.array([1.0, 0.0, -20.0, 0.0, 160.0, 0.0, -640.0, 0.0, 1280.0, 0.0, -1024.0])
+    )
+    tau, weights = _flatness_quadrature(n_taps)
+    kernel = np.zeros_like(tau)
+    for coeff, order in (
+        (1.0, 0),
+        (a1 + b1, 1),
+        (a2 + b2 + a1 * b1, 2),
+        (a1 * b2 + a2 * b1, 3),
+        (a2 * b2, 4),
+    ):
+        kernel += coeff * (bell.deriv(order)(tau) if order else bell(tau))
+    amps = kernel * weights
     amps /= float(np.sum(amps))
     times = (tau + 0.5) * t_sm
     return amps, times
@@ -697,6 +795,18 @@ def estimate_psd_damping_ratio(freqs_hz: np.ndarray, raw_psd: np.ndarray) -> flo
     return float(max(0.02, min(0.25, zeta_est)))
 
 
+def freq_spread_shifts(freq_spread: float) -> tuple[float, ...]:
+    """Relative resonance shifts to pessimise remaining vibrations over, for a +/- `freq_spread`.
+
+    Five points, because a split-zero kernel has its worst case between the band edges and the
+    centre rather than at either (Kalico `shaper_calibrate.get_freq_spread_shifts`).
+    """
+    spread = float(freq_spread)
+    if spread <= 0.0:
+        return (0.0,)
+    return (-spread, -0.5 * spread, 0.0, 0.5 * spread, spread)
+
+
 _SHAPER_HI_MULT: dict[str, float] = {
     "ZV": 1.35,
     "MZV": 1.35,
@@ -708,6 +818,8 @@ _SHAPER_HI_MULT: dict[str, float] = {
     "SMOOTH_ZV": 1.35,
     "SMOOTH_EI": 1.50,
     "SMOOTH_FLATNESS": 1.50,
+    "SMOOTH_FLATNESS_ZVD": 1.50,
+    "SMOOTH_FLATNESS_EI": 1.50,
 }
 
 
@@ -819,9 +931,23 @@ def _fit_single_shaper(
     soft_tiebreak_weight: float = 0.0,
     test_damping_ratios: Sequence[float] = TEST_DAMPING_RATIOS,
     skip_fine: bool = False,
+    freq_spread: float | None = None,
 ) -> ShaperCandidate:
-    """Fit optimal shaper frequency using Klipper `fit_shaper` damping pessimisation & rules."""
-    is_flatness = name.strip().upper() == "SMOOTH_FLATNESS"
+    """Fit optimal shaper frequency using Klipper `fit_shaper` damping pessimisation & rules.
+
+    Smoothing and max accel are scored on the kernel sent to the motor for every shaper. The
+    inverse-model smoothers used to be scored on the narrower kernel the toolhead follows; that is
+    not like-for-like, because the belt takes the same `2 / omega_b^2` off the second moment of
+    what the toolhead does for a conventional kernel too (Kalico `shaper_calibrate.fit_shaper`).
+
+    `freq_spread` is the +/- fraction the resonance moves across the bed. Remaining vibrations are
+    then the worst case over that spread. `None` means `INVERSE_MODEL_FREQ_SPREAD` for the
+    inverse-model smoothers, whose exact zeros are only as good as the frequency they sit at, and
+    0 for every other shaper, which keeps stock Klipper results unchanged.
+    """
+    if freq_spread is None:
+        freq_spread = INVERSE_MODEL_FREQ_SPREAD if name.strip().upper() in INVERSE_MODEL_SHAPER_NAMES else 0.0
+    spread_shifts = freq_spread_shifts(freq_spread)
     test_drs = np.asarray(
         tuple(float(dr) for dr in test_damping_ratios) if test_damping_ratios else TEST_DAMPING_RATIOS,
         dtype=float,
@@ -866,15 +992,26 @@ def _fit_single_shaper(
         max_vib_ratios = np.max(rem_vibs / all_vibrations, axis=1)  # (M,)
         shaper_vals_all = np.max(vals_all, axis=1)  # (M, F)
 
-        if is_flatness:
-            sm_batch = [get_flatness_toolhead_bell(fc_f) for fc_f in new_fcs]
-            sm_amps = np.asarray([s[0] for s in sm_batch], dtype=float)
-            sm_times = np.asarray([s[1] for s in sm_batch], dtype=float)
-            sm_w = sm_amps / np.sum(sm_amps, axis=1, keepdims=True)
-        else:
-            sm_w = w_batch
-            sm_times = times_batch
+        # A resonance that moves from f to f * (1 + shift) meets the shaper response at the shifted
+        # frequency; keep the worst case over the spread (the displayed curve stays unshifted).
+        for shift in spread_shifts:
+            if shift == 0.0:
+                continue
+            scale = 1.0 + shift
+            decay_s = w_batch[:, None, None, :] * np.exp(
+                -(scale * damping_mat)[None, :, :, None] * dt_tail[:, None, None, :]
+            )
+            phase_s = (scale * omega_d_mat)[None, :, :, None] * times_batch[:, None, None, :]
+            s_shift = np.sum(decay_s * np.sin(phase_s), axis=3)
+            c_shift = np.sum(decay_s * np.cos(phase_s), axis=3)
+            vals_shift = np.sqrt(s_shift * s_shift + c_shift * c_shift)
+            rem_shift = np.sum(
+                np.maximum(vals_shift * raw_psd[None, None, :] - vibr_threshold, 0.0), axis=2
+            )
+            max_vib_ratios = np.maximum(max_vib_ratios, np.max(rem_shift / all_vibrations, axis=1))
 
+        sm_w = w_batch
+        sm_times = times_batch
         ts = np.sum(sm_w * sm_times, axis=1, keepdims=True)  # (M, 1)
         dt_pos = np.maximum(sm_times - ts, 0.0)
         offset_90 = math.sqrt(2.0) * np.sum(sm_w * (scv + 2500.0 * dt_pos) * dt_pos, axis=1)
@@ -929,8 +1066,7 @@ def _fit_single_shaper(
     best_freq, best_vib_ratio, best_smoothing, best_score, best_attenuation, best_shaper = (
         _pick_within_shaper(all_rows)
     )
-    accel_shaper = get_flatness_toolhead_bell(best_freq) if is_flatness else best_shaper
-    max_accel = find_shaper_max_accel(accel_shaper, scv=scv, target_smoothing=DEFAULT_TARGET_SMOOTHING)
+    max_accel = find_shaper_max_accel(best_shaper, scv=scv, target_smoothing=DEFAULT_TARGET_SMOOTHING)
     return ShaperCandidate(
         name=name,
         freq_hz=best_freq,
@@ -1102,8 +1238,13 @@ def calibrate_axis_shapers(
     shaper_names: Sequence[str] | None = None,
     include_step_response: bool = True,
     fast_diagnostic: bool = False,
+    inverse_model_freq_spread: float | None = None,
 ) -> AxisShaperGraph:
-    """Run full Klipper `shaper_calibrate` optimization over `[5, 220] Hz` for one axis."""
+    """Run full Klipper `shaper_calibrate` optimization over `[5, 220] Hz` for one axis.
+
+    `inverse_model_freq_spread` overrides the +/- belt-frequency spread the inverse-model smoothers
+    (`INVERSE_MODEL_SHAPER_NAMES`) are scored over; `None` uses `INVERSE_MODEL_FREQ_SPREAD`.
+    """
     psd_zeta = 0.055 if psd_damping_ratio is None else float(psd_damping_ratio)
     psd_zeta_sec = psd_zeta if psd_damping_secondary is None else float(psd_damping_secondary)
     if raw_psd is None:
@@ -1216,6 +1357,7 @@ def calibrate_axis_shapers(
                 soft_tiebreak_weight=tie_w,
                 test_damping_ratios=eff_test_drs,
                 skip_fine=fast_diagnostic,
+                freq_spread=(inverse_model_freq_spread if choice_norm in INVERSE_MODEL_SHAPER_NAMES else None),
             )
         if matched is None:
             raise ValueError(f"Unsupported shaper_choice '{shaper_choice}'.")
