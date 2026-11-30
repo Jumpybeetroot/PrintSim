@@ -518,8 +518,9 @@ def _mismatch_snapshot(mismatch_pct: float) -> dict:
 
 
 def test_belt_mismatch_zero_reproduces_the_numbers_before_it_reached_the_modal_solve() -> None:
-    # Pinned to origin/main aa550c7 (before belt A/B mismatch reached the workspace map and the gantry
-    # model). Regenerate the fixture only on purpose, when the model it pins changes.
+    # Pinned to main's own output (re-pinned at 540b1df after PR #45 moved the stock numbers): main
+    # has no belt A/B mismatch in the workspace map or the gantry model, so at 0% this branch must
+    # match it exactly. Regenerate the fixture only from main's sources, when the model it pins changes.
     expected = json.loads(BASELINE_ZERO_MISMATCH.read_text(encoding="utf-8"))
     assert _mismatch_snapshot(0.0) == expected
 
