@@ -144,6 +144,23 @@ if (inlineStyleBlocks > MAX_INLINE_STYLE_BLOCKS) {
 }
 
 // --------------------------------------------------------------------------
+// Viewport hardware (src/viewport/proceduralHardware.ts)
+// --------------------------------------------------------------------------
+// The Display menu hides objects by `userData.visLayer`. A mesh added to the scene group without
+// one stays on screen whatever the user hides, so every `group.add(...)` there must come right
+// after the layer is set (use `addToLayer(obj, layer)`).
+{
+  const file = join(src, "viewport", "proceduralHardware.ts");
+  const lines = readFileSync(file, "utf8").split("\n");
+  lines.forEach((line, i) => {
+    if (!/^\s*group\.add\(/.test(line)) return;
+    if (!/userData\.visLayer\s*=/.test(lines[i - 1] ?? "")) {
+      fail(file, i + 1, "group.add() without a display layer: use addToLayer(obj, layer) so the Display menu can hide it");
+    }
+  });
+}
+
+// --------------------------------------------------------------------------
 if (errors.length) {
   console.error(`\nStudio style check failed (${errors.length}). See docs/STUDIO_STYLE_GUIDE.md.\n`);
   for (const e of errors) console.error("  " + e);

@@ -216,6 +216,11 @@ This playbook captures the hard-won engineering pitfalls, mathematical invariant
 - **Limits**: `scene_check` needs a Studio tab connected to `printsim serve` and applies only to CAD toolheads seated on a front or top carriage in an undeformed view. It covers the toolhead and hotend, not gantry kits or Z stations. Sub-mesh hiding (brace, shields, printed X-carriage halves) is still name-driven in the TSX.
 - **Known result**: with the Dragon HF the check fails on `hotend_mount_mm` by 7.5 mm, because that hotend's visual is 7.5 mm longer than its FEA nozzle port (the waived `hotend_nozzle_is_lowest_point` finding in §6).
 
+### Pitfall 4F: Hardware Added to the Scene Without a Display Layer
+- **Symptom**: with "Bed & Z" hidden in the Display menu the bed plate went away but the Z leadscrews, Z motors, their mounts and the bed arms stayed; with "Gantry" hidden the XY motors, linear rails and XY joints stayed. In the FEA and Modal views the Z stations hid with "Gantry" instead.
+- **Cause**: the Display menu hides objects by `userData.visLayer`. `buildAssemblyHardwareMeshes` and `buildCadGantryStationMeshes` (`web/src/viewport/proceduralHardware.ts`) added about 45 meshes straight to the scene group with no layer, and the FEA views put every CAD station under one group tagged `gantry`.
+- **Invariant** (`web/src/viewport/proceduralHardware.ts`, `web/scripts/check-style.mjs`): every mesh is added with `addToLayer(obj, layer)`; a CAD station takes the layer of the section that places it (corner and XY-joint stations `gantry`; Z-drive units, Z joints, Z motor mounts and bed arms `bed`); the FEA views add the station group untagged so each station keeps its own layer. The style check fails the build on a `group.add()` in that file that does not follow a `userData.visLayer` assignment.
+
 ---
 
 ## 5. Studio Sidebar CSS & Flex-Direction Traps (`styles.css`, `DesignPanel.tsx`)

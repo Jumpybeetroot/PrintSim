@@ -65,6 +65,9 @@ export interface BuildCadGantryStationsParams {
   >;
 }
 
+/** Display layer a mesh belongs to: the viewport's Display menu hides objects by `userData.visLayer`. */
+export type HardwareVisLayer = "panels" | "frame" | "gantry" | "toolhead" | "bed";
+
 export interface BuildCadGantryStationsResult {
   replacedMountNodeIds: Set<string>;
   replacedXyNodeIds: Set<string>;
@@ -182,6 +185,10 @@ export function buildCadGantryStationMeshes({
     }
     return { color, emissive, emissiveIntensity };
   };
+
+  // Display layer of the stations being placed: the CoreXY corner and XY-joint stations belong to
+  // the gantry, the Z-drive units, Z joints, Z motor mounts and bed arms to "Bed & Z".
+  let stationLayer: HardwareVisLayer = "gantry";
 
   const placeGantryCadStation = (
     stationKey: string,
@@ -454,6 +461,7 @@ export function buildCadGantryStationMeshes({
       return false;
     }
 
+    wrapper.userData.visLayer = stationLayer;
     group.add(wrapper);
 
     if (viewMode === "modal") {
@@ -585,6 +593,7 @@ export function buildCadGantryStationMeshes({
     }
   }
 
+  stationLayer = "bed";
   // 3. Voron 2.4 Belted Quad-Z CAD hardware (bottom Z-drive units & flying gantry Z-joints)
   const activeBedZDrive = geom.bed_z_drive ?? sim.spec.bed.z_drive;
   if (geom.architecture === "corexy" && activeBedZDrive === "belted_quad_z") {
@@ -852,6 +861,12 @@ export function buildAssemblyHardwareMeshes({
   tagInspectable,
 }: BuildAssemblyHardwareParams): void {
   const geom = sim.geometry;
+  // Every mesh goes into a display layer, or the Display menu's layer buttons cannot hide it.
+  const addToLayer = <T extends THREE.Object3D>(obj: T, layer: HardwareVisLayer): T => {
+    obj.userData.visLayer = layer;
+    group.add(obj);
+    return obj;
+  };
       const bracketInfo = geom.gantry_brackets;
       const bracketColor = new THREE.Color(bracketInfo?.color_hex ?? "#94a3b8");
       const bracketIsCnc = Boolean(bracketInfo?.cnc_machined);
@@ -947,7 +962,7 @@ export function buildAssemblyHardwareMeshes({
             motorGroup.add(topBearing);
           }
 
-          group.add(motorGroup);
+          addToLayer(motorGroup, "gantry");
         }
       }
 
@@ -1011,7 +1026,7 @@ export function buildAssemblyHardwareMeshes({
             whyItHurts: xyStiff?.why_it_hurts,
             actionHint: xyStiff?.action_hint,
           });
-          group.add(jointMesh);
+          addToLayer(jointMesh, "gantry");
         }
       }
 
@@ -1069,10 +1084,10 @@ export function buildAssemblyHardwareMeshes({
           railMatUsed = true;
           const barMesh = new THREE.Mesh(geo, railSteelMat);
           barMesh.position.copy(pos);
-          group.add(barMesh);
+          addToLayer(barMesh, "gantry");
           const outline = new THREE.LineSegments(edgesGeo, railEdgeMat);
           outline.position.copy(pos);
-          group.add(outline);
+          addToLayer(outline, "gantry");
         };
 
         // X gantry linear rail(s) on x_gantry_l + x_gantry_r (CoreXY & Cartesian)
@@ -1130,7 +1145,7 @@ export function buildAssemblyHardwareMeshes({
                   railCenter.z + side * (xRailW * 0.5 - 0.004)
                 );
               }
-              group.add(gMesh);
+              addToLayer(gMesh, "gantry");
             }
             // M3 mounting counterbore dots along the outer rail face
             for (let bi = 0; bi < boltCount; bi++) {
@@ -1144,7 +1159,7 @@ export function buildAssemblyHardwareMeshes({
               } else {
                 hole.position.set(bx, railCenter.y - xRailH * 0.5 - 0.001, railCenter.z);
               }
-              group.add(hole);
+              addToLayer(hole, "gantry");
             }
           };
 
@@ -1171,7 +1186,7 @@ export function buildAssemblyHardwareMeshes({
               railClone.scale.set(scaleX, CAD_M_TO_THREE, CAD_M_TO_THREE);
               railClone.position.copy(pos);
               railClone.name = `cad_x_rail_${xRailVis.asset_id}_${face}`;
-              group.add(railClone);
+              addToLayer(railClone, "gantry");
               return;
             }
             const xGeo =
@@ -1255,7 +1270,7 @@ export function buildAssemblyHardwareMeshes({
                 );
                 railClone.position.copy(pos);
                 railClone.name = `cad_y_rail_${yRailVis.asset_id}_${tag}`;
-                group.add(railClone);
+                addToLayer(railClone, "gantry");
                 return;
               }
               addRailBar(fallbackGeo, fallbackEdges, pos);
@@ -1410,14 +1425,14 @@ export function buildAssemblyHardwareMeshes({
             const rodMesh = new THREE.Mesh(rodGeo, zRodChromeMat);
             orientBeamMesh(rodMesh, p0, p1);
             tagInspectable(rodMesh, zRailInspect);
-            group.add(rodMesh);
+            addToLayer(rodMesh, "bed");
 
             // Linear ball bearing sleeve (LM*UU) at carriage_z_mm
             const sleeveGeo = new THREE.CylinderGeometry(rodR * 1.85, rodR * 1.85, 0.28, 16);
             const sleeveMesh = new THREE.Mesh(sleeveGeo, zCarriageBodyMat);
             sleeveMesh.position.set(zMidX, carY, zMidZ);
             tagInspectable(sleeveMesh, zCarInspect);
-            group.add(sleeveMesh);
+            addToLayer(sleeveMesh, "bed");
           } else {
             zRailUsed = true;
             zCapUsed = true;
@@ -1490,19 +1505,19 @@ export function buildAssemblyHardwareMeshes({
               zRailClone.traverse((o) => {
                 if (o instanceof THREE.Mesh) tagInspectable(o, zRailInspect);
               });
-              group.add(zRailClone);
+              addToLayer(zRailClone, "bed");
             } else {
               const barGeo = new THREE.BoxGeometry(rW, railLen, rH);
               const barMesh = new THREE.Mesh(barGeo, zRailSteelMat);
               barMesh.position.copy(zRailPos);
               barMesh.quaternion.copy(railQuat);
               tagInspectable(barMesh, zRailInspect);
-              group.add(barMesh);
+              addToLayer(barMesh, "bed");
 
               const barOutline = new THREE.LineSegments(new THREE.EdgesGeometry(barGeo), zRailEdgeMat);
               barOutline.position.copy(barMesh.position);
               barOutline.quaternion.copy(railQuat);
-              group.add(barOutline);
+              addToLayer(barOutline, "bed");
             }
 
             // MGN metallic carriage block + wiper end-caps at carriage_z_mm
@@ -1525,7 +1540,7 @@ export function buildAssemblyHardwareMeshes({
               carClone.traverse((o) => {
                 if (o instanceof THREE.Mesh) tagInspectable(o, zCarInspect);
               });
-              group.add(carClone);
+              addToLayer(carClone, "bed");
             } else {
               const carW = (isMgn9 ? 20 : 27) * SCALE;
               const carL = (isMgn9 ? 36 : 44) * SCALE;
@@ -1549,7 +1564,7 @@ export function buildAssemblyHardwareMeshes({
                 .set(zMidX, carY, zMidZ)
                 .addScaledVector(normVec, colHalfW + rH * 0.5 + carH * 0.42);
               carGroup.quaternion.copy(railQuat);
-              group.add(carGroup);
+              addToLayer(carGroup, "bed");
             }
           }
         }
@@ -1781,7 +1796,7 @@ export function buildAssemblyHardwareMeshes({
             }
 
             zMotGrp.position.copy(mPos);
-            group.add(zMotGrp);
+            addToLayer(zMotGrp, "bed");
           }
 
           if (zl.kind === "belt") {
@@ -1796,14 +1811,14 @@ export function buildAssemblyHardwareMeshes({
             const strandA = new THREE.Mesh(strandGeo, zBeltMat);
             orientBeamMesh(strandA, s0A, s1A);
             tagInspectable(strandA, zDriveInspect);
-            group.add(strandA);
+            addToLayer(strandA, "bed");
 
             const s0B = p0.clone().add(new THREE.Vector3(0, 0, -pulleyR));
             const s1B = p1.clone().add(new THREE.Vector3(0, 0, -pulleyR));
             const strandB = new THREE.Mesh(strandGeo, zBeltMat);
             orientBeamMesh(strandB, s0B, s1B);
             tagInspectable(strandB, zDriveInspect);
-            group.add(strandB);
+            addToLayer(strandB, "bed");
 
             // Bottom 80T drive pulley (skip when CAD Z-drive GLB already includes 80T/20T/16T pulleys & belt)
             if (!hasCadZDrive) {
@@ -1814,7 +1829,7 @@ export function buildAssemblyHardwareMeshes({
               drive80t.rotation.z = Math.PI * 0.5;
               drive80t.position.set(p0.x, Math.max(p0.y + 0.08, mPos.y + 0.12), p0.z);
               tagInspectable(drive80t, zDriveInspect);
-              group.add(drive80t);
+              addToLayer(drive80t, "bed");
             }
 
             const topIdler = new THREE.Mesh(
@@ -1823,7 +1838,7 @@ export function buildAssemblyHardwareMeshes({
             );
             topIdler.rotation.z = Math.PI * 0.5;
             topIdler.position.copy(p1);
-            group.add(topIdler);
+            addToLayer(topIdler, "bed");
 
             // Z-belt clamp block at nut_z_mm
             pomUsed = true;
@@ -1833,7 +1848,7 @@ export function buildAssemblyHardwareMeshes({
             );
             clampBlock.position.set(midX, nutY, midZ);
             tagInspectable(clampBlock, zDriveInspect);
-            group.add(clampBlock);
+            addToLayer(clampBlock, "bed");
           } else {
             const isBall = zl.kind === "ballscrew" || mechId.includes("sfu");
             const nominalDiamMm = zl.diameter_mm || (isHeavyBall ? 16 : isBall ? 12 : 8);
@@ -1853,7 +1868,7 @@ export function buildAssemblyHardwareMeshes({
             const shaftMesh = new THREE.Mesh(shaftGeo, shaftMat);
             orientBeamMesh(shaftMesh, p0, p1);
             tagInspectable(shaftMesh, zDriveInspect);
-            group.add(shaftMesh);
+            addToLayer(shaftMesh, "bed");
 
             // Nut block at nut_z_mm
             const nutGrp = new THREE.Group();
@@ -1913,13 +1928,13 @@ export function buildAssemblyHardwareMeshes({
                   }
                 }
                 fk12Grp.position.set(p0.x, p0.y + 0.02, p0.z);
-                group.add(fk12Grp);
+                addToLayer(fk12Grp, "bed");
               } else {
                 // BK10 bottom bearing block
                 const bk10 = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.26), pomNutMat);
                 pomUsed = true;
                 bk10.position.set(p0.x, p0.y + 0.1, p0.z);
-                group.add(bk10);
+                addToLayer(bk10, "bed");
               }
             } else {
               const isBrass = mechId.includes("brass");
@@ -1979,7 +1994,7 @@ export function buildAssemblyHardwareMeshes({
             }
 
             nutGrp.position.set(midX, nutY, midZ);
-            group.add(nutGrp);
+            addToLayer(nutGrp, "bed");
 
             // Flexible shaft coupler between Z motor and bottom of screw
             couplerUsed = true;
@@ -1988,7 +2003,7 @@ export function buildAssemblyHardwareMeshes({
               couplerMat
             );
             coupler.position.set(p0.x, Math.max(p0.y, mPos.y + 0.14), p0.z);
-            group.add(coupler);
+            addToLayer(coupler, "bed");
           }
         }
 
@@ -2151,11 +2166,11 @@ export function buildAssemblyHardwareMeshes({
               actionHint: bayStiff?.action_hint,
             });
           }
-          group.add(mesh);
+          addToLayer(mesh, "panels");
 
           const outline = new THREE.LineSegments(ps.edges, edgeMat);
           outline.position.copy(ps.pos);
-          group.add(outline);
+          addToLayer(outline, "panels");
         }
 
         // Metallic perimeter bolt heads aligned directly on the extrusion T-slot centerlines
@@ -2240,7 +2255,7 @@ export function buildAssemblyHardwareMeshes({
             boltInst.setMatrixAt(i, dummy.matrix);
           }
           boltInst.instanceMatrix.needsUpdate = true;
-          group.add(boltInst);
+          addToLayer(boltInst, "panels");
         }
 
         // Bright cyan gantry-line bolt heads aligned directly on the fixed Y-rail & rear gantry extrusion T-slots
@@ -2292,7 +2307,7 @@ export function buildAssemblyHardwareMeshes({
               gantryBoltInst.setMatrixAt(i, dummy.matrix);
             }
             gantryBoltInst.instanceMatrix.needsUpdate = true;
-            group.add(gantryBoltInst);
+            addToLayer(gantryBoltInst, "panels");
           }
         }
       }
@@ -2597,7 +2612,7 @@ export function buildAssemblyHardwareMeshes({
             actionHint: bbStiff?.action_hint,
           });
         }
-        group.add(backboneMesh);
+        addToLayer(backboneMesh, "frame");
 
         // Crisp metallic edge highlight outlining outer perimeter, R10 central cutout, Ø26 bores & 3.6mm slots
         const backboneEdgesGeo = new THREE.EdgesGeometry(backboneGeo, 28);
@@ -2608,7 +2623,7 @@ export function buildAssemblyHardwareMeshes({
         });
         const backboneEdges = new THREE.LineSegments(backboneEdgesGeo, backboneEdgesMat);
         backboneEdges.position.y = plateBaseY;
-        group.add(backboneEdges);
+        addToLayer(backboneEdges, "frame");
 
         // Hardware details on top of the plate:
         // 12x M3 stainless socket-head bolts (4 on a 31x31mm square around each of the 3x Ø26mm Z-motor bores)
@@ -2642,7 +2657,7 @@ export function buildAssemblyHardwareMeshes({
               m3BoltInst.setMatrixAt(i, m3Dummy.matrix);
             }
             m3BoltInst.instanceMatrix.needsUpdate = true;
-            group.add(m3BoltInst);
+            addToLayer(m3BoltInst, "frame");
           }
 
           // 10x M5 frame-mounting socket-head bolts on 2020 deck extrusion centerlines:
@@ -2683,7 +2698,7 @@ export function buildAssemblyHardwareMeshes({
             bbBoltInst.setMatrixAt(i, bbDummy.matrix);
           }
           bbBoltInst.instanceMatrix.needsUpdate = true;
-          group.add(bbBoltInst);
+          addToLayer(bbBoltInst, "frame");
         }
       }
 
@@ -2812,7 +2827,7 @@ export function buildAssemblyHardwareMeshes({
             actionHint: tbStiff?.action_hint,
           });
         }
-        group.add(haloMesh);
+        addToLayer(haloMesh, "frame");
 
         const haloEdgesGeo = new THREE.EdgesGeometry(haloGeo, 28);
         const haloEdgesMat = new THREE.LineBasicMaterial({
@@ -2822,7 +2837,7 @@ export function buildAssemblyHardwareMeshes({
         });
         const haloEdges = new THREE.LineSegments(haloEdgesGeo, haloEdgesMat);
         haloEdges.position.y = plateBaseY;
-        group.add(haloEdges);
+        addToLayer(haloEdges, "frame");
 
         // Perimeter M5 socket-head bolts seated along top frame extrusion centerlines
         if (!toolheadPunchIn) {
@@ -2858,7 +2873,7 @@ export function buildAssemblyHardwareMeshes({
             boltInst.setMatrixAt(i, dummy.matrix);
           }
           boltInst.instanceMatrix.needsUpdate = true;
-          group.add(boltInst);
+          addToLayer(boltInst, "frame");
         }
       }
 
@@ -2960,7 +2975,7 @@ export function buildAssemblyHardwareMeshes({
             actionHint: fbStiff?.action_hint,
           });
         }
-        group.add(portalMesh);
+        addToLayer(portalMesh, "frame");
 
         const portalEdgesGeo = new THREE.EdgesGeometry(portalGeo, 28);
         const portalEdgesMat = new THREE.LineBasicMaterial({
@@ -2970,7 +2985,7 @@ export function buildAssemblyHardwareMeshes({
         });
         const portalEdges = new THREE.LineSegments(portalEdgesGeo, portalEdgesMat);
         portalEdges.position.z = frontOuterZ;
-        group.add(portalEdges);
+        addToLayer(portalEdges, "frame");
 
         // Perimeter M5 socket-head bolts seated along front perimeter extrusion centerlines
         if (!toolheadPunchIn) {
@@ -3003,7 +3018,7 @@ export function buildAssemblyHardwareMeshes({
             boltInst.setMatrixAt(i, dummy.matrix);
           }
           boltInst.instanceMatrix.needsUpdate = true;
-          group.add(boltInst);
+          addToLayer(boltInst, "frame");
         }
       }
 
@@ -3096,12 +3111,12 @@ export function buildAssemblyHardwareMeshes({
           if (!toolheadPunchIn) {
             tagInspectable(mesh, hsInspectInfo);
           }
-          group.add(mesh);
+          addToLayer(mesh, "frame");
 
           const edgesGeo = new THREE.EdgesGeometry(geo, 28);
           const edges = new THREE.LineSegments(edgesGeo, hsEdgesMat);
           edges.position.z = frontOuterZ;
-          group.add(edges);
+          addToLayer(edges, "frame");
         };
 
         addFrontRectPlate(zHeaderBot, zHeaderTop);
@@ -3141,7 +3156,7 @@ export function buildAssemblyHardwareMeshes({
             boltInst.setMatrixAt(i, dummy.matrix);
           }
           boltInst.instanceMatrix.needsUpdate = true;
-          group.add(boltInst);
+          addToLayer(boltInst, "frame");
         }
       }
 }

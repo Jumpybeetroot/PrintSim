@@ -269,6 +269,10 @@ These are requirements, not nice-to-haves.
   code and are outside this guide; keep them consistent with the colour roles where they carry
   the same meaning (red for limiting, green for ok).
 - Coordinate, disposal and type rules are in `.agents/rules/web-studio.md`.
+- Everything drawn belongs to a display layer (`userData.visLayer`: panels, frame, gantry,
+  toolhead, bed), or the Display menu's layer buttons cannot hide it. In the viewport component
+  use `addLayered(obj, layer)`; in `viewport/proceduralHardware.ts` use `addToLayer(obj, layer)`.
+  Z rails, leadscrews, Z belts, Z motors, Z joints and bed arms are in `bed` ("Bed & Z").
 
 ---
 
@@ -305,6 +309,7 @@ from data). The number of inline style blocks is capped by the check and may onl
 | Every `<label>` is tied to a control or a group | `*.tsx` |
 | Every `<select>` and `<textarea>` has an `id` or `aria-label` | `*.tsx` |
 | Inline `style={{}}` blocks do not exceed the cap | `*.tsx` |
+| Every `group.add()` follows a `userData.visLayer` assignment | `viewport/proceduralHardware.ts` |
 
 Data selectors and the inline-style cap are listed at the top of the script. If a rule blocks a
 change you believe is right, change this guide and the script together, in the same commit, and
