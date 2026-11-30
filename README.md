@@ -87,6 +87,10 @@ uv run printsim shaper-readiness --spec examples/voron_trident_300.yaml
 uv run printsim belt-identify examples/voron_trident_300.yaml --axis X
 uv run printsim belt-identify examples/voron_trident_300.yaml --axis X -p 0.5,0.1,66.0 -p 0.5,0.5,68.5 -p 0.5,0.9,74.0
 
+# Simulate the belts in time along their real CoreXY path: tension in every span, span flapping and
+# nozzle error on a 90 deg corner (also: line, shaker, gcode --gcode file.gcode), full vs lumped belt
+uv run printsim belt-sim examples/corexy_voron_style.yaml --scenario corner
+
 # Run pymoo NSGA-II multi-objective Pareto optimization (Cost vs Safe Accel vs Nozzle Flex)
 uv run printsim pareto examples/voron_trident_300.yaml --pop 16 --gen 6
 

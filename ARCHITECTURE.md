@@ -40,6 +40,8 @@
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
+**Time-domain belt drive (optional analysis).** `fea/belt_drive_sim.py`, `geometry/belt_path.py` and `gcode/trajectory.py` follow the CoreXY belts along their exact path through a commanded move: tension per span, flapping per span and nozzle error (`printsim belt-sim`, `/api/belt-sim`, MCP `belt_sim`, Studio belt-sim panel). Backend only, outside `evaluate_printer` and the WASM dispatcher. `gcode/trajectory.py` also holds the lookahead planner `simulate_gcode` uses.
+
 ## Evaluation Pipeline Performance
 
 `evaluate_printer` is the hot path for the Studio, optimizer, and the in-browser Pyodide engine (where pure-Python overhead is roughly 3–4× native). These invariants keep it fast as solver load grows:
