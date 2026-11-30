@@ -843,6 +843,64 @@ def pitch_cell_flexural_rigidity_nm2(
     return float(ei_per_m * w_m)
 
 
+# Pitch line differential: distance from the belt land (tooth root) to the cord centre line, mm.
+# Gates PowerGrip GT 2MGT 0.254 mm and 3MGT 0.381 mm (pulley OD = pitch diameter - 2 PLD); AT3
+# 0.30 mm. Same values as the pitch-cell specs in data/touchstones/belt_pitch_cell_fea.json.
+PITCH_LINE_DIFFERENTIAL_MM: dict[str, float] = {"2gt": 0.254, "3gt": 0.381, "at3": 0.300}
+
+
+def belt_back_to_cord_m(profile_family: str, core: str | None = None) -> float:
+    """Distance (m) from the belt's smooth back face to its cord centre line.
+
+    ``total height - tooth height - PLD`` from the pitch-cell profile table: 0.376 mm for 2GT,
+    0.889 mm for 3GT, 0.50 mm for AT3 (HTD 3M and AT5 use the AT3 entry). On a smooth back-side
+    idler of radius ``r`` the cords run on radius ``r + belt_back_to_cord_m``; on a toothed pulley
+    they run on its pitch radius.
+    """
+    key = _resolve_profile_key(profile_family, core=core)
+    cal = _EMBEDDED_PITCH_CELL_CALIBRATION[key]
+    return float(max(cal.total_height_mm - cal.tooth_height_mm - PITCH_LINE_DIFFERENTIAL_MM[key], 0.0) * 1e-3)
+
+
+def wrap_transition_compliance_m_per_n(
+    ei_nm2: float,
+    tension_n: float,
+    cord_radius_m: float,
+    *,
+    regularize: bool = True,
+) -> float:
+    """Axial compliance (m/N) that one belt-pulley transition adds to a belt span.
+
+    A belt with flexural rigidity ``EI`` under tension ``T`` cannot take the pulley's curvature
+    step at the string tangent point. It leaves the pulley ``lam = sqrt(EI/T)`` early and joins
+    the straight span through a boundary layer of that length (Kong & Parker 2005, J. Appl. Mech.
+    72:25-34, doi:10.1115/1.1827251: bending stiffness moves the belt departure points; this is
+    the small ``lam/R`` limit of the same Euler-Bernoulli belt). Linearised on a frictionless
+    pulley of cord-line radius ``R``, with curvature continuous at lift-off, the belt path is
+    longer than the string path by ``lam^3 / (12 R^2)``. That excess shrinks as ``T`` rises, so a
+    tension rise lets the span lengthen by the same amount, and each transition adds
+
+        c = -d(excess)/dT = EI^1.5 / (8 R^2 T^2.5)
+
+    (checked against an exact free-span solve with the lift-off point found by energy
+    minimisation in ``tests/test_belt_wrap_transition.py``). The earlier ``3/8`` coefficient is
+    the free-span integral ``lam^3 / (4 R^2)`` without the string's own arc subtracted.
+
+    Valid for ``lam << R``, i.e. ``T >> EI / R^2`` (about 0.3 N for 6 mm 2GT on a 20T pulley).
+    ``regularize`` keeps the term finite below that range by using ``T + 0.85 EI / R^2`` in place
+    of ``T``. That floor is numerical, not a sourced model; it lowers the term by about 6 % at
+    9 N and 1 % at 40 N on that belt.
+    """
+    ei = max(float(ei_nm2), 0.0)
+    r = max(float(cord_radius_m), 1e-4)
+    t = max(float(tension_n), 0.0)
+    if regularize:
+        t = t + 0.85 * ei / (r * r)
+    if ei <= 0.0 or t <= 0.0:
+        return 0.0
+    return float(ei**1.5 / (8.0 * r * r * t**2.5))
+
+
 __all__ = [
     "CORD_MICROMECHANICS_CATALOG",
     "BeltAxialStiffness",
@@ -853,6 +911,7 @@ __all__ = [
     "PitchCellFEACalibration",
     "belt_axial_secant_ea_n",
     "belt_axial_stiffness",
+    "belt_back_to_cord_m",
     "belt_backing_area_m2",
     "belt_cord_locked_ea_n",
     "belt_cord_tangent_ea_n",
@@ -866,4 +925,6 @@ __all__ = [
     "pitch_cell_flexural_rigidity_nm2",
     "pitch_cell_gerbert_mesh_stiffness_n_m",
     "pitch_cell_tooth_mesh_k",
+    "PITCH_LINE_DIFFERENTIAL_MM",
+    "wrap_transition_compliance_m_per_n",
 ]

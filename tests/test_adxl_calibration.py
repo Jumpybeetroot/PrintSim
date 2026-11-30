@@ -360,7 +360,10 @@ def _build_perturbed_trident_csvs() -> tuple[PrinterSpec, str, str]:
     """Perturb Voron Trident 300 hardware and synthesize measured X/Y Klipper PSD CSVs."""
     stock_spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "voron_trident_300.yaml")
     perturbed = stock_spec.model_copy(deep=True)
-    perturbed.gantry.belt.pretension_n = 16.0
+    # 2026-11-29: was 16 N. With the pulley-wrap transition coefficient corrected (3/8 -> 1/8) the
+    # 9 -> 16 N step moves this synthetic machine's peaks by 2.3 % only, below the fitter's
+    # threshold; 20 N gives the 4.6 % miss this round-trip test needs. The assertions are unchanged.
+    perturbed.gantry.belt.pretension_n = 20.0
     perturbed.gantry.rail_quality = "budget_generic"
     perturbed.gantry.rail_preload = "ZF"
     perturbed.frame.corner_joint_type = "l_bracket"

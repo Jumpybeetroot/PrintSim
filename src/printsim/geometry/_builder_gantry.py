@@ -1604,6 +1604,11 @@ class PulleyNode3D:
     wrap_angle_deg: float
     pulley_radius_m: float
     source: str  # "cad_station" | "parametric"
+    # Which belt face touches the pulley ("teeth" | "back"; "none" at the straight clamp) and the
+    # radius the cords run on there: the pitch radius on a toothed pulley, the idler radius plus
+    # the back-to-cord distance on a smooth back-side idler.
+    belt_contact: str = "teeth"
+    cord_radius_m: float = 0.0
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -1617,6 +1622,8 @@ class PulleyNode3D:
             "wrap_angle_deg": round(self.wrap_angle_deg, 1),
             "pulley_radius_mm": round(self.pulley_radius_m * 1e3, 2),
             "source": self.source,
+            "belt_contact": self.belt_contact,
+            "cord_radius_mm": round(self.cord_radius_m * 1e3, 3),
         }
 
 
@@ -1656,6 +1663,9 @@ class BeltBranch3D:
     n_pulley_tangents: float
     idler_node_ids: tuple[str, ...]
     drive_node_id: str
+    # Cord-line radius of every belt-pulley transition on the branch (two per wrapped idler, one
+    # at the drive pulley, none at the carriage clamp); ``n_pulley_tangents`` is their count.
+    wrap_transition_radii_m: tuple[float, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -1664,6 +1674,7 @@ class BeltBranch3D:
             "node_ids": list(self.node_ids),
             "total_length_mm": round(self.total_length_m * 1e3, 2),
             "n_pulley_tangents": round(self.n_pulley_tangents, 1),
+            "wrap_transition_radii_mm": [round(r * 1e3, 3) for r in self.wrap_transition_radii_m],
             "idler_count": len(self.idler_node_ids),
             "drive_node_id": self.drive_node_id,
             "segments": [s.to_dict() for s in self.segments],
@@ -2064,6 +2075,17 @@ def build_corexy_belt_routing_graph_3d(
     pulleys: dict[str, PulleyNode3D] = {}
     branches: dict[str, BeltBranch3D] = {}
     drive_wrap_deg = float(belt.wrap_angle_deg)
+    # Cord-line radii. The drive pulley is toothed and carries the cords on its pitch radius. Rear
+    # guide and S-wrap idlers press on the belt's back (they wrap it the other way round from the
+    # drive pulley to raise its wrap), so the cords sit on the smooth idler radius plus the
+    # back-to-cord distance. XY-joint and corner idlers keep this graph's toothed-idler
+    # assumption (pitch radius); which face meets them is not resolved per kit here.
+    from printsim.fea.belt_micromechanics import belt_back_to_cord_m
+
+    r_back_idler = 0.5 * float(belt.effective_back_idler_diameter_mm) * 1e-3
+    r_back_cord = r_back_idler + belt_back_to_cord_m(
+        str(belt.catalog_entry.get("profile_family", "2gt")), core=belt.core
+    )
     longest_seg = 0.0
 
     for bid, plane, pz in (("A1", "A", z_a), ("A2", "A", z_a), ("B1", "B", z_b), ("B2", "B", z_b)):
@@ -2086,6 +2108,12 @@ def build_corexy_belt_routing_graph_3d(
             else:
                 w_deg = 90.0
                 idler_ids.append(nid)
+            if role == "clamp":
+                contact, r_node, r_cord = "none", 0.0, 0.0
+            elif role == "guide_idler":
+                contact, r_node, r_cord = "back", r_back_idler, r_back_cord
+            else:
+                contact, r_node, r_cord = "teeth", r_p, r_p
             # Keep maximum wrap angle if a drive node is shared by both branches in 2WD
             prev_node = pulleys.get(nid)
             if prev_node is None or w_deg > prev_node.wrap_angle_deg:
@@ -2098,8 +2126,10 @@ def build_corexy_belt_routing_graph_3d(
                     shaft_architecture=s_arch,
                     z_overhang_extra_m=float(z_ex),
                     wrap_angle_deg=float(w_deg),
-                    pulley_radius_m=r_p,
+                    pulley_radius_m=r_node,
                     source=src,
+                    belt_contact=contact,
+                    cord_radius_m=r_cord,
                 )
 
         for i in range(n_pts - 1):
@@ -2124,10 +2154,15 @@ def build_corexy_belt_routing_graph_3d(
             if seg_len > longest_seg:
                 longest_seg = seg_len
 
-        # Pulley tangent points contributing Euler-Bernoulli wrap flexural-fillet compliance:
-        # 2 tangents per active 90/180-deg idler (entry + exit) + drive entry + clamp exit
-        active_idlers = sum(1 for iid in idler_ids if pulleys[iid].wrap_angle_deg >= 15.0)
-        n_tangents = max(2.0 * float(active_idlers) + 2.0, 4.0)
+        # Belt-pulley transitions for the wrap bending compliance: entry and exit of every idler
+        # the belt wraps (>= 15 deg) and the entry onto the drive pulley. The carriage clamp holds
+        # the belt straight, so it adds none.
+        transition_radii: list[float] = []
+        for iid in idler_ids:
+            if pulleys[iid].wrap_angle_deg >= 15.0:
+                transition_radii += [pulleys[iid].cord_radius_m] * 2
+        transition_radii.append(pulleys[raw_pts[-1][0]].cord_radius_m)
+        n_tangents = float(len(transition_radii))
         branches[bid] = BeltBranch3D(
             branch_id=bid,
             belt_plane=plane,
@@ -2137,6 +2172,7 @@ def build_corexy_belt_routing_graph_3d(
             n_pulley_tangents=n_tangents,
             idler_node_ids=tuple(idler_ids),
             drive_node_id=raw_pts[-1][0],
+            wrap_transition_radii_m=tuple(transition_radii),
         )
 
     total_active_len = sum(br.total_length_m for br in branches.values())
