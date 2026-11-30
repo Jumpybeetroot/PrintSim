@@ -1106,7 +1106,7 @@ def test_gantry_weight_classes_catalog_and_validation() -> None:
         ("monolith_cnc_awd", 214.0, "aluminum_6061_t6"),
         ("monolith_slm_mgn12h", 182.4, "slm_aluminum"),
         ("dderg_ti_mgn9h", 156.2, "aluminum_6061_t6"),
-        ("monolith_sheet_metal", 235.0, "sheet_metal_steel"),
+        ("monolith_sheet_metal", 235.0, "aluminum_5052_sheet"),
         ("cnc_aluminum_hd", 280.0, "aluminum_6061_t6"),
     ]
     assert list(GANTRY_WEIGHT_CLASSES.keys()) == [cid for cid, _, _ in expected_classes]

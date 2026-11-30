@@ -1088,13 +1088,15 @@ def generate_bom(
             unit_cost_usd=1.80,
             unit_mass_g=4.5,
         )
-    if bkt_id == "sheet_metal_steel":
+    if str(spec.resolve_effective_gantry_hardware_kit()).startswith("monolith_sheet_") or bkt_id == "sheet_metal_steel":
+        _sheet_alloy = {"aluminum_5052_sheet": "5052-H32", "aluminum_6061_t6": "6061-T6",
+                        "aluminum_7075_t6": "7075-T6", "sheet_metal_steel": "steel"}.get(bkt_id, bkt_id)
         _add_bom_item(
             items,
             sku="GNT-SHEET-METAL-DXF",
             category="gantry",
-            name="Monolith v1.5 Laser-Cut Sheet Metal Plate Set (DXF)",
-            specification="3–3.2mm steel XY-joint plates + 4.7–5mm front/rear motor mount & tensioner plates + 40x9mm Z belt clamps",
+            name="Monolith Laser-Cut Sheet Metal Plate Set (DXF)",
+            specification=f"3–3.2mm {_sheet_alloy} XY-joint plates + 4.7–5mm front/rear motor mount & tensioner plates (Monolith3D/Monolith_Gantry DXFs)",
             quantity=1,
             unit="kit",
             unit_cost_usd=62.00,

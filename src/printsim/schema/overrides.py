@@ -420,7 +420,7 @@ def _cad_gantry_bracket_stiffness_n_m(
     kit_meta = _p.GANTRY_HARDWARE_KIT_CATALOG.get(kit_id)
     if not kit_meta:
         return None, {}
-    stations = kit_meta.get("stations") or {}
+    stations = _p.resolve_gantry_kit_stations(spec, kit_id)
     if not stations:
         return None, {}
 
@@ -1808,7 +1808,7 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
         kit_meta = _p.GANTRY_HARDWARE_KIT_CATALOG.get(bkt_cad_kit_id, {})
         kit_name = str(kit_meta.get("name") or _humanize_label(bkt_cad_kit_id))
         kit_short = str(kit_meta.get("short_name") or kit_name)
-        kit_stations = kit_meta.get("stations") or {}
+        kit_stations = _p.resolve_gantry_kit_stations(spec, bkt_cad_kit_id)
         trust_vals: list[float] = []
         for st_key in ("rear_left", "front_left", "xy_left"):
             aid = kit_stations.get(st_key)

@@ -938,9 +938,9 @@ def _resolve_cad_xy_joint_assets(spec: PrinterSpec) -> tuple[object, object] | N
     if kit_id == "procedural":
         return None
 
-    from printsim.schema.printer import GANTRY_HARDWARE_KIT_CATALOG
+    from printsim.schema.printer import GANTRY_HARDWARE_KIT_CATALOG, resolve_gantry_kit_stations  # noqa: F401
 
-    stations = dict((GANTRY_HARDWARE_KIT_CATALOG.get(kit_id) or {}).get("stations") or {})
+    stations = resolve_gantry_kit_stations(spec, kit_id)
     aid_l = stations.get("xy_left")
     aid_r = stations.get("xy_right")
     if not aid_l or not aid_r:
@@ -1269,9 +1269,9 @@ def _resolve_cad_corner_mount_assets(spec: PrinterSpec) -> dict[str, object]:
         return {}
 
     from printsim.fea.components import compute_stepper_mount_temp_c
-    from printsim.schema.printer import GANTRY_HARDWARE_KIT_CATALOG
+    from printsim.schema.printer import GANTRY_HARDWARE_KIT_CATALOG, resolve_gantry_kit_stations  # noqa: F401
 
-    stations = dict((GANTRY_HARDWARE_KIT_CATALOG.get(kit_id) or {}).get("stations") or {})
+    stations = resolve_gantry_kit_stations(spec, kit_id)
     try:
         from printsim.cad_assets.registry import has_hardware_asset, load_superelement
     except ImportError:
@@ -1385,9 +1385,9 @@ def _resolve_cad_z_joint_asset(spec: PrinterSpec) -> object | None:
     if kit_id == "procedural":
         return None
 
-    from printsim.schema.printer import GANTRY_HARDWARE_KIT_CATALOG
+    from printsim.schema.printer import GANTRY_HARDWARE_KIT_CATALOG, resolve_gantry_kit_stations  # noqa: F401
 
-    stations = dict((GANTRY_HARDWARE_KIT_CATALOG.get(kit_id) or {}).get("stations") or {})
+    stations = resolve_gantry_kit_stations(spec, kit_id)
     aid = stations.get("z_joint")
     if not aid:
         return None
@@ -1400,12 +1400,31 @@ def _resolve_cad_z_joint_asset(spec: PrinterSpec) -> object | None:
 
     zj_mat = spec.gantry.z_joint_material
     mat_id = "abs_printed" if zj_mat == "printed" else "aluminum_6061_t6"
+    from printsim.cad_assets.registry import get_hardware_asset_manifest
+
+    man = get_hardware_asset_manifest("gantry_brackets", aid) or {}
+    if _z_joint_asset_matches_spec(man, spec):
+        # a baked Monolith Z-joint variant of this construction: its own material, no rescale
+        mat_id = str(man.get("reference_material_id") or mat_id)
     return load_superelement(
         "gantry_brackets",
         aid,
         material_id=mat_id,
         chamber_temp_c=float(spec.frame.chamber_temp_c),
     )
+
+
+_Z_JOINT_FAMILY = {"printed": "printed", "hybrid": "hybrid", "slm": "slm", "ldo_hybrid": "hybrid",
+                   "ldo_slm": "slm", "ldo_milled": "milled"}
+
+
+def _z_joint_asset_matches_spec(manifest: dict, spec: PrinterSpec) -> bool:
+    """True when a baked Monolith Z-joint variant is the construction and carriage count the spec asks for."""
+    var = manifest.get("monolith_variant") or {}
+    if var.get("station") != "z_joint":
+        return False
+    return (_Z_JOINT_FAMILY.get(str(var.get("material"))) == spec.gantry.z_joint_material
+            and var.get("z_carriages") == spec.gantry.z_joint_type)
 
 
 def _build_cad_z_joint_superelement(
@@ -1422,11 +1441,18 @@ def _build_cad_z_joint_superelement(
 
     zj_mat = spec.gantry.z_joint_material
     mat_id = "abs_printed" if zj_mat == "printed" else "aluminum_6061_t6"
+    if _z_joint_asset_matches_spec(asset.manifest, spec):  # type: ignore[attr-defined]
+        mat_id = str(asset.manifest.get("reference_material_id") or mat_id)  # type: ignore[attr-defined]
     # Mating-face factor; an explicit-joint bake already models its screws' contact (§1I).
     bolt_factor = lumped_bolted_joint_factor(mat_id, asset.manifest)  # type: ignore[attr-defined]
-    # Double Z-joint and hybrid printed/metal joint are variants the baked CAD does not hold.
-    type_mult = 1.65 if spec.gantry.z_joint_type == "double" else 1.0
-    hybrid_mult = 0.55 if zj_mat == "hybrid" else 1.0
+    # Double Z-joint and hybrid printed/metal joint: stand-in factors for a baked joint that is not
+    # that construction (the milled single LDO joint, the stock Voron one). A baked Monolith variant
+    # of the asked-for construction holds them in its CAD.
+    if _z_joint_asset_matches_spec(asset.manifest, spec):  # type: ignore[attr-defined]
+        type_mult = hybrid_mult = 1.0
+    else:
+        type_mult = 1.65 if spec.gantry.z_joint_type == "double" else 1.0
+        hybrid_mult = 0.55 if zj_mat == "hybrid" else 1.0
     extra_mult = max(bolt_factor * type_mult * hybrid_mult, 1e-4)
 
     K_bb = np.asarray(asset.K_bb, dtype=float) * extra_mult  # type: ignore[attr-defined]
@@ -1479,9 +1505,9 @@ def _resolve_cad_trident_bed_arm_assets(spec: PrinterSpec) -> dict[str, object]:
     if kit_id == "procedural":
         return {}
 
-    from printsim.schema.printer import GANTRY_HARDWARE_KIT_CATALOG
+    from printsim.schema.printer import GANTRY_HARDWARE_KIT_CATALOG, resolve_gantry_kit_stations  # noqa: F401
 
-    stations = dict((GANTRY_HARDWARE_KIT_CATALOG.get(kit_id) or {}).get("stations") or {})
+    stations = resolve_gantry_kit_stations(spec, kit_id)
     try:
         from printsim.cad_assets.registry import has_hardware_asset, load_superelement
     except ImportError:

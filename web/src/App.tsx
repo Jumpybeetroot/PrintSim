@@ -129,6 +129,7 @@ const MOUNT_MATERIAL_LABELS: Record<string, string> = {
   slm_17_4ph_steel: "SLM 17-4PH",
   slm_cucrzr: "SLM CuCrZr",
   sheet_metal_steel: "Sheet Metal Steel",
+  aluminum_5052_sheet: "Al 5052 Sheet",
   carbon_fiber_plate: "3K Carbon Fiber Plate",
   aluminum_6061_t6: "CNC Al 6061",
   aluminum_7075_t6: "CNC Al 7075",

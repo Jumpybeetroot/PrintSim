@@ -153,6 +153,34 @@ class BoreSeat:
 
 
 @dataclass
+class BondedPatch:
+    """Two bodies tied over one face where they touch with no screw through it.
+
+    For a sheet-metal tab in the slot of the plate it passes through (the Monolith sheet XY joint's
+    spine plate in its top and bottom plates): the CAD draws a line-to-line fit, the tab bears on the
+    slot wall whichever way it is loaded, and the screws that clamp the stack hold it there. The
+    patch ties the nodes of ``body_a`` that touch ``body_b`` to those of ``body_b`` that touch
+    ``body_a`` within ``radius_mm`` of ``centre_mm`` (and ``axial_tol_mm`` of the face plane through
+    it, ``normal``), each side averaged over its patch (RBE3, so the tie does not stiffen the plates
+    around it), with a 6-DOF spring. The default spring is rigid against the bodies: a bonded joint,
+    the upper bound of a tab that can slip or rock in its slot. A face two bodies only stack on (the
+    screws' clamped faces) is a bolted contact, not a patch. ``body_b`` may name a rigid port.
+    """
+
+    name: str
+    body_a: str
+    body_b: str
+    centre_mm: tuple[float, float, float]
+    normal: tuple[float, float, float]
+    radius_mm: float
+    axial_tol_mm: float = 0.6
+    k_n_per_m: float = 1.0e10
+    k_rot_nm_per_rad: float = 1.0e6
+    # nodes kept per side, spread over the patch (``_Model.anchor``); None keeps all of them
+    max_nodes: int | None = None
+
+
+@dataclass
 class SpacerSpec:
     """A tube (spacer or standoff) clamped between two bodies by the screw preload through it.
 
@@ -529,6 +557,8 @@ class _Model:
         # face may use ("mid", "corner" or "all"). See ``anchor``.
         self.node_is_corner: dict[str, np.ndarray] = {}
         self.anchor_nodes = "mid"
+        # cap on the nodes of every anchor that does not set its own (``build_explicit_assembly``)
+        self.max_anchor_nodes: int | None = None
 
     def add_body(self, name: str, pts_mm: np.ndarray) -> None:
         self.offsets[name] = (self.n_nodes, self.n_nodes + len(pts_mm))
@@ -573,6 +603,7 @@ class _Model:
         axial_tol_mm: float,
         mate: str | None = None,
         surface_only: bool = False,
+        max_nodes: int | None = None,
     ) -> tuple[np.ndarray, np.ndarray] | None:
         """``(dofs, T)`` with ``T`` (6 x n) giving the 6-DOF motion at ``point_mm`` of ``owner``.
 
@@ -587,6 +618,10 @@ class _Model:
         triangle loads its three mid-edge nodes with a third of the face each and its corners with
         nothing, and ``node_area`` gives mid-edge nodes exactly that proportion. A bolt head or
         thread volume, in series with the bolt shank, uses corner nodes.
+
+        ``max_nodes`` keeps at most that many of the selected nodes, spread over the patch (farthest
+        point first): an averaged (RBE3) tie needs a handful of well-spread nodes, not all of them,
+        and each node it keeps widens the dense block. None keeps them all (bolts, seats, spacers).
         """
         if owner in self.ports:
             r = (np.asarray(point_mm) - np.asarray(self.ports[owner].vp_mm)) * 1e-3
@@ -609,6 +644,9 @@ class _Model:
         for grow in (1.0, 1.5, 2.25):
             sel = np.flatnonzero(touching & (rad <= radius_mm * grow) & (np.abs(ax) <= axial_tol_mm * grow))
             if len(sel) >= 6:
+                cap = max_nodes if max_nodes is not None else self.max_anchor_nodes
+                if cap is not None and len(sel) > cap:
+                    sel = sel[_farthest_points(pts[sel], int(cap))]
                 R_u = virtual_point_transform(pts[sel] * 1e-3, np.asarray(point_mm) * 1e-3)
                 if np.linalg.matrix_rank(R_u, tol=1e-9) == 6:
                     nodes = lo + sel
@@ -639,6 +677,18 @@ class _Model:
         G[:6, :na] = a[1]
         G[6:, na:] = b[1]
         self.blocks.append((np.concatenate([a[0], b[0]]), G.T @ k12 @ G))
+
+
+def _farthest_points(pts: np.ndarray, k: int) -> np.ndarray:
+    """Indices of ``k`` points spread over ``pts`` (greedy farthest-point, from the one nearest the centroid)."""
+    d0 = np.linalg.norm(pts - pts.mean(axis=0)[None, :], axis=1)
+    chosen = [int(np.argmin(d0))]
+    dist = np.linalg.norm(pts - pts[chosen[0]][None, :], axis=1)
+    for _ in range(1, min(k, len(pts))):
+        i = int(np.argmax(dist))
+        chosen.append(i)
+        dist = np.minimum(dist, np.linalg.norm(pts - pts[i][None, :], axis=1))
+    return np.asarray(sorted(chosen), dtype=np.int64)
 
 
 def voxel_contact_tolerance_mm(mesh_size_mm: float) -> float:
@@ -719,6 +769,8 @@ def build_explicit_assembly(
     port_joints: dict[str, Any] | None = None,
     element: str = "tet4",
     anchor_nodes: str = "mid",
+    bonded: list[BondedPatch] | None = None,
+    max_anchor_nodes: int | None = None,
 ) -> ExplicitAssemblyResult:
     """Mesh the bodies, join them at the bolts, and reduce to a two-port superelement.
 
@@ -736,6 +788,10 @@ def build_explicit_assembly(
     about ``point_mm``): the local stiffness of the mate where a screw threads into it (a T-nut in an
     extrusion slot, ``printsim.fea.tslot_joint``). Such a screw's contact patch and shank then end on
     a rigid clamp node that joins the port through that stiffness, instead of on the rigid port.
+    ``bonded`` ties bodies over faces they touch without a screw through them (``BondedPatch``: a
+    sheet-metal tab in its slot); none by default. ``max_anchor_nodes`` keeps at most that many nodes,
+    spread over the patch, in every contact, head, thread and seat anchor: each anchor is one dense
+    block, and on a Tet10 mesh of large plates their fill-in outgrows the machine (None keeps all).
     """
     from scipy import sparse
     from scipy.spatial import cKDTree
@@ -754,6 +810,7 @@ def build_explicit_assembly(
 
     model = _Model()
     model.anchor_nodes = anchor_nodes
+    model.max_anchor_nodes = max_anchor_nodes
     K_parts, M_parts, body_report = [], [], {}
     body_data: list[dict[str, Any]] = []
     surfaces: dict[str, tuple[Any, np.ndarray]] = {}
@@ -905,6 +962,31 @@ def build_explicit_assembly(
         model, seats or [], spacers or [], joint, body_roughness, nu_printed, voxel_mm
     )
 
+    bonded_report = []
+    for bp in bonded or []:
+        known = set(model.offsets) | set(model.ports)
+        if bp.body_a not in known or bp.body_b not in known or bp.body_a not in model.offsets:
+            # body_b may be a rigid port (a body bonded to its mate); body_a is always a meshed body
+            bonded_report.append({"patch": bp.name, "skipped": "body not in the assembly"})
+            continue
+        nrm = np.asarray(bp.normal, dtype=float)
+        nrm = nrm / float(np.linalg.norm(nrm))
+        c = np.asarray(bp.centre_mm, dtype=float)
+        anc_a = model.anchor(bp.body_a, c, nrm, bp.radius_mm, bp.axial_tol_mm, mate=bp.body_b, max_nodes=bp.max_nodes)
+        anc_b = model.anchor(bp.body_b, c, nrm, bp.radius_mm, bp.axial_tol_mm, mate=bp.body_a, max_nodes=bp.max_nodes)
+        if anc_a is None or anc_b is None:
+            bonded_report.append({"patch": bp.name, "between": [bp.body_a, bp.body_b],
+                                  "skipped": "fewer than six contact nodes on one side"})
+            continue
+        model.connect(anc_a, anc_b, np.diag([bp.k_n_per_m] * 3 + [bp.k_rot_nm_per_rad] * 3))
+        model.links.append((bp.body_a, bp.body_b))
+        bonded_report.append({
+            "patch": bp.name, "between": [bp.body_a, bp.body_b],
+            "centre_mm": [round(float(x), 2) for x in c], "normal": [round(float(x), 3) for x in nrm],
+            "radius_mm": round(float(bp.radius_mm), 2),
+            "nodes": [int(len(anc_a[0]) // 3), int(len(anc_b[0]) // 3)],
+        })
+
     # Bodies that no joint ties to the ports would leave the model singular: keep only the connected set
     parent = {n: n for n in list(model.offsets) + list(model.ports)}
 
@@ -994,9 +1076,11 @@ def build_explicit_assembly(
         "joints": joint_report,
         **({"bore_seats": seat_report} if seats else {}),
         **({"spacers": spacer_report} if spacers else {}),
+        **({"bonded_patches": bonded_report} if bonded else {}),
         "inputs": {
             "mesh_size_mm": mesh_size_mm,
             **({"element": "Tet10", "mesher": "gmsh_conformal", "anchor_nodes": anchor_nodes} if element == "tet10" else {}),
+            **({"max_anchor_nodes": int(max_anchor_nodes)} if max_anchor_nodes is not None else {}),
             "m3_torque_nm": joint.torque_nm_per_m3,
             "m3_preload_n": round(joint.preload_n(3.0), 0),
             **(

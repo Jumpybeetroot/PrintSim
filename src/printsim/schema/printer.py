@@ -83,6 +83,7 @@ BracketMaterialType = Literal[
     "slm_316l_steel",
     "slm_17_4ph_steel",
     "sheet_metal_steel",
+    "aluminum_5052_sheet",
     "aluminum_6061_t6",
     "aluminum_7075_t6",
 ]
@@ -94,6 +95,10 @@ GantryHardwareKitType = Literal[
     "siboor_cnc_2wd",
     "monolith_ldo_cnc_awd",
     "monolith_ldo_cnc_2wd",
+    "monolith_printed_awd",
+    "monolith_printed_2wd",
+    "monolith_sheet_awd",
+    "monolith_sheet_2wd",
     "vzbot_330_awd",
     "vzbot_330_2wd",
     "procedural",
@@ -109,6 +114,8 @@ StepperThermalGasketType = Literal["none", "ptfe_2mm"]
 IdlerAxialPreloadType = Literal["auto", "none", "disc_spring_m5"]
 ZJointType = Literal["single", "double"]
 ZJointMaterialType = Literal["printed", "hybrid", "slm", "milled"]
+MotorMountProtrusionType = Literal["full_travel", "no_protrusion"]
+MotorShaftLayoutType = Literal["long_shaft", "standard_shaft"]
 DriveModeType = Literal["2wd", "awd"]
 XRailMountType = Literal["front", "top", "bottom", "dual_top_bottom"]
 YRailMountType = Literal["top", "inner", "bottom"]
@@ -2025,7 +2032,7 @@ GANTRY_BRACKET_CATALOG: dict[str, dict] = {
     },
     "sheet_metal_steel": {
         "id": "sheet_metal_steel",
-        "name": "Monolith Laser-Cut Steel Sheet Metal (3–5mm, 200 GPa)",
+        "name": "Laser-Cut Steel Sheet (generic, 3–5mm, 200 GPa)",
         "short_name": "Sheet Metal Steel",
         "youngs_modulus_gpa": 200.0,
         "hdt_c": 400.0,
@@ -2035,6 +2042,21 @@ GANTRY_BRACKET_CATALOG: dict[str, dict] = {
         "kit_cost_usd": 85.0,
         "carriage_mass_delta_g": 55.0,
         "color_hex": "#64748b",
+    },
+    "aluminum_5052_sheet": {
+        "id": "aluminum_5052_sheet",
+        "name": "Laser-Cut Aluminum 5052-H32 Sheet (70.3 GPa)",
+        "short_name": "Al 5052 Sheet",
+        "youngs_modulus_gpa": 70.3,
+        "hdt_c": 300.0,
+        # 6061-T6's 250 N scaled by yield strength (193 / 276 MPa)
+        "creep_tension_limit_n": 175.0,
+        "cnc_machined": True,
+        "manufacturing_process": "sheet_metal",
+        "kit_cost_usd": 85.0,
+        # 6061-T6's 42 g scaled by density (2680 / 2700 kg/m3)
+        "carriage_mass_delta_g": 42.0,
+        "color_hex": "#94a3b8",
     },
     "aluminum_6061_t6": {
         "id": "aluminum_6061_t6",
@@ -2087,6 +2109,74 @@ _VORON_STOCK_STATIONS: dict[str, str] = {
     "xy_right": "voron_stock_xy_right",
     **_VORON_Z_STATIONS,
 }
+
+# Printed and sheet-metal Monolith Gantry kits (Monolith3D/Monolith_Gantry). ``stations`` is the
+# default configuration (9/10 mm belts, Trident, Full Travel, long-shaft steppers);
+# ``resolve_gantry_kit_stations`` swaps in the station each spec's belt width, frame (flying V2 or
+# fixed Trident), ``motor_mount_protrusion``, ``motor_shaft_layout`` and Z-joint choice call for.
+# carriage_mass_g: dressed XY-joint pair from the CAD (``cad_recipes/bake_monolith_gantry_variants.py``)
+# less the bracket-material and MGN9H Y-block deltas the builder adds back.
+def _monolith_kit(material: str, drive: str) -> dict[str, Any]:
+    printed = material == "printed"
+    mat_name = "Printed" if printed else "Sheet-Metal"
+    bracket = "abs_printed" if printed else "aluminum_5052_sheet"
+    other = "2wd" if drive == "awd" else "awd"
+    front = (f"monolith_{material}_awd_front_{{side}}_vt_9mm_long_ft" if drive == "awd"
+             else f"monolith_{material}_2wd_front_{{side}}_vt_9mm")
+    return {
+        "id": f"monolith_{material}_{drive}",
+        "monolith_family": [material, drive],
+        "name": f"Monolith {mat_name} {drive.upper()} (Short-Path)",
+        "short_name": f"Monolith {mat_name} {drive.upper()}",
+        "description": (
+            f"Monolith Gantry {'printed' if printed else 'laser-cut aluminium sheet-metal'} {drive.upper()} "
+            "(Monolith3D/Monolith_Gantry CAD): Monolith Short-Path belt routing, double-shear live shafts, "
+            "inner-mounted MGN9H Y carriages, front MGN12H X rail. Every published variant is baked: 6 and "
+            "9/10 mm belts, V2 and Trident, Full Travel and No Protrusion, long- and standard-shaft steppers, "
+            "and the printed, hybrid and SLM V2 Z joints."
+        ),
+        "default_bracket_material": bracket,
+        "drive_mode": drive,
+        "source": "Monolith3D/Monolith_Gantry CAD (CC BY-NC-SA 4.0)",
+        "stations": {
+            "rear_left": f"monolith_{material}_rear_left_vt_9mm_long_ft",
+            "rear_right": f"monolith_{material}_rear_right_vt_9mm_long_ft",
+            "front_left": front.format(side="left"),
+            "front_right": front.format(side="right"),
+            "xy_left": f"monolith_{material}_{drive}_xy_left_9mm",
+            "xy_right": f"monolith_{material}_{drive}_xy_right_9mm",
+            **_VORON_Z_STATIONS,
+            "z_joint": f"monolith_{'printed' if printed else 'hybrid'}_z_joint_9mm_s_ft",
+        },
+        "kit_settings": {
+            "drive_mode": drive,
+            "belt_routing": "monolith_short",
+            "bracket_material": bracket,
+            "double_shear_pulleys": True,
+            "x_rail_profile": "mgn12_rail",
+            "y_rail_profile": "mgn9_rail",
+            "x_rail_mount": "front",
+            "y_rail_mount": "inner",
+            "rail_block_type": "H",
+            "belt_type": "gt2_9mm",
+            "belt_pretension_n": 65.0 if drive == "awd" else 48.0,
+            "carriage_mass_g": _MONOLITH_KIT_CARRIAGE_MASS_G[(material, drive)],
+            "idler_axial_preload": "disc_spring_m5",
+            "z_joint_material_flying": "printed" if printed else "hybrid",
+            f"sibling_{other}_kit": f"monolith_{material}_{other}",
+        },
+    }
+
+
+_MONOLITH_KIT_CARRIAGE_MASS_G: dict[tuple[str, str], float] = {
+    # 9 mm joints, dressed pair with MGN9H blocks: printed 198.5 g (ABS at the FAQ print settings),
+    # sheet 228.0 g (5052-H32); + 0 / -42 g bracket delta, +56 g back to the 2x MGN12H baseline
+    ("printed", "awd"): 254.5,
+    ("printed", "2wd"): 254.5,
+    ("sheet", "awd"): 242.0,
+    ("sheet", "2wd"): 242.0,
+}
+
 
 # CAD-backed CoreXY gantry hardware kit catalog (station -> gantry_brackets asset ID)
 # Each concrete kit also defines `kit_settings` — the coordinated physical settings
@@ -2230,6 +2320,7 @@ GANTRY_HARDWARE_KIT_CATALOG: dict[str, dict[str, Any]] = {
     },
     "monolith_ldo_cnc_awd": {
         "id": "monolith_ldo_cnc_awd",
+        "monolith_family": ["ldo", "awd"],
         "name": "Monolith × LDO CNC 6061 AWD (9mm Short-Path)",
         "short_name": "Monolith CNC AWD",
         "description": "CloakedWayne Monolith × LDO billet 6061-T6 4-motor AWD gantry: Monolith Short-Path 9 mm belt routing, double-shear live-shafts w/ M5 disc springs, inner-mounted MGN12H Y rails, front MGN12H X rail, and milled V2.4 Z-joints.",
@@ -2266,6 +2357,7 @@ GANTRY_HARDWARE_KIT_CATALOG: dict[str, dict[str, Any]] = {
     },
     "monolith_ldo_cnc_2wd": {
         "id": "monolith_ldo_cnc_2wd",
+        "monolith_family": ["ldo", "2wd"],
         "name": "Monolith × LDO CNC 6061 2WD (9mm Short-Path)",
         "short_name": "Monolith CNC 2WD",
         "description": "CloakedWayne Monolith × LDO billet 6061-T6 2-motor gantry: Monolith Short-Path 9 mm belt routing, double-shear live-shafts w/ M5 disc springs, inner-mounted MGN12H Y rails, front MGN12H X rail, and milled V2.4 Z-joints.",
@@ -2372,6 +2464,7 @@ GANTRY_HARDWARE_KIT_CATALOG: dict[str, dict[str, Any]] = {
             "sibling_awd_kit": "vzbot_330_awd",
         },
     },
+    **{f"monolith_{m}_{d}": _monolith_kit(m, d) for m in ("printed", "sheet") for d in ("awd", "2wd")},
     "procedural": {
         "id": "procedural",
         "name": "Custom / Procedural DIY Hardware",
@@ -2384,6 +2477,96 @@ GANTRY_HARDWARE_KIT_CATALOG: dict[str, dict[str, Any]] = {
         "kit_settings": None,
     },
 }
+
+
+def monolith_belt_mm(spec: Any) -> int:
+    """Monolith Gantry belt class of a spec: 6 (6 mm belts) or 9 (9/10 mm and wider; no wider CAD)."""
+    btype = str(getattr(getattr(spec.gantry, "belt", None), "type", "gt2_9mm"))
+    width = float((BELT_CATALOG.get(btype) or {}).get("hardware_width_mm") or 9.0)
+    return 6 if width < 7.5 else 9
+
+
+_LDO_LEGACY_STATIONS = {
+    # LDO kit assets baked before the variants: the Trident Full-Travel corners (the user's Onshape
+    # AWD 300), the shared XY joints, the 2WD Trident front idlers and the milled single Z joint.
+    "awd": {"xy": "monolith_awd_xy_{side}", "front": "monolith_awd_front_{side}", "rear": "monolith_awd_rear_{side}"},
+    "2wd": {"xy": "monolith_2wd_xy_{side}", "front": "monolith_2wd_front_{side}", "rear": "monolith_awd_rear_{side}"},
+}
+_Z_JOINT_PREFIX = {
+    "printed": {"printed": "printed", "hybrid": "hybrid", "slm": "slm", "milled": "ldo_milled"},
+    "sheet": {"printed": "printed", "hybrid": "hybrid", "slm": "slm", "milled": "ldo_milled"},
+    "ldo": {"printed": "printed", "hybrid": "ldo_hybrid", "slm": "ldo_slm", "milled": "ldo_milled"},
+}
+
+
+def monolith_kit_variant_stations(spec: Any, kit_id: str) -> dict[str, str]:
+    """Station -> asset ids for a Monolith kit's configuration (empty for any other kit).
+
+    The configuration is read from the spec: belt width (6, or 9/10 mm), frame (``v2`` when the
+    gantry flies, else ``vt``), ``gantry.motor_mount_protrusion`` (FT/NP), ``gantry.motor_shaft_layout``
+    (6 mm belts only; 9/10 mm needs long shafts) and, on a flying gantry, ``gantry.z_joint_material`` and
+    ``z_joint_type``. LDO makes 9/10 mm kits only.
+    """
+    meta = GANTRY_HARDWARE_KIT_CATALOG.get(kit_id) or {}
+    fam = meta.get("monolith_family")
+    if not fam:
+        return {}
+    material, drive = str(fam[0]), str(fam[1])
+    g = spec.gantry
+    belt = 9 if material == "ldo" else monolith_belt_mm(spec)
+    frame = "v2" if bool(getattr(spec, "is_flying_gantry", False)) else "vt"
+    prot = "np" if getattr(g, "motor_mount_protrusion", "full_travel") == "no_protrusion" else "ft"
+    layout = "std" if (belt == 6 and getattr(g, "motor_shaft_layout", "long_shaft") == "standard_shaft") else "long"
+    out: dict[str, str] = {}
+    for side in ("left", "right"):
+        if material == "ldo":
+            legacy = _LDO_LEGACY_STATIONS[drive]
+            out[f"xy_{side}"] = legacy["xy"].format(side=side)
+            if frame == "vt" and prot == "ft":
+                out[f"front_{side}"] = legacy["front"].format(side=side)
+                out[f"rear_{side}"] = legacy["rear"].format(side=side)
+                if drive == "2wd":
+                    out[f"front_{side}"] = "monolith_2wd_front_" + side
+                continue
+            if drive == "2wd" and frame == "vt":
+                out[f"front_{side}"] = "monolith_2wd_front_" + side
+            elif drive == "2wd":
+                out[f"front_{side}"] = f"monolith_ldo_2wd_front_{side}_{frame}_9mm"
+            else:
+                out[f"front_{side}"] = f"monolith_ldo_awd_front_{side}_{frame}_9mm_long_{prot}"
+            out[f"rear_{side}"] = (legacy["rear"].format(side=side) if (frame == "vt" and prot == "ft")
+                                   else f"monolith_ldo_rear_{side}_{frame}_9mm_long_{prot}")
+            continue
+        out[f"xy_{side}"] = f"monolith_{material}_{drive}_xy_{side}_{belt}mm"
+        out[f"front_{side}"] = (f"monolith_{material}_awd_front_{side}_{frame}_{belt}mm_{layout}_{prot}"
+                                if drive == "awd" else f"monolith_{material}_2wd_front_{side}_{frame}_{belt}mm")
+        out[f"rear_{side}"] = f"monolith_{material}_rear_{side}_{frame}_{belt}mm_{layout}_{prot}"
+    zmat = _Z_JOINT_PREFIX[material].get(str(getattr(g, "z_joint_material", "printed")), "printed")
+    zbelt = 9 if zmat.startswith("ldo_") else belt
+    sd = "d" if getattr(g, "z_joint_type", "single") == "double" else "s"
+    z_id = f"monolith_{zmat}_z_joint_{zbelt}mm_{sd}_{prot}"
+    out["z_joint"] = "monolith_v24_z_joint" if z_id == "monolith_ldo_milled_z_joint_9mm_s_ft" else z_id
+    return out
+
+
+def resolve_gantry_kit_stations(spec: Any, kit_id: str | None = None) -> dict[str, str]:
+    """Station -> gantry_brackets asset id the builder uses for a spec's gantry kit.
+
+    The kit's ``stations``, with each Monolith station replaced by the variant the spec's
+    configuration calls for when that asset is baked (``monolith_kit_variant_stations``).
+    """
+    kid = kit_id or spec.resolve_effective_gantry_hardware_kit()
+    stations = dict((GANTRY_HARDWARE_KIT_CATALOG.get(kid) or {}).get("stations") or {})
+    variants = monolith_kit_variant_stations(spec, kid)
+    if variants:
+        try:
+            from printsim.cad_assets.registry import has_hardware_asset
+        except ImportError:  # pragma: no cover - registry is always importable
+            return stations
+        for key, aid in variants.items():
+            if has_hardware_asset("gantry_brackets", aid):
+                stations[key] = aid
+    return stations
 
 
 # Aftermarket XY-joint options that replace a gantry kit's own XY-joints (the moving brackets that
@@ -2545,11 +2728,11 @@ GANTRY_WEIGHT_CLASSES: dict[str, dict] = {
     },
     "monolith_sheet_metal": {
         "id": "monolith_sheet_metal",
-        "name": "Monolith v1.5 Sheet Metal (3–3.2mm XY-Joints)",
+        "name": "Monolith Sheet Metal (3–3.2mm XY-Joints)",
         "short_name": "Monolith Sheet Metal",
         "carriage_mass_g": 235.0,
-        "suggested_bracket_material": "sheet_metal_steel",
-        "notes": "Monolith Builder v1.5 laser-cut steel gantry (3–3.2 mm XY-joint plates, 4.7–5 mm motor mounts & tensioners, 40x9 mm Z belt clamps).",
+        "suggested_bracket_material": "aluminum_5052_sheet",
+        "notes": "Monolith laser-cut aluminium sheet-metal gantry (3–3.2 mm XY-joint plates, 4.7–5 mm motor mounts & tensioners); the Monolith Sheet-Metal kits carry the CAD stations.",
     },
     "cnc_aluminum_hd": {
         "id": "cnc_aluminum_hd",
@@ -3187,7 +3370,7 @@ class GantrySpec(BaseModel):
 
     hardware_kit: GantryHardwareKitType = Field(
         "auto",
-        description="CAD-backed CoreXY gantry hardware kit: auto, voron_stock_printed, ldo_voron_kit, siboor_cnc_awd, siboor_cnc_2wd, monolith_ldo_cnc_awd, monolith_ldo_cnc_2wd, vzbot_330_awd, vzbot_330_2wd, or procedural",
+        description="CAD-backed CoreXY gantry hardware kit: auto, voron_stock_printed, ldo_voron_kit, siboor_cnc_awd, siboor_cnc_2wd, monolith_ldo_cnc_awd, monolith_ldo_cnc_2wd, monolith_printed_awd, monolith_printed_2wd, monolith_sheet_awd, monolith_sheet_2wd, vzbot_330_awd, vzbot_330_2wd, or procedural",
     )
     xy_joints: GantryXYJointType = Field(
         "kit",
@@ -3290,6 +3473,23 @@ class GantrySpec(BaseModel):
     z_joint_material: ZJointMaterialType = Field(
         "printed",
         description="Flying-gantry V2 Z-joint construction: printed, hybrid, slm, or milled (LDO Milled Z-Joint Kit w/ compliant spacers)",
+    )
+    motor_mount_protrusion: MotorMountProtrusionType = Field(
+        "full_travel",
+        description=(
+            "Monolith Gantry motor-mount layout: full_travel (FT, the mounts stand 4 mm outside the frame for "
+            "full travel; needs spaced panels or 4040 verticals) or no_protrusion (NP, inside the stock frame "
+            "and panels). Picks the matching CAD station on Monolith kits."
+        ),
+    )
+    motor_shaft_layout: MotorShaftLayoutType = Field(
+        "long_shaft",
+        description=(
+            "Monolith Gantry stepper layout: long_shaft (long-shaft S45R-type steppers on top of the mounts, "
+            "shaft in double shear below; the only layout for 9/10 mm belts) or standard_shaft (6 mm belts: "
+            "standard-shaft steppers hung under the mounts, 'crazy ivan'). Picks the matching CAD station on "
+            "Monolith kits."
+        ),
     )
     custom_bracket_override: CustomBracketOverride | None = Field(
         None,
@@ -4878,6 +5078,10 @@ class PrinterSpec(BaseModel):
     def resolve_effective_gantry_hardware_kit(self) -> str:
         """Resolve effective CAD gantry hardware kit ID from spec settings."""
         return self.gantry.effective_hardware_kit(self.architecture)
+
+    def resolve_gantry_kit_stations(self) -> dict[str, str]:
+        """Station -> gantry_brackets asset id for this spec's kit and Monolith configuration."""
+        return resolve_gantry_kit_stations(self)
 
     def apply_gantry_hardware_kit(self, kit_id: GantryHardwareKitType) -> list[str]:
         """Apply a gantry hardware kit and all coupled mechanical settings in place.

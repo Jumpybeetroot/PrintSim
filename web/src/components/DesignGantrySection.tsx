@@ -33,6 +33,8 @@ import {
   StepperThermalGasketType,
   XRailMountType,
   YRailMountType,
+  MotorMountProtrusionType,
+  MotorShaftLayoutType,
   ZJointMaterialType,
   ZJointType,
 } from "../types";
@@ -171,6 +173,34 @@ export const FALLBACK_GANTRY_HARDWARE_KITS: GantryHardwareKitItem[] = [
     name: "Monolith / LDO CNC Gantry (2WD)",
     short_name: "Monolith CNC 2WD",
     default_bracket_material: "aluminum_6061_t6",
+    drive_mode: "2wd",
+  },
+  {
+    id: "monolith_printed_awd",
+    name: "Monolith Printed Gantry (AWD)",
+    short_name: "Monolith Printed AWD",
+    default_bracket_material: "abs_printed",
+    drive_mode: "awd",
+  },
+  {
+    id: "monolith_printed_2wd",
+    name: "Monolith Printed Gantry (2WD)",
+    short_name: "Monolith Printed 2WD",
+    default_bracket_material: "abs_printed",
+    drive_mode: "2wd",
+  },
+  {
+    id: "monolith_sheet_awd",
+    name: "Monolith Sheet-Metal Gantry (AWD)",
+    short_name: "Monolith Sheet-Metal AWD",
+    default_bracket_material: "aluminum_5052_sheet",
+    drive_mode: "awd",
+  },
+  {
+    id: "monolith_sheet_2wd",
+    name: "Monolith Sheet-Metal Gantry (2WD)",
+    short_name: "Monolith Sheet-Metal 2WD",
+    default_bracket_material: "aluminum_5052_sheet",
     drive_mode: "2wd",
   },
   {
@@ -333,8 +363,21 @@ export const FALLBACK_GANTRY_BRACKETS: GantryBracketInfo[] = [
     color_hex: "#7c8798",
   },
   {
+    id: "aluminum_5052_sheet",
+    name: "Laser-Cut Aluminum 5052-H32 Sheet (70.3 GPa)",
+    short_name: "Al 5052 Sheet",
+    youngs_modulus_gpa: 70.3,
+    hdt_c: 300,
+    creep_tension_limit_n: 175,
+    cnc_machined: true,
+    manufacturing_process: "sheet_metal",
+    kit_cost_usd: 85,
+    carriage_mass_delta_g: 42,
+    color_hex: "#94a3b8",
+  },
+  {
     id: "sheet_metal_steel",
-    name: "Monolith Laser-Cut Steel Sheet Metal (3–5mm, 200 GPa)",
+    name: "Laser-Cut Steel Sheet (generic, 3–5mm, 200 GPa)",
     short_name: "Sheet Metal Steel",
     youngs_modulus_gpa: 200.0,
     hdt_c: 400,
@@ -440,9 +483,9 @@ const FALLBACK_GANTRY_WEIGHT_CLASSES: GantryWeightClassItem[] = [
     name: "Monolith v1.5 Sheet Metal (3–3.2mm XY-Joints)",
     short_name: "Monolith Sheet Metal",
     carriage_mass_g: 235,
-    suggested_bracket_material: "sheet_metal_steel",
+    suggested_bracket_material: "aluminum_5052_sheet",
     notes:
-      "Monolith Builder v1.5 laser-cut steel gantry (3–3.2 mm XY-joint plates, 4.7–5 mm motor mounts & tensioners, 40×9 mm Z belt clamps).",
+      "Monolith laser-cut aluminium sheet-metal gantry (3–3.2 mm XY-joint plates, 4.7–5 mm motor mounts & tensioners); pick the Monolith Sheet-Metal kit for the CAD stations.",
   },
   {
     id: "cnc_al_heavy",
@@ -1383,6 +1426,98 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                   </div>
                 );
               })()}
+
+              {spec.architecture === "corexy" && effectiveHardwareKitId.startsWith("monolith_") && (
+                <div className="field-grid-2">
+                  <div className="field-row">
+                    <label htmlFor="dp-monolith-protrusion">Motor Mounts</label>
+                    <select
+                      id="dp-monolith-protrusion"
+                      value={spec.gantry.motor_mount_protrusion ?? "full_travel"}
+                      title="Monolith motor-mount layout: Full Travel mounts stand 4 mm outside the frame (spaced panels or 4040 verticals); No Protrusion keeps them inside the stock frame and panels"
+                      onChange={(e) => {
+                        const nextVal = e.target.value as MotorMountProtrusionType;
+                        const labels: Record<MotorMountProtrusionType, string> = {
+                          full_travel: "Full Travel",
+                          no_protrusion: "No Protrusion",
+                        };
+                        const prevKey = spec.gantry.motor_mount_protrusion ?? "full_travel";
+                        update(
+                          (d) => {
+                            d.gantry.motor_mount_protrusion = nextVal;
+                          },
+                          `Motor Mounts: ${labels[prevKey]} → ${labels[nextVal]}`
+                        );
+                      }}
+                    >
+                      <option value="full_travel">Full Travel (FT)</option>
+                      <option value="no_protrusion">No Protrusion (NP)</option>
+                    </select>
+                  </div>
+                  {spec.gantry.belt.type === "gt2_6mm" && !effectiveHardwareKitId.startsWith("monolith_ldo_") && (
+                    <div className="field-row">
+                      <label htmlFor="dp-monolith-motor-layout">Motor Layout</label>
+                      <select
+                        id="dp-monolith-motor-layout"
+                        value={spec.gantry.motor_shaft_layout ?? "long_shaft"}
+                        title="6 mm belts only: long-shaft steppers on top of the mounts with the shaft in double shear below, or standard-shaft steppers hung under the mounts"
+                        onChange={(e) => {
+                          const nextVal = e.target.value as MotorShaftLayoutType;
+                          const labels: Record<MotorShaftLayoutType, string> = {
+                            long_shaft: "Long Shaft",
+                            standard_shaft: "Standard Shaft",
+                          };
+                          const prevKey = spec.gantry.motor_shaft_layout ?? "long_shaft";
+                          update(
+                            (d) => {
+                              d.gantry.motor_shaft_layout = nextVal;
+                            },
+                            `Motor Layout: ${labels[prevKey]} → ${labels[nextVal]}`
+                          );
+                        }}
+                      >
+                        <option value="long_shaft">Long Shaft (Motor on Top)</option>
+                        <option value="standard_shaft">Standard Shaft (Motor Below)</option>
+                      </select>
+                    </div>
+                  )}
+                  {effectiveHardwareKitId.startsWith("monolith_sheet_") && (
+                    <div className="field-row">
+                      <label htmlFor="dp-monolith-sheet-grade">Sheet Grade</label>
+                      <select
+                        id="dp-monolith-sheet-grade"
+                        value={currentBracketId}
+                        title="Aluminium alloy the sheet-metal plates are cut from: 5052-H32 is what laser-cutting services stock by default in 3 mm and 5 mm; 6061-T6 and 7075-T6 are the stiffer-yield options"
+                        onChange={(e) => {
+                          const nextId = e.target.value as BracketMaterialType;
+                          const nextItem =
+                            gantryBrackets.find((b) => b.id === nextId) ?? gantryBrackets[0];
+                          update(
+                            (d) => {
+                              d.gantry.bracket_material = nextId;
+                              clearModelOverrideGroup(d, "gantry_bracket");
+                            },
+                            `Sheet Grade: ${selectedBracket.short_name} → ${nextItem.short_name}`
+                          );
+                        }}
+                      >
+                        {!["aluminum_5052_sheet", "aluminum_6061_t6", "aluminum_7075_t6"].includes(
+                          currentBracketId
+                        ) && <option value={currentBracketId}>{selectedBracket.name}</option>}
+                        <option value="aluminum_5052_sheet">Al 5052-H32 (Most Common)</option>
+                        <option value="aluminum_6061_t6">Al 6061-T6</option>
+                        <option value="aluminum_7075_t6">Al 7075-T6</option>
+                      </select>
+                    </div>
+                  )}
+                  {showHints && (
+                    <div className="hint-line">
+                      The Monolith kits carry every published variant: the CAD station follows your
+                      belt width, V2 or Trident frame, mount layout and Z-joints.
+                    </div>
+                  )}
+                </div>
+              )}
 
               {spec.architecture === "corexy" && xyJointChoices.length > 1 && (
                 <div className="field-row">
