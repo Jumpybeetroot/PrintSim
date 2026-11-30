@@ -682,7 +682,8 @@ def test_firmware_max_smoothing_reaches_the_rows_spec(tmp_path) -> None:
     assert rows["t_limited"]["max_smoothing_mm"] == 0.1
 
     spec = build_benchmark_spec(machines[1])
-    spec.kinematics.shaper_firmware = "kalico"  # type: ignore[assignment]
+    # whichever rule the row runs under (a Kalico run before 2026-11-02 runs as legacy Klipper)
+    spec.kinematics.shaper_firmware = rows["t_limited"]["shaper_firmware"]  # type: ignore[assignment]
     spec.kinematics.shaper_max_smoothing_mm = 0.1
     g = evaluate_printer(spec, include_advanced_analysis=False).modal_fea.shaper_graph_x
     assert g.max_smoothing_mm == 0.1
