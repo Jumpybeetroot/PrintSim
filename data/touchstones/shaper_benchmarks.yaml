@@ -40,7 +40,9 @@
 #           Shake&Tune graph that is the firmware's line, not Shake&Tune's own: "performance" /
 #           "best" up to v3, "low vibrations" or the only line in v4, "For low vibrations" /
 #           "Best shaper" from v5. A SAVE_CONFIG block holds SHAPER_CALIBRATE's recommendation.
-#   x_peak_hz / x_damping_ratio: raw PSD peak (or Shake&Tune w0) and its damping ratio.
+#   x_peak_hz / x_damping_ratio: raw PSD peak (or Shake&Tune w0) and its damping ratio. Shake&Tune reads
+#           the width at P_max / sqrt(2), not the half-power P_max / 2, so its damping ratio is about
+#           0.64 of the half-power value (compute_mechanical_parameters); record it as printed.
 #
 # firmware: {name: klipper|kalico, run_date: YYYY-MM-DD, version: optional,
 #            pick_rule: optional pre_2025_10|post_2025_10, max_shaper_freq_hz: optional (150),

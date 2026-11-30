@@ -117,7 +117,7 @@ brackets, and what the composite score and Pareto objectives actually measure.
 | B-15 | Med | ballbar | Stepper radial lag is ~90% a hard-coded 11 ms | CODE-CONFIRMED |
 | B-16 | Med | G-code sim | "Ringing severity" is not a ringing model | CODE-CONFIRMED |
 | B-17 | Low | shaper | Calibration is close to Klipper, not exact (**selection rules ported per firmware 2026-11-30**) | DATASHEET-VERIFIED |
-| B-18 | Low | shaper | Synthetic PSD secondary-mode weighting | REASONED |
+| B-18 | Low | shaper | Synthetic PSD secondary-mode weighting (**cap recalibrated and unresolved upper mode added 2026-11-30**) | REASONED |
 | B-19 | Low | shell | MITC4 membrane locks in in-plane bending | REVIEWER-RUN |
 | B-20 | Low | shell | Drilling stabilisation ~6 orders below physical | REVIEWER-RUN |
 | B-21 | Low | builder | Frame nodes at outer dimensions, spans one profile too long | REASONED |
@@ -838,6 +838,19 @@ brackets, and what the composite score and Pareto objectives actually measure.
   `spectral_correlation` is depressed for multi-mode machines.
 - **Fix:** decide which quantity the synthetic PSD represents (acceleration divided by f, to
   match Klipper) and weight modes accordingly.
+- **Status (2026-11-30): the shaper-type effect is mostly closed; the weights stay heuristic.**
+  The quantity is settled: the graph stands for `psd_xyz` divided by frequency, and the secondary
+  weight is linear in f/f1 (with a roll-off above 1.75 f1). The effect named above came mostly from
+  what the graph lacked, not from how the secondaries were weighted. 17 of the 19 misses on rows
+  measured on Klipper before c339bb0c were ZV picks on graphs with no secondary above Klipper's 5 %
+  line. Six of the seven measured graphs with per-shaper vibrations or a CSV carry content the bare
+  peak lacks, mostly above the main peak. Two changes (`fea/klipper_shaper.py`):
+  - The modal solver now draws an unresolved upper mode: 1.4x the main frequency, 15 % as tall, at
+    the main peak's damping (`UNRESOLVED_UPPER_MODE_RATIO` / `_HEIGHT`, `upper_mode_height`).
+  - FE secondaries are capped at 25 % of the main peak, down from 85 % (`SECONDARY_PEAK_CAP`).
+  Pre-change rows agree 30 of 34 under their rule (15 before) and recorded recommendations 8 of 10
+  (7). Matched-type MAPE is 8.18 % (8.31 %), sweeps 19/19, and the Shake&Tune legend vibrations are
+  1.6 pp RMS off (3.0). `docs/physics/02_modal_adjoint_shaper.md` §4.6; `tests/test_psd_upper_mode.py`.
 
 ### B-19 — MITC4 membrane locks in in-plane bending
 - **Where:** `src/printsim/fea/shell_mitc4.py:198-205`, `:226` (plain fully integrated bilinear Q4

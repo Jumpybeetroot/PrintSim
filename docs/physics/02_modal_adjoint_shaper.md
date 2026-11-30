@@ -419,7 +419,7 @@ Check against Kalico's own `find_best_shaper` (Kalico main b24155fd, run from th
 - **Kalico's default list:** picks agree 10/10. Kalico recommends `smooth_mzv` on six, `smooth_ei` on the two wide peaks, and `smooth_zv` at 30 and 40 Hz. At 40 Hz `smooth_mzv` scores 0.4 % lower, short of the 3 % needed to switch. Smoother frequencies and vibrations agree to $10^{-12}$, and max accel to Kalico's printed rounding.
 - **The classic list** (zv, mzv, ei, 2hump_ei): picks agree 10/10, including ZV at 40 Hz once it is asked for. Frequencies agree within 0.18 Hz and vibrations within 0.01 percentage points, because PrintSim fits these shapers on its 0.25 Hz steps. Until Kalico's EI and 2HUMP_EI were ported, the EI fits were up to 5 Hz off Kalico's and the 2HUMP_EI fits up to 46 Hz off (on the 160 Hz peak, where PrintSim's fit ran to its 215 Hz ceiling), and the classic-list pick at 40 Hz was MZV where Kalico picks ZV.
 
-**Benchmark.** Shaper-type agreement with the 74 measured axes is 36 under `klipper_legacy` and 63 under `klipper`. Matched-type frequency MAPE is unchanged (8.28 %), because the benchmark compares each shaper's own fit (`ShaperCandidate.own_fit`). A row that records which rule made its pick (`firmware`, see `docs/GOLD_STANDARD_MACHINES.md`) is evaluated under that rule (`PICK_RULE_SHAPER_FIRMWARE`). For current-Klipper rows the comparison uses the frequency Klipper's console prints, after the hand-over. Once 21 rows recorded their firmware (14 Klipper before c339bb0c, 1 Kalico, the rest by name only), matched-type MAPE moved from 8.28 % to 8.34 %. The 14 pre-change rows each move by 0.02–1.6 Hz under the legacy rule's own frequency choice. The Kalico row (dderg VT 300) moves X 185.5 → 176.1 Hz under Kalico's fitting; its real shapers are Kalico smoothers, which PrintSim does not fit. Shake&Tune rows then followed their firmware's rule too, because Shake&Tune prints the firmware's own `find_best_shaper` pick beside its own one (`measurement_tool`). Four of them (jeff.k ×2, TurtDev, richardjm) moved to the legacy rule, and MAPE went to 8.31 %. Recorded recommendations agree 7 of 10, all under the pre-change rule. Over all 74 axes with a named type (`type_agreement_all_rows`: recommendation when recorded, else the recorded shaper), each row's own rule agrees on 46. Every axis under current Klipper / legacy / Kalico agrees on 63 / 36 / 0. Kalico agrees on none: with its smoothers modelled, its automatic pick is always a smoother, and no recorded type is one. The 34 axes on pre-change Klipper agree on 15 under that rule, and the 34 with unknown firmware on 28 under the default. This is the same over-clean-PSD pattern as the ZV picks above.
+**Benchmark.** Shaper-type agreement with the 74 measured axes is 36 under `klipper_legacy` and 63 under `klipper`. Matched-type frequency MAPE is unchanged (8.28 %), because the benchmark compares each shaper's own fit (`ShaperCandidate.own_fit`). A row that records which rule made its pick (`firmware`, see `docs/GOLD_STANDARD_MACHINES.md`) is evaluated under that rule (`PICK_RULE_SHAPER_FIRMWARE`). For current-Klipper rows the comparison uses the frequency Klipper's console prints, after the hand-over. Once 21 rows recorded their firmware (14 Klipper before c339bb0c, 1 Kalico, the rest by name only), matched-type MAPE moved from 8.28 % to 8.34 %. The 14 pre-change rows each move by 0.02–1.6 Hz under the legacy rule's own frequency choice. The Kalico row (dderg VT 300) moves X 185.5 → 176.1 Hz under Kalico's fitting; its real shapers are Kalico smoothers, which PrintSim does not fit. Shake&Tune rows then followed their firmware's rule too, because Shake&Tune prints the firmware's own `find_best_shaper` pick beside its own one (`measurement_tool`). Four of them (jeff.k ×2, TurtDev, richardjm) moved to the legacy rule, and MAPE went to 8.31 %. Recorded recommendations agree 7 of 10, all under the pre-change rule. Over all 74 axes with a named type (`type_agreement_all_rows`: recommendation when recorded, else the recorded shaper), each row's own rule agrees on 46. Every axis under current Klipper / legacy / Kalico agrees on 63 / 36 / 0. Kalico agrees on none: with its smoothers modelled, its automatic pick is always a smoother, and no recorded type is one. The 34 axes on pre-change Klipper agree on 15 under that rule, and the 34 with unknown firmware on 28 under the default. This is the same over-clean-PSD pattern as the ZV picks above. Since the synthesized graph carries the unresolved upper mode (§4.6, 2026-11-30): pre-change rows 30 of 34, recorded recommendations 8 of 10, own rule 62 of 74, current / legacy / Kalico 64 / 61 / 0, matched-type MAPE 8.18 %.
 
 **Reading a CSV (`load_shaper_fit_psd`).** This mirrors `scripts/calibrate_shaper.py`: `psd_xyz` (all three axes, so cross-axis motion and a rotated sensor count), divided by $f + 0.1$ with Klipper's $e^{1 - (10/(f+0.1))^2}$ roll-off below 10 Hz, or Kalico's $\tanh(0.1 f)$.
 - TEST_RESONANCES saves `resonances_*.csv` before that step, so those files are divided.
@@ -459,7 +459,7 @@ ZV's residual is $|V_{\text{ZV}}(f)| \approx |\cos(\pi f / 2 f_s)|$: zero at $f_
 
 Under current Klipper and Kalico the note says to set `shaper_type_<axis>: zv` by hand at the reported frequency.
 
-Measured on synthesized graphs with a 60 Hz main peak, legacy rule:
+Measured on bare synthesized graphs (`upper_mode_height=0`) with a 60 Hz main peak, legacy rule:
 
 | Graph feature | ZV lost when |
 | :--- | :--- |
@@ -474,6 +474,74 @@ Real captures (`data/touchstones/adxl_csvs/`, read as above):
 - **Annex K3 X:** close. Score ratio 1.22, all of ZV's leftover is in the main peak.
 - **Achilles Trident X:** not ready. The main peak's damping ratio is 0.122 against a 0.080 limit and holds 79 % of ZV's leftover; a 75 Hz peak at 1.5× holds 23 %.
 - **Achilles Trident Y:** not ready. Twin peaks at 38 and 50 Hz, the second 89 % as tall.
+
+A simulated machine graph carries the unresolved upper mode (§4.6), 15 % tall at 1.4×, which the table above puts past ZV's limit. So a simulated machine is rarely ZV-ready under the legacy rule, as most measured ones are not. Readiness marks that peak `stand_in: true`, and its action says it stands for no particular part. When it is the only peak besides the main one, the "only the main peak" refit reuses its what-if refit.
+
+### 4.6 What the Synthesized Graph Carries Besides the Main Peak (`synthesize_axis_psd`, calibrated 2026-11-30)
+
+The simulated graph stands for the PSD Klipper fits: `psd_xyz` divided by frequency (§4.4). It holds the drive resonance (a mobility peak at the coupled drive frequency and the drive damping), the FE structural modes and belt side-bands as secondaries, a 0.8 % floor, and since 2026-11-30 one unresolved upper mode.
+
+**Why.** On rows measured on Klipper before c339bb0c, the legacy rule agreed on 15 of 34 axes. 17 of the 19 misses were ZV where the firmware recommended MZV, and every one of those 17 graphs was a single clean peak:
+- no secondary above Klipper's $P_{\max}/20$ line;
+- ZV leaving 0.43–0.65 %;
+- a ZV/MZV score ratio of 0.94–1.19, under the 1.2 MZV needs.
+
+Measured graphs are not that clean. In the table, "bare peak" is a single mobility peak at the graph's own peak frequency and half-power damping, fitted the same way. For the legend rows that is Shake&Tune's w0 and its damping ratio divided by 0.644: Shake&Tune measures the width at $P_{\max}/\sqrt{2}$ (`compute_mechanical_parameters`, `half_power = max_power / math.sqrt(2)`), not at the half-power level $P_{\max}/2$, so on a mobility peak it reads 0.64 of the damping ratio (checked at 0.04–0.10).
+
+| Measured graph | ZV leaves | Bare peak leaves | Content the bare peak lacks |
+| :--- | ---: | ---: | :--- |
+| richardjm V2.4 Y (Shake&Tune v4.1.0 legend) | 5.9 % (MZV 0.7, EI 0) | 1.5 % | a peak at 1.30–1.35×, 18–35 % tall, fits the legend; his X mode is at 1.40× |
+| richardjm V2.4 X | 7.5 % | 0.9 % | 1.4–1.6×, 25–35 % |
+| TurtDev V2.4 X (Shake&Tune v2) | 4.1 % | 3.0 % | mostly the width; the best extra peak sits below it, at 0.9× |
+| Achilles Trident Y (CSV) | 13.1 % | 5.7 % | +75 % at 1.37×, in `psd_z`: the toolhead pitching on its carriage |
+| Achilles Trident X (CSV) | 6.3 % | 4.9 % | +6 % at 1.6×, in `psd_y` |
+| Annex K3 X (CSV) | 1.06 % | 0.68 % | +14 % at 1.07×, a heavy upper skirt |
+| Annex K3 Y (CSV) | 0.63 % | 0.55 % | nothing above 3 %: the one ZV-ready graph |
+
+Six of the seven carry content the bare peak lacks; TurtDev X is mostly width, and four of the other five carry it above the main peak. The FE resolves such modes only where the structure is soft enough. On a belt-driven axis the frame and gantry residues sit far below the drive compliance: on richardjm's Y axis the 60.7 Hz FE mode has a nozzle residue of $7.6\times10^{-8}$ m/N against $1.4\times10^{-5}$ m/N for the drive (45 Hz on 0.92 kg), 1/180 of it. The parts that do ring there are not resolved at that level: the toolhead on its carriage, a Tap rail, cable chains, the sensor mount, the other CoreXY axis.
+
+**What is drawn.** The modal solver calls `calibrate_axis_shapers(upper_mode_height=UNRESOLVED_UPPER_MODE_HEIGHT)`:
+$$P(f) \propto 0.008 + M(f; f_1, \zeta_1) + h\,M(f; r f_1, \zeta_1) + \sum_k w_k\,M(f; f_k, \zeta_s), \qquad M(f; f_m, \zeta) = \frac{(2\zeta)^2 (f/f_m)^2}{\big(1 - (f/f_m)^2\big)^2 + (2\zeta f/f_m)^2}$$
+- $r = 1.4$ (`UNRESOLVED_UPPER_MODE_RATIO`) and $h = 0.15$ (`UNRESOLVED_UPPER_MODE_HEIGHT`), at the main peak's damping $\zeta_1$.
+- Each FE secondary is drawn with $w_k = \min\!\big(0.25,\ 0.45\,p_k^2\,(f_k/f_1) / (1 + (f_k / 1.75 f_1)^8)\big)$ at the frame damping $\zeta_s$. The cap (`SECONDARY_PEAK_CAP`) was 0.85. On the two Voron X axes with a strong FE mode at 1.55–1.67×, the old cap left ZV 12–13 % where the legends show 4.1 and 7.5 %. Inverting richardjm's X legend at its corrected width puts that content at 25–35 % of the main peak.
+- The three values are read from PrintDB `references/dynamics/empirical-printer-shaper-benchmarks` (`unresolved_upper_mode_freq_ratio`, `unresolved_upper_mode_height_ratio`, `fe_secondary_peak_cap_ratio`, with the evidence table in its section 4), falling back to the same numbers.
+- `synthesize_axis_psd` and `calibrate_axis_shapers` default to `upper_mode_height=0`, so a bare peak stays a bare peak (ZV readiness's damping-limit table, the Kalico reference PSDs). A measured graph (`raw_psd`) never gets the mode.
+
+**Why 1.4 and 0.15.** ZV's residual at 1.4× its frequency is $|1 + K e^{i\pi \cdot 1.4/\sqrt{1-\zeta^2}}|/(1+K) = 0.61$ at the design damping 0.1, and MZV's is 0.18 (`tests/test_psd_upper_mode.py`). A mode $h$ tall therefore counts against ZV once $0.61\,h > 1/20$ (about $h > 0.1$ once pessimised over the test damping ratios) and never counts against MZV below $h = 0.28$. Swept over the benchmark (ratio 1.2–1.8, height 0.08–0.20, cap 0.85), agreement with pre-change rows was 28–31 of 34 anywhere in ratio 1.3–1.4 × height 0.15–0.20, with matched-type MAPE 8.24–8.33 %. Two other shapes did worse:
+- A broad skirt at the main frequency itself (3–5× as wide, 6–15 % tall): 13 of 34.
+- A shoulder pair at 0.75× and 1.35×: 14 of 34 at 10 % tall; 29 at 15 %, but with MAPE 8.75 %.
+
+**Result** (`uv run printsim shaper-benchmark`, against main at 38eab22):
+
+| | Before | After |
+| :--- | ---: | ---: |
+| Pre-c339bb0c Klipper rows, own rule | 15 / 34 | 30 / 34 |
+| Recorded recommendations | 7 / 10 | 8 / 10 |
+| All named axes, own rule | 46 / 74 | 62 / 74 |
+| Unknown firmware (current rule) | 28 / 34 | 28 / 34 |
+| All axes under legacy / current / Kalico | 36 / 63 / 0 | 61 / 64 / 0 |
+| Shake&Tune rows | 10 / 15 | 13 / 15 |
+| Matched-type MAPE (Tier 1) | 8.31 % (7.22 %) | 8.18 % (7.05 %) |
+| Every-fit MAPE (ZV / MZV / EI) | 7.46 % (5.67 / 4.04 / 2.82) | 7.29 % (5.50 / 3.63 / 3.09) |
+| Controlled sweeps: direction, ratio MAPE | 19 / 19, 3.26 % | 19 / 19, 3.31 % |
+| Legend vibrations, RMS over the 15 values | 3.0 pp | 1.6 pp |
+| ZV on richardjm X / Y, TurtDev X (measured 7.5 / 5.9 / 4.1 %) | 13.1 / 0.5 / 12.0 % | 8.5 / 2.9 / 8.3 % |
+
+The four pre-change axes that still miss:
+- **RatRig V-Core 3 500 X (heschlie):** SAVE_CONFIG recommended ZV. PrintSim said ZV before and says MZV now: his graph was clean, and the stand-in cannot know that.
+- **Alex3DLabs Trident 350 Y:** 2HUMP_EI recorded, MZV predicted (unchanged).
+- **VzBot 330 AWD X (Travis90x):** a hand-written ZV, MZV predicted (unchanged).
+- **CloakedWayne SLM MGN12H X:** the main peak is at 162 Hz, so the mode would sit at 227 Hz, past the 220 Hz grid. The graph stays a bare peak and keeps ZV.
+
+**Limits.**
+- One ratio and height for every machine. The real content varies: Annex K3 Y has none, and Achilles Y has a 75 % pitch mode.
+- Above a main frequency of about 157 Hz the mode leaves the band, as real content above 200 Hz leaves Klipper's fit.
+- On simulated graphs MZV and the EIs still leave almost nothing. richardjm's X legend shows 0.9–2.7 % for them, so broadband content is still missing.
+- Measured peaks are also wider than PrintSim's. The corrected Shake&Tune damping ratios on the benchmark rows run 0.048–0.121, and the CSVs 0.055–0.129, where PrintSim's drive peaks sit at 0.038–0.059. Widening PrintSim's primary instead of adding the mode did worse: 22 of 34 at 1.3× the damping, 28 at 1.6× with MAPE 8.43 %. Both together reach 31 of 34 at 1.3×, with MAPE 8.26 %. The drive damping model (`fea/modal_damping.py`) is not changed here.
+- ZV fits move up 1.3–1.8 % (ZV slides toward the mode to leave less of it). Over the 16 measured ZV fits the mean error goes from −3.0 % to −1.5 %. On CloakedWayne's run-current sweep the 1.0 A / 2.5 A ratio moves from 0.863 to 0.857 against a measured 0.882 (`tests/test_belt_identification.py`).
+- Cost: about 3 ms more per calibrated axis, because readiness now runs its what-if refits on graphs that used to be ZV-ready. `evaluate_printer` takes about 8 % longer.
+
+This closes most of the shaper-type gap in audit B-18. The secondary weights themselves ($0.45\,p^2$, the 1.75× roll-off) are still the heuristic B-18 describes.
 
 ---
 
