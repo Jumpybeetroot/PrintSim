@@ -162,8 +162,8 @@ def _shaper_close_call_diagnostics(modal_fea: ModalResult) -> list[str]:
     """Say when the axis that sets the recommended acceleration was a close call under Klipper's rule.
 
     The rule is a hard either/or, so near its threshold a small design change swaps the shaper
-    type and the recommended acceleration jumps although the machine barely changed. About four
-    in ten axes of the example printers sit within the close-call band (ZV against MZV, mostly), so
+    type and the recommended acceleration jumps although the machine barely changed. Nearly half
+    the axes of the example printers sit within the close-call band (ZV against MZV, mostly), so
     only the limiting axis gets a line here; the shaper card shows both axes.
     """
     out: list[str] = []
