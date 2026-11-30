@@ -412,7 +412,8 @@ brackets, and what the composite score and Pareto objectives actually measure.
   TEST_RESONANCES saves its PSD before `normalize_to_frequencies()`. `calibrate_shaper.py`
   normalises unless the header has shapers (`',shapers:' not in header` in current Klipper,
   `'mzv' not in header` before), and fits `psd_xyz`. The PSD-CSV path now does the same
-  (`load_shaper_fit_psd`), and so does the whole measured side of the ADXL report; see
+  (`load_shaper_fit_psd`), and so do the whole measured side of the ADXL report and the KB CSV
+  extractor (`parse_klipper_shaper_csv`); see
   `docs/physics/02_modal_adjoint_shaper.md` §4.4.
 
 ### A-21 — Member self-weight lumped as two nodal forces
