@@ -127,6 +127,10 @@ This playbook captures the hard-won engineering pitfalls, mathematical invariant
   1. For self-contained CAD toolheads, place **only** Hertzian MGN carriage ball-raceway compliance (`C_rail_1`) in series and set `backplate_only_n_per_mm = 0.0`.
   2. Always propagate `mass_scale_applied` and `stiffness_scale_applied` into `AttachedSuperelement.mass_kg` and `to_summary_dict()`, and always forward `name`, `element_type`, `num_elements`, `port_stiffness_n_per_mm`, `port0_mm`, and `port1_mm`.
 
+### Pitfall 2D: Importing the CAD Registry at Module Level (fixed 2026-11-30)
+- **Symptom**: `cast_corner_brackets` and `cnc_corner_gussets` gave exactly the bare-frame (`none`) toolhead stiffness, but only when `tests/test_cad_superelement_integration.py` ran earlier in the same pytest process (it failed under `-n auto` and passed alone). `_builder_bracing.py` did `from printsim.cad_assets.registry import load_superelement` at module level, and `builder.py` imports `_builder_bracing` lazily, so its first import happened inside a test that had swapped a mock registry into `sys.modules`. The mock has no `frame_braces` assets, and the module kept that mock after the test's monkeypatch was undone, so every later build silently placed no braces.
+- **Invariant**: Outside `src/printsim/cad_assets/`, import `printsim.cad_assets` / `printsim.cad_assets.registry` inside the function that uses it (types go under `if TYPE_CHECKING:`). `tests/test_cad_superelement_integration.py::test_no_module_level_cad_registry_imports_outside_cad_assets` enforces this.
+
 ---
 
 ## 3. Inertial Excitation & Linear Rail Mechanics (`modal.py`, `solver.py`, `sensitivity.py`, `components.py`)
