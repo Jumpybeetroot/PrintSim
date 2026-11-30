@@ -112,6 +112,10 @@ def test_shaper_benchmarks_accuracy_and_controlled_sweeps() -> None:
     assert rep["summary"]["sweeps_ratio_mape_pct"] < 8.0
 
     _check_type_agreement_all_rows(rep)
+    # Shaper type under the rule that made the pick, on rows run on Klipper before c339bb0c: 30 of 34
+    # since the graphs carry the unresolved upper mode (2026-11-30); 15 of 34 on bare single peaks.
+    pre = rep["summary"]["type_agreement_all_rows"]["by_pick_rule"]["klipper_pre_2025_10"]
+    assert pre["matching"] >= 0.8 * pre["axes"]
 
 
 def _check_type_agreement_all_rows(rep: dict) -> None:

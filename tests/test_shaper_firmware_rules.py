@@ -214,8 +214,11 @@ def test_spec_firmware_reaches_the_modal_shaper_graphs() -> None:
         mod = solve_modal_fea(build_assembly(spec))
         assert mod.shaper_graph_y.shaper_firmware == fw
         assert mod.shaper_graph_y.zv_readiness is not None
+        assert mod.shaper_graph_y.zv_readiness["firmware"] == fw
         picks[fw] = mod.shaper_y.recommended_shaper
-    assert picks["klipper_legacy"] == "ZV"  # the example's clean Y peak
+    # The Y graph carries the unresolved upper mode real graphs show, so both Klipper rules pick MZV
+    # (the legacy rule picked ZV on the bare single peak before 2026-11-30).
+    assert picks["klipper_legacy"] == "MZV"
     assert picks["klipper"] == "MZV"
     assert picks["kalico"] in KALICO_AUTOTUNE_SHAPERS
 
