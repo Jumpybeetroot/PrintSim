@@ -45,10 +45,13 @@
 #           0.64 of the half-power value (compute_mechanical_parameters); record it as printed.
 #
 # firmware: {name: klipper|kalico, run_date: YYYY-MM-DD, version: optional,
-#            pick_rule: optional pre_2025_10|post_2025_10, max_shaper_freq_hz: optional (150),
+#            pick_rule: optional pre_2025_10|post_2025_10 (Klipper) or pre_2026_11 (Kalico),
+#            max_shaper_freq_hz: optional (150),
 #            tool: optional shaketune}
-#   Klipper changed how it fits and picks shapers on 2025-11-21 (commit c339bb0c, on master). A row whose
-#   rule is known (Klipper before/after it, Kalico) is evaluated under that rule
+#   Klipper changed how it fits and picks shapers on 2025-11-21 (commit c339bb0c, on master). Kalico
+#   (bleeding-edge-v2) added its smoothers and its own score on 2026-11-02; before that it ran
+#   Klipper's legacy calibration, so an earlier Kalico run is evaluated as legacy Klipper. A row whose
+#   rule is known (Klipper before/after c339bb0c, Kalico before/after 2026-11-02) is evaluated under that rule
 #   (kinematics.shaper_firmware), and recommended-shaper agreement is scored per rule. A
 #   Shake&Tune run (`tool: shaketune`) follows its firmware's rule: it prints the firmware's own
 #   pick. Fits pinned at max_shaper_freq_hz (149.8 Hz on a stock install) are the search
@@ -59,8 +62,8 @@
 #   - evidence is the firmware's own output (raw_csv, klipper_graph, klipper_console, shaketune_graph)
 #   - firmware.name and firmware.run_date
 #   - every measured axis has x_fits for every shaper the firmware fits (Klipper: ZV, MZV, EI,
-#     2HUMP_EI, 3HUMP_EI; Kalico: SMOOTH_ZV, SMOOTH_MZV, SMOOTH_EI, SMOOTH_2HUMP_EI, SMOOTH_ZVD_EI,
-#     SMOOTH_SI, MZV, EI, 2HUMP_EI) and x_recommended
+#     2HUMP_EI, 3HUMP_EI; Kalico since 2026-11-02: SMOOTH_ZV, SMOOTH_MZV, SMOOTH_EI, SMOOTH_2HUMP_EI,
+#     SMOOTH_ZVD_EI, SMOOTH_SI, MZV, EI, 2HUMP_EI; earlier Kalico: Klipper's five) and x_recommended
 #   - hardware_evidence: {toolhead_mass, belt_tension, xy_motors, drive_mode, accelerometer},
 #     each a short note of how it was known ("weighed 412 g", "20 lbf gauge", ...)
 #   - overrides state toolhead.total_mass_g, gantry.belt.pretension_n,
@@ -1519,6 +1522,211 @@ machines:
     source: "Monolith Discord #panels-and-frame pinned (Yak; docs/monolith_discord_benchmarks.md)"
     notes: "Full 4 mm bolted Al panels variant for Yak's controlled panel A/B sweep (+19% Y-axis IS gain)."
 
+  # Tridentbert (Jakob / jaak0b, Monolith thread 1397323810029699245): one machine, two hardware
+  # states, every Shake&Tune fit recorded. Not gold: the toolhead was never weighed (mass rebuilt
+  # from the El Fuego designer's 362 g weigh-in) and belt tension is one PF Makes reading.
+  # Full journey (19 runs, 2025-08 to 2026-11): local capture 20261130_tridentbert_journey.json.
+  - id: tridentbert_trident300_awd_elfuego_water_20261011
+    name: Tridentbert Trident 300 Monolith LDO CNC AWD (El Fuego water body, StepperOnline 2504S)
+    tier: 1
+    evidence: shaketune_graph
+    firmware:
+      name: kalico  # fb200af0 in his config snapshot of 2026-10-19, assumed the same here: Kalico before its 2026-11-02 smoother rework, so fitted like legacy Klipper
+      run_date: 2026-10-11
+      tool: shaketune  # Shake&Tune v6.0.0
+      max_shaper_freq_hz: 200.0  # he raised MAX_FREQ and MAX_SHAPER_FREQ to 200 on 2026-10-08
+    hardware_evidence:
+      xy_motors: "17HS19-2504S-H-V1 on TMC2240 at 1.7 A, 36 V (msg 1559247776586407989)"
+      drive_mode: "AWD, 4 XY motors, LDO Monolith CNC kit"
+      accelerometer: "Beacon on the toolhead (USB)"
+    architecture: corexy
+    base_preset: cw_fixed_gantry_300.yaml
+    overrides:
+      frame:
+        profile: extrusion_4040  # "4040 extrusions all around"
+        upright_profile: extrusion_4040
+        panel_thickness_mm: 6.0  # "every panel is 6mm aluminium all around"; all panel screws in by 2026-10-11
+        feet_type: anti_vib_pads  # since 2026-10-07
+        chamber_temp_c: 25.0  # not stated; runs assumed at room temperature
+      gantry:
+        drive_mode: awd
+        hardware_kit: monolith_ldo_cnc_awd
+        bracket_material: aluminum_6061_t6
+        x_beam_profile: extrusion_2020  # not stated; stock Trident 2020 assumed (base example is Carbonara CF)
+        x_beam_material: aluminum_6063_t5
+        x_rail_profile: mgn12_rail  # AirTAC on X and Y
+        y_rail_profile: mgn12_rail
+        carriage_mass_g: 214.0  # LDO Monolith CNC kit default
+        belt:
+          type: gt2_9mm
+          pretension_n: 17.8  # "a ~4 on the pf makes belt tension meter" (msg 1559234399495782591), read as lbf like the other PF Makes rows
+      kinematics:
+        xy_stepper:
+          preset_id: stepperonline_2504s
+          name: STEPPERONLINE 17HS19-2504S-H-V1
+          holding_torque_nm: 0.60
+          rated_current_a: 2.5
+          run_current_a: 1.7
+          phase_resistance_ohm: 1.1
+          inductance_mh: 1.75
+          rotor_inertia_kg_m2: 6.8e-6
+          motor_mass_g: 390
+          supply_voltage_v: 36.0
+          insulation_class: B
+      toolhead:
+        preset_id: el_fuego
+        name: El Fuego SLM water body (no water) + Chube Air + In3dtec SLM Sherpa Micro + Beacon
+        # Rebuilt, not weighed: designer's 362 g (water body, Burgo SLM Sherpa Micro, pancake motor,
+        # Chube, Beacon, loose leads, no rail block) - 79 g dressed Chube Air + ~51 g AirTAC block
+        # - ~10 g leads + ~3 g steel adapter plate in place of Ti. About +/-20 g.
+        total_mass_g: 327.0
+        umbilical_type: cpap_18mm  # 19 mm ID CPAP hose from a remote WS9290 + direct wiring, no toolhead board
+        cpap_blower_id: wm9290_24v  # WS9290 (run on its own 48 V supply)
+        hotend:
+          preset_id: chube_air
+          name: "Luke's Lab Chube Air (100W Ti Shell)"
+          mount_style: chube_6bolt_m3_18pcd
+          structural_stiffness_n_per_mm: 560.0
+          mass_g: 79.0
+          overall_length_mm: 66.0
+          melt_zone_length_mm: 42.0
+          heater_power_w: 100.0
+          block_material: copper_c110
+          block_mass_g: 26.0
+          nozzle_material: copper_c110
+          heatbreak_material: titanium_grade5
+          heatbreak_wall_mm: 0.25
+          heatbreak_length_mm: 11.0
+          heatbreak_id_mm: 2.0
+          heatsink_thermal_resistance_k_w: 2.5
+          max_temp_c: 500.0
+    measured:  # Shake&Tune sweep mode, ApH 75, 2026-10-11 21:58 (X) / 22:02 (Y) local
+      x_freq_hz: 142.0
+      x_shaper: MZV
+      x_recommended: EI  # Shake&Tune v6 "For low vibrations: EI @ 167.0 Hz", the firmware's pick; "For performance: MZV" is Shake&Tune's own
+      x_fits:
+        ZV: {freq_hz: 144.4, vibrations_pct: 6.7, smoothing: 0.013}
+        MZV: {freq_hz: 142.0, vibrations_pct: 1.6, smoothing: 0.014}
+        EI: {freq_hz: 167.0, vibrations_pct: 0.0, smoothing: 0.015}
+        2HUMP_EI: {freq_hz: 199.8, vibrations_pct: 0.0, smoothing: 0.019}  # at the 200 Hz ceiling
+        3HUMP_EI: {freq_hz: 199.8, vibrations_pct: 0.0, smoothing: 0.026}  # at the 200 Hz ceiling
+      x_peak_hz: 140.8  # Shake&Tune w0
+      x_damping_ratio: 0.039
+      y_freq_hz: 87.8
+      y_shaper: MZV
+      y_recommended: EI  # "For low vibrations: EI @ 100.4 Hz"; S&T's own "For performance": MZV
+      y_fits:
+        ZV: {freq_hz: 89.4, vibrations_pct: 6.8, smoothing: 0.026}
+        MZV: {freq_hz: 87.8, vibrations_pct: 1.7, smoothing: 0.030}
+        EI: {freq_hz: 100.4, vibrations_pct: 0.0, smoothing: 0.035}
+        2HUMP_EI: {freq_hz: 133.6, vibrations_pct: 0.0, smoothing: 0.036}
+        3HUMP_EI: {freq_hz: 167.4, vibrations_pct: 0.0, smoothing: 0.034}
+      y_peak_hz: 86.4
+      y_damping_ratio: 0.032
+    source: "Monolith Discord thread Tridentbert (jaak0b), graphs msg 1558933942671773741 (2026-10-11); 20261130_tridentbert_evidence.json"
+    notes: "Same evening in pulse mode (msg 1558926501787734076): X MZV 144.8 / Y MZV 88.6. Shake&Tune belt graph 99.3 % similarity. Unknowns: X beam, chamber temperature during the runs, belt core."
+
+  - id: tridentbert_trident300_awd_elfuego_air_20261101
+    name: Tridentbert Trident 300 Monolith LDO CNC AWD (El Fuego Air, LDO 2504 Monolith)
+    tier: 1
+    evidence: shaketune_graph
+    firmware:
+      name: kalico  # fb200af0 as of 2026-10-19: before Kalico's 2026-11-02 smoother rework, so fitted like legacy Klipper
+      version: fb200af0
+      run_date: 2026-11-01
+      tool: shaketune
+      max_shaper_freq_hz: 200.0
+    hardware_evidence:
+      xy_motors: "LDO 2504 Monolith edition (installed by 2026-10-26) at 1.7 A RMS on its own 36 V supply (msg 1574556749095243887)"
+      drive_mode: "AWD, 4 XY motors, LDO Monolith CNC kit"
+      accelerometer: "Beacon on the toolhead (USB)"
+    architecture: corexy
+    base_preset: cw_fixed_gantry_300.yaml
+    overrides:
+      frame:
+        profile: extrusion_4040
+        upright_profile: extrusion_4040
+        panel_thickness_mm: 6.0
+        feet_type: anti_vib_pads
+        chamber_temp_c: 25.0  # not stated
+      gantry:
+        drive_mode: awd
+        hardware_kit: monolith_ldo_cnc_awd
+        bracket_material: aluminum_6061_t6
+        x_beam_profile: extrusion_2020  # not stated (same assumption as the 2026-10-11 row)
+        x_beam_material: aluminum_6063_t5
+        x_rail_profile: mgn12_rail
+        y_rail_profile: mgn12_rail
+        carriage_mass_g: 214.0
+        belt:
+          type: gt2_9mm
+          pretension_n: 17.8  # last reading (2026-10-11); he planned on 10-12 to lower it a little, not confirmed
+      kinematics:
+        xy_stepper:
+          preset_id: ldo_2504ah_s45r
+          name: Monolith LDO 42STH48-2504AH-S45R
+          holding_torque_nm: 0.55
+          rated_current_a: 2.5
+          run_current_a: 1.7
+          phase_resistance_ohm: 1.2
+          inductance_mh: 1.5
+          rotor_inertia_kg_m2: 8.45e-6
+          motor_mass_g: 372
+          supply_voltage_v: 36.0
+          insulation_class: H
+      toolhead:
+        preset_id: el_fuego
+        name: El Fuego Air SLM + Chube Air + In3dtec SLM Sherpa Micro (Ti backplate) + Beacon
+        # Rebuilt, not weighed: as the 2026-10-11 row with the titanium backplate (-3 g). The extruder
+        # motor heatsink fitted 2026-10-31 was probably off again before these runs ("guess its comming
+        # back off again", 2026-11-01 18:13). Air vs water body difference unknown. About +/-20 g.
+        total_mass_g: 324.0
+        umbilical_type: cpap_18mm
+        cpap_blower_id: wm9290_24v
+        hotend:
+          preset_id: chube_air
+          name: "Luke's Lab Chube Air (100W Ti Shell)"
+          mount_style: chube_6bolt_m3_18pcd
+          structural_stiffness_n_per_mm: 560.0
+          mass_g: 79.0
+          overall_length_mm: 66.0
+          melt_zone_length_mm: 42.0
+          heater_power_w: 100.0
+          block_material: copper_c110
+          block_mass_g: 26.0
+          nozzle_material: copper_c110
+          heatbreak_material: titanium_grade5
+          heatbreak_wall_mm: 0.25
+          heatbreak_length_mm: 11.0
+          heatbreak_id_mm: 2.0
+          heatsink_thermal_resistance_k_w: 2.5
+          max_temp_c: 500.0
+    measured:  # Shake&Tune sweep mode, ApH 75, 2026-11-01 21:30 (X) / 21:34 (Y) local
+      x_freq_hz: 134.2
+      x_shaper: MZV
+      x_recommended: EI  # "For low vibrations: EI @ 161.6 Hz"; S&T's own "For performance": MZV
+      x_fits:
+        ZV: {freq_hz: 137.4, vibrations_pct: 5.8, smoothing: 0.014}
+        MZV: {freq_hz: 134.2, vibrations_pct: 0.9, smoothing: 0.015}
+        EI: {freq_hz: 161.6, vibrations_pct: 0.0, smoothing: 0.016}
+        2HUMP_EI: {freq_hz: 199.8, vibrations_pct: 0.0, smoothing: 0.019}  # at the 200 Hz ceiling
+        3HUMP_EI: {freq_hz: 199.8, vibrations_pct: 0.0, smoothing: 0.026}  # at the 200 Hz ceiling
+      x_peak_hz: 134.4
+      x_damping_ratio: 0.047
+      y_freq_hz: 82.0
+      y_shaper: MZV
+      y_recommended: EI  # "For low vibrations: EI @ 95.4 Hz"; S&T's own "For performance": MZV
+      y_fits:
+        ZV: {freq_hz: 84.0, vibrations_pct: 6.7, smoothing: 0.029}
+        MZV: {freq_hz: 82.0, vibrations_pct: 1.5, smoothing: 0.034}
+        EI: {freq_hz: 95.4, vibrations_pct: 0.0, smoothing: 0.038}
+        2HUMP_EI: {freq_hz: 126.4, vibrations_pct: 0.0, smoothing: 0.038}
+        3HUMP_EI: {freq_hz: 158.4, vibrations_pct: 0.0, smoothing: 0.038}
+      y_peak_hz: 81.6
+      y_damping_ratio: 0.033
+    source: "Monolith Discord thread Tridentbert (jaak0b), graphs msg 1566552315517997157 (2026-11-01); 20261130_tridentbert_evidence.json"
+    notes: "Pulse mode at ApH 100 the next day (msg 1566841838768357387): X MZV 136.6 / Y MZV 82.8. A pulse run at ApH 75 that night gave a broken X graph (2HUMP_EI recommended); not used. Belt graph 99.5 % similarity. Shake&Tune v6 calls the installed firmware's find_best_shaper with its default list; Kalico fb200af0's is Klipper's five shapers under Klipper's pre-c339bb0c rule, so the row runs as klipper_legacy. Model sensitivity (2026-11-30, legacy rule): toolhead +/-20 g moves MZV 0.9-1.7 %; belt 12 N / 40 N moves it -5.2 to -6.2 % / +6.3 to +7.3 %; Carbonara X beam +3.6 % on Y only. Both axes fell ~6 % from the 2026-10-11 row while the model predicts 1-1.5 %: a small belt-tension drop (planned 2026-10-12) would explain it, not confirmed."
+
   # =========================================================================
   # TIER 2: Community Multi-Build Consensus References
   # =========================================================================
@@ -1777,3 +1985,19 @@ controlled_sweeps:
     axis: Y
     measured_ratio: 1.056  # 38.0 / 36.0 (untouched 108 Hz belts)
     source: "VORONDesign #voron_resonance_basic_help bsmt 2024-12-21 -> 2025-08-28"
+
+  - id: tridentbert_motor_and_toolhead_swap_x
+    name: "Tridentbert: StepperOnline 2504S + El Fuego water -> LDO 2504 Monolith + El Fuego Air (X-axis)"
+    baseline_machine: tridentbert_trident300_awd_elfuego_water_20261011
+    variant_machine: tridentbert_trident300_awd_elfuego_air_20261101
+    axis: X
+    measured_ratio: 0.945  # 134.2 / 142.0 MZV, both Shake&Tune sweep ApH 75 (pulse: 136.6 / 144.8 = 0.943)
+    source: "Monolith Discord Tridentbert thread (jaak0b) 2026-10-11 -> 2026-11-01"
+
+  - id: tridentbert_motor_and_toolhead_swap_y
+    name: "Tridentbert: StepperOnline 2504S + El Fuego water -> LDO 2504 Monolith + El Fuego Air (Y-axis)"
+    baseline_machine: tridentbert_trident300_awd_elfuego_water_20261011
+    variant_machine: tridentbert_trident300_awd_elfuego_air_20261101
+    axis: Y
+    measured_ratio: 0.934  # 82.0 / 87.8 MZV, both sweep ApH 75 (pulse: 82.8 / 88.6 = 0.935)
+    source: "Monolith Discord Tridentbert thread (jaak0b) 2026-10-11 -> 2026-11-01"

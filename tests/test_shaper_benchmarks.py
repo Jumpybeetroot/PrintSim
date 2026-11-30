@@ -389,9 +389,9 @@ def test_gold_readiness_names_each_missing_item() -> None:
     partial["measured"] = {**partial["measured"], "x_fits": {"MZV": {"freq_hz": 53.0}}}
     assert "x_fits for ZV, EI, 2HUMP_EI, 3HUMP_EI" in gold_readiness(partial)
 
-    # Kalico does not fit plain ZV or 3HUMP_EI, so a Kalico row needs its own nine: the six
-    # smoothers it tries first, then MZV, EI and 2HUMP_EI.
-    kalico = _gold_entry(firmware={"name": "kalico", "run_date": "2026-09-01"})
+    # Kalico since its 2026-11-02 rework does not fit plain ZV or 3HUMP_EI, so a Kalico row needs its
+    # own nine: the six smoothers it tries first, then MZV, EI and 2HUMP_EI.
+    kalico = _gold_entry(firmware={"name": "kalico", "run_date": "2026-11-20"})
     classic = {k: {"freq_hz": v} for k, v in (("MZV", 53.0), ("EI", 64.2), ("2HUMP_EI", 77.8))}
     kalico["measured"] = {**kalico["measured"], "x_fits": classic}
     assert (
@@ -467,6 +467,40 @@ def test_shaketune_rows_run_under_their_firmware_rule() -> None:
         assert set(picks) == set(SHAPER_FIRMWARE_RULES)
         assert picks["klipper_legacy"] == row[f"predicted_{ax}_recommended"]  # the graph's own pick
     assert set(rep["summary"]["type_agreement"]) == {"klipper_pre_2025_10"}
+
+
+def test_kalico_before_its_smoother_rework_runs_as_legacy_klipper() -> None:
+    """Kalico's shaper_calibrate.py was Klipper's pre-c339bb0c code until 2026-11-02 (fb200af0:
+    Klipper's five shapers, score and 1.2 / 1.05 / 1.1 thresholds), so an earlier run is evaluated
+    as legacy Klipper and must record Klipper's five fits to be gold."""
+    from printsim.kb.shaper_benchmarks import PICK_RULE_SHAPER_FIRMWARE, gold_readiness, shaper_pick_rule
+
+    early = {"firmware": {"name": "kalico", "run_date": "2026-11-01", "tool": "shaketune"}}
+    late = {"firmware": {"name": "kalico", "run_date": "2026-11-02"}}
+    stale = {"firmware": {"name": "kalico", "run_date": "2026-11-20", "pick_rule": "pre_2026_11"}}
+    assert shaper_pick_rule(early) == "kalico_pre_2026_11"
+    assert PICK_RULE_SHAPER_FIRMWARE["kalico_pre_2026_11"] == "klipper_legacy"
+    assert shaper_pick_rule(late) == "kalico"
+    assert shaper_pick_rule(stale) == "kalico_pre_2026_11"
+    assert shaper_pick_rule({"firmware": {"name": "kalico"}}) == "kalico"  # undated: current Kalico
+
+    def fits_missing(entry: dict) -> list[str]:
+        row = {**entry, "measured": {"x_freq_hz": 50.0, "x_fits": {"MZV": {"freq_hz": 50.0}}}}
+        return [m for m in gold_readiness(row) if m.startswith("x_fits for")]
+
+    assert fits_missing(early) == ["x_fits for ZV, EI, 2HUMP_EI, 3HUMP_EI"]
+    late_missing = fits_missing(late)[0].removeprefix("x_fits for ").split(", ")
+    assert "SMOOTH_MZV" in late_missing and "ZV" not in late_missing and "3HUMP_EI" not in late_missing
+
+    rows = {
+        r["id"]: r
+        for r in run_shaper_benchmarks(
+            machine_ids=["tridentbert_trident300_awd_elfuego_air_20261101"], include_sweeps=False
+        )["machines"]
+    }
+    row = rows["tridentbert_trident300_awd_elfuego_air_20261101"]
+    assert row["shaper_pick_rule"] == "kalico_pre_2026_11" and row["shaper_firmware"] == "klipper_legacy"
+    assert row["measurement_tool"] == "shaketune"
 
 
 def test_fits_pinned_at_the_firmware_ceiling_are_not_scored() -> None:
@@ -593,7 +627,8 @@ def test_rows_are_evaluated_under_the_firmware_rule_that_made_their_pick(tmp_pat
     machines = [
         _gold_entry(id="t_pre", firmware={"name": "klipper", "run_date": "2025-07-10"}),
         _gold_entry(id="t_post", firmware={"name": "klipper", "run_date": "2026-03-01", "pick_rule": "post_2025_10"}),
-        _gold_entry(id="t_kal", gold=False, firmware={"name": "kalico", "run_date": "2026-03-01"}),
+        _gold_entry(id="t_kal", gold=False, firmware={"name": "kalico", "run_date": "2026-11-20"}),
+        _gold_entry(id="t_kal_old", gold=False, firmware={"name": "kalico", "run_date": "2026-03-01"}),
         _gold_entry(id="t_unk", gold=False, firmware={}),
     ]
     rep = run_shaper_benchmarks(manifest_path=_write_manifest(tmp_path / "fw.yaml", machines), include_sweeps=False)
@@ -602,6 +637,7 @@ def test_rows_are_evaluated_under_the_firmware_rule_that_made_their_pick(tmp_pat
         "t_pre": ("klipper_pre_2025_10", "klipper_legacy"),
         "t_post": ("klipper_post_2025_10", "klipper"),
         "t_kal": ("kalico", "kalico"),
+        "t_kal_old": ("kalico_pre_2026_11", "klipper_legacy"),
         "t_unk": ("unknown", "klipper"),
     }
 
