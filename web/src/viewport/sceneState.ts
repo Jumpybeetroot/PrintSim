@@ -19,6 +19,12 @@ export interface ViewportSceneState {
     hotend_asset_url: string | null;
     /** CAD Port 0 (carriage bolt face) of the drawn toolhead; null when placed procedurally */
     port0_from_xbeam_axis_mm: Vec3Mm | null;
+    /**
+     * Largest distance between the toolhead's bolt face and the carriage block's, sampled at four
+     * points 10 mm out from Port 0. Zero when they are drawn as one bolted body; null when there is
+     * no carriage-bolted CAD toolhead or the view is exploded.
+     */
+    carriage_bolt_face_gap_mm: number | null;
     /** origin of the hotend-mount group: CAD Port 1 / hotend top flange */
     hotend_mount_from_xbeam_axis_mm: Vec3Mm;
     /** origin of the hotend group: nozzle tip apex */

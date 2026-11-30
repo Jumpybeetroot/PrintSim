@@ -435,6 +435,21 @@ def check_scene_against_model(scene_state: dict[str, Any], spec_data: dict[str, 
     if not isinstance(th, dict):
         return {"status": "not_applicable", "detail": "the viewport reported no toolhead placement"}
     if not scene_state.get("rest_pose", True):
+        # A deformed pose has no rest datums to compare, but a carriage-bolted CAD toolhead must
+        # still be drawn on the carriage block: the viewport reports how far apart the two bolt
+        # faces are, and anything above the tolerance is the toolhead hinging off the carriage.
+        face_gap = th.get("carriage_bolt_face_gap_mm")
+        if isinstance(face_gap, (int, float)) and not isinstance(face_gap, bool):
+            failing = ["carriage_bolt_face_gap_mm"] if float(face_gap) > SCENE_TOL_MM else []
+            return {
+                "status": "fail" if failing else "pass",
+                "pose": "deformed",
+                "tolerance_mm": SCENE_TOL_MM,
+                "failing": failing,
+                "gaps": {"carriage_bolt_face_gap_mm": round(float(face_gap), 3)},
+                "detail": "deformed pose: only the carriage bolt face is checked; "
+                          "switch to Assembly view for the placement datums",
+            }
         return {"status": "not_applicable", "detail": "the viewport pose is deformed or exploded; switch to Assembly view"}
     expected = toolhead_visual_placement(PrinterSpec.model_validate(spec_data))
     if expected is None or not th.get("cad_toolhead") or th.get("port0_from_xbeam_axis_mm") is None:

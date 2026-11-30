@@ -128,7 +128,8 @@ uv run printsim studio-state --json
 
 `scene_check.status` must be `pass`. `fail` names the datum that is off and by how much;
 `not_applicable` means the asset is not a CAD toolhead on a front or top carriage, or the view is
-deformed. If you cannot open a browser tab, say so in your report instead of claiming this step.
+exploded. Switch to the FEA view as well: there the check is that the toolhead's bolt face stays on
+the carriage block (`carriage_bolt_face_gap_mm`). If you cannot open a browser tab, say so in your report instead of claiming this step.
 
 ### 8. Tests and accuracy
 

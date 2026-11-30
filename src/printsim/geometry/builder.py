@@ -258,6 +258,16 @@ class AssemblyModel:
             return "toolhead_carriage"
         return self.toolhead_node_id
 
+    @property
+    def toolhead_junction_node_id(self) -> str:
+        """Rail-height node where the toolhead body leaves the carriage mount: the
+        ``toolhead_chassis`` T-branch junction when the builder inserted one, else the CoG node.
+        The rotation between the beam-axis ``toolhead`` node and this node is the rail-carriage
+        roll plus the mount flex, with no extruder-arm flex mixed in."""
+        if any(n.id == "toolhead_chassis" for n in self.nodes):
+            return "toolhead_chassis"
+        return self.toolhead_cog_node_id
+
     def _compute_bed_mount_points_mm(self) -> list[list[float]]:
         """Return bed-underside mounting coordinates (mm) strictly inside heated bed footprint."""
         bc = self.bed_center_m * 1000.0
@@ -862,6 +872,7 @@ class AssemblyModel:
             "z_leadscrews": self._compute_z_leadscrews_geometry(),
             "toolhead_node_id": self.toolhead_node_id,
             "toolhead_cog_node_id": self.toolhead_cog_node_id,
+            "toolhead_junction_node_id": self.toolhead_junction_node_id,
             "nozzle_node_id": self.nozzle_node_id,
             "bed_node_id": self.bed_node_id,
             "cog_offset_mm": [round(v, 2) for v in th_acc["effective_cog_offset_mm"]],
