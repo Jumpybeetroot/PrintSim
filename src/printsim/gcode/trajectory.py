@@ -1,0 +1,353 @@
+"""Commanded toolhead motion as a time series: lookahead plan, trapezoid sampling, test moves.
+
+``plan_moves`` is the Klipper-style lookahead that :func:`printsim.gcode.simulator.simulate_gcode`
+uses (square-corner-velocity junctions, then a backward and a forward pass), moved here so other
+time-domain models can sample the same motion. ``sample_trajectory`` turns a plan into commanded
+XY position, velocity and acceleration at a fixed step (strict SI). The scenario helpers build the
+standard belt-drive test inputs: a 90 deg corner, a long straight move, Klipper's resonance sweep
+and a capped G-code snippet.
+
+NumPy and ``math`` only (Pyodide-safe).
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+
+KLIPPER_DEFAULT_ACCEL_PER_HZ_MM_S2 = 75.0
+
+
+@dataclass
+class MovePlan:
+    """Per-move lookahead result (mm, mm/s, mm/s^2)."""
+
+    starts_mm: np.ndarray  # (n, 3)
+    dirs: np.ndarray  # (n, 3) unit direction (zero for zero-length moves)
+    lengths_mm: np.ndarray  # (n,)
+    v_targets_mm_s: np.ndarray  # (n,)
+    accels_mm_s2: np.ndarray  # (n,)
+    junction_v_mm_s: np.ndarray  # (n + 1,) entry speed of move i is junction_v[i]
+    corner_angles_deg: np.ndarray  # (n,)
+
+
+def plan_moves(moves: list, kin) -> MovePlan:
+    """Klipper lookahead over parsed moves (``GCodeMove`` list) for kinematics spec ``kin``."""
+    from printsim.gcode.simulator import _klipper_junction_speed_mm_s
+
+    n = len(moves)
+    dirs = np.zeros((n, 3), dtype=float)
+    lengths = np.zeros(n, dtype=float)
+    v_targets = np.zeros(n, dtype=float)
+    accels = np.zeros(n, dtype=float)
+    starts = np.zeros((n, 3), dtype=float)
+
+    for i, m in enumerate(moves):
+        starts[i] = np.array(m.start_mm, dtype=float)
+        d_vec = np.array(m.end_mm) - np.array(m.start_mm)
+        dist = float(np.linalg.norm(d_vec))
+        lengths[i] = dist
+        if dist > 1e-6:
+            dirs[i] = d_vec / dist
+            # Clamp requested feedrate to machine max velocity (Z-only moves clamped to max_z_vel)
+            is_z_only = abs(dirs[i, 2]) > 0.9
+            v_cap = kin.max_z_velocity_mm_s if is_z_only else kin.max_velocity_mm_s
+            v_targets[i] = min(m.feedrate_mm_s, v_cap)
+            a_base = m.accel_override_mm_s2 if m.accel_override_mm_s2 else kin.max_accel_mm_s2
+            accels[i] = min(a_base, kin.max_z_accel_mm_s2 if is_z_only else kin.max_accel_mm_s2)
+        else:
+            # Zero-length E-only move (retract / unretract) stops XY motion at both ends
+            v_targets[i] = 0.0
+            accels[i] = kin.max_accel_mm_s2
+
+    # Junction speed calculation between consecutive moves
+    scv = kin.square_corner_velocity_mm_s
+    junction_v = np.zeros(n + 1, dtype=float)
+    corner_angles_deg = np.zeros(n, dtype=float)
+    for i in range(1, n):
+        if lengths[i - 1] <= 1e-6 or lengths[i] <= 1e-6:
+            corner_angles_deg[i] = 0.0
+            junction_v[i] = 0.0
+            continue
+        cos_turn = float(np.clip(np.dot(dirs[i - 1], dirs[i]), -1.0, 1.0))
+        corner_angles_deg[i] = math.degrees(math.acos(cos_turn))
+        junction_v[i] = _klipper_junction_speed_mm_s(
+            d_prev=dirs[i - 1],
+            d_next=dirs[i],
+            len_prev=lengths[i - 1],
+            len_next=lengths[i],
+            v_prev=v_targets[i - 1],
+            v_next=v_targets[i],
+            accel_j=min(accels[i - 1], accels[i]),
+            scv=scv,
+        )
+
+    # Backward + forward lookahead pass so segments can decelerate/accelerate smoothly
+    for i in range(n - 1, 0, -1):
+        if lengths[i] <= 1e-6:
+            junction_v[i] = 0.0
+            junction_v[i + 1] = 0.0
+            continue
+        v_max_entry = math.sqrt(junction_v[i + 1] ** 2 + 2.0 * accels[i] * lengths[i])
+        junction_v[i] = min(junction_v[i], v_max_entry)
+    for i in range(n):
+        if lengths[i] <= 1e-6:
+            junction_v[i] = 0.0
+            junction_v[i + 1] = 0.0
+            continue
+        v_max_exit = math.sqrt(junction_v[i] ** 2 + 2.0 * accels[i] * lengths[i])
+        junction_v[i + 1] = min(junction_v[i + 1], v_max_exit)
+
+    return MovePlan(
+        starts_mm=starts,
+        dirs=dirs,
+        lengths_mm=lengths,
+        v_targets_mm_s=v_targets,
+        accels_mm_s2=accels,
+        junction_v_mm_s=junction_v,
+        corner_angles_deg=corner_angles_deg,
+    )
+
+
+@dataclass
+class Trajectory:
+    """Commanded XY motion sampled at a fixed step (SI)."""
+
+    t_s: np.ndarray
+    pos_m: np.ndarray  # (n, 2)
+    vel_m_s: np.ndarray  # (n, 2)
+    acc_m_s2: np.ndarray  # (n, 2)
+    label: str = ""
+    move_end_s: float = 0.0  # time the commanded motion stops (ringing is measured after it)
+    meta: dict = field(default_factory=dict)
+
+    @property
+    def duration_s(self) -> float:
+        return float(self.t_s[-1]) if self.t_s.size else 0.0
+
+
+def _segment_profile(dist: float, v0: float, v_cruise: float, v1: float, accel: float):
+    """Exact trapezoid (or triangle) through ``dist`` from ``v0`` to ``v1`` at ``accel`` (SI).
+
+    Returns ``(t_acc, t_flat, t_dec, v_peak)``.
+    """
+    if dist <= 1e-12 or accel <= 1e-12:
+        return 0.0, 0.0, 0.0, v0
+    v_tri = math.sqrt(max(0.5 * (v0 * v0 + v1 * v1) + accel * dist, 0.0))
+    v_peak = max(min(v_cruise, v_tri), v0, v1)
+    t_acc = (v_peak - v0) / accel
+    t_dec = (v_peak - v1) / accel
+    d_acc = (v_peak * v_peak - v0 * v0) / (2.0 * accel)
+    d_dec = (v_peak * v_peak - v1 * v1) / (2.0 * accel)
+    t_flat = max(dist - d_acc - d_dec, 0.0) / max(v_peak, 1e-9)
+    return t_acc, t_flat, t_dec, v_peak
+
+
+def sample_trajectory(
+    plan: MovePlan,
+    dt_s: float,
+    *,
+    settle_s: float = 0.1,
+    max_duration_s: float | None = None,
+    label: str = "gcode",
+) -> Trajectory:
+    """Sample a lookahead plan as commanded XY ``pos/vel/acc`` every ``dt_s`` (SI).
+
+    Each move follows its exact trapezoid at its planned entry/exit junction speeds. ``settle_s``
+    of standstill is appended after the last move so ringing can be observed. Z and E motion are
+    ignored (XY only).
+    """
+    # (t_start, t_acc, t_flat, t_dec, start_xy, dir_xy, v0, v_peak, accel) per XY move
+    pieces: list[tuple] = []
+    t_cursor = 0.0
+    for i in range(len(plan.lengths_mm)):
+        dist = float(plan.lengths_mm[i]) * 1e-3
+        d_xy = plan.dirs[i, :2].copy()
+        if dist <= 1e-9 or float(np.linalg.norm(d_xy)) <= 1e-9:
+            continue
+        a = float(plan.accels_mm_s2[i]) * 1e-3
+        v0 = float(plan.junction_v_mm_s[i]) * 1e-3
+        v1 = float(plan.junction_v_mm_s[i + 1]) * 1e-3
+        vc = float(plan.v_targets_mm_s[i]) * 1e-3
+        t_acc, t_flat, t_dec, v_pk = _segment_profile(dist, v0, vc, v1, a)
+        pieces.append((t_cursor, t_acc, t_flat, t_dec, plan.starts_mm[i, :2] * 1e-3, d_xy, v0, v_pk, a))
+        t_cursor += t_acc + t_flat + t_dec
+        if max_duration_s is not None and t_cursor >= max_duration_s:
+            break
+    move_end = t_cursor
+    t_end = move_end + max(settle_s, 0.0)
+    n = max(int(math.ceil(t_end / dt_s)) + 1, 2)
+    t = np.arange(n) * dt_s
+    pos = np.zeros((n, 2))
+    vel = np.zeros((n, 2))
+    acc = np.zeros((n, 2))
+    if not pieces:
+        pos[:] = plan.starts_mm[0, :2] * 1e-3 if len(plan.starts_mm) else 0.0
+        return Trajectory(t, pos, vel, acc, label=label, move_end_s=0.0)
+
+    last_end = pieces[0][4]
+    for t0, t_acc, t_flat, t_dec, start, d_xy, v0, v_pk, a in pieces:
+        t_tot = t_acc + t_flat + t_dec
+        mask = (t >= t0) & (t < t0 + t_tot)
+        tl = t[mask] - t0
+        s_acc = v0 * t_acc + 0.5 * a * t_acc**2
+        td = np.clip(tl - t_acc - t_flat, 0.0, None)
+        s = np.where(
+            tl < t_acc,
+            v0 * tl + 0.5 * a * tl**2,
+            np.where(tl < t_acc + t_flat, s_acc + v_pk * (tl - t_acc), s_acc + v_pk * t_flat + v_pk * td - 0.5 * a * td**2),
+        )
+        v = np.where(tl < t_acc, v0 + a * tl, np.where(tl < t_acc + t_flat, v_pk, v_pk - a * td))
+        ac = np.where(tl < t_acc, a, np.where(tl < t_acc + t_flat, 0.0, -a))
+        pos[mask] = start + np.outer(s, d_xy)
+        vel[mask] = np.outer(v, d_xy)
+        acc[mask] = np.outer(ac, d_xy)
+        s_end = s_acc + v_pk * t_flat + v_pk * t_dec - 0.5 * a * t_dec**2
+        last_end = start + d_xy * s_end
+    pos[t >= move_end] = last_end
+    return Trajectory(t, pos, vel, acc, label=label, move_end_s=move_end)
+
+
+def _moves_from_points(points_mm: list[tuple[float, float]], feedrate_mm_s: float, accel_mm_s2: float | None):
+    from printsim.gcode.parser import GCodeMove
+
+    out = []
+    for i in range(len(points_mm) - 1):
+        p0, p1 = points_mm[i], points_mm[i + 1]
+        out.append(
+            GCodeMove(
+                index=i,
+                start_mm=(float(p0[0]), float(p0[1]), 0.0),
+                end_mm=(float(p1[0]), float(p1[1]), 0.0),
+                feedrate_mm_s=float(feedrate_mm_s),
+                extrude_mm=0.0,
+                is_extrusion=False,
+                layer_index=0,
+                accel_override_mm_s2=accel_mm_s2,
+            )
+        )
+    return out
+
+
+def corner_trajectory(
+    kin,
+    start_mm: tuple[float, float],
+    *,
+    leg_mm: float = 40.0,
+    speed_mm_s: float | None = None,
+    accel_mm_s2: float | None = None,
+    dt_s: float = 5e-5,
+    settle_s: float = 0.12,
+) -> Trajectory:
+    """``leg_mm`` +X then ``leg_mm`` +Y with Klipper's square-corner junction (ballbar benchmark A)."""
+    v = float(speed_mm_s if speed_mm_s is not None else min(kin.max_velocity_mm_s, 300.0))
+    x0, y0 = start_mm
+    pts = [(x0, y0), (x0 + leg_mm, y0), (x0 + leg_mm, y0 + leg_mm)]
+    plan = plan_moves(_moves_from_points(pts, v, accel_mm_s2), kin)
+    traj = sample_trajectory(plan, dt_s, settle_s=settle_s, label="corner")
+    traj.meta = {"leg_mm": leg_mm, "speed_mm_s": v, "accel_mm_s2": float(accel_mm_s2 or kin.max_accel_mm_s2)}
+    return traj
+
+
+def line_trajectory(
+    kin,
+    start_mm: tuple[float, float],
+    *,
+    length_mm: float = 150.0,
+    axis: str = "x",
+    speed_mm_s: float | None = None,
+    accel_mm_s2: float | None = None,
+    dt_s: float = 5e-5,
+    settle_s: float = 0.12,
+) -> Trajectory:
+    """One long straight move along ``axis`` (belt runs through the pulleys, spans change length)."""
+    v = float(speed_mm_s if speed_mm_s is not None else kin.max_velocity_mm_s)
+    x0, y0 = start_mm
+    end = (x0 + length_mm, y0) if axis.lower() == "x" else (x0, y0 + length_mm)
+    plan = plan_moves(_moves_from_points([(x0, y0), end], v, accel_mm_s2), kin)
+    traj = sample_trajectory(plan, dt_s, settle_s=settle_s, label=f"line_{axis.lower()}")
+    traj.meta = {"length_mm": length_mm, "axis": axis.lower(), "speed_mm_s": v, "accel_mm_s2": float(accel_mm_s2 or kin.max_accel_mm_s2)}
+    return traj
+
+
+def shaker_trajectory(
+    start_mm: tuple[float, float],
+    *,
+    axis: str = "x",
+    f_start_hz: float = 10.0,
+    f_end_hz: float = 130.0,
+    sweep_rate_hz_per_s: float = 10.0,
+    accel_per_hz_mm_s2: float = KLIPPER_DEFAULT_ACCEL_PER_HZ_MM_S2,
+    dt_s: float = 5e-5,
+    settle_s: float = 0.1,
+) -> Trajectory:
+    """Klipper resonance sweep as a chirp: ``a = accel_per_hz * f`` with a raised-cosine ramp-in.
+
+    Same command as :func:`printsim.fea.belt_nonlinear.simulate_swept_sine_time_domain`
+    (position amplitude ``accel_per_hz / (4 pi^2 f)``).
+    """
+    f0 = float(f_start_hz)
+    rate = float(sweep_rate_hz_per_s)
+    t_sweep = max((float(f_end_hz) - f0) / max(rate, 1e-9), 0.0)
+    n = int(math.ceil((t_sweep + settle_s) / dt_s)) + 1
+    t = np.arange(n) * dt_s
+    a_per_hz = float(accel_per_hz_mm_s2) * 1e-3
+    t_ramp = min(0.08, 0.25 * max(t_sweep, 1e-3))
+    ts = np.minimum(t, t_sweep)
+    f_inst = f0 + rate * ts
+    phi = 2.0 * math.pi * (f0 * ts + 0.5 * rate * ts * ts)
+    amp = a_per_hz / (4.0 * math.pi**2 * f_inst)
+    u_in = np.clip(t / t_ramp, 0.0, 1.0)
+    u_out = np.clip((t_sweep - t) / t_ramp, 0.0, 1.0)
+    # Raised-cosine ramp in (as the reference sweep) and out, so the command stops smoothly.
+    env = 0.25 * (1.0 - np.cos(math.pi * u_in)) * (1.0 - np.cos(math.pi * u_out))
+    x = env * amp * np.sin(phi)
+    v = np.gradient(x, dt_s)
+    a = np.gradient(v, dt_s)
+    pos = np.zeros((n, 2))
+    vel = np.zeros((n, 2))
+    acc = np.zeros((n, 2))
+    k = 0 if axis.lower() == "x" else 1
+    pos[:] = np.array(start_mm, dtype=float) * 1e-3
+    pos[:, k] += x
+    vel[:, k] = v
+    acc[:, k] = a
+    return Trajectory(
+        t, pos, vel, acc, label=f"shaker_{axis.lower()}", move_end_s=t_sweep,
+        meta={"axis": axis.lower(), "f_start_hz": f0, "f_end_hz": float(f_end_hz), "sweep_rate_hz_per_s": rate},
+    )
+
+
+def gcode_trajectory(
+    gcode_text: str,
+    kin,
+    *,
+    max_duration_s: float = 1.5,
+    dt_s: float = 5e-5,
+    settle_s: float = 0.1,
+) -> Trajectory:
+    """The first ``max_duration_s`` of commanded XY motion of a G-code snippet."""
+    from printsim.gcode.parser import parse_gcode
+
+    moves = parse_gcode(gcode_text)
+    if not moves:
+        raise ValueError("no moves in the G-code snippet")
+    plan = plan_moves(moves, kin)
+    traj = sample_trajectory(plan, dt_s, settle_s=settle_s, max_duration_s=max_duration_s, label="gcode")
+    traj.meta = {"moves": len(moves), "max_duration_s": max_duration_s}
+    return traj
+
+
+def apply_input_shaper(traj: Trajectory, shaper_name: str, shaper_freq_hz: float, damping_ratio: float = 0.1) -> Trajectory:
+    """Shape the commanded motion with a Klipper input shaper (``fea/klipper_shaper.py``)."""
+    from printsim.fea.klipper_shaper import apply_shaper_to_trajectory, get_shaper_pulses
+
+    shaper = get_shaper_pulses(shaper_name, shaper_freq_hz, damping_ratio)
+    pos = apply_shaper_to_trajectory(traj.t_s, traj.pos_m, shaper)
+    vel = np.gradient(pos, traj.t_s, axis=0)
+    acc = np.gradient(vel, traj.t_s, axis=0)
+    meta = dict(traj.meta)
+    meta.update({"shaper": shaper_name, "shaper_freq_hz": float(shaper_freq_hz)})
+    return Trajectory(traj.t_s, pos, vel, acc, label=traj.label, move_end_s=traj.move_end_s, meta=meta)
