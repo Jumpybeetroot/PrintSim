@@ -1,42 +1,42 @@
 {
-  "generated_at": "2026-11-30T21:00:54+00:00",
+  "generated_at": "2026-11-30T22:20:11+00:00",
   "manifest_version": 1,
   "summary": {
     "all": {
       "machines_evaluated": 43,
       "axes_evaluated": 77,
-      "x_mape_pct": 9.29,
-      "y_mape_pct": 7.46,
-      "overall_mape_pct": 8.31,
-      "x_mean_signed_error_pct": 0.13,
-      "y_mean_signed_error_pct": 1.72,
-      "max_abs_error_pct": 44.11,
-      "within_10pct": 48,
-      "within_15pct": 62,
+      "x_mape_pct": 9.13,
+      "y_mape_pct": 7.35,
+      "overall_mape_pct": 8.18,
+      "x_mean_signed_error_pct": 0.4,
+      "y_mean_signed_error_pct": 2.11,
+      "max_abs_error_pct": 44.78,
+      "within_10pct": 49,
+      "within_15pct": 63,
       "within_20pct": 72
     },
     "tier1": {
       "machines_evaluated": 38,
       "axes_evaluated": 67,
-      "x_mape_pct": 7.99,
-      "y_mape_pct": 6.55,
-      "overall_mape_pct": 7.22,
-      "x_mean_signed_error_pct": -0.87,
-      "y_mean_signed_error_pct": 1.45,
+      "x_mape_pct": 7.81,
+      "y_mape_pct": 6.4,
+      "overall_mape_pct": 7.05,
+      "x_mean_signed_error_pct": -0.56,
+      "y_mean_signed_error_pct": 1.88,
       "max_abs_error_pct": 26.34,
-      "within_10pct": 45,
-      "within_15pct": 57,
+      "within_10pct": 46,
+      "within_15pct": 58,
       "within_20pct": 64
     },
     "tier2": {
       "machines_evaluated": 5,
       "axes_evaluated": 10,
       "x_mape_pct": 17.33,
-      "y_mape_pct": 14.03,
-      "overall_mape_pct": 15.68,
+      "y_mape_pct": 14.16,
+      "overall_mape_pct": 15.75,
       "x_mean_signed_error_pct": 6.3,
-      "y_mean_signed_error_pct": 3.62,
-      "max_abs_error_pct": 44.11,
+      "y_mean_signed_error_pct": 3.75,
+      "max_abs_error_pct": 44.78,
       "within_10pct": 3,
       "within_15pct": 5,
       "within_20pct": 8
@@ -66,11 +66,11 @@
         "machines_evaluated": 5,
         "axes_evaluated": 10,
         "x_mape_pct": 17.33,
-        "y_mape_pct": 14.03,
-        "overall_mape_pct": 15.68,
+        "y_mape_pct": 14.16,
+        "overall_mape_pct": 15.75,
         "x_mean_signed_error_pct": 6.3,
-        "y_mean_signed_error_pct": 3.62,
-        "max_abs_error_pct": 44.11,
+        "y_mean_signed_error_pct": 3.75,
+        "max_abs_error_pct": 44.78,
         "within_10pct": 3,
         "within_15pct": 5,
         "within_20pct": 8
@@ -78,11 +78,11 @@
       "discord_report": {
         "machines_evaluated": 15,
         "axes_evaluated": 26,
-        "x_mape_pct": 7.6,
-        "y_mape_pct": 7.26,
-        "overall_mape_pct": 7.43,
-        "x_mean_signed_error_pct": 2.88,
-        "y_mean_signed_error_pct": 5.32,
+        "x_mape_pct": 7.59,
+        "y_mape_pct": 7.43,
+        "overall_mape_pct": 7.51,
+        "x_mean_signed_error_pct": 2.93,
+        "y_mean_signed_error_pct": 5.49,
         "max_abs_error_pct": 22.17,
         "within_10pct": 17,
         "within_15pct": 22,
@@ -92,10 +92,10 @@
         "machines_evaluated": 9,
         "axes_evaluated": 13,
         "x_mape_pct": 4.8,
-        "y_mape_pct": 2.36,
-        "overall_mape_pct": 3.11,
+        "y_mape_pct": 2.35,
+        "overall_mape_pct": 3.1,
         "x_mean_signed_error_pct": -1.73,
-        "y_mean_signed_error_pct": 1.66,
+        "y_mean_signed_error_pct": 2.31,
         "max_abs_error_pct": 8.41,
         "within_10pct": 13,
         "within_15pct": 13,
@@ -104,14 +104,14 @@
       "printer_cfg": {
         "machines_evaluated": 10,
         "axes_evaluated": 20,
-        "x_mape_pct": 10.37,
-        "y_mape_pct": 10.18,
-        "overall_mape_pct": 10.28,
-        "x_mean_signed_error_pct": -3.14,
-        "y_mean_signed_error_pct": -2.32,
+        "x_mape_pct": 9.71,
+        "y_mape_pct": 10.2,
+        "overall_mape_pct": 9.95,
+        "x_mean_signed_error_pct": -2.38,
+        "y_mean_signed_error_pct": -2.33,
         "max_abs_error_pct": 26.34,
         "within_10pct": 10,
-        "within_15pct": 14,
+        "within_15pct": 15,
         "within_20pct": 18
       },
       "raw_csv": {
@@ -130,13 +130,13 @@
       "shaketune_graph": {
         "machines_evaluated": 3,
         "axes_evaluated": 6,
-        "x_mape_pct": 8.08,
-        "y_mape_pct": 4.47,
-        "overall_mape_pct": 6.27,
-        "x_mean_signed_error_pct": -8.08,
-        "y_mean_signed_error_pct": -4.47,
+        "x_mape_pct": 8.43,
+        "y_mape_pct": 1.97,
+        "overall_mape_pct": 5.2,
+        "x_mean_signed_error_pct": -7.63,
+        "y_mean_signed_error_pct": -1.97,
         "max_abs_error_pct": 13.56,
-        "within_10pct": 3,
+        "within_10pct": 4,
         "within_15pct": 6,
         "within_20pct": 6
       }
@@ -144,19 +144,19 @@
     "fits": {
       "fits_evaluated": 44,
       "fits_capped_skipped": 4,
-      "fit_mape_pct": 7.46,
+      "fit_mape_pct": 7.29,
       "fit_mape_by_shaper_pct": {
         "2HUMP_EI": 18.09,
         "3HUMP_EI": 33.94,
-        "EI": 2.82,
-        "MZV": 4.04,
-        "ZV": 5.67
+        "EI": 3.09,
+        "MZV": 3.63,
+        "ZV": 5.5
       }
     },
     "type_agreement": {
       "klipper_pre_2025_10": {
         "axes": 10,
-        "matching": 7
+        "matching": 8
       }
     },
     "type_agreement_all_rows": {
@@ -164,16 +164,16 @@
       "recommended_axes": 10,
       "own_rule": {
         "axes": 74,
-        "matching": 46
+        "matching": 62
       },
       "by_firmware": {
         "klipper": {
           "axes": 74,
-          "matching": 63
+          "matching": 64
         },
         "klipper_legacy": {
           "axes": 74,
-          "matching": 36
+          "matching": 61
         },
         "kalico": {
           "axes": 74,
@@ -183,7 +183,7 @@
       "by_pick_rule": {
         "klipper_pre_2025_10": {
           "axes": 34,
-          "matching": 15
+          "matching": 30
         },
         "unknown": {
           "axes": 34,
@@ -191,7 +191,7 @@
         },
         "klipper_unknown": {
           "axes": 4,
-          "matching": 3
+          "matching": 4
         },
         "kalico": {
           "axes": 2,
@@ -200,12 +200,12 @@
       },
       "via_shaketune": {
         "axes": 15,
-        "matching": 10
+        "matching": 13
       }
     },
     "sweeps_evaluated": 19,
     "sweeps_direction_match": 19,
-    "sweeps_ratio_mape_pct": 3.26
+    "sweeps_ratio_mape_pct": 3.31
   },
   "machines": [
     {
@@ -287,16 +287,16 @@
       "y_shaper": "MZV",
       "matched_y_shaper": "MZV",
       "measured_y_hz": 34.4,
-      "predicted_y_hz": 38.42,
+      "predicted_y_hz": 38.63,
       "predicted_y_eff_hz": 36.91,
-      "y_error_pct": 11.7,
+      "y_error_pct": 12.3,
       "measured_xy_ratio": 1.61,
-      "predicted_xy_ratio": 1.433,
-      "predicted_rec_x": "ZV@53.3",
-      "predicted_rec_y": "MZV@38.4",
-      "predicted_max_accel_mm_s2": 4300.0,
+      "predicted_xy_ratio": 1.426,
+      "predicted_rec_x": "MZV@55.1",
+      "predicted_rec_y": "MZV@38.6",
+      "predicted_max_accel_mm_s2": 4400.0,
       "x_recommended": null,
-      "predicted_x_recommended": "ZV",
+      "predicted_x_recommended": "MZV",
       "x_type_match": null,
       "x_fit_errors_pct": null,
       "x_capped_fits": null,
@@ -314,7 +314,7 @@
       "x_type_label": "MZV",
       "predicted_x_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       },
       "y_type_label": "MZV",
@@ -428,7 +428,7 @@
       "y_type_label": "MZV",
       "predicted_y_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       }
     },
@@ -511,31 +511,31 @@
       "y_shaper": "MZV",
       "matched_y_shaper": "MZV",
       "measured_y_hz": 87.8,
-      "predicted_y_hz": 76.36,
+      "predicted_y_hz": 82.95,
       "predicted_y_eff_hz": 78.92,
-      "y_error_pct": -13.03,
+      "y_error_pct": -5.53,
       "measured_xy_ratio": 1.474,
-      "predicted_xy_ratio": 1.516,
+      "predicted_xy_ratio": 1.396,
       "predicted_rec_x": "MZV@115.8",
-      "predicted_rec_y": "EI@95.4",
-      "predicted_max_accel_mm_s2": 16900.0,
+      "predicted_rec_y": "MZV@82.9",
+      "predicted_max_accel_mm_s2": 20300.0,
       "x_recommended": null,
       "predicted_x_recommended": "MZV",
       "x_type_match": null,
       "x_fit_errors_pct": {
         "MZV": -10.53,
-        "ZV": -16.39
+        "ZV": -15.66
       },
       "x_capped_fits": null,
       "measured_x_peak_hz": 127.2,
       "predicted_x_peak_hz": 111.0,
       "x_peak_error_pct": -12.74,
       "y_recommended": null,
-      "predicted_y_recommended": "EI",
+      "predicted_y_recommended": "MZV",
       "y_type_match": null,
       "y_fit_errors_pct": {
-        "MZV": -13.03,
-        "ZV": -17.76
+        "MZV": -5.53,
+        "ZV": -16.8
       },
       "y_capped_fits": null,
       "measured_y_peak_hz": 85.3,
@@ -549,9 +549,9 @@
       },
       "y_type_label": "MZV",
       "predicted_y_recommended_by_firmware": {
-        "klipper": "EI",
+        "klipper": "MZV",
         "klipper_legacy": "MZV",
-        "kalico": "SMOOTH_EI"
+        "kalico": "SMOOTH_MZV"
       }
     },
     {
@@ -580,11 +580,11 @@
       "y_error_pct": -0.2,
       "measured_xy_ratio": 1.52,
       "predicted_xy_ratio": 1.435,
-      "predicted_rec_x": "ZV@161.9",
-      "predicted_rec_y": "ZV@112.7",
-      "predicted_max_accel_mm_s2": 21800.0,
+      "predicted_rec_x": "MZV@168.1",
+      "predicted_rec_y": "MZV@117.2",
+      "predicted_max_accel_mm_s2": 21900.0,
       "x_recommended": null,
-      "predicted_x_recommended": "ZV",
+      "predicted_x_recommended": "MZV",
       "x_type_match": null,
       "x_fit_errors_pct": null,
       "x_capped_fits": [
@@ -595,10 +595,10 @@
       "predicted_x_peak_hz": 161.0,
       "x_peak_error_pct": null,
       "y_recommended": null,
-      "predicted_y_recommended": "ZV",
+      "predicted_y_recommended": "MZV",
       "y_type_match": null,
       "y_fit_errors_pct": {
-        "ZV": -1.47,
+        "ZV": 0.48,
         "MZV": -0.2
       },
       "y_capped_fits": null,
@@ -608,13 +608,13 @@
       "x_type_label": "MZV",
       "predicted_x_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       },
       "y_type_label": "MZV",
       "predicted_y_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       }
     },
@@ -644,14 +644,14 @@
       "y_error_pct": 2.04,
       "measured_xy_ratio": 1.511,
       "predicted_xy_ratio": 1.481,
-      "predicted_rec_x": "ZV@123.1",
-      "predicted_rec_y": "ZV@83.1",
-      "predicted_max_accel_mm_s2": 4300.0,
+      "predicted_rec_x": "MZV@127.8",
+      "predicted_rec_y": "MZV@86.3",
+      "predicted_max_accel_mm_s2": 5600.0,
       "x_recommended": null,
-      "predicted_x_recommended": "ZV",
+      "predicted_x_recommended": "MZV",
       "x_type_match": null,
       "x_fit_errors_pct": {
-        "ZV": -4.59,
+        "ZV": -2.85,
         "MZV": 0.02
       },
       "x_capped_fits": null,
@@ -659,10 +659,10 @@
       "predicted_x_peak_hz": 123.0,
       "x_peak_error_pct": null,
       "y_recommended": null,
-      "predicted_y_recommended": "ZV",
+      "predicted_y_recommended": "MZV",
       "y_type_match": null,
       "y_fit_errors_pct": {
-        "ZV": -0.06,
+        "ZV": 1.38,
         "MZV": 2.04
       },
       "y_capped_fits": null,
@@ -672,13 +672,13 @@
       "x_type_label": "MZV",
       "predicted_x_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       },
       "y_type_label": "MZV",
       "predicted_y_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       }
     },
@@ -709,8 +709,8 @@
       "measured_xy_ratio": null,
       "predicted_xy_ratio": 1.278,
       "predicted_rec_x": "MZV@134.0",
-      "predicted_rec_y": "ZV@97.1",
-      "predicted_max_accel_mm_s2": 11500.0,
+      "predicted_rec_y": "MZV@100.8",
+      "predicted_max_accel_mm_s2": 12300.0,
       "x_recommended": null,
       "predicted_x_recommended": "MZV",
       "x_type_match": null,
@@ -720,10 +720,10 @@
       "predicted_x_peak_hz": 129.0,
       "x_peak_error_pct": null,
       "y_recommended": null,
-      "predicted_y_recommended": "ZV",
+      "predicted_y_recommended": "MZV",
       "y_type_match": null,
       "y_fit_errors_pct": {
-        "ZV": -0.32,
+        "ZV": 1.2,
         "MZV": 2.03
       },
       "y_capped_fits": null,
@@ -735,7 +735,7 @@
       "y_type_label": "MZV",
       "predicted_y_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       }
     },
@@ -766,8 +766,8 @@
       "measured_xy_ratio": null,
       "predicted_xy_ratio": 1.384,
       "predicted_rec_x": "ZV@164.3",
-      "predicted_rec_y": "ZV@114.0",
-      "predicted_max_accel_mm_s2": 22700.0,
+      "predicted_rec_y": "MZV@118.2",
+      "predicted_max_accel_mm_s2": 22600.0,
       "x_recommended": null,
       "predicted_x_recommended": "ZV",
       "x_type_match": null,
@@ -777,10 +777,10 @@
       "predicted_x_peak_hz": 164.0,
       "x_peak_error_pct": null,
       "y_recommended": null,
-      "predicted_y_recommended": "ZV",
+      "predicted_y_recommended": "MZV",
       "y_type_match": null,
       "y_fit_errors_pct": {
-        "ZV": 2.11,
+        "ZV": 3.9,
         "MZV": 2.25
       },
       "y_capped_fits": null,
@@ -792,7 +792,7 @@
       "y_type_label": "MZV",
       "predicted_y_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       }
     },
@@ -823,8 +823,8 @@
       "measured_xy_ratio": 1.403,
       "predicted_xy_ratio": 1.273,
       "predicted_rec_x": "MZV@175.9",
-      "predicted_rec_y": "MZV@139.0",
-      "predicted_max_accel_mm_s2": 56900.0,
+      "predicted_rec_y": "MZV@143.6",
+      "predicted_max_accel_mm_s2": 60800.0,
       "x_recommended": null,
       "predicted_x_recommended": "MZV",
       "x_type_match": null,
@@ -850,7 +850,7 @@
       "y_type_label": "MZV",
       "predicted_y_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       }
     },
@@ -880,9 +880,9 @@
       "y_error_pct": 5.01,
       "measured_xy_ratio": 1.367,
       "predicted_xy_ratio": 1.3,
-      "predicted_rec_x": "MZV@137.7",
-      "predicted_rec_y": "MZV@106.6",
-      "predicted_max_accel_mm_s2": 30200.0,
+      "predicted_rec_x": "MZV@142.0",
+      "predicted_rec_y": "MZV@109.2",
+      "predicted_max_accel_mm_s2": 32100.0,
       "x_recommended": null,
       "predicted_x_recommended": "MZV",
       "x_type_match": null,
@@ -902,13 +902,13 @@
       "x_type_label": "MZV",
       "predicted_x_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       },
       "y_type_label": "MZV",
       "predicted_y_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       }
     },
@@ -927,9 +927,9 @@
       "x_shaper": "ZV",
       "matched_x_shaper": "ZV",
       "measured_x_hz": 118.0,
-      "predicted_x_hz": 99.33,
+      "predicted_x_hz": 99.83,
       "predicted_x_eff_hz": 97.63,
-      "x_error_pct": -15.82,
+      "x_error_pct": -15.4,
       "y_shaper": "MZV",
       "matched_y_shaper": "MZV",
       "measured_y_hz": 77.0,
@@ -937,7 +937,7 @@
       "predicted_y_eff_hz": 67.71,
       "y_error_pct": -8.48,
       "measured_xy_ratio": 1.532,
-      "predicted_xy_ratio": 1.409,
+      "predicted_xy_ratio": 1.417,
       "predicted_rec_x": "MZV@102.3",
       "predicted_rec_y": "MZV@70.5",
       "predicted_max_accel_mm_s2": 14600.0,
@@ -1054,7 +1054,7 @@
       "y_error_pct": -13.82,
       "measured_xy_ratio": 1.319,
       "predicted_xy_ratio": 1.441,
-      "predicted_rec_x": "MZV@79.2",
+      "predicted_rec_x": "MZV@78.2",
       "predicted_rec_y": "MZV@54.3",
       "predicted_max_accel_mm_s2": 8700.0,
       "x_recommended": null,
@@ -1076,7 +1076,7 @@
       "x_type_label": "MZV",
       "predicted_x_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       },
       "y_type_label": "MZV",
@@ -1171,13 +1171,13 @@
       "measured_xy_ratio": 1.499,
       "predicted_xy_ratio": 1.467,
       "predicted_rec_x": "MZV@106.5",
-      "predicted_rec_y": "ZV@69.9",
-      "predicted_max_accel_mm_s2": 19100.0,
+      "predicted_rec_y": "MZV@72.6",
+      "predicted_max_accel_mm_s2": 15500.0,
       "x_recommended": null,
       "predicted_x_recommended": "MZV",
       "x_type_match": null,
       "x_fit_errors_pct": {
-        "ZV": 8.51,
+        "ZV": 9.78,
         "MZV": 6.13
       },
       "x_capped_fits": null,
@@ -1185,10 +1185,10 @@
       "predicted_x_peak_hz": 102.0,
       "x_peak_error_pct": null,
       "y_recommended": null,
-      "predicted_y_recommended": "ZV",
+      "predicted_y_recommended": "MZV",
       "y_type_match": null,
       "y_fit_errors_pct": {
-        "ZV": 7.58,
+        "ZV": 9.44,
         "MZV": 8.41
       },
       "y_capped_fits": null,
@@ -1204,7 +1204,7 @@
       "y_type_label": "MZV",
       "predicted_y_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       }
     },
@@ -1229,11 +1229,11 @@
       "y_shaper": "ZV",
       "matched_y_shaper": "ZV",
       "measured_y_hz": 122.0,
-      "predicted_y_hz": 128.42,
+      "predicted_y_hz": 129.9,
       "predicted_y_eff_hz": 126.37,
-      "y_error_pct": 5.26,
+      "y_error_pct": 6.48,
       "measured_xy_ratio": 1.525,
-      "predicted_xy_ratio": 1.371,
+      "predicted_xy_ratio": 1.356,
       "predicted_rec_x": "KALICO_SMOOTH_MZV@176.0",
       "predicted_rec_y": "KALICO_SMOOTH_MZV@125.2",
       "predicted_max_accel_mm_s2": 26700.0,
@@ -1262,7 +1262,7 @@
       "y_type_label": "ZV",
       "predicted_y_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       }
     },
@@ -1314,7 +1314,7 @@
       "x_type_label": "MZV",
       "predicted_x_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       },
       "y_type_label": "MZV",
@@ -1339,20 +1339,20 @@
       "x_shaper": "MZV",
       "matched_x_shaper": "MZV",
       "measured_x_hz": 89.4,
-      "predicted_x_hz": 100.65,
+      "predicted_x_hz": 100.9,
       "predicted_x_eff_hz": 96.13,
-      "x_error_pct": 12.58,
+      "x_error_pct": 12.86,
       "y_shaper": "MZV",
       "matched_y_shaper": "MZV",
       "measured_y_hz": 65.0,
-      "predicted_y_hz": 76.83,
+      "predicted_y_hz": 77.07,
       "predicted_y_eff_hz": 73.32,
-      "y_error_pct": 18.19,
+      "y_error_pct": 18.57,
       "measured_xy_ratio": 1.375,
-      "predicted_xy_ratio": 1.31,
-      "predicted_rec_x": "MZV@100.6",
-      "predicted_rec_y": "MZV@76.8",
-      "predicted_max_accel_mm_s2": 17400.0,
+      "predicted_xy_ratio": 1.309,
+      "predicted_rec_x": "MZV@100.9",
+      "predicted_rec_y": "MZV@77.1",
+      "predicted_max_accel_mm_s2": 17500.0,
       "x_recommended": null,
       "predicted_x_recommended": "MZV",
       "x_type_match": null,
@@ -1403,14 +1403,14 @@
       "y_shaper": "EI",
       "matched_y_shaper": "EI",
       "measured_y_hz": 54.4,
-      "predicted_y_hz": 54.11,
+      "predicted_y_hz": 54.04,
       "predicted_y_eff_hz": 43.5,
-      "y_error_pct": -0.54,
+      "y_error_pct": -0.66,
       "measured_xy_ratio": 1.879,
-      "predicted_xy_ratio": 1.553,
-      "predicted_rec_x": "MZV@69.8",
+      "predicted_xy_ratio": 1.555,
+      "predicted_rec_x": "MZV@70.3",
       "predicted_rec_y": "MZV@45.3",
-      "predicted_max_accel_mm_s2": 6100.0,
+      "predicted_max_accel_mm_s2": 6000.0,
       "x_recommended": null,
       "predicted_x_recommended": "MZV",
       "x_type_match": null,
@@ -1425,7 +1425,7 @@
       "y_fit_errors_pct": null,
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
-      "predicted_y_peak_hz": 43.0,
+      "predicted_y_peak_hz": 44.0,
       "y_peak_error_pct": null,
       "x_type_label": "EI",
       "predicted_x_recommended_by_firmware": {
@@ -1436,7 +1436,7 @@
       "y_type_label": "EI",
       "predicted_y_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       }
     },
@@ -1455,9 +1455,9 @@
       "x_shaper": "MZV",
       "matched_x_shaper": "MZV",
       "measured_x_hz": 49.6,
-      "predicted_x_hz": 49.53,
+      "predicted_x_hz": 50.2,
       "predicted_x_eff_hz": 48.38,
-      "x_error_pct": -0.14,
+      "x_error_pct": 1.21,
       "y_shaper": "MZV",
       "matched_y_shaper": "MZV",
       "measured_y_hz": 39.0,
@@ -1465,16 +1465,16 @@
       "predicted_y_eff_hz": 37.65,
       "y_error_pct": -0.01,
       "measured_xy_ratio": 1.272,
-      "predicted_xy_ratio": 1.27,
-      "predicted_rec_x": "MZV@49.5",
+      "predicted_xy_ratio": 1.287,
+      "predicted_rec_x": "MZV@50.2",
       "predicted_rec_y": "MZV@39.0",
       "predicted_max_accel_mm_s2": 4500.0,
       "x_recommended": "MZV",
       "predicted_x_recommended": "MZV",
       "x_type_match": true,
       "x_fit_errors_pct": {
-        "ZV": -0.55,
-        "MZV": -0.14,
+        "ZV": -0.71,
+        "MZV": 1.21,
         "EI": 0.66,
         "2HUMP_EI": -1.4,
         "3HUMP_EI": -3.39
@@ -1531,15 +1531,15 @@
       "measured_xy_ratio": 1.406,
       "predicted_xy_ratio": 1.22,
       "predicted_rec_x": "MZV@56.9",
-      "predicted_rec_y": "ZV@44.9",
-      "predicted_max_accel_mm_s2": 7900.0,
+      "predicted_rec_y": "MZV@46.6",
+      "predicted_max_accel_mm_s2": 6400.0,
       "x_recommended": "MZV",
       "predicted_x_recommended": "MZV",
       "x_type_match": true,
       "x_fit_errors_pct": {
-        "ZV": -14.86,
+        "ZV": -13.36,
         "MZV": -13.56,
-        "EI": -9.81,
+        "EI": -11.41,
         "2HUMP_EI": 48.03,
         "3HUMP_EI": 91.11
       },
@@ -1548,10 +1548,10 @@
       "predicted_x_peak_hz": 55.0,
       "x_peak_error_pct": -15.25,
       "y_recommended": "MZV",
-      "predicted_y_recommended": "ZV",
-      "y_type_match": false,
+      "predicted_y_recommended": "MZV",
+      "y_type_match": true,
       "y_fit_errors_pct": {
-        "ZV": -8.73,
+        "ZV": -6.25,
         "MZV": -0.37,
         "EI": -1.52,
         "2HUMP_EI": -4.83,
@@ -1570,7 +1570,7 @@
       "y_type_label": "MZV",
       "predicted_y_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       }
     },
@@ -1589,9 +1589,9 @@
       "x_shaper": "MZV",
       "matched_x_shaper": "MZV",
       "measured_x_hz": 44.2,
-      "predicted_x_hz": 53.81,
+      "predicted_x_hz": 54.06,
       "predicted_x_eff_hz": 51.94,
-      "x_error_pct": 21.73,
+      "x_error_pct": 22.3,
       "y_shaper": "MZV",
       "matched_y_shaper": "MZV",
       "measured_y_hz": 29.8,
@@ -1599,10 +1599,10 @@
       "predicted_y_eff_hz": 36.11,
       "y_error_pct": 26.34,
       "measured_xy_ratio": 1.483,
-      "predicted_xy_ratio": 1.429,
-      "predicted_rec_x": "MZV@53.8",
-      "predicted_rec_y": "ZV@36.3",
-      "predicted_max_accel_mm_s2": 5000.0,
+      "predicted_xy_ratio": 1.436,
+      "predicted_rec_x": "MZV@54.1",
+      "predicted_rec_y": "MZV@37.6",
+      "predicted_max_accel_mm_s2": 4200.0,
       "x_recommended": null,
       "predicted_x_recommended": "MZV",
       "x_type_match": null,
@@ -1612,7 +1612,7 @@
       "predicted_x_peak_hz": 52.0,
       "x_peak_error_pct": null,
       "y_recommended": null,
-      "predicted_y_recommended": "ZV",
+      "predicted_y_recommended": "MZV",
       "y_type_match": null,
       "y_fit_errors_pct": null,
       "y_capped_fits": null,
@@ -1628,8 +1628,8 @@
       "y_type_label": "MZV",
       "predicted_y_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
-        "kalico": "SMOOTH_ZV"
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
       }
     },
     {
@@ -1701,9 +1701,9 @@
       "x_shaper": "MZV",
       "matched_x_shaper": "MZV",
       "measured_x_hz": 55.4,
-      "predicted_x_hz": 53.81,
+      "predicted_x_hz": 54.05,
       "predicted_x_eff_hz": 51.71,
-      "x_error_pct": -2.88,
+      "x_error_pct": -2.44,
       "y_shaper": "MZV",
       "matched_y_shaper": "MZV",
       "measured_y_hz": 38.0,
@@ -1711,8 +1711,8 @@
       "predicted_y_eff_hz": 38.3,
       "y_error_pct": 5.13,
       "measured_xy_ratio": 1.458,
-      "predicted_xy_ratio": 1.347,
-      "predicted_rec_x": "MZV@53.8",
+      "predicted_xy_ratio": 1.353,
+      "predicted_rec_x": "MZV@54.0",
       "predicted_rec_y": "MZV@40.0",
       "predicted_max_accel_mm_s2": 4700.0,
       "x_recommended": null,
@@ -1740,7 +1740,7 @@
       "y_type_label": "MZV",
       "predicted_y_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       }
     },
@@ -1759,9 +1759,9 @@
       "x_shaper": "MZV",
       "matched_x_shaper": "MZV",
       "measured_x_hz": 62.2,
-      "predicted_x_hz": 52.72,
+      "predicted_x_hz": 55.82,
       "predicted_x_eff_hz": 53.67,
-      "x_error_pct": -15.24,
+      "x_error_pct": -10.26,
       "y_shaper": "MZV",
       "matched_y_shaper": "MZV",
       "measured_y_hz": 45.0,
@@ -1769,10 +1769,10 @@
       "predicted_y_eff_hz": 36.87,
       "y_error_pct": -14.52,
       "measured_xy_ratio": 1.382,
-      "predicted_xy_ratio": 1.371,
-      "predicted_rec_x": "MZV@52.7",
-      "predicted_rec_y": "ZV@37.2",
-      "predicted_max_accel_mm_s2": 5300.0,
+      "predicted_xy_ratio": 1.451,
+      "predicted_rec_x": "MZV@55.8",
+      "predicted_rec_y": "MZV@38.5",
+      "predicted_max_accel_mm_s2": 4400.0,
       "x_recommended": null,
       "predicted_x_recommended": "MZV",
       "x_type_match": null,
@@ -1782,7 +1782,7 @@
       "predicted_x_peak_hz": 54.0,
       "x_peak_error_pct": null,
       "y_recommended": null,
-      "predicted_y_recommended": "ZV",
+      "predicted_y_recommended": "MZV",
       "y_type_match": null,
       "y_fit_errors_pct": null,
       "y_capped_fits": null,
@@ -1798,7 +1798,7 @@
       "y_type_label": "MZV",
       "predicted_y_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       }
     },
@@ -1886,11 +1886,11 @@
       "y_error_pct": 12.69,
       "measured_xy_ratio": 1.492,
       "predicted_xy_ratio": 1.493,
-      "predicted_rec_x": "ZV@83.6",
+      "predicted_rec_x": "MZV@86.8",
       "predicted_rec_y": "MZV@58.1",
       "predicted_max_accel_mm_s2": 10000.0,
       "x_recommended": null,
-      "predicted_x_recommended": "ZV",
+      "predicted_x_recommended": "MZV",
       "x_type_match": null,
       "x_fit_errors_pct": null,
       "x_capped_fits": null,
@@ -1908,7 +1908,7 @@
       "x_type_label": "MZV",
       "predicted_x_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       },
       "y_type_label": "MZV",
@@ -1933,9 +1933,9 @@
       "x_shaper": "ZV",
       "matched_x_shaper": "ZV",
       "measured_x_hz": 73.0,
-      "predicted_x_hz": 67.56,
+      "predicted_x_hz": 68.8,
       "predicted_x_eff_hz": 67.24,
-      "x_error_pct": -7.45,
+      "x_error_pct": -5.75,
       "y_shaper": "MZV",
       "matched_y_shaper": "MZV",
       "measured_y_hz": 40.6,
@@ -1943,21 +1943,21 @@
       "predicted_y_eff_hz": 39.08,
       "y_error_pct": 0.31,
       "measured_xy_ratio": 1.798,
-      "predicted_xy_ratio": 1.659,
-      "predicted_rec_x": "ZV@67.6",
-      "predicted_rec_y": "ZV@39.2",
-      "predicted_max_accel_mm_s2": 6000.0,
+      "predicted_xy_ratio": 1.689,
+      "predicted_rec_x": "MZV@70.3",
+      "predicted_rec_y": "MZV@40.7",
+      "predicted_max_accel_mm_s2": 4900.0,
       "x_recommended": "ZV",
-      "predicted_x_recommended": "ZV",
-      "x_type_match": true,
+      "predicted_x_recommended": "MZV",
+      "x_type_match": false,
       "x_fit_errors_pct": null,
       "x_capped_fits": null,
       "measured_x_peak_hz": null,
       "predicted_x_peak_hz": 67.0,
       "x_peak_error_pct": null,
       "y_recommended": "MZV",
-      "predicted_y_recommended": "ZV",
-      "y_type_match": false,
+      "predicted_y_recommended": "MZV",
+      "y_type_match": true,
       "y_fit_errors_pct": null,
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
@@ -1966,13 +1966,13 @@
       "x_type_label": "ZV",
       "predicted_x_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       },
       "y_type_label": "MZV",
       "predicted_y_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       }
     },
@@ -2002,11 +2002,11 @@
       "y_error_pct": 1.38,
       "measured_xy_ratio": 1.271,
       "predicted_xy_ratio": 1.399,
-      "predicted_rec_x": "ZV@151.4",
-      "predicted_rec_y": "ZV@108.1",
-      "predicted_max_accel_mm_s2": 45600.0,
+      "predicted_rec_x": "MZV@157.1",
+      "predicted_rec_y": "MZV@112.3",
+      "predicted_max_accel_mm_s2": 37200.0,
       "x_recommended": null,
-      "predicted_x_recommended": "ZV",
+      "predicted_x_recommended": "MZV",
       "x_type_match": null,
       "x_fit_errors_pct": null,
       "x_capped_fits": null,
@@ -2014,7 +2014,7 @@
       "predicted_x_peak_hz": 151.0,
       "x_peak_error_pct": null,
       "y_recommended": null,
-      "predicted_y_recommended": "ZV",
+      "predicted_y_recommended": "MZV",
       "y_type_match": null,
       "y_fit_errors_pct": null,
       "y_capped_fits": null,
@@ -2024,13 +2024,13 @@
       "x_type_label": "MZV",
       "predicted_x_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       },
       "y_type_label": "MZV",
       "predicted_y_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       }
     },
@@ -2061,8 +2061,8 @@
       "measured_xy_ratio": 1.552,
       "predicted_xy_ratio": 1.432,
       "predicted_rec_x": "ZV@162.7",
-      "predicted_rec_y": "ZV@113.7",
-      "predicted_max_accel_mm_s2": 22500.0,
+      "predicted_rec_y": "MZV@117.9",
+      "predicted_max_accel_mm_s2": 22400.0,
       "x_recommended": null,
       "predicted_x_recommended": "ZV",
       "x_type_match": null,
@@ -2075,10 +2075,10 @@
       "predicted_x_peak_hz": 162.0,
       "x_peak_error_pct": null,
       "y_recommended": null,
-      "predicted_y_recommended": "ZV",
+      "predicted_y_recommended": "MZV",
       "y_type_match": null,
       "y_fit_errors_pct": {
-        "ZV": -1.97,
+        "ZV": -0.47,
         "MZV": 0.47
       },
       "y_capped_fits": null,
@@ -2094,7 +2094,7 @@
       "y_type_label": "MZV",
       "predicted_y_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       }
     },
@@ -2119,14 +2119,14 @@
       "y_shaper": "ZV",
       "matched_y_shaper": "ZV",
       "measured_y_hz": 113.8,
-      "predicted_y_hz": 112.72,
+      "predicted_y_hz": 114.95,
       "predicted_y_eff_hz": 112.38,
-      "y_error_pct": -0.95,
+      "y_error_pct": 1.01,
       "measured_xy_ratio": null,
-      "predicted_xy_ratio": 1.431,
-      "predicted_rec_x": "MZV@160.1",
-      "predicted_rec_y": "MZV@112.3",
-      "predicted_max_accel_mm_s2": 18800.0,
+      "predicted_xy_ratio": 1.403,
+      "predicted_rec_x": "MZV@168.3",
+      "predicted_rec_y": "MZV@117.7",
+      "predicted_max_accel_mm_s2": 22200.0,
       "x_recommended": null,
       "predicted_x_recommended": "MZV",
       "x_type_match": null,
@@ -2139,8 +2139,8 @@
       "predicted_y_recommended": "MZV",
       "y_type_match": null,
       "y_fit_errors_pct": {
-        "ZV": -0.95,
-        "MZV": -0.84,
+        "ZV": 1.01,
+        "MZV": -0.63,
         "EI": -0.58
       },
       "y_capped_fits": null,
@@ -2152,7 +2152,7 @@
       "y_type_label": "ZV",
       "predicted_y_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       }
     },
@@ -2177,14 +2177,14 @@
       "y_shaper": "ZV",
       "matched_y_shaper": "ZV",
       "measured_y_hz": 119.4,
-      "predicted_y_hz": 122.83,
+      "predicted_y_hz": 125.06,
       "predicted_y_eff_hz": 122.4,
-      "y_error_pct": 2.88,
+      "y_error_pct": 4.74,
       "measured_xy_ratio": null,
-      "predicted_xy_ratio": 1.385,
+      "predicted_xy_ratio": 1.361,
       "predicted_rec_x": "MZV@168.8",
-      "predicted_rec_y": "MZV@122.1",
-      "predicted_max_accel_mm_s2": 25200.0,
+      "predicted_rec_y": "MZV@128.0",
+      "predicted_max_accel_mm_s2": 29400.0,
       "x_recommended": null,
       "predicted_x_recommended": "MZV",
       "x_type_match": null,
@@ -2197,8 +2197,8 @@
       "predicted_y_recommended": "MZV",
       "y_type_match": null,
       "y_fit_errors_pct": {
-        "ZV": 2.88,
-        "MZV": 3.22,
+        "ZV": 4.74,
+        "MZV": 3.42,
         "EI": 3.13
       },
       "y_capped_fits": null,
@@ -2210,7 +2210,7 @@
       "y_type_label": "ZV",
       "predicted_y_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       }
     },
@@ -2235,14 +2235,14 @@
       "y_shaper": "ZV",
       "matched_y_shaper": "ZV",
       "measured_y_hz": 110.6,
-      "predicted_y_hz": 108.39,
+      "predicted_y_hz": 110.6,
       "predicted_y_eff_hz": 108.1,
-      "y_error_pct": -2.0,
+      "y_error_pct": 0.0,
       "measured_xy_ratio": null,
-      "predicted_xy_ratio": 1.446,
-      "predicted_rec_x": "MZV@155.7",
-      "predicted_rec_y": "MZV@108.2",
-      "predicted_max_accel_mm_s2": 16400.0,
+      "predicted_xy_ratio": 1.417,
+      "predicted_rec_x": "MZV@163.7",
+      "predicted_rec_y": "MZV@113.1",
+      "predicted_max_accel_mm_s2": 19300.0,
       "x_recommended": null,
       "predicted_x_recommended": "MZV",
       "x_type_match": null,
@@ -2255,7 +2255,7 @@
       "predicted_y_recommended": "MZV",
       "y_type_match": null,
       "y_fit_errors_pct": {
-        "ZV": -2.0,
+        "ZV": 0.0,
         "MZV": -1.34,
         "EI": -1.23
       },
@@ -2268,7 +2268,7 @@
       "y_type_label": "ZV",
       "predicted_y_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       }
     },
@@ -2298,9 +2298,9 @@
       "y_error_pct": 1.77,
       "measured_xy_ratio": 0.981,
       "predicted_xy_ratio": 1.178,
-      "predicted_rec_x": "MZV@89.1",
-      "predicted_rec_y": "MZV@76.0",
-      "predicted_max_accel_mm_s2": 12300.0,
+      "predicted_rec_x": "MZV@90.4",
+      "predicted_rec_y": "MZV@76.7",
+      "predicted_max_accel_mm_s2": 12700.0,
       "x_recommended": null,
       "predicted_x_recommended": "MZV",
       "x_type_match": null,
@@ -2320,13 +2320,13 @@
       "x_type_label": "MZV",
       "predicted_x_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       },
       "y_type_label": "MZV",
       "predicted_y_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       }
     },
@@ -2356,9 +2356,9 @@
       "y_error_pct": null,
       "measured_xy_ratio": null,
       "predicted_xy_ratio": 1.355,
-      "predicted_rec_x": "MZV@118.2",
-      "predicted_rec_y": "MZV@88.5",
-      "predicted_max_accel_mm_s2": 23100.0,
+      "predicted_rec_x": "MZV@118.4",
+      "predicted_rec_y": "MZV@87.1",
+      "predicted_max_accel_mm_s2": 22300.0,
       "x_recommended": null,
       "predicted_x_recommended": "MZV",
       "x_type_match": null,
@@ -2406,9 +2406,9 @@
       "y_error_pct": null,
       "measured_xy_ratio": null,
       "predicted_xy_ratio": 1.342,
-      "predicted_rec_x": "MZV@136.2",
-      "predicted_rec_y": "MZV@101.3",
-      "predicted_max_accel_mm_s2": 30200.0,
+      "predicted_rec_x": "MZV@136.5",
+      "predicted_rec_y": "MZV@101.5",
+      "predicted_max_accel_mm_s2": 30400.0,
       "x_recommended": null,
       "predicted_x_recommended": "MZV",
       "x_type_match": null,
@@ -2478,13 +2478,13 @@
       "x_type_label": "MZV",
       "predicted_x_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       },
       "y_type_label": "MZV",
       "predicted_y_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       }
     },
@@ -2536,13 +2536,13 @@
       "x_type_label": "MZV",
       "predicted_x_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       },
       "y_type_label": "MZV",
       "predicted_y_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       }
     },
@@ -2567,11 +2567,11 @@
       "y_shaper": "EI",
       "matched_y_shaper": "EI",
       "measured_y_hz": 37.5,
-      "predicted_y_hz": 54.04,
+      "predicted_y_hz": 54.29,
       "predicted_y_eff_hz": 43.55,
-      "y_error_pct": 44.11,
+      "y_error_pct": 44.78,
       "measured_xy_ratio": 1.493,
-      "predicted_xy_ratio": 1.332,
+      "predicted_xy_ratio": 1.326,
       "predicted_rec_x": "MZV@72.0",
       "predicted_rec_y": "MZV@45.3",
       "predicted_max_accel_mm_s2": 6000.0,
@@ -2594,13 +2594,13 @@
       "x_type_label": "MZV",
       "predicted_x_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       },
       "y_type_label": "EI",
       "predicted_y_recommended_by_firmware": {
         "klipper": "MZV",
-        "klipper_legacy": "ZV",
+        "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       }
     },
@@ -2777,8 +2777,8 @@
       "baseline_machine": "voron_trident_300_jeffk_cold",
       "variant_machine": "voron_trident_300_jeffk_hot",
       "measured_ratio": 1.206,
-      "predicted_ratio": 1.087,
-      "ratio_error_pct": -9.87,
+      "predicted_ratio": 1.081,
+      "ratio_error_pct": -10.36,
       "direction_match": true,
       "source": "jeff.k 2026-10-20 hot vs cold Trident 300"
     },
@@ -2789,8 +2789,8 @@
       "baseline_machine": "hvf_siboor_2020_before",
       "variant_machine": "hvf_siboor_carbonara_after",
       "measured_ratio": 1.042,
-      "predicted_ratio": 1.0,
-      "ratio_error_pct": -4.03,
+      "predicted_ratio": 1.002,
+      "ratio_error_pct": -3.84,
       "direction_match": true,
       "source": "HVFDesigns 2026-09-06 -> 2026-09-08 Carbonara swap"
     },
@@ -2801,8 +2801,8 @@
       "baseline_machine": "hvf_siboor_2020_before",
       "variant_machine": "hvf_siboor_carbonara_after",
       "measured_ratio": 1.045,
-      "predicted_ratio": 1.047,
-      "ratio_error_pct": 0.19,
+      "predicted_ratio": 1.051,
+      "ratio_error_pct": 0.57,
       "direction_match": true,
       "source": "HVFDesigns 2026-09-06 -> 2026-09-08 Carbonara swap"
     },
@@ -2885,8 +2885,8 @@
       "baseline_machine": "cw_belt_shootout_epdm_fg",
       "variant_machine": "cw_belt_shootout_rubber_aramid",
       "measured_ratio": 1.049,
-      "predicted_ratio": 1.09,
-      "ratio_error_pct": 3.91,
+      "predicted_ratio": 1.088,
+      "ratio_error_pct": 3.72,
       "direction_match": true,
       "source": "CloakedWayne matched-tension 10 mm belt core shootout"
     },
@@ -2933,8 +2933,8 @@
       "baseline_machine": "voron_24_350_cnctap_sb_bsmt",
       "variant_machine": "voron_24_350_cnctap_xol_bsmt",
       "measured_ratio": 1.112,
-      "predicted_ratio": 1.112,
-      "ratio_error_pct": 0.0,
+      "predicted_ratio": 1.117,
+      "ratio_error_pct": 0.45,
       "direction_match": true,
       "source": "VORONDesign #voron_resonance_basic_help bsmt 2024-12-21 -> 2025-08-28"
     },
