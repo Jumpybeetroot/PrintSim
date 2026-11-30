@@ -248,8 +248,11 @@ def test_spec_firmware_reaches_the_modal_shaper_graphs() -> None:
         mod = solve_modal_fea(build_assembly(spec))
         assert mod.shaper_graph_y.shaper_firmware == fw
         assert mod.shaper_graph_y.zv_readiness is not None
+        assert mod.shaper_graph_y.zv_readiness["firmware"] == fw
         picks[fw] = mod.shaper_y.recommended_shaper
-    assert picks["klipper_legacy"] == "ZV"  # the example's clean Y peak
+    # The Y graph carries the unresolved upper mode real graphs show, so both Klipper rules pick MZV
+    # (the legacy rule picked ZV on the bare single peak before 2026-11-30).
+    assert picks["klipper_legacy"] == "MZV"
     assert picks["klipper"] == "MZV"
     assert picks["kalico"] in KALICO_AUTOTUNE_SHAPERS
 
@@ -412,25 +415,26 @@ def dderg_kalico_y_graph():
 
 @pytest.mark.parametrize("max_sm", [0.1, 0.2, 0.3])
 def test_max_smoothing_brings_kalico_smooth_zv_back_to_ddergs_peak(dderg_kalico_y_graph, max_sm) -> None:
-    """On dderg's Y PSD (peak 126 Hz, scv 50) Kalico b24155fd's own fit puts smooth_zv at 20.4 Hz with
-    no limit (it filters the whole peak away; max accel 0) and at 127.0 Hz with any max_smoothing from
-    0.08 to 0.3 mm (1.5337 % vibration, max accel 35700). Kalico's pick stays smooth_mzv (125.2 Hz, then
-    125.0 Hz). If the model moves this row's PSD, rerun Kalico's find_best_shaper on the new one."""
+    """On dderg's Y PSD (peak 126 Hz, scv 50) Kalico b24155fd's own fit puts smooth_zv at 22.0 Hz with
+    no limit (it filters the whole peak away; 0.2136 %, max accel 0) and at 128.6 Hz with max_smoothing
+    0.1, 0.2 or 0.3 mm (2.3167 % vibration, max accel 37100). Kalico's pick stays smooth_mzv (125.2 Hz,
+    then 125.0 Hz). Re-run 2026-11-30 on the PSD with the unresolved upper mode (it was 20.4 / 127.0 Hz on
+    the bare peak). If the model moves this row's PSD, rerun Kalico's find_best_shaper on the new one."""
     from printsim.fea.klipper_shaper import refit_axis_shapers
 
     g = dderg_kalico_y_graph
     assert g.peak_freq_hz == pytest.approx(126.0) and g.fit_inputs["scv"] == 50.0
     plain = {c.name: c for c in g.candidates}
-    assert plain["KALICO_SMOOTH_ZV"].freq_hz == pytest.approx(20.4, abs=1e-6)
-    assert plain["KALICO_SMOOTH_ZV"].vibrations_pct == pytest.approx(0.1364, abs=0.0005)
+    assert plain["KALICO_SMOOTH_ZV"].freq_hz == pytest.approx(22.0, abs=1e-6)
+    assert plain["KALICO_SMOOTH_ZV"].vibrations_pct == pytest.approx(0.2136, abs=0.0005)
     assert g.recommended_shaper == "KALICO_SMOOTH_MZV" and g.recommended_freq_hz == pytest.approx(125.2, abs=1e-6)
 
     limited = refit_axis_shapers(g, "kalico", max_smoothing_mm=max_sm)
     by = {c.name: c for c in limited.candidates}
     zv = by["KALICO_SMOOTH_ZV"]
-    assert zv.freq_hz == pytest.approx(127.0, abs=1e-6)
-    assert zv.vibrations_pct == pytest.approx(1.5337, abs=0.0005)
-    assert round(zv.max_accel_mm_s2 / 100.0) * 100.0 == 35700
+    assert zv.freq_hz == pytest.approx(128.6, abs=1e-6)
+    assert zv.vibrations_pct == pytest.approx(2.3167, abs=0.0005)
+    assert round(zv.max_accel_mm_s2 / 100.0) * 100.0 == 37100
     assert limited.recommended_shaper == "KALICO_SMOOTH_MZV"
     assert limited.recommended_freq_hz == pytest.approx(125.0, abs=1e-6)
     # the limit is kept by a later refit under another rule, and can be dropped again
