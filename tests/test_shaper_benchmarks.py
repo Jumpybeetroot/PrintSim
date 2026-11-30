@@ -271,6 +271,31 @@ To avoid too much smoothing with '2hump_ei', suggested max_accel <= 16700 mm/sec
 Recommended shaper_type_y = mzv, shaper_freq_y = 84.6 Hz
 """
 
+# Kalico main's own find_best_shaper on PrintSim's clean 60 Hz PSD, with its default list, printed
+# the way Kalico's console prints it: the six smoothers first, then mzv / ei / 2hump_ei.
+KALICO_DEFAULT_CONSOLE = """\
+Calculating the best input shaper parameters for x axis
+Fitted smoother 'smooth_zv' frequency = 60.4 Hz (vibration score = 0.78%, smoothing ~= 0.047, combined score = 1.898e-04)
+To avoid too much smoothing with 'smooth_zv', suggested max_accel <= 13100 mm/sec^2
+Fitted smoother 'smooth_mzv' frequency = 59.6 Hz (vibration score = 0.00%, smoothing ~= 0.059, combined score = 6.648e-05)
+To avoid too much smoothing with 'smooth_mzv', suggested max_accel <= 10100 mm/sec^2
+Fitted smoother 'smooth_ei' frequency = 61.2 Hz (vibration score = 0.00%, smoothing ~= 0.064, combined score = 7.206e-05)
+To avoid too much smoothing with 'smooth_ei', suggested max_accel <= 9400 mm/sec^2
+Fitted smoother 'smooth_2hump_ei' frequency = 61.3 Hz (vibration score = 0.00%, smoothing ~= 0.066, combined score = 7.505e-05)
+To avoid too much smoothing with 'smooth_2hump_ei', suggested max_accel <= 9100 mm/sec^2
+Fitted smoother 'smooth_zvd_ei' frequency = 69.0 Hz (vibration score = 0.00%, smoothing ~= 0.077, combined score = 8.943e-05)
+To avoid too much smoothing with 'smooth_zvd_ei', suggested max_accel <= 7800 mm/sec^2
+Fitted smoother 'smooth_si' frequency = 61.1 Hz (vibration score = 0.00%, smoothing ~= 0.067, combined score = 7.631e-05)
+To avoid too much smoothing with 'smooth_si', suggested max_accel <= 8900 mm/sec^2
+Fitted shaper 'mzv' frequency = 59.4 Hz (vibration score = 0.08%, smoothing ~= 0.058, combined score = 7.644e-05)
+To avoid too much smoothing with 'mzv', suggested max_accel <= 10400 mm/sec^2
+Fitted shaper 'ei' frequency = 72.6 Hz (vibration score = 0.00%, smoothing ~= 0.063, combined score = 7.061e-05)
+To avoid too much smoothing with 'ei', suggested max_accel <= 9600 mm/sec^2
+Fitted shaper '2hump_ei' frequency = 92.8 Hz (vibration score = 0.00%, smoothing ~= 0.066, combined score = 7.476e-05)
+To avoid too much smoothing with '2hump_ei', suggested max_accel <= 9100 mm/sec^2
+Recommended shaper_type_x = smooth_mzv, shaper_freq_x = 59.6 Hz
+"""
+
 GRAPH_LEGEND = """\
 ZV (114.4 Hz, vibr=0.9%, sm~=0.01, accel<=51000)
 MZV (117.4 Hz, vibr=0.0%, sm~=0.02, accel<=40600)
@@ -360,12 +385,19 @@ def test_gold_readiness_names_each_missing_item() -> None:
     partial["measured"] = {**partial["measured"], "x_fits": {"MZV": {"freq_hz": 53.0}}}
     assert "x_fits for ZV, EI, 2HUMP_EI, 3HUMP_EI" in gold_readiness(partial)
 
-    # Kalico does not fit plain ZV or 3HUMP_EI, so a Kalico row needs only its own three.
+    # Kalico does not fit plain ZV or 3HUMP_EI, so a Kalico row needs its own nine: the six
+    # smoothers it tries first, then MZV, EI and 2HUMP_EI.
     kalico = _gold_entry(firmware={"name": "kalico", "run_date": "2026-09-01"})
-    kalico["measured"] = {
-        **kalico["measured"],
-        "x_fits": {k: {"freq_hz": v} for k, v in (("MZV", 53.0), ("EI", 64.2), ("2HUMP_EI", 77.8))},
+    classic = {k: {"freq_hz": v} for k, v in (("MZV", 53.0), ("EI", 64.2), ("2HUMP_EI", 77.8))}
+    kalico["measured"] = {**kalico["measured"], "x_fits": classic}
+    assert (
+        "x_fits for SMOOTH_ZV, SMOOTH_MZV, SMOOTH_EI, SMOOTH_2HUMP_EI, SMOOTH_ZVD_EI, SMOOTH_SI"
+        in gold_readiness(kalico)
+    )
+    smoothers = {
+        f"SMOOTH_{k}": {"freq_hz": 53.0} for k in ("ZV", "MZV", "EI", "2HUMP_EI", "ZVD_EI", "SI")
     }
+    kalico["measured"] = {**kalico["measured"], "x_fits": {**smoothers, **classic}}
     assert gold_readiness(kalico) == []
 
     inherited = _gold_entry(overrides={"toolhead": {"total_mass_g": 455.0}})
@@ -493,6 +525,20 @@ def test_parse_klipper_console_kalico_console_and_graph_legend() -> None:
     assert kalico["y"]["fits"]["EI"]["vibrations_pct"] == 0.8
     assert kalico["y"]["fits"]["2HUMP_EI"]["max_accel_mm_s2"] == 16700.0
 
+    # Kalico prints its smoothers as "Fitted smoother": all nine fits and the smoother it picked
+    default = parse_klipper_shaper_output(KALICO_DEFAULT_CONSOLE)["x"]
+    assert set(default["fits"]) == {
+        "SMOOTH_ZV", "SMOOTH_MZV", "SMOOTH_EI", "SMOOTH_2HUMP_EI", "SMOOTH_ZVD_EI", "SMOOTH_SI",
+        "MZV", "EI", "2HUMP_EI",
+    }
+    assert (default["recommended"], default["recommended_freq_hz"]) == ("SMOOTH_MZV", 59.6)
+    assert default["fits"]["SMOOTH_ZVD_EI"] == {
+        "freq_hz": 69.0,
+        "vibrations_pct": 0.0,
+        "smoothing": 0.077,
+        "max_accel_mm_s2": 7800.0,
+    }
+
     legend = parse_klipper_shaper_output(GRAPH_LEGEND, axis="y")
     assert set(legend["y"]["fits"]) == {"ZV", "MZV", "EI", "2HUMP_EI", "3HUMP_EI"}
     assert legend["y"]["fits"]["EI"]["freq_hz"] == 140.4
@@ -554,3 +600,29 @@ def test_rows_are_evaluated_under_the_firmware_rule_that_made_their_pick(tmp_pat
         "t_kal": ("kalico", "kalico"),
         "t_unk": ("unknown", "klipper"),
     }
+
+
+def test_kalico_smoother_fits_and_pick_are_scored_against_kalicos_own_names() -> None:
+    """A measured smooth_mzv is compared with PrintSim's KALICO_SMOOTH_MZV fit when the graph was
+    evaluated under ``kalico``, and with the MZV fit otherwise."""
+    from types import SimpleNamespace
+
+    from printsim.kb.shaper_benchmarks import _axis_detail, _match_shaper_freq_hz, max_shaper_freq_hz
+
+    kalico_graph = SimpleNamespace(
+        candidates=[
+            SimpleNamespace(name="KALICO_SMOOTH_MZV", freq_hz=60.0),
+            SimpleNamespace(name="MZV", freq_hz=58.0),
+        ],
+        recommended_shaper="KALICO_SMOOTH_MZV",
+        peak_freq_hz=60.0,
+    )
+    shaper = SimpleNamespace(effective_freq_hz=55.0)
+    assert _match_shaper_freq_hz(shaper, kalico_graph, "smooth_mzv") == (60.0, "SMOOTH_MZV")
+    klipper_graph = SimpleNamespace(candidates=[SimpleNamespace(name="MZV", freq_hz=58.0)])
+    assert _match_shaper_freq_hz(shaper, klipper_graph, "smooth_mzv") == (58.0, "MZV")
+
+    measured = {"x_fits": {"SMOOTH_MZV": {"freq_hz": 59.6}, "MZV": {"freq_hz": 59.4}}, "x_recommended": "smooth_mzv"}
+    detail = _axis_detail(measured, "x", kalico_graph, max_shaper_freq_hz({}))
+    assert detail["x_type_match"] is True and detail["predicted_x_recommended"] == "SMOOTH_MZV"
+    assert set(detail["x_fit_errors_pct"]) == {"SMOOTH_MZV", "MZV"}

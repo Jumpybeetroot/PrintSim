@@ -2251,11 +2251,17 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                   <option value="2hump_ei">2HUMP_EI</option>
                   <option value="3hump_ei">3HUMP_EI</option>
                   <option value="zvdd">ZVDD</option>
-                  <option value="smooth_zv">SMOOTH_ZV (Kalico)</option>
-                  <option value="smooth_ei">SMOOTH_EI (Kalico)</option>
+                  <option value="smooth_zv">SMOOTH_ZV (sin² approx.)</option>
+                  <option value="smooth_ei">SMOOTH_EI (sin² approx.)</option>
                   <option value="smooth_flatness">SMOOTH_FLATNESS (Kalico, single zero)</option>
                   <option value="smooth_flatness_zvd">SMOOTH_FLATNESS_ZVD (Kalico, double zero)</option>
                   <option value="smooth_flatness_ei">SMOOTH_FLATNESS_EI (Kalico, split zeros)</option>
+                  <option value="kalico_smooth_zv">smooth_zv (Kalico)</option>
+                  <option value="kalico_smooth_mzv">smooth_mzv (Kalico)</option>
+                  <option value="kalico_smooth_ei">smooth_ei (Kalico)</option>
+                  <option value="kalico_smooth_2hump_ei">smooth_2hump_ei (Kalico)</option>
+                  <option value="kalico_smooth_zvd_ei">smooth_zvd_ei (Kalico)</option>
+                  <option value="kalico_smooth_si">smooth_si (Kalico)</option>
                 </select>
                 {isFlatnessShaper && (
                   <div className="beta-guide-box">
@@ -2311,7 +2317,7 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
               <div className="field-row">
                 <label
                   htmlFor="dp-shaper-firmware"
-                  title="Whose automatic shaper choice (Input Shaper: Auto) to reproduce. Klipper since November 2025 hands ZV's pick to MZV whenever MZV leaves 10 % less vibration, so it almost never picks ZV. Older Klipper keeps ZV on a clean, narrow peak. Kalico leaves plain ZV out of its automatic list."
+                  title="Whose automatic shaper choice (Input Shaper: Auto) to reproduce. Klipper since November 2025 hands ZV's pick to MZV whenever MZV leaves 10 % less vibration, so it almost never picks ZV. Older Klipper keeps ZV on a clean, narrow peak. Kalico tries its polynomial smoothers (smooth_zv to smooth_si) first, then MZV, EI and 2HUMP_EI, with no plain ZV; on a clean peak it picks smooth_mzv."
                 >
                   Shaper Firmware
                 </label>

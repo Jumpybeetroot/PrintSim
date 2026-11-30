@@ -8,6 +8,7 @@ import {
   saveViewportUiState,
 } from "../utils/studioStorage";
 import { publishSceneState } from "../viewport/sceneState";
+import { shaperDisplayName } from "../constants/printerLabels";
 import {
   boltedFaceGap,
   computeStaticCarriagePose,
@@ -9071,7 +9072,7 @@ export const PrinterViewport: React.FC<Props> = ({
                   <span className="hud-limiting-main-pill">
                     LIMITING: {limitingSummary.limiting_axis}-Axis ·{" "}
                     {limitingSummary.effective_freq_hz.toFixed(1)} Hz (
-                    {limitingSummary.recommended_shaper} · ≤
+                    {shaperDisplayName(limitingSummary.recommended_shaper)} · ≤
                     {Math.round(limitingSummary.max_accel_mm_s2).toLocaleString()} mm/s²)
                   </span>
                   <span className="hud-limiting-compare">
