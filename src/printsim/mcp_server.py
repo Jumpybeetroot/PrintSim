@@ -19,6 +19,7 @@ from printsim.engine import evaluate_printer, optimize_design, optimize_pareto_f
 from printsim.engine.evaluator import verify_printer_deep
 from printsim.fea.adxl_calibration import calibrate_printer_against_adxl, fit_printer_to_adxl
 from printsim.fea.bracket_designer import design_and_evaluate_bracket
+from printsim.fea.kalico_features import kalico_feature_status_payload
 from printsim.fea.solid_fem import solve_preset_part_fea, solve_solid_voxel_fea, voxelize_stl_file
 from printsim.fea.superelement import condense_parametric_bracket
 from printsim.fea.tet_fem import solve_preset_tet_fea, solve_step_tet_fea
@@ -794,7 +795,10 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 "smooth_zv",
                 "smooth_ei",
                 "smooth_flatness",
+                "smooth_flatness_zvd",
+                "smooth_flatness_ei",
             ],
+            "kalico_features": kalico_feature_status_payload(),
             "part_presets": ["corner_gusset", "xy_motor_mount", "toolhead_carriage", "cantilever_bar"],
             "presets": _list_preset_ids(),
             "presets_by_status": {

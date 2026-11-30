@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from printsim.api.server import create_app
 from printsim.engine import evaluate_printer
+from printsim.fea.kalico_features import PIN_ROTOR_MOTOR_STIFFNESS_MULT
 from printsim.fea.klipper_shaper import (
     ADVANCED_SHAPER_NAMES,
     SHAPER_NAMES,
@@ -37,8 +38,8 @@ from printsim.schema import PrinterSpec, StepperSpec
 EXAMPLES_DIR = Path(__file__).resolve().parents[1] / "examples"
 
 
-def test_smooth_flatness_kernel_cancellation_l1_and_toolhead_bell_smoothing() -> None:
-    """Verify SMOOTH_FLATNESS exact inverse-plant cancellation, L1 norm, -10% sensitivity, and MZV comparison."""
+def test_smooth_flatness_kernel_cancellation_l1_and_motor_side_scoring() -> None:
+    """Verify SMOOTH_FLATNESS exact inverse-plant cancellation, L1 norm, -10% sensitivity, and its scoring."""
     assert "SMOOTH_FLATNESS" in ADVANCED_SHAPER_NAMES
     assert "SMOOTH_FLATNESS" not in SHAPER_NAMES
 
@@ -63,23 +64,39 @@ def test_smooth_flatness_kernel_cancellation_l1_and_toolhead_bell_smoothing() ->
             l1_norm = float(np.sum(np.abs(amps)))
             assert 1.15 <= l1_norm <= 1.20, f"Unexpected L1 norm {l1_norm:.4f}"
 
-    # 4. Toolhead septic bell w0 gives lower corner smoothing & higher safe accel than MZV
+    # 4. The bell the nozzle follows is much narrower than MZV, which is why it must not be the
+    #    kernel that is scored: the belt narrows what the toolhead does for MZV by the same
+    #    2 / omega_b^2 of second moment. Scoring is on the kernel sent to the motor for every shaper.
     f_test = 72.0
     bell = get_flatness_toolhead_bell(f_test)
     mzv = get_shaper_pulses("MZV", f_test, damping_ratio=0.10)
     sm_bell = get_shaper_smoothing(bell, accel=5000.0, scv=5.0)
     sm_mzv = get_shaper_smoothing(mzv, accel=5000.0, scv=5.0)
     assert sm_bell < sm_mzv * 0.65
-    assert find_shaper_max_accel(bell, scv=5.0) > find_shaper_max_accel(mzv, scv=5.0)
+    zeta_b = 0.10
+    motor_kernel = get_shaper_pulses("SMOOTH_FLATNESS", f_test, damping_ratio=zeta_b)
+    omega_b = 2.0 * math.pi * f_test
+    m2 = lambda k: float(np.sum(k[0] * (k[1] - np.sum(k[0] * k[1])) ** 2))  # noqa: E731
+    # Belt plant 1 / L(s): toolhead-side second moment = motor-side - (2 / omega_b^2) * (1 - 2 zeta^2).
+    # The same subtraction applies to any kernel sent through the belt, MZV included.
+    assert m2(bell) == pytest.approx(m2(motor_kernel) - (2.0 / omega_b**2) * (1.0 - 2.0 * zeta_b**2), rel=1e-3)
 
     g_flat = calibrate_axis_shapers("X", f_test, scv=5.0, shaper_choice="smooth_flatness")
     g_mzv = calibrate_axis_shapers("X", f_test, scv=5.0, shaper_choice="mzv")
     assert g_flat.recommended_shaper == "SMOOTH_FLATNESS"
-    assert g_flat.recommended_max_accel_mm_s2 > g_mzv.recommended_max_accel_mm_s2
+    scored = get_shaper_pulses("SMOOTH_FLATNESS", g_flat.recommended_freq_hz)
+    assert g_flat.recommended_max_accel_mm_s2 == find_shaper_max_accel(scored, scv=5.0)
+    assert g_flat.recommended_max_accel_mm_s2 < 0.5 * find_shaper_max_accel(bell, scv=5.0)
+    # ZV-class: about 1.2-1.4x MZV, not the 4.7x the bell scored
+    assert 1.1 < g_flat.recommended_max_accel_mm_s2 / g_mzv.recommended_max_accel_mm_s2 < 1.45
 
 
-def test_biquad_notch_db_q_phase_lag_and_psd_carving() -> None:
-    """Verify biquad_notch_params_from_db_q phase lag, monotonicity, and Klipper PSD notch carving."""
+def test_biquad_notch_db_q_phase_lag() -> None:
+    """Verify biquad_notch_params_from_db_q phase lag and monotonicity.
+
+    The notch no longer carves the PSD or the nozzle response; see
+    `test_kalico_recalibration.py::test_notch_is_a_loop_stability_device_with_no_effect_on_the_toolhead_response`.
+    """
     zz, zp, lag_deg = biquad_notch_params_from_db_q(12.0, 1.75)
     assert zp == pytest.approx(1.0 / (2.0 * 1.75), rel=1e-9)
     assert zz == pytest.approx(zp * (10.0 ** (-12.0 / 20.0)), rel=1e-9)
@@ -97,39 +114,6 @@ def test_biquad_notch_db_q_phase_lag_and_psd_carving() -> None:
     assert lag_10 < lag_deg < lag_18
     assert lag_18 > 48.0
 
-    # Visible PSD notch carving in solve_modal_fea when notch_filter_hz is enabled
-    base = PrinterSpec.from_yaml(EXAMPLES_DIR / "voron_monolith_awd.yaml")
-    base.kinematics.drive_type = "foc_servo"
-    mod_base = solve_modal_fea(build_assembly(base))
-    assert mod_base.shaper_graph_x is not None
-    f_notch = float(mod_base.shaper_graph_x.peak_freq_hz)
-
-    notched = base.model_copy(deep=True)
-    notched.kinematics.notch_filter_hz = f_notch
-    notched.kinematics.notch_depth_db = 12.0
-    notched.kinematics.notch_q = 1.75
-    mod_notched = solve_modal_fea(build_assembly(notched))
-    assert mod_notched.shaper_graph_x is not None
-
-    freqs = mod_notched.shaper_graph_x.freqs_hz
-    val_base_at_notch = float(np.interp(f_notch, freqs, mod_base.shaper_graph_x.raw_psd))
-    val_notched_at_notch = float(np.interp(f_notch, freqs, mod_notched.shaper_graph_x.raw_psd))
-    assert val_notched_at_notch < val_base_at_notch * 0.12
-
-    # Mechatronics state-space FRF matches exact depth attenuation (-12 dB -> ~0.2512)
-    asm = build_assembly(notched)
-    mdl_no = build_coupled_state_space(asm, mod_base, 0.5, 0.5, DriveControlConfig(drive_type="foc_servo"))
-    mdl_db = build_coupled_state_space(
-        asm,
-        mod_base,
-        0.5,
-        0.5,
-        DriveControlConfig(drive_type="foc_servo", notch_filter_hz=f_notch, notch_depth_db=12.0, notch_q=1.75),
-    )
-    h_no = abs(mdl_no.evaluate_frf(np.array([f_notch]))[0, 0, 0])
-    h_db = abs(mdl_db.evaluate_frf(np.array([f_notch]))[0, 0, 0])
-    assert (h_db / h_no) == pytest.approx(10.0 ** (-12.0 / 20.0), rel=1e-3)
-
 
 def test_foc_beta_physics_pin_rotor_active_damping_awd_sync_mode_space_and_lpv() -> None:
     """Verify pin_rotor_ff, toolhead_imu_active_damping, awd_sync_mode, mode_space_torque_ff, and LPV."""
@@ -137,7 +121,7 @@ def test_foc_beta_physics_pin_rotor_active_damping_awd_sync_mode_space_and_lpv()
     asm_tri = build_assembly(spec_trident)
     mod_tri = solve_modal_fea(asm_tri)
 
-    # 1. pin_rotor_ff multiplies k_em by 3.5x and moves coupled frequency toward locked-rotor f_b
+    # 1. pin_rotor_ff (not built) multiplies k_em by 2.0x and moves coupled frequency toward locked-rotor f_b
     rigid_mod = ModalResult(
         fundamental_freq_hz=20000.0,
         shaper_x=InputShaperRecommendation("X", 20000.0, 20000.0, 100.0, 100.0, 100.0, "ZV", 10000.0, 0.5),
@@ -154,7 +138,9 @@ def test_foc_beta_physics_pin_rotor_active_damping_awd_sync_mode_space_and_lpv()
         mdl_pin = build_coupled_state_space(
             asm_tri, rigid_mod, 0.5, 0.5, DriveControlConfig(drive_type=dt, pin_rotor_ff=True)
         )
-        assert mdl_pin.k_em_per_motor_n_m == pytest.approx(3.5 * mdl_base.k_em_per_motor_n_m, rel=1e-9)
+        assert mdl_pin.k_em_per_motor_n_m == pytest.approx(
+            PIN_ROTOR_MOTOR_STIFFNESS_MULT * mdl_base.k_em_per_motor_n_m, rel=1e-9
+        )
         assert mdl_pin.coupled_freq_x_hz > mdl_base.coupled_freq_x_hz
         assert mdl_pin.coupled_freq_y_hz > mdl_base.coupled_freq_y_hz
         assert abs(f_b_x - mdl_pin.coupled_freq_x_hz) < abs(f_b_x - mdl_base.coupled_freq_x_hz)
@@ -168,11 +154,12 @@ def test_foc_beta_physics_pin_rotor_active_damping_awd_sync_mode_space_and_lpv()
     assert mod_yes_pin.shaper_x is not None and mod_no_pin.shaper_x is not None
     assert mod_yes_pin.shaper_y is not None and mod_no_pin.shaper_y is not None
     assert mod_yes_pin.shaper_x.motor_freq_hz == pytest.approx(
-        mod_no_pin.shaper_x.motor_freq_hz * math.sqrt(3.5), rel=1e-3
+        mod_no_pin.shaper_x.motor_freq_hz * math.sqrt(PIN_ROTOR_MOTOR_STIFFNESS_MULT), rel=1e-3
     )
     assert mod_yes_pin.shaper_x.effective_freq_hz > mod_no_pin.shaper_x.effective_freq_hz
 
-    # 2. toolhead_imu_active_damping increases damping, flattens PSD peak, and raises safe accel
+    # 2. toolhead_imu_active_damping (not built) increases damping and flattens the PSD peak; it
+    #    does not change the recommended acceleration (that is a corner-smoothing budget)
     mdl_no_imu = build_coupled_state_space(
         asm_tri, mod_tri, 0.5, 0.5, DriveControlConfig(drive_type="foc_servo", toolhead_imu_active_damping=False)
     )
@@ -190,7 +177,7 @@ def test_foc_beta_physics_pin_rotor_active_damping_awd_sync_mode_space_and_lpv()
     assert mod_imu_on.shaper_graph_x is not None and mod_imu_off.shaper_graph_x is not None
     assert mod_imu_on.shaper_graph_x.damping_ratio > mod_imu_off.shaper_graph_x.damping_ratio + 0.05
     assert float(np.max(mod_imu_on.shaper_graph_x.raw_psd)) < float(np.max(mod_imu_off.shaper_graph_x.raw_psd)) * 0.5
-    assert mod_imu_on.recommended_max_accel_mm_s2 > mod_imu_off.recommended_max_accel_mm_s2
+    assert mod_imu_on.recommended_max_accel_mm_s2 == mod_imu_off.recommended_max_accel_mm_s2
 
     # 3. AWD sync modes (position_equalizer +12% / +0.015 vs torque_mirror +6% / +0.008 vs none)
     spec_awd = PrinterSpec.from_yaml(EXAMPLES_DIR / "voron_monolith_awd.yaml")
@@ -241,7 +228,7 @@ def test_foc_beta_physics_pin_rotor_active_damping_awd_sync_mode_space_and_lpv()
     )
     assert bb_on.circularity_gxy_um < bb_off.circularity_gxy_um * 0.78
 
-    # 5. LPV 3x3 Workspace Scheduling eliminates corner ringing spread on SMOOTH_FLATNESS
+    # 5. LPV 3x3 Workspace Scheduling (not built) removes single-zero SMOOTH_FLATNESS's robustness derate
     spec_flat_no_lpv = spec_trident.model_copy(deep=True)
     spec_flat_no_lpv.kinematics.drive_type = "foc_servo"
     spec_flat_no_lpv.kinematics.input_shaper = "smooth_flatness"
@@ -459,12 +446,15 @@ def test_motor_torque_utilization_3way_accel_and_smooth_flatness_l1() -> None:
 
 def test_motion_limits_evaluator_api_and_motor_ceiling_diagnostics() -> None:
     """Verify motion_limits 3-way limiting factor switch to 'motor', API payload, and velocity ceiling WARN."""
-    # Stiff AWD FOC + smooth_flatness + IMU active damping drives shaper accel above motor torque ceiling
+    # A 24 V bus at 900 mm/s leaves too little torque at speed: the motor, not the shaper, sets the
+    # acceleration. (The flatness smoother no longer lifts the shaper limit above the motor's on a
+    # 48 V build; its 1.169x motor overhead still applies.)
     spec_motor_lim = PrinterSpec.from_yaml(EXAMPLES_DIR / "voron_monolith_awd.yaml")
     spec_motor_lim.kinematics.drive_type = "foc_servo"
     spec_motor_lim.kinematics.input_shaper = "smooth_flatness"
-    spec_motor_lim.kinematics.toolhead_imu_active_damping = True
     spec_motor_lim.kinematics.lpv_workspace_scheduling = True
+    spec_motor_lim.kinematics.xy_stepper.supply_voltage_v = 24.0
+    spec_motor_lim.kinematics.max_velocity_mm_s = 900.0
     rep_lim = evaluate_printer(spec_motor_lim, panel_mesh_n=2)
 
     ml = rep_lim.motion_limits
@@ -490,10 +480,7 @@ def test_motion_limits_evaluator_api_and_motor_ceiling_diagnostics() -> None:
     assert any("motor-torque limited" in d.lower() for d in rep_lim.diagnostics)
 
     # Speed limiting switch + velocity ceiling WARN when configured max_velocity > motor voltage ceiling
-    spec_vwarn = spec_motor_lim.model_copy(deep=True)
-    spec_vwarn.kinematics.xy_stepper.supply_voltage_v = 24.0
-    spec_vwarn.kinematics.max_velocity_mm_s = 900.0
-    rep_vwarn = evaluate_printer(spec_vwarn, panel_mesh_n=2)
+    rep_vwarn = rep_lim
     assert rep_vwarn.motion_limits is not None
     assert rep_vwarn.motion_limits["speed_limiting_factor"] == "motor_voltage"
     assert any(

@@ -126,6 +126,8 @@ InputShaperType = Literal[
     "smooth_zv",
     "smooth_ei",
     "smooth_flatness",
+    "smooth_flatness_zvd",
+    "smooth_flatness_ei",
 ]
 CornerJointType = Literal["rigid", "l_bracket", "blind_joint", "gusset_plate", "corner_cube"]
 RailPreloadType = Literal["ZF", "Z0", "Z1", "ZA", "ZB"]
