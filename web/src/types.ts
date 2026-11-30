@@ -2858,6 +2858,10 @@ export interface AdxlAxisCalibrationData {
   diagnostics: string[];
   /** ZV readiness of the measured graph, read from the CSV the way SHAPER_CALIBRATE reads it. */
   zv_readiness?: ZvReadiness | null;
+  /** Column SHAPER_CALIBRATE fits ("psd_xyz", "psd_x+psd_y+psd_z", or "sum of accelerometer axes"). */
+  measured_psd_column?: string;
+  /** True when the PSD was divided by frequency here; false when the CSV already was. */
+  measured_psd_divided_by_frequency?: boolean;
 }
 
 export interface AdxlCalibrationResponse {

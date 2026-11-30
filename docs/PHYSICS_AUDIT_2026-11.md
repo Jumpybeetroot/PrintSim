@@ -408,6 +408,12 @@ brackets, and what the composite score and Pareto objectives actually measure.
   noise, so a rotated sensor is silently analysed on the wrong axis.
 - **Fix:** for raw input compute Welch on all available acceleration columns, sum, divide by
   `(f + 0.1)`, and apply Klipper's smooth low-frequency taper below `2 * MIN_FREQ`.
+- **Correction (2026-11-30):** "exported `resonances_*.csv` files are already normalised" is wrong.
+  TEST_RESONANCES saves its PSD before `normalize_to_frequencies()`. `calibrate_shaper.py`
+  normalises unless the header has shapers (`',shapers:' not in header` in current Klipper,
+  `'mzv' not in header` before), and fits `psd_xyz`. The PSD-CSV path now does the same
+  (`load_shaper_fit_psd`), and so does the whole measured side of the ADXL report; see
+  `docs/physics/02_modal_adjoint_shaper.md` §4.4.
 
 ### A-21 — Member self-weight lumped as two nodal forces
 - **Where:** `src/printsim/fea/beam3d.py:201-204` (no fixed-end moments).
