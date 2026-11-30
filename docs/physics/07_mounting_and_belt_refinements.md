@@ -286,6 +286,10 @@ Mote 1990):
 - with motors locked, free vibration is at `√(k/m)/2π` within 0.5%, with amplitude kept to 0.2% over 0.3 s;
 - with motors free, the frequency matches the exact 2-DOF drive (`_solve_coupled_drive_2dof`) within 1%;
 - a seeded span rings at its string frequency within 2%;
+- an independent geometrically nonlinear Exudyn ANCF cable gives the same first flapping frequency within 0.11%
+  at 9 and 40 N on 182 and 390 mm spans. Each span is pinned, pulled by the tension and kicked at mid-span. This is
+  `scripts/crosscheck_belt_sim_exudyn.py`, which needs `exudyn`, installed on its own;
+  `tests/test_belt_drive_sim_exudyn.py` skips without it;
 - a machine at rest stays at rest under pretension;
 - a 1 N belt in a 20 m/s² corner goes slack but never pushes;
 - 20 mm X and Y moves turn both motors by `20 mm / r`, with the CoreXY sign pattern;
