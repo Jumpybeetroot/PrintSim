@@ -509,7 +509,8 @@ def _summarize_type_agreement(rows: list[dict[str, Any]]) -> dict[str, dict[str,
 
 
 def _picks_by_firmware(axis_graph: Any) -> dict[str, str] | None:
-    """PrintSim's automatic pick on this axis under each firmware rule (``SHAPER_FIRMWARE_RULES``).
+    """PrintSim's automatic pick on this axis under each firmware rule (``SHAPER_FIRMWARE_RULES``),
+    by the name the firmware prints (``_firmware_shaper_name``).
 
     The graph's own pick is reused for the rule it was made with; the other rules refit the same
     PSD (``refit_axis_shapers``), which gives what ``kinematics.shaper_firmware: <rule>`` would.
@@ -520,18 +521,19 @@ def _picks_by_firmware(axis_graph: Any) -> dict[str, str] | None:
     picks: dict[str, str] = {}
     for rule in SHAPER_FIRMWARE_RULES:
         if own_auto and axis_graph.shaper_firmware == rule:
-            picks[rule] = str(axis_graph.recommended_shaper).upper()
+            picks[rule] = _firmware_shaper_name(axis_graph.recommended_shaper)
         else:
-            picks[rule] = str(refit_axis_shapers(axis_graph, rule).recommended_shaper).upper()
+            picks[rule] = _firmware_shaper_name(refit_axis_shapers(axis_graph, rule).recommended_shaper)
     return picks
 
 
 def _type_label(measured: dict[str, Any], ax: str) -> str | None:
     """The type an axis is compared on over all rows: the recorded recommendation, else the
-    recorded shaper. None for RAW, no data, or a Kalico smoother (not in PrintSim's pick)."""
+    recorded shaper. None for RAW or no data. Kalico smoothers (``SMOOTH_*``) are compared too:
+    only the Kalico rule can pick them."""
     label = measured.get(f"{ax}_recommended") or measured.get(f"{ax}_shaper")
     label = str(label).strip().upper() if label else None
-    if not label or label == "RAW" or label.startswith("SMOOTH_"):
+    if not label or label == "RAW":
         return None
     return label
 
