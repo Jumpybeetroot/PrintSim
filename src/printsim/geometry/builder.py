@@ -94,6 +94,8 @@ class ShellPanelElement:
     g_transverse_h_n_m: float | None = None
     e_mem_h_n_m: float | None = None
     normal_vec: tuple[float, float, float] = (0.0, 0.0, 1.0)
+    # Modulus of the outer layer that carries the stress (sandwich skin); None = homogeneous sheet
+    surface_modulus_pa: float | None = None
 
 
 @dataclass
