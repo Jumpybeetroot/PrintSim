@@ -177,6 +177,9 @@ class AxisShaperGraph:
     shaper_firmware: str = DEFAULT_SHAPER_FIRMWARE
     # What stands between this graph and ZV: see ``printsim.fea.shaper_readiness.zv_readiness``.
     zv_readiness: dict | None = None
+    # The ``calibrate_axis_shapers`` arguments that produced this graph, so ``refit_axis_shapers``
+    # can replay the same fit under another firmware's rule. Not serialized.
+    fit_inputs: dict | None = field(default=None, repr=False, compare=False)
 
     def to_dict(self) -> dict:
         data = {
@@ -2010,6 +2013,7 @@ def calibrate_axis_shapers(
     (Kalico's automatic list, smoothers first, plus ZV and 3HUMP_EI reported alongside). Under
     ``kalico`` an explicit list is also Kalico's whole pool, like ``SHAPER_CALIBRATE SHAPERS=...``.
     """
+    call_args = dict(locals())  # the arguments only: kept on the graph for refit_axis_shapers
     firmware = normalize_shaper_firmware(shaper_firmware)
     psd_zeta = 0.055 if psd_damping_ratio is None else float(psd_damping_ratio)
     psd_zeta_sec = psd_zeta if psd_damping_secondary is None else float(psd_damping_secondary)
@@ -2183,6 +2187,7 @@ def calibrate_axis_shapers(
         step_response=step_response,
         close_call=close_call,
         shaper_firmware=firmware,
+        fit_inputs=call_args,
     )
     if include_zv_readiness and not fast_diagnostic:
         from printsim.fea.shaper_readiness import zv_readiness
@@ -2199,3 +2204,27 @@ def calibrate_axis_shapers(
             klipper_fits=fitted if (normalize_psd and firmware != "kalico" and not tie_w) else None,
         )
     return graph
+
+
+def refit_axis_shapers(
+    graph: AxisShaperGraph,
+    shaper_firmware: str,
+    shaper_choice: str = "auto",
+) -> AxisShaperGraph:
+    """Replay the fit that produced ``graph`` under another firmware's rule.
+
+    Same PSD, damping, square corner velocity and candidate grid; only ``shaper_firmware`` (and
+    ``shaper_choice``, ``auto`` by default) change. The step response and ZV readiness are skipped.
+    ``recommended_shaper`` is then what that firmware's ``SHAPER_CALIBRATE`` would pick for the
+    same machine, as if ``kinematics.shaper_firmware`` had been set to it.
+    """
+    if graph.fit_inputs is None:
+        raise ValueError("This graph was not made by calibrate_axis_shapers, so it cannot be refitted.")
+    kwargs = dict(graph.fit_inputs)
+    kwargs.update(
+        shaper_firmware=normalize_shaper_firmware(shaper_firmware),
+        shaper_choice=shaper_choice,
+        include_step_response=False,
+        include_zv_readiness=False,
+    )
+    return calibrate_axis_shapers(**kwargs)

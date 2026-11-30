@@ -1,15 +1,15 @@
 {
-  "generated_at": "2026-11-30T20:18:30+00:00",
+  "generated_at": "2026-11-30T21:00:54+00:00",
   "manifest_version": 1,
   "summary": {
     "all": {
       "machines_evaluated": 43,
       "axes_evaluated": 77,
-      "x_mape_pct": 9.3,
-      "y_mape_pct": 7.49,
-      "overall_mape_pct": 8.34,
-      "x_mean_signed_error_pct": 0.21,
-      "y_mean_signed_error_pct": 1.77,
+      "x_mape_pct": 9.29,
+      "y_mape_pct": 7.46,
+      "overall_mape_pct": 8.31,
+      "x_mean_signed_error_pct": 0.13,
+      "y_mean_signed_error_pct": 1.72,
       "max_abs_error_pct": 44.11,
       "within_10pct": 48,
       "within_15pct": 62,
@@ -18,11 +18,11 @@
     "tier1": {
       "machines_evaluated": 38,
       "axes_evaluated": 67,
-      "x_mape_pct": 8.0,
-      "y_mape_pct": 6.59,
-      "overall_mape_pct": 7.24,
-      "x_mean_signed_error_pct": -0.77,
-      "y_mean_signed_error_pct": 1.51,
+      "x_mape_pct": 7.99,
+      "y_mape_pct": 6.55,
+      "overall_mape_pct": 7.22,
+      "x_mean_signed_error_pct": -0.87,
+      "y_mean_signed_error_pct": 1.45,
       "max_abs_error_pct": 26.34,
       "within_10pct": 45,
       "within_15pct": 57,
@@ -78,11 +78,11 @@
       "discord_report": {
         "machines_evaluated": 15,
         "axes_evaluated": 26,
-        "x_mape_pct": 7.54,
-        "y_mape_pct": 7.35,
-        "overall_mape_pct": 7.44,
-        "x_mean_signed_error_pct": 2.95,
-        "y_mean_signed_error_pct": 5.41,
+        "x_mape_pct": 7.6,
+        "y_mape_pct": 7.26,
+        "overall_mape_pct": 7.43,
+        "x_mean_signed_error_pct": 2.88,
+        "y_mean_signed_error_pct": 5.32,
         "max_abs_error_pct": 22.17,
         "within_10pct": 17,
         "within_15pct": 22,
@@ -130,12 +130,12 @@
       "shaketune_graph": {
         "machines_evaluated": 3,
         "axes_evaluated": 6,
-        "x_mape_pct": 8.5,
-        "y_mape_pct": 4.56,
-        "overall_mape_pct": 6.53,
-        "x_mean_signed_error_pct": -7.36,
-        "y_mean_signed_error_pct": -4.18,
-        "max_abs_error_pct": 13.26,
+        "x_mape_pct": 8.08,
+        "y_mape_pct": 4.47,
+        "overall_mape_pct": 6.27,
+        "x_mean_signed_error_pct": -8.08,
+        "y_mean_signed_error_pct": -4.47,
+        "max_abs_error_pct": 13.56,
         "within_10pct": 3,
         "within_15pct": 6,
         "within_20pct": 6
@@ -144,23 +144,63 @@
     "fits": {
       "fits_evaluated": 44,
       "fits_capped_skipped": 4,
-      "fit_mape_pct": 7.49,
+      "fit_mape_pct": 7.46,
       "fit_mape_by_shaper_pct": {
-        "2HUMP_EI": 18.07,
-        "3HUMP_EI": 34.24,
-        "EI": 2.75,
-        "MZV": 4.1,
+        "2HUMP_EI": 18.09,
+        "3HUMP_EI": 33.94,
+        "EI": 2.82,
+        "MZV": 4.04,
         "ZV": 5.67
       }
     },
     "type_agreement": {
       "klipper_pre_2025_10": {
-        "axes": 6,
-        "matching": 4
+        "axes": 10,
+        "matching": 7
+      }
+    },
+    "type_agreement_all_rows": {
+      "axes": 74,
+      "recommended_axes": 10,
+      "own_rule": {
+        "axes": 74,
+        "matching": 46
       },
-      "shaketune": {
-        "axes": 4,
-        "matching": 4
+      "by_firmware": {
+        "klipper": {
+          "axes": 74,
+          "matching": 63
+        },
+        "klipper_legacy": {
+          "axes": 74,
+          "matching": 36
+        },
+        "kalico": {
+          "axes": 74,
+          "matching": 0
+        }
+      },
+      "by_pick_rule": {
+        "klipper_pre_2025_10": {
+          "axes": 34,
+          "matching": 15
+        },
+        "unknown": {
+          "axes": 34,
+          "matching": 28
+        },
+        "klipper_unknown": {
+          "axes": 4,
+          "matching": 3
+        },
+        "kalico": {
+          "axes": 2,
+          "matching": 0
+        }
+      },
+      "via_shaketune": {
+        "axes": 15,
+        "matching": 10
       }
     },
     "sweeps_evaluated": 19,
@@ -174,28 +214,29 @@
       "tier": 1,
       "gold": false,
       "evidence": "discord_report",
-      "shaper_pick_rule": "shaketune",
-      "shaper_firmware": "klipper",
+      "shaper_pick_rule": "klipper_pre_2025_10",
+      "measurement_tool": "shaketune",
+      "shaper_firmware": "klipper_legacy",
       "architecture": "corexy",
       "base_preset": "voron_trident_300.yaml",
       "source": "VORONDesign Discord #resonance (jeff.k, 2026-10-20; 20261126_adxl_benchmarks.json)",
       "x_shaper": "MZV",
       "matched_x_shaper": "MZV",
       "measured_x_hz": 62.7,
-      "predicted_x_hz": 59.59,
+      "predicted_x_hz": 59.34,
       "predicted_x_eff_hz": 57.02,
-      "x_error_pct": -4.97,
+      "x_error_pct": -5.37,
       "y_shaper": "MZV",
       "matched_y_shaper": "MZV",
       "measured_y_hz": 41.5,
-      "predicted_y_hz": 42.0,
+      "predicted_y_hz": 41.76,
       "predicted_y_eff_hz": 39.82,
-      "y_error_pct": 1.2,
+      "y_error_pct": 0.64,
       "measured_xy_ratio": 1.511,
-      "predicted_xy_ratio": 1.419,
-      "predicted_rec_x": "MZV@59.6",
-      "predicted_rec_y": "MZV@42.0",
-      "predicted_max_accel_mm_s2": 5200.0,
+      "predicted_xy_ratio": 1.421,
+      "predicted_rec_x": "MZV@59.3",
+      "predicted_rec_y": "MZV@41.8",
+      "predicted_max_accel_mm_s2": 5100.0,
       "x_recommended": null,
       "predicted_x_recommended": "MZV",
       "x_type_match": null,
@@ -211,7 +252,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 40.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "voron_trident_300_jeffk_cold",
@@ -219,30 +272,31 @@
       "tier": 1,
       "gold": false,
       "evidence": "discord_report",
-      "shaper_pick_rule": "shaketune",
-      "shaper_firmware": "klipper",
+      "shaper_pick_rule": "klipper_pre_2025_10",
+      "measurement_tool": "shaketune",
+      "shaper_firmware": "klipper_legacy",
       "architecture": "corexy",
       "base_preset": "voron_trident_300.yaml",
       "source": "VORONDesign Discord #resonance (jeff.k, 2026-10-20; 20261126_adxl_benchmarks.json)",
       "x_shaper": "MZV",
       "matched_x_shaper": "MZV",
       "measured_x_hz": 55.4,
-      "predicted_x_hz": 55.34,
+      "predicted_x_hz": 55.08,
       "predicted_x_eff_hz": 53.04,
-      "x_error_pct": -0.11,
+      "x_error_pct": -0.59,
       "y_shaper": "MZV",
       "matched_y_shaper": "MZV",
       "measured_y_hz": 34.4,
-      "predicted_y_hz": 38.63,
+      "predicted_y_hz": 38.42,
       "predicted_y_eff_hz": 36.91,
-      "y_error_pct": 12.3,
+      "y_error_pct": 11.7,
       "measured_xy_ratio": 1.61,
-      "predicted_xy_ratio": 1.432,
-      "predicted_rec_x": "MZV@55.3",
-      "predicted_rec_y": "MZV@38.6",
-      "predicted_max_accel_mm_s2": 4400.0,
+      "predicted_xy_ratio": 1.433,
+      "predicted_rec_x": "ZV@53.3",
+      "predicted_rec_y": "MZV@38.4",
+      "predicted_max_accel_mm_s2": 4300.0,
       "x_recommended": null,
-      "predicted_x_recommended": "MZV",
+      "predicted_x_recommended": "ZV",
       "x_type_match": null,
       "x_fit_errors_pct": null,
       "x_capped_fits": null,
@@ -256,7 +310,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 37.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "voron_trident_r2_tap_achilles",
@@ -265,6 +331,7 @@
       "gold": false,
       "evidence": "raw_csv",
       "shaper_pick_rule": "unknown",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper",
       "architecture": "corexy",
       "base_preset": "voron_trident_300.yaml",
@@ -301,7 +368,11 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 39.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": null,
+      "predicted_x_recommended_by_firmware": null,
+      "y_type_label": null,
+      "predicted_y_recommended_by_firmware": null
     },
     {
       "id": "voron_24_250_cnc_xol_technocratic",
@@ -310,6 +381,7 @@
       "gold": false,
       "evidence": "discord_report",
       "shaper_pick_rule": "unknown",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper",
       "architecture": "corexy",
       "base_preset": "corexy_voron_style.yaml",
@@ -346,7 +418,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 51.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "voron_trident_250_monolith_hanarius",
@@ -355,6 +439,7 @@
       "gold": false,
       "evidence": "discord_report",
       "shaper_pick_rule": "unknown",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper",
       "architecture": "corexy",
       "base_preset": "voron_trident_300.yaml",
@@ -391,7 +476,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 57.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "voron_trident_250_sheet_awd_sphinx_nef",
@@ -399,7 +496,8 @@
       "tier": 1,
       "gold": false,
       "evidence": "shaketune_graph",
-      "shaper_pick_rule": "shaketune",
+      "shaper_pick_rule": "klipper_unknown",
+      "measurement_tool": "shaketune",
       "shaper_firmware": "klipper",
       "architecture": "corexy",
       "base_preset": "voron_trident_300.yaml",
@@ -442,7 +540,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": 85.3,
       "predicted_y_peak_hz": 79.0,
-      "y_peak_error_pct": -7.39
+      "y_peak_error_pct": -7.39,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "EI",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_EI"
+      }
     },
     {
       "id": "cw_monolith_300_awd_20250710",
@@ -451,6 +561,7 @@
       "gold": false,
       "evidence": "klipper_graph",
       "shaper_pick_rule": "klipper_pre_2025_10",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper_legacy",
       "architecture": "corexy",
       "base_preset": "cw_fixed_gantry_300.yaml",
@@ -493,7 +604,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 112.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "cw_monolith_300_2wd_20250710",
@@ -502,6 +625,7 @@
       "gold": false,
       "evidence": "klipper_graph",
       "shaper_pick_rule": "klipper_pre_2025_10",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper_legacy",
       "architecture": "corexy",
       "base_preset": "cw_fixed_gantry_300.yaml",
@@ -544,7 +668,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 83.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "cw_monolith_300_awd_1p0a",
@@ -553,6 +689,7 @@
       "gold": false,
       "evidence": "klipper_graph",
       "shaper_pick_rule": "klipper_pre_2025_10",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper_legacy",
       "architecture": "corexy",
       "base_preset": "cw_fixed_gantry_300.yaml",
@@ -592,7 +729,15 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 97.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": null,
+      "predicted_x_recommended_by_firmware": null,
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "cw_monolith_300_awd_2p8a",
@@ -601,6 +746,7 @@
       "gold": false,
       "evidence": "klipper_graph",
       "shaper_pick_rule": "klipper_pre_2025_10",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper_legacy",
       "architecture": "corexy",
       "base_preset": "cw_fixed_gantry_300.yaml",
@@ -640,7 +786,15 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 113.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": null,
+      "predicted_x_recommended_by_firmware": null,
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "monolith_zero_m0_awd_zruncho",
@@ -649,6 +803,7 @@
       "gold": false,
       "evidence": "discord_report",
       "shaper_pick_rule": "unknown",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper",
       "architecture": "corexy",
       "base_preset": "monolith_zero_m0.yaml",
@@ -685,7 +840,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 137.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "monolith_zero_m0_2wd_zruncho",
@@ -694,6 +861,7 @@
       "gold": false,
       "evidence": "discord_report",
       "shaper_pick_rule": "unknown",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper",
       "architecture": "corexy",
       "base_preset": "monolith_zero_m0.yaml",
@@ -730,7 +898,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 104.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "vzbot_330_awd_travis90x",
@@ -739,6 +919,7 @@
       "gold": false,
       "evidence": "printer_cfg",
       "shaper_pick_rule": "klipper_pre_2025_10",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper_legacy",
       "architecture": "corexy",
       "base_preset": "vzbot_330_awd.yaml",
@@ -775,7 +956,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 68.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "ZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "vzbot_330_awd_techyg",
@@ -784,6 +977,7 @@
       "gold": false,
       "evidence": "printer_cfg",
       "shaper_pick_rule": "klipper_pre_2025_10",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper_legacy",
       "architecture": "corexy",
       "base_preset": "vzbot_330_awd.yaml",
@@ -820,7 +1014,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 68.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "vzbot_330_2wd_community",
@@ -829,6 +1035,7 @@
       "gold": false,
       "evidence": "printer_cfg",
       "shaper_pick_rule": "unknown",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper",
       "architecture": "corexy",
       "base_preset": "vzbot_330_awd.yaml",
@@ -865,7 +1072,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 52.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "vzbot_235_awd_andersevenrud",
@@ -874,6 +1093,7 @@
       "gold": false,
       "evidence": "printer_cfg",
       "shaper_pick_rule": "klipper_unknown",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper",
       "architecture": "corexy",
       "base_preset": "vzbot_330_awd.yaml",
@@ -910,7 +1130,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 79.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "doomcube_onewayne_awd",
@@ -919,6 +1151,7 @@
       "gold": false,
       "evidence": "klipper_graph",
       "shaper_pick_rule": "klipper_pre_2025_10",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper_legacy",
       "architecture": "corexy",
       "base_preset": "doomcube_4040.yaml",
@@ -961,7 +1194,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 70.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "dderg_vt300_awd_12mm",
@@ -970,6 +1215,7 @@
       "gold": false,
       "evidence": "discord_report",
       "shaper_pick_rule": "kalico",
+      "measurement_tool": "firmware",
       "shaper_firmware": "kalico",
       "architecture": "corexy",
       "base_preset": "cw_fixed_gantry_300.yaml",
@@ -988,11 +1234,11 @@
       "y_error_pct": 5.26,
       "measured_xy_ratio": 1.525,
       "predicted_xy_ratio": 1.371,
-      "predicted_rec_x": "EI@208.3",
-      "predicted_rec_y": "EI@148.2",
-      "predicted_max_accel_mm_s2": 24000.0,
+      "predicted_rec_x": "KALICO_SMOOTH_MZV@176.0",
+      "predicted_rec_y": "KALICO_SMOOTH_MZV@125.2",
+      "predicted_max_accel_mm_s2": 26700.0,
       "x_recommended": null,
-      "predicted_x_recommended": "EI",
+      "predicted_x_recommended": "SMOOTH_MZV",
       "x_type_match": null,
       "x_fit_errors_pct": null,
       "x_capped_fits": null,
@@ -1000,13 +1246,25 @@
       "predicted_x_peak_hz": 178.0,
       "x_peak_error_pct": null,
       "y_recommended": null,
-      "predicted_y_recommended": "EI",
+      "predicted_y_recommended": "SMOOTH_MZV",
       "y_type_match": null,
       "y_fit_errors_pct": null,
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 126.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "ZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "hvf_siboor_2020_before",
@@ -1015,6 +1273,7 @@
       "gold": false,
       "evidence": "discord_report",
       "shaper_pick_rule": "unknown",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper",
       "architecture": "corexy",
       "base_preset": "siboor_voron_trident_awd_300.yaml",
@@ -1051,7 +1310,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 70.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "hvf_siboor_carbonara_after",
@@ -1060,6 +1331,7 @@
       "gold": false,
       "evidence": "discord_report",
       "shaper_pick_rule": "unknown",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper",
       "architecture": "corexy",
       "base_preset": "siboor_voron_trident_awd_300.yaml",
@@ -1096,7 +1368,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 73.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "voron_24_300_a4t_yamisam",
@@ -1104,7 +1388,8 @@
       "tier": 1,
       "gold": false,
       "evidence": "printer_cfg",
-      "shaper_pick_rule": "shaketune",
+      "shaper_pick_rule": "unknown",
+      "measurement_tool": "shaketune",
       "shaper_firmware": "klipper",
       "architecture": "corexy",
       "base_preset": "corexy_voron_style.yaml",
@@ -1141,7 +1426,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 43.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "EI",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "EI",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "voron_24_300_tap_turtdev",
@@ -1149,37 +1446,38 @@
       "tier": 1,
       "gold": false,
       "evidence": "shaketune_graph",
-      "shaper_pick_rule": "shaketune",
-      "shaper_firmware": "klipper",
+      "shaper_pick_rule": "klipper_pre_2025_10",
+      "measurement_tool": "shaketune",
+      "shaper_firmware": "klipper_legacy",
       "architecture": "corexy",
       "base_preset": "corexy_voron_style.yaml",
       "source": "GitHub MakerBogans/KlipperConfig (TurtDev/V2-2891/printer.cfg)",
       "x_shaper": "MZV",
       "matched_x_shaper": "MZV",
       "measured_x_hz": 49.6,
-      "predicted_x_hz": 50.45,
+      "predicted_x_hz": 49.53,
       "predicted_x_eff_hz": 48.38,
-      "x_error_pct": 1.71,
+      "x_error_pct": -0.14,
       "y_shaper": "MZV",
       "matched_y_shaper": "MZV",
       "measured_y_hz": 39.0,
-      "predicted_y_hz": 39.22,
+      "predicted_y_hz": 39.0,
       "predicted_y_eff_hz": 37.65,
-      "y_error_pct": 0.57,
+      "y_error_pct": -0.01,
       "measured_xy_ratio": 1.272,
-      "predicted_xy_ratio": 1.286,
-      "predicted_rec_x": "MZV@50.5",
-      "predicted_rec_y": "MZV@39.2",
+      "predicted_xy_ratio": 1.27,
+      "predicted_rec_x": "MZV@49.5",
+      "predicted_rec_y": "MZV@39.0",
       "predicted_max_accel_mm_s2": 4500.0,
       "x_recommended": "MZV",
       "predicted_x_recommended": "MZV",
       "x_type_match": true,
       "x_fit_errors_pct": {
         "ZV": -0.55,
-        "MZV": 1.71,
+        "MZV": -0.14,
         "EI": 0.66,
-        "2HUMP_EI": -0.75,
-        "3HUMP_EI": -2.31
+        "2HUMP_EI": -1.4,
+        "3HUMP_EI": -3.39
       },
       "x_capped_fits": null,
       "measured_x_peak_hz": 52.2,
@@ -1192,7 +1490,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 38.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "voron_24_250_tap_richardjm",
@@ -1200,56 +1510,69 @@
       "tier": 1,
       "gold": false,
       "evidence": "shaketune_graph",
-      "shaper_pick_rule": "shaketune",
-      "shaper_firmware": "klipper",
+      "shaper_pick_rule": "klipper_pre_2025_10",
+      "measurement_tool": "shaketune",
+      "shaper_firmware": "klipper_legacy",
       "architecture": "corexy",
       "base_preset": "corexy_voron_style.yaml",
       "source": "GitHub richardjm/voronpi-klipper-backup (README.md + printer.cfg)",
       "x_shaper": "MZV",
       "matched_x_shaper": "MZV",
       "measured_x_hz": 65.8,
-      "predicted_x_hz": 57.07,
+      "predicted_x_hz": 56.88,
       "predicted_x_eff_hz": 54.7,
-      "x_error_pct": -13.26,
+      "x_error_pct": -13.56,
       "y_shaper": "MZV",
       "matched_y_shaper": "MZV",
       "measured_y_hz": 46.8,
-      "predicted_y_hz": 46.76,
+      "predicted_y_hz": 46.62,
       "predicted_y_eff_hz": 44.76,
-      "y_error_pct": -0.08,
+      "y_error_pct": -0.37,
       "measured_xy_ratio": 1.406,
       "predicted_xy_ratio": 1.22,
-      "predicted_rec_x": "MZV@57.1",
-      "predicted_rec_y": "MZV@46.8",
-      "predicted_max_accel_mm_s2": 6400.0,
+      "predicted_rec_x": "MZV@56.9",
+      "predicted_rec_y": "ZV@44.9",
+      "predicted_max_accel_mm_s2": 7900.0,
       "x_recommended": "MZV",
       "predicted_x_recommended": "MZV",
       "x_type_match": true,
       "x_fit_errors_pct": {
         "ZV": -14.86,
-        "MZV": -13.26,
+        "MZV": -13.56,
         "EI": -9.81,
-        "2HUMP_EI": 49.32,
-        "3HUMP_EI": 93.92
+        "2HUMP_EI": 48.03,
+        "3HUMP_EI": 91.11
       },
       "x_capped_fits": null,
       "measured_x_peak_hz": 64.9,
       "predicted_x_peak_hz": 55.0,
       "x_peak_error_pct": -15.25,
       "y_recommended": "MZV",
-      "predicted_y_recommended": "MZV",
-      "y_type_match": true,
+      "predicted_y_recommended": "ZV",
+      "y_type_match": false,
       "y_fit_errors_pct": {
         "ZV": -8.73,
-        "MZV": -0.08,
-        "EI": -1.07,
-        "2HUMP_EI": -4.14,
-        "3HUMP_EI": -6.5
+        "MZV": -0.37,
+        "EI": -1.52,
+        "2HUMP_EI": -4.83,
+        "3HUMP_EI": -7.32
       },
       "y_capped_fits": null,
       "measured_y_peak_hz": 46.4,
       "predicted_y_peak_hz": 45.0,
-      "y_peak_error_pct": -3.02
+      "y_peak_error_pct": -3.02,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "voron_24_350_derholgi",
@@ -1258,6 +1581,7 @@
       "gold": false,
       "evidence": "printer_cfg",
       "shaper_pick_rule": "klipper_pre_2025_10",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper_legacy",
       "architecture": "corexy",
       "base_preset": "corexy_voron_style.yaml",
@@ -1294,7 +1618,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 36.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_ZV"
+      }
     },
     {
       "id": "voron_24_350_cnctap_sb_bsmt",
@@ -1302,7 +1638,8 @@
       "tier": 1,
       "gold": false,
       "evidence": "discord_report",
-      "shaper_pick_rule": "shaketune",
+      "shaper_pick_rule": "unknown",
+      "measurement_tool": "shaketune",
       "shaper_firmware": "klipper",
       "architecture": "corexy",
       "base_preset": "corexy_voron_style.yaml",
@@ -1339,7 +1676,15 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 35.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": null,
+      "predicted_y_recommended_by_firmware": null
     },
     {
       "id": "voron_24_350_cnctap_xol_bsmt",
@@ -1347,7 +1692,8 @@
       "tier": 1,
       "gold": false,
       "evidence": "discord_report",
-      "shaper_pick_rule": "shaketune",
+      "shaper_pick_rule": "unknown",
+      "measurement_tool": "shaketune",
       "shaper_firmware": "klipper",
       "architecture": "corexy",
       "base_preset": "corexy_voron_style.yaml",
@@ -1384,7 +1730,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 38.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "voron_24_350_squiidz",
@@ -1393,6 +1751,7 @@
       "gold": false,
       "evidence": "printer_cfg",
       "shaper_pick_rule": "klipper_pre_2025_10",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper_legacy",
       "architecture": "corexy",
       "base_preset": "corexy_voron_style.yaml",
@@ -1429,7 +1788,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 37.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "voron_trident_350_alex3dlabs",
@@ -1438,6 +1809,7 @@
       "gold": false,
       "evidence": "printer_cfg",
       "shaper_pick_rule": "klipper_pre_2025_10",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper_legacy",
       "architecture": "corexy",
       "base_preset": "voron_trident_300.yaml",
@@ -1474,7 +1846,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 37.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "2HUMP_EI",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "ratrig_vcore31_200_pmarinov",
@@ -1483,6 +1867,7 @@
       "gold": false,
       "evidence": "printer_cfg",
       "shaper_pick_rule": "klipper_pre_2025_10",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper_legacy",
       "architecture": "corexy",
       "base_preset": "ratrig_vcore31_300.yaml",
@@ -1519,7 +1904,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 56.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "ratrig_vcore3_500_heschlie",
@@ -1528,6 +1925,7 @@
       "gold": false,
       "evidence": "printer_cfg",
       "shaper_pick_rule": "klipper_pre_2025_10",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper_legacy",
       "architecture": "corexy",
       "base_preset": "ratrig_vcore31_300.yaml",
@@ -1564,7 +1962,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 39.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "ZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "cw_monolith_v24_flying_9mm_awd",
@@ -1573,6 +1983,7 @@
       "gold": false,
       "evidence": "discord_report",
       "shaper_pick_rule": "klipper_pre_2025_10",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper_legacy",
       "architecture": "corexy",
       "base_preset": "monolith_sheet_metal_v2.yaml",
@@ -1609,7 +2020,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 108.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "cw_monolith_300_awd_slm_mgn12h",
@@ -1618,6 +2041,7 @@
       "gold": false,
       "evidence": "klipper_graph",
       "shaper_pick_rule": "klipper_pre_2025_10",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper_legacy",
       "architecture": "corexy",
       "base_preset": "cw_fixed_gantry_300.yaml",
@@ -1660,7 +2084,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 113.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "cw_belt_shootout_epdm_fg",
@@ -1669,6 +2105,7 @@
       "gold": false,
       "evidence": "klipper_graph",
       "shaper_pick_rule": "unknown",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper",
       "architecture": "corexy",
       "base_preset": "cw_fixed_gantry_300.yaml",
@@ -1709,7 +2146,15 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 112.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": null,
+      "predicted_x_recommended_by_firmware": null,
+      "y_type_label": "ZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "cw_belt_shootout_rubber_aramid",
@@ -1718,6 +2163,7 @@
       "gold": false,
       "evidence": "klipper_graph",
       "shaper_pick_rule": "unknown",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper",
       "architecture": "corexy",
       "base_preset": "cw_fixed_gantry_300.yaml",
@@ -1758,7 +2204,15 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 122.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": null,
+      "predicted_x_recommended_by_firmware": null,
+      "y_type_label": "ZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "cw_belt_shootout_gt3_10mm",
@@ -1767,6 +2221,7 @@
       "gold": false,
       "evidence": "klipper_graph",
       "shaper_pick_rule": "unknown",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper",
       "architecture": "corexy",
       "base_preset": "cw_fixed_gantry_300.yaml",
@@ -1807,7 +2262,15 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 108.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": null,
+      "predicted_x_recommended_by_firmware": null,
+      "y_type_label": "ZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "voron_02_gabriel",
@@ -1816,6 +2279,7 @@
       "gold": false,
       "evidence": "discord_report",
       "shaper_pick_rule": "unknown",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper",
       "architecture": "corexy",
       "base_preset": "monolith_zero_m0.yaml",
@@ -1852,7 +2316,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 74.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "yak_monolith_bare_frame",
@@ -1861,6 +2337,7 @@
       "gold": false,
       "evidence": "discord_report",
       "shaper_pick_rule": "unknown",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper",
       "architecture": "corexy",
       "base_preset": "voron_monolith_awd.yaml",
@@ -1897,7 +2374,11 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 83.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": null,
+      "predicted_x_recommended_by_firmware": null,
+      "y_type_label": null,
+      "predicted_y_recommended_by_firmware": null
     },
     {
       "id": "yak_monolith_full_al_panels",
@@ -1906,6 +2387,7 @@
       "gold": false,
       "evidence": "discord_report",
       "shaper_pick_rule": "unknown",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper",
       "architecture": "corexy",
       "base_preset": "voron_monolith_awd.yaml",
@@ -1942,7 +2424,11 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 97.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": null,
+      "predicted_x_recommended_by_firmware": null,
+      "y_type_label": null,
+      "predicted_y_recommended_by_firmware": null
     },
     {
       "id": "ratrig_vcore31_300",
@@ -1951,6 +2437,7 @@
       "gold": false,
       "evidence": "community_consensus",
       "shaper_pick_rule": "unknown",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper",
       "architecture": "corexy",
       "base_preset": "ratrig_vcore31_300.yaml",
@@ -1987,7 +2474,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 51.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "ratrig_vcore31_400",
@@ -1996,6 +2495,7 @@
       "gold": false,
       "evidence": "community_consensus",
       "shaper_pick_rule": "unknown",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper",
       "architecture": "corexy",
       "base_preset": "ratrig_vcore31_300.yaml",
@@ -2032,7 +2532,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 44.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "ender3_v2_bedslinger",
@@ -2041,6 +2553,7 @@
       "gold": false,
       "evidence": "community_consensus",
       "shaper_pick_rule": "unknown",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper",
       "architecture": "cartesian_bedslinger",
       "base_preset": "cartesian_bedslinger.yaml",
@@ -2077,7 +2590,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 44.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "EI",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "ZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "flsun_v400_delta",
@@ -2086,6 +2611,7 @@
       "gold": false,
       "evidence": "community_consensus",
       "shaper_pick_rule": "unknown",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper",
       "architecture": "delta",
       "base_preset": "flsun_v400_delta.yaml",
@@ -2122,7 +2648,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 54.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "doron_velta_delta",
@@ -2131,6 +2669,7 @@
       "gold": false,
       "evidence": "community_consensus",
       "shaper_pick_rule": "unknown",
+      "measurement_tool": "firmware",
       "shaper_firmware": "klipper",
       "architecture": "delta",
       "base_preset": "delta_racer.yaml",
@@ -2167,7 +2706,19 @@
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 75.0,
-      "y_peak_error_pct": null
+      "y_peak_error_pct": null,
+      "x_type_label": "MZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "MZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      }
     }
   ],
   "controlled_sweeps": [

@@ -77,9 +77,21 @@ Raw CSVs stay local in `data/touchstones/adxl_csvs/` (untracked).
 - Recommended-shaper agreement, split by the firmware rule (`summary.gold.type_agreement`). Rows
   whose rule is known (`klipper_pre_2025_10`, `klipper_post_2025_10`, `kalico`) are evaluated under
   that rule (`PICK_RULE_SHAPER_FIRMWARE`), so those groups compare like with like; read a mismatch
-  in the other groups as a firmware difference first. Shake&Tune graphs form their own `shaketune` group:
-  Shake&Tune shows its own "for performance" and "for low vibrations" picks, which are not
-  Klipper's recommendation. Record the performance pick as `x_recommended`.
+  in the other groups as a firmware difference first.
+- Shake&Tune rows are in their firmware's group (the row's `measurement_tool` says `shaketune`).
+  Shake&Tune calls the installed firmware's `find_best_shaper` and prints that pick next to its
+  own, so record the firmware's line as `x_recommended`, which depends on the version:
+  - v2 and v3: "Recommended performance shaper", or "best shaper" when there is one line;
+  - v4: "Recommended low vibrations shaper", or the only line;
+  - v5 and later: "For low vibrations" or "Best shaper".
+  The other line is Shake&Tune's own pick (`klippain-shaketune` source:
+  `K-ShakeTune/scripts/graph_shaper.py` to v3, `shaper_graph_creator.py` in v4, and
+  `computations/shaper_computation.py` from v5). `parse-shaper-output` reads all three. A two-line
+  legend without a version string, which is printed only from a git install, is left unset.
+- Over all rows (`summary.type_agreement_all_rows`): every axis with a named type, compared on
+  its recommendation when recorded and otherwise on the shaper it records (which the owner may
+  have chosen). The comparison is made under each row's own rule (`own_rule`) and under each
+  firmware rule for every axis (`by_firmware`, refitted with `refit_axis_shapers`).
 
 `--max-regression-pp` gates the gold MAPE and the gold all-fit MAPE on their own (when the gold
 set is the same size as in the baseline), so a few trusted machines cannot get worse while the
