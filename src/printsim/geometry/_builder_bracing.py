@@ -23,10 +23,14 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from printsim.cad_assets.registry import LoadedHardwareAsset, load_superelement
 from printsim.schema import LEGACY_BRACING_ALIASES, PrinterSpec, get_material, get_profile
 
+# The CAD registry is imported inside each function, like every other builder module, never
+# at module level: a module-level ``from ... import load_superelement`` binds whatever registry
+# is in ``sys.modules`` the first time this module loads, so a test that swaps in a mock
+# registry would leave the mock bound here for the rest of the process.
 if TYPE_CHECKING:
+    from printsim.cad_assets.registry import LoadedHardwareAsset
     from printsim.geometry.builder import (
         AttachedSuperelement,
         FastenerSpring,
@@ -319,6 +323,8 @@ def compute_cad_corner_brace_stiffness(spec: PrinterSpec) -> tuple[float, float]
     else:
         return 0.0, 0.0
 
+    from printsim.cad_assets.registry import load_superelement
+
     frame_prof = get_profile(spec.frame.profile)
     ext_w_m = float(frame_prof.width_m)
     series = _select_profile_series(ext_w_m)
@@ -355,6 +361,8 @@ def _attach_cad_corner_braces(
     global beam mesh unsplit (zero extra stub-beam DOFs) while lumping exact CAD hardware
     mass onto the corner nodes and emitting exact 3D poses for Studio GLB rendering.
     """
+    from printsim.cad_assets.registry import load_superelement
+
     frame_prof = get_profile(spec.frame.profile)
     ext_w_m = float(frame_prof.width_m)
     series = _select_profile_series(ext_w_m)
