@@ -108,8 +108,8 @@ export const SHAPER_LABELS: Record<InputShaperType, string> = {
 };
 
 export const SHAPER_FIRMWARE_LABELS: Record<ShaperFirmwareType, string> = {
-  klipper: "Klipper (Oct 2025 on)",
-  klipper_legacy: "Klipper (before Oct 2025)",
+  klipper: "Klipper (Nov 2025 on)",
+  klipper_legacy: "Klipper (before Nov 2025)",
   kalico: "Kalico",
 };
 

@@ -236,7 +236,7 @@ if call:
 ```
 
 **Which firmware's pick.** `kinematics.shaper_firmware` selects whose automatic choice is reproduced:
-- `"klipper"` (default): Klipper since October 2025, commit c339bb0c. It hands ZV's recommendation to any shaper that leaves 10 % less vibration, so it almost never recommends ZV.
+- `"klipper"` (default): Klipper since commit c339bb0c (on master 2025-11-21). It hands ZV's recommendation to any shaper that leaves 10 % less vibration, so it almost never recommends ZV.
 - `"klipper_legacy"`: Klipper before that change.
 - `"kalico"`: Kalico's MZV / EI / 2HUMP_EI only; its smoothers are not modelled.
 
@@ -248,7 +248,7 @@ if call:
 - `peaks`, each with `kind` and `zv_leftover_share_pct`, and `zv_wins_without` when a refit with that peak flattened was run;
 - ordered `actions` (`cause`, `try`), and a `firmware_note` saying what the chosen firmware does with it.
 
-The verdict uses Klipper's rule from before October 2025, the one under which cleaning the graph alone earns ZV. Under the other two, a ready graph means ZV can be set by hand. From a shell: `uv run printsim shaper-readiness resonances_x.csv --firmware klipper`, or `--spec printer.yaml` for simulated graphs.
+The verdict uses Klipper's rule from before November 2025, the one under which cleaning the graph alone earns ZV. Under the other two, a ready graph means ZV can be set by hand. From a shell: `uv run printsim shaper-readiness resonances_x.csv --firmware klipper`, or `--spec printer.yaml` for simulated graphs.
 
 ---
 

@@ -2262,7 +2262,7 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
               <div className="field-row">
                 <label
                   htmlFor="dp-shaper-firmware"
-                  title="Whose automatic shaper choice (Input Shaper: Auto) to reproduce. Klipper since October 2025 hands ZV's pick to MZV whenever MZV leaves 10 % less vibration, so it almost never picks ZV. Older Klipper keeps ZV on a clean, narrow peak. Kalico leaves plain ZV out of its automatic list."
+                  title="Whose automatic shaper choice (Input Shaper: Auto) to reproduce. Klipper since November 2025 hands ZV's pick to MZV whenever MZV leaves 10 % less vibration, so it almost never picks ZV. Older Klipper keeps ZV on a clean, narrow peak. Kalico leaves plain ZV out of its automatic list."
                 >
                   Shaper Firmware
                 </label>

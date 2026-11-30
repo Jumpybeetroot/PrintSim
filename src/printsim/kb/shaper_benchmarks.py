@@ -43,10 +43,11 @@ FIRMWARE_FITTED_SHAPERS: dict[str, tuple[str, ...]] = {
     "kalico": ("MZV", "EI", "2HUMP_EI"),
 }
 
-# Klipper commit c339bb0c ("Reworked best shaper recommendations", 2025-10-19) changed both how
-# each shaper's frequency is fitted and which shaper is recommended. A run dated before this day
-# used the older rule; a later run may be on either rule, depending on when the owner updated.
-KLIPPER_PICK_RULE_CHANGED: date = date(2025, 10, 19)
+# Klipper commit c339bb0c ("Reworked best shaper recommendations"; authored 2025-10-19, on master
+# 2025-11-21) changed both how each shaper's frequency is fitted and which shaper is recommended.
+# A run dated before it reached master used the older rule; a later run may be on either rule,
+# depending on when the owner updated.
+KLIPPER_PICK_RULE_CHANGED: date = date(2025, 11, 21)
 
 # The ``kinematics.shaper_firmware`` rule a row is evaluated under, by the rule that made its
 # measured pick. Rows whose rule is not known keep the spec's own (default ``klipper``).
@@ -221,7 +222,7 @@ def shaper_pick_rule(entry: dict[str, Any]) -> str:
 
     ``klipper_pre_2025_10`` and ``klipper_post_2025_10`` are Klipper before and after c339bb0c, and
     the runner evaluates them under that rule (``PICK_RULE_SHAPER_FIRMWARE``). ``klipper_unknown`` is a Klipper run
-    on or after 2025-10-19 without ``firmware.pick_rule``: it may be on either rule. ``kalico`` has
+    on or after 2025-11-21 without ``firmware.pick_rule``: it may be on either rule. ``kalico`` has
     its own shaper list. ``shaketune`` is a Shake&Tune graph, whose "recommended for performance"
     pick is Shake&Tune's own, whatever the firmware. ``unknown`` means no firmware was recorded.
     """

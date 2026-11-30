@@ -180,13 +180,13 @@ def _firmware_note(firmware: str, status: str, legacy_pick: str, zv: ShaperCandi
     by_hand = f"set shaper_type{key}: zv and shaper_freq{key}: {zv.freq_hz:.1f} by hand"
     if firmware == "klipper_legacy":
         if status == "ready":
-            return "Klipper before October 2025 recommends ZV for this graph."
-        return f"Klipper before October 2025 recommends {legacy_pick} for this graph."
+            return "Klipper before November 2025 recommends ZV for this graph."
+        return f"Klipper before November 2025 recommends {legacy_pick} for this graph."
     if firmware == "kalico":
         lead = "Kalico's automatic shaper list has no plain ZV."
     else:
         lead = (
-            "Current Klipper (October 2025 on) hands ZV's recommendation to MZV whenever MZV leaves "
+            "Current Klipper (November 2025 on) hands ZV's recommendation to MZV whenever MZV leaves "
             "10 % less vibration, which almost every graph does."
         )
     if status == "ready":

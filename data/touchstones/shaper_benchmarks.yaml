@@ -42,7 +42,7 @@
 # firmware: {name: klipper|kalico, run_date: YYYY-MM-DD, version: optional,
 #            pick_rule: optional pre_2025_10|post_2025_10, max_shaper_freq_hz: optional (150),
 #            tool: optional shaketune}
-#   Klipper changed how it fits and picks shapers on 2025-10-19 (commit c339bb0c). A row whose
+#   Klipper changed how it fits and picks shapers on 2025-11-21 (commit c339bb0c, on master). A row whose
 #   rule is known (Klipper before/after it, Kalico) is evaluated under that rule
 #   (kinematics.shaper_firmware), and recommended-shaper agreement is scored per rule;
 #   Shake&Tune's own pick is a separate group. Fits pinned at max_shaper_freq_hz (149.8 Hz on a stock

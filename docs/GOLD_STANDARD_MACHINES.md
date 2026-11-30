@@ -16,7 +16,7 @@ Three more things change what a recorded number means:
 - **A printer.cfg is not a measurement.** `[input_shaper]` holds what the owner typed in. That may
   be a hand-picked shaper, a tweaked frequency, or a run from before the last hardware change.
   The 22 printer.cfg axes in the suite score 9.2 % error against 6.3 % for Discord reports.
-- **The firmware changed its rule.** Klipper commit c339bb0c (2025-10-19) changed how each
+- **The firmware changed its rule.** Klipper commit c339bb0c (authored 2025-10-19, on master 2025-11-21) changed how each
   shaper's frequency is fitted and which shaper is recommended. PrintSim models both
   (`kinematics.shaper_firmware`: `klipper_legacy`, `klipper`) and evaluates a row under the one
   that made its pick when the row says so. Kalico fits a different list (smooth shapers plus MZV, EI and 2HUMP_EI; no plain ZV or
@@ -33,7 +33,7 @@ Three more things change what a recorded number means:
    `shaketune_graph`. Not `discord_report`, `printer_cfg` or `community_consensus`.
 2. **Firmware and run date**: `firmware: {name: klipper|kalico, run_date: YYYY-MM-DD}`.
    Add `version` when known, and `pick_rule: pre_2025_10|post_2025_10` when a run after
-   2025-10-19 is known to be on one rule. If the owner edited `MAX_SHAPER_FREQ` in
+   2025-11-21 (c339bb0c on master) is known to be on one rule. If the owner edited `MAX_SHAPER_FREQ` in
    `shaper_calibrate.py` (stock 150 Hz), record it as `max_shaper_freq_hz`: fits pinned at that
    ceiling (149.8 Hz on a stock install) are the ceiling, not a measurement, and are not scored.
    A Shake&Tune run can add `tool: shaketune`.

@@ -6,7 +6,7 @@ References & Prior Art:
 - Klipper firmware `klippy/extras/shaper_calibrate.py` (`_estimate_shaper`,
   `_get_shaper_smoothing`, `find_shaper_max_accel`, and Klipper's composite
   smoothing/vibration scoring function).
-- Klipper commit c339bb0c ("shaper_calibrate: Reworked best shaper recommendations", 2025-10-19)
+- Klipper commit c339bb0c ("shaper_calibrate: Reworked best shaper recommendations", on master 2025-11-21)
   and Kalico ``main`` ``klippy/extras/shaper_calibrate.py``: the three automatic-selection rules
   reproduced by ``SHAPER_FIRMWARE_RULES``.
 - Monolith / Kalico community input-shaper benchmarks (`docs/monolith_discord_benchmarks.md`):
@@ -37,7 +37,7 @@ EI_SHAPER_VIB_TOL: float = _get_printdb_const(
     "references/dynamics/input-shaping-zv-mzv-ei", "ei_tolerable_vibration", 0.05
 )
 # Firmware whose SHAPER_CALIBRATE automatic pick is reproduced (``KinematicsSpec.shaper_firmware``):
-#   "klipper"        Klipper since c339bb0c (2025-10-19). Adds two steps to the walk below: a frequency
+#   "klipper"        Klipper since c339bb0c (master 2025-11-21). Adds two steps to the walk below: a frequency
 #                    of the shaper being fitted replaces the leader when it has both less vibration and
 #                    less smoothing, and a ZV leader gives way to the first other shaper that leaves
 #                    10 % less vibration. On a clean single peak ZV leaves ~0.5 % and MZV 0 %, so this

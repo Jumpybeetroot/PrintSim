@@ -261,7 +261,7 @@ $$S_{90} = \frac{\sqrt{2}}{D}\sum_{T_i \ge t_s} A_i\!\left(v_{\text{scv}} + \tfr
 $$v_s = \max_{\zeta_t} \frac{\sum_f \max\big(V_s(f;\zeta_t)\,P(f) - \tau,\ 0\big)}{\sum_f \max\big(P(f) - \tau,\ 0\big)}, \qquad \text{score}_s = \sigma_s\,(v_s^{1.5} + 0.2\,v_s + 0.01)$$
 Each shaper takes the lowest-score frequency with $v < 1.1\,v_{\min}$. Shapers are then walked in the order ZV, MZV, EI, 2HUMP_EI, 3HUMP_EI, and a later one replaces the leader when $\text{score} \cdot 1.2 < \text{score}_{\text{best}}$, or $\text{score} \cdot 1.05 < \text{score}_{\text{best}}$ with $\sigma \cdot 1.1 < \sigma_{\text{best}}$.
 
-**Klipper since c339bb0c (`klipper`, default; "Reworked best shaper recommendations", 2025-10-19).** The frequency choice allows $v < 1.1\,v_{\min} + 0.0005$. Two steps are added to the walk:
+**Klipper since c339bb0c (`klipper`, default; "Reworked best shaper recommendations"; authored 2025-10-19, on master 2025-11-21).** The frequency choice allows $v < 1.1\,v_{\min} + 0.0005$. Two steps are added to the walk:
 1. After each shaper, its frequencies are walked upward. One with both less vibration and less smoothing than the leader takes the lead, and later ones must beat it in turn.
 2. If ZV still leads, the first other shaper with $1.1\,v < v_{\text{ZV}}$ replaces it.
 

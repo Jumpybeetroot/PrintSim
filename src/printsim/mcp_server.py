@@ -649,7 +649,7 @@ TOOLS_SCHEMA = [
             "Read one axis's Klipper/Kalico resonances CSV (or raw ADXL345 log) the way SHAPER_CALIBRATE "
             "does, report the shaper the chosen firmware recommends, and say what stands between the graph "
             "and ZV: each peak's share of ZV's leftover vibration, whether ZV wins without it, main-peak "
-            "width against ZV's limit, and ordered causes and fixes. Firmware: klipper (since Oct 2025, "
+            "width against ZV's limit, and ordered causes and fixes. Firmware: klipper (since Nov 2025, "
             "almost never auto-picks ZV), klipper_legacy, or kalico (no plain ZV in its automatic list)."
         ),
         "inputSchema": {

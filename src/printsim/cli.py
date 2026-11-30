@@ -427,7 +427,7 @@ def shaper_readiness_cmd(
     spec_path: Optional[Path] = typer.Option(None, "--spec", exists=True, help="Check a printer spec's simulated graphs instead"),
     axis: Optional[str] = typer.Option(None, "--axis", help="Axis of every CSV (X or Y); default: guessed from each file name"),
     firmware: Optional[str] = typer.Option(
-        None, "--firmware", help="klipper (since Oct 2025), klipper_legacy or kalico; default: the spec's, else klipper"
+        None, "--firmware", help="klipper (since Nov 2025), klipper_legacy or kalico; default: the spec's, else klipper"
     ),
     scv: float = typer.Option(5.0, "--scv", min=0.1, help="square_corner_velocity (mm/s) for CSV checks"),
     json_out: bool = typer.Option(False, "--json", help="Emit machine-readable JSON"),

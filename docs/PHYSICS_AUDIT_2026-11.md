@@ -799,7 +799,7 @@ brackets, and what the composite score and Pareto objectives actually measure.
 - **Fix:** take the max over the three test damping ratios, port the two selection rules, add
   ZVD. Otherwise soften the "exact" wording in the docstring.
 - **Update 2026-11-30:** the pessimisation and the two selection rules were already in place. The
-  "AUTO" pick reproduced Klipper from before commit c339bb0c (October 2025), mixed with c339bb0c's
+  "AUTO" pick reproduced Klipper from before commit c339bb0c (on master 2025-11-21), mixed with c339bb0c's
   `+0.0005` frequency-choice slack. It now follows `kinematics.shaper_firmware`:
   - `klipper` (default) is c339bb0c, which adds a frequency hand-over and a ZV hand-over at 10 % less
     vibration;
