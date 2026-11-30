@@ -666,3 +666,39 @@ def test_kalico_smoother_fits_and_pick_are_scored_against_kalicos_own_names() ->
     detail = _axis_detail(measured, "x", kalico_graph, max_shaper_freq_hz({}))
     assert detail["x_type_match"] is True and detail["predicted_x_recommended"] == "SMOOTH_MZV"
     assert set(detail["x_fit_errors_pct"]) == {"SMOOTH_MZV", "MZV"}
+
+
+def test_firmware_max_smoothing_reaches_the_rows_spec(tmp_path) -> None:
+    """``firmware.max_smoothing_mm`` becomes ``kinematics.shaper_max_smoothing_mm`` for that row only."""
+    from printsim.engine import evaluate_printer
+    from printsim.kb.shaper_benchmarks import max_smoothing_mm
+
+    assert max_smoothing_mm({}) is None and max_smoothing_mm({"firmware": {"name": "kalico"}}) is None
+    assert max_smoothing_mm({"firmware": {"max_smoothing_mm": 0.2}}) == 0.2
+    fw = {"name": "kalico", "run_date": "2026-03-01"}
+    machines = [
+        _gold_entry(id="t_plain", gold=False, firmware=dict(fw)),
+        _gold_entry(id="t_limited", gold=False, firmware=dict(fw, max_smoothing_mm=0.1)),
+    ]
+    rep = run_shaper_benchmarks(manifest_path=_write_manifest(tmp_path / "ms.yaml", machines), include_sweeps=False)
+    rows = {r["id"]: r for r in rep["machines"]}
+    assert "max_smoothing_mm" not in rows["t_plain"]
+    assert rows["t_limited"]["max_smoothing_mm"] == 0.1
+
+    spec = build_benchmark_spec(machines[1])
+    # whichever rule the row runs under (a Kalico run before 2026-11-02 runs as legacy Klipper)
+    spec.kinematics.shaper_firmware = rows["t_limited"]["shaper_firmware"]  # type: ignore[assignment]
+    spec.kinematics.shaper_max_smoothing_mm = 0.1
+    g = evaluate_printer(spec, include_advanced_analysis=False).modal_fea.shaper_graph_x
+    assert g.max_smoothing_mm == 0.1
+    assert rows["t_limited"]["predicted_rec_x"] == f"{g.recommended_shaper}@{g.recommended_freq_hz:.1f}"
+
+
+def test_rows_record_max_smoothing_only_as_a_firmware_setting() -> None:
+    """A run's max_smoothing belongs in the row's ``firmware`` block (recorded only when the source
+    shows it), within the firmware's own range, never as a spec override."""
+    for entry in load_shaper_benchmarks()["machines"]:
+        fw = entry.get("firmware") or {}
+        if "max_smoothing_mm" in fw:
+            assert float(fw["max_smoothing_mm"]) >= 0.05, entry["id"]
+        assert "shaper_max_smoothing_mm" not in ((entry.get("overrides") or {}).get("kinematics") or {}), entry["id"]

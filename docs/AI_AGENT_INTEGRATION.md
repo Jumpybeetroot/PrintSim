@@ -95,7 +95,7 @@ Add to `~/.gemini/settings.json`:
 | 12 | `export_printer_stl` | `yaml_text`, `output_path` | Export a 3D solid STL/OBJ/GLB assembly mesh of the full printer. |
 | 13 | `export_printer_step` | `yaml_text`, `output_path` | Export an exact OpenCASCADE ISO-10303-21 B-Rep STEP CAD assembly (via `build123d`) for FreeCAD/Fusion 360/SolidWorks. |
 | 14 | `run_signoff_verification` | `yaml_text`, `filament_id?`, `deep_mesh_n?`, `deep_bed_mesh_n?`, `workspace_grid_n?`, `include_z_extremes?` | Final check before recommending a design: fine-mesh convergence, real multi-position workspace FEA (worst-case resonance and safe accel with their positions), 90% parametric uncertainty bands with ranked drivers (lumped stiffness + toolhead mass; a lower bound on total error), and five pass/caution/fail readiness gates. Returns `verdict`, `checks`, `workspace_fea`, `uncertainty`; see `docs/PHYSICS_AND_MATH.md` § Sign-Off Verification for the gate limits. |
-| 15 | `shaper_zv_readiness` | `csv_text`, `axis?`, `shaper_firmware?`, `scv_mm_s?` | Read one axis's resonances CSV (or raw ADXL log) the way SHAPER_CALIBRATE does. Returns the shaper that firmware recommends and `zv_readiness`: what stands between the graph and ZV (each peak's share of ZV's leftover vibration, whether ZV wins without it, main-peak width against ZV's limit) and ordered causes and fixes. |
+| 15 | `shaper_zv_readiness` | `csv_text`, `axis?`, `shaper_firmware?`, `scv_mm_s?`, `max_smoothing_mm?` | Read one axis's resonances CSV (or raw ADXL log) the way SHAPER_CALIBRATE does. Returns the shaper that firmware recommends and `zv_readiness`: what stands between the graph and ZV (each peak's share of ZV's leftover vibration, whether ZV wins without it, main-peak width against ZV's limit) and ordered causes and fixes. |
 | 16 | `calibrate_adxl_csv` | `yaml_spec`, `axis_x_csv?`, `axis_y_csv?`, `max_freq_hz?`, `fit_parameters?` | Compare measured resonances CSVs (or raw ADXL logs) with the simulated graphs: peak, damping ratio, overlay correlation, both shaper picks, `zv_readiness`, and root-cause diagnostics. With `fit_parameters=true` it also fits belt tension and the rail/corner knobs and returns `fitted_spec`. The measured side is read the way SHAPER_CALIBRATE reads it (see below). |
 
 ---
@@ -137,7 +137,7 @@ Key endpoints for programmatic agents:
 | `POST /api/fea/tet-step` | Gmsh + `scikit-fem` curved `Tet10`/`Tet4` FEA on base64-encoded `.step` CAD uploads |
 | `POST /api/fea/topology-optimize` | 3D SIMP topology optimization (`POST /api/fea/topology-optimize/stl` for binary STL) |
 | `POST /api/calibration/adxl` | Measured-vs-simulated ADXL report (`yaml_text` or `spec`, `axis_x_csv`, `axis_y_csv`, `max_freq_hz`); `POST /api/calibration/adxl/fit` adds the inverse fit |
-| `POST /api/shaper/readiness` | Firmware shaper pick and ZV readiness for one measured axis (`csv_text`, `axis`, `shaper_firmware`, `scv_mm_s`) |
+| `POST /api/shaper/readiness` | Firmware shaper pick and ZV readiness for one measured axis (`csv_text`, `axis`, `shaper_firmware`, `scv_mm_s`, optional `max_smoothing_mm`) |
 | `POST /api/export/step` | Full printer assembly ISO-10303-21 STEP export |
 | `POST /api/export/stl` | Full printer assembly STL mesh export |
 
@@ -243,6 +243,8 @@ if call:
 - `"kalico"`: Kalico main's own list: its six polynomial smoothers first, then MZV / EI / 2HUMP_EI (Kalico's EI definitions), no plain ZV. On a clean peak it recommends `KALICO_SMOOTH_MZV`, which Kalico's config calls `smooth_mzv` (`kalico_config_shaper_name`). An explicit `shaper_names` list is Kalico's whole pool, as `SHAPER_CALIBRATE SHAPERS=...` is. This is Kalico from 2026-11-02 on; before that Kalico ran Klipper's legacy calibration, so for an older Kalico install use `"klipper_legacy"` (the shaper benchmark does this for Kalico rows dated earlier).
 
 `shaper_graphs.{x,y}.shaper_firmware` echoes the rule. A close call's `test` is `"score"` (the 20 % / 5 % + 10 % rule) or `"zv_vibration"` (the ZV hand-over).
+
+**The firmware's `max_smoothing`.** `kinematics.shaper_max_smoothing_mm` (default `null`, at least 0.05) is `[resonance_tester] max_smoothing` / `SHAPER_CALIBRATE MAX_SMOOTHING=`, under every rule. Each shaper's fit then walks the firmware's 0.2 Hz grid from the top down and, at the first frequency whose smoothing exceeds the limit, takes the least-vibration frequency above it, as Klipper and Kalico do. Any limit that binds replaces the usual score-based frequency choice, so set it only to the machine's real value. `shaper_graphs.{x,y}.max_smoothing_mm` echoes it, and is absent when unset. `shaper_zv_readiness` and `POST /api/shaper/readiness` take the same limit as `max_smoothing_mm`; the ADXL calibration report uses the spec's. ZV readiness ignores it. Shaper benchmark rows record a run's value as `firmware.max_smoothing_mm`, only when the source shows it.
 
 **ZV readiness.** `shaper_graphs.{x,y}.zv_readiness` (and each axis of the ADXL calibration report, measured from the CSV) says how clean the graph is for ZV:
 - `status` (`ready` / `close` / `not_ready`), `summary`, and the ZV and MZV fits with `accel_gain_pct`;

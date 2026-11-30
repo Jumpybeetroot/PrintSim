@@ -803,6 +803,7 @@ def _recommend_shaper(
         shaper_firmware=assembly.spec.kinematics.shaper_firmware if assembly is not None else None,
         # Measured graphs carry content above the main resonance that the FE does not resolve.
         upper_mode_height=UNRESOLVED_UPPER_MODE_HEIGHT,
+        max_smoothing_mm=assembly.spec.kinematics.shaper_max_smoothing_mm if assembly is not None else None,
     )
 
     shaper = graph.recommended_shaper
