@@ -3939,6 +3939,10 @@ class KinematicsSpec(BaseModel):
     square_corner_velocity_mm_s: float = Field(5.0, gt=0)
     input_shaper: InputShaperType = "auto"
     shaper_firmware: ShaperFirmwareType = "klipper"
+    # [resonance_tester] max_smoothing (Klipper and Kalico; SHAPER_CALIBRATE MAX_SMOOTHING=), mm.
+    # None: no limit, the firmware default. Set: each shaper's fit stops at the first frequency (walking
+    # down from the top) whose smoothing exceeds it and takes the least-vibration one above it.
+    shaper_max_smoothing_mm: float | None = Field(None, ge=0.05)
     drive_type: DriveType = "open_loop_stepper"
     servo_vel_bw_hz: float = Field(120.0, ge=20.0, le=500.0)
     servo_pos_bw_hz: float = Field(25.0, ge=5.0, le=150.0)
