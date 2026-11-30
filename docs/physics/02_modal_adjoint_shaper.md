@@ -419,7 +419,7 @@ Check against Kalico's own `find_best_shaper` (Kalico main b24155fd, run from th
 - **Kalico's default list:** picks agree 10/10. Kalico recommends `smooth_mzv` on six, `smooth_ei` on the two wide peaks, and `smooth_zv` at 30 and 40 Hz. At 40 Hz `smooth_mzv` scores 0.4 % lower, short of the 3 % needed to switch. Smoother frequencies and vibrations agree to $10^{-12}$, and max accel to Kalico's printed rounding.
 - **The classic list** (zv, mzv, ei, 2hump_ei): picks agree 10/10, including ZV at 40 Hz once it is asked for. Frequencies agree within 0.18 Hz and vibrations within 0.01 percentage points, because PrintSim fits these shapers on its 0.25 Hz steps. Until Kalico's EI and 2HUMP_EI were ported, the EI fits were up to 5 Hz off Kalico's and the 2HUMP_EI fits up to 46 Hz off (on the 160 Hz peak, where PrintSim's fit ran to its 215 Hz ceiling), and the classic-list pick at 40 Hz was MZV where Kalico picks ZV.
 
-**Benchmark.** Shaper-type agreement with the 74 measured axes is 36 under `klipper_legacy` and 63 under `klipper`. Matched-type frequency MAPE is unchanged (8.28 %), because the benchmark compares each shaper's own fit (`ShaperCandidate.own_fit`). A row that records which rule made its pick (`firmware`, see `docs/GOLD_STANDARD_MACHINES.md`) is evaluated under that rule (`PICK_RULE_SHAPER_FIRMWARE`). For current-Klipper rows the comparison uses the frequency Klipper's console prints, after the hand-over. Once 21 rows recorded their firmware (14 Klipper before c339bb0c, 1 Kalico, the rest by name only), matched-type MAPE moved from 8.28 % to 8.34 %. The 14 pre-change rows each move by 0.02–1.6 Hz under the legacy rule's own frequency choice. The Kalico row (dderg VT 300) moves X 185.5 → 176.1 Hz under Kalico's fitting; its real shapers are Kalico smoothers, which PrintSim does not fit. Shake&Tune rows then followed their firmware's rule too, because Shake&Tune prints the firmware's own `find_best_shaper` pick beside its own one (`measurement_tool`). Four of them (jeff.k ×2, TurtDev, richardjm) moved to the legacy rule, and MAPE went to 8.31 %. Recorded recommendations agree 7 of 10, all under the pre-change rule. Over all 74 axes with a named type (`type_agreement_all_rows`: recommendation when recorded, else the recorded shaper), each row's own rule agrees on 46. Every axis under current Klipper / legacy / Kalico agrees on 63 / 36 / 0. Kalico agrees on none: with its smoothers modelled, its automatic pick is always a smoother, and no recorded type is one. The 34 axes on pre-change Klipper agree on 15 under that rule, and the 34 with unknown firmware on 28 under the default. This is the same over-clean-PSD pattern as the ZV picks above. Since the synthesized graph carries the unresolved upper mode (§4.6, 2026-11-30): pre-change rows 30 of 34, recorded recommendations 8 of 10, own rule 62 of 74, current / legacy / Kalico 64 / 61 / 0, matched-type MAPE 8.18 %.
+**Benchmark.** Shaper-type agreement with the 74 measured axes is 36 under `klipper_legacy` and 63 under `klipper`. Matched-type frequency MAPE is unchanged (8.28 %), because the benchmark compares each shaper's own fit (`ShaperCandidate.own_fit`). A row that records which rule made its pick (`firmware`, see `docs/GOLD_STANDARD_MACHINES.md`) is evaluated under that rule (`PICK_RULE_SHAPER_FIRMWARE`). For current-Klipper rows the comparison uses the frequency Klipper's console prints, after the hand-over. Once 21 rows recorded their firmware (14 Klipper before c339bb0c, 1 Kalico, the rest by name only), matched-type MAPE moved from 8.28 % to 8.34 %. The 14 pre-change rows each move by 0.02–1.6 Hz under the legacy rule's own frequency choice. The Kalico row (dderg VT 300) moves X 185.5 → 176.1 Hz under Kalico's fitting; its real shapers are Kalico smoothers, which PrintSim does not fit. Shake&Tune rows then followed their firmware's rule too, because Shake&Tune prints the firmware's own `find_best_shaper` pick beside its own one (`measurement_tool`). Four of them (jeff.k ×2, TurtDev, richardjm) moved to the legacy rule, and MAPE went to 8.31 %. Recorded recommendations agree 7 of 10, all under the pre-change rule. Over all 74 axes with a named type (`type_agreement_all_rows`: recommendation when recorded, else the recorded shaper), each row's own rule agrees on 46. Every axis under current Klipper / legacy / Kalico agrees on 63 / 36 / 0. Kalico agrees on none: with its smoothers modelled, its automatic pick is always a smoother, and no recorded type is one. The 34 axes on pre-change Klipper agree on 15 under that rule, and the 34 with unknown firmware on 28 under the default. This is the same over-clean-PSD pattern as the ZV picks above. Reading the remaining graph legends (Klipper `Recommended shaper:` lines and Shake&Tune's firmware line) raised the recorded recommendations to 32 axes, which agree on 18: 10 of 20 under the pre-change rule and 8 of 12 where the firmware is not known. On CloakedWayne's 300 mm testbed the legacy rule picks ZV on all eight recorded axes; Klipper recommended ZV on two (ZV residual 0.7 %) and MZV on six (ZV residual 1.0–2.1 %). dderg's X is now compared as Kalico's `smooth_mzv`; his Y stays on plain ZV because PrintSim's `smooth_zv` fit on that row sits at 20 Hz with max accel 0. MAPE 8.31 → 8.52 %, mostly from splitting the two-machine VzBot 2WD row (FlashSavage's hand-set ZV at 1.1 A reads −16 % / −25 %). Since the synthesized graph carries the unresolved upper mode (§4.6, 2026-11-30): pre-change rows 26 of 34, recorded recommendations 22 of 32, own rule 59 of 77, legacy / current / Kalico 57 / 59 / 1, matched-type MAPE 8.32 %.
 
 **Reading a CSV (`load_shaper_fit_psd`).** This mirrors `scripts/calibrate_shaper.py`: `psd_xyz` (all three axes, so cross-axis motion and a rotated sensor count), divided by $f + 0.1$ with Klipper's $e^{1 - (10/(f+0.1))^2}$ roll-off below 10 Hz, or Kalico's $\tanh(0.1 f)$.
 - TEST_RESONANCES saves `resonances_*.csv` before that step, so those files are divided.
@@ -481,7 +481,7 @@ A simulated machine graph carries the unresolved upper mode (§4.6), 15 % tall a
 
 The simulated graph stands for the PSD Klipper fits: `psd_xyz` divided by frequency (§4.4). It holds the drive resonance (a mobility peak at the coupled drive frequency and the drive damping), the FE structural modes and belt side-bands as secondaries, a 0.8 % floor, and since 2026-11-30 one unresolved upper mode.
 
-**Why.** On rows measured on Klipper before c339bb0c, the legacy rule agreed on 15 of 34 axes. 17 of the 19 misses were ZV where the firmware recommended MZV, and every one of those 17 graphs was a single clean peak:
+**Why.** On rows measured on Klipper before c339bb0c (labels at 38eab22), the legacy rule agreed on 15 of 34 axes. 17 of the 19 misses were ZV where the firmware recommended MZV, and every one of those 17 graphs was a single clean peak:
 - no secondary above Klipper's $P_{\max}/20$ line;
 - ZV leaving 0.43–0.65 %;
 - a ZV/MZV score ratio of 0.94–1.19, under the 1.2 MZV needs.
@@ -511,26 +511,36 @@ $$P(f) \propto 0.008 + M(f; f_1, \zeta_1) + h\,M(f; r f_1, \zeta_1) + \sum_k w_k
 - A broad skirt at the main frequency itself (3–5× as wide, 6–15 % tall): 13 of 34.
 - A shoulder pair at 0.75× and 1.35×: 14 of 34 at 10 % tall; 29 at 15 %, but with MAPE 8.75 %.
 
-**Result** (`uv run printsim shaper-benchmark`, against main at 38eab22):
+**Result** (`uv run printsim shaper-benchmark`, against main at 9951e04, after PR #42 read Klipper's recommendation off 11 more rows' graphs):
 
-| | Before | After |
+| | main | With the upper mode |
 | :--- | ---: | ---: |
-| Pre-c339bb0c Klipper rows, own rule | 15 / 34 | 30 / 34 |
-| Recorded recommendations | 7 / 10 | 8 / 10 |
-| All named axes, own rule | 46 / 74 | 62 / 74 |
-| Unknown firmware (current rule) | 28 / 34 | 28 / 34 |
-| All axes under legacy / current / Kalico | 36 / 63 / 0 | 61 / 64 / 0 |
-| Shake&Tune rows | 10 / 15 | 13 / 15 |
-| Matched-type MAPE (Tier 1) | 8.31 % (7.22 %) | 8.18 % (7.05 %) |
-| Every-fit MAPE (ZV / MZV / EI) | 7.46 % (5.67 / 4.04 / 2.82) | 7.29 % (5.50 / 3.63 / 3.09) |
-| Controlled sweeps: direction, ratio MAPE | 19 / 19, 3.26 % | 19 / 19, 3.31 % |
-| Legend vibrations, RMS over the 15 values | 3.0 pp | 1.6 pp |
+| Pre-c339bb0c Klipper rows, own rule | 17 / 34 | 26 / 34 |
+| Recorded recommendations | 18 / 32 | 22 / 32 |
+| ...on pre-c339bb0c rows | 10 / 20 | 13 / 20 |
+| All named axes, own rule | 49 / 77 | 59 / 77 |
+| Unknown firmware (current rule) | 28 / 37 | 28 / 37 |
+| All axes under legacy / current / Kalico | 40 / 58 / 1 | 57 / 59 / 1 |
+| Shake&Tune rows | 11 / 16 | 14 / 16 |
+| Matched-type MAPE (Tier 1) | 8.52 % (7.48 %) | 8.32 % (7.25 %) |
+| Every-fit MAPE | 7.33 % | 7.12 % |
+| Controlled sweeps: direction, ratio MAPE | 19 / 19, 2.84 % | 19 / 19, 2.89 % |
+| Legend vibrations, RMS over 115 values on 23 axes (ZV alone) | 3.94 pp (8.15) | 3.45 pp (6.94) |
 | ZV on richardjm X / Y, TurtDev X (measured 7.5 / 5.9 / 4.1 %) | 13.1 / 0.5 / 12.0 % | 8.5 / 2.9 / 8.3 % |
 
-The four pre-change axes that still miss:
-- **RatRig V-Core 3 500 X (heschlie):** SAVE_CONFIG recommended ZV. PrintSim said ZV before and says MZV now: his graph was clean, and the stand-in cannot know that.
-- **Alex3DLabs Trident 350 Y:** 2HUMP_EI recorded, MZV predicted (unchanged).
-- **VzBot 330 AWD X (Travis90x):** a hand-written ZV, MZV predicted (unchanged).
+Measured against the labels at 38eab22, before PR #42, the same change took pre-change rows from 15 to 30 of 34, recorded recommendations from 7 to 8 of 10, and MAPE from 8.31 to 8.18 %. The calibration was re-checked on the newer labels. Height 0.18 gains one axis on each count (27 / 34, 23 / 32, MAPE 8.30 %); 0.15 is kept.
+
+Recorded recommendations the change moves:
+- **Gained, 8:** CloakedWayne's testbed (AWD X, 2WD X and Y, 1.0 A Y, SLM Y), richardjm Y, heschlie Y, and Nef Y (current Klipper; it read EI before).
+- **Lost, 4, all ZV recommended on clean graphs:** CloakedWayne AWD Y and 2.8 A Y, onewayne Y, heschlie X. One height serves every machine, and these graphs had less upper content than most.
+
+On CloakedWayne's testbed the legends show ZV leaving 0.7 % where Klipper kept ZV and 1.0–2.1 % where it picked MZV. PrintSim now gives 1.8–2.4 % on his Y axes, against 0.4–0.5 % before, so six of his eight recorded axes match instead of two.
+
+The eight pre-change axes that still miss:
+- the four ZV losses above;
+- **Alex3DLabs Trident 350 Y:** 2HUMP_EI recorded, MZV predicted (unchanged);
+- **VzBot 330 AWD X (Travis90x):** a hand-written ZV, MZV predicted (unchanged);
+- **onewayne X:** ZV recommended at 0.4 %, where an FE mode at 1.8× leaves PrintSim's ZV 10 %;
 - **CloakedWayne SLM MGN12H X:** the main peak is at 162 Hz, so the mode would sit at 227 Hz, past the 220 Hz grid. The graph stays a bare peak and keeps ZV.
 
 **Limits.**

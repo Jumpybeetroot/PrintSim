@@ -848,9 +848,9 @@ brackets, and what the composite score and Pareto objectives actually measure.
   - The modal solver now draws an unresolved upper mode: 1.4x the main frequency, 15 % as tall, at
     the main peak's damping (`UNRESOLVED_UPPER_MODE_RATIO` / `_HEIGHT`, `upper_mode_height`).
   - FE secondaries are capped at 25 % of the main peak, down from 85 % (`SECONDARY_PEAK_CAP`).
-  Pre-change rows agree 30 of 34 under their rule (15 before) and recorded recommendations 8 of 10
-  (7). Matched-type MAPE is 8.18 % (8.31 %), sweeps 19/19, and the Shake&Tune legend vibrations are
-  1.6 pp RMS off (3.0). `docs/physics/02_modal_adjoint_shaper.md` §4.6; `tests/test_psd_upper_mode.py`.
+  Pre-change rows agree 26 of 34 under their rule (17 before) and recorded recommendations 22 of 32
+  (18). Matched-type MAPE is 8.32 % (8.52 %), sweeps 19/19, and the legend vibrations of the 23 axes
+  that record them are 3.45 pp RMS off (3.94). `docs/physics/02_modal_adjoint_shaper.md` §4.6; `tests/test_psd_upper_mode.py`.
 
 ### B-19 — MITC4 membrane locks in in-plane bending
 - **Where:** `src/printsim/fea/shell_mitc4.py:198-205`, `:226` (plain fully integrated bilinear Q4

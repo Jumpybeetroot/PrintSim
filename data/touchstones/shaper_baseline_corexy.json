@@ -1,32 +1,32 @@
 {
-  "generated_at": "2026-11-30T22:20:26+00:00",
+  "generated_at": "2026-11-30T22:36:58+00:00",
   "manifest_version": 1,
   "summary": {
     "all": {
-      "machines_evaluated": 40,
-      "axes_evaluated": 71,
-      "x_mape_pct": 8.26,
-      "y_mape_pct": 6.11,
-      "overall_mape_pct": 7.11,
-      "x_mean_signed_error_pct": 0.4,
-      "y_mean_signed_error_pct": 1.74,
+      "machines_evaluated": 41,
+      "axes_evaluated": 73,
+      "x_mape_pct": 8.39,
+      "y_mape_pct": 6.34,
+      "overall_mape_pct": 7.29,
+      "x_mean_signed_error_pct": 0.02,
+      "y_mean_signed_error_pct": 1.33,
       "max_abs_error_pct": 26.34,
-      "within_10pct": 48,
-      "within_15pct": 61,
-      "within_20pct": 68
+      "within_10pct": 49,
+      "within_15pct": 62,
+      "within_20pct": 69
     },
     "tier1": {
-      "machines_evaluated": 38,
-      "axes_evaluated": 67,
-      "x_mape_pct": 7.81,
-      "y_mape_pct": 6.4,
-      "overall_mape_pct": 7.05,
-      "x_mean_signed_error_pct": -0.56,
-      "y_mean_signed_error_pct": 1.88,
+      "machines_evaluated": 39,
+      "axes_evaluated": 69,
+      "x_mape_pct": 7.96,
+      "y_mape_pct": 6.63,
+      "overall_mape_pct": 7.25,
+      "x_mean_signed_error_pct": -0.93,
+      "y_mean_signed_error_pct": 1.45,
       "max_abs_error_pct": 26.34,
-      "within_10pct": 46,
-      "within_15pct": 58,
-      "within_20pct": 64
+      "within_10pct": 47,
+      "within_15pct": 59,
+      "within_20pct": 65
     },
     "tier2": {
       "machines_evaluated": 2,
@@ -76,43 +76,43 @@
         "within_20pct": 4
       },
       "discord_report": {
-        "machines_evaluated": 15,
-        "axes_evaluated": 26,
-        "x_mape_pct": 7.59,
-        "y_mape_pct": 7.43,
-        "overall_mape_pct": 7.51,
-        "x_mean_signed_error_pct": 2.93,
-        "y_mean_signed_error_pct": 5.49,
+        "machines_evaluated": 12,
+        "axes_evaluated": 20,
+        "x_mape_pct": 9.34,
+        "y_mape_pct": 8.39,
+        "overall_mape_pct": 8.87,
+        "x_mean_signed_error_pct": 4.34,
+        "y_mean_signed_error_pct": 6.38,
         "max_abs_error_pct": 22.17,
-        "within_10pct": 17,
-        "within_15pct": 22,
-        "within_20pct": 25
+        "within_10pct": 11,
+        "within_15pct": 16,
+        "within_20pct": 19
       },
       "klipper_graph": {
-        "machines_evaluated": 9,
-        "axes_evaluated": 13,
-        "x_mape_pct": 4.8,
-        "y_mape_pct": 2.35,
-        "overall_mape_pct": 3.1,
-        "x_mean_signed_error_pct": -1.73,
-        "y_mean_signed_error_pct": 2.31,
+        "machines_evaluated": 10,
+        "axes_evaluated": 15,
+        "x_mape_pct": 3.87,
+        "y_mape_pct": 2.62,
+        "overall_mape_pct": 3.03,
+        "x_mean_signed_error_pct": -1.41,
+        "y_mean_signed_error_pct": 2.58,
         "max_abs_error_pct": 8.41,
-        "within_10pct": 13,
-        "within_15pct": 13,
-        "within_20pct": 13
+        "within_10pct": 15,
+        "within_15pct": 15,
+        "within_20pct": 15
       },
       "printer_cfg": {
         "machines_evaluated": 10,
         "axes_evaluated": 20,
-        "x_mape_pct": 9.71,
-        "y_mape_pct": 10.2,
-        "overall_mape_pct": 9.95,
-        "x_mean_signed_error_pct": -2.38,
-        "y_mean_signed_error_pct": -2.33,
+        "x_mape_pct": 9.28,
+        "y_mape_pct": 11.64,
+        "overall_mape_pct": 10.46,
+        "x_mean_signed_error_pct": -1.94,
+        "y_mean_signed_error_pct": -3.78,
         "max_abs_error_pct": 26.34,
         "within_10pct": 10,
         "within_15pct": 15,
-        "within_20pct": 18
+        "within_20pct": 17
       },
       "raw_csv": {
         "machines_evaluated": 1,
@@ -128,65 +128,73 @@
         "within_20pct": 2
       },
       "shaketune_graph": {
-        "machines_evaluated": 3,
-        "axes_evaluated": 6,
-        "x_mape_pct": 8.43,
-        "y_mape_pct": 1.97,
-        "overall_mape_pct": 5.2,
-        "x_mean_signed_error_pct": -7.63,
-        "y_mean_signed_error_pct": -1.97,
-        "max_abs_error_pct": 13.56,
-        "within_10pct": 4,
-        "within_15pct": 6,
-        "within_20pct": 6
+        "machines_evaluated": 6,
+        "axes_evaluated": 12,
+        "x_mape_pct": 7.89,
+        "y_mape_pct": 2.34,
+        "overall_mape_pct": 5.12,
+        "x_mean_signed_error_pct": -7.49,
+        "y_mean_signed_error_pct": -0.48,
+        "max_abs_error_pct": 16.78,
+        "within_10pct": 9,
+        "within_15pct": 11,
+        "within_20pct": 12
       }
     },
     "fits": {
-      "fits_evaluated": 44,
-      "fits_capped_skipped": 4,
-      "fit_mape_pct": 7.29,
+      "fits_evaluated": 99,
+      "fits_capped_skipped": 25,
+      "fit_mape_pct": 7.12,
       "fit_mape_by_shaper_pct": {
-        "2HUMP_EI": 18.09,
-        "3HUMP_EI": 33.94,
-        "EI": 3.09,
-        "MZV": 3.63,
-        "ZV": 5.5
+        "2HUMP_EI": 9.35,
+        "3HUMP_EI": 18.21,
+        "EI": 3.98,
+        "MZV": 4.6,
+        "ZV": 6.53
       }
     },
     "type_agreement": {
+      "klipper_unknown": {
+        "axes": 2,
+        "matching": 2
+      },
       "klipper_pre_2025_10": {
+        "axes": 20,
+        "matching": 13
+      },
+      "unknown": {
         "axes": 10,
-        "matching": 8
+        "matching": 7
       }
     },
     "type_agreement_all_rows": {
-      "axes": 68,
-      "recommended_axes": 10,
+      "axes": 71,
+      "recommended_axes": 32,
       "own_rule": {
-        "axes": 68,
-        "matching": 57
+        "axes": 71,
+        "matching": 54
       },
       "by_firmware": {
         "klipper": {
-          "axes": 68,
-          "matching": 59
+          "axes": 71,
+          "matching": 54
         },
         "klipper_legacy": {
-          "axes": 68,
-          "matching": 56
+          "axes": 71,
+          "matching": 52
         },
         "kalico": {
-          "axes": 68,
-          "matching": 0
+          "axes": 71,
+          "matching": 1
         }
       },
       "by_pick_rule": {
         "klipper_pre_2025_10": {
           "axes": 34,
-          "matching": 30
+          "matching": 26
         },
         "unknown": {
-          "axes": 28,
+          "axes": 31,
           "matching": 23
         },
         "klipper_unknown": {
@@ -195,17 +203,17 @@
         },
         "kalico": {
           "axes": 2,
-          "matching": 0
+          "matching": 1
         }
       },
       "via_shaketune": {
-        "axes": 15,
-        "matching": 13
+        "axes": 16,
+        "matching": 14
       }
     },
     "sweeps_evaluated": 19,
     "sweeps_direction_match": 19,
-    "sweeps_ratio_mape_pct": 3.31
+    "sweeps_ratio_mape_pct": 2.89
   },
   "machines": [
     {
@@ -519,25 +527,33 @@
       "predicted_rec_x": "MZV@115.8",
       "predicted_rec_y": "MZV@82.9",
       "predicted_max_accel_mm_s2": 20300.0,
-      "x_recommended": null,
+      "x_recommended": "MZV",
       "predicted_x_recommended": "MZV",
-      "x_type_match": null,
+      "x_type_match": true,
       "x_fit_errors_pct": {
-        "MZV": -10.53,
-        "ZV": -15.66
+        "ZV": -15.66,
+        "MZV": -10.53
       },
-      "x_capped_fits": null,
+      "x_capped_fits": [
+        "EI",
+        "2HUMP_EI",
+        "3HUMP_EI"
+      ],
       "measured_x_peak_hz": 127.2,
       "predicted_x_peak_hz": 111.0,
       "x_peak_error_pct": -12.74,
-      "y_recommended": null,
+      "y_recommended": "MZV",
       "predicted_y_recommended": "MZV",
-      "y_type_match": null,
+      "y_type_match": true,
       "y_fit_errors_pct": {
+        "ZV": -16.8,
         "MZV": -5.53,
-        "ZV": -16.8
+        "EI": 1.57,
+        "2HUMP_EI": -4.89
       },
-      "y_capped_fits": null,
+      "y_capped_fits": [
+        "3HUMP_EI"
+      ],
       "measured_y_peak_hz": 85.3,
       "predicted_y_peak_hz": 79.0,
       "y_peak_error_pct": -7.39,
@@ -565,7 +581,7 @@
       "shaper_firmware": "klipper_legacy",
       "architecture": "corexy",
       "base_preset": "cw_fixed_gantry_300.yaml",
-      "source": "Monolith Discord #updates (CloakedWayne, 2025-07-10; 20261126_cw_belt_awd_2wd_current_sweep.json)",
+      "source": "Monolith Discord #updates (CloakedWayne, graphs 2025-07-10, posted 2025-10-10, msg 1426228951801663611; 20261126_cw_belt_awd_2wd_current_sweep.json)",
       "x_shaper": "MZV",
       "matched_x_shaper": "MZV",
       "measured_x_hz": 178.4,
@@ -583,25 +599,33 @@
       "predicted_rec_x": "MZV@168.1",
       "predicted_rec_y": "MZV@117.2",
       "predicted_max_accel_mm_s2": 21900.0,
-      "x_recommended": null,
+      "x_recommended": "MZV",
       "predicted_x_recommended": "MZV",
-      "x_type_match": null,
-      "x_fit_errors_pct": null,
+      "x_type_match": true,
+      "x_fit_errors_pct": {
+        "ZV": -9.24,
+        "MZV": -5.78
+      },
       "x_capped_fits": [
-        "ZV",
-        "MZV"
+        "EI",
+        "2HUMP_EI",
+        "3HUMP_EI"
       ],
       "measured_x_peak_hz": null,
       "predicted_x_peak_hz": 161.0,
       "x_peak_error_pct": null,
-      "y_recommended": null,
+      "y_recommended": "ZV",
       "predicted_y_recommended": "MZV",
-      "y_type_match": null,
+      "y_type_match": false,
       "y_fit_errors_pct": {
         "ZV": 0.48,
-        "MZV": -0.2
+        "MZV": -0.2,
+        "EI": -0.37,
+        "2HUMP_EI": -0.21
       },
-      "y_capped_fits": null,
+      "y_capped_fits": [
+        "3HUMP_EI"
+      ],
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 112.0,
       "y_peak_error_pct": null,
@@ -611,7 +635,7 @@
         "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       },
-      "y_type_label": "MZV",
+      "y_type_label": "ZV",
       "predicted_y_recommended_by_firmware": {
         "klipper": "MZV",
         "klipper_legacy": "MZV",
@@ -629,7 +653,7 @@
       "shaper_firmware": "klipper_legacy",
       "architecture": "corexy",
       "base_preset": "cw_fixed_gantry_300.yaml",
-      "source": "Monolith Discord #updates (CloakedWayne, 2025-07-10; 20261126_cw_belt_awd_2wd_current_sweep.json)",
+      "source": "Monolith Discord #updates (CloakedWayne, graphs 2025-07-10, posted 2025-09-15, msg 1417063598223786015; 20261126_cw_belt_awd_2wd_current_sweep.json)",
       "x_shaper": "MZV",
       "matched_x_shaper": "MZV",
       "measured_x_hz": 127.8,
@@ -647,25 +671,33 @@
       "predicted_rec_x": "MZV@127.8",
       "predicted_rec_y": "MZV@86.3",
       "predicted_max_accel_mm_s2": 5600.0,
-      "x_recommended": null,
+      "x_recommended": "MZV",
       "predicted_x_recommended": "MZV",
-      "x_type_match": null,
+      "x_type_match": true,
       "x_fit_errors_pct": {
         "ZV": -2.85,
         "MZV": 0.02
       },
-      "x_capped_fits": null,
+      "x_capped_fits": [
+        "EI",
+        "2HUMP_EI",
+        "3HUMP_EI"
+      ],
       "measured_x_peak_hz": null,
       "predicted_x_peak_hz": 123.0,
       "x_peak_error_pct": null,
-      "y_recommended": null,
+      "y_recommended": "MZV",
       "predicted_y_recommended": "MZV",
-      "y_type_match": null,
+      "y_type_match": true,
       "y_fit_errors_pct": {
         "ZV": 1.38,
-        "MZV": 2.04
+        "MZV": 2.04,
+        "EI": 1.51,
+        "2HUMP_EI": 0.84
       },
-      "y_capped_fits": null,
+      "y_capped_fits": [
+        "3HUMP_EI"
+      ],
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 83.0,
       "y_peak_error_pct": null,
@@ -693,7 +725,7 @@
       "shaper_firmware": "klipper_legacy",
       "architecture": "corexy",
       "base_preset": "cw_fixed_gantry_300.yaml",
-      "source": "Monolith Discord #updates (CloakedWayne, 2025-08-12; 20261126_cw_belt_awd_2wd_current_sweep.json)",
+      "source": "Monolith Discord #updates (CloakedWayne, graphs 2025-08-12, posted 2025-10-13, msg 1427364794754666567; 20261126_cw_belt_awd_2wd_current_sweep.json)",
       "x_shaper": null,
       "matched_x_shaper": "RAW",
       "measured_x_hz": null,
@@ -719,14 +751,18 @@
       "measured_x_peak_hz": null,
       "predicted_x_peak_hz": 129.0,
       "x_peak_error_pct": null,
-      "y_recommended": null,
+      "y_recommended": "MZV",
       "predicted_y_recommended": "MZV",
-      "y_type_match": null,
+      "y_type_match": true,
       "y_fit_errors_pct": {
         "ZV": 1.2,
-        "MZV": 2.03
+        "MZV": 2.03,
+        "EI": 2.02,
+        "2HUMP_EI": 2.02
       },
-      "y_capped_fits": null,
+      "y_capped_fits": [
+        "3HUMP_EI"
+      ],
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 97.0,
       "y_peak_error_pct": null,
@@ -750,7 +786,7 @@
       "shaper_firmware": "klipper_legacy",
       "architecture": "corexy",
       "base_preset": "cw_fixed_gantry_300.yaml",
-      "source": "Monolith Discord #updates (CloakedWayne, 2025-08-12; 20261126_cw_belt_awd_2wd_current_sweep.json)",
+      "source": "Monolith Discord #updates (CloakedWayne, graphs 2025-08-12, posted 2025-10-13, msg 1427364794754666567; 20261126_cw_belt_awd_2wd_current_sweep.json)",
       "x_shaper": null,
       "matched_x_shaper": "RAW",
       "measured_x_hz": null,
@@ -776,20 +812,24 @@
       "measured_x_peak_hz": null,
       "predicted_x_peak_hz": 164.0,
       "x_peak_error_pct": null,
-      "y_recommended": null,
+      "y_recommended": "ZV",
       "predicted_y_recommended": "MZV",
-      "y_type_match": null,
+      "y_type_match": false,
       "y_fit_errors_pct": {
         "ZV": 3.9,
-        "MZV": 2.25
+        "MZV": 2.25,
+        "EI": 2.23
       },
-      "y_capped_fits": null,
+      "y_capped_fits": [
+        "2HUMP_EI",
+        "3HUMP_EI"
+      ],
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 113.0,
       "y_peak_error_pct": null,
       "x_type_label": null,
       "predicted_x_recommended_by_firmware": null,
-      "y_type_label": "MZV",
+      "y_type_label": "ZV",
       "predicted_y_recommended_by_firmware": {
         "klipper": "MZV",
         "klipper_legacy": "MZV",
@@ -859,13 +899,13 @@
       "name": "Monolith Zero (M0) 120 2WD (zruncho, OMC 2504 @ 3.3A)",
       "tier": 1,
       "gold": false,
-      "evidence": "discord_report",
+      "evidence": "klipper_graph",
       "shaper_pick_rule": "unknown",
       "measurement_tool": "firmware",
       "shaper_firmware": "klipper",
       "architecture": "corexy",
       "base_preset": "monolith_zero_m0.yaml",
-      "source": "Monolith Discord (zruncho, 2026-05-25; 20261126_cw_fixed_gantry_conversion.json)",
+      "source": "Monolith Discord (zruncho, 2026-05-25 graphs posted 2026-11-24, msg 1574820238397153381; 20261126_cw_fixed_gantry_conversion.json)",
       "x_shaper": "MZV",
       "matched_x_shaper": "MZV",
       "measured_x_hz": 142.2,
@@ -883,19 +923,33 @@
       "predicted_rec_x": "MZV@142.0",
       "predicted_rec_y": "MZV@109.2",
       "predicted_max_accel_mm_s2": 32100.0,
-      "x_recommended": null,
+      "x_recommended": "MZV",
       "predicted_x_recommended": "MZV",
-      "x_type_match": null,
-      "x_fit_errors_pct": null,
-      "x_capped_fits": null,
+      "x_type_match": true,
+      "x_fit_errors_pct": {
+        "ZV": -4.02,
+        "MZV": -0.13
+      },
+      "x_capped_fits": [
+        "EI",
+        "2HUMP_EI",
+        "3HUMP_EI"
+      ],
       "measured_x_peak_hz": null,
       "predicted_x_peak_hz": 136.0,
       "x_peak_error_pct": null,
-      "y_recommended": null,
+      "y_recommended": "ZV",
       "predicted_y_recommended": "MZV",
-      "y_type_match": null,
-      "y_fit_errors_pct": null,
-      "y_capped_fits": null,
+      "y_type_match": false,
+      "y_fit_errors_pct": {
+        "ZV": 5.7,
+        "MZV": 5.01,
+        "EI": 5.02
+      },
+      "y_capped_fits": [
+        "2HUMP_EI",
+        "3HUMP_EI"
+      ],
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 104.0,
       "y_peak_error_pct": null,
@@ -905,7 +959,7 @@
         "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       },
-      "y_type_label": "MZV",
+      "y_type_label": "ZV",
       "predicted_y_recommended_by_firmware": {
         "klipper": "MZV",
         "klipper_legacy": "MZV",
@@ -1029,8 +1083,8 @@
       }
     },
     {
-      "id": "vzbot_330_2wd_community",
-      "name": "VzBot 330 2WD (FlashSavage / ckvsoft)",
+      "id": "vzbot_330_2wd_flashsavage",
+      "name": "VzBot 330 2WD + Klicky (FlashSavage)",
       "tier": 1,
       "gold": false,
       "evidence": "printer_cfg",
@@ -1039,35 +1093,93 @@
       "shaper_firmware": "klipper",
       "architecture": "corexy",
       "base_preset": "vzbot_330_awd.yaml",
-      "source": "GitHub FlashSavage/VZbot-config & ckvsoft/KlipperConfigs (docs/community_touchstones.md)",
-      "x_shaper": "MZV",
-      "matched_x_shaper": "MZV",
-      "measured_x_hz": 83.1,
-      "predicted_x_hz": 78.25,
-      "predicted_x_eff_hz": 74.72,
-      "x_error_pct": -5.84,
-      "y_shaper": "MZV",
-      "matched_y_shaper": "MZV",
-      "measured_y_hz": 63.0,
-      "predicted_y_hz": 54.29,
-      "predicted_y_eff_hz": 52.27,
-      "y_error_pct": -13.82,
-      "measured_xy_ratio": 1.319,
-      "predicted_xy_ratio": 1.441,
-      "predicted_rec_x": "MZV@78.2",
-      "predicted_rec_y": "MZV@54.3",
-      "predicted_max_accel_mm_s2": 8700.0,
+      "source": "GitHub FlashSavage/VZbot-config printer_data/config/printer.cfg L30-34 (commit 2ac139e8, 2025-03-02; docs/community_touchstones.md)",
+      "x_shaper": "ZV",
+      "matched_x_shaper": "ZV",
+      "measured_x_hz": 83.8,
+      "predicted_x_hz": 71.89,
+      "predicted_x_eff_hz": 70.29,
+      "x_error_pct": -14.22,
+      "y_shaper": "ZV",
+      "matched_y_shaper": "ZV",
+      "measured_y_hz": 67.8,
+      "predicted_y_hz": 52.71,
+      "predicted_y_eff_hz": 49.77,
+      "y_error_pct": -22.26,
+      "measured_xy_ratio": 1.236,
+      "predicted_xy_ratio": 1.364,
+      "predicted_rec_x": "MZV@73.4",
+      "predicted_rec_y": "EI@61.7",
+      "predicted_max_accel_mm_s2": 6900.0,
       "x_recommended": null,
       "predicted_x_recommended": "MZV",
       "x_type_match": null,
       "x_fit_errors_pct": null,
       "x_capped_fits": null,
       "measured_x_peak_hz": null,
-      "predicted_x_peak_hz": 75.0,
+      "predicted_x_peak_hz": 70.0,
       "x_peak_error_pct": null,
       "y_recommended": null,
-      "predicted_y_recommended": "MZV",
+      "predicted_y_recommended": "EI",
       "y_type_match": null,
+      "y_fit_errors_pct": null,
+      "y_capped_fits": null,
+      "measured_y_peak_hz": null,
+      "predicted_y_peak_hz": 50.0,
+      "y_peak_error_pct": null,
+      "x_type_label": "ZV",
+      "predicted_x_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      },
+      "y_type_label": "ZV",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "EI",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      }
+    },
+    {
+      "id": "vzbot_330_2wd_ckvsoft",
+      "name": "VzBot 330 2WD, Tronxy X5SA conversion (ckvsoft vz73)",
+      "tier": 1,
+      "gold": false,
+      "evidence": "printer_cfg",
+      "shaper_pick_rule": "unknown",
+      "measurement_tool": "firmware",
+      "shaper_firmware": "klipper",
+      "architecture": "corexy",
+      "base_preset": "vzbot_330_awd.yaml",
+      "source": "GitHub ckvsoft/KlipperConfigs VzBot330/vz73/printer.cfg SAVE_CONFIG L286-290 (commit 12b23d4aa2, 2026-10-19; docs/community_touchstones.md)",
+      "x_shaper": "MZV",
+      "matched_x_shaper": "MZV",
+      "measured_x_hz": 82.4,
+      "predicted_x_hz": 78.25,
+      "predicted_x_eff_hz": 74.72,
+      "x_error_pct": -5.04,
+      "y_shaper": "MZV",
+      "matched_y_shaper": "MZV",
+      "measured_y_hz": 58.2,
+      "predicted_y_hz": 54.29,
+      "predicted_y_eff_hz": 52.27,
+      "y_error_pct": -6.71,
+      "measured_xy_ratio": 1.416,
+      "predicted_xy_ratio": 1.441,
+      "predicted_rec_x": "MZV@78.2",
+      "predicted_rec_y": "MZV@54.3",
+      "predicted_max_accel_mm_s2": 8700.0,
+      "x_recommended": "MZV",
+      "predicted_x_recommended": "MZV",
+      "x_type_match": true,
+      "x_fit_errors_pct": null,
+      "x_capped_fits": null,
+      "measured_x_peak_hz": null,
+      "predicted_x_peak_hz": 75.0,
+      "x_peak_error_pct": null,
+      "y_recommended": "MZV",
+      "predicted_y_recommended": "MZV",
+      "y_type_match": true,
       "y_fit_errors_pct": null,
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
@@ -1173,35 +1285,42 @@
       "predicted_rec_x": "MZV@106.5",
       "predicted_rec_y": "MZV@72.6",
       "predicted_max_accel_mm_s2": 15500.0,
-      "x_recommended": null,
+      "x_recommended": "ZV",
       "predicted_x_recommended": "MZV",
-      "x_type_match": null,
+      "x_type_match": false,
       "x_fit_errors_pct": {
         "ZV": 9.78,
-        "MZV": 6.13
+        "MZV": 6.13,
+        "EI": 8.14,
+        "2HUMP_EI": 6.15
       },
-      "x_capped_fits": null,
+      "x_capped_fits": [
+        "3HUMP_EI"
+      ],
       "measured_x_peak_hz": null,
       "predicted_x_peak_hz": 102.0,
       "x_peak_error_pct": null,
-      "y_recommended": null,
+      "y_recommended": "ZV",
       "predicted_y_recommended": "MZV",
-      "y_type_match": null,
+      "y_type_match": false,
       "y_fit_errors_pct": {
         "ZV": 9.44,
-        "MZV": 8.41
+        "MZV": 8.41,
+        "EI": 8.24,
+        "2HUMP_EI": 8.24,
+        "3HUMP_EI": 8.4
       },
       "y_capped_fits": null,
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 70.0,
       "y_peak_error_pct": null,
-      "x_type_label": "MZV",
+      "x_type_label": "ZV",
       "predicted_x_recommended_by_firmware": {
         "klipper": "MZV",
         "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       },
-      "y_type_label": "MZV",
+      "y_type_label": "ZV",
       "predicted_y_recommended_by_firmware": {
         "klipper": "MZV",
         "klipper_legacy": "MZV",
@@ -1220,12 +1339,12 @@
       "architecture": "corexy",
       "base_preset": "cw_fixed_gantry_300.yaml",
       "source": "Monolith Discord #monolith-builds (dderg; docs/monolith_discord_benchmarks.md)",
-      "x_shaper": "MZV",
-      "matched_x_shaper": "MZV",
+      "x_shaper": "SMOOTH_MZV",
+      "matched_x_shaper": "SMOOTH_MZV",
       "measured_x_hz": 186.0,
-      "predicted_x_hz": 176.12,
+      "predicted_x_hz": 176.0,
       "predicted_x_eff_hz": 177.83,
-      "x_error_pct": -5.31,
+      "x_error_pct": -5.38,
       "y_shaper": "ZV",
       "matched_y_shaper": "ZV",
       "measured_y_hz": 122.0,
@@ -1233,7 +1352,7 @@
       "predicted_y_eff_hz": 126.37,
       "y_error_pct": 6.48,
       "measured_xy_ratio": 1.525,
-      "predicted_xy_ratio": 1.356,
+      "predicted_xy_ratio": 1.355,
       "predicted_rec_x": "KALICO_SMOOTH_MZV@176.0",
       "predicted_rec_y": "KALICO_SMOOTH_MZV@125.2",
       "predicted_max_accel_mm_s2": 26700.0,
@@ -1253,7 +1372,7 @@
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 126.0,
       "y_peak_error_pct": null,
-      "x_type_label": "MZV",
+      "x_type_label": "SMOOTH_MZV",
       "predicted_x_recommended_by_firmware": {
         "klipper": "MZV",
         "klipper_legacy": "ZV",
@@ -1387,53 +1506,65 @@
       "name": "Voron 2.4 300 Formbot Flying Gantry + A4T (yami_sam)",
       "tier": 1,
       "gold": false,
-      "evidence": "printer_cfg",
+      "evidence": "shaketune_graph",
       "shaper_pick_rule": "unknown",
       "measurement_tool": "shaketune",
       "shaper_firmware": "klipper",
       "architecture": "corexy",
       "base_preset": "corexy_voron_style.yaml",
-      "source": "VORONDesign Discord #resonance (yami_sam, 2026-10-15; 20261126_adxl_benchmarks.json)",
+      "source": "VORONDesign Discord #voron_resonance_basic_help thread 'V2.4 300: want faster accels...' (yami_sam, 2026-10-27, msgs 1564719998914789386 / 1564720443859144745 / 1564720500217872434; 20261126_adxl_benchmarks.json)",
       "x_shaper": "EI",
       "matched_x_shaper": "EI",
-      "measured_x_hz": 102.2,
+      "measured_x_hz": 101.0,
       "predicted_x_hz": 84.05,
       "predicted_x_eff_hz": 67.49,
-      "x_error_pct": -17.76,
+      "x_error_pct": -16.78,
       "y_shaper": "EI",
       "matched_y_shaper": "EI",
-      "measured_y_hz": 54.4,
+      "measured_y_hz": 53.8,
       "predicted_y_hz": 54.04,
       "predicted_y_eff_hz": 43.5,
-      "y_error_pct": -0.66,
-      "measured_xy_ratio": 1.879,
+      "y_error_pct": 0.45,
+      "measured_xy_ratio": 1.877,
       "predicted_xy_ratio": 1.555,
       "predicted_rec_x": "MZV@70.3",
       "predicted_rec_y": "MZV@45.3",
       "predicted_max_accel_mm_s2": 6000.0,
-      "x_recommended": null,
+      "x_recommended": "EI",
       "predicted_x_recommended": "MZV",
-      "x_type_match": null,
-      "x_fit_errors_pct": null,
+      "x_type_match": false,
+      "x_fit_errors_pct": {
+        "ZV": -15.81,
+        "MZV": -12.78,
+        "EI": -16.78,
+        "2HUMP_EI": 8.1,
+        "3HUMP_EI": 3.96
+      },
       "x_capped_fits": null,
-      "measured_x_peak_hz": null,
+      "measured_x_peak_hz": 81.0,
       "predicted_x_peak_hz": 67.0,
-      "x_peak_error_pct": null,
-      "y_recommended": null,
+      "x_peak_error_pct": -17.28,
+      "y_recommended": "MZV",
       "predicted_y_recommended": "MZV",
-      "y_type_match": null,
-      "y_fit_errors_pct": null,
+      "y_type_match": true,
+      "y_fit_errors_pct": {
+        "ZV": -0.97,
+        "MZV": 3.33,
+        "EI": 0.45,
+        "2HUMP_EI": -2.93,
+        "3HUMP_EI": -7.21
+      },
       "y_capped_fits": null,
-      "measured_y_peak_hz": null,
+      "measured_y_peak_hz": 43.8,
       "predicted_y_peak_hz": 44.0,
-      "y_peak_error_pct": null,
+      "y_peak_error_pct": 0.46,
       "x_type_label": "EI",
       "predicted_x_recommended_by_firmware": {
         "klipper": "MZV",
         "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       },
-      "y_type_label": "EI",
+      "y_type_label": "MZV",
       "predicted_y_recommended_by_firmware": {
         "klipper": "MZV",
         "klipper_legacy": "MZV",
@@ -1637,7 +1768,7 @@
       "name": "Voron 2.4 350 + Vitalii CNC Tap + StealthBurner (bsmt)",
       "tier": 1,
       "gold": false,
-      "evidence": "discord_report",
+      "evidence": "shaketune_graph",
       "shaper_pick_rule": "unknown",
       "measurement_tool": "shaketune",
       "shaper_firmware": "klipper",
@@ -1661,37 +1792,53 @@
       "predicted_rec_x": "MZV@48.4",
       "predicted_rec_y": "MZV@36.9",
       "predicted_max_accel_mm_s2": 4000.0,
-      "x_recommended": null,
+      "x_recommended": "MZV",
       "predicted_x_recommended": "MZV",
-      "x_type_match": null,
-      "x_fit_errors_pct": null,
+      "x_type_match": true,
+      "x_fit_errors_pct": {
+        "ZV": -2.22,
+        "MZV": -2.81,
+        "EI": -4.05,
+        "2HUMP_EI": -7.36,
+        "3HUMP_EI": -10.06
+      },
       "x_capped_fits": null,
-      "measured_x_peak_hz": null,
+      "measured_x_peak_hz": 50.1,
       "predicted_x_peak_hz": 46.0,
-      "x_peak_error_pct": null,
-      "y_recommended": null,
+      "x_peak_error_pct": -8.18,
+      "y_recommended": "2HUMP_EI",
       "predicted_y_recommended": "MZV",
-      "y_type_match": null,
-      "y_fit_errors_pct": null,
+      "y_type_match": false,
+      "y_fit_errors_pct": {
+        "ZV": -3.24,
+        "MZV": 16.69,
+        "EI": 9.31,
+        "2HUMP_EI": 39.75,
+        "3HUMP_EI": 36.67
+      },
       "y_capped_fits": null,
-      "measured_y_peak_hz": null,
+      "measured_y_peak_hz": 36.0,
       "predicted_y_peak_hz": 35.0,
-      "y_peak_error_pct": null,
+      "y_peak_error_pct": -2.78,
       "x_type_label": "MZV",
       "predicted_x_recommended_by_firmware": {
         "klipper": "MZV",
         "klipper_legacy": "MZV",
         "kalico": "SMOOTH_MZV"
       },
-      "y_type_label": null,
-      "predicted_y_recommended_by_firmware": null
+      "y_type_label": "2HUMP_EI",
+      "predicted_y_recommended_by_firmware": {
+        "klipper": "MZV",
+        "klipper_legacy": "MZV",
+        "kalico": "SMOOTH_MZV"
+      }
     },
     {
       "id": "voron_24_350_cnctap_xol_bsmt",
       "name": "Voron 2.4 350 + Vitalii CNC Tap + XOL Umbilical (bsmt)",
       "tier": 1,
       "gold": false,
-      "evidence": "discord_report",
+      "evidence": "shaketune_graph",
       "shaper_pick_rule": "unknown",
       "measurement_tool": "shaketune",
       "shaper_firmware": "klipper",
@@ -1715,22 +1862,34 @@
       "predicted_rec_x": "MZV@54.0",
       "predicted_rec_y": "MZV@40.0",
       "predicted_max_accel_mm_s2": 4700.0,
-      "x_recommended": null,
+      "x_recommended": "MZV",
       "predicted_x_recommended": "MZV",
-      "x_type_match": null,
-      "x_fit_errors_pct": null,
+      "x_type_match": true,
+      "x_fit_errors_pct": {
+        "ZV": -2.84,
+        "MZV": -2.44,
+        "EI": -4.0,
+        "2HUMP_EI": -7.78,
+        "3HUMP_EI": -10.68
+      },
       "x_capped_fits": null,
-      "measured_x_peak_hz": null,
+      "measured_x_peak_hz": 55.3,
       "predicted_x_peak_hz": 52.0,
-      "x_peak_error_pct": null,
-      "y_recommended": null,
+      "x_peak_error_pct": -5.97,
+      "y_recommended": "MZV",
       "predicted_y_recommended": "MZV",
-      "y_type_match": null,
-      "y_fit_errors_pct": null,
+      "y_type_match": true,
+      "y_fit_errors_pct": {
+        "ZV": -27.29,
+        "MZV": 5.13,
+        "EI": -0.7,
+        "2HUMP_EI": 6.56,
+        "3HUMP_EI": 3.31
+      },
       "y_capped_fits": null,
-      "measured_y_peak_hz": null,
+      "measured_y_peak_hz": 37.9,
       "predicted_y_peak_hz": 38.0,
-      "y_peak_error_pct": null,
+      "y_peak_error_pct": 0.26,
       "x_type_label": "MZV",
       "predicted_x_recommended_by_firmware": {
         "klipper": "MZV",
@@ -2045,7 +2204,7 @@
       "shaper_firmware": "klipper_legacy",
       "architecture": "corexy",
       "base_preset": "cw_fixed_gantry_300.yaml",
-      "source": "Monolith Discord #updates (CloakedWayne, 2025-07-05; 20261126_cw_belt_awd_2wd_current_sweep.json)",
+      "source": "Monolith Discord #updates (CloakedWayne, graphs 2025-07-05, posted 2025-10-10, msg 1426228951801663611; 20261126_cw_belt_awd_2wd_current_sweep.json)",
       "x_shaper": "MZV",
       "matched_x_shaper": "MZV",
       "measured_x_hz": 182.2,
@@ -2063,25 +2222,33 @@
       "predicted_rec_x": "ZV@162.7",
       "predicted_rec_y": "MZV@117.9",
       "predicted_max_accel_mm_s2": 22400.0,
-      "x_recommended": null,
+      "x_recommended": "MZV",
       "predicted_x_recommended": "ZV",
-      "x_type_match": null,
-      "x_fit_errors_pct": null,
+      "x_type_match": false,
+      "x_fit_errors_pct": {
+        "ZV": -10.4,
+        "MZV": -7.28
+      },
       "x_capped_fits": [
-        "ZV",
-        "MZV"
+        "EI",
+        "2HUMP_EI",
+        "3HUMP_EI"
       ],
       "measured_x_peak_hz": null,
       "predicted_x_peak_hz": 162.0,
       "x_peak_error_pct": null,
-      "y_recommended": null,
+      "y_recommended": "MZV",
       "predicted_y_recommended": "MZV",
-      "y_type_match": null,
+      "y_type_match": true,
       "y_fit_errors_pct": {
         "ZV": -0.47,
-        "MZV": 0.47
+        "MZV": 0.47,
+        "EI": 0.74,
+        "2HUMP_EI": 0.43
       },
-      "y_capped_fits": null,
+      "y_capped_fits": [
+        "3HUMP_EI"
+      ],
       "measured_y_peak_hz": null,
       "predicted_y_peak_hz": 113.0,
       "y_peak_error_pct": null,
@@ -2660,25 +2827,25 @@
       "id": "vzbot_330_awd_vs_2wd_x",
       "name": "VzBot 330: AWD (techyg) vs 2WD (X-axis)",
       "axis": "X",
-      "baseline_machine": "vzbot_330_2wd_community",
+      "baseline_machine": "vzbot_330_2wd_ckvsoft",
       "variant_machine": "vzbot_330_awd_techyg",
-      "measured_ratio": 1.292,
+      "measured_ratio": 1.303,
       "predicted_ratio": 1.308,
-      "ratio_error_pct": 1.24,
+      "ratio_error_pct": 0.38,
       "direction_match": true,
-      "source": "VzBot 330 community Klipper configs"
+      "source": "VzBot 330 community Klipper configs (two different machines, not a same-machine A/B)"
     },
     {
       "id": "vzbot_330_awd_vs_2wd_y",
       "name": "VzBot 330: AWD (techyg) vs 2WD (Y-axis)",
       "axis": "Y",
-      "baseline_machine": "vzbot_330_2wd_community",
+      "baseline_machine": "vzbot_330_2wd_ckvsoft",
       "variant_machine": "vzbot_330_awd_techyg",
-      "measured_ratio": 1.206,
+      "measured_ratio": 1.306,
       "predicted_ratio": 1.298,
-      "ratio_error_pct": 7.63,
+      "ratio_error_pct": -0.61,
       "direction_match": true,
-      "source": "VzBot 330 community Klipper configs"
+      "source": "VzBot 330 community Klipper configs (two different machines, not a same-machine A/B)"
     },
     {
       "id": "ratrig_300_vs_400_x",
