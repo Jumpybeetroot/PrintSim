@@ -122,6 +122,7 @@ brackets, and what the composite score and Pareto objectives actually measure.
 | B-20 | Low | shell | Drilling stabilisation ~6 orders below physical | REVIEWER-RUN |
 | B-21 | Low | builder | Frame nodes at outer dimensions, spans one profile too long | REASONED |
 | B-22 | Low | builder | Moving-mass bookkeeping (bedslinger, delta) | REASONED |
+| B-23 | Med | belts | Pulley-wrap bending transition compliance 3x high, counted at the clamp, one averaged radius (**Fixed 2026-11-29**) | REPRODUCED |
 | C-01 | High | scoring | "Deflection under acceleration" is mostly gravity sag | REPRODUCED |
 | C-02 | High | scoring | Composite score rises when the machine is derated | REPRODUCED |
 | C-03 | Med | bed | Flatness and sag include rigid tilt and mount settlement | REVIEWER-RUN |
@@ -854,6 +855,45 @@ brackets, and what the composite score and Pareto objectives actually measure.
 - `src/printsim/geometry/builder.py:4237` adds a 0.04 kg belt allowance to X only;
   `engine/evaluator.py:668` then reports "Toolhead Total 451 g" where the toolhead is 411 g.
 
+
+### B-23 — Pulley-wrap bending transition compliance 3× high (**Fixed 2026-11-29**)
+- **Evidence:** REPRODUCED. Closed form, plus an independent numerical solve in
+  `tests/test_belt_wrap_transition.py`.
+- **Was:** `fea/components.py` `belt_effective_ea_n` added
+  `c_wrap = n_tan * 0.375 * EI^1.5 / (R_eff^2 * T_reg^2.5)` per branch, with no derivation or source.
+  - `n_tan = max(2 * idlers + 2, 4)` also counted the carriage clamp, where the belt runs straight.
+  - One averaged `R_eff = max(0.5 (R_p + R_back + h), R_p + 0.75 h)` stood for every pulley.
+- **Physics:** a belt with flexural rigidity `EI` under tension `T` leaves a pulley `λ = √(EI/T)`
+  before the string tangent point (Kong & Parker 2005, J. Appl. Mech. 72:25-34: bending stiffness
+  moves the departure points). Linearised on a frictionless pulley of cord-line radius `R`, its path
+  exceeds the string path by `λ³ / (12 R²)`, so one transition adds `EI^1.5 / (8 R² T^2.5)`. The
+  `3/8` is the free-span integral `λ³ / (4 R²)` with the string's own arc over the lift-off length
+  not subtracted: 3× too large.
+- **Fix:**
+  - `belt_micromechanics.wrap_transition_compliance_m_per_n` gives one transition's compliance.
+  - The belt graph lists one cord-line radius per real transition: two per wrapped idler, one at the
+    drive, none at the clamp. Pitch radius on toothed pulleys; idler radius + `h − h_tooth − PLD` on
+    back-side guides.
+  - The numerical floor `T + 0.85 EI/R²` is kept and labelled unsourced.
+- **Effect (43-machine shaper benchmark, held out):**
+  - MAPE 8.72 → 8.42 %. Signed below 15 N −4.9 → −0.4 %; at ≥ 50 N +2.2 → +2.3 %. Sweeps 19/19.
+  - The term's tension slope had carried the model's sensitivity at 6–10 N. The jeff.k Trident
+    6.2 → 9.8 N pair fits worse: 1.144 / 1.150 → 1.077 / 1.087, against 1.132 / 1.206 measured.
+- **Recorded expected failures (no band or target changed).** Each fails again if it comes back
+  inside, or if it moves past its recorded limit.
+  - `tests/test_belt_identification.py` `_trident_y_tension_ratio_in_band_or_recorded_miss`: Y
+    hot/cold 1.078 against the 1.08 floor; regression below 1.065.
+  - `tests/test_belt_tension_and_shaper_physics.py` `_tension_drop_targets_or_recorded_miss`:
+    Monolith AWD Y drops 11.3 / 37.2 Hz against uncited 12 / 40 Hz targets; regression below
+    10.5 / 34.5 Hz.
+  - FLSUN V400 X (D-11) now reads −19.97 %, 0.03 pp inside its ±20 % band. That is too close to the
+    edge to rely on the same verdict on every platform, so it stays recorded until it is inside by
+    more than 0.2 pp (`FLSUN_X_BAND_EDGE_MARGIN`).
+  - The ADXL round-trip fixture perturbation was raised from 16 to 25 N. 16 N now shifts the
+    synthetic peaks by 0.9 %, below the fitter's 3 % threshold. Its assertions are unchanged.
+- **Open:** the belt's `EI` (the term scales as `EI^1.5`) is unmeasured. Per kit, it is not resolved
+  which face of the belt meets each XY-joint and corner idler.
+
 ---
 
 ## 5. Group C — scoring and optimizer
@@ -1025,7 +1065,7 @@ D-01 through D-06 were verified against manufacturer datasheets / DSC / laminate
 | D-08 | `schema/materials.py:408` (ACM/Dibond) | E = 22 GPa | Membrane ~14 GPa, flexural ~55 GPa for 3 mm panels | FROM-MEMORY (Low) | Consider separate membrane and bending moduli. |
 | D-09 | `schema/profiles.py` T-slot J | J/(Iy+Iz) = 0.06–0.08 | No authoritative figure recalled | Unverified | Fixed by a prior audit and pinned by `test_t1`. Plausible, unverified. |
 | D-10 | `schema/materials.py` `e3_ratio` (printed polymers), `fea/print_structure.py` infill law | **Fixed 2026-11-29:** ABS 0.75 → **0.91**, PET-CF 0.34 → **0.55**, PPA-CF 0.33 → **0.36**, PPS-CF 0.35 kept; infill $\bar\rho^{2}$ → **$0.8\,\bar\rho^{1.7}$** | ISO 527 Z / X-Y moduli: Bambu ABS 1960/2200, PolyLite ABS 2080.9/2246.6, Bambu PET-CF 2160/4730, Fiberon PET-CF17 3558/5481, Bambu PPA-CF 4300/11800, Bambu PPS-CF 2850/8230 MPa; bare gyroid compression: Bean et al. 2022 Table 1 (n = 1.69, C = 0.79 within-test), Bisin et al. 2019 Table 8 (C = 1.00, n = 1.72) | **DATASHEET-VERIFIED** | Ratios now hydrate from PrintDB `z_modulus_ratio`; built-in fallbacks match. PA12-CF (0.32) unchanged: its 6.2 GPa X-Y modulus matches no datasheet (Fiberon PA12-CF10 3311, Bambu PA-CF 4080 MPa), so a datasheet ratio would overstate E_Z. Baked superelements keep the old values until re-baked. Pinned by `tests/test_explicit_joints.py`, `tests/test_printdb_integration.py`. |
-| D-11 | `schema/materials.py` `pa12_cf_printed` (E, `e3_ratio`), `thermal/filaments.py` `pa12_cf` | **Fixed 2026-11-29:** E 6.2 → **3.31 GPa**, E3/E1 0.32 → **0.55** | Fiberon PA12-CF10 TDS V1.1, dry, ISO 527: X-Y 3311.2 ± 134.9, Z 1806.6 ± 145.7 MPa (one specimen series). Cross-checks: Bambu PAHT-CF V3.0 3860 / 2180 MPa, Filalab PA12 CF15 3650 MPa as printed | **DATASHEET-VERIFIED** (10 % CF grade standing in for PA12-CF15) | No PA12-CF15 sheet gives printed X-Y and Z moduli (Fiberlogy 7300 and Spectrum 8000 MPa state no specimen type), so both values come from the one PA12-CF sheet that publishes the pair; the old 6.2 GPa matched no datasheet. `xol_compact` and `dragon_burner` re-baked; `write_explicit_bundle` now records the bake's reference modulus. Density 1.18 g/cm³ still matches no PA12-CF sheet (1.05–1.07). The FLSUN V400 example moves from −19.6 % to −20.5 % in X and misses the ±20 % band of its two touchstone tests; the band is not widened and the tests record the miss as an expected failure (`tests/test_hardware_fidelity_and_kb.py` `_flsun_x_in_band_or_recorded_miss`: fails again if the error returns inside the band or grows past 22 %). Pinned by `tests/test_printdb_integration.py`, `tests/test_explicit_joints.py`. |
+| D-11 | `schema/materials.py` `pa12_cf_printed` (E, `e3_ratio`), `thermal/filaments.py` `pa12_cf` | **Fixed 2026-11-29:** E 6.2 → **3.31 GPa**, E3/E1 0.32 → **0.55** | Fiberon PA12-CF10 TDS V1.1, dry, ISO 527: X-Y 3311.2 ± 134.9, Z 1806.6 ± 145.7 MPa (one specimen series). Cross-checks: Bambu PAHT-CF V3.0 3860 / 2180 MPa, Filalab PA12 CF15 3650 MPa as printed | **DATASHEET-VERIFIED** (10 % CF grade standing in for PA12-CF15) | No PA12-CF15 sheet gives printed X-Y and Z moduli (Fiberlogy 7300 and Spectrum 8000 MPa state no specimen type), so both values come from the one PA12-CF sheet that publishes the pair; the old 6.2 GPa matched no datasheet. `xol_compact` and `dragon_burner` re-baked; `write_explicit_bundle` now records the bake's reference modulus. Density 1.18 g/cm³ still matches no PA12-CF sheet (1.05–1.07). The FLSUN V400 example moves from −19.6 % to −20.5 % in X and misses the ±20 % band of its two touchstone tests; the band is not widened and the tests record the miss as an expected failure (`tests/test_hardware_fidelity_and_kb.py` `_flsun_x_in_band_or_recorded_miss`: fails again if the error returns inside the band or grows past 22 %). After B-23 (2026-11-29) it reads −19.97 %, 0.03 pp inside the band; the handling now waits until it is inside by more than 0.2 pp before asking to be removed. Pinned by `tests/test_printdb_integration.py`, `tests/test_explicit_joints.py`. |
 
 Also uncited: RCSA joint constants `k_t1 = 150` and `k_t2 = 170` N·m/rad per 2.1 GPa
 (`fea/rcsa.py:398-401`), `I_mount = 4.5e-9`, `A_mount = 1.8e-4` (`:291-292`). On

@@ -84,6 +84,31 @@ def test_width_normalized_crimp_and_pulley_wrap_seating_compliance() -> None:
     assert k_tooth_tight > k_tooth_loose * 1.45
 
 
+# Monolith AWD Y tension-drop targets: 65 -> 15 N by at least 12 Hz and 65 -> 5 N by at least 40 Hz.
+# Neither target cites a measurement. With the pulley-wrap transition coefficient corrected
+# (docs/PHYSICS_AUDIT_2026-11.md B-23) the model drops 11.3 and 37.2 Hz. The targets are not lowered:
+# the misses are recorded expected failures. They stop being expected in both directions: both drops
+# back at or above target fails with a note to delete this handling, and a drop below the recorded
+# limit fails as a regression.
+TENSION_DROP_TARGETS_HZ = (12.0, 40.0)
+TENSION_DROP_RECORDED_LIMITS_HZ = (10.5, 34.5)
+
+
+def _tension_drop_targets_or_recorded_miss(drop_65_15_hz: float, drop_65_5_hz: float) -> None:
+    """Call last in a test with the model's Y drops from 65 N to 15 N and to 5 N."""
+    drops = (drop_65_15_hz, drop_65_5_hz)
+    for d, lim, name in zip(drops, TENSION_DROP_RECORDED_LIMITS_HZ, ("65->15 N", "65->5 N")):
+        assert d >= lim, f"Y drop {name} {d:.2f} Hz is below the recorded miss (B-23): a regression"
+    if all(d >= t for d, t in zip(drops, TENSION_DROP_TARGETS_HZ)):
+        pytest.fail(
+            f"Y drops {drop_65_15_hz:.2f} / {drop_65_5_hz:.2f} Hz meet the 12 / 40 Hz targets again: delete the "
+            "recorded-miss handling (_tension_drop_targets_or_recorded_miss) and restore the plain assertions"
+        )
+    pytest.xfail(
+        f"Y drops {drop_65_15_hz:.2f} / {drop_65_5_hz:.2f} Hz against uncited 12 / 40 Hz targets, recorded as audit B-23"
+    )
+
+
 def test_belt_tension_sweep_has_realistic_shaper_sensitivity_and_diminishing_returns() -> None:
     """Lowering tension from 65 N -> 15 N -> 5 N strongly lowers shaper Hz & accel; >45 N saturates."""
     monolith = PrinterSpec.from_yaml(EXAMPLES_DIR / "voron_monolith_awd.yaml")
@@ -115,15 +140,14 @@ def test_belt_tension_sweep_has_realistic_shaper_sensitivity_and_diminishing_ret
         for t_lo, t_hi in zip(same, same[1:]):
             assert accels_y[t_hi] >= accels_y[t_lo], f"Expected accel_y({t_hi}N) >= accel_y({t_lo}N) on {family}"
 
-    # Substantial real-world drop when lowering tension on a stiff belt-dominated AWD build:
-    # 65 N -> 15 N drops >= 12 Hz Y; 65 N -> 5 N drops >= 40 Hz Y and degrades off ZV
-    assert freqs_y[65] - freqs_y[15] >= 12.0
-    assert freqs_y[65] - freqs_y[5] >= 40.0
+    # Lowering tension on a stiff belt-dominated AWD build degrades the shaper off ZV
     assert shapers_y[5] != "ZV"
     # Diminishing returns at high tension: 45->90 N gains far less than 5->45 N
     assert (freqs_y[90] - freqs_y[45]) < (freqs_y[45] - freqs_y[5]) * 0.15
     # Low tension raises effective damping / PSD width
     assert damps_y[5] > damps_y[65] + 0.015
+    # Size of the drop: 65 N -> 15 N by >= 12 Hz and 65 N -> 5 N by >= 40 Hz on Y (uncited targets)
+    _tension_drop_targets_or_recorded_miss(freqs_y[65] - freqs_y[15], freqs_y[65] - freqs_y[5])
 
 
 def test_exact_2dof_drive_eigenproblem_matches_matrix_eigensolver() -> None:

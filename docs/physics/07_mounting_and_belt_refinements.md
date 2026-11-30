@@ -148,7 +148,7 @@ All four legacy empirical belt sub-models (`0.52 / 2.3` exponential crimp fit, `
 | :--- | :--- | :--- |
 | **Cord crimp toe** (`belt_crimp_factor`) | Costello helical-cord radial compaction against fiber/matrix confinement: `EA_tan(T) = EA_inf / (1 + β_0 exp(-λ_comp T))`, saturating at `N_c E_f A_f cos³(α)` | 6 mm 2GT E-glass 135 tex: `12.1 kN` @ 0 N (`+3.7%` vs Wang 2018 `11.7 kN`) → `22.5 kN` @ 100 N (`-0.5%` vs Wang `22.6 kN`); `0.1%` secant matches Gates Table 6 `16.9 kN`. |
 | **Tooth-mesh shear & seating** (`gerbert_tooth_mesh_stiffness_n_m`) | 3D Tet10 active-set unilateral pulley-groove seating FEA (`scripts/calibrate_belt_pitch_cell_fea.py`, `data/touchstones/belt_pitch_cell_fea.json`) + Gerbert discrete spring chain with wrap pressure ratio `20 / Z_pulley` & Ling et al. (2020) DMA filled-EPDM small-strain dynamic factor (`EPDM_DYNAMIC_TOOTH_MODULUS_FACTOR = 1.45` at 40–150 Hz; `1.0` for TPU) | Static Tet10: `2GT`: `k_t_full = 32,934 N/(m·mm)`, `s_0 = 0.76`, `q_s = 5.85 N/mm`; `3GT`: `41,378`, `0.32`, `1.50`; `AT3`: `108,743`, `0.05`, `2.40` (mesh convergence `≤ 2.1%`). Dynamic 2GT EPDM: `47,755 N/(m·mm)`. |
-| **Composite bending `EI_b` & wrap radius** (`belt_flexural_rigidity_nm2`, `belt_effective_ea_n`) | Exact 3D Tet10 2×2 ABD static-condensation bending FEA partitioned into cord-dominated & thermally softening matrix fractions + serpentine back-idler/90° corner effective bend radius `R_eff = max(0.5·(R_p + R_back + h_belt), R_p + 0.75·h_belt)` | `2GT`: `0.001917 N·m²/m` (`70.6%` cord / `29.4%` elastomer); `3GT` (`2.41 mm`): `0.01289`; `AT3` (`1.90 mm`): `0.006225` (proving thick `3GT > AT3 > 2GT` in bending). |
+| **Composite bending `EI_b` & wrap transitions** (`belt_flexural_rigidity_nm2`, `belt_effective_ea_n`, `wrap_transition_compliance_m_per_n`) | Exact 3D Tet10 2×2 ABD static-condensation bending FEA partitioned into cord-dominated & thermally softening matrix fractions; each belt-pulley transition adds `EI^1.5 / (8 R_i² T^2.5)` at that pulley's cord-line radius `R_i` (section 4.5; replaced the 2026-11-27 `3/8` coefficient and single averaged `R_eff`) | `2GT`: `0.001917 N·m²/m` (`70.6%` cord / `29.4%` elastomer); `3GT` (`2.41 mm`): `0.01289`; `AT3` (`1.90 mm`): `0.006225` (proving thick `3GT > AT3 > 2GT` in bending). |
 | **Elastomer DMA thermal retention & damping** (`BeltSpec.tooth_modulus_retention`; shaper damping now `fea/modal_damping.py` §1.2 of `02_modal_adjoint_shaper.md`, `belt_damping_ratio` only in `mechatronics.py`) | Ling et al. (2020) DMA on EPDM/CSM timing-belt compound (`tan δ ≈ 0.06–0.08` → `ζ ≈ 0.03–0.04` base; `E'` drops `44%` from `25 → 120 °C`) | EPDM rated plateau `≤ 80 °C` (`1.0`), linear DMA decline to `0.56` at `120 °C` (floor `0.55`); TPU softens `> 45 °C` (`0.72` @ 65 °C, floor `0.35`). |
 | **Coupled nonlinear shaker dynamics** (`solve_nonlinear_belt_shaker_response` in `modal.py`) | Vectorized harmonic-balance / describing-function solver (`~2 ms/axis`, Pyodide-WASM safe) on 2-DOF `[m_rot, m_car]` + unilateral tension-only Costello `EA(T)` branches + Beikmann–Perkins–Ulsoy (1996) 1:1 sag/runout & 2:1 parametric Mathieu–Duffing transverse whip | Cross-validated against full time-domain swept-sine ODE (`simulate_swept_sine_time_domain`). Eliminates double-damping by feeding pure DMA viscoelastic `zeta_belt_mat` into the nonlinear solver and mapping intermittent slack duty cycle `D > 0.28` onto the exact unloaded-branch frequency `f_slack`. |
 
@@ -162,7 +162,61 @@ All four legacy empirical belt sub-models (`0.52 / 2.3` exponential crimp fit, `
   - LH 3-point tension sweep (`13.3 → 19.2 → 25.0 N`; measured `66.4 → 67.6 → 68.2 Hz` MZV): reproduces strictly concave diminishing frequency rise (`+4.5%` then `+2.2%`) and PSD sharpening.
   - CloakedWayne `12 mm` GT3 `89 → 200 N` (`+4.0% ZV / +5.75% MZV`): pure 2GT fiberglass Costello crimp is already `>99.9%` saturated at `89 N / 12 mm = 7.4 N/mm` (`+0.8%` on standard 2GT), confirming that the larger measured `89 → 200 N` jump on GT3 reflects GT3's softer compound (`e_seat = 0.90` at 89 N) seating further toward GT2 EPDM plus idler-bearing preload at extreme tension.
 
-### 4.5 Still open
+### 4.5 Pulley-wrap bending transitions (2026-11-29)
+
+A belt with flexural rigidity `EI` under tension `T` cannot take a pulley's curvature step at the
+string tangent point. It leaves the pulley `λ = √(EI/T)` early and joins the straight span through a
+boundary layer of that length (Kong & Parker 2005 show, for the same Euler–Bernoulli belt, that
+bending stiffness moves the departure points). Linearised on a frictionless pulley of cord-line
+radius `R`, with curvature continuous at lift-off, the belt path exceeds the string path by
+`λ³ / (12 R²)`. That excess shrinks as the tension rises, so a tension rise lets the span lengthen,
+and each transition adds an axial compliance
+
+  `c = EI^1.5 / (8 R² T^2.5)`  (`wrap_transition_compliance_m_per_n`).
+
+`tests/test_belt_wrap_transition.py` checks it against an independent solve: the free span is solved
+exactly for any lift-off point, and the lift-off point is found by minimising the potential energy
+under the non-penetration constraint (agreement within 0.3 % on the excess, 1 % on its
+T-derivative; PrintDB `references/dynamics/belt-pulley-wrap-bending-transition-compliance`). The term is valid for `λ ≪ R`, i.e. `T ≫ EI/R²` (≈ 0.3 N for 6 mm 2GT on a 20T
+pulley). Below that a numerical floor `T + 0.85 EI/R²` keeps it finite; that floor has no source,
+and it lowers the term by about 6 % at 9 N and 1 % at 40 N.
+
+What changed from the 2026-11-27 version (audit B-23):
+- **Coefficient `3/8` → `1/8`.** `3/8` is the free-span integral `λ³/(4R²)` with the string's own
+  arc over the lift-off length not subtracted.
+- **No transition at the carriage clamp.** The clamp holds the belt straight. A CoreXY branch now
+  counts two transitions per idler it wraps (≥ 15°) and one onto the drive pulley. The delta long
+  strand has three (top idler and motor); the delta short strand and the bedslinger strands have one each.
+- **Each pulley's own cord-line radius.** The drive pulley and the XY-joint and corner idlers carry
+  the cords on the pitch radius (toothed). The rear guide and S-wrap idlers press on the belt's back,
+  so the cords run on the smooth idler radius plus the back-to-cord distance
+  `h − h_tooth − PLD` (0.376 mm for 2GT, Gates PLD 0.254 mm). Before, one averaged
+  `R_eff = max(½(R_p + R_back + h), R_p + 0.75 h)` was used for all transitions.
+
+Not resolved per kit: whether a given XY-joint or corner idler is toothed or a smooth bearing stack,
+and which face of the belt touches it. On the cord-construction belt model the bracket is narrow:
+every transition at the pitch radius gives −6.5 % signed below 15 N, teeth riding on 13 mm F695
+stacks at every idler −5.9 %, and the chosen rule −6.4 %.
+
+Effect on the 43-machine shaper benchmark (held out, nothing fitted, ×1.85 belt factor unchanged):
+- **MAPE** 8.72 → 8.42 %.
+- **Signed error by operating tension:** below 15 N −4.9 → −0.4 %, 15–50 N +1.2 → +1.7 %,
+  ≥ 50 N +2.2 → +2.3 %. Sweep directions 19/19 before and after.
+- **The ×1.85 factor barely depends on the term.** It was fitted to the Monolith testbed at 89 N,
+  where this term is under 0.5 % of belt compliance.
+- **The slack-belt under-prediction mostly came from the old coefficient.**
+- **jeff.k Trident 6.2 → 9.8 N fits worse:** 1.144 / 1.150 → 1.077 / 1.087, against 1.132 / 1.206
+  measured. The old `3/8` coefficient was what made the model's tension sensitivity at 6–10 N match
+  that pair. The Y ratio now sits under its test floor of 1.08, and the uncited Monolith tension-drop
+  targets (12 / 40 Hz) are missed (11.3 / 37.2 Hz). Both are recorded expected failures; see audit B-23.
+
+**Still unmeasured: the belt's `EI`.** The term scales as `EI^1.5`, and no published `EI` for a GT2
+or similar timing belt was found. 71 % of the Tet10 value comes from cord bending through an assumed
+inter-filament bond: the elastomer alone gives 0.29× and fully bonded cords about 13×. A 30 mm
+cantilever of 6 mm GT2 under 1–5 g, or the pluck frequency of a 50 mm span at 1–5 N against string
+theory, would fix the term without a fit.
+
+### 4.6 Still open
 
 | Item | Finding |
 | :--- | :--- |
@@ -333,6 +387,7 @@ only. The belt's dynamic ratio therefore rests on the controlled measurements in
 - Samson Rope AmSteel-Blue; S3i wire rope technical data; MIL-C-5040H; MIL-C-5651.
 - Gates Light Power & Precision Drive Design Manual, Table 6 (long-length belting); Gates/SDP "Belt Tensile Properties"; Gates Mectrol "Timing Belt Theory"; Gates sonic tension meter manual.
 - Wang et al. 2018, Robotics 7(4):75 (GT2 belt nonlinear stiffness).
+- L. Kong & R. G. Parker 2005, "Steady Mechanics of Belt-Pulley Systems", J. Appl. Mech. 72(1):25-34, doi:10.1115/1.1827251 (bending stiffness moves the belt departure points).
 - Voron forum, "Belt tension vs temperature"; Voron secondary printer tuning guide.
 - Klippain Shake&Tune belts-comparison documentation.
 - CloakedWayne, Monolith Discord `#updates`: "LDO Gantry Kit in 2WD Config", "SLM MGN12H vs LDO kit MGN9H XY-joints", "Stepper Currents" input-shaper comparisons (2025).
