@@ -457,6 +457,159 @@ export type InputShaperType =
 
 /** Whose SHAPER_CALIBRATE automatic shaper pick is reproduced (`kinematics.shaper_firmware`). */
 export type ShaperFirmwareType = "klipper" | "klipper_legacy" | "kalico";
+export type BeltFreqBedSpreadSource = "fixed" | "workspace" | "larger";
+export type FocFeedforwardSource = "internal" | "host_table";
+
+/** One flag on a usable-acceleration figure (second mode, FOC feedforward, motor limit). */
+export interface KalicoUsableAccelFlag {
+  id: "second_mode" | "foc_internal_ff" | "foc_host_table" | "motor_accel_limit" | string;
+  text: string;
+  freq_hz?: number;
+  label?: string;
+  amplitude_share_pct?: number;
+  separation_pct?: number;
+}
+
+export type KalicoUsableAccelLimit = "rounding" | "ringing" | "anchor" | "drive";
+
+export interface KalicoUsableAccelNoMap {
+  gain_predicted: number;
+  gain_expected: number;
+  usable_accel_predicted_mm_s2: number;
+  usable_accel_expected_mm_s2: number;
+  best_window_belt_periods: number | null;
+  limiting_factor: KalicoUsableAccelLimit;
+}
+
+/** Another mode the toolhead sees when an axis rings, relative to the axis mode. */
+export interface AxisModeRow {
+  freq_hz: number;
+  freq_ratio?: number;
+  label: string;
+  source: "structure" | "drive" | "belt_mismatch" | "gantry_belts" | string;
+  /** Peak toolhead acceleration in the axis direction, as a fraction of the axis mode's. */
+  toolhead_share: number;
+  nozzle_share: number;
+}
+
+export interface AxisModesAtPosition {
+  axis_freq_hz: number;
+  modes: AxisModeRow[];
+  racking: {
+    freq_hz: number;
+    freq_ratio: number;
+    toolhead_share: number;
+    within_50pct: boolean;
+    toolhead_offset_mm: number;
+  } | null;
+  verdict: { passes: boolean; worst_mode: AxisModeRow | null; rule: string };
+}
+
+/** Modes by bed position and CoreXY gantry racking (simulated, not hardware-verified). */
+export interface AxisModesByPosition {
+  verification: string;
+  positions: Array<{
+    position: "centre" | "x_left" | "x_right" | string;
+    u_rel: number;
+    v_rel: number;
+    x: AxisModesAtPosition | null;
+    y: AxisModesAtPosition | null;
+  }>;
+  racking_grid: Record<"x" | "y", Array<{
+    u_rel: number;
+    v_rel: number;
+    axis_freq_hz: number | null;
+    racking_freq_hz: number | null;
+    racking_freq_ratio: number;
+    racking_toolhead_share: number;
+  }>>;
+  racking_notes: Record<"x" | "y", string>;
+  belt_ab_stiffness_scale: [number, number];
+}
+
+/** Usable acceleration of Kalico's belt-stretch compensation on one axis (simulated, not hardware-verified). */
+export interface KalicoUsableAccelAxis {
+  axis: "X" | "Y";
+  verification: string;
+  belt_freq_hz: number;
+  damping_ratio: number;
+  stock_shaper: string;
+  stock_max_accel_mm_s2: number;
+  anchor: {
+    kernel: string;
+    kernel_freq_hz: number;
+    accel_mm_s2: number;
+    ring_allowance_um: number;
+  };
+  bed_spread_pct: number;
+  bed_spread_source: BeltFreqBedSpreadSource;
+  workspace_spread_pct: number | null;
+  belt_freq_map: boolean;
+  map_residual_spread_pct: number | null;
+  freq_error_pct: number;
+  large_deflection_shift_pct: number | null;
+  usable_accel_predicted_mm_s2: number;
+  usable_accel_expected_mm_s2: number;
+  gain_predicted: number;
+  gain_expected: number;
+  best_window_belt_periods: number | null;
+  window_mode: "auto" | "fixed";
+  limiting_factor: KalicoUsableAccelLimit;
+  motor_accel_factor: number;
+  no_map: KalicoUsableAccelNoMap;
+  /** The same figures at Kalico's ±12.3% bed spread. */
+  kalico_default_spread: {
+    bed_spread_pct: number;
+    freq_error_pct: number;
+    large_deflection_shift_pct: number | null;
+    usable_accel_predicted_mm_s2: number;
+    usable_accel_expected_mm_s2: number;
+    gain_predicted: number;
+    gain_expected: number;
+    best_window_belt_periods: number | null;
+    limiting_factor: KalicoUsableAccelLimit;
+    motor_accel_factor: number;
+    no_map: KalicoUsableAccelNoMap;
+  };
+  /** Belt frequency shift between the resonance test and a move at the usable acceleration. */
+  large_deflection: {
+    shift_pct: number;
+    pretension_n: number;
+    test_accel_mm_s2: number;
+    test_tension_swing_n: number;
+    accel_mm_s2: number;
+    tension_swing_n: number;
+    belt_compliance_share_pct: number;
+    branch_goes_slack: boolean;
+  } | null;
+  second_mode: {
+    passes: boolean;
+    failing_positions: string[];
+    worst_mode: (AxisModeRow & { position?: string }) | null;
+    by_position: Record<string, { passes: boolean; worst_mode: AxisModeRow | null }>;
+    rule: string;
+  };
+  single_mode_drive_follows: {
+    usable_accel_predicted_mm_s2: number;
+    usable_accel_expected_mm_s2: number;
+    gain_predicted: number;
+    gain_expected: number;
+    best_window_belt_periods: number | null;
+    limiting_factor: KalicoUsableAccelLimit;
+    motor_accel_factor: number;
+  };
+  flags: KalicoUsableAccelFlag[];
+}
+
+export interface KalicoUsableAccelReport {
+  verification: string;
+  note: string;
+  inputs: Record<string, unknown>;
+  drive_follows_command: boolean;
+  whole_chain_gain_share: number;
+  x: KalicoUsableAccelAxis | null;
+  y: KalicoUsableAccelAxis | null;
+}
 
 export type AwdSyncMode = "none" | "torque_mirror" | "position_equalizer";
 
@@ -1185,6 +1338,17 @@ export interface PrinterSpecData {
     pin_rotor_ff?: boolean;
     toolhead_imu_active_damping?: boolean;
     mode_space_torque_ff?: boolean;
+    /** Kalico [belt_frequency_map] present (belt-stretch compensation inputs). */
+    belt_freq_map?: boolean;
+    /** Belt-frequency error the map leaves (± %). */
+    belt_freq_map_residual_spread_pct?: number;
+    belt_freq_bed_spread?: BeltFreqBedSpreadSource;
+    /** Fixed belt-frequency spread of an unmapped bed (± %). */
+    belt_freq_bed_spread_pct?: number;
+    /** smooth_flatness window in belt periods (0.30–1.50), or "auto". */
+    smoother_window_belt_periods?: number | "auto";
+    foc_ff_source?: FocFeedforwardSource;
+    smoother_max_motor_accel_factor?: number;
     delta_arm_length_mm: number;
     delta_radius_mm: number;
     xy_stepper: {
@@ -2715,6 +2879,10 @@ export interface SimulationResponse {
   pressure_advance?: PressureAdvanceReport;
   effective_model_params?: EffectiveModelParamsData;
   model_confidence?: ModelConfidenceReport;
+  /** Kalico belt-stretch compensation per axis; null without the advanced analysis. */
+  kalico_usable_accel?: KalicoUsableAccelReport | null;
+  /** Other modes by bed position and gantry racking; null without the advanced analysis. */
+  axis_modes_by_position?: AxisModesByPosition | null;
 }
 
 export interface PressureAdvanceCurvePoint {
