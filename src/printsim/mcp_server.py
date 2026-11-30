@@ -607,7 +607,8 @@ TOOLS_SCHEMA = [
     {
         "name": "calibrate_adxl_csv",
         "description": (
-            "Import real Klipper TEST_RESONANCES / Shake&Tune PSD CSVs or raw ADXL345 time-series CSVs, "
+            "Import real Klipper TEST_RESONANCES / Shake&Tune PSD CSVs or raw ADXL345 time-series CSVs "
+            "(read as SHAPER_CALIBRATE reads them: psd_xyz divided by frequency unless the file has shaper columns), "
             "compare measured vs simulated PrintSim modal PSDs, compute Klipper shaper/damping deltas "
             "and spectral correlation, and return physical root-cause diagnostics (or auto-fit digital twin "
             "parameters with fit_parameters=true)."
@@ -651,7 +652,8 @@ TOOLS_SCHEMA = [
             "does, report the shaper the chosen firmware recommends, and say what stands between the graph "
             "and ZV: each peak's share of ZV's leftover vibration, whether ZV wins without it, main-peak "
             "width against ZV's limit, and ordered causes and fixes. Firmware: klipper (since Nov 2025, "
-            "almost never auto-picks ZV), klipper_legacy, or kalico (no plain ZV in its automatic list)."
+            "almost never auto-picks ZV), klipper_legacy, or kalico (its polynomial smoothers first, then "
+            "MZV / EI / 2HUMP_EI; no plain ZV)."
         ),
         "inputSchema": {
             "type": "object",
@@ -825,6 +827,12 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 "smooth_flatness",
                 "smooth_flatness_zvd",
                 "smooth_flatness_ei",
+                "kalico_smooth_zv",
+                "kalico_smooth_mzv",
+                "kalico_smooth_ei",
+                "kalico_smooth_2hump_ei",
+                "kalico_smooth_zvd_ei",
+                "kalico_smooth_si",
             ],
             "kalico_features": kalico_feature_status_payload(),
             "part_presets": ["corner_gusset", "xy_motor_mount", "toolhead_carriage", "cantilever_bar"],

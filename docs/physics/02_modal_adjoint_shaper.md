@@ -230,8 +230,11 @@ Let $d_f = \sqrt{1-\zeta^2}$, $T_d = (f_s d_f)^{-1}$, $K = \exp(-\zeta\pi/d_f)$,
 | `2HUMP_EI` | $x=(v^2(\sqrt{1-v^2}+1))^{1/3}$, $a_1=\frac{3x^2+2x+3v^2}{16x}$, $[a_1, (\tfrac{1}{2}-a_1)K, (\tfrac{1}{2}-a_1)K^2, a_1 K^3]$ | $[0,\; 0.5 T_d,\; T_d,\; 1.5 T_d]$ | Exact `shaper_defs.py` (unnormalized) |
 | `3HUMP_EI` | $a_1=\tfrac{1}{16}(1+3v+2\sqrt{2(v+1)v})$, $a_2=\tfrac{1-v}{4}K$, $a_3=(\tfrac{1+v}{2}-2a_1)K^2$, $[a_1, a_2, a_3, a_2 K^2, a_1 K^4]$ | $[0,\; 0.5 T_d,\; T_d,\; 1.5 T_d,\; 2 T_d]$ | Exact `shaper_defs.py` (unnormalized) |
 | `ZVDD` | $[1,\; 3K,\; 3K^2,\; K^3]/(1+K)^3$ | $[0,\; 0.5 T_d,\; T_d,\; 1.5 T_d]$ | Exact Singhose (1994) (normalized) |
-| `SMOOTH_ZV` / `SMOOTH_EI` | Discrete convolution of `ZV`/`EI` with normalized $\sin^2(\pi u)$ Hann kernel ($\tau = 0.75 T_d$, $32\text{ steps}/T_d$) | Uniform grid $\Delta t = T_d / 32$ | Approximation (longer than Kalico compact-support smoothers) |
+| `SMOOTH_ZV` / `SMOOTH_EI` | Discrete convolution of `ZV`/`EI` with normalized $\sin^2(\pi u)$ Hann kernel ($\tau = 0.75 T_d$, $32\text{ steps}/T_d$) | Uniform grid $\Delta t = T_d / 32$ | PrintSim approximation, **not** Kalico's smoothers (those are `KALICO_SMOOTH_*` below) |
 | `SMOOTH_FLATNESS` / `SMOOTH_FLATNESS_ZVD` / `SMOOTH_FLATNESS_EI` | Kalico inverse-model kernels $L(D)\,w_0(\tau)$ sampled at 65 Simpson nodes (§4.3) | $[0,\; 0.70/f]$ or $[0,\; 1.18/f]$ | Exact Kalico `shaper_defs.py` polynomials (never auto-selected) |
+| `KALICO_SMOOTH_*` (6) | Polynomial kernel $w(\tau) = \tfrac{1}{t_{sm}}\sum_k c_k (\tau/t_{sm})^k \ge 0$ on $[-t_{sm}/2,\ t_{sm}/2]$, unit area, $w = 0$ at both ends; 65 Simpson taps where code needs a pulse train | $t_{sm} = c/f_s$: $c$ = 0.8025 (`smooth_zv`), 0.95625 (`mzv`), 1.06625 (`ei`), 1.14875 (`2hump_ei`), 1.475 (`zvd_ei`), 1.245 (`si`) | Exact Kalico main `shaper_defs.INPUT_SMOOTHERS` (b24155fd) |
+
+**Kalico's polynomial smoothers (`KALICO_SMOOTHER_NAMES`).** Kalico convolves the commanded trajectory with $w$: $x_{sm}(T) = \int x(T-\tau)\,w(\tau)\,d\tau$. Kalico fitted the coefficients $c_k$ (`kalico_smoother`, `init_smoother`) so that $w \ge 0$, $\int w = 1$, $w(\pm t_{sm}/2) = 0$, and the residual stays under 5 % over a band. `damping_ratio` does not enter. Kalico writes them `smooth_zv` … `smooth_si` (`kalico_config_shaper_name`). The `KALICO_` prefix keeps them apart from PrintSim's own `SMOOTH_ZV` / `SMOOTH_EI`. As a pulse train (`kalico_smoother_pulses`, used by the trajectory, step-response and G-code code) the kernel is sampled on 65 Simpson nodes over $[0, t_{sm}]$, so the pulse at delay $\tau + t_{sm}/2$ weighs $w(\tau)$. That stays within $4\times10^{-4}$ of the continuous kernel's residual up to $12 f_s$. The kernels are asymmetric, and the orientation matters under damping. As ported, every one leaves its least residual at the tuned frequency near $\zeta = 0.1$, which is Kalico's design damping (0.98 % for `smooth_zv`, 0 for `smooth_si`). The time-reversed kernel leaves 4–23 % there.
 
 #### Residual Vibration $V(f)$, Smoothing $S$, and Max Accel (`klipper_shaper.py:295–370`)
 With $D = \sum_i A_i$, $\omega = 2\pi f$, $\omega_d = \omega\sqrt{1-\zeta^2}$, $t_{\text{last}} = T_n$, and shaper centroid $t_s = \frac{1}{D}\sum_i A_i T_i$:
@@ -253,6 +256,14 @@ $$S_{90} = \frac{\sqrt{2}}{D}\sum_{T_i \ge t_s} A_i\!\left(v_{\text{scv}} + \tfr
 | `ZVDD` | 1.00000 | 1.00000 | 1.5000 | **0.000000** | **0.000000** | 0.18475 | 3200 |
 | `SMOOTH_ZV` | 1.00000 | 1.00000 | 1.1875 | **0.000000** | **0.000000** | 0.08015 | 7500 |
 | `SMOOTH_EI` | 1.00000 | 1.00000 | 1.6875 | 0.019705 | 0.034298 | 0.14741 | 4100 |
+| `KALICO_SMOOTH_ZV` | 1.00000 | 1.00000 | 0.7985 | 0.009829 | 0.152508 | 0.07118 | 9000 |
+| `KALICO_SMOOTH_MZV` | 1.00000 | 1.00000 | 0.9515 | 0.003358 | 0.096849 | 0.08442 | 7100 |
+| `KALICO_SMOOTH_EI` | 1.00000 | 1.00000 | 1.0609 | 0.002321 | 0.071345 | 0.09543 | 6300 |
+| `KALICO_SMOOTH_2HUMP_EI` | 1.00000 | 1.00000 | 1.1430 | 0.002121 | 0.067330 | 0.09986 | 6000 |
+| `KALICO_SMOOTH_ZVD_EI` | 1.00000 | 1.00000 | 1.4676 | 0.000040 | 0.014231 | 0.14713 | 4100 |
+| `KALICO_SMOOTH_SI` | 1.00000 | 1.00000 | 1.2388 | 0.000003 | 0.064166 | 0.10053 | 6000 |
+
+The `KALICO_SMOOTH_*` rows score the 65-tap pulse train with Klipper's formulas, as for every other row. The kalico rule scores the polynomial itself with Kalico's (§4.4). At 50 Hz that gives smoothing 0.06693 / 0.08426 / 0.09523 / 0.09950 / 0.14659 / 0.10034 mm, the same max accel to the nearest 100 mm/s², and Kalico vibration estimates at the tuned frequency of 1.49 / 0.54 / 0.35 / 0.26 / 0.00 / 0.00 %.
 
 ### 4.3 Kalico Inverse-Model Smoothers and FOC Features (recalibrated 2026-11-30, simulation only)
 
@@ -344,8 +355,8 @@ inverse-model smoother, 40% with a feature that is not built).
 with `gantry.drive_mode: 2wd`, `kinematics.drive_type: foc_servo`; Y axis 70.8 Hz limits),
 recommended max accel in mm/s². Rows without their own `input_shaper` use the automatic pick under
 `shaper_firmware: klipper_legacy`, which the recalibration used and which picks ZV here. Under
-the default current-Klipper rule (§4.4) the baseline is MZV at 16,000, and under `kalico` it is EI at
-12,700:
+the default current-Klipper rule (§4.4) the baseline is MZV at 16,000, and under `kalico` it is
+`smooth_mzv` at 14,000 (EI at 12,700 before Kalico's own smoothers were modelled):
 
 | Build | Before | After |
 | :--- | ---: | ---: |
@@ -394,16 +405,47 @@ $$\tau(f) = \max_f\!\big(P/f\big)\,\frac{f + 5}{33.3}, \qquad v_s = \frac{\sum_f
 - **Smoothing:** $S_{90} = \tfrac{1}{D}\sqrt{X^2 + Y^2}$, summing both sides of the centroid.
 - **Frequency choice:** the lowest score with $v < 1.2\,v_{\min}$ or $v < v_{\min} + 0.0075$.
 - **Replacement:** by 20 % score, or 3 % score with 1 % less smoothing.
-- **Automatic list:** the smoothers first, then `mzv`, `ei`, `2hump_ei`. There is no plain `zv`.
+- **Automatic list** (`KALICO_AUTOTUNE_SHAPERS`): the six smoothers first, in Kalico's order, then `mzv`, `ei`, `2hump_ei`. There is no plain `zv`. An explicit `shaper_names` list is Kalico's whole pool, as `SHAPER_CALIBRATE SHAPERS=…` is. Without one the rule also fits ZV and 3HUMP_EI, and reports them without considering them.
+- **EI and 2HUMP_EI** are Kalico's own (`kalico_shaper_pulses`): amplitudes and times fitted as polynomials in damping, not Klipper's closed forms. At $\zeta = 0$ they agree with Klipper's to $2\times10^{-3}$. At the design damping 0.1, Kalico's EI keeps its 5 % residual at the tuned frequency, while Klipper's drifts to 3.6 %. The pulse train other code draws for a recommended EI is still Klipper's.
 
-The smoothers are not modelled, so this rule picks among MZV, EI and 2HUMP_EI only. Check against Kalico's own `find_best_shaper` on four synthesized PSDs (`tests/test_shaper_firmware_rules.py`):
-- Picks agree 4/4.
-- ZV and MZV vibrations agree within 0.01 percentage points, and their frequencies within 0.2 Hz.
-- EI and 2HUMP_EI frequencies differ by up to 15 Hz where vibration is zero over a wide band and the score is flat.
+Each smoother is scored as the polynomial itself, as Kalico does:
+- **Vibration** (`kalico_estimate_smoother`): the step response is convolved with $w$ on the grid from $-t_{sm}$ to $t_{sm}/2 + \max(1.5/f,\ 2t_{sm})$. Kalico sums over strided windows. PrintSim does the same sums as one FFT convolution per row, which agrees with Kalico's function to $3\times10^{-13}$ and is about 7x faster.
+- **Smoothing** (`kalico_smoother_smoothing`): Kalico's trapezoid integrals of $w(-t)$ over 100 points, centred on its centroid. Tuning only rescales time, so each fit computes five moments once and scales them by $1/f$ and $1/f^2$ (`kalico_smoother_smoothing_at`, $10^{-15}$ relative).
+- **Test frequencies** (`kalico_test_freqs`): Kalico's own grid, from each smoother's `min_freq` (18–26 Hz) to 215 Hz at 0.2 Hz. A smoother is a low-pass filter, so a low frequency that filters the whole peak away can leave the least vibration. On a clean 120 Hz peak Kalico fits `smooth_zv` at 20.2 Hz, and only the full grid reproduces that.
 
-**Benchmark.** Shaper-type agreement with the 74 measured axes is 36 under `klipper_legacy` and 63 under `klipper`. Matched-type frequency MAPE is unchanged (8.28 %), because the benchmark compares each shaper's own fit (`ShaperCandidate.own_fit`). A row that records which rule made its pick (`firmware`, see `docs/GOLD_STANDARD_MACHINES.md`) is evaluated under that rule (`PICK_RULE_SHAPER_FIRMWARE`). For current-Klipper rows the comparison uses the frequency Klipper's console prints, after the hand-over.
+The per-process cost is the 18 ratio tables (six smoothers × three test damping ratios, about 0.4 s, cached), then about 0.1 s per axis.
 
-**Reading a CSV (`load_shaper_fit_psd`).** This mirrors `scripts/calibrate_shaper.py`: `psd_xyz` (all three axes, so cross-axis motion counts), divided by $f + 0.1$ with Klipper's $e^{1 - (10/(f+0.1))^2}$ roll-off below 10 Hz, or Kalico's $\tanh(0.1 f)$. The division is skipped when the file already has shaper columns. The measured-vs-simulated comparison in `calibrate-adxl` still fits the axis column without that division. That gap predates this change.
+Check against Kalico's own `find_best_shaper` (Kalico main b24155fd, run from the local checkout; `tests/test_shaper_firmware_rules.py::KALICO_REFERENCE`) on ten synthesized PSDs: clean peaks at 30–160 Hz, wide peaks ($\zeta$ 0.10–0.11), a 2× harmonic, and two close peaks:
+- **Kalico's default list:** picks agree 10/10. Kalico recommends `smooth_mzv` on six, `smooth_ei` on the two wide peaks, and `smooth_zv` at 30 and 40 Hz. At 40 Hz `smooth_mzv` scores 0.4 % lower, short of the 3 % needed to switch. Smoother frequencies and vibrations agree to $10^{-12}$, and max accel to Kalico's printed rounding.
+- **The classic list** (zv, mzv, ei, 2hump_ei): picks agree 10/10, including ZV at 40 Hz once it is asked for. Frequencies agree within 0.18 Hz and vibrations within 0.01 percentage points, because PrintSim fits these shapers on its 0.25 Hz steps. Until Kalico's EI and 2HUMP_EI were ported, the EI fits were up to 5 Hz off Kalico's and the 2HUMP_EI fits up to 46 Hz off (on the 160 Hz peak, where PrintSim's fit ran to its 215 Hz ceiling), and the classic-list pick at 40 Hz was MZV where Kalico picks ZV.
+
+**Benchmark.** Shaper-type agreement with the 74 measured axes is 36 under `klipper_legacy` and 63 under `klipper`. Matched-type frequency MAPE is unchanged (8.28 %), because the benchmark compares each shaper's own fit (`ShaperCandidate.own_fit`). A row that records which rule made its pick (`firmware`, see `docs/GOLD_STANDARD_MACHINES.md`) is evaluated under that rule (`PICK_RULE_SHAPER_FIRMWARE`). For current-Klipper rows the comparison uses the frequency Klipper's console prints, after the hand-over. Once 21 rows recorded their firmware (14 Klipper before c339bb0c, 1 Kalico, the rest by name only), matched-type MAPE moved from 8.28 % to 8.34 %. The 14 pre-change rows each move by 0.02–1.6 Hz under the legacy rule's own frequency choice. The Kalico row (dderg VT 300) moves X 185.5 → 176.1 Hz under Kalico's fitting; its real shapers are Kalico smoothers, which PrintSim does not fit.
+
+**Reading a CSV (`load_shaper_fit_psd`).** This mirrors `scripts/calibrate_shaper.py`: `psd_xyz` (all three axes, so cross-axis motion and a rotated sensor count), divided by $f + 0.1$ with Klipper's $e^{1 - (10/(f+0.1))^2}$ roll-off below 10 Hz, or Kalico's $\tanh(0.1 f)$.
+- TEST_RESONANCES saves `resonances_*.csv` before that step, so those files are divided.
+- SHAPER_CALIBRATE saves `calibration_data_*.csv` after it, with shaper columns, so those are not. Older Klipper writes `mzv(53.8)`-style columns. Current Klipper writes a `shapers:` column (empty in every row) and then the shapers; PrintSim rejected that header before 2026-11-30.
+- The fit band is $[5, 200]$ Hz. 200 Hz is Klipper's `MAX_FREQ`, and `fit_shaper` keeps bins with $f \le$ `max_freq`.
+- The touchstone KB's CSV extractor (`parse_klipper_shaper_csv`, `printsim kb ingest`) finds its peaks on this PSD too. Until 2026-11-30 it used `psd_xyz` as stored, so on the Achilles Trident Y capture it reported 51.8 Hz, the X mode carried in `psd_xyz`, where Klipper's graph peaks at 37.7 Hz.
+
+**Measured vs simulated (`calibrate-adxl`, `fit_printer_to_adxl`).** The measured side of the report is all read this way: the peak, the damping ratio, the overlay and its correlation, the recommended shaper, ZV readiness, and the `--fit` loss. One graph per axis (`measured_shaper_graph`) feeds all of them. `shaper-readiness` builds it the same way, so the two commands agree on a CSV. Each axis reports `measured_psd_column` and `measured_psd_divided_by_frequency`. Until 2026-11-30 the report fitted the axis column (`psd_x` / `psd_y`) without the division. Peak and damping are read this way too, for three reasons:
+- The simulated PSD (`synthesize_axis_psd`) stands for this PSD. Its secondary-mode weights follow the $1/f$-normalised sweep, and its shaper pick is scored against picks Klipper made on this PSD (the 74-axis benchmark).
+- One read gives one damping ratio per axis. Before, the report's damping ratio and ZV readiness's could disagree (Achilles Trident Y: 0.098 against 0.129).
+- A rotated sensor puts the resonance in another column. On the Annex K3 captures, `psd_y` holds 99 % of the X file's main peak, and `psd_x` holds 95 % of the Y file's. The X axis column read gave a 91.5 Hz peak in cross-axis noise, and a damping ratio at the 0.02 floor.
+
+On a clean single mode the division alone changes little: at most one 1.56 Hz bin of peak, and about 1.5 % of damping ratio (40–100 Hz, $\zeta$ 0.05–0.10). The large moves on the real captures in `data/touchstones/adxl_csvs/` come from the column and from secondary peaks:
+
+| Capture | Before (axis column, not divided) | Now (`psd_xyz`, divided) |
+| :--- | :--- | :--- |
+| Achilles Trident X | 3HUMP_EI 91.5 Hz, 6,100 mm/s²; $\zeta$ 0.122 | MZV 50.2 Hz, 7,400 mm/s²; $\zeta$ 0.122 |
+| Achilles Trident Y | MZV 36.6 Hz, 4,000 mm/s²; peak 36.1 Hz, $\zeta$ 0.098 | EI 45.8 Hz, 3,900 mm/s²; peak 37.7 Hz, $\zeta$ 0.129 |
+| Annex K3 X | EI 114.9 Hz, 24,600 mm/s²; peak 91.5 Hz, $\zeta$ 0.020 | MZV 96.7 Hz, 27,600 mm/s²; peak 93.0 Hz, $\zeta$ 0.063 |
+| Annex K3 Y | MZV 96.0 Hz, 27,200 mm/s²; peak 91.5 Hz | MZV 93.3 Hz, 25,600 mm/s²; peak 89.9 Hz |
+
+- **Achilles Y:** `psd_xyz` carries the 50.3 Hz X mode at 89 % of the main peak. The pick moves to EI, and the correlation with the simulated Y graph drops from 0.88 to 0.69. SHAPER_CALIBRATE sees the same file this way.
+- **Achilles fit:** against `voron_trident_300` with the benchmark's Tap overrides, the mean peak error falls from 5.0 % to 3.0 %, below the 3 % at which `--fit` searches the discrete knobs. The fit changes nothing before or after.
+- **Annex K3 fit:** the K3 has no preset. Against `corexy_voron_style`, the fit makes the same two changes before and after.
+
+`parse_adxl_csv` still returns the axis column as stored, for callers that want it. The report does not use it. Tests: `tests/test_adxl_calibration.py` (report against `load_shaper_fit_psd` + `calibrate_axis_shapers` under Klipper and Kalico, rotated sensor, `shapers:` header).
 
 ### 4.5 ZV Readiness (`fea/shaper_readiness.py`)
 
@@ -453,6 +495,6 @@ Real captures (`data/touchstones/adxl_csvs/`, read as above):
 | **MINOR / LIMITATION** | `src/printsim/fea/sensitivity.py:691-693, 775-777, 815-817` | **Sign assumption in `comp_raw`:** Uses `max(0.0, -du / abs(u_rel))` instead of `max(0.0, -du / u_rel)`, which would invert sign if a configuration ever produced $u_{\text{rel}} < 0$. | Replace `-du / max(abs(u_rel), 1e-12)` with `-(math.copysign(1.0, u_rel) * du) / max(abs(u_rel), 1e-12)`. |
 | **MINOR / LIMITATION** | `src/printsim/fea/sensitivity.py:179-193, 860, 1002` | **Virtual massless links vs springs & fixed-bed moving flag:** Virtual massless beams (`toolhead_mount`, `nozzle_stem`) divide pure stiffness sensitivity by arbitrary `m_ref` to report nonzero `hz_per_100g`, whereas massless springs report `0.0`; `role == "bed"` is tagged `is_moving_mem = True` even for fixed-bed CoreXY/Trident; anisotropic beams with independent `shear_modulus_pa` compute $\partial/\partial\ln(E,G)$ rather than $\partial/\partial\ln E$. | Gate `is_moving_mem` for `role == "bed"` on `spec.architecture == "cartesian_bedslinger"`, and document `m_ref` / uniform stiffness scaling conventions. |
 | **MINOR / LIMITATION** | `src/printsim/fea/rcsa.py:290-326, 354, 436` | **RCSA geometric & single-plane simplifications:** Evaluates only a single dominant axis plane (`dom_mode.dominant_axis`), uses only Z drop (ignoring Y overhang `cog_offset_mm[1]`, `nozzle_offset_mm[1]`), uses hardcoded cross-sections (`I_mount=4.5e-9`, `d_blk=0.011`) and empirical J1/J2 joint stiffness laws, and clamps `whip_ratio = max(1.0, peak_noz / peak_sen)` across potentially different peak frequencies. | Extend `analyze_toolhead_rcsa` to evaluate X and Y planes independently using effective lever arm $\sqrt{\Delta y^2 + \Delta z^2}$ and report both peak-ratio and same-frequency transfer ratio $|H_{12,0}(f_{\text{sen}})/H_{0,0}(f_{\text{sen}})|$. |
-| **MINOR / LIMITATION** | `src/printsim/fea/klipper_shaper.py:168-198` | **`SMOOTH_ZV`/`SMOOTH_EI` duration vs Kalico smooth shapers:** Hann-window convolution ($\tau = 0.75 T_d$) yields total durations $1.1875 T_d$ (`SMOOTH_ZV`) and $1.6875 T_d$ (`SMOOTH_EI`), longer than Kalico's compact-support smoothers ($T_s \approx 1.0 T_d$). Also `estimate_shaper` line 310 assumes `times_arr` is sorted (`times_arr[-1]`). | Use `float(np.max(times_arr))` in `estimate_shaper` and document `_build_smooth_shaper` as a Hann-convolved approximation (or port Kalico's exact `smoother_defs.py` polynomials). |
+| **MINOR / LIMITATION** | `src/printsim/fea/klipper_shaper.py:168-198` | **`SMOOTH_ZV`/`SMOOTH_EI` duration vs Kalico smooth shapers:** Hann-window convolution ($\tau = 0.75 T_d$) yields total durations $1.1875 T_d$ (`SMOOTH_ZV`) and $1.6875 T_d$ (`SMOOTH_EI`), longer than Kalico's compact-support smoothers ($T_s \approx 1.0 T_d$). Also `estimate_shaper` line 310 assumes `times_arr` is sorted (`times_arr[-1]`). | Use `float(np.max(times_arr))` in `estimate_shaper` and document `_build_smooth_shaper` as a Hann-convolved approximation. **2026-11-30:** Kalico's exact polynomials are now ported as `KALICO_SMOOTH_*` (§4.1, §4.4); `SMOOTH_ZV` / `SMOOTH_EI` stay as the documented approximations. |
 | **VERIFIED** | `src/printsim/fea/modal.py:661-703`<br>`src/printsim/fea/sensitivity.py:649-929` | **Exact Static Adjoint, Fox–Kapoor, & Modal Receptance:** Modal compliance units exact ($\text{m/N}$); static adjoint & Fox–Kapoor derivatives match $\pm 0.1\%$ central FD to **0.0000%–0.03%** across beams, combined shell bays, `bed_mount_spring`, and lumped masses; all 3 Euler sum identities hold to **0.0000%**. | — |
 | **VERIFIED** | `src/printsim/fea/rcsa.py:57-215, 439-468`<br>`src/printsim/fea/klipper_shaper.py:87-484` | **Exact Timoshenko Receptance, LM-FBS, & Klipper Math:** Timoshenko static cantilever limit matches analytical $\frac{L^3}{3EI} + \frac{L}{\kappa GA}$ to **0.00005%** with $0.00$ reciprocity error; LM-FBS exact; all Klipper shaper formulas, $V(f_n)=0$ (`ZV, MZV, 2HUMP_EI, ZVDD, SMOOTH_ZV`), $S_{90}/S_{180}$, `find_shaper_max_accel`, and Lorentzian PSD damping estimator (**0.75%** error) verified. | — |

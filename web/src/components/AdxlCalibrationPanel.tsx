@@ -6,6 +6,7 @@ import {
   PrinterSpecData,
 } from "../types";
 import { ZvReadinessNote } from "./ZvReadinessNote";
+import { shaperDisplayName } from "../constants/printerLabels";
 
 interface Props {
   spec: PrinterSpecData;
@@ -180,13 +181,20 @@ const AdxlAxisOverlayCard: React.FC<{ data: AdxlAxisCalibrationData }> = ({ data
   const deltaCls = peakDeltaClass(data.peak_error_pct);
   const deltaSign = data.peak_delta_hz >= 0 ? "+" : "";
   const formatLabel = data.source_format === "raw_accel_csv" ? "Raw ADXL" : "Klipper PSD";
+  const formatTitle = data.measured_psd_column
+    ? `Read as SHAPER_CALIBRATE reads it: ${data.measured_psd_column}, ${
+        data.measured_psd_divided_by_frequency ? "divided by frequency here" : "already divided by frequency in the file"
+      }`
+    : undefined;
 
   return (
     <div className="adxl-axis-card">
       <div className="adxl-axis-header">
         <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
           <strong className="adxl-axis-title">{data.axis}-Axis Overlay</strong>
-          <span className="adxl-format-tag">{formatLabel}</span>
+          <span className="adxl-format-tag" title={formatTitle}>
+            {formatLabel}
+          </span>
         </div>
         <span
           className={`badge-pill ${deltaCls}`}
@@ -376,11 +384,11 @@ const AdxlAxisOverlayCard: React.FC<{ data: AdxlAxisCalibrationData }> = ({ data
           <span>Shaper (Meas vs Sim)</span>
           <span className="metric-val" style={{ textAlign: "right" }}>
             <span style={{ color: "#6ee7b7" }}>
-              {data.measured_shaper.toUpperCase()} @ {data.measured_shaper_freq_hz.toFixed(1)} Hz
+              {/^smooth_/i.test(data.measured_shaper) ? data.measured_shaper.toLowerCase() : data.measured_shaper.toUpperCase()} @ {data.measured_shaper_freq_hz.toFixed(1)} Hz
             </span>
             <span style={{ color: "var(--muted)", margin: "0 4px" }}>vs</span>
             <span style={{ color: "#fcd34d" }}>
-              {data.simulated_shaper.toUpperCase()} @ {data.simulated_shaper_freq_hz.toFixed(1)} Hz
+              {shaperDisplayName(data.simulated_shaper.toUpperCase())} @ {data.simulated_shaper_freq_hz.toFixed(1)} Hz
             </span>
           </span>
         </div>

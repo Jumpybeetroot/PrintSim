@@ -6,6 +6,7 @@ import {
   FRONT_BRACE_LABELS,
   TOP_BRACE_LABELS,
   Z_DRIVE_LABELS,
+  shaperDisplayName,
 } from "../constants/printerLabels";
 import {
   AxisShaperGraph,
@@ -864,12 +865,12 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
                 <div className="compare-psd-legend">
                   <span className="compare-legend-item">
                     <span className="compare-swatch-dashed" />
-                    Baseline ({baseGraph?.recommended_shaper ?? "—"} ·{" "}
+                    Baseline ({baseGraph ? shaperDisplayName(baseGraph.recommended_shaper) : "—"} ·{" "}
                     {baseGraph ? `${baseGraph.peak_freq_hz.toFixed(1)} Hz` : "—"})
                   </span>
                   <span className="compare-legend-item">
                     <span className="compare-swatch-solid" />
-                    Current ({curGraph?.recommended_shaper ?? "—"} ·{" "}
+                    Current ({curGraph ? shaperDisplayName(curGraph.recommended_shaper) : "—"} ·{" "}
                     {curGraph ? `${curGraph.peak_freq_hz.toFixed(1)} Hz` : "—"})
                   </span>
                   {psdSvg.basePeakHz != null && psdSvg.curPeakHz != null && (
