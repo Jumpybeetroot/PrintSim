@@ -8,6 +8,8 @@ import {
   PrinterSpecData,
   StepResponseData,
 } from "../types";
+import { shaperFirmwareLabel } from "../constants/printerLabels";
+import { ZvReadinessNote } from "./ZvReadinessNote";
 
 export interface KlipperShaperPsdCardProps {
   graphs: { x: AxisShaperGraph; y: AxisShaperGraph };
@@ -1369,10 +1371,15 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
             {axes.map((ax) => {
               const call = graphs[ax].close_call;
               if (!call) return null;
+              const margin = call.margin_pct.toFixed(0);
               const outcome =
-                call.relation === "displaced"
-                  ? `missed Klipper's cut by ${call.margin_pct.toFixed(0)}%`
-                  : `came within ${call.margin_pct.toFixed(0)}% of replacing it`;
+                call.test === "zv_vibration"
+                  ? call.relation === "displaced"
+                    ? `led, but current Klipper hands ZV's pick to ${call.selected_shaper} when ${call.selected_shaper} leaves 10% less vibration, and ${call.selected_shaper} did so with ${margin}% to spare`
+                    : `was ${margin}% short of leaving 10% less vibration than ZV, which is when current Klipper hands ZV's pick over`
+                  : call.relation === "displaced"
+                    ? `missed ${graphs[ax].shaper_firmware === "kalico" ? "Kalico" : "Klipper"}'s cut by ${margin}%`
+                    : `came within ${margin}% of replacing it`;
               return (
                 <div key={ax}>
                   <strong>{ax.toUpperCase()} close call:</strong> {call.selected_shaper} ≤
@@ -1386,6 +1393,28 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
           </div>
         );
       })()}
+
+      {/* Which firmware's automatic pick this follows, and each shown axis's ZV readiness */}
+      {graphs.x.shaper_firmware && (
+        <div
+          className="psd-damping-strip"
+          title="Whose automatic shaper choice (SHAPER_CALIBRATE) this card reproduces. Change it with Shaper Firmware on the Printer tab, under Gantry, Belts & Kinematics."
+        >
+          <span>Automatic Pick Follows</span>
+          <span className="psd-damping-val">{shaperFirmwareLabel(graphs.x.shaper_firmware)}</span>
+        </div>
+      )}
+      {((axis === "both" ? ["x", "y"] : [axis]) as ("x" | "y")[]).map((ax) => {
+        const readiness = graphs[ax].zv_readiness;
+        if (!readiness) return null;
+        return (
+          <ZvReadinessNote
+            key={`zv-ready-${ax}`}
+            readiness={readiness}
+            heading={`${ax.toUpperCase()} Axis: ZV Readiness`}
+          />
+        );
+      })}
 
       {/* Single-Axis Mode (X Axis or Y Axis) */}
       {axis !== "both" && (

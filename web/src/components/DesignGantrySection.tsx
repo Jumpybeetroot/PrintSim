@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   AWD_SYNC_LABELS,
   BELT_LABELS,
+  SHAPER_FIRMWARE_LABELS,
   SHAPER_LABELS,
   getBeltDefaults,
   getBeltTensionSliderMax,
@@ -27,6 +28,7 @@ import {
   RailMountOption,
   RailPreloadType,
   RailQualityType,
+  ShaperFirmwareType,
   SimulationResponse,
   StepperThermalGasketType,
   XRailMountType,
@@ -2255,6 +2257,34 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                     </p>
                   </div>
                 )}
+              </div>
+
+              <div className="field-row">
+                <label
+                  htmlFor="dp-shaper-firmware"
+                  title="Whose automatic shaper choice (Input Shaper: Auto) to reproduce. Klipper since October 2025 hands ZV's pick to MZV whenever MZV leaves 10 % less vibration, so it almost never picks ZV. Older Klipper keeps ZV on a clean, narrow peak. Kalico leaves plain ZV out of its automatic list."
+                >
+                  Shaper Firmware
+                </label>
+                <select id="dp-shaper-firmware"
+                  value={spec.kinematics.shaper_firmware ?? "klipper"}
+                  onChange={(e) => {
+                    const prevVal = spec.kinematics.shaper_firmware ?? "klipper";
+                    const nextVal = e.target.value as ShaperFirmwareType;
+                    update(
+                      (d) => {
+                        d.kinematics.shaper_firmware = nextVal;
+                      },
+                      `Shaper Firmware: ${SHAPER_FIRMWARE_LABELS[prevVal] ?? prevVal} → ${SHAPER_FIRMWARE_LABELS[nextVal] ?? nextVal}`
+                    );
+                  }}
+                >
+                  {(Object.keys(SHAPER_FIRMWARE_LABELS) as ShaperFirmwareType[]).map((fw) => (
+                    <option key={fw} value={fw}>
+                      {SHAPER_FIRMWARE_LABELS[fw]}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <details className="sub-accordion">

@@ -4,6 +4,7 @@ import {
   FrontBraceType,
   InputShaperType,
   PrinterSpecData,
+  ShaperFirmwareType,
   TopBraceType,
 } from "../types";
 
@@ -105,6 +106,18 @@ export const SHAPER_LABELS: Record<InputShaperType, string> = {
   smooth_ei: "SMOOTH_EI (Kalico)",
   smooth_flatness: "SMOOTH_FLATNESS (Kalico C4 Beta)",
 };
+
+export const SHAPER_FIRMWARE_LABELS: Record<ShaperFirmwareType, string> = {
+  klipper: "Klipper (Oct 2025 on)",
+  klipper_legacy: "Klipper (before Oct 2025)",
+  kalico: "Kalico",
+};
+
+/** Label for a firmware rule name from the backend; unknown names fall back to the raw value. */
+export function shaperFirmwareLabel(firmware: string | null | undefined): string {
+  const key = (firmware ?? "klipper") as ShaperFirmwareType;
+  return SHAPER_FIRMWARE_LABELS[key] ?? String(firmware);
+}
 
 export const AWD_SYNC_LABELS: Record<AwdSyncMode, string> = {
   none: "Off (Independent)",
