@@ -49,7 +49,7 @@
 #
 # firmware: {name: klipper|kalico, run_date: YYYY-MM-DD, version: optional,
 #            pick_rule: optional pre_2025_10|post_2025_10 (Klipper) or pre_2026_11 (Kalico),
-#            max_shaper_freq_hz: optional (150),
+#            max_shaper_freq_hz: optional (150), max_smoothing_mm: optional,
 #            tool: optional shaketune}
 #   Klipper changed how it fits and picks shapers on 2025-11-21 (commit c339bb0c, on master). Kalico
 #   (bleeding-edge-v2) added its smoothers and its own score on 2026-11-02; before that it ran
@@ -58,7 +58,9 @@
 #   (kinematics.shaper_firmware), and recommended-shaper agreement is scored per rule. A
 #   Shake&Tune run (`tool: shaketune`) follows its firmware's rule: it prints the firmware's own
 #   pick. Fits pinned at max_shaper_freq_hz (149.8 Hz on a stock install) are the search
-#   ceiling, not a measurement, and are not scored.
+#   ceiling, not a measurement, and are not scored. max_smoothing_mm is the run's
+#   [resonance_tester] max_smoothing / SHAPER_CALIBRATE MAX_SMOOTHING= (kinematics.shaper_max_smoothing_mm);
+#   record it only when the source shows it (unset: no limit, the firmware default).
 #
 # Gold standard (`gold: true`): a machine we are sure of. `printsim shaper-benchmark --gold-audit`
 # lists what each row still lacks; a row that says gold: true and fails the checklist is an error.
@@ -768,9 +770,10 @@ machines:
       20.4 / 27.0 Hz and max accel 0 too (a smoother tuned near 20 Hz filters a clean peak above ~95 Hz away;
       at scv 50 the corner term alone exceeds Kalico's 0.12 mm target smoothing). A smooth_zv near 122 Hz
       comes only from a run off Kalico's defaults: with any max_smoothing from 0.1 to 0.3, Kalico stops its
-      sweep early and returns 127.0 Hz on this PSD; or he set the value by hand. Comparing smooth_zv would
-      score those run settings, not the machine, so plain ZV (128.4 Hz) stands in for a smooth_zv near the
-      peak. Both values are at 50k accel, so they read as what he set, not a recommendation; the original post
+      sweep early and returns 127.0 Hz on this PSD (PrintSim reproduces it with firmware.max_smoothing_mm);
+      or he set the value by hand. His run's max_smoothing is not known, so none is recorded: comparing
+      smooth_zv would score a guessed setting, not the machine, and plain ZV (128.4 Hz) stands in for a
+      smooth_zv near the peak. Both values are at 50k accel, so they read as what he set, not a recommendation; the original post
       is not in the archive.
 
   - id: hvf_siboor_2020_before

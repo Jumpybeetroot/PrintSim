@@ -798,6 +798,7 @@ def _recommend_shaper(
         fast_diagnostic=fast_diagnostic,
         inverse_model_freq_spread=spread,
         shaper_firmware=assembly.spec.kinematics.shaper_firmware if assembly is not None else None,
+        max_smoothing_mm=assembly.spec.kinematics.shaper_max_smoothing_mm if assembly is not None else None,
     )
 
     shaper = graph.recommended_shaper
