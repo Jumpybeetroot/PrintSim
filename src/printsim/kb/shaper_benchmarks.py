@@ -10,7 +10,7 @@ hardware, belt tension, drive mode, motor current, and Klipper shaper type.
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import json
 from pathlib import Path
 from typing import Any
@@ -19,6 +19,59 @@ import yaml
 
 from printsim.engine import evaluate_printer
 from printsim.schema import PrinterSpec
+
+# Where a row's measured numbers came from. Only the first four can carry a gold row: they are the
+# firmware's own output, so the recommended shaper and every other fit are known exactly.
+EVIDENCE_KINDS: dict[str, str] = {
+    "raw_csv": "Raw accelerometer CSV from SHAPER_CALIBRATE / TEST_RESONANCES",
+    "klipper_graph": "Klipper calibrate_shaper graph image (its legend lists every fitted shaper)",
+    "klipper_console": "Klipper or Kalico SHAPER_CALIBRATE console output",
+    "shaketune_graph": "Shake&Tune input-shaper graph",
+    "discord_report": "The owner's written summary of a shaper run (Discord, forum)",
+    "printer_cfg": "[input_shaper] values in a published printer.cfg: what the owner set, not "
+    "necessarily what Klipper recommended",
+    "community_consensus": "Typical values across many builds, no single machine",
+}
+GOLD_EVIDENCE: frozenset[str] = frozenset(
+    {"raw_csv", "klipper_graph", "klipper_console", "shaketune_graph"}
+)
+
+# The shapers each firmware fits during SHAPER_CALIBRATE (its auto-tune list). Kalico's list is
+# smooth_* plus mzv, ei and 2hump_ei; plain zv and 3hump_ei are not fitted.
+FIRMWARE_FITTED_SHAPERS: dict[str, tuple[str, ...]] = {
+    "klipper": ("ZV", "MZV", "EI", "2HUMP_EI", "3HUMP_EI"),
+    "kalico": ("MZV", "EI", "2HUMP_EI"),
+}
+
+# Klipper commit c339bb0c ("Reworked best shaper recommendations", 2025-10-19) changed both how
+# each shaper's frequency is fitted and which shaper is recommended. PrintSim reproduces the rule
+# from before it, so a run dated before this day is directly comparable; a later run may be on
+# either rule, depending on when the owner updated.
+KLIPPER_PICK_RULE_CHANGED: date = date(2025, 10, 19)
+
+# Klipper and Kalico stop each shaper's frequency search at MAX_SHAPER_FREQ (150 Hz unless the
+# owner edits shaper_calibrate.py). A fit within half a step of that ceiling is the ceiling, not a
+# measurement, so it is not scored. Rows whose owner raised the ceiling set
+# ``firmware.max_shaper_freq_hz``.
+DEFAULT_MAX_SHAPER_FREQ_HZ: float = 150.0
+CAPPED_FIT_MARGIN_HZ: float = 0.5
+
+# A gold row cites how each of these was known ...
+GOLD_HARDWARE_EVIDENCE: tuple[str, ...] = (
+    "toolhead_mass",
+    "belt_tension",
+    "xy_motors",
+    "drive_mode",
+    "accelerometer",
+)
+# ... and states each of these spec values in its own overrides, so the number solved is the
+# machine's and not a value inherited from the base example.
+GOLD_OVERRIDE_PATHS: tuple[tuple[str, ...], ...] = (
+    ("toolhead", "total_mass_g"),
+    ("gantry", "belt", "pretension_n"),
+    ("kinematics", "xy_stepper", "run_current_a"),
+)
+GOLD_COREXY_OVERRIDE_PATHS: tuple[tuple[str, ...], ...] = (("gantry", "drive_mode"),)
 
 
 def default_manifest_path() -> Path:
@@ -128,6 +181,129 @@ def _match_shaper_freq_hz(
     return eff_hz, "RAW"
 
 
+def _as_date(value: Any) -> date | None:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        try:
+            return date.fromisoformat(value.strip()[:10])
+        except ValueError:
+            return None
+    return None
+
+
+def shaper_pick_rule(entry: dict[str, Any]) -> str:
+    """Which recommendation rule produced the row's measured shapers.
+
+    ``klipper_pre_2025_10`` is the rule PrintSim reproduces. ``klipper_unknown`` is a Klipper run
+    on or after 2025-10-19 without ``firmware.pick_rule``: it may be on either rule. ``kalico`` has
+    its own shaper list. ``shaketune`` is a Shake&Tune graph, whose "recommended for performance"
+    pick is Shake&Tune's own, whatever the firmware. ``unknown`` means no firmware was recorded.
+    """
+    fw = entry.get("firmware") or {}
+    name = str(fw.get("name") or "").strip().lower()
+    explicit = str(fw.get("pick_rule") or "").strip().lower()
+    if entry.get("evidence") == "shaketune_graph" or str(fw.get("tool") or "").lower() == "shaketune":
+        return "shaketune"
+    if name == "kalico":
+        return "kalico"
+    if name == "klipper":
+        if explicit in ("pre_2025_10", "post_2025_10"):
+            return f"klipper_{explicit}"
+        run = _as_date(fw.get("run_date"))
+        if run is not None and run < KLIPPER_PICK_RULE_CHANGED:
+            return "klipper_pre_2025_10"
+        return "klipper_unknown"
+    return "unknown"
+
+
+def _get_path(tree: dict[str, Any], path: tuple[str, ...]) -> Any:
+    node: Any = tree
+    for key in path:
+        if not isinstance(node, dict) or key not in node:
+            return None
+        node = node[key]
+    return node
+
+
+def _measured_axes(measured: dict[str, Any]) -> list[str]:
+    return [ax for ax in ("x", "y") if measured.get(f"{ax}_freq_hz") is not None]
+
+
+def gold_readiness(entry: dict[str, Any]) -> list[str]:
+    """Everything a row still lacks to count as a gold-standard machine (empty when it is one).
+
+    A gold row comes from the firmware's own output, records the firmware and run date, carries
+    the fit for every shaper that firmware tries plus which one it recommended, and states the
+    measured hardware (weighed toolhead, belt tension, motor current, drive mode) explicitly.
+    """
+    missing: list[str] = []
+    evidence = str(entry.get("evidence") or "")
+    if evidence not in GOLD_EVIDENCE:
+        missing.append(
+            f"evidence is '{evidence or 'unset'}'; gold needs one of {sorted(GOLD_EVIDENCE)}"
+        )
+
+    fw = entry.get("firmware") or {}
+    fw_name = str(fw.get("name") or "").strip().lower()
+    if fw_name not in FIRMWARE_FITTED_SHAPERS:
+        missing.append("firmware.name")
+    if _as_date(fw.get("run_date")) is None:
+        missing.append("firmware.run_date")
+
+    measured = entry.get("measured") or {}
+    axes = _measured_axes(measured)
+    if not axes:
+        missing.append("a measured axis")
+    required_fits = FIRMWARE_FITTED_SHAPERS.get(fw_name, FIRMWARE_FITTED_SHAPERS["klipper"])
+    for ax in axes:
+        fits = {str(k).upper(): v for k, v in (measured.get(f"{ax}_fits") or {}).items()}
+        absent = [s for s in required_fits if not isinstance(fits.get(s), dict) or "freq_hz" not in fits[s]]
+        if absent:
+            missing.append(f"{ax}_fits for {', '.join(absent)}")
+        rec = measured.get(f"{ax}_recommended")
+        if not rec:
+            missing.append(f"{ax}_recommended")
+
+    cited = entry.get("hardware_evidence") or {}
+    uncited = [key for key in GOLD_HARDWARE_EVIDENCE if not str(cited.get(key) or "").strip()]
+    if uncited:
+        missing.append(f"hardware_evidence for {', '.join(uncited)}")
+
+    overrides = entry.get("overrides") or {}
+    paths = GOLD_OVERRIDE_PATHS
+    if str(entry.get("architecture", "")).strip().lower() == "corexy":
+        paths = paths + GOLD_COREXY_OVERRIDE_PATHS
+    unstated = [".".join(path) for path in paths if _get_path(overrides, path) is None]
+    if unstated:
+        missing.append(f"overrides to state {', '.join(unstated)}")
+    return missing
+
+
+def measured_consistency_errors(entry: dict[str, Any]) -> list[str]:
+    """Contradictions inside one row's ``measured`` block (any row, gold or not)."""
+    errors: list[str] = []
+    measured = entry.get("measured") or {}
+    for ax in ("x", "y"):
+        fits = {str(k).upper(): v for k, v in (measured.get(f"{ax}_fits") or {}).items()}
+        shaper = str(measured.get(f"{ax}_shaper") or "").upper()
+        freq = measured.get(f"{ax}_freq_hz")
+        if fits and shaper and shaper != "RAW" and freq is not None:
+            fit = fits.get(shaper)
+            if fit is None:
+                errors.append(f"{ax}_shaper {shaper} has no entry in {ax}_fits")
+            elif abs(float(fit["freq_hz"]) - float(freq)) > 0.051:
+                errors.append(
+                    f"{ax}_freq_hz {freq} differs from {ax}_fits.{shaper} {fit['freq_hz']}"
+                )
+        rec = measured.get(f"{ax}_recommended")
+        if rec and fits and str(rec).upper() not in fits:
+            errors.append(f"{ax}_recommended {rec} has no entry in {ax}_fits")
+    return errors
+
+
 def _signed_error_pct(predicted: float | None, measured: float | None) -> float | None:
     if predicted is None or measured is None or measured <= 0.0:
         return None
@@ -157,6 +333,110 @@ def _summarize_errors(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def max_shaper_freq_hz(entry: dict[str, Any]) -> float:
+    """The firmware's shaper-frequency ceiling for this row's run (150 Hz unless recorded)."""
+    value = (entry.get("firmware") or {}).get("max_shaper_freq_hz")
+    return float(value) if value is not None else DEFAULT_MAX_SHAPER_FREQ_HZ
+
+
+def _fit_is_capped(fit: dict[str, Any], cap_hz: float) -> bool:
+    return bool(fit.get("capped")) or float(fit["freq_hz"]) >= cap_hz - CAPPED_FIT_MARGIN_HZ
+
+
+def _axis_detail(
+    measured: dict[str, Any], ax: str, axis_graph: Any, cap_hz: float = DEFAULT_MAX_SHAPER_FREQ_HZ
+) -> dict[str, Any]:
+    """Per-axis scoring beyond the headline number: every fitted shaper, the pick, the raw peak.
+
+    Each measured fit is compared with PrintSim's fit for the same shaper, except fits pinned at
+    the firmware's frequency ceiling (``cap_hz``), which are listed in ``<axis>_capped_fits``. The
+    recommended shaper is compared only when the row records it (``<axis>_recommended``); a
+    printer.cfg value is what the owner set, which is not the same thing.
+    """
+    fits = {str(k).upper(): v for k, v in (measured.get(f"{ax}_fits") or {}).items()}
+    cands = {
+        str(c.name).upper(): float(c.freq_hz)
+        for c in (getattr(axis_graph, "candidates", None) or ())
+    }
+    fit_errors: dict[str, float] = {}
+    capped: list[str] = []
+    for name, fit in fits.items():
+        if name in cands and isinstance(fit, dict) and fit.get("freq_hz"):
+            if _fit_is_capped(fit, cap_hz):
+                capped.append(name)
+                continue
+            err = _signed_error_pct(cands[name], float(fit["freq_hz"]))
+            if err is not None:
+                fit_errors[name] = err
+
+    rec = measured.get(f"{ax}_recommended")
+    rec = str(rec).upper() if rec else None
+    pred_rec = str(axis_graph.recommended_shaper).upper() if axis_graph is not None else None
+    peak = measured.get(f"{ax}_peak_hz")
+    pred_peak = float(axis_graph.peak_freq_hz) if axis_graph is not None else None
+    return {
+        f"{ax}_recommended": rec,
+        f"predicted_{ax}_recommended": pred_rec,
+        f"{ax}_type_match": (rec == pred_rec) if (rec and pred_rec) else None,
+        f"{ax}_fit_errors_pct": fit_errors or None,
+        f"{ax}_capped_fits": capped or None,
+        f"measured_{ax}_peak_hz": float(peak) if peak is not None else None,
+        f"predicted_{ax}_peak_hz": round(pred_peak, 2) if pred_peak is not None else None,
+        f"{ax}_peak_error_pct": (
+            _signed_error_pct(pred_peak, float(peak)) if peak is not None else None
+        ),
+    }
+
+
+def _mean_abs(values: list[float]) -> float | None:
+    return round(sum(abs(v) for v in values) / len(values), 2) if values else None
+
+
+def _summarize_fits(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Error over every fitted shaper of every axis, overall and per shaper."""
+    per_shaper: dict[str, list[float]] = {}
+    for r in rows:
+        for ax in ("x", "y"):
+            for name, err in (r.get(f"{ax}_fit_errors_pct") or {}).items():
+                per_shaper.setdefault(name, []).append(err)
+    every = [e for errs in per_shaper.values() for e in errs]
+    capped = sum(len(r.get(f"{ax}_capped_fits") or ()) for r in rows for ax in ("x", "y"))
+    return {
+        "fits_evaluated": len(every),
+        "fits_capped_skipped": capped,
+        "fit_mape_pct": _mean_abs(every),
+        "fit_mape_by_shaper_pct": {k: _mean_abs(v) for k, v in sorted(per_shaper.items())},
+    }
+
+
+def _summarize_peaks(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    errs = [
+        r[f"{ax}_peak_error_pct"]
+        for r in rows
+        for ax in ("x", "y")
+        if r.get(f"{ax}_peak_error_pct") is not None
+    ]
+    return {"peaks_evaluated": len(errs), "peak_mape_pct": _mean_abs(errs)}
+
+
+def _summarize_type_agreement(rows: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
+    """Recommended-shaper agreement, split by the firmware rule that made the measured pick.
+
+    Only ``klipper_pre_2025_10`` uses the same rule as PrintSim; the other groups are shown so a
+    mismatch there is read as a firmware difference first.
+    """
+    out: dict[str, dict[str, int]] = {}
+    for r in rows:
+        for ax in ("x", "y"):
+            match = r.get(f"{ax}_type_match")
+            if match is None:
+                continue
+            group = out.setdefault(r["shaper_pick_rule"], {"axes": 0, "matching": 0})
+            group["axes"] += 1
+            group["matching"] += int(bool(match))
+    return out
+
+
 def run_shaper_benchmarks(
     manifest_path: Path | None = None,
     examples_dir: Path | None = None,
@@ -164,12 +444,27 @@ def run_shaper_benchmarks(
     architectures: list[str] | tuple[str, ...] | None = None,
     machine_ids: list[str] | tuple[str, ...] | None = None,
     include_sweeps: bool = True,
+    evidence: list[str] | tuple[str, ...] | None = None,
+    gold_only: bool = False,
 ) -> dict[str, Any]:
-    """Evaluate all selected real-world machine configs and controlled A/B sweeps."""
+    """Evaluate all selected real-world machine configs and controlled A/B sweeps.
+
+    ``evidence`` keeps rows whose ``evidence`` kind is listed; ``gold_only`` keeps gold rows.
+    A row that says ``gold: true`` but fails ``gold_readiness`` is an error.
+    """
     manifest = load_shaper_benchmarks(manifest_path)
     tier_set = set(tiers) if tiers else None
     arch_set = {a.strip().lower() for a in architectures} if architectures else None
     id_set = set(machine_ids) if machine_ids else None
+    evidence_set = {e.strip().lower() for e in evidence} if evidence else None
+
+    for entry in manifest.get("machines", []):
+        if entry.get("gold") is True:
+            missing = gold_readiness(entry)
+            if missing:
+                raise ValueError(
+                    f"Benchmark '{entry['id']}' says gold: true but is missing: " + "; ".join(missing)
+                )
 
     machines_raw: list[dict[str, Any]] = list(manifest.get("machines", []))
     selected: list[dict[str, Any]] = []
@@ -179,6 +474,10 @@ def run_shaper_benchmarks(
         if arch_set is not None and str(entry.get("architecture", "")).strip().lower() not in arch_set:
             continue
         if id_set is not None and str(entry["id"]) not in id_set:
+            continue
+        if evidence_set is not None and str(entry.get("evidence", "")).lower() not in evidence_set:
+            continue
+        if gold_only and entry.get("gold") is not True:
             continue
         selected.append(entry)
 
@@ -215,6 +514,9 @@ def run_shaper_benchmarks(
             "id": str(entry["id"]),
             "name": str(entry["name"]),
             "tier": int(entry.get("tier", 2)),
+            "gold": entry.get("gold") is True,
+            "evidence": str(entry.get("evidence") or "unset"),
+            "shaper_pick_rule": shaper_pick_rule(entry),
             "architecture": str(entry.get("architecture", spec.architecture)),
             "base_preset": str(entry["base_preset"]),
             "source": str(entry.get("source", "")),
@@ -244,6 +546,9 @@ def run_shaper_benchmarks(
             ),
             "predicted_max_accel_mm_s2": round(float(modal.recommended_max_accel_mm_s2), 0),
         }
+        cap_hz = max_shaper_freq_hz(entry)
+        row.update(_axis_detail(meas, "x", modal.shaper_graph_x, cap_hz))
+        row.update(_axis_detail(meas, "y", modal.shaper_graph_y, cap_hz))
         results.append(row)
         by_id[row["id"]] = row
 
@@ -279,6 +584,8 @@ def run_shaper_benchmarks(
 
     tier1_rows = [r for r in results if r["tier"] == 1]
     tier2_rows = [r for r in results if r["tier"] == 2]
+    gold_rows = [r for r in results if r["gold"]]
+    evidence_kinds = sorted({r["evidence"] for r in results})
     sweep_abs_errs = [
         abs(s["ratio_error_pct"]) for s in sweep_results if s["ratio_error_pct"] is not None
     ]
@@ -290,6 +597,18 @@ def run_shaper_benchmarks(
             "all": _summarize_errors(results),
             "tier1": _summarize_errors(tier1_rows),
             "tier2": _summarize_errors(tier2_rows),
+            "gold": {
+                **_summarize_errors(gold_rows),
+                **_summarize_fits(gold_rows),
+                **_summarize_peaks(gold_rows),
+                "type_agreement": _summarize_type_agreement(gold_rows),
+            },
+            "by_evidence": {
+                kind: _summarize_errors([r for r in results if r["evidence"] == kind])
+                for kind in evidence_kinds
+            },
+            "fits": _summarize_fits(results),
+            "type_agreement": _summarize_type_agreement(results),
             "sweeps_evaluated": len(sweep_results),
             "sweeps_direction_match": sum(1 for s in sweep_results if s["direction_match"]),
             "sweeps_ratio_mape_pct": (
@@ -365,6 +684,8 @@ def compare_benchmark_reports(
     curr_all = current.get("summary", {}).get("all", {})
     base_t1 = baseline.get("summary", {}).get("tier1", {})
     curr_t1 = current.get("summary", {}).get("tier1", {})
+    base_gold = baseline.get("summary", {}).get("gold", {})
+    curr_gold = current.get("summary", {}).get("gold", {})
 
     def _diff_opt(c: float | None, b: float | None) -> float | None:
         if c is None or b is None:
@@ -379,6 +700,12 @@ def compare_benchmark_reports(
         ),
         "tier1_mape_delta_pct": _diff_opt(
             curr_t1.get("overall_mape_pct"), base_t1.get("overall_mape_pct")
+        ),
+        "gold_mape_delta_pct": _diff_opt(
+            curr_gold.get("overall_mape_pct"), base_gold.get("overall_mape_pct")
+        ),
+        "gold_fit_mape_delta_pct": _diff_opt(
+            curr_gold.get("fit_mape_pct"), base_gold.get("fit_mape_pct")
         ),
         "improved_axes": improved_axes,
         "regressed_axes": regressed_axes,
