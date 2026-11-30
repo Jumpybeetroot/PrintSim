@@ -3598,7 +3598,8 @@ export const PrinterViewport: React.FC<Props> = ({
         memberSensMap,
       });
       if (cadGantryGroup.children.length > 0) {
-        addLayered(cadGantryGroup, "gantry");
+        // Each station inside carries its own display layer (gantry, or Bed & Z for the Z stations)
+        group.add(cadGantryGroup);
       }
       if (viewMode === "modal") {
         stateRef.current.modalCadGantryItems = cadGantryRes.modalItems;
