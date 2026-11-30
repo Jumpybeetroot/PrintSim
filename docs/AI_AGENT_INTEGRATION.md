@@ -381,7 +381,7 @@ uv run printsim studio-state --json                          # -> scene_state, s
 uv run printsim cad preview --asset toolheads/my_toolhead -o /tmp/my_toolhead_sheet.png
 uv run printsim cad parts toolheads/my_toolhead --json
 
-# 2f. Accuracy against the 42 measured machines and 19 controlled sweeps as a pass/fail verdict (exit 1
+# 2f. Accuracy against the 43 measured machines and 19 controlled sweeps as a pass/fail verdict (exit 1
 #     if overall MAPE rose > 0.3 pp or a controlled sweep stopped matching direction).
 uv run printsim shaper-benchmark --compare data/touchstones/shaper_baseline.json --max-regression-pp 0.3
 ```
