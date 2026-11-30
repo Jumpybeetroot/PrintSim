@@ -145,19 +145,28 @@ def _peak_kind(freq_ratio: float, height: float = 0.0) -> str:
     return "low" if freq_ratio < NEAR_PEAK_BAND[0] else "high"
 
 
-def _legacy_fit(name: str, freqs: np.ndarray, psd: np.ndarray, center_hz: float, scv: float, damping_ratio: float) -> ShaperCandidate:
+def _legacy_fit(
+    name: str,
+    freqs: np.ndarray,
+    psd: np.ndarray,
+    center_hz: float,
+    scv: float,
+    damping_ratio: float,
+    ei_defs: str = "closed_form",
+) -> ShaperCandidate:
     thr = float(np.max(psd)) / SHAPER_VIBRATION_REDUCTION
     all_v = max(float(np.sum(np.maximum(psd - thr, 0.0))), 1e-12)
     return _fit_single_shaper(
         name,
         freqs,
         psd,
-        _shaper_candidate_freqs(name, center_hz),
+        _shaper_candidate_freqs(name, center_hz, ei_defs=ei_defs),
         thr,
         all_v,
         scv,
         damping_ratio,
         shaper_firmware="klipper_legacy",
+        shaper_ei_defs=ei_defs,
     )
 
 
@@ -204,6 +213,7 @@ def zv_readiness(
     axis: str | None = None,
     firmware_pick: ShaperCandidate | None = None,
     klipper_fits: list[ShaperCandidate] | None = None,
+    ei_defs: str = "closed_form",
 ) -> dict:
     """How close this graph is to a ZV recommendation, what costs ZV, and what to try first.
 
@@ -215,7 +225,8 @@ def zv_readiness(
     ``actions`` and a ``firmware_note`` on what the chosen firmware does with it. ``firmware_pick``,
     when given, is echoed as the shaper the firmware itself recommends. ``klipper_fits`` are fits of
     this same PSD with Klipper's vibration estimate (either Klipper rule); their rows are re-picked
-    under the legacy rule instead of refitting.
+    under the legacy rule instead of refitting. ``ei_defs`` is the EI / 2HUMP_EI / 3HUMP_EI definition
+    of those fits (``SHAPER_EI_DEFS``), which the check's own fits use too.
     """
     fw = normalize_shaper_firmware(firmware)
     freqs = np.asarray(freqs_hz, dtype=float)
@@ -232,7 +243,7 @@ def zv_readiness(
     fits = [
         _candidate_from_row(n, _pick_row_within_shaper(reusable[n].fit_rows, "klipper_legacy"), scv, "klipper_legacy", reusable[n].fit_rows)
         if n in reusable
-        else _legacy_fit(n, freqs, p, main_hz, scv, damping_ratio)
+        else _legacy_fit(n, freqs, p, main_hz, scv, damping_ratio, ei_defs)
         for n in SHAPER_NAMES
     ]
     by_name = {c.name: c for c in fits}

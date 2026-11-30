@@ -18,7 +18,7 @@ from typing import Any
 import yaml
 
 from printsim.engine import evaluate_printer
-from printsim.fea.klipper_shaper import SHAPER_FIRMWARE_RULES, refit_axis_shapers
+from printsim.fea.klipper_shaper import SHAPER_EI_DEFS, SHAPER_FIRMWARE_RULES, refit_axis_shapers
 from printsim.schema import PrinterSpec
 
 # Where a row's measured numbers came from. Only the first four can carry a gold row: they are the
@@ -75,6 +75,19 @@ PICK_RULE_SHAPER_FIRMWARE: dict[str, str] = {
     "klipper_post_2025_10": "klipper",
     "kalico_pre_2026_11": "klipper_legacy",
     "kalico": "kalico",
+}
+
+# When each firmware's master changed EI, 2HUMP_EI and 3HUMP_EI (``kinematics.shaper_ei_defs``), by
+# commit date: Klipper 5da026a337 (damping polynomials) and 0d1445a723 (3HUMP_EI's missing comma),
+# Kalico 1bf4608f and 9c85e6ec. Before the first date both had the closed forms.
+SHAPER_EI_DEFS_CHANGES: dict[str, tuple[tuple[date, str], ...]] = {
+    "klipper": ((date(2025, 9, 22), "polynomial_missing_comma"), (date(2026, 3, 31), "polynomial")),
+    "kalico": ((date(2026, 11, 2), "polynomial_missing_comma"), (date(2026, 11, 18), "polynomial")),
+}
+# The day master left each old pick rule: a run on that rule dated later is on an older build.
+_OLD_PICK_RULE_UNTIL: dict[str, date] = {
+    "klipper_pre_2025_10": KLIPPER_PICK_RULE_CHANGED,
+    "kalico_pre_2026_11": KALICO_PICK_RULE_CHANGED,
 }
 
 # Klipper and Kalico stop each shaper's frequency search at MAX_SHAPER_FREQ (150 Hz unless the
@@ -281,6 +294,39 @@ def shaper_pick_rule(entry: dict[str, Any]) -> str:
             return "klipper_pre_2025_10"
         return "klipper_unknown"
     return "unknown"
+
+
+def shaper_ei_defs(entry: dict[str, Any]) -> str:
+    """The EI / 2HUMP_EI / 3HUMP_EI definition the row's firmware ran (``SHAPER_EI_DEFS``, or ``auto``).
+
+    ``firmware.shaper_ei_defs`` when the row records it (the run's own fits show it: see the manifest
+    header). Otherwise the run date stands for the build date: the definitions that firmware's master
+    had that day (``SHAPER_EI_DEFS_CHANGES``; an unnamed firmware is taken as Klipper). Not for a run
+    on an old pick rule dated after master changed it (``klipper_pre_2025_10`` from 2025-11-21,
+    ``kalico_pre_2026_11`` from 2026-11-02): that build is older than its run date, usually a tagged
+    release (Klipper v0.13.0 has the closed forms), so it keeps ``auto``, the rule's own. A row
+    without a run date keeps ``auto`` too.
+    """
+    fw = entry.get("firmware") or {}
+    explicit = str(fw.get("shaper_ei_defs") or "").strip().lower()
+    if explicit:
+        if explicit != "auto" and explicit not in SHAPER_EI_DEFS:
+            raise ValueError(
+                f"Benchmark '{entry.get('id')}': firmware.shaper_ei_defs {explicit!r} is not 'auto' or one of {SHAPER_EI_DEFS}."
+            )
+        return explicit
+    run = _as_date(fw.get("run_date"))
+    if run is None:
+        return "auto"
+    rule_until = _OLD_PICK_RULE_UNTIL.get(shaper_pick_rule(entry))
+    if rule_until is not None and run >= rule_until:
+        return "auto"
+    lineage = "kalico" if str(fw.get("name") or "").strip().lower() == "kalico" else "klipper"
+    defs = "closed_form"
+    for changed, value in SHAPER_EI_DEFS_CHANGES[lineage]:
+        if run >= changed:
+            defs = value
+    return defs
 
 
 def measurement_tool(entry: dict[str, Any]) -> str:
@@ -669,6 +715,8 @@ def run_shaper_benchmarks(
         row_max_smoothing = max_smoothing_mm(entry)
         if row_max_smoothing is not None:
             spec.kinematics.shaper_max_smoothing_mm = row_max_smoothing
+        if spec.kinematics.shaper_ei_defs == "auto":
+            spec.kinematics.shaper_ei_defs = shaper_ei_defs(entry)  # type: ignore[assignment]
         reported = pick_rule == "klipper_post_2025_10"
         report = evaluate_printer(spec, include_advanced_analysis=False)
         modal = report.modal_fea
@@ -703,6 +751,9 @@ def run_shaper_benchmarks(
             "shaper_pick_rule": pick_rule,
             "measurement_tool": measurement_tool(entry),
             "shaper_firmware": str(spec.kinematics.shaper_firmware),
+            "shaper_ei_defs": (
+                modal.shaper_graph_x.shaper_ei_defs if modal.shaper_graph_x else str(spec.kinematics.shaper_ei_defs)
+            ),
             "architecture": str(entry.get("architecture", spec.architecture)),
             "base_preset": str(entry["base_preset"]),
             "source": str(entry.get("source", "")),

@@ -427,6 +427,43 @@ def test_shaper_pick_rule_follows_firmware_and_run_date() -> None:
     assert measurement_tool(klipper_old) == "firmware"
 
 
+def test_shaper_ei_defs_follow_firmware_run_date_and_row() -> None:
+    """A run fits EI / 2HUMP_EI / 3HUMP_EI as its firmware's master defined them on its run date,
+    unless it is on an old pick rule past its change date (an older build) or the row says."""
+    from printsim.kb.shaper_benchmarks import shaper_ei_defs
+
+    def kl(run, **kw):
+        return {"firmware": {"name": "klipper", "run_date": run, **kw}}
+
+    assert shaper_ei_defs(kl("2025-09-21")) == "closed_form"
+    assert shaper_ei_defs(kl("2025-09-22")) == "polynomial_missing_comma"  # 5da026a337, still the legacy rule
+    assert shaper_ei_defs(kl("2026-03-30", pick_rule="post_2025_10")) == "polynomial_missing_comma"
+    assert shaper_ei_defs(kl("2026-03-31", pick_rule="post_2025_10")) == "polynomial"  # 0d1445a723
+    # on the legacy rule after master left it: an older build (a tagged release), so the rule's own
+    assert shaper_ei_defs(kl("2026-09-11", pick_rule="pre_2025_10")) == "auto"
+    # an unnamed firmware is taken as Klipper
+    assert shaper_ei_defs({"firmware": {"run_date": "2026-05-25"}}) == "polynomial"
+    # Kalico got the same definitions on 2026-11-02 and the comma on 2026-11-18
+    assert shaper_ei_defs({"firmware": {"name": "kalico", "run_date": "2026-10-11"}}) == "closed_form"
+    assert shaper_ei_defs({"firmware": {"name": "kalico", "run_date": "2026-11-10"}}) == "polynomial_missing_comma"
+    assert shaper_ei_defs({"firmware": {"name": "kalico", "run_date": "2026-11-20"}}) == "polynomial"
+    assert shaper_ei_defs({"firmware": {"name": "kalico", "run_date": "2026-11-20", "pick_rule": "pre_2026_11"}}) == "auto"
+    assert shaper_ei_defs({"firmware": {"name": "kalico"}}) == "auto" and shaper_ei_defs({}) == "auto"
+    # the row's own evidence wins
+    assert shaper_ei_defs({"firmware": {"run_date": "2026-08-05", "shaper_ei_defs": "closed_form"}}) == "closed_form"
+    with pytest.raises(ValueError, match="shaper_ei_defs"):
+        shaper_ei_defs({"id": "x", "firmware": {"shaper_ei_defs": "closed"}})
+    # Rows whose fits show the definition say so (see the manifest header for the ratios)
+    rows = {e["id"]: e for e in load_shaper_benchmarks()["machines"]}
+    for rid, want in (
+        ("monolith_zero_m0_2wd_zruncho", "closed_form"),
+        ("monolith_zero_m0_awd_zruncho", "closed_form"),
+        ("cw_belt_shootout_epdm_fg", "closed_form"),
+        ("voron_24_300_a4t_yamisam", "polynomial"),
+    ):
+        assert shaper_ei_defs(rows[rid]) == want, rid
+
+
 def test_shaketune_legend_gives_the_firmware_pick_by_version() -> None:
     """Shake&Tune's "performance" line is the firmware's pick up to v3 and its own pick from v4."""
     from printsim.kb.klipper_output import parse_klipper_shaper_output, shaketune_firmware_pick
