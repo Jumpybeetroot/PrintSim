@@ -211,6 +211,20 @@ bracket = design_and_evaluate_bracket(
 print(bracket["stiffness_n_per_mm"], bracket["specific_stiffness_n_per_mm_per_g"])
 ```
 
+**Reading the recommended acceleration.** `modal_fea.recommended_max_accel_mm_s2` is the lower of the
+two axes' limits, and each axis's limit belongs to the shaper type Klipper's selection rule picks.
+That rule is a hard either/or, so compare designs on `shaper_graphs.{x,y}.recommended_freq_hz` (or the
+same shaper's `max_accel_mm_s2` in `candidates`) before reading a change in the headline number as
+better or worse. `shaper_graphs.{x,y}.close_call` is set when the choice was within 15 % of a
+threshold; it names the other shaper, its `other_max_accel_mm_s2` and `other_vibrations_pct`, whether
+it was `"displaced"` or `"held_off"`, and the `margin_pct`:
+
+```python
+call = report.to_dict()["modal_fea"]["shaper_graphs"]["y"]["close_call"]
+if call:
+    print(call["selected_shaper"], call["selected_max_accel_mm_s2"], "vs", call["other_shaper"], call["other_max_accel_mm_s2"])
+```
+
 ---
 
 ### Mounting, Ballast & Belt Tension Fields

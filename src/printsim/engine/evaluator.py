@@ -153,6 +153,44 @@ def _compute_motion_limits(
     }
 
 
+# A close call is worth a line only when the other side of the threshold moves that axis's
+# acceleration limit by more than this.
+SHAPER_CLOSE_CALL_MIN_ACCEL_CHANGE = 0.05
+
+
+def _shaper_close_call_diagnostics(modal_fea: ModalResult) -> list[str]:
+    """Say when the axis that sets the recommended acceleration was a close call under Klipper's rule.
+
+    The rule is a hard either/or, so near its threshold a small design change swaps the shaper
+    type and the recommended acceleration jumps although the machine barely changed. About four
+    in ten axes of the example printers sit within the close-call band (ZV against MZV, mostly), so
+    only the limiting axis gets a line here; the shaper card shows both axes.
+    """
+    out: list[str] = []
+    graphs = [g for g in (modal_fea.shaper_graph_x, modal_fea.shaper_graph_y) if g is not None]
+    if not graphs:
+        return out
+    limiting = min(graphs, key=lambda g: float(g.recommended_max_accel_mm_s2))
+    for graph in (limiting,):
+        call = getattr(graph, "close_call", None)
+        if not call:
+            continue
+        picked, other = float(call["selected_max_accel_mm_s2"]), float(call["other_max_accel_mm_s2"])
+        if picked <= 0.0 or abs(other - picked) / picked < SHAPER_CLOSE_CALL_MIN_ACCEL_CHANGE:
+            continue
+        outcome = (
+            f"missed Klipper's selection rule by {call['margin_pct']:.0f} %"
+            if call["relation"] == "displaced"
+            else f"came within {call['margin_pct']:.0f} % of replacing it"
+        )
+        out.append(
+            f"{graph.axis} shaper is a close call: {call['selected_shaper']} at {picked:.0f} mm/s^2 is recommended; "
+            f"{call['other_shaper']} ({other:.0f} mm/s^2, {call['other_vibrations_pct']:.2f} % residual vibration) {outcome}. "
+            "A small design change can flip the choice and move the recommended acceleration without the machine getting better or worse."
+        )
+    return out
+
+
 def _xy_joint_diagnostics(spec: PrinterSpec, assembly: AssemblyModel) -> list[str]:
     """Say what the model assumes for aftermarket XY-joints and flag a spec that names them half-applied."""
     requested = spec.gantry.xy_joints
@@ -384,6 +422,7 @@ def _compute_scores_and_diagnostics(
         ),
     )
     diag.extend(_xy_joint_diagnostics(spec, assembly))
+    diag.extend(_shaper_close_call_diagnostics(modal_fea))
     if kinematics.step_skip_risk:
         diag.append(
             f"Stepper torque margin is low ({kinematics.torque_safety_margin:.2f}x): "
