@@ -253,6 +253,66 @@ $$S_{90} = \frac{\sqrt{2}}{D}\sum_{T_i \ge t_s} A_i\!\left(v_{\text{scv}} + \tfr
 | `SMOOTH_ZV` | 1.00000 | 1.00000 | 1.1875 | **0.000000** | **0.000000** | 0.08015 | 7500 |
 | `SMOOTH_EI` | 1.00000 | 1.00000 | 1.6875 | 0.019705 | 0.034298 | 0.14741 | 4100 |
 
+### 4.3 Automatic Selection per Firmware (`SHAPER_FIRMWARE_RULES`, `kinematics.shaper_firmware`)
+
+`input_shaper: auto` reproduces one firmware's `SHAPER_CALIBRATE` pick. The three rules share the shaper definitions above and differ in how a frequency is scored and how shapers are compared.
+
+**Klipper before c339bb0c (`klipper_legacy`).** With $P$ the fitted PSD, $\tau = P_{\max}/20$ and test damping ratios $\zeta_t \in \{0.075, 0.1, 0.15\}$:
+$$v_s = \max_{\zeta_t} \frac{\sum_f \max\big(V_s(f;\zeta_t)\,P(f) - \tau,\ 0\big)}{\sum_f \max\big(P(f) - \tau,\ 0\big)}, \qquad \text{score}_s = \sigma_s\,(v_s^{1.5} + 0.2\,v_s + 0.01)$$
+Each shaper takes the lowest-score frequency with $v < 1.1\,v_{\min}$. Shapers are then walked in the order ZV, MZV, EI, 2HUMP_EI, 3HUMP_EI, and a later one replaces the leader when $\text{score} \cdot 1.2 < \text{score}_{\text{best}}$, or $\text{score} \cdot 1.05 < \text{score}_{\text{best}}$ with $\sigma \cdot 1.1 < \sigma_{\text{best}}$.
+
+**Klipper since c339bb0c (`klipper`, default; "Reworked best shaper recommendations", 2025-10-19).** The frequency choice allows $v < 1.1\,v_{\min} + 0.0005$. Two steps are added to the walk:
+1. After each shaper, its frequencies are walked upward. One with both less vibration and less smoothing than the leader takes the lead, and later ones must beat it in turn.
+2. If ZV still leads, the first other shaper with $1.1\,v < v_{\text{ZV}}$ replaces it.
+
+ZV's notch is exact only at the design damping 0.1, so pessimised over $\zeta_t$ a clean single peak leaves $v_{\text{ZV}} \approx 0.3$–$0.9\,\%$ and $v_{\text{MZV}} \approx 0$. Step 2 therefore fires on almost every graph: on the 74 benchmark axes PrintSim's synthesized graphs give ZV under this rule on none.
+
+Step 1 makes the MZV frequency a step function of the design. When MZV beats ZV on score, it stays at its own optimum. When it does not, the walk stops at the first MZV frequency whose smoothing just beats ZV's, which can sit below that optimum. On the dderg VT 300 X axis the ZV/MZV score ratio is 1.198, and MZV lands at 176.2 Hz instead of 185.5 Hz. PrintSim searches that crossing on Klipper's 0.2 Hz step (`refine` in `_walk_shaper_selection`); its own rows are 1.25 Hz apart there. The rule is implemented from the c339bb0c source (`find_best_shaper`, `fit_shaper`) and has not been run against Klipper itself.
+
+**Kalico main (`kalico`).** The vibration estimate is the shaped step response's worst backward velocity relative to the unshaped one: 1000 samples over the shaper plus two periods, pessimised over $\zeta_t$ before the sum and interpolated from a 1 Hz shaper over $f/f_s \in [0, 10)$. The threshold rises with frequency, and sums are weighted by $f^2$:
+$$\tau(f) = \max_f\!\big(P/f\big)\,\frac{f + 5}{33.3}, \qquad v_s = \frac{\sum_f \max\big(V_s P - \tau,\ 0\big) f^2}{\sum_f P f^2}, \qquad \text{score} = \sigma(2v^{1.5} + 0.2v + 0.001 + 0.002\,\sigma)$$
+- **Smoothing:** $S_{90} = \tfrac{1}{D}\sqrt{X^2 + Y^2}$, summing both sides of the centroid.
+- **Frequency choice:** the lowest score with $v < 1.2\,v_{\min}$ or $v < v_{\min} + 0.0075$.
+- **Replacement:** by 20 % score, or 3 % score with 1 % less smoothing.
+- **Automatic list:** the smoothers first, then `mzv`, `ei`, `2hump_ei`. There is no plain `zv`.
+
+The smoothers are not modelled, so this rule picks among MZV, EI and 2HUMP_EI only. Check against Kalico's own `find_best_shaper` on four synthesized PSDs (`tests/test_shaper_firmware_rules.py`):
+- Picks agree 4/4.
+- ZV and MZV vibrations agree within 0.01 percentage points, and their frequencies within 0.2 Hz.
+- EI and 2HUMP_EI frequencies differ by up to 15 Hz where vibration is zero over a wide band and the score is flat.
+
+**Benchmark.** Shaper-type agreement with the 74 measured axes is 36 under `klipper_legacy` and 63 under `klipper`. Matched-type frequency MAPE is unchanged (8.28 %), because the benchmark compares each shaper's own fit (`ShaperCandidate.own_fit`): which firmware each measurement ran is not recorded.
+
+**Reading a CSV (`load_shaper_fit_psd`).** This mirrors `scripts/calibrate_shaper.py`: `psd_xyz` (all three axes, so cross-axis motion counts), divided by $f + 0.1$ with Klipper's $e^{1 - (10/(f+0.1))^2}$ roll-off below 10 Hz, or Kalico's $\tanh(0.1 f)$. The division is skipped when the file already has shaper columns. The measured-vs-simulated comparison in `calibrate-adxl` still fits the axis column without that division. That gap predates this change.
+
+### 4.4 ZV Readiness (`fea/shaper_readiness.py`)
+
+ZV's residual is $|V_{\text{ZV}}(f)| \approx |\cos(\pi f / 2 f_s)|$: zero at $f_s$ and $3f_s$, and close to 1 near $2f_s$. MZV's three impulses damp the whole band above its frequency. Energy near twice the main frequency is therefore what ZV cannot shape.
+
+`zv_readiness` judges the graph under the legacy rule, the one under which cleaning the graph alone earns ZV:
+- **Status:** `ready` when the legacy walk picks ZV; `close` when the shaper that displaced ZV did so by at most `CLOSE_CALL_MARGIN`; otherwise `not_ready`.
+- **Attribution:** ZV's leftover $r(f) = \max(V_{\text{ZV}} P - \tau, 0)$ is split over the windows of the peaks above $\tau$ (valley to valley), plus a floor share.
+- **What-if:** each peak holding at least 5 % is flattened to the chord between its valleys, and ZV and MZV are refitted. `zv_wins_without` is true when MZV's challenge strength drops to at most 1.
+- **Width limit:** the main peak is compared with `zv_damping_limit(f)`, the damping ratio at which a clean single peak's ZV/MZV score ratio reaches 1.2. That limit is 0.087 at 35 Hz, 0.080 at 50, 0.074 at 70, 0.072 at 100, 0.070 at 140 and 0.068 at 180 Hz (re-derived in `tests/test_shaper_readiness.py`).
+
+Under current Klipper and Kalico the note says to set `shaper_type_<axis>: zv` by hand at the reported frequency.
+
+Measured on synthesized graphs with a 60 Hz main peak, legacy rule:
+
+| Graph feature | ZV lost when |
+| :--- | :--- |
+| Main peak width | damping ratio above ≈ 0.075 (half-power width ≈ 15 % of the frequency) |
+| Split main peak | two equal peaks more than ≈ 3 Hz (5 %) apart |
+| Peak at 1.3–2.2× the main frequency | taller than ≈ 6–10 % of the main peak |
+| Peak below the main one | taller than ≈ 20–40 % |
+| Flat floor | ignored below 5 % of the peak; above it the pick moves to EI / 3HUMP_EI rather than MZV |
+
+Real captures (`data/touchstones/adxl_csvs/`, read as above):
+- **Annex K3 Y:** ready. ZV 90.5 Hz at 31,900 mm/s² against current Klipper's MZV at 25,600 mm/s².
+- **Annex K3 X:** close. Score ratio 1.22, all of ZV's leftover is in the main peak.
+- **Achilles Trident X:** not ready. The main peak's damping ratio is 0.122 against a 0.080 limit and holds 79 % of ZV's leftover; a 75 Hz peak at 1.5× holds 23 %.
+- **Achilles Trident Y:** not ready. Twin peaks at 38 and 50 Hz, the second 89 % as tall.
+
 ---
 
 ## 5. Structured Audit Findings Table
