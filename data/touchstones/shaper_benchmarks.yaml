@@ -41,6 +41,11 @@
 #           "best" up to v3, "low vibrations" or the only line in v4, "For low vibrations" /
 #           "Best shaper" from v5. A SAVE_CONFIG block holds SHAPER_CALIBRATE's recommendation.
 #   x_peak_hz / x_damping_ratio: raw PSD peak (or Shake&Tune w0) and its damping ratio.
+#   damping_estimator (one per row): how x_/y_damping_ratio were read, so the benchmark reads
+#           PrintSim's predicted PSD the same way. `shaketune` (default on Shake&Tune rows) is the
+#           legend's zeta, read at peak/sqrt(2) of the PSD: about 0.64x the half-power value for one
+#           clean peak. `half_power` (default otherwise) is the peak/2 band, as
+#           `printsim calibrate-adxl` reports it from a raw CSV. Damping is shown, never gated.
 #
 # firmware: {name: klipper|kalico, run_date: YYYY-MM-DD, version: optional,
 #            pick_rule: optional pre_2025_10|post_2025_10 (Klipper) or pre_2026_11 (Kalico),
@@ -137,6 +142,11 @@ machines:
       y_freq_hz: 34.4
       y_shaper: MZV
       y_max_accel_mm_s2: 3470
+      # damping_ratio_x / _y the owner typed into printer.cfg in msg 1547986648057516052, next to
+      # the Shake&Tune graphs of this run (inputshaper_20260911_064005_axis_X/Y.png); the graph
+      # legend itself was not read, and that cfg's MZV values are 54.8 / 34.2 Hz.
+      x_damping_ratio: 0.068
+      y_damping_ratio: 0.175
     source: "VORONDesign Discord #resonance (jeff.k, 2026-10-20; 20261126_adxl_benchmarks.json)"
     notes: "Same machine as jeffk_hot at 26 C cold chamber, 1.4 lb PFMakes (~6.2 N)."
 
@@ -156,6 +166,14 @@ machines:
       y_freq_hz: 36.9
       y_shaper: RAW
       y_range_hz: [36.1, 37.7]
+      # Peak and half-power damping of the shaper-fit PSD of the same CSVs (psd_xyz / f, 1.6 Hz
+      # bins), as `printsim calibrate-adxl` reports them; Shake&Tune's reading of the same PSD
+      # would print 0.085 / 0.072.
+      damping_estimator: half_power
+      x_peak_hz: 50.3
+      x_damping_ratio: 0.122
+      y_peak_hz: 37.7
+      y_damping_ratio: 0.129
     source: "VORONDesign Discord (AchillesUltimate, raw CSVs in data/touchstones/adxl_csvs/)"
     notes: "Formbot Trident R2 300 + Voron Tap, EBBCan ADXL345 raw PSD peaks."
 
@@ -774,6 +792,13 @@ machines:
       y_freq_hz: 62.2
       y_shaper: MZV
       y_max_accel_mm_s2: 11300
+      # Klippain (Shake&Tune) w0 / zeta from docs/monolith_discord_benchmarks.md, whose MZV values
+      # equal this row's; the thread is not in the local archive, so not re-read from the post.
+      damping_estimator: shaketune
+      x_peak_hz: 84.2
+      x_damping_ratio: 0.034
+      y_peak_hz: 61.2
+      y_damping_ratio: 0.044
     source: "Monolith Discord #user-projects Carbonara thread (HVFDesigns, 2026-09-06)"
     notes: "Controlled before-swap baseline on Siboor CoreXY with 2020 aluminum X-beam + milled joints."
 
@@ -797,6 +822,12 @@ machines:
       y_freq_hz: 65.0
       y_shaper: MZV
       y_max_accel_mm_s2: 12360
+      # Klippain (Shake&Tune) w0 / zeta from docs/monolith_discord_benchmarks.md (see the baseline row)
+      damping_estimator: shaketune
+      x_peak_hz: 88.8
+      x_damping_ratio: 0.041
+      y_peak_hz: 65.8
+      y_damping_ratio: 0.063
     source: "Monolith Discord #user-projects Carbonara thread (HVFDesigns, 2026-09-08)"
     notes: "Exact same Siboor CoreXY after swapping 2020 Al X-beam to Carbonara CF X-beam."
 

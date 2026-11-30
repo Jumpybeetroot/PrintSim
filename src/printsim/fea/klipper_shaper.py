@@ -1323,6 +1323,46 @@ def estimate_psd_damping_ratio(freqs_hz: np.ndarray, raw_psd: np.ndarray) -> flo
     return float(max(0.02, min(0.25, zeta_est)))
 
 
+# Shake&Tune reads its band at this fraction of the PSD peak (``compute_mechanical_parameters``).
+SHAKETUNE_DAMPING_LEVEL: float = 1.0 / math.sqrt(2.0)
+
+
+def estimate_shaketune_damping_ratio(freqs_hz: np.ndarray, psd: np.ndarray) -> float | None:
+    """The damping ratio Shake&Tune prints next to ``w0``, read off ``psd`` the way it reads it.
+
+    Port of ``compute_mechanical_parameters`` (Frix-x/klippain-shaketune ``helpers/common_func.py``,
+    the same from v3.0.0 to v6.0.0), which runs on Klipper's ``psd_sum`` after
+    ``normalize_to_frequencies``: the band where the PSD stays above ``peak / sqrt(2)``, found by
+    linear interpolation, converted with ``zeta = sqrt(1/2 - sqrt(1 / (4 + 4 b^2 - b^4)))`` where
+    ``b`` is the band over the peak frequency. That formula is for the half-power band, which on a
+    power spectrum lies at ``peak / 2``; the ``peak / sqrt(2)`` band is narrower, so for one lightly
+    damped peak Shake&Tune prints ``sqrt(sqrt(2) - 1) = 0.644`` times the half-power damping ratio
+    (``estimate_psd_damping_ratio``). Compare a Shake&Tune value with this, not the half-power one.
+    ``None`` where Shake&Tune prints none (band edge not found, or no real root).
+    """
+    f = np.asarray(freqs_hz, dtype=float)
+    p = np.asarray(psd, dtype=float)
+    if f.size < 3 or f.size != p.size:
+        return None
+    i_pk = int(np.argmax(p))
+    fr = float(f[i_pk])
+    level = float(p[i_pk]) * SHAKETUNE_DAMPING_LEVEL
+    below = np.where(p[:i_pk] <= level)[0]
+    above = np.where(p[i_pk:] <= level)[0]
+    if below.size == 0 or above.size == 0 or fr <= 0.0:
+        return None
+    i_lo = int(below[-1])
+    i_hi = int(above[0]) + i_pk
+    f_lo = f[i_lo] + (level - p[i_lo]) * (f[i_lo + 1] - f[i_lo]) / (p[i_lo + 1] - p[i_lo])
+    f_hi = f[i_hi - 1] + (level - p[i_hi - 1]) * (f[i_hi] - f[i_hi - 1]) / (p[i_hi] - p[i_hi - 1])
+    b = (float(f_hi) - float(f_lo)) / fr
+    inner = 4.0 + 4.0 * b * b - b**4
+    if inner <= 0.0:
+        return None
+    arg = 0.5 - math.sqrt(1.0 / inner)
+    return float(math.sqrt(arg)) if arg >= 0.0 else None
+
+
 def freq_spread_shifts(freq_spread: float) -> tuple[float, ...]:
     """Relative resonance shifts to pessimise remaining vibrations over, for a +/- `freq_spread`.
 

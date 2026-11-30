@@ -117,6 +117,7 @@ Ground truth: official VzBoT3D `Vz-330_v1.2` full-printer STEP (Z-up, `-Y` front
 ## Modal Damping From the Parts (2026-11-29)
 
 - Modal damping is now the strain-energy-weighted average of cited part loss factors ($\zeta = \tfrac12 \sum_e \eta_e U_e / \sum_e U_e$, `fea/modal_damping.py`), replacing the assumed frame base 0.039 + deltas, the bracket constants 0.044 / 0.024 / 0.020, and the partly machine-fitted belt base material values. Rail-carriage Coulomb friction (HIWIN $\mu$, THK seal resistance) adds an amplitude-dependent equivalent damping at the shaker resonance. Method, sources, what is still assumed, and benchmark effect: [`physics/02_modal_adjoint_shaper.md` §1.2](physics/02_modal_adjoint_shaper.md).
+- Measured damping is now compared per machine (`printsim shaper-benchmark`, shown, not gated), with PrintSim's PSD read the way each row was measured (Shake&Tune's `peak/√2` reading prints 0.644× the half-power value). Over 12 machines PrintSim reads 35.5 % low on average and spans 0.023–0.053 against measured 0.031–0.175.
 
 ## November 2026 Full Multiphysics Audit & Solver Upgrade (`docs/PHYSICS_AUDIT_2026-11.md`)
 
