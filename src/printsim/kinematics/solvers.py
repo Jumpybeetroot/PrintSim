@@ -1058,6 +1058,8 @@ def compute_drive_stiffness_details_n_per_m(
         "k_A_n_m": k_a_loop,
         "k_B_n_m": k_b_loop,
         "branch_stiffnesses_n_m": branch_stiffnesses,
+        # Per-branch stiffness (CoreXY A1/A2/B1/B2; 2WD shares the motor mesh between branches).
+        "branch_k_by_id_n_m": dict(branch_k_by_id),
         "belt_moving_mass_kg": belt_moving_mass_kg,
         "longest_free_span_m": longest_free_span_m,
         "slack_load_share": slack_load_share,

@@ -1243,6 +1243,37 @@ def operating_belt(spec: PrinterSpec, pretension_scale: float = 1.0) -> BeltSpec
     return belt.model_copy(update={"pretension_n": t_op})
 
 
+def belt_tangent_ea_fn(
+    belt: BeltSpec, ea_override_n: float, chamber_temp_c: float
+):
+    """Tangent axial rigidity ``EA(T)`` (N) of the operating belt used by the dynamic belt solvers.
+
+    Costello cord crimp factor at tension ``T`` times the elastomer seating factor times the
+    resolved dynamic ``EA`` (``resolve_belt(spec)["stiffness_ea_n"]``), floored at 100 N. Shared by
+    the nonlinear shaker solver (``fea/modal.py``) and the belt drive simulator
+    (``fea/belt_drive_sim.py``).
+    """
+    ret_t = belt.tooth_modulus_retention(float(chamber_temp_c))
+    profile_family = str(belt.catalog_entry.get("profile_family", "2gt"))
+    width_mm = float(belt.width_mm)
+    core = belt.core
+    e_seat = max(float(belt.elastomer_seating_factor), 0.1)
+    ea_override = float(ea_override_n)
+
+    def _ea(tension_n: float) -> float:
+        c_t = cord_crimp_factor_micromechanics(
+            max(tension_n, 0.05),
+            profile_family=profile_family,
+            width_mm=width_mm,
+            core=core,
+            matrix_modulus_retention=ret_t,
+            elastomer_modulus_scale=e_seat,
+        )
+        return max(ea_override * c_t * e_seat, 100.0)
+
+    return _ea
+
+
 # Ling et al. (2020) DMA dynamic-to-static storage modulus factor for carbon-black-filled
 # EPDM/polychloroprene timing-belt teeth at 40-150 Hz small-amplitude shaker strains
 # (E'(25 C) = 24.8 MPa vs quasi-static Shore 75A E_matrix = 12-14 MPa used in the 3D Tet10
