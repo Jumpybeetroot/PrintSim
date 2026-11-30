@@ -377,6 +377,97 @@ def calibrate_adxl_cmd(
         console.print(f"  • {adj}")
 
 
+def _guess_csv_axis(path: Path) -> str:
+    stem = path.stem.lower()
+    for token in ("_y", "-y", "resonances_y", "y_"):
+        if token in stem:
+            return "Y"
+    return "X"
+
+
+def _print_zv_readiness(label: str, pick: str, ready: dict | None) -> None:
+    if not ready:
+        console.print(f"[bold]{label}[/bold]: {pick} (no readiness check)")
+        return
+    color = {"ready": "green", "close": "yellow"}.get(ready["status"], "red")
+    zv, mzv = ready["zv"], ready["mzv"]
+    console.print(
+        Panel.fit(
+            f"Firmware pick: [bold]{pick}[/bold]\n"
+            f"ZV {zv['freq_hz']:.1f} Hz: {zv['vibrations_pct']:.2f} % left, {zv['max_accel_mm_s2']:.0f} mm/s^2 | "
+            f"MZV {mzv['freq_hz']:.1f} Hz: {mzv['vibrations_pct']:.2f} % left, {mzv['max_accel_mm_s2']:.0f} mm/s^2\n"
+            f"[{color}]{ready['summary']}[/{color}]\n[dim]{ready['firmware_note']}[/dim]",
+            title=f"{label}: ZV readiness ({ready['status']})",
+        )
+    )
+    if ready.get("peaks"):
+        tbl = Table(show_header=True, header_style="bold magenta")
+        for col in ("Peak (Hz)", "Height (%)", "x main", "Kind", "ZV leftover (%)", "ZV wins without it"):
+            tbl.add_column(col)
+        mp = ready["main_peak"]
+        tbl.add_row(f"{mp['freq_hz']:.1f}", "100", "1.00", "main", f"{mp['zv_leftover_share_pct']:.0f}", "")
+        for pk in ready["peaks"]:
+            wins = pk.get("zv_wins_without")
+            tbl.add_row(
+                f"{pk['freq_hz']:.1f}",
+                f"{pk['height_pct']:.0f}",
+                f"{pk['freq_ratio']:.2f}",
+                pk["kind"],
+                f"{pk['zv_leftover_share_pct']:.0f}",
+                "" if wins is None else ("yes" if wins else "no"),
+            )
+        console.print(tbl)
+    for i, act in enumerate(ready.get("actions") or [], start=1):
+        console.print(f"  {i}. {act['cause']}\n     [cyan]Try:[/cyan] {act['try']}")
+
+
+@app.command("shaper-readiness")
+def shaper_readiness_cmd(
+    csv_paths: Optional[list[Path]] = typer.Argument(None, exists=True, help="Klipper/Kalico resonances CSVs or raw ADXL logs"),
+    spec_path: Optional[Path] = typer.Option(None, "--spec", exists=True, help="Check a printer spec's simulated graphs instead"),
+    axis: Optional[str] = typer.Option(None, "--axis", help="Axis of every CSV (X or Y); default: guessed from each file name"),
+    firmware: Optional[str] = typer.Option(
+        None, "--firmware", help="klipper (since Nov 2025), klipper_legacy or kalico; default: the spec's, else klipper"
+    ),
+    scv: float = typer.Option(5.0, "--scv", min=0.1, help="square_corner_velocity (mm/s) for CSV checks"),
+    json_out: bool = typer.Option(False, "--json", help="Emit machine-readable JSON"),
+) -> None:
+    """Say what stands between a resonance graph and ZV, and what to fix first.
+
+    Reads CSVs exactly as SHAPER_CALIBRATE does (psd_xyz, divided by frequency), fits every shaper
+    with the chosen firmware's rule, and blames each peak for its share of ZV's leftover vibration.
+    """
+    from printsim.fea.adxl_calibration import shaper_readiness_from_csv
+
+    results: dict[str, dict] = {}
+    if spec_path is not None:
+        spec = PrinterSpec.from_yaml(spec_path)
+        if firmware is not None:
+            spec.kinematics.shaper_firmware = firmware  # type: ignore[assignment]
+        report = evaluate_printer(spec)
+        for g in (report.modal_fea.shaper_graph_x, report.modal_fea.shaper_graph_y):
+            if g is not None:
+                results[f"{spec.name} {g.axis} (simulated)"] = {
+                    "recommended_shaper": g.recommended_shaper,
+                    "recommended_freq_hz": round(float(g.recommended_freq_hz), 2),
+                    "recommended_max_accel_mm_s2": round(float(g.recommended_max_accel_mm_s2), 0),
+                    "zv_readiness": g.zv_readiness,
+                }
+    for path in csv_paths or []:
+        ax = (axis or _guess_csv_axis(path)).upper()
+        results[f"{path.name} {ax}"] = shaper_readiness_from_csv(
+            path.read_text(encoding="utf-8", errors="replace"), axis=ax, firmware=firmware, scv=scv
+        )
+    if not results:
+        raise typer.BadParameter("Give at least one CSV or --spec.")
+    if json_out:
+        print(json.dumps(results, indent=2))
+        return
+    for label, res in results.items():
+        pick = f"{res['recommended_shaper']} @ {res['recommended_freq_hz']:.1f} Hz, {res['recommended_max_accel_mm_s2']:.0f} mm/s^2"
+        _print_zv_readiness(label, pick, res.get("zv_readiness"))
+
+
 @app.command()
 def optimize(
     spec_path: Path = typer.Argument(..., exists=True, help="Baseline printer YAML spec"),
@@ -2116,12 +2207,14 @@ def shaper_benchmark_cmd(
         )
     s_gold = rep["summary"]["gold"]
     if s_gold["machines_evaluated"] > 0:
-        agree = s_gold["type_agreement"].get("klipper_pre_2025_10", {"axes": 0, "matching": 0})
+        # rows whose firmware rule is known were evaluated under it, so these compare like with like
+        known = [v for k, v in s_gold["type_agreement"].items() if k in ("klipper_pre_2025_10", "klipper_post_2025_10", "kalico")]
+        agree = {"axes": sum(v["axes"] for v in known), "matching": sum(v["matching"] for v in known)}
         summary_lines.append(
             f"Gold Standard ({s_gold['machines_evaluated']} machines): "
             f"recommended-shaper MAPE [bold green]{s_gold['overall_mape_pct']}%[/bold green] | "
             f"all {s_gold['fits_evaluated']} fitted shapers: {s_gold['fit_mape_pct']}% | "
-            f"shaper pick (pre-Oct-2025 Klipper): {agree['matching']}/{agree['axes']}"
+            f"shaper pick (firmware rule known): {agree['matching']}/{agree['axes']}"
         )
     else:
         summary_lines.append(

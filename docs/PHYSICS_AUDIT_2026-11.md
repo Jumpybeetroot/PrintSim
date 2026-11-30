@@ -116,7 +116,7 @@ brackets, and what the composite score and Pareto objectives actually measure.
 | B-14 | Low | modal | Feet rocking penalty is not a series-compliance term | REVIEWER-RUN |
 | B-15 | Med | ballbar | Stepper radial lag is ~90% a hard-coded 11 ms | CODE-CONFIRMED |
 | B-16 | Med | G-code sim | "Ringing severity" is not a ringing model | CODE-CONFIRMED |
-| B-17 | Low | shaper | Calibration is close to Klipper, not exact | DATASHEET-VERIFIED |
+| B-17 | Low | shaper | Calibration is close to Klipper, not exact (**selection rules ported per firmware 2026-11-30**) | DATASHEET-VERIFIED |
 | B-18 | Low | shaper | Synthetic PSD secondary-mode weighting | REASONED |
 | B-19 | Low | shell | MITC4 membrane locks in in-plane bending | REVIEWER-RUN |
 | B-20 | Low | shell | Drilling stabilisation ~6 orders below physical | REVIEWER-RUN |
@@ -802,6 +802,18 @@ brackets, and what the composite score and Pareto objectives actually measure.
   Klipper would rate them.
 - **Fix:** take the max over the three test damping ratios, port the two selection rules, add
   ZVD. Otherwise soften the "exact" wording in the docstring.
+- **Update 2026-11-30:** the pessimisation and the two selection rules were already in place. The
+  "AUTO" pick reproduced Klipper from before commit c339bb0c (on master 2025-11-21), mixed with c339bb0c's
+  `+0.0005` frequency-choice slack. It now follows `kinematics.shaper_firmware`:
+  - `klipper` (default) is c339bb0c, which adds a frequency hand-over and a ZV hand-over at 10 % less
+    vibration;
+  - `klipper_legacy` is the rule before it, with its exact `1.1x` frequency choice;
+  - `kalico` is Kalico main: step-response vibration estimate, frequency-weighted threshold, its
+    own score and smoothing, no plain ZV, and smoothers not modelled.
+  The Kalico port was checked against Kalico's own `find_best_shaper` (picks 4/4, ZV/MZV vibrations
+  within 0.01 pp). Shaper-type agreement with 74 measured axes went from 36 to 63, with
+  matched-type MAPE unchanged. ZVD is still left out of the automatic list, as Klipper's
+  `AUTOTUNE_SHAPERS` does. `docs/physics/02_modal_adjoint_shaper.md` §4.4.
 
 ### B-18 — Synthetic PSD secondary-mode weighting
 - **Where:** `src/printsim/fea/klipper_shaper.py:481-485`

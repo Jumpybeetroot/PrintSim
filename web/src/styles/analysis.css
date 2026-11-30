@@ -224,6 +224,68 @@
   line-height: 1.32;
 }
 
+/* One axis's ZV readiness (ZvReadinessNote): a status callout, left bar + faint tint.
+   Used on the PSD card and in the ADXL panel. Neutral bar when ZV is not ready (MZV is fine). */
+.zv-ready-note {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: var(--radius);
+  border-left: 3px solid var(--border-strong);
+  background: rgb(var(--inset-rgb) / 0.85);
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+  color: var(--text-2);
+}
+
+.zv-ready-note.ok {
+  border-left-color: var(--green);
+  background: rgb(var(--green-rgb) / 0.08);
+}
+
+.zv-ready-note.warn {
+  border-left-color: var(--amber);
+  background: rgb(var(--amber-rgb) / 0.08);
+}
+
+.zv-ready-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 6px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.zv-ready-summary {
+  color: var(--text);
+}
+
+.zv-ready-action {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.zv-ready-action strong {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.zv-ready-firmware {
+  color: var(--muted);
+}
+
+.zv-ready-firmware code {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+
 .psd-adxl-diag {
   display: flex;
   flex-direction: column;

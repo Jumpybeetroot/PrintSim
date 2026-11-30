@@ -3,7 +3,7 @@
 [![Live Web Studio](https://img.shields.io/badge/Launch%203D%20Web%20Studio-0a78bd?style=for-the-badge&logo=githubpages&logoColor=white)](https://jumpybeetroot.github.io/PrintSim/)
 [![Support on Ko-fi](https://img.shields.io/badge/Support%20on%20Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/jumpybeetroot)
 
-**PrintSim** is an open-source 3D printer structural, modal, kinematic, and thermal simulator with an interactive 3D Web Studio, CLI, Python SDK, and 22-tool MCP server for AI agents. Try it directly in your browser at **[jumpybeetroot.github.io/PrintSim](https://jumpybeetroot.github.io/PrintSim/)** (pre-baked presets + an in-browser Pyodide WebAssembly solver, zero install), or run locally for native Gmsh Tet10 meshing, OpenCASCADE STEP export, and the MCP server.
+**PrintSim** is an open-source 3D printer structural, modal, kinematic, and thermal simulator with an interactive 3D Web Studio, CLI, Python SDK, and 23-tool MCP server for AI agents. Try it directly in your browser at **[jumpybeetroot.github.io/PrintSim](https://jumpybeetroot.github.io/PrintSim/)** (pre-baked presets + an in-browser Pyodide WebAssembly solver, zero install), or run locally for native Gmsh Tet10 meshing, OpenCASCADE STEP export, and the MCP server.
 
 ![PrintSim 3D Web Studio — Monolith AWD 300 Modal Analysis](docs/images/studio_hero_monolith.png)
 
@@ -30,10 +30,11 @@
 ## What's New in v0.9.0
 
 <details>
-<summary><strong>Expand v0.9.0 highlights (22-tool MCP, ADXL auto-fit, 104 CAD assets / 96 CMS superelements, VzBot 330 AWD, contract & physics gates…)</strong></summary>
+<summary><strong>Expand v0.9.0 highlights (23-tool MCP, ADXL auto-fit, 104 CAD assets / 96 CMS superelements, VzBot 330 AWD, contract & physics gates…)</strong></summary>
 
 - **Contract Gate, Physics Invariants & Shared Agent Workflows (`printsim check`, `docs/workflows/`)**: Added a single pass/fail gate (`printsim check` / `printsim check --physics`) verifying orientation, units, port datums, L/R mirror pairs, and toolhead preset offsets across all baked CAD assets (`src/printsim/cad_assets/contract_waivers.yaml`) plus rigid-body invariance, SPD stiffness, mass conservation, perturbation monotonicity, and series stage-stiffness checks on all example specs (`1303 passed, 0 failed, 2 waived, 0 stale waivers across 163 targets`). Added `printsim cad preview --asset`, `printsim cad parts`, `printsim studio-state --json` (`scene_check`), `printsim shaper-benchmark --max-regression-pp`, and shared `docs/workflows/` procedures (`add-cad-asset` skill and read-only `asset-reviewer` agent).
-- **22-Tool AI Agent MCP Server & Live Studio Bridge (`printsim.mcp_server`)**: Stdio JSON-RPC 2.0 MCP server (`printsim mcp`) for **Claude Desktop**, **Cursor**, **Antigravity / Windsurf**, and **Gemini CLI**, with **22 tools** including `run_signoff_verification` (mesh convergence + multi-position workspace FEA + 90% parametric uncertainty bands), `calibrate_adxl_csv`, `fit_printer_adxl`, `analyze_sensitivity_hotspots`, `condense_bracket_superelement`, `run_deep_frame_verify`, `export_printer_dxf`, `mutate_and_compare_printer`, `design_and_test_bracket`, and live Studio tools (`get_live_studio_state`, `update_live_studio`, `capture_studio_viewport`). See **[docs/AI_AGENT_INTEGRATION.md](docs/AI_AGENT_INTEGRATION.md)** and [`examples/agent_discovery_loop.py`](examples/agent_discovery_loop.py).
+- **23-Tool AI Agent MCP Server & Live Studio Bridge (`printsim.mcp_server`)**: Stdio JSON-RPC 2.0 MCP server (`printsim mcp`) for **Claude Desktop**, **Cursor**, **Antigravity / Windsurf**, and **Gemini CLI**, with **23 tools** including `run_signoff_verification` (mesh convergence + multi-position workspace FEA + 90% parametric uncertainty bands), `calibrate_adxl_csv`, `fit_printer_adxl`, `analyze_sensitivity_hotspots`, `condense_bracket_superelement`, `run_deep_frame_verify`, `export_printer_dxf`, `mutate_and_compare_printer`, `design_and_test_bracket`, and live Studio tools (`get_live_studio_state`, `update_live_studio`, `capture_studio_viewport`). See **[docs/AI_AGENT_INTEGRATION.md](docs/AI_AGENT_INTEGRATION.md)** and [`examples/agent_discovery_loop.py`](examples/agent_discovery_loop.py).
+- **Shaper Firmware & ZV Readiness (`kinematics.shaper_firmware`, `printsim shaper-readiness`)**: Pick whose automatic shaper choice to reproduce: current Klipper (almost never ZV since November 2025), Klipper before that change, or Kalico. Each axis says what stands between its graph and ZV, which peak costs it most, and what to try, for simulated graphs and for your own `resonances_*.csv`.
 - **Klipper ADXL345 CSV Overlay & Auto-Fit (`printsim calibrate-adxl --fit`)**: Compare real Klipper `resonances_*.csv` / raw ADXL345 accelerometer logs against simulated PSD curves and fit belt pretension and rail/joint compliance parameters to match your machine.
 - **Industrial Belt Catalog with Explicit Caveats (`BELT_CATALOG`, 15 belts)**: Covers `GT2` (6–15 mm & dual 9 mm), `3GT`, `AT3` / `AT3 Gen3`, `HTD 3M`, and `AT5` with datasheet tensile stiffness, pulley-tooth & back-idler bend-fatigue checks, chamber-temperature modulus retention, and **Validated / Theoretical / Experimental** tiers.
 - **VzBot 330 AWD Build (`examples/vzbot_330_awd.yaml`, `gantry.hardware_kit: vzbot_330_awd`)**: Built from the official VzBoT3D BOM, `Vz-330_v1.2` STEP, and Klipper config — 530×500×570 mm frame with `2040` uprights, gantry-on-top-frame topology (`frame.gantry_on_top_frame`), 3 mm Al rear + polycarbonate sides (`frame.side_panel_material`), CAD-baked Tet4 Craig–Bampton rear motor mounts, AWD/2WD front mounts and XY joints, 20×20×1 CF tube with top MGN9H, 6 mm GT2 at 22 N (~171 Hz/150 mm), 4× LDO 2804AC @ 48 V, CAD-measured `vz_printhead_cnc` / `vz_printhead_printed` toolheads, 8 mm cast bed on bolted silicone spacers, and belt-synced dual TR8x8 Z. Simulates X `96.8 Hz` / Y `67.7 Hz` MZV with the CNC head, inside the cited community Klipper band (X 75–118, Y 47–80 Hz).
@@ -76,6 +77,10 @@ uv run printsim evaluate examples/flsun_v400_delta.yaml
 # Compare & auto-fit a printer spec against real Klipper ADXL345 CSV resonance measurements
 uv run printsim calibrate-adxl examples/voron_trident_300.yaml --x-csv resonances_x.csv --y-csv resonances_y.csv --fit
 
+# What keeps a resonance graph from ZV, and what to fix first (CSV or simulated spec)
+uv run printsim shaper-readiness resonances_x.csv resonances_y.csv --firmware klipper
+uv run printsim shaper-readiness --spec examples/voron_trident_300.yaml
+
 # Separate in-place belt stiffness from the rest of the drive: print the measurement plan, then fit
 # the resonance measured at 3+ toolhead positions (u, v = fraction of X / Y travel)
 uv run printsim belt-identify examples/voron_trident_300.yaml --axis X
@@ -84,7 +89,7 @@ uv run printsim belt-identify examples/voron_trident_300.yaml --axis X -p 0.5,0.
 # Run pymoo NSGA-II multi-objective Pareto optimization (Cost vs Safe Accel vs Nozzle Flex)
 uv run printsim pareto examples/voron_trident_300.yaml --pop 16 --gen 6
 
-# Run native 22-tool stdio MCP server for Claude Desktop, Cursor, Antigravity & Gemini CLI
+# Run native 23-tool stdio MCP server for Claude Desktop, Cursor, Antigravity & Gemini CLI
 uv run printsim mcp
 
 # Run autonomous 2-stage AI agent discovery & parametric bracket FEA demo

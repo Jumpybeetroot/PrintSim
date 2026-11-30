@@ -218,6 +218,7 @@ def test_calibrate_printer_against_adxl_contract_and_diagnostics() -> None:
         "spectral_correlation",
         "sample_count",
         "diagnostics",
+        "zv_readiness",
     }
     ax_x = d["axes"]["X"]
     assert set(ax_x.keys()) == expected_axis_keys

@@ -16,9 +16,10 @@ Three more things change what a recorded number means:
 - **A printer.cfg is not a measurement.** `[input_shaper]` holds what the owner typed in. That may
   be a hand-picked shaper, a tweaked frequency, or a run from before the last hardware change.
   The 22 printer.cfg axes in the suite score 9.2 % error against 6.3 % for Discord reports.
-- **The firmware changed its rule.** Klipper commit c339bb0c (2025-10-19) changed how each
-  shaper's frequency is fitted and which shaper is recommended. PrintSim reproduces the older
-  rule. Kalico fits a different list (smooth shapers plus MZV, EI and 2HUMP_EI; no plain ZV or
+- **The firmware changed its rule.** Klipper commit c339bb0c (authored 2025-10-19, on master 2025-11-21) changed how each
+  shaper's frequency is fitted and which shaper is recommended. PrintSim models both
+  (`kinematics.shaper_firmware`: `klipper_legacy`, `klipper`) and evaluates a row under the one
+  that made its pick when the row says so. Kalico fits a different list (smooth shapers plus MZV, EI and 2HUMP_EI; no plain ZV or
   3HUMP_EI). The firmware and the run date say which rule made the measured pick.
 - **Hardware defaults hide guesses.** A row that does not state the toolhead mass, belt tension or
   motor current inherits the base example's values, which may not be the real machine's.
@@ -32,7 +33,7 @@ Three more things change what a recorded number means:
    `shaketune_graph`. Not `discord_report`, `printer_cfg` or `community_consensus`.
 2. **Firmware and run date**: `firmware: {name: klipper|kalico, run_date: YYYY-MM-DD}`.
    Add `version` when known, and `pick_rule: pre_2025_10|post_2025_10` when a run after
-   2025-10-19 is known to be on one rule. If the owner edited `MAX_SHAPER_FREQ` in
+   2025-11-21 (c339bb0c on master) is known to be on one rule. If the owner edited `MAX_SHAPER_FREQ` in
    `shaper_calibrate.py` (stock 150 Hz), record it as `max_shaper_freq_hz`: fits pinned at that
    ceiling (149.8 Hz on a stock install) are the ceiling, not a measurement, and are not scored.
    A Shake&Tune run can add `tool: shaketune`.
@@ -71,9 +72,10 @@ Raw CSVs stay local in `data/touchstones/adxl_csvs/` (untracked).
   and per shaper in `fit_mape_by_shaper_pct`). Fits at the firmware's frequency ceiling are
   skipped and counted in `fits_capped_skipped`.
 - The raw peak, when recorded (`summary.gold.peak_mape_pct`).
-- Recommended-shaper agreement, split by the firmware rule (`summary.gold.type_agreement`). Only
-  the `klipper_pre_2025_10` group uses the same rule as PrintSim; read a mismatch in the other
-  groups as a firmware difference first. Shake&Tune graphs form their own `shaketune` group:
+- Recommended-shaper agreement, split by the firmware rule (`summary.gold.type_agreement`). Rows
+  whose rule is known (`klipper_pre_2025_10`, `klipper_post_2025_10`, `kalico`) are evaluated under
+  that rule (`PICK_RULE_SHAPER_FIRMWARE`), so those groups compare like with like; read a mismatch
+  in the other groups as a firmware difference first. Shake&Tune graphs form their own `shaketune` group:
   Shake&Tune shows its own "for performance" and "for low vibrations" picks, which are not
   Klipper's recommendation. Record the performance pick as `x_recommended`.
 

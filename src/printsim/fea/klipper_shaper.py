@@ -6,6 +6,9 @@ References & Prior Art:
 - Klipper firmware `klippy/extras/shaper_calibrate.py` (`_estimate_shaper`,
   `_get_shaper_smoothing`, `find_shaper_max_accel`, and Klipper's composite
   smoothing/vibration scoring function).
+- Klipper commit c339bb0c ("shaper_calibrate: Reworked best shaper recommendations", on master 2025-11-21)
+  and Kalico ``main`` ``klippy/extras/shaper_calibrate.py``: the three automatic-selection rules
+  reproduced by ``SHAPER_FIRMWARE_RULES``.
 - Monolith / Kalico community input-shaper benchmarks (`docs/monolith_discord_benchmarks.md`):
   frequency grid extended from Klipper's stock 150 Hz limit up to 220 Hz so high-stiffness
   AWD CoreXY builds (160–190+ Hz resonances) calibrate cleanly without clipping.
@@ -15,7 +18,8 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import lru_cache
 
 import numpy as np
 
@@ -64,6 +68,29 @@ SHAPER_VIBRATION_REDUCTION: float = 20.0  # Klipper shaper_defs.SHAPER_VIBRATION
 EI_SHAPER_VIB_TOL: float = _get_printdb_const(
     "references/dynamics/input-shaping-zv-mzv-ei", "ei_tolerable_vibration", 0.05
 )
+# Firmware whose SHAPER_CALIBRATE automatic pick is reproduced (``KinematicsSpec.shaper_firmware``):
+#   "klipper"        Klipper since c339bb0c (master 2025-11-21). Adds two steps to the walk below: a frequency
+#                    of the shaper being fitted replaces the leader when it has both less vibration and
+#                    less smoothing, and a ZV leader gives way to the first other shaper that leaves
+#                    10 % less vibration. On a clean single peak ZV leaves ~0.5 % and MZV 0 %, so this
+#                    rule almost never recommends ZV.
+#   "klipper_legacy" Klipper before that commit: a later shaper replaces the leader only when its score
+#                    is 20 % lower, or 5 % lower with 10 % less smoothing.
+#   "kalico"         Kalico main: frequency-weighted vibration estimate from the step response, its own
+#                    score and smoothing, thresholds 20 % / (3 % and 1 %), and no plain ZV in the
+#                    automatic list. Kalico's polynomial smoothers (smooth_*) are not modelled and are
+#                    left out of the pick.
+SHAPER_FIRMWARE_RULES: tuple[str, ...] = ("klipper", "klipper_legacy", "kalico")
+DEFAULT_SHAPER_FIRMWARE: str = "klipper"
+KALICO_AUTOTUNE_SHAPERS: tuple[str, ...] = ("MZV", "EI", "2HUMP_EI")
+KLIPPER_ZV_DEMOTION_RATIO: float = 1.1  # c339bb0c: other.vibrs * 1.1 < zv.vibrs replaces ZV
+# (score ratio, score ratio with smoothing, smoothing ratio) a challenger must beat to replace the leader
+_SELECTION_THRESHOLDS: dict[str, tuple[float, float, float]] = {
+    "klipper": (1.2, 1.05, 1.1),
+    "klipper_legacy": (1.2, 1.05, 1.1),
+    "kalico": (1.2, 1.03, 1.01),
+}
+KALICO_VIBRATION_THRESHOLD_DIVISOR: float = 33.3  # Kalico _estimate_remaining_vibrations
 NONE_SHAPER_ALLOWABLE_RINGING_MM: float = 0.0228  # ~22.8 um allowable unshaped ringing (0.9 / (2*pi)^2)
 MIN_FREQ_HZ: float = 5.0
 MAX_FREQ_HZ: float = 220.0
@@ -86,6 +113,12 @@ class ShaperCandidate:
     max_accel_mm_s2: float
     score: float
     attenuation_curve: np.ndarray
+    # Every frequency tried for this shaper, ascending: (freq_hz, vibration ratio, smoothing, score,
+    # attenuation, pulses). Current Klipper's selection walk looks through them; not serialized.
+    fit_rows: list = field(default_factory=list, repr=False, compare=False)
+    # Set when current Klipper's walk moved this shaper off its own best frequency (see
+    # ``_walk_shaper_selection``): the candidate ``fit_shaper`` itself chose. Not serialized.
+    own_fit: ShaperCandidate | None = field(default=None, repr=False, compare=False)
 
     def to_dict(self) -> dict:
         return {
@@ -117,6 +150,10 @@ class AxisShaperGraph:
     # Set when the automatic choice was near one of Klipper's thresholds: see
     # ``klipper_selection_close_call``. None when it was clear, or a shaper was chosen by hand.
     close_call: dict | None = None
+    # Firmware whose automatic pick ``recommended_shaper`` reproduces (``SHAPER_FIRMWARE_RULES``).
+    shaper_firmware: str = DEFAULT_SHAPER_FIRMWARE
+    # What stands between this graph and ZV: see ``printsim.fea.shaper_readiness.zv_readiness``.
+    zv_readiness: dict | None = None
 
     def to_dict(self) -> dict:
         data = {
@@ -131,6 +168,8 @@ class AxisShaperGraph:
             "recommended_max_accel_mm_s2": round(float(self.recommended_max_accel_mm_s2), 0),
             "candidates": [c.to_dict() for c in self.candidates],
             "close_call": self.close_call,
+            "shaper_firmware": self.shaper_firmware,
+            "zv_readiness": self.zv_readiness,
         }
         if self.step_response is not None:
             data["step_response"] = self.step_response
@@ -618,6 +657,135 @@ def find_shaper_max_accel(
     return float(round(lo / 100.0) * 100.0)
 
 
+def normalize_shaper_firmware(firmware: str | None) -> str:
+    """Canonical name of a firmware selection rule; ``None`` means ``DEFAULT_SHAPER_FIRMWARE``."""
+    if firmware is None:
+        return DEFAULT_SHAPER_FIRMWARE
+    key = str(firmware).strip().lower()
+    if key not in SHAPER_FIRMWARE_RULES:
+        raise ValueError(f"Unknown shaper_firmware {firmware!r}; expected one of {SHAPER_FIRMWARE_RULES}.")
+    return key
+
+
+def _kalico_step_response(t: np.ndarray, omega: np.ndarray, damping_ratio: float) -> np.ndarray:
+    """Unit-step response of a damped oscillator (Kalico ``shaper_calibrate.step_response``)."""
+    t = np.maximum(t, 0.0)
+    omega_col = omega[:, None]
+    damping = damping_ratio * omega_col
+    omega_d = omega_col * math.sqrt(1.0 - damping_ratio * damping_ratio)
+    phase = math.acos(damping_ratio)
+    return 1.0 - np.exp(-damping * t) * np.sin(omega_d * t + phase) * (1.0 / math.sin(phase))
+
+
+def _kalico_step_response_min_velocity(damping_ratio: float) -> float:
+    """Minimum normalized velocity of the unshaped step response (Kalico, closed form)."""
+    d2 = damping_ratio * damping_ratio
+    d_r = damping_ratio / math.sqrt(1.0 - d2)
+    t = 0.5 * math.atan2(2.0 * d2, (2.0 * d2 - 1.0) * d_r) + math.pi
+    phase = math.acos(damping_ratio)
+    return math.exp(-d_r * t) * (d_r * math.sin(t + phase) - math.cos(t + phase))
+
+
+def kalico_estimate_shaper(
+    shaper: tuple[np.ndarray, np.ndarray], test_damping_ratio: float, test_freqs: np.ndarray
+) -> np.ndarray:
+    """Kalico's residual-vibration estimate: worst backward velocity of the shaped step response.
+
+    Port of Kalico ``shaper_calibrate.estimate_shaper``: the step response of each test frequency is
+    sampled over the shaper plus two periods (1000 points), and the largest negative velocity is
+    divided by the unshaped one. 1.0 at and below 0 Hz.
+    """
+    amps = np.asarray(shaper[0], dtype=float)
+    times = np.asarray(shaper[1], dtype=float)
+    inv_d = 1.0 / float(np.sum(amps))
+    t_s = float(times[-1] - times[0])
+    freqs = np.asarray(test_freqs, dtype=float)
+    pos = freqs > 0.0
+    f_pos = freqs[pos]
+    t_start = float(times[0])
+    t_end = float(times[-1]) + 2.0 * np.maximum(1.0 / f_pos, t_s)
+    n_t = 1000
+    unity = np.linspace(0.0, 1.0, n_t)
+    time = (t_end[:, None] - t_start) * unity + t_start
+    dt = (time[:, -1] - time[:, 0]) / n_t
+    min_v = -_kalico_step_response_min_velocity(test_damping_ratio)
+    omega = 2.0 * math.pi * f_pos
+    response = np.zeros((omega.shape[0], n_t))
+    for a_i, t_i in zip(amps, times):
+        response += a_i * _kalico_step_response(time - t_i, omega, test_damping_ratio)
+    response *= inv_d
+    velocity = (response[:, 1:] - response[:, :-1]) / (omega * dt)[:, None]
+    res = np.ones(freqs.shape)
+    res[pos] = -velocity.min(axis=-1) / min_v
+    return res
+
+
+@lru_cache(maxsize=64)
+def _kalico_ratio_response(
+    name: str, damping_ratio: float, test_damping_ratios: tuple[float, ...]
+) -> tuple[np.ndarray, np.ndarray]:
+    """Kalico ``fit_shaper`` precomputation: the response of a 1 Hz shaper over f/f_shaper in [0, 10).
+
+    Pessimised over ``test_damping_ratios`` and interpolated per tried frequency, exactly as Kalico
+    does. Depends only on the ratio, so one call serves every frequency, axis and design.
+    """
+    shaper = get_shaper_pulses(name, 1.0, damping_ratio=damping_ratio)
+    ratios = np.arange(0.0, 10.0, 0.01)
+    vals = np.zeros_like(ratios)
+    for dr in test_damping_ratios:
+        vals = np.maximum(vals, kalico_estimate_shaper(shaper, float(dr), ratios))
+    ratios.setflags(write=False)
+    vals.setflags(write=False)
+    return ratios, vals
+
+
+def kalico_shaper_smoothing(
+    shaper: tuple[np.ndarray, np.ndarray], accel: float = 5000.0, scv: float = 5.0
+) -> float:
+    """Kalico ``_get_shaper_smoothing``: the 90-degree offset combines both sides of the centroid."""
+    amps = np.asarray(shaper[0], dtype=float)
+    times = np.asarray(shaper[1], dtype=float)
+    inv_d = 1.0 / float(np.sum(amps))
+    ts = float(np.sum(amps * times)) * inv_d
+    half = 0.5 * accel
+    dt = times - ts
+    after = times >= ts
+    off_90_x = float(np.sum(amps[after] * (scv + half * dt[after]) * dt[after]))
+    off_90_y = float(np.sum(amps[~after] * (scv - half * dt[~after]) * dt[~after]))
+    off_180 = inv_d * float(np.sum(amps * half * dt * dt))
+    return max(inv_d * math.sqrt(off_90_x * off_90_x + off_90_y * off_90_y), abs(off_180))
+
+
+def kalico_shaper_max_accel(
+    shaper: tuple[np.ndarray, np.ndarray],
+    scv: float = 5.0,
+    target_smoothing: float = DEFAULT_TARGET_SMOOTHING,
+) -> float:
+    """Kalico ``find_max_accel`` on its own smoothing, rounded to the nearest 100 mm/s^2."""
+    times = np.asarray(shaper[1], dtype=float)
+    if times.size <= 1 or np.allclose(times, times[0]):
+        return 0.0
+    if kalico_shaper_smoothing(shaper, 100.0, scv) > target_smoothing:
+        return 0.0
+    lo, hi = 100.0, 10000.0
+    while kalico_shaper_smoothing(shaper, hi, scv) <= target_smoothing and hi < 1e7:
+        hi *= 2.0
+    for _ in range(40):
+        mid = 0.5 * (lo + hi)
+        if kalico_shaper_smoothing(shaper, mid, scv) <= target_smoothing:
+            lo = mid
+        else:
+            hi = mid
+    return float(round(lo / 100.0) * 100.0)
+
+
+def shaper_max_accel_for_firmware(shaper: tuple[np.ndarray, np.ndarray], scv: float, firmware: str) -> float:
+    """Recommended max accel the given firmware prints for a fitted shaper (its own smoothing)."""
+    if firmware == "kalico":
+        return kalico_shaper_max_accel(shaper, scv=scv)
+    return find_shaper_max_accel(shaper, scv=scv, target_smoothing=DEFAULT_TARGET_SMOOTHING)
+
+
 def _mobility_psd(freqs_hz: np.ndarray, f_mode_hz: float, zeta: float) -> np.ndarray:
     """Normalized 2nd-order velocity-mobility resonance PSD peaking at 1.0 at `f_mode_hz`."""
     r = freqs_hz / max(f_mode_hz, 1.0)
@@ -834,7 +1002,11 @@ def _shaper_candidate_freqs(name: str, center_f: float, step_hz: float = 1.25) -
 
 
 def _select_klipper_best_shaper(candidates: Sequence[ShaperCandidate]) -> ShaperCandidate:
-    """Select best shaper across candidates using exact Klipper `find_best_shaper` tradeoffs."""
+    """Klipper's ``find_best_shaper`` before c339bb0c (``klipper_legacy``).
+
+    A later shaper replaces the leader when its score is 20 % lower, or 5 % lower with 10 % less
+    smoothing. ``select_best_shaper`` covers every rule in ``SHAPER_FIRMWARE_RULES``.
+    """
     if not candidates:
         raise ValueError("candidates must be non-empty.")
     best = candidates[0]
@@ -856,55 +1028,146 @@ def _select_klipper_best_shaper(candidates: Sequence[ShaperCandidate]) -> Shaper
 CLOSE_CALL_MARGIN = 0.15
 
 
-def _challenge_strength(best: ShaperCandidate, challenger: ShaperCandidate) -> float:
-    """How strongly ``challenger`` beats ``best`` under Klipper's rule; it replaces ``best`` above 1.
+def _challenge_strength(
+    best: ShaperCandidate,
+    challenger: ShaperCandidate,
+    thresholds: tuple[float, float, float] = _SELECTION_THRESHOLDS["klipper_legacy"],
+) -> float:
+    """How strongly ``challenger`` beats ``best`` under the score rule; it replaces ``best`` above 1.
 
-    The rule (``_select_klipper_best_shaper``) replaces ``best`` when the challenger's score is 20 %
-    lower, or 5 % lower with 10 % less smoothing. Each condition is written as a ratio that crosses 1
-    at its threshold; the second needs both of its ratios above 1, so it counts as their minimum.
+    The rule replaces ``best`` when the challenger's score is ``thresholds[0]`` times lower, or
+    ``thresholds[1]`` times lower with ``thresholds[2]`` times less smoothing (Klipper 1.2 / 1.05 /
+    1.1, Kalico 1.2 / 1.03 / 1.01). Each condition is written as a ratio that crosses 1 at its
+    threshold; the second needs both of its ratios above 1, so it counts as their minimum.
     """
+    score_t, score_sm_t, sm_t = thresholds
     if challenger.score <= 0.0:
         return float("inf")
-    by_score = best.score / (challenger.score * 1.2)
+    by_score = best.score / (challenger.score * score_t)
     by_score_and_smoothing = min(
-        best.score / (challenger.score * 1.05),
-        best.smoothing / (challenger.smoothing * 1.1) if challenger.smoothing > 0.0 else float("inf"),
+        best.score / (challenger.score * score_sm_t),
+        best.smoothing / (challenger.smoothing * sm_t) if challenger.smoothing > 0.0 else float("inf"),
     )
     return max(by_score, by_score_and_smoothing)
 
 
-def klipper_selection_close_call(
-    candidates: Sequence[ShaperCandidate], margin: float = CLOSE_CALL_MARGIN
-) -> dict | None:
-    """The comparison that came closest to changing Klipper's choice, if it was within ``margin``.
+def _zv_demotion_strength(zv: ShaperCandidate, other: ShaperCandidate) -> float:
+    """Above 1 when current Klipper hands the recommendation from ZV to ``other``.
 
-    Klipper walks the shapers in order (ZV, MZV, EI, ...) and lets each one replace the current best
-    only past a fixed threshold. This replays that walk and looks at every comparison the final
-    choice took part in: the shaper it displaced, and the later ones that failed to displace it.
-    The closest of those is returned when it was within ``margin`` of its threshold:
-
-    * ``relation`` ``"displaced"``: the other shaper was leading and lost by ``margin_pct``;
-    * ``relation`` ``"held_off"``: the other shaper fell ``margin_pct`` short of taking over.
-
-    ``other_*`` describe that other shaper, so a reader can see what the recommendation would have
-    been on the other side of the threshold.
+    c339bb0c: ``other.vibrs * 1.1 < zv.vibrs``. Written as ``zv / (1.1 * other)`` so it crosses 1 at
+    the threshold, like ``_challenge_strength``.
     """
-    if len(candidates) < 2:
-        return None
-    best = candidates[0]
-    decisions: list[tuple[ShaperCandidate, ShaperCandidate, float, str]] = []  # (winner, loser, closeness, relation)
-    for challenger in candidates[1:]:
-        strength = _challenge_strength(best, challenger)
-        if strength > 1.0:
-            decisions.append((challenger, best, strength - 1.0, "displaced"))
-            best = challenger
+    if other.vibrations_pct <= 0.0:
+        return float("inf") if zv.vibrations_pct > 0.0 else 0.0
+    return zv.vibrations_pct / (other.vibrations_pct * KLIPPER_ZV_DEMOTION_RATIO)
+
+
+def _candidate_from_row(name: str, row: tuple, scv: float, firmware: str, rows: list) -> ShaperCandidate:
+    freq, vib_ratio, smoothing, score, attenuation, pulses = row
+    return ShaperCandidate(
+        name=name,
+        freq_hz=float(freq),
+        vibrations_pct=float(vib_ratio) * 100.0,
+        smoothing=float(smoothing),
+        max_accel_mm_s2=shaper_max_accel_for_firmware(pulses, scv, firmware),
+        score=float(score),
+        attenuation_curve=attenuation,
+        fit_rows=rows,
+    )
+
+
+KLIPPER_TEST_FREQ_STEP_HZ: float = 0.2  # fit_shaper's default frequency step
+
+
+def _row_beats(row: tuple, leader: ShaperCandidate) -> bool:
+    """A fitted frequency with both less vibration and less smoothing than ``leader`` (c339bb0c)."""
+    return row[1] * 100.0 < leader.vibrations_pct and row[2] < leader.smoothing
+
+
+def _walk_shaper_selection(
+    candidates: Sequence[ShaperCandidate],
+    firmware: str,
+    scv: float = 5.0,
+    refine: Callable[[str, float, float], list] | None = None,
+) -> tuple[ShaperCandidate, list[tuple], list[ShaperCandidate]]:
+    """Replay ``firmware``'s ``find_best_shaper`` over ``candidates`` (in ZV, MZV, EI, ... order).
+
+    Returns the pick, every threshold comparison as ``(winner, loser, closeness, relation, test)``,
+    and the candidates as the firmware reports them (current Klipper can move a shaper to another of
+    its frequencies). Kalico only considers ``KALICO_AUTOTUNE_SHAPERS``; the others pass through.
+
+    ``refine(name, f_lo, f_hi)`` returns that shaper's rows on Klipper's 0.2 Hz step over
+    ``(f_lo, f_hi]``. Current Klipper hands the lead to the first frequency that beats the leader on
+    both vibration and smoothing; the fitted rows are 1.25 Hz apart away from the shaper's own optimum,
+    so without it the hand-over point (and the recommended acceleration) jumps between rows.
+    """
+    if not candidates:
+        raise ValueError("candidates must be non-empty.")
+    firmware = normalize_shaper_firmware(firmware)
+    thresholds = _SELECTION_THRESHOLDS[firmware]
+    pool = KALICO_AUTOTUNE_SHAPERS if firmware == "kalico" else None
+    if pool is not None and not any(c.name in pool for c in candidates):
+        pool = None  # a restricted fit without Kalico's shapers: compare what is there
+    best: ShaperCandidate | None = None
+    decisions: list[tuple] = []
+    reported: list[ShaperCandidate] = []
+    for cand in candidates:
+        if pool is not None and cand.name not in pool:
+            reported.append(cand)
+            continue
+        shaper = cand
+        if best is None:
+            best = shaper
         else:
-            decisions.append((best, challenger, 1.0 - strength, "held_off"))
-    assert best is _select_klipper_best_shaper(candidates)
+            strength = _challenge_strength(best, shaper, thresholds)
+            if strength > 1.0:
+                decisions.append((shaper, best, strength - 1.0, "displaced", "score"))
+                best = shaper
+            else:
+                decisions.append((best, shaper, 1.0 - strength, "held_off", "score"))
+        if firmware == "klipper":
+            # c339bb0c: any frequency of this shaper with less vibration and less smoothing than the
+            # leader takes over (Klipper walks them from low to high frequency).
+            rows = cand.fit_rows
+            for idx, row in enumerate(rows):
+                if not _row_beats(row, best):
+                    continue
+                chain = [row]
+                if refine is not None and idx > 0:
+                    chain = list(refine(cand.name, float(rows[idx - 1][0]), float(row[0]))) + [row]
+                for r in chain:
+                    if _row_beats(r, best):
+                        best = shaper = _candidate_from_row(cand.name, r, scv, firmware, cand.fit_rows)
+                        shaper.own_fit = cand
+        reported.append(shaper)
+    assert best is not None
+    if firmware == "klipper" and best.name == "ZV":
+        for other in reported:
+            if other.name == "ZV" or (pool is not None and other.name not in pool):
+                continue
+            strength = _zv_demotion_strength(best, other)
+            if strength > 1.0:
+                decisions.append((other, best, strength - 1.0, "displaced", "zv_vibration"))
+                best = other
+                break
+            decisions.append((best, other, 1.0 - strength, "held_off", "zv_vibration"))
+    return best, decisions, reported
+
+
+def select_best_shaper(
+    candidates: Sequence[ShaperCandidate], firmware: str | None = None, scv: float = 5.0
+) -> ShaperCandidate:
+    """The shaper ``firmware``'s SHAPER_CALIBRATE recommends from ``candidates``."""
+    return _walk_shaper_selection(candidates, normalize_shaper_firmware(firmware), scv=scv)[0]
+
+
+def _close_call_from_decisions(
+    best: ShaperCandidate, decisions: Sequence[tuple], margin: float = CLOSE_CALL_MARGIN
+) -> dict | None:
     involving = [d for d in decisions if d[0] is best]
     if not involving:
         return None
-    _, other, closeness, relation = min(involving, key=lambda d: d[2])
+    _, other, closeness, relation, test = min(involving, key=lambda d: d[2])
     if closeness > margin:
         return None
     return {
@@ -916,7 +1179,60 @@ def klipper_selection_close_call(
         "other_vibrations_pct": round(float(other.vibrations_pct), 2),
         "relation": relation,
         "margin_pct": round(100.0 * float(closeness), 1),
+        "test": test,
     }
+
+
+def klipper_selection_close_call(
+    candidates: Sequence[ShaperCandidate],
+    margin: float = CLOSE_CALL_MARGIN,
+    firmware: str = "klipper_legacy",
+    scv: float = 5.0,
+) -> dict | None:
+    """The comparison that came closest to changing the firmware's choice, if within ``margin``.
+
+    The firmware walks the shapers in order (ZV, MZV, EI, ...) and lets each one replace the current
+    best only past a fixed threshold. This replays that walk (``_walk_shaper_selection``) and looks at
+    every comparison the final choice took part in: the shaper it displaced, and the later ones that
+    failed to displace it. The closest of those is returned when it was within ``margin`` of its
+    threshold:
+
+    * ``relation`` ``"displaced"``: the other shaper was leading and lost by ``margin_pct``;
+    * ``relation`` ``"held_off"``: the other shaper fell ``margin_pct`` short of taking over.
+
+    ``test`` says which threshold: ``"score"`` (the score / smoothing rule) or ``"zv_vibration"``
+    (current Klipper's ZV hand-over). ``other_*`` describe that other shaper, so a reader can see
+    what the recommendation would have been on the other side of the threshold. A replacement by
+    another frequency of the same shaper (current Klipper) has no threshold and is not a close call.
+    """
+    if len(candidates) < 2:
+        return None
+    best, decisions, _ = _walk_shaper_selection(candidates, firmware, scv=scv)
+    if firmware == "klipper_legacy":
+        assert best is _select_klipper_best_shaper(candidates)
+    return _close_call_from_decisions(best, decisions, margin)
+
+
+def _pick_row_within_shaper(rows: list, shaper_firmware: str) -> tuple:
+    """``fit_shaper``'s frequency choice among ``rows`` (ascending): the lowest score near the least vibration.
+
+    The firmware sweeps from the top frequency down and keeps the first least-vibration row, then
+    takes the lowest-score row within ``1.1x`` of it (current Klipper adds ``+0.0005``; Kalico allows
+    ``1.2x`` or ``+0.0075``).
+    """
+    best_vib_row = min(rows, key=lambda r: (r[1], -r[0]))
+    best_v = best_vib_row[1]
+    selected = best_vib_row
+    for res in reversed(rows):
+        if shaper_firmware == "kalico":
+            near_best = res[1] < best_v * 1.2 or res[1] < best_v + 0.0075
+        elif shaper_firmware == "klipper":
+            near_best = res[1] < best_v * 1.1 + 0.0005
+        else:
+            near_best = res[1] < best_v * 1.1
+        if near_best and res[3] < selected[3]:
+            selected = res
+    return selected
 
 
 def _fit_single_shaper(
@@ -932,8 +1248,17 @@ def _fit_single_shaper(
     test_damping_ratios: Sequence[float] = TEST_DAMPING_RATIOS,
     skip_fine: bool = False,
     freq_spread: float | None = None,
+    shaper_firmware: str = "klipper",
+    ref_psd: np.ndarray | None = None,
 ) -> ShaperCandidate:
-    """Fit optimal shaper frequency using Klipper `fit_shaper` damping pessimisation & rules.
+    """Fit one shaper's frequency the way ``shaper_firmware``'s ``fit_shaper`` does.
+
+    Klipper (both rules): vibrations pessimised over the test damping ratios against the flat
+    ``vibr_threshold``, score ``s * (v^1.5 + 0.2 v + 0.01)``; the chosen frequency is the lowest-score
+    one within ``1.1x`` of the least vibration (current Klipper also allows ``+0.0005``). Kalico: the
+    step-response estimate, a threshold rising with frequency (``max(P/f) * (f + 5) / 33.3``) and
+    ``f^2``-weighted sums (``ref_psd`` sets the reference when the PSD is not normalised), score
+    ``s * (2 v^1.5 + 0.2 v + 0.001 + 0.002 s)``, chosen within ``1.2x`` or ``+0.0075``.
 
     Smoothing and max accel are scored on the kernel sent to the motor for every shaper. The
     inverse-model smoothers used to be scored on the narrower kernel the toolhead follows; that is
@@ -948,6 +1273,7 @@ def _fit_single_shaper(
     if freq_spread is None:
         freq_spread = INVERSE_MODEL_FREQ_SPREAD if name.strip().upper() in INVERSE_MODEL_SHAPER_NAMES else 0.0
     spread_shifts = freq_spread_shifts(freq_spread)
+    is_kalico = shaper_firmware == "kalico"
     test_drs = np.asarray(
         tuple(float(dr) for dr in test_damping_ratios) if test_damping_ratios else TEST_DAMPING_RATIOS,
         dtype=float,
@@ -955,10 +1281,24 @@ def _fit_single_shaper(
     omega = 2.0 * math.pi * freqs_hz
     damping_mat = test_drs[:, None] * omega[None, :]  # (N_dr, F)
     omega_d_mat = np.sqrt(1.0 - test_drs[:, None] ** 2) * omega[None, :]  # (N_dr, F)
+    if is_kalico:
+        kal_ref = np.asarray(raw_psd if ref_psd is None else ref_psd, dtype=float)
+        f_pos = freqs_hz > 0.0
+        kal_slope = float(np.max(kal_ref[f_pos] / freqs_hz[f_pos])) if np.any(f_pos) else 0.0
+        kal_thr = kal_slope * (freqs_hz + MIN_FREQ_HZ) * (1.0 / KALICO_VIBRATION_THRESHOLD_DIVISOR)
+        kal_f2 = freqs_hz * freqs_hz
+        kal_all = max(float(np.sum(kal_ref * kal_f2)), 1e-12)
+        kal_ratios, kal_resp = _kalico_ratio_response(
+            name.strip().upper(), float(damping_ratio), tuple(float(dr) for dr in test_drs)
+        )
     evaluated: dict[
         float, tuple[float, float, float, float, np.ndarray, tuple[np.ndarray, np.ndarray]]
     ] = {}
     seen_fcs: set[float] = set()
+
+    def _kalico_vibs(vals: np.ndarray) -> np.ndarray:
+        rem = np.sum(np.maximum(vals * raw_psd[None, :] - kal_thr[None, :], 0.0) * kal_f2, axis=1)
+        return rem / kal_all
 
     def _eval_grid(grid: np.ndarray) -> None:
         new_fcs: list[float] = []
@@ -977,51 +1317,71 @@ def _fit_single_shaper(
         times_batch = np.asarray([s[1] for s in shapers], dtype=float)  # (M, P)
         inv_d = 1.0 / np.sum(amps_batch, axis=1, keepdims=True)
         w_batch = amps_batch * inv_d  # (M, P)
-        dt_tail = times_batch[:, -1:] - times_batch  # (M, P)
 
-        # Vectorized evaluation across (M, N_dr, F, P)
-        decay = w_batch[:, None, None, :] * np.exp(
-            -damping_mat[None, :, :, None] * dt_tail[:, None, None, :]
-        )
-        phase = omega_d_mat[None, :, :, None] * times_batch[:, None, None, :]
-        s_sum = np.sum(decay * np.sin(phase), axis=3)
-        c_sum = np.sum(decay * np.cos(phase), axis=3)
-        vals_all = np.sqrt(s_sum * s_sum + c_sum * c_sum)  # (M, N_dr, F)
+        if is_kalico:
+            shaper_vals_all = np.asarray(
+                [np.interp(freqs_hz, kal_ratios * fc_f, kal_resp) for fc_f in new_fcs], dtype=float
+            )  # (M, F)
+            max_vib_ratios = _kalico_vibs(shaper_vals_all)
+            for shift in spread_shifts:
+                if shift == 0.0:
+                    continue
+                # Kalico: a resonance moved to f * (1 + shift) meets the response at the shifted frequency
+                vals_shift = np.asarray(
+                    [np.interp(freqs_hz * (1.0 + shift), kal_ratios * fc_f, kal_resp) for fc_f in new_fcs],
+                    dtype=float,
+                )
+                max_vib_ratios = np.maximum(max_vib_ratios, _kalico_vibs(vals_shift))
+            smoothings = np.asarray([kalico_shaper_smoothing(sh, scv=scv) for sh in shapers], dtype=float)
+        else:
+            dt_tail = times_batch[:, -1:] - times_batch  # (M, P)
 
-        rem_vibs = np.sum(np.maximum(vals_all * raw_psd[None, None, :] - vibr_threshold, 0.0), axis=2)
-        max_vib_ratios = np.max(rem_vibs / all_vibrations, axis=1)  # (M,)
-        shaper_vals_all = np.max(vals_all, axis=1)  # (M, F)
-
-        # A resonance that moves from f to f * (1 + shift) meets the shaper response at the shifted
-        # frequency; keep the worst case over the spread (the displayed curve stays unshifted).
-        for shift in spread_shifts:
-            if shift == 0.0:
-                continue
-            scale = 1.0 + shift
-            decay_s = w_batch[:, None, None, :] * np.exp(
-                -(scale * damping_mat)[None, :, :, None] * dt_tail[:, None, None, :]
+            # Vectorized evaluation across (M, N_dr, F, P)
+            decay = w_batch[:, None, None, :] * np.exp(
+                -damping_mat[None, :, :, None] * dt_tail[:, None, None, :]
             )
-            phase_s = (scale * omega_d_mat)[None, :, :, None] * times_batch[:, None, None, :]
-            s_shift = np.sum(decay_s * np.sin(phase_s), axis=3)
-            c_shift = np.sum(decay_s * np.cos(phase_s), axis=3)
-            vals_shift = np.sqrt(s_shift * s_shift + c_shift * c_shift)
-            rem_shift = np.sum(
-                np.maximum(vals_shift * raw_psd[None, None, :] - vibr_threshold, 0.0), axis=2
-            )
-            max_vib_ratios = np.maximum(max_vib_ratios, np.max(rem_shift / all_vibrations, axis=1))
+            phase = omega_d_mat[None, :, :, None] * times_batch[:, None, None, :]
+            s_sum = np.sum(decay * np.sin(phase), axis=3)
+            c_sum = np.sum(decay * np.cos(phase), axis=3)
+            vals_all = np.sqrt(s_sum * s_sum + c_sum * c_sum)  # (M, N_dr, F)
 
-        sm_w = w_batch
-        sm_times = times_batch
-        ts = np.sum(sm_w * sm_times, axis=1, keepdims=True)  # (M, 1)
-        dt_pos = np.maximum(sm_times - ts, 0.0)
-        offset_90 = math.sqrt(2.0) * np.sum(sm_w * (scv + 2500.0 * dt_pos) * dt_pos, axis=1)
-        offset_180 = 2500.0 * np.sum(sm_w * ((sm_times - ts) ** 2), axis=1)
-        smoothings = np.maximum(offset_90, offset_180)
+            rem_vibs = np.sum(np.maximum(vals_all * raw_psd[None, None, :] - vibr_threshold, 0.0), axis=2)
+            max_vib_ratios = np.max(rem_vibs / all_vibrations, axis=1)  # (M,)
+            shaper_vals_all = np.max(vals_all, axis=1)  # (M, F)
+
+            # A resonance that moves from f to f * (1 + shift) meets the shaper response at the shifted
+            # frequency; keep the worst case over the spread (the displayed curve stays unshifted).
+            for shift in spread_shifts:
+                if shift == 0.0:
+                    continue
+                scale = 1.0 + shift
+                decay_s = w_batch[:, None, None, :] * np.exp(
+                    -(scale * damping_mat)[None, :, :, None] * dt_tail[:, None, None, :]
+                )
+                phase_s = (scale * omega_d_mat)[None, :, :, None] * times_batch[:, None, None, :]
+                s_shift = np.sum(decay_s * np.sin(phase_s), axis=3)
+                c_shift = np.sum(decay_s * np.cos(phase_s), axis=3)
+                vals_shift = np.sqrt(s_shift * s_shift + c_shift * c_shift)
+                rem_shift = np.sum(
+                    np.maximum(vals_shift * raw_psd[None, None, :] - vibr_threshold, 0.0), axis=2
+                )
+                max_vib_ratios = np.maximum(max_vib_ratios, np.max(rem_shift / all_vibrations, axis=1))
+
+            sm_w = w_batch
+            sm_times = times_batch
+            ts = np.sum(sm_w * sm_times, axis=1, keepdims=True)  # (M, 1)
+            dt_pos = np.maximum(sm_times - ts, 0.0)
+            offset_90 = math.sqrt(2.0) * np.sum(sm_w * (scv + 2500.0 * dt_pos) * dt_pos, axis=1)
+            offset_180 = 2500.0 * np.sum(sm_w * ((sm_times - ts) ** 2), axis=1)
+            smoothings = np.maximum(offset_90, offset_180)
 
         vr_eff = max_vib_ratios.copy()
         if soft_tiebreak_weight > 0.0:
             vr_eff += soft_tiebreak_weight * np.sum(shaper_vals_all * raw_psd[None, :], axis=1) / all_vibrations
-        scores = smoothings * (vr_eff ** 1.5 + vr_eff * 0.2 + 0.01)
+        if is_kalico:
+            scores = smoothings * (2.0 * vr_eff**1.5 + vr_eff * 0.2 + 0.001 + smoothings * 0.002)
+        else:
+            scores = smoothings * (vr_eff ** 1.5 + vr_eff * 0.2 + 0.01)
 
         for idx, fc_f in enumerate(new_fcs):
             evaluated[fc_f] = (
@@ -1036,12 +1396,7 @@ def _fit_single_shaper(
     def _pick_within_shaper(
         rows: list[tuple[float, float, float, float, np.ndarray, tuple[np.ndarray, np.ndarray]]],
     ) -> tuple[float, float, float, float, np.ndarray, tuple[np.ndarray, np.ndarray]]:
-        best_vib_row = min(rows, key=lambda r: r[1])
-        selected = best_vib_row
-        for res in reversed(rows):
-            if res[1] < best_vib_row[1] * 1.1 + 0.0005 and res[3] < selected[3]:
-                selected = res
-        return selected
+        return _pick_row_within_shaper(rows, shaper_firmware)
 
     # Stage 1: coarse sweep across [lo_f, hi_f]
     _eval_grid(candidate_freqs)
@@ -1066,7 +1421,7 @@ def _fit_single_shaper(
     best_freq, best_vib_ratio, best_smoothing, best_score, best_attenuation, best_shaper = (
         _pick_within_shaper(all_rows)
     )
-    max_accel = find_shaper_max_accel(best_shaper, scv=scv, target_smoothing=DEFAULT_TARGET_SMOOTHING)
+    max_accel = shaper_max_accel_for_firmware(best_shaper, scv, shaper_firmware)
     return ShaperCandidate(
         name=name,
         freq_hz=best_freq,
@@ -1075,6 +1430,7 @@ def _fit_single_shaper(
         max_accel_mm_s2=max_accel,
         score=best_score,
         attenuation_curve=best_attenuation,
+        fit_rows=all_rows,
     )
 
 
@@ -1239,12 +1595,20 @@ def calibrate_axis_shapers(
     include_step_response: bool = True,
     fast_diagnostic: bool = False,
     inverse_model_freq_spread: float | None = None,
+    shaper_firmware: str | None = None,
+    ref_raw_psd: np.ndarray | None = None,
+    include_zv_readiness: bool = True,
 ) -> AxisShaperGraph:
     """Run full Klipper `shaper_calibrate` optimization over `[5, 220] Hz` for one axis.
 
     `inverse_model_freq_spread` overrides the +/- belt-frequency spread the inverse-model smoothers
     (`INVERSE_MODEL_SHAPER_NAMES`) are scored over; `None` uses `INVERSE_MODEL_FREQ_SPREAD`.
+    ``shaper_firmware`` (``SHAPER_FIRMWARE_RULES``, default ``DEFAULT_SHAPER_FIRMWARE``) picks whose
+    fitting and automatic selection to reproduce. ``ref_raw_psd`` is the reference PSD for Kalico's
+    frequency-weighted threshold when ``normalize_psd`` is False. ``include_zv_readiness`` attaches
+    ``zv_readiness`` (skipped with ``fast_diagnostic``).
     """
+    firmware = normalize_shaper_firmware(shaper_firmware)
     psd_zeta = 0.055 if psd_damping_ratio is None else float(psd_damping_ratio)
     psd_zeta_sec = psd_zeta if psd_damping_secondary is None else float(psd_damping_secondary)
     if raw_psd is None:
@@ -1310,7 +1674,7 @@ def calibrate_axis_shapers(
     cand_step = 2.5 if fast_diagnostic else 1.25
     eff_test_drs = (float(damping_ratio),) if fast_diagnostic else test_damping_ratios
 
-    candidates = [
+    fitted = [
         _fit_single_shaper(
             name=name,
             freqs_hz=freqs,
@@ -1323,15 +1687,40 @@ def calibrate_axis_shapers(
             soft_tiebreak_weight=tie_w,
             test_damping_ratios=eff_test_drs,
             skip_fine=fast_diagnostic,
+            shaper_firmware=firmware,
+            ref_psd=ref_raw_psd,
         )
         for name in eval_names
     ]
+    candidates = list(fitted)
 
     choice_norm = shaper_choice.strip().upper()
     close_call: dict | None = None
     if choice_norm == "AUTO":
-        selected = _select_klipper_best_shaper(candidates)
-        close_call = klipper_selection_close_call(candidates)
+        def _refine(name: str, f_lo: float, f_hi: float) -> list:
+            grid = np.arange(f_lo + KLIPPER_TEST_FREQ_STEP_HZ, f_hi, KLIPPER_TEST_FREQ_STEP_HZ)
+            if grid.size == 0:
+                return []
+            return _fit_single_shaper(
+                name=name,
+                freqs_hz=freqs,
+                raw_psd=psd,
+                candidate_freqs=grid,
+                vibr_threshold=vibr_threshold,
+                all_vibrations=all_vibrations,
+                scv=scv,
+                damping_ratio=damping_ratio,
+                soft_tiebreak_weight=tie_w,
+                test_damping_ratios=eff_test_drs,
+                skip_fine=True,
+                shaper_firmware=firmware,
+                ref_psd=ref_raw_psd,
+            ).fit_rows
+
+        selected, decisions, candidates = _walk_shaper_selection(
+            candidates, firmware, scv=scv, refine=None if fast_diagnostic else _refine
+        )
+        close_call = _close_call_from_decisions(selected, decisions)
         shaped_psd = psd * selected.attenuation_curve
         rec_name = selected.name
         rec_freq = selected.freq_hz
@@ -1357,6 +1746,8 @@ def calibrate_axis_shapers(
                 soft_tiebreak_weight=tie_w,
                 test_damping_ratios=eff_test_drs,
                 skip_fine=fast_diagnostic,
+                shaper_firmware=firmware,
+                ref_psd=ref_raw_psd,
                 freq_spread=(inverse_model_freq_spread if choice_norm in INVERSE_MODEL_SHAPER_NAMES else None),
             )
         if matched is None:
@@ -1378,7 +1769,7 @@ def calibrate_axis_shapers(
         else None
     )
 
-    return AxisShaperGraph(
+    graph = AxisShaperGraph(
         axis=axis.upper(),
         freqs_hz=freqs,
         raw_psd=psd,
@@ -1391,4 +1782,20 @@ def calibrate_axis_shapers(
         candidates=candidates,
         step_response=step_response,
         close_call=close_call,
+        shaper_firmware=firmware,
     )
+    if include_zv_readiness and not fast_diagnostic:
+        from printsim.fea.shaper_readiness import zv_readiness
+
+        graph.zv_readiness = zv_readiness(
+            freqs,
+            psd,
+            firmware=firmware,
+            scv=scv,
+            damping_ratio=damping_ratio,
+            main_damping_ratio=measured_zeta,
+            axis=axis,
+            firmware_pick=next((c for c in candidates if c.name == rec_name), None) if choice_norm == "AUTO" else None,
+            klipper_fits=fitted if (normalize_psd and firmware != "kalico" and not tie_w) else None,
+        )
+    return graph

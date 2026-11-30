@@ -455,6 +455,9 @@ export type InputShaperType =
   | "smooth_flatness_zvd"
   | "smooth_flatness_ei";
 
+/** Whose SHAPER_CALIBRATE automatic shaper pick is reproduced (`kinematics.shaper_firmware`). */
+export type ShaperFirmwareType = "klipper" | "klipper_legacy" | "kalico";
+
 export type AwdSyncMode = "none" | "torque_mirror" | "position_equalizer";
 
 export interface BedMountCatalogItem {
@@ -1169,6 +1172,7 @@ export interface PrinterSpecData {
     max_z_accel_mm_s2: number;
     square_corner_velocity_mm_s: number;
     input_shaper: InputShaperType;
+    shaper_firmware?: ShaperFirmwareType;
     drive_type?: DriveType;
     servo_vel_bw_hz?: number;
     servo_pos_bw_hz?: number;
@@ -1683,6 +1687,10 @@ export interface AxisShaperGraph {
   step_response?: StepResponseData;
   /** Set when the automatic choice was near one of Klipper's selection thresholds. */
   close_call?: ShaperCloseCall | null;
+  /** Firmware whose automatic pick `recommended_shaper` reproduces. */
+  shaper_firmware?: string;
+  /** How clean this axis's graph is for ZV, and what to try. */
+  zv_readiness?: ZvReadiness | null;
 }
 
 /** The comparison that came closest to changing Klipper's shaper choice on one axis. */
@@ -1696,6 +1704,70 @@ export interface ShaperCloseCall {
   /** "displaced": the other shaper was leading and lost; "held_off": it fell short of taking over. */
   relation: "displaced" | "held_off";
   margin_pct: number;
+  /** "score": the score / smoothing rule; "zv_vibration": current Klipper hands ZV over when another shaper leaves 10 % less vibration. */
+  test?: "score" | "zv_vibration";
+}
+
+export type ZvReadinessStatus = "ready" | "close" | "not_ready" | "no_signal";
+
+export interface ZvReadinessPick {
+  shaper: string;
+  freq_hz: number;
+  vibrations_pct: number;
+  max_accel_mm_s2: number;
+}
+
+export interface ZvReadinessShaperFit {
+  freq_hz: number;
+  vibrations_pct: number;
+  max_accel_mm_s2: number;
+}
+
+export interface ZvReadinessMainPeak {
+  freq_hz: number;
+  damping_ratio: number;
+  damping_limit: number;
+  too_wide: boolean;
+  zv_leftover_share_pct: number;
+}
+
+export interface ZvReadinessPeak {
+  freq_hz: number;
+  height_pct: number;
+  freq_ratio: number;
+  kind: "near" | "zv_weak_band" | "low" | "high";
+  zv_leftover_share_pct: number;
+  zv_wins_without?: boolean;
+  mzv_margin_without_pct?: number | null;
+}
+
+export interface ZvReadinessAction {
+  target: string;
+  freq_hz: number | null;
+  share_pct: number | null;
+  cause: string;
+  try: string;
+}
+
+/** What stands between one axis's resonance graph and ZV (`printsim.fea.shaper_readiness`). */
+export interface ZvReadiness {
+  status: ZvReadinessStatus;
+  summary: string;
+  firmware: string;
+  /** What this firmware does with the result. Absent when there is no signal. */
+  firmware_note?: string;
+  legacy_pick?: string | null;
+  firmware_pick?: ZvReadinessPick | null;
+  zv?: ZvReadinessShaperFit | null;
+  mzv?: ZvReadinessShaperFit | null;
+  accel_gain_pct?: number | null;
+  mzv_margin_pct?: number | null;
+  main_peak?: ZvReadinessMainPeak | null;
+  peaks?: ZvReadinessPeak[];
+  only_main_peak?: { zv_wins: boolean; mzv_margin_pct: number | null } | null;
+  floor_share_pct?: number | null;
+  /** Ordered, most important first. Absent when there is no signal. */
+  actions?: ZvReadinessAction[];
 }
 
 export interface ParetoPointData {
@@ -2778,6 +2850,8 @@ export interface AdxlAxisCalibrationData {
   spectral_correlation: number;
   sample_count: number;
   diagnostics: string[];
+  /** ZV readiness of the measured graph, read from the CSV the way SHAPER_CALIBRATE reads it. */
+  zv_readiness?: ZvReadiness | null;
 }
 
 export interface AdxlCalibrationResponse {

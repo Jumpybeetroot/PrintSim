@@ -463,3 +463,21 @@ def test_cli_parse_shaper_output_and_gold_audit(tmp_path) -> None:
     audit = json.loads(res.output)
     assert len(audit) == len(load_shaper_benchmarks()["machines"])
     assert all(a["missing"] for a in audit if a["evidence"] == "printer_cfg")
+
+
+def test_rows_are_evaluated_under_the_firmware_rule_that_made_their_pick(tmp_path) -> None:
+    """A row whose pick rule is known runs under the matching ``kinematics.shaper_firmware``."""
+    machines = [
+        _gold_entry(id="t_pre", firmware={"name": "klipper", "run_date": "2025-07-10"}),
+        _gold_entry(id="t_post", firmware={"name": "klipper", "run_date": "2026-03-01", "pick_rule": "post_2025_10"}),
+        _gold_entry(id="t_kal", gold=False, firmware={"name": "kalico", "run_date": "2026-03-01"}),
+        _gold_entry(id="t_unk", gold=False, firmware={}),
+    ]
+    rep = run_shaper_benchmarks(manifest_path=_write_manifest(tmp_path / "fw.yaml", machines), include_sweeps=False)
+    used = {r["id"]: (r["shaper_pick_rule"], r["shaper_firmware"]) for r in rep["machines"]}
+    assert used == {
+        "t_pre": ("klipper_pre_2025_10", "klipper_legacy"),
+        "t_post": ("klipper_post_2025_10", "klipper"),
+        "t_kal": ("kalico", "kalico"),
+        "t_unk": ("unknown", "klipper"),
+    }

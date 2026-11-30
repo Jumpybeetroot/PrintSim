@@ -471,6 +471,23 @@ def dispatch_api_request(
             )
             return _ok_json(rep.to_dict())
 
+        if verb == "POST" and clean_path == "/api/shaper/readiness":
+            from printsim.fea.adxl_calibration import shaper_readiness_from_csv
+
+            csv_text = payload.get("csv_text")
+            if not (csv_text and str(csv_text).strip()):
+                return _err_json("Provide 'csv_text' (a resonances CSV or raw ADXL log).", status=400)
+            try:
+                res = shaper_readiness_from_csv(
+                    str(csv_text),
+                    axis=str(payload.get("axis", "X")).upper(),
+                    firmware=payload.get("shaper_firmware"),
+                    scv=float(payload.get("scv_mm_s", 5.0)),
+                )
+            except ValueError as exc:
+                return _err_json(str(exc), status=400)
+            return _ok_json(res)
+
         if verb == "POST" and clean_path == "/api/fea/solid-part":
             force_raw = payload.get("force_n")
             force_n = tuple(float(v) for v in force_raw) if force_raw is not None else None
