@@ -117,7 +117,7 @@ brackets, and what the composite score and Pareto objectives actually measure.
 | B-15 | Med | ballbar | Stepper radial lag is ~90% a hard-coded 11 ms | CODE-CONFIRMED |
 | B-16 | Med | G-code sim | "Ringing severity" is not a ringing model | CODE-CONFIRMED |
 | B-17 | Low | shaper | Calibration is close to Klipper, not exact (**selection rules ported per firmware 2026-11-30**) | DATASHEET-VERIFIED |
-| B-18 | Low | shaper | Synthetic PSD secondary-mode weighting | REASONED |
+| B-18 | Low | shaper | Synthetic PSD secondary-mode weighting (**cap recalibrated and unresolved upper mode added 2026-11-30**) | REASONED |
 | B-19 | Low | shell | MITC4 membrane locks in in-plane bending | REVIEWER-RUN |
 | B-20 | Low | shell | Drilling stabilisation ~6 orders below physical | REVIEWER-RUN |
 | B-21 | Low | builder | Frame nodes at outer dimensions, spans one profile too long | REASONED |
@@ -817,7 +817,9 @@ brackets, and what the composite score and Pareto objectives actually measure.
   - `klipper_legacy` is the rule before it, with its exact `1.1x` frequency choice;
   - `kalico` is Kalico main: step-response vibration estimate, frequency-weighted threshold, its
     own score and smoothing, no plain ZV. Its six polynomial smoothers (`KALICO_SMOOTH_*`) and its
-    own EI / 2HUMP_EI were added later the same day.
+    own EI / 2HUMP_EI were added later the same day. Upstream Kalico (bleeding-edge-v2) has had
+    this calibration since 2026-11-02; before that it ran Klipper's legacy code (fb200af0), so the
+    shaper benchmark evaluates earlier Kalico rows under `klipper_legacy` (`kalico_pre_2026_11`).
   The Kalico port was checked against Kalico's own `find_best_shaper`: picks 10/10 with Kalico's
   default list (a smoother on all ten) and 10/10 with the classic list; smoother fits agree to
   1e-12, classic fits within 0.18 Hz and 0.01 pp. Shaper-type agreement with 74 measured axes went from 36 to 63, with
@@ -838,6 +840,19 @@ brackets, and what the composite score and Pareto objectives actually measure.
   `spectral_correlation` is depressed for multi-mode machines.
 - **Fix:** decide which quantity the synthetic PSD represents (acceleration divided by f, to
   match Klipper) and weight modes accordingly.
+- **Status (2026-11-30): the shaper-type effect is mostly closed; the weights stay heuristic.**
+  The quantity is settled: the graph stands for `psd_xyz` divided by frequency, and the secondary
+  weight is linear in f/f1 (with a roll-off above 1.75 f1). The effect named above came mostly from
+  what the graph lacked, not from how the secondaries were weighted. 17 of the 19 misses on rows
+  measured on Klipper before c339bb0c were ZV picks on graphs with no secondary above Klipper's 5 %
+  line. Six of the seven measured graphs with per-shaper vibrations or a CSV carry content the bare
+  peak lacks, mostly above the main peak. Two changes (`fea/klipper_shaper.py`):
+  - The modal solver now draws an unresolved upper mode: 1.4x the main frequency, 15 % as tall, at
+    the main peak's damping (`UNRESOLVED_UPPER_MODE_RATIO` / `_HEIGHT`, `upper_mode_height`).
+  - FE secondaries are capped at 25 % of the main peak, down from 85 % (`SECONDARY_PEAK_CAP`).
+  Pre-change rows agree 26 of 34 under their rule (17 before) and recorded recommendations 22 of 36
+  (18). Matched-type MAPE is 8.18 % (8.37 %), sweeps 21/21, and the legend vibrations of the 27 axes
+  that record them are 3.24 pp RMS off (3.75). `docs/physics/02_modal_adjoint_shaper.md` §4.6; `tests/test_psd_upper_mode.py`.
 
 ### B-19 — MITC4 membrane locks in in-plane bending
 - **Where:** `src/printsim/fea/shell_mitc4.py:198-205`, `:226` (plain fully integrated bilinear Q4

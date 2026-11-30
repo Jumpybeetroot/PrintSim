@@ -38,8 +38,8 @@ GOLD_EVIDENCE: frozenset[str] = frozenset(
 )
 
 # The shapers each firmware fits during SHAPER_CALIBRATE (its auto-tune list), by the names its
-# output prints. Kalico's list is its six smoothers plus mzv, ei and 2hump_ei; plain zv and 3hump_ei
-# are not fitted.
+# output prints. Kalico's list since 2026-11-02 is its six smoothers plus mzv, ei and 2hump_ei; plain
+# zv and 3hump_ei are not fitted. Before that Kalico fitted Klipper's five (``_fitted_shapers``).
 FIRMWARE_FITTED_SHAPERS: dict[str, tuple[str, ...]] = {
     "klipper": ("ZV", "MZV", "EI", "2HUMP_EI", "3HUMP_EI"),
     "kalico": (
@@ -61,11 +61,19 @@ FIRMWARE_FITTED_SHAPERS: dict[str, tuple[str, ...]] = {
 # depending on when the owner updated.
 KLIPPER_PICK_RULE_CHANGED: date = date(2025, 11, 21)
 
+# Kalico's bleeding-edge-v2 took the input smoothers and a reworked calibration (its frequency-
+# weighted vibration score, 1.2 / 1.03 / 1.01 thresholds, smoothers in AUTOTUNE_SHAPERS) on
+# 2026-11-02 (94d2a103 .. 7ffe179f). Before that its shaper_calibrate.py was Klipper's code from
+# before c339bb0c line for line (e.g. fb200af0, 2026-10-05): the five classic shapers, Klipper's
+# score and its 1.2 / 1.05 / 1.1 thresholds. So an earlier Kalico run is evaluated as legacy Klipper.
+KALICO_PICK_RULE_CHANGED: date = date(2026, 11, 2)
+
 # The ``kinematics.shaper_firmware`` rule a row is evaluated under, by the rule that made its
 # measured pick. Rows whose rule is not known keep the spec's own (default ``klipper``).
 PICK_RULE_SHAPER_FIRMWARE: dict[str, str] = {
     "klipper_pre_2025_10": "klipper_legacy",
     "klipper_post_2025_10": "klipper",
+    "kalico_pre_2026_11": "klipper_legacy",
     "kalico": "kalico",
 }
 
@@ -248,8 +256,10 @@ def shaper_pick_rule(entry: dict[str, Any]) -> str:
 
     ``klipper_pre_2025_10`` and ``klipper_post_2025_10`` are Klipper before and after c339bb0c, and
     the runner evaluates them under that rule (``PICK_RULE_SHAPER_FIRMWARE``). ``klipper_unknown`` is a Klipper run
-    on or after 2025-11-21 without ``firmware.pick_rule``: it may be on either rule. ``kalico`` has
-    its own shaper list. ``unknown`` means no firmware was recorded.
+    on or after 2025-11-21 without ``firmware.pick_rule``: it may be on either rule. ``kalico`` is
+    Kalico since 2026-11-02, with its smoothers; ``kalico_pre_2026_11`` is a Kalico run dated before
+    that (or ``pick_rule: pre_2026_11``), whose calibration was still Klipper's legacy code. An
+    undated Kalico run counts as ``kalico``. ``unknown`` means no firmware was recorded.
 
     A Shake&Tune graph is classified like any other run: Shake&Tune calls the installed firmware's
     ``find_best_shaper`` and prints that pick (see ``measurement_tool``), so its rule is the
@@ -259,6 +269,9 @@ def shaper_pick_rule(entry: dict[str, Any]) -> str:
     name = str(fw.get("name") or "").strip().lower()
     explicit = str(fw.get("pick_rule") or "").strip().lower()
     if name == "kalico":
+        run = _as_date(fw.get("run_date"))
+        if explicit == "pre_2026_11" or (run is not None and run < KALICO_PICK_RULE_CHANGED):
+            return "kalico_pre_2026_11"
         return "kalico"
     if name == "klipper":
         if explicit in ("pre_2025_10", "post_2025_10"):
@@ -300,6 +313,14 @@ def _measured_axes(measured: dict[str, Any]) -> list[str]:
     return [ax for ax in ("x", "y") if measured.get(f"{ax}_freq_hz") is not None]
 
 
+def _fitted_shapers(entry: dict[str, Any]) -> tuple[str, ...]:
+    """The shapers the row's firmware fitted in that run (Kalico before 2026-11-02 fitted Klipper's)."""
+    if shaper_pick_rule(entry) == "kalico_pre_2026_11":
+        return FIRMWARE_FITTED_SHAPERS["klipper"]
+    fw_name = str((entry.get("firmware") or {}).get("name") or "").strip().lower()
+    return FIRMWARE_FITTED_SHAPERS.get(fw_name, FIRMWARE_FITTED_SHAPERS["klipper"])
+
+
 def gold_readiness(entry: dict[str, Any]) -> list[str]:
     """Everything a row still lacks to count as a gold-standard machine (empty when it is one).
 
@@ -325,7 +346,7 @@ def gold_readiness(entry: dict[str, Any]) -> list[str]:
     axes = _measured_axes(measured)
     if not axes:
         missing.append("a measured axis")
-    required_fits = FIRMWARE_FITTED_SHAPERS.get(fw_name, FIRMWARE_FITTED_SHAPERS["klipper"])
+    required_fits = _fitted_shapers(entry)
     for ax in axes:
         fits = {str(k).upper(): v for k, v in (measured.get(f"{ax}_fits") or {}).items()}
         absent = [s for s in required_fits if not isinstance(fits.get(s), dict) or "freq_hz" not in fits[s]]
@@ -405,6 +426,15 @@ def max_shaper_freq_hz(entry: dict[str, Any]) -> float:
     """The firmware's shaper-frequency ceiling for this row's run (150 Hz unless recorded)."""
     value = (entry.get("firmware") or {}).get("max_shaper_freq_hz")
     return float(value) if value is not None else DEFAULT_MAX_SHAPER_FREQ_HZ
+
+
+def max_smoothing_mm(entry: dict[str, Any]) -> float | None:
+    """The run's ``[resonance_tester] max_smoothing`` (mm), when the row records it (None: no limit).
+
+    Only set from a source that shows it; it becomes ``kinematics.shaper_max_smoothing_mm``.
+    """
+    value = (entry.get("firmware") or {}).get("max_smoothing_mm")
+    return float(value) if value is not None else None
 
 
 def _fit_is_capped(fit: dict[str, Any], cap_hz: float) -> bool:
@@ -636,6 +666,9 @@ def run_shaper_benchmarks(
         pick_rule = shaper_pick_rule(entry)
         if pick_rule in PICK_RULE_SHAPER_FIRMWARE:
             spec.kinematics.shaper_firmware = PICK_RULE_SHAPER_FIRMWARE[pick_rule]  # type: ignore[assignment]
+        row_max_smoothing = max_smoothing_mm(entry)
+        if row_max_smoothing is not None:
+            spec.kinematics.shaper_max_smoothing_mm = row_max_smoothing
         reported = pick_rule == "klipper_post_2025_10"
         report = evaluate_printer(spec, include_advanced_analysis=False)
         modal = report.modal_fea
@@ -699,6 +732,8 @@ def run_shaper_benchmarks(
             ),
             "predicted_max_accel_mm_s2": round(float(modal.recommended_max_accel_mm_s2), 0),
         }
+        if row_max_smoothing is not None:
+            row["max_smoothing_mm"] = row_max_smoothing
         cap_hz = max_shaper_freq_hz(entry)
         row.update(_axis_detail(meas, "x", modal.shaper_graph_x, cap_hz, reported=reported))
         row.update(_axis_detail(meas, "y", modal.shaper_graph_y, cap_hz, reported=reported))

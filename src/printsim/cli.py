@@ -2179,6 +2179,7 @@ def shaper_benchmark_cmd(
 ) -> None:
     """Test PrintSim against the curated suite of known real machines with shaper data."""
     from printsim.kb.shaper_benchmarks import (
+        PICK_RULE_SHAPER_FIRMWARE,
         compare_benchmark_reports,
         gold_readiness,
         load_shaper_benchmarks,
@@ -2302,7 +2303,7 @@ def shaper_benchmark_cmd(
     s_gold = rep["summary"]["gold"]
     if s_gold["machines_evaluated"] > 0:
         # rows whose firmware rule is known were evaluated under it, so these compare like with like
-        known = [v for k, v in s_gold["type_agreement"].items() if k in ("klipper_pre_2025_10", "klipper_post_2025_10", "kalico")]
+        known = [v for k, v in s_gold["type_agreement"].items() if k in PICK_RULE_SHAPER_FIRMWARE]
         agree = {"axes": sum(v["axes"] for v in known), "matching": sum(v["matching"] for v in known)}
         summary_lines.append(
             f"Gold Standard ({s_gold['machines_evaluated']} machines): "

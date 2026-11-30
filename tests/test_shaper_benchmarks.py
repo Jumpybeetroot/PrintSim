@@ -112,6 +112,10 @@ def test_shaper_benchmarks_accuracy_and_controlled_sweeps() -> None:
     assert rep["summary"]["sweeps_ratio_mape_pct"] < 8.0
 
     _check_type_agreement_all_rows(rep)
+    # Shaper type under the rule that made the pick, on rows run on Klipper before c339bb0c: 26 of 34
+    # since the graphs carry the unresolved upper mode (2026-11-30); 17 of 34 on bare single peaks.
+    pre = rep["summary"]["type_agreement_all_rows"]["by_pick_rule"]["klipper_pre_2025_10"]
+    assert pre["matching"] >= 0.7 * pre["axes"]
 
 
 def _check_type_agreement_all_rows(rep: dict) -> None:
@@ -385,9 +389,9 @@ def test_gold_readiness_names_each_missing_item() -> None:
     partial["measured"] = {**partial["measured"], "x_fits": {"MZV": {"freq_hz": 53.0}}}
     assert "x_fits for ZV, EI, 2HUMP_EI, 3HUMP_EI" in gold_readiness(partial)
 
-    # Kalico does not fit plain ZV or 3HUMP_EI, so a Kalico row needs its own nine: the six
-    # smoothers it tries first, then MZV, EI and 2HUMP_EI.
-    kalico = _gold_entry(firmware={"name": "kalico", "run_date": "2026-09-01"})
+    # Kalico since its 2026-11-02 rework does not fit plain ZV or 3HUMP_EI, so a Kalico row needs its
+    # own nine: the six smoothers it tries first, then MZV, EI and 2HUMP_EI.
+    kalico = _gold_entry(firmware={"name": "kalico", "run_date": "2026-11-20"})
     classic = {k: {"freq_hz": v} for k, v in (("MZV", 53.0), ("EI", 64.2), ("2HUMP_EI", 77.8))}
     kalico["measured"] = {**kalico["measured"], "x_fits": classic}
     assert (
@@ -463,6 +467,40 @@ def test_shaketune_rows_run_under_their_firmware_rule() -> None:
         assert set(picks) == set(SHAPER_FIRMWARE_RULES)
         assert picks["klipper_legacy"] == row[f"predicted_{ax}_recommended"]  # the graph's own pick
     assert set(rep["summary"]["type_agreement"]) == {"klipper_pre_2025_10"}
+
+
+def test_kalico_before_its_smoother_rework_runs_as_legacy_klipper() -> None:
+    """Kalico's shaper_calibrate.py was Klipper's pre-c339bb0c code until 2026-11-02 (fb200af0:
+    Klipper's five shapers, score and 1.2 / 1.05 / 1.1 thresholds), so an earlier run is evaluated
+    as legacy Klipper and must record Klipper's five fits to be gold."""
+    from printsim.kb.shaper_benchmarks import PICK_RULE_SHAPER_FIRMWARE, gold_readiness, shaper_pick_rule
+
+    early = {"firmware": {"name": "kalico", "run_date": "2026-11-01", "tool": "shaketune"}}
+    late = {"firmware": {"name": "kalico", "run_date": "2026-11-02"}}
+    stale = {"firmware": {"name": "kalico", "run_date": "2026-11-20", "pick_rule": "pre_2026_11"}}
+    assert shaper_pick_rule(early) == "kalico_pre_2026_11"
+    assert PICK_RULE_SHAPER_FIRMWARE["kalico_pre_2026_11"] == "klipper_legacy"
+    assert shaper_pick_rule(late) == "kalico"
+    assert shaper_pick_rule(stale) == "kalico_pre_2026_11"
+    assert shaper_pick_rule({"firmware": {"name": "kalico"}}) == "kalico"  # undated: current Kalico
+
+    def fits_missing(entry: dict) -> list[str]:
+        row = {**entry, "measured": {"x_freq_hz": 50.0, "x_fits": {"MZV": {"freq_hz": 50.0}}}}
+        return [m for m in gold_readiness(row) if m.startswith("x_fits for")]
+
+    assert fits_missing(early) == ["x_fits for ZV, EI, 2HUMP_EI, 3HUMP_EI"]
+    late_missing = fits_missing(late)[0].removeprefix("x_fits for ").split(", ")
+    assert "SMOOTH_MZV" in late_missing and "ZV" not in late_missing and "3HUMP_EI" not in late_missing
+
+    rows = {
+        r["id"]: r
+        for r in run_shaper_benchmarks(
+            machine_ids=["tridentbert_trident300_awd_elfuego_air_20261101"], include_sweeps=False
+        )["machines"]
+    }
+    row = rows["tridentbert_trident300_awd_elfuego_air_20261101"]
+    assert row["shaper_pick_rule"] == "kalico_pre_2026_11" and row["shaper_firmware"] == "klipper_legacy"
+    assert row["measurement_tool"] == "shaketune"
 
 
 def test_fits_pinned_at_the_firmware_ceiling_are_not_scored() -> None:
@@ -589,7 +627,8 @@ def test_rows_are_evaluated_under_the_firmware_rule_that_made_their_pick(tmp_pat
     machines = [
         _gold_entry(id="t_pre", firmware={"name": "klipper", "run_date": "2025-07-10"}),
         _gold_entry(id="t_post", firmware={"name": "klipper", "run_date": "2026-03-01", "pick_rule": "post_2025_10"}),
-        _gold_entry(id="t_kal", gold=False, firmware={"name": "kalico", "run_date": "2026-03-01"}),
+        _gold_entry(id="t_kal", gold=False, firmware={"name": "kalico", "run_date": "2026-11-20"}),
+        _gold_entry(id="t_kal_old", gold=False, firmware={"name": "kalico", "run_date": "2026-03-01"}),
         _gold_entry(id="t_unk", gold=False, firmware={}),
     ]
     rep = run_shaper_benchmarks(manifest_path=_write_manifest(tmp_path / "fw.yaml", machines), include_sweeps=False)
@@ -598,6 +637,7 @@ def test_rows_are_evaluated_under_the_firmware_rule_that_made_their_pick(tmp_pat
         "t_pre": ("klipper_pre_2025_10", "klipper_legacy"),
         "t_post": ("klipper_post_2025_10", "klipper"),
         "t_kal": ("kalico", "kalico"),
+        "t_kal_old": ("kalico_pre_2026_11", "klipper_legacy"),
         "t_unk": ("unknown", "klipper"),
     }
 
@@ -626,3 +666,39 @@ def test_kalico_smoother_fits_and_pick_are_scored_against_kalicos_own_names() ->
     detail = _axis_detail(measured, "x", kalico_graph, max_shaper_freq_hz({}))
     assert detail["x_type_match"] is True and detail["predicted_x_recommended"] == "SMOOTH_MZV"
     assert set(detail["x_fit_errors_pct"]) == {"SMOOTH_MZV", "MZV"}
+
+
+def test_firmware_max_smoothing_reaches_the_rows_spec(tmp_path) -> None:
+    """``firmware.max_smoothing_mm`` becomes ``kinematics.shaper_max_smoothing_mm`` for that row only."""
+    from printsim.engine import evaluate_printer
+    from printsim.kb.shaper_benchmarks import max_smoothing_mm
+
+    assert max_smoothing_mm({}) is None and max_smoothing_mm({"firmware": {"name": "kalico"}}) is None
+    assert max_smoothing_mm({"firmware": {"max_smoothing_mm": 0.2}}) == 0.2
+    fw = {"name": "kalico", "run_date": "2026-03-01"}
+    machines = [
+        _gold_entry(id="t_plain", gold=False, firmware=dict(fw)),
+        _gold_entry(id="t_limited", gold=False, firmware=dict(fw, max_smoothing_mm=0.1)),
+    ]
+    rep = run_shaper_benchmarks(manifest_path=_write_manifest(tmp_path / "ms.yaml", machines), include_sweeps=False)
+    rows = {r["id"]: r for r in rep["machines"]}
+    assert "max_smoothing_mm" not in rows["t_plain"]
+    assert rows["t_limited"]["max_smoothing_mm"] == 0.1
+
+    spec = build_benchmark_spec(machines[1])
+    # whichever rule the row runs under (a Kalico run before 2026-11-02 runs as legacy Klipper)
+    spec.kinematics.shaper_firmware = rows["t_limited"]["shaper_firmware"]  # type: ignore[assignment]
+    spec.kinematics.shaper_max_smoothing_mm = 0.1
+    g = evaluate_printer(spec, include_advanced_analysis=False).modal_fea.shaper_graph_x
+    assert g.max_smoothing_mm == 0.1
+    assert rows["t_limited"]["predicted_rec_x"] == f"{g.recommended_shaper}@{g.recommended_freq_hz:.1f}"
+
+
+def test_rows_record_max_smoothing_only_as_a_firmware_setting() -> None:
+    """A run's max_smoothing belongs in the row's ``firmware`` block (recorded only when the source
+    shows it), within the firmware's own range, never as a spec override."""
+    for entry in load_shaper_benchmarks()["machines"]:
+        fw = entry.get("firmware") or {}
+        if "max_smoothing_mm" in fw:
+            assert float(fw["max_smoothing_mm"]) >= 0.05, entry["id"]
+        assert "shaper_max_smoothing_mm" not in ((entry.get("overrides") or {}).get("kinematics") or {}), entry["id"]
