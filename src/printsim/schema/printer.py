@@ -212,6 +212,10 @@ BeltValidationTierType = Literal["proven", "experimental", "theoretical"]
 # measurements are reproduced within 3.5 % rms; values from 1.6 to 2.0 fit about equally well.
 # Earlier values (2.0 on underated statics, then 2.23) were fitted across different machines with
 # a 2WD belt routing that was one third too stiff.
+# Re-checked 2026-11-30 after the testbed benchmark rows got their weighed joint mass (12 matched-
+# shaper points, 9 Y and 3 X): 3.4 % rms at 1.85, minimum 3.3 % at 1.8, and 1.7 to 1.9 fit about
+# equally. Y alone prefers about 1.7 and X alone about 2.2; the X gap is an AWD-specific shortfall
+# that this factor does not fix (docs/MODEL_CONFIDENCE_AND_REFERENCES.md, Calibration History).
 GATES_FIBERGLASS_DYNAMIC_STIFFENING = 1.85
 # GT3 (2MGT) softer base elastomer vs 2GT EPDM at matched tension (Monolith shootout: 110.6 Hz vs
 # 113.8 Hz ZV), applied on top of the family ratio above.
