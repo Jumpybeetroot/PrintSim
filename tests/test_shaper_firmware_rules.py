@@ -218,3 +218,39 @@ def test_spec_firmware_reaches_the_modal_shaper_graphs() -> None:
     assert picks["klipper_legacy"] == "ZV"  # the example's clean Y peak
     assert picks["klipper"] == "MZV"
     assert picks["kalico"] in KALICO_AUTOTUNE_SHAPERS
+
+
+@pytest.mark.parametrize("example", ["corexy_voron_style.yaml", "vzbot_330_awd.yaml"])
+def test_refit_axis_shapers_matches_a_spec_with_that_firmware(example) -> None:
+    """Refitting a graph under another rule gives what setting ``shaper_firmware`` to it gives.
+
+    The benchmark judges each machine under its recorded firmware by refitting the default graph, so
+    the refit must replay the same PSD, damping and candidate grid exactly.
+    """
+    from printsim.fea.klipper_shaper import refit_axis_shapers
+    from printsim.fea.modal import solve_modal_fea
+    from printsim.geometry.builder import build_assembly
+
+    base = PrinterSpec.from_yaml(f"examples/{example}")
+    default = solve_modal_fea(build_assembly(base))
+    for fw in SHAPER_FIRMWARE_RULES:
+        spec = base.model_copy(deep=True)
+        spec.kinematics.shaper_firmware = fw  # type: ignore[assignment]
+        full = solve_modal_fea(build_assembly(spec))
+        for ax in ("x", "y"):
+            refit = refit_axis_shapers(getattr(default, f"shaper_graph_{ax}"), fw)
+            want = getattr(full, f"shaper_graph_{ax}")
+            assert refit.shaper_firmware == fw
+            assert refit.recommended_shaper == want.recommended_shaper, (example, fw, ax)
+            assert refit.recommended_freq_hz == pytest.approx(want.recommended_freq_hz, abs=1e-9)
+            assert refit.recommended_max_accel_mm_s2 == pytest.approx(want.recommended_max_accel_mm_s2)
+
+
+def test_refit_axis_shapers_needs_a_calibrated_graph() -> None:
+    from printsim.fea.klipper_shaper import refit_axis_shapers
+
+    graph = calibrate_axis_shapers("X", 60.0, include_step_response=False, include_zv_readiness=False)
+    assert graph.fit_inputs is not None and "fit_inputs" not in graph.to_dict()
+    graph.fit_inputs = None
+    with pytest.raises(ValueError, match="cannot be refitted"):
+        refit_axis_shapers(graph, "klipper")

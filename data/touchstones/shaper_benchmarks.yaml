@@ -36,7 +36,10 @@
 #           every shaper fitted in the same run; x_freq_hz must equal x_fits[x_shaper].freq_hz.
 #           `uv run printsim parse-shaper-output <pasted.txt>` writes this block from console
 #           output or graph-legend text.
-#   x_recommended: the shaper the firmware recommended (only when the output shows it).
+#   x_recommended: the shaper the firmware recommended (only when the output shows it). On a
+#           Shake&Tune graph that is the firmware's line, not Shake&Tune's own: "performance" /
+#           "best" up to v3, "low vibrations" or the only line in v4, "For low vibrations" /
+#           "Best shaper" from v5. A SAVE_CONFIG block holds SHAPER_CALIBRATE's recommendation.
 #   x_peak_hz / x_damping_ratio: raw PSD peak (or Shake&Tune w0) and its damping ratio.
 #
 # firmware: {name: klipper|kalico, run_date: YYYY-MM-DD, version: optional,
@@ -44,9 +47,10 @@
 #            tool: optional shaketune}
 #   Klipper changed how it fits and picks shapers on 2025-11-21 (commit c339bb0c, on master). A row whose
 #   rule is known (Klipper before/after it, Kalico) is evaluated under that rule
-#   (kinematics.shaper_firmware), and recommended-shaper agreement is scored per rule;
-#   Shake&Tune's own pick is a separate group. Fits pinned at max_shaper_freq_hz (149.8 Hz on a stock
-#   install) are the search ceiling, not a measurement, and are not scored.
+#   (kinematics.shaper_firmware), and recommended-shaper agreement is scored per rule. A
+#   Shake&Tune run (`tool: shaketune`) follows its firmware's rule: it prints the firmware's own
+#   pick. Fits pinned at max_shaper_freq_hz (149.8 Hz on a stock install) are the search
+#   ceiling, not a measurement, and are not scored.
 #
 # Gold standard (`gold: true`): a machine we are sure of. `printsim shaper-benchmark --gold-audit`
 # lists what each row still lacks; a row that says gold: true and fails the checklist is an error.

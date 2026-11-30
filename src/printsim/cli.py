@@ -2234,6 +2234,21 @@ def shaper_benchmark_cmd(
                 if v["axes_evaluated"]
             )
         )
+    type_rec = rep["summary"].get("type_agreement") or {}
+    if type_rec:
+        summary_lines.append(
+            "Recommended shaper, like for like: "
+            + " | ".join(f"{rule} {v['matching']}/{v['axes']}" for rule, v in type_rec.items())
+        )
+    type_all = rep["summary"].get("type_agreement_all_rows") or {}
+    if type_all.get("axes"):
+        own = type_all["own_rule"]
+        per_fw = " | ".join(f"{fw} {v['matching']}" for fw, v in type_all["by_firmware"].items())
+        summary_lines.append(
+            f"Shaper type, all {type_all['axes']} named axes ({type_all['recommended_axes']} recorded "
+            f"recommendations): each row's own rule {own['matching']}/{own['axes']} | every axis under "
+            f"{per_fw}"
+        )
     if sw_eval > 0:
         summary_lines.append(
             f"Controlled A/B Sweeps: {sw_dir}/{sw_eval} direction match | "
