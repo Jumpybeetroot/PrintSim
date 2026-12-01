@@ -1756,6 +1756,8 @@ export interface ZvReadinessPeak {
   zv_leftover_share_pct: number;
   zv_wins_without?: boolean;
   mzv_margin_without_pct?: number | null;
+  /** Simulated graphs only: the unresolved upper mode the model draws (not a particular part). */
+  stand_in?: boolean;
 }
 
 export interface ZvReadinessAction {

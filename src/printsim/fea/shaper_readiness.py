@@ -145,19 +145,28 @@ def _peak_kind(freq_ratio: float, height: float = 0.0) -> str:
     return "low" if freq_ratio < NEAR_PEAK_BAND[0] else "high"
 
 
-def _legacy_fit(name: str, freqs: np.ndarray, psd: np.ndarray, center_hz: float, scv: float, damping_ratio: float) -> ShaperCandidate:
+def _legacy_fit(
+    name: str,
+    freqs: np.ndarray,
+    psd: np.ndarray,
+    center_hz: float,
+    scv: float,
+    damping_ratio: float,
+    ei_defs: str = "closed_form",
+) -> ShaperCandidate:
     thr = float(np.max(psd)) / SHAPER_VIBRATION_REDUCTION
     all_v = max(float(np.sum(np.maximum(psd - thr, 0.0))), 1e-12)
     return _fit_single_shaper(
         name,
         freqs,
         psd,
-        _shaper_candidate_freqs(name, center_hz),
+        _shaper_candidate_freqs(name, center_hz, ei_defs=ei_defs),
         thr,
         all_v,
         scv,
         damping_ratio,
         shaper_firmware="klipper_legacy",
+        shaper_ei_defs=ei_defs,
     )
 
 
@@ -204,6 +213,8 @@ def zv_readiness(
     axis: str | None = None,
     firmware_pick: ShaperCandidate | None = None,
     klipper_fits: list[ShaperCandidate] | None = None,
+    ei_defs: str = "closed_form",
+    stand_in_freq_hz: float | None = None,
 ) -> dict:
     """How close this graph is to a ZV recommendation, what costs ZV, and what to try first.
 
@@ -215,7 +226,10 @@ def zv_readiness(
     ``actions`` and a ``firmware_note`` on what the chosen firmware does with it. ``firmware_pick``,
     when given, is echoed as the shaper the firmware itself recommends. ``klipper_fits`` are fits of
     this same PSD with Klipper's vibration estimate (either Klipper rule); their rows are re-picked
-    under the legacy rule instead of refitting.
+    under the legacy rule instead of refitting. ``ei_defs`` is the EI / 2HUMP_EI / 3HUMP_EI definition
+    of those fits (``SHAPER_EI_DEFS``), which the check's own fits use too. ``stand_in_freq_hz`` is
+    where a simulated graph drew its unresolved upper mode (``klipper_shaper.UNRESOLVED_UPPER_MODE_RATIO``):
+    the peak there gets ``stand_in: true`` and its action says it stands for no particular part.
     """
     fw = normalize_shaper_firmware(firmware)
     freqs = np.asarray(freqs_hz, dtype=float)
@@ -232,7 +246,7 @@ def zv_readiness(
     fits = [
         _candidate_from_row(n, _pick_row_within_shaper(reusable[n].fit_rows, "klipper_legacy"), scv, "klipper_legacy", reusable[n].fit_rows)
         if n in reusable
-        else _legacy_fit(n, freqs, p, main_hz, scv, damping_ratio)
+        else _legacy_fit(n, freqs, p, main_hz, scv, damping_ratio, ei_defs)
         for n in SHAPER_NAMES
     ]
     by_name = {c.name: c for c in fits}
@@ -278,33 +292,39 @@ def zv_readiness(
             continue
         covered[lo : hi + 1] = True
         ratio = float(freqs[idx]) / main_hz
-        others.append(
-            {
-                "freq_hz": round(float(freqs[idx]), 1),
-                "height_pct": round(100.0 * float(p[idx]), 1),
-                "freq_ratio": round(ratio, 2),
-                "kind": _peak_kind(ratio, float(p[idx])),
-                "zv_leftover_share_pct": round(_share(lo, hi), 1),
-                "_window": (lo, hi),
-            }
-        )
+        entry = {
+            "freq_hz": round(float(freqs[idx]), 1),
+            "height_pct": round(100.0 * float(p[idx]), 1),
+            "freq_ratio": round(ratio, 2),
+            "kind": _peak_kind(ratio, float(p[idx])),
+            "zv_leftover_share_pct": round(_share(lo, hi), 1),
+            "_window": (lo, hi),
+        }
+        if stand_in_freq_hz is not None and float(freqs[lo]) <= float(stand_in_freq_hz) <= float(freqs[hi]):
+            entry["stand_in"] = True
+        others.append(entry)
     floor_share = 100.0 * float(np.sum(resid[~covered])) / resid_total if resid_total > 0.0 else 0.0
 
     # What if one peak were gone? Refit ZV and MZV with it flattened (largest shares first).
     only_main: dict | None = None
     if status != "ready" and others:
         ranked = sorted(others, key=lambda d: -d["zv_leftover_share_pct"])
+        s_without: dict[int, float] = {}
         for entry in ranked[:MAX_WHAT_IF_PEAKS]:
             if entry["zv_leftover_share_pct"] < MIN_SHARE_FOR_WHAT_IF_PCT:
                 continue
             lo, hi = entry["_window"]
             s_wo, _, _ = _zv_vs_mzv_strength(freqs, flatten_peak(p, lo, hi), main_hz, scv, damping_ratio)
+            s_without[id(entry)] = s_wo
             entry["zv_wins_without"] = bool(s_wo <= 1.0)
             entry["mzv_margin_without_pct"] = round(100.0 * (s_wo - 1.0), 1)
-        flat = p
-        for entry in others:
-            flat = flatten_peak(flat, *entry["_window"])
-        s_main, _, _ = _zv_vs_mzv_strength(freqs, flat, main_hz, scv, damping_ratio)
+        if len(others) == 1 and id(others[0]) in s_without:
+            s_main = s_without[id(others[0])]  # flattening every other peak is that same refit
+        else:
+            flat = p
+            for entry in others:
+                flat = flatten_peak(flat, *entry["_window"])
+            s_main, _, _ = _zv_vs_mzv_strength(freqs, flat, main_hz, scv, damping_ratio)
         only_main = {"zv_wins": bool(s_main <= 1.0), "mzv_margin_pct": round(100.0 * (s_main - 1.0), 1)}
     for entry in others:
         entry.pop("_window")
@@ -330,6 +350,12 @@ def zv_readiness(
                 where = "spread across the graph"
             else:
                 where = f"{entry['freq_hz']:.0f} Hz, {entry['height_pct']:.0f} % as tall as the main peak"
+            if entry is not None and entry.get("stand_in"):
+                fix = (
+                    "This simulated peak stands for the toolhead-side ringing nearly every measured graph "
+                    "shows above the main resonance; the model does not say which part. On the real "
+                    f"machine: {fix[0].lower()}{fix[1:]}"
+                )
             actions.append(
                 {
                     "target": kind,

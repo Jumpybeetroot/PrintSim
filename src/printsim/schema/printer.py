@@ -148,6 +148,12 @@ InputShaperType = Literal[
 # (since commit c339bb0c, on master 2025-11-21), Klipper before that change, or Kalico (its polynomial
 # smoothers first, then MZV / EI / 2HUMP_EI).
 ShaperFirmwareType = Literal["klipper", "klipper_legacy", "kalico"]
+# Which definition of EI, 2HUMP_EI and 3HUMP_EI the shaper fit uses. ``auto``: the rule's own (the damping
+# polynomials under klipper and kalico, the closed forms under klipper_legacy). ``closed_form``: Klipper
+# before 2025-09-22, Kalico before 2026-11-02. ``polynomial_missing_comma``: the polynomials with
+# 3HUMP_EI's table typo (Klipper 2025-09-22 to 2026-03-31, Kalico 2026-11-02 to 2026-11-18).
+# ``polynomial``: Klipper since 2026-03-31, Kalico since 2026-11-18.
+ShaperEiDefsType = Literal["auto", "closed_form", "polynomial", "polynomial_missing_comma"]
 CornerJointType = Literal["rigid", "l_bracket", "blind_joint", "gusset_plate", "corner_cube"]
 RailPreloadType = Literal["ZF", "Z0", "Z1", "ZA", "ZB"]
 RailQualityType = Literal[
@@ -4139,6 +4145,12 @@ class KinematicsSpec(BaseModel):
     square_corner_velocity_mm_s: float = Field(5.0, gt=0)
     input_shaper: InputShaperType = "auto"
     shaper_firmware: ShaperFirmwareType = "klipper"
+    # [resonance_tester] max_smoothing (Klipper and Kalico; SHAPER_CALIBRATE MAX_SMOOTHING=), mm.
+    # None: no limit, the firmware default. Set: each shaper's fit stops at the first frequency (walking
+    # down from the top) whose smoothing exceeds it and takes the least-vibration one above it.
+    shaper_max_smoothing_mm: float | None = Field(None, ge=0.05)
+    # Definition of EI / 2HUMP_EI / 3HUMP_EI the firmware build ran (see ``ShaperEiDefsType``).
+    shaper_ei_defs: ShaperEiDefsType = "auto"
     drive_type: DriveType = "open_loop_stepper"
     servo_vel_bw_hz: float = Field(120.0, ge=20.0, le=500.0)
     servo_pos_bw_hz: float = Field(25.0, ge=5.0, le=150.0)
@@ -4680,7 +4692,10 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
     "el_fuego": {
         "preset_id": "el_fuego",
         "name": "El Fuego SLM (CPAP + Sherpa Micro + Beacon)",
-        "total_mass_g": 262.0,
+        # Designer's scale reading, not a parts sum: 362 g finished head off the rail (Chube Air fitted)
+        # - 79 g dressed Chube Air - ~5 g loose leads + 48.3 g LDO MGN12H block = 326 g. The earlier
+        # 262 g parts sum was ~64 g light. CoG not re-derived for the extra mass.
+        "total_mass_g": 326.0,
         "cog_offset_mm": [0.0, -25.7, 2.0],
         "nozzle_offset_mm": [-0.3, -42.9, -63.7],
         "mount_material": "slm_aluminum",
@@ -4692,10 +4707,14 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
         "shared_heatsink_cpap_duct": True,
         "extruder_type": "direct_drive",
         "default_hardware_summary": (
-            "Sherpa Micro direct-drive extruder + NEMA14 pancake (~105 g, pulls CoG to Z +2.0 mm), "
-            "3-part SLM CAD chassis (94.2 g: AlSi10Mg main body + Al belt plate + Ti extruder plate), "
-            "LDO MGN12H carriage (48.3 g), Beacon RevH & fasteners, plus WM7575 CPAP (19 mm hose) w/ shared "
-            "heatsink bleed. Hotend added separately; 3D mesh renders chassis only."
+            "Designer's scale reading: KhaymKhaym weighed his finished El Fuego at 362 g (Fusion estimate "
+            "354 g; Monolith Discord, 2025-08-07) with the Agua Fuego SLM body, Burgo's metal SLM Sherpa Micro "
+            "+ NEMA14 pancake, Chube Air, Beacon and loose leads, and no rail block. 326 g on-rail excl. "
+            "hotend = 362 - 79 g dressed Chube Air - ~5 g leads + 48.3 g LDO MGN12H carriage. The 94.2 g "
+            "3-part SLM CAD chassis (AlSi10Mg main body + Al belt plate + Ti extruder plate) leaves ~183 g "
+            "for extruder, motor, Beacon and fasteners; a printed Sherpa Micro (~105 g w/ motor) is lighter. "
+            "WM7575 CPAP (19 mm hose) w/ shared heatsink bleed. Hotend added separately; 3D mesh renders "
+            "chassis only."
         ),
     },
     "vz_printhead_cnc": {

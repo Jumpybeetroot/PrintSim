@@ -44,6 +44,7 @@ from printsim.fea.klipper_shaper import (
     INVERSE_MODEL_FREQ_SPREAD,
     INVERSE_MODEL_SHAPER_NAMES,
     MAX_FREQ_HZ,
+    UNRESOLVED_UPPER_MODE_HEIGHT,
     AxisShaperGraph,
     calibrate_axis_shapers,
     compute_step_response,
@@ -316,6 +317,7 @@ def _show_active_damping_on_graph(
         damping_primary=zeta_eff,
         damping_secondary=zeta_secondary,
         freqs_hz=graph.freqs_hz,
+        upper_mode_height=UNRESOLVED_UPPER_MODE_HEIGHT,
     )
     psd_damped = psd_damped * (zeta_fit / zeta_eff) ** 2
     graph.raw_psd = psd_damped
@@ -330,6 +332,7 @@ def _show_active_damping_on_graph(
         damping_primary=zeta_eff,
         damping_secondary=zeta_secondary,
         freqs_hz=fine_freqs,
+        upper_mode_height=UNRESOLVED_UPPER_MODE_HEIGHT,
     )
     graph.damping_ratio = estimate_psd_damping_ratio(fine_freqs, fine_psd)
     if graph.step_response is not None:
@@ -339,6 +342,7 @@ def _show_active_damping_on_graph(
             shaper_name=graph.recommended_shaper,
             shaper_freq_hz=graph.recommended_freq_hz,
             shaper_damping_ratio=shaper_damping,
+            shaper_ei_defs=graph.shaper_ei_defs,
         )
 
 
@@ -798,6 +802,10 @@ def _recommend_shaper(
         fast_diagnostic=fast_diagnostic,
         inverse_model_freq_spread=spread,
         shaper_firmware=assembly.spec.kinematics.shaper_firmware if assembly is not None else None,
+        # Measured graphs carry content above the main resonance that the FE does not resolve.
+        upper_mode_height=UNRESOLVED_UPPER_MODE_HEIGHT,
+        max_smoothing_mm=assembly.spec.kinematics.shaper_max_smoothing_mm if assembly is not None else None,
+        shaper_ei_defs=assembly.spec.kinematics.shaper_ei_defs if assembly is not None else None,
     )
 
     shaper = graph.recommended_shaper

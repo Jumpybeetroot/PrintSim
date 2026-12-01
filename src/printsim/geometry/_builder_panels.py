@@ -36,8 +36,9 @@ def panel_mechanical_properties(
 ) -> dict[str, float]:
     """Compute panel shear, flexural, Timoshenko buckling, Huth joint, and areal mass properties (SI).
 
-    - ACM / Dibond (``acm_dibond``) uses a 3-layer Aluminum/LDPE/Aluminum sandwich model
-      calibrated to 3A Composites DIBOND datasheets (0.3 mm Al skins + LDPE core) with
+    - Sandwich sheets (``pmat.sandwich`` set, e.g. ACM / Dibond: 0.3 mm Al skins on an LDPE
+      core, 3A Composites DIBOND data sheet) take in-plane shear, plate rigidity, Allen core
+      shear and areal mass from ``SandwichPanelSection`` at the actual sheet thickness, with a
       Timoshenko core-shear knockdown on flexural rigidity.
     - Homogeneous solid sheets use isotropic thin-plate theory (``D = E t^3 / (12 (1-nu^2))``).
     - Applies Timoshenko shear-buckling / oil-canning knockdown ``psi_buckle in [0.22, 1.0]``.
@@ -47,34 +48,26 @@ def panel_mechanical_properties(
       vs unpotted ACM soft LDPE core crush vs polymer thermal-clearance holes).
     """
     t = max(float(thickness_m), 1e-4)
-    is_acm = pmat.id == "acm_dibond"
+    sec = pmat.sandwich
+    is_acm = sec is not None
     is_polymer = pmat.youngs_modulus_pa < 10.0e9
     is_composite = pmat.id == "carbon_fiber_plate"
 
     b_min = max(min(float(bay_w_m), float(bay_h_m)), 0.04)
     b_max = max(max(float(bay_w_m), float(bay_h_m)), b_min)
 
-    if is_acm:
-        t_skin = min(0.0003, 0.25 * t)
-        e_al = 70.0e9
-        nu_al = 0.33
-        g_al = 26.3e9
-        rho_al = 2700.0
-        t_core = max(t - 2.0 * t_skin, 0.0)
-        g_core = 0.17e9
-        rho_core = 920.0
-
-        gt_0 = g_al * (2.0 * t_skin) + g_core * t_core
-        d_bend = e_al * (t_skin * (t - t_skin) ** 2) / (2.0 * (1.0 - nu_al**2))
-        s_core = g_core * ((t - t_skin) ** 2) / max(t_core, 1e-5) if t_core > 1e-6 else 1e12
-        # Sandwich Timoshenko flexural rigidity including soft LDPE core shear deformation
+    if sec is not None:
+        gt_0 = sec.in_plane_shear_stiffness_n_m(t)
+        d_bend = sec.bending_rigidity_nm(t)
+        s_core = sec.transverse_shear_stiffness_n_m(t) if sec.core_thickness_m(t) > 1e-6 else 1e12
+        # Sandwich Timoshenko flexural rigidity including soft core shear deformation
         flexural_d = 1.0 / (
             1.0 / max(d_bend, 1e-9) + ((math.pi / b_min) ** 2) / max(s_core, 1e-9)
         )
-        areal_mass = rho_al * (2.0 * t_skin) + rho_core * t_core
-        # Unpotted sandwich bolts bear primarily on the single 0.3 mm Al skin against the extrusion
-        t_bear = t_skin
-        e_bear = e_al
+        areal_mass = sec.areal_mass_kg_m2(t)
+        # Unpotted sandwich bolts bear primarily on the single thin skin against the extrusion
+        t_bear = sec.skin_t_m(t)
+        e_bear = sec.skin_modulus_pa
     else:
         gt_0 = pmat.effective_shear_modulus_pa * t
         flexural_d = (pmat.youngs_modulus_pa * (t**3)) / (
@@ -469,30 +462,34 @@ def _add_corexy_shell_panels(
     def _panel_material_terms(
         mat: MaterialSpec,
         t_m: float,
-    ) -> tuple[float, float | None, float | None, MaterialSpec, float]:
-        """Return (e_mem_base, d_bend_base, g_trans_base, shell_material, clamp_eff) for one sheet."""
-        if mat.id == "acm_dibond":
-            t_skin = min(0.0003, 0.25 * t_m)
-            t_core = max(t_m - 2.0 * t_skin, 0.0)
-            e_al = 70.0e9
-            nu_al = 0.33
-            g_core = 0.17e9
-            e_core = 2.0 * (1.0 + 0.42) * g_core
+    ) -> tuple[float, float | None, float | None, MaterialSpec, float, float | None]:
+        """Return (e_mem_base, d_bend_base, g_trans_base, shell_material, clamp_eff, surface_e) for one sheet."""
+        sec = mat.sandwich
+        if sec is not None:
             return (
-                e_al * (2.0 * t_skin) + e_core * t_core,
-                e_al * (t_skin * (t_m - t_skin) ** 2) / (2.0 * (1.0 - nu_al**2)),
-                max(g_core * t_core, 1e3),
-                mat.model_copy(update={"poisson_ratio": nu_al}),
+                sec.membrane_stiffness_n_m(t_m),
+                sec.bending_rigidity_nm(t_m),
+                max(sec.transverse_shear_stiffness_n_m(t_m), 1e3),
+                mat.model_copy(
+                    update={
+                        "poisson_ratio": sec.skin_poisson_ratio,
+                        "yield_strength_pa": sec.skin_yield_strength_pa,
+                    }
+                ),
                 0.22,
+                # Stresses are recovered in the skins (the core carries no in-plane stress)
+                sec.skin_modulus_pa,
             )
         clamp = (
             0.30
             if mat.youngs_modulus_pa < 10.0e9
             else (0.80 if mat.id == "carbon_fiber_plate" else 1.0)
         )
-        return mat.youngs_modulus_pa * t_m, None, None, mat, clamp
+        return mat.youngs_modulus_pa * t_m, None, None, mat, clamp, None
 
-    mat_terms_cache: dict[tuple[str, float], tuple[float, float | None, float | None, MaterialSpec, float]] = {}
+    mat_terms_cache: dict[
+        tuple[str, float], tuple[float, float | None, float | None, MaterialSpec, float, float | None]
+    ] = {}
 
     if bolted_to_gantry:
         bay_list: list[tuple[str, str, str, str, str, tuple[float, float, float], float | None]] = [
@@ -542,7 +539,7 @@ def _add_corexy_shell_panels(
         terms_key = (bay_pmat.id, round(bay_t_m, 6))
         if terms_key not in mat_terms_cache:
             mat_terms_cache[terms_key] = _panel_material_terms(bay_pmat, bay_t_m)
-        e_mem_base, d_bend_base, g_trans_base, panel_mat_shell, clamp_eff = mat_terms_cache[
+        e_mem_base, d_bend_base, g_trans_base, panel_mat_shell, clamp_eff, surface_e = mat_terms_cache[
             terms_key
         ]
         wall_base = bay[:-4] if bay.endswith("_low") or bay.endswith("_top") else ""
@@ -737,6 +734,7 @@ def _add_corexy_shell_panels(
                         g_transverse_h_n_m=g_trans_base,
                         e_mem_h_n_m=e_mem_eff,
                         normal_vec=n_tup,
+                        surface_modulus_pa=surface_e,
                     )
                 )
 

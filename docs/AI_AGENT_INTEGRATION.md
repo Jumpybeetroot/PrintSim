@@ -95,7 +95,7 @@ Add to `~/.gemini/settings.json`:
 | 12 | `export_printer_stl` | `yaml_text`, `output_path` | Export a 3D solid STL/OBJ/GLB assembly mesh of the full printer. |
 | 13 | `export_printer_step` | `yaml_text`, `output_path` | Export an exact OpenCASCADE ISO-10303-21 B-Rep STEP CAD assembly (via `build123d`) for FreeCAD/Fusion 360/SolidWorks. |
 | 14 | `run_signoff_verification` | `yaml_text`, `filament_id?`, `deep_mesh_n?`, `deep_bed_mesh_n?`, `workspace_grid_n?`, `include_z_extremes?` | Final check before recommending a design: fine-mesh convergence, real multi-position workspace FEA (worst-case resonance and safe accel with their positions), 90% parametric uncertainty bands with ranked drivers (lumped stiffness + toolhead mass; a lower bound on total error), and five pass/caution/fail readiness gates. Returns `verdict`, `checks`, `workspace_fea`, `uncertainty`; see `docs/PHYSICS_AND_MATH.md` § Sign-Off Verification for the gate limits. |
-| 15 | `shaper_zv_readiness` | `csv_text`, `axis?`, `shaper_firmware?`, `scv_mm_s?` | Read one axis's resonances CSV (or raw ADXL log) the way SHAPER_CALIBRATE does. Returns the shaper that firmware recommends and `zv_readiness`: what stands between the graph and ZV (each peak's share of ZV's leftover vibration, whether ZV wins without it, main-peak width against ZV's limit) and ordered causes and fixes. |
+| 15 | `shaper_zv_readiness` | `csv_text`, `axis?`, `shaper_firmware?`, `shaper_ei_defs?`, `scv_mm_s?`, `max_smoothing_mm?` | Read one axis's resonances CSV (or raw ADXL log) the way SHAPER_CALIBRATE does. Returns the shaper that firmware recommends and `zv_readiness`: what stands between the graph and ZV (each peak's share of ZV's leftover vibration, whether ZV wins without it, main-peak width against ZV's limit) and ordered causes and fixes. |
 | 16 | `calibrate_adxl_csv` | `yaml_spec`, `axis_x_csv?`, `axis_y_csv?`, `max_freq_hz?`, `fit_parameters?` | Compare measured resonances CSVs (or raw ADXL logs) with the simulated graphs: peak, damping ratio, overlay correlation, both shaper picks, `zv_readiness`, and root-cause diagnostics. With `fit_parameters=true` it also fits belt tension and the rail/corner knobs and returns `fitted_spec`. The measured side is read the way SHAPER_CALIBRATE reads it (see below). |
 
 ---
@@ -125,7 +125,7 @@ Key endpoints for programmatic agents:
 
 | Method & Path | Purpose |
 | :--- | :--- |
-| `GET /api/catalog` | Full materials, profiles, steppers, toolheads, fillings, brackets, rail mounts & presets |
+| `GET /api/catalog` | Full materials, profiles, steppers, toolheads, fillings, brackets, rail mounts & presets. A sandwich panel material (`acm_dibond`) also carries `sandwich` (skin thickness / modulus / yield, core shear modulus / density / conductivity); its single-number `youngs_modulus_pa`, `shear_modulus_pa`, `density_kg_m3` and `thermal_conductivity_w_mk` describe a `sandwich.reference_thickness_m` (3 mm) sheet, while the solvers evaluate the section at `frame.panel_thickness_mm` |
 | `GET /api/presets/{preset_id}` | Preset JSON spec + `yaml_text` |
 | `POST /api/simulate` | Full multiphysics simulation (`yaml_text` or `spec`, `filament_id`, `toolhead_rel_pos`) |
 | `POST /api/optimize` | Single-objective evolutionary optimizer |
@@ -137,7 +137,7 @@ Key endpoints for programmatic agents:
 | `POST /api/fea/tet-step` | Gmsh + `scikit-fem` curved `Tet10`/`Tet4` FEA on base64-encoded `.step` CAD uploads |
 | `POST /api/fea/topology-optimize` | 3D SIMP topology optimization (`POST /api/fea/topology-optimize/stl` for binary STL) |
 | `POST /api/calibration/adxl` | Measured-vs-simulated ADXL report (`yaml_text` or `spec`, `axis_x_csv`, `axis_y_csv`, `max_freq_hz`); `POST /api/calibration/adxl/fit` adds the inverse fit |
-| `POST /api/shaper/readiness` | Firmware shaper pick and ZV readiness for one measured axis (`csv_text`, `axis`, `shaper_firmware`, `scv_mm_s`) |
+| `POST /api/shaper/readiness` | Firmware shaper pick and ZV readiness for one measured axis (`csv_text`, `axis`, `shaper_firmware`, `shaper_ei_defs`, `scv_mm_s`, optional `max_smoothing_mm`) |
 | `POST /api/export/step` | Full printer assembly ISO-10303-21 STEP export |
 | `POST /api/export/stl` | Full printer assembly STL mesh export |
 
@@ -240,14 +240,24 @@ if call:
 **Which firmware's pick.** `kinematics.shaper_firmware` selects whose automatic choice is reproduced:
 - `"klipper"` (default): Klipper since commit c339bb0c (on master 2025-11-21). It hands ZV's recommendation to any shaper that leaves 10 % less vibration, so it almost never recommends ZV.
 - `"klipper_legacy"`: Klipper before that change.
-- `"kalico"`: Kalico main's own list: its six polynomial smoothers first, then MZV / EI / 2HUMP_EI (Kalico's EI definitions), no plain ZV. On a clean peak it recommends `KALICO_SMOOTH_MZV`, which Kalico's config calls `smooth_mzv` (`kalico_config_shaper_name`). An explicit `shaper_names` list is Kalico's whole pool, as `SHAPER_CALIBRATE SHAPERS=...` is.
+- `"kalico"`: Kalico main's own list: its six polynomial smoothers first, then MZV / EI / 2HUMP_EI (Kalico's EI definitions), no plain ZV. On a clean peak it recommends `KALICO_SMOOTH_MZV`, which Kalico's config calls `smooth_mzv` (`kalico_config_shaper_name`). An explicit `shaper_names` list is Kalico's whole pool, as `SHAPER_CALIBRATE SHAPERS=...` is. This is Kalico from 2026-11-02 on; before that Kalico ran Klipper's legacy calibration, so for an older Kalico install use `"klipper_legacy"` (the shaper benchmark does this for Kalico rows dated earlier).
 
-`shaper_graphs.{x,y}.shaper_firmware` echoes the rule. A close call's `test` is `"score"` (the 20 % / 5 % + 10 % rule) or `"zv_vibration"` (the ZV hand-over).
+**Which EI.** EI, 2HUMP_EI and 3HUMP_EI changed separately from the pick rule, so `kinematics.shaper_ei_defs` says which definition the firmware build had:
+- `"auto"` (default): the rule's own. `klipper` and `kalico` fit the damping polynomials; `klipper_legacy` fits the closed forms, as Klipper v0.13.0 and earlier releases do.
+- `"closed_form"`: Klipper before 2025-09-22 (5da026a337), Kalico before 2026-11-02.
+- `"polynomial_missing_comma"`: Klipper 2025-09-22 to 2026-03-31, Kalico 2026-11-02 to 2026-11-18. A typo in 3HUMP_EI's table drops the cubic term of every 3HUMP_EI pulse.
+- `"polynomial"`: Klipper since 0d1445a723 (2026-03-31), Kalico since 2026-11-18.
+
+The fits differ by several Hz: the polynomial EI sits about 1.22x MZV's frequency on a clean peak (closed form 1.20x), 2HUMP_EI 1.56x (1.50x) and 3HUMP_EI 1.98x (1.80x). A run's own fit/MZV ratios therefore show which definition it ran. The virtual print's ringing and corner smoothing, the time-domain corner and ballbar metrology and the VFA sweep simulate the chosen shaper (recommended or hand-picked) with the same definition. `printsim shaper-readiness --ei-defs`, `POST /api/shaper/readiness` and the `shaper_zv_readiness` tool take the same values.
+
+`shaper_graphs.{x,y}.shaper_firmware` echoes the rule and `shaper_graphs.{x,y}.shaper_ei_defs` the definition used. A close call's `test` is `"score"` (the 20 % / 5 % + 10 % rule) or `"zv_vibration"` (the ZV hand-over).
+
+**The firmware's `max_smoothing`.** `kinematics.shaper_max_smoothing_mm` (default `null`, at least 0.05) is `[resonance_tester] max_smoothing` / `SHAPER_CALIBRATE MAX_SMOOTHING=`, under every rule. Each shaper's fit then walks the firmware's 0.2 Hz grid from the top down and, at the first frequency whose smoothing exceeds the limit, takes the least-vibration frequency above it, as Klipper and Kalico do. Any limit that binds replaces the usual score-based frequency choice, so set it only to the machine's real value. `shaper_graphs.{x,y}.max_smoothing_mm` echoes it, and is absent when unset. `shaper_zv_readiness` and `POST /api/shaper/readiness` take the same limit as `max_smoothing_mm`; the ADXL calibration report uses the spec's. ZV readiness ignores it. Shaper benchmark rows record a run's value as `firmware.max_smoothing_mm`, only when the source shows it.
 
 **ZV readiness.** `shaper_graphs.{x,y}.zv_readiness` (and each axis of the ADXL calibration report, measured from the CSV) says how clean the graph is for ZV:
 - `status` (`ready` / `close` / `not_ready`), `summary`, and the ZV and MZV fits with `accel_gain_pct`;
 - `main_peak` (damping ratio against `damping_limit`);
-- `peaks`, each with `kind` and `zv_leftover_share_pct`, and `zv_wins_without` when a refit with that peak flattened was run;
+- `peaks`, each with `kind` and `zv_leftover_share_pct`, and `zv_wins_without` when a refit with that peak flattened was run. On a simulated graph, the unresolved upper mode the model draws at 1.4× the main frequency has `stand_in: true`; it stands for the toolhead-side ringing measured graphs show, not a particular part ([`physics/02_modal_adjoint_shaper.md` §4.6](physics/02_modal_adjoint_shaper.md));
 - ordered `actions` (`cause`, `try`), and a `firmware_note` saying what the chosen firmware does with it.
 
 The verdict uses Klipper's rule from before November 2025, the one under which cleaning the graph alone earns ZV. Under the other two, a ready graph means ZV can be set by hand. From a shell: `uv run printsim shaper-readiness resonances_x.csv --firmware klipper`, or `--spec printer.yaml` for simulated graphs.
@@ -407,9 +417,13 @@ uv run printsim studio-state --json                          # -> scene_state, s
 uv run printsim cad preview --asset toolheads/my_toolhead -o /tmp/my_toolhead_sheet.png
 uv run printsim cad parts toolheads/my_toolhead --json
 
-# 2f. Accuracy against the 43 measured machines and 19 controlled sweeps as a pass/fail verdict (exit 1
+# 2f. Accuracy against the 46 measured machines and 21 controlled sweeps as a pass/fail verdict (exit 1
 #     if overall MAPE rose > 0.3 pp, a controlled sweep stopped matching direction, or the gold-standard
-#     machines' MAPE rose > 0.3 pp).
+#     machines' MAPE rose > 0.3 pp). The JSON also scores the shaper type: `summary.type_agreement`
+#     (recorded recommendations, by firmware rule) and `summary.type_agreement_all_rows` (every named
+#     axis, under each row's own rule and under each rule), and `summary.damping` (measured damping
+#     ratio vs PrintSim's PSD read the same way: Shake&Tune's peak/sqrt(2) reading or the half-power
+#     band, per row `damping_estimator`). None of these is gated.
 uv run printsim shaper-benchmark --compare data/touchstones/shaper_baseline.json --max-regression-pp 0.3
 
 # 2g. Adding real-machine shaper data: paste the owner's SHAPER_CALIBRATE console text or graph legend

@@ -117,7 +117,7 @@ brackets, and what the composite score and Pareto objectives actually measure.
 | B-15 | Med | ballbar | Stepper radial lag is ~90% a hard-coded 11 ms | CODE-CONFIRMED |
 | B-16 | Med | G-code sim | "Ringing severity" is not a ringing model | CODE-CONFIRMED |
 | B-17 | Low | shaper | Calibration is close to Klipper, not exact (**selection rules ported per firmware 2026-11-30**) | DATASHEET-VERIFIED |
-| B-18 | Low | shaper | Synthetic PSD secondary-mode weighting | REASONED |
+| B-18 | Low | shaper | Synthetic PSD secondary-mode weighting (**cap recalibrated and unresolved upper mode added 2026-11-30**) | REASONED |
 | B-19 | Low | shell | MITC4 membrane locks in in-plane bending | REVIEWER-RUN |
 | B-20 | Low | shell | Drilling stabilisation ~6 orders below physical | REVIEWER-RUN |
 | B-21 | Low | builder | Frame nodes at outer dimensions, spans one profile too long | REASONED |
@@ -817,12 +817,23 @@ brackets, and what the composite score and Pareto objectives actually measure.
   - `klipper_legacy` is the rule before it, with its exact `1.1x` frequency choice;
   - `kalico` is Kalico main: step-response vibration estimate, frequency-weighted threshold, its
     own score and smoothing, no plain ZV. Its six polynomial smoothers (`KALICO_SMOOTH_*`) and its
-    own EI / 2HUMP_EI were added later the same day.
+    own EI / 2HUMP_EI were added later the same day. Upstream Kalico (bleeding-edge-v2) has had
+    this calibration since 2026-11-02; before that it ran Klipper's legacy code (fb200af0), so the
+    shaper benchmark evaluates earlier Kalico rows under `klipper_legacy` (`kalico_pre_2026_11`).
   The Kalico port was checked against Kalico's own `find_best_shaper`: picks 10/10 with Kalico's
   default list (a smoother on all ten) and 10/10 with the classic list; smoother fits agree to
   1e-12, classic fits within 0.18 Hz and 0.01 pp. Shaper-type agreement with 74 measured axes went from 36 to 63, with
   matched-type MAPE unchanged. ZVD is still left out of the automatic list, as Klipper's
   `AUTOTUNE_SHAPERS` does. `docs/physics/02_modal_adjoint_shaper.md` §4.4.
+- **Update 2026-11-30 (EI family):** Klipper redefined EI, 2HUMP_EI and 3HUMP_EI as damping-polynomial
+  fits on 2025-09-22 (5da026a337; a missing comma in 3HUMP_EI's table until 0d1445a723, 2026-03-31),
+  so the `klipper` rule's closed-form fits were 4.4 / 12.1 / 17.1 Hz off Klipper's own code. They now
+  follow `kinematics.shaper_ei_defs` (`auto`: polynomials under `klipper` and `kalico`, closed forms
+  under `klipper_legacy`). Checked against four Klipper builds and two Kalico builds: every EI-family
+  fit within PrintSim's 0.25 Hz grid, and exact with `max_smoothing`. The code that simulates the
+  chosen shaper then took the same definition: G-code ringing and smoothing, the ballbar, the VFA
+  sweep and the active-damping step response had used the closed forms under every rule
+  (`tests/test_shaper_ei_defs_simulation.py`).
 
 ### B-18 — Synthetic PSD secondary-mode weighting
 - **Where:** `src/printsim/fea/klipper_shaper.py:481-485`
@@ -838,6 +849,19 @@ brackets, and what the composite score and Pareto objectives actually measure.
   `spectral_correlation` is depressed for multi-mode machines.
 - **Fix:** decide which quantity the synthetic PSD represents (acceleration divided by f, to
   match Klipper) and weight modes accordingly.
+- **Status (2026-11-30): the shaper-type effect is mostly closed; the weights stay heuristic.**
+  The quantity is settled: the graph stands for `psd_xyz` divided by frequency, and the secondary
+  weight is linear in f/f1 (with a roll-off above 1.75 f1). The effect named above came mostly from
+  what the graph lacked, not from how the secondaries were weighted. 17 of the 19 misses on rows
+  measured on Klipper before c339bb0c were ZV picks on graphs with no secondary above Klipper's 5 %
+  line. Six of the seven measured graphs with per-shaper vibrations or a CSV carry content the bare
+  peak lacks, mostly above the main peak. Two changes (`fea/klipper_shaper.py`):
+  - The modal solver now draws an unresolved upper mode: 1.4x the main frequency, 15 % as tall, at
+    the main peak's damping (`UNRESOLVED_UPPER_MODE_RATIO` / `_HEIGHT`, `upper_mode_height`).
+  - FE secondaries are capped at 25 % of the main peak, down from 85 % (`SECONDARY_PEAK_CAP`).
+  Pre-change rows agree 26 of 34 under their rule (17 before) and recorded recommendations 22 of 36
+  (18). Matched-type MAPE is 8.18 % (8.37 %), sweeps 21/21, and the legend vibrations of the 27 axes
+  that record them are 3.24 pp RMS off (3.75). `docs/physics/02_modal_adjoint_shaper.md` §4.6; `tests/test_psd_upper_mode.py`.
 
 ### B-19 — MITC4 membrane locks in in-plane bending
 - **Where:** `src/printsim/fea/shell_mitc4.py:198-205`, `:226` (plain fully integrated bilinear Q4
@@ -1128,7 +1152,7 @@ D-01 through D-06 were verified against manufacturer datasheets / DSC / laminate
 | D-05 | `schema/profiles.py:213` | `al_flat_bar_25x5` J = w·t³/3 = 1041.7 mm⁴ | Roark (as `_solid_rect` in the same file) = **910.4 mm⁴** | **DATASHEET-VERIFIED** | 14% high. |
 | D-06 | `thermal/filaments.py:91,111,131` | PETG, ABS, ASA latent heat 32–38 kJ/kg | Amorphous polymers: **≈ 0** (no sharp DSC melting peak) | **DATASHEET-VERIFIED** | ~10% of enthalpy; only affects the heater-power limit, which rarely binds. |
 | D-07 | `schema/printer.py:498` | E3D V6 structural stiffness 45 N/mm | ~300 N/mm from heatbreak-neck beam theory | FROM-MEMORY (Low) | Pinned at the bottom of the hotend stiffness ladder by `tests/test_z_axis_and_toolhead_stiffness.py:45-119,581-582`. |
-| D-08 | `schema/materials.py:408` (ACM/Dibond) | E = 22 GPa | Membrane ~14 GPa, flexural ~55 GPa for 3 mm panels | FROM-MEMORY (Low) | Consider separate membrane and bending moduli. |
+| D-08 | `schema/materials.py` (ACM/Dibond) | **Fixed 2026-11-30:** E = 22 GPa → `SandwichPanelSection` (0.3 mm 70 GPa skins, LDPE core) evaluated at the sheet thickness; 3 mm homogenised E **14 GPa** (membrane), G 5.26 GPa, ρ 1270 kg/m³, yield 110 MPa, k 0.375 W/mK, ζ 0.00285 | 3A Composites DIBOND Technical Data Sheet (printed p. 7): E·I 34.5 / 86.5 / 162 / 384 N·m²/m at 2 / 3 / 4 / 6 mm (plate rigidity D, ν ≈ 1/3), so the 3 mm bending-equivalent modulus is **38.4 GPa** (not ~55); weight 2.9 / 3.8 / 4.7 / 6.6 kg/m², R 0.0047-0.0180 m²K/W, skin Rp0.2 110-175 MPa | **DATASHEET-VERIFIED** | Section reproduces E·I within 0.3 %, weight and R within 1 % (`tests/test_acm_sandwich_section.py`); separate membrane and bending stiffness at every thickness. PrintDB `materials/acm-dibond-panel` holds the same 3 mm values. |
 | D-09 | `schema/profiles.py` T-slot J | J/(Iy+Iz) = 0.06–0.08 | No authoritative figure recalled | Unverified | Fixed by a prior audit and pinned by `test_t1`. Plausible, unverified. |
 | D-10 | `schema/materials.py` `e3_ratio` (printed polymers), `fea/print_structure.py` infill law | **Fixed 2026-11-29:** ABS 0.75 → **0.91**, PET-CF 0.34 → **0.55**, PPA-CF 0.33 → **0.36**, PPS-CF 0.35 kept; infill $\bar\rho^{2}$ → **$0.8\,\bar\rho^{1.7}$** | ISO 527 Z / X-Y moduli: Bambu ABS 1960/2200, PolyLite ABS 2080.9/2246.6, Bambu PET-CF 2160/4730, Fiberon PET-CF17 3558/5481, Bambu PPA-CF 4300/11800, Bambu PPS-CF 2850/8230 MPa; bare gyroid compression: Bean et al. 2022 Table 1 (n = 1.69, C = 0.79 within-test), Bisin et al. 2019 Table 8 (C = 1.00, n = 1.72) | **DATASHEET-VERIFIED** | Ratios now hydrate from PrintDB `z_modulus_ratio`; built-in fallbacks match. PA12-CF (0.32) unchanged: its 6.2 GPa X-Y modulus matches no datasheet (Fiberon PA12-CF10 3311, Bambu PA-CF 4080 MPa), so a datasheet ratio would overstate E_Z. Baked superelements keep the old values until re-baked. Pinned by `tests/test_explicit_joints.py`, `tests/test_printdb_integration.py`. |
 | D-11 | `schema/materials.py` `pa12_cf_printed` (E, `e3_ratio`), `thermal/filaments.py` `pa12_cf` | **Fixed 2026-11-29:** E 6.2 → **3.31 GPa**, E3/E1 0.32 → **0.55** | Fiberon PA12-CF10 TDS V1.1, dry, ISO 527: X-Y 3311.2 ± 134.9, Z 1806.6 ± 145.7 MPa (one specimen series). Cross-checks: Bambu PAHT-CF V3.0 3860 / 2180 MPa, Filalab PA12 CF15 3650 MPa as printed | **DATASHEET-VERIFIED** (10 % CF grade standing in for PA12-CF15) | No PA12-CF15 sheet gives printed X-Y and Z moduli (Fiberlogy 7300 and Spectrum 8000 MPa state no specimen type), so both values come from the one PA12-CF sheet that publishes the pair; the old 6.2 GPa matched no datasheet. `xol_compact` and `dragon_burner` re-baked; `write_explicit_bundle` now records the bake's reference modulus. Density 1.18 g/cm³ still matches no PA12-CF sheet (1.05–1.07). The FLSUN V400 example moves from −19.6 % to −20.5 % in X and misses the ±20 % band of its two touchstone tests; the band is not widened and the tests record the miss as an expected failure (`tests/test_hardware_fidelity_and_kb.py` `_flsun_x_in_band_or_recorded_miss`: fails again if the error returns inside the band or grows past 22 %). After B-23 (2026-11-29) it reads −19.97 %, 0.03 pp inside the band; the handling now waits until it is inside by more than 0.2 pp before asking to be removed. Pinned by `tests/test_printdb_integration.py`, `tests/test_explicit_joints.py`. |

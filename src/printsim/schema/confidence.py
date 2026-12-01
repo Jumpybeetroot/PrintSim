@@ -286,14 +286,22 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "(42,319 X / 127,968 Y / 21,366 Z N/mm at Port 1 [-0.32, -19.93, +2.28] mm "
                 "from the carriage seat face; "
                 "1,540 X / 748 Y N/mm, 1,007 N/mm harmonic projected at 66 mm Chube/Tricorn nozzle tip; "
-                "scales across AlSi10Mg / Ti-6Al-4V / 316L / 17-4PH by E ratio). Dressed baseline 262 g "
-                "on-rail excl. hotend (94.2 g 3-part CAD + 48.3 g LDO MGN12H + 105 g Sherpa Micro w/ pancake + "
-                "Beacon RevH & fasteners; CoM on carriage front face +2 mm Z)."
+                "scales across AlSi10Mg / Ti-6Al-4V / 316L / 17-4PH by E ratio). Mass from the designer's "
+                "scale reading: 362 g finished head (Agua Fuego body, Burgo SLM Sherpa Micro + NEMA14 pancake, "
+                "Chube Air, Beacon, no rail block; Monolith Discord 2025-08-07, Fusion estimate 354 g) gives "
+                "326 g on-rail excl. hotend (-79 g dressed Chube Air, -~5 g loose leads, +48.3 g LDO MGN12H). "
+                "This replaces a 262 g parts sum that was ~64 g light."
             ),
             "caveat": (
                 "Release Rev1 STLs had a minor geometry revision pending KhaymKhaym's upcoming GitHub "
                 "release; Aire Fuego 2.5 mm internal CPAP bleed cooling and 19 mm CPAP hose drag are "
-                "lumped; live 241.9k-elem CAD CMS raises trust to 85%."
+                "lumped; live 241.9k-elem CAD CMS raises trust to 85%. The 326 g assumes the rail block was "
+                "not on the scale (none in the photos), the loose leads (~5 g, 0-10 g) belong to the "
+                "umbilical, and the hotend was a Chube Air (windowed Ti tube; with a 90 g dressed Chube "
+                "Conduction the preset would be ~11 g lower). The weighed head has Burgo's metal Sherpa "
+                "Micro, so a printed Sherpa Micro build weighs less; its water-cooling fittings are counted "
+                "and this CPAP preset's hose fitting is not, taken as a wash. No scale photo was posted, and "
+                "the CoG was not re-derived for the extra mass."
             ),
         },
         "heavy_uhf_long": {

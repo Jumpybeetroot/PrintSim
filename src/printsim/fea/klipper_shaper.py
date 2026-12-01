@@ -23,6 +23,7 @@ import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
+from typing import Any
 
 import numpy as np
 
@@ -97,15 +98,43 @@ EI_SHAPER_VIB_TOL: float = _get_printdb_const(
 #                    clean peak it recommends smooth_mzv.
 SHAPER_FIRMWARE_RULES: tuple[str, ...] = ("klipper", "klipper_legacy", "kalico")
 DEFAULT_SHAPER_FIRMWARE: str = "klipper"
+# Which definitions of EI, 2HUMP_EI and 3HUMP_EI a fit uses (``KinematicsSpec.shaper_ei_defs``). The
+# firmware changed them separately from its selection rule:
+#   "closed_form"   the original closed forms: Klipper before 5da026a337 (2025-09-22), Kalico before
+#                   1bf4608f (2026-11-02).
+#   "polynomial_missing_comma"
+#                   amplitudes and times fitted as polynomials in the damping ratio, with 3HUMP_EI's table
+#                   missing a comma: its first amplitude row reads ``3.29160 -1.44380`` as one number, so
+#                   ``_get_shaper_from_expansion_coeffs`` takes the row length as 3 and every 3HUMP_EI
+#                   pulse loses its cubic term. Klipper 5da026a337 .. 0d1445a723 (2026-03-31), Kalico
+#                   1bf4608f .. 9c85e6ec (2026-11-18).
+#   "polynomial"    the same with the comma: Klipper since 0d1445a723, Kalico since 9c85e6ec.
+# ``auto`` (or None) is the definition each rule's firmware runs now (``DEFAULT_SHAPER_EI_DEFS``): the
+# klipper_legacy rule's is the closed form, which Klipper v0.13.0 and every release before it ship.
+SHAPER_EI_DEFS: tuple[str, ...] = ("closed_form", "polynomial", "polynomial_missing_comma")
+DEFAULT_SHAPER_EI_DEFS: dict[str, str] = {
+    "klipper": "polynomial",
+    "klipper_legacy": "closed_form",
+    "kalico": "polynomial",
+}
+EI_FAMILY_SHAPER_NAMES: tuple[str, ...] = ("EI", "2HUMP_EI", "3HUMP_EI")
 # Kalico ``shaper_calibrate.AUTOTUNE_SHAPERS``, walked in this order by ``find_best_shaper``.
 KALICO_AUTOTUNE_SHAPERS: tuple[str, ...] = KALICO_SMOOTHER_NAMES + ("MZV", "EI", "2HUMP_EI")
 # What the kalico rule fits when no shaper list is given: its automatic list plus the shapers it reports
 # without considering (ZV, 3HUMP_EI), smoothers first as Kalico walks them.
 KALICO_FIT_SHAPERS: tuple[str, ...] = KALICO_SMOOTHER_NAMES + SHAPER_NAMES
-# Highest test frequency of every Kalico fit (Kalico's MAX_SHAPER_FREQ is 150 Hz; PrintSim's grid goes
-# to 215 Hz for stiff AWD machines, as for the other shapers) and Kalico's frequency step.
-KALICO_MAX_TEST_FREQ_HZ: float = 215.0
+# Highest test frequency of every firmware-grid fit (Klipper's and Kalico's MAX_SHAPER_FREQ is 150 Hz;
+# PrintSim's grid goes to 215 Hz for stiff AWD machines, as the coarse grid does) and the firmware's
+# frequency step. Kalico smoothers are always fitted on this grid; every shaper is when a
+# ``max_smoothing`` limit is set (``firmware_test_freqs``).
+MAX_TEST_FREQ_HZ: float = 215.0
+KALICO_MAX_TEST_FREQ_HZ: float = MAX_TEST_FREQ_HZ
 KALICO_TEST_FREQ_STEP_HZ: float = 0.2
+# ``[resonance_tester] max_smoothing`` / ``SHAPER_CALIBRATE MAX_SMOOTHING=`` (mm), Klipper and Kalico:
+# ``minval=0.05``, default None (no limit). ``fit_shaper`` walks its test frequencies from the top down
+# and, at the first one whose smoothing exceeds the limit, returns the least-vibration frequency seen
+# so far instead of its score-based choice (``calibrate_axis_shapers(max_smoothing_mm=...)``).
+MAX_SMOOTHING_MIN_MM: float = 0.05
 KLIPPER_ZV_DEMOTION_RATIO: float = 1.1  # c339bb0c: other.vibrs * 1.1 < zv.vibrs replaces ZV
 # (score ratio, score ratio with smoothing, smoothing ratio) a challenger must beat to replace the leader
 _SELECTION_THRESHOLDS: dict[str, tuple[float, float, float]] = {
@@ -175,8 +204,15 @@ class AxisShaperGraph:
     close_call: dict | None = None
     # Firmware whose automatic pick ``recommended_shaper`` reproduces (``SHAPER_FIRMWARE_RULES``).
     shaper_firmware: str = DEFAULT_SHAPER_FIRMWARE
+    # Definition of EI, 2HUMP_EI and 3HUMP_EI the candidates were fitted with (``SHAPER_EI_DEFS``).
+    shaper_ei_defs: str = DEFAULT_SHAPER_EI_DEFS[DEFAULT_SHAPER_FIRMWARE]
     # What stands between this graph and ZV: see ``printsim.fea.shaper_readiness.zv_readiness``.
     zv_readiness: dict | None = None
+    # The ``calibrate_axis_shapers`` arguments that produced this graph, so ``refit_axis_shapers``
+    # can replay the same fit under another firmware's rule. Not serialized.
+    fit_inputs: dict | None = field(default=None, repr=False, compare=False)
+    # The firmware's ``max_smoothing`` the fits were limited to (mm); None when there was no limit.
+    max_smoothing_mm: float | None = None
 
     def to_dict(self) -> dict:
         data = {
@@ -192,10 +228,13 @@ class AxisShaperGraph:
             "candidates": [c.to_dict() for c in self.candidates],
             "close_call": self.close_call,
             "shaper_firmware": self.shaper_firmware,
+            "shaper_ei_defs": self.shaper_ei_defs,
             "zv_readiness": self.zv_readiness,
         }
         if self.step_response is not None:
             data["step_response"] = self.step_response
+        if self.max_smoothing_mm is not None:
+            data["max_smoothing_mm"] = round(float(self.max_smoothing_mm), 4)
         return data
 
 
@@ -221,8 +260,14 @@ def get_shaper_pulses(
     name: str,
     shaper_freq_hz: float,
     damping_ratio: float = DEFAULT_SHAPER_DAMPING_RATIO,
+    ei_defs: str = "closed_form",
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return exact Klipper `(A, T)` impulse amplitudes and times (s) from `shaper_defs.py`."""
+    """Return exact Klipper `(A, T)` impulse amplitudes and times (s) from `shaper_defs.py`.
+
+    ``ei_defs`` (``SHAPER_EI_DEFS``) picks which definition of EI, 2HUMP_EI and 3HUMP_EI to build; the
+    other shapers have one definition. The default is the closed form, Klipper's before 2025-09-22.
+    The shaper fits pass the definition their firmware used (``resolve_shaper_ei_defs``).
+    """
     if shaper_freq_hz <= 0.0:
         raise ValueError(f"shaper_freq_hz must be positive, got {shaper_freq_hz}")
     if not (0.0 <= damping_ratio < 1.0):
@@ -231,6 +276,11 @@ def get_shaper_pulses(
     key = name.strip().upper()
     if key == "NONE":
         return np.array([1.0], dtype=float), np.array([0.0], dtype=float)
+
+    if key in EI_FAMILY_SHAPER_NAMES and ei_defs != "closed_form":
+        if ei_defs not in SHAPER_EI_DEFS:
+            raise ValueError(f"Unknown ei_defs {ei_defs!r}; expected one of {SHAPER_EI_DEFS}.")
+        return _polynomial_ei_family_shaper(key, float(shaper_freq_hz), float(damping_ratio), ei_defs)
 
     if key == "ZVD":
         return get_zvd_shaper(shaper_freq_hz, damping_ratio=damping_ratio)
@@ -398,9 +448,69 @@ for _name, (_coeffs, _t_sm_factor, _min_freq) in _KALICO_SMOOTHERS.items():
 del _name, _coeffs, _t_sm_factor, _min_freq
 
 
-def _kalico_ei_shaper(shaper_freq_hz: float, damping_ratio: float) -> tuple[np.ndarray, np.ndarray]:
-    """Kalico main ``shaper_defs.get_ei_shaper``: amplitudes and middle time fitted as polynomials in
-    damping (Klipper uses the closed form ``a1 = (1 + v) / 4``, ``t2 = t_d / 2``)."""
+# Klipper ``shaper_defs.py`` since 5da026a337 (2025-09-22; the same tables in Kalico since 1bf4608f):
+# 2HUMP_EI and 3HUMP_EI pulse times (in units of 1 / shaper_freq) and amplitudes as cubics in the damping
+# ratio, constant term first (``_get_shaper_from_expansion_coeffs``).
+_2HUMP_EI_T: tuple[tuple[float, ...], ...] = (
+    (0.0, 0.0, 0.0, 0.0),
+    (0.49890, 0.16270, -0.54262, 6.16180),
+    (0.99748, 0.18382, -1.58270, 8.17120),
+    (1.49920, -0.09297, -0.28338, 1.85710),
+)
+_2HUMP_EI_A: tuple[tuple[float, ...], ...] = (
+    (0.16054, 0.76699, 2.26560, -1.22750),
+    (0.33911, 0.45081, -2.58080, 1.73650),
+    (0.34089, -0.61533, -0.68765, 0.42261),
+    (0.15997, -0.60246, 1.00280, -0.93145),
+)
+_3HUMP_EI_T: tuple[tuple[float, ...], ...] = (
+    (0.0, 0.0, 0.0, 0.0),
+    (0.49974, 0.23834, 0.44559, 12.4720),
+    (0.99849, 0.29808, -2.36460, 23.3990),
+    (1.49870, 0.10306, -2.01390, 17.0320),
+    (1.99960, -0.28231, 0.61536, 5.40450),
+)
+_3HUMP_EI_A: tuple[tuple[float, ...], ...] = (
+    (0.11275, 0.76632, 3.29160, -1.44380),
+    (0.23698, 0.61164, -2.57850, 4.85220),
+    (0.30008, -0.19062, -2.14560, 0.13744),
+    (0.23775, -0.73297, 0.46885, -2.08650),
+    (0.11244, -0.45439, 0.96382, -1.46000),
+)
+# The same table as Klipper 5da026a337 .. 0d1445a723 and Kalico 1bf4608f .. 9c85e6ec wrote it: the missing
+# comma in ``[0.11275, 0.76632, 3.29160 -1.44380]`` leaves a 3-entry first row.
+_3HUMP_EI_A_MISSING_COMMA: tuple[tuple[float, ...], ...] = (
+    (0.11275, 0.76632, 3.29160 - 1.44380),
+) + _3HUMP_EI_A[1:]
+
+
+def _shaper_from_expansion_coeffs(
+    shaper_freq_hz: float,
+    damping_ratio: float,
+    t: tuple[tuple[float, ...], ...],
+    a: tuple[tuple[float, ...], ...],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Klipper ``_get_shaper_from_expansion_coeffs``: each pulse's time and amplitude by Horner's rule.
+
+    The polynomial order is the length of the first amplitude row, for every pulse, as in Klipper. That
+    is what makes the missing comma drop the cubic term of all five 3HUMP_EI pulses.
+    """
+    tau = 1.0 / shaper_freq_hz
+    k = len(a[0])
+    times, amps = [], []
+    for t_i, a_i in zip(t, a):
+        u, v = t_i[k - 1], a_i[k - 1]
+        for j in range(k - 1):
+            u = u * damping_ratio + t_i[k - j - 2]
+            v = v * damping_ratio + a_i[k - j - 2]
+        times.append(u * tau)
+        amps.append(v)
+    return np.asarray(amps, dtype=float), np.asarray(times, dtype=float)
+
+
+def _polynomial_ei_shaper(shaper_freq_hz: float, damping_ratio: float) -> tuple[np.ndarray, np.ndarray]:
+    """Klipper ``get_ei_shaper`` since 5da026a337 (Kalico since 1bf4608f): the outer amplitudes and the
+    middle time fitted as polynomials in damping (the closed form has ``a1 = (1 + v) / 4``, ``t2 = t_d / 2``)."""
     v_tol = 1.0 / SHAPER_VIBRATION_REDUCTION
     df = math.sqrt(1.0 - damping_ratio**2)
     t_d = 1.0 / (shaper_freq_hz * df)
@@ -415,47 +525,31 @@ def _kalico_ei_shaper(shaper_freq_hz: float, damping_ratio: float) -> tuple[np.n
     return np.array([a1, a2, a3], dtype=float), np.array([0.0, t2 * t_d, t_d], dtype=float)
 
 
-def _kalico_2hump_ei_shaper(shaper_freq_hz: float, damping_ratio: float) -> tuple[np.ndarray, np.ndarray]:
-    """Kalico main ``shaper_defs.get_2hump_ei_shaper``: pulses expanded as cubics in damping."""
-    t = (
-        (0.0, 0.0, 0.0, 0.0),
-        (0.49890, 0.16270, -0.54262, 6.16180),
-        (0.99748, 0.18382, -1.58270, 8.17120),
-        (1.49920, -0.09297, -0.28338, 1.85710),
-    )
-    a = (
-        (0.16054, 0.76699, 2.26560, -1.22750),
-        (0.33911, 0.45081, -2.58080, 1.73650),
-        (0.34089, -0.61533, -0.68765, 0.42261),
-        (0.15997, -0.60246, 1.00280, -0.93145),
-    )
-    tau = 1.0 / shaper_freq_hz
-    times, amps = [], []
-    for t_i, a_i in zip(t, a):
-        u, v = t_i[3], a_i[3]
-        for j in range(3):
-            u = u * damping_ratio + t_i[2 - j]
-            v = v * damping_ratio + a_i[2 - j]
-        times.append(u * tau)
-        amps.append(v)
-    return np.asarray(amps, dtype=float), np.asarray(times, dtype=float)
+def _polynomial_ei_family_shaper(
+    key: str, shaper_freq_hz: float, damping_ratio: float, ei_defs: str
+) -> tuple[np.ndarray, np.ndarray]:
+    """EI / 2HUMP_EI / 3HUMP_EI under ``ei_defs`` ``polynomial`` or ``polynomial_missing_comma``."""
+    if key == "EI":
+        return _polynomial_ei_shaper(shaper_freq_hz, damping_ratio)
+    if key == "2HUMP_EI":
+        return _shaper_from_expansion_coeffs(shaper_freq_hz, damping_ratio, _2HUMP_EI_T, _2HUMP_EI_A)
+    a = _3HUMP_EI_A_MISSING_COMMA if ei_defs == "polynomial_missing_comma" else _3HUMP_EI_A
+    return _shaper_from_expansion_coeffs(shaper_freq_hz, damping_ratio, _3HUMP_EI_T, a)
 
 
 def kalico_shaper_pulses(
-    name: str, shaper_freq_hz: float, damping_ratio: float = DEFAULT_SHAPER_DAMPING_RATIO
+    name: str,
+    shaper_freq_hz: float,
+    damping_ratio: float = DEFAULT_SHAPER_DAMPING_RATIO,
+    ei_defs: str = DEFAULT_SHAPER_EI_DEFS["kalico"],
 ) -> tuple[np.ndarray, np.ndarray]:
-    """A shaper as Kalico main defines it, for the kalico rule.
+    """A shaper as Kalico defines it, for the kalico rule.
 
-    EI and 2HUMP_EI are Kalico's own damping-polynomial fits; ZV, MZV, ZVD and the rest are the same
-    as Klipper's (``get_shaper_pulses``). 3HUMP_EI stays Klipper's: Kalico's table has a missing comma
-    in its first row, and it is not in Kalico's automatic list.
+    EI, 2HUMP_EI and 3HUMP_EI are the damping-polynomial fits (``ei_defs``, by default current Kalico's,
+    with 3HUMP_EI's comma fixed on 2026-11-18); ZV, MZV, ZVD and the rest are the same as Klipper's
+    (``get_shaper_pulses``).
     """
-    key = str(name).strip().upper()
-    if key == "EI":
-        return _kalico_ei_shaper(float(shaper_freq_hz), float(damping_ratio))
-    if key == "2HUMP_EI":
-        return _kalico_2hump_ei_shaper(float(shaper_freq_hz), float(damping_ratio))
-    return get_shaper_pulses(key, shaper_freq_hz, damping_ratio=damping_ratio)
+    return get_shaper_pulses(str(name).strip().upper(), shaper_freq_hz, damping_ratio=damping_ratio, ei_defs=ei_defs)
 
 
 def kalico_config_shaper_name(name: str) -> str:
@@ -887,6 +981,20 @@ def normalize_shaper_firmware(firmware: str | None) -> str:
     return key
 
 
+def resolve_shaper_ei_defs(ei_defs: str | None, firmware: str | None) -> str:
+    """The EI / 2HUMP_EI / 3HUMP_EI definition (``SHAPER_EI_DEFS``) a fit under ``firmware`` uses.
+
+    ``None`` or ``auto`` is the rule's own (``DEFAULT_SHAPER_EI_DEFS``); anything else must be one of
+    ``SHAPER_EI_DEFS`` and is used as given, under any rule.
+    """
+    key = "auto" if ei_defs is None else str(ei_defs).strip().lower()
+    if key == "auto":
+        return DEFAULT_SHAPER_EI_DEFS[normalize_shaper_firmware(firmware)]
+    if key not in SHAPER_EI_DEFS:
+        raise ValueError(f"Unknown shaper_ei_defs {ei_defs!r}; expected 'auto' or one of {SHAPER_EI_DEFS}.")
+    return key
+
+
 def _kalico_step_response(t: np.ndarray, omega: np.ndarray, damping_ratio: float) -> np.ndarray:
     """Unit-step response of a damped oscillator (Kalico ``shaper_calibrate.step_response``)."""
     t = np.maximum(t, 0.0)
@@ -942,7 +1050,10 @@ def kalico_estimate_shaper(
 
 @lru_cache(maxsize=64)
 def _kalico_ratio_response(
-    name: str, damping_ratio: float, test_damping_ratios: tuple[float, ...]
+    name: str,
+    damping_ratio: float,
+    test_damping_ratios: tuple[float, ...],
+    ei_defs: str = DEFAULT_SHAPER_EI_DEFS["kalico"],
 ) -> tuple[np.ndarray, np.ndarray]:
     """Kalico ``fit_shaper`` precomputation: the response of a 1 Hz shaper over f/f_shaper in [0, 10).
 
@@ -960,7 +1071,7 @@ def _kalico_ratio_response(
         ratios.setflags(write=False)
         vals.setflags(write=False)
         return ratios, vals
-    shaper = kalico_shaper_pulses(name, 1.0, damping_ratio=damping_ratio)
+    shaper = kalico_shaper_pulses(name, 1.0, damping_ratio=damping_ratio, ei_defs=ei_defs)
     for dr in test_damping_ratios:
         vals = np.maximum(vals, kalico_estimate_shaper(shaper, float(dr), ratios))
     ratios.setflags(write=False)
@@ -1158,6 +1269,25 @@ SECONDARY_MERGE_HZ = 3.0  # closer than this to a reference peak: the same peak
 SECONDARY_PARTICIPATION_FADE = (0.10, 0.15)  # fades in between these; full from 0.15 up
 SECONDARY_BAND_FADE_IN_HZ = (8.0, 10.0)  # fades in between these; full from 10 Hz up
 SECONDARY_BAND_FADE_OUT_HZ = (215.0, 220.0)  # full up to 215 Hz; gone at the 220 Hz grid edge
+# PrintDB record holding the measured evidence for the next three constants (its section 4).
+_SHAPER_BENCHMARKS_REF = "references/dynamics/empirical-printer-shaper-benchmarks"
+# Tallest a secondary FE mode is drawn, as a fraction of the main peak. Calibrated 2026-11-30 (was 0.85) on
+# the measured Shake&Tune legends: on the two Voron X axes with a strong FE mode at 1.55-1.67x, the 0.85
+# cap left ZV 12-13 % where the graphs show 4.1 and 7.5 %; inverting richardjm's X legend puts that
+# content at 25-35 % of the main peak.
+SECONDARY_PEAK_CAP: float = _get_printdb_const(_SHAPER_BENCHMARKS_REF, "fe_secondary_peak_cap_ratio", 0.25)
+# Content above the main resonance that the structural FE does not resolve (calibrated 2026-11-30).
+# Most toolhead-accelerometer graphs in the benchmark's evidence carry a peak or shoulder above the
+# main belt resonance: the toolhead pitching on its carriage (Achilles Trident Y, in psd_z at 1.37x,
+# 75 % above a clean peak), the other CoreXY axis, or a heavy upper skirt (Annex K3 X, +14 % at 1.07x;
+# Achilles X, +6 % at 1.6x). richardjm's Shake&Tune Y legend (ZV 5.9 %, MZV 0.7 %, EI 0 %) needs
+# 18-35 % at 1.30-1.35x on a peak of its own width (Shake&Tune's damping ratio / 0.644: it reads the
+# width at P_max / sqrt(2)). The FE resolves such modes only where the structure is soft enough. A machine
+# graph (`calibrate_axis_shapers(upper_mode_height=...)` from the modal solver) draws one mode at
+# UNRESOLVED_UPPER_MODE_RATIO times the main frequency, UNRESOLVED_UPPER_MODE_HEIGHT as tall, at the
+# main peak's damping. ZV passes it (|V_ZV(1.4 f)| ~ 0.6), MZV and EI damp it, as on the real graphs.
+UNRESOLVED_UPPER_MODE_RATIO: float = _get_printdb_const(_SHAPER_BENCHMARKS_REF, "unresolved_upper_mode_freq_ratio", 1.4)
+UNRESOLVED_UPPER_MODE_HEIGHT: float = _get_printdb_const(_SHAPER_BENCHMARKS_REF, "unresolved_upper_mode_height_ratio", 0.15)
 
 
 def _ramp(x: float, lo: float, hi: float) -> float:
@@ -1219,10 +1349,14 @@ def synthesize_axis_psd(
     damping_primary: float = 0.055,
     damping_secondary: float = 0.055,
     freqs_hz: np.ndarray | None = None,
+    upper_mode_height: float = 0.0,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Synthesize a multi-mode ADXL345-style receptance/mobility PSD normalized to max=100.0.
 
     Returns `(freqs_hz, raw_psd)` over `[5, 220] Hz` (`NUM_FREQ_BINS` = 216 bins, 1 Hz, by default).
+    ``upper_mode_height`` > 0 adds the unresolved upper mode (``UNRESOLVED_UPPER_MODE_RATIO`` times
+    the primary frequency, this tall relative to the primary peak, at ``damping_primary``). The
+    default 0 keeps a clean single peak a clean single peak.
     """
     _ = axis  # reserved for future axis-specific sensor noise profiles
     freqs = (
@@ -1234,6 +1368,10 @@ def synthesize_axis_psd(
     psd = np.full_like(freqs, 0.008, dtype=float)
     f_primary = max(float(primary_freq_hz), 1.0)
     psd += _mobility_psd(freqs, f_primary, damping_primary)
+    if upper_mode_height > 0.0:
+        psd += float(upper_mode_height) * _mobility_psd(
+            freqs, UNRESOLVED_UPPER_MODE_RATIO * f_primary, damping_primary
+        )
 
     for mode_freq_hz, participation in secondary_modes:
         part_eff = secondary_mode_amplitude(mode_freq_hz, participation, f_primary, damping_primary)
@@ -1242,7 +1380,7 @@ def synthesize_axis_psd(
             # rolled off above ~1.75 * f_primary where belt/gantry compliance isolates local modes.
             freq_ratio = float(mode_freq_hz) / f_primary
             drive_isolation = 1.0 / (1.0 + (freq_ratio / 1.75) ** 8)
-            weight = min(0.85, (part_eff**2) * 0.45 * freq_ratio * drive_isolation)
+            weight = min(SECONDARY_PEAK_CAP, (part_eff**2) * 0.45 * freq_ratio * drive_isolation)
             psd += weight * _mobility_psd(freqs, float(mode_freq_hz), damping_secondary)
 
     peak = float(np.max(psd))
@@ -1320,6 +1458,46 @@ def estimate_psd_damping_ratio(freqs_hz: np.ndarray, raw_psd: np.ndarray) -> flo
     return float(max(0.02, min(0.25, zeta_est)))
 
 
+# Shake&Tune reads its band at this fraction of the PSD peak (``compute_mechanical_parameters``).
+SHAKETUNE_DAMPING_LEVEL: float = 1.0 / math.sqrt(2.0)
+
+
+def estimate_shaketune_damping_ratio(freqs_hz: np.ndarray, psd: np.ndarray) -> float | None:
+    """The damping ratio Shake&Tune prints next to ``w0``, read off ``psd`` the way it reads it.
+
+    Port of ``compute_mechanical_parameters`` (Frix-x/klippain-shaketune ``helpers/common_func.py``,
+    the same from v3.0.0 to v6.0.0), which runs on Klipper's ``psd_sum`` after
+    ``normalize_to_frequencies``: the band where the PSD stays above ``peak / sqrt(2)``, found by
+    linear interpolation, converted with ``zeta = sqrt(1/2 - sqrt(1 / (4 + 4 b^2 - b^4)))`` where
+    ``b`` is the band over the peak frequency. That formula is for the half-power band, which on a
+    power spectrum lies at ``peak / 2``; the ``peak / sqrt(2)`` band is narrower, so for one lightly
+    damped peak Shake&Tune prints ``sqrt(sqrt(2) - 1) = 0.644`` times the half-power damping ratio
+    (``estimate_psd_damping_ratio``). Compare a Shake&Tune value with this, not the half-power one.
+    ``None`` where Shake&Tune prints none (band edge not found, or no real root).
+    """
+    f = np.asarray(freqs_hz, dtype=float)
+    p = np.asarray(psd, dtype=float)
+    if f.size < 3 or f.size != p.size:
+        return None
+    i_pk = int(np.argmax(p))
+    fr = float(f[i_pk])
+    level = float(p[i_pk]) * SHAKETUNE_DAMPING_LEVEL
+    below = np.where(p[:i_pk] <= level)[0]
+    above = np.where(p[i_pk:] <= level)[0]
+    if below.size == 0 or above.size == 0 or fr <= 0.0:
+        return None
+    i_lo = int(below[-1])
+    i_hi = int(above[0]) + i_pk
+    f_lo = f[i_lo] + (level - p[i_lo]) * (f[i_lo + 1] - f[i_lo]) / (p[i_lo + 1] - p[i_lo])
+    f_hi = f[i_hi - 1] + (level - p[i_hi - 1]) * (f[i_hi] - f[i_hi - 1]) / (p[i_hi] - p[i_hi - 1])
+    b = (float(f_hi) - float(f_lo)) / fr
+    inner = 4.0 + 4.0 * b * b - b**4
+    if inner <= 0.0:
+        return None
+    arg = 0.5 - math.sqrt(1.0 / inner)
+    return float(math.sqrt(arg)) if arg >= 0.0 else None
+
+
 def freq_spread_shifts(freq_spread: float) -> tuple[float, ...]:
     """Relative resonance shifts to pessimise remaining vibrations over, for a +/- `freq_spread`.
 
@@ -1346,34 +1524,61 @@ _SHAPER_HI_MULT: dict[str, float] = {
     "SMOOTH_FLATNESS_ZVD": 1.50,
     "SMOOTH_FLATNESS_EI": 1.50,
 }
+# The damping-polynomial 3HUMP_EI fits at 2.0-2.1x the peak on clean PSDs (Klipper's own fit_shaper,
+# 0d1445a723 and the missing-comma table), past the closed form's 1.8-1.9x and its 2.0x window.
+_POLYNOMIAL_EI_HI_MULT: dict[str, float] = {"3HUMP_EI": 2.40}
 
 
-def _shaper_candidate_freqs(name: str, center_f: float, step_hz: float = 1.25) -> np.ndarray:
-    """Build Stage 1 coarse frequency grid sized proportionally to each shaper's search span."""
+def _shaper_candidate_freqs(
+    name: str, center_f: float, step_hz: float = 1.25, ei_defs: str = "closed_form"
+) -> np.ndarray:
+    """Build Stage 1 coarse frequency grid sized proportionally to each shaper's search span.
+
+    The span's top is ``center_f`` times the shaper's multiple (``_SHAPER_HI_MULT``; for the polynomial
+    EI-family definitions, ``_POLYNOMIAL_EI_HI_MULT`` where it differs), at most 215 Hz.
+    """
+    key = name.strip().upper()
     lo_f = min(max(12.0, center_f * 0.7), 210.0)
-    hi_mult = _SHAPER_HI_MULT.get(name.strip().upper(), 1.50)
+    hi_mult = _SHAPER_HI_MULT.get(key, 1.50)
+    if ei_defs != "closed_form":
+        hi_mult = _POLYNOMIAL_EI_HI_MULT.get(key, hi_mult)
     hi_f = min(215.0, max(lo_f + 4.0, center_f * hi_mult))
     min_pts = 18 if step_hz >= 2.0 else 35
     n_coarse = max(min_pts, int(math.ceil((hi_f - lo_f) / step_hz)) + 1)
     return np.linspace(lo_f, hi_f, n_coarse, dtype=float)
 
 
-def kalico_test_freqs(name: str, step_hz: float = KALICO_TEST_FREQ_STEP_HZ) -> np.ndarray:
-    """Kalico ``fit_shaper``'s test frequencies: ``min_freq`` up to ``KALICO_MAX_TEST_FREQ_HZ``.
+def firmware_test_freqs(name: str, step_hz: float = KALICO_TEST_FREQ_STEP_HZ) -> np.ndarray:
+    """``fit_shaper``'s test frequencies (Klipper and Kalico): ``min_freq`` up to ``MAX_TEST_FREQ_HZ``.
 
-    A smoother is a low-pass filter, so a low frequency that filters the whole resonance away can
-    leave the least vibration (Kalico fits smooth_zv near 20 Hz on a clean 120 Hz peak). The grid
-    around the peak that the other shapers use would miss that, so smoothers get Kalico's whole grid.
+    ``np.arange(min_freq, MAX_TEST_FREQ_HZ, step_hz)``, ascending, as the firmware builds them; the
+    firmware walks them from the top down.
     """
     min_freq = float(SHAPER_REGISTRY[str(name).strip().upper()]["min_freq_hz"])  # type: ignore[arg-type]
-    return np.arange(min_freq, KALICO_MAX_TEST_FREQ_HZ, float(step_hz), dtype=float)
+    return np.arange(min_freq, MAX_TEST_FREQ_HZ, float(step_hz), dtype=float)
 
 
-def _fit_freq_grid(name: str, center_f: float, step_hz: float, firmware: str, fast: bool) -> tuple[np.ndarray, bool]:
+def kalico_test_freqs(name: str, step_hz: float = KALICO_TEST_FREQ_STEP_HZ) -> np.ndarray:
+    """Kalico ``fit_shaper``'s test frequencies (``firmware_test_freqs``), used for its smoothers.
+
+    A smoother is a low-pass filter, so a low frequency that filters the whole resonance away can
+    leave the least vibration. The grid around the peak that the other shapers use would miss that,
+    so smoothers get Kalico's whole grid. This is not a fault: Kalico's own ``fit_shaper`` puts
+    smooth_zv at 20.2 / 20.8 / 27.0 Hz on clean 120 / 125 / 178 Hz peaks (zeta 0.05), and at a high
+    ``square_corner_velocity`` its max accel there is 0 (``KALICO_REFERENCE``). On a clean zeta 0.05
+    peak smooth_zv's fit stays on the peak up to about 92 Hz and drops to the grid floor from about
+    96 Hz. Kalico's ``max_smoothing`` (``max_smoothing_mm``) stops the sweep before it gets there.
+    """
+    return firmware_test_freqs(name, step_hz)
+
+
+def _fit_freq_grid(
+    name: str, center_f: float, step_hz: float, firmware: str, fast: bool, ei_defs: str = "closed_form"
+) -> tuple[np.ndarray, bool]:
     """``(candidate frequencies, skip fine refinement)`` for fitting ``name`` under ``firmware``."""
     if firmware == "kalico" and str(name).strip().upper() in _KALICO_SMOOTHERS:
         return kalico_test_freqs(name, 1.0 if fast else KALICO_TEST_FREQ_STEP_HZ), True
-    return _shaper_candidate_freqs(name, center_f, step_hz=step_hz), fast
+    return _shaper_candidate_freqs(name, center_f, step_hz=step_hz, ei_defs=ei_defs), fast
 
 
 def _select_klipper_best_shaper(candidates: Sequence[ShaperCandidate]) -> ShaperCandidate:
@@ -1452,6 +1657,7 @@ def _candidate_from_row(name: str, row: tuple, scv: float, firmware: str, rows: 
 
 
 KLIPPER_TEST_FREQ_STEP_HZ: float = 0.2  # fit_shaper's default frequency step
+_MAX_SMOOTHING_WALK_CHUNK: int = 64  # firmware-grid frequencies evaluated at a time by the max_smoothing walk
 
 
 def _row_beats(row: tuple, leader: ShaperCandidate) -> bool:
@@ -1634,13 +1840,26 @@ def _fit_single_shaper(
     freq_spread: float | None = None,
     shaper_firmware: str = "klipper",
     ref_psd: np.ndarray | None = None,
+    shaper_ei_defs: str | None = None,
+    max_smoothing_mm: float | None = None,
+    walk_step_hz: float = KLIPPER_TEST_FREQ_STEP_HZ,
 ) -> ShaperCandidate:
     """Fit one shaper's frequency the way ``shaper_firmware``'s ``fit_shaper`` does.
 
+    ``max_smoothing_mm`` (``[resonance_tester] max_smoothing``, every rule): the fit walks the
+    firmware's own grid (``firmware_test_freqs`` at ``walk_step_hz``) from the top down, and at the
+    first frequency whose smoothing exceeds the limit returns the least-vibration frequency walked so
+    far (``fit_rows`` then holds only those, as Klipper's ``results`` do). A limit that never binds
+    leaves the fit as it is without one, on PrintSim's usual grid.
+
+    EI, 2HUMP_EI and 3HUMP_EI are built as ``shaper_ei_defs`` defines them (``resolve_shaper_ei_defs``:
+    ``None`` is the rule's own, the damping polynomials for klipper and kalico, the closed forms for
+    klipper_legacy).
+
     Klipper (both rules): vibrations pessimised over the test damping ratios against the flat
     ``vibr_threshold``, score ``s * (v^1.5 + 0.2 v + 0.01)``; the chosen frequency is the lowest-score
-    one within ``1.1x`` of the least vibration (current Klipper also allows ``+0.0005``). Kalico: its own
-    EI and 2HUMP_EI (``kalico_shaper_pulses``), the step-response estimate, a threshold rising with
+    one within ``1.1x`` of the least vibration (current Klipper also allows ``+0.0005``). Kalico: the
+    step-response estimate, a threshold rising with
     frequency (``max(P/f) * (f + 5) / 33.3``) and ``f^2``-weighted sums (``ref_psd`` sets the reference when the PSD is not normalised), score
     ``s * (2 v^1.5 + 0.2 v + 0.001 + 0.002 s)``, chosen within ``1.2x`` or ``+0.0075``.
 
@@ -1664,7 +1883,7 @@ def _fit_single_shaper(
     spread_shifts = freq_spread_shifts(freq_spread)
     is_kalico = shaper_firmware == "kalico"
     is_kalico_smoother = is_kalico and name_key in _KALICO_SMOOTHERS
-    pulses_for = kalico_shaper_pulses if is_kalico else get_shaper_pulses
+    ei_defs = resolve_shaper_ei_defs(shaper_ei_defs, shaper_firmware)
     test_drs = np.asarray(
         tuple(float(dr) for dr in test_damping_ratios) if test_damping_ratios else TEST_DAMPING_RATIOS,
         dtype=float,
@@ -1680,27 +1899,27 @@ def _fit_single_shaper(
         kal_f2 = freqs_hz * freqs_hz
         kal_all = max(float(np.sum(kal_ref * kal_f2)), 1e-12)
         kal_ratios, kal_resp = _kalico_ratio_response(
-            name.strip().upper(), float(damping_ratio), tuple(float(dr) for dr in test_drs)
+            name.strip().upper(), float(damping_ratio), tuple(float(dr) for dr in test_drs), ei_defs
         )
     evaluated: dict[
         float, tuple[float, float, float, float, np.ndarray, tuple[np.ndarray, np.ndarray]]
     ] = {}
-    seen_fcs: set[float] = set()
 
     def _kalico_vibs(vals: np.ndarray) -> np.ndarray:
         rem = np.sum(np.maximum(vals * raw_psd[None, :] - kal_thr[None, :], 0.0) * kal_f2, axis=1)
         return rem / kal_all
 
-    def _eval_grid(grid: np.ndarray) -> None:
+    def _eval_grid(grid: np.ndarray, into: dict = evaluated) -> None:
         new_fcs: list[float] = []
         shapers: list[tuple[np.ndarray, np.ndarray]] = []
+        seen_fcs: set[float] = set()
         for fc in grid:
             fc_f = round(float(fc), 6)
-            if fc_f in seen_fcs:
+            if fc_f in into or fc_f in seen_fcs:
                 continue
             seen_fcs.add(fc_f)
             new_fcs.append(fc_f)
-            shapers.append(pulses_for(name, fc_f, damping_ratio=damping_ratio))
+            shapers.append(get_shaper_pulses(name, fc_f, damping_ratio=damping_ratio, ei_defs=ei_defs))
         if not new_fcs:
             return
 
@@ -1778,7 +1997,7 @@ def _fit_single_shaper(
             scores = smoothings * (vr_eff ** 1.5 + vr_eff * 0.2 + 0.01)
 
         for idx, fc_f in enumerate(new_fcs):
-            evaluated[fc_f] = (
+            into[fc_f] = (
                 fc_f,
                 float(max_vib_ratios[idx]),
                 float(smoothings[idx]),
@@ -1791,6 +2010,43 @@ def _fit_single_shaper(
         rows: list[tuple[float, float, float, float, np.ndarray, tuple[np.ndarray, np.ndarray]]],
     ) -> tuple[float, float, float, float, np.ndarray, tuple[np.ndarray, np.ndarray]]:
         return _pick_row_within_shaper(rows, shaper_firmware)
+
+    def _candidate(row: tuple, rows: list) -> ShaperCandidate:
+        freq, vib_ratio, smoothing, score, attenuation, pulses = row
+        if is_kalico_smoother:
+            max_accel = kalico_smoother_max_accel(name_key, freq, scv=scv)
+        else:
+            max_accel = shaper_max_accel_for_firmware(pulses, scv, shaper_firmware)
+        return ShaperCandidate(
+            name=name,
+            freq_hz=freq,
+            vibrations_pct=vib_ratio * 100.0,
+            smoothing=smoothing,
+            max_accel_mm_s2=max_accel,
+            score=score,
+            attenuation_curve=attenuation,
+            fit_rows=rows,
+        )
+
+    if max_smoothing_mm:
+        # fit_shaper (Klipper and Kalico): `for test_freq in test_freqs[::-1]: ... if max_smoothing and
+        # shaper_smoothing > max_smoothing and best_res: return best_res`. Walk the firmware's own grid in
+        # its order, a chunk at a time so a limit that binds near the top costs only the rows above it.
+        walk_rows: dict = {}
+        walk = firmware_test_freqs(name_key, walk_step_hz)[::-1]
+        walked: list = []
+        best_res: tuple | None = None
+        for start in range(0, len(walk), _MAX_SMOOTHING_WALK_CHUNK):
+            chunk = walk[start : start + _MAX_SMOOTHING_WALK_CHUNK]
+            _eval_grid(chunk, walk_rows)
+            for fc in chunk:
+                row = walk_rows[round(float(fc), 6)]
+                if best_res is not None and row[2] > max_smoothing_mm:
+                    return _candidate(best_res, sorted(walked, key=lambda r: r[0]))
+                walked.append(row)
+                if best_res is None or best_res[1] > row[1]:
+                    best_res = row
+        # The limit never bound: fit_shaper's usual choice, on PrintSim's usual grid below
 
     # Stage 1: coarse sweep across [lo_f, hi_f]
     _eval_grid(candidate_freqs)
@@ -1813,23 +2069,7 @@ def _fit_single_shaper(
                 _eval_grid(fine_grid)
 
     all_rows = sorted(evaluated.values(), key=lambda r: r[0])
-    best_freq, best_vib_ratio, best_smoothing, best_score, best_attenuation, best_shaper = (
-        _pick_within_shaper(all_rows)
-    )
-    if is_kalico_smoother:
-        max_accel = kalico_smoother_max_accel(name_key, best_freq, scv=scv)
-    else:
-        max_accel = shaper_max_accel_for_firmware(best_shaper, scv, shaper_firmware)
-    return ShaperCandidate(
-        name=name,
-        freq_hz=best_freq,
-        vibrations_pct=best_vib_ratio * 100.0,
-        smoothing=best_smoothing,
-        max_accel_mm_s2=max_accel,
-        score=best_score,
-        attenuation_curve=best_attenuation,
-        fit_rows=all_rows,
-    )
+    return _candidate(_pick_within_shaper(all_rows), all_rows)
 
 
 def compute_step_response(
@@ -1840,8 +2080,11 @@ def compute_step_response(
     shaper_damping_ratio: float = DEFAULT_SHAPER_DAMPING_RATIO,
     t_max_s: float = 0.16,
     n_pts: int = 161,
+    shaper_ei_defs: str = "closed_form",
 ) -> dict:
     """Compute exact analytical 2nd-order underdamped step response with input-shaper convolution.
+
+    ``shaper_ei_defs`` is the EI / 2HUMP_EI / 3HUMP_EI definition (``get_shaper_pulses``).
 
     Uses the closed-form unit step response
         y(t) = 1 - exp(-zeta * w_n * t) * (cos(w_d * t) + (zeta / sqrt(1 - zeta^2)) * sin(w_d * t))
@@ -1884,6 +2127,7 @@ def compute_step_response(
             key,
             float(shaper_freq_hz),
             damping_ratio=float(shaper_damping_ratio),
+            ei_defs=shaper_ei_defs,
         )
     weights = amps / float(np.sum(amps))
 
@@ -1996,21 +2240,42 @@ def calibrate_axis_shapers(
     shaper_firmware: str | None = None,
     ref_raw_psd: np.ndarray | None = None,
     include_zv_readiness: bool = True,
+    shaper_ei_defs: str | None = None,
+    upper_mode_height: float = 0.0,
+    max_smoothing_mm: float | None = None,
 ) -> AxisShaperGraph:
     """Run full Klipper `shaper_calibrate` optimization over `[5, 220] Hz` for one axis.
+
+    ``upper_mode_height`` (synthesized PSD only) adds the unresolved upper mode of
+    ``synthesize_axis_psd``; the modal solver passes ``UNRESOLVED_UPPER_MODE_HEIGHT``.
+
+    ``max_smoothing_mm`` is the firmware's ``[resonance_tester] max_smoothing`` (``SHAPER_CALIBRATE
+    MAX_SMOOTHING=``; at least ``MAX_SMOOTHING_MIN_MM``, None for no limit), applied to every shaper's
+    fit under every rule (see ``_fit_single_shaper``). ZV readiness ignores it: it judges the graph.
 
     `inverse_model_freq_spread` overrides the +/- belt-frequency spread the inverse-model smoothers
     (`INVERSE_MODEL_SHAPER_NAMES`) are scored over; `None` uses `INVERSE_MODEL_FREQ_SPREAD`.
     ``shaper_firmware`` (``SHAPER_FIRMWARE_RULES``, default ``DEFAULT_SHAPER_FIRMWARE``) picks whose
     fitting and automatic selection to reproduce. ``ref_raw_psd`` is the reference PSD for Kalico's
     frequency-weighted threshold when ``normalize_psd`` is False. ``include_zv_readiness`` attaches
-    ``zv_readiness`` (skipped with ``fast_diagnostic``).
+    ``zv_readiness`` (skipped with ``fast_diagnostic``). ``shaper_ei_defs`` (``auto`` / None, or one of
+    ``SHAPER_EI_DEFS``) is which definition of EI, 2HUMP_EI and 3HUMP_EI is fitted; ``auto`` is the
+    rule's own (``resolve_shaper_ei_defs``). The graph records the one used.
 
     ``shaper_names`` defaults to ``SHAPER_NAMES``, or under ``kalico`` to ``KALICO_FIT_SHAPERS``
     (Kalico's automatic list, smoothers first, plus ZV and 3HUMP_EI reported alongside). Under
     ``kalico`` an explicit list is also Kalico's whole pool, like ``SHAPER_CALIBRATE SHAPERS=...``.
     """
+    call_args = dict(locals())  # the arguments only: kept on the graph for refit_axis_shapers
     firmware = normalize_shaper_firmware(shaper_firmware)
+    ei_defs = resolve_shaper_ei_defs(shaper_ei_defs, firmware)
+    if max_smoothing_mm is not None:
+        max_smoothing_mm = float(max_smoothing_mm)
+        if not max_smoothing_mm >= MAX_SMOOTHING_MIN_MM:
+            raise ValueError(
+                f"max_smoothing_mm must be at least {MAX_SMOOTHING_MIN_MM} mm (the firmware's minval), "
+                f"got {max_smoothing_mm}."
+            )
     psd_zeta = 0.055 if psd_damping_ratio is None else float(psd_damping_ratio)
     psd_zeta_sec = psd_zeta if psd_damping_secondary is None else float(psd_damping_secondary)
     if raw_psd is None:
@@ -2021,6 +2286,7 @@ def calibrate_axis_shapers(
             damping_primary=psd_zeta,
             damping_secondary=psd_zeta_sec,
             freqs_hz=freqs_hz,
+            upper_mode_height=upper_mode_height,
         )
     else:
         freqs = (
@@ -2053,6 +2319,7 @@ def calibrate_axis_shapers(
             damping_primary=psd_zeta,
             damping_secondary=psd_zeta_sec,
             freqs_hz=fine_freqs,
+            upper_mode_height=upper_mode_height,
         )
         measured_zeta = estimate_psd_damping_ratio(fine_freqs, fine_psd)
     else:
@@ -2080,7 +2347,7 @@ def calibrate_axis_shapers(
     eff_test_drs = (float(damping_ratio),) if fast_diagnostic else test_damping_ratios
 
     def _fit(name: str, freq_spread: float | None = None) -> ShaperCandidate:
-        grid, skip_fine = _fit_freq_grid(name, center_f, cand_step, firmware, fast_diagnostic)
+        grid, skip_fine = _fit_freq_grid(name, center_f, cand_step, firmware, fast_diagnostic, ei_defs)
         return _fit_single_shaper(
             name=name,
             freqs_hz=freqs,
@@ -2096,6 +2363,9 @@ def calibrate_axis_shapers(
             freq_spread=freq_spread,
             shaper_firmware=firmware,
             ref_psd=ref_raw_psd,
+            shaper_ei_defs=ei_defs,
+            max_smoothing_mm=max_smoothing_mm,
+            walk_step_hz=1.0 if fast_diagnostic else KLIPPER_TEST_FREQ_STEP_HZ,
         )
 
     fitted = [_fit(name) for name in eval_names]
@@ -2122,6 +2392,7 @@ def calibrate_axis_shapers(
                 skip_fine=True,
                 shaper_firmware=firmware,
                 ref_psd=ref_raw_psd,
+                shaper_ei_defs=ei_defs,
             ).fit_rows
 
         selected, decisions, candidates = _walk_shaper_selection(
@@ -2164,6 +2435,7 @@ def calibrate_axis_shapers(
             shaper_name=rec_name,
             shaper_freq_hz=rec_freq,
             shaper_damping_ratio=damping_ratio,
+            shaper_ei_defs=ei_defs,
         )
         if (include_step_response and not fast_diagnostic)
         else None
@@ -2183,6 +2455,9 @@ def calibrate_axis_shapers(
         step_response=step_response,
         close_call=close_call,
         shaper_firmware=firmware,
+        shaper_ei_defs=ei_defs,
+        fit_inputs=call_args,
+        max_smoothing_mm=max_smoothing_mm,
     )
     if include_zv_readiness and not fast_diagnostic:
         from printsim.fea.shaper_readiness import zv_readiness
@@ -2196,6 +2471,48 @@ def calibrate_axis_shapers(
             main_damping_ratio=measured_zeta,
             axis=axis,
             firmware_pick=next((c for c in candidates if c.name == rec_name), None) if choice_norm == "AUTO" else None,
-            klipper_fits=fitted if (normalize_psd and firmware != "kalico" and not tie_w) else None,
+            # a max_smoothing fit stops early, so its rows are not the whole fit readiness re-picks
+            klipper_fits=(
+                fitted if (normalize_psd and firmware != "kalico" and not tie_w and max_smoothing_mm is None) else None
+            ),
+            ei_defs=ei_defs,
+            stand_in_freq_hz=(
+                UNRESOLVED_UPPER_MODE_RATIO * float(primary_freq_hz)
+                if (raw_psd is None and upper_mode_height > 0.0)
+                else None
+            ),
         )
     return graph
+
+
+_KEEP_MAX_SMOOTHING: Any = object()  # refit_axis_shapers: keep the graph's own max_smoothing
+
+
+def refit_axis_shapers(
+    graph: AxisShaperGraph,
+    shaper_firmware: str,
+    shaper_choice: str = "auto",
+    max_smoothing_mm: float | None = _KEEP_MAX_SMOOTHING,
+) -> AxisShaperGraph:
+    """Replay the fit that produced ``graph`` under another firmware's rule.
+
+    Same PSD, damping, square corner velocity, candidate grid and ``max_smoothing_mm``; only
+    ``shaper_firmware`` (and ``shaper_choice``, ``auto`` by default) change. The step response and ZV
+    readiness are skipped. ``recommended_shaper`` is then what that firmware's ``SHAPER_CALIBRATE``
+    would pick for the same machine, as if ``kinematics.shaper_firmware`` had been set to it.
+    Passing ``max_smoothing_mm`` (a limit in mm, or None for none) replays it with that limit instead.
+    The EI-family definition is the one the original fit asked for: an explicit one is kept, ``auto``
+    becomes the new rule's own.
+    """
+    if graph.fit_inputs is None:
+        raise ValueError("This graph was not made by calibrate_axis_shapers, so it cannot be refitted.")
+    kwargs = dict(graph.fit_inputs)
+    kwargs.update(
+        shaper_firmware=normalize_shaper_firmware(shaper_firmware),
+        shaper_choice=shaper_choice,
+        include_step_response=False,
+        include_zv_readiness=False,
+    )
+    if max_smoothing_mm is not _KEEP_MAX_SMOOTHING:
+        kwargs["max_smoothing_mm"] = max_smoothing_mm
+    return calibrate_axis_shapers(**kwargs)
