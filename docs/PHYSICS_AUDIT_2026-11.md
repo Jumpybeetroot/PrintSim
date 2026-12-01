@@ -825,6 +825,12 @@ brackets, and what the composite score and Pareto objectives actually measure.
   1e-12, classic fits within 0.18 Hz and 0.01 pp. Shaper-type agreement with 74 measured axes went from 36 to 63, with
   matched-type MAPE unchanged. ZVD is still left out of the automatic list, as Klipper's
   `AUTOTUNE_SHAPERS` does. `docs/physics/02_modal_adjoint_shaper.md` §4.4.
+- **Update 2026-11-30 (EI family):** Klipper redefined EI, 2HUMP_EI and 3HUMP_EI as damping-polynomial
+  fits on 2025-09-22 (5da026a337; a missing comma in 3HUMP_EI's table until 0d1445a723, 2026-03-31),
+  so the `klipper` rule's closed-form fits were 4.4 / 12.1 / 17.1 Hz off Klipper's own code. They now
+  follow `kinematics.shaper_ei_defs` (`auto`: polynomials under `klipper` and `kalico`, closed forms
+  under `klipper_legacy`). Checked against four Klipper builds and two Kalico builds: every EI-family
+  fit within PrintSim's 0.25 Hz grid, and exact with `max_smoothing`.
 
 ### B-18 — Synthetic PSD secondary-mode weighting
 - **Where:** `src/printsim/fea/klipper_shaper.py:481-485`

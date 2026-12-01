@@ -24,6 +24,9 @@ Three more things change what a recorded number means:
   3HUMP_EI). Before that Kalico's `shaper_calibrate.py` was Klipper's legacy code line for line
   (fb200af0, 2026-10-05), so an earlier Kalico run is evaluated as `klipper_legacy`
   (`kalico_pre_2026_11`). The firmware and the run date say which rule made the measured pick.
+  They also say which definition of EI, 2HUMP_EI and 3HUMP_EI it fitted (`kinematics.shaper_ei_defs`:
+  Klipper's closed forms until 2025-09-22, then damping polynomials). A run on an older build than
+  its date records `firmware.shaper_ei_defs`, read off its own fit/MZV ratios (manifest header).
 - **Hardware defaults hide guesses.** A row that does not state the toolhead mass, belt tension or
   motor current inherits the base example's values, which may not be the real machine's.
 

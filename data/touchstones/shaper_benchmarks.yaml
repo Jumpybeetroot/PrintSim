@@ -51,7 +51,16 @@
 # firmware: {name: klipper|kalico, run_date: YYYY-MM-DD, version: optional,
 #            pick_rule: optional pre_2025_10|post_2025_10 (Klipper) or pre_2026_11 (Kalico),
 #            max_shaper_freq_hz: optional (150), max_smoothing_mm: optional,
+#            shaper_ei_defs: optional closed_form|polynomial_missing_comma|polynomial,
 #            tool: optional shaketune}
+#   EI / 2HUMP_EI / 3HUMP_EI have three definitions (kinematics.shaper_ei_defs): the closed forms
+#   (Klipper before 2025-09-22, Kalico before 2026-11-02), damping polynomials with 3HUMP_EI's
+#   missing comma (Klipper to 2026-03-31, Kalico to 2026-11-18), then fixed. The run date picks them
+#   unless the row is on an old pick rule past its change date (an older build: keeps the rule's own).
+#   Set shaper_ei_defs when the run's own fits show it. On a single main peak the fit / MZV ratio is
+#   EI 1.19-1.20, 2HUMP_EI 1.48-1.51, 3HUMP_EI 1.78-1.82 with the closed forms and EI 1.20-1.23,
+#   2HUMP_EI 1.54-1.58, 3HUMP_EI 1.93-1.96 (missing comma) or 1.97-1.99 (fixed) with the polynomials
+#   (Klipper's own fit_shaper on clean and wide peaks).
 #   Klipper changed how it fits and picks shapers on 2025-11-21 (commit c339bb0c, on master). Kalico
 #   (bleeding-edge-v2) added its smoothers and its own score on 2026-11-02; before that it ran
 #   Klipper's legacy calibration, so an earlier Kalico run is evaluated as legacy Klipper. A row whose
@@ -510,6 +519,7 @@ machines:
     evidence: discord_report
     firmware:
       run_date: 2025-10-04  # firmware not stated (capture 1574820238397153381)
+      shaper_ei_defs: closed_form  # the owner's 2WD run on 2026-05-25 still fits the closed forms (monolith_zero_m0_2wd_zruncho), so this earlier build did too
     architecture: corexy
     base_preset: monolith_zero_m0.yaml
     overrides:
@@ -534,6 +544,7 @@ machines:
     evidence: klipper_graph  # calibrate_shaper.py graphs calibrate_x/y_2026-05-25-m0-2wd-omc-2504-monolith-pf3_3_3A.png, msg 1574820238397153381
     firmware:
       run_date: 2026-05-25  # raw_data_x_20260525_183453.csv / raw_data_y_20260525_183647.csv in the graph titles; firmware not stated
+      shaper_ei_defs: closed_form  # fits / MZV: X EI 1.201, 2HUMP_EI 1.502, 3HUMP_EI 1.809; Y 1.194, 1.485, 1.781 (closed forms; the polynomials give >= 1.203, 1.544, 1.93): a build before 2025-09-22
     architecture: corexy
     base_preset: monolith_zero_m0.yaml
     overrides:
@@ -841,6 +852,7 @@ machines:
     evidence: shaketune_graph  # inputshaper_20261027_195508_axis_X/Y.png, msgs 1564720443859144745 / 1564720500217872434
     firmware:
       run_date: 2026-10-27  # graph headers 10/27/26 19:55:08 (X) / 19:58:15 (Y), posted 2026-10-27; firmware not stated
+      shaper_ei_defs: polynomial  # Y fits / MZV: EI 1.228, 2HUMP_EI 1.584, 3HUMP_EI 1.982 (fixed polynomial 3HUMP_EI 1.97-1.99; missing comma 1.93-1.96; closed forms 1.20, 1.50, 1.80)
       tool: shaketune  # v6.0.0 (graph corner)
     architecture: corexy
     base_preset: corexy_voron_style.yaml
@@ -1367,6 +1379,7 @@ machines:
     evidence: klipper_graph
     firmware:
       run_date: 2026-08-05  # firmware (Klipper or Kalico) not stated
+      shaper_ei_defs: closed_form  # Y EI / MZV 141.2 / 118.4 = 1.193 (closed forms 1.194-1.203; the polynomial EI >= 1.203): a build before 2025-09-22
     architecture: corexy
     base_preset: cw_fixed_gantry_300.yaml
     overrides:
@@ -1402,6 +1415,7 @@ machines:
     evidence: klipper_graph
     firmware:
       run_date: 2026-08-05  # firmware (Klipper or Kalico) not stated
+      shaper_ei_defs: closed_form  # Y EI / MZV 148.0 / 123.8 = 1.195 (closed forms 1.194-1.203; the polynomial EI >= 1.203): a build before 2025-09-22
     architecture: corexy
     base_preset: cw_fixed_gantry_300.yaml
     overrides:
@@ -1437,6 +1451,7 @@ machines:
     evidence: klipper_graph
     firmware:
       run_date: 2026-08-05  # firmware (Klipper or Kalico) not stated
+      shaper_ei_defs: closed_form  # Y EI / MZV 136.8 / 114.6 = 1.194 (closed forms 1.194-1.203; the polynomial EI >= 1.203): a build before 2025-09-22
     architecture: corexy
     base_preset: cw_fixed_gantry_300.yaml
     overrides:
