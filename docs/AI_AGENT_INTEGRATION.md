@@ -125,7 +125,7 @@ Key endpoints for programmatic agents:
 
 | Method & Path | Purpose |
 | :--- | :--- |
-| `GET /api/catalog` | Full materials, profiles, steppers, toolheads, fillings, brackets, rail mounts & presets |
+| `GET /api/catalog` | Full materials, profiles, steppers, toolheads, fillings, brackets, rail mounts & presets. A sandwich panel material (`acm_dibond`) also carries `sandwich` (skin thickness / modulus / yield, core shear modulus / density / conductivity); its single-number `youngs_modulus_pa`, `shear_modulus_pa`, `density_kg_m3` and `thermal_conductivity_w_mk` describe a `sandwich.reference_thickness_m` (3 mm) sheet, while the solvers evaluate the section at `frame.panel_thickness_mm` |
 | `GET /api/presets/{preset_id}` | Preset JSON spec + `yaml_text` |
 | `POST /api/simulate` | Full multiphysics simulation (`yaml_text` or `spec`, `filament_id`, `toolhead_rel_pos`) |
 | `POST /api/optimize` | Single-objective evolutionary optimizer |
@@ -248,7 +248,7 @@ if call:
 - `"polynomial_missing_comma"`: Klipper 2025-09-22 to 2026-03-31, Kalico 2026-11-02 to 2026-11-18. A typo in 3HUMP_EI's table drops the cubic term of every 3HUMP_EI pulse.
 - `"polynomial"`: Klipper since 0d1445a723 (2026-03-31), Kalico since 2026-11-18.
 
-The fits differ by several Hz: the polynomial EI sits about 1.22x MZV's frequency on a clean peak (closed form 1.20x), 2HUMP_EI 1.56x (1.50x) and 3HUMP_EI 1.98x (1.80x). A run's own fit/MZV ratios therefore show which definition it ran. `printsim shaper-readiness --ei-defs`, `POST /api/shaper/readiness` and the `shaper_zv_readiness` tool take the same values.
+The fits differ by several Hz: the polynomial EI sits about 1.22x MZV's frequency on a clean peak (closed form 1.20x), 2HUMP_EI 1.56x (1.50x) and 3HUMP_EI 1.98x (1.80x). A run's own fit/MZV ratios therefore show which definition it ran. The virtual print's ringing and corner smoothing, the time-domain corner and ballbar metrology and the VFA sweep simulate the chosen shaper (recommended or hand-picked) with the same definition. `printsim shaper-readiness --ei-defs`, `POST /api/shaper/readiness` and the `shaper_zv_readiness` tool take the same values.
 
 `shaper_graphs.{x,y}.shaper_firmware` echoes the rule and `shaper_graphs.{x,y}.shaper_ei_defs` the definition used. A close call's `test` is `"score"` (the 20 % / 5 % + 10 % rule) or `"zv_vibration"` (the ZV hand-over).
 
@@ -284,11 +284,36 @@ Calibrated against Kalico's own simulator and shaper calibrator (2026-11-30); se
 in the Kalico firmware. Do not present a result that uses a `built: false` feature as something the
 machine can run.
 
+**Usable acceleration with belt-stretch compensation** ([§4.3.1](physics/02_modal_adjoint_shaper.md)).
+`printsim evaluate --json`, `/api/simulate` and `evaluate_printer_yaml` return `kalico_usable_accel`
+(`summary.kalico_usable_accel` on the MCP tool; `kalico_usable_accel` per candidate in
+`mutate_and_compare_printer`): per axis `stock_max_accel_mm_s2`, `usable_accel_predicted_mm_s2`,
+`usable_accel_expected_mm_s2`, `gain_*`, `best_window_belt_periods`, `limiting_factor` (`rounding`,
+`ringing`, `anchor`, `drive`), `motor_accel_factor`, `bed_spread_pct`, `freq_error_pct`,
+`large_deflection`, `second_mode` (by bed position), `kalico_default_spread` (the same at ±12.3%),
+`single_mode_drive_follows` and `flags`; every block carries `verification: "simulated, not
+hardware-verified"`. `printsim diagnose --json` has the compact form, `printsim compare` four metric
+rows (`kalico_usable_accel_{x,y}_{predicted,expected}_mm_s2`). `axis_modes_by_position` lists, per axis
+at bed centre and both X edges, the other modes within 50% of the axis mode with their peak toolhead
+acceleration relative to it, the second-mode verdict, and (CoreXY) the gantry racking mode over the
+workspace grid. Only the advanced analysis computes them (`include_advanced_analysis=False` returns
+`null`). Quote "predicted" and "expected" together, and say they are simulated. Both are **corner
+figures and an upper estimate** (`basis: "corner"`): Kalico's fine-detail check holds less, so
+say that stretch compensation gives nothing without a belt-frequency map, about 1.4-1.5x with one
+good to ±5%, about 2x at ±3%, and that a second peak carrying 30% or more of the nozzle's motion caps
+it at about 1.5-1.9x. The second-mode verdict is Kalico's earlier amplitude rule (another mode within
+35% ringing above 15%); Kalico now judges by the mode's share of the nozzle's motion, so a pass is
+not a clean bill of health.
+
 | Field | Values | Effect |
 | :--- | :--- | :--- |
 | `kinematics.drive_type` | `open_loop_stepper` (default), `closed_loop_stepper`, `foc_servo` | FOC results depend on `servo_pos_bw_hz`; the recommended acceleration is the shaper smoothing budget and does not include servo tracking error |
 | `kinematics.servo_pos_bw_hz` | 5-150 Hz (default 25) | Position-loop bandwidth, an assumption until measured. In Kalico's simulator it moves usable acceleration more than the smoother does (25 / 50 / 100 Hz: `smooth_mzv` 21,000 / 42,500 / 70,000 mm/s², `smooth_flatness_zvd` 62,500 / 42,500 / 24,500) |
-| `kinematics.input_shaper` | `smooth_flatness`, `smooth_flatness_zvd`, `smooth_flatness_ei` (plus the stock ids) | Kalico inverse-model smoothers, never auto-selected. They reduce ringing; they do not raise acceleration. `_zvd` / `_ei` are robust (about 0.64 / 0.69 of MZV's acceleration). Single-zero `smooth_flatness` is not robust to the ±12.3% bed spread and is derated to about a third. Motor acceleration overhead 1.169 / 1.127 / 1.087 (`motion_limits.shaper_l1_accel_factor`) |
+| `kinematics.belt_freq_map`, `belt_freq_map_residual_spread_pct` | `true` / `false`; 0-50 (± %, default 3) | Built (`[belt_frequency_map]`). Only changes the usable-acceleration figures (`kalico_usable_accel`): `smooth_flatness`'s stretch term follows the map, so it sees the map's error (plus the large-deflection shift) instead of the whole bed's |
+| `kinematics.belt_freq_bed_spread`, `belt_freq_bed_spread_pct` | `workspace` (default), `fixed`, `larger`; 0-50 (± %, default 12.3) | Belt-frequency error of an unmapped bed for the usable-acceleration figures: PrintSim's workspace map, a fixed value, or the larger. The figures at Kalico's ±12.3% are always reported as `kalico_default_spread` |
+| `kinematics.smoother_window_belt_periods` | `auto` (default) or 0.30-1.50 | `smooth_flatness` window. `auto` scans 0.35-1.30 for the best window within `smoother_max_motor_accel_factor` (default 2.0) |
+| `kinematics.foc_ff_source` | `internal` (default), `host_table` | FOC feedforward. With `internal` the drive does not follow a compensating kernel: the usable figure is a 0.8x penalty. `host_table` (AWD and 2WD) follows it; never run on a board |
+| `kinematics.input_shaper` | `smooth_flatness`, `smooth_flatness_zvd`, `smooth_flatness_ei` (plus the stock ids) | Kalico inverse-model smoothers, never auto-selected. Scored on the motor side (the recommendation) they reduce ringing and do not raise acceleration; the usable-acceleration figures score `smooth_flatness` on the toolhead side. `_zvd` / `_ei` are robust (about 0.64 / 0.69 of MZV's acceleration). Single-zero `smooth_flatness` is not robust to the ±12.3% bed spread and is derated to about a third. Motor acceleration overhead 1.169 / 1.127 / 1.087 (`motion_limits.shaper_l1_accel_factor`) |
 | `kinematics.notch_filter_hz`, `notch_depth_db`, `notch_q` | Hz or null; 3-30 dB; 0.5-8 | TMC4671 `BIQUAD_T` notch. Built. A loop-stability device: no effect on recommended acceleration or the nozzle response; only its phase lag is checked |
 | `kinematics.awd_sync_mode`, `awd_equalizer_bw_hz` | `none`, `torque_mirror`, `position_equalizer`; 0.5-15 Hz | Built, four-motor builds only |
 | `kinematics.lpv_workspace_scheduling` | `true` / `false` | **Not built.** Shrinks the belt-frequency spread to 15%: restores single-zero `smooth_flatness` to about ZV level, about +25% on the robust kernels (still below MZV) |
@@ -418,8 +443,9 @@ uv run printsim cad parts toolheads/my_toolhead --json
 #     machines' MAPE rose > 0.3 pp). The JSON also scores the shaper type: `summary.type_agreement`
 #     (recorded recommendations, by firmware rule) and `summary.type_agreement_all_rows` (every named
 #     axis, under each row's own rule and under each rule), and `summary.damping` (measured damping
-#     ratio vs PrintSim's PSD read the same way: Shake&Tune's peak/sqrt(2) reading or the half-power
-#     band, per row `damping_estimator`). None of these is gated.
+#     ratio vs PrintSim's PSD put through Klipper's Welch window and the end of the test, then read
+#     the same way: Shake&Tune's peak/sqrt(2) reading or the half-power band, per row
+#     `damping_estimator`; `fea/psd_damping_reading.py`). None of these is gated.
 uv run printsim shaper-benchmark --compare data/touchstones/shaper_baseline.json --max-regression-pp 0.3
 
 # 2g. Adding real-machine shaper data: paste the owner's SHAPER_CALIBRATE console text or graph legend

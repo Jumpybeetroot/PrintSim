@@ -34,6 +34,11 @@ from printsim.schema.printdb_bridge import get_reference_constant
 
 _PRINTDB_REF = "references/dynamics/component-loss-factors-modal-strain-energy"
 
+# Belt cords with a Kelvin-Voigt entry (``LossFactor.f_ref_hz``) use eta(f) = eta_f_ref * f / f_ref_hz
+# at the drive-mode frequency instead of their constant ``eta``. Off: results are bit-identical to
+# the constant table. Kept off: it raises shaper benchmark MAPE +0.19 pp (see the fibreglass note).
+FREQUENCY_PROPORTIONAL_BELT_CORD_LOSS: bool = False
+
 
 @dataclass(frozen=True)
 class LossFactor:
@@ -50,6 +55,17 @@ class LossFactor:
     t_hot_c: float = 60.0
     eta_low: float | None = None  # spread between sources (reported as a damping range only)
     eta_high: float | None = None
+    # Kelvin-Voigt (viscous) option: eta(f) = eta_f_ref * f / f_ref_hz, used only where a caller passes
+    # the mode frequency and FREQUENCY_PROPORTIONAL_BELT_CORD_LOSS is on; ``eta`` stays the fallback.
+    f_ref_hz: float | None = None
+    eta_f_ref: float | None = None
+
+    def at_frequency(self, freq_hz: float) -> float:
+        """Frequency-proportional loss factor at ``freq_hz`` (requires ``f_ref_hz``/``eta_f_ref``)."""
+        if self.f_ref_hz is None or self.eta_f_ref is None:
+            raise ValueError(f"{self.key} has no frequency-proportional loss factor")
+        eta_ref = get_reference_constant(_PRINTDB_REF, f"{self.key}_loss_factor_at_f_ref_ratio", self.eta_f_ref)
+        return float(eta_ref) * float(freq_hz) / float(self.f_ref_hz)
 
     def at(self, temp_c: float) -> float:
         eta0 = get_reference_constant(_PRINTDB_REF, f"{self.key}_loss_factor_ratio", self.eta)
@@ -162,7 +178,7 @@ LOSS_FACTOR_TABLE: dict[str, LossFactor] = {
         "acm_sheet",
         0.0057,
         "cited",
-        "3A Composites DIBOND product guide p.4 acoustical properties: loss factor 0.0048/0.0057/0.0072/"
+        "3A Composites DIBOND product guide, Technical Data Sheet (printed p. 7): loss factor 0.0048/0.0057/0.0072/"
         "0.0102 at 2/3/4/6 mm (manufacturer; interpolated by panel thickness)",
     ),
     # ---- joints and contacts (no element-level loss factor found) ----
@@ -197,9 +213,25 @@ LOSS_FACTOR_TABLE: dict[str, LossFactor] = {
         + "Was 0.088 (assumed: the old belt base zeta 0.044). No openable cord-level source for a GT2 "
         "belt: intrinsic single-fibre values (glass 0.0011, aramid 0.015; Pelisson et al. 2025, PrintDB "
         "glass_fibre_intrinsic / aramid_fibre_intrinsic) are lower bounds for a twisted, rubber-bonded "
-        "cord whose loss includes cord-rubber shear and tooth slip at the pulleys; the only measured "
-        "belt-span damping (automotive belts at 185-309 N, zeta 0.014-0.016) is at 20-30x a printer's "
-        "belt tension. Every benchmark machine with a measured damping ratio runs fibreglass/EPDM belts",
+        "cord whose loss includes cord-rubber shear and tooth slip at the pulleys; using them makes the "
+        "belt go slack in the shaker model and regresses the shaper benchmark +2.10 pp with rail friction "
+        "included (branch claude/physical-damping-cord-fibre). The only measured belt-span damping "
+        "(automotive belts at 185-309 N, zeta 0.014-0.016) is at 20-30x a printer's belt tension. Every "
+        "benchmark machine with a measured damping ratio runs fibreglass/EPDM belts. Frequency-"
+        "proportional (Kelvin-Voigt) option eta = 0.085 f / 100 Hz (Cepon, Manin & Boltezar 2011, 5PK "
+        "poly-V analogue; FREQUENCY_PROPORTIONAL_BELT_CORD_LOSS) tested 2026-11-30 against the old 0.088 "
+        "constant, before this calibration, and NOT adopted: benchmark MAPE 8.24 -> 8.43 % (+0.19 pp, "
+        "inside the 0.3 pp gate but worse; CoreXY 7.21 -> 7.41 %, fit MAPE 7.04 -> 7.34 %), shaper type "
+        "(own rule) unchanged 59/81, only sweep ratio MAPE improves (3.10 -> 2.77 %, 21/21). The 36-45 Hz "
+        "Y drive modes of Voron 2.4 / Trident fall to belt zeta 0.015-0.018, the shaker model goes slack "
+        "(duty 0.44-0.55, k ratio 0.90-0.95) and predicted Y drops 4-7 Hz, as with the fibre values "
+        "(before the upper-mode change, PR #45: 8.37 -> 8.89 %). The option replaces the calibrated "
+        "constant when on and has not been re-tested against it",
+        # Kelvin-Voigt option (off, see note): Cepon, Manin & Boltezar 2011 Table 1, 5PK poly-V belt per
+        # rib EA 30,400 N, c_A 4.1 N s -> eta = 2 pi f c_A / EA = 0.085 at 100 Hz (PrintDB belt-dynamic-
+        # vs-static-stiffness-evidence). Analogue only: poly-V, cord not stated.
+        f_ref_hz=100.0,
+        eta_f_ref=0.085,
     ),
     "belt_cord_aramid": LossFactor(
         "belt_cord_aramid",
@@ -529,7 +561,7 @@ def aluminium_sheet_loss_factor(material: Any, thickness_m: float, freq_hz: floa
     return max(component_loss_factor("aluminium", temp_c), zen)
 
 
-# 3A Composites DIBOND product guide: loss factor by panel thickness (mm)
+# 3A Composites DIBOND product guide, Technical Data Sheet (printed p. 7): loss factor by panel thickness (mm)
 _ACM_THICKNESS_MM = (2.0, 3.0, 4.0, 6.0)
 _ACM_LOSS_FACTOR = (0.0048, 0.0057, 0.0072, 0.0102)
 
@@ -764,11 +796,30 @@ def series_energy_shares(compliances: dict[str, float]) -> dict[str, float]:
     return {k: max(c, 0.0) / total for k, c in compliances.items()}
 
 
-def belt_damping_breakdown(belt: Any, drive_details: dict[str, Any], chamber_temp_c: float = 25.0) -> DampingBreakdown:
+def belt_cord_loss_factor(key: str, temp_c: float, freq_hz: float | None = None) -> float:
+    """Loss factor of a belt component; frequency-proportional where the option and a mode frequency apply."""
+    lf = LOSS_FACTOR_TABLE[key]
+    if (
+        FREQUENCY_PROPORTIONAL_BELT_CORD_LOSS
+        and freq_hz is not None
+        and float(freq_hz) > 0.0
+        and lf.f_ref_hz is not None
+        and lf.eta_f_ref is not None
+    ):
+        return lf.at_frequency(float(freq_hz))
+    return lf.at(temp_c)
+
+
+def belt_damping_breakdown(
+    belt: Any, drive_details: dict[str, Any], chamber_temp_c: float = 25.0, freq_hz: float | None = None
+) -> DampingBreakdown:
     """MSE damping of the belt subsystem: cord stretch, tooth/elastomer mesh shear and idler shafts.
 
     ``drive_details`` is ``compute_drive_stiffness_details_n_per_m`` output, whose belt subsystem is
     the series combination of ``k_belt_cord_n_m``, ``k_tooth_mesh_n_m`` and ``k_idler_shaft_n_m``.
+    ``freq_hz`` is the drive-mode frequency; it changes the result only for cords with a Kelvin-Voigt
+    entry while ``FREQUENCY_PROPORTIONAL_BELT_CORD_LOSS`` is on (same role as ``classify_elements``'
+    ``freq_hz`` for the Zener loss of aluminium panels).
     """
     comp = {
         f"belt_cord_{belt.core}": 1.0 / max(float(drive_details.get("k_belt_cord_n_m", 0.0)), 1e-9),
@@ -778,7 +829,7 @@ def belt_damping_breakdown(belt: Any, drive_details: dict[str, Any], chamber_tem
     }
     shares = series_energy_shares(comp)
     etas = {
-        k: (component_loss_factor(k, chamber_temp_c) if k in LOSS_FACTOR_TABLE else 0.0) for k in shares
+        k: (belt_cord_loss_factor(k, chamber_temp_c, freq_hz) if k in LOSS_FACTOR_TABLE else 0.0) for k in shares
     }
     eta = sum(shares[k] * etas[k] for k in shares)
     assumed = sum(s for k, s in shares.items() if is_assumed(k))
@@ -950,6 +1001,8 @@ __all__ = [
     "aluminium_sheet_loss_factor",
     "axis_guideway_friction_n",
     "belt_damping_breakdown",
+    "belt_cord_loss_factor",
+    "FREQUENCY_PROPORTIONAL_BELT_CORD_LOSS",
     "bracket_damping_ratio",
     "classify_elements",
     "component_loss_factor",

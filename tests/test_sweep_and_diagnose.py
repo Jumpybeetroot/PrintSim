@@ -147,6 +147,11 @@ def test_compare_printers_full_truss_deltas() -> None:
         "total_mass_kg",
         "max_volumetric_flow_mm3_s",
         "bom_cost_usd",
+        # Kalico belt-stretch compensation (simulated, not hardware-verified)
+        "kalico_usable_accel_x_predicted_mm_s2",
+        "kalico_usable_accel_x_expected_mm_s2",
+        "kalico_usable_accel_y_predicted_mm_s2",
+        "kalico_usable_accel_y_expected_mm_s2",
     }
     assert set(d["metrics"].keys()) == expected_metrics
 

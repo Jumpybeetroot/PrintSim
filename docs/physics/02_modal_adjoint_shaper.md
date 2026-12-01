@@ -114,8 +114,8 @@ It is the first-order perturbation of the complex eigenvalue of $K^* = \sum_e K_
 - **Rail carriages**: Coulomb friction $F = S + \mu(W + F_{\text{pre}})$ per block, $\mu = 0.004$ (HIWIN GW-11-7-EN-2401-K §2.6.1), $S$ = THK RSR Table 5 maximum seal resistance (RSR7/9/12/15: 0.08 / 0.1 / 0.4 / 0.8 N). Dissipating $4FX$ per cycle against $\pi c\omega X^2$ at the resonance of the test excitation $a_1 = (4/\pi)\,a_{hz} f$ gives $\zeta_f = \zeta_{\text{other}}\,\beta/(1-\beta)$, $\beta = 4F/(\pi m a_1)$. It replaces the former assumed carriage damping 0.010 in the nonlinear belt solver. Klipper master's slow sweep is an option, off by default (same excitation as the belt solver).
 - **Calibrated** (2026-11-30, `basis: "calibrated"`): bolted joints and panel fasteners $\eta = 0.30$ (was 0.078, the old frame base $\zeta = 0.039$); belt cords $\times 1.4$ of their previous assumed values (fibreglass 0.088 → 0.123, aramid 0.104 → 0.146, steel 0.072 → 0.101) and TPU tooth elastomer 0.072 → 0.101. Fitted to the true drive-mode damping of 18 axes on 11 benchmark machines, Trident R2 held out. True damping is the printed reading corrected through Klipper's Welch window (Kaiser $\beta = 6$, 2048 samples at 3200 Hz, 1.5625 Hz bins), the 135 Hz end of its test and the reader (PrintDB `references/dynamics/drive-peak-damping-measured-vs-read`): the window widens a low-frequency peak, so a Shake&Tune reading of a true 0.05 is 1.52× the window-free $0.644\,\zeta$ at 30 Hz and 1.06× at 120 Hz. No benchmark machine runs aramid, steel cord or TPU, so those carry the fibreglass factor over. The fit is flat along a valley from (cords ×1.0, joints 0.70) to (×1.6, 0.08), mean $|\ln(\text{model}/\text{true})|$ 0.26–0.28: the data fix the total dissipation, not the joint/belt split. Joint-heavy points fit the Shake&Tune legends worse (§4.6), so the cord-heavier (×1.4, 0.30) is used. Breakdowns report this share as `calibrated_energy_share_pct`.
 - **Still assumed** (kept at their previous values and flagged): round-rod bushings ($\eta = 0.078$), polycarbonate, PPA/PPS-CF, titanium, motor/driver electromagnetic damping (0.05 / 0.08), corner-joint and bed-mount increments. Cited loss factors and sources are in `LOSS_FACTOR_TABLE` and PrintDB `references/dynamics/component-loss-factors-modal-strain-energy`. Breakdowns report the extrapolated energy share, the share of the loss factor from assumed values, and a low/high range where sources disagree.
-- **Result** (42-machine shaper benchmark): structural $\zeta$ 0.003–0.024 (was 0.037–0.046), primary-peak $\zeta$ median 0.049; MAPE 8.57 % → 8.66 %, 19/19 sweeps. Held out: Trident R2 measured 0.12 / 0.10–0.11, predicted 0.056 / 0.050 — the drive train still lacks dissipation (cord-level and motor/driver damping). Intrinsic single-fibre cord values (glass 0.0011, aramid 0.015; Pelisson et al. 2025) make the belt go slack in the shaker model and raise MAPE to 10.76 %; not used.
-- **Against measured machines** (`printsim shaper-benchmark`, `summary.damping`, shown and not gated): each row's damping is compared with PrintSim's predicted PSD read the same way (`damping_estimator`). Shake&Tune's legend zeta is read at $P_{\max}/\sqrt2$ and converted as if that were the half-power band, so for one clean peak it prints $\sqrt{\sqrt2-1}\,\zeta = 0.644\,\zeta$ (`estimate_shaketune_damping_ratio`, verified on an exact single-degree-of-freedom PSD in `tests/test_shaper_benchmarks.py`); raw-CSV rows use the half-power band. This reading has no Klipper window yet. Over 12 machines (24 axes), before the calibration: MAPE 37.6 %, bias −35.5 %, 20/24 axes low; measured 0.031–0.175 against predicted 0.023–0.053. After it: MAPE 29.1 %, bias −11.8 %, predicted 0.033–0.072. Against the window-corrected true damping (18 axes): bias −29 % → −1 %, mean $|\ln|$ 0.39 → 0.27; below 60 Hz −12 %, at or above 60 Hz +14 %. Those over-damped machines run high belt tension (Tridentbert 17.8 N recorded, Nef 56.7 N): every same-machine tension sweep narrows its peak with tension, and the model's damping is flat in tension. Held-out Trident R2 (true 0.118 / 0.122): 45 % / 39 % → 60 % / 55 % of measured. Still missing: the tension dependence, the spread between machines, and the Carbonara swap (true damping +25 % / +54 % on X / Y; predicted +6 % / +2 %). Frequency benchmark 8.23 → 8.24 % (Tier-1 7.15 → 7.14 %, 21/21 sweeps at 2.99 %); recorded recommended shapers 22/36 → 23/36. The Shake&Tune legend comparison of §4.6 moves from RMS 1.63 to 2.11 points (guard raised to 2.15), and ZV's leftover on richardjm X / turtdev X reads 11.3 / 10.2 % against the legends' 7.5 / 4.1 % (guard raised 10 → 12 %, still under the old 0.85 cap's 12–13 %): the legends come from windowed PSDs, these graphs are not windowed yet. Follow-up: re-fit the upper-mode height (0.15) together with the damping once the window model is in.
+- **Result** (42-machine shaper benchmark): structural $\zeta$ 0.003–0.024 (was 0.037–0.046), primary-peak $\zeta$ median 0.049; MAPE 8.57 % → 8.66 %, 19/19 sweeps. Held out: Trident R2 measured 0.12 / 0.10–0.11, predicted 0.056 / 0.050 — the drive train still lacks dissipation (cord-level and motor/driver damping). Intrinsic single-fibre cord values (glass 0.0011, aramid 0.015; Pelisson et al. 2025) make the belt go slack in the shaker model and raise MAPE to 10.76 %; not used. A frequency-proportional (Kelvin-Voigt) cord loss factor $\eta = 0.085\,f/100\ \text{Hz}$ (Čepon, Manin & Boltežar 2011 poly-V belt, $c_A/EA$; evaluated at the linear drive-mode frequency, `FREQUENCY_PROPORTIONAL_BELT_CORD_LOSS`, off by default) was tested on 2026-11-30 against the 46-machine benchmark, against the old 0.088 constant (before the calibration above; when on, it replaces the calibrated 0.123 and has not been re-tested against it). MAPE went from 8.24 % to 8.43 % (+0.19 pp; CoreXY 7.21 % → 7.41 %; fit MAPE 7.04 % → 7.34 %). That is inside the 0.3 pp regression gate but worse, shaper-type agreement stayed at 59 of 81 axes, and only the sweep ratio MAPE improved (3.10 % → 2.77 %). The 36–45 Hz Y drive modes of Voron 2.4 / Trident drop to belt $\zeta$ 0.015–0.018, the shaker model goes slack (duty 0.44–0.55) and predicted Y falls 4–7 Hz, so the option was not adopted (before the upper-mode change of PR #45 it was 8.37 % → 8.89 %).
+- **Against measured machines** (`printsim shaper-benchmark`, `summary.damping`, shown and not gated): each row's damping is compared with PrintSim's predicted PSD put through the same measurement and read the same way (`damping_estimator`). The predicted PSD goes through Klipper's Welch window and the end of the pulse test first (`fea/psd_damping_reading.py`, §4.6). Shake&Tune's legend zeta is read at $P_{\max}/\sqrt2$ and converted as if that were the half-power band, so for one clean peak it prints $\sqrt{\sqrt2-1}\,\zeta = 0.644\,\zeta$ before the window (`estimate_shaketune_damping_ratio`); raw-CSV rows use the half-power band. Over 12 machines (21 axes; 3 near an unrecorded end of the test are shown, not compared), before the calibration: MAPE 28.9 %, bias −24.6 %, 18/21 axes low; measured 0.031–0.175 against predicted 0.027–0.061 (without the window: MAPE 37.6 %, bias −35.5 %). After it: MAPE 26.6 %, bias −2.5 %, 11/21 axes low, predicted 0.036–0.080. Mapped back to the resonance (20 axes) the measured mean is 0.077 and PrintSim's 0.049 → 0.068; against the corrected values of the fit (18 axes) bias −29 % → −1 %, mean $|\ln|$ 0.39 → 0.27; below 60 Hz −12 %, at or above 60 Hz +14 %. The over-damped machines run high belt tension (Tridentbert 17.8 N recorded, Nef 56.7 N; their Y axes read 1.45–1.54× the measured value mapped back): every same-machine tension sweep narrows its peak with tension, and the model's damping is flat in tension (audit B-25). The stock ~9 N builds are still wider on 8 of 13 axes, by up to 1.9× (bsmt Y 0.136 against 0.072; was 2.8×). Held-out Trident R2 (true 0.118 / 0.122): 45 % / 39 % → 60 % / 55 % of measured. Still missing: the tension dependence, the spread between machines, and HVFDesigns' Carbonara swap (measured +21 % / +43 % on X / Y as read, +25 % / +54 % mapped back; predicted +5 % / +1 %). Frequency benchmark 8.23 → 8.24 % (Tier-1 7.15 → 7.14 %, 21/21 sweeps at 2.99 %); recorded recommended shapers 22/36 → 23/36. The Shake&Tune legend comparison of §4.6 moves from RMS 1.63 to 2.11 points (guard raised to 2.15), and ZV's leftover on richardjm X / turtdev X reads 11.3 / 10.2 % against the legends' 7.5 / 4.1 % (guard raised 10 → 12 %, still under the old 0.85 cap's 12–13 %): the legends come from windowed PSDs, and the model's shaper graphs are not windowed (the window model reads damping only). Follow-up: re-fit the upper-mode height (0.15) together with the damping once the legend comparison reads the graphs through the window.
 
 ## 2. Analytical Adjoint Static & Fox–Kapoor Modal Sensitivities (`src/printsim/fea/sensitivity.py`)
 
@@ -322,7 +322,8 @@ and rejects it (it retreats to its minimum frequency). The previous derate was
 30 / 9-11 µm, `smooth_ei` 42 / 9-12, `smooth_zvd_ei` 100 / 9-17, `smooth_flatness` 15 / 3-10,
 `smooth_flatness_zvd` 91 / 2-6, `smooth_flatness_ei` 96 / 4-8. The double-zero kernel is a robust
 low-ringing smoother, on a par with `smooth_zvd_ei` for rounding with roughly half the ringing. It
-does not raise acceleration at a given corner accuracy.
+does not raise acceleration at a given corner accuracy. The single-zero kernel's stretch term does,
+once the belt frequency is mapped: see §4.3.1.
 
 **Feature by feature**
 
@@ -332,7 +333,9 @@ does not raise acceleration at a given corner accuracy.
 | `input_shaper: smooth_flatness_zvd` / `_ei` | built | about 0.64 / 0.69 of MZV | motor-side scoring; robust, so no derate |
 | `notch_filter_hz` (TMC4671 `BIQUAD_T`) | built | none | A loop-stability device inside the velocity loop. In Kalico's simulator it gave no corner-error benefit, roughly halved belt-mode damping (0.13 to 0.07) and lowered the coupled mode about 7%. It used to be carved out of the resonance PSD (+35% to +79%) and cascaded on the position command in `mechatronics.py`. Its damping and frequency cost is **not** modelled: the servo here is a fixed impedance, see finding M8 in [03](03_kinematics_mechatronics_components.md). |
 | `awd_sync_mode` | built (four motors) | unchanged model (motor stiffness x1.06 / x1.12, small damping) | not part of this recalibration |
-| velocity / acceleration feedforward | built for a leader/follower pair only, so not on 2WD | no switch in PrintSim | FOC results assume the tracking set by `servo_pos_bw_hz` |
+| velocity / acceleration feedforward, built into the MCU (`ff_source: internal`) | built for a leader/follower pair only, so not on 2WD | none on the stock figure; FOC results assume the tracking set by `servo_pos_bw_hz` | with it the servo does not follow a stretch-compensating kernel (0.8x penalty on the usable figure, §4.3.1) |
+| `foc_ff_source: host_table` (host-computed feedforward table) | built, AWD and 2WD (`sync_mode: feedforward`); never run on a board | none on the stock figure | lets an FOC drive follow a stretch-compensating kernel (§4.3.1) |
+| `belt_freq_map`, `smoother_window_belt_periods` | built (`[belt_frequency_map]`, `smoother_window_x/_y`); tested as a library, not in a live Klipper | none on the stock figure | inputs of the usable-acceleration figures (§4.3.1) |
 | `lpv_workspace_scheduling` | **not built** | restores single-zero `smooth_flatness` to its tuned score (about ZV level); about +25% on the robust kernels, still below MZV | spread x0.15 (`LPV_RESIDUAL_SPREAD_FRACTION`); bounded by the kernel's own at-peak score |
 | `pin_rotor_ff` (rotor recoil cancellation) | **not built** | about +10% (motor stiffness x2.0, was x3.5) | Hard ceiling is removing the motor's compliance share: about 19% of Y compliance on a Monolith-class CoreXY, so at most about +11% frequency, +23% acceleration. Half of it is credited: in Kalico's simulator it lowered corner error at bed centre and with a softer belt, raised it with a stiffer belt and did not shorten settling. |
 | `mode_space_torque_ff` | **not built** | none (cross-coupling and ballbar figures only) | left as it was |
@@ -377,8 +380,172 @@ the default current-Klipper rule (§4.4) the baseline is MZV at 16,000, and unde
 
 For reference, Kalico's firmware-in-the-loop simulator on the same 2WD build (25 Hz position loop,
 100 µm corner-error limit): open-loop steppers 32,000 with `smooth_mzv` and 17,000 with
-`smooth_flatness_zvd`; FOC without feedforward under 10,000; FOC with a feedforward the firmware
-cannot run on two motors yet, 11,000 / 19,000 / 25,000 (`smooth_mzv` / `_flatness_zvd` / `_flatness_ei`).
+`smooth_flatness_zvd`; FOC without feedforward under 10,000; FOC with a per-motor feedforward run
+inside the simulator, 11,000 / 19,000 / 25,000 (`smooth_mzv` / `_flatness_zvd` / `_flatness_ei`).
+On 2WD the firmware now has that feedforward only as the host table (`sync_mode: feedforward`).
+
+#### 4.3.1 Usable Acceleration with Belt-Stretch Compensation (`fea/kalico_usable_accel.py`, `fea/gantry_racking.py`)
+
+The stock recommendation above scores every kernel on what is sent to the motor and is unchanged.
+Beside it, every evaluation with the advanced analysis reports per axis the acceleration Kalico's
+belt-stretch compensation could reach in theory (`kalico_usable_accel`), and the modes that decide
+whether that figure applies (`axis_modes_by_position`). The rule is Kalico's toolhead-side
+recommendation (`klippy/extras/usable_accel.py`, `recommend()`; `README_AWD.md`, "Usable
+acceleration on the toolhead side"), reimplemented in PrintSim. **Simulated, not hardware-verified**,
+and labelled so in the output.
+
+**Anchor.** `smooth_mzv` at the frequency Kalico's calibrator fits it to on the axis PSD
+(`fit_smooth_mzv_freq_hz`: test frequencies 20-150 Hz in 0.2 Hz steps, Kalico's remaining-vibration
+score and selection), at PrintSim's **stock** recommended acceleration for the axis, on a bed whose
+belt frequency is not mapped. The anchor scores exactly the stock figure; every other figure is a
+ratio to it.
+
+**Rule.** With $w$ the belt resonance (`shaper_{x,y}.effective_freq_hz`, rad/s), a kernel's usable
+acceleration is the highest at which it
+
+- rounds a corner no more than the anchor: toolhead-side second moment
+  $\sigma^2_{\text{toolhead}} = |\sigma^2_{\text{motor}} - 2/w'^2|$, worst over $w' = w(1 \pm e)$;
+- rings no more, in µm, than the anchor: residual vibration $\times\, a / w^2$, worst over the same
+  error and $\zeta \pm 0.02$ (Kalico's step-response residual estimate on the same time grid, batched
+  as one FFT convolution; it agrees with Kalico to 2e-13). The anchor is granted at least 5% residual.
+
+$$a_{\text{usable}} = a_{\text{stock}} \min\!\left(\frac{\sigma^2_{\text{anchor}}}{\sigma^2_{\text{kernel}}},\;
+\frac{\max(V_{\text{anchor}}, 0.05)}{V_{\text{kernel}}}\right),$$
+
+and the output names which of the two binds (`limiting_factor`: `rounding` or `ringing`).
+
+**Which error $e$.** A fixed kernel (the anchor, `smooth_flatness_zvd`, ...) sees the whole bed.
+`kinematics.belt_freq_bed_spread` picks `workspace` (the default: PrintSim's 5x5 workspace frequency
+map for the axis, $(f_{\max}-f_{\min})/(f_{\max}+f_{\min})$ as Kalico computes a map's spread),
+`fixed` (`belt_freq_bed_spread_pct`, default ±12.3%, Kalico's default) or `larger`. The same figures
+at Kalico's ±12.3% are always reported beside them (`kalico_default_spread`). `smooth_flatness` with
+`belt_freq_map: true` sees the map's residual (`belt_freq_map_residual_spread_pct`, default ±3%) plus
+the large-deflection shift below, because its stretch term follows the map; never more than the bed's
+own spread (a map worse than the bed would not be used). Without a map it sees the whole bed. Kalico's
+calibrator instead raises the bed spread to the map's residual, because there the bed spread is the
+map's own measurement; here it is modelled. On the Monolith the workspace map gives about ±3% per
+axis, so a ±3-5% map adds nothing there; at ±12.3% it is what buys acceleration.
+
+**Large deflection** (`large_deflection_shift`). The belt's small-signal stiffness depends on its
+tension (cord crimp, pulley-wrap bending, catenary sag: `compute_drive_stiffness_details_n_per_m` with
+the belt at another pretension). Under acceleration $a$ the branches pulling the toolhead gain and the
+others lose $\Delta T = m a / n$ ($n$ = 4 branches on CoreXY, 2 on a Cartesian belt); the belt's share
+$s_b$ of the axis compliance scales with the mean branch stiffness and the axis mode with the square
+root. The reference is the tension swing of Klipper's own test (75 mm/s² per Hz):
+
+$$\frac{\Delta f}{f} = \sqrt{\frac{C(a_{\text{test}})}{C(a)}} - 1,\qquad
+C(a) = (1 - s_b) + s_b\,\frac{k(T_0)}{\tfrac12\,[k(T_0+\Delta T) + k(T_0-\Delta T)]}.$$
+
+The shift depends on the usable acceleration it changes, so the mapped figure is iterated to a
+consistent pair (at most five passes). A branch whose tension reaches zero goes slack (flag).
+
+**Window.** `smoother_window_belt_periods: auto` scans 0.35-1.30 belt periods in 0.05 steps and keeps
+the window with the highest usable acceleration whose motor acceleration factor (kernel $L_1$ norm)
+is at most `smoother_max_motor_accel_factor` (default 2.0) and which beats the anchor (if none does,
+the figure is the stock one, `limiting_factor: anchor`). A fixed window is used as given and flagged if
+it exceeds the motor limit.
+
+**Drive.** Open-loop steppers follow the command. FOC (`foc_servo`, `closed_loop_stepper`) follows it
+only with `foc_ff_source: host_table` on CoreXY or Cartesian; with the feedforward built into the MCU
+the compensating kernels came out at 0.7-0.9x of `smooth_mzv` in Kalico's simulator, so the figure is
+a 0.8x penalty (`FOC_INTERNAL_FF_GAIN`), `limiting_factor: drive`. 2WD is not gated: the host table
+runs there (`sync_mode: feedforward`).
+
+**Second mode, by bed position.** One stretch term cancels one mode. The test here is Kalico's
+earlier rule (`ring_analysis.judge_modes`): another mode within 35% of the axis mode, ringing above
+15% of its amplitude, means no gain beyond the no-map figure is reported for that axis. **Kalico has
+since replaced it** with a two-mode model, nozzle = command x G1(s) x ((1 - c) + c x G2(s)), in which
+the share c of the nozzle's motion that goes through the second mode sets the loss (on fine detail,
+Y, ±12.3% bed: little at 15%, about 1.5-1.9x whatever the map at 30%, about 1.1x at 50%), and in
+which the 15% amplitude threshold is too lax: a second peak a tenth as tall as the main one in a
+resonance graph already means a 30% share. PrintSim does not compute c yet, so a pass of the test
+below is not a clean bill of health. The amplitude is the
+mode's **peak toolhead acceleration in the axis direction relative to the axis mode's**, not its
+compliance share (`modal.axis_mode_amplitudes`): a structural mode with accelerance residue
+$A_k = |c_{\text{th}}\!\cdot\!\phi_k|\,|\phi_k^\top F|/m_{\text{gen},k}$ under the axis' unit inertial
+load $F$ peaks at $A_k / (2\zeta_k)$, the axis mode at $1/(2\zeta_{\text{axis}} m_{\text{eff}})$, so
+
+$$\text{share}_k = m_{\text{eff}}\,A_k\,\frac{\zeta_{\text{axis}}}{\zeta_k}$$
+
+(the nozzle row gives `nozzle_share`). The drive's rotor-belt antiphase mode
+($m_{\text{gen},1}/m_{\text{gen},2}$) and the A/B-mismatch cross mode (accelerance ratio) are on the
+same basis. `gantry_racking.scan_axis_modes_by_position` evaluates the test at bed centre and both X
+edges: the FE mode list there (`solve_modal_fea(..., modes_only=True)` on the assembly rebuilt with the
+toolhead at that position, same panel mesh, at most 32 eigenpairs), with the axis mode's frequency
+from the workspace map. A full evaluation costs about 80 ms more than before on a fresh spec.
+
+**Gantry racking** (`gantry_racking.corexy_gantry_modes`). The FE holds each Y carriage to its rail
+in Y with a 1e9 N/m lock standing in for the drive, so it has no beam-yaw mode. A rigid-gantry model
+supplies it: coordinates toolhead X, gantry Y, beam yaw and one belt-feed coordinate per motor; one
+spring per belt branch (clamp to drive, `branch_k_by_id_n_m`, with the FE belt-path structure in
+series), whose stretch is read off its route in `build_corexy_belt_routing_graph_3d` (which XY joint
+it turns at, front or rear). On 2WD both branches of a belt end on one motor, which cannot relieve a
+yaw that stretches both; on AWD each branch has its own motor. The Y carriages' yaw stiffness and the
+FE's own beam / XY-joint yaw flexibility (a unit couple at the beam ends, condensed in series) act on
+the yaw; the gantry's yaw inertia comes from the FE mass matrix, and an off-centre toolhead couples Y
+acceleration into yaw ($M_{y\theta} = m_{\text{th}} d$). The model is evaluated over the 5x5 workspace
+grid (`racking_grid`); `racking_notes` says whether racking grows toward the X edges and why it does
+not appear within 50% of the axis mode when it does not. Its X and Y rigid-body motions stretch no
+branch, which `tests/test_kalico_usable_accel.py` checks.
+
+**Belt A/B tension mismatch** (`gantry.belt.tension_mismatch_pct`). Each belt at the stiffness of its
+own tension (`gantry_racking.mismatch_branch_scales`: belt A at $T(1 + p/200)$, belt B at
+$T(1 - p/200)$) in the workspace map's branch stiffness (`mechatronics._corexy_branch_details`, so its
+X/Y cross-coupling and frequencies), in the gantry racking model, and, as before, in the modal solve's
+2-DOF X/Y coupling. A mismatch of 0 reproduces the earlier numbers exactly
+(`tests/fixtures/monolith_awd_belt_mismatch_zero_baseline.json`). On the Monolith AWD, 30% gives
+belt A 529 and belt B 515 N/mm: X/Y cross-coupling 1.8-2.1% along mid-Y (was 0), maximum 22.7% (was
+21.4%), Y frequency grid down about 0.1 Hz. The effect is small because the belt's stiffness changes
+little with tension above its crimp toe.
+
+**Predicted and expected: corner figures, an upper estimate.** "Predicted" is the calibrator's
+corner rule. Kalico's whole-chain simulation (a belt whose frequency changes ±12.3% along the axis,
+the mapped smoother, map-following feedforward, the servo) held about 75-100% of the predicted gain on
+corners and reversals, so "expected" is $a_{\text{stock}}\,(1 + 0.85\,(g_{\text{predicted}} - 1))$
+(`WHOLE_CHAIN_GAIN_SHARE`); a penalty or a loss is not derated. Both test corners whose acceleration
+phases are at least as long as the kernel. **Fine detail holds less**: in Kalico's `--paths` check
+(short segments, a 1 mm notch, 0.5 mm staircases, a 3 mm circle, random 0.3-2 mm walks, planned as
+Klipper plans them) the Monolith-class Y holds 0.88x without a map, 1.38-1.50x with a map good to
+±5%, 2.12x at ±3% and 2.50-3.00x at ±2% (±12.3% bed), and Kalico takes the smaller of the whole-chain
+and fine-detail figures as the expectation: nothing without a map, about 1.4-1.5x at ±5%, 1.9-2.1x at
+±3%, 2.3-2.5x at ±2%. PrintSim does not model fine detail yet, so its "expected" overstates the
+mapped figures at ±5% by about a third.
+
+**Reproduced reference** (clean 100 Hz axis, $\zeta = 0.05$, Kalico's synthetic PSD and calibrator
+path, `tests/test_kalico_usable_accel.py`):
+
+| Belt frequency known to | Window (periods) | Gain | Limited by | Kalico |
+| :--- | :---: | :---: | :--- | :--- |
+| ±12.3% (no map) | 0.85 | 1.13x | ringing | 0.85, 1.1x, ringing |
+| ±5% | 0.65 | 2.09x | ringing | 0.65, 2.1x, ringing |
+| ±3% | 0.60 | 2.95x | rounding | 0.60, 2.9x, rounding |
+| ±2% | 0.60 | 3.18x | rounding (window held by the motor limit) | 0.60, 3.2x, rounding |
+
+**Monolith, Y axis** (`examples/voron_monolith_awd.yaml`, usable mm/s², corner predicted / corner
+expected, both upper estimates; map error includes the large-deflection shift). On fine detail Kalico
+holds less (above): on its AWD preset about 40,000 at ±5% and 59,000 at ±3% from 28,000, on its 2WD
+stand-in about 23,000 and 30,000-34,000 from 16,000.
+
+| Build | Drive | Stock | No map, PrintSim spread | Map ±5% at ±12.3% | Map ±3% at ±12.3% |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| AWD | open-loop steppers | 30,400 | 46,200 / 43,900 (±3.07%) | 56,400 / 52,500 | 72,900 / 66,500 |
+| AWD | FOC + host table | 30,200 | 30,200 / 30,200 (±12.19%) | 54,500 / 50,900 | 69,200 / 63,300 |
+| 2WD | open-loop steppers | 16,100 | 27,600 / 25,900 (±1.93%) | 30,100 / 28,000 | 39,200 / 35,700 |
+| 2WD | FOC + host table | 16,000 | 22,500 / 21,500 (±2.69%) | 28,900 / 27,000 | 36,800 / 33,700 |
+
+At PrintSim's own spread a ±3-5% map adds nothing on the open-loop builds (the bed already varies only
+±1.9-3.1%); on AWD with FOC the workspace map spreads Y ±12.2%, so the map matters as much as at
+Kalico's default. Kalico's whole chain on its 2WD stand-in: 27,000 / 34,500 at ±5% / ±3%. The
+earlier second-mode test passes at bed centre and both X edges on every row: the nearest Y-excited FE
+mode is the toolhead pitch mode at 126.2 Hz against a 96.9 Hz axis mode (1.30x, inside 35%), at 0.01%
+of the axis mode's peak toolhead acceleration (3.4% at the nozzle); at the X edges the axis mode is
+102.2 Hz and that mode moves to 155 Hz, outside the window. Under Kalico's two-mode model that pass
+needs the mode's share of the nozzle's motion (not computed yet) before it means anything. Racking sits at 1.62-1.92x the Y mode on AWD
+(2.2-2.5x on 2WD) and grows toward the X edges (AWD 0.06% at centre, 0.24% and 1.83% at the edges).
+
+`tests/test_kalico_usable_accel.py::test_cross_check_against_kalico_usable_accel` checks the
+kernels, the residual estimate, the moments, the anchor fit and every window of `recommend()`
+against a Kalico checkout (`$KALICO_DIR`, default `~/Projects/kalico`) and skips without one.
 
 **Contract with Kalico's simulator.** `scripts/sim_awd_corexy.py --machines` reads
 `geometry.mass_summary.{x,y}_moving_mass_g`, `modal_fea.shaper_{x,y}.{belt,bracket,structural,effective}_freq_hz`,
@@ -443,7 +610,17 @@ Klipper's 3HUMP_EI table had a missing comma until 0d1445a723 (2026-03-31): its 
 | `polynomial_missing_comma` | 2025-09-22 to 2026-03-31 | 2026-11-02 to 2026-11-18 |
 | `polynomial` | since 2026-03-31; v0.14.0 | since 2026-11-18 |
 
-`auto` (the default) is each rule's own (`DEFAULT_SHAPER_EI_DEFS`): `polynomial` under `klipper` and `kalico`, and `closed_form` under `klipper_legacy`, whose code shipped with the closed forms in every tagged release. The graph reports the one used as `shaper_ei_defs`, and `refit_axis_shapers` keeps an explicit choice. The polynomial 3HUMP_EI fits at 2.0–2.1× the peak frequency, past the 2.0× top of the closed form's search window, so its window reaches 2.4× (`_POLYNOMIAL_EI_HI_MULT`). Closed-form fits keep their grid exactly. Pulse trains drawn elsewhere (step response of a hand-picked shaper, G-code and ballbar simulation, mechatronics) still use the closed forms unless a caller passes `ei_defs`.
+`auto` (the default) is each rule's own (`DEFAULT_SHAPER_EI_DEFS`): `polynomial` under `klipper` and `kalico`, and `closed_form` under `klipper_legacy`, whose code shipped with the closed forms in every tagged release. The graph reports the one used as `shaper_ei_defs`, and `refit_axis_shapers` keeps an explicit choice. The polynomial 3HUMP_EI fits at 2.0–2.1× the peak frequency, past the 2.0× top of the closed form's search window, so its window reaches 2.4× (`_POLYNOMIAL_EI_HI_MULT`). Closed-form fits keep their grid exactly.
+
+The printer is simulated with the same definition it is fitted with. G-code junction ringing and corner smoothing (`gcode/simulator.py`), the ballbar corner and circle (`gcode/ballbar.py`), the command-side shaper attenuation of the VFA sweep (`fea/mechatronics.py` `compute_vfa_speed_sweep`) and the step response all build EI, 2HUMP_EI and 3HUMP_EI from `resolve_shaper_ei_defs(kinematics.shaper_ei_defs, kinematics.shaper_firmware)`. That holds both for the recommended shaper and for a hand-picked one. The step response redrawn with toolhead active damping keeps the graph's own `shaper_ei_defs`. Until 2026-11-30 these used the closed forms under every rule, so a machine on current Klipper was simulated with a shaper its firmware no longer runs. `get_shaper_pulses` and `compute_step_response` called without a spec still default to `closed_form`. At the same tuned frequency and design damping 0.1, the polynomial shapers leave more residual vibration and smooth more. At 50 Hz, scored at $\zeta = 0.05$:
+
+| Shaper | Residual, `closed_form` → `polynomial` | Corner smoothing at 10,000 mm/s², scv 5 (µm) |
+| :--- | :--- | :--- |
+| EI | 4.70 % → 6.48 % | 258 → 264 |
+| 2HUMP_EI | 1.71 % → 2.48 % | 432 → 453 |
+| 3HUMP_EI | 3.77 % → 7.25 % | 656 → 723 |
+
+The G-code model's corner ringing scales with this residual: on a 90° corner it is 101.3 µm × residual, so 3HUMP_EI goes from 3.8 to 7.3 µm. The ballbar's 90° corner on `examples/corexy_voron_style.yaml`, all three shapers hand-picked, has residual ringing peak-to-peak EI 38.6 → 39.2 µm, 2HUMP_EI 26.4 → 26.1 µm and 3HUMP_EI 25.7 → 27.0 µm. Its path smoothing goes 192 → 193, 317 → 321 and 481 → 490 µm. The tuned frequency here is the coupled mode itself, so these shifts are smaller than those of the shaper's own residual. In the VFA sweep, total ripple moves by under 2 % at every speed. Its shaped parts move more at single speeds, where the shaper's attenuation is near a zero: up to 14 % for the electrical harmonic, and up to 2× for the step harmonic (3HUMP_EI on Y). Tests: `tests/test_shaper_ei_defs_simulation.py`.
 
 The fits move with the definition. On one clean peak each sits at a fixed ratio to MZV's fitted frequency, from Klipper's own `fit_shaper` (`test_fit_ratios_tell_the_ei_definitions_apart`):
 
@@ -589,11 +766,74 @@ The eight pre-change axes that still miss:
 - One ratio and height for every machine. The real content varies: Annex K3 Y has none, and Achilles Y has a 75 % pitch mode.
 - Above a main frequency of about 157 Hz the mode leaves the band, as real content above 200 Hz leaves Klipper's fit.
 - On simulated graphs MZV and the EIs still leave almost nothing. richardjm's X legend shows 0.9–2.7 % for them, so broadband content is still missing.
-- Measured peaks are also wider than PrintSim's. The corrected Shake&Tune damping ratios on the benchmark rows run 0.048–0.121, and the CSVs 0.055–0.129, where PrintSim's drive peaks sit at 0.038–0.059. Widening PrintSim's primary instead of adding the mode did worse: 22 of 34 at 1.3× the damping, 28 at 1.6× with MAPE 8.43 %. Both together reach 31 of 34 at 1.3×, with MAPE 8.26 %. The drive damping model (`fea/modal_damping.py`) is not changed here.
+- Measured peaks are also wider than PrintSim's on low-tension machines (below). Widening PrintSim's primary instead of adding the mode did worse: 22 of 34 at 1.3× the damping, 28 at 1.6× with MAPE 8.43 %. The drive damping model (`fea/modal_damping.py`) is not changed.
 - ZV fits move up 1.3–1.8 % (ZV slides toward the mode to leave less of it). Over the 16 measured ZV fits the mean error goes from −3.0 % to −1.5 %. On CloakedWayne's run-current sweep the 1.0 A / 2.5 A ratio moves from 0.863 to 0.857 against a measured 0.882 (`tests/test_belt_identification.py`).
 - Cost: about 3 ms more per calibrated axis, because readiness now runs its what-if refits on graphs that used to be ZV-ready. `evaluate_printer` takes about 8 % longer.
 
 This closes most of the shaper-type gap in audit B-18. The secondary weights themselves ($0.45\,p^2$, the 1.75× roll-off) are still the heuristic B-18 describes.
+
+**Drive-peak damping against measured peaks** (`fea/psd_damping_reading.py`, 2026-11-30; audit B-25). A damping ratio printed by Shake&Tune or read off a CSV is a reading of Klipper's PSD, not the damping ratio of the resonance. Three things sit between them:
+- Klipper's Welch window: Kaiser β 6 over 2048 samples at 3200 Hz, which is 0.64 s and 1.5625 Hz bins (`shaper_calibrate.calc_freq_response`). It widens a low-frequency peak.
+- The end of the pulse test: `[resonance_tester] max_freq`, 135 Hz. It was 10000/75 = 133.3 Hz in Klipper before 16b4b6b3 (2024-12-06). Kalico main uses 135 Hz, and Shake&Tune's `FREQ_END` defaults to it. The upper half of a peak near the end is not excited.
+- The reader. Shake&Tune's `compute_mechanical_parameters` takes the width at $P_{\max}/\sqrt{2}$ and converts it as if it were the half-power width, which is $\sqrt{\sqrt2 - 1} = 0.644$ of the damping ratio on an ideal peak. `estimate_psd_damping_ratio` (a CSV graph's `damping_ratio`) reads the half-power width, clamped to 0.02–0.25.
+
+`klipper_measured_psd` turns any predicted PSD into what Klipper records of it: excitation only up to the end of the test, convolved with the window's power kernel, sampled on the bins. `read_psd_damping_ratio` reads it the way a row was read, averaged over where the peak falls on the bin grid. For one base-excited mode ($f\,|T(f)|^2$, `klipper_resonance_psd`) `damping_ratio_from_reading` inverts a reading back to the resonance. The one-mode PSD agrees to within 4 % with a time-domain run of the pulse test through Klipper's `_psd` (`tests/test_psd_damping_reading.py`).
+
+| Peak (Hz) | Shake&Tune reads, true 0.05 / 0.08 | Half power reads, true 0.05 / 0.08 |
+| ---: | :---: | :---: |
+| 30 | 0.049 / 0.064 | 0.067 / 0.093 |
+| 40 | 0.043 / 0.059 | 0.061 / 0.088 |
+| 60 | 0.038 / 0.055 | 0.056 / 0.084 |
+| 80 | 0.036 / 0.054 | 0.054 / 0.083 |
+| 120 | 0.034 / 0.052 | 0.052 / 0.081 |
+
+So dividing a Shake&Tune value by 0.644 is right only for wide, fast peaks. At 40 Hz a reading of 0.043 means 0.050, not 0.067.
+
+`printsim shaper-benchmark` compares each row's reading with PrintSim's PSD put through the same measurement and read the same way (`predicted_damping_as_measured`: the synthesized graph PSD with every mode and the upper mode, through `read_psd_damping_ratio` up to the row's test end, then the row's `damping_estimator`). Per axis it also gives both sides mapped back to the resonance: `measured_<axis>_damping_ratio_true` (the reading inverted) and `predicted_<axis>_damping_ratio_true` (the drive peak's `psd_damping_ratio`). Over 12 machines and 21 axes: MAPE 28.9 %, bias −24.6 %, 18 of 21 low. Without the window the same comparison read 37.6 % and −35.5 %, so about a third of the apparent gap was the measurement. After the joint and belt-cord calibration of §1.2 (2026-11-30): MAPE 26.6 %, bias −2.5 %, 11 of 21 low.
+
+The test's end comes from `firmware.test_max_freq_hz` when recorded, else the firmware's default on the run date. A peak within 10 % of an end the row does not record is shown but not compared (`<axis>_damping_skipped`): Nef X at 127 Hz, and Tridentbert X at 134–141 Hz, whose graphs need a test past 135 Hz but whose rows record no `FREQ_END`. Mapped back, the Shake&Tune rows and Achilles X give these 14 axes (main 540b1df), all at their row's recorded tension:
+
+| Row | Axis | Peak (Hz) | Pretension (N) | Reading | Measured ζ | PrintSim ζ |
+| :--- | :---: | ---: | ---: | :--- | ---: | ---: |
+| bsmt V2.4 350, StealthBurner + cable chains | Y | 36.0 | 8.6 | S&T 0.093 | 0.136 | 0.049 |
+| bsmt V2.4 350, XOL + umbilical | Y | 37.9 | 8.6 | S&T 0.061 | 0.081 | 0.049 |
+| TurtDev V2.4 300 | Y | 39.0 | 9 | S&T 0.048 | 0.058 | 0.048 |
+| yami_sam V2.4 300 | Y | 43.8 | 9.8 | S&T 0.074 | 0.107 | 0.050 |
+| richardjm V2.4 250 | Y | 46.4 | 9 | S&T 0.051 | 0.069 | 0.049 |
+| bsmt V2.4 350, StealthBurner + cable chains | X | 50.1 | 8.6 | S&T 0.050 | 0.068 | 0.054 |
+| Achilles Trident R2 300 (CSV) | X | 50.3 | 9 | half power 0.122 | 0.118 | 0.053 |
+| TurtDev V2.4 300 | X | 52.2 | 9 | S&T 0.069 | 0.102 | 0.053 |
+| bsmt V2.4 350, XOL + umbilical | X | 55.3 | 8.6 | S&T 0.046 | 0.063 | 0.058 |
+| richardjm V2.4 250 | X | 64.9 | 9 | S&T 0.044 | 0.062 | 0.056 |
+| yami_sam V2.4 300 | X | 81.0 | 9.8 | S&T 0.036 | 0.051 | 0.058 |
+| Tridentbert Trident 300 AWD, Nov | Y | 81.6 | 17.8 | S&T 0.033 | 0.046 | 0.053 |
+| Nef Trident 250 AWD | Y | 85.3 | 56.7 | S&T 0.031 | 0.043 | 0.041 |
+| Tridentbert Trident 300 AWD, Oct | Y | 86.4 | 17.8 | S&T 0.032 | 0.044 | 0.052 |
+
+Over those 14 axes the measured mean is 0.075 and PrintSim's 0.052. Adding the HVFDesigns Siboor pair (0.048–0.094 against 0.035–0.040), jeff.k's cold run (X 0.101 against 0.059; Y reads 0.175, past what one resonance can give) and Achilles Y, the 20 invertible axes average 0.077 against 0.049. The gap is not uniform. The stock Voron 2.4 and Trident builds at about 9 N on 6 mm belts are wider than PrintSim on 10 of 11 axes, by up to 2.8×, worst on Y. The higher-tension machines match or sit below PrintSim: Nef at 56.7 N, and Tridentbert, whose 17.8 N is one reading on a Monolith kit whose owners typically run 35–70 N. Achilles Y's graph also carries the X mode near 51 Hz, almost as tall, which fills in its upper half-power crossing: its reading maps back to 0.122, where a two-mode fit through the window puts its own peak at 0.081.
+
+PrintSim's drive damping barely moves with tension. On richardjm's Y it is 0.057 / 0.049 / 0.047 / 0.046 / 0.045 at 5 / 9 / 18 / 36 / 72 N. Every same-machine tension sweep in the evidence falls with tension:
+- LH (Klipper `#input-shaper`, X axis): ZV leaves 5.1 → 4.5 → 3.5 % from "much looser" to "tight", and the peak sharpens.
+- CloakedWayne's 12 mm GT3, 89 → 200 N: ZV leaves 1.3 → 0.9 %.
+- Eddie the Engineer's 250 mm CoreXY: ζ about 0.30 → 0.15 over seven tensioner steps (a video summary).
+
+bsmt's own A/B, on the same belts, moved Y 0.136 → 0.081 and X 0.068 → 0.063 when cable chains and a StealthBurner gave way to an umbilical and an XOL.
+
+Checked and ruled out:
+- **Motor term** (assumed 0.05). It correlates negatively with the excess (−0.50 over the 14 axes), and it is 7.5–11 % of the drive compliance on the wide axes.
+- **Rail Coulomb friction.** The exact describing-function response of a viscous plus Coulomb mode is narrower than its resonance linearization $\zeta_v/(1-\beta)$: 0.67× at β = 0.6. So `coulomb_friction_damping_ratio` already overstates width.
+- **Belt slack and the transverse span.** The full time-domain belt ODE (`simulate_swept_sine_time_domain`, 1 Hz/s) on bsmt's Y reads 0.068 at half power on Klipper's PSD, and 0.065 without the transverse span. Its lowest span tension is 1.4 N: no slack. The model's own belt nonlinearity does not make a 0.14 peak.
+- **The test's excitation.** Klipper 16b4b6b3 moved `accel_per_hz` 75 → 60 and added a 400 mm/s², 1.2 s sweep, while `coulomb_friction_damping_ratio` still assumes 75 without a sweep. The two changes nearly cancel (±0.003 in ζ) and change no score, so they are left as is.
+- **The cited belt-span damping.** The only measured longitudinal damping of a belt span is on automotive belts at 185–309 N and 28–34 Hz:
+  - Manin, Michon, Comble & Dufour (2003) Fig. 6: glass cord, 8 mm pitch, 309 N, 34 Hz, ζ ≈ 0.016 read from the plotted decay (the paper prints no value);
+  - Ferreira da Silva (INSA Lyon thesis, 2018) Table 6.1: PET/EPDM poly-V, 185 N, 27.9 Hz, ζ 0.0142.
+
+  That is a third of the assumed cord value (η 0.088, ζ 0.044). Putting it in narrows every belt peak: pre-c339bb0c rows 26 → 23 of 34, recorded recommendations 22 → 20 of 36, sweeps 20 of 21. At ζ 0.03 it is 25 of 34 and 21 of 36.
+- **Uniform widening.** 1.3× on every axis gives 27 of 34, 23 of 36 and MAPE 8.25 %. All of that gain comes from axes at or above 60 Hz (1.3× there alone gives the same), where the measured peaks are not wider. Widening only the axes below 60 Hz changes no agreement count (MAPE 8.19 % at 1.3×, 8.27 % at 1.6×), because widening lowers each fitted MZV by about 2 %. Fit residuals cannot separate width from upper content: on CloakedWayne's Y the upper mode gives ZV 2.0 % and leaving it out gives 0.44 %, against a measured 0.7 %.
+
+So no tension law was added; the joint and belt-cord loss factors were then calibrated to the overall level (§1.2, 2026-11-30), which leaves the tension trend: the bsmt Y gap above narrows to 0.136 against 0.072, and Nef and Tridentbert Y read 1.45–1.54× the measured value. The evidence points to a belt loss that falls with pretension, which fits Fujino et al. (1955): inter-fibre friction in twisted cords is a low-preload effect. It is high at about 1.5 % of breaking load (9 N on a 6 mm belt) and low at the 185–309 N of the cited spans, but no source measures it in between.
+
+The test that settles it is a free decay of a mass hung on a 6 mm and a 9 mm GT2 strand at 5–90 N, read by log decrement, with the span length chosen so the decay runs at 30–150 Hz. The evidence is in PrintDB `references/dynamics/drive-peak-damping-measured-vs-read`.
 
 ---
 

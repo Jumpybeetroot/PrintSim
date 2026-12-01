@@ -4,7 +4,7 @@ from .confidence import (
     confidence_tier,
     get_item_confidence,
 )
-from .materials import MATERIAL_CATALOG, MaterialSpec, get_material
+from .materials import MATERIAL_CATALOG, MaterialSpec, SandwichPanelSection, get_material
 from .overrides import (
     BearingClearanceOverride,
     BedMountOverride,
@@ -123,6 +123,7 @@ __all__ = [
     "get_item_confidence",
     "MATERIAL_CATALOG",
     "MaterialSpec",
+    "SandwichPanelSection",
     "get_material",
     "PROFILE_CATALOG",
     "ProfileSpec",

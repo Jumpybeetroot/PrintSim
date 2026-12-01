@@ -131,7 +131,7 @@ def test_machine_graphs_reproduce_the_shaketune_legends() -> None:
     # 2.15, raised from 2.0 on 2026-11-30 with the joint / belt-cord damping calibration (RMS 2.11). The
     # legends come from PSDs Klipper computed through its Welch window, which widens a peak at low
     # frequency, while these model graphs are not windowed yet; the upper-mode height (0.15) is to be
-    # re-fitted together with the damping once the window model is in.
+    # re-fitted together with the damping once the legend comparison reads these graphs through the window.
     assert math.sqrt(sum(sq_err) / len(sq_err)) < 2.15
     assert zv[("voron_24_250_tap_richardjm", "y")] > 2.0  # bare peak: 0.5 %
     # 12.0, raised from 10.0 on 2026-11-30 with the joint / belt-cord damping calibration (richardjm X
