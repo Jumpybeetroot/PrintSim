@@ -643,9 +643,12 @@ def measured_shaper_graph(
     axis: str = "X",
     firmware: str | None = None,
     scv: float = 5.0,
+    shaper_ei_defs: str | None = None,
     max_smoothing_mm: float | None = None,
 ) -> AxisShaperGraph:
     """The firmware's automatic shaper pick (with ZV readiness) on a PSD read by ``load_shaper_fit_psd``.
+
+    ``shaper_ei_defs`` is the EI / 2HUMP_EI / 3HUMP_EI definition (None: the firmware rule's own).
 
     The one place a measured graph is built, so ``shaper_readiness_from_csv`` and the ADXL
     calibration report cannot disagree about the same CSV. ``max_smoothing_mm`` is the firmware's
@@ -660,6 +663,7 @@ def measured_shaper_graph(
         raw_psd=fit_psd.psd,
         shaper_firmware=firmware,
         include_step_response=False,
+        shaper_ei_defs=shaper_ei_defs,
         max_smoothing_mm=max_smoothing_mm,
     )
 
@@ -669,11 +673,14 @@ def shaper_readiness_from_csv(
     axis: str = "X",
     firmware: str | None = None,
     scv: float = 5.0,
+    shaper_ei_defs: str | None = None,
     max_smoothing_mm: float | None = None,
 ) -> dict:
     """Firmware pick and ZV readiness for one measured axis, from its CSV (see ``load_shaper_fit_psd``)."""
     fit_psd = load_shaper_fit_psd(csv_text, firmware=firmware, axis=axis)
-    graph = measured_shaper_graph(fit_psd, axis=axis, firmware=firmware, scv=scv, max_smoothing_mm=max_smoothing_mm)
+    graph = measured_shaper_graph(
+        fit_psd, axis=axis, firmware=firmware, scv=scv, shaper_ei_defs=shaper_ei_defs, max_smoothing_mm=max_smoothing_mm
+    )
     return {
         "axis": axis.upper(),
         "source_format": fit_psd.source_format,
@@ -683,6 +690,8 @@ def shaper_readiness_from_csv(
         "recommended_shaper": graph.recommended_shaper,
         "recommended_freq_hz": round(float(graph.recommended_freq_hz), 2),
         "recommended_max_accel_mm_s2": round(float(graph.recommended_max_accel_mm_s2), 0),
+        "shaper_firmware": graph.shaper_firmware,
+        "shaper_ei_defs": graph.shaper_ei_defs,
         "candidates": [
             {k: v for k, v in c.to_dict().items() if k != "attenuation_curve"} for c in graph.candidates
         ],
@@ -862,6 +871,7 @@ def _prepare_measured_axis(
         axis=axis,
         firmware=firmware,
         scv=spec.kinematics.square_corner_velocity_mm_s,
+        shaper_ei_defs=spec.kinematics.shaper_ei_defs,
         max_smoothing_mm=spec.kinematics.shaper_max_smoothing_mm,
     )
     return _MeasuredAxisContext(

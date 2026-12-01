@@ -25,8 +25,12 @@ EXAMPLES_DIR = Path(__file__).resolve().parents[1] / "examples"
 
 
 def test_a08_multihump_shaper_frequency_search_unpinned_and_grid_density() -> None:
-    """A-08: 2HUMP_EI (~1.55x) and 3HUMP_EI (~1.85x+) are not pinned at 1.35x on 80 Hz & dual-peak PSDs."""
-    g80 = calibrate_axis_shapers("X", 80.0, scv=5.0)
+    """A-08: 2HUMP_EI (~1.55x) and 3HUMP_EI (~1.85x+) are not pinned at 1.35x on 80 Hz & dual-peak PSDs.
+
+    The bands are the closed forms' (``shaper_ei_defs="closed_form"``, Klipper before 2025-09-22). The
+    damping-polynomial 3HUMP_EI the default rule fits sits near 2.06x, inside its own 2.4x window.
+    """
+    g80 = calibrate_axis_shapers("X", 80.0, scv=5.0, shaper_ei_defs="closed_form")
     by_name = {c.name: c for c in g80.candidates}
 
     c2 = by_name["2HUMP_EI"]
@@ -42,8 +46,11 @@ def test_a08_multihump_shaper_frequency_search_unpinned_and_grid_density() -> No
     assert c3.max_accel_mm_s2 >= 15500.0
     assert c3.vibrations_pct < 1.0
 
+    poly = {c.name: c for c in calibrate_axis_shapers("X", 80.0, scv=5.0).candidates}["3HUMP_EI"]
+    assert 1.95 * g80.peak_freq_hz < poly.freq_hz < 2.2 * g80.peak_freq_hz
+
     # Explicit multi-hump selection also uses widened coarse grid
-    g_explicit = calibrate_axis_shapers("X", 80.0, scv=5.0, shaper_choice="3hump_ei")
+    g_explicit = calibrate_axis_shapers("X", 80.0, scv=5.0, shaper_choice="3hump_ei", shaper_ei_defs="closed_form")
     assert g_explicit.recommended_shaper == "3HUMP_EI"
     assert g_explicit.recommended_freq_hz == pytest.approx(c3.freq_hz, rel=1e-6)
     assert g_explicit.recommended_max_accel_mm_s2 == pytest.approx(c3.max_accel_mm_s2, rel=1e-6)
