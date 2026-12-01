@@ -234,6 +234,24 @@ def _xy_coordinates_m(assembly: AssemblyModel, u_rel: float, v_rel: float) -> tu
     return x, y, w_g, d_g
 
 
+_MISMATCH_SCALES_ATTR = "_printsim_belt_mismatch_scales"
+
+
+def _mismatch_scales_cached(assembly: AssemblyModel) -> tuple[float, float]:
+    """`gantry_racking.mismatch_branch_scales`, computed once per assembly (exactly (1, 1) when matched)."""
+    if float(assembly.spec.gantry.belt.tension_mismatch_pct) <= 0.0 or assembly.spec.architecture != "corexy":
+        return 1.0, 1.0
+    held = getattr(assembly, _MISMATCH_SCALES_ATTR, None)
+    key = float(assembly.spec.gantry.belt.tension_mismatch_pct)
+    if held is not None and held[0] == key:
+        return held[1]
+    from printsim.fea.gantry_racking import mismatch_branch_scales
+
+    scales = mismatch_branch_scales(assembly)
+    object.__setattr__(assembly, _MISMATCH_SCALES_ATTR, (key, scales))
+    return scales
+
+
 def _corexy_branch_details(
     assembly: AssemblyModel,
     u_rel: float,
@@ -247,8 +265,12 @@ def _corexy_branch_details(
     if spec.architecture == "corexy":
         is_awd = spec.gantry.drive_mode == "awd"
         k_bkt_loop = 0.5 * k_bkt_total
+        # A/B tension mismatch: each belt at the stiffness of its own tension (1, 1 when matched)
+        s_a, s_b = _mismatch_scales_cached(assembly)
         if is_awd:
             kb_a1, kb_a2, kb_b1, kb_b2 = det_x["branch_stiffnesses_n_m"]  # type: ignore[misc]
+            if (s_a, s_b) != (1.0, 1.0):
+                kb_a1, kb_a2, kb_b1, kb_b2 = kb_a1 * s_a, kb_a2 * s_a, kb_b1 * s_b, kb_b2 * s_b
 
             def _apply_bkt_awd(kb1: float, kb2: float) -> tuple[float, float, float]:
                 k_sum = float(kb1) + float(kb2)
@@ -269,6 +291,8 @@ def _corexy_branch_details(
 
         k_a_belt = float(det_x["k_A_n_m"])
         k_b_belt = float(det_x["k_B_n_m"])
+        if (s_a, s_b) != (1.0, 1.0):
+            k_a_belt, k_b_belt = k_a_belt * s_a, k_b_belt * s_b
         k_a = 1.0 / (1.0 / max(k_a_belt, 1e-9) + 1.0 / max(k_bkt_loop, 1e-9))
         k_b = 1.0 / (1.0 / max(k_b_belt, 1e-9) + 1.0 / max(k_bkt_loop, 1e-9))
         k_cart = np.array([[k_a + k_b, k_a - k_b], [k_a - k_b, k_a + k_b]], dtype=float)

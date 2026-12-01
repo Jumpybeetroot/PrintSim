@@ -9,10 +9,19 @@ Everything here is calibrated against **simulation only**: Kalico's firmware-in-
 
 What the Kalico work established (2026-11):
 
-* The inverse-model ("flatness") smoothers do not raise usable acceleration at a given corner
-  accuracy; they reduce ringing. Scored on the kernel sent to the motor, like every other shaper,
-  Kalico's calibrator gives, relative to `smooth_mzv` at one frequency: `smooth_flatness` 1.32x,
-  `smooth_flatness_zvd` 0.66x, `smooth_flatness_ei` 0.64x.
+* Scored on the kernel sent to the motor, like every other shaper (the stock recommendation, which
+  PrintSim keeps), Kalico's calibrator gives, relative to `smooth_mzv` at one frequency:
+  `smooth_flatness` 1.32x, `smooth_flatness_zvd` 0.66x, `smooth_flatness_ei` 0.64x. On that score
+  the fixed inverse-model kernels reduce ringing and do not raise acceleration.
+* Scored on what the toolhead does (Kalico `usable_accel.py`, `fea/kalico_usable_accel.py`), the
+  belt-stretch term of `smooth_flatness` is worth acceleration only when the belt frequency is
+  known where the toolhead is. On corners (the calibrator rule): about 1.0-1.15x without a
+  belt-frequency map, about 2.1x and 2.9x with a map good to +/-5% or +/-3% on a clean 100 Hz axis,
+  of which Kalico's whole-chain simulation held about 75-100%. These are corner figures and an
+  upper estimate: on fine detail (`sim_awd_corexy.py --paths`: short segments, notches,
+  staircases) Kalico holds less, nothing without a map, about 1.4-1.5x at +/-5% and about 2x at
+  +/-3% on Monolith-class Y, and a second resonance carrying 30% or more of the nozzle's motion
+  caps it at about 1.5-1.9x.
 * With an ideal motor, one belt mode at 100 Hz, damping ratio 0.05, 25,000 mm/s^2 and a 300 mm/s
   reversal, the miss at the turnaround / ring left over +/-12.3% belt frequency is: `smooth_mzv`
   30 um / 9-11 um, `smooth_flatness` 15 / 3-10, `smooth_flatness_zvd` 91 / 2-6,
@@ -45,6 +54,28 @@ IMU_ACTIVE_DAMPING_DELTA_ZETA: float = 0.07
 # it lets the calibrator tune them about a quarter higher, which still leaves them below MZV.
 LPV_RESIDUAL_SPREAD_FRACTION: float = 0.15
 
+# Usable acceleration with belt-stretch compensation (`fea/kalico_usable_accel.py`).
+#
+# Share of the predicted gain the expected figure keeps: expected = anchor x (1 + share x (predicted
+# gain - 1)). Kalico's whole-chain simulation (`sim_awd_corexy.py --chain`: a belt whose frequency
+# changes +/-12.3% along the axis, the mapped smoother, the map-following feedforward and the servo)
+# held about 75-100% of the predicted gain on its two test machines (README_AWD.md, "Checked against
+# the whole chain"); Kalico's own advice is to take about 0.85 of the calibrator's gain.
+WHOLE_CHAIN_GAIN_SHARE: float = 0.85
+# FOC with the feedforward built into the MCU (`ff_source: internal`): the servo does not follow the
+# sharper motor command of a compensating kernel. In Kalico's simulator those kernels came out at
+# 0.7-0.9x of `smooth_mzv` at both 25 and 100 Hz position-loop bandwidth (README_AWD.md, "Belt-stretch
+# compensation with a short window"). The midpoint is applied as a penalty, not a gain.
+FOC_INTERNAL_FF_GAIN: float = 0.8
+FOC_INTERNAL_FF_GAIN_RANGE: tuple[float, float] = (0.7, 0.9)
+# Belt-frequency error a `[belt_frequency_map]` leaves by default (Kalico `residual_spread: 0.03`).
+BELT_FREQ_MAP_RESIDUAL_SPREAD_PCT: float = 3.0
+# One stretch term cancels one mode. Another mode within this fraction of the belt mode and above
+# this share of its amplitude (Kalico `ring_analysis.judge_modes`: gantry racking on Y is the usual
+# one) means the mapped figure cannot be trusted beyond the no-map one.
+SECOND_MODE_NEAR_FRACTION: float = 0.35
+SECOND_MODE_AMPLITUDE_SHARE: float = 0.15
+
 # Feature status in the Kalico firmware. `built` means the code exists on the AWD closed-loop FOC
 # branch; it does not mean hardware-verified. Keys are `kinematics.*` spec fields, or
 # `input_shaper:<id>` for a smoother.
@@ -53,9 +84,13 @@ KALICO_FEATURE_STATUS: dict[str, dict[str, object]] = {
         "label": "SMOOTH_FLATNESS (single zero)",
         "built": True,
         "note": (
-            "Not robust: an exact zero is only as good as the frequency it sits at. Over the "
-            "+/-12.3% corner-to-centre belt-frequency spread of a 300 mm CoreXY its residual "
-            "reaches about 15%, and Kalico's calibrator rejects it."
+            "Not robust at its default window without a belt-frequency map: an exact zero is only as "
+            "good as the frequency it sits at. Over the +/-12.3% corner-to-centre belt-frequency "
+            "spread of a 300 mm CoreXY its residual reaches about 15%, and Kalico's calibrator "
+            "rejects it. With a belt-frequency map and a shorter window its stretch term is what "
+            "the usable-acceleration figures are for: none without a map, about 1.4-1.5x with one "
+            "good to +/-5% and about 2x at +/-3% in Kalico's fine-detail check (its corner rule "
+            "says more and is an upper estimate)."
         ),
     },
     "input_shaper:smooth_flatness_zvd": {
@@ -89,8 +124,40 @@ KALICO_FEATURE_STATUS: dict[str, dict[str, object]] = {
         "label": "Velocity / acceleration feedforward (0x67 / 0x65)",
         "built": True,
         "note": (
-            "Built for a leader/follower pair only, so not available on 2WD. PrintSim has no "
-            "switch for it; FOC results assume the tracking set by servo_pos_bw_hz."
+            "The feedforward built into the MCU (ff_source: internal) is built for a leader/follower "
+            "pair only. PrintSim has no switch for it; FOC results assume the tracking set by "
+            "servo_pos_bw_hz."
+        ),
+    },
+    "foc_ff_source": {
+        "label": "Host-computed feedforward table (ff_source: host_table)",
+        "built": True,
+        "note": (
+            "Look-ahead, two-mass feedforward computed on the host and played back by the MCU, on "
+            "AWD (position_equalizer) and 2WD (sync_mode: feedforward). It is what lets an FOC drive "
+            "follow a stretch-compensating kernel; with the internal feedforward those kernels come "
+            "out at 0.7-0.9x of smooth_mzv. Compiled for the host test builds only, never run on a board."
+        ),
+    },
+    "belt_freq_map": {
+        "label": "Belt-frequency map ([belt_frequency_map])",
+        "built": True,
+        "note": (
+            "A measured grid of belt frequencies; the step generator scales smooth_flatness's "
+            "stretch term to the frequency where the toolhead is. This is what buys acceleration: "
+            "none without it, about 1.4-1.5x with a map good to +/-5% and about 2x at +/-3% on fine "
+            "detail in Kalico's simulator, less if a second resonance carries 30% or more of the "
+            "nozzle's motion. Tested as a small library built from the step generator sources, not "
+            "inside a live Klipper."
+        ),
+    },
+    "smoother_window_belt_periods": {
+        "label": "SMOOTH_FLATNESS smoothing window (smoother_window_x / _y)",
+        "built": True,
+        "note": (
+            "Window in belt periods (0.30-1.50, default 0.70). Shorter rounds corners less, lets "
+            "more of a belt-frequency error through as ringing and raises the motor acceleration "
+            "(kernel L1 norm 1.17x at 0.70, 1.64x at 0.60, 2.0x at 0.55)."
         ),
     },
     "lpv_workspace_scheduling": {

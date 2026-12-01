@@ -24,6 +24,7 @@ from printsim.fea.adxl_calibration import (
 )
 from printsim.fea.bracket_designer import design_and_evaluate_bracket
 from printsim.fea.kalico_features import kalico_feature_status_payload
+from printsim.fea.kalico_usable_accel import usable_accel_summary
 from printsim.fea.solid_fem import solve_preset_part_fea, solve_solid_voxel_fea, voxelize_stl_file
 from printsim.fea.superelement import condense_parametric_bracket
 from printsim.fea.tet_fem import solve_preset_tet_fea, solve_step_tet_fea
@@ -162,6 +163,8 @@ def _summarize_printer(
         "total_mass_kg": round(float(bom.total_mass_kg), 3),
         "estimated_cost_usd": round(float(bom.total_cost_usd), 2),
         "diagnostics_count": len(real_diags),
+        # Kalico belt-stretch compensation, per axis (simulated, not hardware-verified)
+        "kalico_usable_accel": usable_accel_summary(report.kalico_usable_accel),
     }
 
 
@@ -195,7 +198,11 @@ TOOLS_SCHEMA = [
             "Run full multiphysics 3D printer simulation (static 3D frame FEA, modal resonance & "
             "print-impact ranking, Klipper input shaper, kinematics/belt/torque, hotend FVM thermal, "
             "adjoint ROI subsystem breakdown, bed plate thermal/modal FEA, and virtual G-code print) "
-            "on a YAML printer specification."
+            "on a YAML printer specification. `kalico_usable_accel` (and `summary.kalico_usable_accel`) "
+            "gives, per axis, the usable acceleration Kalico's belt-stretch compensation could reach "
+            "(predicted and expected, best smooth_flatness window, limiting factor, flags), set by "
+            "kinematics.belt_freq_map / belt_freq_map_residual_spread_pct / smoother_window_belt_periods / "
+            "foc_ff_source; simulated, not hardware-verified."
         ),
         "inputSchema": {
             "type": "object",
@@ -926,6 +933,8 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 "plate_first_mode_hz": bed_plate.get("plate_first_mode_hz"),
                 "first_layer_risk": bed_plate.get("first_layer_risk"),
             }
+        # Kalico belt-stretch compensation, per axis (simulated, not hardware-verified)
+        summary["kalico_usable_accel"] = usable_accel_summary(payload.get("kalico_usable_accel"))
         payload["summary"] = summary
         return payload
 
