@@ -442,7 +442,17 @@ Klipper's 3HUMP_EI table had a missing comma until 0d1445a723 (2026-03-31): its 
 | `polynomial_missing_comma` | 2025-09-22 to 2026-03-31 | 2026-11-02 to 2026-11-18 |
 | `polynomial` | since 2026-03-31; v0.14.0 | since 2026-11-18 |
 
-`auto` (the default) is each rule's own (`DEFAULT_SHAPER_EI_DEFS`): `polynomial` under `klipper` and `kalico`, and `closed_form` under `klipper_legacy`, whose code shipped with the closed forms in every tagged release. The graph reports the one used as `shaper_ei_defs`, and `refit_axis_shapers` keeps an explicit choice. The polynomial 3HUMP_EI fits at 2.0–2.1× the peak frequency, past the 2.0× top of the closed form's search window, so its window reaches 2.4× (`_POLYNOMIAL_EI_HI_MULT`). Closed-form fits keep their grid exactly. Pulse trains drawn elsewhere (step response of a hand-picked shaper, G-code and ballbar simulation, mechatronics) still use the closed forms unless a caller passes `ei_defs`.
+`auto` (the default) is each rule's own (`DEFAULT_SHAPER_EI_DEFS`): `polynomial` under `klipper` and `kalico`, and `closed_form` under `klipper_legacy`, whose code shipped with the closed forms in every tagged release. The graph reports the one used as `shaper_ei_defs`, and `refit_axis_shapers` keeps an explicit choice. The polynomial 3HUMP_EI fits at 2.0–2.1× the peak frequency, past the 2.0× top of the closed form's search window, so its window reaches 2.4× (`_POLYNOMIAL_EI_HI_MULT`). Closed-form fits keep their grid exactly.
+
+The printer is simulated with the same definition it is fitted with. G-code junction ringing and corner smoothing (`gcode/simulator.py`), the ballbar corner and circle (`gcode/ballbar.py`), the command-side shaper attenuation of the VFA sweep (`fea/mechatronics.py` `compute_vfa_speed_sweep`) and the step response all build EI, 2HUMP_EI and 3HUMP_EI from `resolve_shaper_ei_defs(kinematics.shaper_ei_defs, kinematics.shaper_firmware)`. That holds both for the recommended shaper and for a hand-picked one. The step response redrawn with toolhead active damping keeps the graph's own `shaper_ei_defs`. Until 2026-11-30 these used the closed forms under every rule, so a machine on current Klipper was simulated with a shaper its firmware no longer runs. `get_shaper_pulses` and `compute_step_response` called without a spec still default to `closed_form`. At the same tuned frequency and design damping 0.1, the polynomial shapers leave more residual vibration and smooth more. At 50 Hz, scored at $\zeta = 0.05$:
+
+| Shaper | Residual, `closed_form` → `polynomial` | Corner smoothing at 10,000 mm/s², scv 5 (µm) |
+| :--- | :--- | :--- |
+| EI | 4.70 % → 6.48 % | 258 → 264 |
+| 2HUMP_EI | 1.71 % → 2.48 % | 432 → 453 |
+| 3HUMP_EI | 3.77 % → 7.25 % | 656 → 723 |
+
+The G-code model's corner ringing scales with this residual: on a 90° corner it is 101.3 µm × residual, so 3HUMP_EI goes from 3.8 to 7.3 µm. The ballbar's 90° corner on `examples/corexy_voron_style.yaml`, all three shapers hand-picked, has residual ringing peak-to-peak EI 38.6 → 39.2 µm, 2HUMP_EI 26.4 → 26.1 µm and 3HUMP_EI 25.7 → 27.0 µm. Its path smoothing goes 192 → 193, 317 → 321 and 481 → 490 µm. The tuned frequency here is the coupled mode itself, so these shifts are smaller than those of the shaper's own residual. In the VFA sweep, total ripple moves by under 2 % at every speed. Its shaped parts move more at single speeds, where the shaper's attenuation is near a zero: up to 14 % for the electrical harmonic, and up to 2× for the step harmonic (3HUMP_EI on Y). Tests: `tests/test_shaper_ei_defs_simulation.py`.
 
 The fits move with the definition. On one clean peak each sits at a fixed ratio to MZV's fitted frequency, from Klipper's own `fit_shaper` (`test_fit_ratios_tell_the_ei_definitions_apart`):
 
