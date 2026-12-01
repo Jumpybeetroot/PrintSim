@@ -255,7 +255,7 @@ def test_only_nema17_pattern_screws_clamp_a_monolith_motor():
     n = 0
     for aid, man in _monolith_variant_manifests():
         var = man["monolith_variant"]
-        if var["station"] not in ("front", "rear") or "Stepper" not in json.dumps(man["explicit_joint_report"]["mates"]):
+        if var["station"] not in ("front", "rear") or "NEMA17" not in man["explicit_joint_report"]["mates"]["port1"]:
             continue
         p1 = np.asarray(man["port1_mm"][:2], dtype=float)
         for j in man["explicit_joint_report"]["joints"]:
