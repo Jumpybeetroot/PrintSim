@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from _timing import time_budget
 from printsim.engine import (
     ParetoPoint,
     ParetoResult,
@@ -60,8 +61,6 @@ def test_pymoo_available():
 
 
 def test_voron_trident_pareto_front():
-    import os
-
     spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "voron_trident_300.yaml")
 
     t0 = time.perf_counter()
@@ -71,7 +70,7 @@ def test_voron_trident_pareto_front():
     assert isinstance(result, ParetoResult)
     expected_backend = "pymoo (NSGA-II)" if is_pymoo_available() else "numpy (NSGA-II fallback)"
     assert result.backend == expected_backend
-    budget_s = 90.0 if os.environ.get("CI") else 18.0
+    budget_s = time_budget(18.0, 90.0)
     assert elapsed_s < budget_s, f"Pareto optimization took too long: {elapsed_s:.2f}s"
     assert result.evaluations >= 14
     assert len(result.pareto_front) >= 4

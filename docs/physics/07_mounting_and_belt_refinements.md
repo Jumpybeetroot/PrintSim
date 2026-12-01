@@ -208,7 +208,8 @@ Effect on the 43-machine shaper benchmark (held out, nothing fitted, ×1.85 belt
 - **jeff.k Trident 6.2 → 9.8 N fits worse:** 1.144 / 1.150 → 1.077 / 1.087, against 1.132 / 1.206
   measured. The old `3/8` coefficient was what made the model's tension sensitivity at 6–10 N match
   that pair. The Y ratio now sits under its test floor of 1.08, and the uncited Monolith tension-drop
-  targets (12 / 40 Hz) are missed (11.3 / 37.2 Hz). Both are recorded expected failures; see audit B-23.
+  targets (12 / 40 Hz) are missed (11.3 / 37.2 Hz; 11.35 / 34.6 Hz since the 2026-11-30 damping
+  calibration). Both are recorded expected failures; see audit B-23.
 
 **Still unmeasured: the belt's `EI`.** The term scales as `EI^1.5`, and no published `EI` for a GT2
 or similar timing belt was found. 71 % of the Tet10 value comes from cord bending through an assumed
@@ -216,7 +217,119 @@ inter-filament bond: the elastomer alone gives 0.29× and fully bonded cords abo
 cantilever of 6 mm GT2 under 1–5 g, or the pluck frequency of a 50 mm span at 1–5 N against string
 theory, would fix the term without a fit.
 
-### 4.6 Still open
+### 4.6 Time-domain belt drive simulation (2026-11-30)
+
+`printsim belt-sim spec.yaml --scenario corner|line|shaker|gcode` (also `POST /api/belt-sim`, MCP `belt_sim`,
+Studio belt-sim panel) follows every CoreXY belt along its real path while the machine makes a move. The rest of
+PrintSim treats each branch (clamp to motor) as one spring. This model gives the tension in each span over time,
+the flapping of each free span, and the nozzle error during and after the move. It runs every move twice: with
+the full belt and with the lumped belt (one spring per branch, as everywhere else). Code: `fea/belt_drive_sim.py`,
+`geometry/belt_path.py`, `gcode/trajectory.py`. An optional input shaper (`--shaper`, `--shaper-freq`) shapes the
+commanded motion first, with the EI / 2HUMP_EI / 3HUMP_EI definition the machine's firmware builds
+(`resolve_shaper_ei_defs`, as in `simulate_gcode`).
+
+**Belt path.** `geometry/belt_path.py` turns the routing graph (§4.5, CAL-13) into circles:
+- corner idlers that reverse the belt (deflection ≥ 175°) and drive pulleys sit on their station shafts;
+- every other idler is the circle tangent to both of its graph segments, so the graph's tangent lines stay exact;
+- radii are the cord-line radii.
+
+Exact tangents and wraps are recomputed at every carriage position. On every example the clamp-to-clamp length of
+each 2WD loop, and the A1 + A2 sum of each AWD loop, is constant across the bed to 1e-9 m, as an ideal CoreXY
+requires. The rear S-wrap idlers are schematic points in the graph and overlap the motor pulley as circles, so they
+are left out. The stock drive wrap is then the plain tangent wrap (≈ 36–60°, not the real ~180°). That affects only
+the drawing and the tooth count in mesh, which still comes from the drive model at the spec wrap angle.
+
+**Stretch, per span.** A stretch wave runs at `√(EA/μ)` ≈ 1.9 km/s in 6 mm GT2, so the first axial mode of a printer
+belt is near 0.6–1 kHz. Below it a span stretches evenly, so each span carries one tension.
+- **Belt material.** Belt crosses a reference point fixed to each pulley's non-rotating frame at the pulley's surface
+  speed. The unstretched belt in a span is `m = m0 + r_up φ_up − r_dn φ_dn`.
+- **Stretch.** With `Λ(q)` the path length between reference points, the stretch is `δ = Λ(q) + ΔL_flap − m`.
+- **Tension.** `δ = m ∫dT/EA(T) + c_ser T`, using the shared Costello `EA(T)` (`components.belt_tangent_ea_fn`).
+- **Series compliance.** `c_ser` collects wrap transitions, idler shafts and bearings, tooth mesh and sag. It is set
+  per branch so the branch has exactly the drive model's stiffness at pretension (`branch_k_by_id_n_m`), and shared
+  among the branch's spans by their pulley contacts. The static carriage stiffness matches
+  `k_belt_subsystem_n_m`: 92.2 vs 92.2 kN/m on `corexy_voron_style`.
+- **Tension-only.** `T ≥ 0`.
+
+**Flapping, per span.** Sine shapes `w = Σ q_m sin(mπx/l)` of the axially moving string with bending (Wickert &
+Mote 1990):
+
+  `q̈_m + (4v/l) Σ G_mn q̇_n + (2v̇/l) Σ G_mn q_n + ω_m² q_m = −(2/mπ)(a_0 + (−1)^(m+1) a_l)`,
+  `ω_m² = (T/μ − v²)(mπ/l)² + (EI/μ)(mπ/l)⁴`, `G_mn = 2mn/(m² − n²)` for `m + n` odd.
+
+- `v` is the belt speed through the span (mean of its two ends).
+- `a_0` and `a_l` are the sideways accelerations of the span's ends. On CoreXY that is the X-runs carried in Y by
+  the toolhead and gantry.
+- The bowed span uses `ΔL = (π²/4l) Σ m² q_m²` more belt, which feeds back into its tension, as in
+  Beikmann–Perkins–Ulsoy and §4.4's one-mode version.
+- Shapes above 1.5 kHz are left out.
+- Span length changes are treated as slow: shapes follow the current length. That is a first-order approximation at
+  belt speeds far below the 50–70 m/s transverse wave speed.
+
+**Moving parts.**
+- **Carriage and gantry.** Carriage X (`x_moving_mass_kg`) and gantry Y (`y_moving_mass_kg`), with smoothed Coulomb
+  rail friction (`axis_guideway_friction_n`).
+- **Motors.** Each rotor sits on its magnetic spring to the commanded angle (`k_motor_axis_n_m` per motor), with
+  Acarnley/Leenhouts damping (`stepper_em_damping_at_rpm`).
+- **Idlers.** Each idler is a spinning ring whose inertia comes from its size (ASSUMED 4000 kg/m³, 5 mm bore: ~4 g,
+  9e-8 kg·m² for 20T), with an ASSUMED 0.2 N·mm bearing drag.
+- **Belt mass.** Half of each span's belt mass moves with each end.
+- **Damping and frame.** Belt material damping is Kelvin–Voigt at the axis drive frequency, from
+  `belt_damping_breakdown`. Flap damping uses the same `max(0.025, 0.75 ζ_belt)` as §4.4. The frame is rigid.
+- **Motor commands** come from the belt geometry at the commanded position. They are the belt each motor must feed to
+  keep its side's stretch, which reduces to Klipper's `A = X + Y`, `B = X − Y` on an ideal layout.
+- **Integration** is fixed-step RK4 at `0.5/ω_max`. A 40 mm corner on `corexy_voron_style` takes ~2.5–5 s with all
+  14 spans flapping (98 shapes).
+
+**Checks** (`tests/test_belt_drive_sim.py`):
+- string modes match `(n/2l)√(T/μ)√(1 + (EI/T)(nπ/l)²)` within 0.5%;
+- the moving-string fundamental matches Wickert–Mote `(1/2l) c (1 − v²/c²)` at `v = 0.5c` within 1%. At real speeds
+  the shift is under 0.2%;
+- static carriage stiffness equals the drive model within 1%, full and lumped, 2WD and AWD;
+- with motors locked, free vibration is at `√(k/m)/2π` within 0.5%, with amplitude kept to 0.2% over 0.3 s;
+- with motors free, the frequency matches the exact 2-DOF drive (`_solve_coupled_drive_2dof`) within 1%;
+- a seeded span rings at its string frequency within 2%;
+- an independent geometrically nonlinear Exudyn ANCF cable gives the same first flapping frequency within 0.11%
+  at 9 and 40 N on 182 and 390 mm spans. Each span is pinned, pulled by the tension and kicked at mid-span. This is
+  `scripts/crosscheck_belt_sim_exudyn.py`, which needs `exudyn`, installed on its own;
+  `tests/test_belt_drive_sim_exudyn.py` skips without it;
+- a machine at rest stays at rest under pretension;
+- a 1 N belt in a 20 m/s² corner goes slack but never pushes;
+- 20 mm X and Y moves turn both motors by `20 mm / r`, with the CoreXY sign pattern;
+- a heavier toolhead rings more.
+
+**What it shows on `corexy_voron_style` (9 N, 8 m/s² corner):**
+- span tension swings 3.2–16 N;
+- the four X-run clamp spans flap up to 0.13–0.29 mm and ring at 75–100 Hz, against 90 Hz at rest;
+- peak nozzle error is 239 µm with the full belt vs 225 µm lumped, and ringing RMS after the move is 25 vs 33 µm.
+
+**What it cannot fix without measurements.** The model reuses the belt constants of §4.4–4.5, so the open items of
+§4.7 carry over unchanged:
+- the fitted ×1.85 dynamic stretch factor;
+- the unmeasured GT2 `EI`;
+- the real tension on a given machine.
+
+These dominate today's shaper-frequency error. Three bench tests would settle them, and the results go to PrintDB:
+1. **Stretch stiffness while vibrating.** Hang 1–3 kg on about 200 mm of belt, tap it, and read the ring with an ADXL
+   (~40–50 Hz at 2 kg for 6 mm GT2). Repeat for several masses to get `EA(f, T)`.
+2. **Bending stiffness.** Droop of a 30 mm cantilever under a 1–5 g tip load.
+3. **Pluck.** Pluck frequency of a known span under a hanging weight. This checks `μ` and `EI` at low tension.
+
+A high-speed-camera or laser-triangulation measurement of one span's flapping during a corner would validate the
+per-span flapping directly.
+
+**Not modelled (v1):**
+- frame and toolhead modes (rigid frame);
+- out-of-plane flapping;
+- tooth skipping or ratcheting;
+- belt slip on smooth idlers;
+- pulley eccentricity;
+- detent and microstep torque ripple;
+- bedslinger and delta belts.
+
+Custom pulley layouts are the next step, built on `belt_path.py`.
+
+### 4.7 Still open
 
 | Item | Finding |
 | :--- | :--- |
@@ -380,6 +493,10 @@ only. The belt's dynamic ratio therefore rests on the controlled measurements in
 
 ## 6. References
 
+- Wickert, J. A. & Mote, C. D. (1990), "Classical Vibration Analysis of Axially Moving Continua," *ASME J. Appl. Mech.*, 57(3), 738–744 (moving-string natural frequencies).
+- Kong, L. & Parker, R. G. (2004), "Coupled Belt-Pulley Vibration in Serpentine Drives With Belt Bending Stiffness," *ASME J. Appl. Mech.*, 71(1), 109–119.
+- Ntarladima, K., Pieber, M. & Gerstmayr, J. (2023), "A model for contact and friction between beams under large deformation and sheaves," *Nonlinear Dynamics*, 111(22), 20643–20660 (the Exudyn belt-drive work behind `scripts/crosscheck_belt_sim_exudyn.py`).
+- PrintDB `references/dynamics/axially-moving-belt-span-flapping` and `references/dynamics/ancf-belt-sheave-contact-crosscheck` (the §4.6 flapping model, its checks and the Exudyn cross-check).
 - Barry Controls, isolator selection guide (damping ratios; coupled sway/rock modes).
 - Mason UK AB104 (natural frequency from static deflection, dynamic/static ratio).
 - Sorbothane data sheet 101 (tan δ and dynamic modulus by durometer).

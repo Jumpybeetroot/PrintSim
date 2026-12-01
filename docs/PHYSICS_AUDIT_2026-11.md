@@ -124,9 +124,10 @@ brackets, and what the composite score and Pareto objectives actually measure.
 | B-22 | Low | builder | Moving-mass bookkeeping (bedslinger, delta) | REASONED |
 | B-23 | Med | belts | Pulley-wrap bending transition compliance 3x high, counted at the clamp, one averaged radius (**Fixed 2026-11-29**) | REPRODUCED |
 | B-24 | High | shaper / FOC | Kalico / FOC feature model 3.8-5.1x more optimistic than Kalico's own simulator: flatness smoother scored on the toolhead bell, notch carved from the PSD, unbuilt features unbounded (**Fixed 2026-11-30**) | REPRODUCED |
-| B-25 | Med | damping / belts | Drive-peak damping does not fall with belt tension; measured peaks on ~9 N builds are up to 2.8x wider (**Open; comparison added 2026-11-30**) | REPRODUCED |
+| B-25 | Med | damping / belts | Drive-peak damping does not fall with belt tension; measured peaks on ~9 N builds are up to 2.8x wider (1.9x after the joint / belt-cord calibration) (**Open; comparison added and level calibrated 2026-11-30**) | REPRODUCED |
 | B-26 | Med | modal / belts | Y-axis gaps behind usable acceleration: modes at one position, no beam-yaw mode, second-mode amplitude from the wrong reference, A/B mismatch missing from the workspace map, no large-deflection check (**Fixed 2026-11-30**) | REPRODUCED |
 | B-27 | Med | modal / belts | Usable acceleration scored on corners only: no fine-detail check, no second-mode share at the nozzle, no heat check of a belt tensioned cold (**Fixed 2026-11-30**) | REPRODUCED |
+| B-28 | Med | modal / FOC | Workspace frequency map hopped between modes on FOC AWD: Y up to ±22 %, maps left/right asymmetric (**Fixed 2026-11-30**; the spread it left was the servo model's, B-29) | REPRODUCED |
 | B-29 | High | FOC / mechatronics | FOC servo a fixed impedance at a 120 Hz velocity loop over-damped the belt mode (ζ 0.40 against Kalico's 0.13) and tripled the FOC AWD bed spread; notch could not cost damping (M8) (**Fixed 2026-11-30**) | REPRODUCED |
 | C-01 | High | scoring | "Deflection under acceleration" is mostly gravity sag | REPRODUCED |
 | C-02 | High | scoring | Composite score rises when the machine is derated | REPRODUCED |
@@ -935,10 +936,13 @@ brackets, and what the composite score and Pareto objectives actually measure.
 - **Recorded expected failures (no band or target changed).** Each fails again if it comes back
   inside, or if it moves past its recorded limit.
   - `tests/test_belt_identification.py` `_trident_y_tension_ratio_in_band_or_recorded_miss`: Y
-    hot/cold 1.078 against the 1.08 floor; regression below 1.065.
+    hot/cold 1.078 against the 1.08 floor; regression below 1.065. Closed 2026-11-30: the joint /
+    belt-cord damping calibration brings it to 1.083, so the plain band assertion is back.
   - `tests/test_belt_tension_and_shaper_physics.py` `_tension_drop_targets_or_recorded_miss`:
     Monolith AWD Y drops 11.3 / 37.2 Hz against uncited 12 / 40 Hz targets; regression below
-    10.5 / 34.5 Hz.
+    10.5 / 34.5 Hz. Since the 2026-11-30 joint / belt-cord damping calibration: 11.35 / 34.6 Hz
+    (a better-damped drive swings less, so the 5 N belt is slack for less of the cycle); regression
+    below 10.5 / 33.5 Hz.
   - FLSUN V400 X (D-11) now reads −19.97 %, 0.03 pp inside its ±20 % band. That is too close to the
     edge to rely on the same verdict on every platform, so it stays recorded until it is inside by
     more than 0.2 pp (`FLSUN_X_BAND_EDGE_MARGIN`).
@@ -1018,9 +1022,15 @@ brackets, and what the composite score and Pareto objectives actually measure.
   - The only measured belt-span damping (automotive belts at 185–309 N: Manin et al. 2003, ζ ≈ 0.016;
     Ferreira da Silva 2018, ζ 0.0142) is a third of the assumed cord value, and using it costs shaper-type
     agreement (26 → 23 of 34).
-  - No source measures belt damping against pretension, so no tension law was added. The cord loss factor
-    stays assumed. Details:
+  - No source measures belt damping against pretension, so no tension law was added. The joint and cord
+    loss factors are calibrated to the overall level instead (below), which cannot give the trend. Details:
     [`physics/02_modal_adjoint_shaper.md` §4.6](physics/02_modal_adjoint_shaper.md).
+- **Calibrated (2026-11-30):** bolted joints and panel fasteners η 0.078 → 0.30 and belt cords ×1.4
+  (fibreglass 0.088 → 0.123), fitted to the mapped-back values of 18 axes (`physics/02` §1.2). Summary
+  `damping`: bias −24.6 → −2.5 %, MAPE 28.9 → 26.6 %; mapped back over 20 axes PrintSim's mean is 0.068
+  against the measured 0.077 (was 0.049). This moves the level, not the tension trend: the ~9 N builds
+  are still wider on 8 of 13 axes, by up to 1.9× (bsmt Y 0.136 against 0.072), and Nef and Tridentbert
+  Y now read 1.45–1.54× the measured value.
 - **Open:** a free-decay measurement of 6 mm and 9 mm GT2 strands at 5–90 N, 30–150 Hz, would give the
   tension law. The test excitation could also follow the row's firmware (`accel_per_hz` and sweep).
 
@@ -1059,6 +1069,66 @@ brackets, and what the composite score and Pareto objectives actually measure.
   check (`sim_awd_corexy.py --paths`) holds less (nothing without a map, about 1.4-1.5x at ±5%, about
   2x at ±3%), and its two-mode share model caps the gain at about 1.5-1.9x when a second peak carries
   30% or more of the nozzle's motion. Neither is modelled here yet.
+
+### B-28 — Workspace frequency map hops between modes on FOC AWD (**Fixed 2026-11-30**)
+- **Evidence:** REPRODUCED. Seen in #41 work: the FOC AWD Y spread came out ±12.2 % and lowest at the corners.
+  - **Mechanism.** `compute_workspace_frf_map` re-picked, at each grid point on its own, the mode with
+    the largest corner-ringing weight per axis.
+  - **What shares the weight.** With FOC on AWD CoreXY the servos are stiff and heavily damped
+    ($\zeta$ 0.4-0.7). Off-centre, a motor-differential mode (motor pairs moving against each other,
+    no nozzle motion at the centre) takes a growing share of the Y weight.
+  - **Result.** The pick hopped between the two branches (`corexy_awd_300` front row 113 / 122 / 153 /
+    122 / 113 Hz; `cw_fixed_gantry_300` and `monolith_sheet_metal_v2` 40-46 % left/right asymmetric).
+    False "> 12 % corner drop" warnings fired on four FOC AWD examples.
+  - **Not a veering.** Followed at 0.01 steps, both branches are continuous (step-to-step MAC
+    0.999-1.000). They pass each other in $|\lambda|$ at different damping (0.44 vs 0.68). Open-loop
+    maps are smooth (±3 %).
+- **Fix:** see [`physics/03_kinematics_mechatronics_components.md` §3](physics/03_kinematics_mechatronics_components.md).
+  - The bed-centre X and Y modes are followed to every grid point by eigenpair continuation
+    (`_continue_eigenpairs`: MAC-matched shapes along the matrix path between neighbours, adaptive step).
+  - Both mirror-symmetric walk orders run, and each axis keeps the smoother map.
+  - A degenerate centre mode (a symmetric delta's X/Y pair) keeps the per-point pick.
+- **Effect:**
+  - Every open-loop, closed-loop, 2WD, Cartesian and delta map is bit-identical.
+  - FOC AWD Y spread (`evaluate_printer` defaults, after #54): `corexy_awd_300` ±15.5 → ±11.9 %,
+    `cw_fixed_gantry_300` ±22.1 → ±8.9 %, `monolith_sheet_metal_v2` ±20.1 → ±9.2 %, `voron_monolith_awd`
+    ±12.3 → ±13.7 %. `doomcube_4040` X: ±16.8 → ±10.8 %.
+  - On 13×13 grids the largest neighbour step falls from 25-49 % to 6-10 %, and the corner-drop
+    warnings are gone.
+  - The followed Y mode is lowest at the centre and rises toward the edges.
+  - Usable acceleration (§4.3.1), Monolith AWD, FOC + host table, Y (after #54 and #55): the bed spread is
+    ±12.30 → ±13.72 %.
+    - No map: unchanged, stock 29,800, expected 24,300 (set by fine detail).
+    - ±5 % map at PrintSim's spread: predicted 51,500 → 54,900, expected 40,500 → 43,000 (fine detail).
+    - ±3 % map: predicted 66,800 → 70,300, expected 52,900 → 55,600.
+    - The figures at Kalico's ±12.3 % are unchanged.
+  - The shaper benchmark is unaffected (it does not compute the map).
+- **Open:**
+  - **Resolved by B-29 (2026-11-30):** the servo loop is closed around the rotor at the driver's 450 Hz
+    velocity loop. FOC AWD Y belt mode ζ 0.11, spreads ±4.1-4.2 % (Monolith ±13.72 → ±4.22 %), the old
+    per-point pick no longer hops and the Monolith's exceptional point is gone (13×13 largest step
+    2.4 %). The text below describes the 120 Hz fixed-impedance model.
+  - **The FOC spread is a property of the servo model.** The fixed servo impedance (M8: $b = m\omega_v$,
+    $k = m\omega_v\omega_p$) has $\zeta = \tfrac12\sqrt{\omega_v/\omega_p} = 1.1$ at the default 120 / 25 Hz
+    bandwidths. It leaves the centre Y belt mode at $\zeta$ 0.40 on AWD and 2WD (open loop 0.02-0.03;
+    Kalico's simulator about 0.13, B-24). That damping is why motor-differential modes share the Y
+    response at all.
+    - A Klipper resonance test on the modelled FOC Monolith would find no resonance: the
+      measured-acceleration spectrum $|H_{yy}|f$ has only a broad hump at 76-90 Hz, 2.5× its 15 Hz level.
+      On open loop it is a sharp peak, 135-150×, within 0.5 % of the modal frequency.
+    - Kalico's rotor-held belt estimate gives about ±4.4 %.
+    - Until the servo model is checked against Kalico's simulator, the FOC AWD workspace spread
+      (±13.7 % on the Monolith) should not be read as a belt-frequency spread.
+    - The exceptional point below does not inflate it: the extremes are the centre (122.0 Hz) and the
+      right edge at v = 0.725 (160.8 Hz), and dropping the two points beside it leaves ±13.72 %.
+  - **The Monolith's exceptional point.** On `voron_monolith_awd` with FOC, two damped Y modes coalesce
+    at about $(u, v) = (0.44, 0.055)$: the eigenvalues come within 5.9 Hz, and tracking round a loop
+    that encloses the point swaps the branches. No continuous single-mode map exists there; the
+    chosen walk leaves a 10 % step at the front-edge centre (141 against 155 Hz).
+  - **The heavily damped mode is not in the map.** Off-centre it carries most of the Y ringing weight
+    (Monolith corners: 107 Hz, $\zeta$ 0.69, weight 7.9 against 1.9 for the followed belt mode). It
+    is not a second-mode candidate in the share check either.
+  - **Delta maps** still hop between the rotating X/Y pair (31-66 % steps on 5×5 grids).
 
 ---
 
@@ -1104,9 +1174,9 @@ brackets, and what the composite score and Pareto objectives actually measure.
     auto-tune default is `velocity_bandwidth` 450 Hz with the same rigid-body sizing
     (`ω_bw (J_m + J_L) / (n_p k_t)`), `current_bandwidth` 1200 Hz, `position_bandwidth` 100 Hz.
   - The belt mode sees the velocity gain as a damper in series with the belt (massless rotor:
-    `ζ = sqrt(k m) / 2b`). At 120 Hz the damper sat near its optimum: Y belt mode ζ 0.37-0.45 on the
+    `ζ = sqrt(k m) / 2b`). At 120 Hz the damper sat near its optimum: Y belt mode ζ 0.28-0.45 on the
     FOC AWD examples, open loop 0.02-0.03, Kalico 0.13. That damping let a motor-differential mode share
-    Y off-centre (the B-28 hopping) and spread the FOC AWD map ±11.7-22.1% (±8.9-13.8% tracked).
+    Y off-centre (the B-28 hopping) and spread the FOC AWD map ±11.7-22.1% (±8.9-13.8% followed).
   - Same analytic loop with Kalico's gains and lags: 118 Hz / ζ 0.142, 115.5 / 0.135 with its 1200 Hz
     torque LPF (Kalico: about 114 / 0.13). Notch (Q 2, −12 dB) at the tuned frequency: 103 Hz / 0.084
     and 121 Hz / 0.064 (Kalico's ring-down fit: about 107 Hz / 0.07).
@@ -1121,25 +1191,32 @@ brackets, and what the composite score and Pareto objectives actually measure.
     and without the notch), the rigid-belt P-P limit, the massless-rotor Maxwell limit, ζ falling to the
     belt's own as the velocity gain rises, Kalico's simulator reproduced, every example stable with unit
     DC gain.
-- **Effect** (`foc_servo` at the defaults, centre Y mode, 5x5 workspace map Y spread):
+- **Effect** (`foc_servo` at the defaults, after #54 and B-28; centre Y mode, 5x5 workspace map at
+  `evaluate_printer` defaults, Y spread followed as in B-28; X in brackets):
 
-  | Example | ζ before → after | Y spread before (old pick / B-28 tracked) → after |
+  | Example | ζ before → after | Y spread before → after (X) |
   |---|---|---|
-  | corexy_awd_300 | 0.366 → 0.110 | ±15.5% / ±11.9% → ±4.2% |
-  | cw_fixed_gantry_300 | 0.276 → 0.117 | ±22.1% / ±8.9% → ±4.2% |
-  | monolith_sheet_metal_v2 | 0.283 → 0.112 | ±20.2% / ±9.2% → ±4.1% |
-  | voron_monolith_awd | 0.395 → 0.110 | ±11.7% / ±13.8% → ±4.2% (`evaluate_printer`'s panel mesh: ±12.19% → ±4.22%) |
-  | doomcube_4040 | 0.448 → 0.116 | ±11.0% / ±11.0% → ±4.1% |
+  | corexy_awd_300 | 0.367 → 0.111 | ±11.9% → ±4.2% (±5.8 → ±4.7%) |
+  | cw_fixed_gantry_300 | 0.276 → 0.117 | ±8.9% → ±4.2% (±5.8 → ±4.9%) |
+  | monolith_sheet_metal_v2 | 0.287 → 0.114 | ±9.2% → ±4.1% (±4.5 → ±4.3%) |
+  | voron_monolith_awd | 0.396 → 0.111 | ±13.8% → ±4.2% (±6.5 → ±4.8%) |
+  | doomcube_4040 | 0.449 → 0.117 | ±11.0% → ±4.1% (±10.9 → ±5.1%, corner drop 15.3 → 0) |
 
-  - The maps no longer hop: the old per-point pick and B-28's tracking give the same grid, and no corner
-    drop. Kalico's rotor-held estimate of the Monolith spread is ±4.4%.
-  - Monolith AWD FOC + host table, Y, at PrintSim's spread: 30,200 → 37,000 mm/s² expected without a map
-    (±3% map 43,100); 2WD 21,500 → 23,100. At Kalico's ±12.3% the ±5% figures are unchanged and the ±3%
-    fine-detail figure moves 60,400 → 64,200 (the second-mode ratio is read against the map's axis
-    frequency). See [`physics/02` §4.3.1](physics/02_modal_adjoint_shaper.md).
+  - Before B-28 the per-point pick read ±15.5 / 22.1 / 20.2 / 11.7 / 11.0 % on these maps. It now gives
+    the same grid as the followed mode: nothing hops (Monolith 13×13 largest neighbour step 2.4 %, the
+    exceptional point gone). Kalico's rotor-held estimate of the Monolith spread is ±4.4 %.
+  - Monolith AWD, FOC + host table, Y (stock 29,800 mm/s², unchanged), `evaluate_printer` defaults
+    (fine detail interpolated): bed spread ±13.72 → ±4.22 %; no map 24,300 → 33,100 expected (predicted
+    29,800 → 33,700); at PrintSim's spread a ±5 % map 43,000 → 33,100 (it adds nothing now) and a ±3 % map
+    55,600 → 38,700. At Kalico's ±12.3 %: no map 24,300 → 25,600, ±5 % 40,500 → 41,700, ±3 % 52,900 →
+    58,000 (the interpolation's second-mode ratio is read against the map's axis frequency).
+    `--fine-detail` (path check): no map 29,800 → 33,100, ±3 % 59,600 → 37,200 at PrintSim's spread; the
+    ±12.3 % figures (29,800 / 41,000 / 59,600) unchanged. 2WD (stock 15,700): ±2.69 → ±2.31 %, 19,100 →
+    20,500. See [`physics/02` §4.3.1](physics/02_modal_adjoint_shaper.md).
   - A notch now costs belt-mode damping in the coupled model (2WD proxy at its Y peak: 74.4 Hz / 0.107 →
     63.5 Hz / 0.055). The recommended acceleration, stock shapers and the shaper benchmark are unchanged
     (no benchmark machine is FOC; the stock modal path does not use the servo model).
+  - Cost: 4-12 controller states more per model; a 5x5 FOC map takes 59-84 ms (51-81 ms before).
 - **Open:** no velocity-loop integrator (none in Kalico's simulator either) and no voltage saturation;
   the velocity-measurement filter (the driver's 3x `velocity_bandwidth` LPF) is not modelled; the
   default position bandwidth (25 Hz) is Kalico's simulator's, not the driver's 100 Hz, which lowers the

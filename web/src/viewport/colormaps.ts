@@ -85,3 +85,30 @@ export function bedWarpColorInto(t: number, out: THREE.Color): THREE.Color {
 export function bedWarpColor(t: number): THREE.Color {
   return bedWarpColorInto(t, new THREE.Color());
 }
+
+// Belt span tension, the same colour roles as the UI tokens: amber (--amber) = losing tension,
+// slate (--muted) = at pretension, sky (--accent) = pulled harder, red (--red) = slack.
+const BELT_TENSION_LOW = new THREE.Color("#f59e0b");
+const BELT_TENSION_NOMINAL = new THREE.Color("#8c9bb3");
+const BELT_TENSION_HIGH = new THREE.Color("#38bdf8");
+const BELT_SLACK = new THREE.Color("#ef4444");
+/** Upper end of the belt tension scale, as a multiple of the pretension. */
+export const BELT_TENSION_SCALE_MAX = 2;
+/** At or below this tension (N) a span is drawn as slack; the solver reports slack at T <= 0. */
+export const BELT_SLACK_TENSION_N = 1e-6;
+
+/**
+ * Belt span tension colormap: amber at 0 N -> slate at pretension -> sky at 2x pretension;
+ * a slack span (no tension) is red, so it never reads as merely low.
+ */
+export function beltTensionColorInto(tensionN: number, pretensionN: number, out: THREE.Color): THREE.Color {
+  if (!(tensionN > BELT_SLACK_TENSION_N)) return out.copy(BELT_SLACK);
+  const t0 = Math.max(pretensionN, 1e-6);
+  const r = tensionN / t0;
+  if (r <= 1) return out.lerpColors(BELT_TENSION_LOW, BELT_TENSION_NOMINAL, r);
+  return out.lerpColors(
+    BELT_TENSION_NOMINAL,
+    BELT_TENSION_HIGH,
+    Math.min((r - 1) / (BELT_TENSION_SCALE_MAX - 1), 1)
+  );
+}

@@ -39,6 +39,8 @@ from printsim.kinematics.solvers import (
 from printsim.schema import get_material
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from printsim.fea.modal import ModalResult
     from printsim.geometry.builder import AssemblyModel
     from printsim.schema.printer import StepperSpec
@@ -629,6 +631,33 @@ def _eval_mimo_frf(
     return np.einsum("ij,fjk->fik", C.astype(complex), sol) + D[None, :, :]
 
 
+def _oscillatory_mode_weights(
+    eigvals: np.ndarray,
+    eigvecs: np.ndarray,
+    B: np.ndarray,
+    C: np.ndarray,
+) -> list[tuple[int, float, float, float, float]]:
+    """`(eig_index, freq_hz, zeta, x_weight, y_weight)` of every underdamped mode (Im(lambda) > 1 rad/s).
+
+    The weight is the mode's corner-ringing displacement energy for a velocity-step turn at the
+    nozzle, `|R| / (zeta * wn^3)` with `R` the modal residue of the X (or Y) receptance.
+    """
+    v_inv_b = np.linalg.solve(eigvecs, B)
+    c_v = C @ eigvecs
+    modes: list[tuple[int, float, float, float, float]] = []
+    for k_idx, lam in enumerate(eigvals):
+        if lam.imag <= 1.0:
+            continue
+        wn = abs(lam)
+        freq_hz = wn / (2.0 * math.pi)
+        zeta = max(0.0, min(0.999, -float(lam.real) / max(wn, 1e-12)))
+        denom_w = max(zeta, 0.005) * (max(wn, 1.0) ** 3)
+        res_xx = abs(c_v[0, k_idx] * v_inv_b[k_idx, 0]) / denom_w
+        res_yy = abs(c_v[1, k_idx] * v_inv_b[k_idx, 1]) / denom_w
+        modes.append((k_idx, freq_hz, zeta, res_xx, res_yy))
+    return modes
+
+
 def build_coupled_state_space(
     assembly: AssemblyModel,
     modal_result: ModalResult,
@@ -888,21 +917,7 @@ def build_coupled_state_space(
 
     # Extract eigenvalues & identify dominant X and Y modes by nozzle receptance residue
     eigvals, eigvecs = np.linalg.eig(A)
-    v_inv_b = np.linalg.solve(eigvecs, B)
-    c_v = C_noz @ eigvecs
-
-    osc_modes: list[tuple[float, float, float, float]] = []
-    for k_idx, lam in enumerate(eigvals):
-        if lam.imag <= 1.0:
-            continue
-        wn = abs(lam)
-        freq_hz = wn / (2.0 * math.pi)
-        zeta = max(0.0, min(0.999, -float(lam.real) / max(wn, 1e-12)))
-        # Corner-ringing displacement-energy weight for velocity-step turn: |R| / (zeta * wn^3)
-        denom_w = max(zeta, 0.005) * (max(wn, 1.0) ** 3)
-        res_xx = abs(c_v[0, k_idx] * v_inv_b[k_idx, 0]) / denom_w
-        res_yy = abs(c_v[1, k_idx] * v_inv_b[k_idx, 1]) / denom_w
-        osc_modes.append((freq_hz, zeta, res_xx, res_yy))
+    osc_modes = [item[1:] for item in _oscillatory_mode_weights(eigvals, eigvecs, B, C_noz)]
 
     osc_modes.sort(key=lambda item: item[0])
     mode_freqs = [item[0] for item in osc_modes]
@@ -959,6 +974,198 @@ def build_coupled_state_space(
     )
 
 
+# Eigenpair continuation between neighbouring workspace grid points (`_continue_eigenpairs`):
+# the largest step, as a fraction of a grid leg (the whole leg is tried first), the smallest step
+# the ambiguity refinement may take, the MAC a match must reach, and the score margin it must hold
+# over the runner-up before a step is accepted. 1, 2, 4 and 8 substeps give identical maps on every
+# example (the refinement does the work); 1 is the cheapest.
+_TRACK_SUBSTEPS = 1
+_TRACK_MIN_STEP = 1.0 / 256.0
+_TRACK_MAC_OK = 0.90
+_TRACK_MARGIN = 0.10
+# Relative eigenvalue gap below which a bed-centre mode counts as degenerate (shape not unique)
+_TRACK_DEGENERATE_REL = 1e-3
+
+_EigenPair = tuple[complex, np.ndarray]
+
+
+def _mode_macs(phi: np.ndarray, shapes: np.ndarray) -> np.ndarray:
+    """Modal assurance criterion `|a^H b|^2 / (|a|^2 |b|^2)` of `phi` against each column of `shapes`."""
+    num = np.abs(phi.conj() @ shapes) ** 2
+    den = float(np.vdot(phi, phi).real) * np.sum(np.abs(shapes) ** 2, axis=0)
+    return np.where(den > 0.0, num / np.maximum(den, 1e-300), 0.0)
+
+
+def _continue_eigenpairs(A0: np.ndarray, A1: np.ndarray, pairs: list[_EigenPair]) -> list[_EigenPair]:
+    """Follow eigenpairs of `A0` to `A1` along the straight matrix path `A(t) = (1 - t) A0 + t A1`.
+
+    Each step takes, for every followed pair, the eigenpair of `A(t)` (upper half plane) whose mode
+    shape (the mechanical displacements, the first `len(phi)` states) matches the previous one best by
+    MAC, less the relative eigenvalue distance. The step halves, down to `_TRACK_MIN_STEP`, while any match is weak
+    or a runner-up is close. `A(1)` is `A1` itself, so each result is one of `A1`'s own eigenpairs.
+    """
+    # Mechanical displacement states only: a FOC model's controller states follow the velocities
+    n_dof = len(pairs[0][1]) if pairs else A0.shape[0] // 2
+    cur = [(complex(lam), np.asarray(phi)) for lam, phi in pairs]
+    t = 0.0
+    step = 1.0 / _TRACK_SUBSTEPS
+    while t < 1.0:
+        t_next = min(1.0, t + step)
+        a_t = A1 if t_next >= 1.0 else (1.0 - t_next) * A0 + t_next * A1
+        eigvals, eigvecs = np.linalg.eig(a_t)
+        cand = np.flatnonzero(eigvals.imag >= 0.0)
+        shapes = eigvecs[:n_dof, cand]
+        picks: list[int] = []
+        clear = True
+        for lam, phi in cur:
+            macs = _mode_macs(phi, shapes)
+            score = macs - np.abs(eigvals[cand] - lam) / max(abs(lam), 1e-9)
+            order = np.argsort(-score)
+            best = int(order[0])
+            margin = float(score[best] - score[order[1]]) if order.size > 1 else 1.0
+            clear = clear and macs[best] >= _TRACK_MAC_OK and margin >= _TRACK_MARGIN
+            picks.append(int(cand[best]))
+        if not clear and step > _TRACK_MIN_STEP:
+            step *= 0.5
+            continue
+        cur = [(complex(eigvals[j]), eigvecs[:n_dof, j]) for j in picks]
+        t = t_next
+        step = min(2.0 * step, 1.0 / _TRACK_SUBSTEPS)
+    return cur
+
+
+def _axis_mode_picks(mdl: CoupledMechatronicsModel) -> tuple[list[_EigenPair], list[bool]] | None:
+    """The X and Y modes `build_coupled_state_space` reports (largest ringing weight per axis), with shapes.
+
+    Also returns, per axis, whether the mode is a simple eigenvalue (no other eigenvalue within
+    `_TRACK_DEGENERATE_REL`), i.e. whether its shape, and so its identity, is unique.
+    """
+    eigvals, eigvecs = np.linalg.eig(mdl.A)
+    modes = _oscillatory_mode_weights(eigvals, eigvecs, mdl.B, mdl.C_noz)
+    if not modes:
+        return None
+    n_dof = mdl.n_mot + mdl.m_struct
+    picks = (max(modes, key=lambda item: item[3])[0], max(modes, key=lambda item: item[4])[0])
+    simple = []
+    for i in picks:
+        gaps = np.abs(np.delete(eigvals, i) - eigvals[i]) / max(abs(eigvals[i]), 1e-9)
+        simple.append(bool(np.min(gaps) > _TRACK_DEGENERATE_REL))
+    return [(complex(eigvals[i]), eigvecs[:n_dof, i]) for i in picks], simple
+
+
+def _max_neighbour_step(grid: list[list[float]]) -> float:
+    """Largest relative change between neighbouring grid points (rows and columns)."""
+    g = np.asarray(grid, dtype=float)
+    steps = [0.0]
+    for axis in (0, 1):
+        lo = np.minimum(np.delete(g, 0, axis=axis), np.delete(g, -1, axis=axis))
+        steps.append(float(np.max(np.abs(np.diff(g, axis=axis)) / np.maximum(lo, 1e-9))))
+    return max(steps)
+
+
+def _walk_workspace_modes(
+    models: list[list[CoupledMechatronicsModel]],
+    coords: np.ndarray,
+    model_at: Callable[[float, float], CoupledMechatronicsModel],
+    anchor: CoupledMechatronicsModel,
+    anchor_pairs: list[_EigenPair],
+    cols_first: bool,
+) -> tuple[list[list[float]], list[list[float]]]:
+    """One mirror-symmetric walk of `_track_workspace_modes` (centre column then rows, or the transpose)."""
+    n = len(coords)
+    mid_idx = [i for i, c in enumerate(coords) if abs(float(c) - 0.5) < 1e-9]
+    mid = mid_idx[0] if mid_idx else None
+    fx_grid = [[0.0] * n for _ in range(n)]
+    fy_grid = [[0.0] * n for _ in range(n)]
+
+    def _rc(outer: int, inner: int) -> tuple[int, int]:
+        return (inner, outer) if cols_first else (outer, inner)
+
+    def _at(outer: int, inner: int | None) -> CoupledMechatronicsModel:
+        if inner is not None:
+            r, c = _rc(outer, inner)
+            return models[r][c]
+        return model_at(float(coords[outer]), 0.5) if cols_first else model_at(0.5, float(coords[outer]))
+
+    def _walk(start: CoupledMechatronicsModel, pairs: list[_EigenPair] | None, nodes: list[CoupledMechatronicsModel]):
+        out: list[tuple[list[_EigenPair] | None, CoupledMechatronicsModel]] = []
+        prev = start
+        for mdl in nodes:
+            if mdl is not prev:
+                if pairs is None or min(lam.imag for lam, _ in pairs) <= 1.0:
+                    # A followed mode stopped oscillating: re-pick that axis by weight at the previous point
+                    picked = _axis_mode_picks(prev)
+                    if picked is None:
+                        pairs = None
+                    elif pairs is None:
+                        pairs = picked[0]
+                    else:
+                        pairs = [pk if lam.imag <= 1.0 else (lam, phi) for (lam, phi), pk in zip(pairs, picked[0])]
+                if pairs is not None:
+                    pairs = _continue_eigenpairs(prev.A, mdl.A, pairs)
+            out.append((pairs, mdl))
+            prev = mdl
+        return out
+
+    def _store(r: int, c: int, pairs: list[_EigenPair] | None, mdl: CoupledMechatronicsModel) -> None:
+        fx_grid[r][c], fy_grid[r][c] = float(mdl.coupled_freq_x_hz), float(mdl.coupled_freq_y_hz)
+        if pairs is not None:
+            lam_x, lam_y = pairs[0][0], pairs[1][0]
+            if lam_x.imag > 1.0:
+                fx_grid[r][c] = abs(lam_x) / (2.0 * math.pi)
+            if lam_y.imag > 1.0:
+                fy_grid[r][c] = abs(lam_y) / (2.0 * math.pi)
+
+    ascending = [i for i in range(n) if float(coords[i]) >= 0.5 - 1e-9]
+    descending = [i for i in reversed(range(n)) if float(coords[i]) < 0.5 - 1e-9]
+    spine: dict[int, tuple[list[_EigenPair] | None, CoupledMechatronicsModel]] = {}
+    for outers in (ascending, descending):
+        for o, state in zip(outers, _walk(anchor, anchor_pairs, [_at(o, mid) for o in outers])):
+            spine[o] = state
+    for o in range(n):
+        spine_pairs, spine_mdl = spine[o]
+        for inners in (ascending, descending):
+            for i, (pairs, mdl) in zip(inners, _walk(spine_mdl, spine_pairs, [_at(o, i) for i in inners])):
+                _store(*_rc(o, i), pairs, mdl)
+    return fx_grid, fy_grid
+
+
+def _track_workspace_modes(
+    models: list[list[CoupledMechatronicsModel]],
+    coords: np.ndarray,
+    model_at: Callable[[float, float], CoupledMechatronicsModel],
+) -> tuple[list[list[float]], list[list[float]]]:
+    """X and Y frequency grids of the bed-centre X and Y modes, followed point to point across the bed.
+
+    The anchor is the model at `(u, v) = (0.5, 0.5)` and the X and Y modes it reports. Each is carried
+    one grid leg at a time (`_continue_eigenpairs`) along a mirror-symmetric walk: the centre column
+    then outward along every row, and the transpose (centre row, then columns). Where two damped
+    modes coalesce inside the bed (an exceptional point: going round it swaps the two, so no single
+    continuous mode exists there), the walks cut the map in different places; each axis keeps the
+    walk with the smaller largest neighbour step. A followed mode that stops oscillating
+    (`Im(lambda) <= 1 rad/s`) is re-picked by weight. An axis whose centre mode is degenerate (a
+    symmetric delta's X/Y pair: its shape, and so its identity, is not unique) keeps the
+    point-by-point pick, as does every axis when the centre has no underdamped mode.
+    """
+    pick_x = [[float(mdl.coupled_freq_x_hz) for mdl in row] for row in models]
+    pick_y = [[float(mdl.coupled_freq_y_hz) for mdl in row] for row in models]
+    mid_idx = [i for i, c in enumerate(coords) if abs(float(c) - 0.5) < 1e-9]
+    anchor = models[mid_idx[0]][mid_idx[0]] if mid_idx else model_at(0.5, 0.5)
+    picked = _axis_mode_picks(anchor)
+    if picked is None or not any(picked[1]):
+        return pick_x, pick_y
+    anchor_pairs, simple = picked
+    walks = [_walk_workspace_modes(models, coords, model_at, anchor, anchor_pairs, cf) for cf in (False, True)]
+    out: list[list[list[float]]] = []
+    for axis, pick in ((0, pick_x), (1, pick_y)):
+        if not simple[axis]:
+            out.append(pick)
+            continue
+        steps = [_max_neighbour_step(walk[axis]) for walk in walks]
+        out.append(walks[int(steps[1] < steps[0])][axis])
+    return out[0], out[1]
+
+
 def compute_workspace_frf_map(
     assembly: AssemblyModel,
     modal_result: ModalResult,
@@ -981,59 +1188,44 @@ def compute_workspace_frf_map(
         else max(float(modal_result.fundamental_freq_hz), 15.0)
     )
 
-    fx_grid: list[list[float]] = []
-    fy_grid: list[list[float]] = []
-    min_grid: list[list[float]] = []
-    cc_grid: list[list[float]] = []
-
-    reflected_g = 0.0
-    midband_any = False
+    def _model_at(u_val: float, v_val: float) -> CoupledMechatronicsModel:
+        # Beam bending span modulation:
+        # - X gantry beam bends maximally in Y at midspan u=0.5 (4u(1-u)=1) and stiffens near carriages
+        # - Y rails & open front portal soften slightly at mid-rail v=0.5 & front v->0.05
+        span_u = 4.0 * float(u_val) * (1.0 - float(u_val))
+        span_v = 4.0 * float(v_val) * (1.0 - float(v_val))
+        comp_y_scale = 1.0 + 0.22 * (span_u - 1.0)
+        comp_x_scale = 1.0 + 0.14 * (span_v - 1.0) + 0.08 * (0.5 - float(v_val))
+        if assembly.spec.architecture == "corexy" and not assembly.spec.frame.rear_bottom_extrusion:
+            # Omitting lower rear tie extrusion leaves the rear portal open to torsional splay
+            # and racking, softening rear-quadrant structural modes and widening spatial IS spread.
+            rear_weight = (float(v_val) ** 1.5) * (0.65 + 1.35 * abs(float(u_val) - 0.5))
+            comp_x_scale += 1.05 * rear_weight
+            comp_y_scale += 0.90 * rear_weight
+        f_sx_uv = base_fx / math.sqrt(max(comp_x_scale, 0.6))
+        f_sy_uv = base_fy / math.sqrt(max(comp_y_scale, 0.6))
+        return build_coupled_state_space(
+            assembly,
+            modal_result,
+            u_rel=float(u_val),
+            v_rel=float(v_val),
+            drive_cfg=cfg,
+            omega_x_override_hz=f_sx_uv,
+            omega_y_override_hz=f_sy_uv,
+        )
 
     # Note: row index = v_rel (Y), col index = u_rel (X)
-    for v_val in coords:
-        row_fx: list[float] = []
-        row_fy: list[float] = []
-        row_min: list[float] = []
-        row_cc: list[float] = []
-        for u_val in coords:
-            # Beam bending span modulation:
-            # - X gantry beam bends maximally in Y at midspan u=0.5 (4u(1-u)=1) and stiffens near carriages
-            # - Y rails & open front portal soften slightly at mid-rail v=0.5 & front v->0.05
-            span_u = 4.0 * float(u_val) * (1.0 - float(u_val))
-            span_v = 4.0 * float(v_val) * (1.0 - float(v_val))
-            comp_y_scale = 1.0 + 0.22 * (span_u - 1.0)
-            comp_x_scale = 1.0 + 0.14 * (span_v - 1.0) + 0.08 * (0.5 - float(v_val))
-            if (
-                assembly.spec.architecture == "corexy"
-                and not assembly.spec.frame.rear_bottom_extrusion
-            ):
-                # Omitting lower rear tie extrusion leaves the rear portal open to torsional splay
-                # and racking, softening rear-quadrant structural modes and widening spatial IS spread.
-                rear_weight = (float(v_val) ** 1.5) * (0.65 + 1.35 * abs(float(u_val) - 0.5))
-                comp_x_scale += 1.05 * rear_weight
-                comp_y_scale += 0.90 * rear_weight
-            f_sx_uv = base_fx / math.sqrt(max(comp_x_scale, 0.6))
-            f_sy_uv = base_fy / math.sqrt(max(comp_y_scale, 0.6))
+    models = [[_model_at(float(u_val), float(v_val)) for u_val in coords] for v_val in coords]
+    reflected_g = models[-1][-1].reflected_rotor_mass_g
+    midband_any = any(mdl.midband_instability_risk for row in models for mdl in row)
 
-            mdl = build_coupled_state_space(
-                assembly,
-                modal_result,
-                u_rel=float(u_val),
-                v_rel=float(v_val),
-                drive_cfg=cfg,
-                omega_x_override_hz=f_sx_uv,
-                omega_y_override_hz=f_sy_uv,
-            )
-            reflected_g = mdl.reflected_rotor_mass_g
-            midband_any = midband_any or mdl.midband_instability_risk
-            row_fx.append(mdl.coupled_freq_x_hz)
-            row_fy.append(mdl.coupled_freq_y_hz)
-            row_min.append(min(mdl.coupled_freq_x_hz, mdl.coupled_freq_y_hz))
-            row_cc.append(mdl.xy_cross_coupling_pct)
-        fx_grid.append(row_fx)
-        fy_grid.append(row_fy)
-        min_grid.append(row_min)
-        cc_grid.append(row_cc)
+    # Follow the bed-centre X and Y modes to every grid point (`_track_workspace_modes`) instead of
+    # re-picking the largest-weight mode at each point independently: where two modes share an
+    # axis' ringing weight nearly equally (FOC AWD, whose stiff damped servos let motor-differential
+    # modes take part off-centre), the independent pick hopped between them from point to point.
+    fx_grid, fy_grid = _track_workspace_modes(models, coords, _model_at)
+    min_grid = [[min(fx_grid[r][c], fy_grid[r][c]) for c in range(n)] for r in range(n)]
+    cc_grid = [[mdl.xy_cross_coupling_pct for mdl in row] for row in models]
 
     center_mdl = build_coupled_state_space(
         assembly, modal_result, u_rel=0.5, v_rel=0.5, drive_cfg=cfg

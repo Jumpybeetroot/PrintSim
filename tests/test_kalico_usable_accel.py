@@ -555,6 +555,11 @@ def test_belt_mismatch_zero_reproduces_the_numbers_before_it_reached_the_modal_s
     # Pinned to main's own output (re-pinned at 540b1df after PR #45 moved the stock numbers): main
     # has no belt A/B mismatch in the workspace map or the gantry model, so at 0% this branch must
     # match it exactly. Regenerate the fixture only from main's sources, when the model it pins changes.
+    # Re-pinned 2026-11-30 with PR #54's joint / belt-cord damping calibration. The calibrated damping
+    # moves: recommended / Y max accel 30,400 -> 30,100 mm/s2 (-1.0 %), X max accel 54,900 -> 54,300
+    # (-1.1 %), ringing ratio X 0.437 -> 0.442 and Y 0.789 -> 0.797, max cross-coupling 21.37 -> 22.29 %
+    # (16 grid cells +3.4 to +5.5 %), workspace frequencies -0.01 to -0.02 % (25 X and 3 Y cells). Mode
+    # frequencies and belt dynamics are unchanged.
     expected = json.loads(BASELINE_ZERO_MISMATCH.read_text(encoding="utf-8"))
     assert _mismatch_snapshot(0.0) == expected
 

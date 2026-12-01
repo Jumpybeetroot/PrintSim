@@ -86,12 +86,14 @@ def test_width_normalized_crimp_and_pulley_wrap_seating_compliance() -> None:
 
 # Monolith AWD Y tension-drop targets: 65 -> 15 N by at least 12 Hz and 65 -> 5 N by at least 40 Hz.
 # Neither target cites a measurement. With the pulley-wrap transition coefficient corrected
-# (docs/PHYSICS_AUDIT_2026-11.md B-23) the model drops 11.3 and 37.2 Hz. The targets are not lowered:
-# the misses are recorded expected failures. They stop being expected in both directions: both drops
-# back at or above target fails with a note to delete this handling, and a drop below the recorded
-# limit fails as a regression.
+# (docs/PHYSICS_AUDIT_2026-11.md B-23) the model drops 11.3 and 37.2 Hz. The 2026-11-30 calibration of
+# belt-cord and joint loss factors to measured damping lowers the 5 N figure to 34.6 Hz: a better-damped
+# drive swings less at resonance, so the 5 N belt spends less of the cycle slack. The targets are not
+# lowered: the misses are recorded expected failures. They stop being expected in both directions: both
+# drops back at or above target fails with a note to delete this handling, and a drop below the
+# recorded limit fails as a regression.
 TENSION_DROP_TARGETS_HZ = (12.0, 40.0)
-TENSION_DROP_RECORDED_LIMITS_HZ = (10.5, 34.5)
+TENSION_DROP_RECORDED_LIMITS_HZ = (10.5, 33.5)
 
 
 def _tension_drop_targets_or_recorded_miss(drop_65_15_hz: float, drop_65_5_hz: float) -> None:

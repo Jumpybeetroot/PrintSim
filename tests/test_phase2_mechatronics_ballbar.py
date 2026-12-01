@@ -5,13 +5,13 @@ advanced input shapers (ZVDD, SMOOTH_ZV, SMOOTH_EI, multi-mode convolution), and
 from __future__ import annotations
 
 import math
-import os
 import time
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from _timing import time_budget
 from printsim.fea import InputShaperRecommendation, ModalResult, solve_modal_fea
 from printsim.fea.klipper_shaper import (
     SHAPER_NAMES,
@@ -136,7 +136,7 @@ def test_corexy_2wd_corner_cross_coupling_and_awd_improvement() -> None:
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     # Shared CI runners are slower and noisier than a dev machine (52 ms observed on GitHub
     # Actions against the 45 ms local budget), so the wall-clock budget scales there.
-    budget_ms = 135.0 if os.environ.get("CI") else 45.0
+    budget_ms = time_budget(45.0, 225.0)
     assert elapsed_ms < budget_ms, f"5x5 workspace FRF map took {elapsed_ms:.2f} ms"
     assert wmap_2wd.max_cross_coupling_pct > 2.0
     # Perimeter routing: the belt branches are equal, and the drive softest, at bed centre
@@ -303,7 +303,7 @@ def test_time_domain_corner_ringing_and_iso230_4_ballbar() -> None:
     t0 = time.perf_counter()
     res = simulate_time_domain_metrology(asm, mod)
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    budget_ms = 180.0 if os.environ.get("CI") else 90.0
+    budget_ms = time_budget(90.0, 450.0)
     assert elapsed_ms < budget_ms, f"Time-domain metrology took {elapsed_ms:.2f} ms"
 
     # Benchmark A: input shaping cuts post-corner ringing > 60% vs unshaped
