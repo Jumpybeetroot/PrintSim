@@ -137,11 +137,11 @@ The realization $(a, b, c, d)$ at `mechatronics.py:489-492` reproduces $H(s)$ ex
 
     | Example | Y spread $\frac{f_{\max}-f_{\min}}{f_{\max}+f_{\min}}$ (before → after) | Corner drop % (before → after) |
     |---|---|---|
-    | `corexy_awd_300` | ±15.6 % → ±11.9 % | 13.8 → 0 |
+    | `corexy_awd_300` | ±15.5 % → ±11.9 % | 13.7 → 0 |
     | `cw_fixed_gantry_300` | ±22.1 % → ±8.9 % | 23.8 → 0 |
-    | `monolith_sheet_metal_v2` | ±20.2 % → ±9.2 % | 20.3 → 0 |
-    | `doomcube_4040` (X) | ±16.9 % → ±10.9 % | unchanged |
-    | `voron_monolith_awd` | ±12.2 % → ±13.7 % | 12.1 → 0 |
+    | `monolith_sheet_metal_v2` | ±20.1 % → ±9.2 % | 20.1 → 0 |
+    | `doomcube_4040` (X) | ±16.8 % → ±10.8 % | unchanged |
+    | `voron_monolith_awd` | ±12.3 % → ±13.7 % | 12.1 → 0 |
 
     The followed Y mode is lowest at the centre and rises toward the edges, steepest at the left/right edges. On the Monolith it goes from 122 Hz to about 153–161 Hz down the whole edge column.
   * Not modelled: off-centre on FOC AWD, the heavily damped motor-differential mode carries most of the Y ringing weight. At the Monolith's corners it sits at 107 Hz, $\zeta$ 0.69, with weight 7.9 against 1.9 for the followed mode. The map follows the belt mode, which is what a belt-frequency map or a bed spread measures, so that second mode's share is not in the map.
@@ -149,7 +149,7 @@ The realization $(a, b, c, d)$ at `mechatronics.py:489-492` reproduces $H(s)$ ex
     * A Klipper resonance test on the modelled FOC Monolith would find no resonance: the measured-acceleration spectrum $|H_{yy}(f)|\,f$ has only a broad hump at 76–90 Hz (2.5× its 15 Hz level; open-loop: a peak 135–150× at the modal frequency, within 0.5 %).
     * A rotor-held belt estimate (belt branch stiffness 1.00 → 1.25 from centre to corner, belt 66 % of the Y compliance) gives about ±4.4 %.
     * So the FOC AWD workspace spread (±13.7 % on the Monolith) is a property of this servo model, not a measured or simulated belt spread. The servo model is the open item (M8, audit B-28).
-    * The exceptional point does not inflate it. The extremes are the centre (122.1 Hz) and the right edge at $v = 0.725$ (160.8 Hz). Leaving out the two edge-centre points beside the exceptional point still gives ±13.68 %. The extra spread over the rotor-held ±4.4 % is the servo-damped belt mode mixing with the motor-differential mode toward the left/right edges.
+    * The exceptional point does not inflate it. The extremes are the centre (122.0 Hz) and the right edge at $v = 0.725$ (160.8 Hz). Leaving out the two edge-centre points beside the exceptional point still gives ±13.72 %. The extra spread over the rotor-held ±4.4 % is the servo-damped belt mode mixing with the motor-differential mode toward the left/right edges.
   * Verified by `tests/test_workspace_mode_tracking.py`:
     * closed form: two uncoupled damped oscillators that swap frequency order are each followed to their exact eigenvalue;
     * 13×13 FOC AWD maps: largest neighbour step ≤ 12 % (the old pick 25–49 %), mirror asymmetry ≤ 0.5 %, centre equal to the single-point model;

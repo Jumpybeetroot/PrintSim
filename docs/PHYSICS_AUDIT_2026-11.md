@@ -1088,15 +1088,18 @@ brackets, and what the composite score and Pareto objectives actually measure.
   - A degenerate centre mode (a symmetric delta's X/Y pair) keeps the per-point pick.
 - **Effect:**
   - Every open-loop, closed-loop, 2WD, Cartesian and delta map is bit-identical.
-  - FOC AWD Y spread (`evaluate_printer` defaults): `corexy_awd_300` ±15.6 → ±11.9 %, `cw_fixed_gantry_300`
-    ±22.1 → ±8.9 %, `monolith_sheet_metal_v2` ±20.2 → ±9.2 %, `voron_monolith_awd` ±12.2 → ±13.7 %.
-    `doomcube_4040` X: ±16.9 → ±10.9 %.
+  - FOC AWD Y spread (`evaluate_printer` defaults, after #54): `corexy_awd_300` ±15.5 → ±11.9 %,
+    `cw_fixed_gantry_300` ±22.1 → ±8.9 %, `monolith_sheet_metal_v2` ±20.1 → ±9.2 %, `voron_monolith_awd`
+    ±12.3 → ±13.7 %. `doomcube_4040` X: ±16.8 → ±10.8 %.
   - On 13×13 grids the largest neighbour step falls from 25-49 % to 6-10 %, and the corner-drop
     warnings are gone.
   - The followed Y mode is lowest at the centre and rises toward the edges.
-  - Usable acceleration (§4.3.1), Monolith AWD, FOC + host table, Y: the bed spread is ±12.19 → ±13.68 %.
-    The no-map figure is still the stock 30,200. With a ±5 / ±3 % map at PrintSim's spread, predicted
-    54,100 → 57,800 and 68,700 → 75,600. The figures at Kalico's ±12.3 % are unchanged.
+  - Usable acceleration (§4.3.1), Monolith AWD, FOC + host table, Y (after #54 and #55): the bed spread is
+    ±12.30 → ±13.72 %.
+    - No map: unchanged, stock 29,800, expected 24,300 (set by fine detail).
+    - ±5 % map at PrintSim's spread: predicted 51,500 → 54,900, expected 40,500 → 43,000 (fine detail).
+    - ±3 % map: predicted 66,800 → 70,300, expected 52,900 → 55,600.
+    - The figures at Kalico's ±12.3 % are unchanged.
   - The shaper benchmark is unaffected (it does not compute the map).
 - **Open:**
   - **The FOC spread is a property of the servo model.** The fixed servo impedance (M8: $b = m\omega_v$,
@@ -1110,8 +1113,8 @@ brackets, and what the composite score and Pareto objectives actually measure.
     - Kalico's rotor-held belt estimate gives about ±4.4 %.
     - Until the servo model is checked against Kalico's simulator, the FOC AWD workspace spread
       (±13.7 % on the Monolith) should not be read as a belt-frequency spread.
-    - The exceptional point below does not inflate it: the extremes are the centre (122.1 Hz) and the
-      right edge at v = 0.725 (160.8 Hz), and dropping the two points beside it leaves ±13.68 %.
+    - The exceptional point below does not inflate it: the extremes are the centre (122.0 Hz) and the
+      right edge at v = 0.725 (160.8 Hz), and dropping the two points beside it leaves ±13.72 %.
   - **The Monolith's exceptional point.** On `voron_monolith_awd` with FOC, two damped Y modes coalesce
     at about $(u, v) = (0.44, 0.055)$: the eigenvalues come within 5.9 Hz, and tracking round a loop
     that encloses the point swaps the branches. No continuous single-mode map exists there; the
