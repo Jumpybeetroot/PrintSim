@@ -127,6 +127,8 @@ brackets, and what the composite score and Pareto objectives actually measure.
 | B-25 | Med | damping / belts | Drive-peak damping does not fall with belt tension; measured peaks on ~9 N builds are up to 2.8x wider (1.9x after the joint / belt-cord calibration) (**Open; comparison added and level calibrated 2026-11-30**) | REPRODUCED |
 | B-26 | Med | modal / belts | Y-axis gaps behind usable acceleration: modes at one position, no beam-yaw mode, second-mode amplitude from the wrong reference, A/B mismatch missing from the workspace map, no large-deflection check (**Fixed 2026-11-30**) | REPRODUCED |
 | B-27 | Med | modal / belts | Usable acceleration scored on corners only: no fine-detail check, no second-mode share at the nozzle, no heat check of a belt tensioned cold (**Fixed 2026-11-30**) | REPRODUCED |
+| B-28 | Med | modal / FOC | Workspace frequency map hopped between modes on FOC AWD: Y up to ±22 %, maps left/right asymmetric (**Fixed 2026-11-30**; the spread it left was the servo model's, B-29) | REPRODUCED |
+| B-29 | High | FOC / mechatronics | FOC servo a fixed impedance at a 120 Hz velocity loop over-damped the belt mode (ζ 0.40 against Kalico's 0.13) and tripled the FOC AWD bed spread; notch could not cost damping (M8) (**Fixed 2026-11-30**) | REPRODUCED |
 | C-01 | High | scoring | "Deflection under acceleration" is mostly gravity sag | REPRODUCED |
 | C-02 | High | scoring | Composite score rises when the machine is derated | REPRODUCED |
 | C-03 | Med | bed | Flatness and sag include rigid tilt and mount settlement | REVIEWER-RUN |
@@ -985,8 +987,8 @@ brackets, and what the composite score and Pareto objectives actually measure.
     states the dependence but has no servo-tracking acceleration limit. (Feedforward on two motors:
     the usable-acceleration figures now model the internal feedforward as a 0.8x penalty and the
     host table as following the command, B-26.)
-  - The notch's in-loop cost (belt-mode damping 0.13 → 0.07, coupled mode about −7%) is not modelled:
-    the servo is a fixed impedance (M8).
+  - The notch's in-loop cost (belt-mode damping 0.13 → 0.07, coupled mode about −7%) is modelled in the
+    coupled servo loop since B-29 (it still does not change the recommended acceleration).
   - The ±12.3% spread is a constant in the stock path. The usable-acceleration figures take the
     workspace FRF map's spread by default (B-26).
   - `mode_space_torque_ff` (not built) still cuts cross-coupling 35% and ballbar friction 45%
@@ -1102,6 +1104,10 @@ brackets, and what the composite score and Pareto objectives actually measure.
     - The figures at Kalico's ±12.3 % are unchanged.
   - The shaper benchmark is unaffected (it does not compute the map).
 - **Open:**
+  - **Resolved by B-29 (2026-11-30):** the servo loop is closed around the rotor at the driver's 450 Hz
+    velocity loop. FOC AWD Y belt mode ζ 0.11, spreads ±4.1-4.2 % (Monolith ±13.72 → ±4.22 %), the old
+    per-point pick no longer hops and the Monolith's exceptional point is gone (13×13 largest step
+    2.4 %). The text below describes the 120 Hz fixed-impedance model.
   - **The FOC spread is a property of the servo model.** The fixed servo impedance (M8: $b = m\omega_v$,
     $k = m\omega_v\omega_p$) has $\zeta = \tfrac12\sqrt{\omega_v/\omega_p} = 1.1$ at the default 120 / 25 Hz
     bandwidths. It leaves the centre Y belt mode at $\zeta$ 0.40 on AWD and 2WD (open loop 0.02-0.03;
@@ -1158,6 +1164,64 @@ brackets, and what the composite score and Pareto objectives actually measure.
   share's inertial load is the toolhead's, not the beam's; the drive's rotor-belt and A/B-mismatch modes
   carry no sign and are not candidates; the FE mode list stops below 2.2x on X; the belt teeth do not
   soften with temperature; the pluck reference is one uncontrolled measurement on an unknown belt.
+### B-29 — FOC servo over-damped the belt mode (**Fixed 2026-11-30**)
+- **Evidence:** REPRODUCED against Kalico's firmware-in-the-loop simulator (`scripts/sim_awd_corexy.py`,
+  read-only) and the driver it vendors (andrewmcgr/tmc-4671 `tmc4671.py`). Simulation only.
+  - PrintSim put each FOC servo on its rotor as a fixed spring and damper, `b = m_eff ω_v`, `k = b ω_p`,
+    with `servo_vel_bw_hz` = 120 Hz. Kalico's cascade is the same P-position / P-velocity law on the
+    rotor, but its simulator's velocity P (16 LSB/rpm, 1055 N·s/m per Ouroboros motor) is about 3x
+    stiffer: an equivalent 370 Hz on its 0.5 kg plant, 530 Hz on the Monolith. The driver's own
+    auto-tune default is `velocity_bandwidth` 450 Hz with the same rigid-body sizing
+    (`ω_bw (J_m + J_L) / (n_p k_t)`), `current_bandwidth` 1200 Hz, `position_bandwidth` 100 Hz.
+  - The belt mode sees the velocity gain as a damper in series with the belt (massless rotor:
+    `ζ = sqrt(k m) / 2b`). At 120 Hz the damper sat near its optimum: Y belt mode ζ 0.28-0.45 on the
+    FOC AWD examples, open loop 0.02-0.03, Kalico 0.13. That damping let a motor-differential mode share
+    Y off-centre (the B-28 hopping) and spread the FOC AWD map ±11.7-22.1% (±8.9-13.8% followed).
+  - Same analytic loop with Kalico's gains and lags: 118 Hz / ζ 0.142, 115.5 / 0.135 with its 1200 Hz
+    torque LPF (Kalico: about 114 / 0.13). Notch (Q 2, −12 dB) at the tuned frequency: 103 Hz / 0.084
+    and 121 Hz / 0.064 (Kalico's ring-down fit: about 107 Hz / 0.07).
+- **Fix:** see [`physics/03_kinematics_mechatronics_components.md` §3](physics/03_kinematics_mechatronics_components.md) (finding M8).
+  - `fea/mechatronics.py` `close_foc_servo_loop`: the cascade is closed around each rotor through the
+    current loop (a first-order lag state at `servo_curr_bw_hz`) and, when `notch_filter_hz` is set, the
+    `BIQUAD_T` notch on the torque command (2 states). The ad hoc `cos(atan(ω_v/ω_c))` cut in `b` is gone.
+    DC gain stays `I`.
+  - Defaults: `servo_vel_bw_hz` 120 → 450 Hz and `servo_curr_bw_hz` 1000 → 1200 Hz (the driver's);
+    `servo_pos_bw_hz` stays 25 Hz (Kalico's simulator). Schema, API, WASM and Studio defaults follow.
+  - `tests/test_foc_servo_loop.py`: closed-loop poles against the exact characteristic polynomial (with
+    and without the notch), the rigid-belt P-P limit, the massless-rotor Maxwell limit, ζ falling to the
+    belt's own as the velocity gain rises, Kalico's simulator reproduced, every example stable with unit
+    DC gain.
+- **Effect** (`foc_servo` at the defaults, after #54 and B-28; centre Y mode, 5x5 workspace map at
+  `evaluate_printer` defaults, Y spread followed as in B-28; X in brackets):
+
+  | Example | ζ before → after | Y spread before → after (X) |
+  |---|---|---|
+  | corexy_awd_300 | 0.367 → 0.111 | ±11.9% → ±4.2% (±5.8 → ±4.7%) |
+  | cw_fixed_gantry_300 | 0.276 → 0.117 | ±8.9% → ±4.2% (±5.8 → ±4.9%) |
+  | monolith_sheet_metal_v2 | 0.287 → 0.114 | ±9.2% → ±4.1% (±4.5 → ±4.3%) |
+  | voron_monolith_awd | 0.396 → 0.111 | ±13.8% → ±4.2% (±6.5 → ±4.8%) |
+  | doomcube_4040 | 0.449 → 0.117 | ±11.0% → ±4.1% (±10.9 → ±5.1%, corner drop 15.3 → 0) |
+
+  - Before B-28 the per-point pick read ±15.5 / 22.1 / 20.2 / 11.7 / 11.0 % on these maps. It now gives
+    the same grid as the followed mode: nothing hops (Monolith 13×13 largest neighbour step 2.4 %, the
+    exceptional point gone). Kalico's rotor-held estimate of the Monolith spread is ±4.4 %.
+  - Monolith AWD, FOC + host table, Y (stock 29,800 mm/s², unchanged), `evaluate_printer` defaults
+    (fine detail interpolated): bed spread ±13.72 → ±4.22 %; no map 24,300 → 33,100 expected (predicted
+    29,800 → 33,700); at PrintSim's spread a ±5 % map 43,000 → 33,100 (it adds nothing now) and a ±3 % map
+    55,600 → 38,700. At Kalico's ±12.3 %: no map 24,300 → 25,600, ±5 % 40,500 → 41,700, ±3 % 52,900 →
+    58,000 (the interpolation's second-mode ratio is read against the map's axis frequency).
+    `--fine-detail` (path check): no map 29,800 → 33,100, ±3 % 59,600 → 37,200 at PrintSim's spread; the
+    ±12.3 % figures (29,800 / 41,000 / 59,600) unchanged. 2WD (stock 15,700): ±2.69 → ±2.31 %, 19,100 →
+    20,500. See [`physics/02` §4.3.1](physics/02_modal_adjoint_shaper.md).
+  - A notch now costs belt-mode damping in the coupled model (2WD proxy at its Y peak: 74.4 Hz / 0.107 →
+    63.5 Hz / 0.055). The recommended acceleration, stock shapers and the shaper benchmark are unchanged
+    (no benchmark machine is FOC; the stock modal path does not use the servo model).
+  - Cost: 4-12 controller states more per model; a 5x5 FOC map takes 59-84 ms (51-81 ms before).
+- **Open:** no velocity-loop integrator (none in Kalico's simulator either) and no voltage saturation;
+  the velocity-measurement filter (the driver's 3x `velocity_bandwidth` LPF) is not modelled; the
+  default position bandwidth (25 Hz) is Kalico's simulator's, not the driver's 100 Hz, which lowers the
+  Monolith AWD Y damping to 0.07. Nothing is measured on a FOC machine.
+
 ### C-01 — "Deflection under acceleration" is mostly static gravity sag
 - **Where:** `src/printsim/engine/evaluator.py:154`
   `defl_pen = min(45.0, static_fea.combined_max_deflection_um * 0.65)`; diagnostic at `:165-169`
@@ -1450,11 +1514,11 @@ voron_trident_300 the hard-coded J1 rotation contributes 30.2 of 57.0 µm/N whil
   pulley/idler inertia and belt mass.
 - Friction is a constant 2.5 / 3.6 N; rail preload and seal drag from `fea/components` could feed
   it. Ballbar friction uses the X-rail value on both axes.
-- FOC model has an ideal current loop. Add an R/L or current-loop-bandwidth pole and voltage
-  saturation so `servo_vel_bw_hz` cannot be set arbitrarily high for free.
+- FOC model: the current loop is a lag state inside the closed servo loop since B-29; voltage
+  saturation is still missing, so `servo_vel_bw_hz` is capped only by the 0.45x current-loop rule.
 - The notch filter was cascaded on the position command; a TMC4671 biquad sits inside the
   velocity/torque loop where its 36.8° lag costs phase margin. The cascade was removed 2026-11-30
-  (B-24); the in-loop cost is still not modelled.
+  (B-24) and the notch put on the torque command inside the closed loop (B-29).
 
 **Thermal / extrusion**
 - Cross or Carreau–Yasuda viscosity with a WLF/Arrhenius shift. A pure power law has no Newtonian

@@ -95,7 +95,7 @@ def test_biquad_notch_db_q_phase_lag() -> None:
     """Verify biquad_notch_params_from_db_q phase lag and monotonicity.
 
     The notch no longer carves the PSD or the nozzle response; see
-    `test_kalico_recalibration.py::test_notch_is_a_loop_stability_device_with_no_effect_on_the_toolhead_response`.
+    `test_kalico_recalibration.py::test_notch_is_a_loop_stability_device_that_costs_belt_damping_not_accel`.
     """
     zz, zp, lag_deg = biquad_notch_params_from_db_q(12.0, 1.75)
     assert zp == pytest.approx(1.0 / (2.0 * 1.75), rel=1e-9)

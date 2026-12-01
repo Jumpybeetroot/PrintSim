@@ -205,10 +205,13 @@ def test_drive_control_modes_midband_instability_and_notch() -> None:
     assert mdl_foc.midband_instability_risk is False
     assert mdl_foc.coupled_damping_x > mdl_24.coupled_damping_x
 
-    # The BIQUAD_T notch sits inside the velocity loop. It is not cascaded on the position command
-    # any more (that made it a prefilter that cut the nozzle response at the notch to under 20%):
-    # no extra states, same response, DC gain still 1.
+    # The BIQUAD_T notch sits on the torque target inside the velocity loop (M8): two filter states
+    # per motor, DC gain still 1, and no prefilter on the position command (that used to cut the
+    # nozzle response at the notch to under 20%), so the response well below the notch is unchanged.
     f_notch = mdl_24.coupled_freq_x_hz
+    mdl_foc_default = build_coupled_state_space(
+        asm_24, mod_24, 0.5, 0.5, drive_cfg=DriveControlConfig(drive_type="foc_servo")
+    )
     mdl_notch = build_coupled_state_space(
         asm_24,
         mod_24,
@@ -216,13 +219,15 @@ def test_drive_control_modes_midband_instability_and_notch() -> None:
         0.5,
         drive_cfg=DriveControlConfig(drive_type="foc_servo", notch_filter_hz=f_notch),
     )
-    assert mdl_notch.state_dim == mdl_foc.state_dim
+    assert mdl_notch.state_dim == mdl_foc_default.state_dim + 2 * mdl_notch.n_mot
+    assert np.max(np.linalg.eigvals(mdl_notch.A).real) < 0.0
     dc_notch = -mdl_notch.C_noz @ np.linalg.solve(mdl_notch.A, mdl_notch.B) + mdl_notch.D
     assert np.allclose(dc_notch, np.eye(2), atol=1e-9)
 
-    h_no_notch = mdl_foc.evaluate_frf(np.array([f_notch]))[0, 0, 0]
-    h_with_notch = mdl_notch.evaluate_frf(np.array([f_notch]))[0, 0, 0]
-    assert abs(h_with_notch) == pytest.approx(abs(h_no_notch), rel=1e-12)
+    f_low = np.array([0.1 * f_notch])
+    h_no_notch = mdl_foc_default.evaluate_frf(f_low)[0, 0, 0]
+    h_with_notch = mdl_notch.evaluate_frf(f_low)[0, 0, 0]
+    assert abs(h_with_notch) == pytest.approx(abs(h_no_notch), rel=0.02)
 
 
 # ---------------------------------------------------------------------------

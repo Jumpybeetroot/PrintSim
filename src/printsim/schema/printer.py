@@ -4154,7 +4154,11 @@ class KinematicsSpec(BaseModel):
     # Definition of EI / 2HUMP_EI / 3HUMP_EI the firmware build ran (see ``ShaperEiDefsType``).
     shaper_ei_defs: ShaperEiDefsType = "auto"
     drive_type: DriveType = "open_loop_stepper"
-    servo_vel_bw_hz: float = Field(120.0, ge=20.0, le=500.0)
+    # FOC cascade bandwidths (rigid-body: velocity P = omega_v x rotor + load inertia, as the TMC4671
+    # auto-tune sizes it). Velocity 450 Hz: andrewmcgr/tmc-4671's `velocity_bandwidth` default, the
+    # driver Kalico vendors. Position 25 Hz: the bandwidth Kalico's firmware-in-the-loop simulator uses
+    # (the driver's own default is 100 Hz). See `fea/mechatronics.py` FOC_DEFAULT_*.
+    servo_vel_bw_hz: float = Field(450.0, ge=20.0, le=500.0)
     servo_pos_bw_hz: float = Field(25.0, ge=5.0, le=150.0)
     notch_filter_hz: float | None = Field(None, ge=15.0, le=300.0)
     lpv_workspace_scheduling: bool = False
