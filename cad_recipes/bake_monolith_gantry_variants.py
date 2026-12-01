@@ -1056,6 +1056,41 @@ CRAZY_IVAN_SOURCE = (
 )
 
 
+# A pair "internally flipped in Z" (the user's decision, 2026-12-01): the bodies that carry at least this
+# share of the station's mass sit at mirrored heights on the two sides (the two belts run at different
+# levels), while the motor stays on the same side. The structure is then not a mirror, and the mirror
+# check compares stiffness at 15 % instead of 10 % (a missing screw still shows).
+INTERNAL_FLIP_MASS_FRACTION = 0.5
+# Mesh checks run on a declared pair, written into its declaration
+INTERNAL_FLIP_MESH_CHECKS = {
+    "monolith_printed_rear_{}_v2_6mm_long_ft": "kz 10.3 % apart at the 2.0 mm bake mesh, 10.9 % at 1.6 mm (same parts and masses)",
+    "monolith_printed_rear_{}_v2_6mm_long_np": ("kz 10.4 % apart at the 2.0 mm bake mesh; the Full Travel sibling gives "
+                                                "10.9 % at 1.6 mm (same parts and masses)"),
+}
+
+
+def _flipped_mass_fraction(man_a: dict, man_b: dict) -> float:
+    """Share of body mass whose centre sits at the negated height on the partner (and is not on z = 0)."""
+    def bodies(m):
+        out = {}
+        for sp in m.get("subparts") or []:
+            if str(sp.get("name", "")).lower() == "bolted joints" or "com_mm" not in sp:
+                continue
+            out.setdefault(_base_name(sp["name"]), []).append((float(sp["mass_g"]), float(sp["com_mm"][2])))
+        return out
+
+    ba, bb = bodies(man_a), bodies(man_b)
+    tot = flipped = 0.0
+    for nm, items in ba.items():
+        tot += sum(m for m, _ in items)
+        if nm not in bb:
+            continue
+        for (m, za), (_, zb) in zip(sorted(items), sorted(bb[nm])):
+            if abs(za) > 1.0 and abs(za + zb) < 0.5 and abs(za - zb) > 2.0:
+                flipped += m
+    return flipped / tot if tot > 0 else 0.0
+
+
 def _base_name(name: str) -> str:
     """A body's name with its copy number and its side removed (``..._left_a`` and ``..._right_a`` match)."""
     n = re.sub(r"(_\d+)$", "", str(name).strip().lower().replace(" ", "_"))
@@ -1100,6 +1135,20 @@ def declare_mirror_differences(root: Path | None = None, only: set[str] | None =
                     decl[a]["flip_z_reason"] = ("standard-shaft steppers in crazy-ivan layout: the motor is on top "
                                                 "on one side and underneath on the other")
                     decl[a]["flip_z_source"] = CRAZY_IVAN_SOURCE + f"; stator position in {by_id[a].step.name}"
+        if not decl[aid].get("flip_z"):
+            frac = _flipped_mass_fraction(mans[aid], mans[rid])
+            if frac >= INTERNAL_FLIP_MASS_FRACTION:
+                for a in (aid, rid):
+                    decl[a]["internal_flip_z"] = True
+                    decl[a]["internal_flip_z_reason"] = (
+                        f"{frac:.0%} of the body mass (the printed or machined halves and the tensioner) sits at mirrored "
+                        "heights on the two sides, the two belts running at different levels, while the motor stays on "
+                        "the same side: the structure is not a mirror, so stiffness is compared at 15 %")
+                    decl[a]["internal_flip_z_source"] = (f"body heights in {by_id[aid].step.name} (left) and "
+                                                         f"{by_id[rid].step.name} (right), Monolith3D CAD")
+                    tmpl = next((t for t in INTERNAL_FLIP_MESH_CHECKS if t.format("left") == aid), None)
+                    if tmpl:
+                        decl[a]["internal_flip_z_mesh_check"] = INTERNAL_FLIP_MESH_CHECKS[tmpl]
         names = {a: {} for a in (aid, rid)}
         for a in (aid, rid):
             for sp_ in mans[a].get("subparts") or []:

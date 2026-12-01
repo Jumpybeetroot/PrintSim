@@ -91,6 +91,10 @@ MIRROR_PORT_TOL_MM = 1.0  # shipped pairs mirror exactly
 MIRROR_BBOX_TOL_MM = 6.0  # docs/CAD_AND_FEA_PITFALLS.md §1F: L/R mirror symmetry <= 6 mm
 MIRROR_MASS_TOL_FRAC = 0.02
 MIRROR_STIFFNESS_TOL_FRAC = 0.10  # 19 of 21 shipped pairs agree within 8 %; the other 2 are waived
+# A pair whose CAD is not a mirror inside (halves flipped in Z relative to the motor) declares it
+# (``mirror_partner_differences.internal_flip_z``) and is held to this instead (the user's decision,
+# 2026-12-01: still catches a missing screw).
+MIRROR_STIFFNESS_DECLARED_TOL_FRAC = 0.15
 
 _HOTEND_LIKE = ("hotends", "assemblies")
 
@@ -518,9 +522,12 @@ def check_mirror_pairs(assets_root: Path | None = None) -> list[ContractCheck]:
             if ax in ka and ax in kb and max(float(ka[ax]), float(kb[ax])) > 0.0
         }
         if k_dev:
+            inner = bool(dl.get("internal_flip_z")) and bool(dr.get("internal_flip_z"))
+            tol = MIRROR_STIFFNESS_DECLARED_TOL_FRAC if inner else MIRROR_STIFFNESS_TOL_FRAC
             rec("mirror_pair_stiffness_matches",
-                all(d <= 100.0 * MIRROR_STIFFNESS_TOL_FRAC for d in k_dev.values()),
-                {"difference_pct": k_dev}, f"kx, ky, kz within {100.0 * MIRROR_STIFFNESS_TOL_FRAC:g} %")
+                all(d <= 100.0 * tol for d in k_dev.values()),
+                {"difference_pct": k_dev, "internal_flip_z_declared": inner},
+                f"kx, ky, kz within {100.0 * tol:g} %{' (internal Z flip declared)' if inner else ''}")
 
     return checks
 

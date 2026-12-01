@@ -997,5 +997,10 @@
     "notes_variant": [
       "frame extrusions from T-nut slot lines: x@+4, y@+0"
     ]
+  },
+  "mirror_partner_differences": {
+    "internal_flip_z": true,
+    "internal_flip_z_reason": "90% of the body mass (the printed or machined halves and the tensioner) sits at mirrored heights on the two sides, the two belts running at different levels, while the motor stays on the same side: the structure is not a mirror, so stiffness is compared at 15 %",
+    "internal_flip_z_source": "body heights in Printed_VT_6mm_0_FT.step (left) and Printed_VT_6mm_0_FT.step (right), Monolith3D CAD"
   }
 }
