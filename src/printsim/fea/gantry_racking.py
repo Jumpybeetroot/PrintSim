@@ -297,6 +297,8 @@ def corexy_gantry_modes(
         racking = {
             "freq_ratio": float(freqs[j_yaw] / f_axis),
             "toolhead_share": float(abs(residues[j_yaw]) / max(abs(residues[j_axis]), 1e-30)),
+            # Signed: the two-mode share follows from it (kalico_second_mode.share_from_residue_ratio)
+            "residue_ratio": float(residues[j_yaw] / (residues[j_axis] if abs(residues[j_axis]) > 1e-30 else 1e-30)),
             "in_window": bool(j_yaw != j_axis and abs(freqs[j_yaw] / f_axis - 1.0) <= MODE_WINDOW),
         }
         rows = []
@@ -383,6 +385,49 @@ def second_mode_verdict(modes: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _nozzle_second_mode(
+    axis: str, f_axis: float, rec: Any, fe_modes: Any, fe_zeta: float, racking: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Kalico's two-mode share at the nozzle for one axis at one position (`kalico_second_mode`).
+
+    Candidates: every FE mode up to 2.2x the axis mode with its participation in the nozzle's motion
+    (the FE's own damping ratio), and on CoreXY the gantry-racking mode of the belt model (the belt
+    mode's damping ratio).
+    """
+    from printsim.fea.kalico_second_mode import SECOND_MODE_MAX_RATIO, nozzle_second_mode, share_from_residue_ratio
+
+    idx = 0 if axis == "x" else 1
+    zeta_axis = max(float(rec.damping_ratio), 1e-3)
+    zeta_fe = max(float(fe_zeta), 1e-3)
+    candidates: list[dict[str, Any]] = [
+        {
+            "freq_hz": float(m.frequency_hz),
+            "zeta": zeta_fe,
+            "share": float(m.nozzle_participation_xy[idx]),
+            "label": m.mode_label,
+            "source": "structure",
+        }
+        for m in fe_modes
+        if float(m.frequency_hz) > 0.0
+    ]
+    if racking is not None and racking.get("freq_ratio", 0.0) > 1.0:
+        candidates.append(
+            {
+                "freq_hz": float(racking["freq_ratio"]) * f_axis,
+                "zeta": zeta_axis,
+                "share": share_from_residue_ratio(float(racking["residue_ratio"]), float(racking["freq_ratio"])),
+                "label": "Gantry racking (beam yaw)",
+                "source": "gantry_belts",
+            }
+        )
+    out = nozzle_second_mode(f_axis, zeta_axis, candidates)
+    top = max((float(m.frequency_hz) for m in fe_modes), default=0.0)
+    out["fe_modes_up_to_hz"] = round(top, 1)
+    out["searched_to_hz"] = round(SECOND_MODE_MAX_RATIO * f_axis, 1)
+    out["covers_window"] = bool(top >= SECOND_MODE_MAX_RATIO * f_axis)
+    return out
+
+
 def scan_axis_modes_by_position(
     assembly: AssemblyModel,
     modal_fea: Any,
@@ -459,6 +504,9 @@ def scan_axis_modes_by_position(
                 "modes": rows,
                 "racking": racking,
                 "verdict": second_mode_verdict(rows),
+                "second_mode_nozzle": _nozzle_second_mode(
+                    axis, f_axis, rec, fe_modes, fe_zeta, lumped[axis]["racking"] if lumped is not None else None
+                ),
             }
         positions.append(entry)
 

@@ -19,9 +19,10 @@ What the Kalico work established (2026-11):
   belt-frequency map, about 2.1x and 2.9x with a map good to +/-5% or +/-3% on a clean 100 Hz axis,
   of which Kalico's whole-chain simulation held about 75-100%. These are corner figures and an
   upper estimate: on fine detail (`sim_awd_corexy.py --paths`: short segments, notches,
-  staircases) Kalico holds less, nothing without a map, about 1.4-1.5x at +/-5% and about 2x at
-  +/-3% on Monolith-class Y, and a second resonance carrying 30% or more of the nozzle's motion
-  caps it at about 1.5-1.9x.
+  staircases; `fea/kalico_fine_detail.py`) Kalico holds less, nothing without a map, about
+  1.4-1.5x at +/-5% and about 2x at +/-3% on Monolith-class Y, and a second resonance carrying 30%
+  or more of the nozzle's motion (`fea/kalico_second_mode.py`) caps it at about 1.5-1.9x. The
+  expected figure is the smaller of the whole-chain and fine-detail ones.
 * With an ideal motor, one belt mode at 100 Hz, damping ratio 0.05, 25,000 mm/s^2 and a 300 mm/s
   reversal, the miss at the turnaround / ring left over +/-12.3% belt frequency is: `smooth_mzv`
   30 um / 9-11 um, `smooth_flatness` 15 / 3-10, `smooth_flatness_zvd` 91 / 2-6,

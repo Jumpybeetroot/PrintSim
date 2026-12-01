@@ -292,9 +292,12 @@ def _kalico_usable_accel_diagnostics(spec: PrinterSpec, usable: dict[str, Any] |
             continue
         window = ax["best_window_belt_periods"]
         window_txt = f"window {window:.2f}" if window is not None else "no window beats smooth_mzv"
+        set_by = str(ax.get("expected_set_by", "whole_chain")).replace("_", " ")
         parts.append(
-            f"{ax['axis']} {ax['stock_max_accel_mm_s2']:,.0f} -> {ax['usable_accel_predicted_mm_s2']:,.0f} predicted / "
-            f"{ax['usable_accel_expected_mm_s2']:,.0f} expected mm/s^2 ({window_txt}, limited by {ax['limiting_factor']})"
+            f"{ax['axis']} {ax['stock_max_accel_mm_s2']:,.0f} -> corner {ax['usable_accel_predicted_mm_s2']:,.0f}, "
+            f"whole chain {ax['usable_accel_whole_chain_mm_s2']:,.0f}, fine detail "
+            f"{ax['usable_accel_fine_detail_mm_s2']:,.0f}, expected {ax['usable_accel_expected_mm_s2']:,.0f} mm/s^2 "
+            f"({window_txt}, set by {set_by})"
         )
     if not parts:
         return []
@@ -305,10 +308,14 @@ def _kalico_usable_accel_diagnostics(spec: PrinterSpec, usable: dict[str, Any] |
     )
     flags = sorted({f["id"] for key in ("x", "y") for f in ((usable.get(key) or {}).get("flags") or [])})
     flag_txt = f" Flags: {', '.join(flags)}." if flags else ""
+    method = "path check" if any(
+        ((usable.get(k) or {}).get("fine_detail") or {}).get("method") == "path_check" for k in ("x", "y")
+    ) else "interpolated from Kalico's tables"
     return [
-        f"Kalico belt-stretch compensation with {error} (corner figures, an upper estimate): " + "; ".join(parts)
-        + ". Anchored to smooth_mzv at the stock recommendation. Fine detail holds less in Kalico's simulator "
-        "(about 1.4-1.5x at +/-5%, about 2x at +/-3%); simulated, not hardware-verified." + flag_txt
+        f"Kalico belt-stretch compensation with {error}: " + "; ".join(parts)
+        + f". Anchored to smooth_mzv at the stock recommendation; the corner figure is an upper estimate, fine "
+        f"detail is {method} and includes the second mode's share of the nozzle's motion; expected is the "
+        "smaller of whole chain and fine detail. Simulated, not hardware-verified." + flag_txt
     ]
 
 
@@ -1395,8 +1402,14 @@ def evaluate_printer(
     bed_mesh_n: int = 8,
     include_advanced_analysis: bool = True,
     accel_override_mm_s2: float | None = None,
+    kalico_fine_detail: bool = False,
+    fine_detail_speed_mm_s: float = 300.0,
 ) -> SimulationReport:
-    """Run the full multiphysics simulation suite on a PrinterSpec."""
+    """Run the full multiphysics simulation suite on a PrinterSpec.
+
+    ``kalico_fine_detail`` runs Kalico's fine-detail path check on this machine for the
+    usable-acceleration figures (tens of seconds) instead of interpolating Kalico's tables.
+    """
     assembly = build_assembly(
         spec,
         toolhead_rel_pos=toolhead_rel_pos,
@@ -1462,6 +1475,10 @@ def evaluate_printer(
                 assembly=assembly,
                 position_modes=axis_modes_by_position,
             )
+        if kalico_fine_detail and kalico_usable_accel:
+            from printsim.fea.kalico_fine_detail import run_fine_detail_paths
+
+            run_fine_detail_paths(kalico_usable_accel, speed_mm_s=fine_detail_speed_mm_s)
 
     motion_limits = _compute_motion_limits(spec, modal_fea, kinematics, thermal)
     bom = generate_bom(assembly)

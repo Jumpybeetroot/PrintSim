@@ -1429,7 +1429,8 @@ def _kalico_feature_solver_confidence(spec: PrinterSpec) -> tuple[int, str]:
         # Inputs of the usable-acceleration figures only: the stock figure and its trust are unchanged
         notes.append(
             "Belt-stretch compensation inputs set: the usable-acceleration figures (kalico_usable_accel) are "
-            "Kalico's toolhead-side rule, simulation only; the recommended acceleration does not use them."
+            "Kalico's toolhead-side corner rule, whole chain and fine-detail check, simulation only; the "
+            "recommended acceleration does not use them."
         )
     if kin.drive_type in ("foc_servo", "closed_loop_stepper"):
         unbuilt = [
