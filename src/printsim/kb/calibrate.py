@@ -201,7 +201,7 @@ def run_kb_calibration(
 
         if preset_path not in eval_cache:
             spec = PrinterSpec.from_yaml(preset_path)
-            eval_cache[preset_path] = evaluate_printer(spec, include_advanced_analysis=False)
+            eval_cache[preset_path] = evaluate_printer(spec, include_advanced_analysis=False, part_fields=False)
 
         report = eval_cache[preset_path]
         pred_x = round(float(report.modal_fea.shaper_x.effective_freq_hz), 2)
