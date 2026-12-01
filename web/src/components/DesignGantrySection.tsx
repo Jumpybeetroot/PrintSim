@@ -979,7 +979,7 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
   const beltRoutingOptionMeta =
     BELT_ROUTING_OPTIONS.find((o) => o.id === currentBeltRouting) ?? BELT_ROUTING_OPTIONS[0];
 
-  const currentServoVelBw: number = spec.kinematics.servo_vel_bw_hz ?? 120;
+  const currentServoVelBw: number = spec.kinematics.servo_vel_bw_hz ?? 450;
   const currentServoPosBw: number = spec.kinematics.servo_pos_bw_hz ?? 25;
 
   const commitNotchFilter = (raw: string) => {
@@ -1112,7 +1112,7 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
       (d) => {
         d.kinematics.drive_type = "foc_servo";
         if (d.kinematics.servo_vel_bw_hz == null) {
-          d.kinematics.servo_vel_bw_hz = 180;
+          d.kinematics.servo_vel_bw_hz = 450;
         }
         // Robust double-zero smoother; single-zero SMOOTH_FLATNESS cannot absorb the bed spread.
         d.kinematics.input_shaper = "smooth_flatness_zvd";
@@ -3597,7 +3597,7 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                               nextVal !== "open_loop_stepper" &&
                               d.kinematics.servo_vel_bw_hz == null
                             ) {
-                              d.kinematics.servo_vel_bw_hz = nextVal === "foc_servo" ? 180 : 120;
+                              d.kinematics.servo_vel_bw_hz = nextVal === "foc_servo" ? 450 : 120;
                             }
                           },
                           `Drive Control: ${prevLbl} → ${nextLbl}`
@@ -3647,14 +3647,14 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                           <input id="dp-vel-bw-hz-30"
                             type="number"
                             min={20}
-                            max={1000}
+                            max={500}
                             step={10}
                             value={currentServoVelBw}
                             onChange={(e) =>
                               updatePositiveNum(
                                 e.target.value,
                                 (d, v) => {
-                                  d.kinematics.servo_vel_bw_hz = Math.max(20, Math.min(1000, v));
+                                  d.kinematics.servo_vel_bw_hz = Math.max(20, Math.min(500, v));
                                 },
                                 (v) =>
                                   `Servo Vel BW: ${Math.round(currentServoVelBw)} Hz → ${Math.round(v)} Hz`
@@ -3766,7 +3766,7 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                               (d) => {
                                 d.kinematics.drive_type = "foc_servo";
                                 if (d.kinematics.servo_vel_bw_hz == null) {
-                                  d.kinematics.servo_vel_bw_hz = 180;
+                                  d.kinematics.servo_vel_bw_hz = 450;
                                 }
                               },
                               "Drive Control: Open-Loop Stepper → FOC Servo"

@@ -330,7 +330,7 @@ once the belt frequency is mapped: see §4.3.1.
 | :--- | :---: | :--- | :--- |
 | `input_shaper: smooth_flatness` | built | about a third of its ZV-class smoothing limit | not robust to the bed spread (above) |
 | `input_shaper: smooth_flatness_zvd` / `_ei` | built | about 0.64 / 0.69 of MZV | motor-side scoring; robust, so no derate |
-| `notch_filter_hz` (TMC4671 `BIQUAD_T`) | built | none | A loop-stability device inside the velocity loop. In Kalico's simulator it gave no corner-error benefit, roughly halved belt-mode damping (0.13 to 0.07) and lowered the coupled mode about 7%. It used to be carved out of the resonance PSD (+35% to +79%) and cascaded on the position command in `mechatronics.py`. Its damping and frequency cost is **not** modelled: the servo here is a fixed impedance, see finding M8 in [03](03_kinematics_mechatronics_components.md). |
+| `notch_filter_hz` (TMC4671 `BIQUAD_T`) | built | none | A loop-stability device inside the velocity loop. In Kalico's simulator it gave no corner-error benefit, roughly halved belt-mode damping (0.13 to 0.07) and lowered the coupled mode about 7%. It used to be carved out of the resonance PSD (+35% to +79%) and cascaded on the position command in `mechatronics.py`. Since 2026-11-30 the coupled servo model carries it on the torque command inside the closed loop, so the workspace map and ballbar show its damping and frequency cost (finding M8 in [03](03_kinematics_mechatronics_components.md), audit B-29); the recommended acceleration is unchanged. |
 | `awd_sync_mode` | built (four motors) | unchanged model (motor stiffness x1.06 / x1.12, small damping) | not part of this recalibration |
 | velocity / acceleration feedforward, built into the MCU (`ff_source: internal`) | built for a leader/follower pair only, so not on 2WD | none on the stock figure; FOC results assume the tracking set by `servo_pos_bw_hz` | with it the servo does not follow a stretch-compensating kernel (0.8x penalty on the usable figure, §4.3.1) |
 | `foc_ff_source: host_table` (host-computed feedforward table) | built, AWD and 2WD (`sync_mode: feedforward`); never run on a board | none on the stock figure | lets an FOC drive follow a stretch-compensating kernel (§4.3.1) |
@@ -594,15 +594,20 @@ shift). Y axis:
 | Build | Drive | Stock | PrintSim spread, map adds nothing | ±12.3%, no map | ±12.3%, map ±5% | ±12.3%, map ±3% |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
 | AWD | open-loop steppers | 30,400 | ±3.07%: 46,200 / 43,900 / 41,800 → 41,800 | 31,500 / 31,300 / 22,800 → 22,800 | 56,400 / 52,500 / 45,600 → 45,600 | 72,900 / 66,500 / 53,200 → 53,200 |
-| AWD | FOC + host table | 30,200 | ±12.19%: no window beats `smooth_mzv` (30,200) | 30,200 | 54,500 / 50,900 / 45,300 → 45,300 | 69,200 / 63,400 / 60,400 → 60,400 |
+| AWD | FOC + host table | 30,200 | ±4.22%: 38,200 / 37,000 / 37,800 → 37,000 | 30,200 | 54,500 / 50,900 / 45,300 → 45,300 | 69,200 / 63,400 / 64,200 → 63,400 |
 | 2WD | open-loop steppers | 16,100 | ±1.93%: 27,600 / 25,900 / 26,200 → 25,900 | 16,400 / 16,400 / 16,100 → 16,100 | 30,100 / 28,000 / 24,100 → 24,100 | 39,200 / 35,700 / 32,200 → 32,200 |
-| 2WD | FOC + host table | 16,000 | ±2.69%: 22,500 / 21,500 / 22,000 → 21,500 | 16,000 | 28,900 / 26,900 / 24,000 → 24,000 | 36,800 / 33,700 / 34,000 → 33,700 |
+| 2WD | FOC + host table | 16,000 | ±2.31%: 24,300 / 23,100 / 24,000 → 23,100 | 16,000 | 28,900 / 26,900 / 24,000 → 24,000 | 36,800 / 33,700 / 34,000 → 33,700 |
 
 Kalico's own figures on its presets: AWD 28,000 → about 40,000 (±5%) and 59,000 (±3%), 2WD 16,000 →
 about 23,000 and 30,000-34,000. PrintSim's AWD ±3% figure (1.75x) is below Kalico's 2.12x because its
 map error includes the large-deflection shift, ±3.35% (at exactly ±3% the check gives 2.125x, Kalico's
-figure); on AWD with FOC the workspace map spreads Y ±12.2%, so the map matters there as much as at
-Kalico's default. Without a map at ±12.3% the fine-detail figure is below stock: `smooth_mzv` stays the
+figure). The FOC rows changed on 2026-11-30 (audit B-29): the servo model had over-damped the belt
+mode (velocity loop 120 Hz, ζ 0.40), and the workspace map spread AWD FOC Y ±12.19% (2WD ±2.69%); at
+the driver's 450 Hz the spread is ±4.22% (2WD ±2.31%), close to Kalico's rotor-held estimate of
+±4.4%. At PrintSim's own spread a ±3% map then takes AWD FOC from 37,000 to 43,100 (a ±5% map adds
+nothing). The ±3% fine-detail figure at
+±12.3% moved 60,400 → 64,200 because the per-position second-mode ratio is read against the map's
+axis frequency. Without a map at ±12.3% the fine-detail figure is below stock: `smooth_mzv` stays the
 better choice. The second mode at the nozzle on Y is small: AWD 8% at centre (toolhead pitch at 206 Hz,
 2.13x; predicted second peak 0.8% of the main one divided by frequency, 1.6% not divided), 4% at the
 left edge (214 Hz) and 3% at the right (gantry racking, 166 Hz, 1.63x; shoulder only); the 126 Hz pitch

@@ -344,7 +344,7 @@ def test_proxy_notch_imu_and_mode_space_do_not_move_recommended_accel(proxy_acce
         assert proxy_accels[key] == base, key
 
 
-def test_notch_is_a_loop_stability_device_with_no_effect_on_the_toolhead_response() -> None:
+def test_notch_is_a_loop_stability_device_that_costs_belt_damping_not_accel() -> None:
     base = _proxy_2wd_foc()
     asm = build_assembly(base)
     mod_base = solve_modal_fea(asm)
@@ -361,7 +361,10 @@ def test_notch_is_a_loop_stability_device_with_no_effect_on_the_toolhead_respons
     assert mod_notched.shaper_y.max_accel_mm_s2 == mod_base.shaper_y.max_accel_mm_s2
     assert mod_notched.shaper_y.effective_freq_hz == mod_base.shaper_y.effective_freq_hz
 
-    # Coupled model: same modes, same nozzle response to a position command (no prefilter)
+    # Coupled model (M8): the notch is on the torque target inside the velocity loop, so it moves the
+    # closed-loop poles. Kalico's firmware-in-the-loop simulator: belt-mode damping 0.13 -> 0.07
+    # (about half), coupled mode about 7% lower. Here (2026-11-30): 74.4 Hz / 0.107 -> 63.5 Hz / 0.055.
+    # Before the loop was closed explicitly the notch left the modes exactly unchanged.
     mdl_no = build_coupled_state_space(asm, mod_base, 0.5, 0.5, DriveControlConfig(drive_type="foc_servo"))
     mdl_notch = build_coupled_state_space(
         asm,
@@ -370,11 +373,15 @@ def test_notch_is_a_loop_stability_device_with_no_effect_on_the_toolhead_respons
         0.5,
         DriveControlConfig(drive_type="foc_servo", notch_filter_hz=f_notch, notch_depth_db=12.0, notch_q=1.75),
     )
-    assert mdl_notch.state_dim == mdl_no.state_dim
-    assert mdl_notch.coupled_freq_y_hz == mdl_no.coupled_freq_y_hz
-    assert mdl_notch.coupled_damping_y == mdl_no.coupled_damping_y
-    freqs = np.array([0.5 * f_notch, f_notch, 1.5 * f_notch])
-    assert np.allclose(mdl_notch.evaluate_frf(freqs), mdl_no.evaluate_frf(freqs))
+    assert mdl_notch.state_dim == mdl_no.state_dim + 2 * mdl_notch.n_mot
+    assert np.max(np.linalg.eigvals(mdl_notch.A).real) < 0.0
+    assert 0.35 * mdl_no.coupled_damping_y < mdl_notch.coupled_damping_y < 0.75 * mdl_no.coupled_damping_y
+    assert 0.80 * mdl_no.coupled_freq_y_hz < mdl_notch.coupled_freq_y_hz < mdl_no.coupled_freq_y_hz
+    # Still no prefilter: DC gain 1 and the response well below the notch unchanged
+    dc = -mdl_notch.C_noz @ np.linalg.solve(mdl_notch.A, mdl_notch.B)
+    assert np.allclose(dc, np.eye(2), atol=1e-9)
+    f_low = np.array([0.1 * f_notch])
+    assert np.allclose(np.abs(mdl_notch.evaluate_frf(f_low)), np.abs(mdl_no.evaluate_frf(f_low)), rtol=0.02, atol=1e-6)
 
     rep = evaluate_printer(notched, panel_mesh_n=2)
     assert any("stability device" in d and "does not change the recommended acceleration" in d for d in rep.diagnostics)

@@ -1417,7 +1417,10 @@ def _kalico_feature_solver_confidence(spec: PrinterSpec) -> tuple[int, str]:
         trust = min(trust, _SOLVER_TRUST_FOC_PCT)
         notes.append(
             f"FOC: the recommended acceleration is the shaper smoothing budget and ignores servo tracking error, "
-            f"which depends on servo_pos_bw_hz ({kin.servo_pos_bw_hz:.0f} Hz assumed, not measured)."
+            f"which depends on servo_pos_bw_hz ({kin.servo_pos_bw_hz:.0f} Hz assumed, not measured). The coupled "
+            f"servo model (workspace map, ballbar) closes the TMC4671 cascade through the current loop at "
+            f"servo_vel_bw_hz ({kin.servo_vel_bw_hz:.0f} Hz; the driver's auto-tune default is 450 Hz) and matches "
+            "Kalico's simulator on belt-mode damping (0.14 against 0.13); not hardware-verified."
         )
     if kin.input_shaper.strip().upper() in INVERSE_MODEL_SHAPER_NAMES:
         trust = min(trust, _SOLVER_TRUST_INVERSE_MODEL_PCT)

@@ -27,6 +27,7 @@ from printsim.fea.components import (
 )
 from printsim.fea.kalico_features import IMU_ACTIVE_DAMPING_DELTA_ZETA, PIN_ROTOR_MOTOR_STIFFNESS_MULT
 from printsim.fea.klipper_shaper import (
+    biquad_notch_params_from_db_q,
     compute_vfa_forcing_harmonics,
     get_shaper_pulses,
     resolve_shaper_ei_defs,
@@ -45,15 +46,26 @@ if TYPE_CHECKING:
 
 _UNSET_CFG = object()
 
+# FOC cascade defaults. Velocity and current loop: the TMC4671 auto-tune defaults
+# (`velocity_bandwidth` 450 Hz, `current_bandwidth` 1200 Hz) of andrewmcgr/tmc-4671, the driver Kalico
+# vendors. Its velocity P is `omega_bw * (J_motor + J_load) / (npoles * kt)`, the same rigid-body sizing
+# as `_stepper_em_params`. Kalico's firmware-in-the-loop simulator (`scripts/sim_awd_corexy.py`, fixed
+# velocity P of 16 LSB/rpm) sits at an equivalent 370-530 Hz on the machines it runs. Position loop:
+# 25 Hz, the bandwidth every suite of that simulator uses (`MACHINE_POS_BW_HZ`); the driver's own
+# default is 100 Hz.
+FOC_DEFAULT_VEL_BW_HZ = 450.0
+FOC_DEFAULT_POS_BW_HZ = 25.0
+FOC_DEFAULT_CURR_BW_HZ = 1200.0
+
 
 @dataclass(init=False)
 class DriveControlConfig:
     """Motor drive topology & control-loop bandwidth configuration."""
 
     drive_type: Literal["open_loop_stepper", "closed_loop_stepper", "foc_servo"] = "open_loop_stepper"
-    servo_vel_bw_hz: float = 120.0
-    servo_pos_bw_hz: float = 25.0
-    servo_curr_bw_hz: float = 1000.0
+    servo_vel_bw_hz: float = FOC_DEFAULT_VEL_BW_HZ
+    servo_pos_bw_hz: float = FOC_DEFAULT_POS_BW_HZ
+    servo_curr_bw_hz: float = FOC_DEFAULT_CURR_BW_HZ
     encoder_ppr: int = 4000
     notch_filter_hz: float | None = None
     notch_zeta_zero: float = 0.03
@@ -69,8 +81,8 @@ class DriveControlConfig:
     def __init__(
         self,
         drive_type: Literal["open_loop_stepper", "closed_loop_stepper", "foc_servo"] = "open_loop_stepper",
-        servo_vel_bw_hz: float = 120.0,
-        servo_pos_bw_hz: float = 25.0,
+        servo_vel_bw_hz: float = FOC_DEFAULT_VEL_BW_HZ,
+        servo_pos_bw_hz: float = FOC_DEFAULT_POS_BW_HZ,
         notch_filter_hz: float | None = None,
         notch_zeta_zero: float | object = _UNSET_CFG,
         notch_zeta_pole: float | object = _UNSET_CFG,
@@ -81,7 +93,7 @@ class DriveControlConfig:
         pin_rotor_ff: bool = False,
         toolhead_imu_active_damping: bool = False,
         mode_space_torque_ff: bool = False,
-        servo_curr_bw_hz: float = 1000.0,
+        servo_curr_bw_hz: float = FOC_DEFAULT_CURR_BW_HZ,
         encoder_ppr: int = 4000,
     ) -> None:
         self.drive_type = drive_type
@@ -477,16 +489,20 @@ def _stepper_em_params(
     k_em_stepper = k_theta / (r_p**2)
 
     if drive_cfg.drive_type == "foc_servo":
+        # Cascade gains sized the way the TMC4671 auto-tune sizes them: velocity P = omega_v times
+        # the total (rotor + load) inertia, position P = omega_p (andrewmcgr/tmc-4671
+        # `_calc_velocity_pid` / `_calc_position_pid`, vendored in Kalico). In belt coordinates the
+        # velocity gain is a damper b = m_eff omega_v and the cascade a spring k = b omega_p, both on
+        # the measured rotor. They act through the current loop (`close_foc_servo_loop`), whose lag
+        # is modelled as a state, not as a cut in b. The velocity loop is kept below 0.45x the
+        # current loop (the cascade separation the driver's 450 / 1200 Hz defaults respect).
         omega_c = 2.0 * math.pi * max(float(drive_cfg.servo_curr_bw_hz), 50.0)
         omega_v_req = 2.0 * math.pi * max(float(drive_cfg.servo_vel_bw_hz), 10.0)
-        # Current-loop phase lag degrades velocity-loop phase margin when f_vel approaches f_curr
         omega_v = min(omega_v_req, 0.45 * omega_c)
-        phase_lag_rad = math.atan(omega_v / omega_c)
-        phase_margin_scale = max(0.35, math.cos(phase_lag_rad))
         omega_p = 2.0 * math.pi * max(float(drive_cfg.servo_pos_bw_hz), 2.0)
         m_eff = m_ref_1 + m_carriage_per_motor
-        b_em = m_eff * omega_v * phase_margin_scale
-        k_em = m_eff * omega_v * omega_p
+        b_em = m_eff * omega_v
+        k_em = b_em * omega_p
         return k_em, b_em, False
 
     if drive_cfg.drive_type == "closed_loop_stepper":
@@ -510,6 +526,88 @@ def _stepper_em_params(
     b_rot_eff = max(b_rot_raw, b_rot_floor)
     b_em = b_rot_eff / (r_p**2)
     return k_em_stepper, b_em, midband_risk
+
+
+def foc_notch_zetas(cfg: DriveControlConfig) -> tuple[float, float] | None:
+    """`(zeta_zero, zeta_pole)` of the configured `BIQUAD_T` notch, or None when none is set."""
+    if cfg.notch_filter_hz is None or float(cfg.notch_filter_hz) <= 0.0:
+        return None
+    if cfg._use_db_q_notch:
+        zeta_zero, zeta_pole, _ = biquad_notch_params_from_db_q(cfg.notch_depth_db, cfg.notch_q)
+        return float(zeta_zero), float(zeta_pole)
+    return float(cfg.notch_zeta_zero), float(cfg.notch_zeta_pole)
+
+
+def close_foc_servo_loop(
+    a_mech: np.ndarray,
+    n_dof: int,
+    motor_dofs: list[int] | np.ndarray,
+    motor_mass_kg: np.ndarray,
+    k_servo_n_m: np.ndarray,
+    b_servo_ns_m: np.ndarray,
+    t_ref: np.ndarray,
+    omega_c: float,
+    notch: tuple[float, float, float] | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Close a P-position / P-velocity FOC cascade around each motor of an open mechanical model.
+
+    `a_mech` is the `2 n_dof` mechanical state matrix `[q, q']` with no servo spring or damper on the
+    motor DOFs. Each motor `i` (DOF `motor_dofs[i]`, mass `motor_mass_kg[i]`, all in belt
+    coordinates) gets the torque command
+
+        tau_i = k_i (r_i - q_i) - b_i q_i',   r = t_ref @ u,
+
+    the TMC4671 cascade with the position loop's output as the velocity target (`k_i = b_i omega_p`).
+    `tau_i` passes the `BIQUAD_T` torque-target filter when `notch = (omega_n, zeta_zero, zeta_pole)`
+    is given, `H(s) = (s^2 + 2 zeta_zero omega_n s + omega_n^2) / (s^2 + 2 zeta_pole omega_n s +
+    omega_n^2)`, then the current loop, a first-order lag `omega_c / (s + omega_c)`, whose output is the
+    force on the rotor. There is no integrator, as in Kalico's firmware-in-the-loop simulator and on the
+    Follower during AWD sync (its `PID_VELOCITY_I` is zeroed).
+
+    Returns `(A, B)`: states `[q, q', z]`, with 3 controller states per motor with a notch (2 filter, 1
+    current) and 1 without. At DC every filter has unit gain, so the static model, and the DC gain from
+    `u` to any mechanical DOF, are those of the fixed spring `k_i` the old model put on the rotor.
+    """
+    n_mot = len(motor_dofs)
+    n_in = int(t_ref.shape[1])
+    n_z = 3 if notch is not None else 1
+    n_mech = 2 * n_dof
+    n = n_mech + n_z * n_mot
+    a_cl = np.zeros((n, n), dtype=float)
+    a_cl[:n_mech, :n_mech] = a_mech
+    b_cl = np.zeros((n, n_in), dtype=float)
+    for i, dof in enumerate(motor_dofs):
+        dof = int(dof)
+        k_i = float(k_servo_n_m[i])
+        b_i = float(b_servo_ns_m[i])
+        # Torque command as a row over the states, plus its reference input row
+        tau_row = np.zeros(n, dtype=float)
+        tau_row[dof] = -k_i
+        tau_row[n_dof + dof] = -b_i
+        tau_in = k_i * t_ref[i, :]
+        base = n_mech + n_z * i
+        i_cur = base + n_z - 1
+        if notch is not None:
+            omega_n, zeta_zero, zeta_pole = (float(v) for v in notch)
+            w1, w2 = base, base + 1
+            # w1' = w2, w2' = -omega_n^2 w1 - 2 zeta_pole omega_n w2 + tau
+            a_cl[w1, w2] = 1.0
+            a_cl[w2, w1] = -(omega_n**2)
+            a_cl[w2, w2] = -2.0 * zeta_pole * omega_n
+            a_cl[w2, :] += tau_row
+            b_cl[w2, :] += tau_in
+            # Filter output y = tau + 2 (zeta_zero - zeta_pole) omega_n w2
+            y_row = tau_row.copy()
+            y_row[w2] += 2.0 * (zeta_zero - zeta_pole) * omega_n
+            y_in = tau_in
+        else:
+            y_row, y_in = tau_row, tau_in
+        # Current loop: i' = omega_c (y - i); the rotor feels F = i
+        a_cl[i_cur, :] += float(omega_c) * y_row
+        a_cl[i_cur, i_cur] -= float(omega_c)
+        b_cl[i_cur, :] += float(omega_c) * y_in
+        a_cl[n_dof + dof, i_cur] += 1.0 / float(motor_mass_kg[i])
+    return a_cl, b_cl
 
 
 def _eval_mimo_frf(
@@ -691,10 +789,14 @@ def build_coupled_state_space(
     C[0, 0] += c_sx
     C[1, 1] += c_sy
 
-    # Motor electromagnetic stiffness & damping relative to motor housing on frame
-    for i in range(n_mot):
-        K[2 + i, 2 + i] += k_em_arr[i]
-        C[2 + i, 2 + i] += b_em_arr[i]
+    # Motor electromagnetic stiffness & damping relative to motor housing on frame. A FOC servo's
+    # spring and damper are its cascade gains: they act through the current loop (and the notch),
+    # closed around the rotor below (`close_foc_servo_loop`), not as a fixed impedance.
+    servo_loop = cfg.drive_type == "foc_servo"
+    if not servo_loop:
+        for i in range(n_mot):
+            K[2 + i, 2 + i] += k_em_arr[i]
+            C[2 + i, 2 + i] += b_em_arr[i]
 
     # Mode-space torque FF compensates CoreXY branch pulling/pushing asymmetry (~35% cross-coupling reduction)
     k_branches_eff = k_branches.copy()
@@ -742,37 +844,52 @@ def build_coupled_state_space(
         C[2 + n_mot, 2 + n_mot] += 2.0 * IMU_ACTIVE_DAMPING_DELTA_ZETA * (m_cx + m_belt_eff) * omega_sky_x
         C[3 + n_mot, 3 + n_mot] += 2.0 * IMU_ACTIVE_DAMPING_DELTA_ZETA * (m_cy + m_belt_eff) * omega_sky_y
 
-    # Input matrix F_cmd (n_dof x 2): motor command u_cart = [u_x, u_y] -> T_cart @ u_cart
-    F_cmd = np.zeros((n_dof, 2), dtype=float)
-    F_cmd[idx_m, :] = k_em_arr[:, None] * T_cart
-
     M_inv = np.diag(1.0 / np.diag(M))
     A_mech = np.zeros((2 * n_dof, 2 * n_dof), dtype=float)
     A_mech[:n_dof, n_dof:] = np.eye(n_dof, dtype=float)
     A_mech[n_dof:, :n_dof] = -M_inv @ K
     A_mech[n_dof:, n_dof:] = -M_inv @ C
 
-    B_mech = np.zeros((2 * n_dof, 2), dtype=float)
-    B_mech[n_dof:, :] = M_inv @ F_cmd
+    if servo_loop:
+        # TMC4671 cascade closed around each rotor. The BIQUAD_T notch (`cfg.notch_filter_hz`) sits
+        # on the torque target inside the velocity loop, so it moves the closed-loop poles: in
+        # Kalico's firmware-in-the-loop simulator it roughly halved the belt-mode damping (0.13 to
+        # 0.07) and lowered the coupled mode about 7%. It is no prefilter on the position command.
+        zetas = foc_notch_zetas(cfg)
+        notch = (
+            None
+            if zetas is None
+            else (2.0 * math.pi * float(cfg.notch_filter_hz), zetas[0], zetas[1])  # type: ignore[arg-type]
+        )
+        omega_c = 2.0 * math.pi * max(float(cfg.servo_curr_bw_hz), 50.0)
+        A, B = close_foc_servo_loop(
+            A_mech,
+            n_dof,
+            list(range(2, 2 + n_mot)),
+            np.full(n_mot, m_ref_1, dtype=float),
+            k_em_arr,
+            b_em_arr,
+            T_cart,
+            omega_c,
+            notch=notch,
+        )
+    else:
+        # Input matrix F_cmd (n_dof x 2): motor command u_cart = [u_x, u_y] -> T_cart @ u_cart
+        F_cmd = np.zeros((n_dof, 2), dtype=float)
+        F_cmd[idx_m, :] = k_em_arr[:, None] * T_cart
+        A = A_mech
+        B = np.zeros((2 * n_dof, 2), dtype=float)
+        B[n_dof:, :] = M_inv @ F_cmd
 
-    C_mech = np.zeros((2, 2 * n_dof), dtype=float)
-    C_mech[0, 2 + n_mot] = 1.0
-    C_mech[1, 3 + n_mot] = 1.0
-    D_mech = np.zeros((2, 2), dtype=float)
-
-    # The TMC4671 BIQUAD_T notch (`cfg.notch_filter_hz`) is deliberately not in this model. It used
-    # to be cascaded on the position command, which made it a feed-forward prefilter that removed
-    # the resonance from the nozzle response. The real filter sits on the torque target inside the
-    # velocity loop: a loop-stability device. In Kalico's firmware-in-the-loop simulator it gave no
-    # corner-error benefit, roughly halved belt-mode damping (0.13 to 0.07) and lowered the coupled
-    # mode about 7%. This fixed-impedance servo model cannot represent that cost, so the notch has
-    # no effect here; its phase lag is still reported by `biquad_notch_params_from_db_q`.
-    A, B, C_noz, D = A_mech, B_mech, C_mech, D_mech
+    C_noz = np.zeros((2, A.shape[0]), dtype=float)
+    C_noz[0, 2 + n_mot] = 1.0
+    C_noz[1, 3 + n_mot] = 1.0
+    D = np.zeros((2, 2), dtype=float)
 
     # Extract eigenvalues & identify dominant X and Y modes by nozzle receptance residue
-    eigvals, eigvecs = np.linalg.eig(A_mech)
-    v_inv_b = np.linalg.solve(eigvecs, B_mech)
-    c_v = C_mech @ eigvecs
+    eigvals, eigvecs = np.linalg.eig(A)
+    v_inv_b = np.linalg.solve(eigvecs, B)
+    c_v = C_noz @ eigvecs
 
     osc_modes: list[tuple[float, float, float, float]] = []
     for k_idx, lam in enumerate(eigvals):

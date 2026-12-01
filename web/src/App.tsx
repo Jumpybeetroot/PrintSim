@@ -639,8 +639,8 @@ function describeSpecDiff(
     const fmtNotch = (v: number | null) => (v != null && v > 0 ? `${Math.round(v)} Hz` : "Off");
     diffs.push(`Notch Filter: ${fmtNotch(prevNotch)} → ${fmtNotch(nextNotch)}`);
   }
-  const prevVelBw = prev.kinematics.servo_vel_bw_hz ?? 120;
-  const nextVelBw = next.kinematics.servo_vel_bw_hz ?? 120;
+  const prevVelBw = prev.kinematics.servo_vel_bw_hz ?? 450;
+  const nextVelBw = next.kinematics.servo_vel_bw_hz ?? 450;
   if (nextDriveType !== "open_loop_stepper" && Math.round(prevVelBw) !== Math.round(nextVelBw)) {
     diffs.push(`Servo Vel BW: ${Math.round(prevVelBw)} Hz → ${Math.round(nextVelBw)} Hz`);
   }
