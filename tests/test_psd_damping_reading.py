@@ -12,14 +12,17 @@ import math
 import numpy as np
 import pytest
 
+from printsim.fea.klipper_shaper import estimate_shaketune_damping_ratio as shaketune_damping_ratio
 from printsim.fea.psd_damping_reading import (
     SHAKETUNE_WIDTH_RATIO,
     damping_ratio_from_reading,
+    fine_psd_grid_hz,
     klipper_bin_hz,
+    klipper_measured_psd,
     klipper_resonance_psd,
     klipper_window_samples,
     read_damping_ratio,
-    shaketune_damping_ratio,
+    read_psd_damping_ratio,
 )
 
 
@@ -67,6 +70,26 @@ def test_end_of_test_cuts_a_peak_near_it() -> None:
 def test_inverse_round_trips(f0: float, zeta: float, reader: str) -> None:
     reading = read_damping_ratio(f0, zeta, reader)
     assert damping_ratio_from_reading(reading, f0, reader) == pytest.approx(zeta, rel=2e-3)
+
+
+def test_any_predicted_psd_goes_through_the_same_measurement() -> None:
+    """``klipper_measured_psd`` of a one-mode PSD drawn on any grid is ``klipper_resonance_psd``, and a
+    second mode far above the first does not change the first one's reading."""
+    f0, z = 50.0, 0.05
+    coarse = np.arange(1.0, 230.0, 0.05)
+    r = coarse / f0
+    one = coarse * (1.0 + (2 * z * r) ** 2) / ((1.0 - r * r) ** 2 + (2 * z * r) ** 2)
+    b1, p1 = klipper_measured_psd(coarse, one)
+    b2, p2 = klipper_resonance_psd(f0, z)
+    assert np.allclose(b1, b2)
+    assert np.allclose(p1 / p1.max(), p2 / p2.max(), atol=2e-3)
+    fine = fine_psd_grid_hz()
+    r2 = fine / (2.2 * f0)
+    second = 0.2 * fine * (1.0 + (2 * z * r2) ** 2) / ((1.0 - r2 * r2) ** 2 + (2 * z * r2) ** 2)
+    rf = fine / f0
+    base = fine * (1.0 + (2 * z * rf) ** 2) / ((1.0 - rf * rf) ** 2 + (2 * z * rf) ** 2)
+    for reader in ("shaketune", "half_power"):
+        assert read_psd_damping_ratio(fine, base + second, reader) == pytest.approx(read_damping_ratio(f0, z, reader), rel=0.01)
 
 
 def test_readings_rise_monotonically_with_damping() -> None:

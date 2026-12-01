@@ -1,7 +1,7 @@
-"""What a damping ratio read off Klipper's resonance PSD says about the resonance, and its inverse.
+"""What Klipper's resonance PSD makes of a peak: its Welch window, the end of the test, the reader.
 
-A damping ratio printed by Shake&Tune, or read off a SHAPER_CALIBRATE CSV, is not the damping ratio
-of the resonance. Three things sit between them:
+A damping ratio printed by Shake&Tune, or read off a SHAPER_CALIBRATE CSV, is a reading of Klipper's
+PSD, not the damping ratio of the resonance. Three things sit between them:
 
 - **Klipper's PSD window.** ``shaper_calibrate.calc_freq_response`` takes a Welch PSD with a Kaiser
   window (beta 6) over ``M = 2^ceil(log2(0.5 fs))`` samples: 2048 samples, 0.64 s and 1.5625 Hz bins
@@ -10,18 +10,21 @@ of the resonance. Three things sit between them:
 - **The end of the test.** The pulse test stops at ``[resonance_tester] max_freq`` (135 Hz; 10000/75 =
   133.3 Hz in Klipper before 16b4b6b3 of 2024-12-06; Shake&Tune's FREQ_END defaults to it), so the
   upper half of a peak near it is not excited and the peak reads narrow.
-- **The reader.** Shake&Tune's ``compute_mechanical_parameters`` takes the width at ``P_max / sqrt(2)``
-  and turns it into a damping ratio as if it were the half-power width, so on an ideal peak it reads
-  ``sqrt(sqrt(2) - 1) = 0.644`` of the damping ratio. PrintSim's ``estimate_psd_damping_ratio`` (the
-  ``damping_ratio`` of a graph built from a CSV) reads the half-power width.
+- **The reader.** Shake&Tune's ``compute_mechanical_parameters`` (``klipper_shaper.
+  estimate_shaketune_damping_ratio``) takes the width at ``P_max / sqrt(2)``, which on an ideal peak
+  is ``sqrt(sqrt(2) - 1) = 0.644`` of the damping ratio. PrintSim's ``estimate_psd_damping_ratio``
+  (a CSV graph's ``damping_ratio``) reads the half-power width.
 
-``klipper_resonance_psd`` builds the PSD Klipper would record for one base-excited resonance (the
-pulse test's acceleration is proportional to frequency and the PSD is divided by frequency, so the
-recorded shape is ``f |T(f)|^2`` with ``T`` the base-motion transmissibility), and
-``damping_ratio_from_reading`` inverts a reading through it. Checked against a time-domain run of the
-pulse test through Klipper's ``_psd`` in ``tests/test_psd_damping_reading.py``.
+``klipper_measured_psd`` turns any predicted PSD (the synthesized graph PSD, which stands for Klipper's
+``psd_xyz`` divided by frequency) into what Klipper would record: excitation cut at the end of the test,
+convolved with the window's power kernel, sampled on the bins. ``read_psd_damping_ratio`` reads it the
+way a row was read, averaged over where the peak falls on the bin grid. ``klipper_resonance_psd`` is
+the one-mode case (``f |T(f)|^2`` of a base-excited mode: the test's acceleration grows with frequency
+and the PSD is divided by it), and ``damping_ratio_from_reading`` inverts a reading through it.
+Checked against a time-domain run of the pulse test through Klipper's ``_psd`` in
+``tests/test_psd_damping_reading.py``.
 
-Pure NumPy: no SciPy, nothing optional (reachable from the benchmark runner and the CLI).
+Pure NumPy: no SciPy, nothing optional.
 """
 
 from __future__ import annotations
@@ -45,8 +48,7 @@ KLIPPER_TEST_MAX_FREQ_HZ: float = 135.0
 KLIPPER_LEGACY_TEST_MAX_FREQ_HZ: float = 10000.0 / 75.0
 # ADXL345 output data rate Klipper uses (the LIS2DW's 1600 Hz gives the same window length and bins).
 ACCELEROMETER_RATE_HZ: float = 3200.0
-# Shake&Tune reads the peak width at P_max / sqrt(2); on an ideal peak that is this fraction of the
-# half-power width (1 / (1 + x^2) = 1 / sqrt(2) at x = sqrt(sqrt(2) - 1)).
+# On an ideal peak 1 / (1 + x^2) the level 1 / sqrt(2) lies at x = sqrt(sqrt(2) - 1).
 SHAKETUNE_WIDTH_RATIO: float = math.sqrt(math.sqrt(2.0) - 1.0)
 
 DampingReader = Literal["shaketune", "half_power"]
@@ -67,7 +69,7 @@ def klipper_bin_hz(sample_rate_hz: float = ACCELEROMETER_RATE_HZ) -> float:
 
 
 @lru_cache(maxsize=4)
-def _window_power_kernel(sample_rate_hz: float) -> tuple[np.ndarray, np.ndarray]:
+def _window_power_kernel(sample_rate_hz: float) -> np.ndarray:
     """``|W(df)|^2`` of Klipper's Kaiser window on a ``_FINE_STEP_HZ`` grid of offsets, summing to 1."""
     n = klipper_window_samples(sample_rate_hz)
     w = np.kaiser(n, KLIPPER_KAISER_BETA)
@@ -75,7 +77,63 @@ def _window_power_kernel(sample_rate_hz: float) -> tuple[np.ndarray, np.ndarray]
     df = np.arange(-half, half + 1) * _FINE_STEP_HZ
     phase = np.exp(-2j * np.pi * np.outer(df, np.arange(n)) / float(sample_rate_hz))
     k = np.abs(phase @ w) ** 2
-    return df, k / k.sum()
+    return k / k.sum()
+
+
+def fine_psd_grid_hz() -> np.ndarray:
+    """The frequency grid ``klipper_measured_psd`` convolves on (draw a predicted PSD on it to skip
+    the interpolation)."""
+    return np.arange(1.0, KLIPPER_PSD_MAX_FREQ_HZ + 2.0 * _KERNEL_HALF_WIDTH_HZ, _FINE_STEP_HZ)
+
+
+def _convolve_on_fine_grid(true_psd: np.ndarray, sample_rate_hz: float) -> np.ndarray:
+    kernel = _window_power_kernel(float(sample_rate_hz))
+    n_out = true_psd.size + kernel.size - 1
+    n_fft = 1 << (n_out - 1).bit_length()
+    conv = np.fft.irfft(np.fft.rfft(true_psd, n_fft) * np.fft.rfft(kernel, n_fft), n_fft)[:n_out]
+    half = (kernel.size - 1) // 2  # the kernel is symmetric: no flip needed
+    return conv[half : half + true_psd.size]
+
+
+def _windowed_on_fine_grid(
+    freqs_hz: np.ndarray, psd: np.ndarray, test_max_freq_hz: float, sample_rate_hz: float
+) -> np.ndarray:
+    """The predicted PSD on ``fine_psd_grid_hz()``, zero above the end of the test, through the window."""
+    fine = fine_psd_grid_hz()
+    f = np.asarray(freqs_hz, dtype=float)
+    p = np.asarray(psd, dtype=float)
+    if f.size == fine.size and np.allclose(f, fine):
+        true_psd = p.copy()
+    else:
+        true_psd = np.interp(fine, f, p, left=0.0, right=0.0)
+    true_psd[fine > float(test_max_freq_hz)] = 0.0
+    return _convolve_on_fine_grid(true_psd, sample_rate_hz)
+
+
+def _bins(bin_offset_hz: float, sample_rate_hz: float) -> np.ndarray:
+    bin_hz = klipper_bin_hz(sample_rate_hz)
+    k0 = math.ceil((KLIPPER_PSD_MIN_FREQ_HZ - bin_offset_hz) / bin_hz)
+    k1 = math.floor((KLIPPER_PSD_MAX_FREQ_HZ - bin_offset_hz) / bin_hz)
+    return np.arange(k0, k1 + 1) * bin_hz + float(bin_offset_hz)
+
+
+def klipper_measured_psd(
+    freqs_hz: np.ndarray,
+    psd: np.ndarray,
+    *,
+    test_max_freq_hz: float = KLIPPER_TEST_MAX_FREQ_HZ,
+    bin_offset_hz: float = 0.0,
+    sample_rate_hz: float = ACCELEROMETER_RATE_HZ,
+) -> tuple[np.ndarray, np.ndarray]:
+    """``(bins_hz, psd)``: what Klipper records of a predicted (already 1/f-normalised) PSD.
+
+    The predicted PSD is taken as zero outside the given grid and above the end of the test, convolved
+    with the Welch window's power kernel, and sampled on the PSD bins (shifted by ``bin_offset_hz``)
+    between Klipper's ``MIN_FREQ`` and ``MAX_FREQ``. Peak height is arbitrary.
+    """
+    measured = _windowed_on_fine_grid(freqs_hz, psd, test_max_freq_hz, sample_rate_hz)
+    bins = _bins(bin_offset_hz, sample_rate_hz)
+    return bins, np.interp(bins, fine_psd_grid_hz(), measured)
 
 
 def klipper_resonance_psd(
@@ -86,68 +144,48 @@ def klipper_resonance_psd(
     bin_offset_hz: float = 0.0,
     sample_rate_hz: float = ACCELEROMETER_RATE_HZ,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """``(freqs_hz, psd)`` Klipper records for one base-excited resonance, after its 1/f normalisation.
-
-    The recorded shape is ``f |T(f)|^2`` up to the end of the test, convolved with the Welch window's
-    power kernel and sampled on the PSD bins (shifted by ``bin_offset_hz``) between Klipper's
-    ``MIN_FREQ`` and ``MAX_FREQ``. Peak height is arbitrary.
-    """
+    """What Klipper records for one base-excited resonance: ``f |T(f)|^2`` through ``klipper_measured_psd``."""
     f0 = max(float(freq_hz), 1.0)
     z = max(float(damping_ratio), 1e-4)
-    df, kernel = _window_power_kernel(float(sample_rate_hz))
-    lo = 1.0
-    hi = KLIPPER_PSD_MAX_FREQ_HZ + 2.0 * _KERNEL_HALF_WIDTH_HZ
-    fine = np.arange(lo, hi, _FINE_STEP_HZ)
+    fine = fine_psd_grid_hz()
     r = fine / f0
     t2 = (1.0 + (2.0 * z * r) ** 2) / ((1.0 - r * r) ** 2 + (2.0 * z * r) ** 2)
-    true_psd = t2 * fine * (fine <= float(test_max_freq_hz))
-    # linear convolution through the FFT (the kernel is symmetric, so no flip is needed)
-    n_out = fine.size + kernel.size - 1
-    n_fft = 1 << (n_out - 1).bit_length()
-    conv = np.fft.irfft(np.fft.rfft(true_psd, n_fft) * np.fft.rfft(kernel, n_fft), n_fft)[:n_out]
-    half = (kernel.size - 1) // 2
-    measured = conv[half : half + fine.size]
-    bin_hz = klipper_bin_hz(sample_rate_hz)
-    k0 = math.ceil((KLIPPER_PSD_MIN_FREQ_HZ - bin_offset_hz) / bin_hz)
-    k1 = math.floor((KLIPPER_PSD_MAX_FREQ_HZ - bin_offset_hz) / bin_hz)
-    bins = np.arange(k0, k1 + 1) * bin_hz + float(bin_offset_hz)
-    return bins, np.interp(bins, fine, measured)
+    return klipper_measured_psd(
+        fine, t2 * fine, test_max_freq_hz=test_max_freq_hz, bin_offset_hz=bin_offset_hz, sample_rate_hz=sample_rate_hz
+    )
 
 
-def shaketune_damping_ratio(freqs_hz: np.ndarray, psd: np.ndarray) -> float | None:
-    """Shake&Tune ``compute_mechanical_parameters`` (helpers/common_func.py, main): width at
-    ``P_max / sqrt(2)`` with linear interpolation between bins, then
-    ``zeta = sqrt(0.5 - sqrt(1 / (4 + 4 b^2 - b^4)))`` with ``b = width / f_peak``. None where it gives none.
-    """
-    f = np.asarray(freqs_hz, dtype=float)
-    p = np.asarray(psd, dtype=float)
-    i = int(np.argmax(p))
-    fr = float(f[i])
-    half = float(p[i]) / math.sqrt(2.0)
-    below = np.flatnonzero(p[:i] <= half)
-    above = np.flatnonzero(p[i:] <= half)
-    if below.size == 0 or above.size == 0 or fr <= 0.0:
-        return None
-    ib = int(below[-1])
-    ia = int(above[0]) + i
-    f_lo = f[ib] + (half - p[ib]) * (f[ib + 1] - f[ib]) / (p[ib + 1] - p[ib])
-    f_hi = f[ia - 1] + (half - p[ia - 1]) * (f[ia] - f[ia - 1]) / (p[ia] - p[ia - 1])
-    b = (f_hi - f_lo) / fr
-    arg = 4.0 + 4.0 * b * b - b**4
-    if arg <= 0.0:
-        return None
-    inner = 0.5 - math.sqrt(1.0 / arg)
-    return math.sqrt(inner) if inner >= 0.0 else None
+def read_damping_off_psd(reader: str, freqs_hz: np.ndarray, psd: np.ndarray) -> float | None:
+    """Apply ``reader`` (``shaketune`` or ``half_power``) to a PSD as given."""
+    from printsim.fea.klipper_shaper import estimate_psd_damping_ratio, estimate_shaketune_damping_ratio
 
-
-def _read(reader: str, freqs: np.ndarray, psd: np.ndarray) -> float | None:
     if reader == "shaketune":
-        return shaketune_damping_ratio(freqs, psd)
+        return estimate_shaketune_damping_ratio(freqs_hz, psd)
     if reader == "half_power":
-        from printsim.fea.klipper_shaper import estimate_psd_damping_ratio
-
-        return float(estimate_psd_damping_ratio(freqs, psd))
+        return float(estimate_psd_damping_ratio(freqs_hz, psd))
     raise ValueError(f"unknown damping reader {reader!r}; expected one of {DAMPING_READERS}")
+
+
+def read_psd_damping_ratio(
+    freqs_hz: np.ndarray,
+    psd: np.ndarray,
+    reader: DampingReader = "shaketune",
+    *,
+    test_max_freq_hz: float = KLIPPER_TEST_MAX_FREQ_HZ,
+    sample_rate_hz: float = ACCELEROMETER_RATE_HZ,
+) -> float | None:
+    """The damping ratio ``reader`` reads off Klipper's record of a predicted PSD (``klipper_measured_psd``),
+    averaged over where the peak falls on the bin grid (``_BIN_OFFSETS`` places one bin apart)."""
+    fine = fine_psd_grid_hz()
+    measured = _windowed_on_fine_grid(freqs_hz, psd, test_max_freq_hz, sample_rate_hz)
+    bin_hz = klipper_bin_hz(sample_rate_hz)
+    vals = []
+    for j in range(_BIN_OFFSETS):
+        bins = _bins(j * bin_hz / _BIN_OFFSETS, sample_rate_hz)
+        v = read_damping_off_psd(reader, bins, np.interp(bins, fine, measured))
+        if v is not None:
+            vals.append(v)
+    return float(np.mean(vals)) if vals else None
 
 
 def read_damping_ratio(
@@ -158,24 +196,14 @@ def read_damping_ratio(
     test_max_freq_hz: float = KLIPPER_TEST_MAX_FREQ_HZ,
     sample_rate_hz: float = ACCELEROMETER_RATE_HZ,
 ) -> float | None:
-    """The damping ratio ``reader`` reads off Klipper's PSD of a resonance of ``damping_ratio``.
-
-    Averaged over where the peak falls on the bin grid (``_BIN_OFFSETS`` places one bin apart).
-    """
-    bin_hz = klipper_bin_hz(sample_rate_hz)
-    vals = []
-    for j in range(_BIN_OFFSETS):
-        freqs, psd = klipper_resonance_psd(
-            freq_hz,
-            damping_ratio,
-            test_max_freq_hz=test_max_freq_hz,
-            bin_offset_hz=j * bin_hz / _BIN_OFFSETS,
-            sample_rate_hz=sample_rate_hz,
-        )
-        v = _read(reader, freqs, psd)
-        if v is not None:
-            vals.append(v)
-    return float(np.mean(vals)) if vals else None
+    """The damping ratio ``reader`` reads off Klipper's PSD of one resonance of ``damping_ratio``."""
+    fine = fine_psd_grid_hz()
+    r = fine / max(float(freq_hz), 1.0)
+    z = max(float(damping_ratio), 1e-4)
+    t2 = (1.0 + (2.0 * z * r) ** 2) / ((1.0 - r * r) ** 2 + (2.0 * z * r) ** 2)
+    return read_psd_damping_ratio(
+        fine, t2 * fine, reader, test_max_freq_hz=test_max_freq_hz, sample_rate_hz=sample_rate_hz
+    )
 
 
 def damping_ratio_from_reading(
@@ -197,15 +225,13 @@ def damping_ratio_from_reading(
     above about 0.22, so readings at those limits give None.
     """
     target = float(reading)
-    bounds = (max(float(bounds[0]), klipper_bin_hz(sample_rate_hz) / (2.0 * max(float(freq_hz), 1.0))), bounds[1])
+    lo_z = max(float(bounds[0]), klipper_bin_hz(sample_rate_hz) / (2.0 * max(float(freq_hz), 1.0)))
 
     def g(z: float) -> float:
-        v = read_damping_ratio(
-            freq_hz, z, reader, test_max_freq_hz=test_max_freq_hz, sample_rate_hz=sample_rate_hz
-        )
+        v = read_damping_ratio(freq_hz, z, reader, test_max_freq_hz=test_max_freq_hz, sample_rate_hz=sample_rate_hz)
         return (math.inf if v is None else v) - target
 
-    lo, hi = math.log(bounds[0]), math.log(bounds[1])
+    lo, hi = math.log(lo_z), math.log(float(bounds[1]))
     if g(math.exp(lo)) > 0.0 or g(math.exp(hi)) < 0.0:
         return None
     for _ in range(26):
@@ -224,9 +250,12 @@ __all__ = [
     "KLIPPER_TEST_MAX_FREQ_HZ",
     "SHAKETUNE_WIDTH_RATIO",
     "damping_ratio_from_reading",
+    "fine_psd_grid_hz",
     "klipper_bin_hz",
+    "klipper_measured_psd",
     "klipper_resonance_psd",
     "klipper_window_samples",
+    "read_damping_off_psd",
     "read_damping_ratio",
-    "shaketune_damping_ratio",
+    "read_psd_damping_ratio",
 ]

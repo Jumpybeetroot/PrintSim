@@ -201,8 +201,12 @@ def test_kalico_ei_shapers_are_damping_corrected_versions_of_klippers() -> None:
         assert float(estimate_shaper(kalico_shaper_pulses("EI", 50.0, dr), f, dr)[0]) == pytest.approx(0.05, abs=0.003)
         assert float(estimate_shaper(kalico_shaper_pulses("2HUMP_EI", 50.0, dr), f, dr)[0]) < 0.005
     assert float(estimate_shaper(get_shaper_pulses("EI", 50.0, 0.1), f, 0.1)[0]) == pytest.approx(0.0355, abs=0.001)
-    # The other shapers are the same in both firmwares
-    for name in ("ZV", "MZV", "ZVD", "3HUMP_EI", "KALICO_SMOOTH_MZV"):
+    # The other shapers are the same in both firmwares; EI-family pulses are Klipper's own polynomials
+    for name in ("ZV", "MZV", "ZVD", "KALICO_SMOOTH_MZV"):
         a, t = kalico_shaper_pulses(name, 63.7, 0.1)
         b, u = get_shaper_pulses(name, 63.7, 0.1)
+        assert np.array_equal(a, b) and np.array_equal(t, u)
+    for name in ("EI", "2HUMP_EI", "3HUMP_EI"):
+        a, t = kalico_shaper_pulses(name, 63.7, 0.1)
+        b, u = get_shaper_pulses(name, 63.7, 0.1, ei_defs="polynomial")
         assert np.array_equal(a, b) and np.array_equal(t, u)

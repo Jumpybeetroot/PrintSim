@@ -40,20 +40,29 @@
 #           Shake&Tune graph that is the firmware's line, not Shake&Tune's own: "performance" /
 #           "best" up to v3, "low vibrations" or the only line in v4, "For low vibrations" /
 #           "Best shaper" from v5. A SAVE_CONFIG block holds SHAPER_CALIBRATE's recommendation.
-#   x_peak_hz / x_damping_ratio: raw PSD peak (or Shake&Tune w0) and its damping ratio, as printed or
-#           read. Shake&Tune reads the width at P_max / sqrt(2), not the half-power P_max / 2, so its
-#           value is about 0.64 of the half-power one (compute_mechanical_parameters); record it as
-#           printed. A value read off a CSV is PrintSim's half-power reading
-#           (measured_shaper_graph(load_shaper_fit_psd(csv)).damping_ratio).
-#   x_damping_reader: optional shaketune | half_power (default: shaketune on a Shake&Tune row, else
-#           half_power). The runner maps the reading back through Klipper's PSD window, the end of the
-#           test and the reader (fea/psd_damping_reading.py) before comparing it with PrintSim's peak.
+#   x_peak_hz / x_damping_ratio: raw PSD peak (or Shake&Tune w0) and its damping ratio. Shake&Tune reads
+#           the width at P_max / sqrt(2), not the half-power P_max / 2, so its damping ratio is about
+#           0.64 of the half-power value (compute_mechanical_parameters); record it as printed.
+#   damping_estimator (one per row): how x_/y_damping_ratio were read, so the benchmark reads
+#           PrintSim's predicted PSD the same way: `shaketune` (default on Shake&Tune rows) or
+#           `half_power` (default otherwise: the peak/2 band, as `printsim calibrate-adxl` reports it
+#           from a raw CSV). PrintSim's PSD goes through Klipper's Welch window and the end of the
+#           test before it is read (fea/psd_damping_reading.py). Damping is shown, never gated.
 #
 # firmware: {name: klipper|kalico, run_date: YYYY-MM-DD, version: optional,
 #            pick_rule: optional pre_2025_10|post_2025_10 (Klipper) or pre_2026_11 (Kalico),
 #            max_shaper_freq_hz: optional (150), max_smoothing_mm: optional,
+#            shaper_ei_defs: optional closed_form|polynomial_missing_comma|polynomial,
 #            test_max_freq_hz: optional ([resonance_tester] max_freq or FREQ_END of the run; default
 #            135, or 133.3 for Klipper before 2024-12-06), tool: optional shaketune}
+#   EI / 2HUMP_EI / 3HUMP_EI have three definitions (kinematics.shaper_ei_defs): the closed forms
+#   (Klipper before 2025-09-22, Kalico before 2026-11-02), damping polynomials with 3HUMP_EI's
+#   missing comma (Klipper to 2026-03-31, Kalico to 2026-11-18), then fixed. The run date picks them
+#   unless the row is on an old pick rule past its change date (an older build: keeps the rule's own).
+#   Set shaper_ei_defs when the run's own fits show it. On a single main peak the fit / MZV ratio is
+#   EI 1.19-1.20, 2HUMP_EI 1.48-1.51, 3HUMP_EI 1.78-1.82 with the closed forms and EI 1.20-1.23,
+#   2HUMP_EI 1.54-1.58, 3HUMP_EI 1.93-1.96 (missing comma) or 1.97-1.99 (fixed) with the polynomials
+#   (Klipper's own fit_shaper on clean and wide peaks).
 #   Klipper changed how it fits and picks shapers on 2025-11-21 (commit c339bb0c, on master). Kalico
 #   (bleeding-edge-v2) added its smoothers and its own score on 2026-11-02; before that it ran
 #   Klipper's legacy calibration, so an earlier Kalico run is evaluated as legacy Klipper. A row whose
@@ -147,6 +156,11 @@ machines:
       y_freq_hz: 34.4
       y_shaper: MZV
       y_max_accel_mm_s2: 3470
+      # damping_ratio_x / _y the owner typed into printer.cfg in msg 1547986648057516052, next to
+      # the Shake&Tune graphs of this run (inputshaper_20260911_064005_axis_X/Y.png); the graph
+      # legend itself was not read, and that cfg's MZV values are 54.8 / 34.2 Hz.
+      x_damping_ratio: 0.068
+      y_damping_ratio: 0.175
     source: "VORONDesign Discord #resonance (jeff.k, 2026-10-20; 20261126_adxl_benchmarks.json)"
     notes: "Same machine as jeffk_hot at 26 C cold chamber, 1.4 lb PFMakes (~6.2 N)."
 
@@ -163,14 +177,17 @@ machines:
     measured:
       x_freq_hz: 50.3
       x_shaper: RAW
-      x_peak_hz: 50.3
-      # Half-power reading of the X CSV's psd_xyz. Not recorded for Y: the Y graph also carries the X
-      # mode near 51 Hz, almost as tall as the Y peak, which fills in the upper half-power crossing.
-      x_damping_ratio: 0.122
-      x_damping_reader: half_power
       y_freq_hz: 36.9
       y_shaper: RAW
       y_range_hz: [36.1, 37.7]
+      # Peak and half-power damping of the shaper-fit PSD of the same CSVs (psd_xyz / f, 1.6 Hz
+      # bins), as `printsim calibrate-adxl` reports them; Shake&Tune's reading of the same PSD
+      # would print 0.085 / 0.072.
+      damping_estimator: half_power
+      x_peak_hz: 50.3
+      x_damping_ratio: 0.122
+      y_peak_hz: 37.7
+      y_damping_ratio: 0.129
     source: "VORONDesign Discord (AchillesUltimate, raw CSVs in data/touchstones/adxl_csvs/)"
     notes: "Formbot Trident R2 300 + Voron Tap, EBBCan ADXL345 raw PSD peaks."
 
@@ -504,6 +521,7 @@ machines:
     evidence: discord_report
     firmware:
       run_date: 2025-10-04  # firmware not stated (capture 1574820238397153381)
+      shaper_ei_defs: closed_form  # the owner's 2WD run on 2026-05-25 still fits the closed forms (monolith_zero_m0_2wd_zruncho), so this earlier build did too
     architecture: corexy
     base_preset: monolith_zero_m0.yaml
     overrides:
@@ -528,6 +546,7 @@ machines:
     evidence: klipper_graph  # calibrate_shaper.py graphs calibrate_x/y_2026-05-25-m0-2wd-omc-2504-monolith-pf3_3_3A.png, msg 1574820238397153381
     firmware:
       run_date: 2026-05-25  # raw_data_x_20260525_183453.csv / raw_data_y_20260525_183647.csv in the graph titles; firmware not stated
+      shaper_ei_defs: closed_form  # fits / MZV: X EI 1.201, 2HUMP_EI 1.502, 3HUMP_EI 1.809; Y 1.194, 1.485, 1.781 (closed forms; the polynomials give >= 1.203, 1.544, 1.93): a build before 2025-09-22
     architecture: corexy
     base_preset: monolith_zero_m0.yaml
     overrides:
@@ -790,6 +809,13 @@ machines:
       y_freq_hz: 62.2
       y_shaper: MZV
       y_max_accel_mm_s2: 11300
+      # Klippain (Shake&Tune) w0 / zeta from docs/monolith_discord_benchmarks.md, whose MZV values
+      # equal this row's; the thread is not in the local archive, so not re-read from the post.
+      damping_estimator: shaketune
+      x_peak_hz: 84.2
+      x_damping_ratio: 0.034
+      y_peak_hz: 61.2
+      y_damping_ratio: 0.044
     source: "Monolith Discord #user-projects Carbonara thread (HVFDesigns, 2026-09-06)"
     notes: "Controlled before-swap baseline on Siboor CoreXY with 2020 aluminum X-beam + milled joints."
 
@@ -813,6 +839,12 @@ machines:
       y_freq_hz: 65.0
       y_shaper: MZV
       y_max_accel_mm_s2: 12360
+      # Klippain (Shake&Tune) w0 / zeta from docs/monolith_discord_benchmarks.md (see the baseline row)
+      damping_estimator: shaketune
+      x_peak_hz: 88.8
+      x_damping_ratio: 0.041
+      y_peak_hz: 65.8
+      y_damping_ratio: 0.063
     source: "Monolith Discord #user-projects Carbonara thread (HVFDesigns, 2026-09-08)"
     notes: "Exact same Siboor CoreXY after swapping 2020 Al X-beam to Carbonara CF X-beam."
 
@@ -822,6 +854,7 @@ machines:
     evidence: shaketune_graph  # inputshaper_20261027_195508_axis_X/Y.png, msgs 1564720443859144745 / 1564720500217872434
     firmware:
       run_date: 2026-10-27  # graph headers 10/27/26 19:55:08 (X) / 19:58:15 (Y), posted 2026-10-27; firmware not stated
+      shaper_ei_defs: polynomial  # Y fits / MZV: EI 1.228, 2HUMP_EI 1.584, 3HUMP_EI 1.982 (fixed polynomial 3HUMP_EI 1.97-1.99; missing comma 1.93-1.96; closed forms 1.20, 1.50, 1.80)
       tool: shaketune  # v6.0.0 (graph corner)
     architecture: corexy
     base_preset: corexy_voron_style.yaml
@@ -1348,6 +1381,7 @@ machines:
     evidence: klipper_graph
     firmware:
       run_date: 2026-08-05  # firmware (Klipper or Kalico) not stated
+      shaper_ei_defs: closed_form  # Y EI / MZV 141.2 / 118.4 = 1.193 (closed forms 1.194-1.203; the polynomial EI >= 1.203): a build before 2025-09-22
     architecture: corexy
     base_preset: cw_fixed_gantry_300.yaml
     overrides:
@@ -1383,6 +1417,7 @@ machines:
     evidence: klipper_graph
     firmware:
       run_date: 2026-08-05  # firmware (Klipper or Kalico) not stated
+      shaper_ei_defs: closed_form  # Y EI / MZV 148.0 / 123.8 = 1.195 (closed forms 1.194-1.203; the polynomial EI >= 1.203): a build before 2025-09-22
     architecture: corexy
     base_preset: cw_fixed_gantry_300.yaml
     overrides:
@@ -1418,6 +1453,7 @@ machines:
     evidence: klipper_graph
     firmware:
       run_date: 2026-08-05  # firmware (Klipper or Kalico) not stated
+      shaper_ei_defs: closed_form  # Y EI / MZV 136.8 / 114.6 = 1.194 (closed forms 1.194-1.203; the polynomial EI >= 1.203): a build before 2025-09-22
     architecture: corexy
     base_preset: cw_fixed_gantry_300.yaml
     overrides:

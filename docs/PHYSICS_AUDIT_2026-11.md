@@ -826,6 +826,12 @@ brackets, and what the composite score and Pareto objectives actually measure.
   1e-12, classic fits within 0.18 Hz and 0.01 pp. Shaper-type agreement with 74 measured axes went from 36 to 63, with
   matched-type MAPE unchanged. ZVD is still left out of the automatic list, as Klipper's
   `AUTOTUNE_SHAPERS` does. `docs/physics/02_modal_adjoint_shaper.md` §4.4.
+- **Update 2026-11-30 (EI family):** Klipper redefined EI, 2HUMP_EI and 3HUMP_EI as damping-polynomial
+  fits on 2025-09-22 (5da026a337; a missing comma in 3HUMP_EI's table until 0d1445a723, 2026-03-31),
+  so the `klipper` rule's closed-form fits were 4.4 / 12.1 / 17.1 Hz off Klipper's own code. They now
+  follow `kinematics.shaper_ei_defs` (`auto`: polynomials under `klipper` and `kalico`, closed forms
+  under `klipper_legacy`). Checked against four Klipper builds and two Kalico builds: every EI-family
+  fit within PrintSim's 0.25 Hz grid, and exact with `max_smoothing`.
 
 ### B-18 — Synthetic PSD secondary-mode weighting
 - **Where:** `src/printsim/fea/klipper_shaper.py:481-485`
@@ -980,10 +986,12 @@ brackets, and what the composite score and Pareto objectives actually measure.
 - **Evidence:** REPRODUCED. Measured damping ratios are mapped back through the measurement that printed them:
   Klipper's Kaiser-window Welch PSD, the end of the pulse test, and Shake&Tune's $P_{\max}/\sqrt2$ reader or
   PrintSim's half-power reader (`fea/psd_damping_reading.py`, checked against a time-domain run of the pulse
-  test). The result is now reported by `printsim shaper-benchmark` (`measured_<axis>_damping_ratio`,
-  summary `damping`).
+  test). `printsim shaper-benchmark` puts PrintSim's predicted PSD through the same window and test end
+  before reading it (`predicted_damping_as_measured`, summary `damping`: over 21 axes MAPE 37.6 → 28.9 %,
+  bias −35.5 → −24.6 %) and maps both sides back to the resonance (`<..>_damping_ratio_true`).
 - **Found:**
-  - Over 14 axes the measured mean is 0.075 and PrintSim's 0.052 (MAPE 28 %, signed −22 %).
+  - Mapped back, over the 14 Shake&Tune and Achilles X axes the measured mean is 0.075 and PrintSim's
+    0.052; over all 20 invertible axes 0.077 against 0.049.
   - The stock Voron 2.4 and Trident builds at about 9 N on 6 mm belts are wider on 10 of 11 axes, by up to
     2.8× (bsmt Y 0.136 against 0.049), worst on Y. Nef (56.7 N) and Tridentbert (17.8 N recorded) match or
     sit below PrintSim.
