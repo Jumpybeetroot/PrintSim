@@ -492,7 +492,8 @@ only. The belt's dynamic ratio therefore rests on the controlled measurements in
 
 - Wickert, J. A. & Mote, C. D. (1990), "Classical Vibration Analysis of Axially Moving Continua," *ASME J. Appl. Mech.*, 57(3), 738–744 (moving-string natural frequencies).
 - Kong, L. & Parker, R. G. (2004), "Coupled Belt-Pulley Vibration in Serpentine Drives With Belt Bending Stiffness," *ASME J. Appl. Mech.*, 71(1), 109–119.
-- Ntarladima, K., Pieber, M. & Gerstmayr, J. (2023), *Nonlinear Dynamics*, 111, 20643–20660 (ANCF belt–sheave contact with friction; the Exudyn belt-drive work behind `scripts/crosscheck_belt_sim_exudyn.py`).
+- Ntarladima, K., Pieber, M. & Gerstmayr, J. (2023), "A model for contact and friction between beams under large deformation and sheaves," *Nonlinear Dynamics*, 111(22), 20643–20660 (the Exudyn belt-drive work behind `scripts/crosscheck_belt_sim_exudyn.py`).
+- PrintDB `references/dynamics/axially-moving-belt-span-flapping` and `references/dynamics/ancf-belt-sheave-contact-crosscheck` (the §4.6 flapping model, its checks and the Exudyn cross-check).
 - Barry Controls, isolator selection guide (damping ratios; coupled sway/rock modes).
 - Mason UK AB104 (natural frequency from static deflection, dynamic/static ratio).
 - Sorbothane data sheet 101 (tan δ and dynamic modulus by durometer).
