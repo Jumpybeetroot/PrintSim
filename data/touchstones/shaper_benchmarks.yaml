@@ -711,7 +711,7 @@ machines:
       name: klipper  # 'using klipper shaper rather than shaketune' (msg 1358390985343766608)
       run_date: 2025-04-06  # calibration_data_20250406
     architecture: corexy
-    base_preset: doomcube_4040.yaml
+    base_preset: doomcube_4040.yaml  # ASSUMED from it, unsourced: toolhead (A4T + Beacon, 298 g), motors (LDO 2804AH, 48 V), frame size (500 mm cube)
     overrides:
       frame:
         # Shaper graph (nitehawkadxl.png) was measured 2025-04-06, 2 months BEFORE 4 mm Al panels (2025-06-05)
@@ -725,7 +725,7 @@ machines:
         x_beam_profile: extrusion_2020
         x_beam_material: aluminum_6063_t5
         belt:
-          pretension_n: 35.0
+          pretension_n: 35.0  # ASSUMED, unsourced: not in the source post or build thread
     measured:
       x_freq_hz: 100.4
       x_shaper: MZV  # compared on the MZV fit, as before; Klipper recommended ZV
@@ -748,7 +748,22 @@ machines:
         3HUMP_EI: {freq_hz: 118.8, vibrations_pct: 0.0, smoothing: 0.06, max_accel_mm_s2: 10300}
       y_max_accel_mm_s2: 13200
     source: "Monolith Discord #Onewaynes Doomish 9mm AWD Trident (onewayne, 2025-04-06, msg 1358390985343766608)"
-    notes: "4040+2020 Doomish Trident, printed Monolith AWD 9 mm, 2020 X-beam; Klipper calibration_data 2025-04-06 (2 months before 4 mm Al panels added 2025-06-05), processed with calibrate_shaper.py on the owner's PC: Klipper recommended ZV on both axes (X ZV 96.6 Hz, MZV 100.4; Y ZV 65.0 Hz, MZV 67.0), read from the graph legends 2026-11-30. The row keeps comparing the MZV fits."
+    notes: >-
+      4040+2020 Doomish Trident, printed Monolith AWD 9 mm, 2020 X-beam; Klipper calibration_data 2025-04-06
+      (2 months before 4 mm Al panels added 2025-06-05), processed with calibrate_shaper.py on the owner's PC:
+      Klipper recommended ZV on both axes (X ZV 96.6 Hz, MZV 100.4; Y ZV 65.0 Hz, MZV 67.0), read from the graph
+      legends 2026-11-30. The row keeps comparing the MZV fits. Sourced hardware: only "printed Monolith AWD 9 mm,
+      2020 X-beam" (msg 1358390985343766608 and the build thread "Onewaynes Doomish 9mm AWD Trident", thread
+      1356887944287486092). UNSOURCED, inherited from doomcube_4040.yaml: the toolhead (A4T + Beacon, 298 g; he
+      later says he had "been using the sherpas exclusively for a few years", msg 1539076401385447547, so the
+      April 2025 toolhead was likely Sherpa-Mini-based), the 35 N belt tension, the motors (LDO 42STH48-2804AH at
+      48 V) and the 500 mm frame. Since 2026-12-01 the gantry is the real printed Monolith CAD
+      (monolith_printed_awd); before, an LDO CNC block at ABS modulus (about 5x too soft) made the row match.
+      OPEN: X +14.8 / Y +22.4 % over-predicted; the toolhead and tension above move it several to ten points
+      (StealthBurner +12.4 / +12.0 %, 20 N belts +11.2 / +17.0 %), not all of it. Measured onewayne / Hanarius
+      ratios are 1.16 (X) / 1.18 (Y) against predicted 1.27 / 1.37: the model gives this unpanelled 500 mm,
+      2020-top, 2020-X-beam machine more of the AWD / 9 mm gain than it measured, which points at frame or
+      X-beam compliance the model lacks.
 
   - id: dderg_vt300_awd_12mm
     name: dderg VT 300 AWD (4040, 12mm, K3Z SLM)
