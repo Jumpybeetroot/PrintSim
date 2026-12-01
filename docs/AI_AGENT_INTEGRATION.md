@@ -409,7 +409,9 @@ uv run printsim cad parts toolheads/my_toolhead --json
 #     if overall MAPE rose > 0.3 pp, a controlled sweep stopped matching direction, or the gold-standard
 #     machines' MAPE rose > 0.3 pp). The JSON also scores the shaper type: `summary.type_agreement`
 #     (recorded recommendations, by firmware rule) and `summary.type_agreement_all_rows` (every named
-#     axis, under each row's own rule and under each rule). Neither is gated.
+#     axis, under each row's own rule and under each rule), and `summary.damping` compares PrintSim's
+#     drive-peak damping with every recorded damping ratio after mapping it back through Klipper's
+#     PSD window, the end of the test and the reader (`fea/psd_damping_reading.py`). None is gated.
 uv run printsim shaper-benchmark --compare data/touchstones/shaper_baseline.json --max-regression-pp 0.3
 
 # 2g. Adding real-machine shaper data: paste the owner's SHAPER_CALIBRATE console text or graph legend

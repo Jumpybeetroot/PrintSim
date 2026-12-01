@@ -557,11 +557,77 @@ The eight pre-change axes that still miss:
 - One ratio and height for every machine. The real content varies: Annex K3 Y has none, and Achilles Y has a 75 % pitch mode.
 - Above a main frequency of about 157 Hz the mode leaves the band, as real content above 200 Hz leaves Klipper's fit.
 - On simulated graphs MZV and the EIs still leave almost nothing. richardjm's X legend shows 0.9–2.7 % for them, so broadband content is still missing.
-- Measured peaks are also wider than PrintSim's. The corrected Shake&Tune damping ratios on the benchmark rows run 0.048–0.121, and the CSVs 0.055–0.129, where PrintSim's drive peaks sit at 0.038–0.059. Widening PrintSim's primary instead of adding the mode did worse: 22 of 34 at 1.3× the damping, 28 at 1.6× with MAPE 8.43 %. Both together reach 31 of 34 at 1.3×, with MAPE 8.26 %. The drive damping model (`fea/modal_damping.py`) is not changed here.
+- Measured peaks are also wider than PrintSim's on low-tension machines (below). Widening PrintSim's primary instead of adding the mode did worse: 22 of 34 at 1.3× the damping, 28 at 1.6× with MAPE 8.43 %. The drive damping model (`fea/modal_damping.py`) is not changed.
 - ZV fits move up 1.3–1.8 % (ZV slides toward the mode to leave less of it). Over the 16 measured ZV fits the mean error goes from −3.0 % to −1.5 %. On CloakedWayne's run-current sweep the 1.0 A / 2.5 A ratio moves from 0.863 to 0.857 against a measured 0.882 (`tests/test_belt_identification.py`).
 - Cost: about 3 ms more per calibrated axis, because readiness now runs its what-if refits on graphs that used to be ZV-ready. `evaluate_printer` takes about 8 % longer.
 
 This closes most of the shaper-type gap in audit B-18. The secondary weights themselves ($0.45\,p^2$, the 1.75× roll-off) are still the heuristic B-18 describes.
+
+**Drive-peak damping against measured peaks** (`fea/psd_damping_reading.py`, 2026-11-30; audit B-25). A damping ratio printed by Shake&Tune or read off a CSV is a reading of Klipper's PSD, not the damping ratio of the resonance. Three things sit between them:
+- Klipper's Welch window: Kaiser β 6 over 2048 samples at 3200 Hz, which is 0.64 s and 1.5625 Hz bins (`shaper_calibrate.calc_freq_response`). It widens a low-frequency peak.
+- The end of the pulse test: `[resonance_tester] max_freq`, 135 Hz. It was 10000/75 = 133.3 Hz in Klipper before 16b4b6b3 (2024-12-06). Kalico main uses 135 Hz, and Shake&Tune's `FREQ_END` defaults to it. The upper half of a peak near the end is not excited.
+- The reader. Shake&Tune's `compute_mechanical_parameters` takes the width at $P_{\max}/\sqrt{2}$ and converts it as if it were the half-power width, which is $\sqrt{\sqrt2 - 1} = 0.644$ of the damping ratio on an ideal peak. `estimate_psd_damping_ratio` (a CSV graph's `damping_ratio`) reads the half-power width, clamped to 0.02–0.25.
+
+`klipper_resonance_psd` builds the PSD Klipper records for one base-excited mode: $f\,|T(f)|^2$ up to the end of the test, convolved with the window's power kernel and sampled on the bins. `damping_ratio_from_reading` inverts a reading through it, averaged over where the peak falls on the bin grid. The PSD agrees to within 4 % with a time-domain run of the pulse test through Klipper's `_psd` (`tests/test_psd_damping_reading.py`).
+
+| Peak (Hz) | Shake&Tune reads, true 0.05 / 0.08 | Half power reads, true 0.05 / 0.08 |
+| ---: | :---: | :---: |
+| 30 | 0.049 / 0.064 | 0.067 / 0.093 |
+| 40 | 0.043 / 0.059 | 0.061 / 0.088 |
+| 60 | 0.038 / 0.055 | 0.056 / 0.084 |
+| 80 | 0.036 / 0.054 | 0.054 / 0.083 |
+| 120 | 0.034 / 0.052 | 0.052 / 0.081 |
+
+So dividing a Shake&Tune value by 0.644 is right only for wide, fast peaks. At 40 Hz a reading of 0.043 means 0.050, not 0.067.
+
+`printsim shaper-benchmark` now reports, per axis with a recorded `<axis>_damping_ratio`:
+- `measured_<axis>_damping_ratio`, the reading mapped back;
+- `predicted_<axis>_damping_ratio`, the `psd_damping_ratio` of PrintSim's drive peak;
+- summary `damping`.
+
+An axis whose peak lies within 10 % of the end of the test is skipped unless the row records `firmware.test_max_freq_hz`: Nef X at 127 Hz, and Tridentbert X at 134–141 Hz, whose graphs need a test past 135 Hz but whose rows record no `FREQ_END`. On main at 540b1df that leaves 14 axes, all at their row's recorded tension:
+
+| Row | Axis | Peak (Hz) | Pretension (N) | Reading | Measured ζ | PrintSim ζ |
+| :--- | :---: | ---: | ---: | :--- | ---: | ---: |
+| bsmt V2.4 350, StealthBurner + cable chains | Y | 36.0 | 8.6 | S&T 0.093 | 0.136 | 0.049 |
+| bsmt V2.4 350, XOL + umbilical | Y | 37.9 | 8.6 | S&T 0.061 | 0.081 | 0.049 |
+| TurtDev V2.4 300 | Y | 39.0 | 9 | S&T 0.048 | 0.058 | 0.048 |
+| yami_sam V2.4 300 | Y | 43.8 | 9.8 | S&T 0.074 | 0.107 | 0.050 |
+| richardjm V2.4 250 | Y | 46.4 | 9 | S&T 0.051 | 0.069 | 0.049 |
+| bsmt V2.4 350, StealthBurner + cable chains | X | 50.1 | 8.6 | S&T 0.050 | 0.068 | 0.054 |
+| Achilles Trident R2 300 (CSV) | X | 50.3 | 9 | half power 0.122 | 0.118 | 0.053 |
+| TurtDev V2.4 300 | X | 52.2 | 9 | S&T 0.069 | 0.102 | 0.053 |
+| bsmt V2.4 350, XOL + umbilical | X | 55.3 | 8.6 | S&T 0.046 | 0.063 | 0.058 |
+| richardjm V2.4 250 | X | 64.9 | 9 | S&T 0.044 | 0.062 | 0.056 |
+| yami_sam V2.4 300 | X | 81.0 | 9.8 | S&T 0.036 | 0.051 | 0.058 |
+| Tridentbert Trident 300 AWD, Nov | Y | 81.6 | 17.8 | S&T 0.033 | 0.046 | 0.053 |
+| Nef Trident 250 AWD | Y | 85.3 | 56.7 | S&T 0.031 | 0.043 | 0.041 |
+| Tridentbert Trident 300 AWD, Oct | Y | 86.4 | 17.8 | S&T 0.032 | 0.044 | 0.052 |
+
+Over the 14 axes the measured mean is 0.075 and PrintSim's 0.052 (MAPE 28 %, signed −22 %). The gap is not uniform. The stock Voron 2.4 and Trident builds at about 9 N on 6 mm belts are wider than PrintSim on 10 of 11 axes, by up to 2.8×, worst on Y. The higher-tension machines match or sit below PrintSim: Nef at 56.7 N, and Tridentbert, whose 17.8 N is one reading on a Monolith kit whose owners typically run 35–70 N. Achilles Y is not recorded: its graph also carries the X mode near 51 Hz, almost as tall. A two-mode fit through the window puts its own peak at 0.081.
+
+PrintSim's drive damping barely moves with tension. On richardjm's Y it is 0.057 / 0.049 / 0.047 / 0.046 / 0.045 at 5 / 9 / 18 / 36 / 72 N. Every same-machine tension sweep in the evidence falls with tension:
+- LH (Klipper `#input-shaper`, X axis): ZV leaves 5.1 → 4.5 → 3.5 % from "much looser" to "tight", and the peak sharpens.
+- CloakedWayne's 12 mm GT3, 89 → 200 N: ZV leaves 1.3 → 0.9 %.
+- Eddie the Engineer's 250 mm CoreXY: ζ about 0.30 → 0.15 over seven tensioner steps (a video summary).
+
+bsmt's own A/B, on the same belts, moved Y 0.136 → 0.081 and X 0.068 → 0.063 when cable chains and a StealthBurner gave way to an umbilical and an XOL.
+
+Checked and ruled out:
+- **Motor term** (assumed 0.05). It correlates negatively with the excess (−0.50 over the 14 axes), and it is 7.5–11 % of the drive compliance on the wide axes.
+- **Rail Coulomb friction.** The exact describing-function response of a viscous plus Coulomb mode is narrower than its resonance linearization $\zeta_v/(1-\beta)$: 0.67× at β = 0.6. So `coulomb_friction_damping_ratio` already overstates width.
+- **Belt slack and the transverse span.** The full time-domain belt ODE (`simulate_swept_sine_time_domain`, 1 Hz/s) on bsmt's Y reads 0.068 at half power on Klipper's PSD, and 0.065 without the transverse span. Its lowest span tension is 1.4 N: no slack. The model's own belt nonlinearity does not make a 0.14 peak.
+- **The test's excitation.** Klipper 16b4b6b3 moved `accel_per_hz` 75 → 60 and added a 400 mm/s², 1.2 s sweep, while `coulomb_friction_damping_ratio` still assumes 75 without a sweep. The two changes nearly cancel (±0.003 in ζ) and change no score, so they are left as is.
+- **The cited belt-span damping.** The only measured longitudinal damping of a belt span is on automotive belts at 185–309 N and 28–34 Hz:
+  - Manin, Michon, Comble & Dufour (2003) Fig. 6: glass cord, 8 mm pitch, 309 N, 34 Hz, ζ ≈ 0.016 read from the plotted decay (the paper prints no value);
+  - Ferreira da Silva (INSA Lyon thesis, 2018) Table 6.1: PET/EPDM poly-V, 185 N, 27.9 Hz, ζ 0.0142.
+
+  That is a third of the assumed cord value (η 0.088, ζ 0.044). Putting it in narrows every belt peak: pre-c339bb0c rows 26 → 23 of 34, recorded recommendations 22 → 20 of 36, sweeps 20 of 21. At ζ 0.03 it is 25 of 34 and 21 of 36.
+- **Uniform widening.** 1.3× on every axis gives 27 of 34, 23 of 36 and MAPE 8.25 %. All of that gain comes from axes at or above 60 Hz (1.3× there alone gives the same), where the measured peaks are not wider. Widening only the axes below 60 Hz changes no agreement count (MAPE 8.19 % at 1.3×, 8.27 % at 1.6×), because widening lowers each fitted MZV by about 2 %. Fit residuals cannot separate width from upper content: on CloakedWayne's Y the upper mode gives ZV 2.0 % and leaving it out gives 0.44 %, against a measured 0.7 %.
+
+So the belt cord loss factor stays assumed. The evidence points to a belt loss that falls with pretension, which fits Fujino et al. (1955): inter-fibre friction in twisted cords is a low-preload effect. It is high at about 1.5 % of breaking load (9 N on a 6 mm belt) and low at the 185–309 N of the cited spans, but no source measures it in between.
+
+The test that settles it is a free decay of a mass hung on a 6 mm and a 9 mm GT2 strand at 5–90 N, read by log decrement, with the span length chosen so the decay runs at 30–150 Hz. The evidence is in PrintDB `references/dynamics/drive-peak-damping-measured-vs-read`.
 
 ---
 

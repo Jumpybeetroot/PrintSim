@@ -80,6 +80,9 @@ Raw CSVs stay local in `data/touchstones/adxl_csvs/` (untracked).
   and per shaper in `fit_mape_by_shaper_pct`). Fits at the firmware's frequency ceiling are
   skipped and counted in `fits_capped_skipped`.
 - The raw peak, when recorded (`summary.gold.peak_mape_pct`).
+- The peak's damping ratio, when recorded as printed (`x_damping_ratio`, with `x_damping_reader`
+  and `firmware.test_max_freq_hz` when they differ from the defaults): every row's is compared
+  in `summary.damping` after it is mapped back through Klipper's PSD and the reader.
 - Recommended-shaper agreement, split by the firmware rule (`summary.gold.type_agreement`). Rows
   whose rule is known (`klipper_pre_2025_10`, `klipper_post_2025_10`, `kalico_pre_2026_11`, `kalico`) are evaluated under
   that rule (`PICK_RULE_SHAPER_FIRMWARE`), so those groups compare like with like; read a mismatch

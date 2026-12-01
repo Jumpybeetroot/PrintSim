@@ -19,6 +19,12 @@ import yaml
 
 from printsim.engine import evaluate_printer
 from printsim.fea.klipper_shaper import SHAPER_FIRMWARE_RULES, refit_axis_shapers
+from printsim.fea.psd_damping_reading import (
+    DAMPING_READERS,
+    KLIPPER_LEGACY_TEST_MAX_FREQ_HZ,
+    KLIPPER_TEST_MAX_FREQ_HZ,
+    damping_ratio_from_reading,
+)
 from printsim.schema import PrinterSpec
 
 # Where a row's measured numbers came from. Only the first four can carry a gold row: they are the
@@ -83,6 +89,15 @@ PICK_RULE_SHAPER_FIRMWARE: dict[str, str] = {
 # ``firmware.max_shaper_freq_hz``.
 DEFAULT_MAX_SHAPER_FREQ_HZ: float = 150.0
 CAPPED_FIT_MARGIN_HZ: float = 0.5
+
+# A measured damping ratio is compared after mapping it back through the measurement that printed it
+# (fea/psd_damping_reading.py): Klipper's PSD window, the end of the pulse test and the reader. Klipper
+# 16b4b6b3 (2024-12-06) moved the test's default max_freq from 10000/75 = 133.3 Hz to 135 Hz; Kalico
+# main and Shake&Tune (FREQ_END defaults to [resonance_tester] max_freq) use the firmware's value. A
+# peak within 10 % of the end of the test has its upper half cut off, so its reading is not inverted
+# unless the row records ``firmware.test_max_freq_hz``.
+KLIPPER_TEST_DEFAULTS_CHANGED: date = date(2024, 12, 6)
+DAMPING_TEST_END_MARGIN: float = 0.9
 
 # A gold row cites how each of these was known ...
 GOLD_HARDWARE_EVIDENCE: tuple[str, ...] = (
@@ -437,6 +452,86 @@ def max_smoothing_mm(entry: dict[str, Any]) -> float | None:
     return float(value) if value is not None else None
 
 
+def resonance_test_max_freq_hz(entry: dict[str, Any]) -> tuple[float, bool]:
+    """``(Hz, recorded)``: where the row's pulse test stopped. ``firmware.test_max_freq_hz`` when
+    recorded, else the firmware's default on the run date (``KLIPPER_TEST_DEFAULTS_CHANGED``)."""
+    fw = entry.get("firmware") or {}
+    if fw.get("test_max_freq_hz") is not None:
+        return float(fw["test_max_freq_hz"]), True
+    run = _as_date(fw.get("run_date"))
+    name = str(fw.get("name") or "").strip().lower()
+    if name == "klipper" and run is not None and run < KLIPPER_TEST_DEFAULTS_CHANGED:
+        return KLIPPER_LEGACY_TEST_MAX_FREQ_HZ, False
+    return KLIPPER_TEST_MAX_FREQ_HZ, False
+
+
+def damping_reader(entry: dict[str, Any], measured: dict[str, Any], ax: str) -> str:
+    """How the row's ``<axis>_damping_ratio`` was read: ``<axis>_damping_reader`` when recorded, else
+    ``shaketune`` for a Shake&Tune run and ``half_power`` (PrintSim's reading of a CSV) otherwise."""
+    explicit = measured.get(f"{ax}_damping_reader")
+    if explicit:
+        reader = str(explicit).strip().lower()
+        if reader not in DAMPING_READERS:
+            raise ValueError(f"{entry.get('id')}: {ax}_damping_reader must be one of {DAMPING_READERS}")
+        return reader
+    return "shaketune" if measurement_tool(entry) == "shaketune" else "half_power"
+
+
+def _damping_detail(entry: dict[str, Any], measured: dict[str, Any], ax: str, axis_graph: Any) -> dict[str, Any]:
+    """Measured drive-peak damping (mapped back through Klipper's PSD and the reader) beside the
+    damping of PrintSim's primary PSD peak. Empty for an axis without a recorded damping ratio."""
+    reading = measured.get(f"{ax}_damping_ratio")
+    if reading is None or axis_graph is None:
+        return {}
+    reader = damping_reader(entry, measured, ax)
+    peak = measured.get(f"{ax}_peak_hz") or measured.get(f"{ax}_freq_hz")
+    f_end, recorded = resonance_test_max_freq_hz(entry)
+    skipped = None
+    true_zeta = None
+    if peak is None:
+        skipped = "no peak frequency"
+    elif float(peak) >= DAMPING_TEST_END_MARGIN * f_end and not recorded:
+        skipped = f"peak {float(peak):.1f} Hz within 10 % of the test's end ({f_end:.1f} Hz)"
+    else:
+        true_zeta = damping_ratio_from_reading(float(reading), float(peak), reader, test_max_freq_hz=f_end)  # type: ignore[arg-type]
+        if true_zeta is None:
+            skipped = "reading outside what a single resonance can produce"
+    fit = getattr(axis_graph, "fit_inputs", None) or {}
+    predicted = float(fit.get("psd_damping_ratio") or axis_graph.damping_ratio)
+    return {
+        f"{ax}_damping_reader": reader,
+        f"measured_{ax}_damping_reading": float(reading),
+        f"measured_{ax}_damping_ratio": round(true_zeta, 4) if true_zeta is not None else None,
+        f"predicted_{ax}_damping_ratio": round(predicted, 4),
+        f"{ax}_damping_error_pct": _signed_error_pct(predicted, true_zeta) if true_zeta is not None else None,
+        f"{ax}_damping_skipped": skipped,
+    }
+
+
+def _summarize_damping(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Drive-peak damping, predicted against measured, over the axes whose reading was mapped back."""
+    pairs = [
+        (r[f"measured_{ax}_damping_ratio"], r[f"predicted_{ax}_damping_ratio"], r[f"{ax}_damping_error_pct"])
+        for r in rows
+        for ax in ("x", "y")
+        if r.get(f"measured_{ax}_damping_ratio") is not None
+    ]
+    skipped = sum(1 for r in rows for ax in ("x", "y") if r.get(f"{ax}_damping_skipped"))
+    if not pairs:
+        return {"axes_evaluated": 0, "axes_skipped": skipped}
+    meas = [p[0] for p in pairs]
+    pred = [p[1] for p in pairs]
+    errs = [p[2] for p in pairs]
+    return {
+        "axes_evaluated": len(pairs),
+        "axes_skipped": skipped,
+        "measured_mean": round(sum(meas) / len(meas), 4),
+        "predicted_mean": round(sum(pred) / len(pred), 4),
+        "mape_pct": _mean_abs(errs),
+        "mean_signed_error_pct": round(sum(errs) / len(errs), 2),
+    }
+
+
 def _fit_is_capped(fit: dict[str, Any], cap_hz: float) -> bool:
     return bool(fit.get("capped")) or float(fit["freq_hz"]) >= cap_hz - CAPPED_FIT_MARGIN_HZ
 
@@ -737,6 +832,8 @@ def run_shaper_benchmarks(
         cap_hz = max_shaper_freq_hz(entry)
         row.update(_axis_detail(meas, "x", modal.shaper_graph_x, cap_hz, reported=reported))
         row.update(_axis_detail(meas, "y", modal.shaper_graph_y, cap_hz, reported=reported))
+        row.update(_damping_detail(entry, meas, "x", modal.shaper_graph_x))
+        row.update(_damping_detail(entry, meas, "y", modal.shaper_graph_y))
         for ax, graph, meas_hz in (("x", modal.shaper_graph_x, meas_x), ("y", modal.shaper_graph_y, meas_y)):
             label = _type_label(meas, ax) if meas_hz is not None else None
             row[f"{ax}_type_label"] = label
@@ -800,6 +897,7 @@ def run_shaper_benchmarks(
                 for kind in evidence_kinds
             },
             "fits": _summarize_fits(results),
+            "damping": _summarize_damping(results),
             "type_agreement": _summarize_type_agreement(results),
             "type_agreement_all_rows": _summarize_type_agreement_all_rows(results),
             "sweeps_evaluated": len(sweep_results),

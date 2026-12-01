@@ -2250,6 +2250,14 @@ def shaper_benchmark_cmd(
             f"recommendations): each row's own rule {own['matching']}/{own['axes']} | every axis under "
             f"{per_fw}"
         )
+    damp = rep["summary"].get("damping") or {}
+    if damp.get("axes_evaluated"):
+        summary_lines.append(
+            f"Drive-peak damping ({damp['axes_evaluated']} axes, readings mapped back through Klipper's "
+            f"PSD and the reader; {damp['axes_skipped']} skipped): measured mean "
+            f"{damp['measured_mean']:.3f}, predicted {damp['predicted_mean']:.3f} | MAPE "
+            f"{damp['mape_pct']}% (signed {damp['mean_signed_error_pct']}%)"
+        )
     if sw_eval > 0:
         summary_lines.append(
             f"Controlled A/B Sweeps: {sw_dir}/{sw_eval} direction match | "

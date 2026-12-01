@@ -40,14 +40,20 @@
 #           Shake&Tune graph that is the firmware's line, not Shake&Tune's own: "performance" /
 #           "best" up to v3, "low vibrations" or the only line in v4, "For low vibrations" /
 #           "Best shaper" from v5. A SAVE_CONFIG block holds SHAPER_CALIBRATE's recommendation.
-#   x_peak_hz / x_damping_ratio: raw PSD peak (or Shake&Tune w0) and its damping ratio. Shake&Tune reads
-#           the width at P_max / sqrt(2), not the half-power P_max / 2, so its damping ratio is about
-#           0.64 of the half-power value (compute_mechanical_parameters); record it as printed.
+#   x_peak_hz / x_damping_ratio: raw PSD peak (or Shake&Tune w0) and its damping ratio, as printed or
+#           read. Shake&Tune reads the width at P_max / sqrt(2), not the half-power P_max / 2, so its
+#           value is about 0.64 of the half-power one (compute_mechanical_parameters); record it as
+#           printed. A value read off a CSV is PrintSim's half-power reading
+#           (measured_shaper_graph(load_shaper_fit_psd(csv)).damping_ratio).
+#   x_damping_reader: optional shaketune | half_power (default: shaketune on a Shake&Tune row, else
+#           half_power). The runner maps the reading back through Klipper's PSD window, the end of the
+#           test and the reader (fea/psd_damping_reading.py) before comparing it with PrintSim's peak.
 #
 # firmware: {name: klipper|kalico, run_date: YYYY-MM-DD, version: optional,
 #            pick_rule: optional pre_2025_10|post_2025_10 (Klipper) or pre_2026_11 (Kalico),
 #            max_shaper_freq_hz: optional (150), max_smoothing_mm: optional,
-#            tool: optional shaketune}
+#            test_max_freq_hz: optional ([resonance_tester] max_freq or FREQ_END of the run; default
+#            135, or 133.3 for Klipper before 2024-12-06), tool: optional shaketune}
 #   Klipper changed how it fits and picks shapers on 2025-11-21 (commit c339bb0c, on master). Kalico
 #   (bleeding-edge-v2) added its smoothers and its own score on 2026-11-02; before that it ran
 #   Klipper's legacy calibration, so an earlier Kalico run is evaluated as legacy Klipper. A row whose
@@ -157,6 +163,11 @@ machines:
     measured:
       x_freq_hz: 50.3
       x_shaper: RAW
+      x_peak_hz: 50.3
+      # Half-power reading of the X CSV's psd_xyz. Not recorded for Y: the Y graph also carries the X
+      # mode near 51 Hz, almost as tall as the Y peak, which fills in the upper half-power crossing.
+      x_damping_ratio: 0.122
+      x_damping_reader: half_power
       y_freq_hz: 36.9
       y_shaper: RAW
       y_range_hz: [36.1, 37.7]

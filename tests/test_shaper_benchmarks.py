@@ -702,3 +702,53 @@ def test_rows_record_max_smoothing_only_as_a_firmware_setting() -> None:
         if "max_smoothing_mm" in fw:
             assert float(fw["max_smoothing_mm"]) >= 0.05, entry["id"]
         assert "shaper_max_smoothing_mm" not in ((entry.get("overrides") or {}).get("kinematics") or {}), entry["id"]
+
+
+def test_measured_damping_is_mapped_back_before_it_is_compared() -> None:
+    """A recorded damping ratio is inverted through Klipper's PSD and the row's reader, with the test's
+    end frequency taken from the firmware and its run date; a peak near the end is not inverted."""
+    from types import SimpleNamespace
+
+    from printsim.fea.psd_damping_reading import read_damping_ratio
+    from printsim.kb.shaper_benchmarks import _damping_detail, damping_reader, resonance_test_max_freq_hz
+
+    old = {"firmware": {"name": "klipper", "run_date": "2024-07-14"}}
+    new = {"firmware": {"name": "klipper", "run_date": "2025-07-14"}}
+    assert resonance_test_max_freq_hz(old) == (pytest.approx(10000.0 / 75.0), False)
+    assert resonance_test_max_freq_hz(new) == (135.0, False)
+    assert resonance_test_max_freq_hz({"firmware": {"name": "kalico"}}) == (135.0, False)
+    assert resonance_test_max_freq_hz({"firmware": {"test_max_freq_hz": 200}}) == (200.0, True)
+
+    st = {"evidence": "shaketune_graph", "firmware": {"name": "klipper", "run_date": "2025-07-14"}}
+    assert damping_reader(st, {}, "x") == "shaketune"
+    assert damping_reader({"evidence": "raw_csv"}, {}, "x") == "half_power"
+    assert damping_reader(st, {"x_damping_reader": "half_power"}, "x") == "half_power"
+    with pytest.raises(ValueError):
+        damping_reader(st, {"x_damping_reader": "sqrt2"}, "x")
+
+    graph = SimpleNamespace(fit_inputs={"psd_damping_ratio": 0.05}, damping_ratio=0.052)
+    reading = read_damping_ratio(45.0, 0.08, "shaketune")
+    row = _damping_detail(st, {"x_peak_hz": 45.0, "x_damping_ratio": reading}, "x", graph)
+    assert row["measured_x_damping_ratio"] == pytest.approx(0.08, rel=5e-3)
+    assert row["predicted_x_damping_ratio"] == 0.05
+    assert row["x_damping_error_pct"] == pytest.approx(-37.5, abs=0.5)
+    # dividing the reading by 0.644 alone would overstate it by more than 10 % at 45 Hz
+    assert reading / 0.644 > 1.1 * 0.08
+
+    near_end = _damping_detail(st, {"x_peak_hz": 127.0, "x_damping_ratio": 0.05}, "x", graph)
+    assert near_end["measured_x_damping_ratio"] is None and "test's end" in near_end["x_damping_skipped"]
+    assert _damping_detail(st, {"x_peak_hz": 45.0}, "x", graph) == {}
+
+
+def test_benchmark_summary_reports_drive_damping() -> None:
+    """Every recorded damping ratio on the manifest maps back or is skipped with a reason."""
+    rep = run_shaper_benchmarks(
+        machine_ids=["voron_24_250_tap_richardjm", "voron_trident_250_sheet_awd_sphinx_nef"], include_sweeps=False
+    )
+    damp = rep["summary"]["damping"]
+    assert damp["axes_evaluated"] == 3 and damp["axes_skipped"] == 1
+    rows = {r["id"]: r for r in rep["machines"]}
+    assert rows["voron_trident_250_sheet_awd_sphinx_nef"]["x_damping_skipped"]
+    for ax in ("x", "y"):
+        r = rows["voron_24_250_tap_richardjm"]
+        assert r[f"measured_{ax}_damping_ratio"] > r[f"measured_{ax}_damping_reading"]
