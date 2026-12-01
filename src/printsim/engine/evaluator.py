@@ -306,8 +306,9 @@ def _kalico_usable_accel_diagnostics(spec: PrinterSpec, usable: dict[str, Any] |
     flags = sorted({f["id"] for key in ("x", "y") for f in ((usable.get(key) or {}).get("flags") or [])})
     flag_txt = f" Flags: {', '.join(flags)}." if flags else ""
     return [
-        f"Kalico belt-stretch compensation with {error}: " + "; ".join(parts) + ". Anchored to smooth_mzv at the "
-        "stock recommendation; simulated, not hardware-verified." + flag_txt
+        f"Kalico belt-stretch compensation with {error} (corner figures, an upper estimate): " + "; ".join(parts)
+        + ". Anchored to smooth_mzv at the stock recommendation. Fine detail holds less in Kalico's simulator "
+        "(about 1.4-1.5x at +/-5%, about 2x at +/-3%); simulated, not hardware-verified." + flag_txt
     ]
 
 

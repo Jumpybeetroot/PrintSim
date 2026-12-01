@@ -387,7 +387,7 @@ class PrinterDiagnosis:
             )
         if usable_parts:
             lines.append(
-                "- Kalico stretch comp, predicted / expected mm/s² (simulated, not hardware-verified): "
+                "- Kalico stretch comp, corner predicted / expected mm/s² (upper estimate; simulated, not hardware-verified): "
                 + " | ".join(usable_parts)
             )
         if self.virtual_print is not None:

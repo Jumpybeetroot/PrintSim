@@ -297,7 +297,13 @@ rows (`kalico_usable_accel_{x,y}_{predicted,expected}_mm_s2`). `axis_modes_by_po
 at bed centre and both X edges, the other modes within 50% of the axis mode with their peak toolhead
 acceleration relative to it, the second-mode verdict, and (CoreXY) the gantry racking mode over the
 workspace grid. Only the advanced analysis computes them (`include_advanced_analysis=False` returns
-`null`). Quote "predicted" and "expected" together, and say they are simulated.
+`null`). Quote "predicted" and "expected" together, and say they are simulated. Both are **corner
+figures and an upper estimate** (`basis: "corner"`): Kalico's fine-detail check holds less, so
+say that stretch compensation gives nothing without a belt-frequency map, about 1.4-1.5x with one
+good to ±5%, about 2x at ±3%, and that a second peak carrying 30% or more of the nozzle's motion caps
+it at about 1.5-1.9x. The second-mode verdict is Kalico's earlier amplitude rule (another mode within
+35% ringing above 15%); Kalico now judges by the mode's share of the nozzle's motion, so a pass is
+not a clean bill of health.
 
 | Field | Values | Effect |
 | :--- | :--- | :--- |

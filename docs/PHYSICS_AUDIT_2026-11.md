@@ -1007,12 +1007,18 @@ brackets, and what the composite score and Pareto objectives actually measure.
   - Belt A and B at the stiffness of their own tension in the workspace map and the racking model;
     0% reproduces the earlier numbers exactly (fixture test).
   - `large_deflection_shift` from the tension-dependent belt stiffness, added to the map's error.
-- **Effect:** Monolith AWD Y: the second-mode test passes at bed centre and both X edges; racking at
+- **Effect:** Monolith AWD Y: the earlier second-mode test (Kalico's 35% / 15% amplitude rule) passes
+  at bed centre and both X edges; Kalico now judges by the mode's share of the nozzle's motion, which
+  is not computed yet, so the pass is not a clean bill of health. Racking at
   1.62-1.92x the Y mode, toolhead share 0.06% at centre growing to 1.83% at the right edge. 30%
   mismatch: X/Y cross-coupling 1.8-2.1% along mid-Y (was 0), maximum 22.7% (was 21.4%).
   Large-deflection shift −0.05% to −0.32% at the usable accelerations. Stock numbers unchanged.
 - **Open:** the racking model's beam is rigid (its flexibility enters only as one series spring);
   it has no damping of its own (equal to the belt mode's); no measured racking frequency to check it.
+  The usable-acceleration figures are corner figures and an upper estimate: Kalico's fine-detail
+  check (`sim_awd_corexy.py --paths`) holds less (nothing without a map, about 1.4-1.5x at ±5%, about
+  2x at ±3%), and its two-mode share model caps the gain at about 1.5-1.9x when a second peak carries
+  30% or more of the nozzle's motion. Neither is modelled here yet.
 
 ---
 

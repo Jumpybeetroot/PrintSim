@@ -112,17 +112,17 @@ const AxisBlock: React.FC<{ ax: KalicoUsableAccelAxis; positions?: AxisModesByPo
         </div>
         <div
           className="kpi-box"
-          title="Kalico's toolhead-side rule (usable_accel.py) for a drive that follows its command, at this bed spread."
+          title="Kalico's toolhead-side corner rule (usable_accel.py) for a drive that follows its command, at this bed spread. A corner figure: an upper estimate."
         >
-          <span className="kpi-label">Predicted (mm/s²)</span>
+          <span className="kpi-label">Corner (mm/s²)</span>
           <span className="kpi-value">{fmtAccel(ax.usable_accel_predicted_mm_s2)}</span>
           <span className="kpi-sub">{fmtGain(ax.gain_predicted)} stock</span>
         </div>
         <div
           className="kpi-box"
-          title="Keeps 0.85 of the predicted gain: Kalico's whole-chain simulation held about 75–100% of it."
+          title="Keeps 0.85 of the corner gain: Kalico's whole-chain corner simulation held about 75–100% of it. Fine detail holds less (not modelled here yet)."
         >
-          <span className="kpi-label">Expected (mm/s²)</span>
+          <span className="kpi-label">Whole Chain (mm/s²)</span>
           <span className="kpi-value">{fmtAccel(ax.usable_accel_expected_mm_s2)}</span>
           <span className="kpi-sub">{fmtGain(ax.gain_expected)} stock</span>
         </div>
@@ -147,12 +147,15 @@ const AxisBlock: React.FC<{ ax: KalicoUsableAccelAxis; positions?: AxisModesByPo
         <div className="section-title-pills" role="group" aria-label={`${ax.axis} axis second-mode test by bed position`}>
           {scanRows.map(({ name, at }) => {
             const worst = at?.verdict.worst_mode;
-            const title = worst
-              ? `${worst.label} at ${worst.freq_hz.toFixed(1)} Hz: ${fmtPct(worst.toolhead_share)} of the axis mode's peak toolhead acceleration (nozzle ${fmtPct(worst.nozzle_share)}). ${at?.verdict.rule}.`
-              : `No other mode within 35% of the ${at?.axis_freq_hz.toFixed(1)} Hz axis mode. ${at?.verdict.rule}.`;
+            const title =
+              (worst
+                ? `${worst.label} at ${worst.freq_hz.toFixed(1)} Hz: ${fmtPct(worst.toolhead_share)} of the axis mode's peak toolhead acceleration (nozzle ${fmtPct(worst.nozzle_share)}). ${at?.verdict.rule}.`
+                : `No other mode within 35% of the ${at?.axis_freq_hz.toFixed(1)} Hz axis mode. ${at?.verdict.rule}.`) +
+              " This is the earlier amplitude rule; Kalico now judges a second mode by its share of the nozzle's motion, which is not computed here yet.";
+            // A pass under the old rule is not a clean bill of health, so it stays neutral
             return (
-              <span key={name} className={`badge-pill ${at?.verdict.passes ? "ok" : "warn"}`} title={title}>
-                {POSITION_TEXT[name] ?? name}: {at?.verdict.passes ? "one mode" : "second mode"}
+              <span key={name} className={`badge-pill ${at?.verdict.passes ? "" : "warn"}`} title={title}>
+                {POSITION_TEXT[name] ?? name}: {at?.verdict.passes ? "passes old test" : "second mode"}
               </span>
             );
           })}
@@ -193,6 +196,12 @@ export const KalicoUsableAccelCard: React.FC<Props> = ({ report, positions = nul
         Usable acceleration of <code>smooth_flatness</code> at its best window, scored on what the
         toolhead does and anchored to <code>smooth_mzv</code> at the stock recommendation. Set the
         map, window and feedforward under Printer → Gantry → Kalico / FOC Beta Features.
+      </div>
+      <div className="hint-line warn">
+        These are corner figures and an upper estimate. On fine detail Kalico&apos;s simulator holds
+        less: nothing without a map, about 1.4–1.5× with one good to ±5%, about 2× at ±3%, and a
+        second resonance carrying 30% or more of the nozzle&apos;s motion caps it at about 1.5–1.9×.
+        The second-mode check below is the earlier amplitude rule.
       </div>
       {axes.map((ax) => (
         <AxisBlock key={ax.axis} ax={ax} positions={positions} />

@@ -1086,15 +1086,19 @@ def compute_kalico_usable_accel(
         "verification": VERIFICATION_LABEL,
         "note": (
             "Toolhead-side usable acceleration of Kalico's belt-stretch compensation (smooth_flatness with a "
-            "chosen window), anchored to smooth_mzv at PrintSim's stock recommendation for each axis. "
-            "'predicted' is Kalico's rule (usable_accel.py) for a drive that follows its command; 'expected' "
-            f"keeps {WHOLE_CHAIN_GAIN_SHARE:.2f} of its gain, as Kalico's whole-chain simulation held about "
-            "75-100%. The unmapped bed spread is PrintSim's own workspace map unless set otherwise; "
-            "'kalico_default_spread' repeats the figures at Kalico's +/-12.3%. With a map, the large-deflection "
-            "belt-stiffness shift is added to the map's error. One belt mode per axis (checked by the "
-            "second-mode test over bed positions), linear belt otherwise. Simulated, not hardware-verified. "
-            "The stock recommendation is unchanged."
+            "chosen window), anchored to smooth_mzv at PrintSim's stock recommendation for each axis. These are "
+            "CORNER figures and an upper estimate: 'predicted' is Kalico's corner rule (usable_accel.py) for a "
+            f"drive that follows its command; 'expected' keeps {WHOLE_CHAIN_GAIN_SHARE:.2f} of its gain, as "
+            "Kalico's whole-chain corner simulation held about 75-100%. Fine detail (Kalico sim_awd_corexy.py "
+            "--paths) holds less and is not modelled here yet: nothing without a map, about 1.4-1.5x at +/-5% "
+            "and about 2x at +/-3% on Monolith-class Y, and a second resonance carrying 30% or more of the "
+            "nozzle's motion caps it at about 1.5-1.9x. The unmapped bed spread is PrintSim's own workspace "
+            "map unless set otherwise; 'kalico_default_spread' repeats the figures at Kalico's +/-12.3%. With a "
+            "map, the large-deflection belt-stiffness shift is added to the map's error. The second-mode test "
+            "here is the earlier amplitude rule, not Kalico's current two-mode share model. Linear belt "
+            "otherwise. Simulated, not hardware-verified. The stock recommendation is unchanged."
         ),
+        "basis": "corner",
         "inputs": {
             "belt_freq_map": settings.belt_freq_map,
             "belt_freq_map_residual_spread_pct": round(100.0 * settings.map_residual_spread, 2),
