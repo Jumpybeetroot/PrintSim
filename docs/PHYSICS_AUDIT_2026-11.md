@@ -830,7 +830,10 @@ brackets, and what the composite score and Pareto objectives actually measure.
   so the `klipper` rule's closed-form fits were 4.4 / 12.1 / 17.1 Hz off Klipper's own code. They now
   follow `kinematics.shaper_ei_defs` (`auto`: polynomials under `klipper` and `kalico`, closed forms
   under `klipper_legacy`). Checked against four Klipper builds and two Kalico builds: every EI-family
-  fit within PrintSim's 0.25 Hz grid, and exact with `max_smoothing`.
+  fit within PrintSim's 0.25 Hz grid, and exact with `max_smoothing`. The code that simulates the
+  chosen shaper then took the same definition: G-code ringing and smoothing, the ballbar, the VFA
+  sweep and the active-damping step response had used the closed forms under every rule
+  (`tests/test_shaper_ei_defs_simulation.py`).
 
 ### B-18 — Synthetic PSD secondary-mode weighting
 - **Where:** `src/printsim/fea/klipper_shaper.py:481-485`
