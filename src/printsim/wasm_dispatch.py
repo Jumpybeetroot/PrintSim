@@ -668,9 +668,9 @@ def dispatch_api_request(
             mod = solve_modal_fea(asm)
             drive_cfg = DriveControlConfig(
                 drive_type=str(payload.get("drive_type", "open_loop_stepper")),  # type: ignore[arg-type]
-                servo_vel_bw_hz=float(payload.get("servo_vel_bw_hz", 120.0)),
+                servo_vel_bw_hz=float(payload.get("servo_vel_bw_hz", 450.0)),
                 servo_pos_bw_hz=float(payload.get("servo_pos_bw_hz", 25.0)),
-                servo_curr_bw_hz=float(payload.get("servo_curr_bw_hz", 1000.0)),
+                servo_curr_bw_hz=float(payload.get("servo_curr_bw_hz", 1200.0)),
                 encoder_ppr=int(payload.get("encoder_ppr", 4000)),
             )
             res = compute_vfa_speed_sweep(

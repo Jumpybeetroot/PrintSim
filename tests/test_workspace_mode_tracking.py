@@ -120,13 +120,23 @@ def test_foc_awd_map_is_smooth_and_mirror_symmetric(example: str, monkeypatch: p
 
 
 def test_foc_awd_old_per_point_pick_was_discontinuous(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The per-point pick this replaces breaks both checks on the same map (the regression it fixes)."""
+    """The per-point pick this replaces hops on an over-damped servo (the regression it fixes).
+
+    The hopping came from the FOC servo model's 120 Hz velocity loop, which over-damped the belt mode
+    (zeta 0.28-0.45) so a motor-differential mode shared Y off-centre. Before the servo loop was closed
+    explicitly (audit B-29) this map was also left/right asymmetric by up to 46 %; with the current-loop
+    lag in the loop the 120 Hz map still hops but stays mirror-symmetric. At the 450 Hz default the
+    belt mode is damped as in Kalico's simulator (zeta 0.11) and the per-point pick no longer hops.
+    """
     spec = _foc(PrinterSpec.from_yaml(EXAMPLES_DIR / "cw_fixed_gantry_300.yaml"))
     monkeypatch.setattr(mech, "_track_workspace_modes", _per_point_pick)
+    spec_120 = spec.model_copy(deep=True)
+    spec_120.kinematics.servo_vel_bw_hz = 120.0
+    wmap_120 = _map(spec_120, grid_n=13)
+    assert mech._max_neighbour_step(wmap_120.freq_y_grid_hz) > 2.0 * MAX_NEIGHBOUR_STEP
     wmap = _map(spec, grid_n=13)
-    g = np.asarray(wmap.freq_y_grid_hz)
-    assert mech._max_neighbour_step(wmap.freq_y_grid_hz) > 2.0 * MAX_NEIGHBOUR_STEP
-    assert float(np.max(np.abs(g - g[:, ::-1]) / g)) > 10.0 * MAX_MIRROR_ASYMMETRY
+    assert spec.kinematics.servo_vel_bw_hz == 450.0
+    assert mech._max_neighbour_step(wmap.freq_y_grid_hz) < MAX_NEIGHBOUR_STEP
 
 
 @pytest.mark.parametrize(

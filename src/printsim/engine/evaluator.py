@@ -216,7 +216,8 @@ def _kalico_feature_diagnostics(
         out.append(
             f"TMC4671 BIQUAD_T notch ({kin_spec.notch_filter_hz:.0f} Hz) is a velocity-loop stability device and does "
             "not change the recommended acceleration. In Kalico's simulator it gave no corner-error benefit, roughly "
-            "halved belt-mode damping (0.13 to 0.07) and lowered the coupled mode about 7%; that cost is not modelled here."
+            "halved belt-mode damping (0.13 to 0.07) and lowered the coupled mode about 7%. The coupled servo model "
+            "carries it inside the loop, so the workspace map and ballbar show that cost."
         )
         if kin_spec.notch_depth_db > 15.0:
             _, _, notch_lag_deg = biquad_notch_params_from_db_q(kin_spec.notch_depth_db, kin_spec.notch_q)
