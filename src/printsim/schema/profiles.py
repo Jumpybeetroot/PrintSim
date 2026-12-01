@@ -196,9 +196,9 @@ PROFILE_CATALOG: dict[str, ProfileSpec] = {
         shape="extrusion",
         width_m=0.030,
         height_m=0.030,
-        area_m2=3.48e-4,  # 348 mm^2 (Misumi HFS6-3030)
-        iy_m4=2.95e-8,  # 2.95 cm^4
-        iz_m4=2.95e-8,
+        area_m2=3.33e-4,  # 333 mm^2 (Misumi HFS6-3030)
+        iy_m4=2.83e-8,  # 2.83 cm^4
+        iz_m4=2.83e-8,
         j_m4=0.45e-8,  # 0.45 cm^4 open T-slot torsion constant I_t (Bosch/Item datasheet)
     ),
     "extrusion_4040": ProfileSpec(
@@ -370,9 +370,9 @@ PROFILE_CATALOG: dict[str, ProfileSpec] = {
     "mgn9_rail": _solid_rect("mgn9_rail", "MGN9H Linear Rail (9x6.5mm)", 9.0, 6.5, "rail").model_copy(
         update={
             "area_m2": 0.380 / 7850.0,
-            "iy_m4": 1.480e-10,
-            "iz_m4": 3.365e-10,
-            "j_m4": 2.872e-10,
+            "iy_m4": 1.4799e-10,
+            "iz_m4": 3.3651e-10,
+            "j_m4": 2.8724e-10,
             "shear_kappa_y": 0.508,
             "shear_kappa_z": 0.842,
         }
@@ -398,9 +398,9 @@ PROFILE_CATALOG: dict[str, ProfileSpec] = {
     "mgn12_rail": _solid_rect("mgn12_rail", "MGN12H Linear Rail (12x8mm)", 12.0, 8.0, "rail").model_copy(
         update={
             "area_m2": 0.650 / 7850.0,
-            "iy_m4": 4.119e-10,
-            "iz_m4": 9.623e-10,
-            "j_m4": 8.562e-10,
+            "iy_m4": 4.1191e-10,
+            "iz_m4": 9.6234e-10,
+            "j_m4": 8.5619e-10,
             "shear_kappa_y": 0.646,
             "shear_kappa_z": 0.812,
         }
@@ -445,9 +445,9 @@ PROFILE_CATALOG: dict[str, ProfileSpec] = {
     ).model_copy(
         update={
             "area_m2": 0.650 / 7850.0,
-            "iy_m4": 4.119e-10,
-            "iz_m4": 9.623e-10,
-            "j_m4": 8.562e-10,
+            "iy_m4": 4.1191e-10,
+            "iz_m4": 9.6234e-10,
+            "j_m4": 8.5619e-10,
             "shear_kappa_y": 0.646,
             "shear_kappa_z": 0.812,
         }
@@ -455,9 +455,9 @@ PROFILE_CATALOG: dict[str, ProfileSpec] = {
     "mgn15_rail": _solid_rect("mgn15_rail", "MGN15H Linear Rail (15x10mm)", 15.0, 10.0, "rail").model_copy(
         update={
             "area_m2": 1.060 / 7850.0,
-            "iy_m4": 11.290e-10,
-            "iz_m4": 24.134e-10,
-            "j_m4": 22.329e-10,
+            "iy_m4": 11.2901e-10,
+            "iz_m4": 24.1335e-10,
+            "j_m4": 22.3292e-10,
             "shear_kappa_y": 0.777,
             "shear_kappa_z": 0.796,
         }
@@ -485,9 +485,9 @@ PROFILE_CATALOG: dict[str, ProfileSpec] = {
     "hgh15_rail": _solid_rect("hgh15_rail", "HGR15R Heavy Linear Rail (15x15mm)", 15.0, 15.0, "rail").model_copy(
         update={
             "area_m2": 1.450 / 7850.0,
-            "iy_m4": 34.509e-10,
-            "iz_m4": 27.743e-10,
-            "j_m4": 38.583e-10,
+            "iy_m4": 34.5087e-10,
+            "iz_m4": 27.7428e-10,
+            "j_m4": 38.5827e-10,
             "shear_kappa_y": 0.782,
             "shear_kappa_z": 0.769,
         }

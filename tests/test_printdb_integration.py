@@ -248,3 +248,53 @@ def test_printdb_100pct_catalog_parity_and_no_unpromoted_local_drift() -> None:
         f"Found unpromoted records in PrintDB/local/: {stranded}. "
         "Run printdb_promote(all_local=True) or `printdb promote` so they are tracked in PrintDB/data/."
     )
+
+
+def test_builtin_fallbacks_match_printdb_hydrated_values() -> None:
+    """Built-in fallback catalogs (CI, Pyodide, minimal installs) must match PrintDB-hydrated values."""
+    if not is_printdb_available():
+        pytest.skip("PrintDB repository not accessible in this sandbox")
+
+    import json
+    import subprocess
+    import sys
+
+    probe = """
+import json
+from printsim.schema import printer, profiles
+from printsim.fea import components
+out = {
+    "steppers": {
+        k: {f: v.get(f) for f in ("motor_mass_g", "rotor_inertia_kg_m2", "holding_torque_nm", "phase_resistance_ohm", "inductance_mh")}
+        for k, v in printer.STEPPER_CATALOG.items()
+    },
+    "profiles": {
+        k: {f: getattr(v, f) for f in ("area_m2", "iy_m4", "iz_m4", "j_m4")}
+        for k, v in profiles.PROFILE_CATALOG.items()
+    },
+    "carriages": {k: list(v) for k, v in components._RAIL_CARRIAGE_CATALOG.items()},
+}
+print(json.dumps(out))
+"""
+    no_db = json.loads(
+        subprocess.check_output([sys.executable, "-c", "import sys; sys.modules['printdb'] = None\n" + probe])
+    )
+    diffs: list[str] = []
+    for k, entry in STEPPER_CATALOG.items():
+        fb = no_db["steppers"][k]
+        for field in ("motor_mass_g", "rotor_inertia_kg_m2", "holding_torque_nm", "phase_resistance_ohm", "inductance_mh"):
+            a, b = float(entry[field]), float(fb[field])
+            if abs(a - b) > 1e-4 * max(abs(a), abs(b), 1e-30):
+                diffs.append(f"STEPPER_CATALOG[{k!r}][{field!r}]: printdb={a} fallback={b}")
+    for k, prof in PROFILE_CATALOG.items():
+        fb = no_db["profiles"][k]
+        for field in ("area_m2", "iy_m4", "iz_m4", "j_m4"):
+            a, b = float(getattr(prof, field)), float(fb[field])
+            if abs(a - b) > 1e-4 * max(abs(a), abs(b), 1e-30):
+                diffs.append(f"PROFILE_CATALOG[{k!r}].{field}: printdb={a} fallback={b}")
+    for k, tup in _RAIL_CARRIAGE_CATALOG.items():
+        fb = no_db["carriages"][k]
+        for idx, (a, b) in enumerate(zip(tup, fb)):
+            if abs(float(a) - float(b)) > 1e-4 * max(abs(float(a)), abs(float(b)), 1e-30):
+                diffs.append(f"_RAIL_CARRIAGE_CATALOG[{k!r}][{idx}]: printdb={a} fallback={b}")
+    assert diffs == [], "Built-in fallbacks drifted from PrintDB:\n" + "\n".join(diffs)
