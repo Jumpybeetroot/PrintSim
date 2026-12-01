@@ -528,12 +528,12 @@ stand-in about 23,000 and 30,000-34,000 from 16,000.
 | Build | Drive | Stock | No map, PrintSim spread | Map ±5% at ±12.3% | Map ±3% at ±12.3% |
 | :--- | :--- | ---: | ---: | ---: | ---: |
 | AWD | open-loop steppers | 30,400 | 46,200 / 43,900 (±3.07%) | 56,400 / 52,500 | 72,900 / 66,500 |
-| AWD | FOC + host table | 30,200 | 30,200 / 30,200 (±12.19%) | 54,500 / 50,900 | 69,200 / 63,300 |
+| AWD | FOC + host table | 30,200 | 30,200 / 30,200 (±13.76%) | 54,500 / 50,900 | 69,200 / 63,300 |
 | 2WD | open-loop steppers | 16,100 | 27,600 / 25,900 (±1.93%) | 30,100 / 28,000 | 39,200 / 35,700 |
 | 2WD | FOC + host table | 16,000 | 22,500 / 21,500 (±2.69%) | 28,900 / 27,000 | 36,800 / 33,700 |
 
 At PrintSim's own spread a ±3-5% map adds nothing on the open-loop builds (the bed already varies only
-±1.9-3.1%); on AWD with FOC the workspace map spreads Y ±12.2%, so the map matters as much as at
+±1.9-3.1%); on AWD with FOC the workspace map spreads Y ±13.8% (the bed-centre belt mode followed across the bed, audit B-28), so the map matters as much as at
 Kalico's default. Kalico's whole chain on its 2WD stand-in: 27,000 / 34,500 at ±5% / ±3%. The
 earlier second-mode test passes at bed centre and both X edges on every row: the nearest Y-excited FE
 mode is the toolhead pitch mode at 126.2 Hz against a 96.9 Hz axis mode (1.30x, inside 35%), at 0.01%

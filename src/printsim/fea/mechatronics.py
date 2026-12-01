@@ -858,9 +858,11 @@ def build_coupled_state_space(
 
 
 # Eigenpair continuation between neighbouring workspace grid points (`_continue_eigenpairs`):
-# substeps per grid leg, the smallest step the ambiguity refinement may take, the MAC a match must
-# reach, and the score margin it must hold over the runner-up before a step is accepted.
-_TRACK_SUBSTEPS = 4
+# the largest step, as a fraction of a grid leg (the whole leg is tried first), the smallest step
+# the ambiguity refinement may take, the MAC a match must reach, and the score margin it must hold
+# over the runner-up before a step is accepted. 1, 2, 4 and 8 substeps give identical maps on every
+# example (the refinement does the work); 1 is the cheapest.
+_TRACK_SUBSTEPS = 1
 _TRACK_MIN_STEP = 1.0 / 256.0
 _TRACK_MAC_OK = 0.90
 _TRACK_MARGIN = 0.10
@@ -1027,7 +1029,6 @@ def _track_workspace_modes(
     symmetric delta's X/Y pair: its shape, and so its identity, is not unique) keeps the
     point-by-point pick, as does every axis when the centre has no underdamped mode.
     """
-    n = len(coords)
     pick_x = [[float(mdl.coupled_freq_x_hz) for mdl in row] for row in models]
     pick_y = [[float(mdl.coupled_freq_y_hz) for mdl in row] for row in models]
     mid_idx = [i for i, c in enumerate(coords) if abs(float(c) - 0.5) < 1e-9]
@@ -1043,7 +1044,7 @@ def _track_workspace_modes(
             out.append(pick)
             continue
         steps = [_max_neighbour_step(walk[axis]) for walk in walks]
-        out.append(walks[int(steps[1] < steps[0])][axis] if n > 1 else walks[0][axis])
+        out.append(walks[int(steps[1] < steps[0])][axis])
     return out[0], out[1]
 
 

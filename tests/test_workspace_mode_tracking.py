@@ -55,7 +55,7 @@ def _map(spec: PrinterSpec, grid_n: int) -> mech.WorkspaceFRFMap:
     return compute_workspace_frf_map(asm, modal, grid_n=grid_n, drive_cfg=cfg)
 
 
-def _per_point_pick(models, coords, model_at):  # noqa: ANN001, ANN202 - same signature as the tracker
+def _per_point_pick(models, coords, model_at):  # same signature as `mech._track_workspace_modes`
     return (
         [[float(m.coupled_freq_x_hz) for m in row] for row in models],
         [[float(m.coupled_freq_y_hz) for m in row] for row in models],
