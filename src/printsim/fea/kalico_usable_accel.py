@@ -738,6 +738,147 @@ def large_deflection_shift(
     }
 
 
+# A belt tensioned on a cold frame, then run hot (Kalico session's heat question).
+HEAT_SET_TEMP_C: float = 22.0
+HEAT_CHECK_TEMPS_C: tuple[float, ...] = (60.0, 85.0)
+# Community pluck measurement on one machine: 198 Hz cold, 237 Hz at 65 C, 259 Hz at 85 C
+# (Monolith Discord, https://discord.com/channels/1227971059764953230/1227971061023506485/1571263058003628093).
+# Not a controlled test; belt, span and frame unknown. Tension goes as the pluck frequency squared.
+PLUCK_REFERENCE_HZ: tuple[tuple[float, float], ...] = ((HEAT_SET_TEMP_C, 198.0), (65.0, 237.0), (85.0, 259.0))
+HEAT_LOW_TENSION_RATIOS: tuple[float, ...] = (0.25, 0.5, 0.75, 1.5)
+
+
+def _pluck_tension_ratio(temp_c: float) -> float:
+    """Tension relative to cold from the pluck reference, linear in temperature between its points."""
+    temps = [t for t, _ in PLUCK_REFERENCE_HZ]
+    ratios = [(f / PLUCK_REFERENCE_HZ[0][1]) ** 2 for _, f in PLUCK_REFERENCE_HZ]
+    return float(np.interp(temp_c, temps, ratios))
+
+
+def belt_heat_check(
+    spec: PrinterSpec,
+    assembly: Any,
+    rec: Any,
+    axis: str,
+    map_residual: float,
+    _cache: dict[float, float] | None = None,
+) -> dict[str, Any] | None:
+    """Axis-frequency shift of a belt tensioned cold (22 C) and run at 60 C and 85 C.
+
+    Two tension estimates: PrintSim's thermal model (`components.belt_thermal_tension_delta_n`,
+    frame CTE against cord CTE) and the community pluck reference's tension ratios applied to this
+    belt. The axis frequency follows the belt's tension-dependent stiffness through the belt's share
+    of the axis compliance: ``shift = sqrt(1 / ((1 - s) + s k(T_cold) / k(T))) - 1``. Also the shift
+    at low tension, and whether a map taken cold stays within its residual error when hot. The drive
+    stiffness model does not soften the belt teeth with temperature, so only tension moves it.
+    """
+    if assembly is None or rec is None or spec.architecture not in ("corexy", "cartesian_bedslinger"):
+        return None
+    from printsim.fea.components import belt_thermal_tension_delta_n
+    from printsim.kinematics.solvers import compute_drive_stiffness_details_n_per_m
+
+    belt = spec.gantry.belt
+    t_cold = max(float(belt.pretension_n), 0.25)
+    share = min(1.0, max(0.0, float((rec.compliance_share_pct or {}).get("belt", 0.0)) / 100.0))
+    cache = {} if _cache is None else _cache
+
+    def k_at(tension: float) -> float:
+        if tension <= 0.25:
+            return 0.0
+        key = round(tension, 3)
+        if key not in cache:
+            cache[key] = float(
+                compute_drive_stiffness_details_n_per_m(
+                    assembly, axis.upper(), belt_override=belt.model_copy(update={"pretension_n": key})
+                )["k_belt_subsystem_n_m"]
+            )
+        return cache[key]
+
+    k0 = max(k_at(t_cold), 1e-9)
+
+    def shift_pct(tension: float) -> float | None:
+        k = k_at(tension)
+        if k <= 0.0:
+            return None
+        return 100.0 * (math.sqrt(1.0 / ((1.0 - share) + share * k0 / k)) - 1.0)
+
+    def model_tension(temp_c: float) -> float:
+        hot = spec.model_copy(
+            update={
+                "frame": spec.frame.model_copy(update={"chamber_temp_c": temp_c}),
+                "gantry": spec.gantry.model_copy(
+                    update={"belt": belt.model_copy(update={"pretension_set_temp_c": HEAT_SET_TEMP_C, "pretension_n": t_cold})}
+                ),
+            }
+        )
+        return min(400.0, max(0.25, t_cold + float(belt_thermal_tension_delta_n(hot))))
+
+    rows = []
+    for temp in HEAT_CHECK_TEMPS_C:
+        t_model = model_tension(temp)
+        t_meas = t_cold * _pluck_tension_ratio(temp)
+        rows.append(
+            {
+                "temp_c": temp,
+                "model": {
+                    "tension_n": round(t_model, 2),
+                    "tension_ratio": round(t_model / t_cold, 3),
+                    "freq_shift_pct": round(shift_pct(t_model) or 0.0, 3),
+                },
+                "pluck_reference": {
+                    "tension_n": round(t_meas, 2),
+                    "tension_ratio": round(t_meas / t_cold, 3),
+                    "freq_shift_pct": round(shift_pct(t_meas) or 0.0, 3),
+                },
+            }
+        )
+    low = []
+    for ratio in HEAT_LOW_TENSION_RATIOS:
+        sh = shift_pct(t_cold * ratio)
+        low.append(
+            {
+                "tension_ratio": ratio,
+                "tension_n": round(t_cold * ratio, 2),
+                "freq_shift_pct": None if sh is None else round(sh, 3),
+            }
+        )
+    # d ln f / d ln T around the cold tension, between 0.75x and 1.5x of it
+    dn, up = (next(r["freq_shift_pct"] for r in low if r["tension_ratio"] == q) for q in (0.75, 1.5))
+    slope = None
+    if up is not None and dn is not None:
+        slope = (math.log1p(up / 100.0) - math.log1p(dn / 100.0)) / (math.log(1.5) - math.log(0.75))
+    m_model = [65.0, 85.0]
+    model_at = {t: model_tension(t) / t_cold for t in m_model}
+    worst = max(max(abs(r["model"]["freq_shift_pct"]), abs(r["pluck_reference"]["freq_shift_pct"])) for r in rows)
+    return {
+        "verification": VERIFICATION_LABEL,
+        "set_temp_c": HEAT_SET_TEMP_C,
+        "cold_tension_n": round(t_cold, 2),
+        "belt_compliance_share_pct": round(100.0 * share, 1),
+        "rows": rows,
+        "low_tension": low,
+        "freq_per_tension_exponent": None if slope is None else round(slope, 4),
+        "pluck_reference": {
+            "pluck_hz": [list(pt) for pt in PLUCK_REFERENCE_HZ],
+            "tension_ratios": [round(_pluck_tension_ratio(t), 3) for t, _ in PLUCK_REFERENCE_HZ],
+            "model_tension_ratios_this_belt": {f"{t:.0f}": round(v, 3) for t, v in model_at.items()},
+            "source": "community pluck measurement on one machine (Monolith Discord); belt, span and frame unknown",
+        },
+        "map_residual_pct": round(100.0 * map_residual, 2),
+        "cold_map_within_residual_hot": {
+            "model": all(abs(r["model"]["freq_shift_pct"]) <= 100.0 * map_residual for r in rows),
+            "pluck_reference": all(abs(r["pluck_reference"]["freq_shift_pct"]) <= 100.0 * map_residual for r in rows),
+        },
+        "worst_shift_pct": round(worst, 3),
+        "note": (
+            "Tension from PrintSim's thermal model (frame CTE against cord CTE, belt tensioned at 22 C) and, beside "
+            "it, from a community pluck measurement's tension ratios applied to this belt. The axis frequency "
+            "follows the belt's tension-dependent stiffness through its share of the axis compliance; the belt "
+            "teeth do not soften with temperature in this model. Simulated, not hardware-verified."
+        ),
+    }
+
+
 # ---------------------------------------------------------------------------------------------
 # One axis
 # ---------------------------------------------------------------------------------------------
@@ -751,6 +892,80 @@ def _best_row(result: dict[str, Any], fixed_window: float | None) -> dict[str, A
 
 def _expected_gain(gain: float) -> float:
     return 1.0 + WHOLE_CHAIN_GAIN_SHARE * (gain - 1.0) if gain > 1.0 else gain
+
+
+# A second mode carrying at least this share of the nozzle's motion is flagged (Kalico: 0.15 costs little).
+SECOND_MODE_SHARE_FLAG: float = 0.15
+# Frequency ratio assumed for a second mode when none is found (Kalico's tables use 1.4x).
+TABLE_SECOND_RATIO_DEFAULT: float = 1.4
+
+
+def finalize_expected(block: dict[str, Any], stock: float, ax: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Fill a block's fine-detail and expected figures: expected = min(whole chain, fine detail).
+
+    ``block`` holds ``gain_whole_chain``, ``limiting_factor`` and ``fine_detail`` (``gain``). A drive
+    that does not follow the compensating kernel (``limiting_factor == "drive"``) caps fine detail
+    at the same penalty. Below 1.0 the kernel does worse than smooth_mzv at the stock figure, which
+    stays the better choice.
+    """
+    _ = ax
+    whole = float(block["gain_whole_chain"])
+    fd = float(block["fine_detail"]["gain"])
+    drive = block.get("limiting_factor") == "drive"
+    if drive:
+        fd = min(fd, FOC_INTERNAL_FF_GAIN)
+    expected = min(whole, fd)
+    if drive and expected >= FOC_INTERNAL_FF_GAIN - 1e-9:
+        set_by = "drive"
+    else:
+        set_by = "fine_detail" if fd < whole else "whole_chain"
+    block.update(
+        usable_accel_whole_chain_mm_s2=round(stock * whole, 0),
+        gain_fine_detail=round(fd, 3),
+        usable_accel_fine_detail_mm_s2=round(stock * fd, 0),
+        gain_expected=round(expected, 3),
+        usable_accel_expected_mm_s2=round(stock * expected, 0),
+        expected_set_by=set_by,
+    )
+    return block
+
+
+def fine_detail_second_mode(nozzle_second: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The second mode that sets the fine-detail figure: the largest share over the bed positions.
+
+    Per position the nearest axis-excited mode above the belt mode (its share read from the two
+    peak heights), or a stronger one further up within 2.2x when there is one.
+    """
+    best: dict[str, Any] | None = None
+    for position, res in (nozzle_second or {}).items():
+        if not res or not res.get("found"):
+            continue
+        options = [
+            {
+                "freq_hz": res["freq_hz"],
+                "freq_ratio": res["freq_ratio"],
+                "share": res["share"],
+                "damping_ratio": res["damping_ratio"],
+                "label": res["label"],
+                "basis": "nearest",
+            }
+        ]
+        if res.get("strongest"):
+            st = res["strongest"]
+            options.append(
+                {
+                    "freq_hz": st["freq_hz"],
+                    "freq_ratio": st["freq_ratio"],
+                    "share": st["share"],
+                    "damping_ratio": st["damping_ratio"],
+                    "label": st["label"],
+                    "basis": "strongest",
+                }
+            )
+        for opt in options:
+            if best is None or abs(float(opt["share"])) > abs(float(best["share"])):
+                best = dict(opt, position=position)
+    return best
 
 
 def _summary(result: dict[str, Any], fixed_window: float | None) -> dict[str, Any]:
@@ -819,11 +1034,14 @@ def axis_usable_accel(
     *,
     second_mode: dict[str, Any] | None = None,
     assembly: Any = None,
+    nozzle_second: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Usable-acceleration figures for one axis, or ``None`` without a belt mode or stock figure.
 
-    ``second_mode`` is a `second_mode_check` result; ``assembly`` enables the large-deflection
-    shift, which is added to the map's residual error.
+    ``second_mode`` is a `second_mode_check` result (Kalico's earlier amplitude rule, reported
+    only); ``nozzle_second`` maps bed positions to `kalico_second_mode.nozzle_second_mode` results,
+    whose share lowers the fine-detail figure; ``assembly`` enables the large-deflection shift,
+    which is added to the map's residual error.
     """
     if rec is None or graph is None:
         return None
@@ -873,36 +1091,48 @@ def axis_usable_accel(
     kalico = main if abs(bed_spread - DEFAULT_BED_SPREAD) < 1e-9 else scenario(DEFAULT_BED_SPREAD)
     second = second_mode or {"passes": True, "failing_positions": [], "worst_mode": None, "by_position": {}}
 
+    fd_second = fine_detail_second_mode(nozzle_second)
+    share = float(fd_second["share"]) if fd_second else 0.0
+    share_ratio = float(fd_second["freq_ratio"]) if fd_second else TABLE_SECOND_RATIO_DEFAULT
+
+    def figures(row: dict[str, Any], bed: float, error: float | None) -> dict[str, Any]:
+        """Corner, whole-chain, fine-detail and expected figures of one kernel choice."""
+        from printsim.fea.kalico_fine_detail import interpolate_fine_detail_gain, interpolation_note
+
+        if settings.drive_follows_command:
+            corner, limiting = row["gain"], row["limiting_factor"]
+        else:
+            corner, limiting = FOC_INTERNAL_FF_GAIN, "drive"
+        fd = interpolate_fine_detail_gain(bed, error, share, share_ratio)
+        fd["note"] = (
+            "Interpolated from Kalico's published fine-detail tables (sim_awd_corexy.py --paths) by bed "
+            "spread, map error and second-mode share, not run on this machine"
+            + (f"; {interpolation_note(fd['held'])}" if fd["held"] else "")
+            + ". `printsim evaluate --fine-detail` runs the check. Simulated, not hardware-verified."
+        )
+        out = {
+            "usable_accel_predicted_mm_s2": round(stock * corner, 0),
+            "gain_predicted": round(corner, 3),
+            "gain_whole_chain": round(_expected_gain(corner), 3),
+            "best_window_belt_periods": row["window_belt_periods"],
+            "limiting_factor": limiting,
+            "fine_detail": fd,
+        }
+        finalize_expected(out, stock)
+        return out
+
     def finish(sc: dict[str, Any], flags: list[dict[str, Any]] | None) -> dict[str, Any]:
         no_map_s, mapped_s = sc["no_map"], sc["mapped"]
-        chosen = dict(mapped_s)
-        if not second["passes"] and chosen["gain"] > no_map_s["gain"]:
-            chosen = dict(no_map_s)
-        if settings.drive_follows_command:
-            gain_pred, gain_exp, limiting = chosen["gain"], _expected_gain(chosen["gain"]), chosen["limiting_factor"]
-            nm_pred, nm_exp, nm_limit = no_map_s["gain"], _expected_gain(no_map_s["gain"]), no_map_s["limiting_factor"]
-        else:
-            gain_pred = gain_exp = nm_pred = nm_exp = FOC_INTERNAL_FF_GAIN
-            limiting = nm_limit = "drive"
+        bed = sc["bed_spread"]
+        main_fig = figures(mapped_s, bed, sc["error"] if settings.belt_freq_map else None)
+        nm_fig = figures(no_map_s, bed, None)
         out = {
-            "bed_spread_pct": round(100.0 * sc["bed_spread"], 2),
+            "bed_spread_pct": round(100.0 * bed, 2),
             "freq_error_pct": round(100.0 * sc["error"], 2),
             "large_deflection_shift_pct": None if not sc["shift"] else round(100.0 * sc["shift"]["shift"], 3),
-            "usable_accel_predicted_mm_s2": round(stock * gain_pred, 0),
-            "usable_accel_expected_mm_s2": round(stock * gain_exp, 0),
-            "gain_predicted": round(gain_pred, 3),
-            "gain_expected": round(gain_exp, 3),
-            "best_window_belt_periods": chosen["window_belt_periods"],
-            "limiting_factor": limiting,
-            "motor_accel_factor": round(chosen["motor_accel_factor"], 3),
-            "no_map": {
-                "gain_predicted": round(nm_pred, 3),
-                "gain_expected": round(nm_exp, 3),
-                "usable_accel_predicted_mm_s2": round(stock * nm_pred, 0),
-                "usable_accel_expected_mm_s2": round(stock * nm_exp, 0),
-                "best_window_belt_periods": no_map_s["window_belt_periods"],
-                "limiting_factor": nm_limit,
-            },
+            **main_fig,
+            "motor_accel_factor": round(mapped_s["motor_accel_factor"], 3),
+            "no_map": nm_fig,
         }
         if flags is not None and settings.window is not None and not mapped_s.get("within_motor_limit", True):
             flags.append(
@@ -918,22 +1148,19 @@ def axis_usable_accel(
         return out
 
     flags: list[dict[str, Any]] = []
-    if not second["passes"]:
-        worst = second["worst_mode"] or {}
+    if fd_second and abs(share) >= SECOND_MODE_SHARE_FLAG:
         flags.append(
             {
-                "id": "second_mode",
-                "freq_hz": worst.get("freq_hz"),
-                "label": worst.get("label"),
-                "amplitude_share_pct": round(100.0 * float(worst.get("toolhead_share", 0.0)), 1),
-                "separation_pct": round(100.0 * abs(float(worst.get("freq_ratio", 1.0)) - 1.0), 0),
-                "positions": second["failing_positions"],
+                "id": "second_mode_share",
+                "freq_hz": fd_second["freq_hz"],
+                "label": fd_second["label"],
+                "share": round(share, 3),
+                "position": fd_second["position"],
                 "text": (
-                    f"Another mode ({worst.get('label')}) at {worst.get('freq_hz')} Hz rings at "
-                    f"{100.0 * float(worst.get('toolhead_share', 0.0)):.0f}% of the axis mode's peak toolhead "
-                    f"acceleration, {100.0 * abs(float(worst.get('freq_ratio', 1.0)) - 1.0):.0f}% away from it "
-                    f"(at {', '.join(second['failing_positions'])}). One stretch term cancels one mode, so no gain "
-                    "beyond the no-map figure is reported for this axis."
+                    f"{fd_second['label']} at {fd_second['freq_hz']:.0f} Hz ({fd_second['freq_ratio']:.2f}x the "
+                    f"axis mode) carries {100.0 * abs(share):.0f}% of the nozzle's motion ({fd_second['position']}). "
+                    "One stretch term cancels one mode: in Kalico's fine-detail check a 15% share costs little, "
+                    "30% caps the gain at about 1.5-1.9x whatever the map, and 50% holds no more than 1.1x."
                 ),
             }
         )
@@ -983,9 +1210,9 @@ def axis_usable_accel(
     mapped_s = main["mapped"]
     single_mode = {
         "usable_accel_predicted_mm_s2": round(stock * mapped_s["gain"], 0),
-        "usable_accel_expected_mm_s2": round(stock * _expected_gain(mapped_s["gain"]), 0),
+        "usable_accel_whole_chain_mm_s2": round(stock * _expected_gain(mapped_s["gain"]), 0),
         "gain_predicted": round(mapped_s["gain"], 3),
-        "gain_expected": round(_expected_gain(mapped_s["gain"]), 3),
+        "gain_whole_chain": round(_expected_gain(mapped_s["gain"]), 3),
         "best_window_belt_periods": mapped_s["window_belt_periods"],
         "limiting_factor": mapped_s["limiting_factor"],
         "motor_accel_factor": round(mapped_s["motor_accel_factor"], 3),
@@ -1016,6 +1243,7 @@ def axis_usable_accel(
         "window_mode": "auto" if settings.window is None else "fixed",
         "kalico_default_spread": kalico_out,
         "second_mode": second,
+        "second_mode_fine_detail": fd_second,
         "single_mode_drive_follows": single_mode,
         "flags": flags,
     }
@@ -1024,8 +1252,13 @@ def axis_usable_accel(
 SUMMARY_KEYS: tuple[str, ...] = (
     "stock_max_accel_mm_s2",
     "usable_accel_predicted_mm_s2",
+    "usable_accel_whole_chain_mm_s2",
+    "usable_accel_fine_detail_mm_s2",
     "usable_accel_expected_mm_s2",
+    "expected_set_by",
     "gain_predicted",
+    "gain_whole_chain",
+    "gain_fine_detail",
     "gain_expected",
     "best_window_belt_periods",
     "limiting_factor",
@@ -1049,6 +1282,10 @@ def usable_accel_summary(usable: dict[str, Any] | None) -> dict[str, Any] | None
         kd = ax.get("kalico_default_spread") or {}
         row["kalico_default_spread_expected_mm_s2"] = kd.get("usable_accel_expected_mm_s2")
         row["second_mode_passes"] = (ax.get("second_mode") or {}).get("passes")
+        row["fine_detail_method"] = (ax.get("fine_detail") or {}).get("method")
+        sm = ax.get("second_mode_fine_detail") or {}
+        row["second_mode_share"] = sm.get("share")
+        row["second_mode_freq_hz"] = sm.get("freq_hz")
         row["flags"] = [f["id"] for f in ax.get("flags") or []]
         out[key] = row
     return out
@@ -1081,24 +1318,35 @@ def compute_kalico_usable_accel(
             workspace_spread(workspace_frf, axis),
             second_mode=second_mode_check(axis, modal_fea, position_modes),
             assembly=assembly,
+            nozzle_second={
+                p["position"]: p[axis].get("second_mode_nozzle")
+                for p in (position_modes or {}).get("positions", [])
+                if p.get(axis)
+            },
         )
+        if axes[axis] is not None:
+            axes[axis]["belt_heat"] = belt_heat_check(spec, assembly, rec, axis, settings.map_residual_spread)
     return {
         "verification": VERIFICATION_LABEL,
         "note": (
             "Toolhead-side usable acceleration of Kalico's belt-stretch compensation (smooth_flatness with a "
-            "chosen window), anchored to smooth_mzv at PrintSim's stock recommendation for each axis. These are "
-            "CORNER figures and an upper estimate: 'predicted' is Kalico's corner rule (usable_accel.py) for a "
-            f"drive that follows its command; 'expected' keeps {WHOLE_CHAIN_GAIN_SHARE:.2f} of its gain, as "
-            "Kalico's whole-chain corner simulation held about 75-100%. Fine detail (Kalico sim_awd_corexy.py "
-            "--paths) holds less and is not modelled here yet: nothing without a map, about 1.4-1.5x at +/-5% "
-            "and about 2x at +/-3% on Monolith-class Y, and a second resonance carrying 30% or more of the "
-            "nozzle's motion caps it at about 1.5-1.9x. The unmapped bed spread is PrintSim's own workspace "
-            "map unless set otherwise; 'kalico_default_spread' repeats the figures at Kalico's +/-12.3%. With a "
-            "map, the large-deflection belt-stiffness shift is added to the map's error. The second-mode test "
-            "here is the earlier amplitude rule, not Kalico's current two-mode share model. Linear belt "
-            "otherwise. Simulated, not hardware-verified. The stock recommendation is unchanged."
+            "chosen window), anchored to smooth_mzv at PrintSim's stock recommendation for each axis. "
+            "'predicted' is Kalico's corner rule (usable_accel.py) for a drive that follows its command, an "
+            f"upper estimate; 'whole_chain' keeps {WHOLE_CHAIN_GAIN_SHARE:.2f} of its gain, as Kalico's "
+            "whole-chain corner simulation held about 75-100%; 'fine_detail' is Kalico's fine-detail path check "
+            "(sim_awd_corexy.py --paths: short segments, notches, staircases, small circles), interpolated from "
+            "Kalico's tables by bed spread, map error and the second mode's share of the nozzle's motion unless "
+            "the check was run on this machine ('fine_detail.method'); 'expected' is the smaller of whole chain "
+            "and fine detail ('expected_set_by'). The second mode's share at the nozzle comes from PrintSim's own "
+            "modal result at bed centre and both X edges (Kalico's two-mode form, read from the two peak heights). "
+            "The unmapped bed spread is PrintSim's own workspace map unless set otherwise; "
+            "'kalico_default_spread' repeats the figures at Kalico's +/-12.3%. With a map, the large-deflection "
+            "belt-stiffness shift is added to the map's error. 'second_mode' is Kalico's earlier amplitude rule, "
+            "reported only. Linear belt otherwise. Simulated, not hardware-verified. The stock recommendation is "
+            "unchanged."
         ),
-        "basis": "corner",
+        "basis": "corner, whole chain and fine detail",
+        "fine_detail_method": "interpolated",
         "inputs": {
             "belt_freq_map": settings.belt_freq_map,
             "belt_freq_map_residual_spread_pct": round(100.0 * settings.map_residual_spread, 2),

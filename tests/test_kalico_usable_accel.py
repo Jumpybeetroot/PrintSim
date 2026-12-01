@@ -246,36 +246,70 @@ def _mode(ratio: float, share: float, label: str = "Gantry racking (beam yaw)") 
 SETTINGS_3PCT = ua.UsableAccelSettings(belt_freq_map=True, map_residual_spread=0.03, bed_spread_source="fixed")
 
 
-def test_expected_keeps_the_named_share_of_the_gain() -> None:
+def test_whole_chain_keeps_the_named_share_and_expected_is_the_smaller_figure() -> None:
     rec, graph = _axis()
     out = ua.axis_usable_accel("y", rec, graph, SETTINGS_3PCT)
     assert out["verification"] == ua.VERIFICATION_LABEL
     gain = out["gain_predicted"]
     assert gain > 2.0 and out["flags"] == []
-    assert out["gain_expected"] == pytest.approx(1.0 + WHOLE_CHAIN_GAIN_SHARE * (gain - 1.0), abs=2e-3)
+    assert out["gain_whole_chain"] == pytest.approx(1.0 + WHOLE_CHAIN_GAIN_SHARE * (gain - 1.0), abs=2e-3)
+    assert out["usable_accel_whole_chain_mm_s2"] == pytest.approx(31000.0 * out["gain_whole_chain"], abs=40.0)
+    # Fine detail is interpolated from Kalico's tables (not run here), and expected is the smaller one
+    fd = out["fine_detail"]
+    assert fd["method"] == "interpolated" and "Interpolated" in fd["note"]
+    assert out["gain_fine_detail"] == pytest.approx(fd["gain"], abs=1e-3)
+    assert out["gain_expected"] == pytest.approx(min(out["gain_whole_chain"], out["gain_fine_detail"]), abs=1e-3)
+    assert out["expected_set_by"] == ("fine_detail" if out["gain_fine_detail"] < out["gain_whole_chain"] else "whole_chain")
     assert out["usable_accel_expected_mm_s2"] == pytest.approx(31000.0 * out["gain_expected"], abs=40.0)
     assert out["stock_max_accel_mm_s2"] == 31000.0
 
 
-def test_second_mode_flag_caps_the_axis_at_its_no_map_figure() -> None:
+def _nozzle_second(share: float, ratio: float = 1.4) -> dict:
+    """A position scan's second mode at the nozzle, the same at every position."""
+    res = {
+        "found": True,
+        "freq_hz": FREQ * ratio,
+        "freq_ratio": ratio,
+        "share": share,
+        "damping_ratio": ZETA,
+        "label": "Toolhead & Nozzle Pitch Whip",
+        "strongest": None,
+    }
+    return {name: dict(res) for name in ("centre", "x_left", "x_right")}
+
+
+def test_second_mode_share_lowers_the_expected_figure() -> None:
+    rec, graph = _axis()
+    clean = ua.axis_usable_accel("y", rec, graph, SETTINGS_3PCT)
+    weak = ua.axis_usable_accel("y", rec, graph, SETTINGS_3PCT, nozzle_second=_nozzle_second(0.05))
+    strong = ua.axis_usable_accel("y", rec, graph, SETTINGS_3PCT, nozzle_second=_nozzle_second(0.5))
+    # The corner and whole-chain figures are single-mode; fine detail and expected fall with the share
+    assert strong["gain_predicted"] == clean["gain_predicted"]
+    assert strong["gain_fine_detail"] < weak["gain_fine_detail"] <= clean["gain_fine_detail"]
+    assert strong["gain_expected"] < clean["gain_expected"]
+    assert strong["gain_fine_detail"] <= 1.12 + 1e-9  # Kalico: at a 50% share nothing holds more than 1.1x
+    assert strong["expected_set_by"] == "fine_detail"
+    flag = next(f for f in strong["flags"] if f["id"] == "second_mode_share")
+    assert flag["share"] == pytest.approx(0.5) and "nozzle" in flag["text"]
+    assert not any(f["id"] == "second_mode_share" for f in weak["flags"])
+    assert strong["second_mode_fine_detail"]["share"] == pytest.approx(0.5)
+
+
+def test_earlier_amplitude_rule_is_reported_but_no_longer_caps_the_axis() -> None:
     strong = SECOND_MODE_AMPLITUDE_SHARE + 0.07
-    # Fails at the X edges only: the flag names them, and the axis keeps only its no-map figure
     scan = _positions([_mode(1.30, 0.01)], [_mode(1.30, strong)], [_mode(1.25, strong)])
     check = ua.second_mode_check("y", position_modes=scan)
     assert not check["passes"] and check["failing_positions"] == ["x_left", "x_right"]
     rec, graph = _axis()
     out = ua.axis_usable_accel("y", rec, graph, SETTINGS_3PCT, second_mode=check)
-    flag = next(f for f in out["flags"] if f["id"] == "second_mode")
-    assert flag["positions"] == ["x_left", "x_right"] and flag["amplitude_share_pct"] == pytest.approx(22.0)
-    assert out["gain_predicted"] == pytest.approx(out["no_map"]["gain_predicted"])
-    assert out["single_mode_drive_follows"]["gain_predicted"] > 2.0  # what is withheld stays visible
+    assert out["second_mode"]["failing_positions"] == ["x_left", "x_right"]
+    assert out["gain_predicted"] > out["no_map"]["gain_predicted"]
+    assert not any(f["id"] == "second_mode" for f in out["flags"])
     # Too weak, or too far away: passes
     weak = _positions([_mode(1.30, SECOND_MODE_AMPLITUDE_SHARE - 0.02)])
     far = _positions([_mode(1.0 + SECOND_MODE_NEAR_FRACTION + 0.05, 0.6)])
     for scan in (weak, far):
-        check = ua.second_mode_check("y", position_modes=scan)
-        assert check["passes"]
-        assert not ua.axis_usable_accel("y", rec, graph, SETTINGS_3PCT, second_mode=check)["flags"]
+        assert ua.second_mode_check("y", position_modes=scan)["passes"]
 
 
 def test_mode_amplitude_is_the_toolhead_acceleration_ratio_not_the_compliance_share() -> None:
@@ -427,7 +461,7 @@ def test_monolith_2wd_y_matches_kalicos_whole_chain_figures() -> None:
         )
         y = rep.kalico_usable_accel["y"]
         kd = y["kalico_default_spread"]
-        assert lo <= kd["gain_expected"] <= hi
+        assert lo <= kd["gain_whole_chain"] <= hi
         assert y["second_mode"]["passes"]
         # The map's error grows by the large-deflection shift (both reported), up to the bed's own spread
         shift_pct = abs(y["large_deflection"]["shift_pct"])
@@ -657,8 +691,9 @@ def test_cross_check_against_kalico_usable_accel() -> None:
     _, fitted = helper.find_best_shaper(data, shapers=["smooth_mzv"], scv=5.0)
     assert ua.fit_smooth_mzv_freq_hz(freqs, psd) == pytest.approx(fitted[0].freq, abs=1e-9)
     for spread in (None, 0.05, 0.03, 0.02):
-        theirs = helper.find_usable_accel(data, fitted, scv=5.0, mapped_spread=spread)
-        mine = ua.recommend_from_psd(freqs, psd, fitted[0].max_accel, mapped_spread=spread)
+        # The bed spread is passed on both sides: Kalico's default is not PrintSim's to pin
+        theirs = helper.find_usable_accel(data, fitted, scv=5.0, mapped_spread=spread, bed_spread=ua.DEFAULT_BED_SPREAD)
+        mine = ua.recommend_from_psd(freqs, psd, fitted[0].max_accel, mapped_spread=spread, bed_spread=ua.DEFAULT_BED_SPREAD)
         assert mine["plant_freq_hz"] == pytest.approx(theirs["plant_freq"], rel=1e-12)
         assert mine["damping_ratio"] == pytest.approx(theirs["damping_ratio"], rel=1e-12)
         for a, b in zip(mine["windows"], theirs["windows"]):

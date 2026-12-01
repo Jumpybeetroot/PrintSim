@@ -46,11 +46,26 @@ def evaluate(
     filament: str = typer.Option("pla", "--filament", "-f", help="Filament ID (pla, petg, abs, asa, pa12_cf, tpu_95a)"),
     json_out: bool = typer.Option(False, "--json", help="Emit full machine-readable JSON report"),
     no_segments: bool = typer.Option(False, "--no-segments", help="Omit per-segment toolpath array in JSON"),
+    fine_detail: bool = typer.Option(
+        False,
+        "--fine-detail",
+        help=(
+            "Run Kalico's fine-detail path check on this machine for the usable-acceleration figures "
+            "(tens of seconds) instead of interpolating Kalico's tables. Simulated, not hardware-verified."
+        ),
+    ),
+    fine_detail_speed: float = typer.Option(300.0, "--fine-detail-speed", help="Path speed for --fine-detail (mm/s)"),
 ) -> None:
     """Run full multiphysics evaluation (FEA, modal, kinematics, thermal, virtual print)."""
     spec = PrinterSpec.from_yaml(spec_path)
     gcode_text = gcode.read_text(encoding="utf-8") if gcode else None
-    report = evaluate_printer(spec, gcode_text=gcode_text, filament_id=filament)
+    report = evaluate_printer(
+        spec,
+        gcode_text=gcode_text,
+        filament_id=filament,
+        kalico_fine_detail=fine_detail,
+        fine_detail_speed_mm_s=fine_detail_speed,
+    )
 
     if json_out:
         print(json.dumps(report.to_dict(include_toolpath_segments=not no_segments), indent=2))
