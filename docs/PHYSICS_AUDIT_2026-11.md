@@ -1068,6 +1068,62 @@ brackets, and what the composite score and Pareto objectives actually measure.
   2x at ±3%), and its two-mode share model caps the gain at about 1.5-1.9x when a second peak carries
   30% or more of the nozzle's motion. Neither is modelled here yet.
 
+### B-28 — Workspace frequency map hops between modes on FOC AWD (**Fixed 2026-11-30**)
+- **Evidence:** REPRODUCED. Seen in #41 work: the FOC AWD Y spread came out ±12.2 % and lowest at the corners.
+  - **Mechanism.** `compute_workspace_frf_map` re-picked, at each grid point on its own, the mode with
+    the largest corner-ringing weight per axis.
+  - **What shares the weight.** With FOC on AWD CoreXY the servos are stiff and heavily damped
+    ($\zeta$ 0.4-0.7). Off-centre, a motor-differential mode (motor pairs moving against each other,
+    no nozzle motion at the centre) takes a growing share of the Y weight.
+  - **Result.** The pick hopped between the two branches (`corexy_awd_300` front row 113 / 122 / 153 /
+    122 / 113 Hz; `cw_fixed_gantry_300` and `monolith_sheet_metal_v2` 40-46 % left/right asymmetric).
+    False "> 12 % corner drop" warnings fired on four FOC AWD examples.
+  - **Not a veering.** Followed at 0.01 steps, both branches are continuous (step-to-step MAC
+    0.999-1.000). They pass each other in $|\lambda|$ at different damping (0.44 vs 0.68). Open-loop
+    maps are smooth (±3 %).
+- **Fix:** see [`physics/03_kinematics_mechatronics_components.md` §3](physics/03_kinematics_mechatronics_components.md).
+  - The bed-centre X and Y modes are followed to every grid point by eigenpair continuation
+    (`_continue_eigenpairs`: MAC-matched shapes along the matrix path between neighbours, adaptive step).
+  - Both mirror-symmetric walk orders run, and each axis keeps the smoother map.
+  - A degenerate centre mode (a symmetric delta's X/Y pair) keeps the per-point pick.
+- **Effect:**
+  - Every open-loop, closed-loop, 2WD, Cartesian and delta map is bit-identical.
+  - FOC AWD Y spread (`evaluate_printer` defaults, after #54): `corexy_awd_300` ±15.5 → ±11.9 %,
+    `cw_fixed_gantry_300` ±22.1 → ±8.9 %, `monolith_sheet_metal_v2` ±20.1 → ±9.2 %, `voron_monolith_awd`
+    ±12.3 → ±13.7 %. `doomcube_4040` X: ±16.8 → ±10.8 %.
+  - On 13×13 grids the largest neighbour step falls from 25-49 % to 6-10 %, and the corner-drop
+    warnings are gone.
+  - The followed Y mode is lowest at the centre and rises toward the edges.
+  - Usable acceleration (§4.3.1), Monolith AWD, FOC + host table, Y (after #54 and #55): the bed spread is
+    ±12.30 → ±13.72 %.
+    - No map: unchanged, stock 29,800, expected 24,300 (set by fine detail).
+    - ±5 % map at PrintSim's spread: predicted 51,500 → 54,900, expected 40,500 → 43,000 (fine detail).
+    - ±3 % map: predicted 66,800 → 70,300, expected 52,900 → 55,600.
+    - The figures at Kalico's ±12.3 % are unchanged.
+  - The shaper benchmark is unaffected (it does not compute the map).
+- **Open:**
+  - **The FOC spread is a property of the servo model.** The fixed servo impedance (M8: $b = m\omega_v$,
+    $k = m\omega_v\omega_p$) has $\zeta = \tfrac12\sqrt{\omega_v/\omega_p} = 1.1$ at the default 120 / 25 Hz
+    bandwidths. It leaves the centre Y belt mode at $\zeta$ 0.40 on AWD and 2WD (open loop 0.02-0.03;
+    Kalico's simulator about 0.13, B-24). That damping is why motor-differential modes share the Y
+    response at all.
+    - A Klipper resonance test on the modelled FOC Monolith would find no resonance: the
+      measured-acceleration spectrum $|H_{yy}|f$ has only a broad hump at 76-90 Hz, 2.5× its 15 Hz level.
+      On open loop it is a sharp peak, 135-150×, within 0.5 % of the modal frequency.
+    - Kalico's rotor-held belt estimate gives about ±4.4 %.
+    - Until the servo model is checked against Kalico's simulator, the FOC AWD workspace spread
+      (±13.7 % on the Monolith) should not be read as a belt-frequency spread.
+    - The exceptional point below does not inflate it: the extremes are the centre (122.0 Hz) and the
+      right edge at v = 0.725 (160.8 Hz), and dropping the two points beside it leaves ±13.72 %.
+  - **The Monolith's exceptional point.** On `voron_monolith_awd` with FOC, two damped Y modes coalesce
+    at about $(u, v) = (0.44, 0.055)$: the eigenvalues come within 5.9 Hz, and tracking round a loop
+    that encloses the point swaps the branches. No continuous single-mode map exists there; the
+    chosen walk leaves a 10 % step at the front-edge centre (141 against 155 Hz).
+  - **The heavily damped mode is not in the map.** Off-centre it carries most of the Y ringing weight
+    (Monolith corners: 107 Hz, $\zeta$ 0.69, weight 7.9 against 1.9 for the followed belt mode). It
+    is not a second-mode candidate in the share check either.
+  - **Delta maps** still hop between the rotating X/Y pair (31-66 % steps on 5×5 grids).
+
 ---
 
 ## 5. Group C — scoring and optimizer

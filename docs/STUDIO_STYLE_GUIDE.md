@@ -82,7 +82,8 @@ and borders.
 - **Fonts:** `var(--font)` (Inter, self-hosted through `@fontsource-variable/inter`) and
   `var(--font-mono)` for code. Buttons and inputs inherit the font; do not set `font-family` elsewhere.
 - **Uppercase** is for section titles, table headers and tile labels (`.kpi-label`) only, with
-  `letter-spacing: 0.04–0.06em`. Never uppercase a value or a pill.
+  `letter-spacing: 0.04–0.06em`. Never uppercase a value or a pill. A unit inside an uppercase
+  heading goes in `<span className="heading-unit">(µm)</span>`, or it renders as `(ΜM)`.
 - Numbers that change or line up in columns use `font-variant-numeric: tabular-nums`.
 
 ### Shape and spacing
@@ -228,6 +229,10 @@ Rules:
 - **Severity is written, not only coloured.** Diagnostics carry a "Critical" / "Warning" / "Note"
   label, and critical items come first.
 - A solver string may already include a prefix such as "Main limit:". Check before adding one.
+- **Charts in a card** are inline SVG drawn with classes whose strokes and fills are tokens
+  (`.belt-chart-*` in `analysis.css`), not hex attributes. Size the `viewBox` to the chart's
+  rendered width (`useElementWidth` in `BeltSimPanel.tsx`) so tick text is drawn at
+  `--fs-xs` instead of being scaled below the 11px floor. Series swatches extend `.psd-swatch`.
 
 ---
 
@@ -272,7 +277,8 @@ These are requirements, not nice-to-haves.
 - Everything drawn belongs to a display layer (`userData.visLayer`: panels, frame, gantry,
   toolhead, bed), or the Display menu's layer buttons cannot hide it. In the viewport component
   use `addLayered(obj, layer)`; in `viewport/proceduralHardware.ts` use `addToLayer(obj, layer)`.
-  Z rails, leadscrews, Z belts, Z motors, Z joints and bed arms are in `bed` ("Bed & Z").
+  Z rails, leadscrews, Z belts, Z motors, Z joints and bed arms are in `bed` ("Bed & Z"); the XY
+  belts (`viewport/beltPaths.ts`, from `geometry.belt_paths`) are in `gantry`.
 
 ---
 

@@ -36,3 +36,37 @@ export function splitBomName(name: string, fallbackSub: string): { title: string
   }
   return { title: name, sub: humanizeId(fallbackSub) };
 }
+
+const BELT_CORNER_NAMES: Record<string, string> = {
+  fl: "front-left",
+  fr: "front-right",
+  rl: "rear-left",
+  rr: "rear-right",
+};
+
+const capitalise = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+
+/**
+ * Belt pulley id + role + station (from `belt_paths`) -> readable name:
+ * "clamp_r_A" -> "Right clamp", "xy_rf_A" -> "Right XY joint (front)",
+ * "corner_fr_A" -> "Front-right idler", "drive_rr_A" -> "Rear-right motor".
+ */
+export function beltPulleyName(id: string, role?: string, station?: string): string {
+  const base = id.replace(/_[AB]\d*$/, "");
+  const corner = station ? BELT_CORNER_NAMES[station] : undefined;
+  const sideOf = (c: string | undefined) => (c === "r" ? "right" : c === "l" ? "left" : "");
+  if (role === "clamp" || base.startsWith("clamp_")) {
+    const side = sideOf(base.split("_")[1]);
+    return side ? `${capitalise(side)} clamp` : "Toolhead clamp";
+  }
+  if (role === "xy_joint_idler" || /^xy_[lr][fr]$/.test(base)) {
+    const code = base.split("_")[1] ?? "";
+    const side = sideOf(code[0]);
+    const end = code[1] === "f" ? "front" : code[1] === "r" ? "rear" : "";
+    return `${capitalise(side)} XY joint${end ? ` (${end})` : ""}`.trim();
+  }
+  if (role === "corner_idler" && corner) return `${capitalise(corner)} idler`;
+  if (role === "drive" && corner) return `${capitalise(corner)} motor`;
+  if (role === "guide_idler" && corner) return `${capitalise(corner)} guide idler`;
+  return capitalise(humanizeId(base));
+}
