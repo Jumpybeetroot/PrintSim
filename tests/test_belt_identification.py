@@ -254,28 +254,9 @@ def _trident_mzv(tension_n: float, tap: bool = False, chamber_c: float = 25.0) -
 
 # jeff.k Trident 300 hot / cold pair (6.2 -> 9.8 N, 26 -> 50 C chamber): tension alone moves both
 # axes up by 8-25 %; the measured Y ratio is 1.206. With the pulley-wrap transition coefficient
-# corrected (docs/PHYSICS_AUDIT_2026-11.md B-23) the model gives Y 1.078, under the 1.08 floor. The
-# old 3/8 coefficient was what made the model's tension sensitivity at 6-10 N match this pair. The
-# band is not widened: the miss is a recorded expected failure. It stops being one in both
-# directions: back at or above the floor fails with a note to delete this handling, and a ratio
-# below the recorded limit fails as a regression.
+# corrected (docs/PHYSICS_AUDIT_2026-11.md B-23) the model gave Y 1.078, under the 1.08 floor, a
+# recorded miss; the 2026-11-30 joint / belt-cord damping calibration brings it back to 1.083.
 TRIDENT_TENSION_RATIO_BAND = (1.08, 1.25)
-TRIDENT_Y_RECORDED_MISS_LIMIT = 1.065
-
-
-def _trident_y_tension_ratio_in_band_or_recorded_miss(ratio: float) -> None:
-    """Call last in a test. ``ratio`` is the model's hot / cold Y frequency ratio for the pair."""
-    lo, hi = TRIDENT_TENSION_RATIO_BAND
-    assert ratio <= hi, f"Trident Y hot/cold ratio {ratio:.3f} above {hi}"
-    assert ratio >= TRIDENT_Y_RECORDED_MISS_LIMIT, (
-        f"Trident Y hot/cold ratio {ratio:.3f} is below the recorded miss (1.078, B-23): a regression"
-    )
-    if ratio >= lo:
-        pytest.fail(
-            f"Trident Y hot/cold ratio {ratio:.3f} is back inside {lo}-{hi}: delete the recorded-miss "
-            "handling (_trident_y_tension_ratio_in_band_or_recorded_miss) and restore the plain band assertion"
-        )
-    pytest.xfail(f"Trident Y hot/cold ratio {ratio:.3f} against the {lo} floor (measured 1.206), recorded as audit B-23")
 
 
 def test_model_matches_real_stock_trident_at_measured_belt_tension() -> None:
@@ -292,7 +273,7 @@ def test_model_matches_real_stock_trident_at_measured_belt_tension() -> None:
     assert lo <= hot["X"] / cold["X"] <= hi
     # X / Y follows the moving-mass ratio (about 1.3-1.6), not the 1.15-1.2 of the curated rows
     assert 1.3 <= hot["X"] / hot["Y"] <= 1.6
-    _trident_y_tension_ratio_in_band_or_recorded_miss(hot["Y"] / cold["Y"])
+    assert lo <= hot["Y"] / cold["Y"] <= hi
 
 
 def test_model_matches_real_trident_tap_accelerometer_file() -> None:

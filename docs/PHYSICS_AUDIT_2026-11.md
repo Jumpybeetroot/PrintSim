@@ -928,10 +928,13 @@ brackets, and what the composite score and Pareto objectives actually measure.
 - **Recorded expected failures (no band or target changed).** Each fails again if it comes back
   inside, or if it moves past its recorded limit.
   - `tests/test_belt_identification.py` `_trident_y_tension_ratio_in_band_or_recorded_miss`: Y
-    hot/cold 1.078 against the 1.08 floor; regression below 1.065.
+    hot/cold 1.078 against the 1.08 floor; regression below 1.065. Closed 2026-11-30: the joint /
+    belt-cord damping calibration brings it to 1.083, so the plain band assertion is back.
   - `tests/test_belt_tension_and_shaper_physics.py` `_tension_drop_targets_or_recorded_miss`:
     Monolith AWD Y drops 11.3 / 37.2 Hz against uncited 12 / 40 Hz targets; regression below
-    10.5 / 34.5 Hz.
+    10.5 / 34.5 Hz. Since the 2026-11-30 joint / belt-cord damping calibration: 11.35 / 34.6 Hz
+    (a better-damped drive swings less, so the 5 N belt is slack for less of the cycle); regression
+    below 10.5 / 33.5 Hz.
   - FLSUN V400 X (D-11) now reads −19.97 %, 0.03 pp inside its ±20 % band. That is too close to the
     edge to rely on the same verdict on every platform, so it stays recorded until it is inside by
     more than 0.2 pp (`FLSUN_X_BAND_EDGE_MARGIN`).

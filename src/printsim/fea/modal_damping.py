@@ -11,9 +11,11 @@ The shape is a normal mode for modal damping, or the static deflection under a u
 the quasi-static structural compliance that sits in series with the belt drive (the structure's own
 modes lie above the drive mode, so its strain-energy distribution in that mode is the static one).
 
-No loss factor here is fitted to a printer measurement. Each one comes from a cited material or joint
-source (``LOSS_FACTOR_TABLE``, mirrored in PrintDB record ``_PRINTDB_REF``); entries whose ``basis`` is
-``"assumed"`` have no usable source and are reported as such (``DampingBreakdown.assumed_share``).
+Material loss factors come from cited sources (``LOSS_FACTOR_TABLE``, mirrored in PrintDB record
+``_PRINTDB_REF``). Bolted joints, panel fasteners and belt cords have no element-level source; their
+``basis`` is ``"calibrated"``, fitted to the measured drive-mode damping of the shaper benchmark
+(``_CALIBRATED``), and reported as ``DampingBreakdown.calibrated_share``. Entries whose ``basis`` is
+``"assumed"`` have neither and are reported as ``DampingBreakdown.assumed_share``.
 
 Pure NumPy: reachable from ``wasm_dispatch.py``; reuses the shared ``GlobalSystem`` blocks and the
 cached ``K_ff`` factorization instead of assembling anything.
@@ -39,7 +41,9 @@ class LossFactor:
 
     key: str
     eta: float  # at ``t_ref_c``
-    basis: str  # "cited" | "extrapolated" (cited, but outside the tested size/condition) | "assumed"
+    # "cited" | "extrapolated" (cited, but outside the tested size/condition) | "calibrated" (fitted
+    # to measured printers, see _CALIBRATED) | "assumed"
+    basis: str
     source: str
     t_ref_c: float = 23.0
     eta_hot: float | None = None  # at ``t_hot_c`` (polymers near a heated chamber)
@@ -69,6 +73,19 @@ _STRUZ = (
 # Present (pre-MSE) values kept where no openable source exists: the old frame base damping ratio
 # 0.039 and the old belt base ratios, converted to loss factors (eta = 2 zeta).
 _PRESENT_FRAME = "ASSUMED: no element-level source; keeps the previous frame base damping ratio 0.039 (eta 0.078)"
+# Bolted joints, panel fasteners and belt cords have no element-level source, and they carry most of
+# a drive mode's strain energy, so their loss factors are fitted to measured printers instead.
+_CALIBRATED = (
+    "CALIBRATED (2026-11-30): fitted to the true drive-mode damping of 18 measured benchmark axes "
+    "(11 machines; Shake&Tune or raw-CSV readings corrected through Klipper's Welch window, the "
+    "135 Hz test end and the reader, PrintDB references/dynamics/drive-peak-damping-measured-vs-read; "
+    "Trident R2's raw-CSV values held out). One factor on all cord loss factors (x1.4 of the previous "
+    "assumed values) and one on bolted joints and panel fasteners (0.078 -> 0.30); mean "
+    "|ln(model / measured)| 0.39 -> 0.27, mean bias -29 % -> -1 %. The fit is flat along a valley from "
+    "cords x1.0 / joints 0.70 to x1.6 / 0.08 (0.26-0.28), so the two are not separately determined; "
+    "every point of it leaves the high-tension machines (>= 60 Hz) about 15 % over-damped and the "
+    "~9 N ones about 12 % under, because measured damping falls with belt tension and this does not. "
+)
 
 _JOINT_WHY = (
     " No per-joint loss factor exists in the sources opened: Sandia SAND2003-1193 / SAND2000-1929C "
@@ -149,7 +166,9 @@ LOSS_FACTOR_TABLE: dict[str, LossFactor] = {
         "0.0102 at 2/3/4/6 mm (manufacturer; interpolated by panel thickness)",
     ),
     # ---- joints and contacts (no element-level loss factor found) ----
-    "bolted_joint": LossFactor("bolted_joint", 0.078, "assumed", _PRESENT_FRAME + _JOINT_WHY),
+    "bolted_joint": LossFactor(
+        "bolted_joint", 0.30, "calibrated", _CALIBRATED + "Was 0.078 (the old frame base zeta 0.039)." + _JOINT_WHY
+    ),
     "linear_guide": LossFactor(
         "linear_guide",
         0.031,
@@ -172,20 +191,27 @@ LOSS_FACTOR_TABLE: dict[str, LossFactor] = {
     # ---- timing belt ----
     "belt_cord_fiberglass": LossFactor(
         "belt_cord_fiberglass",
-        0.088,
-        "assumed",
-        "ASSUMED: no openable cord-level or belt-span source; keeps previous belt base zeta 0.044 (partly "
-        "fitted to machine ADXL data). Intrinsic single-fibre values exist (glass 0.0011, aramid 0.015; "
-        "Pelisson et al. 2025, PrintDB glass_fibre_intrinsic / aramid_fibre_intrinsic) but are lower bounds "
-        "for a twisted, rubber-bonded cord; using them makes the belt go slack in the shaker model and "
-        "regresses the shaper benchmark +2.10 pp with rail friction included (branch "
-        "claude/physical-damping-cord-fibre), pending a decision",
+        0.123,
+        "calibrated",
+        _CALIBRATED
+        + "Was 0.088 (assumed: the old belt base zeta 0.044). No openable cord-level source for a GT2 "
+        "belt: intrinsic single-fibre values (glass 0.0011, aramid 0.015; Pelisson et al. 2025, PrintDB "
+        "glass_fibre_intrinsic / aramid_fibre_intrinsic) are lower bounds for a twisted, rubber-bonded "
+        "cord whose loss includes cord-rubber shear and tooth slip at the pulleys; the only measured "
+        "belt-span damping (automotive belts at 185-309 N, zeta 0.014-0.016) is at 20-30x a printer's "
+        "belt tension. Every benchmark machine with a measured damping ratio runs fibreglass/EPDM belts",
     ),
     "belt_cord_aramid": LossFactor(
-        "belt_cord_aramid", 0.104, "assumed", "ASSUMED: keeps previous aramid belt base zeta 0.052 (see fiberglass)"
+        "belt_cord_aramid",
+        0.146,
+        "calibrated",
+        _CALIBRATED + "Was 0.104; the fibreglass factor x1.4 carried over (no benchmark machine runs aramid)",
     ),
     "belt_cord_steel": LossFactor(
-        "belt_cord_steel", 0.072, "assumed", "ASSUMED: keeps previous TPU/steel belt base zeta 0.036 (see fiberglass)"
+        "belt_cord_steel",
+        0.101,
+        "calibrated",
+        _CALIBRATED + "Was 0.072; the fibreglass factor x1.4 carried over (no benchmark machine runs steel cord)",
     ),
     "belt_elastomer_epdm": LossFactor(
         "belt_elastomer_epdm",
@@ -198,7 +224,11 @@ LOSS_FACTOR_TABLE: dict[str, LossFactor] = {
         t_hot_c=50.0,
     ),
     "belt_elastomer_tpu": LossFactor(
-        "belt_elastomer_tpu", 0.072, "assumed", "ASSUMED: no openable TPU source; keeps previous TPU belt zeta 0.036"
+        "belt_elastomer_tpu",
+        0.101,
+        "calibrated",
+        _CALIBRATED
+        + "Was 0.072 (no openable TPU source); the cord factor x1.4 carried over (no benchmark machine runs TPU)",
     ),
     "idler_shaft_steel": LossFactor("idler_shaft_steel", 2.0e-4, "cited", "steel, see 'steel'"),
 }
@@ -255,7 +285,10 @@ SPRING_ID_COMPONENT: dict[str, str] = {
 }
 # Panel fasteners are bolted joints; the hotend stack is aluminium heatsink/block + steel/Ti heatbreak.
 LOSS_FACTOR_TABLE["panel_fastener"] = LossFactor(
-    "panel_fastener", 0.078, "assumed", _PRESENT_FRAME + " (panel fasteners)." + _JOINT_WHY
+    "panel_fastener",
+    0.30,
+    "calibrated",
+    _CALIBRATED + "Was 0.078 (the old frame base zeta 0.039), the same as bolted joints." + _JOINT_WHY,
 )
 LOSS_FACTOR_TABLE["hotend_metal"] = LossFactor(
     "hotend_metal", 2.0e-4, "cited", "metal hotend stack: steel/aluminium intrinsic loss factors (see 'steel')"
@@ -276,6 +309,7 @@ class DampingBreakdown:
     damping_ratio_low: float = 0.0  # range from the spread between sources (eta_low / eta_high)
     damping_ratio_high: float = 0.0
     assumed_loss_share: float = 0.0  # fraction of the loss factor that comes from assumed values
+    calibrated_share: float = 0.0  # energy share of components whose loss factor is fitted to printers
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -289,6 +323,7 @@ class DampingBreakdown:
             "component_loss_factor": {k: round(v, 5) for k, v in self.component_loss_factor.items()},
             "assumed_energy_share_pct": round(100.0 * self.assumed_share, 2),
             "extrapolated_energy_share_pct": round(100.0 * self.extrapolated_share, 2),
+            "calibrated_energy_share_pct": round(100.0 * self.calibrated_share, 2),
             "assumed_loss_share_pct": round(100.0 * self.assumed_loss_share, 2),
             "damping_ratio_range": [round(self.damping_ratio_low, 5), round(self.damping_ratio_high, 5)],
         }
@@ -307,6 +342,11 @@ def is_assumed(key: str) -> bool:
 def is_extrapolated(key: str) -> bool:
     entry = LOSS_FACTOR_TABLE.get(key)
     return entry is not None and entry.basis == "extrapolated"
+
+
+def is_calibrated(key: str) -> bool:
+    entry = LOSS_FACTOR_TABLE.get(key)
+    return entry is not None and entry.basis == "calibrated"
 
 
 def material_component(material: Any) -> str:
@@ -610,6 +650,7 @@ def strain_energy_damping(
     # energy share of parts whose own loss factor is assumed (increments on cited parts not counted)
     assumed = sum(s for k, s in shares.items() if is_assumed(k.split("+")[0]))
     extrapolated = sum(s for k, s in shares.items() if is_extrapolated(k.split("+")[0]))
+    calibrated = sum(s for k, s in shares.items() if is_calibrated(k.split("+")[0]))
     eta_lo = eta_hi = 0.0
     for k, sh in shares.items():
         d_lo, d_hi = _bound_offsets(k.split("+")[0])
@@ -623,6 +664,7 @@ def strain_energy_damping(
         assumed_share=float(assumed),
         total_energy_j=float(total),
         extrapolated_share=float(extrapolated),
+        calibrated_share=float(calibrated),
         damping_ratio_low=float(0.5 * eta_lo),
         damping_ratio_high=float(0.5 * eta_hi),
         assumed_loss_share=float(loss_assumed / loss_total) if loss_total > 0.0 else 0.0,
@@ -662,7 +704,33 @@ def structural_damping_from_parts(
     ``load_vectors_full`` are full-DOF force vectors (the modal receptance excitation patterns). Feet
     and isolators are excluded by default: the whole-printer mount modes carry their own damping.
     """
+    return structural_damping_by_load(
+        assembly, system, load_vectors_full, lu_solver=lu_solver, exclude=exclude, freq_hz=freq_hz
+    )[0]
+
+
+def structural_damping_by_load(
+    assembly: Any,
+    system: Any,
+    load_vectors_full: Sequence[np.ndarray],
+    lu_solver: Any = None,
+    exclude: Sequence[str] = ("isolator",),
+    freq_hz: float | None = None,
+) -> tuple[DampingBreakdown, list[DampingBreakdown]]:
+    """``structural_damping_from_parts`` over all loads, plus one breakdown per load.
+
+    Each axis's drive mode deflects the structure under its own inertial load, and the two load
+    paths differ: on a CoreXY the Y load runs through the frame's corner joints and panel fasteners
+    far more than the X load does. One classification and one static solve per load serve both.
+    """
     classes = classify_elements(assembly, system, freq_hz=freq_hz)
+    shapes = _static_shapes(system, load_vectors_full, lu_solver)
+    combined = strain_energy_damping(system, classes, shapes, exclude=exclude)
+    per_load = [strain_energy_damping(system, classes, (u,), exclude=exclude) for u in shapes]
+    return combined, per_load
+
+
+def _static_shapes(system: Any, load_vectors_full: Sequence[np.ndarray], lu_solver: Any) -> list[np.ndarray]:
     free = system.free_dofs
     if lu_solver is None:
         try:
@@ -680,7 +748,7 @@ def structural_damping_from_parts(
         except np.linalg.LinAlgError:
             # Singular K_ff (a mechanism): minimum-norm static shape
             shapes.append(np.linalg.lstsq(system.reduced_stiffness(), rhs, rcond=None)[0])
-    return strain_energy_damping(system, classes, shapes, exclude=exclude)
+    return shapes
 
 
 # --------------------------------------------------------------------------------------------------
@@ -714,7 +782,10 @@ def belt_damping_breakdown(belt: Any, drive_details: dict[str, Any], chamber_tem
     }
     eta = sum(shares[k] * etas[k] for k in shares)
     assumed = sum(s for k, s in shares.items() if is_assumed(k))
-    return DampingBreakdown(float(eta), float(0.5 * eta), shares, etas, float(assumed))
+    calibrated = sum(s for k, s in shares.items() if is_calibrated(k))
+    return DampingBreakdown(
+        float(eta), float(0.5 * eta), shares, etas, float(assumed), calibrated_share=float(calibrated)
+    )
 
 
 def bracket_damping_ratio(material: Any, chamber_temp_c: float = 25.0) -> float:

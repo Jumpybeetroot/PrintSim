@@ -185,9 +185,51 @@ def test_belt_breakdown_series_shares() -> None:
 def test_every_table_entry_has_a_basis_and_source() -> None:
     assert LOSS_FACTOR_TABLE, "loss factor table is empty"
     for row in loss_factor_audit():
-        assert row["basis"] in ("cited", "extrapolated", "assumed")
+        assert row["basis"] in ("cited", "extrapolated", "calibrated", "assumed")
         assert row["source"]
         assert 0.0 <= row["loss_factor"] < 2.0
+        if row["basis"] == "calibrated":
+            assert row["source"].startswith("CALIBRATED"), row["component"]
+
+
+def test_joints_and_belt_cords_carry_the_calibrated_loss_factors() -> None:
+    """Bolted joints, panel fasteners and every belt cord are fitted to measured printers (2026-11-30)."""
+    from printsim.fea.modal_damping import is_assumed, is_calibrated
+
+    for key in ("bolted_joint", "panel_fastener", "belt_cord_fiberglass", "belt_cord_aramid",
+                "belt_cord_steel", "belt_elastomer_tpu"):
+        assert is_calibrated(key) and not is_assumed(key), key
+    assert LOSS_FACTOR_TABLE["bolted_joint"].eta == pytest.approx(0.30)
+    assert LOSS_FACTOR_TABLE["panel_fastener"].eta == pytest.approx(0.30)
+    # one factor on all cords: x1.4 of the previous assumed values 0.088 / 0.104 / 0.072
+    for key, old in (("belt_cord_fiberglass", 0.088), ("belt_cord_aramid", 0.104), ("belt_cord_steel", 0.072)):
+        assert LOSS_FACTOR_TABLE[key].eta / old == pytest.approx(1.4, rel=0.01), key
+    # the cited EPDM elastomer is not part of the fit
+    assert LOSS_FACTOR_TABLE["belt_elastomer_epdm"].basis == "cited"
+
+
+def test_per_load_structural_damping_recombines_to_the_combined_value() -> None:
+    """The combined MSE loss factor is the energy-weighted mean of the per-load ones, exactly."""
+    from printsim.fea.modal_damping import structural_damping_by_load
+
+    spec = PrinterSpec.from_yaml(EXAMPLES / "corexy_voron_style.yaml")
+    asm = build_assembly(spec)
+    system = assemble_global_system(asm)
+    n = system.K.shape[0]
+    loads = []
+    for d in (0, 1):  # unit X and Y forces on every node
+        f = np.zeros(n)
+        f[d::6] = 1.0
+        loads.append(f)
+    combined, per_load = structural_damping_by_load(asm, system, loads)
+    assert len(per_load) == 2
+    weights = [b.total_energy_j for b in per_load]
+    recombined = sum(w * b.loss_factor for w, b in zip(weights, per_load)) / sum(weights)
+    assert combined.loss_factor == pytest.approx(recombined, rel=1e-9)
+    assert combined.total_energy_j == pytest.approx(sum(weights), rel=1e-9)
+    assert structural_damping_from_parts(asm, system, loads).loss_factor == pytest.approx(combined.loss_factor)
+    for b in (combined, *per_load):
+        assert 0.0 < b.calibrated_share < 1.0  # bolted joints / panel fasteners carry part of the energy
 
 
 def test_cited_fallbacks_match_printdb_record() -> None:

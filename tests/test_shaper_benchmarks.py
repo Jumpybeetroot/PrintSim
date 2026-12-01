@@ -115,6 +115,11 @@ def test_shaper_benchmarks_accuracy_and_controlled_sweeps() -> None:
     # shown, not gated, so only its presence is checked here.
     damping = rep["summary"]["damping"]
     assert damping["machines_evaluated"] >= 9 and damping["mape_pct"] is not None
+    # Joint and belt-cord loss factors are calibrated to these machines' window-corrected true damping
+    # (2026-11-30); this window-free reading of them gives bias -12 %, MAPE 29 % (before: -35.5 %,
+    # 37.6 %). Guard against silently losing the fit; the window model will move these readings.
+    assert abs(damping["mean_signed_error_pct"]) < 15.0, damping
+    assert damping["mape_pct"] < 35.0, damping
     for r in rep["machines"]:
         for ax in ("x", "y"):
             if r.get(f"measured_{ax}_damping_ratio") is not None:

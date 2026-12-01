@@ -60,7 +60,7 @@ from printsim.fea.modal_damping import (
     belt_damping_breakdown,
     bracket_damping_ratio,
     coulomb_friction_damping_ratio,
-    structural_damping_from_parts,
+    structural_damping_by_load,
 )
 from printsim.fea.shell_mitc4 import fastener_spring_matrices, mitc4_shell_matrices
 from printsim.fea.solver import classify_part_group
@@ -2915,10 +2915,12 @@ def solve_modal_fea(
     # Frequency-dependent losses (Zener loss of aluminium panels) at the lowest FE eigenfrequency.
     f_fe_hz = [math.sqrt(float(lam)) / (2.0 * math.pi) for lam in eigvals if float(lam) > 0.0]
     f_fe_hz = [f for f in f_fe_hz if f >= 5.0]
-    struct_damping = structural_damping_from_parts(
+    struct_damping, struct_damping_xy = structural_damping_by_load(
         assembly, system, (fx_exc, fy_exc), lu_solver=lu_solver, freq_hz=(f_fe_hz[0] if f_fe_hz else None)
     )
     system.store(("modal_damping", "structural"), struct_damping)
+    system.store(("modal_damping", "structural_x"), struct_damping_xy[0])
+    system.store(("modal_damping", "structural_y"), struct_damping_xy[1])
     # ASSUMED (no source): extra damping of two-wall clamped CF-tube rail inserts.
     cf_insert_dd = (
         0.006
@@ -2926,6 +2928,10 @@ def solve_modal_fea(
         else 0.0
     )
     struct_zeta = min(0.14, struct_damping.damping_ratio + cf_insert_dd)
+    # Each axis's drive mode deflects the structure under its own inertial load, so its frame share
+    # takes that load's damping; the combined value stays for the receptance and mount modes.
+    struct_zeta_x = min(0.14, struct_damping_xy[0].damping_ratio + cf_insert_dd)
+    struct_zeta_y = min(0.14, struct_damping_xy[1].damping_ratio + cf_insert_dd)
     # Reported frame damping (and the half-power band that pools hybrid modes) keeps the feet
     # increment (ASSUMED catalog / override value) on top, as before.
     feet_dd = float(feet_cfg.get("damping_delta", 0.0)) if has_feet else 0.0
@@ -3370,7 +3376,7 @@ def solve_modal_fea(
         shaper_choice,
         scv_mm_s=scv_mm_s,
         scanned_modes=_merge_psd_modes(norm_scanned_x, cross_modes_x),
-        psd_damping_ratio=psd_zeta,
+        psd_damping_ratio=struct_zeta_x,
         assembly=assembly,
     )
     shaper_y, shaper_graph_y = _recommend_shaper(
@@ -3390,7 +3396,7 @@ def solve_modal_fea(
         shaper_choice,
         scv_mm_s=scv_mm_s,
         scanned_modes=_merge_psd_modes(norm_scanned_y, cross_modes_y),
-        psd_damping_ratio=psd_zeta,
+        psd_damping_ratio=struct_zeta_y,
         assembly=assembly,
     )
 
@@ -3432,7 +3438,7 @@ def solve_modal_fea(
             shaper_choice,
             scv_mm_s=scv_mm_s,
             scanned_modes=_merge_psd_modes(norm_scanned_car_x, mount_adxl_x + cross_modes_x),
-            psd_damping_ratio=psd_zeta,
+            psd_damping_ratio=struct_zeta_x,
             assembly=assembly,
             fast_diagnostic=True,
         )
@@ -3453,7 +3459,7 @@ def solve_modal_fea(
             shaper_choice,
             scv_mm_s=scv_mm_s,
             scanned_modes=_merge_psd_modes(norm_scanned_car_y, mount_adxl_y + cross_modes_y),
-            psd_damping_ratio=psd_zeta,
+            psd_damping_ratio=struct_zeta_y,
             assembly=assembly,
             fast_diagnostic=True,
         )
