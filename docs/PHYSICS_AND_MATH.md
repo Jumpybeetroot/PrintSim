@@ -136,6 +136,13 @@ Source: 3A Composites DIBOND product guide (EN), Technical Data Sheet, printed p
 - **Effect**: on Dibond-paneled machines the first mode moves −0.35 % to +0.15 % and the panel drum mode +0.3–0.6 % (trident_300 with 3 / 6 mm bolted or 3 mm clip-in Dibond, hyper_corexy_carbon). No machine in the shaper benchmark has Dibond panels, so its MAPE is unchanged (8.18 %).
 - **Tests**: `tests/test_acm_sandwich_section.py` (data-sheet $E\!\cdot\!I$, weight and $R$ at 2 / 3 / 4 / 6 mm, 3 mm homogenised values, closed-form skin stress under uniform membrane strain and curvature, chamber wall $R$); `tests/test_printdb_integration.py` checks the PrintDB record against the section.
 
+## Workspace Frequency Map Follows the Bed-Centre Modes (2026-11-30)
+
+- `compute_workspace_frf_map` (`fea/mechatronics.py`) reports at every grid point the frequency of the bed-centre X and Y modes, carried from the centre by eigenpair continuation (MAC-matched mode shapes along the matrix path between neighbouring points). Before, each point re-picked the largest-ringing-weight mode on its own. With FOC on AWD CoreXY, a heavily damped motor-differential mode shares the Y weight off-centre, so the pick hopped between two continuous branches: front row 113 / 122 / 153 / 122 / 113 Hz on `corexy_awd_300`, up to 46 % left/right asymmetry, and false corner-drop warnings.
+- Where two damped modes coalesce inside the bed (an exceptional point, found on `voron_monolith_awd` with FOC near the front-edge centre), no single continuous mode exists. Of the two mirror-symmetric walk orders, each axis keeps the smoother map.
+- A degenerate centre mode (a symmetric delta's X/Y pair) keeps the point-by-point pick.
+- All open-loop, closed-loop, 2WD, Cartesian and delta maps are bit-identical. FOC AWD Y spread: `corexy_awd_300` ±15.5 → ±11.9 %, `cw_fixed_gantry_300` ±22.1 → ±8.9 %, `voron_monolith_awd` ±12.3 → ±13.7 %. The followed mode is lowest at the centre. These FOC values rest on the fixed servo impedance, which leaves the Y belt mode at $\zeta$ 0.40 (Kalico's simulator about 0.13); a Klipper resonance test on the modelled FOC machine would find no clear peak. Details: [chapter 03 §3](physics/03_kinematics_mechatronics_components.md); audit B-28; tests: `tests/test_workspace_mode_tracking.py`.
+
 ## November 2026 Full Multiphysics Audit & Solver Upgrade (`docs/PHYSICS_AUDIT_2026-11.md`)
 
 All Group A (`A-01`–`A-23`, `A-25`, `A-26`), Group B (`B-01`–`B-20`), Group C (`C-01`–`C-09`), verified Group D (`D-01`–`D-06`), and Group E findings were implemented and locked down with 8 new regression suites (`tests/test_audit_group_*.py`, **487 passing tests**):
