@@ -124,7 +124,7 @@ brackets, and what the composite score and Pareto objectives actually measure.
 | B-22 | Low | builder | Moving-mass bookkeeping (bedslinger, delta) | REASONED |
 | B-23 | Med | belts | Pulley-wrap bending transition compliance 3x high, counted at the clamp, one averaged radius (**Fixed 2026-11-29**) | REPRODUCED |
 | B-24 | High | shaper / FOC | Kalico / FOC feature model 3.8-5.1x more optimistic than Kalico's own simulator: flatness smoother scored on the toolhead bell, notch carved from the PSD, unbuilt features unbounded (**Fixed 2026-11-30**) | REPRODUCED |
-| B-25 | Med | damping / belts | Drive-peak damping does not fall with belt tension; measured peaks on ~9 N builds are up to 2.8x wider (**Open; comparison added 2026-11-30**) | REPRODUCED |
+| B-25 | Med | damping / belts | Drive-peak damping does not fall with belt tension; measured peaks on ~9 N builds are up to 2.8x wider (1.9x after the joint / belt-cord calibration) (**Open; comparison added and level calibrated 2026-11-30**) | REPRODUCED |
 | B-26 | Med | modal / belts | Y-axis gaps behind usable acceleration: modes at one position, no beam-yaw mode, second-mode amplitude from the wrong reference, A/B mismatch missing from the workspace map, no large-deflection check (**Fixed 2026-11-30**) | REPRODUCED |
 | B-27 | Med | modal / belts | Usable acceleration scored on corners only: no fine-detail check, no second-mode share at the nozzle, no heat check of a belt tensioned cold (**Fixed 2026-11-30**) | REPRODUCED |
 | C-01 | High | scoring | "Deflection under acceleration" is mostly gravity sag | REPRODUCED |
@@ -934,10 +934,13 @@ brackets, and what the composite score and Pareto objectives actually measure.
 - **Recorded expected failures (no band or target changed).** Each fails again if it comes back
   inside, or if it moves past its recorded limit.
   - `tests/test_belt_identification.py` `_trident_y_tension_ratio_in_band_or_recorded_miss`: Y
-    hot/cold 1.078 against the 1.08 floor; regression below 1.065.
+    hot/cold 1.078 against the 1.08 floor; regression below 1.065. Closed 2026-11-30: the joint /
+    belt-cord damping calibration brings it to 1.083, so the plain band assertion is back.
   - `tests/test_belt_tension_and_shaper_physics.py` `_tension_drop_targets_or_recorded_miss`:
     Monolith AWD Y drops 11.3 / 37.2 Hz against uncited 12 / 40 Hz targets; regression below
-    10.5 / 34.5 Hz.
+    10.5 / 34.5 Hz. Since the 2026-11-30 joint / belt-cord damping calibration: 11.35 / 34.6 Hz
+    (a better-damped drive swings less, so the 5 N belt is slack for less of the cycle); regression
+    below 10.5 / 33.5 Hz.
   - FLSUN V400 X (D-11) now reads −19.97 %, 0.03 pp inside its ±20 % band. That is too close to the
     edge to rely on the same verdict on every platform, so it stays recorded until it is inside by
     more than 0.2 pp (`FLSUN_X_BAND_EDGE_MARGIN`).
@@ -1017,9 +1020,15 @@ brackets, and what the composite score and Pareto objectives actually measure.
   - The only measured belt-span damping (automotive belts at 185–309 N: Manin et al. 2003, ζ ≈ 0.016;
     Ferreira da Silva 2018, ζ 0.0142) is a third of the assumed cord value, and using it costs shaper-type
     agreement (26 → 23 of 34).
-  - No source measures belt damping against pretension, so no tension law was added. The cord loss factor
-    stays assumed. Details:
+  - No source measures belt damping against pretension, so no tension law was added. The joint and cord
+    loss factors are calibrated to the overall level instead (below), which cannot give the trend. Details:
     [`physics/02_modal_adjoint_shaper.md` §4.6](physics/02_modal_adjoint_shaper.md).
+- **Calibrated (2026-11-30):** bolted joints and panel fasteners η 0.078 → 0.30 and belt cords ×1.4
+  (fibreglass 0.088 → 0.123), fitted to the mapped-back values of 18 axes (`physics/02` §1.2). Summary
+  `damping`: bias −24.6 → −2.5 %, MAPE 28.9 → 26.6 %; mapped back over 20 axes PrintSim's mean is 0.068
+  against the measured 0.077 (was 0.049). This moves the level, not the tension trend: the ~9 N builds
+  are still wider on 8 of 13 axes, by up to 1.9× (bsmt Y 0.136 against 0.072), and Nef and Tridentbert
+  Y now read 1.45–1.54× the measured value.
 - **Open:** a free-decay measurement of 6 mm and 9 mm GT2 strands at 5–90 N, 30–150 Hz, would give the
   tension law. The test excitation could also follow the row's firmware (`accel_per_hz` and sweep).
 
