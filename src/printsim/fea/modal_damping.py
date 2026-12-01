@@ -34,7 +34,7 @@ _PRINTDB_REF = "references/dynamics/component-loss-factors-modal-strain-energy"
 
 # Belt cords with a Kelvin-Voigt entry (``LossFactor.f_ref_hz``) use eta(f) = eta_f_ref * f / f_ref_hz
 # at the drive-mode frequency instead of their constant ``eta``. Off: results are bit-identical to
-# the constant table. Kept off: it raises shaper benchmark MAPE +0.24 pp (see the fibreglass note).
+# the constant table. Kept off: it raises shaper benchmark MAPE +0.19 pp (see the fibreglass note).
 FREQUENCY_PROPORTIONAL_BELT_CORD_LOSS: bool = False
 
 
@@ -198,11 +198,11 @@ LOSS_FACTOR_TABLE: dict[str, LossFactor] = {
         "claude/physical-damping-cord-fibre), pending a decision. Frequency-proportional (Kelvin-Voigt) "
         "option eta = 0.085 f / 100 Hz (Cepon, Manin & Boltezar 2011, 5PK poly-V analogue; "
         "FREQUENCY_PROPORTIONAL_BELT_CORD_LOSS) tested 2026-11-30 and NOT adopted: benchmark MAPE "
-        "8.18 -> 8.42 % (+0.24 pp, inside the 0.3 pp gate but worse; CoreXY 7.20 -> 7.46 %, fit MAPE "
-        "6.93 -> 7.31 %), shaper type (own rule) unchanged 59/81, only sweep ratio MAPE improves "
+        "8.24 -> 8.43 % (+0.19 pp, inside the 0.3 pp gate but worse; CoreXY 7.21 -> 7.41 %, fit MAPE "
+        "7.04 -> 7.34 %), shaper type (own rule) unchanged 59/81, only sweep ratio MAPE improves "
         "(3.10 -> 2.77 %, 21/21). The 36-45 Hz Y drive modes of Voron 2.4 / Trident fall to belt zeta "
         "0.015-0.018, the shaker model goes slack (duty 0.44-0.55, k ratio 0.90-0.95) and predicted Y "
-        "drops 4-6 Hz, as with the fibre values (before the upper-mode change, PR #45: +0.52 pp)",
+        "drops 4-7 Hz, as with the fibre values (before the upper-mode change, PR #45: 8.37 -> 8.89 %)",
         # Kelvin-Voigt option (off, see note): Cepon, Manin & Boltezar 2011 Table 1, 5PK poly-V belt per
         # rib EA 30,400 N, c_A 4.1 N s -> eta = 2 pi f c_A / EA = 0.085 at 100 Hz (PrintDB belt-dynamic-
         # vs-static-stiffness-evidence). Analogue only: poly-V, cord not stated.
