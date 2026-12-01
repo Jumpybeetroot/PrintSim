@@ -124,6 +124,7 @@ brackets, and what the composite score and Pareto objectives actually measure.
 | B-22 | Low | builder | Moving-mass bookkeeping (bedslinger, delta) | REASONED |
 | B-23 | Med | belts | Pulley-wrap bending transition compliance 3x high, counted at the clamp, one averaged radius (**Fixed 2026-11-29**) | REPRODUCED |
 | B-24 | High | shaper / FOC | Kalico / FOC feature model 3.8-5.1x more optimistic than Kalico's own simulator: flatness smoother scored on the toolhead bell, notch carved from the PSD, unbuilt features unbounded (**Fixed 2026-11-30**) | REPRODUCED |
+| B-25 | Med | damping / belts | Drive-peak damping does not fall with belt tension; measured peaks on ~9 N builds are up to 2.8x wider (**Open; comparison added 2026-11-30**) | REPRODUCED |
 | C-01 | High | scoring | "Deflection under acceleration" is mostly gravity sag | REPRODUCED |
 | C-02 | High | scoring | Composite score rises when the machine is derated | REPRODUCED |
 | C-03 | Med | bed | Flatness and sag include rigid tilt and mount settlement | REVIEWER-RUN |
@@ -983,6 +984,40 @@ brackets, and what the composite score and Pareto objectives actually measure.
   - The ±12.3% spread is a constant, not taken from the workspace FRF map.
   - `mode_space_torque_ff` (not built) still cuts cross-coupling 35% and ballbar friction 45%
     without a source.
+
+### B-25 — Drive-peak damping does not fall with belt tension (**Open; comparison added 2026-11-30**)
+- **Evidence:** REPRODUCED. Measured damping ratios are mapped back through the measurement that printed them:
+  Klipper's Kaiser-window Welch PSD, the end of the pulse test, and Shake&Tune's $P_{\max}/\sqrt2$ reader or
+  PrintSim's half-power reader (`fea/psd_damping_reading.py`, checked against a time-domain run of the pulse
+  test). `printsim shaper-benchmark` puts PrintSim's predicted PSD through the same window and test end
+  before reading it (`predicted_damping_as_measured`, summary `damping`: over 21 axes MAPE 37.6 → 28.9 %,
+  bias −35.5 → −24.6 %) and maps both sides back to the resonance (`<..>_damping_ratio_true`).
+- **Found:**
+  - Mapped back, over the 14 Shake&Tune and Achilles X axes the measured mean is 0.075 and PrintSim's
+    0.052; over all 20 invertible axes 0.077 against 0.049.
+  - The stock Voron 2.4 and Trident builds at about 9 N on 6 mm belts are wider on 10 of 11 axes, by up to
+    2.8× (bsmt Y 0.136 against 0.049), worst on Y. Nef (56.7 N) and Tridentbert (17.8 N recorded) match or
+    sit below PrintSim.
+  - PrintSim's drive damping barely moves with tension: 0.057 → 0.045 from 5 to 72 N on richardjm's Y. Every
+    same-machine tension sweep in the evidence falls with tension (LH, CloakedWayne GT3 89 → 200 N, Eddie
+    the Engineer).
+  - The flat `÷ 0.644` correction (the bare-peak table of physics §4.6) overstates a Shake&Tune reading at low frequency: 0.043 at
+    40 Hz means 0.050, not 0.067.
+- **Ruled out:**
+  - the motor term (it correlates negatively with the excess);
+  - rail Coulomb friction (the exact response is narrower than its linearization);
+  - belt slack and the transverse span (the full belt ODE reads 0.068 on bsmt Y);
+  - Klipper's test excitation. 16b4b6b3 moved `accel_per_hz` 75 → 60 and added a sweep, and
+    `coulomb_friction_damping_ratio` still assumes 75 without one, but the two nearly cancel (±0.003 in ζ).
+- **Not done:**
+  - The only measured belt-span damping (automotive belts at 185–309 N: Manin et al. 2003, ζ ≈ 0.016;
+    Ferreira da Silva 2018, ζ 0.0142) is a third of the assumed cord value, and using it costs shaper-type
+    agreement (26 → 23 of 34).
+  - No source measures belt damping against pretension, so no tension law was added. The cord loss factor
+    stays assumed. Details:
+    [`physics/02_modal_adjoint_shaper.md` §4.6](physics/02_modal_adjoint_shaper.md).
+- **Open:** a free-decay measurement of 6 mm and 9 mm GT2 strands at 5–90 N, 30–150 Hz, would give the
+  tension law. The test excitation could also follow the row's firmware (`accel_per_hz` and sweep).
 
 ---
 
