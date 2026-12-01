@@ -15,6 +15,8 @@ from printsim.fea.kalico_features import (
     KALICO_USABLE_ACCEL_BY_POS_BW_HZ,
     UNBUILT_KALICO_FEATURES,
 )
+from printsim.fea.gantry_racking import scan_axis_modes_by_position
+from printsim.fea.kalico_usable_accel import compute_kalico_usable_accel
 from printsim.fea.klipper_shaper import INVERSE_MODEL_SHAPER_NAMES, biquad_notch_params_from_db_q
 from printsim.fea.mechatronics import (
     DriveControlConfig,
@@ -36,7 +38,7 @@ from printsim.gcode.simulator import VirtualPrintReport, simulate_gcode
 from printsim.geometry.bom import generate_bom
 from printsim.geometry.builder import AssemblyModel, build_assembly
 from printsim.kinematics.collision import CollisionReport, check_frame_clearance
-from printsim.kinematics.solvers import KinematicsReport, analyze_kinematics
+from printsim.kinematics.solvers import KinematicsReport, analyze_kinematics, drive_details_memo
 from printsim.schema import (
     GANTRY_XY_JOINT_CATALOG,
     PrinterSpec,
@@ -94,6 +96,12 @@ class SimulationReport:
     effective_model_params: dict[str, Any] = field(default_factory=dict)
     model_confidence: dict[str, Any] = field(default_factory=dict)
     pressure_advance: PressureAdvanceReport | None = None
+    # Kalico belt-stretch compensation: per-axis usable acceleration (`fea/kalico_usable_accel.py`).
+    # Simulated, not hardware-verified; computed with the advanced analysis only.
+    kalico_usable_accel: dict[str, Any] | None = None
+    # Per axis and bed position: the other modes the toolhead sees within 50% of the axis mode, and
+    # CoreXY gantry racking (`fea/gantry_racking.py`). Advanced analysis only.
+    axis_modes_by_position: dict[str, Any] | None = None
 
     def to_dict(self, include_toolpath_segments: bool = True) -> dict:
         vp = self.virtual_print.to_dict(max_segments=1500 if include_toolpath_segments else 0)
@@ -128,6 +136,8 @@ class SimulationReport:
             "motion_limits": self.motion_limits,
             "effective_model_params": self.effective_model_params,
             "model_confidence": self.model_confidence,
+            "kalico_usable_accel": self.kalico_usable_accel,
+            "axis_modes_by_position": self.axis_modes_by_position,
         }
 
 
@@ -175,11 +185,20 @@ def _kalico_feature_diagnostics(
                 f"acceleration is cut to {100.0 * derate:.0f}% of its smoothing limit (Kalico's SHAPER_CALIBRATE "
                 f"rejects it outright). {fix}{lpv_note}"
             )
+        if shaper_id == "SMOOTH_FLATNESS":
+            effect = (
+                "at its default window and without a belt-frequency map it reduces ringing and does not raise "
+                "acceleration; with a map and a shorter window its stretch term does (see kalico_usable_accel)."
+            )
+        else:
+            effect = (
+                "a fixed kernel, it reduces ringing and does not raise acceleration at a given corner accuracy "
+                "(its stretch term cannot follow a belt-frequency map)."
+            )
         out.append(
-            f"{shaper_id} is an inverse-model smoother: it reduces ringing, it does not raise acceleration at a "
-            "given corner accuracy. Kalico simulation, ideal motor, 100 Hz belt, 25,000 mm/s^2, turnaround miss / "
-            "ring over +/-12.3%: smooth_mzv 30 / 9-11 um, smooth_flatness 15 / 3-10 um, smooth_flatness_zvd "
-            "91 / 2-6 um, smooth_flatness_ei 96 / 4-8 um. Not hardware-verified."
+            f"{shaper_id} is an inverse-model smoother: {effect} Kalico simulation, ideal motor, 100 Hz belt, "
+            "25,000 mm/s^2, turnaround miss / ring over +/-12.3%: smooth_mzv 30 / 9-11 um, smooth_flatness 15 / "
+            "3-10 um, smooth_flatness_zvd 91 / 2-6 um, smooth_flatness_ei 96 / 4-8 um. Not hardware-verified."
         )
         l1 = float(kinematics.shaper_l1_accel_factor)
         if kinematics.torque_safety_margin < 1.25:
@@ -234,8 +253,9 @@ def _kalico_feature_diagnostics(
             for bw, (mzv, zvd) in sorted(KALICO_USABLE_ACCEL_BY_POS_BW_HZ.items())
         )
         two_motor = (
-            " On a two-motor (2WD) build the firmware has no feedforward yet (it is built for a leader/follower "
-            "pair only)."
+            " On a two-motor (2WD) build the feedforward built into the MCU is not available (it is built for a "
+            "leader/follower pair only); the host feedforward table is (foc_ff_source: host_table, Kalico "
+            "sync_mode: feedforward), experimental and never run on a board."
             if (spec.architecture == "corexy" and spec.gantry.drive_mode != "awd")
             else ""
         )
@@ -247,6 +267,49 @@ def _kalico_feature_diagnostics(
             f"{two_motor}"
         )
     return out
+
+
+def _kalico_usable_accel_diagnostics(spec: PrinterSpec, usable: dict[str, Any] | None) -> list[str]:
+    """One line on the belt-stretch compensation figures, for a spec that asks about them.
+
+    A spec asks when it maps the belt frequency, fixes a smoothing window, selects the host
+    feedforward table or runs SMOOTH_FLATNESS; the figures themselves are in `kalico_usable_accel`
+    for every spec evaluated with the advanced analysis.
+    """
+    kin = spec.kinematics
+    asked = (
+        kin.belt_freq_map
+        or kin.smoother_window_belt_periods != "auto"
+        or kin.foc_ff_source == "host_table"
+        or kin.input_shaper.strip().upper() == "SMOOTH_FLATNESS"
+    )
+    if not asked or not usable:
+        return []
+    parts = []
+    for key in ("x", "y"):
+        ax = usable.get(key)
+        if not ax:
+            continue
+        window = ax["best_window_belt_periods"]
+        window_txt = f"window {window:.2f}" if window is not None else "no window beats smooth_mzv"
+        parts.append(
+            f"{ax['axis']} {ax['stock_max_accel_mm_s2']:,.0f} -> {ax['usable_accel_predicted_mm_s2']:,.0f} predicted / "
+            f"{ax['usable_accel_expected_mm_s2']:,.0f} expected mm/s^2 ({window_txt}, limited by {ax['limiting_factor']})"
+        )
+    if not parts:
+        return []
+    error = (
+        f"a belt-frequency map good to +/-{kin.belt_freq_map_residual_spread_pct:.1f}%"
+        if kin.belt_freq_map
+        else "no belt-frequency map"
+    )
+    flags = sorted({f["id"] for key in ("x", "y") for f in ((usable.get(key) or {}).get("flags") or [])})
+    flag_txt = f" Flags: {', '.join(flags)}." if flags else ""
+    return [
+        f"Kalico belt-stretch compensation with {error} (corner figures, an upper estimate): " + "; ".join(parts)
+        + ". Anchored to smooth_mzv at the stock recommendation. Fine detail holds less in Kalico's simulator "
+        "(about 1.4-1.5x at +/-5%, about 2x at +/-3%); simulated, not hardware-verified." + flag_txt
+    ]
 
 
 def _compute_motion_limits(
@@ -1359,6 +1422,8 @@ def evaluate_printer(
     rcsa: RCSAResult | None = None
     sensitivity: SensitivityReport | None = None
     bed_plate_fea: BedPlateFEAResult | None = None
+    kalico_usable_accel: dict[str, Any] | None = None
+    axis_modes_by_position: dict[str, Any] | None = None
     if include_advanced_analysis:
         drive_cfg = DriveControlConfig(
             drive_type=spec.kinematics.drive_type,
@@ -1373,9 +1438,6 @@ def evaluate_printer(
             toolhead_imu_active_damping=spec.kinematics.toolhead_imu_active_damping,
             mode_space_torque_ff=spec.kinematics.mode_space_torque_ff,
         )
-        workspace_frf = compute_workspace_frf_map(
-            assembly, modal_fea, grid_n=5, drive_cfg=drive_cfg
-        )
         time_domain_metrology = simulate_time_domain_metrology(
             assembly, modal_fea, drive_cfg=drive_cfg
         )
@@ -1384,6 +1446,22 @@ def evaluate_printer(
             assembly, static_fea, modal_fea, system=fe_system
         )
         bed_plate_fea = solve_bed_plate_fem(spec, mesh_n=max(4, int(bed_mesh_n)))
+        # The workspace map, the position scan and the usable-acceleration figures visit the same
+        # grid points and belt states: share the drive-stiffness details between them, then free them.
+        with drive_details_memo(assembly):
+            workspace_frf = compute_workspace_frf_map(
+                assembly, modal_fea, grid_n=5, drive_cfg=drive_cfg
+            )
+            axis_modes_by_position = scan_axis_modes_by_position(
+                assembly, modal_fea, workspace_frf, panel_mesh_n=panel_mesh_n
+            )
+            kalico_usable_accel = compute_kalico_usable_accel(
+                spec,
+                modal_fea,
+                workspace_frf,
+                assembly=assembly,
+                position_modes=axis_modes_by_position,
+            )
 
     motion_limits = _compute_motion_limits(spec, modal_fea, kinematics, thermal)
     bom = generate_bom(assembly)
@@ -1441,6 +1519,7 @@ def evaluate_printer(
         accel_override_mm_s2=accel_override_mm_s2,
         is_default_benchmark=is_default_benchmark,
     )
+    diagnostics.extend(_kalico_usable_accel_diagnostics(spec, kalico_usable_accel))
     # Solver fallbacks used to be silent. A singular or indefinite stiffness matrix means part of
     # the model is a mechanism or floats free, and every number below is then unreliable.
     numerical_health = [
@@ -1489,6 +1568,8 @@ def evaluate_printer(
         effective_model_params=effective_model_params,
         model_confidence=model_confidence,
         pressure_advance=pressure_advance,
+        kalico_usable_accel=kalico_usable_accel,
+        axis_modes_by_position=axis_modes_by_position,
     )
 
 

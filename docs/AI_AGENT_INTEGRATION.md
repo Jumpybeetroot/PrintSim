@@ -284,11 +284,36 @@ Calibrated against Kalico's own simulator and shaper calibrator (2026-11-30); se
 in the Kalico firmware. Do not present a result that uses a `built: false` feature as something the
 machine can run.
 
+**Usable acceleration with belt-stretch compensation** ([§4.3.1](physics/02_modal_adjoint_shaper.md)).
+`printsim evaluate --json`, `/api/simulate` and `evaluate_printer_yaml` return `kalico_usable_accel`
+(`summary.kalico_usable_accel` on the MCP tool; `kalico_usable_accel` per candidate in
+`mutate_and_compare_printer`): per axis `stock_max_accel_mm_s2`, `usable_accel_predicted_mm_s2`,
+`usable_accel_expected_mm_s2`, `gain_*`, `best_window_belt_periods`, `limiting_factor` (`rounding`,
+`ringing`, `anchor`, `drive`), `motor_accel_factor`, `bed_spread_pct`, `freq_error_pct`,
+`large_deflection`, `second_mode` (by bed position), `kalico_default_spread` (the same at ±12.3%),
+`single_mode_drive_follows` and `flags`; every block carries `verification: "simulated, not
+hardware-verified"`. `printsim diagnose --json` has the compact form, `printsim compare` four metric
+rows (`kalico_usable_accel_{x,y}_{predicted,expected}_mm_s2`). `axis_modes_by_position` lists, per axis
+at bed centre and both X edges, the other modes within 50% of the axis mode with their peak toolhead
+acceleration relative to it, the second-mode verdict, and (CoreXY) the gantry racking mode over the
+workspace grid. Only the advanced analysis computes them (`include_advanced_analysis=False` returns
+`null`). Quote "predicted" and "expected" together, and say they are simulated. Both are **corner
+figures and an upper estimate** (`basis: "corner"`): Kalico's fine-detail check holds less, so
+say that stretch compensation gives nothing without a belt-frequency map, about 1.4-1.5x with one
+good to ±5%, about 2x at ±3%, and that a second peak carrying 30% or more of the nozzle's motion caps
+it at about 1.5-1.9x. The second-mode verdict is Kalico's earlier amplitude rule (another mode within
+35% ringing above 15%); Kalico now judges by the mode's share of the nozzle's motion, so a pass is
+not a clean bill of health.
+
 | Field | Values | Effect |
 | :--- | :--- | :--- |
 | `kinematics.drive_type` | `open_loop_stepper` (default), `closed_loop_stepper`, `foc_servo` | FOC results depend on `servo_pos_bw_hz`; the recommended acceleration is the shaper smoothing budget and does not include servo tracking error |
 | `kinematics.servo_pos_bw_hz` | 5-150 Hz (default 25) | Position-loop bandwidth, an assumption until measured. In Kalico's simulator it moves usable acceleration more than the smoother does (25 / 50 / 100 Hz: `smooth_mzv` 21,000 / 42,500 / 70,000 mm/s², `smooth_flatness_zvd` 62,500 / 42,500 / 24,500) |
-| `kinematics.input_shaper` | `smooth_flatness`, `smooth_flatness_zvd`, `smooth_flatness_ei` (plus the stock ids) | Kalico inverse-model smoothers, never auto-selected. They reduce ringing; they do not raise acceleration. `_zvd` / `_ei` are robust (about 0.64 / 0.69 of MZV's acceleration). Single-zero `smooth_flatness` is not robust to the ±12.3% bed spread and is derated to about a third. Motor acceleration overhead 1.169 / 1.127 / 1.087 (`motion_limits.shaper_l1_accel_factor`) |
+| `kinematics.belt_freq_map`, `belt_freq_map_residual_spread_pct` | `true` / `false`; 0-50 (± %, default 3) | Built (`[belt_frequency_map]`). Only changes the usable-acceleration figures (`kalico_usable_accel`): `smooth_flatness`'s stretch term follows the map, so it sees the map's error (plus the large-deflection shift) instead of the whole bed's |
+| `kinematics.belt_freq_bed_spread`, `belt_freq_bed_spread_pct` | `workspace` (default), `fixed`, `larger`; 0-50 (± %, default 12.3) | Belt-frequency error of an unmapped bed for the usable-acceleration figures: PrintSim's workspace map, a fixed value, or the larger. The figures at Kalico's ±12.3% are always reported as `kalico_default_spread` |
+| `kinematics.smoother_window_belt_periods` | `auto` (default) or 0.30-1.50 | `smooth_flatness` window. `auto` scans 0.35-1.30 for the best window within `smoother_max_motor_accel_factor` (default 2.0) |
+| `kinematics.foc_ff_source` | `internal` (default), `host_table` | FOC feedforward. With `internal` the drive does not follow a compensating kernel: the usable figure is a 0.8x penalty. `host_table` (AWD and 2WD) follows it; never run on a board |
+| `kinematics.input_shaper` | `smooth_flatness`, `smooth_flatness_zvd`, `smooth_flatness_ei` (plus the stock ids) | Kalico inverse-model smoothers, never auto-selected. Scored on the motor side (the recommendation) they reduce ringing and do not raise acceleration; the usable-acceleration figures score `smooth_flatness` on the toolhead side. `_zvd` / `_ei` are robust (about 0.64 / 0.69 of MZV's acceleration). Single-zero `smooth_flatness` is not robust to the ±12.3% bed spread and is derated to about a third. Motor acceleration overhead 1.169 / 1.127 / 1.087 (`motion_limits.shaper_l1_accel_factor`) |
 | `kinematics.notch_filter_hz`, `notch_depth_db`, `notch_q` | Hz or null; 3-30 dB; 0.5-8 | TMC4671 `BIQUAD_T` notch. Built. A loop-stability device: no effect on recommended acceleration or the nozzle response; only its phase lag is checked |
 | `kinematics.awd_sync_mode`, `awd_equalizer_bw_hz` | `none`, `torque_mirror`, `position_equalizer`; 0.5-15 Hz | Built, four-motor builds only |
 | `kinematics.lpv_workspace_scheduling` | `true` / `false` | **Not built.** Shrinks the belt-frequency spread to 15%: restores single-zero `smooth_flatness` to about ZV level, about +25% on the robust kernels (still below MZV) |
