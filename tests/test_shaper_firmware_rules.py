@@ -12,6 +12,13 @@ The Kalico reference numbers were produced by running Kalico's own ``find_best_s
 (``klippy/extras/shaper_calibrate.py`` at Kalico main b24155fd, test frequencies up to 215 Hz, PSD up
 to 220 Hz, scv 5) on the same synthesized PSDs on 2026-11-30: once with the classic shapers
 zv / mzv / ei / 2hump_ei (``CLASSIC``), and once with Kalico's default ``AUTOTUNE_SHAPERS``.
+
+EI, 2HUMP_EI and 3HUMP_EI have three definitions (``KinematicsSpec.shaper_ei_defs``,
+``SHAPER_EI_DEFS``). ``KLIPPER_EI_REFERENCE`` was produced the same way from Klipper's own
+``find_best_shaper`` on 2026-11-30: ``shaper_calibrate.py`` at baf188bd62 (master 2025-11-21, the
+current rule) with ``shaper_defs.py`` at baf188bd62 (polynomials, 3HUMP_EI's missing comma) and at
+0d1445a723 (comma fixed), and the legacy ``shaper_calibrate.py`` at 16b4b6b302 with ``shaper_defs.py``
+at 5da026a337 (polynomials, missing comma) and at 16b4b6b302 (closed forms).
 """
 
 from __future__ import annotations
@@ -20,20 +27,25 @@ import numpy as np
 import pytest
 
 from printsim.fea.klipper_shaper import (
+    DEFAULT_SHAPER_EI_DEFS,
     KALICO_AUTOTUNE_SHAPERS,
     KALICO_SMOOTHER_NAMES,
+    SHAPER_EI_DEFS,
     SHAPER_FIRMWARE_RULES,
     ShaperCandidate,
     _walk_shaper_selection,
     calibrate_axis_shapers,
+    estimate_shaper,
     get_shaper_pulses,
     normalize_shaper_firmware,
+    refit_axis_shapers,
+    resolve_shaper_ei_defs,
     synthesize_axis_psd,
 )
 from printsim.schema import PrinterSpec
 
 
-def _graph(firmware: str, f0: float = 60.0, zeta: float = 0.05, modes=(), names=None):
+def _graph(firmware: str, f0: float = 60.0, zeta: float = 0.05, modes=(), names=None, ei_defs=None):
     f, p = synthesize_axis_psd("x", f0, secondary_modes=modes, damping_primary=zeta)
     return calibrate_axis_shapers(
         "X",
@@ -43,6 +55,7 @@ def _graph(firmware: str, f0: float = 60.0, zeta: float = 0.05, modes=(), names=
         shaper_firmware=firmware,
         shaper_names=names,
         include_zv_readiness=False,
+        shaper_ei_defs=ei_defs,
     )
 
 
@@ -299,8 +312,8 @@ def test_refit_axis_shapers_needs_a_calibrated_graph() -> None:
 # shaper_calibrate.py before c339bb0c: ``klipper_legacy``) and Klipper baf188bd62 (master on
 # 2025-11-21, c339bb0c's rule: ``klipper``). Every rule walks its grid from the top down and, at the
 # first frequency whose smoothing exceeds the limit, returns the least-vibration one walked so far.
-# Klipper's EI / 2HUMP_EI / 3HUMP_EI changed definition in 5da026a337 (2025-09-22), which PrintSim's
-# ``klipper`` rule does not model, so its rows only check ZV, MZV and the pick.
+# The ``klipper`` rows' EI / 2HUMP_EI / 3HUMP_EI are Klipper baf188bd62's with ``shaper_defs.py`` at
+# 0d1445a723 (the damping polynomials, comma fixed: the rule's ``auto`` definitions).
 # case -> ((f0, zeta, modes), scv, rule, max_smoothing_mm, pick, pick max accel (rounded to 100),
 #          {fit: (freq Hz, vibrations %)})
 MAX_SMOOTHING_REFERENCE = {
@@ -328,13 +341,17 @@ MAX_SMOOTHING_REFERENCE = {
                                     "2HUMP_EI": (73.6, 6.77007), "3HUMP_EI": (90.6, 7.02479)}),
     # current Klipper: ZV leads, then MZV takes over through c339bb0c's ZV hand-over
     "klipper/clean60": ((60.0, 0.05, ()), 5.0, "klipper", 0.08, "MZV", 11500,
-                        {"ZV": (60.0, 0.4795), "MZV": (62.4, 0.0)}),
+                        {"ZV": (60.0, 0.4795), "MZV": (62.4, 0.0), "EI": (76.6, 0.0), "2HUMP_EI": (98.4, 0.0),
+                         "3HUMP_EI": (123.4, 0.0)}),
     "klipper/clean40": ((40.0, 0.03, ()), 5.0, "klipper", 0.08, "ZV", 8100,
-                        {"ZV": (45.6, 8.77782), "MZV": (50.6, 11.99653)}),
+                        {"ZV": (45.6, 8.77782), "MZV": (50.6, 11.99653), "EI": (64.2, 13.16496),
+                         "2HUMP_EI": (84.2, 13.84542), "3HUMP_EI": (106.4, 13.87087)}),
     "klipper/clean40_0.15": ((40.0, 0.03, ()), 5.0, "klipper", 0.15, "MZV", 5100,
-                             {"ZV": (40.0, 0.43582), "MZV": (41.8, 0.0)}),
+                             {"ZV": (40.0, 0.43582), "MZV": (41.8, 0.0), "EI": (51.4, 0.0), "2HUMP_EI": (66.0, 0.0),
+                              "3HUMP_EI": (83.0, 0.0)}),
     "klipper/clean126_scv50": ((126.0, 0.05, ()), 50.0, "klipper", 0.1, "MZV", 27500,
-                               {"ZV": (126.2, 0.48107), "MZV": (125.4, 0.0)}),
+                               {"ZV": (126.2, 0.48107), "MZV": (125.4, 0.0), "EI": (161.0, 0.0),
+                                "2HUMP_EI": (206.8, 0.0), "3HUMP_EI": (214.8, 0.0)}),
 }
 
 
@@ -416,27 +433,29 @@ def dderg_kalico_y_graph():
 @pytest.mark.parametrize("max_sm", [0.1, 0.2, 0.3])
 def test_max_smoothing_brings_kalico_smooth_zv_back_to_ddergs_peak(dderg_kalico_y_graph, max_sm) -> None:
     """On dderg's Y PSD (peak 126 Hz, scv 50) Kalico b24155fd's own fit puts smooth_zv at 22.0 Hz with
-    no limit (it filters the whole peak away; 0.2136 %, max accel 0) and at 128.6 Hz with max_smoothing
-    0.1, 0.2 or 0.3 mm (2.3167 % vibration, max accel 37100). Kalico's pick stays smooth_mzv (125.2 Hz,
-    then 125.0 Hz). Re-run 2026-11-30 on the PSD with the unresolved upper mode (it was 20.4 / 127.0 Hz on
-    the bare peak). If the model moves this row's PSD, rerun Kalico's find_best_shaper on the new one."""
+    no limit (it filters the whole peak away; 0.2206 %, max accel 0) and at 130.0 Hz with max_smoothing
+    0.1, 0.2 or 0.3 mm (3.3190 % vibration, max accel 38464). Kalico's pick stays smooth_mzv (124.8 Hz,
+    then 124.6 Hz). Re-run 2026-11-30 on the PSD with the unresolved upper mode and the calibrated joint /
+    belt-cord damping (on the bare peak it was 20.4 / 127.0 Hz; with the upper mode only, 22.0 / 128.6 Hz,
+    0.2136 / 2.3167 %, 37143, 125.2 / 125.0 Hz, which the same run reproduced). If the model moves this
+    row's PSD, rerun Kalico's find_best_shaper on the new one."""
     from printsim.fea.klipper_shaper import refit_axis_shapers
 
     g = dderg_kalico_y_graph
     assert g.peak_freq_hz == pytest.approx(126.0) and g.fit_inputs["scv"] == 50.0
     plain = {c.name: c for c in g.candidates}
     assert plain["KALICO_SMOOTH_ZV"].freq_hz == pytest.approx(22.0, abs=1e-6)
-    assert plain["KALICO_SMOOTH_ZV"].vibrations_pct == pytest.approx(0.2136, abs=0.0005)
-    assert g.recommended_shaper == "KALICO_SMOOTH_MZV" and g.recommended_freq_hz == pytest.approx(125.2, abs=1e-6)
+    assert plain["KALICO_SMOOTH_ZV"].vibrations_pct == pytest.approx(0.2206, abs=0.0005)
+    assert g.recommended_shaper == "KALICO_SMOOTH_MZV" and g.recommended_freq_hz == pytest.approx(124.8, abs=1e-6)
 
     limited = refit_axis_shapers(g, "kalico", max_smoothing_mm=max_sm)
     by = {c.name: c for c in limited.candidates}
     zv = by["KALICO_SMOOTH_ZV"]
-    assert zv.freq_hz == pytest.approx(128.6, abs=1e-6)
-    assert zv.vibrations_pct == pytest.approx(2.3167, abs=0.0005)
-    assert round(zv.max_accel_mm_s2 / 100.0) * 100.0 == 37100
+    assert zv.freq_hz == pytest.approx(130.0, abs=1e-6)
+    assert zv.vibrations_pct == pytest.approx(3.3190, abs=0.0005)
+    assert round(zv.max_accel_mm_s2 / 100.0) * 100.0 == 38500
     assert limited.recommended_shaper == "KALICO_SMOOTH_MZV"
-    assert limited.recommended_freq_hz == pytest.approx(125.0, abs=1e-6)
+    assert limited.recommended_freq_hz == pytest.approx(124.6, abs=1e-6)
     # the limit is kept by a later refit under another rule, and can be dropped again
     assert refit_axis_shapers(limited, "kalico").max_smoothing_mm == max_sm
     again = refit_axis_shapers(limited, "kalico", max_smoothing_mm=None)
@@ -457,3 +476,147 @@ def test_spec_max_smoothing_reaches_the_modal_shaper_graphs() -> None:
         # walked from 215 Hz down: no kept frequency smooths more than the limit
         for c in g.candidates:
             assert all(r[2] <= 0.1 for r in c.fit_rows[:-1]), c.name
+
+
+# --- EI, 2HUMP_EI and 3HUMP_EI definitions --------------------------------------------------------
+
+EI_PSDS = {
+    "clean30": (30.0, 0.04, ()),
+    "clean40": (40.0, 0.03, ()),
+    "clean60": (60.0, 0.05, ()),
+    "clean120": (120.0, 0.05, ()),
+    "wide60": (60.0, 0.11, ()),
+    "wide90": (90.0, 0.08, ((150.0, 0.3),)),
+    "p2x": (60.0, 0.05, ((120.0, 0.6),)),
+}
+# (rule, shaper_ei_defs, psd) -> (Klipper's pick, {fit: (freq Hz, vibrations %)}) from Klipper's own
+# find_best_shaper (module docstring). 214.8 Hz is the top of Klipper's grid (PrintSim's reaches 215).
+KLIPPER_EI_REFERENCE = {
+    ("klipper", "polynomial", "clean30"): ("MZV", {"EI": (38.6, 0.0000), "2HUMP_EI": (49.6, 0.0000), "3HUMP_EI": (62.2, 0.0000)}),
+    ("klipper", "polynomial", "clean40"): ("MZV", {"EI": (51.6, 0.0043), "2HUMP_EI": (66.2, 0.0013), "3HUMP_EI": (83.0, 0.0000)}),
+    ("klipper", "polynomial", "clean60"): ("MZV", {"EI": (77.0, 0.0327), "2HUMP_EI": (98.6, 0.0086), "3HUMP_EI": (123.8, 0.0150)}),
+    ("klipper", "polynomial", "clean120"): ("MZV", {"EI": (153.8, 0.0135), "2HUMP_EI": (197.4, 0.0093), "3HUMP_EI": (214.8, 0.0000)}),
+    ("klipper", "polynomial", "wide60"): ("MZV", {"EI": (74.4, 0.0315), "2HUMP_EI": (95.6, 0.0148), "3HUMP_EI": (120.4, 0.0329)}),
+    ("klipper", "polynomial", "wide90"): ("MZV", {"EI": (113.6, 0.0032), "2HUMP_EI": (146.2, 0.0133), "3HUMP_EI": (183.6, 0.0148)}),
+    ("klipper", "polynomial", "p2x"): ("MZV", {"EI": (77.0, 0.0311), "2HUMP_EI": (98.8, 0.0244), "3HUMP_EI": (124.2, 0.0389)}),
+    ("klipper", "polynomial_missing_comma", "clean30"): ("MZV", {"3HUMP_EI": (61.0, 0.0118)}),
+    ("klipper", "polynomial_missing_comma", "clean60"): ("MZV", {"3HUMP_EI": (121.8, 0.0400)}),
+    ("klipper", "polynomial_missing_comma", "wide60"): ("MZV", {"3HUMP_EI": (118.2, 0.0226)}),
+    ("klipper", "polynomial_missing_comma", "wide90"): ("MZV", {"3HUMP_EI": (180.2, 0.0160)}),
+    ("klipper", "polynomial_missing_comma", "p2x"): ("MZV", {"3HUMP_EI": (121.8, 0.0380)}),
+    ("klipper_legacy", "polynomial_missing_comma", "clean30"): ("ZV", {"EI": (38.6, 0.0000), "2HUMP_EI": (49.6, 0.0000), "3HUMP_EI": (60.8, 0.0000)}),
+    ("klipper_legacy", "polynomial_missing_comma", "clean60"): ("ZV", {"EI": (76.6, 0.0000), "2HUMP_EI": (98.4, 0.0000), "3HUMP_EI": (121.0, 0.0000)}),
+    ("klipper_legacy", "polynomial_missing_comma", "wide60"): ("MZV", {"EI": (74.0, 0.0000), "2HUMP_EI": (95.2, 0.0000), "3HUMP_EI": (117.6, 0.0000)}),
+    ("klipper_legacy", "polynomial_missing_comma", "wide90"): ("MZV", {"EI": (113.4, 0.0000), "2HUMP_EI": (145.8, 0.0000), "3HUMP_EI": (179.6, 0.0000)}),
+    ("klipper_legacy", "closed_form", "clean30"): ("ZV", {"EI": (37.6, 0.0000), "2HUMP_EI": (46.6, 0.0000), "3HUMP_EI": (55.8, 0.0000)}),
+    ("klipper_legacy", "closed_form", "clean60"): ("ZV", {"EI": (74.6, 0.0000), "2HUMP_EI": (92.8, 0.0000), "3HUMP_EI": (111.4, 0.0000)}),
+    ("klipper_legacy", "closed_form", "wide60"): ("MZV", {"EI": (72.2, 0.0000), "2HUMP_EI": (90.4, 0.0000), "3HUMP_EI": (109.2, 0.0000)}),
+    ("klipper_legacy", "closed_form", "wide90"): ("MZV", {"EI": (110.6, 0.0000), "2HUMP_EI": (137.8, 0.0000), "3HUMP_EI": (165.6, 0.0000)}),
+}
+
+
+@pytest.mark.parametrize("case", sorted(KLIPPER_EI_REFERENCE))
+def test_klipper_ei_family_fits_match_klipper_find_best_shaper(case) -> None:
+    rule, ei_defs, psd = case
+    pick, fits = KLIPPER_EI_REFERENCE[case]
+    f0, zeta, modes = EI_PSDS[psd]
+    g = _graph(rule, f0=f0, zeta=zeta, modes=modes, ei_defs=ei_defs)
+    by = {c.name: c for c in g.candidates}
+    assert g.recommended_shaper == pick
+    assert g.shaper_ei_defs == ei_defs
+    for name, (freq, vib) in fits.items():
+        # PrintSim's grid steps 0.25 Hz near the optimum, Klipper's 0.2 Hz
+        assert by[name].freq_hz == pytest.approx(freq, abs=0.3), name
+        assert by[name].vibrations_pct == pytest.approx(vib, abs=0.02), name
+
+
+def test_ei_defs_names_defaults_and_resolution() -> None:
+    assert SHAPER_EI_DEFS == ("closed_form", "polynomial", "polynomial_missing_comma")
+    assert DEFAULT_SHAPER_EI_DEFS == {"klipper": "polynomial", "klipper_legacy": "closed_form", "kalico": "polynomial"}
+    for fw, own in DEFAULT_SHAPER_EI_DEFS.items():
+        assert resolve_shaper_ei_defs(None, fw) == own
+        assert resolve_shaper_ei_defs(" Auto ", fw) == own
+        assert resolve_shaper_ei_defs("closed_form", fw) == "closed_form"
+    assert resolve_shaper_ei_defs(None, None) == "polynomial"  # the default rule is current Klipper
+    with pytest.raises(ValueError):
+        resolve_shaper_ei_defs("closed", "klipper")
+    with pytest.raises(ValueError):
+        get_shaper_pulses("EI", 50.0, ei_defs="auto")  # resolve first
+    assert PrinterSpec.model_fields["kinematics"].default_factory().shaper_ei_defs == "auto"
+
+
+def test_polynomial_ei_family_pulses() -> None:
+    """Klipper 5da026a337's shapers: EI keeps its 5 % design residual at the tuned frequency at the
+    design damping (the closed form drifts to 3.6 %), the fitted pulses keep (nearly) unit area, the
+    other shapers have one definition, and the missing comma only touches 3HUMP_EI."""
+    f = np.array([50.0])
+    for defs in ("polynomial", "polynomial_missing_comma"):
+        assert float(estimate_shaper(get_shaper_pulses("EI", 50.0, 0.1, ei_defs=defs), f, 0.1)[0]) == pytest.approx(0.05, abs=0.003)
+        for name in ("ZV", "MZV", "ZVD", "NONE"):
+            a, t = get_shaper_pulses(name, 63.7, 0.1, ei_defs=defs)
+            b, u = get_shaper_pulses(name, 63.7, 0.1)
+            assert np.array_equal(a, b) and np.array_equal(t, u)
+    for name in ("EI", "2HUMP_EI", "3HUMP_EI"):
+        for dr in (0.0, 0.1, 0.2):
+            a, _ = get_shaper_pulses(name, 63.7, dr, ei_defs="polynomial")
+            assert float(np.sum(a)) == pytest.approx(1.0, abs=0.01), (name, dr)
+    # Without its cubic terms the missing-comma 3HUMP_EI loses 1.4 % of its area at damping 0.1 (the
+    # firmware divides by the sum, so the fit still works)
+    a, _ = get_shaper_pulses("3HUMP_EI", 63.7, 0.1, ei_defs="polynomial_missing_comma")
+    assert float(np.sum(a)) == pytest.approx(0.9856, abs=1e-4)
+    assert float(estimate_shaper(get_shaper_pulses("EI", 50.0, 0.1), f, 0.1)[0]) == pytest.approx(0.0355, abs=0.001)
+    for name in ("EI", "2HUMP_EI"):
+        a, t = get_shaper_pulses(name, 63.7, 0.1, ei_defs="polynomial")
+        b, u = get_shaper_pulses(name, 63.7, 0.1, ei_defs="polynomial_missing_comma")
+        assert np.array_equal(a, b) and np.array_equal(t, u)
+
+
+def test_missing_comma_drops_the_cubic_term_of_every_3hump_ei_pulse() -> None:
+    """``[0.11275, 0.76632, 3.29160 -1.44380]`` is a 3-entry row, and Klipper takes the polynomial order
+    from the first row: every 3HUMP_EI pulse is then a quadratic in damping, the first with 1.8478."""
+    a_fix, t_fix = get_shaper_pulses("3HUMP_EI", 50.0, 0.0, ei_defs="polynomial")
+    a_bug, t_bug = get_shaper_pulses("3HUMP_EI", 50.0, 0.0, ei_defs="polynomial_missing_comma")
+    assert np.array_equal(a_fix, a_bug) and np.array_equal(t_fix, t_bug)  # only the constant terms at zero damping
+    dr = 0.1
+    a, t = get_shaper_pulses("3HUMP_EI", 50.0, dr, ei_defs="polynomial_missing_comma")
+    assert a[0] == pytest.approx(0.11275 + 0.76632 * dr + (3.29160 - 1.44380) * dr**2, rel=1e-12)
+    assert a[4] == pytest.approx(0.11244 - 0.45439 * dr + 0.96382 * dr**2, rel=1e-12)
+    assert t[1] * 50.0 == pytest.approx(0.49974 + 0.23834 * dr + 0.44559 * dr**2, rel=1e-12)
+    a2, t2 = get_shaper_pulses("3HUMP_EI", 50.0, dr, ei_defs="polynomial")
+    assert a2[0] == pytest.approx(0.11275 + 0.76632 * dr + 3.29160 * dr**2 - 1.44380 * dr**3, rel=1e-12)
+    assert t2[1] * 50.0 == pytest.approx(0.49974 + 0.23834 * dr + 0.44559 * dr**2 + 12.4720 * dr**3, rel=1e-12)
+
+
+def test_fit_ratios_tell_the_ei_definitions_apart() -> None:
+    """On one clean peak the EI-family fits sit at a fixed ratio to MZV's, set by the definition. The
+    benchmark manifest reads a run's definition off its fits with these bands (Klipper's own fits
+    on the reference PSDs give the same)."""
+    bands = {
+        "closed_form": {"EI": (1.19, 1.21), "2HUMP_EI": (1.48, 1.51), "3HUMP_EI": (1.77, 1.83)},
+        "polynomial_missing_comma": {"EI": (1.20, 1.235), "2HUMP_EI": (1.54, 1.59), "3HUMP_EI": (1.93, 1.96)},
+        "polynomial": {"EI": (1.20, 1.235), "2HUMP_EI": (1.54, 1.59), "3HUMP_EI": (1.965, 2.0)},
+    }
+    for defs, want in bands.items():
+        for psd in ("clean60", "wide60", "p2x"):
+            f0, zeta, modes = EI_PSDS[psd]
+            by = {c.name: c for c in _graph("klipper", f0=f0, zeta=zeta, modes=modes, ei_defs=defs).candidates}
+            for name, (lo, hi) in want.items():
+                assert lo <= by[name].freq_hz / by["MZV"].freq_hz <= hi, (defs, psd, name)
+
+
+def test_spec_ei_defs_reaches_the_graphs_and_refits() -> None:
+    spec = PrinterSpec.from_yaml("examples/corexy_voron_style.yaml")
+    from printsim.engine import evaluate_printer
+
+    auto = evaluate_printer(spec, include_advanced_analysis=False).modal_fea.shaper_graph_x
+    spec.kinematics.shaper_ei_defs = "closed_form"
+    closed = evaluate_printer(spec, include_advanced_analysis=False).modal_fea.shaper_graph_x
+    assert auto.shaper_ei_defs == "polynomial" and closed.shaper_ei_defs == "closed_form"
+    assert auto.to_dict()["shaper_ei_defs"] == "polynomial"
+    ei = {g.shaper_ei_defs: next(c for c in g.candidates if c.name == "EI").freq_hz for g in (auto, closed)}
+    assert ei["polynomial"] > ei["closed_form"] + 1.0
+    # A refit under another rule keeps an explicit definition and re-resolves auto
+    assert refit_axis_shapers(closed, "klipper_legacy").shaper_ei_defs == "closed_form"
+    assert refit_axis_shapers(auto, "klipper_legacy").shaper_ei_defs == "closed_form"
+    assert refit_axis_shapers(auto, "kalico").shaper_ei_defs == "polynomial"
+

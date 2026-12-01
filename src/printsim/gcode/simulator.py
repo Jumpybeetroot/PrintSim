@@ -13,6 +13,7 @@ from printsim.fea.klipper_shaper import (
     estimate_shaper,
     get_shaper_pulses,
     get_shaper_smoothing,
+    resolve_shaper_ei_defs,
 )
 from printsim.fea.modal import ModalResult
 from printsim.gcode.parser import GCodeMove, parse_gcode
@@ -196,8 +197,13 @@ def _resolve_axis_shaper_response(
     shaper_choice: str,
     fallback_freq_hz: float,
     fallback_zeta: float,
+    ei_defs: str = "closed_form",
 ) -> tuple[float, float, float, tuple[np.ndarray, np.ndarray] | None]:
-    """Return `(f_n_hz, zeta, V_shaper(f_n, zeta), smoothing_shaper)` for one XY axis."""
+    """Return `(f_n_hz, zeta, V_shaper(f_n, zeta), smoothing_shaper)` for one XY axis.
+
+    ``ei_defs`` is the EI / 2HUMP_EI / 3HUMP_EI definition the machine's firmware runs
+    (``resolve_shaper_ei_defs`` of the spec's ``shaper_ei_defs`` and ``shaper_firmware``).
+    """
     eff_f = getattr(axis_rec, "effective_freq_hz", 0.0) if axis_rec is not None else 0.0
     f_n = float(eff_f) if eff_f and eff_f > 0.0 else max(float(fallback_freq_hz), 5.0)
 
@@ -221,7 +227,7 @@ def _resolve_axis_shaper_response(
 
     rec_freq = getattr(axis_graph, "recommended_freq_hz", 0.0) if axis_graph is not None else 0.0
     sh_freq = float(rec_freq) if rec_freq and rec_freq > 0.0 else f_n
-    sh_pulses = get_shaper_pulses(sh_name, sh_freq, damping_ratio=DEFAULT_SHAPER_DAMPING_RATIO)
+    sh_pulses = get_shaper_pulses(sh_name, sh_freq, damping_ratio=DEFAULT_SHAPER_DAMPING_RATIO, ei_defs=ei_defs)
     v_shaper = float(estimate_shaper(sh_pulses, [f_n], test_damping_ratio=zeta)[0])
     # Corner smoothing is taken from the kernel sent to the motor for every shaper, the
     # inverse-model smoothers included: the belt narrows what the toolhead does by the same amount
@@ -310,11 +316,12 @@ def simulate_gcode(
     # Physical modal & input-shaper response per axis for junction ringing + corner smoothing
     fallback_f = max(float(modal.fundamental_freq_hz), 5.0)
     fallback_zeta = max(float(modal.frame_damping_ratio), 0.02)
+    ei_defs = resolve_shaper_ei_defs(kin.shaper_ei_defs, kin.shaper_firmware)
     f_nx, zeta_x, v_sh_x, smooth_sh_x = _resolve_axis_shaper_response(
-        modal.shaper_x, modal.shaper_graph_x, kin.input_shaper, fallback_f, fallback_zeta
+        modal.shaper_x, modal.shaper_graph_x, kin.input_shaper, fallback_f, fallback_zeta, ei_defs
     )
     f_ny, zeta_y, v_sh_y, smooth_sh_y = _resolve_axis_shaper_response(
-        modal.shaper_y, modal.shaper_graph_y, kin.input_shaper, fallback_f, fallback_zeta
+        modal.shaper_y, modal.shaper_graph_y, kin.input_shaper, fallback_f, fallback_zeta, ei_defs
     )
     # CoreXY A/B belt tension mismatch couples X and Y modes; the primary shaper tuned to f_nx
     # imperfectly cancels cross-coupled excitation at f_ny (and vice versa).

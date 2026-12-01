@@ -163,6 +163,7 @@ class ShaperReadinessRequest(BaseModel):
     csv_text: str = Field(..., description="Klipper/Kalico resonances CSV or raw ADXL345 log text")
     axis: Literal["X", "Y", "x", "y"] = "X"
     shaper_firmware: Literal["klipper", "klipper_legacy", "kalico"] | None = None
+    shaper_ei_defs: Literal["auto", "closed_form", "polynomial", "polynomial_missing_comma"] | None = None
     scv_mm_s: float = Field(5.0, gt=0.0, le=50.0)
     max_smoothing_mm: float | None = Field(
         None, ge=0.05, description="The firmware's [resonance_tester] max_smoothing (mm); None for no limit"
@@ -720,6 +721,7 @@ def create_app() -> FastAPI:
                 firmware=req.shaper_firmware,
                 scv=req.scv_mm_s,
                 max_smoothing_mm=req.max_smoothing_mm,
+                shaper_ei_defs=req.shaper_ei_defs,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc

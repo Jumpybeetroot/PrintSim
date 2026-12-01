@@ -1048,7 +1048,10 @@ def run_belt_scenario(
     if shaper:
         if not shaper_freq_hz:
             raise ValueError("an input shaper needs its frequency (shaper_freq_hz)")
-        traj = apply_input_shaper(traj, shaper, float(shaper_freq_hz))
+        from printsim.fea.klipper_shaper import resolve_shaper_ei_defs
+
+        ei_defs = resolve_shaper_ei_defs(kin.shaper_ei_defs, kin.shaper_firmware)
+        traj = apply_input_shaper(traj, shaper, float(shaper_freq_hz), ei_defs=ei_defs)
 
     model_full = build_belt_drive_model(asm, opt)
     full = simulate_belt_drive(asm, traj, opt, model=model_full)

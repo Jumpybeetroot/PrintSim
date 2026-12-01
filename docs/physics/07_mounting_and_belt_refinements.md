@@ -208,7 +208,8 @@ Effect on the 43-machine shaper benchmark (held out, nothing fitted, ×1.85 belt
 - **jeff.k Trident 6.2 → 9.8 N fits worse:** 1.144 / 1.150 → 1.077 / 1.087, against 1.132 / 1.206
   measured. The old `3/8` coefficient was what made the model's tension sensitivity at 6–10 N match
   that pair. The Y ratio now sits under its test floor of 1.08, and the uncited Monolith tension-drop
-  targets (12 / 40 Hz) are missed (11.3 / 37.2 Hz). Both are recorded expected failures; see audit B-23.
+  targets (12 / 40 Hz) are missed (11.3 / 37.2 Hz; 11.35 / 34.6 Hz since the 2026-11-30 damping
+  calibration). Both are recorded expected failures; see audit B-23.
 
 **Still unmeasured: the belt's `EI`.** The term scales as `EI^1.5`, and no published `EI` for a GT2
 or similar timing belt was found. 71 % of the Tet10 value comes from cord bending through an assumed
@@ -223,7 +224,9 @@ Studio belt-sim panel) follows every CoreXY belt along its real path while the m
 PrintSim treats each branch (clamp to motor) as one spring. This model gives the tension in each span over time,
 the flapping of each free span, and the nozzle error during and after the move. It runs every move twice: with
 the full belt and with the lumped belt (one spring per branch, as everywhere else). Code: `fea/belt_drive_sim.py`,
-`geometry/belt_path.py`, `gcode/trajectory.py`.
+`geometry/belt_path.py`, `gcode/trajectory.py`. An optional input shaper (`--shaper`, `--shaper-freq`) shapes the
+commanded motion first, with the EI / 2HUMP_EI / 3HUMP_EI definition the machine's firmware builds
+(`resolve_shaper_ei_defs`, as in `simulate_gcode`).
 
 **Belt path.** `geometry/belt_path.py` turns the routing graph (§4.5, CAL-13) into circles:
 - corner idlers that reverse the belt (deflection ≥ 175°) and drive pulleys sit on their station shafts;

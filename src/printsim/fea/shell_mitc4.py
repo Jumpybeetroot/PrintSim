@@ -329,20 +329,28 @@ def mitc4_shell_von_mises_mpa(
     thickness_m: float,
     d_bend_nm: float | None = None,
     e_mem_h_n_m: float | None = None,
+    surface_modulus_pa: float | None = None,
 ) -> float:
-    """Recover peak top/bottom surface von Mises stress (MPa) at element center (0, 0)."""
+    """Recover peak top/bottom surface von Mises stress (MPa) at element center (0, 0).
+
+    Layered recovery from the resultants: ``sigma = N * E_s / (E h)_mem +- M * E_s / (1 - nu^2)
+    * (t / 2) / D``, i.e. the outer-fibre stress of a section whose surface layer has modulus
+    ``E_s`` (``surface_modulus_pa``, e.g. a sandwich skin). With ``E_s`` left ``None`` it uses
+    ``e_pa`` and reduces to the homogeneous ``N / t +- 6 M / t^2`` exactly.
+    """
     r_mat, xy, _ = mitc4_local_frame(coords_3d)
     x = xy[:, 0]
     y = xy[:, 1]
     t = float(thickness_m)
 
-    d_m, d_b, _, _ = _plane_stress_constitutive(
+    d_m, d_b, _, e_mem_h = _plane_stress_constitutive(
         e_pa=e_pa,
         nu=nu,
         thickness_m=t,
         d_bend_nm=d_bend_nm,
         e_mem_h_n_m=e_mem_h_n_m,
     )
+    d_bend = float(d_b[0, 0])
 
     _, dn_dxi, dn_deta = _shape_and_derivs(0.0, 0.0)
     j_mat = np.array(
@@ -377,8 +385,13 @@ def mitc4_shell_von_mises_mpa(
     n_res = d_m @ (b_m @ u_loc[mem_dofs])
     m_res = d_b @ (b_b @ u_loc[bend_dofs])
 
-    sig_mem = n_res / max(t, 1e-9)
-    sig_bend = 6.0 * m_res / max(t * t, 1e-12)
+    if surface_modulus_pa is None:
+        sig_mem = n_res / max(t, 1e-9)
+        sig_bend = 6.0 * m_res / max(t * t, 1e-12)
+    else:
+        e_s = float(surface_modulus_pa)
+        sig_mem = n_res * (e_s / max(e_mem_h, 1e-9))
+        sig_bend = m_res * (e_s / (1.0 - nu**2)) * (0.5 * t) / max(d_bend, 1e-12)
 
     def _vm(sig: np.ndarray) -> float:
         sx, sy, txy = float(sig[0]), float(sig[1]), float(sig[2])

@@ -111,6 +111,21 @@ def test_shaper_benchmarks_accuracy_and_controlled_sweeps() -> None:
     )
     assert rep["summary"]["sweeps_ratio_mape_pct"] < 8.0
 
+    # Damping is reported for every row that records it, read the way that row was measured; it is
+    # shown, not gated, so only its presence is checked here.
+    damping = rep["summary"]["damping"]
+    assert damping["machines_evaluated"] >= 9 and damping["mape_pct"] is not None
+    # Joint and belt-cord loss factors are calibrated to these machines' window-corrected true damping
+    # (2026-11-30). Read through Klipper's window and test end (fea/psd_damping_reading.py), over 21 axes:
+    # bias -2.5 %, MAPE 26.6 % (before the calibration -24.6 %, 28.9 %). Guard against losing the fit.
+    assert abs(damping["mean_signed_error_pct"]) < 10.0, damping
+    assert damping["mape_pct"] < 30.0, damping
+    for r in rep["machines"]:
+        for ax in ("x", "y"):
+            if r.get(f"measured_{ax}_damping_ratio") is not None:
+                assert r[f"{ax}_damping_estimator"] in ("shaketune", "half_power")
+                assert r[f"predicted_{ax}_damping_ratio"] is not None, (r["id"], ax)
+
     _check_type_agreement_all_rows(rep)
     # Shaper type under the rule that made the pick, on rows run on Klipper before c339bb0c: 26 of 34
     # since the graphs carry the unresolved upper mode (2026-11-30); 17 of 34 on bare single peaks.
@@ -431,6 +446,43 @@ def test_shaper_pick_rule_follows_firmware_and_run_date() -> None:
     assert measurement_tool(klipper_old) == "firmware"
 
 
+def test_shaper_ei_defs_follow_firmware_run_date_and_row() -> None:
+    """A run fits EI / 2HUMP_EI / 3HUMP_EI as its firmware's master defined them on its run date,
+    unless it is on an old pick rule past its change date (an older build) or the row says."""
+    from printsim.kb.shaper_benchmarks import shaper_ei_defs
+
+    def kl(run, **kw):
+        return {"firmware": {"name": "klipper", "run_date": run, **kw}}
+
+    assert shaper_ei_defs(kl("2025-09-21")) == "closed_form"
+    assert shaper_ei_defs(kl("2025-09-22")) == "polynomial_missing_comma"  # 5da026a337, still the legacy rule
+    assert shaper_ei_defs(kl("2026-03-30", pick_rule="post_2025_10")) == "polynomial_missing_comma"
+    assert shaper_ei_defs(kl("2026-03-31", pick_rule="post_2025_10")) == "polynomial"  # 0d1445a723
+    # on the legacy rule after master left it: an older build (a tagged release), so the rule's own
+    assert shaper_ei_defs(kl("2026-09-11", pick_rule="pre_2025_10")) == "auto"
+    # an unnamed firmware is taken as Klipper
+    assert shaper_ei_defs({"firmware": {"run_date": "2026-05-25"}}) == "polynomial"
+    # Kalico got the same definitions on 2026-11-02 and the comma on 2026-11-18
+    assert shaper_ei_defs({"firmware": {"name": "kalico", "run_date": "2026-10-11"}}) == "closed_form"
+    assert shaper_ei_defs({"firmware": {"name": "kalico", "run_date": "2026-11-10"}}) == "polynomial_missing_comma"
+    assert shaper_ei_defs({"firmware": {"name": "kalico", "run_date": "2026-11-20"}}) == "polynomial"
+    assert shaper_ei_defs({"firmware": {"name": "kalico", "run_date": "2026-11-20", "pick_rule": "pre_2026_11"}}) == "auto"
+    assert shaper_ei_defs({"firmware": {"name": "kalico"}}) == "auto" and shaper_ei_defs({}) == "auto"
+    # the row's own evidence wins
+    assert shaper_ei_defs({"firmware": {"run_date": "2026-08-05", "shaper_ei_defs": "closed_form"}}) == "closed_form"
+    with pytest.raises(ValueError, match="shaper_ei_defs"):
+        shaper_ei_defs({"id": "x", "firmware": {"shaper_ei_defs": "closed"}})
+    # Rows whose fits show the definition say so (see the manifest header for the ratios)
+    rows = {e["id"]: e for e in load_shaper_benchmarks()["machines"]}
+    for rid, want in (
+        ("monolith_zero_m0_2wd_zruncho", "closed_form"),
+        ("monolith_zero_m0_awd_zruncho", "closed_form"),
+        ("cw_belt_shootout_epdm_fg", "closed_form"),
+        ("voron_24_300_a4t_yamisam", "polynomial"),
+    ):
+        assert shaper_ei_defs(rows[rid]) == want, rid
+
+
 def test_shaketune_legend_gives_the_firmware_pick_by_version() -> None:
     """Shake&Tune's "performance" line is the firmware's pick up to v3 and its own pick from v4."""
     from printsim.kb.klipper_output import parse_klipper_shaper_output, shaketune_firmware_pick
@@ -668,6 +720,89 @@ def test_kalico_smoother_fits_and_pick_are_scored_against_kalicos_own_names() ->
     assert set(detail["x_fit_errors_pct"]) == {"SMOOTH_MZV", "MZV"}
 
 
+def _sdof_psd(zeta: float, f_n: float = 60.0, step: float = 0.01):
+    import numpy as np
+
+    f = np.arange(5.0, 220.0, step)
+    r = f / f_n
+    return f, 1.0 / ((1.0 - r**2) ** 2 + (2.0 * zeta * r) ** 2)
+
+
+@pytest.mark.parametrize("zeta", [0.02, 0.03, 0.05])
+def test_shaketune_damping_reads_0p644_of_half_power_on_one_peak(zeta: float) -> None:
+    """Shake&Tune reads the band at peak/sqrt(2) of the PSD and converts it as a half-power band.
+
+    For one lightly damped peak, |H|^2 / peak = zeta^2 / ((1 - r)^2 + zeta^2), so the band at level L
+    is 2 zeta sqrt(1/L - 1): at L = 1/2 (half power) it is 2 zeta, at L = 1/sqrt(2) it is
+    2 zeta sqrt(sqrt(2) - 1). The printed value is therefore 0.644 zeta.
+    """
+    import math
+
+    from printsim.fea.klipper_shaper import estimate_psd_damping_ratio, estimate_shaketune_damping_ratio
+
+    f, psd = _sdof_psd(zeta)
+    assert estimate_psd_damping_ratio(f, psd) == pytest.approx(zeta, rel=0.01)
+    assert estimate_shaketune_damping_ratio(f, psd) == pytest.approx(
+        math.sqrt(math.sqrt(2.0) - 1.0) * zeta, rel=0.01
+    )
+
+
+def test_shaketune_damping_is_none_without_both_band_edges() -> None:
+    import numpy as np
+
+    from printsim.fea.klipper_shaper import estimate_shaketune_damping_ratio
+
+    f = np.linspace(5.0, 200.0, 400)
+    assert estimate_shaketune_damping_ratio(f, f.copy()) is None  # peak at the last bin
+    assert estimate_shaketune_damping_ratio(f, np.ones_like(f)) is None  # flat: no edge below
+
+
+def test_damping_estimator_defaults_and_validation() -> None:
+    from printsim.kb.shaper_benchmarks import damping_estimator, measured_consistency_errors
+
+    assert damping_estimator({"evidence": "shaketune_graph"}) == "shaketune"
+    assert damping_estimator({"evidence": "klipper_graph", "firmware": {"tool": "shaketune"}}) == "shaketune"
+    assert damping_estimator({"evidence": "raw_csv"}) == "half_power"
+    assert (
+        damping_estimator({"evidence": "discord_report", "measured": {"damping_estimator": "Shaketune"}})
+        == "shaketune"
+    )
+    with pytest.raises(ValueError, match="damping_estimator"):
+        damping_estimator({"id": "t", "measured": {"damping_estimator": "eyeballed"}})
+    errs = measured_consistency_errors(
+        {"id": "t", "measured": {"x_damping_ratio": 0.7, "damping_estimator": "eyeballed"}}
+    )
+    assert any("x_damping_ratio" in e for e in errs) and any("damping_estimator" in e for e in errs)
+
+
+def test_predicted_damping_is_read_the_way_the_row_was_measured() -> None:
+    """On a clean single-peak graph PrintSim's PSD, measured through Klipper's window, reads like a real
+    measurement of one resonance: half power a little above the true 0.06 at 60 Hz, and Shake&Tune
+    about 0.64 x the true value, widened by the window."""
+    from printsim.fea.klipper_shaper import calibrate_axis_shapers
+    from printsim.fea.psd_damping_reading import read_damping_ratio
+    from printsim.kb.shaper_benchmarks import _axis_detail, predicted_damping_as_measured
+
+    graph = calibrate_axis_shapers(
+        axis="X", primary_freq_hz=60.0, psd_damping_ratio=0.06, include_step_response=False
+    )
+    hp = predicted_damping_as_measured(graph, "half_power")
+    st = predicted_damping_as_measured(graph, "shaketune")
+    assert float(graph.damping_ratio) == pytest.approx(0.06, rel=0.05)  # PrintSim's own PSD, no window
+    assert hp == pytest.approx(read_damping_ratio(60.0, 0.06, "half_power"), rel=0.03)
+    assert st == pytest.approx(read_damping_ratio(60.0, 0.06, "shaketune"), rel=0.03)
+    assert 0.6436 * 0.06 < st < 0.6436 * hp * 1.05
+
+    detail = _axis_detail({"x_damping_ratio": 0.05}, "x", graph, estimator="shaketune")
+    assert detail["x_damping_estimator"] == "shaketune"
+    assert detail["predicted_x_damping_ratio"] == pytest.approx(st, abs=1e-4)
+    assert detail["predicted_x_damping_ratio_half_power"] == pytest.approx(float(graph.damping_ratio), abs=1e-4)
+    assert detail["x_damping_error_pct"] == pytest.approx(100.0 * (st - 0.05) / 0.05, abs=0.3)
+    # rows without a measured damping ratio carry no damping numbers
+    bare = _axis_detail({}, "x", graph)
+    assert bare["x_damping_error_pct"] is None and bare["predicted_x_damping_ratio"] is None
+
+
 def test_firmware_max_smoothing_reaches_the_rows_spec(tmp_path) -> None:
     """``firmware.max_smoothing_mm`` becomes ``kinematics.shaper_max_smoothing_mm`` for that row only."""
     from printsim.engine import evaluate_printer
@@ -702,3 +837,44 @@ def test_rows_record_max_smoothing_only_as_a_firmware_setting() -> None:
         if "max_smoothing_mm" in fw:
             assert float(fw["max_smoothing_mm"]) >= 0.05, entry["id"]
         assert "shaper_max_smoothing_mm" not in ((entry.get("overrides") or {}).get("kinematics") or {}), entry["id"]
+
+
+def test_predicted_damping_is_measured_through_klippers_window_and_test_end() -> None:
+    """PrintSim's predicted PSD goes through the same measurement as the row's before it is read: the
+    test's end frequency comes from the firmware and its run date, the Welch window widens a
+    low-frequency peak, and a peak near an unrecorded test end is shown but not compared."""
+    from printsim.fea.klipper_shaper import calibrate_axis_shapers
+    from printsim.fea.psd_damping_reading import read_damping_ratio
+    from printsim.kb.shaper_benchmarks import _axis_detail, predicted_damping_as_measured, resonance_test_max_freq_hz
+
+    assert resonance_test_max_freq_hz({"firmware": {"name": "klipper", "run_date": "2024-07-14"}}) == (
+        pytest.approx(10000.0 / 75.0),
+        False,
+    )
+    assert resonance_test_max_freq_hz({"firmware": {"name": "klipper", "run_date": "2025-07-14"}}) == (135.0, False)
+    assert resonance_test_max_freq_hz({"firmware": {"name": "kalico"}}) == (135.0, False)
+    assert resonance_test_max_freq_hz({"firmware": {"test_max_freq_hz": 200}}) == (200.0, True)
+
+    # One clean peak: the prediction reads like a real measurement of a peak of the same damping.
+    g = calibrate_axis_shapers(axis="X", primary_freq_hz=40.0, psd_damping_ratio=0.05, include_step_response=False)
+    for est in ("shaketune", "half_power"):
+        assert predicted_damping_as_measured(g, est) == pytest.approx(read_damping_ratio(40.0, 0.05, est), rel=0.03)
+    # The window widens it: Shake&Tune reads 0.043 for 0.05 at 40 Hz, not 0.644 * 0.05 = 0.032.
+    assert predicted_damping_as_measured(g, "shaketune") > 1.25 * 0.6436 * 0.05
+
+    row = _axis_detail({"x_peak_hz": 40.0, "x_damping_ratio": 0.06}, "x", g, estimator="shaketune")
+    assert row["predicted_x_damping_ratio_true"] == pytest.approx(0.05)
+    # a Shake&Tune 0.06 at 40 Hz is a resonance of 0.081 (true 0.08 reads 0.059 there)
+    assert row["measured_x_damping_ratio_true"] == pytest.approx(0.081, abs=0.003)
+    assert row["x_damping_error_pct"] is not None and row["x_damping_skipped"] is None
+
+    hi = calibrate_axis_shapers(axis="X", primary_freq_hz=132.0, psd_damping_ratio=0.05, include_step_response=False)
+    near = _axis_detail({"x_peak_hz": 132.0, "x_damping_ratio": 0.05}, "x", hi, estimator="shaketune")
+    assert near["x_damping_error_pct"] is None and "test's end" in near["x_damping_skipped"]
+    recorded = _axis_detail(
+        {"x_peak_hz": 132.0, "x_damping_ratio": 0.05}, "x", hi, estimator="shaketune", test_max_freq_hz=(200.0, True)
+    )
+    assert recorded["x_damping_error_pct"] is not None
+    # Stopping the test at 135 Hz cuts the upper half of a 132 Hz peak: it reads narrower.
+    for est in ("shaketune", "half_power"):
+        assert predicted_damping_as_measured(hi, est, 135.0) < 0.8 * predicted_damping_as_measured(hi, est, 200.0)

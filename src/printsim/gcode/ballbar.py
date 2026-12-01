@@ -20,7 +20,7 @@ from printsim.fea.components import (
     hertzian_rail_carriage_stiffness,
     idler_shaft_and_bearing_stiffness,
 )
-from printsim.fea.klipper_shaper import apply_shaper_to_trajectory, get_shaper_pulses
+from printsim.fea.klipper_shaper import apply_shaper_to_trajectory, get_shaper_pulses, resolve_shaper_ei_defs
 from printsim.fea.mechatronics import (
     DriveControlConfig,
     build_coupled_state_space,
@@ -307,8 +307,10 @@ def _resolve_shaper(
         sh_y = get_shaper_pulses("NONE", fy)
         return "NONE", sh_x, sh_y, 0.0
 
-    sh_x = get_shaper_pulses(chosen, fx, damping_ratio=zx)
-    sh_y = get_shaper_pulses(chosen, fy, damping_ratio=zy)
+    # EI / 2HUMP_EI / 3HUMP_EI as the machine's firmware defines them (kinematics.shaper_ei_defs).
+    ei_defs = resolve_shaper_ei_defs(spec.kinematics.shaper_ei_defs, spec.kinematics.shaper_firmware)
+    sh_x = get_shaper_pulses(chosen, fx, damping_ratio=zx, ei_defs=ei_defs)
+    sh_y = get_shaper_pulses(chosen, fy, damping_ratio=zy, ei_defs=ei_defs)
     # Klipper-style phase alignment: shift faster axis by (t_center_max - t_center_axis)
     # so X and Y share identical shaper group delay and introduce zero elliptic skew.
     ts_x = float(np.sum(sh_x[0] * sh_x[1]) / max(float(np.sum(sh_x[0])), 1e-12))

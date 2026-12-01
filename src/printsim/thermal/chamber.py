@@ -221,25 +221,28 @@ def simulate_chamber_and_cpap(
     t_pir_m = insulation_mm * 1e-3
     t_panel_m = frame.panel_thickness_mm * 1e-3
 
-    try:
-        panel_mat = get_material(frame.panel_material)
-        k_panel = panel_mat.thermal_conductivity_w_mk
-        rho_panel = panel_mat.density_kg_m3
-        cp_panel = panel_mat.specific_heat_j_kgk
-    except KeyError:
-        k_panel = 0.20
-        rho_panel = 1200.0
-        cp_panel = 1200.0
-
-    def _wall_u(mat_id: str, thick_mm: float) -> float:
+    def _panel_r_and_areal_mass(mat_id: str, thick_m: float) -> tuple[float, float, float]:
+        """Return (conduction resistance m2K/W, areal mass kg/m2, cp J/kgK) of one sheet."""
         try:
             mat = get_material(mat_id)
-            k_p = mat.thermal_conductivity_w_mk
         except KeyError:
-            k_p = 0.20
+            return thick_m / 0.20, 1200.0 * thick_m, 1200.0
+        sec = mat.sandwich
+        if sec is not None:
+            # Sandwich sheets: data-sheet thermal resistance and skin + core mass at this thickness
+            return sec.thermal_resistance_m2k_w(thick_m), sec.areal_mass_kg_m2(thick_m), mat.specific_heat_j_kgk
+        return (
+            thick_m / max(mat.thermal_conductivity_w_mk, 0.01),
+            mat.density_kg_m3 * thick_m,
+            mat.specific_heat_j_kgk,
+        )
+
+    r_panel, areal_mass_panel, cp_panel = _panel_r_and_areal_mass(frame.panel_material, t_panel_m)
+
+    def _wall_u(mat_id: str, thick_mm: float) -> float:
         r_w = (
             (1.0 / _H_IN_W_M2K)
-            + ((thick_mm * 1e-3) / max(k_p, 0.01))
+            + _panel_r_and_areal_mass(mat_id, thick_mm * 1e-3)[0]
             + (t_pir_m / _K_PIR_W_MK)
             + (1.0 / _H_OUT_W_M2K)
         )
@@ -361,8 +364,8 @@ def simulate_chamber_and_cpap(
 
     if frame.enclosed_panels and a_paneled_m2 > 0.0:
         # Internal PIR decouples outer panel thermal mass via exact steady mid-plane temperature fraction
-        panel_temp_frac = ((1.0 / _H_OUT_W_M2K) + 0.5 * t_panel_m / max(k_panel, 0.01)) / r_wall
-        m_panels_kg = a_paneled_m2 * t_panel_m * rho_panel
+        panel_temp_frac = ((1.0 / _H_OUT_W_M2K) + 0.5 * r_panel) / r_wall
+        m_panels_kg = a_paneled_m2 * areal_mass_panel
         c_panels_j_k = 0.65 * panel_temp_frac * m_panels_kg * cp_panel
         m_pir_kg = (1.0 - _BRIDGE_AREA_FRAC) * a_paneled_m2 * t_pir_m * _RHO_PIR_KG_M3
         c_pir_j_k = 0.50 * m_pir_kg * _CP_PIR_J_KGK

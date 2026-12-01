@@ -340,14 +340,24 @@ def gcode_trajectory(
     return traj
 
 
-def apply_input_shaper(traj: Trajectory, shaper_name: str, shaper_freq_hz: float, damping_ratio: float = 0.1) -> Trajectory:
-    """Shape the commanded motion with a Klipper input shaper (``fea/klipper_shaper.py``)."""
+def apply_input_shaper(
+    traj: Trajectory,
+    shaper_name: str,
+    shaper_freq_hz: float,
+    damping_ratio: float = 0.1,
+    ei_defs: str = "closed_form",
+) -> Trajectory:
+    """Shape the commanded motion with a Klipper input shaper (``fea/klipper_shaper.py``).
+
+    ``ei_defs`` is the EI / 2HUMP_EI / 3HUMP_EI definition the firmware builds
+    (``resolve_shaper_ei_defs``); the other shapers ignore it.
+    """
     from printsim.fea.klipper_shaper import apply_shaper_to_trajectory, get_shaper_pulses
 
-    shaper = get_shaper_pulses(shaper_name, shaper_freq_hz, damping_ratio)
+    shaper = get_shaper_pulses(shaper_name, shaper_freq_hz, damping_ratio, ei_defs=ei_defs)
     pos = apply_shaper_to_trajectory(traj.t_s, traj.pos_m, shaper)
     vel = np.gradient(pos, traj.t_s, axis=0)
     acc = np.gradient(vel, traj.t_s, axis=0)
     meta = dict(traj.meta)
-    meta.update({"shaper": shaper_name, "shaper_freq_hz": float(shaper_freq_hz)})
+    meta.update({"shaper": shaper_name, "shaper_freq_hz": float(shaper_freq_hz), "shaper_ei_defs": ei_defs})
     return Trajectory(traj.t_s, pos, vel, acc, label=traj.label, move_end_s=traj.move_end_s, meta=meta)

@@ -24,6 +24,9 @@ Three more things change what a recorded number means:
   3HUMP_EI). Before that Kalico's `shaper_calibrate.py` was Klipper's legacy code line for line
   (fb200af0, 2026-10-05), so an earlier Kalico run is evaluated as `klipper_legacy`
   (`kalico_pre_2026_11`). The firmware and the run date say which rule made the measured pick.
+  They also say which definition of EI, 2HUMP_EI and 3HUMP_EI it fitted (`kinematics.shaper_ei_defs`:
+  Klipper's closed forms until 2025-09-22, then damping polynomials). A run on an older build than
+  its date records `firmware.shaper_ei_defs`, read off its own fit/MZV ratios (manifest header).
 - **Hardware defaults hide guesses.** A row that does not state the toolhead mass, belt tension or
   motor current inherits the base example's values, which may not be the real machine's.
 
@@ -57,7 +60,13 @@ Three more things change what a recorded number means:
    `kinematics.xy_stepper.run_current_a` and, for CoreXY, `gantry.drive_mode`.
 
 Optional but useful: `x_peak_hz` and `x_damping_ratio` (raw PSD peak, or Shake&Tune's w0), which
-compare the physics without any shaper fitting in between.
+compare the physics without any shaper fitting in between. Damping is the least checked part of the
+model, so record it whenever the output shows it, with `damping_estimator` saying how it was read:
+`shaketune` for the Shake&Tune legend (the default on Shake&Tune rows), `half_power` for a value
+`printsim calibrate-adxl` reports from a raw CSV (the default otherwise). A raw CSV is the best
+source: it gives the half-power value, the peak and every shaper fit at once. Record where the test
+stopped (`firmware.test_max_freq_hz`, the run's `FREQ_END` or `[resonance_tester] max_freq`) when it
+was not the firmware's default: a peak within 10 % of an unknown end is shown but not compared.
 
 ## Getting the numbers into the file
 

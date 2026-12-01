@@ -253,6 +253,26 @@ def test_run_belt_scenario_reports_full_and_lumped() -> None:
         run_belt_scenario(PrinterSpec.from_yaml(EXAMPLES / "cartesian_bedslinger.yaml"), "corner")
 
 
+def test_input_shaper_uses_the_ei_definition_the_firmware_builds() -> None:
+    from printsim.fea.klipper_shaper import resolve_shaper_ei_defs
+    from printsim.gcode.trajectory import apply_input_shaper
+
+    spec = PrinterSpec.from_yaml(EXAMPLES / "corexy_voron_style.yaml")
+    traj = corner_trajectory(spec.kinematics, (150.0, 150.0))
+    closed = apply_input_shaper(traj, "ei", 60.0, ei_defs="closed_form")
+    poly = apply_input_shaper(traj, "ei", 60.0, ei_defs="polynomial")
+    assert np.max(np.abs(closed.pos_m - poly.pos_m)) > 1e-9
+
+    out = run_belt_scenario(
+        spec, "corner", shaper="ei", shaper_freq_hz=60.0, compare_lumped=False,
+        include_series=False, include_frames=False,
+    )
+    kin = spec.kinematics
+    assert out["trajectory"]["shaper_ei_defs"] == resolve_shaper_ei_defs(
+        kin.shaper_ei_defs, kin.shaper_firmware
+    )
+
+
 # ---------------------------------------------------------------------------
 # Motion sampler
 # ---------------------------------------------------------------------------

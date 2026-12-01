@@ -141,6 +141,14 @@ InputShaperType = Literal[
 # (since commit c339bb0c, on master 2025-11-21), Klipper before that change, or Kalico (its polynomial
 # smoothers first, then MZV / EI / 2HUMP_EI).
 ShaperFirmwareType = Literal["klipper", "klipper_legacy", "kalico"]
+BeltFreqBedSpreadSource = Literal["fixed", "workspace", "larger"]
+FocFeedforwardSource = Literal["internal", "host_table"]
+# Which definition of EI, 2HUMP_EI and 3HUMP_EI the shaper fit uses. ``auto``: the rule's own (the damping
+# polynomials under klipper and kalico, the closed forms under klipper_legacy). ``closed_form``: Klipper
+# before 2025-09-22, Kalico before 2026-11-02. ``polynomial_missing_comma``: the polynomials with
+# 3HUMP_EI's table typo (Klipper 2025-09-22 to 2026-03-31, Kalico 2026-11-02 to 2026-11-18).
+# ``polynomial``: Klipper since 2026-03-31, Kalico since 2026-11-18.
+ShaperEiDefsType = Literal["auto", "closed_form", "polynomial", "polynomial_missing_comma"]
 CornerJointType = Literal["rigid", "l_bracket", "blind_joint", "gusset_plate", "corner_cube"]
 RailPreloadType = Literal["ZF", "Z0", "Z1", "ZA", "ZB"]
 RailQualityType = Literal[
@@ -3943,6 +3951,8 @@ class KinematicsSpec(BaseModel):
     # None: no limit, the firmware default. Set: each shaper's fit stops at the first frequency (walking
     # down from the top) whose smoothing exceeds it and takes the least-vibration one above it.
     shaper_max_smoothing_mm: float | None = Field(None, ge=0.05)
+    # Definition of EI / 2HUMP_EI / 3HUMP_EI the firmware build ran (see ``ShaperEiDefsType``).
+    shaper_ei_defs: ShaperEiDefsType = "auto"
     drive_type: DriveType = "open_loop_stepper"
     servo_vel_bw_hz: float = Field(120.0, ge=20.0, le=500.0)
     servo_pos_bw_hz: float = Field(25.0, ge=5.0, le=150.0)
@@ -3955,6 +3965,46 @@ class KinematicsSpec(BaseModel):
     pin_rotor_ff: bool = False
     toolhead_imu_active_damping: bool = False
     mode_space_torque_ff: bool = False
+    # Kalico belt-stretch compensation: inputs of the usable-acceleration figures
+    # (`fea/kalico_usable_accel.py`). They do not change the stock recommendation.
+    belt_freq_map: bool = Field(
+        False,
+        description="Kalico [belt_frequency_map] present: smooth_flatness's stretch term follows the mapped belt frequency",
+    )
+    belt_freq_map_residual_spread_pct: float = Field(
+        3.0,
+        ge=0.0,
+        le=50.0,
+        description="Belt-frequency error the map leaves (+/- %, Kalico residual_spread x 100)",
+    )
+    belt_freq_bed_spread: BeltFreqBedSpreadSource = Field(
+        "workspace",
+        description=(
+            "Belt-frequency error of an unmapped bed: 'workspace' PrintSim's workspace frequency map for the axis "
+            "(belt_freq_bed_spread_pct when the map is not computed), 'fixed' belt_freq_bed_spread_pct, 'larger' "
+            "the larger of the two. The figures at Kalico's +/-12.3% are always reported beside them"
+        ),
+    )
+    belt_freq_bed_spread_pct: float = Field(
+        12.3,
+        ge=0.0,
+        le=50.0,
+        description="Fixed belt-frequency spread of an unmapped bed (+/- %; Kalico default 12.3)",
+    )
+    smoother_window_belt_periods: float | Literal["auto"] = Field(
+        "auto",
+        description="smooth_flatness smoothing window in belt periods (0.30-1.50), or 'auto' for the best one",
+    )
+    foc_ff_source: FocFeedforwardSource = Field(
+        "internal",
+        description="FOC feedforward (Kalico ff_source): 'internal' (built into the MCU) or 'host_table'",
+    )
+    smoother_max_motor_accel_factor: float = Field(
+        2.0,
+        ge=1.0,
+        le=10.0,
+        description="Largest motor acceleration a smoothing window may ask for, as a multiple of the toolhead's",
+    )
     xy_stepper: StepperSpec = Field(default_factory=StepperSpec)
     z_stepper: StepperSpec = Field(
         default_factory=lambda: StepperSpec(
@@ -3964,6 +4014,17 @@ class KinematicsSpec(BaseModel):
     # Delta-specific parameters (ignored for CoreXY/Cartesian)
     delta_arm_length_mm: float = Field(280.0, gt=50)
     delta_radius_mm: float = Field(145.0, gt=30)
+
+    @field_validator("smoother_window_belt_periods", mode="before")
+    @classmethod
+    def _check_smoother_window(cls, value: Any) -> Any:
+        """'auto', or a window Kalico accepts (smoother_window_x/_y: 0.30-1.50 belt periods)."""
+        if isinstance(value, str) and value.strip().lower() == "auto":
+            return "auto"
+        window = float(value)
+        if not 0.30 <= window <= 1.50:
+            raise ValueError("smoother_window_belt_periods must be 'auto' or between 0.30 and 1.50 belt periods")
+        return window
 
 
 _HOTEND_PRESET_FIELDS = (

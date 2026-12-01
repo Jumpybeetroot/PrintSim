@@ -6,6 +6,7 @@ import { BeltPlaybackStore } from "../viewport/beltPlayback";
 import { AdjointSensitivityContent, CncMetrologyContent } from "./CncMetrologyPanel";
 import { FlexIsolationTarget } from "../viewport/flexIsolation";
 import { KlipperShaperPsdCard } from "./KlipperShaperCard";
+import { KalicoUsableAccelCard } from "./KalicoUsableAccelCard";
 import { prettifyDiagnostic, splitBomName } from "../utils/displayText";
 import { shaperDisplayName } from "../constants/printerLabels";
 import {
@@ -3628,6 +3629,14 @@ export const MetricsPanel: React.FC<Props> = ({
                   spectra and candidate tables.
                 </div>
               </div>
+            )}
+
+            {sim.kalico_usable_accel && (
+              <KalicoUsableAccelCard
+                report={sim.kalico_usable_accel}
+                positions={sim.axis_modes_by_position}
+                changed={modalChanged}
+              />
             )}
 
             <details className="sub-accordion">
