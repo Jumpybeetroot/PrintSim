@@ -29,6 +29,35 @@ _ZIP_EXCLUDED_PARTS = frozenset({"__pycache__", "api", "kb"})
 _ZIP_EXCLUDED_FILES = frozenset({"cli.py", "mcp_server.py", "visual.glb"})
 
 
+def browser_excluded_asset_dirs() -> set[Path]:
+    """Monolith variant stations no gantry kit uses by default: left out of the browser build.
+
+    The browser Studio downloads every superelement in one bundle at page load; the 177 Monolith
+    variants (6 mm, V2, No Protrusion, the extra Z joints) would take it from about 9 to 22 MB. The
+    user chose (2026-11-30) to ship each kit's default stations only: in the browser
+    ``resolve_gantry_kit_stations`` finds no other variant asset and keeps the kit default, and the
+    Gantry panel says so; the package itself (``printsim serve``, Python) keeps every variant.
+    Loading the others on demand in the browser is a follow-up (ARCHITECTURE.md).
+    """
+    from printsim.schema.printer import GANTRY_HARDWARE_KIT_CATALOG
+
+    defaults = {aid for kit in GANTRY_HARDWARE_KIT_CATALOG.values() for aid in (kit.get("stations") or {}).values()}
+    out: set[Path] = set()
+    for man in sorted((ASSETS_ROOT / "gantry_brackets").glob("monolith_*/manifest.json")):
+        try:
+            variant = json.loads(man.read_text(encoding="utf-8")).get("monolith_variant")
+        except (OSError, ValueError):
+            continue
+        if variant and man.parent.name not in defaults:
+            out.add(man.parent.resolve())
+    return out
+
+
+def _excluded(path: Path, excluded: set[Path]) -> bool:
+    rp = path.resolve()
+    return any(rp == d or d in rp.parents for d in excluded)
+
+
 def _write_json(path: Path, data: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, separators=(",", ":"), allow_nan=False), encoding="utf-8")
@@ -39,6 +68,7 @@ def _build_wasm_zip(out_zip: Path) -> tuple[int, int]:
     src_pkg = PROJECT_ROOT / "src" / "printsim"
     examples_dir = PROJECT_ROOT / "examples"
     file_count = 0
+    excluded = browser_excluded_asset_dirs()
 
     with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
         for file_path in sorted(src_pkg.rglob("*")):
@@ -50,6 +80,8 @@ def _build_wasm_zip(out_zip: Path) -> tuple[int, int]:
             if file_path.name in _ZIP_EXCLUDED_FILES:
                 continue
             if file_path.suffix in (".pyc", ".pyo", ".stl", ".step", ".stp", ".vtu", ".msh", ".png"):
+                continue
+            if _excluded(file_path, excluded):
                 continue
             arcname = str(Path("printsim") / rel)
             zf.write(file_path, arcname)
@@ -68,7 +100,10 @@ def _copy_hardware_glbs() -> int:
     copied = 0
     if not ASSETS_ROOT.is_dir():
         return 0
+    excluded = browser_excluded_asset_dirs()
     for glb in sorted(ASSETS_ROOT.rglob("visual.glb")):
+        if _excluded(glb, excluded):
+            continue
         rel = glb.relative_to(ASSETS_ROOT)
         dest = STATIC_HARDWARE_DIR / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -85,7 +120,12 @@ def main() -> None:
     # 1. Catalog & hardware asset index
     catalog = build_catalog_payload()
     _write_json(PAGES_DATA_DIR / "catalog.json", catalog)
-    _write_json(PAGES_DATA_DIR / "hardware_assets.json", list_hardware_assets())
+    excluded_ids = {d.name for d in browser_excluded_asset_dirs()}
+    hardware = list_hardware_assets()
+    for bucket in hardware.values():
+        for aid in [a for a in bucket if a in excluded_ids]:
+            del bucket[aid]
+    _write_json(PAGES_DATA_DIR / "hardware_assets.json", hardware)
 
     # 2. Copy baked visual.glb meshes to static /api/assets/hardware/...
     glb_count = _copy_hardware_glbs()

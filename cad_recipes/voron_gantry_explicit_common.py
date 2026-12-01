@@ -285,8 +285,9 @@ def build_dir_from_stl(mesh_mm: Any, stl_path: Path) -> tuple[tuple[float, float
     # snap to a frame axis when the part sits square on the bed (within 2 degrees)
     k = int(np.argmax(np.abs(d)))
     if abs(d[k]) > math.cos(math.radians(2.0)):
+        sign = 1.0 if d[k] > 0 else -1.0
         d = np.zeros(3)
-        d[k] = 1.0
+        d[k] = sign  # the sign says which face was on the bed; the print structure uses (n . b)^2
     stats = {
         "stl": str(stl_path.relative_to(CAD_SOURCES)),
         "registration_mean_mm": round(float(np.mean(dist)), 3),

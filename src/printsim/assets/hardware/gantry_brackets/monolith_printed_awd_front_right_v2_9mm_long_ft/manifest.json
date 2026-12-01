@@ -1,0 +1,521 @@
+{
+  "schema_version": 1,
+  "category": "gantry_brackets",
+  "asset_id": "monolith_printed_awd_front_right_v2_9mm_long_ft",
+  "name": "Monolith Printed Front-Right Motor Mount (V2 AWD 9mm long-shaft FT)",
+  "source_cad": "Printed_AWD_V2_9mm_0_FT.step",
+  "source_url": "https://github.com/Monolith3D/Monolith_Gantry/blob/5a614aa053e91d6348939f447ec03b974694527a/CAD/Front_right/Printed_AWD_V2_9mm_0_FT.step",
+  "source_license": "CC BY-NC-SA 4.0",
+  "reference_material_id": "abs_printed",
+  "reference_youngs_modulus_pa": 2100000000.0,
+  "reference_density_kg_m3": 1040.0,
+  "is_multi_material": false,
+  "is_fdm_anisotropic": true,
+  "port0_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "port1_mm": [
+    -32.5,
+    7.0,
+    0.0
+  ],
+  "visual_glb": "visual.glb",
+  "visual_triangles": 11992,
+  "visual_bytes": 499924,
+  "cad_trust_pct": 88,
+  "source_hash": "f02c9f54fb3b010d7e3ad22a7ca3b939145e5684480a7037a624f4a265959c8f",
+  "monolith_variant": {
+    "station": "front",
+    "material": "printed",
+    "side": "right",
+    "drive": "awd",
+    "frame": "v2",
+    "belt_mm": 9,
+    "motor_layout": "long",
+    "protrusion": "ft"
+  },
+  "body_materials": [
+    "abs_printed"
+  ],
+  "explicit_recipe": "cad_recipes/bake_monolith_gantry_variants.py",
+  "print_settings": {
+    "source": "Monolith Gantry FAQ 'What print settings should I use?': 8 walls, 8 top/bottom layers, 40 % infill; 0.4 mm line width and 0.2 mm layers assumed (not stated)",
+    "walls": 8,
+    "top_bottom_layers": 8,
+    "infill_fraction": 0.4,
+    "line_width_mm": 0.4,
+    "layer_height_mm": 0.2
+  },
+  "print_orientation": {
+    "V2_spacer_FT": {
+      "stl": "monolith_gantry/STLs/Mounts/V2_spacer_FT.stl",
+      "registration_mean_mm": 0.065,
+      "registration_p95_mm": 0.124,
+      "stl_volume_mm3": 608.0,
+      "step_volume_mm3": 608.0,
+      "build_dir": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    },
+    "Printed_V2_9mm_front_motor_mount_b": {
+      "stl": "monolith_gantry/STLs/Mounts/Printed_mounts/Printed_V2_9mm_front_motor_mount/Printed_V2_9mm_front_motor_mount_b.stl",
+      "registration_mean_mm": 0.271,
+      "registration_p95_mm": 0.526,
+      "stl_volume_mm3": 31346.0,
+      "step_volume_mm3": 31383.0,
+      "build_dir": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    "Printed_V2_9mm_front_motor_mount_a": {
+      "stl": "monolith_gantry/STLs/Mounts/Printed_mounts/Printed_V2_9mm_front_motor_mount/Printed_V2_9mm_front_motor_mount_a.stl",
+      "registration_mean_mm": 0.268,
+      "registration_p95_mm": 0.513,
+      "stl_volume_mm3": 27919.0,
+      "step_volume_mm3": 27964.0,
+      "build_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ]
+    },
+    "Printed_long_shaft_double_shear_housing": {
+      "stl": "monolith_gantry/STLs/Mounts/Printed_mounts/Printed_long_shaft_double_shear_housing.stl",
+      "registration_mean_mm": 0.396,
+      "registration_p95_mm": 1.355,
+      "stl_volume_mm3": 6935.0,
+      "step_volume_mm3": 6944.0,
+      "build_dir": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    "Printed_long_shaft_double_shear_twist_lock": {
+      "stl": "monolith_gantry/STLs/Mounts/Printed_mounts/Printed_long_shaft_double_shear_twist_lock.stl",
+      "registration_mean_mm": 0.083,
+      "registration_p95_mm": 0.179,
+      "stl_volume_mm3": 838.0,
+      "step_volume_mm3": 838.0,
+      "build_dir": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    }
+  },
+  "mate_joint_model": "tslot_fe",
+  "subparts": [
+    {
+      "id": "V2_spacer_FT",
+      "name": "V2 Spacer Ft",
+      "material_id": "abs_printed",
+      "mass_g": 0.58,
+      "com_mm": [
+        -9.24,
+        16.54,
+        0.0
+      ],
+      "num_elements": 1480
+    },
+    {
+      "id": "Printed_V2_9mm_front_motor_mount_b",
+      "name": "Printed V2 9Mm Front Motor Mount B",
+      "material_id": "abs_printed",
+      "mass_g": 27.59,
+      "com_mm": [
+        -23.38,
+        17.83,
+        -11.73
+      ],
+      "num_elements": 82160
+    },
+    {
+      "id": "Printed_V2_9mm_front_motor_mount_a",
+      "name": "Printed V2 9Mm Front Motor Mount A",
+      "material_id": "abs_printed",
+      "mass_g": 24.38,
+      "com_mm": [
+        -22.04,
+        16.6,
+        12.26
+      ],
+      "num_elements": 72150
+    },
+    {
+      "id": "Printed_long_shaft_double_shear_housing",
+      "name": "Printed Long Shaft Double Shear Housing",
+      "material_id": "abs_printed",
+      "mass_g": 6.91,
+      "com_mm": [
+        -32.32,
+        7.17,
+        -21.48
+      ],
+      "num_elements": 18180
+    },
+    {
+      "id": "Printed_long_shaft_double_shear_twist_lock",
+      "name": "Printed Long Shaft Double Shear Twist Lock",
+      "material_id": "abs_printed",
+      "mass_g": 0.88,
+      "com_mm": [
+        -32.56,
+        7.15,
+        -22.06
+      ],
+      "num_elements": 2260
+    },
+    {
+      "id": "bolted_joints",
+      "name": "Bolted Joints",
+      "material_id": "steel_4140",
+      "mass_g": 0.0,
+      "com_mm": [
+        -28.1,
+        12.0,
+        0.64
+      ],
+      "num_elements": 0
+    }
+  ],
+  "baked_at": "2026-12-01T03:55:21Z",
+  "joint_model": "explicit",
+  "element_type": "Tet4",
+  "num_elements": 176230,
+  "num_vertices": 46463,
+  "num_dofs": 139389,
+  "n_boundary_dofs": 12,
+  "n_internal_modes": 6,
+  "rigid_body_max_freq_hz": 0.005115,
+  "mass_kg": 0.060336,
+  "com_mm": [
+    -23.8604,
+    15.9438,
+    -3.1936
+  ],
+  "port_stiffness_n_per_mm": {
+    "kx": 423.335,
+    "ky": 421.111,
+    "kz": 181.418
+  },
+  "port_rot_stiffness_nm_per_rad": {
+    "krx": 250.903,
+    "kry": 135.229,
+    "krz": 210.786
+  },
+  "fixed_interface_freqs_hz": [
+    1628.97,
+    2088.58,
+    2648.23,
+    3417.87,
+    3696.82,
+    4143.04
+  ],
+  "explicit_joint_report": {
+    "bodies": {
+      "V2_spacer_FT": {
+        "nodes": 566,
+        "elements": 1480,
+        "skin_volume_fraction": 0.989,
+        "printed_mass_g": 0.58,
+        "solid_mass_g": 0.63
+      },
+      "Printed_V2_9mm_front_motor_mount_b": {
+        "nodes": 20824,
+        "elements": 82160,
+        "skin_volume_fraction": 0.746,
+        "printed_mass_g": 27.59,
+        "solid_mass_g": 32.64
+      },
+      "Printed_V2_9mm_front_motor_mount_a": {
+        "nodes": 18628,
+        "elements": 72150,
+        "skin_volume_fraction": 0.755,
+        "printed_mass_g": 24.38,
+        "solid_mass_g": 29.08
+      },
+      "Printed_long_shaft_double_shear_housing": {
+        "nodes": 5637,
+        "elements": 18180,
+        "skin_volume_fraction": 0.934,
+        "printed_mass_g": 6.91,
+        "solid_mass_g": 7.22
+      },
+      "Printed_long_shaft_double_shear_twist_lock": {
+        "nodes": 808,
+        "elements": 2260,
+        "skin_volume_fraction": 0.967,
+        "printed_mass_g": 0.88,
+        "solid_mass_g": 0.87
+      }
+    },
+    "floating_bodies_excluded_from_stiffness": [
+      "V2_spacer_FT",
+      "Printed_long_shaft_double_shear_twist_lock"
+    ],
+    "joints": [
+      {
+        "bolt": "M5x10_BHCS@[-15, 32, 0]+washer",
+        "d_mm": 4.53,
+        "preload_n": 2280.0,
+        "stack": [
+          "Printed_V2_9mm_front_motor_mount_a"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Printed_V2_9mm_front_motor_mount_a",
+              "port0"
+            ],
+            "s_mm": 5.5,
+            "cone_radius_mm": 8.19,
+            "k_normal_n_per_mm": 377873.0
+          }
+        ],
+        "shank": {
+          "from": "Printed_V2_9mm_front_motor_mount_a",
+          "to": "port0",
+          "length_mm": 8.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            123045.0,
+            817356.0,
+            145955.0
+          ],
+          "k_local_nm_per_rad": [
+            8539.0,
+            9669.0,
+            31374.0
+          ]
+        }
+      },
+      {
+        "bolt": "M3x45_SHCS@[-48, -9, -10]+washer",
+        "d_mm": 3.01,
+        "preload_n": 1007.0,
+        "stack": [
+          "Printed_long_shaft_double_shear_housing",
+          "Printed_V2_9mm_front_motor_mount_b",
+          "Printed_V2_9mm_front_motor_mount_a"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Printed_long_shaft_double_shear_housing",
+              "Printed_V2_9mm_front_motor_mount_b"
+            ],
+            "s_mm": 1.5,
+            "cone_radius_mm": 4.38,
+            "k_normal_n_per_mm": 118638.0
+          },
+          {
+            "between": [
+              "Printed_V2_9mm_front_motor_mount_b",
+              "Printed_V2_9mm_front_motor_mount_a"
+            ],
+            "s_mm": 19.8,
+            "cone_radius_mm": 14.04,
+            "k_normal_n_per_mm": 118638.0
+          },
+          {
+            "between": [
+              "Printed_V2_9mm_front_motor_mount_a",
+              "port1"
+            ],
+            "s_mm": 42.0,
+            "cone_radius_mm": 14.04,
+            "k_normal_n_per_mm": 166833.0
+          }
+        ],
+        "shank": {
+          "from": "Printed_long_shaft_double_shear_housing",
+          "to": "port1",
+          "length_mm": 44.1
+        }
+      },
+      {
+        "bolt": "M3x45_SHCS@[-17, 22, -10]+washer",
+        "d_mm": 3.01,
+        "preload_n": 1007.0,
+        "stack": [
+          "Printed_long_shaft_double_shear_housing",
+          "Printed_V2_9mm_front_motor_mount_b",
+          "Printed_V2_9mm_front_motor_mount_a"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Printed_long_shaft_double_shear_housing",
+              "Printed_V2_9mm_front_motor_mount_b"
+            ],
+            "s_mm": 1.5,
+            "cone_radius_mm": 4.38,
+            "k_normal_n_per_mm": 118638.0
+          },
+          {
+            "between": [
+              "Printed_V2_9mm_front_motor_mount_b",
+              "Printed_V2_9mm_front_motor_mount_a"
+            ],
+            "s_mm": 19.8,
+            "cone_radius_mm": 14.04,
+            "k_normal_n_per_mm": 118638.0
+          },
+          {
+            "between": [
+              "Printed_V2_9mm_front_motor_mount_a",
+              "port1"
+            ],
+            "s_mm": 42.0,
+            "cone_radius_mm": 14.04,
+            "k_normal_n_per_mm": 166833.0
+          }
+        ],
+        "shank": {
+          "from": "Printed_long_shaft_double_shear_housing",
+          "to": "port1",
+          "length_mm": 44.1
+        }
+      },
+      {
+        "bolt": "M3x45_SHCS@[-48, 22, -10]+washer",
+        "d_mm": 3.01,
+        "preload_n": 1007.0,
+        "stack": [
+          "Printed_long_shaft_double_shear_housing",
+          "Printed_V2_9mm_front_motor_mount_b",
+          "Printed_V2_9mm_front_motor_mount_a"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Printed_long_shaft_double_shear_housing",
+              "Printed_V2_9mm_front_motor_mount_b"
+            ],
+            "s_mm": 1.5,
+            "cone_radius_mm": 4.38,
+            "k_normal_n_per_mm": 118638.0
+          },
+          {
+            "between": [
+              "Printed_V2_9mm_front_motor_mount_b",
+              "Printed_V2_9mm_front_motor_mount_a"
+            ],
+            "s_mm": 21.5,
+            "cone_radius_mm": 14.04,
+            "k_normal_n_per_mm": 118638.0
+          },
+          {
+            "between": [
+              "Printed_V2_9mm_front_motor_mount_a",
+              "port1"
+            ],
+            "s_mm": 42.0,
+            "cone_radius_mm": 14.04,
+            "k_normal_n_per_mm": 166833.0
+          }
+        ],
+        "shank": {
+          "from": "Printed_long_shaft_double_shear_housing",
+          "to": "port1",
+          "length_mm": 44.1
+        }
+      },
+      {
+        "bolt": "M3x45_SHCS@[-17, -9, -10]+washer",
+        "d_mm": 3.01,
+        "preload_n": 1007.0,
+        "stack": [
+          "Printed_long_shaft_double_shear_housing",
+          "Printed_V2_9mm_front_motor_mount_b",
+          "Printed_V2_9mm_front_motor_mount_a"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Printed_long_shaft_double_shear_housing",
+              "Printed_V2_9mm_front_motor_mount_b"
+            ],
+            "s_mm": 1.5,
+            "cone_radius_mm": 4.38,
+            "k_normal_n_per_mm": 118638.0
+          },
+          {
+            "between": [
+              "Printed_V2_9mm_front_motor_mount_b",
+              "Printed_V2_9mm_front_motor_mount_a"
+            ],
+            "s_mm": 21.5,
+            "cone_radius_mm": 14.04,
+            "k_normal_n_per_mm": 118638.0
+          },
+          {
+            "between": [
+              "Printed_V2_9mm_front_motor_mount_a",
+              "port1"
+            ],
+            "s_mm": 42.0,
+            "cone_radius_mm": 14.04,
+            "k_normal_n_per_mm": 166833.0
+          }
+        ],
+        "shank": {
+          "from": "Printed_long_shaft_double_shear_housing",
+          "to": "port1",
+          "length_mm": 44.1
+        }
+      }
+    ],
+    "bore_seats": [
+      {
+        "seat": "F695_flanged_bearing@[-33, 7, -17]",
+        "body": "Printed_V2_9mm_front_motor_mount_b",
+        "port": "port1",
+        "nodes": 413,
+        "k_radial_n_per_mm": 10000000.0
+      }
+    ],
+    "inputs": {
+      "mesh_size_mm": 2.0,
+      "m3_torque_nm": 0.6,
+      "m3_preload_n": 1000.0,
+      "printed_roughness_um": 15.0,
+      "metal_roughness_um": 1.6,
+      "rough_contact_gamma": 0.4,
+      "body_roughness_rms_um": 2.0,
+      "rigid_seat_k_n_per_mm": 10000000.0
+    },
+    "tslot_joints": {
+      "port0": {
+        "tnut_length_mm": 13.0,
+        "tnut_length_source": "T-nut solids in the CAD",
+        "model": "printsim.fea.tslot_joint (HFS5-2020 Tet10 unit cell, local slot compliance)",
+        "lip_mesh_mm": 0.5
+      }
+    },
+    "mates": {
+      "port0": "frame extrusions the mount bolts into (Y 2020)",
+      "port1": "NEMA17 can + shaft (rigid; shaft bending and bearings are in the drive-train model)",
+      "treatment": "rigid bodies; see cad_recipes/_gantry_kit_explicit.py for what that covers and leaves out"
+    },
+    "notes": "frame extrusions from T-nut slot lines: y@+0",
+    "notes_variant": [
+      "frame extrusions from T-nut slot lines: y@+0"
+    ]
+  },
+  "mirror_partner_differences": {
+    "internal_flip_z": true,
+    "internal_flip_z_reason": "86% of the body mass (the printed or machined halves and the tensioner) sits at mirrored heights on the two sides, the two belts running at different levels, while the motor stays on the same side: the structure is not a mirror, so stiffness is compared at 15 %",
+    "internal_flip_z_source": "body heights in Printed_AWD_V2_9mm_0_FT.step (left) and Printed_AWD_V2_9mm_0_FT.step (right), Monolith3D CAD"
+  }
+}

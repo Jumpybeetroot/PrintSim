@@ -1011,11 +1011,23 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "service-bureau heat treatments; lumped geometry omits specific pocket topology."
             ),
         },
+        "aluminum_5052_sheet": {
+            "trust_pct": 86,
+            "basis": (
+                "Laser-cut 5052-H32 aluminium sheet (70.3 GPa, 2680 kg/m³, 193 MPa yield; MatWeb / ASM), the "
+                "Monolith sheet-metal gantry's default stock. With a Monolith Sheet-Metal kit the stations are "
+                "the published CAD baked as bolted Tet10 assemblies with bonded tab-and-slot joints."
+            ),
+            "caveat": (
+                "Tab-and-slot joints are bonded (upper bound: a tab that slips or rocks in a loose slot is softer); "
+                "without a Monolith Sheet-Metal kit the lumped plate-stack scaling applies."
+            ),
+        },
         "sheet_metal_steel": {
             "trust_pct": 68,
             "basis": (
-                "Monolith Builder v1.5 laser-cut structural steel gantry plates (200 GPa, 3–3.2 mm XY-joints, "
-                "4.7–5 mm motor mounts & tensioners, zero thermal creep or Al CTE bearing-seat mismatch)."
+                "Generic laser-cut structural steel gantry plates (200 GPa, 3–5 mm; no published printer gantry "
+                "uses steel sheet: the Monolith sheet-metal gantry is aluminium, see aluminum_5052_sheet)."
             ),
             "caveat": (
                 "Lumped plate-stack stiffness does not explicitly mesh spacer standoff shear or bend-radius tabs."

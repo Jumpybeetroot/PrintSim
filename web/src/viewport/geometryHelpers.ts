@@ -276,6 +276,8 @@ export function getToolheadMaterialAppearance(matId?: string | null): ToolheadMa
       return { hex: 0xb96d4b, metalness: 0.76, roughness: 0.38, shortLabel: "SLM CuCrZr" };
     case "sheet_metal_steel":
       return { hex: 0x64748b, metalness: 0.82, roughness: 0.32, shortLabel: "Steel Sheet" };
+    case "aluminum_5052_sheet":
+      return { hex: 0xc9d1dc, metalness: 0.84, roughness: 0.3, shortLabel: "Al 5052 Sheet" };
     case "titanium_grade5":
       return { hex: 0x8b8896, metalness: 0.85, roughness: 0.24, shortLabel: "CNC Ti64" };
     case "aluminum_6061_t6":

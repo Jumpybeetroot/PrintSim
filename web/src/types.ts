@@ -95,6 +95,7 @@ export type BracketMaterialType =
   | "slm_316l_steel"
   | "slm_17_4ph_steel"
   | "sheet_metal_steel"
+  | "aluminum_5052_sheet"
   | "aluminum_6061_t6"
   | "aluminum_7075_t6";
 
@@ -106,6 +107,10 @@ export type GantryHardwareKitType =
   | "siboor_cnc_2wd"
   | "monolith_ldo_cnc_awd"
   | "monolith_ldo_cnc_2wd"
+  | "monolith_printed_awd"
+  | "monolith_printed_2wd"
+  | "monolith_sheet_awd"
+  | "monolith_sheet_2wd"
   | "vzbot_330_awd"
   | "vzbot_330_2wd"
   | "procedural";
@@ -194,6 +199,10 @@ export type IdlerAxialPreloadType = "auto" | "none" | "disc_spring_m5";
 export type ZJointType = "single" | "double";
 
 export type ZJointMaterialType = "printed" | "hybrid" | "slm" | "milled";
+
+export type MotorMountProtrusionType = "full_travel" | "no_protrusion";
+
+export type MotorShaftLayoutType = "long_shaft" | "standard_shaft";
 
 export type ToolheadMountMaterial = BracketMaterialType;
 
@@ -1384,6 +1393,8 @@ export interface PrinterSpecData {
     idler_axial_preload?: IdlerAxialPreloadType;
     z_joint_type?: ZJointType;
     z_joint_material?: ZJointMaterialType;
+    motor_mount_protrusion?: MotorMountProtrusionType;
+    motor_shaft_layout?: MotorShaftLayoutType;
     belt: {
       type: BeltType;
       core: "fiberglass" | "steel" | "aramid";

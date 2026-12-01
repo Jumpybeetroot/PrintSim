@@ -595,7 +595,7 @@ class AssemblyModel:
         hw_kit_meta = GANTRY_HARDWARE_KIT_CATALOG.get(hw_kit_id, {})
         xy_joint_id = self.spec.resolve_effective_gantry_xy_joints()
         xy_joint_meta = GANTRY_XY_JOINT_CATALOG[xy_joint_id]
-        hw_kit_stations: dict[str, str] = dict(hw_kit_meta.get("stations") or {})
+        hw_kit_stations: dict[str, str] = self.spec.resolve_gantry_kit_stations()
         gantry_cad_assets: dict[str, dict[str, Any]] = {}
 
         if hw_kit_stations and hw_kit_id != "procedural":

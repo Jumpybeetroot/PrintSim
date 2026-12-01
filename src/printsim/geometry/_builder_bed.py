@@ -379,9 +379,9 @@ def _resolve_cad_z_drive_mount_assets(spec: PrinterSpec) -> dict[str, object]:
     if kit_id == "procedural":
         return {}
 
-    from printsim.schema.printer import GANTRY_HARDWARE_KIT_CATALOG
+    from printsim.schema.printer import GANTRY_HARDWARE_KIT_CATALOG, resolve_gantry_kit_stations  # noqa: F401
 
-    stations = dict((GANTRY_HARDWARE_KIT_CATALOG.get(kit_id) or {}).get("stations") or {})
+    stations = resolve_gantry_kit_stations(spec, kit_id)
     if not stations:
         return {}
     try:

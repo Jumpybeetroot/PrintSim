@@ -153,6 +153,9 @@ class PortDef:
     # the builder's Hertzian rail spring), or a motor or idler axle (shaft bending and bearings are in
     # the drive-train model). False for an extrusion without ``tslot``, a CF tube, a gantry corner.
     mate_rigid_adequate: bool = False
+    # A screw counts as threading into this port only when its tip is this far inside it
+    # (``RigidPort.min_thread_engagement_mm``). None keeps ``Station.tip_port_margin_mm``.
+    min_thread_engagement_mm: float | None = None
 
 
 # What a CAD solid is, for ``Station.classify``
@@ -198,6 +201,16 @@ class Station:
     # plate under the head (``explicit_assembly.clamp_cone_radius_mm``). Off by default: a station
     # baked without it keeps its numbers.
     through_bolt_nuts: bool = False
+    # leaf, body mesh (asset frame, mm) -> PrintedBody field overrides (material_id, build_dir,
+    # settings, surface_roughness_m, mesh_size_mm), or None to leave the solid out. None (the default)
+    # keeps every body machined ``material_id`` metal. Used where one station mixes printed, sheet and
+    # sintered parts (``bake_monolith_gantry_variants.py``).
+    body_spec: Callable[[str, object], dict | None] | None = None
+    # bodies -> ``BondedPatch`` list: faces where two bodies touch with no screw through them (a
+    # sheet-metal tab in its slot). None (the default) ties bodies only at the screws.
+    bonded_patches: Callable[[list], list] | None = None
+    # ``build_explicit_assembly(max_anchor_nodes=...)``; None keeps every node of every anchor
+    max_anchor_nodes: int | None = None
 
 
 @dataclass
@@ -251,7 +264,14 @@ def _bbox(v: np.ndarray, pad: float = 0.0) -> Box:
     return tuple((float(lo[i]), float(hi[i])) for i in range(3))  # type: ignore[return-value]
 
 
-def _spacer_from_vertices(name: str, v: np.ndarray, material_id: str, volume_mm3: float) -> SpacerSpec | None:
+def _spacer_preload_d_mm(leaf: str) -> float:
+    """Screw size that clamps a spacer, from its name ("M5xD8x25_spacer" -> 5); M3 otherwise."""
+    m = re.match(r"^m(\d+(?:\.\d+)?)x", leaf.strip().lower())
+    return float(m.group(1)) if m else 3.0
+
+
+def _spacer_from_vertices(name: str, v: np.ndarray, material_id: str, volume_mm3: float,
+                          preload_d_mm: float = 3.0) -> SpacerSpec | None:
     c = v.mean(axis=0)
     _, _, vt = np.linalg.svd(v - c, full_matrices=False)
     axis = vt[0]
@@ -268,7 +288,7 @@ def _spacer_from_vertices(name: str, v: np.ndarray, material_id: str, volume_mm3
     mass = float(get_material(material_id).density_kg_m3) * volume_mm3 * 1e-9
     return SpacerSpec(
         name=name, end_a_mm=tuple(float(x) for x in c + lo * axis), end_b_mm=tuple(float(x) for x in c + hi * axis),
-        od_mm=round(od, 2), id_mm=round(id_, 2), material_id=material_id, preload_d_mm=3.0, mass_kg=mass,
+        od_mm=round(od, 2), id_mm=round(id_, 2), material_id=material_id, preload_d_mm=preload_d_mm, mass_kg=mass,
         surface_roughness_m=MACHINED_AL_RMS_ROUGHNESS_M,
     )
 
@@ -410,17 +430,24 @@ def collect(st: Station, body_roughness_m: float = MACHINED_AL_RMS_ROUGHNESS_M):
                 n = names_seen.get(base, 0)
                 names_seen[base] = n + 1
                 name = base if n == 0 else f"{base}_{n + 1}"
-                bodies.append(PrintedBody(name, mesh, st.material_id, (0.0, 0.0, 1.0), SOLID_METAL,
-                                          surface_roughness_m=body_roughness_m,
-                                          solid=None if isinstance(solid, PreMeshed) else solid,
-                                          solid_to_asset=st.to_asset))
+                body = PrintedBody(name, mesh, st.material_id, (0.0, 0.0, 1.0), SOLID_METAL,
+                                   surface_roughness_m=body_roughness_m,
+                                   solid=None if isinstance(solid, PreMeshed) else solid,
+                                   solid_to_asset=st.to_asset)
+                if st.body_spec is not None:
+                    ov = st.body_spec(leaf, mesh)
+                    if ov is None:
+                        names_seen[base] -= 1
+                        continue
+                    body = replace(body, **ov)
+                bodies.append(body)
                 continue
             if float(solid.volume) > 2000.0:
                 continue
             if kind == SPACER:
                 v = st.to_asset(np.asarray(_tess(solid, 0.03).vertices, dtype=float))
                 sp = _spacer_from_vertices(f"{leaf[:28]}@{np.round(v.mean(axis=0), 0).astype(int).tolist()}", v,
-                                           st.material_id, float(solid.volume))
+                                           st.material_id, float(solid.volume), _spacer_preload_d_mm(leaf))
                 if sp is not None:
                     spacers.append(sp)
                 continue
@@ -455,7 +482,8 @@ def collect(st: Station, body_roughness_m: float = MACHINED_AL_RMS_ROUGHNESS_M):
         boxes = port_boxes[k]
         if not boxes:
             raise RuntimeError(f"{st.asset_id}: port{k} has no volume")
-        ports.append(RigidPort(f"port{k}", tuple(pdef.vp_mm), boxes[0], tuple(boxes[1:])))
+        ports.append(RigidPort(f"port{k}", tuple(pdef.vp_mm), boxes[0], tuple(boxes[1:]),
+                               min_thread_engagement_mm=pdef.min_thread_engagement_mm))
     seats: list[BoreSeat] = []
     for k, pdef in ((0, st.port0), (1, st.port1)):
         if pdef.shaft_axis is None:
@@ -527,10 +555,13 @@ def _tslot_port_joint(port: RigidPort, tnut_half_length_mm: float):
 
 def bake(st: Station, out_root: Path | None = None, joint: JointInputs | None = None,
          body_roughness_m: float = MACHINED_AL_RMS_ROUGHNESS_M, mesh_mm: float | None = None,
-         element: str | None = None) -> dict:
+         element: str | None = None, base_manifest: dict | Callable[[], dict] | None = None,
+         visual_glb: Path | None = None) -> dict:
     """Bake one station into ``<out_root>/gantry_brackets/<asset_id>`` (default: the tracked asset).
 
-    ``element`` overrides ``Station.element`` (``"tet4"`` or ``"tet10"``).
+    ``element`` overrides ``Station.element`` (``"tet4"`` or ``"tet10"``). ``base_manifest`` and
+    ``visual_glb`` stand in for the tracked asset's manifest and visual (a station baked for the
+    first time has neither).
     """
     t0 = time.perf_counter()
     root = Path(out_root) if out_root is not None else ASSETS_ROOT
@@ -550,8 +581,10 @@ def bake(st: Station, out_root: Path | None = None, joint: JointInputs | None = 
             "model": "printsim.fea.tslot_joint (HFS5-2020 Tet10 unit cell, local slot compliance)",
             "lip_mesh_mm": TSLOT_LIP_MESH_MM,
         }
+    bonded = st.bonded_patches(bodies) if st.bonded_patches is not None else None
     res = build_explicit_assembly(
         bodies, bolts, ports, mesh_size_mm=mesh_mm or st.mesh_mm, joint=joint, n_modes=6, name=st.asset_id,
+        bonded=bonded or None, max_anchor_nodes=st.max_anchor_nodes,
         seats=seats, spacers=spacers, ports_between_bodies=st.ports_between_bodies,
         tip_port_margin_mm=st.tip_port_margin_mm,
         port_touch_tol_mm=float(np.clip((mesh_mm or st.mesh_mm) * 0.62, 0.75, 3.20)) if st.port_touch_by_voxel else None,
@@ -559,7 +592,10 @@ def bake(st: Station, out_root: Path | None = None, joint: JointInputs | None = 
         element=element or st.element,
     )
     tracked = ASSETS_ROOT / CATEGORY / st.asset_id
-    base = json.loads((tracked / "manifest.json").read_text(encoding="utf-8"))
+    if base_manifest is not None:
+        base = dict(base_manifest() if callable(base_manifest) else base_manifest)
+    else:
+        base = json.loads((tracked / "manifest.json").read_text(encoding="utf-8"))
     base.pop("stiffness_note", None)
     base.pop("mate_joint_model", None)
     if tslot_info:
@@ -576,7 +612,8 @@ def bake(st: Station, out_root: Path | None = None, joint: JointInputs | None = 
     res.report["inputs"]["rigid_seat_k_n_per_mm"] = RIGID_SEAT_K_N_PER_M * 1e-3
     if st.notes:
         res.report["notes"] = st.notes
-    manifest = write_explicit_bundle(res, root / CATEGORY / st.asset_id, base, tracked / "visual.glb")
+    manifest = write_explicit_bundle(res, root / CATEGORY / st.asset_id, base,
+                                     visual_glb if visual_glb is not None else tracked / "visual.glb")
     print_report(st.asset_id, res.report, manifest, time.perf_counter() - t0)
     return manifest
 

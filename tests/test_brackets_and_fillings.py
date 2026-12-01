@@ -67,6 +67,7 @@ def test_all_seven_bracket_materials_stiffness_order_and_series_formula() -> Non
         "ppa_cf_printed",
         "slm_aluminum",
         "aluminum_6061_t6",
+        "aluminum_5052_sheet",
         "aluminum_7075_t6",
         "slm_ti6al4v",
         "slm_maraging_steel",
@@ -508,7 +509,7 @@ def test_api_catalog_and_simulate_expose_fillings_and_brackets() -> None:
     assert r_cat.status_code == 200
     cat = r_cat.json()
     assert len(cat["extrusion_fillings"]) == 6
-    assert len(cat["gantry_brackets"]) == 14
+    assert len(cat["gantry_brackets"]) == 15
 
     spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "voron_monolith_awd.yaml")
     spec.frame.extrusion_filling = "uhpc_grout"

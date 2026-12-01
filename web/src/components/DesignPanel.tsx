@@ -123,6 +123,7 @@ const PART_FEA_METAL_IDS = new Set([
   "slm_17_4ph_steel",
   "slm_maraging_steel",
   "slm_cucrzr",
+  "aluminum_5052_sheet",
   "aluminum_6061_t6",
   "aluminum_7075_t6",
   "sheet_metal_steel",
