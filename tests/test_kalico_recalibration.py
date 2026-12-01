@@ -323,15 +323,18 @@ def test_proxy_flatness_no_longer_multiplies_recommended_accel(proxy_accels: dic
     assert proxy_accels["flat"] < 0.45 * base
     # Bed-map scheduling (not built) can at best restore the kernel's at-peak, ZV-class score
     assert proxy_accels["flat_lpv"] == pytest.approx(proxy_accels["zv"], rel=0.10)
-    assert proxy_accels["flat_lpv"] < 1.10 * base
+    # ...and no more: never above the ZV class. (The automatic pick was ZV-class until the graph
+    # carried the unresolved upper mode on 2026-11-30; it is MZV now.)
+    assert proxy_accels["flat_lpv"] < 1.10 * max(base, proxy_accels["zv"])
     # Robust kernels: about two thirds of MZV, below the baseline
     for key in ("zvd", "ei"):
         assert 0.55 * proxy_accels["mzv"] < proxy_accels[key] < 0.80 * proxy_accels["mzv"]
         assert proxy_accels[key] < base
     # LPV on a robust kernel is bounded by that kernel's own at-peak score, still under MZV
     assert proxy_accels["zvd"] <= proxy_accels["zvd_lpv"] < proxy_accels["mzv"]
-    # Neither stack is a route to higher acceleration (the old one read 5.1x)
-    assert proxy_accels["old_stack"] < 1.25 * base
+    # Neither stack is a route to higher acceleration (the old one read 5.1x): the old stack stays
+    # within a quarter of the ZV class it is built on
+    assert proxy_accels["old_stack"] < 1.25 * max(base, proxy_accels["zv"])
     assert proxy_accels["robust_stack"] < base
 
 

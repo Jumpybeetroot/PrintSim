@@ -257,7 +257,7 @@ The fits differ by several Hz: the polynomial EI sits about 1.22x MZV's frequenc
 **ZV readiness.** `shaper_graphs.{x,y}.zv_readiness` (and each axis of the ADXL calibration report, measured from the CSV) says how clean the graph is for ZV:
 - `status` (`ready` / `close` / `not_ready`), `summary`, and the ZV and MZV fits with `accel_gain_pct`;
 - `main_peak` (damping ratio against `damping_limit`);
-- `peaks`, each with `kind` and `zv_leftover_share_pct`, and `zv_wins_without` when a refit with that peak flattened was run;
+- `peaks`, each with `kind` and `zv_leftover_share_pct`, and `zv_wins_without` when a refit with that peak flattened was run. On a simulated graph, the unresolved upper mode the model draws at 1.4× the main frequency has `stand_in: true`; it stands for the toolhead-side ringing measured graphs show, not a particular part ([`physics/02_modal_adjoint_shaper.md` §4.6](physics/02_modal_adjoint_shaper.md));
 - ordered `actions` (`cause`, `try`), and a `firmware_note` saying what the chosen firmware does with it.
 
 The verdict uses Klipper's rule from before November 2025, the one under which cleaning the graph alone earns ZV. Under the other two, a ready graph means ZV can be set by hand. From a shell: `uv run printsim shaper-readiness resonances_x.csv --firmware klipper`, or `--spec printer.yaml` for simulated graphs.
