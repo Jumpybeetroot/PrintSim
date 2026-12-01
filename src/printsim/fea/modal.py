@@ -2429,6 +2429,7 @@ def solve_modal_fea(
     include_adxl_diagnostic: bool = True,
     system: GlobalSystem | None = None,
     modes_only: bool = False,
+    part_fields: bool = True,
 ) -> ModalResult:
     """Solve generalized structural eigenproblem K phi = omega^2 M phi.
 
@@ -2436,7 +2437,9 @@ def solve_modal_fea(
     matrices, element blocks, and ``K_ff`` factorization with the static and sensitivity solvers.
     ``modes_only`` returns the labelled mode list (with accelerances and the structural PSD damping)
     without the per-part mode fields, the drive model or the shaper fits: for scans of the mode
-    list at other toolhead positions.
+    list at other toolhead positions. ``part_fields=False`` keeps the full result but skips the
+    per-part 3D flex/stress fields of each mode (``toolhead_part_flex``, ``toolhead_mode_fields``,
+    ``mode_part_fields`` stay empty): for callers that only read scalar results.
     """
     if system is None:
         system = shared_global_system(assembly)
@@ -3143,7 +3146,7 @@ def solve_modal_fea(
                 key=lambda kv: kv[1],
             )[0]
 
-        if modes_only:
+        if modes_only or not part_fields:
             # Position scans need the mode, its label and its accelerance, not the per-part fields
             th_part_flex: list[dict] = []
             mode_part_fields: dict[str, dict[str, Any]] = {}

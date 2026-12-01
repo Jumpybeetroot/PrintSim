@@ -888,7 +888,7 @@ def run_shaper_benchmarks(
         if spec.kinematics.shaper_ei_defs == "auto":
             spec.kinematics.shaper_ei_defs = shaper_ei_defs(entry)  # type: ignore[assignment]
         reported = pick_rule == "klipper_post_2025_10"
-        report = evaluate_printer(spec, include_advanced_analysis=False)
+        report = evaluate_printer(spec, include_advanced_analysis=False, part_fields=False)
         modal = report.modal_fea
         meas = entry.get("measured") or {}
 

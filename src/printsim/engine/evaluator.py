@@ -1404,8 +1404,13 @@ def evaluate_printer(
     accel_override_mm_s2: float | None = None,
     kalico_fine_detail: bool = False,
     fine_detail_speed_mm_s: float = 300.0,
+    part_fields: bool = True,
 ) -> SimulationReport:
     """Run the full multiphysics simulation suite on a PrinterSpec.
+
+    ``part_fields=False`` skips the per-part 3D flex/stress fields of the static solve and of each
+    mode (the Studio heat maps), about a third of a fast-path evaluation: use it in sweeps,
+    optimizers and benchmarks that only read scalar results.
 
     ``kalico_fine_detail`` runs Kalico's fine-detail path check on this machine for the
     usable-acceleration figures (tens of seconds) instead of interpolating Kalico's tables.
@@ -1419,11 +1424,14 @@ def evaluate_printer(
     # Assemble K/M and element blocks once; static, modal, and sensitivity solves share them
     # (plus the K_ff factorization and eigenpairs) instead of rebuilding identical matrices.
     fe_system = shared_global_system(assembly)
-    static_fea = solve_static_fea(assembly, accel_mm_s2=accel_override_mm_s2, system=fe_system)
+    static_fea = solve_static_fea(
+        assembly, accel_mm_s2=accel_override_mm_s2, system=fe_system, part_fields=part_fields
+    )
     modal_fea = solve_modal_fea(
         assembly,
         include_adxl_diagnostic=include_advanced_analysis,
         system=fe_system,
+        part_fields=part_fields,
     )
     kinematics = analyze_kinematics(assembly)
     thermal = simulate_hotend_thermal(spec, filament_id=filament_id)
