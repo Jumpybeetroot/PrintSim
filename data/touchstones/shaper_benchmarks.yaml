@@ -203,6 +203,7 @@ machines:
       gantry:
         belt_routing: monolith_short
         hardware_kit: monolith_printed_2wd  # Monolith3D/Monolith_Gantry printed 2WD stations (6 mm, Trident)
+        carriage_mass_g: 224.0  # printed 6 mm XY joints from the CAD: 168.0 g dressed pair with MGN9H (scripts/monolith_xy_pair_mass.py)
         double_shear_pulleys: true
         bracket_material: pet_cf_printed
         belt:

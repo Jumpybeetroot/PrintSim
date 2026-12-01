@@ -69,6 +69,10 @@ Bodies:
 * SLM Z joints: AlSi10Mg (``slm_aluminum``) with as-built faces (12.5 um rms, the input of
   ``bake_microwaved_bowden_explicit.py``).
 
+Added: the four frame screws of the sheet-metal and LDO V2 front mounts. On a V2 gantry those screws pass
+through the Z joint and the Z-joint STEP draws them; the front-mount STEP draws only their T-nuts
+(``add_missing_frame_screws``; the user's decision, recorded in each manifest).
+
 Left out: idler and pulley stacks (pins, pulleys, shims, the small printed idler spacers), Z belt
 clamps and clips (they hold the Z belt, not the joint), endstops. Each is a load path into the
 station that the drive-train model already carries, or none.
@@ -334,8 +338,16 @@ def _is_hybrid_insert(leaf: str) -> bool:
 
     The screw clamps the tube, not the shell; the shell is located on the tube. So the tube is a meshed
     body (bonded to the shell around the bore, ``find_bonded_patches``), not a spacer between two bodies.
+    Named "M5xD8x25_spacer" (9 mm), "M5xD8x30_spacer" (6 mm), "M5x30mm_spacer__8mm_OD" (LDO): an 8 mm M5
+    tube 20 mm or longer (shorter M5 spacers are idler-stack or tensioner spacers).
     """
-    return leaf.lower().startswith("m5xd8x25_spacer")
+    lo = leaf.lower()
+    m = re.match(r"^m5x(?:d8x(\d+)|(\d+)mm)_spacer", lo)
+    if not m:
+        return False
+    if m.group(2) and "8mm_od" not in lo:
+        return False
+    return float(m.group(1) or m.group(2)) >= 20.0
 
 
 def _left_out(leaf: str) -> bool:
@@ -358,8 +370,9 @@ def classify(leaf: str) -> str | None:
         return BODY
     if "washer" in lo:
         return WASHER
-    if ("spacer" in lo or "standoff" in lo) and re.match(r"^m\d", lo):
-        m = re.match(r"^m\d+(?:\.\d+)?xd\d+(?:\.\d+)?x(\d+(?:\.\d+)?)", lo)
+    if ("spacer" in lo or "standoff" in lo) and re.search(r"(^|_)m\d", lo):
+        # "M3xD6x30_spacer", "M3x30mm_standoff", "Custom_M3x30_standoff", "M5x7_spacer__8mm_OD": length last
+        m = re.search(r"(?:^|_)m\d+(?:\.\d+)?x(?:d\d+(?:\.\d+)?x)?(\d+(?:\.\d+)?)", lo)
         if m and float(m.group(1)) < 8.0:
             return SKIP  # a short spacer in an idler stack, on a pin rather than a clamping screw
         return SPACER
@@ -526,6 +539,7 @@ class Built:
     port0_mm: tuple[float, float, float]
     port1_mm: tuple[float, float, float]
     notes: list[str]
+    added_screws: list = field(default_factory=list)
 
 
 def _body_material(v: Variant, leaf: str) -> str:
@@ -601,10 +615,135 @@ def _rename(pairs, match, new_name: str):
     return [(f"{path.rsplit('/', 1)[0]}/{new_name}" if match(path, s) else path, s) for path, s in pairs]
 
 
+
+# On a V2 (flying) gantry the front corners carry the Z joints, and the screws that hold a front mount
+# to the frame Y extrusion pass through the Z joint first: the Z-joint STEPs draw them (LDO hybrid:
+# M5x40 LP SHCS from above, M5x10 LP SHCS from below, on the plate's slotted holes), the sheet-metal and
+# LDO front-mount STEPs draw only the four T-nuts. The user chose (2026-11-30) to add them to the mount
+# station as the same maker's Trident front STEP draws its own frame screws, head on the mount plate:
+# the clamp on the mount is the same, the Z joint above it is its own station. 4.2 mm from the T-nut's
+# -Y end, which in the V2 files is the centre of the plate's slotted hole; each added screw must lie in
+# a plate hole or the bake stops.
+ADDED_SCREWS = {
+    # LDO Trident front (VT9-FLA/FLB): M5x10 LP SHCS, under-head on the 3.5 mm counterbore floor
+    "ldo": {"name": "M5x10_LP_SHCS_added_frame_screw", "head_r": 4.25, "shank_r": 2.5, "under_head_abs_z": 15.0,
+            "head_top_abs_z": 18.5, "tip_abs_z": 5.0, "washer": None},
+    # sheet Trident front: M5x16 BHCS on an M5 washer (10 mm OD, 1 mm) on the plate (9 mm stack; shorter on 6 mm)
+    "sheet": {"name": "M5_BHCS_added_frame_screw", "head_r": 4.75, "shank_r": 2.5, "under_head_abs_z": 21.0,
+              "head_top_abs_z": 23.75, "tip_abs_z": 5.0, "washer": {"r_out": 5.0, "r_in": 2.65, "z": (20.0, 21.0)}},
+}
+HOLE_FROM_TNUT_END_MM = 4.2
+
+
+def _plate_hole_spans(pairs, shift):
+    """(x, y_lo, y_hi) of each vertical M5 clearance hole or slot (r 2.4-2.95 mm) in the bodies over the Y extrusion."""
+    import build123d as b3d
+
+    ends: dict[tuple[float, int], list[float]] = {}
+    for path, sol in pairs:
+        if classify(_leaf(path)) != BODY:
+            continue
+        for f in sol.faces():
+            if f.geom_type != b3d.GeomType.CYLINDER:
+                continue
+            try:
+                r = float(f.radius)
+            except Exception:
+                continue
+            bb = f.bounding_box()
+            if not (2.4 < r < 2.95) or (bb.max.X - bb.min.X) > 2 * r + 0.2:
+                continue
+            cx, cy = 0.5 * (bb.min.X + bb.max.X) + shift[0], 0.5 * (bb.min.Y + bb.max.Y) + shift[1]
+            if abs(cx) > 8.0:
+                continue
+            zs = int(np.sign(0.5 * (bb.min.Z + bb.max.Z)))
+            ends.setdefault((round(cx, 1), zs), []).append(cy)
+    spans = []
+    for (cx, zs), ys in ends.items():
+        ys = sorted(ys)
+        i = 0
+        while i < len(ys):
+            lo = hi = ys[i]
+            while i + 1 < len(ys) and ys[i + 1] - hi < 4.0:  # the two round ends of one slot
+                i += 1
+                hi = ys[i]
+            spans.append((cx, zs, lo - 0.3, hi + 0.3))
+            i += 1
+    return spans
+
+
+def add_missing_frame_screws(v: Variant, pairs, notes: list[str]) -> list[dict]:
+    """Screws on the Y-extrusion T-nuts of a sheet-metal or LDO V2 front mount (see ``ADDED_SCREWS``)."""
+    import build123d as b3d
+
+    if not (v.material in ADDED_SCREWS and v.station == "front" and v.frame == "v2"):
+        return []
+    shift = np.asarray(shift_for(v), dtype=float)
+    if any(_leaf(p).lower().startswith("m5x") and classify(_leaf(p)) == SCREW for p, _ in pairs):
+        return []  # the CAD has its frame screws
+    spans = _plate_hole_spans(pairs, shift)
+    # dense surface samples of the bodies (mesh vertices sit only on edges, not on a plate's flat face)
+    import trimesh
+
+    samples = []
+    for pth, sol in pairs:
+        if classify(_leaf(pth)) != BODY:
+            continue
+        m = _tess(sol, 0.1)
+        pts, _ = trimesh.sample.sample_surface(m, int(min(400000, max(5000, 25.0 * float(m.area)))), seed=5)
+        samples.append(np.asarray(pts, dtype=float) + shift[None, :])
+    body_v = np.vstack(samples)
+    added = []
+    a = ADDED_SCREWS[v.material]
+    for path, sol in list(pairs):
+        leaf = _leaf(path)
+        if not (_is_tnut(leaf) and leaf.lower().startswith("m5")):
+            continue
+        tv = _verts(sol, shift)
+        lo, hi = tv.min(axis=0), tv.max(axis=0)
+        if (hi[1] - lo[1]) < (hi[0] - lo[0]) or abs(0.5 * (lo[0] + hi[0])) > 3.0:
+            continue  # not in the Y extrusion's top or bottom slot
+        x, y = 0.5 * (lo[0] + hi[0]), lo[1] + HOLE_FROM_TNUT_END_MM
+        zs = 1.0 if 0.5 * (lo[2] + hi[2]) > 0 else -1.0
+        if not any(abs(cx - x) < 1.0 and int(z) == int(zs) and y0 <= y <= y1 for cx, z, y0, y1 in spans):
+            raise RuntimeError(f"{v.asset_id}: a screw added on the T-nut at y={y:.2f} falls in no plate hole")
+        # the head seats on the outermost body face under its bearing annulus (a plate's top, or the
+        # floor of its counterbore), on the washer when the template has one
+        d = body_v[:, :2] - np.array([x, y])[None, :]
+        rr = np.hypot(d[:, 0], d[:, 1])
+        ring = (rr > a["shank_r"] + 0.4) & (rr < a["head_r"] - 0.2) & (body_v[:, 2] * zs > 0)
+        if not ring.any():
+            raise RuntimeError(f"{v.asset_id}: no plate face under the screw head added at y={y:.2f}")
+        z_face = float(np.max(body_v[ring, 2] * zs))
+        washer_t = (a["washer"]["z"][1] - a["washer"]["z"][0]) if a["washer"] else 0.0
+        under_head_abs = z_face + washer_t
+        z_tip, z_uh = zs * a["tip_abs_z"], zs * under_head_abs
+        z_top = zs * (under_head_abs + (a["head_top_abs_z"] - a["under_head_abs_z"]))
+        shank = b3d.Pos(x - shift[0], y - shift[1], 0.5 * (z_tip + z_uh) - shift[2]) * b3d.Cylinder(
+            a["shank_r"], abs(z_uh - z_tip))
+        head = b3d.Pos(x - shift[0], y - shift[1], 0.5 * (z_uh + z_top) - shift[2]) * b3d.Cylinder(
+            a["head_r"], abs(z_top - z_uh))
+        solid = shank.fuse(head)
+        pairs.append((f"{path.rsplit('/', 1)[0]}/{a['name']}", solid))
+        if a["washer"]:
+            w = a["washer"]
+            z0, z1 = zs * z_face, zs * (z_face + washer_t)
+            ring = b3d.Pos(x - shift[0], y - shift[1], 0.5 * (z0 + z1) - shift[2]) * (
+                b3d.Cylinder(w["r_out"], abs(z1 - z0)) - b3d.Cylinder(w["r_in"], abs(z1 - z0)))
+            pairs.append((f"{path.rsplit('/', 1)[0]}/M5_washer_added_frame_screw", ring))
+        added.append({"name": a["name"], "x_mm": round(float(x), 2), "y_mm": round(float(y), 2),
+                      "under_head_z_mm": z_uh, "tip_z_mm": z_tip})
+    if added:
+        notes.append(f"{len(added)} {a['name'].split('_added')[0]} added on the frame T-nuts (the Z-joint STEP draws "
+                     "these screws, the front-mount STEP only the T-nuts)")
+    return added
+
+
 def build_station(v: Variant, pairs) -> Built:
     shift = np.asarray(shift_for(v), dtype=float)
     s = v.side_sign
     notes: list[str] = []
+    added_screws = add_missing_frame_screws(v, pairs, notes)
     orient: dict = {}
     materials: set[str] = set()
     body_verts = [
@@ -727,12 +866,16 @@ def build_station(v: Variant, pairs) -> Built:
     st.bonded_patches = find_bonded_patches
     ref = {"printed": PRINTED_MATERIAL_ID, "hybrid": PRINTED_MATERIAL_ID, "sheet": SHEET_MATERIAL_ID,
            "slm": SLM_MATERIAL_ID, "ldo_slm": SLM_MATERIAL_ID}.get(v.material, LDO_MATERIAL_ID)
-    return Built(st, element, mesh_mm, ref, materials, orient, port0_mm, port1_mm, notes)
+    return Built(st, element, mesh_mm, ref, materials, orient, port0_mm, port1_mm, notes, added_screws)
 
 
 # ---------------------------------------------------------------------------
 # Visual and manifest
 # ---------------------------------------------------------------------------
+
+# 12k triangles a station (the user's choice, 2026-11-30): 177 stations at the LDO stations' 24k came to
+# 171 MB of visual meshes against a 63 MB repository. Only the drawn mesh; the FE model is the CAD's.
+VISUAL_MAX_TRIANGLES = 12000
 
 COLORS = {
     "printed": ("#22262e", 0.0, 0.7),
@@ -780,7 +923,7 @@ def write_visual(v: Variant, pairs, out_glb: Path) -> tuple[int, int]:
         col, met, rough = _visual_style(leaf)
         parts.append(VisualPart(tm, leaf[:28], col, metallic=met, roughness=rough))
     out_glb.parent.mkdir(parents=True, exist_ok=True)
-    return build_visual_glb(parts, out_glb, max_total_triangles=24000)
+    return build_visual_glb(parts, out_glb, max_total_triangles=VISUAL_MAX_TRIANGLES)
 
 
 def _title(v: Variant) -> str:
@@ -823,11 +966,18 @@ def base_manifest(v: Variant, b: Built, vis: tuple[int, int]) -> dict:
         "visual_glb": "visual.glb",
         "visual_triangles": int(vis[0]),
         "visual_bytes": int(vis[1]),
-        "cad_trust_pct": 90,
+        "cad_trust_pct": CAD_TRUST_PCT.get(v.material, 90),
         "source_hash": hashlib.sha256(json.dumps(
             {"step_sha256": digest, "recipe": RECIPE, "element": b.element, "mesh_mm": b.mesh_mm}, sort_keys=True
         ).encode()).hexdigest(),
         "monolith_variant": v.describe(),
+        **({"screws_added_not_in_cad": {
+            "screws": b.added_screws,
+            "why": ("on a V2 gantry the front mount is held to the Y extrusion by screws that pass through the Z "
+                    "joint first; the Z-joint STEP draws them and this front-mount STEP only their four T-nuts. "
+                    "Added as the same maker's Trident front STEP draws its frame screws, head on the mount plate, "
+                    "at the plate's slotted holes; the user's decision, 2026-11-30"),
+        }} if b.added_screws else {}),
         "body_materials": sorted(b.materials),
         "explicit_recipe": RECIPE,
         **({"print_settings": {
@@ -839,6 +989,39 @@ def base_manifest(v: Variant, b: Built, vis: tuple[int, int]) -> dict:
             "layer_height_mm": round(MONOLITH_PRINT_SETTINGS.layer_height_m * 1e3, 3),
         }, "print_orientation": b.print_orientation} if PRINTED_MATERIAL_ID in b.materials else {}),
     }
+
+
+# Published CAD, explicit bolted bake: as the printed Voron stations (88) for printed parts; sheet metal and
+# hybrid lower (85) because their tab / bore ties are bonded, an upper bound; machined and sintered 90.
+CAD_TRUST_PCT = {"printed": 88, "sheet": 85, "hybrid": 85, "ldo_hybrid": 85, "ldo": 90, "ldo_milled": 90,
+                 "slm": 90, "ldo_slm": 90}
+MINOR_MATERIAL_MASS_FRACTION = 0.05
+
+
+def settle_multi_material(manifest: dict) -> bool:
+    """Treat a station as one material when its reference material is >= 95 % of the body mass.
+
+    The registry rescales a single-material superelement by E(chosen) / E(reference) and leaves a
+    multi-material one alone, so two 0.8 g printed NP spacers on a 157 g sheet-metal mount would
+    otherwise switch off the user's sheet-grade choice. The minor bodies are rescaled with the rest
+    (they carry under 5 % of the mass) and are listed in the manifest. Returns True if it changed.
+    """
+    subs = manifest.get("subparts") or []
+    ref = manifest.get("reference_material_id")
+    total = sum(float(sp.get("mass_g", 0.0)) for sp in subs)
+    if not manifest.get("is_multi_material") or total <= 0:
+        return False
+    minor = [sp for sp in subs if sp.get("material_id") not in (ref, None)]
+    minor_g = sum(float(sp.get("mass_g", 0.0)) for sp in minor)
+    if minor_g / total >= MINOR_MATERIAL_MASS_FRACTION:
+        return False
+    manifest["is_multi_material"] = False
+    manifest["minor_bodies_scaled_with_reference"] = {
+        "bodies": sorted({str(sp.get("name") or sp.get("id")) for sp in minor}),
+        "mass_g": round(minor_g, 2),
+        "mass_fraction": round(minor_g / total, 4),
+    }
+    return True
 
 
 def bake_variant(v: Variant, out_root: Path | None = None, mesh_mm: float | None = None,
@@ -862,8 +1045,10 @@ def bake_variant(v: Variant, out_root: Path | None = None, mesh_mm: float | None
     joint = JointInputs() if v.material in ("printed", "hybrid") else None
     manifest = bake(b.station, out_root, joint=joint, mesh_mm=mesh_mm or b.mesh_mm, element=element or b.element,
                     base_manifest=lambda: base_manifest(v, b, vis), visual_glb=glb)
+    changed = settle_multi_material(manifest)
     if b.notes:
         manifest.setdefault("explicit_joint_report", {}).setdefault("notes_variant", b.notes)
+    if b.notes or changed:
         (asset_dir / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     print(f"   {v.asset_id}: {time.perf_counter() - t0:.0f} s total", flush=True)
     return manifest

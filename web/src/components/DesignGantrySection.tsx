@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { IS_STATIC_PAGES } from "../utils/pagesApiBridge";
 import {
   AWD_SYNC_LABELS,
   BELT_LABELS,
@@ -1510,11 +1511,18 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                       </select>
                     </div>
                   )}
-                  {showHints && (
+                  {IS_STATIC_PAGES ? (
                     <div className="hint-line">
-                      The Monolith kits carry every published variant: the CAD station follows your
-                      belt width, V2 or Trident frame, mount layout and Z-joints.
+                      Web Studio: Monolith stations for 9/10 mm belts, Trident and Full Travel only;
+                      other layouts use those here. Run <code>printsim serve</code> for every variant.
                     </div>
+                  ) : (
+                    showHints && (
+                      <div className="hint-line">
+                        The Monolith kits carry every published variant: the CAD station follows your
+                        belt width, V2 or Trident frame, mount layout and Z-joints.
+                      </div>
+                    )
                   )}
                 </div>
               )}

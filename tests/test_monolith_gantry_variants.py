@@ -222,3 +222,19 @@ def test_variant_sources_and_license():
     for aid, man in _monolith_variant_manifests():
         assert man["source_url"].startswith("https://github.com/Monolith3D/"), aid
         assert man["source_license"] == "CC BY-NC-SA 4.0", aid
+
+
+def test_browser_bundle_keeps_only_the_kits_default_monolith_stations():
+    import sys
+
+    sys.path.insert(0, str(REPO / "scripts"))
+    from build_gh_pages_data import browser_excluded_asset_dirs
+
+    excluded = {d.name for d in browser_excluded_asset_dirs()}
+    defaults = {aid for kid in MONOLITH_KITS for aid in GANTRY_HARDWARE_KIT_CATALOG[kid]["stations"].values()}
+    assert excluded and not (excluded & defaults)
+    for aid in defaults:
+        assert has_hardware_asset("gantry_brackets", aid), aid
+    # every excluded one is a Monolith variant, never another kit's asset
+    assert all(a.startswith("monolith_") for a in excluded)
+    assert "monolith_awd_xy_left" not in excluded and "monolith_v24_z_joint" not in excluded
