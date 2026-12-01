@@ -129,6 +129,27 @@ The realization $(a, b, c, d)$ at `mechatronics.py:489-492` reproduces $H(s)$ ex
 **Workspace FRF map:** 5×5 grid over $(u, v) \in [0.05, 0.95]^2$.
 * Belt stiffness varies with position in an exact geometric way. The loop lengths are constant ($l_1 + l_2 = 2(w + d)$). ✓
 * The structural frequency, by contrast, is modulated by empirical factors (0.22 / 0.14 / 0.08).
+* **The X and Y grids follow one mode each (since 2026-11-30, `_track_workspace_modes`).** At the bed centre the X (Y) mode is the underdamped mode with the largest corner-ringing weight $|R|/(\zeta\,\omega_n^3)$ of the nozzle X (Y) receptance, as `build_coupled_state_space` reports it. That eigenpair is carried to every grid point by continuation along the straight matrix path $A(t) = (1-t)A_i + tA_j$ between neighbouring points ($A(1) = A_j$, so each value is one of $A_j$'s own eigenvalues). At each step it takes the eigenpair whose mode shape (displacement half of the state eigenvector) matches best by MAC $= |\phi_a^H\phi_b|^2 / (|\phi_a|^2|\phi_b|^2)$, less the relative eigenvalue distance. The step halves (from 1/4 down to 1/256 of a leg) while the best MAC is below 0.9 or the runner-up is within 0.1.
+  * Previously each grid point re-picked the largest-weight mode on its own. With FOC on AWD CoreXY, the stiff, heavily damped servos ($\zeta \approx 0.4$–$0.7$) let motor-differential modes (motor pairs moving against each other, no nozzle motion at the centre) share the Y ringing weight off-centre. The pick then hopped between two distinct, continuous branches that pass each other in $|\lambda|$ at different damping (`corexy_awd_300`, front row: 113 / 122 / **153** / 122 / 113 Hz). Maps of mirror-symmetric gantries came out up to 46 % left/right asymmetric, and false "> 12 % corner drop" warnings fired.
+  * The walk is mirror-symmetric about the centre: the centre column then every row outward, and the transpose. Each axis keeps the walk with the smaller largest neighbour step. That matters only where two damped modes coalesce inside the bed (an exceptional point: going round it swaps the two branches, so no single continuous mode exists there). On `voron_monolith_awd` with FOC one sits at $(u, v) \approx (0.44, 0.055)$, where the two Y eigenvalues come within 5.9 Hz. The column walk confines its cut to the front-edge strip, a 15 % step between the front-row centre point (133 Hz) and its neighbours (154 Hz).
+  * An axis whose centre mode is degenerate keeps the point-by-point pick, because its shape, and so its identity, is not unique. Example: a delta's X/Y pair under 3-fold symmetry, whose principal directions rotate with position. So does a followed mode that stops oscillating ($\operatorname{Im}\lambda \le 1$ rad/s), which is re-picked by weight.
+  * Effect (5×5, FOC; every open-loop and closed-loop stepper map, every 2WD and Cartesian map and every delta map is bit-identical):
+
+    | Example | Y spread $\frac{f_{\max}-f_{\min}}{f_{\max}+f_{\min}}$ (before → after) | Corner drop % (before → after) |
+    |---|---|---|
+    | `corexy_awd_300` | ±15.5 % → ±11.9 % | 13.8 → 0 |
+    | `cw_fixed_gantry_300` | ±22.1 % → ±8.9 % | 23.7 → 0 |
+    | `monolith_sheet_metal_v2` | ±20.2 % → ±9.2 % | 20.3 → 0 |
+    | `doomcube_4040` (X) | ±17.4 % → ±10.9 % | unchanged |
+    | `voron_monolith_awd` | ±11.7 % → ±13.8 % | 11.5 → 0 |
+
+    The followed Y mode is lowest at the centre and rises toward the edges, steepest at the left/right edges. On the Monolith it goes from 121 Hz to about 157–160 Hz down the whole edge column.
+  * Not modelled: off-centre on FOC AWD, the heavily damped motor-differential mode carries most of the Y ringing weight. At the Monolith's corners it sits at 107 Hz, $\zeta$ 0.69, with weight 7.9 against 1.9 for the followed mode. The map follows the belt mode, which is what a belt-frequency map or a bed spread measures, so that second mode's share is not in the map.
+  * Verified by `tests/test_workspace_mode_tracking.py`:
+    * closed form: two uncoupled damped oscillators that swap frequency order are each followed to their exact eigenvalue;
+    * 13×13 FOC AWD maps: largest neighbour step ≤ 12 % (the old pick 25–49 %), mirror asymmetry ≤ 0.5 %, centre equal to the single-point model;
+    * unchanged maps where one mode owns each axis.
+  * Cost: about +5–30 ms per map; the map takes 34–57 ms against 29 ms before.
 
 ---
 
