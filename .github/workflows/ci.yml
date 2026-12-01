@@ -6,9 +6,15 @@ on:
   pull_request:
     branches: [main]
 
+# A new push to a pull request cancels that PR's older, still-running CI run.
+# Pushes to main are grouped by commit, so every main commit still gets its own full run.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  python:
-    name: Python Physics & API Tests
+  tests:
+    name: Pytest suite
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -23,12 +29,29 @@ jobs:
       - name: Install Python dependencies
         run: uv sync --extra dev
 
+      # -n auto uses every vCPU on the runner (4 on public-repo ubuntu-latest)
       - name: Run pytest suite
         env:
           OPENBLAS_NUM_THREADS: "1"
           OMP_NUM_THREADS: "1"
           MKL_NUM_THREADS: "1"
-        run: uv run pytest -n 2 -q --tb=short
+        run: uv run pytest -n auto -q --tb=short
+
+  gates:
+    name: CLI, contract & shaper gates
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: uv sync --extra dev
 
       - name: CLI evaluation smoke check
         run: uv run printsim evaluate examples/corexy_voron_style.yaml --json --no-segments > /dev/null
@@ -44,6 +67,19 @@ jobs:
           uv run printsim shaper-benchmark
           --compare data/touchstones/shaper_baseline.json
           --max-regression-pp 0.3 > /dev/null
+
+  # Keeps the check name that branch protection on main requires; passes only when
+  # both the test suite and the gates pass.
+  python:
+    name: Python Physics & API Tests
+    runs-on: ubuntu-latest
+    needs: [tests, gates]
+    if: always()
+    steps:
+      - name: Require tests and gates to pass
+        run: |
+          echo "tests: ${{ needs.tests.result }}  gates: ${{ needs.gates.result }}"
+          test "${{ needs.tests.result }}" = "success" && test "${{ needs.gates.result }}" = "success"
 
   web:
     name: Web Studio TypeScript & Vite Build
