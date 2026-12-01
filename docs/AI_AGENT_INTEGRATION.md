@@ -125,7 +125,7 @@ Key endpoints for programmatic agents:
 
 | Method & Path | Purpose |
 | :--- | :--- |
-| `GET /api/catalog` | Full materials, profiles, steppers, toolheads, fillings, brackets, rail mounts & presets |
+| `GET /api/catalog` | Full materials, profiles, steppers, toolheads, fillings, brackets, rail mounts & presets. A sandwich panel material (`acm_dibond`) also carries `sandwich` (skin thickness / modulus / yield, core shear modulus / density / conductivity); its single-number `youngs_modulus_pa`, `shear_modulus_pa`, `density_kg_m3` and `thermal_conductivity_w_mk` describe a `sandwich.reference_thickness_m` (3 mm) sheet, while the solvers evaluate the section at `frame.panel_thickness_mm` |
 | `GET /api/presets/{preset_id}` | Preset JSON spec + `yaml_text` |
 | `POST /api/simulate` | Full multiphysics simulation (`yaml_text` or `spec`, `filament_id`, `toolhead_rel_pos`) |
 | `POST /api/optimize` | Single-objective evolutionary optimizer |
