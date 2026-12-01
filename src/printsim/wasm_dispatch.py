@@ -492,6 +492,7 @@ def dispatch_api_request(
                     max_smoothing_mm=(
                         float(payload["max_smoothing_mm"]) if payload.get("max_smoothing_mm") is not None else None
                     ),
+                    shaper_ei_defs=payload.get("shaper_ei_defs"),
                 )
             except ValueError as exc:
                 return _err_json(str(exc), status=400)

@@ -672,6 +672,16 @@ TOOLS_SCHEMA = [
                     "enum": ["klipper", "klipper_legacy", "kalico"],
                     "description": "Firmware whose automatic pick to reproduce (default klipper)",
                 },
+                "shaper_ei_defs": {
+                    "type": "string",
+                    "enum": ["auto", "closed_form", "polynomial", "polynomial_missing_comma"],
+                    "description": (
+                        "Definition of EI / 2HUMP_EI / 3HUMP_EI the firmware build used (default auto: the "
+                        "rule's own). closed_form = Klipper before 2025-09-22 or Kalico before 2026-11-02; "
+                        "polynomial_missing_comma = Klipper 2025-09-22 to 2026-03-31 or Kalico 2026-11-02 to "
+                        "2026-11-18; polynomial = later"
+                    ),
+                },
                 "scv_mm_s": {"type": "number", "default": 5.0, "description": "square_corner_velocity (mm/s)"},
                 "max_smoothing_mm": {
                     "type": "number",
@@ -1323,6 +1333,7 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             max_smoothing_mm=(
                 float(args["max_smoothing_mm"]) if args.get("max_smoothing_mm") is not None else None
             ),
+            shaper_ei_defs=args.get("shaper_ei_defs"),
         )
 
     if name == "get_live_studio_state":

@@ -143,6 +143,12 @@ InputShaperType = Literal[
 ShaperFirmwareType = Literal["klipper", "klipper_legacy", "kalico"]
 BeltFreqBedSpreadSource = Literal["fixed", "workspace", "larger"]
 FocFeedforwardSource = Literal["internal", "host_table"]
+# Which definition of EI, 2HUMP_EI and 3HUMP_EI the shaper fit uses. ``auto``: the rule's own (the damping
+# polynomials under klipper and kalico, the closed forms under klipper_legacy). ``closed_form``: Klipper
+# before 2025-09-22, Kalico before 2026-11-02. ``polynomial_missing_comma``: the polynomials with
+# 3HUMP_EI's table typo (Klipper 2025-09-22 to 2026-03-31, Kalico 2026-11-02 to 2026-11-18).
+# ``polynomial``: Klipper since 2026-03-31, Kalico since 2026-11-18.
+ShaperEiDefsType = Literal["auto", "closed_form", "polynomial", "polynomial_missing_comma"]
 CornerJointType = Literal["rigid", "l_bracket", "blind_joint", "gusset_plate", "corner_cube"]
 RailPreloadType = Literal["ZF", "Z0", "Z1", "ZA", "ZB"]
 RailQualityType = Literal[
@@ -3945,6 +3951,8 @@ class KinematicsSpec(BaseModel):
     # None: no limit, the firmware default. Set: each shaper's fit stops at the first frequency (walking
     # down from the top) whose smoothing exceeds it and takes the least-vibration one above it.
     shaper_max_smoothing_mm: float | None = Field(None, ge=0.05)
+    # Definition of EI / 2HUMP_EI / 3HUMP_EI the firmware build ran (see ``ShaperEiDefsType``).
+    shaper_ei_defs: ShaperEiDefsType = "auto"
     drive_type: DriveType = "open_loop_stepper"
     servo_vel_bw_hz: float = Field(120.0, ge=20.0, le=500.0)
     servo_pos_bw_hz: float = Field(25.0, ge=5.0, le=150.0)

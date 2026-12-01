@@ -433,6 +433,14 @@ def shaper_readiness_cmd(
     firmware: Optional[str] = typer.Option(
         None, "--firmware", help="klipper (since Nov 2025), klipper_legacy or kalico; default: the spec's, else klipper"
     ),
+    ei_defs: Optional[str] = typer.Option(
+        None,
+        "--ei-defs",
+        help=(
+            "EI / 2HUMP_EI / 3HUMP_EI definition: auto, closed_form (Klipper before Sep 2025), "
+            "polynomial_missing_comma (Klipper Sep 2025 - Mar 2026) or polynomial; default: the spec's, else auto"
+        ),
+    ),
     scv: float = typer.Option(5.0, "--scv", min=0.1, help="square_corner_velocity (mm/s) for CSV checks"),
     json_out: bool = typer.Option(False, "--json", help="Emit machine-readable JSON"),
 ) -> None:
@@ -448,6 +456,8 @@ def shaper_readiness_cmd(
         spec = PrinterSpec.from_yaml(spec_path)
         if firmware is not None:
             spec.kinematics.shaper_firmware = firmware  # type: ignore[assignment]
+        if ei_defs is not None:
+            spec.kinematics.shaper_ei_defs = ei_defs  # type: ignore[assignment]
         report = evaluate_printer(spec)
         for g in (report.modal_fea.shaper_graph_x, report.modal_fea.shaper_graph_y):
             if g is not None:
@@ -460,7 +470,7 @@ def shaper_readiness_cmd(
     for path in csv_paths or []:
         ax = (axis or _guess_csv_axis(path)).upper()
         results[f"{path.name} {ax}"] = shaper_readiness_from_csv(
-            path.read_text(encoding="utf-8", errors="replace"), axis=ax, firmware=firmware, scv=scv
+            path.read_text(encoding="utf-8", errors="replace"), axis=ax, firmware=firmware, scv=scv, shaper_ei_defs=ei_defs
         )
     if not results:
         raise typer.BadParameter("Give at least one CSV or --spec.")
