@@ -124,8 +124,9 @@ brackets, and what the composite score and Pareto objectives actually measure.
 | B-22 | Low | builder | Moving-mass bookkeeping (bedslinger, delta) | REASONED |
 | B-23 | Med | belts | Pulley-wrap bending transition compliance 3x high, counted at the clamp, one averaged radius (**Fixed 2026-11-29**) | REPRODUCED |
 | B-24 | High | shaper / FOC | Kalico / FOC feature model 3.8-5.1x more optimistic than Kalico's own simulator: flatness smoother scored on the toolhead bell, notch carved from the PSD, unbuilt features unbounded (**Fixed 2026-11-30**) | REPRODUCED |
-| B-25 | Med | damping / belts | Drive-peak damping does not fall with belt tension; measured peaks on ~9 N builds are up to 2.8x wider (**Open; comparison added 2026-11-30**) | REPRODUCED |
+| B-25 | Med | damping / belts | Drive-peak damping does not fall with belt tension; measured peaks on ~9 N builds are up to 2.8x wider (1.9x after the joint / belt-cord calibration) (**Open; comparison added and level calibrated 2026-11-30**) | REPRODUCED |
 | B-26 | Med | modal / belts | Y-axis gaps behind usable acceleration: modes at one position, no beam-yaw mode, second-mode amplitude from the wrong reference, A/B mismatch missing from the workspace map, no large-deflection check (**Fixed 2026-11-30**) | REPRODUCED |
+| B-27 | Med | modal / belts | Usable acceleration scored on corners only: no fine-detail check, no second-mode share at the nozzle, no heat check of a belt tensioned cold (**Fixed 2026-11-30**) | REPRODUCED |
 | C-01 | High | scoring | "Deflection under acceleration" is mostly gravity sag | REPRODUCED |
 | C-02 | High | scoring | Composite score rises when the machine is derated | REPRODUCED |
 | C-03 | Med | bed | Flatness and sag include rigid tilt and mount settlement | REVIEWER-RUN |
@@ -933,10 +934,13 @@ brackets, and what the composite score and Pareto objectives actually measure.
 - **Recorded expected failures (no band or target changed).** Each fails again if it comes back
   inside, or if it moves past its recorded limit.
   - `tests/test_belt_identification.py` `_trident_y_tension_ratio_in_band_or_recorded_miss`: Y
-    hot/cold 1.078 against the 1.08 floor; regression below 1.065.
+    hot/cold 1.078 against the 1.08 floor; regression below 1.065. Closed 2026-11-30: the joint /
+    belt-cord damping calibration brings it to 1.083, so the plain band assertion is back.
   - `tests/test_belt_tension_and_shaper_physics.py` `_tension_drop_targets_or_recorded_miss`:
     Monolith AWD Y drops 11.3 / 37.2 Hz against uncited 12 / 40 Hz targets; regression below
-    10.5 / 34.5 Hz.
+    10.5 / 34.5 Hz. Since the 2026-11-30 joint / belt-cord damping calibration: 11.35 / 34.6 Hz
+    (a better-damped drive swings less, so the 5 N belt is slack for less of the cycle); regression
+    below 10.5 / 33.5 Hz.
   - FLSUN V400 X (D-11) now reads −19.97 %, 0.03 pp inside its ±20 % band. That is too close to the
     edge to rely on the same verdict on every platform, so it stays recorded until it is inside by
     more than 0.2 pp (`FLSUN_X_BAND_EDGE_MARGIN`).
@@ -1016,9 +1020,15 @@ brackets, and what the composite score and Pareto objectives actually measure.
   - The only measured belt-span damping (automotive belts at 185–309 N: Manin et al. 2003, ζ ≈ 0.016;
     Ferreira da Silva 2018, ζ 0.0142) is a third of the assumed cord value, and using it costs shaper-type
     agreement (26 → 23 of 34).
-  - No source measures belt damping against pretension, so no tension law was added. The cord loss factor
-    stays assumed. Details:
+  - No source measures belt damping against pretension, so no tension law was added. The joint and cord
+    loss factors are calibrated to the overall level instead (below), which cannot give the trend. Details:
     [`physics/02_modal_adjoint_shaper.md` §4.6](physics/02_modal_adjoint_shaper.md).
+- **Calibrated (2026-11-30):** bolted joints and panel fasteners η 0.078 → 0.30 and belt cords ×1.4
+  (fibreglass 0.088 → 0.123), fitted to the mapped-back values of 18 axes (`physics/02` §1.2). Summary
+  `damping`: bias −24.6 → −2.5 %, MAPE 28.9 → 26.6 %; mapped back over 20 axes PrintSim's mean is 0.068
+  against the measured 0.077 (was 0.049). This moves the level, not the tension trend: the ~9 N builds
+  are still wider on 8 of 13 axes, by up to 1.9× (bsmt Y 0.136 against 0.072), and Nef and Tridentbert
+  Y now read 1.45–1.54× the measured value.
 - **Open:** a free-decay measurement of 6 mm and 9 mm GT2 strands at 5–90 N, 30–150 Hz, would give the
   tension law. The test excitation could also follow the row's firmware (`accel_per_hz` and sweep).
 
@@ -1115,6 +1125,36 @@ brackets, and what the composite score and Pareto objectives actually measure.
 
 ## 5. Group C — scoring and optimizer
 
+
+### B-27 — Usable acceleration scored on corners only (**Fixed 2026-11-30**)
+- **Evidence:** REPRODUCED. Kalico's fine-detail check (`sim_awd_corexy.py --paths`) holds less than the
+  calibrator's corner rule and its whole-chain run: nothing without a belt-frequency map, 1.38-1.50x at
+  ±5%, 2.12x at ±3% on Monolith-class Y (±12.3% bed), against 1.9-2.0x and 2.5x on corners. PrintSim
+  reported only the corner and whole-chain figures (#41 labelled them an upper estimate). Kalico also
+  replaced its 35% / 15% second-mode amplitude test by a two-mode model in which the second mode's share
+  of the nozzle's motion sets the loss, and asked how a belt tensioned cold moves when hot.
+- **Fix:** see [`physics/02_modal_adjoint_shaper.md` §4.3.1](physics/02_modal_adjoint_shaper.md).
+  - `fea/kalico_fine_detail.py`: the `--paths` check reimplemented (path errors equal Kalico's to
+    1e-12 µm, cross-check test), Kalico's published tables interpolated on the default path, the check
+    itself on request (`printsim evaluate --fine-detail`, MCP `check_kalico_fine_detail`). Expected =
+    min(whole chain, fine detail), `expected_set_by`.
+  - `fea/kalico_second_mode.py`: Kalico's two-mode share functions reimplemented (cross-check test);
+    each FE mode's participation in the nozzle's motion (`ModeShape.nozzle_participation_xy`) and the
+    racking mode's from its residue ratio; the share read from the two peak heights of the nozzle
+    response at bed centre and both X edges, with the predicted second-peak height (divided and not
+    divided by frequency). It lowers the fine-detail figure; the earlier amplitude rule is reported only.
+  - `belt_heat_check`: axis-frequency shift of a belt tensioned at 22 °C and run at 60 / 85 °C, from
+    PrintSim's thermal tension model and from a community pluck measurement's tension ratios.
+- **Effect:** Monolith AWD Y at ±12.3%: expected 45,600 (±5%) and 53,200 (±3%) mm/s² from 30,400, set by
+  fine detail (corner 56,400 / 72,900); 2WD 24,100 and 32,200 from 16,100. Kalico's tables reproduced
+  within their ranges on the AWD preset (one 2WD entry, 50% share without a map, 1.0 against 0.62-0.88).
+  Y second mode at the nozzle 3-8%; X 18-19% (206 Hz) and 52-58% (256 Hz, X edges). Heat: Y +0.49% /
+  +0.65% at 60 / 85 °C (pluck ratios +0.60% / +0.76%); a cold map stays within ±3%. PrintSim's tension
+  rise is 30-37% smaller than the pluck measurement's. Stock numbers unchanged.
+- **Open:** the path check has an ideal motor and one belt mode (plus at most one second mode); the
+  share's inertial load is the toolhead's, not the beam's; the drive's rotor-belt and A/B-mismatch modes
+  carry no sign and are not candidates; the FE mode list stops below 2.2x on X; the belt teeth do not
+  soften with temperature; the pluck reference is one uncontrolled measurement on an unknown belt.
 ### C-01 — "Deflection under acceleration" is mostly static gravity sag
 - **Where:** `src/printsim/engine/evaluator.py:154`
   `defl_pen = min(45.0, static_fea.combined_max_deflection_um * 0.65)`; diagnostic at `:165-169`

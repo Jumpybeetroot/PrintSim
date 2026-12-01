@@ -208,7 +208,8 @@ Effect on the 43-machine shaper benchmark (held out, nothing fitted, ×1.85 belt
 - **jeff.k Trident 6.2 → 9.8 N fits worse:** 1.144 / 1.150 → 1.077 / 1.087, against 1.132 / 1.206
   measured. The old `3/8` coefficient was what made the model's tension sensitivity at 6–10 N match
   that pair. The Y ratio now sits under its test floor of 1.08, and the uncited Monolith tension-drop
-  targets (12 / 40 Hz) are missed (11.3 / 37.2 Hz). Both are recorded expected failures; see audit B-23.
+  targets (12 / 40 Hz) are missed (11.3 / 37.2 Hz; 11.35 / 34.6 Hz since the 2026-11-30 damping
+  calibration). Both are recorded expected failures; see audit B-23.
 
 **Still unmeasured: the belt's `EI`.** The term scales as `EI^1.5`, and no published `EI` for a GT2
 or similar timing belt was found. 71 % of the Tet10 value comes from cord bending through an assumed

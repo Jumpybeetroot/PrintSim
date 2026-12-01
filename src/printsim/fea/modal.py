@@ -60,7 +60,7 @@ from printsim.fea.modal_damping import (
     belt_damping_breakdown,
     bracket_damping_ratio,
     coulomb_friction_damping_ratio,
-    structural_damping_from_parts,
+    structural_damping_by_load,
 )
 from printsim.fea.shell_mitc4 import fastener_spring_matrices, mitc4_shell_matrices
 from printsim.fea.solver import classify_part_group
@@ -137,6 +137,10 @@ class ModeShape:
     # row) and at the nozzle; see `axis_mode_amplitudes`. Not serialized.
     accelerance_toolhead_xy: tuple[float, float] = (0.0, 0.0)
     accelerance_nozzle_xy: tuple[float, float] = (0.0, 0.0)
+    # Signed share of the nozzle's motion that goes through this mode under a base acceleration of
+    # the toolhead in X / Y: c_k = phi_k(nozzle - bed) * phi_k^T M r / m_gen, the two-mode share of
+    # Kalico's G1 * ((1 - c) + c * G2) (`kalico_second_mode`). Not serialized.
+    nozzle_participation_xy: tuple[float, float] = (0.0, 0.0)
 
 
 @dataclass
@@ -2534,6 +2538,12 @@ def solve_modal_fea(
     else:
         noz_inertia_frac = 0.0
         cog_inertia_frac = 1.0
+    # Mass the unit inertial load stands for: its residues times this are the modes' participation
+    # in the nozzle's motion under a base acceleration of the toolhead.
+    m_toolhead_load_kg = m_cog_lumped + m_noz_lumped
+    m_y_load_kg = m_toolhead_load_kg
+    if assembly.spec.architecture == "cartesian_bedslinger" and bed_idx is not None:
+        m_y_load_kg = max(float(assembly.nodes[bed_idx].lumped_mass_kg), 0.0)  # the Y load is on the bed
 
     fx_exc = np.zeros(n_dof, dtype=float)
     fx_exc[6 * cog_idx + 0] = cog_inertia_frac
@@ -2839,6 +2849,7 @@ def solve_modal_fea(
         # 1 / m_eff and the two damping ratios they give the mode's peak relative to the axis mode.
         acc_th = (0.0, 0.0)
         acc_noz = (0.0, 0.0)
+        noz_part = (0.0, 0.0)
         if lam > 1.0:
             if feet_blocks:
                 u_feet_e = sum(
@@ -2861,6 +2872,7 @@ def solve_modal_fea(
                 abs(float(cy_car_rel @ full_vec) * pf_y) / m_gen,
             )
             acc_noz = (abs(rel_x_raw * pf_x) / m_gen, abs(rel_y_raw * pf_y) / m_gen)
+            noz_part = (m_toolhead_load_kg * rel_x_raw * pf_x / m_gen, m_y_load_kg * rel_y_raw * pf_y / m_gen)
 
             p_frac = (0.0, 0.0, 0.0)
             if feet_blocks:
@@ -2948,6 +2960,7 @@ def solve_modal_fea(
                 "rec_y": rec_y,
                 "acc_th": acc_th,
                 "acc_noz": acc_noz,
+                "noz_part": noz_part,
                 "frame_ke_share": frame_ke_share,
                 "gantry_ke_share": gantry_ke_share,
                 "th_ke_share": th_ke_share,
@@ -2967,10 +2980,12 @@ def solve_modal_fea(
     # Frequency-dependent losses (Zener loss of aluminium panels) at the lowest FE eigenfrequency.
     f_fe_hz = [math.sqrt(float(lam)) / (2.0 * math.pi) for lam in eigvals if float(lam) > 0.0]
     f_fe_hz = [f for f in f_fe_hz if f >= 5.0]
-    struct_damping = structural_damping_from_parts(
+    struct_damping, struct_damping_xy = structural_damping_by_load(
         assembly, system, (fx_exc, fy_exc), lu_solver=lu_solver, freq_hz=(f_fe_hz[0] if f_fe_hz else None)
     )
     system.store(("modal_damping", "structural"), struct_damping)
+    system.store(("modal_damping", "structural_x"), struct_damping_xy[0])
+    system.store(("modal_damping", "structural_y"), struct_damping_xy[1])
     # ASSUMED (no source): extra damping of two-wall clamped CF-tube rail inserts.
     cf_insert_dd = (
         0.006
@@ -2978,6 +2993,10 @@ def solve_modal_fea(
         else 0.0
     )
     struct_zeta = min(0.14, struct_damping.damping_ratio + cf_insert_dd)
+    # Each axis's drive mode deflects the structure under its own inertial load, so its frame share
+    # takes that load's damping; the combined value stays for the receptance and mount modes.
+    struct_zeta_x = min(0.14, struct_damping_xy[0].damping_ratio + cf_insert_dd)
+    struct_zeta_y = min(0.14, struct_damping_xy[1].damping_ratio + cf_insert_dd)
     # Reported frame damping (and the half-power band that pools hybrid modes) keeps the feet
     # increment (ASSUMED catalog / override value) on top, as before.
     feet_dd = float(feet_cfg.get("damping_delta", 0.0)) if has_feet else 0.0
@@ -3191,6 +3210,7 @@ def solve_modal_fea(
             mode_part_fields=mode_part_fields,
             accelerance_toolhead_xy=(float(c["acc_th"][0]), float(c["acc_th"][1])),
             accelerance_nozzle_xy=(float(c["acc_noz"][0]), float(c["acc_noz"][1])),
+            nozzle_participation_xy=(float(c["noz_part"][0]), float(c["noz_part"][1])),
         )
         return ms, c_k
 
@@ -3446,7 +3466,7 @@ def solve_modal_fea(
         shaper_choice,
         scv_mm_s=scv_mm_s,
         scanned_modes=_merge_psd_modes(norm_scanned_x, cross_modes_x),
-        psd_damping_ratio=psd_zeta,
+        psd_damping_ratio=struct_zeta_x,
         assembly=assembly,
     )
     shaper_y, shaper_graph_y = _recommend_shaper(
@@ -3466,7 +3486,7 @@ def solve_modal_fea(
         shaper_choice,
         scv_mm_s=scv_mm_s,
         scanned_modes=_merge_psd_modes(norm_scanned_y, cross_modes_y),
-        psd_damping_ratio=psd_zeta,
+        psd_damping_ratio=struct_zeta_y,
         assembly=assembly,
     )
 
@@ -3508,7 +3528,7 @@ def solve_modal_fea(
             shaper_choice,
             scv_mm_s=scv_mm_s,
             scanned_modes=_merge_psd_modes(norm_scanned_car_x, mount_adxl_x + cross_modes_x),
-            psd_damping_ratio=psd_zeta,
+            psd_damping_ratio=struct_zeta_x,
             assembly=assembly,
             fast_diagnostic=True,
         )
@@ -3529,7 +3549,7 @@ def solve_modal_fea(
             shaper_choice,
             scv_mm_s=scv_mm_s,
             scanned_modes=_merge_psd_modes(norm_scanned_car_y, mount_adxl_y + cross_modes_y),
-            psd_damping_ratio=psd_zeta,
+            psd_damping_ratio=struct_zeta_y,
             assembly=assembly,
             fast_diagnostic=True,
         )
