@@ -1100,6 +1100,8 @@ brackets, and what the composite score and Pareto objectives actually measure.
     - Kalico's rotor-held belt estimate gives about ±4.4 %.
     - Until the servo model is checked against Kalico's simulator, the FOC AWD workspace spread
       (±13.7 % on the Monolith) should not be read as a belt-frequency spread.
+    - The exceptional point below does not inflate it: the extremes are the centre (122.1 Hz) and the
+      right edge at v = 0.725 (160.8 Hz), and dropping the two points beside it leaves ±13.68 %.
   - **The Monolith's exceptional point.** On `voron_monolith_awd` with FOC, two damped Y modes coalesce
     at about $(u, v) = (0.44, 0.055)$: the eigenvalues come within 5.9 Hz, and tracking round a loop
     that encloses the point swaps the branches. No continuous single-mode map exists there; the
