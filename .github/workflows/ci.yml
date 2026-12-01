@@ -29,7 +29,13 @@ jobs:
       - name: Install Python dependencies
         run: uv sync --extra dev
 
-      # -n auto uses every vCPU on the runner (4 on public-repo ubuntu-latest)
+      # How many cores -n auto gets, and whether they are real cores or hyperthreads
+      - name: Runner CPU layout
+        run: |
+          echo "nproc: $(nproc)"
+          lscpu | grep -E '^(Model name|CPU\(s\)|Thread\(s\) per core|Core\(s\) per socket|Socket\(s\))'
+
+      # -n auto starts one worker per available CPU (os.sched_getaffinity)
       - name: Run pytest suite
         env:
           OPENBLAS_NUM_THREADS: "1"

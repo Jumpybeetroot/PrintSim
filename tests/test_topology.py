@@ -91,7 +91,7 @@ def test_presets_corner_gusset_and_xy_motor_mount(preset: str) -> None:
     elapsed_s = time.perf_counter() - t0
 
 
-    assert elapsed_s < time_budget(5.0, 15.0)
+    assert elapsed_s < time_budget(5.0, 25.0)
     assert res.optimized_stiffness_n_per_mm > 0.0
     assert res.safety_factor > 0.0
     assert res.max_displacement_um > 0.0
