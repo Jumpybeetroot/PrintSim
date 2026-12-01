@@ -924,6 +924,7 @@ def solve_static_fea(
             thickness_m=shell.thickness_m,
             d_bend_nm=shell.d_bend_nm,
             e_mem_h_n_m=shell.e_mem_h_n_m,
+            surface_modulus_pa=getattr(shell, "surface_modulus_pa", None),
         )
         panel_max_vm = max(panel_max_vm, vm_mpa)
         yield_mpa = shell.material.yield_strength_pa * 1e-6
