@@ -384,7 +384,7 @@ For reference, Kalico's firmware-in-the-loop simulator on the same 2WD build (25
 inside the simulator, 11,000 / 19,000 / 25,000 (`smooth_mzv` / `_flatness_zvd` / `_flatness_ei`).
 On 2WD the firmware now has that feedforward only as the host table (`sync_mode: feedforward`).
 
-#### 4.3.1 Usable Acceleration with Belt-Stretch Compensation (`fea/kalico_usable_accel.py`, `fea/gantry_racking.py`)
+#### 4.3.1 Usable Acceleration with Belt-Stretch Compensation (`fea/kalico_usable_accel.py`, `fea/kalico_fine_detail.py`, `fea/kalico_second_mode.py`, `fea/gantry_racking.py`)
 
 The stock recommendation above scores every kernel on what is sent to the motor and is unchanged.
 Beside it, every evaluation with the advanced analysis reports per axis the acceleration Kalico's
@@ -451,17 +451,39 @@ the compensating kernels came out at 0.7-0.9x of `smooth_mzv` in Kalico's simula
 a 0.8x penalty (`FOC_INTERNAL_FF_GAIN`), `limiting_factor: drive`. 2WD is not gated: the host table
 runs there (`sync_mode: feedforward`).
 
-**Second mode, by bed position.** One stretch term cancels one mode. The test here is Kalico's
-earlier rule (`ring_analysis.judge_modes`): another mode within 35% of the axis mode, ringing above
-15% of its amplitude, means no gain beyond the no-map figure is reported for that axis. **Kalico has
-since replaced it** with a two-mode model, nozzle = command x G1(s) x ((1 - c) + c x G2(s)), in which
-the share c of the nozzle's motion that goes through the second mode sets the loss (on fine detail,
-Y, ±12.3% bed: little at 15%, about 1.5-1.9x whatever the map at 30%, about 1.1x at 50%), and in
-which the 15% amplitude threshold is too lax: a second peak a tenth as tall as the main one in a
-resonance graph already means a 30% share. PrintSim does not compute c yet, so a pass of the test
-below is not a clean bill of health. The amplitude is the
-mode's **peak toolhead acceleration in the axis direction relative to the axis mode's**, not its
-compliance share (`modal.axis_mode_amplitudes`): a structural mode with accelerance residue
+**Second mode at the nozzle, by bed position** (`fea/kalico_second_mode.py`;
+`axis_modes_by_position.positions[*].{x,y}.second_mode_nozzle`). One stretch term cancels one mode.
+Kalico's two-mode form (`ring_analysis.py`) puts a second oscillator behind the belt mode,
+
+$$\text{nozzle} = \text{command}\cdot G_1(s)\,\big((1 - c) + c\,G_2(s)\big),\qquad G = \frac{w^2}{s^2 + 2\zeta w s + w^2},$$
+
+where the share $c$ is the part of the nozzle's motion that goes through the second mode. For an FE
+mode $k$ under a base acceleration of the toolhead the same form holds with
+$c_k = \phi_k(\text{nozzle} - \text{bed})\;\phi_k^\top M r / m_{\text{gen},k}$
+(`ModeShape.nozzle_participation_xy`; $M r$ is the toolhead's inertial load, cog and nozzle lumped
+masses; signed, negative on the far side of the rocking axis). The belt model's racking mode gives
+$c = -q\,(r^2 - 1)/(1 + q)$ from its residue ratio $q$ to the axis mode at frequency ratio $r$
+(`share_from_residue_ratio`: the partial fractions of the two-mode form). Per axis and position the
+second mode is the nearest one above the belt mode, within 2.2x it, that carries at least 1% of the
+nozzle's motion; its share is read the way Kalico reads a resonance graph, from the two peak heights
+of $|G_1\,(1 + \sum_k c_k (G_k - 1))|^2$ built from every candidate (`second_mode_share`,
+`psd_power = 0`), or, where that response shows only a shoulder, is the mode's own $c_k$
+(`read_from`). Reported beside it: the predicted second-peak height in a resonance graph for an
+accelerometer at nozzle height, divided by frequency (as `SHAPER_CALIBRATE` saves it) and not
+(`TEST_RESONANCES OUTPUT=resonances`), the dip Kalico's model predicts at $f_2/\sqrt{1-c}$, and a
+stronger mode further up when there is one. The fine-detail figure takes the largest share over bed
+centre and both X edges (`second_mode_fine_detail`). Kalico's tables: little lost at a 15% share,
+about 1.5-1.9x whatever the map at 30%, no more than 1.1x at 50%; a second peak a tenth as tall as the
+main one already means a 30% share. Limits: FE modes only as far up as the solve reaches
+(`fe_modes_up_to_hz`, `covers_window`); the inertial load is the toolhead's, not the beam's; the
+drive's rotor-belt mode and the A/B-mismatch cross mode carry no sign and are not candidates.
+
+**Earlier amplitude rule (reported, no longer applied).** Kalico's first test
+(`ring_analysis.judge_modes`: another mode within 35% of the axis mode ringing above 15% of its
+amplitude) is still reported per position (`second_mode`, the verdict pills of #41) but no longer
+caps the axis: Kalico found its thresholds too lax. The amplitude there is the mode's **peak
+toolhead acceleration in the axis direction relative to the axis mode's**, not its compliance share
+(`modal.axis_mode_amplitudes`): a structural mode with accelerance residue
 $A_k = |c_{\text{th}}\!\cdot\!\phi_k|\,|\phi_k^\top F|/m_{\text{gen},k}$ under the axis' unit inertial
 load $F$ peaks at $A_k / (2\zeta_k)$, the axis mode at $1/(2\zeta_{\text{axis}} m_{\text{eff}})$, so
 
@@ -469,7 +491,7 @@ $$\text{share}_k = m_{\text{eff}}\,A_k\,\frac{\zeta_{\text{axis}}}{\zeta_k}$$
 
 (the nozzle row gives `nozzle_share`). The drive's rotor-belt antiphase mode
 ($m_{\text{gen},1}/m_{\text{gen},2}$) and the A/B-mismatch cross mode (accelerance ratio) are on the
-same basis. `gantry_racking.scan_axis_modes_by_position` evaluates the test at bed centre and both X
+same basis. `gantry_racking.scan_axis_modes_by_position` evaluates both at bed centre and both X
 edges: the FE mode list there (`solve_modal_fea(..., modes_only=True)` on the assembly rebuilt with the
 toolhead at that position, same panel mesh, at most 32 eigenpairs), with the axis mode's frequency
 from the workspace map. A full evaluation costs about 80 ms more than before on a fresh spec.
@@ -498,18 +520,63 @@ belt A 529 and belt B 515 N/mm: X/Y cross-coupling 1.8-2.1% along mid-Y (was 0),
 21.4%), Y frequency grid down about 0.1 Hz. The effect is small because the belt's stiffness changes
 little with tension above its crimp toe.
 
-**Predicted and expected: corner figures, an upper estimate.** "Predicted" is the calibrator's
-corner rule. Kalico's whole-chain simulation (a belt whose frequency changes ±12.3% along the axis,
-the mapped smoother, map-following feedforward, the servo) held about 75-100% of the predicted gain on
-corners and reversals, so "expected" is $a_{\text{stock}}\,(1 + 0.85\,(g_{\text{predicted}} - 1))$
+**Corner, whole chain, fine detail, expected.** "Predicted" is the calibrator's corner rule, an
+upper estimate. Kalico's whole-chain simulation (a belt whose frequency changes ±12.3% along the
+axis, the mapped smoother, map-following feedforward, the servo) held about 75-100% of its gain on
+corners and reversals, so "whole chain" is $a_{\text{stock}}\,(1 + 0.85\,(g_{\text{predicted}} - 1))$
 (`WHOLE_CHAIN_GAIN_SHARE`); a penalty or a loss is not derated. Both test corners whose acceleration
-phases are at least as long as the kernel. **Fine detail holds less**: in Kalico's `--paths` check
-(short segments, a 1 mm notch, 0.5 mm staircases, a 3 mm circle, random 0.3-2 mm walks, planned as
-Klipper plans them) the Monolith-class Y holds 0.88x without a map, 1.38-1.50x with a map good to
-±5%, 2.12x at ±3% and 2.50-3.00x at ±2% (±12.3% bed), and Kalico takes the smaller of the whole-chain
-and fine-detail figures as the expectation: nothing without a map, about 1.4-1.5x at ±5%, 1.9-2.1x at
-±3%, 2.3-2.5x at ±2%. PrintSim does not model fine detail yet, so its "expected" overstates the
-mapped figures at ±5% by about a third.
+phases are at least as long as the kernel.
+
+**Fine detail** (`fea/kalico_fine_detail.py`) is Kalico's `sim_awd_corexy.py --paths` check,
+reimplemented (its path errors agree with Kalico's to 1e-12 µm on every path, with and without a
+second mode): a 20 mm square (the plain corner), a 45° corner, a 2 mm square, a 1 mm zigzag, a
+staircase of 0.5 mm steps, a 1 mm notch in a wall, a 3 mm circle and a walk of random 0.3-2 mm
+segments, planned as `klippy/toolhead.py` plans them (`square_corner_velocity` 5 mm/s, look-ahead,
+`minimum_cruise_ratio` 0.5) at 300 mm/s; both axes go through the kernel and the belt mode (and the
+second mode behind it at its share, its frequency known to ±3%) with an ideal motor. A path's error is
+the larger of how far the toolhead strays from it and how far any part of it is from where the
+toolhead went; "holds" is the highest multiple of the anchor's acceleration, in steps of an eighth,
+before that error first exceeds the anchor's on the same path by more than 2% + 1 µm, the anchor at
+±bed spread and the candidate at ± its error. The fine-detail gain is the worst path's other than the
+plain corner. The default evaluation does not run it: it interpolates Kalico's published tables
+(`interpolate_fine_detail_gain`; no map log-linear in the bed spread between ±3% (1.45x) and ±12.3%
+(0.88x); a map adds what a map of the same improvement $\ln(\text{bed}/\text{error})$ adds on the
+±12.3% bed; a second mode scales that by the share table's ratio and caps it at the share's best
+entry; inputs outside the tables are held at the nearest entry and listed in `held`) and says so
+(`fine_detail.method: interpolated`). `printsim evaluate --fine-detail` and the MCP tool
+`check_kalico_fine_detail` run the check on the machine (2-5 s per kernel, about half a minute per
+spec). **Expected** is the smaller of whole chain and fine detail (`expected_set_by`). Below 1.0x the
+kernel does worse than `smooth_mzv` at the stock figure, which stays the better choice.
+
+**Reproduced fine-detail reference** (the path check on Kalico's two Monolith presets as PrintSim gives
+them, Y, 300 mm/s, `tests/test_kalico_fine_detail.py`; Kalico `README_AWD.md` "Checked on fine detail"):
+
+| Bed | Map | AWD preset (98.7 Hz) | 2WD stand-in (74.5 Hz) | Kalico |
+| :--- | :--- | :---: | :---: | :---: |
+| ±12.3% | none | 0.875 | 0.875 | 0.88 |
+| ±12.3% | ±5% | 1.375 | 1.50 | 1.38-1.50 |
+| ±12.3% | ±3% | 2.125 | 2.125 | 2.12 |
+| ±12.3% | ±2% | 2.50 | 2.50 | 2.50-3.00 |
+| ±3% | none | 1.375 | 1.50 | 1.40-1.50 |
+| ±3% | ±2% | 1.75 | 1.75 | 1.60-1.75 |
+
+With a second mode at 1.4x (±12.3% bed, AWD preset; none / ±5% / ±3% / ±2%): a 15% share 0.875 /
+1.375 / 2.00 / 2.375 (Kalico 0.75-0.88 / 1.38 / 1.88-2.00 / 2.38), 30% 0.875 / 1.375 / 1.625 / 1.50
+(0.75-0.88 / 1.38 / 1.62-1.75 / 1.50-1.88), 50% 0.625 / 1.125 / 1.125 / 1.125 (0.62-0.88 / 1.12). The
+2WD stand-in agrees too except at a 50% share without a map, 1.0 against 0.62-0.88. Kalico's
+second-peak height table (share 0.15-1.0, damping 0.03-0.08, divided / not divided) is reproduced to a
+point.
+
+**Heat** (`belt_heat_check`, `kalico_usable_accel.{x,y}.belt_heat`). A belt tensioned on a 22 °C frame
+and run at 60 °C and 85 °C, two ways: the tension from PrintSim's thermal model
+(`components.belt_thermal_tension_delta_n`, frame CTE against cord CTE) and the tension ratios of a
+community pluck measurement on one machine (198 Hz cold, 237 Hz at 65 °C, 259 Hz at 85 °C, so 1.43x
+and 1.71x the cold tension; belt, span and frame unknown; Monolith Discord). The axis frequency follows
+the belt's tension-dependent stiffness through its share of the axis compliance,
+$\Delta f/f = \big((1 - s_b) + s_b\,k(T_{\text{cold}})/k(T)\big)^{-1/2} - 1$, also reported at a
+quarter to one and a half times the cold tension, with whether a map taken cold stays within its
+residual error hot. The drive model does not soften the belt teeth with temperature, so only the
+tension moves it.
 
 **Reproduced reference** (clean 100 Hz axis, $\zeta = 0.05$, Kalico's synthetic PSD and calibrator
 path, `tests/test_kalico_usable_accel.py`):
@@ -521,27 +588,45 @@ path, `tests/test_kalico_usable_accel.py`):
 | ±3% | 0.60 | 2.95x | rounding | 0.60, 2.9x, rounding |
 | ±2% | 0.60 | 3.18x | rounding (window held by the motor limit) | 0.60, 3.2x, rounding |
 
-**Monolith, Y axis** (`examples/voron_monolith_awd.yaml`, usable mm/s², corner predicted / corner
-expected, both upper estimates; map error includes the large-deflection shift). On fine detail Kalico
-holds less (above): on its AWD preset about 40,000 at ±5% and 59,000 at ±3% from 28,000, on its 2WD
-stand-in about 23,000 and 30,000-34,000 from 16,000.
+**Monolith** (`examples/voron_monolith_awd.yaml`, `printsim evaluate --fine-detail`, 300 mm/s;
+usable mm/s² as corner / whole chain / fine detail → expected; map error includes the large-deflection
+shift). Y axis:
 
-| Build | Drive | Stock | No map, PrintSim spread | Map ±5% at ±12.3% | Map ±3% at ±12.3% |
-| :--- | :--- | ---: | ---: | ---: | ---: |
-| AWD | open-loop steppers | 30,400 | 46,200 / 43,900 (±3.07%) | 56,400 / 52,500 | 72,900 / 66,500 |
-| AWD | FOC + host table | 30,200 | 30,200 / 30,200 (±12.19%) | 54,500 / 50,900 | 69,200 / 63,300 |
-| 2WD | open-loop steppers | 16,100 | 27,600 / 25,900 (±1.93%) | 30,100 / 28,000 | 39,200 / 35,700 |
-| 2WD | FOC + host table | 16,000 | 22,500 / 21,500 (±2.69%) | 28,900 / 27,000 | 36,800 / 33,700 |
+| Build | Drive | Stock | PrintSim spread, map adds nothing | ±12.3%, no map | ±12.3%, map ±5% | ±12.3%, map ±3% |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: |
+| AWD | open-loop steppers | 30,400 | ±3.07%: 46,200 / 43,900 / 41,800 → 41,800 | 31,500 / 31,300 / 22,800 → 22,800 | 56,400 / 52,500 / 45,600 → 45,600 | 72,900 / 66,500 / 53,200 → 53,200 |
+| AWD | FOC + host table | 30,200 | ±12.19%: no window beats `smooth_mzv` (30,200) | 30,200 | 54,500 / 50,900 / 45,300 → 45,300 | 69,200 / 63,400 / 60,400 → 60,400 |
+| 2WD | open-loop steppers | 16,100 | ±1.93%: 27,600 / 25,900 / 26,200 → 25,900 | 16,400 / 16,400 / 16,100 → 16,100 | 30,100 / 28,000 / 24,100 → 24,100 | 39,200 / 35,700 / 32,200 → 32,200 |
+| 2WD | FOC + host table | 16,000 | ±2.69%: 22,500 / 21,500 / 22,000 → 21,500 | 16,000 | 28,900 / 26,900 / 24,000 → 24,000 | 36,800 / 33,700 / 34,000 → 33,700 |
 
-At PrintSim's own spread a ±3-5% map adds nothing on the open-loop builds (the bed already varies only
-±1.9-3.1%); on AWD with FOC the workspace map spreads Y ±12.2%, so the map matters as much as at
-Kalico's default. Kalico's whole chain on its 2WD stand-in: 27,000 / 34,500 at ±5% / ±3%. The
-earlier second-mode test passes at bed centre and both X edges on every row: the nearest Y-excited FE
-mode is the toolhead pitch mode at 126.2 Hz against a 96.9 Hz axis mode (1.30x, inside 35%), at 0.01%
-of the axis mode's peak toolhead acceleration (3.4% at the nozzle); at the X edges the axis mode is
-102.2 Hz and that mode moves to 155 Hz, outside the window. Under Kalico's two-mode model that pass
-needs the mode's share of the nozzle's motion (not computed yet) before it means anything. Racking sits at 1.62-1.92x the Y mode on AWD
-(2.2-2.5x on 2WD) and grows toward the X edges (AWD 0.06% at centre, 0.24% and 1.83% at the edges).
+Kalico's own figures on its presets: AWD 28,000 → about 40,000 (±5%) and 59,000 (±3%), 2WD 16,000 →
+about 23,000 and 30,000-34,000. PrintSim's AWD ±3% figure (1.75x) is below Kalico's 2.12x because its
+map error includes the large-deflection shift, ±3.35% (at exactly ±3% the check gives 2.125x, Kalico's
+figure); on AWD with FOC the workspace map spreads Y ±12.2%, so the map matters there as much as at
+Kalico's default. Without a map at ±12.3% the fine-detail figure is below stock: `smooth_mzv` stays the
+better choice. The second mode at the nozzle on Y is small: AWD 8% at centre (toolhead pitch at 206 Hz,
+2.13x; predicted second peak 0.8% of the main one divided by frequency, 1.6% not divided), 4% at the
+left edge (214 Hz) and 3% at the right (gantry racking, 166 Hz, 1.63x; shoulder only); the 126 Hz pitch
+mode carries 0.5% (below the 1% floor). 2WD finds none within 2.2x of its 74.5 Hz axis mode. Racking
+sits at 1.62-1.92x the Y mode on AWD (2.2-2.5x on 2WD) and grows toward the X edges (AWD 0.06% at
+centre, 0.24% and 1.83% of the peak toolhead acceleration at the edges). The earlier 35% / 15% test
+passes at every position.
+
+X axis (the second mode is stronger): AWD toolhead pitch at 206 Hz (1.41-1.44x) carries 18-19% of the
+nozzle's motion (predicted peak 13-15% divided, 18-21% not), and a nozzle-whip mode at 256 Hz (1.74x)
+carries 52-58% at the X edges; the FE mode list ends at 249-256 Hz, below 2.2x (315 Hz). Open-loop
+AWD, stock 54,900: PrintSim spread ±3.29% 84,000 / 79,700 / 82,300 → 79,700 (whole chain); ±12.3% no
+map 48,000 (fine detail); ±5% 103,100 / 95,900 / 82,300 → 82,300; ±3% 136,100 / 123,900 / 96,100 →
+96,100. 2WD X (stock 32,900): ±5% 49,400, ±3% 69,900 expected at ±12.3%, a 210 Hz mode at 20-22%.
+
+**Heat** on the Monolith (65 N cold, belt 66% of the Y compliance on AWD): PrintSim's thermal model
+gives 82.5 N at 60 °C and 93.9 N at 85 °C (1.30x at 65 °C and 1.45x at 85 °C, against the pluck
+measurement's 1.43x and 1.71x on another machine: the model's rise is 30-37% smaller). Y moves +0.49%
+at 60 °C and +0.65% at 85 °C (pluck ratios +0.60% and +0.76%), X +0.34% / +0.44% (+0.41% / +0.52%),
+2WD Y +0.54% / +0.70% (+0.65% / +0.83%). A map taken cold stays within ±3% either way. Above the cold
+tension the frequency barely moves ($f \propto T^{0.03}$ on Y); below it it falls fast: −1.1% at 0.75x,
+−3.8% at 0.5x, −10.7% at 0.25x, the regime of a 2WD Trident measured 11-16% lower with slack belts the
+next morning (not a controlled test).
 
 `tests/test_kalico_usable_accel.py::test_cross_check_against_kalico_usable_accel` checks the
 kernels, the residual estimate, the moments, the anchor fit and every window of `recommend()`

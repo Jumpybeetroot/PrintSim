@@ -466,25 +466,98 @@ export type ShaperFirmwareType = "klipper" | "klipper_legacy" | "kalico";
 export type BeltFreqBedSpreadSource = "fixed" | "workspace" | "larger";
 export type FocFeedforwardSource = "internal" | "host_table";
 
-/** One flag on a usable-acceleration figure (second mode, FOC feedforward, motor limit). */
+/** One flag on a usable-acceleration figure (second-mode share, FOC feedforward, motor limit). */
 export interface KalicoUsableAccelFlag {
-  id: "second_mode" | "foc_internal_ff" | "foc_host_table" | "motor_accel_limit" | string;
+  id: "second_mode_share" | "foc_internal_ff" | "foc_host_table" | "motor_accel_limit" | "belt_slack" | string;
   text: string;
   freq_hz?: number;
   label?: string;
-  amplitude_share_pct?: number;
-  separation_pct?: number;
+  share?: number;
+  position?: string;
 }
 
 export type KalicoUsableAccelLimit = "rounding" | "ringing" | "anchor" | "drive";
+export type KalicoExpectedSetBy = "whole_chain" | "fine_detail" | "drive";
 
-export interface KalicoUsableAccelNoMap {
-  gain_predicted: number;
-  gain_expected: number;
+/** Fine-detail figure: interpolated from Kalico's tables, or Kalico's path check run on this machine. */
+export interface KalicoFineDetail {
+  gain: number;
+  method: "interpolated" | "path_check";
+  /** Inputs held at the nearest table entry (interpolated only). */
+  held: string[];
+  note: string;
+  corner_gain?: number | null;
+  worst_path?: string | null;
+  holds?: Record<string, number> | null;
+  speed_mm_s?: number;
+}
+
+/** Corner, whole-chain, fine-detail and expected figures of one kernel choice. */
+export interface KalicoUsableAccelFigures {
   usable_accel_predicted_mm_s2: number;
+  gain_predicted: number;
+  usable_accel_whole_chain_mm_s2: number;
+  gain_whole_chain: number;
+  usable_accel_fine_detail_mm_s2: number;
+  gain_fine_detail: number;
   usable_accel_expected_mm_s2: number;
+  gain_expected: number;
+  expected_set_by: KalicoExpectedSetBy;
   best_window_belt_periods: number | null;
   limiting_factor: KalicoUsableAccelLimit;
+  fine_detail: KalicoFineDetail;
+}
+
+export type KalicoUsableAccelNoMap = KalicoUsableAccelFigures;
+
+/** Kalico's two-mode share of a second mode at the nozzle, at one bed position. */
+export interface SecondModeNozzle {
+  verification: string;
+  axis_freq_hz: number;
+  axis_damping_ratio: number;
+  found: boolean;
+  freq_hz: number | null;
+  freq_ratio?: number;
+  label: string | null;
+  source?: string;
+  damping_ratio?: number;
+  /** Share of the nozzle's motion through the second mode (signed; negative = other side of the rocking axis). */
+  share: number;
+  share_of_mode?: number;
+  read_from?: "peak_heights" | "mode";
+  separate_peak?: boolean;
+  shoulder_share?: number | null;
+  /** Second peak height as % of the main one, accelerometer at nozzle height. */
+  peak_height_pct?: {
+    divided: number | null;
+    divided_freq_hz: number | null;
+    not_divided: number | null;
+    not_divided_freq_hz: number | null;
+  };
+  dip_hz?: number | null;
+  strongest?: { freq_hz: number; freq_ratio: number; damping_ratio: number; label: string; share: number } | null;
+  fe_modes_up_to_hz?: number;
+  searched_to_hz?: number;
+  covers_window?: boolean;
+}
+
+/** Axis-frequency shift of a belt tensioned cold (22 C) and run hot. */
+export interface BeltHeatCheck {
+  verification: string;
+  set_temp_c: number;
+  cold_tension_n: number;
+  belt_compliance_share_pct: number;
+  rows: Array<{
+    temp_c: number;
+    model: { tension_n: number; tension_ratio: number; freq_shift_pct: number };
+    pluck_reference: { tension_n: number; tension_ratio: number; freq_shift_pct: number };
+  }>;
+  low_tension: Array<{ tension_ratio: number; tension_n: number; freq_shift_pct: number | null }>;
+  freq_per_tension_exponent: number | null;
+  map_residual_pct: number;
+  cold_map_within_residual_hot: { model: boolean; pluck_reference: boolean };
+  worst_shift_pct: number;
+  note: string;
 }
 
 /** Another mode the toolhead sees when an axis rings, relative to the axis mode. */
@@ -509,6 +582,7 @@ export interface AxisModesAtPosition {
     toolhead_offset_mm: number;
   } | null;
   verdict: { passes: boolean; worst_mode: AxisModeRow | null; rule: string };
+  second_mode_nozzle?: SecondModeNozzle;
 }
 
 /** Modes by bed position and CoreXY gantry racking (simulated, not hardware-verified). */
@@ -534,7 +608,7 @@ export interface AxisModesByPosition {
 }
 
 /** Usable acceleration of Kalico's belt-stretch compensation on one axis (simulated, not hardware-verified). */
-export interface KalicoUsableAccelAxis {
+export interface KalicoUsableAccelAxis extends KalicoUsableAccelFigures {
   axis: "X" | "Y";
   verification: string;
   belt_freq_hz: number;
@@ -554,26 +628,14 @@ export interface KalicoUsableAccelAxis {
   map_residual_spread_pct: number | null;
   freq_error_pct: number;
   large_deflection_shift_pct: number | null;
-  usable_accel_predicted_mm_s2: number;
-  usable_accel_expected_mm_s2: number;
-  gain_predicted: number;
-  gain_expected: number;
-  best_window_belt_periods: number | null;
   window_mode: "auto" | "fixed";
-  limiting_factor: KalicoUsableAccelLimit;
   motor_accel_factor: number;
   no_map: KalicoUsableAccelNoMap;
   /** The same figures at Kalico's ±12.3% bed spread. */
-  kalico_default_spread: {
+  kalico_default_spread: KalicoUsableAccelFigures & {
     bed_spread_pct: number;
     freq_error_pct: number;
     large_deflection_shift_pct: number | null;
-    usable_accel_predicted_mm_s2: number;
-    usable_accel_expected_mm_s2: number;
-    gain_predicted: number;
-    gain_expected: number;
-    best_window_belt_periods: number | null;
-    limiting_factor: KalicoUsableAccelLimit;
     motor_accel_factor: number;
     no_map: KalicoUsableAccelNoMap;
   };
@@ -595,15 +657,26 @@ export interface KalicoUsableAccelAxis {
     by_position: Record<string, { passes: boolean; worst_mode: AxisModeRow | null }>;
     rule: string;
   };
+  /** The second mode that sets the fine-detail figure (largest share over the bed positions). */
+  second_mode_fine_detail: {
+    freq_hz: number;
+    freq_ratio: number;
+    share: number;
+    damping_ratio: number;
+    label: string;
+    basis: "nearest" | "strongest";
+    position: string;
+  } | null;
   single_mode_drive_follows: {
     usable_accel_predicted_mm_s2: number;
-    usable_accel_expected_mm_s2: number;
+    usable_accel_whole_chain_mm_s2: number;
     gain_predicted: number;
-    gain_expected: number;
+    gain_whole_chain: number;
     best_window_belt_periods: number | null;
     limiting_factor: KalicoUsableAccelLimit;
     motor_accel_factor: number;
   };
+  belt_heat?: BeltHeatCheck | null;
   flags: KalicoUsableAccelFlag[];
 }
 
@@ -613,6 +686,8 @@ export interface KalicoUsableAccelReport {
   inputs: Record<string, unknown>;
   drive_follows_command: boolean;
   whole_chain_gain_share: number;
+  basis?: string;
+  fine_detail_method?: "interpolated" | "path_check";
   x: KalicoUsableAccelAxis | null;
   y: KalicoUsableAccelAxis | null;
 }

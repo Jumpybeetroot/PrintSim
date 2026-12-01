@@ -126,6 +126,7 @@ brackets, and what the composite score and Pareto objectives actually measure.
 | B-24 | High | shaper / FOC | Kalico / FOC feature model 3.8-5.1x more optimistic than Kalico's own simulator: flatness smoother scored on the toolhead bell, notch carved from the PSD, unbuilt features unbounded (**Fixed 2026-11-30**) | REPRODUCED |
 | B-25 | Med | damping / belts | Drive-peak damping does not fall with belt tension; measured peaks on ~9 N builds are up to 2.8x wider (1.9x after the joint / belt-cord calibration) (**Open; comparison added and level calibrated 2026-11-30**) | REPRODUCED |
 | B-26 | Med | modal / belts | Y-axis gaps behind usable acceleration: modes at one position, no beam-yaw mode, second-mode amplitude from the wrong reference, A/B mismatch missing from the workspace map, no large-deflection check (**Fixed 2026-11-30**) | REPRODUCED |
+| B-27 | Med | modal / belts | Usable acceleration scored on corners only: no fine-detail check, no second-mode share at the nozzle, no heat check of a belt tensioned cold (**Fixed 2026-11-30**) | REPRODUCED |
 | C-01 | High | scoring | "Deflection under acceleration" is mostly gravity sag | REPRODUCED |
 | C-02 | High | scoring | Composite score rises when the machine is derated | REPRODUCED |
 | C-03 | Med | bed | Flatness and sag include rigid tilt and mount settlement | REVIEWER-RUN |
@@ -1071,6 +1072,36 @@ brackets, and what the composite score and Pareto objectives actually measure.
 
 ## 5. Group C — scoring and optimizer
 
+
+### B-27 — Usable acceleration scored on corners only (**Fixed 2026-11-30**)
+- **Evidence:** REPRODUCED. Kalico's fine-detail check (`sim_awd_corexy.py --paths`) holds less than the
+  calibrator's corner rule and its whole-chain run: nothing without a belt-frequency map, 1.38-1.50x at
+  ±5%, 2.12x at ±3% on Monolith-class Y (±12.3% bed), against 1.9-2.0x and 2.5x on corners. PrintSim
+  reported only the corner and whole-chain figures (#41 labelled them an upper estimate). Kalico also
+  replaced its 35% / 15% second-mode amplitude test by a two-mode model in which the second mode's share
+  of the nozzle's motion sets the loss, and asked how a belt tensioned cold moves when hot.
+- **Fix:** see [`physics/02_modal_adjoint_shaper.md` §4.3.1](physics/02_modal_adjoint_shaper.md).
+  - `fea/kalico_fine_detail.py`: the `--paths` check reimplemented (path errors equal Kalico's to
+    1e-12 µm, cross-check test), Kalico's published tables interpolated on the default path, the check
+    itself on request (`printsim evaluate --fine-detail`, MCP `check_kalico_fine_detail`). Expected =
+    min(whole chain, fine detail), `expected_set_by`.
+  - `fea/kalico_second_mode.py`: Kalico's two-mode share functions reimplemented (cross-check test);
+    each FE mode's participation in the nozzle's motion (`ModeShape.nozzle_participation_xy`) and the
+    racking mode's from its residue ratio; the share read from the two peak heights of the nozzle
+    response at bed centre and both X edges, with the predicted second-peak height (divided and not
+    divided by frequency). It lowers the fine-detail figure; the earlier amplitude rule is reported only.
+  - `belt_heat_check`: axis-frequency shift of a belt tensioned at 22 °C and run at 60 / 85 °C, from
+    PrintSim's thermal tension model and from a community pluck measurement's tension ratios.
+- **Effect:** Monolith AWD Y at ±12.3%: expected 45,600 (±5%) and 53,200 (±3%) mm/s² from 30,400, set by
+  fine detail (corner 56,400 / 72,900); 2WD 24,100 and 32,200 from 16,100. Kalico's tables reproduced
+  within their ranges on the AWD preset (one 2WD entry, 50% share without a map, 1.0 against 0.62-0.88).
+  Y second mode at the nozzle 3-8%; X 18-19% (206 Hz) and 52-58% (256 Hz, X edges). Heat: Y +0.49% /
+  +0.65% at 60 / 85 °C (pluck ratios +0.60% / +0.76%); a cold map stays within ±3%. PrintSim's tension
+  rise is 30-37% smaller than the pluck measurement's. Stock numbers unchanged.
+- **Open:** the path check has an ideal motor and one belt mode (plus at most one second mode); the
+  share's inertial load is the toolhead's, not the beam's; the drive's rotor-belt and A/B-mismatch modes
+  carry no sign and are not candidates; the FE mode list stops below 2.2x on X; the belt teeth do not
+  soften with temperature; the pluck reference is one uncontrolled measurement on an unknown belt.
 ### C-01 — "Deflection under acceleration" is mostly static gravity sag
 - **Where:** `src/printsim/engine/evaluator.py:154`
   `defl_pen = min(45.0, static_fea.combined_max_deflection_um * 0.65)`; diagnostic at `:165-169`

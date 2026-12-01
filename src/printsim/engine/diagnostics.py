@@ -380,15 +380,21 @@ class PrinterDiagnosis:
                 continue
             window = ax.get("best_window_belt_periods")
             flags = f", {'/'.join(ax['flags'])}" if ax.get("flags") else ""
+            share = ax.get("second_mode_share")
+            second = f", 2nd mode {100 * abs(share):.0f}% at {ax['second_mode_freq_hz']:.0f} Hz" if share else ""
             usable_parts.append(
-                f"{key.upper()} {ax['usable_accel_predicted_mm_s2']:.0f} / {ax['usable_accel_expected_mm_s2']:.0f} "
-                f"({ax['gain_expected']:.2f}x, window {'-' if window is None else f'{window:.2f}'}, "
-                f"{ax['limiting_factor']}{flags})"
+                f"{key.upper()} {ax['usable_accel_predicted_mm_s2']:.0f} / {ax['usable_accel_whole_chain_mm_s2']:.0f} / "
+                f"{ax['usable_accel_fine_detail_mm_s2']:.0f} -> {ax['usable_accel_expected_mm_s2']:.0f} "
+                f"({ax['gain_expected']:.2f}x, set by {ax['expected_set_by'].replace('_', ' ')}, window "
+                f"{'-' if window is None else f'{window:.2f}'}{second}{flags})"
             )
         if usable_parts:
+            method = "path check" if any(
+                (usable.get(k) or {}).get("fine_detail_method") == "path_check" for k in ("x", "y")
+            ) else "interpolated"
             lines.append(
-                "- Kalico stretch comp, corner predicted / expected mm/s² (upper estimate; simulated, not hardware-verified): "
-                + " | ".join(usable_parts)
+                "- Kalico stretch comp, corner / whole chain / fine detail -> expected mm/s² (fine detail "
+                f"{method}; simulated, not hardware-verified): " + " | ".join(usable_parts)
             )
         if self.virtual_print is not None:
             vp = self.virtual_print
@@ -567,6 +573,8 @@ _COMPARE_METRIC_DEFS: tuple[tuple[str, str, str, int], ...] = (
     ("kalico_usable_accel_x_expected_mm_s2", "Kalico Usable Accel X, expected (sim)", "mm/s²", 0),
     ("kalico_usable_accel_y_predicted_mm_s2", "Kalico Usable Accel Y, predicted (sim)", "mm/s²", 0),
     ("kalico_usable_accel_y_expected_mm_s2", "Kalico Usable Accel Y, expected (sim)", "mm/s²", 0),
+    ("kalico_usable_accel_x_fine_detail_mm_s2", "Kalico Usable Accel X, fine detail (sim)", "mm/s²", 0),
+    ("kalico_usable_accel_y_fine_detail_mm_s2", "Kalico Usable Accel Y, fine detail (sim)", "mm/s²", 0),
 )
 
 
@@ -581,6 +589,8 @@ def _diag_compare_values(diag: PrinterDiagnosis) -> dict[str, float]:
         "kalico_usable_accel_x_expected_mm_s2": _usable_value(diag, "x", "usable_accel_expected_mm_s2"),
         "kalico_usable_accel_y_predicted_mm_s2": _usable_value(diag, "y", "usable_accel_predicted_mm_s2"),
         "kalico_usable_accel_y_expected_mm_s2": _usable_value(diag, "y", "usable_accel_expected_mm_s2"),
+        "kalico_usable_accel_x_fine_detail_mm_s2": _usable_value(diag, "x", "usable_accel_fine_detail_mm_s2"),
+        "kalico_usable_accel_y_fine_detail_mm_s2": _usable_value(diag, "y", "usable_accel_fine_detail_mm_s2"),
         "overall_score": float(diag.overall_score),
         "fundamental_freq_hz": float(diag.fundamental_freq_hz),
         "shaper_x_hz": float(diag.shaper_x["freq_hz"]),

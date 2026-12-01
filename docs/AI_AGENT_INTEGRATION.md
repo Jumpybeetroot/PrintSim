@@ -77,7 +77,7 @@ Add to `~/.gemini/settings.json`:
 
 ---
 
-## 2. MCP Tool Reference (16 of 23 Tools Documented)
+## 2. MCP Tool Reference (17 of 24 Tools Documented)
 
 | # | Tool Name | Key Inputs | When to Use |
 | :--- | :--- | :--- | :--- |
@@ -97,6 +97,7 @@ Add to `~/.gemini/settings.json`:
 | 14 | `run_signoff_verification` | `yaml_text`, `filament_id?`, `deep_mesh_n?`, `deep_bed_mesh_n?`, `workspace_grid_n?`, `include_z_extremes?` | Final check before recommending a design: fine-mesh convergence, real multi-position workspace FEA (worst-case resonance and safe accel with their positions), 90% parametric uncertainty bands with ranked drivers (lumped stiffness + toolhead mass; a lower bound on total error), and five pass/caution/fail readiness gates. Returns `verdict`, `checks`, `workspace_fea`, `uncertainty`; see `docs/PHYSICS_AND_MATH.md` § Sign-Off Verification for the gate limits. |
 | 15 | `shaper_zv_readiness` | `csv_text`, `axis?`, `shaper_firmware?`, `shaper_ei_defs?`, `scv_mm_s?`, `max_smoothing_mm?` | Read one axis's resonances CSV (or raw ADXL log) the way SHAPER_CALIBRATE does. Returns the shaper that firmware recommends and `zv_readiness`: what stands between the graph and ZV (each peak's share of ZV's leftover vibration, whether ZV wins without it, main-peak width against ZV's limit) and ordered causes and fixes. |
 | 16 | `calibrate_adxl_csv` | `yaml_spec`, `axis_x_csv?`, `axis_y_csv?`, `max_freq_hz?`, `fit_parameters?` | Compare measured resonances CSVs (or raw ADXL logs) with the simulated graphs: peak, damping ratio, overlay correlation, both shaper picks, `zv_readiness`, and root-cause diagnostics. With `fit_parameters=true` it also fits belt tension and the rail/corner knobs and returns `fitted_spec`. The measured side is read the way SHAPER_CALIBRATE reads it (see below). |
+| 17 | `check_kalico_fine_detail` | `yaml_text`, `speed_mm_s?` | Run Kalico's fine-detail path check (reimplemented `sim_awd_corexy.py --paths`) on a printer for the usable-acceleration figures of belt-stretch compensation instead of the interpolated tables: per axis stock, corner, whole-chain, fine-detail and expected usable acceleration (with what sets it), at PrintSim's own bed spread and Kalico's ±12.3%, with and without the map, and the second mode's share at the nozzle by bed position. About half a minute. Simulated, not hardware-verified. |
 
 ---
 
@@ -287,23 +288,33 @@ machine can run.
 **Usable acceleration with belt-stretch compensation** ([§4.3.1](physics/02_modal_adjoint_shaper.md)).
 `printsim evaluate --json`, `/api/simulate` and `evaluate_printer_yaml` return `kalico_usable_accel`
 (`summary.kalico_usable_accel` on the MCP tool; `kalico_usable_accel` per candidate in
-`mutate_and_compare_printer`): per axis `stock_max_accel_mm_s2`, `usable_accel_predicted_mm_s2`,
-`usable_accel_expected_mm_s2`, `gain_*`, `best_window_belt_periods`, `limiting_factor` (`rounding`,
+`mutate_and_compare_printer`): per axis `stock_max_accel_mm_s2`, `usable_accel_predicted_mm_s2`
+(Kalico's corner rule, an upper estimate), `usable_accel_whole_chain_mm_s2` (0.85 of its gain),
+`usable_accel_fine_detail_mm_s2` (Kalico's fine-detail path check; `fine_detail.method` says
+`interpolated` from Kalico's tables or `path_check` run on this machine, `fine_detail.held` which
+inputs were outside the tables), `usable_accel_expected_mm_s2` (the smaller of whole chain and fine
+detail, `expected_set_by`), `gain_*`, `best_window_belt_periods`, `limiting_factor` (`rounding`,
 `ringing`, `anchor`, `drive`), `motor_accel_factor`, `bed_spread_pct`, `freq_error_pct`,
-`large_deflection`, `second_mode` (by bed position), `kalico_default_spread` (the same at ±12.3%),
+`large_deflection`, `second_mode_fine_detail` (the second mode whose share of the nozzle's motion sets
+the fine-detail figure: frequency, ratio, share, position), `belt_heat` (axis-frequency shift of a belt
+tensioned at 22 °C and run at 60 / 85 °C, PrintSim's tension model and a community pluck measurement,
+shift at low tension, whether a cold map stays within its residual hot), `second_mode` (Kalico's
+earlier amplitude rule, reported only), `kalico_default_spread` (the same at ±12.3%), `no_map`,
 `single_mode_drive_follows` and `flags`; every block carries `verification: "simulated, not
-hardware-verified"`. `printsim diagnose --json` has the compact form, `printsim compare` four metric
-rows (`kalico_usable_accel_{x,y}_{predicted,expected}_mm_s2`). `axis_modes_by_position` lists, per axis
-at bed centre and both X edges, the other modes within 50% of the axis mode with their peak toolhead
-acceleration relative to it, the second-mode verdict, and (CoreXY) the gantry racking mode over the
+hardware-verified"`. `printsim diagnose --json` has the compact form, `printsim compare` six metric
+rows (`kalico_usable_accel_{x,y}_{predicted,expected,fine_detail}_mm_s2`). `axis_modes_by_position`
+lists, per axis at bed centre and both X edges, the other modes within 50% of the axis mode with their
+peak toolhead acceleration relative to it, the earlier verdict, `second_mode_nozzle` (Kalico's two-mode
+share at the nozzle of the nearest axis-excited mode above the belt mode within 2.2x, read from the two
+peak heights, with the predicted second-peak height in a resonance graph divided and not divided by
+frequency, for an accelerometer at nozzle height) and (CoreXY) the gantry racking mode over the
 workspace grid. Only the advanced analysis computes them (`include_advanced_analysis=False` returns
-`null`). Quote "predicted" and "expected" together, and say they are simulated. Both are **corner
-figures and an upper estimate** (`basis: "corner"`): Kalico's fine-detail check holds less, so
-say that stretch compensation gives nothing without a belt-frequency map, about 1.4-1.5x with one
-good to ±5%, about 2x at ±3%, and that a second peak carrying 30% or more of the nozzle's motion caps
-it at about 1.5-1.9x. The second-mode verdict is Kalico's earlier amplitude rule (another mode within
-35% ringing above 15%); Kalico now judges by the mode's share of the nozzle's motion, so a pass is
-not a clean bill of health.
+`null`). The fine-detail figure is interpolated unless asked for: `printsim evaluate --fine-detail
+[--fine-detail-speed 300]` or the MCP tool `check_kalico_fine_detail` (`yaml_text`, `speed_mm_s?`,
+about half a minute) run the check. Quote "expected" with what sets it, and say it is simulated.
+Safe wording: stretch compensation gives nothing without a belt-frequency map, about 1.4-1.5x with one
+good to ±5%, about 2x at ±3%, and a second peak carrying 30% or more of the nozzle's motion caps it at
+about 1.5-1.9x.
 
 | Field | Values | Effect |
 | :--- | :--- | :--- |
