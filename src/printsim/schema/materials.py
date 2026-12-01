@@ -7,6 +7,78 @@ import math
 from pydantic import BaseModel, Field
 
 
+class SandwichPanelSection(BaseModel):
+    """Thin-face sandwich panel: two equal metal skins bonded to a soft core (SI, per metre width).
+
+    Follows Allen (1969) thin-face sandwich theory: the skins carry all in-plane load and the
+    bending moment as a couple, the core carries only transverse shear (antiplane core). Every
+    method takes the total panel thickness ``t`` so one section serves every sheet thickness.
+    """
+
+    skin_thickness_m: float = Field(..., gt=0, description="Thickness of each skin (m)")
+    skin_modulus_pa: float = Field(..., gt=0, description="Skin Young's modulus (Pa)")
+    skin_poisson_ratio: float = Field(0.33, gt=0, lt=0.5, description="Skin Poisson's ratio")
+    skin_density_kg_m3: float = Field(..., gt=0, description="Skin density (kg/m^3)")
+    skin_yield_strength_pa: float = Field(..., gt=0, description="Skin 0.2 % proof stress (Pa)")
+    core_shear_modulus_pa: float = Field(..., gt=0, description="Core transverse shear modulus (Pa)")
+    core_density_kg_m3: float = Field(..., gt=0, description="Core density (kg/m^3)")
+    core_thermal_conductivity_w_mk: float = Field(..., gt=0, description="Core conductivity (W/m·K)")
+    reference_thickness_m: float = Field(
+        0.003, gt=0, description="Panel thickness the homogenised MaterialSpec values describe (m)"
+    )
+
+    def skin_t_m(self, thickness_m: float) -> float:
+        """Skin thickness, capped at a quarter of very thin panels so a core always remains."""
+        return min(self.skin_thickness_m, 0.25 * max(float(thickness_m), 1e-4))
+
+    def core_thickness_m(self, thickness_m: float) -> float:
+        return max(float(thickness_m) - 2.0 * self.skin_t_m(thickness_m), 0.0)
+
+    def face_distance_m(self, thickness_m: float) -> float:
+        """Distance between the skin mid-planes, d = t - t_s."""
+        return float(thickness_m) - self.skin_t_m(thickness_m)
+
+    @property
+    def skin_shear_modulus_pa(self) -> float:
+        return self.skin_modulus_pa / (2.0 * (1.0 + self.skin_poisson_ratio))
+
+    def membrane_stiffness_n_m(self, thickness_m: float) -> float:
+        """In-plane extensional stiffness E_s * 2 t_s (N/m); the soft core is neglected."""
+        return self.skin_modulus_pa * 2.0 * self.skin_t_m(thickness_m)
+
+    def in_plane_shear_stiffness_n_m(self, thickness_m: float) -> float:
+        """In-plane shear stiffness G_s * 2 t_s (N/m)."""
+        return self.skin_shear_modulus_pa * 2.0 * self.skin_t_m(thickness_m)
+
+    def bending_rigidity_nm(self, thickness_m: float) -> float:
+        """Plate flexural rigidity D = E_s / (1 - nu^2) * (t_s d^2 / 2 + t_s^3 / 6) (N·m)."""
+        ts = self.skin_t_m(thickness_m)
+        d = self.face_distance_m(thickness_m)
+        return (self.skin_modulus_pa / (1.0 - self.skin_poisson_ratio**2)) * (
+            0.5 * ts * d * d + ts**3 / 6.0
+        )
+
+    def transverse_shear_stiffness_n_m(self, thickness_m: float) -> float:
+        """Allen core shear stiffness S = G_c d^2 / t_c (N/m)."""
+        t_c = self.core_thickness_m(thickness_m)
+        d = self.face_distance_m(thickness_m)
+        return self.core_shear_modulus_pa * d * d / max(t_c, 1e-5)
+
+    def areal_mass_kg_m2(self, thickness_m: float) -> float:
+        return (
+            self.skin_density_kg_m3 * 2.0 * self.skin_t_m(thickness_m)
+            + self.core_density_kg_m3 * self.core_thickness_m(thickness_m)
+        )
+
+    def thermal_resistance_m2k_w(self, thickness_m: float) -> float:
+        """Through-thickness conduction resistance t_c / k_c (m^2·K/W); metal skins add < 0.1 %."""
+        return self.core_thickness_m(thickness_m) / self.core_thermal_conductivity_w_mk
+
+    def equivalent_flexural_modulus_pa(self, thickness_m: float) -> float:
+        """Bending-equivalent homogeneous modulus 12 D / t^3, the data-sheet convention (Pa)."""
+        return 12.0 * self.bending_rigidity_nm(thickness_m) / float(thickness_m) ** 3
+
+
 class MaterialSpec(BaseModel):
     """Isotropic / effective orthotropic structural and thermal material properties."""
 
@@ -70,6 +142,14 @@ class MaterialSpec(BaseModel):
         ge=0.0,
         le=15.0,
         description="Typical residual internal micro-porosity (%)",
+    )
+    sandwich: SandwichPanelSection | None = Field(
+        None,
+        description=(
+            "Skin/core section for composite panels. When set, panel solvers take membrane, bending, "
+            "core shear, areal mass and conduction from it at the actual sheet thickness, and the "
+            "homogenised fields above describe a panel of sandwich.reference_thickness_m"
+        ),
     )
 
     @property
@@ -702,20 +782,42 @@ MATERIAL_CATALOG: dict[str, MaterialSpec] = {
         cost_per_kg_usd=19.0,
         color_hex="#7dd3fc",
     ),
+    # 3A Composites DIBOND product guide (EN), Technical Data Sheet, printed p. 7 (PrintDB
+    # materials/acm-dibond-panel). The panel solvers use the sandwich section at the real sheet
+    # thickness; the homogenised fields describe the default 3 mm sheet: membrane E = 70 GPa *
+    # 0.6 / 3 = 14 GPa (skins only), in-plane G = 26.3 GPa * 0.6 / 3, density = 3.8 kg/m2 / 3 mm,
+    # k = 3 mm / R 0.0080 m2K/W, damping = loss factor 0.0057 / 2, yield = skin Rp0.2 lower bound.
+    # The section reproduces the sheet's E*I (read as plate rigidity D with nu ~ 1/3), weight and
+    # thermal resistance at 2 / 3 / 4 / 6 mm (tests/test_acm_sandwich_section.py).
     "acm_dibond": MaterialSpec(
         id="acm_dibond",
         name="ACM / Dibond (Aluminum Composite Panel)",
-        youngs_modulus_pa=22.0e9,
+        youngs_modulus_pa=14.0e9,
         poisson_ratio=0.33,
-        shear_modulus_pa=8.2e9,
-        density_kg_m3=1350.0,
-        yield_strength_pa=85e6,
-        thermal_conductivity_w_mk=1.2,
+        shear_modulus_pa=5.26e9,
+        density_kg_m3=1270.0,
+        yield_strength_pa=110e6,
+        thermal_conductivity_w_mk=0.375,
         specific_heat_j_kgk=1100.0,
         thermal_expansion_1_k=24e-6,
-        damping_ratio=0.032,
+        damping_ratio=0.00285,
         cost_per_kg_usd=24.0,
         color_hex="#475569",
+        sandwich=SandwichPanelSection(
+            skin_thickness_m=0.3e-3,
+            skin_modulus_pa=70.0e9,
+            skin_poisson_ratio=0.33,
+            skin_density_kg_m3=2700.0,
+            skin_yield_strength_pa=110e6,
+            # LDPE core shear modulus: not on the data sheet (assumed; it only sets the small
+            # Timoshenko core-shear knockdown, < 1 % on D for 0.4 m bays).
+            core_shear_modulus_pa=0.17e9,
+            # Best fit to the sheet's 2.9 / 3.8 / 4.7 / 6.6 kg/m2 is 916 kg/m3 (sheet: LDPE 0.9 g/cm3).
+            core_density_kg_m3=920.0,
+            # t_c / R gives 0.298 / 0.300 / 0.301 / 0.300 W/mK at 2 / 3 / 4 / 6 mm.
+            core_thermal_conductivity_w_mk=0.30,
+            reference_thickness_m=0.003,
+        ),
     ),
     "aluminum_5052_sheet": MaterialSpec(
         id="aluminum_5052_sheet",

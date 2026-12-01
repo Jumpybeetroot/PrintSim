@@ -2280,6 +2280,16 @@ def shaper_benchmark_cmd(
             f"Controlled A/B Sweeps: {sw_dir}/{sw_eval} direction match | "
             f"Ratio MAPE: [bold]{sw_mape}%[/bold]"
         )
+    s_damp = rep["summary"].get("damping") or {}
+    if s_damp.get("axes_evaluated"):
+        m_lo, m_hi = s_damp["measured_range"]
+        p_lo, p_hi = s_damp["predicted_range"]
+        summary_lines.append(
+            f"Damping ratio, shown not gated ({s_damp['machines_evaluated']} machines, "
+            f"{s_damp['axes_evaluated']} axes): MAPE {s_damp['mape_pct']}% | bias "
+            f"{s_damp['mean_signed_error_pct']:+.1f}% | measured {m_lo:.3f}-{m_hi:.3f} vs predicted "
+            f"{p_lo:.3f}-{p_hi:.3f}"
+        )
     if save is not None:
         summary_lines.append(f"Saved snapshot: [dim]{save}[/dim]")
 
@@ -2320,6 +2330,37 @@ def shaper_benchmark_cmd(
             _fmt_err(r["y_error_pct"]),
         )
     console.print(tbl)
+
+    damp_rows = [
+        r for r in rep["machines"] if any(r.get(f"{ax}_damping_error_pct") is not None for ax in ("x", "y"))
+    ]
+    if damp_rows:
+        ztbl = Table(
+            title="Damping Ratio (predicted read the way each row was measured; shown, not gated)",
+            show_header=True,
+            header_style="bold cyan",
+        )
+        ztbl.add_column("Machine")
+        ztbl.add_column("Read as")
+        for ax in ("X", "Y"):
+            ztbl.add_column(f"Meas {ax}", justify="right")
+            ztbl.add_column(f"Pred {ax}", justify="right")
+            ztbl.add_column(f"{ax} Err", justify="right")
+
+        def _z(v: float | None) -> str:
+            return f"{v:.3f}" if v is not None else "-"
+
+        for r in damp_rows:
+            cells: list[str] = []
+            for ax in ("x", "y"):
+                cells += [
+                    _z(r.get(f"measured_{ax}_damping_ratio")),
+                    _z(r.get(f"predicted_{ax}_damping_ratio")),
+                    _fmt_err(r.get(f"{ax}_damping_error_pct")),
+                ]
+            est = r.get("x_damping_estimator") or r.get("y_damping_estimator") or "-"
+            ztbl.add_row(str(r["name"]), str(est), *cells)
+        console.print(ztbl)
 
     if rep["controlled_sweeps"]:
         stbl = Table(title="Controlled Same-Machine A/B Sweeps", show_header=True, header_style="bold cyan")

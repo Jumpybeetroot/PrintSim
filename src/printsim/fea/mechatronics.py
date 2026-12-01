@@ -29,6 +29,7 @@ from printsim.fea.kalico_features import IMU_ACTIVE_DAMPING_DELTA_ZETA, PIN_ROTO
 from printsim.fea.klipper_shaper import (
     compute_vfa_forcing_harmonics,
     get_shaper_pulses,
+    resolve_shaper_ei_defs,
 )
 from printsim.kinematics.solvers import (
     compute_bracket_stiffness_n_per_m,
@@ -1157,7 +1158,12 @@ def compute_vfa_speed_sweep(
     pulses = (
         get_shaper_pulses("NONE", max(f_sh, 8.0))
         if sh_used == "NONE"
-        else get_shaper_pulses(sh_used, max(f_sh, 8.0), damping_ratio=float(np.clip(z_sh, 0.02, 0.25)))
+        else get_shaper_pulses(
+            sh_used,
+            max(f_sh, 8.0),
+            damping_ratio=float(np.clip(z_sh, 0.02, 0.25)),
+            ei_defs=resolve_shaper_ei_defs(spec.kinematics.shaper_ei_defs, spec.kinematics.shaper_firmware),
+        )
     )
 
     v_lo = max(float(speed_min_mm_s), 10.0)

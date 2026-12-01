@@ -98,6 +98,24 @@ def test_printdb_hydrated_catalogs_when_available() -> None:
     assert al.youngs_modulus_pa == pytest.approx(68.9e9)
     assert al.yield_strength_pa == pytest.approx(276.0e6)
     assert MATERIAL_CATALOG["ppa_cf_printed"].youngs_modulus_pa == pytest.approx(10.8e9)
+    # ACM / Dibond: the PrintDB record carries the 3 mm homogenised values of PrintSim's sandwich section
+    acm = MATERIAL_CATALOG["acm_dibond"]
+    acm_sec = acm.sandwich
+    assert acm_sec is not None
+    t_ref = acm_sec.reference_thickness_m
+    assert acm.youngs_modulus_pa == pytest.approx(acm_sec.membrane_stiffness_n_m(t_ref) / t_ref, rel=1e-6)
+    assert acm.density_kg_m3 == pytest.approx(1270.0)
+    assert acm.yield_strength_pa == pytest.approx(acm_sec.skin_yield_strength_pa)
+    assert acm.thermal_conductivity_w_mk == pytest.approx(
+        t_ref / acm_sec.thermal_resistance_m2k_w(t_ref), rel=1e-6
+    )
+    acm_si = get_record_specs("materials/acm-dibond-panel", si=True)
+    assert acm_si is not None
+    assert acm_si["flexural_modulus_pa"] == pytest.approx(
+        acm_sec.equivalent_flexural_modulus_pa(t_ref), rel=0.01
+    )
+    assert acm_si["shear_modulus_pa"] == pytest.approx(acm.effective_shear_modulus_pa, rel=1e-3)
+    assert acm_si["damping_ratio"] == pytest.approx(acm.damping_ratio)
     assert PROFILE_CATALOG["cf_tube_20x20_carbonara"].area_m2 == pytest.approx(1.257e-4, rel=1e-2)
     assert FILAMENT_CATALOG["pla"].density_kg_m3 == pytest.approx(1240.0)
     assert FILAMENT_CATALOG["abs"].density_kg_m3 == pytest.approx(1040.0)
