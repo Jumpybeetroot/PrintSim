@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from _timing import time_budget
 from printsim.engine import evaluate_printer
 from printsim.fea import (
     SHAPER_NAMES,
@@ -192,7 +193,5 @@ def test_evaluate_printer_shaper_graphs_schema_and_speed() -> None:
     calibrate_axis_shapers("X", 95.7, secondary_modes=[(209.5, 0.8)], scv=8.0)
     calibrate_axis_shapers("Y", 123.2, secondary_modes=[(180.0, 0.4)], scv=8.0)
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    import os
-
-    budget_ms = 350.0 if os.environ.get("CI") else 60.0
+    budget_ms = time_budget(60.0, 350.0)
     assert elapsed_ms < budget_ms, f"Calibration took {elapsed_ms:.2f} ms (budget < {budget_ms:.0f} ms)"

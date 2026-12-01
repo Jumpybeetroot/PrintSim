@@ -9,6 +9,7 @@ import time
 
 import pytest
 
+from _timing import time_budget
 from printsim.engine.evaluator import compute_weight_shaper_gains, evaluate_printer
 from printsim.schema import PrinterSpec
 
@@ -231,9 +232,7 @@ def test_evaluate_printer_runtime_stays_fast(preset_name: str) -> None:
     report = evaluate_printer(spec)
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     assert report.weight_shaper_gains is not None
-    import os
-
-    budget_ms = 2500.0 if os.environ.get("CI") else 500.0
+    budget_ms = time_budget(500.0, 2500.0)
     assert elapsed_ms < budget_ms
 
 
