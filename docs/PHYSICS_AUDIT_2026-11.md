@@ -124,7 +124,8 @@ brackets, and what the composite score and Pareto objectives actually measure.
 | B-22 | Low | builder | Moving-mass bookkeeping (bedslinger, delta) | REASONED |
 | B-23 | Med | belts | Pulley-wrap bending transition compliance 3x high, counted at the clamp, one averaged radius (**Fixed 2026-11-29**) | REPRODUCED |
 | B-24 | High | shaper / FOC | Kalico / FOC feature model 3.8-5.1x more optimistic than Kalico's own simulator: flatness smoother scored on the toolhead bell, notch carved from the PSD, unbuilt features unbounded (**Fixed 2026-11-30**) | REPRODUCED |
-| B-25 | Med | modal / belts | Y-axis gaps behind usable acceleration: modes at one position, no beam-yaw mode, second-mode amplitude from the wrong reference, A/B mismatch missing from the workspace map, no large-deflection check (**Fixed 2026-11-30**) | REPRODUCED |
+| B-25 | Med | damping / belts | Drive-peak damping does not fall with belt tension; measured peaks on ~9 N builds are up to 2.8x wider (**Open; comparison added 2026-11-30**) | REPRODUCED |
+| B-26 | Med | modal / belts | Y-axis gaps behind usable acceleration: modes at one position, no beam-yaw mode, second-mode amplitude from the wrong reference, A/B mismatch missing from the workspace map, no large-deflection check (**Fixed 2026-11-30**) | REPRODUCED |
 | C-01 | High | scoring | "Deflection under acceleration" is mostly gravity sag | REPRODUCED |
 | C-02 | High | scoring | Composite score rises when the machine is derated | REPRODUCED |
 | C-03 | Med | bed | Flatness and sag include rigid tilt and mount settlement | REVIEWER-RUN |
@@ -831,7 +832,10 @@ brackets, and what the composite score and Pareto objectives actually measure.
   so the `klipper` rule's closed-form fits were 4.4 / 12.1 / 17.1 Hz off Klipper's own code. They now
   follow `kinematics.shaper_ei_defs` (`auto`: polynomials under `klipper` and `kalico`, closed forms
   under `klipper_legacy`). Checked against four Klipper builds and two Kalico builds: every EI-family
-  fit within PrintSim's 0.25 Hz grid, and exact with `max_smoothing`.
+  fit within PrintSim's 0.25 Hz grid, and exact with `max_smoothing`. The code that simulates the
+  chosen shaper then took the same definition: G-code ringing and smoothing, the ballbar, the VFA
+  sweep and the active-damping step response had used the closed forms under every rule
+  (`tests/test_shaper_ei_defs_simulation.py`).
 
 ### B-18 — Synthetic PSD secondary-mode weighting
 - **Where:** `src/printsim/fea/klipper_shaper.py:481-485`
@@ -976,15 +980,49 @@ brackets, and what the composite score and Pareto objectives actually measure.
     `smooth_mzv` 21,000 / 42,500 / 70,000, `smooth_flatness_zvd` 62,500 / 42,500 / 24,500). PrintSim
     states the dependence but has no servo-tracking acceleration limit. (Feedforward on two motors:
     the usable-acceleration figures now model the internal feedforward as a 0.8x penalty and the
-    host table as following the command, B-25.)
+    host table as following the command, B-26.)
   - The notch's in-loop cost (belt-mode damping 0.13 → 0.07, coupled mode about −7%) is not modelled:
     the servo is a fixed impedance (M8).
   - The ±12.3% spread is a constant in the stock path. The usable-acceleration figures take the
-    workspace FRF map's spread by default (B-25).
+    workspace FRF map's spread by default (B-26).
   - `mode_space_torque_ff` (not built) still cuts cross-coupling 35% and ballbar friction 45%
     without a source.
 
-### B-25 — Y-axis gaps behind the usable-acceleration figures (**Fixed 2026-11-30**)
+### B-25 — Drive-peak damping does not fall with belt tension (**Open; comparison added 2026-11-30**)
+- **Evidence:** REPRODUCED. Measured damping ratios are mapped back through the measurement that printed them:
+  Klipper's Kaiser-window Welch PSD, the end of the pulse test, and Shake&Tune's $P_{\max}/\sqrt2$ reader or
+  PrintSim's half-power reader (`fea/psd_damping_reading.py`, checked against a time-domain run of the pulse
+  test). `printsim shaper-benchmark` puts PrintSim's predicted PSD through the same window and test end
+  before reading it (`predicted_damping_as_measured`, summary `damping`: over 21 axes MAPE 37.6 → 28.9 %,
+  bias −35.5 → −24.6 %) and maps both sides back to the resonance (`<..>_damping_ratio_true`).
+- **Found:**
+  - Mapped back, over the 14 Shake&Tune and Achilles X axes the measured mean is 0.075 and PrintSim's
+    0.052; over all 20 invertible axes 0.077 against 0.049.
+  - The stock Voron 2.4 and Trident builds at about 9 N on 6 mm belts are wider on 10 of 11 axes, by up to
+    2.8× (bsmt Y 0.136 against 0.049), worst on Y. Nef (56.7 N) and Tridentbert (17.8 N recorded) match or
+    sit below PrintSim.
+  - PrintSim's drive damping barely moves with tension: 0.057 → 0.045 from 5 to 72 N on richardjm's Y. Every
+    same-machine tension sweep in the evidence falls with tension (LH, CloakedWayne GT3 89 → 200 N, Eddie
+    the Engineer).
+  - The flat `÷ 0.644` correction (the bare-peak table of physics §4.6) overstates a Shake&Tune reading at low frequency: 0.043 at
+    40 Hz means 0.050, not 0.067.
+- **Ruled out:**
+  - the motor term (it correlates negatively with the excess);
+  - rail Coulomb friction (the exact response is narrower than its linearization);
+  - belt slack and the transverse span (the full belt ODE reads 0.068 on bsmt Y);
+  - Klipper's test excitation. 16b4b6b3 moved `accel_per_hz` 75 → 60 and added a sweep, and
+    `coulomb_friction_damping_ratio` still assumes 75 without one, but the two nearly cancel (±0.003 in ζ).
+- **Not done:**
+  - The only measured belt-span damping (automotive belts at 185–309 N: Manin et al. 2003, ζ ≈ 0.016;
+    Ferreira da Silva 2018, ζ 0.0142) is a third of the assumed cord value, and using it costs shaper-type
+    agreement (26 → 23 of 34).
+  - No source measures belt damping against pretension, so no tension law was added. The cord loss factor
+    stays assumed. Details:
+    [`physics/02_modal_adjoint_shaper.md` §4.6](physics/02_modal_adjoint_shaper.md).
+- **Open:** a free-decay measurement of 6 mm and 9 mm GT2 strands at 5–90 N, 30–150 Hz, would give the
+  tension law. The test excitation could also follow the row's firmware (`accel_per_hz` and sweep).
+
+### B-26 — Y-axis gaps behind the usable-acceleration figures (**Fixed 2026-11-30**)
 - **Evidence:** REPRODUCED on `examples/voron_monolith_awd.yaml`.
   - **Modes at one position only.** The mode list was solved at one toolhead position, and the
     workspace FRF map carried one frequency per axis per grid point.
@@ -1188,7 +1226,7 @@ D-01 through D-06 were verified against manufacturer datasheets / DSC / laminate
 | D-05 | `schema/profiles.py:213` | `al_flat_bar_25x5` J = w·t³/3 = 1041.7 mm⁴ | Roark (as `_solid_rect` in the same file) = **910.4 mm⁴** | **DATASHEET-VERIFIED** | 14% high. |
 | D-06 | `thermal/filaments.py:91,111,131` | PETG, ABS, ASA latent heat 32–38 kJ/kg | Amorphous polymers: **≈ 0** (no sharp DSC melting peak) | **DATASHEET-VERIFIED** | ~10% of enthalpy; only affects the heater-power limit, which rarely binds. |
 | D-07 | `schema/printer.py:498` | E3D V6 structural stiffness 45 N/mm | ~300 N/mm from heatbreak-neck beam theory | FROM-MEMORY (Low) | Pinned at the bottom of the hotend stiffness ladder by `tests/test_z_axis_and_toolhead_stiffness.py:45-119,581-582`. |
-| D-08 | `schema/materials.py:408` (ACM/Dibond) | E = 22 GPa | Membrane ~14 GPa, flexural ~55 GPa for 3 mm panels | FROM-MEMORY (Low) | Consider separate membrane and bending moduli. |
+| D-08 | `schema/materials.py` (ACM/Dibond) | **Fixed 2026-11-30:** E = 22 GPa → `SandwichPanelSection` (0.3 mm 70 GPa skins, LDPE core) evaluated at the sheet thickness; 3 mm homogenised E **14 GPa** (membrane), G 5.26 GPa, ρ 1270 kg/m³, yield 110 MPa, k 0.375 W/mK, ζ 0.00285 | 3A Composites DIBOND Technical Data Sheet (printed p. 7): E·I 34.5 / 86.5 / 162 / 384 N·m²/m at 2 / 3 / 4 / 6 mm (plate rigidity D, ν ≈ 1/3), so the 3 mm bending-equivalent modulus is **38.4 GPa** (not ~55); weight 2.9 / 3.8 / 4.7 / 6.6 kg/m², R 0.0047-0.0180 m²K/W, skin Rp0.2 110-175 MPa | **DATASHEET-VERIFIED** | Section reproduces E·I within 0.3 %, weight and R within 1 % (`tests/test_acm_sandwich_section.py`); separate membrane and bending stiffness at every thickness. PrintDB `materials/acm-dibond-panel` holds the same 3 mm values. |
 | D-09 | `schema/profiles.py` T-slot J | J/(Iy+Iz) = 0.06–0.08 | No authoritative figure recalled | Unverified | Fixed by a prior audit and pinned by `test_t1`. Plausible, unverified. |
 | D-10 | `schema/materials.py` `e3_ratio` (printed polymers), `fea/print_structure.py` infill law | **Fixed 2026-11-29:** ABS 0.75 → **0.91**, PET-CF 0.34 → **0.55**, PPA-CF 0.33 → **0.36**, PPS-CF 0.35 kept; infill $\bar\rho^{2}$ → **$0.8\,\bar\rho^{1.7}$** | ISO 527 Z / X-Y moduli: Bambu ABS 1960/2200, PolyLite ABS 2080.9/2246.6, Bambu PET-CF 2160/4730, Fiberon PET-CF17 3558/5481, Bambu PPA-CF 4300/11800, Bambu PPS-CF 2850/8230 MPa; bare gyroid compression: Bean et al. 2022 Table 1 (n = 1.69, C = 0.79 within-test), Bisin et al. 2019 Table 8 (C = 1.00, n = 1.72) | **DATASHEET-VERIFIED** | Ratios now hydrate from PrintDB `z_modulus_ratio`; built-in fallbacks match. PA12-CF (0.32) unchanged: its 6.2 GPa X-Y modulus matches no datasheet (Fiberon PA12-CF10 3311, Bambu PA-CF 4080 MPa), so a datasheet ratio would overstate E_Z. Baked superelements keep the old values until re-baked. Pinned by `tests/test_explicit_joints.py`, `tests/test_printdb_integration.py`. |
 | D-11 | `schema/materials.py` `pa12_cf_printed` (E, `e3_ratio`), `thermal/filaments.py` `pa12_cf` | **Fixed 2026-11-29:** E 6.2 → **3.31 GPa**, E3/E1 0.32 → **0.55** | Fiberon PA12-CF10 TDS V1.1, dry, ISO 527: X-Y 3311.2 ± 134.9, Z 1806.6 ± 145.7 MPa (one specimen series). Cross-checks: Bambu PAHT-CF V3.0 3860 / 2180 MPa, Filalab PA12 CF15 3650 MPa as printed | **DATASHEET-VERIFIED** (10 % CF grade standing in for PA12-CF15) | No PA12-CF15 sheet gives printed X-Y and Z moduli (Fiberlogy 7300 and Spectrum 8000 MPa state no specimen type), so both values come from the one PA12-CF sheet that publishes the pair; the old 6.2 GPa matched no datasheet. `xol_compact` and `dragon_burner` re-baked; `write_explicit_bundle` now records the bake's reference modulus. Density 1.18 g/cm³ still matches no PA12-CF sheet (1.05–1.07). The FLSUN V400 example moves from −19.6 % to −20.5 % in X and misses the ±20 % band of its two touchstone tests; the band is not widened and the tests record the miss as an expected failure (`tests/test_hardware_fidelity_and_kb.py` `_flsun_x_in_band_or_recorded_miss`: fails again if the error returns inside the band or grows past 22 %). After B-23 (2026-11-29) it reads −19.97 %, 0.03 pp inside the band; the handling now waits until it is inside by more than 0.2 pp before asking to be removed. Pinned by `tests/test_printdb_integration.py`, `tests/test_explicit_joints.py`. |

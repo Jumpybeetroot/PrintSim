@@ -1537,6 +1537,25 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
         p_mat = get_material(spec.frame.panel_material)
         p_e_gpa = p_mat.effective_modulus_pa(chamber_c) * 1e-9
         p_g_gpa = p_mat.effective_shear_modulus_at_temp_pa(chamber_c) * 1e-9
+        p_sec = p_mat.sandwich
+        p_t_m = spec.frame.panel_thickness_mm * 1e-3
+        if p_sec is not None:
+            # Sandwich sheet: membrane and bending stiffness differ, so quote both at this thickness
+            p_stiff = (
+                f"{p_sec.skin_thickness_m * 1e3:.1f} mm skins, "
+                f"E_membrane = {p_sec.membrane_stiffness_n_m(p_t_m) / p_t_m * 1e-9:.1f} GPa, "
+                f"E_bending = {p_sec.equivalent_flexural_modulus_pa(p_t_m) * 1e-9:.1f} GPa, "
+                f"G = {p_sec.in_plane_shear_stiffness_n_m(p_t_m) / p_t_m * 1e-9:.2f} GPa"
+            )
+            p_rho = f"{p_sec.areal_mass_kg_m2(p_t_m):.2f} kg/m²"
+            p_sec_basis = (
+                " Skin/core sandwich section reproduces the manufacturer's E·I, weight and thermal "
+                "resistance within 1 % at 2-6 mm."
+            )
+        else:
+            p_stiff = f"E = {p_e_gpa:.1f} GPa, G = {p_g_gpa:.2f} GPa"
+            p_rho = f"ρ = {p_mat.density_kg_m3:,.0f} kg/m³"
+            p_sec_basis = ""
         if spec.frame.panel_mounting == "bolted_structural":
             panel_sel = f"Bolted Structural · {p_mat.name}"
             gantry_note = (
@@ -1546,11 +1565,12 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
             )
             panel_vals = (
                 f"t = {spec.frame.panel_thickness_mm:.1f} mm, "
-                f"E = {p_e_gpa:.1f} GPa, G = {p_g_gpa:.2f} GPa ({gantry_note})"
+                f"{p_stiff} ({gantry_note})"
             )
             panel_trust = 86
             panel_basis = (
                 "MITC4 Mindlin-Reissner shell plate FEM coupled via Huth-Schwarmann M3 bolt-bearing compliance."
+                + p_sec_basis
             )
             panel_caveat = (
                 "Huth fastener compliance (~70–85% certainty) varies with bolt spacing, washer clamping, and hole clearance."
@@ -1559,7 +1579,7 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
             panel_sel = f"Clip-In Enclosure · {p_mat.name}"
             panel_vals = (
                 f"t = {spec.frame.panel_thickness_mm:.1f} mm, "
-                f"E = {p_e_gpa:.1f} GPa, ρ = {p_mat.density_kg_m3:,.0f} kg/m³"
+                + (f"{p_stiff}, {p_rho}" if p_sec is not None else f"E = {p_e_gpa:.1f} GPa, {p_rho}")
             )
             panel_trust = 80
             panel_basis = (

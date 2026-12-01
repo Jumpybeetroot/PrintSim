@@ -125,7 +125,7 @@ Key endpoints for programmatic agents:
 
 | Method & Path | Purpose |
 | :--- | :--- |
-| `GET /api/catalog` | Full materials, profiles, steppers, toolheads, fillings, brackets, rail mounts & presets |
+| `GET /api/catalog` | Full materials, profiles, steppers, toolheads, fillings, brackets, rail mounts & presets. A sandwich panel material (`acm_dibond`) also carries `sandwich` (skin thickness / modulus / yield, core shear modulus / density / conductivity); its single-number `youngs_modulus_pa`, `shear_modulus_pa`, `density_kg_m3` and `thermal_conductivity_w_mk` describe a `sandwich.reference_thickness_m` (3 mm) sheet, while the solvers evaluate the section at `frame.panel_thickness_mm` |
 | `GET /api/presets/{preset_id}` | Preset JSON spec + `yaml_text` |
 | `POST /api/simulate` | Full multiphysics simulation (`yaml_text` or `spec`, `filament_id`, `toolhead_rel_pos`) |
 | `POST /api/optimize` | Single-objective evolutionary optimizer |
@@ -248,7 +248,7 @@ if call:
 - `"polynomial_missing_comma"`: Klipper 2025-09-22 to 2026-03-31, Kalico 2026-11-02 to 2026-11-18. A typo in 3HUMP_EI's table drops the cubic term of every 3HUMP_EI pulse.
 - `"polynomial"`: Klipper since 0d1445a723 (2026-03-31), Kalico since 2026-11-18.
 
-The fits differ by several Hz: the polynomial EI sits about 1.22x MZV's frequency on a clean peak (closed form 1.20x), 2HUMP_EI 1.56x (1.50x) and 3HUMP_EI 1.98x (1.80x). A run's own fit/MZV ratios therefore show which definition it ran. `printsim shaper-readiness --ei-defs`, `POST /api/shaper/readiness` and the `shaper_zv_readiness` tool take the same values.
+The fits differ by several Hz: the polynomial EI sits about 1.22x MZV's frequency on a clean peak (closed form 1.20x), 2HUMP_EI 1.56x (1.50x) and 3HUMP_EI 1.98x (1.80x). A run's own fit/MZV ratios therefore show which definition it ran. The virtual print's ringing and corner smoothing, the time-domain corner and ballbar metrology and the VFA sweep simulate the chosen shaper (recommended or hand-picked) with the same definition. `printsim shaper-readiness --ei-defs`, `POST /api/shaper/readiness` and the `shaper_zv_readiness` tool take the same values.
 
 `shaper_graphs.{x,y}.shaper_firmware` echoes the rule and `shaper_graphs.{x,y}.shaper_ei_defs` the definition used. A close call's `test` is `"score"` (the 20 % / 5 % + 10 % rule) or `"zv_vibration"` (the ZV hand-over).
 
@@ -442,7 +442,10 @@ uv run printsim cad parts toolheads/my_toolhead --json
 #     if overall MAPE rose > 0.3 pp, a controlled sweep stopped matching direction, or the gold-standard
 #     machines' MAPE rose > 0.3 pp). The JSON also scores the shaper type: `summary.type_agreement`
 #     (recorded recommendations, by firmware rule) and `summary.type_agreement_all_rows` (every named
-#     axis, under each row's own rule and under each rule). Neither is gated.
+#     axis, under each row's own rule and under each rule), and `summary.damping` (measured damping
+#     ratio vs PrintSim's PSD put through Klipper's Welch window and the end of the test, then read
+#     the same way: Shake&Tune's peak/sqrt(2) reading or the half-power band, per row
+#     `damping_estimator`; `fea/psd_damping_reading.py`). None of these is gated.
 uv run printsim shaper-benchmark --compare data/touchstones/shaper_baseline.json --max-regression-pp 0.3
 
 # 2g. Adding real-machine shaper data: paste the owner's SHAPER_CALIBRATE console text or graph legend

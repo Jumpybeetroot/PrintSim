@@ -657,8 +657,9 @@ def test_cross_check_against_kalico_usable_accel() -> None:
     _, fitted = helper.find_best_shaper(data, shapers=["smooth_mzv"], scv=5.0)
     assert ua.fit_smooth_mzv_freq_hz(freqs, psd) == pytest.approx(fitted[0].freq, abs=1e-9)
     for spread in (None, 0.05, 0.03, 0.02):
-        theirs = helper.find_usable_accel(data, fitted, scv=5.0, mapped_spread=spread)
-        mine = ua.recommend_from_psd(freqs, psd, fitted[0].max_accel, mapped_spread=spread)
+        # The bed spread is passed on both sides: Kalico's default is not PrintSim's to pin
+        theirs = helper.find_usable_accel(data, fitted, scv=5.0, mapped_spread=spread, bed_spread=ua.DEFAULT_BED_SPREAD)
+        mine = ua.recommend_from_psd(freqs, psd, fitted[0].max_accel, mapped_spread=spread, bed_spread=ua.DEFAULT_BED_SPREAD)
         assert mine["plant_freq_hz"] == pytest.approx(theirs["plant_freq"], rel=1e-12)
         assert mine["damping_ratio"] == pytest.approx(theirs["damping_ratio"], rel=1e-12)
         for a, b in zip(mine["windows"], theirs["windows"]):

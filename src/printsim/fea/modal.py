@@ -358,6 +358,7 @@ def _show_active_damping_on_graph(
             shaper_name=graph.recommended_shaper,
             shaper_freq_hz=graph.recommended_freq_hz,
             shaper_damping_ratio=shaper_damping,
+            shaper_ei_defs=graph.shaper_ei_defs,
         )
 
 
