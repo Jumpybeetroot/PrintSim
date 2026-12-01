@@ -377,9 +377,11 @@ def _load_presets(*, include_test_builds: bool = True) -> dict[str, PrinterSpec]
 
 
 def create_app() -> FastAPI:
+    from printsim import __version__
+
     api = FastAPI(
         title="PrintSim Multiphysics 3D Printer Simulator API",
-        version="1.1.0",
+        version=__version__,
         description="Frame, MITC4 Shell Panel & solid Hex8/Tet10 FEA (Gmsh + scikit-fem), Craig-Bampton VPT superelements, Huth CBUSH bolted fasteners, Hertzian rail carriages, Newmark composite rails, Timoshenko thermal-structural coupling, coupled LPV mechatronics & workspace FRF maps, ZOH time-domain corner/ballbar metrology, RCSA toolhead whip, exact adjoint & Fox-Kapoor sensitivities, Klipper ADXL345 shaper PSD, pymoo NSGA-II Pareto optimization, SIMP topology optimization, manufacturable BOM, hotend FVM thermal, and virtual G-code API.",
     )
 
@@ -393,7 +395,7 @@ def create_app() -> FastAPI:
 
     @api.get("/api/health")
     def health() -> dict:
-        return {"status": "ok", "version": "1.1.0"}
+        return {"status": "ok", "version": __version__}
 
     @api.get("/api/catalog")
     def catalog() -> dict:

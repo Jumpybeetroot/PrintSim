@@ -2635,7 +2635,7 @@ export default function App() {
       <style>{`@keyframes studioSyncPulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.82); } }`}</style>
       <header className="topbar">
         <div className="brand">
-          <span className="brand-badge">PrintSim 1.1</span>
+          <span className="brand-badge">PrintSim v{__APP_VERSION__}</span>
           <span className="brand-subtitle">Multiphysics 3D Printer Studio</span>
           {IS_STATIC_PAGES ? (
             <span

@@ -58,9 +58,10 @@ from printsim.schema import (
     Z_RAIL_PROFILES,
     PrinterSpec,
 )
+from printsim import __version__
 from printsim.thermal import FILAMENT_CATALOG
 
-SERVER_INFO = {"name": "printsim-mcp", "version": "0.9.0"}
+SERVER_INFO = {"name": "printsim-mcp", "version": __version__}
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES_DIR = PROJECT_ROOT / "examples"

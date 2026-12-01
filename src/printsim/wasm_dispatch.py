@@ -339,7 +339,9 @@ def dispatch_api_request(
 
     try:
         if verb == "GET" and clean_path == "/api/health":
-            return _ok_json({"status": "ok", "version": "1.1.0", "runtime": "pyodide-wasm"})
+            from printsim import __version__
+
+            return _ok_json({"status": "ok", "version": __version__, "runtime": "pyodide-wasm"})
 
         if verb == "GET" and clean_path == "/api/catalog":
             return _ok_json(build_catalog_payload())

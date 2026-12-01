@@ -173,12 +173,14 @@ def test_evaluator_v11_actionable_diagnostics() -> None:
 
 
 def test_fastapi_v11_health_catalog_simulate_and_superelement() -> None:
-    """Verify /api/health v1.1.0, /api/catalog, /api/simulate advanced shapers+FOC, and /api/superelement/bracket."""
+    """Verify /api/health, /api/catalog, /api/simulate advanced shapers+FOC, and /api/superelement/bracket."""
+    from printsim import __version__
+
     client = TestClient(create_app())
 
     r_health = client.get("/api/health")
     assert r_health.status_code == 200
-    assert r_health.json()["version"] == "1.1.0"
+    assert r_health.json()["version"] == __version__
 
     r_cat = client.get("/api/catalog")
     assert r_cat.status_code == 200

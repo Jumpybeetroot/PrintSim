@@ -46,6 +46,18 @@ def test_fastapi_endpoints() -> None:
     r_health = client.get("/api/health")
     assert r_health.status_code == 200
     assert r_health.json()["status"] == "ok"
+    from printsim import __version__
+    from printsim.mcp_server import SERVER_INFO
+    from printsim.wasm_dispatch import dispatch_api_request
+    import json
+    import tomllib
+
+    root = Path(__file__).resolve().parents[1]
+    pyproject_ver = tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"]
+    web_pkg_ver = json.loads((root / "web" / "package.json").read_text())["version"]
+    wasm_resp = dispatch_api_request("GET", "/api/health")
+    wasm_health = json.loads(wasm_resp["body_text"])
+    assert __version__ == pyproject_ver == web_pkg_ver == SERVER_INFO["version"] == r_health.json()["version"] == wasm_health["version"]
 
     r_cat = client.get("/api/catalog")
     assert r_cat.status_code == 200

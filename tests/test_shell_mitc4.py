@@ -406,11 +406,13 @@ def test_benchmark5_deep_verify_convergence_bom_api_cli_and_mcp() -> None:
     assert sim["geometry"]["panel_mesh_n"] == 8
     assert len(sim["geometry"]["shell_panels"]) == deep_res["deep_summary"]["num_shell_elements"]
 
-    # FastAPI /api/health (v1.1.0) & POST /api/verify/deep
+    from printsim import __version__
+
+    # FastAPI /api/health & POST /api/verify/deep
     client = TestClient(create_app())
     r_health = client.get("/api/health")
     assert r_health.status_code == 200
-    assert r_health.json()["version"] == "1.1.0"
+    assert r_health.json()["version"] == __version__
 
     r_verify = client.post("/api/verify/deep", json={"yaml_text": monolith_yaml})
     assert r_verify.status_code == 200

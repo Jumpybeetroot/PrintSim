@@ -459,12 +459,14 @@ def test_horizontal_xy_fea_displacements_and_modal_z_filter() -> None:
 
 
 def test_api_phase1_catalog_and_thermal_structural_simulate() -> None:
-    """Verify /api/health (1.1.0), /api/catalog Phase 1 metadata, and /api/simulate payload."""
+    """Verify /api/health, /api/catalog Phase 1 metadata, and /api/simulate payload."""
+    from printsim import __version__
+
     client = TestClient(create_app())
 
     r_health = client.get("/api/health")
     assert r_health.status_code == 200
-    assert r_health.json()["version"] == "1.1.0"
+    assert r_health.json()["version"] == __version__
 
     cat = client.get("/api/catalog").json()
     for key in (
