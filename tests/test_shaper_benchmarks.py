@@ -111,6 +111,16 @@ def test_shaper_benchmarks_accuracy_and_controlled_sweeps() -> None:
     )
     assert rep["summary"]["sweeps_ratio_mape_pct"] < 8.0
 
+    # Damping is reported for every row that records it, read the way that row was measured; it is
+    # shown, not gated, so only its presence is checked here.
+    damping = rep["summary"]["damping"]
+    assert damping["machines_evaluated"] >= 9 and damping["mape_pct"] is not None
+    for r in rep["machines"]:
+        for ax in ("x", "y"):
+            if r.get(f"measured_{ax}_damping_ratio") is not None:
+                assert r[f"{ax}_damping_estimator"] in ("shaketune", "half_power")
+                assert r[f"predicted_{ax}_damping_ratio"] is not None, (r["id"], ax)
+
     _check_type_agreement_all_rows(rep)
     # Shaper type under the rule that made the pick, on rows run on Klipper before c339bb0c: 26 of 34
     # since the graphs carry the unresolved upper mode (2026-11-30); 17 of 34 on bare single peaks.
@@ -705,6 +715,83 @@ def test_kalico_smoother_fits_and_pick_are_scored_against_kalicos_own_names() ->
     assert set(detail["x_fit_errors_pct"]) == {"SMOOTH_MZV", "MZV"}
 
 
+def _sdof_psd(zeta: float, f_n: float = 60.0, step: float = 0.01):
+    import numpy as np
+
+    f = np.arange(5.0, 220.0, step)
+    r = f / f_n
+    return f, 1.0 / ((1.0 - r**2) ** 2 + (2.0 * zeta * r) ** 2)
+
+
+@pytest.mark.parametrize("zeta", [0.02, 0.03, 0.05])
+def test_shaketune_damping_reads_0p644_of_half_power_on_one_peak(zeta: float) -> None:
+    """Shake&Tune reads the band at peak/sqrt(2) of the PSD and converts it as a half-power band.
+
+    For one lightly damped peak, |H|^2 / peak = zeta^2 / ((1 - r)^2 + zeta^2), so the band at level L
+    is 2 zeta sqrt(1/L - 1): at L = 1/2 (half power) it is 2 zeta, at L = 1/sqrt(2) it is
+    2 zeta sqrt(sqrt(2) - 1). The printed value is therefore 0.644 zeta.
+    """
+    import math
+
+    from printsim.fea.klipper_shaper import estimate_psd_damping_ratio, estimate_shaketune_damping_ratio
+
+    f, psd = _sdof_psd(zeta)
+    assert estimate_psd_damping_ratio(f, psd) == pytest.approx(zeta, rel=0.01)
+    assert estimate_shaketune_damping_ratio(f, psd) == pytest.approx(
+        math.sqrt(math.sqrt(2.0) - 1.0) * zeta, rel=0.01
+    )
+
+
+def test_shaketune_damping_is_none_without_both_band_edges() -> None:
+    import numpy as np
+
+    from printsim.fea.klipper_shaper import estimate_shaketune_damping_ratio
+
+    f = np.linspace(5.0, 200.0, 400)
+    assert estimate_shaketune_damping_ratio(f, f.copy()) is None  # peak at the last bin
+    assert estimate_shaketune_damping_ratio(f, np.ones_like(f)) is None  # flat: no edge below
+
+
+def test_damping_estimator_defaults_and_validation() -> None:
+    from printsim.kb.shaper_benchmarks import damping_estimator, measured_consistency_errors
+
+    assert damping_estimator({"evidence": "shaketune_graph"}) == "shaketune"
+    assert damping_estimator({"evidence": "klipper_graph", "firmware": {"tool": "shaketune"}}) == "shaketune"
+    assert damping_estimator({"evidence": "raw_csv"}) == "half_power"
+    assert (
+        damping_estimator({"evidence": "discord_report", "measured": {"damping_estimator": "Shaketune"}})
+        == "shaketune"
+    )
+    with pytest.raises(ValueError, match="damping_estimator"):
+        damping_estimator({"id": "t", "measured": {"damping_estimator": "eyeballed"}})
+    errs = measured_consistency_errors(
+        {"id": "t", "measured": {"x_damping_ratio": 0.7, "damping_estimator": "eyeballed"}}
+    )
+    assert any("x_damping_ratio" in e for e in errs) and any("damping_estimator" in e for e in errs)
+
+
+def test_predicted_damping_is_read_the_way_the_row_was_measured() -> None:
+    """On a clean single-peak graph the Shake&Tune reading of PrintSim's PSD is ~0.64 x half power."""
+    from printsim.fea.klipper_shaper import calibrate_axis_shapers
+    from printsim.kb.shaper_benchmarks import _axis_detail, predicted_damping_as_measured
+
+    graph = calibrate_axis_shapers(
+        axis="X", primary_freq_hz=60.0, psd_damping_ratio=0.06, include_step_response=False
+    )
+    hp = predicted_damping_as_measured(graph, "half_power")
+    st = predicted_damping_as_measured(graph, "shaketune")
+    assert hp == pytest.approx(float(graph.damping_ratio))
+    assert hp == pytest.approx(0.06, rel=0.05)
+    assert st == pytest.approx(0.644 * hp, rel=0.03)
+
+    detail = _axis_detail({"x_damping_ratio": 0.05}, "x", graph, estimator="shaketune")
+    assert detail["x_damping_estimator"] == "shaketune"
+    assert detail["predicted_x_damping_ratio"] == pytest.approx(st, abs=1e-4)
+    assert detail["predicted_x_damping_ratio_half_power"] == pytest.approx(hp, abs=1e-4)
+    assert detail["x_damping_error_pct"] == pytest.approx(100.0 * (st - 0.05) / 0.05, abs=0.3)
+    # rows without a measured damping ratio carry no damping numbers
+    bare = _axis_detail({}, "x", graph)
+    assert bare["x_damping_error_pct"] is None and bare["predicted_x_damping_ratio"] is None
 def test_firmware_max_smoothing_reaches_the_rows_spec(tmp_path) -> None:
     """``firmware.max_smoothing_mm`` becomes ``kinematics.shaper_max_smoothing_mm`` for that row only."""
     from printsim.engine import evaluate_printer

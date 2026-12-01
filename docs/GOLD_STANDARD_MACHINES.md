@@ -60,7 +60,11 @@ Three more things change what a recorded number means:
    `kinematics.xy_stepper.run_current_a` and, for CoreXY, `gantry.drive_mode`.
 
 Optional but useful: `x_peak_hz` and `x_damping_ratio` (raw PSD peak, or Shake&Tune's w0), which
-compare the physics without any shaper fitting in between.
+compare the physics without any shaper fitting in between. Damping is the least checked part of the
+model, so record it whenever the output shows it, with `damping_estimator` saying how it was read:
+`shaketune` for the Shake&Tune legend (the default on Shake&Tune rows), `half_power` for a value
+`printsim calibrate-adxl` reports from a raw CSV (the default otherwise). A raw CSV is the best
+source: it gives the half-power value, the peak and every shaper fit at once.
 
 ## Getting the numbers into the file
 
