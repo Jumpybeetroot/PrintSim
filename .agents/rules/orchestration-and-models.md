@@ -80,6 +80,7 @@ In a **Swarm**, explicitly pass the `model` ID below on `swarm(action="add")` (u
    - Batch independent reads, edits, and checks in parallel so single-tool turns stay minimal.
    - Run `uv run printsim serve --reload` once per session instead of repeatedly killing/restarting the server.
    - Run targeted `uv run pytest tests/test_<area>.py -q --tb=short` during iteration and `uv run pytest -n auto -q --tb=short` once at final verification (never the serial full suite: it takes about 20 min).
+   - CI splits the suite across 3 runner jobs (`scripts/ci_shard.py`, balanced by `scripts/ci_test_durations.json`). After adding or slowing down heavy tests, refresh the table: `uv run pytest -n auto -q -p no:cacheprovider --durations=0 > durations.txt`, then `uv run python scripts/ci_shard.py --update durations.txt`. Give any wall-clock assertion a `tests/_timing.py` `time_budget(local, shared)` limit with shared at least 5x local.
 
 ### C. Explicit Do-Not-Use Models (Pareto-Dominated Guardrails)
 Never select or pin these models for PrintSim coding/orchestration roles (enforced globally by `~/.gemini/config/hooks.json` and `spawn_thread.py`):

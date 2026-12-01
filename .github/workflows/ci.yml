@@ -13,9 +13,15 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The suite is split across 3 runners by scripts/ci_shard.py, about equal run time each;
+  # every tests/test_*.py file runs in exactly one shard (tests/test_ci_shard.py checks this).
   tests:
-    name: Pytest suite
+    name: Pytest shard ${{ matrix.shard }}/3
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -36,12 +42,15 @@ jobs:
           lscpu | grep -E '^(Model name|CPU\(s\)|Thread\(s\) per core|Core\(s\) per socket|Socket\(s\))'
 
       # -n auto starts one worker per available CPU (os.sched_getaffinity)
-      - name: Run pytest suite
+      - name: Run pytest shard
         env:
           OPENBLAS_NUM_THREADS: "1"
           OMP_NUM_THREADS: "1"
           MKL_NUM_THREADS: "1"
-        run: uv run pytest -n auto -q --tb=short
+        run: |
+          files=$(uv run python scripts/ci_shard.py --shard ${{ matrix.shard }} --of 3)
+          echo "Shard ${{ matrix.shard }}/3: $(echo $files | wc -w) test files"
+          uv run pytest -n auto -q --tb=short $files
 
   gates:
     name: CLI, contract & shaper gates
@@ -75,7 +84,7 @@ jobs:
           --max-regression-pp 0.3 > /dev/null
 
   # Keeps the check name that branch protection on main requires; passes only when
-  # both the test suite and the gates pass.
+  # every test shard and the gates pass.
   python:
     name: Python Physics & API Tests
     runs-on: ubuntu-latest
