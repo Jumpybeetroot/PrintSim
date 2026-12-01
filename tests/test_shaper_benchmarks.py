@@ -771,8 +771,11 @@ def test_damping_estimator_defaults_and_validation() -> None:
 
 
 def test_predicted_damping_is_read_the_way_the_row_was_measured() -> None:
-    """On a clean single-peak graph the Shake&Tune reading of PrintSim's PSD is ~0.64 x half power."""
+    """On a clean single-peak graph PrintSim's PSD, measured through Klipper's window, reads like a real
+    measurement of one resonance: half power a little above the true 0.06 at 60 Hz, and Shake&Tune
+    about 0.64 x the true value, widened by the window."""
     from printsim.fea.klipper_shaper import calibrate_axis_shapers
+    from printsim.fea.psd_damping_reading import read_damping_ratio
     from printsim.kb.shaper_benchmarks import _axis_detail, predicted_damping_as_measured
 
     graph = calibrate_axis_shapers(
@@ -780,18 +783,21 @@ def test_predicted_damping_is_read_the_way_the_row_was_measured() -> None:
     )
     hp = predicted_damping_as_measured(graph, "half_power")
     st = predicted_damping_as_measured(graph, "shaketune")
-    assert hp == pytest.approx(float(graph.damping_ratio))
-    assert hp == pytest.approx(0.06, rel=0.05)
-    assert st == pytest.approx(0.644 * hp, rel=0.03)
+    assert float(graph.damping_ratio) == pytest.approx(0.06, rel=0.05)  # PrintSim's own PSD, no window
+    assert hp == pytest.approx(read_damping_ratio(60.0, 0.06, "half_power"), rel=0.03)
+    assert st == pytest.approx(read_damping_ratio(60.0, 0.06, "shaketune"), rel=0.03)
+    assert 0.6436 * 0.06 < st < 0.6436 * hp * 1.05
 
     detail = _axis_detail({"x_damping_ratio": 0.05}, "x", graph, estimator="shaketune")
     assert detail["x_damping_estimator"] == "shaketune"
     assert detail["predicted_x_damping_ratio"] == pytest.approx(st, abs=1e-4)
-    assert detail["predicted_x_damping_ratio_half_power"] == pytest.approx(hp, abs=1e-4)
+    assert detail["predicted_x_damping_ratio_half_power"] == pytest.approx(float(graph.damping_ratio), abs=1e-4)
     assert detail["x_damping_error_pct"] == pytest.approx(100.0 * (st - 0.05) / 0.05, abs=0.3)
     # rows without a measured damping ratio carry no damping numbers
     bare = _axis_detail({}, "x", graph)
     assert bare["x_damping_error_pct"] is None and bare["predicted_x_damping_ratio"] is None
+
+
 def test_firmware_max_smoothing_reaches_the_rows_spec(tmp_path) -> None:
     """``firmware.max_smoothing_mm`` becomes ``kinematics.shaper_max_smoothing_mm`` for that row only."""
     from printsim.engine import evaluate_printer
@@ -826,3 +832,44 @@ def test_rows_record_max_smoothing_only_as_a_firmware_setting() -> None:
         if "max_smoothing_mm" in fw:
             assert float(fw["max_smoothing_mm"]) >= 0.05, entry["id"]
         assert "shaper_max_smoothing_mm" not in ((entry.get("overrides") or {}).get("kinematics") or {}), entry["id"]
+
+
+def test_predicted_damping_is_measured_through_klippers_window_and_test_end() -> None:
+    """PrintSim's predicted PSD goes through the same measurement as the row's before it is read: the
+    test's end frequency comes from the firmware and its run date, the Welch window widens a
+    low-frequency peak, and a peak near an unrecorded test end is shown but not compared."""
+    from printsim.fea.klipper_shaper import calibrate_axis_shapers
+    from printsim.fea.psd_damping_reading import read_damping_ratio
+    from printsim.kb.shaper_benchmarks import _axis_detail, predicted_damping_as_measured, resonance_test_max_freq_hz
+
+    assert resonance_test_max_freq_hz({"firmware": {"name": "klipper", "run_date": "2024-07-14"}}) == (
+        pytest.approx(10000.0 / 75.0),
+        False,
+    )
+    assert resonance_test_max_freq_hz({"firmware": {"name": "klipper", "run_date": "2025-07-14"}}) == (135.0, False)
+    assert resonance_test_max_freq_hz({"firmware": {"name": "kalico"}}) == (135.0, False)
+    assert resonance_test_max_freq_hz({"firmware": {"test_max_freq_hz": 200}}) == (200.0, True)
+
+    # One clean peak: the prediction reads like a real measurement of a peak of the same damping.
+    g = calibrate_axis_shapers(axis="X", primary_freq_hz=40.0, psd_damping_ratio=0.05, include_step_response=False)
+    for est in ("shaketune", "half_power"):
+        assert predicted_damping_as_measured(g, est) == pytest.approx(read_damping_ratio(40.0, 0.05, est), rel=0.03)
+    # The window widens it: Shake&Tune reads 0.043 for 0.05 at 40 Hz, not 0.644 * 0.05 = 0.032.
+    assert predicted_damping_as_measured(g, "shaketune") > 1.25 * 0.6436 * 0.05
+
+    row = _axis_detail({"x_peak_hz": 40.0, "x_damping_ratio": 0.06}, "x", g, estimator="shaketune")
+    assert row["predicted_x_damping_ratio_true"] == pytest.approx(0.05)
+    # a Shake&Tune 0.06 at 40 Hz is a resonance of 0.081 (true 0.08 reads 0.059 there)
+    assert row["measured_x_damping_ratio_true"] == pytest.approx(0.081, abs=0.003)
+    assert row["x_damping_error_pct"] is not None and row["x_damping_skipped"] is None
+
+    hi = calibrate_axis_shapers(axis="X", primary_freq_hz=132.0, psd_damping_ratio=0.05, include_step_response=False)
+    near = _axis_detail({"x_peak_hz": 132.0, "x_damping_ratio": 0.05}, "x", hi, estimator="shaketune")
+    assert near["x_damping_error_pct"] is None and "test's end" in near["x_damping_skipped"]
+    recorded = _axis_detail(
+        {"x_peak_hz": 132.0, "x_damping_ratio": 0.05}, "x", hi, estimator="shaketune", test_max_freq_hz=(200.0, True)
+    )
+    assert recorded["x_damping_error_pct"] is not None
+    # Stopping the test at 135 Hz cuts the upper half of a 132 Hz peak: it reads narrower.
+    for est in ("shaketune", "half_power"):
+        assert predicted_damping_as_measured(hi, est, 135.0) < 0.8 * predicted_damping_as_measured(hi, est, 200.0)
