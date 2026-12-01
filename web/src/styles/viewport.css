@@ -2872,3 +2872,286 @@
   white-space: nowrap;
   flex-shrink: 0;
 }
+
+/* ==========================================================================
+   Motion Amplification HUD & Floating Virtual Dial Indicators
+   ========================================================================== */
+
+.motion-amp-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  border-color: rgb(var(--accent-rgb) / 0.4);
+  background: rgb(var(--inset-rgb) / 0.92);
+}
+
+.motion-amp-shaper-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  flex: 1 1 100%;
+  padding-top: 5px;
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.motion-amp-split-bar {
+  display: inline-flex;
+  width: 92px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  background: var(--inset);
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.motion-amp-split-belt {
+  background: var(--amber);
+  height: 100%;
+}
+
+.motion-amp-split-motor {
+  background: var(--purple);
+  height: 100%;
+}
+
+.motion-amp-split-struct {
+  background: var(--accent);
+  height: 100%;
+}
+
+.motion-amp-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+.motion-amp-dot-belt {
+  background: var(--amber);
+}
+
+.motion-amp-dot-motor {
+  background: var(--purple);
+}
+
+.motion-amp-dot-struct {
+  background: var(--accent);
+}
+
+.motion-amp-split-note {
+  color: var(--muted);
+}
+
+.motion-amp-weight-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  flex: 1 1 100%;
+  padding-top: 5px;
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.motion-amp-weight-val {
+  color: var(--green-text);
+  font-weight: 600;
+}
+
+.shaper-split-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.shaper-split-bar-full {
+  width: 100%;
+  height: 9px;
+}
+
+.shaper-split-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.shaper-split-legend strong {
+  color: var(--text);
+}
+
+.shaper-split-explain {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.shaper-split-explain strong {
+  color: var(--text-2);
+}
+
+.shaper-weight-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.shaper-weight-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.shaper-weight-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.motion-amp-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.motion-amp-meta strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.motion-amp-dial-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 3;
+}
+
+.motion-amp-leaders {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.motion-amp-leader-line {
+  fill: none;
+  stroke: rgb(var(--accent-rgb) / 0.72);
+  stroke-width: 1.25;
+}
+
+.motion-amp-leader-dot {
+  fill: var(--accent);
+}
+
+.motion-amp-leader-group.is-primary .motion-amp-leader-line {
+  stroke: rgb(var(--green-rgb) / 0.85);
+}
+
+.motion-amp-leader-group.is-primary .motion-amp-leader-dot {
+  fill: var(--green);
+}
+
+.motion-amp-leader-group.is-alert .motion-amp-leader-line {
+  stroke: rgb(var(--amber-rgb) / 0.85);
+}
+
+.motion-amp-leader-group.is-alert .motion-amp-leader-dot {
+  fill: var(--amber);
+}
+
+.motion-amp-dial {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgb(var(--accent-rgb) / 0.4);
+  border-left: 3px solid var(--accent);
+  background: rgb(var(--panel-rgb) / 0.88);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  line-height: 1.25;
+  text-align: left;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  will-change: transform, opacity;
+  opacity: 0;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.motion-amp-dial:hover {
+  background: var(--panel-hover);
+  border-color: var(--accent);
+}
+
+.motion-amp-dial:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.motion-amp-dial-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.motion-amp-dial-name {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.motion-amp-dial-mag {
+  color: var(--accent-text);
+  font-weight: 700;
+}
+
+.motion-amp-dial-sub {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  margin-top: 1px;
+}
+
+.motion-amp-dial.is-primary {
+  border-color: rgb(var(--green-rgb) / 0.55);
+  border-left-color: var(--green);
+}
+
+.motion-amp-dial.is-primary .motion-amp-dial-mag {
+  color: var(--green-text);
+}
+
+.motion-amp-dial.is-alert {
+  border-color: rgb(var(--amber-rgb) / 0.55);
+  border-left-color: var(--amber);
+}
+
+.motion-amp-dial.is-alert .motion-amp-dial-mag {
+  color: var(--amber-text);
+}

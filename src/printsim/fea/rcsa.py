@@ -42,6 +42,9 @@ class RCSAResult:
     freqs_hz: np.ndarray
     sensor_frf_mag: np.ndarray
     nozzle_frf_mag: np.ndarray
+    board_resonance_hz: float | None = None
+    pcb_artifact_detected: bool = False
+    sensor_mount_style: str = "rigid_cnc"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -53,6 +56,13 @@ class RCSAResult:
             ),
             "whip_risk": bool(self.whip_risk),
             "warning_message": self.warning_message,
+            "board_resonance_hz": (
+                round(float(self.board_resonance_hz), 1)
+                if self.board_resonance_hz is not None
+                else None
+            ),
+            "pcb_artifact_detected": bool(self.pcb_artifact_detected),
+            "sensor_mount_style": self.sensor_mount_style,
             "freqs_hz": [round(float(f), 2) for f in self.freqs_hz],
             "sensor_frf_mag": [float(f"{v:.6e}") for v in self.sensor_frf_mag],
             "nozzle_frf_mag": [float(f"{v:.6e}") for v in self.nozzle_frf_mag],
@@ -462,6 +472,22 @@ def analyze_toolhead_rcsa(
     sensor_frf_mag = np.abs(Y_coupled[:, 0, 0])
     nozzle_frf_mag = np.abs(Y_coupled[:, 12, 0])
 
+    # Couple toolhead PCB / ADXL mount substructure transmissibility into the sensor channel
+    # while leaving the true nozzle-tip receptance unaffected (exact no-op when board is 'none').
+    from printsim.fea.diagnostics_sim import compute_toolhead_board_substructure
+
+    board_sub = compute_toolhead_board_substructure(spec)
+    board_res_hz = board_sub.get("board_resonance_hz")
+    pcb_artifact = bool(board_sub.get("pcb_artifact_detected", False))
+    if board_sub.get("active") and board_res_hz is not None and float(board_res_hz) > 10.0:
+        r_b = f_grid / float(board_res_hz)
+        z_b = max(float(board_sub.get("board_damping_ratio", 0.04)), 0.015)
+        trans_pcb = np.sqrt(
+            (1.0 + (2.0 * z_b * r_b) ** 2)
+            / np.maximum((1.0 - r_b**2) ** 2 + (2.0 * z_b * r_b) ** 2, 1e-12)
+        )
+        sensor_frf_mag = sensor_frf_mag * trans_pcb
+
     i_sen = int(np.argmax(sensor_frf_mag))
     i_noz = int(np.argmax(nozzle_frf_mag))
     sensor_peak_freq_hz = float(f_grid[i_sen])
@@ -510,6 +536,12 @@ def analyze_toolhead_rcsa(
         if whip_risk
         else ""
     )
+    if pcb_artifact and board_res_hz is not None:
+        pcb_msg = (
+            f"Toolhead board '{th.toolhead_board.preset_id}' ({th.toolhead_board.mount_style}) "
+            f"exhibits a local PCB/Tap sensor resonance at ~{float(board_res_hz):.1f} Hz on the ADXL channel."
+        )
+        warning_msg = f"{warning_msg} {pcb_msg}".strip() if warning_msg else pcb_msg
 
     return RCSAResult(
         sensor_peak_freq_hz=sensor_peak_freq_hz,
@@ -521,4 +553,7 @@ def analyze_toolhead_rcsa(
         freqs_hz=f_grid,
         sensor_frf_mag=sensor_frf_mag,
         nozzle_frf_mag=nozzle_frf_mag,
+        board_resonance_hz=float(board_res_hz) if board_res_hz is not None else None,
+        pcb_artifact_detected=pcb_artifact,
+        sensor_mount_style=str(board_sub.get("mount_style") or th.toolhead_board.mount_style),
     )

@@ -4,7 +4,9 @@ import { DesignAnchoringSection, DesignFrameSection } from "./DesignFrameSection
 import { DesignBedZSection } from "./DesignBedZSection";
 import { DesignGantrySection, FALLBACK_GANTRY_BRACKETS } from "./DesignGantrySection";
 import { DesignToolheadSection } from "./DesignToolheadSection";
+import { DesignIssuesSection } from "./DesignIssuesSection";
 import { DesignThermalSection } from "./DesignThermalSection";
+import { PrintSettingsSection } from "./PrintSettingsSection";
 import {
   loadAdvancedModePreference,
   loadShowHintsPreference,
@@ -57,6 +59,8 @@ const DESIGN_SECTIONS = [
   { id: "toolhead", label: "Toolhead" },
   { id: "hotend", label: "Hotend" },
   { id: "bed", label: "Bed" },
+  { id: "print_settings", label: "Print" },
+  { id: "issues", label: "Faults" },
   { id: "sim", label: "Sim" },
 ] as const;
 
@@ -734,6 +738,20 @@ export const DesignPanel: React.FC<Props> = ({
               update={update}
               updatePositiveNum={updatePositiveNum}
               materialLabel={materialLabel}
+            />
+
+            <PrintSettingsSection
+              spec={spec}
+              showHints={showHints}
+              update={update}
+            />
+
+            <DesignIssuesSection
+              spec={spec}
+              catalog={catalog}
+              sim={sim}
+              showHints={showHints}
+              update={update}
             />
 
             <DesignAnchoringSection

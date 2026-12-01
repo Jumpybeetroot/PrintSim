@@ -1,0 +1,143 @@
+{
+  "asset_id": "btt_sb2209_rp2040",
+  "category": "toolhead_boards",
+  "visual_glb": "visual.glb",
+  "has_superelement": false,
+  "visual_triangles": 4504,
+  "visual_bytes": 172628,
+  "name": "BigTreeTech EBB SB2209 CAN V1.0 (RP2040, 2-Piece StealthBurner)",
+  "printdb_id": "components/boards/btt-ebb-sb2209-can-rp2040-v1-0",
+  "toolhead_board_catalog_id": "sb2209_can",
+  "mass_kg": 0.022,
+  "com_mm": [
+    0.0,
+    -0.7,
+    5.8
+  ],
+  "port0_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "port1_mm": [
+    8.5,
+    2.05,
+    18.0
+  ],
+  "ports": {
+    "mount": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "adxl_sensor": [
+      8.5,
+      2.05,
+      18.0
+    ],
+    "umbilical_exit": [
+      0.0,
+      5.35,
+      42.0
+    ]
+  },
+  "connectors": [
+    {
+      "name": "xt30_can_24v",
+      "type": "XT30(2+2)",
+      "pos_mm": [
+        0.0,
+        5.35,
+        38.5
+      ]
+    },
+    {
+      "name": "usb_c",
+      "type": "USB-C",
+      "pos_mm": [
+        -16.0,
+        3.2,
+        34.0
+      ]
+    },
+    {
+      "name": "heater",
+      "type": "2-pin terminal",
+      "pos_mm": [
+        -8.0,
+        5.35,
+        -18.0
+      ]
+    },
+    {
+      "name": "thermistor",
+      "type": "JST-XH",
+      "pos_mm": [
+        9.0,
+        4.35,
+        -18.0
+      ]
+    },
+    {
+      "name": "fan0",
+      "type": "JST-XH",
+      "pos_mm": [
+        -10.0,
+        -13.0,
+        -14.0
+      ]
+    },
+    {
+      "name": "fan1",
+      "type": "JST-XH",
+      "pos_mm": [
+        10.0,
+        -13.0,
+        -14.0
+      ]
+    },
+    {
+      "name": "probe",
+      "type": "JST-XH",
+      "pos_mm": [
+        -12.0,
+        4.35,
+        25.0
+      ]
+    }
+  ],
+  "mounting_holes_mm": [
+    [
+      -17.0,
+      0.0,
+      -18.0
+    ],
+    [
+      17.0,
+      0.0,
+      -18.0
+    ],
+    [
+      -17.0,
+      0.0,
+      32.0
+    ],
+    [
+      17.0,
+      0.0,
+      32.0
+    ]
+  ],
+  "mount_pattern": "StealthBurner hartk 2-piece (M3 standoffs)",
+  "dimensions_mm": {
+    "width_x": 42.5,
+    "depth_y": 24.5,
+    "height_z": 68.5
+  },
+  "mcu": "RP2040",
+  "bus": "usb_can",
+  "onboard_driver": "TMC2209",
+  "onboard_accel": "ADXL345",
+  "source": "Parametric build123d model from BigTreeTech EBB SB2209 CAN RP2040 V1.0 official dimensions (68.5 x 42.5 mm)",
+  "source_url": "https://global.bttwiki.com/EBB%202209%20CAN%20RP2040.html"
+}

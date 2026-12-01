@@ -50,6 +50,11 @@ def test_community_materials_profiles_and_schema_exports() -> None:
 
     assert set(Z_PROBE_CATALOG.keys()) == {
         "static_eddy",
+        "cartographer_v3",
+        "cartographer_flat",
+        "cartographer_low_profile",
+        "beacon_revh",
+        "beacon_low_profile",
         "klicky_inductive",
         "cnc_tap",
         "printed_tap",

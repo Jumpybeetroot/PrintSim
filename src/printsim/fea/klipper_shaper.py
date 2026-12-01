@@ -84,6 +84,19 @@ SHAPER_VIBRATION_REDUCTION: float = 20.0  # Klipper shaper_defs.SHAPER_VIBRATION
 EI_SHAPER_VIB_TOL: float = _get_printdb_const(
     "references/dynamics/input-shaping-zv-mzv-ei", "ei_tolerable_vibration", 0.05
 )
+_WOBBLESCOPE_REF: str = "references/dynamics/wobblescope-resonance-belt-vibration-methods"
+# Minimum climb (fraction of peak height) after a local minimum above half-power for the dip to
+# count as the valley before a second peak rather than ripple on the main peak's skirt.
+DAMPING_VALLEY_RISE_FRACTION: float = _get_printdb_const(
+    _WOBBLESCOPE_REF, "damping_valley_rise_fraction", 0.1
+)
+# Polynomial EI-family damping-ratio validity caps (wobblescope crates/core/src/shaper.rs):
+# polynomial expansion formulas break down at or above these damping ratios.
+SHAPER_MAX_DAMPING_RATIO: dict[str, float] = {
+    "EI": _get_printdb_const(_WOBBLESCOPE_REF, "shaper_max_damping_ei_ratio", 0.4),
+    "2HUMP_EI": _get_printdb_const(_WOBBLESCOPE_REF, "shaper_max_damping_2hump_ei_ratio", 0.3),
+    "3HUMP_EI": _get_printdb_const(_WOBBLESCOPE_REF, "shaper_max_damping_3hump_ei_ratio", 0.2),
+}
 # Firmware whose SHAPER_CALIBRATE automatic pick is reproduced (``KinematicsSpec.shaper_firmware``):
 #   "klipper"        Klipper since c339bb0c (master 2025-11-21). Adds two steps to the walk below: a frequency
 #                    of the shaper being fitted replaces the leader when it has both less vibration and
@@ -529,6 +542,11 @@ def _polynomial_ei_family_shaper(
     key: str, shaper_freq_hz: float, damping_ratio: float, ei_defs: str
 ) -> tuple[np.ndarray, np.ndarray]:
     """EI / 2HUMP_EI / 3HUMP_EI under ``ei_defs`` ``polynomial`` or ``polynomial_missing_comma``."""
+    max_dr = SHAPER_MAX_DAMPING_RATIO.get(key)
+    if max_dr is not None and damping_ratio > max_dr:
+        raise ValueError(
+            f"{key} polynomial shaper requires damping_ratio <= {max_dr}, got {damping_ratio}"
+        )
     if key == "EI":
         return _polynomial_ei_shaper(shaper_freq_hz, damping_ratio)
     if key == "2HUMP_EI":
@@ -1350,6 +1368,8 @@ def synthesize_axis_psd(
     damping_secondary: float = 0.055,
     freqs_hz: np.ndarray | None = None,
     upper_mode_height: float = 0.0,
+    sensor_local_modes: Sequence[tuple[float, float, float]] = (),
+    noise_floor_delta: float = 0.0,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Synthesize a multi-mode ADXL345-style receptance/mobility PSD normalized to max=100.0.
 
@@ -1357,6 +1377,12 @@ def synthesize_axis_psd(
     ``upper_mode_height`` > 0 adds the unresolved upper mode (``UNRESOLVED_UPPER_MODE_RATIO`` times
     the primary frequency, this tall relative to the primary peak, at ``damping_primary``). The
     default 0 keeps a clean single peak a clean single peak.
+
+    ``sensor_local_modes`` is an optional sequence of ``(freq_hz, relative_height, damping_ratio)``
+    for local sensor-side / PCB / Tap substructure modes directly excited at the accelerometer
+    (not attenuated by belt/gantry drive isolation). ``noise_floor_delta`` raises the broadband
+    floor (e.g. from umbilical rubbing stick-slip noise). Both default to empty/0.0 so legacy
+    results are bit-identical.
     """
     _ = axis  # reserved for future axis-specific sensor noise profiles
     freqs = (
@@ -1365,7 +1391,7 @@ def synthesize_axis_psd(
         else np.asarray(freqs_hz, dtype=float).copy()
     )
 
-    psd = np.full_like(freqs, 0.008, dtype=float)
+    psd = np.full_like(freqs, 0.008 + max(0.0, float(noise_floor_delta)), dtype=float)
     f_primary = max(float(primary_freq_hz), 1.0)
     psd += _mobility_psd(freqs, f_primary, damping_primary)
     if upper_mode_height > 0.0:
@@ -1383,17 +1409,49 @@ def synthesize_axis_psd(
             weight = min(SECONDARY_PEAK_CAP, (part_eff**2) * 0.45 * freq_ratio * drive_isolation)
             psd += weight * _mobility_psd(freqs, float(mode_freq_hz), damping_secondary)
 
+    for loc_freq_hz, loc_height, loc_zeta in sensor_local_modes:
+        if loc_height > 0.0 and MIN_FREQ_HZ <= loc_freq_hz <= MAX_FREQ_HZ:
+            psd += float(loc_height) * _mobility_psd(
+                freqs, float(loc_freq_hz), max(float(loc_zeta), 0.01)
+            )
+
     peak = float(np.max(psd))
     if peak > 0.0:
         psd *= 100.0 / peak
     return freqs, psd
 
 
-def estimate_psd_damping_ratio(freqs_hz: np.ndarray, raw_psd: np.ndarray) -> float:
+def _is_valley_before_half_power(
+    raw_psd: np.ndarray,
+    at: int,
+    ahead: range,
+    half_power: float,
+    pk_val: float,
+) -> bool:
+    """Return True if ``at`` is a valley before another peak rather than skirt ripple."""
+    top = float(raw_psd[at])
+    for j in ahead:
+        val = float(raw_psd[j])
+        if val <= half_power:
+            break
+        if val > top:
+            top = val
+    return (top - float(raw_psd[at])) >= DAMPING_VALLEY_RISE_FRACTION * pk_val
+
+
+def estimate_psd_damping_ratio(
+    freqs_hz: np.ndarray,
+    raw_psd: np.ndarray,
+    *,
+    stop_at_valleys: bool = True,
+) -> float:
     """Estimate primary peak damping ratio via -3 dB (half-power = peak / 2) bandwidth.
 
     Uses 3-point inverse-PSD (Lorentzian) sub-bin peak interpolation so narrow low-frequency
-    peaks sitting between discrete frequency bins do not overestimate bandwidth.
+    peaks sitting between discrete frequency bins do not overestimate bandwidth. When
+    ``stop_at_valleys`` is True (default), walking outward stops at a local minimum above
+    half-power if the PSD subsequently climbs by at least ``DAMPING_VALLEY_RISE_FRACTION``
+    of the peak height, preventing closely spaced split/double peaks from inflating damping.
     """
     pk_idx = int(np.argmax(raw_psd))
     pk_val = float(raw_psd[pk_idx])
@@ -1442,9 +1500,18 @@ def estimate_psd_damping_ratio(freqs_hz: np.ndarray, raw_psd: np.ndarray) -> flo
                 float(raw_psd[idx]),
             )
             break
+        if (
+            stop_at_valleys
+            and idx < pk_idx
+            and raw_psd[idx - 1] > raw_psd[idx]
+            and _is_valley_before_half_power(raw_psd, idx, range(idx - 1, -1, -1), half_power, pk_val)
+        ):
+            f_lo = float(freqs_hz[idx])
+            break
 
     f_hi = float(freqs_hz[-1])
-    for idx in range(pk_idx, len(freqs_hz) - 1):
+    n_bins = len(freqs_hz)
+    for idx in range(pk_idx, n_bins - 1):
         if raw_psd[idx + 1] <= half_power <= raw_psd[idx]:
             f_hi = _interp_half_power(
                 float(freqs_hz[idx + 1]),
@@ -1452,6 +1519,14 @@ def estimate_psd_damping_ratio(freqs_hz: np.ndarray, raw_psd: np.ndarray) -> flo
                 float(freqs_hz[idx]),
                 float(raw_psd[idx]),
             )
+            break
+        if (
+            stop_at_valleys
+            and idx > pk_idx
+            and raw_psd[idx + 1] > raw_psd[idx]
+            and _is_valley_before_half_power(raw_psd, idx, range(idx + 1, n_bins), half_power, pk_val)
+        ):
+            f_hi = float(freqs_hz[idx])
             break
 
     zeta_est = (f_hi - f_lo) / (2.0 * max(pk_freq, 1.0))
@@ -2243,6 +2318,8 @@ def calibrate_axis_shapers(
     shaper_ei_defs: str | None = None,
     upper_mode_height: float = 0.0,
     max_smoothing_mm: float | None = None,
+    sensor_local_modes: Sequence[tuple[float, float, float]] = (),
+    noise_floor_delta: float = 0.0,
 ) -> AxisShaperGraph:
     """Run full Klipper `shaper_calibrate` optimization over `[5, 220] Hz` for one axis.
 
@@ -2287,6 +2364,8 @@ def calibrate_axis_shapers(
             damping_secondary=psd_zeta_sec,
             freqs_hz=freqs_hz,
             upper_mode_height=upper_mode_height,
+            sensor_local_modes=sensor_local_modes,
+            noise_floor_delta=noise_floor_delta,
         )
     else:
         freqs = (
@@ -2320,6 +2399,8 @@ def calibrate_axis_shapers(
             damping_secondary=psd_zeta_sec,
             freqs_hz=fine_freqs,
             upper_mode_height=upper_mode_height,
+            sensor_local_modes=sensor_local_modes,
+            noise_floor_delta=noise_floor_delta,
         )
         measured_zeta = estimate_psd_damping_ratio(fine_freqs, fine_psd)
     else:
@@ -2343,6 +2424,16 @@ def calibrate_axis_shapers(
         eval_names = tuple(shaper_names)
     else:
         eval_names = KALICO_FIT_SHAPERS if firmware == "kalico" else SHAPER_NAMES
+    choice_norm = shaper_choice.strip().upper()
+    if ei_defs != "closed_form":
+        # Exclude polynomial EI-family shapers whose damping-ratio validity cap is exceeded
+        # during automatic selection, while letting an explicit choice of that shaper raise.
+        eval_names = tuple(
+            n
+            for n in eval_names
+            if n.strip().upper() == choice_norm
+            or damping_ratio <= SHAPER_MAX_DAMPING_RATIO.get(n.strip().upper(), 1.0)
+        )
     cand_step = 2.5 if fast_diagnostic else 1.25
     eff_test_drs = (float(damping_ratio),) if fast_diagnostic else test_damping_ratios
 

@@ -1,0 +1,77 @@
+{
+  "asset_id": "board_mount_nema17_42",
+  "category": "mounts",
+  "visual_glb": "visual.glb",
+  "has_superelement": false,
+  "visual_triangles": 6918,
+  "visual_bytes": 251536,
+  "name": "NEMA17 42mm Rear Toolboard Standoff Bracket & Umbilical Strain-Relief PUG",
+  "mount_kind": "board_mount",
+  "compatible_boards": [
+    "btt_ebb42_v1_2"
+  ],
+  "material_id": "abs_printed",
+  "mass_kg": 0.0095,
+  "com_mm": [
+    0.0,
+    3.4,
+    3.1
+  ],
+  "port0_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "port1_mm": [
+    0.0,
+    8.0,
+    0.0
+  ],
+  "ports": {
+    "mount_base": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "board_mount": [
+      0.0,
+      8.0,
+      0.0
+    ],
+    "umbilical_strain_relief": [
+      0.0,
+      5.0,
+      28.5
+    ]
+  },
+  "mounting_holes_mm": [
+    [
+      -15.5,
+      8.0,
+      -15.5
+    ],
+    [
+      15.5,
+      8.0,
+      -15.5
+    ],
+    [
+      -15.5,
+      8.0,
+      15.5
+    ],
+    [
+      15.5,
+      8.0,
+      15.5
+    ]
+  ],
+  "mount_pattern": "NEMA17 31x31mm (4x M3)",
+  "dimensions_mm": {
+    "width_x": 40.0,
+    "depth_y": 10.5,
+    "height_z": 52.5
+  },
+  "source": "Parametric build123d rear NEMA17 42mm standoff bracket with umbilical PUG anchor",
+  "source_url": "local"
+}

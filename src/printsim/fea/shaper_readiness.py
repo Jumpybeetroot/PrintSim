@@ -243,11 +243,18 @@ def zv_readiness(
     main_hz = float(freqs[main_idx])
 
     reusable = {c.name: c for c in (klipper_fits or []) if c.fit_rows}
+    from printsim.fea.klipper_shaper import SHAPER_MAX_DAMPING_RATIO
+
+    active_shapers = [
+        n
+        for n in SHAPER_NAMES
+        if ei_defs == "closed_form" or damping_ratio <= SHAPER_MAX_DAMPING_RATIO.get(n, 1.0)
+    ]
     fits = [
         _candidate_from_row(n, _pick_row_within_shaper(reusable[n].fit_rows, "klipper_legacy"), scv, "klipper_legacy", reusable[n].fit_rows)
         if n in reusable
         else _legacy_fit(n, freqs, p, main_hz, scv, damping_ratio, ei_defs)
-        for n in SHAPER_NAMES
+        for n in active_shapers
     ]
     by_name = {c.name: c for c in fits}
     zv, mzv = by_name["ZV"], by_name["MZV"]

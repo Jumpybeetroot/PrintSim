@@ -39,10 +39,10 @@ if TYPE_CHECKING:  # pragma: no cover
 # Y span runs from the joint to the front (+1: the joint moving +y lengthens it) or the rear (-1).
 _ROUTES: dict[str, dict[str, tuple[float, str, float, int]]] = {
     "awd": {
-        "A1": (-1.0, "r", -1.0, 0),  # clamp_r -> xy_rr -> drive_rr
-        "A2": (+1.0, "l", +1.0, 1),  # clamp_l -> xy_lf -> drive_fl
-        "B1": (+1.0, "l", -1.0, 2),  # clamp_l -> xy_lr -> drive_rl
-        "B2": (-1.0, "r", +1.0, 3),  # clamp_r -> xy_rf -> drive_fr
+        "A1": (+1.0, "l", -1.0, 0),  # clamp_l -> xy_lr -> drive_rl (Upper)
+        "A2": (-1.0, "r", +1.0, 1),  # clamp_r -> xy_rf -> drive_fr (Upper)
+        "B1": (-1.0, "r", -1.0, 2),  # clamp_r -> xy_rr -> drive_rr (Lower)
+        "B2": (+1.0, "l", +1.0, 3),  # clamp_l -> xy_lf -> drive_fl (Lower)
     },
     "2wd": {
         "A1": (-1.0, "r", +1.0, 0),  # clamp_r -> xy_rf -> corner_fr -> drive_rr
@@ -62,7 +62,7 @@ def mismatch_branch_scales(assembly: AssemblyModel) -> tuple[float, float]:
     ``(1, 1)`` without a mismatch (or off CoreXY), so nothing changes then.
     """
     spec = assembly.spec
-    p = float(spec.gantry.belt.tension_mismatch_pct)
+    p = float(spec.effective_belt_tension_mismatch_pct)
     if spec.architecture != "corexy" or p <= 0.0:
         return 1.0, 1.0
     from printsim.fea.components import operating_belt

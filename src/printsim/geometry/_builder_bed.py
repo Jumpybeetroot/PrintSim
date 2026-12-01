@@ -128,6 +128,30 @@ def _apply_z_guideway(
     _rebalance_virtual_bed_rail_mass(member, node_map, old_rho, old_rail_mass)
 
 
+def _trident_bed_y_layout_m(spec: PrinterSpec) -> tuple[float, float, float] | None:
+    """Return official Voron Trident ``(bed_center_y_m, y_front_bar_m, y_rear_mount_m)``.
+
+    In official ``trident_assembly.step``, the front 2020 bed extrusion is collinear with the
+    left/right ``voron_trident_bed_arm`` port1 datum at ``Y = 68 mm`` while preserving the exact
+    ``±0.375 * bed_y`` mount stance matching the 9x9 MITC4 bed plate FEM anchors. Returns ``None``
+    for non-Trident or compact frames that fall back to centered ``d * 0.5`` placement.
+    """
+    if (
+        spec.architecture != "corexy"
+        or spec.bed.z_drive != "leadscrew_triple"
+        or spec.effective_bed_subframe_style != "trident_t_subframe"
+    ):
+        return None
+    d_m = float(spec.frame.depth_mm) * 1e-3
+    by_m = float(spec.bed.size_mm[1]) * 1e-3
+    y_f = 0.068
+    y_bc = y_f + 0.375 * by_m
+    y_r = y_bc + 0.375 * by_m
+    if by_m < 0.18 or (y_bc - 0.5 * by_m) < 0.015 or (y_bc + 0.5 * by_m) > (d_m - 0.055):
+        return None
+    return y_bc, y_f, y_r
+
+
 def _compute_mount_offsets_m(spec: PrinterSpec) -> list[tuple[float, float]]:
     """Return 2D (dx, dy) mount point offsets (m) relative to bed center.
 
@@ -399,6 +423,8 @@ def _resolve_cad_z_drive_mount_assets(spec: PrinterSpec) -> dict[str, object]:
             ("rr", "z_drive_right", None),
         )
     elif spec.bed.z_drive == "leadscrew_triple":
+        if spec.effective_bed_subframe_style == "ratrig_vcore_3pt":
+            return {}
         station_pairs = (
             ("fl", "trident_z_mount_left", "trident_z_mount"),
             ("fr", "trident_z_mount_right", "trident_z_mount"),
@@ -414,11 +440,21 @@ def _resolve_cad_z_drive_mount_assets(spec: PrinterSpec) -> dict[str, object]:
         if not aid or not has_hardware_asset("gantry_brackets", aid):
             continue
         if aid not in loaded_by_aid:
+            ps_spec = getattr(spec, "print_settings", None)
+            ps_zm = (
+                ps_spec.resolve_for_part(aid, "z_mounts", "gantry_brackets", "gantry")
+                if ps_spec is not None and not ps_spec.is_default_noop
+                else None
+            )
+            extra_kw: dict[str, Any] = {}
+            if ps_zm is not None:
+                extra_kw["print_settings"] = ps_zm
             se = load_superelement(
                 "gantry_brackets",
                 aid,
                 material_id=bkt_mat_id,
                 chamber_temp_c=chamber_c,
+                **extra_kw,
             )
             if se is not None:
                 loaded_by_aid[aid] = se
@@ -590,6 +626,16 @@ def _setup_corexy_z_drive_nodes_and_bed(
     from printsim.geometry import builder as _b
 
     y_mid = d * 0.5
+    bed_x_m = float(spec.bed.size_mm[0]) * 1e-3
+    bed_y_m = float(spec.bed.size_mm[1]) * 1e-3
+    x_fl = max(0.06 * w, w * 0.5 - 0.375 * bed_x_m)
+    x_fr = min(0.94 * w, w * 0.5 + 0.375 * bed_x_m)
+    tri_layout = _trident_bed_y_layout_m(spec)
+    if tri_layout is not None:
+        _, y_f, y_r = tri_layout
+    else:
+        y_f = max(0.06 * d, d * 0.5 - 0.375 * bed_y_m)
+        y_r = min(0.94 * d, d * 0.5 + 0.375 * bed_y_m)
     trident_bed_anchors: tuple[tuple[str, str], ...] | None = None
     k_z_car_normal, k_z_car_shear, k_z_car_rot = _compute_z_carriage_spring_stiffness(
         spec, z_drive, k_z_drive_col_n_m
@@ -624,13 +670,36 @@ def _setup_corexy_z_drive_nodes_and_bed(
                 )
             )
 
-    if z_drive == "leadscrew_triple":
-        bed_x_m = float(spec.bed.size_mm[0]) * 1e-3
-        bed_y_m = float(spec.bed.size_mm[1]) * 1e-3
-        x_fl = w * 0.5 - 0.375 * bed_x_m
-        x_fr = w * 0.5 + 0.375 * bed_x_m
-        y_f = d * 0.5 - 0.375 * bed_y_m
-        y_r = d * 0.5 + 0.375 * bed_y_m
+    if z_drive == "belted_quad_z":
+        # Real Voron 2.4 fixed bed: twin flat front-to-back 2020 bed extrusions at x_fl/x_fr (z = 0)
+        # with physical bed-mount anchor nodes at the 4 mount corners (plus rear-center tie for 3-pt mounts).
+        nodes.extend(
+            [
+                _b.StructuralNode("bed_rail_fl", np.array([x_fl, y_f, z_subframe]), role="bed"),
+                _b.StructuralNode("bed_rail_fr", np.array([x_fr, y_f, z_subframe]), role="bed"),
+                _b.StructuralNode("bed_rail_l_mid", np.array([x_fl, y_mid, z_subframe]), role="bed"),
+                _b.StructuralNode("bed_rail_r_mid", np.array([x_fr, y_mid, z_subframe]), role="bed"),
+                _b.StructuralNode("bed_rail_rl", np.array([x_fl, y_r, z_subframe]), role="bed"),
+                _b.StructuralNode("bed_rail_rr", np.array([x_fr, y_r, z_subframe]), role="bed"),
+            ]
+        )
+        if int(bed_cfg["mount_points"]) == 4:
+            trident_bed_anchors = (
+                ("fl", "bed_rail_fl"),
+                ("fr", "bed_rail_fr"),
+                ("rl", "bed_rail_rl"),
+                ("rr", "bed_rail_rr"),
+            )
+        elif int(bed_cfg["mount_points"]) == 3:
+            nodes.append(
+                _b.StructuralNode("bed_rail_r", np.array([w * 0.5, y_r, z_subframe]), role="bed")
+            )
+            trident_bed_anchors = (
+                ("fl", "bed_rail_fl"),
+                ("fr", "bed_rail_fr"),
+                ("r", "bed_rail_r"),
+            )
+    elif z_drive == "leadscrew_triple":
         nodes.extend(
             [
                 # Stationary Z-rail/column attachment nodes on front columns & rear Z-post
@@ -730,16 +799,71 @@ def _setup_corexy_z_drive_nodes_and_bed(
                     offset_m=(0.0, 0.0, 0.0),
                 )
             )
+        # Physical 2020 bed-carrier corner mount nodes for VzBoT 4-point clamped mounts
+        nodes.extend(
+            [
+                _b.StructuralNode("bed_car_fl", np.array([x_fl, y_f, z_subframe]), role="bed"),
+                _b.StructuralNode("bed_car_fr", np.array([x_fr, y_f, z_subframe]), role="bed"),
+                _b.StructuralNode("bed_car_rl", np.array([x_fl, y_r, z_subframe]), role="bed"),
+                _b.StructuralNode("bed_car_rr", np.array([x_fr, y_r, z_subframe]), role="bed"),
+            ]
+        )
+        if int(bed_cfg["mount_points"]) == 4:
+            trident_bed_anchors = (
+                ("fl", "bed_car_fl"),
+                ("fr", "bed_car_fr"),
+                ("rl", "bed_car_rl"),
+                ("rr", "bed_car_rr"),
+            )
     elif z_drive == "leadscrew_single":
+        # Real Voron V0.2 dual-rail rear Z: 2 rear vertical MGN7H/MGN9H rails spaced ±35 mm
+        # around a central rear TR8x8 leadscrew + cantilevered 1515/Kirigami 3-pt bed carrier.
+        x_zr_off = min(0.035, 0.28 * w)
+        x_zr_l = max(0.12 * w, w * 0.5 - x_zr_off)
+        x_zr_r = min(0.88 * w, w * 0.5 + x_zr_off)
         nodes.extend(
             [
                 _b.StructuralNode("b_rear_mid", np.array([w * 0.5, d, 0.0]), lumped_mass_kg=z_motor_kg, role="frame"),
                 _b.StructuralNode("g_rear_mid", np.array([w * 0.5, d, z_gantry]), role="frame"),
                 _b.StructuralNode("z_col_bed_r", np.array([w * 0.5, d, z_subframe]), role="frame"),
                 _b.StructuralNode("z_bed_r", np.array([w * 0.5, d, z_subframe]), role="bed"),
+                # Twin rear vertical linear-rail columns & sliding carriage nodes
+                _b.StructuralNode("b_rear_zl", np.array([x_zr_l, d, 0.0]), role="frame"),
+                _b.StructuralNode("g_rear_zl", np.array([x_zr_l, d, z_gantry]), role="frame"),
+                _b.StructuralNode("z_col_bed_rl", np.array([x_zr_l, d, z_subframe]), role="frame"),
+                _b.StructuralNode("z_bed_rl", np.array([x_zr_l, d, z_subframe]), role="bed"),
+                _b.StructuralNode("b_rear_zr", np.array([x_zr_r, d, 0.0]), role="frame"),
+                _b.StructuralNode("g_rear_zr", np.array([x_zr_r, d, z_gantry]), role="frame"),
+                _b.StructuralNode("z_col_bed_rr", np.array([x_zr_r, d, z_subframe]), role="frame"),
+                _b.StructuralNode("z_bed_rr", np.array([x_zr_r, d, z_subframe]), role="bed"),
+                # Cantilevered 1515/Kirigami 3-point bed carrier mount nodes
+                _b.StructuralNode("bed_v0_r", np.array([w * 0.5, y_r, z_subframe]), role="bed"),
+                _b.StructuralNode("bed_v0_front", np.array([w * 0.5, y_f, z_subframe]), role="bed"),
+                _b.StructuralNode("bed_v0_fl", np.array([x_fl, y_f, z_subframe]), role="bed"),
+                _b.StructuralNode("bed_v0_fr", np.array([x_fr, y_f, z_subframe]), role="bed"),
             ]
         )
         _add_z_drive_springs(("r",))
+        for tag in ("rl", "rr"):
+            fastener_springs.append(
+                _b.FastenerSpring(
+                    id=f"z_guide_{tag}",
+                    bay="z_guide",
+                    shell_node_id=f"z_col_bed_{tag}",
+                    frame_node_id=f"z_bed_{tag}",
+                    k_shear_n_m=k_z_car_shear,
+                    k_normal_n_m=1.0e2,  # free axial Z slide; central leadscrew carries vertical thrust
+                    k_rot_nm_rad=k_z_car_rot,
+                    normal_vec=(0.0, 0.0, 1.0),
+                    offset_m=(0.0, 0.0, 0.0),
+                )
+            )
+        if int(bed_cfg["mount_points"]) == 3:
+            trident_bed_anchors = (
+                ("fl", "bed_v0_fl"),
+                ("fr", "bed_v0_fr"),
+                ("r", "bed_v0_r"),
+            )
 
     _attach_bed_mount_compliance(
         nodes,
@@ -780,23 +904,69 @@ def _add_corexy_bed_subframe_members(
     j_triple_arm = 6.0e-8
 
     if is_flying:
+        nmap_fly = {n.id: n for n in nodes}
+        ext_sub = (
+            get_profile("extrusion_1515")
+            if fp == "extrusion_1515"
+            else get_profile("extrusion_2020")
+        )
         bed_arm_prof = ProfileSpec.model_construct(
             id="bed_fixed_arm_profile",
-            name=f"Fixed Bed Base Mount ({t_mm:.1f}mm {spec.bed.plate_material})",
-            shape="solid_bar",
-            width_m=0.020,
-            height_m=max(0.014, 0.012 + t_mm * 1e-3),
-            area_m2=8.0e-4,
-            iy_m4=8.0e-8 + 2.4e-7 * (t_ratio**3),
-            iz_m4=1.6e-7,
-            j_m4=6.0e-8,
+            name=f"Voron 2.4 Twin 2020 Bed Extrusion ({t_mm:.1f}mm {spec.bed.plate_material})",
+            shape="extrusion",
+            width_m=ext_sub.width_m,
+            height_m=ext_sub.height_m,
+            area_m2=ext_sub.area_m2,
+            iy_m4=max(ext_sub.iy_m4, 8.0e-8 + 2.4e-7 * (t_ratio**3)),
+            iz_m4=max(ext_sub.iz_m4, 1.6e-7),
+            j_m4=max(ext_sub.j_m4, 6.0e-8),
         )
         for tag in ("fl", "fr", "rl", "rr"):
             members.append(
                 _b.StructuralMember(
                     id=f"bed_arm_{tag}",
                     start_id=f"b_bed_{tag}",
-                    end_id="bed_frame",
+                    end_id=f"bed_rail_{tag}",
+                    profile=bed_arm_prof,
+                    material=bed_vmat,
+                    role="bed",
+                )
+            )
+        # Continuous flat longitudinal 2020 bed extrusion spans + straight center cross-tie through bed_frame
+        for mid, n0, n1 in (
+            ("bed_subframe_l_f", "bed_rail_fl", "bed_rail_l_mid"),
+            ("bed_subframe_l_r", "bed_rail_l_mid", "bed_rail_rl"),
+            ("bed_subframe_r_f", "bed_rail_fr", "bed_rail_r_mid"),
+            ("bed_subframe_r_r", "bed_rail_r_mid", "bed_rail_rr"),
+            ("bed_subframe_tie_l", "bed_rail_l_mid", "bed_frame"),
+            ("bed_subframe_tie_r", "bed_frame", "bed_rail_r_mid"),
+        ):
+            members.append(
+                _b.StructuralMember(
+                    id=mid,
+                    start_id=n0,
+                    end_id=n1,
+                    profile=bed_arm_prof,
+                    material=bed_vmat,
+                    role="bed",
+                )
+            )
+        if "bed_rail_r" in nmap_fly:
+            members.append(
+                _b.StructuralMember(
+                    id="bed_subframe_rear_l",
+                    start_id="bed_rail_rl",
+                    end_id="bed_rail_r",
+                    profile=bed_arm_prof,
+                    material=bed_vmat,
+                    role="bed",
+                )
+            )
+            members.append(
+                _b.StructuralMember(
+                    id="bed_subframe_rear_r",
+                    start_id="bed_rail_r",
+                    end_id="bed_rail_rr",
                     profile=bed_arm_prof,
                     material=bed_vmat,
                     role="bed",
@@ -860,11 +1030,44 @@ def _add_corexy_bed_subframe_members(
             tip_fl = (trident_arm_tips or {}).get("fl", "z_bed_fl")
             tip_fr = (trident_arm_tips or {}).get("fr", "z_bed_fr")
             tip_r = (trident_arm_tips or {}).get("r", "z_bed_r")
-            for tag, start_nid, end_nid in (
-                ("fl", tip_fl, "bed_t_fl"),
-                ("fr", tip_fr, "bed_t_fr"),
-                ("r", "bed_t_rear_mount", tip_r),
-            ):
+            nmap_tri = {n.id: n for n in nodes}
+            p_tip_fl = nmap_tri[tip_fl].position_m
+            p_tip_fr = nmap_tri[tip_fr].position_m
+            p_bed_fl = nmap_tri["bed_t_fl"].position_m
+            p_bed_fr = nmap_tri["bed_t_fr"].position_m
+            # Orthogonal Trident front 2020 T-subframe: straight horizontal front bar along X at y_f
+            # meeting short straight Y-legs from the left/right GE5C arm tips (zero diagonal bars).
+            use_orth_elbows = (
+                abs(float(p_bed_fl[1] - p_tip_fl[1])) > 0.010
+                and abs(float(p_bed_fl[0] - p_tip_fl[0])) > 0.010
+            )
+            if use_orth_elbows:
+                nodes.append(
+                    _b.StructuralNode(
+                        "bed_t_elbow_fl",
+                        np.array([float(p_tip_fl[0]), float(p_bed_fl[1]), float(p_bed_fl[2])]),
+                        role="bed",
+                    )
+                )
+                nodes.append(
+                    _b.StructuralNode(
+                        "bed_t_elbow_fr",
+                        np.array([float(p_tip_fr[0]), float(p_bed_fr[1]), float(p_bed_fr[2])]),
+                        role="bed",
+                    )
+                )
+                arm_pairs = (
+                    ("fl", tip_fl, "bed_t_elbow_fl"),
+                    ("fr", tip_fr, "bed_t_elbow_fr"),
+                    ("r", "bed_t_rear_mount", tip_r),
+                )
+            else:
+                arm_pairs = (
+                    ("fl", tip_fl, "bed_t_fl"),
+                    ("fr", tip_fr, "bed_t_fr"),
+                    ("r", "bed_t_rear_mount", tip_r),
+                )
+            for tag, start_nid, end_nid in arm_pairs:
                 members.append(
                     _b.StructuralMember(
                         id=f"bed_arm_{tag}",
@@ -909,12 +1112,20 @@ def _add_corexy_bed_subframe_members(
                 iz_m4=ext_sub.iz_m4 + 4.0e-6 * t_ratio,
                 j_m4=spine_j_m4,
             )
-            for mid, n0, n1, prof in (
+            subframe_specs = [
                 ("bed_subframe_fl", "bed_t_fl", "bed_t_front", bed_crossbar_prof),
                 ("bed_subframe_fr", "bed_t_front", "bed_t_fr", bed_crossbar_prof),
                 ("bed_subframe_spine_f", "bed_t_front", "bed_frame", bed_spine_prof),
                 ("bed_subframe_spine_r", "bed_frame", "bed_t_rear_mount", bed_spine_prof),
-            ):
+            ]
+            if use_orth_elbows:
+                subframe_specs.extend(
+                    [
+                        ("bed_subframe_fl_ext", "bed_t_elbow_fl", "bed_t_fl", bed_arm_prof),
+                        ("bed_subframe_fr_ext", "bed_t_fr", "bed_t_elbow_fr", bed_arm_prof),
+                    ]
+                )
+            for mid, n0, n1, prof in subframe_specs:
                 members.append(
                     _b.StructuralMember(
                         id=mid,
@@ -1116,11 +1327,11 @@ def _add_corexy_bed_subframe_members(
                         role="bed",
                     )
                 )
-            # 2x mid-side Z-lift bed arms + 4x rigid 2020 bed-carrier arms into LMK10LUU bearings
+            # 2x mid-side Z-lift bed arms + real 2020 perimeter bed carrier frame tying all 4 LMK10LUU bearings & 4 corner mounts
             bed_sync_arm_prof = ProfileSpec.model_construct(
                 id="bed_sync_dual_arm_profile",
                 name=f"Belt-Synced Dual-Z Bed Subframe ({t_mm:.1f}mm {spec.bed.plate_material})",
-                shape="solid_bar",
+                shape="extrusion",
                 width_m=0.020,
                 height_m=max(0.014, 0.014 + t_mm * 1e-3),
                 area_m2=6.0e-4,
@@ -1141,8 +1352,8 @@ def _add_corexy_bed_subframe_members(
                 )
             bed_carrier_prof = ProfileSpec.model_construct(
                 id="bed_rod_carrier_arm_profile",
-                name="VzBot 2020 Bed Carrier Subframe Arm",
-                shape="solid_bar",
+                name="VzBot 2020 Bed Carrier Perimeter Frame",
+                shape="extrusion",
                 width_m=0.020,
                 height_m=0.020,
                 area_m2=6.0e-4,
@@ -1150,39 +1361,117 @@ def _add_corexy_bed_subframe_members(
                 iz_m4=2.2e-7,
                 j_m4=8.0e-8,
             )
-            for tag in ("lf", "lr", "rf", "rr"):
+            for mid, n0, n1 in (
+                # Side 2020 bars tying LMK10LUU bearings into mid-side leadscrew nut mounts
+                ("bed_carrier_lf", "z_brg_lf", "z_bed_l"),
+                ("bed_carrier_lr", "z_bed_l", "z_brg_lr"),
+                ("bed_carrier_rf", "z_brg_rf", "z_bed_r"),
+                ("bed_carrier_rr", "z_bed_r", "z_brg_rr"),
+                # Front & rear 2020 crossbars through the 4 physical bed-mount corner anchors
+                ("bed_subframe_f_l", "z_brg_lf", "bed_car_fl"),
+                ("bed_subframe_f_m", "bed_car_fl", "bed_car_fr"),
+                ("bed_subframe_f_r", "bed_car_fr", "z_brg_rf"),
+                ("bed_subframe_r_l", "z_brg_lr", "bed_car_rl"),
+                ("bed_subframe_r_m", "bed_car_rl", "bed_car_rr"),
+                ("bed_subframe_r_r", "bed_car_rr", "z_brg_rr"),
+            ):
                 members.append(
                     _b.StructuralMember(
-                        id=f"bed_carrier_{tag}",
-                        start_id=f"z_brg_{tag}",
-                        end_id="bed_frame",
+                        id=mid,
+                        start_id=n0,
+                        end_id=n1,
                         profile=bed_carrier_prof,
                         material=bed_vmat,
                         role="bed",
                     )
                 )
         elif z_drive == "leadscrew_single":
+            # Twin rear vertical 1515/frame Z-rail columns (Voron V0.2 dual-rail rear Z)
+            for tag, b_nid, z_nid, g_nid in (
+                ("zl", "b_rear_zl", "z_col_bed_rl", "g_rear_zl"),
+                ("zr", "b_rear_zr", "z_col_bed_rr", "g_rear_zr"),
+            ):
+                members.append(
+                    _b.StructuralMember(
+                        id=f"bed_rear_{tag}_bot",
+                        start_id=b_nid,
+                        end_id=z_nid,
+                        profile=z_post_prof,
+                        material=z_rail_vmat,
+                        role="bed",
+                    )
+                )
+                members.append(
+                    _b.StructuralMember(
+                        id=f"bed_rear_{tag}_top",
+                        start_id=z_nid,
+                        end_id=g_nid,
+                        profile=z_post_prof,
+                        material=z_rail_vmat,
+                        role="bed",
+                    )
+                )
+            ext_v0 = (
+                get_profile("extrusion_1515")
+                if fp == "extrusion_1515"
+                else get_profile("extrusion_2020")
+            )
             bed_cantilever_prof = ProfileSpec.model_construct(
                 id="bed_cantilever_arm_profile",
-                name=f"Single-Z Cantilever Bed Arm ({t_mm:.1f}mm {spec.bed.plate_material})",
-                shape="solid_bar",
-                width_m=0.020,
-                height_m=max(0.012, 0.010 + t_mm * 1e-3),
-                area_m2=4.0e-4,
-                iy_m4=0.55 * iy_triple_arm,
-                iz_m4=0.45 * iz_triple_arm,
-                j_m4=0.22 * j_triple_arm,
+                name=f"Voron V0.2 1515/Kirigami Cantilever Root ({t_mm:.1f}mm {spec.bed.plate_material})",
+                shape="extrusion",
+                width_m=ext_v0.width_m,
+                height_m=ext_v0.height_m,
+                area_m2=max(ext_v0.area_m2, 3.0e-4),
+                iy_m4=max(1.8 * ext_v0.iy_m4, 0.28 * iy_triple_arm),
+                iz_m4=max(1.8 * ext_v0.iz_m4, 0.35 * iz_triple_arm),
+                j_m4=max(1.5 * ext_v0.j_m4, 0.20 * j_triple_arm),
             )
-            members.append(
-                _b.StructuralMember(
-                    id="bed_arm_cantilever",
-                    start_id="z_bed_r",
-                    end_id="bed_frame",
-                    profile=bed_cantilever_prof,
-                    material=bed_vmat,
-                    role="bed",
+            # Bed-plate composite diaphragm along the carrier span under the bolted cast-Al plate
+            bed_v0_spine_prof = ProfileSpec.model_construct(
+                id="bed_v0_subframe_spine_profile",
+                name=f"Voron V0.2 Carrier Spine + Plate ({t_mm:.1f}mm {spec.bed.plate_material})",
+                shape="extrusion",
+                width_m=ext_v0.width_m,
+                height_m=ext_v0.height_m,
+                area_m2=max(ext_v0.area_m2, 8.0e-4),
+                iy_m4=ext_v0.iy_m4 + 3.0e-6 * (t_ratio**3),
+                iz_m4=ext_v0.iz_m4 + 2.0e-6 * t_ratio,
+                j_m4=ext_v0.j_m4 + 1.5e-7 * (t_ratio**3),
+            )
+            bed_v0_cross_prof = ProfileSpec.model_construct(
+                id="bed_v0_subframe_crossbar_profile",
+                name=f"Voron V0.2 Carrier Crossbar + Plate ({t_mm:.1f}mm {spec.bed.plate_material})",
+                shape="extrusion",
+                width_m=ext_v0.width_m,
+                height_m=ext_v0.height_m,
+                area_m2=max(ext_v0.area_m2, 8.0e-4),
+                iy_m4=ext_v0.iy_m4 + 1.2e-6 * (t_ratio**3),
+                iz_m4=ext_v0.iz_m4 + 2.5e-7 * t_ratio,
+                j_m4=ext_v0.j_m4 + 6.0e-7 * (t_ratio**3),
+            )
+            for mid, n0, n1, prof in (
+                # Rear carrier tie tying dual MGN7H carriages to central TR8x8 leadscrew nut
+                ("bed_v0_tie_l", "z_bed_rl", "z_bed_r", bed_cantilever_prof),
+                ("bed_v0_tie_r", "z_bed_r", "z_bed_rr", bed_cantilever_prof),
+                # Cantilever root arm from Z-nut to rear bed mount
+                ("bed_arm_cantilever", "z_bed_r", "bed_v0_r", bed_cantilever_prof),
+                # Composite bed-carrier spine & front crossbar under the bolted cast-Al plate
+                ("bed_subframe_spine_r", "bed_v0_r", "bed_frame", bed_v0_spine_prof),
+                ("bed_subframe_spine_f", "bed_frame", "bed_v0_front", bed_v0_spine_prof),
+                ("bed_subframe_fl", "bed_v0_fl", "bed_v0_front", bed_v0_cross_prof),
+                ("bed_subframe_fr", "bed_v0_front", "bed_v0_fr", bed_v0_cross_prof),
+            ):
+                members.append(
+                    _b.StructuralMember(
+                        id=mid,
+                        start_id=n0,
+                        end_id=n1,
+                        profile=prof,
+                        material=bed_vmat,
+                        role="bed",
+                    )
                 )
-            )
 
 
 def _apply_corexy_z_guideways(
@@ -1214,11 +1503,11 @@ def _apply_corexy_z_guideways(
         elif z_drive == "leadscrew_triple":
             n_front_y = [np.array([0.0, 1.0, 0.0])]
             for tag in ("fl", "fr"):
-                for seg in ("bot", "mid", "top"):
+                for seg in ("bot", "mid"):
                     mid = f"col_{tag}_{seg}"
                     if mid in member_by_id:
                         _apply_z_guideway(
-                            member_by_id[mid], nmap, z_rail_id, rail_mat, n_front_y, bolt_pitch_m, h
+                            member_by_id[mid], nmap, z_rail_id, rail_mat, n_front_y, bolt_pitch_m, z_gantry
                         )
             n_rear = [np.array([0.0, -1.0, 0.0])]
             for mid in ("bed_rear_z_bot", "bed_rear_z_top"):
@@ -1271,7 +1560,7 @@ def _apply_corexy_z_guideways(
                         _rebalance_virtual_bed_rail_mass(m_obj, nmap, old_rho, old_rail_mass)
         elif z_drive == "leadscrew_single":
             n_rear = [np.array([0.0, -1.0, 0.0])]
-            for mid in ("bed_rear_z_bot", "bed_rear_z_top"):
+            for mid in ("bed_rear_zl_bot", "bed_rear_zl_top", "bed_rear_zr_bot", "bed_rear_zr_top"):
                 if mid in member_by_id:
                     _apply_z_guideway(
                         member_by_id[mid], nmap, z_rail_id, rail_mat, n_rear, bolt_pitch_m, z_gantry

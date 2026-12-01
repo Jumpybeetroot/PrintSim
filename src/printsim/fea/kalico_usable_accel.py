@@ -44,7 +44,7 @@ from printsim.fea.kalico_features import (
     SECOND_MODE_NEAR_FRACTION,
     WHOLE_CHAIN_GAIN_SHARE,
 )
-from printsim.fea.klipper_shaper import INVERSE_MODEL_FREQ_SPREAD
+from printsim.fea.klipper_shaper import INVERSE_MODEL_FREQ_SPREAD, INVERSE_MODEL_SHAPER_NAMES
 
 if TYPE_CHECKING:  # pragma: no cover
     from printsim.fea.mechatronics import WorkspaceFRFMap
@@ -927,6 +927,24 @@ def finalize_expected(block: dict[str, Any], stock: float, ax: dict[str, Any] | 
         usable_accel_expected_mm_s2=round(stock * expected, 0),
         expected_set_by=set_by,
     )
+    if ax is not None and block is ax and isinstance(block.get("gain_ladder"), list):
+        exp_accel = float(block["usable_accel_expected_mm_s2"])
+        exp_gain = float(block["gain_expected"])
+        stock_r = round(float(stock), 0)
+        for rung in block["gain_ladder"]:
+            if rung.get("id") == "current_config":
+                rung["accel_mm_s2"] = exp_accel
+                rung["gain"] = exp_gain
+                rung["delta_vs_stock_mm_s2"] = round(exp_accel - stock_r, 0)
+                rung["delta_vs_stock_pct"] = round((exp_gain - 1.0) * 100.0, 1)
+                rung["expected_set_by"] = set_by
+                break
+        if block.get("potential_unlocked"):
+            block["potential_accel_mm_s2"] = exp_accel
+            block["potential_gain"] = exp_gain
+        elif "potential_accel_mm_s2" in block:
+            block["potential_accel_mm_s2"] = max(float(block["potential_accel_mm_s2"]), exp_accel)
+            block["potential_gain"] = max(float(block.get("potential_gain", exp_gain)), exp_gain)
     return block
 
 
@@ -1025,6 +1043,33 @@ def second_mode_check(
     }
 
 
+def _resolve_stock_baseline(rec: Any, graph: Any, anchor_freq: float) -> tuple[str, float]:
+    """Return ``(stock_shaper, stock_max_accel_mm_s2)`` for the true stock auto baseline.
+
+    Belt-stretch compensation is anchored to the stock auto baseline (e.g. ``MZV`` under Klipper or
+    ``KALICO_SMOOTH_MZV`` under Kalico), never to a manually selected inverse-model smoother
+    (``SMOOTH_FLATNESS*``) or ``NONE``. Otherwise selecting ``smooth_flatness`` or
+    ``smooth_flatness_zvd`` shrinks or double-penalizes the usable-acceleration figures.
+    """
+    selected_shaper = str(getattr(rec, "recommended_shaper", "") or "")
+    selected_accel = float(getattr(rec, "max_accel_mm_s2", 0.0) or 0.0)
+    fit_inputs = getattr(graph, "fit_inputs", None)
+    if isinstance(fit_inputs, dict):
+        choice = str(fit_inputs.get("shaper_choice") or "auto").strip().upper()
+        if choice == "AUTO" and selected_shaper.upper() not in INVERSE_MODEL_SHAPER_NAMES:
+            return selected_shaper, selected_accel
+        from printsim.fea.klipper_shaper import refit_axis_shapers
+
+        firmware = str(getattr(graph, "shaper_firmware", None) or fit_inputs.get("shaper_firmware") or "klipper")
+        auto_graph = refit_axis_shapers(graph, firmware, shaper_choice="auto")
+        return str(auto_graph.recommended_shaper), float(auto_graph.recommended_max_accel_mm_s2)
+    if selected_shaper.upper() in INVERSE_MODEL_SHAPER_NAMES or selected_shaper.upper() == "NONE":
+        from printsim.fea.klipper_shaper import kalico_smoother_max_accel
+
+        return "KALICO_SMOOTH_MZV", float(kalico_smoother_max_accel("KALICO_SMOOTH_MZV", anchor_freq))
+    return selected_shaper, selected_accel
+
+
 def axis_usable_accel(
     axis: str,
     rec: Any,
@@ -1046,16 +1091,20 @@ def axis_usable_accel(
     if rec is None or graph is None:
         return None
     plant = float(rec.effective_freq_hz)
-    stock = float(rec.max_accel_mm_s2)
-    if plant <= 0.0 or stock <= 0.0:
+    if plant <= 0.0:
         return None
     zeta = float(min(0.3, max(0.01, float(getattr(graph, "damping_ratio", 0.05) or 0.05))))
     anchor_freq = fit_smooth_mzv_freq_hz(graph.freqs_hz, graph.raw_psd)
+    selected_shaper = str(rec.recommended_shaper)
+    selected_accel = float(rec.max_accel_mm_s2)
+    stock_shaper, stock = _resolve_stock_baseline(rec, graph, anchor_freq)
+    if stock <= 0.0:
+        return None
     anchor_kernel = smooth_mzv_kernel(anchor_freq)
     windows = WINDOWS if settings.window is None else (settings.window,)
     k_cache: dict[float, float] = {}
 
-    def scenario(bed_spread: float) -> dict[str, Any]:
+    def scenario(bed_spread: float, *, compute_potential: bool = False) -> dict[str, Any]:
         anchor = score_kernel(anchor_kernel, plant, zeta, bed_spread)
         common = dict(
             bed_spread=bed_spread,
@@ -1065,7 +1114,7 @@ def axis_usable_accel(
         )
         no_map = stretch_comp_recommendation(plant, zeta, anchor_kernel, stock, mapped_spread=None, **common)
         out = {"bed_spread": bed_spread, "no_map": _summary(no_map, settings.window), "ring_um": no_map["ring_allowance_um"]}
-        if not settings.belt_freq_map:
+        if not settings.belt_freq_map and not compute_potential:
             out.update(mapped=out["no_map"], error=bed_spread, shift=None)
             return out
         # The map leaves its residual, and a move at the usable acceleration adds the large-deflection
@@ -1083,11 +1132,14 @@ def axis_usable_accel(
             if abs(new_error - error) < 2e-4:
                 break
             error = new_error
-        out.update(mapped=mapped_s, error=error, shift=shift)
+        if settings.belt_freq_map:
+            out.update(mapped=mapped_s, error=error, shift=shift, potential_mapped=mapped_s, potential_error=error)
+        else:
+            out.update(mapped=out["no_map"], error=bed_spread, shift=None, potential_mapped=mapped_s, potential_error=error)
         return out
 
     bed_spread = resolve_bed_spread(settings, workspace)
-    main = scenario(bed_spread)
+    main = scenario(bed_spread, compute_potential=True)
     kalico = main if abs(bed_spread - DEFAULT_BED_SPREAD) < 1e-9 else scenario(DEFAULT_BED_SPREAD)
     second = second_mode or {"passes": True, "failing_positions": [], "worst_mode": None, "by_position": {}}
 
@@ -1095,11 +1147,18 @@ def axis_usable_accel(
     share = float(fd_second["share"]) if fd_second else 0.0
     share_ratio = float(fd_second["freq_ratio"]) if fd_second else TABLE_SECOND_RATIO_DEFAULT
 
-    def figures(row: dict[str, Any], bed: float, error: float | None) -> dict[str, Any]:
+    def figures(
+        row: dict[str, Any],
+        bed: float,
+        error: float | None,
+        *,
+        drive_follows: bool | None = None,
+    ) -> dict[str, Any]:
         """Corner, whole-chain, fine-detail and expected figures of one kernel choice."""
         from printsim.fea.kalico_fine_detail import interpolate_fine_detail_gain, interpolation_note
 
-        if settings.drive_follows_command:
+        follows = settings.drive_follows_command if drive_follows is None else drive_follows
+        if follows:
             corner, limiting = row["gain"], row["limiting_factor"]
         else:
             corner, limiting = FOC_INTERNAL_FF_GAIN, "drive"
@@ -1207,7 +1266,256 @@ def axis_usable_accel(
             }
         )
 
+    # Scenario ladder & plain-English bottleneck / next-unlock guidance (same bed spread, apples-to-apples).
+    from printsim.fea.kalico_fine_detail import interpolate_fine_detail_gain
+
+    stock_r = round(stock, 0)
+    map_pct = round(100.0 * settings.map_residual_spread, 1)
+    can_drive_follow = (not settings.is_foc) or settings.architecture in ("corexy", "cartesian_bedslinger")
+
+    def _rung(
+        rung_id: str,
+        label: str,
+        accel: float,
+        gain: float,
+        *,
+        is_current: bool = False,
+        requires: list[str] | None = None,
+        expected_set_by: str | None = None,
+        limiting_factor: str | None = None,
+        window: float | None = None,
+        note: str | None = None,
+    ) -> dict[str, Any]:
+        accel_r = round(float(accel), 0)
+        gain_r = round(float(gain), 3)
+        entry: dict[str, Any] = {
+            "id": rung_id,
+            "label": label,
+            "accel_mm_s2": accel_r,
+            "gain": gain_r,
+            "delta_vs_stock_mm_s2": round(accel_r - stock_r, 0),
+            "delta_vs_stock_pct": round((gain_r - 1.0) * 100.0, 1),
+            "is_current": is_current,
+            "requires": list(requires or []),
+            "verification": VERIFICATION_LABEL,
+        }
+        if expected_set_by is not None:
+            entry["expected_set_by"] = expected_set_by
+        if limiting_factor is not None:
+            entry["limiting_factor"] = limiting_factor
+        if window is not None:
+            entry["best_window_belt_periods"] = window
+        if note:
+            entry["note"] = note
+        return entry
+
+    if not settings.drive_follows_command:
+        current_label = (
+            "Current config (FOC internal FF)"
+            if settings.ff_source != "host_table"
+            else "Current config (FOC, no host table on this arch)"
+        )
+    elif settings.is_foc:
+        current_label = (
+            f"Current config (Host Table + +/-{map_pct:g}% Map)"
+            if settings.belt_freq_map
+            else "Current config (Host Table, no map)"
+        )
+    else:
+        current_label = f"Current config (+/-{map_pct:g}% Map)" if settings.belt_freq_map else "Current config (no map)"
+
+    gain_ladder: list[dict[str, Any]] = [
+        _rung(
+            "stock_baseline",
+            f"Stock baseline ({stock_shaper})",
+            stock_r,
+            1.0,
+            limiting_factor="anchor",
+            note=f"Auto stock recommendation ({stock_shaper}), anchored to smooth_mzv.",
+        ),
+        _rung(
+            "current_config",
+            current_label,
+            main_out["usable_accel_expected_mm_s2"],
+            main_out["gain_expected"],
+            is_current=True,
+            expected_set_by=main_out["expected_set_by"],
+            limiting_factor=main_out["limiting_factor"],
+            window=main_out["best_window_belt_periods"],
+        ),
+    ]
+
+    host_only_fig: dict[str, Any] | None = None
+    pot_req: list[str] = []
+    if can_drive_follow:
+        if not settings.drive_follows_command and not settings.belt_freq_map:
+            host_only_fig = figures(main["no_map"], bed_spread, None, drive_follows=True)
+            gain_ladder.append(
+                _rung(
+                    "with_host_table",
+                    "With FOC Host Table (no map)",
+                    host_only_fig["usable_accel_expected_mm_s2"],
+                    host_only_fig["gain_expected"],
+                    requires=["foc_ff_source=host_table"],
+                    expected_set_by=host_only_fig["expected_set_by"],
+                    limiting_factor=host_only_fig["limiting_factor"],
+                    window=host_only_fig["best_window_belt_periods"],
+                )
+            )
+        pot_fig = figures(main["potential_mapped"], bed_spread, main["potential_error"], drive_follows=True)
+        if not settings.drive_follows_command and settings.belt_freq_map:
+            pot_id = "with_host_table"
+            pot_label = f"Potential with FOC Host Table (+/-{map_pct:g}% Map)"
+            pot_req = ["foc_ff_source=host_table"]
+        elif not settings.drive_follows_command and not settings.belt_freq_map:
+            pot_id = "with_host_table_and_map"
+            pot_label = f"Potential with Host Table + +/-{map_pct:g}% Map"
+            pot_req = ["foc_ff_source=host_table", "belt_freq_map"]
+        elif not settings.belt_freq_map:
+            pot_id = "with_belt_freq_map"
+            pot_label = f"Potential with Belt-Frequency Map (+/-{map_pct:g}%)"
+            pot_req = ["belt_freq_map"]
+        else:
+            pot_id = ""
+            pot_label = ""
+            pot_req = []
+        if pot_req:
+            pot_note = None
+            if (
+                settings.drive_follows_command
+                and float(pot_fig["usable_accel_expected_mm_s2"]) <= float(main_out["usable_accel_expected_mm_s2"]) + 50.0
+                and bed_spread <= main["potential_error"] + 1e-4
+            ):
+                pot_note = (
+                    f"Modelled bed spread (+/-{100.0 * bed_spread:.1f}%) is already within the +/-{map_pct:g}% "
+                    "map residual; larger real bed spread gains more (see kalico_default_spread)."
+                )
+            gain_ladder.append(
+                _rung(
+                    pot_id,
+                    pot_label,
+                    pot_fig["usable_accel_expected_mm_s2"],
+                    pot_fig["gain_expected"],
+                    requires=pot_req,
+                    expected_set_by=pot_fig["expected_set_by"],
+                    limiting_factor=pot_fig["limiting_factor"],
+                    window=pot_fig["best_window_belt_periods"],
+                    note=pot_note,
+                )
+            )
+    else:
+        pot_fig = main_out
+
+    current_exp = float(main_out["usable_accel_expected_mm_s2"])
+    potential_accel = max(current_exp, float(pot_fig["usable_accel_expected_mm_s2"]))
+    potential_gain = max(float(main_out["gain_expected"]), float(pot_fig["gain_expected"]))
+    gain_threshold = max(200.0, 0.02 * stock)
+    potential_unlocked = (not pot_req) or (potential_accel <= current_exp + gain_threshold)
+
     mapped_s = main["mapped"]
+    next_unlock: str | None = None
+    if not settings.drive_follows_command:
+        if not can_drive_follow:
+            limiting_reason = (
+                "FOC host feedforward table supports CoreXY and Cartesian only; MCU internal feedforward "
+                f"does not follow stretch-compensating kernels ({FOC_INTERNAL_FF_GAIN:.2f}x of {stock_shaper} stock)"
+            )
+            next_unlock = None
+        else:
+            limiting_reason = (
+                "FOC internal MCU feedforward does not follow stretch-compensating kernels "
+                f"({FOC_INTERNAL_FF_GAIN:.2f}x of {stock_shaper} stock)"
+            )
+            if (
+                not settings.belt_freq_map
+                and host_only_fig is not None
+                and float(pot_fig["usable_accel_expected_mm_s2"])
+                > float(host_only_fig["usable_accel_expected_mm_s2"]) + gain_threshold
+            ):
+                next_unlock = (
+                    f"Switch FOC feedforward to Host Table and enable Belt-Frequency Map "
+                    f"(to {pot_fig['usable_accel_expected_mm_s2']:,.0f} mm/s^2, {pot_fig['gain_expected']:.2f}x)"
+                )
+            else:
+                next_unlock = (
+                    f"Switch FOC feedforward to Host Table "
+                    f"(to {pot_fig['usable_accel_expected_mm_s2']:,.0f} mm/s^2, {pot_fig['gain_expected']:.2f}x)"
+                )
+    else:
+        fd_clean = interpolate_fine_detail_gain(
+            bed_spread, main["error"] if settings.belt_freq_map else None, 0.0, TABLE_SECOND_RATIO_DEFAULT
+        )
+        second_mode_caps = bool(
+            fd_second
+            and abs(share) >= SECOND_MODE_SHARE_FLAG
+            and main_out["expected_set_by"] == "fine_detail"
+            and float(main_out["gain_fine_detail"]) < float(fd_clean["gain"]) - 0.05
+        )
+        map_gain = float(pot_fig["usable_accel_expected_mm_s2"]) - current_exp
+        map_helps = (not settings.belt_freq_map) and (map_gain > gain_threshold)
+        if second_mode_caps and fd_second is not None:
+            limiting_reason = (
+                f"Capped by 2nd mode ({fd_second['label']}) at {fd_second['freq_hz']:.0f} Hz "
+                f"({100.0 * abs(share):.0f}% nozzle share)"
+            )
+            if map_helps:
+                next_unlock = (
+                    f"Enable Belt-Frequency Map (+{map_gain:,.0f} mm/s^2), then stiffen "
+                    f"{fd_second['label'].lower()} at {fd_second['freq_hz']:.0f} Hz"
+                )
+            else:
+                next_unlock = (
+                    f"Stiffen {fd_second['label'].lower()} at {fd_second['freq_hz']:.0f} Hz "
+                    f"to reduce its {100.0 * abs(share):.0f}% nozzle share"
+                )
+        elif settings.window is not None and not mapped_s.get("within_motor_limit", True):
+            limiting_reason = (
+                f"Fixed {settings.window:.2f}-period window asks for {mapped_s['motor_accel_factor']:.2f}x motor accel "
+                f"(above {settings.max_motor_accel_factor:.2f}x limit)"
+            )
+            next_unlock = "Set smoother_window_belt_periods to auto or widen the window"
+        elif map_helps:
+            lim_part = (
+                "fine-detail paths"
+                if main_out["expected_set_by"] == "fine_detail"
+                else f"{main_out['limiting_factor']}-limited"
+            )
+            limiting_reason = f"Unmapped +/-{100.0 * bed_spread:.1f}% bed frequency spread ({lim_part})"
+            next_unlock = (
+                f"Enable Belt-Frequency Map (+/-{map_pct:g}% residual -> "
+                f"{pot_fig['usable_accel_expected_mm_s2']:,.0f} mm/s^2, {pot_fig['gain_expected']:.2f}x)"
+            )
+        elif main_out["expected_set_by"] == "fine_detail":
+            limiting_reason = f"Limited by fine-detail paths at +/-{100.0 * main['error']:.1f}% frequency error"
+            next_unlock = "Tighter belt-frequency map (< +/-2% residual)" if main["error"] > 0.021 else None
+        elif main_out["limiting_factor"] == "anchor":
+            limiting_reason = (
+                f"No smooth_flatness window beats {stock_shaper} at +/-{100.0 * main['error']:.1f}% frequency error"
+            )
+            next_unlock = "Enable Belt-Frequency Map" if not settings.belt_freq_map else "Tighter belt-frequency map residual"
+        elif main_out["limiting_factor"] == "rounding":
+            if mapped_s["motor_accel_factor"] >= settings.max_motor_accel_factor - 0.15:
+                limiting_reason = (
+                    f"Corner rounding limited (window {mapped_s['window_belt_periods']:.2f} held by "
+                    f"{settings.max_motor_accel_factor:.1f}x motor accel limit)"
+                )
+                next_unlock = "Raise motor accel headroom (smoother_max_motor_accel_factor) or stiffen belts/frame"
+            else:
+                limiting_reason = f"Corner rounding limited at +/-{100.0 * main['error']:.1f}% frequency error"
+                next_unlock = "Tighter belt-frequency map residual or higher belt frequency"
+        else:
+            if not settings.belt_freq_map and bed_spread <= main["potential_error"] + 1e-4:
+                limiting_reason = (
+                    f"Ringing limited at modelled +/-{100.0 * bed_spread:.1f}% workspace spread "
+                    f"(already within +/-{map_pct:g}% map residual)"
+                )
+                next_unlock = (
+                    "Tighter belt-frequency map (< +/-2% residual) if real bed spread exceeds modelled spread"
+                )
+            else:
+                limiting_reason = f"Ringing limited at +/-{100.0 * main['error']:.1f}% frequency error"
+                next_unlock = "Tighter belt-frequency map residual" if settings.belt_freq_map else "Enable Belt-Frequency Map"
+
     single_mode = {
         "usable_accel_predicted_mm_s2": round(stock * mapped_s["gain"], 0),
         "usable_accel_whole_chain_mm_s2": round(stock * _expected_gain(mapped_s["gain"]), 0),
@@ -1222,12 +1530,15 @@ def axis_usable_accel(
         "verification": VERIFICATION_LABEL,
         "belt_freq_hz": round(plant, 2),
         "damping_ratio": round(zeta, 4),
-        "stock_shaper": str(rec.recommended_shaper),
-        "stock_max_accel_mm_s2": round(stock, 0),
+        "stock_shaper": stock_shaper,
+        "stock_max_accel_mm_s2": stock_r,
+        "selected_shaper": selected_shaper,
+        "selected_max_accel_mm_s2": round(selected_accel, 0),
         "anchor": {
             "kernel": "smooth_mzv",
             "kernel_freq_hz": round(anchor_freq, 2),
-            "accel_mm_s2": round(stock, 0),
+            "stock_shaper": stock_shaper,
+            "accel_mm_s2": stock_r,
             "ring_allowance_um": round(float(main["ring_um"]), 2),
         },
         "bed_spread_source": settings.bed_spread_source,
@@ -1240,6 +1551,12 @@ def axis_usable_accel(
             else dict({k: v for k, v in shift.items() if k != "shift"}, shift_pct=round(100.0 * shift["shift"], 3))
         ),
         **main_out,
+        "potential_accel_mm_s2": round(potential_accel, 0),
+        "potential_gain": round(potential_gain, 3),
+        "potential_unlocked": potential_unlocked,
+        "limiting_reason": limiting_reason,
+        "next_unlock": next_unlock,
+        "gain_ladder": gain_ladder,
         "window_mode": "auto" if settings.window is None else "fixed",
         "kalico_default_spread": kalico_out,
         "second_mode": second,
@@ -1250,7 +1567,10 @@ def axis_usable_accel(
 
 
 SUMMARY_KEYS: tuple[str, ...] = (
+    "stock_shaper",
     "stock_max_accel_mm_s2",
+    "selected_shaper",
+    "selected_max_accel_mm_s2",
     "usable_accel_predicted_mm_s2",
     "usable_accel_whole_chain_mm_s2",
     "usable_accel_fine_detail_mm_s2",
@@ -1260,6 +1580,11 @@ SUMMARY_KEYS: tuple[str, ...] = (
     "gain_whole_chain",
     "gain_fine_detail",
     "gain_expected",
+    "potential_accel_mm_s2",
+    "potential_gain",
+    "potential_unlocked",
+    "limiting_reason",
+    "next_unlock",
     "best_window_belt_periods",
     "limiting_factor",
     "motor_accel_factor",
@@ -1278,7 +1603,7 @@ def usable_accel_summary(usable: dict[str, Any] | None) -> dict[str, Any] | None
         if not ax:
             out[key] = None
             continue
-        row = {k: ax[k] for k in SUMMARY_KEYS}
+        row = {k: ax.get(k) for k in SUMMARY_KEYS}
         kd = ax.get("kalico_default_spread") or {}
         row["kalico_default_spread_expected_mm_s2"] = kd.get("usable_accel_expected_mm_s2")
         row["second_mode_passes"] = (ax.get("second_mode") or {}).get("passes")
@@ -1287,6 +1612,7 @@ def usable_accel_summary(usable: dict[str, Any] | None) -> dict[str, Any] | None
         row["second_mode_share"] = sm.get("share")
         row["second_mode_freq_hz"] = sm.get("freq_hz")
         row["flags"] = [f["id"] for f in ax.get("flags") or []]
+        row["gain_ladder"] = ax.get("gain_ladder") or []
         out[key] = row
     return out
 

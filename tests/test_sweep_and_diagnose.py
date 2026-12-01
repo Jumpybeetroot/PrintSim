@@ -39,7 +39,7 @@ def test_apply_dot_overrides_dict_and_cli_parsing() -> None:
     assert updated_dict.frame.bracing == "gussets_and_flat_bars"
     # Base spec must remain untouched
     assert base.gantry.x_beam_profile == "extrusion_2020"
-    assert base.frame.bracing == "cnc_corner_gussets"
+    assert base.frame.bracing == "none"
 
     # CLI string list overrides: bool, int, float, str, list, nested
     updated_cli = apply_dot_overrides(
@@ -50,7 +50,7 @@ def test_apply_dot_overrides_dict_and_cli_parsing() -> None:
             "gantry.belt.pulley_teeth=16",
             "frame.panel_thickness_mm=4.5",
             "kinematics.build_volume_mm=[350, 350, 320]",
-            "frame.bracing=none",
+            "frame.bracing=cast_corner_brackets",
         ],
     )
     assert updated_cli.gantry.x_beam_profile == "cf_tube_20x20x2"
@@ -59,7 +59,7 @@ def test_apply_dot_overrides_dict_and_cli_parsing() -> None:
     assert isinstance(updated_cli.gantry.belt.pulley_teeth, int)
     assert updated_cli.frame.panel_thickness_mm == pytest.approx(4.5)
     assert updated_cli.kinematics.build_volume_mm == (350.0, 350.0, 320.0)
-    assert updated_cli.frame.bracing == "none"
+    assert updated_cli.frame.bracing == "cast_corner_brackets"
 
     with pytest.raises(ValueError):
         apply_dot_overrides(base, ["gantry.nonexistent_field=123"])

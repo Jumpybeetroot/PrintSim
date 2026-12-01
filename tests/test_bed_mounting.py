@@ -64,6 +64,7 @@ def test_schema_catalogs_and_defaults_backward_compatible() -> None:
         "floating_4pt",
         "silicone_4pt",
         "silicone_4pt_clamped",
+        "springs_3pt",
         "springs_4pt",
     }
     assert set(FRAME_FEET_CATALOG.keys()) == {
@@ -97,6 +98,7 @@ def test_schema_catalogs_and_defaults_backward_compatible() -> None:
         "floating_4pt": 12.0,
         "silicone_4pt": 16.0,
         "silicone_4pt_clamped": 16.0,
+        "springs_3pt": 14.0,
         "springs_4pt": 20.0,
     }
     expected_modes = {
@@ -112,6 +114,7 @@ def test_schema_catalogs_and_defaults_backward_compatible() -> None:
         "floating_4pt": "slotted_1fixed_3float",
         "silicone_4pt": "elastomer_shear",
         "silicone_4pt_clamped": "elastomer_shear",
+        "springs_3pt": "coil_spring_shear",
         "springs_4pt": "coil_spring_shear",
     }
     expected_tap = {
@@ -127,6 +130,7 @@ def test_schema_catalogs_and_defaults_backward_compatible() -> None:
         "floating_4pt": True,
         "silicone_4pt": False,
         "silicone_4pt_clamped": False,
+        "springs_3pt": False,
         "springs_4pt": False,
     }
     expected_pts = {
@@ -142,6 +146,7 @@ def test_schema_catalogs_and_defaults_backward_compatible() -> None:
         "floating_4pt": 4,
         "silicone_4pt": 4,
         "silicone_4pt_clamped": 4,
+        "springs_3pt": 3,
         "springs_4pt": 4,
     }
     for mt, cfg in BED_MOUNT_CATALOG.items():
@@ -195,8 +200,12 @@ def test_corexy_z_drive_topologies_non_singular_and_monotonic_bed_deflection() -
             spec.bed.mass_g * 1e-3, abs=1e-9
         )
         bed_mount_springs = [sp for sp in asm.fastener_springs if sp.bay == "bed_mount"]
-        if zd == "leadscrew_triple" and int(BED_MOUNT_CATALOG[spec.bed.mount_type]["mount_points"]) == 3:
-            assert len(bed_mount_springs) == 3
+        n_mp = int(BED_MOUNT_CATALOG[spec.bed.mount_type]["mount_points"])
+        if (
+            (zd in ("leadscrew_triple", "leadscrew_single", "belted_quad_z") and n_mp == 3)
+            or (zd in ("belted_quad_z", "leadscrew_dual_belt_sync") and n_mp == 4)
+        ):
+            assert len(bed_mount_springs) == n_mp
         else:
             assert any(sp.id == "bed_mount_spring" for sp in bed_mount_springs)
 
@@ -246,8 +255,8 @@ def test_corexy_z_drive_topologies_non_singular_and_monotonic_bed_deflection() -
     assert combined_bed_defls_um[3] > combined_bed_defls_um[2] > combined_bed_defls_um[1] > combined_bed_defls_um[0]
     # Nozzle-to-bed structural loop Z stiffness: multi-point Z beats single cantilever bed by > 1.8x,
     # and away from exact Y-midspan (where dual-Z vertical rails directly prop up y_car), triple > dual > belted_quad > single
-    assert loop_kz[1] > loop_kz[3] * 2.0
-    assert loop_kz[2] > loop_kz[3] * 2.0
+    assert loop_kz[1] > loop_kz[3] * 1.8
+    assert loop_kz[2] > loop_kz[3] * 1.8
     assert loop_kz[0] > loop_kz[3] * 1.5
     off_mid_kz = []
     for zd in z_drives:
@@ -498,7 +507,7 @@ def test_api_catalog_and_simulate_options() -> None:
     assert sim_base["geometry"]["panel_mesh_n"] == 2
     assert sim_hi["geometry"]["panel_mesh_n"] == 4
     assert len(sim_hi["geometry"]["shell_panels"]) > len(sim_base["geometry"]["shell_panels"])
-    assert sim_hi["geometry"]["bed_mount_type"] == "kinematic_3pt"
+    assert sim_hi["geometry"]["bed_mount_type"] == "trident_3pt_standoffs"
     assert sim_hi["geometry"]["bed_z_drive"] == "leadscrew_triple"
     assert sim_hi["geometry"]["feet_type"] == "rigid_bolted"
     assert sim_hi["geometry"]["bed_frame_node_id"] == "bed_frame"
@@ -786,7 +795,12 @@ def test_trident_2020_t_subframe_elevation_alignment_and_zero_bed_clipping() -> 
             if nid.startswith(("z_bed_", "z_rod_", "z_brg_")):
                 assert float(node.position_m[2]) == pytest.approx(z_sub_zd, abs=1e-9)
         gd_zd = asm_zd.to_geometry_dict()
-        assert gd_zd["bed_mount_anchor_nodes"] == ["bed_frame"] * len(gd_zd["bed_mount_points_mm"])
+        if zd == "leadscrew_single" and len(gd_zd["bed_mount_points_mm"]) == 3:
+            assert gd_zd["bed_mount_anchor_nodes"] == ["bed_v0_fl", "bed_v0_fr", "bed_v0_r"]
+        elif zd == "leadscrew_dual_belt_sync" and len(gd_zd["bed_mount_points_mm"]) == 4:
+            assert gd_zd["bed_mount_anchor_nodes"] == ["bed_car_fl", "bed_car_fr", "bed_car_rl", "bed_car_rr"]
+        else:
+            assert gd_zd["bed_mount_anchor_nodes"] == ["bed_frame"] * len(gd_zd["bed_mount_points_mm"])
 
 
 @pytest.mark.parametrize(

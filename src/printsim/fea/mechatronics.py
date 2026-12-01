@@ -251,10 +251,11 @@ _MISMATCH_SCALES_ATTR = "_printsim_belt_mismatch_scales"
 
 def _mismatch_scales_cached(assembly: AssemblyModel) -> tuple[float, float]:
     """`gantry_racking.mismatch_branch_scales`, computed once per assembly (exactly (1, 1) when matched)."""
-    if float(assembly.spec.gantry.belt.tension_mismatch_pct) <= 0.0 or assembly.spec.architecture != "corexy":
+    eff_mis = float(assembly.spec.effective_belt_tension_mismatch_pct)
+    if eff_mis <= 0.0 or assembly.spec.architecture != "corexy":
         return 1.0, 1.0
     held = getattr(assembly, _MISMATCH_SCALES_ATTR, None)
-    key = float(assembly.spec.gantry.belt.tension_mismatch_pct)
+    key = eff_mis
     if held is not None and held[0] == key:
         return held[1]
     from printsim.fea.gantry_racking import mismatch_branch_scales

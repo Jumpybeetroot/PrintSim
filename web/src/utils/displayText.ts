@@ -26,6 +26,17 @@ export function prettifyDiagnostic(text: string): string {
 }
 
 /**
+ * Clean free-form solver prose (summaries, sub-cause notes) that may contain unquoted
+ * snake_case identifiers (`mic6_aluminum`, `kinematic_3pt`), ASCII `um`, or `f1`.
+ */
+export function prettifySolverText(text: string): string {
+  return prettifyDiagnostic(text)
+    .replace(/(\d)\s*um\b/g, "$1 µm")
+    .replace(/\bf1\b/g, "f₁")
+    .replace(/\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b/g, (_, id: string) => humanizeId(id));
+}
+
+/**
  * Cut-list names arrive as "Role (Profile Name (20x20mm))". Split them so the role
  * is the row title and the profile is the subtitle.
  */

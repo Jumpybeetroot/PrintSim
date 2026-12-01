@@ -582,14 +582,12 @@ def test_cf_rail_mounting_auto_resolution_and_two_wall_insert_physics() -> None:
     assert asm_ins_25.x_carriage_k_rx_nm_rad > asm_bare_25.x_carriage_k_rx_nm_rad
     assert st_ins_25.toolhead_stiffness_y_n_per_mm > st_bare_25.toolhead_stiffness_y_n_per_mm
 
-    # Modal damping delta (+0.006, assumed) flows to ModalResult & Klipper PSD curves; the inserts'
-    # stiffer gantry also shifts the strain-energy shares slightly (fea/modal_damping.py)
-    assert (mo_ins_25.frame_damping_ratio - mo_bare_25.frame_damping_ratio) == pytest.approx(
-        0.006, abs=1e-3
-    )
+    # Strain-energy-weighted polymer-insert damping flows to ModalResult & Klipper Y-axis PSD
+    # without artificially slamming +0.006 onto the entire printer (fea/modal_damping.py)
+    damping_delta = mo_ins_25.frame_damping_ratio - mo_bare_25.frame_damping_ratio
+    assert 0.0005 < damping_delta < 0.006
     assert mo_ins_25.shaper_graph_x is not None and mo_bare_25.shaper_graph_x is not None
     assert mo_ins_25.shaper_graph_y is not None and mo_bare_25.shaper_graph_y is not None
-    assert mo_ins_25.shaper_graph_x.damping_ratio > mo_bare_25.shaper_graph_x.damping_ratio
     assert mo_ins_25.shaper_graph_y.damping_ratio > mo_bare_25.shaper_graph_y.damping_ratio
 
     # 3. Heated chamber 85 C retention: two_wall_clamped_inserts retains higher gamma fraction than single_wall_bare
@@ -896,5 +894,83 @@ def test_tube_rail_mounting_applies_to_all_hollow_tubes() -> None:
         assert solve_static_fea(asm_ins).toolhead_stiffness_y_n_per_mm > solve_static_fea(
             asm_bare
         ).toolhead_stiffness_y_n_per_mm
+
+
+def test_metal_inserts_option_and_metal_tube_3d_fea_calibration() -> None:
+    """Verify machined Al metal_inserts option, 3D-FEA metal-tube GJ/end-clamp, and XY-joint seams."""
+    from printsim.fea.components import xy_joint_bolted_seam_compliances
+
+    # 1. Hierarchy across single_wall_bare < two_wall_clamped_inserts < metal_inserts on Ti, Al, CF
+    for prof_id, mat_id in (
+        ("ti_tube_20x20x1_2", "titanium_grade5"),
+        ("al_tube_20x20x2", "aluminum_6061_t6"),
+        ("cf_tube_20x20_carbonara", "carbon_fiber_torsional_45"),
+    ):
+        s_bare = _corexy_cf_base(x_beam_profile=prof_id, x_beam_material=mat_id, chamber_temp_c=80.0)
+        s_bare.gantry.cf_rail_mounting = "single_wall_bare"
+        s_pet = s_bare.model_copy(deep=True)
+        s_pet.gantry.cf_rail_mounting = "two_wall_clamped_inserts"
+        s_met = s_bare.model_copy(deep=True)
+        s_met.gantry.cf_rail_mounting = "metal_inserts"
+
+        asm_bare = build_assembly(s_bare)
+        asm_pet = build_assembly(s_pet)
+        asm_met = build_assembly(s_met)
+        assert asm_bare.x_rail_newmark_gamma < asm_pet.x_rail_newmark_gamma < asm_met.x_rail_newmark_gamma
+        assert asm_bare.x_carriage_k_rx_nm_rad < asm_pet.x_carriage_k_rx_nm_rad < asm_met.x_carriage_k_rx_nm_rad
+        assert 0.0 == asm_bare.x_beam_insert_mass_kg < asm_pet.x_beam_insert_mass_kg < asm_met.x_beam_insert_mass_kg
+
+        # BOM includes GNT-METAL-INSERTS for metal_inserts
+        bom_met = generate_bom(asm_met)
+        assert any(item.sku == "GNT-METAL-INSERTS" for item in bom_met.items)
+
+        # XY-joint Port-1 bolted seam compliance decreases monotonically: bare > printed > metal
+        _, c1_bare = xy_joint_bolted_seam_compliances(
+            "mgn12_rail", "H", "top", "aluminum_6061_t6", prof_id, mat_id, 25.0, "single_wall_bare"
+        )
+        _, c1_pet = xy_joint_bolted_seam_compliances(
+            "mgn12_rail", "H", "top", "aluminum_6061_t6", prof_id, mat_id, 25.0, "two_wall_clamped_inserts"
+        )
+        _, c1_met = xy_joint_bolted_seam_compliances(
+            "mgn12_rail", "H", "top", "aluminum_6061_t6", prof_id, mat_id, 25.0, "metal_inserts"
+        )
+        assert float(np.trace(c1_bare)) > float(np.trace(c1_pet)) > float(np.trace(c1_met))
+
+    # 2. Metal tube (Ti 1.2) 3D-FEA torsion calibration: no artificial +165% CF-style jump
+    s_ti_bare = _corexy_cf_base(x_beam_profile="ti_tube_20x20x1_2", x_beam_material="titanium_grade5")
+    s_ti_bare.gantry.cf_rail_mounting = "single_wall_bare"
+    s_ti_ins = s_ti_bare.model_copy(deep=True)
+    s_ti_ins.gantry.cf_rail_mounting = "two_wall_clamped_inserts"
+    xb_ti_bare = next(m for m in build_assembly(s_ti_bare).members if m.id == "x_gantry_l")
+    xb_ti_ins = next(m for m in build_assembly(s_ti_ins).members if m.id == "x_gantry_l")
+    gj_ratio_ti = (xb_ti_ins.material.effective_shear_modulus_pa * xb_ti_ins.profile.j_m4) / (
+        xb_ti_bare.material.effective_shear_modulus_pa * xb_ti_bare.profile.j_m4
+    )
+    # 3D Tet10 FEA: ~1.35x including M5 end-clamp (not 2.65x from old CF formulas)
+    assert 1.15 < gj_ratio_ti < 1.55
+
+    # 3. Single-wall bare CF suffers heated-chamber end-crush degradation near Tg
+    s_cf_25 = _corexy_cf_base(
+        x_beam_profile="cf_tube_20x20x2", x_beam_material="carbon_fiber_tube", chamber_temp_c=25.0
+    )
+    s_cf_25.gantry.cf_rail_mounting = "single_wall_bare"
+    s_cf_80 = s_cf_25.model_copy(deep=True)
+    s_cf_80.frame.chamber_temp_c = 80.0
+    xb_25 = next(m for m in build_assembly(s_cf_25).members if m.id == "x_gantry_l")
+    xb_80 = next(m for m in build_assembly(s_cf_80).members if m.id == "x_gantry_l")
+    assert xb_80.profile.iz_m4 < xb_25.profile.iz_m4 * 0.90
+
+    # 4. Strain-energy-weighted insert damping does not dump +0.006 onto VzBot X-axis
+    s_vz_bare = PrinterSpec.from_yaml(EXAMPLES_DIR / "vzbot_330_awd.yaml")
+    s_vz_bare.gantry.x_beam_profile = "cf_tube_20x20_carbonara"
+    s_vz_bare.gantry.x_beam_material = "carbon_fiber_torsional_45"
+    s_vz_bare.gantry.cf_rail_mounting = "single_wall_bare"
+    s_vz_ins = s_vz_bare.model_copy(deep=True)
+    s_vz_ins.gantry.cf_rail_mounting = "two_wall_clamped_inserts"
+    r_vz_bare = evaluate_printer(s_vz_bare)
+    r_vz_ins = evaluate_printer(s_vz_ins)
+    assert r_vz_ins.modal_fea.shaper_x.effective_freq_hz >= r_vz_bare.modal_fea.shaper_x.effective_freq_hz
+    assert abs(r_vz_ins.modal_fea.shaper_x.damping_ratio - r_vz_bare.modal_fea.shaper_x.damping_ratio) < 0.001
+
 
 

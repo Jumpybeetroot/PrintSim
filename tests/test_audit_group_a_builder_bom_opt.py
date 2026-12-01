@@ -68,11 +68,14 @@ def test_a11_belt_sync_side_rails_scale_j_m4_from_j_m4() -> None:
 
 def test_a12_bom_uses_z_rail_profile_across_architectures() -> None:
     """BOM uses spec.bed.z_rail_profile (not y_rail_profile) for CoreXY, Bedslinger, and Delta."""
-    # 1. CoreXY Trident: y_rail=mgn9_rail, z_rail=mgn12_rail
+    # 1. CoreXY Trident: y_rail=mgn9_rail, z_rail=mgn9_rail (stock Voron Trident MGN9H Z rails)
     trident = PrinterSpec.from_yaml(EXAMPLES_DIR / "voron_trident_300.yaml")
     assert trident.gantry.y_rail_profile == "mgn9_rail"
-    assert trident.bed.z_rail_profile == "mgn12_rail"
-    bom_tri = generate_bom(trident)
+    assert trident.bed.z_rail_profile == "mgn9_rail"
+    trident_mgn12 = trident.model_copy(
+        update={"bed": trident.bed.model_copy(update={"z_rail_profile": "mgn12_rail"})}
+    )
+    bom_tri = generate_bom(trident_mgn12)
     tri_by_sku = {it.sku: it for it in bom_tri.items}
     assert "MGN9" in tri_by_sku["MOT-Y-RAIL"].name
     assert "MGN12" in tri_by_sku["MOT-Z-RAIL"].name

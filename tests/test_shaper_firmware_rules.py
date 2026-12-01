@@ -445,15 +445,16 @@ def test_max_smoothing_brings_kalico_smooth_zv_back_to_ddergs_peak(dderg_kalico_
     assert g.peak_freq_hz == pytest.approx(126.0) and g.fit_inputs["scv"] == 50.0
     plain = {c.name: c for c in g.candidates}
     assert plain["KALICO_SMOOTH_ZV"].freq_hz == pytest.approx(22.0, abs=1e-6)
-    assert plain["KALICO_SMOOTH_ZV"].vibrations_pct == pytest.approx(0.2206, abs=0.0005)
-    assert g.recommended_shaper == "KALICO_SMOOTH_MZV" and g.recommended_freq_hz == pytest.approx(124.8, abs=1e-6)
+    assert plain["KALICO_SMOOTH_ZV"].vibrations_pct == pytest.approx(0.2219, abs=0.0005)
+    assert g.recommended_shaper == "KALICO_SMOOTH_MZV" and g.recommended_freq_hz == pytest.approx(124.6, abs=1e-6)
 
     limited = refit_axis_shapers(g, "kalico", max_smoothing_mm=max_sm)
     by = {c.name: c for c in limited.candidates}
     zv = by["KALICO_SMOOTH_ZV"]
-    assert zv.freq_hz == pytest.approx(130.0, abs=1e-6)
-    assert zv.vibrations_pct == pytest.approx(3.3190, abs=0.0005)
-    assert round(zv.max_accel_mm_s2 / 100.0) * 100.0 == 38500
+    assert zv.freq_hz == pytest.approx(129.8, abs=1e-6)
+    # 3.2878 % / 38,300 mm/s^2 on stock unbraced Trident (no exterior CNC corner gussets)
+    assert zv.vibrations_pct == pytest.approx(3.2878, abs=0.0005)
+    assert round(zv.max_accel_mm_s2 / 100.0) * 100.0 == 38300
     assert limited.recommended_shaper == "KALICO_SMOOTH_MZV"
     assert limited.recommended_freq_hz == pytest.approx(124.6, abs=1e-6)
     # the limit is kept by a later refit under another rule, and can be dropped again

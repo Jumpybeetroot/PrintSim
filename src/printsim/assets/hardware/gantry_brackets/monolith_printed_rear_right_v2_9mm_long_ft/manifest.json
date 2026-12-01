@@ -878,5 +878,46 @@
     "internal_flip_z": true,
     "internal_flip_z_reason": "92% of the body mass (the printed or machined halves and the tensioner) sits at mirrored heights on the two sides, the two belts running at different levels, while the motor stays on the same side: the structure is not a mirror, so stiffness is compared at 15 %",
     "internal_flip_z_source": "body heights in Printed_V2_9mm_0_FT.step (left) and Printed_V2_9mm_0_FT.step (right), Monolith3D CAD"
-  }
+  },
+  "pulleys": [
+    {
+      "role": "drive",
+      "xyz_mm": [
+        -32.52,
+        -6.99,
+        -6.39
+      ],
+      "outer_r_mm": 6.1,
+      "pitch_r_mm": 6.366,
+      "contact": "toothed",
+      "plane": "lower",
+      "id": "drive_0"
+    },
+    {
+      "role": "idler",
+      "xyz_mm": [
+        -32.5,
+        -27.76,
+        6.39
+      ],
+      "outer_r_mm": 6.1,
+      "pitch_r_mm": 6.366,
+      "contact": "toothed",
+      "plane": "upper",
+      "id": "idler_1"
+    },
+    {
+      "role": "idler",
+      "xyz_mm": [
+        -46.54,
+        -14.56,
+        -6.39
+      ],
+      "outer_r_mm": 6.55,
+      "pitch_r_mm": 6.926,
+      "contact": "smooth",
+      "plane": "lower",
+      "id": "idler_2"
+    }
+  ]
 }

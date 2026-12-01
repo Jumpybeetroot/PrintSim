@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -54,6 +54,54 @@ def corexy_x_rail_len_m(spec: PrinterSpec) -> float:
         return beam_span
     bx = float(spec.kinematics.build_volume_mm[0]) * 1e-3
     return float(min(beam_span, max(bx + 0.050, 0.12)))
+
+
+def corexy_rear_gantry_bar_geometry_mm(spec: PrinterSpec) -> dict[str, float] | None:
+    """Physical rear gantry X extrusion cut length and Y offset for CoreXY motor-mount kits (mm).
+
+    On Voron Trident / LDO / Siboor / Voron 2.4 / Monolith CoreXY gantries, the rear gantry
+    extrusion (``gantry_rear_bar``) does NOT span full column-to-column width: it bolts between
+    the left and right A/B rear motor-mount housings so it clears the rear drive pulleys and
+    belts:
+
+    - Voron Stock / LDO / Siboor CNC (``trident_assembly.step`` ``HFSB5-2020-240-D_Extrusion``,
+      ``Voron-Trident-CNC-Gantry v1.stp`` ``HFS5-2020-240``): ``end_inset_mm = 75.0`` from each
+      rear corner centerline (240 / 290 / 340 mm cut length for 250 / 300 / 350 mm frames) and
+      ``y_offset_mm = -4.0`` forward of the rear column centerline so the rear horizontal belts
+      pass cleanly behind the extrusion without overlapping it.
+    - Monolith AWD / 2WD (``bake_monolith_awd_explicit.py`` ``rear_x_extrusion_box``):
+      ``end_inset_mm = 55.0`` (clears the corner pulleys & plate spacers at ``|x| <= 53.4 mm``)
+      and ``y_offset_mm = 0.0`` on Trident (``_vt_``) or ``+4.0`` on V2/AWD mounts.
+    - Top-frame gantries (``gantry_on_top_frame=True``, e.g. VzBot 330) use the full top-ring
+      rear extrusion and return ``None``.
+    """
+    if spec.architecture != "corexy":
+        return None
+    if bool(spec.frame.gantry_on_top_frame) and not spec.is_flying_gantry:
+        return None
+    corners = _resolve_cad_corner_mount_assets(spec)
+    rl = corners.get("rl")
+    if rl is None:
+        return None
+    aid = str(getattr(rl, "asset_id", ""))
+    if aid.startswith(("voron_stock_rear_", "siboor_awd_rear_", "siboor_2wd_rear_")):
+        end_inset_mm = 75.0
+        y_offset_mm = -4.0
+    elif aid.startswith("monolith_"):
+        end_inset_mm = 55.0
+        y_offset_mm = 0.0 if "_vt_" in aid else 4.0
+    else:
+        return None
+    from printsim.geometry.builder import corexy_frame_centerlines_m
+
+    w_cl_mm = corexy_frame_centerlines_m(spec)[0] * 1000.0
+    end_inset_mm = min(end_inset_mm, max(0.0, 0.5 * w_cl_mm - 20.0))
+    length_mm = max(w_cl_mm - 2.0 * end_inset_mm, 40.0)
+    return {
+        "end_inset_mm": round(end_inset_mm, 2),
+        "y_offset_mm": round(y_offset_mm, 2),
+        "length_mm": round(length_mm, 1),
+    }
 
 
 def _member_local_axes(p0: np.ndarray, p1: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -113,6 +161,11 @@ def _compute_newmark_rail_gamma(
 
     from printsim.fea.components import newmark_rail_composite_gamma
 
+    mat_shear_ret = (
+        get_material("pet_cf_printed").modulus_retention_at_temp(chamber_temp_c)
+        if (sub_kind == "metal_tube" and cf_rail_mounting == "two_wall_clamped_inserts")
+        else member.material.shear_modulus_retention_at_temp(chamber_temp_c)
+    )
     return newmark_rail_composite_gamma(
         e_rail_pa=rail_material.youngs_modulus_pa,
         a_rail_m2=rail_profile.area_m2,
@@ -122,7 +175,7 @@ def _compute_newmark_rail_gamma(
         l_eff_m=l_eff_m,
         substrate_kind=sub_kind,
         wall_thickness_m=member.profile.wall_thickness_m,
-        matrix_shear_retention=member.material.shear_modulus_retention_at_temp(chamber_temp_c),
+        matrix_shear_retention=mat_shear_ret,
         cf_rail_mounting=cf_rail_mounting,
         rail_profile_id=rail_profile.id,
     )
@@ -345,16 +398,19 @@ def _apply_cf_two_wall_clamped_inserts(
     spec: PrinterSpec,
     span_m: float,
 ) -> float:
-    """Apply CF tube end-clamping & Carbonara 2-wall clamped internal insert mechanics and mass.
+    """Apply hollow-tube end-clamping & internal insert mechanics and mass (CF, Ti, Al, Steel).
 
-    - ``single_wall_bare``: Hollow thin-wall CF tube ends cannot be torqued rigidly into XY-joints
-      without crushing/delaminating the 1–2 mm walls, yielding semi-rigid end-clamping knockdown on
-      bending (``iy_m4``, ``iz_m4``) and torsion (``j_m4``).
-    - ``two_wall_clamped_inserts`` (Carbonara): Solid 100%-infill annealed CF/GF internal inserts +
-      M5 hex end standoffs + M3x28 Grade 5 Ti bolts clamp both CF walls rigidly at the XY-joints
-      (eliminating hollow-end crush compliance), add a +14% closed-box torsional corner transfer
-      boost, and carry incremental internal-rail-insert + longer-Ti-bolt mass
-      ``(4.0 + 18.0 * span_m) g`` (~11–13 g; XY-joint end fasteners are already in ``carriage_mass_g``).
+    - ``single_wall_bare``: Hollow thin-wall tube ends deform/ovalize under M5 XY-joint clamping
+      without internal end inserts. Uses separate 3D Tet10 FEA calibrations for orthotropic CF
+      tubes (with heated-chamber matrix softening near Tg) vs isotropic metal tubes (Ti 1.2 mm:
+      0.895 bend / 0.786 torsion; Al 2.0 mm: 0.916 bend / 0.877 torsion).
+    - ``two_wall_clamped_inserts`` (Carbonara): Solid 100%-infill annealed PET-CF/PC-CF internal
+      inserts + M5 hex end standoffs + M3x28 Grade 5 Ti bolts clamp both walls rigidly at the
+      XY-joints, adding +14% closed-box torsion corner transfer on CF (+4% on metal tubes per
+      3D Tet10 FEA) and incremental mass ``(4.0 + 18.0 * span_m) g`` (~11–13 g).
+    - ``metal_inserts``: Machined 6061-T6 aluminum internal nut-bar / spacer blocks + M5
+      end-plugs (+18% torsion transfer on CF, +7% on metal tubes, zero high-temp creep,
+      incremental mass ``(14.0 + 48.0 * span_m) g`` ~32 g at 380 mm).
     """
     cf_mount = spec.gantry.effective_cf_rail_mounting
     if cf_mount == "none":
@@ -362,6 +418,10 @@ def _apply_cf_two_wall_clamped_inserts(
     gantry_mids = [mid for mid in ("x_gantry_l", "x_gantry_r") if mid in member_by_id]
     if not gantry_mids:
         return 0.0
+    is_cf_tube = (
+        spec.gantry.x_beam_profile.startswith("cf_")
+        or spec.gantry.x_beam_material.startswith("carbon_fiber")
+    )
     if cf_mount == "single_wall_bare":
         x_beam_prof = get_profile(spec.gantry.x_beam_profile)
         t_wall_mm = max(
@@ -373,11 +433,23 @@ def _apply_cf_two_wall_clamped_inserts(
             * 1e3,
             0.8,
         )
-        # Hollow thin-wall CF tube ends crush under M5 XY-joint torque without internal end inserts.
-        # Calibrated to 3D Tet10 datum+M5-bolt FEA across 1.0 / 1.8 / 2.0 mm walls:
-        # eta_bend = 0.523 / 0.840 / 0.909; eta_tor = 0.355 / 0.677 / 0.749.
-        eta_end_bend = min(0.92, max(0.50, 0.90 * ((t_wall_mm / 2.0) ** 0.78)))
-        eta_end_tor = min(0.80, max(0.35, 0.75 * ((t_wall_mm / 2.0) ** 1.05)))
+        if is_cf_tube:
+            # Hollow thin-wall CF tube ends crush under M5 XY-joint torque without internal end inserts.
+            # Calibrated to 3D Tet10 datum+M5-bolt FEA across 1.0 / 1.8 / 2.0 mm walls:
+            # eta_bend = 0.523 / 0.840 / 0.909; eta_tor = 0.355 / 0.677 / 0.749,
+            # plus heated-chamber matrix softening as chamber approaches epoxy Tg.
+            chamber_c = float(spec.frame.chamber_temp_c)
+            r_g_cf = get_material(spec.gantry.x_beam_material).shear_modulus_retention_at_temp(
+                chamber_c
+            )
+            thermal_end = 0.55 + 0.45 * max(0.20, float(r_g_cf))
+            eta_end_bend = min(0.92, max(0.50, 0.90 * ((t_wall_mm / 2.0) ** 0.78))) * thermal_end
+            eta_end_tor = min(0.80, max(0.35, 0.75 * ((t_wall_mm / 2.0) ** 1.05))) * thermal_end
+        else:
+            # Isotropic metal hollow tubes (Ti, Al, Steel) calibrated to 3D Tet10 M5-footprint FEA:
+            # Ti 20x20x1.2: 0.895 bend / 0.786 tor; Al 20x20x2.0: 0.916 bend / 0.877 tor.
+            eta_end_bend = min(0.96, max(0.80, 0.916 * ((t_wall_mm / 2.0) ** 0.06)))
+            eta_end_tor = min(0.94, max(0.68, 0.877 * ((t_wall_mm / 2.0) ** 0.22)))
         for mid in gantry_mids:
             m_xb = member_by_id[mid]
             m_xb.profile = m_xb.profile.model_copy(
@@ -389,14 +461,20 @@ def _apply_cf_two_wall_clamped_inserts(
             )
         return 0.0
 
-    # Incremental mass of internal printed rail inserts + M3x28 Ti bolt overhang (~11-13 g)
-    insert_mass_kg = (4.0 + 18.0 * max(float(span_m), 0.10)) * 1e-3
+    if cf_mount == "metal_inserts":
+        insert_mass_kg = (14.0 + 48.0 * max(float(span_m), 0.10)) * 1e-3
+        j_boost = 1.18 if is_cf_tube else 1.07
+    else:
+        # Incremental mass of internal printed rail inserts + M3x28 Ti bolt overhang (~11-13 g)
+        insert_mass_kg = (4.0 + 18.0 * max(float(span_m), 0.10)) * 1e-3
+        # 3D Tet10 FEA corner load-transfer boost: +14% on CF (~222 Nm^2), +4% on metal closed boxes
+        j_boost = 1.14 if is_cf_tube else 1.04
+
     per_member_kg = insert_mass_kg / len(gantry_mids)
     for mid in gantry_mids:
         m_xb = member_by_id[mid]
         length = m_xb.length_m(node_map)
-        # 3D Tet10 FEA corner load-transfer boost from compressed 2-wall PET-CF inserts (+14% -> ~222 Nm^2 vs 221.9 FEA)
-        m_xb.profile = m_xb.profile.model_copy(update={"j_m4": m_xb.profile.j_m4 * 1.14})
+        m_xb.profile = m_xb.profile.model_copy(update={"j_m4": m_xb.profile.j_m4 * j_boost})
         if length > 1e-9:
             rho_delta = per_member_kg / max(m_xb.profile.area_m2 * length, 1e-12)
             m_xb.material = m_xb.material.model_copy(
@@ -669,6 +747,12 @@ def _populate_linear_rail_telemetry(model: AssemblyModel) -> None:
                     substrate_kind="solid_bar",
                 )
         else:
+            cf_mount_tel = spec.gantry.effective_cf_rail_mounting
+            tel_shear_ret = (
+                get_material("pet_cf_printed").modulus_retention_at_temp(chamber_c)
+                if (sub_kind == "metal_tube" and cf_mount_tel == "two_wall_clamped_inserts")
+                else shear_ret
+            )
             model.x_rail_newmark_gamma = newmark_rail_composite_gamma(
                 e_rail_pa=rail_mat.youngs_modulus_pa,
                 a_rail_m2=x_rail_prof.area_m2,
@@ -678,8 +762,8 @@ def _populate_linear_rail_telemetry(model: AssemblyModel) -> None:
                 l_eff_m=max(x_span_m, 0.15),
                 substrate_kind=sub_kind,
                 wall_thickness_m=base_x_prof.wall_thickness_m,
-                matrix_shear_retention=shear_ret,
-                cf_rail_mounting=spec.gantry.effective_cf_rail_mounting,
+                matrix_shear_retention=tel_shear_ret,
+                cf_rail_mounting=cf_mount_tel,
                 rail_profile_id=x_rail_prof.id,
             )
         model.x_beam_insert_mass_kg = sum(
@@ -959,17 +1043,30 @@ def _resolve_cad_xy_joint_assets(spec: PrinterSpec) -> tuple[object, object] | N
 
     chamber_c = float(spec.frame.chamber_temp_c)
     bkt_mat_id = spec.gantry.bracket_material
+    ps_spec = getattr(spec, "print_settings", None)
+    ps_l = (
+        ps_spec.resolve_for_part(aid_l, "xy_joints", "gantry_brackets", "gantry")
+        if ps_spec is not None and not ps_spec.is_default_noop
+        else None
+    )
+    ps_r = (
+        ps_spec.resolve_for_part(aid_r, "xy_joints", "gantry_brackets", "gantry")
+        if ps_spec is not None and not ps_spec.is_default_noop
+        else None
+    )
     se_l = load_superelement(
         "gantry_brackets",
         aid_l,
         material_id=bkt_mat_id,
         chamber_temp_c=chamber_c,
+        **({"print_settings": ps_l} if ps_l is not None else {}),
     )
     se_r = load_superelement(
         "gantry_brackets",
         aid_r,
         material_id=bkt_mat_id,
         chamber_temp_c=chamber_c,
+        **({"print_settings": ps_r} if ps_r is not None else {}),
     )
     if se_l is None or se_r is None:
         return None
@@ -1012,6 +1109,7 @@ def _assemble_xy_joint_with_bolted_seams(
         x_beam_profile_id=spec.gantry.x_beam_profile,
         x_beam_material_id=spec.gantry.x_beam_material,
         chamber_temp_c=float(spec.frame.chamber_temp_c),
+        cf_rail_mounting=spec.gantry.effective_cf_rail_mounting,
     )
     if not include_bolted_seams:
         c_pad0 = np.zeros((6, 6), dtype=float)
@@ -1123,6 +1221,19 @@ def _build_procedural_xy_joint_superelement(
     chamber_c = float(spec.frame.chamber_temp_c)
     e_pa = max(bkt_mat.effective_modulus_pa(chamber_c), 1.0e8)
     g_pa = max(bkt_mat.effective_shear_modulus_at_temp_pa(chamber_c), 3.0e7)
+    ps_m_xy = 1.0
+    ps_spec = getattr(spec, "print_settings", None)
+    if ps_spec is not None and not ps_spec.is_default_noop and bool(bkt_mat.is_printed_polymer):
+        ps_xy = ps_spec.resolve_for_part("procedural_xy_joint", "xy_joints", "gantry_brackets", "gantry")
+        if ps_xy is not None:
+            from printsim.fea.print_structure import (
+                VORON_DEFAULT_PRINT_SETTINGS,
+                print_settings_scale_factors,
+            )
+
+            ps_k_xy, ps_m_xy = print_settings_scale_factors(ps_xy, VORON_DEFAULT_PRINT_SETTINGS, 0.010)
+            e_pa *= ps_k_xy
+            g_pa *= ps_k_xy
 
     # Effective pocketed CoreXY dual-idler XY-joint cross-section (~38 mm Y width x 28 mm Z height,
     # ~42% net structural wall fill after idler pockets & belt channels)
@@ -1149,7 +1260,7 @@ def _build_procedural_xy_joint_superelement(
     c_body[2, 4] = c_body[4, 2] = -sign_x * (span_m**2) / (2.0 * e_pa * iy)
 
     K_asm, eff_diag = _assemble_xy_joint_with_bolted_seams(c_body, dp_asm, spec)
-    mass_ref = max(area * span_m * bkt_mat.density_kg_m3, 0.015)
+    mass_ref = max(area * span_m * bkt_mat.density_kg_m3 * ps_m_xy, 0.015)
 
     return _b.AttachedSuperelement(
         id=se_id,
@@ -1293,11 +1404,18 @@ def _resolve_cad_corner_mount_assets(spec: PrinterSpec) -> dict[str, object]:
         if not aid or not has_hardware_asset("gantry_brackets", aid):
             continue
         eval_temp_c = motor_temp_c if (tag in ("rl", "rr") or is_awd) else chamber_c
+        ps_spec = getattr(spec, "print_settings", None)
+        ps_c = (
+            ps_spec.resolve_for_part(aid, f"gantry_{tag}", "gantry_brackets", "gantry")
+            if ps_spec is not None and not ps_spec.is_default_noop
+            else None
+        )
         se = load_superelement(
             "gantry_brackets",
             aid,
             material_id=bkt_mat_id,
             chamber_temp_c=eval_temp_c,
+            **({"print_settings": ps_c} if ps_c is not None else {}),
         )
         if se is not None:
             out[tag] = se
@@ -1406,11 +1524,18 @@ def _resolve_cad_z_joint_asset(spec: PrinterSpec) -> object | None:
     if _z_joint_asset_matches_spec(man, spec):
         # a baked Monolith Z-joint variant of this construction: its own material, no rescale
         mat_id = str(man.get("reference_material_id") or mat_id)
+    ps_spec = getattr(spec, "print_settings", None)
+    ps_zj = (
+        ps_spec.resolve_for_part(aid, "z_gantry_joints", "gantry_brackets", "gantry")
+        if ps_spec is not None and not ps_spec.is_default_noop
+        else None
+    )
     return load_superelement(
         "gantry_brackets",
         aid,
         material_id=mat_id,
         chamber_temp_c=float(spec.frame.chamber_temp_c),
+        **({"print_settings": ps_zj} if ps_zj is not None else {}),
     )
 
 
@@ -1524,11 +1649,18 @@ def _resolve_cad_trident_bed_arm_assets(spec: PrinterSpec) -> dict[str, object]:
         aid = stations.get(st_key) or stations.get("trident_bed_arm")
         if not aid or not has_hardware_asset("gantry_brackets", aid):
             continue
+        ps_spec = getattr(spec, "print_settings", None)
+        ps_arm = (
+            ps_spec.resolve_for_part(aid, "trident_bed_arm", "gantry_brackets", "gantry")
+            if ps_spec is not None and not ps_spec.is_default_noop
+            else None
+        )
         se = load_superelement(
             "gantry_brackets",
             aid,
             material_id=bkt_mat_id,
             chamber_temp_c=chamber_c,
+            **({"print_settings": ps_arm} if ps_arm is not None else {}),
         )
         if se is not None:
             out[tag] = se
@@ -1754,8 +1886,11 @@ class CoreXYBeltGraph3D:
     longest_free_span_m: float
     total_active_belt_length_m: float
     effective_span_ratio_vs_stock: float
+    return_branches: dict[str, BeltBranch3D] = field(default_factory=dict)
+    total_loop_belt_length_m: float = 0.0
 
     def to_dict(self) -> dict[str, object]:
+        total_loop = self.total_loop_belt_length_m or self.total_active_belt_length_m
         return {
             "routing": self.routing,
             "drive_mode": self.drive_mode,
@@ -1774,12 +1909,17 @@ class CoreXYBeltGraph3D:
             "stacked_belt_twist_moment_nm_per_n": round(self.stacked_belt_twist_moment_nm_per_n, 5),
             "longest_free_span_mm": round(self.longest_free_span_m * 1e3, 2),
             "total_active_belt_length_mm": round(self.total_active_belt_length_m * 1e3, 2),
+            "total_loop_belt_length_mm": round(total_loop * 1e3, 2),
             "effective_span_ratio_vs_stock": round(self.effective_span_ratio_vs_stock, 4),
             "branch_lengths_mm": {
                 bid: round(br.total_length_m * 1e3, 2) for bid, br in self.branches.items()
             },
+            "return_branch_lengths_mm": {
+                bid: round(br.total_length_m * 1e3, 2) for bid, br in self.return_branches.items()
+            },
             "pulleys": {pid: p.to_dict() for pid, p in self.pulleys.items()},
             "branches": {bid: br.to_dict() for bid, br in self.branches.items()},
+            "return_branches": {bid: br.to_dict() for bid, br in self.return_branches.items()},
         }
 
 
@@ -1803,6 +1943,7 @@ def _resolve_corexy_corner_pulley_coords_m(
     assembly: AssemblyModel,
     routing: str,
     use_cad_override: bool | None = None,
+    preserve_cad_coords: bool = False,
 ) -> tuple[dict[str, np.ndarray], bool]:
     """Resolve physical 3D corner pulley shaft coordinates ``{fl, fr, rl, rr}`` in meters.
 
@@ -1811,6 +1952,11 @@ def _resolve_corexy_corner_pulley_coords_m(
     ``0.5 * (b_upright - 20 mm)`` on wider 3030/4040 columns so pulley shafts clear the inner
     upright face. Falls back cleanly to parametric Voron/Monolith station geometry when
     procedural hardware is active or when evaluating a routing counterfactual.
+
+    When ``preserve_cad_coords`` is True (used by exact pulley-and-tangent belt path geometry),
+    baked CAD ``pulley_*`` coordinates are kept at their true 3D shaft locations instead of
+    applying the ``monolith_short`` 45 mm envelope tuck so drawn belt wrap arcs land flush on
+    the rendered CAD pulleys with zero shortfall.
     """
     from printsim.geometry.builder import corexy_frame_centerlines_m
 
@@ -1825,7 +1971,6 @@ def _resolve_corexy_corner_pulley_coords_m(
     )
     b_up = float(get_profile(spec.frame.effective_upright_profile).width_m)
     extra_up_in = max(0.0, 0.5 * (b_up - 0.020))
-    is_awd = spec.gantry.drive_mode == "awd"
 
     has_cad_nodes = all(f"pulley_{t}" in nm for t in ("fl", "fr", "rl", "rr"))
     use_cad = has_cad_nodes if use_cad_override is None else (use_cad_override and has_cad_nodes)
@@ -1835,7 +1980,7 @@ def _resolve_corexy_corner_pulley_coords_m(
         p_fr = np.asarray(nm["pulley_fr"].position_m, dtype=float).copy()
         p_rl = np.asarray(nm["pulley_rl"].position_m, dtype=float).copy()
         p_rr = np.asarray(nm["pulley_rr"].position_m, dtype=float).copy()
-        if extra_up_in > 1e-6:
+        if extra_up_in > 1e-6 and not preserve_cad_coords:
             p_fl[0] += extra_up_in
             p_fl[1] += extra_up_in
             p_fr[0] -= extra_up_in
@@ -1846,10 +1991,10 @@ def _resolve_corexy_corner_pulley_coords_m(
             p_rr[1] -= extra_up_in
     else:
         if routing == "monolith_short":
-            dx_f = 0.0450 + extra_up_in
-            dx_r = 0.0450 + extra_up_in
-            dy_f = 0.0450 + extra_up_in
-            dy_r = 0.0450 + extra_up_in
+            dx_f = 0.0325 + extra_up_in if preserve_cad_coords else 0.0450 + extra_up_in
+            dx_r = 0.0325 + extra_up_in if preserve_cad_coords else 0.0450 + extra_up_in
+            dy_f = 0.0160 + extra_up_in if preserve_cad_coords else 0.0450 + extra_up_in
+            dy_r = 0.0160 + extra_up_in if preserve_cad_coords else 0.0450 + extra_up_in
         else:
             # Voron 2.4 / Trident stock printed front-idler & rear A/B drive station offsets
             dx_f = 0.0190 + extra_up_in
@@ -1861,7 +2006,7 @@ def _resolve_corexy_corner_pulley_coords_m(
         p_rl = np.array([dx_r, d - dy_r, z_g], dtype=float)
         p_rr = np.array([w - dx_r, d - dy_r, z_g], dtype=float)
 
-    if routing == "monolith_short":
+    if routing == "monolith_short" and not preserve_cad_coords:
         # Monolith short-path (No-Protrusion / inboard pulley pocket) tucks corner motor/idler
         # centers inside the 45 mm CAD corner bracket envelope (monolith_awd_front_left/xy_left)
         # and aligns front & rear stations collinearly on the Y-rail axis for both 2WD and AWD
@@ -1958,6 +2103,14 @@ def build_corexy_belt_routing_graph_3d(
     x_yrun_l = min(float(p_fl[0]) + r_p, max(orig_x - 0.005, float(p_fl[0])))
     x_yrun_r = max(float(p_fr[0]) - r_p, min(orig_x + bx + 0.005, float(p_fr[0])))
 
+    # Outer Y-run and rear return tangent lines (outboard pitch tangents clearing frame extrusions)
+    b_up = float(get_profile(spec.frame.effective_upright_profile).width_m)
+    ext_in = 0.5 * b_up
+    x_outer_l = max(float(p_fl[0]) - r_p, ext_in + 0.001)
+    x_outer_r = min(float(p_fr[0]) + r_p, w - ext_in - 0.001)
+    y_rear_ret_l = min(float(p_rl[1]) + r_p, d - ext_in - 0.001)
+    y_rear_ret_r = min(float(p_rr[1]) + r_p, d - ext_in - 0.001)
+
     # Rear drive pulley pitch-tangent X coordinate: collinear with Y-run when motor shafts align
     # (Monolith AWD), or exact CAD rear motor shaft X when laterally inset (Voron Stock / Siboor / VzBot).
     x_drive_rl = x_yrun_l if abs(float(p_rl[0]) - float(p_fl[0])) < 1.5e-3 else float(p_rl[0])
@@ -2042,38 +2195,41 @@ def build_corexy_belt_routing_graph_3d(
         need_rg_r = abs(x_drive_rr - x_yrun_r) > 1e-4 or has_rear_swrap
 
         if is_awd:
+            # AWD CoreXY: Belt A (Upper) = Rear-Left (rl) <-> Front-Right (fr);
+            # Belt B (Lower) = Rear-Right (rr) <-> Front-Left (fl) — matching real Monolith AWD /
+            # Voron / VzBot CAD pulley Z-planes and matching 2WD Belt A/B kinematics.
             if bid == "A1":
                 pts = [
-                    ("clamp_r_A", "toolhead", "clamp", th_r, "clamp", 0.0, "parametric"),
-                    ("xy_rr_A", "xy_r", "xy_joint_idler", xy_rr, idler_arch, z_extra_idler, src_xy),
+                    ("clamp_l_A", "toolhead", "clamp", th_l, "clamp", 0.0, "parametric"),
+                    ("xy_lr_A", "xy_l", "xy_joint_idler", xy_lr, idler_arch, z_extra_idler, src_xy),
                 ]
-                if need_rg_r:
-                    pts.append(("rear_guide_r_A", "rr", "guide_idler", rg_r, guide_arch, z_extra_idler, src_corner))
+                if need_rg_l:
+                    pts.append(("rear_guide_l_A", "rl", "guide_idler", rg_l, guide_arch, z_extra_idler, src_corner))
                 if has_rear_swrap:
-                    pts.append(("rear_swrap_r_A1", "rr", "guide_idler", sw_r_in, guide_arch, z_extra_idler, src_corner))
-                pts.append(("drive_rr_A", "rr", "drive", c_rr, motor_arch, z_extra_motor, src_corner))
+                    pts.append(("rear_swrap_l_A1", "rl", "guide_idler", sw_l_in, guide_arch, z_extra_idler, src_corner))
+                pts.append(("drive_rl_A", "rl", "drive", c_rl, motor_arch, z_extra_motor, src_corner))
                 return pts
             if bid == "A2":
                 return [
-                    ("clamp_l_A", "toolhead", "clamp", th_l, "clamp", 0.0, "parametric"),
-                    ("xy_lf_A", "xy_l", "xy_joint_idler", xy_lf, idler_arch, z_extra_idler, src_xy),
-                    ("drive_fl_A", "fl", "drive", c_fl, motor_arch, z_extra_motor, src_corner),
+                    ("clamp_r_A", "toolhead", "clamp", th_r, "clamp", 0.0, "parametric"),
+                    ("xy_rf_A", "xy_r", "xy_joint_idler", xy_rf, idler_arch, z_extra_idler, src_xy),
+                    ("drive_fr_A", "fr", "drive", c_fr, motor_arch, z_extra_motor, src_corner),
                 ]
             if bid == "B1":
                 pts = [
-                    ("clamp_l_B", "toolhead", "clamp", th_l, "clamp", 0.0, "parametric"),
-                    ("xy_lr_B", "xy_l", "xy_joint_idler", xy_lr, idler_arch, z_extra_idler, src_xy),
+                    ("clamp_r_B", "toolhead", "clamp", th_r, "clamp", 0.0, "parametric"),
+                    ("xy_rr_B", "xy_r", "xy_joint_idler", xy_rr, idler_arch, z_extra_idler, src_xy),
                 ]
-                if need_rg_l:
-                    pts.append(("rear_guide_l_B", "rl", "guide_idler", rg_l, guide_arch, z_extra_idler, src_corner))
+                if need_rg_r:
+                    pts.append(("rear_guide_r_B", "rr", "guide_idler", rg_r, guide_arch, z_extra_idler, src_corner))
                 if has_rear_swrap:
-                    pts.append(("rear_swrap_l_B1", "rl", "guide_idler", sw_l_in, guide_arch, z_extra_idler, src_corner))
-                pts.append(("drive_rl_B", "rl", "drive", c_rl, motor_arch, z_extra_motor, src_corner))
+                    pts.append(("rear_swrap_r_B1", "rr", "guide_idler", sw_r_in, guide_arch, z_extra_idler, src_corner))
+                pts.append(("drive_rr_B", "rr", "drive", c_rr, motor_arch, z_extra_motor, src_corner))
                 return pts
             return [
-                ("clamp_r_B", "toolhead", "clamp", th_r, "clamp", 0.0, "parametric"),
-                ("xy_rf_B", "xy_r", "xy_joint_idler", xy_rf, idler_arch, z_extra_idler, src_xy),
-                ("drive_fr_B", "fr", "drive", c_fr, motor_arch, z_extra_motor, src_corner),
+                ("clamp_l_B", "toolhead", "clamp", th_l, "clamp", 0.0, "parametric"),
+                ("xy_lf_B", "xy_l", "xy_joint_idler", xy_lf, idler_arch, z_extra_idler, src_xy),
+                ("drive_fl_B", "fl", "drive", c_fl, motor_arch, z_extra_motor, src_corner),
             ]
 
         # 2WD perimeter CoreXY routing: motors at Rear-Right (Belt A) and Rear-Left (Belt B)
@@ -2224,7 +2380,149 @@ def build_corexy_belt_routing_graph_3d(
             wrap_transition_radii_m=tuple(transition_radii),
         )
 
+    # Build AWD rear + outer-Y return branches that close each open-ended belt between its two
+    # corner drive motors:
+    #   Belt A (Upper): drive_rl_A -> (rear return) -> corner_rr_A -> (right Y outer return) -> drive_fr_A
+    #   Belt B (Lower): drive_rr_B -> (rear return) -> corner_rl_B -> (left Y outer return) -> drive_fl_B
+    return_branches: dict[str, BeltBranch3D] = {}
+    if is_awd:
+        ret_specs: tuple[tuple[str, str, float, list[tuple[str, str, str, np.ndarray, str, float, str]]], ...] = (
+            (
+                "A_ret",
+                "A",
+                z_a,
+                [
+                    (
+                        "drive_rl_A",
+                        "rl",
+                        "drive",
+                        np.array([float(p_rl[0]), y_rear_ret_l, z_a + dz_rl], dtype=float),
+                        motor_arch,
+                        0.0,
+                        src_corner,
+                    ),
+                    (
+                        "corner_rr_A",
+                        "rr",
+                        "corner_idler",
+                        np.array([x_outer_r, y_rear_ret_r, z_a + dz_rr], dtype=float),
+                        idler_arch,
+                        0.0 if idler_arch == "live_shaft" else 0.5 * dz_belt,
+                        src_corner,
+                    ),
+                    (
+                        "drive_fr_A",
+                        "fr",
+                        "drive",
+                        np.array([x_outer_r, float(p_fr[1]), z_a + dz_fr], dtype=float),
+                        motor_arch,
+                        0.0,
+                        src_corner,
+                    ),
+                ],
+            ),
+            (
+                "B_ret",
+                "B",
+                z_b,
+                [
+                    (
+                        "drive_rr_B",
+                        "rr",
+                        "drive",
+                        np.array([float(p_rr[0]), y_rear_ret_r, z_b + dz_rr], dtype=float),
+                        motor_arch,
+                        0.0,
+                        src_corner,
+                    ),
+                    (
+                        "corner_rl_B",
+                        "rl",
+                        "corner_idler",
+                        np.array([x_outer_l, y_rear_ret_l, z_b + dz_rl], dtype=float),
+                        idler_arch,
+                        0.0,
+                        src_corner,
+                    ),
+                    (
+                        "drive_fl_B",
+                        "fl",
+                        "drive",
+                        np.array([x_outer_l, float(p_fl[1]), z_b + dz_fl], dtype=float),
+                        motor_arch,
+                        0.0,
+                        src_corner,
+                    ),
+                ],
+            ),
+        )
+        for bid, plane, _pz, raw_pts in ret_specs:
+            r_segments: list[BeltSegment3D] = []
+            r_idler_ids: list[str] = []
+            r_node_ids: list[str] = []
+            r_total_len = 0.0
+            n_rpts = len(raw_pts)
+            for i, (nid, st, role, xyz, s_arch, z_ex, src) in enumerate(raw_pts):
+                r_node_ids.append(nid)
+                if 0 < i < n_rpts - 1:
+                    w_deg = _segment_turn_wrap_deg(raw_pts[i - 1][3], xyz, raw_pts[i + 1][3])
+                    r_idler_ids.append(nid)
+                    if nid not in pulleys:
+                        pulleys[nid] = PulleyNode3D(
+                            id=nid,
+                            station=st,
+                            role=role,
+                            belt_plane=plane,
+                            position_m=(float(xyz[0]), float(xyz[1]), float(xyz[2])),
+                            shaft_architecture=s_arch,
+                            z_overhang_extra_m=float(z_ex),
+                            wrap_angle_deg=float(w_deg),
+                            pulley_radius_m=r_p,
+                            source=src,
+                            belt_contact="teeth",
+                            cord_radius_m=r_p,
+                        )
+            for i in range(n_rpts - 1):
+                nid0, _, _, p0, _, _, _ = raw_pts[i]
+                nid1, _, _, p1, _, _, _ = raw_pts[i + 1]
+                diff = p1 - p0
+                seg_len = float(np.linalg.norm(diff))
+                u_vec = diff / max(seg_len, 1e-12)
+                r_segments.append(
+                    BeltSegment3D(
+                        branch_id=bid,
+                        belt_plane=plane,
+                        start_id=nid0,
+                        end_id=nid1,
+                        start_m=(float(p0[0]), float(p0[1]), float(p0[2])),
+                        end_m=(float(p1[0]), float(p1[1]), float(p1[2])),
+                        length_m=seg_len,
+                        direction_unit=(float(u_vec[0]), float(u_vec[1]), float(u_vec[2])),
+                    )
+                )
+                r_total_len += seg_len
+                if seg_len > longest_seg:
+                    longest_seg = seg_len
+            r_trans: list[float] = []
+            for iid in r_idler_ids:
+                if pulleys[iid].wrap_angle_deg >= 15.0:
+                    r_trans += [pulleys[iid].cord_radius_m] * 2
+            r_trans.append(pulleys[raw_pts[0][0]].cord_radius_m)
+            r_trans.append(pulleys[raw_pts[-1][0]].cord_radius_m)
+            return_branches[bid] = BeltBranch3D(
+                branch_id=bid,
+                belt_plane=plane,
+                node_ids=tuple(r_node_ids),
+                segments=tuple(r_segments),
+                total_length_m=max(r_total_len, 0.12),
+                n_pulley_tangents=float(len(r_trans)),
+                idler_node_ids=tuple(r_idler_ids),
+                drive_node_id=raw_pts[-1][0],
+                wrap_transition_radii_m=tuple(r_trans),
+            )
+
     total_active_len = sum(br.total_length_m for br in branches.values())
+    total_loop_len = total_active_len + sum(br.total_length_m for br in return_branches.values())
     # Exact longest unobstructed Y or X free span between corner stations for pluck/whip diagnostics
     span_x_free = max(x_yrun_r - x_yrun_l, 0.10)
     span_y_free = max(
@@ -2266,4 +2564,6 @@ def build_corexy_belt_routing_graph_3d(
         longest_free_span_m=longest_free_span,
         total_active_belt_length_m=total_active_len,
         effective_span_ratio_vs_stock=eff_ratio_vs_stock,
+        return_branches=return_branches,
+        total_loop_belt_length_m=total_loop_len,
     )

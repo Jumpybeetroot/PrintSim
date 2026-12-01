@@ -1,0 +1,76 @@
+{
+  "asset_id": "board_mount_nema14_36",
+  "category": "mounts",
+  "visual_glb": "visual.glb",
+  "has_superelement": false,
+  "visual_triangles": 4978,
+  "visual_bytes": 181784,
+  "name": "NEMA14 36mm Rear Toolboard Standoff Bracket & Umbilical Strain-Relief PUG",
+  "mount_kind": "board_mount",
+  "compatible_boards": [
+    "ldo_nitehawk_36",
+    "btt_ebb36_v1_2",
+    "mellow_fly_sht36_v3"
+  ],
+  "compatible_extruders": [
+    "orbiter_2",
+    "orbiter_2_5",
+    "sherpa_mini",
+    "sherpa_micro",
+    "galileo_2"
+  ],
+  "material_id": "abs_printed",
+  "mass_kg": 0.0072,
+  "com_mm": [
+    0.0,
+    3.5,
+    4.2
+  ],
+  "port0_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "port1_mm": [
+    0.0,
+    8.0,
+    0.0
+  ],
+  "ports": {
+    "mount_base": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "board_mount": [
+      0.0,
+      8.0,
+      0.0
+    ],
+    "umbilical_strain_relief": [
+      0.0,
+      5.0,
+      27.5
+    ]
+  },
+  "mounting_holes_mm": [
+    [
+      -21.925,
+      8.0,
+      0.0
+    ],
+    [
+      21.925,
+      8.0,
+      0.0
+    ]
+  ],
+  "mount_pattern": "NEMA14-36mm (43.85 mm 2x M3)",
+  "dimensions_mm": {
+    "width_x": 52.85,
+    "depth_y": 10.5,
+    "height_z": 49.5
+  },
+  "source": "Parametric build123d rear NEMA14 36mm standoff bracket with umbilical PUG anchor",
+  "source_url": "local"
+}

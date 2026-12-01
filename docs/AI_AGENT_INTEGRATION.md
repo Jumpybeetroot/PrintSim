@@ -289,12 +289,15 @@ machine can run.
 **Usable acceleration with belt-stretch compensation** ([§4.3.1](physics/02_modal_adjoint_shaper.md)).
 `printsim evaluate --json`, `/api/simulate` and `evaluate_printer_yaml` return `kalico_usable_accel`
 (`summary.kalico_usable_accel` on the MCP tool; `kalico_usable_accel` per candidate in
-`mutate_and_compare_printer`): per axis `stock_max_accel_mm_s2`, `usable_accel_predicted_mm_s2`
-(Kalico's corner rule, an upper estimate), `usable_accel_whole_chain_mm_s2` (0.85 of its gain),
-`usable_accel_fine_detail_mm_s2` (Kalico's fine-detail path check; `fine_detail.method` says
-`interpolated` from Kalico's tables or `path_check` run on this machine, `fine_detail.held` which
+`mutate_and_compare_printer`): per axis `stock_shaper` / `stock_max_accel_mm_s2` (anchored to the
+true stock auto baseline, kept distinct from `selected_shaper` / `selected_max_accel_mm_s2`),
+`usable_accel_predicted_mm_s2` (Kalico's corner rule, an upper estimate), `usable_accel_whole_chain_mm_s2`
+(0.85 of its gain), `usable_accel_fine_detail_mm_s2` (Kalico's fine-detail path check; `fine_detail.method`
+says `interpolated` from Kalico's tables or `path_check` run on this machine, `fine_detail.held` which
 inputs were outside the tables), `usable_accel_expected_mm_s2` (the smaller of whole chain and fine
-detail, `expected_set_by`), `gain_*`, `best_window_belt_periods`, `limiting_factor` (`rounding`,
+detail, `expected_set_by`), `gain_*`, `potential_accel_mm_s2` / `potential_gain` / `potential_unlocked`,
+`limiting_reason`, `next_unlock`, `gain_ladder` (ordered scenario steps on the axis's own bed spread),
+`best_window_belt_periods`, `limiting_factor` (`rounding`,
 `ringing`, `anchor`, `drive`), `motor_accel_factor`, `bed_spread_pct`, `freq_error_pct`,
 `large_deflection`, `second_mode_fine_detail` (the second mode whose share of the nozzle's motion sets
 the fine-detail figure: frequency, ratio, share, position), `belt_heat` (axis-frequency shift of a belt
@@ -323,7 +326,7 @@ about 1.5-1.9x.
 | `kinematics.servo_vel_bw_hz` | 20-500 Hz (default 450) | Velocity-loop bandwidth, sized on rotor + load inertia as the TMC4671 auto-tune does (andrewmcgr/tmc-4671 `velocity_bandwidth` default 450 Hz; Kalico's simulator sits at an equivalent 370-530 Hz). Sets how firmly the servo holds the rotor, so the coupled belt-mode damping and the FOC workspace spread: Monolith AWD Y ζ 0.11 at 450 Hz, 0.40 at 120 Hz |
 | `kinematics.notch_filter_hz` | 15-300 Hz or unset | TMC4671 `BIQUAD_T` notch on the torque target, inside the velocity loop of the coupled model: it lowers the belt-mode damping (Kalico's simulator 0.13 → 0.07) and does not change the recommended acceleration |
 | `kinematics.servo_pos_bw_hz` | 5-150 Hz (default 25) | Position-loop bandwidth, an assumption until measured. In Kalico's simulator it moves usable acceleration more than the smoother does (25 / 50 / 100 Hz: `smooth_mzv` 21,000 / 42,500 / 70,000 mm/s², `smooth_flatness_zvd` 62,500 / 42,500 / 24,500) |
-| `kinematics.belt_freq_map`, `belt_freq_map_residual_spread_pct` | `true` / `false`; 0-50 (± %, default 3) | Built (`[belt_frequency_map]`). Only changes the usable-acceleration figures (`kalico_usable_accel`): `smooth_flatness`'s stretch term follows the map, so it sees the map's error (plus the large-deflection shift) instead of the whole bed's |
+| `kinematics.belt_freq_map`, `belt_freq_map_residual_spread_pct` | `true` / `false`; 0-50 (± %, default 3) | Built (`[belt_frequency_map]`). Scales single-zero `smooth_flatness`'s stretch term to the map residual (narrowing its frequency-spread derate in the stock shaper path as well as driving `kalico_usable_accel`, where it sees the map's error plus the large-deflection shift instead of the whole bed's); fixed-kernel `smooth_flatness_zvd` / `_ei` and `auto` stock shapers are unchanged |
 | `kinematics.belt_freq_bed_spread`, `belt_freq_bed_spread_pct` | `workspace` (default), `fixed`, `larger`; 0-50 (± %, default 12.3) | Belt-frequency error of an unmapped bed for the usable-acceleration figures: PrintSim's workspace map, a fixed value, or the larger. The figures at Kalico's ±12.3% are always reported as `kalico_default_spread` |
 | `kinematics.smoother_window_belt_periods` | `auto` (default) or 0.30-1.50 | `smooth_flatness` window. `auto` scans 0.35-1.30 for the best window within `smoother_max_motor_accel_factor` (default 2.0) |
 | `kinematics.foc_ff_source` | `internal` (default), `host_table` | FOC feedforward. With `internal` the drive does not follow a compensating kernel: the usable figure is a 0.8x penalty. `host_table` (AWD and 2WD) follows it; never run on a board |

@@ -700,5 +700,72 @@
       "port0": 8,
       "port1": 4
     }
-  }
+  },
+  "pulleys": [
+    {
+      "role": "drive",
+      "xyz_mm": [
+        49.0,
+        -14.02,
+        -5.0
+      ],
+      "outer_r_mm": 6.1,
+      "pitch_r_mm": 6.366,
+      "contact": "toothed",
+      "plane": "lower",
+      "id": "drive_0"
+    },
+    {
+      "role": "idler",
+      "xyz_mm": [
+        18.99,
+        -28.5,
+        4.98
+      ],
+      "outer_r_mm": 6.5,
+      "pitch_r_mm": 6.876,
+      "contact": "smooth",
+      "plane": "upper",
+      "id": "idler_1"
+    },
+    {
+      "role": "idler",
+      "xyz_mm": [
+        53.01,
+        2.51,
+        4.99
+      ],
+      "outer_r_mm": 6.5,
+      "pitch_r_mm": 6.876,
+      "contact": "smooth",
+      "plane": "upper",
+      "id": "idler_2"
+    },
+    {
+      "role": "idler",
+      "xyz_mm": [
+        18.99,
+        -28.5,
+        -5.01
+      ],
+      "outer_r_mm": 6.5,
+      "pitch_r_mm": 6.876,
+      "contact": "smooth",
+      "plane": "lower",
+      "id": "idler_3"
+    },
+    {
+      "role": "idler",
+      "xyz_mm": [
+        53.01,
+        2.51,
+        -5.01
+      ],
+      "outer_r_mm": 6.5,
+      "pitch_r_mm": 6.876,
+      "contact": "smooth",
+      "plane": "lower",
+      "id": "idler_4"
+    }
+  ]
 }

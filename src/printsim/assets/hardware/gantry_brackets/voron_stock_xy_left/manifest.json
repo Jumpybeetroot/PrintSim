@@ -667,5 +667,33 @@
       "port0": 4,
       "port1": 3
     }
-  }
+  },
+  "pulleys": [
+    {
+      "role": "xy_joint_idler",
+      "xyz_mm": [
+        19.01,
+        -16.5,
+        4.99
+      ],
+      "outer_r_mm": 6.5,
+      "pitch_r_mm": 6.876,
+      "contact": "smooth",
+      "plane": "upper",
+      "id": "xy_joint_idler_0"
+    },
+    {
+      "role": "xy_joint_idler",
+      "xyz_mm": [
+        32.24,
+        -29.75,
+        -5.0
+      ],
+      "outer_r_mm": 6.1,
+      "pitch_r_mm": 6.366,
+      "contact": "toothed",
+      "plane": "lower",
+      "id": "xy_joint_idler_1"
+    }
+  ]
 }

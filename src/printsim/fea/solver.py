@@ -28,6 +28,22 @@ from printsim.geometry.builder import (
     StructuralMember,
     resolve_toolhead_hardware_accessories,
 )
+from printsim.schema import get_material, get_profile
+
+_PANEL_SPACER_BAYS: frozenset[str] = frozenset(
+    {
+        "rear",
+        "rear_low",
+        "rear_top",
+        "left",
+        "left_low",
+        "left_top",
+        "right",
+        "right_low",
+        "right_top",
+        "top",
+    }
+)
 
 
 def _is_pseudo_profile_member(member: StructuralMember) -> bool:
@@ -137,6 +153,23 @@ class ShellStressResult:
 
 
 @dataclass
+class PanelSpacerStressResult:
+    """Recovered FEA stress, shear slip, normal deflection & safety factor for one panel spacer CBUSH."""
+
+    spring_id: str
+    bay: str
+    frame_node_id: str
+    shell_node_id: str
+    mode: str
+    von_mises_mpa: float
+    shear_stress_mpa: float
+    normal_stress_mpa: float
+    shear_slip_um: float
+    normal_deflection_um: float
+    safety_factor: float
+
+
+@dataclass
 class StaticFEAResult:
     """Results from multi-case static FEA (gravity, peak X accel, peak Y accel, combined)."""
 
@@ -170,6 +203,10 @@ class StaticFEAResult:
     nodal_rotations_xy_mrad: dict[str, list[float]] = field(default_factory=dict)
     member_stresses: list[MemberStressResult] = field(default_factory=list)
     shell_panel_stresses: list[ShellStressResult] = field(default_factory=list)
+    spacer_max_stress_mpa: float = 0.0
+    spacer_max_shear_um: float = 0.0
+    spacer_strain_energy_pct: float = 0.0
+    panel_spacer_stresses: list[PanelSpacerStressResult] = field(default_factory=list)
     superelement_metrics: dict[str, dict[str, Any]] = field(default_factory=dict)
     peak_stress_part_label: str = ""
     top_flex_explanation: str = ""
@@ -177,6 +214,7 @@ class StaticFEAResult:
     toolhead_parts: list[dict[str, Any]] = field(default_factory=list)
     toolhead_part_fields: dict[str, dict[str, Any]] = field(default_factory=dict)
     part_fields: dict[str, dict[str, Any]] = field(default_factory=dict)
+    belt_span_tensions: dict[str, Any] | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -233,7 +271,27 @@ class StaticFEAResult:
                 }
                 for s in self.shell_panel_stresses
             ],
+            "spacer_max_stress_mpa": round(self.spacer_max_stress_mpa, 4),
+            "spacer_max_shear_um": round(self.spacer_max_shear_um, 3),
+            "spacer_strain_energy_pct": round(self.spacer_strain_energy_pct, 3),
+            "panel_spacer_stresses": [
+                {
+                    "spring_id": ps.spring_id,
+                    "bay": ps.bay,
+                    "frame_node_id": ps.frame_node_id,
+                    "shell_node_id": ps.shell_node_id,
+                    "mode": ps.mode,
+                    "von_mises_mpa": round(ps.von_mises_mpa, 4),
+                    "shear_stress_mpa": round(ps.shear_stress_mpa, 4),
+                    "normal_stress_mpa": round(ps.normal_stress_mpa, 4),
+                    "shear_slip_um": round(ps.shear_slip_um, 3),
+                    "normal_deflection_um": round(ps.normal_deflection_um, 3),
+                    "safety_factor": round(min(ps.safety_factor, 999.0), 2),
+                }
+                for ps in self.panel_spacer_stresses
+            ],
             "superelement_metrics": self.superelement_metrics,
+            "belt_span_tensions": self.belt_span_tensions,
         }
 
 
@@ -740,7 +798,7 @@ def solve_static_fea(
         from printsim.fea.components import belt_operating_pretension_n
 
         t0 = belt_operating_pretension_n(assembly.spec)
-        mismatch_frac = float(getattr(assembly.spec.gantry.belt, "tension_mismatch_pct", 0.0)) * 0.01
+        mismatch_frac = float(assembly.spec.effective_belt_tension_mismatch_pct) * 0.01
         delta_t = t0 * mismatch_frac
         # Stacked CoreXY A/B belt planes (vertical separation dz_belt = belt_width + 3 mm flange gap,
         # fore/aft XY-joint idler-boss offset dy_idler = 14 mm). Even at equal A/B tension T0, the
@@ -943,6 +1001,112 @@ def solve_static_fea(
             )
         )
 
+    # Frame-to-panel spacer / gasket / standoff per-element FEA stress, shear slip & strain energy recovery
+    panel_spacer_stresses: list[PanelSpacerStressResult] = []
+    spacer_max_stress_mpa = 0.0
+    spacer_max_shear_um = 0.0
+    spacer_strain_energy_pct = 0.0
+    spacer_mode = assembly.spec.frame.effective_panel_spacer_mode
+    if spacer_mode != "none":
+        spacer_mat = get_material(assembly.spec.frame.panel_spacer_material)
+        spacer_yield_pa = max(float(spacer_mat.yield_strength_pa), 1.0)
+        frame_w_m = get_profile(assembly.spec.frame.profile).width_m
+        w_strip_m = max(0.008, min(0.75 * frame_w_m, 0.020))
+        t_eff_m = (
+            float(assembly.panel_spacer_summary["spacer_effective_mm"]) * 1e-3
+            if assembly.panel_spacer_summary is not None
+            else float(assembly.spec.frame.panel_spacer_thickness_mm) * 1e-3
+        )
+        t_eff_m = max(t_eff_m, 1e-4)
+        d_od = 0.010
+        d_id = 0.0052
+        a_so = 0.25 * math.pi * (d_od**2 - d_id**2)
+        i_so = (math.pi / 64.0) * (d_od**4 - d_id**4)
+
+        spacer_spring_indices: list[int] = []
+        for sp_i, sp in enumerate(assembly.fastener_springs):
+            if not (sp.id.startswith("cbush_") and sp.k_shear_n_m > 0.0 and sp.bay in _PANEL_SPACER_BAYS):
+                continue
+            spacer_spring_indices.append(sp_i)
+            i_s = node_idx[sp.shell_node_id]
+            i_f = node_idx[sp.frame_node_id]
+            nvec = np.asarray(sp.normal_vec, dtype=float)
+            n_norm = float(np.linalg.norm(nvec))
+            if n_norm > 1e-12:
+                nvec = nvec / n_norm
+            r_off = np.asarray(sp.offset_m, dtype=float)
+            ds = float(sp.tributary_length_m) if sp.tributary_length_m > 1e-6 else 0.085
+
+            best_vm_pa = -1.0
+            best_tau_pa = 0.0
+            best_sig_n_pa = 0.0
+            best_du_s = 0.0
+            best_du_n = 0.0
+            for u_vec in (u_x, u_y):
+                u_s = u_vec[6 * i_s : 6 * i_s + 3]
+                u_f = u_vec[6 * i_f : 6 * i_f + 3]
+                th_f = u_vec[6 * i_f + 3 : 6 * i_f + 6]
+                du = u_s - (u_f + np.cross(th_f, r_off))
+                du_n_signed = float(np.dot(du, nvec))
+                du_n = abs(du_n_signed)
+                du_s = float(np.linalg.norm(du - du_n_signed * nvec))
+                f_s = sp.k_shear_n_m * du_s
+                f_n = sp.k_normal_n_m * du_n
+                if spacer_mode == "bolt_standoffs":
+                    n_so = max(1.0, ds / 0.085)
+                    f_s_so = f_s / n_so
+                    f_n_so = f_n / n_so
+                    sig_b_pa = (f_s_so * t_eff_m * 0.5) * (0.5 * d_od) / i_so
+                    sig_a_pa = f_n_so / a_so
+                    tau_pa = 2.0 * f_s_so / a_so
+                    sig_n_pa = sig_a_pa + sig_b_pa
+                    vm_pa = math.sqrt((sig_a_pa + sig_b_pa) ** 2 + 3.0 * (tau_pa**2))
+                else:
+                    area_sp = max(w_strip_m * ds, 1e-6)
+                    tau_pa = f_s / area_sp
+                    sig_n_pa = f_n / area_sp
+                    vm_pa = math.sqrt((sig_n_pa**2) + 3.0 * (tau_pa**2))
+                if vm_pa > best_vm_pa:
+                    best_vm_pa = vm_pa
+                    best_tau_pa = tau_pa
+                    best_sig_n_pa = sig_n_pa
+                    best_du_s = du_s
+                    best_du_n = du_n
+
+            vm_mpa = max(best_vm_pa, 0.0) * 1e-6
+            sf_sp = min(999.0, spacer_yield_pa / max(best_vm_pa, 1.0))
+            shear_slip_um = best_du_s * 1e6
+            norm_defl_um = best_du_n * 1e6
+            spacer_max_stress_mpa = max(spacer_max_stress_mpa, vm_mpa)
+            spacer_max_shear_um = max(spacer_max_shear_um, shear_slip_um)
+            panel_spacer_stresses.append(
+                PanelSpacerStressResult(
+                    spring_id=sp.id,
+                    bay=sp.bay,
+                    frame_node_id=sp.frame_node_id,
+                    shell_node_id=sp.shell_node_id,
+                    mode=spacer_mode,
+                    von_mises_mpa=vm_mpa,
+                    shear_stress_mpa=best_tau_pa * 1e-6,
+                    normal_stress_mpa=best_sig_n_pa * 1e-6,
+                    shear_slip_um=shear_slip_um,
+                    normal_deflection_um=norm_defl_um,
+                    safety_factor=sf_sp,
+                )
+            )
+
+        if spacer_spring_indices:
+            for u_vec, f_vec in ((u_x, F_x), (u_y, F_y)):
+                e_tot = 0.5 * float(f_vec @ u_vec)
+                if e_tot <= 1e-18:
+                    continue
+                e_sp = 0.0
+                for sp_i in spacer_spring_indices:
+                    dofs_sp, k_sp = system.spring_blocks[sp_i]
+                    u_sp = u_vec[dofs_sp]
+                    e_sp += 0.5 * float(u_sp @ k_sp @ u_sp)
+                spacer_strain_energy_pct = max(spacer_strain_energy_pct, 100.0 * e_sp / e_tot)
+
     # 2-port Craig-Bampton superelement elastic flex, twist & transmitted load recovery per load case
     superelement_metrics: dict[str, dict[str, Any]] = {}
     se_cases = (
@@ -1048,6 +1212,21 @@ def solve_static_fea(
         k: v for k, v in printer_part_fields.items() if k in ("toolhead_mount", "nozzle_stem")
     }
 
+    belt_span_tensions: dict[str, Any] | None = None
+    if assembly.spec.architecture == "corexy":
+        from printsim.fea.belt_drive_sim import compute_corexy_static_belt_span_tensions
+
+        belt_span_tensions = compute_corexy_static_belt_span_tensions(
+            assembly,
+            u_grav=u_grav,
+            u_x=u_x,
+            u_y=u_y,
+            u_xy=u_xy_comb,
+            f_inertial_x_n=f_inertial_x,
+            f_inertial_y_n=f_inertial_y,
+            system=system,
+        )
+
     return StaticFEAResult(
         gravity_sag_toolhead_um=grav_sag_um,
         accel_deflection_x_um=defl_x_um,
@@ -1076,6 +1255,10 @@ def solve_static_fea(
         nodal_rotations_xy_mrad=nodal_rot_xy_mrad,
         member_stresses=member_stresses,
         shell_panel_stresses=shell_panel_stresses,
+        spacer_max_stress_mpa=spacer_max_stress_mpa,
+        spacer_max_shear_um=spacer_max_shear_um,
+        spacer_strain_energy_pct=spacer_strain_energy_pct,
+        panel_spacer_stresses=panel_spacer_stresses,
         superelement_metrics=superelement_metrics,
         peak_stress_part_label=peak_stress_label,
         top_flex_explanation=top_flex_explanation,
@@ -1083,4 +1266,5 @@ def solve_static_fea(
         toolhead_parts=toolhead_parts,
         toolhead_part_fields=toolhead_part_fields,
         part_fields=printer_part_fields,
+        belt_span_tensions=belt_span_tensions,
     )

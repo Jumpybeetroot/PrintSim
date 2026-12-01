@@ -2370,6 +2370,19 @@ def bake_solid_superelement(
     manifest.update(
         placement_rules_for_manifest(spec.part_recipe, _read_json_or_empty(asset_dir / "manifest.json"))
     )
+    if (
+        spec.category == "gantry_brackets"
+        and not any(k in spec.asset_id for k in ("z_joint", "z_mount", "z_drive", "bed_arm", "x_carriage"))
+        and (asset_dir / "visual.glb").exists()
+    ):
+        try:
+            from .belt_audit import extract_bracket_pulleys
+
+            pulleys = extract_bracket_pulleys(asset_dir)
+            if pulleys:
+                manifest["pulleys"] = pulleys
+        except Exception:
+            pass
     (asset_dir / "manifest.json").write_text(
         json.dumps(manifest, indent=2), encoding="utf-8"
     )

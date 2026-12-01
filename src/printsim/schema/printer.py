@@ -46,6 +46,7 @@ FrontBraceType = Literal[
     "corner_45_bars",
 ]
 PanelMountingType = Literal["none", "clip_enclosure", "bolted_structural"]
+PanelSpacerModeType = Literal["none", "soft_gasket", "continuous_strip", "bolt_standoffs"]
 PanelFaceName = Literal["rear", "left", "right", "top"]
 
 
@@ -166,7 +167,7 @@ RailQualityType = Literal[
 ]
 RailBlockType = Literal["C", "H"]
 RailBackerMaterialType = Literal["none", "steel_4140", "titanium_grade5"]
-CFRailMountingType = Literal["auto", "single_wall_bare", "two_wall_clamped_inserts"]
+CFRailMountingType = Literal["auto", "single_wall_bare", "two_wall_clamped_inserts", "metal_inserts"]
 BedMountType = Literal[
     "kinematic_3pt",
     "whopping_pochard_kinematic",
@@ -180,7 +181,18 @@ BedMountType = Literal[
     "floating_4pt",
     "silicone_4pt",
     "silicone_4pt_clamped",
+    "springs_3pt",
     "springs_4pt",
+]
+BedSubframeStyleType = Literal[
+    "auto",
+    "voron_24_twin_2020",
+    "trident_t_subframe",
+    "v0_cantilever_1515",
+    "ratrig_vcore_3pt",
+    "vzbot_4rod_carrier",
+    "craz_wishbone",
+    "generic_twin_rail",
 ]
 FrameFeetType = Literal[
     "rigid_bolted", "rubber_feet", "anti_vib_pads", "paver_on_foam", "suspended_lines"
@@ -194,7 +206,84 @@ SuspensionLineType = Literal[
 ]
 FrameBallastLocationType = Literal["base", "top", "distributed"]
 BearingClearanceType = Literal["C2", "CN", "C3"]
-ZProbeType = Literal["static_eddy", "klicky_inductive", "cnc_tap", "printed_tap"]
+ZProbeType = Literal[
+    "static_eddy",
+    "cartographer_v3",
+    "cartographer_flat",
+    "cartographer_low_profile",
+    "beacon_revh",
+    "beacon_low_profile",
+    "klicky_inductive",
+    "cnc_tap",
+    "printed_tap",
+]
+AccelerometerSourceType = Literal[
+    "auto",
+    "toolhead_board",
+    "probe_carto",
+    "probe_beacon",
+    "nozzle",
+    "x_carriage",
+    "bed",
+]
+ToolheadBoardPresetType = Literal[
+    "none",
+    "board_36",
+    "board_42",
+    "nitehawk_sb",
+    "nitehawk_36",
+    "ebb36",
+    "ebb42",
+    "sb2209_can",
+    "fly_sht36_v3",
+    "nozzle_adxl",
+]
+ToolheadBoardMountType = Literal[
+    "auto",
+    "rear_nema14_standoff",
+    "rear_nema17_standoff",
+    "sb_cowl_internal",
+    "top_bracket",
+    "cnc_mount",
+]
+ToolheadBoardMountStyle = Literal[
+    "rigid_cnc",
+    "printed_standoffs",
+    "flexible_clip",
+    "loose_screw",
+]
+ExtruderPresetType = Literal[
+    "auto",
+    "sherpa_mini",
+    "sherpa_micro",
+    "orbiter_v2",
+    "galileo_2_g2sa",
+    "vz_hextrudort_cnc",
+    "lgx_lite_v2",
+    "cw2_integrated",
+    "bowden_remote",
+]
+UmbilicalType = Literal[
+    "none",
+    "standard",
+    "usb_umbilical",
+    "can_umbilical",
+    "cable_chain",
+    "cpap_15mm",
+    "cpap_18mm",
+    "custom",
+]
+UmbilicalSupportType = Literal[
+    "none",
+    "nitinol_wire",
+    "piano_wire",
+    "pug",
+    "pg7_gland",
+    "badge_retractor",
+    "bungee_cord",
+    "flex_boom",
+]
+UmbilicalRubbingType = Literal["none", "x_beam", "frame_panel", "gantry_belt"]
 BeltRoutingType = Literal["stock_corexy", "monolith_short"]
 BeltType = Literal[
     "gt2_6mm",
@@ -648,7 +737,9 @@ from printsim.schema.printdb_bridge import (
     hydrate_belt_catalog as _hydrate_belt_catalog,
     hydrate_hotend_catalog as _hydrate_hotend_catalog,
     hydrate_stepper_catalog as _hydrate_stepper_catalog,
+    hydrate_toolhead_board_catalog as _hydrate_toolhead_board_catalog,
     hydrate_z_drive_catalog as _hydrate_z_drive_catalog,
+    hydrate_z_probe_catalog as _hydrate_z_probe_catalog,
 )
 
 _hydrate_belt_catalog(BELT_CATALOG)
@@ -734,6 +825,7 @@ ZDriveType = Literal[
 ZRailProfileType = Literal[
     "mgn12_rail",
     "mgn9_rail",
+    "mgn7_rail",
     "steel_rod_8mm",
     "steel_rod_10mm",
     "steel_rod_12mm",
@@ -1347,6 +1439,15 @@ Z_RAIL_PROFILES: dict[str, dict] = {
         "height_mm": 6.5,
         "notes": "Lightweight 9 mm steel linear guideway bolted to Z columns/uprights",
     },
+    "mgn7_rail": {
+        "id": "mgn7_rail",
+        "name": "MGN7H Linear Rail (7x4.8mm)",
+        "short_name": "MGN7H Rail",
+        "kind": "linear_rail",
+        "width_mm": 7.0,
+        "height_mm": 4.8,
+        "notes": "Compact 7 mm steel linear guideway for 1515-frame Voron V0.2 dual-rail rear Z",
+    },
     "steel_rod_8mm": {
         "id": "steel_rod_8mm",
         "name": "8mm Hardened Linear Rod + LM8UU",
@@ -1385,25 +1486,551 @@ Z_RAIL_PROFILES: dict[str, dict] = {
     },
 }
 
-# Z-probe carriage architecture catalog (mass, forward CoG overhang shift, sliding-rail pitch compliance)
+_EDDY_PROBE_COMPATIBLE_TOOLHEADS: list[str] = [
+    "stealthburner",
+    "stealthburner_tap",
+    "xol_compact",
+    "a4t_beacon",
+    "dragon_burner",
+    "archetype_cpap",
+    "anthead",
+    "monolith_toolhead_cpap",
+    "microwaved_bowden",
+    "microwaved_bowden_chube",
+    "el_fuego",
+    "vz_printhead_cnc",
+    "vz_printhead_printed",
+    "trinity_1_6_dav",
+    "trinity_1_6_chube",
+    "dreadnaught_cpap",
+    "sphinx_tlw",
+    "eva3",
+    "heavy_uhf_long",
+]
+
+# Per-toolhead eddy-current probe mount catalog (31.6 mm 2x M3 Beacon/Cartographer mounting pattern).
+# Matches baked CAD manifests under src/printsim/assets/hardware/mounts/probe_mount_*/manifest.json.
+PROBE_MOUNT_CATALOG: dict[str, dict[str, Any]] = {
+    "stealthburner": {
+        "toolhead_preset_id": "stealthburner",
+        "mount_asset_id": "probe_mount_stealthburner",
+        "name": "StealthBurner Eddy-Current Probe Mount",
+        "y_offset_from_nozzle_mm": 24.1,
+        "nozzle_recess_z_mm": 2.8,
+        "mount_mass_g": 8.5,
+        "mount_stiffness_n_per_mm": 140.0,
+        "is_integrated_chassis": False,
+        "is_polymer": True,
+        "port0_mm": [0.0, 0.0, 0.0],
+        "port1_mm": [0.0, 6.5, -26.0],
+        "compatible_probes": [
+            "cartographer_v3",
+            "cartographer_flat",
+            "cartographer_low_profile",
+            "beacon_revh",
+            "beacon_low_profile",
+        ],
+    },
+    "stealthburner_tap": {
+        "toolhead_preset_id": "stealthburner_tap",
+        "mount_asset_id": "probe_mount_stealthburner",
+        "name": "StealthBurner Eddy-Current Probe Mount (replaces Tap)",
+        "y_offset_from_nozzle_mm": 24.1,
+        "nozzle_recess_z_mm": 2.8,
+        "mount_mass_g": 8.5,
+        "mount_stiffness_n_per_mm": 140.0,
+        "is_integrated_chassis": False,
+        "is_polymer": True,
+        "port0_mm": [0.0, 0.0, 0.0],
+        "port1_mm": [0.0, 6.5, -26.0],
+        "compatible_probes": [
+            "cartographer_v3",
+            "cartographer_flat",
+            "cartographer_low_profile",
+            "beacon_revh",
+            "beacon_low_profile",
+        ],
+    },
+    "xol_compact": {
+        "toolhead_preset_id": "xol_compact",
+        "mount_asset_id": "probe_mount_xol",
+        "name": "XOL Compact Eddy-Current Probe Mount",
+        "y_offset_from_nozzle_mm": 22.5,
+        "nozzle_recess_z_mm": 2.8,
+        "mount_mass_g": 6.8,
+        "mount_stiffness_n_per_mm": 165.0,
+        "is_integrated_chassis": False,
+        "is_polymer": True,
+        "port0_mm": [0.0, 0.0, 0.0],
+        "port1_mm": [0.0, 5.0, -22.0],
+        "compatible_probes": [
+            "cartographer_v3",
+            "cartographer_flat",
+            "cartographer_low_profile",
+            "beacon_revh",
+            "beacon_low_profile",
+        ],
+    },
+    "a4t_beacon": {
+        "toolhead_preset_id": "a4t_beacon",
+        "mount_asset_id": "probe_mount_a4t",
+        "name": "A4T Eddy-Current Probe Mount",
+        "y_offset_from_nozzle_mm": 22.0,
+        "nozzle_recess_z_mm": 2.8,
+        "mount_mass_g": 6.5,
+        "mount_stiffness_n_per_mm": 180.0,
+        "is_integrated_chassis": False,
+        "is_polymer": True,
+        "port0_mm": [0.0, 0.0, 0.0],
+        "port1_mm": [0.0, 4.5, -21.5],
+        "compatible_probes": [
+            "cartographer_v3",
+            "cartographer_flat",
+            "cartographer_low_profile",
+            "beacon_revh",
+            "beacon_low_profile",
+        ],
+    },
+    "dragon_burner": {
+        "toolhead_preset_id": "dragon_burner",
+        "mount_asset_id": "probe_mount_dragon_burner",
+        "name": "Dragon Burner Eddy-Current Probe Mount",
+        "y_offset_from_nozzle_mm": 27.5,
+        "nozzle_recess_z_mm": 2.8,
+        "mount_mass_g": 6.2,
+        "mount_stiffness_n_per_mm": 160.0,
+        "is_integrated_chassis": False,
+        "is_polymer": True,
+        "port0_mm": [0.0, 0.0, 0.0],
+        "port1_mm": [0.0, 5.5, -20.0],
+        "compatible_probes": [
+            "cartographer_v3",
+            "cartographer_flat",
+            "cartographer_low_profile",
+            "beacon_revh",
+            "beacon_low_profile",
+        ],
+    },
+    "archetype_cpap": {
+        "toolhead_preset_id": "archetype_cpap",
+        "mount_asset_id": "probe_mount_archetype",
+        "name": "Archetype CPAP Eddy-Current Probe Mount",
+        "y_offset_from_nozzle_mm": 23.5,
+        "nozzle_recess_z_mm": 2.8,
+        "mount_mass_g": 7.4,
+        "mount_stiffness_n_per_mm": 175.0,
+        "is_integrated_chassis": False,
+        "is_polymer": True,
+        "port0_mm": [0.0, 0.0, 0.0],
+        "port1_mm": [0.0, 6.0, -24.0],
+        "compatible_probes": [
+            "cartographer_v3",
+            "cartographer_flat",
+            "cartographer_low_profile",
+            "beacon_revh",
+            "beacon_low_profile",
+        ],
+    },
+    "anthead": {
+        "toolhead_preset_id": "anthead",
+        "mount_asset_id": "probe_mount_anthead",
+        "name": "AntHead Eddy-Current Probe Mount",
+        "y_offset_from_nozzle_mm": 21.0,
+        "nozzle_recess_z_mm": 2.8,
+        "mount_mass_g": 5.6,
+        "mount_stiffness_n_per_mm": 170.0,
+        "is_integrated_chassis": False,
+        "is_polymer": True,
+        "port0_mm": [0.0, 0.0, 0.0],
+        "port1_mm": [0.0, 4.0, -19.0],
+        "compatible_probes": [
+            "cartographer_v3",
+            "cartographer_flat",
+            "cartographer_low_profile",
+            "beacon_revh",
+            "beacon_low_profile",
+        ],
+    },
+    "monolith_toolhead_cpap": {
+        "toolhead_preset_id": "monolith_toolhead_cpap",
+        "mount_asset_id": None,
+        "name": "Integrated SLM Monolith Eddy Probe Boss",
+        "y_offset_from_nozzle_mm": 21.0,
+        "nozzle_recess_z_mm": 2.8,
+        "mount_mass_g": 0.0,
+        "mount_stiffness_n_per_mm": 420.0,
+        "is_integrated_chassis": True,
+        "is_polymer": False,
+        "compatible_probes": [
+            "cartographer_v3",
+            "cartographer_flat",
+            "cartographer_low_profile",
+            "beacon_revh",
+            "beacon_low_profile",
+        ],
+    },
+    "microwaved_bowden": {
+        "toolhead_preset_id": "microwaved_bowden",
+        "mount_asset_id": None,
+        "name": "Integrated SLM Microwaved Bowden Eddy Probe Boss",
+        "y_offset_from_nozzle_mm": 20.5,
+        "nozzle_recess_z_mm": 2.8,
+        "mount_mass_g": 0.0,
+        "mount_stiffness_n_per_mm": 460.0,
+        "is_integrated_chassis": True,
+        "is_polymer": False,
+        "compatible_probes": [
+            "cartographer_v3",
+            "cartographer_flat",
+            "cartographer_low_profile",
+            "beacon_revh",
+            "beacon_low_profile",
+        ],
+    },
+    "microwaved_bowden_chube": {
+        "toolhead_preset_id": "microwaved_bowden_chube",
+        "mount_asset_id": None,
+        "name": "Integrated SLM Microwaved Chube Eddy Probe Boss",
+        "y_offset_from_nozzle_mm": 20.5,
+        "nozzle_recess_z_mm": 2.8,
+        "mount_mass_g": 0.0,
+        "mount_stiffness_n_per_mm": 460.0,
+        "is_integrated_chassis": True,
+        "is_polymer": False,
+        "compatible_probes": [
+            "cartographer_v3",
+            "cartographer_flat",
+            "cartographer_low_profile",
+            "beacon_revh",
+            "beacon_low_profile",
+        ],
+    },
+    "el_fuego": {
+        "toolhead_preset_id": "el_fuego",
+        "mount_asset_id": None,
+        "name": "Integrated SLM El Fuego Eddy Probe Boss",
+        "y_offset_from_nozzle_mm": 22.0,
+        "nozzle_recess_z_mm": 2.8,
+        "mount_mass_g": 0.0,
+        "mount_stiffness_n_per_mm": 440.0,
+        "is_integrated_chassis": True,
+        "is_polymer": False,
+        "compatible_probes": [
+            "cartographer_v3",
+            "cartographer_flat",
+            "cartographer_low_profile",
+            "beacon_revh",
+            "beacon_low_profile",
+        ],
+    },
+    "vz_printhead_cnc": {
+        "toolhead_preset_id": "vz_printhead_cnc",
+        "mount_asset_id": None,
+        "name": "Integrated CNC Vz-Printhead Low-Profile Eddy Boss",
+        "y_offset_from_nozzle_mm": 21.5,
+        "nozzle_recess_z_mm": 2.8,
+        "mount_mass_g": 0.0,
+        "mount_stiffness_n_per_mm": 380.0,
+        "is_integrated_chassis": True,
+        "is_polymer": False,
+        "compatible_probes": [
+            "cartographer_flat",
+            "cartographer_low_profile",
+            "beacon_low_profile",
+            "cartographer_v3",
+            "beacon_revh",
+        ],
+    },
+    "vz_printhead_printed": {
+        "toolhead_preset_id": "vz_printhead_printed",
+        "mount_asset_id": None,
+        "name": "Integrated Printed Vz-Printhead Low-Profile Eddy Boss",
+        "y_offset_from_nozzle_mm": 21.5,
+        "nozzle_recess_z_mm": 2.8,
+        "mount_mass_g": 0.0,
+        "mount_stiffness_n_per_mm": 170.0,
+        "is_integrated_chassis": True,
+        "is_polymer": True,
+        "compatible_probes": [
+            "cartographer_flat",
+            "cartographer_low_profile",
+            "beacon_low_profile",
+            "cartographer_v3",
+            "beacon_revh",
+        ],
+    },
+    "trinity_1_6_dav": {
+        "toolhead_preset_id": "trinity_1_6_dav",
+        "mount_asset_id": None,
+        "name": "Integrated Trinity 1.6 Unibody Eddy Boss",
+        "y_offset_from_nozzle_mm": 20.0,
+        "nozzle_recess_z_mm": 2.8,
+        "mount_mass_g": 0.0,
+        "mount_stiffness_n_per_mm": 240.0,
+        "is_integrated_chassis": True,
+        "is_polymer": True,
+        "compatible_probes": [
+            "cartographer_v3",
+            "cartographer_flat",
+            "cartographer_low_profile",
+            "beacon_revh",
+            "beacon_low_profile",
+        ],
+    },
+    "trinity_1_6_chube": {
+        "toolhead_preset_id": "trinity_1_6_chube",
+        "mount_asset_id": None,
+        "name": "Integrated Trinity 1.6 Chube Unibody Eddy Boss",
+        "y_offset_from_nozzle_mm": 20.0,
+        "nozzle_recess_z_mm": 2.8,
+        "mount_mass_g": 0.0,
+        "mount_stiffness_n_per_mm": 240.0,
+        "is_integrated_chassis": True,
+        "is_polymer": True,
+        "compatible_probes": [
+            "cartographer_v3",
+            "cartographer_flat",
+            "cartographer_low_profile",
+            "beacon_revh",
+            "beacon_low_profile",
+        ],
+    },
+    "dreadnaught_cpap": {
+        "toolhead_preset_id": "dreadnaught_cpap",
+        "mount_asset_id": None,
+        "name": "Integrated Dreadnaught Eddy Boss",
+        "y_offset_from_nozzle_mm": 21.0,
+        "nozzle_recess_z_mm": 2.8,
+        "mount_mass_g": 0.0,
+        "mount_stiffness_n_per_mm": 220.0,
+        "is_integrated_chassis": True,
+        "is_polymer": True,
+        "compatible_probes": [
+            "cartographer_v3",
+            "cartographer_flat",
+            "cartographer_low_profile",
+            "beacon_revh",
+            "beacon_low_profile",
+        ],
+    },
+    "sphinx_tlw": {
+        "toolhead_preset_id": "sphinx_tlw",
+        "mount_asset_id": None,
+        "name": "Integrated Sphinx tLW Eddy Boss",
+        "y_offset_from_nozzle_mm": 22.0,
+        "nozzle_recess_z_mm": 2.8,
+        "mount_mass_g": 0.0,
+        "mount_stiffness_n_per_mm": 210.0,
+        "is_integrated_chassis": True,
+        "is_polymer": True,
+        "compatible_probes": [
+            "cartographer_v3",
+            "cartographer_flat",
+            "cartographer_low_profile",
+            "beacon_revh",
+            "beacon_low_profile",
+        ],
+    },
+    "eva3": {
+        "toolhead_preset_id": "eva3",
+        "mount_asset_id": None,
+        "name": "EVA 3 Rear Eddy Probe Adapter Bracket",
+        "y_offset_from_nozzle_mm": 25.0,
+        "nozzle_recess_z_mm": 2.8,
+        "mount_mass_g": 7.5,
+        "mount_stiffness_n_per_mm": 145.0,
+        "is_integrated_chassis": False,
+        "is_polymer": True,
+        "compatible_probes": [
+            "cartographer_low_profile",
+            "cartographer_flat",
+            "beacon_low_profile",
+            "cartographer_v3",
+            "beacon_revh",
+        ],
+    },
+    "heavy_uhf_long": {
+        "toolhead_preset_id": "heavy_uhf_long",
+        "mount_asset_id": None,
+        "name": "UHF Long-Drop Eddy Probe Adapter Bracket",
+        "y_offset_from_nozzle_mm": 26.0,
+        "nozzle_recess_z_mm": 2.8,
+        "mount_mass_g": 9.0,
+        "mount_stiffness_n_per_mm": 125.0,
+        "is_integrated_chassis": False,
+        "is_polymer": True,
+        "compatible_probes": [
+            "cartographer_v3",
+            "cartographer_flat",
+            "cartographer_low_profile",
+            "beacon_revh",
+            "beacon_low_profile",
+        ],
+    },
+}
+
+# Z-probe carriage architecture catalog (mass, forward CoG overhang shift, sliding-rail pitch compliance,
+# plus concrete Cartographer3D & Beacon RevH eddy-current probe variants with onboard ADXL345 datums).
 Z_PROBE_CATALOG: dict[str, dict] = {
     "static_eddy": {
         "id": "static_eddy",
         "name": "Static Eddy / Rigid (Beacon / Cartographer)",
         "short_name": "Static Eddy",
+        "probe_family": "generic_eddy",
         "added_mass_g": 0.0,
+        "probe_mass_g": 0.0,
         "cog_y_shift_mm": 0.0,
         "compliance_factor": 1.0,
+        "onboard_accel": None,
+        "adxl_source_id": None,
+        "asset_id": None,
+        "compatible_toolheads": list(_EDDY_PROBE_COMPATIBLE_TOOLHEADS),
         "cost_usd": 75.0,
-        "notes": "Rigidly bolted non-contact eddy probe; zero carriage play and lowest moving mass",
+        "notes": "Rigidly bolted non-contact eddy probe baseline; zero carriage play and lowest moving mass",
+    },
+    "cartographer_v3": {
+        "id": "cartographer_v3",
+        "name": "Cartographer 3D v3/v4 (Standard Vertical Header)",
+        "short_name": "Cartographer v3",
+        "probe_family": "cartographer",
+        "variant": "standard",
+        "asset_id": "cartographer_v3_standard",
+        "added_mass_g": 5.5,
+        "probe_mass_g": 5.5,
+        "cog_y_shift_mm": 0.0,
+        "compliance_factor": 1.0,
+        "onboard_accel": "ADXL345",
+        "adxl_source_id": "probe_carto",
+        "adxl_local_offset_mm": [4.0, -0.5, 3.65],
+        "coil_local_offset_mm": [0.0, -14.5, -1.6],
+        "connector_exit_local_mm": [0.0, 1.5, 9.2],
+        "nozzle_recess_z_mm": 2.8,
+        "mounting_hole_spacing_mm": 31.6,
+        "interface": "usb_can",
+        "max_temp_c": 85.0,
+        "stationary_noise_mm_s2": 20.0,
+        "sensor_angle_error_deg": 1.4,
+        "compatible_toolheads": list(_EDDY_PROBE_COMPATIBLE_TOOLHEADS),
+        "cost_usd": 42.0,
+        "notes": "Cartographer 3D v3/v4 eddy-current probe (5.5 g) with stacked MCU daughterboard, vertical JST-PH, and onboard ADXL345 selectable for input shaping.",
+    },
+    "cartographer_flat": {
+        "id": "cartographer_flat",
+        "name": "Cartographer 3D v3/v4 (Flat Pack)",
+        "short_name": "Carto Flat Pack",
+        "probe_family": "cartographer",
+        "variant": "flat_pack",
+        "asset_id": "cartographer_v3_flat",
+        "added_mass_g": 4.8,
+        "probe_mass_g": 4.8,
+        "cog_y_shift_mm": 0.0,
+        "compliance_factor": 1.0,
+        "onboard_accel": "ADXL345",
+        "adxl_source_id": "probe_carto",
+        "adxl_local_offset_mm": [4.0, -2.5, 0.45],
+        "coil_local_offset_mm": [0.0, -14.5, -1.6],
+        "connector_exit_local_mm": [0.0, 4.5, 0.2],
+        "nozzle_recess_z_mm": 2.8,
+        "mounting_hole_spacing_mm": 31.6,
+        "interface": "usb_can",
+        "max_temp_c": 85.0,
+        "stationary_noise_mm_s2": 20.0,
+        "sensor_angle_error_deg": 1.3,
+        "compatible_toolheads": list(_EDDY_PROBE_COMPATIBLE_TOOLHEADS),
+        "cost_usd": 39.0,
+        "notes": "Ultra-thin single-PCB Cartographer 3D Flat Pack (4.8 g, 2.6 mm stack) with onboard ADXL345 for tight X-carriage clearance.",
+    },
+    "cartographer_low_profile": {
+        "id": "cartographer_low_profile",
+        "name": "Cartographer 3D v4 (Low-Profile Right-Angle)",
+        "short_name": "Carto Low-Profile",
+        "probe_family": "cartographer",
+        "variant": "low_profile",
+        "asset_id": "cartographer_v3_low_profile",
+        "added_mass_g": 5.2,
+        "probe_mass_g": 5.2,
+        "cog_y_shift_mm": 0.0,
+        "compliance_factor": 1.0,
+        "onboard_accel": "ADXL345",
+        "adxl_source_id": "probe_carto",
+        "adxl_local_offset_mm": [4.0, -2.5, 0.45],
+        "coil_local_offset_mm": [0.0, -14.5, -1.6],
+        "connector_exit_local_mm": [0.0, 6.0, 2.1],
+        "nozzle_recess_z_mm": 2.8,
+        "mounting_hole_spacing_mm": 31.6,
+        "interface": "usb_can",
+        "max_temp_c": 105.0,
+        "stationary_noise_mm_s2": 20.0,
+        "sensor_angle_error_deg": 1.3,
+        "compatible_toolheads": list(_EDDY_PROBE_COMPATIBLE_TOOLHEADS),
+        "cost_usd": 48.0,
+        "notes": "Low-profile right-angle rear-exit Cartographer 3D v4 (5.2 g, 105 C high-temp Survey Touch) with onboard ADXL345.",
+    },
+    "beacon_revh": {
+        "id": "beacon_revh",
+        "name": "Beacon3D Rev H (Normal Top Cable Exit)",
+        "short_name": "Beacon Rev H",
+        "probe_family": "beacon",
+        "variant": "normal",
+        "asset_id": "beacon_revh_normal",
+        "added_mass_g": 3.3,
+        "probe_mass_g": 3.3,
+        "cog_y_shift_mm": 0.0,
+        "compliance_factor": 1.0,
+        "onboard_accel": "ADXL345-class",
+        "adxl_source_id": "probe_beacon",
+        "adxl_local_offset_mm": [4.5, -2.5, 0.45],
+        "coil_local_offset_mm": [0.0, -14.5, -1.6],
+        "connector_exit_local_mm": [0.0, 1.5, 6.2],
+        "nozzle_recess_z_mm": 2.8,
+        "mounting_hole_spacing_mm": 31.6,
+        "interface": "usb",
+        "max_temp_c": 110.0,
+        "stationary_noise_mm_s2": 18.0,
+        "sensor_angle_error_deg": 1.2,
+        "compatible_toolheads": list(_EDDY_PROBE_COMPATIBLE_TOOLHEADS),
+        "cost_usd": 80.0,
+        "notes": "Ultralight 3.3 g Beacon3D Rev H eddy-current & Contact probe (110 C rated) with integrated nozzle-adjacent accelerometer.",
+    },
+    "beacon_low_profile": {
+        "id": "beacon_low_profile",
+        "name": "Beacon3D Rev H (Low-Profile Rear Exit)",
+        "short_name": "Beacon Low-Profile",
+        "probe_family": "beacon",
+        "variant": "low_profile",
+        "asset_id": "beacon_revh_low_profile",
+        "added_mass_g": 3.3,
+        "probe_mass_g": 3.3,
+        "cog_y_shift_mm": 0.0,
+        "compliance_factor": 1.0,
+        "onboard_accel": "ADXL345-class",
+        "adxl_source_id": "probe_beacon",
+        "adxl_local_offset_mm": [4.5, -2.5, 0.45],
+        "coil_local_offset_mm": [0.0, -14.5, -1.6],
+        "connector_exit_local_mm": [0.0, 6.25, 1.7],
+        "nozzle_recess_z_mm": 2.8,
+        "mounting_hole_spacing_mm": 31.6,
+        "interface": "usb",
+        "max_temp_c": 110.0,
+        "stationary_noise_mm_s2": 18.0,
+        "sensor_angle_error_deg": 1.2,
+        "compatible_toolheads": list(_EDDY_PROBE_COMPATIBLE_TOOLHEADS),
+        "cost_usd": 80.0,
+        "notes": "Low-profile flush rear-exit Beacon3D Rev H (3.3 g, 5.1 mm height, 110 C) with integrated accelerometer for tight carriage envelopes.",
     },
     "klicky_inductive": {
         "id": "klicky_inductive",
         "name": "Klicky / Inductive / Omron (Static Dock)",
         "short_name": "Klicky / Inductive",
+        "probe_family": "docked",
         "added_mass_g": 12.0,
+        "probe_mass_g": 12.0,
         "cog_y_shift_mm": -1.5,
         "compliance_factor": 0.98,
+        "onboard_accel": None,
+        "adxl_source_id": None,
+        "asset_id": None,
+        "compatible_toolheads": list(_EDDY_PROBE_COMPATIBLE_TOOLHEADS),
         "cost_usd": 15.0,
         "notes": "Docked microswitch or inductive probe; near-zero carriage compliance penalty",
     },
@@ -1411,9 +2038,15 @@ Z_PROBE_CATALOG: dict[str, dict] = {
         "id": "cnc_tap",
         "name": "CNC Voron Tap (ChaoticLab / Al Rail)",
         "short_name": "CNC Tap",
+        "probe_family": "tap",
         "added_mass_g": 62.0,
+        "probe_mass_g": 62.0,
         "cog_y_shift_mm": -6.5,
         "compliance_factor": 0.58,
+        "onboard_accel": None,
+        "adxl_source_id": None,
+        "asset_id": None,
+        "compatible_toolheads": ["stealthburner", "stealthburner_tap", "xol_compact", "dragon_burner"],
         "cost_usd": 55.0,
         "notes": "Nozzle-probing CNC optical rail; adds ~62g mass, forward overhang, and sliding-block pitch compliance (~12-20 Hz drop)",
     },
@@ -1421,13 +2054,20 @@ Z_PROBE_CATALOG: dict[str, dict] = {
         "id": "printed_tap",
         "name": "Printed Voron Tap (ABS/ASA Sliding Rail)",
         "short_name": "Printed Tap",
+        "probe_family": "tap",
         "added_mass_g": 78.0,
+        "probe_mass_g": 78.0,
         "cog_y_shift_mm": -8.5,
         "compliance_factor": 0.34,
+        "onboard_accel": None,
+        "adxl_source_id": None,
+        "asset_id": None,
+        "compatible_toolheads": ["stealthburner", "stealthburner_tap", "xol_compact", "dragon_burner"],
         "cost_usd": 18.0,
         "notes": "Classic printed Tap carriage; adds ~78g and major sliding-mount flop (often 18-30 Hz resonance drop)",
     },
 }
+_hydrate_z_probe_catalog(Z_PROBE_CATALOG)
 
 # CoreXY belt routing & idler shaft architecture catalog
 BELT_ROUTING_CATALOG: dict[str, dict] = {
@@ -1660,6 +2300,23 @@ BED_MOUNT_CATALOG: dict[str, dict] = {
         "mount_inset_ratio": 0.38,
         "cost_usd": 12.0,
         "notes": "VzBot-style silicone spacers clamped by M3x50 countersunk screws into bed-frame knobs: stiff preloaded joint for vibration, still leveling-adjustable",
+    },
+    "springs_3pt": {
+        "id": "springs_3pt",
+        "name": "3-Point Bed Springs + Thumbscrews (Voron V0.2)",
+        "short_name": "Springs 3-Pt (V0)",
+        "mount_points": 3,
+        "k_axial_n_per_mm": 14.0,
+        "k_lateral_n_per_mm": 4.0,
+        "k_restraint_thermal_n_per_m": 7500.0,
+        "k_restraint_thermal": 7.5,  # deprecated alias
+        "damping_delta": 0.004,
+        "standoff_height_mm": 14.0,
+        "radial_dof_mode": "coil_spring_shear",
+        "tap_rated": False,
+        "mount_inset_ratio": 0.38,
+        "cost_usd": 5.0,
+        "notes": "Stock Voron V0.2 3-point M3 bed compression springs with knurled thumbnuts on 1515/Kirigami cantilevered bed carrier",
     },
     "springs_4pt": {
         "id": "springs_4pt",
@@ -3015,7 +3672,7 @@ class FrameSpec(BaseModel):
     )
     material: str = Field("aluminum_6063_t5", description="Primary structural frame material ID")
     bracing: BracingType = Field(
-        "cnc_corner_gussets",
+        "none",
         description="Modeled & simulated structural frame bracing strategy (CAD corner brackets/gussets or bolted 25x5mm flat-bar X-braces)",
     )
     brace_profile: str = Field("brace_rod_10mm", description="Profile for diagonal braces")
@@ -3031,6 +3688,33 @@ class FrameSpec(BaseModel):
         "bolted_structural",
         description="Panel attachment stiffness: none, clip_enclosure (loose), or bolted_structural (shear diaphragm)",
     )
+    panel_spacer_mode: PanelSpacerModeType = Field(
+        "none",
+        description="Frame-to-panel spacer/gasket interface for bolted_structural panels: none (flush), soft_gasket (cranked-down foam/silicone/cork), continuous_strip (rigid Alu/G10/steel/etc strip), or bolt_standoffs (discrete cylindrical M5 standoffs)",
+    )
+    panel_spacer_material: str = Field(
+        "epdm_foam_gasket",
+        description="Material ID for frame-to-panel spacer/gasket/standoff",
+    )
+    panel_spacer_thickness_mm: float = Field(
+        3.0,
+        ge=0.5,
+        le=15.0,
+        description="Nominal uncompressed thickness/height of frame-to-panel spacer, gasket, or standoff (mm)",
+    )
+    panel_gasket_compression: float = Field(
+        0.50,
+        ge=0.05,
+        le=0.75,
+        description="Fractional bolt-crank compression for soft_gasket mode (e.g. 0.50 = 50% compressed; ignored for rigid strips/standoffs)",
+    )
+
+    @property
+    def effective_panel_spacer_mode(self) -> PanelSpacerModeType:
+        """Return active spacer mode (only applies when bolted_structural panels are enabled)."""
+        if self.enclosed_panels and self.panel_mounting == "bolted_structural":
+            return self.panel_spacer_mode
+        return "none"
     panel_material: str = Field(
         "acm_dibond",
         description="Material ID for enclosure/structural panels (acrylic_pmma, polycarbonate, acm_dibond, aluminum_5052_sheet, carbon_fiber_plate)",
@@ -3458,7 +4142,8 @@ class GantrySpec(BaseModel):
         description=(
             "Hollow-tube X-beam linear rail mounting method (CF, titanium, aluminum, or steel tubes): "
             "auto (2-wall clamped internal inserts on Carbonara, single-wall bare on other tubes), "
-            "single_wall_bare, or two_wall_clamped_inserts"
+            "single_wall_bare, two_wall_clamped_inserts (printed PET-CF/PC-CF inserts + M3x28 Ti bolts), "
+            "or metal_inserts (machined 6061-T6 aluminum internal nut-bar & M5 end-plugs)"
         ),
     )
     dual_x_rails: bool = False
@@ -3538,7 +4223,7 @@ class GantrySpec(BaseModel):
     @property
     def effective_cf_rail_mounting(
         self,
-    ) -> Literal["none", "single_wall_bare", "two_wall_clamped_inserts"]:
+    ) -> Literal["none", "single_wall_bare", "two_wall_clamped_inserts", "metal_inserts"]:
         """Resolve effective hollow-tube X-beam rail mounting architecture."""
         if not self.is_hollow_tube_x_beam:
             return "none"
@@ -4310,6 +4995,14 @@ class HotendSpec(BaseModel):
 class ExtruderSpec(BaseModel):
     """Filament drive extruder specification."""
 
+    preset_id: ExtruderPresetType = Field(
+        "auto",
+        description=(
+            "Direct-drive extruder CAD & hardware preset: auto (resolves from toolhead preset), "
+            "sherpa_mini, sherpa_micro, orbiter_v2, galileo_2_g2sa, vz_hextrudort_cnc, "
+            "lgx_lite_v2, cw2_integrated, or bowden_remote"
+        ),
+    )
     type: Literal["direct_drive", "bowden"] = "direct_drive"
     gear_ratio: float = Field(5.0, gt=0.5)
     max_push_force_n: float = Field(55.0, gt=5.0)
@@ -4330,6 +5023,240 @@ class ExtruderSpec(BaseModel):
     bowden_tube_id_mm: float = Field(
         2.0, gt=1.0, le=4.0, description="PTFE Bowden tube inner diameter (mm); used when type is bowden"
     )
+
+
+# Direct-drive extruder + NEMA14 pancake stepper catalog (backed by PrintDB & baked GLBs under assets/hardware/extruders/)
+EXTRUDER_CATALOG: dict[str, dict[str, Any]] = {
+    "sherpa_mini": {
+        "id": "sherpa_mini",
+        "name": "Annex Sherpa Mini (LDO-36STH20)",
+        "short_name": "Sherpa Mini",
+        "asset_id": "sherpa_mini",
+        "printdb_id": "components/extruders/annex-sherpa-mini",
+        "motor_id": "components/motors/ldo-36sth20-1004ahg",
+        "mass_g": 115.0,
+        "gear_ratio": 5.0,
+        "max_push_force_n": 60.0,
+        "stepper_rear_face_local_mm": [6.0, 28.0, 22.0],
+        "filament_inlet_local_mm": [0.0, -1.0, 37.5],
+        "umbilical_tie_local_mm": [6.0, 33.0, 40.0],
+        "notes": "Open-source BMG dual-gear direct-drive extruder with LDO-36STH20 20 mm NEMA14 pancake stepper (~115 g).",
+    },
+    "sherpa_micro": {
+        "id": "sherpa_micro",
+        "name": "Annex Sherpa Micro (LDO-36STH17)",
+        "short_name": "Sherpa Micro",
+        "asset_id": "sherpa_micro",
+        "printdb_id": "components/extruders/annex-sherpa-micro",
+        "motor_id": "components/motors/ldo-36sth17-1004ahg",
+        "mass_g": 105.0,
+        "gear_ratio": 5.0,
+        "max_push_force_n": 55.0,
+        "stepper_rear_face_local_mm": [5.5, 24.2, 19.5],
+        "filament_inlet_local_mm": [0.0, -0.8, 33.5],
+        "umbilical_tie_local_mm": [5.5, 29.2, 36.5],
+        "notes": "Compact lower-profile Sherpa revision with LDO-36STH17 17 mm NEMA14 pancake (~105 g).",
+    },
+    "orbiter_v2": {
+        "id": "orbiter_v2",
+        "name": "LDO Orbiter v2.0 (7.5:1 Planetary)",
+        "short_name": "Orbiter v2.0",
+        "asset_id": "orbiter_v2",
+        "printdb_id": "components/extruders/ldo-orbiter-v2-0",
+        "motor_id": "components/motors/ldo-36sth20-1004ahg",
+        "mass_g": 135.0,
+        "gear_ratio": 7.5,
+        "max_push_force_n": 92.0,
+        "stepper_rear_face_local_mm": [4.0, 28.5, 22.0],
+        "filament_inlet_local_mm": [-4.0, -2.0, 40.0],
+        "umbilical_tie_local_mm": [4.0, 33.5, 40.0],
+        "notes": "7.5:1 planetary drive with hardened 12 mm dual gears and LDO-36STH20 pancake (~135 g, 92 N push).",
+    },
+    "galileo_2_g2sa": {
+        "id": "galileo_2_g2sa",
+        "name": "Galileo 2 Standalone (G2SA 9:1)",
+        "short_name": "Galileo 2 (G2SA)",
+        "asset_id": "galileo_2_g2sa",
+        "printdb_id": "components/extruders/galileo-2-g2sa",
+        "motor_id": "components/motors/ldo-36sth20-1004ahg",
+        "mass_g": 145.0,
+        "gear_ratio": 9.0,
+        "max_push_force_n": 85.0,
+        "stepper_rear_face_local_mm": [0.0, 27.5, 24.0],
+        "filament_inlet_local_mm": [0.0, -1.0, 52.5],
+        "umbilical_tie_local_mm": [0.0, 32.5, 44.0],
+        "notes": "9:1 planetary drive with 16 mm single filament gear and LDO-36STH20-9T motor (~145 g).",
+    },
+    "vz_hextrudort_cnc": {
+        "id": "vz_hextrudort_cnc",
+        "name": "VzBoT Vz-HextrudORT Low Plus CNC",
+        "short_name": "Vz-HextrudORT CNC",
+        "asset_id": "vz_hextrudort_cnc",
+        "printdb_id": "components/extruders/vzbot-vz-hextrudort-low-plus-cnc",
+        "motor_id": "components/motors/moons-cse14hra1l410a",
+        "mass_g": 143.0,
+        "gear_ratio": 6.0,
+        "max_push_force_n": 80.0,
+        "stepper_rear_face_local_mm": [6.5, 28.5, 21.0],
+        "filament_inlet_local_mm": [0.0, -1.0, 35.5],
+        "umbilical_tie_local_mm": [6.5, 33.5, 39.0],
+        "notes": "All-metal CNC 6061-T6 dual-gear extruder with HRC55 helical gears & Moons NEMA14 (~143 g).",
+    },
+    "lgx_lite_v2": {
+        "id": "lgx_lite_v2",
+        "name": "Bondtech LGX Lite V2",
+        "short_name": "LGX Lite V2",
+        "asset_id": "lgx_lite_v2",
+        "printdb_id": "components/extruders/bondtech-lgx-lite-v2",
+        "motor_id": "components/motors/ldo-36sth20-1004ahg",
+        "mass_g": 147.0,
+        "gear_ratio": 9.58,
+        "max_push_force_n": 34.3,
+        "stepper_rear_face_local_mm": [0.0, 28.5, 21.0],
+        "filament_inlet_local_mm": [0.0, -1.0, 40.0],
+        "umbilical_tie_local_mm": [0.0, 33.5, 40.0],
+        "notes": "Bondtech Large Gears eXtruder with 3-position tension lever & NEMA14 20 mm pancake (~147 g).",
+    },
+    "cw2_integrated": {
+        "id": "cw2_integrated",
+        "name": "Voron Clockwork 2 (Integrated)",
+        "short_name": "Clockwork 2",
+        "asset_id": None,
+        "printdb_id": "components/extruders/voron-clockwork-2",
+        "motor_id": "components/motors/ldo-36sth20-1004ahg",
+        "mass_g": 140.0,
+        "gear_ratio": 5.0,
+        "max_push_force_n": 60.0,
+        "stepper_rear_face_local_mm": [0.0, 13.3, 47.3],
+        "filament_inlet_local_mm": [0.0, -28.9, 107.0],
+        "umbilical_tie_local_mm": [0.0, 18.0, 74.0],
+        "notes": "Clockwork 2 extruder integrated into the StealthBurner toolhead body.",
+    },
+    "bowden_remote": {
+        "id": "bowden_remote",
+        "name": "Remote Bowden Extruder (No Toolhead Motor)",
+        "short_name": "Remote Bowden",
+        "asset_id": None,
+        "printdb_id": None,
+        "motor_id": None,
+        "mass_g": 0.0,
+        "gear_ratio": 5.0,
+        "max_push_force_n": 55.0,
+        "stepper_rear_face_local_mm": None,
+        "filament_inlet_local_mm": [0.0, -10.0, 35.0],
+        "umbilical_tie_local_mm": [11.0, -14.0, 28.0],
+        "notes": "Frame-mounted remote Bowden extruder (zero stepper mass on the toolhead).",
+    },
+}
+
+# Per-toolhead extruder mount pad datums (local mm relative to toolhead Port 0 in baked GLB)
+TOOLHEAD_EXTRUDER_MOUNT_CATALOG: dict[str, dict[str, Any]] = {
+    "a4t_beacon": {
+        "default_extruder_id": "sherpa_mini",
+        "has_integrated_extruder_mesh": False,
+        "mount_pad_from_port0_mm": [0.0, -24.35, 25.9],
+    },
+    "dragon_burner": {
+        "default_extruder_id": "orbiter_v2",
+        "has_integrated_extruder_mesh": False,
+        "mount_pad_from_port0_mm": [0.0, -20.0, 19.9],
+    },
+    "dreadnaught_cpap": {
+        "default_extruder_id": "sherpa_mini",
+        "has_integrated_extruder_mesh": False,
+        "mount_pad_from_port0_mm": [0.0, -2.05, 39.7],
+    },
+    "el_fuego": {
+        "default_extruder_id": "sherpa_micro",
+        "has_integrated_extruder_mesh": False,
+        "mount_pad_from_port0_mm": [-0.32, -19.93, 12.9],
+    },
+    "vz_printhead_cnc": {
+        "default_extruder_id": "vz_hextrudort_cnc",
+        "has_integrated_extruder_mesh": False,
+        "mount_pad_from_port0_mm": [-0.06, -22.36, 1.5],
+    },
+    "vz_printhead_printed": {
+        "default_extruder_id": "vz_hextrudort_cnc",
+        "has_integrated_extruder_mesh": False,
+        "mount_pad_from_port0_mm": [-0.06, -22.36, 1.5],
+    },
+    "sphinx_tlw": {
+        "default_extruder_id": "sherpa_micro",
+        "has_integrated_extruder_mesh": False,
+        "mount_pad_from_port0_mm": [0.0, -10.0, 58.6],
+    },
+    "trinity_1_6_dav": {
+        "default_extruder_id": "sherpa_mini",
+        "has_integrated_extruder_mesh": False,
+        "mount_pad_from_port0_mm": [0.0, -9.74, 41.2],
+    },
+    "trinity_1_6_chube": {
+        "default_extruder_id": "sherpa_mini",
+        "has_integrated_extruder_mesh": False,
+        "mount_pad_from_port0_mm": [0.0, -9.74, 41.2],
+    },
+    "xol_compact": {
+        "default_extruder_id": "sherpa_mini",
+        "has_integrated_extruder_mesh": True,
+        "mount_pad_from_port0_mm": [-0.1, -24.35, 36.0],
+        "integrated_stepper_rear_from_port0_mm": [0.0, 6.3, 45.4],
+        "integrated_umbilical_tie_from_port0_mm": [0.0, 15.0, 82.0],
+    },
+    "archetype_cpap": {
+        "default_extruder_id": "sherpa_micro",
+        "has_integrated_extruder_mesh": True,
+        "mount_pad_from_port0_mm": [0.0, -21.7, 25.0],
+        "integrated_stepper_rear_from_port0_mm": [-18.2, 39.9, 45.4],
+        "integrated_umbilical_tie_from_port0_mm": [-12.0, 39.9, 64.0],
+    },
+    "eva3": {
+        "default_extruder_id": "orbiter_v2",
+        "has_integrated_extruder_mesh": True,
+        "mount_pad_from_port0_mm": [0.0, -30.15, 30.0],
+        "integrated_stepper_rear_from_port0_mm": [0.0, 12.4, 56.0],
+        "integrated_umbilical_tie_from_port0_mm": [0.0, 12.4, 74.0],
+    },
+    "stealthburner": {
+        "default_extruder_id": "cw2_integrated",
+        "has_integrated_extruder_mesh": True,
+        "mount_pad_from_port0_mm": [0.2, -28.9, 24.0],
+        "integrated_stepper_rear_from_port0_mm": [0.0, 13.3, 47.3],
+        "integrated_umbilical_tie_from_port0_mm": [0.0, 13.3, 72.0],
+    },
+    "stealthburner_tap": {
+        "default_extruder_id": "cw2_integrated",
+        "has_integrated_extruder_mesh": True,
+        "mount_pad_from_port0_mm": [0.2, -37.4, 24.0],
+        "integrated_stepper_rear_from_port0_mm": [0.0, 4.8, 47.3],
+        "integrated_umbilical_tie_from_port0_mm": [0.0, 4.8, 72.0],
+    },
+    "microwaved_bowden": {
+        "default_extruder_id": "bowden_remote",
+        "has_integrated_extruder_mesh": False,
+        "mount_pad_from_port0_mm": [0.0, -9.76, 52.6],
+    },
+    "microwaved_bowden_chube": {
+        "default_extruder_id": "bowden_remote",
+        "has_integrated_extruder_mesh": False,
+        "mount_pad_from_port0_mm": [0.0, -12.76, 50.1],
+    },
+    "monolith_toolhead_cpap": {
+        "default_extruder_id": "sherpa_micro",
+        "has_integrated_extruder_mesh": False,
+        "mount_pad_from_port0_mm": [0.0, -29.5, 22.0],
+    },
+    "anthead": {
+        "default_extruder_id": "sherpa_mini",
+        "has_integrated_extruder_mesh": False,
+        "mount_pad_from_port0_mm": [0.0, -22.0, 24.0],
+    },
+    "default": {
+        "default_extruder_id": "sherpa_mini",
+        "has_integrated_extruder_mesh": False,
+        "mount_pad_from_port0_mm": [0.0, -24.0, 26.0],
+    },
+}
 
 
 TOOLHEAD_CONSTRUCTION_CATALOG: dict[str, dict] = {
@@ -4388,6 +5315,1143 @@ TOOLHEAD_CONSTRUCTION_CATALOG: dict[str, dict] = {
         "notes": "Compact hotend-only bracket providing a short, direct cantilever load path to the X-carriage for remote-drive setups.",
     },
 }
+
+TOOLHEAD_BOARD_MOUNT_STYLE_CATALOG: dict[str, dict[str, Any]] = {
+    "rigid_cnc": {
+        "id": "rigid_cnc",
+        "name": "Rigid CNC / Metal Direct Mount",
+        "short_name": "Rigid CNC",
+        "stiffness_mult": 1.0,
+        "damping_ratio": 0.025,
+        "angle_error_base_deg": 0.8,
+        "notes": "Bolted directly to machined aluminum/steel or nozzle block; pushes local sensor mode well above the shaper band.",
+    },
+    "printed_standoffs": {
+        "id": "printed_standoffs",
+        "name": "Printed ABS/ASA Standoffs / Clamshell",
+        "short_name": "Printed Standoffs",
+        "stiffness_mult": 0.36,
+        "damping_ratio": 0.042,
+        "angle_error_base_deg": 2.5,
+        "notes": "Standard Voron StealthBurner/CW2 or NEMA14 rear printed ABS/ASA standoffs; softens in hot chambers and can exhibit 115–145 Hz lateral PCB modes.",
+    },
+    "flexible_clip": {
+        "id": "flexible_clip",
+        "name": "Flexible Clip / Snap-Fit Mount",
+        "short_name": "Flexible Clip",
+        "stiffness_mult": 0.16,
+        "damping_ratio": 0.055,
+        "angle_error_base_deg": 4.5,
+        "notes": "Snap-fit plastic bracket or thin cantilevered tab; introduces prominent mid/high-band PCB rocking artifacts on the ADXL PSD.",
+    },
+    "loose_screw": {
+        "id": "loose_screw",
+        "name": "Loose / Stripped Mounting Screw",
+        "short_name": "Loose Screw",
+        "stiffness_mult": 0.07,
+        "damping_ratio": 0.075,
+        "angle_error_base_deg": 8.0,
+        "notes": "Under-torqued screw or stripped heat-set insert; causes severe PCB buzz, false high-frequency peaks, and elevated AXES_MAP noise.",
+    },
+}
+
+_NEMA14_TOOLHEADS: list[str] = [
+    "stealthburner",
+    "stealthburner_tap",
+    "xol_compact",
+    "a4t_beacon",
+    "dragon_burner",
+    "archetype_cpap",
+    "anthead",
+    "eva3",
+    "el_fuego",
+    "vz_printhead_cnc",
+    "vz_printhead_printed",
+    "trinity_1_6_dav",
+    "trinity_1_6_chube",
+    "dreadnaught_cpap",
+    "sphinx_tlw",
+    "monolith_toolhead_cpap",
+]
+
+# Physical toolhead board mounting bracket catalog (baked CAD manifests under assets/hardware/mounts/board_mount_*)
+TOOLHEAD_BOARD_MOUNT_TYPE_CATALOG: dict[str, dict[str, Any]] = {
+    "rear_nema14_standoff": {
+        "id": "rear_nema14_standoff",
+        "name": "Rear NEMA14 36mm Standoff Bracket + PUG",
+        "short_name": "Rear NEMA14 Standoff",
+        "asset_id": "board_mount_nema14_36",
+        "mass_g": 7.2,
+        "mount_stiffness_n_per_mm": 82.0,
+        "is_polymer": True,
+        "damping_ratio": 0.040,
+        "board_offset_from_base_mm": [0.0, 8.0, 0.0],
+        "strain_relief_local_mm": [0.0, 5.0, 27.5],
+        "default_attach_offset_mm": [0.0, -24.0, 26.0],
+        "compatible_boards": ["board_36", "nitehawk_36", "ebb36", "fly_sht36_v3"],
+        "compatible_toolheads": list(_NEMA14_TOOLHEADS),
+        "notes": "Printed ABS/ASA 43.85 mm 2x M3 rear NEMA14 pancake motor standoff bracket with integrated top umbilical PUG strain-relief.",
+    },
+    "rear_nema17_standoff": {
+        "id": "rear_nema17_standoff",
+        "name": "Rear NEMA17 42mm Standoff Bracket + PUG",
+        "short_name": "Rear NEMA17 Standoff",
+        "asset_id": "board_mount_nema17_42",
+        "mass_g": 9.5,
+        "mount_stiffness_n_per_mm": 98.0,
+        "is_polymer": True,
+        "damping_ratio": 0.038,
+        "board_offset_from_base_mm": [0.0, 8.0, 0.0],
+        "strain_relief_local_mm": [0.0, 5.0, 28.5],
+        "default_attach_offset_mm": [0.0, -26.0, 24.0],
+        "compatible_boards": ["board_42", "ebb42"],
+        "compatible_toolheads": ["stealthburner", "stealthburner_tap", "eva3", "heavy_uhf_long"],
+        "notes": "Printed 4-bolt 31x31 mm M3 rear NEMA17 motor standoff bracket with top umbilical strain-relief PUG.",
+    },
+    "sb_cowl_internal": {
+        "id": "sb_cowl_internal",
+        "name": "StealthBurner Internal CW2 PCB Standoff Mount",
+        "short_name": "SB Cowl Internal",
+        "asset_id": "board_mount_stealthburner_pcb",
+        "mass_g": 11.5,
+        "mount_stiffness_n_per_mm": 44.0,
+        "is_polymer": True,
+        "damping_ratio": 0.042,
+        "board_offset_from_base_mm": [0.0, 6.0, 0.0],
+        "strain_relief_local_mm": [0.0, 4.0, 46.5],
+        "default_attach_offset_mm": [0.0, -34.0, 24.0],
+        "compatible_boards": ["nitehawk_sb", "sb2209_can"],
+        "compatible_toolheads": ["stealthburner", "stealthburner_tap"],
+        "notes": "Two-piece hartk-footprint StealthBurner CW2 internal M3 standoff frame with top PG7/PUG umbilical gland tower.",
+    },
+    "top_bracket": {
+        "id": "top_bracket",
+        "name": "Top-of-Carriage Printed PCB Bracket",
+        "short_name": "Top Bracket",
+        "asset_id": None,
+        "mass_g": 8.0,
+        "mount_stiffness_n_per_mm": 58.0,
+        "is_polymer": True,
+        "damping_ratio": 0.046,
+        "board_offset_from_base_mm": [0.0, 6.0, 12.0],
+        "strain_relief_local_mm": [0.0, 6.0, 34.0],
+        "default_attach_offset_mm": [0.0, -20.0, 38.0],
+        "compatible_boards": ["nitehawk_36", "ebb36", "fly_sht36_v3", "ebb42", "nozzle_adxl"],
+        "compatible_toolheads": list(_EDDY_PROBE_COMPATIBLE_TOOLHEADS),
+        "notes": "Cantilevered printed top-of-carriage bracket elevating the PCB above the extruder/CPAP duct; taller lever arm lowers PCB mode vs rear motor standoffs.",
+    },
+    "cnc_mount": {
+        "id": "cnc_mount",
+        "name": "CNC 6061-T6 Billet Toolboard Mount",
+        "short_name": "CNC Billet Mount",
+        "asset_id": None,
+        "mass_g": 14.0,
+        "mount_stiffness_n_per_mm": 240.0,
+        "is_polymer": False,
+        "damping_ratio": 0.024,
+        "board_offset_from_base_mm": [0.0, 6.0, 0.0],
+        "strain_relief_local_mm": [0.0, 5.0, 28.0],
+        "default_attach_offset_mm": [0.0, -24.0, 24.0],
+        "compatible_boards": [
+            "board_36",
+            "board_42",
+            "nitehawk_sb",
+            "nitehawk_36",
+            "ebb36",
+            "ebb42",
+            "sb2209_can",
+            "fly_sht36_v3",
+            "nozzle_adxl",
+        ],
+        "compatible_toolheads": list(_EDDY_PROBE_COMPATIBLE_TOOLHEADS),
+        "notes": "Machined 6061-T6 aluminum standoff bracket (temperature-invariant stiffness) pushing PCB mount resonance well above the input-shaper band.",
+    },
+}
+
+ACCELEROMETER_SOURCE_CATALOG: dict[str, dict[str, Any]] = {
+    "auto": {
+        "id": "auto",
+        "name": "Auto (Active Board → Probe ADXL → Nozzle)",
+        "short_name": "Auto",
+        "datum_kind": "auto",
+        "notes": "Automatically uses active toolhead board ADXL, else Cartographer/Beacon onboard ADXL if fitted, else nozzle tip.",
+    },
+    "toolhead_board": {
+        "id": "toolhead_board",
+        "name": "Toolhead Board Onboard ADXL / LIS2DW",
+        "short_name": "Toolhead Board",
+        "datum_kind": "toolhead_board",
+        "notes": "Measures resonance at the toolhead PCB's onboard accelerometer IC (subject to PCB standoff flex & Tap/cowl amplification).",
+    },
+    "probe_carto": {
+        "id": "probe_carto",
+        "name": "Cartographer 3D Onboard ADXL345",
+        "short_name": "Cartographer ADXL",
+        "datum_kind": "probe",
+        "notes": "Measures at Cartographer 3D's onboard ADXL345 bolted near the nozzle on a stiff 31.6 mm probe bracket; avoids rear PCB whip while capturing nozzle-adjacent roll/pitch.",
+    },
+    "probe_beacon": {
+        "id": "probe_beacon",
+        "name": "Beacon Rev H Onboard Accelerometer",
+        "short_name": "Beacon Accel",
+        "datum_kind": "probe",
+        "notes": "Measures at Beacon3D Rev H's integrated accelerometer bolted right behind the nozzle; ultralight 3.3 g sensor with minimal bracket compliance.",
+    },
+    "nozzle": {
+        "id": "nozzle",
+        "name": "Nozzle-Mounted ADXL345 (True Tip Datum)",
+        "short_name": "Nozzle Tip",
+        "datum_kind": "nozzle",
+        "notes": "Rigidly threaded/clamped directly to the nozzle or heater block; ground-truth nozzle motion free of PCB standoff modes.",
+    },
+    "x_carriage": {
+        "id": "x_carriage",
+        "name": "X-Carriage Mounted ADXL345",
+        "short_name": "X-Carriage",
+        "datum_kind": "x_carriage",
+        "notes": "Mounted directly on the X-carriage / linear rail block; blind to lower toolhead chassis and hotend neck whip below the carriage.",
+    },
+    "bed": {
+        "id": "bed",
+        "name": "Print Bed Mounted ADXL345",
+        "short_name": "Print Bed",
+        "datum_kind": "bed",
+        "notes": "Mounted on the heated bed plate (standard Y-axis measurement on bedslingers, or bed-frame resonance diagnostic on CoreXY).",
+    },
+}
+
+TOOLHEAD_BOARD_CATALOG: dict[str, dict[str, Any]] = {
+    "none": {
+        "id": "none",
+        "name": "None / Idealized Carriage ADXL",
+        "short_name": "None",
+        "asset_id": None,
+        "bus": None,
+        "mcu": None,
+        "onboard_driver": None,
+        "onboard_accel": "ADXL345",
+        "mass_g": 0.0,
+        "cog_offset_mm": [0.0, 0.0, 0.0],
+        "sensor_offset_mm": [0.0, 0.0, 0.0],
+        "adxl_local_offset_mm": [0.0, 0.0, 0.0],
+        "umbilical_exit_local_mm": [0.0, 0.0, 0.0],
+        "default_mount_type": "auto",
+        "compatible_mount_types": [],
+        "compatible_toolheads": list(_EDDY_PROBE_COMPATIBLE_TOOLHEADS),
+        "mount_style": "rigid_cnc",
+        "mount_stiffness_n_per_mm": 500.0,
+        "sensor_angle_error_deg": 0.0,
+        "stationary_noise_mm_s2": 20.0,
+        "lateral_x_coupling": 0.0,
+        "lateral_y_coupling": 0.0,
+        "coupled_shroud_mass_g": 0.0,
+        "notes": "Legacy/idealized mode with no separate PCB substructure mass or sensor-mount compliance.",
+    },
+    "board_36": {
+        "id": "board_36",
+        "name": "Generic 36 mm Toolhead Board (NEMA14)",
+        "short_name": "36 mm Board",
+        "primary": True,
+        "board_size_mm": 36,
+        "asset_id": "generic_board_36",
+        "printdb_id": "components/boards/btt-ebb36-v1-2",
+        "bus": "can_usb",
+        "mcu": "RP2040 / STM32",
+        "onboard_driver": "TMC2209",
+        "onboard_accel": "ADXL345 / LIS2DW",
+        "mass_g": 14.0,
+        "cog_offset_mm": [0.0, -28.0, 26.0],
+        "sensor_offset_mm": [0.0, -28.0, 20.0],
+        "adxl_local_offset_mm": [0.0, 2.1, -9.5],
+        "umbilical_exit_local_mm": [0.0, 4.6, 18.5],
+        "default_mount_type": "rear_nema14_standoff",
+        "compatible_mount_types": ["rear_nema14_standoff", "top_bracket", "cnc_mount"],
+        "compatible_toolheads": list(_NEMA14_TOOLHEADS),
+        "mount_style": "printed_standoffs",
+        "mount_stiffness_n_per_mm": 82.0,
+        "sensor_angle_error_deg": 1.8,
+        "stationary_noise_mm_s2": 20.0,
+        "lateral_x_coupling": 0.42,
+        "lateral_y_coupling": 0.28,
+        "coupled_shroud_mass_g": 6.0,
+        "notes": "Generic 36 mm NEMA14 rear-motor toolhead board (43.85 mm 2x M3 pattern) mounted via printed or metal standoffs.",
+    },
+    "board_42": {
+        "id": "board_42",
+        "name": "Generic 42 mm Toolhead Board (NEMA17)",
+        "short_name": "42 mm Board",
+        "primary": True,
+        "board_size_mm": 42,
+        "asset_id": "generic_board_42",
+        "printdb_id": "components/boards/btt-ebb42-v1-2",
+        "bus": "can_usb",
+        "mcu": "STM32 / RP2040",
+        "onboard_driver": "TMC2209",
+        "onboard_accel": "ADXL345",
+        "mass_g": 19.0,
+        "cog_offset_mm": [0.0, -30.0, 24.0],
+        "sensor_offset_mm": [0.0, -30.0, 16.0],
+        "adxl_local_offset_mm": [0.0, 2.1, -11.0],
+        "umbilical_exit_local_mm": [0.0, 4.8, 21.0],
+        "default_mount_type": "rear_nema17_standoff",
+        "compatible_mount_types": ["rear_nema17_standoff", "top_bracket", "cnc_mount"],
+        "compatible_toolheads": list(_EDDY_PROBE_COMPATIBLE_TOOLHEADS),
+        "mount_style": "printed_standoffs",
+        "mount_stiffness_n_per_mm": 115.0,
+        "sensor_angle_error_deg": 1.5,
+        "stationary_noise_mm_s2": 22.0,
+        "lateral_x_coupling": 0.32,
+        "lateral_y_coupling": 0.24,
+        "coupled_shroud_mass_g": 7.0,
+        "notes": "Generic 42 mm NEMA17 square toolhead board (31x31 mm 4x M3 pattern) mounted via 4 printed or metal hex standoffs.",
+    },
+    "nitehawk_sb": {
+        "id": "nitehawk_sb",
+        "name": "LDO Nitehawk-SB (USB Toolboard)",
+        "short_name": "Nitehawk-SB",
+        "asset_id": "ldo_nitehawk_sb",
+        "bus": "usb",
+        "mcu": "RP2040",
+        "onboard_driver": "TMC2209",
+        "onboard_accel": "ADXL345",
+        "mass_g": 18.0,
+        "cog_offset_mm": [0.0, -34.0, 32.0],
+        "sensor_offset_mm": [0.0, -34.0, 38.0],
+        "adxl_local_offset_mm": [8.5, 2.05, 18.0],
+        "umbilical_exit_local_mm": [0.0, 5.2, 42.0],
+        "default_mount_type": "sb_cowl_internal",
+        "compatible_mount_types": ["sb_cowl_internal", "cnc_mount"],
+        "compatible_toolheads": ["stealthburner", "stealthburner_tap"],
+        "mount_style": "printed_standoffs",
+        "mount_stiffness_n_per_mm": 44.0,
+        "sensor_angle_error_deg": 3.5,
+        "stationary_noise_mm_s2": 20.0,
+        "lateral_x_coupling": 0.85,
+        "lateral_y_coupling": 0.14,
+        "coupled_shroud_mass_g": 12.0,
+        "notes": "Two-piece StealthBurner USB toolboard (main PCB + fan breakout) mounted on printed CW2 standoffs high above X-rail; lateral X flex couples with Tap/CW2 to produce a ~120–135 Hz X-only ADXL peak.",
+    },
+    "nitehawk_36": {
+        "id": "nitehawk_36",
+        "name": "LDO Nitehawk-36 (USB Round 36mm)",
+        "short_name": "Nitehawk-36",
+        "asset_id": "ldo_nitehawk_36",
+        "bus": "usb",
+        "mcu": "RP2040",
+        "onboard_driver": "TMC2209",
+        "onboard_accel": "ADXL345",
+        "mass_g": 12.5,
+        "cog_offset_mm": [0.0, -28.0, 26.0],
+        "sensor_offset_mm": [0.0, -28.0, 28.0],
+        "adxl_local_offset_mm": [7.5, 2.05, 6.0],
+        "umbilical_exit_local_mm": [0.0, 5.1, 18.0],
+        "default_mount_type": "rear_nema14_standoff",
+        "compatible_mount_types": ["rear_nema14_standoff", "top_bracket", "cnc_mount"],
+        "compatible_toolheads": list(_NEMA14_TOOLHEADS),
+        "mount_style": "printed_standoffs",
+        "mount_stiffness_n_per_mm": 75.0,
+        "sensor_angle_error_deg": 2.0,
+        "stationary_noise_mm_s2": 20.0,
+        "lateral_x_coupling": 0.45,
+        "lateral_y_coupling": 0.28,
+        "coupled_shroud_mass_g": 6.0,
+        "notes": "Compact circular 36 mm USB toolhead board bolted behind NEMA14 pancake extruder motors (Sherpa/Orbiter/Xol).",
+    },
+    "ebb36": {
+        "id": "ebb36",
+        "name": "BigTreeTech EBB36 CAN v1.2",
+        "short_name": "EBB36 CAN",
+        "asset_id": "btt_ebb36_v1_2",
+        "bus": "usb_can",
+        "mcu": "STM32G0B1CBT6",
+        "onboard_driver": "TMC2209",
+        "onboard_accel": "ADXL345",
+        "mass_g": 12.0,
+        "cog_offset_mm": [0.0, -28.0, 26.0],
+        "sensor_offset_mm": [0.0, -28.0, 28.0],
+        "adxl_local_offset_mm": [7.5, 2.05, 6.0],
+        "umbilical_exit_local_mm": [0.0, 5.35, 18.0],
+        "default_mount_type": "rear_nema14_standoff",
+        "compatible_mount_types": ["rear_nema14_standoff", "top_bracket", "cnc_mount"],
+        "compatible_toolheads": list(_NEMA14_TOOLHEADS),
+        "mount_style": "printed_standoffs",
+        "mount_stiffness_n_per_mm": 72.0,
+        "sensor_angle_error_deg": 2.2,
+        "stationary_noise_mm_s2": 22.0,
+        "lateral_x_coupling": 0.48,
+        "lateral_y_coupling": 0.30,
+        "coupled_shroud_mass_g": 6.0,
+        "notes": "Compact 36 mm CAN/USB toolboard mounted on rear of NEMA14 pancake motor via 2x M3 standoffs.",
+    },
+    "ebb42": {
+        "id": "ebb42",
+        "name": "BigTreeTech EBB42 CAN v1.2",
+        "short_name": "EBB42 CAN",
+        "asset_id": "btt_ebb42_v1_2",
+        "bus": "usb_can",
+        "mcu": "STM32G0B1CBT6",
+        "onboard_driver": "TMC2209",
+        "onboard_accel": "ADXL345",
+        "mass_g": 32.0,
+        "cog_offset_mm": [0.0, -30.0, 24.0],
+        "sensor_offset_mm": [0.0, -30.0, 24.0],
+        "adxl_local_offset_mm": [7.5, 2.05, 6.5],
+        "umbilical_exit_local_mm": [0.0, 5.35, 19.5],
+        "default_mount_type": "rear_nema17_standoff",
+        "compatible_mount_types": ["rear_nema17_standoff", "top_bracket", "cnc_mount"],
+        "compatible_toolheads": ["stealthburner", "stealthburner_tap", "eva3", "heavy_uhf_long"],
+        "mount_style": "printed_standoffs",
+        "mount_stiffness_n_per_mm": 90.0,
+        "sensor_angle_error_deg": 1.8,
+        "stationary_noise_mm_s2": 22.0,
+        "lateral_x_coupling": 0.42,
+        "lateral_y_coupling": 0.25,
+        "coupled_shroud_mass_g": 8.0,
+        "notes": "40x40 mm 4-bolt NEMA17 rear CAN/USB toolhead board.",
+    },
+    "sb2209_can": {
+        "id": "sb2209_can",
+        "name": "BigTreeTech EBB SB2209 CAN (RP2040)",
+        "short_name": "SB2209 CAN",
+        "asset_id": "btt_sb2209_rp2040",
+        "bus": "usb_can",
+        "mcu": "RP2040",
+        "onboard_driver": "TMC2209",
+        "onboard_accel": "ADXL345",
+        "mass_g": 22.0,
+        "cog_offset_mm": [0.0, -34.0, 32.0],
+        "sensor_offset_mm": [0.0, -34.0, 38.0],
+        "adxl_local_offset_mm": [8.5, 2.05, 18.0],
+        "umbilical_exit_local_mm": [0.0, 5.35, 42.0],
+        "default_mount_type": "sb_cowl_internal",
+        "compatible_mount_types": ["sb_cowl_internal", "cnc_mount"],
+        "compatible_toolheads": ["stealthburner", "stealthburner_tap"],
+        "mount_style": "printed_standoffs",
+        "mount_stiffness_n_per_mm": 40.0,
+        "sensor_angle_error_deg": 3.8,
+        "stationary_noise_mm_s2": 24.0,
+        "lateral_x_coupling": 0.88,
+        "lateral_y_coupling": 0.16,
+        "coupled_shroud_mass_g": 14.0,
+        "notes": "Two-piece StealthBurner CAN toolboard (mainboard + SB0000 breakout) on printed CW2 standoffs.",
+    },
+    "fly_sht36_v3": {
+        "id": "fly_sht36_v3",
+        "name": "Mellow Fly SHT36 V3 (CAN / LIS2DW)",
+        "short_name": "Fly SHT36 v3",
+        "asset_id": "mellow_fly_sht36_v3",
+        "bus": "can",
+        "mcu": "RP2040",
+        "onboard_driver": "TMC2209",
+        "onboard_accel": "LIS2DW",
+        "mass_g": 12.5,
+        "cog_offset_mm": [0.0, -28.0, 26.0],
+        "sensor_offset_mm": [0.0, -28.0, 28.0],
+        "adxl_local_offset_mm": [7.5, 2.05, 6.0],
+        "umbilical_exit_local_mm": [0.0, 5.35, 17.8],
+        "default_mount_type": "rear_nema14_standoff",
+        "compatible_mount_types": ["rear_nema14_standoff", "top_bracket", "cnc_mount"],
+        "compatible_toolheads": list(_NEMA14_TOOLHEADS),
+        "mount_style": "printed_standoffs",
+        "mount_stiffness_n_per_mm": 74.0,
+        "sensor_angle_error_deg": 2.0,
+        "stationary_noise_mm_s2": 18.0,
+        "lateral_x_coupling": 0.46,
+        "lateral_y_coupling": 0.28,
+        "coupled_shroud_mass_g": 6.0,
+        "notes": "Compact 36 mm CAN/RS232 toolboard (RP2040 + TMC2209 + LIS2DW) mounted behind NEMA14 pancake extruder motors.",
+    },
+    "nozzle_adxl": {
+        "id": "nozzle_adxl",
+        "name": "Nozzle-Mounted ADXL345 (Rigid Block)",
+        "short_name": "Nozzle ADXL",
+        "asset_id": None,
+        "bus": "spi",
+        "mcu": None,
+        "onboard_driver": None,
+        "onboard_accel": "ADXL345",
+        "mass_g": 5.0,
+        "cog_offset_mm": [0.0, -52.0, -48.0],
+        "sensor_offset_mm": [0.0, -52.0, -48.0],
+        "adxl_local_offset_mm": [0.0, 0.0, 0.0],
+        "umbilical_exit_local_mm": [0.0, 0.0, 0.0],
+        "default_mount_type": "cnc_mount",
+        "compatible_mount_types": ["cnc_mount", "top_bracket"],
+        "compatible_toolheads": list(_EDDY_PROBE_COMPATIBLE_TOOLHEADS),
+        "mount_style": "rigid_cnc",
+        "mount_stiffness_n_per_mm": 350.0,
+        "sensor_angle_error_deg": 1.0,
+        "stationary_noise_mm_s2": 18.0,
+        "lateral_x_coupling": 0.05,
+        "lateral_y_coupling": 0.05,
+        "coupled_shroud_mass_g": 0.0,
+        "notes": "Rigidly bolted nozzle/heater-block ADXL345 breakout measuring true nozzle-tip motion free of upper PCB standoff modes.",
+    },
+}
+_hydrate_toolhead_board_catalog(TOOLHEAD_BOARD_CATALOG)
+
+UMBILICAL_TYPE_CATALOG: dict[str, dict[str, Any]] = {
+    "none": {
+        "id": "none",
+        "name": "None (Zero Harness Mass)",
+        "short_name": "None",
+        "mass_g": 0.0,
+        "whip_stiffness_n_per_m": 0.0,
+        "whip_damping_ratio": 0.0,
+        "outer_diameter_mm": 0.0,
+        "linear_mass_kg_m": 0.0,
+        "sheath_ei_nm2": 0.0,
+        "min_bend_radius_mm": 0.0,
+        "sheath_kind": "none",
+        "notes": "Idealized massless wiring for reference baselines.",
+    },
+    "standard": {
+        "id": "standard",
+        "name": "Standard Wire Loom (40 g)",
+        "short_name": "Standard Loom",
+        "mass_g": 40.0,
+        "whip_stiffness_n_per_m": 0.0,
+        "whip_damping_ratio": 0.0,
+        "outer_diameter_mm": 8.5,
+        "linear_mass_kg_m": 0.068,
+        "sheath_ei_nm2": 0.0055,
+        "min_bend_radius_mm": 35.0,
+        "sheath_kind": "braided_loom",
+        "notes": "Conventional multi-conductor toolhead wire harness (~40 g moving mass).",
+    },
+    "usb_umbilical": {
+        "id": "usb_umbilical",
+        "name": "USB Toolboard Umbilical (Nitehawk 28 g)",
+        "short_name": "USB Umbilical",
+        "mass_g": 28.0,
+        "whip_stiffness_n_per_m": 18.0,
+        "whip_damping_ratio": 0.005,
+        "outer_diameter_mm": 7.0,
+        "linear_mass_kg_m": 0.048,
+        "sheath_ei_nm2": 0.0045,
+        "min_bend_radius_mm": 32.0,
+        "sheath_kind": "braided_usb",
+        "notes": "Overmolded braided USB data + 24V power umbilical (e.g., LDO Nitehawk flex cable + PTFE tube).",
+    },
+    "can_umbilical": {
+        "id": "can_umbilical",
+        "name": "CAN Bus Umbilical (20 g)",
+        "short_name": "CAN Umbilical",
+        "mass_g": 20.0,
+        "whip_stiffness_n_per_m": 14.0,
+        "whip_damping_ratio": 0.004,
+        "outer_diameter_mm": 5.5,
+        "linear_mass_kg_m": 0.032,
+        "sheath_ei_nm2": 0.0018,
+        "min_bend_radius_mm": 24.0,
+        "sheath_kind": "silicone_can",
+        "notes": "Lightweight 4-wire silicone CAN + 24V umbilical + PTFE tube.",
+    },
+    "cable_chain": {
+        "id": "cable_chain",
+        "name": "X/Y Drag Cable Chains (60 g)",
+        "short_name": "Cable Chain",
+        "mass_g": 60.0,
+        "whip_stiffness_n_per_m": 24.0,
+        "whip_damping_ratio": 0.006,
+        "outer_diameter_mm": 15.0,
+        "linear_mass_kg_m": 0.115,
+        "sheath_ei_nm2": 0.025,
+        "min_bend_radius_mm": 28.0,
+        "sheath_kind": "drag_chain",
+        "notes": "Traditional Voron plastic drag chains on X and Y beams (~60 g effective moving mass + link friction).",
+    },
+    "cpap_15mm": {
+        "id": "cpap_15mm",
+        "name": "15 mm HT CPAP Hose + Umbilical (38 g)",
+        "short_name": "15mm CPAP",
+        "mass_g": 38.0,
+        "whip_stiffness_n_per_m": 22.0,
+        "whip_damping_ratio": 0.005,
+        "outer_diameter_mm": 19.0,
+        "linear_mass_kg_m": 0.062,
+        "sheath_ei_nm2": 0.012,
+        "min_bend_radius_mm": 45.0,
+        "sheath_kind": "cpap_corrugated",
+        "notes": "Corrugated 15 mm ID high-temp CPAP hose plus light toolhead wiring.",
+    },
+    "cpap_18mm": {
+        "id": "cpap_18mm",
+        "name": "18 mm Standard CPAP Hose + Umbilical (55 g)",
+        "short_name": "18mm CPAP",
+        "mass_g": 55.0,
+        "whip_stiffness_n_per_m": 32.0,
+        "whip_damping_ratio": 0.007,
+        "outer_diameter_mm": 23.0,
+        "linear_mass_kg_m": 0.088,
+        "sheath_ei_nm2": 0.022,
+        "min_bend_radius_mm": 55.0,
+        "sheath_kind": "cpap_corrugated",
+        "notes": "Standard 18 mm ID corrugated CPAP hose plus toolhead wiring.",
+    },
+    "custom": {
+        "id": "custom",
+        "name": "Custom Umbilical Mass",
+        "short_name": "Custom",
+        "mass_g": 40.0,
+        "whip_stiffness_n_per_m": 0.0,
+        "whip_damping_ratio": 0.0,
+        "outer_diameter_mm": 7.5,
+        "linear_mass_kg_m": 0.055,
+        "sheath_ei_nm2": 0.0040,
+        "min_bend_radius_mm": 30.0,
+        "sheath_kind": "custom",
+        "notes": "Uses explicit umbilical_mass_g.",
+    },
+}
+
+UMBILICAL_SUPPORT_CATALOG: dict[str, dict[str, Any]] = {
+    "none": {
+        "id": "none",
+        "name": "None (Unsupported Loop)",
+        "short_name": "None",
+        "mass_delta_g": 0.0,
+        "whip_stiffness_delta_n_per_m": 0.0,
+        "whip_damping_delta": 0.0,
+        "support_ei_delta_nm2": 0.0,
+        "launch_elevation_deg": 20.0,
+        "arch_lift_mm": -12.0,
+        "notes": "No spring-wire or gland support; baseline umbilical loop prone to rear droop over X-beam.",
+    },
+    "nitinol_wire": {
+        "id": "nitinol_wire",
+        "name": "Nitinol Support Wire (Superelastic)",
+        "short_name": "Nitinol Wire",
+        "mass_delta_g": 4.0,
+        "whip_stiffness_delta_n_per_m": 16.0,
+        "whip_damping_delta": 0.003,
+        "support_ei_delta_nm2": 0.0085,
+        "launch_elevation_deg": 62.0,
+        "arch_lift_mm": 24.0,
+        "notes": "Superelastic Ø1.2 mm NiTi support spine (E~75 GPa) holding umbilical arch upright (common with Nitehawk + PUG).",
+    },
+    "piano_wire": {
+        "id": "piano_wire",
+        "name": "Spring Steel Piano Wire",
+        "short_name": "Piano Wire",
+        "mass_delta_g": 5.0,
+        "whip_stiffness_delta_n_per_m": 26.0,
+        "whip_damping_delta": 0.002,
+        "support_ei_delta_nm2": 0.0240,
+        "launch_elevation_deg": 70.0,
+        "arch_lift_mm": 32.0,
+        "notes": "Stiffer Ø1.5 mm ASTM A228 spring-steel wire arch supporting the umbilical bundle high above the X-beam.",
+    },
+    "pug": {
+        "id": "pug",
+        "name": "PUG (Parametric Umbilical Gland)",
+        "short_name": "PUG Gland",
+        "mass_delta_g": 3.0,
+        "whip_stiffness_delta_n_per_m": 10.0,
+        "whip_damping_delta": 0.002,
+        "support_ei_delta_nm2": 0.0035,
+        "launch_elevation_deg": 54.0,
+        "arch_lift_mm": 14.0,
+        "notes": "Printed Parametric Umbilical Gland strain-relief at toolhead & exhaust.",
+    },
+    "pg7_gland": {
+        "id": "pg7_gland",
+        "name": "PG7 Cable Gland Strain Relief",
+        "short_name": "PG7 Gland",
+        "mass_delta_g": 6.0,
+        "whip_stiffness_delta_n_per_m": 14.0,
+        "whip_damping_delta": 0.003,
+        "support_ei_delta_nm2": 0.0055,
+        "launch_elevation_deg": 66.0,
+        "arch_lift_mm": 18.0,
+        "notes": "Threaded PG7 nylon/metal cable gland clamping umbilical entry on toolhead.",
+    },
+    "badge_retractor": {
+        "id": "badge_retractor",
+        "name": "Keychain Badge Retractor Suspension",
+        "short_name": "Badge Retractor",
+        "mass_delta_g": 2.0,
+        "whip_stiffness_delta_n_per_m": 24.0,
+        "whip_damping_delta": 0.014,
+        "support_ei_delta_nm2": 0.0025,
+        "launch_elevation_deg": 78.0,
+        "arch_lift_mm": 30.0,
+        "suspension_kind": "badge_retractor",
+        "suspension_tension_n": 0.85,
+        "suspension_stiffness_n_per_m": 28.0,
+        "notes": "Overhead spring-reel keychain/badge retractor (~3 oz / 0.85 N constant upward tension) clipped to mid-span umbilical to prevent flopping and X-beam droop.",
+    },
+    "bungee_cord": {
+        "id": "bungee_cord",
+        "name": "Overhead Bungee / Shock-Cord Suspension",
+        "short_name": "Bungee Suspension",
+        "mass_delta_g": 3.0,
+        "whip_stiffness_delta_n_per_m": 28.0,
+        "whip_damping_delta": 0.018,
+        "support_ei_delta_nm2": 0.0025,
+        "launch_elevation_deg": 76.0,
+        "arch_lift_mm": 28.0,
+        "suspension_kind": "bungee_cord",
+        "suspension_tension_n": 0.65,
+        "suspension_stiffness_n_per_m": 38.0,
+        "notes": "Elastic 2.5 mm shock-cord tether from top crossmember to mid-span umbilical ring; damps cable whip with viscoelastic cord loss.",
+    },
+    "flex_boom": {
+        "id": "flex_boom",
+        "name": "Flexible Whip Boom (Fiberglass / CF Rod)",
+        "short_name": "Flex Whip Boom",
+        "mass_delta_g": 4.5,
+        "whip_stiffness_delta_n_per_m": 38.0,
+        "whip_damping_delta": 0.008,
+        "support_ei_delta_nm2": 0.0180,
+        "launch_elevation_deg": 80.0,
+        "arch_lift_mm": 36.0,
+        "suspension_kind": "flex_boom",
+        "suspension_tension_n": 1.10,
+        "suspension_stiffness_n_per_m": 55.0,
+        "notes": "Flexible 2 mm fiberglass/carbon whip rod mounted to top-rear frame extrusion arching overhead to suspend the umbilical mid-span.",
+    },
+}
+
+UMBILICAL_RUBBING_CATALOG: dict[str, dict[str, Any]] = {
+    "none": {
+        "id": "none",
+        "name": "None (Clear Routing)",
+        "short_name": "None",
+        "friction_x_n": 0.0,
+        "friction_y_n": 0.0,
+        "stick_slip_noise_mm_s2": 0.0,
+        "psd_floor_delta_x": 0.0,
+        "psd_floor_delta_y": 0.0,
+        "notes": "Umbilical clears the X-beam, panels, and belts across the full workspace.",
+    },
+    "x_beam": {
+        "id": "x_beam",
+        "name": "Rubbing on 2020 X-Beam",
+        "short_name": "X-Beam Rub",
+        "friction_x_n": 0.34,
+        "friction_y_n": 0.0,
+        "stick_slip_noise_mm_s2": 860.0,
+        "psd_floor_delta_x": 0.008,
+        "psd_floor_delta_y": 0.0,
+        "notes": "Braided umbilical looping under toolboard and dragging across the anodized 2020 X-beam slot/edges (classic ~800–950 mm/s^2 AXES_MAP motion noise with low stationary noise).",
+    },
+    "frame_panel": {
+        "id": "frame_panel",
+        "name": "Rubbing on Rear / Side Panel",
+        "short_name": "Panel Rub",
+        "friction_x_n": 0.28,
+        "friction_y_n": 0.28,
+        "stick_slip_noise_mm_s2": 620.0,
+        "psd_floor_delta_x": 0.006,
+        "psd_floor_delta_y": 0.006,
+        "notes": "Umbilical loop dragging against acrylic/ACM rear or side enclosure panels.",
+    },
+    "gantry_belt": {
+        "id": "gantry_belt",
+        "name": "Rubbing on Moving XY Belt",
+        "short_name": "Belt Rub",
+        "friction_x_n": 0.55,
+        "friction_y_n": 0.50,
+        "stick_slip_noise_mm_s2": 1050.0,
+        "psd_floor_delta_x": 0.014,
+        "psd_floor_delta_y": 0.012,
+        "notes": "Umbilical snagging against a moving GT2 gantry belt; severe broadband noise, belt wear, and elevated damping.",
+    },
+}
+
+# Per-toolhead physical umbilical connection geometry & strain-relief style (offsets in mm from X-beam centerline)
+TOOLHEAD_UMBILICAL_CONNECTION_CATALOG: dict[str, dict[str, Any]] = {
+    "stealthburner": {
+        "connection_style": "cw2_pg7_rear",
+        "connection_label": "CW2 Rear-Top PG7 Gland",
+        "exit_offset_mm": [0.0, -18.0, 56.0],
+        "strain_relief_offset_mm": [0.0, -12.0, 74.0],
+        "launch_elevation_deg": 52.0,
+        "coroute_with_cpap": False,
+        "strain_relief_stiffness_n_per_mm": 22.0,
+        "notes": "Clockwork 2 rear-top PG7 / PUG gland behind NEMA14 motor plate (or X-chain mount when cable_chain).",
+    },
+    "stealthburner_tap": {
+        "connection_style": "cw2_pg7_rear",
+        "connection_label": "CW2 Rear-Top PG7 Gland (Tap)",
+        "exit_offset_mm": [0.0, -24.0, 56.0],
+        "strain_relief_offset_mm": [0.0, -18.0, 74.0],
+        "launch_elevation_deg": 52.0,
+        "coroute_with_cpap": False,
+        "strain_relief_stiffness_n_per_mm": 20.0,
+        "notes": "Clockwork 2 rear-top PG7 gland shifted forward by Voron Tap rail stack.",
+    },
+    "xol_compact": {
+        "connection_style": "nema14_pug_rear",
+        "connection_label": "XOL NEMA14 Rear PUG Relief",
+        "exit_offset_mm": [0.0, -18.0, 46.0],
+        "strain_relief_offset_mm": [0.0, -12.0, 64.0],
+        "launch_elevation_deg": 48.0,
+        "coroute_with_cpap": False,
+        "strain_relief_stiffness_n_per_mm": 24.0,
+        "notes": "XOL rear-top Sherpa Mini / Wristwatch NEMA14 PUG umbilical clamp.",
+    },
+    "a4t_beacon": {
+        "connection_style": "nema14_pug_rear",
+        "connection_label": "A4T Rear-Top PUG Relief",
+        "exit_offset_mm": [0.0, -16.0, 48.0],
+        "strain_relief_offset_mm": [0.0, -10.0, 66.0],
+        "launch_elevation_deg": 50.0,
+        "coroute_with_cpap": False,
+        "strain_relief_stiffness_n_per_mm": 25.0,
+        "notes": "A4T top-rear extruder strain-relief clamp / EBB36-Nitehawk PUG exit.",
+    },
+    "dragon_burner": {
+        "connection_style": "nema14_pug_rear",
+        "connection_label": "Dragon Burner NEMA14 PUG Relief",
+        "exit_offset_mm": [0.0, -16.0, 44.0],
+        "strain_relief_offset_mm": [0.0, -10.0, 62.0],
+        "launch_elevation_deg": 46.0,
+        "coroute_with_cpap": False,
+        "strain_relief_stiffness_n_per_mm": 22.0,
+        "notes": "Dragon Burner Sherpa Mini / Orbiter rear-top PUG clamp.",
+    },
+    "anthead": {
+        "connection_style": "nema14_pug_rear",
+        "connection_label": "AntHead NEMA14 PUG Relief",
+        "exit_offset_mm": [0.0, -15.0, 42.0],
+        "strain_relief_offset_mm": [0.0, -9.0, 60.0],
+        "launch_elevation_deg": 46.0,
+        "coroute_with_cpap": False,
+        "strain_relief_stiffness_n_per_mm": 22.0,
+        "notes": "AntHead compact rear-top umbilical clamp.",
+    },
+    "eva3": {
+        "connection_style": "eva3_top_dock",
+        "connection_label": "EVA 3 Top-Rear Backplate Dock",
+        "exit_offset_mm": [0.0, -12.0, 50.0],
+        "strain_relief_offset_mm": [0.0, -6.0, 68.0],
+        "launch_elevation_deg": 54.0,
+        "coroute_with_cpap": False,
+        "strain_relief_stiffness_n_per_mm": 26.0,
+        "notes": "EVA 3 backplate top-rear umbilical strain-relief dock.",
+    },
+    "archetype_cpap": {
+        "connection_style": "cpap_corouted_clip",
+        "connection_label": "Archetype CPAP Co-Routed Spine Clip",
+        "exit_offset_mm": [14.0, -24.0, 48.0],
+        "strain_relief_offset_mm": [16.0, -18.0, 68.0],
+        "launch_elevation_deg": 58.0,
+        "coroute_with_cpap": True,
+        "strain_relief_stiffness_n_per_mm": 24.0,
+        "notes": "Umbilical exits beside the Breakneck 19 mm CPAP inlet and clips along the hose arch.",
+    },
+    "monolith_toolhead_cpap": {
+        "connection_style": "cpap_corouted_clip",
+        "connection_label": "Monolith SLM CPAP Co-Routed Tie",
+        "exit_offset_mm": [12.0, -16.0, 38.0],
+        "strain_relief_offset_mm": [14.0, -10.0, 58.0],
+        "launch_elevation_deg": 56.0,
+        "coroute_with_cpap": True,
+        "strain_relief_stiffness_n_per_mm": 28.0,
+        "notes": "Monolith SLM toolhead rear-top CAN/USB harness zip-tied parallel to the 15 mm CPAP hose.",
+    },
+    "el_fuego": {
+        "connection_style": "cpap_corouted_clip",
+        "connection_label": "El Fuego CPAP Co-Routed Spine Clip",
+        "exit_offset_mm": [14.0, -22.0, 44.0],
+        "strain_relief_offset_mm": [16.0, -16.0, 64.0],
+        "launch_elevation_deg": 56.0,
+        "coroute_with_cpap": True,
+        "strain_relief_stiffness_n_per_mm": 26.0,
+        "notes": "El Fuego SLM rear-top harness routed alongside the 19 mm CPAP air hose.",
+    },
+    "vz_printhead_cnc": {
+        "connection_style": "cpap_corouted_clip",
+        "connection_label": "VzBoT CNC Rear-Top CPAP Tie",
+        "exit_offset_mm": [13.0, -18.0, 44.0],
+        "strain_relief_offset_mm": [15.0, -12.0, 64.0],
+        "launch_elevation_deg": 54.0,
+        "coroute_with_cpap": True,
+        "strain_relief_stiffness_n_per_mm": 26.0,
+        "notes": "VzBoT CNC HextrudORT umbilical bundled alongside the 15 mm CPAP hose.",
+    },
+    "vz_printhead_printed": {
+        "connection_style": "cpap_corouted_clip",
+        "connection_label": "VzBoT Printed Rear-Top CPAP Tie",
+        "exit_offset_mm": [13.0, -18.0, 44.0],
+        "strain_relief_offset_mm": [15.0, -12.0, 64.0],
+        "launch_elevation_deg": 54.0,
+        "coroute_with_cpap": True,
+        "strain_relief_stiffness_n_per_mm": 22.0,
+        "notes": "VzBoT printed HextrudORT umbilical bundled alongside the 15 mm CPAP hose.",
+    },
+    "dreadnaught_cpap": {
+        "connection_style": "cpap_corouted_clip",
+        "connection_label": "Dreadnaught CPAP Co-Routed Tie",
+        "exit_offset_mm": [14.0, -20.0, 48.0],
+        "strain_relief_offset_mm": [16.0, -14.0, 68.0],
+        "launch_elevation_deg": 56.0,
+        "coroute_with_cpap": True,
+        "strain_relief_stiffness_n_per_mm": 24.0,
+        "notes": "Dreadnaught CPAP top-rear umbilical co-routed with 16 mm hose.",
+    },
+    "sphinx_tlw": {
+        "connection_style": "cpap_corouted_clip",
+        "connection_label": "Sphinx TLW CPAP Co-Routed Tie",
+        "exit_offset_mm": [13.0, -20.0, 46.0],
+        "strain_relief_offset_mm": [15.0, -14.0, 66.0],
+        "launch_elevation_deg": 56.0,
+        "coroute_with_cpap": True,
+        "strain_relief_stiffness_n_per_mm": 25.0,
+        "notes": "Sphinx TLW umbilical bundled with 15 mm CPAP hose.",
+    },
+    "microwaved_bowden": {
+        "connection_style": "bowden_tie_rear",
+        "connection_label": "Microwaved Bowden / CPAP Top Tie",
+        "exit_offset_mm": [11.0, -14.0, 28.0],
+        "strain_relief_offset_mm": [12.0, -8.0, 46.0],
+        "launch_elevation_deg": 58.0,
+        "coroute_with_cpap": True,
+        "strain_relief_stiffness_n_per_mm": 24.0,
+        "notes": "Ultralight heater/thermistor/Beacon harness tied cleanly to Bowden PTFE / CPAP hose.",
+    },
+    "microwaved_bowden_chube": {
+        "connection_style": "bowden_tie_rear",
+        "connection_label": "Microwaved Chube Bowden / CPAP Tie",
+        "exit_offset_mm": [11.0, -16.0, 28.0],
+        "strain_relief_offset_mm": [12.0, -10.0, 46.0],
+        "launch_elevation_deg": 58.0,
+        "coroute_with_cpap": True,
+        "strain_relief_stiffness_n_per_mm": 24.0,
+        "notes": "Ultralight heater/thermistor/Beacon harness tied to Bowden PTFE / CPAP hose.",
+    },
+    "trinity_1_6_dav": {
+        "connection_style": "nema14_pug_rear",
+        "connection_label": "Trinity Rear-Top PUG Relief",
+        "exit_offset_mm": [0.0, -14.0, 42.0],
+        "strain_relief_offset_mm": [0.0, -8.0, 60.0],
+        "launch_elevation_deg": 50.0,
+        "coroute_with_cpap": False,
+        "strain_relief_stiffness_n_per_mm": 24.0,
+        "notes": "Trinity 1.6 rear-top umbilical strain relief.",
+    },
+    "trinity_1_6_chube": {
+        "connection_style": "nema14_pug_rear",
+        "connection_label": "Trinity Chube Rear-Top PUG Relief",
+        "exit_offset_mm": [0.0, -14.0, 42.0],
+        "strain_relief_offset_mm": [0.0, -8.0, 60.0],
+        "launch_elevation_deg": 50.0,
+        "coroute_with_cpap": False,
+        "strain_relief_stiffness_n_per_mm": 24.0,
+        "notes": "Trinity 1.6 Chube rear-top umbilical strain relief.",
+    },
+    "heavy_uhf_long": {
+        "connection_style": "cw2_pg7_rear",
+        "connection_label": "Heavy UHF Rear-Top PG7 Gland",
+        "exit_offset_mm": [0.0, -22.0, 52.0],
+        "strain_relief_offset_mm": [0.0, -16.0, 70.0],
+        "launch_elevation_deg": 50.0,
+        "coroute_with_cpap": False,
+        "strain_relief_stiffness_n_per_mm": 24.0,
+        "notes": "Heavy UHF direct-drive rear-top PG7 umbilical gland.",
+    },
+    "default": {
+        "connection_style": "nema14_pug_rear",
+        "connection_label": "Rear-Top Strain Relief Gland",
+        "exit_offset_mm": [0.0, -18.0, 44.0],
+        "strain_relief_offset_mm": [0.0, -12.0, 62.0],
+        "launch_elevation_deg": 48.0,
+        "coroute_with_cpap": False,
+        "strain_relief_stiffness_n_per_mm": 22.0,
+        "notes": "Generic rear-top toolhead umbilical strain relief.",
+    },
+}
+
+# Per-toolhead CPAP hose coupler datums (offsets in mm from X-beam centerline)
+TOOLHEAD_CPAP_INLET_CATALOG: dict[str, dict[str, Any]] = {
+    "archetype_cpap": {
+        "collar_style": "top_vertical_coupler",
+        "collar_label": "Breakneck Top-Center 19 mm Coupler",
+        "inlet_offset_mm": [0.0, -34.0, 48.0],
+        "launch_dir": [0.0, 0.28, 0.96],
+        "default_hose_id_mm": 19.0,
+        "collar_stiffness_n_per_mm": 38.0,
+        "is_native_cpap": True,
+    },
+    "monolith_toolhead_cpap": {
+        "collar_style": "rear_integrated_port",
+        "collar_label": "Monolith SLM Top-Rear 15 mm Port",
+        "inlet_offset_mm": [0.0, -22.0, 36.0],
+        "launch_dir": [0.0, 0.42, 0.91],
+        "default_hose_id_mm": 15.0,
+        "collar_stiffness_n_per_mm": 52.0,
+        "is_native_cpap": True,
+    },
+    "el_fuego": {
+        "collar_style": "top_vertical_coupler",
+        "collar_label": "El Fuego SLM Top 19 mm Coupler",
+        "inlet_offset_mm": [0.0, -30.0, 44.0],
+        "launch_dir": [0.0, 0.34, 0.94],
+        "default_hose_id_mm": 19.0,
+        "collar_stiffness_n_per_mm": 50.0,
+        "is_native_cpap": True,
+    },
+    "vz_printhead_cnc": {
+        "collar_style": "top_rear_swept_45",
+        "collar_label": "VzBoT CNC Top-Rear 15 mm Coupler",
+        "inlet_offset_mm": [0.0, -26.0, 42.0],
+        "launch_dir": [0.0, 0.45, 0.89],
+        "default_hose_id_mm": 15.0,
+        "collar_stiffness_n_per_mm": 45.0,
+        "is_native_cpap": True,
+    },
+    "vz_printhead_printed": {
+        "collar_style": "top_rear_swept_45",
+        "collar_label": "VzBoT Printed Top-Rear 15 mm Coupler",
+        "inlet_offset_mm": [0.0, -26.0, 42.0],
+        "launch_dir": [0.0, 0.45, 0.89],
+        "default_hose_id_mm": 15.0,
+        "collar_stiffness_n_per_mm": 32.0,
+        "is_native_cpap": True,
+    },
+    "dreadnaught_cpap": {
+        "collar_style": "dual_manifold_y_coupler",
+        "collar_label": "Dreadnaught Top-Rear 16 mm Y-Coupler",
+        "inlet_offset_mm": [0.0, -28.0, 46.0],
+        "launch_dir": [0.0, 0.36, 0.93],
+        "default_hose_id_mm": 16.0,
+        "collar_stiffness_n_per_mm": 36.0,
+        "is_native_cpap": True,
+    },
+    "sphinx_tlw": {
+        "collar_style": "top_rear_swept_45",
+        "collar_label": "Sphinx TLW Top-Rear 15 mm Coupler",
+        "inlet_offset_mm": [0.0, -28.0, 44.0],
+        "launch_dir": [0.0, 0.38, 0.92],
+        "default_hose_id_mm": 15.0,
+        "collar_stiffness_n_per_mm": 40.0,
+        "is_native_cpap": True,
+    },
+    "microwaved_bowden": {
+        "collar_style": "rear_integrated_port",
+        "collar_label": "Microwaved SLM Top 15 mm CPAP Port",
+        "inlet_offset_mm": [0.0, -22.0, 26.0],
+        "launch_dir": [0.0, 0.36, 0.93],
+        "default_hose_id_mm": 15.0,
+        "collar_stiffness_n_per_mm": 54.0,
+        "is_native_cpap": True,
+    },
+    "microwaved_bowden_chube": {
+        "collar_style": "rear_integrated_port",
+        "collar_label": "Microwaved Chube Top 15 mm CPAP Port",
+        "inlet_offset_mm": [0.0, -24.0, 26.0],
+        "launch_dir": [0.0, 0.36, 0.93],
+        "default_hose_id_mm": 15.0,
+        "collar_stiffness_n_per_mm": 54.0,
+        "is_native_cpap": True,
+    },
+    "default": {
+        "collar_style": "top_rear_swept_45",
+        "collar_label": "Top-Rear CPAP Hose Coupler",
+        "inlet_offset_mm": [0.0, -26.0, 44.0],
+        "launch_dir": [0.0, 0.38, 0.92],
+        "default_hose_id_mm": 15.0,
+        "collar_stiffness_n_per_mm": 35.0,
+        "is_native_cpap": False,
+    },
+}
+
+
+class ToolheadBoardSpec(BaseModel):
+    """Toolhead PCB / ADXL345 accelerometer board & mounting substructure."""
+
+    preset_id: ToolheadBoardPresetType = Field(
+        "none",
+        description="Toolhead board preset: none, nitehawk_sb, nitehawk_36, ebb36, ebb42, sb2209_can, fly_sht36_v3, or nozzle_adxl",
+    )
+    mount_type: ToolheadBoardMountType = Field(
+        "auto",
+        description=(
+            "Physical toolhead board mount bracket: auto (resolves from board preset), "
+            "rear_nema14_standoff, rear_nema17_standoff, sb_cowl_internal, top_bracket, or cnc_mount"
+        ),
+    )
+    mass_g: float = Field(
+        0.0,
+        ge=0.0,
+        le=120.0,
+        description="Toolhead board PCB + connectors mass (g)",
+    )
+    cog_offset_mm: tuple[float, float, float] = Field(
+        (0.0, 0.0, 0.0),
+        description="Board CoG offset [dx, dy, dz] from X-beam centerline (mm)",
+    )
+    sensor_offset_mm: tuple[float, float, float] = Field(
+        (0.0, 0.0, 0.0),
+        description="Onboard ADXL345 IC position [dx, dy, dz] from X-beam centerline (mm)",
+    )
+    mount_style: ToolheadBoardMountStyle = Field(
+        "rigid_cnc",
+        description="PCB mechanical mounting style: rigid_cnc, printed_standoffs, flexible_clip, or loose_screw",
+    )
+    mount_stiffness_n_per_mm: float = Field(
+        500.0,
+        ge=0.5,
+        le=5000.0,
+        description="Base mounting standoff stiffness before mount_style & chamber-temp derating (N/mm)",
+    )
+    sensor_angle_error_deg: float = Field(
+        0.0,
+        ge=0.0,
+        le=45.0,
+        description="Accelerometer chip / PCB mounting angular misalignment relative to printer axes (deg)",
+    )
+    stationary_noise_mm_s2: float = Field(
+        20.0,
+        ge=1.0,
+        le=500.0,
+        description="Stationary MEMS accelerometer floor noise from MEASURE_AXES_NOISE (mm/s^2)",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _populate_preset_defaults(cls, v: Any) -> Any:
+        if v is None:
+            return {}
+        if isinstance(v, dict):
+            pid = str(v.get("preset_id") or "none").strip()
+            cat = TOOLHEAD_BOARD_CATALOG.get(pid)
+            if cat is not None and pid != "none":
+                out = dict(v)
+                for fld in (
+                    "mass_g",
+                    "cog_offset_mm",
+                    "sensor_offset_mm",
+                    "mount_style",
+                    "mount_stiffness_n_per_mm",
+                    "sensor_angle_error_deg",
+                    "stationary_noise_mm_s2",
+                ):
+                    if fld not in out or out[fld] is None:
+                        val = cat[fld]
+                        out[fld] = tuple(val) if isinstance(val, list) else val
+                return out
+        return v
+
+    @property
+    def is_active(self) -> bool:
+        return self.preset_id != "none" or float(self.mass_g) > 0.0
+
+    @property
+    def resolved_mount_type(self) -> str:
+        """Resolve ``mount_type='auto'`` to the concrete physical board mount type."""
+        if self.mount_type != "auto":
+            return str(self.mount_type)
+        cat = TOOLHEAD_BOARD_CATALOG.get(self.preset_id)
+        if cat is not None:
+            dmt = str(cat.get("default_mount_type") or "auto")
+            if dmt != "auto":
+                return dmt
+        if self.is_active:
+            return "rear_nema14_standoff"
+        return "none"
 
 
 class ToolheadSpec(BaseModel):
@@ -4456,7 +6520,18 @@ class ToolheadSpec(BaseModel):
     )
     z_probe_type: ZProbeType = Field(
         "static_eddy",
-        description="Bed probing carriage architecture: static_eddy (Beacon/Cartographer), klicky_inductive, cnc_tap, or printed_tap",
+        description=(
+            "Bed probing carriage architecture: static_eddy, cartographer_v3, cartographer_flat, "
+            "cartographer_low_profile, beacon_revh, beacon_low_profile, klicky_inductive, cnc_tap, or printed_tap"
+        ),
+    )
+    accelerometer_source: AccelerometerSourceType = Field(
+        "auto",
+        description=(
+            "Active input-shaper accelerometer source: auto (toolhead_board if active, probe onboard ADXL "
+            "if Cartographer/Beacon active, else nozzle), toolhead_board, probe_carto, probe_beacon, "
+            "nozzle, x_carriage, or bed."
+        ),
     )
     use_hotend_bottom_brace: bool = Field(
         default=True,
@@ -4506,14 +6581,12 @@ class ToolheadSpec(BaseModel):
         le=40.0,
         description="Vertical offset from X-beam centerline to XY drive belt plane (mm); 0 mm = centered/coplanar",
     )
-    umbilical_type: Literal[
-        "standard", "can_umbilical", "cable_chain", "cpap_15mm", "cpap_18mm", "custom"
-    ] = Field(
+    umbilical_type: UmbilicalType = Field(
         "standard",
         description=(
             "Toolhead wiring/hose support architecture governing moving umbilical drag mass: "
-            "standard (40 g), can_umbilical (20 g), cable_chain (60 g), cpap_15mm (38 g), "
-            "cpap_18mm (55 g), or custom (uses umbilical_mass_g)."
+            "none (0 g), can_umbilical (20 g), usb_umbilical (28 g), cpap_15mm (38 g), "
+            "standard (40 g), cpap_18mm (55 g), cable_chain (60 g), or custom (uses umbilical_mass_g)."
         ),
     )
     umbilical_mass_g: float | None = Field(
@@ -4525,22 +6598,105 @@ class ToolheadSpec(BaseModel):
             "belt clamps carried by the toolhead in X and Y (g). None = derive from umbilical_type."
         ),
     )
+    umbilical_support: UmbilicalSupportType = Field(
+        "none",
+        description="Umbilical support / strain-relief hardware: none, nitinol_wire, piano_wire, pug, or pg7_gland",
+    )
+    umbilical_attach_offset_mm: tuple[float, float, float] | None = Field(
+        None,
+        description=(
+            "Optional umbilical/gland attachment offset [dx, dy, dz] from X-beam centerline (mm) "
+            "for upper CoG shift calculation; None = no shift on legacy specs (auto upper-rear when usb_umbilical or support is set)."
+        ),
+    )
+    umbilical_whip_stiffness_n_per_m: float | None = Field(
+        None,
+        ge=0.0,
+        le=5000.0,
+        description="Effective transverse cable/hose whip restoring stiffness (N/m); None = derive from umbilical_type + umbilical_support",
+    )
+    umbilical_whip_damping_ratio: float | None = Field(
+        None,
+        ge=0.0,
+        le=0.5,
+        description="Effective cable/hose whip damping ratio delta; None = derive from umbilical_type + umbilical_support",
+    )
+    umbilical_rubbing: UmbilicalRubbingType = Field(
+        "none",
+        description="Mechanical rubbing contact of umbilical loop: none, x_beam, frame_panel, or gantry_belt",
+    )
+    toolhead_board: ToolheadBoardSpec = Field(
+        default_factory=ToolheadBoardSpec,
+        description="Toolhead PCB / onboard ADXL345 mount substructure specification",
+    )
     hotend: HotendSpec = Field(default_factory=HotendSpec)
     extruder: ExtruderSpec = Field(default_factory=ExtruderSpec)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _coerce_adxl_source_alias(cls, v: Any) -> Any:
+        if isinstance(v, dict) and "adxl_source" in v:
+            out = dict(v)
+            alias_val = out.pop("adxl_source")
+            if alias_val is not None and (
+                "accelerometer_source" not in out
+                or out.get("accelerometer_source") in (None, "auto")
+            ):
+                out["accelerometer_source"] = alias_val
+            return out
+        return v
+
+    @field_validator("toolhead_board", mode="before")
+    @classmethod
+    def _coerce_none_toolhead_board(cls, v: Any) -> Any:
+        return {} if v is None else v
+
+    @property
+    def resolved_accelerometer_source(self) -> str:
+        """Resolve ``accelerometer_source='auto'`` into a concrete physical sensor location."""
+        if self.accelerometer_source != "auto":
+            return str(self.accelerometer_source)
+        if self.toolhead_board.is_active:
+            if self.toolhead_board.preset_id == "nozzle_adxl":
+                return "nozzle"
+            return "toolhead_board"
+        if self.z_probe_type in ("cartographer_v3", "cartographer_flat", "cartographer_low_profile"):
+            return "probe_carto"
+        if self.z_probe_type in ("beacon_revh", "beacon_low_profile"):
+            return "probe_beacon"
+        return "nozzle"
+
     @property
     def effective_umbilical_mass_g(self) -> float:
+        sup = UMBILICAL_SUPPORT_CATALOG.get(self.umbilical_support, UMBILICAL_SUPPORT_CATALOG["none"])
+        sup_g = float(sup["mass_delta_g"])
         if self.umbilical_mass_g is not None:
-            return float(self.umbilical_mass_g)
-        defaults = {
-            "standard": 40.0,
-            "can_umbilical": 20.0,
-            "cable_chain": 60.0,
-            "cpap_15mm": 38.0,
-            "cpap_18mm": 55.0,
-            "custom": 40.0,
-        }
-        return float(defaults.get(self.umbilical_type, 40.0))
+            return float(self.umbilical_mass_g) + sup_g
+        u_cat = UMBILICAL_TYPE_CATALOG.get(self.umbilical_type, UMBILICAL_TYPE_CATALOG["standard"])
+        return float(u_cat["mass_g"]) + sup_g
+
+    @property
+    def effective_umbilical_whip_stiffness_n_per_m(self) -> float:
+        if self.umbilical_whip_stiffness_n_per_m is not None:
+            return float(self.umbilical_whip_stiffness_n_per_m)
+        if self.umbilical_support == "none" and self.umbilical_type in ("none", "standard", "custom"):
+            return 0.0
+        u_cat = UMBILICAL_TYPE_CATALOG.get(self.umbilical_type, UMBILICAL_TYPE_CATALOG["standard"])
+        sup = UMBILICAL_SUPPORT_CATALOG.get(self.umbilical_support, UMBILICAL_SUPPORT_CATALOG["none"])
+        return float(u_cat["whip_stiffness_n_per_m"]) + float(sup["whip_stiffness_delta_n_per_m"])
+
+    @property
+    def effective_umbilical_whip_damping_ratio(self) -> float:
+        if self.umbilical_whip_damping_ratio is not None:
+            return float(self.umbilical_whip_damping_ratio)
+        # Preserve bit-exact legacy behavior for default 'standard' / 'none' / 'custom' when unsupported;
+        # real physical cables (can_umbilical, usb_umbilical, cable_chain, cpap_15mm, cpap_18mm) always
+        # contribute their real sheath/link viscoelastic damping!
+        if self.umbilical_support == "none" and self.umbilical_type in ("none", "standard", "custom"):
+            return 0.0
+        u_cat = UMBILICAL_TYPE_CATALOG.get(self.umbilical_type, UMBILICAL_TYPE_CATALOG["standard"])
+        sup = UMBILICAL_SUPPORT_CATALOG.get(self.umbilical_support, UMBILICAL_SUPPORT_CATALOG["none"])
+        return float(u_cat["whip_damping_ratio"]) + float(sup["whip_damping_delta"])
 
     @property
     def effective_carriage_mount_material(self) -> str:
@@ -5095,8 +7251,16 @@ class BedSpec(BaseModel):
         description=(
             "Bed frame attachment constraint: kinematic_3pt, whopping_pochard_kinematic, "
             "trident_3pt_standoffs, cnc_kelvin_magnetic, captive_belleville_kinematic, "
-            "dual_leaf_ti_kinematic, spherical_3pt_ratrig, rigid_4pt, floating_4pt, "
-            "silicone_4pt, or springs_4pt"
+            "dual_leaf_ti_kinematic, spherical_3pt_ratrig, craz_kinematic_ge5c, rigid_4pt, "
+            "floating_4pt, silicone_4pt, silicone_4pt_clamped, springs_3pt, or springs_4pt"
+        ),
+    )
+    subframe_style: BedSubframeStyleType = Field(
+        "auto",
+        description=(
+            "Physical bed subframe / Z-carrier architecture (auto resolves from z_drive, mount_type, "
+            "and frame profile): voron_24_twin_2020, trident_t_subframe, v0_cantilever_1515, "
+            "ratrig_vcore_3pt, vzbot_4rod_carrier, craz_wishbone, or generic_twin_rail"
         ),
     )
 
@@ -5112,6 +7276,316 @@ class BedSpec(BaseModel):
         return "tr8x8_pom"
 
 
+MACHINE_ISSUE_DEFINITIONS: list[dict[str, Any]] = [
+    {
+        "id": "belt_tension_mismatch_pct",
+        "label": "CoreXY A/B Belt Tension Mismatch",
+        "unit": "%",
+        "kind": "float",
+        "min": 0.0,
+        "max": 60.0,
+        "step": 1.0,
+        "default": 0.0,
+        "shaketune_symptoms": "COMPARE_BELTS A/B peak split & lower similarity %; cross-axis secondary peaks on X and Y graphs.",
+        "fix_hint": "Equalize A and B belt tension to within +/-2 Hz on a 150 mm pluck span.",
+    },
+    {
+        "id": "umbilical_rubbing",
+        "label": "Umbilical Rubbing Contact",
+        "unit": "mode",
+        "kind": "enum",
+        "options": ["none", "x_beam", "frame_panel", "gantry_belt"],
+        "default": "none",
+        "shaketune_symptoms": "High AXES_MAP motion noise (600–1100 mm/s^2, 'Too high!') while stationary MEASURE_AXES_NOISE stays 20–40 mm/s^2; broadened damping.",
+        "fix_hint": "Add PUG/gland strain relief or shorten/arch Nitinol wire so the braided umbilical clears the X-beam, panels, and belts.",
+    },
+    {
+        "id": "loose_toolhead_board",
+        "label": "Loose Toolhead Board / ADXL Mount",
+        "unit": "0-1",
+        "kind": "float",
+        "min": 0.0,
+        "max": 1.0,
+        "step": 0.05,
+        "default": 0.0,
+        "shaketune_symptoms": "Prominent 80–150 Hz sensor-only peak pulling Shake&Tune from MZV to 2HUMP_EI/3HUMP_EI, elevated AXES_MAP angle error & rattle noise.",
+        "fix_hint": "Tighten PCB mounting screws, replace stripped heat-set inserts, or re-test with a rigid nozzle-mounted ADXL345.",
+    },
+    {
+        "id": "tap_play_um",
+        "label": "Voron Tap / Carriage Rail Play",
+        "unit": "um",
+        "kind": "float",
+        "min": 0.0,
+        "max": 250.0,
+        "step": 5.0,
+        "default": 0.0,
+        "shaketune_symptoms": "Lower X/Y stiffness, amplified 110–140 Hz Tap rattle peak, degraded Z-repeatability, and increased nozzle-tip whip.",
+        "fix_hint": "Inspect Tap MGN9H rail preload (Z1), tighten carriage screws, check N52H magnets, or upgrade to CNC Tap / static Beacon/Cartographer.",
+    },
+    {
+        "id": "loose_pulley_grub_screw",
+        "label": "Loose Motor Pulley Grub Screw",
+        "unit": "0-1",
+        "kind": "float",
+        "min": 0.0,
+        "max": 1.0,
+        "step": 0.05,
+        "default": 0.0,
+        "shaketune_symptoms": "Severe COMPARE_BELTS A/B asymmetry & dropped similarity, broadened low-side resonance shoulder, sudden backlash clicks in AXES_MAP.",
+        "fix_hint": "Align pulley grub screw onto the motor shaft flat and re-torque with medium threadlocker (Loctite 243).",
+    },
+    {
+        "id": "gantry_racking_mm",
+        "label": "Out-of-Square / Racked Gantry",
+        "unit": "mm",
+        "kind": "float",
+        "min": 0.0,
+        "max": 10.0,
+        "step": 0.25,
+        "default": 0.0,
+        "shaketune_symptoms": "Unequal A/B belt loading in COMPARE_BELTS, elevated Y-axis damping & binding friction, asymmetric low-frequency shoulders.",
+        "fix_hint": "De-rack the gantry: loosen XY-joint fasteners with belts detached, square X-beam against front idlers, then re-tension A/B belts evenly.",
+    },
+    {
+        "id": "binding_rail_n",
+        "label": "Binding / Misaligned Linear Rail",
+        "unit": "N",
+        "kind": "float",
+        "min": 0.0,
+        "max": 25.0,
+        "step": 0.5,
+        "default": 0.0,
+        "shaketune_symptoms": "Artificially high damping ratio (broad flat PSD peak), elevated motion noise, and reduced stepper torque margin / skipped-step risk.",
+        "fix_hint": "Clean and re-lubricate rail carriage with EP1/EP2 grease, check rail parallelism/mounting flatness, and verify block preload.",
+    },
+]
+
+
+class MachineIssuesSpec(BaseModel):
+    """Composable real-world mechanical & assembly fault simulator (all default to 0 / 'none')."""
+
+    belt_tension_mismatch_pct: float = Field(
+        0.0,
+        ge=0.0,
+        le=60.0,
+        description="CoreXY A/B belt tension imbalance percentage (+/- mismatch/2 % on A vs B)",
+    )
+    umbilical_rubbing: UmbilicalRubbingType = Field(
+        "none",
+        description="Umbilical rubbing contact surface: none, x_beam, frame_panel, or gantry_belt",
+    )
+    loose_toolhead_board: float = Field(
+        0.0,
+        ge=0.0,
+        le=1.0,
+        description="Severity (0.0 = tight, 1.0 = severely loose) of toolhead PCB / ADXL mounting looseness",
+    )
+    tap_play_um: float = Field(
+        0.0,
+        ge=0.0,
+        le=250.0,
+        description="Mechanical clearance / radial play in Voron Tap sliding rail or carriage seat (um)",
+    )
+    loose_pulley_grub_screw: float = Field(
+        0.0,
+        ge=0.0,
+        le=1.0,
+        description="Severity (0.0 = tight, 1.0 = heavily slipping) of a loose XY drive pulley grub screw",
+    )
+    gantry_racking_mm: float = Field(
+        0.0,
+        ge=0.0,
+        le=10.0,
+        description="Out-of-square CoreXY gantry racking skew between left and right Y-carriages (mm)",
+    )
+    binding_rail_n: float = Field(
+        0.0,
+        ge=0.0,
+        le=25.0,
+        description="Excess Coulomb drag force from a binding, dry, or misaligned linear rail (N)",
+    )
+
+    @property
+    def has_any_active(self) -> bool:
+        return bool(
+            self.belt_tension_mismatch_pct > 0.0
+            or self.umbilical_rubbing != "none"
+            or self.loose_toolhead_board > 0.0
+            or self.tap_play_um > 0.0
+            or self.loose_pulley_grub_screw > 0.0
+            or self.gantry_racking_mm > 0.0
+            or self.binding_rail_n > 0.0
+        )
+
+    def to_compact_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        if self.belt_tension_mismatch_pct > 0.0:
+            out["belt_tension_mismatch_pct"] = self.belt_tension_mismatch_pct
+        if self.umbilical_rubbing != "none":
+            out["umbilical_rubbing"] = self.umbilical_rubbing
+        if self.loose_toolhead_board > 0.0:
+            out["loose_toolhead_board"] = self.loose_toolhead_board
+        if self.tap_play_um > 0.0:
+            out["tap_play_um"] = self.tap_play_um
+        if self.loose_pulley_grub_screw > 0.0:
+            out["loose_pulley_grub_screw"] = self.loose_pulley_grub_screw
+        if self.gantry_racking_mm > 0.0:
+            out["gantry_racking_mm"] = self.gantry_racking_mm
+        if self.binding_rail_n > 0.0:
+            out["binding_rail_n"] = self.binding_rail_n
+        return out
+
+
+PrintSettingsModeType = Literal["asset_default", "custom"]
+PrintSettingsPresetType = Literal[
+    "voron_standard",
+    "lightweight",
+    "structural",
+    "monolith_heavy",
+    "solid",
+    "custom",
+]
+
+PRINT_SETTINGS_PRESETS: dict[str, dict[str, Any]] = {
+    "voron_standard": {
+        "id": "voron_standard",
+        "name": "Voron Standard (4w / 5tb / 40%)",
+        "walls": 4,
+        "top_bottom_layers": 5,
+        "infill_pct": 40.0,
+        "line_width_mm": 0.40,
+        "layer_height_mm": 0.20,
+    },
+    "lightweight": {
+        "id": "lightweight",
+        "name": "Lightweight (2w / 3tb / 15%)",
+        "walls": 2,
+        "top_bottom_layers": 3,
+        "infill_pct": 15.0,
+        "line_width_mm": 0.40,
+        "layer_height_mm": 0.20,
+    },
+    "structural": {
+        "id": "structural",
+        "name": "Structural (5w / 6tb / 60%)",
+        "walls": 5,
+        "top_bottom_layers": 6,
+        "infill_pct": 60.0,
+        "line_width_mm": 0.40,
+        "layer_height_mm": 0.20,
+    },
+    "monolith_heavy": {
+        "id": "monolith_heavy",
+        "name": "Monolith Heavy (6w / 6tb / 80%)",
+        "walls": 6,
+        "top_bottom_layers": 6,
+        "infill_pct": 80.0,
+        "line_width_mm": 0.45,
+        "layer_height_mm": 0.20,
+    },
+    "solid": {
+        "id": "solid",
+        "name": "Solid (8w / 8tb / 100%)",
+        "walls": 8,
+        "top_bottom_layers": 8,
+        "infill_pct": 100.0,
+        "line_width_mm": 0.40,
+        "layer_height_mm": 0.20,
+    },
+}
+
+
+class PartPrintOverrideSpec(BaseModel):
+    """Per-part / per-zone FDM slicer settings override (explicit unit suffixes)."""
+
+    walls: int = Field(4, ge=1, le=20)
+    top_bottom_layers: int = Field(5, ge=1, le=20)
+    infill_pct: float = Field(40.0, ge=0.0, le=100.0)
+    line_width_mm: float | None = Field(None, ge=0.20, le=1.20)
+    layer_height_mm: float | None = Field(None, ge=0.05, le=0.60)
+
+
+class PrintSettingsSpec(BaseModel):
+    """Runtime FDM printed-part slicer settings (walls, top/bottom skins, gyroid infill).
+
+    When ``mode == "asset_default"`` and ``part_overrides`` is empty, every baked CAD
+    superelement keeps exact 1.0x scaling (bit-identical to its baked reference).
+    """
+
+    mode: PrintSettingsModeType = "asset_default"
+    preset: PrintSettingsPresetType = "voron_standard"
+    walls: int = Field(4, ge=1, le=20)
+    top_bottom_layers: int = Field(5, ge=1, le=20)
+    infill_pct: float = Field(40.0, ge=0.0, le=100.0)
+    line_width_mm: float = Field(0.40, ge=0.20, le=1.20)
+    layer_height_mm: float = Field(0.20, ge=0.05, le=0.60)
+    part_overrides: dict[str, PartPrintOverrideSpec] = Field(default_factory=dict)
+
+    @property
+    def is_default_noop(self) -> bool:
+        """True when all baked assets must retain exact 1.0x scaling."""
+        return self.mode == "asset_default" and not self.part_overrides
+
+    def resolve_for_part(self, *keys: str | None):
+        """Return effective SI :class:`PrintSettings` for the first matching key, or ``None`` if no-op."""
+        from printsim.fea.print_structure import PrintSettings
+
+        override: PartPrintOverrideSpec | None = None
+        if self.part_overrides:
+            for k in keys:
+                if k and k in self.part_overrides:
+                    override = self.part_overrides[k]
+                    break
+        if override is not None:
+            lw_mm = override.line_width_mm if override.line_width_mm is not None else self.line_width_mm
+            lh_mm = override.layer_height_mm if override.layer_height_mm is not None else self.layer_height_mm
+            return PrintSettings(
+                walls=int(override.walls),
+                top_bottom_layers=int(override.top_bottom_layers),
+                infill_fraction=float(override.infill_pct) / 100.0,
+                line_width_m=float(lw_mm) * 1e-3,
+                layer_height_m=float(lh_mm) * 1e-3,
+            )
+        if self.mode == "asset_default":
+            return None
+        return PrintSettings(
+            walls=int(self.walls),
+            top_bottom_layers=int(self.top_bottom_layers),
+            infill_fraction=float(self.infill_pct) / 100.0,
+            line_width_m=float(self.line_width_mm) * 1e-3,
+            layer_height_m=float(self.layer_height_mm) * 1e-3,
+        )
+
+    def resolve_subpart_overrides(self, prefix: str = "cad_th_") -> dict[str, Any]:
+        """Return ``{subpart_name: PrintSettings}`` for any per-subpart overrides matching ``prefix``."""
+        if not self.part_overrides:
+            return {}
+        from printsim.fea.print_structure import PrintSettings
+
+        out: dict[str, Any] = {}
+        for k, ov in self.part_overrides.items():
+            sp_name = k[len(prefix):] if (prefix and k.startswith(prefix)) else k
+            lw_mm = ov.line_width_mm if ov.line_width_mm is not None else self.line_width_mm
+            lh_mm = ov.layer_height_mm if ov.layer_height_mm is not None else self.layer_height_mm
+            out[sp_name] = PrintSettings(
+                walls=int(ov.walls),
+                top_bottom_layers=int(ov.top_bottom_layers),
+                infill_fraction=float(ov.infill_pct) / 100.0,
+                line_width_m=float(lw_mm) * 1e-3,
+                layer_height_m=float(lh_mm) * 1e-3,
+            )
+        return out
+
+    def to_compact_dict(self) -> dict[str, Any]:
+        if self.is_default_noop and self.preset == "voron_standard":
+            return {}
+        data = self.model_dump(mode="json")
+        if not self.part_overrides:
+            data.pop("part_overrides", None)
+        return data
+
+
 class PrinterSpec(BaseModel):
     """Root declarative specification for a complete 3D printer design."""
 
@@ -5123,6 +7597,14 @@ class PrinterSpec(BaseModel):
     kinematics: KinematicsSpec = Field(default_factory=KinematicsSpec)
     toolhead: ToolheadSpec = Field(default_factory=ToolheadSpec)
     bed: BedSpec = Field(default_factory=BedSpec)
+    issues: MachineIssuesSpec = Field(
+        default_factory=MachineIssuesSpec,
+        description="Optional mechanical/assembly fault simulator (all default to 0 / 'none')",
+    )
+    print_settings: PrintSettingsSpec = Field(
+        default_factory=PrintSettingsSpec,
+        description="Runtime FDM printed-part slicer settings (walls, top/bottom skins, gyroid infill)",
+    )
     custom_meshes: list[CustomMeshSpec] = Field(default_factory=list)
     model_overrides: ModelOverridesSpec = Field(default_factory=ModelOverridesSpec)
     use_cad_superelements: bool = Field(
@@ -5135,10 +7617,57 @@ class PrinterSpec(BaseModel):
     def _coerce_none_model_overrides(cls, v: Any) -> Any:
         return {} if v is None else v
 
+    @field_validator("issues", mode="before")
+    @classmethod
+    def _coerce_none_issues(cls, v: Any) -> Any:
+        return {} if v is None else v
+
+    @field_validator("print_settings", mode="before")
+    @classmethod
+    def _coerce_none_print_settings(cls, v: Any) -> Any:
+        return {} if v is None else v
+
+    @property
+    def effective_belt_tension_mismatch_pct(self) -> float:
+        """Combined CoreXY A/B belt tension mismatch from gantry.belt and issues."""
+        return min(
+            60.0,
+            max(0.0, float(self.gantry.belt.tension_mismatch_pct))
+            + max(0.0, float(self.issues.belt_tension_mismatch_pct)),
+        )
+
+    @property
+    def effective_umbilical_rubbing(self) -> UmbilicalRubbingType:
+        """Effective umbilical rubbing contact mode (issues overrides toolhead when set)."""
+        if self.issues.umbilical_rubbing != "none":
+            return self.issues.umbilical_rubbing
+        return self.toolhead.umbilical_rubbing
+
     @property
     def is_flying_gantry(self) -> bool:
         """True for flying-gantry CoreXY machines (e.g. Voron 2.4 quad-belted Z) where the gantry moves in Z."""
         return self.architecture == "corexy" and self.bed.z_drive == "belted_quad_z"
+
+    @property
+    def effective_bed_subframe_style(self) -> str:
+        """Resolve the physical bed subframe / Z-carrier topology from kit & Z-drive settings."""
+        if self.bed.subframe_style != "auto":
+            return self.bed.subframe_style
+        if self.architecture != "corexy":
+            return "generic_twin_rail"
+        if self.is_flying_gantry:
+            return "voron_24_twin_2020"
+        if self.bed.z_drive == "leadscrew_dual_belt_sync":
+            return "vzbot_4rod_carrier"
+        if self.bed.z_drive == "leadscrew_single":
+            return "v0_cantilever_1515"
+        if self.bed.z_drive == "leadscrew_triple":
+            if self.bed.mount_type == "spherical_3pt_ratrig":
+                return "ratrig_vcore_3pt"
+            if self.bed.mount_type == "craz_kinematic_ge5c":
+                return "craz_wishbone"
+            return "trident_t_subframe"
+        return "generic_twin_rail"
 
     @property
     def panels_bolted_to_gantry_effective(self) -> bool:
@@ -5197,6 +7726,16 @@ class PrinterSpec(BaseModel):
             data["model_overrides"] = compact_overrides
         else:
             data.pop("model_overrides", None)
+        compact_issues = self.issues.to_compact_dict()
+        if compact_issues:
+            data["issues"] = compact_issues
+        else:
+            data.pop("issues", None)
+        compact_ps = self.print_settings.to_compact_dict()
+        if compact_ps:
+            data["print_settings"] = compact_ps
+        else:
+            data.pop("print_settings", None)
         return yaml.safe_dump(data, sort_keys=False)
 
     def save_yaml(self, path: str | Path) -> None:

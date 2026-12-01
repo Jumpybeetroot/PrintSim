@@ -345,5 +345,33 @@
       "port1": "20x20x1 CF tube end with its tube_end plug (rigid)",
       "treatment": "rigid bodies; see cad_recipes/_gantry_kit_explicit.py for what that covers and leaves out"
     }
-  }
+  },
+  "pulleys": [
+    {
+      "role": "xy_joint_idler",
+      "xyz_mm": [
+        -44.3,
+        25.23,
+        4.75
+      ],
+      "outer_r_mm": 6.01,
+      "pitch_r_mm": 6.386,
+      "contact": "smooth",
+      "plane": "upper",
+      "id": "xy_joint_idler_0"
+    },
+    {
+      "role": "xy_joint_idler",
+      "xyz_mm": [
+        -44.81,
+        -25.27,
+        -4.75
+      ],
+      "outer_r_mm": 6.1,
+      "pitch_r_mm": 6.366,
+      "contact": "toothed",
+      "plane": "lower",
+      "id": "xy_joint_idler_1"
+    }
+  ]
 }

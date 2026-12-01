@@ -1,0 +1,912 @@
+"""Tests for ToolheadBoardSpec, umbilical dynamics, MachineIssuesSpec, and Shake&Tune diagnostics."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from printsim.engine import evaluate_printer
+from printsim.fea.components import tap_sliding_rail_stiffness
+from printsim.fea.diagnostics_sim import compute_toolhead_board_substructure
+from printsim.fea.mechatronics import _mismatch_scales_cached
+from printsim.fea.modal_damping import axis_guideway_friction_n
+from printsim.fea.rcsa import analyze_toolhead_rcsa
+from printsim.geometry import build_assembly
+from printsim.schema import (
+    MACHINE_ISSUE_DEFINITIONS,
+    TOOLHEAD_BOARD_CATALOG,
+    MachineIssuesSpec,
+    PrinterSpec,
+    ToolheadBoardSpec,
+    build_model_confidence_audit,
+)
+from printsim.wasm_dispatch import build_catalog_payload
+
+EXAMPLES_DIR = Path(__file__).resolve().parents[1] / "examples"
+
+
+def _load_voron_350_tap_raynard() -> PrinterSpec:
+    spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "corexy_voron_style.yaml")
+    spec.name = "Raynard Voron 2.4r2 350 LDO Rev D + Tap + Nitehawk-SB"
+    spec.frame.width_mm = 510.0
+    spec.frame.depth_mm = 510.0
+    spec.frame.height_mm = 530.0
+    spec.gantry.hardware_kit = "ldo_voron_kit"
+    spec.gantry.drive_mode = "2wd"
+    spec.gantry.double_shear_pulleys = True
+    spec.gantry.y_rail_mount = "bottom"
+    spec.gantry.belt.pretension_n = 9.3
+    spec.kinematics.build_volume_mm = (350.0, 350.0, 330.0)
+    spec.kinematics.square_corner_velocity_mm_s = 7.0
+    spec.kinematics.xy_stepper.run_current_a = 1.45
+    spec.toolhead.total_mass_g = 425.0
+    spec.toolhead.z_probe_type = "printed_tap"
+    spec.toolhead.umbilical_type = "usb_umbilical"
+    spec.toolhead.umbilical_support = "nitinol_wire"
+    spec.toolhead.umbilical_rubbing = "x_beam"
+    spec.toolhead.toolhead_board = ToolheadBoardSpec(preset_id="nitehawk_sb")
+    spec.toolhead.hotend.preset_id = "e3d_revo_voron"
+    spec.toolhead.hotend.mass_g = 30.0
+    spec.toolhead.hotend.structural_stiffness_n_per_mm = 165.0
+    spec.toolhead.hotend.mount_style = "rigid_4bolt_m3"
+    spec.bed.size_mm = (350.0, 350.0)
+    spec.bed.mass_g = 3600.0
+    spec.bed.z_leadscrew_type = "gt2_9mm_z_belt"
+    return spec
+
+
+def test_default_spec_backward_compatibility_and_clean_diagnostics() -> None:
+    """Default specs disable board substructure & issues and produce clean Shake&Tune diagnostics."""
+    spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "corexy_voron_style.yaml")
+    assert spec.toolhead.toolhead_board.preset_id == "none"
+    assert not spec.toolhead.toolhead_board.is_active
+    assert spec.effective_umbilical_rubbing == "none"
+    assert not spec.issues.has_any_active
+    assert "issues:" not in spec.to_yaml()
+
+    sub = compute_toolhead_board_substructure(spec)
+    assert sub["active"] is False
+    assert sub["x_modes"] == []
+    assert sub["y_modes"] == []
+
+    rep = evaluate_printer(spec, include_advanced_analysis=False, part_fields=False)
+    st = rep.shaketune_diagnostics
+    assert st is not None
+    assert st["active_issues"] == []
+    assert st["compare_belts"]["similarity_pct"] == pytest.approx(100.0)
+    assert st["compare_belts"]["health_band"] == "Excellent"
+    assert st["axes_map"]["motion_noise_status"] == "fine"
+    assert 15.0 <= st["axes_map"]["motion_noise_mm_s2"] <= 45.0
+    assert st["sensor_vs_nozzle"]["pcb_artifact_detected"] is False
+
+
+def test_toolhead_board_presets_and_substructure_physics() -> None:
+    """All 8 toolhead board presets validate, hydrate defaults, and separate PCB vs nozzle dynamics."""
+    expected_presets = {
+        "none",
+        "board_36",
+        "board_42",
+        "nitehawk_sb",
+        "nitehawk_36",
+        "ebb36",
+        "ebb42",
+        "sb2209_can",
+        "fly_sht36_v3",
+        "nozzle_adxl",
+    }
+    assert set(TOOLHEAD_BOARD_CATALOG.keys()) == expected_presets
+
+    for pid in expected_presets:
+        b = ToolheadBoardSpec(preset_id=pid)
+        assert b.preset_id == pid
+        if pid != "none":
+            assert b.is_active
+            assert b.mass_g > 0.0
+            assert b.mount_stiffness_n_per_mm > 0.0
+
+    # Comparing Nitehawk-SB vs Nozzle ADXL on the same Tap build:
+    # Nitehawk-SB creates a 115-140 Hz X-only peak; Nozzle ADXL eliminates the PCB artifact.
+    spec_nh = _load_voron_350_tap_raynard()
+    spec_nh.toolhead.umbilical_rubbing = "none"
+    rep_nh = evaluate_printer(spec_nh, include_advanced_analysis=True, part_fields=False)
+
+    spec_noz = spec_nh.model_copy(deep=True)
+    spec_noz.toolhead.toolhead_board = ToolheadBoardSpec(preset_id="nozzle_adxl")
+    rep_noz = evaluate_printer(spec_noz, include_advanced_analysis=True, part_fields=False)
+
+    st_nh = rep_nh.shaketune_diagnostics
+    st_noz = rep_noz.shaketune_diagnostics
+    assert st_nh is not None and st_noz is not None
+
+    sec_x = st_nh["sensor_vs_nozzle"]["x"]["sensor_secondary_peak_hz"]
+    assert sec_x is not None and 115.0 <= sec_x <= 140.0
+    assert st_nh["sensor_vs_nozzle"]["y"]["sensor_secondary_peak_hz"] is None
+    assert st_nh["sensor_vs_nozzle"]["pcb_artifact_detected"] is True
+    assert rep_nh.modal_fea.shaper_graph_x.recommended_shaper == "3HUMP_EI"
+    assert st_nh["sensor_vs_nozzle"]["x"]["nozzle_shaper"] == "MZV"
+    assert st_nh["sensor_vs_nozzle"]["x"]["shaper_pulled_by_pcb_peak"] is True
+
+    # Switching to rigid nozzle_adxl clears the PCB artifact and restores MZV on X
+    assert st_noz["sensor_vs_nozzle"]["pcb_artifact_detected"] is False
+    assert st_noz["sensor_vs_nozzle"]["x"]["sensor_secondary_peak_hz"] is None
+    assert rep_noz.modal_fea.shaper_graph_x.recommended_shaper == "MZV"
+
+    # RCSA tracks PCB resonance on sensor channel separately from nozzle channel
+    assert rep_nh.rcsa is not None
+    assert rep_nh.rcsa.pcb_artifact_detected is True
+    assert rep_nh.rcsa.board_resonance_hz is not None
+    assert 115.0 <= rep_nh.rcsa.board_resonance_hz <= 140.0
+    assert rep_noz.rcsa is not None
+    assert rep_noz.rcsa.pcb_artifact_detected is False
+
+
+def test_umbilical_mass_cog_and_rubbing_physics() -> None:
+    """Umbilical types/supports shift moving mass & CoG; rubbing elevates motion noise and damping."""
+    base = PrinterSpec.from_yaml(EXAMPLES_DIR / "corexy_voron_style.yaml")
+    masses = {}
+    for utype in ("none", "can_umbilical", "usb_umbilical", "standard", "cable_chain"):
+        s = base.model_copy(deep=True)
+        s.toolhead.umbilical_type = utype
+        masses[utype] = s.toolhead.effective_umbilical_mass_g
+    assert masses["none"] < masses["can_umbilical"] < masses["usb_umbilical"] < masses["standard"] < masses["cable_chain"]
+
+    # Adding nitinol_wire support adds mass and pulls effective CoG upward (+Z)
+    s_plain = base.model_copy(deep=True)
+    s_plain.toolhead.umbilical_type = "can_umbilical"
+    asm_plain = build_assembly(s_plain)
+    cog_z_plain = asm_plain.to_geometry_dict()["cog_offset_mm"][2]
+
+    s_sup = s_plain.model_copy(deep=True)
+    s_sup.toolhead.umbilical_support = "nitinol_wire"
+    asm_sup = build_assembly(s_sup)
+    cog_z_sup = asm_sup.to_geometry_dict()["cog_offset_mm"][2]
+    assert s_sup.toolhead.effective_umbilical_mass_g > s_plain.toolhead.effective_umbilical_mass_g
+    assert cog_z_sup > cog_z_plain
+
+    # Rubbing contact raises Coulomb drag and AXES_MAP motion noise while stationary stays low
+    s_rub = s_sup.model_copy(deep=True)
+    s_rub.toolhead.umbilical_rubbing = "x_beam"
+    rep_clean = evaluate_printer(s_sup, include_advanced_analysis=False, part_fields=False)
+    rep_rub = evaluate_printer(s_rub, include_advanced_analysis=False, part_fields=False)
+
+    f_clean_x, _ = axis_guideway_friction_n(rep_clean.assembly, "X")
+    f_rub_x, _ = axis_guideway_friction_n(rep_rub.assembly, "X")
+    assert f_rub_x > f_clean_x + 0.25
+    assert rep_rub.modal_fea.shaper_x.damping_ratio > rep_clean.modal_fea.shaper_x.damping_ratio
+
+    am_clean = rep_clean.shaketune_diagnostics["axes_map"]
+    am_rub = rep_rub.shaketune_diagnostics["axes_map"]
+    assert am_clean["motion_noise_status"] == "fine"
+    assert am_clean["motion_noise_mm_s2"] < 45.0
+    assert am_rub["motion_noise_status"] == "too_high"
+    assert 600.0 <= am_rub["motion_noise_mm_s2"] <= 1050.0
+    assert am_rub["stationary_noise_xyz_mm_s2"] == am_clean["stationary_noise_xyz_mm_s2"]
+
+
+def test_composable_mechanical_issues_monotonic_physics() -> None:
+    """Every MachineIssuesSpec knob produces monotonic, physically grounded Shake&Tune signatures."""
+    base = PrinterSpec.from_yaml(EXAMPLES_DIR / "corexy_voron_style.yaml")
+    rep_base = evaluate_printer(base, include_advanced_analysis=False, part_fields=False)
+
+    # 1. Belt tension mismatch wires into mechatronics _mismatch_scales_cached & COMPARE_BELTS
+    s_mis10 = base.model_copy(deep=True)
+    s_mis10.issues.belt_tension_mismatch_pct = 12.0
+    s_mis25 = base.model_copy(deep=True)
+    s_mis25.issues.belt_tension_mismatch_pct = 28.0
+    asm10 = build_assembly(s_mis10)
+    sa, sb = _mismatch_scales_cached(asm10)
+    assert sa > 1.0 > sb
+    rep_m10 = evaluate_printer(s_mis10, include_advanced_analysis=False, part_fields=False)
+    rep_m25 = evaluate_printer(s_mis25, include_advanced_analysis=False, part_fields=False)
+    assert (
+        rep_base.shaketune_diagnostics["compare_belts"]["similarity_pct"]
+        > rep_m10.shaketune_diagnostics["compare_belts"]["similarity_pct"]
+        > rep_m25.shaketune_diagnostics["compare_belts"]["similarity_pct"]
+    )
+
+    # 2. Loose toolhead board drops PCB resonance, raises rattle noise & angle error
+    s_lb = base.model_copy(deep=True)
+    s_lb.issues.loose_toolhead_board = 0.65
+    rep_lb = evaluate_printer(s_lb, include_advanced_analysis=False, part_fields=False)
+    assert rep_lb.shaketune_diagnostics["axes_map"]["motion_noise_mm_s2"] > 200.0
+    assert rep_lb.shaketune_diagnostics["axes_map"]["angle_error_x_deg"] > 2.0
+    assert rep_lb.shaketune_diagnostics["sensor_vs_nozzle"]["pcb_artifact_detected"] is True
+
+    # 3. Tap play softens tap_sliding_rail_stiffness monotonically and lowers stiffness
+    k_tap_0 = tap_sliding_rail_stiffness("printed_tap", play_um=0.0)
+    k_tap_50 = tap_sliding_rail_stiffness("printed_tap", play_um=50.0)
+    assert k_tap_0 is not None and k_tap_50 is not None
+    assert k_tap_50["k_rx_nm_rad"] < 0.6 * k_tap_0["k_rx_nm_rad"]
+    s_tp = base.model_copy(deep=True)
+    s_tp.toolhead.z_probe_type = "printed_tap"
+    s_tp0 = s_tp.model_copy(deep=True)
+    s_tp.issues.tap_play_um = 80.0
+    rep_tp0 = evaluate_printer(s_tp0, include_advanced_analysis=False, part_fields=False)
+    rep_tp = evaluate_printer(s_tp, include_advanced_analysis=False, part_fields=False)
+    assert rep_tp.static_fea.toolhead_stiffness_x_n_per_mm < rep_tp0.static_fea.toolhead_stiffness_x_n_per_mm
+    assert rep_tp.shaketune_diagnostics["axes_map"]["motion_noise_mm_s2"] > 150.0
+
+    # 4. Loose pulley grub screw drops drive freq, raises damping & tanks COMPARE_BELTS MHI
+    s_grub = base.model_copy(deep=True)
+    s_grub.issues.loose_pulley_grub_screw = 0.7
+    rep_grub = evaluate_printer(s_grub, include_advanced_analysis=False, part_fields=False)
+    assert rep_grub.modal_fea.shaper_x.effective_freq_hz < rep_base.modal_fea.shaper_x.effective_freq_hz
+    assert rep_grub.modal_fea.shaper_x.damping_ratio > rep_base.modal_fea.shaper_x.damping_ratio
+    assert rep_grub.shaketune_diagnostics["compare_belts"]["mechanical_health_index"] < 75.0
+
+    # 5. Gantry racking increases Y friction/damping and drops belt similarity
+    s_rack = base.model_copy(deep=True)
+    s_rack.issues.gantry_racking_mm = 4.0
+    rep_rack = evaluate_printer(s_rack, include_advanced_analysis=False, part_fields=False)
+    assert rep_rack.modal_fea.shaper_y.damping_ratio > rep_base.modal_fea.shaper_y.damping_ratio
+    assert rep_rack.shaketune_diagnostics["compare_belts"]["similarity_pct"] < 98.0
+
+    # 6. Binding rail increases Coulomb friction & damping
+    s_bind = base.model_copy(deep=True)
+    s_bind.issues.binding_rail_n = 8.0
+    rep_bind = evaluate_printer(s_bind, include_advanced_analysis=False, part_fields=False)
+    assert rep_bind.modal_fea.shaper_x.damping_ratio > rep_base.modal_fea.shaper_x.damping_ratio
+    assert rep_bind.shaketune_diagnostics["axes_map"]["motion_noise_mm_s2"] > 200.0
+
+    # 7. Issues override umbilical rubbing & trigger model_confidence entry
+    s_issue_rub = base.model_copy(deep=True)
+    s_issue_rub.issues.umbilical_rubbing = "gantry_belt"
+    assert s_issue_rub.effective_umbilical_rubbing == "gantry_belt"
+    audit_ids = {e["id"] for e in build_model_confidence_audit(s_issue_rub)["entries"]}
+    assert "toolhead_board_and_diagnostics" in audit_ids
+
+
+def test_raynard_voron_24_350_shaketune_recreation() -> None:
+    """Full recreation of raynard's Voron 2.4r2 350 Shake&Tune v6.0.0 capture."""
+    spec = _load_voron_350_tap_raynard()
+    spec.kinematics.shaper_firmware = "klipper_legacy"
+    rep = evaluate_printer(spec, include_advanced_analysis=True, part_fields=False)
+
+    # X: primary ~46-49 Hz + secondary ~125-130 Hz X-only peak -> 3HUMP_EI
+    assert 45.0 <= rep.modal_fea.shaper_x.effective_freq_hz <= 50.0
+    assert rep.modal_fea.shaper_graph_x.recommended_shaper == "3HUMP_EI"
+    assert 85.0 <= rep.modal_fea.shaper_graph_x.recommended_freq_hz <= 102.0
+
+    # Y: primary ~34-38 Hz -> MZV
+    assert 34.0 <= rep.modal_fea.shaper_y.effective_freq_hz <= 38.0
+    assert rep.modal_fea.shaper_graph_y.recommended_shaper == "MZV"
+
+    # Belts A/B similarity ~95-98% with paired alpha (~37), gamma (~49-50), beta (~126-129)
+    st = rep.shaketune_diagnostics
+    assert st is not None
+    cb = st["compare_belts"]
+    assert 94.0 <= cb["similarity_pct"] <= 98.5
+    p_by_lbl = {p["label"]: p for p in cb["paired_peaks"]}
+    assert set(p_by_lbl.keys()) == {"alpha", "gamma", "beta"}
+    assert 34.0 <= p_by_lbl["alpha"]["freq_a_hz"] <= 39.0
+    assert 46.0 <= p_by_lbl["gamma"]["freq_a_hz"] <= 51.0
+    assert 122.0 <= p_by_lbl["beta"]["freq_a_hz"] <= 132.0
+
+    # AXES_MAP motion noise ~800-950 mm/s^2 with x_beam rubbing vs clean ~20-40 mm/s^2 when off
+    am = st["axes_map"]
+    assert am["motion_noise_status"] == "too_high"
+    assert 800.0 <= am["motion_noise_mm_s2"] <= 950.0
+    assert 15.0 <= am["stationary_noise_xyz_mm_s2"][0] <= 25.0
+
+    spec_clean = spec.model_copy(deep=True)
+    spec_clean.toolhead.umbilical_rubbing = "none"
+    rep_clean = evaluate_printer(spec_clean, include_advanced_analysis=False, part_fields=False)
+    am_clean = rep_clean.shaketune_diagnostics["axes_map"]
+    assert am_clean["motion_noise_status"] == "fine"
+    assert 20.0 <= am_clean["motion_noise_mm_s2"] <= 40.0
+
+    # JSON serialization round-trip of full report payload
+    payload = rep.to_dict(include_toolpath_segments=False)
+    assert "shaketune_diagnostics" in payload
+    json.dumps(payload)
+
+
+def test_catalog_payload_exposes_boards_umbilicals_and_issues() -> None:
+    """API/WASM catalog exposes toolhead boards, mount types, probes, ADXL sources, umbilicals, and issues."""
+    cat = build_catalog_payload()
+    assert len(cat["toolhead_boards"]) == 10
+    assert len(cat["toolhead_board_mount_types"]) == 5
+    assert len(cat["toolhead_board_mount_styles"]) == 4
+    assert len(cat["accelerometer_sources"]) == 7
+    assert len(cat["probe_mounts"]) >= 6
+    assert len(cat["z_probes"]) == 9
+    assert len(cat["umbilical_types"]) == 8
+    assert len(cat["umbilical_supports"]) == 8
+    assert len(cat["umbilical_rubbing_modes"]) == 4
+    assert len(cat["machine_issue_definitions"]) == len(MACHINE_ISSUE_DEFINITIONS) == 7
+
+
+def test_formbot_v02_mount_inertia_relief_monotonic_no_cliff() -> None:
+    """Cantilevered Voron 0.2 bed-foot hybridization must not create mount-residue cliffs."""
+    base = PrinterSpec.from_yaml(EXAMPLES_DIR / "formbot_voron_v02_120.yaml")
+    rep_base = evaluate_printer(base, include_advanced_analysis=False, part_fields=False)
+
+    # Upgrading MGN7H Z0 -> Z1 must stiffen X monotonically (previously crashed -23 Hz via negative bed residue)
+    s_z1 = base.model_copy(deep=True)
+    s_z1.gantry.rail_preload = "Z1"
+    rep_z1 = evaluate_printer(s_z1, include_advanced_analysis=False, part_fields=False)
+    assert rep_z1.modal_fea.shaper_x.effective_freq_hz > rep_base.modal_fea.shaper_x.effective_freq_hz
+
+    # Anti-vibration pads must stay physical (no phantom +300% c_dyn blowup from unpaired sway/bed pair)
+    s_av = base.model_copy(deep=True)
+    s_av.frame.feet_type = "anti_vib_pads"
+    rep_av = evaluate_printer(s_av, include_advanced_analysis=False, part_fields=False)
+    assert rep_av.modal_fea.shaper_x.effective_freq_hz > 85.0
+
+    # Small board mass perturbation (5 g -> 12 g) must vary smoothly (no 9.5 g binary cliff)
+    s_12g = base.model_copy(deep=True)
+    s_12g.toolhead.toolhead_board.mass_g = 12.0
+    rep_12g = evaluate_printer(s_12g, include_advanced_analysis=False, part_fields=False)
+    assert abs(
+        rep_12g.modal_fea.shaper_x.effective_freq_hz - rep_base.modal_fea.shaper_x.effective_freq_hz
+    ) < 5.0
+
+
+def test_formbot_v02_front_cowl_s2dw_vs_nozzle_roll_split() -> None:
+    """Front-cowl S2DW on single MGN7H Z0 splits X via cowl+rail yaw while leaving Y clean."""
+    base = PrinterSpec.from_yaml(EXAMPLES_DIR / "formbot_voron_v02_120.yaml")
+    rep_noz = evaluate_printer(base, include_advanced_analysis=False, part_fields=False)
+
+    front = base.model_copy(deep=True)
+    front.toolhead.toolhead_board = ToolheadBoardSpec(
+        preset_id="ebb36",
+        name="BTT S2DW (Front Dragon Burner Cowl)",
+        mass_g=5.0,
+        cog_offset_mm=(0.0, -52.0, -12.0),
+        sensor_offset_mm=(0.0, -52.0, -12.0),
+        mount_style="flexible_clip",
+        mount_stiffness_n_per_mm=28.0,
+    )
+    rep_front = evaluate_printer(front, include_advanced_analysis=False, part_fields=False)
+
+    sub_front = compute_toolhead_board_substructure(front)
+    assert sub_front["pcb_artifact_detected"] is True
+    assert sub_front["board_resonance_hz"] is not None
+    assert 55.0 <= sub_front["board_resonance_hz"] <= 75.0
+    assert sub_front["y_modes"] == []
+
+    mzv_x_noz = next(c.freq_hz for c in rep_noz.modal_fea.shaper_graph_x.candidates if c.name == "MZV")
+    mzv_x_front = next(c.freq_hz for c in rep_front.modal_fea.shaper_graph_x.candidates if c.name == "MZV")
+    mzv_y_noz = next(c.freq_hz for c in rep_noz.modal_fea.shaper_graph_y.candidates if c.name == "MZV")
+    mzv_y_front = next(c.freq_hz for c in rep_front.modal_fea.shaper_graph_y.candidates if c.name == "MZV")
+
+    # X drops substantially on front cowl mount and pushes shaper off MZV; Y stays clean (~90 Hz)
+    assert mzv_x_front < mzv_x_noz - 15.0
+    assert rep_front.modal_fea.shaper_graph_x.recommended_shaper != "MZV"
+    assert abs(mzv_y_front - mzv_y_noz) < 2.0
+
+    # Upgrading single rail from MGN7H Z0 -> MGN12H Z1 stiffens the yaw lever and suppresses the X split
+    front_mgn12 = front.model_copy(deep=True)
+    front_mgn12.gantry.x_rail_profile = "mgn12_rail"
+    front_mgn12.gantry.rail_preload = "Z1"
+    sub_mgn12 = compute_toolhead_board_substructure(front_mgn12)
+    assert sub_mgn12["x_modes"][0][1] < sub_front["x_modes"][0][1]
+    assert sub_mgn12["board_resonance_hz"] > sub_front["board_resonance_hz"]
+
+
+def test_carto_and_beacon_probes_mounts_and_adxl_source_selection() -> None:
+    """Cartographer3D & Beacon RevH load real mount datums/masses and eliminate rear PCB whip as ADXL source."""
+    from printsim.geometry._builder_toolhead import resolve_probe_and_board_mounts
+    from printsim.schema import PROBE_MOUNT_CATALOG, Z_PROBE_CATALOG
+
+    base = PrinterSpec.from_yaml(EXAMPLES_DIR / "corexy_voron_style.yaml")
+
+    # All 5 concrete eddy-probe variants resolve baked asset manifests and real mount offsets
+    for pid, expected_family, expected_src in (
+        ("cartographer_v3", "cartographer", "probe_carto"),
+        ("cartographer_flat", "cartographer", "probe_carto"),
+        ("cartographer_low_profile", "cartographer", "probe_carto"),
+        ("beacon_revh", "beacon", "probe_beacon"),
+        ("beacon_low_profile", "beacon", "probe_beacon"),
+    ):
+        assert pid in Z_PROBE_CATALOG
+        s = base.model_copy(deep=True)
+        s.toolhead.z_probe_type = pid  # type: ignore[assignment]
+        assert s.toolhead.resolved_accelerometer_source == expected_src
+        pb = resolve_probe_and_board_mounts(s)
+        pr = pb["probe"]
+        assert pr["is_eddy_variant"] is True
+        assert pr["probe_family"] == expected_family
+        assert pr["compatible"] is True
+        assert pr["probe_asset_id"] is not None
+        assert pr["probe_visual_glb_url"] is not None
+        assert pr["mount_asset_id"] == "probe_mount_stealthburner"
+        assert pr["y_offset_from_nozzle_mm"] == pytest.approx(24.1)
+        assert pr["probe_mass_g"] > 0.0
+        assert pr["mount_mass_g"] == pytest.approx(8.5)
+        # ADXL sits near the nozzle height (within ~8 mm of nozzle Z, not tall up at CW2 +38 mm)
+        assert abs(pr["adxl_rel_nozzle_mm"][2]) < 10.0
+
+    # Beacon RevH (3.3 g) is lighter than Cartographer v3 Standard (5.5 g)
+    s_beacon = base.model_copy(deep=True)
+    s_beacon.toolhead.z_probe_type = "beacon_revh"
+    s_carto = base.model_copy(deep=True)
+    s_carto.toolhead.z_probe_type = "cartographer_v3"
+    assert resolve_probe_and_board_mounts(s_beacon)["probe"]["probe_mass_g"] < (
+        resolve_probe_and_board_mounts(s_carto)["probe"]["probe_mass_g"]
+    )
+
+    # All 6 baked toolhead probe mounts present with distinct real Y offsets from nozzle
+    for th_id, exp_y in (
+        ("stealthburner", 24.1),
+        ("xol_compact", 22.5),
+        ("a4t_beacon", 22.0),
+        ("dragon_burner", 27.5),
+        ("archetype_cpap", 23.5),
+        ("anthead", 21.0),
+    ):
+        assert PROBE_MOUNT_CATALOG[th_id]["y_offset_from_nozzle_mm"] == pytest.approx(exp_y)
+
+    # Selecting probe_beacon / probe_carto as ADXL source on a Nitehawk-SB + Tap build
+    # keeps the rear board mass on the toolhead while eliminating the ~126 Hz PCB standoff whip!
+    spec_board_adxl = _load_voron_350_tap_raynard()
+    spec_board_adxl.toolhead.umbilical_rubbing = "none"
+    rep_board = evaluate_printer(spec_board_adxl, include_advanced_analysis=False, part_fields=False)
+    assert rep_board.shaketune_diagnostics["sensor_vs_nozzle"]["pcb_artifact_detected"] is True
+    assert rep_board.modal_fea.shaper_graph_x.recommended_shaper == "3HUMP_EI"
+
+    spec_beacon_adxl = spec_board_adxl.model_copy(deep=True)
+    spec_beacon_adxl.toolhead.accelerometer_source = "probe_beacon"
+    rep_beacon = evaluate_printer(spec_beacon_adxl, include_advanced_analysis=False, part_fields=False)
+    st_b = rep_beacon.shaketune_diagnostics
+    assert st_b["sensor_vs_nozzle"]["accelerometer_source"] == "probe_beacon"
+    assert st_b["sensor_vs_nozzle"]["pcb_artifact_detected"] is False
+    assert st_b["sensor_vs_nozzle"]["sensor_resonance_hz"] > 300.0
+    assert rep_beacon.modal_fea.shaper_graph_x.recommended_shaper == "MZV"
+    assert st_b["axes_map"]["stationary_noise_xyz_mm_s2"][0] < rep_board.shaketune_diagnostics["axes_map"]["stationary_noise_xyz_mm_s2"][0]
+
+    # Validate adxl_source YAML/dict alias + x_carriage & bed accelerometer sources
+    raw_d = base.model_dump(mode="python")
+    raw_d["toolhead"]["adxl_source"] = "probe_carto"
+    spec_alias = PrinterSpec.model_validate(raw_d)
+    assert spec_alias.toolhead.accelerometer_source == "probe_carto"
+    assert spec_alias.toolhead.resolved_accelerometer_source == "probe_carto"
+
+    for src_opt in ("nozzle", "x_carriage", "bed"):
+        s_opt = base.model_copy(deep=True)
+        s_opt.toolhead.accelerometer_source = src_opt  # type: ignore[assignment]
+        rep_opt = evaluate_printer(s_opt, include_advanced_analysis=False, part_fields=False)
+        assert rep_opt.modal_fea.shaper_x.effective_freq_hz > 0.0
+        assert rep_opt.shaketune_diagnostics["sensor_vs_nozzle"]["accelerometer_source"] == src_opt
+
+
+def test_toolhead_board_mount_types_stiffness_and_compatibility() -> None:
+    """Physical board mount types differentiate stiffness, mass, thermal stability, and compatibility."""
+    from printsim.geometry._builder_toolhead import resolve_probe_and_board_mounts
+
+    base = PrinterSpec.from_yaml(EXAMPLES_DIR / "corexy_voron_style.yaml")
+    base.frame.chamber_temp_c = 65.0
+    base.toolhead.preset_id = "xol_compact"
+    base.toolhead.cog_offset_mm = (0.0, -36.0, 10.0)
+    base.toolhead.nozzle_offset_mm = (0.0, -47.0, -49.5)
+
+    # Compare top_bracket < rear_nema14_standoff < cnc_mount for EBB36 on XOL at 65 C
+    subs = {}
+    masses = {}
+    for mt in ("top_bracket", "rear_nema14_standoff", "cnc_mount"):
+        s = base.model_copy(deep=True)
+        s.toolhead.toolhead_board = ToolheadBoardSpec(preset_id="ebb36", mount_type=mt)
+        subs[mt] = compute_toolhead_board_substructure(s)
+        masses[mt] = build_assembly(s).toolhead_moving_mass_kg * 1000.0
+
+    assert subs["top_bracket"]["effective_mount_stiffness_n_per_mm"] < (
+        subs["rear_nema14_standoff"]["effective_mount_stiffness_n_per_mm"]
+    ) < subs["cnc_mount"]["effective_mount_stiffness_n_per_mm"]
+    assert subs["cnc_mount"]["sensor_resonance_hz"] > 220.0
+    assert subs["cnc_mount"]["pcb_artifact_detected"] is False
+    # CNC billet mount adds 14 g vs 7.2 g printed NEMA14 standoff
+    assert masses["cnc_mount"] > masses["rear_nema14_standoff"]
+
+    # Compatibility checks: EBB36 + rear_nema14_standoff on XOL is compatible; SB internal mount on XOL warns
+    s_ok = base.model_copy(deep=True)
+    s_ok.toolhead.toolhead_board = ToolheadBoardSpec(preset_id="ebb36", mount_type="rear_nema14_standoff")
+    bm_ok = resolve_probe_and_board_mounts(s_ok)["board_mount"]
+    assert bm_ok["compatible"] is True
+    assert bm_ok["mount_asset_id"] == "board_mount_nema14_36"
+    assert bm_ok["board_asset_id"] == "btt_ebb36_v1_2"
+    assert bm_ok["mount_visual_glb_url"] == "/api/assets/hardware/mounts/board_mount_nema14_36/visual.glb"
+
+    s_bad = base.model_copy(deep=True)
+    s_bad.toolhead.toolhead_board = ToolheadBoardSpec(preset_id="ebb36", mount_type="sb_cowl_internal")
+    bm_bad = resolve_probe_and_board_mounts(s_bad)["board_mount"]
+    assert bm_bad["compatible"] is False
+    assert len(bm_bad["compatibility_warnings"]) >= 1
+
+    # Fly SHT36 v3 validates and resolves baked CAD asset
+    s_fly = base.model_copy(deep=True)
+    s_fly.toolhead.toolhead_board = ToolheadBoardSpec(preset_id="fly_sht36_v3", mount_type="rear_nema14_standoff")
+    bm_fly = resolve_probe_and_board_mounts(s_fly)["board_mount"]
+    assert bm_fly["compatible"] is True
+    assert bm_fly["board_asset_id"] == "mellow_fly_sht36_v3"
+
+
+def test_umbilical_3d_routing_sheath_stiffness_and_clearance_detection() -> None:
+    """Umbilical 3D catenary/elastica path reflects real anchors, sheath EI lift, and geometric clearances."""
+    base = PrinterSpec.from_yaml(EXAMPLES_DIR / "corexy_voron_style.yaml")
+    base.toolhead.toolhead_board = ToolheadBoardSpec(preset_id="nitehawk_36", mount_type="rear_nema14_standoff")
+    base.toolhead.umbilical_type = "can_umbilical"
+
+    # Unsupported silicone CAN loop sags lower than nitinol_wire & piano_wire supported arches
+    s_unsup = base.model_copy(deep=True)
+    s_unsup.toolhead.umbilical_support = "none"
+    s_niti = base.model_copy(deep=True)
+    s_niti.toolhead.umbilical_support = "nitinol_wire"
+    s_piano = base.model_copy(deep=True)
+    s_piano.toolhead.umbilical_support = "piano_wire"
+
+    u_unsup = build_assembly(s_unsup).to_geometry_dict()["umbilical"]
+    u_niti = build_assembly(s_niti).to_geometry_dict()["umbilical"]
+    u_piano = build_assembly(s_piano).to_geometry_dict()["umbilical"]
+
+    assert u_unsup["active"] is True
+    assert len(u_unsup["path_points_mm"]) >= 15
+    assert u_unsup["anchors_mm"] is not None
+    assert u_unsup["sheath_ei_nm2"] < u_niti["sheath_ei_nm2"] < u_piano["sheath_ei_nm2"]
+    assert u_unsup["apex_z_mm"] < u_niti["apex_z_mm"] < u_piano["apex_z_mm"]
+    assert u_unsup["clearances_mm"]["x_beam"] <= u_niti["clearances_mm"]["x_beam"]
+
+    # Low exit offset with unsupported flexible loop detects geometric X-beam rubbing risk
+    s_droop = s_unsup.model_copy(deep=True)
+    s_droop.toolhead.umbilical_attach_offset_mm = (0.0, -16.0, 2.0)
+    u_droop = build_assembly(s_droop).to_geometry_dict()["umbilical"]
+    assert u_droop["clearances_mm"]["x_beam"] < 2.0
+    assert u_droop["detected_rubbing_mode"] in ("x_beam", "gantry_belt")
+    assert len(u_droop["contact_warnings"]) >= 1
+
+    # Cable chain follows constrained drag-chain routing with zero aerial X-beam droop
+    s_chain = base.model_copy(deep=True)
+    s_chain.toolhead.umbilical_type = "cable_chain"
+    u_chain = build_assembly(s_chain).to_geometry_dict()["umbilical"]
+    assert u_chain["sheath_kind"] == "drag_chain"
+    assert u_chain["clearances_mm"]["x_beam"] >= 20.0
+
+    # evaluate_printer exposes umbilical_routing, probe_mount, and board_mount in JSON-serializable report
+    rep = evaluate_printer(s_niti, include_advanced_analysis=False, part_fields=False)
+    payload = rep.to_dict(include_toolpath_segments=False)
+    assert "umbilical_routing" in payload["shaketune_diagnostics"]
+    assert "probe_mount" in payload["geometry"]
+    assert "board_mount" in payload["geometry"]
+    assert "accelerometer_source" in payload["geometry"]
+    json.dumps(payload)
+
+
+def test_fastapi_and_wasm_catalog_parity_and_new_asset_routes() -> None:
+    """FastAPI and Pyodide WASM expose identical probe/board/mount/ADXL catalogs and serve new GLBs."""
+    from fastapi.testclient import TestClient
+    from printsim.api.server import create_app
+
+    client = TestClient(create_app())
+    r_cat = client.get("/api/catalog")
+    assert r_cat.status_code == 200
+    api_cat = r_cat.json()
+    wasm_cat = build_catalog_payload()
+
+    for key in (
+        "z_probes",
+        "probe_mounts",
+        "toolhead_boards",
+        "toolhead_board_mount_types",
+        "toolhead_board_mount_styles",
+        "accelerometer_sources",
+        "umbilical_types",
+        "umbilical_supports",
+    ):
+        assert key in api_cat and key in wasm_cat
+        assert len(api_cat[key]) == len(wasm_cat[key])
+
+    # New baked hardware categories are served cleanly by FastAPI
+    for url in (
+        "/api/assets/hardware/probes/beacon_revh_normal/visual.glb",
+        "/api/assets/hardware/probes/cartographer_v3_standard/visual.glb",
+        "/api/assets/hardware/toolhead_boards/btt_ebb36_v1_2/visual.glb",
+        "/api/assets/hardware/mounts/board_mount_nema14_36/visual.glb",
+        "/api/assets/hardware/mounts/probe_mount_stealthburner/visual.glb",
+    ):
+        resp = client.get(url)
+        assert resp.status_code == 200, url
+        assert len(resp.content) > 1000
+
+
+def test_toolhead_board_and_eddy_probe_3d_fea_monotonic() -> None:
+    """Toolhead boards and Cartographer/Beacon probes solve 3D FEA stress, flex, and modal response."""
+    base = PrinterSpec.model_validate(
+        {
+            "name": "Board + Carto FEA Check",
+            "toolhead": {
+                "preset_id": "a4t_beacon",
+                "z_probe_type": "cartographer_v3",
+                "toolhead_board": {
+                    "preset_id": "ebb36",
+                    "mount_type": "rear_nema14_standoff",
+                    "mount_style": "printed_standoffs",
+                },
+                "umbilical_type": "can_umbilical",
+                "umbilical_support": "pug",
+            },
+        }
+    )
+    loose = base.model_copy(
+        update={
+            "issues": base.issues.model_copy(update={"loose_toolhead_board": 0.8}),
+        }
+    )
+
+    rep_rigid = evaluate_printer(base, include_advanced_analysis=False, part_fields=False)
+    rep_loose = evaluate_printer(loose, include_advanced_analysis=False, part_fields=False)
+
+    acc_r = rep_rigid.toolhead_accessories_fea
+    acc_l = rep_loose.toolhead_accessories_fea
+    assert acc_r is not None and acc_l is not None
+
+    # Board 3D FEA: loose mount lowers fundamental frequency and increases static flex monotonically
+    bf_r = acc_r["toolhead_board"]
+    bf_l = acc_l["toolhead_board"]
+    assert bf_r["active"] is True and bf_l["active"] is True
+    assert bf_r["peak_stress_mpa"] > 0.0
+    assert bf_r["safety_factor"] > 1.0
+    assert bf_l["fundamental_freq_hz"] < bf_r["fundamental_freq_hz"]
+    assert bf_l["static_rel_body_um"] > bf_r["static_rel_body_um"]
+    assert len(bf_r["modal_body_disp"]) == len(rep_rigid.modal_fea.modes)
+
+    # Cartographer v3 eddy-probe 3D FEA: finite stress, coil Z-error, and per-mode vectors
+    pf_r = acc_r["eddy_probe"]
+    assert pf_r["active"] is True
+    assert pf_r["fundamental_freq_hz"] > 40.0
+    assert pf_r["peak_stress_mpa"] > 0.0
+    assert pf_r["static_tip_z_error_um"] >= 0.0
+    assert len(pf_r["modal_body_disp"]) == len(rep_rigid.modal_fea.modes)
+
+    # Umbilical 3D beam FEA: nodal deflections, segment stress, reaction force, whip modes
+    uf_r = acc_r["umbilical"]
+    assert uf_r["active"] is True
+    assert uf_r["n_nodes"] >= 9
+    assert uf_r["peak_stress_mpa"] > 0.0
+    assert uf_r["toolhead_reaction_force_n"] > 0.0
+    assert uf_r["fundamental_whip_hz"] is not None and uf_r["fundamental_whip_hz"] > 0.5
+    assert len(uf_r["modal_path_vectors"]) == len(rep_rigid.modal_fea.modes)
+
+
+def test_per_toolhead_umbilical_connections_and_cpap_hose_3d_fea() -> None:
+    """Different toolheads resolve distinct umbilical connectors and CPAP toolheads get 3D CPAP hose FEA."""
+    sb = PrinterSpec.model_validate(
+        {
+            "name": "StealthBurner PG7 Check",
+            "toolhead": {
+                "preset_id": "stealthburner",
+                "umbilical_type": "can_umbilical",
+                "umbilical_support": "pg7_gland",
+                "cpap_blower_id": "none",
+            },
+        }
+    )
+    arch = PrinterSpec.model_validate(
+        {
+            "name": "Archetype CPAP Check",
+            "toolhead": {
+                "preset_id": "archetype_cpap",
+                "z_probe_type": "beacon_revh",
+                "cpap_blower_id": "ws7040_24v",
+                "cpap_hose_id_mm": 19.0,
+                "umbilical_type": "can_umbilical",
+                "umbilical_support": "pug",
+            },
+        }
+    )
+
+    rep_sb = evaluate_printer(sb, include_advanced_analysis=False, part_fields=False)
+    rep_arch = evaluate_printer(arch, include_advanced_analysis=False, part_fields=False)
+
+    g_sb = rep_sb.assembly.to_geometry_dict()
+    g_arch = rep_arch.assembly.to_geometry_dict()
+
+    # StealthBurner uses CW2 PG7 rear gland and has NO CPAP hose
+    assert g_sb["umbilical"]["connection_style"] == "cw2_pg7_rear"
+    assert g_sb["cpap_hose"]["active"] is False
+    assert rep_sb.toolhead_accessories_fea["cpap_hose"]["active"] is False
+
+    # Archetype CPAP has active 19 mm corrugated CPAP hose + co-routed umbilical with tie clips + Beacon FEA
+    assert g_arch["cpap_hose"]["active"] is True
+    assert g_arch["cpap_hose"]["hose_id_mm"] == 19.0
+    assert g_arch["cpap_hose"]["outer_diameter_mm"] > 22.0
+    assert len(g_arch["cpap_hose"]["path_points_mm"]) >= 15
+    assert g_arch["umbilical"]["connection_style"] == "cpap_corouted_clip"
+    assert g_arch["umbilical"]["corouted_with_cpap"] is True
+    assert len(g_arch["umbilical"]["clip_points_mm"]) == 4
+
+    cpap_fea = rep_arch.toolhead_accessories_fea["cpap_hose"]
+    assert cpap_fea["active"] is True
+    assert cpap_fea["peak_stress_mpa"] > 0.0
+    assert cpap_fea["toolhead_reaction_force_n"] > 0.0
+    assert cpap_fea["fundamental_whip_hz"] is not None and cpap_fea["fundamental_whip_hz"] > 1.0
+    assert len(cpap_fea["modal_path_vectors"]) == len(rep_arch.modal_fea.modes)
+    assert rep_arch.toolhead_accessories_fea["eddy_probe"]["active"] is True
+
+
+def test_extruder_stepper_rear_face_locks_toolhead_board_and_umbilical() -> None:
+    """Baked extruders with NEMA14 steppers seat on toolheads and anchor rear-motor boards & umbilical."""
+    from fastapi.testclient import TestClient
+    from printsim.api.server import create_app
+
+    client = TestClient(create_app())
+    for ext_id in (
+        "sherpa_mini",
+        "sherpa_micro",
+        "orbiter_v2",
+        "galileo_2_g2sa",
+        "vz_hextrudort_cnc",
+        "lgx_lite_v2",
+    ):
+        r = client.get(f"/api/assets/hardware/extruders/{ext_id}/visual.glb")
+        assert r.status_code == 200, ext_id
+        assert len(r.content) > 5000
+
+    # A4T (chassis-only GLB) + Sherpa Mini + EBB36 rear_nema14_standoff: board mount locks onto stepper rear face
+    s_mini = PrinterSpec.model_validate(
+        {
+            "name": "A4T Sherpa Mini + EBB36",
+            "toolhead": {
+                "preset_id": "a4t_beacon",
+                "extruder": {"preset_id": "sherpa_mini", "type": "direct_drive"},
+                "toolhead_board": {
+                    "preset_id": "ebb36",
+                    "mount_type": "rear_nema14_standoff",
+                    "mount_style": "printed_standoffs",
+                },
+                "umbilical_type": "can_umbilical",
+                "umbilical_support": "pug",
+            },
+        }
+    )
+    # Swap to Sherpa Micro (shorter 17 mm pancake motor) -> board & umbilical shift forward with the motor
+    s_micro = PrinterSpec.model_validate(
+        {
+            "name": "A4T Sherpa Micro + EBB36",
+            "toolhead": {
+                "preset_id": "a4t_beacon",
+                "extruder": {"preset_id": "sherpa_micro", "type": "direct_drive"},
+                "toolhead_board": {
+                    "preset_id": "ebb36",
+                    "mount_type": "rear_nema14_standoff",
+                    "mount_style": "printed_standoffs",
+                },
+                "umbilical_type": "can_umbilical",
+                "umbilical_support": "pug",
+            },
+        }
+    )
+    rep_mini = evaluate_printer(s_mini, include_advanced_analysis=False, part_fields=False)
+    rep_micro = evaluate_printer(s_micro, include_advanced_analysis=False, part_fields=False)
+    g_mini = rep_mini.assembly.to_geometry_dict()
+    g_micro = rep_micro.assembly.to_geometry_dict()
+
+    assert g_mini["extruder"]["active"] is True
+    assert g_mini["extruder"]["visual_glb_url"].endswith("/extruders/sherpa_mini/visual.glb")
+    assert g_mini["board_mount"]["mount_base_offset_mm"] == g_mini["extruder"]["stepper_rear_face_offset_mm"]
+    assert g_micro["extruder"]["visual_glb_url"].endswith("/extruders/sherpa_micro/visual.glb")
+    assert g_micro["board_mount"]["mount_base_offset_mm"] == g_micro["extruder"]["stepper_rear_face_offset_mm"]
+    # 17 mm pancake stepper rear face sits further forward (-Y) than 20 mm pancake
+    assert g_micro["board_mount"]["mount_base_offset_mm"][1] < g_mini["board_mount"]["mount_base_offset_mm"][1]
+
+    # Integrated-extruder toolhead (XOL) does not double-render an external GLB on auto/default
+    s_xol = PrinterSpec.model_validate(
+        {
+            "name": "XOL Integrated Extruder Check",
+            "toolhead": {"preset_id": "xol_compact"},
+        }
+    )
+    g_xol = evaluate_printer(s_xol, include_advanced_analysis=False, part_fields=False).assembly.to_geometry_dict()
+    assert g_xol["extruder"]["has_integrated_extruder_mesh"] is True
+    assert g_xol["extruder"]["visual_glb_url"] is None
+    assert g_xol["extruder"]["stepper_rear_face_offset_mm"] is not None
+
+
+def test_generic_36_and_42_boards_printed_vs_metal_standoffs_fea() -> None:
+    """Generic 36 mm (2-post) and 42 mm (4-post) boards resolve printed vs metal standoff GLBs & 3D FEA."""
+    s_36_printed = PrinterSpec.model_validate(
+        {
+            "name": "36mm Printed Standoffs",
+            "toolhead": {
+                "preset_id": "a4t_beacon",
+                "toolhead_board": {
+                    "preset_id": "board_36",
+                    "mount_type": "rear_nema14_standoff",
+                    "mount_style": "printed_standoffs",
+                },
+            },
+        }
+    )
+    s_36_metal = PrinterSpec.model_validate(
+        {
+            "name": "36mm Metal Standoffs",
+            "toolhead": {
+                "preset_id": "a4t_beacon",
+                "toolhead_board": {
+                    "preset_id": "board_36",
+                    "mount_type": "rear_nema14_standoff",
+                    "mount_style": "rigid_cnc",
+                },
+            },
+        }
+    )
+    s_42_metal = PrinterSpec.model_validate(
+        {
+            "name": "42mm Metal Standoffs",
+            "toolhead": {
+                "preset_id": "a4t_beacon",
+                "toolhead_board": {
+                    "preset_id": "board_42",
+                    "mount_type": "rear_nema17_standoff",
+                    "mount_style": "rigid_cnc",
+                },
+            },
+        }
+    )
+
+    r_36p = evaluate_printer(s_36_printed, include_advanced_analysis=False, part_fields=False)
+    r_36m = evaluate_printer(s_36_metal, include_advanced_analysis=False, part_fields=False)
+    r_42m = evaluate_printer(s_42_metal, include_advanced_analysis=False, part_fields=False)
+
+    g_36p = r_36p.assembly.to_geometry_dict()
+    g_36m = r_36m.assembly.to_geometry_dict()
+    g_42m = r_42m.assembly.to_geometry_dict()
+
+    assert g_36p["board_mount"]["board_visual_glb_url"].endswith("/toolhead_boards/generic_board_36/visual.glb")
+    assert g_36p["board_mount"]["mount_visual_glb_url"].endswith("/mounts/standoff_36_printed/visual.glb")
+    assert g_36m["board_mount"]["mount_visual_glb_url"].endswith("/mounts/standoff_36_metal/visual.glb")
+    assert g_42m["board_mount"]["board_visual_glb_url"].endswith("/toolhead_boards/generic_board_42/visual.glb")
+    assert g_42m["board_mount"]["mount_visual_glb_url"].endswith("/mounts/standoff_42_metal/visual.glb")
+
+    f_36p = r_36p.toolhead_accessories_fea["toolhead_board"]
+    f_36m = r_36m.toolhead_accessories_fea["toolhead_board"]
+    f_42m = r_42m.toolhead_accessories_fea["toolhead_board"]
+
+    assert f_36p["standoff_count"] == 2 and f_36p["standoff_material"] == "printed"
+    assert f_36m["standoff_count"] == 2 and f_36m["standoff_material"] == "metal"
+    assert f_42m["standoff_count"] == 4 and f_42m["standoff_material"] == "metal"
+    # Metal hex standoffs are much stiffer and higher-frequency than printed ABS/ASA standoffs
+    assert f_36m["fundamental_freq_hz"] > f_36p["fundamental_freq_hz"] * 1.8
+    assert f_36m["static_rel_body_um"] < f_36p["static_rel_body_um"]
+    # 4-post 42 mm standoffs have higher lateral stiffness than 2-post 36 mm standoffs
+    assert f_42m["mount_stiffness_n_per_mm"] > f_36m["mount_stiffness_n_per_mm"]
+
+
+def test_umbilical_overhead_suspension_retractor_bungee_and_flex_boom_fea() -> None:
+    """Keychain badge retractor, bungee cord, and flex boom lift the arch and suppress FEA whip/droop."""
+    s_none = PrinterSpec.model_validate(
+        {
+            "name": "Unsupported Umbilical",
+            "toolhead": {
+                "preset_id": "xol_compact",
+                "umbilical_type": "can_umbilical",
+                "umbilical_support": "none",
+            },
+        }
+    )
+    s_ret = s_none.model_copy(deep=True)
+    s_ret.toolhead.umbilical_support = "badge_retractor"
+    s_bun = s_none.model_copy(deep=True)
+    s_bun.toolhead.umbilical_support = "bungee_cord"
+    s_boom = s_none.model_copy(deep=True)
+    s_boom.toolhead.umbilical_support = "flex_boom"
+
+    r_none = evaluate_printer(s_none, include_advanced_analysis=False, part_fields=False)
+    r_ret = evaluate_printer(s_ret, include_advanced_analysis=False, part_fields=False)
+    r_bun = evaluate_printer(s_bun, include_advanced_analysis=False, part_fields=False)
+    r_boom = evaluate_printer(s_boom, include_advanced_analysis=False, part_fields=False)
+
+    u_none = r_none.toolhead_accessories_fea["umbilical"]
+    for rep, kind in ((r_ret, "badge_retractor"), (r_bun, "bungee_cord"), (r_boom, "flex_boom")):
+        g_umb = rep.assembly.to_geometry_dict()["umbilical"]
+        susp = g_umb["suspension"]
+        assert susp is not None and susp["active"] is True
+        assert susp["kind"] == kind
+        assert susp["cord_length_mm"] > 10.0
+        u_fea = rep.toolhead_accessories_fea["umbilical"]
+        assert u_fea["suspension_active"] is True
+        assert u_fea["suspension_kind"] == kind
+        # Suspension raises fundamental whip frequency and reduces static deflection vs unsupported
+        assert u_fea["fundamental_whip_hz"] > u_none["fundamental_whip_hz"]
+        assert u_fea["max_deflection_mm"] < u_none["max_deflection_mm"]
+    assert len(r_boom.assembly.to_geometry_dict()["umbilical"]["suspension"]["boom_points_mm"]) == 9

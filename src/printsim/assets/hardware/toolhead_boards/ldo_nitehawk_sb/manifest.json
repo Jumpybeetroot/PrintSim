@@ -1,0 +1,143 @@
+{
+  "asset_id": "ldo_nitehawk_sb",
+  "category": "toolhead_boards",
+  "visual_glb": "visual.glb",
+  "has_superelement": false,
+  "visual_triangles": 4504,
+  "visual_bytes": 171884,
+  "name": "LDO Nitehawk-SB USB Toolboard (2-Piece StealthBurner)",
+  "printdb_id": "components/boards/ldo-nitehawk-sb",
+  "toolhead_board_catalog_id": "nitehawk_sb",
+  "mass_kg": 0.018,
+  "com_mm": [
+    0.0,
+    -0.8,
+    5.5
+  ],
+  "port0_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "port1_mm": [
+    8.5,
+    2.05,
+    18.0
+  ],
+  "ports": {
+    "mount": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "adxl_sensor": [
+      8.5,
+      2.05,
+      18.0
+    ],
+    "umbilical_exit": [
+      0.0,
+      5.2,
+      42.0
+    ]
+  },
+  "connectors": [
+    {
+      "name": "umbilical_usb_24v",
+      "type": "Micro-Fit 3.0",
+      "pos_mm": [
+        0.0,
+        5.2,
+        38.5
+      ]
+    },
+    {
+      "name": "usb_c",
+      "type": "USB-C",
+      "pos_mm": [
+        -16.0,
+        3.2,
+        34.0
+      ]
+    },
+    {
+      "name": "heater",
+      "type": "2-pin terminal",
+      "pos_mm": [
+        -8.0,
+        5.35,
+        -18.0
+      ]
+    },
+    {
+      "name": "thermistor",
+      "type": "JST-XH",
+      "pos_mm": [
+        9.0,
+        4.35,
+        -18.0
+      ]
+    },
+    {
+      "name": "fan0",
+      "type": "JST-XH",
+      "pos_mm": [
+        -10.0,
+        -13.0,
+        -14.0
+      ]
+    },
+    {
+      "name": "fan1",
+      "type": "JST-XH",
+      "pos_mm": [
+        10.0,
+        -13.0,
+        -14.0
+      ]
+    },
+    {
+      "name": "probe",
+      "type": "JST-XH",
+      "pos_mm": [
+        -12.0,
+        4.35,
+        25.0
+      ]
+    }
+  ],
+  "mounting_holes_mm": [
+    [
+      -17.0,
+      0.0,
+      -18.0
+    ],
+    [
+      17.0,
+      0.0,
+      -18.0
+    ],
+    [
+      -17.0,
+      0.0,
+      32.0
+    ],
+    [
+      17.0,
+      0.0,
+      32.0
+    ]
+  ],
+  "mount_pattern": "StealthBurner hartk 2-piece (M3 standoffs)",
+  "dimensions_mm": {
+    "width_x": 42.5,
+    "depth_y": 24.5,
+    "height_z": 68.5
+  },
+  "mcu": "RP2040",
+  "bus": "usb",
+  "onboard_driver": "TMC2209",
+  "onboard_accel": "ADXL345",
+  "source": "Parametric build123d model from MotorDynamicsLab/Nitehawk-SB & hartk 2-piece footprint",
+  "source_url": "https://github.com/MotorDynamicsLab/Nitehawk-SB"
+}

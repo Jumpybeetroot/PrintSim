@@ -1191,5 +1191,46 @@
       }
     ],
     "extra_bodies_source": "present in Sheet_metal_V2_6mm_0_FT.step and not in Sheet_metal_V2_6mm_0_FT.step (https://github.com/Monolith3D/Monolith_Gantry)"
-  }
+  },
+  "pulleys": [
+    {
+      "role": "drive",
+      "xyz_mm": [
+        -32.52,
+        -7.05,
+        -9.05
+      ],
+      "outer_r_mm": 6.1,
+      "pitch_r_mm": 6.366,
+      "contact": "toothed",
+      "plane": "lower",
+      "id": "drive_0"
+    },
+    {
+      "role": "idler",
+      "xyz_mm": [
+        -32.47,
+        -27.75,
+        9.05
+      ],
+      "outer_r_mm": 6.1,
+      "pitch_r_mm": 6.366,
+      "contact": "toothed",
+      "plane": "upper",
+      "id": "idler_1"
+    },
+    {
+      "role": "idler",
+      "xyz_mm": [
+        -46.53,
+        -14.48,
+        -4.99
+      ],
+      "outer_r_mm": 6.5,
+      "pitch_r_mm": 6.876,
+      "contact": "smooth",
+      "plane": "lower",
+      "id": "idler_2"
+    }
+  ]
 }

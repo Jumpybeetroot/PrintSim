@@ -145,11 +145,12 @@ KALICO_FEATURE_STATUS: dict[str, dict[str, object]] = {
         "built": True,
         "note": (
             "A measured grid of belt frequencies; the step generator scales smooth_flatness's "
-            "stretch term to the frequency where the toolhead is. This is what buys acceleration: "
-            "none without it, about 1.4-1.5x with a map good to +/-5% and about 2x at +/-3% on fine "
-            "detail in Kalico's simulator, less if a second resonance carries 30% or more of the "
-            "nozzle's motion. Tested as a small library built from the step generator sources, not "
-            "inside a live Klipper."
+            "stretch term to the frequency where the toolhead is. Reduces single-zero smooth_flatness's "
+            "frequency-spread error to the map residual (default +/-3%, removing its unmapped robustness "
+            "derate) and is what buys usable acceleration: none without it on a +/-12.3% bed, about "
+            "1.4-1.5x with a map good to +/-5% and about 2x at +/-3% on fine detail in Kalico's "
+            "simulator, less if a second resonance carries 30% or more of the nozzle's motion. Tested "
+            "as a small library built from the step generator sources, not inside a live Klipper."
         ),
     },
     "smoother_window_belt_periods": {

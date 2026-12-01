@@ -560,6 +560,11 @@ def test_belt_mismatch_zero_reproduces_the_numbers_before_it_reached_the_modal_s
     # (-1.1 %), ringing ratio X 0.437 -> 0.442 and Y 0.789 -> 0.797, max cross-coupling 21.37 -> 22.29 %
     # (16 grid cells +3.4 to +5.5 %), workspace frequencies -0.01 to -0.02 % (25 X and 3 Y cells). Mode
     # frequencies and belt dynamics are unchanged.
+    # Re-pinned 2026-12-01 after aligning AWD Belt A (upper) = Front-Right <-> Rear-Left and
+    # Belt B (lower) = Front-Left <-> Rear-Right with the real Monolith AWD CAD pulley Z-planes:
+    # mirrors the 5x5 workspace grid left-to-right and shifts bracket_freq_hz by -0.01% (1014.83 ->
+    # 1014.69 Hz X, 486.80 -> 486.76 Hz Y); effective frequencies, accels, modes, and belt dynamics
+    # are unchanged.
     expected = json.loads(BASELINE_ZERO_MISMATCH.read_text(encoding="utf-8"))
     assert _mismatch_snapshot(0.0) == expected
 
@@ -586,6 +591,153 @@ def test_large_deflection_shift_grows_with_acceleration() -> None:
     assert huge["branch_goes_slack"] and huge["shift"] < shifts[2]
 
 
+def test_anchor_is_invariant_to_selected_shaper_and_never_double_penalizes_foc_internal_ff() -> None:
+    # Goal 1: anchoring must stay pinned to the true stock auto baseline regardless of which
+    # input_shaper the user selected (smooth_flatness, smooth_flatness_zvd, etc.).
+    foc_auto = evaluate_printer(_monolith(kinematics__drive_type="foc_servo"), panel_mesh_n=2)
+    foc_flat_mapped = evaluate_printer(
+        _monolith(
+            kinematics__drive_type="foc_servo",
+            kinematics__input_shaper="smooth_flatness",
+            kinematics__foc_ff_source="host_table",
+            kinematics__belt_freq_map=True,
+        ),
+        panel_mesh_n=2,
+    )
+    foc_zvd_internal = evaluate_printer(
+        _monolith(
+            kinematics__drive_type="foc_servo",
+            kinematics__input_shaper="smooth_flatness_zvd",
+            kinematics__foc_ff_source="internal",
+        ),
+        panel_mesh_n=2,
+    )
+    for key in ("x", "y"):
+        base_kua = foc_auto.kalico_usable_accel[key]
+        flat_kua = foc_flat_mapped.kalico_usable_accel[key]
+        zvd_kua = foc_zvd_internal.kalico_usable_accel[key]
+        assert flat_kua["stock_shaper"] == base_kua["stock_shaper"]
+        assert flat_kua["stock_max_accel_mm_s2"] == base_kua["stock_max_accel_mm_s2"]
+        assert flat_kua["selected_shaper"] == "SMOOTH_FLATNESS"
+        assert flat_kua["usable_accel_expected_mm_s2"] > base_kua["stock_max_accel_mm_s2"]
+
+        # FOC + smooth_flatness_zvd + internal FF must apply 0.8x to stock auto baseline, NOT to ZVD's 0.66x
+        assert zvd_kua["stock_shaper"] == base_kua["stock_shaper"]
+        assert zvd_kua["stock_max_accel_mm_s2"] == base_kua["stock_max_accel_mm_s2"]
+        assert zvd_kua["selected_shaper"] == "SMOOTH_FLATNESS_ZVD"
+        assert zvd_kua["selected_max_accel_mm_s2"] < zvd_kua["stock_max_accel_mm_s2"]
+        assert zvd_kua["usable_accel_expected_mm_s2"] == pytest.approx(
+            round(base_kua["stock_max_accel_mm_s2"] * FOC_INTERNAL_FF_GAIN, 0), abs=1.0
+        )
+
+    # Same invariance under Kalico firmware auto baseline (KALICO_SMOOTH_MZV)
+    kal_auto = evaluate_printer(
+        _monolith(kinematics__shaper_firmware="kalico", kinematics__drive_type="foc_servo"),
+        panel_mesh_n=2,
+    )
+    kal_zvd = evaluate_printer(
+        _monolith(
+            kinematics__shaper_firmware="kalico",
+            kinematics__drive_type="foc_servo",
+            kinematics__input_shaper="smooth_flatness_zvd",
+            kinematics__foc_ff_source="internal",
+        ),
+        panel_mesh_n=2,
+    )
+    assert kal_auto.kalico_usable_accel["y"]["stock_shaper"] == "KALICO_SMOOTH_MZV"
+    assert kal_zvd.kalico_usable_accel["y"]["stock_shaper"] == "KALICO_SMOOTH_MZV"
+    assert kal_zvd.kalico_usable_accel["y"]["stock_max_accel_mm_s2"] == kal_auto.kalico_usable_accel["y"]["stock_max_accel_mm_s2"]
+    assert kal_zvd.kalico_usable_accel["y"]["selected_shaper"] == "SMOOTH_FLATNESS_ZVD"
+
+    # Synthetic unit-test graph without fit_inputs still refuses to anchor to a derated SMOOTH_FLATNESS
+    rec_flat, graph = _axis(recommended_shaper="SMOOTH_FLATNESS", max_accel_mm_s2=10000.0)
+    out_flat = ua.axis_usable_accel("y", rec_flat, graph, SETTINGS_3PCT)
+    assert out_flat["stock_shaper"] == "KALICO_SMOOTH_MZV"
+    assert out_flat["stock_max_accel_mm_s2"] > 20000.0
+    assert out_flat["selected_shaper"] == "SMOOTH_FLATNESS"
+    assert out_flat["selected_max_accel_mm_s2"] == 10000.0
+
+
+def test_gain_ladder_and_plain_english_guidance() -> None:
+    rec, graph = _axis()
+
+    # 1. FOC with internal FF + no map on a +/-12.3% bed: 4-rung ladder (stock -> current -> host_table -> host+map)
+    foc_internal = ua.axis_usable_accel(
+        "y",
+        rec,
+        graph,
+        ua.UsableAccelSettings(
+            belt_freq_map=False,
+            map_residual_spread=0.03,
+            bed_spread_source="fixed",
+            drive_type="foc_servo",
+            ff_source="internal",
+        ),
+    )
+    assert [r["id"] for r in foc_internal["gain_ladder"]] == [
+        "stock_baseline",
+        "current_config",
+        "with_host_table",
+        "with_host_table_and_map",
+    ]
+    assert all(r["verification"] == ua.VERIFICATION_LABEL for r in foc_internal["gain_ladder"])
+    assert foc_internal["gain_ladder"][1]["is_current"] is True
+    assert foc_internal["potential_unlocked"] is False
+    assert foc_internal["potential_accel_mm_s2"] > foc_internal["stock_max_accel_mm_s2"] * 1.8
+    assert "internal" in foc_internal["limiting_reason"].lower()
+    assert "Host Table" in (foc_internal["next_unlock"] or "")
+
+    # 2. Open-loop stepper without map on a +/-12.3% bed: next_unlock recommends Belt-Frequency Map
+    unmapped = ua.axis_usable_accel(
+        "y",
+        rec,
+        graph,
+        ua.UsableAccelSettings(belt_freq_map=False, map_residual_spread=0.03, bed_spread_source="fixed"),
+    )
+    assert [r["id"] for r in unmapped["gain_ladder"]] == ["stock_baseline", "current_config", "with_belt_freq_map"]
+    assert unmapped["potential_unlocked"] is False
+    assert "Belt-Frequency Map" in (unmapped["next_unlock"] or "")
+    assert unmapped["potential_accel_mm_s2"] > unmapped["usable_accel_expected_mm_s2"] * 1.5
+
+    # 3. Already mapped + host_table: potential_unlocked is True and ladder has no redundant unlock rung
+    unlocked = ua.axis_usable_accel(
+        "y",
+        rec,
+        graph,
+        ua.UsableAccelSettings(
+            belt_freq_map=True,
+            map_residual_spread=0.03,
+            bed_spread_source="fixed",
+            drive_type="foc_servo",
+            ff_source="host_table",
+        ),
+    )
+    assert [r["id"] for r in unlocked["gain_ladder"]] == ["stock_baseline", "current_config"]
+    assert unlocked["potential_unlocked"] is True
+
+    # 4. Strong 2nd mode at nozzle: limiting_reason names the 2nd mode and its frequency
+    capped = ua.axis_usable_accel("y", rec, graph, SETTINGS_3PCT, nozzle_second=_nozzle_second(0.5, ratio=1.4))
+    assert "2nd mode" in capped["limiting_reason"]
+    assert "140 Hz" in capped["limiting_reason"]
+    assert "50%" in capped["limiting_reason"]
+
+    # 5. Delta FOC: host_table unsupported -> next_unlock is None
+    delta_foc = ua.axis_usable_accel(
+        "y",
+        rec,
+        graph,
+        ua.UsableAccelSettings(
+            belt_freq_map=True,
+            bed_spread_source="fixed",
+            drive_type="foc_servo",
+            ff_source="host_table",
+            architecture="delta",
+        ),
+    )
+    assert delta_foc["next_unlock"] is None
+    assert "CoreXY and Cartesian" in delta_foc["limiting_reason"]
+
+
 def test_outputs_carry_the_figures_and_their_label() -> None:
     spec = _monolith(kinematics__belt_freq_map=True)
     payload = evaluate_printer(spec, panel_mesh_n=2).to_dict(include_toolpath_segments=False)
@@ -595,21 +747,33 @@ def test_outputs_carry_the_figures_and_their_label() -> None:
         ax = usable[key]
         assert ax["verification"] == "simulated, not hardware-verified"
         for field in (
+            "stock_shaper",
             "stock_max_accel_mm_s2",
+            "selected_shaper",
+            "selected_max_accel_mm_s2",
             "usable_accel_predicted_mm_s2",
             "usable_accel_expected_mm_s2",
             "gain_predicted",
             "gain_expected",
+            "potential_accel_mm_s2",
+            "potential_gain",
+            "potential_unlocked",
+            "limiting_reason",
+            "next_unlock",
+            "gain_ladder",
             "best_window_belt_periods",
             "limiting_factor",
             "motor_accel_factor",
             "flags",
         ):
             assert field in ax
+        assert len(ax["gain_ladder"]) >= 2
     json.dumps(payload)
 
     diag = diagnose_printer(spec)
     assert diag.kalico_usable_accel["verification"] == "simulated, not hardware-verified"
+    assert diag.kalico_usable_accel["y"]["limiting_reason"]
+    assert len(diag.kalico_usable_accel["y"]["gain_ladder"]) >= 2
     assert "not hardware-verified" in diag.to_markdown()
 
     comp = compare_printers(MONOLITH, overrides={"kinematics.belt_freq_map": True, "gantry.drive_mode": "2wd"})
@@ -621,6 +785,8 @@ def test_outputs_carry_the_figures_and_their_label() -> None:
 
     mcp = dispatch_tool("evaluate_printer_yaml", {"yaml_text": spec.to_yaml(), "panel_mesh_n": 2})
     assert mcp["summary"]["kalico_usable_accel"]["y"]["usable_accel_expected_mm_s2"] > 0
+    assert mcp["summary"]["kalico_usable_accel"]["y"]["gain_ladder"]
+    assert mcp["summary"]["kalico_usable_accel"]["y"]["limiting_reason"]
 
     result = CliRunner().invoke(
         app, ["diagnose", str(MONOLITH), "-O", "kinematics.belt_freq_map=true", "--json"]
@@ -659,8 +825,12 @@ class _NumpyWithTrapz(types.ModuleType):
 
 def _import_kalico() -> tuple[types.ModuleType, types.ModuleType, types.ModuleType]:
     klippy = KALICO_DIR / "klippy"
-    if not (klippy / "extras" / "usable_accel.py").is_file():
-        pytest.skip(f"no Kalico checkout with usable_accel.py at {KALICO_DIR}")
+    try:
+        available = (klippy / "extras" / "usable_accel.py").is_file()
+    except PermissionError:
+        available = False
+    if not available:
+        pytest.skip(f"no accessible Kalico checkout with usable_accel.py at {KALICO_DIR}")
     sys.path.insert(0, str(klippy))
     try:
         mods = tuple(importlib.import_module(f"extras.{n}") for n in ("usable_accel", "shaper_defs", "shaper_calibrate"))
@@ -709,3 +879,42 @@ def test_cross_check_against_kalico_usable_accel() -> None:
         assert (mine["best"] is None) == (theirs["best"] is None)
         if mine["best"] is not None:
             assert mine["best"]["window"] == theirs["best"]["window"]
+
+
+def test_kalico_stretch_updates_achievable_max_accel_with_disclaimer() -> None:
+    # Default stock machine: Kalico stretch compensation is NOT applied to achievable_max_accel_mm_s2.
+    stock_rep = evaluate_printer(_monolith(), panel_mesh_n=2)
+    ml_stock = stock_rep.motion_limits
+    assert ml_stock["kalico_stretch_applied"] is False
+    assert ml_stock["kalico_stretch_disclaimer"] is None
+    assert ml_stock["achievable_max_accel_mm_s2"] == ml_stock["stock_achievable_max_accel_mm_s2"]
+
+    # Opt-in Stretch-Comp stack (FOC + Host Table + Belt-Frequency Map): achievable accel reflects Kalico gain with disclaimer.
+    stretch_rep = evaluate_printer(
+        _monolith(
+            kinematics__drive_type="foc_servo",
+            kinematics__foc_ff_source="host_table",
+            kinematics__belt_freq_map=True,
+            kinematics__belt_freq_map_residual_spread_pct=3.0,
+        ),
+        panel_mesh_n=2,
+    )
+    ml_stretch = stretch_rep.motion_limits
+    assert ml_stretch["kalico_stretch_applied"] is True
+    assert ml_stretch["kalico_stretch_disclaimer"] and "not hardware-verified" in ml_stretch["kalico_stretch_disclaimer"]
+    assert ml_stretch["shaper_max_accel_mm_s2"] > ml_stretch["stock_shaper_max_accel_mm_s2"]
+    assert ml_stretch["achievable_max_accel_mm_s2"] > ml_stretch["stock_achievable_max_accel_mm_s2"]
+    assert ml_stretch["achievable_max_accel_mm_s2"] <= ml_stretch["motor_max_accel_mm_s2"]
+    assert ml_stretch["achievable_max_accel_mm_s2"] <= ml_stretch["belt_max_accel_mm_s2"]
+
+    # Low-Ringing stack (FOC + ZVD, no map): does NOT apply stretch-comp boost.
+    zvd_rep = evaluate_printer(
+        _monolith(
+            kinematics__drive_type="foc_servo",
+            kinematics__foc_ff_source="host_table",
+            kinematics__input_shaper="smooth_flatness_zvd",
+            kinematics__belt_freq_map=False,
+        ),
+        panel_mesh_n=2,
+    )
+    assert zvd_rep.motion_limits["kalico_stretch_applied"] is False

@@ -841,5 +841,33 @@
     ],
     "mass_g": 1.54,
     "mass_fraction": 0.0193
-  }
+  },
+  "pulleys": [
+    {
+      "role": "drive",
+      "xyz_mm": [
+        -32.49,
+        11.0,
+        6.5
+      ],
+      "outer_r_mm": 6.1,
+      "pitch_r_mm": 6.366,
+      "contact": "toothed",
+      "plane": "upper",
+      "id": "drive_0"
+    },
+    {
+      "role": "idler",
+      "xyz_mm": [
+        -36.76,
+        27.02,
+        6.51
+      ],
+      "outer_r_mm": 6.5,
+      "pitch_r_mm": 6.876,
+      "contact": "smooth",
+      "plane": "upper",
+      "id": "idler_1"
+    }
+  ]
 }

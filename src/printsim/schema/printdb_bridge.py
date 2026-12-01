@@ -348,6 +348,12 @@ MATERIAL_PRINTDB_MAP: dict[str, str] = {
     "acm_dibond": "materials/acm-dibond-panel",
     "aluminum_5052_sheet": "materials/aluminum-5052-h32",
     "carbon_fiber_plate": "materials/carbon-fiber-3k-plate",
+    "g10_fr4": "materials/g10-fr4-sheet",
+    "acetal_pom": "materials/acetal-pom-delrin",
+    "epdm_foam_gasket": "materials/epdm-closed-cell-foam",
+    "pu_foam_gasket": "materials/pu-foam-gasket",
+    "silicone_gasket": "materials/silicone-rubber-60a",
+    "rubberized_cork_gasket": "materials/rubberized-cork-gasket",
 }
 
 
@@ -451,6 +457,7 @@ PROFILE_PRINTDB_MAP: dict[str, str] = {
     "al_tube_20x20x3": "components/profiles/al-tube-20x20x3",
     "al_tube_30x30x3": "components/profiles/al-tube-30x30x3",
     "steel_tube_25x25x2": "components/profiles/steel-tube-25x25x2",
+    "mgn7_rail": "components/profiles/profile-mgn7-rail",
     "mgn9_rail": "components/profiles/profile-mgn9-rail",
     "mgn9_pocketed_rail": "components/profiles/profile-pocketed-mgn9-rail",
     "mgn12_rail": "components/profiles/profile-mgn12-rail",
@@ -540,6 +547,7 @@ def hydrate_bed_mount_catalog(catalog: dict[str, dict[str, Any]]) -> None:
         "floating_4pt": "components/bed_mounts/generic-floating-4pt-tabs",
         "silicone_4pt": "components/bed_mounts/generic-silicone-4pt-70a",
         "silicone_4pt_clamped": "components/bed_mounts/vzbot-silicone-4pt-m3-clamped",
+        "springs_3pt": "components/bed_mounts/voron-v0-springs-3pt",
         "springs_4pt": "components/bed_mounts/generic-springs-4pt-yellow",
     }
     for key, rid in mapping.items():
@@ -555,4 +563,66 @@ def hydrate_bed_mount_catalog(catalog: dict[str, dict[str, Any]]) -> None:
             entry["k_lateral_n_per_mm"] = float(raw["lateral_stiffness_n_per_mm"])
         if raw.get("standoff_height_mm") is not None:
             entry["standoff_height_mm"] = float(raw["standoff_height_mm"])
+        entry["printdb_id"] = rid
+
+
+def hydrate_toolhead_board_catalog(catalog: dict[str, dict[str, Any]]) -> None:
+    """Attach canonical PrintDB IDs and datasheet metadata onto ``TOOLHEAD_BOARD_CATALOG``."""
+    mapping: dict[str, str] = {
+        "nitehawk_sb": "components/boards/ldo-nitehawk-sb",
+        "nitehawk_36": "components/boards/ldo-nitehawk-36",
+        "ebb36": "components/boards/btt-ebb36-v1-2",
+        "ebb42": "components/boards/btt-ebb42-v1-2",
+        "sb2209_can": "components/boards/btt-ebb-sb2209-can-rp2040-v1-0",
+        "fly_sht36_v3": "components/boards/mellow-fly-sht36-v3",
+        "nozzle_adxl": "components/sensors/btt-adxl345-v1",
+    }
+    for key, rid in mapping.items():
+        if key not in catalog:
+            continue
+        raw = get_record_specs(rid, si=False)
+        if not raw:
+            continue
+        entry = catalog[key]
+        if raw.get("mass_g") is not None:
+            entry["mass_g"] = float(raw["mass_g"])
+        if raw.get("mcu"):
+            entry["mcu"] = str(raw["mcu"])
+        if raw.get("bus"):
+            entry["bus"] = str(raw["bus"])
+        if raw.get("onboard_driver"):
+            entry["onboard_driver"] = str(raw["onboard_driver"])
+        if raw.get("onboard_accel"):
+            entry["onboard_accel"] = str(raw["onboard_accel"])
+        elif raw.get("kalico_sensor_type"):
+            entry["onboard_accel"] = str(raw["kalico_sensor_type"]).upper()
+        entry["printdb_id"] = rid
+
+
+def hydrate_z_probe_catalog(catalog: dict[str, dict[str, Any]]) -> None:
+    """Attach canonical PrintDB IDs and datasheet metadata onto ``Z_PROBE_CATALOG``."""
+    mapping: dict[str, str] = {
+        "cartographer_v3": "components/sensors/cartographer-3d-v3",
+        "cartographer_flat": "components/sensors/cartographer-3d-v3",
+        "cartographer_low_profile": "components/sensors/cartographer-3d-v4",
+        "beacon_revh": "components/sensors/beacon-rev-h",
+        "beacon_low_profile": "components/sensors/beacon-rev-h",
+        "cnc_tap": "components/sensors/chaoticlab-cnc-tap-v2",
+    }
+    for key, rid in mapping.items():
+        if key not in catalog:
+            continue
+        raw = get_record_specs(rid, si=False)
+        if not raw:
+            continue
+        entry = catalog[key]
+        # Preserve variant-specific flat/low-profile mass when explicitly differentiated,
+        # otherwise hydrate nominal probe mass from PrintDB.
+        if key in ("cartographer_v3", "beacon_revh", "beacon_low_profile") and raw.get("mass_g") is not None:
+            entry["added_mass_g"] = float(raw["mass_g"])
+            entry["probe_mass_g"] = float(raw["mass_g"])
+        if raw.get("max_temp_c") is not None:
+            entry["max_temp_c"] = float(raw["max_temp_c"])
+        if raw.get("interface"):
+            entry["interface"] = str(raw["interface"])
         entry["printdb_id"] = rid

@@ -105,3 +105,47 @@ def test_bracing_increases_corexy_stiffness_and_resonance() -> None:
 
     assert mod_braced.fundamental_freq_hz > mod_bare.fundamental_freq_hz * 1.15
     assert fea_braced.combined_max_deflection_um < fea_bare.combined_max_deflection_um
+
+
+def test_corexy_static_belt_span_tensions_equilibrium_and_slack() -> None:
+    """StaticFEAResult.belt_span_tensions satisfies force equilibrium, strain law, and no-push clamp."""
+    from pathlib import Path
+
+    examples = Path(__file__).resolve().parents[1] / "examples"
+    for name in ("voron_trident_300.yaml", "voron_monolith_awd.yaml"):
+        spec = PrinterSpec.from_yaml(examples / name)
+        asm = build_assembly(spec)
+        fea = solve_static_fea(asm)
+        bst = fea.belt_span_tensions
+        assert bst is not None
+        assert len(bst["spans"]) >= 12
+        by_branch = {}
+        for sp in bst["spans"]:
+            by_branch[sp["branch_id"]] = sp
+
+        # X-axis force equilibrium on the toolhead: sum(|dT_b|) over active branches == peak X inertial force
+        dt_x_a1 = by_branch["A1"]["cases"]["x"]["delta_tension_n"]
+        dt_x_a2 = by_branch["A2"]["cases"]["x"]["delta_tension_n"]
+        dt_x_b1 = by_branch["B1"]["cases"]["x"]["delta_tension_n"]
+        dt_x_b2 = by_branch["B2"]["cases"]["x"]["delta_tension_n"]
+        net_x = (dt_x_a2 + dt_x_b1) - (dt_x_a1 + dt_x_b2)
+        assert abs(net_x) == pytest.approx(fea.peak_inertial_force_x_n, rel=2e-2)
+
+        # Axial strain matches T / EA and serialization includes belt_span_tensions
+        sp0 = bst["spans"][0]
+        t_xy = sp0["cases"]["xy"]["tension_n"]
+        assert sp0["cases"]["xy"]["strain_pct"] == pytest.approx(100.0 * t_xy / bst["ea_a_n"], rel=2e-3)
+        assert fea.to_dict()["belt_span_tensions"]["max_tension_n"] >= bst["pretension_a_n"]
+
+    # Very low pretension under high acceleration clips cleanly at 0 N and flags slack
+    slack_spec = PrinterSpec.from_yaml(examples / "voron_monolith_awd.yaml")
+    slack_spec.gantry.belt.pretension_n = 2.0
+    slack_spec.kinematics.max_accel_mm_s2 = 25000.0
+    slack_fea = solve_static_fea(build_assembly(slack_spec))
+    assert slack_fea.belt_span_tensions is not None
+    assert slack_fea.belt_span_tensions["min_tension_n"] == 0.0
+    assert slack_fea.belt_span_tensions["any_slack"] is True
+
+    # Non-CoreXY returns None cleanly
+    bed_spec = PrinterSpec.from_yaml(examples / "cartesian_bedslinger.yaml")
+    assert solve_static_fea(build_assembly(bed_spec)).belt_span_tensions is None

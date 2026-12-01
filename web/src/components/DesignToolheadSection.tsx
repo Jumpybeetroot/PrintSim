@@ -1,15 +1,23 @@
 import React, { useEffect, useRef, useState } from "react";
 import { humanizeId } from "../utils/displayText";
 import {
+  AccelerometerSourceType,
   CadSuperelementSummary,
   CatalogResponse,
+  ExtruderPresetType,
   HotendMountStyle,
   PrinterSpecData,
   SimulationResponse,
+  ToolheadBoardMountStyle,
+  ToolheadBoardMountType,
+  ToolheadBoardPresetType,
   ToolheadConstructionCatalogItem,
   ToolheadConstructionType,
   ToolheadMountMaterial,
   ToolheadPresetItem,
+  UmbilicalRubbingType,
+  UmbilicalSupportType,
+  UmbilicalType,
   ZProbeType,
 } from "../types";
 import {
@@ -238,6 +246,11 @@ const FALLBACK_Z_PROBE_PARAMS: Record<
   { compliance_factor: number; cog_y_shift_mm: number }
 > = {
   static_eddy: { compliance_factor: 1.0, cog_y_shift_mm: 0.0 },
+  cartographer_v3: { compliance_factor: 1.0, cog_y_shift_mm: 0.0 },
+  cartographer_flat: { compliance_factor: 1.0, cog_y_shift_mm: 0.0 },
+  cartographer_low_profile: { compliance_factor: 1.0, cog_y_shift_mm: 0.0 },
+  beacon_revh: { compliance_factor: 1.0, cog_y_shift_mm: 0.0 },
+  beacon_low_profile: { compliance_factor: 1.0, cog_y_shift_mm: 0.0 },
   klicky_inductive: { compliance_factor: 0.98, cog_y_shift_mm: -1.5 },
   cnc_tap: { compliance_factor: 0.58, cog_y_shift_mm: -6.5 },
   printed_tap: { compliance_factor: 0.34, cog_y_shift_mm: -8.5 },
@@ -542,31 +555,77 @@ const Z_PROBE_OPTIONS: Array<{
   id: ZProbeType;
   label: string;
   shortLabel: string;
+  group: "eddy" | "general";
+  onboardAccel?: string;
   hint: string;
 }> = [
   {
     id: "static_eddy",
-    label: "Static Eddy (Beacon/Cartographer)",
+    label: "None / Generic Rigid Eddy Baseline",
     shortLabel: "Static Eddy",
-    hint: "Rigid direct-bolt carriage mount — avoids Voron Tap's sliding-rail compliance penalty.",
+    group: "general",
+    hint: "Rigid direct-bolt carriage mount baseline — zero Tap sliding-rail compliance penalty.",
+  },
+  {
+    id: "cartographer_v3",
+    label: "Cartographer 3D v3/v4 (Standard · 5.5 g · ADXL345)",
+    shortLabel: "Cartographer v3",
+    group: "eddy",
+    onboardAccel: "ADXL345",
+    hint: "Cartographer 3D v3/v4 eddy-current probe (5.5 g) with vertical JST-PH header and onboard ADXL345 selectable for input shaping.",
+  },
+  {
+    id: "cartographer_flat",
+    label: "Cartographer 3D v3/v4 (Flat Pack · 4.8 g · ADXL345)",
+    shortLabel: "Carto Flat Pack",
+    group: "eddy",
+    onboardAccel: "ADXL345",
+    hint: "Ultra-thin single-PCB Cartographer 3D Flat Pack (4.8 g, 2.6 mm stack) with onboard ADXL345 for tight X-carriage clearance.",
+  },
+  {
+    id: "cartographer_low_profile",
+    label: "Cartographer 3D v4 (Low-Profile · 5.2 g · ADXL345)",
+    shortLabel: "Carto Low-Profile",
+    group: "eddy",
+    onboardAccel: "ADXL345",
+    hint: "Low-profile right-angle rear-exit Cartographer 3D v4 (5.2 g, 105 °C Survey Touch) with onboard ADXL345.",
+  },
+  {
+    id: "beacon_revh",
+    label: "Beacon3D Rev H (Normal · 3.3 g · Accel)",
+    shortLabel: "Beacon Rev H",
+    group: "eddy",
+    onboardAccel: "ADXL345-class",
+    hint: "Beacon3D Rev H eddy-current probe (3.3 g, top cable exit) with integrated accelerometer bolted behind the nozzle.",
+  },
+  {
+    id: "beacon_low_profile",
+    label: "Beacon3D Rev H (Low-Profile · 3.1 g · Accel)",
+    shortLabel: "Beacon Low-Profile",
+    group: "eddy",
+    onboardAccel: "ADXL345-class",
+    hint: "Low-profile Beacon3D Rev H (3.1 g, rear cable exit) with integrated accelerometer for compact toolheads.",
   },
   {
     id: "klicky_inductive",
     label: "Klicky / Inductive",
     shortLabel: "Klicky / Inductive",
+    group: "general",
     hint: "Rigid carriage mount — avoids Tap's sliding-rail compliance penalty while keeping high nozzle resonance.",
   },
   {
     id: "cnc_tap",
     label: "CNC Voron Tap",
     shortLabel: "CNC Tap",
-    hint: "Nozzle-tap MGN9 sliding rail adds extra carriage compliance in the nozzle load path (include probe weight in Toolhead Mass below).",
+    group: "general",
+    hint: "Nozzle-tap MGN9 sliding rail adds extra carriage compliance in the nozzle load path.",
   },
   {
     id: "printed_tap",
     label: "Printed Voron Tap (soft)",
     shortLabel: "Printed Tap",
-    hint: "Printed sliding-rail Tap adds soft compliance in the nozzle load path — sharp resonance drop vs a rigid Beacon/eddy mount (include probe weight in Toolhead Mass below).",
+    group: "general",
+    hint: "Printed sliding-rail Tap adds soft compliance in the nozzle load path — sharp resonance drop vs a rigid Beacon/Cartographer mount.",
   },
 ];
 
@@ -1007,6 +1066,7 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                             chosen.internal_stiffness_n_per_mm;
                         }
                         if (d.toolhead.extruder) {
+                          d.toolhead.extruder.preset_id = "auto";
                           d.toolhead.extruder.type = chosen.extruder_type ?? "direct_drive";
                           if (chosen.extruder_gear_ratio != null) {
                             d.toolhead.extruder.gear_ratio = chosen.extruder_gear_ratio;
@@ -1114,6 +1174,61 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                     </optgroup>
                   )}
                 </select>
+                <div className="field">
+                  <label htmlFor="dp-extruder-preset">Extruder &amp; Stepper</label>
+                  <select
+                    id="dp-extruder-preset"
+                    value={spec.toolhead.extruder?.preset_id ?? "auto"}
+                    title="Direct-drive extruder + NEMA14 pancake stepper mounted on top of toolhead (provides exact rear motor face for EBB36 / Nitehawk-36 board standoffs & umbilical tie)"
+                    onChange={(e) => {
+                      const nextId = e.target.value as ExtruderPresetType;
+                      const catItem = (catalog?.extruders ?? []).find((x) => x.id === nextId);
+                      update(
+                        (d) => {
+                          if (!d.toolhead.extruder) {
+                            d.toolhead.extruder = {
+                              preset_id: nextId,
+                              type: nextId === "bowden_remote" ? "bowden" : "direct_drive",
+                              gear_ratio: catItem?.gear_ratio ?? 5.0,
+                              max_push_force_n: catItem?.max_push_force_n ?? 55.0,
+                              filament_diameter_mm: 1.75,
+                            };
+                          } else {
+                            d.toolhead.extruder.preset_id = nextId;
+                            if (nextId === "bowden_remote") {
+                              d.toolhead.extruder.type = "bowden";
+                            } else if (nextId !== "auto") {
+                              d.toolhead.extruder.type = "direct_drive";
+                              if (catItem) {
+                                d.toolhead.extruder.gear_ratio = catItem.gear_ratio;
+                                d.toolhead.extruder.max_push_force_n = catItem.max_push_force_n;
+                              }
+                            }
+                          }
+                        },
+                        `Extruder: ${catItem?.short_name ?? nextId}`
+                      );
+                    }}
+                  >
+                    <option value="auto">
+                      Auto ({sim?.geometry?.extruder?.short_name ?? "Toolhead Default"})
+                    </option>
+                    {(catalog?.extruders ?? [
+                      { id: "sherpa_mini", name: "Annex Sherpa Mini (LDO-36STH20)", mass_g: 115 },
+                      { id: "sherpa_micro", name: "Annex Sherpa Micro (LDO-36STH17)", mass_g: 105 },
+                      { id: "orbiter_v2", name: "LDO Orbiter v2.0 (7.5:1 Planetary)", mass_g: 135 },
+                      { id: "galileo_2_g2sa", name: "Galileo 2 Standalone (G2SA 9:1)", mass_g: 145 },
+                      { id: "vz_hextrudort_cnc", name: "VzBoT Vz-HextrudORT Low Plus CNC", mass_g: 143 },
+                      { id: "lgx_lite_v2", name: "Bondtech LGX Lite V2", mass_g: 147 },
+                      { id: "cw2_integrated", name: "Voron Clockwork 2 (Integrated)", mass_g: 140 },
+                      { id: "bowden_remote", name: "Remote Bowden Extruder", mass_g: 0 },
+                    ]).map((ext) => (
+                      <option key={ext.id} value={ext.id}>
+                        {ext.name} ({ext.mass_g}g)
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 {(() => {
                   const presetMeta =
                     matchedToolheadPreset ??
@@ -1158,63 +1273,95 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                 />
               </div>
 
-              <div className="field-row">
-                <label htmlFor="dp-z-probe-carriage-interface-36">
-                  <span>Z-Probe / Carriage Interface</span>
-                  <span
-                    style={{
-                      color:
-                        currentZProbe === "printed_tap" || currentZProbe === "cnc_tap"
-                          ? "var(--amber)"
-                          : "var(--accent)",
-                      fontWeight: 500,
-                    }}
-                  >
-                    {zProbeOptionMeta.shortLabel}
-                  </span>
-                </label>
-                <select id="dp-z-probe-carriage-interface-36"
-                  value={currentZProbe}
-                  onChange={(e) => {
-                    const nextVal = e.target.value as ZProbeType;
-                    const prevLbl =
-                      Z_PROBE_OPTIONS.find((o) => o.id === currentZProbe)?.shortLabel ??
-                      currentZProbe;
-                    const nextLbl =
-                      Z_PROBE_OPTIONS.find((o) => o.id === nextVal)?.shortLabel ?? nextVal;
-                    const hadOv = Boolean(
-                      spec.model_overrides?.z_probe &&
-                        Object.values(spec.model_overrides.z_probe).some((v) => v != null)
-                    );
-                    update(
-                      (d) => {
-                        d.toolhead.z_probe_type = nextVal;
-                        clearModelOverrideGroup(d, "z_probe");
-                      },
-                      `Z-Probe: ${prevLbl} → ${nextLbl}${hadOv ? " (override reset)" : ""}`
-                    );
-                  }}
-                >
-                  {(
-                    [
-                      ["complete", "Complete Models"],
-                      ["wip_specific", "WIP Specific Models"],
-                      ["generic_standin", "Generic Stand-Ins"],
-                    ] as const
-                  ).map(([statusKey, groupLabel]) => {
-                    const groupItems = Z_PROBE_OPTIONS.filter((opt) => {
-                      const catItem = catalog.z_probes?.find((p) => p.id === opt.id);
-                      const st =
-                        catItem?.model_status ??
-                        (opt.id === "static_eddy" || opt.id === "printed_tap"
-                          ? "complete"
-                          : "wip_specific");
-                      return st === statusKey;
-                    });
-                    if (groupItems.length === 0) return null;
-                    return (
-                      <optgroup key={statusKey} label={groupLabel}>
-                        {groupItems.map((opt) => {
+              {(() => {
+                const activeThPresetId = (spec.toolhead.preset_id || "").toLowerCase().trim();
+                const probeMountMeta =
+                  catalog.probe_mounts?.find(
+                    (pm) => pm.toolhead_preset_id.toLowerCase() === activeThPresetId
+                  ) ?? null;
+                const geomProbeMount = sim?.geometry?.probe_mount ?? null;
+                const isEddyProbe =
+                  currentZProbe === "cartographer_v3" ||
+                  currentZProbe === "cartographer_flat" ||
+                  currentZProbe === "cartographer_low_profile" ||
+                  currentZProbe === "beacon_revh" ||
+                  currentZProbe === "beacon_low_profile";
+                const isProbeCompatible = (probeId: ZProbeType): boolean => {
+                  const isEddy =
+                    probeId === "cartographer_v3" ||
+                    probeId === "cartographer_flat" ||
+                    probeId === "cartographer_low_profile" ||
+                    probeId === "beacon_revh" ||
+                    probeId === "beacon_low_profile";
+                  if (!isEddy) return true;
+                  if (probeMountMeta?.compatible_probes && probeMountMeta.compatible_probes.length > 0) {
+                    return probeMountMeta.compatible_probes.includes(probeId);
+                  }
+                  const catItem = catalog.z_probes?.find((p) => p.id === probeId);
+                  if (catItem?.compatible_toolheads && activeThPresetId && activeThPresetId !== "custom") {
+                    return catItem.compatible_toolheads.includes(activeThPresetId);
+                  }
+                  return true;
+                };
+                const currentCompatible =
+                  geomProbeMount?.compatible ?? isProbeCompatible(currentZProbe);
+                const probeBadgeTone =
+                  currentZProbe === "printed_tap" || currentZProbe === "cnc_tap" || !currentCompatible
+                    ? "warn"
+                    : isEddyProbe
+                      ? "info"
+                      : "";
+                const probeBadgeText = !currentCompatible
+                  ? "Check Mount"
+                  : isEddyProbe
+                    ? `${zProbeOptionMeta.shortLabel} · ADXL`
+                    : zProbeOptionMeta.shortLabel;
+
+                return (
+                  <div className="field-row">
+                    <label htmlFor="dp-z-probe-carriage-interface-36">
+                      <span>Probe / Eddy-Current Mount</span>
+                      <span className={`sub-block-tag ${probeBadgeTone}`}>
+                        {probeBadgeText}
+                      </span>
+                    </label>
+                    <select
+                      id="dp-z-probe-carriage-interface-36"
+                      value={currentZProbe}
+                      onChange={(e) => {
+                        const nextVal = e.target.value as ZProbeType;
+                        const prevLbl =
+                          Z_PROBE_OPTIONS.find((o) => o.id === currentZProbe)?.shortLabel ??
+                          currentZProbe;
+                        const nextLbl =
+                          Z_PROBE_OPTIONS.find((o) => o.id === nextVal)?.shortLabel ?? nextVal;
+                        const hadOv = Boolean(
+                          spec.model_overrides?.z_probe &&
+                            Object.values(spec.model_overrides.z_probe).some((v) => v != null)
+                        );
+                        update(
+                          (d) => {
+                            d.toolhead.z_probe_type = nextVal;
+                            clearModelOverrideGroup(d, "z_probe");
+                          },
+                          `Z-Probe: ${prevLbl} → ${nextLbl}${hadOv ? " (override reset)" : ""}`
+                        );
+                      }}
+                    >
+                      <optgroup label="Eddy-Current Probes (Onboard ADXL)">
+                        {Z_PROBE_OPTIONS.filter((o) => o.group === "eddy").map((opt) => {
+                          const catItem = catalog.z_probes?.find((p) => p.id === opt.id);
+                          const compat = isProbeCompatible(opt.id);
+                          return (
+                            <option key={opt.id} value={opt.id}>
+                              {catItem?.name ?? opt.label}
+                              {!compat ? " (Check mount fit)" : ""}
+                            </option>
+                          );
+                        })}
+                      </optgroup>
+                      <optgroup label="Carriage & General Z-Probes">
+                        {Z_PROBE_OPTIONS.filter((o) => o.group === "general").map((opt) => {
                           const catItem = catalog.z_probes?.find((p) => p.id === opt.id);
                           return (
                             <option key={opt.id} value={opt.id}>
@@ -1223,21 +1370,28 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                           );
                         })}
                       </optgroup>
-                    );
-                  })}
-                </select>
-                {showHints && (
-                  <div
-                    className={`hint-line ${
-                      currentZProbe === "printed_tap" || currentZProbe === "cnc_tap" ? "warn" : ""
-                    }`}
-                  >
-                    {zProbeCatalogEntry?.notes || zProbeOptionMeta.hint}
-                  </div>
-                )}
-                {(() => {
-                  const fb = FALLBACK_Z_PROBE_PARAMS[currentZProbe];
-                  return (
+                    </select>
+                    {isEddyProbe && (geomProbeMount || probeMountMeta) && (
+                      <div className={`hint-line ${currentCompatible ? "" : "warn"}`}>
+                        {geomProbeMount?.mount_name || probeMountMeta?.name} ·{" "}
+                        {geomProbeMount
+                          ? `+${geomProbeMount.total_added_mass_g.toFixed(1)} g (${geomProbeMount.probe_mass_g.toFixed(1)} g probe + ${geomProbeMount.mount_mass_g.toFixed(1)} g mount) · Y +${geomProbeMount.y_offset_from_nozzle_mm.toFixed(1)} mm`
+                          : `Y +${(probeMountMeta?.y_offset_from_nozzle_mm ?? 23).toFixed(1)} mm`}
+                        {!currentCompatible && " · Verify mount clearance for this toolhead."}
+                      </div>
+                    )}
+                    {showHints && (
+                      <div
+                        className={`hint-line ${
+                          currentZProbe === "printed_tap" || currentZProbe === "cnc_tap" ? "warn" : ""
+                        }`}
+                      >
+                        {zProbeCatalogEntry?.notes || zProbeOptionMeta.hint}
+                      </div>
+                    )}
+                    {(() => {
+                      const fb = FALLBACK_Z_PROBE_PARAMS[currentZProbe];
+                      return (
                     <ModelOverrideControl
                       visible={advancedMode}
                       idPrefix="ov-z-probe"
@@ -1274,7 +1428,9 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                     />
                   );
                 })()}
-              </div>
+                  </div>
+                );
+              })()}
 
               <div className="field-row">
                 <label htmlFor="dp-toolhead-mass-excl-hotend-g-37">
@@ -1947,112 +2103,684 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                       </div>
                     )}
                   </div>
-
-                  <div className="field-row">
-                    <label htmlFor="dp-umbilical-type">
-                      <span>Umbilical &amp; Support System</span>
-                      <span className="sub-block-tag">
-                        {Math.round(
-                          spec.toolhead.umbilical_mass_g ??
-                            ({
-                              standard: 40,
-                              can_umbilical: 20,
-                              cable_chain: 60,
-                              cpap_15mm: 38,
-                              cpap_18mm: 55,
-                              custom: 40,
-                            }[spec.toolhead.umbilical_type ?? "standard"] ?? 40)
-                        )}{" "}
-                        g
-                      </span>
-                    </label>
-                    <select
-                      id="dp-umbilical-type"
-                      aria-label="Umbilical and support system"
-                      value={spec.toolhead.umbilical_type ?? "standard"}
-                      onChange={(e) => {
-                        const nextType = e.target.value as
-                          | "standard"
-                          | "can_umbilical"
-                          | "cable_chain"
-                          | "cpap_15mm"
-                          | "cpap_18mm"
-                          | "custom";
-                        const presetMass: Record<string, number> = {
-                          standard: 40,
-                          can_umbilical: 20,
-                          cable_chain: 60,
-                          cpap_15mm: 38,
-                          cpap_18mm: 55,
-                        };
-                        update(
-                          (d) => {
-                            d.toolhead.umbilical_type = nextType;
-                            if (nextType !== "custom") {
-                              d.toolhead.umbilical_mass_g = presetMass[nextType];
-                            } else if (d.toolhead.umbilical_mass_g == null) {
-                              d.toolhead.umbilical_mass_g = 40;
-                            }
-                          },
-                          `Umbilical Support: ${nextType}`
-                        );
-                      }}
-                    >
-                      <option value="standard">Standard Harness / Default (40 g)</option>
-                      <option value="can_umbilical">CAN / USB Umbilical + PTFE (20 g)</option>
-                      <option value="cable_chain">Dual Cable Chains + Loom (60 g)</option>
-                      <option value="cpap_15mm">CPAP 15 mm HT Hose + Umbilical (38 g)</option>
-                      <option value="cpap_18mm">CPAP 18 mm Hose + Umbilical (55 g)</option>
-                      <option value="custom">Custom Moving Mass</option>
-                    </select>
-                  </div>
-
-                  <div className="field-row">
-                    <label htmlFor="dp-umbilical-mass-g">
-                      <span>Umbilical Drag Mass (g)</span>
-                      <span className="sub-block-tag">X &amp; Y moving</span>
-                    </label>
-                    <input
-                      id="dp-umbilical-mass-g"
-                      type="number"
-                      min={0}
-                      max={250}
-                      step={1}
-                      value={
-                        spec.toolhead.umbilical_mass_g ??
-                        ({
-                          standard: 40,
-                          can_umbilical: 20,
-                          cable_chain: 60,
-                          cpap_15mm: 38,
-                          cpap_18mm: 55,
-                          custom: 40,
-                        }[spec.toolhead.umbilical_type ?? "standard"] ?? 40)
-                      }
-                      title="Effective moving mass of umbilical wiring, drag chains, CPAP hose, and PTFE tube carried by the toolhead in both X and Y (g)"
-                      onChange={(e) => {
-                        const v = Number(e.target.value);
-                        if (!Number.isFinite(v)) return;
-                        const clamped = Math.max(0, Math.min(250, v));
-                        update(
-                          (d) => {
-                            d.toolhead.umbilical_mass_g = clamped;
-                            d.toolhead.umbilical_type = "custom";
-                          },
-                          `Umbilical Drag Mass: ${clamped} g`
-                        );
-                      }}
-                    />
-                    {showHints && (
-                      <div className="hint-line">
-                        Moving harness, cable chain, CPAP hose, and PTFE mass carried in X and Y
-                        (0–250 g). Lowering drag-chain mass directly lifts X &amp; Y shaper Hz.
-                      </div>
-                    )}
-                  </div>
                 </div>
                 </details>
               )}
+
+              {/* Toolhead Board / ADXL & Umbilical Routing */}
+              <div className="sub-block">
+                <div className="sub-block-title">
+                  <span>Toolhead Board, ADXL &amp; Umbilical</span>
+                  {(() => {
+                    const boardPreset = spec.toolhead.toolhead_board?.preset_id ?? "none";
+                    const svn = sim?.shaketune_diagnostics?.sensor_vs_nozzle;
+                    const geomUmb = sim?.geometry?.umbilical;
+                    const effRub =
+                      spec.issues?.umbilical_rubbing && spec.issues.umbilical_rubbing !== "none"
+                        ? spec.issues.umbilical_rubbing
+                        : (spec.toolhead.umbilical_rubbing ?? "none");
+                    const detRub = geomUmb?.detected_rubbing_mode ?? "none";
+                    if (effRub !== "none") {
+                      return <span className="sub-block-tag bad">Rubbing: {humanizeId(effRub)}</span>;
+                    }
+                    if (detRub !== "none") {
+                      return <span className="sub-block-tag warn">Contact: {humanizeId(detRub)}</span>;
+                    }
+                    if (boardPreset !== "none" && svn?.board_resonance_hz) {
+                      return (
+                        <span
+                          className={`sub-block-tag ${svn.pcb_artifact_detected ? "warn" : ""}`}
+                          title="Estimated local PCB / ADXL standoff resonance frequency"
+                        >
+                          PCB {svn.board_resonance_hz.toFixed(0)} Hz
+                        </span>
+                      );
+                    }
+                    return (
+                      <span className="sub-block-tag">
+                        {boardPreset === "none" ? "No PCB" : humanizeId(boardPreset)}
+                      </span>
+                    );
+                  })()}
+                </div>
+
+                {(() => {
+                  const activeThPresetId = (spec.toolhead.preset_id || "").toLowerCase().trim();
+                  const boardCatalog = catalog?.toolhead_boards ?? [
+                    {
+                      id: "none" as ToolheadBoardPresetType,
+                      name: "None (Direct Wired / Ideal Sensor)",
+                      short_name: "None",
+                      mass_g: 0,
+                      cog_offset_mm: [0, 0, 0] as [number, number, number],
+                      sensor_offset_mm: [0, 0, 0] as [number, number, number],
+                      default_mount_type: "auto" as ToolheadBoardMountType,
+                      mount_style: "rigid_cnc" as ToolheadBoardMountStyle,
+                      mount_stiffness_n_per_mm: 500,
+                      sensor_angle_error_deg: 0,
+                      stationary_noise_mm_s2: 20,
+                    },
+                    {
+                      id: "nitehawk_sb" as ToolheadBoardPresetType,
+                      name: "LDO Nitehawk-SB (USB + ADXL345)",
+                      short_name: "Nitehawk-SB",
+                      mass_g: 18,
+                      cog_offset_mm: [0, -34, 24] as [number, number, number],
+                      sensor_offset_mm: [0, -35, 28] as [number, number, number],
+                      default_mount_type: "sb_cowl_internal" as ToolheadBoardMountType,
+                      compatible_mount_types: ["sb_cowl_internal", "cnc_mount"] as ToolheadBoardMountType[],
+                      compatible_toolheads: ["stealthburner", "stealthburner_tap"],
+                      mount_style: "printed_standoffs" as ToolheadBoardMountStyle,
+                      mount_stiffness_n_per_mm: 65,
+                      sensor_angle_error_deg: 1.5,
+                      stationary_noise_mm_s2: 24,
+                    },
+                    {
+                      id: "nitehawk_36" as ToolheadBoardPresetType,
+                      name: "LDO Nitehawk-36 (NEMA14 USB + ADXL345)",
+                      short_name: "Nitehawk-36",
+                      mass_g: 14,
+                      cog_offset_mm: [0, -28, 34] as [number, number, number],
+                      sensor_offset_mm: [0, -29, 36] as [number, number, number],
+                      default_mount_type: "rear_nema14_standoff" as ToolheadBoardMountType,
+                      compatible_mount_types: ["rear_nema14_standoff", "top_bracket", "cnc_mount"] as ToolheadBoardMountType[],
+                      mount_style: "printed_standoffs" as ToolheadBoardMountStyle,
+                      mount_stiffness_n_per_mm: 95,
+                      sensor_angle_error_deg: 1.2,
+                      stationary_noise_mm_s2: 22,
+                    },
+                    {
+                      id: "ebb36" as ToolheadBoardPresetType,
+                      name: "BTT EBB36 CAN (NEMA14 + ADXL345)",
+                      short_name: "EBB36",
+                      mass_g: 13,
+                      cog_offset_mm: [0, -28, 34] as [number, number, number],
+                      sensor_offset_mm: [0, -29, 36] as [number, number, number],
+                      default_mount_type: "rear_nema14_standoff" as ToolheadBoardMountType,
+                      compatible_mount_types: ["rear_nema14_standoff", "top_bracket", "cnc_mount"] as ToolheadBoardMountType[],
+                      mount_style: "printed_standoffs" as ToolheadBoardMountStyle,
+                      mount_stiffness_n_per_mm: 105,
+                      sensor_angle_error_deg: 1.2,
+                      stationary_noise_mm_s2: 22,
+                    },
+                    {
+                      id: "ebb42" as ToolheadBoardPresetType,
+                      name: "BTT EBB42 CAN (NEMA17 + ADXL345)",
+                      short_name: "EBB42",
+                      mass_g: 17,
+                      cog_offset_mm: [0, -30, 32] as [number, number, number],
+                      sensor_offset_mm: [0, -31, 35] as [number, number, number],
+                      default_mount_type: "rear_nema17_standoff" as ToolheadBoardMountType,
+                      compatible_mount_types: ["rear_nema17_standoff", "top_bracket", "cnc_mount"] as ToolheadBoardMountType[],
+                      mount_style: "printed_standoffs" as ToolheadBoardMountStyle,
+                      mount_stiffness_n_per_mm: 90,
+                      sensor_angle_error_deg: 1.4,
+                      stationary_noise_mm_s2: 23,
+                    },
+                    {
+                      id: "sb2209_can" as ToolheadBoardPresetType,
+                      name: "BTT SB2209 / SB2240 CAN (StealthBurner)",
+                      short_name: "SB2209 CAN",
+                      mass_g: 22,
+                      cog_offset_mm: [0, -35, 22] as [number, number, number],
+                      sensor_offset_mm: [0, -36, 26] as [number, number, number],
+                      default_mount_type: "sb_cowl_internal" as ToolheadBoardMountType,
+                      compatible_mount_types: ["sb_cowl_internal", "cnc_mount"] as ToolheadBoardMountType[],
+                      compatible_toolheads: ["stealthburner", "stealthburner_tap"],
+                      mount_style: "printed_standoffs" as ToolheadBoardMountStyle,
+                      mount_stiffness_n_per_mm: 60,
+                      sensor_angle_error_deg: 1.8,
+                      stationary_noise_mm_s2: 25,
+                    },
+                    {
+                      id: "fly_sht36_v3" as ToolheadBoardPresetType,
+                      name: "Mellow Fly-SHT36 v3 (NEMA14 CAN/USB + LIS2DW)",
+                      short_name: "Fly-SHT36 v3",
+                      mass_g: 10,
+                      cog_offset_mm: [0, -28, 34] as [number, number, number],
+                      sensor_offset_mm: [0, -29, 36] as [number, number, number],
+                      default_mount_type: "rear_nema14_standoff" as ToolheadBoardMountType,
+                      compatible_mount_types: ["rear_nema14_standoff", "top_bracket", "cnc_mount"] as ToolheadBoardMountType[],
+                      mount_style: "printed_standoffs" as ToolheadBoardMountStyle,
+                      mount_stiffness_n_per_mm: 112,
+                      sensor_angle_error_deg: 1.1,
+                      stationary_noise_mm_s2: 20,
+                    },
+                    {
+                      id: "nozzle_adxl" as ToolheadBoardPresetType,
+                      name: "Nozzle-Mounted ADXL345 (Rigid Reference)",
+                      short_name: "Nozzle ADXL",
+                      mass_g: 4,
+                      cog_offset_mm: [0, -48, -42] as [number, number, number],
+                      sensor_offset_mm: [0, -48, -42] as [number, number, number],
+                      default_mount_type: "cnc_mount" as ToolheadBoardMountType,
+                      mount_style: "rigid_cnc" as ToolheadBoardMountStyle,
+                      mount_stiffness_n_per_mm: 1200,
+                      sensor_angle_error_deg: 0.4,
+                      stationary_noise_mm_s2: 18,
+                    },
+                  ];
+                  const boardMountTypes = catalog?.toolhead_board_mount_types ?? [
+                    {
+                      id: "rear_nema14_standoff" as ToolheadBoardMountType,
+                      name: "Rear NEMA14 36mm Standoff Bracket + PUG",
+                      short_name: "Rear NEMA14 Standoff",
+                      mass_g: 7.2,
+                      mount_stiffness_n_per_mm: 82,
+                      compatible_boards: ["nitehawk_36", "ebb36", "fly_sht36_v3"],
+                    },
+                    {
+                      id: "rear_nema17_standoff" as ToolheadBoardMountType,
+                      name: "Rear NEMA17 42mm Standoff Bracket + PUG",
+                      short_name: "Rear NEMA17 Standoff",
+                      mass_g: 9.5,
+                      mount_stiffness_n_per_mm: 98,
+                      compatible_boards: ["ebb42"],
+                    },
+                    {
+                      id: "sb_cowl_internal" as ToolheadBoardMountType,
+                      name: "StealthBurner Internal CW2 PCB Standoff Mount",
+                      short_name: "SB Cowl Internal",
+                      mass_g: 11.5,
+                      mount_stiffness_n_per_mm: 44,
+                      compatible_boards: ["nitehawk_sb", "sb2209_can"],
+                    },
+                    {
+                      id: "top_bracket" as ToolheadBoardMountType,
+                      name: "Top-of-Carriage Printed PCB Bracket",
+                      short_name: "Top Bracket",
+                      mass_g: 8.0,
+                      mount_stiffness_n_per_mm: 58,
+                      compatible_boards: ["nitehawk_36", "ebb36", "fly_sht36_v3", "ebb42", "nozzle_adxl"],
+                    },
+                    {
+                      id: "cnc_mount" as ToolheadBoardMountType,
+                      name: "CNC 6061-T6 Billet Toolboard Mount",
+                      short_name: "CNC Billet Mount",
+                      mass_g: 14.0,
+                      mount_stiffness_n_per_mm: 240,
+                      compatible_boards: ["nitehawk_sb", "nitehawk_36", "ebb36", "ebb42", "sb2209_can", "fly_sht36_v3", "nozzle_adxl"],
+                    },
+                  ];
+                  const accelSources = catalog?.accelerometer_sources ?? [
+                    { id: "auto" as AccelerometerSourceType, name: "Auto (Active Board → Probe ADXL → Nozzle)", short_name: "Auto", datum_kind: "auto" },
+                    { id: "toolhead_board" as AccelerometerSourceType, name: "Toolhead Board Onboard ADXL / LIS2DW", short_name: "Toolhead Board", datum_kind: "toolhead_board" },
+                    { id: "probe_carto" as AccelerometerSourceType, name: "Cartographer 3D Onboard ADXL345", short_name: "Cartographer ADXL", datum_kind: "probe" },
+                    { id: "probe_beacon" as AccelerometerSourceType, name: "Beacon Rev H Onboard Accelerometer", short_name: "Beacon Accel", datum_kind: "probe" },
+                    { id: "nozzle" as AccelerometerSourceType, name: "Nozzle-Mounted ADXL345 (True Tip Datum)", short_name: "Nozzle Tip", datum_kind: "nozzle" },
+                    { id: "x_carriage" as AccelerometerSourceType, name: "X-Carriage Mounted ADXL345", short_name: "X-Carriage", datum_kind: "x_carriage" },
+                    { id: "bed" as AccelerometerSourceType, name: "Heated Bed Mounted ADXL345 (Y-Axis Bedslinger)", short_name: "Bed", datum_kind: "bed" },
+                  ];
+                  const mountStyles = catalog?.toolhead_board_mount_styles ?? [
+                    { id: "rigid_cnc" as ToolheadBoardMountStyle, name: "Rigid CNC / Metal Standoffs", short_name: "Rigid CNC", stiffness_mult: 1.0 },
+                    { id: "printed_standoffs" as ToolheadBoardMountStyle, name: "Printed ABS/ASA Standoffs", short_name: "Printed Standoffs", stiffness_mult: 0.45 },
+                    { id: "flexible_clip" as ToolheadBoardMountStyle, name: "Flexible / Snap-Fit Clip", short_name: "Flex Clip", stiffness_mult: 0.2 },
+                    { id: "loose_screw" as ToolheadBoardMountStyle, name: "Loose Mounting Screw / Stripped Insert", short_name: "Loose Screw", stiffness_mult: 0.08 },
+                  ];
+                  const umbilicalTypes = catalog?.umbilical_types ?? [
+                    { id: "none" as UmbilicalType, name: "None (0 g)", short_name: "None", mass_g: 0 },
+                    { id: "can_umbilical" as UmbilicalType, name: "CAN Bus Umbilical (20 g)", short_name: "CAN Umbilical", mass_g: 20 },
+                    { id: "usb_umbilical" as UmbilicalType, name: "USB Toolboard Umbilical (28 g)", short_name: "USB Umbilical", mass_g: 28 },
+                    { id: "cpap_15mm" as UmbilicalType, name: "15 mm HT CPAP Hose + Umbilical (38 g)", short_name: "15mm CPAP", mass_g: 38 },
+                    { id: "standard" as UmbilicalType, name: "Standard Wire Loom (40 g)", short_name: "Standard Loom", mass_g: 40 },
+                    { id: "cpap_18mm" as UmbilicalType, name: "18 mm CPAP Hose + Umbilical (55 g)", short_name: "18mm CPAP", mass_g: 55 },
+                    { id: "cable_chain" as UmbilicalType, name: "X/Y Drag Cable Chains (60 g)", short_name: "Cable Chain", mass_g: 60 },
+                    { id: "custom" as UmbilicalType, name: "Custom Umbilical Mass", short_name: "Custom", mass_g: 40 },
+                  ];
+                  const umbilicalSupports = catalog?.umbilical_supports ?? [
+                    { id: "none" as UmbilicalSupportType, name: "None (Unsupported Loop)", short_name: "None", mass_delta_g: 0 },
+                    { id: "nitinol_wire" as UmbilicalSupportType, name: "Nitinol Support Wire (+4 g)", short_name: "Nitinol Wire", mass_delta_g: 4 },
+                    { id: "piano_wire" as UmbilicalSupportType, name: "Spring Steel Piano Wire (+5 g)", short_name: "Piano Wire", mass_delta_g: 5 },
+                    { id: "pug" as UmbilicalSupportType, name: "PUG Umbilical Gland (+3 g)", short_name: "PUG Gland", mass_delta_g: 3 },
+                    { id: "pg7_gland" as UmbilicalSupportType, name: "PG7 Cable Gland (+6 g)", short_name: "PG7 Gland", mass_delta_g: 6 },
+                  ];
+                  const rubbingModes = catalog?.umbilical_rubbing_modes ?? [
+                    { id: "none" as UmbilicalRubbingType, name: "None (Clear Routing)", short_name: "None", friction_x_n: 0, friction_y_n: 0, stick_slip_noise_mm_s2: 0 },
+                    { id: "x_beam" as UmbilicalRubbingType, name: "Rubbing on 2020 X-Beam", short_name: "X-Beam Rub", friction_x_n: 0.34, friction_y_n: 0, stick_slip_noise_mm_s2: 860 },
+                    { id: "frame_panel" as UmbilicalRubbingType, name: "Rubbing on Rear / Side Panel", short_name: "Panel Rub", friction_x_n: 0.28, friction_y_n: 0.28, stick_slip_noise_mm_s2: 620 },
+                    { id: "gantry_belt" as UmbilicalRubbingType, name: "Rubbing on Moving XY Belt", short_name: "Belt Rub", friction_x_n: 0.55, friction_y_n: 0.5, stick_slip_noise_mm_s2: 1050 },
+                  ];
+
+                  const currentBoard = spec.toolhead.toolhead_board ?? { preset_id: "none" as ToolheadBoardPresetType };
+                  const currentBoardId = currentBoard.preset_id ?? "none";
+                  const currentBoardMeta = boardCatalog.find((b) => b.id === currentBoardId);
+                  const currentMountType: ToolheadBoardMountType =
+                    currentBoard.mount_type ?? "auto";
+                  const currentMountStyle = currentBoard.mount_style ?? currentBoardMeta?.mount_style ?? "rigid_cnc";
+                  const geomBoardMount = sim?.geometry?.board_mount ?? null;
+                  const geomUmb = sim?.geometry?.umbilical ?? null;
+
+                  const currentAdxlConfigured: AccelerometerSourceType =
+                    spec.toolhead.accelerometer_source ?? "auto";
+                  const isCartoProbe =
+                    currentZProbe === "cartographer_v3" ||
+                    currentZProbe === "cartographer_flat" ||
+                    currentZProbe === "cartographer_low_profile";
+                  const isBeaconProbe =
+                    currentZProbe === "beacon_revh" ||
+                    currentZProbe === "beacon_low_profile";
+                  const resolvedAdxlSource: string =
+                    sim?.geometry?.accelerometer_source?.resolved ??
+                    (currentAdxlConfigured !== "auto"
+                      ? currentAdxlConfigured
+                      : currentBoardId !== "none"
+                        ? "toolhead_board"
+                        : isCartoProbe
+                          ? "probe_carto"
+                          : isBeaconProbe
+                            ? "probe_beacon"
+                            : "nozzle");
+                  const resolvedAdxlMeta = accelSources.find((a) => a.id === resolvedAdxlSource);
+                  const isHighlightedAdxl =
+                    resolvedAdxlSource === "probe_carto" ||
+                    resolvedAdxlSource === "probe_beacon" ||
+                    resolvedAdxlSource === "toolhead_board";
+                  const adxlMismatchWarn =
+                    (currentAdxlConfigured === "probe_carto" && !isCartoProbe)
+                      ? "Cartographer 3D probe is not currently selected above — using generic Carto datum."
+                      : (currentAdxlConfigured === "probe_beacon" && !isBeaconProbe)
+                        ? "Beacon Rev H probe is not currently selected above — using generic Beacon datum."
+                        : (currentAdxlConfigured === "toolhead_board" && currentBoardId === "none")
+                          ? "No toolhead board is selected below — select a board to model PCB standoff resonance."
+                          : null;
+
+                  const currentUmbType: UmbilicalType = spec.toolhead.umbilical_type ?? "standard";
+                  const currentUmbMeta = umbilicalTypes.find((u) => u.id === currentUmbType);
+                  const currentUmbSupport: UmbilicalSupportType = spec.toolhead.umbilical_support ?? "none";
+                  const currentSupportMeta = umbilicalSupports.find((s) => s.id === currentUmbSupport);
+                  const currentUmbMassG =
+                    (spec.toolhead.umbilical_mass_g ?? currentUmbMeta?.mass_g ?? 40) +
+                    (currentSupportMeta?.mass_delta_g ?? 0);
+                  const currentRub: UmbilicalRubbingType = spec.toolhead.umbilical_rubbing ?? "none";
+
+                  return (
+                    <>
+                      <div className="field-row">
+                        <label htmlFor="dp-adxl-source">
+                          <span>Accelerometer (ADXL) Source</span>
+                          <span
+                            className={`sub-block-tag ${
+                              adxlMismatchWarn ? "warn" : isHighlightedAdxl ? "info" : ""
+                            }`}
+                            title="Active accelerometer datum driving Input Shaper PSD and Sensor vs Nozzle divergence"
+                          >
+                            {resolvedAdxlMeta?.short_name ?? humanizeId(resolvedAdxlSource)}
+                          </span>
+                        </label>
+                        <select
+                          id="dp-adxl-source"
+                          value={currentAdxlConfigured}
+                          title="Choose which physical accelerometer records the input-shaper sweep (updates Sensor vs Nozzle PSD & Shaper view)"
+                          onChange={(e) => {
+                            const nextSrc = e.target.value as AccelerometerSourceType;
+                            const meta = accelSources.find((a) => a.id === nextSrc);
+                            update(
+                              (d) => {
+                                d.toolhead.accelerometer_source = nextSrc;
+                              },
+                              `Accelerometer Source: ${meta?.short_name ?? nextSrc}`
+                            );
+                          }}
+                        >
+                          {accelSources.map((src) => {
+                            const isFitted =
+                              (src.id === "probe_carto" && isCartoProbe) ||
+                              (src.id === "probe_beacon" && isBeaconProbe) ||
+                              (src.id === "toolhead_board" && currentBoardId !== "none");
+                            return (
+                              <option key={src.id} value={src.id}>
+                                {src.name}
+                                {isFitted ? " ✓ Fitted" : ""}
+                              </option>
+                            );
+                          })}
+                        </select>
+                        {adxlMismatchWarn && (
+                          <div className="hint-line warn">{adxlMismatchWarn}</div>
+                        )}
+                        {!adxlMismatchWarn && showHints && resolvedAdxlMeta?.notes && (
+                          <div className="hint-line">{resolvedAdxlMeta.notes}</div>
+                        )}
+                      </div>
+
+                      <div className="field-row">
+                        <label htmlFor="dp-toolhead-board-preset">
+                          <span>Toolhead Board / PCB</span>
+                          {currentBoardId !== "none" && (
+                            <span
+                              className={`sub-block-tag ${
+                                geomBoardMount?.compatible === false ? "warn" : ""
+                              }`}
+                            >
+                              {Math.round(currentBoard.mass_g ?? currentBoardMeta?.mass_g ?? 0)} g
+                              {geomBoardMount && geomBoardMount.mount_added_mass_g > 0
+                                ? ` + ${geomBoardMount.mount_added_mass_g.toFixed(0)} g mount`
+                                : ""}
+                            </span>
+                          )}
+                        </label>
+                        <select
+                          id="dp-toolhead-board-preset"
+                          value={currentBoardId}
+                          title="Toolhead PCB & onboard ADXL345 mount; models PCB standoff resonance peaks and sensor-vs-nozzle divergence"
+                          onChange={(e) => {
+                            const nextId = e.target.value as ToolheadBoardPresetType;
+                            const cat = boardCatalog.find((b) => b.id === nextId);
+                            update(
+                              (d) => {
+                                if (nextId === "none" || !cat) {
+                                  d.toolhead.toolhead_board = {
+                                    preset_id: "none",
+                                    mass_g: 0,
+                                    cog_offset_mm: [0, 0, 0],
+                                    sensor_offset_mm: [0, 0, 0],
+                                    mount_type: "auto",
+                                    mount_style: "rigid_cnc",
+                                    mount_stiffness_n_per_mm: 500,
+                                    sensor_angle_error_deg: 0,
+                                    stationary_noise_mm_s2: 20,
+                                  };
+                                } else {
+                                  d.toolhead.toolhead_board = {
+                                    preset_id: nextId,
+                                    mass_g: cat.mass_g,
+                                    cog_offset_mm: [...cat.cog_offset_mm] as [number, number, number],
+                                    sensor_offset_mm: [...cat.sensor_offset_mm] as [number, number, number],
+                                    mount_type: cat.default_mount_type ?? "auto",
+                                    mount_style: cat.mount_style,
+                                    mount_stiffness_n_per_mm: cat.mount_stiffness_n_per_mm,
+                                    sensor_angle_error_deg: cat.sensor_angle_error_deg,
+                                    stationary_noise_mm_s2: cat.stationary_noise_mm_s2,
+                                  };
+                                }
+                              },
+                              `Toolhead Board: ${cat?.short_name ?? nextId}`
+                            );
+                          }}
+                        >
+                          {boardCatalog
+                            .filter(
+                              (b) =>
+                                b.id === "none" ||
+                                b.id === "board_36" ||
+                                b.id === "board_42" ||
+                                b.id === currentBoardId
+                            )
+                            .map((b) => (
+                              <option key={b.id} value={b.id}>
+                                {b.id === "none"
+                                  ? "None (No Toolhead Board)"
+                                  : b.id === "board_36"
+                                    ? "36 mm Generic Board (NEMA14 · 14 g)"
+                                    : b.id === "board_42"
+                                      ? "42 mm Generic Board (NEMA17 · 19 g)"
+                                      : `${b.name} (Legacy)`}
+                              </option>
+                            ))}
+                        </select>
+                      </div>
+
+                      {currentBoardId !== "none" && (
+                        <>
+                          <div className="field-row">
+                            <label htmlFor="dp-toolhead-board-mount-type">
+                              <span>Physical Board Mount</span>
+                              <span
+                                className={`sub-block-tag ${
+                                  geomBoardMount?.mount_compatible === false ? "warn" : ""
+                                }`}
+                              >
+                                {boardMountTypes.find(
+                                  (m) => m.id === (geomBoardMount?.mount_type ?? currentMountType)
+                                )?.short_name ?? humanizeId(geomBoardMount?.mount_type ?? currentMountType)}
+                              </span>
+                            </label>
+                            <select
+                              id="dp-toolhead-board-mount-type"
+                              value={currentMountType}
+                              title="Physical mounting bracket and PUG strain-relief geometry for the toolhead PCB"
+                              onChange={(e) => {
+                                const nextMt = e.target.value as ToolheadBoardMountType;
+                                const mtMeta = boardMountTypes.find((m) => m.id === nextMt);
+                                update(
+                                  (d) => {
+                                    if (!d.toolhead.toolhead_board) {
+                                      d.toolhead.toolhead_board = { preset_id: currentBoardId };
+                                    }
+                                    d.toolhead.toolhead_board.mount_type = nextMt;
+                                  },
+                                  `Board Mount Type: ${mtMeta?.short_name ?? humanizeId(nextMt)}`
+                                );
+                              }}
+                            >
+                              <option value="auto">
+                                Auto (
+                                {boardMountTypes.find(
+                                  (m) => m.id === (currentBoardMeta?.default_mount_type ?? "rear_nema14_standoff")
+                                )?.short_name ?? "Default"}
+                                )
+                              </option>
+                              {boardMountTypes.map((mt) => {
+                                const compatBoard =
+                                  !mt.compatible_boards || mt.compatible_boards.includes(currentBoardId);
+                                const compatTh =
+                                  !mt.compatible_toolheads ||
+                                  !activeThPresetId ||
+                                  activeThPresetId === "custom" ||
+                                  mt.compatible_toolheads.includes(activeThPresetId);
+                                return (
+                                  <option key={mt.id} value={mt.id}>
+                                    {mt.name} ({mt.mass_g.toFixed(1)} g)
+                                    {!compatBoard || !compatTh ? " (Check fit)" : ""}
+                                  </option>
+                                );
+                              })}
+                            </select>
+                            {geomBoardMount?.compatibility_warnings &&
+                              geomBoardMount.compatibility_warnings.length > 0 && (
+                                <div className="hint-line warn">
+                                  {geomBoardMount.compatibility_warnings.join(" ")}
+                                </div>
+                              )}
+                          </div>
+
+                          <div className="field-row">
+                            <label htmlFor="dp-toolhead-board-mount">
+                              <span>Standoff Mount (Printed vs Metal)</span>
+                              <span
+                                className={`sub-block-tag ${
+                                  currentMountStyle === "loose_screw"
+                                    ? "bad"
+                                    : currentMountStyle === "flexible_clip"
+                                      ? "warn"
+                                      : ""
+                                }`}
+                              >
+                                {currentMountStyle === "rigid_cnc"
+                                  ? "Metal Standoffs"
+                                  : currentMountStyle === "printed_standoffs"
+                                    ? "Printed Standoffs"
+                                    : mountStyles.find((m) => m.id === currentMountStyle)?.short_name ??
+                                      humanizeId(currentMountStyle)}
+                                {sim?.toolhead_accessories_fea?.toolhead_board?.fundamental_freq_hz
+                                  ? ` · ${Math.round(sim.toolhead_accessories_fea.toolhead_board.fundamental_freq_hz)} Hz`
+                                  : ""}
+                              </span>
+                            </label>
+                            <select
+                              id="dp-toolhead-board-mount"
+                              value={currentMountStyle}
+                              title="Printed ABS/ASA standoffs vs machined metal hex standoffs (modeled in 3D multi-standoff FEA)"
+                              onChange={(e) => {
+                                const nextStyle = e.target.value as ToolheadBoardMountStyle;
+                                update(
+                                  (d) => {
+                                    if (!d.toolhead.toolhead_board) {
+                                      d.toolhead.toolhead_board = { preset_id: currentBoardId };
+                                    }
+                                    d.toolhead.toolhead_board.mount_style = nextStyle;
+                                  },
+                                  `Standoff Mount: ${nextStyle === "rigid_cnc" ? "Metal Standoffs" : nextStyle === "printed_standoffs" ? "Printed Standoffs" : humanizeId(nextStyle)}`
+                                );
+                              }}
+                            >
+                              <option value="printed_standoffs">Printed Standoffs (ABS/ASA)</option>
+                              <option value="rigid_cnc">Metal Hex Standoffs (Brass / CNC)</option>
+                              <option value="flexible_clip">Flexible Printed Clip (Low Stiffness)</option>
+                              <option value="loose_screw">Loose Standoff Screw (Fault)</option>
+                            </select>
+                          </div>
+                        </>
+                      )}
+
+                      <div className="field-row">
+                        <label htmlFor="dp-umbilical-type">
+                          <span>Umbilical Routing</span>
+                          <span className="sub-block-tag">{Math.round(currentUmbMassG)} g</span>
+                        </label>
+                        <select
+                          id="dp-umbilical-type"
+                          value={currentUmbType}
+                          title="Toolhead wiring/hose architecture governing moving umbilical mass and cable whip"
+                          onChange={(e) => {
+                            const nextType = e.target.value as UmbilicalType;
+                            const meta = umbilicalTypes.find((u) => u.id === nextType);
+                            update(
+                              (d) => {
+                                d.toolhead.umbilical_type = nextType;
+                                if (nextType !== "custom") {
+                                  d.toolhead.umbilical_mass_g = meta?.mass_g ?? 40;
+                                } else if (d.toolhead.umbilical_mass_g == null) {
+                                  d.toolhead.umbilical_mass_g = 40;
+                                }
+                              },
+                              `Umbilical Routing: ${meta?.short_name ?? nextType}`
+                            );
+                          }}
+                        >
+                          {umbilicalTypes.map((u) => (
+                            <option key={u.id} value={u.id}>
+                              {u.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="field-grid-2">
+                        <div className="field-row">
+                          <label htmlFor="dp-umbilical-support">Support / Suspension</label>
+                          <select
+                            id="dp-umbilical-support"
+                            value={currentUmbSupport}
+                            title="Strain relief (PUG / PG7), spring-wire spine (Nitinol / Piano wire), or overhead suspension (Badge Retractor / Bungee / Flex Boom)"
+                            onChange={(e) => {
+                              const nextSup = e.target.value as UmbilicalSupportType;
+                              update(
+                                (d) => {
+                                  d.toolhead.umbilical_support = nextSup;
+                                },
+                                `Umbilical Support: ${humanizeId(nextSup)}`
+                              );
+                            }}
+                          >
+                            {umbilicalSupports.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.short_name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="field-row">
+                          <label htmlFor="dp-umbilical-mass-g">Drag Mass (g)</label>
+                          <input
+                            id="dp-umbilical-mass-g"
+                            type="number"
+                            min={0}
+                            max={250}
+                            step={1}
+                            value={spec.toolhead.umbilical_mass_g ?? currentUmbMeta?.mass_g ?? 40}
+                            title="Base moving mass of umbilical harness, drag chains, or CPAP hose (g)"
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              if (!Number.isFinite(v)) return;
+                              const clamped = Math.max(0, Math.min(250, v));
+                              update(
+                                (d) => {
+                                  d.toolhead.umbilical_mass_g = clamped;
+                                  d.toolhead.umbilical_type = "custom";
+                                },
+                                `Umbilical Drag Mass: ${clamped} g`
+                              );
+                            }}
+                          />
+                        </div>
+                      </div>
+
+                      {geomUmb?.active && (
+                        <div
+                          className={`hint-line ${
+                            geomUmb.contact_warnings && geomUmb.contact_warnings.length > 0
+                              ? "warn"
+                              : ""
+                          }`}
+                        >
+                          {geomUmb.contact_warnings && geomUmb.contact_warnings.length > 0
+                            ? geomUmb.contact_warnings[0]
+                            : `Arc ${Math.round(geomUmb.arc_length_mm)} mm · Min R ${
+                                geomUmb.min_bend_radius_mm != null
+                                  ? `${geomUmb.min_bend_radius_mm.toFixed(0)} mm`
+                                  : "—"
+                              } · Clear ${geomUmb.clearances_mm.min_overall.toFixed(0)} mm`}
+                          {sim?.toolhead_accessories_fea?.umbilical?.active && (
+                            <>
+                              {" · FEA "}
+                              {sim.toolhead_accessories_fea.umbilical.fundamental_whip_hz?.toFixed(1) ?? "—"} Hz ·{" "}
+                              {sim.toolhead_accessories_fea.umbilical.peak_stress_mpa?.toFixed(2) ?? "0"} MPa ·{" "}
+                              Pull {sim.toolhead_accessories_fea.umbilical.toolhead_reaction_force_n?.toFixed(2) ?? "0"} N
+                            </>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="field-row">
+                        <label htmlFor="dp-umbilical-rubbing">
+                          <span>Umbilical Rubbing Contact</span>
+                          {currentRub !== "none" && (
+                            <span className="sub-block-tag bad">Noise</span>
+                          )}
+                        </label>
+                        <select
+                          id="dp-umbilical-rubbing"
+                          value={currentRub}
+                          title="Simulate braided umbilical rubbing on the X-beam, enclosure panel, or gantry belt"
+                          onChange={(e) => {
+                            const nextRub = e.target.value as UmbilicalRubbingType;
+                            update(
+                              (d) => {
+                                d.toolhead.umbilical_rubbing = nextRub;
+                              },
+                              `Umbilical Rubbing: ${humanizeId(nextRub)}`
+                            );
+                          }}
+                        >
+                          {rubbingModes.map((r) => (
+                            <option key={r.id} value={r.id}>
+                              {r.name}
+                            </option>
+                          ))}
+                        </select>
+                        {showHints && (
+                          <div className="hint-line">
+                            Umbilical drag across a 2020 X-beam or belt raises AXES_MAP motion noise
+                            to 600–1050 mm/s² while stationary noise stays ~25 mm/s².
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  );
+                })()}
+              </div>
             </div>
 
   );

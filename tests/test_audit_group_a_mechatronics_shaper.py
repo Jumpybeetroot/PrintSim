@@ -193,8 +193,8 @@ def test_a14_foc_ballbar_lag_not_double_counted_and_scales_quadratically() -> No
     r_mid = simulate_time_domain_metrology(asm, mod, drive_cfg=cfg, ballbar_speed_mm_s=80.0)
     r_fast = simulate_time_domain_metrology(asm, mod, drive_cfg=cfg, ballbar_speed_mm_s=120.0)
 
-    # Previously double-counted (-13.29 um at 120 mm/s); single plant+shaper lag is ~ -6.7 um
-    assert -9.5 < r_fast.mean_radial_lag_um < -4.0
+    # Previously double-counted (-13.29 um at 120 mm/s); single plant+shaper lag is ~ -9.7 um on stock unbraced V2.4
+    assert -10.5 < r_fast.mean_radial_lag_um < -4.0
     assert r_slow.mean_radial_lag_um < 0.0
     assert r_mid.mean_radial_lag_um < r_slow.mean_radial_lag_um
     assert r_fast.mean_radial_lag_um < r_mid.mean_radial_lag_um
@@ -211,6 +211,7 @@ def test_a14_foc_ballbar_lag_not_double_counted_and_scales_quadratically() -> No
 def test_a16_delta_reflected_rotor_mass_and_active_damping_use_jacobian_norm() -> None:
     """A-16: Delta reflected_rotor_mass_g and active damping scale by j_norm = mean(diag(T_cart^T T_cart))."""
     spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "delta_racer.yaml")
+    spec.frame.bracing = "rear_flat_bar_x"
     asm = build_assembly(spec)
     mod = solve_modal_fea(asm)
     mdl = build_coupled_state_space(
@@ -266,6 +267,7 @@ def test_a17_corner_trapezoid_continuous_time_base_without_snap() -> None:
 def test_a26_delta_ballbar_initializes_3_motor_states_cleanly() -> None:
     """A-26: Delta (n_mot == 3) ballbar starts cleanly from T_cart @ [0, R] with 4-fold periodic steady state."""
     spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "delta_racer.yaml")
+    spec.frame.bracing = "rear_flat_bar_x"
     asm = build_assembly(spec)
     mod = solve_modal_fea(asm)
 

@@ -483,6 +483,7 @@ def tap_sliding_rail_stiffness(
     chamber_temp_c: float = 25.0,
     rail_quality: str = "midgrade_matched",
     compliance_scale: float = 1.0,
+    play_um: float = 0.0,
 ) -> dict[str, float] | None:
     """First-principles 6-DOF series stiffness of a Voron Tap sliding-rail probe carriage.
 
@@ -506,6 +507,9 @@ def tap_sliding_rail_stiffness(
         return None
 
     scale = max(float(compliance_scale), 0.05)
+    if float(play_um) > 0.0:
+        # Radial/seat play in the sliding Tap rail & magnetic stop softens all 6 DOFs
+        scale *= 1.0 / (1.0 + (float(play_um) / 35.0) ** 1.2)
 
     if probe == "printed_tap":
         # Voron Tap R6/R8: vertical MGN9H Z1 sliding rail + 2-piece FDM ABS/ASA housing + magnets.
@@ -572,6 +576,7 @@ def tap_sliding_rail_stiffness(
 # MGN12: 15/20x20, H=13, raceway~5.5 -> arm 7.5 mm; MGN15: 20/25x20, H=16, raceway~7.0 -> arm 9.0 mm;
 # HGH15: 26x26, H=24, raceway~10.5 -> arm 13.5 mm).
 _RAIL_BOLT_PATTERN_M: dict[str, tuple[float, float, float, float]] = {
+    "mgn7_rail": (0.012, 0.008, 0.013, 0.0051),
     "mgn9_rail": (0.020, 0.010, 0.016, 0.0055),
     "mgn9_pocketed_rail": (0.020, 0.010, 0.016, 0.0055),
     "mgn12_rail": (0.020, 0.015, 0.020, 0.0075),
@@ -589,6 +594,7 @@ _RAIL_BOLT_PATTERN_M: dict[str, tuple[float, float, float, float]] = {
 # Ball-raceway contact line height above the rail mounting face (m), ~0.6 x rail height
 # (HIWIN MGN rail H_R: MGN9 6.5 mm, MGN12 8.0 mm, MGN15 10.0 mm; VzBot 330 CAD MGN12 = 5 mm).
 _RAIL_RACEWAY_HEIGHT_M: dict[str, float] = {
+    "mgn7_rail": 0.0029,
     "mgn9_rail": 0.0039,
     "mgn9_pocketed_rail": 0.0039,
     "mgn12_rail": 0.0048,
@@ -718,13 +724,14 @@ def xy_joint_bolted_seam_compliances(
     x_beam_profile_id: str,
     x_beam_material_id: str,
     chamber_temp_c: float = 25.0,
+    cf_rail_mounting: str = "none",
 ) -> tuple[np.ndarray, np.ndarray]:
     """Compute explicit 6x6 bolted-seam compliances ``(C_pad0, C_pad1)`` in global XYZ for an XY-joint.
 
     - ``C_pad0``: 4x M3 bolted pad between the Y-axis MGN carriage block and the XY-joint body,
       oriented to match ``y_mount`` (``top``/``bottom`` vs ``inner``).
     - ``C_pad1``: X-gantry beam clamp bolted interface (2x M5 end/blind bolts for aluminum extrusions,
-      or 4x M3 clamp screws for hollow CF tubes / bare linear rails).
+      M5 end-insert/plug or 4x M3 clamp screws for hollow CF/Ti/Al tubes, or 2x M3 for bare linear rails).
     """
     bkt_mat = get_material(bracket_material_id)
     xb_mat = get_material(x_beam_material_id)
@@ -764,11 +771,17 @@ def xy_joint_bolted_seam_compliances(
     c_pad0 = np.diag(1.0 / np.maximum(k_pad0_diag, 1.0))
 
     # 2. Port 1: X-beam clamp bolted interface (normal along X for end-bolted extrusions;
-    # 4-bolt wrap/end clamp for CF tubes or bare linear rails)
+    # hollow CF / Ti / Al tubes distinguish bare thin-wall vs 2-wall PET-CF end inserts vs machined Al end-plugs)
     xb_prof = get_profile(x_beam_profile_id)
     bw = max(float(xb_prof.width_m), 0.012)
     bh = max(float(xb_prof.height_m), 0.012)
+    t_wall_xb = max(
+        float(xb_prof.wall_thickness_m if xb_prof.wall_thickness_m is not None else 0.002),
+        0.001,
+    )
     is_cf_tube = "carbon" in x_beam_material_id.lower() or "cf" in x_beam_profile_id.lower()
+    is_hollow_metal_tube = ("_tube_" in x_beam_profile_id.lower()) and not is_cf_tube
+    mount_key = str(cf_rail_mounting).lower().strip()
     if x_beam_profile_id == "unsupported_rail":
         # 2x M3 end-clamp bolts directly on steel linear rail
         bolts_pad1 = [(-0.004, -0.006), (+0.004, +0.006)]
@@ -776,16 +789,53 @@ def xy_joint_bolted_seam_compliances(
         e_base1 = 207.0e9
         t_base1 = 0.008
     elif is_cf_tube:
-        # 4x M3 clamp screws across CF tube walls (transverse epoxy-matrix bearing ~12% of axial E)
-        bolts_pad1 = [
-            (-0.40 * bw, -0.35 * bh),
-            (+0.40 * bw, -0.35 * bh),
-            (-0.40 * bw, +0.35 * bh),
-            (+0.40 * bw, +0.35 * bh),
-        ]
-        bolt_d1 = 0.003
-        e_base1 = max(e_xb * 0.12, 6.0e9)
-        t_base1 = 0.0025
+        if mount_key == "metal_inserts":
+            # 2x M5 bolts into machined Al 6061 internal end-plugs
+            bolts_pad1 = [(0.0, -0.32 * bh), (0.0, +0.32 * bh), (-0.32 * bw, 0.0), (+0.32 * bw, 0.0)]
+            bolt_d1 = 0.005
+            e_base1 = 68.9e9
+            t_base1 = 0.006
+        elif mount_key == "two_wall_clamped_inserts":
+            # 2x M5 bolts through 31 mm annealed PET-CF end inserts + Al M5 hex standoffs
+            bolts_pad1 = [(0.0, -0.32 * bh), (0.0, +0.32 * bh), (-0.32 * bw, 0.0), (+0.32 * bw, 0.0)]
+            bolt_d1 = 0.005
+            e_base1 = max(e_xb * 0.28, 18.0e9)
+            t_base1 = 0.005
+        else:
+            # 4x M3 clamp screws across bare thin CF tube walls (transverse epoxy-matrix bearing ~12% of axial E)
+            bolts_pad1 = [
+                (-0.40 * bw, -0.35 * bh),
+                (+0.40 * bw, -0.35 * bh),
+                (-0.40 * bw, +0.35 * bh),
+                (+0.40 * bw, +0.35 * bh),
+            ]
+            bolt_d1 = 0.003
+            e_base1 = max(e_xb * 0.12, 6.0e9)
+            t_base1 = t_wall_xb
+    elif is_hollow_metal_tube:
+        if mount_key == "metal_inserts":
+            # 2x M5 bolts into machined Al 6061 internal end-plugs
+            bolts_pad1 = [(0.0, -0.32 * bh), (0.0, +0.32 * bh), (-0.32 * bw, 0.0), (+0.32 * bw, 0.0)]
+            bolt_d1 = 0.005
+            e_base1 = e_xb
+            t_base1 = 0.006
+        elif mount_key == "two_wall_clamped_inserts":
+            # 2x M5 bolts through internal PET-CF end inserts + Al M5 hex standoffs
+            bolts_pad1 = [(0.0, -0.32 * bh), (0.0, +0.32 * bh), (-0.32 * bw, 0.0), (+0.32 * bw, 0.0)]
+            bolt_d1 = 0.005
+            e_base1 = e_xb * 0.85
+            t_base1 = 0.0045
+        else:
+            # Bare hollow metal tube: thin-wall end clamping without internal end-plug
+            bolts_pad1 = [
+                (-0.35 * bw, -0.35 * bh),
+                (+0.35 * bw, -0.35 * bh),
+                (-0.35 * bw, +0.35 * bh),
+                (+0.35 * bw, +0.35 * bh),
+            ]
+            bolt_d1 = 0.004
+            e_base1 = e_xb * 0.70
+            t_base1 = max(t_wall_xb, 0.0012)
     else:
         # 2x M5 end/blind-joint bolts into 2020/3030 extrusion core + slot flanges
         bolts_pad1 = [(0.0, -0.32 * bh), (0.0, +0.32 * bh), (-0.32 * bw, 0.0), (+0.32 * bw, 0.0)]
@@ -841,7 +891,15 @@ def newmark_rail_composite_gamma(
     sub_key = substrate_kind.lower().strip()
     if sub_key.startswith("cf") or "carbon" in sub_key:
         mount_key = str(cf_rail_mounting).lower().strip()
-        if mount_key == "two_wall_clamped_inserts":
+        if mount_key == "metal_inserts":
+            wall_scale = (
+                min(1.10, max(0.88, (float(wall_thickness_m) / 0.0018) ** 0.20))
+                if wall_thickness_m is not None and wall_thickness_m > 0.0
+                else 1.0
+            )
+            mount_scale = 3.85
+            shear_ret_eff = 0.35 + 0.65 * max(0.25, float(matrix_shear_retention))
+        elif mount_key == "two_wall_clamped_inserts":
             wall_scale = (
                 min(1.10, max(0.85, (float(wall_thickness_m) / 0.0018) ** 0.25))
                 if wall_thickness_m is not None and wall_thickness_m > 0.0
@@ -865,21 +923,32 @@ def newmark_rail_composite_gamma(
         )
     elif sub_key == "metal_tube":
         mount_key = str(cf_rail_mounting).lower().strip()
-        if mount_key == "two_wall_clamped_inserts":
+        e_ratio = min(1.55, max(0.85, (float(e_beam_pa) / 68.9e9) ** 0.35))
+        if mount_key == "metal_inserts":
+            wall_scale = (
+                min(1.15, max(0.88, (float(wall_thickness_m) / 0.002) ** 0.20))
+                if wall_thickness_m is not None and wall_thickness_m > 0.0
+                else 1.0
+            )
+            mount_scale = 2.35
+            shear_ret_eff = 1.0
+        elif mount_key == "two_wall_clamped_inserts":
             wall_scale = (
                 min(1.15, max(0.85, (float(wall_thickness_m) / 0.002) ** 0.25))
                 if wall_thickness_m is not None and wall_thickness_m > 0.0
                 else 1.0
             )
             mount_scale = 1.75
+            shear_ret_eff = 0.25 + 0.75 * max(0.25, float(matrix_shear_retention))
         else:
             wall_scale = (
-                min(1.30, max(0.55, (float(wall_thickness_m) / 0.002) ** 0.72))
+                min(1.30, max(0.50, (float(wall_thickness_m) / 0.002) ** 0.72))
                 if wall_thickness_m is not None and wall_thickness_m > 0.0
                 else 1.0
             )
             mount_scale = 1.0
-        k_s = _BOLT_SHEAR_STIFFNESS_N_M["metal_tube"] * wall_scale * mount_scale
+            shear_ret_eff = 1.0
+        k_s = _BOLT_SHEAR_STIFFNESS_N_M["metal_tube"] * e_ratio * wall_scale * mount_scale * shear_ret_eff
     elif "solid" in sub_key:
         k_s = _BOLT_SHEAR_STIFFNESS_N_M["solid_bar"]
     else:
@@ -909,10 +978,15 @@ def dual_rail_steiner_efficiency(
     - Hollow CF tube without internal inserts (single_wall_bare): ``0.03``.
     """
     beam_key = str(x_beam_profile_id).lower().strip()
+    mount_key = str(cf_rail_mounting).lower().strip()
     if beam_key.startswith("cf_") or "carbon" in beam_key:
-        return 0.07 if str(cf_rail_mounting).lower().strip() == "two_wall_clamped_inserts" else 0.03
+        if mount_key == "metal_inserts":
+            return 0.11
+        return 0.07 if mount_key == "two_wall_clamped_inserts" else 0.03
     if "_tube_" in beam_key:
-        return 0.24 if str(cf_rail_mounting).lower().strip() == "two_wall_clamped_inserts" else 0.14
+        if mount_key == "metal_inserts":
+            return 0.32
+        return 0.24 if mount_key == "two_wall_clamped_inserts" else 0.14
     return 0.45
 
 
@@ -1706,6 +1780,11 @@ def compute_thermal_structural_report(assembly: AssemblyModel) -> ThermalStructu
                 substrate_kind="solid_bar",
             )
     else:
+        gamma_shear_ret = (
+            get_material("pet_cf_printed").modulus_retention_at_temp(chamber_c)
+            if (sub_kind == "metal_tube" and cf_mount == "two_wall_clamped_inserts")
+            else x_beam_shear_ret
+        )
         gamma_rail = newmark_rail_composite_gamma(
             e_rail_pa=rail_mat.youngs_modulus_pa,
             a_rail_m2=x_rail_prof.area_m2,
@@ -1715,7 +1794,7 @@ def compute_thermal_structural_report(assembly: AssemblyModel) -> ThermalStructu
             l_eff_m=l_x,
             substrate_kind=sub_kind,
             wall_thickness_m=x_beam_prof.wall_thickness_m,
-            matrix_shear_retention=x_beam_shear_ret,
+            matrix_shear_retention=gamma_shear_ret,
             cf_rail_mounting=cf_mount,
             rail_profile_id=x_rail_prof.id,
         )
@@ -1945,3 +2024,775 @@ def compute_thermal_structural_report(assembly: AssemblyModel) -> ThermalStructu
         toolhead_nozzle_y_lever_mm=toolhead_nozzle_y_lever_mm,
         toolhead_x_roll_warning=toolhead_x_roll_warning,
     )
+
+
+def _point_to_aabb_distance_mm(
+    pt: np.ndarray,
+    box_min: np.ndarray,
+    box_max: np.ndarray,
+) -> float:
+    """Euclidean distance from 3D point ``pt`` to axis-aligned box ``[box_min, box_max]`` (0 inside)."""
+    clamped = np.minimum(np.maximum(pt, box_min), box_max)
+    return float(np.linalg.norm(pt - clamped))
+
+
+def compute_umbilical_routing(
+    spec: PrinterSpec,
+    toolhead_world_mm: tuple[float, float, float] | np.ndarray,
+    *,
+    toolhead_exit_rel_mm: tuple[float, float, float] | None = None,
+    strain_relief_rel_mm: tuple[float, float, float] | None = None,
+    cpap_routing: dict[str, Any] | None = None,
+    n_samples: int = 33,
+) -> dict[str, Any]:
+    """Compute realistic 3D umbilical catenary/elastica routing, sheath dynamics, and geometric clearances.
+
+    Combines:
+    - Real 3D anchor points: board ``umbilical_exit`` datum OR per-toolhead chassis connector from
+      ``TOOLHEAD_UMBILICAL_CONNECTION_CATALOG`` + PUG/PG7 strain relief + rear frame entry.
+    - When paired with an active CPAP hose on a co-routed CPAP toolhead, clips cleanly beside the
+      CPAP hose arch with lateral separation and tie-clip stations (zero mesh overlap).
+    - Sheath flexural rigidity ``EI`` (braided USB, silicone CAN, CPAP hose, drag chain) + support spine
+      (nitinol wire, piano wire, PUG/PG7 launch elevation).
+    - 3D clearance evaluation against X-beam, rear/top/side frame panels, and XY gantry belts at both
+      the current toolhead pose and worst-case rear travel pose.
+    """
+    from printsim.schema.printer import (
+        TOOLHEAD_UMBILICAL_CONNECTION_CATALOG,
+        UMBILICAL_SUPPORT_CATALOG,
+        UMBILICAL_TYPE_CATALOG,
+    )
+    from printsim.schema.profiles import get_profile
+
+    th = spec.toolhead
+    th_pid = (th.preset_id or "").lower().strip()
+    conn_cat = TOOLHEAD_UMBILICAL_CONNECTION_CATALOG.get(
+        th_pid, TOOLHEAD_UMBILICAL_CONNECTION_CATALOG["default"]
+    )
+    u_type = str(th.umbilical_type)
+    u_sup = str(th.umbilical_support)
+    u_cat = UMBILICAL_TYPE_CATALOG.get(u_type, UMBILICAL_TYPE_CATALOG["standard"])
+    sup_cat = UMBILICAL_SUPPORT_CATALOG.get(u_sup, UMBILICAL_SUPPORT_CATALOG["none"])
+
+    th_pos = np.asarray(toolhead_world_mm, dtype=float)
+    fw = float(spec.frame.width_mm)
+    fd = float(spec.frame.depth_mm)
+    fh = float(spec.frame.height_mm)
+    frame_prof = get_profile(spec.frame.profile)
+    frame_bw = float(frame_prof.width_m) * 1e3
+    xb_prof = get_profile(spec.gantry.x_beam_profile)
+    xb_w = float(xb_prof.width_m) * 1e3
+    xb_h = float(xb_prof.height_m) * 1e3
+
+    outer_d_mm = float(u_cat.get("outer_diameter_mm", 7.5))
+    outer_r_mm = 0.5 * outer_d_mm
+    mu_kg_m = float(u_cat.get("linear_mass_kg_m", 0.055))
+    ei_sheath = float(u_cat.get("sheath_ei_nm2", 0.004))
+    ei_sup = float(sup_cat.get("support_ei_delta_nm2", 0.0))
+    ei_eff = ei_sheath + ei_sup
+    min_rec_bend_r_mm = float(u_cat.get("min_bend_radius_mm", 30.0))
+    sheath_kind = str(u_cat.get("sheath_kind", "custom"))
+    conn_style = "cable_chain_rear" if u_type == "cable_chain" else str(conn_cat["connection_style"])
+    conn_label = (
+        "X/Y Drag Chain Mount"
+        if u_type == "cable_chain"
+        else str(conn_cat["connection_label"])
+    )
+    launch_deg = (
+        float(sup_cat.get("launch_elevation_deg", 20.0))
+        if u_sup != "none"
+        else float(conn_cat.get("launch_elevation_deg", 35.0))
+    )
+    arch_lift_mm = float(sup_cat.get("arch_lift_mm", -12.0))
+    cpap_active = bool(cpap_routing and cpap_routing.get("active"))
+    coroute_with_cpap = bool(
+        cpap_active
+        and u_type != "cable_chain"
+        and (bool(conn_cat.get("coroute_with_cpap")) or th.cpap_blower_id != "none")
+    )
+
+    if u_type == "none":
+        return {
+            "active": False,
+            "type": u_type,
+            "support": u_sup,
+            "sheath_kind": "none",
+            "connection_style": conn_style,
+            "connection_label": conn_label,
+            "corouted_with_cpap": False,
+            "clip_points_mm": [],
+            "outer_diameter_mm": 0.0,
+            "sheath_ei_nm2": 0.0,
+            "effective_mass_g": 0.0,
+            "anchors_mm": None,
+            "path_points_mm": [],
+            "arc_length_mm": 0.0,
+            "min_bend_radius_mm": None,
+            "min_recommended_bend_radius_mm": 0.0,
+            "apex_z_mm": None,
+            "min_z_mm": None,
+            "fundamental_whip_hz": None,
+            "clearances_mm": {
+                "x_beam": 999.0,
+                "rear_panel": 999.0,
+                "top_panel": 999.0,
+                "side_panel": 999.0,
+                "gantry_belt": 999.0,
+                "min_overall": 999.0,
+            },
+            "detected_rubbing_mode": "none",
+            "configured_rubbing_mode": str(spec.effective_umbilical_rubbing),
+            "contact_warnings": [],
+        }
+
+    # 1. Resolve real 3D anchor points relative to current toolhead X-beam node
+    if th.umbilical_attach_offset_mm is not None:
+        exit_rel = np.asarray(th.umbilical_attach_offset_mm, dtype=float)
+    elif toolhead_exit_rel_mm is not None:
+        exit_rel = np.asarray(toolhead_exit_rel_mm, dtype=float)
+    else:
+        exit_rel = np.asarray(conn_cat["exit_offset_mm"], dtype=float)
+
+    if strain_relief_rel_mm is not None and th.umbilical_attach_offset_mm is None:
+        relief_rel = np.asarray(strain_relief_rel_mm, dtype=float)
+    elif th.umbilical_attach_offset_mm is not None and u_sup == "none":
+        # Explicit unsupported attach offset: start directly at user-specified attach datum
+        relief_rel = exit_rel.copy()
+    else:
+        # Vertical strain-relief post: cable enters from the top (p_relief) and runs straight down
+        # 16 mm along the rear face of the printed post to the board/connector exit (p_exit).
+        relief_rel = exit_rel.copy()
+        exit_rel = relief_rel - np.array([0.0, 0.0, 16.0], dtype=float)
+
+    # Frame rear entry / exhaust gland anchor (offset laterally from CPAP bulkhead when both active)
+    if spec.architecture == "delta":
+        frame_entry = np.array([0.5 * fw + (18.0 if cpap_active else 0.0), 0.5 * fd, fh - frame_bw - 15.0], dtype=float)
+    elif spec.architecture == "cartesian_bedslinger":
+        frame_entry = np.array([frame_bw + 28.0, fd - frame_bw - 10.0, max(120.0, 0.45 * fh)], dtype=float)
+    else:
+        # CoreXY rear-center upper exhaust / umbilical gland port
+        z_gantry = float(th_pos[2])
+        if bool(spec.frame.gantry_on_top_frame) and not spec.is_flying_gantry:
+            z_entry = min(fh - frame_bw - 18.0, z_gantry + 35.0)
+        else:
+            z_entry = min(fh - frame_bw - 24.0, max(z_gantry + 45.0, 0.78 * fh))
+        x_entry = 0.5 * fw + (26.0 if cpap_active else 0.0)
+        frame_entry = np.array([x_entry, fd - frame_bw - 8.0, z_entry], dtype=float)
+
+    def _build_path_for_pose(pose_mm: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, float, float]:
+        p_exit = pose_mm + exit_rel
+        p_relief = pose_mm + relief_rel
+        if u_type == "cable_chain":
+            # Articulated X-beam + left Y-beam drag chain path (sits atop X beam & left Y beam)
+            x_left = frame_bw + 24.0
+            y_beam = float(pose_mm[1])
+            z_chain = float(pose_mm[2]) + 0.5 * xb_h + outer_r_mm + 3.0
+            pts = np.array(
+                [
+                    p_exit,
+                    [float(p_exit[0]), y_beam, z_chain],
+                    [0.5 * (float(p_exit[0]) + x_left), y_beam, z_chain],
+                    [x_left, y_beam, z_chain],
+                    [x_left, 0.5 * (y_beam + float(frame_entry[1])), z_chain],
+                    [x_left, float(frame_entry[1]), z_chain],
+                    frame_entry,
+                ],
+                dtype=float,
+            )
+            diffs = np.diff(pts, axis=0)
+            arc_len = float(np.sum(np.linalg.norm(diffs, axis=1)))
+            return pts, p_exit, p_relief, arc_len, max(min_rec_bend_r_mm, 28.0)
+
+        # If a tall vertical/flex strain-relief mast is present (p_relief sits >6 mm above p_exit),
+        # guide the cable dead-center up through the flex mast to its top collar (p_relief) and
+        # launch the free-hanging Hermite arch smoothly out of the top collar!
+        has_tall_relief = (
+            u_type != "cable_chain"
+            and float(p_relief[2] - p_exit[2]) > 6.0
+            and float(np.linalg.norm(p_relief[:2] - p_exit[:2])) <= 12.0
+        )
+        p_start = p_relief if has_tall_relief else p_exit
+        chord_vec = frame_entry - p_start
+        chord_mm = max(float(np.linalg.norm(chord_vec)), 40.0)
+        horiz_span_mm = max(float(math.hypot(chord_vec[0], chord_vec[1])), 20.0)
+
+        # Total umbilical slack must reach front-opposite corner of build volume
+        bx, by, _ = spec.kinematics.build_volume_mm
+        max_reach_mm = math.hypot(0.5 * float(bx) + 40.0, float(by) + 60.0)
+        slack_mm = max(55.0, 0.28 * max(max_reach_mm - chord_mm, 0.0) + 45.0)
+        loop_len_m = (chord_mm + slack_mm) * 1e-3
+
+        # Dimensionless elastogravitational droop number: Gamma = mu * g * L^3 / EI
+        gamma = (mu_kg_m * _G_ACC * (loop_len_m**3)) / max(ei_eff, 8e-4)
+        # Gravity sag in mm (suppressed by sheath EI & support wire; grows when slack is high)
+        sag_mm = min(115.0, 14.0 * math.sqrt(max(gamma, 0.0)) * (slack_mm / 90.0))
+        if u_sup in ("nitinol_wire", "piano_wire"):
+            sag_mm *= 0.25 if u_sup == "piano_wire" else 0.40
+        elif u_sup in ("badge_retractor", "bungee_cord", "flex_boom"):
+            sag_mm *= 0.15 if u_sup == "flex_boom" else (0.18 if u_sup == "badge_retractor" else 0.24)
+        elif u_sup in ("pug", "pg7_gland"):
+            sag_mm *= 0.65
+
+        # Overhead umbilical curves smoothly from vertical (90 deg) at the connector up through the
+        # 28-deg curved compliant flex strain-relief mast, exiting at ~62 deg with exact C1 continuity
+        # so the braided sheath sweeps into a wide, kink-free arch!
+        if u_type == "cable_chain":
+            eff_launch_deg = launch_deg
+        elif has_tall_relief:
+            eff_launch_deg = 66.0 if u_sup != "none" else 62.0
+        elif u_sup != "none":
+            eff_launch_deg = max(launch_deg, 82.0)
+        elif float(relief_rel[2]) >= 35.0:
+            eff_launch_deg = max(launch_deg, 78.0)
+        else:
+            eff_launch_deg = launch_deg
+        elev_rad = math.radians(eff_launch_deg)
+        dir_xy = np.array([chord_vec[0] * 0.25, max(chord_vec[1], 25.0)], dtype=float)
+        dir_xy /= max(float(np.linalg.norm(dir_xy)), 1e-9)
+        t0 = np.array(
+            [
+                dir_xy[0] * math.cos(elev_rad),
+                dir_xy[1] * math.cos(elev_rad),
+                math.sin(elev_rad),
+            ],
+            dtype=float,
+        )
+        # Rear exhaust/gland tangent: gentle upward-facing entry for tall flex-mast arches (prevents
+        # hairpin kinks); forward/downward entry for unsupported low-mount cables.
+        t1 = (
+            np.array([0.0, -0.82, 0.57], dtype=float)
+            if has_tall_relief
+            else np.array([0.0, -0.92, -0.39], dtype=float)
+        )
+        t1 /= max(float(np.linalg.norm(t1)), 1e-9)
+
+        # Balanced Hermite tangent scales capped <= 1.08 * chord_mm so rear-corner travel poses
+        # (where excess cable slides out the rear grommet) never form self-intersecting cusp kinks!
+        scale_t0 = min(1.08 * chord_mm, max(0.82 * chord_mm, 0.58 * (chord_mm + slack_mm)))
+        scale_t1 = min(0.95 * chord_mm, max(0.72 * chord_mm, 0.48 * (chord_mm + slack_mm)))
+        s_grid = np.linspace(0.0, 1.0, max(17, int(n_samples)))
+        h00 = 2.0 * s_grid**3 - 3.0 * s_grid**2 + 1.0
+        h10 = s_grid**3 - 2.0 * s_grid**2 + s_grid
+        h01 = -2.0 * s_grid**3 + 3.0 * s_grid**2
+        h11 = s_grid**3 - s_grid**2
+
+        pts = (
+            h00[:, None] * p_start[None, :]
+            + h10[:, None] * (scale_t0 * t0)[None, :]
+            + h01[:, None] * frame_entry[None, :]
+            + h11[:, None] * (-scale_t1 * t1)[None, :]
+        )
+        # Zero-curvature clamped droop envelope for tall flex-mast exits (prevents exit kink);
+        # standard clamped-beam envelope for unsupported low-mount cables so gravity droop is preserved.
+        clamped_env = (
+            64.0 * (s_grid**3) * ((1.0 - s_grid) ** 3)
+            if has_tall_relief
+            else 16.0 * (s_grid**2) * ((1.0 - s_grid) ** 2)
+        )
+        eff_sag_mm = (
+            min(sag_mm, 34.0) * min(1.0, chord_mm / 160.0)
+            if has_tall_relief
+            else sag_mm * min(1.0, chord_mm / 110.0)
+        )
+        eff_lift_mm = (
+            max(arch_lift_mm, 0.0) * min(1.0, chord_mm / 140.0)
+            if has_tall_relief
+            else arch_lift_mm * min(1.0, chord_mm / 120.0)
+        )
+        # Support-free loops bow gently toward +Y in mid-travel; near rear wall excess slides out the rear grommet
+        rear_bulge_y = (
+            max(0.0, (slack_mm - 55.0) * 0.16)
+            * (1.0 - min(1.0, horiz_span_mm / max(fd, 100.0)))
+            * min(1.0, horiz_span_mm / 95.0)
+        )
+        pts[:, 2] += clamped_env * (eff_lift_mm - eff_sag_mm)
+        pts[:, 1] += clamped_env * rear_bulge_y
+
+        if has_tall_relief:
+            # Prepend smooth circular-arc points inside the curved flex strain-relief mast
+            # (vertical at p_exit -> curving progressively to match the 28-deg tip at p_relief)
+            dx = float(p_relief[0] - p_exit[0])
+            dy = float(p_relief[1] - p_exit[1])
+            dz = float(p_relief[2] - p_exit[2])
+            p_q1 = np.array(
+                [p_exit[0] + 0.14 * dx, p_exit[1] + 0.11 * dy, p_exit[2] + 0.35 * dz],
+                dtype=float,
+            )
+            p_q2 = np.array(
+                [p_exit[0] + 0.48 * dx, p_exit[1] + 0.45 * dy, p_exit[2] + 0.69 * dz],
+                dtype=float,
+            )
+            pts = np.vstack([p_exit[None, :], p_q1[None, :], p_q2[None, :], pts])
+
+        diffs = np.diff(pts, axis=0)
+        seg_lens = np.linalg.norm(diffs, axis=1)
+        arc_len = float(np.sum(seg_lens))
+
+        # Discrete Menger curvature for minimum bend radius (mm)
+        min_r = 1e6
+        for i in range(1, len(pts) - 1):
+            a = pts[i] - pts[i - 1]
+            b = pts[i + 1] - pts[i]
+            c = pts[i + 1] - pts[i - 1]
+            la = float(np.linalg.norm(a))
+            lb = float(np.linalg.norm(b))
+            lc = float(np.linalg.norm(c))
+            area2 = float(np.linalg.norm(np.cross(a, b)))
+            if area2 > 1e-6 and la > 1e-3 and lb > 1e-3 and lc > 1e-3:
+                r_local = (la * lb * lc) / (2.0 * area2)
+                if r_local < min_r:
+                    min_r = r_local
+        min_bend_r = round(min_r, 1) if min_r < 1e5 else 999.0
+        return pts, p_exit, p_relief, arc_len, min_bend_r
+
+    def _evaluate_clearances(pts: np.ndarray, pose_mm: np.ndarray) -> dict[str, float]:
+        # Exclude immediate clamp endpoints (~first and last point) that physically attach to toolhead/frame
+        interior = pts[2:-1] if len(pts) > 4 else pts[1:-1]
+        if len(interior) == 0:
+            return {
+                "x_beam": 999.0,
+                "rear_panel": 999.0,
+                "top_panel": 999.0,
+                "side_panel": 999.0,
+                "gantry_belt": 999.0,
+            }
+
+        # X-beam AABB (CoreXY / bedslinger gantry beam)
+        x_beam_min = np.array([frame_bw + 15.0, float(pose_mm[1]) - 0.5 * xb_w, float(pose_mm[2]) - 0.5 * xb_h])
+        x_beam_max = np.array([fw - frame_bw - 15.0, float(pose_mm[1]) + 0.5 * xb_w, float(pose_mm[2]) + 0.5 * xb_h])
+        if u_type == "cable_chain" or spec.architecture == "delta":
+            xb_clear = 25.0
+        else:
+            xb_clear = min(_point_to_aabb_distance_mm(p, x_beam_min, x_beam_max) - outer_r_mm for p in interior)
+
+        # Rear, top, and side inner panel planes
+        y_rear_plane = fd - frame_bw
+        z_top_plane = fh - frame_bw
+        x_left_plane = frame_bw
+        x_right_plane = fw - frame_bw
+
+        rear_clear = float(np.min(y_rear_plane - interior[:, 1]) - outer_r_mm)
+        top_clear = float(np.min(z_top_plane - interior[:, 2]) - outer_r_mm)
+        side_clear = float(
+            min(
+                float(np.min(interior[:, 0] - x_left_plane)),
+                float(np.min(x_right_plane - interior[:, 0])),
+            )
+            - outer_r_mm
+        )
+
+        # XY Gantry belt envelope (behind X-beam + along rear idler run at belt_plane_z_offset_mm)
+        belt_z = float(pose_mm[2]) + float(th.belt_plane_z_offset_mm)
+        belt_hw = 0.5 * float(spec.gantry.belt.width_mm) + 2.0
+        belt_x_min = np.array([frame_bw + 15.0, float(pose_mm[1]) + 0.5 * xb_w, belt_z - belt_hw])
+        belt_x_max = np.array([fw - frame_bw - 15.0, float(pose_mm[1]) + 0.5 * xb_w + 18.0, belt_z + belt_hw])
+        if u_type == "cable_chain" or spec.architecture == "delta":
+            belt_clear = 25.0
+        else:
+            belt_clear = min(_point_to_aabb_distance_mm(p, belt_x_min, belt_x_max) - outer_r_mm for p in interior)
+
+        return {
+            "x_beam": xb_clear,
+            "rear_panel": rear_clear,
+            "top_panel": top_clear,
+            "side_panel": side_clear,
+            "gantry_belt": belt_clear,
+        }
+
+    pts_cur, p_exit, p_relief, arc_len_mm, min_bend_r_mm = _build_path_for_pose(th_pos)
+    clr_cur = _evaluate_clearances(pts_cur, th_pos)
+
+    # Also check worst-case rear travel pose where slack bunches up against rear panel & over X-beam
+    if spec.architecture == "corexy":
+        by = float(spec.kinematics.build_volume_mm[1])
+        y_rear_pose = min(fd - frame_bw - 45.0, 0.5 * fd + 0.45 * by)
+        rear_pose = np.array([0.5 * fw, max(float(th_pos[1]), y_rear_pose), float(th_pos[2])], dtype=float)
+        pts_rear, _, _, _, min_bend_rear = _build_path_for_pose(rear_pose)
+        clr_rear = _evaluate_clearances(pts_rear, rear_pose)
+        clr = {k: min(clr_cur[k], clr_rear[k]) for k in clr_cur}
+        min_bend_r_mm = min(min_bend_r_mm, min_bend_rear)
+    else:
+        clr = clr_cur
+
+    min_overall = min(clr.values())
+    contact_warnings: list[str] = []
+    rub_candidates: list[tuple[float, str, str]] = []
+    if clr["x_beam"] < 2.0:
+        rub_candidates.append(
+            (
+                clr["x_beam"],
+                "x_beam",
+                f"Umbilical loop droops within {clr['x_beam']:.1f} mm of X-beam (add nitinol/piano wire or PUG support).",
+            )
+        )
+    if clr["gantry_belt"] < 2.0:
+        rub_candidates.append(
+            (
+                clr["gantry_belt"],
+                "gantry_belt",
+                f"Umbilical path passes within {clr['gantry_belt']:.1f} mm of the rear XY gantry belt plane.",
+            )
+        )
+    panel_clr = min(clr["rear_panel"], clr["top_panel"], clr["side_panel"])
+    if panel_clr < 2.0 and bool(spec.frame.enclosed_panels):
+        which = "rear" if clr["rear_panel"] <= min(clr["top_panel"], clr["side_panel"]) else (
+            "top" if clr["top_panel"] <= clr["side_panel"] else "side"
+        )
+        rub_candidates.append(
+            (
+                panel_clr,
+                "frame_panel",
+                f"Umbilical arch contacts/crowds the {which} enclosure panel (clearance {panel_clr:.1f} mm).",
+            )
+        )
+    if rub_candidates:
+        rub_candidates.sort(key=lambda item: item[0])
+        detected_rub = rub_candidates[0][1]
+        contact_warnings.extend(item[2] for item in rub_candidates)
+    else:
+        detected_rub = "none"
+
+    if min_rec_bend_r_mm > 0.0 and min_bend_r_mm < min_rec_bend_r_mm:
+        contact_warnings.append(
+            f"Tight umbilical bend radius ({min_bend_r_mm:.1f} mm < {min_rec_bend_r_mm:.0f} mm recommended for {u_cat['short_name']})."
+        )
+
+    # Dynamic transverse whip natural frequency from effective mass & whip stiffness
+    m_eff_kg = max(float(th.effective_umbilical_mass_g) * 1e-3, 1e-3)
+    k_whip = float(th.effective_umbilical_whip_stiffness_n_per_m)
+    if k_whip <= 0.0 and ei_eff > 0.0 and arc_len_mm > 20.0:
+        # Euler-Bernoulli first arch mode proxy: k ~ 12 * EI / L^3
+        l_m = arc_len_mm * 1e-3
+        k_whip_geom = 12.0 * ei_eff / max(l_m**3, 1e-4)
+    else:
+        k_whip_geom = k_whip
+    f_whip_hz = (
+        round(math.sqrt(max(k_whip_geom, 0.1) / m_eff_kg) / (2.0 * math.pi), 1)
+        if k_whip_geom > 0.0
+        else None
+    )
+
+    # When co-routed with an active CPAP hose, snap interior stations alongside the CPAP hose
+    # with lateral clearance = 0.5*(D_cpap + D_umb) + 2.5 mm and record tie-clip stations.
+    clip_points_mm: list[list[float]] = []
+    if coroute_with_cpap and cpap_routing and len(cpap_routing.get("path_points_mm") or []) >= 5:
+        cpap_pts = np.asarray(cpap_routing["path_points_mm"], dtype=float)
+        cpap_od = float(cpap_routing.get("outer_diameter_mm", 19.5))
+        lat_sep_mm = 0.5 * (cpap_od + outer_d_mm) + 2.5
+        # Resample CPAP path to match interior of pts_cur
+        n_c = len(cpap_pts)
+        n_u = len(pts_cur)
+        s_u = np.linspace(0.0, 1.0, n_u)
+        s_c = np.linspace(0.0, 1.0, n_c)
+        cpap_interp = np.column_stack([np.interp(s_u, s_c, cpap_pts[:, k]) for k in range(3)])
+        # Smooth blend: exact toolhead exit at s=0, co-routed alongside hose for s in [0.18, 0.88], exact frame entry at s=1
+        blend = np.sin(np.pi * s_u) ** 1.2
+        blend[0] = 0.0
+        blend[-1] = 0.0
+        co_target = cpap_interp.copy()
+        co_target[:, 0] += lat_sep_mm
+        pts_cur = (1.0 - blend[:, None]) * pts_cur + blend[:, None] * co_target
+        # Recompute arc length after co-routing
+        diffs = np.diff(pts_cur, axis=0)
+        arc_len_mm = float(np.sum(np.linalg.norm(diffs, axis=1)))
+        # Record 4 zip-tie/clip anchor points along the shared arch
+        for frac in (0.24, 0.44, 0.64, 0.82):
+            idx_c = min(n_u - 1, max(1, int(round(frac * (n_u - 1)))))
+            mid_clip = 0.5 * (pts_cur[idx_c] + cpap_interp[idx_c])
+            clip_points_mm.append([round(float(v), 2) for v in mid_clip])
+
+    # Overhead umbilical suspension hardware geometry (keychain badge retractor, bungee cord, flex boom)
+    susp_kind = sup_cat.get("suspension_kind")
+    suspension_info: dict[str, Any] | None = None
+    if susp_kind and u_type != "cable_chain" and len(pts_cur) >= 5:
+        clip_frac = 0.48
+        clip_idx = min(len(pts_cur) - 2, max(2, int(round(clip_frac * (len(pts_cur) - 1)))))
+        clip_pt = pts_cur[clip_idx].copy()
+        z_top_anchor = fh - frame_bw - 6.0
+        if susp_kind == "flex_boom":
+            # Rear-top frame extrusion block with flexible fiberglass/CF rod arching forward to umbilical clip
+            frame_anchor = np.array([float(frame_entry[0]), fd - frame_bw - 10.0, z_top_anchor], dtype=float)
+            s_b = np.linspace(0.0, 1.0, 9)
+            p_ctrl = 0.5 * (frame_anchor + clip_pt) + np.array([0.0, 0.0, 26.0], dtype=float)
+            boom_pts = (
+                ((1.0 - s_b) ** 2)[:, None] * frame_anchor[None, :]
+                + (2.0 * (1.0 - s_b) * s_b)[:, None] * p_ctrl[None, :]
+                + (s_b**2)[:, None] * clip_pt[None, :]
+            )
+            boom_list = [[round(float(c), 2) for c in row] for row in boom_pts]
+        else:
+            # Overhead badge retractor reel or bungee eyelet centered above the arch on top frame
+            y_anchor = min(fd - frame_bw - 18.0, max(frame_bw + 25.0, float(clip_pt[1]) + 22.0))
+            frame_anchor = np.array([float(clip_pt[0]), y_anchor, z_top_anchor], dtype=float)
+            boom_list = []
+        cord_len_mm = max(float(np.linalg.norm(frame_anchor - clip_pt)), 15.0)
+        suspension_info = {
+            "active": True,
+            "kind": str(susp_kind),
+            "label": str(sup_cat["name"]),
+            "frame_anchor_mm": [round(float(v), 2) for v in frame_anchor],
+            "cable_clip_mm": [round(float(v), 2) for v in clip_pt],
+            "cable_clip_frac": clip_frac,
+            "tension_n": float(sup_cat.get("suspension_tension_n", 0.8)),
+            "spring_stiffness_n_per_m": float(sup_cat.get("suspension_stiffness_n_per_m", 16.0)),
+            "cord_length_mm": round(cord_len_mm, 1),
+            "boom_points_mm": boom_list,
+        }
+
+    return {
+        "active": True,
+        "type": u_type,
+        "support": u_sup,
+        "sheath_kind": sheath_kind,
+        "connection_style": conn_style,
+        "connection_label": conn_label,
+        "corouted_with_cpap": coroute_with_cpap,
+        "clip_points_mm": clip_points_mm,
+        "suspension": suspension_info,
+        "strain_relief_stiffness_n_per_mm": float(conn_cat.get("strain_relief_stiffness_n_per_mm", 22.0)),
+        "outer_diameter_mm": round(outer_d_mm, 1),
+        "sheath_ei_nm2": round(ei_eff, 5),
+        "effective_mass_g": round(float(th.effective_umbilical_mass_g), 1),
+        "anchors_mm": {
+            "toolhead_exit_mm": [round(float(v), 2) for v in p_exit],
+            "strain_relief_mm": [round(float(v), 2) for v in p_relief],
+            "frame_entry_mm": [round(float(v), 2) for v in frame_entry],
+        },
+        "path_points_mm": [[round(float(c), 2) for c in p] for p in pts_cur],
+        "arc_length_mm": round(arc_len_mm, 1),
+        "min_bend_radius_mm": round(min_bend_r_mm, 1),
+        "min_recommended_bend_radius_mm": round(min_rec_bend_r_mm, 1),
+        "apex_z_mm": round(float(np.max(pts_cur[:, 2])), 1),
+        "min_z_mm": round(float(np.min(pts_cur[:, 2])), 1),
+        "fundamental_whip_hz": f_whip_hz,
+        "clearances_mm": {
+            "x_beam": round(clr["x_beam"], 1),
+            "rear_panel": round(clr["rear_panel"], 1),
+            "top_panel": round(clr["top_panel"], 1),
+            "side_panel": round(clr["side_panel"], 1),
+            "gantry_belt": round(clr["gantry_belt"], 1),
+            "min_overall": round(min_overall, 1),
+        },
+        "detected_rubbing_mode": detected_rub,
+        "configured_rubbing_mode": str(spec.effective_umbilical_rubbing),
+        "contact_warnings": contact_warnings,
+    }
+
+
+def compute_cpap_hose_routing(
+    spec: PrinterSpec,
+    toolhead_world_mm: tuple[float, float, float] | np.ndarray,
+    *,
+    n_samples: int = 33,
+) -> dict[str, Any]:
+    """Compute realistic 3D corrugated CPAP air-hose routing, coupler datums, and clearances.
+
+    Active whenever ``spec.toolhead.cpap_blower_id != "none"`` OR the toolhead preset is a
+    native CPAP toolhead (Archetype Breakneck, Monolith CPAP, El Fuego, VzBoT, Dreadnaught,
+    Sphinx TLW, Microwaved Bowden).
+    """
+    from printsim.schema.printer import CPAP_BLOWER_CATALOG, TOOLHEAD_CPAP_INLET_CATALOG
+    from printsim.schema.profiles import get_profile
+    from printsim.thermal.chamber import cpap_hose_moving_mass_g
+
+    th = spec.toolhead
+    th_pid = (th.preset_id or "").lower().strip()
+    inlet_cat = TOOLHEAD_CPAP_INLET_CATALOG.get(th_pid, TOOLHEAD_CPAP_INLET_CATALOG["default"])
+    blower_id = str(th.cpap_blower_id or "none")
+    is_active = blower_id != "none" or bool(inlet_cat.get("is_native_cpap", False))
+
+    if not is_active:
+        return {
+            "active": False,
+            "blower_id": blower_id,
+            "blower_name": None,
+            "collar_style": None,
+            "collar_label": None,
+            "hose_id_mm": 0.0,
+            "outer_diameter_mm": 0.0,
+            "hose_ei_nm2": 0.0,
+            "linear_mass_kg_m": 0.0,
+            "effective_mass_g": 0.0,
+            "anchors_mm": None,
+            "path_points_mm": [],
+            "arc_length_mm": 0.0,
+            "min_bend_radius_mm": None,
+            "min_recommended_bend_radius_mm": 0.0,
+            "apex_z_mm": None,
+            "min_z_mm": None,
+            "fundamental_whip_hz": None,
+            "clearances_mm": {
+                "x_beam": 999.0,
+                "rear_panel": 999.0,
+                "top_panel": 999.0,
+                "side_panel": 999.0,
+                "gantry_belt": 999.0,
+                "min_overall": 999.0,
+            },
+            "contact_warnings": [],
+        }
+
+    th_pos = np.asarray(toolhead_world_mm, dtype=float)
+    fw = float(spec.frame.width_mm)
+    fd = float(spec.frame.depth_mm)
+    fh = float(spec.frame.height_mm)
+    frame_prof = get_profile(spec.frame.profile)
+    frame_bw = float(frame_prof.width_m) * 1e3
+    xb_prof = get_profile(spec.gantry.x_beam_profile)
+    xb_w = float(xb_prof.width_m) * 1e3
+    xb_h = float(xb_prof.height_m) * 1e3
+
+    hose_id_mm = float(th.cpap_hose_id_mm or inlet_cat.get("default_hose_id_mm", 15.0))
+    # Corrugated silicone/EVA CPAP hose wall + helical ribs add ~4.5 mm to OD
+    outer_d_mm = hose_id_mm + 4.5
+    outer_r_mm = 0.5 * outer_d_mm
+    # Corrugated hose linear mass scales ~linearly with ID (15 mm ~ 0.088 kg/m, 19 mm ~ 0.125 kg/m)
+    mu_kg_m = 0.088 * (hose_id_mm / 15.0) ** 1.35
+    # Corrugated bellows flexural rigidity EI (N*m^2): ~0.018 at 15 mm ID, ~0.038 at 19 mm ID
+    ei_hose = 0.018 * (hose_id_mm / 15.0) ** 3.0
+    min_rec_bend_r_mm = max(42.0, 2.55 * outer_d_mm)
+
+    inlet_rel = np.asarray(inlet_cat["inlet_offset_mm"], dtype=float)
+    launch_vec = np.asarray(inlet_cat["launch_dir"], dtype=float)
+    launch_vec /= max(float(np.linalg.norm(launch_vec)), 1e-9)
+
+    p_inlet = th_pos + inlet_rel
+    # Rear frame CPAP bulkhead / remote blower discharge port
+    if spec.architecture == "delta":
+        frame_entry = np.array([0.5 * fw - 14.0, 0.5 * fd, fh - frame_bw - 18.0], dtype=float)
+    elif spec.architecture == "cartesian_bedslinger":
+        frame_entry = np.array([fw - frame_bw - 28.0, fd - frame_bw - 12.0, max(150.0, 0.55 * fh)], dtype=float)
+    else:
+        z_gantry = float(th_pos[2])
+        if bool(spec.frame.gantry_on_top_frame) and not spec.is_flying_gantry:
+            z_entry = min(fh - frame_bw - 22.0, z_gantry + 55.0)
+        else:
+            z_entry = min(fh - frame_bw - 26.0, max(z_gantry + 60.0, 0.80 * fh))
+        # Center-left of rear bulkhead so electrical umbilical clears to the right (+X)
+        frame_entry = np.array([0.5 * fw - 8.0, fd - frame_bw - 10.0, z_entry], dtype=float)
+
+    chord_vec = frame_entry - p_inlet
+    chord_mm = max(float(np.linalg.norm(chord_vec)), 50.0)
+    bx, by, _ = spec.kinematics.build_volume_mm
+    max_reach_mm = math.hypot(0.5 * float(bx) + 45.0, float(by) + 70.0)
+    slack_mm = max(70.0, 0.30 * max(max_reach_mm - chord_mm, 0.0) + 55.0)
+    loop_len_m = (chord_mm + slack_mm) * 1e-3
+
+    # Corrugated hose rises smoothly out of the top coupler into a generous overhead arch
+    gamma = (mu_kg_m * _G_ACC * (loop_len_m**3)) / max(ei_hose, 1e-3)
+    sag_mm = min(75.0, 10.5 * math.sqrt(max(gamma, 0.0)) * (slack_mm / 100.0))
+    arch_lift_mm = max(48.0, min(115.0, 0.24 * (chord_mm + slack_mm)))
+
+    t0 = launch_vec.copy()
+    t1 = np.array([0.0, -0.84, -0.54], dtype=float)
+    t1 /= max(float(np.linalg.norm(t1)), 1e-9)
+
+    scale_t = max(0.88 * chord_mm, 0.68 * (chord_mm + slack_mm))
+    s_grid = np.linspace(0.0, 1.0, max(9, int(n_samples)))
+    h00 = 2.0 * s_grid**3 - 3.0 * s_grid**2 + 1.0
+    h10 = s_grid**3 - 2.0 * s_grid**2 + s_grid
+    h01 = -2.0 * s_grid**3 + 3.0 * s_grid**2
+    h11 = s_grid**3 - s_grid**2
+
+    pts = (
+        h00[:, None] * p_inlet[None, :]
+        + h10[:, None] * (scale_t * t0)[None, :]
+        + h01[:, None] * frame_entry[None, :]
+        + h11[:, None] * (-scale_t * t1)[None, :]
+    )
+    arch_env = 4.0 * s_grid * (1.0 - s_grid)
+    pts[:, 2] += arch_env * (arch_lift_mm - sag_mm)
+    # Clamp apex inside enclosed top panel if enclosed
+    if bool(spec.frame.enclosed_panels):
+        z_ceil = fh - frame_bw - outer_r_mm - 8.0
+        if float(np.max(pts[:, 2])) > z_ceil:
+            excess = np.maximum(pts[:, 2] - z_ceil, 0.0)
+            pts[:, 2] -= excess
+            pts[:, 1] -= 0.35 * excess
+
+    diffs = np.diff(pts, axis=0)
+    arc_len_mm = float(np.sum(np.linalg.norm(diffs, axis=1)))
+
+    min_r = 1e6
+    for i in range(1, len(pts) - 1):
+        a = pts[i] - pts[i - 1]
+        b = pts[i + 1] - pts[i]
+        c = pts[i + 1] - pts[i - 1]
+        la, lb, lc = float(np.linalg.norm(a)), float(np.linalg.norm(b)), float(np.linalg.norm(c))
+        area2 = float(np.linalg.norm(np.cross(a, b)))
+        if area2 > 1e-6 and la > 1e-3 and lb > 1e-3 and lc > 1e-3:
+            r_local = (la * lb * lc) / (2.0 * area2)
+            if r_local < min_r:
+                min_r = r_local
+    min_bend_r_mm = round(min_r, 1) if min_r < 1e5 else 999.0
+
+    interior = pts[2:-1] if len(pts) > 4 else pts[1:-1]
+    x_beam_min = np.array([frame_bw + 15.0, float(th_pos[1]) - 0.5 * xb_w, float(th_pos[2]) - 0.5 * xb_h])
+    x_beam_max = np.array([fw - frame_bw - 15.0, float(th_pos[1]) + 0.5 * xb_w, float(th_pos[2]) + 0.5 * xb_h])
+    xb_clear = min(_point_to_aabb_distance_mm(p, x_beam_min, x_beam_max) - outer_r_mm for p in interior)
+    rear_clear = float(np.min((fd - frame_bw) - interior[:, 1]) - outer_r_mm)
+    top_clear = float(np.min((fh - frame_bw) - interior[:, 2]) - outer_r_mm)
+    side_clear = float(
+        min(
+            float(np.min(interior[:, 0] - frame_bw)),
+            float(np.min((fw - frame_bw) - interior[:, 0])),
+        )
+        - outer_r_mm
+    )
+    belt_z = float(th_pos[2]) + float(th.belt_plane_z_offset_mm)
+    belt_hw = 0.5 * float(spec.gantry.belt.width_mm) + 2.0
+    belt_x_min = np.array([frame_bw + 15.0, float(th_pos[1]) + 0.5 * xb_w, belt_z - belt_hw])
+    belt_x_max = np.array([fw - frame_bw - 15.0, float(th_pos[1]) + 0.5 * xb_w + 18.0, belt_z + belt_hw])
+    belt_clear = min(_point_to_aabb_distance_mm(p, belt_x_min, belt_x_max) - outer_r_mm for p in interior)
+    min_overall = min(xb_clear, rear_clear, top_clear, side_clear, belt_clear)
+
+    warnings: list[str] = []
+    if min_bend_r_mm < min_rec_bend_r_mm:
+        warnings.append(
+            f"Tight CPAP hose bend radius ({min_bend_r_mm:.1f} mm < {min_rec_bend_r_mm:.0f} mm recommended for Ø{hose_id_mm:.0f} mm hose)."
+        )
+    if top_clear < 2.0 and bool(spec.frame.enclosed_panels):
+        warnings.append(
+            f"CPAP hose arch crowds the top enclosure panel (clearance {top_clear:.1f} mm; consider top-hat riser)."
+        )
+
+    eff_mass_g = float(cpap_hose_moving_mass_g(hose_id_mm))
+    l_m = max(arc_len_mm * 1e-3, 0.15)
+    k_whip = 12.0 * ei_hose / max(l_m**3, 1e-4)
+    f_whip_hz = round(math.sqrt(k_whip / max(eff_mass_g * 1e-3, 1e-3)) / (2.0 * math.pi), 1)
+    blower_entry = CPAP_BLOWER_CATALOG.get(blower_id)
+
+    return {
+        "active": True,
+        "blower_id": blower_id,
+        "blower_name": blower_entry["name"] if blower_entry else "Remote CPAP Blower",
+        "collar_style": str(inlet_cat["collar_style"]),
+        "collar_label": str(inlet_cat["collar_label"]),
+        "collar_stiffness_n_per_mm": float(inlet_cat.get("collar_stiffness_n_per_mm", 38.0)),
+        "hose_id_mm": round(hose_id_mm, 1),
+        "outer_diameter_mm": round(outer_d_mm, 1),
+        "hose_ei_nm2": round(ei_hose, 5),
+        "linear_mass_kg_m": round(mu_kg_m, 4),
+        "effective_mass_g": round(eff_mass_g, 1),
+        "anchors_mm": {
+            "toolhead_inlet_mm": [round(float(v), 2) for v in p_inlet],
+            "frame_entry_mm": [round(float(v), 2) for v in frame_entry],
+            "inlet_launch_dir": [round(float(v), 4) for v in launch_vec],
+        },
+        "path_points_mm": [[round(float(c), 2) for c in p] for p in pts],
+        "arc_length_mm": round(arc_len_mm, 1),
+        "min_bend_radius_mm": round(min_bend_r_mm, 1),
+        "min_recommended_bend_radius_mm": round(min_rec_bend_r_mm, 1),
+        "apex_z_mm": round(float(np.max(pts[:, 2])), 1),
+        "min_z_mm": round(float(np.min(pts[:, 2])), 1),
+        "fundamental_whip_hz": f_whip_hz,
+        "clearances_mm": {
+            "x_beam": round(xb_clear, 1),
+            "rear_panel": round(rear_clear, 1),
+            "top_panel": round(top_clear, 1),
+            "side_panel": round(side_clear, 1),
+            "gantry_belt": round(belt_clear, 1),
+            "min_overall": round(min_overall, 1),
+        },
+        "contact_warnings": warnings,
+    }

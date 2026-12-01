@@ -1,0 +1,70 @@
+{
+  "asset_id": "probe_mount_anthead",
+  "category": "mounts",
+  "visual_glb": "visual.glb",
+  "has_superelement": false,
+  "visual_triangles": 2992,
+  "visual_bytes": 111252,
+  "name": "AntHead Eddy-Current Probe Mount (Cartographer3D / Beacon RevH)",
+  "mount_kind": "probe_mount",
+  "compatible_toolheads": [
+    "anthead"
+  ],
+  "compatible_probes": [
+    "cartographer_v3_standard",
+    "cartographer_v3_flat",
+    "cartographer_v3_low_profile",
+    "beacon_revh_normal",
+    "beacon_revh_low_profile"
+  ],
+  "y_offset_from_nozzle_mm": 21.0,
+  "material_id": "abs_printed",
+  "mass_kg": 0.0056,
+  "com_mm": [
+    0.0,
+    3.0,
+    -10.45
+  ],
+  "port0_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "port1_mm": [
+    0.0,
+    4.0,
+    -19.0
+  ],
+  "ports": {
+    "mount_base": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "probe_mount": [
+      0.0,
+      4.0,
+      -19.0
+    ]
+  },
+  "probe_mounting_holes_mm": [
+    [
+      -15.8,
+      4.0,
+      -19.0
+    ],
+    [
+      15.8,
+      4.0,
+      -19.0
+    ]
+  ],
+  "probe_hole_spacing_mm": 31.6,
+  "dimensions_mm": {
+    "width_x": 38.0,
+    "depth_y": 8.5,
+    "height_z": 25.0
+  },
+  "source": "Parametric build123d printed ABS/ASA eddy-probe mount (31.6 mm M3 spacing)",
+  "source_url": "local"
+}

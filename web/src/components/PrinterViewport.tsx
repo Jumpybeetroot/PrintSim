@@ -8,12 +8,37 @@ import {
   saveViewportUiState,
 } from "../utils/studioStorage";
 import { publishSceneState } from "../viewport/sceneState";
+import {
+  SoftBodyCableState,
+  createSoftBodyCable,
+  stepSoftBodyCable,
+} from "../viewport/softBodyCable";
 import { shaperDisplayName } from "../constants/printerLabels";
 import {
   boltedFaceGap,
   computeStaticCarriagePose,
   staticRotationToThree,
 } from "../viewport/staticToolheadPose";
+import {
+  CalloutLayoutInput,
+  IdealNozzleTargetHandle,
+  MOTION_AMP_REF_LABELS,
+  MOTION_AMP_STROKE_PRESETS,
+  MotionAmpArrowHandle,
+  MotionAmpField,
+  MotionAmpRefFrame,
+  MotionAmpStation,
+  MotionAmpStrokePreset,
+  MotionAmpViewLevel,
+  buildIdealNozzleTarget,
+  buildMotionAmpArrows,
+  computeModalMotionAmpField,
+  computeStaticMotionAmpField,
+  fringeColorInto,
+  layoutPerimeterCallouts,
+  updateIdealNozzleTarget,
+  updateMotionAmpArrows,
+} from "../viewport/motionAmplification";
 import {
   ADJOINT_LENS_OPTIONS,
   CAD_M_TO_THREE,
@@ -52,16 +77,22 @@ import {
 } from "../viewport/modalKinematics";
 import {
   ModalCadGantryItem,
+  ModalHardwareSpanItem,
+  ModalLeadscrewItem,
   buildAssemblyHardwareMeshes,
-  buildCadGantryStationMeshes,
 } from "../viewport/proceduralHardware";
 import { buildSolidPartFeaScene, buildTopologyOptScene } from "../viewport/solidPartScene";
 import {
   BeltPathMeshes,
   BeltPlaybackMover,
+  BeltSpanCallout,
   applyBeltPlaybackMovers,
   beltWidthFromType,
+  buildBeltPulleyMarkers,
+  buildBeltRestGhost,
   collectBeltPlaybackMovers,
+  collectBeltSpanCallouts,
+  resolveBeltPulleyNodeIds,
   restoreBeltPlaybackMovers,
 } from "../viewport/beltPaths";
 import { BeltFrameSample, BeltPlaybackStore, sampleBeltFrame } from "../viewport/beltPlayback";
@@ -103,6 +134,11 @@ import {
   updateContinuousBeamGeometry,
 } from "../viewport/continuousBeams";
 import {
+  computeBeamCornerEndAdjustments,
+  createTSlotExtrusionGeometry,
+  orientExtrusionMesh,
+} from "../viewport/extrusionProfile";
+import {
   classifyPartGroup,
   formatBackendLabel,
   formatElementLabel,
@@ -127,12 +163,16 @@ import {
   BedMountType,
   BeltPathsData,
   BeltSimRun,
+  BeltSpanTensionsData,
   FeaLoadCase,
+  ModeBeltSpanData,
   FrameFeetType,
   GeometryMember,
   ModalColorMode,
   ModalScaleMode,
   ModeShapeData,
+  PanelSpacerElementData,
+  PanelSpacerStressData,
   ShellPanelGeometryData,
   SimulationResponse,
   SolidFeaEngine,
@@ -180,9 +220,21 @@ interface Props {
   /** Belt drive run to play back in the Assembly view (null when none, or out of date) */
   beltSim?: BeltSimRun | null;
   beltPlayback?: BeltPlaybackStore;
+  /** Unified Studio detail level (Simple / Advanced / Engineer), shared with the right sidebar. */
+  detailLevel?: MotionAmpViewLevel;
+  onDetailLevelChange?: (level: MotionAmpViewLevel) => void;
 }
 
-type FeaVisLayer = "panels" | "frame" | "gantry" | "toolhead" | "bed";
+type FeaVisLayer =
+  | "panels"
+  | "frame"
+  | "gantry"
+  | "toolhead"
+  | "toolhead_board"
+  | "probe"
+  | "umbilical"
+  | "cpap_hose"
+  | "bed";
 
 const FEA_VIS_LAYERS: Array<{ id: FeaVisLayer; label: string; title: string }> = [
   {
@@ -204,6 +256,26 @@ const FEA_VIS_LAYERS: Array<{ id: FeaVisLayer; label: string; title: string }> =
     id: "toolhead",
     label: "Toolhead",
     title: "Hide carriage, toolhead body, hotend, and nozzle",
+  },
+  {
+    id: "toolhead_board",
+    label: "Board & Mount",
+    title: "Hide toolhead PCB board and mounting bracket",
+  },
+  {
+    id: "probe",
+    label: "Probe",
+    title: "Hide eddy-current probe (Cartographer / Beacon) and probe mount",
+  },
+  {
+    id: "umbilical",
+    label: "Umbilical",
+    title: "Hide umbilical harness, support spine wire, and strain-relief gland",
+  },
+  {
+    id: "cpap_hose",
+    label: "CPAP Hose",
+    title: "Hide corrugated CPAP air hose, toolhead inlet coupler, and rear blower bulkhead",
   },
   {
     id: "bed",
@@ -256,6 +328,8 @@ export const PrinterViewport: React.FC<Props> = ({
   onRegisterCapture,
   beltSim = null,
   beltPlayback,
+  detailLevel: detailLevelProp,
+  onDetailLevelChange,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const beltSimRef = useRef<BeltSimRun | null>(beltSim);
@@ -281,6 +355,153 @@ export const PrinterViewport: React.FC<Props> = ({
   const [modalAmpScale, setModalAmpScale] = useState<number>(initialUiState.modalAmpScale);
   const [ecoDpr, setEcoDpr] = useState<boolean>(initialUiState.ecoDpr);
   const [modalPaused, setModalPaused] = useState<boolean>(initialUiState.modalPaused);
+  const [motionAmpEnabled, setMotionAmpEnabled] = useState<boolean>(true);
+  const [internalMotionAmpLevel, setInternalMotionAmpLevel] =
+    useState<MotionAmpViewLevel>("simple");
+  const motionAmpLevel = detailLevelProp ?? internalMotionAmpLevel;
+  const setMotionAmpLevel = useCallback(
+    (next: MotionAmpViewLevel) => {
+      if (onDetailLevelChange) onDetailLevelChange(next);
+      else setInternalMotionAmpLevel(next);
+    },
+    [onDetailLevelChange]
+  );
+  const [motionAmpRef, setMotionAmpRef] = useState<MotionAmpRefFrame>("bed");
+  const [motionAmpStroke, setMotionAmpStroke] = useState<MotionAmpStrokePreset>("balanced");
+  const [motionAmpFringes, setMotionAmpFringes] = useState<boolean>(false);
+  const [motionAmpCallouts, setMotionAmpCallouts] = useState<boolean>(true);
+  const [motionAmpSummary, setMotionAmpSummary] = useState<{
+    mode: "static" | "modal";
+    refFrame: MotionAmpRefFrame;
+    refLabel: string;
+    maxStrokeMm: number;
+    maxRotDegAtPeak: number;
+    rotationLimited: boolean;
+    effectiveGainX: number | null;
+    maxRelDispUm: number;
+    fringeStepUm: number;
+    nozzleErrorXYUm: number;
+    nozzleErrorZUm: number;
+    stations: MotionAmpStation[];
+  } | null>(null);
+  const [beltCallouts, setBeltCallouts] = useState<BeltSpanCallout[]>([]);
+  const dialCardRefs = useRef<Record<string, HTMLElement | null>>({});
+  const dialLineRefs = useRef<Record<string, SVGPolylineElement | null>>({});
+  const dialDotRefs = useRef<Record<string, SVGCircleElement | null>>({});
+
+  const pinInspectableMesh = useCallback((mesh: THREE.Mesh | null) => {
+    if (!mesh || !mesh.userData?.inspectInfo) return;
+    if (stateRef.current.pinnedMesh && stateRef.current.pinnedMesh !== mesh) {
+      applyInspectHighlight(stateRef.current.pinnedMesh, "none");
+    }
+    const info = mesh.userData.inspectInfo as InspectedPartInfo;
+    stateRef.current.pinnedMesh = mesh;
+    stateRef.current.pinnedKey = info.key;
+    applyInspectHighlight(mesh, "pin", 0.65);
+    setPinnedPart(info);
+    requestRenderRef.current?.();
+  }, []);
+
+  const handleSelectMotionAmpStation = useCallback(
+    (st: MotionAmpStation) => {
+      const meshes = stateRef.current.inspectableMeshes;
+      if (meshes.length === 0) return;
+
+      const pickNearest = (candidates: THREE.Mesh[]): THREE.Mesh | null => {
+        if (candidates.length === 0) return null;
+        let best = candidates[0];
+        let bestD2 = Infinity;
+        const box = new THREE.Box3();
+        const center = new THREE.Vector3();
+        for (const m of candidates) {
+          box.setFromObject(m);
+          if (box.isEmpty()) continue;
+          box.getCenter(center);
+          const d2 = center.distanceToSquared(st.basePos);
+          if (d2 < bestD2) {
+            bestD2 = d2;
+            best = m;
+          }
+        }
+        return best;
+      };
+
+      const matchBy = (pred: (info: InspectedPartInfo, m: THREE.Mesh) => boolean): THREE.Mesh[] =>
+        meshes.filter((m) => {
+          const info = m.userData?.inspectInfo as InspectedPartInfo | undefined;
+          return Boolean(info && pred(info, m));
+        });
+
+      let chosen: THREE.Mesh | null = null;
+      if (st.id === "nozzle") {
+        chosen =
+          pickNearest(
+            matchBy((i) => {
+              const s = `${i.key} ${i.name} ${i.toolheadPartKey ?? ""}`.toLowerCase();
+              return s.includes("hotend") || s.includes("nozzle");
+            })
+          ) ?? pickNearest(matchBy((i) => i.subsystem === "toolhead"));
+      } else if (st.id === "carriage") {
+        chosen =
+          pickNearest(
+            matchBy((i) => {
+              const s = `${i.key} ${i.name} ${i.toolheadPartKey ?? ""}`.toLowerCase();
+              return (
+                s.includes("carriage") ||
+                s.includes("backplate") ||
+                s.includes("mgn") ||
+                s.includes("rail_block")
+              );
+            })
+          ) ?? pickNearest(matchBy((i) => i.subsystem === "toolhead"));
+      } else if (st.id === "xy_joint") {
+        chosen =
+          pickNearest(
+            matchBy((i) => {
+              const s = `${i.key} ${i.name} ${i.partGroupId ?? ""}`.toLowerCase();
+              return s.includes("xy_joint") || s.includes("xy joint") || s.includes("y_car");
+            })
+          ) ?? pickNearest(matchBy((i) => i.subsystem === "gantry"));
+      } else if (st.id === "bed") {
+        chosen =
+          pickNearest(
+            matchBy((i) => {
+              const s = `${i.key} ${i.name}`.toLowerCase();
+              return s.includes("bed_plate") || s.includes("build_plate") || i.role === "bed";
+            })
+          ) ?? pickNearest(matchBy((i) => i.subsystem === "bed"));
+      } else if (st.id === "frame_top") {
+        chosen = pickNearest(matchBy((i) => i.subsystem === "frame" || i.role === "frame"));
+      } else {
+        chosen = pickNearest(meshes);
+      }
+
+      if (chosen) {
+        pinInspectableMesh(chosen);
+      }
+    },
+    [pinInspectableMesh]
+  );
+
+  const handleSelectBeltCallout = useCallback(
+    (callout: BeltSpanCallout) => {
+      const hitMesh = stateRef.current.inspectableMeshes.find(
+        (m) => m.userData?.beltSpanIndex === callout.spanIndex
+      );
+      if (hitMesh) {
+        pinInspectableMesh(hitMesh);
+      }
+      if (stateRef.current.beltViewSubMode === "span_flap") {
+        setBeltSelectedSpanIdx(callout.spanIndex);
+        stateRef.current.beltSelectedSpanIdx = callout.spanIndex;
+        requestRenderRef.current?.();
+      }
+    },
+    [pinInspectableMesh]
+  );
+  const [beltViewSubMode, setBeltViewSubMode] = useState<"span_flap" | "coupled_mode" | "tension">("span_flap");
+  const [beltSelectedSpanIdx, setBeltSelectedSpanIdx] = useState<number | null>(null);
+  const [beltHarmonic, setBeltHarmonic] = useState<1 | 2 | 3>(1);
   const [showHudDetails, setShowHudDetails] = useState<boolean>(initialUiState.showHudDetails);
   const [toolsMenuOpen, setToolsMenuOpen] = useState<boolean>(false);
   const toolsMenuRef = useRef<HTMLDivElement | null>(null);
@@ -368,6 +589,11 @@ export const PrinterViewport: React.FC<Props> = ({
   const zCarriageVisualGlbUrl = sim?.geometry?.carriage_visuals?.z?.visual_glb_url ?? null;
   const gantryCadAssets = sim?.geometry?.gantry_brackets?.cad_assets;
   const frameBraceVisuals = sim?.geometry?.frame_bracing?.visuals;
+  const probeVisualGlbUrl = sim?.geometry?.probe_mount?.probe_visual_glb_url ?? null;
+  const probeMountVisualGlbUrl = sim?.geometry?.probe_mount?.mount_visual_glb_url ?? null;
+  const extruderVisualGlbUrl = sim?.geometry?.extruder?.visual_glb_url ?? null;
+  const boardVisualGlbUrl = sim?.geometry?.board_mount?.board_visual_glb_url ?? null;
+  const boardMountVisualGlbUrl = sim?.geometry?.board_mount?.mount_visual_glb_url ?? null;
 
   const cadGlbUrlsToLoad = useMemo(() => {
     const urls = new Set<string>();
@@ -381,6 +607,11 @@ export const PrinterViewport: React.FC<Props> = ({
     if (xCarriageVisualGlbUrl) urls.add(xCarriageVisualGlbUrl);
     if (yCarriageVisualGlbUrl) urls.add(yCarriageVisualGlbUrl);
     if (zCarriageVisualGlbUrl) urls.add(zCarriageVisualGlbUrl);
+    if (probeVisualGlbUrl) urls.add(probeVisualGlbUrl);
+    if (probeMountVisualGlbUrl) urls.add(probeMountVisualGlbUrl);
+    if (extruderVisualGlbUrl) urls.add(extruderVisualGlbUrl);
+    if (boardVisualGlbUrl) urls.add(boardVisualGlbUrl);
+    if (boardMountVisualGlbUrl) urls.add(boardMountVisualGlbUrl);
     if (gantryCadAssets) {
       for (const asset of Object.values(gantryCadAssets)) {
         if (asset?.visual_glb_url) urls.add(asset.visual_glb_url);
@@ -392,7 +623,25 @@ export const PrinterViewport: React.FC<Props> = ({
       }
     }
     return Array.from(urls).sort();
-  }, [hotendVisualGlbUrl, toolheadVisualGlbUrl, carriageMountVisualGlbUrl, xBeamVisualGlbUrl, gantryCadAssets, frameBraceVisuals]);
+  }, [
+    hotendVisualGlbUrl,
+    toolheadVisualGlbUrl,
+    carriageMountVisualGlbUrl,
+    xBeamVisualGlbUrl,
+    xRailVisualGlbUrl,
+    yRailVisualGlbUrl,
+    zRailVisualGlbUrl,
+    xCarriageVisualGlbUrl,
+    yCarriageVisualGlbUrl,
+    zCarriageVisualGlbUrl,
+    probeVisualGlbUrl,
+    probeMountVisualGlbUrl,
+    extruderVisualGlbUrl,
+    boardVisualGlbUrl,
+    boardMountVisualGlbUrl,
+    gantryCadAssets,
+    frameBraceVisuals,
+  ]);
 
   const cadGlbUrlsKey = cadGlbUrlsToLoad.join("|");
 
@@ -847,7 +1096,37 @@ export const PrinterViewport: React.FC<Props> = ({
     }>;
     modalContinuousBeams: ModalContinuousBeam[];
     modalCadBeams: ModalCadBeam[];
-    modalShellMeshes: ModalShellMesh[];
+    modalShellMeshes: Array<
+      ModalShellMesh & {
+        halfT: number;
+        bayNormal: THREE.Vector3;
+        baseVertCount: number;
+      }
+    >;
+    modalSpacerMeshes: Array<{
+      mesh: THREE.Mesh;
+      frameNodeId: string;
+      shellNodeId: string;
+      frameNodeIdB?: string;
+      shellNodeIdB?: string;
+      t?: number;
+      normalDir: THREE.Vector3;
+      frameOffset: number;
+      panelOffset: number;
+      boltCapMesh?: THREE.Mesh;
+      panelHalfT?: number;
+      capH?: number;
+    }>;
+    modalSpacerStrips: Array<{
+      geometry: THREE.BufferGeometry;
+      edgeGeometry?: THREE.BufferGeometry;
+      bindings: Array<{
+        frameNodeId: string;
+        shellNodeId: string;
+        side: "frame" | "shell";
+        offsetVec: THREE.Vector3;
+      }>;
+    }>;
     modalToolhead?: THREE.Group;
     modalRailShoe?: THREE.Group;
     modalToolheadNodeId?: string;
@@ -884,11 +1163,54 @@ export const PrinterViewport: React.FC<Props> = ({
     modalBedMountItems: ModalBedMountItem[];
     modalGe5cItems: ModalGe5cJointItem[];
     modalCadGantryItems: ModalCadGantryItem[];
+    modalHardwareSpans: ModalHardwareSpanItem[];
+    modalLeadscrewItems: ModalLeadscrewItem[];
+    modalAccessoryGroups: Array<{
+      obj: THREE.Object3D;
+      localOffsetFromCog: THREE.Vector3;
+      relFlexLocal: THREE.Vector3;
+      relRotLocal: THREE.Vector3;
+    }>;
+    modalConduitTubes: Array<{
+      geometry: THREE.BufferGeometry;
+      restPos: Float32Array;
+      vertDisp: Float32Array;
+    }>;
+    modalElasticStandoffs: Array<{
+      geometry: THREE.BufferGeometry;
+      restPos: Float32Array;
+      flexH: Float32Array;
+      relDispCad: THREE.Vector3;
+    }>;
+    softBodyCables: SoftBodyCableState[];
+    modalBeltMeshes?: BeltPathMeshes;
+    modalBeltPulleyNodeIds?: string[][];
+    modalBeltGetScalar?: (nodeId: string) => number;
+    modalBeltSpanModes?: ModeBeltSpanData[] | null;
+    beltsViewMeshes?: BeltPathMeshes;
+    staticBeltTensions?: BeltSpanTensionsData | null;
+    isBeltsView: boolean;
+    isSensitivityView: boolean;
+    beltViewSubMode: "span_flap" | "coupled_mode" | "tension";
+    beltSelectedSpanIdx: number | null;
+    beltHarmonic: 1 | 2 | 3;
+    beltViewLoadCase: FeaLoadCase;
     basePositions: Record<string, THREE.Vector3>;
     modalVectors: Record<string, THREE.Vector3>;
     modalRotations: Record<string, THREE.Vector3>;
     modalHotendLen: number;
     isModal: boolean;
+    motionAmpActive: boolean;
+    motionAmpMode: "static" | "modal";
+    motionAmpMaxStroke: number;
+    motionAmpArrows: MotionAmpArrowHandle[];
+    motionAmpIdealNozzle?: IdealNozzleTargetHandle;
+    motionAmpStations: MotionAmpStation[];
+    motionAmpShowCallouts: boolean;
+    beltsMotionAmpActive: boolean;
+    beltsViewPulleyNodeIds?: string[][];
+    beltsViewCallouts: BeltSpanCallout[];
+    beltsViewFlapAmpMm: number;
     isolateToolheadModal: boolean;
     modalAmpScale: number;
     modalMotionScale: number;
@@ -915,6 +1237,8 @@ export const PrinterViewport: React.FC<Props> = ({
     modalContinuousBeams: [],
     modalCadBeams: [],
     modalShellMeshes: [],
+    modalSpacerMeshes: [],
+    modalSpacerStrips: [],
     modalCogOffset: new THREE.Vector3(),
     modalNozzleOffset: new THREE.Vector3(),
     modalNozzleBaseDir: new THREE.Vector3(0, 1, 0),
@@ -936,6 +1260,27 @@ export const PrinterViewport: React.FC<Props> = ({
     modalBedMountItems: [],
     modalGe5cItems: [],
     modalCadGantryItems: [],
+    modalHardwareSpans: [],
+    modalLeadscrewItems: [],
+    modalAccessoryGroups: [],
+    modalConduitTubes: [],
+    modalElasticStandoffs: [],
+    softBodyCables: [],
+    isBeltsView: false,
+    isSensitivityView: false,
+    motionAmpActive: false,
+    motionAmpMode: "static",
+    motionAmpMaxStroke: 0.03,
+    motionAmpArrows: [],
+    motionAmpStations: [],
+    motionAmpShowCallouts: true,
+    beltsMotionAmpActive: false,
+    beltsViewCallouts: [],
+    beltsViewFlapAmpMm: 4.8,
+    beltViewSubMode: "span_flap",
+    beltSelectedSpanIdx: null,
+    beltHarmonic: 1,
+    beltViewLoadCase: "xy",
     basePositions: {},
     modalVectors: {},
     modalRotations: {},
@@ -1263,13 +1608,21 @@ export const PrinterViewport: React.FC<Props> = ({
     const tmpCadDeltaWrapper = new THREE.Vector3();
     const tmpCadDeltaMesh = new THREE.Vector3();
     const tmpCadInvQuat = new THREE.Quaternion();
+    const tmpSpacerC = new THREE.Vector3();
+    const tmpSpacerD = new THREE.Vector3();
 
     const hasActiveModalMeshes = (): boolean =>
-      stateRef.current.isModal &&
-      (stateRef.current.modalContinuousBeams.length > 0 ||
-        stateRef.current.modalCadBeams.length > 0 ||
-        stateRef.current.modalMeshes.length > 0 ||
-        stateRef.current.modalShellMeshes.length > 0);
+      (stateRef.current.isModal &&
+        (stateRef.current.modalContinuousBeams.length > 0 ||
+          stateRef.current.modalCadBeams.length > 0 ||
+          stateRef.current.modalMeshes.length > 0 ||
+          stateRef.current.modalShellMeshes.length > 0 ||
+          stateRef.current.modalSpacerMeshes.length > 0 ||
+          stateRef.current.modalSpacerStrips.length > 0)) ||
+      (stateRef.current.isBeltsView &&
+        Boolean(stateRef.current.beltsViewMeshes) &&
+        (stateRef.current.beltViewSubMode !== "tension" ||
+          stateRef.current.beltsMotionAmpActive));
 
     const isModalAnimating = (): boolean =>
       hasActiveModalMeshes() && !stateRef.current.modalPaused && !document.hidden;
@@ -1356,7 +1709,9 @@ export const PrinterViewport: React.FC<Props> = ({
         (stateRef.current.modalContinuousBeams.length > 0 ||
           stateRef.current.modalCadBeams.length > 0 ||
           stateRef.current.modalMeshes.length > 0 ||
-          stateRef.current.modalShellMeshes.length > 0)
+          stateRef.current.modalShellMeshes.length > 0 ||
+          stateRef.current.modalSpacerMeshes.length > 0 ||
+          stateRef.current.modalSpacerStrips.length > 0)
       ) {
         const {
           basePositions,
@@ -1366,6 +1721,8 @@ export const PrinterViewport: React.FC<Props> = ({
           modalContinuousBeams,
           modalCadBeams,
           modalShellMeshes,
+          modalSpacerMeshes,
+          modalSpacerStrips,
           modalMeshes,
           modalToolhead,
           modalRailShoe,
@@ -1402,18 +1759,48 @@ export const PrinterViewport: React.FC<Props> = ({
           modalBedMountItems,
           modalGe5cItems,
           modalCadGantryItems,
-          isolateToolheadModal: isIsoToolhead,
+          modalHardwareSpans,
+          modalLeadscrewItems,
+          modalAccessoryGroups,
+          modalConduitTubes,
+          modalElasticStandoffs,
+          softBodyCables,
+          modalBeltMeshes,
+          modalBeltPulleyNodeIds,
+          modalBeltGetScalar,
+          isolateToolheadModal: rawIsoToolhead,
           modalAmpScale: ampScale,
           modalMotionScale: motionScale,
           isToolheadPunchIn: isPunchIn,
+          motionAmpActive,
+          motionAmpMode,
+          motionAmpMaxStroke,
+          motionAmpArrows,
+          motionAmpIdealNozzle,
+          motionAmpStations,
+          motionAmpShowCallouts,
         } = stateRef.current;
 
-        // Auto-calibrated modal stroke: 28 mm full view / 14 mm macro punch-in at 1.0x,
-        // weighted by active print-impact severity when Visual = Impact
+        // When Motion Amplification is active, reference-frame rigid-body subtraction is already
+        // baked into modalVectors/modalRotations, so disable legacy Toolhead Isolation subtraction.
+        const isIsoToolhead = motionAmpActive ? false : rawIsoToolhead;
+
+        // Auto-calibrated modal stroke vs. small-angle-safe Iris-M Motion Amplification pulse
         const effAmpScale = ampScale * motionScale;
-        const baseStroke = (isPunchIn ? 0.14 : 0.28) * effAmpScale;
-        const phase = Math.sin(t * 7.5) * baseStroke;
-        const maxStageAngle = 0.22 * Math.min(ampScale, 1.5) * motionScale;
+        const baseStroke = motionAmpActive
+          ? motionAmpMaxStroke
+          : (isPunchIn ? 0.14 : 0.28) * effAmpScale;
+        const phaseNorm = motionAmpActive
+          ? motionAmpMode === "static"
+            ? 0.5 * (1 - Math.cos(t * 4.8))
+            : Math.sin(t * 6.0)
+          : Math.sin(t * 7.5);
+        const phase = phaseNorm * baseStroke;
+        // In Motion Amp, the entire field is already pre-capped to <= 1.5°–4.5° with one unified
+        // scalar gain, so we never let independent per-stage clamps desync rail/carriage/toolhead.
+        const maxStageAngle = motionAmpActive
+          ? Math.PI * 0.25
+          : 0.22 * Math.min(ampScale, 1.5) * motionScale;
 
         const thId = modalToolheadNodeId || "toolhead";
         const thModalVec = isIsoToolhead ? modalVectors[thId] : undefined;
@@ -1509,13 +1896,22 @@ export const PrinterViewport: React.FC<Props> = ({
         for (const beam of modalContinuousBeams) {
           for (let i = 0; i < beam.nodeIds.length; i++) {
             getPosInto(beam.nodeIds[i], beam.controlPts[i]);
+            if (beam.nodeOffset) {
+              beam.controlPts[i].add(beam.nodeOffset);
+            }
           }
-          if (beam.endExtension && beam.controlPts.length >= 2) {
-            beam.controlPts[0].addScaledVector(beam.undeformedAxis, -beam.endExtension);
-            beam.controlPts[beam.controlPts.length - 1].addScaledVector(
-              beam.undeformedAxis,
-              beam.endExtension
-            );
+          if (beam.controlPts.length >= 2) {
+            const sExt = beam.startExtension ?? beam.endExtension ?? 0;
+            const eExt = beam.endExtension ?? 0;
+            if (sExt !== 0) {
+              beam.controlPts[0].addScaledVector(beam.undeformedAxis, -sExt);
+            }
+            if (eExt !== 0) {
+              beam.controlPts[beam.controlPts.length - 1].addScaledVector(
+                beam.undeformedAxis,
+                eExt
+              );
+            }
           }
           updateContinuousBeamGeometry(
             beam.geometry,
@@ -1549,19 +1945,31 @@ export const PrinterViewport: React.FC<Props> = ({
         for (const shell of modalShellMeshes) {
           const posAttr = shell.geometry.getAttribute("position") as THREE.BufferAttribute;
           const posArr = posAttr.array as Float32Array;
+          const wirePosAttr = shell.wireGeometry.getAttribute("position") as THREE.BufferAttribute;
+          const wireArr = wirePosAttr.array as Float32Array;
           const ids = shell.vertNodeIds;
-          for (let i = 0; i < ids.length; i++) {
+          const nVerts = shell.baseVertCount;
+          const h = shell.halfT;
+          const hw = h * 1.02;
+          const nx = shell.bayNormal.x;
+          const ny = shell.bayNormal.y;
+          const nz = shell.bayNormal.z;
+          for (let i = 0; i < nVerts; i++) {
             getPosInto(ids[i], tmpPosA);
-            const o = i * 3;
-            posArr[o] = tmpPosA.x;
-            posArr[o + 1] = tmpPosA.y;
-            posArr[o + 2] = tmpPosA.z;
+            const oOuter = i * 3;
+            const oInner = (nVerts + i) * 3;
+            posArr[oOuter] = tmpPosA.x + nx * h;
+            posArr[oOuter + 1] = tmpPosA.y + ny * h;
+            posArr[oOuter + 2] = tmpPosA.z + nz * h;
+            posArr[oInner] = tmpPosA.x - nx * h;
+            posArr[oInner + 1] = tmpPosA.y - ny * h;
+            posArr[oInner + 2] = tmpPosA.z - nz * h;
+            wireArr[oOuter] = tmpPosA.x + nx * hw;
+            wireArr[oOuter + 1] = tmpPosA.y + ny * hw;
+            wireArr[oOuter + 2] = tmpPosA.z + nz * hw;
           }
           posAttr.needsUpdate = true;
           shell.geometry.computeVertexNormals();
-
-          const wirePosAttr = shell.wireGeometry.getAttribute("position") as THREE.BufferAttribute;
-          (wirePosAttr.array as Float32Array).set(posArr);
           wirePosAttr.needsUpdate = true;
         }
 
@@ -1571,6 +1979,48 @@ export const PrinterViewport: React.FC<Props> = ({
             getPosInto(item.startId, tmpPosA),
             getPosInto(item.endId, tmpPosB)
           );
+        }
+        for (const sp of modalSpacerMeshes) {
+          if (sp.frameNodeIdB && sp.shellNodeIdB && sp.t !== undefined && sp.t > 0) {
+            const t = sp.t;
+            getPosInto(sp.frameNodeId, tmpPosA);
+            getPosInto(sp.frameNodeIdB, tmpSpacerC);
+            tmpPosA.lerp(tmpSpacerC, t).addScaledVector(sp.normalDir, sp.frameOffset);
+            getPosInto(sp.shellNodeId, tmpPosB);
+            getPosInto(sp.shellNodeIdB, tmpSpacerC);
+            tmpPosB.lerp(tmpSpacerC, t);
+          } else {
+            getPosInto(sp.frameNodeId, tmpPosA).addScaledVector(sp.normalDir, sp.frameOffset);
+            getPosInto(sp.shellNodeId, tmpPosB);
+          }
+          if (sp.boltCapMesh && sp.panelHalfT !== undefined && sp.capH !== undefined) {
+            tmpSpacerC.copy(tmpPosB).addScaledVector(sp.normalDir, sp.panelHalfT);
+            tmpSpacerD.copy(tmpSpacerC).addScaledVector(sp.normalDir, sp.capH);
+            orientBeamMesh(sp.boltCapMesh, tmpSpacerC, tmpSpacerD);
+          }
+          tmpPosB.addScaledVector(sp.normalDir, -sp.panelOffset);
+          orientBeamMesh(sp.mesh, tmpPosA, tmpPosB);
+        }
+        for (const strip of modalSpacerStrips) {
+          const posAttr = strip.geometry.getAttribute("position") as THREE.BufferAttribute;
+          const posArr = posAttr.array as Float32Array;
+          const bindings = strip.bindings;
+          for (let i = 0; i < bindings.length; i++) {
+            const b = bindings[i];
+            const nid = b.side === "frame" ? b.frameNodeId : b.shellNodeId;
+            getPosInto(nid, tmpPosA);
+            const o = i * 3;
+            posArr[o] = tmpPosA.x + b.offsetVec.x;
+            posArr[o + 1] = tmpPosA.y + b.offsetVec.y;
+            posArr[o + 2] = tmpPosA.z + b.offsetVec.z;
+          }
+          posAttr.needsUpdate = true;
+          strip.geometry.computeVertexNormals();
+          if (strip.edgeGeometry) {
+            const eAttr = strip.edgeGeometry.getAttribute("position") as THREE.BufferAttribute;
+            (eAttr.array as Float32Array).set(posArr);
+            eAttr.needsUpdate = true;
+          }
         }
         const curTh = getPosInto(thId, tmpCurTh);
         const rawThRot = isIsoToolhead ? undefined : modalRotations[thId];
@@ -1661,7 +2111,9 @@ export const PrinterViewport: React.FC<Props> = ({
             const railFrac = modalRailFlexFrac;
             const plateFrac = modalPlateFlexFrac;
             const bodyFrac = modalBodyFlexFrac;
-            const maxRailBearAngle = Math.min(maxStageAngle, 0.08 * Math.min(ampScale, 1.5) * motionScale);
+            const maxRailBearAngle = motionAmpActive
+              ? maxStageAngle
+              : Math.min(maxStageAngle, 0.08 * Math.min(ampScale, 1.5) * motionScale);
 
             tmpThetaRail.copy(tmpRelCogRotVec).multiplyScalar(railFrac);
             setQuatFromClampedRotVec(tmpThetaRail, maxRailBearAngle, tmpRailBearQuat);
@@ -1812,10 +2264,12 @@ export const PrinterViewport: React.FC<Props> = ({
               }
             }
           } else {
-            const maxRailBearAngle = Math.min(
-              maxStageAngle,
-              0.08 * Math.min(ampScale, 1.5) * motionScale
-            );
+            const maxRailBearAngle = motionAmpActive
+              ? maxStageAngle
+              : Math.min(
+                  maxStageAngle,
+                  0.08 * Math.min(ampScale, 1.5) * motionScale
+                );
             tmpThetaRail.copy(tmpRelCogRotVec).multiplyScalar(modalRailFlexFrac);
             setQuatFromClampedRotVec(tmpThetaRail, maxRailBearAngle, tmpRailBearQuat);
             tmpRailQuat.copy(tmpBeamQuat).multiply(tmpRailBearQuat);
@@ -2107,6 +2561,9 @@ export const PrinterViewport: React.FC<Props> = ({
             const item = modalCadGantryItems[ci];
             if (!basePositions[item.anchorNodeId]) continue;
             getPosInto(item.anchorNodeId, item.wrapper.position);
+            if (item.pivotOffset) {
+              item.wrapper.position.add(item.pivotOffset);
+            }
             const anchorRot = !isIsoToolhead ? modalRotations[item.anchorNodeId] : undefined;
             if (anchorRot && anchorRot.lengthSq() > 1e-8) {
               tmpAnchorRotVec.copy(anchorRot).multiplyScalar(phase * 0.1);
@@ -2158,6 +2615,296 @@ export const PrinterViewport: React.FC<Props> = ({
             }
           }
         }
+
+        if (modalHardwareSpans.length > 0) {
+          const tmpSpanMid = tmpPosA.clone();
+          const tmpSpanDir = tmpPosB.clone();
+          const tmpSpanQ = new THREE.Quaternion();
+          const tmpMidDelta = new THREE.Vector3();
+          const tmpAvgEnd = new THREE.Vector3();
+          for (let si = 0; si < modalHardwareSpans.length; si++) {
+            const sp = modalHardwareSpans[si];
+            const b0 = basePositions[sp.startNodeId];
+            const b1 = basePositions[sp.endNodeId];
+            if (!b0 || !b1) continue;
+            getPosInto(sp.startNodeId, tmpPosA);
+            getPosInto(sp.endNodeId, tmpPosB);
+            if (sp.midNodeId && basePositions[sp.midNodeId]) {
+              getPosInto(sp.midNodeId, tmpMidDelta);
+              tmpMidDelta.sub(basePositions[sp.midNodeId]);
+              tmpAvgEnd
+                .copy(tmpPosA)
+                .sub(b0)
+                .add(tmpPosB)
+                .sub(b1)
+                .multiplyScalar(0.5);
+              tmpMidDelta.sub(tmpAvgEnd).multiplyScalar(0.5);
+              tmpPosA.add(tmpMidDelta);
+              tmpPosB.add(tmpMidDelta);
+            }
+            if (sp.orientAsBeam && sp.obj instanceof THREE.Mesh) {
+              tmpPosA.add(sp.offset);
+              tmpPosB.add(sp.offset);
+              orientBeamMesh(sp.obj, tmpPosA, tmpPosB);
+            } else {
+              tmpSpanMid.addVectors(tmpPosA, tmpPosB).multiplyScalar(0.5).add(sp.offset);
+              sp.obj.position.copy(tmpSpanMid);
+              if (sp.baseDir && sp.baseQuat) {
+                tmpSpanDir.subVectors(tmpPosB, tmpPosA);
+                if (tmpSpanDir.lengthSq() > 1e-10) {
+                  tmpSpanDir.normalize();
+                  tmpSpanQ.setFromUnitVectors(sp.baseDir, tmpSpanDir);
+                  sp.obj.quaternion.copy(tmpSpanQ).multiply(sp.baseQuat);
+                }
+              }
+            }
+          }
+        }
+
+        if (modalAccessoryGroups.length > 0 && modalCogMarker) {
+          const tmpAccQ = new THREE.Quaternion();
+          const tmpAccEuler = new THREE.Euler();
+          for (let ai = 0; ai < modalAccessoryGroups.length; ai++) {
+            const acc = modalAccessoryGroups[ai];
+            acc.obj.position
+              .copy(acc.localOffsetFromCog)
+              .addScaledVector(acc.relFlexLocal, phase)
+              .applyQuaternion(modalCogMarker.quaternion)
+              .add(modalCogMarker.position);
+            if (acc.relRotLocal.lengthSq() > 1e-10) {
+              tmpAccEuler.set(
+                acc.relRotLocal.x * phase,
+                acc.relRotLocal.y * phase,
+                acc.relRotLocal.z * phase
+              );
+              tmpAccQ.setFromEuler(tmpAccEuler);
+              acc.obj.quaternion.copy(modalCogMarker.quaternion).multiply(tmpAccQ);
+            } else {
+              acc.obj.quaternion.copy(modalCogMarker.quaternion);
+            }
+          }
+        }
+        if (modalConduitTubes.length > 0) {
+          for (let ci = 0; ci < modalConduitTubes.length; ci++) {
+            const ct = modalConduitTubes[ci];
+            const posAttr = ct.geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
+            if (!posAttr) continue;
+            const arr = posAttr.array as Float32Array;
+            const rest = ct.restPos;
+            const disp = ct.vertDisp;
+            const n = arr.length;
+            for (let vi = 0; vi < n; vi++) {
+              arr[vi] = rest[vi] + disp[vi] * phase;
+            }
+            posAttr.needsUpdate = true;
+          }
+        }
+
+        if (modalElasticStandoffs.length > 0) {
+          for (let si = 0; si < modalElasticStandoffs.length; si++) {
+            const st = modalElasticStandoffs[si];
+            const posAttr = st.geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
+            if (!posAttr) continue;
+            const arr = posAttr.array as Float32Array;
+            const rest = st.restPos;
+            const flexH = st.flexH;
+            const dx = st.relDispCad.x * phase;
+            const dy = st.relDispCad.y * phase;
+            const dz = st.relDispCad.z * phase;
+            const count = flexH.length;
+            for (let vi = 0; vi < count; vi++) {
+              const h = flexH[vi];
+              if (h === 0) continue;
+              const o = vi * 3;
+              arr[o] = rest[o] + h * dx;
+              arr[o + 1] = rest[o + 1] + h * dy;
+              arr[o + 2] = rest[o + 2] + h * dz;
+            }
+            posAttr.needsUpdate = true;
+          }
+        }
+        if (softBodyCables.length > 0) {
+          for (let ci = 0; ci < softBodyCables.length; ci++) {
+            stepSoftBodyCable(softBodyCables[ci], 0.016);
+          }
+        }
+
+        if (modalLeadscrewItems.length > 0) {
+          const tmpLsMotor = new THREE.Vector3();
+          const tmpLsNut = new THREE.Vector3();
+          const tmpLsOff = new THREE.Vector3();
+          const tmpLsDir = new THREE.Vector3();
+          const tmpLsTop = new THREE.Vector3();
+          const tmpLsRotVec = new THREE.Vector3();
+          const tmpLsQuat = new THREE.Quaternion();
+          for (let li = 0; li < modalLeadscrewItems.length; li++) {
+            const ls = modalLeadscrewItems[li];
+            if (!basePositions[ls.motorNodeId] || !basePositions[ls.nutNodeId]) continue;
+            getPosInto(ls.motorNodeId, tmpLsMotor);
+            const mRot = !isIsoToolhead ? modalRotations[ls.motorNodeId] : undefined;
+            tmpLsOff.copy(ls.motorOffset);
+            if (mRot && mRot.lengthSq() > 1e-8) {
+              tmpLsRotVec.copy(mRot).multiplyScalar(phase * 0.1);
+              setQuatFromClampedRotVec(tmpLsRotVec, maxStageAngle, tmpLsQuat);
+              tmpLsOff.applyQuaternion(tmpLsQuat);
+            }
+            tmpLsMotor.add(tmpLsOff);
+
+            getPosInto(ls.nutNodeId, tmpLsNut);
+            const nRot = !isIsoToolhead ? modalRotations[ls.nutNodeId] : undefined;
+            tmpLsOff.copy(ls.nutOffset);
+            if (nRot && nRot.lengthSq() > 1e-8) {
+              tmpLsRotVec.copy(nRot).multiplyScalar(phase * 0.1);
+              setQuatFromClampedRotVec(tmpLsRotVec, maxStageAngle, tmpLsQuat);
+              tmpLsOff.applyQuaternion(tmpLsQuat);
+            }
+            tmpLsNut.add(tmpLsOff);
+
+            tmpLsDir.subVectors(tmpLsNut, tmpLsMotor);
+            if (tmpLsDir.lengthSq() > 1e-8) tmpLsDir.normalize();
+            else tmpLsDir.set(0, 1, 0);
+            tmpLsTop.copy(tmpLsMotor).addScaledVector(tmpLsDir, ls.length);
+            orientBeamMesh(ls.mesh, tmpLsMotor, tmpLsTop);
+          }
+        }
+
+        if (modalBeltMeshes && modalBeltPulleyNodeIds && modalBeltPulleyNodeIds.length > 0) {
+          const focusedBeltSpan = stateRef.current.beltSelectedSpanIdx;
+          const hasSpanFlap =
+            Boolean(stateRef.current.modalBeltSpanModes) || focusedBeltSpan !== null;
+          modalBeltMeshes.setNodalDeformation(
+            modalBeltPulleyNodeIds,
+            (nid, out) => {
+              const b = basePositions[nid];
+              if (!b) {
+                out.set(0, 0, 0);
+                return;
+              }
+              getPosInto(nid, out).sub(b);
+            },
+            modalBeltGetScalar,
+            hasSpanFlap && !motionAmpActive
+              ? {
+                  modeSpans: stateRef.current.modalBeltSpanModes,
+                  phaseRad: t * 7.5,
+                  flapAmpMm: 5.5 * ampScale,
+                  focusedSpanIndex: focusedBeltSpan,
+                  focusedHarmonic: stateRef.current.beltHarmonic,
+                }
+              : undefined
+          );
+        }
+
+        if (motionAmpActive && motionAmpArrows.length > 0) {
+          updateMotionAmpArrows(motionAmpArrows, phaseNorm, getPosInto, tmpPosA);
+        }
+        if (motionAmpActive && motionAmpIdealNozzle) {
+          getPosInto(motionAmpIdealNozzle.nodeId, tmpPosA);
+          updateIdealNozzleTarget(motionAmpIdealNozzle, tmpPosA);
+        }
+
+        if (motionAmpActive && motionAmpShowCallouts && motionAmpStations.length > 0) {
+          const vpW = containerRef.current?.clientWidth ?? 0;
+          const vpH = containerRef.current?.clientHeight ?? 0;
+          const tmpProj = tmpPosB;
+          const layoutItems: CalloutLayoutInput[] = [];
+          for (let si = 0; si < motionAmpStations.length; si++) {
+            const st = motionAmpStations[si];
+            getPosInto(st.nodeId, tmpProj);
+            tmpProj.project(camera);
+            layoutItems.push({
+              id: st.id,
+              ax: (tmpProj.x * 0.5 + 0.5) * vpW,
+              ay: (-tmpProj.y * 0.5 + 0.5) * vpH,
+              visible: tmpProj.z >= -1 && tmpProj.z <= 1,
+              el: dialCardRefs.current[st.id] ?? null,
+              lineEl: dialLineRefs.current[st.id] ?? null,
+              dotEl: dialDotRefs.current[st.id] ?? null,
+            });
+          }
+          layoutPerimeterCallouts(layoutItems, vpW, vpH);
+        }
+      }
+
+      if (stateRef.current.isBeltsView && stateRef.current.beltsViewMeshes) {
+        const bAmpOn = stateRef.current.beltsMotionAmpActive;
+        const bSub = stateRef.current.beltViewSubMode;
+        const bPulse = 0.5 * (1 - Math.cos(t * 4.8));
+        const bModalSin = Math.sin(t * 6.0);
+        const bPhase =
+          bSub === "tension"
+            ? bPulse * stateRef.current.motionAmpMaxStroke
+            : bModalSin * stateRef.current.motionAmpMaxStroke;
+        const bUseNodal =
+          bAmpOn &&
+          (bSub === "tension" || bSub === "coupled_mode") &&
+          Boolean(stateRef.current.beltsViewPulleyNodeIds);
+
+        stateRef.current.beltsViewMeshes.setBeltsViewFrame({
+          mode: bSub,
+          phaseRad: bAmpOn ? t * 6.0 : t * 8.0,
+          selectedSpanIndex: stateRef.current.beltSelectedSpanIdx,
+          harmonic: stateRef.current.beltHarmonic,
+          ampMm: bAmpOn
+            ? stateRef.current.beltsViewFlapAmpMm
+            : 12.0 * stateRef.current.modalAmpScale,
+          modeSpans: stateRef.current.modalBeltSpanModes,
+          staticTensions: stateRef.current.staticBeltTensions,
+          loadCase: stateRef.current.beltViewLoadCase,
+          pulleyNodeIds: bUseNodal ? stateRef.current.beltsViewPulleyNodeIds : undefined,
+          getNodeDispThree: bUseNodal
+            ? (nid, out) => {
+                const mv = stateRef.current.modalVectors[nid];
+                if (mv) out.copy(mv).multiplyScalar(bPhase);
+                else out.set(0, 0, 0);
+              }
+            : undefined,
+          tensionPulse: bAmpOn && bSub === "tension" ? bPulse : 1.0,
+        });
+
+        if (bAmpOn && stateRef.current.motionAmpShowCallouts && stateRef.current.beltsViewCallouts.length > 0) {
+          const vpW = containerRef.current?.clientWidth ?? 0;
+          const vpH = containerRef.current?.clientHeight ?? 0;
+          const tmpProj = tmpPosB;
+          const layoutItems: CalloutLayoutInput[] = [];
+          for (let ci = 0; ci < stateRef.current.beltsViewCallouts.length; ci++) {
+            const c = stateRef.current.beltsViewCallouts[ci];
+            tmpProj.copy(c.anchorPos).project(camera);
+            layoutItems.push({
+              id: c.id,
+              ax: (tmpProj.x * 0.5 + 0.5) * vpW,
+              ay: (-tmpProj.y * 0.5 + 0.5) * vpH,
+              visible: tmpProj.z >= -1 && tmpProj.z <= 1,
+              el: dialCardRefs.current[c.id] ?? null,
+              lineEl: dialLineRefs.current[c.id] ?? null,
+              dotEl: dialDotRefs.current[c.id] ?? null,
+            });
+          }
+          layoutPerimeterCallouts(layoutItems, vpW, vpH);
+        }
+      } else if (
+        stateRef.current.isSensitivityView &&
+        stateRef.current.motionAmpShowCallouts &&
+        stateRef.current.motionAmpStations.length > 0
+      ) {
+        const vpW = containerRef.current?.clientWidth ?? 0;
+        const vpH = containerRef.current?.clientHeight ?? 0;
+        const tmpProj = tmpPosB;
+        const layoutItems: CalloutLayoutInput[] = [];
+        for (let si = 0; si < stateRef.current.motionAmpStations.length; si++) {
+          const st = stateRef.current.motionAmpStations[si];
+          tmpProj.copy(st.basePos).project(camera);
+          layoutItems.push({
+            id: st.id,
+            ax: (tmpProj.x * 0.5 + 0.5) * vpW,
+            ay: (-tmpProj.y * 0.5 + 0.5) * vpH,
+            visible: tmpProj.z >= -1 && tmpProj.z <= 1,
+            el: dialCardRefs.current[st.id] ?? null,
+            lineEl: dialLineRefs.current[st.id] ?? null,
+            dotEl: dialDotRefs.current[st.id] ?? null,
+          });
+        }
+        layoutPerimeterCallouts(layoutItems, vpW, vpH);
       }
 
       renderer.render(scene, camera);
@@ -2372,6 +3119,10 @@ export const PrinterViewport: React.FC<Props> = ({
         stateRef.current.pinnedKey = info.key;
         applyInspectHighlight(hitMesh, "pin", 0.65);
         setPinnedPart(info);
+        if (stateRef.current.isBeltsView && info.beltSpanIndex != null) {
+          setBeltSelectedSpanIdx(info.beltSpanIndex);
+          stateRef.current.beltSelectedSpanIdx = info.beltSpanIndex;
+        }
         if (prevPinned !== hitMesh) {
           requestRender();
         }
@@ -2547,6 +3298,8 @@ export const PrinterViewport: React.FC<Props> = ({
     stateRef.current.modalContinuousBeams = [];
     stateRef.current.modalCadBeams = [];
     stateRef.current.modalShellMeshes = [];
+    stateRef.current.modalSpacerMeshes = [];
+    stateRef.current.modalSpacerStrips = [];
     stateRef.current.modalToolhead = undefined;
     stateRef.current.modalRailShoe = undefined;
     stateRef.current.modalToolheadNodeId = undefined;
@@ -2580,9 +3333,40 @@ export const PrinterViewport: React.FC<Props> = ({
     stateRef.current.modalBedMountItems = [];
     stateRef.current.modalGe5cItems = [];
     stateRef.current.modalCadGantryItems = [];
+    stateRef.current.modalHardwareSpans = [];
+    stateRef.current.modalLeadscrewItems = [];
+    stateRef.current.modalAccessoryGroups = [];
+    stateRef.current.modalConduitTubes = [];
+    stateRef.current.modalElasticStandoffs = [];
+    stateRef.current.softBodyCables = [];
+    stateRef.current.modalBeltMeshes = undefined;
+    stateRef.current.modalBeltPulleyNodeIds = undefined;
+    stateRef.current.modalBeltGetScalar = undefined;
+    stateRef.current.modalBeltSpanModes = undefined;
+    stateRef.current.beltsViewMeshes = undefined;
+    stateRef.current.staticBeltTensions = sim?.static_fea.belt_span_tensions ?? null;
+    stateRef.current.isBeltsView = viewMode === "belts";
+    stateRef.current.isSensitivityView = viewMode === "sensitivity";
+    stateRef.current.beltViewSubMode = beltViewSubMode;
+    stateRef.current.beltSelectedSpanIdx = beltSelectedSpanIdx;
+    stateRef.current.beltHarmonic = beltHarmonic;
+    stateRef.current.beltViewLoadCase = feaLoadCase;
+    const isMotionAmpActive =
+      motionAmpEnabled && (viewMode === "fea_stress" || viewMode === "modal");
+    const isAnimatedDeform = viewMode === "modal" || isMotionAmpActive;
+    const isStaticDeformedView = viewMode === "fea_stress" && !isAnimatedDeform;
+
     stateRef.current.modalRotations = {};
     stateRef.current.modalHotendLen = 0.45;
-    stateRef.current.isModal = viewMode === "modal";
+    stateRef.current.isModal = isAnimatedDeform;
+    stateRef.current.motionAmpActive = false;
+    stateRef.current.motionAmpArrows = [];
+    stateRef.current.motionAmpIdealNozzle = undefined;
+    stateRef.current.motionAmpStations = [];
+    stateRef.current.motionAmpShowCallouts = motionAmpCallouts;
+    stateRef.current.beltsMotionAmpActive = false;
+    stateRef.current.beltsViewPulleyNodeIds = undefined;
+    stateRef.current.beltsViewCallouts = [];
     // The new scene starts at rest; belt playback re-applies itself once the belts exist.
     stateRef.current.beltMeshes = undefined;
     stateRef.current.beltPaths = undefined;
@@ -2703,6 +3487,146 @@ export const PrinterViewport: React.FC<Props> = ({
     }
     stateRef.current.modalRotations = mRots;
 
+    let motionAmpField: MotionAmpField | null = null;
+    if (isMotionAmpActive) {
+      const subBd = sim.sensitivity?.subsystem_breakdown;
+      const modeSub = activeMode?.subsystem_share_pct;
+      const limShares =
+        sim.modal_fea.limiting_modal_summary?.compliance_share_pct ??
+        sim.modal_fea.accel_bottleneck?.shares_pct;
+      const nonBeltStructPct = limShares
+        ? Math.max(1, Math.min(100, (limShares.frame ?? 0) + (limShares.bracket ?? 0)))
+        : 100;
+      const shaperAttr =
+        viewMode === "fea_stress"
+          ? {
+              toolheadPct: subBd?.toolhead?.compliance_share_pct,
+              gantryPct: subBd?.gantry?.compliance_share_pct,
+              framePct: subBd?.frame?.compliance_share_pct,
+              bedPct: subBd?.bed?.compliance_share_pct,
+              nonBeltStructurePct: nonBeltStructPct,
+            }
+          : {
+              toolheadPct: modeSub?.toolhead ?? subBd?.toolhead?.compliance_share_pct,
+              gantryPct: modeSub?.gantry ?? subBd?.gantry?.compliance_share_pct,
+              framePct: modeSub?.frame ?? subBd?.frame?.compliance_share_pct,
+              bedPct: modeSub?.bed ?? subBd?.bed?.compliance_share_pct,
+              nonBeltStructurePct: nonBeltStructPct,
+              modeLimitingSharePct:
+                activeMode?.limiting_axis_share_pct ??
+                Math.max(activeMode?.x_axis_share_pct ?? 0, activeMode?.y_axis_share_pct ?? 0),
+              isPrimaryLimiting: Boolean(activeMode?.is_primary_limiting_mode),
+              printImpactLevel: activeMode?.print_impact_level,
+            };
+      motionAmpField =
+        viewMode === "fea_stress"
+          ? computeStaticMotionAmpField({
+              geom,
+              basePositions: basePos,
+              displacementsMm: activeNodalDisplacements,
+              rotationsMrad: activeNodalRotations,
+              refFrame: motionAmpRef,
+              strokePreset: motionAmpStroke,
+              shaperAttribution: shaperAttr,
+            })
+          : computeModalMotionAmpField({
+              geom,
+              basePositions: basePos,
+              modalVectors: mVecs,
+              modalRotationsRadPerM: mRots,
+              refFrame: motionAmpRef,
+              strokePreset: motionAmpStroke,
+              motionSeverityScale: modalScaleMode === "impact" ? activeSeverity.motionScale : 1.0,
+              shaperAttribution: shaperAttr,
+            });
+      stateRef.current.modalVectors = motionAmpField.unitVectors;
+      stateRef.current.modalRotations = motionAmpField.unitRotationsRadPerM;
+      stateRef.current.motionAmpActive = true;
+      stateRef.current.motionAmpMode = motionAmpField.mode;
+      stateRef.current.motionAmpMaxStroke = motionAmpField.maxStrokeScene;
+      stateRef.current.motionAmpStations = motionAmpField.stations;
+      stateRef.current.motionAmpShowCallouts = motionAmpCallouts;
+      if (motionAmpCallouts && motionAmpField.stations.length > 0) {
+        const { root: arrowRoot, handles: arrowHandles } = buildMotionAmpArrows(
+          motionAmpField.stations
+        );
+        group.add(arrowRoot);
+        stateRef.current.motionAmpArrows = arrowHandles;
+      }
+      if (motionAmpField.nozzleNodeId && basePos[motionAmpField.nozzleNodeId]) {
+        const { root: idealRoot, handle: idealHandle } = buildIdealNozzleTarget(
+          motionAmpField.nozzleNodeId,
+          basePos[motionAmpField.nozzleNodeId]
+        );
+        group.add(idealRoot);
+        stateRef.current.motionAmpIdealNozzle = idealHandle;
+      }
+      setMotionAmpSummary({
+        mode: motionAmpField.mode,
+        refFrame: motionAmpField.refFrame,
+        refLabel: motionAmpField.refLabel,
+        maxStrokeMm: motionAmpField.maxStrokeMm,
+        maxRotDegAtPeak: motionAmpField.maxRotDegAtPeak,
+        rotationLimited: motionAmpField.rotationLimited,
+        effectiveGainX: motionAmpField.effectiveGainX,
+        maxRelDispUm: motionAmpField.maxRelDispUm,
+        fringeStepUm: motionAmpField.fringeStepUm,
+        nozzleErrorXYUm: motionAmpField.nozzleErrorXYUm,
+        nozzleErrorZUm: motionAmpField.nozzleErrorZUm,
+        stations: motionAmpField.stations,
+      });
+    } else if (viewMode === "sensitivity") {
+      const subBd = sim.sensitivity?.subsystem_breakdown;
+      const limShares =
+        sim.modal_fea.limiting_modal_summary?.compliance_share_pct ??
+        sim.modal_fea.accel_bottleneck?.shares_pct;
+      const nonBeltStructPct = limShares
+        ? Math.max(1, Math.min(100, (limShares.frame ?? 0) + (limShares.bracket ?? 0)))
+        : 100;
+      const sensField = computeStaticMotionAmpField({
+        geom,
+        basePositions: basePos,
+        displacementsMm: activeNodalDisplacements,
+        rotationsMrad: activeNodalRotations,
+        refFrame: "bed",
+        strokePreset: motionAmpStroke,
+        shaperAttribution: {
+          toolheadPct: subBd?.toolhead?.compliance_share_pct,
+          gantryPct: subBd?.gantry?.compliance_share_pct,
+          framePct: subBd?.frame?.compliance_share_pct,
+          bedPct: subBd?.bed?.compliance_share_pct,
+          nonBeltStructurePct: nonBeltStructPct,
+        },
+      });
+      stateRef.current.motionAmpStations = sensField.stations;
+      stateRef.current.motionAmpShowCallouts = motionAmpCallouts;
+      setMotionAmpSummary({
+        mode: "static",
+        refFrame: sensField.refFrame,
+        refLabel: sensField.refLabel,
+        maxStrokeMm: sensField.maxStrokeMm,
+        maxRotDegAtPeak: sensField.maxRotDegAtPeak,
+        rotationLimited: sensField.rotationLimited,
+        effectiveGainX: sensField.effectiveGainX,
+        maxRelDispUm: sensField.maxRelDispUm,
+        fringeStepUm: sensField.fringeStepUm,
+        nozzleErrorXYUm: sensField.nozzleErrorXYUm,
+        nozzleErrorZUm: sensField.nozzleErrorZUm,
+        stations: sensField.stations,
+      });
+    } else {
+      setMotionAmpSummary(null);
+    }
+
+    const activeFringeCycles =
+      isMotionAmpActive &&
+      motionAmpLevel === "engineer" &&
+      motionAmpFringes &&
+      motionAmpField &&
+      motionAmpField.fringeStepUm > 0
+        ? motionAmpField.maxRelDispUm / motionAmpField.fringeStepUm
+        : undefined;
+
     const bedNodeIdEarly = geom.bed_node_id || "bed_surface";
     const bedModalVec = mVecs[bedNodeIdEarly] ?? new THREE.Vector3(0, 0, 0);
     let maxRelModalAmp = 0;
@@ -2713,6 +3637,10 @@ export const PrinterViewport: React.FC<Props> = ({
     }
     const relModalNorm = Math.max(modalAmpNorm, maxRelModalAmp, 1e-6);
     const getModalNodeScalar = (nid: string): number => {
+      if (isMotionAmpActive && motionAmpField) {
+        const denom = Math.max(motionAmpField.maxRelDispUm, 1e-6);
+        return Math.min(1, (motionAmpField.nodeMagUm[nid] ?? 0) / denom);
+      }
       const mv = mVecs[nid];
       const raw =
         modalColorMode === "relative"
@@ -2785,7 +3713,7 @@ export const PrinterViewport: React.FC<Props> = ({
 
     // Build continuous structural members (merges split columns, Y-rails, X-gantry, etc.)
     const useVertexColors = viewMode === "fea_stress" || viewMode === "modal";
-    const frameOpacity = viewMode === "toolpath" ? 0.25 : 1.0;
+    const frameOpacity = viewMode === "belts" ? 0.14 : viewMode === "toolpath" ? 0.25 : 1.0;
     const activeFilling =
       viewMode === "assembly" && geom.extrusion_filling && geom.extrusion_filling.id !== "none"
         ? geom.extrusion_filling
@@ -2800,7 +3728,11 @@ export const PrinterViewport: React.FC<Props> = ({
     let fillingMatUsed = false;
 
     const ghostLineMat = useVertexColors
-      ? new THREE.LineBasicMaterial({ color: 0x475569, transparent: true, opacity: 0.35 })
+      ? new THREE.LineBasicMaterial({
+          color: isMotionAmpActive ? 0x38bdf8 : 0x475569,
+          transparent: true,
+          opacity: isMotionAmpActive ? 0.48 : 0.35,
+        })
       : null;
     let ghostLineMatUsed = false;
 
@@ -2813,6 +3745,8 @@ export const PrinterViewport: React.FC<Props> = ({
             isRod: m.shape === "rod",
           }))
         : groupContinuousBeams(structuralMembers, basePos, fixedNodeIds);
+
+    const cornerEndAdjustments = computeBeamCornerEndAdjustments(beamChains, basePos, SCALE);
 
     const memberSensMap = sim.sensitivity?.member_sensitivities ?? {};
     const thFocusBase = basePos[geom.toolhead_node_id || "toolhead"] ?? null;
@@ -2878,9 +3812,13 @@ export const PrinterViewport: React.FC<Props> = ({
         }
       }
 
-      // Compute smooth nodal scalar values for FEA stress & Modal heatmap gradients
+      // Compute smooth nodal scalar values for FEA stress, Modal, or Motion Amp Fringes
       const controlValues: number[] = [];
-      if (viewMode === "modal") {
+      if (activeFringeCycles) {
+        for (const nid of chain.nodeIds) {
+          controlValues.push(getModalNodeScalar(nid));
+        }
+      } else if (viewMode === "modal") {
         for (const nid of chain.nodeIds) {
           controlValues.push(getModalNodeScalar(nid));
         }
@@ -3025,11 +3963,16 @@ export const PrinterViewport: React.FC<Props> = ({
       if (chain.isRod) {
         const geo = new THREE.CylinderGeometry(w * 0.5, w * 0.5, 1, 10, useVertexColors ? 6 : 1);
         if (useVertexColors) {
-          applyRodGradientColors(geo, controlValues[0] ?? 0, controlValues[1] ?? controlValues[0] ?? 0);
+          applyRodGradientColors(
+            geo,
+            controlValues[0] ?? 0,
+            controlValues[1] ?? controlValues[0] ?? 0,
+            activeFringeCycles
+          );
         }
         const mesh = new THREE.Mesh(geo, mat);
-        const p0 = viewMode === "fea_stress" ? deformedPos[firstId] : basePos[firstId];
-        const p1 = viewMode === "fea_stress" ? deformedPos[lastId] : basePos[lastId];
+        const p0 = isStaticDeformedView ? deformedPos[firstId] : basePos[firstId];
+        const p1 = isStaticDeformedView ? deformedPos[lastId] : basePos[lastId];
         orientBeamMesh(mesh, p0, p1);
         tagInspectable(mesh, chainInspectInfo);
         addLayered(mesh, chainVisLayer, chainInspectInfo.key);
@@ -3044,7 +3987,7 @@ export const PrinterViewport: React.FC<Props> = ({
           addLayered(new THREE.LineSegments(barEdgesGeo, barEdgesMat), chainVisLayer, chainInspectInfo.key);
         }
 
-        if (viewMode === "modal") {
+        if (isAnimatedDeform) {
           stateRef.current.modalMeshes.push({ mesh, startId: firstId, endId: lastId });
         }
       } else {
@@ -3059,9 +4002,15 @@ export const PrinterViewport: React.FC<Props> = ({
 
         const fixedStart = fixedNodeIds.has(firstId);
         const fixedEnd = fixedNodeIds.has(lastId);
-        const segmentsPerSpan = useVertexColors ? (chain.nodeIds.length >= 3 ? 8 : 6) : 1;
+        const segmentsPerSpan = activeFringeCycles
+          ? 16
+          : useVertexColors
+            ? chain.nodeIds.length >= 3
+              ? 8
+              : 6
+            : 1;
         const controlPts = chain.nodeIds.map((nid) =>
-          (viewMode === "fea_stress" ? deformedPos[nid] || basePos[nid] : basePos[nid]).clone()
+          (isStaticDeformedView ? deformedPos[nid] || basePos[nid] : basePos[nid]).clone()
         );
 
         const isPrimaryXBeamChain =
@@ -3079,10 +4028,102 @@ export const PrinterViewport: React.FC<Props> = ({
           physicalXSpanMm != null && physicalXSpanMm * SCALE > feaSpanThree + 1e-4
             ? Math.min((physicalXSpanMm * SCALE - feaSpanThree) * 0.5, 25 * SCALE)
             : 0;
-        if (xBeamEndExt > 0 && controlPts.length >= 2) {
-          controlPts[0].addScaledVector(undeformedAxis, -xBeamEndExt);
-          controlPts[controlPts.length - 1].addScaledVector(undeformedAxis, xBeamEndExt);
+        const cornerAdj = cornerEndAdjustments.get(chain);
+        const isRearGantryBarChain = chain.members.every((cm) =>
+          cm.id.startsWith("gantry_rear_bar")
+        );
+        const rearBarSpec = isRearGantryBarChain
+          ? (geom.linear_rails?.rear_gantry_bar ?? null)
+          : null;
+        const rearInsetThree = rearBarSpec ? rearBarSpec.end_inset_mm * SCALE : 0;
+        const rearBarOffsetThree =
+          rearBarSpec && Math.abs(rearBarSpec.y_offset_mm) > 1e-4
+            ? new THREE.Vector3(0, 0, -rearBarSpec.y_offset_mm * SCALE)
+            : null;
+        let chainNodeIds = chain.nodeIds;
+        let rearStartTrim = 0;
+        let rearEndTrim = 0;
+        if (rearBarSpec && basePos["g_rl"] && basePos["g_rr"]) {
+          const pRL = basePos["g_rl"];
+          const pRR = basePos["g_rr"];
+          const rearVec = new THREE.Vector3().subVectors(pRR, pRL);
+          const rearSpan = rearVec.length();
+          if (rearSpan > 2 * rearInsetThree + 1e-4) {
+            const rearAxis = rearVec.divideScalar(rearSpan);
+            const sMin = rearInsetThree;
+            const sMax = rearSpan - rearInsetThree;
+            const proj = (nid: string) =>
+              new THREE.Vector3().subVectors(basePos[nid], pRL).dot(rearAxis);
+            const sFirst = proj(firstId);
+            const sLast = proj(lastId);
+            const lo = Math.min(sFirst, sLast);
+            const hi = Math.max(sFirst, sLast);
+            // Skip stub segments completely inside the trimmed-off motor-mount zones (e.g. Sensitivity mode)
+            if (hi <= sMin + 1e-4 || lo >= sMax - 1e-4) {
+              mat.dispose();
+              continue;
+            }
+            const clampedFirst = Math.min(Math.max(sFirst, sMin), sMax);
+            const clampedLast = Math.min(Math.max(sLast, sMin), sMax);
+            rearStartTrim = -Math.abs(clampedFirst - sFirst);
+            rearEndTrim = -Math.abs(clampedLast - sLast);
+            // Drop any interior split nodes (e.g. bolted-panel fsplit_* nodes) that fall
+            // inside the trimmed-off ends so controlPts stays strictly monotonic with no fold-back.
+            if (chainNodeIds.length > 2) {
+              const keptIds: string[] = [chainNodeIds[0]];
+              const keptPts: THREE.Vector3[] = [controlPts[0]];
+              const keptVals: number[] = [controlValues[0]];
+              for (let i = 1; i < chainNodeIds.length - 1; i++) {
+                const si = proj(chainNodeIds[i]);
+                if (si > sMin + 1e-4 && si < sMax - 1e-4) {
+                  keptIds.push(chainNodeIds[i]);
+                  keptPts.push(controlPts[i]);
+                  keptVals.push(controlValues[i]);
+                }
+              }
+              keptIds.push(chainNodeIds[chainNodeIds.length - 1]);
+              keptPts.push(controlPts[controlPts.length - 1]);
+              keptVals.push(controlValues[controlValues.length - 1]);
+              chainNodeIds = keptIds;
+              controlPts.length = 0;
+              controlPts.push(...keptPts);
+              controlValues.length = 0;
+              controlValues.push(...keptVals);
+            }
+          }
         }
+        const startExt =
+          xBeamEndExt > 0
+            ? xBeamEndExt
+            : rearBarSpec
+              ? rearStartTrim
+              : (cornerAdj?.startExt ?? 0);
+        const endExt =
+          xBeamEndExt > 0
+            ? xBeamEndExt
+            : rearBarSpec
+              ? rearEndTrim
+              : (cornerAdj?.endExt ?? 0);
+        if (rearBarOffsetThree) {
+          for (const pt of controlPts) {
+            pt.add(rearBarOffsetThree);
+          }
+        }
+        if (controlPts.length >= 2) {
+          if (startExt !== 0) {
+            controlPts[0].addScaledVector(undeformedAxis, -startExt);
+          }
+          if (endExt !== 0) {
+            controlPts[controlPts.length - 1].addScaledVector(undeformedAxis, endExt);
+          }
+        }
+        const trimmedStart = baseFirst.clone().addScaledVector(undeformedAxis, -startExt);
+        const trimmedEnd = baseLast.clone().addScaledVector(undeformedAxis, endExt);
+        if (rearBarOffsetThree) {
+          trimmedStart.add(rearBarOffsetThree);
+          trimmedEnd.add(rearBarOffsetThree);
+        }
+        const trimmedLen = trimmedStart.distanceTo(trimmedEnd);
         const cachedXBeamGlb =
           (viewMode === "assembly" || viewMode === "fea_stress" || viewMode === "modal") &&
           xBeamVis?.visual_glb_url
@@ -3143,19 +4184,40 @@ export const PrinterViewport: React.FC<Props> = ({
               fixedStart,
               fixedEnd,
               memberOpacity,
-              isModal: viewMode === "modal",
+              isModal: isAnimatedDeform,
               rollAboutXRad: xBeamRollX,
+              fringeCycles: activeFringeCycles,
             });
             if (xBeamEndExt > 0) {
               cadBeam.endExtension = xBeamEndExt;
             }
             wrapper.name = `cad_x_beam_${xBeamVis.asset_id}`;
             addLayered(wrapper, chainVisLayer, chainInspectInfo.key);
-            if (viewMode === "modal") {
+            if (isAnimatedDeform) {
               stateRef.current.modalCadBeams.push(cadBeam);
             }
           }
           mat.dispose();
+        } else if (m.shape === "extrusion" && !useVertexColors && trimmedLen > 1e-4) {
+          if (viewMode !== "sensitivity") {
+            mat.metalness = 0.62;
+            mat.roughness = 0.30;
+          }
+          const slotMat = new THREE.MeshStandardMaterial({
+            color: matColor.clone().multiplyScalar(viewMode === "sensitivity" ? 0.48 : 0.28),
+            emissive: sensEmissive,
+            emissiveIntensity: sensEmissiveIntensity * 0.35,
+            metalness: 0.42,
+            roughness: 0.60,
+            transparent: memberOpacity < 1,
+            opacity: memberOpacity,
+            depthWrite: memberOpacity >= 0.5,
+          });
+          const geo = createTSlotExtrusionGeometry(w, h, trimmedLen);
+          const mesh = new THREE.Mesh(geo, [mat, slotMat]);
+          orientExtrusionMesh(mesh, trimmedStart, trimmedEnd);
+          tagInspectable(mesh, chainInspectInfo);
+          addLayered(mesh, chainVisLayer, chainInspectInfo.key);
         } else {
           const geo = createContinuousBeamGeometry(
             controlPts,
@@ -3166,14 +4228,15 @@ export const PrinterViewport: React.FC<Props> = ({
             useVertexColors,
             undeformedAxis,
             fixedStart,
-            fixedEnd
+            fixedEnd,
+            activeFringeCycles
           );
           const mesh = new THREE.Mesh(geo, mat);
-          if (viewMode === "modal") {
+          if (isAnimatedDeform) {
             mesh.frustumCulled = false;
             stateRef.current.modalContinuousBeams.push({
               geometry: geo,
-              nodeIds: chain.nodeIds,
+              nodeIds: chainNodeIds,
               controlPts,
               controlValues,
               width: w,
@@ -3182,7 +4245,9 @@ export const PrinterViewport: React.FC<Props> = ({
               undeformedAxis,
               fixedStart,
               fixedEnd,
-              endExtension: xBeamEndExt > 0 ? xBeamEndExt : undefined,
+              startExtension: startExt !== 0 || endExt !== 0 ? startExt : undefined,
+              endExtension: startExt !== 0 || endExt !== 0 ? endExt : undefined,
+              nodeOffset: rearBarOffsetThree ?? undefined,
             });
           }
           tagInspectable(mesh, chainInspectInfo);
@@ -3214,14 +4279,20 @@ export const PrinterViewport: React.FC<Props> = ({
           (m.role === "frame" || m.role === "rail" || m.role === "tower")
         ) {
           fillingMatUsed = true;
-          const inlayGeoA = new THREE.BoxGeometry(w * 0.32, 0.96, h * 1.03);
+          const inlayW = m.shape === "extrusion" ? w * 0.24 : w * 0.32;
+          const inlayH = m.shape === "extrusion" ? h * 0.86 : h * 1.03;
+          const inlayGeoA = new THREE.BoxGeometry(inlayW, 0.98, inlayH);
           const inlayA = new THREE.Mesh(inlayGeoA, fillingMat);
-          orientBeamBoxMesh(inlayA, baseFirst, baseLast);
+          orientBeamBoxMesh(inlayA, trimmedStart, trimmedEnd);
           addLayered(inlayA, chainVisLayer, chainInspectInfo.key);
 
-          const inlayGeoB = new THREE.BoxGeometry(w * 1.03, 0.96, h * 0.32);
+          const inlayGeoB = new THREE.BoxGeometry(
+            m.shape === "extrusion" ? w * 0.86 : w * 1.03,
+            0.98,
+            m.shape === "extrusion" ? h * 0.24 : h * 0.32
+          );
           const inlayB = new THREE.Mesh(inlayGeoB, fillingMat);
-          orientBeamBoxMesh(inlayB, baseFirst, baseLast);
+          orientBeamBoxMesh(inlayB, trimmedStart, trimmedEnd);
           addLayered(inlayB, chainVisLayer, chainInspectInfo.key);
         }
       }
@@ -3365,8 +4436,14 @@ export const PrinterViewport: React.FC<Props> = ({
         });
         const lineAxis = new THREE.Vector3(0, 1, 0);
         for (const ln of geom.suspension?.lines ?? []) {
-          const anchorPos = basePos[ln.anchor_node_id];
-          const attachPos = basePos[ln.attach_node_id];
+          const anchorPos =
+            viewMode === "fea_stress"
+              ? (deformedPos[ln.anchor_node_id] ?? basePos[ln.anchor_node_id])
+              : basePos[ln.anchor_node_id];
+          const attachPos =
+            viewMode === "fea_stress"
+              ? (deformedPos[ln.attach_node_id] ?? basePos[ln.attach_node_id])
+              : basePos[ln.attach_node_id];
           if (!anchorPos || !attachPos) continue;
           const anchor = new THREE.Mesh(anchorGeo, anchorMat);
           anchor.position.copy(anchorPos);
@@ -3376,13 +4453,19 @@ export const PrinterViewport: React.FC<Props> = ({
           const length = span.length();
           if (length < 1e-6) continue;
           const lineMesh = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.03, 0.03, length, 8),
+            new THREE.CylinderGeometry(0.03, 0.03, 1, 8),
             lineMat
           );
-          lineMesh.position.copy(attachPos).addScaledVector(span, 0.5);
-          lineMesh.quaternion.setFromUnitVectors(lineAxis, span.clone().normalize());
+          orientBeamMesh(lineMesh, anchorPos, attachPos);
           tagInspectable(lineMesh, feetInspectInfo);
           addLayered(lineMesh, "frame", feetInspectInfo.key);
+          if (viewMode === "modal") {
+            stateRef.current.modalMeshes.push({
+              mesh: lineMesh,
+              startId: ln.anchor_node_id,
+              endId: ln.attach_node_id,
+            });
+          }
         }
       } else {
         const boltPadGeo = new THREE.CylinderGeometry(0.14, 0.17, 0.08, 12);
@@ -3439,17 +4522,19 @@ export const PrinterViewport: React.FC<Props> = ({
         const addShellLayer = (
           panels: ShellPanelGeometryData[],
           opacity: number,
-          bayName: string
+          bayName: string,
+          isTransparentPanel: boolean,
+          isMetallicPanel: boolean
         ) => {
           if (panels.length === 0) return;
 
-          // Key vertices by bay:nodeId so interior panel shading is smooth while 90° bay corners stay crisp
+          // Key vertices by nodeId within this wall so *_low / *_top sub-bays merge seamlessly into one solid sheet
           const keyToVertIdx = new Map<string, number>();
           const vertNodeIds: string[] = [];
           const vertBays: string[] = [];
 
           const getVertIdx = (bay: string, nid: string): number => {
-            const key = `${bay}:${nid}`;
+            const key = nid;
             let idx = keyToVertIdx.get(key);
             if (idx === undefined) {
               idx = vertNodeIds.length;
@@ -3460,30 +4545,114 @@ export const PrinterViewport: React.FC<Props> = ({
             return idx;
           };
 
-          const quadVerts: Array<[number, number, number, number]> = [];
+          const rawQuads: Array<[number, number, number, number]> = [];
           for (const panel of panels) {
             const i0 = getVertIdx(panel.bay, panel.node_ids[0]);
             const i1 = getVertIdx(panel.bay, panel.node_ids[1]);
             const i2 = getVertIdx(panel.bay, panel.node_ids[2]);
             const i3 = getVertIdx(panel.bay, panel.node_ids[3]);
+            rawQuads.push([i0, i1, i2, i3]);
+          }
+
+          // Physical plate half-thickness and unit outward normal for this bay
+          const halfT = Math.max(
+            (panels[0]?.thickness_mm ?? sim.spec.frame.panel_thickness_mm ?? 3) * 0.5 * SCALE,
+            0.012
+          );
+          const bayNormal = new THREE.Vector3();
+          const firstPanelNorm = (
+            panels[0] as ShellPanelGeometryData & { normal_vec?: [number, number, number] }
+          )?.normal_vec;
+          const matchingSpacerNorm = geom.panel_spacer_elements?.find(
+            (sp) => sp.bay.replace(/_(low|top)$/, "") === bayName && sp.normal_vec
+          )?.normal_vec;
+          const explicitNorm = firstPanelNorm ?? matchingSpacerNorm;
+          if (explicitNorm) {
+            bayNormal.copy(toThree(explicitNorm, 0, 0));
+            if (bayNormal.lengthSq() > 1e-8) {
+              bayNormal.normalize();
+            }
+          }
+          if (bayNormal.lengthSq() < 1e-6) {
+            const tmpE1 = new THREE.Vector3();
+            const tmpE2 = new THREE.Vector3();
+            for (const [i0, i1, , i3] of rawQuads) {
+              const p0 = basePos[vertNodeIds[i0]];
+              const p1 = basePos[vertNodeIds[i1]];
+              const p3 = basePos[vertNodeIds[i3]];
+              if (p0 && p1 && p3) {
+                tmpE1.subVectors(p1, p0);
+                tmpE2.subVectors(p3, p0);
+                bayNormal.crossVectors(tmpE1, tmpE2);
+                if (bayNormal.lengthSq() > 1e-8) {
+                  bayNormal.normalize();
+                  break;
+                }
+              }
+            }
+            if (bayNormal.lengthSq() < 1e-6) {
+              bayNormal.set(0, 1, 0);
+            } else {
+              // Ensure consistent outward orientation for canonical enclosure & brace bays
+              if (bayName.startsWith("left") && bayNormal.x > 0) bayNormal.negate();
+              else if (bayName.startsWith("right") && bayNormal.x < 0) bayNormal.negate();
+              else if ((bayName.startsWith("rear") || bayName === "backbone") && bayNormal.z > 0)
+                bayNormal.negate();
+              else if (bayName.startsWith("front") && bayNormal.z < 0) bayNormal.negate();
+              else if (bayName.startsWith("top") && bayNormal.y < 0) bayNormal.negate();
+            }
+          }
+
+          // Orient every quad consistently with bayNormal so outer/inner/rim windings are strictly outward
+          const quadVerts: Array<[number, number, number, number]> = [];
+          const tmpQE1 = new THREE.Vector3();
+          const tmpQE2 = new THREE.Vector3();
+          const tmpQN = new THREE.Vector3();
+          for (const [i0, i1, i2, i3] of rawQuads) {
+            const p0 = basePos[vertNodeIds[i0]];
+            const p1 = basePos[vertNodeIds[i1]];
+            const p3 = basePos[vertNodeIds[i3]];
+            if (p0 && p1 && p3) {
+              tmpQE1.subVectors(p1, p0);
+              tmpQE2.subVectors(p3, p0);
+              tmpQN.crossVectors(tmpQE1, tmpQE2);
+              if (tmpQN.dot(bayNormal) < 0) {
+                quadVerts.push([i0, i3, i2, i1]);
+                continue;
+              }
+            }
             quadVerts.push([i0, i1, i2, i3]);
           }
 
           const vertCount = vertNodeIds.length;
-          const positions = new Float32Array(vertCount * 3);
-          const colors = new Float32Array(vertCount * 3);
+          const totalVertCount = vertCount * 2;
+          const positions = new Float32Array(totalVertCount * 3);
+          const colors = new Float32Array(totalVertCount * 3);
+          const wirePositions = new Float32Array(vertCount * 3);
+          const nx = bayNormal.x;
+          const ny = bayNormal.y;
+          const nz = bayNormal.z;
+          const wireHalfT = halfT * 1.02;
 
           for (let i = 0; i < vertCount; i++) {
             const nid = vertNodeIds[i];
             const bay = vertBays[i];
             const pt =
-              viewMode === "fea_stress"
+              isStaticDeformedView
                 ? deformedPos[nid] || basePos[nid]
                 : basePos[nid];
-            const o = i * 3;
-            positions[o] = pt.x;
-            positions[o + 1] = pt.y;
-            positions[o + 2] = pt.z;
+            const oOuter = i * 3;
+            const oInner = (vertCount + i) * 3;
+            positions[oOuter] = pt.x + nx * halfT;
+            positions[oOuter + 1] = pt.y + ny * halfT;
+            positions[oOuter + 2] = pt.z + nz * halfT;
+            positions[oInner] = pt.x - nx * halfT;
+            positions[oInner + 1] = pt.y - ny * halfT;
+            positions[oInner + 2] = pt.z - nz * halfT;
+
+            wirePositions[oOuter] = pt.x + nx * wireHalfT;
+            wirePositions[oOuter + 1] = pt.y + ny * wireHalfT;
+            wirePositions[oOuter + 2] = pt.z + nz * wireHalfT;
 
             if (viewMode === "sensitivity") {
               const bayScore = getLensScore(
@@ -3491,6 +4660,9 @@ export const PrinterViewport: React.FC<Props> = ({
                 adjointLens
               );
               sensitivityColorInto(bayScore, _shellCol);
+            } else if (activeFringeCycles && isMotionAmpActive) {
+              const scalar = getModalNodeScalar(nid);
+              fringeColorInto(scalar, 1 / activeFringeCycles, 1, _shellCol);
             } else {
               let scalar = 0;
               if (viewMode === "fea_stress") {
@@ -3506,29 +4678,55 @@ export const PrinterViewport: React.FC<Props> = ({
               }
               stressColorInto(scalar, _shellCol);
             }
-            colors[o] = _shellCol.r;
-            colors[o + 1] = _shellCol.g;
-            colors[o + 2] = _shellCol.b;
+            colors[oOuter] = _shellCol.r;
+            colors[oOuter + 1] = _shellCol.g;
+            colors[oOuter + 2] = _shellCol.b;
+            colors[oInner] = _shellCol.r;
+            colors[oInner + 1] = _shellCol.g;
+            colors[oInner + 2] = _shellCol.b;
           }
 
-          // 2 triangles per MITC4 quad: [n0, n1, n2] and [n0, n2, n3]
-          const triIndices =
-            vertCount <= 65535
-              ? new Uint16Array(quadVerts.length * 6)
-              : new Uint32Array(quadVerts.length * 6);
-          const edgeSeen = new Set<number>();
+          // Track undirected edge counts to identify outer wireframe edges and perimeter rim boundary edges
+          const edgeCountMap = new Map<number, number>();
           const edgeList: number[] = [];
-          const pushEdge = (a: number, b: number) => {
-            const lo = a < b ? a : b;
-            const hi = a < b ? b : a;
+          const directedEdges: Array<[number, number]> = [];
+          const recordEdge = (u: number, v: number) => {
+            const lo = u < v ? u : v;
+            const hi = u < v ? v : u;
             const k = lo * vertCount + hi;
-            if (!edgeSeen.has(k)) {
-              edgeSeen.add(k);
+            const prev = edgeCountMap.get(k) ?? 0;
+            if (prev === 0) {
               edgeList.push(lo, hi);
             }
+            edgeCountMap.set(k, prev + 1);
+            directedEdges.push([u, v]);
           };
 
+          for (const [i0, i1, i2, i3] of quadVerts) {
+            recordEdge(i0, i1);
+            recordEdge(i1, i2);
+            recordEdge(i2, i3);
+            recordEdge(i3, i0);
+          }
+
+          const boundaryEdges: Array<[number, number]> = [];
+          for (const [u, v] of directedEdges) {
+            const lo = u < v ? u : v;
+            const hi = u < v ? v : u;
+            if (edgeCountMap.get(lo * vertCount + hi) === 1) {
+              boundaryEdges.push([u, v]);
+            }
+          }
+
+          // Solid slab index buffer: outer face + inner face (reversed) + perimeter rim quads
+          const totalTriIndexCount = quadVerts.length * 12 + boundaryEdges.length * 6;
+          const triIndices =
+            totalVertCount <= 65535
+              ? new Uint16Array(totalTriIndexCount)
+              : new Uint32Array(totalTriIndexCount);
+
           let tOff = 0;
+          // 1. Outer face (0 .. vertCount-1)
           for (const [i0, i1, i2, i3] of quadVerts) {
             triIndices[tOff++] = i0;
             triIndices[tOff++] = i1;
@@ -3536,10 +4734,30 @@ export const PrinterViewport: React.FC<Props> = ({
             triIndices[tOff++] = i0;
             triIndices[tOff++] = i2;
             triIndices[tOff++] = i3;
-            pushEdge(i0, i1);
-            pushEdge(i1, i2);
-            pushEdge(i2, i3);
-            pushEdge(i3, i0);
+          }
+          // 2. Inner face (vertCount .. 2*vertCount-1), reversed winding
+          for (const [i0, i1, i2, i3] of quadVerts) {
+            const j0 = i0 + vertCount;
+            const j1 = i1 + vertCount;
+            const j2 = i2 + vertCount;
+            const j3 = i3 + vertCount;
+            triIndices[tOff++] = j0;
+            triIndices[tOff++] = j2;
+            triIndices[tOff++] = j1;
+            triIndices[tOff++] = j0;
+            triIndices[tOff++] = j3;
+            triIndices[tOff++] = j2;
+          }
+          // 3. Perimeter rim quads stitching every boundary edge between outer and inner faces
+          for (const [u, v] of boundaryEdges) {
+            const uI = u + vertCount;
+            const vI = v + vertCount;
+            triIndices[tOff++] = u;
+            triIndices[tOff++] = uI;
+            triIndices[tOff++] = v;
+            triIndices[tOff++] = v;
+            triIndices[tOff++] = uI;
+            triIndices[tOff++] = vI;
           }
 
           const shellGeo = new THREE.BufferGeometry();
@@ -3552,20 +4770,30 @@ export const PrinterViewport: React.FC<Props> = ({
           const isTopBraceBay = bayName === "top_brace";
           const isFrontBraceBay = bayName === "front_brace";
           const isPlateBraceBay = isBackboneBay || isTopBraceBay || isFrontBraceBay;
+          const isTopBay = bayName === "top";
+          const solidDepthWrite = !toolheadPunchIn && isPlateBraceBay;
           const shellMat = new THREE.MeshStandardMaterial({
             vertexColors: true,
             transparent: true,
             opacity,
-            depthWrite: false,
-            roughness: isPlateBraceBay ? 0.3 : 0.36,
-            metalness: isBackboneBay ? 0.42 : isTopBraceBay || isFrontBraceBay ? 0.48 : 0.14,
+            depthWrite: solidDepthWrite,
+            roughness: isTransparentPanel ? 0.12 : isPlateBraceBay ? 0.3 : 0.34,
+            metalness: isTransparentPanel
+              ? 0.08
+              : isBackboneBay
+                ? 0.42
+                : isTopBraceBay || isFrontBraceBay
+                  ? 0.45
+                  : isMetallicPanel
+                    ? 0.34
+                    : 0.18,
             side: THREE.DoubleSide,
             polygonOffset: true,
             polygonOffsetFactor: 1,
             polygonOffsetUnits: 1,
           });
           const shellMesh = new THREE.Mesh(shellGeo, shellMat);
-          shellMesh.renderOrder = 1;
+          shellMesh.renderOrder = solidDepthWrite ? 0 : 1;
 
           const bayGrp = classifyPartGroup(`bay_${bayName}`, "panel");
           const baySens = sim.sensitivity?.panel_bay_sensitivities?.[bayName];
@@ -3622,8 +4850,7 @@ export const PrinterViewport: React.FC<Props> = ({
           });
           addLayered(shellMesh, panelVisLayer, panelKey);
 
-          // Subtle dark MITC4 quad wireframe grid overlay (2×2 or 6×6)
-          const wirePositions = new Float32Array(positions);
+          // Subtle dark MITC4 quad wireframe grid overlay on outer face (+halfT * 1.02)
           const wireIndices =
             vertCount <= 65535 ? new Uint16Array(edgeList) : new Uint32Array(edgeList);
           const wireGeo = new THREE.BufferGeometry();
@@ -3632,52 +4859,828 @@ export const PrinterViewport: React.FC<Props> = ({
           const wireMat = new THREE.LineBasicMaterial({
             color: 0x0f172a,
             transparent: true,
-            opacity: opacity >= 0.5 ? 0.5 : 0.3,
+            opacity: opacity >= 0.5 ? 0.42 : 0.28,
           });
           const wireLines = new THREE.LineSegments(wireGeo, wireMat);
           wireLines.renderOrder = 2;
           addLayered(wireLines, panelVisLayer, panelKey);
 
-          if (viewMode === "modal") {
+          if (isAnimatedDeform) {
             shellMesh.frustumCulled = false;
             wireLines.frustumCulled = false;
             stateRef.current.modalShellMeshes.push({
               geometry: shellGeo,
               wireGeometry: wireGeo,
               vertNodeIds,
+              halfT,
+              bayNormal: bayNormal.clone(),
+              baseVertCount: vertCount,
             });
           }
         };
 
         const panelsByBay = new Map<string, ShellPanelGeometryData[]>();
         for (const p of validPanels) {
-          const list = panelsByBay.get(p.bay);
+          const wallKey = p.bay.replace(/_(low|top)$/, "");
+          const list = panelsByBay.get(wallKey);
           if (list) list.push(p);
-          else panelsByBay.set(p.bay, [p]);
+          else panelsByBay.set(wallKey, [p]);
         }
         panelsByBay.forEach((bayPanels, bayName) => {
+          const isPlateBrace =
+            bayName === "backbone" || bayName === "top_brace" || bayName === "front_brace";
+          const bayClean = bayName.replace(/_(low|top)$/, "") as "rear" | "left" | "right" | "top";
+          const faceMatId =
+            bayName === "backbone"
+              ? "sheet_metal_steel"
+              : bayName === "top_brace" || bayName === "front_brace"
+                ? "aluminum_6061_t6"
+                : (geom.panels?.faces?.[bayClean]?.material_id ??
+                  geom.panels?.material_id ??
+                  sim.spec.frame.panel_material ??
+                  "");
+          const isTransparentPanel =
+            faceMatId === "acrylic_pmma" || faceMatId === "polycarbonate";
+          const isMetallicPanel =
+            isPlateBrace ||
+            faceMatId.includes("aluminum") ||
+            faceMatId.includes("steel") ||
+            faceMatId.includes("acm") ||
+            faceMatId.includes("brass");
           const baseBayOpacity =
             bayName === "top"
-              ? 0.28
-              : bayName === "backbone" || bayName === "top_brace" || bayName === "front_brace"
+              ? 0.26
+              : isTransparentPanel
                 ? viewMode === "sensitivity"
-                  ? 0.85
-                  : 0.88
-                : viewMode === "sensitivity"
-                  ? 0.65
-                  : 0.72;
+                  ? 0.34
+                  : 0.38
+                : isPlateBrace
+                  ? viewMode === "sensitivity"
+                    ? 0.85
+                    : 0.88
+                  : viewMode === "sensitivity"
+                    ? 0.50
+                    : 0.56;
           const bayOpacity = toolheadPunchIn ? baseBayOpacity * 0.14 : baseBayOpacity;
-          addShellLayer(bayPanels, bayOpacity, bayName);
+          addShellLayer(bayPanels, bayOpacity, bayName, isTransparentPanel, isMetallicPanel);
         });
       }
     }
 
-    // Assembly-only visual feedback: NEMA17 stepper motors, gantry brackets, linear rails, Z drives & 3D structural panels
-    if (viewMode === "assembly") {
-      buildAssemblyHardwareMeshes({
+    // Live 3D frame-to-panel spacers (continuous soft gaskets, continuous strips, real-pitch bolt standoffs)
+    // in FEA Stress, Modal Animation, and Sensitivity views
+    if (
+      (viewMode === "fea_stress" || viewMode === "modal" || viewMode === "sensitivity") &&
+      geom.panel_spacer_elements &&
+      geom.panel_spacer_elements.length > 0
+    ) {
+      const spacerStressById: Record<string, PanelSpacerStressData> = {};
+      if (sim.static_fea.panel_spacer_stresses) {
+        for (const s of sim.static_fea.panel_spacer_stresses) {
+          spacerStressById[s.spring_id] = s;
+        }
+      }
+      const spacerNormMax =
+        (sim.static_fea.spacer_max_stress_mpa ?? 0) > 0
+          ? Math.max(sim.static_fea.spacer_max_stress_mpa!, 0.05)
+          : maxStress;
+      const spacerGeoCache = new Map<string, THREE.BufferGeometry>();
+      const spacerMatId = geom.panels?.spacer_material_id ?? "";
+      const isMetallicSpacer =
+        spacerMatId === "aluminum_6061_t6" ||
+        spacerMatId === "sheet_metal_steel" ||
+        spacerMatId === "brass_c360";
+      const baseSpacerHex =
+        geom.panels?.spacer_color_hex ??
+        (geom.panels?.spacer_mode === "soft_gasket" ? "#262b33" : "#64748b");
+      const modalCyan = new THREE.Color(0x38bdf8);
+      const modalAmber = new THREE.Color(0xf59e0b);
+      const colA = new THREE.Color();
+      const colB = new THREE.Color();
+      const tmpSpacerCol = new THREE.Color();
+      const boltCapBaseCol = new THREE.Color(0x334155);
+      const boltCapTintCol = new THREE.Color();
+      const boltPitchMm = Math.max(25, geom.panels?.spacer_bolt_pitch_mm ?? 85);
+
+      // Shared 12-triangle prism indices & 12-edge outline indices for 8-vertex strip prisms
+      const PRISM_TRI_INDICES = new Uint16Array([
+        // Frame-side face (-normalDir)
+        0, 1, 5, 0, 5, 4,
+        // Shell-side face (+normalDir)
+        3, 7, 6, 3, 6, 2,
+        // +perpDir side
+        1, 2, 6, 1, 6, 5,
+        // -perpDir side
+        0, 4, 7, 0, 7, 3,
+        // Cap A (-edgeDir)
+        0, 3, 2, 0, 2, 1,
+        // Cap B (+edgeDir)
+        4, 5, 6, 4, 6, 7,
+      ]);
+      const PRISM_EDGE_INDICES = new Uint16Array([
+        0, 1, 1, 2, 2, 3, 3, 0,
+        4, 5, 5, 6, 6, 7, 7, 4,
+        0, 4, 1, 5, 2, 6, 3, 7,
+      ]);
+
+      interface SpacerGeomInfo {
+        el: PanelSpacerElementData;
+        pFrameBase: THREE.Vector3;
+        pShellBase: THREE.Vector3;
+        pFrame: THREE.Vector3;
+        pShell: THREE.Vector3;
+        normalDir: THREE.Vector3;
+        frameOffset: number;
+        panelOffset: number;
+        panelHalfT: number;
+        gapScene: number;
+      }
+
+      const computeSpacerInfo = (el: PanelSpacerElementData): SpacerGeomInfo | null => {
+        const pFrameBase = basePos[el.frame_node_id];
+        const pShellBase = basePos[el.shell_node_id];
+        if (!pFrameBase || !pShellBase) return null;
+        const pFrame =
+          (isStaticDeformedView ? deformedPos[el.frame_node_id] : pFrameBase) || pFrameBase;
+        const pShell =
+          (isStaticDeformedView ? deformedPos[el.shell_node_id] : pShellBase) || pShellBase;
+
+        const spanBase = new THREE.Vector3().subVectors(pShellBase, pFrameBase);
+        const spanLen0 = spanBase.length();
+        const normalDir =
+          spanLen0 > 1e-4
+            ? spanBase.clone().divideScalar(spanLen0)
+            : toThree(el.normal_vec, 0, 0);
+        if (normalDir.lengthSq() > 1e-8) {
+          normalDir.normalize();
+        } else {
+          normalDir.set(0, 1, 0);
+        }
+
+        const bayClean = el.bay.replace(/_(low|top)$/, "") as "rear" | "left" | "right" | "top";
+        const panelThickMm =
+          geom.panels?.faces?.[bayClean]?.thickness_mm ??
+          geom.panels?.thickness_mm ??
+          sim.spec.frame.panel_thickness_mm ??
+          3;
+        const panelHalfT = Math.max(panelThickMm * 0.5 * SCALE, 0.012);
+        const gapScene = Math.max(
+          (el.t_eff_mm || geom.panels?.spacer_effective_mm || 2) * SCALE,
+          0.012
+        );
+        const frameOffset = Math.max(0, spanLen0 - panelHalfT - gapScene);
+        const panelOffset = spanLen0 - frameOffset - gapScene;
+        return {
+          el,
+          pFrameBase,
+          pShellBase,
+          pFrame,
+          pShell,
+          normalDir,
+          frameOffset,
+          panelOffset,
+          panelHalfT,
+          gapScene,
+        };
+      };
+
+      const resolveSpacerColorInto = (el: PanelSpacerElementData, outCol: THREE.Color) => {
+        const stress = spacerStressById[el.id];
+        const baySens = sim.sensitivity?.panel_bay_sensitivities?.[el.bay];
+        if (viewMode === "fea_stress") {
+          const vm = stress?.von_mises_mpa ?? 0;
+          stressColorInto(vm / spacerNormMax, outCol);
+        } else if (viewMode === "modal") {
+          const amp = Math.max(
+            getModalNodeScalar(el.frame_node_id),
+            getModalNodeScalar(el.shell_node_id)
+          );
+          const hiTint = amp > 0.5 ? modalAmber : modalCyan;
+          outCol
+            .set(baseSpacerHex)
+            .lerp(hiTint, THREE.MathUtils.clamp(0.18 + amp * 0.42, 0.18, 0.6));
+        } else {
+          if (baySens) {
+            const bayScore = getLensScore(baySens, adjointLens);
+            sensitivityColorInto(bayScore, outCol);
+            outCol.lerp(bayScore > 0.5 ? modalAmber : modalCyan, 0.2);
+          } else {
+            outCol.copy(modalCyan);
+          }
+        }
+      };
+
+      const getCachedCylinder = (r: number, radialSegs: number): THREE.BufferGeometry => {
+        const key = `cyl:${r.toFixed(4)}:${radialSegs}`;
+        let geo = spacerGeoCache.get(key);
+        if (!geo) {
+          geo = new THREE.CylinderGeometry(r, r, 1, radialSegs);
+          spacerGeoCache.set(key, geo);
+        }
+        return geo;
+      };
+
+      // Group valid spacer elements by wall (merging *_low / *_top) to reconstruct continuous perimeter edges
+      const spacersByBay = new Map<string, SpacerGeomInfo[]>();
+      for (const el of geom.panel_spacer_elements) {
+        const info = computeSpacerInfo(el);
+        if (!info) continue;
+        const wallKey = el.bay.replace(/_(low|top)$/, "");
+        const list = spacersByBay.get(wallKey);
+        if (list) list.push(info);
+        else spacersByBay.set(wallKey, [info]);
+      }
+
+      spacersByBay.forEach((bayInfos, bayName) => {
+        if (bayInfos.length === 0) return;
+        const bayNorm = bayInfos[0].normalDir.clone().normalize();
+        const refUp =
+          Math.abs(bayNorm.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+        const axisU = new THREE.Vector3().crossVectors(refUp, bayNorm).normalize();
+        const axisV = new THREE.Vector3().crossVectors(bayNorm, axisU).normalize();
+
+        const projected = bayInfos.map((info) => ({
+          info,
+          u: info.pFrameBase.dot(axisU),
+          v: info.pFrameBase.dot(axisV),
+        }));
+
+        let uMin = Infinity;
+        let uMax = -Infinity;
+        let vMin = Infinity;
+        let vMax = -Infinity;
+        for (const p of projected) {
+          if (p.u < uMin) uMin = p.u;
+          if (p.u > uMax) uMax = p.u;
+          if (p.v < vMin) vMin = p.v;
+          if (p.v > vMax) vMax = p.v;
+        }
+        const tol = Math.max((uMax - uMin) * 0.025, (vMax - vMin) * 0.025, 0.02);
+
+        interface PerimeterEdgeSeg {
+          a: SpacerGeomInfo;
+          b: SpacerGeomInfo;
+          isHorizontal: boolean;
+          isStartCorner: boolean;
+          isEndCorner: boolean;
+        }
+
+        const edgeSegs: PerimeterEdgeSeg[] = [];
+        const usedInEdge = new Set<string>();
+        const pushChain = (
+          items: Array<{ info: SpacerGeomInfo; u: number; v: number }>,
+          isHorizontal: boolean
+        ) => {
+          if (items.length < 2) return;
+          const sorted = [...items].sort((x, y) => (isHorizontal ? x.u - y.u : x.v - y.v));
+          // Deduplicate coincident stations on the same line
+          const dedup: typeof sorted = [sorted[0]];
+          for (let i = 1; i < sorted.length; i++) {
+            const prev = dedup[dedup.length - 1];
+            const dist = Math.hypot(sorted[i].u - prev.u, sorted[i].v - prev.v);
+            if (dist > 1e-3) dedup.push(sorted[i]);
+          }
+          if (dedup.length < 2) return;
+          for (let i = 0; i < dedup.length - 1; i++) {
+            edgeSegs.push({
+              a: dedup[i].info,
+              b: dedup[i + 1].info,
+              isHorizontal,
+              isStartCorner: i === 0,
+              isEndCorner: i === dedup.length - 2,
+            });
+            usedInEdge.add(dedup[i].info.el.id);
+            usedInEdge.add(dedup[i + 1].info.el.id);
+          }
+        };
+
+        // 4 outer perimeter edges (bottom, top, left, right)
+        const botLine = projected.filter((p) => Math.abs(p.v - vMin) <= tol);
+        const topLine = projected.filter((p) => Math.abs(p.v - vMax) <= tol);
+        const leftLine = projected.filter((p) => Math.abs(p.u - uMin) <= tol);
+        const rightLine = projected.filter((p) => Math.abs(p.u - uMax) <= tol);
+        pushChain(botLine, true);
+        if (vMax - vMin > tol) pushChain(topLine, true);
+        pushChain(leftLine, false);
+        if (uMax - uMin > tol) pushChain(rightLine, false);
+
+        // Any interior horizontal gantry rail line (if spacer elements exist between vMin and vMax)
+        const interiorPts = projected.filter(
+          (p) =>
+            Math.abs(p.v - vMin) > tol &&
+            Math.abs(p.v - vMax) > tol &&
+            Math.abs(p.u - uMin) > tol &&
+            Math.abs(p.u - uMax) > tol
+        );
+        if (interiorPts.length > 0) {
+          const vClusters: number[] = [];
+          for (const p of interiorPts) {
+            if (!vClusters.some((vc) => Math.abs(vc - p.v) <= tol)) {
+              vClusters.push(p.v);
+            }
+          }
+          for (const vc of vClusters) {
+            const barLine = projected.filter((p) => Math.abs(p.v - vc) <= tol);
+            // Treat interior bar ends as trimmed so they butt cleanly against left/right vertical strips
+            if (barLine.length >= 2) {
+              const sorted = [...barLine].sort((x, y) => x.u - y.u);
+              for (let i = 0; i < sorted.length - 1; i++) {
+                edgeSegs.push({
+                  a: sorted[i].info,
+                  b: sorted[i + 1].info,
+                  isHorizontal: false,
+                  isStartCorner: i === 0,
+                  isEndCorner: i === sorted.length - 2,
+                });
+                usedInEdge.add(sorted[i].info.el.id);
+                usedInEdge.add(sorted[i + 1].info.el.id);
+              }
+            }
+          }
+        }
+
+        const bayMode = bayInfos[0].el.mode;
+        const bayGrp = classifyPartGroup(`bay_${bayName}`, "panel");
+        const baySens = sim.sensitivity?.panel_bay_sensitivities?.[bayName];
+        const matName = geom.panels?.spacer_material_name ?? bayMode.replace(/_/g, " ");
+        const bayTitle = `${bayName.charAt(0).toUpperCase()}${bayName.slice(1)}`;
+
+        if (bayMode === "bolt_standoffs") {
+          const placedStationNodes = new Set<string>();
+
+          const addBoltStandoffStation = (
+            infoA: SpacerGeomInfo,
+            infoB: SpacerGeomInfo | null,
+            t: number,
+            stationTag: string
+          ) => {
+            const elA = infoA.el;
+            const elB = infoB?.el ?? elA;
+            const normalDir = infoA.normalDir;
+            const frameOffset = infoB
+              ? infoA.frameOffset * (1 - t) + infoB.frameOffset * t
+              : infoA.frameOffset;
+            const panelOffset = infoB
+              ? infoA.panelOffset * (1 - t) + infoB.panelOffset * t
+              : infoA.panelOffset;
+            const panelHalfT = infoB
+              ? infoA.panelHalfT * (1 - t) + infoB.panelHalfT * t
+              : infoA.panelHalfT;
+
+            const pFrameInterp = infoB
+              ? infoA.pFrame.clone().lerp(infoB.pFrame, t)
+              : infoA.pFrame.clone();
+            const pShellInterp = infoB
+              ? infoA.pShell.clone().lerp(infoB.pShell, t)
+              : infoA.pShell.clone();
+
+            const pStart = pFrameInterp.clone().addScaledVector(normalDir, frameOffset);
+            const pEnd = pShellInterp.clone().addScaledVector(normalDir, -panelOffset);
+
+            const r = Math.max(
+              (elA.standoff_od_mm || geom.panels?.spacer_standoff_od_mm || 10) * 0.5 * SCALE,
+              0.025
+            );
+            const rBolt = Math.min(r * 0.85, Math.max(4.25 * SCALE, 0.032));
+            const capH = Math.max(3.2 * SCALE, 0.028);
+
+            const standoffGeo = getCachedCylinder(r, 16);
+            const boltCapGeo = getCachedCylinder(rBolt, 10);
+
+            const stressA = spacerStressById[elA.id];
+            const stressB = spacerStressById[elB.id];
+            const interpVm =
+              (stressA?.von_mises_mpa ?? 0) * (1 - t) + (stressB?.von_mises_mpa ?? 0) * t;
+            const interpShear =
+              (stressA?.shear_stress_mpa ?? 0) * (1 - t) + (stressB?.shear_stress_mpa ?? 0) * t;
+            const interpSlip =
+              (stressA?.shear_slip_um ?? 0) * (1 - t) + (stressB?.shear_slip_um ?? 0) * t;
+            const minSf =
+              stressA && stressB
+                ? Math.min(stressA.safety_factor, stressB.safety_factor)
+                : (stressA?.safety_factor ?? stressB?.safety_factor);
+
+            if (viewMode === "fea_stress") {
+              stressColorInto(interpVm / spacerNormMax, tmpSpacerCol);
+            } else if (viewMode === "modal") {
+              const ampA = Math.max(
+                getModalNodeScalar(elA.frame_node_id),
+                getModalNodeScalar(elA.shell_node_id)
+              );
+              const ampB = Math.max(
+                getModalNodeScalar(elB.frame_node_id),
+                getModalNodeScalar(elB.shell_node_id)
+              );
+              const amp = ampA * (1 - t) + ampB * t;
+              const hiTint = amp > 0.5 ? modalAmber : modalCyan;
+              tmpSpacerCol
+                .set(baseSpacerHex)
+                .lerp(hiTint, THREE.MathUtils.clamp(0.18 + amp * 0.42, 0.18, 0.6));
+            } else {
+              if (baySens) {
+                const bayScore = getLensScore(baySens, adjointLens);
+                sensitivityColorInto(bayScore, tmpSpacerCol);
+                tmpSpacerCol.lerp(bayScore > 0.5 ? modalAmber : modalCyan, 0.2);
+              } else {
+                tmpSpacerCol.copy(modalCyan);
+              }
+            }
+
+            const standoffMat = new THREE.MeshStandardMaterial({
+              color: tmpSpacerCol.clone(),
+              emissive: tmpSpacerCol.clone(),
+              emissiveIntensity: viewMode === "modal" ? 0.14 : 0.1,
+              roughness: isMetallicSpacer ? 0.32 : 0.65,
+              metalness: isMetallicSpacer ? 0.75 : 0.05,
+              transparent: toolheadPunchIn,
+              opacity: toolheadPunchIn ? 0.2 : 1.0,
+            });
+            const spacerMesh = new THREE.Mesh(standoffGeo, standoffMat);
+            orientBeamMesh(spacerMesh, pStart, pEnd);
+            spacerMesh.renderOrder = 3;
+
+            const spacerKey = `panel_spacer:${bayName}:${stationTag}`;
+            spacerMesh.userData.inspect = {
+              spring_id: elA.id,
+              bay: bayName,
+              mode: elA.mode,
+              material: matName,
+              t_eff_mm: elA.t_eff_mm,
+              von_mises_mpa: interpVm,
+              shear_stress_mpa: interpShear,
+              normal_stress_mpa:
+                (stressA?.normal_stress_mpa ?? 0) * (1 - t) +
+                (stressB?.normal_stress_mpa ?? 0) * t,
+              shear_slip_um: interpSlip,
+              normal_deflection_um:
+                (stressA?.normal_deflection_um ?? 0) * (1 - t) +
+                (stressB?.normal_deflection_um ?? 0) * t,
+              safety_factor: minSf,
+            };
+            tagInspectable(spacerMesh, {
+              key: spacerKey,
+              name: `${bayTitle} Bolt Standoff`,
+              subsystem: "frame",
+              partGroupId: bayGrp.id,
+              role: "panel_spacer",
+              material: matName,
+              profile:
+                interpVm > 0 || interpShear > 0
+                  ? `${elA.t_eff_mm.toFixed(1)}mm Bolt Standoff (${Math.round(boltPitchMm)}mm pitch) · τ=${interpShear.toFixed(2)} MPa · slip=${interpSlip.toFixed(1)} µm`
+                  : `${elA.t_eff_mm.toFixed(1)}mm Bolt Standoff (${Math.round(boltPitchMm)}mm pitch)`,
+              stressMpa: interpVm > 0 ? interpVm : undefined,
+              safetyFactor: minSf && minSf > 0 ? minSf : undefined,
+              localFlexUm: interpSlip > 0 ? interpSlip : undefined,
+              heatScore: baySens ? getLensScore(baySens, adjointLens) : undefined,
+            });
+            addLayered(spacerMesh, "panels", spacerKey);
+
+            // M5 socket-head bolt cap sitting flush on the outer face of the panel
+            boltCapTintCol.copy(boltCapBaseCol);
+            if (viewMode === "fea_stress") {
+              boltCapTintCol.lerp(tmpSpacerCol, 0.35);
+            }
+            const boltCapMat = new THREE.MeshStandardMaterial({
+              color: boltCapTintCol.clone(),
+              roughness: 0.28,
+              metalness: 0.82,
+              transparent: toolheadPunchIn,
+              opacity: toolheadPunchIn ? 0.2 : 1.0,
+            });
+            const boltCapMesh = new THREE.Mesh(boltCapGeo, boltCapMat);
+            const pCapBase = pShellInterp.clone().addScaledVector(normalDir, panelHalfT);
+            const pCapTop = pCapBase.clone().addScaledVector(normalDir, capH);
+            orientBeamMesh(boltCapMesh, pCapBase, pCapTop);
+            boltCapMesh.renderOrder = 3;
+            addLayered(boltCapMesh, "panels", spacerKey);
+
+            if (isAnimatedDeform) {
+              spacerMesh.frustumCulled = false;
+              boltCapMesh.frustumCulled = false;
+              stateRef.current.modalSpacerMeshes.push({
+                mesh: spacerMesh,
+                frameNodeId: elA.frame_node_id,
+                shellNodeId: elA.shell_node_id,
+                frameNodeIdB: infoB && t > 0 ? elB.frame_node_id : undefined,
+                shellNodeIdB: infoB && t > 0 ? elB.shell_node_id : undefined,
+                t: infoB && t > 0 ? t : undefined,
+                normalDir: normalDir.clone(),
+                frameOffset,
+                panelOffset,
+                boltCapMesh,
+                panelHalfT,
+                capH,
+              });
+            }
+          };
+
+          for (let segIdx = 0; segIdx < edgeSegs.length; segIdx++) {
+            const seg = edgeSegs[segIdx];
+            const segLenMm = seg.a.pFrameBase.distanceTo(seg.b.pFrameBase) / SCALE;
+            const nSub = Math.max(1, Math.round(segLenMm / boltPitchMm));
+            for (let k = 0; k <= nSub; k++) {
+              if (k === 0) {
+                if (placedStationNodes.has(seg.a.el.id)) continue;
+                placedStationNodes.add(seg.a.el.id);
+              } else if (k === nSub) {
+                if (placedStationNodes.has(seg.b.el.id)) continue;
+                placedStationNodes.add(seg.b.el.id);
+              }
+              const t = k / nSub;
+              addBoltStandoffStation(seg.a, seg.b, t, `${seg.a.el.id}_${segIdx}_${k}`);
+            }
+          }
+
+          // Fallback for any isolated spacer node not belonging to an edge
+          for (const info of bayInfos) {
+            if (!usedInEdge.has(info.el.id) && !placedStationNodes.has(info.el.id)) {
+              placedStationNodes.add(info.el.id);
+              addBoltStandoffStation(info, null, 0, info.el.id);
+            }
+          }
+        } else if (edgeSegs.length > 0) {
+          // Continuous 3D solid gasket / spacer strips along every reconstructed bay perimeter edge
+          const isSoftGasket = bayMode === "soft_gasket";
+          const modeLabel =
+            bayMode === "continuous_strip" ? "Continuous Spacer Strip" : "Soft Gasket Spacer";
+          const useMattePolymer = isSoftGasket || !isMetallicSpacer;
+          const stripMat = new THREE.MeshStandardMaterial({
+            color: 0xffffff,
+            vertexColors: true,
+            roughness: useMattePolymer ? 0.88 : 0.34,
+            metalness: useMattePolymer ? 0.02 : 0.72,
+            transparent: toolheadPunchIn,
+            opacity: toolheadPunchIn ? 0.2 : 1.0,
+          });
+          const stripEdgeMat = new THREE.LineBasicMaterial({
+            color: 0x0f172a,
+            transparent: true,
+            opacity: toolheadPunchIn ? 0.12 : 0.48,
+          });
+
+          for (let segIdx = 0; segIdx < edgeSegs.length; segIdx++) {
+            const seg = edgeSegs[segIdx];
+            const infoA = seg.a;
+            const infoB = seg.b;
+            const elA = infoA.el;
+            const elB = infoB.el;
+
+            const edgeVec = new THREE.Vector3().subVectors(infoB.pFrameBase, infoA.pFrameBase);
+            const segLen = edgeVec.length();
+            if (segLen < 1e-4) continue;
+            const edgeDir = edgeVec.divideScalar(segLen);
+            const perpDir = new THREE.Vector3().crossVectors(bayNorm, edgeDir);
+            if (perpDir.lengthSq() < 1e-8) continue;
+            perpDir.normalize();
+
+            const wStrip = Math.max((elA.width_mm || 15) * SCALE, 0.06);
+            const halfW = wStrip * 0.5;
+            // Butt-joint corners cleanly: extend horizontal strips outward by +0.5*wStrip and
+            // trim vertical/interior strips inward by -0.5*wStrip so zero gaps, notches, or z-fighting.
+            let extA = 0;
+            let extB = 0;
+            if (seg.isHorizontal) {
+              if (seg.isStartCorner) extA = -halfW;
+              if (seg.isEndCorner) extB = halfW;
+            } else {
+              if (seg.isStartCorner) extA = halfW;
+              if (seg.isEndCorner) extB = -halfW;
+            }
+            if (segLen + extB - extA < 0.01) {
+              extA = 0;
+              extB = 0;
+            }
+
+            const bindings: Array<{
+              frameNodeId: string;
+              shellNodeId: string;
+              side: "frame" | "shell";
+              offsetVec: THREE.Vector3;
+            }> = [
+              // End A (vertices 0..3)
+              {
+                frameNodeId: elA.frame_node_id,
+                shellNodeId: elA.shell_node_id,
+                side: "frame",
+                offsetVec: infoA.normalDir
+                  .clone()
+                  .multiplyScalar(infoA.frameOffset)
+                  .addScaledVector(edgeDir, extA)
+                  .addScaledVector(perpDir, -halfW),
+              },
+              {
+                frameNodeId: elA.frame_node_id,
+                shellNodeId: elA.shell_node_id,
+                side: "frame",
+                offsetVec: infoA.normalDir
+                  .clone()
+                  .multiplyScalar(infoA.frameOffset)
+                  .addScaledVector(edgeDir, extA)
+                  .addScaledVector(perpDir, halfW),
+              },
+              {
+                frameNodeId: elA.frame_node_id,
+                shellNodeId: elA.shell_node_id,
+                side: "shell",
+                offsetVec: infoA.normalDir
+                  .clone()
+                  .multiplyScalar(-infoA.panelOffset)
+                  .addScaledVector(edgeDir, extA)
+                  .addScaledVector(perpDir, halfW),
+              },
+              {
+                frameNodeId: elA.frame_node_id,
+                shellNodeId: elA.shell_node_id,
+                side: "shell",
+                offsetVec: infoA.normalDir
+                  .clone()
+                  .multiplyScalar(-infoA.panelOffset)
+                  .addScaledVector(edgeDir, extA)
+                  .addScaledVector(perpDir, -halfW),
+              },
+              // End B (vertices 4..7)
+              {
+                frameNodeId: elB.frame_node_id,
+                shellNodeId: elB.shell_node_id,
+                side: "frame",
+                offsetVec: infoB.normalDir
+                  .clone()
+                  .multiplyScalar(infoB.frameOffset)
+                  .addScaledVector(edgeDir, extB)
+                  .addScaledVector(perpDir, -halfW),
+              },
+              {
+                frameNodeId: elB.frame_node_id,
+                shellNodeId: elB.shell_node_id,
+                side: "frame",
+                offsetVec: infoB.normalDir
+                  .clone()
+                  .multiplyScalar(infoB.frameOffset)
+                  .addScaledVector(edgeDir, extB)
+                  .addScaledVector(perpDir, halfW),
+              },
+              {
+                frameNodeId: elB.frame_node_id,
+                shellNodeId: elB.shell_node_id,
+                side: "shell",
+                offsetVec: infoB.normalDir
+                  .clone()
+                  .multiplyScalar(-infoB.panelOffset)
+                  .addScaledVector(edgeDir, extB)
+                  .addScaledVector(perpDir, halfW),
+              },
+              {
+                frameNodeId: elB.frame_node_id,
+                shellNodeId: elB.shell_node_id,
+                side: "shell",
+                offsetVec: infoB.normalDir
+                  .clone()
+                  .multiplyScalar(-infoB.panelOffset)
+                  .addScaledVector(edgeDir, extB)
+                  .addScaledVector(perpDir, -halfW),
+              },
+            ];
+
+            const stripPositions = new Float32Array(8 * 3);
+            for (let i = 0; i < 8; i++) {
+              const b = bindings[i];
+              const isEndB = i >= 4;
+              const basePt = isEndB
+                ? b.side === "frame"
+                  ? infoB.pFrame
+                  : infoB.pShell
+                : b.side === "frame"
+                  ? infoA.pFrame
+                  : infoA.pShell;
+              const o = i * 3;
+              stripPositions[o] = basePt.x + b.offsetVec.x;
+              stripPositions[o + 1] = basePt.y + b.offsetVec.y;
+              stripPositions[o + 2] = basePt.z + b.offsetVec.z;
+            }
+
+            resolveSpacerColorInto(elA, colA);
+            resolveSpacerColorInto(elB, colB);
+            const stripColors = new Float32Array(8 * 3);
+            for (let i = 0; i < 4; i++) {
+              const oA = i * 3;
+              stripColors[oA] = colA.r;
+              stripColors[oA + 1] = colA.g;
+              stripColors[oA + 2] = colA.b;
+              const oB = (i + 4) * 3;
+              stripColors[oB] = colB.r;
+              stripColors[oB + 1] = colB.g;
+              stripColors[oB + 2] = colB.b;
+            }
+
+            const stripGeo = new THREE.BufferGeometry();
+            stripGeo.setAttribute("position", new THREE.BufferAttribute(stripPositions, 3));
+            stripGeo.setAttribute("color", new THREE.BufferAttribute(stripColors, 3));
+            stripGeo.setIndex(new THREE.BufferAttribute(PRISM_TRI_INDICES, 1));
+            stripGeo.computeVertexNormals();
+
+            const stripMesh = new THREE.Mesh(stripGeo, stripMat);
+            stripMesh.renderOrder = 3;
+
+            const stressA = spacerStressById[elA.id];
+            const stressB = spacerStressById[elB.id];
+            const peakVm = Math.max(stressA?.von_mises_mpa ?? 0, stressB?.von_mises_mpa ?? 0);
+            const peakShear = Math.max(
+              stressA?.shear_stress_mpa ?? 0,
+              stressB?.shear_stress_mpa ?? 0
+            );
+            const peakSlip = Math.max(stressA?.shear_slip_um ?? 0, stressB?.shear_slip_um ?? 0);
+            const minSf =
+              stressA && stressB
+                ? Math.min(stressA.safety_factor, stressB.safety_factor)
+                : (stressA?.safety_factor ?? stressB?.safety_factor);
+
+            const spacerKey = `panel_spacer:${bayName}:${elA.id}_${elB.id}_${segIdx}`;
+            stripMesh.userData.inspect = {
+              spring_id: elA.id,
+              bay: bayName,
+              mode: elA.mode,
+              material: matName,
+              t_eff_mm: elA.t_eff_mm,
+              von_mises_mpa: peakVm,
+              shear_stress_mpa: peakShear,
+              normal_stress_mpa: Math.max(
+                stressA?.normal_stress_mpa ?? 0,
+                stressB?.normal_stress_mpa ?? 0
+              ),
+              shear_slip_um: peakSlip,
+              normal_deflection_um: Math.max(
+                stressA?.normal_deflection_um ?? 0,
+                stressB?.normal_deflection_um ?? 0
+              ),
+              safety_factor: minSf,
+            };
+            tagInspectable(stripMesh, {
+              key: spacerKey,
+              name: `${bayTitle} ${modeLabel}`,
+              subsystem: "frame",
+              partGroupId: bayGrp.id,
+              role: "panel_spacer",
+              material: matName,
+              profile:
+                peakVm > 0 || peakShear > 0
+                  ? `${elA.t_eff_mm.toFixed(1)}mm ${modeLabel} · τ=${peakShear.toFixed(2)} MPa · slip=${peakSlip.toFixed(1)} µm`
+                  : `${elA.t_eff_mm.toFixed(1)}mm ${modeLabel}`,
+              stressMpa: peakVm > 0 ? peakVm : undefined,
+              safetyFactor: minSf && minSf > 0 ? minSf : undefined,
+              localFlexUm: peakSlip > 0 ? peakSlip : undefined,
+              heatScore: baySens ? getLensScore(baySens, adjointLens) : undefined,
+            });
+            addLayered(stripMesh, "panels", spacerKey);
+
+            // Longitudinal edge rails only (omit internal cross-seams between collinear segments so gaskets/strips read as one continuous band)
+            const segEdgeIdx: number[] = [0, 4, 1, 5, 2, 6, 3, 7];
+            if (seg.isStartCorner) segEdgeIdx.push(0, 1, 1, 2, 2, 3, 3, 0);
+            if (seg.isEndCorner) segEdgeIdx.push(4, 5, 5, 6, 6, 7, 7, 4);
+            const edgeGeo = new THREE.BufferGeometry();
+            edgeGeo.setAttribute(
+              "position",
+              new THREE.BufferAttribute(new Float32Array(stripPositions), 3)
+            );
+            edgeGeo.setIndex(new THREE.BufferAttribute(new Uint16Array(segEdgeIdx), 1));
+            const edgeLines = new THREE.LineSegments(edgeGeo, stripEdgeMat);
+            edgeLines.renderOrder = 4;
+            addLayered(edgeLines, "panels", spacerKey);
+
+            if (isAnimatedDeform) {
+              stripMesh.frustumCulled = false;
+              edgeLines.frustumCulled = false;
+              stateRef.current.modalSpacerStrips.push({
+                geometry: stripGeo,
+                edgeGeometry: edgeGeo,
+                bindings,
+              });
+            }
+          }
+        }
+      });
+    }
+
+    // Simulated hardware: CAD gantry stations, procedural fallback motors & XY-joints,
+    // X/Y/Z linear rails & carriages, Z leadscrews/belts/motors, XY belts, and (Assembly only)
+    // decorative 3D enclosure panels & CNC halo/portal plates.
+    if (
+      viewMode === "assembly" ||
+      viewMode === "fea_stress" ||
+      viewMode === "modal" ||
+      viewMode === "sensitivity"
+    ) {
+      const activeModeForFields =
+        viewMode === "modal"
+          ? sim.modal_fea.modes[Math.min(selectedModeIdx, Math.max(0, sim.modal_fea.modes.length - 1))]
+          : undefined;
+      const activePrinterPartFields =
+        viewMode === "modal" ? activeModeForFields?.mode_part_fields : sim.static_fea.part_fields;
+      const hwRes = buildAssemblyHardwareMeshes({
         group,
         sim,
         basePos,
+        deformedPos,
+        viewMode: isAnimatedDeform ? "modal" : viewMode,
         cx,
         cy,
         toolheadPunchIn,
@@ -3686,7 +5689,19 @@ export const PrinterViewport: React.FC<Props> = ({
         stiffenById,
         memberSensMap,
         tagInspectable,
+        getModalNodeScalar,
+        globalNodalStress,
+        partFields: activePrinterPartFields,
       });
+      if (isAnimatedDeform) {
+        stateRef.current.modalCadGantryItems = hwRes.modalItems;
+        stateRef.current.modalHardwareSpans = hwRes.modalSpanItems;
+        stateRef.current.modalLeadscrewItems = hwRes.modalLeadscrewItems;
+        if (hwRes.modalContinuousBeams.length > 0) {
+          stateRef.current.modalContinuousBeams.push(...hwRes.modalContinuousBeams);
+        }
+      }
+
       // XY belts along the backend's exact belt path (CoreXY only), on the Gantry display layer
       if (geom.belt_paths && geom.belt_paths.chains.length > 0) {
         const beltMeshes = new BeltPathMeshes(
@@ -3695,45 +5710,160 @@ export const PrinterViewport: React.FC<Props> = ({
           cy,
           beltWidthFromType(sim.spec.gantry?.belt?.type)
         );
+        beltMeshes.attachSpanInspectables({
+          beltType: sim.spec.gantry?.belt?.type,
+          spanModes: sim.modal_fea.belt_span_modes ?? null,
+          staticTensions: sim.static_fea.belt_span_tensions ?? null,
+          loadCase: feaLoadCase,
+          tagInspectable,
+        });
         addLayered(beltMeshes.group, "gantry");
-        stateRef.current.beltMeshes = beltMeshes;
-        stateRef.current.beltPaths = geom.belt_paths;
-        stateRef.current.beltCy = cy;
-        // After the rest of this scene is built (the playback moves toolhead and gantry meshes)
-        queueMicrotask(applyBeltPlayback);
+        if (viewMode === "assembly") {
+          stateRef.current.beltMeshes = beltMeshes;
+          stateRef.current.beltPaths = geom.belt_paths;
+          stateRef.current.beltCy = cy;
+          // After the rest of this scene is built (the playback moves toolhead and gantry meshes)
+          queueMicrotask(applyBeltPlayback);
+        } else if (isStaticDeformedView) {
+          const pulleyNodeIds = resolveBeltPulleyNodeIds(
+            geom.belt_paths,
+            basePos,
+            cx,
+            cy,
+            geom.toolhead_node_id || "toolhead"
+          );
+          beltMeshes.setNodalDeformation(
+            pulleyNodeIds,
+            (nid, out) => {
+              if (deformedPos[nid] && basePos[nid]) {
+                out.copy(deformedPos[nid]).sub(basePos[nid]);
+              } else {
+                out.set(0, 0, 0);
+              }
+            },
+            (nid) => globalNodalStress[nid] ?? 0,
+            undefined,
+            sim.static_fea.belt_span_tensions
+              ? { tensions: sim.static_fea.belt_span_tensions, loadCase: feaLoadCase }
+              : undefined
+          );
+        } else if (isAnimatedDeform) {
+          const pulleyNodeIds = resolveBeltPulleyNodeIds(
+            geom.belt_paths,
+            basePos,
+            cx,
+            cy,
+            geom.toolhead_node_id || "toolhead"
+          );
+          const activeModeSpanModes = activeModeForFields?.span_modes ?? null;
+          beltMeshes.setNodalDeformation(
+            pulleyNodeIds,
+            (_nid, out) => {
+              out.set(0, 0, 0);
+            },
+            getModalNodeScalar,
+            activeModeSpanModes || beltSelectedSpanIdx !== null
+              ? {
+                  modeSpans: activeModeSpanModes,
+                  phaseRad: 0,
+                  flapAmpMm: 0,
+                  focusedSpanIndex: beltSelectedSpanIdx,
+                  focusedHarmonic: beltHarmonic,
+                }
+              : undefined
+          );
+          stateRef.current.modalBeltMeshes = beltMeshes;
+          stateRef.current.modalBeltPulleyNodeIds = pulleyNodeIds;
+          stateRef.current.modalBeltGetScalar = getModalNodeScalar;
+          stateRef.current.modalBeltSpanModes = activeModeSpanModes;
+        }
       }
-    } else if (viewMode === "fea_stress" || viewMode === "modal" || viewMode === "sensitivity") {
-      const activeModeForFields =
-        viewMode === "modal"
-          ? sim.modal_fea.modes[Math.min(selectedModeIdx, Math.max(0, sim.modal_fea.modes.length - 1))]
-          : undefined;
-      const activePrinterPartFields =
-        viewMode === "modal" ? activeModeForFields?.mode_part_fields : sim.static_fea.part_fields;
-      const cadGantryGroup = new THREE.Group();
-      cadGantryGroup.name = "cad_gantry_stations";
-      const cadGantryRes = buildCadGantryStationMeshes({
-        group: cadGantryGroup,
-        sim,
-        basePos,
-        deformedPos,
-        viewMode,
-        feaLoadCase,
-        toolheadPunchIn,
-        adjointLens,
-        stiffenById,
+    } else if (viewMode === "belts" && geom.belt_paths && geom.belt_paths.chains.length > 0) {
+      const beltWidthMm = beltWidthFromType(sim.spec.gantry?.belt?.type);
+      const beltMeshes = new BeltPathMeshes(geom.belt_paths, cx, cy, beltWidthMm);
+      beltMeshes.attachSpanInspectables({
+        beltType: sim.spec.gantry?.belt?.type,
+        spanModes: sim.modal_fea.belt_span_modes ?? null,
+        staticTensions: sim.static_fea.belt_span_tensions ?? null,
+        loadCase: feaLoadCase,
         tagInspectable,
-        getModalNodeScalar,
-        globalNodalStress,
-        partFields: activePrinterPartFields,
-        memberSensMap,
       });
-      if (cadGantryGroup.children.length > 0) {
-        // Each station inside carries its own display layer (gantry, or Bed & Z for the Z stations)
-        group.add(cadGantryGroup);
+      const activeModeObj =
+        sim.modal_fea.modes[Math.min(selectedModeIdx, Math.max(0, sim.modal_fea.modes.length - 1))];
+      stateRef.current.modalBeltSpanModes = activeModeObj?.span_modes ?? null;
+
+      const strokeSpec = MOTION_AMP_STROKE_PRESETS[motionAmpStroke];
+      if (motionAmpEnabled) {
+        const bField =
+          beltViewSubMode === "tension"
+            ? computeStaticMotionAmpField({
+                geom,
+                basePositions: basePos,
+                displacementsMm: activeNodalDisplacements,
+                rotationsMrad: activeNodalRotations,
+                refFrame: "ground",
+                strokePreset: motionAmpStroke,
+              })
+            : computeModalMotionAmpField({
+                geom,
+                basePositions: basePos,
+                modalVectors: mVecs,
+                modalRotationsRadPerM: mRots,
+                refFrame: "ground",
+                strokePreset: motionAmpStroke,
+                motionSeverityScale: modalScaleMode === "impact" ? activeSeverity.motionScale : 1.0,
+              });
+        stateRef.current.modalVectors = bField.unitVectors;
+        stateRef.current.modalRotations = bField.unitRotationsRadPerM;
+        stateRef.current.motionAmpMaxStroke = bField.maxStrokeScene;
+        stateRef.current.beltsMotionAmpActive = true;
+        stateRef.current.beltsViewFlapAmpMm =
+          beltViewSubMode === "coupled_mode"
+            ? strokeSpec.maxDispMm * 1.4
+            : strokeSpec.maxDispMm * 1.6;
+        stateRef.current.beltsViewPulleyNodeIds = resolveBeltPulleyNodeIds(
+          geom.belt_paths,
+          basePos,
+          cx,
+          cy,
+          geom.toolhead_node_id || "toolhead"
+        );
+        addLayered(buildBeltRestGhost(geom.belt_paths, cx, cy), "gantry");
+        const callouts = collectBeltSpanCallouts({
+          paths: geom.belt_paths,
+          cx,
+          cy,
+          subMode: beltViewSubMode,
+          loadCase: feaLoadCase,
+          selectedSpanIndex: beltSelectedSpanIdx,
+          harmonic: beltHarmonic,
+          spanModes: sim.modal_fea.belt_span_modes ?? null,
+          staticTensions: sim.static_fea.belt_span_tensions ?? null,
+        });
+        stateRef.current.beltsViewCallouts = callouts;
+        setBeltCallouts(callouts);
+      } else {
+        setBeltCallouts([]);
       }
-      if (viewMode === "modal") {
-        stateRef.current.modalCadGantryItems = cadGantryRes.modalItems;
-      }
+
+      beltMeshes.setBeltsViewFrame({
+        mode: beltViewSubMode,
+        phaseRad: 0,
+        selectedSpanIndex: beltSelectedSpanIdx,
+        harmonic: beltHarmonic,
+        ampMm: motionAmpEnabled
+          ? stateRef.current.beltsViewFlapAmpMm
+          : 12.0 * modalAmpScale,
+        modeSpans: activeModeObj?.span_modes ?? null,
+        staticTensions: sim.static_fea.belt_span_tensions ?? null,
+        loadCase: feaLoadCase,
+        tensionPulse: 1.0,
+      });
+      addLayered(beltMeshes.group, "gantry");
+      addLayered(buildBeltPulleyMarkers(geom.belt_paths, cx, cy, beltWidthMm), "gantry");
+      stateRef.current.beltsViewMeshes = beltMeshes;
+    } else {
+      setBeltCallouts([]);
     }
 
     // Modeled 3D CAD corner brackets & CNC gusset plates (baked Craig-Bampton superelements)
@@ -4088,12 +6218,12 @@ export const PrinterViewport: React.FC<Props> = ({
       ? bedBaseCenter.clone().sub(bedNodeBase)
       : new THREE.Vector3(0, -bedThickScene * 0.5, 0);
 
-    if (viewMode === "fea_stress" && deformedPos[bedNodeId]) {
+    if (isStaticDeformedView && deformedPos[bedNodeId]) {
       bedMesh.position.copy(deformedPos[bedNodeId]).add(bedVisualOffset);
     } else {
       bedMesh.position.copy(bedBaseCenter);
     }
-    if (viewMode === "modal" && bedNodeBase) {
+    if (isAnimatedDeform && bedNodeBase) {
       bedMesh.frustumCulled = false;
       stateRef.current.modalBedMesh = bedMesh;
       stateRef.current.modalBedNodeId = bedNodeId;
@@ -4365,6 +6495,7 @@ export const PrinterViewport: React.FC<Props> = ({
         const bedMountsResult = buildBedMountsGroup({
           bedMountType,
           zDriveMode,
+          bedSubframeStyle: geom.bed_subframe_style,
           architecture: sim.spec.architecture,
           hasFeaTSubframe,
           bedMountAnchorNodes: geom.bed_mount_anchor_nodes,
@@ -4392,7 +6523,7 @@ export const PrinterViewport: React.FC<Props> = ({
         });
         addLayered(bedMountsResult.root, "bed");
 
-        if (viewMode === "modal" && bedNodeBase) {
+        if (isAnimatedDeform && bedNodeBase) {
           stateRef.current.modalBedSubframe = bedMountsResult.subframeGroup;
           stateRef.current.modalBedSubframeBasePos.copy(bedMountsResult.subframeBasePos);
           stateRef.current.modalBedFrameNodeId = bedFrameNodeId;
@@ -4468,9 +6599,9 @@ export const PrinterViewport: React.FC<Props> = ({
       }
     }
 
-    const thAnchor = viewMode === "fea_stress" ? deformedPos[thNodeId] : basePos[thNodeId];
-    const cogAnchor = viewMode === "fea_stress" ? deformedPos[cogNodeId] : basePos[cogNodeId];
-    const nozAnchor = viewMode === "fea_stress" ? deformedPos[nozNodeId] : basePos[nozNodeId];
+    const thAnchor = isStaticDeformedView ? deformedPos[thNodeId] : basePos[thNodeId];
+    const cogAnchor = isStaticDeformedView ? deformedPos[cogNodeId] : basePos[cogNodeId];
+    const nozAnchor = isStaticDeformedView ? deformedPos[nozNodeId] : basePos[nozNodeId];
 
     const isCogNozMode =
       viewMode === "assembly" ||
@@ -5149,7 +7280,7 @@ export const PrinterViewport: React.FC<Props> = ({
       const thGroup = new THREE.Group();
       const railShoeGroup = new THREE.Group();
       const backplateGroup = new THREE.Group();
-      const isModalSubdiv = viewMode === "modal";
+      const isModalSubdiv = isAnimatedDeform;
 
       const m3SocketGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.018, 8);
 
@@ -5641,11 +7772,11 @@ export const PrinterViewport: React.FC<Props> = ({
       // result (older backend) the block stays square as before.
       const staticExploded = toolheadPunchIn && toolheadExplode;
       const staticRotBeam =
-        viewMode === "fea_stress" && !isDeltaArch
+        isStaticDeformedView && !isDeltaArch
           ? staticRotationToThree(activeNodalRotations?.[thNodeId], feaScale)
           : null;
       const staticRotJunction =
-        viewMode === "fea_stress" && !isDeltaArch
+        isStaticDeformedView && !isDeltaArch
           ? staticRotationToThree(
               activeNodalRotations?.[geom.toolhead_junction_node_id || cogNodeId],
               feaScale
@@ -5852,9 +7983,35 @@ export const PrinterViewport: React.FC<Props> = ({
         const hideMbtShield =
           !thStruct?.nozzle_shield_options?.includes("microwaved") ||
           activeShieldMode !== "microwaved";
-        if (hideBottomBrace || hideMbtShield || (isStealthBurnerToolhead && cachedCarriageMountGlb)) {
+        const hideEmbeddedBoard = Boolean(sim.geometry.board_mount?.active);
+        const hideEmbeddedBoardMount = Boolean(
+          sim.geometry.board_mount?.active && sim.geometry.board_mount?.mount_visual_glb_url
+        );
+        const hideEmbeddedProbe = Boolean(sim.geometry.probe_mount?.is_eddy_variant);
+        if (
+          hideBottomBrace ||
+          hideMbtShield ||
+          hideEmbeddedBoard ||
+          hideEmbeddedProbe ||
+          (isStealthBurnerToolhead && cachedCarriageMountGlb)
+        ) {
           cadToolhead.traverse((obj) => {
             const nm = (obj.name || "").toLowerCase();
+            if (
+              hideEmbeddedBoard &&
+              (nm.startsWith("xol_pcb") || nm.startsWith("nitehawk_pcb"))
+            ) {
+              obj.visible = false;
+            }
+            if (hideEmbeddedBoardMount && nm === "xol_extruder_housing_89") {
+              obj.visible = false;
+            }
+            if (
+              hideEmbeddedProbe &&
+              (nm.includes("beacon_pcb") || nm.startsWith("a4t_beacon_pcb") || nm.startsWith("arch_beacon_pcb"))
+            ) {
+              obj.visible = false;
+            }
             if (
               hideBottomBrace &&
               (nm === "hotend_brace" ||
@@ -7019,6 +9176,1211 @@ export const PrinterViewport: React.FC<Props> = ({
       }
 
       // =====================================================================
+      // DATUM-DRIVEN EDDY PROBE, TOOLHEAD BOARD + MOUNT GLBs & 3D UMBILICAL
+      // Strictly derived from backend manifest port datums & routing geometry
+      // (zero per-toolhead coordinates hardcoded in PrinterViewport.tsx).
+      // =====================================================================
+      if (!isDeltaArch && thAnchor) {
+        const offsetToThree = (offMm: [number, number, number]): THREE.Vector3 =>
+          new THREE.Vector3(
+            thAnchor.x + offMm[0] * SCALE,
+            thAnchor.y + offMm[2] * SCALE,
+            thAnchor.z - offMm[1] * SCALE
+          );
+        // Attach toolhead-mounted hardware (extruder, standoffs, board, probe) directly inside cogGroup
+        // so they inherit Stage 0/1/2/Motion-Amp elastic deformation seamlessly with ZERO sliding!
+        const addToCogLayered = <T extends THREE.Object3D>(
+          obj: T,
+          visLayer: FeaVisLayer,
+          partKey?: string
+        ): T => {
+          obj.userData.visLayer = visLayer;
+          if (partKey) obj.userData.partKey = partKey;
+          cogGroup.add(obj);
+          return obj;
+        };
+        const worldMmToThree = (ptMm: [number, number, number]): THREE.Vector3 =>
+          new THREE.Vector3(
+            (ptMm[0] - cx) * SCALE,
+            ptMm[2] * SCALE,
+            -(ptMm[1] - cy) * SCALE
+          );
+        const isHeatModeAcc =
+          viewMode === "modal" || viewMode === "fea_stress" || viewMode === "sensitivity";
+
+        const probeMountInfo = sim.geometry.probe_mount ?? null;
+        const boardMountInfo = sim.geometry.board_mount ?? null;
+        const geomUmb = sim.geometry.umbilical ?? null;
+        const geomCpap = sim.geometry.cpap_hose ?? null;
+        const accFea = sim.toolhead_accessories_fea ?? null;
+        const probeFea = accFea?.eddy_probe?.active ? accFea.eddy_probe : null;
+        const boardFea = accFea?.toolhead_board?.active ? accFea.toolhead_board : null;
+        const umbFea = accFea?.umbilical?.active ? accFea.umbilical : null;
+        const cpapFea = accFea?.cpap_hose?.active ? accFea.cpap_hose : null;
+
+        // Stress-utilization color ramp for FEA heat modes (0 -> cool blue/cyan, 0.5 -> amber, 1+ -> crimson)
+        const accStressColor = (stressMpa?: number, yieldMpa?: number, fallbackHex = 0x38bdf8): THREE.Color => {
+          if (viewMode !== "fea_stress" || stressMpa == null || !yieldMpa || yieldMpa <= 0) {
+            return new THREE.Color(fallbackHex);
+          }
+          const u = THREE.MathUtils.clamp(stressMpa / Math.max(yieldMpa * 0.45, 1.0), 0, 1);
+          const c = new THREE.Color();
+          if (u < 0.35) {
+            c.setHex(0x2563eb).lerp(new THREE.Color(0x06b6d4), u / 0.35);
+          } else if (u < 0.7) {
+            c.setHex(0x06b6d4).lerp(new THREE.Color(0xf59e0b), (u - 0.35) / 0.35);
+          } else {
+            c.setHex(0xf59e0b).lerp(new THREE.Color(0xef4444), (u - 0.7) / 0.3);
+          }
+          return c;
+        };
+        const cadDispMmToThree = (dMm: [number, number, number]): THREE.Vector3 =>
+          new THREE.Vector3(dMm[0] * SCALE, dMm[2] * SCALE, -dMm[1] * SCALE);
+        const cadVecToThree = (v: [number, number, number]): THREE.Vector3 =>
+          new THREE.Vector3(v[0], v[2], -v[1]);
+
+        const thBoard = sim.spec.toolhead.toolhead_board;
+        const boardActive = Boolean(
+          boardMountInfo?.active ||
+            (thBoard && ((thBoard.preset_id && thBoard.preset_id !== "none") || (thBoard.mass_g ?? 0) > 0))
+        );
+        const effRub =
+          sim.spec.issues?.umbilical_rubbing && sim.spec.issues.umbilical_rubbing !== "none"
+            ? sim.spec.issues.umbilical_rubbing
+            : (sim.spec.toolhead.umbilical_rubbing ?? "none");
+        const looseBoard = sim.spec.issues?.loose_toolhead_board ?? 0;
+
+        // Helper: apply per-vertex FEA stress colors + optional corrugation + register modal whip on a TubeGeometry
+        const configureConduitTube = (
+          geo: THREE.TubeGeometry,
+          tubularSegs: number,
+          radialSegs: number,
+          conduitFea: typeof umbFea,
+          options: {
+            corrugated?: boolean;
+            ribAmpFrac?: number;
+            ribCount?: number;
+            baseRadius: number;
+            curve: THREE.CatmullRomCurve3;
+          }
+        ): boolean => {
+          const posAttr = geo.getAttribute("position") as THREE.BufferAttribute;
+          const arr = posAttr.array as Float32Array;
+          const vCount = posAttr.count;
+          const ringStride = radialSegs + 1;
+
+          // Optional helical/annular corrugations for realistic flexible CPAP hose ribs
+          if (options.corrugated && options.ribAmpFrac && options.ribCount) {
+            const tmpC = new THREE.Vector3();
+            const tmpV = new THREE.Vector3();
+            for (let si = 0; si <= tubularSegs; si++) {
+              const t = si / Math.max(1, tubularSegs);
+              options.curve.getPointAt(t, tmpC);
+              // Taper corrugation smoothly to 0 at both coupler ends
+              const endFade = Math.min(1, Math.min(t * 14, (1 - t) * 14));
+              const ribFactor =
+                1.0 + options.ribAmpFrac * endFade * Math.sin(t * options.ribCount * Math.PI * 2);
+              for (let ri = 0; ri < ringStride; ri++) {
+                const vi = si * ringStride + ri;
+                if (vi >= vCount) break;
+                const o = vi * 3;
+                tmpV.set(arr[o] - tmpC.x, arr[o + 1] - tmpC.y, arr[o + 2] - tmpC.z);
+                tmpV.multiplyScalar(ribFactor);
+                arr[o] = tmpC.x + tmpV.x;
+                arr[o + 1] = tmpC.y + tmpV.y;
+                arr[o + 2] = tmpC.z + tmpV.z;
+              }
+            }
+            posAttr.needsUpdate = true;
+            geo.computeVertexNormals();
+          }
+
+          // Per-vertex FEA bending stress heatmap in fea_stress mode
+          let hasVertexColors = false;
+          if (
+            viewMode === "fea_stress" &&
+            conduitFea?.segment_stress_mpa &&
+            conduitFea.segment_stress_mpa.length > 0
+          ) {
+            const segs = conduitFea.segment_stress_mpa;
+            const yMpa = conduitFea.yield_stress_mpa ?? 18.0;
+            const colors = new Float32Array(vCount * 3);
+            for (let si = 0; si <= tubularSegs; si++) {
+              const t = si / Math.max(1, tubularSegs);
+              const fIdx = Math.min(segs.length - 1, Math.floor(t * segs.length));
+              const col = accStressColor(segs[fIdx], yMpa, 0x38bdf8);
+              for (let ri = 0; ri < ringStride; ri++) {
+                const vi = si * ringStride + ri;
+                if (vi >= vCount) break;
+                const o = vi * 3;
+                colors[o] = col.r;
+                colors[o + 1] = col.g;
+                colors[o + 2] = col.b;
+              }
+            }
+            geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+            hasVertexColors = true;
+          }
+
+          // Register modal whip vertex displacement field for 60 FPS in-place animation
+          if (isAnimatedDeform && conduitFea) {
+            const modeVecs =
+              (conduitFea.modal_path_vectors && conduitFea.modal_path_vectors[modeIdx]) ||
+              conduitFea.fundamental_mode_vectors;
+            if (modeVecs && modeVecs.length >= 2) {
+              const restPos = new Float32Array(arr);
+              const vertDisp = new Float32Array(vCount * 3);
+              const nM = modeVecs.length;
+              for (let si = 0; si <= tubularSegs; si++) {
+                const t = si / Math.max(1, tubularSegs);
+                const posF = t * (nM - 1);
+                const i0 = Math.floor(posF);
+                const i1 = Math.min(nM - 1, i0 + 1);
+                const frac = posF - i0;
+                const v0 = modeVecs[i0];
+                const v1 = modeVecs[i1];
+                // CAD [x, y, z] -> Three [x, z, -y] normalized by modalAmpNorm
+                const dx = ((v0[0] + (v1[0] - v0[0]) * frac) / modalAmpNorm) * 1.1;
+                const dy = ((v0[2] + (v1[2] - v0[2]) * frac) / modalAmpNorm) * 1.1;
+                const dz = (-(v0[1] + (v1[1] - v0[1]) * frac) / modalAmpNorm) * 1.1;
+                for (let ri = 0; ri < ringStride; ri++) {
+                  const vi = si * ringStride + ri;
+                  if (vi >= vCount) break;
+                  const o = vi * 3;
+                  vertDisp[o] = dx;
+                  vertDisp[o + 1] = dy;
+                  vertDisp[o + 2] = dz;
+                }
+              }
+              stateRef.current.modalConduitTubes.push({
+                geometry: geo,
+                restPos,
+                vertDisp,
+              });
+            }
+          }
+          return hasVertexColors;
+        };
+
+        // 1. Baked Eddy-Current Probe (Cartographer3D / Beacon RevH) + Probe Mount GLBs (with 3D FEA)
+        if (probeMountInfo?.is_eddy_variant) {
+          const probeHeatColor = accStressColor(
+            probeFea?.peak_stress_mpa,
+            probeFea?.yield_stress_mpa,
+            0x38bdf8
+          );
+          const probeHeatEmissive = probeHeatColor.clone().multiplyScalar(0.55);
+          const probeStaticDispMount =
+            isStaticDeformedView && probeFea?.static_disp_mount_um
+              ? cadDispMmToThree([
+                  probeFea.static_disp_mount_um[0] * 1e-3,
+                  probeFea.static_disp_mount_um[1] * 1e-3,
+                  probeFea.static_disp_mount_um[2] * 1e-3,
+                ]).multiplyScalar(feaScale)
+              : null;
+          const probeStaticDispBody =
+            isStaticDeformedView && probeFea?.static_disp_body_um
+              ? cadDispMmToThree([
+                  probeFea.static_disp_body_um[0] * 1e-3,
+                  probeFea.static_disp_body_um[1] * 1e-3,
+                  probeFea.static_disp_body_um[2] * 1e-3,
+                ]).multiplyScalar(feaScale)
+              : null;
+          const probeFeaSummary = probeFea
+            ? ` · FEA ${probeFea.peak_stress_mpa?.toFixed(2) ?? "0"} MPa (SF ${probeFea.safety_factor?.toFixed(1) ?? "—"}) · f₁=${probeFea.fundamental_freq_hz?.toFixed(0) ?? "—"} Hz · Coil Z-err ${probeFea.static_tip_z_error_um?.toFixed(1) ?? "0"} µm`
+            : "";
+
+          // 1a. Per-toolhead Probe Mount GLB (port0 = mount_base at local [0,0,0])
+          if (probeMountInfo.mount_visual_glb_url) {
+            const cachedPmGlb = cadGlbResolvedCache.get(probeMountInfo.mount_visual_glb_url) ?? null;
+            if (cachedPmGlb) {
+              const pmInspect: InspectedPartInfo = {
+                key: `probe_mount_${probeMountInfo.mount_asset_id ?? "generic"}`,
+                name: probeMountInfo.mount_name || "Eddy-Current Probe Mount",
+                subsystem: "toolhead",
+                partGroupId: "probe_mount",
+                role: `Eddy-current probe mounting bracket (31.6 mm M3 pattern)${probeFeaSummary}`,
+                material: probeMountInfo.is_polymer_mount ? "Printed ABS/ASA" : "CNC Metal",
+                unitMassG: probeMountInfo.mount_mass_g,
+                stressMpa: probeFea?.peak_stress_mpa,
+                safetyFactor: probeFea?.safety_factor,
+              };
+              const pmClone = cloneCachedCadGlb(cachedPmGlb, {
+                isHeatMode: isHeatModeAcc,
+                heatColor: probeHeatColor,
+                heatEmissive: probeHeatEmissive,
+                heatEmissiveIntensity: viewMode === "fea_stress" ? 0.24 : 0.14,
+                inspectInfo: pmInspect,
+                tagInspectable,
+              });
+              pmClone.rotation.x = -Math.PI * 0.5;
+              pmClone.scale.setScalar(CAD_M_TO_THREE);
+              const pmWrap = new THREE.Group();
+              pmWrap.name = `probe_mount_${probeMountInfo.mount_asset_id ?? "mount"}`;
+              const pmBasePos = offsetToThree(probeMountInfo.mount_base_offset_mm);
+              pmWrap.position.copy(pmBasePos).sub(stage2RestPos);
+              pmWrap.add(pmClone);
+              addToCogLayered(pmWrap, "probe", pmInspect.key);
+            }
+          }
+
+          // 1b. Baked Eddy Probe GLB (port0 = mount at local [0,0,0])
+          const cachedProbeGlb = probeMountInfo.probe_visual_glb_url
+            ? (cadGlbResolvedCache.get(probeMountInfo.probe_visual_glb_url) ?? null)
+            : null;
+          if (cachedProbeGlb) {
+            const probeInspect: InspectedPartInfo = {
+              key: `probe_${probeMountInfo.probe_asset_id ?? probeMountInfo.probe_id}`,
+              name:
+                probeMountInfo.probe_family === "beacon"
+                  ? "Beacon3D Rev H Eddy-Current Probe"
+                  : "Cartographer 3D Eddy-Current Probe",
+              subsystem: "toolhead",
+              partGroupId: "probe",
+              role:
+                (probeMountInfo.onboard_accel
+                  ? `Non-contact eddy probe with onboard ${probeMountInfo.onboard_accel}`
+                  : "Non-contact eddy-current Z-probe") + probeFeaSummary,
+              unitMassG: probeMountInfo.probe_mass_g,
+              stressMpa: probeFea?.peak_stress_mpa,
+              safetyFactor: probeFea?.safety_factor,
+            };
+            const probeClone = cloneCachedCadGlb(cachedProbeGlb, {
+              isHeatMode: isHeatModeAcc,
+              heatColor: probeHeatColor,
+              heatEmissive: probeHeatEmissive,
+              heatEmissiveIntensity: viewMode === "fea_stress" ? 0.28 : 0.2,
+              inspectInfo: probeInspect,
+              tagInspectable,
+            });
+            probeClone.rotation.x = -Math.PI * 0.5;
+            probeClone.scale.setScalar(CAD_M_TO_THREE);
+            const probeWrap = new THREE.Group();
+            probeWrap.name = `probe_${probeMountInfo.probe_asset_id ?? probeMountInfo.probe_id}`;
+            const probeBasePos = offsetToThree(probeMountInfo.probe_mount_offset_mm);
+            probeWrap.position.copy(probeBasePos).sub(stage2RestPos);
+            probeWrap.add(probeClone);
+            addToCogLayered(probeWrap, "probe", probeInspect.key);
+          }
+        }
+
+        // 1c. Baked Direct-Drive Extruder + NEMA14 Pancake Stepper GLB (seated flush on toolhead mount pad)
+        const extruderInfo = sim.geometry.extruder ?? null;
+        if (extruderInfo?.active && extruderInfo.visual_glb_url) {
+          const cachedExtGlb = cadGlbResolvedCache.get(extruderInfo.visual_glb_url) ?? null;
+          if (cachedExtGlb) {
+            const extInspect: InspectedPartInfo = {
+              key: `extruder_${extruderInfo.asset_id ?? extruderInfo.preset_id}`,
+              name: extruderInfo.name || "Direct-Drive Extruder",
+              subsystem: "toolhead",
+              partGroupId: "toolhead_extruder",
+              role: `Direct-drive extruder + NEMA14 stepper (${extruderInfo.gear_ratio}:1 gear ratio)`,
+              unitMassG: extruderInfo.mass_g,
+            };
+            const extClone = cloneCachedCadGlb(cachedExtGlb, {
+              isHeatMode: isHeatModeAcc,
+              heatColor: new THREE.Color(0x38bdf8),
+              heatEmissive: new THREE.Color(0x0284c7),
+              heatEmissiveIntensity: viewMode === "fea_stress" ? 0.16 : 0.10,
+              inspectInfo: extInspect,
+              tagInspectable,
+            });
+            extClone.rotation.x = -Math.PI * 0.5;
+            extClone.scale.setScalar(CAD_M_TO_THREE);
+            const extWrap = new THREE.Group();
+            extWrap.name = `extruder_${extruderInfo.asset_id ?? extruderInfo.preset_id}`;
+            const extBasePos = offsetToThree(extruderInfo.extruder_base_offset_mm);
+            extWrap.position.copy(extBasePos).sub(stage2RestPos);
+            extWrap.add(extClone);
+            addToCogLayered(extWrap, "toolhead", extInspect.key);
+          }
+        }
+
+        // 2. Baked Toolhead Board + Physical Board Mount GLBs (with 3D FEA stress & elastic standoff bending)
+        let activeBoardObj: THREE.Object3D | undefined;
+        let activeBoardRestPos: THREE.Vector3 | undefined;
+        let activeFlexMast:
+          | {
+              mastClone: THREE.Object3D;
+              meshes: Array<{
+                mesh: THREE.Mesh;
+                restPos: Float32Array;
+                zBase: number;
+                zSpan: number;
+              }>;
+              mastLengthScene: number;
+              maxFlexScene: number;
+            }
+          | undefined;
+        if (boardActive && thBoard) {
+          // Shared relative board-vs-stepper elastic flex vector (exact match between standoff tips & PCB!)
+          const cogRefModalD = mVecs[cogNodeId]
+            ? mVecs[cogNodeId].clone().divideScalar(modalAmpNorm)
+            : new THREE.Vector3();
+          const sharedRelBoardFlexThree =
+            isAnimatedDeform && boardFea?.modal_body_disp?.[modeIdx]
+              ? cadVecToThree(boardFea.modal_body_disp[modeIdx])
+                  .divideScalar(modalAmpNorm)
+                  .sub(cogRefModalD)
+                  .clampLength(0, 0.065)
+              : new THREE.Vector3();
+          const isLooseOrFlex =
+            looseBoard > 0 ||
+            thBoard.mount_style === "loose_screw" ||
+            thBoard.mount_style === "flexible_clip";
+          const boardHeatColor = accStressColor(
+            boardFea?.peak_stress_mpa,
+            boardFea?.yield_stress_mpa,
+            isLooseOrFlex ? 0xf59e0b : 0x22c55e
+          );
+          const boardHeatEmissive = boardHeatColor.clone().multiplyScalar(0.55);
+          const boardStaticDispMount =
+            isStaticDeformedView && boardFea?.static_disp_mount_um
+              ? cadDispMmToThree([
+                  boardFea.static_disp_mount_um[0] * 1e-3,
+                  boardFea.static_disp_mount_um[1] * 1e-3,
+                  boardFea.static_disp_mount_um[2] * 1e-3,
+                ]).multiplyScalar(feaScale)
+              : null;
+          const boardStaticDispBody =
+            isStaticDeformedView && boardFea?.static_disp_body_um
+              ? cadDispMmToThree([
+                  boardFea.static_disp_body_um[0] * 1e-3,
+                  boardFea.static_disp_body_um[1] * 1e-3,
+                  boardFea.static_disp_body_um[2] * 1e-3,
+                ]).multiplyScalar(feaScale)
+              : null;
+          const boardFeaSummary = boardFea
+            ? ` · FEA ${boardFea.peak_stress_mpa?.toFixed(2) ?? "0"} MPa (SF ${boardFea.safety_factor?.toFixed(1) ?? "—"}) · f₁=${boardFea.fundamental_freq_hz?.toFixed(0) ?? "—"} Hz · Flex ${boardFea.static_rel_body_um?.toFixed(1) ?? "0"} µm`
+            : "";
+
+          // 2a. Physical Board Mount GLB (port0 = mount_base at local [0,0,0])
+          if (boardMountInfo?.mount_visual_glb_url) {
+            const cachedBmGlb = cadGlbResolvedCache.get(boardMountInfo.mount_visual_glb_url) ?? null;
+            if (cachedBmGlb) {
+              const bmInspect: InspectedPartInfo = {
+                key: `board_mount_${boardMountInfo.mount_asset_id ?? boardMountInfo.mount_type}`,
+                name: `Toolhead Board Mount (${boardMountInfo.mount_type.replace(/_/g, " ")})`,
+                subsystem: "toolhead",
+                partGroupId: "toolhead_board_mount",
+                role: `Toolhead PCB mounting bracket & umbilical PUG strain-relief${boardFeaSummary}`,
+                material: boardMountInfo.is_polymer_mount ? "Printed ABS/ASA" : "CNC 6061-T6",
+                unitMassG: boardMountInfo.mount_mass_g,
+                stressMpa: boardFea?.peak_stress_mpa,
+                safetyFactor: boardFea?.safety_factor,
+              };
+              const bmClone = cloneCachedCadGlb(cachedBmGlb, {
+                isHeatMode: isHeatModeAcc,
+                heatColor: boardHeatColor,
+                heatEmissive: boardHeatEmissive,
+                heatEmissiveIntensity: viewMode === "fea_stress" ? 0.24 : 0.14,
+                inspectInfo: bmInspect,
+                tagInspectable,
+              });
+              bmClone.rotation.x = -Math.PI * 0.5;
+              bmClone.scale.setScalar(CAD_M_TO_THREE);
+              const bmWrap = new THREE.Group();
+              bmWrap.name = `board_mount_${boardMountInfo.mount_asset_id ?? boardMountInfo.mount_type}`;
+              const bmBasePos = offsetToThree(boardMountInfo.mount_base_offset_mm);
+              bmWrap.position.copy(bmBasePos).sub(stage2RestPos);
+              bmWrap.add(bmClone);
+              addToCogLayered(bmWrap, "toolhead_board", bmInspect.key);
+
+              // Capture flex strain-relief mast mesh buffers so soft-body cable bends the mast LIVE at 60 FPS!
+              if (isAnimatedDeform) {
+                const flexMeshes: Array<{
+                  mesh: THREE.Mesh;
+                  restPos: Float32Array;
+                  zBase: number;
+                  zSpan: number;
+                }> = [];
+                bmClone.traverse((obj) => {
+                  if (!(obj instanceof THREE.Mesh) || !obj.geometry) return;
+                  const posAttr = obj.geometry.getAttribute("position");
+                  if (!posAttr) return;
+                  let zMax = -Infinity;
+                  for (let vi = 0; vi < posAttr.count; vi++) {
+                    const zv = posAttr.getZ(vi);
+                    if (zv > zMax) zMax = zv;
+                  }
+                  if (zMax > 0.036) {
+                    // cloneCachedCadGlb already cloned obj.geometry; extract clean rest XYZ via getX/Y/Z
+                    const restArr = new Float32Array(posAttr.count * 3);
+                    for (let vi = 0; vi < posAttr.count; vi++) {
+                      restArr[vi * 3] = posAttr.getX(vi);
+                      restArr[vi * 3 + 1] = posAttr.getY(vi);
+                      restArr[vi * 3 + 2] = posAttr.getZ(vi);
+                    }
+                    obj.frustumCulled = false;
+                    flexMeshes.push({
+                      mesh: obj,
+                      restPos: restArr,
+                      zBase: zMax - 0.031,
+                      zSpan: 0.031,
+                    });
+                  }
+                });
+                if (flexMeshes.length > 0) {
+                  activeFlexMast = {
+                    mastClone: bmClone,
+                    meshes: flexMeshes,
+                    mastLengthScene: 35.0 * SCALE,
+                    maxFlexScene: 6.5 * SCALE,
+                  };
+                }
+              }
+            }
+          }
+
+          // 2b. Baked Toolhead Board GLB (port0 = mount at local [0,0,0]) or procedural fallback
+          const cachedBoardGlb = boardMountInfo?.board_visual_glb_url
+            ? (cadGlbResolvedCache.get(boardMountInfo.board_visual_glb_url) ?? null)
+            : null;
+          if (cachedBoardGlb && boardMountInfo) {
+            const boardInspect: InspectedPartInfo = {
+              key: `toolhead_board_${boardMountInfo.board_asset_id ?? thBoard.preset_id}`,
+              name: `Toolhead Board (${thBoard.preset_id.replace(/_/g, " ")})`,
+              subsystem: "toolhead",
+              partGroupId: "toolhead_board",
+              role: `Toolhead CAN/USB PCB with onboard accelerometer${boardFeaSummary}`,
+              unitMassG: thBoard.mass_g,
+              stressMpa: boardFea?.peak_stress_mpa,
+              safetyFactor: boardFea?.safety_factor,
+            };
+            const boardClone = cloneCachedCadGlb(cachedBoardGlb, {
+              isHeatMode: isHeatModeAcc,
+              heatColor: boardHeatColor,
+              heatEmissive: boardHeatEmissive,
+              heatEmissiveIntensity: isLooseOrFlex ? 0.35 : viewMode === "fea_stress" ? 0.26 : 0.16,
+              inspectInfo: boardInspect,
+              tagInspectable,
+            });
+            boardClone.rotation.x = -Math.PI * 0.5;
+            boardClone.scale.setScalar(CAD_M_TO_THREE);
+            const boardWrap = new THREE.Group();
+            boardWrap.name = `toolhead_board_${boardMountInfo.board_asset_id ?? thBoard.preset_id}`;
+            const boardBasePos = offsetToThree(boardMountInfo.board_offset_mm);
+            boardWrap.position.copy(boardBasePos).sub(stage2RestPos);
+            boardWrap.add(boardClone);
+            addToCogLayered(boardWrap, "toolhead_board", boardInspect.key);
+            activeBoardObj = boardWrap;
+            activeBoardRestPos = boardBasePos.clone();
+          } else {
+            // Procedural fallback when no baked GLB exists (e.g. nozzle_adxl) or while GLB is loading
+            const boardGrp = new THREE.Group();
+            boardGrp.name = `toolhead_board_${thBoard.preset_id}`;
+            const boardOff: [number, number, number] =
+              boardMountInfo?.board_offset_mm ?? thBoard.cog_offset_mm ?? [0, -28, 28];
+            const boardBasePos = offsetToThree(boardOff);
+            boardGrp.position.copy(boardBasePos).sub(stage2RestPos);
+
+            const pcbW = 24 * SCALE;
+            const pcbH = 24 * SCALE;
+            const pcbT = 2.0 * SCALE;
+            const pcbMat = new THREE.MeshStandardMaterial({
+              color: viewMode === "fea_stress" ? boardHeatColor : isLooseOrFlex ? 0xb45309 : 0x14532d,
+              roughness: 0.45,
+              metalness: 0.2,
+              emissive: viewMode === "fea_stress" ? boardHeatEmissive : isLooseOrFlex ? 0x92400e : 0x052e16,
+              emissiveIntensity: isLooseOrFlex ? 0.35 : 0.14,
+            });
+            const pcbMesh = new THREE.Mesh(new THREE.BoxGeometry(pcbW, pcbH, pcbT), pcbMat);
+            boardGrp.add(pcbMesh);
+
+            const sensorOff: [number, number, number] =
+              boardMountInfo?.adxl_offset_mm ?? thBoard.sensor_offset_mm ?? boardOff;
+            const icRel = new THREE.Vector3(
+              (sensorOff[0] - boardOff[0]) * SCALE,
+              (sensorOff[2] - boardOff[2]) * SCALE,
+              -(sensorOff[1] - boardOff[1]) * SCALE
+            );
+            const icMat = new THREE.MeshStandardMaterial({
+              color: 0x0f172a,
+              roughness: 0.35,
+              metalness: 0.4,
+            });
+            const icMesh = new THREE.Mesh(
+              new THREE.BoxGeometry(6 * SCALE, 6 * SCALE, 2.2 * SCALE),
+              icMat
+            );
+            icMesh.position.set(icRel.x, icRel.y, pcbT * 0.5 + 1.0 * SCALE);
+            boardGrp.add(icMesh);
+
+            addToCogLayered(boardGrp, "toolhead_board");
+            activeBoardObj = boardGrp;
+            activeBoardRestPos = boardBasePos.clone();
+          }
+        }
+
+        // 3. Accurate 3D Umbilical Curve (Backend 3D Beam FEA + Per-Toolhead Connectors + Co-Routed CPAP Clips)
+        const umbType = sim.spec.toolhead.umbilical_type ?? "standard";
+        const umbSupport = sim.spec.toolhead.umbilical_support ?? "none";
+        const detectedRub = geomUmb?.detected_rubbing_mode ?? "none";
+        const activeRubMode = effRub !== "none" ? effRub : detectedRub;
+        if ((geomUmb?.active || umbType !== "none") || activeRubMode !== "none") {
+          const isCpap = umbType === "cpap_15mm" || umbType === "cpap_18mm";
+          const outerDiamMm =
+            geomUmb?.outer_diameter_mm && geomUmb.outer_diameter_mm > 0
+              ? geomUmb.outer_diameter_mm
+              : isCpap
+                ? 15.0
+                : umbType === "cable_chain"
+                  ? 10.4
+                  : 7.2;
+          const tubeRadius = 0.5 * outerDiamMm * SCALE;
+
+          let curvePts: THREE.Vector3[] = [];
+          if (isStaticDeformedView && umbFea?.rest_points_mm && umbFea.rest_points_mm.length >= 2) {
+            const dispArr =
+              feaLoadCase === "x"
+                ? umbFea.static_disp_x_mm
+                : feaLoadCase === "y"
+                  ? umbFea.static_disp_y_mm
+                  : feaLoadCase === "gravity"
+                    ? umbFea.static_disp_gravity_mm
+                    : umbFea.static_disp_x_mm;
+            // Clamp visual conduit static deflection so flexible cable stays clean at high FEA scale
+            const conduitStaticGain = Math.min(feaScale * 0.08, 2.5);
+            curvePts = umbFea.rest_points_mm.map((p, idx) => {
+              const basePt = worldMmToThree(p);
+              const d = dispArr?.[idx];
+              if (d) {
+                basePt.addScaledVector(cadDispMmToThree(d), conduitStaticGain);
+              }
+              return basePt;
+            });
+          } else if (geomUmb?.path_points_mm && geomUmb.path_points_mm.length >= 2) {
+            curvePts = geomUmb.path_points_mm.map((p) => worldMmToThree(p));
+          } else {
+            const cogOff = sim.spec.toolhead.cog_offset_mm ?? [0, -35, 10];
+            const attachOff: [number, number, number] =
+              sim.spec.toolhead.umbilical_attach_offset_mm ??
+              boardMountInfo?.umbilical_exit_offset_mm ?? [cogOff[0], cogOff[1] + 14, cogOff[2] + 24];
+            const pStart = offsetToThree(attachOff);
+            const frameW = sim.spec.frame.width_mm;
+            const frameD = sim.spec.frame.depth_mm;
+            const frameH = sim.spec.frame.height_mm;
+            const pEnd = new THREE.Vector3(
+              (frameW * 0.5 - cx) * SCALE,
+              (frameH - 35) * SCALE,
+              -(frameD - 18 - cy) * SCALE
+            );
+            const archHeight =
+              Math.max(pStart.y, pEnd.y) + (umbSupport !== "none" ? 55 : 35) * SCALE;
+            const pMid1 = pStart.clone().lerp(pEnd, 0.32);
+            const pMid2 = pStart.clone().lerp(pEnd, 0.68);
+            pMid1.y = archHeight;
+            pMid2.y = archHeight * 0.96;
+            curvePts = [pStart, pMid1, pMid2, pEnd];
+          }
+
+          // Keep umbilical locked to the statically deformed toolhead / board / flex strain relief in FEA Stress view
+          if (isStaticDeformedView && umbType !== "cable_chain" && curvePts.length >= 4) {
+            const p0Rest = curvePts[0].clone();
+            const p1Rest = curvePts[1].clone();
+            const p2Rest = curvePts[2].clone();
+            const toCogDef = (pt: THREE.Vector3) =>
+              pt
+                .clone()
+                .sub(stage2RestPos)
+                .applyQuaternion(cogGroup.quaternion)
+                .add(cogGroup.position)
+                .sub(pt);
+            const pinDelta0 = toCogDef(p0Rest);
+            const pinDelta1 = toCogDef(p1Rest);
+            const pinDelta2 = toCogDef(p2Rest);
+            const nPts = curvePts.length;
+            curvePts[0].add(pinDelta0);
+            curvePts[1].add(pinDelta1);
+            curvePts[2].add(pinDelta2);
+            for (let i = 3; i < nPts - 1; i++) {
+              const s = (i - 2) / Math.max(1, nPts - 3);
+              const w = (1 - s) * (1 - s);
+              curvePts[i].addScaledVector(pinDelta2, w);
+            }
+          }
+
+          // If user explicitly forces a rubbing fault while natural geometry is clear, deflect
+          // an interior control point into the fault target so the visual matches the simulated fault.
+          if (effRub !== "none" && detectedRub === "none" && curvePts.length >= 4) {
+            const midIdx = Math.max(1, Math.floor(curvePts.length * 0.38));
+            const rearIdx = Math.max(1, Math.floor(curvePts.length * 0.68));
+            if (effRub === "x_beam") {
+              curvePts[midIdx] = new THREE.Vector3(
+                thAnchor.x + 14 * SCALE,
+                thAnchor.y + 11 * SCALE,
+                thAnchor.z - 2 * SCALE
+              );
+            } else if (effRub === "frame_panel") {
+              curvePts[rearIdx] = new THREE.Vector3(
+                curvePts[rearIdx].x,
+                (curvePts[0].y + curvePts[curvePts.length - 1].y) * 0.5,
+                -(sim.spec.frame.depth_mm - 6 - cy) * SCALE
+              );
+            } else if (effRub === "gantry_belt") {
+              const beltZ = (sim.spec.toolhead.belt_plane_z_offset_mm ?? 0) * SCALE;
+              curvePts[midIdx] = new THREE.Vector3(
+                thAnchor.x + 18 * SCALE,
+                thAnchor.y + beltZ,
+                thAnchor.z - 16 * SCALE
+              );
+            }
+          }
+
+          // Determine whether the CURRENT drawn umbilical curve actually intersects an obstacle
+          let actualContactPos: THREE.Vector3 | null = null;
+          if (activeRubMode !== "none" && curvePts.length >= 5) {
+            const interiorPts = curvePts.slice(2, curvePts.length - 2);
+            const beltZ = (sim.spec.toolhead.belt_plane_z_offset_mm ?? 0) * SCALE;
+            const rearPanelZ = -(sim.spec.frame.depth_mm - 20 - cy) * SCALE;
+            const contactThresh =
+              activeRubMode === "frame_panel"
+                ? tubeRadius + 3 * SCALE
+                : tubeRadius + 12 * SCALE;
+            let bestDist = Number.POSITIVE_INFINITY;
+            let bestPt: THREE.Vector3 | null = null;
+            for (const p of interiorPts) {
+              let d = Number.POSITIVE_INFINITY;
+              if (activeRubMode === "x_beam") {
+                d = Math.hypot(p.y - thAnchor.y, p.z - thAnchor.z);
+              } else if (activeRubMode === "gantry_belt") {
+                d = Math.hypot(p.y - (thAnchor.y + beltZ), p.z - (thAnchor.z - 14 * SCALE));
+              } else if (activeRubMode === "frame_panel") {
+                d = Math.abs(p.z - rearPanelZ);
+              }
+              if (d < bestDist) {
+                bestDist = d;
+                bestPt = p;
+              }
+            }
+            if (bestPt && (effRub !== "none" || bestDist <= contactThresh)) {
+              actualContactPos = bestPt;
+            }
+          }
+
+          const umbCurve = new THREE.CatmullRomCurve3(curvePts, false, "centripetal");
+          const umbSegments = Math.max(72, curvePts.length * 3);
+          const umbRadial = 12;
+          const umbGeo = new THREE.TubeGeometry(umbCurve, umbSegments, tubeRadius, umbRadial, false);
+          const umbHasVColors = configureConduitTube(umbGeo, umbSegments, umbRadial, umbFea, {
+            baseRadius: tubeRadius,
+            curve: umbCurve,
+          });
+          const umbColor =
+            actualContactPos !== null
+              ? 0xf59e0b
+              : isCpap
+                ? 0x334155
+                : umbType === "usb_umbilical" || umbType === "can_umbilical"
+                  ? 0x1e293b
+                  : 0x263244;
+          const umbMat = new THREE.MeshStandardMaterial({
+            color: umbHasVColors ? 0xffffff : umbColor,
+            vertexColors: umbHasVColors,
+            roughness: isCpap ? 0.65 : 0.78,
+            metalness: 0.14,
+            transparent: false,
+          });
+          const umbMesh = new THREE.Mesh(umbGeo, umbMat);
+          umbMesh.name = `umbilical_path_${umbType}`;
+          const umbFeaSummary = umbFea
+            ? ` · FEA ${umbFea.peak_stress_mpa?.toFixed(2) ?? "0"} MPa · Pull ${umbFea.toolhead_reaction_force_n?.toFixed(2) ?? "0"} N · Whip ${umbFea.fundamental_whip_hz?.toFixed(1) ?? "—"} Hz`
+            : "";
+          const connTag = geomUmb?.connection_label ? ` via ${geomUmb.connection_label}` : "";
+          tagInspectable(umbMesh, {
+            key: `umbilical_${umbType}`,
+            name: `Umbilical (${umbType.replace(/_/g, " ")})`,
+            subsystem: "toolhead",
+            partGroupId: "umbilical",
+            role:
+              (geomUmb?.arc_length_mm
+                ? `3D umbilical harness${connTag} (${Math.round(geomUmb.arc_length_mm)} mm arc, Ø${outerDiamMm.toFixed(1)} mm)`
+                : `Toolhead umbilical harness${connTag}`) + umbFeaSummary,
+            unitMassG: geomUmb?.effective_mass_g,
+            stressMpa: umbFea?.peak_stress_mpa,
+            safetyFactor: umbFea?.safety_factor,
+          });
+          addLayered(umbMesh, "umbilical", `umbilical_${umbType}`);
+
+          // Nitinol / Piano-wire support spine parallel to the umbilical arch
+          if (
+            (umbSupport === "nitinol_wire" || umbSupport === "piano_wire") &&
+            umbType !== "cable_chain" &&
+            curvePts.length >= 3
+          ) {
+            const spineOffset = tubeRadius + 1.1 * SCALE;
+            const spinePts = curvePts.map((pt, idx) => {
+              const t = idx / Math.max(1, curvePts.length - 1);
+              const tang = umbCurve.getTangent(t).normalize();
+              const side = new THREE.Vector3(0, 1, 0).cross(tang);
+              if (side.lengthSq() < 1e-4) side.set(1, 0, 0);
+              const upNorm = tang.clone().cross(side).normalize();
+              if (upNorm.y < 0) upNorm.negate();
+              return pt.clone().addScaledVector(upNorm, spineOffset);
+            });
+            const spineCurve = new THREE.CatmullRomCurve3(spinePts);
+            const spineGeo = new THREE.TubeGeometry(
+              spineCurve,
+              umbSegments,
+              0.75 * SCALE,
+              6,
+              false
+            );
+            const spineMat = new THREE.MeshStandardMaterial({
+              color: umbSupport === "nitinol_wire" ? 0x94a3b8 : 0xcbd5e1,
+              roughness: 0.28,
+              metalness: 0.85,
+            });
+            const spineMesh = new THREE.Mesh(spineGeo, spineMat);
+            spineMesh.name = `umbilical_spine_${umbSupport}`;
+            addLayered(spineMesh, "umbilical", `umbilical_${umbType}`);
+          }
+
+          // Strain-relief zip-tie bands (for vertical printed strain-relief posts like XOL/A4T/DB)
+          // OR coaxial PG7 hex gland (only when pg7_gland / CW2 PG7 is selected)
+          const hasBakedBoardPug = Boolean(boardActive && boardMountInfo?.mount_visual_glb_url);
+          if (umbType !== "cable_chain" && !hasBakedBoardPug && curvePts.length >= 3) {
+            const connStyle = geomUmb?.connection_style ?? "nema14_pug_rear";
+            const glandMat = new THREE.MeshStandardMaterial({
+              color: 0x0f172a,
+              roughness: 0.48,
+              metalness: 0.22,
+            });
+            if (connStyle === "cw2_pg7_rear" || umbSupport === "pg7_gland") {
+              const bootStart = curvePts[0];
+              const launchDir = umbCurve.getTangent(0.0).normalize();
+              const bootLen = 9.0 * SCALE;
+              const connGrp = new THREE.Group();
+              connGrp.name = `umbilical_connector_${connStyle}`;
+              connGrp.position.copy(bootStart).addScaledVector(launchDir, bootLen * 0.45);
+              if (launchDir.lengthSq() > 1e-5) {
+                connGrp.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), launchDir);
+              }
+              const hexNut = new THREE.Mesh(
+                new THREE.CylinderGeometry(tubeRadius * 1.48, tubeRadius * 1.48, 3.5 * SCALE, 6),
+                glandMat
+              );
+              hexNut.position.y = -bootLen * 0.32;
+              const boot = new THREE.Mesh(
+                new THREE.CylinderGeometry(tubeRadius * 1.12, tubeRadius * 1.34, bootLen, 12),
+                glandMat
+              );
+              connGrp.add(hexNut, boot);
+              addLayered(connGrp, "umbilical", `umbilical_${umbType}`);
+            } else {
+              // Two slim black zip-ties clamping the vertical umbilical flush against the printed strain-relief post
+              const tieGrp = new THREE.Group();
+              tieGrp.name = `umbilical_zipties_${connStyle}`;
+              const p0 = curvePts[0];
+              const p1 = curvePts[1];
+              const p2 = curvePts[2];
+              const upDir = p2.clone().sub(p0).normalize();
+              for (const tiePt of [p0.clone().lerp(p1, 0.55), p1.clone().lerp(p2, 0.55)]) {
+                const tie = new THREE.Mesh(
+                  new THREE.TorusGeometry(tubeRadius * 1.18, 0.9 * SCALE, 8, 18),
+                  glandMat
+                );
+                tie.position.copy(tiePt);
+                if (upDir.lengthSq() > 1e-5) {
+                  tie.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), upDir);
+                }
+                tieGrp.add(tie);
+              }
+              addLayered(tieGrp, "umbilical", `umbilical_${umbType}`);
+            }
+          }
+
+          // Co-routed CPAP-to-Umbilical zip-tie / printed clip collars along shared arch
+          if (geomUmb?.corouted_with_cpap && geomUmb.clip_points_mm && geomUmb.clip_points_mm.length > 0) {
+            const clipMat = new THREE.MeshStandardMaterial({
+              color: 0x0f172a,
+              roughness: 0.5,
+              metalness: 0.25,
+            });
+            for (let ci = 0; ci < geomUmb.clip_points_mm.length; ci++) {
+              const cp = worldMmToThree(geomUmb.clip_points_mm[ci]);
+              const clipMesh = new THREE.Mesh(
+                new THREE.BoxGeometry(16 * SCALE, 4.5 * SCALE, 6 * SCALE),
+                clipMat
+              );
+              clipMesh.name = `umbilical_cpap_clip_${ci}`;
+              clipMesh.position.copy(cp);
+              addLayered(clipMesh, "umbilical", `umbilical_${umbType}`);
+            }
+          }
+
+          // Overhead Umbilical Suspension System (Keychain Badge Retractor / Bungee Cord / Flex Whip Boom)
+          let suspCordMesh: THREE.Mesh | undefined;
+          let suspClipRingMesh: THREE.Mesh | undefined;
+          if (geomUmb?.suspension?.active && umbType !== "cable_chain") {
+            const susp = geomUmb.suspension;
+            const anchorPos = worldMmToThree(susp.frame_anchor_mm);
+            const clipIdx = Math.min(
+              curvePts.length - 1,
+              Math.max(1, Math.round((susp.cable_clip_frac ?? 0.48) * (curvePts.length - 1)))
+            );
+            const clipPos = curvePts[clipIdx] ? curvePts[clipIdx].clone() : worldMmToThree(susp.cable_clip_mm);
+            const suspGrp = new THREE.Group();
+            suspGrp.name = `umbilical_suspension_${susp.kind}`;
+
+            const darkHousingMat = new THREE.MeshStandardMaterial({
+              color: 0x181c24,
+              roughness: 0.45,
+              metalness: 0.35,
+            });
+            const metalClipMat = new THREE.MeshStandardMaterial({
+              color: 0xcbd5e1,
+              roughness: 0.25,
+              metalness: 0.88,
+            });
+
+            if (susp.kind === "badge_retractor") {
+              // Keychain badge retractor reel drum bolted to top frame extrusion + chrome trim ring
+              const reel = new THREE.Mesh(
+                new THREE.CylinderGeometry(16 * SCALE, 16 * SCALE, 10 * SCALE, 20),
+                darkHousingMat
+              );
+              reel.rotation.x = Math.PI * 0.5;
+              reel.position.copy(anchorPos);
+              const trim = new THREE.Mesh(
+                new THREE.TorusGeometry(13.5 * SCALE, 1.4 * SCALE, 8, 20),
+                metalClipMat
+              );
+              trim.position.copy(anchorPos);
+              trim.position.z += 5.2 * SCALE;
+              suspGrp.add(reel, trim);
+
+              // Taut Kevlar/nylon lanyard cord from reel down to mid-span umbilical clip
+              const cordDir = clipPos.clone().sub(anchorPos);
+              const cordLen = Math.max(cordDir.length(), 1e-4);
+              const cordMesh = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.65 * SCALE, 0.65 * SCALE, cordLen, 8),
+                new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.55, metalness: 0.15 })
+              );
+              cordMesh.position.copy(anchorPos).add(clipPos).multiplyScalar(0.5);
+              cordMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), cordDir.normalize());
+              suspCordMesh = cordMesh;
+              suspGrp.add(cordMesh);
+            } else if (susp.kind === "bungee_cord") {
+              // Top frame anchor eyelet + braided 2.8 mm bungee shock-cord
+              const eyelet = new THREE.Mesh(
+                new THREE.TorusGeometry(5.5 * SCALE, 1.4 * SCALE, 8, 16),
+                metalClipMat
+              );
+              eyelet.position.copy(anchorPos);
+              suspGrp.add(eyelet);
+
+              const cordDir = clipPos.clone().sub(anchorPos);
+              const cordLen = Math.max(cordDir.length(), 1e-4);
+              const bungeeMesh = new THREE.Mesh(
+                new THREE.CylinderGeometry(1.4 * SCALE, 1.4 * SCALE, cordLen, 10),
+                new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.72, metalness: 0.08 })
+              );
+              bungeeMesh.position.copy(anchorPos).add(clipPos).multiplyScalar(0.5);
+              bungeeMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), cordDir.normalize());
+              suspCordMesh = bungeeMesh;
+              suspGrp.add(bungeeMesh);
+            } else if (susp.kind === "flex_boom") {
+              // Rear-top frame mounting block + curved 2.2 mm flexible fiberglass/CF whip boom
+              const mountBlk = new THREE.Mesh(
+                new THREE.BoxGeometry(16 * SCALE, 12 * SCALE, 16 * SCALE),
+                darkHousingMat
+              );
+              mountBlk.position.copy(anchorPos);
+              suspGrp.add(mountBlk);
+
+              const boomPts =
+                susp.boom_points_mm && susp.boom_points_mm.length >= 3
+                  ? susp.boom_points_mm.map((p) => worldMmToThree(p))
+                  : [anchorPos, anchorPos.clone().lerp(clipPos, 0.5).add(new THREE.Vector3(0, 24 * SCALE, 0)), clipPos];
+              boomPts[boomPts.length - 1] = clipPos.clone();
+              const boomCurve = new THREE.CatmullRomCurve3(boomPts);
+              const boomGeo = new THREE.TubeGeometry(boomCurve, 20, 1.2 * SCALE, 8, false);
+              const boomMesh = new THREE.Mesh(
+                boomGeo,
+                new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.32, metalness: 0.45 })
+              );
+              suspGrp.add(boomMesh);
+            }
+
+            // Mid-span cable suspension clip ring wrapped around the umbilical at clipPos
+            const clipTang = umbCurve.getTangent(susp.cable_clip_frac ?? 0.48).normalize();
+            const clipRing = new THREE.Mesh(
+              new THREE.TorusGeometry(tubeRadius * 1.28, 1.15 * SCALE, 8, 18),
+              metalClipMat
+            );
+            clipRing.position.copy(clipPos);
+            if (clipTang.lengthSq() > 1e-5) {
+              clipRing.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), clipTang);
+            }
+            suspClipRingMesh = clipRing;
+            suspGrp.add(clipRing);
+
+            const suspInspect: InspectedPartInfo = {
+              key: `umbilical_suspension_${susp.kind}`,
+              name: susp.label || "Umbilical Suspension",
+              subsystem: "toolhead",
+              partGroupId: "umbilical",
+              role: `Overhead umbilical suspension (${susp.tension_n.toFixed(2)} N upward tension, ${Math.round(susp.cord_length_mm)} mm span, k=${susp.spring_stiffness_n_per_m.toFixed(0)} N/m)`,
+            };
+            suspGrp.traverse((child) => {
+              if (child instanceof THREE.Mesh) {
+                tagInspectable(child, suspInspect);
+              }
+            });
+            addLayered(suspGrp, "umbilical", `umbilical_${umbType}`);
+          }
+
+          // Upgrade animated umbilical to 60 FPS XPBD soft-body physics pinned LIVE to boardWrap / cogGroup!
+          if (isAnimatedDeform && umbType !== "cable_chain" && curvePts.length >= 3) {
+            stateRef.current.modalConduitTubes = stateRef.current.modalConduitTubes.filter(
+              (c) => c.geometry !== umbGeo
+            );
+            const pinParent = activeBoardObj ?? cogGroup;
+            const pinParentRest = activeBoardRestPos ?? stage2RestPos;
+            const pinLocalOff = curvePts[0].clone().sub(pinParentRest);
+            if (isHeatModeAcc) {
+              umbMat.vertexColors = true;
+              umbMat.color.setHex(0xffffff);
+              umbMat.needsUpdate = true;
+            }
+            stateRef.current.softBodyCables.push(
+              createSoftBodyCable({
+                geometry: umbGeo,
+                curvePts,
+                tubularSegs: umbSegments,
+                radialSegs: umbRadial,
+                radius: tubeRadius,
+                eiNm2: geomUmb?.sheath_ei_nm2 ?? 0.004,
+                dampingRatio: geomUmb?.suspension?.active ? 0.22 : 0.12,
+                pinParentObj: pinParent,
+                pinLocalOffset: pinLocalOff,
+                colorByStress: isHeatModeAcc,
+                suspension: geomUmb?.suspension?.active
+                  ? {
+                      anchorWorld: worldMmToThree(geomUmb.suspension.frame_anchor_mm),
+                      clipFrac: geomUmb.suspension.cable_clip_frac ?? 0.48,
+                      tensionN: geomUmb.suspension.tension_n,
+                      stiffnessNPerM: geomUmb.suspension.spring_stiffness_n_per_m,
+                      cordMesh: suspCordMesh,
+                      clipRingMesh: suspClipRingMesh,
+                    }
+                  : undefined,
+                flexMast: activeFlexMast,
+              })
+            );
+          }
+
+          // Rear frame bulkhead grommet at frame_entry anchor
+          if (geomUmb?.anchors_mm?.frame_entry_mm && umbType !== "cable_chain") {
+            const entryPos = worldMmToThree(geomUmb.anchors_mm.frame_entry_mm);
+            const grommetMat = new THREE.MeshStandardMaterial({
+              color: 0x1e293b,
+              roughness: 0.5,
+              metalness: 0.25,
+            });
+            const grommetMesh = new THREE.Mesh(
+              new THREE.CylinderGeometry(tubeRadius * 1.6, tubeRadius * 1.6, 8 * SCALE, 12),
+              grommetMat
+            );
+            grommetMesh.name = "umbilical_frame_grommet";
+            grommetMesh.position.copy(entryPos);
+            grommetMesh.rotation.x = Math.PI * 0.5;
+            addLayered(grommetMesh, "umbilical", `umbilical_${umbType}`);
+          }
+
+          // Contact / Rubbing Zone Highlight — ONLY where geometry actually intersects
+          if (actualContactPos !== null) {
+            const rubGrp = new THREE.Group();
+            rubGrp.name = `umbilical_rub_zone_${activeRubMode}`;
+
+            const ringMat = new THREE.MeshBasicMaterial({
+              color: 0xef4444,
+              transparent: true,
+              opacity: 0.85,
+            });
+            const ringMesh = new THREE.Mesh(
+              new THREE.TorusGeometry(tubeRadius * 2.1, 1.5 * SCALE, 10, 24),
+              ringMat
+            );
+            ringMesh.position.copy(actualContactPos);
+            ringMesh.rotation.x = Math.PI * 0.5;
+            rubGrp.add(ringMesh);
+
+            addLayered(rubGrp, "umbilical", `umbilical_${umbType}`);
+          }
+        }
+
+        // 4. Corrugated 3D CPAP Air Hose + Toolhead Inlet Coupler + Rear Blower Bulkhead (with 3D FEA)
+        if (geomCpap?.active && geomCpap.path_points_mm && geomCpap.path_points_mm.length >= 2) {
+          const cpapOdMm = geomCpap.outer_diameter_mm > 0 ? geomCpap.outer_diameter_mm : 19.5;
+          const cpapRadius = 0.5 * cpapOdMm * SCALE;
+
+          let cpapPts: THREE.Vector3[];
+          if (isStaticDeformedView && cpapFea?.rest_points_mm && cpapFea.rest_points_mm.length >= 2) {
+            const dispArr =
+              feaLoadCase === "x"
+                ? cpapFea.static_disp_x_mm
+                : feaLoadCase === "y"
+                  ? cpapFea.static_disp_y_mm
+                  : feaLoadCase === "gravity"
+                    ? cpapFea.static_disp_gravity_mm
+                    : cpapFea.static_disp_x_mm;
+            const hoseStaticGain = Math.min(feaScale * 0.08, 2.5);
+            cpapPts = cpapFea.rest_points_mm.map((p, idx) => {
+              const basePt = worldMmToThree(p);
+              const d = dispArr?.[idx];
+              if (d) {
+                basePt.addScaledVector(cadDispMmToThree(d), hoseStaticGain);
+              }
+              return basePt;
+            });
+          } else {
+            cpapPts = geomCpap.path_points_mm.map((p) => worldMmToThree(p));
+          }
+
+          if (isStaticDeformedView && cpapPts.length >= 3) {
+            const c0Rest = cpapPts[0].clone();
+            const c1Rest = cpapPts[1].clone();
+            const cDelta0 = c0Rest
+              .clone()
+              .sub(stage2RestPos)
+              .applyQuaternion(cogGroup.quaternion)
+              .add(cogGroup.position)
+              .sub(c0Rest);
+            const cDelta1 = c1Rest
+              .clone()
+              .sub(stage2RestPos)
+              .applyQuaternion(cogGroup.quaternion)
+              .add(cogGroup.position)
+              .sub(c1Rest);
+            const nCpap = cpapPts.length;
+            cpapPts[0].add(cDelta0);
+            cpapPts[1].add(cDelta1);
+            for (let i = 2; i < nCpap - 1; i++) {
+              const s = (i - 1) / Math.max(1, nCpap - 2);
+              const w = (1 - s) * (1 - s);
+              cpapPts[i].addScaledVector(cDelta1, w);
+            }
+          }
+
+          const cpapCurve = new THREE.CatmullRomCurve3(cpapPts, false, "centripetal");
+          const cpapSegs = Math.max(72, cpapPts.length * 4);
+          const cpapRadial = 12;
+          const cpapGeo = new THREE.TubeGeometry(cpapCurve, cpapSegs, cpapRadius, cpapRadial, false);
+          const ribCount = Math.max(24, Math.round((geomCpap.arc_length_mm || 450) / 8.5));
+          const cpapHasVColors = configureConduitTube(cpapGeo, cpapSegs, cpapRadial, cpapFea, {
+            corrugated: true,
+            ribAmpFrac: 0.09,
+            ribCount,
+            baseRadius: cpapRadius,
+            curve: cpapCurve,
+          });
+
+          const cpapMat = new THREE.MeshStandardMaterial({
+            color: cpapHasVColors ? 0xffffff : 0x475569,
+            vertexColors: cpapHasVColors,
+            roughness: 0.58,
+            metalness: 0.16,
+          });
+          const cpapMesh = new THREE.Mesh(cpapGeo, cpapMat);
+          cpapMesh.name = `cpap_hose_${Math.round(geomCpap.hose_id_mm)}mm`;
+          const cpapFeaSummary = cpapFea
+            ? ` · FEA ${cpapFea.peak_stress_mpa?.toFixed(2) ?? "0"} MPa (SF ${cpapFea.safety_factor?.toFixed(1) ?? "—"}) · Drag ${cpapFea.toolhead_reaction_force_n?.toFixed(2) ?? "0"} N · Whip ${cpapFea.fundamental_whip_hz?.toFixed(1) ?? "—"} Hz`
+            : "";
+          tagInspectable(cpapMesh, {
+            key: `cpap_hose_${geomCpap.blower_id}`,
+            name: `CPAP Hose (Ø${geomCpap.hose_id_mm.toFixed(0)} mm ID / ${cpapOdMm.toFixed(1)} mm OD)`,
+            subsystem: "toolhead",
+            partGroupId: "cpap_hose",
+            role:
+              `${geomCpap.blower_name ?? "Remote CPAP"} · ${geomCpap.collar_label ?? "Toolhead Coupler"} (${Math.round(geomCpap.arc_length_mm)} mm arc, R_min ${geomCpap.min_bend_radius_mm ?? "—"} mm)` +
+              cpapFeaSummary,
+            unitMassG: geomCpap.effective_mass_g,
+            stressMpa: cpapFea?.peak_stress_mpa,
+            safetyFactor: cpapFea?.safety_factor,
+          });
+          addLayered(cpapMesh, "cpap_hose", `cpap_hose_${geomCpap.blower_id}`);
+
+          // Upgrade animated corrugated CPAP hose to 60 FPS XPBD soft-body physics pinned LIVE to cogGroup!
+          if (isAnimatedDeform && cpapPts.length >= 3) {
+            stateRef.current.modalConduitTubes = stateRef.current.modalConduitTubes.filter(
+              (c) => c.geometry !== cpapGeo
+            );
+            if (isHeatModeAcc) {
+              cpapMat.vertexColors = true;
+              cpapMat.color.setHex(0xffffff);
+              cpapMat.needsUpdate = true;
+            }
+            stateRef.current.softBodyCables.push(
+              createSoftBodyCable({
+                geometry: cpapGeo,
+                curvePts: cpapPts,
+                tubularSegs: cpapSegs,
+                radialSegs: cpapRadial,
+                radius: cpapRadius,
+                eiNm2: geomCpap.hose_ei_nm2 ?? 0.022,
+                dampingRatio: 0.14,
+                pinParentObj: cogGroup,
+                pinLocalOffset: cpapPts[0].clone().sub(stage2RestPos),
+                colorByStress: isHeatModeAcc,
+                corrugated: { ribAmpFrac: 0.09, ribCount },
+              })
+            );
+          }
+
+          // Toolhead CPAP inlet coupler collar oriented along launch vector
+          if (geomCpap.anchors_mm?.toolhead_inlet_mm) {
+            const inletPos = worldMmToThree(geomCpap.anchors_mm.toolhead_inlet_mm);
+            const launchV = geomCpap.anchors_mm.inlet_launch_dir
+              ? cadVecToThree(geomCpap.anchors_mm.inlet_launch_dir).normalize()
+              : new THREE.Vector3(0, 1, 0);
+            const collarMat = new THREE.MeshStandardMaterial({
+              color: 0x94a3b8,
+              roughness: 0.32,
+              metalness: 0.72,
+            });
+            const collarMesh = new THREE.Mesh(
+              new THREE.CylinderGeometry(cpapRadius * 1.18, cpapRadius * 1.28, 14 * SCALE, 16),
+              collarMat
+            );
+            collarMesh.name = `cpap_toolhead_collar_${geomCpap.collar_style ?? "coupler"}`;
+            collarMesh.position.copy(inletPos);
+            if (launchV.lengthSq() > 1e-5) {
+              collarMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), launchV);
+            }
+            addLayered(collarMesh, "cpap_hose", `cpap_hose_${geomCpap.blower_id}`);
+          }
+
+          // Rear frame bulkhead CPAP flange + blower port stub
+          if (geomCpap.anchors_mm?.frame_entry_mm) {
+            const entryPos = worldMmToThree(geomCpap.anchors_mm.frame_entry_mm);
+            const flangeMat = new THREE.MeshStandardMaterial({
+              color: 0x334155,
+              roughness: 0.45,
+              metalness: 0.45,
+            });
+            const flangeGrp = new THREE.Group();
+            flangeGrp.name = "cpap_rear_bulkhead_flange";
+            flangeGrp.position.copy(entryPos);
+            const plate = new THREE.Mesh(
+              new THREE.CylinderGeometry(cpapRadius * 1.65, cpapRadius * 1.65, 5 * SCALE, 16),
+              flangeMat
+            );
+            plate.rotation.x = Math.PI * 0.5;
+            const stub = new THREE.Mesh(
+              new THREE.CylinderGeometry(cpapRadius * 1.18, cpapRadius * 1.18, 14 * SCALE, 16),
+              flangeMat
+            );
+            stub.rotation.x = Math.PI * 0.5;
+            stub.position.z = -5 * SCALE;
+            flangeGrp.add(plate, stub);
+            addLayered(flangeGrp, "cpap_hose", `cpap_hose_${geomCpap.blower_id}`);
+          }
+        }
+      }
+
+      // =====================================================================
       // CLEAN PUNCH-IN & FEA/MODAL ENGINEERING OVERLAYS
       // Assembly view = PURE clean CAD (zero floating rings or pips!)
       // FEA & Modal Punch-In = subtle translucent cyan rest ghost + tiny 1.5 mm node pips/crosshairs
@@ -7090,7 +10452,7 @@ export const PrinterViewport: React.FC<Props> = ({
           const dispLine = new THREE.Line(dispLineGeo, dispLineMat);
           dispLine.frustumCulled = false;
           addLayered(dispLine, "toolhead");
-          if (viewMode === "modal") {
+          if (isAnimatedDeform) {
             stateRef.current.modalNozzleDispLine = dispLine;
           }
 
@@ -7129,7 +10491,7 @@ export const PrinterViewport: React.FC<Props> = ({
         }
       }
 
-      if (viewMode === "modal") {
+      if (isAnimatedDeform) {
         const collarRelToTh = stage2RestPos.clone().sub(baseTh);
         const xClampHalf = boltSpanX * 0.55;
         const wClampHalf = boltSpanW * 0.55;
@@ -7628,6 +10990,15 @@ export const PrinterViewport: React.FC<Props> = ({
     toolheadPunchIn,
     toolheadExplode,
     cadGlbVersion,
+    motionAmpEnabled,
+    motionAmpLevel,
+    motionAmpRef,
+    motionAmpStroke,
+    motionAmpFringes,
+    motionAmpCallouts,
+    beltViewSubMode,
+    beltSelectedSpanIdx,
+    beltHarmonic,
   ]);
 
   // Smooth camera transition into / out of Toolhead Punch-In macro view
@@ -7807,9 +11178,25 @@ export const PrinterViewport: React.FC<Props> = ({
       (p) => p.bay !== "backbone" && p.bay !== "top_brace" && p.bay !== "front_brace"
     )
   );
-  const displayVisLayers = hasEnclosurePanelsHud
-    ? FEA_VIS_LAYERS
-    : FEA_VIS_LAYERS.filter((l) => l.id !== "panels");
+  const hasToolheadBoardHud = Boolean(
+    sim?.geometry?.board_mount?.active ||
+      (sim?.spec?.toolhead?.toolhead_board?.preset_id &&
+        sim.spec.toolhead.toolhead_board.preset_id !== "none")
+  );
+  const hasProbeHud = Boolean(sim?.geometry?.probe_mount?.is_eddy_variant);
+  const hasUmbilicalHud = Boolean(
+    sim?.geometry?.umbilical?.active ||
+      ((sim?.spec?.toolhead?.umbilical_type ?? "standard") !== "none")
+  );
+  const hasCpapHoseHud = Boolean(sim?.geometry?.cpap_hose?.active);
+  const displayVisLayers = FEA_VIS_LAYERS.filter((l) => {
+    if (l.id === "panels") return hasEnclosurePanelsHud;
+    if (l.id === "toolhead_board") return hasToolheadBoardHud;
+    if (l.id === "probe") return hasProbeHud;
+    if (l.id === "umbilical") return hasUmbilicalHud;
+    if (l.id === "cpap_hose") return hasCpapHoseHud;
+    return true;
+  });
   const hiddenTotalCount = hiddenFeaLayers.size + hiddenFeaParts.size;
   const hasHiddenVisibility = isPrinterAssemblyView && hiddenTotalCount > 0;
 
@@ -8539,6 +11926,7 @@ export const PrinterViewport: React.FC<Props> = ({
                 ["assembly", "Assembly", "3D Printer Structural Assembly"],
                 ["fea_stress", "FEA", "Frame Static FEA Stress & Deflection"],
                 ["modal", "Modal", "Animated 3D Modal Vibration Shapes"],
+                ["belts", "Belts", "Isolated CoreXY Belt Routing, Span Vibration Modes & Tension"],
                 ["sensitivity", "ROI", "Adjoint Structural Sensitivity & Upgrade ROI"],
                 ["toolpath", "Print", "Virtual G-code Print Defect Simulation"],
                 ["solid_part", "Part FEA", "3D Solid Tet10 / Hex8 Bracket FEA"],
@@ -8552,6 +11940,31 @@ export const PrinterViewport: React.FC<Props> = ({
  aria-pressed={viewMode === id}
                 onClick={() => onViewModeChange(id)}
                 title={tooltip}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div
+            className="hud-pill-group"
+            role="group"
+            aria-label="Viewport detail level"
+          >
+            {(
+              [
+                ["simple", "Simple", "Clean view — focuses on what limits your shaper & print quality"],
+                ["advanced", "Advanced", "More per-axis & per-part detail while staying concise"],
+                ["engineer", "Engineer", "Full metrology — Pin Ref, Fringes, raw X/Y/Z + mrad, and full diagnostic panels"],
+              ] as Array<[MotionAmpViewLevel, string, string]>
+            ).map(([id, label, tip]) => (
+              <button
+                key={id}
+                type="button"
+                className={`hud-pill ${motionAmpLevel === id ? "active" : ""}`}
+                aria-pressed={motionAmpLevel === id}
+                onClick={() => setMotionAmpLevel(id)}
+                title={tip}
               >
                 {label}
               </button>
@@ -9141,7 +12554,7 @@ export const PrinterViewport: React.FC<Props> = ({
           )}
         </div>
 
-        {showHudDetails && viewMode === "modal" && sim && limitingSummary && (() => {
+        {motionAmpLevel === "engineer" && showHudDetails && viewMode === "modal" && sim && limitingSummary && (() => {
           const shares = limitingSummary.compliance_share_pct;
           const totalShare = Math.max(
             MODAL_COMPLIANCE_SOURCES.reduce((acc, s) => acc + Math.max(0, shares[s.key] ?? 0), 0),
@@ -9498,6 +12911,72 @@ export const PrinterViewport: React.FC<Props> = ({
                 </span>
               </div>
             )}
+            {pinnedPart.beltLengthMm != null && (
+              <div className="part-inspector-cell">
+                <span className="part-inspector-label">Span Length</span>
+                <span className="part-inspector-val">
+                  {pinnedPart.beltLengthMm.toFixed(1)} mm
+                </span>
+              </div>
+            )}
+            {pinnedPart.beltPretensionN != null && (
+              <div className="part-inspector-cell">
+                <span className="part-inspector-label">Pretension</span>
+                <span className="part-inspector-val">
+                  {pinnedPart.beltPretensionN.toFixed(1)} N
+                </span>
+              </div>
+            )}
+            {pinnedPart.beltFlapF1Hz != null && (
+              <div className="part-inspector-cell">
+                <span className="part-inspector-label">1st / 2nd Flap</span>
+                <span
+                  className={`part-inspector-val ${
+                    pinnedPart.beltNearResonance ? "tag-warn" : ""
+                  }`}
+                >
+                  {pinnedPart.beltFlapF1Hz.toFixed(1)}
+                  {pinnedPart.beltFlapF2Hz != null
+                    ? ` / ${pinnedPart.beltFlapF2Hz.toFixed(0)}`
+                    : ""}{" "}
+                  Hz
+                </span>
+              </div>
+            )}
+            {pinnedPart.beltTensionDeltaN != null && (
+              <div className="part-inspector-cell">
+                <span className="part-inspector-label">Tension Δ</span>
+                <span
+                  className={`part-inspector-val ${
+                    pinnedPart.beltIsSlack ? "tag-bad" : ""
+                  }`}
+                >
+                  {pinnedPart.beltTensionDeltaN >= 0 ? "+" : ""}
+                  {pinnedPart.beltTensionDeltaN.toFixed(1)} N
+                  {pinnedPart.beltIsSlack
+                    ? " (SLACK)"
+                    : pinnedPart.beltTensionN != null
+                      ? ` (${pinnedPart.beltTensionN.toFixed(0)} N)`
+                      : ""}
+                </span>
+              </div>
+            )}
+            {pinnedPart.beltUtilizationPct != null && (
+              <div className="part-inspector-cell">
+                <span className="part-inspector-label">Belt Util.</span>
+                <span
+                  className={`part-inspector-val ${
+                    pinnedPart.beltUtilizationPct >= 85
+                      ? "tag-bad"
+                      : pinnedPart.beltUtilizationPct >= 60
+                        ? "tag-warn"
+                        : "tag-ok"
+                  }`}
+                >
+                  {pinnedPart.beltUtilizationPct.toFixed(0)}%
+                </span>
+              </div>
+            )}
             {pinnedPart.transmittedForceN != null && (
               <div className="part-inspector-cell">
                 <span className="part-inspector-label">Transmitted Load</span>
@@ -9660,7 +13139,27 @@ export const PrinterViewport: React.FC<Props> = ({
       )}
 
       <div className="viewport-hud-bottom">
-        {toolheadPunchIn && sim && (() => {
+        {toolheadPunchIn && sim && motionAmpLevel === "simple" && (
+          <div className="hud-card">
+            <span className="hud-inline-label">Toolhead Focus</span>
+            <button
+              type="button"
+              className={`hud-pill hud-pill-compact ${toolheadExplode ? "active" : ""}`}
+              aria-pressed={toolheadExplode}
+              onClick={() => setToolheadExplode((v) => !v)}
+            >
+              {toolheadExplode ? "Exploded" : "Explode"}
+            </button>
+            <button
+              type="button"
+              className="hud-pill hud-pill-compact"
+              onClick={() => setToolheadPunchIn(false)}
+            >
+              Exit Focus
+            </button>
+          </div>
+        )}
+        {toolheadPunchIn && sim && motionAmpLevel !== "simple" && (() => {
           const bd = sim.static_fea.toolhead_flex_breakdown;
           const thStruct = sim.geometry.toolhead_structure;
           const fallbackMat =
@@ -10136,6 +13635,193 @@ export const PrinterViewport: React.FC<Props> = ({
             )}
           </div>
         )}
+        {viewMode === "belts" && sim && (() => {
+          const bsm = sim.modal_fea.belt_span_modes;
+          const bst = sim.static_fea.belt_span_tensions;
+          const spans = bsm?.spans ?? [];
+          const selSpan =
+            beltSelectedSpanIdx !== null
+              ? spans.find((s) => s.span_index === beltSelectedSpanIdx) ?? null
+              : null;
+          const harmFreq = selSpan
+            ? (selSpan.transverse_freqs_hz[beltHarmonic - 1] ?? selSpan.fundamental_transverse_hz)
+            : (bsm?.lowest_span_freq_hz ?? 0);
+          return (
+            <>
+              <div className="hud-card">
+                <button
+                  type="button"
+                  className={`hud-pill ${beltViewSubMode === "span_flap" ? "active" : ""}`}
+                  aria-pressed={beltViewSubMode === "span_flap"}
+                  onClick={() => {
+                    setBeltViewSubMode("span_flap");
+                    stateRef.current.beltViewSubMode = "span_flap";
+                    requestRenderRef.current?.();
+                  }}
+                >
+                  Span Pluck
+                </button>
+                <button
+                  type="button"
+                  className={`hud-pill ${beltViewSubMode === "coupled_mode" ? "active" : ""}`}
+                  aria-pressed={beltViewSubMode === "coupled_mode"}
+                  onClick={() => {
+                    setBeltViewSubMode("coupled_mode");
+                    stateRef.current.beltViewSubMode = "coupled_mode";
+                    requestRenderRef.current?.();
+                  }}
+                >
+                  Coupled Mode
+                </button>
+                <button
+                  type="button"
+                  className={`hud-pill ${beltViewSubMode === "tension" ? "active" : ""}`}
+                  aria-pressed={beltViewSubMode === "tension"}
+                  onClick={() => {
+                    setBeltViewSubMode("tension");
+                    stateRef.current.beltViewSubMode = "tension";
+                    if (stateRef.current.beltsViewMeshes) {
+                      stateRef.current.beltsViewMeshes.setBeltsViewFrame({
+                        mode: "tension",
+                        phaseRad: 0,
+                        selectedSpanIndex: beltSelectedSpanIdx,
+                        harmonic: beltHarmonic,
+                        ampMm: 12.0 * modalAmpScale,
+                        modeSpans: stateRef.current.modalBeltSpanModes,
+                        staticTensions: bst ?? null,
+                        loadCase: feaLoadCase,
+                      });
+                      requestRenderRef.current?.();
+                    }
+                  }}
+                >
+                  Tension
+                </button>
+                {beltViewSubMode === "span_flap" && spans.length > 0 && (
+                  <>
+                    <select
+                      className="hud-pill"
+                      aria-label="Select belt span"
+                      value={beltSelectedSpanIdx === null ? "all" : String(beltSelectedSpanIdx)}
+                      onChange={(e) => {
+                        const v = e.target.value === "all" ? null : Number(e.target.value);
+                        setBeltSelectedSpanIdx(v);
+                        stateRef.current.beltSelectedSpanIdx = v;
+                        requestRenderRef.current?.();
+                      }}
+                    >
+                      <option value="all">All Spans ({spans.length})</option>
+                      {spans.map((sp) => (
+                        <option key={sp.span_index} value={sp.span_index}>
+                          {sp.label} ({sp.fundamental_transverse_hz.toFixed(0)} Hz · {sp.length_mm.toFixed(0)} mm)
+                        </option>
+                      ))}
+                    </select>
+                    {([1, 2, 3] as const).map((h) => (
+                      <button
+                        key={h}
+                        type="button"
+                        className={`hud-pill ${beltHarmonic === h ? "active" : ""}`}
+                        aria-pressed={beltHarmonic === h}
+                        onClick={() => {
+                          setBeltHarmonic(h);
+                          stateRef.current.beltHarmonic = h;
+                          requestRenderRef.current?.();
+                        }}
+                      >
+                        {h === 1 ? "1st" : h === 2 ? "2nd" : "3rd"}
+                      </button>
+                    ))}
+                  </>
+                )}
+                {beltViewSubMode === "tension" && (
+                  (["xy", "x", "y", "gravity"] as FeaLoadCase[]).map((id) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`hud-pill ${feaLoadCase === id ? "active" : ""}`}
+                      aria-pressed={feaLoadCase === id}
+                      onClick={() => {
+                        onFeaLoadCaseChange(id);
+                        stateRef.current.beltViewLoadCase = id;
+                      }}
+                    >
+                      {FEA_LOAD_META[id].label}
+                    </button>
+                  ))
+                )}
+                <button
+                  type="button"
+                  className={`hud-pill ${motionAmpEnabled ? "active" : ""}`}
+                  aria-pressed={motionAmpEnabled}
+                  title="Motion Amplification — adds undeformed belt rest ghost, small-angle pulley/bracket coupling in Tension & Coupled modes, and live span callouts"
+                  onClick={() => setMotionAmpEnabled((v) => !v)}
+                >
+                  Motion Amp
+                </button>
+              </div>
+              {motionAmpEnabled && (
+                <div className="hud-card motion-amp-bar" role="region" aria-label="Belts Motion Amplification controls">
+                  <span id="vp-belts-stroke-label" className="hud-inline-label">
+                    Stroke:
+                  </span>
+                  <div
+                    className="hud-pill-inline-group"
+                    role="group"
+                    aria-labelledby="vp-belts-stroke-label"
+                  >
+                    {(["micro", "balanced", "bold"] as MotionAmpStrokePreset[]).map((sp) => (
+                      <button
+                        key={sp}
+                        type="button"
+                        className={`hud-pill hud-pill-compact ${motionAmpStroke === sp ? "active" : ""}`}
+                        aria-pressed={motionAmpStroke === sp}
+                        onClick={() => setMotionAmpStroke(sp)}
+                      >
+                        {MOTION_AMP_STROKE_PRESETS[sp].label}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="hud-divider" aria-hidden="true">|</span>
+                  <button
+                    type="button"
+                    className={`hud-pill hud-pill-compact ${motionAmpCallouts ? "active" : ""}`}
+                    aria-pressed={motionAmpCallouts}
+                    onClick={() => setMotionAmpCallouts((v) => !v)}
+                    title="Show floating tension and frequency callouts on key belt spans"
+                  >
+                    Span Callouts
+                  </button>
+                  <button
+                    type="button"
+                    className={`hud-pill hud-pill-compact ${modalPaused ? "active" : ""}`}
+                    aria-pressed={modalPaused}
+                    onClick={() => setModalPaused((p) => !p)}
+                  >
+                    {modalPaused ? "Play" : "Pause"}
+                  </button>
+                </div>
+              )}
+              <div className="hud-card">
+                <span className="badge-pill">Belt A (Upper) · Belt B (Lower)</span>
+                {beltViewSubMode !== "tension" && bsm && (
+                  <span>
+                    {selSpan ? `${selSpan.label}: ` : "Lowest span: "}
+                    <strong>{harmFreq.toFixed(1)} Hz</strong>
+                    {selSpan ? ` · ${selSpan.length_mm.toFixed(0)} mm · ${selSpan.tension_n.toFixed(0)} N` : ` (${bsm.lowest_span_label})`}
+                  </span>
+                )}
+                {beltViewSubMode === "tension" && bst && (
+                  <span>
+                    Tension: <strong>{bst.min_tension_n.toFixed(1)}–{bst.max_tension_n.toFixed(1)} N</strong>
+                    {" · "}Util: <strong>{(bst.max_utilization * 100).toFixed(0)}%</strong>
+                    {bst.any_slack ? " · SLACK" : ""}
+                  </span>
+                )}
+              </div>
+            </>
+          );
+        })()}
         {viewMode === "fea_stress" && sim && (
           <>
             <div className="hud-card">
@@ -10162,6 +13848,15 @@ export const PrinterViewport: React.FC<Props> = ({
               >
                 Toolhead Focus
               </button>
+              <button
+                type="button"
+                className={`hud-pill ${motionAmpEnabled ? "active" : ""}`}
+                aria-pressed={motionAmpEnabled}
+                title="Motion Amplification — small-angle-safe Iris-M pulse with unified rigid-body kinematics, reference-frame lock, contour fringes, and virtual dial indicators"
+                onClick={() => setMotionAmpEnabled((v) => !v)}
+              >
+                Motion Amp
+              </button>
             </div>
             <div className="hud-card">
               {sim.geometry.shell_panels && sim.geometry.shell_panels.length > 0 && (
@@ -10170,30 +13865,66 @@ export const PrinterViewport: React.FC<Props> = ({
                   {sim.geometry.shell_panels.length} quads
                 </span>
               )}
-              <span>0 MPa</span>
-              <div className="legend-gradient" />
-              <span>
-                {Math.max(
-                  sim.static_fea.max_von_mises_mpa,
-                  sim.static_fea.panel_max_von_mises_mpa ?? 0
-                ).toFixed(2)}{" "}
-                MPa
-              </span>
-              <span style={{ color: "var(--muted)" }}>|</span>
-              <label style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--text)" }}>
-                Deflection ×{feaScale}
-                <input
-                  type="range"
-                  min={50}
-                  max={2500}
-                  step={50}
-                  value={feaScale}
-                  onChange={(e) => onFeaScaleChange(Number(e.target.value))}
-                  style={{ width: 100 }}
-                />
-              </label>
+              {motionAmpEnabled && motionAmpSummary ? (
+                <>
+                  <span>0 {motionAmpLevel === "engineer" && motionAmpFringes ? "µm" : "MPa"}</span>
+                  <div className="legend-gradient" />
+                  <span>
+                    {motionAmpLevel === "engineer" && motionAmpFringes
+                      ? `${motionAmpSummary.maxRelDispUm.toFixed(1)} µm (${motionAmpSummary.fringeStepUm} µm/band)`
+                      : `${Math.max(
+                          sim.static_fea.max_von_mises_mpa,
+                          sim.static_fea.panel_max_von_mises_mpa ?? 0
+                        ).toFixed(2)} MPa`}
+                  </span>
+                  <span className="hud-divider" aria-hidden="true">|</span>
+                  <span className="motion-amp-meta">
+                    Print Error:{" "}
+                    <strong>{motionAmpSummary.nozzleErrorXYUm.toFixed(1)} µm XY</strong>
+                    {" · "}
+                    <strong>±{motionAmpSummary.nozzleErrorZUm.toFixed(1)} µm Z</strong>
+                    {motionAmpLevel === "engineer" && (
+                      <>
+                        {" · "}Stroke <strong>{motionAmpSummary.maxStrokeMm.toFixed(1)} mm</strong>
+                        {" · "}Tilt <strong>{motionAmpSummary.maxRotDegAtPeak.toFixed(1)}°</strong>
+                        {motionAmpSummary.effectiveGainX != null && (
+                          <>
+                            {" · "}
+                            <strong>×{Math.round(motionAmpSummary.effectiveGainX)}</strong>
+                          </>
+                        )}
+                      </>
+                    )}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span>0 MPa</span>
+                  <div className="legend-gradient" />
+                  <span>
+                    {Math.max(
+                      sim.static_fea.max_von_mises_mpa,
+                      sim.static_fea.panel_max_von_mises_mpa ?? 0
+                    ).toFixed(2)}{" "}
+                    MPa
+                  </span>
+                  <span style={{ color: "var(--muted)" }}>|</span>
+                  <label style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--text)" }}>
+                    Deflection ×{feaScale}
+                    <input
+                      type="range"
+                      min={50}
+                      max={2500}
+                      step={50}
+                      value={feaScale}
+                      onChange={(e) => onFeaScaleChange(Number(e.target.value))}
+                      style={{ width: 100 }}
+                    />
+                  </label>
+                </>
+              )}
             </div>
-            {showHudDetails && (
+            {motionAmpLevel === "engineer" && showHudDetails && (
               <div className="hud-card hud-guide-bar">
                 <div className="hud-guide-row">
                   <span className="badge-pill hud-guide-pill">{FEA_LOAD_META[feaLoadCase].label}</span>
@@ -10318,6 +14049,65 @@ export const PrinterViewport: React.FC<Props> = ({
               >
                 Toolhead Focus
               </button>
+              {sim.modal_fea.belt_span_modes && sim.modal_fea.belt_span_modes.spans.length > 0 && (
+                <>
+                  <span className="hud-divider" aria-hidden="true">|</span>
+                  <span className="hud-inline-label">Belt Span:</span>
+                  <select
+                    className="hud-pill hud-pill-compact"
+                    aria-label="Focus belt span mode"
+                    value={beltSelectedSpanIdx === null ? "coupled" : String(beltSelectedSpanIdx)}
+                    onChange={(e) => {
+                      const nextIdx = e.target.value === "coupled" ? null : Number(e.target.value);
+                      setBeltSelectedSpanIdx(nextIdx);
+                      stateRef.current.beltSelectedSpanIdx = nextIdx;
+                      if (nextIdx !== null) {
+                        const hitMesh = stateRef.current.inspectableMeshes.find(
+                          (m) => m.userData?.beltSpanIndex === nextIdx
+                        );
+                        if (hitMesh?.userData?.inspectInfo) {
+                          if (stateRef.current.pinnedMesh && stateRef.current.pinnedMesh !== hitMesh) {
+                            applyInspectHighlight(stateRef.current.pinnedMesh, "none");
+                          }
+                          stateRef.current.pinnedMesh = hitMesh;
+                          stateRef.current.pinnedKey = (hitMesh.userData.inspectInfo as InspectedPartInfo).key;
+                          applyInspectHighlight(hitMesh, "pin", 0.65);
+                          setPinnedPart(hitMesh.userData.inspectInfo as InspectedPartInfo);
+                        }
+                      }
+                      requestRenderRef.current?.();
+                    }}
+                  >
+                    <option value="coupled">
+                      Coupled ({sim.modal_fea.belt_span_modes.lowest_span_freq_hz.toFixed(0)} Hz min)
+                    </option>
+                    {sim.modal_fea.belt_span_modes.spans.map((sp) => (
+                      <option key={sp.span_index} value={sp.span_index}>
+                        {sp.label} · {sp.fundamental_transverse_hz.toFixed(0)} Hz ({sp.length_mm.toFixed(0)} mm)
+                      </option>
+                    ))}
+                  </select>
+                  {beltSelectedSpanIdx !== null && (
+                    <div className="hud-pill-inline-group" role="group" aria-label="Belt span harmonic">
+                      {([1, 2] as const).map((h) => (
+                        <button
+                          key={h}
+                          type="button"
+                          className={`hud-pill hud-pill-compact ${beltHarmonic === h ? "active" : ""}`}
+                          aria-pressed={beltHarmonic === h}
+                          onClick={() => {
+                            setBeltHarmonic(h);
+                            stateRef.current.beltHarmonic = h;
+                            requestRenderRef.current?.();
+                          }}
+                        >
+                          {h === 1 ? "1st" : "2nd"}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
               <span className="hud-divider" aria-hidden="true">|</span>
               <span id="vp-modal-scale-label" className="hud-inline-label">
                 Visual:
@@ -10348,6 +14138,15 @@ export const PrinterViewport: React.FC<Props> = ({
                   Shape
                 </button>
               </div>
+              <button
+                type="button"
+                className={`hud-pill hud-pill-compact ${motionAmpEnabled ? "active" : ""}`}
+                aria-pressed={motionAmpEnabled}
+                title="Motion Amplification — caps stroke and joint tilt to small-angle rigid kinematics with reference-frame lock, contour fringes, and dial indicators"
+                onClick={() => setMotionAmpEnabled((v) => !v)}
+              >
+                Motion Amp
+              </button>
               <span className="hud-divider" aria-hidden="true">|</span>
               <span id="vp-modal-color-label" className="hud-inline-label">
                 Color:
@@ -10412,7 +14211,7 @@ export const PrinterViewport: React.FC<Props> = ({
               </button>
             </div>
 
-            {activeMode && (() => {
+            {motionAmpLevel === "engineer" && activeMode && (() => {
               const axisTag = activeMode.excited_axis
                 ? `${activeMode.excited_axis}-Accel`
                 : activeMode.dominant_axis;
@@ -10782,7 +14581,7 @@ export const PrinterViewport: React.FC<Props> = ({
                 </div>
               </div>
 
-              {showHudDetails && breakdown && (
+              {motionAmpLevel === "engineer" && showHudDetails && breakdown && (
                 <div className="subsystem-bar-wrap">
                   <div className="subsystem-bar-track" title="Static nozzle-to-bed print error share by subsystem">
                     {SUBSYSTEM_ORDER.map((k) => {
@@ -10822,7 +14621,7 @@ export const PrinterViewport: React.FC<Props> = ({
                 </div>
               )}
 
-              {showHudDetails && (topStiff || topLight) && (
+              {motionAmpLevel === "engineer" && showHudDetails && (topStiff || topLight) && (
                 <div className="hud-guide-row hud-sens-takeaway">
                   {topStiff && (
                     <span className="hud-sens-item">
@@ -11065,7 +14864,251 @@ export const PrinterViewport: React.FC<Props> = ({
             </span>
           </div>
         )}
+        {sim &&
+          ((motionAmpEnabled && (viewMode === "fea_stress" || viewMode === "modal")) ||
+            viewMode === "sensitivity") &&
+          (() => {
+            const isMampMode =
+              motionAmpEnabled && (viewMode === "fea_stress" || viewMode === "modal");
+            return (
+              <div className="hud-card motion-amp-bar" role="region" aria-label="Motion Amplification controls">
+                <button
+                  type="button"
+                  className={`hud-pill hud-pill-compact ${motionAmpCallouts ? "active" : ""}`}
+                  aria-pressed={motionAmpCallouts}
+                  onClick={() => setMotionAmpCallouts((v) => !v)}
+                  title="Show clickable shaper-limit and print-error callouts"
+                >
+                  Callouts
+                </button>
+                {isMampMode && (
+                  <button
+                    type="button"
+                    className={`hud-pill hud-pill-compact ${modalPaused ? "active" : ""}`}
+                    aria-pressed={modalPaused}
+                    onClick={() => setModalPaused((p) => !p)}
+                    title={modalPaused ? "Resume Motion Amplification pulse" : "Pause Motion Amplification pulse"}
+                  >
+                    {modalPaused ? "Play" : "Pause"}
+                  </button>
+                )}
+                {isMampMode && motionAmpLevel !== "simple" && (
+                  <>
+                    <span className="hud-divider" aria-hidden="true">|</span>
+                    <span id="vp-mamp-stroke-label" className="hud-inline-label">
+                      Stroke:
+                    </span>
+                    <div
+                      className="hud-pill-inline-group"
+                      role="group"
+                      aria-labelledby="vp-mamp-stroke-label"
+                    >
+                      {(["micro", "balanced", "bold"] as MotionAmpStrokePreset[]).map((sp) => (
+                        <button
+                          key={sp}
+                          type="button"
+                          className={`hud-pill hud-pill-compact ${motionAmpStroke === sp ? "active" : ""}`}
+                          aria-pressed={motionAmpStroke === sp}
+                          onClick={() => setMotionAmpStroke(sp)}
+                          title={`Small-angle cap: ${MOTION_AMP_STROKE_PRESETS[sp].maxDispMm} mm peak stroke, <= ${MOTION_AMP_STROKE_PRESETS[sp].maxRotDeg}° max joint tilt`}
+                        >
+                          {MOTION_AMP_STROKE_PRESETS[sp].label}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+                {isMampMode && motionAmpLevel === "engineer" && (
+                  <>
+                    <span className="hud-divider" aria-hidden="true">|</span>
+                    <span id="vp-mamp-ref-label" className="hud-inline-label">
+                      Pin Ref:
+                    </span>
+                    <div
+                      className="hud-pill-inline-group"
+                      role="group"
+                      aria-labelledby="vp-mamp-ref-label"
+                    >
+                      {(["bed", "ground", "frame", "x_beam", "carriage"] as MotionAmpRefFrame[]).map((rf) => (
+                        <button
+                          key={rf}
+                          type="button"
+                          className={`hud-pill hud-pill-compact ${motionAmpRef === rf ? "active" : ""}`}
+                          aria-pressed={motionAmpRef === rf}
+                          onClick={() => setMotionAmpRef(rf)}
+                          title={
+                            rf === "bed"
+                              ? "Lock the Bed (Print Surface) as the theoretical perfect datum — shows true nozzle-to-print error"
+                              : `Subtract rigid-body translation & rotation of ${MOTION_AMP_REF_LABELS[rf]} to isolate local relative flex`
+                          }
+                        >
+                          {MOTION_AMP_REF_LABELS[rf]}
+                        </button>
+                      ))}
+                    </div>
+                    <span className="hud-divider" aria-hidden="true">|</span>
+                    <button
+                      type="button"
+                      className={`hud-pill hud-pill-compact ${motionAmpFringes ? "active" : ""}`}
+                      aria-pressed={motionAmpFringes}
+                      onClick={() => setMotionAmpFringes((v) => !v)}
+                      title="Project interferometric iso-displacement contour fringes onto structural beams and panels"
+                    >
+                      Fringes
+                    </button>
+                  </>
+                )}
+              </div>
+            );
+          })()}
       </div>
+
+      {motionAmpCallouts &&
+        motionAmpSummary &&
+        ((motionAmpEnabled && (viewMode === "fea_stress" || viewMode === "modal")) ||
+          viewMode === "sensitivity") && (
+          <div className="motion-amp-dial-layer" role="region" aria-label="Virtual dial indicators">
+            <svg className="motion-amp-leaders" aria-hidden="true">
+              {motionAmpSummary.stations.map((st) => {
+                const toneClass = st.isAlert
+                  ? "is-alert"
+                  : st.isPrimaryNozzle
+                    ? "is-primary"
+                    : "";
+                return (
+                  <g key={`ldr_${st.id}`} className={`motion-amp-leader-group ${toneClass}`}>
+                    <polyline
+                      ref={(el) => {
+                        dialLineRefs.current[st.id] = el;
+                      }}
+                      className="motion-amp-leader-line"
+                      opacity="0"
+                    />
+                    <circle
+                      ref={(el) => {
+                        dialDotRefs.current[st.id] = el;
+                      }}
+                      className="motion-amp-leader-dot"
+                      r="3"
+                      opacity="0"
+                    />
+                  </g>
+                );
+              })}
+            </svg>
+            {motionAmpSummary.stations.map((st) => {
+              const isStatic = motionAmpSummary.mode === "static";
+              const engMagText = st.isPrimaryNozzle
+                ? isStatic
+                  ? `XY ${st.xyUm.toFixed(1)} µm`
+                  : `XY ${Math.round(st.xyUm)}%`
+                : isStatic
+                  ? `${st.magnitudeUm.toFixed(1)} µm`
+                  : `${Math.round(st.magnitudeUm)}%`;
+              const magText =
+                motionAmpLevel === "engineer"
+                  ? engMagText
+                  : motionAmpLevel === "advanced"
+                    ? (st.advancedPrimary ?? st.plainPrimary ?? engMagText)
+                    : (st.plainPrimary ?? engMagText);
+              const fullDetail = isStatic
+                ? `X ${st.dxUm >= 0 ? "+" : ""}${st.dxUm.toFixed(1)} · Y ${st.dyUm >= 0 ? "+" : ""}${st.dyUm.toFixed(1)} · Z ${st.dzUm >= 0 ? "+" : ""}${st.dzUm.toFixed(1)} µm${
+                    st.rotMrad >= 0.01 ? ` · ${st.rotMrad.toFixed(2)} mrad` : ""
+                  } vs ${motionAmpSummary.refLabel}`
+                : `X ${st.dxUm >= 0 ? "+" : ""}${Math.round(st.dxUm)} · Y ${st.dyUm >= 0 ? "+" : ""}${Math.round(st.dyUm)} · Z ${st.dzUm >= 0 ? "+" : ""}${Math.round(st.dzUm)}% of mode peak vs ${motionAmpSummary.refLabel}`;
+              const shortSub =
+                motionAmpLevel === "engineer"
+                  ? st.isPrimaryNozzle
+                    ? isStatic
+                      ? `ΔZ ${st.dzUm >= 0 ? "+" : ""}${st.dzUm.toFixed(1)} µm vs ${motionAmpSummary.refLabel}`
+                      : `Z ${st.dzUm >= 0 ? "+" : ""}${Math.round(st.dzUm)}% vs ${motionAmpSummary.refLabel}`
+                    : st.totalShaperSharePct != null && st.totalShaperSharePct >= 0.5
+                      ? `${st.totalShaperSharePct.toFixed(1)}% shaper · ${
+                          st.rotMrad >= 0.01
+                            ? `${st.rotMrad.toFixed(2)} mrad`
+                            : `${Math.round(st.nonBeltSharePct ?? 0)}% non-belt`
+                        }`
+                      : null
+                  : motionAmpLevel === "advanced"
+                    ? (st.advancedSecondary ?? st.plainSecondary ?? null)
+                    : (st.plainSecondary ?? null);
+              const dialClass = `motion-amp-dial${
+                st.isAlert ? " is-alert" : st.isPrimaryNozzle ? " is-primary" : ""
+              }`;
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  ref={(el) => {
+                    dialCardRefs.current[st.id] = el;
+                  }}
+                  className={dialClass}
+                  onClick={() => handleSelectMotionAmpStation(st)}
+                  title={`${st.label}: ${fullDetail} — click to inspect`}
+                  aria-label={`Inspect ${st.label}: ${magText}`}
+                >
+                  <div className="motion-amp-dial-head">
+                    <span className="motion-amp-dial-name">
+                      {st.isPrimaryNozzle ? "Nozzle Error" : st.label}
+                    </span>
+                    <span className="motion-amp-dial-mag">{magText}</span>
+                  </div>
+                  {shortSub && <div className="motion-amp-dial-sub">{shortSub}</div>}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      {motionAmpEnabled &&
+        motionAmpCallouts &&
+        viewMode === "belts" &&
+        beltCallouts.length > 0 && (
+          <div className="motion-amp-dial-layer" role="region" aria-label="Belt span callouts">
+            <svg className="motion-amp-leaders" aria-hidden="true">
+              {beltCallouts.map((c) => (
+                <g
+                  key={`ldr_${c.id}`}
+                  className={`motion-amp-leader-group${c.isAlert ? " is-alert" : ""}`}
+                >
+                  <polyline
+                    ref={(el) => {
+                      dialLineRefs.current[c.id] = el;
+                    }}
+                    className="motion-amp-leader-line"
+                    opacity="0"
+                  />
+                  <circle
+                    ref={(el) => {
+                      dialDotRefs.current[c.id] = el;
+                    }}
+                    className="motion-amp-leader-dot"
+                    r="3"
+                    opacity="0"
+                  />
+                </g>
+              ))}
+            </svg>
+            {beltCallouts.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                ref={(el) => {
+                  dialCardRefs.current[c.id] = el;
+                }}
+                className={`motion-amp-dial${c.isAlert ? " is-alert" : ""}`}
+                onClick={() => handleSelectBeltCallout(c)}
+                title={`${c.label}: ${c.primary} (${c.secondary}) — click to inspect`}
+                aria-label={`Inspect ${c.label}: ${c.primary}`}
+              >
+                <div className="motion-amp-dial-head">
+                  <span className="motion-amp-dial-name">{c.label}</span>
+                  <span className="motion-amp-dial-mag">{c.primary}</span>
+                </div>
+                <div className="motion-amp-dial-sub">{c.secondary}</div>
+              </button>
+            ))}
+          </div>
+        )}
     </div>
   );
 };

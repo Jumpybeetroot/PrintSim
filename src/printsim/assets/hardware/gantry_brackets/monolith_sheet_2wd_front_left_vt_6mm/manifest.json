@@ -454,5 +454,33 @@
     "notes_variant": [
       "frame extrusions from T-nut slot lines: y@+0"
     ]
-  }
+  },
+  "pulleys": [
+    {
+      "role": "idler",
+      "xyz_mm": [
+        19.25,
+        20.4,
+        5.01
+      ],
+      "outer_r_mm": 6.5,
+      "pitch_r_mm": 6.876,
+      "contact": "smooth",
+      "plane": "upper",
+      "id": "idler_0"
+    },
+    {
+      "role": "idler",
+      "xyz_mm": [
+        23.51,
+        4.4,
+        7.03
+      ],
+      "outer_r_mm": 6.1,
+      "pitch_r_mm": 6.366,
+      "contact": "toothed",
+      "plane": "upper",
+      "id": "idler_1"
+    }
+  ]
 }

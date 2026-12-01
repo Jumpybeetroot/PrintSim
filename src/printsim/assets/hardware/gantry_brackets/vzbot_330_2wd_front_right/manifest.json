@@ -411,5 +411,33 @@
       "treatment": "rigid bodies; see cad_recipes/_gantry_kit_explicit.py for what that covers and leaves out"
     }
   },
-  "mate_joint_model": "tslot_fe"
+  "mate_joint_model": "tslot_fe",
+  "pulleys": [
+    {
+      "role": "idler",
+      "xyz_mm": [
+        -31.15,
+        10.14,
+        4.75
+      ],
+      "outer_r_mm": 6.1,
+      "pitch_r_mm": 6.366,
+      "contact": "toothed",
+      "plane": "upper",
+      "id": "idler_0"
+    },
+    {
+      "role": "idler",
+      "xyz_mm": [
+        -44.8,
+        10.15,
+        -4.75
+      ],
+      "outer_r_mm": 6.1,
+      "pitch_r_mm": 6.366,
+      "contact": "toothed",
+      "plane": "lower",
+      "id": "idler_1"
+    }
+  ]
 }

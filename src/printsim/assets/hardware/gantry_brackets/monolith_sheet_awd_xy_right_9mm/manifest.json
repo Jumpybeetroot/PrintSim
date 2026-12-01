@@ -1416,5 +1416,33 @@
     "notes_variant": [
       "X beam butts on the joint at x = -23.00 mm"
     ]
-  }
+  },
+  "pulleys": [
+    {
+      "role": "xy_joint_idler",
+      "xyz_mm": [
+        -36.75,
+        -31.74,
+        7.0
+      ],
+      "outer_r_mm": 6.49,
+      "pitch_r_mm": 6.866,
+      "contact": "smooth",
+      "plane": "upper",
+      "id": "xy_joint_idler_0"
+    },
+    {
+      "role": "xy_joint_idler",
+      "xyz_mm": [
+        -32.48,
+        -18.48,
+        -7.0
+      ],
+      "outer_r_mm": 6.1,
+      "pitch_r_mm": 6.366,
+      "contact": "toothed",
+      "plane": "lower",
+      "id": "xy_joint_idler_1"
+    }
+  ]
 }

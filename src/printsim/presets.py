@@ -188,6 +188,20 @@ STUDIO_DEFAULT_PRESET_META: tuple[dict[str, Any], ...] = (
         ],
     },
     {
+        "id": "formbot_voron_v02_120",
+        "short_name": "Formbot Voron 0.2 (120)",
+        "base_kit": "voron",
+        "category": "wip_specific",
+        "category_label": "WIP Specific Models",
+        "summary": "1515 Frame · 2WD CoreXY · MGN7H Rails · Dragon Burner + Sherpa Mini + TZ V6",
+        "wip_notes": "Calibrated from VORONDesign Discord #1566561583814152272; dedicated V0.2 1515 gantry bracket CAD pending.",
+        "highlights": [
+            "1515 Frame · MGN7H Rails",
+            "Dragon Burner + Sherpa Mini + TZ V6",
+            "MOONS' MS14HS5P4150 · 6 mm GT2 @ 110 Hz",
+        ],
+    },
+    {
         "id": "monolith_zero_m0",
         "short_name": "Monolith Zero (M0)",
         "base_kit": "diy",
@@ -406,6 +420,7 @@ PROFILE_MODEL_STATUS: dict[str, tuple[ModelStatus, str | None]] = {
     "cnc_al_monocoque_20x20": ("complete", None),
     "cnc_al_truss_voron24_lw": ("complete", None),
     "cnc_al_fysetc_v0_15x15": ("complete", None),
+    "mgn7_rail": ("complete", None),
     "mgn9_rail": ("complete", None),
     "mgn9_pocketed_rail": ("complete", None),
     "mgn12_rail": ("complete", None),
@@ -481,6 +496,7 @@ Z_DRIVE_MODEL_STATUS: dict[str, tuple[ModelStatus, str | None]] = {
 
 Z_RAIL_MODEL_STATUS: dict[str, tuple[ModelStatus, str | None]] = {
     "mgn12_rail": ("complete", None),
+    "mgn7_rail": ("complete", None),
     "mgn9_rail": ("complete", None),
     "steel_rod_8mm": ("generic_standin", "Parametric Ø8 mm linear rod + LM8UU stand-in."),
     "steel_rod_10mm": ("generic_standin", "Parametric Ø10 mm linear rod + LM10UU stand-in."),
@@ -523,6 +539,11 @@ BED_MOUNT_MODEL_STATUS: dict[str, tuple[ModelStatus, str | None]] = {
 
 Z_PROBE_MODEL_STATUS: dict[str, tuple[ModelStatus, str | None]] = {
     "static_eddy": ("complete", None),
+    "cartographer_v3": ("complete", None),
+    "cartographer_flat": ("complete", None),
+    "cartographer_low_profile": ("complete", None),
+    "beacon_revh": ("complete", None),
+    "beacon_low_profile": ("complete", None),
     "printed_tap": ("complete", None),
     "cnc_tap": (
         "wip_specific",
@@ -538,7 +559,13 @@ Z_PROBE_MODEL_STATUS: dict[str, tuple[ModelStatus, str | None]] = {
 def annotate_toolhead_presets(
     toolhead_presets: dict[str, dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Return toolhead preset dicts annotated with 3-tier ``model_status``."""
+    """Return toolhead preset dicts annotated with 3-tier ``model_status`` and probe/board mount compatibility."""
+    from printsim.schema.printer import (
+        PROBE_MOUNT_CATALOG,
+        TOOLHEAD_BOARD_MOUNT_TYPE_CATALOG,
+        Z_PROBE_CATALOG,
+    )
+
     out: list[dict[str, Any]] = []
     for pid, entry in toolhead_presets.items():
         status, wip_notes = TOOLHEAD_MODEL_STATUS.get(pid, ("complete", None))
@@ -547,6 +574,28 @@ def annotate_toolhead_presets(
         item["model_status_label"] = MODEL_STATUS_LABELS[status]
         if wip_notes:
             item["wip_notes"] = wip_notes
+        pm = PROBE_MOUNT_CATALOG.get(pid)
+        if pm is not None:
+            item["probe_mount"] = {
+                "mount_asset_id": pm.get("mount_asset_id"),
+                "name": pm["name"],
+                "y_offset_from_nozzle_mm": pm["y_offset_from_nozzle_mm"],
+                "nozzle_recess_z_mm": pm["nozzle_recess_z_mm"],
+                "mount_mass_g": pm["mount_mass_g"],
+                "mount_stiffness_n_per_mm": pm["mount_stiffness_n_per_mm"],
+                "is_integrated_chassis": pm["is_integrated_chassis"],
+                "compatible_probes": list(pm["compatible_probes"]),
+            }
+        item["compatible_probes"] = [
+            zid
+            for zid, zcfg in Z_PROBE_CATALOG.items()
+            if pid in (zcfg.get("compatible_toolheads") or ())
+        ]
+        item["compatible_board_mount_types"] = [
+            mid
+            for mid, mcfg in TOOLHEAD_BOARD_MOUNT_TYPE_CATALOG.items()
+            if pid in (mcfg.get("compatible_toolheads") or ())
+        ]
         out.append(item)
     return out
 

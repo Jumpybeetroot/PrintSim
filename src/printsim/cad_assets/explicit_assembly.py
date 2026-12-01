@@ -1407,6 +1407,20 @@ def write_explicit_bundle(
     target_glb = asset_dir / "visual.glb"
     if visual_glb is not None and Path(visual_glb).is_file() and Path(visual_glb).resolve() != target_glb.resolve():
         shutil.copyfile(visual_glb, target_glb)
+    if (
+        str(manifest.get("category", "")) == "gantry_brackets"
+        and not any(k in str(manifest.get("asset_id", "")) for k in ("z_joint", "z_mount", "z_drive", "bed_arm", "x_carriage"))
+        and target_glb.exists()
+    ):
+        try:
+            from .belt_audit import extract_bracket_pulleys
+
+            pulleys = extract_bracket_pulleys(asset_dir)
+            if pulleys:
+                manifest["pulleys"] = pulleys
+                (asset_dir / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        except Exception:
+            pass
     return manifest
 
 

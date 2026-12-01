@@ -237,7 +237,7 @@ export type RailBlockType = "C" | "H";
 
 export type RailBackerMaterialType = "none" | "steel_4140" | "titanium_grade5";
 
-export type CFRailMountingType = "auto" | "single_wall_bare" | "two_wall_clamped_inserts";
+export type CFRailMountingType = "auto" | "single_wall_bare" | "two_wall_clamped_inserts" | "metal_inserts";
 
 export type BearingClearanceClass = "C2" | "CN" | "C3";
 
@@ -254,6 +254,7 @@ export type BedMountType =
   | "floating_4pt"
   | "silicone_4pt"
   | "silicone_4pt_clamped"
+  | "springs_3pt"
   | "springs_4pt";
 
 export type FrameFeetType =
@@ -369,7 +370,25 @@ export interface BraceCatalogItem {
   cost_usd: number;
 }
 
-export type ZProbeType = "static_eddy" | "klicky_inductive" | "cnc_tap" | "printed_tap";
+export type ZProbeType =
+  | "static_eddy"
+  | "cartographer_v3"
+  | "cartographer_flat"
+  | "cartographer_low_profile"
+  | "beacon_revh"
+  | "beacon_low_profile"
+  | "klicky_inductive"
+  | "cnc_tap"
+  | "printed_tap";
+
+export type AccelerometerSourceType =
+  | "auto"
+  | "toolhead_board"
+  | "probe_carto"
+  | "probe_beacon"
+  | "nozzle"
+  | "x_carriage"
+  | "bed";
 
 export type BeltRoutingType = "stock_corexy" | "monolith_short";
 
@@ -417,6 +436,7 @@ export interface BeltCatalogItem {
 export type ZRailProfileType =
   | "mgn12_rail"
   | "mgn9_rail"
+  | "mgn7_rail"
   | "steel_rod_8mm"
   | "steel_rod_10mm"
   | "steel_rod_12mm"
@@ -487,6 +507,29 @@ export interface KalicoUsableAccelFlag {
 
 export type KalicoUsableAccelLimit = "rounding" | "ringing" | "anchor" | "drive";
 export type KalicoExpectedSetBy = "whole_chain" | "fine_detail" | "drive";
+
+/** One step in the per-axis stock -> current -> potential acceleration ladder. */
+export interface KalicoGainLadderRung {
+  id:
+    | "stock_baseline"
+    | "current_config"
+    | "with_host_table"
+    | "with_host_table_and_map"
+    | "with_belt_freq_map"
+    | string;
+  label: string;
+  accel_mm_s2: number;
+  gain: number;
+  delta_vs_stock_mm_s2: number;
+  delta_vs_stock_pct: number;
+  is_current: boolean;
+  requires: string[];
+  verification: string;
+  expected_set_by?: KalicoExpectedSetBy;
+  limiting_factor?: KalicoUsableAccelLimit;
+  best_window_belt_periods?: number | null;
+  note?: string;
+}
 
 /** Fine-detail figure: interpolated from Kalico's tables, or Kalico's path check run on this machine. */
 export interface KalicoFineDetail {
@@ -624,9 +667,12 @@ export interface KalicoUsableAccelAxis extends KalicoUsableAccelFigures {
   damping_ratio: number;
   stock_shaper: string;
   stock_max_accel_mm_s2: number;
+  selected_shaper?: string;
+  selected_max_accel_mm_s2?: number;
   anchor: {
     kernel: string;
     kernel_freq_hz: number;
+    stock_shaper?: string;
     accel_mm_s2: number;
     ring_allowance_um: number;
   };
@@ -637,6 +683,12 @@ export interface KalicoUsableAccelAxis extends KalicoUsableAccelFigures {
   map_residual_spread_pct: number | null;
   freq_error_pct: number;
   large_deflection_shift_pct: number | null;
+  potential_accel_mm_s2?: number;
+  potential_gain?: number;
+  potential_unlocked?: boolean;
+  limiting_reason?: string;
+  next_unlock?: string | null;
+  gain_ladder?: KalicoGainLadderRung[];
   window_mode: "auto" | "fixed";
   motor_accel_factor: number;
   no_map: KalicoUsableAccelNoMap;
@@ -778,13 +830,46 @@ export interface ZProbeCatalogItem {
   id: ZProbeType;
   name: string;
   short_name: string;
+  probe_family?: string;
+  variant?: string;
+  asset_id?: string | null;
   added_mass_g?: number;
+  probe_mass_g?: number;
   compliance_factor?: number;
   cog_y_shift_mm?: number;
+  onboard_accel?: string | null;
+  adxl_source_id?: AccelerometerSourceType | null;
+  compatible_toolheads?: string[];
+  nozzle_recess_z_mm?: number;
+  mounting_hole_spacing_mm?: number;
+  interface?: string;
+  max_temp_c?: number;
   notes?: string;
   model_status?: ModelStatus;
   model_status_label?: string;
   wip_notes?: string;
+}
+
+export interface ProbeMountCatalogItem {
+  toolhead_preset_id: string;
+  mount_asset_id?: string | null;
+  name: string;
+  y_offset_from_nozzle_mm: number;
+  nozzle_recess_z_mm: number;
+  mount_mass_g: number;
+  mount_stiffness_n_per_mm: number;
+  is_integrated_chassis?: boolean;
+  is_polymer?: boolean;
+  compatible_probes?: ZProbeType[];
+  notes?: string;
+}
+
+export interface AccelerometerSourceCatalogItem {
+  id: AccelerometerSourceType;
+  name: string;
+  short_name: string;
+  datum_kind: string;
+  notes?: string;
 }
 
 export interface BeltRoutingCatalogItem {
@@ -935,6 +1020,16 @@ export interface CatalogResponse {
   presets: PresetItem[];
   steppers?: StepperCatalogItem[];
   toolhead_presets?: ToolheadPresetItem[];
+  toolhead_boards?: ToolheadBoardCatalogItem[];
+  extruders?: ExtruderCatalogItem[];
+  toolhead_board_mount_types?: ToolheadBoardMountTypeItem[];
+  toolhead_board_mount_styles?: ToolheadBoardMountStyleItem[];
+  accelerometer_sources?: AccelerometerSourceCatalogItem[];
+  probe_mounts?: ProbeMountCatalogItem[];
+  umbilical_types?: UmbilicalTypeCatalogItem[];
+  umbilical_supports?: UmbilicalSupportCatalogItem[];
+  umbilical_rubbing_modes?: UmbilicalRubbingCatalogItem[];
+  machine_issue_definitions?: MachineIssueDefinitionItem[];
   toolhead_constructions?: ToolheadConstructionCatalogItem[];
   extrusion_fillings?: ExtrusionFillingInfo[];
   gantry_brackets?: GantryBracketInfo[];
@@ -1321,6 +1416,12 @@ export type BracingType =
   | "rear_and_side_flat_bars"
   | "gussets_and_flat_bars";
 
+export type PanelSpacerMode =
+  | "none"
+  | "soft_gasket"
+  | "continuous_strip"
+  | "bolt_standoffs";
+
 export interface PrinterSpecData {
   name: string;
   description: string;
@@ -1339,6 +1440,10 @@ export interface PrinterSpecData {
     panel_mounting: "none" | "clip_enclosure" | "bolted_structural";
     panel_material: string;
     panel_thickness_mm: number;
+    panel_spacer_mode?: PanelSpacerMode;
+    panel_spacer_material?: string;
+    panel_spacer_thickness_mm?: number;
+    panel_gasket_compression?: number;
     top_panel?: boolean;
     bolt_panels_to_gantry?: boolean;
     gantry_top_clearance_mm?: number;
@@ -1478,6 +1583,7 @@ export interface PrinterSpecData {
     hotend_mount_thickness_mm?: number;
     internal_stiffness_n_per_mm?: number;
     z_probe_type?: ZProbeType;
+    accelerometer_source?: AccelerometerSourceType;
     use_hotend_bottom_brace?: boolean;
     nozzle_shield_mode?: "auto" | "stock" | "microwaved" | "none";
     cpap_blower_id?: CpapBlowerType;
@@ -1485,8 +1591,14 @@ export interface PrinterSpecData {
     cpap_pwm_pct?: number;
     shared_heatsink_cpap_duct?: boolean;
     belt_plane_z_offset_mm?: number;
-    umbilical_type?: "standard" | "can_umbilical" | "cable_chain" | "cpap_15mm" | "cpap_18mm" | "custom";
+    umbilical_type?: UmbilicalType;
     umbilical_mass_g?: number | null;
+    umbilical_support?: UmbilicalSupportType;
+    umbilical_attach_offset_mm?: [number, number, number] | null;
+    umbilical_whip_stiffness_n_per_m?: number | null;
+    umbilical_whip_damping_ratio?: number | null;
+    umbilical_rubbing?: UmbilicalRubbingType;
+    toolhead_board?: ToolheadBoardSpecData | null;
     envelope_mm: [number, number, number];
     hotend: {
       preset_id?: string | null;
@@ -1511,6 +1623,7 @@ export interface PrinterSpecData {
       ambient_temp_c: number;
     };
     extruder: {
+      preset_id?: ExtruderPresetType;
       type: "direct_drive" | "bowden";
       gear_ratio: number;
       max_push_force_n: number;
@@ -1537,8 +1650,81 @@ export interface PrinterSpecData {
     target_temp_c?: number;
     mount_type?: BedMountType;
   };
+  issues?: MachineIssuesSpecData | null;
   model_overrides?: ModelOverridesData | null;
   use_cad_superelements?: boolean;
+  print_settings?: PrintSettingsSpec;
+}
+
+export type PrintSettingsPresetType =
+  | "voron_standard"
+  | "lightweight"
+  | "structural"
+  | "monolith_heavy"
+  | "solid"
+  | "custom";
+
+export interface PartPrintOverrideSpec {
+  walls: number;
+  top_bottom_layers: number;
+  infill_pct: number;
+  line_width_mm?: number | null;
+  layer_height_mm?: number | null;
+}
+
+export interface PrintSettingsSpec {
+  mode: "asset_default" | "custom";
+  preset: PrintSettingsPresetType;
+  walls: number;
+  top_bottom_layers: number;
+  infill_pct: number;
+  line_width_mm: number;
+  layer_height_mm: number;
+  part_overrides?: Record<string, PartPrintOverrideSpec>;
+}
+
+export interface PrintSettingSnapshot {
+  walls: number;
+  top_bottom_layers: number;
+  infill_pct: number;
+  line_width_mm: number;
+  layer_height_mm: number;
+}
+
+export interface PartPrintRecommendation {
+  part_id: string;
+  label: string;
+  zone: "toolhead" | "gantry" | "carriage" | "brace" | string;
+  material_id: string;
+  material_name: string;
+  is_moving: boolean;
+  characteristic_thickness_mm: number;
+  current: PrintSettingSnapshot;
+  recommended: PrintSettingSnapshot;
+  strain_energy_pct: number;
+  kinetic_energy_pct: number;
+  peak_stress_mpa: number;
+  safety_factor: number;
+  e3_ratio: number;
+  delta_mass_g: number;
+  delta_stiffness_pct: number;
+  predicted_delta_freq_x_hz: number;
+  predicted_delta_freq_y_hz: number;
+  rationale: string;
+}
+
+export interface PrintSettingsRecommendations {
+  enabled: boolean;
+  objective: string;
+  summary: {
+    printed_part_count: number;
+    changed_part_count: number;
+    total_delta_mass_g: number;
+    predicted_delta_freq_x_hz: number;
+    predicted_delta_freq_y_hz: number;
+  };
+  parts: PartPrintRecommendation[];
+  recommended_overrides: Record<string, PartPrintOverrideSpec>;
 }
 
 export interface GeometryNode {
@@ -1577,6 +1763,32 @@ export interface ShellPanelStressData {
   bay: string;
   node_ids: [string, string, string, string];
   von_mises_mpa: number;
+}
+
+export interface PanelSpacerElementData {
+  id: string;
+  bay: string;
+  frame_node_id: string;
+  shell_node_id: string;
+  normal_vec: [number, number, number];
+  t_eff_mm: number;
+  width_mm: number;
+  standoff_od_mm: number;
+  mode: PanelSpacerMode;
+}
+
+export interface PanelSpacerStressData {
+  spring_id: string;
+  bay: string;
+  frame_node_id: string;
+  shell_node_id: string;
+  mode: PanelSpacerMode;
+  von_mises_mpa: number;
+  shear_stress_mpa: number;
+  normal_stress_mpa: number;
+  shear_slip_um: number;
+  normal_deflection_um: number;
+  safety_factor: number;
 }
 
 export interface DeepVerifySummary {
@@ -1785,6 +1997,102 @@ export interface ModeShapeData {
   toolhead_part_flex?: ToolheadPartModalData[];
   toolhead_mode_fields?: Record<string, CadIntraPartFieldData>;
   mode_part_fields?: Record<string, IntraPartField>;
+  span_modes?: ModeBeltSpanData[];
+}
+
+export interface ModeBeltSpanData {
+  span_index: number;
+  chain_id: string;
+  local_span_index: number;
+  belt_plane: string;
+  branch_id: string;
+  span_kind: string;
+  f1_hz: number;
+  resonance_ratio: number;
+  harmonic_amps_norm: number[];
+  harmonic_z_amps_norm?: number[];
+  harmonic_phases_rad?: number[];
+  peak_transverse_amp: number;
+  axial_strain_norm: number;
+  tension_participation: number;
+}
+
+export interface BeltSpanModeSummary {
+  span_index: number;
+  chain_id: string;
+  local_span_index: number;
+  belt_plane: string;
+  branch_id: string;
+  span_kind: string;
+  label: string;
+  start_pulley_id: string;
+  end_pulley_id: string;
+  start_mm: [number, number];
+  end_mm: [number, number];
+  z_mm: number;
+  normal_xy: [number, number];
+  length_mm: number;
+  tension_n: number;
+  wave_speed_m_s: number;
+  transverse_freqs_hz: number[];
+  fundamental_transverse_hz: number;
+  first_axial_freq_hz: number;
+  coupled_shaper_x_proximity: number;
+  coupled_shaper_y_proximity: number;
+  near_axis_resonance: boolean;
+}
+
+export interface BeltSpanModesData {
+  drive_mode: string;
+  routing: string;
+  pretension_a_n: number;
+  pretension_b_n: number;
+  linear_mass_g_m: number;
+  bending_stiffness_nm2: number;
+  damping_ratio: number;
+  lowest_span_freq_hz: number;
+  lowest_span_label: string;
+  spans: BeltSpanModeSummary[];
+}
+
+export interface BeltSpanStaticCaseData {
+  tension_n: number;
+  delta_tension_n: number;
+  strain_pct: number;
+  stress_mpa: number;
+  utilization: number;
+  safety_factor: number;
+  is_slack: boolean;
+}
+
+export interface BeltSpanStaticTensionEntry {
+  span_index: number;
+  chain_id: string;
+  local_span_index: number;
+  belt_plane: string;
+  branch_id: string;
+  span_kind: string;
+  label: string;
+  start_pulley_id: string;
+  end_pulley_id: string;
+  length_mm: number;
+  pretension_n: number;
+  cases: Record<FeaLoadCase, BeltSpanStaticCaseData>;
+}
+
+export interface BeltSpanTensionsData {
+  drive_mode: string;
+  routing: string;
+  pretension_a_n: number;
+  pretension_b_n: number;
+  max_working_tension_n: number;
+  ea_a_n: number;
+  ea_b_n: number;
+  max_tension_n: number;
+  min_tension_n: number;
+  any_slack: boolean;
+  max_utilization: number;
+  spans: BeltSpanStaticTensionEntry[];
 }
 
 export type ModeShape = ModeShapeData;
@@ -2121,6 +2429,11 @@ export interface GeometryLinearRailsData {
   y_rail_width_mm: number;
   y_rail_height_mm: number;
   x_beam_span_mm?: number | null;
+  rear_gantry_bar?: {
+    end_inset_mm: number;
+    y_offset_mm: number;
+    length_mm: number;
+  } | null;
   x_beam_ei_y_boost_pct: number;
   x_beam_ei_z_boost_pct: number;
   x_beam_gj_boost_pct?: number;
@@ -2146,6 +2459,9 @@ export interface ZRailGeometryData {
   profile_id: string;
   carriage_z_mm: number;
   normal: [number, number, number];
+  start_node_id?: string | null;
+  end_node_id?: string | null;
+  carriage_node_id?: string | null;
 }
 
 export interface ZLeadscrewGeometryData {
@@ -2157,6 +2473,9 @@ export interface ZLeadscrewGeometryData {
   nut_z_mm: number;
   motor_pos_mm: [number, number, number];
   diameter_mm: number;
+  start_node_id?: string | null;
+  end_node_id?: string | null;
+  nut_node_id?: string | null;
 }
 
 export interface ToolheadStageStiffnessesData {
@@ -2328,6 +2647,16 @@ export interface GeometryData {
     buckling_factor?: number;
     areal_mass_kg_m2?: number;
     total_panel_mass_kg?: number;
+    spacer_mode?: PanelSpacerMode;
+    spacer_material_id?: string;
+    spacer_material_name?: string;
+    spacer_color_hex?: string;
+    spacer_nominal_mm?: number;
+    spacer_effective_mm?: number;
+    spacer_compression?: number;
+    spacer_mass_g?: number;
+    spacer_standoff_od_mm?: number;
+    spacer_bolt_pitch_mm?: number;
   };
   gantry_top_clearance_mm?: number;
   trident_backbone?: {
@@ -2376,6 +2705,7 @@ export interface GeometryData {
   bed_frame_node_id?: string;
   bed_mount_type?: BedMountType;
   bed_z_drive?: string;
+  bed_subframe_style?: string;
   feet_type?: FrameFeetType;
   suspension?: {
     line: string;
@@ -2391,6 +2721,15 @@ export interface GeometryData {
   bed_mount_anchor_nodes?: string[];
   z_rails?: ZRailGeometryData[];
   z_leadscrews?: ZLeadscrewGeometryData[];
+  accelerometer_source?: {
+    configured: AccelerometerSourceType | string;
+    resolved: AccelerometerSourceType | string;
+  };
+  probe_mount?: GeometryProbeMountData | null;
+  extruder?: GeometryExtruderData | null;
+  board_mount?: GeometryBoardMountData | null;
+  umbilical?: GeometryUmbilicalData | null;
+  cpap_hose?: GeometryCpapHoseData | null;
   toolhead_structure?: ToolheadStructureGeometryData;
   frame_bracing?: {
     type: string;
@@ -2461,6 +2800,7 @@ export interface GeometryData {
   members: GeometryMember[];
   panel_mesh_n?: number;
   shell_panels?: ShellPanelGeometryData[];
+  panel_spacer_elements?: PanelSpacerElementData[];
   mass_summary: GeometryMassSummaryData;
   /** Exact CoreXY belt path in the machine frame (null for other architectures). */
   belt_paths?: BeltPathsData | null;
@@ -2679,6 +3019,10 @@ export interface StaticFeaData {
   nodal_rotations_y_mrad?: Record<string, [number, number, number]>;
   nodal_rotations_xy_mrad?: Record<string, [number, number, number]>;
   shell_panel_stresses?: ShellPanelStressData[];
+  spacer_max_stress_mpa?: number;
+  spacer_max_shear_um?: number;
+  spacer_strain_energy_pct?: number;
+  panel_spacer_stresses?: PanelSpacerStressData[];
   superelement_metrics?: Record<string, SuperelementStaticMetrics>;
   member_stresses: Array<{
     member_id: string;
@@ -2690,6 +3034,7 @@ export interface StaticFeaData {
     safety_factor: number;
     utilization: number;
   }>;
+  belt_span_tensions?: BeltSpanTensionsData | null;
 }
 
 export type StaticFEAResult = StaticFeaData;
@@ -2705,6 +3050,8 @@ export interface AdxlNozzleAxisDiagnostic {
   nozzle_recommended_freq_hz: number;
   nozzle_max_accel_mm_s2: number;
   carriage_raw_psd: number[];
+  nozzle_raw_psd?: number[];
+  sensor_secondary_peak_hz?: number | null;
   has_significant_divergence: boolean;
 }
 
@@ -2722,9 +3069,15 @@ export interface ModalFeaData {
   shaper_graphs?: { x: AxisShaperGraph; y: AxisShaperGraph };
   mounting_dynamics?: MountingDynamics | null;
   belt_dynamics?: BeltDynamics | null;
+  belt_span_modes?: BeltSpanModesData | null;
   adxl_vs_nozzle_diagnostic?: {
     x: AdxlNozzleAxisDiagnostic;
     y: AdxlNozzleAxisDiagnostic;
+    accelerometer_source?: AccelerometerSourceType | string;
+    board_preset_id?: string;
+    board_mount_type?: ToolheadBoardMountType | string | null;
+    board_resonance_hz?: number | null;
+    pcb_artifact_detected?: boolean;
   };
   modes: ModeShapeData[];
 }
@@ -2796,9 +3149,11 @@ export interface KinematicsData {
 
 export interface MotionLimitsData {
   shaper_max_accel_mm_s2: number;
+  stock_shaper_max_accel_mm_s2?: number;
   motor_max_accel_mm_s2: number;
   belt_max_accel_mm_s2: number;
   achievable_max_accel_mm_s2: number;
+  stock_achievable_max_accel_mm_s2?: number;
   accel_limiting_factor: "motor" | "shaper" | "belt";
   motor_max_velocity_mm_s: number;
   flow_max_velocity_mm_s: number;
@@ -2806,6 +3161,8 @@ export interface MotionLimitsData {
   configured_max_accel_mm_s2: number;
   speed_limiting_factor: "motor_voltage" | "hotend_flow";
   shaper_l1_accel_factor: number;
+  kalico_stretch_applied?: boolean;
+  kalico_stretch_disclaimer?: string | null;
 }
 
 export interface ThermalStructuralReport {
@@ -3136,6 +3493,491 @@ export interface SimulationResponse {
   kalico_usable_accel?: KalicoUsableAccelReport | null;
   /** Other modes by bed position and gantry racking; null without the advanced analysis. */
   axis_modes_by_position?: AxisModesByPosition | null;
+  /** Simulated Shake&Tune diagnostics: COMPARE_BELTS, AXES_MAP, sensor vs nozzle, and active issues. */
+  shaketune_diagnostics?: ShakeTuneDiagnosticsData | null;
+  /** FEA-driven part-by-part printed-part slicer recommendations. */
+  print_settings_recommendations?: PrintSettingsRecommendations | null;
+  toolhead_accessories_fea?: ToolheadAccessoriesFEAData | null;
+}
+
+export type ToolheadBoardPresetType =
+  | "none"
+  | "board_36"
+  | "board_42"
+  | "nitehawk_sb"
+  | "nitehawk_36"
+  | "ebb36"
+  | "ebb42"
+  | "sb2209_can"
+  | "fly_sht36_v3"
+  | "nozzle_adxl";
+
+export type ToolheadBoardMountType =
+  | "auto"
+  | "rear_nema14_standoff"
+  | "rear_nema17_standoff"
+  | "sb_cowl_internal"
+  | "top_bracket"
+  | "cnc_mount";
+
+export type ToolheadBoardMountStyle =
+  | "rigid_cnc"
+  | "printed_standoffs"
+  | "flexible_clip"
+  | "loose_screw";
+
+export type UmbilicalType =
+  | "none"
+  | "standard"
+  | "usb_umbilical"
+  | "can_umbilical"
+  | "cable_chain"
+  | "cpap_15mm"
+  | "cpap_18mm"
+  | "custom";
+
+export type UmbilicalSupportType =
+  | "none"
+  | "nitinol_wire"
+  | "piano_wire"
+  | "pug"
+  | "pg7_gland"
+  | "badge_retractor"
+  | "bungee_cord"
+  | "flex_boom";
+
+export type UmbilicalRubbingType =
+  | "none"
+  | "x_beam"
+  | "frame_panel"
+  | "gantry_belt";
+
+export interface ToolheadBoardSpecData {
+  preset_id: ToolheadBoardPresetType;
+  mass_g?: number;
+  cog_offset_mm?: [number, number, number];
+  sensor_offset_mm?: [number, number, number];
+  mount_type?: ToolheadBoardMountType;
+  mount_style?: ToolheadBoardMountStyle;
+  mount_stiffness_n_per_mm?: number;
+  sensor_angle_error_deg?: number;
+  stationary_noise_mm_s2?: number;
+}
+
+export interface MachineIssuesSpecData {
+  belt_tension_mismatch_pct?: number;
+  umbilical_rubbing?: UmbilicalRubbingType;
+  loose_toolhead_board?: number;
+  tap_play_um?: number;
+  loose_pulley_grub_screw?: number;
+  gantry_racking_mm?: number;
+  binding_rail_n?: number;
+}
+
+export interface ToolheadBoardCatalogItem {
+  id: ToolheadBoardPresetType;
+  name: string;
+  short_name: string;
+  asset_id?: string | null;
+  mass_g: number;
+  cog_offset_mm: [number, number, number];
+  sensor_offset_mm: [number, number, number];
+  default_mount_type?: ToolheadBoardMountType;
+  compatible_mount_types?: ToolheadBoardMountType[];
+  compatible_toolheads?: string[];
+  mount_style: ToolheadBoardMountStyle;
+  mount_stiffness_n_per_mm: number;
+  sensor_angle_error_deg: number;
+  stationary_noise_mm_s2: number;
+  notes?: string;
+}
+
+export interface ToolheadBoardMountTypeItem {
+  id: ToolheadBoardMountType;
+  name: string;
+  short_name: string;
+  asset_id?: string | null;
+  mass_g: number;
+  mount_stiffness_n_per_mm: number;
+  is_polymer?: boolean;
+  damping_ratio?: number;
+  compatible_boards?: string[];
+  compatible_toolheads?: string[];
+  notes?: string;
+}
+
+export interface GeometryProbeMountData {
+  probe_id: ZProbeType | string;
+  probe_family: string;
+  is_eddy_variant: boolean;
+  onboard_accel?: string | null;
+  adxl_source_id?: AccelerometerSourceType | null;
+  probe_asset_id?: string | null;
+  probe_visual_glb_url?: string | null;
+  mount_asset_id?: string | null;
+  mount_visual_glb_url?: string | null;
+  mount_name?: string;
+  is_integrated_chassis?: boolean;
+  is_polymer_mount?: boolean;
+  compatible?: boolean;
+  probe_mass_g: number;
+  mount_mass_g: number;
+  total_added_mass_g: number;
+  mount_stiffness_n_per_mm: number;
+  y_offset_from_nozzle_mm: number;
+  nozzle_recess_z_mm: number;
+  mount_base_offset_mm: [number, number, number];
+  probe_mount_offset_mm: [number, number, number];
+  coil_offset_mm: [number, number, number];
+  adxl_offset_mm: [number, number, number];
+  adxl_rel_nozzle_mm: [number, number, number];
+  connector_exit_offset_mm: [number, number, number];
+}
+
+export interface GeometryBoardMountData {
+  active: boolean;
+  preset_id: ToolheadBoardPresetType | string;
+  mount_type_configured: ToolheadBoardMountType | string;
+  mount_type: ToolheadBoardMountType | string;
+  mount_style: ToolheadBoardMountStyle | string;
+  board_asset_id?: string | null;
+  board_visual_glb_url?: string | null;
+  mount_asset_id?: string | null;
+  mount_visual_glb_url?: string | null;
+  board_compatible?: boolean;
+  mount_compatible?: boolean;
+  compatible?: boolean;
+  compatibility_warnings?: string[];
+  mount_mass_g: number;
+  mount_added_mass_g: number;
+  mount_stiffness_n_per_mm: number;
+  is_polymer_mount?: boolean;
+  mount_base_offset_mm: [number, number, number];
+  board_offset_mm: [number, number, number];
+  adxl_offset_mm: [number, number, number];
+  umbilical_exit_offset_mm: [number, number, number];
+  strain_relief_offset_mm: [number, number, number];
+}
+
+export type ExtruderPresetType =
+  | "auto"
+  | "sherpa_mini"
+  | "sherpa_micro"
+  | "orbiter_v2"
+  | "galileo_2_g2sa"
+  | "vz_hextrudort_cnc"
+  | "lgx_lite_v2"
+  | "cw2_integrated"
+  | "bowden_remote";
+
+export interface ExtruderCatalogItem {
+  id: ExtruderPresetType | string;
+  name: string;
+  short_name: string;
+  asset_id?: string | null;
+  printdb_id?: string | null;
+  motor_id?: string | null;
+  mass_g: number;
+  gear_ratio: number;
+  max_push_force_n: number;
+  notes?: string;
+}
+
+export interface GeometryExtruderData {
+  active: boolean;
+  preset_id: ExtruderPresetType | string;
+  configured_preset_id: ExtruderPresetType | string;
+  name: string;
+  short_name: string;
+  asset_id?: string | null;
+  visual_glb_url?: string | null;
+  has_integrated_extruder_mesh: boolean;
+  mass_g: number;
+  gear_ratio: number;
+  motor_id?: string | null;
+  extruder_base_offset_mm: [number, number, number];
+  stepper_rear_face_offset_mm?: [number, number, number] | null;
+  filament_inlet_offset_mm: [number, number, number];
+  umbilical_tie_offset_mm: [number, number, number];
+}
+
+export interface GeometryUmbilicalData {
+  active: boolean;
+  type: UmbilicalType | string;
+  support: UmbilicalSupportType | string;
+  sheath_kind: string;
+  connection_style?: string;
+  connection_label?: string;
+  corouted_with_cpap?: boolean;
+  clip_points_mm?: [number, number, number][];
+  suspension?: {
+    active: boolean;
+    kind: "badge_retractor" | "bungee_cord" | "flex_boom" | string;
+    label: string;
+    frame_anchor_mm: [number, number, number];
+    cable_clip_mm: [number, number, number];
+    cable_clip_frac: number;
+    tension_n: number;
+    spring_stiffness_n_per_m: number;
+    cord_length_mm: number;
+    boom_points_mm?: [number, number, number][];
+  } | null;
+  strain_relief_stiffness_n_per_mm?: number;
+  outer_diameter_mm: number;
+  sheath_ei_nm2: number;
+  effective_mass_g: number;
+  anchors_mm?: {
+    toolhead_exit_mm: [number, number, number];
+    strain_relief_mm: [number, number, number];
+    frame_entry_mm: [number, number, number];
+  } | null;
+  path_points_mm: [number, number, number][];
+  arc_length_mm: number;
+  min_bend_radius_mm: number | null;
+  min_recommended_bend_radius_mm: number;
+  apex_z_mm: number | null;
+  min_z_mm: number | null;
+  fundamental_whip_hz: number | null;
+  clearances_mm: {
+    x_beam: number;
+    rear_panel: number;
+    top_panel: number;
+    side_panel: number;
+    gantry_belt: number;
+    min_overall: number;
+  };
+  detected_rubbing_mode: UmbilicalRubbingType | string;
+  configured_rubbing_mode: UmbilicalRubbingType | string;
+  rubbing?: UmbilicalRubbingType | string;
+  contact_warnings: string[];
+}
+
+export interface GeometryCpapHoseData {
+  active: boolean;
+  blower_id: string;
+  blower_name?: string | null;
+  collar_style?: string | null;
+  collar_label?: string | null;
+  collar_stiffness_n_per_mm?: number;
+  hose_id_mm: number;
+  outer_diameter_mm: number;
+  hose_ei_nm2: number;
+  linear_mass_kg_m: number;
+  effective_mass_g: number;
+  anchors_mm?: {
+    toolhead_inlet_mm: [number, number, number];
+    frame_entry_mm: [number, number, number];
+    inlet_launch_dir: [number, number, number];
+  } | null;
+  path_points_mm: [number, number, number][];
+  arc_length_mm: number;
+  min_bend_radius_mm: number | null;
+  min_recommended_bend_radius_mm: number;
+  apex_z_mm: number | null;
+  min_z_mm: number | null;
+  fundamental_whip_hz: number | null;
+  clearances_mm: {
+    x_beam: number;
+    rear_panel: number;
+    top_panel: number;
+    side_panel: number;
+    gantry_belt: number;
+    min_overall: number;
+  };
+  contact_warnings: string[];
+}
+
+export interface FlexibleConduitFEAData {
+  active: boolean;
+  n_nodes?: number;
+  rest_points_mm?: [number, number, number][];
+  static_disp_x_mm?: [number, number, number][];
+  static_disp_y_mm?: [number, number, number][];
+  static_disp_gravity_mm?: [number, number, number][];
+  segment_stress_mpa?: number[];
+  peak_stress_mpa?: number;
+  yield_stress_mpa?: number;
+  safety_factor?: number;
+  max_deflection_mm?: number;
+  toolhead_reaction_force_n?: number;
+  toolhead_reaction_torque_nmm?: number;
+  whip_modes_hz?: number[];
+  fundamental_whip_hz?: number | null;
+  fundamental_mode_vectors?: [number, number, number][];
+  modal_path_vectors?: [number, number, number][][];
+}
+
+export interface CantileverAccessoryFEAData {
+  active: boolean;
+  label?: string;
+  fundamental_freq_hz?: number;
+  mode_freqs_hz?: number[];
+  damping_ratio?: number;
+  mount_stiffness_n_per_mm?: number;
+  peak_stress_mpa?: number;
+  yield_stress_mpa?: number;
+  safety_factor?: number;
+  static_disp_mount_um?: [number, number, number];
+  static_disp_body_um?: [number, number, number];
+  static_rot_body_mrad?: [number, number, number];
+  static_rel_body_um?: number;
+  static_rel_tip_um?: number;
+  static_tip_z_error_um?: number;
+  peak_transmissibility?: number;
+  modal_mount_disp?: [number, number, number][];
+  modal_mount_rot?: [number, number, number][];
+  modal_body_disp?: [number, number, number][];
+  modal_body_rot?: [number, number, number][];
+}
+
+export interface ToolheadAccessoriesFEAData {
+  toolhead_board?: CantileverAccessoryFEAData;
+  eddy_probe?: CantileverAccessoryFEAData;
+  umbilical?: FlexibleConduitFEAData;
+  cpap_hose?: FlexibleConduitFEAData;
+}
+
+export interface ToolheadBoardMountStyleItem {
+  id: ToolheadBoardMountStyle;
+  name: string;
+  short_name: string;
+  stiffness_mult: number;
+  damping_ratio?: number;
+  notes?: string;
+}
+
+export interface UmbilicalTypeCatalogItem {
+  id: UmbilicalType;
+  name: string;
+  short_name: string;
+  mass_g: number;
+  whip_stiffness_n_per_m?: number;
+  whip_damping_ratio?: number;
+  notes?: string;
+}
+
+export interface UmbilicalSupportCatalogItem {
+  id: UmbilicalSupportType;
+  name: string;
+  short_name: string;
+  mass_delta_g: number;
+  whip_stiffness_delta_n_per_m?: number;
+  whip_damping_delta?: number;
+  notes?: string;
+}
+
+export interface UmbilicalRubbingCatalogItem {
+  id: UmbilicalRubbingType;
+  name: string;
+  short_name: string;
+  friction_x_n: number;
+  friction_y_n: number;
+  stick_slip_noise_mm_s2: number;
+  notes?: string;
+}
+
+export interface MachineIssueDefinitionItem {
+  id: keyof MachineIssuesSpecData;
+  label: string;
+  unit: string;
+  kind: "float" | "enum";
+  min?: number;
+  max?: number;
+  step?: number;
+  options?: string[];
+  default: number | string;
+  shaketune_symptoms: string;
+  fix_hint: string;
+}
+
+export interface ShakeTunePairedPeak {
+  label: string;
+  source: string;
+  freq_a_hz: number;
+  freq_b_hz: number;
+  delta_hz: number;
+  amp_a?: number;
+  amp_b?: number;
+}
+
+export interface ShakeTuneCompareBeltsData {
+  architecture: string;
+  freqs_hz: number[];
+  belt_a_psd: number[];
+  belt_b_psd: number[];
+  similarity_pct: number;
+  power_balance_figure: number;
+  mechanical_health_index: number;
+  health_band: string;
+  paired_peaks: ShakeTunePairedPeak[];
+  tension_a_n: number;
+  tension_b_n: number;
+  pluck_a_hz: number;
+  pluck_b_hz: number;
+  n_paired_peaks: number;
+}
+
+export interface ShakeTuneAxesMapContributor {
+  source: string;
+  noise_mm_s2: number;
+  detail: string;
+}
+
+export interface ShakeTuneAxesMapData {
+  stationary_noise_xyz_mm_s2: [number, number, number];
+  motion_noise_mm_s2: number;
+  motion_noise_status: "fine" | "high" | "too_high" | string;
+  motion_noise_label: string;
+  angle_error_x_deg: number;
+  angle_error_y_deg: number;
+  noise_contributors: ShakeTuneAxesMapContributor[];
+}
+
+export interface ShakeTuneAxisSensorVsNozzle {
+  sensor_peak_hz: number;
+  sensor_secondary_peak_hz: number | null;
+  sensor_shaper: string;
+  sensor_shaper_freq_hz: number;
+  sensor_max_accel_mm_s2: number;
+  nozzle_peak_hz: number;
+  nozzle_shaper: string;
+  nozzle_shaper_freq_hz: number;
+  nozzle_max_accel_mm_s2: number;
+  nozzle_ringing_with_sensor_shaper_pct: number;
+  shaper_pulled_by_pcb_peak: boolean;
+}
+
+export interface ShakeTuneSensorVsNozzleData {
+  accelerometer_source?: AccelerometerSourceType | string;
+  accelerometer_source_configured?: AccelerometerSourceType | string;
+  board_preset_id: string;
+  board_mount_type?: ToolheadBoardMountType | string | null;
+  board_mount_style: string;
+  board_resonance_hz: number | null;
+  effective_mount_stiffness_n_per_mm: number | null;
+  pcb_artifact_detected: boolean;
+  rcsa_whip_ratio: number | null;
+  x: ShakeTuneAxisSensorVsNozzle;
+  y: ShakeTuneAxisSensorVsNozzle;
+}
+
+export interface ShakeTuneActiveIssue {
+  id: string;
+  label: string;
+  severity: "critical" | "warning" | "info" | string;
+  value: number | string;
+  unit: string;
+  observed_effect: string;
+  shaketune_symptoms: string;
+  fix_hint: string;
+}
+
+export interface ShakeTuneDiagnosticsData {
+  compare_belts: ShakeTuneCompareBeltsData;
+  axes_map: ShakeTuneAxesMapData;
+  sensor_vs_nozzle: ShakeTuneSensorVsNozzleData;
+  active_issues: ShakeTuneActiveIssue[];
+  symptom_summary: string[];
 }
 
 export interface PressureAdvanceCurvePoint {
@@ -3177,6 +4019,7 @@ export type ViewMode =
   | "assembly"
   | "fea_stress"
   | "modal"
+  | "belts"
   | "sensitivity"
   | "toolpath"
   | "solid_part"

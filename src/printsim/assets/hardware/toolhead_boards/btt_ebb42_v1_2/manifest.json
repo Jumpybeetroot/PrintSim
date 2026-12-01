@@ -1,0 +1,143 @@
+{
+  "asset_id": "btt_ebb42_v1_2",
+  "category": "toolhead_boards",
+  "visual_glb": "visual.glb",
+  "has_superelement": false,
+  "visual_triangles": 4468,
+  "visual_bytes": 170984,
+  "name": "BigTreeTech EBB42 CAN v1.2 Toolboard (NEMA17 40x40mm)",
+  "printdb_id": "components/boards/btt-ebb42-v1-2",
+  "toolhead_board_catalog_id": "ebb42",
+  "mass_kg": 0.032,
+  "com_mm": [
+    0.0,
+    3.2,
+    0.4
+  ],
+  "port0_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "port1_mm": [
+    7.5,
+    2.05,
+    6.5
+  ],
+  "ports": {
+    "mount": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "adxl_sensor": [
+      7.5,
+      2.05,
+      6.5
+    ],
+    "umbilical_exit": [
+      0.0,
+      5.35,
+      19.5
+    ]
+  },
+  "connectors": [
+    {
+      "name": "xt30_can_24v",
+      "type": "XT30(2+2)",
+      "pos_mm": [
+        0.0,
+        5.35,
+        16.5
+      ]
+    },
+    {
+      "name": "usb_c",
+      "type": "USB-C",
+      "pos_mm": [
+        -15.5,
+        3.2,
+        8.0
+      ]
+    },
+    {
+      "name": "heater",
+      "type": "2-pin terminal",
+      "pos_mm": [
+        0.0,
+        5.35,
+        -16.0
+      ]
+    },
+    {
+      "name": "thermistor",
+      "type": "JST-XH",
+      "pos_mm": [
+        13.0,
+        4.35,
+        0.0
+      ]
+    },
+    {
+      "name": "fan0",
+      "type": "JST-XH",
+      "pos_mm": [
+        -12.5,
+        4.35,
+        -7.5
+      ]
+    },
+    {
+      "name": "fan1",
+      "type": "JST-XH",
+      "pos_mm": [
+        12.5,
+        4.35,
+        -7.5
+      ]
+    },
+    {
+      "name": "probe",
+      "type": "JST-XH",
+      "pos_mm": [
+        12.0,
+        4.35,
+        9.5
+      ]
+    }
+  ],
+  "mounting_holes_mm": [
+    [
+      -15.5,
+      0.0,
+      -15.5
+    ],
+    [
+      15.5,
+      0.0,
+      -15.5
+    ],
+    [
+      -15.5,
+      0.0,
+      15.5
+    ],
+    [
+      15.5,
+      0.0,
+      15.5
+    ]
+  ],
+  "mount_pattern": "NEMA17 31x31mm (4x M3)",
+  "dimensions_mm": {
+    "width_x": 40.0,
+    "depth_y": 9.1,
+    "height_z": 40.0
+  },
+  "mcu": "STM32G0B1CBT6",
+  "bus": "usb_can",
+  "onboard_driver": "TMC2209",
+  "onboard_accel": "ADXL345",
+  "source": "Parametric build123d model from BigTreeTech EBB42 v1.2 official dimensions (40x40 mm, 31x31 mm M3)",
+  "source_url": "https://github.com/bigtreetech/EBB"
+}

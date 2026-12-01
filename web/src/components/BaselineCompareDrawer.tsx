@@ -58,12 +58,49 @@ function shortCatalogName(
   return found.name.replace(/\s*\([^)]*\)\s*/g, "").trim() || found.name;
 }
 
+const PANEL_SPACER_MODE_SHORT: Record<string, string> = {
+  none: "Flush",
+  soft_gasket: "Soft Gasket",
+  continuous_strip: "Stiff Strip",
+  bolt_standoffs: "Bolt Standoffs",
+};
+
+const PANEL_SPACER_MAT_SHORT: Record<string, string> = {
+  epdm_foam_gasket: "EPDM Foam",
+  pu_foam_gasket: "PU Foam",
+  silicone_gasket: "Silicone 60A",
+  rubberized_cork_gasket: "Rubberized Cork",
+  aluminum_6061_t6: "Al 6061",
+  g10_fr4: "G10 / FR4",
+  sheet_metal_steel: "Steel",
+  brass_c360: "Brass",
+  acetal_pom: "Acetal (POM)",
+  abs_printed: "ABS / ASA",
+  pa12_cf_printed: "PA12-CF15",
+};
+
 function formatPanelSummary(frame: PrinterSpecData["frame"]): string {
   const mounting = !frame.enclosed_panels ? "none" : frame.panel_mounting || "bolted_structural";
   if (!frame.enclosed_panels || mounting === "none") return "Open";
   const mat = frame.panel_material || "acrylic_pmma";
   const mnt = mounting === "clip_enclosure" ? "Clip-In" : "Bolted";
-  return `${frame.panel_thickness_mm}mm ${mat.replace(/_/g, " ")} (${mnt})`;
+  const spacerMode = mounting === "bolted_structural" ? (frame.panel_spacer_mode ?? "none") : "none";
+  if (spacerMode === "none") {
+    return `${frame.panel_thickness_mm}mm ${mat.replace(/_/g, " ")} (${mnt})`;
+  }
+  const spLabel = PANEL_SPACER_MODE_SHORT[spacerMode] ?? spacerMode;
+  const spMat =
+    PANEL_SPACER_MAT_SHORT[frame.panel_spacer_material ?? ""] ??
+    (frame.panel_spacer_material ? frame.panel_spacer_material.replace(/_/g, " ") : "");
+  const spThick = frame.panel_spacer_thickness_mm ?? 3;
+  const compSuffix =
+    spacerMode === "soft_gasket"
+      ? ` @ ${Math.round((frame.panel_gasket_compression ?? 0.5) * 100)}%`
+      : "";
+  const spDesc = spMat
+    ? `${spThick}mm ${spMat} ${spLabel}${compSuffix}`
+    : `${spThick}mm ${spLabel}${compSuffix}`;
+  return `${frame.panel_thickness_mm}mm ${mat.replace(/_/g, " ")} (${mnt}, ${spDesc})`;
 }
 
 function collectSpecDiffs(
@@ -152,7 +189,11 @@ function collectSpecDiffs(
     base.frame.enclosed_panels !== cur.frame.enclosed_panels ||
     base.frame.panel_mounting !== cur.frame.panel_mounting ||
     base.frame.panel_material !== cur.frame.panel_material ||
-    base.frame.panel_thickness_mm !== cur.frame.panel_thickness_mm
+    base.frame.panel_thickness_mm !== cur.frame.panel_thickness_mm ||
+    (base.frame.panel_spacer_mode ?? "none") !== (cur.frame.panel_spacer_mode ?? "none") ||
+    (base.frame.panel_spacer_material ?? "") !== (cur.frame.panel_spacer_material ?? "") ||
+    (base.frame.panel_spacer_thickness_mm ?? 3) !== (cur.frame.panel_spacer_thickness_mm ?? 3) ||
+    (base.frame.panel_gasket_compression ?? 0.5) !== (cur.frame.panel_gasket_compression ?? 0.5)
   ) {
     push("Panels", formatPanelSummary(base.frame), formatPanelSummary(cur.frame));
   }

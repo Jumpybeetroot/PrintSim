@@ -326,7 +326,7 @@ def simulate_gcode(
     # CoreXY A/B belt tension mismatch couples X and Y modes; the primary shaper tuned to f_nx
     # imperfectly cancels cross-coupled excitation at f_ny (and vice versa).
     mismatch_pct = (
-        max(0.0, float(spec.gantry.belt.tension_mismatch_pct))
+        max(0.0, float(spec.effective_belt_tension_mismatch_pct))
         if spec.architecture == "corexy"
         else 0.0
     )

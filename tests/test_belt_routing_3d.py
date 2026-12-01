@@ -219,3 +219,43 @@ def test_canonical_solvers_mechatronics_parity_and_non_corexy_compat() -> None:
         kin = analyze_kinematics(asm)
         assert kin.belt_stiffness_n_per_mm > 0.0
         assert kin.drive_stiffness_n_per_mm > 0.0
+
+
+def test_cad_kits_belt_routing_zero_pulley_and_wall_clipping() -> None:
+    """Every baked CoreXY CAD kit routes belts with zero pulley/wall clips & zero missed CAD pulleys."""
+    pytest.importorskip("trimesh")
+    pytest.importorskip("shapely")
+    from printsim.cad_assets.belt_audit import audit_printer_belt_clearances
+
+    for name in (
+        "voron_monolith_awd.yaml",
+        "monolith_sheet_metal_v2.yaml",
+        "siboor_voron_trident_awd_300.yaml",
+        "siboor_voron_24_cnc_300.yaml",
+        "vzbot_330_awd.yaml",
+        "corexy_voron_style.yaml",
+    ):
+        spec = _load(name)
+        report = audit_printer_belt_clearances(spec, spec_name=name, slice_cad_walls=True)
+        assert report.passed, f"{name} belt clipping issues: {report.issues}"
+        assert all(i.severity != "warning" for i in report.issues), f"{name} CAD pulley warnings: {report.issues}"
+
+
+def test_off_center_toolhead_clamps_stay_on_toolhead_for_both_chains() -> None:
+    """Belt B clamps mirror about x_th (not frame centerline) when the toolhead is off-center."""
+    from printsim.geometry.belt_path import corexy_belt_layout
+
+    for name in ("siboor_voron_trident_awd_300.yaml", "voron_monolith_awd.yaml", "vzbot_330_awd.yaml"):
+        spec = _load(name)
+        asm = build_assembly(spec, toolhead_rel_pos=(0.2, 0.8, 0.2))
+        x_th = next(n.position_m[0] for n in asm.nodes if n.id == "toolhead")
+        layout = corexy_belt_layout(asm)
+        assert layout is not None
+        for chain in layout.chains:
+            clamps = [p for p in chain.pulleys if p.role == "clamp"]
+            assert len(clamps) == 2
+            for cl in clamps:
+                assert abs(cl.center_m[0] - x_th) <= 0.010, (
+                    f"{name} chain {chain.chain_id} clamp {cl.id} x={cl.center_m[0]*1e3:.1f} mm "
+                    f"drifted from toolhead x={x_th*1e3:.1f} mm"
+                )

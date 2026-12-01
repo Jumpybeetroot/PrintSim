@@ -39,6 +39,13 @@ Check the solid and shell counts (a zero-thickness "integration" shell bakes wro
 bounding box in millimetres, and the suggested port faces. Stop if the part is in the wrong
 units or is a keep-out envelope rather than real geometry (§1B, §1E).
 
+When the source CAD lives in **Onshape**, inspect it directly via the `onshape` MCP server before
+exporting: use `onshape_get_document_summary` + `onshape_get_assembly` (4×4 instance transforms),
+`onshape_eval_featurescript` (`qGeometry(..., GeometryType.CYLINDER)` + `evCylinder` on Part
+Studios to pull exact pulley/bearing shaft axes and radii), `onshape_clearance`, and
+`onshape_shaded_view` (orthographic top/front/side PNGs to `/tmp/...`) for ground-truth visual
+reference, then export with `uv run printsim cad fetch-onshape --kind assemblies|partstudios`.
+
 ### 2. Bake
 
 ```bash
@@ -107,6 +114,18 @@ what a correct asset of that category looks like. Compare the image with that li
 - **Hotend that must be turned to face a toolhead feature:** add
   `"standalone_hotend_yaw_deg": {"<hotend id prefix>": 180.0}` to the *toolhead's* manifest.
 - **Hotend:** add the catalog entry; new datasheet values go to PrintDB (`AGENTS.md` §2).
+- **CoreXY gantry brackets (`gantry_brackets/*_front_*`, `*_rear_*`, `*_xy_*`):**
+  - Confirm `pulleys` datums (`id`, `role`, `xyz_mm`, `outer_r_mm`, `pitch_r_mm`, `contact`, `plane`)
+    are present in `manifest.json` (auto-extracted during bake, or refresh with
+    `uv run printsim cad extract-pulleys --prefix <kit> --write`).
+  - Run the 2D belt-plane GLB cross-section collision gate and inspect the zoomed 6-panel
+    orthographic X-ray contact sheet PNG:
+    ```bash
+    uv run printsim cad check-belts examples/<printer>.yaml --xray-out /tmp/belt_xray_<kit>.png
+    ```
+    Must exit 0 (zero pulley core clips, zero bracket-wall clips, valid wrap angles, and
+    `< 0.05 mm` loop-length spread across the bed). Open the X-ray PNG to verify every corner and
+    XY-joint before moving to Studio (`docs/CAD_AND_FEA_PITFALLS.md` §8).
 
 ### 6. Gate everything
 

@@ -17,6 +17,7 @@ import {
   FrameBallastLocationType,
   FrameFeetType,
   FrontBraceType,
+  PanelSpacerMode,
   PrinterSpecData,
   ProfileItem,
   SimulationResponse,
@@ -206,10 +207,54 @@ const PANEL_MOUNTING_SHORT: Record<string, string> = {
   bolted_structural: "Bolted Structural",
 };
 
+const PANEL_SPACER_MODE_SHORT: Record<PanelSpacerMode, string> = {
+  none: "Flush",
+  soft_gasket: "Soft Gasket",
+  continuous_strip: "Stiff Strip",
+  bolt_standoffs: "Bolt Standoffs",
+};
+
+const PANEL_GASKET_MATERIALS: Array<{
+  id: string;
+  label: string;
+  shortLabel: string;
+  maxCompPct: number;
+}> = [
+  { id: "epdm_foam_gasket", label: "Closed-Cell EPDM Foam", shortLabel: "EPDM Foam", maxCompPct: 65 },
+  { id: "pu_foam_gasket", label: "PU Foam Tape", shortLabel: "PU Foam", maxCompPct: 75 },
+  { id: "silicone_gasket", label: "Solid Silicone (60A)", shortLabel: "Silicone 60A", maxCompPct: 35 },
+  { id: "rubberized_cork_gasket", label: "Rubberized Cork", shortLabel: "Rubberized Cork", maxCompPct: 40 },
+];
+
+function gasketMaxCompPct(matId: string): number {
+  return PANEL_GASKET_MATERIALS.find((m) => m.id === matId)?.maxCompPct ?? 65;
+}
+
+const PANEL_RIGID_SPACER_MATERIALS: Array<{ id: string; label: string; shortLabel: string }> = [
+  { id: "aluminum_6061_t6", label: "Aluminum 6061-T6", shortLabel: "Al 6061" },
+  { id: "g10_fr4", label: "G10 / FR4 Fiberglass", shortLabel: "G10 / FR4" },
+  { id: "sheet_metal_steel", label: "Mild / 304 Steel", shortLabel: "Steel" },
+  { id: "brass_c360", label: "Brass C360", shortLabel: "Brass" },
+  { id: "acetal_pom", label: "Acetal / Delrin (POM)", shortLabel: "Acetal (POM)" },
+  { id: "abs_printed", label: "Printed ABS / ASA", shortLabel: "ABS / ASA" },
+  { id: "pa12_cf_printed", label: "Printed PA12-CF15", shortLabel: "PA12-CF15" },
+];
+
+const PANEL_GASKET_MATERIAL_IDS = new Set(PANEL_GASKET_MATERIALS.map((m) => m.id));
+const PANEL_RIGID_SPACER_MATERIAL_IDS = new Set(PANEL_RIGID_SPACER_MATERIALS.map((m) => m.id));
+
 const PANEL_THICKNESS_OPTIONS = [2, 3, 4, 5, 6];
 
 function panelMaterialShort(id: string): string {
   return PANEL_MATERIALS.find((m) => m.id === id)?.shortLabel ?? id;
+}
+
+function panelSpacerMaterialShort(id: string): string {
+  return (
+    PANEL_GASKET_MATERIALS.find((m) => m.id === id)?.shortLabel ??
+    PANEL_RIGID_SPACER_MATERIALS.find((m) => m.id === id)?.shortLabel ??
+    id
+  );
 }
 
 function formatPanelSummary(frame: PrinterSpecData["frame"]): string {
@@ -218,7 +263,24 @@ function formatPanelSummary(frame: PrinterSpecData["frame"]): string {
   const mat = panelMaterialShort(frame.panel_material || "acrylic_pmma");
   const mnt = PANEL_MOUNTING_SHORT[mounting] ?? mounting;
   const topSuffix = frame.top_panel === false ? ", No Top" : "";
-  return `${frame.panel_thickness_mm}mm ${mat} (${mnt}${topSuffix})`;
+  const spacerMode: PanelSpacerMode =
+    mounting === "bolted_structural" ? (frame.panel_spacer_mode ?? "none") : "none";
+  if (spacerMode === "none") {
+    return `${frame.panel_thickness_mm}mm ${mat} (${mnt}${topSuffix})`;
+  }
+  const spLabel = PANEL_SPACER_MODE_SHORT[spacerMode] ?? spacerMode;
+  const spMat = frame.panel_spacer_material
+    ? panelSpacerMaterialShort(frame.panel_spacer_material)
+    : "";
+  const spThick = frame.panel_spacer_thickness_mm ?? 3;
+  const compSuffix =
+    spacerMode === "soft_gasket"
+      ? ` @ ${Math.round((frame.panel_gasket_compression ?? 0.5) * 100)}%`
+      : "";
+  const spDesc = spMat
+    ? `${spThick}mm ${spMat} ${spLabel}${compSuffix}`
+    : `${spThick}mm ${spLabel}${compSuffix}`;
+  return `${frame.panel_thickness_mm}mm ${mat} (${mnt}${topSuffix}, ${spDesc})`;
 }
 
 const CORNER_JOINT_OPTIONS: Array<{ id: CornerJointType; label: string; shortLabel: string }> = [
@@ -350,6 +412,16 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
   );
   const gantryClearanceTimerRef = useRef<number | null>(null);
 
+  const [spacerThicknessDraft, setSpacerThicknessDraft] = useState<number>(
+    spec.frame.panel_spacer_thickness_mm ?? 3.0
+  );
+  const spacerThicknessTimerRef = useRef<number | null>(null);
+
+  const [gasketCompressionPctDraft, setGasketCompressionPctDraft] = useState<number>(
+    Math.round((spec.frame.panel_gasket_compression ?? 0.5) * 100)
+  );
+  const gasketCompressionTimerRef = useRef<number | null>(null);
+
   const [frameWidthDraft, setFrameWidthDraft] = useState<string>(
     String(Math.round(spec.frame.width_mm))
   );
@@ -380,6 +452,16 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
   }, [spec.frame.gantry_top_clearance_mm]);
 
   useEffect(() => {
+    setSpacerThicknessDraft(spec.frame.panel_spacer_thickness_mm ?? 3.0);
+  }, [spec.frame.panel_spacer_thickness_mm]);
+
+  useEffect(() => {
+    setGasketCompressionPctDraft(
+      Math.round((spec.frame.panel_gasket_compression ?? 0.5) * 100)
+    );
+  }, [spec.frame.panel_gasket_compression]);
+
+  useEffect(() => {
     setFrameWidthDraft(String(Math.round(spec.frame.width_mm)));
   }, [spec.frame.width_mm]);
 
@@ -408,6 +490,10 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
       if (chamberTempTimerRef.current != null) window.clearTimeout(chamberTempTimerRef.current);
       if (gantryClearanceTimerRef.current != null)
         window.clearTimeout(gantryClearanceTimerRef.current);
+      if (spacerThicknessTimerRef.current != null)
+        window.clearTimeout(spacerThicknessTimerRef.current);
+      if (gasketCompressionTimerRef.current != null)
+        window.clearTimeout(gasketCompressionTimerRef.current);
     };
   }, []);
 
@@ -466,6 +552,79 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
   const panelsEnabled = spec.frame.enclosed_panels && effectivePanelMounting !== "none";
   const currentPanelMaterial = spec.frame.panel_material || "acrylic_pmma";
   const currentPanelThickness = spec.frame.panel_thickness_mm || 3;
+  const currentSpacerMode: PanelSpacerMode = spec.frame.panel_spacer_mode ?? "none";
+  const currentSpacerMaterial =
+    spec.frame.panel_spacer_material ||
+    (currentSpacerMode === "soft_gasket"
+      ? "epdm_foam_gasket"
+      : currentSpacerMode === "bolt_standoffs"
+        ? "aluminum_6061_t6"
+        : "g10_fr4");
+  const specSpacerThicknessMm = spec.frame.panel_spacer_thickness_mm ?? 3.0;
+  const specGasketCompression = spec.frame.panel_gasket_compression ?? 0.5;
+
+  const commitSpacerThickness = (rawVal: number) => {
+    const val = Math.max(0.5, Math.min(15.0, Math.round(rawVal * 2) / 2));
+    if (spacerThicknessTimerRef.current != null) {
+      window.clearTimeout(spacerThicknessTimerRef.current);
+      spacerThicknessTimerRef.current = null;
+    }
+    if (Math.abs(val - specSpacerThicknessMm) < 1e-6) return;
+    const prevDesc = formatPanelSummary(spec.frame);
+    const nextDesc = formatPanelSummary({
+      ...spec.frame,
+      panel_spacer_thickness_mm: val,
+    });
+    update(
+      (d) => {
+        d.frame.panel_spacer_thickness_mm = val;
+      },
+      `Panels: ${prevDesc} → ${nextDesc}`
+    );
+  };
+
+  const handleSpacerThicknessSliderChange = (nextVal: number) => {
+    setSpacerThicknessDraft(nextVal);
+    if (spacerThicknessTimerRef.current != null)
+      window.clearTimeout(spacerThicknessTimerRef.current);
+    spacerThicknessTimerRef.current = window.setTimeout(
+      () => commitSpacerThickness(nextVal),
+      200
+    );
+  };
+
+  const maxGasketCompPct = gasketMaxCompPct(currentSpacerMaterial);
+
+  const commitGasketCompressionPct = (rawPct: number) => {
+    const pct = Math.max(10, Math.min(maxGasketCompPct, Math.round(rawPct / 5) * 5));
+    const frac = pct / 100;
+    if (gasketCompressionTimerRef.current != null) {
+      window.clearTimeout(gasketCompressionTimerRef.current);
+      gasketCompressionTimerRef.current = null;
+    }
+    if (Math.abs(frac - specGasketCompression) < 1e-6) return;
+    const prevDesc = formatPanelSummary(spec.frame);
+    const nextDesc = formatPanelSummary({
+      ...spec.frame,
+      panel_gasket_compression: frac,
+    });
+    update(
+      (d) => {
+        d.frame.panel_gasket_compression = frac;
+      },
+      `Panels: ${prevDesc} → ${nextDesc}`
+    );
+  };
+
+  const handleGasketCompressionSliderChange = (nextPct: number) => {
+    setGasketCompressionPctDraft(nextPct);
+    if (gasketCompressionTimerRef.current != null)
+      window.clearTimeout(gasketCompressionTimerRef.current);
+    gasketCompressionTimerRef.current = window.setTimeout(
+      () => commitGasketCompressionPct(nextPct),
+      200
+    );
+  };
   const isFlyingGantry = spec.bed.z_drive === "belted_quad_z";
   const boltPanelsToGantry = spec.frame.bolt_panels_to_gantry ?? true;
   const topPanelInstalled = spec.frame.top_panel ?? true;
@@ -2109,6 +2268,217 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
               )}
             </div>
           )}
+
+        {panelsEnabled &&
+          effectivePanelMounting === "bolted_structural" &&
+          (() => {
+            const spacerMaterialList =
+              currentSpacerMode === "soft_gasket"
+                ? PANEL_GASKET_MATERIALS
+                : PANEL_RIGID_SPACER_MATERIALS;
+            const thicknessLabel =
+              currentSpacerMode === "soft_gasket"
+                ? "Gasket Thickness (mm)"
+                : currentSpacerMode === "bolt_standoffs"
+                  ? "Standoff Height (mm)"
+                  : "Spacer Thickness (mm)";
+            const effectiveCompPct = Math.max(
+              10,
+              Math.min(maxGasketCompPct, gasketCompressionPctDraft)
+            );
+            // Matches backend shell_mitc4.py: t_eff = max(t_nom * (1 - comp_eff), 0.25 mm)
+            const effectiveCompressedGapMm = Math.max(
+              0.25,
+              spacerThicknessDraft * (1 - effectiveCompPct / 100)
+            );
+
+            return (
+              <div className="sub-block">
+                <div className="field-row">
+                  <label
+                    htmlFor="df-panel-spacer-mode"
+                    title="Interface between frame extrusions and bolted panels: flush metal-to-panel contact, cranked-down foam/elastomer gasket, continuous stiff spacer strip, or discrete cylindrical bolt standoffs."
+                  >
+                    Panel Spacer / Gasket
+                  </label>
+                  <select
+                    id="df-panel-spacer-mode"
+                    value={currentSpacerMode}
+                    onChange={(e) => {
+                      const nextMode = e.target.value as PanelSpacerMode;
+                      const prevDesc = formatPanelSummary(spec.frame);
+                      let nextMat = spec.frame.panel_spacer_material;
+                      let nextThick = spec.frame.panel_spacer_thickness_mm ?? 3.0;
+                      let nextComp = spec.frame.panel_gasket_compression ?? 0.5;
+
+                      if (nextMode === "soft_gasket") {
+                        if (!nextMat || !PANEL_GASKET_MATERIAL_IDS.has(nextMat)) {
+                          nextMat = "epdm_foam_gasket";
+                          nextThick = 3.0;
+                          nextComp = 0.5;
+                        }
+                      } else if (nextMode === "continuous_strip") {
+                        if (!nextMat || !PANEL_RIGID_SPACER_MATERIAL_IDS.has(nextMat)) {
+                          nextMat = "g10_fr4";
+                          nextThick = 3.0;
+                        }
+                      } else if (nextMode === "bolt_standoffs") {
+                        if (!nextMat || !PANEL_RIGID_SPACER_MATERIAL_IDS.has(nextMat)) {
+                          nextMat = "aluminum_6061_t6";
+                          nextThick = 5.0;
+                        }
+                      }
+
+                      const nextDesc = formatPanelSummary({
+                        ...spec.frame,
+                        panel_spacer_mode: nextMode,
+                        panel_spacer_material: nextMat,
+                        panel_spacer_thickness_mm: nextThick,
+                        panel_gasket_compression: nextComp,
+                      });
+                      update(
+                        (d) => {
+                          d.frame.panel_spacer_mode = nextMode;
+                          if (nextMode !== "none") {
+                            d.frame.panel_spacer_material = nextMat;
+                            d.frame.panel_spacer_thickness_mm = nextThick;
+                            if (nextMode === "soft_gasket") {
+                              d.frame.panel_gasket_compression = nextComp;
+                            }
+                          }
+                        },
+                        `Panels: ${prevDesc} → ${nextDesc}`
+                      );
+                    }}
+                  >
+                    <option value="none">None (Flush Bolted)</option>
+                    <option value="soft_gasket">Soft Gasket (Cranked Down)</option>
+                    <option value="continuous_strip">Continuous Stiff Strip</option>
+                    <option value="bolt_standoffs">Discrete Bolt Standoffs</option>
+                  </select>
+                </div>
+
+                {currentSpacerMode !== "none" && (
+                  <>
+                    <div className="field-row">
+                      <label htmlFor="df-panel-spacer-material">
+                        {currentSpacerMode === "soft_gasket" ? "Gasket Material" : "Spacer Material"}
+                      </label>
+                      <select
+                        id="df-panel-spacer-material"
+                        value={currentSpacerMaterial}
+                        onChange={(e) => {
+                          const nextMat = e.target.value;
+                          const prevDesc = formatPanelSummary(spec.frame);
+                          const nextMaxComp =
+                            currentSpacerMode === "soft_gasket"
+                              ? gasketMaxCompPct(nextMat) / 100
+                              : null;
+                          const clampedComp =
+                            nextMaxComp != null
+                              ? Math.min(specGasketCompression, nextMaxComp)
+                              : spec.frame.panel_gasket_compression;
+                          if (nextMaxComp != null && clampedComp != null) {
+                            setGasketCompressionPctDraft(Math.round(clampedComp * 100));
+                          }
+                          const nextDesc = formatPanelSummary({
+                            ...spec.frame,
+                            panel_spacer_material: nextMat,
+                            ...(nextMaxComp != null ? { panel_gasket_compression: clampedComp } : {}),
+                          });
+                          update(
+                            (d) => {
+                              d.frame.panel_spacer_material = nextMat;
+                              if (nextMaxComp != null && clampedComp != null) {
+                                d.frame.panel_gasket_compression = clampedComp;
+                              }
+                            },
+                            `Panels: ${prevDesc} → ${nextDesc}`
+                          );
+                        }}
+                      >
+                        {!spacerMaterialList.some((m) => m.id === currentSpacerMaterial) && (
+                          <option value={currentSpacerMaterial}>
+                            {materialLabel(currentSpacerMaterial)} (Custom)
+                          </option>
+                        )}
+                        {spacerMaterialList.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="slider-row">
+                      <label htmlFor="df-panel-spacer-thickness">{thicknessLabel}</label>
+                      <div className="tension-control-row">
+                        <input
+                          id="df-panel-spacer-thickness"
+                          type="range"
+                          min={0.5}
+                          max={15}
+                          step={0.5}
+                          value={Math.max(0.5, Math.min(15, spacerThicknessDraft))}
+                          onChange={(e) =>
+                            handleSpacerThicknessSliderChange(Number(e.target.value))
+                          }
+                          onPointerUp={() => commitSpacerThickness(spacerThicknessDraft)}
+                          onKeyUp={() => commitSpacerThickness(spacerThicknessDraft)}
+                        />
+                        <input
+                          aria-label={`${thicknessLabel} value`}
+                          type="number"
+                          className="tension-num-input"
+                          min={0.5}
+                          max={15}
+                          step={0.5}
+                          value={spacerThicknessDraft}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (!Number.isFinite(v)) return;
+                            setSpacerThicknessDraft(v);
+                            if (v >= 0.5 && v <= 15) commitSpacerThickness(v);
+                          }}
+                          onBlur={() => commitSpacerThickness(spacerThicknessDraft)}
+                        />
+                      </div>
+                    </div>
+
+                    {currentSpacerMode === "soft_gasket" && (
+                      <div className="slider-row">
+                        <label
+                          htmlFor="df-panel-gasket-compression"
+                          title={`Fraction of uncompressed gasket thickness squished when panel bolts are tightened down (max ${maxGasketCompPct}% for ${panelSpacerMaterialShort(currentSpacerMaterial)}).`}
+                        >
+                          <span>Gasket Compression (%)</span>
+                          <span className="tension-readout">
+                            <strong>{effectiveCompPct}%</strong>
+                            <span className="kpi-sub">
+                              {effectiveCompressedGapMm.toFixed(2)} mm compressed
+                            </span>
+                          </span>
+                        </label>
+                        <input
+                          id="df-panel-gasket-compression"
+                          type="range"
+                          min={10}
+                          max={maxGasketCompPct}
+                          step={5}
+                          value={effectiveCompPct}
+                          onChange={(e) =>
+                            handleGasketCompressionSliderChange(Number(e.target.value))
+                          }
+                          onPointerUp={() => commitGasketCompressionPct(effectiveCompPct)}
+                          onKeyUp={() => commitGasketCompressionPct(effectiveCompPct)}
+                        />
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            );
+          })()}
 
         <div className="slider-row" style={{ marginTop: 4 }}>
           <label htmlFor="df-chamber-temp-c-22">

@@ -584,6 +584,11 @@ def test_geometry_dict_and_api_expose_linear_rails_telemetry() -> None:
         "y_carriage_block_delta_g": round(asm.y_carriage_block_delta_g, 1),
         "y_carriage_k_rx_nm_rad": round(asm.y_carriage_k_rx_nm_rad, 1),
         "total_rail_mass_g": round(asm.total_rail_mass_kg * 1e3, 1),
+        "rear_gantry_bar": {
+            "end_inset_mm": 75.0,
+            "y_offset_mm": -4.0,
+            "length_mm": 290.0,
+        },
     }
     assert lr["x_beam_ei_z_boost_pct"] > lr["x_beam_ei_y_boost_pct"]
     assert lr["x_beam_gj_boost_pct"] > 0.0

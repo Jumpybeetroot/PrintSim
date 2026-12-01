@@ -758,8 +758,13 @@ const CF_RAIL_MOUNTING_OPTIONS: Array<{
   { id: "auto", label: "Auto (Carbonara 2-Wall / Bare)", shortLabel: "Auto" },
   {
     id: "two_wall_clamped_inserts",
-    label: "2-Wall Clamped Inserts (Carbonara · M3×28)",
-    shortLabel: "2-Wall Inserts",
+    label: "2-Wall Printed Inserts (Carbonara · PET-CF + M3×28)",
+    shortLabel: "2-Wall Printed Inserts",
+  },
+  {
+    id: "metal_inserts",
+    label: "Machined Al 6061 Inserts (Nut-Bar + M5 End-Plugs)",
+    shortLabel: "Machined Al Inserts",
   },
   {
     id: "single_wall_bare",
@@ -1084,16 +1089,24 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
 
   const expectedBetaAwdSync: AwdSyncMode =
     driveMode === "awd" ? "position_equalizer" : "none";
-  // The stack is what the firmware can run: FOC, the robust smoother and (AWD) the equalizer,
-  // with every feature that is not built switched off.
-  const isFocBetaStackActive =
+  const allWhatIfOff =
+    !currentLpv && !currentPinRotor && !currentImuDamping && !currentModeSpaceFf;
+  // Built preset 1: maximize usable accel via belt-stretch compensation (FOC + Host Table + Map).
+  const isStretchCompStackActive =
+    currentDriveType === "foc_servo" &&
+    !isFlatnessShaper &&
+    currentFfSource === "host_table" &&
+    currentBeltFreqMap &&
+    currentAwdSync === expectedBetaAwdSync &&
+    allWhatIfOff;
+  // Built preset 2: robust low-ringing smoother without a belt map (FOC + SMOOTH_FLATNESS_ZVD).
+  const isLowRingingStackActive =
     currentDriveType === "foc_servo" &&
     spec.kinematics.input_shaper === "smooth_flatness_zvd" &&
+    currentFfSource === "host_table" &&
+    !currentBeltFreqMap &&
     currentAwdSync === expectedBetaAwdSync &&
-    !currentLpv &&
-    !currentPinRotor &&
-    !currentImuDamping &&
-    !currentModeSpaceFf;
+    allWhatIfOff;
 
   const notchPhaseMetrics = computeNotchPhaseMetrics(notchDepthDraft, notchQDraft);
 
@@ -1151,15 +1164,20 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
     notchQTimerRef.current = window.setTimeout(() => commitNotchQ(rounded), 200);
   };
 
-  const handleLoadFocBetaStack = () => {
+  const handleLoadStretchCompStack = () => {
     update(
       (d) => {
         d.kinematics.drive_type = "foc_servo";
         if (d.kinematics.servo_vel_bw_hz == null) {
           d.kinematics.servo_vel_bw_hz = 450;
         }
-        // Robust double-zero smoother; single-zero SMOOTH_FLATNESS cannot absorb the bed spread.
-        d.kinematics.input_shaper = "smooth_flatness_zvd";
+        // Keep stock auto shaper recommendation intact; belt-stretch compensation gains show on the Kalico card.
+        if (FLATNESS_SHAPER_IDS.includes(d.kinematics.input_shaper)) {
+          d.kinematics.input_shaper = "auto";
+        }
+        d.kinematics.foc_ff_source = "host_table";
+        d.kinematics.belt_freq_map = true;
+        d.kinematics.smoother_window_belt_periods = "auto";
         d.kinematics.awd_sync_mode =
           d.gantry.drive_mode === "awd" ? "position_equalizer" : "none";
         d.kinematics.awd_equalizer_bw_hz = 2.0;
@@ -1169,7 +1187,32 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
         d.kinematics.toolhead_imu_active_damping = false;
         d.kinematics.mode_space_torque_ff = false;
       },
-      "Loaded Kalico FOC Stack (built features)"
+      "Loaded Kalico Stretch-Comp Stack (FOC + Map + Host Table)"
+    );
+  };
+
+  const handleLoadLowRingingStack = () => {
+    update(
+      (d) => {
+        d.kinematics.drive_type = "foc_servo";
+        if (d.kinematics.servo_vel_bw_hz == null) {
+          d.kinematics.servo_vel_bw_hz = 450;
+        }
+        // Robust double-zero smoother for lower ringing without needing a bed map.
+        d.kinematics.input_shaper = "smooth_flatness_zvd";
+        d.kinematics.foc_ff_source = "host_table";
+        d.kinematics.belt_freq_map = false;
+        d.kinematics.smoother_window_belt_periods = "auto";
+        d.kinematics.awd_sync_mode =
+          d.gantry.drive_mode === "awd" ? "position_equalizer" : "none";
+        d.kinematics.awd_equalizer_bw_hz = 2.0;
+        // Not built in the firmware: left off so the result is what the machine can run.
+        d.kinematics.lpv_workspace_scheduling = false;
+        d.kinematics.pin_rotor_ff = false;
+        d.kinematics.toolhead_imu_active_damping = false;
+        d.kinematics.mode_space_torque_ff = false;
+      },
+      "Loaded Kalico Low-Ringing Stack (FOC + ZVD)"
     );
   };
 
@@ -3391,10 +3434,22 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                           lr.x_beam_insert_mass_g > 0
                         ) {
                           beamParts.push(
-                            `2-Wall Inserts (+${Math.round(lr.x_beam_insert_mass_g)} g)`
+                            `2-Wall Printed Inserts (+${Math.round(lr.x_beam_insert_mass_g)} g)`
                           );
                         } else {
-                          beamParts.push("2-Wall Inserts");
+                          beamParts.push("2-Wall Printed Inserts");
+                        }
+                      } else if (lr.cf_rail_mounting === "metal_inserts") {
+                        if (
+                          lr.x_beam_insert_mass_g != null &&
+                          Number.isFinite(lr.x_beam_insert_mass_g) &&
+                          lr.x_beam_insert_mass_g > 0
+                        ) {
+                          beamParts.push(
+                            `Machined Al Inserts (+${Math.round(lr.x_beam_insert_mass_g)} g)`
+                          );
+                        } else {
+                          beamParts.push("Machined Al Inserts");
                         }
                       } else if (lr.cf_rail_mounting === "single_wall_bare") {
                         beamParts.push("Single-Wall Bare");
@@ -3856,30 +3911,40 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                 </summary>
                 <div className="sub-accordion-body">
                   <div className="hint-line">
-                    Simulation only, not hardware-verified. Features marked Not built do not exist
-                    in the Kalico firmware; their effect is a bounded what-if.
+                    <span
+                      className="beta-pill"
+                      title="Kalico simulation and PrintSim's model only. Not measured on a running machine."
+                    >
+                      Simulated · not hardware-verified
+                    </span>{" "}
+                    Built features exist in Kalico firmware; What-If features are bounded
+                    exploratory toggles not yet built in firmware.
                   </div>
 
-                  {/* One-click Kalico FOC stack bar (built features only) */}
-                  <div className="beta-stack-bar">
-                    {!isFocBetaStackActive ? (
-                      <button
-                        type="button"
-                        className="beta-stack-btn"
-                        onClick={handleLoadFocBetaStack}
-                        title="Sets what the Kalico firmware can run today: FOC Servo, SMOOTH_FLATNESS_ZVD (double zero, robust) and, on AWD, the Position Equalizer at 2.0 Hz. Switches off the features that are not built (LPV scheduling, Pin-Rotor FF, IMU damping, Mode-Space Torque FF)."
-                      >
-                        Load Kalico FOC Stack (built features)
-                      </button>
-                    ) : (
-                      <span
-                        className="beta-pill ok"
-                        style={{ flex: "1 1 auto", justifyContent: "center", padding: "4px 7px" }}
-                        title="FOC Servo, SMOOTH_FLATNESS_ZVD and, on AWD, the Position Equalizer are set; every feature that is not built is off"
-                      >
-                        Kalico FOC Stack Active
-                      </span>
-                    )}
+                  {/* One-click Kalico FOC stack presets (built features only) */}
+                  <div
+                    className="beta-stack-bar"
+                    role="group"
+                    aria-label="Kalico FOC stack presets"
+                  >
+                    <button
+                      type="button"
+                      className={`beta-stack-btn ${isStretchCompStackActive ? "active" : ""}`}
+                      aria-pressed={isStretchCompStackActive}
+                      onClick={handleLoadStretchCompStack}
+                      title="Maximizes usable acceleration with belt-stretch compensation: FOC Servo, Host Table feedforward, Belt-Frequency Map (±3%), Auto stock shaper, and AWD Position Equalizer (2.0 Hz). Turns off all What-If features."
+                    >
+                      {isStretchCompStackActive ? "✓ " : ""}Stretch-Comp (FOC + Map + Host Table)
+                    </button>
+                    <button
+                      type="button"
+                      className={`beta-stack-btn ${isLowRingingStackActive ? "active" : ""}`}
+                      aria-pressed={isLowRingingStackActive}
+                      onClick={handleLoadLowRingingStack}
+                      title="Lower ringing without a bed map: FOC Servo, Host Table feedforward, SMOOTH_FLATNESS_ZVD (double zero, robust), and AWD Position Equalizer (2.0 Hz). Trades ~1/3 accel for ~half the ringing. Turns off all What-If features."
+                    >
+                      {isLowRingingStackActive ? "✓ " : ""}Low-Ringing (FOC + ZVD)
+                    </button>
                     {activeBetaCount > 0 && (
                       <button
                         type="button"
@@ -3887,7 +3952,7 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                         onClick={handleDisableBetaStack}
                         title="Reset Kalico / FOC beta features back to off"
                       >
-                        Disable Beta Stack
+                        Reset Beta
                       </button>
                     )}
                   </div>
@@ -3896,9 +3961,8 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                   {isOpenLoopDrive && (
                     <div className="beta-foc-banner">
                       <div>
-                        Real-time FOC loops (<code>0x65</code>/<code>0x67</code> Pin-Rotor,
-                        Equalizer, IMU Damping, Mode-Space FF) require Closed-Loop Stepper or FOC
-                        Servo drive.
+                        Real-time FOC loops (Host Table FF, AWD Equalizer, and What-If loops)
+                        require Closed-Loop Stepper or FOC Servo drive.
                       </div>
                       <div className="beta-foc-banner-actions">
                         <button
@@ -3922,49 +3986,11 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                     </div>
                   )}
 
-                  {/* 1. LPV 3x3 Bed Resonance Scheduling */}
-                  <div className="beta-control-group">
-                    <label
-                      className={`beta-toggle-row ${currentLpv ? "active" : ""}`}
-                      title="Not built in the Kalico firmware. Would retune the smoother frequency across a 3×3 bed map; mainly matters for single-zero SMOOTH_FLATNESS."
-                    >
-                      <div className="beta-toggle-main">
-                        <span className="beta-toggle-head">
-                          <span>LPV 3×3 Bed Resonance Scheduling</span>
-                          <span className="beta-pill">f(x, y)</span>
-                          <span className="beta-pill warn" title={NOT_BUILT_TITLE}>
-                            Not built
-                          </span>
-                        </span>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={currentLpv}
-                        onChange={(e) => {
-                          const checked = e.target.checked;
-                          update(
-                            (d) => {
-                              d.kinematics.lpv_workspace_scheduling = checked;
-                            },
-                            `LPV 3×3 Scheduling: ${currentLpv ? "On" : "Off"} → ${checked ? "On" : "Off"}`
-                          );
-                        }}
-                      />
-                    </label>
-                    <div className="beta-setting-note">
-                      <span>
-                        <strong>What:</strong> Would schedule <code>smoother_freq(x, y)</code>{" "}
-                        across a 3×3 bed map so a kernel with one exact zero stays tuned in every
-                        corner.
-                      </span>{" "}
-                      <span>
-                        <strong>What-if:</strong> Not in the firmware. PrintSim shrinks the ±12.3%
-                        belt-frequency spread to 15% of itself. That restores single-zero{" "}
-                        <code>SMOOTH_FLATNESS</code> to its tuned score (about <code>ZV</code>{" "}
-                        level). On <code>SMOOTH_FLATNESS_ZVD</code> and{" "}
-                        <code>SMOOTH_FLATNESS_EI</code> it is worth about a quarter more
-                        acceleration, still below <code>MZV</code>.
-                      </span>
+                  {/* Built in Kalico Firmware */}
+                  <div className="sub-block">
+                    <div className="sub-block-title">
+                      <span>Built in Firmware</span>
+                      <span className="sub-block-tag ok">Built</span>
                     </div>
                   </div>
 
@@ -4379,6 +4405,62 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                         <strong>Q = 1.5–2.0</strong> (caps phase lag at <code>-31°</code> to{" "}
                         <code>-44°</code>; avoid <code>&gt; 15 dB</code> or servo phase margin
                         drops when belt frequency shifts across the bed).
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* What-If (Not Built in Firmware) */}
+                  <div className="sub-block">
+                    <div className="sub-block-title">
+                      <span>What-If (Not Built)</span>
+                      <span className="sub-block-tag warn" title={NOT_BUILT_TITLE}>
+                        Not built
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* 1. LPV 3x3 Bed Resonance Scheduling */}
+                  <div className="beta-control-group">
+                    <label
+                      className={`beta-toggle-row ${currentLpv ? "active" : ""}`}
+                      title="Not built in the Kalico firmware. Would retune the smoother frequency across a 3×3 bed map; mainly matters for single-zero SMOOTH_FLATNESS."
+                    >
+                      <div className="beta-toggle-main">
+                        <span className="beta-toggle-head">
+                          <span>LPV 3×3 Bed Resonance Scheduling</span>
+                          <span className="beta-pill">f(x, y)</span>
+                          <span className="beta-pill warn" title={NOT_BUILT_TITLE}>
+                            Not built
+                          </span>
+                        </span>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={currentLpv}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          update(
+                            (d) => {
+                              d.kinematics.lpv_workspace_scheduling = checked;
+                            },
+                            `LPV 3×3 Scheduling: ${currentLpv ? "On" : "Off"} → ${checked ? "On" : "Off"}`
+                          );
+                        }}
+                      />
+                    </label>
+                    <div className="beta-setting-note">
+                      <span>
+                        <strong>What:</strong> Would schedule <code>smoother_freq(x, y)</code>{" "}
+                        across a 3×3 bed map so a kernel with one exact zero stays tuned in every
+                        corner.
+                      </span>{" "}
+                      <span>
+                        <strong>What-if:</strong> Not in the firmware. PrintSim shrinks the ±12.3%
+                        belt-frequency spread to 15% of itself. That restores single-zero{" "}
+                        <code>SMOOTH_FLATNESS</code> to its tuned score (about <code>ZV</code>{" "}
+                        level). On <code>SMOOTH_FLATNESS_ZVD</code> and{" "}
+                        <code>SMOOTH_FLATNESS_EI</code> it is worth about a quarter more
+                        acceleration, still below <code>MZV</code>.
                       </span>
                     </div>
                   </div>

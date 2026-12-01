@@ -194,7 +194,7 @@ def test_non_panel_fastener_springs_feet_and_bed_mount_adjoint_exactness() -> No
 
     # Springs must be registered in member_sensitivities and compliance must still sum to 100%
     assert "toolhead_cog_spring" in sen.member_sensitivities
-    assert "bed_mount_spring" in sen.member_sensitivities
+    assert any(mid.startswith("bed_mount_spring") for mid in sen.member_sensitivities)
     feet_ids = [mid for mid in sen.member_sensitivities if mid.startswith("feet_")]
     assert len(feet_ids) == 4
     assert any(t["id"] == "frame_feet" for t in sen.top_stiffen_targets)

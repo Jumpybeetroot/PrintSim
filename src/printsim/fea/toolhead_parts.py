@@ -1021,11 +1021,37 @@ def _load_superelement_recovery(
     elif cat == "frame_braces":
         mat_id = "aluminum_6061_t6"
 
+    ps_spec = getattr(spec, "print_settings", None)
+    ps_se = None
+    sp_ps_se = None
+    if ps_spec is not None and not ps_spec.is_default_noop:
+        se_id_str = str(getattr(se, "id", "") or "")
+        if cat == "toolheads":
+            ps_se = ps_spec.resolve_for_part(aid, "toolhead_chassis", "toolhead")
+            sp_ps_se = ps_spec.resolve_subpart_overrides("cad_th_") if ps_spec.part_overrides else None
+        elif cat == "gantry_brackets":
+            if se_id_str.startswith("cad_z_joint_"):
+                ps_se = ps_spec.resolve_for_part(aid, "z_gantry_joints", "gantry_brackets", "gantry")
+            elif "xy_joint" in se_id_str or "xy_joint" in aid:
+                ps_se = ps_spec.resolve_for_part(aid, "xy_joints", "gantry_brackets", "gantry")
+            else:
+                ps_se = ps_spec.resolve_for_part(aid, "gantry_brackets", "gantry")
+        elif cat == "frame_braces":
+            ps_se = ps_spec.resolve_for_part(aid, "frame_braces", "braces", "brace")
+        elif cat == "carriages":
+            ps_se = ps_spec.resolve_for_part(aid, "x_carriage", "y_carriage", "carriage")
+
+    extra_kw: dict[str, Any] = {}
+    if ps_se is not None:
+        extra_kw["print_settings"] = ps_se
+    if sp_ps_se is not None:
+        extra_kw["subpart_print_settings"] = sp_ps_se
     loaded = load_superelement(
         cat,
         aid,
         material_id=mat_id,
         chamber_temp_c=chamber_c,
+        **extra_kw,
     )
     loaded_rec = getattr(loaded, "subpart_recovery", None) if loaded is not None else None
     if not _has_field_recovery(loaded_rec):

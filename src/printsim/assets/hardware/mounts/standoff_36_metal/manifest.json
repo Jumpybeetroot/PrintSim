@@ -1,0 +1,30 @@
+{
+  "asset_id": "standoff_36_metal",
+  "category": "mounts",
+  "visual_glb": "visual.glb",
+  "has_superelement": false,
+  "visual_triangles": 7999,
+  "visual_bytes": 284308,
+  "name": "36 mm Metal Hex Standoff Mount",
+  "mass_kg": 0.0082,
+  "standoff_count": 2,
+  "standoff_length_mm": 10.0,
+  "is_metal": true,
+  "ports": {
+    "mount_base": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "board_mount": [
+      0.0,
+      10.0,
+      0.0
+    ],
+    "umbilical_strain_relief": [
+      0.0,
+      21.62,
+      52.67
+    ]
+  }
+}

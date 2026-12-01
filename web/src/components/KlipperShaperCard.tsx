@@ -13,7 +13,15 @@ import { ZvReadinessNote } from "./ZvReadinessNote";
 
 export interface KlipperShaperPsdCardProps {
   graphs: { x: AxisShaperGraph; y: AxisShaperGraph };
-  adxlVsNozzle?: { x: AdxlNozzleAxisDiagnostic; y: AdxlNozzleAxisDiagnostic };
+  adxlVsNozzle?: {
+    x: AdxlNozzleAxisDiagnostic;
+    y: AdxlNozzleAxisDiagnostic;
+    accelerometer_source?: string;
+    board_preset_id?: string;
+    board_mount_type?: string | null;
+    board_resonance_hz?: number | null;
+    pcb_artifact_detected?: boolean;
+  };
   frameDampingRatio?: number;
   extrusionFilling?: GeometryExtrusionFillingData;
   spec?: PrinterSpecData;
@@ -1170,7 +1178,9 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
     Math.min(300, Math.round(spec?.kinematics.max_velocity_mm_s ?? 200))
   );
   const [vfaSpeedMmS, setVfaSpeedMmS] = useState<number>(defaultVfaSpeed);
-  const [showCarriageAdxl, setShowCarriageAdxl] = useState<boolean>(false);
+  const [showCarriageAdxl, setShowCarriageAdxl] = useState<boolean>(
+    Boolean(adxlVsNozzle?.pcb_artifact_detected)
+  );
   const [bandDeltaHz, setBandDeltaHz] = useState<number>(0);
   const [cfgCopied, setCfgCopied] = useState<boolean>(false);
   const [showCfgPreview, setShowCfgPreview] = useState<boolean>(false);
@@ -1273,6 +1283,23 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
   const effDamping =
     frameDampingRatio ?? extrusionFilling?.damping_ratio ?? singleGraph.damping_ratio;
 
+  const activeAdxlSource =
+    adxlVsNozzle?.accelerometer_source ?? spec?.toolhead?.accelerometer_source ?? "auto";
+  const adxlSourceLabel =
+    activeAdxlSource === "probe_carto"
+      ? "Cartographer ADXL"
+      : activeAdxlSource === "probe_beacon"
+        ? "Beacon Accel"
+        : activeAdxlSource === "toolhead_board"
+          ? "Toolhead Board ADXL"
+          : activeAdxlSource === "nozzle"
+            ? "Nozzle ADXL"
+            : activeAdxlSource === "bed"
+              ? "Bed ADXL"
+              : "Carriage ADXL";
+  const hasNozzleCleanOverlay = Boolean(axisDiag?.nozzle_raw_psd?.length);
+  const overlayPsdLabel = hasNozzleCleanOverlay ? "Nozzle-Tip PSD" : adxlSourceLabel;
+
   const singleSvgData = useMemo(
     () =>
       axis === "both"
@@ -1280,9 +1307,11 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
         : computePsdSvgData(singleGraph, activeCandidate, 178, {
             ghost: currentGhost,
             carriageRawPsd:
-              showCarriageAdxl && axisDiag?.carriage_raw_psd?.length
-                ? axisDiag.carriage_raw_psd
-                : null,
+              showCarriageAdxl && hasNozzleCleanOverlay
+                ? axisDiag!.nozzle_raw_psd!
+                : showCarriageAdxl && axisDiag?.carriage_raw_psd?.length
+                  ? axisDiag.carriage_raw_psd
+                  : null,
             vfaMarkers: showVfaOverlay ? vfaInfo.markers : undefined,
           }),
     [
@@ -1291,6 +1320,7 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
       activeCandidate,
       currentGhost,
       showCarriageAdxl,
+      hasNozzleCleanOverlay,
       axisDiag,
       showVfaOverlay,
       vfaInfo.markers,
@@ -1594,9 +1624,13 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
                       className={`chip-btn ${showCarriageAdxl ? "active" : ""}`}
                       aria-pressed={showCarriageAdxl}
                       onClick={() => setShowCarriageAdxl((v) => !v)}
-                      title="Overlay dashed Carriage ADXL345 PSD against true Nozzle-Tip PSD"
+                      title={
+                        hasNozzleCleanOverlay
+                          ? "Overlay true Nozzle-Tip PSD against the ADXL Sensor PSD (strips PCB standoff artifact)"
+                          : "Overlay dashed Carriage ADXL345 PSD against true Nozzle-Tip PSD"
+                      }
                     >
-                      Carriage ADXL
+                      {hasNozzleCleanOverlay ? "Sensor vs Nozzle" : "Carriage ADXL"}
                     </button>
                   )}
                 </>
@@ -1661,7 +1695,7 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
                 )}
                 {showCarriageAdxl && axisDiag && (
                   <span className="psd-legend-item">
-                    <span className="psd-swatch carriage" /> Carriage ADXL
+                    <span className="psd-swatch carriage" /> {overlayPsdLabel}
                   </span>
                 )}
               </div>
@@ -1679,7 +1713,7 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
               className={`psd-adxl-diag ${axisDiag.has_significant_divergence ? "warn" : ""}`}
             >
               <div className="psd-adxl-diag-head">
-                <span>Carriage ADXL vs. Nozzle Tip</span>
+                <span>{adxlSourceLabel} vs. Nozzle Tip</span>
                 <span
                   className={`badge-pill ${axisDiag.has_significant_divergence ? "warn" : "ok"}`}
                 >
@@ -1689,7 +1723,7 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
               </div>
               <div className="psd-adxl-diag-grid">
                 <div className="psd-adxl-diag-col">
-                  <span className="psd-adxl-diag-lbl">Carriage ADXL</span>
+                  <span className="psd-adxl-diag-lbl">{adxlSourceLabel}</span>
                   <strong>
                     {shaperDisplayName(axisDiag.carriage_recommended_shaper)} @{" "}
                     {axisDiag.carriage_recommended_freq_hz.toFixed(1)} Hz

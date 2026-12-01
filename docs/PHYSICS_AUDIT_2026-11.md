@@ -129,6 +129,7 @@ brackets, and what the composite score and Pareto objectives actually measure.
 | B-27 | Med | modal / belts | Usable acceleration scored on corners only: no fine-detail check, no second-mode share at the nozzle, no heat check of a belt tensioned cold (**Fixed 2026-11-30**) | REPRODUCED |
 | B-28 | Med | modal / FOC | Workspace frequency map hopped between modes on FOC AWD: Y up to ±22 %, maps left/right asymmetric (**Fixed 2026-11-30**; the spread it left was the servo model's, B-29) | REPRODUCED |
 | B-29 | High | FOC / mechatronics | FOC servo a fixed impedance at a 120 Hz velocity loop over-damped the belt mode (ζ 0.40 against Kalico's 0.13) and tripled the FOC AWD bed spread; notch could not cost damping (M8) (**Fixed 2026-11-30**) | REPRODUCED |
+| B-30 | Med | modal / Kalico | `kalico_usable_accel` anchored to the user-selected shaper (shrinking/double-penalizing `smooth_flatness*` + `internal` FF); `inverse_model_freq_spread_for_spec` ignored built `belt_freq_map` (**Fixed 2026-12-01**) | REPRODUCED |
 | C-01 | High | scoring | "Deflection under acceleration" is mostly gravity sag | REPRODUCED |
 | C-02 | High | scoring | Composite score rises when the machine is derated | REPRODUCED |
 | C-03 | Med | bed | Flatness and sag include rigid tilt and mount settlement | REVIEWER-RUN |
@@ -1221,6 +1222,17 @@ brackets, and what the composite score and Pareto objectives actually measure.
   the velocity-measurement filter (the driver's 3x `velocity_bandwidth` LPF) is not modelled; the
   default position bandwidth (25 Hz) is Kalico's simulator's, not the driver's 100 Hz, which lowers the
   Monolith AWD Y damping to 0.07. Nothing is measured on a FOC machine.
+
+### B-30 — `kalico_usable_accel` anchoring bug & `belt_freq_map` ignored in stock shaper path (**Fixed 2026-12-01**)
+- **Where:** `src/printsim/fea/kalico_usable_accel.py` (`axis_usable_accel`), `src/printsim/fea/modal.py` (`inverse_model_freq_spread_for_spec`), `src/printsim/engine/evaluator.py` (`_kalico_feature_diagnostics`).
+- **Problem:**
+  1. `axis_usable_accel` set `stock = float(rec.max_accel_mm_s2)` from whatever `input_shaper` the user selected. Selecting `smooth_flatness` (derated to ~10k) shrunk the entire `kalico_usable_accel` curve by ~3x; selecting `smooth_flatness_zvd` (20.6k, 0.66x) with `foc_ff_source: internal` (0.80x) double-penalized Y to 16,480 mm/s² instead of 0.80x of stock `MZV` (29,800 -> 23,840).
+  2. `inverse_model_freq_spread_for_spec` only reduced `smooth_flatness`'s ±12.3% spread for unbuilt `lpv_workspace_scheduling`, ignoring built `belt_freq_map` (`belt_freq_map_residual_spread_pct`, default ±3.0%).
+- **Fix (2026-12-01):**
+  - `_resolve_stock_baseline` anchors `kalico_usable_accel` to the true stock auto baseline (`refit_axis_shapers(..., shaper_choice="auto")` when `shaper_choice != "auto"`, or fitted `KALICO_SMOOTH_MZV` for synthetic graphs), reporting `stock_shaper`/`stock_max_accel_mm_s2` distinct from `selected_shaper`/`selected_max_accel_mm_s2`.
+  - `inverse_model_freq_spread_for_spec` honors built `belt_freq_map` for `SMOOTH_FLATNESS` (fixed-kernel `SMOOTH_FLATNESS_ZVD` and `SMOOTH_FLATNESS_EI` remain fixed unless unbuilt `lpv_workspace_scheduling` is on), and `_kalico_feature_diagnostics` recommends built `belt_freq_map` first.
+  - Added per-axis `gain_ladder`, `potential_accel_mm_s2`, `potential_gain`, `potential_unlocked`, plain-English `limiting_reason` and `next_unlock` (all tagged `simulated, not hardware-verified`), surfaced through `usable_accel_summary`, CLI `evaluate`/`diagnose`/`compare`, MCP, and WASM.
+  - Verified by `tests/test_kalico_usable_accel.py`, `tests/test_kalico_recalibration.py`, and `tests/test_wasm_dispatch.py`.
 
 ### C-01 — "Deflection under acceleration" is mostly static gravity sag
 - **Where:** `src/printsim/engine/evaluator.py:154`

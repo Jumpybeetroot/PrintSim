@@ -42,11 +42,11 @@ def test_a01_y_inertial_load_includes_hotend_mass() -> None:
         # the beam's twist under Y acceleration now lifts the nozzle 53 % further
         # 10.00 since the StealthBurner is an explicit bolted assembly (was 8.59 with the fused body):
         # the stiffer toolhead pitches less, so less of the gantry's Y lag is cancelled at the nozzle
-        ("corexy_voron_style.yaml", 10.00, False),  # CAD StealthBurner CW2 + 3D CAD Voron Stock ABS XY-joint CMS + Huth/VDI bolted seams + HIWIN Table 3.77 MGN carriage bearings + hotend mass
-        # 35.66 since the chain is rooted at the top-mounted MGN9H block, 16 mm above the tube axis: the
-        # nozzle hangs 70 mm below its carriage, not 54 mm (was 25.01 with the carriage modelled on the axis;
-        # 27.09 before the HIWIN Table 3.77 MGN carriage recalibration)
-        ("vzbot_330_awd.yaml", 35.66, True),  # Official VzBot: CAD CNC Vz-Printhead CMS (+13.4 mm CoG T-branch, -54.2 mm nozzle) on top MGN9H / 20x20x1 CF tube + CAD VzBot CNC XY-joint & corner-mount CMS + raceway-pivot inner MGN12H Y carriages + 6 mm belts at 20k accel
+        # 11.49 on stock unbraced Voron 2.4 (was 10.00 with 16 exterior CNC corner gussets)
+        ("corexy_voron_style.yaml", 11.49, False),  # CAD StealthBurner CW2 + 3D CAD Voron Stock ABS XY-joint CMS + Huth/VDI bolted seams + HIWIN Table 3.77 MGN carriage bearings + hotend mass
+        # 39.40 with refined bare hollow-CF-tube XY-joint bolted-seam compliance (was 35.66 before
+        # distinguishing bare thin-wall CF clamp vs inserts; 25.01 with carriage on axis)
+        ("vzbot_330_awd.yaml", 39.40, True),  # Official VzBot: CAD CNC Vz-Printhead CMS (+13.4 mm CoG T-branch, -54.2 mm nozzle) on top MGN9H / 20x20x1 CF tube + CAD VzBot CNC XY-joint & corner-mount CMS + raceway-pivot inner MGN12H Y carriages + 6 mm belts at 20k accel
     ):
         spec = PrinterSpec.from_yaml(EXAMPLES_DIR / yaml_name)
         asm = build_assembly(spec)

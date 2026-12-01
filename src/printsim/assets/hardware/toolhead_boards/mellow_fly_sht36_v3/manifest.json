@@ -1,0 +1,133 @@
+{
+  "asset_id": "mellow_fly_sht36_v3",
+  "category": "toolhead_boards",
+  "visual_glb": "visual.glb",
+  "has_superelement": false,
+  "visual_triangles": 2972,
+  "visual_bytes": 116632,
+  "name": "Mellow Fly SHT36 V3 CAN Toolboard (NEMA14 36mm)",
+  "printdb_id": "components/boards/mellow-fly-sht36-v3",
+  "toolhead_board_catalog_id": "fly_sht36_v3",
+  "mass_kg": 0.0125,
+  "com_mm": [
+    0.0,
+    3.1,
+    0.5
+  ],
+  "port0_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "port1_mm": [
+    7.5,
+    2.05,
+    6.0
+  ],
+  "ports": {
+    "mount": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "adxl_sensor": [
+      7.5,
+      2.05,
+      6.0
+    ],
+    "umbilical_exit": [
+      0.0,
+      5.35,
+      17.8
+    ]
+  },
+  "connectors": [
+    {
+      "name": "xt30_can_24v",
+      "type": "XT30(2+2)",
+      "pos_mm": [
+        0.0,
+        5.35,
+        14.5
+      ]
+    },
+    {
+      "name": "usb_c_boot",
+      "type": "USB-C",
+      "pos_mm": [
+        -13.5,
+        3.2,
+        8.5
+      ]
+    },
+    {
+      "name": "heater",
+      "type": "2-pin terminal",
+      "pos_mm": [
+        0.0,
+        5.35,
+        -13.5
+      ]
+    },
+    {
+      "name": "thermistor",
+      "type": "JST-XH",
+      "pos_mm": [
+        11.5,
+        4.35,
+        0.0
+      ]
+    },
+    {
+      "name": "fan0",
+      "type": "JST-XH",
+      "pos_mm": [
+        -11.0,
+        4.35,
+        -7.5
+      ]
+    },
+    {
+      "name": "fan1",
+      "type": "JST-XH",
+      "pos_mm": [
+        11.0,
+        4.35,
+        -7.5
+      ]
+    },
+    {
+      "name": "probe",
+      "type": "JST-XH",
+      "pos_mm": [
+        11.0,
+        4.35,
+        9.5
+      ]
+    }
+  ],
+  "mounting_holes_mm": [
+    [
+      -21.92,
+      0.0,
+      0.0
+    ],
+    [
+      21.92,
+      0.0,
+      0.0
+    ]
+  ],
+  "mount_pattern": "NEMA14-36mm (43.84 mm 2x M3)",
+  "dimensions_mm": {
+    "width_x": 51.27,
+    "depth_y": 9.1,
+    "height_z": 36.26
+  },
+  "mcu": "RP2040",
+  "bus": "can",
+  "onboard_driver": "TMC2209",
+  "onboard_accel": "LIS2DW",
+  "source": "Parametric build123d model from Mellow FLY-SHT36 V3 official dimensions (51.27 x 36.26 mm, 43.84 mm pitch)",
+  "source_url": "https://mellow.klipper.cn/en/docs/ProductDoc/ToolBoard/fly-sht36/sht36_v3"
+}

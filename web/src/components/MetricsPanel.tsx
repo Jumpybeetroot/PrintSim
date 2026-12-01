@@ -5,8 +5,16 @@ import { BeltSimPanel } from "./BeltSimPanel";
 import { BeltPlaybackStore } from "../viewport/beltPlayback";
 import { AdjointSensitivityContent, CncMetrologyContent } from "./CncMetrologyPanel";
 import { FlexIsolationTarget } from "../viewport/flexIsolation";
+import {
+  MotionAmpViewLevel,
+  computeAxisWeightCutGain,
+} from "../viewport/motionAmplification";
 import { KlipperShaperPsdCard } from "./KlipperShaperCard";
+import { ShakeTuneDiagnosticsCard } from "./ShakeTuneDiagnosticsCard";
 import { KalicoUsableAccelCard } from "./KalicoUsableAccelCard";
+import { ErrorSourcesTrailCard } from "./ErrorSourcesTrailCard";
+import { PrintSettingsRecommenderCard } from "./PrintSettingsRecommenderCard";
+import { DEFAULT_PRINT_SETTINGS, resolvePrintSettings } from "./PrintSettingsSection";
 import { prettifyDiagnostic, splitBomName } from "../utils/displayText";
 import { shaperDisplayName } from "../constants/printerLabels";
 import {
@@ -21,6 +29,7 @@ import {
   LimitingModalSummaryData,
   ModeShapeData,
   OverallLimitingCauseItem,
+  PartPrintOverrideSpec,
   PrinterBOMResponse,
   PrinterSpecData,
   ShaperData,
@@ -84,6 +93,8 @@ interface Props {
   beltSimError?: string | null;
   onRunBeltSim?: (choice: BeltSimScenarioChoice, spec: PrinterSpecData) => void;
   beltPlayback?: BeltPlaybackStore;
+  /** Unified Studio detail level (Simple / Advanced / Engineer), shared with the 3D viewport. */
+  detailLevel?: MotionAmpViewLevel;
 }
 
 function formatBackendLabel(backend: string): string {
@@ -2604,11 +2615,22 @@ export const MetricsPanel: React.FC<Props> = ({
   beltSimError = null,
   onRunBeltSim,
   beltPlayback,
+  detailLevel = "simple",
 }) => {
   const [rightTab, setRightTab] = useState<"overview" | "shaper" | "deep" | "bom">("overview");
+  const [weightCutG, setWeightCutG] = useState<number>(10);
   const [bomCategoryFilter, setBomCategoryFilter] = useState<string>("all");
+
+  useEffect(() => {
+    if (detailLevel === "simple" && (rightTab === "shaper" || rightTab === "deep")) {
+      setRightTab("overview");
+    } else if (detailLevel === "advanced" && rightTab === "deep") {
+      setRightTab("overview");
+    }
+  }, [detailLevel, rightTab]);
   const [sectionOpen, setSectionOpen] = useState<Record<string, boolean>>({
     fea_thermal_struct: true,
+    print_settings_rec: true,
   });
   const [showInfoNotes, setShowInfoNotes] = useState<boolean>(false);
 
@@ -2957,6 +2979,16 @@ export const MetricsPanel: React.FC<Props> = ({
     (vp.belt_slip_segments ?? 0);
 
   const changedImpactMetrics = impactMetrics.filter((m) => m.status !== "same");
+  const impactByKey = Object.fromEntries(impactMetrics.map((m) => [m.key, m])) as Partial<
+    Record<string, ImpactMetricRow>
+  >;
+  const kpiDeltaClass = (...keys: string[]): string => {
+    const statuses = keys.map((k) => impactByKey[k]?.status).filter(Boolean);
+    if (statuses.includes("worse") && !statuses.includes("better")) return " kpi-worse";
+    if (statuses.includes("better") && !statuses.includes("worse")) return " kpi-better";
+    if (statuses.includes("worse")) return " kpi-worse";
+    return "";
+  };
 
   const classifiedDiags = sim.diagnostics.map((d) => {
     const lower = d.toLowerCase();
@@ -2999,12 +3031,64 @@ export const MetricsPanel: React.FC<Props> = ({
   const hasWeightGains = Boolean(
     sim.weight_shaper_gains && sim.weight_shaper_gains.items.length > 0
   );
+  const printSettingsRecs = sim.print_settings_recommendations ?? null;
+  const hasPrintSettingsRecs = Boolean(
+    printSettingsRecs && printSettingsRecs.parts.length > 0
+  );
 
-  const visibleDeepKeys: string[] = ["fea_thermal_struct", "modes_kinematics"];
+  const visibleDeepKeys: string[] = ["fea_thermal_struct"];
+  if (hasPrintSettingsRecs) visibleDeepKeys.push("print_settings_rec");
+  visibleDeepKeys.push("modes_kinematics");
   if (hasWeightGains) visibleDeepKeys.push("weight_potential");
   if (hasMetrologyData) visibleDeepKeys.push("metrology_frf");
   if (hasSensitivityData) visibleDeepKeys.push("sensitivity");
   visibleDeepKeys.push("thermal_print");
+
+  const handleApplyPartOverride = (
+    partId: string,
+    override: PartPrintOverrideSpec,
+    partLabel: string
+  ) => {
+    if (!onApplyFittedSpec) return;
+    const next: PrinterSpecData = structuredClone(sim.spec);
+    const prevPs = resolvePrintSettings(next);
+    next.print_settings = {
+      ...prevPs,
+      part_overrides: {
+        ...(prevPs.part_overrides ?? {}),
+        [partId]: override,
+      },
+    };
+    onApplyFittedSpec(next, `Print settings: ${partLabel}`);
+  };
+
+  const handleApplyAllRecommended = () => {
+    if (!onApplyFittedSpec || !printSettingsRecs) return;
+    const next: PrinterSpecData = structuredClone(sim.spec);
+    const prevPs = resolvePrintSettings(next);
+    next.print_settings = {
+      ...prevPs,
+      part_overrides: { ...(printSettingsRecs.recommended_overrides ?? {}) },
+    };
+    onApplyFittedSpec(next, "Apply all recommended print settings");
+  };
+
+  const handleResetPrintSettings = () => {
+    if (!onApplyFittedSpec) return;
+    const next: PrinterSpecData = structuredClone(sim.spec);
+    next.print_settings = {
+      ...DEFAULT_PRINT_SETTINGS,
+      part_overrides: {},
+    };
+    onApplyFittedSpec(next, "Reset print settings to asset default");
+  };
+
+  const printSettingsRecBadge =
+    printSettingsRecs && hasPrintSettingsRecs
+      ? `${printSettingsRecs.summary.changed_part_count}/${printSettingsRecs.summary.printed_part_count} tunable · ΔX ${
+          printSettingsRecs.summary.predicted_delta_freq_x_hz >= 0 ? "+" : ""
+        }${printSettingsRecs.summary.predicted_delta_freq_x_hz.toFixed(1)} Hz`
+      : undefined;
 
   const allExpanded =
     visibleDeepKeys.length > 0 && visibleDeepKeys.every((k) => Boolean(sectionOpen[k]));
@@ -3065,30 +3149,34 @@ export const MetricsPanel: React.FC<Props> = ({
         >
           Overview
         </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={rightTab === "shaper"}
-          tabIndex={rightTab === "shaper" ? 0 : -1}
-          className={`tab-btn ${rightTab === "shaper" ? "active" : ""}`}
-          style={{ whiteSpace: "nowrap", padding: "9px 4px" }}
-          onClick={() => setRightTab("shaper")}
-          title="Klipper Input Shaper PSD Graphs, ADXL345 Overlay, Modal Modes & Belt Drive Simulation"
-        >
-          Shaper
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={rightTab === "deep"}
-          tabIndex={rightTab === "deep" ? 0 : -1}
-          className={`tab-btn ${rightTab === "deep" ? "active" : ""}`}
-          style={{ whiteSpace: "nowrap", padding: "9px 4px" }}
-          onClick={() => setRightTab("deep")}
-          title="Static FEA, Thermal-Structural, Kinematics, Metrology, Sensitivity & Thermal"
-        >
-          Deep
-        </button>
+        {detailLevel !== "simple" && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={rightTab === "shaper"}
+            tabIndex={rightTab === "shaper" ? 0 : -1}
+            className={`tab-btn ${rightTab === "shaper" ? "active" : ""}`}
+            style={{ whiteSpace: "nowrap", padding: "9px 4px" }}
+            onClick={() => setRightTab("shaper")}
+            title="Klipper Input Shaper PSD Graphs, ADXL345 Overlay, Modal Modes & Belt Drive Simulation"
+          >
+            Shaper
+          </button>
+        )}
+        {detailLevel === "engineer" && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={rightTab === "deep"}
+            tabIndex={rightTab === "deep" ? 0 : -1}
+            className={`tab-btn ${rightTab === "deep" ? "active" : ""}`}
+            style={{ whiteSpace: "nowrap", padding: "9px 4px" }}
+            onClick={() => setRightTab("deep")}
+            title="Static FEA, Thermal-Structural, Kinematics, Metrology, Sensitivity & Thermal"
+          >
+            Deep
+          </button>
+        )}
         <button
           type="button"
           role="tab"
@@ -3148,20 +3236,20 @@ export const MetricsPanel: React.FC<Props> = ({
         {rightTab === "overview" && (
           <>
 
-            {/* Live Impact Card (changed metrics only) OR Compact Baseline Tip */}
-            {hasComparison && compareSim ? (
-              <div className="section-card impact-card">
+            {/* Tier 1: Unified Overview & Change Impact Card (Controls + Composite Score + Subsystem Bars + 6 Headline KPIs) */}
+            <div
+              className={`section-card overview-card ${hasComparison && compareSim ? "impact-card" : ""}`}
+            >
+              {hasComparison && compareSim ? (
                 <div className="impact-header">
                   <div className="impact-title-row">
-                    <span className="section-title" style={{ margin: 0 }}>
-                      Change Impact
-                    </span>
+                    <span className="section-title impact-title">Change Impact</span>
                     <div className="impact-actions">
                       <div className="impact-seg">
                         <button
                           type="button"
                           className={`impact-seg-btn ${compareMode === "last" ? "active" : ""}`}
- aria-pressed={compareMode === "last"}
+                          aria-pressed={compareMode === "last"}
                           onClick={() => onCompareModeChange("last")}
                           title="Compare against the design right before your last edit"
                         >
@@ -3170,7 +3258,7 @@ export const MetricsPanel: React.FC<Props> = ({
                         <button
                           type="button"
                           className={`impact-seg-btn ${compareMode === "baseline" ? "active" : ""}`}
- aria-pressed={compareMode === "baseline"}
+                          aria-pressed={compareMode === "baseline"}
                           onClick={() => onCompareModeChange("baseline")}
                           title={`Compare cumulative gains against ${baselineLabel}`}
                         >
@@ -3212,101 +3300,79 @@ export const MetricsPanel: React.FC<Props> = ({
                   {compareMode === "baseline" && lastChangeSummary && (
                     <div className="impact-sub-note">Latest edit: {lastChangeSummary}</div>
                   )}
-                </div>
-
-                <div className="impact-summary">{impactSummaryText}</div>
-
-                {changedImpactMetrics.length > 0 ? (
-                  <div className="impact-grid">
-                    {changedImpactMetrics.map((m) => (
-                      <div key={m.key} className={`impact-tile ${m.status}`}>
-                        <div className="impact-tile-top">
-                          <span className="impact-tile-label">
-                            <span className={`impact-dot ${m.status}`} />
-                            {m.label}
-                          </span>
-                          <span className={`impact-badge ${m.status}`}>{m.deltaText}</span>
-                        </div>
-                        <div className="impact-tile-sub">
-                          {m.oldText} → <strong>{m.newText}</strong>
-                        </div>
-                      </div>
-                    ))}
+                  <div className="impact-summary">
+                    {changedImpactMetrics.length > 0 ? impactSummaryText : "No measurable delta."}
                   </div>
-                ) : (
-                  <div style={{ fontSize: 11, color: "var(--muted)" }}>No measurable delta</div>
-                )}
-              </div>
-            ) : (
-              <div className="welcome-tip-card">
+                </div>
+              ) : (
                 <div className="welcome-tip-text">
                   Loaded <strong>{baselineLabel}</strong> — edit <strong>Design Controls</strong> to see live stiffness, ringing, flow &amp; cost impact.
                 </div>
-              </div>
-            )}
+              )}
 
-            {/* Tier 1: Unified Overview Card (Composite Score + Subsystem Bars + 6 Headline KPIs) */}
-            <div className="section-card" style={{ gap: 10 }}>
               <div className="score-hero">
                 <div>
-                  <div style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", fontWeight: 600 }}>
-                    Composite Engineering Score
-                  </div>
-                  <div style={{ fontSize: 13, fontWeight: 500, marginTop: 2 }}>{sim.printer_name}</div>
+                  <div className="score-hero-eyebrow">Composite Engineering Score</div>
+                  <div className="score-hero-name">{sim.printer_name}</div>
                 </div>
-                <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 3 }}>
+                <div className="score-hero-right">
                   <div className="score-number" style={{ color: scoreColor(scores.composite) }}>
                     {scores.composite.toFixed(1)}
                   </div>
-                  {compareSim && (
-                    <InlineDeltaBadge
-                      oldVal={compareSim.scores.composite}
-                      newVal={scores.composite}
-                      higherIsBetter={true}
-                      formatDelta={(d) => `${d > 0 ? "+" : ""}${d.toFixed(1)}`}
-                    />
+                  {compareSim && impactByKey.score && impactByKey.score.status !== "same" && (
+                    <div className="score-delta-row">
+                      <span className="score-prev">{compareSim.scores.composite.toFixed(1)} →</span>
+                      <InlineDeltaBadge
+                        oldVal={compareSim.scores.composite}
+                        newVal={scores.composite}
+                        higherIsBetter={true}
+                        formatDelta={(d) => `${d > 0 ? "+" : ""}${d.toFixed(1)}`}
+                      />
+                    </div>
                   )}
                 </div>
               </div>
 
-              <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-                {(
-                  [
-                    ["Structural (FEA)", scores.structural, compareSim?.scores.structural],
-                    ["Dynamics & Shaper", scores.dynamics, compareSim?.scores.dynamics],
-                    ["Hotend Thermal", scores.thermal, compareSim?.scores.thermal],
-                    ["Virtual Print Quality", scores.print_quality, compareSim?.scores.print_quality],
-                    ["Mass & Packaging", scores.efficiency, compareSim?.scores.efficiency],
-                  ] as Array<[string, number, number | undefined]>
-                ).map(([label, val, oldVal]) => (
-                  <div className="bar-row" key={label}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11 }}>
-                      <span style={{ color: "var(--muted)" }}>{label}</span>
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                        {oldVal !== undefined && (
-                          <InlineDeltaBadge
-                            oldVal={oldVal}
-                            newVal={val}
-                            higherIsBetter={true}
-                            formatDelta={(d) => `${d > 0 ? "+" : ""}${d.toFixed(1)}`}
-                          />
-                        )}
-                        <strong>{val.toFixed(1)}</strong>
-                      </span>
+              {detailLevel !== "simple" && (
+                <div className="subsystem-bars">
+                  {(
+                    [
+                      ["Structural (FEA)", scores.structural, compareSim?.scores.structural],
+                      ["Dynamics & Shaper", scores.dynamics, compareSim?.scores.dynamics],
+                      ["Hotend Thermal", scores.thermal, compareSim?.scores.thermal],
+                      ["Virtual Print Quality", scores.print_quality, compareSim?.scores.print_quality],
+                      ["Mass & Packaging", scores.efficiency, compareSim?.scores.efficiency],
+                    ] as Array<[string, number, number | undefined]>
+                  ).map(([label, val, oldVal]) => (
+                    <div className="bar-row" key={label}>
+                      <div className="bar-row-head">
+                        <span className="bar-row-label">{label}</span>
+                        <span className="bar-row-val">
+                          {oldVal !== undefined && (
+                            <InlineDeltaBadge
+                              oldVal={oldVal}
+                              newVal={val}
+                              higherIsBetter={true}
+                              formatDelta={(d) => `${d > 0 ? "+" : ""}${d.toFixed(1)}`}
+                            />
+                          )}
+                          <strong>{val.toFixed(1)}</strong>
+                        </span>
+                      </div>
+                      <div className="bar-track">
+                        <div className="bar-fill" style={{ width: `${val}%`, background: scoreColor(val) }} />
+                      </div>
                     </div>
-                    <div className="bar-track">
-                      <div className="bar-fill" style={{ width: `${val}%`, background: scoreColor(val) }} />
-                    </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
 
               <div className="kpi-grid headline-kpi-grid">
                 <div
-                  className="kpi-box"
+                  className={`kpi-box${kpiDeltaClass("accel")}`}
                   title={
                     ml
-                      ? `Achievable Max Accel = min(Shaper ${Math.round(ml.shaper_max_accel_mm_s2).toLocaleString()}, Motor ${Math.round(ml.motor_max_accel_mm_s2).toLocaleString()}, Belt ${Math.round(ml.belt_max_accel_mm_s2).toLocaleString()}) mm/s²\n${limAxis} Shaper: ${limShaperName} @ ${Math.round(limEffHz)} Hz${ml.shaper_l1_accel_factor > 1.01 ? ` (L1 spike factor ${ml.shaper_l1_accel_factor.toFixed(2)}×)` : ""}`
+                      ? `Achievable Max Accel = min(Shaper ${Math.round(ml.shaper_max_accel_mm_s2).toLocaleString()}, Motor ${Math.round(ml.motor_max_accel_mm_s2).toLocaleString()}, Belt ${Math.round(ml.belt_max_accel_mm_s2).toLocaleString()}) mm/s²${cmpAchievableAccel != null && impactByKey.accel?.status !== "same" ? `\nPrevious: ${Math.round(cmpAchievableAccel).toLocaleString()} → ${Math.round(achievableAccel).toLocaleString()} mm/s²` : ""}\n${limAxis} Shaper: ${limShaperName} @ ${Math.round(limEffHz)} Hz${ml.shaper_l1_accel_factor > 1.01 ? ` (L1 spike factor ${ml.shaper_l1_accel_factor.toFixed(2)}×)` : ""}${ml.kalico_stretch_applied ? `\n${ml.kalico_stretch_disclaimer ?? "Includes simulated Kalico belt-stretch compensation (not hardware-verified)."}${ml.stock_achievable_max_accel_mm_s2 != null ? ` Stock achievable: ${Math.round(ml.stock_achievable_max_accel_mm_s2).toLocaleString()} mm/s².` : ""}` : ""}`
                       : `Safe Max Accel (${limAxis}: ${limShaperName} @ ${Math.round(limEffHz)} Hz)`
                   }
                 >
@@ -3343,19 +3409,36 @@ export const MetricsPanel: React.FC<Props> = ({
                     )}
                   </div>
                   {ml ? (
-                    <div className="kpi-tri-split">
-                      <span className={accelLimFactor === "shaper" ? "lim shaper" : ""}>
-                        Shaper {formatCompactAccel(ml.shaper_max_accel_mm_s2)}
-                      </span>
-                      <span className="kpi-tri-dot">·</span>
-                      <span className={accelLimFactor === "motor" ? "lim motor" : ""}>
-                        Motor {formatCompactAccel(ml.motor_max_accel_mm_s2)}
-                      </span>
-                      <span className="kpi-tri-dot">·</span>
-                      <span className={accelLimFactor === "belt" ? "lim belt" : ""}>
-                        Belt {formatCompactAccel(ml.belt_max_accel_mm_s2)}
-                      </span>
-                    </div>
+                    <>
+                      <div className="kpi-tri-split">
+                        <span className={accelLimFactor === "shaper" ? "lim shaper" : ""}>
+                          {ml.kalico_stretch_applied ? "Kalico" : "Shaper"}{" "}
+                          {formatCompactAccel(ml.shaper_max_accel_mm_s2)}
+                        </span>
+                        <span className="kpi-tri-dot">·</span>
+                        <span className={accelLimFactor === "motor" ? "lim motor" : ""}>
+                          Motor {formatCompactAccel(ml.motor_max_accel_mm_s2)}
+                        </span>
+                        <span className="kpi-tri-dot">·</span>
+                        <span className={accelLimFactor === "belt" ? "lim belt" : ""}>
+                          Belt {formatCompactAccel(ml.belt_max_accel_mm_s2)}
+                        </span>
+                      </div>
+                      {ml.kalico_stretch_applied && (
+                        <div
+                          className="kalico-accel-disclaimer"
+                          title={
+                            ml.kalico_stretch_disclaimer ??
+                            "Includes simulated Kalico belt-stretch compensation (not hardware-verified)."
+                          }
+                        >
+                          Kalico sim (not HW-verified)
+                          {ml.stock_achievable_max_accel_mm_s2 != null
+                            ? ` · stock ${formatCompactAccel(ml.stock_achievable_max_accel_mm_s2)}`
+                            : ""}
+                        </div>
+                      )}
+                    </>
                   ) : (
                     <span className="kpi-sub">
                       {limAxis}: {limShaperName} @ {Math.round(limEffHz)} Hz
@@ -3363,29 +3446,23 @@ export const MetricsPanel: React.FC<Props> = ({
                   )}
                   <button
                     type="button"
+                    className="kpi-link-btn"
                     onClick={() => setRightTab("shaper")}
-                    style={{
-                      marginTop: 2,
-                      padding: 0,
-                      border: "none",
-                      background: "transparent",
-                      color: "var(--accent)",
-                      fontSize: 11,
-                      fontWeight: 600,
-                      textAlign: "left",
-                      cursor: "pointer",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: 3,
-                    }}
                     title="Open Klipper Input Shaper PSD graphs, ADXL345 overlay & modal modes"
                   >
                     View Klipper PSD →
                   </button>
                 </div>
 
-                <div className="kpi-box">
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 4 }}>
+                <div
+                  className={`kpi-box${kpiDeltaClass("freq")}`}
+                  title={
+                    compareSim && impactByKey.freq?.status !== "same"
+                      ? `Fundamental resonance (f₁): ${compareSim.modal_fea.fundamental_freq_hz.toFixed(1)} Hz → ${mod.fundamental_freq_hz.toFixed(1)} Hz (X ${xEffStr} / Y ${yEffStr} Hz)`
+                      : `Fundamental resonance (f₁): ${mod.fundamental_freq_hz.toFixed(1)} Hz (X ${xEffStr} / Y ${yEffStr} Hz)`
+                  }
+                >
+                  <div className="kpi-head-row">
                     <span className="kpi-label">Resonance (f₁)</span>
                     {compareSim && (
                       <InlineDeltaBadge
@@ -3404,10 +3481,10 @@ export const MetricsPanel: React.FC<Props> = ({
                 </div>
 
                 <div
-                  className="kpi-box"
-                  title={`Dynamic inertial nozzle flex: ${curInertialFlex.toFixed(1)} µm (X ${fea.accel_deflection_x_um.toFixed(1)} / Y ${fea.accel_deflection_y_um.toFixed(1)} µm) · Static gravity sag: ${fea.gravity_sag_toolhead_um.toFixed(1)} µm · Combined peak: ${fea.combined_max_deflection_um.toFixed(1)} µm · Stiffness X/Y: ${fea.toolhead_stiffness_x_n_per_mm.toFixed(0)}/${fea.toolhead_stiffness_y_n_per_mm.toFixed(0)} N/mm`}
+                  className={`kpi-box${kpiDeltaClass("flex")}`}
+                  title={`Dynamic inertial nozzle flex: ${curInertialFlex.toFixed(1)} µm${cmpInertialFlex != null && impactByKey.flex?.status !== "same" ? ` (was ${cmpInertialFlex.toFixed(1)} µm)` : ""} (X ${fea.accel_deflection_x_um.toFixed(1)} / Y ${fea.accel_deflection_y_um.toFixed(1)} µm) · Static gravity sag: ${fea.gravity_sag_toolhead_um.toFixed(1)} µm · Combined peak: ${fea.combined_max_deflection_um.toFixed(1)} µm · Stiffness X/Y: ${fea.toolhead_stiffness_x_n_per_mm.toFixed(0)}/${fea.toolhead_stiffness_y_n_per_mm.toFixed(0)} N/mm`}
                 >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 4 }}>
+                  <div className="kpi-head-row">
                     <span className="kpi-label">Inertial Flex</span>
                     {cmpInertialFlex != null && (
                       <InlineDeltaBadge
@@ -3426,7 +3503,7 @@ export const MetricsPanel: React.FC<Props> = ({
                 </div>
 
                 <div
-                  className="kpi-box"
+                  className={`kpi-box${kpiDeltaClass("flow")}`}
                   title={
                     ml
                       ? `Motor Travel Max Speed (${Math.round(ml.motor_max_velocity_mm_s)} mm/s): stepper back-EMF + ωₑ·L·i bus-voltage ceiling before torque collapse.\nPrint Flow Speed (${th.max_linear_speed_02x04_mm_s.toFixed(0)} mm/s @ 0.2×0.4 mm, ${th.max_volumetric_flow_mm3_s.toFixed(1)} mm³/s): hotend melt-zone volumetric flow limit (${th.filament_id.toUpperCase()}).${motorSpeedExceeded ? `\n⚠ Configured max_velocity (${Math.round(ml.configured_max_velocity_mm_s)} mm/s) exceeds motor/voltage ceiling!` : ""}`
@@ -3485,8 +3562,15 @@ export const MetricsPanel: React.FC<Props> = ({
                   )}
                 </div>
 
-                <div className="kpi-box">
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 4 }}>
+                <div
+                  className={`kpi-box${kpiDeltaClass("time")}`}
+                  title={
+                    compareSim && impactByKey.time?.status !== "same"
+                      ? `Virtual print time: ${compareSim.virtual_print.total_time_s.toFixed(1)} s → ${vp.total_time_s.toFixed(1)} s`
+                      : `Virtual print time: ${vp.total_time_s.toFixed(1)} s`
+                  }
+                >
+                  <div className="kpi-head-row">
                     <span className="kpi-label">Print Time</span>
                     {compareSim && (
                       <InlineDeltaBadge
@@ -3507,14 +3591,14 @@ export const MetricsPanel: React.FC<Props> = ({
                 </div>
 
                 <div
-                  className="kpi-box"
+                  className={`kpi-box${kpiDeltaClass("mass", "cost")}`}
                   title={
-                    cmpCost != null
-                      ? `Build cost: $${Math.round(cmpCost).toLocaleString()} → $${Math.round(curCost).toLocaleString()}`
-                      : `Build cost: $${Math.round(curCost).toLocaleString()}`
+                    compareSim
+                      ? `Total mass: ${compareSim.geometry.mass_summary.total_mass_kg.toFixed(2)} kg → ${sim.geometry.mass_summary.total_mass_kg.toFixed(2)} kg\nBuild cost: $${Math.round(cmpCost ?? curCost).toLocaleString()} → $${Math.round(curCost).toLocaleString()}`
+                      : `Total mass: ${sim.geometry.mass_summary.total_mass_kg.toFixed(2)} kg · Build cost: $${Math.round(curCost).toLocaleString()}`
                   }
                 >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 4 }}>
+                  <div className="kpi-head-row">
                     <span className="kpi-label">Mass &amp; Cost</span>
                     {compareSim && (
                       <InlineDeltaBadge
@@ -3529,16 +3613,222 @@ export const MetricsPanel: React.FC<Props> = ({
                   <span className="kpi-value">
                     {sim.geometry.mass_summary.total_mass_kg.toFixed(2)} kg
                   </span>
-                  <span className="kpi-sub">
-                    ${Math.round(curCost).toLocaleString()} · Y mov{" "}
-                    {Math.round(sim.geometry.mass_summary.y_moving_mass_g)}g
+                  <span className="kpi-sub kpi-cost-row">
+                    <span>${Math.round(curCost).toLocaleString()}</span>
+                    {cmpCost != null && (
+                      <InlineDeltaBadge
+                        oldVal={cmpCost}
+                        newVal={curCost}
+                        higherIsBetter={false}
+                        eps={0.5}
+                        formatDelta={(d) => `${d > 0 ? "+" : "-"}$${Math.round(Math.abs(d)).toLocaleString()}`}
+                      />
+                    )}
+                    <span>· Y mov {Math.round(sim.geometry.mass_summary.y_moving_mass_g)}g</span>
                   </span>
                 </div>
               </div>
             </div>
 
-            {/* Tier 1: Single Authoritative Limiting Resonance & Top Causes Card */}
-            {(mod.accel_bottleneck || mod.limiting_modal_summary) && (
+            {/* Connected Print Error Sources Trail (Simple & Advanced modes) */}
+            {detailLevel !== "engineer" && (
+              <ErrorSourcesTrailCard
+                sim={sim}
+                detailLevel={detailLevel}
+                changed={modalChanged}
+                onInspectModalMode={onInspectModalMode}
+                onInspectBedWarp={onInspectBedWarp}
+                onToggleToolheadPunchIn={onToggleToolheadPunchIn}
+                toolheadPunchIn={toolheadPunchIn}
+                onIsolateFlexTarget={onIsolateFlexTarget}
+                onOpenShaperTab={detailLevel !== "simple" ? () => setRightTab("shaper") : undefined}
+              />
+            )}
+
+            {/* Single authoritative Shaper Limit Split (Belts vs. Non-Belt) & Weight-Cut Card (Engineer mode) */}
+            {detailLevel === "engineer" && (() => {
+              const limSum = mod.limiting_modal_summary;
+              const accBot = mod.accel_bottleneck;
+              const limShares = limSum?.compliance_share_pct ?? accBot?.shares_pct;
+              const beltPct = Math.round(limShares?.belt ?? 0);
+              const motorPct = Math.round(limShares?.motor ?? 0);
+              const structPct = Math.max(0, 100 - beltPct - motorPct);
+              const limAxis = limSum?.limiting_axis ?? accBot?.limiting_axis ?? "X";
+              const limHz =
+                limSum?.effective_freq_hz ??
+                (limAxis === "Y"
+                  ? mod.shaper_y?.effective_freq_hz
+                  : mod.shaper_x?.effective_freq_hz) ??
+                0;
+              const xShares = accBot?.x_shares_pct ?? mod.shaper_x?.compliance_share_pct;
+              const yShares = accBot?.y_shares_pct ?? mod.shaper_y?.compliance_share_pct;
+              const minMovingMassG = Math.min(
+                sim.geometry.mass_summary?.x_moving_mass_g ?? 9999,
+                sim.geometry.mass_summary?.y_moving_mass_g ?? 9999
+              );
+              const maxCutG = Math.max(10, Math.min(200, Math.floor((minMovingMassG - 10) * 0.5)));
+              const effCutG = Math.max(1, Math.min(maxCutG, Math.round(weightCutG)));
+              const wX = computeAxisWeightCutGain(
+                "X",
+                sim.geometry.mass_summary?.x_moving_mass_g,
+                mod.shaper_x?.effective_freq_hz,
+                mod.shaper_x?.max_accel_mm_s2,
+                effCutG
+              );
+              const wY = computeAxisWeightCutGain(
+                "Y",
+                sim.geometry.mass_summary?.y_moving_mass_g,
+                mod.shaper_y?.effective_freq_hz,
+                mod.shaper_y?.max_accel_mm_s2,
+                effCutG
+              );
+
+              if (!limShares && !wX && !wY) return null;
+              return (
+                <div className="section-card">
+                  <div className="section-title">
+                    <span>
+                      What Limits Your Shaper ({limAxis} · {limHz.toFixed(0)} Hz)
+                    </span>
+                  </div>
+                  {limShares && (
+                    <div className="shaper-split-card-body">
+                      <svg
+                        className="motion-amp-split-bar shaper-split-bar-full"
+                        viewBox="0 0 100 8"
+                        preserveAspectRatio="none"
+                        aria-hidden="true"
+                      >
+                        <rect className="motion-amp-split-belt" x="0" y="0" width={beltPct} height="8" />
+                        <rect className="motion-amp-split-motor" x={beltPct} y="0" width={motorPct} height="8" />
+                        <rect
+                          className="motion-amp-split-struct"
+                          x={beltPct + motorPct}
+                          y="0"
+                          width={structPct}
+                          height="8"
+                        />
+                      </svg>
+                      <div className="shaper-split-legend">
+                        <span>
+                          <span className="motion-amp-dot motion-amp-dot-belt" />
+                          Belts <strong>{beltPct}%</strong>
+                        </span>
+                        {motorPct >= 1 && (
+                          <span>
+                            <span className="motion-amp-dot motion-amp-dot-motor" />
+                            Motors <strong>{motorPct}%</strong>
+                          </span>
+                        )}
+                        <span>
+                          <span className="motion-amp-dot motion-amp-dot-struct" />
+                          Non-Belt Structure <strong>{structPct}%</strong>
+                        </span>
+                      </div>
+                      <div className="shaper-split-explain">
+                        3D viewport flex &amp; structural callouts represent the{" "}
+                        <strong>{structPct}% non-belt</strong> share.
+                        {xShares && yShares && (
+                          <>
+                            {" "}
+                            (X: {Math.round(xShares.belt)}% belt /{" "}
+                            {Math.round((xShares.frame ?? 0) + (xShares.bracket ?? 0))}% struct · Y:{" "}
+                            {Math.round(yShares.belt)}% belt /{" "}
+                            {Math.round((yShares.frame ?? 0) + (yShares.bracket ?? 0))}% struct)
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {(wX || wY) && (() => {
+                    const onCut = (raw: number) => {
+                      if (!Number.isFinite(raw)) return;
+                      setWeightCutG(Math.max(1, Math.min(maxCutG, Math.round(raw))));
+                    };
+                    return (
+                    <div className="sub-block">
+                      <div className="shaper-weight-header">
+                        <label htmlFor="mp-weight-cut-slider" className="sub-block-title">
+                          Weight Cut Impact (g)
+                        </label>
+                      </div>
+                      <div className="slider-row">
+                        <input
+                          id="mp-weight-cut-slider"
+                          type="range"
+                          min={1}
+                          max={maxCutG}
+                          step={1}
+                          value={effCutG}
+                          onChange={(e) => onCut(Number(e.target.value))}
+                        />
+                        <input
+                          type="number"
+                          className="tension-num-input"
+                          min={1}
+                          max={maxCutG}
+                          step={1}
+                          aria-label="Weight cut amount in grams"
+                          value={effCutG}
+                          onChange={(e) => onCut(Number(e.target.value))}
+                        />
+                      </div>
+                      <div className="shaper-weight-rows">
+                        {wX && (
+                          <>
+                            <div className="shaper-weight-row">
+                              <span>
+                                Off Toolhead / X ({Math.round(wX.movingMassG)} g) → X shaper
+                              </span>
+                              <span>
+                                <span className="motion-amp-weight-val">
+                                  +{wX.deltaFreqHz.toFixed(2)} Hz
+                                </span>{" "}
+                                (+{Math.round(wX.deltaAccelMmS2)} mm/s²)
+                              </span>
+                            </div>
+                            {sim.architecture !== "bedslinger" && wY && (
+                              <div
+                                className="shaper-weight-row shaper-weight-subrow"
+                                title={`All X/toolhead weight also rides on Y (${Math.round(wY.movingMassG)} g total Y moving mass), so cutting ${effCutG} g off X also lifts the Y shaper.`}
+                              >
+                                <span>↳ also lifts Y shaper (X rides on Y)</span>
+                                <span>
+                                  <span className="motion-amp-weight-val">
+                                    +{wY.deltaFreqHz.toFixed(2)} Hz
+                                  </span>{" "}
+                                  (+{Math.round(wY.deltaAccelMmS2)} mm/s²)
+                                </span>
+                              </div>
+                            )}
+                          </>
+                        )}
+                        {wY && (
+                          <div className="shaper-weight-row">
+                            <span>
+                              {sim.architecture === "bedslinger"
+                                ? `Off Moving Bed / Y (${Math.round(wY.movingMassG)} g) → Y shaper`
+                                : `Off Y Gantry (${Math.round(wY.movingMassG)} g) → Y shaper`}
+                            </span>
+                            <span>
+                              <span className="motion-amp-weight-val">
+                                +{wY.deltaFreqHz.toFixed(2)} Hz
+                              </span>{" "}
+                              (+{Math.round(wY.deltaAccelMmS2)} mm/s²)
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    );
+                  })()}
+                </div>
+              );
+            })()}
+
+            {/* Tier 1: Detailed Limiting Resonance & Top Causes Card (Engineer mode) */}
+            {detailLevel === "engineer" && (mod.accel_bottleneck || mod.limiting_modal_summary) && (
               <AccelBottleneckCard
                 bottleneck={mod.accel_bottleneck}
                 limitingSummary={mod.limiting_modal_summary}
@@ -3629,6 +3919,13 @@ export const MetricsPanel: React.FC<Props> = ({
                   spectra and candidate tables.
                 </div>
               </div>
+            )}
+
+            {sim.shaketune_diagnostics && (
+              <ShakeTuneDiagnosticsCard
+                diagnostics={sim.shaketune_diagnostics}
+                changed={modalChanged}
+              />
             )}
 
             {sim.kalico_usable_accel && (
@@ -3941,6 +4238,43 @@ export const MetricsPanel: React.FC<Props> = ({
                     {fea.panel_max_von_mises_mpa!.toFixed(2)} MPa
                   </span>
                 </div>
+              )}
+              {((fea.spacer_max_stress_mpa ?? 0) > 0 || (fea.spacer_max_shear_um ?? 0) > 0) && (
+                <>
+                  <div className="metric-kv">
+                    <span>Panel Spacer Stress</span>
+                    <span className="metric-val metric-val-with-delta">
+                      {compareSim?.static_fea.spacer_max_stress_mpa != null &&
+                        compareSim.static_fea.spacer_max_stress_mpa > 0 && (
+                          <InlineDeltaBadge
+                            oldVal={compareSim.static_fea.spacer_max_stress_mpa}
+                            newVal={fea.spacer_max_stress_mpa ?? 0}
+                            higherIsBetter={false}
+                            eps={0.01}
+                            formatDelta={(d) => `${d > 0 ? "+" : ""}${d.toFixed(2)} MPa`}
+                          />
+                        )}
+                      {(fea.spacer_max_stress_mpa ?? 0).toFixed(2)} MPa
+                    </span>
+                  </div>
+                  <div className="metric-kv">
+                    <span>Spacer Shear Slip</span>
+                    <span className="metric-val metric-val-with-delta">
+                      {compareSim?.static_fea.spacer_max_shear_um != null &&
+                        compareSim.static_fea.spacer_max_shear_um > 0 && (
+                          <InlineDeltaBadge
+                            oldVal={compareSim.static_fea.spacer_max_shear_um}
+                            newVal={fea.spacer_max_shear_um ?? 0}
+                            higherIsBetter={false}
+                            eps={0.1}
+                            formatDelta={(d) => `${d > 0 ? "+" : ""}${d.toFixed(1)} µm`}
+                          />
+                        )}
+                      {(fea.spacer_max_shear_um ?? 0).toFixed(1)} µm ·{" "}
+                      {(fea.spacer_strain_energy_pct ?? 0).toFixed(1)}% U
+                    </span>
+                  </div>
+                </>
               )}
               <div className="metric-kv">
                 <span>Min Safety Factor</span>
@@ -4288,6 +4622,26 @@ export const MetricsPanel: React.FC<Props> = ({
                 </div>
               )}
             </DeepDiveAccordion>
+
+            {/* Accordion 1b: FEA-Driven Printed Part Slicer Recommender */}
+            {hasPrintSettingsRecs && printSettingsRecs && (
+              <DeepDiveAccordion
+                title="Printed Part Slicer Recommender"
+                badge={printSettingsRecBadge}
+                updated={structuralChanged || modalChanged}
+                open={Boolean(sectionOpen["print_settings_rec"])}
+                onToggle={() => toggleSection("print_settings_rec")}
+              >
+                <PrintSettingsRecommenderCard
+                  recommendations={printSettingsRecs}
+                  currentPrintSettings={sim.spec.print_settings}
+                  onApplyPartOverride={handleApplyPartOverride}
+                  onApplyAllRecommended={handleApplyAllRecommended}
+                  onResetToDefault={handleResetPrintSettings}
+                  embedded
+                />
+              </DeepDiveAccordion>
+            )}
 
             {/* Accordion 2: Kinematics, Belts & Steppers */}
             <DeepDiveAccordion

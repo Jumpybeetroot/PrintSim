@@ -281,6 +281,38 @@ def simulate_chamber_and_cpap(
             else:
                 a_paneled_m2 = max(a_enc_m2 - a_top_m2, 0.0)
                 ua_w_per_k = a_paneled_m2 * u_eff_paneled + a_top_m2 * _U_OPEN_TOP_W_M2K
+
+        # Frame-to-panel spacer / gasket thermal effects (keep "none" 100% unchanged)
+        spacer_mode = frame.effective_panel_spacer_mode
+        if spacer_mode == "bolt_standoffs":
+            # Discrete M5 standoffs leave an open perimeter air gap around each bolted panel
+            perim_gap_m = 2.0 * (w_m + h_m) + 4.0 * (d_m + h_m) + (2.0 * (w_m + d_m) if frame.top_panel else 0.0)
+            gap_h_m = max(float(frame.panel_spacer_thickness_mm) * 1e-3, 5e-4)
+            # Natural-convection perimeter gap infiltration (~45 W/(m^2*K) across open slot area)
+            ua_gap_w_k = 45.0 * perim_gap_m * gap_h_m
+            ua_w_per_k += ua_gap_w_k
+            notes.append(
+                f"Discrete {frame.panel_spacer_thickness_mm:.1f} mm bolt standoffs leave an open "
+                f"perimeter air gap (+{ua_gap_w_k:.2f} W/K chamber heat loss)."
+            )
+        elif spacer_mode in ("soft_gasket", "continuous_strip"):
+            try:
+                sp_mat = get_material(frame.panel_spacer_material)
+                sp_k = float(sp_mat.thermal_conductivity_w_mk)
+            except KeyError:
+                sp_mat = None
+                sp_k = 1.0
+            if spacer_mode == "soft_gasket":
+                notes.append(
+                    f"Cranked-down {sp_mat.name if sp_mat else frame.panel_spacer_material} gasket "
+                    "seals panel perimeter and acts as a frame thermal break."
+                )
+            elif sp_k < 0.5:
+                notes.append(
+                    f"Continuous {frame.panel_spacer_thickness_mm:.1f} mm "
+                    f"{sp_mat.name if sp_mat else frame.panel_spacer_material} strip "
+                    f"(k = {sp_k:.2f} W/m·K) acts as a rigid frame-to-panel thermal break."
+                )
     else:
         a_paneled_m2 = 0.0
         ua_w_per_k = a_enc_m2 * _U_OPEN_FRAME_W_M2K

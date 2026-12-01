@@ -296,6 +296,103 @@ def test_plan_moves_corner_junction_is_square_corner_velocity() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "corexy_voron_style.yaml",
+        "voron_trident_300.yaml",
+        "voron_monolith_awd.yaml",
+        "siboor_voron_trident_awd_300.yaml",
+        "vzbot_330_awd.yaml",
+        "monolith_zero_m0.yaml",
+    ],
+)
+def test_full_closed_corexy_loops_both_2wd_and_awd(name: str) -> None:
+    """Both 2WD and AWD close Belt A and Belt B clamp-to-clamp with symmetric loop lengths."""
+    asm = _asm(name)
+    lay = corexy_belt_layout(asm)
+    assert [ch.chain_id for ch in lay.chains] == ["A", "B"]
+    assert all(not ch.terminal_drive for ch in lay.chains)
+    lengths = [evaluate_chain(ch).path_length_m for ch in lay.chains]
+    assert lengths[0] == pytest.approx(lengths[1], rel=1e-6)
+
+    if asm.spec.gantry.drive_mode == "awd":
+        for ch, ret_id in zip(lay.chains, ("A_ret", "B_ret")):
+            assert ret_id in ch.span_branch_ids
+            drive_pulleys = [p for p in ch.pulleys if p.role == "drive"]
+            assert len(drive_pulleys) == 2
+            # Return corner idler sits between the two corner drives
+            assert any(p.role == "corner_idler" for p in ch.pulleys)
+            geo = evaluate_chain(ch)
+            # Front AWD motor wraps ~153 deg (VzBot), ~172 deg (Siboor), ~180 deg (procedural), ~218 deg (Monolith S-wrap)
+            front_idx = next(i for i, p in enumerate(ch.pulleys) if p.role == "drive" and p.station in ("fl", "fr"))
+            wrap_deg = math.degrees(float(geo.wrap_rad[front_idx]))
+            assert 145.0 <= wrap_deg <= 230.0
+
+
+def test_awd_return_span_couples_front_and_rear_motors() -> None:
+    """Closed AWD belt loops balance pretension physically (zero synthetic back-tension) and couple motors."""
+    spec = PrinterSpec.from_yaml(EXAMPLES / "voron_monolith_awd.yaml")
+    asm = build_assembly(spec, toolhead_rel_pos=(0.25, 0.75, 0.5))
+    opt = BeltSimOptions(n_record=400, n_frames=20)
+    mdl = build_belt_drive_model(asm, opt)
+    assert np.all(mdl.rot_back_tension == 0.0)
+    assert len(mdl.drive_rot_idx) == 4
+    ret_idx = [s for s, b in enumerate(mdl.span_branch) if b.endswith("_ret")]
+    assert len(ret_idx) >= 4  # rear return + outer Y return (+ S-wrap guide spans) on A and B
+
+    cx, cy = mdl.ref_bed_xy_m[0] * 1e3, mdl.ref_bed_xy_m[1] * 1e3
+    tr = corner_trajectory(spec.kinematics, (cx - 15.0, cy - 15.0), leg_mm=30.0)
+    res = simulate_belt_drive(asm, tr, opt, model=mdl)
+    # Off-center carriage creates asymmetric active-branch stiffness -> real return-span tension coupling
+    ret_swings = [float(np.max(res.tension_n[:, s]) - np.min(res.tension_n[:, s])) for s in ret_idx]
+    assert max(ret_swings) > 0.05
+
+
+def test_modal_belt_span_modes_match_closed_form_string_beam() -> None:
+    """ModalResult.belt_span_modes matches exact Euler-Bernoulli tensioned string-beam harmonics."""
+    from printsim.fea.components import belt_flexural_rigidity_nm2, belt_tangent_ea_fn, operating_belt
+    from printsim.fea.modal import solve_modal_fea
+    from printsim.geometry.belt_path import belt_paths_to_dict
+    from printsim.schema.overrides import resolve_belt
+
+    for name in ("voron_monolith_awd.yaml", "voron_trident_300.yaml"):
+        spec = PrinterSpec.from_yaml(EXAMPLES / name)
+        asm = build_assembly(spec)
+        modal = solve_modal_fea(asm)
+        bsm = modal.belt_span_modes
+        assert bsm is not None
+        bp = belt_paths_to_dict(corexy_belt_layout(asm))
+        n_bp_spans = sum(len(c["spans"]) for c in bp["chains"])
+        assert len(bsm["spans"]) == n_bp_spans
+        assert modal.modes and len(modal.modes[0].span_modes) == n_bp_spans
+
+        belt = operating_belt(spec)
+        belt_cfg = resolve_belt(spec)
+        t0 = float(belt.pretension_n)
+        mu = float(belt_cfg["linear_mass_kg_m"])
+        ei = float(belt_flexural_rigidity_nm2(belt, chamber_temp_c=float(spec.frame.chamber_temp_c)))
+        ea = float(belt_tangent_ea_fn(belt, float(belt_cfg["stiffness_ea_n"]), float(spec.frame.chamber_temp_c))(t0))
+
+        for sp in bsm["spans"]:
+            ell = float(sp["length_mm"]) * 1e-3
+            for n in range(1, 5):
+                expected = (n / (2.0 * ell)) * math.sqrt(t0 / mu + ((math.pi * n) ** 2 * ei) / (ell * ell * mu))
+                assert sp["transverse_freqs_hz"][n - 1] == pytest.approx(expected, rel=1e-3)
+            expected_ax1 = (1.0 / (2.0 * ell)) * math.sqrt(ea / mu)
+            assert sp["first_axial_freq_hz"] == pytest.approx(expected_ax1, rel=2e-3)
+
+        # Serialized payload exposes both belt_span_modes and per-mode span_modes
+        payload = modal.to_dict()
+        assert payload["belt_span_modes"]["lowest_span_freq_hz"] > 10.0
+        assert len(payload["modes"][0]["span_modes"]) == n_bp_spans
+
+    # Non-CoreXY returns None cleanly
+    bed_spec = PrinterSpec.from_yaml(EXAMPLES / "cartesian_bedslinger.yaml")
+    bed_modal = solve_modal_fea(build_assembly(bed_spec))
+    assert bed_modal.belt_span_modes is None
+
+
 def test_belt_sim_api_and_mcp_tool() -> None:
     from fastapi.testclient import TestClient
 

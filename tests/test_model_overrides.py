@@ -742,8 +742,14 @@ def test_model_confidence_audit_contract_across_all_presets() -> None:
         assert 0 <= audit["overall_trust_pct"] <= 100
 
         entries = audit["entries"]
-        # 24 models, plus the time-domain belt drive simulator on CoreXY machines.
-        n_expected = 25 if spec.architecture == "corexy" else 24
+        # 24 models, plus the time-domain belt drive simulator on CoreXY machines,
+        # plus toolhead_board_and_diagnostics when a board / issue / rubbing is active.
+        has_board_diag = (
+            spec.toolhead.toolhead_board.is_active
+            or spec.issues.has_any_active
+            or spec.effective_umbilical_rubbing != "none"
+        )
+        n_expected = (25 if spec.architecture == "corexy" else 24) + (1 if has_board_diag else 0)
         assert len(entries) == n_expected
         assert audit["overall_trust_pct"] == round(sum(e["trust_pct"] for e in entries) / n_expected)
 
@@ -838,7 +844,7 @@ def test_item_confidence_registry_completeness_all_14_catalogs() -> None:
             assert isinstance(meta["basis"], str) and len(meta["basis"].strip()) > 10
             assert isinstance(meta["caveat"], str) and len(meta["caveat"].strip()) > 10
             total_options += 1
-    assert total_options == 123
+    assert total_options == 129
 
 
 def test_per_item_confidence_differentiation_and_options_breakdown() -> None:
@@ -871,9 +877,9 @@ def test_per_item_confidence_differentiation_and_options_breakdown() -> None:
         "gantry_bracket": 15,
         "toolhead_preset": 18,
         "toolhead_construction": 6,
-        "z_probe": 4,
+        "z_probe": 9,
         "hotend_clamp": 14,
-        "bed_mount": 13,
+        "bed_mount": 14,
         "z_drive_mechanism": 12,
     }
     for spec_cat in catalog_complete_specs:
@@ -1195,8 +1201,8 @@ def test_model_confidence_audit_reflects_hardware_and_overrides() -> None:
     s_v6.use_cad_superelements = False
     assert _by_id(s_v6)["hotend_clamp"]["trust_pct"] == 68
 
-    # Bed mount: kinematic_3pt -> 85%, rigid_4pt -> 86%, springs_4pt -> 80%
-    assert _by_id(spec)["bed_mount"]["trust_pct"] == 85
+    # Bed mount: floating_4pt (Voron 2.4 stock) -> 84%, rigid_4pt -> 86%, springs_4pt -> 80%
+    assert _by_id(spec)["bed_mount"]["trust_pct"] == 84
     s_r4 = spec.model_copy(deep=True)
     s_r4.bed.mount_type = "rigid_4pt"
     assert _by_id(s_r4)["bed_mount"]["trust_pct"] == 86

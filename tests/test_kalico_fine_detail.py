@@ -285,8 +285,12 @@ KALICO_DIR = Path(os.environ.get("KALICO_DIR", Path.home() / "Projects" / "kalic
 
 def _kalico_sim():
     path = KALICO_DIR / "scripts" / "sim_awd_corexy.py"
-    if not path.is_file() or "def path_holds" not in path.read_text(encoding="utf-8"):
-        pytest.skip(f"no Kalico checkout with the --paths suite at {KALICO_DIR}")
+    try:
+        available = path.is_file() and "def path_holds" in path.read_text(encoding="utf-8")
+    except PermissionError:
+        available = False
+    if not available:
+        pytest.skip(f"no accessible Kalico checkout with the --paths suite at {KALICO_DIR}")
     sys.path.insert(0, str(KALICO_DIR / "scripts"))
     try:
         spec = importlib.util.spec_from_file_location("kalico_sim_awd_corexy", path)
@@ -300,8 +304,12 @@ def _kalico_sim():
 
 def _kalico_ring_analysis():
     klippy = KALICO_DIR / "klippy"
-    if not (klippy / "extras" / "ring_analysis.py").is_file():
-        pytest.skip(f"no Kalico checkout with ring_analysis.py at {KALICO_DIR}")
+    try:
+        available = (klippy / "extras" / "ring_analysis.py").is_file()
+    except PermissionError:
+        available = False
+    if not available:
+        pytest.skip(f"no accessible Kalico checkout with ring_analysis.py at {KALICO_DIR}")
     sys.path.insert(0, str(klippy))
     try:
         mod = importlib.import_module("extras.ring_analysis")

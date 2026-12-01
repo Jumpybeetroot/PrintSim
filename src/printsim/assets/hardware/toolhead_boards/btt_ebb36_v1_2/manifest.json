@@ -1,0 +1,133 @@
+{
+  "asset_id": "btt_ebb36_v1_2",
+  "category": "toolhead_boards",
+  "visual_glb": "visual.glb",
+  "has_superelement": false,
+  "visual_triangles": 2972,
+  "visual_bytes": 116628,
+  "name": "BigTreeTech EBB36 CAN v1.2 Toolboard (NEMA14 36mm)",
+  "printdb_id": "components/boards/btt-ebb36-v1-2",
+  "toolhead_board_catalog_id": "ebb36",
+  "mass_kg": 0.012,
+  "com_mm": [
+    0.0,
+    3.1,
+    0.5
+  ],
+  "port0_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "port1_mm": [
+    7.5,
+    2.05,
+    6.0
+  ],
+  "ports": {
+    "mount": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "adxl_sensor": [
+      7.5,
+      2.05,
+      6.0
+    ],
+    "umbilical_exit": [
+      0.0,
+      5.35,
+      18.0
+    ]
+  },
+  "connectors": [
+    {
+      "name": "xt30_can_24v",
+      "type": "XT30(2+2)",
+      "pos_mm": [
+        0.0,
+        5.35,
+        14.5
+      ]
+    },
+    {
+      "name": "usb_c",
+      "type": "USB-C",
+      "pos_mm": [
+        -13.5,
+        3.2,
+        8.5
+      ]
+    },
+    {
+      "name": "heater",
+      "type": "2-pin terminal",
+      "pos_mm": [
+        0.0,
+        5.35,
+        -13.5
+      ]
+    },
+    {
+      "name": "thermistor",
+      "type": "JST-XH",
+      "pos_mm": [
+        11.5,
+        4.35,
+        0.0
+      ]
+    },
+    {
+      "name": "fan0",
+      "type": "JST-XH",
+      "pos_mm": [
+        -11.0,
+        4.35,
+        -7.5
+      ]
+    },
+    {
+      "name": "fan1",
+      "type": "JST-XH",
+      "pos_mm": [
+        11.0,
+        4.35,
+        -7.5
+      ]
+    },
+    {
+      "name": "probe",
+      "type": "JST-XH",
+      "pos_mm": [
+        11.0,
+        4.35,
+        9.5
+      ]
+    }
+  ],
+  "mounting_holes_mm": [
+    [
+      -21.925,
+      0.0,
+      0.0
+    ],
+    [
+      21.925,
+      0.0,
+      0.0
+    ]
+  ],
+  "mount_pattern": "NEMA14-36mm (43.85 mm 2x M3)",
+  "dimensions_mm": {
+    "width_x": 51.5,
+    "depth_y": 9.1,
+    "height_z": 37.0
+  },
+  "mcu": "STM32G0B1CBT6",
+  "bus": "usb_can",
+  "onboard_driver": "TMC2209",
+  "onboard_accel": "ADXL345",
+  "source": "Parametric build123d model from BigTreeTech EBB36 v1.2 official dimensions (51.5 x 37.0 mm, 43.85 mm pitch)",
+  "source_url": "https://github.com/bigtreetech/EBB"
+}

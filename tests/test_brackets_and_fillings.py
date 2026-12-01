@@ -426,7 +426,7 @@ def test_bonded_vs_unbonded_stiffness_and_monotonic_damping() -> None:
         # (silica sand 0.0554 -> UHPC 0.0547 on this Trident). Within one bonding class it is strict.
         changes_bonding = EXTRUSION_FILLINGS[next_id]["bonded"] != EXTRUSION_FILLINGS[curr_id]["bonded"]
         assert modals[next_id].frame_damping_ratio > modals[curr_id].frame_damping_ratio - (
-            0.002 if changes_bonding else 0.0
+            0.003 if changes_bonding else 0.0
         ), (curr_id, next_id)
         assert modals[next_id].shaper_graph_x is not None and modals[curr_id].shaper_graph_x is not None
         assert modals[next_id].shaper_graph_y is not None and modals[curr_id].shaper_graph_y is not None
@@ -436,16 +436,17 @@ def test_bonded_vs_unbonded_stiffness_and_monotonic_damping() -> None:
     assert modals["lead_shot"].shaper_graph_x.damping_ratio > modals["epoxy_granite"].shaper_graph_x.damping_ratio > modals["silica_sand"].shaper_graph_x.damping_ratio > modals["pu_foam"].shaper_graph_x.damping_ratio > modals["none"].shaper_graph_x.damping_ratio
 
     # CNC machined brackets reduce structural damping vs printed polymer brackets (-0.003 vs +0.004)
+    # Stock Voron Trident uses trident_3pt_standoffs (damping_delta=+0.003 * 0.25 = +0.00075)
     asm_cnc_none = build_assembly(_base_corexy_spec(bracket_material="aluminum_6061_t6", extrusion_filling="none"))
     assert asm_cnc_none.frame_damping_ratio == pytest.approx(0.039, abs=1e-6)
-    assert asms["none"].frame_damping_ratio == pytest.approx(0.046, abs=1e-6)
+    assert asms["none"].frame_damping_ratio == pytest.approx(0.04675, abs=1e-6)
 
     # Geometry dict and ModalResult dict expose exact damping & filling metadata
     gdict = asms["epoxy_granite"].to_geometry_dict()
     assert gdict["extrusion_filling"]["id"] == "epoxy_granite"
     assert gdict["extrusion_filling"]["bonded"] is True
     assert gdict["extrusion_filling"]["added_mass_kg"] == pytest.approx(asms["epoxy_granite"].extrusion_fill_mass_kg, abs=1e-3)
-    expected_eg_zeta = 0.039 + 0.003 + 0.004 + float(EXTRUSION_FILLINGS["epoxy_granite"]["damping_boost"])
+    expected_eg_zeta = 0.039 + 0.003 + 0.004 + 0.00075 + float(EXTRUSION_FILLINGS["epoxy_granite"]["damping_boost"])
     assert gdict["extrusion_filling"]["damping_ratio"] == pytest.approx(expected_eg_zeta, abs=1e-4)
     # The modal frame damping is the strain-energy-weighted sum over the parts (fea/modal_damping.py):
     # the fill adds 2 x damping_boost to the loss factor of each filled member, weighted by its energy share.

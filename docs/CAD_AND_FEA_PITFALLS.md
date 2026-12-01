@@ -252,6 +252,10 @@ This playbook captures the hard-won engineering pitfalls, mathematical invariant
 - **Cause**: the Display menu hides objects by `userData.visLayer`. `buildAssemblyHardwareMeshes` and `buildCadGantryStationMeshes` (`web/src/viewport/proceduralHardware.ts`) added about 45 meshes straight to the scene group with no layer, and the FEA views put every CAD station under one group tagged `gantry`.
 - **Invariant** (`web/src/viewport/proceduralHardware.ts`, `web/scripts/check-style.mjs`): every mesh is added with `addToLayer(obj, layer)`; a CAD station takes the layer of the section that places it (corner and XY-joint stations `gantry`; Z-drive units, Z joints, Z motor mounts and bed arms `bed`); the FEA views add the station group untagged so each station keeps its own layer. The style check fails the build on a `group.add()` in that file that does not follow a `userData.visLayer` assignment.
 
+### Pitfall 4G: Extreme Displacement Scaling Desynchronizing Rigid Rails & Toolheads (Motion Amplification)
+- **Symptom**: amplifying 5–80 µm static deflections by `×500–×2500` (or modal strokes to 28 mm) pushes bolted rails, carriages, and toolheads outside small-angle kinematics; independent per-stage rotation clamps (`maxStageAngle` / `maxRailBearAngle`) then desync parent and child transforms, making rails and toolheads flop unnaturally.
+- **Invariant** (`web/src/viewport/motionAmplification.ts`, `web/src/viewport/beltPaths.ts`, `PrinterViewport.tsx`, `MetricsPanel.tsx`, `App.tsx`): **Motion Amp** (default-on in **FEA Stress**, **Modal**, and **Belts** views) is governed by one global Studio detail level (`Simple` | `Advanced` | `Engineer`) in the top viewport bar that controls **both** the 3D viewport and the right sidebar with zero duplicate telemetry. The **Shaper Limit Split** (`Belts % · Motors % · Non-Belt Structure %`) and interactive **`−1 g / −5 g / −10 g` moving X & Y weight-cut** card live in one authoritative home in the right sidebar (`MetricsPanel.tsx`), while the 3D viewport stays unobstructed with thin controls, clickable perimeter callouts with SVG leader lines (scaled to true total shaper %), and an ideal-nozzle 3D target reticle locked to `Bed (Print)`. Giant floating info-dump overlays (`limitingSummary`, `modal-guide`, `hud-guide-bar`, verbose `sens-guide`) and deep sidebar tabs (`Shaper`, `Deep`) are hidden in `Simple` and revealed progressively in `Advanced` and `Engineer`.
+
 ---
 
 ## 5. Studio Sidebar CSS & Flex-Direction Traps (`styles.css`, `DesignPanel.tsx`)
@@ -358,6 +362,46 @@ Benchmark effect of the waiver fixes alone: overall MAPE 8.46 → 8.47 %, tier-1
 
 ### What These Do Not Catch
 A wrong but plausible constant passes every invariant. Only the measured-machine benchmark (`printsim shaper-benchmark --compare`) catches that.
+
+---
+
+## §8. Precision Belt-Plane CAD Extraction, Collision Gate & Ribbon Clearance
+
+Never guess CoreXY pulley coordinates, Z-planes, or tangent windings from zoomed-out Studio
+perspective screenshots. Every CoreXY CAD kit differs in real hardware:
+
+- **Upper/lower belt plane Z varies per kit**: Monolith AWD mounts Front-Right on Upper (`+6.5 mm`)
+  and Front-Left on Lower (`-6.5 mm`); Siboor AWD and VzBot 330 AWD mount Front-Left on Upper and
+  Front-Right on Lower; Monolith 2WD swaps Front-Left to Upper vs Monolith AWD; VzBot 330 routes its
+  return span across the **front** rather than the rear and splits its XY-joint idlers on opposite
+  sides of the X-beam (`±25 mm`).
+- **Always read physical carriage Y from the assembly (`y_car_l`)**: `corexy_belt_layout()` MUST
+  anchor XY-joint idlers and toolhead clamps to the solved `y_car_l` / `toolhead` node coordinates,
+  never recompute a naive `0.5 * (d - by) + v * by` (which drifts 10–50 mm behind the actual X-beam
+  whenever nozzle Y offset or front/rear travel margins shift `y_car_l`).
+- **Store `pulleys` datums in bracket `manifest.json`**: `uv run printsim cad extract-pulleys --write`
+  (and `baker.py` / `explicit_assembly.py` automatically on new bakes) extracts every toothed pulley
+  and smooth bearing stack (`xyz_mm`, `outer_r_mm`, `pitch_r_mm`, `contact`, `plane`) from
+  `visual.glb` into `manifest.json`. `belt_path.py` consumes these datums directly instead of
+  guessing from `port1_mm` alone.
+- **Verify zero clipping via 2D GLB cross-section slicing before opening Studio**:
+  ```bash
+  uv run printsim cad check-belts examples/<spec>.yaml --xray-out /tmp/belt_xray.png
+  ```
+  Slices every placed CAD bracket GLB at `z_upper` and `z_lower` via `trimesh.intersections.mesh_plane`
+  + `shapely.ops.polygonize`, checks every belt span/arc against pulley cores, CAD bracket walls,
+  wrap-angle bounds (`< 265°`), and loop-length invariance (`< 0.05 mm`), and outputs a 6-panel
+  orthographic X-ray PNG (`Overview`, `FL`, `FR`, `RL`, `RR`, `XY-Joint Left`).
+- **Viewport ribbon radial offset (`web/src/viewport/beltPaths.ts`)**: A GT2 belt pitch cord sits
+  only `0.27 mm` outside a 20T tooth tip (`6.366 - 6.10`) and `0.376 mm` outside a smooth 695 bearing
+  (`6.876 - 6.50`). Drawing a symmetric `±0.75 mm` ribbon centered on `r_cord` cuts `0.37–0.48 mm`
+  into every pulley and bearing. Offset the rendered ribbon radially outward from the pulley contact
+  side (`winding`) so its inner face rides tangent to `r_outer` with zero surface clipping, and keep
+  FEA/modal deformed spans re-tangent to deformed pulley arcs.
+- **When a kit lacks CAD**: Do not force an unrelated kit's bracket geometry as a silent permanent
+  substitute — report missing CAD kits explicitly to the user so official STEPs/Onshape assemblies
+  can be sourced, inspected via `onshape` MCP (`onshape_eval_featurescript`, `onshape_get_assembly`,
+  `onshape_shaded_view`), and baked cleanly.
 
 ---
 

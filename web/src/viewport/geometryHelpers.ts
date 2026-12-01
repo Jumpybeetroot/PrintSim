@@ -24,6 +24,7 @@ export interface InspectedPartInfo {
   heatScore?: number;
   stressMpa?: number;
   yieldMpa?: number;
+  safetyFactor?: number;
   estHzGain?: number;
   hzPer100g?: number;
   whyItHurts?: string;
@@ -46,6 +47,18 @@ export interface InspectedPartInfo {
   partFieldKey?: string;
   cadPort0Mm?: [number, number, number];
   cadPort1Mm?: [number, number, number];
+  /** CoreXY individual belt span inspection metadata */
+  beltSpanIndex?: number;
+  beltPlane?: string;
+  beltLengthMm?: number;
+  beltPretensionN?: number;
+  beltTensionN?: number;
+  beltTensionDeltaN?: number;
+  beltFlapF1Hz?: number;
+  beltFlapF2Hz?: number;
+  beltUtilizationPct?: number;
+  beltIsSlack?: boolean;
+  beltNearResonance?: boolean;
 }
 
 export interface ModalVisualSeverity {
@@ -197,15 +210,25 @@ export function applyInspectHighlight(
     mesh.userData._origEmissiveHex = mat.emissive.getHex();
     mesh.userData._origEmissiveIntensity = mat.emissiveIntensity;
   }
+  const isBeltHitbox = Boolean(mesh.userData.isBeltSpanHitbox);
   if (mode === "none") {
     mat.emissive.setHex(mesh.userData._origEmissiveHex as number);
     mat.emissiveIntensity = mesh.userData._origEmissiveIntensity as number;
+    if (isBeltHitbox) {
+      mat.opacity = 0;
+    }
   } else if (mode === "hover") {
     mat.emissive.copy(INSPECT_HIGHLIGHT_COLOR);
     mat.emissiveIntensity = Math.max((mesh.userData._origEmissiveIntensity as number) || 0, 0.28);
+    if (isBeltHitbox) {
+      mat.opacity = 0.34;
+    }
   } else {
     mat.emissive.copy(INSPECT_HIGHLIGHT_COLOR);
     mat.emissiveIntensity = 0.36 + 0.16 * pulse;
+    if (isBeltHitbox) {
+      mat.opacity = 0.44 + 0.14 * pulse;
+    }
   }
 }
 

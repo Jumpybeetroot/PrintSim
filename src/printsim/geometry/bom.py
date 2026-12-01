@@ -333,6 +333,7 @@ _CUT_FEE_USD = 0.75
 
 _RAIL_HARDWARE: dict[str, tuple[str, float, float, float, float]] = {
     # profile_id -> (series_label, rail_usd_per_m, carriage_usd, mass_c_g, mass_h_g)
+    "mgn7_rail": ("MGN7", 26.0, 10.0, *_RAIL_BLOCK_MASS_G["mgn7_rail"]),
     "mgn9_rail": ("MGN9", 32.0, 12.0, *_RAIL_BLOCK_MASS_G["mgn9_rail"]),
     "mgn9_pocketed_rail": (
         "Pocketed MGN9",
@@ -606,6 +607,12 @@ def _compute_net_cut_length_mm(
         from printsim.geometry._builder_gantry import corexy_x_beam_span_m
 
         return round(corexy_x_beam_span_m(spec) * 1000.0, 1)
+    if spec.architecture == "corexy" and any(mid.startswith("gantry_rear_bar") for mid in ids_lower):
+        from printsim.geometry._builder_gantry import corexy_rear_gantry_bar_geometry_mm
+
+        rear_geom = corexy_rear_gantry_bar_geometry_mm(spec)
+        if rear_geom is not None:
+            return round(rear_geom["length_mm"], 1)
     if spec.architecture == "corexy" and role in ("frame", "rail"):
         nmap = assembly.node_map
         u_dir = (
@@ -1016,38 +1023,56 @@ def generate_bom(
         unit_cost_usd=float(bkt_info["kit_cost_usd"]),
         unit_mass_g=bkt_kit_mass_g,
     )
-    if spec.gantry.effective_cf_rail_mounting == "two_wall_clamped_inserts":
+    if spec.gantry.effective_cf_rail_mounting in ("two_wall_clamped_inserts", "metal_inserts"):
         from printsim.geometry._builder_gantry import corexy_x_beam_span_m
 
+        cf_mount = spec.gantry.effective_cf_rail_mounting
         x_span_m = corexy_x_beam_span_m(spec) if arch == "corexy" else (w * 1e-3)
+        default_mass_g = (14.0 + 48.0 * x_span_m) if cf_mount == "metal_inserts" else (4.0 + 18.0 * x_span_m)
         insert_mass_g = round(
             assembly.x_beam_insert_mass_kg * 1000.0
             if assembly.x_beam_insert_mass_kg > 0.0
-            else (4.0 + 18.0 * x_span_m),
+            else default_mass_g,
             1,
         )
         is_cf_x_beam = (
             spec.gantry.x_beam_profile.startswith("cf_")
             or spec.gantry.x_beam_material.startswith("carbon_fiber")
         )
-        _add_bom_item(
-            items,
-            sku="GNT-CF-INSERTS",
-            category="gantry",
-            name=(
-                "Carbonara 2-Wall CF X-Beam Internal Insert & Ti Bolt Kit"
-                if is_cf_x_beam
-                else "2-Wall Tube X-Beam Internal Insert & Ti Bolt Kit"
-            ),
-            specification=(
-                f"100%-infill annealed CF/GF internal rail inserts + XY-joint end inserts, "
-                f"M5 hex standoffs & Grade 5 Ti M3x28 clamped hardware (L={x_span_m * 1000.0:.0f} mm)"
-            ),
-            quantity=1,
-            unit="kit",
-            unit_cost_usd=18.00,
-            unit_mass_g=insert_mass_g,
-        )
+        if cf_mount == "metal_inserts":
+            _add_bom_item(
+                items,
+                sku="GNT-METAL-INSERTS",
+                category="gantry",
+                name="Machined Al 6061 Tube X-Beam Internal Nut-Bar & End-Plug Kit",
+                specification=(
+                    f"CNC 6061-T6 internal threaded nut-bar / spacer blocks + M5 end-plugs & "
+                    f"through-bolted hardware (zero high-temp creep, L={x_span_m * 1000.0:.0f} mm)"
+                ),
+                quantity=1,
+                unit="kit",
+                unit_cost_usd=28.00,
+                unit_mass_g=insert_mass_g,
+            )
+        else:
+            _add_bom_item(
+                items,
+                sku="GNT-CF-INSERTS",
+                category="gantry",
+                name=(
+                    "Carbonara 2-Wall CF X-Beam Internal Insert & Ti Bolt Kit"
+                    if is_cf_x_beam
+                    else "2-Wall Tube X-Beam Internal Insert & Ti Bolt Kit"
+                ),
+                specification=(
+                    f"100%-infill annealed CF/GF internal rail inserts + XY-joint end inserts, "
+                    f"M5 hex standoffs & Grade 5 Ti M3x28 clamped hardware (L={x_span_m * 1000.0:.0f} mm)"
+                ),
+                quantity=1,
+                unit="kit",
+                unit_cost_usd=18.00,
+                unit_mass_g=insert_mass_g,
+            )
 
     # Monolith hardware parity items (belt clamp, M5 Belleville disc springs, 2mm PTFE motor gaskets, sheet-metal DXF plates, V2 Z-joints)
     if arch == "corexy" and spec.gantry.belt_routing == "monolith_short":
@@ -1939,6 +1964,8 @@ def generate_bom(
         "rigid_4pt": 48.0,
         "floating_4pt": 65.0,
         "silicone_4pt": 28.0,
+        "silicone_4pt_clamped": 44.0,
+        "springs_3pt": 24.0,
         "springs_4pt": 36.0,
         "trident_3pt_standoffs": 42.0,
         "kinematic_3pt": 135.0,
@@ -2203,6 +2230,87 @@ def generate_bom(
                     unit_cost_usd=0.22,
                     unit_mass_g=4.5,
                 )
+            spacer_mode = spec.frame.effective_panel_spacer_mode
+            if spacer_mode != "none":
+                sp_mat = get_material(spec.frame.panel_spacer_material)
+                t_nom_mm = float(spec.frame.panel_spacer_thickness_mm)
+                bolt_extra_mm = int(math.ceil(t_nom_mm))
+                sp_summary = getattr(assembly, "panel_spacer_summary", None) or {}
+                total_sp_mass_g = float(sp_summary.get("spacer_mass_g") or 0.0)
+                # Perimeter length across rear + left + right (+ top + gantry seam if active)
+                perim_m = (
+                    2.0 * (w + h) * 1e-3
+                    + 4.0 * (d + h) * 1e-3
+                    + (2.0 * (w + d) * 1e-3 if spec.frame.top_panel else 0.0)
+                    + ((w + 2.0 * d) * 1e-3 if spec.panels_bolted_to_gantry_effective else 0.0)
+                )
+                if spacer_mode == "soft_gasket":
+                    qty_m = max(1, int(math.ceil(perim_m)))
+                    unit_mass_g = (
+                        total_sp_mass_g / qty_m
+                        if total_sp_mass_g > 0.0
+                        else sp_mat.density_kg_m3 * 0.015 * (t_nom_mm * 1e-3) * 1e3
+                    )
+                    comp_pct = int(round(float(spec.frame.panel_gasket_compression) * 100.0))
+                    _add_bom_item(
+                        items,
+                        sku="ENC-PANEL-GASKET",
+                        category="enclosure",
+                        name=f"Perimeter Panel Gasket Tape ({sp_mat.name})",
+                        specification=(
+                            f"15 mm x {t_nom_mm:.1f} mm {sp_mat.name}, cranked down ~{comp_pct}% "
+                            f"(use +{bolt_extra_mm} mm longer M5 panel bolts)"
+                        ),
+                        quantity=qty_m,
+                        unit="m",
+                        unit_cost_usd=max(1.80, (unit_mass_g * 1e-3) * sp_mat.cost_per_kg_usd * 2.5 + 1.20),
+                        unit_mass_g=round(unit_mass_g, 2),
+                    )
+                elif spacer_mode == "continuous_strip":
+                    qty_m = max(1, int(math.ceil(perim_m)))
+                    unit_mass_g = (
+                        total_sp_mass_g / qty_m
+                        if total_sp_mass_g > 0.0
+                        else sp_mat.density_kg_m3 * 0.020 * (t_nom_mm * 1e-3) * 1e3
+                    )
+                    _add_bom_item(
+                        items,
+                        sku="ENC-PANEL-STRIP",
+                        category="enclosure",
+                        name=f"Continuous Panel Spacer Strips ({sp_mat.name})",
+                        specification=(
+                            f"20 mm x {t_nom_mm:.1f} mm continuous {sp_mat.name} frame-to-panel strips "
+                            f"(use +{bolt_extra_mm} mm longer M5 panel bolts)"
+                        ),
+                        quantity=qty_m,
+                        unit="m",
+                        unit_cost_usd=max(3.50, (unit_mass_g * 1e-3) * sp_mat.cost_per_kg_usd * 1.8 + 2.00),
+                        unit_mass_g=round(unit_mass_g, 2),
+                    )
+                elif spacer_mode == "bolt_standoffs":
+                    n_standoffs = max(16, int(round(perim_m / 0.085)))
+                    unit_mass_g = (
+                        total_sp_mass_g / n_standoffs
+                        if total_sp_mass_g > 0.0
+                        else sp_mat.density_kg_m3
+                        * (0.25 * math.pi * (0.010**2 - 0.0052**2))
+                        * (t_nom_mm * 1e-3)
+                        * 1e3
+                    )
+                    _add_bom_item(
+                        items,
+                        sku="ENC-PANEL-STANDOFF",
+                        category="enclosure",
+                        name=f"M5 Panel Bolt Standoffs ({sp_mat.name})",
+                        specification=(
+                            f"OD 10 mm / ID 5.2 mm x {t_nom_mm:.1f} mm {sp_mat.name} standoffs at 85 mm pitch "
+                            f"(use +{bolt_extra_mm} mm longer M5 panel bolts)"
+                        ),
+                        quantity=n_standoffs,
+                        unit="pcs",
+                        unit_cost_usd=max(0.28, (unit_mass_g * 1e-3) * sp_mat.cost_per_kg_usd * 3.0 + 0.20),
+                        unit_mass_g=round(unit_mass_g, 2),
+                    )
         else:
             _add_bom_item(
                 items,

@@ -412,6 +412,63 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "Only minor sensitivity to probe PCB bracket mass (~4–8 g) and nozzle-to-coil offset."
             ),
         },
+        "cartographer_v3": {
+            "trust_pct": 94,
+            "basis": (
+                "PrintDB components/sensors/cartographer-3d-v3 (5.5 g, 31.6 mm 2×M3, 2.8 mm Z recess, "
+                "85 °C rated) + baked CAD manifest ports (`adxl_sensor`, `coil_center`, `connector_exit`) "
+                "and per-toolhead probe mount bracket offsets."
+            ),
+            "caveat": (
+                "Onboard ADXL345 sits near the nozzle on a stiff 2×M3 probe bracket; very thin printed "
+                "mounts in hot chambers (>75 °C) may exhibit mild high-frequency bracket softening."
+            ),
+        },
+        "cartographer_flat": {
+            "trust_pct": 94,
+            "basis": (
+                "PrintDB components/sensors/cartographer-3d-v3 Flat Pack (4.8 g, 2.6 mm planar stack, "
+                "31.6 mm 2×M3) + baked CAD manifest ports (`adxl_sensor`, `coil_center`)."
+            ),
+            "caveat": (
+                "Minimal PCB mass and height keep bracket resonance well above 200 Hz; verify solder-lead "
+                "strain relief near the nozzle."
+            ),
+        },
+        "cartographer_low_profile": {
+            "trust_pct": 94,
+            "basis": (
+                "PrintDB components/sensors/cartographer-3d-v4 Low-Profile (5.2 g, 105 °C Survey Touch, "
+                "right-angle rear JST-PH, 31.6 mm 2×M3) + baked CAD manifest ports."
+            ),
+            "caveat": (
+                "Right-angle rear connector improves vertical clearance; verify rear carriage clearance "
+                "on tight X-beam envelopes."
+            ),
+        },
+        "beacon_revh": {
+            "trust_pct": 95,
+            "basis": (
+                "PrintDB components/sensors/beacon-rev-h (3.3 g official mass, 38.0×27.5 mm planar PCB, "
+                "31.6 mm 2×M3, 110 °C rated, integrated accelerometer) + baked CAD manifest ports and "
+                "per-toolhead probe mount offsets."
+            ),
+            "caveat": (
+                "Ultralight 3.3 g mass and nozzle-adjacent bracket position minimize local sensor whip "
+                "while tracking true toolhead roll/pitch."
+            ),
+        },
+        "beacon_low_profile": {
+            "trust_pct": 95,
+            "basis": (
+                "PrintDB components/sensors/beacon-rev-h Low-Profile (3.3 g, flush rear USB exit, "
+                "5.1 mm stack, 110 °C rated, integrated accelerometer) + baked CAD manifest ports."
+            ),
+            "caveat": (
+                "Flush rear cable exit reduces vertical stack; route USB cable with strain relief clear "
+                "of the X-beam and belts."
+            ),
+        },
         "klicky_inductive": {
             "trust_pct": 86,
             "basis": (
@@ -1359,6 +1416,16 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "Valid while knob preload exceeds vibration load; loose knobs revert toward free-elastomer silicone_4pt."
             ),
         },
+        "springs_3pt": {
+            "trust_pct": 80,
+            "basis": (
+                "Stock Voron V0.2 3-point M3 compression bed springs + knurled thumbnuts (14 N/mm axial, "
+                "4.0 N/mm lateral, k_therm=7.5 kN/m) on 1515/Kirigami cantilevered bed carrier."
+            ),
+            "caveat": (
+                "Spring preload compression height and M3 screw clearance introduce ±15% axial/lateral variance."
+            ),
+        },
         "springs_4pt": {
             "trust_pct": 80,
             "basis": (
@@ -1530,6 +1597,16 @@ PROFILE_CONFIDENCE_REGISTRY: dict[str, dict[str, Any]] = {
             "Corner fillet radius and local M3 rail-mounting wall dimpling are idealized."
         ),
     },
+    "mgn7_rail": {
+        "trust_pct": 88,
+        "basis": (
+            "HIWIN MGN7R datasheet profile geometry (7×4.8 mm, M2 mounting holes at P=15 mm, 220 g/m) "
+            "used on compact 1515-frame Voron V0.2 dual-rail rear Z."
+        ),
+        "caveat": (
+            "Lighter M2 mounting fasteners and small carriage block preload add ±5–8% joint stiffness variance."
+        ),
+    },
     "mgn9_rail": {
         "trust_pct": 92,
         "basis": (
@@ -1657,6 +1734,57 @@ PROFILE_CONFIDENCE_REGISTRY: dict[str, dict[str, Any]] = {
 }
 
 
+TOOLHEAD_BOARD_CONFIDENCE_REGISTRY: dict[str, dict[str, Any]] = {
+    "none": {
+        "trust_pct": 90,
+        "basis": "Idealized carriage-mounted ADXL345 with zero parasitic PCB standoff compliance.",
+        "caveat": "Real toolhead boards on printed standoffs can add a 115–145 Hz sensor-only peak.",
+    },
+    "nitehawk_sb": {
+        "trust_pct": 72,
+        "basis": (
+            "PrintDB components/boards/ldo-nitehawk-sb (RP2040, USB, TMC2209, ADXL345) calibrated against "
+            "raynard's 2026-12-01 VORONDesign Discord Shake&Tune v6.0.0 X graph (126.1 Hz PCB/Tap mode pulling "
+            "shaper to 3HUMP_EI @ 94.8 Hz)."
+        ),
+        "caveat": (
+            "Bare PCB mass (18 g) and ABS standoff stiffness are engineering estimates; real standoff screw "
+            "torque and chamber temperature shift the PCB mode by ±15 Hz."
+        ),
+    },
+    "nitehawk_36": {
+        "trust_pct": 66,
+        "basis": "PrintDB components/boards/ldo-nitehawk-36 (RP2040, USB, TMC2209, ADXL345) 36 mm circular NEMA14 rear PCB.",
+        "caveat": "Bare PCB mass (12 g) and standoff compliance are lumped estimates pending direct tap-test calibration.",
+    },
+    "ebb36": {
+        "trust_pct": 68,
+        "basis": "PrintDB components/boards/btt-ebb36-v1-2 (STM32G0B1, USB/CAN, TMC2209, ADXL345, 12 g nominal).",
+        "caveat": "Standoff compliance and rear NEMA14 coupling depend on spacer length (M3 aluminum vs printed).",
+    },
+    "ebb42": {
+        "trust_pct": 68,
+        "basis": "PrintDB components/boards/btt-ebb42-v1-2 (STM32G0B1, USB/CAN, TMC2209, ADXL345, 32 g vendor spec).",
+        "caveat": "4-bolt NEMA17 standoff stiffness is a lumped estimate.",
+    },
+    "sb2209_can": {
+        "trust_pct": 70,
+        "basis": "PrintDB components/boards/btt-ebb-sb2209-can-rp2040-v1-0 two-piece StealthBurner CAN toolboard.",
+        "caveat": "Two-piece header + printed CW2 standoff compliance varies with print infill and chamber temperature.",
+    },
+    "fly_sht36_v3": {
+        "trust_pct": 84,
+        "basis": "PrintDB components/boards/mellow-fly-sht36-v3 (12.5 g, RP2040, TMC2209, LIS2DW, 43.84 mm 2×M3) + baked CAD ports.",
+        "caveat": "Rear NEMA14 standoff stiffness depends on printed mount material and chamber temperature.",
+    },
+    "nozzle_adxl": {
+        "trust_pct": 85,
+        "basis": "PrintDB components/sensors/btt-adxl345-v1 (5 g SPI ADXL345) rigidly bolted to heater block / nozzle mount.",
+        "caveat": "Eliminates upper PCB standoff artifacts and reflects true nozzle-tip dynamics within ±2% mass perturbation.",
+    },
+}
+
+
 def get_item_confidence(
     category: str,
     item_id: str,
@@ -1666,11 +1794,12 @@ def get_item_confidence(
     fallback_caveat: str = "Unverified catalog option; validate critical builds empirically.",
 ) -> dict[str, Any]:
     """Return a copy of the confidence metadata dict for ``category`` / ``item_id``."""
-    cat_map = (
-        PROFILE_CONFIDENCE_REGISTRY
-        if category == "profiles"
-        else ITEM_CONFIDENCE_REGISTRY.get(category, {})
-    )
+    if category == "profiles":
+        cat_map = PROFILE_CONFIDENCE_REGISTRY
+    elif category == "toolhead_boards":
+        cat_map = TOOLHEAD_BOARD_CONFIDENCE_REGISTRY
+    else:
+        cat_map = ITEM_CONFIDENCE_REGISTRY.get(category, {})
     entry = cat_map.get(item_id)
     if entry is None:
         return {

@@ -2163,3 +2163,734 @@
   width: 90px;
   background: linear-gradient(90deg, var(--amber), var(--muted) 50%, var(--accent));
 }
+
+/* ==========================================================================
+   Kalico Belt-Stretch Compensation — Gain Ladder & Unlock Callout
+   ========================================================================== */
+
+.kalico-ladder {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.kalico-rung {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--inset);
+  border-left: 3px solid transparent;
+}
+
+.kalico-rung.current {
+  background: rgb(var(--accent-rgb) / 0.12);
+  border-left-color: var(--accent);
+}
+
+.kalico-rung.current.warn {
+  background: rgb(var(--amber-rgb) / 0.12);
+  border-left-color: var(--amber);
+}
+
+.kalico-rung.current.bad {
+  background: rgb(var(--red-rgb) / 0.12);
+  border-left-color: var(--red);
+}
+
+.kalico-rung.potential {
+  border-left-color: var(--green);
+}
+
+.kalico-rung-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.kalico-rung-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--text);
+  line-height: 1.3;
+}
+
+.kalico-rung.baseline .kalico-rung-head {
+  color: var(--text-2);
+}
+
+.kalico-rung-sub {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  line-height: 1.3;
+}
+
+.kalico-rung-metric {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.kalico-rung-accel {
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.2;
+}
+
+.kalico-rung.baseline .kalico-rung-accel {
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.kalico-rung-gain {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--muted);
+  line-height: 1.2;
+}
+
+.kalico-rung-gain.ok {
+  color: var(--green-text);
+}
+
+.kalico-rung-gain.warn {
+  color: var(--amber-text);
+}
+
+.kalico-rung-gain.bad {
+  color: var(--red-text);
+}
+
+.kalico-unlock-callout {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--inset);
+  border-left: 3px solid var(--accent);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  color: var(--text-2);
+}
+
+.kalico-unlock-callout.warn {
+  background: rgb(var(--amber-rgb) / 0.12);
+  border-left-color: var(--amber);
+}
+
+.kalico-unlock-callout.bad {
+  background: rgb(var(--red-rgb) / 0.12);
+  border-left-color: var(--red);
+}
+
+.kalico-unlock-callout.ok {
+  background: rgb(var(--green-rgb) / 0.12);
+  border-left-color: var(--green);
+}
+
+.kalico-unlock-row strong {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.kalico-details {
+  margin-top: 2px;
+}
+
+.kalico-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kalico-accel-disclaimer {
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+  color: var(--purple-text);
+  line-height: 1.3;
+}
+
+/* Shake&Tune Diagnostics Card (COMPARE_BELTS, AXES_MAP, Sensor vs Nozzle) */
+.st-first-block {
+  border-top: none;
+  padding-top: 0;
+  margin-top: 0;
+}
+
+.st-kpi-row {
+  margin-top: 6px;
+  margin-bottom: 8px;
+}
+
+.st-chart-wrap {
+  margin-top: 4px;
+  margin-bottom: 6px;
+}
+
+.st-compare-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.st-grid-line {
+  stroke: var(--border);
+  stroke-width: 1;
+  opacity: 0.45;
+}
+
+.st-axis-line {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+
+.st-axis-text {
+  fill: var(--muted);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.st-curve-a {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.75;
+}
+
+.st-curve-b {
+  fill: none;
+  stroke: var(--amber);
+  stroke-width: 1.75;
+  stroke-dasharray: 4 2;
+}
+
+.psd-swatch.st-belt-a {
+  background: var(--accent);
+}
+
+.psd-swatch.st-belt-b {
+  background: var(--amber);
+}
+
+.st-peaks-list,
+.st-contrib-list {
+  display: flex;
+  flex-direction: column;
+  margin-top: 4px;
+}
+
+.st-peak-row,
+.st-contrib-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-xs);
+}
+
+.st-peak-name,
+.st-contrib-name {
+  color: var(--text-2);
+  line-height: 1.3;
+}
+
+.st-peak-vals,
+.st-contrib-val {
+  flex-shrink: 0;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+.st-callout {
+  margin-top: 6px;
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+}
+
+.st-issues-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.st-fix-hint {
+  margin-top: 3px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+/* ==========================================================================
+   Print Error Sources — Connected Trail Card (Simple & Advanced)
+   ========================================================================== */
+
+.error-trail-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.error-trail-header-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.error-trail-intro {
+  margin: 0 0 8px 0;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.error-trail-intro strong {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.error-trail-root {
+  border-top: 1px solid var(--border);
+}
+
+.error-trail-root-btn {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 6px;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.error-trail-root-btn:hover {
+  background: var(--panel-hover);
+}
+
+.error-trail-root.is-open > .error-trail-root-btn {
+  background: var(--inset);
+}
+
+.error-trail-root-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.error-trail-root-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.error-trail-root-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--muted);
+}
+
+.error-trail-root-dot.tone-ok,
+.error-trail-node.tone-ok {
+  background: var(--green);
+}
+
+.error-trail-root-dot.tone-warn,
+.error-trail-node.tone-warn {
+  background: var(--amber);
+}
+
+.error-trail-root-dot.tone-bad,
+.error-trail-node.tone-bad {
+  background: var(--red);
+}
+
+.error-trail-root-dot.tone-neutral,
+.error-trail-node.tone-neutral {
+  background: var(--accent);
+}
+
+.error-trail-root-metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.error-trail-root-val {
+  font-weight: 700;
+}
+
+.error-trail-root-val.tone-ok,
+.error-trail-step-val.tone-ok,
+.error-trail-subval.tone-ok {
+  color: var(--green-text);
+}
+
+.error-trail-root-val.tone-warn,
+.error-trail-step-val.tone-warn,
+.error-trail-subval.tone-warn {
+  color: var(--amber-text);
+}
+
+.error-trail-root-val.tone-bad,
+.error-trail-step-val.tone-bad,
+.error-trail-subval.tone-bad {
+  color: var(--red-text);
+}
+
+.error-trail-root-val.tone-neutral,
+.error-trail-step-val.tone-neutral,
+.error-trail-subval.tone-neutral {
+  color: var(--text);
+}
+
+.error-trail-root-sep {
+  color: var(--muted);
+}
+
+.error-trail-root-hz {
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.error-trail-chev {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  margin-left: 2px;
+}
+
+.error-trail-root-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-left: 14px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.error-trail-root-shaper {
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.error-trail-branch {
+  padding: 6px 4px 10px 8px;
+}
+
+.error-trail-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.error-trail-step {
+  position: relative;
+  display: flex;
+  gap: 10px;
+  padding-bottom: 6px;
+}
+
+.error-trail-step:not(.is-last)::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 14px;
+  bottom: -2px;
+  width: 2px;
+  background: var(--border-strong);
+}
+
+.error-trail-node {
+  position: relative;
+  z-index: 1;
+  width: 10px;
+  height: 10px;
+  margin-top: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 2px solid var(--panel-alt);
+}
+
+.error-trail-step-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.error-trail-step-btn {
+  width: 100%;
+  min-height: 28px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.error-trail-step-btn:hover {
+  background: var(--panel-hover);
+}
+
+.error-trail-step.is-open .error-trail-step-btn {
+  background: var(--inset);
+}
+
+.error-trail-step-left {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.error-trail-step-title {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text);
+  line-height: 1.3;
+}
+
+.error-trail-step-link {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  line-height: 1.25;
+}
+
+.error-trail-step-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  padding-top: 1px;
+}
+
+.error-trail-step-val {
+  font-weight: 600;
+}
+
+.error-trail-step-meta {
+  color: var(--muted);
+}
+
+.error-trail-bar {
+  display: block;
+  width: calc(100% - 12px);
+  height: 3px;
+  margin: 2px 6px 0 6px;
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.error-trail-bar-bg {
+  fill: var(--inset);
+}
+
+.error-trail-bar-fill.tone-ok {
+  fill: var(--green);
+}
+
+.error-trail-bar-fill.tone-warn {
+  fill: var(--amber);
+}
+
+.error-trail-bar-fill.tone-bad {
+  fill: var(--red);
+}
+
+.error-trail-bar-fill.tone-neutral {
+  fill: var(--accent);
+}
+
+.error-trail-step-detail {
+  margin: 4px 0 2px 6px;
+  padding: 6px 8px;
+  background: var(--inset);
+  border-left: 2px solid var(--border-strong);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.error-trail-summary {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  line-height: 1.4;
+}
+
+.error-trail-sublist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.error-trail-subitem {
+  padding: 4px 0;
+  border-top: 1px solid var(--border);
+}
+
+.error-trail-subrow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-xs);
+}
+
+.error-trail-sublabel {
+  color: var(--muted);
+  line-height: 1.3;
+}
+
+.error-trail-subval {
+  flex-shrink: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.error-trail-subnote {
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.error-trail-weight-cut {
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.error-trail-weight-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.error-trail-weight-val {
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.error-trail-weight-effects {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.error-trail-weight-effect-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-xs);
+}
+
+.error-trail-weight-axis {
+  color: var(--muted);
+}
+
+.shaper-weight-subrow {
+  padding-left: 10px;
+  color: var(--muted);
+}
+
+.error-trail-action-btn {
+  align-self: flex-start;
+  min-height: 24px;
+  padding: 2px 8px;
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--accent-text);
+  background: rgb(var(--accent-rgb) / 0.12);
+  border: 1px solid rgb(var(--accent-rgb) / 0.4);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.error-trail-action-btn:hover {
+  background: rgb(var(--accent-rgb) / 0.22);
+  border-color: var(--accent);
+}
+
+.error-trail-top-gains {
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.error-trail-gain-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-xs);
+}
+
+.error-trail-gain-label {
+  color: var(--text-2);
+  line-height: 1.3;
+}
+
+.error-trail-gain-val {
+  flex-shrink: 0;
+  color: var(--accent-text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}

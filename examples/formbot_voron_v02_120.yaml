@@ -1,0 +1,122 @@
+name: Formbot Voron 0.2 (Dragon Burner + Sherpa Mini + TZ V6)
+description: >-
+  Formbot kit Voron 0.2 (1515 extrusion frame, 120x120x120 mm, 2WD CoreXY, 6 mm GT2 belts @ 110 Hz,
+  MGN7H rails, MOONS' MS14HS5P4150 NEMA 14 A/B steppers @ 0.636 A, ABS printed gantry brackets)
+  upgraded with Dragon Burner + Sherpa Mini (MOONS' CSE14HRA1L410A) + TZ V6 hotend and BTT S2DW.
+  Calibrated from VORONDesign Discord thread #1566561583814152272 (@Grim Reaper, 2026-11-01 to 2026-11-12).
+architecture: corexy
+frame:
+  width_mm: 230
+  depth_mm: 230
+  height_mm: 320
+  profile: extrusion_1515
+  material: aluminum_6063_t5
+  bracing: none
+  enclosed_panels: true
+  panel_mounting: clip_enclosure
+  panel_material: acrylic_pmma
+  panel_thickness_mm: 3.0
+  bolt_panels_to_gantry: false
+  feet_type: rubber_feet
+  chamber_temp_c: 45.0
+gantry:
+  drive_mode: 2wd
+  belt_routing: stock_corexy
+  double_shear_pulleys: false
+  hardware_kit: voron_stock_printed
+  bracket_material: abs_printed
+  x_beam_profile: extrusion_1515
+  x_beam_material: aluminum_6063_t5
+  x_rail_profile: mgn7_rail
+  y_rail_profile: mgn7_rail
+  rail_material: steel_4140
+  x_rail_mount: front
+  y_rail_mount: top
+  rail_block_type: H
+  rail_preload: Z0
+  rail_quality: midgrade_matched
+  carriage_mass_g: 75.0
+  belt:
+    type: gt2_6mm
+    core: fiberglass
+    pulley_teeth: 20
+    pitch_mm: 2.0
+    pretension_n: 9.04
+kinematics:
+  build_volume_mm: [120, 120, 120]
+  max_velocity_mm_s: 300
+  max_accel_mm_s2: 15000
+  max_z_velocity_mm_s: 15
+  max_z_accel_mm_s2: 100
+  square_corner_velocity_mm_s: 6.0
+  input_shaper: auto
+  shaper_firmware: klipper
+  xy_stepper:
+    name: MOONS' MS14HS5P4150 (NEMA 14 55mm)
+    holding_torque_nm: 0.40
+    rated_current_a: 1.5
+    run_current_a: 0.636
+    phase_resistance_ohm: 2.2
+    inductance_mh: 3.6
+    steps_per_rev: 200
+    supply_voltage_v: 24.0
+    rotor_inertia_kg_m2: 3.5e-6
+    motor_mass_g: 240
+  z_stepper:
+    name: MOONS' LE174S-T0808-200-AR3-S-065
+    holding_torque_nm: 0.40
+    rated_current_a: 1.0
+    run_current_a: 0.30
+    inductance_mh: 3.5
+    supply_voltage_v: 24.0
+    rotor_inertia_kg_m2: 5.4e-6
+    motor_mass_g: 280
+toolhead:
+  preset_id: dragon_burner
+  name: Dragon Burner + Sherpa Mini + TZ V6
+  total_mass_g: 215.0
+  cog_offset_mm: [0.0, -37.0, 4.5]
+  nozzle_offset_mm: [0.0, -43.0, -50.0]
+  mount_material: abs_printed
+  body_construction: compact_cage
+  internal_stiffness_n_per_mm: 520.0
+  umbilical_type: standard
+  toolhead_board:
+    preset_id: nozzle_adxl
+    name: BTT S2DW (Nozzle Mount)
+  hotend:
+    name: TZ V6 (Bambu-style Ceramic 60W)
+    mount_style: groove_mount
+    structural_stiffness_n_per_mm: 650.0
+    overall_length_mm: 47.0
+    mass_g: 28.0
+    heater_power_w: 60
+    block_material: copper_c110
+    block_mass_g: 10
+    nozzle_material: hardened_steel
+    nozzle_diameter_mm: 0.4
+    melt_zone_length_mm: 18
+    heatbreak_material: titanium_grade5
+    heatbreak_length_mm: 14.0
+    heatbreak_wall_mm: 0.25
+    heatbreak_id_mm: 2.0
+    heatsink_thermal_resistance_k_w: 3.5
+    part_cooling_cfm: 6.5
+    max_temp_c: 300
+    ambient_temp_c: 25
+  extruder:
+    type: direct_drive
+    gear_ratio: 5.0
+    max_push_force_n: 55
+    filament_diameter_mm: 1.75
+bed:
+  size_mm: [120, 120]
+  plate_material: mic6_aluminum
+  plate_thickness_mm: 6.0
+  heater_power_w: 60
+  mass_g: 380
+  z_drive: leadscrew_single
+  z_rail_profile: mgn7_rail
+  z_leadscrew_type: tr8x8_pom
+  target_temp_c: 100.0
+  mount_type: springs_3pt

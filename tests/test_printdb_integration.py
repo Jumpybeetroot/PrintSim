@@ -13,6 +13,7 @@ from printsim.schema import (
     MATERIAL_CATALOG,
     PROFILE_CATALOG,
     STEPPER_CATALOG,
+    TOOLHEAD_BOARD_CATALOG,
     Z_DRIVE_MECHANISM_CATALOG,
     get_printdb,
     get_printdb_status,
@@ -80,11 +81,25 @@ def test_printdb_hydrated_catalogs_when_available() -> None:
     assert HOTEND_CATALOG["chube_compact"]["structural_stiffness_n_per_mm"] == pytest.approx(2975.0)
     assert HOTEND_CATALOG["tricorn_long"]["printdb_id"] == "components/hotends/tricorn-long"
 
-    # Every Z-drive and bed mount in PrintSim is backed by PrintDB
+    # Every Z-drive, bed mount, and non-sentinel toolhead board in PrintSim is backed by PrintDB
     for key, entry in Z_DRIVE_MECHANISM_CATALOG.items():
         assert "printdb_id" in entry, f"Z-drive {key!r} missing printdb_id"
     for key, entry in BED_MOUNT_CATALOG.items():
         assert "printdb_id" in entry, f"Bed mount {key!r} missing printdb_id"
+    for key, entry in TOOLHEAD_BOARD_CATALOG.items():
+        if key == "none":
+            continue
+        assert "printdb_id" in entry, f"Toolhead board {key!r} missing printdb_id"
+    assert TOOLHEAD_BOARD_CATALOG["nitehawk_sb"]["printdb_id"] == "components/boards/ldo-nitehawk-sb"
+    assert TOOLHEAD_BOARD_CATALOG["ebb36"]["printdb_id"] == "components/boards/btt-ebb36-v1-2"
+    assert TOOLHEAD_BOARD_CATALOG["fly_sht36_v3"]["printdb_id"] == "components/boards/mellow-fly-sht36-v3"
+    from printsim.schema import Z_PROBE_CATALOG
+
+    assert Z_PROBE_CATALOG["beacon_revh"]["printdb_id"] == "components/sensors/beacon-rev-h"
+    assert Z_PROBE_CATALOG["beacon_revh"]["probe_mass_g"] == pytest.approx(3.3)
+    assert Z_PROBE_CATALOG["cartographer_v3"]["printdb_id"] == "components/sensors/cartographer-3d-v3"
+    assert Z_PROBE_CATALOG["cartographer_low_profile"]["printdb_id"] == "components/sensors/cartographer-3d-v4"
+    assert db.get("references/dynamics/toolhead-board-umbilical-and-issue-dynamics").specs["raynard_v24_350_x_peak2_hz"] == pytest.approx(126.1)
 
     # Linear rails hydrated from PrintDB
     assert _RAIL_BLOCK_MASS_G["mgn12_rail"] == (pytest.approx(34.0), pytest.approx(54.0))

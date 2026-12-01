@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { GeometryMember } from "../types";
 import { stressColorInto } from "./colormaps";
+import { fringeColorInto } from "./motionAmplification";
 
 export interface ContinuousBeamChain {
   nodeIds: string[];
@@ -20,7 +21,10 @@ export interface ModalContinuousBeam {
   undeformedAxis: THREE.Vector3;
   fixedStart: boolean;
   fixedEnd: boolean;
+  startExtension?: number;
   endExtension?: number;
+  /** Optional world-space offset added to each node position (e.g. linear rail bolted to beam face) */
+  nodeOffset?: THREE.Vector3;
 }
 
 export interface CadBeamDeformSubmesh {
@@ -312,7 +316,8 @@ export function updateContinuousBeamGeometry(
   undeformedAxis?: THREE.Vector3,
   fixedStart = false,
   fixedEnd = false,
-  updateColors = true
+  updateColors = true,
+  fringeCycles?: number
 ): void {
   const numPts = controlPts.length;
   if (numPts < 2) return;
@@ -509,7 +514,11 @@ export function updateContinuousBeamGeometry(
     if (colArr) {
       const v0 = controlValues[spanIdx] ?? 0;
       const v1 = controlValues[spanIdx + 1] ?? v0;
-      ringColor = stressColorInto(v0 + (v1 - v0) * u, _beamCol);
+      const val = v0 + (v1 - v0) * u;
+      ringColor =
+        fringeCycles && fringeCycles > 0
+          ? fringeColorInto(val, 1 / fringeCycles, 1, _beamCol)
+          : stressColorInto(val, _beamCol);
     }
 
     // Side 0: -V face (c0, c1)
@@ -563,7 +572,8 @@ export function createContinuousBeamGeometry(
   useVertexColors: boolean,
   undeformedAxis?: THREE.Vector3,
   fixedStart = false,
-  fixedEnd = false
+  fixedEnd = false,
+  fringeCycles?: number
 ): THREE.BufferGeometry {
   const numSpans = Math.max(1, controlPts.length - 1);
   const segs = Math.max(1, Math.floor(segmentsPerSpan));
@@ -634,18 +644,29 @@ export function createContinuousBeamGeometry(
     undeformedAxis,
     fixedStart,
     fixedEnd,
-    true
+    true,
+    fringeCycles
   );
   geo.computeBoundingSphere();
   return geo;
 }
 
-export function applyRodGradientColors(geo: THREE.BufferGeometry, val0: number, val1: number): void {
+export function applyRodGradientColors(
+  geo: THREE.BufferGeometry,
+  val0: number,
+  val1: number,
+  fringeCycles?: number
+): void {
   const posAttr = geo.getAttribute("position") as THREE.BufferAttribute;
   const colors = new Float32Array(posAttr.count * 3);
   for (let i = 0; i < posAttr.count; i++) {
     const t = Math.max(0, Math.min(1, posAttr.getY(i) + 0.5));
-    stressColorInto(val0 + (val1 - val0) * t, _beamCol);
+    const val = val0 + (val1 - val0) * t;
+    if (fringeCycles && fringeCycles > 0) {
+      fringeColorInto(val, 1 / fringeCycles, 1, _beamCol);
+    } else {
+      stressColorInto(val, _beamCol);
+    }
     colors[i * 3] = _beamCol.r;
     colors[i * 3 + 1] = _beamCol.g;
     colors[i * 3 + 2] = _beamCol.b;
@@ -926,6 +947,8 @@ export interface PrepareCadBeamParams {
   isModal: boolean;
   /** Optional extra roll (rad) about beam +X axis (e.g. -Math.PI/2 to move canonical -Y front rail face to +Z top). */
   rollAboutXRad?: number;
+  /** Optional interferometry contour-fringe cycles across [0, 1] normalized scalar. */
+  fringeCycles?: number;
 }
 
 const CAD_BEAM_AXIAL_SLICES = 28;
@@ -1154,6 +1177,7 @@ export function prepareCadBeamDeformation(params: PrepareCadBeamParams): {
     memberOpacity,
     isModal,
     rollAboutXRad = 0,
+    fringeCycles,
   } = params;
 
   // Ensure the beam is parameterized left-to-right (+X) so asymmetric front/rear flanges stay oriented
@@ -1250,7 +1274,12 @@ export function prepareCadBeamDeformation(params: PrepareCadBeamParams): {
         evalSpanParam(t, spanFracs, _cadSpanOut);
         const v0 = orderedValues[_cadSpanOut.spanIdx] ?? 0;
         const v1 = orderedValues[_cadSpanOut.spanIdx + 1] ?? v0;
-        stressColorInto(v0 + (v1 - v0) * _cadSpanOut.u, _beamCol);
+        const val = v0 + (v1 - v0) * _cadSpanOut.u;
+        if (fringeCycles && fringeCycles > 0) {
+          fringeColorInto(val, 1 / fringeCycles, 1, _beamCol);
+        } else {
+          stressColorInto(val, _beamCol);
+        }
         colors[o3] = _beamCol.r;
         colors[o3 + 1] = _beamCol.g;
         colors[o3 + 2] = _beamCol.b;

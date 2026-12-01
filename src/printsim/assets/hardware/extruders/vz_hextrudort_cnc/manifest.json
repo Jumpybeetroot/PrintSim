@@ -1,0 +1,35 @@
+{
+  "asset_id": "vz_hextrudort_cnc",
+  "category": "extruders",
+  "visual_glb": "visual.glb",
+  "has_superelement": false,
+  "visual_triangles": 4100,
+  "visual_bytes": 158872,
+  "name": "VzBoT Vz-HextrudORT Low Plus CNC + Moons NEMA14",
+  "printdb_id": "components/extruders/vzbot-vz-hextrudort-low-plus-cnc",
+  "motor_id": "components/motors/moons-cse14hra1l410a",
+  "mass_g": 143.0,
+  "gear_ratio": "60:10",
+  "ports": {
+    "extruder_base": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "stepper_rear_face": [
+      6.5,
+      28.5,
+      21.0
+    ],
+    "filament_inlet": [
+      0.0,
+      -1.0,
+      35.5
+    ],
+    "umbilical_tie": [
+      6.5,
+      33.5,
+      39.0
+    ]
+  }
+}

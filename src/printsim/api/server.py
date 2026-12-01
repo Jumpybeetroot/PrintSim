@@ -74,6 +74,7 @@ from printsim.presets import (
     load_presets,
 )
 from printsim.schema import (
+    ACCELEROMETER_SOURCE_CATALOG,
     BEARING_RADIAL_PLAY_UM,
     BED_MOUNT_CATALOG,
     BELT_CATALOG,
@@ -93,13 +94,22 @@ from printsim.schema import (
     HOTEND_CATALOG,
     HOTEND_MOUNT_CLAMP_BASE_N_PER_MM,
     MATERIAL_CATALOG,
+    PROBE_MOUNT_CATALOG,
     PROFILE_CATALOG,
     RAIL_PRELOAD_FRACTIONS,
     RAIL_QUALITY_CATALOG,
     STEPPER_CATALOG,
+    EXTRUDER_CATALOG,
+    TOOLHEAD_BOARD_CATALOG,
+    TOOLHEAD_BOARD_MOUNT_STYLE_CATALOG,
+    TOOLHEAD_BOARD_MOUNT_TYPE_CATALOG,
     TOOLHEAD_CONSTRUCTION_CATALOG,
     TOOLHEAD_PRESETS,
     TOP_BRACE_CATALOG,
+    UMBILICAL_RUBBING_CATALOG,
+    UMBILICAL_SUPPORT_CATALOG,
+    UMBILICAL_TYPE_CATALOG,
+    MACHINE_ISSUE_DEFINITIONS,
     Z_DRIVE_MECHANISM_CATALOG,
     Z_PROBE_CATALOG,
     Z_RAIL_PROFILES,
@@ -111,7 +121,19 @@ from printsim.thermal import FILAMENT_CATALOG
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 EXAMPLES_DIR = PROJECT_ROOT / "examples"
 _ALLOWED_HARDWARE_CATEGORIES = frozenset(
-    {"hotends", "toolheads", "gantry_brackets", "assemblies", "frame_braces", "x_beams", "carriages"}
+    {
+        "hotends",
+        "toolheads",
+        "gantry_brackets",
+        "assemblies",
+        "frame_braces",
+        "x_beams",
+        "carriages",
+        "probes",
+        "toolhead_boards",
+        "mounts",
+        "extruders",
+    }
 )
 _VALID_ASSET_ID_RE = re.compile(r"^[a-zA-Z0-9_]+$")
 
@@ -381,6 +403,16 @@ def create_app() -> FastAPI:
             "filaments": [f.model_dump(mode="json") for f in FILAMENT_CATALOG.values()],
             "steppers": list(STEPPER_CATALOG.values()),
             "toolhead_presets": annotate_toolhead_presets(TOOLHEAD_PRESETS),
+            "toolhead_boards": list(TOOLHEAD_BOARD_CATALOG.values()),
+            "extruders": list(EXTRUDER_CATALOG.values()),
+            "toolhead_board_mount_types": list(TOOLHEAD_BOARD_MOUNT_TYPE_CATALOG.values()),
+            "toolhead_board_mount_styles": list(TOOLHEAD_BOARD_MOUNT_STYLE_CATALOG.values()),
+            "accelerometer_sources": list(ACCELEROMETER_SOURCE_CATALOG.values()),
+            "probe_mounts": list(PROBE_MOUNT_CATALOG.values()),
+            "umbilical_types": list(UMBILICAL_TYPE_CATALOG.values()),
+            "umbilical_supports": list(UMBILICAL_SUPPORT_CATALOG.values()),
+            "umbilical_rubbing_modes": list(UMBILICAL_RUBBING_CATALOG.values()),
+            "machine_issue_definitions": list(MACHINE_ISSUE_DEFINITIONS),
             "toolhead_constructions": list(TOOLHEAD_CONSTRUCTION_CATALOG.values()),
             "extrusion_fillings": list(EXTRUSION_FILLINGS.values()),
             "gantry_brackets": list(GANTRY_BRACKET_CATALOG.values()),

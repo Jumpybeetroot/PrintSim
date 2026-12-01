@@ -115,6 +115,10 @@ class FastenerSpring:
     # 6-DOF springs between nodes that are NOT co-located: rigid arm from the frame node to the
     # contact point, with offset_m then being the arm from the shell node to that same point.
     offset_frame_m: tuple[float, float, float] | None = None
+    # Optional element-specific viscoelastic/interface loss factor override (used by soft panel gaskets)
+    loss_factor_override: float | None = None
+    # Perimeter tributary length (m) represented by this CBUSH spring (for spacer stress recovery)
+    tributary_length_m: float = 0.0
 
 
 @dataclass
@@ -236,6 +240,7 @@ class AssemblyModel:
     suspension_line_tension_n: float = 0.0
     estimated_material_cost_usd: float = 0.0
     panel_rep_props: dict[str, float] | None = None
+    panel_spacer_summary: dict[str, Any] | None = None
     toolhead_stage_stiffnesses_n_per_mm: dict[str, float] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -302,11 +307,11 @@ class AssemblyModel:
                     ("z_rail_rr", "b_rr", "t_rr", "col_g_rr", (0.0, -1.0, 0.0)),
                 ]
             elif z_drive == "leadscrew_triple":
-                # Official Voron Trident: front Z-rails on +Y inner face of front columns,
+                # Official Voron Trident: front Z-rails on +Y inner face of front columns up to gantry,
                 # rear Z-rail on -X side face of rear vertical extrusion (clears rear leadscrew at Y=-32mm)
                 specs = [
-                    ("z_rail_fl", "b_fl", "t_fl", "z_bed_fl", (0.0, 1.0, 0.0)),
-                    ("z_rail_fr", "b_fr", "t_fr", "z_bed_fr", (0.0, 1.0, 0.0)),
+                    ("z_rail_fl", "b_fl", "g_fl", "z_bed_fl", (0.0, 1.0, 0.0)),
+                    ("z_rail_fr", "b_fr", "g_fr", "z_bed_fr", (0.0, 1.0, 0.0)),
                     ("z_rail_rear", "b_rear_mid", "g_rear_mid", "z_bed_r", (-1.0, 0.0, 0.0)),
                 ]
             elif z_drive == "leadscrew_dual":
@@ -322,9 +327,15 @@ class AssemblyModel:
                     ("z_rod_rr", "b_rod_rr", "t_rod_rr", "z_rod_rr", (-1.0, 0.0, 0.0)),
                 ]
             elif z_drive == "leadscrew_single":
-                specs = [
-                    ("z_rail_rear", "b_rear_mid", "g_rear_mid", "z_bed_r", (0.0, -1.0, 0.0)),
-                ]
+                if "b_rear_zl" in nmap and "b_rear_zr" in nmap:
+                    specs = [
+                        ("z_rail_rear_l", "b_rear_zl", "g_rear_zl", "z_bed_rl", (0.0, -1.0, 0.0)),
+                        ("z_rail_rear_r", "b_rear_zr", "g_rear_zr", "z_bed_rr", (0.0, -1.0, 0.0)),
+                    ]
+                else:
+                    specs = [
+                        ("z_rail_rear", "b_rear_mid", "g_rear_mid", "z_bed_r", (0.0, -1.0, 0.0)),
+                    ]
         elif arch == "cartesian_bedslinger":
             specs = [
                 ("z_rail_left", "p_bl", "p_tl", "z_l", (0.0, -1.0, 0.0)),
@@ -354,6 +365,11 @@ class AssemblyModel:
                 continue
             p0 = nmap[b_id].position_m * 1000.0
             p1 = nmap[t_id].position_m * 1000.0
+            if arch == "corexy" and z_drive == "leadscrew_triple" and p1[2] - p0[2] > 80.0:
+                p0 = p0.copy()
+                p1 = p1.copy()
+                p0[2] += 20.0  # clear bottom Z-motor mount / extrusion flange
+                p1[2] -= 28.0  # stop cleanly below gantry idler / AWD motor housing
             car_z = float(nmap[car_id].position_m[2] * 1000.0) if car_id in nmap else float(self.bed_center_m[2] * 1000.0)
             out.append(
                 {
@@ -363,6 +379,9 @@ class AssemblyModel:
                     "profile_id": vis_prof,
                     "carriage_z_mm": round(car_z, 2),
                     "normal": [round(float(v), 4) for v in nvec],
+                    "start_node_id": b_id,
+                    "end_node_id": t_id,
+                    "carriage_node_id": car_id if car_id in nmap else None,
                 }
             )
         return out
@@ -387,7 +406,8 @@ class AssemblyModel:
                     ("z_drive_rr", "b_rr", "t_rr", "col_g_rr", (-16.8, -38.0, 0.0)),
                 ]
             elif z_drive == "leadscrew_triple":
-                # Official Voron Trident: Z leadscrew axes in Z_Motors & Z_Left/Right/Rear are at (±32, +36) & (0, -32) mm
+                # Official Voron Trident: Z leadscrew axes in Z_Motors & Z_Left/Right/Rear are at (±32, +36) & (0, -32) mm.
+                # Stop leadscrews 30 mm below gantry plane so they clear front AWD motor mounts cleanly.
                 specs = [
                     ("z_drive_fl", "b_fl", "g_fl", "z_bed_fl", (32.0, 36.0, 0.0)),
                     ("z_drive_fr", "b_fr", "g_fr", "z_bed_fr", (-32.0, 36.0, 0.0)),
@@ -432,6 +452,9 @@ class AssemblyModel:
             off = np.asarray(off_mm, dtype=float)
             p0 = nmap[b_id].position_m * 1000.0 + off
             p1 = nmap[t_id].position_m * 1000.0 + off
+            if arch == "corexy" and z_drive == "leadscrew_triple" and p1[2] - p0[2] > 60.0:
+                p1 = p1.copy()
+                p1[2] -= 32.0
             nut_z = float(nmap[nut_id].position_m[2] * 1000.0) if nut_id in nmap else float(self.bed_center_m[2] * 1000.0)
             mpos = shared_motor_pos if shared_motor_pos is not None else p0
             out.append(
@@ -444,6 +467,9 @@ class AssemblyModel:
                     "nut_z_mm": round(nut_z, 2),
                     "motor_pos_mm": [round(float(v), 2) for v in mpos],
                     "diameter_mm": round(diam_mm, 2),
+                    "start_node_id": b_id,
+                    "end_node_id": t_id,
+                    "nut_node_id": nut_id if nut_id in nmap else None,
                 }
             )
         return out
@@ -575,17 +601,45 @@ class AssemblyModel:
                 bolted_to_gantry=self.spec.panels_bolted_to_gantry_effective,
             )
         mount_pts = self._compute_bed_mount_points_mm()
-        is_trident_3pt_subframe = (
+        n_mount_pts = int(resolve_bed_mount(self.spec)["mount_points"])
+        bed_mount_anchor_nodes: list[str]
+        if (
             self.spec.architecture == "corexy"
             and self.spec.bed.z_drive == "leadscrew_triple"
-            and int(resolve_bed_mount(self.spec)["mount_points"]) == 3
+            and n_mount_pts == 3
             and all(nid in nmap for nid in ("bed_t_fl", "bed_t_fr", "bed_t_rear_mount"))
-        )
-        bed_mount_anchor_nodes = (
-            ["bed_t_fl", "bed_t_fr", "bed_t_rear_mount"]
-            if is_trident_3pt_subframe
-            else (["bed_frame"] * len(mount_pts) if "bed_frame" in nmap else [])
-        )
+        ):
+            bed_mount_anchor_nodes = ["bed_t_fl", "bed_t_fr", "bed_t_rear_mount"]
+        elif (
+            self.spec.architecture == "corexy"
+            and self.spec.bed.z_drive == "belted_quad_z"
+            and n_mount_pts == 4
+            and all(nid in nmap for nid in ("bed_rail_fl", "bed_rail_fr", "bed_rail_rl", "bed_rail_rr"))
+        ):
+            bed_mount_anchor_nodes = ["bed_rail_fl", "bed_rail_fr", "bed_rail_rl", "bed_rail_rr"]
+        elif (
+            self.spec.architecture == "corexy"
+            and self.spec.bed.z_drive == "belted_quad_z"
+            and n_mount_pts == 3
+            and all(nid in nmap for nid in ("bed_rail_fl", "bed_rail_fr", "bed_rail_r"))
+        ):
+            bed_mount_anchor_nodes = ["bed_rail_fl", "bed_rail_fr", "bed_rail_r"]
+        elif (
+            self.spec.architecture == "corexy"
+            and self.spec.bed.z_drive == "leadscrew_single"
+            and n_mount_pts == 3
+            and all(nid in nmap for nid in ("bed_v0_fl", "bed_v0_fr", "bed_v0_r"))
+        ):
+            bed_mount_anchor_nodes = ["bed_v0_fl", "bed_v0_fr", "bed_v0_r"]
+        elif (
+            self.spec.architecture == "corexy"
+            and self.spec.bed.z_drive == "leadscrew_dual_belt_sync"
+            and n_mount_pts == 4
+            and all(nid in nmap for nid in ("bed_car_fl", "bed_car_fr", "bed_car_rl", "bed_car_rr"))
+        ):
+            bed_mount_anchor_nodes = ["bed_car_fl", "bed_car_fr", "bed_car_rl", "bed_car_rr"]
+        else:
+            bed_mount_anchor_nodes = ["bed_frame"] * len(mount_pts) if "bed_frame" in nmap else []
         hid_vis = (self.spec.toolhead.hotend.preset_id or "").lower().strip() or None
         tid_vis = resolve_toolhead_cad_asset_id(self.spec.toolhead.preset_id) or None
         th_acc = resolve_toolhead_hardware_accessories(self.spec)
@@ -667,6 +721,44 @@ class AssemblyModel:
                 belt_paths = belt_paths_to_dict(corexy_belt_layout(self))
             except (ValueError, KeyError):
                 belt_paths = None
+
+        from printsim.fea.components import compute_cpap_hose_routing, compute_umbilical_routing
+
+        th_world_mm = (
+            nmap[self.toolhead_node_id].position_m * 1000.0
+            if self.toolhead_node_id in nmap
+            else np.array(
+                [
+                    0.5 * float(self.spec.frame.width_mm),
+                    0.5 * float(self.spec.frame.depth_mm),
+                    0.75 * float(self.spec.frame.height_mm),
+                ],
+                dtype=float,
+            )
+        )
+        cpap_hose_routing = compute_cpap_hose_routing(self.spec, th_world_mm)
+        bm_info = th_acc.get("board_mount") or {}
+        ext_info = th_acc.get("extruder") or {}
+        umb_exit_rel = (
+            tuple(bm_info["umbilical_exit_offset_mm"])
+            if bm_info.get("active") and bm_info.get("umbilical_exit_offset_mm")
+            else (
+                tuple(ext_info["umbilical_tie_offset_mm"])
+                if ext_info.get("active") and ext_info.get("umbilical_tie_offset_mm")
+                else None
+            )
+        )
+        umbilical_routing = compute_umbilical_routing(
+            self.spec,
+            th_world_mm,
+            toolhead_exit_rel_mm=umb_exit_rel,
+            strain_relief_rel_mm=(
+                tuple(bm_info["strain_relief_offset_mm"])
+                if bm_info.get("active") and bm_info.get("strain_relief_offset_mm")
+                else None
+            ),
+            cpap_routing=cpap_hose_routing if cpap_hose_routing.get("active") else None,
+        )
 
         return {
             "architecture": self.spec.architecture,
@@ -750,6 +842,11 @@ class AssemblyModel:
                     and self.spec.gantry.x_beam_profile != "unsupported_rail"
                     else None
                 ),
+                "rear_gantry_bar": (
+                    corexy_rear_gantry_bar_geometry_mm(self.spec)
+                    if self.spec.architecture == "corexy"
+                    else None
+                ),
                 "x_beam_ei_y_boost_pct": round(self.x_rail_ei_y_boost_pct, 1),
                 "x_beam_ei_z_boost_pct": round(self.x_rail_ei_z_boost_pct, 1),
                 "x_beam_gj_boost_pct": round(self.x_rail_gj_boost_pct, 1),
@@ -807,6 +904,37 @@ class AssemblyModel:
                     else 0.0
                 ),
                 "total_panel_mass_kg": round(self.panel_mass_kg, 3) if panels_active else 0.0,
+                **(
+                    {
+                        "spacer_mode": str(self.panel_spacer_summary["spacer_mode"]),
+                        "spacer_material_id": str(self.panel_spacer_summary["spacer_material_id"]),
+                        "spacer_material_name": str(self.panel_spacer_summary["spacer_material_name"]),
+                        "spacer_color_hex": str(self.panel_spacer_summary["spacer_color_hex"]),
+                        "spacer_nominal_mm": float(self.panel_spacer_summary["spacer_nominal_mm"]),
+                        "spacer_effective_mm": float(self.panel_spacer_summary["spacer_effective_mm"]),
+                        "spacer_compression": float(self.panel_spacer_summary["spacer_compression"]),
+                        "spacer_mass_g": float(self.panel_spacer_summary["spacer_mass_g"]),
+                        "spacer_standoff_od_mm": float(self.panel_spacer_summary["spacer_standoff_od_mm"]),
+                        "spacer_bolt_pitch_mm": float(self.panel_spacer_summary["spacer_bolt_pitch_mm"]),
+                    }
+                    if panels_active and self.panel_spacer_summary is not None
+                    else {
+                        "spacer_mode": "none",
+                        "spacer_material_id": self.spec.frame.panel_spacer_material,
+                        "spacer_material_name": get_material(
+                            self.spec.frame.panel_spacer_material
+                        ).name,
+                        "spacer_color_hex": get_material(
+                            self.spec.frame.panel_spacer_material
+                        ).color_hex,
+                        "spacer_nominal_mm": 0.0,
+                        "spacer_effective_mm": 0.0,
+                        "spacer_compression": 0.0,
+                        "spacer_mass_g": 0.0,
+                        "spacer_standoff_od_mm": 10.0,
+                        "spacer_bolt_pitch_mm": 85.0,
+                    }
+                ),
             },
             "panel_mesh_n": self.panel_mesh_n,
             "shell_panels": [
@@ -818,6 +946,52 @@ class AssemblyModel:
                 }
                 for s in self.shell_elements
             ],
+            "panel_spacer_elements": (
+                [
+                    {
+                        "id": sp.id,
+                        "bay": sp.bay,
+                        "frame_node_id": sp.frame_node_id,
+                        "shell_node_id": sp.shell_node_id,
+                        "normal_vec": [
+                            float(sp.normal_vec[0]),
+                            float(sp.normal_vec[1]),
+                            float(sp.normal_vec[2]),
+                        ],
+                        "t_eff_mm": round(
+                            float(self.panel_spacer_summary["spacer_effective_mm"])
+                            if self.panel_spacer_summary is not None
+                            else float(self.spec.frame.panel_spacer_thickness_mm),
+                            3,
+                        ),
+                        "width_mm": round(
+                            max(0.008, min(0.75 * get_profile(self.spec.frame.profile).width_m, 0.020))
+                            * 1e3,
+                            2,
+                        ),
+                        "standoff_od_mm": 10.0,
+                        "mode": self.spec.frame.effective_panel_spacer_mode,
+                    }
+                    for sp in self.fastener_springs
+                    if sp.id.startswith("cbush_")
+                    and sp.k_shear_n_m > 0.0
+                    and sp.bay
+                    in (
+                        "rear",
+                        "rear_low",
+                        "rear_top",
+                        "left",
+                        "left_low",
+                        "left_top",
+                        "right",
+                        "right_low",
+                        "right_top",
+                        "top",
+                    )
+                ]
+                if panels_active and self.spec.frame.effective_panel_spacer_mode != "none"
+                else []
+            ),
             "frame_dims_mm": self._frame_centerline_dims_mm(),
             "frame_outer_dims_mm": [
                 self.spec.frame.width_mm,
@@ -834,6 +1008,7 @@ class AssemblyModel:
             "bed_center_mm": (self.bed_center_m * 1000.0).tolist(),
             "bed_mount_type": self.spec.bed.mount_type,
             "bed_z_drive": self.spec.bed.z_drive,
+            "bed_subframe_style": self.spec.effective_bed_subframe_style,
             "z_rail_profile": self.spec.bed.z_rail_profile,
             "z_leadscrew_type": self.spec.bed.z_leadscrew_type,
             "effective_z_leadscrew_type": self.spec.bed.effective_z_leadscrew_type,
@@ -893,6 +1068,19 @@ class AssemblyModel:
             "mount_material": self.spec.toolhead.mount_material,
             "internal_stiffness_n_per_mm": self.spec.toolhead.internal_stiffness_n_per_mm,
             "z_probe_type": self.spec.toolhead.z_probe_type,
+            "accelerometer_source": {
+                "configured": th_acc.get("accelerometer_source_configured", self.spec.toolhead.accelerometer_source),
+                "resolved": th_acc.get("accelerometer_source_resolved", self.spec.toolhead.resolved_accelerometer_source),
+            },
+            "probe_mount": th_acc.get("probe_mount"),
+            "extruder": th_acc.get("extruder"),
+            "board_mount": th_acc.get("board_mount"),
+            "toolhead_board": self.spec.toolhead.toolhead_board.model_dump(mode="json"),
+            "umbilical": {
+                **umbilical_routing,
+                "rubbing": self.spec.effective_umbilical_rubbing,
+            },
+            "cpap_hose": cpap_hose_routing,
             "toolhead_envelope_mm": list(self.spec.toolhead.envelope_mm),
             "toolhead_structure": {
                 "body_construction": self.spec.toolhead.body_construction,
@@ -1135,6 +1323,7 @@ from printsim.geometry._builder_bed import (  # noqa: E402
     _make_bed_virtual_material,
     _rebalance_virtual_bed_rail_mass,
     _setup_corexy_z_drive_nodes_and_bed,
+    _trident_bed_y_layout_m,
 )
 from printsim.geometry._builder_gantry import (  # noqa: E402
     _BASELINE_X_CARRIAGE_BLOCK_MASS_G,
@@ -1161,6 +1350,7 @@ from printsim.geometry._builder_gantry import (  # noqa: E402
     _resolve_cad_z_joint_asset,
     _x_rail_mount_normals,
     _y_rail_mount_normals,
+    corexy_rear_gantry_bar_geometry_mm,
     corexy_x_beam_span_m,
     corexy_x_rail_len_m,
     x_carriage_block_mass_delta_g,
@@ -1217,7 +1407,7 @@ def _apply_corner_joint_compliance(
     """Apply semi-rigid corner joint end-fixity knockdown to unpaneled vertical frame columns."""
     jtype = spec.frame.corner_joint_type
     bolted_panels = spec.frame.enclosed_panels and spec.frame.panel_mounting == "bolted_structural"
-    if bolted_panels:
+    if bolted_panels and spec.frame.effective_panel_spacer_mode != "soft_gasket":
         return
     ov_cj = spec.model_overrides.corner_joint
     has_cj_override = (
@@ -1890,9 +2080,11 @@ def _build_corexy(
     toolhead_kg = _effective_toolhead_mass_kg(spec)
     bed_kg = spec.bed.mass_g * 1e-3
 
-    # Build origin centered in frame
+    # Build origin centered in frame (or official Trident front-bar Y alignment when active)
+    tri_layout = _trident_bed_y_layout_m(spec)
+    bed_center_y = tri_layout[0] if tri_layout is not None else d * 0.5
     orig_x = (w - bx) * 0.5
-    orig_y = (d - by) * 0.5
+    orig_y = bed_center_y - 0.5 * by
     orig_z = 0.08
     y_gantry = orig_y + v * by
     x_tool = orig_x + u * bx
@@ -1907,12 +2099,16 @@ def _build_corexy(
     half_subframe_m = 0.5 * min(get_profile(spec.frame.profile).height_m, 0.020)
     top_clear_m = min(float(spec.frame.gantry_top_clearance_mm) * 1e-3, max(h - 0.16, 0.025))
     if is_flying:
-        z_bed = orig_z
-        z_gantry_min = min(z_bed + 0.055, max(h - 0.08, 0.06))
+        # Real Voron 2.4: twin 2020 bed extrusions sit flush in the bottom frame plane (z = 0),
+        # and the heated bed sits directly above them on its standoffs. Keep z_gantry referenced
+        # to orig_z so gantry Z-travel envelope stays consistent across bed standoff heights.
+        z_subframe = 0.0
+        z_bed = t_bed_m + h_standoff_m + half_subframe_m
+        z_gantry_min = min(orig_z + 0.055, max(h - 0.08, 0.06))
         z_gantry_max = max(z_gantry_min + 0.02, h - top_clear_m)
         z_gantry = float(
             np.clip(
-                z_bed + 0.055 + w_rel * max(bz - 0.04, 0.05),
+                orig_z + 0.055 + w_rel * max(bz - 0.04, 0.05),
                 z_gantry_min,
                 z_gantry_max,
             )
@@ -1926,7 +2122,7 @@ def _build_corexy(
         z_max = max(z_min + 0.01, z_gantry - 0.045)
         z_stroke = min(bz, max(z_gantry - 0.14, 0.02))
         z_bed = float(np.clip(z_gantry - 0.045 - w_rel * z_stroke, z_min, z_max))
-    z_subframe = max(0.025, z_bed - t_bed_m - h_standoff_m - half_subframe_m)
+        z_subframe = max(0.025, z_bed - t_bed_m - h_standoff_m - half_subframe_m)
 
     is_awd = spec.gantry.drive_mode == "awd"
     if bkt_info.get("manufacturing_process") == "slm":
@@ -1939,7 +2135,7 @@ def _build_corexy(
     rear_motor_kg = xy_motor_kg + cnc_motor_mount_kg
     front_motor_kg = (xy_motor_kg + 0.03 + cnc_motor_mount_kg) if is_awd else 0.0
     front_role = "mount" if is_awd else "frame"
-    bed_center = np.array([w * 0.5, d * 0.5, z_bed])
+    bed_center = np.array([w * 0.5, bed_center_y, z_bed])
     fastener_springs: list[FastenerSpring] = []
 
 
@@ -1968,8 +2164,27 @@ def _build_corexy(
         # Voron 2.4 flying gantry: split vertical columns at col_g_* and couple separate
         # floating gantry corners g_* via 6-DOF Z-belt + MGN rail carriage + GE5C Z-joint springs
         # (in series with the baked 3D CAD Z-joint superelement when a CAD kit provides one).
+        # Twin front-to-back 2020 bed extrusions bolt onto the front & rear bottom rails at x_fl/x_fr
+        # (falling back to side rails only if rear_bottom_extrusion is disabled).
+        bed_x_m_fly = float(spec.bed.size_mm[0]) * 1e-3
+        x_bed_fl = max(0.06 * w, w * 0.5 - 0.375 * bed_x_m_fly)
+        x_bed_fr = min(0.94 * w, w * 0.5 + 0.375 * bed_x_m_fly)
         y_bed_f = d * 0.14
         y_bed_r = d * 0.86
+        if spec.frame.rear_bottom_extrusion:
+            b_bed_nodes = [
+                StructuralNode("b_bed_fl", np.array([x_bed_fl, 0.0, 0.0]), role="frame"),
+                StructuralNode("b_bed_fr", np.array([x_bed_fr, 0.0, 0.0]), role="frame"),
+                StructuralNode("b_bed_rl", np.array([x_bed_fl, d, 0.0]), role="frame"),
+                StructuralNode("b_bed_rr", np.array([x_bed_fr, d, 0.0]), role="frame"),
+            ]
+        else:
+            b_bed_nodes = [
+                StructuralNode("b_bed_fl", np.array([0.0, y_bed_f, 0.0]), role="frame"),
+                StructuralNode("b_bed_rl", np.array([0.0, y_bed_r, 0.0]), role="frame"),
+                StructuralNode("b_bed_fr", np.array([w, y_bed_f, 0.0]), role="frame"),
+                StructuralNode("b_bed_rr", np.array([w, y_bed_r, 0.0]), role="frame"),
+            ]
         nodes.extend(
             [
                 StructuralNode("col_g_fl", np.array([0.0, 0.0, z_gantry]), role="frame"),
@@ -1980,10 +2195,7 @@ def _build_corexy(
                 StructuralNode("g_fr", np.array([w, 0.0, z_gantry]), lumped_mass_kg=g_front_r_mass, role=front_role if is_awd else "gantry"),
                 StructuralNode("g_rl", np.array([0.0, d, z_gantry]), lumped_mass_kg=g_rear_l_mass, role="gantry"),
                 StructuralNode("g_rr", np.array([w, d, z_gantry]), lumped_mass_kg=g_rear_r_mass, role="gantry"),
-                StructuralNode("b_bed_fl", np.array([0.0, y_bed_f, 0.0]), role="frame"),
-                StructuralNode("b_bed_rl", np.array([0.0, y_bed_r, 0.0]), role="frame"),
-                StructuralNode("b_bed_fr", np.array([w, y_bed_f, 0.0]), role="frame"),
-                StructuralNode("b_bed_rr", np.array([w, y_bed_r, 0.0]), role="frame"),
+                *b_bed_nodes,
             ]
         )
         k_zj_n, k_zj_s, k_zj_r = _compute_flying_z_joint_spring_stiffness(
@@ -2137,10 +2349,24 @@ def _build_corexy(
     bm = spec.frame.brace_material
     members: list[StructuralMember] = []
 
-    # Base perimeter (split only where Z-rail/rod columns or Z-motors anchor)
-    _add_member(members, "base_front", "b_fl", "b_fr", fp, fm)
+    # Base perimeter (split only where Z-rail/rod columns, Z-motors, or Voron 2.4 bed rails anchor)
+    if is_flying and spec.frame.rear_bottom_extrusion:
+        _add_member(members, "base_front_l", "b_fl", "b_bed_fl", fp, fm)
+        _add_member(members, "base_front_m", "b_bed_fl", "b_bed_fr", fp, fm)
+        _add_member(members, "base_front_r", "b_bed_fr", "b_fr", fp, fm)
+    else:
+        _add_member(members, "base_front", "b_fl", "b_fr", fp, fm)
     if spec.frame.rear_bottom_extrusion:
-        if z_drive in ("leadscrew_triple", "leadscrew_single", "leadscrew_dual_belt_sync"):
+        if is_flying:
+            _add_member(members, "base_rear_l", "b_rl", "b_bed_rl", fp, fm)
+            _add_member(members, "base_rear_m", "b_bed_rl", "b_bed_rr", fp, fm)
+            _add_member(members, "base_rear_r", "b_bed_rr", "b_rr", fp, fm)
+        elif z_drive == "leadscrew_single":
+            _add_member(members, "base_rear_l1", "b_rl", "b_rear_zl", fp, fm)
+            _add_member(members, "base_rear_l2", "b_rear_zl", "b_rear_mid", fp, fm)
+            _add_member(members, "base_rear_r1", "b_rear_mid", "b_rear_zr", fp, fm)
+            _add_member(members, "base_rear_r2", "b_rear_zr", "b_rr", fp, fm)
+        elif z_drive in ("leadscrew_triple", "leadscrew_dual_belt_sync"):
             _add_member(members, "base_rear_l", "b_rl", "b_rear_mid", fp, fm)
             _add_member(members, "base_rear_r", "b_rear_mid", "b_rr", fp, fm)
         else:
@@ -2160,7 +2386,7 @@ def _build_corexy(
         _add_member(members, "base_right_2", "b_rod_rf", "b_right_mid", fp, fm)
         _add_member(members, "base_right_3", "b_right_mid", "b_rod_rr", fp, fm)
         _add_member(members, "base_right_4", "b_rod_rr", "b_rr", fp, fm)
-    elif is_flying:
+    elif is_flying and not spec.frame.rear_bottom_extrusion:
         _add_member(members, "base_left_f", "b_fl", "b_bed_fl", fp, fm)
         _add_member(members, "base_left_m", "b_bed_fl", "b_bed_rl", fp, fm)
         _add_member(members, "base_left_r", "b_bed_rl", "b_rl", fp, fm)
@@ -2217,7 +2443,12 @@ def _build_corexy(
         _add_member(members, "y_rail_r_f", "g_fr", "y_rail_car_r", fp, fm, role="rail")
         _add_member(members, "y_rail_r_r", "y_rail_car_r", "g_rr", fp, fm, role="rail")
 
-    if z_drive in ("leadscrew_triple", "leadscrew_single"):
+    if z_drive == "leadscrew_single":
+        _add_member(members, "gantry_rear_bar_l1", "g_rl", "g_rear_zl", fp, fm)
+        _add_member(members, "gantry_rear_bar_l2", "g_rear_zl", "g_rear_mid", fp, fm)
+        _add_member(members, "gantry_rear_bar_r1", "g_rear_mid", "g_rear_zr", fp, fm)
+        _add_member(members, "gantry_rear_bar_r2", "g_rear_zr", "g_rr", fp, fm)
+    elif z_drive == "leadscrew_triple":
         _add_member(members, "gantry_rear_bar_l", "g_rl", "g_rear_mid", fp, fm)
         _add_member(members, "gantry_rear_bar_r", "g_rear_mid", "g_rr", fp, fm)
     else:
@@ -2225,7 +2456,7 @@ def _build_corexy(
 
     # Wire baked 3D CAD Trident bed-arm superelements (z_bed_* -> z_arm_tip_*) in series with 2020 bed_arm_*
     trident_arm_tips: dict[str, str] = {}
-    if z_drive == "leadscrew_triple":
+    if z_drive == "leadscrew_triple" and spec.effective_bed_subframe_style != "ratrig_vcore_3pt":
         trident_arm_assets = _resolve_cad_trident_bed_arm_assets(spec)
         if trident_arm_assets:
             nmap_pre = {n.id: n for n in nodes}
@@ -2451,20 +2682,25 @@ def _build_corexy(
     panels_active, panel_mounting, pmat, panel_t_m = _panel_shear_params(spec)
     total_panel_mass_kg = 0.0
     rep_panel_props: dict[str, float] | None = None
+    panel_spacer_summary: dict[str, Any] | None = None
     if panels_active:
         bolted_to_gantry = spec.panels_bolted_to_gantry_effective
-        pan_shells, panel_springs, total_panel_mass_kg, rep_panel_props = (
-            _add_corexy_shell_panels(
-                spec=spec,
-                nodes=nodes,
-                nmap=nmap,
-                members=members,
-                pmat=pmat,
-                panel_t_m=panel_t_m,
-                mounting=panel_mounting,
-                bolted_to_gantry=bolted_to_gantry,
-                panel_mesh_n=panel_mesh_n,
-            )
+        (
+            pan_shells,
+            panel_springs,
+            total_panel_mass_kg,
+            rep_panel_props,
+            panel_spacer_summary,
+        ) = _add_corexy_shell_panels(
+            spec=spec,
+            nodes=nodes,
+            nmap=nmap,
+            members=members,
+            pmat=pmat,
+            panel_t_m=panel_t_m,
+            mounting=panel_mounting,
+            bolted_to_gantry=bolted_to_gantry,
+            panel_mesh_n=panel_mesh_n,
         )
         shell_elements.extend(pan_shells)
         fastener_springs.extend(panel_springs)
@@ -2546,7 +2782,7 @@ def _build_corexy(
         nozzle_node_id="nozzle_tip",
         bed_node_id="bed_surface",
         gantry_node_ids=["y_car_l", "toolhead", "y_car_r"],
-        bed_center_m=np.array([w * 0.5, d * 0.5, z_bed]),
+        bed_center_m=bed_center.copy(),
         build_origin_m=np.array([orig_x, orig_y, orig_z]),
         x_moving_mass_kg=x_moving,
         y_moving_mass_kg=y_moving,
@@ -2584,6 +2820,7 @@ def _build_corexy(
         y_carriage_k_rx_nm_rad=float(y_car["k_rx_nm_rad"]),
         total_rail_mass_kg=sum(m.rail_mass_kg for m in members),
         panel_rep_props=rep_panel_props,
+        panel_spacer_summary=panel_spacer_summary,
         toolhead_stage_stiffnesses_n_per_mm=stage_stiffnesses,
     )
 

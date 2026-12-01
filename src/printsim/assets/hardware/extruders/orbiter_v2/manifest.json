@@ -1,0 +1,35 @@
+{
+  "asset_id": "orbiter_v2",
+  "category": "extruders",
+  "visual_glb": "visual.glb",
+  "has_superelement": false,
+  "visual_triangles": 4066,
+  "visual_bytes": 157128,
+  "name": "LDO Orbiter v2.0 + LDO-36STH20",
+  "printdb_id": "components/extruders/ldo-orbiter-v2-0",
+  "motor_id": "components/motors/ldo-36sth20-1004ahg",
+  "mass_g": 135.0,
+  "gear_ratio": "7.5:1",
+  "ports": {
+    "extruder_base": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "stepper_rear_face": [
+      4.0,
+      28.5,
+      22.0
+    ],
+    "filament_inlet": [
+      -4.0,
+      -2.0,
+      40.0
+    ],
+    "umbilical_tie": [
+      4.0,
+      33.5,
+      40.0
+    ]
+  }
+}

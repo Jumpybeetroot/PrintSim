@@ -494,8 +494,31 @@ def test_feature_status_labels_and_diagnostics() -> None:
     # Single zero without scheduling: says it is not robust and what to use instead
     rep_flat = evaluate_printer(_proxy_2wd_foc(input_shaper="smooth_flatness"), panel_mesh_n=2)
     assert any(
-        "not robust" in d and "smooth_flatness_zvd" in d and "not built" in d for d in rep_flat.diagnostics
+        "not robust" in d and "belt_freq_map" in d and "smooth_flatness_zvd" in d and "not built" in d
+        for d in rep_flat.diagnostics
     )
+    # Built belt_freq_map narrows single-zero SMOOTH_FLATNESS's spread monotonically (12.3% -> 5% -> 3% -> 1.5%)
+    rep_flat_map5 = evaluate_printer(
+        _proxy_2wd_foc(input_shaper="smooth_flatness", belt_freq_map=True, belt_freq_map_residual_spread_pct=5.0),
+        panel_mesh_n=2,
+    )
+    rep_flat_map3 = evaluate_printer(
+        _proxy_2wd_foc(input_shaper="smooth_flatness", belt_freq_map=True), panel_mesh_n=2
+    )
+    rep_flat_map15 = evaluate_printer(
+        _proxy_2wd_foc(input_shaper="smooth_flatness", belt_freq_map=True, belt_freq_map_residual_spread_pct=1.5),
+        panel_mesh_n=2,
+    )
+    assert any("belt-frequency map residual spread" in d for d in rep_flat_map5.diagnostics)
+    assert not any("not robust" in d for d in rep_flat_map15.diagnostics)
+    assert (
+        rep_flat.modal_fea.recommended_max_accel_mm_s2
+        < rep_flat_map5.modal_fea.recommended_max_accel_mm_s2
+        < rep_flat_map3.modal_fea.recommended_max_accel_mm_s2
+        < rep_flat_map15.modal_fea.recommended_max_accel_mm_s2
+    )
+    assert rep_flat_map3.modal_fea.recommended_max_accel_mm_s2 > rep_flat.modal_fea.recommended_max_accel_mm_s2 * 2.0
+
     rep_zvd = evaluate_printer(_proxy_2wd_foc(input_shaper="smooth_flatness_zvd"), panel_mesh_n=2)
     assert not any("not robust" in d for d in rep_zvd.diagnostics)
     assert any("does not raise acceleration" in d for d in rep_zvd.diagnostics)
@@ -503,6 +526,17 @@ def test_feature_status_labels_and_diagnostics() -> None:
     assert inverse_model_freq_spread_for_spec(_proxy_2wd_foc(lpv_workspace_scheduling=True)) == pytest.approx(
         INVERSE_MODEL_FREQ_SPREAD * LPV_RESIDUAL_SPREAD_FRACTION
     )
+    assert inverse_model_freq_spread_for_spec(_proxy_2wd_foc(belt_freq_map=True)) == pytest.approx(0.03)
+    assert inverse_model_freq_spread_for_spec(
+        _proxy_2wd_foc(input_shaper="smooth_flatness", belt_freq_map=True, belt_freq_map_residual_spread_pct=5.0)
+    ) == pytest.approx(0.05)
+    # Fixed-kernel smooth_flatness_zvd / _ei cannot follow belt_freq_map
+    assert inverse_model_freq_spread_for_spec(
+        _proxy_2wd_foc(input_shaper="smooth_flatness_zvd", belt_freq_map=True)
+    ) == pytest.approx(INVERSE_MODEL_FREQ_SPREAD)
+    assert inverse_model_freq_spread_for_spec(
+        _proxy_2wd_foc(input_shaper="smooth_flatness_ei", belt_freq_map=True)
+    ) == pytest.approx(INVERSE_MODEL_FREQ_SPREAD)
 
 
 def test_motor_overhead_factor_per_inverse_model_smoother() -> None:

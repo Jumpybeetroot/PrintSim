@@ -1,0 +1,77 @@
+{
+  "asset_id": "cartographer_v3_low_profile",
+  "category": "probes",
+  "visual_glb": "visual.glb",
+  "has_superelement": false,
+  "visual_triangles": 2952,
+  "visual_bytes": 112340,
+  "name": "Cartographer 3D v3/v4 Eddy-Current Probe (Low-Profile)",
+  "printdb_id": "components/sensors/cartographer-3d-v4",
+  "printdb_ids": [
+    "components/sensors/cartographer-3d-v3",
+    "components/sensors/cartographer-3d-v4"
+  ],
+  "variant": "low_profile",
+  "mass_kg": 0.0052,
+  "com_mm": [
+    0.0,
+    -7.2,
+    0.2
+  ],
+  "port0_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "port1_mm": [
+    4.0,
+    -2.5,
+    0.45
+  ],
+  "ports": {
+    "mount": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "adxl_sensor": [
+      4.0,
+      -2.5,
+      0.45
+    ],
+    "coil_center": [
+      0.0,
+      -14.5,
+      -1.6
+    ],
+    "connector_exit": [
+      0.0,
+      6.0,
+      2.1
+    ]
+  },
+  "mounting_holes_mm": [
+    [
+      -15.8,
+      0.0,
+      0.0
+    ],
+    [
+      15.8,
+      0.0,
+      0.0
+    ]
+  ],
+  "mounting_hole_spacing_mm": 31.6,
+  "fastener": "2x M3",
+  "nozzle_recess_z_mm": 2.8,
+  "dimensions_mm": {
+    "width_x": 38.0,
+    "depth_y": 29.0,
+    "height_z": 5.9
+  },
+  "onboard_accel": "ADXL345",
+  "interface": "usb_can",
+  "source": "Parametric build123d model from Cartographer 3D official docs & STEP envelope",
+  "source_url": "https://github.com/Cartographer3D/cartographer-probe"
+}

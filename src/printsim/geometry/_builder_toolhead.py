@@ -226,6 +226,417 @@ def x_carriage_bom_part(spec: PrinterSpec) -> dict[str, Any] | None:
     return None
 
 
+def _safe_asset_manifest(category: str, asset_id: str | None) -> dict[str, Any] | None:
+    """Load a baked hardware asset manifest safely (Pyodide & missing-asset safe)."""
+    if not asset_id:
+        return None
+    try:
+        from printsim.cad_assets.registry import get_hardware_asset_manifest
+
+        return get_hardware_asset_manifest(category, asset_id)
+    except Exception:
+        return None
+
+
+def resolve_probe_and_board_mounts(spec: PrinterSpec) -> dict[str, Any]:
+    """Resolve physical eddy-current probe & toolhead board mount datums, masses, and compatibility.
+
+    Loads exact 3D port coordinates (``adxl_sensor``, ``coil_center``, ``umbilical_exit``,
+    ``umbilical_strain_relief``) and masses from baked asset manifests under
+    ``src/printsim/assets/hardware/{probes,toolhead_boards,mounts}/`` with Pyodide-safe fallbacks.
+    All offset vectors are expressed relative to the X-beam centerline ``[dx, dy, dz]`` (mm).
+    """
+    from printsim.schema.printer import (
+        EXTRUDER_CATALOG,
+        PROBE_MOUNT_CATALOG,
+        TOOLHEAD_BOARD_CATALOG,
+        TOOLHEAD_BOARD_MOUNT_TYPE_CATALOG,
+        TOOLHEAD_EXTRUDER_MOUNT_CATALOG,
+        Z_PROBE_CATALOG,
+    )
+
+    th = spec.toolhead
+    th_pid = (th.preset_id or "").lower().strip()
+    noz_mm = np.array(th.nozzle_offset_mm, dtype=float)
+    cog_mm = np.array(th.cog_offset_mm, dtype=float)
+
+    # --- 1. Eddy-current probe & per-toolhead probe mount ---
+    probe_id = str(th.z_probe_type)
+    p_cat = Z_PROBE_CATALOG.get(probe_id, Z_PROBE_CATALOG["static_eddy"])
+    is_eddy_variant = probe_id in (
+        "cartographer_v3",
+        "cartographer_flat",
+        "cartographer_low_profile",
+        "beacon_revh",
+        "beacon_low_profile",
+    )
+    pm_cat = PROBE_MOUNT_CATALOG.get(
+        th_pid,
+        {
+            "toolhead_preset_id": th_pid or "custom",
+            "mount_asset_id": None,
+            "name": "Generic Lower Eddy-Probe Bracket",
+            "y_offset_from_nozzle_mm": 23.0,
+            "nozzle_recess_z_mm": 2.8,
+            "mount_mass_g": 7.0,
+            "mount_stiffness_n_per_mm": 150.0,
+            "is_integrated_chassis": False,
+            "is_polymer": True,
+            "port0_mm": [0.0, 0.0, 0.0],
+            "port1_mm": [0.0, 5.5, -22.0],
+            "compatible_probes": [
+                "cartographer_v3",
+                "cartographer_flat",
+                "cartographer_low_profile",
+                "beacon_revh",
+                "beacon_low_profile",
+            ],
+        },
+    )
+
+    probe_asset_id = p_cat.get("asset_id")
+    probe_man = _safe_asset_manifest("probes", probe_asset_id) if probe_asset_id else None
+    pm_asset_id = pm_cat.get("mount_asset_id") if is_eddy_variant else None
+    pm_man = _safe_asset_manifest("mounts", pm_asset_id) if pm_asset_id else None
+
+    probe_ports = (probe_man or {}).get("ports") or {}
+    y_off_nozzle = float(
+        (pm_man or {}).get("y_offset_from_nozzle_mm", pm_cat["y_offset_from_nozzle_mm"])
+    )
+    z_recess = float(
+        (probe_man or {}).get("nozzle_recess_z_mm", p_cat.get("nozzle_recess_z_mm", 2.8))
+    )
+    coil_local = np.array(
+        probe_ports.get("coil_center", p_cat.get("coil_local_offset_mm", [0.0, -14.5, -1.6])),
+        dtype=float,
+    )
+    adxl_local = np.array(
+        probe_ports.get("adxl_sensor", p_cat.get("adxl_local_offset_mm", [4.0, -2.5, 0.45])),
+        dtype=float,
+    )
+    conn_local = np.array(
+        probe_ports.get("connector_exit", p_cat.get("connector_exit_local_mm", [0.0, 2.0, 5.0])),
+        dtype=float,
+    )
+    # Coil center sits behind the nozzle (+Y) and slightly above nozzle tip (+Z recess)
+    coil_mm = noz_mm + np.array([0.0, y_off_nozzle, z_recess], dtype=float)
+    probe_mount_mm = coil_mm - coil_local
+    probe_adxl_mm = probe_mount_mm + adxl_local
+    probe_conn_mm = probe_mount_mm + conn_local
+    probe_adxl_rel_noz_mm = probe_adxl_mm - noz_mm
+
+    pm_port1 = np.array(
+        (pm_man or {}).get("port1_mm", pm_cat.get("port1_mm", [0.0, 5.5, -22.0])),
+        dtype=float,
+    )
+    probe_mount_base_mm = probe_mount_mm - pm_port1
+
+    if is_eddy_variant:
+        probe_mass_g = (
+            float(probe_man["mass_kg"]) * 1000.0
+            if probe_man and probe_man.get("mass_kg") is not None
+            else float(p_cat.get("probe_mass_g", p_cat.get("added_mass_g", 0.0)))
+        )
+        mount_mass_g = (
+            float(pm_man["mass_kg"]) * 1000.0
+            if pm_man and pm_man.get("mass_kg") is not None
+            else float(pm_cat.get("mount_mass_g", 0.0))
+        )
+    else:
+        probe_mass_g = 0.0
+        mount_mass_g = 0.0
+
+    probe_compatible = (
+        not is_eddy_variant
+        or (
+            th_pid in (p_cat.get("compatible_toolheads") or ())
+            or th_pid == ""
+            or th_pid not in PROBE_MOUNT_CATALOG
+        )
+    )
+    if is_eddy_variant and th_pid in PROBE_MOUNT_CATALOG:
+        probe_compatible = probe_id in (pm_cat.get("compatible_probes") or ())
+
+    probe_info: dict[str, Any] = {
+        "probe_id": probe_id,
+        "probe_family": str(p_cat.get("probe_family", "generic_eddy")),
+        "is_eddy_variant": is_eddy_variant,
+        "onboard_accel": p_cat.get("onboard_accel"),
+        "adxl_source_id": p_cat.get("adxl_source_id"),
+        "probe_asset_id": probe_asset_id,
+        "probe_visual_glb_url": (probe_man or {}).get("visual_url") or (probe_man or {}).get("visual_glb_url"),
+        "mount_asset_id": pm_asset_id,
+        "mount_visual_glb_url": (pm_man or {}).get("visual_url") or (pm_man or {}).get("visual_glb_url"),
+        "mount_name": str(pm_cat.get("name", "")),
+        "is_integrated_chassis": bool(pm_cat.get("is_integrated_chassis", False)),
+        "is_polymer_mount": bool(pm_cat.get("is_polymer", True)),
+        "compatible": bool(probe_compatible),
+        "probe_mass_g": round(probe_mass_g, 2),
+        "mount_mass_g": round(mount_mass_g, 2),
+        "total_added_mass_g": round(probe_mass_g + mount_mass_g, 2),
+        "mount_stiffness_n_per_mm": float(pm_cat.get("mount_stiffness_n_per_mm", 150.0)),
+        "y_offset_from_nozzle_mm": round(y_off_nozzle, 2),
+        "nozzle_recess_z_mm": round(z_recess, 2),
+        "mount_base_offset_mm": [round(float(v), 2) for v in probe_mount_base_mm],
+        "probe_mount_offset_mm": [round(float(v), 2) for v in probe_mount_mm],
+        "coil_offset_mm": [round(float(v), 2) for v in coil_mm],
+        "adxl_offset_mm": [round(float(v), 2) for v in probe_adxl_mm],
+        "adxl_rel_nozzle_mm": [round(float(v), 2) for v in probe_adxl_rel_noz_mm],
+        "connector_exit_offset_mm": [round(float(v), 2) for v in probe_conn_mm],
+    }
+
+    # --- 1b. Direct-drive extruder + NEMA14 stepper placement & rear motor face datum ---
+    ext_cfg_id = str(getattr(th.extruder, "preset_id", "auto") or "auto")
+    th_ext_mount = TOOLHEAD_EXTRUDER_MOUNT_CATALOG.get(
+        th_pid, TOOLHEAD_EXTRUDER_MOUNT_CATALOG["default"]
+    )
+    default_ext_id = str(th_ext_mount["default_extruder_id"])
+    if ext_cfg_id != "auto":
+        eff_ext_id = ext_cfg_id
+    elif str(getattr(th.extruder, "type", "direct_drive")) == "bowden":
+        eff_ext_id = "bowden_remote"
+    else:
+        eff_ext_id = default_ext_id
+
+    ext_cat = EXTRUDER_CATALOG.get(eff_ext_id, EXTRUDER_CATALOG["sherpa_mini"])
+    has_integrated_ext = bool(th_ext_mount.get("has_integrated_extruder_mesh", False))
+    # Only render external extruder GLB when toolhead GLB doesn't already bake the same extruder
+    render_external_ext = (
+        eff_ext_id not in ("bowden_remote", "cw2_integrated")
+        and (not has_integrated_ext or eff_ext_id != default_ext_id)
+    )
+    ext_asset_id = ext_cat.get("asset_id") if render_external_ext else None
+    ext_man = _safe_asset_manifest("extruders", ext_asset_id) if ext_asset_id else None
+    ext_ports = (ext_man or {}).get("ports") or {}
+
+    try:
+        _, bolt_face_m = x_carriage_mount_points_m(spec)
+        p0_xbeam_mm = np.asarray(bolt_face_m, dtype=float) * 1000.0
+    except Exception:
+        p0_xbeam_mm = np.array([0.0, -20.0, 0.0], dtype=float)
+
+    mount_pad_local = np.asarray(th_ext_mount["mount_pad_from_port0_mm"], dtype=float)
+    ext_base_mm = p0_xbeam_mm + mount_pad_local
+
+    if eff_ext_id == "bowden_remote":
+        stepper_rear_mm: np.ndarray | None = None
+        filament_inlet_mm = ext_base_mm + np.array([0.0, 0.0, 10.0], dtype=float)
+        ext_umb_tie_mm = ext_base_mm + np.array([10.0, 4.0, 12.0], dtype=float)
+    elif has_integrated_ext and not render_external_ext and th_ext_mount.get("integrated_stepper_rear_from_port0_mm") is not None:
+        stepper_rear_mm = p0_xbeam_mm + np.asarray(
+            th_ext_mount["integrated_stepper_rear_from_port0_mm"], dtype=float
+        )
+        filament_inlet_mm = ext_base_mm + np.array([0.0, 0.0, 45.0], dtype=float)
+        if th_ext_mount.get("integrated_umbilical_tie_from_port0_mm") is not None:
+            ext_umb_tie_mm = p0_xbeam_mm + np.asarray(
+                th_ext_mount["integrated_umbilical_tie_from_port0_mm"], dtype=float
+            )
+        else:
+            ext_umb_tie_mm = stepper_rear_mm + np.array([0.0, 0.0, 18.0], dtype=float)
+    else:
+        sr_local = np.asarray(
+            ext_ports.get(
+                "stepper_rear_face",
+                ext_cat.get("stepper_rear_face_local_mm") or [0.0, 28.0, 22.0],
+            ),
+            dtype=float,
+        )
+        fi_local = np.asarray(
+            ext_ports.get(
+                "filament_inlet",
+                ext_cat.get("filament_inlet_local_mm") or [0.0, -1.0, 37.5],
+            ),
+            dtype=float,
+        )
+        ut_local = np.asarray(
+            ext_ports.get(
+                "umbilical_tie",
+                ext_cat.get("umbilical_tie_local_mm") or [0.0, 33.0, 40.0],
+            ),
+            dtype=float,
+        )
+        stepper_rear_mm = ext_base_mm + sr_local
+        filament_inlet_mm = ext_base_mm + fi_local
+        ext_umb_tie_mm = ext_base_mm + ut_local
+
+    extruder_info: dict[str, Any] = {
+        "active": eff_ext_id != "bowden_remote",
+        "preset_id": eff_ext_id,
+        "configured_preset_id": ext_cfg_id,
+        "name": str(ext_cat["name"]),
+        "short_name": str(ext_cat["short_name"]),
+        "asset_id": ext_asset_id,
+        "visual_glb_url": (ext_man or {}).get("visual_url") or (ext_man or {}).get("visual_glb_url"),
+        "has_integrated_extruder_mesh": bool(has_integrated_ext and not render_external_ext),
+        "mass_g": float(ext_cat.get("mass_g", 115.0)),
+        "gear_ratio": float(ext_cat.get("gear_ratio", 5.0)),
+        "motor_id": ext_cat.get("motor_id"),
+        "extruder_base_offset_mm": [round(float(v), 2) for v in ext_base_mm],
+        "stepper_rear_face_offset_mm": (
+            [round(float(v), 2) for v in stepper_rear_mm] if stepper_rear_mm is not None else None
+        ),
+        "filament_inlet_offset_mm": [round(float(v), 2) for v in filament_inlet_mm],
+        "umbilical_tie_offset_mm": [round(float(v), 2) for v in ext_umb_tie_mm],
+    }
+
+    # --- 2. Toolhead board & physical mount bracket ---
+    board = th.toolhead_board
+    b_pid = str(board.preset_id)
+    b_cat = TOOLHEAD_BOARD_CATALOG.get(b_pid, TOOLHEAD_BOARD_CATALOG["none"])
+    eff_mt = board.resolved_mount_type
+    mt_cat = TOOLHEAD_BOARD_MOUNT_TYPE_CATALOG.get(eff_mt)
+
+    board_asset_id = b_cat.get("asset_id") if board.is_active else None
+    board_man = _safe_asset_manifest("toolhead_boards", board_asset_id) if board_asset_id else None
+    is_42_board = b_pid in ("board_42", "ebb42") or eff_mt == "rear_nema17_standoff"
+    standoff_size_mm = 42 if is_42_board else 36
+    is_metal_standoff = board.mount_style == "rigid_cnc" or eff_mt == "cnc_mount"
+    if board.is_active and b_pid in ("board_36", "board_42"):
+        bm_asset_id = f"standoff_{standoff_size_mm}_{'metal' if is_metal_standoff else 'printed'}"
+    elif board.is_active and is_metal_standoff and eff_mt in ("rear_nema14_standoff", "rear_nema17_standoff", "cnc_mount"):
+        bm_asset_id = f"standoff_{standoff_size_mm}_metal"
+    else:
+        bm_asset_id = (mt_cat or {}).get("asset_id") if (board.is_active and mt_cat is not None) else None
+    bm_man = _safe_asset_manifest("mounts", bm_asset_id) if bm_asset_id else None
+
+    b_ports = (board_man or {}).get("ports") or {}
+    bm_ports = (bm_man or {}).get("ports") or {}
+
+    b_adxl_local = np.array(
+        b_ports.get("adxl_sensor", b_cat.get("adxl_local_offset_mm", [0.0, 0.0, 0.0])),
+        dtype=float,
+    )
+    b_umb_local = np.array(
+        b_ports.get("umbilical_exit", b_cat.get("umbilical_exit_local_mm", [0.0, 5.0, 18.0])),
+        dtype=float,
+    )
+    bm_board_off = np.array(
+        bm_ports.get("board_mount", (mt_cat or {}).get("board_offset_from_base_mm", [0.0, 6.0, 0.0])),
+        dtype=float,
+    )
+    bm_relief_local = np.array(
+        bm_ports.get(
+            "umbilical_strain_relief",
+            (mt_cat or {}).get("strain_relief_local_mm", [0.0, 5.0, 28.0]),
+        ),
+        dtype=float,
+    )
+
+    compat_warnings: list[str] = []
+    board_compat = True
+    mount_compat = True
+    if board.is_active:
+        compat_th = b_cat.get("compatible_toolheads") or ()
+        if th_pid and compat_th and th_pid not in compat_th:
+            board_compat = False
+            compat_warnings.append(
+                f"Toolhead board '{b_pid}' is not natively patterned for toolhead '{th_pid}'."
+            )
+        if mt_cat is not None:
+            if b_pid != "none" and b_pid not in (mt_cat.get("compatible_boards") or ()):
+                mount_compat = False
+                compat_warnings.append(
+                    f"Board mount '{eff_mt}' bolt pattern does not match board '{b_pid}'."
+                )
+            mt_th = mt_cat.get("compatible_toolheads") or ()
+            if th_pid and mt_th and th_pid not in mt_th:
+                mount_compat = False
+                compat_warnings.append(
+                    f"Board mount '{eff_mt}' is not natively designed for toolhead '{th_pid}'."
+                )
+
+    if board.is_active and mt_cat is not None:
+        if board.mount_type == "auto" and b_pid not in ("board_36", "board_42"):
+            # Preserve exact legacy user/preset cog_offset_mm & sensor_offset_mm while grounding umbilical datums
+            board_mount_face_mm = np.array(board.cog_offset_mm, dtype=float)
+            mount_base_mm = board_mount_face_mm - bm_board_off
+            board_adxl_mm = np.array(board.sensor_offset_mm, dtype=float)
+            # Only add bracket mass delta when user explicitly selects a physical mount_type != 'auto'
+            bm_added_mass_g = 0.0
+        else:
+            # Explicit physical mount_type (or generic board_36 / board_42): bolt flush onto stepper rear face
+            base_def = np.array(mt_cat.get("default_attach_offset_mm", [0.0, -24.0, 26.0]), dtype=float)
+            if eff_mt in ("rear_nema14_standoff", "rear_nema17_standoff", "cnc_mount") and stepper_rear_mm is not None:
+                mount_base_mm = stepper_rear_mm.copy()
+            elif eff_mt == "sb_cowl_internal":
+                if stepper_rear_mm is not None:
+                    mount_base_mm = stepper_rear_mm.copy()
+                else:
+                    mount_base_mm = np.array([0.0, min(float(cog_mm[1]) + 8.0, -26.0), max(float(cog_mm[2]) + 8.0, 22.0)], dtype=float)
+            elif eff_mt == "top_bracket":
+                mount_base_mm = np.array([0.0, min(float(cog_mm[1]) + 16.0, -16.0), max(float(cog_mm[2]) + 26.0, 36.0)], dtype=float)
+            else:
+                mount_base_mm = np.array(
+                    [
+                        0.0,
+                        min(float(cog_mm[1]) + 14.0, float(base_def[1])),
+                        max(float(cog_mm[2]) + 14.0, float(base_def[2])),
+                    ],
+                    dtype=float,
+                )
+            board_mount_face_mm = mount_base_mm + bm_board_off
+            board_adxl_mm = board_mount_face_mm + b_adxl_local
+            bm_added_mass_g = (
+                float(bm_man["mass_kg"]) * 1000.0
+                if bm_man and bm_man.get("mass_kg") is not None
+                else float(mt_cat.get("mass_g", 0.0))
+            )
+        board_umb_exit_mm = board_mount_face_mm + b_umb_local
+        strain_relief_mm = mount_base_mm + bm_relief_local
+        bm_catalog_mass_g = (
+            float(bm_man["mass_kg"]) * 1000.0
+            if bm_man and bm_man.get("mass_kg") is not None
+            else float(mt_cat.get("mass_g", 0.0))
+        )
+    else:
+        mount_base_mm = np.array([0.0, -20.0, max(24.0, float(cog_mm[2]) + 16.0)], dtype=float)
+        board_mount_face_mm = mount_base_mm.copy()
+        board_adxl_mm = np.array(board.sensor_offset_mm, dtype=float) if board.is_active else noz_mm.copy()
+        board_umb_exit_mm = np.array([0.0, -18.0, max(26.0, float(cog_mm[2]) + 18.0)], dtype=float)
+        strain_relief_mm = board_umb_exit_mm + np.array([0.0, 6.0, 22.0], dtype=float)
+        bm_added_mass_g = 0.0
+        bm_catalog_mass_g = 0.0
+
+    board_info: dict[str, Any] = {
+        "active": bool(board.is_active),
+        "preset_id": b_pid,
+        "mount_type_configured": str(board.mount_type),
+        "mount_type": eff_mt,
+        "mount_style": str(board.mount_style),
+        "board_asset_id": board_asset_id,
+        "board_visual_glb_url": (board_man or {}).get("visual_url") or (board_man or {}).get("visual_glb_url"),
+        "mount_asset_id": bm_asset_id,
+        "mount_visual_glb_url": (bm_man or {}).get("visual_url") or (bm_man or {}).get("visual_glb_url"),
+        "board_compatible": bool(board_compat),
+        "mount_compatible": bool(mount_compat),
+        "compatible": bool(board_compat and mount_compat),
+        "compatibility_warnings": compat_warnings,
+        "mount_mass_g": round(bm_catalog_mass_g, 2),
+        "mount_added_mass_g": round(bm_added_mass_g, 2),
+        "mount_stiffness_n_per_mm": (
+            float(mt_cat["mount_stiffness_n_per_mm"]) if mt_cat is not None else float(board.mount_stiffness_n_per_mm)
+        ),
+        "is_polymer_mount": bool(not is_metal_standoff and (mt_cat or {}).get("is_polymer", True)),
+        "standoff_size_mm": standoff_size_mm,
+        "standoff_count": 4 if standoff_size_mm == 42 else 2,
+        "standoff_length_mm": float((bm_man or {}).get("standoff_length_mm", 10.0)),
+        "standoff_material": "metal" if is_metal_standoff else "printed",
+        "mount_base_offset_mm": [round(float(v), 2) for v in mount_base_mm],
+        "board_offset_mm": [round(float(v), 2) for v in board_mount_face_mm],
+        "adxl_offset_mm": [round(float(v), 2) for v in board_adxl_mm],
+        "umbilical_exit_offset_mm": [round(float(v), 2) for v in board_umb_exit_mm],
+        "strain_relief_offset_mm": [round(float(v), 2) for v in strain_relief_mm],
+    }
+
+    return {
+        "probe": probe_info,
+        "extruder": extruder_info,
+        "board_mount": board_info,
+        "accelerometer_source_configured": str(th.accelerometer_source),
+        "accelerometer_source_resolved": str(th.resolved_accelerometer_source),
+    }
+
+
 def resolve_toolhead_hardware_accessories(spec: PrinterSpec) -> dict[str, Any]:
     """Resolve what changes the weighed toolhead's mass and CoG: optional CAD accessories (Ti bottom
     brace, nozzle shield) and a metal X-carriage mount (``resolve_carriage_mount_mass_swap``)."""
@@ -292,10 +703,68 @@ def resolve_toolhead_hardware_accessories(spec: PrinterSpec) -> dict[str, Any]:
     body_delta_g += float(carriage_swap["delta_g"])
     moment_delta_g_mm += carriage_swap["moment_delta_g_mm"]
 
+    # Toolhead PCB / onboard ADXL board mass & CoG shift (exact no-op when preset_id == "none" and mass_g == 0)
+    pb_mounts = resolve_probe_and_board_mounts(spec)
+    probe_info = pb_mounts["probe"]
+    board_info = pb_mounts["board_mount"]
+
+    if probe_info["is_eddy_variant"] and float(probe_info["total_added_mass_g"]) > 0.0:
+        p_add_g = float(probe_info["total_added_mass_g"])
+        body_delta_g += p_add_g
+        moment_delta_g_mm += p_add_g * np.array(probe_info["probe_mount_offset_mm"], dtype=float)
+
+    board = spec.toolhead.toolhead_board
+    board_mass_g = float(board.mass_g) if board.is_active else 0.0
+    if board_mass_g > 0.0:
+        body_delta_g += board_mass_g
+        moment_delta_g_mm += board_mass_g * np.array(board_info["board_offset_mm"], dtype=float)
+    bm_added_g = float(board_info["mount_added_mass_g"])
+    if bm_added_g > 0.0:
+        body_delta_g += bm_added_g
+        moment_delta_g_mm += bm_added_g * np.array(board_info["mount_base_offset_mm"], dtype=float)
+
+    # Umbilical upper CoG shift when an explicit attach offset, USB umbilical, or support spine is configured
+    umb_attach = spec.toolhead.umbilical_attach_offset_mm
+    umb_support = spec.toolhead.umbilical_support
+    umb_type = spec.toolhead.umbilical_type
+    umb_shift_active = (
+        umb_attach is not None
+        or umb_support != "none"
+        or umb_type == "usb_umbilical"
+    )
     eff_body_g = max(base_body_g + body_delta_g, 10.0)
+    # Scale printed toolhead shell/body mass portion when non-default runtime print_settings apply.
+    ps_spec = getattr(spec, "print_settings", None)
+    if ps_spec is not None and not ps_spec.is_default_noop:
+        body_mat_ps = get_material(spec.toolhead.effective_body_material)
+        if bool(body_mat_ps.is_printed_polymer):
+            th_pid_ps = getattr(spec.toolhead, "preset_id", None)
+            ps_th = ps_spec.resolve_for_part(th_pid_ps, "toolhead_chassis", "toolhead")
+            if ps_th is not None:
+                from printsim.fea.print_structure import (
+                    VORON_DEFAULT_PRINT_SETTINGS,
+                    print_settings_scale_factors,
+                )
+
+                _, ps_m = print_settings_scale_factors(ps_th, VORON_DEFAULT_PRINT_SETTINGS, 0.006)
+                # Structural printed polymer shell is ~35% of dressed toolhead body mass (rest is motor/fans/carriage/hardware).
+                printed_shell_g = eff_body_g * 0.35
+                eff_body_g = max(eff_body_g + printed_shell_g * (ps_m - 1.0), 10.0)
     eff_hotend_g = max(base_hotend_g + hotend_delta_g, 5.0)
     eff_total_g = eff_body_g + eff_hotend_g
     eff_cog_mm = (base_total_g * base_cog_mm + moment_delta_g_mm) / max(eff_total_g, 1.0)
+    if umb_shift_active:
+        umb_g = float(spec.toolhead.effective_umbilical_mass_g)
+        if umb_g > 0.0:
+            if umb_attach is not None:
+                attach_mm = np.array(umb_attach, dtype=float)
+            elif board.is_active and board.mount_type != "auto":
+                attach_mm = np.array(board_info["strain_relief_offset_mm"], dtype=float)
+            else:
+                attach_mm = np.array((0.0, -24.0, 48.0), dtype=float)
+            # Half the moving umbilical bundle acts dynamically at the upper toolhead gland/strain relief
+            m_umb_eff = 0.5 * umb_g
+            eff_cog_mm = (eff_total_g * eff_cog_mm + m_umb_eff * attach_mm) / (eff_total_g + m_umb_eff)
 
     return {
         "use_hotend_bottom_brace": bool(use_brace and brace_compatible),
@@ -314,6 +783,11 @@ def resolve_toolhead_hardware_accessories(spec: PrinterSpec) -> dict[str, Any]:
             None if carriage_swap["cnc_carriage_mass_g"] is None
             else round(float(carriage_swap["cnc_carriage_mass_g"]), 2)
         ),
+        "probe_mount": probe_info,
+        "extruder": pb_mounts["extruder"],
+        "board_mount": board_info,
+        "accelerometer_source_configured": pb_mounts["accelerometer_source_configured"],
+        "accelerometer_source_resolved": pb_mounts["accelerometer_source_resolved"],
         "effective_body_mass_g": eff_body_g,
         "effective_hotend_mass_g": eff_hotend_g,
         "effective_total_mass_g": eff_total_g,
@@ -373,6 +847,29 @@ def compute_toolhead_link_props(
         * float(hm_mat.bolted_joint_stiffness_factor)
         * non_tap_probe_comp
     )
+    ps_spec = getattr(spec, "print_settings", None)
+    if ps_spec is not None and not ps_spec.is_default_noop:
+        from printsim.fea.print_structure import (
+            VORON_DEFAULT_PRINT_SETTINGS,
+            print_settings_scale_factors,
+        )
+
+        th_pid_ps = getattr(spec.toolhead, "preset_id", None)
+        if bool(body_mat.is_printed_polymer):
+            ps_b = ps_spec.resolve_for_part(th_pid_ps, "toolhead_chassis", "toolhead")
+            if ps_b is not None:
+                pk_b, _ = print_settings_scale_factors(ps_b, VORON_DEFAULT_PRINT_SETTINGS, 0.006)
+                e_body *= pk_b
+        if bool(car_mat.is_printed_polymer):
+            ps_c = ps_spec.resolve_for_part("x_carriage", "carriage_backplate", "carriage", "toolhead")
+            if ps_c is not None:
+                pk_c, _ = print_settings_scale_factors(ps_c, VORON_DEFAULT_PRINT_SETTINGS, 0.008)
+                e_car *= pk_c
+        if bool(hm_mat.is_printed_polymer):
+            ps_h = ps_spec.resolve_for_part("hotend_clamp", "toolhead_chassis", "toolhead")
+            if ps_h is not None:
+                pk_h, _ = print_settings_scale_factors(ps_h, VORON_DEFAULT_PRINT_SETTINGS, 0.006)
+                e_hm *= pk_h
     body_retention = body_mat.modulus_retention_at_temp(chamber_c)
 
     cog_x_mm, cog_y_mm, _ = spec.toolhead.cog_offset_mm
@@ -425,9 +922,13 @@ def compute_toolhead_link_props(
             l_block_m = 0.022
 
         if cf_mount != "none":
-            # 3D orthotropic Tet10 FEA calibrated rail-seat shell/wall stiffness on hollow CF tubes
-            # (scripts/calibrate_xbeam_3d_fea.py): accounts for steel rail base width bridging
-            # (b_eff = b_face - 0.68*w_rail) across 1.0 / 1.8 / 2.0 mm walls & MGN9/MGN12 widths.
+            # 3D orthotropic/isotropic Tet10 FEA calibrated rail-seat shell/wall stiffness on hollow tubes:
+            # - Radial push-in: full-width compression contact (62.9 N/um on CF 1.8 mm MGN12H; 104 N/um Ti 1.2; 204 N/um Al 2.0)
+            # - Single-wall bare roll: unilateral compression-only lift-off (1580 Nm/rad on CF 1.8 mm vs 3483 bilateral;
+            #   partial thread-preload retention 2100 Nm/rad base on metal tubes)
+            # - Two-wall printed PET-CF inserts: uses pet_cf_printed thermal retention (even inside metal tubes!)
+            #   with 3D Tet10-calibrated roll core (k_wall + k_core -> 11.9 kNm/rad Ti 1.2, 15.2 kNm/rad Al 2.0)
+            # - Machined Al 6061 metal inserts: temperature-invariant 68.9 GPa internal nut-bar/blocks
             x_beam_mat = get_material(spec.gantry.x_beam_material)
             t_wall_m = max(
                 float(
@@ -457,8 +958,9 @@ def compute_toolhead_link_props(
                 * (l_eff_m / 0.0488)
                 * ((0.00824 / b_eff_m) ** 2.15)
             )
+            k_wall_roll_base = 1580.0 if is_cf_beam else 2100.0
             k_wall_roll_1 = (
-                2550.0
+                k_wall_roll_base
                 * (e_trans_pa / 21.78e9)
                 * ((t_wall_m / 0.0018) ** 1.40)
                 * (l_eff_m / 0.0488)
@@ -466,18 +968,28 @@ def compute_toolhead_link_props(
             )
             k_wall_pitch_1 = 10.8 * k_wall_roll_1
 
-            if cf_mount == "two_wall_clamped_inserts":
+            if cf_mount == "metal_inserts":
+                # Machined 6061-T6 aluminum internal nut-bar / blocks (temperature-invariant)
+                k_core_rad = 0.45 * 68.9e9 * (w_rail_m * l_block_m) / (0.95 * b_face_m)
+                k_seat_rad = (k_core_rad + k_wall_rad_1) * car_mult
+                k_rad_car = (k_rad_car * k_seat_rad) / max(k_rad_car + k_seat_rad, 1e-9)
+                if not is_dual:
+                    k_seat_roll_metal = k_wall_roll_1 + 36000.0 * ((w_rail_m / 0.012) ** 2)
+                    k_rx_car = (k_rx_car * k_seat_roll_metal) / max(k_rx_car + k_seat_roll_metal, 1e-9)
+            elif cf_mount == "two_wall_clamped_inserts":
                 # 100%-infill annealed PET-CF core (E~5.5 GPa) + front-to-back M3 clamping
-                # (3D FEA local_seat: 195.2 N/um MGN12H, 143.1 N/um MGN9H radial; ~80 kNm/rad seat roll)
-                e_core_pa = 5.5e9 * max(0.45, r_g_cf)
+                pet_cf_ret = get_material("pet_cf_printed").modulus_retention_at_temp(chamber_c)
+                insert_ret = min(pet_cf_ret, r_g_cf) if is_cf_beam else pet_cf_ret
+                e_core_pa = 5.5e9 * max(0.35, insert_ret)
                 k_core_rad = e_core_pa * (w_rail_m * l_block_m) / (0.95 * b_face_m)
                 k_seat_rad = (k_core_rad + k_wall_rad_1) * car_mult
                 k_rad_car = (k_rad_car * k_seat_rad) / max(k_rad_car + k_seat_rad, 1e-9)
                 if not is_dual:
-                    k_seat_roll_2w = 80000.0 * (w_rail_m / 0.012) * max(0.45, r_g_cf)
+                    k_core_roll = 7200.0 * ((w_rail_m / 0.012) ** 2) * max(0.35, insert_ret)
+                    k_seat_roll_2w = k_wall_roll_1 + k_core_roll
                     k_rx_car = (k_rx_car * k_seat_roll_2w) / max(k_rx_car + k_seat_roll_2w, 1e-9)
             else:
-                # Single-wall bare CF: unsupported thin wall oil-cans under radial, roll & pitch loads
+                # Single-wall bare: unsupported thin wall oil-cans under radial, unilateral roll & pitch loads
                 k_seat_rad = k_wall_rad_1 * car_mult
                 k_rad_car = (k_rad_car * k_seat_rad) / max(k_rad_car + k_seat_rad, 1e-9)
                 if not is_dual:
@@ -508,6 +1020,7 @@ def compute_toolhead_link_props(
     k_plate_rot_z = k_plate_rot_y if is_axisymmetric else 4500.0 * car_ratio * (r_car**2.4)
 
     tap_stiff = None
+    tap_play_um = float(getattr(spec.issues, "tap_play_um", 0.0))
     if is_sliding_tap:
         from printsim.fea.components import tap_sliding_rail_stiffness
 
@@ -516,6 +1029,7 @@ def compute_toolhead_link_props(
             chamber_temp_c=chamber_c,
             rail_quality=spec.gantry.rail_quality,
             compliance_scale=probe_comp / probe_base_comp,
+            play_um=tap_play_um,
         )
     if tap_stiff is not None:
         k_tap_t = 0.5 * (tap_stiff["k_x_n_m"] + tap_stiff["k_y_n_m"])
@@ -526,6 +1040,12 @@ def compute_toolhead_link_props(
         k_plate_rot_z = 1.0 / (
             1.0 / max(k_plate_rot_z, 1.0) + 1.0 / max(tap_stiff["k_ry_nm_rad"], 1.0)
         )
+    elif tap_play_um > 0.0:
+        # Carriage/rail play issue on a non-Tap carriage softens Stage 1 carriage seat
+        play_scale = 1.0 / (1.0 + (tap_play_um / 45.0) ** 1.2)
+        k_plate_t *= play_scale
+        k_plate_rot_y *= play_scale
+        k_plate_rot_z *= play_scale
 
     k_car_t = 1.0 / (1.0 / max(k_rad_car, 1.0) + 1.0 / max(k_plate_t, 1.0))
     k_car_rot_y = 1.0 / (1.0 / max(k_rx_car, 1.0) + 1.0 / max(k_plate_rot_y, 1.0))
@@ -701,6 +1221,9 @@ def _load_cad_superelement(
     material_id: str | None = None,
     chamber_temp_c: float = 25.0,
     stiffness_mult: float = 1.0,
+    print_settings=None,
+    characteristic_thickness_m: float | None = None,
+    subpart_print_settings: dict | None = None,
 ):
     if not asset_id:
         return None
@@ -708,12 +1231,20 @@ def _load_cad_superelement(
         from printsim.cad_assets.registry import load_superelement
     except ImportError:
         return None
+    extra_kw: dict[str, Any] = {}
+    if print_settings is not None:
+        extra_kw["print_settings"] = print_settings
+    if characteristic_thickness_m is not None:
+        extra_kw["characteristic_thickness_m"] = characteristic_thickness_m
+    if subpart_print_settings is not None:
+        extra_kw["subpart_print_settings"] = subpart_print_settings
     return load_superelement(
         category,
         asset_id,
         material_id=material_id,
         chamber_temp_c=chamber_temp_c,
         stiffness_mult=stiffness_mult,
+        **extra_kw,
     )
 
 
@@ -962,12 +1493,25 @@ def _inject_cad_toolhead_superelements(model: AssemblyModel) -> None:
         # toolhead body stiffness by a flat heuristic factor.
         th_stiff_mult = max(bc_mult * (1.0 if tap_stiff is not None else probe_comp), 1e-4)
         if th_geom_matches_preset:
+            ps_spec = getattr(spec, "print_settings", None)
+            th_ps = (
+                ps_spec.resolve_for_part(th_struct_asset_id, th_asset_id, "toolhead_chassis", "toolhead")
+                if ps_spec is not None and not ps_spec.is_default_noop
+                else None
+            )
+            th_sp_ps = (
+                ps_spec.resolve_subpart_overrides("cad_th_")
+                if ps_spec is not None and ps_spec.part_overrides
+                else None
+            )
             asset_th = _load_cad_superelement(
                 "toolheads",
                 th_struct_asset_id,
                 material_id=spec.toolhead.effective_body_material,
                 chamber_temp_c=chamber_c,
                 stiffness_mult=th_stiff_mult,
+                print_settings=th_ps,
+                subpart_print_settings=th_sp_ps,
             )
         if asset_th is not None:
             # Multi-piece FDM-printed toolhead assemblies (e.g. Voron StealthBurner + CW2.5)
@@ -1164,11 +1708,18 @@ def _inject_cad_toolhead_superelements(model: AssemblyModel) -> None:
             )
             bp_cad_k_n_mm = 0.0
             if is_split_carriage and cnc_x_carriage_is_modelled(spec):
+                ps_spec_car = getattr(spec, "print_settings", None)
+                car_ps = (
+                    ps_spec_car.resolve_for_part("siboor_cnc_x_carriage", "x_carriage", "carriage_backplate", "carriage")
+                    if ps_spec_car is not None and not ps_spec_car.is_default_noop
+                    else None
+                )
                 asset_car = _load_cad_superelement(
                     "gantry_brackets",
                     "siboor_cnc_x_carriage",
                     material_id=spec.toolhead.effective_carriage_mount_material,
                     chamber_temp_c=chamber_c,
+                    print_settings=car_ps,
                 )
                 if asset_car is not None:
                     ps_car = asset_car.manifest.get("port_stiffness_n_per_mm") or {}
@@ -1247,12 +1798,19 @@ def _inject_cad_toolhead_superelements(model: AssemblyModel) -> None:
         se_asset_id = he_pid
         is_braced_combo = False
         if combo_id and use_bottom_brace:
+            ps_spec_he = getattr(spec, "print_settings", None)
+            combo_ps = (
+                ps_spec_he.resolve_for_part(combo_id, "toolhead")
+                if ps_spec_he is not None and not ps_spec_he.is_default_noop
+                else None
+            )
             asset_he = _load_cad_superelement(
                 "assemblies",
                 combo_id,
                 material_id=None,
                 chamber_temp_c=chamber_c,
                 stiffness_mult=he_stiff_mult,
+                print_settings=combo_ps,
             )
             if asset_he is not None:
                 se_category = "assemblies"

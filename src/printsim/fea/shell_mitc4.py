@@ -559,6 +559,296 @@ def clip_gasket_stiffness_per_m(
     }
 
 
+_SOFT_GASKET_PARAMS: dict[str, tuple[float, float, float, float, float, float]] = {
+    # material_id: (comp_max, comp_lock, k_shape, eta_loss, slip_base, temp_coeff)
+    "pu_foam_gasket": (0.75, 0.85, 0.00, 0.34, 0.025, 0.0035),
+    "epdm_foam_gasket": (0.65, 0.78, 0.15, 0.30, 0.045, 0.0030),
+    "rubberized_cork_gasket": (0.40, 0.55, 0.35, 0.26, 0.120, 0.0015),
+    "silicone_gasket": (0.35, 0.55, 0.85, 0.22, 0.080, 0.0010),
+}
+
+
+def _rigid_spacer_clamp_eff(spacer_mat: object) -> float:
+    """Return friction-lock clamping efficiency for a rigid continuous strip or standoff material."""
+    mid = str(getattr(spacer_mat, "id", ""))
+    if mid in (
+        "aluminum_6061_t6",
+        "aluminum_6063_t5",
+        "aluminum_7075_t6",
+        "sheet_metal_steel",
+        "steel_4140",
+        "stainless_304",
+        "brass_c360",
+        "copper_c110",
+        "titanium_grade5",
+    ):
+        return 1.0
+    if mid == "g10_fr4":
+        return 0.90
+    if mid in ("pa12_cf_printed", "pet_cf_printed", "ppa_cf_printed", "pps_cf_printed"):
+        return 0.65
+    if mid in ("acetal_pom", "abs_printed", "pc_pbt_gf_printed"):
+        return 0.50
+    e_pa = float(getattr(spacer_mat, "youngs_modulus_pa", 10.0e9))
+    if e_pa >= 50.0e9:
+        return 1.0
+    if e_pa >= 15.0e9:
+        return 0.85
+    if e_pa >= 6.0e9:
+        return 0.65
+    return 0.50
+
+
+def bolted_panel_spacer_mechanics(
+    spacer_mode: str,
+    spacer_mat: object,
+    spacer_thickness_m: float,
+    gasket_compression: float,
+    frame_width_m: float,
+    panel_t_m: float,
+    panel_flexural_d_nm: float,
+    panel_clamp_eff: float,
+    k_shear_flush_per_m: float,
+    k_normal_flush_per_m: float,
+    k_rot_flush_per_m: float,
+    chamber_temp_c: float = 25.0,
+    bolt_pitch_m: float = 0.085,
+) -> dict[str, float | bool | None]:
+    """Compute SI perimeter stiffness, gap, mass, damping & thermal resistance for bolted panel spacers.
+
+    Supports four interface modes on ``bolted_structural`` panels:
+    - ``"none"``: flush metal/panel-on-extrusion pass-through.
+    - ``"soft_gasket"``: cranked-down closed-cell EPDM/PU foam, Shore 60A silicone, or rubberized cork
+      with Gent-Lindley shape-factor normal stiffening, Timoshenko M5 bolt-shank bending in series with
+      flush Huth compliance, clearance-hole micro-slip, and viscoelastic loss factor.
+    - ``"continuous_strip"``: full-width rigid thermal-break/structural strip (Alu, G10/FR4, steel,
+      brass, Acetal/POM, printed polymers) with two faying interfaces in series and widened VDI 2230 cone.
+    - ``"bolt_standoffs"``: discrete cylindrical M5 standoffs (OD 10 mm, ID 5.2 mm at ``bolt_pitch_m``)
+      modeled as Timoshenko clamped-guided stub columns in parallel with M5 bolt shanks and in series
+      with two discrete contact interfaces, leaving an open perimeter air gap.
+    """
+    if spacer_mode == "none":
+        return {
+            "k_shear_per_m": float(k_shear_flush_per_m),
+            "k_normal_per_m": float(k_normal_flush_per_m),
+            "k_rot_per_m": float(k_rot_flush_per_m),
+            "t_eff_m": 0.0,
+            "comp_eff": 0.0,
+            "mass_per_m_kg": 0.0,
+            "loss_factor_override": None,
+            "thermal_r_m2k_w": 0.0,
+            "has_perimeter_air_gap": False,
+        }
+
+    t_nom = max(float(spacer_thickness_m), 5e-4)
+    pitch = max(float(bolt_pitch_m), 0.025)
+    fw = max(float(frame_width_m), 0.015)
+    tp = max(float(panel_t_m), 5e-4)
+    d_flex = max(float(panel_flexural_d_nm), 1e-6)
+    p_clamp = max(0.0, min(1.0, float(panel_clamp_eff)))
+
+    # M5 steel bolt geometry (SI)
+    d_bolt = 0.005
+    a_bolt = 0.25 * math.pi * d_bolt * d_bolt
+    i_bolt = math.pi * (d_bolt**4) / 64.0
+    e_bolt = 200.0e9
+    g_bolt = 77.0e9
+    kappa_bolt = 0.886
+
+    rho = float(getattr(spacer_mat, "density_kg_m3", 1000.0))
+    k_mat = max(float(getattr(spacer_mat, "thermal_conductivity_w_mk", 0.1)), 1e-3)
+    k_sh_flush = max(float(k_shear_flush_per_m), 1e4)
+    k_n_flush = max(float(k_normal_flush_per_m), 1e4)
+    k_bolt_base = k_sh_flush * pitch
+
+    if spacer_mode == "soft_gasket":
+        mid = str(getattr(spacer_mat, "id", ""))
+        comp_max, comp_lock, k_shape, eta_loss, slip_base, temp_coeff = _SOFT_GASKET_PARAMS.get(
+            mid,
+            (
+                0.65,
+                0.78,
+                0.15,
+                max(0.20, 2.0 * float(getattr(spacer_mat, "damping_ratio", 0.15))),
+                0.045,
+                0.0030,
+            ),
+        )
+        comp_eff = max(0.05, min(float(gasket_compression), comp_max))
+        t_eff = max(t_nom * (1.0 - comp_eff), 2.5e-4)
+        dens_mult = 1.0 / (max(1.0 - comp_eff / comp_lock, 0.12) ** 1.35)
+        dt_c = max(0.0, float(chamber_temp_c) - 25.0)
+        temp_ret = 1.0 / (1.0 + temp_coeff * dt_c)
+
+        w_strip = max(0.008, min(0.75 * fw, 0.020))
+        shape_s = w_strip / (2.0 * t_eff)
+        e_0 = float(getattr(spacer_mat, "youngs_modulus_pa", 0.24e6)) * temp_ret
+        g_0 = float(getattr(spacer_mat, "effective_shear_modulus_pa", 0.085e6)) * temp_ret
+        g_eff = g_0 * (1.0 + 0.5 * comp_eff)
+        e_conf = e_0 * dens_mult * (1.0 + 2.0 * k_shape * shape_s * shape_s)
+
+        # Clamped pressure-zone fraction along bolt pitch for unbonded elastomer friction transfer
+        alpha_clamp = min(1.0, (0.010 + tp + 2.0 * t_eff) / pitch)
+        k_gasket_sh_per_m = 0.55 * alpha_clamp * g_eff * w_strip / t_eff
+
+        # Timoshenko clamped-guided M5 bolt shank across compressed gap in series with flush Huth joint
+        c_bolt_sh = (t_eff**3) / (12.0 * e_bolt * i_bolt) + t_eff / (kappa_bolt * g_bolt * a_bolt)
+        k_bolt_series = 1.0 / (c_bolt_sh + 1.0 / max(k_bolt_base, 1e3))
+        f_slip = slip_base * (0.60 + 0.80 * (comp_eff / comp_max))
+        k_bolt_slip_per_m = f_slip * (k_bolt_series / pitch)
+
+        k_sh_raw = k_gasket_sh_per_m + k_bolt_slip_per_m
+        k_shear_per_m = 1.0 / (1.0 / max(k_sh_raw, 1e3) + 1.0 / k_sh_flush)
+
+        # Normal stiffness: confined gasket compression + preloaded bolt axial stiffness in parallel
+        k_n_gasket = e_conf * w_strip / t_eff
+        k_n_bolt_eff = (
+            (e_bolt * a_bolt / max(t_eff + tp, 0.004))
+            / pitch
+            * (0.08 + 0.15 * (comp_eff / comp_max))
+        )
+        k_normal_per_m = 1.0 / (1.0 / max(k_n_gasket + k_n_bolt_eff, 1e3) + 1.0 / k_n_flush)
+
+        # Rotational edge stiffness: confined gasket strip bending in series with plate bending
+        k_rot_gasket = e_conf * (w_strip**3) / (12.0 * t_eff)
+        k_rot_plate = 1.5 * d_flex / pitch
+        k_rot_per_m = 1.0 / (1.0 / max(k_rot_gasket, 1e-3) + 1.0 / max(k_rot_plate, 1e-3))
+
+        # Mass is conserved under bolt compression (uses nominal uncompressed thickness)
+        mass_per_m_kg = rho * w_strip * t_nom
+        return {
+            "k_shear_per_m": float(k_shear_per_m),
+            "k_normal_per_m": float(k_normal_per_m),
+            "k_rot_per_m": float(k_rot_per_m),
+            "t_eff_m": float(t_eff),
+            "comp_eff": float(comp_eff),
+            "mass_per_m_kg": float(mass_per_m_kg),
+            "loss_factor_override": float(eta_loss),
+            "thermal_r_m2k_w": float(t_eff / k_mat),
+            "has_perimeter_air_gap": False,
+        }
+
+    # Rigid spacer material properties (continuous_strip & bolt_standoffs)
+    e_eff_fn = getattr(spacer_mat, "effective_modulus_pa", None)
+    e_inplane = (
+        float(e_eff_fn(chamber_temp_c))
+        if callable(e_eff_fn)
+        else float(getattr(spacer_mat, "youngs_modulus_pa", 68.9e9))
+    )
+    e3_ratio = float(getattr(spacer_mat, "e3_ratio", 1.0) or 1.0)
+    e_z = max(e_inplane * e3_ratio, 1e6)
+    g_eff_fn = getattr(spacer_mat, "effective_shear_modulus_at_temp_pa", None)
+    g_sp = max(
+        float(g_eff_fn(chamber_temp_c))
+        if callable(g_eff_fn)
+        else float(getattr(spacer_mat, "effective_shear_modulus_pa", 25.0e9)),
+        1e6,
+    )
+    clamp_sp = _rigid_spacer_clamp_eff(spacer_mat)
+    t_eff = t_nom
+
+    if spacer_mode == "continuous_strip":
+        w_strip = max(0.010, min(fw, 0.030))
+        k_sp_sh_per_m = g_sp * w_strip / t_eff
+        k_sp_n_per_m = e_z * w_strip / t_eff
+
+        # Two bolted faying interfaces in series: panel<->spacer (inherits panel bearing) +
+        # continuous spacer<->frame (full-width strip bridges the T-slot opening cleanly)
+        k_if1 = k_sh_flush * clamp_sp
+        k_if2 = 2.0 * max(k_sh_flush, 2.5e8) * clamp_sp
+        c_bolt_grip = (t_eff**3) / (12.0 * e_bolt * i_bolt) + t_eff / (kappa_bolt * g_bolt * a_bolt)
+        grip_share = 0.04 + 0.20 * (1.0 - clamp_sp)
+        k_shear_per_m = 1.0 / (
+            1.0 / max(k_if1, 1e3)
+            + 1.0 / max(k_if2, 1e3)
+            + 1.0 / max(k_sp_sh_per_m, 1e3)
+            + grip_share * pitch * c_bolt_grip
+        )
+        k_normal_per_m = 1.0 / (1.0 / max(k_sp_n_per_m, 1e4) + 1.0 / k_n_flush)
+
+        # Rotational stiffness: full strip width support + widened VDI 2230 cone
+        rot_eff = max(p_clamp * clamp_sp, 0.0) ** 2
+        if rot_eff <= 1e-6:
+            k_rot_per_m = 0.2
+        else:
+            d_cone = 0.010 + tp + 0.5 * t_eff
+            cone_frac = min(1.0, d_cone / pitch)
+            e_eff = 0.35 * fw
+            k_n_bolt_eff = 1.0 / (1.0 / 3.5e7 + 1.0 / max(k_sp_n_per_m * pitch, 1e4))
+            k_rot_bolt = rot_eff * (k_n_bolt_eff / pitch) * (e_eff * e_eff)
+            k_rot_plate = rot_eff * cone_frac * (1.5 * d_flex / pitch)
+            k_rot_per_m = 1.0 / (1.0 / max(k_rot_bolt, 1e-6) + 1.0 / max(k_rot_plate, 1e-6))
+
+        mass_per_m_kg = rho * w_strip * t_eff
+        return {
+            "k_shear_per_m": float(k_shear_per_m),
+            "k_normal_per_m": float(k_normal_per_m),
+            "k_rot_per_m": float(k_rot_per_m),
+            "t_eff_m": float(t_eff),
+            "comp_eff": 0.0,
+            "mass_per_m_kg": float(mass_per_m_kg),
+            "loss_factor_override": None,
+            "thermal_r_m2k_w": float(t_eff / k_mat),
+            "has_perimeter_air_gap": False,
+        }
+
+    if spacer_mode == "bolt_standoffs":
+        # Discrete cylindrical M5 standoffs (OD 10 mm, ID 5.2 mm) at bolt_pitch_m
+        d_od = 0.010
+        d_id = 0.0052
+        a_so = 0.25 * math.pi * (d_od * d_od - d_id * d_id)
+        i_so = math.pi * (d_od**4 - d_id**4) / 64.0
+        kappa_ann = 0.55
+
+        # Normal stiffness: standoff axial stiffness in series with bolt + T-slot lip, per meter
+        k_so_ax = e_z * a_so / t_eff
+        k_n_bolt_eff = 1.0 / (1.0 / max(k_so_ax, 1e4) + 1.0 / 3.5e7)
+        k_normal_per_m = 1.0 / (1.0 / max(k_n_bolt_eff / pitch, 1e4) + 1.0 / k_n_flush)
+
+        # Timoshenko clamped-guided stub column in parallel with M5 bolt shank,
+        # in series with end-face rocking compliance of the standoff+bolt assembly
+        # against the finite-stiffness bolted flange (moment M = V * t_eff on k_rot_end).
+        e_so = 0.35 * d_od
+        k_rot_end = max(k_n_bolt_eff * (e_so * e_so) * max(p_clamp * clamp_sp, 0.15), 1.0)
+        c_rock = (t_eff * t_eff) / k_rot_end
+        c_so_sh = (t_eff**3) / (12.0 * e_z * i_so) + t_eff / (kappa_ann * g_sp * a_so)
+        k_so_sh = 1.0 / max(c_so_sh, 1e-12)
+        c_bolt_sh = (t_eff**3) / (12.0 * e_bolt * i_bolt) + t_eff / (kappa_bolt * g_bolt * a_bolt)
+        k_bolt_sh = 1.0 / max(c_bolt_sh, 1e-12)
+        k_col_par = 1.0 / (1.0 / max(k_so_sh + k_bolt_sh, 1e3) + c_rock)
+
+        # Two discrete contact interfaces (panel<->standoff + standoff<->frame) in series;
+        # concentrated 10 mm OD annulus contact is softer than a full-width continuous strip
+        k_two_if = 0.40 * k_bolt_base * clamp_sp
+        k_shear_bolt = 1.0 / (1.0 / max(k_col_par, 1e3) + 1.0 / max(k_two_if, 1e3))
+        k_shear_per_m = k_shear_bolt / pitch
+
+        # Rotational stiffness: narrow lever arm (0.35 * d_od) & discrete cone fraction
+        rot_eff = max(p_clamp * clamp_sp, 0.0) ** 2
+        if rot_eff <= 1e-6:
+            k_rot_per_m = 0.2
+        else:
+            cone_frac = min(1.0, (d_od + tp) / pitch)
+            k_rot_bolt = rot_eff * (k_n_bolt_eff / pitch) * (e_so * e_so)
+            k_rot_plate = rot_eff * cone_frac * (1.5 * d_flex / pitch)
+            k_rot_per_m = 1.0 / (1.0 / max(k_rot_bolt, 1e-6) + 1.0 / max(k_rot_plate, 1e-6))
+
+        mass_per_m_kg = rho * a_so * t_eff / pitch
+        return {
+            "k_shear_per_m": float(k_shear_per_m),
+            "k_normal_per_m": float(k_normal_per_m),
+            "k_rot_per_m": float(k_rot_per_m),
+            "t_eff_m": float(t_eff),
+            "comp_eff": 0.0,
+            "mass_per_m_kg": float(mass_per_m_kg),
+            "loss_factor_override": None,
+            "thermal_r_m2k_w": 0.0,
+            "has_perimeter_air_gap": True,
+        }
+
+    raise ValueError(f"Unknown panel spacer_mode: {spacer_mode!r}")
+
+
 def mitc4_panel_bay_racking_stiffness(
     bay_w_m: float,
     bay_h_m: float,

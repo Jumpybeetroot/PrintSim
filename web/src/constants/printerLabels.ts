@@ -28,10 +28,10 @@ const LEGACY_BRACING_MAP: Record<string, BracingType> = {
 };
 
 export function normalizeBracingType(raw: string | undefined | null): BracingType {
-  if (!raw) return "cnc_corner_gussets";
+  if (!raw) return "none";
   const k = raw.trim().toLowerCase();
   if (k in BRACING_LABELS) return k as BracingType;
-  return LEGACY_BRACING_MAP[k] ?? "cnc_corner_gussets";
+  return LEGACY_BRACING_MAP[k] ?? "none";
 }
 
 export const TOP_BRACE_LABELS: Record<TopBraceType, string> = {

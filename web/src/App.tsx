@@ -7,6 +7,7 @@ import { DesignPanel } from "./components/DesignPanel";
 import { MetricsPanel } from "./components/MetricsPanel";
 import { ParetoModal } from "./components/ParetoModal";
 import { PrinterViewport } from "./components/PrinterViewport";
+import { MotionAmpViewLevel } from "./viewport/motionAmplification";
 import { SavedBuildsDrawer } from "./components/SavedBuildsDrawer";
 import {
   FlexIsolationTarget,
@@ -144,6 +145,7 @@ const MOUNT_MATERIAL_LABELS: Record<string, string> = {
 const Z_RAIL_LABELS: Record<string, string> = {
   mgn12_rail: "MGN12H",
   mgn9_rail: "MGN9H",
+  mgn7_rail: "MGN7H",
   steel_rod_8mm: "8mm Smooth Rods",
   steel_rod_10mm: "10mm Smooth Rods",
   steel_rod_12mm: "12mm Smooth Rods",
@@ -197,6 +199,7 @@ const Y_RAIL_MOUNT_LABELS: Record<string, string> = {
 
 const RAIL_PROFILE_LABELS: Record<string, string> = {
   mgn9_rail: "MGN9H",
+  mgn7_rail: "MGN7H",
   mgn9_pocketed_rail: "Pocketed MGN9H",
   mgn12_rail: "MGN12H",
   mgn12_hollow_rail: "Hollow MGN12H",
@@ -224,6 +227,7 @@ const BED_MOUNT_LABELS: Record<string, string> = {
   floating_4pt: "4-Pt Floating",
   silicone_4pt: "4-Pt Silicone",
   silicone_4pt_clamped: "4-Pt Silicone Clamped",
+  springs_3pt: "3-Pt Springs (V0)",
   springs_4pt: "4-Pt Springs",
 };
 
@@ -247,12 +251,50 @@ const BELT_ROUTING_LABELS: Record<string, string> = {
   monolith_short: "Monolith Short Path",
 };
 
+const PANEL_SPACER_MODE_LABELS: Record<string, string> = {
+  none: "Flush",
+  soft_gasket: "Soft Gasket",
+  continuous_strip: "Stiff Strip",
+  bolt_standoffs: "Bolt Standoffs",
+};
+
+const PANEL_SPACER_MATERIAL_LABELS: Record<string, string> = {
+  epdm_foam_gasket: "EPDM Foam",
+  pu_foam_gasket: "PU Foam",
+  silicone_gasket: "Silicone 60A",
+  rubberized_cork_gasket: "Rubberized Cork",
+  aluminum_6061_t6: "Al 6061",
+  g10_fr4: "G10 / FR4",
+  sheet_metal_steel: "Steel",
+  brass_c360: "Brass",
+  acetal_pom: "Acetal (POM)",
+  abs_printed: "ABS / ASA",
+  pa12_cf_printed: "PA12-CF15",
+};
+
 function formatPanelDesc(frame: PrinterSpecData["frame"]): string {
   const mounting = !frame.enclosed_panels ? "none" : frame.panel_mounting || "bolted_structural";
   if (!frame.enclosed_panels || mounting === "none") return "Open";
   const mat = PANEL_MATERIAL_LABELS[frame.panel_material] ?? frame.panel_material ?? "Acrylic";
   const mnt = PANEL_MOUNTING_LABELS[mounting] ?? mounting;
-  return `${frame.panel_thickness_mm}mm ${mat} (${mnt})`;
+  const spacerMode = mounting === "bolted_structural" ? (frame.panel_spacer_mode ?? "none") : "none";
+  if (spacerMode === "none") {
+    return `${frame.panel_thickness_mm}mm ${mat} (${mnt})`;
+  }
+  const spLabel = PANEL_SPACER_MODE_LABELS[spacerMode] ?? spacerMode;
+  const spMat =
+    PANEL_SPACER_MATERIAL_LABELS[frame.panel_spacer_material ?? ""] ??
+    frame.panel_spacer_material ??
+    "";
+  const spThick = frame.panel_spacer_thickness_mm ?? 3;
+  const compSuffix =
+    spacerMode === "soft_gasket"
+      ? ` @ ${Math.round((frame.panel_gasket_compression ?? 0.5) * 100)}%`
+      : "";
+  const spDesc = spMat
+    ? `${spThick}mm ${spMat} ${spLabel}${compSuffix}`
+    : `${spThick}mm ${spLabel}${compSuffix}`;
+  return `${frame.panel_thickness_mm}mm ${mat} (${mnt}, ${spDesc})`;
 }
 
 function formatDriveMode(mode?: string): string {
@@ -447,7 +489,11 @@ function describeSpecDiff(
     prev.frame.enclosed_panels !== next.frame.enclosed_panels ||
     prev.frame.panel_mounting !== next.frame.panel_mounting ||
     prev.frame.panel_material !== next.frame.panel_material ||
-    prev.frame.panel_thickness_mm !== next.frame.panel_thickness_mm
+    prev.frame.panel_thickness_mm !== next.frame.panel_thickness_mm ||
+    (prev.frame.panel_spacer_mode ?? "none") !== (next.frame.panel_spacer_mode ?? "none") ||
+    (prev.frame.panel_spacer_material ?? "") !== (next.frame.panel_spacer_material ?? "") ||
+    (prev.frame.panel_spacer_thickness_mm ?? 3) !== (next.frame.panel_spacer_thickness_mm ?? 3) ||
+    (prev.frame.panel_gasket_compression ?? 0.5) !== (next.frame.panel_gasket_compression ?? 0.5)
   ) {
     diffs.push(`Panels: ${formatPanelDesc(prev.frame)} → ${formatPanelDesc(next.frame)}`);
   }
@@ -944,6 +990,7 @@ export default function App() {
   const [modalScaleMode, setModalScaleMode] = useState<ModalScaleMode>(
     () => initialAutoSaved?.modalScaleMode ?? "impact"
   );
+  const [studioDetailLevel, setStudioDetailLevel] = useState<MotionAmpViewLevel>("simple");
   const [inspectedPartId, setInspectedPartId] = useState<string | null>(null);
   const [flexIsolation, setFlexIsolation] = useState<FlexIsolationTarget>(NO_FLEX_ISOLATION);
   const [focusFlexRequest, setFocusFlexRequest] = useState<{
@@ -3021,10 +3068,13 @@ export default function App() {
           onRegisterCapture={handleRegisterCapture}
           beltSim={beltSimIsCurrent ? beltSimRun : null}
           beltPlayback={beltPlayback}
+          detailLevel={studioDetailLevel}
+          onDetailLevelChange={setStudioDetailLevel}
         />
 
         <MetricsPanel
           sim={displaySim}
+          detailLevel={studioDetailLevel}
           deepVerifyResult={deepVerifyResult}
           viewingDeepSim={viewingDeepSim}
           onToggleViewingDeepSim={setViewingDeepSim}

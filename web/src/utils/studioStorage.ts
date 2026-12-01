@@ -60,6 +60,7 @@ const VALID_VIEW_MODES = new Set<ViewMode>([
   "assembly",
   "fea_stress",
   "modal",
+  "belts",
   "sensitivity",
   "toolpath",
   "solid_part",
@@ -521,13 +522,26 @@ export function saveViewportCameraPose(pose: ViewportCameraPose): void {
   }
 }
 
-export type ViewportFeaLayerId = "panels" | "frame" | "gantry" | "toolhead" | "bed";
+export type ViewportFeaLayerId =
+  | "panels"
+  | "frame"
+  | "gantry"
+  | "toolhead"
+  | "toolhead_board"
+  | "probe"
+  | "umbilical"
+  | "cpap_hose"
+  | "bed";
 
 const VALID_VIEWPORT_FEA_LAYERS = new Set<ViewportFeaLayerId>([
   "panels",
   "frame",
   "gantry",
   "toolhead",
+  "toolhead_board",
+  "probe",
+  "umbilical",
+  "cpap_hose",
   "bed",
 ]);
 

@@ -22,6 +22,10 @@ _DEFAULT_CATEGORIES: tuple[str, ...] = (
     "frame_braces",
     "x_beams",
     "carriages",
+    "probes",
+    "toolhead_boards",
+    "mounts",
+    "extruders",
 )
 
 HARDWARE_CATEGORIES: tuple[str, ...] = _DEFAULT_CATEGORIES
@@ -64,6 +68,37 @@ class SubpartRecoveryData:
             field_stress_op=(
                 self.field_stress_op * float(scale_k) if self.field_stress_op is not None else None
             ),
+            field_subpart_idx=(
+                self.field_subpart_idx.copy() if self.field_subpart_idx is not None else None
+            ),
+        )
+
+    def scaled_per_subpart(
+        self, scale_k_arr: np.ndarray, scale_m_arr: np.ndarray
+    ) -> "SubpartRecoveryData":
+        """Scale each subpart's stiffness/mass/stress operators individually."""
+        sk = np.asarray(scale_k_arr, dtype=np.float64).reshape(-1)
+        sm = np.asarray(scale_m_arr, dtype=np.float64).reshape(-1)
+        field_stress_scaled: np.ndarray | None = None
+        if self.field_stress_op is not None:
+            if self.field_subpart_idx is not None and len(sk) > 0:
+                idx = np.clip(self.field_subpart_idx.astype(int), 0, len(sk) - 1)
+                f_sk = sk[idx].astype(self.field_stress_op.dtype)
+                field_stress_scaled = self.field_stress_op * f_sk[:, None, None]
+            else:
+                field_stress_scaled = self.field_stress_op * float(np.mean(sk))
+        return SubpartRecoveryData(
+            names=self.names,
+            materials=self.materials,
+            mass_kg=self.mass_kg * sm,
+            com_m=self.com_m.copy(),
+            K_bb=self.K_bb * sk[:, None, None],
+            M_bb=self.M_bb * sm[:, None, None],
+            disp_op=self.disp_op.copy(),
+            stress_op=self.stress_op * sk[:, None, None],
+            field_points_m=self.field_points_m.copy() if self.field_points_m is not None else None,
+            field_disp_op=self.field_disp_op.copy() if self.field_disp_op is not None else None,
+            field_stress_op=field_stress_scaled,
             field_subpart_idx=(
                 self.field_subpart_idx.copy() if self.field_subpart_idx is not None else None
             ),
@@ -664,20 +699,43 @@ def list_hardware_assets() -> dict[str, dict[str, dict[str, Any]]]:
     return catalog
 
 
+_CATEGORY_CHAR_THICKNESS_M: dict[str, float] = {
+    "toolheads": 0.006,
+    "carriages": 0.008,
+    "gantry_brackets": 0.010,
+    "frame_braces": 0.012,
+    "assemblies": 0.006,
+    "mounts": 0.008,
+}
+
+
+def _is_printed_material_id(material_id: str | None) -> bool:
+    if not material_id:
+        return False
+    try:
+        return bool(get_material(str(material_id)).is_printed_polymer)
+    except KeyError:
+        return False
+
+
 def load_superelement(
     category: str,
     asset_id: str,
     material_id: str | None = None,
     chamber_temp_c: float = 25.0,
     stiffness_mult: float = 1.0,
+    print_settings: Any | None = None,
+    characteristic_thickness_m: float | None = None,
+    subpart_print_settings: dict[str, Any] | None = None,
 ) -> LoadedHardwareAsset | None:
-    """Load a baked CAD superelement with optional material/temperature/stiffness scaling.
+    """Load a baked CAD superelement with optional material/temperature/stiffness/print-settings scaling.
 
     For single-material assets (``not manifest["is_multi_material"]``), providing
     ``material_id`` scales ``K_cb`` and ``K_bb`` by ``E_eff(material_id, chamber_temp_c) / E_ref``,
     scales ``M_cb`` and ``inertia_kg_m2`` by ``rho / rho_ref``, and updates
     ``fixed_interface_freqs_hz`` by ``sqrt(scale_k / scale_m)``.
-    For multi-material assets, only ``stiffness_mult`` is applied to ``K_cb`` and ``K_bb``.
+    For multi-material assets, only ``stiffness_mult`` (and printed-subpart ``print_settings``
+    scaling when provided) is applied to ``K_cb`` and ``K_bb``.
     """
     raw = _read_raw_bundle(category, asset_id)
     if raw is None:
@@ -706,6 +764,86 @@ def load_superelement(
             scale_k *= float(kd["total_stiffness_factor"])
             manifest["polymer_knockdown_applied"] = kd
 
+    subpart_scale_k_arr: np.ndarray | None = None
+    subpart_scale_m_arr: np.ndarray | None = None
+    if print_settings is not None or subpart_print_settings:
+        from printsim.fea.print_structure import (
+            print_settings_from_manifest,
+            print_settings_scale_factors,
+        )
+
+        ref_ps = print_settings_from_manifest(manifest)
+        char_t = (
+            float(characteristic_thickness_m)
+            if characteristic_thickness_m is not None
+            else _CATEGORY_CHAR_THICKNESS_M.get(category, 0.008)
+        )
+        eff_mat_id = material_id or str(manifest.get("reference_material_id") or "")
+        sp_map = subpart_print_settings or {}
+
+        if raw.subpart_recovery is not None and len(raw.subpart_recovery.names) > 0:
+            n_sp = len(raw.subpart_recovery.names)
+            sp_sk = np.full(n_sp, scale_k, dtype=np.float64)
+            sp_sm = np.full(n_sp, scale_m, dtype=np.float64)
+            ps_k_vec = np.ones(n_sp, dtype=np.float64)
+            ps_m_vec = np.ones(n_sp, dtype=np.float64)
+            any_printed = False
+            for i, (sp_name, sp_mat) in enumerate(
+                zip(raw.subpart_recovery.names, raw.subpart_recovery.materials)
+            ):
+                mat_check = eff_mat_id if (not is_multi and eff_mat_id) else (sp_mat or eff_mat_id)
+                if not _is_printed_material_id(mat_check):
+                    continue
+                target_sp = sp_map.get(sp_name) or sp_map.get(f"cad_th_{sp_name}") or print_settings
+                if target_sp is None:
+                    continue
+                any_printed = True
+                pk, pm = print_settings_scale_factors(target_sp, ref_ps, char_t)
+                ps_k_vec[i] = pk
+                ps_m_vec[i] = pm
+                sp_sk[i] *= pk
+                sp_sm[i] *= pm
+
+            if any_printed:
+                masses = np.maximum(raw.subpart_recovery.mass_kg, 0.0)
+                m_tot = float(np.sum(masses))
+                k_traces = np.array(
+                    [max(0.0, float(np.trace(raw.subpart_recovery.K_bb[i, 6:9, 6:9]))) for i in range(n_sp)],
+                    dtype=np.float64,
+                )
+                k_tot = float(np.sum(k_traces))
+                eff_ps_m = float(np.sum(masses * ps_m_vec) / m_tot) if m_tot > 1e-12 else float(np.mean(ps_m_vec))
+                eff_ps_k = float(np.sum(k_traces * ps_k_vec) / k_tot) if k_tot > 1e-12 else eff_ps_m
+                scale_k *= eff_ps_k
+                scale_m *= eff_ps_m
+                subpart_scale_k_arr = sp_sk
+                subpart_scale_m_arr = sp_sm
+                rep_ps = print_settings or next(iter(sp_map.values()), ref_ps)
+                manifest["print_settings_applied"] = {
+                    "walls": int(rep_ps.walls),
+                    "top_bottom_layers": int(rep_ps.top_bottom_layers),
+                    "infill_pct": round(float(rep_ps.infill_fraction) * 100.0, 1),
+                    "line_width_mm": round(float(rep_ps.line_width_m) * 1e3, 3),
+                    "layer_height_mm": round(float(rep_ps.layer_height_m) * 1e3, 3),
+                    "characteristic_thickness_mm": round(char_t * 1e3, 2),
+                    "scale_k": round(eff_ps_k, 5),
+                    "scale_m": round(eff_ps_m, 5),
+                }
+        elif print_settings is not None and _is_printed_material_id(eff_mat_id):
+            ps_k, ps_m = print_settings_scale_factors(print_settings, ref_ps, char_t)
+            scale_k *= ps_k
+            scale_m *= ps_m
+            manifest["print_settings_applied"] = {
+                "walls": int(print_settings.walls),
+                "top_bottom_layers": int(print_settings.top_bottom_layers),
+                "infill_pct": round(float(print_settings.infill_fraction) * 100.0, 1),
+                "line_width_mm": round(float(print_settings.line_width_m) * 1e3, 3),
+                "layer_height_mm": round(float(print_settings.layer_height_m) * 1e3, 3),
+                "characteristic_thickness_mm": round(char_t * 1e3, 2),
+                "scale_k": round(ps_k, 5),
+                "scale_m": round(ps_m, 5),
+            }
+
     K_cb = raw.K_cb * scale_k
     K_bb = raw.K_bb * scale_k
     M_cb = raw.M_cb * scale_m
@@ -713,11 +851,14 @@ def load_superelement(
     freq_scale = math.sqrt(max(scale_k, 0.0) / max(scale_m, 1e-18))
     freqs = [f * freq_scale for f in raw.fixed_interface_freqs_hz]
 
-    subpart_rec = (
-        raw.subpart_recovery.scaled(scale_k, scale_m)
-        if raw.subpart_recovery is not None
-        else None
-    )
+    if raw.subpart_recovery is None:
+        subpart_rec = None
+    elif subpart_scale_k_arr is not None and subpart_scale_m_arr is not None:
+        subpart_rec = raw.subpart_recovery.scaled_per_subpart(
+            subpart_scale_k_arr, subpart_scale_m_arr
+        )
+    else:
+        subpart_rec = raw.subpart_recovery.scaled(scale_k, scale_m)
 
     return LoadedHardwareAsset(
         category=category,

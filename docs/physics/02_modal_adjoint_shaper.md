@@ -329,13 +329,13 @@ once the belt frequency is mapped: see §4.3.1.
 
 | Feature (`kinematics.*`) | In the firmware? | Effect on recommended acceleration | Why |
 | :--- | :---: | :--- | :--- |
-| `input_shaper: smooth_flatness` | built | about a third of its ZV-class smoothing limit | not robust to the bed spread (above) |
-| `input_shaper: smooth_flatness_zvd` / `_ei` | built | about 0.64 / 0.69 of MZV | motor-side scoring; robust, so no derate |
+| `input_shaper: smooth_flatness` | built | about a third of its ZV-class smoothing limit unmapped; scales up with `belt_freq_map` residual (full at <= +/-2%) | single zero is not robust to +/-12.3% unmapped spread; built `[belt_frequency_map]` scales its stretch term across the bed |
+| `input_shaper: smooth_flatness_zvd` / `_ei` | built | about 0.64 / 0.69 of MZV | motor-side scoring; robust fixed kernels (cannot follow `[belt_frequency_map]`), so no derate |
 | `notch_filter_hz` (TMC4671 `BIQUAD_T`) | built | none | A loop-stability device inside the velocity loop. In Kalico's simulator it gave no corner-error benefit, roughly halved belt-mode damping (0.13 to 0.07) and lowered the coupled mode about 7%. It used to be carved out of the resonance PSD (+35% to +79%) and cascaded on the position command in `mechatronics.py`. Since 2026-11-30 the coupled servo model carries it on the torque command inside the closed loop, so the workspace map and ballbar show its damping and frequency cost (finding M8 in [03](03_kinematics_mechatronics_components.md), audit B-29); the recommended acceleration is unchanged. |
 | `awd_sync_mode` | built (four motors) | unchanged model (motor stiffness x1.06 / x1.12, small damping) | not part of this recalibration |
 | velocity / acceleration feedforward, built into the MCU (`ff_source: internal`) | built for a leader/follower pair only, so not on 2WD | none on the stock figure; FOC results assume the tracking set by `servo_pos_bw_hz` | with it the servo does not follow a stretch-compensating kernel (0.8x penalty on the usable figure, §4.3.1) |
 | `foc_ff_source: host_table` (host-computed feedforward table) | built, AWD and 2WD (`sync_mode: feedforward`); never run on a board | none on the stock figure | lets an FOC drive follow a stretch-compensating kernel (§4.3.1) |
-| `belt_freq_map`, `smoother_window_belt_periods` | built (`[belt_frequency_map]`, `smoother_window_x/_y`); tested as a library, not in a live Klipper | none on the stock figure | inputs of the usable-acceleration figures (§4.3.1) |
+| `belt_freq_map`, `smoother_window_belt_periods` | built (`[belt_frequency_map]`, `smoother_window_x/_y`); tested as a library, not in a live Klipper | removes unmapped spread derate on `input_shaper: smooth_flatness`; unchanged on `auto` / stock shapers | scales `smooth_flatness`'s stretch term to the map residual (default +/-3%) and drives the usable-acceleration figures (§4.3.1) |
 | `lpv_workspace_scheduling` | **not built** | restores single-zero `smooth_flatness` to its tuned score (about ZV level); about +25% on the robust kernels, still below MZV | spread x0.15 (`LPV_RESIDUAL_SPREAD_FRACTION`); bounded by the kernel's own at-peak score |
 | `pin_rotor_ff` (rotor recoil cancellation) | **not built** | about +10% (motor stiffness x2.0, was x3.5) | Hard ceiling is removing the motor's compliance share: about 19% of Y compliance on a Monolith-class CoreXY, so at most about +11% frequency, +23% acceleration. Half of it is credited: in Kalico's simulator it lowered corner error at bed centre and with a softer belt, raised it with a stiffer belt and did not shorten settling. |
 | `mode_space_torque_ff` | **not built** | none (cross-coupling and ballbar figures only) | left as it was |
@@ -396,9 +396,21 @@ and labelled so in the output.
 
 **Anchor.** `smooth_mzv` at the frequency Kalico's calibrator fits it to on the axis PSD
 (`fit_smooth_mzv_freq_hz`: test frequencies 20-150 Hz in 0.2 Hz steps, Kalico's remaining-vibration
-score and selection), at PrintSim's **stock** recommended acceleration for the axis, on a bed whose
-belt frequency is not mapped. The anchor scores exactly the stock figure; every other figure is a
-ratio to it.
+score and selection), at PrintSim's true **stock auto** baseline acceleration for the axis
+(`stock_shaper` / `stock_max_accel_mm_s2`, kept distinct from the user's `selected_shaper` /
+`selected_max_accel_mm_s2`), on a bed whose belt frequency is not mapped. When `input_shaper` is
+set manually (e.g. `smooth_flatness` or `smooth_flatness_zvd`), the anchor replays the firmware's
+`auto` selection on the same PSD (`refit_axis_shapers(..., shaper_choice="auto")`) so selecting an
+inverse-model smoother or `foc_ff_source: internal` never shrinks or double-penalizes the
+usable-acceleration figures. The anchor scores exactly the stock auto figure; every other figure is
+a ratio to it.
+
+**Scenario ladder & plain-English guidance.** Each axis also reports `gain_ladder` (an apples-to-apples
+ordered ladder on the axis's own bed spread: `stock_baseline` -> `current_config` -> unlock steps
+such as `with_host_table` and/or `with_belt_freq_map` / `with_host_table_and_map`, each tagged
+`simulated, not hardware-verified`), `potential_accel_mm_s2` / `potential_gain` / `potential_unlocked`,
+and plain-English `limiting_reason` and `next_unlock` (naming FOC internal feedforward, unmapped bed
+spread, a strong second mode at the nozzle, fixed-window motor-accel overrun, or rounding/ringing limits).
 
 **Rule.** With $w$ the belt resonance (`shaper_{x,y}.effective_freq_hz`, rad/s), a kernel's usable
 acceleration is the highest at which it

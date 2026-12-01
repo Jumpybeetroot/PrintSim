@@ -374,6 +374,7 @@ class PrinterDiagnosis:
         ]
         usable = self.kalico_usable_accel or {}
         usable_parts = []
+        guidance_parts = []
         for key in ("x", "y"):
             ax = usable.get(key)
             if not ax:
@@ -382,12 +383,26 @@ class PrinterDiagnosis:
             flags = f", {'/'.join(ax['flags'])}" if ax.get("flags") else ""
             share = ax.get("second_mode_share")
             second = f", 2nd mode {100 * abs(share):.0f}% at {ax['second_mode_freq_hz']:.0f} Hz" if share else ""
+            stock_tag = f"{ax['stock_shaper']} {ax['stock_max_accel_mm_s2']:.0f}" if ax.get("stock_shaper") else f"{ax['stock_max_accel_mm_s2']:.0f}"
+            pot_val = ax.get("potential_accel_mm_s2")
+            pot_part = (
+                f", pot {pot_val:.0f} ({ax.get('potential_gain', 1.0):.2f}x)"
+                if (pot_val is not None and not ax.get("potential_unlocked", True))
+                else ""
+            )
             usable_parts.append(
-                f"{key.upper()} {ax['usable_accel_predicted_mm_s2']:.0f} / {ax['usable_accel_whole_chain_mm_s2']:.0f} / "
+                f"{key.upper()} ({stock_tag}): {ax['usable_accel_predicted_mm_s2']:.0f} / {ax['usable_accel_whole_chain_mm_s2']:.0f} / "
                 f"{ax['usable_accel_fine_detail_mm_s2']:.0f} -> {ax['usable_accel_expected_mm_s2']:.0f} "
-                f"({ax['gain_expected']:.2f}x, set by {ax['expected_set_by'].replace('_', ' ')}, window "
+                f"({ax['gain_expected']:.2f}x{pot_part}, set by {ax['expected_set_by'].replace('_', ' ')}, window "
                 f"{'-' if window is None else f'{window:.2f}'}{second}{flags})"
             )
+            lim_reason = ax.get("limiting_reason")
+            nxt = ax.get("next_unlock")
+            if lim_reason or nxt:
+                g = f"{key.upper()}: {lim_reason or ''}"
+                if nxt:
+                    g += f" | Next: {nxt}"
+                guidance_parts.append(g)
         if usable_parts:
             method = "path check" if any(
                 (usable.get(k) or {}).get("fine_detail_method") == "path_check" for k in ("x", "y")
@@ -396,6 +411,8 @@ class PrinterDiagnosis:
                 "- Kalico stretch comp, corner / whole chain / fine detail -> expected mm/s² (fine detail "
                 f"{method}; simulated, not hardware-verified): " + " | ".join(usable_parts)
             )
+            if guidance_parts:
+                lines.append("  - Stretch-comp limits / unlocks (sim): " + " ; ".join(guidance_parts))
         if self.virtual_print is not None:
             vp = self.virtual_print
             lines.append(
@@ -651,6 +668,24 @@ class PrinterComparison:
             pct_str = f"{pct:+.2f}%" if pct is not None else "n/a"
             lines.append(
                 f"| {label} | {unit} | {va:{fmt}} | {vb:{fmt}} | {d:+{fmt}} | {pct_str} |"
+            )
+        var_usable = self.variant.kalico_usable_accel or {}
+        ladder_bits = []
+        for key in ("x", "y"):
+            ax = var_usable.get(key)
+            if not ax:
+                continue
+            pot = ax.get("potential_accel_mm_s2")
+            pot_str = f" -> potential {pot:.0f}" if (pot is not None and not ax.get("potential_unlocked", True)) else ""
+            nxt = f" ({ax['next_unlock']})" if ax.get("next_unlock") and not ax.get("potential_unlocked", True) else ""
+            ladder_bits.append(
+                f"{key.upper()}: stock {ax['stock_max_accel_mm_s2']:.0f} -> expected {ax['usable_accel_expected_mm_s2']:.0f}{pot_str} mm/s²{nxt}"
+            )
+        if ladder_bits:
+            lines.append("")
+            lines.append(
+                f"Kalico stretch-comp gains ({self.label_b}; simulated, not hardware-verified): "
+                + " | ".join(ladder_bits)
             )
         return "\n".join(lines)
 

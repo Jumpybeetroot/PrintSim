@@ -568,5 +568,33 @@
       "4 M5x10_LP_SHCS added on the frame T-nuts (the Z-joint STEP draws these screws, the front-mount STEP only the T-nuts)",
       "frame extrusions from T-nut slot lines: y@+0"
     ]
-  }
+  },
+  "pulleys": [
+    {
+      "role": "drive",
+      "xyz_mm": [
+        32.5,
+        13.01,
+        -6.5
+      ],
+      "outer_r_mm": 6.1,
+      "pitch_r_mm": 6.366,
+      "contact": "toothed",
+      "plane": "lower",
+      "id": "drive_0"
+    },
+    {
+      "role": "idler",
+      "xyz_mm": [
+        36.76,
+        28.99,
+        -6.5
+      ],
+      "outer_r_mm": 6.53,
+      "pitch_r_mm": 6.906,
+      "contact": "smooth",
+      "plane": "lower",
+      "id": "idler_1"
+    }
+  ]
 }

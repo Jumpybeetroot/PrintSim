@@ -61,6 +61,10 @@ def test_wasm_dispatch_simulate_bom_solid_and_exports() -> None:
     sim = json.loads(sim_env["body_text"])
     assert sim["modal_fea"]["fundamental_freq_hz"] > 20.0
     assert sim["static_fea"]["toolhead_stiffness_x_n_per_mm"] > 1.0
+    kua_y = sim["kalico_usable_accel"]["y"]
+    assert kua_y["verification"] == "simulated, not hardware-verified"
+    assert kua_y["stock_shaper"] and kua_y["selected_shaper"]
+    assert kua_y["limiting_reason"] and len(kua_y["gain_ladder"]) >= 2
 
     bom_env = dispatch_api_request("POST", "/api/bom", json.dumps({"spec": spec}))
     assert bom_env["status"] == 200

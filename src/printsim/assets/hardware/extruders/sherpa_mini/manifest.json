@@ -1,0 +1,35 @@
+{
+  "asset_id": "sherpa_mini",
+  "category": "extruders",
+  "visual_glb": "visual.glb",
+  "has_superelement": false,
+  "visual_triangles": 4108,
+  "visual_bytes": 159228,
+  "name": "Annex Engineering Sherpa Mini + LDO-36STH20",
+  "printdb_id": "components/extruders/annex-sherpa-mini",
+  "motor_id": "components/motors/ldo-36sth20-1004ahg",
+  "mass_g": 115.0,
+  "gear_ratio": "50:10",
+  "ports": {
+    "extruder_base": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "stepper_rear_face": [
+      6.0,
+      28.0,
+      22.0
+    ],
+    "filament_inlet": [
+      0.0,
+      -1.0,
+      37.5
+    ],
+    "umbilical_tie": [
+      6.0,
+      33.0,
+      40.0
+    ]
+  }
+}

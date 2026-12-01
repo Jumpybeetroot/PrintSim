@@ -329,11 +329,21 @@ def compute_cad_corner_brace_stiffness(spec: PrinterSpec) -> tuple[float, float]
     ext_w_m = float(frame_prof.width_m)
     series = _select_profile_series(ext_w_m)
     asset_id = f"{kind}_{series}"
+    ps_spec = getattr(spec, "print_settings", None)
+    ps_br = (
+        ps_spec.resolve_for_part(asset_id, "frame_braces", "braces", "brace")
+        if ps_spec is not None and not ps_spec.is_default_noop
+        else None
+    )
+    extra_kw: dict[str, Any] = {}
+    if ps_br is not None:
+        extra_kw["print_settings"] = ps_br
     loaded = load_superelement(
         "frame_braces",
         asset_id,
         material_id="aluminum_6061_t6",
         chamber_temp_c=float(spec.frame.chamber_temp_c),
+        **extra_kw,
     )
     if loaded is None:
         return 0.0, 0.0
@@ -367,11 +377,21 @@ def _attach_cad_corner_braces(
     ext_w_m = float(frame_prof.width_m)
     series = _select_profile_series(ext_w_m)
     asset_id = f"{kind}_{series}"
+    ps_spec = getattr(spec, "print_settings", None)
+    ps_br = (
+        ps_spec.resolve_for_part(asset_id, "frame_braces", "braces", "brace")
+        if ps_spec is not None and not ps_spec.is_default_noop
+        else None
+    )
+    extra_kw: dict[str, Any] = {}
+    if ps_br is not None:
+        extra_kw["print_settings"] = ps_br
     loaded = load_superelement(
         "frame_braces",
         asset_id,
         material_id="aluminum_6061_t6",
         chamber_temp_c=float(spec.frame.chamber_temp_c),
+        **extra_kw,
     )
     if loaded is None:
         return [], 0.0, 0.0, {}

@@ -34,6 +34,7 @@ Voigt order is ``[xx, yy, zz, xy, yz, xz]`` with engineering shear strains, matc
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
@@ -190,16 +191,127 @@ def solid_wall_equivalent_fill(thickness_m: float, settings: PrintSettings) -> f
     return float((skin + (t - skin) * settings.infill_fraction) / t)
 
 
+VORON_DEFAULT_PRINT_SETTINGS = PrintSettings(
+    walls=4,
+    top_bottom_layers=5,
+    infill_fraction=0.40,
+    line_width_m=0.40e-3,
+    layer_height_m=0.20e-3,
+)
+
+
+def effective_section_ratios(
+    thickness_m: float,
+    settings: PrintSettings,
+    *,
+    bending_weight: float = 0.75,
+) -> tuple[float, float]:
+    """Return ``(k_rel, m_rel)`` relative to a 100% solid section of thickness ``thickness_m``.
+
+    Models a printed section as a sandwich of solid outer skins (blended wall + top/bottom skin
+    thickness, clamped to ``0.5 * thickness_m``) around a gyroid infill core governed by
+    :func:`infill_relative_modulus`. Strict SI inputs, pure NumPy/math (Pyodide-safe).
+    """
+    t = max(float(thickness_m), 1e-6)
+    t_skin = min(
+        0.5 * t,
+        0.5 * (float(settings.wall_thickness_m) + float(settings.top_bottom_thickness_m)),
+    )
+    t_skin = max(0.0, t_skin)
+    t_core = max(0.0, t - 2.0 * t_skin)
+
+    rho_c = float(np.clip(settings.infill_fraction, 0.0, 1.0))
+    r_c = infill_relative_modulus(rho_c)
+
+    m_rel = (2.0 * t_skin + rho_c * t_core) / t
+    k_axial = (2.0 * t_skin + r_c * t_core) / t
+    k_bend = 1.0 - (1.0 - r_c) * (t_core / t) ** 3
+    bw = float(np.clip(bending_weight, 0.0, 1.0))
+    k_rel = bw * k_bend + (1.0 - bw) * k_axial
+    return float(k_rel), float(m_rel)
+
+
+def print_settings_scale_factors(
+    target: PrintSettings,
+    reference: PrintSettings,
+    characteristic_thickness_m: float = 0.008,
+    *,
+    bending_weight: float = 0.75,
+) -> tuple[float, float]:
+    """Return ``(scale_k, scale_m)`` scaling from ``reference`` to ``target`` print settings.
+
+    Guaranteed to return exact ``(1.0, 1.0)`` when ``target == reference``.
+    """
+    if target == reference:
+        return 1.0, 1.0
+    k_t, m_t = effective_section_ratios(
+        characteristic_thickness_m, target, bending_weight=bending_weight
+    )
+    k_r, m_r = effective_section_ratios(
+        characteristic_thickness_m, reference, bending_weight=bending_weight
+    )
+    return float(k_t / max(k_r, 1e-12)), float(m_t / max(m_r, 1e-12))
+
+
+def print_settings_from_manifest(manifest: dict[str, Any] | None) -> PrintSettings:
+    """Extract reference :class:`PrintSettings` from a baked asset manifest, else Voron default."""
+    if not isinstance(manifest, dict):
+        return VORON_DEFAULT_PRINT_SETTINGS
+
+    raw = manifest.get("print_settings")
+    if not isinstance(raw, dict):
+        raw = manifest.get("print_structure")
+    if not isinstance(raw, dict):
+        return VORON_DEFAULT_PRINT_SETTINGS
+
+    walls = int(raw.get("walls", VORON_DEFAULT_PRINT_SETTINGS.walls))
+    top_bottom = int(
+        raw.get("top_bottom_layers", VORON_DEFAULT_PRINT_SETTINGS.top_bottom_layers)
+    )
+    if "infill_fraction" in raw and raw["infill_fraction"] is not None:
+        infill_frac = float(raw["infill_fraction"])
+    elif "infill_pct" in raw and raw["infill_pct"] is not None:
+        infill_frac = float(raw["infill_pct"]) / 100.0
+    else:
+        infill_frac = VORON_DEFAULT_PRINT_SETTINGS.infill_fraction
+
+    if "line_width_m" in raw and raw["line_width_m"] is not None:
+        line_w_m = float(raw["line_width_m"])
+    elif "line_width_mm" in raw and raw["line_width_mm"] is not None:
+        line_w_m = float(raw["line_width_mm"]) * 1e-3
+    else:
+        line_w_m = VORON_DEFAULT_PRINT_SETTINGS.line_width_m
+
+    if "layer_height_m" in raw and raw["layer_height_m"] is not None:
+        layer_h_m = float(raw["layer_height_m"])
+    elif "layer_height_mm" in raw and raw["layer_height_mm"] is not None:
+        layer_h_m = float(raw["layer_height_mm"]) * 1e-3
+    else:
+        layer_h_m = VORON_DEFAULT_PRINT_SETTINGS.layer_height_m
+
+    return PrintSettings(
+        walls=max(1, walls),
+        top_bottom_layers=max(1, top_bottom),
+        infill_fraction=float(np.clip(infill_frac, 0.0, 1.0)),
+        line_width_m=max(line_w_m, 1e-4),
+        layer_height_m=max(layer_h_m, 1e-5),
+    )
+
+
 __all__ = [
     "GIBSON_ASHBY_OPEN_CELL_COEFFICIENT",
     "GIBSON_ASHBY_OPEN_CELL_EXPONENT",
     "GYROID_INFILL_COEFFICIENT",
     "GYROID_INFILL_EXPONENT",
+    "VORON_DEFAULT_PRINT_SETTINGS",
     "PrintSettings",
+    "effective_section_ratios",
     "element_constitutive",
     "element_density",
     "infill_constitutive",
     "infill_relative_modulus",
+    "print_settings_from_manifest",
+    "print_settings_scale_factors",
     "rotate_voigt_stiffness",
     "skin_constitutive",
     "skin_fraction_from_surface",

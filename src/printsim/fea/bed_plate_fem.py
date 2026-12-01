@@ -39,6 +39,7 @@ CAL_BED_MOUNT_K_THERM_N_PER_M: dict[str, float] = {
     "captive_belleville_kinematic": 0.0,
     "dual_leaf_ti_kinematic": 0.0,
     "craz_kinematic_ge5c": 0.0,
+    "springs_3pt": 7_500.0,
     "springs_4pt": 9_000.0,
     "silicone_4pt": 32_000.0,
     "silicone_4pt_clamped": 850_000.0,
@@ -621,7 +622,7 @@ def _solve_plate_modes(
     if spec.architecture == "corexy" and spec.bed.z_drive == "leadscrew_single":
         mode_type = "cantilever_flap"
     elif (
-        spec.bed.mount_type in ("springs_4pt", "silicone_4pt")
+        spec.bed.mount_type in ("springs_3pt", "springs_4pt", "silicone_4pt")
         or float(np.min(np.abs(mode1_shape_z[anchor_ids]))) > 0.35
     ):
         mode_type = "mount_bounce"

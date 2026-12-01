@@ -878,5 +878,46 @@
     "flip_z": true,
     "flip_z_reason": "standard-shaft steppers in crazy-ivan layout: the motor is on top on one side and underneath on the other",
     "flip_z_source": "Monolith3D/Monolith_Gantry FAQ.md, 'What are long-shaft stepper motors?': for 6 mm belts regular steppers work in crazy ivan mode (up on one side, down on the other); stator position in Printed_V2_6mm_1_FT.step"
-  }
+  },
+  "pulleys": [
+    {
+      "role": "drive",
+      "xyz_mm": [
+        -32.49,
+        -6.99,
+        -9.15
+      ],
+      "outer_r_mm": 6.1,
+      "pitch_r_mm": 6.366,
+      "contact": "toothed",
+      "plane": "lower",
+      "id": "drive_0"
+    },
+    {
+      "role": "idler",
+      "xyz_mm": [
+        -32.52,
+        -27.77,
+        9.15
+      ],
+      "outer_r_mm": 6.1,
+      "pitch_r_mm": 6.366,
+      "contact": "toothed",
+      "plane": "upper",
+      "id": "idler_1"
+    },
+    {
+      "role": "idler",
+      "xyz_mm": [
+        -46.5,
+        -14.55,
+        -4.99
+      ],
+      "outer_r_mm": 6.5,
+      "pitch_r_mm": 6.876,
+      "contact": "smooth",
+      "plane": "lower",
+      "id": "idler_2"
+    }
+  ]
 }

@@ -36,6 +36,40 @@
   border-radius: var(--radius);
 }
 
+.headline-kpi-grid .kpi-box.kpi-better {
+  border-color: rgb(var(--green-rgb) / 0.45);
+}
+
+.headline-kpi-grid .kpi-box.kpi-worse {
+  border-color: rgb(var(--red-rgb) / 0.45);
+}
+
+.kpi-cost-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.kpi-link-btn {
+  margin-top: 2px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--accent-text);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.kpi-link-btn:hover {
+  color: var(--accent);
+}
+
 .headline-kpi-grid .kpi-label {
   font-size: var(--fs-xs);
 }
@@ -381,6 +415,18 @@
 .beta-stack-btn:hover {
   filter: brightness(1.12);
   border-color: var(--purple-text);
+}
+
+.beta-stack-btn.active {
+  background: rgb(var(--green-rgb) / 0.16);
+  border-color: rgb(var(--green-rgb) / 0.45);
+  color: var(--green-text);
+}
+
+.beta-stack-btn.active:hover {
+  filter: none;
+  background: rgb(var(--green-rgb) / 0.22);
+  border-color: var(--green);
 }
 
 .beta-stack-btn.disable {
@@ -2190,4 +2236,172 @@
   .brand-subtitle {
     display: none;
   }
+}
+
+/* Mechanical Issues / Fault Simulator */
+.issues-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.issues-toolbar-note {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.issues-reset-btn {
+  flex-shrink: 0;
+  font-size: var(--fs-xs);
+  padding: 4px 8px;
+}
+
+.issues-active-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.issues-active-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+
+.issues-active-text {
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  line-height: 1.35;
+}
+
+/* Printed Parts & Slicer Settings / FEA Recommender */
+.print-overrides-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.print-settings-note {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  line-height: 1.35;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--inset);
+}
+
+.print-rec-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.print-rec-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.print-rec-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.print-rec-action-btn {
+  flex: 1 1 120px;
+  font-size: var(--fs-xs);
+  padding: 4px 8px;
+}
+
+.print-rec-mini-btn {
+  flex-shrink: 0;
+  font-size: var(--fs-xs);
+  padding: 2px 8px;
+}
+
+.print-rec-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.print-rec-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+.print-rec-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.print-rec-part-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
+.print-rec-part-name {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.print-rec-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.print-rec-settings-diff {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.print-rec-arrow {
+  color: var(--muted);
+}
+
+.print-rec-metrics {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.print-rec-rationale {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  line-height: 1.35;
 }

@@ -106,5 +106,20 @@
       "num_elements": 1967
     }
   ],
-  "source_hash": "37737f68dd215942c5b2570b607e3f724d36294ce612975550a63523d1f3fa33"
+  "source_hash": "37737f68dd215942c5b2570b607e3f724d36294ce612975550a63523d1f3fa33",
+  "pulleys": [
+    {
+      "role": "idler",
+      "xyz_mm": [
+        19.0,
+        24.75,
+        -5.04
+      ],
+      "outer_r_mm": 6.5,
+      "pitch_r_mm": 6.876,
+      "contact": "smooth",
+      "plane": "lower",
+      "id": "idler_0"
+    }
+  ]
 }

@@ -16,6 +16,7 @@ import {
   cloneCachedCadGlb,
 } from "./cadGlbCache";
 import { sensitivityColorInto, stressColorInto } from "./colormaps";
+import { ModalContinuousBeam, createContinuousBeamGeometry } from "./continuousBeams";
 import { InspectedPartInfo, orientBeamMesh, toThree } from "./geometryHelpers";
 import { classifyPartGroup, getLensScore } from "./partClassifier";
 import {
@@ -36,10 +37,73 @@ export interface ModalCadGantryItem {
   wrapper: THREE.Group;
   anchorNodeId: string;
   baseRotY: number;
+  /** Optional world-space offset from basePos[anchorNodeId] to the wrapper's rotation pivot (e.g. MGN ball raceway). */
+  pivotOffset?: THREE.Vector3;
   port1NodeId?: string;
   /** Rest port0->port1 vector expressed in wrapper-local Three.js space */
   baseSpanWrapper?: THREE.Vector3;
   elasticMeshes?: ModalCadGantryElasticMesh[];
+}
+
+/**
+ * Compute the world-space MGN ball-raceway center for the left or right CoreXY Y-carriage,
+ * shifted along the Y-rail to match the active CAD XY-joint's carriage mounting datum (port0_mm[1]).
+ */
+function computeCoreXyYCarriagePivotPos(
+  sim: SimulationResponse,
+  basePos: Record<string, THREE.Vector3>,
+  isLeft: boolean,
+  hasCadXyJoint: boolean
+): THREE.Vector3 | null {
+  const geom = sim.geometry;
+  const railNodeId = isLeft ? "y_rail_car_l" : "y_rail_car_r";
+  const carNodeId = isLeft ? "y_car_l" : "y_car_r";
+  const railSeatBase = basePos[railNodeId] ?? basePos[carNodeId];
+  if (!railSeatBase) return null;
+
+  const yRailMember = geom.members.find((m) => m.id === (isLeft ? "y_rail_l_f" : "y_rail_r_f"));
+  const beamHalfCadX = 0.5 * Math.max((yRailMember?.width_mm ?? 20) * SCALE, 0.06);
+  const beamHalfCadZ = 0.5 * Math.max((yRailMember?.height_mm ?? 20) * SCALE, 0.06);
+
+  const lr = geom.linear_rails;
+  const yRailMount: YRailMountType = lr?.y_rail_mount ?? sim.spec.gantry.y_rail_mount ?? "top";
+  const yRailProf = lr?.y_rail_profile ?? sim.spec.gantry.y_rail_profile ?? "mgn9_rail";
+  const isMgn9 = yRailProf.includes("mgn9");
+  const isMgn15 = yRailProf.includes("mgn15");
+  const isHgh15 = yRailProf.includes("hgh15");
+  const yRailH = Math.max(
+    (lr?.y_rail_height_mm ?? (isMgn9 ? 6.5 : isMgn15 ? 10.0 : 8.0)) * SCALE,
+    0.055
+  );
+  const carH = (isHgh15 ? 28 : isMgn15 ? 16 : isMgn9 ? 10 : 13) * SCALE;
+  const yCarVis = geom.carriage_visuals?.y ?? null;
+  const originOff = yCarVis ? carH - yCarVis.port1_z_mm * SCALE : yRailH * 0.5 + carH * 0.42;
+
+  let normVec: THREE.Vector3;
+  let faceHalf: number;
+  if (yRailMount === "bottom") {
+    normVec = new THREE.Vector3(0, -1, 0);
+    faceHalf = beamHalfCadZ;
+  } else if (yRailMount === "inner") {
+    normVec = new THREE.Vector3(isLeft ? 1 : -1, 0, 0);
+    faceHalf = beamHalfCadX;
+  } else {
+    normVec = new THREE.Vector3(0, 1, 0);
+    faceHalf = beamHalfCadZ;
+  }
+
+  const xyStation = hasCadXyJoint
+    ? geom.gantry_brackets?.cad_assets?.[isLeft ? "xy_left" : "xy_right"]
+    : undefined;
+  const yAlongRailThree =
+    xyStation?.port0_mm && Number.isFinite(xyStation.port0_mm[1])
+      ? -xyStation.port0_mm[1] * SCALE
+      : 0;
+
+  return railSeatBase
+    .clone()
+    .addScaledVector(normVec, faceHalf + originOff)
+    .add(new THREE.Vector3(0, 0, yAlongRailThree));
 }
 
 export interface BuildCadGantryStationsParams {
@@ -198,7 +262,8 @@ export function buildCadGantryStationMeshes({
     rotY = 0,
     port1NodeId?: string,
     sensMemberId?: string,
-    cadOriginNodeId?: string
+    cadOriginNodeId?: string,
+    pivotWorldPos?: THREE.Vector3
   ): boolean => {
     const baseAnchor = basePos[anchorNodeId];
     if (!baseAnchor) return false;
@@ -344,21 +409,36 @@ export function buildCadGantryStationMeshes({
     });
     cadObj.scale.setScalar(CAD_M_TO_THREE);
     cadObj.rotation.x = -Math.PI * 0.5;
-    // Station GLBs are baked about a frame datum (e.g. Y-extrusion axis). When the FEA anchor node
-    // sits elsewhere (inner-rail carriage on its raceway), shift the mesh back onto that datum.
+    // Station GLBs are baked about a frame datum (e.g. Y-extrusion axis). When the FEA anchor or
+    // rotation pivot sits elsewhere (MGN ball raceway), shift the mesh back onto that CAD datum.
     const cadOriginBase = cadOriginNodeId ? basePos[cadOriginNodeId] : undefined;
+    const pivotBase = pivotWorldPos ?? baseAnchor;
     if (cadOriginBase) {
       cadObj.position
         .copy(cadOriginBase)
-        .sub(baseAnchor)
+        .sub(pivotBase)
         .applyAxisAngle(new THREE.Vector3(0, 1, 0), -rotY);
+    } else if (pivotWorldPos) {
+      cadObj.position
+        .copy(baseAnchor)
+        .sub(pivotBase)
+        .applyAxisAngle(new THREE.Vector3(0, 1, 0), -rotY);
+    }
+    // Voron Trident bed-arm GLBs have their 2020 extrusion mounting pad (port1_mm.z = 13..16 mm)
+    // above their local Z=0 origin; align port1_mm.z flush onto the top of the 2020 bed extrusion (+10 mm).
+    if (stationKey.startsWith("trident_bed_arm") && hit.asset.port1_mm) {
+      const padZMm = hit.asset.port1_mm[2];
+      if (Number.isFinite(padZMm)) {
+        cadObj.position.y -= (padZMm - 10.0) * SCALE;
+      }
     }
 
     const wrapper = new THREE.Group();
-    const placedPos =
+    const anchorDelta =
       viewMode === "fea_stress" && deformedPos?.[anchorNodeId]
-        ? deformedPos[anchorNodeId]
-        : baseAnchor;
+        ? deformedPos[anchorNodeId].clone().sub(baseAnchor)
+        : new THREE.Vector3();
+    const placedPos = pivotBase.clone().add(anchorDelta);
     wrapper.position.copy(placedPos);
     if (rotY !== 0) wrapper.rotation.y = rotY;
     wrapper.add(cadObj);
@@ -380,7 +460,7 @@ export function buildCadGantryStationMeshes({
         new THREE.Vector3(0, 1, 0),
         -rotY
       );
-      baseSpanWrapper = basePos[port1NodeId].clone().sub(baseAnchor).applyQuaternion(invBaseRotQ);
+      baseSpanWrapper = basePos[port1NodeId].clone().sub(pivotBase).applyQuaternion(invBaseRotQ);
 
       // Determine wrapper-local blend origin (p0) and axis (p1 - p0) for s in [0, 1]
       const p0Blend = new THREE.Vector3(0, 0, 0);
@@ -469,6 +549,7 @@ export function buildCadGantryStationMeshes({
         wrapper,
         anchorNodeId,
         baseRotY: rotY,
+        pivotOffset: pivotWorldPos ? pivotBase.clone().sub(baseAnchor) : undefined,
         port1NodeId: hasTwoPortSpan ? port1NodeId : undefined,
         baseSpanWrapper,
         elasticMeshes,
@@ -578,6 +659,8 @@ export function buildCadGantryStationMeshes({
       ? `${gantryKitLabel} — Left XY-Joint`
       : `${gantryKitLabel} — Right XY-Joint`;
     const railNodeId = isLeft ? "y_rail_car_l" : "y_rail_car_r";
+    const xyPivotPos =
+      computeCoreXyYCarriagePivotPos(sim, basePos, isLeft, true) ?? undefined;
     const placed = placeGantryCadStation(
       stationKey,
       n.id,
@@ -586,7 +669,8 @@ export function buildCadGantryStationMeshes({
       0,
       basePos[port1Id] ? port1Id : undefined,
       sensId,
-      basePos[railNodeId] ? railNodeId : undefined
+      basePos[railNodeId] ? railNodeId : undefined,
+      xyPivotPos
     );
     if (placed) {
       replacedXyNodeIds.add(n.id);
@@ -702,7 +786,11 @@ export function buildCadGantryStationMeshes({
   }
 
   // 4. Voron Trident Leadscrew Triple-Z CAD hardware (bottom Z motor mounts & bed support arms)
-  if (geom.architecture === "corexy" && activeBedZDrive === "leadscrew_triple") {
+  if (
+    geom.architecture === "corexy" &&
+    activeBedZDrive === "leadscrew_triple" &&
+    geom.bed_subframe_style !== "ratrig_vcore_3pt"
+  ) {
     const tridentMotorMounts: Array<{
       stationKey: string;
       nodeIds: string[];
@@ -822,10 +910,25 @@ export function buildCadGantryStationMeshes({
   return { replacedMountNodeIds, replacedXyNodeIds, replacedZDriveIds, modalItems };
 }
 
+export interface ModalHardwareSpanItem {
+  obj: THREE.Object3D;
+  startNodeId: string;
+  endNodeId: string;
+  midNodeId?: string;
+  /** World-space offset from the line between startNodeId and endNodeId (e.g. rail mounted on beam face) */
+  offset: THREE.Vector3;
+  /** True for Y-axis cylinder/bar meshes oriented via orientBeamMesh; false for CAD GLB / custom-oriented bars */
+  orientAsBeam: boolean;
+  baseQuat?: THREE.Quaternion;
+  baseDir?: THREE.Vector3;
+}
+
 export interface BuildAssemblyHardwareParams {
   group: THREE.Group;
   sim: SimulationResponse;
   basePos: Record<string, THREE.Vector3>;
+  deformedPos?: Record<string, THREE.Vector3>;
+  viewMode?: "assembly" | "fea_stress" | "modal" | "sensitivity";
   cx: number;
   cy: number;
   toolheadPunchIn: boolean;
@@ -840,17 +943,41 @@ export interface BuildAssemblyHardwareParams {
     NonNullable<SimulationResponse["sensitivity"]>["member_sensitivities"][string]
   >;
   tagInspectable: (mesh: THREE.Mesh, info: InspectedPartInfo) => void;
+  getModalNodeScalar?: (nodeId: string) => number;
+  globalNodalStress?: Record<string, number>;
+  partFields?: Record<string, IntraPartField>;
+}
+
+export interface ModalLeadscrewItem {
+  mesh: THREE.Mesh;
+  motorNodeId: string;
+  nutNodeId: string;
+  /** Offset of motor shaft exit from basePos[motorNodeId] in Three.js units */
+  motorOffset: THREE.Vector3;
+  /** Offset of Z-arm nut bore from basePos[nutNodeId] in Three.js units */
+  nutOffset: THREE.Vector3;
+  /** Total physical leadscrew length in Three.js units */
+  length: number;
+}
+
+export interface BuildAssemblyHardwareResult {
+  modalItems: ModalCadGantryItem[];
+  modalSpanItems: ModalHardwareSpanItem[];
+  modalContinuousBeams: ModalContinuousBeam[];
+  modalLeadscrewItems: ModalLeadscrewItem[];
 }
 
 /**
- * Assembly-mode procedural hardware: NEMA17 stepper motors, gantry brackets,
- * X/Y/Z linear rails, Z leadscrews/ballscrews/belts/motors, and 3D structural panels
- * (including CoreXY enclosures, open-door CNC portal frame, and header/skirt plates).
+ * Mode-aware simulated hardware: CAD gantry stations, procedural fallback NEMA17 stepper motors
+ * & XY-joints, X/Y/Z linear rails & carriages, Z leadscrews/ballscrews/belts/motors, and
+ * (in Assembly view) 3D structural enclosure panels, Trident Backbone, and CNC portal/halo plates.
  */
 export function buildAssemblyHardwareMeshes({
   group,
   sim,
   basePos,
+  deformedPos,
+  viewMode = "assembly",
   cx,
   cy,
   toolheadPunchIn,
@@ -859,13 +986,292 @@ export function buildAssemblyHardwareMeshes({
   stiffenById,
   memberSensMap,
   tagInspectable,
-}: BuildAssemblyHardwareParams): void {
+  getModalNodeScalar,
+  globalNodalStress,
+  partFields,
+}: BuildAssemblyHardwareParams): BuildAssemblyHardwareResult {
   const geom = sim.geometry;
+  const isHeatMode = viewMode !== "assembly";
+  const modalItems: ModalCadGantryItem[] = [];
+  const modalSpanItems: ModalHardwareSpanItem[] = [];
+  const modalContinuousBeams: ModalContinuousBeam[] = [];
+  const modalLeadscrewItems: ModalLeadscrewItem[] = [];
+
   // Every mesh goes into a display layer, or the Display menu's layer buttons cannot hide it.
   const addToLayer = <T extends THREE.Object3D>(obj: T, layer: HardwareVisLayer): T => {
     obj.userData.visLayer = layer;
     group.add(obj);
     return obj;
+  };
+
+  const baseEntries = Object.entries(basePos);
+  const findNearestNode = (pt: THREE.Vector3): string | null => {
+    let bestId: string | null = null;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < baseEntries.length; i++) {
+      const [id, p] = baseEntries[i];
+      const d2 = p.distanceToSquared(pt);
+      if (d2 < bestDistSq) {
+        bestDistSq = d2;
+        bestId = id;
+      }
+    }
+    return bestId;
+  };
+
+  const deltaForNode = (nid: string | null): THREE.Vector3 => {
+    if (viewMode === "fea_stress" && nid && deformedPos?.[nid] && basePos[nid]) {
+      return deformedPos[nid].clone().sub(basePos[nid]);
+    }
+    return new THREE.Vector3(0, 0, 0);
+  };
+
+  const getNodeHeatScalar = (nid: string | null): number => {
+    if (!nid) return 0;
+    if (viewMode === "modal" && getModalNodeScalar) {
+      return Math.min(1, Math.max(0, getModalNodeScalar(nid)));
+    }
+    if (viewMode === "fea_stress") {
+      return Math.min(1, Math.max(0, globalNodalStress?.[nid] ?? 0));
+    }
+    return 0.25;
+  };
+
+  const getHeatColorProps = (
+    scalar: number
+  ): { color: THREE.Color; emissive: THREE.Color; emissiveIntensity: number } => {
+    const color = new THREE.Color();
+    const emissive = new THREE.Color(0x000000);
+    let emissiveIntensity = 0;
+    if (viewMode === "sensitivity") {
+      color.setHex(0x64748b);
+    } else {
+      const s = Math.min(1, Math.max(0, scalar));
+      stressColorInto(s, color);
+      if (s > 0.35) {
+        emissive.copy(color);
+        emissiveIntensity = (s - 0.25) * 0.34;
+      }
+    }
+    return { color, emissive, emissiveIntensity };
+  };
+
+  const makeModeMaterial = (
+    scalar: number,
+    fallbackMat: THREE.MeshStandardMaterial,
+    opacity = 1.0
+  ): THREE.MeshStandardMaterial => {
+    if (!isHeatMode) return fallbackMat;
+    const { color, emissive, emissiveIntensity } = getHeatColorProps(scalar);
+    const effOpacity = viewMode === "sensitivity" ? Math.min(opacity, 0.72) : opacity;
+    return new THREE.MeshStandardMaterial({
+      color,
+      emissive,
+      emissiveIntensity,
+      metalness: 0.32,
+      roughness: 0.42,
+      transparent: effOpacity < 1,
+      opacity: effOpacity,
+    });
+  };
+
+  const addAnchoredHardware = (
+    obj: THREE.Object3D,
+    layer: HardwareVisLayer,
+    anchorNodeId: string | null,
+    baseWorldPos: THREE.Vector3,
+    pivotAtObject = false
+  ) => {
+    if (viewMode === "modal" && anchorNodeId && basePos[anchorNodeId]) {
+      const wrapper = new THREE.Group();
+      if (pivotAtObject) {
+        wrapper.position.copy(baseWorldPos);
+        obj.position.set(0, 0, 0);
+        wrapper.add(obj);
+        addToLayer(wrapper, layer);
+        modalItems.push({
+          wrapper,
+          anchorNodeId,
+          baseRotY: 0,
+          pivotOffset: baseWorldPos.clone().sub(basePos[anchorNodeId]),
+        });
+      } else {
+        wrapper.position.copy(basePos[anchorNodeId]);
+        obj.position.copy(baseWorldPos).sub(basePos[anchorNodeId]);
+        wrapper.add(obj);
+        addToLayer(wrapper, layer);
+        modalItems.push({ wrapper, anchorNodeId, baseRotY: 0 });
+      }
+      return;
+    }
+    if (viewMode === "fea_stress" && anchorNodeId) {
+      obj.position.copy(baseWorldPos).add(deltaForNode(anchorNodeId));
+    } else {
+      obj.position.copy(baseWorldPos);
+    }
+    addToLayer(obj, layer);
+  };
+
+  const addSpanHardware = (
+    obj: THREE.Object3D,
+    layer: HardwareVisLayer,
+    startNodeId: string | null,
+    endNodeId: string | null,
+    midNodeId: string | null,
+    p0World: THREE.Vector3,
+    p1World: THREE.Vector3,
+    orientAsBeam: boolean
+  ) => {
+    if (viewMode === "fea_stress" && startNodeId && endNodeId) {
+      const d0 = deltaForNode(startNodeId);
+      const d1 = deltaForNode(endNodeId);
+      const q0 = p0World.clone().add(d0);
+      const q1 = p1World.clone().add(d1);
+      if (midNodeId) {
+        const dMid = deltaForNode(midNodeId);
+        const avgEnd = d0.clone().add(d1).multiplyScalar(0.5);
+        const midSag = dMid.sub(avgEnd).multiplyScalar(0.5);
+        q0.add(midSag);
+        q1.add(midSag);
+      }
+      if (orientAsBeam && obj instanceof THREE.Mesh) {
+        orientBeamMesh(obj, q0, q1);
+      } else {
+        const baseMid = p0World.clone().add(p1World).multiplyScalar(0.5);
+        const defMid = q0.clone().add(q1).multiplyScalar(0.5);
+        obj.position.add(defMid.sub(baseMid));
+        const baseDir = p1World.clone().sub(p0World);
+        const defDir = q1.clone().sub(q0);
+        if (baseDir.lengthSq() > 1e-10 && defDir.lengthSq() > 1e-10) {
+          baseDir.normalize();
+          defDir.normalize();
+          const qDelta = new THREE.Quaternion().setFromUnitVectors(baseDir, defDir);
+          obj.quaternion.premultiply(qDelta);
+        }
+      }
+      addToLayer(obj, layer);
+      return;
+    }
+    addToLayer(obj, layer);
+    if (viewMode === "modal" && startNodeId && endNodeId && basePos[startNodeId] && basePos[endNodeId]) {
+      const baseMid = basePos[startNodeId].clone().add(basePos[endNodeId]).multiplyScalar(0.5);
+      const worldMid = p0World.clone().add(p1World).multiplyScalar(0.5);
+      const offset = worldMid.sub(baseMid);
+      const baseDir = p1World.clone().sub(p0World);
+      if (baseDir.lengthSq() > 1e-10) baseDir.normalize();
+      else baseDir.set(0, 1, 0);
+      obj.frustumCulled = false;
+      modalSpanItems.push({
+        obj,
+        startNodeId,
+        endNodeId,
+        midNodeId: midNodeId ?? undefined,
+        offset,
+        orientAsBeam,
+        baseQuat: orientAsBeam ? undefined : obj.quaternion.clone(),
+        baseDir: orientAsBeam ? undefined : baseDir,
+      });
+    }
+  };
+
+  /**
+   * Render a linear rail in FEA / Modal / Sensitivity as a spline-following continuous beam
+   * bolted flush onto its host extrusion's FEA node chain (so it bends identically to the beam
+   * and never detaches from the extrusion or carriages).
+   */
+  const addBendingRail = (
+    nodeIds: string[],
+    faceOffset: THREE.Vector3,
+    beamWidth: number,
+    beamHeight: number,
+    layer: HardwareVisLayer,
+    inspectInfo: InspectedPartInfo,
+    opacity = 1.0
+  ) => {
+    const validIds = nodeIds.filter((id) => Boolean(basePos[id]));
+    if (validIds.length < 2) return;
+    const useVCol = viewMode === "fea_stress" || viewMode === "modal";
+    const controlPts = validIds.map((nid) =>
+      (viewMode === "fea_stress" && deformedPos?.[nid] ? deformedPos[nid] : basePos[nid])
+        .clone()
+        .add(faceOffset)
+    );
+    const controlValues = validIds.map((nid) => getNodeHeatScalar(nid));
+    const undeformedAxis = basePos[validIds[validIds.length - 1]]
+      .clone()
+      .sub(basePos[validIds[0]]);
+    if (undeformedAxis.lengthSq() > 1e-10) undeformedAxis.normalize();
+    else undeformedAxis.set(1, 0, 0);
+    const segmentsPerSpan = validIds.length >= 3 ? 8 : 6;
+    const geo = createContinuousBeamGeometry(
+      controlPts,
+      controlValues,
+      beamWidth,
+      beamHeight,
+      segmentsPerSpan,
+      useVCol,
+      undeformedAxis,
+      false,
+      false
+    );
+    const effOpacity = viewMode === "sensitivity" ? Math.min(opacity, 0.72) : opacity;
+    const mat = new THREE.MeshStandardMaterial({
+      color: useVCol ? new THREE.Color(0xffffff) : new THREE.Color(0x64748b),
+      vertexColors: useVCol,
+      metalness: 0.35,
+      roughness: 0.35,
+      transparent: effOpacity < 1,
+      opacity: effOpacity,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    tagInspectable(mesh, inspectInfo);
+    if (viewMode === "modal") {
+      mesh.frustumCulled = false;
+      modalContinuousBeams.push({
+        geometry: geo,
+        nodeIds: validIds,
+        controlPts,
+        controlValues,
+        width: beamWidth,
+        height: beamHeight,
+        segmentsPerSpan,
+        undeformedAxis,
+        fixedStart: false,
+        fixedEnd: false,
+        nodeOffset: faceOffset.clone(),
+      });
+    }
+    addToLayer(mesh, layer);
+  };
+
+  /** Collect ordered vertical column FEA node IDs along (x, z) between yMin and yMax. */
+  const collectVerticalColumnChain = (
+    x: number,
+    z: number,
+    yMin: number,
+    yMax: number,
+    startId: string | null,
+    endId: string | null
+  ): string[] => {
+    const colIds = new Set<string>();
+    if (startId && basePos[startId]) colIds.add(startId);
+    if (endId && basePos[endId]) colIds.add(endId);
+    for (const m of geom.members) {
+      const a = basePos[m.start_id];
+      const b = basePos[m.end_id];
+      if (!a || !b) continue;
+      if (Math.abs(b.y - a.y) < 0.05) continue;
+      if (
+        Math.abs(a.x - x) < 0.025 &&
+        Math.abs(a.z - z) < 0.025 &&
+        Math.abs(b.x - x) < 0.025 &&
+        Math.abs(b.z - z) < 0.025
+      ) {
+        if (a.y >= yMin - 0.02 && a.y <= yMax + 0.02) colIds.add(m.start_id);
+        if (b.y >= yMin - 0.02 && b.y <= yMax + 0.02) colIds.add(m.end_id);
+      }
+    }
+    return Array.from(colIds).sort((a, b) => basePos[a].y - basePos[b].y);
   };
       const bracketInfo = geom.gantry_brackets;
       const bracketColor = new THREE.Color(bracketInfo?.color_hex ?? "#94a3b8");
@@ -881,14 +1287,21 @@ export function buildAssemblyHardwareMeshes({
         group,
         sim,
         basePos,
-        viewMode: "assembly",
+        deformedPos,
+        viewMode,
         feaLoadCase,
         toolheadPunchIn,
         adjointLens,
         stiffenById,
         memberSensMap,
         tagInspectable,
+        getModalNodeScalar,
+        globalNodalStress,
+        partFields,
       });
+      if (cadResult.modalItems.length > 0) {
+        modalItems.push(...cadResult.modalItems);
+      }
       const cadReplacedMountNodeIds = cadResult.replacedMountNodeIds;
       const cadReplacedXyNodeIds = cadResult.replacedXyNodeIds;
       const cadReplacedZDriveIds = cadResult.replacedZDriveIds;
@@ -931,38 +1344,98 @@ export function buildAssemblyHardwareMeshes({
             })
           : null;
 
+        // When procedural CoreXY mounts are active, align each corner motor/pulley directly to
+        // its exact belt_paths corner pulley (x, y, z, radius) so belts wrap flush with zero gap.
+        const proceduralCornerPulleyByNode = new Map<
+          string,
+          { x: number; z: number; yMm: number; rMm: number }
+        >();
+        if (geom.architecture === "corexy" && geom.belt_paths && geom.belt_paths.chains.length > 0) {
+          const stationToNodes: Record<string, string[]> = {
+            fl: ["g_fl", "gantry_fl"],
+            fr: ["g_fr", "gantry_fr"],
+            rl: ["g_rl", "gantry_rl"],
+            rr: ["g_rr", "gantry_rr"],
+          };
+          for (const ch of geom.belt_paths.chains) {
+            for (const pul of ch.pulleys) {
+              if (pul.role !== "drive" && pul.role !== "corner_idler") continue;
+              const nodeIds = stationToNodes[pul.station];
+              if (!nodeIds) continue;
+              for (const nid of nodeIds) {
+                if (pul.role === "drive" || !proceduralCornerPulleyByNode.has(nid)) {
+                  proceduralCornerPulleyByNode.set(nid, {
+                    x: (pul.center_mm[0] - cx) * SCALE,
+                    z: -(pul.center_mm[1] - cy) * SCALE,
+                    yMm: ch.z_mm,
+                    rMm: pul.radius_mm,
+                  });
+                }
+              }
+            }
+          }
+        }
+
         for (const n of proceduralMountNodes) {
           const p = basePos[n.id];
-          const inwardX = Math.abs(p.x) > 0.2 ? -Math.sign(p.x) * 0.16 : 0;
-          const inwardZ = Math.abs(p.z) > 0.2 ? -Math.sign(p.z) * 0.16 : 0;
+          const matchedCorner = proceduralCornerPulleyByNode.get(n.id);
+          const inwardX = matchedCorner
+            ? matchedCorner.x - p.x
+            : Math.abs(p.x) > 0.2
+              ? -Math.sign(p.x) * 0.16
+              : 0;
+          const inwardZ = matchedCorner
+            ? matchedCorner.z - p.z
+            : Math.abs(p.z) > 0.2
+              ? -Math.sign(p.z) * 0.16
+              : 0;
+          const nodeScalar = getNodeHeatScalar(n.id);
+          const motorOpacity = toolheadPunchIn ? 0.18 : 1.0;
+          const mBodyMat = makeModeMaterial(nodeScalar, motorBodyMat, motorOpacity);
+          const mPlateMat = makeModeMaterial(nodeScalar, bracketMat, motorOpacity);
+          const mCapMat = makeModeMaterial(nodeScalar, motorCapMat, motorOpacity);
+          const mPulleyMat = makeModeMaterial(nodeScalar, pulleyMat, motorOpacity);
 
           const motorGroup = new THREE.Group();
-          motorGroup.position.set(p.x + inwardX, p.y, p.z + inwardZ);
 
-          const bodyMesh = new THREE.Mesh(motorBodyGeo, motorBodyMat);
+          const bodyMesh = new THREE.Mesh(motorBodyGeo, mBodyMat);
           bodyMesh.position.y = -0.19;
           motorGroup.add(bodyMesh);
 
           // Tinted motor mount bracket plate bridging the stepper & corner extrusion
-          const plateMesh = new THREE.Mesh(mountPlateGeo, bracketMat);
+          const plateMesh = new THREE.Mesh(mountPlateGeo, mPlateMat);
           plateMesh.position.set(-inwardX * 0.35, 0.035, -inwardZ * 0.35);
           motorGroup.add(plateMesh);
 
-          const capMesh = new THREE.Mesh(motorCapGeo, motorCapMat);
+          const capMesh = new THREE.Mesh(motorCapGeo, mCapMat);
           capMesh.position.y = 0.02;
           motorGroup.add(capMesh);
 
-          const pulleyMesh = new THREE.Mesh(pulleyGeo, pulleyMat);
-          pulleyMesh.position.y = 0.13;
+          const pulleyMesh = new THREE.Mesh(pulleyGeo, mPulleyMat);
+          if (matchedCorner) {
+            const rScale = Math.max(matchedCorner.rMm * 0.92 * SCALE, 0.04) / 0.085;
+            pulleyMesh.scale.set(rScale, 1.0, rScale);
+            pulleyMesh.position.y = matchedCorner.yMm * SCALE - p.y;
+          } else {
+            pulleyMesh.position.y = 0.13;
+          }
           motorGroup.add(pulleyMesh);
 
           if (bearingCapGeo && bearingCapMat) {
-            const topBearing = new THREE.Mesh(bearingCapGeo, bearingCapMat);
-            topBearing.position.y = 0.22;
+            const topBearing = new THREE.Mesh(
+              bearingCapGeo,
+              makeModeMaterial(nodeScalar, bearingCapMat, motorOpacity)
+            );
+            topBearing.position.y = matchedCorner ? pulleyMesh.position.y + 0.095 : 0.22;
             motorGroup.add(topBearing);
           }
 
-          addToLayer(motorGroup, "gantry");
+          addAnchoredHardware(
+            motorGroup,
+            "gantry",
+            n.id,
+            new THREE.Vector3(p.x + inwardX, p.y, p.z + inwardZ)
+          );
         }
       }
 
@@ -980,8 +1453,10 @@ export function buildAssemblyHardwareMeshes({
           const sensId = isLeft ? "xy_joint_l" : "xy_joint_r";
           const sensEntry = memberSensMap?.[sensId];
           const seMetric = seMetricsMap?.[sensId];
-          const jointMesh = new THREE.Mesh(xyJointGeo, bracketMat);
-          jointMesh.position.copy(basePos[n.id]);
+          const jointMesh = new THREE.Mesh(
+            xyJointGeo,
+            makeModeMaterial(getNodeHeatScalar(n.id), bracketMat)
+          );
           tagInspectable(jointMesh, {
             key: `xy_joint_proc:${sensId}`,
             name: isLeft ? "Left XY-Joint Bracket" : "Right XY-Joint Bracket",
@@ -1026,7 +1501,7 @@ export function buildAssemblyHardwareMeshes({
             whyItHurts: xyStiff?.why_it_hurts,
             actionHint: xyStiff?.action_hint,
           });
-          addToLayer(jointMesh, "gantry");
+          addAnchoredHardware(jointMesh, "gantry", n.id, basePos[n.id]);
         }
       }
 
@@ -1169,13 +1644,48 @@ export function buildAssemblyHardwareMeshes({
               ? (cadGlbResolvedCache.get(xRailVis.visual_glb_url) ?? null)
               : null;
 
+          const xRailStartId = xGantryL.start_id;
+          const xRailMidId = xGantryL.end_id;
+          const xRailEndId = xGantryR.end_id;
+          const xRailScalar = Math.max(
+            getNodeHeatScalar(xRailStartId),
+            getNodeHeatScalar(xRailMidId),
+            getNodeHeatScalar(xRailEndId)
+          );
+          const xRailHeat = getHeatColorProps(xRailScalar);
+          const xRailModeMat = makeModeMaterial(xRailScalar, railSteelMat);
+          const xRailInspect: InspectedPartInfo = {
+            key: `x_linear_rail:${xRailProf}`,
+            name: `X Linear Rail (${xRailProf.replace(/_rail$/, "").toUpperCase()})`,
+            subsystem: "gantry",
+            partGroupId: "x_gantry",
+            role: "gantry",
+            material: "hardened_steel",
+            profile: xRailProf,
+          };
+
           const addXRailFace = (
             face: "front" | "top" | "bottom",
             pos: THREE.Vector3
           ) => {
+            const faceOffset = pos.clone().sub(new THREE.Vector3(beamCX, beamCY, beamCZ));
+            if (isHeatMode) {
+              // Bend the X linear rail continuously with the exact X-beam FEA chain so it stays bolted flush
+              const xChainIds =
+                xRailMidId && xRailMidId !== xRailStartId && xRailMidId !== xRailEndId
+                  ? [xRailStartId, xRailMidId, xRailEndId]
+                  : [xRailStartId, xRailEndId];
+              const railU = face === "front" ? xRailH : xRailW;
+              const railV = face === "front" ? xRailW : xRailH;
+              addBendingRail(xChainIds, faceOffset, railU, railV, "gantry", xRailInspect);
+              return;
+            }
             if (cachedXRailGlb && xRailVis) {
               const nativeLenThree = Math.max(xRailVis.length_mm * SCALE, 1e-4);
               const railClone = cachedXRailGlb.clone(true);
+              railClone.traverse((o) => {
+                if (o instanceof THREE.Mesh) tagInspectable(o, xRailInspect);
+              });
               const scaleX = (railLenX / nativeLenThree) * CAD_M_TO_THREE;
               // Native GLB: X=length, Y=width (raceways ±Y), Z=height (top bolt face +Z, pockets -Z)
               if (face === "top") {
@@ -1247,6 +1757,15 @@ export function buildAssemblyHardwareMeshes({
               yRailVis?.visual_glb_url
                 ? (cadGlbResolvedCache.get(yRailVis.visual_glb_url) ?? null)
                 : null;
+            const yRailInspect: InspectedPartInfo = {
+              key: `y_linear_rail:${yRailProf}`,
+              name: `Y Linear Rail (${yRailProf.replace(/_rail$/, "").toUpperCase()})`,
+              subsystem: "gantry",
+              partGroupId: "y_rails",
+              role: "gantry",
+              material: "hardened_steel",
+              profile: yRailProf,
+            };
             const addYRailBar = (
               pos: THREE.Vector3,
               normVec: THREE.Vector3,
@@ -1254,9 +1773,35 @@ export function buildAssemblyHardwareMeshes({
               fallbackEdges: THREE.EdgesGeometry,
               tag: string
             ) => {
+              const isLeft = tag.startsWith("l_");
+              const startId = isLeft ? "g_fl" : "g_fr";
+              const endId = isLeft ? "g_rl" : "g_rr";
+              // Bolt the Y rail to the Y-extrusion's own midpoint node (y_rail_car_l/r), NOT the carriage node
+              const railMidId = isLeft
+                ? basePos["y_rail_car_l"]
+                  ? "y_rail_car_l"
+                  : null
+                : basePos["y_rail_car_r"]
+                  ? "y_rail_car_r"
+                  : null;
+              const centerBase = isLeft ? leftCenter : rightCenter;
+              const faceOff = pos.clone().sub(centerBase);
+
+              if (isHeatMode) {
+                const yChainIds = railMidId ? [startId, railMidId, endId] : [startId, endId];
+                const isInner = Math.abs(normVec.x) > 0.5;
+                const railU = isInner ? yRailH : yRailW;
+                const railV = isInner ? yRailW : yRailH;
+                addBendingRail(yChainIds, faceOff, railU, railV, "gantry", yRailInspect);
+                return;
+              }
+
               if (cachedYRailGlb && yRailVis) {
                 const nativeLenThree = Math.max(yRailVis.length_mm * SCALE, 1e-4);
                 const railClone = cachedYRailGlb.clone(true);
+                railClone.traverse((o) => {
+                  if (o instanceof THREE.Mesh) tagInspectable(o, yRailInspect);
+                });
                 const lenVec = new THREE.Vector3(0, 0, 1);
                 const wVec = new THREE.Vector3().crossVectors(normVec, lenVec).normalize();
                 const q = new THREE.Quaternion().setFromRotationMatrix(
@@ -1274,6 +1819,116 @@ export function buildAssemblyHardwareMeshes({
                 return;
               }
               addRailBar(fallbackGeo, fallbackEdges, pos);
+            };
+
+            const addYCarriage = (isLeft: boolean, normVec: THREE.Vector3, faceHalf: number) => {
+              const railNodeId = isLeft ? "y_rail_car_l" : "y_rail_car_r";
+              const carNodeId = isLeft ? "y_car_l" : "y_car_r";
+              const railSeatBase = basePos[railNodeId] ?? basePos[carNodeId];
+              const anchorNodeId = basePos[carNodeId] ? carNodeId : railNodeId;
+              if (!railSeatBase || !basePos[anchorNodeId]) return;
+
+              const yCarScalar = getNodeHeatScalar(anchorNodeId);
+              const yCarHeat = getHeatColorProps(yCarScalar);
+              const yCarInspect: InspectedPartInfo = {
+                key: `y_carriage:${isLeft ? "left" : "right"}`,
+                name: `${isLeft ? "Left" : "Right"} Y Linear Carriage (${yRailProf.replace(/_rail$/, "").toUpperCase()})`,
+                subsystem: "gantry",
+                partGroupId: "y_rails",
+                role: "gantry",
+                material: "hardened_steel",
+                profile: yRailProf,
+              };
+              const isMgn9 = yRailProf.includes("mgn9");
+              const isMgn15 = yRailProf.includes("mgn15");
+              const isHgh15 = yRailProf.includes("hgh15");
+              const carH = (isHgh15 ? 28 : isMgn15 ? 16 : isMgn9 ? 10 : 13) * SCALE;
+              const lenVec = new THREE.Vector3(0, 0, 1);
+              const wVec = new THREE.Vector3().crossVectors(normVec, lenVec).normalize();
+              const glbQuat = new THREE.Quaternion().setFromRotationMatrix(
+                new THREE.Matrix4().makeBasis(lenVec, wVec, normVec)
+              );
+
+              const yCarVis = geom.carriage_visuals?.y ?? null;
+              const cachedYCarGlb =
+                yCarVis?.visual_glb_url && !toolheadPunchIn
+                  ? (cadGlbResolvedCache.get(yCarVis.visual_glb_url) ?? null)
+                  : null;
+
+              const xyStation = cadReplacedXyNodeIds.has(carNodeId)
+                ? geom.gantry_brackets?.cad_assets?.[isLeft ? "xy_left" : "xy_right"]
+                : undefined;
+              const yAlongRailThree =
+                xyStation?.port0_mm && Number.isFinite(xyStation.port0_mm[1])
+                  ? -xyStation.port0_mm[1] * SCALE
+                  : 0;
+
+              if (cachedYCarGlb && yCarVis) {
+                const carClone = isHeatMode
+                  ? cloneCachedCadGlb(cachedYCarGlb, {
+                      isHeatMode: true,
+                      heatColor: yCarHeat.color,
+                      heatEmissive: yCarHeat.emissive,
+                      heatEmissiveIntensity: yCarHeat.emissiveIntensity,
+                      inspectInfo: yCarInspect,
+                      tagInspectable,
+                    })
+                  : cachedYCarGlb.clone(true);
+                if (!isHeatMode) {
+                  carClone.traverse((o) => {
+                    if (o instanceof THREE.Mesh) tagInspectable(o, yCarInspect);
+                  });
+                }
+                const originOff = carH - yCarVis.port1_z_mm * SCALE;
+                carClone.quaternion.copy(glbQuat);
+                carClone.scale.setScalar(CAD_M_TO_THREE);
+                const carWorldPos = railSeatBase
+                  .clone()
+                  .addScaledVector(normVec, faceHalf + originOff)
+                  .add(new THREE.Vector3(0, 0, yAlongRailThree));
+                addAnchoredHardware(carClone, "gantry", anchorNodeId, carWorldPos, true);
+                return;
+              }
+
+              const carW = (isMgn9 ? 20 : isMgn15 ? 32 : 27) * SCALE;
+              const carL = (isMgn9 ? 36 : isMgn15 ? 58 : 44) * SCALE;
+              const carGroup = new THREE.Group();
+              const bodyMat = makeModeMaterial(
+                yCarScalar,
+                new THREE.MeshStandardMaterial({
+                  color: 0x64748b,
+                  metalness: 0.72,
+                  roughness: 0.3,
+                })
+              );
+              const capMat = makeModeMaterial(
+                yCarScalar,
+                new THREE.MeshStandardMaterial({
+                  color: 0x14532d,
+                  metalness: 0.15,
+                  roughness: 0.55,
+                })
+              );
+              // Local axes of glbQuat: X=length, Y=width, Z=height(normal)
+              const carBody = new THREE.Mesh(
+                new THREE.BoxGeometry(carL * 0.72, carW, carH),
+                bodyMat
+              );
+              tagInspectable(carBody, yCarInspect);
+              carGroup.add(carBody);
+              const capGeo = new THREE.BoxGeometry(carL * 0.14, carW * 0.96, carH * 0.94);
+              const capF = new THREE.Mesh(capGeo, capMat);
+              capF.position.x = carL * 0.43;
+              carGroup.add(capF);
+              const capR = new THREE.Mesh(capGeo, capMat);
+              capR.position.x = -carL * 0.43;
+              carGroup.add(capR);
+              carGroup.quaternion.copy(glbQuat);
+              const carWorldPos = railSeatBase
+                .clone()
+                .addScaledVector(normVec, faceHalf + yRailH * 0.5 + carH * 0.42)
+                .add(new THREE.Vector3(0, 0, yAlongRailThree));
+              addAnchoredHardware(carGroup, "gantry", anchorNodeId, carWorldPos, true);
             };
 
             if (yRailMount === "top") {
@@ -1294,6 +1949,8 @@ export function buildAssemblyHardwareMeshes({
                 yEdges,
                 "r_top"
               );
+              addYCarriage(true, up, beamHalfCadZ);
+              addYCarriage(false, up, beamHalfCadZ);
             } else if (yRailMount === "bottom") {
               const yGeo = new THREE.BoxGeometry(yRailW, yRailH, railLenY);
               const yEdges = new THREE.EdgesGeometry(yGeo);
@@ -1312,24 +1969,30 @@ export function buildAssemblyHardwareMeshes({
                 yEdges,
                 "r_bot"
               );
+              addYCarriage(true, down, beamHalfCadZ);
+              addYCarriage(false, down, beamHalfCadZ);
             } else if (yRailMount === "inner") {
               // +X (inner) face of left Y extrusion and -X (inner) face of right Y extrusion
               const yGeo = new THREE.BoxGeometry(yRailH, yRailW, railLenY);
               const yEdges = new THREE.EdgesGeometry(yGeo);
+              const leftIn = new THREE.Vector3(1, 0, 0);
+              const rightIn = new THREE.Vector3(-1, 0, 0);
               addYRailBar(
                 leftCenter.clone().add(new THREE.Vector3(beamHalfCadX + yRailH * 0.5, 0, 0)),
-                new THREE.Vector3(1, 0, 0),
+                leftIn,
                 yGeo,
                 yEdges,
                 "l_inner"
               );
               addYRailBar(
                 rightCenter.clone().add(new THREE.Vector3(-(beamHalfCadX + yRailH * 0.5), 0, 0)),
-                new THREE.Vector3(-1, 0, 0),
+                rightIn,
                 yGeo,
                 yEdges,
                 "r_inner"
               );
+              addYCarriage(true, leftIn, beamHalfCadX);
+              addYCarriage(false, rightIn, beamHalfCadX);
             }
           }
         }
@@ -1394,11 +2057,16 @@ export function buildAssemblyHardwareMeshes({
           const carY = zr.carriage_z_mm * SCALE;
           const isSmoothRod = zr.profile_id.startsWith("steel_rod");
 
+          const zRailLabel = zr.profile_id.includes("mgn7")
+            ? "MGN7H"
+            : zr.profile_id.includes("mgn9")
+              ? "MGN9H"
+              : "MGN12H";
           const zRailInspect: InspectedPartInfo = {
             key: `z_rail:${zr.id}`,
             name: isSmoothRod
               ? `Z Smooth Rod (${zr.profile_id.replace("steel_rod_", "")})`
-              : `Z Linear Rail (${zr.profile_id.includes("mgn9") ? "MGN9H" : "MGN12H"})`,
+              : `Z Linear Rail (${zRailLabel})`,
             subsystem: "bed",
             partGroupId: "bed_support",
             role: "bed",
@@ -1410,8 +2078,24 @@ export function buildAssemblyHardwareMeshes({
             key: `z_carriage:${zr.id}`,
             name: isSmoothRod
               ? `Z Linear Bearing (${zr.profile_id.replace("steel_rod_", "LM")}UU)`
-              : `Z Rail Carriage (${zr.profile_id.includes("mgn9") ? "MGN9H" : "MGN12H"})`,
+              : `Z Rail Carriage (${zRailLabel})`,
           };
+
+          const zRailStartNodeId =
+            zr.start_node_id && basePos[zr.start_node_id] ? zr.start_node_id : findNearestNode(p0);
+          const zRailEndNodeId =
+            zr.end_node_id && basePos[zr.end_node_id] ? zr.end_node_id : findNearestNode(p1);
+          const carPtWorld = new THREE.Vector3(zMidX, carY, zMidZ);
+          const zCarNodeId =
+            zr.carriage_node_id && basePos[zr.carriage_node_id]
+              ? zr.carriage_node_id
+              : findNearestNode(carPtWorld);
+          const zRailScalar = Math.max(
+            getNodeHeatScalar(zRailStartNodeId),
+            getNodeHeatScalar(zRailEndNodeId)
+          );
+          const zCarScalar = getNodeHeatScalar(zCarNodeId);
+          const zOpacity = toolheadPunchIn ? 0.18 : 1.0;
 
           if (isSmoothRod) {
             zRodUsed = true;
@@ -1422,23 +2106,38 @@ export function buildAssemblyHardwareMeshes({
                 : 8;
             const rodR = Math.max(diaMm * 0.5 * SCALE, 0.036);
             const rodGeo = new THREE.CylinderGeometry(rodR, rodR, 1, 14);
-            const rodMesh = new THREE.Mesh(rodGeo, zRodChromeMat);
+            const rodMesh = new THREE.Mesh(
+              rodGeo,
+              makeModeMaterial(zRailScalar, zRodChromeMat, zOpacity)
+            );
             orientBeamMesh(rodMesh, p0, p1);
             tagInspectable(rodMesh, zRailInspect);
-            addToLayer(rodMesh, "bed");
+            addSpanHardware(
+              rodMesh,
+              "bed",
+              zRailStartNodeId,
+              zRailEndNodeId,
+              null,
+              p0,
+              p1,
+              true
+            );
 
             // Linear ball bearing sleeve (LM*UU) at carriage_z_mm
             const sleeveGeo = new THREE.CylinderGeometry(rodR * 1.85, rodR * 1.85, 0.28, 16);
-            const sleeveMesh = new THREE.Mesh(sleeveGeo, zCarriageBodyMat);
-            sleeveMesh.position.set(zMidX, carY, zMidZ);
+            const sleeveMesh = new THREE.Mesh(
+              sleeveGeo,
+              makeModeMaterial(zCarScalar, zCarriageBodyMat, zOpacity)
+            );
             tagInspectable(sleeveMesh, zCarInspect);
-            addToLayer(sleeveMesh, "bed");
+            addAnchoredHardware(sleeveMesh, "bed", zCarNodeId, carPtWorld);
           } else {
             zRailUsed = true;
             zCapUsed = true;
+            const isMgn7 = zr.profile_id.includes("mgn7");
             const isMgn9 = zr.profile_id.includes("mgn9");
-            const rW = (isMgn9 ? 9.0 : 12.0) * SCALE;
-            const rH = (isMgn9 ? 6.5 : 8.0) * SCALE;
+            const rW = (isMgn7 ? 7.0 : isMgn9 ? 9.0 : 12.0) * SCALE;
+            const rH = (isMgn7 ? 4.8 : isMgn9 ? 6.5 : 8.0) * SCALE;
             // Convert CAD normal [nx, ny, nz] -> Three.js normal (nx, nz, -ny)
             const normVec = new THREE.Vector3(
               zr.normal[0],
@@ -1477,11 +2176,10 @@ export function buildAssemblyHardwareMeshes({
                 ? Math.hypot(normVec.x * colHalfX, normVec.z * colHalfZ)
                 : colHalfX;
 
-            const zRailPos = p0
-              .clone()
-              .add(p1)
-              .multiplyScalar(0.5)
-              .addScaledVector(normVec, colHalfW + rH * 0.5);
+            const railFaceOff = normVec.clone().multiplyScalar(colHalfW + rH * 0.5);
+            const zRailP0 = p0.clone().add(railFaceOff);
+            const zRailP1 = p1.clone().add(railFaceOff);
+            const zRailPos = zRailP0.clone().add(zRailP1).multiplyScalar(0.5);
             const zRailVis = geom.z_rail_visual ?? null;
             const cachedZRailGlb =
               zRailVis?.visual_glb_url && !toolheadPunchIn
@@ -1492,9 +2190,33 @@ export function buildAssemblyHardwareMeshes({
             const glbRailQuat = new THREE.Quaternion().setFromRotationMatrix(
               new THREE.Matrix4().makeBasis(axisDir, glbWVec, normVec)
             );
-            if (cachedZRailGlb && zRailVis) {
+            if (isHeatMode) {
+              const colChainIds = collectVerticalColumnChain(
+                zMidX,
+                zMidZ,
+                Math.min(p0.y, p1.y),
+                Math.max(p0.y, p1.y),
+                zRailStartNodeId,
+                zRailEndNodeId
+              );
+              const isXNorm = Math.abs(normVec.x) > Math.abs(normVec.z);
+              const railU = isXNorm ? rH : rW;
+              const railV = isXNorm ? rW : rH;
+              addBendingRail(
+                colChainIds,
+                railFaceOff,
+                railU,
+                railV,
+                "bed",
+                zRailInspect,
+                zOpacity
+              );
+            } else if (cachedZRailGlb && zRailVis) {
               const nativeLenThree = Math.max(zRailVis.length_mm * SCALE, 1e-4);
               const zRailClone = cachedZRailGlb.clone(true);
+              zRailClone.traverse((o) => {
+                if (o instanceof THREE.Mesh) tagInspectable(o, zRailInspect);
+              });
               zRailClone.quaternion.copy(glbRailQuat);
               zRailClone.scale.set(
                 (railLen / nativeLenThree) * CAD_M_TO_THREE,
@@ -1502,9 +2224,6 @@ export function buildAssemblyHardwareMeshes({
                 CAD_M_TO_THREE
               );
               zRailClone.position.copy(zRailPos);
-              zRailClone.traverse((o) => {
-                if (o instanceof THREE.Mesh) tagInspectable(o, zRailInspect);
-              });
               addToLayer(zRailClone, "bed");
             } else {
               const barGeo = new THREE.BoxGeometry(rW, railLen, rH);
@@ -1529,42 +2248,58 @@ export function buildAssemblyHardwareMeshes({
               zCarVis?.visual_glb_url && !toolheadPunchIn
                 ? (cadGlbResolvedCache.get(zCarVis.visual_glb_url) ?? null)
                 : null;
+            const zCarHeat = getHeatColorProps(zCarScalar);
             if (cachedZCarGlb && zCarVis) {
-              const carClone = cachedZCarGlb.clone(true);
+              const carClone = isHeatMode
+                ? cloneCachedCadGlb(cachedZCarGlb, {
+                    isHeatMode: true,
+                    heatColor: zCarHeat.color,
+                    heatEmissive: zCarHeat.emissive,
+                    heatEmissiveIntensity: zCarHeat.emissiveIntensity,
+                    inspectInfo: zCarInspect,
+                    tagInspectable,
+                  })
+                : cachedZCarGlb.clone(true);
+              if (!isHeatMode) {
+                carClone.traverse((o) => {
+                  if (o instanceof THREE.Mesh) tagInspectable(o, zCarInspect);
+                });
+              }
               const originOff = carH - zCarVis.port1_z_mm * SCALE;
               carClone.quaternion.copy(glbRailQuat);
               carClone.scale.setScalar(CAD_M_TO_THREE);
-              carClone.position
-                .set(zMidX, carY, zMidZ)
-                .addScaledVector(normVec, colHalfW + originOff);
-              carClone.traverse((o) => {
-                if (o instanceof THREE.Mesh) tagInspectable(o, zCarInspect);
-              });
-              addToLayer(carClone, "bed");
+              const carWorldPos = new THREE.Vector3(zMidX, carY, zMidZ).addScaledVector(
+                normVec,
+                colHalfW + originOff
+              );
+              addAnchoredHardware(carClone, "bed", zCarNodeId, carWorldPos);
             } else {
               const carW = (isMgn9 ? 20 : 27) * SCALE;
               const carL = (isMgn9 ? 36 : 44) * SCALE;
               const carGroup = new THREE.Group();
+              const carBodyMat = makeModeMaterial(zCarScalar, zCarriageBodyMat, zOpacity);
+              const carCapMat = makeModeMaterial(zCarScalar, zCarriageCapMat, zOpacity);
               const carBody = new THREE.Mesh(
                 new THREE.BoxGeometry(carW, carL * 0.72, carH),
-                zCarriageBodyMat
+                carBodyMat
               );
               tagInspectable(carBody, zCarInspect);
               carGroup.add(carBody);
 
               const capGeo = new THREE.BoxGeometry(carW * 0.96, carL * 0.14, carH * 0.94);
-              const topCap = new THREE.Mesh(capGeo, zCarriageCapMat);
+              const topCap = new THREE.Mesh(capGeo, carCapMat);
               topCap.position.y = carL * 0.43;
               carGroup.add(topCap);
-              const botCap = new THREE.Mesh(capGeo, zCarriageCapMat);
+              const botCap = new THREE.Mesh(capGeo, carCapMat);
               botCap.position.y = -carL * 0.43;
               carGroup.add(botCap);
 
-              carGroup.position
-                .set(zMidX, carY, zMidZ)
-                .addScaledVector(normVec, colHalfW + rH * 0.5 + carH * 0.42);
               carGroup.quaternion.copy(railQuat);
-              addToLayer(carGroup, "bed");
+              const carWorldPos = new THREE.Vector3(zMidX, carY, zMidZ).addScaledVector(
+                normVec,
+                colHalfW + rH * 0.5 + carH * 0.42
+              );
+              addAnchoredHardware(carGroup, "bed", zCarNodeId, carWorldPos);
             }
           }
         }
@@ -1731,16 +2466,39 @@ export function buildAssemblyHardwareMeshes({
             profile: mechId,
           };
 
+          const zStartNodeId =
+            zl.start_node_id && basePos[zl.start_node_id] ? zl.start_node_id : findNearestNode(p0);
+          const zEndNodeId =
+            zl.end_node_id && basePos[zl.end_node_id] ? zl.end_node_id : findNearestNode(p1);
+          const zNutWorld = new THREE.Vector3(midX, nutY, midZ);
+          const zNutNodeId =
+            zl.nut_node_id && basePos[zl.nut_node_id]
+              ? zl.nut_node_id
+              : findNearestNode(zNutWorld);
+          const zMotorNodeId =
+            zl.start_node_id && basePos[zl.start_node_id] ? zl.start_node_id : findNearestNode(mPos);
+          const zShaftScalar = Math.max(
+            getNodeHeatScalar(zStartNodeId),
+            getNodeHeatScalar(zNutNodeId)
+          );
+          const zNutScalar = getNodeHeatScalar(zNutNodeId);
+          const zMotScalar = getNodeHeatScalar(zMotorNodeId);
+          const zDriveOpacity = toolheadPunchIn ? 0.16 : 1.0;
+
           // Skip procedural NEMA17 Z-stepper motor when a real CAD Z-drive / Z-mount GLB already renders it
           const hasCadZDrive = cadReplacedZDriveIds.has(zl.id);
           if (!hasCadZDrive) {
             zMotorUsed = true;
             const zMotGrp = new THREE.Group();
-            const zMotBody = new THREE.Mesh(zMotorBodyGeo, zMotorBodyMat);
+            const mZBodyMat = makeModeMaterial(zMotScalar, zMotorBodyMat, zDriveOpacity);
+            const mZCapMat = makeModeMaterial(zMotScalar, zMotorCapMat, zDriveOpacity);
+            const mZGbMetal = makeModeMaterial(zMotScalar, gearboxMetalMat, zDriveOpacity);
+            const mZGbHouse = makeModeMaterial(zMotScalar, gearboxHousingMat, zDriveOpacity);
+            const zMotBody = new THREE.Mesh(zMotorBodyGeo, mZBodyMat);
             zMotBody.position.y = -0.19;
             tagInspectable(zMotBody, zMotorInspect);
             zMotGrp.add(zMotBody);
-            const zMotCap = new THREE.Mesh(zMotorCapGeo, zMotorCapMat);
+            const zMotCap = new THREE.Mesh(zMotorCapGeo, mZCapMat);
             zMotCap.position.y = 0.02;
             zMotGrp.add(zMotCap);
 
@@ -1749,7 +2507,7 @@ export function buildAssemblyHardwareMeshes({
               gearboxUsed = true;
               const gCollar = new THREE.Mesh(
                 new THREE.CylinderGeometry(0.185, 0.195, 0.22, 20),
-                gearboxMetalMat
+                mZGbMetal
               );
               gCollar.position.y = 0.15;
               tagInspectable(gCollar, zMotorInspect);
@@ -1757,14 +2515,14 @@ export function buildAssemblyHardwareMeshes({
 
               const gBaseFlange = new THREE.Mesh(
                 new THREE.CylinderGeometry(0.215, 0.215, 0.04, 20),
-                gearboxHousingMat
+                mZGbHouse
               );
               gBaseFlange.position.y = 0.055;
               zMotGrp.add(gBaseFlange);
 
               const gTopBoss = new THREE.Mesh(
                 new THREE.CylinderGeometry(0.145, 0.165, 0.055, 20),
-                gearboxHousingMat
+                mZGbHouse
               );
               gTopBoss.position.y = 0.285;
               zMotGrp.add(gTopBoss);
@@ -1772,7 +2530,7 @@ export function buildAssemblyHardwareMeshes({
               gearboxUsed = true;
               const wormBlock = new THREE.Mesh(
                 new THREE.BoxGeometry(0.36, 0.26, 0.34),
-                gearboxHousingMat
+                mZGbHouse
               );
               wormBlock.position.y = 0.17;
               tagInspectable(wormBlock, zMotorInspect);
@@ -1780,7 +2538,7 @@ export function buildAssemblyHardwareMeshes({
 
               const wormDrum = new THREE.Mesh(
                 new THREE.CylinderGeometry(0.14, 0.14, 0.38, 18),
-                gearboxMetalMat
+                mZGbMetal
               );
               wormDrum.rotation.z = Math.PI * 0.5;
               wormDrum.position.y = 0.18;
@@ -1789,14 +2547,13 @@ export function buildAssemblyHardwareMeshes({
 
               const wormCollar = new THREE.Mesh(
                 new THREE.CylinderGeometry(0.115, 0.125, 0.06, 16),
-                gearboxMetalMat
+                mZGbMetal
               );
               wormCollar.position.y = 0.33;
               zMotGrp.add(wormCollar);
             }
 
-            zMotGrp.position.copy(mPos);
-            addToLayer(zMotGrp, "bed");
+            addAnchoredHardware(zMotGrp, "bed", zMotorNodeId, mPos);
           }
 
           if (zl.kind === "belt") {
@@ -1805,50 +2562,54 @@ export function buildAssemblyHardwareMeshes({
             const beltT = 0.018;
             const pulleyR = 0.09;
             const strandGeo = new THREE.BoxGeometry(beltW, 1, beltT);
+            const mBeltMat = makeModeMaterial(zShaftScalar, zBeltMat, zDriveOpacity);
+            const mPulleyMat = makeModeMaterial(zShaftScalar, zPulleyMat, zDriveOpacity);
 
             const s0A = p0.clone().add(new THREE.Vector3(0, 0, pulleyR));
             const s1A = p1.clone().add(new THREE.Vector3(0, 0, pulleyR));
-            const strandA = new THREE.Mesh(strandGeo, zBeltMat);
+            const strandA = new THREE.Mesh(strandGeo, mBeltMat);
             orientBeamMesh(strandA, s0A, s1A);
             tagInspectable(strandA, zDriveInspect);
-            addToLayer(strandA, "bed");
+            addSpanHardware(strandA, "bed", zStartNodeId, zEndNodeId, null, s0A, s1A, true);
 
             const s0B = p0.clone().add(new THREE.Vector3(0, 0, -pulleyR));
             const s1B = p1.clone().add(new THREE.Vector3(0, 0, -pulleyR));
-            const strandB = new THREE.Mesh(strandGeo, zBeltMat);
+            const strandB = new THREE.Mesh(strandGeo, mBeltMat);
             orientBeamMesh(strandB, s0B, s1B);
             tagInspectable(strandB, zDriveInspect);
-            addToLayer(strandB, "bed");
+            addSpanHardware(strandB, "bed", zStartNodeId, zEndNodeId, null, s0B, s1B, true);
 
             // Bottom 80T drive pulley (skip when CAD Z-drive GLB already includes 80T/20T/16T pulleys & belt)
             if (!hasCadZDrive) {
               const drive80t = new THREE.Mesh(
                 new THREE.CylinderGeometry(0.18, 0.18, beltW * 1.15, 20),
-                zPulleyMat
+                mPulleyMat
               );
               drive80t.rotation.z = Math.PI * 0.5;
-              drive80t.position.set(p0.x, Math.max(p0.y + 0.08, mPos.y + 0.12), p0.z);
               tagInspectable(drive80t, zDriveInspect);
-              addToLayer(drive80t, "bed");
+              addAnchoredHardware(
+                drive80t,
+                "bed",
+                zStartNodeId,
+                new THREE.Vector3(p0.x, Math.max(p0.y + 0.08, mPos.y + 0.12), p0.z)
+              );
             }
 
             const topIdler = new THREE.Mesh(
               new THREE.CylinderGeometry(pulleyR * 1.15, pulleyR * 1.15, beltW * 1.2, 16),
-              zPulleyMat
+              makeModeMaterial(getNodeHeatScalar(zEndNodeId), zPulleyMat, zDriveOpacity)
             );
             topIdler.rotation.z = Math.PI * 0.5;
-            topIdler.position.copy(p1);
-            addToLayer(topIdler, "bed");
+            addAnchoredHardware(topIdler, "bed", zEndNodeId, p1);
 
             // Z-belt clamp block at nut_z_mm
             pomUsed = true;
             const clampBlock = new THREE.Mesh(
               new THREE.BoxGeometry(0.18, 0.22, pulleyR * 2.4),
-              pomNutMat
+              makeModeMaterial(zNutScalar, pomNutMat, zDriveOpacity)
             );
-            clampBlock.position.set(midX, nutY, midZ);
             tagInspectable(clampBlock, zDriveInspect);
-            addToLayer(clampBlock, "bed");
+            addAnchoredHardware(clampBlock, "bed", zNutNodeId, zNutWorld);
           } else {
             const isBall = zl.kind === "ballscrew" || mechId.includes("sfu");
             const nominalDiamMm = zl.diameter_mm || (isHeavyBall ? 16 : isBall ? 12 : 8);
@@ -1857,7 +2618,11 @@ export function buildAssemblyHardwareMeshes({
               isHeavyBall ? 0.078 : 0.036
             );
             const shaftGeo = new THREE.CylinderGeometry(rShaft, rShaft, 1, 16);
-            const shaftMat = isBall ? ballChromeMat : leadSteelMat;
+            const shaftMat = makeModeMaterial(
+              zShaftScalar,
+              isBall ? ballChromeMat : leadSteelMat,
+              zDriveOpacity
+            );
             if (isBall) {
               ballChromeUsed = true;
               ballNutUsed = true;
@@ -1866,12 +2631,64 @@ export function buildAssemblyHardwareMeshes({
             }
 
             const shaftMesh = new THREE.Mesh(shaftGeo, shaftMat);
-            orientBeamMesh(shaftMesh, p0, p1);
-            tagInspectable(shaftMesh, zDriveInspect);
-            addToLayer(shaftMesh, "bed");
+            if (viewMode === "fea_stress" && zStartNodeId && zNutNodeId) {
+              // Root shaft at Z-motor shaft exit and constrain it to pass dead-center through the Z-arm nut
+              const pMotorDef = p0.clone().add(deltaForNode(zStartNodeId));
+              const pNutDef = zNutWorld.clone().add(deltaForNode(zNutNodeId));
+              const shaftDir = pNutDef.clone().sub(pMotorDef);
+              if (shaftDir.lengthSq() > 1e-8) {
+                shaftDir.normalize();
+              } else {
+                shaftDir.set(0, 1, 0);
+              }
+              const pTopDef = pMotorDef.clone().addScaledVector(shaftDir, driveLen);
+              orientBeamMesh(shaftMesh, pMotorDef, pTopDef);
+              tagInspectable(shaftMesh, zDriveInspect);
+              addToLayer(shaftMesh, "bed");
+            } else {
+              orientBeamMesh(shaftMesh, p0, p1);
+              tagInspectable(shaftMesh, zDriveInspect);
+              addToLayer(shaftMesh, "bed");
+              if (
+                viewMode === "modal" &&
+                zStartNodeId &&
+                zNutNodeId &&
+                basePos[zStartNodeId] &&
+                basePos[zNutNodeId]
+              ) {
+                shaftMesh.frustumCulled = false;
+                modalLeadscrewItems.push({
+                  mesh: shaftMesh,
+                  motorNodeId: zStartNodeId,
+                  nutNodeId: zNutNodeId,
+                  motorOffset: p0.clone().sub(basePos[zStartNodeId]),
+                  nutOffset: zNutWorld.clone().sub(basePos[zNutNodeId]),
+                  length: driveLen,
+                });
+              }
+            }
 
             // Nut block at nut_z_mm
             const nutGrp = new THREE.Group();
+            const mBallNutMat = makeModeMaterial(zNutScalar, ballNutMat, zDriveOpacity);
+            const mPomNutMat = makeModeMaterial(zNutScalar, pomNutMat, zDriveOpacity);
+            const mBrassNutMat = makeModeMaterial(zNutScalar, brassNutMat, zDriveOpacity);
+            const mWobbleXMat = makeModeMaterial(zNutScalar, wobbleXCopperMat, zDriveOpacity);
+            const mStartPomMat = makeModeMaterial(
+              getNodeHeatScalar(zStartNodeId),
+              pomNutMat,
+              zDriveOpacity
+            );
+            const mStartGbHouse = makeModeMaterial(
+              getNodeHeatScalar(zStartNodeId),
+              gearboxHousingMat,
+              zDriveOpacity
+            );
+            const mStartGbMetal = makeModeMaterial(
+              getNodeHeatScalar(zStartNodeId),
+              gearboxMetalMat,
+              zDriveOpacity
+            );
             if (isBall) {
               // SFU1204 / SFU1605 flanged ballnut cylinder + BK10 or heavier FK12 bearing support block
               const nutH = isHeavyBall ? 0.42 : 0.34;
@@ -1880,13 +2697,13 @@ export function buildAssemblyHardwareMeshes({
               const flangeH = isHeavyBall ? 0.085 : 0.06;
               const nutCyl = new THREE.Mesh(
                 new THREE.CylinderGeometry(nutR, nutR, nutH, 18),
-                ballNutMat
+                mBallNutMat
               );
               tagInspectable(nutCyl, zDriveInspect);
               nutGrp.add(nutCyl);
               const nutFlange = new THREE.Mesh(
                 new THREE.CylinderGeometry(flangeR, flangeR, flangeH, 18),
-                ballNutMat
+                mBallNutMat
               );
               nutFlange.position.y = nutH * 0.42;
               nutGrp.add(nutFlange);
@@ -1898,7 +2715,7 @@ export function buildAssemblyHardwareMeshes({
                 const fk12Grp = new THREE.Group();
                 const fkFlange = new THREE.Mesh(
                   new THREE.BoxGeometry(0.44, 0.12, 0.44),
-                  pomNutMat
+                  mStartPomMat
                 );
                 fkFlange.position.y = 0.06;
                 tagInspectable(fkFlange, zDriveInspect);
@@ -1906,7 +2723,7 @@ export function buildAssemblyHardwareMeshes({
 
                 const fkBoss = new THREE.Mesh(
                   new THREE.CylinderGeometry(0.165, 0.175, 0.16, 18),
-                  gearboxHousingMat
+                  mStartGbHouse
                 );
                 fkBoss.position.y = 0.18;
                 tagInspectable(fkBoss, zDriveInspect);
@@ -1914,7 +2731,7 @@ export function buildAssemblyHardwareMeshes({
 
                 const fkLockNut = new THREE.Mesh(
                   new THREE.CylinderGeometry(0.125, 0.125, 0.055, 16),
-                  gearboxMetalMat
+                  mStartGbMetal
                 );
                 fkLockNut.position.y = 0.285;
                 fk12Grp.add(fkLockNut);
@@ -1922,23 +2739,31 @@ export function buildAssemblyHardwareMeshes({
                 const boltGeo = new THREE.CylinderGeometry(0.024, 0.024, 0.04, 10);
                 for (const bx of [-0.16, 0.16]) {
                   for (const bz of [-0.16, 0.16]) {
-                    const bMesh = new THREE.Mesh(boltGeo, gearboxMetalMat);
+                    const bMesh = new THREE.Mesh(boltGeo, mStartGbMetal);
                     bMesh.position.set(bx, 0.135, bz);
                     fk12Grp.add(bMesh);
                   }
                 }
-                fk12Grp.position.set(p0.x, p0.y + 0.02, p0.z);
-                addToLayer(fk12Grp, "bed");
+                addAnchoredHardware(
+                  fk12Grp,
+                  "bed",
+                  zStartNodeId,
+                  new THREE.Vector3(p0.x, p0.y + 0.02, p0.z)
+                );
               } else {
                 // BK10 bottom bearing block
-                const bk10 = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.26), pomNutMat);
+                const bk10 = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.26), mStartPomMat);
                 pomUsed = true;
-                bk10.position.set(p0.x, p0.y + 0.1, p0.z);
-                addToLayer(bk10, "bed");
+                addAnchoredHardware(
+                  bk10,
+                  "bed",
+                  zStartNodeId,
+                  new THREE.Vector3(p0.x, p0.y + 0.1, p0.z)
+                );
               }
             } else {
               const isBrass = mechId.includes("brass");
-              const nutMat = isBrass ? brassNutMat : pomNutMat;
+              const nutMat = isBrass ? mBrassNutMat : mPomNutMat;
               if (isBrass) brassUsed = true;
               else pomUsed = true;
 
@@ -1965,7 +2790,7 @@ export function buildAssemblyHardwareMeshes({
 
               const wxLowerRing = new THREE.Mesh(
                 new THREE.CylinderGeometry(wxRingR, wxRingR, 0.075, 20),
-                wobbleXCopperMat
+                mWobbleXMat
               );
               wxLowerRing.position.y = wxBaseY;
               tagInspectable(wxLowerRing, zDriveInspect);
@@ -1973,7 +2798,7 @@ export function buildAssemblyHardwareMeshes({
 
               const wxUpperRing = new THREE.Mesh(
                 new THREE.CylinderGeometry(wxRingR * 0.94, wxRingR * 0.94, 0.065, 20),
-                wobbleXCopperMat
+                mWobbleXMat
               );
               wxUpperRing.position.y = wxBaseY + 0.105;
               tagInspectable(wxUpperRing, zDriveInspect);
@@ -1981,9 +2806,10 @@ export function buildAssemblyHardwareMeshes({
 
               // Three 120°-spaced hardened steel decoupling balls visible between the copper WobbleX plates
               const wxBallGeo = new THREE.SphereGeometry(0.024, 10, 8);
+              const mWxBallMat = makeModeMaterial(zNutScalar, ballChromeMat, zDriveOpacity);
               for (let bi = 0; bi < 3; bi++) {
                 const ang = (bi * Math.PI * 2) / 3;
-                const wxBall = new THREE.Mesh(wxBallGeo, ballChromeMat);
+                const wxBall = new THREE.Mesh(wxBallGeo, mWxBallMat);
                 wxBall.position.set(
                   Math.cos(ang) * wxRingR * 0.68,
                   wxBaseY + 0.055,
@@ -1993,17 +2819,20 @@ export function buildAssemblyHardwareMeshes({
               }
             }
 
-            nutGrp.position.set(midX, nutY, midZ);
-            addToLayer(nutGrp, "bed");
+            addAnchoredHardware(nutGrp, "bed", zNutNodeId, zNutWorld);
 
             // Flexible shaft coupler between Z motor and bottom of screw
             couplerUsed = true;
             const coupler = new THREE.Mesh(
               new THREE.CylinderGeometry(rShaft * 2.1, rShaft * 2.1, 0.22, 14),
-              couplerMat
+              makeModeMaterial(zMotScalar, couplerMat, zDriveOpacity)
             );
-            coupler.position.set(p0.x, Math.max(p0.y, mPos.y + 0.14), p0.z);
-            addToLayer(coupler, "bed");
+            addAnchoredHardware(
+              coupler,
+              "bed",
+              zMotorNodeId,
+              new THREE.Vector3(p0.x, Math.max(p0.y, mPos.y + 0.14), p0.z)
+            );
           }
         }
 
@@ -2030,6 +2859,10 @@ export function buildAssemblyHardwareMeshes({
         }
       }
 
+      // Assembly-only decorative 3D structural enclosure panels, Trident Backbone, CNC Halo Ring,
+      // and Open-Door Front Portal / Header+Skirt (FEA, Modal, and Sensitivity views render the
+      // true deformed/colored 2D MITC4 `geom.shell_panels` meshes instead).
+      if (viewMode === "assembly") {
       // Translucent / semi-opaque 3D structural panels mounted flush on outer extrusion faces (CoreXY Left, Right, Rear)
       if (geom.architecture === "corexy" && geom.panels?.enabled) {
         const panels = geom.panels;
@@ -2053,6 +2886,10 @@ export function buildAssemblyHardwareMeshes({
         const spanZ = (fh + 2 * frameHalfZMm) * SCALE;
 
         const isBoltedStructural = panels.mounting === "bolted_structural";
+        const spacerMode = panels.spacer_mode ?? "none";
+        const spacerGapMm =
+          spacerMode !== "none" ? Math.max(0, panels.spacer_effective_mm ?? 0) : 0;
+        const spacerGapScene = spacerGapMm * SCALE;
         const punchPanelScale = toolheadPunchIn ? 0.14 : 1.0;
 
         const resolveFaceVisual = (bay: "left" | "right" | "rear" | "top") => {
@@ -2087,21 +2924,204 @@ export function buildAssemblyHardwareMeshes({
         const rightEdgesGeo = new THREE.EdgesGeometry(rightPanelGeo);
         const rearEdgesGeo = new THREE.EdgesGeometry(rearPanelGeo);
 
-        // Mount flush on the OUTSIDE face of Left (-X), Right (+X), Rear (+Y CAD = -Z Three.js), and Top (+Z CAD = +Y Three.js) extrusions
+        // Mount on the OUTSIDE face of Left (-X), Right (+X), Rear (+Y CAD = -Z Three.js), and Top (+Z CAD = +Y Three.js) extrusions,
+        // offset outward by spacerGapScene when a gasket, continuous strip, or bolt standoff is present.
         const leftCenter = toThree([0, fd * 0.5, fh * 0.5], cx, cy);
         const rightCenter = toThree([fw, fd * 0.5, fh * 0.5], cx, cy);
         const rearCenter = toThree([fw * 0.5, fd, fh * 0.5], cx, cy);
         const topCenter = toThree([fw * 0.5, fd * 0.5, fh], cx, cy);
 
-        const leftPos = leftCenter.clone().add(new THREE.Vector3(-(extHalfX + leftVis.tFaceScene * 0.5), 0, 0));
-        const rightPos = rightCenter.clone().add(new THREE.Vector3(extHalfX + rightVis.tFaceScene * 0.5, 0, 0));
-        const rearPos = rearCenter.clone().add(new THREE.Vector3(0, 0, -(extHalfY + rearVis.tFaceScene * 0.5)));
-        const topPos = topCenter.clone().add(new THREE.Vector3(0, extHalfZ + topVis.tFaceScene * 0.5, 0));
+        const leftPos = leftCenter
+          .clone()
+          .add(new THREE.Vector3(-(extHalfX + spacerGapScene + leftVis.tFaceScene * 0.5), 0, 0));
+        const rightPos = rightCenter
+          .clone()
+          .add(new THREE.Vector3(extHalfX + spacerGapScene + rightVis.tFaceScene * 0.5, 0, 0));
+        const rearPos = rearCenter
+          .clone()
+          .add(new THREE.Vector3(0, 0, -(extHalfY + spacerGapScene + rearVis.tFaceScene * 0.5)));
+        const topPos = topCenter
+          .clone()
+          .add(new THREE.Vector3(0, extHalfZ + spacerGapScene + topVis.tFaceScene * 0.5, 0));
 
         const leftBoltX = leftPos.x - leftVis.tFaceScene * 0.55;
         const rightBoltX = rightPos.x + rightVis.tFaceScene * 0.55;
         const rearBoltZ = rearPos.z - rearVis.tFaceScene * 0.55;
         const topBoltY = topPos.y + topVis.tFaceScene * 0.55;
+
+        const pBot = toThree([0, 0, 0], cx, cy);
+        const pTop = toThree([fw, fd, fh], cx, cy);
+        const yBot = pBot.y;
+        const yTop = pTop.y;
+        const yMid = (yBot + yTop) * 0.5;
+        const xMin = pBot.x;
+        const xMax = pTop.x;
+        const xMid = (xMin + xMax) * 0.5;
+        const zFront = pBot.z; // CAD y = 0 (front columns)
+        const zRear = pTop.z;  // CAD y = fd (rear columns)
+        const zMid = (zFront + zRear) * 0.5;
+        const gantryNode = panels.bolted_to_gantry
+          ? (geom.nodes.find((n) => n.id === "g_rl") ??
+            geom.nodes.find((n) => n.id === "g_rr") ??
+            geom.nodes.find((n) => n.role === "gantry") ??
+            null)
+          : null;
+        const gantryY = gantryNode ? toThree(gantryNode.position_mm, cx, cy).y : null;
+
+        // Render frame-to-panel structural spacers / gaskets / bolt standoffs sandwiched between
+        // the extrusion outer face and panel inner face on the "panels" visibility layer.
+        if (spacerMode !== "none" && spacerGapMm > 0.1) {
+          const spacerMatId = panels.spacer_material_id ?? "";
+          const isMetallicSpacer =
+            spacerMatId === "aluminum_6061_t6" ||
+            spacerMatId === "sheet_metal_steel" ||
+            spacerMatId === "brass_c360";
+          const spacerMat = new THREE.MeshStandardMaterial({
+            color: new THREE.Color(
+              panels.spacer_color_hex ??
+                (spacerMode === "soft_gasket" ? "#262b33" : "#94a3b8")
+            ),
+            roughness: isMetallicSpacer ? 0.38 : 0.85,
+            metalness: isMetallicSpacer ? 0.72 : 0.06,
+            transparent: toolheadPunchIn,
+            opacity: toolheadPunchIn ? 0.14 : 1.0,
+          });
+
+          const leftSpacerX = leftCenter.x - extHalfX - spacerGapScene * 0.5;
+          const rightSpacerX = rightCenter.x + extHalfX + spacerGapScene * 0.5;
+          const rearSpacerZ = rearCenter.z - extHalfY - spacerGapScene * 0.5;
+          const topSpacerY = topCenter.y + extHalfZ + spacerGapScene * 0.5;
+
+          if (spacerMode === "soft_gasket" || spacerMode === "continuous_strip") {
+            const innerH = Math.max(0.001, spanZ - 4 * extHalfZ);
+            const innerW = Math.max(0.001, spanX - 4 * extHalfX);
+            const innerD = Math.max(0.001, spanY - 4 * extHalfY);
+
+            const addStrip = (
+              sx: number,
+              sy: number,
+              sz: number,
+              px: number,
+              py: number,
+              pz: number
+            ) => {
+              const stripMesh = new THREE.Mesh(
+                new THREE.BoxGeometry(sx, sy, sz),
+                spacerMat
+              );
+              stripMesh.position.set(px, py, pz);
+              addToLayer(stripMesh, "panels");
+            };
+
+            // Left & Right side perimeter strips (+ gantry horizontal bar if bolted_to_gantry)
+            for (const xFace of [leftSpacerX, rightSpacerX]) {
+              addStrip(spacerGapScene, 2 * extHalfZ, spanY, xFace, yTop, zMid);
+              addStrip(spacerGapScene, 2 * extHalfZ, spanY, xFace, yBot, zMid);
+              addStrip(spacerGapScene, innerH, 2 * extHalfY, xFace, yMid, zFront);
+              addStrip(spacerGapScene, innerH, 2 * extHalfY, xFace, yMid, zRear);
+              if (gantryY !== null) {
+                addStrip(spacerGapScene, 2 * extHalfZ, innerD, xFace, gantryY, zMid);
+              }
+            }
+
+            // Rear perimeter strips (+ gantry horizontal bar if bolted_to_gantry)
+            addStrip(spanX, 2 * extHalfZ, spacerGapScene, xMid, yTop, rearSpacerZ);
+            addStrip(spanX, 2 * extHalfZ, spacerGapScene, xMid, yBot, rearSpacerZ);
+            addStrip(2 * extHalfX, innerH, spacerGapScene, xMin, yMid, rearSpacerZ);
+            addStrip(2 * extHalfX, innerH, spacerGapScene, xMax, yMid, rearSpacerZ);
+            if (gantryY !== null) {
+              addStrip(innerW, 2 * extHalfZ, spacerGapScene, xMid, gantryY, rearSpacerZ);
+            }
+
+            // Top perimeter strips (if top panel is installed)
+            if (topPanelInstalled) {
+              addStrip(spanX, spacerGapScene, 2 * extHalfY, xMid, topSpacerY, zFront);
+              addStrip(spanX, spacerGapScene, 2 * extHalfY, xMid, topSpacerY, zRear);
+              addStrip(2 * extHalfX, spacerGapScene, innerD, xMin, topSpacerY, zMid);
+              addStrip(2 * extHalfX, spacerGapScene, innerD, xMax, topSpacerY, zMid);
+            }
+          } else if (spacerMode === "bolt_standoffs") {
+            const standoffRadius = Math.max(
+              (panels.spacer_standoff_od_mm ?? 10) * 0.5 * SCALE,
+              0.03
+            );
+            const pitchMm = Math.max(25, panels.spacer_bolt_pitch_mm ?? 85);
+            const stepsX = Math.max(2, Math.round(fw / pitchMm));
+            const stepsY = Math.max(2, Math.round(fd / pitchMm));
+            const stepsZ = Math.max(2, Math.round(fh / pitchMm));
+
+            const standoffItems: Array<{ pos: THREE.Vector3; rot: THREE.Euler }> = [];
+            const rotSide = new THREE.Euler(0, 0, Math.PI * 0.5);
+            const rotRear = new THREE.Euler(Math.PI * 0.5, 0, 0);
+            const rotTop = new THREE.Euler(0, 0, 0);
+
+            for (const xFace of [leftSpacerX, rightSpacerX]) {
+              for (let i = 0; i <= stepsY; i++) {
+                const zAlong = zFront + (i / stepsY) * (zRear - zFront);
+                standoffItems.push({ pos: new THREE.Vector3(xFace, yBot, zAlong), rot: rotSide });
+                standoffItems.push({ pos: new THREE.Vector3(xFace, yTop, zAlong), rot: rotSide });
+                if (gantryY !== null && i > 0 && i < stepsY) {
+                  standoffItems.push({ pos: new THREE.Vector3(xFace, gantryY, zAlong), rot: rotSide });
+                }
+              }
+              for (let i = 1; i < stepsZ; i++) {
+                const yAlong = yBot + (i / stepsZ) * (yTop - yBot);
+                standoffItems.push({ pos: new THREE.Vector3(xFace, yAlong, zFront), rot: rotSide });
+                standoffItems.push({ pos: new THREE.Vector3(xFace, yAlong, zRear), rot: rotSide });
+              }
+            }
+
+            for (let i = 0; i <= stepsX; i++) {
+              const xAlong = xMin + (i / stepsX) * (xMax - xMin);
+              standoffItems.push({ pos: new THREE.Vector3(xAlong, yBot, rearSpacerZ), rot: rotRear });
+              standoffItems.push({ pos: new THREE.Vector3(xAlong, yTop, rearSpacerZ), rot: rotRear });
+              if (gantryY !== null && i > 0 && i < stepsX) {
+                standoffItems.push({ pos: new THREE.Vector3(xAlong, gantryY, rearSpacerZ), rot: rotRear });
+              }
+            }
+            for (let i = 1; i < stepsZ; i++) {
+              const yAlong = yBot + (i / stepsZ) * (yTop - yBot);
+              standoffItems.push({ pos: new THREE.Vector3(xMin, yAlong, rearSpacerZ), rot: rotRear });
+              standoffItems.push({ pos: new THREE.Vector3(xMax, yAlong, rearSpacerZ), rot: rotRear });
+            }
+
+            if (topPanelInstalled) {
+              for (let i = 0; i <= stepsX; i++) {
+                const xAlong = xMin + (i / stepsX) * (xMax - xMin);
+                standoffItems.push({ pos: new THREE.Vector3(xAlong, topSpacerY, zFront), rot: rotTop });
+                standoffItems.push({ pos: new THREE.Vector3(xAlong, topSpacerY, zRear), rot: rotTop });
+              }
+              for (let i = 1; i < stepsY; i++) {
+                const zAlong = zFront + (i / stepsY) * (zRear - zFront);
+                standoffItems.push({ pos: new THREE.Vector3(xMin, topSpacerY, zAlong), rot: rotTop });
+                standoffItems.push({ pos: new THREE.Vector3(xMax, topSpacerY, zAlong), rot: rotTop });
+              }
+            }
+
+            if (standoffItems.length > 0) {
+              const standoffGeo = new THREE.CylinderGeometry(
+                standoffRadius,
+                standoffRadius,
+                spacerGapScene,
+                12
+              );
+              const standoffInst = new THREE.InstancedMesh(
+                standoffGeo,
+                spacerMat,
+                standoffItems.length
+              );
+              const dummy = new THREE.Object3D();
+              for (let i = 0; i < standoffItems.length; i++) {
+                dummy.position.copy(standoffItems[i].pos);
+                dummy.rotation.copy(standoffItems[i].rot);
+                dummy.updateMatrix();
+                standoffInst.setMatrixAt(i, dummy.matrix);
+              }
+              standoffInst.instanceMatrix.needsUpdate = true;
+              addToLayer(standoffInst, "panels");
+            }
+          }
+        }
 
         const panelSpecs: Array<{
           bay: "left" | "right" | "rear" | "top";
@@ -2157,7 +3177,10 @@ export function buildAssemblyHardwareMeshes({
               partGroupId: bayGrp.id,
               role: "panel",
               material: ps.vis.matName,
-              profile: `${ps.vis.thickMm}mm (${panels.mounting.replace(/_/g, " ")})`,
+              profile:
+                spacerMode !== "none" && spacerGapMm > 0.1
+                  ? `${ps.vis.thickMm}mm (${panels.mounting.replace(/_/g, " ")}, ${spacerGapMm.toFixed(1)}mm ${panels.spacer_material_name ?? spacerMode.replace(/_/g, " ")})`
+                  : `${ps.vis.thickMm}mm (${panels.mounting.replace(/_/g, " ")})`,
               complianceSharePct: baySens?.compliance_share_pct ?? bayStiff?.compliance_share_pct,
               heatScore: baySens ? getLensScore(baySens, adjointLens) : undefined,
               estHzGain: bayStiff?.est_hz_gain,
@@ -2173,64 +3196,54 @@ export function buildAssemblyHardwareMeshes({
           addToLayer(outline, "panels");
         }
 
+        const boltPitchMm = Math.max(25, panels.spacer_bolt_pitch_mm ?? 85);
+        const boltStepsX =
+          spacerMode === "bolt_standoffs" ? Math.max(2, Math.round(fw / boltPitchMm)) : 5;
+        const boltStepsY =
+          spacerMode === "bolt_standoffs" ? Math.max(2, Math.round(fd / boltPitchMm)) : 5;
+        const boltStepsZ =
+          spacerMode === "bolt_standoffs" ? Math.max(2, Math.round(fh / boltPitchMm)) : 5;
+
         // Metallic perimeter bolt heads aligned directly on the extrusion T-slot centerlines
         if (isBoltedStructural && !toolheadPunchIn) {
           const boltCoords: THREE.Vector3[] = [];
-          const pBot = toThree([0, 0, 0], cx, cy);
-          const pTop = toThree([fw, fd, fh], cx, cy);
-          const yBot = pBot.y;
-          const yTop = pTop.y;
-          const xMin = pBot.x;
-          const xMax = pTop.x;
-          const zFront = pBot.z; // CAD y = 0 (front columns)
-          const zRear = pTop.z;  // CAD y = fd (rear columns)
-          const steps = 5;
 
           const addSideBolts = (xFace: number) => {
-            for (let i = 0; i <= steps; i++) {
-              const t = i / steps;
-              const zAlong = zFront + t * (zRear - zFront);
-              const yAlong = yBot + t * (yTop - yBot);
-              // Bottom & top horizontal extrusion T-slot centerlines
+            for (let i = 0; i <= boltStepsY; i++) {
+              const zAlong = zFront + (i / boltStepsY) * (zRear - zFront);
               boltCoords.push(new THREE.Vector3(xFace, yBot, zAlong));
               boltCoords.push(new THREE.Vector3(xFace, yTop, zAlong));
-              // Front & rear vertical column T-slot centerlines (skip corners)
-              if (i > 0 && i < steps) {
-                boltCoords.push(new THREE.Vector3(xFace, yAlong, zFront));
-                boltCoords.push(new THREE.Vector3(xFace, yAlong, zRear));
-              }
+            }
+            for (let i = 1; i < boltStepsZ; i++) {
+              const yAlong = yBot + (i / boltStepsZ) * (yTop - yBot);
+              boltCoords.push(new THREE.Vector3(xFace, yAlong, zFront));
+              boltCoords.push(new THREE.Vector3(xFace, yAlong, zRear));
             }
           };
 
           const addRearBolts = (zFace: number) => {
-            for (let i = 0; i <= steps; i++) {
-              const t = i / steps;
-              const xAlong = xMin + t * (xMax - xMin);
-              const yAlong = yBot + t * (yTop - yBot);
-              // Base rear & top rear horizontal extrusion centerlines
+            for (let i = 0; i <= boltStepsX; i++) {
+              const xAlong = xMin + (i / boltStepsX) * (xMax - xMin);
               boltCoords.push(new THREE.Vector3(xAlong, yBot, zFace));
               boltCoords.push(new THREE.Vector3(xAlong, yTop, zFace));
-              // Left & right rear vertical column centerlines (skip corners)
-              if (i > 0 && i < steps) {
-                boltCoords.push(new THREE.Vector3(xMin, yAlong, zFace));
-                boltCoords.push(new THREE.Vector3(xMax, yAlong, zFace));
-              }
+            }
+            for (let i = 1; i < boltStepsZ; i++) {
+              const yAlong = yBot + (i / boltStepsZ) * (yTop - yBot);
+              boltCoords.push(new THREE.Vector3(xMin, yAlong, zFace));
+              boltCoords.push(new THREE.Vector3(xMax, yAlong, zFace));
             }
           };
 
           const addTopBolts = (yFace: number) => {
-            for (let i = 0; i <= steps; i++) {
-              const t = i / steps;
-              const xAlong = xMin + t * (xMax - xMin);
-              const zAlong = zFront + t * (zRear - zFront);
-              // Top front & top rear extrusions
+            for (let i = 0; i <= boltStepsX; i++) {
+              const xAlong = xMin + (i / boltStepsX) * (xMax - xMin);
               boltCoords.push(new THREE.Vector3(xAlong, yFace, zFront));
               boltCoords.push(new THREE.Vector3(xAlong, yFace, zRear));
-              // Top left & top right extrusions (skip corners)
-              if (i > 0 && i < steps) {
-                boltCoords.push(new THREE.Vector3(xMin, yFace, zAlong));
-                boltCoords.push(new THREE.Vector3(xMax, yFace, zAlong));
-              }
+            }
+            for (let i = 1; i < boltStepsY; i++) {
+              const zAlong = zFront + (i / boltStepsY) * (zRear - zFront);
+              boltCoords.push(new THREE.Vector3(xMin, yFace, zAlong));
+              boltCoords.push(new THREE.Vector3(xMax, yFace, zAlong));
             }
           };
 
@@ -2259,56 +3272,43 @@ export function buildAssemblyHardwareMeshes({
         }
 
         // Bright cyan gantry-line bolt heads aligned directly on the fixed Y-rail & rear gantry extrusion T-slots
-        if (panels.bolted_to_gantry) {
-          const gantryNode =
-            geom.nodes.find((n) => n.id === "g_rl") ??
-            geom.nodes.find((n) => n.id === "g_rr") ??
-            geom.nodes.find((n) => n.role === "gantry");
-          if (gantryNode) {
-            const gantryY = toThree(gantryNode.position_mm, cx, cy).y;
-            const pBot = toThree([0, 0, 0], cx, cy);
-            const pTop = toThree([fw, fd, fh], cx, cy);
-            const xMin = pBot.x;
-            const xMax = pTop.x;
-            const zFront = pBot.z;
-            const zRear = pTop.z;
-            const gantrySteps = 5;
-            const gantryBoltCoords: THREE.Vector3[] = [];
+        if (panels.bolted_to_gantry && gantryY !== null) {
+          const gantryBoltCoords: THREE.Vector3[] = [];
 
-            for (let i = 0; i <= gantrySteps; i++) {
-              const t = i / gantrySteps;
-              const zAlong = zFront + t * (zRear - zFront);
-              const xAlong = xMin + t * (xMax - xMin);
-              // Left & Right side panels bolted along the fixed Y-rail extrusions
-              gantryBoltCoords.push(new THREE.Vector3(leftBoltX, gantryY, zAlong));
-              gantryBoltCoords.push(new THREE.Vector3(rightBoltX, gantryY, zAlong));
-              // Rear panel bolted along the fixed rear gantry motor extrusion
-              gantryBoltCoords.push(new THREE.Vector3(xAlong, gantryY, rearBoltZ));
-            }
-
-            const gantryBoltRadius = Math.max(0.044, tScene * 0.65);
-            const gantryBoltGeo = new THREE.SphereGeometry(gantryBoltRadius, 10, 10);
-            const gantryBoltMat = new THREE.MeshStandardMaterial({
-              color: 0x38bdf8,
-              emissive: 0x0284c7,
-              emissiveIntensity: 0.45,
-              metalness: 0.78,
-              roughness: 0.2,
-            });
-            const gantryBoltInst = new THREE.InstancedMesh(
-              gantryBoltGeo,
-              gantryBoltMat,
-              gantryBoltCoords.length
-            );
-            const dummy = new THREE.Object3D();
-            for (let i = 0; i < gantryBoltCoords.length; i++) {
-              dummy.position.copy(gantryBoltCoords[i]);
-              dummy.updateMatrix();
-              gantryBoltInst.setMatrixAt(i, dummy.matrix);
-            }
-            gantryBoltInst.instanceMatrix.needsUpdate = true;
-            addToLayer(gantryBoltInst, "panels");
+          for (let i = 0; i <= boltStepsY; i++) {
+            const zAlong = zFront + (i / boltStepsY) * (zRear - zFront);
+            // Left & Right side panels bolted along the fixed Y-rail extrusions
+            gantryBoltCoords.push(new THREE.Vector3(leftBoltX, gantryY, zAlong));
+            gantryBoltCoords.push(new THREE.Vector3(rightBoltX, gantryY, zAlong));
           }
+          for (let i = 0; i <= boltStepsX; i++) {
+            const xAlong = xMin + (i / boltStepsX) * (xMax - xMin);
+            // Rear panel bolted along the fixed rear gantry motor extrusion
+            gantryBoltCoords.push(new THREE.Vector3(xAlong, gantryY, rearBoltZ));
+          }
+
+          const gantryBoltRadius = Math.max(0.044, tScene * 0.65);
+          const gantryBoltGeo = new THREE.SphereGeometry(gantryBoltRadius, 10, 10);
+          const gantryBoltMat = new THREE.MeshStandardMaterial({
+            color: 0x38bdf8,
+            emissive: 0x0284c7,
+            emissiveIntensity: 0.45,
+            metalness: 0.78,
+            roughness: 0.2,
+          });
+          const gantryBoltInst = new THREE.InstancedMesh(
+            gantryBoltGeo,
+            gantryBoltMat,
+            gantryBoltCoords.length
+          );
+          const dummy = new THREE.Object3D();
+          for (let i = 0; i < gantryBoltCoords.length; i++) {
+            dummy.position.copy(gantryBoltCoords[i]);
+            dummy.updateMatrix();
+            gantryBoltInst.setMatrixAt(i, dummy.matrix);
+          }
+          gantryBoltInst.instanceMatrix.needsUpdate = true;
+          addToLayer(gantryBoltInst, "panels");
         }
       }
 
@@ -3159,4 +4159,7 @@ export function buildAssemblyHardwareMeshes({
           addToLayer(boltInst, "frame");
         }
       }
+      }
+
+  return { modalItems, modalSpanItems, modalContinuousBeams, modalLeadscrewItems };
 }

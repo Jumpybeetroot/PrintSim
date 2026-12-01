@@ -17,6 +17,7 @@ export const BED_MOUNT_STANDOFF_HEIGHT_MM: Record<BedMountType, number> = {
   captive_belleville_kinematic: 16,
   silicone_4pt: 16,
   silicone_4pt_clamped: 16,
+  springs_3pt: 14,
   springs_4pt: 20,
 };
 
@@ -29,6 +30,7 @@ const THREE_POINT_BED_MOUNTS: ReadonlySet<BedMountType> = new Set<BedMountType>(
   "craz_kinematic_ge5c",
   "trident_3pt_standoffs",
   "whopping_pochard_kinematic",
+  "springs_3pt",
 ]);
 
 /**
@@ -69,6 +71,7 @@ export interface BedMountsBuildResult {
 export interface BedMountsBuildParams {
   bedMountType: BedMountType;
   zDriveMode?: string;
+  bedSubframeStyle?: string;
   architecture?: string;
   hasFeaTSubframe?: boolean;
   bedMountAnchorNodes?: string[];
@@ -1931,8 +1934,8 @@ export function buildBedMountsGroup(params: BedMountsBuildParams): BedMountsBuil
 
       registerMountItem(idx, sp, topGroup, bottomGroup, flexGroup, flexTopInsetY, flexBotInsetY, yaw);
     });
-  } else if (bedMountType === "springs_4pt") {
-    // 7. 4-Pt Yellow ISO Die Springs (20 mm) — True Helical Coil + Under-Bar Knurled Thumbwheel
+  } else if (bedMountType === "springs_4pt" || bedMountType === "springs_3pt") {
+    // 7. 3-Pt (Voron V0.2) / 4-Pt Yellow ISO Die Springs — True Helical Coil + Under-Bar Knurled Thumbwheel
     const flexTopInsetY = Math.min(2.2 * s, effectiveStandoffH * 0.2);
     const flexBotInsetY = Math.min(2.2 * s, effectiveStandoffH * 0.2);
     const restFlexLen = Math.max(effectiveStandoffH - flexTopInsetY - flexBotInsetY, 2.0 * s);
@@ -2079,11 +2082,18 @@ export function buildBedMountsGroup(params: BedMountsBuildParams): BedMountsBuil
   }
 
   // ---------------------------------------------------------------------------
-  // 3. Build 3× GE5C Spherical Rod-End Bearing Assemblies for ALL `leadscrew_triple` builds
+  // 3. Build 3× GE5C Spherical Rod-End Bearing Assemblies for Voron Trident / Cra-Z `leadscrew_triple` builds
+  //    (suppressed on RatRig V-Core 3.1 which uses machined Z-arm brackets + spherical bed pivots).
   //    Locked directly to exact `z_bed_fl / fr / r` elevation (ZERO vertical drop!)
   //    and aimed collinearly along `bed_arm_fl / fr / r`.
   // ---------------------------------------------------------------------------
-  if (isTridentTriple && !hideProceduralTridentGe5c && zArmNodes && zArmNodes.length > 0) {
+  if (
+    isTridentTriple &&
+    params.bedSubframeStyle !== "ratrig_vcore_3pt" &&
+    !hideProceduralTridentGe5c &&
+    zArmNodes &&
+    zArmNodes.length > 0
+  ) {
     const ge5cOuterMat = makeMat({
       color: 0x9aa8ba, // machined steel outer housing
       metalness: 0.88,

@@ -102,6 +102,12 @@ class SimulationReport:
     # Per axis and bed position: the other modes the toolhead sees within 50% of the axis mode, and
     # CoreXY gantry racking (`fea/gantry_racking.py`). Advanced analysis only.
     axis_modes_by_position: dict[str, Any] | None = None
+    # Simulated Shake&Tune diagnostics: COMPARE_BELTS, AXES_MAP noise, sensor-vs-nozzle, active issues.
+    shaketune_diagnostics: dict[str, Any] | None = None
+    # FEA-driven part-by-part FDM print-settings recommendations (`fea/print_recommender.py`).
+    print_settings_recommendations: dict[str, Any] | None = None
+    # 3D FEA substructures for toolhead boards, Carto/Beacon probes, umbilical harness, and CPAP hose.
+    toolhead_accessories_fea: dict[str, Any] | None = None
 
     def to_dict(self, include_toolpath_segments: bool = True) -> dict:
         vp = self.virtual_print.to_dict(max_segments=1500 if include_toolpath_segments else 0)
@@ -138,6 +144,9 @@ class SimulationReport:
             "model_confidence": self.model_confidence,
             "kalico_usable_accel": self.kalico_usable_accel,
             "axis_modes_by_position": self.axis_modes_by_position,
+            "shaketune_diagnostics": self.shaketune_diagnostics,
+            "print_settings_recommendations": self.print_settings_recommendations,
+            "toolhead_accessories_fea": self.toolhead_accessories_fea,
         }
 
 
@@ -155,7 +164,7 @@ def _kalico_feature_diagnostics(
     is_foc = kin_spec.drive_type in ("foc_servo", "closed_loop_stepper")
 
     if shaper_id in INVERSE_MODEL_SHAPER_NAMES:
-        spread = inverse_model_freq_spread_for_spec(spec)
+        spread = inverse_model_freq_spread_for_spec(spec, shaper_name=shaper_id)
         worst, derate = 0.0, 1.0
         for rec, graph in (
             (modal_fea.shaper_x, modal_fea.shaper_graph_x),
@@ -169,19 +178,36 @@ def _kalico_feature_diagnostics(
             if v_axis > worst:
                 worst, derate = v_axis, d_axis
         if derate < 1.0:
-            fix = (
-                "Use smooth_flatness_zvd or smooth_flatness_ei."
-                if shaper_id == "SMOOTH_FLATNESS"
-                else "Check the tuned frequency against the belt frequency across the bed."
-            )
+            if shaper_id == "SMOOTH_FLATNESS":
+                if kin_spec.belt_freq_map:
+                    fix = (
+                        "Tighten belt_freq_map_residual_spread_pct (e.g. <= +/-2%) or use "
+                        "smooth_flatness_zvd or smooth_flatness_ei."
+                    )
+                else:
+                    fix = (
+                        "Enable belt_freq_map ([belt_frequency_map], built in Kalico) or use "
+                        "smooth_flatness_zvd or smooth_flatness_ei."
+                    )
+            else:
+                fix = "Check the tuned frequency against the belt frequency across the bed."
             lpv_note = (
                 " LPV bed-map scheduling would also fix it, but is not built in the firmware."
-                if (shaper_id == "SMOOTH_FLATNESS" and not kin_spec.lpv_workspace_scheduling)
+                if (
+                    shaper_id == "SMOOTH_FLATNESS"
+                    and not kin_spec.lpv_workspace_scheduling
+                    and not kin_spec.belt_freq_map
+                )
                 else ""
             )
+            spread_label = (
+                "belt-frequency map residual spread"
+                if (shaper_id == "SMOOTH_FLATNESS" and kin_spec.belt_freq_map and not kin_spec.lpv_workspace_scheduling)
+                else "corner-to-centre belt-frequency spread"
+            )
             out.append(
-                f"{shaper_id} is not robust to the +/-{100.0 * spread:.1f}% corner-to-centre belt-frequency "
-                f"spread: worst-case residual {100.0 * worst:.0f}% against a 5% tolerance, so the recommended "
+                f"{shaper_id} is not robust to the +/-{100.0 * spread:.1f}% {spread_label}: "
+                f"worst-case residual {100.0 * worst:.0f}% against a 5% tolerance, so the recommended "
                 f"acceleration is cut to {100.0 * derate:.0f}% of its smoothing limit (Kalico's SHAPER_CALIBRATE "
                 f"rejects it outright). {fix}{lpv_note}"
             )
@@ -294,10 +320,17 @@ def _kalico_usable_accel_diagnostics(spec: PrinterSpec, usable: dict[str, Any] |
         window = ax["best_window_belt_periods"]
         window_txt = f"window {window:.2f}" if window is not None else "no window beats smooth_mzv"
         set_by = str(ax.get("expected_set_by", "whole_chain")).replace("_", " ")
+        pot_accel = ax.get("potential_accel_mm_s2")
+        pot_txt = (
+            f", potential {pot_accel:,.0f}"
+            if (pot_accel is not None and not ax.get("potential_unlocked", True))
+            else ""
+        )
+        stock_label = f"{ax['stock_shaper']} {ax['stock_max_accel_mm_s2']:,.0f}" if ax.get("stock_shaper") else f"{ax['stock_max_accel_mm_s2']:,.0f}"
         parts.append(
-            f"{ax['axis']} {ax['stock_max_accel_mm_s2']:,.0f} -> corner {ax['usable_accel_predicted_mm_s2']:,.0f}, "
+            f"{ax['axis']} ({stock_label}) -> corner {ax['usable_accel_predicted_mm_s2']:,.0f}, "
             f"whole chain {ax['usable_accel_whole_chain_mm_s2']:,.0f}, fine detail "
-            f"{ax['usable_accel_fine_detail_mm_s2']:,.0f}, expected {ax['usable_accel_expected_mm_s2']:,.0f} mm/s^2 "
+            f"{ax['usable_accel_fine_detail_mm_s2']:,.0f}, expected {ax['usable_accel_expected_mm_s2']:,.0f}{pot_txt} mm/s^2 "
             f"({window_txt}, set by {set_by})"
         )
     if not parts:
@@ -309,14 +342,20 @@ def _kalico_usable_accel_diagnostics(spec: PrinterSpec, usable: dict[str, Any] |
     )
     flags = sorted({f["id"] for key in ("x", "y") for f in ((usable.get(key) or {}).get("flags") or [])})
     flag_txt = f" Flags: {', '.join(flags)}." if flags else ""
+    unlocks = [
+        f"{(usable.get(key) or {}).get('axis', key.upper())}: {(usable.get(key) or {}).get('next_unlock')}"
+        for key in ("x", "y")
+        if (usable.get(key) or {}).get("next_unlock") and not (usable.get(key) or {}).get("potential_unlocked", True)
+    ]
+    unlock_txt = f" Next unlock: {'; '.join(unlocks)}." if unlocks else ""
     method = "path check" if any(
         ((usable.get(k) or {}).get("fine_detail") or {}).get("method") == "path_check" for k in ("x", "y")
     ) else "interpolated from Kalico's tables"
     return [
         f"Kalico belt-stretch compensation with {error}: " + "; ".join(parts)
-        + f". Anchored to smooth_mzv at the stock recommendation; the corner figure is an upper estimate, fine "
+        + f". Anchored to smooth_mzv at the stock auto baseline; the corner figure is an upper estimate, fine "
         f"detail is {method} and includes the second mode's share of the nozzle's motion; expected is the "
-        "smaller of whole chain and fine detail. Simulated, not hardware-verified." + flag_txt
+        f"smaller of whole chain and fine detail.{unlock_txt} Simulated, not hardware-verified." + flag_txt
     ]
 
 
@@ -325,11 +364,52 @@ def _compute_motion_limits(
     modal_fea: ModalResult,
     kinematics: KinematicsReport,
     thermal: HotendThermalReport,
+    kalico_usable_accel: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compute unified 3-way achievable acceleration and 2-way achievable speed ceiling."""
-    shaper_a = float(modal_fea.recommended_max_accel_mm_s2)
-    motor_a = float(kinematics.motor_max_accel_mm_s2)
+    stock_shaper_a = float(modal_fea.recommended_max_accel_mm_s2)
+    base_motor_a = float(kinematics.motor_max_accel_mm_s2)
     belt_a = float(kinematics.belt_max_accel_mm_s2)
+    base_l1 = max(1.0, float(kinematics.shaper_l1_accel_factor))
+    stock_achievable_a = min(stock_shaper_a, base_motor_a, belt_a)
+
+    shaper_a = stock_shaper_a
+    motor_a = base_motor_a
+    eff_l1 = base_l1
+    kalico_stretch_applied = False
+    kalico_stretch_disclaimer: str | None = None
+
+    kalico_opted_in = bool(
+        kalico_usable_accel
+        and (
+            bool(spec.kinematics.belt_freq_map)
+            or spec.kinematics.input_shaper == "smooth_flatness"
+            or (
+                spec.kinematics.drive_type in ("foc_servo", "closed_loop_stepper")
+                and spec.kinematics.foc_ff_source == "host_table"
+                and spec.kinematics.input_shaper not in ("smooth_flatness_zvd", "smooth_flatness_ei")
+            )
+        )
+    )
+    if kalico_opted_in and kalico_usable_accel:
+        axes = [
+            kalico_usable_accel[k]
+            for k in ("x", "y")
+            if isinstance(kalico_usable_accel.get(k), dict)
+        ]
+        if axes:
+            shaper_a = min(float(ax["usable_accel_expected_mm_s2"]) for ax in axes)
+            kalico_motor_factor = max(
+                1.0, *(float(ax.get("motor_accel_factor") or 1.0) for ax in axes)
+            )
+            eff_l1 = max(base_l1, kalico_motor_factor)
+            if eff_l1 > base_l1:
+                motor_a = base_motor_a * (base_l1 / eff_l1)
+            kalico_stretch_applied = True
+            kalico_stretch_disclaimer = (
+                "Includes simulated Kalico belt-stretch compensation (not hardware-verified)."
+            )
+
     achievable_a = min(shaper_a, motor_a, belt_a)
     accel_limiting_factor = min(
         [("shaper", shaper_a), ("motor", motor_a), ("belt", belt_a)],
@@ -339,16 +419,20 @@ def _compute_motion_limits(
     flow_v = float(thermal.max_linear_speed_02x04_mm_s)
     return {
         "shaper_max_accel_mm_s2": round(shaper_a, 0),
+        "stock_shaper_max_accel_mm_s2": round(stock_shaper_a, 0),
         "motor_max_accel_mm_s2": round(motor_a, 0),
         "belt_max_accel_mm_s2": round(belt_a, 0),
         "achievable_max_accel_mm_s2": round(achievable_a, 0),
+        "stock_achievable_max_accel_mm_s2": round(stock_achievable_a, 0),
         "accel_limiting_factor": accel_limiting_factor,
         "motor_max_velocity_mm_s": round(motor_v, 0),
         "flow_max_velocity_mm_s": round(flow_v, 0),
         "configured_max_velocity_mm_s": round(spec.kinematics.max_velocity_mm_s, 0),
         "configured_max_accel_mm_s2": round(spec.kinematics.max_accel_mm_s2, 0),
         "speed_limiting_factor": "motor_voltage" if motor_v < flow_v else "hotend_flow",
-        "shaper_l1_accel_factor": round(kinematics.shaper_l1_accel_factor, 3),
+        "shaper_l1_accel_factor": round(eff_l1, 3),
+        "kalico_stretch_applied": kalico_stretch_applied,
+        "kalico_stretch_disclaimer": kalico_stretch_disclaimer,
     }
 
 
@@ -1489,7 +1573,9 @@ def evaluate_printer(
 
             run_fine_detail_paths(kalico_usable_accel, speed_mm_s=fine_detail_speed_mm_s)
 
-    motion_limits = _compute_motion_limits(spec, modal_fea, kinematics, thermal)
+    motion_limits = _compute_motion_limits(
+        spec, modal_fea, kinematics, thermal, kalico_usable_accel=kalico_usable_accel
+    )
     bom = generate_bom(assembly)
     bom_total_cost_usd = float(bom.total_cost_usd)
     bom_total_mass_kg = float(bom.total_mass_kg)
@@ -1566,9 +1652,33 @@ def evaluate_printer(
             "frequency results are unreliable. Run `printsim check <spec.yaml>` to locate it.",
         )
 
+    from printsim.fea.diagnostics_sim import build_shaketune_diagnostics
+
+    shaketune_diagnostics = build_shaketune_diagnostics(assembly, modal_fea, rcsa=rcsa)
+    for sym in shaketune_diagnostics.get("symptom_summary") or ():
+        if sym not in diagnostics:
+            diagnostics.append(sym)
+
     weight_shaper_gains = compute_weight_shaper_gains(assembly, modal_fea, sensitivity)
     effective_model_params = build_effective_model_params(spec)
     model_confidence = build_model_confidence_audit(spec)
+
+    from printsim.fea.toolhead_accessories_fea import solve_toolhead_accessories_fea
+
+    toolhead_accessories_fea = solve_toolhead_accessories_fea(assembly, static_fea, modal_fea)
+
+    from printsim.fea.print_recommender import recommend_print_settings
+
+    print_settings_recommendations = recommend_print_settings(
+        spec,
+        {
+            "static_fea": static_fea.to_dict(),
+            "modal_fea": modal_fea.to_dict(),
+            "sensitivity": sensitivity.to_dict() if sensitivity is not None else {},
+            "kinematics": kinematics.to_dict(),
+        },
+        assembly=assembly,
+    )
 
     return SimulationReport(
         spec=spec,
@@ -1596,6 +1706,9 @@ def evaluate_printer(
         pressure_advance=pressure_advance,
         kalico_usable_accel=kalico_usable_accel,
         axis_modes_by_position=axis_modes_by_position,
+        shaketune_diagnostics=shaketune_diagnostics,
+        print_settings_recommendations=print_settings_recommendations,
+        toolhead_accessories_fea=toolhead_accessories_fea,
     )
 
 

@@ -1,0 +1,70 @@
+{
+  "asset_id": "probe_mount_archetype",
+  "category": "mounts",
+  "visual_glb": "visual.glb",
+  "has_superelement": false,
+  "visual_triangles": 3028,
+  "visual_bytes": 113028,
+  "name": "Archetype CPAP Eddy-Current Probe Mount (Cartographer3D / Beacon RevH)",
+  "mount_kind": "probe_mount",
+  "compatible_toolheads": [
+    "archetype_cpap"
+  ],
+  "compatible_probes": [
+    "cartographer_v3_standard",
+    "cartographer_v3_flat",
+    "cartographer_v3_low_profile",
+    "beacon_revh_normal",
+    "beacon_revh_low_profile"
+  ],
+  "y_offset_from_nozzle_mm": 23.5,
+  "material_id": "abs_printed",
+  "mass_kg": 0.0074,
+  "com_mm": [
+    0.0,
+    4.0,
+    -13.2
+  ],
+  "port0_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "port1_mm": [
+    0.0,
+    6.0,
+    -24.0
+  ],
+  "ports": {
+    "mount_base": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "probe_mount": [
+      0.0,
+      6.0,
+      -24.0
+    ]
+  },
+  "probe_mounting_holes_mm": [
+    [
+      -15.8,
+      6.0,
+      -24.0
+    ],
+    [
+      15.8,
+      6.0,
+      -24.0
+    ]
+  ],
+  "probe_hole_spacing_mm": 31.6,
+  "dimensions_mm": {
+    "width_x": 38.0,
+    "depth_y": 10.25,
+    "height_z": 30.0
+  },
+  "source": "Parametric build123d printed ABS/ASA eddy-probe mount (31.6 mm M3 spacing)",
+  "source_url": "local"
+}

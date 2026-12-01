@@ -29,7 +29,11 @@ the moving mass. For each mount mode (at least 50% of its strain energy in the m
 is stiff compared with the axis (quasi-static spring, the old series-compliance picture), 1 when
 the frame is inertially free. The singularity at `r = 1` is removed because the mount mode is
 drawn as its own peak. For a rigid frame of mass `M_f`, `A = 1/(M_f + m)` and the result is the
-textbook two-body value `f = f_fixed √(1 + m/M_f)`.
+textbook two-body value `f = f_fixed √(1 + m/M_f)`. Only genuine positive mount-rocking residues
+(`0 < R_k ≤ c_static`) are stripped, and hybridized cantilevered-bed modes (`u_feet_share < 0.50`
+with `bed_ke_share > 0.35`, e.g., Voron 0.2 single-leadscrew bed sway at 31–38 Hz) are excluded
+from `mount_modes` so an unpaired negative/oversized bed-tilt residue cannot inflate or collapse
+`c_dyn`.
 
 Consequences (Voron Trident 300 preset, values move with the preset):
 
@@ -233,11 +237,9 @@ commanded motion first, with the EI / 2HUMP_EI / 3HUMP_EI definition the machine
 - every other idler is the circle tangent to both of its graph segments, so the graph's tangent lines stay exact;
 - radii are the cord-line radii.
 
-Exact tangents and wraps are recomputed at every carriage position. On every example the clamp-to-clamp length of
-each 2WD loop, and the A1 + A2 sum of each AWD loop, is constant across the bed to 1e-9 m, as an ideal CoreXY
-requires. The rear S-wrap idlers are schematic points in the graph and overlap the motor pulley as circles, so they
-are left out. The stock drive wrap is then the plain tangent wrap (≈ 36–60°, not the real ~180°). That affects only
-the drawing and the tooth count in mesh, which still comes from the drive model at the spec wrap angle.
+Exact tangents and wraps are recomputed at every carriage position for both 2WD and AWD clamp-to-clamp loops (in AWD, each belt closes from its rear drive through the opposite rear corner idler `corner_rl_A` / `corner_rr_B` and outer Y return to its front drive, physically coupling front and rear motors without synthetic back-tension). On every example the clamp-to-clamp length of each 2WD and AWD loop is constant across the bed (to 1e-9 m on standard frames), as an ideal CoreXY requires. The rear S-wrap idlers are schematic points in the graph and overlap the motor pulley as circles, so they are left out. The stock drive wrap is then the plain tangent wrap (≈ 36–60°, not the real ~180°). That affects only the drawing and the tooth count in mesh, which still comes from the drive model at the spec wrap angle.
+
+**Per-span modal & static FEA payloads.** `compute_corexy_belt_span_modal_data` and `compute_corexy_static_belt_span_tensions` (`fea/belt_drive_sim.py`, Pyodide-safe) evaluate every span's Euler-Bernoulli tensioned string-beam harmonics `f_n = (n / 2L) sqrt(T/mu + (pi n)^2 EI / (L^2 mu))`, first axial wave mode `(1 / 2L) sqrt(EA / mu)`, steady-state Galerkin standing-wave participation per structural mode (`ModalResult.belt_span_modes`, `ModeShape.span_modes`), and per-span static axial tension/strain/stress across `gravity`, `x`, `y`, and `xy` load cases including AWD rotor-coupled return-span transfer `dT_ret = (k_ret / (k_motor + 2 k_ret)) (dT_1 + dT_2)` (`StaticFEAResult.belt_span_tensions`).
 
 **Stretch, per span.** A stretch wave runs at `√(EA/μ)` ≈ 1.9 km/s in 6 mm GT2, so the first axial mode of a printer
 belt is near 0.6–1 kHz. Below it a span stretches evenly, so each span carries one tension.

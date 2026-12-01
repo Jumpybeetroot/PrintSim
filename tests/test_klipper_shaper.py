@@ -195,3 +195,53 @@ def test_evaluate_printer_shaper_graphs_schema_and_speed() -> None:
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     budget_ms = time_budget(60.0, 350.0)
     assert elapsed_ms < budget_ms, f"Calibration took {elapsed_ms:.2f} ms (budget < {budget_ms:.0f} ms)"
+
+
+def test_estimate_psd_damping_ratio_stops_at_valley_on_split_peak() -> None:
+    """Split/double peaks with a valley above half-power must not merge into one wide damping read."""
+    from printsim.fea.klipper_shaper import estimate_psd_damping_ratio
+
+    freqs = np.linspace(5.0, 150.0, 581)
+    # Two closely spaced peaks (60 Hz and 68 Hz) with true zeta=0.05; valley stays > 0.5 * peak.
+    f1, f2, zeta = 60.0, 68.0, 0.05
+    p1 = 100.0 / (1.0 + ((freqs - f1) / (zeta * f1)) ** 2)
+    p2 = 95.0 / (1.0 + ((freqs - f2) / (zeta * f2)) ** 2)
+    split_psd = p1 + p2
+
+    zeta_valley = estimate_psd_damping_ratio(freqs, split_psd, stop_at_valleys=True)
+    zeta_merged = estimate_psd_damping_ratio(freqs, split_psd, stop_at_valleys=False)
+    assert zeta_valley < zeta_merged * 0.8
+    assert 0.04 <= zeta_valley <= 0.09
+
+    # Single clean peak must be identical with or without valley stopping.
+    assert estimate_psd_damping_ratio(freqs, p1, stop_at_valleys=True) == pytest.approx(
+        estimate_psd_damping_ratio(freqs, p1, stop_at_valleys=False), rel=1e-12
+    )
+
+
+def test_polynomial_ei_damping_ratio_guards() -> None:
+    """Polynomial EI-family shapers enforce upper damping-ratio limits and skip cleanly in AUTO."""
+    from printsim.fea.klipper_shaper import SHAPER_MAX_DAMPING_RATIO
+
+    for name, cap in SHAPER_MAX_DAMPING_RATIO.items():
+        # Up to cap succeeds; above cap raises ValueError.
+        amps, times = get_shaper_pulses(name, 60.0, damping_ratio=cap, ei_defs="polynomial")
+        assert len(amps) == len(times)
+        with pytest.raises(ValueError, match="damping_ratio"):
+            get_shaper_pulses(name, 60.0, damping_ratio=cap + 0.02, ei_defs="polynomial")
+        # Closed-form definition stays valid above polynomial cap.
+        cf_amps, cf_times = get_shaper_pulses(name, 60.0, damping_ratio=cap + 0.02, ei_defs="closed_form")
+        assert len(cf_amps) == len(cf_times)
+
+    # AUTO calibration at damping_ratio=0.25 skips 3HUMP_EI (cap 0.2) without failing.
+    graph = calibrate_axis_shapers("X", 60.0, damping_ratio=0.25, shaper_firmware="klipper")
+    cand_names = [c.name for c in graph.candidates]
+    assert "3HUMP_EI" not in cand_names
+    assert "2HUMP_EI" in cand_names
+    assert "MZV" in cand_names
+
+    # Explicit request for 3HUMP_EI above its cap raises ValueError.
+    with pytest.raises(ValueError, match="damping_ratio"):
+        calibrate_axis_shapers(
+            "X", 60.0, shaper_choice="3HUMP_EI", damping_ratio=0.25, shaper_firmware="klipper"
+        )

@@ -1103,6 +1103,79 @@ machines:
     source: "VORONDesign Discord #voron_resonance_basic_help (bsmt, 2024-12-21, thread 1320123565785223288)"
     notes: "Voron 2.4 350 flying gantry, Vitalii CNC Tap, Rama idlers, pin mod, GE5C Z-joints, 108 Hz cold belts, cable chains; Shake&Tune X w0=50.1 Hz (MZV 49.8 Hz, Peak 2 @ 131 Hz Tap mode), Y w0=36.0 Hz."
 
+  - id: voron_24_350_printedtap_sb_raynard
+    name: Voron 2.4r2 350 LDO Rev D + Printed Tap + StealthBurner + Nitehawk-SB (raynard)
+    tier: 1
+    evidence: shaketune_graph  # Shake&Tune v6.0.0 X/Y/Belts/AXES_MAP graphs, thread 1577130716343304192
+    firmware:
+      name: klipper
+      run_date: 2026-12-01
+      tool: shaketune  # v6.0.0
+    architecture: corexy
+    base_preset: corexy_voron_style.yaml
+    overrides:
+      frame:
+        width_mm: 510
+        depth_mm: 510
+        height_mm: 530
+      gantry:
+        hardware_kit: ldo_voron_kit
+        drive_mode: 2wd
+        double_shear_pulleys: true
+        y_rail_mount: bottom
+        belt:
+          pretension_n: 9.3  # PFMakes v3 = 2.1 on 150 mm 6 mm GT2 span (~9.3 N)
+      kinematics:
+        build_volume_mm: [350, 350, 330]
+        square_corner_velocity_mm_s: 7.0
+        xy_stepper:
+          run_current_a: 1.45  # LDO-42STH48-2504AH(S55) 24 V
+      toolhead:
+        preset_id: stealthburner
+        total_mass_g: 425.0  # StealthBurner + CW2 + Printed Tap (excl. 18 g Nitehawk-SB & 30 g Revo Voron)
+        z_probe_type: printed_tap
+        umbilical_type: usb_umbilical
+        umbilical_support: nitinol_wire
+        umbilical_rubbing: x_beam
+        toolhead_board:
+          preset_id: nitehawk_sb
+        hotend:
+          preset_id: e3d_revo_voron
+          mass_g: 30.0
+          structural_stiffness_n_per_mm: 165.0
+          mount_style: rigid_4bolt_m3
+      bed:
+        size_mm: [350, 350]
+        mass_g: 3600
+        z_leadscrew_type: gt2_9mm_z_belt
+    measured:
+      x_freq_hz: 94.8
+      x_shaper: 3HUMP_EI
+      x_recommended: 3HUMP_EI  # S&T v6.0.0: 3HUMP_EI @ 94.8 Hz (5990 mm/s^2, 0.0% vib, 0.102 smooth)
+      x_fits:
+        ZV: {freq_hz: 47.6, vibrations_pct: 8.0, smoothing: 0.08, max_accel_mm_s2: 8570}
+        MZV: {freq_hz: 32.4, vibrations_pct: 2.1, smoothing: 0.18, max_accel_mm_s2: 2910}
+        EI: {freq_hz: 47.8, vibrations_pct: 0.0, smoothing: 0.14, max_accel_mm_s2: 4160}
+        2HUMP_EI: {freq_hz: 50.4, vibrations_pct: 0.0, smoothing: 0.22, max_accel_mm_s2: 2380}
+        3HUMP_EI: {freq_hz: 94.8, vibrations_pct: 0.0, smoothing: 0.102, max_accel_mm_s2: 5990}
+      x_peak_hz: 46.0  # Shake&Tune w0 (Peak 2 = 126.1 Hz pure X PCB/Tap mode)
+      x_damping_ratio: 0.092
+      x_max_accel_mm_s2: 5990
+      y_freq_hz: 35.0
+      y_shaper: MZV
+      y_recommended: MZV  # S&T v6.0.0: MZV @ 35.0 Hz (3500 mm/s^2, 0.1% vib, 0.166 smooth)
+      y_fits:
+        ZV: {freq_hz: 38.4, vibrations_pct: 8.3, smoothing: 0.11, max_accel_mm_s2: 5210}
+        MZV: {freq_hz: 35.0, vibrations_pct: 0.1, smoothing: 0.166, max_accel_mm_s2: 3500}
+        EI: {freq_hz: 42.8, vibrations_pct: 0.0, smoothing: 0.18, max_accel_mm_s2: 3250}
+        2HUMP_EI: {freq_hz: 55.0, vibrations_pct: 0.0, smoothing: 0.19, max_accel_mm_s2: 2950}
+        3HUMP_EI: {freq_hz: 69.0, vibrations_pct: 0.0, smoothing: 0.19, max_accel_mm_s2: 2930}
+      y_peak_hz: 34.1  # Shake&Tune w0 (Peak 2 = 71.2 Hz)
+      y_damping_ratio: 0.094
+      y_max_accel_mm_s2: 3500
+    source: "VORONDesign Discord #voron_resonance_basic_help (raynard, 2026-12-01, thread 1577130716343304192)"
+    notes: "Voron 2.4r2 350 LDO Rev D (Leviathan + Nitehawk-SB USB umbilical + PUG + Nitinol wire rubbing on X-beam), StealthBurner + CW2 + Revo Voron + Printed Tap, SBFI/BZI/pin mod/GE5C/double shear, 6 mm XY belts (PFMakes 2.1 ~9.3 N), 9 mm Z belts. X Peak 2 @ 126.1 Hz pulls S&T to 3HUMP_EI @ 94.8 Hz; Belts 95.8% similarity; AXES_MAP motion noise 883 mm/s^2 (stationary 18.9/19.4/37.6 mm/s^2)."
+
   - id: voron_24_350_cnctap_xol_bsmt
     name: Voron 2.4 350 + Vitalii CNC Tap + XOL Umbilical (bsmt)
     tier: 1
@@ -1798,6 +1871,123 @@ machines:
     source: "Monolith Discord thread Tridentbert (jaak0b), graphs msg 1566552315517997157 (2026-11-01); 20261130_tridentbert_evidence.json"
     notes: "Pulse mode at ApH 100 the next day (msg 1566841838768357387): X MZV 136.6 / Y MZV 82.8. A pulse run at ApH 75 that night gave a broken X graph (2HUMP_EI recommended); not used. Belt graph 99.5 % similarity. Shake&Tune v6 calls the installed firmware's find_best_shaper with its default list; Kalico fb200af0's is Klipper's five shapers under Klipper's pre-c339bb0c rule, so the row runs as klipper_legacy. Model sensitivity (2026-11-30, legacy rule): toolhead +/-20 g moves MZV 0.9-1.7 %; belt 12 N / 40 N moves it -5.2 to -6.2 % / +6.3 to +7.3 %; Carbonara X beam +3.6 % on Y only. Both axes fell ~6 % from the 2026-10-11 row while the model predicts 1-1.5 %: a small belt-tension drop (planned 2026-10-12) would explain it, not confirmed."
 
+  - id: voron_24_350_monolith_awd_fer662
+    name: Voron 2.4 350 Monolith AWD + Carbonara + Dreadnaught CPAP (fer662)
+    tier: 1
+    evidence: shaketune_graph  # inputshaper_20261127_122053_axis_X.png & inputshaper_20261127_104033_axis_Y.png, msg 1577024125858484274
+    firmware:
+      name: kalico  # Shake&Tune v6.0.0 fits Kalico's 9 shapers (SMOOTH_ZV..SMOOTH_SI + MZV/EI/2HUMP_EI)
+      run_date: 2026-11-27
+      tool: shaketune
+      test_max_freq_hz: 200
+      max_shaper_freq_hz: 200  # 2HUMP_EI X fits at 169.6 Hz (above stock 150 Hz ceiling)
+    architecture: corexy
+    base_preset: voron_monolith_awd.yaml
+    overrides:
+      frame:
+        width_mm: 550
+        depth_mm: 550
+        height_mm: 550
+        profile: extrusion_2040
+        upright_profile: extrusion_4040
+        panel_thickness_mm: 3.0  # 3 mm Al + 15 mm PU foam + 3 mm oven insulation + Al tape; 6 mm PC clicky-clack door
+        chamber_insulation_mm: 18.0
+        chamber_heater_id: monolith_500w_ptc
+        chamber_temp_c: 25.0  # test temperature not stated; room temp assumed
+      gantry:
+        hardware_kit: monolith_ldo_cnc_awd
+        drive_mode: awd
+        x_beam_profile: cf_tube_20x20_carbonara
+        cf_rail_mounting: two_wall_clamped_inserts  # Carbonara X beam with PPA-CF inserts
+        x_rail_profile: mgn12_rail  # Airtacs LRM12L1-X400mm-CH (MGN12C)
+        y_rail_profile: mgn9_rail   # Airtacs LRM9L1-X400mm-AH (MGN9H)
+        carriage_mass_g: 256.0  # models ~210 g dressed LDO CNC + MGN9H pair
+        z_joint_type: double    # doubled Hybrid Z joints on front, SLM Z joints on rear
+        z_joint_material: hybrid
+        belt:
+          type: gt2_10mm
+          pretension_n: 58.0  # ~2RF on 10 mm belts (dderg: 12 mm @ 2RF ~ 70 N -> 10 mm @ 2RF ~ 58 N)
+      kinematics:
+        build_volume_mm: [350, 350, 330]
+        square_corner_velocity_mm_s: 5.0  # printed on both Shake&Tune graphs
+        xy_stepper:
+          preset_id: ldo_2504ah_s45r
+          name: Monolith LDO 42STH48-2504AH-S45R
+          holding_torque_nm: 0.55
+          rated_current_a: 2.5
+          run_current_a: 2.5
+          phase_resistance_ohm: 1.2
+          inductance_mh: 1.5
+          supply_voltage_v: 48.0
+          rotor_inertia_kg_m2: 8.45e-6
+          motor_mass_g: 372
+      toolhead:
+        preset_id: dreadnaught_cpap
+        mount_material: ppa_cf_printed  # annealed PPA-CF Dreadnaught
+        total_mass_g: 301.0  # ESTIMATE: dreadnaught_cpap 321 g (HIWIN MGN12H) - ~20 g for Airtacs MGN12C; Fysetc Sherpa Mini v3 + 8T Moons ~135 g
+        accelerometer_source: nozzle  # rear NEMA14 PCB appears to be a passive breakout board; nozzle ADXL assumed
+        toolhead_board:
+          preset_id: nitehawk_36  # models ~12.5 g rear-mounted 36 mm NEMA14 passive breakout board on brass standoffs + printed bracket behind Sherpa Mini v3 Moons 8T
+          mount_type: rear_nema14_standoff
+          mount_style: printed_standoffs
+        hotend:
+          preset_id: chube_air
+      bed:
+        size_mm: [350, 350]
+        mass_g: 3600
+        z_drive: belted_quad_z
+        z_rail_profile: mgn9_rail  # Formbot kit MGN9 Z rails
+        z_leadscrew_type: gt2_9mm_z_belt
+        mount_type: floating_4pt
+    measured:
+      x_freq_hz: 120.6
+      x_shaper: SMOOTH_MZV
+      x_recommended: SMOOTH_MZV  # "For low vibrations: SMOOTH_MZV @ 120.6 Hz"; S&T performance line: EI @ 158.8 Hz
+      x_fits:
+        SMOOTH_ZV: {freq_hz: 21.8, vibrations_pct: 0.3, smoothing: 0.352, max_accel_mm_s2: 1610}
+        SMOOTH_MZV: {freq_hz: 120.6, vibrations_pct: 0.0, smoothing: 0.017, max_accel_mm_s2: 41430}
+        SMOOTH_EI: {freq_hz: 123.4, vibrations_pct: 0.0, smoothing: 0.018, max_accel_mm_s2: 38380}
+        SMOOTH_2HUMP_EI: {freq_hz: 123.9, vibrations_pct: 0.0, smoothing: 0.019, max_accel_mm_s2: 37030}
+        SMOOTH_ZVD_EI: {freq_hz: 139.2, vibrations_pct: 0.0, smoothing: 0.021, max_accel_mm_s2: 31720}
+        SMOOTH_SI: {freq_hz: 123.3, vibrations_pct: 0.0, smoothing: 0.019, max_accel_mm_s2: 36360}
+        MZV: {freq_hz: 125.0, vibrations_pct: 2.4, smoothing: 0.016, max_accel_mm_s2: 45560}
+        EI: {freq_hz: 158.8, vibrations_pct: 3.4, smoothing: 0.015, max_accel_mm_s2: 45960}
+        2HUMP_EI: {freq_hz: 169.6, vibrations_pct: 0.4, smoothing: 0.022, max_accel_mm_s2: 30820}
+      x_peak_hz: 122.2
+      x_damping_ratio: 0.029
+      x_max_accel_mm_s2: 41430
+      y_freq_hz: 88.0
+      y_shaper: SMOOTH_MZV
+      y_recommended: SMOOTH_MZV  # "For low vibrations: SMOOTH_MZV @ 88.0 Hz"; S&T performance line: SMOOTH_ZV @ 89.6 Hz
+      y_fits:
+        SMOOTH_ZV: {freq_hz: 89.6, vibrations_pct: 1.5, smoothing: 0.024, max_accel_mm_s2: 28790}
+        SMOOTH_MZV: {freq_hz: 88.0, vibrations_pct: 0.0, smoothing: 0.029, max_accel_mm_s2: 22060}
+        SMOOTH_EI: {freq_hz: 90.2, vibrations_pct: 0.0, smoothing: 0.031, max_accel_mm_s2: 20500}
+        SMOOTH_2HUMP_EI: {freq_hz: 90.5, vibrations_pct: 0.0, smoothing: 0.032, max_accel_mm_s2: 19750}
+        SMOOTH_ZVD_EI: {freq_hz: 101.8, vibrations_pct: 0.0, smoothing: 0.036, max_accel_mm_s2: 16970}
+        SMOOTH_SI: {freq_hz: 90.1, vibrations_pct: 0.0, smoothing: 0.032, max_accel_mm_s2: 19420}
+        MZV: {freq_hz: 87.0, vibrations_pct: 2.3, smoothing: 0.028, max_accel_mm_s2: 22080}
+        EI: {freq_hz: 99.0, vibrations_pct: 0.7, smoothing: 0.034, max_accel_mm_s2: 17860}
+        2HUMP_EI: {freq_hz: 91.6, vibrations_pct: 0.0, smoothing: 0.067, max_accel_mm_s2: 8980}
+      y_peak_hz: 88.5
+      y_damping_ratio: 0.034
+      y_max_accel_mm_s2: 22060
+    source: "Monolith Discord thread 'Fer662's v2.4 350' (fer662, 2026-11-30, https://discord.com/channels/1227971059764953230/1577024125858484274/1577024125858484274; Shake&Tune v6.0.0 graphs 2026-11-27)"
+    notes: >-
+      Voron 2.4 350 flying gantry in 4040+4020 frame with 3 mm Al + 15 mm PU foam + 3 mm oven insulation panels
+      and 6 mm PC clicky-clack door; LDO CNC Monolith AWD, Carbonara CF X-beam with PPA-CF inserts, Airtacs
+      LRM12L1-X400mm-CH (MGN12C) X rail, Airtacs LRM9L1-X400mm-AH (MGN9H) Y rails, Formbot MGN9 Z rails, SLM Z
+      joints on rear + doubled Hybrid Z joints on front, 10 mm belts @ ~2RF (~58 N), Monolith LDO 2504 @ 48 V
+      2.5 A (TMC5160), annealed PPA-CF Dreadnaught toolhead + Chube Air + Fysetc Sherpa Mini v3 + 8T Moons +
+      rear-mounted 36 mm NEMA14 passive breakout board (modeled via nitehawk_36 ~12.5 g mass/CoG on brass
+      standoffs + printed strain-relief bracket behind extruder stepper; nozzle ADXL assumed) + WS9290 48 V
+      CPAP, 500 W PTC chamber heater, FT EMS. Shake&Tune v6.0.0 PULSE-ONLY (ApH 90.0, SCV 5.0 mm/s) to 200 Hz:
+      X main peak 122.2 Hz (zeta 0.029) + secondary peak at 191.4 Hz (persists across toolhead swaps; PrintSim
+      predicts a structural X secondary mode at ~174 Hz even at the nozzle; owner notes side backers and doubled
+      Z joints gave minimal change); Y clean single peak 88.5 Hz (zeta 0.034). Unsourced / estimated: dressed
+      toolhead mass (not weighed; modeled as 301 g excl. Chube Air + 12.5 g rear breakout PCB), accelerometer
+      location (nozzle ADXL assumed), and test chamber temperature (25 C assumed).
+
   # =========================================================================
   # TIER 2: Community Multi-Build Consensus References
   # =========================================================================
@@ -1900,6 +2090,128 @@ machines:
       y_max_accel_mm_s2: 21800
     source: "Doron Velta open-source delta benchmarks (docs/community_touchstones.md)"
     notes: "2020 3-tower lightweight delta with compact effector."
+
+  - id: formbot_v02_120_grim_reaper_nozzle
+    name: Formbot Voron 0.2 120 (Grim Reaper, Dragon Burner + Sherpa Mini + TZ V6, Nozzle S2DW)
+    tier: 1
+    evidence: shaketune_graph
+    firmware:
+      name: klipper
+      version: v0.13.0-816-gee2c6fb6
+      run_date: 2026-11-12
+      tool: shaketune
+      max_shaper_freq_hz: 150.0
+      test_max_freq_hz: 133.3
+    hardware_evidence:
+      belt_tension: "110 Hz on Prusa web belt tuner (msgs 1566564359805603851, 1568993747855740930)"
+      xy_motors: "MOONS' MS14HS5P4150 @ 0.636 A RMS, 24 V, TMC2209 + klipper_tmc_autotune (klippy_11.log)"
+      drive_mode: "2WD CoreXY, stock Formbot Voron 0.2 1515 frame, 6 mm GT2, MGN7H rails (Z0)"
+      accelerometer: "BTT S2DW mounted rigidly on TZ V6 nozzle (msg 1570518922866851842)"
+    architecture: corexy
+    base_preset: formbot_voron_v02_120.yaml
+    overrides:
+      gantry:
+        drive_mode: 2wd
+        belt:
+          pretension_n: 9.04  # 110.0 Hz on 150 mm span
+      kinematics:
+        xy_stepper:
+          run_current_a: 0.636
+      toolhead:
+        total_mass_g: 215.0  # estimated Dragon Burner ABS + Sherpa Mini (MOONS CSE14HRA1L410A) + MGN7H excl. TZ V6 (28 g)
+        toolhead_board:
+          preset_id: nozzle_adxl
+    measured:  # Shake&Tune v6.0.0 pulse-only, ApH=100, SCV=6.0, 2026-11-12 20:15 (msg 1570518922866851842)
+      x_freq_hz: 80.2
+      x_shaper: MZV
+      x_max_accel_mm_s2: 18750
+      x_recommended: EI
+      x_fits:
+        ZV: {freq_hz: 120.2, vibrations_pct: 21.3, smoothing: 0.017, max_accel_mm_s2: 55530}
+        MZV: {freq_hz: 80.2, vibrations_pct: 3.1, smoothing: 0.035, max_accel_mm_s2: 18750}
+        EI: {freq_hz: 106.8, vibrations_pct: 3.1, smoothing: 0.031, max_accel_mm_s2: 20800}
+        2HUMP_EI: {freq_hz: 104.2, vibrations_pct: 0.3, smoothing: 0.054, max_accel_mm_s2: 11650}
+        3HUMP_EI: {freq_hz: 112.2, vibrations_pct: 0.0, smoothing: 0.069, max_accel_mm_s2: 8680}
+      x_peak_hz: 132.6
+      x_damping_ratio: 0.024
+      y_freq_hz: 90.0
+      y_shaper: MZV
+      y_max_accel_mm_s2: 23740
+      y_recommended: MZV  # "For low vibrations: MZV @ 90.0 Hz"; "For performance: ZV @ 93.0 Hz"
+      y_fits:
+        ZV: {freq_hz: 93.0, vibrations_pct: 4.9, smoothing: 0.025, max_accel_mm_s2: 33480}
+        MZV: {freq_hz: 90.0, vibrations_pct: 0.2, smoothing: 0.030, max_accel_mm_s2: 23740}
+        EI: {freq_hz: 110.2, vibrations_pct: 0.0, smoothing: 0.031, max_accel_mm_s2: 22090}
+        2HUMP_EI: {freq_hz: 142.0, vibrations_pct: 0.0, smoothing: 0.033, max_accel_mm_s2: 21420}
+        3HUMP_EI: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.044, max_accel_mm_s2: 15080}  # 150 Hz ceiling
+      y_peak_hz: 87.4
+      y_damping_ratio: 0.073
+    source: "VORONDesign Discord #First V0.2 Build and VFAs correction (Grim Reaper, 2026-11-12, msg 1570518922866851842)"
+    notes: "After Lagermeister BF2 rail relube and 0.1 mm idler shim fix. X has dominant 132.6 Hz belt peak + 74.9/104.5 Hz secondary peaks; Y is a clean single peak at 87.4 Hz."
+
+  - id: formbot_v02_120_grim_reaper_front
+    name: Formbot Voron 0.2 120 (Grim Reaper, Dragon Burner + Sherpa Mini + TZ V6, Front S2DW)
+    tier: 1
+    evidence: shaketune_graph
+    firmware:
+      name: klipper
+      version: v0.13.0-816-gee2c6fb6
+      run_date: 2026-11-12
+      tool: shaketune
+      max_shaper_freq_hz: 150.0
+      test_max_freq_hz: 133.3
+    hardware_evidence:
+      belt_tension: "110 Hz on Prusa web belt tuner (msgs 1566564359805603851, 1568993747855740930)"
+      xy_motors: "MOONS' MS14HS5P4150 @ 0.636 A RMS, 24 V, TMC2209 + klipper_tmc_autotune (klippy_11.log)"
+      drive_mode: "2WD CoreXY, stock Formbot Voron 0.2 1515 frame, 6 mm GT2, MGN7H rails (Z0)"
+      accelerometer: "BTT S2DW on Chiroy printed front Dragon Burner mount (msg 1570506957947801610)"
+    architecture: corexy
+    base_preset: formbot_voron_v02_120.yaml
+    overrides:
+      gantry:
+        drive_mode: 2wd
+        belt:
+          pretension_n: 9.04
+      kinematics:
+        xy_stepper:
+          run_current_a: 0.636
+      toolhead:
+        total_mass_g: 215.0
+        toolhead_board:
+          preset_id: ebb36
+          name: BTT S2DW (Front Dragon Burner Cowl)
+          mass_g: 5.0
+          cog_offset_mm: [0.0, -52.0, -12.0]
+          mount_style: flexible_clip
+          mount_stiffness_n_per_mm: 28.0
+          sensor_offset_mm: [0.0, -52.0, -12.0]
+    measured:  # Shake&Tune v6.0.0 pulse-only, ApH=100, SCV=6.0, 2026-11-12 19:27 (msg 1570506957947801610)
+      x_freq_hz: 67.4
+      x_shaper: MZV
+      x_max_accel_mm_s2: 13330
+      x_recommended: 3HUMP_EI
+      x_fits:
+        ZV: {freq_hz: 99.0, vibrations_pct: 23.5, smoothing: 0.023, max_accel_mm_s2: 38000}
+        MZV: {freq_hz: 67.4, vibrations_pct: 2.0, smoothing: 0.048, max_accel_mm_s2: 13330}
+        EI: {freq_hz: 86.4, vibrations_pct: 2.4, smoothing: 0.046, max_accel_mm_s2: 13580}
+        2HUMP_EI: {freq_hz: 87.2, vibrations_pct: 0.1, smoothing: 0.076, max_accel_mm_s2: 8070}
+        3HUMP_EI: {freq_hz: 142.6, vibrations_pct: 1.9, smoothing: 0.048, max_accel_mm_s2: 13620}
+      x_peak_hz: 68.6
+      x_damping_ratio: 0.080
+      y_freq_hz: 90.2
+      y_shaper: MZV
+      y_max_accel_mm_s2: 23830
+      y_recommended: MZV
+      y_fits:
+        ZV: {freq_hz: 92.2, vibrations_pct: 6.5, smoothing: 0.026, max_accel_mm_s2: 32880}
+        MZV: {freq_hz: 90.2, vibrations_pct: 0.5, smoothing: 0.029, max_accel_mm_s2: 23830}
+        EI: {freq_hz: 105.2, vibrations_pct: 0.0, smoothing: 0.033, max_accel_mm_s2: 20130}
+        2HUMP_EI: {freq_hz: 136.4, vibrations_pct: 0.0, smoothing: 0.035, max_accel_mm_s2: 19770}
+        3HUMP_EI: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.044, max_accel_mm_s2: 15110}  # 150 Hz ceiling
+      y_peak_hz: 88.9
+      y_damping_ratio: 0.070
+    source: "VORONDesign Discord #First V0.2 Build and VFAs correction (Grim Reaper, 2026-11-12, msg 1570506957947801610)"
+    notes: "48 minutes before nozzle run on identical hardware. Front printed cowl mount amplifies 68.6 Hz roll/cowl mode, inverting X < Y (67.4 vs 90.2 Hz MZV)."
 
 # ===========================================================================
 # CONTROLLED SAME-MACHINE A/B SWEEPS (Physics Trend & Sensitivity Checks)
@@ -2072,3 +2384,11 @@ controlled_sweeps:
     axis: Y
     measured_ratio: 0.934  # 82.0 / 87.8 MZV, both sweep ApH 75 (pulse: 82.8 / 88.6 = 0.935)
     source: "Monolith Discord Tridentbert thread (jaak0b) 2026-10-11 -> 2026-11-01"
+
+  - id: grim_reaper_v02_nozzle_vs_front_s2dw_x
+    name: "Grim Reaper Formbot V0.2: Nozzle S2DW vs Front Printed Mount (X-axis)"
+    baseline_machine: formbot_v02_120_grim_reaper_front
+    variant_machine: formbot_v02_120_grim_reaper_nozzle
+    axis: X
+    measured_ratio: 1.190  # 80.2 / 67.4 MZV, same machine 48 min apart (2026-11-12 19:27 -> 20:15)
+    source: "VORONDesign Discord #First V0.2 Build and VFAs correction (Grim Reaper, 2026-11-12, msgs 1570506957947801610 & 1570518922866851842)"

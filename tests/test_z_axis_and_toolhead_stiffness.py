@@ -305,7 +305,9 @@ def test_delta_axisymmetric_toolhead_xy_symmetry_and_bracket_mass() -> None:
     )
 
     mo = solve_modal_fea(asm)
-    assert abs(mo.modes[1].frequency_hz - mo.modes[2].frequency_hz) < 2.5
+    xy_modes = [m for m in mo.modes if (m.x_axis_share_pct + m.y_axis_share_pct) > 10.0]
+    assert len(xy_modes) >= 2
+    assert abs(xy_modes[0].frequency_hz - xy_modes[1].frequency_hz) < 2.5
 
 
 # ---------------------------------------------------------------------------
@@ -315,7 +317,7 @@ def test_delta_axisymmetric_toolhead_xy_symmetry_and_bracket_mass() -> None:
 
 def test_z_rail_profiles_stiffness_and_bedslinger_geometry() -> None:
     """Verify none < mgn9 < mgn12, rod_8 < rod_10 < rod_12 < mgn12, and Bedslinger Y-rail height."""
-    assert len(Z_RAIL_PROFILES) == 6
+    assert len(Z_RAIL_PROFILES) == 7
     trident = PrinterSpec.from_yaml(EXAMPLES_DIR / "voron_trident_300.yaml")
 
     rail_profiles = ["none", "mgn9_rail", "mgn12_rail"]
@@ -470,7 +472,7 @@ def test_flex_breakdown_sums_to_100_and_geometry_dict_z_bed_metadata() -> None:
 
     bc_x, bc_y, _ = gdict["bed_center_mm"]
     bx, by = gdict["bed_size_mm"]
-    assert len(gdict["bed_mount_points_mm"]) == 3  # kinematic_3pt default
+    assert len(gdict["bed_mount_points_mm"]) == 4  # Voron 2.4 floating_4pt stock mount
     for mx, my, _ in gdict["bed_mount_points_mm"]:
         assert bc_x - 0.5 * bx <= mx <= bc_x + 0.5 * bx
         assert bc_y - 0.5 * by <= my <= bc_y + 0.5 * by
@@ -490,12 +492,12 @@ def test_api_and_mcp_expose_new_catalogs_and_hotend_overrides() -> None:
     payload = resp.json()
     assert len(payload["hotend_presets"]) == 14
     assert len(payload["z_drive_mechanisms"]) == 12
-    assert len(payload["z_rail_profiles"]) == 6
+    assert len(payload["z_rail_profiles"]) == 7
 
     mcp_cat = dispatch_tool("list_catalog", {})
     assert len(mcp_cat["hotend_presets"]) == 14
     assert len(mcp_cat["z_drive_mechanisms"]) == 12
-    assert len(mcp_cat["z_rail_profiles"]) == 6
+    assert len(mcp_cat["z_rail_profiles"]) == 7
 
     trident_yaml = dispatch_tool("get_preset_yaml", {"preset_id": "voron_trident_300"})["yaml_text"]
     cmp_res = dispatch_tool(

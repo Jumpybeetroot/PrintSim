@@ -16,6 +16,7 @@ import {
 const FALLBACK_Z_RAIL_PROFILES: Array<{ id: ZRailProfileType; name: string }> = [
   { id: "mgn12_rail", name: "MGN12H Linear Rail (12×8mm)" },
   { id: "mgn9_rail", name: "MGN9H Linear Rail (9×6.5mm)" },
+  { id: "mgn7_rail", name: "MGN7H Linear Rail (7×4.8mm)" },
   { id: "steel_rod_8mm", name: "8mm Smooth Steel Rods" },
   { id: "steel_rod_10mm", name: "10mm Smooth Steel Rods" },
   { id: "steel_rod_12mm", name: "12mm Smooth Steel Rods" },
@@ -206,6 +207,7 @@ const FALLBACK_BED_MOUNT_PARAMS: Record<
   floating_4pt: { k_axial_n_per_mm: 12000, k_lateral_n_per_mm: 6000, k_restraint_thermal_n_per_mm: 2800, damping_delta: 0.002, standoff_height_mm: 12 },
   silicone_4pt: { k_axial_n_per_mm: 48, k_lateral_n_per_mm: 16, k_restraint_thermal_n_per_mm: 32, damping_delta: 0.008, standoff_height_mm: 16 },
   silicone_4pt_clamped: { k_axial_n_per_mm: 2000, k_lateral_n_per_mm: 400, k_restraint_thermal_n_per_mm: 64, damping_delta: 0.006, standoff_height_mm: 16 },
+  springs_3pt: { k_axial_n_per_mm: 14, k_lateral_n_per_mm: 4.0, k_restraint_thermal_n_per_mm: 7.5, damping_delta: 0.004, standoff_height_mm: 14 },
   springs_4pt: { k_axial_n_per_mm: 16, k_lateral_n_per_mm: 4.5, k_restraint_thermal_n_per_mm: 9, damping_delta: 0.004, standoff_height_mm: 20 },
 };
 
@@ -394,6 +396,20 @@ const BED_MOUNT_OPTIONS: Array<{
     tacoLabel: "Low Compliant Relief",
     tacoTone: "info",
     tacoTitle: "Thermal growth slips through the M3 hole clearance and shears the silicone",
+  },
+  {
+    id: "springs_3pt",
+    group: "standard",
+    label: "3-Pt Bed Springs (Voron V0.2)",
+    shortLabel: "3-Pt Springs (V0)",
+    hint: "Stock Voron V0.2 3-point M3 compression springs + knurled thumbnuts on cantilevered 1515/Kirigami bed carrier.",
+    points: 3,
+    tapRated: false,
+    tapLabel: "Compliant — Not Tap-Rated",
+    tapTitle: "Low axial spring stiffness deflects under nozzle probing forces",
+    tacoLabel: "Low Compliant Relief",
+    tacoTone: "info",
+    tacoTitle: "Compliant 3-point coil springs absorb radial expansion with minimal plate buckling",
   },
   {
     id: "springs_4pt",
@@ -1040,7 +1056,7 @@ export const DesignBedZSection: React.FC<DesignBedZSectionProps> = ({
                   const catItem = catalog.z_rail_profiles?.find((r) => r.id === opt.id);
                   const st =
                     catItem?.model_status ??
-                    (opt.id === "mgn12_rail" || opt.id === "mgn9_rail"
+                    (opt.id === "mgn12_rail" || opt.id === "mgn9_rail" || opt.id === "mgn7_rail"
                       ? "complete"
                       : "generic_standin");
                   return st === statusKey;

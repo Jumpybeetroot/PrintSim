@@ -438,11 +438,19 @@ def _cad_gantry_bracket_stiffness_n_m(
         aid = stations.get(st_key)
         if not aid:
             continue
+        ps_spec = getattr(spec, "print_settings", None)
+        zone_key = "xy_joints" if st_key == "xy_left" else "gantry_brackets"
+        ps_st = (
+            ps_spec.resolve_for_part(aid, zone_key, "gantry_brackets", "gantry")
+            if ps_spec is not None and not ps_spec.is_default_noop
+            else None
+        )
         se = load_superelement(
             "gantry_brackets",
             aid,
             material_id=spec.gantry.bracket_material,
             chamber_temp_c=motor_mount_temp_c,
+            print_settings=ps_st,
         )
         if se is None:
             continue
@@ -570,6 +578,22 @@ def resolve_gantry_bracket(spec: PrinterSpec) -> dict[str, Any]:
             if cad_k is not None:
                 base_stiff_n_m = cad_k
                 cad_backed = True
+        if not cad_backed:
+            ps_spec = getattr(spec, "print_settings", None)
+            if ps_spec is not None and not ps_spec.is_default_noop:
+                bkt_mat_fb = get_material(spec.gantry.bracket_material)
+                if bool(bkt_mat_fb.is_printed_polymer):
+                    ps_bkt = ps_spec.resolve_for_part("gantry_brackets", "gantry")
+                    if ps_bkt is not None:
+                        from printsim.fea.print_structure import (
+                            VORON_DEFAULT_PRINT_SETTINGS,
+                            print_settings_scale_factors,
+                        )
+
+                        ps_k_fb, _ = print_settings_scale_factors(
+                            ps_bkt, VORON_DEFAULT_PRINT_SETTINGS, 0.010
+                        )
+                        base_stiff_n_m *= ps_k_fb
 
     base_mass_delta_g = float(bkt_info["carriage_mass_delta_g"])
     base_creep_n = float(bkt_info["creep_tension_limit_n"])
@@ -1567,14 +1591,35 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
                 if spec.panels_bolted_to_gantry_effective
                 else "outer-frame only"
             )
+            sp_mode = spec.frame.effective_panel_spacer_mode
+            if sp_mode != "none":
+                sp_mat = get_material(spec.frame.panel_spacer_material)
+                sp_t = spec.frame.panel_spacer_thickness_mm
+                if sp_mode == "soft_gasket":
+                    sp_tag = (
+                        f" · {sp_t:.1f} mm {sp_mat.name} gasket "
+                        f"({spec.frame.panel_gasket_compression * 100.0:.0f}% cranked)"
+                    )
+                elif sp_mode == "continuous_strip":
+                    sp_tag = f" · {sp_t:.1f} mm {sp_mat.name} continuous strip"
+                else:
+                    sp_tag = f" · {sp_t:.1f} mm {sp_mat.name} M5 standoffs"
+            else:
+                sp_tag = ""
             panel_vals = (
                 f"t = {spec.frame.panel_thickness_mm:.1f} mm, "
-                f"{p_stiff} ({gantry_note})"
+                f"{p_stiff} ({gantry_note}){sp_tag}"
             )
-            panel_trust = 86
+            panel_trust = 86 if sp_mode == "none" else 82
             panel_basis = (
                 "MITC4 Mindlin-Reissner shell plate FEM coupled via Huth-Schwarmann M3 bolt-bearing compliance."
                 + p_sec_basis
+                + (
+                    " Frame-to-panel spacer/gasket interface modeled with Gent-Lindley / Timoshenko "
+                    "bolt-shank + eccentric Steiner offset mechanics."
+                    if sp_mode != "none"
+                    else ""
+                )
             )
             panel_caveat = (
                 "Huth fastener compliance (~70–85% certainty) varies with bolt spacing, washer clamping, and hole clearance."
@@ -1696,6 +1741,8 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
     )
     if cf_mount == "two_wall_clamped_inserts":
         xb_vals += " · 2-Wall Clamped Inserts"
+    elif cf_mount == "metal_inserts":
+        xb_vals += " · Machined Al Inserts"
     elif cf_mount == "single_wall_bare":
         xb_vals += " · Single-Wall Bare"
 
@@ -2732,6 +2779,40 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
                     "No measured per-span tension or span-flapping data yet. Frame rigid; S-wrap idlers left out of the "
                     "path; idler inertia and bearing drag ASSUMED; series compliance shared by pulley contacts; span "
                     "length changes treated as slow; no tooth skipping or out-of-plane flapping."
+                ),
+            )
+        )
+
+    if (
+        spec.toolhead.toolhead_board.is_active
+        or spec.issues.has_any_active
+        or spec.effective_umbilical_rubbing != "none"
+    ):
+        tb = spec.toolhead.toolhead_board
+        tb_entry = _p.TOOLHEAD_BOARD_CATALOG.get(tb.preset_id, _p.TOOLHEAD_BOARD_CATALOG["none"])
+        tb_conf = get_item_confidence("toolhead_boards", tb.preset_id)
+        ms_entry = _p.TOOLHEAD_BOARD_MOUNT_STYLE_CATALOG.get(
+            tb.mount_style, _p.TOOLHEAD_BOARD_MOUNT_STYLE_CATALOG["rigid_cnc"]
+        )
+        entries.append(
+            _make_confidence_entry(
+                spec,
+                entry_id="toolhead_board_and_diagnostics",
+                subsystem="toolhead",
+                name="Toolhead Board, Umbilical & Issue Diagnostics",
+                active_selection=f"{tb_entry['short_name']} · {ms_entry['short_name']}",
+                active_values=(
+                    f"Mass = {tb.mass_g:.0f} g, Mount k = {tb.mount_stiffness_n_per_mm:.0f} N/mm, "
+                    f"Stationary noise = {tb.stationary_noise_mm_s2:.0f} mm/s², "
+                    f"Umbilical = {spec.toolhead.effective_umbilical_mass_g:.0f} g"
+                ),
+                trust_pct=tb_conf["trust_pct"],
+                override_group=None,
+                basis=tb_conf["basis"],
+                caveat=(
+                    f"{tb_conf['caveat']} Simulated AXES_MAP stick-slip rubbing noise and COMPARE_BELTS "
+                    "diagonal asymmetry are lumped diagnostic models calibrated against VORONDesign Shake&Tune "
+                    "captures (PrintDB references/dynamics/toolhead-board-umbilical-and-issue-dynamics)."
                 ),
             )
         )

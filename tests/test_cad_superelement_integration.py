@@ -1303,8 +1303,8 @@ def test_braced_microwaved_chassis_pitch_stiffness_nozzle_load_and_accessories()
         asm_on.toolhead_stage_stiffnesses_n_per_mm["hotend_total_n_per_mm"]
         > asm_off.toolhead_stage_stiffnesses_n_per_mm["hotend_total_n_per_mm"] * 5.0
     )
-    # 35.5 mm compact Microwaved drop uses true 35.5 mm lever arm (> 2000 N/mm at HIWIN Table 3.77 MGN12H Z1 stiffness)
-    assert asm_on.toolhead_stage_stiffnesses_n_per_mm["rail_carriage_n_per_mm"] > 2000.0
+    # 35.5 mm compact Microwaved drop uses true 35.5 mm lever arm (> 1700 N/mm at HIWIN Table 3.77 MGN12H Z1 + 2-wall CF seat roll)
+    assert asm_on.toolhead_stage_stiffnesses_n_per_mm["rail_carriage_n_per_mm"] > 1700.0
 
     # 2. Static FEA & adjoint split inertial load onto nozzle_tip -> positive nozzle_stem energy & brace lowers accel_deflection_x_um
     assert sen_off.member_sensitivities["nozzle_stem"]["compliance_share_pct"] > 5.0

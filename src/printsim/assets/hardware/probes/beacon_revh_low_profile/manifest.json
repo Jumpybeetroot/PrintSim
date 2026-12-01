@@ -1,0 +1,73 @@
+{
+  "asset_id": "beacon_revh_low_profile",
+  "category": "probes",
+  "visual_glb": "visual.glb",
+  "has_superelement": false,
+  "visual_triangles": 2952,
+  "visual_bytes": 112372,
+  "name": "Beacon3D Rev H Eddy-Current Probe (Low-Profile)",
+  "printdb_id": "components/sensors/beacon-rev-h",
+  "variant": "low_profile",
+  "mass_kg": 0.0033,
+  "com_mm": [
+    0.0,
+    -7.5,
+    -0.1
+  ],
+  "port0_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "port1_mm": [
+    4.5,
+    -2.5,
+    0.45
+  ],
+  "ports": {
+    "mount": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "adxl_sensor": [
+      4.5,
+      -2.5,
+      0.45
+    ],
+    "coil_center": [
+      0.0,
+      -14.5,
+      -1.6
+    ],
+    "connector_exit": [
+      0.0,
+      6.25,
+      1.7
+    ]
+  },
+  "mounting_holes_mm": [
+    [
+      -15.8,
+      0.0,
+      0.0
+    ],
+    [
+      15.8,
+      0.0,
+      0.0
+    ]
+  ],
+  "mounting_hole_spacing_mm": 31.6,
+  "fastener": "2x M3",
+  "nozzle_recess_z_mm": 2.8,
+  "dimensions_mm": {
+    "width_x": 38.0,
+    "depth_y": 29.25,
+    "height_z": 5.1
+  },
+  "onboard_accel": "ADXL345-class",
+  "interface": "usb",
+  "source": "Parametric build123d model from Beacon3D Rev H official specifications",
+  "source_url": "https://beacon3d.com/"
+}

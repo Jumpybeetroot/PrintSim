@@ -1,0 +1,27 @@
+{
+  "asset_id": "generic_board_36",
+  "category": "toolhead_boards",
+  "visual_glb": "visual.glb",
+  "has_superelement": false,
+  "visual_triangles": 1556,
+  "visual_bytes": 63512,
+  "name": "Generic 36 mm Toolhead Board (NEMA14)",
+  "mass_kg": 0.014,
+  "ports": {
+    "mount": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "adxl_sensor": [
+      0.0,
+      2.1,
+      -9.5
+    ],
+    "umbilical_exit": [
+      0.0,
+      4.6,
+      18.5
+    ]
+  }
+}

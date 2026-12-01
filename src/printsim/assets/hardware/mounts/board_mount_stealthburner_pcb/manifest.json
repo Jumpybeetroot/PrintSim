@@ -1,0 +1,82 @@
+{
+  "asset_id": "board_mount_stealthburner_pcb",
+  "category": "mounts",
+  "visual_glb": "visual.glb",
+  "has_superelement": false,
+  "visual_triangles": 6590,
+  "visual_bytes": 240048,
+  "name": "StealthBurner Internal PCB Standoff Mount & Umbilical PUG Anchor",
+  "mount_kind": "board_mount",
+  "compatible_toolheads": [
+    "stealthburner",
+    "stealthburner_tap"
+  ],
+  "compatible_boards": [
+    "ldo_nitehawk_sb",
+    "btt_sb2209_rp2040"
+  ],
+  "material_id": "abs_printed",
+  "mass_kg": 0.0115,
+  "com_mm": [
+    0.0,
+    2.6,
+    12.5
+  ],
+  "port0_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "port1_mm": [
+    0.0,
+    6.0,
+    0.0
+  ],
+  "ports": {
+    "mount_base": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "board_mount": [
+      0.0,
+      6.0,
+      0.0
+    ],
+    "umbilical_strain_relief": [
+      0.0,
+      4.0,
+      46.5
+    ]
+  },
+  "mounting_holes_mm": [
+    [
+      -17.0,
+      6.0,
+      -18.0
+    ],
+    [
+      17.0,
+      6.0,
+      -18.0
+    ],
+    [
+      -17.0,
+      6.0,
+      32.0
+    ],
+    [
+      17.0,
+      6.0,
+      32.0
+    ]
+  ],
+  "mount_pattern": "StealthBurner hartk 2-piece (M3 standoffs)",
+  "dimensions_mm": {
+    "width_x": 44.0,
+    "depth_y": 10.0,
+    "height_z": 76.0
+  },
+  "source": "Parametric build123d StealthBurner internal PCB mount with top umbilical PUG anchor",
+  "source_url": "local"
+}

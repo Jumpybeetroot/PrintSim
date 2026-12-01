@@ -355,8 +355,18 @@ PROFILE_CATALOG: dict[str, ProfileSpec] = {
     ),
     # HIWIN MG / HG Series linear guideways — 3D Tet10 (P2) continuum FEA calibrated cross-sections
     # (scripts/calibrate_all_rails_and_carriages_fea.py): exact Gothic-arch (MGN) / waisted 4-row
-    # circular-arc (HGR15) raceway grooves + M3/M4 counterbored holes on catalog pitch (20/25/40/60 mm),
-    # with exact HIWIN catalog linear mass @ 7850 kg/m^3 steel_4140 (0.38 / 0.65 / 1.06 / 1.45 kg/m).
+    # circular-arc (HGR15) raceway grooves + M2/M3/M4 counterbored holes on catalog pitch (15/20/25/40/60 mm),
+    # with exact HIWIN catalog linear mass @ 7850 kg/m^3 steel_4140 (0.22 / 0.38 / 0.65 / 1.06 / 1.45 kg/m).
+    "mgn7_rail": _solid_rect("mgn7_rail", "MGN7H Linear Rail (7x4.8mm)", 7.0, 4.8, "rail").model_copy(
+        update={
+            "area_m2": 0.220 / 7850.0,
+            "iy_m4": 5.55e-11,
+            "iz_m4": 1.18e-10,
+            "j_m4": 1.04e-10,
+            "shear_kappa_y": 0.51,
+            "shear_kappa_z": 0.84,
+        }
+    ),
     "mgn9_rail": _solid_rect("mgn9_rail", "MGN9H Linear Rail (9x6.5mm)", 9.0, 6.5, "rail").model_copy(
         update={
             "area_m2": 0.380 / 7850.0,

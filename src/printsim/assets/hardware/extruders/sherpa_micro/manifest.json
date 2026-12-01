@@ -1,0 +1,35 @@
+{
+  "asset_id": "sherpa_micro",
+  "category": "extruders",
+  "visual_glb": "visual.glb",
+  "has_superelement": false,
+  "visual_triangles": 4108,
+  "visual_bytes": 159700,
+  "name": "Annex Engineering Sherpa Micro + LDO-36STH17",
+  "printdb_id": "components/extruders/annex-sherpa-micro",
+  "motor_id": "components/motors/ldo-36sth17-1004ahg",
+  "mass_g": 105.0,
+  "gear_ratio": "50:10",
+  "ports": {
+    "extruder_base": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "stepper_rear_face": [
+      5.5,
+      24.2,
+      19.5
+    ],
+    "filament_inlet": [
+      0.0,
+      -0.8,
+      33.5
+    ],
+    "umbilical_tie": [
+      5.5,
+      29.2,
+      36.5
+    ]
+  }
+}

@@ -105,6 +105,28 @@ def evaluate(
         f"Y: {mod.shaper_y.effective_freq_hz:.1f} Hz ({mod.shaper_y.recommended_shaper}) | "
         f"Rec Max Accel: {mod.recommended_max_accel_mm_s2:.0f} mm/s^2",
     )
+    kua = report.kalico_usable_accel
+    if kua:
+        kua_parts = []
+        for key in ("x", "y"):
+            ax = kua.get(key)
+            if not ax:
+                continue
+            pot = ax.get("potential_accel_mm_s2")
+            pot_txt = (
+                f" (pot {pot:,.0f})"
+                if (pot is not None and not ax.get("potential_unlocked", True))
+                else ""
+            )
+            kua_parts.append(
+                f"{ax['axis']}: {ax['stock_max_accel_mm_s2']:,.0f} -> {ax['usable_accel_expected_mm_s2']:,.0f}{pot_txt} "
+                f"({ax['gain_expected']:.2f}x)"
+            )
+        if kua_parts:
+            table.add_row(
+                "Kalico Stretch (sim)",
+                " | ".join(kua_parts) + " mm/s^2 [simulated, not hardware-verified]",
+            )
     table.add_row(
         "Kinematics",
         f"Torque margin: {kin.torque_safety_margin:.2f}x | "
@@ -1801,6 +1823,60 @@ def cad_fetch_onshape_cmd(
         kind="assemblies" if kind.lower().startswith("assem") else "partstudios",
     )
     console.print(f"[green]Exported Onshape STEP -> {saved}[/green]")
+
+
+@cad_app.command("extract-pulleys")
+def cad_extract_pulleys_cmd(
+    write: bool = typer.Option(False, "--write", help="Write extracted `pulleys` datums into each bracket manifest.json"),
+    prefix: Optional[str] = typer.Option(None, "--prefix", "-p", help="Only process gantry brackets matching this asset_id prefix"),
+) -> None:
+    """Extract pulley & idler shaft datums from baked gantry bracket visual.glb files."""
+    from printsim.cad_assets.belt_audit import backfill_gantry_bracket_pulleys
+
+    res = backfill_gantry_bracket_pulleys(write=write, prefix=prefix)
+    console.print(f"[bold]Extracted pulley datums for {len(res)} gantry brackets[/bold] (write={write})")
+    for aid, plist in res.items():
+        summary = ", ".join(
+            f"{p['role']}({p['plane'][0].upper()},{p['contact'][0]}@{p['xyz_mm'][0]:.1f},{p['xyz_mm'][1]:.1f},z={p['xyz_mm'][2]:+.1f})"
+            for p in plist
+        )
+        console.print(f"  {aid:48s} -> {summary}")
+
+
+@cad_app.command("check-belts")
+def cad_check_belts_cmd(
+    spec_path: Path = typer.Argument(..., help="Path to a CoreXY printer YAML specification"),
+    xray_out: Optional[Path] = typer.Option(None, "--xray-out", "-o", help="Optional output PNG for 6-panel orthographic CAD X-ray sheet"),
+    no_walls: bool = typer.Option(False, "--no-walls", help="Skip 3D GLB bracket-wall slicing (faster pulley-only check)"),
+    json_out: bool = typer.Option(False, "--json", help="Emit structured JSON report"),
+) -> None:
+    """Audit CoreXY belt routing against real CAD pulley circles & sliced bracket walls."""
+    from printsim.cad_assets.belt_audit import audit_printer_belt_clearances
+    from printsim.schema import PrinterSpec
+
+    spec = PrinterSpec.from_yaml(spec_path)
+    report = audit_printer_belt_clearances(
+        spec,
+        spec_name=spec_path.stem,
+        xray_out=xray_out,
+        slice_cad_walls=not no_walls,
+    )
+    if json_out:
+        console.print_json(json.dumps(report.to_dict()))
+    else:
+        status = "[green]PASS[/green]" if report.passed else "[red]FAIL[/red]"
+        console.print(
+            f"{status} {report.spec_name} ({report.hardware_kit} · {report.drive_mode.upper()}) "
+            f"spread={report.loop_spread_mm} errors={sum(1 for i in report.issues if i.severity == 'error')} "
+            f"warnings={sum(1 for i in report.issues if i.severity == 'warning')}"
+        )
+        for iss in report.issues:
+            col = "red" if iss.severity == "error" else "yellow"
+            console.print(f"  [{col}][{iss.severity.upper()}][/{col}] {iss.chain_id} · {iss.kind}: {iss.detail}")
+        if xray_out is not None:
+            console.print(f"  X-ray sheet -> {xray_out}")
+    if not report.passed:
+        raise typer.Exit(code=1)
 
 
 # ---------------------------------------------------------------------------

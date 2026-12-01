@@ -260,6 +260,11 @@ def _stiffen_hint(group_id: str, role: str, spec: PrinterSpec | None = None) -> 
             return "Main limit: top open-center brace shear/bending stiffness and perimeter M5 bolting to top rails."
         if group_id == "front_brace":
             return "Main limit: front open-door brace shear/bending stiffness and perimeter M5 bolting to front columns/rails."
+        if group_id == "panel_spacer":
+            return (
+                "Main limit: frame-to-panel spacer/gasket shear compliance — replace soft gaskets or "
+                "standoffs with a continuous Alu/G10 strip or flush M5 bolting to restore panel diaphragm shear."
+            )
         if role == "panel" or group_id in ("side_panels", "rear_panel", "top_panel", "enclosure_panels"):
             return "Main limit: outer frame shear-panel in-plane stiffness and panel-to-frame coupling."
         if role == "brace" or group_id == "frame_bracing":
@@ -327,6 +332,24 @@ def _stiffen_hint(group_id: str, role: str, spec: PrinterSpec | None = None) -> 
         return (
             "Main limit: 5 mm Al 5052 front open-door portal brace shear/flexural stiffness "
             "and M5 bolting into the front frame columns and rails."
+        )
+
+    if group_id == "panel_spacer":
+        sm = spec.frame.effective_panel_spacer_mode
+        smat_name = get_material(spec.frame.panel_spacer_material).name
+        if sm == "soft_gasket":
+            return (
+                f"Main limit: compressed {smat_name} gasket shear compliance decouples the bolted panels "
+                "from the frame — switch to a continuous Alu/G10 strip or flush M5 bolting to recover diaphragm stiffness."
+            )
+        if sm == "bolt_standoffs":
+            return (
+                f"Main limit: discrete {smat_name} bolt standoffs flex in shear/bending across the gap — "
+                "switch to a continuous Alu/G10 strip, reduce standoff thickness, or bolt panels flush."
+            )
+        return (
+            f"Main limit: continuous {smat_name} strip interface shear compliance — "
+            "stiffen strip material (Alu/steel) or bolt panels flush to the frame."
         )
 
     if group_id in ("side_panels", "rear_panel", "top_panel", "enclosure_panels") or role == "panel":
@@ -429,6 +452,11 @@ def _stiffen_why(group_id: str, comp_pct: float, est_hz_gain: float) -> str:
             return f"Acts as a 5 mm Al top open-center brace carrying {comp_pct:.0f}% of loop flex (+{est_hz_gain:.1f} Hz potential)"
         if group_id == "front_brace":
             return f"Acts as a 5 mm Al front open-door brace carrying {comp_pct:.0f}% of loop flex (+{est_hz_gain:.1f} Hz potential)"
+        if group_id == "panel_spacer":
+            return (
+                f"Panel spacer/gasket interface carries {comp_pct:.0f}% of nozzle-to-bed flex in shear — "
+                f"stiffening to a continuous Alu/G10 strip or flush bolting recovers +{est_hz_gain:.1f} Hz potential"
+            )
         if group_id in ("side_panels", "rear_panel", "top_panel", "enclosure_panels"):
             return f"Acts as a structural shear diaphragm carrying {comp_pct:.0f}% of loop flex (+{est_hz_gain:.1f} Hz potential)"
         return f"Carries {comp_pct:.0f}% of nozzle-to-bed flex & boosts structural resonance (+{est_hz_gain:.1f} Hz potential)"
@@ -494,8 +522,6 @@ def _band_zeta(assembly: AssemblyModel, system: GlobalSystem, modal_res: ModalRe
         f[6 * th + d] = 1.0
         loads.append(f)
     zeta = structural_damping_from_parts(assembly, system, loads).damping_ratio
-    if assembly.spec.gantry.effective_cf_rail_mounting == "two_wall_clamped_inserts":
-        zeta += 0.006  # ASSUMED, as in solve_modal_fea
     if any(sp.bay == "feet" for sp in assembly.fastener_springs):
         zeta += float(resolve_frame_feet(assembly.spec).get("damping_delta", 0.0))
     return min(0.14, zeta)
@@ -918,7 +944,39 @@ def compute_structural_sensitivities(
         b["_comp_raw"] += comp_raw
         b["n_elements"] += 1
 
-    # Fastener & joint springs: fold panel bays into bay_acc, and non-panel springs into raw_members
+    # Fastener & joint springs: fold panel bays into bay_acc, and non-panel springs into raw_members.
+    # When a panel spacer/gasket/standoff mode is active, track perimeter panel CBUSH springs in a
+    # dedicated 'panel_spacer' group so soft gaskets & standoffs surface as actionable hotspots.
+    _panel_spacer_bays = frozenset(
+        {
+            "rear",
+            "rear_low",
+            "rear_top",
+            "left",
+            "left_low",
+            "left_top",
+            "right",
+            "right_low",
+            "right_top",
+            "top",
+        }
+    )
+    active_spacer_mode = assembly.spec.frame.effective_panel_spacer_mode
+    spacer_acc: dict[str, float] | None = (
+        {
+            "stiffness_sens_hz": 0.0,
+            "stiffness_sens_x_hz": 0.0,
+            "stiffness_sens_y_hz": 0.0,
+            "du_rel_x_dlnE_m": 0.0,
+            "du_rel_y_dlnE_m": 0.0,
+            "du_rel_dlnE_m": 0.0,
+            "_comp_raw": 0.0,
+            "n_springs": 0.0,
+        }
+        if active_spacer_mode != "none"
+        else None
+    )
+
     for sp_i, sp in enumerate(assembly.fastener_springs):
         bay_raw = sp.bay
         bay_prefix = (
@@ -936,6 +994,22 @@ def compute_structural_sensitivities(
         stiff_f = float(pf @ k_sp @ pf) * inv_8pi2_fund
         stiff_x = float(px @ k_sp @ px) * inv_8pi2_x
         stiff_y = float(py @ k_sp @ py) * inv_8pi2_y
+
+        if (
+            spacer_acc is not None
+            and sp.id.startswith("cbush_")
+            and sp.k_shear_n_m > 0.0
+            and bay_raw in _panel_spacer_bays
+        ):
+            spacer_acc["du_rel_x_dlnE_m"] += dux
+            spacer_acc["du_rel_y_dlnE_m"] += duy
+            spacer_acc["du_rel_dlnE_m"] += dux + duy
+            spacer_acc["_comp_raw"] += comp_raw
+            spacer_acc["stiffness_sens_hz"] += stiff_f
+            spacer_acc["stiffness_sens_x_hz"] += stiff_x
+            spacer_acc["stiffness_sens_y_hz"] += stiff_y
+            spacer_acc["n_springs"] += 1.0
+            continue
 
         if bay_raw not in ("bed_mount", "bed_z_drive", "z_guide", "toolhead", "feet", "z_joint", "y_carriage") and bay_prefix in bay_acc:
             b = bay_acc[bay_prefix]
@@ -983,6 +1057,48 @@ def compute_structural_sensitivities(
                 "hz_per_usd": stiff_f / sp_cost,
                 "_comp_raw": comp_raw,
                 "_net_sens": stiff_f,
+            }
+        )
+
+    if spacer_acc is not None and spacer_acc["n_springs"] > 0.0:
+        sp_mat = get_material(assembly.spec.frame.panel_spacer_material)
+        sp_mass_kg = (
+            float(assembly.panel_spacer_summary["spacer_mass_g"]) * 1e-3
+            if assembly.panel_spacer_summary is not None
+            else 0.15
+        )
+        sp_ref_mass = max(sp_mass_kg, 0.05)
+        if active_spacer_mode == "soft_gasket":
+            sp_cost_usd = 12.0
+        elif active_spacer_mode == "bolt_standoffs":
+            sp_cost_usd = 18.0
+        else:
+            sp_cost_usd = max(15.0, sp_ref_mass * max(sp_mat.cost_per_kg_usd, 10.0))
+        stiff_f_sp = spacer_acc["stiffness_sens_hz"]
+        raw_members.append(
+            {
+                "member_id": "panel_spacer",
+                "role": "panel",
+                "_bay": "panel_spacer",
+                "mass_kg": sp_mass_kg,
+                "ref_mass_kg": sp_ref_mass,
+                "cost_usd": sp_cost_usd,
+                "cost_per_kg": sp_cost_usd / sp_ref_mass,
+                "stiffness_sens_hz": stiff_f_sp,
+                "mass_sens_hz": 0.0,
+                "stiffness_sens_x_hz": spacer_acc["stiffness_sens_x_hz"],
+                "mass_sens_x_hz": 0.0,
+                "stiffness_sens_y_hz": spacer_acc["stiffness_sens_y_hz"],
+                "mass_sens_y_hz": 0.0,
+                "du_rel_x_dlnE_m": spacer_acc["du_rel_x_dlnE_m"],
+                "du_rel_y_dlnE_m": spacer_acc["du_rel_y_dlnE_m"],
+                "du_rel_dlnE_m": spacer_acc["du_rel_dlnE_m"],
+                "hz_per_100g": 0.0,
+                "hz_per_usd": stiff_f_sp / sp_cost_usd,
+                "_comp_raw": spacer_acc["_comp_raw"],
+                "_net_sens": stiff_f_sp,
+                "_part_group_id": "panel_spacer",
+                "_part_group_label": "Panel Spacer / Gasket",
             }
         )
 

@@ -423,7 +423,9 @@ def test_dxf_export_and_catalog_endpoint_for_top_front_braces() -> None:
     assert "top_halo_ring" in parts_hs
     assert "front_header_skirt" in parts_hs
 
-    doc_all = ezdxf.read(io.StringIO(export_panels_dxf_bytes(spec_hs, "all_plates").decode("utf-8")))
+    spec_hs_all = spec_hs.model_copy(deep=True)
+    spec_hs_all.frame.bracing = "cnc_corner_gussets"
+    doc_all = ezdxf.read(io.StringIO(export_panels_dxf_bytes(spec_hs_all, "all_plates").decode("utf-8")))
     # 2 side + 1 rear + 1 halo + 2 (header+skirt) + 4 gussets = 10 plates
     assert len(list(doc_all.modelspace().query('LWPOLYLINE[layer=="CUT_OUTER"]'))) >= 10
 

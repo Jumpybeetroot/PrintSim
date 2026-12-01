@@ -452,12 +452,22 @@ def _add_corexy_shell_panels(
     mounting: str,
     bolted_to_gantry: bool,
     panel_mesh_n: int,
-) -> tuple[list[ShellPanelElement], list[FastenerSpring], float, dict[str, float] | None]:
+) -> tuple[
+    list[ShellPanelElement],
+    list[FastenerSpring],
+    float,
+    dict[str, float] | None,
+    dict[str, Any] | None,
+]:
     """Generate MITC4 shell grids + Huth CBUSH fastener springs for CoreXY enclosure bays."""
     from printsim.geometry import builder as _b
 
     h = float(np.linalg.norm(nmap["t_fl"].position_m - nmap["b_fl"].position_m))
     frame_prof = get_profile(spec.frame.profile)
+    spacer_mode = spec.frame.effective_panel_spacer_mode if mounting == "bolted_structural" else "none"
+    spacer_mat = get_material(spec.frame.panel_spacer_material) if spacer_mode != "none" else None
+    total_spacer_mass_kg = 0.0
+    rep_spacer_res: dict[str, Any] | None = None
 
     def _panel_material_terms(
         mat: MaterialSpec,
@@ -520,6 +530,8 @@ def _add_corexy_shell_panels(
     # behave as continuous one-piece sheets (preserving C1 out-of-plane bending continuity).
     seam_nodes: dict[tuple[str, int], str] = {}
     seam_springs: dict[tuple[str, int], _b.FastenerSpring] = {}
+    # Active bay perimeter edges for continuous_strip composite flange stiffening (applied post-split)
+    strip_bay_edges: list[tuple[tuple[np.ndarray, np.ndarray], np.ndarray, float, float]] = []
 
     for bay, bl_id, br_id, tl_id, tr_id, n_tup, wall_h in bays:
         p00 = nmap[bl_id].position_m
@@ -559,6 +571,9 @@ def _add_corexy_shell_panels(
             rep_panel_props = props
 
         e_mem_eff = e_mem_base * props["psi_buckle"]
+        t_eff_m = 0.0
+        spacer_mass_per_m_kg = 0.0
+        loss_factor_override: float | None = None
         if mounting == "clip_enclosure":
             from printsim.fea.shell_mitc4 import clip_gasket_stiffness_per_m
 
@@ -581,6 +596,36 @@ def _add_corexy_shell_panels(
                 frame_width_m=frame_prof.width_m,
                 clamp_eff=clamp_eff,
             )
+            if spacer_mode != "none" and spacer_mat is not None:
+                from printsim.fea.shell_mitc4 import bolted_panel_spacer_mechanics
+
+                sp_mech = bolted_panel_spacer_mechanics(
+                    spacer_mode=spacer_mode,
+                    spacer_mat=spacer_mat,
+                    spacer_thickness_m=float(spec.frame.panel_spacer_thickness_mm) * 1e-3,
+                    gasket_compression=float(spec.frame.panel_gasket_compression),
+                    frame_width_m=frame_prof.width_m,
+                    panel_t_m=bay_t_m,
+                    panel_flexural_d_nm=props["flexural_d_nm"],
+                    panel_clamp_eff=clamp_eff,
+                    k_shear_flush_per_m=k_shear_per_m,
+                    k_normal_flush_per_m=k_normal_per_m,
+                    k_rot_flush_per_m=k_rot_per_m,
+                    chamber_temp_c=float(spec.frame.chamber_temp_c),
+                )
+                k_shear_per_m = float(sp_mech["k_shear_per_m"])
+                k_normal_per_m = float(sp_mech["k_normal_per_m"])
+                k_rot_per_m = float(sp_mech["k_rot_per_m"])
+                t_eff_m = float(sp_mech["t_eff_m"])
+                spacer_mass_per_m_kg = float(sp_mech["mass_per_m_kg"])
+                loss_factor_override = (
+                    float(sp_mech["loss_factor_override"])
+                    if sp_mech["loss_factor_override"] is not None
+                    else None
+                )
+                bay_d_c = 0.5 * frame_prof.width_m + t_eff_m + 0.5 * bay_t_m
+                if rep_spacer_res is None:
+                    rep_spacer_res = sp_mech
 
         has_rear_z_col = (
             mounting != "clip_enclosure"
@@ -623,6 +668,11 @@ def _add_corexy_shell_panels(
                         sp_existing.k_shear_n_m += k_shear_per_m * ds_col_top
                         sp_existing.k_normal_n_m += k_normal_per_m * ds_col_top
                         sp_existing.k_rot_nm_rad += k_rot_per_m * ds_col_top
+                        sp_existing.tributary_length_m += ds_col_top
+                        if spacer_mass_per_m_kg > 0.0:
+                            dm_sp = spacer_mass_per_m_kg * ds_col_top
+                            nmap[sp_existing.frame_node_id].lumped_mass_kg += dm_sp
+                            total_spacer_mass_kg += dm_sp
                     continue
 
                 xi = i / nx_g
@@ -674,11 +724,17 @@ def _add_corexy_shell_panels(
                             float(actual_off[1]),
                             float(actual_off[2]),
                         ),
+                        loss_factor_override=loss_factor_override,
+                        tributary_length_m=ds,
                     )
                     fastener_springs.append(sp)
+                    if spacer_mass_per_m_kg > 0.0:
+                        dm_sp = spacer_mass_per_m_kg * ds
+                        nmap[fid].lumped_mass_kg += dm_sp
+                        total_spacer_mass_kg += dm_sp
                     if is_low_wall and j == ny_g:
                         seam_springs[(wall_base, i)] = sp
-                elif on_rear_z_interior:
+                elif on_rear_z_interior and t_eff_m < 0.5e-3:
                     # Rear panel rests flush against the outer face of the rear-center
                     # vertical 2020 Z-extrusion (bed_rear_z_bot / z_col_bed_r / bed_rear_z_top):
                     # enforce out-of-plane normal contact (zero pass-through in Y) without
@@ -738,7 +794,98 @@ def _add_corexy_shell_panels(
                     )
                 )
 
-    return shell_elements, fastener_springs, total_panel_mass_kg, rep_panel_props
+        if (
+            mounting == "bolted_structural"
+            and spacer_mode == "continuous_strip"
+            and spacer_mat is not None
+            and spacer_mat.youngs_modulus_pa >= 2.0e9
+            and t_eff_m > 0.0
+        ):
+            for e0, e1 in ((p00, p10), (p01, p11), (p00, p01), (p10, p11)):
+                strip_bay_edges.append(((e0, e1), nvec, clamp_eff, t_eff_m))
+
+    # Conservative Newmark partial-composite parallel-axis flange stiffening for rigid continuous strips
+    if strip_bay_edges and spacer_mat is not None:
+        frame_w = frame_prof.width_m
+        w_strip = max(0.008, min(0.75 * frame_w, 0.020))
+        e_strip = spacer_mat.effective_modulus_pa(float(spec.frame.chamber_temp_c))
+        stiffened_member_faces: set[tuple[str, int]] = set()
+
+        def _pt_on_seg(pt: np.ndarray, a: np.ndarray, b: np.ndarray, tol: float = 2e-3) -> bool:
+            ab = b - a
+            seg_l = float(np.linalg.norm(ab))
+            if seg_l < 1e-9:
+                return False
+            u_dir = ab / seg_l
+            proj = float(np.dot(pt - a, u_dir))
+            if proj < -tol or proj > seg_l + tol:
+                return False
+            return float(np.linalg.norm((pt - a) - proj * u_dir)) <= tol
+
+        for (e0, e1), nvec_b, clamp_b, t_strip in strip_bay_edges:
+            face_axis = int(np.argmax(np.abs(nvec_b)))
+            a_s = w_strip * t_strip
+            i_s = w_strip * (t_strip**3) / 12.0
+            d_s = 0.5 * frame_w + 0.5 * t_strip
+            gamma_strip = 0.30 * clamp_b
+            for m in members:
+                if m.is_truss or m.role not in ("frame", "rail"):
+                    continue
+                if m.id.startswith(("bed_", "z_leadscrew", "z_rail", "z_rod")):
+                    continue
+                key = (m.id, face_axis)
+                if key in stiffened_member_faces:
+                    continue
+                mp0 = nmap[m.start_id].position_m
+                mp1 = nmap[m.end_id].position_m
+                if not (_pt_on_seg(mp0, e0, e1) and _pt_on_seg(mp1, e0, e1)):
+                    continue
+                stiffened_member_faces.add(key)
+                ey, ez = _b._member_local_axes(mp0, mp1)
+                cy = float(np.dot(nvec_b, ey)) ** 2
+                cz = float(np.dot(nvec_b, ez)) ** 2
+                e_ratio = e_strip / max(m.material.youngs_modulus_pa, 1e6)
+                d_i_out = gamma_strip * e_ratio * (a_s * (d_s**2) + i_s)
+                d_a = gamma_strip * e_ratio * a_s
+                a_old = m.profile.area_m2
+                a_new = a_old + d_a
+                m.profile = m.profile.model_copy(
+                    update={
+                        "area_m2": a_new,
+                        "iy_m4": m.profile.iy_m4 + cz * d_i_out,
+                        "iz_m4": m.profile.iz_m4 + cy * d_i_out,
+                    }
+                )
+                if a_new > a_old:
+                    m.material = m.material.model_copy(
+                        update={"density_kg_m3": m.material.density_kg_m3 * (a_old / a_new)}
+                    )
+
+    panel_spacer_summary: dict[str, Any] | None = None
+    if spacer_mode != "none" and spacer_mat is not None and rep_spacer_res is not None:
+        panel_spacer_summary = {
+            "spacer_mode": spacer_mode,
+            "spacer_material_id": spacer_mat.id,
+            "spacer_material_name": spacer_mat.name,
+            "spacer_color_hex": spacer_mat.color_hex,
+            "spacer_nominal_mm": round(float(spec.frame.panel_spacer_thickness_mm), 3),
+            "spacer_effective_mm": round(float(rep_spacer_res["t_eff_m"]) * 1e3, 3),
+            "spacer_compression": (
+                round(float(rep_spacer_res["comp_eff"]), 3)
+                if spacer_mode == "soft_gasket"
+                else 0.0
+            ),
+            "spacer_mass_g": round(total_spacer_mass_kg * 1e3, 2),
+            "spacer_standoff_od_mm": 10.0,
+            "spacer_bolt_pitch_mm": 85.0,
+            "k_shear_per_m": float(rep_spacer_res["k_shear_per_m"]),
+            "k_normal_per_m": float(rep_spacer_res["k_normal_per_m"]),
+            "k_rot_per_m": float(rep_spacer_res["k_rot_per_m"]),
+            "loss_factor_override": rep_spacer_res["loss_factor_override"],
+            "has_perimeter_air_gap": bool(rep_spacer_res["has_perimeter_air_gap"]),
+        }
+
+    return shell_elements, fastener_springs, total_panel_mass_kg, rep_panel_props, panel_spacer_summary
 
 
 def trident_backbone_dimensions_mm(spec: PrinterSpec) -> dict[str, float]:

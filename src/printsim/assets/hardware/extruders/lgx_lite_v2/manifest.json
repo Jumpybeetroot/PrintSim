@@ -1,0 +1,35 @@
+{
+  "asset_id": "lgx_lite_v2",
+  "category": "extruders",
+  "visual_glb": "visual.glb",
+  "has_superelement": false,
+  "visual_triangles": 3584,
+  "visual_bytes": 137764,
+  "name": "Bondtech LGX Lite V2 + NEMA14 Pancake",
+  "printdb_id": "components/extruders/bondtech-lgx-lite-v2",
+  "motor_id": "components/motors/ldo-36sth20-1004ahg",
+  "mass_g": 147.0,
+  "gear_ratio": "9.58:1",
+  "ports": {
+    "extruder_base": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "stepper_rear_face": [
+      0.0,
+      28.5,
+      21.0
+    ],
+    "filament_inlet": [
+      0.0,
+      -1.0,
+      40.0
+    ],
+    "umbilical_tie": [
+      0.0,
+      33.5,
+      40.0
+    ]
+  }
+}

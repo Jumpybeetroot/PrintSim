@@ -254,8 +254,8 @@ def test_fixed_base_bed_has_tiny_deflection_and_matches_absolute(preset_name: st
     # Fixed base bed (Voron 2.4 twin 2020 bed rails or Delta base) stays tightly grounded (< 5.0 um)
     assert st.bed_deflection_um < 5.0
     assert st.combined_max_deflection_um == pytest.approx(st.nozzle_absolute_deflection_um, rel=0.05)
-    # Stock clip-acrylic flying-gantry Voron 2.4 racks at ~31 Hz; Delta stays > 60 Hz (neither hijacked by bed bounce)
-    min_f1 = 60.0 if preset_name == "delta_racer" else 25.0
+    # Stock clip-acrylic flying-gantry Voron 2.4 racks at ~31 Hz; unbraced 3030 Delta racks at ~46 Hz (neither hijacked by bed bounce)
+    min_f1 = 40.0 if preset_name == "delta_racer" else 25.0
     assert mo.fundamental_freq_hz > min_f1
 
 

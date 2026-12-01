@@ -452,9 +452,22 @@ def classify_elements(assembly: Any, system: Any, freq_hz: float | None = None) 
         t_ch = float(getattr(spec.frame, "chamber_temp_c", 25.0))
         fill_eta = _cavity_fill_loss_factor(spec)
         joint_eta, bracket_eta, bed_mount_eta = _joint_loss_increments(spec)
+        has_polymer_x_inserts = (
+            getattr(getattr(spec, "gantry", None), "effective_cf_rail_mounting", "none")
+            == "two_wall_clamped_inserts"
+        )
         members = []
         for m in assembly.members:
             key, eta = _member_eta(m, t_ch, fill_eta)
+            if has_polymer_x_inserts and m.id in ("x_gantry_l", "x_gantry_r"):
+                # Strain-energy-weighted viscoelastic micro-slip damping of 2-wall printed PET-CF inserts
+                # (ASSUMED: eta_insert = 0.012 -> +0.006 damping ratio at 100% X-beam strain energy;
+                # zero artificial penalty on X-axis where X-beam bending share is near zero).
+                ins_eta = 0.012
+                members.append(
+                    (f"{key}+polymer_inserts", eta + ins_eta, ins_eta + (eta if is_assumed(key.split("+")[0]) else 0.0))
+                )
+                continue
             if joint_eta > 0.0 and m.role in _CORNER_JOINT_ROLES:
                 # Corner-joint compliance is folded into the frame members' end fixity, so its slip
                 # loss is carried on the members that store that energy.
@@ -484,6 +497,9 @@ def classify_elements(assembly: Any, system: Any, freq_hz: float | None = None) 
                 mat = get_material(spec.toolhead.effective_body_material)
                 key = material_component(mat)
                 springs.append((key, _eta_or_fallback(key, mat, t_ch)))
+                continue
+            if getattr(sp, "loss_factor_override", None) is not None:
+                springs.append((key, float(sp.loss_factor_override)))
                 continue
             eta_sp = component_loss_factor(key, t_ch) if key in LOSS_FACTOR_TABLE else 0.0
             if sp.bay == "bed_mount":
@@ -921,7 +937,43 @@ def axis_guideway_friction_n(assembly: Any, axis: str) -> tuple[float, dict[str,
         rail, n_blk = g.y_rail_profile, 2
         load = assembly.y_moving_mass_kg * g_acc / n_blk
     f_blk, cited = guideway_block_friction_n(rail, g.rail_preload, g.rail_block_type, load)
-    return n_blk * f_blk, {"blocks": n_blk, "rail": rail, "cited": cited, "per_block_n": round(f_blk, 4)}
+    f_total = n_blk * f_blk
+    info: dict[str, Any] = {
+        "blocks": n_blk,
+        "rail": rail,
+        "cited": cited,
+        "per_block_n": round(f_blk, 4),
+    }
+
+    # Add composable mechanical issue & umbilical rubbing dry Coulomb drag (exact 0.0 when disabled)
+    issues = getattr(spec, "issues", None)
+    binding_n = float(getattr(issues, "binding_rail_n", 0.0)) if issues is not None else 0.0
+    racking_mm = float(getattr(issues, "gantry_racking_mm", 0.0)) if issues is not None else 0.0
+    rub_mode = getattr(spec, "effective_umbilical_rubbing", "none")
+
+    extra_n = 0.0
+    if binding_n > 0.0:
+        extra_n += binding_n
+        info["binding_rail_n"] = round(binding_n, 3)
+    if racking_mm > 0.0 and arch == "corexy":
+        # Out-of-square X-beam binds the two Y-rail carriages strongly in Y and lightly preloads X
+        rack_f = (1.10 if axis == "Y" else 0.25) * racking_mm
+        extra_n += rack_f
+        info["racking_friction_n"] = round(rack_f, 3)
+    if rub_mode != "none":
+        from printsim.schema.printer import UMBILICAL_RUBBING_CATALOG
+
+        rub_entry = UMBILICAL_RUBBING_CATALOG.get(str(rub_mode), UMBILICAL_RUBBING_CATALOG["none"])
+        rub_f = float(rub_entry["friction_x_n"] if axis == "X" else rub_entry["friction_y_n"])
+        if rub_f > 0.0:
+            extra_n += rub_f
+            info["umbilical_rubbing_n"] = round(rub_f, 3)
+
+    if extra_n > 0.0:
+        f_total += extra_n
+        info["issue_friction_n"] = round(extra_n, 3)
+
+    return f_total, info
 
 
 def coulomb_friction_damping_ratio(

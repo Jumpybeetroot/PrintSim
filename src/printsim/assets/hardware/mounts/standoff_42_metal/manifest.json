@@ -1,0 +1,30 @@
+{
+  "asset_id": "standoff_42_metal",
+  "category": "mounts",
+  "visual_glb": "visual.glb",
+  "has_superelement": false,
+  "visual_triangles": 8000,
+  "visual_bytes": 285152,
+  "name": "42 mm Metal Hex Standoff Mount",
+  "mass_kg": 0.0124,
+  "standoff_count": 4,
+  "standoff_length_mm": 10.0,
+  "is_metal": true,
+  "ports": {
+    "mount_base": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "board_mount": [
+      0.0,
+      10.0,
+      0.0
+    ],
+    "umbilical_strain_relief": [
+      0.0,
+      21.82,
+      55.17
+    ]
+  }
+}

@@ -143,6 +143,8 @@ def span_flap_frequencies_hz(
     om2 = (tension_n / linear_mass_kg_m - belt_speed_m_s**2) * k_wave**2 + (
         ei_nm2 / linear_mass_kg_m
     ) * k_wave**4
+    if belt_speed_m_s == 0.0:
+        return np.sort(np.sqrt(np.maximum(om2, 0.0))) / (2.0 * math.pi)
     a = np.zeros((2 * n_modes, 2 * n_modes))
     a[:n_modes, n_modes:] = np.eye(n_modes)
     a[n_modes:, :n_modes] = -np.diag(om2)
@@ -297,14 +299,21 @@ def _idler_inertia_kg_m2(radius_m: float, width_m: float) -> float:
 def build_belt_drive_model(assembly: AssemblyModel, options: BeltSimOptions | None = None) -> BeltDriveModel:
     """Assemble spans, pulleys, motors, masses and laws for ``assembly`` (CoreXY)."""
     from printsim.fea.components import (
+        belt_effective_ea_n,
         belt_flexural_rigidity_nm2,
         belt_tangent_ea_fn,
+        compute_bearing_cte_clearance_um,
+        compute_stepper_mount_temp_c,
         operating_belt,
     )
     from printsim.fea.mechatronics import stepper_em_damping_at_rpm
     from printsim.fea.modal import _foc_motor_stiffness_multiplier
     from printsim.fea.modal_damping import axis_guideway_friction_n, belt_damping_breakdown
-    from printsim.kinematics.solvers import compute_drive_stiffness_details_n_per_m
+    from printsim.kinematics.solvers import (
+        compute_branch_idler_stiffness_n_m,
+        compute_drive_stiffness_details_n_per_m,
+    )
+    from printsim.schema import get_material
     from printsim.schema.overrides import resolve_belt
 
     opt = options or BeltSimOptions()
@@ -413,12 +422,55 @@ def build_belt_drive_model(assembly: AssemblyModel, options: BeltSimOptions | No
         dtype=float,
     )
     c_ser = np.zeros(n_s)
+    belt_graph_3d = details.get("belt_graph_3d")
+    ret_branches = getattr(belt_graph_3d, "return_branches", None) or {}
+    motor_mount_temp_c, _ = compute_stepper_mount_temp_c(spec)
+    bkt_mat = get_material(spec.gantry.bracket_material)
+    e_bkt_eff = bkt_mat.effective_modulus_pa(motor_mount_temp_c)
+    e_bkt_ch = bkt_mat.effective_modulus_pa(t_ch)
+    cte_clearance_um, _ = compute_bearing_cte_clearance_um(spec, t_ch)
+    axial_preload = spec.gantry.effective_idler_axial_preload == "disc_spring_m5"
     for bid in sorted({(d.chain_idx, d.branch_id) for d in span_defs}):
         idx = [s for s, d in enumerate(span_defs) if (d.chain_idx, d.branch_id) == bid]
         kb = float(k_branch.get(bid[1], 0.0))
         cord = float(np.sum(lam0[idx])) / ea0
-        c_b = max(1.0 / kb - cord, 0.0) if kb > 0.0 else 0.0
-        w = contacts[idx] / max(float(np.sum(contacts[idx])), 1e-12)
+        if kb > 0.0:
+            c_b = max(1.0 / kb - cord, -0.75 * cord)
+        elif bid[1] in ret_branches and belt_graph_3d is not None:
+            # AWD rear + outer-Y return branch: include corner idler and wrap-transition compliance
+            # using the same per-idler and wrap bending physics as the active branches.
+            rbr = ret_branches[bid[1]]
+            l_ret = max(float(np.sum(lam0[idx])), 0.05)
+            ea_ret = belt_effective_ea_n(
+                belt,
+                l_ret,
+                ea_override_n=float(belt_cfg["stiffness_ea_n"]),
+                linear_mass_override_kg_m=mu,
+                n_pulley_tangents=rbr.n_pulley_tangents,
+                chamber_temp_c=t_ch,
+                wrap_transition_radii_m=rbr.wrap_transition_radii_m,
+            )
+            id_ret = compute_branch_idler_stiffness_n_m(
+                rbr,
+                belt_graph_3d.pulleys,
+                belt,
+                e_bkt_eff,
+                e_bkt_ch,
+                cte_clearance_um,
+                include_drive_pulley=False,
+                axial_preload_active=axial_preload,
+            )
+            k_id_ret = max(float(id_ret["k_branch_idler_n_m"]), 1.0)
+            c_ret_tot = l_ret / max(ea_ret, 1.0) + 1.0 / k_id_ret
+            c_b = max(c_ret_tot - cord, 0.0)
+        else:
+            c_b = 0.0
+        if c_b < 0.0:
+            # Distribute negative length-reconciliation offset in proportion to span length so
+            # every individual span keeps strictly positive net compliance (>= 0.25 * lam0 / ea0).
+            w = lam0[idx] / max(float(np.sum(lam0[idx])), 1e-12)
+        else:
+            w = contacts[idx] / max(float(np.sum(contacts[idx])), 1e-12)
         c_ser[idx] = c_b * w
     m0 = (lam0 - c_ser * t0) / (1.0 + law.g_of(t0))
     k_lin = 1.0 / (m0 / ea0 + c_ser)
@@ -738,10 +790,19 @@ def simulate_belt_drive(
             phi_g[:, i] = -up / r
             dphi_g[:, i] = -jup / r
 
-    # Starting pulley angles: every span at pretension at the start position (B phi = dm).
-    phi0 = np.linalg.lstsq(mdl.b_mat, (lam_g[0] - lam_ref) * feed, rcond=None)[0] if n_r else np.zeros(0)
-    if n_d:
-        phi0[mdl.drive_rot_idx] = phi_g[0]
+    # Starting pulley angles: hold drives on their initial command and solve free idlers so every
+    # span begins in equilibrium (B_free phi_free = dm - B_drive phi_drive).
+    dm0 = (lam_g[0] - lam_ref) * feed
+    phi0 = np.zeros(n_r, dtype=float)
+    if n_r:
+        if n_d:
+            phi0[mdl.drive_rot_idx] = phi_g[0]
+            free_rot = np.array([i for i in range(n_r) if not mdl.rot_is_drive[i]], dtype=int)
+            if free_rot.size:
+                rhs_free = dm0 - mdl.b_mat[:, mdl.drive_rot_idx] @ phi_g[0]
+                phi0[free_rot] = np.linalg.lstsq(mdl.b_mat[:, free_rot], rhs_free, rcond=None)[0]
+        else:
+            phi0 = np.linalg.lstsq(mdl.b_mat, dm0, rcond=None)[0]
     # Net pretension pull at the start position, held so the run starts at rest.
     hold_start = mdl.t0_n * np.sum(jac_g[0], axis=0)
 
@@ -1115,3 +1176,441 @@ def run_belt_scenario(
             ),
         }
     return out
+
+
+# ---------------------------------------------------------------------------
+# Per-span CoreXY belt modal & static tension payloads (FEA & Modal views)
+# ---------------------------------------------------------------------------
+
+
+def _resolve_corexy_belt_span_context(assembly: AssemblyModel, system=None):
+    """Build or retrieve cached CoreXY belt graph, exact layout, FE node map, and belt physics."""
+    from printsim.fea.belt_micromechanics import belt_back_to_cord_m
+    from printsim.fea.components import (
+        belt_flexural_rigidity_nm2,
+        belt_tangent_ea_fn,
+        operating_belt,
+    )
+    from printsim.fea.drive_frame_path import assembly_belt_graph, corexy_belt_load_node_map
+    from printsim.fea.modal_damping import belt_damping_breakdown
+    from printsim.geometry.belt_path import classify_belt_span_kind
+    from printsim.kinematics.solvers import compute_drive_stiffness_details_n_per_m
+    from printsim.schema.overrides import resolve_belt
+
+    spec = assembly.spec
+    if spec.architecture != "corexy":
+        return None
+    if system is not None:
+        graph = system.cached(("belt_path", "graph"), lambda: assembly_belt_graph(assembly))
+        node_idx = system.node_idx
+        fe_map = system.cached(
+            ("belt_path", "load_nodes"),
+            lambda: corexy_belt_load_node_map(assembly, graph, node_idx),
+        )
+    else:
+        graph = assembly_belt_graph(assembly)
+        node_idx = {n.id: i for i, n in enumerate(assembly.nodes)}
+        fe_map = corexy_belt_load_node_map(assembly, graph, node_idx)
+
+    layout = corexy_belt_layout(assembly, graph=graph)
+    belt_cfg = resolve_belt(spec)
+    mu = max(float(belt_cfg["linear_mass_kg_m"]), 1e-4)
+    t_ch = float(spec.frame.chamber_temp_c)
+    p_mis = float(spec.effective_belt_tension_mismatch_pct)
+    belt_a = operating_belt(spec, 1.0 + p_mis / 200.0)
+    belt_b = operating_belt(spec, 1.0 - p_mis / 200.0)
+    t_a = max(float(belt_a.pretension_n), 0.0)
+    t_b = max(float(belt_b.pretension_n), 0.0)
+    ei_a = float(belt_flexural_rigidity_nm2(belt_a, chamber_temp_c=t_ch))
+    ei_b = float(belt_flexural_rigidity_nm2(belt_b, chamber_temp_c=t_ch))
+    ea_nom = float(belt_cfg["stiffness_ea_n"])
+    ea_a = float(belt_tangent_ea_fn(belt_a, ea_nom, t_ch)(t_a))
+    ea_b = float(belt_tangent_ea_fn(belt_b, ea_nom, t_ch)(t_b))
+
+    details = compute_drive_stiffness_details_n_per_m(assembly, "X")
+    zeta_belt = float(belt_damping_breakdown(belt_a, details, chamber_temp_c=t_ch).damping_ratio)
+    zeta_flap = max(0.025, 0.75 * zeta_belt)
+
+    prof_fam = str(belt_a.catalog_entry.get("profile_family", "2gt"))
+    t_backing_m = max(2.0 * belt_back_to_cord_m(prof_fam, core=belt_a.core), 0.75e-3)
+    width_m = max(float(belt_a.width_mm) * 1e-3, 1e-3)
+    area_m2 = width_m * t_backing_m
+    max_working_n = float(belt_a.catalog_entry.get("max_working_tension_n", 58.0))
+
+    spans = []
+    global_idx = 0
+    for chain_idx, ch in enumerate(layout.chains):
+        geo = evaluate_chain(ch)
+        plane = ch.belt_plane
+        t0 = t_a if plane == "A" else t_b
+        ei = ei_a if plane == "A" else ei_b
+        ea = ea_a if plane == "A" else ea_b
+        for s in range(ch.n_spans):
+            p0 = ch.pulleys[s]
+            p1 = ch.pulleys[s + 1]
+            ell = max(float(geo.span_length_m[s]), 1e-4)
+            u_dir = geo.span_dir[s]
+            n_xy = np.array([-float(u_dir[1]), float(u_dir[0])], dtype=float)
+            kind = classify_belt_span_kind(ch, s, u_dir)
+            spans.append(
+                {
+                    "span_index": global_idx,
+                    "chain_idx": chain_idx,
+                    "chain_id": ch.chain_id,
+                    "local_span_index": s,
+                    "belt_plane": plane,
+                    "branch_id": ch.span_branch_ids[s],
+                    "span_kind": kind,
+                    "label": f"{ch.chain_id}: {p0.id} -> {p1.id}",
+                    "start_pulley_id": p0.id,
+                    "end_pulley_id": p1.id,
+                    "fe_start_id": fe_map.get(p0.id, ""),
+                    "fe_end_id": fe_map.get(p1.id, ""),
+                    "start_m": geo.span_start_m[s],
+                    "end_m": geo.span_end_m[s],
+                    "z_m": float(ch.z_m),
+                    "length_m": ell,
+                    "dir_xy": u_dir,
+                    "normal_xy": n_xy,
+                    "t0_n": t0,
+                    "ei_nm2": ei,
+                    "ea_n": ea,
+                    "k_axial_n_m": ea / ell,
+                }
+            )
+            global_idx += 1
+
+    return {
+        "graph": graph,
+        "layout": layout,
+        "node_idx": node_idx,
+        "fe_map": fe_map,
+        "details": details,
+        "mu_kg_m": mu,
+        "t_a_n": t_a,
+        "t_b_n": t_b,
+        "ei_a_nm2": ei_a,
+        "ei_b_nm2": ei_b,
+        "ea_a_n": ea_a,
+        "ea_b_n": ea_b,
+        "zeta_flap": zeta_flap,
+        "area_m2": area_m2,
+        "max_working_tension_n": max_working_n,
+        "spans": spans,
+    }
+
+
+def compute_corexy_belt_span_modal_data(
+    assembly: AssemblyModel,
+    modes: list,
+    *,
+    shaper_x_hz: float = 0.0,
+    shaper_y_hz: float = 0.0,
+    system=None,
+    n_harmonics: int = 4,
+) -> tuple[dict | None, list[list[dict]]]:
+    """Compute per-span transverse string-beam modes and coupled modal participation for CoreXY.
+
+    Returns ``(belt_span_modes_summary, per_mode_span_modes)`` where:
+    - ``belt_span_modes_summary`` lists every span's exact Euler-Bernoulli tensioned string-beam
+      harmonics ``f_n = (n / 2L) sqrt(T/mu + (pi n)^2 EI / (L^2 mu))`` and first axial mode
+      ``(1 / 2L) sqrt(EA / mu)``.
+    - ``per_mode_span_modes[i]`` gives the steady-state Galerkin standing-wave harmonic amplitudes
+      ``sin(n pi xi)`` and axial tension participation of every span when structural mode ``modes[i]``
+      oscillates at ``modes[i].frequency_hz``.
+    """
+    try:
+        ctx = _resolve_corexy_belt_span_context(assembly, system=system)
+    except (ValueError, KeyError):
+        return None, [[] for _ in modes]
+    if ctx is None:
+        return None, [[] for _ in modes]
+
+    mu = float(ctx["mu_kg_m"])
+    zeta_flap = float(ctx["zeta_flap"])
+    spans = ctx["spans"]
+    n_h = max(int(n_harmonics), 1)
+    xi_grid = np.linspace(0.0, 1.0, 17)
+    sin_basis = np.sin(np.outer(np.arange(1, n_h + 1, dtype=float) * math.pi, xi_grid))
+
+    span_freqs: list[np.ndarray] = []
+    spans_summary: list[dict] = []
+    lowest_f1 = float("inf")
+    lowest_label = ""
+    for sp in spans:
+        ell = float(sp["length_m"])
+        t0 = float(sp["t0_n"])
+        ei = float(sp["ei_nm2"])
+        ea = float(sp["ea_n"])
+        freqs = span_flap_frequencies_hz(t0, mu, ell, ei, belt_speed_m_s=0.0, n_modes=n_h)
+        span_freqs.append(freqs)
+        f1 = float(freqs[0])
+        f_ax1 = (1.0 / (2.0 * ell)) * math.sqrt(max(ea, 1.0) / mu)
+        c_wave = math.sqrt(max(t0, 0.0) / mu)
+        if f1 < lowest_f1:
+            lowest_f1 = f1
+            lowest_label = str(sp["label"])
+        prox_x = round(abs(f1 - shaper_x_hz) / shaper_x_hz, 3) if shaper_x_hz > 1.0 else None
+        prox_y = round(abs(f1 - shaper_y_hz) / shaper_y_hz, 3) if shaper_y_hz > 1.0 else None
+        near_axis = bool(
+            (prox_x is not None and prox_x <= 0.25) or (prox_y is not None and prox_y <= 0.25)
+        )
+        spans_summary.append(
+            {
+                "span_index": sp["span_index"],
+                "chain_id": sp["chain_id"],
+                "local_span_index": sp["local_span_index"],
+                "belt_plane": sp["belt_plane"],
+                "branch_id": sp["branch_id"],
+                "span_kind": sp["span_kind"],
+                "label": sp["label"],
+                "start_pulley_id": sp["start_pulley_id"],
+                "end_pulley_id": sp["end_pulley_id"],
+                "start_mm": [round(float(v) * 1e3, 3) for v in sp["start_m"]],
+                "end_mm": [round(float(v) * 1e3, 3) for v in sp["end_m"]],
+                "z_mm": round(float(sp["z_m"]) * 1e3, 3),
+                "normal_xy": [round(float(sp["normal_xy"][0]), 5), round(float(sp["normal_xy"][1]), 5)],
+                "length_mm": round(ell * 1e3, 2),
+                "tension_n": round(t0, 2),
+                "wave_speed_m_s": round(c_wave, 2),
+                "transverse_freqs_hz": [round(float(v), 2) for v in freqs],
+                "fundamental_transverse_hz": round(f1, 2),
+                "first_axial_freq_hz": round(f_ax1, 1),
+                "coupled_shaper_x_proximity": prox_x,
+                "coupled_shaper_y_proximity": prox_y,
+                "near_axis_resonance": near_axis,
+            }
+        )
+
+    k_max = max((float(sp["k_axial_n_m"]) for sp in spans), default=1.0)
+    per_mode_out: list[list[dict]] = []
+    for mode in modes:
+        f_m = float(mode.frequency_hz)
+        nv = mode.nodal_vectors or {}
+        mode_entries: list[dict] = []
+        raw_parts: list[float] = []
+        for sp, freqs in zip(spans, span_freqs):
+            ell = float(sp["length_m"])
+            u_dir = sp["dir_xy"]
+            n_xy = sp["normal_xy"]
+            v0 = nv.get(sp["fe_start_id"], (0.0, 0.0, 0.0))
+            v1 = nv.get(sp["fe_end_id"], (0.0, 0.0, 0.0))
+            u0_n = float(v0[0]) * float(n_xy[0]) + float(v0[1]) * float(n_xy[1])
+            u1_n = float(v1[0]) * float(n_xy[0]) + float(v1[1]) * float(n_xy[1])
+            u0_z = float(v0[2])
+            u1_z = float(v1[2])
+            du_ax = (float(v1[0]) - float(v0[0])) * float(u_dir[0]) + (
+                float(v1[1]) - float(v0[1])
+            ) * float(u_dir[1])
+            eps_ax = du_ax / ell
+
+            harm_amps: list[float] = []
+            harm_phases: list[float] = []
+            harm_z_amps: list[float] = []
+            for h_idx in range(n_h):
+                nh = h_idx + 1
+                fn = max(float(freqs[h_idx]), 1e-6)
+                r = f_m / fn
+                tf = (r * r) / complex(1.0 - r * r, 2.0 * zeta_flap * r)
+                sgn = 1.0 if (nh % 2 == 1) else -1.0
+                q_xy = (2.0 / (nh * math.pi)) * (u0_n + sgn * u1_n) * tf
+                sign_xy = q_xy.real if abs(q_xy.real) > 1e-12 else q_xy.imag
+                amp_xy = float(np.clip(math.copysign(abs(q_xy), sign_xy) if abs(q_xy) > 0.0 else 0.0, -8.0, 8.0))
+                harm_amps.append(round(amp_xy, 4))
+                harm_phases.append(round(math.atan2(q_xy.imag, q_xy.real), 4))
+
+                q_z = (2.0 / (nh * math.pi)) * (u0_z + sgn * u1_z) * tf
+                sign_z = q_z.real if abs(q_z.real) > 1e-12 else q_z.imag
+                amp_z = float(np.clip(math.copysign(abs(q_z), sign_z) if abs(q_z) > 0.0 else 0.0, -8.0, 8.0))
+                harm_z_amps.append(round(amp_z, 4))
+
+            wave_profile = np.asarray(harm_amps, dtype=float) @ sin_basis
+            peak_amp = float(np.max(np.abs(wave_profile))) if wave_profile.size else 0.0
+            k_rel = float(sp["k_axial_n_m"]) / max(k_max, 1.0)
+            raw_part = abs(du_ax) * k_rel + 0.35 * peak_amp
+            raw_parts.append(raw_part)
+            f1 = max(float(freqs[0]), 1e-6)
+            mode_entries.append(
+                {
+                    "span_index": sp["span_index"],
+                    "chain_id": sp["chain_id"],
+                    "local_span_index": sp["local_span_index"],
+                    "belt_plane": sp["belt_plane"],
+                    "branch_id": sp["branch_id"],
+                    "span_kind": sp["span_kind"],
+                    "f1_hz": round(f1, 2),
+                    "resonance_ratio": round(f_m / f1, 3),
+                    "harmonic_amps_norm": harm_amps,
+                    "harmonic_z_amps_norm": harm_z_amps,
+                    "harmonic_phases_rad": harm_phases,
+                    "peak_transverse_amp": round(peak_amp, 4),
+                    "axial_strain_norm": round(eps_ax, 5),
+                    "tension_participation": 0.0,  # filled after normalization below
+                }
+            )
+        p_max = max(raw_parts) if raw_parts else 0.0
+        if p_max > 1e-12:
+            for ent, rp in zip(mode_entries, raw_parts):
+                ent["tension_participation"] = round(min(1.0, rp / p_max), 4)
+        per_mode_out.append(mode_entries)
+
+    summary = {
+        "drive_mode": ctx["layout"].drive_mode,
+        "routing": ctx["layout"].routing,
+        "pretension_a_n": round(float(ctx["t_a_n"]), 2),
+        "pretension_b_n": round(float(ctx["t_b_n"]), 2),
+        "linear_mass_g_m": round(mu * 1e3, 3),
+        "bending_stiffness_nm2": float(ctx["ei_a_nm2"]),
+        "damping_ratio": round(zeta_flap, 4),
+        "lowest_span_freq_hz": round(lowest_f1, 2) if math.isfinite(lowest_f1) else 0.0,
+        "lowest_span_label": lowest_label,
+        "spans": spans_summary,
+    }
+    return summary, per_mode_out
+
+
+def compute_corexy_static_belt_span_tensions(
+    assembly: AssemblyModel,
+    *,
+    u_grav: np.ndarray,
+    u_x: np.ndarray,
+    u_y: np.ndarray,
+    u_xy: np.ndarray,
+    f_inertial_x_n: float,
+    f_inertial_y_n: float,
+    system=None,
+) -> dict | None:
+    """Compute per-span static axial belt tension, strain, stress, and utilization for CoreXY load cases."""
+    from printsim.fea.drive_frame_path import corexy_unit_force_branch_tensions
+    from printsim.fea.modal import _foc_motor_stiffness_multiplier
+
+    try:
+        ctx = _resolve_corexy_belt_span_context(assembly, system=system)
+    except (ValueError, KeyError):
+        return None
+    if ctx is None:
+        return None
+
+    graph = ctx["graph"]
+    layout = ctx["layout"]
+    node_idx = ctx["node_idx"]
+    details = ctx["details"]
+    spans = ctx["spans"]
+    area_m2 = float(ctx["area_m2"])
+    max_working_n = max(float(ctx["max_working_tension_n"]), 1.0)
+    branch_k = dict(details.get("branch_k_by_id_n_m") or {})
+    t_per_n_x = corexy_unit_force_branch_tensions(graph, branch_k, "X")
+    t_per_n_y = corexy_unit_force_branch_tensions(graph, branch_k, "Y")
+
+    is_awd = layout.drive_mode == "awd"
+    k_motor_single = (
+        float(details.get("k_motor_axis_n_m", 0.0)) / (4.0 if is_awd else 2.0)
+    ) * _foc_motor_stiffness_multiplier(assembly)
+    ret_len_a = sum(float(sp["length_m"]) for sp in spans if sp["branch_id"] == "A_ret")
+    ret_len_b = sum(float(sp["length_m"]) for sp in spans if sp["branch_id"] == "B_ret")
+    k_ret_a = float(ctx["ea_a_n"]) / max(ret_len_a, 0.05) if ret_len_a > 0.0 else 0.0
+    k_ret_b = float(ctx["ea_b_n"]) / max(ret_len_b, 0.05) if ret_len_b > 0.0 else 0.0
+    coup_a = k_ret_a / max(k_motor_single + 2.0 * k_ret_a, 1.0) if k_ret_a > 0.0 else 0.0
+    coup_b = k_ret_b / max(k_motor_single + 2.0 * k_ret_b, 1.0) if k_ret_b > 0.0 else 0.0
+
+    case_specs = (
+        ("gravity", 0.0, 0.0, u_grav),
+        ("x", float(f_inertial_x_n), 0.0, u_x),
+        ("y", 0.0, float(f_inertial_y_n), u_y),
+        ("xy", float(f_inertial_x_n), float(f_inertial_y_n), u_xy),
+    )
+
+    def _nodal_disp_xy(u_vec: np.ndarray, fe_nid: str) -> tuple[float, float]:
+        idx = node_idx.get(fe_nid)
+        if idx is None or (6 * idx + 2) > u_vec.size:
+            return 0.0, 0.0
+        return float(u_vec[6 * idx]), float(u_vec[6 * idx + 1])
+
+    case_branch_dt: dict[str, dict[str, float]] = {}
+    for cname, fx, fy, _uvec in case_specs:
+        dt_map: dict[str, float] = {}
+        for bid in ("A1", "A2", "B1", "B2"):
+            dt_map[bid] = fx * float(t_per_n_x.get(bid, 0.0)) + fy * float(t_per_n_y.get(bid, 0.0))
+        if is_awd:
+            # Rotor-coupled static tension transfer across AWD return spans:
+            # dT_ret = (k_ret / (k_motor + 2 k_ret)) * (dT_1 + dT_2)
+            dt_map["A_ret"] = coup_a * (dt_map["A1"] + dt_map["A2"])
+            dt_map["B_ret"] = coup_b * (dt_map["B1"] + dt_map["B2"])
+        case_branch_dt[cname] = dt_map
+
+    spans_out: list[dict] = []
+    peak_t_xy = 0.0
+    min_t_xy = float("inf")
+    any_slack = False
+    max_util = 0.0
+
+    for sp in spans:
+        t0 = float(sp["t0_n"])
+        ea = max(float(sp["ea_n"]), 1.0)
+        k_ax = float(sp["k_axial_n_m"])
+        bid = str(sp["branch_id"])
+        u_dir = sp["dir_xy"]
+        cases_dict: dict[str, dict] = {}
+        for cname, _fx, _fy, u_vec in case_specs:
+            ux0, uy0 = _nodal_disp_xy(u_vec, sp["fe_start_id"])
+            ux1, uy1 = _nodal_disp_xy(u_vec, sp["fe_end_id"])
+            du_ax = (ux1 - ux0) * float(u_dir[0]) + (uy1 - uy0) * float(u_dir[1])
+            dt_struct = k_ax * du_ax
+            if cname == "gravity":
+                dt_raw = dt_struct
+            elif bid.endswith("_ret"):
+                dt_raw = case_branch_dt[cname].get(bid, 0.0) + dt_struct
+            else:
+                dt_raw = case_branch_dt[cname].get(bid, 0.0)
+            t_raw = t0 + dt_raw
+            is_slack = t_raw <= 1e-6
+            t_eff = max(t_raw, 0.0)
+            strain_pct = 100.0 * t_eff / ea
+            stress_mpa = (t_eff / area_m2) * 1e-6
+            util = t_eff / max_working_n
+            sf = min(max_working_n / max(t_eff, 1e-6), 999.0)
+            cases_dict[cname] = {
+                "tension_n": round(t_eff, 3),
+                "delta_tension_n": round(t_eff - t0, 3),
+                "strain_pct": round(strain_pct, 4),
+                "stress_mpa": round(stress_mpa, 3),
+                "utilization": round(util, 4),
+                "safety_factor": round(sf, 2),
+                "is_slack": bool(is_slack),
+            }
+            if cname == "xy":
+                peak_t_xy = max(peak_t_xy, t_eff)
+                min_t_xy = min(min_t_xy, t_eff)
+                any_slack = any_slack or is_slack
+                max_util = max(max_util, util)
+        spans_out.append(
+            {
+                "span_index": sp["span_index"],
+                "chain_id": sp["chain_id"],
+                "local_span_index": sp["local_span_index"],
+                "belt_plane": sp["belt_plane"],
+                "branch_id": bid,
+                "span_kind": sp["span_kind"],
+                "label": sp["label"],
+                "start_pulley_id": sp["start_pulley_id"],
+                "end_pulley_id": sp["end_pulley_id"],
+                "length_mm": round(float(sp["length_m"]) * 1e3, 2),
+                "pretension_n": round(t0, 2),
+                "cases": cases_dict,
+            }
+        )
+
+    return {
+        "drive_mode": layout.drive_mode,
+        "routing": layout.routing,
+        "pretension_a_n": round(float(ctx["t_a_n"]), 2),
+        "pretension_b_n": round(float(ctx["t_b_n"]), 2),
+        "max_working_tension_n": round(max_working_n, 2),
+        "ea_a_n": round(float(ctx["ea_a_n"]), 1),
+        "ea_b_n": round(float(ctx["ea_b_n"]), 1),
+        "max_tension_n": round(peak_t_xy, 3),
+        "min_tension_n": round(min_t_xy, 3) if math.isfinite(min_t_xy) else 0.0,
+        "any_slack": bool(any_slack),
+        "max_utilization": round(max_util, 4),
+        "spans": spans_out,
+    }
