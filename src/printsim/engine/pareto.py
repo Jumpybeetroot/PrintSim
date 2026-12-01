@@ -628,6 +628,7 @@ def _evaluate_spec_candidate(
         filament_id=filament_id,
         panel_mesh_n=2,
         include_advanced_analysis=False,
+        part_fields=False,
     )
     if report.bom_total_cost_usd is not None and report.bom_total_mass_kg is not None:
         cost = float(report.bom_total_cost_usd)

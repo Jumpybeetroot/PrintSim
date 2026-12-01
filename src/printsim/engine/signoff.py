@@ -332,6 +332,7 @@ def _run_workspace_fea_sweep(
             panel_mesh_n=sweep_panel_mesh_n,
             bed_mesh_n=8,
             include_advanced_analysis=False,
+            part_fields=False,
         )
         num_solves += 1
         m = _extract_core_metrics(rep)
@@ -568,6 +569,7 @@ def _run_uncertainty_analysis(
             panel_mesh_n=2,
             bed_mesh_n=8,
             include_advanced_analysis=False,
+            part_fields=False,
         )
         rep_p = evaluate_printer(
             spec_plus,
@@ -575,6 +577,7 @@ def _run_uncertainty_analysis(
             panel_mesh_n=2,
             bed_mesh_n=8,
             include_advanced_analysis=False,
+            part_fields=False,
         )
         num_solves += 2
         m_minus = _extract_core_metrics(rep_m)
