@@ -2451,6 +2451,165 @@ export interface GeometryData {
   panel_mesh_n?: number;
   shell_panels?: ShellPanelGeometryData[];
   mass_summary: GeometryMassSummaryData;
+  /** Exact CoreXY belt path in the machine frame (null for other architectures). */
+  belt_paths?: BeltPathsData | null;
+}
+
+// ---------------------------------------------------------------------------
+// CoreXY belt paths (`belt_paths_to_dict`, src/printsim/geometry/belt_path.py)
+// ---------------------------------------------------------------------------
+
+export interface BeltPathPulleyData {
+  id: string;
+  role: string;
+  station: string;
+  /** What the pulley rides on: the frame, the gantry (moves in Y) or the toolhead (moves in X and Y). */
+  body: "fixed" | "gantry" | "toolhead";
+  center_mm: [number, number];
+  radius_mm: number;
+  /** +1 counter-clockwise, -1 clockwise, 0 clamp */
+  winding: number;
+  belt_contact: string;
+}
+
+export interface BeltPathSpanData {
+  branch_id: string;
+  start_mm: [number, number];
+  end_mm: [number, number];
+  length_mm: number;
+}
+
+export interface BeltPathArcData {
+  pulley_id: string;
+  center_mm: [number, number];
+  radius_mm: number;
+  start_rad: number;
+  /** Signed sweep; the sign is the pulley's winding. */
+  sweep_rad: number;
+}
+
+export interface BeltPathChainData {
+  /** "A" | "B" for 2WD loops, "A1".."B2" for AWD branches */
+  chain_id: string;
+  belt_plane: string;
+  z_mm: number;
+  terminal_drive: boolean;
+  pulleys: BeltPathPulleyData[];
+  spans: BeltPathSpanData[];
+  arcs: BeltPathArcData[];
+  path_length_mm: number;
+}
+
+export interface BeltPathsData {
+  routing: string;
+  drive_mode: string;
+  ref_toolhead_xy_mm: [number, number];
+  chains: BeltPathChainData[];
+}
+
+// ---------------------------------------------------------------------------
+// Time-domain belt drive simulation (`POST /api/belt-sim`, src/printsim/fea/belt_drive_sim.py)
+// ---------------------------------------------------------------------------
+
+export type BeltSimScenario = "corner" | "line" | "shaker" | "gcode";
+
+export interface BeltSimSpanSummary {
+  label: string;
+  chain: string;
+  branch: string;
+  length_mm: number;
+  tension_min_n: number;
+  tension_max_n: number;
+  tension_mean_n: number;
+  slack_pct: number;
+  flap_shapes: number;
+  flap_peak_um: number;
+  flap_main_freq_hz: number | null;
+  flap_f1_at_rest_hz: number | null;
+}
+
+export interface BeltSimRunSummary {
+  mode: "full" | "lumped";
+  nozzle_error_peak_um: number;
+  nozzle_error_peak_during_move_um: number;
+  ringing_peak_after_move_um: number;
+  ringing_rms_after_move_um: number;
+  min_span_tension_n: number;
+  max_span_tension_n: number;
+  any_slack: boolean;
+  spans: BeltSimSpanSummary[];
+}
+
+export interface BeltSimResponse {
+  scenario: BeltSimScenario;
+  trajectory: {
+    label: string;
+    duration_ms: number;
+    move_end_ms: number;
+    speed_mm_s?: number;
+    accel_mm_s2?: number;
+    leg_mm?: number;
+    [key: string]: string | number | boolean | null | undefined;
+  };
+  belt: {
+    pretension_n: number;
+    linear_mass_g_m: number;
+    ea_at_pretension_n: number;
+    bending_stiffness_nm2: number;
+    damping_ratio: number;
+  };
+  motor: { stiffness_nm_rad: number; damping_nms_rad: number };
+  layout: BeltPathsData;
+  loop_length_across_bed_mm: Record<string, { min_mm: number; max_mm: number; spread_mm: number }>;
+  /** Model spans in model order (S of them); `frames` and `full_series` index spans in this order. */
+  spans: Array<{
+    label: string;
+    chain: string;
+    branch: string;
+    length_mm: number;
+    z_mm: number;
+    flap_shapes: number;
+  }>;
+  full: BeltSimRunSummary;
+  lumped?: BeltSimRunSummary;
+  comparison?: { nozzle_error_peak_delta_um: number; ringing_rms_delta_um: number };
+  full_series?: {
+    t_ms: number[];
+    cmd_xy_mm: [number, number][];
+    xy_mm: [number, number][];
+    error_xy_um: [number, number][];
+    /** [S][n] */
+    tension_n: number[][];
+    /** [S][n] */
+    flap_mid_um: number[][];
+  };
+  lumped_series?: { t_ms: number[]; error_xy_um: [number, number][] };
+  frames?: {
+    t_ms: number[];
+    /** Toolhead offset from the layout's reference position (mm); the gantry moves by the Y part only. */
+    offset_mm: [number, number][];
+    /** [F][S][2] */
+    span_start_mm: [number, number][][];
+    /** [F][S][2] */
+    span_end_mm: [number, number][][];
+    /** [F][S][K] flap shape amplitudes (µm) */
+    modes_um: number[][][];
+    /** [F][S] */
+    tension_n: number[][];
+  };
+  runtime_s: { full: number; lumped?: number };
+  dt_us: number;
+}
+
+/** UI scenario choices (the slow shaker and G-code scenarios are CLI/API only). */
+export type BeltSimScenarioChoice = "corner" | "line_x" | "line_y";
+
+/** A belt simulation result as the Studio keeps it: the response plus what it was run for. */
+export interface BeltSimRun {
+  result: BeltSimResponse;
+  scenarioChoice: BeltSimScenarioChoice;
+  /** JSON of the spec it was run on, to tell when the design has changed since. */
+  specKey: string;
 }
 
 export interface SuperelementStaticMetrics {

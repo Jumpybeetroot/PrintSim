@@ -57,6 +57,16 @@ import {
 } from "../viewport/proceduralHardware";
 import { buildSolidPartFeaScene, buildTopologyOptScene } from "../viewport/solidPartScene";
 import {
+  BeltPathMeshes,
+  BeltPlaybackMover,
+  applyBeltPlaybackMovers,
+  beltWidthFromType,
+  collectBeltPlaybackMovers,
+  restoreBeltPlaybackMovers,
+} from "../viewport/beltPaths";
+import { BeltFrameSample, BeltPlaybackStore, sampleBeltFrame } from "../viewport/beltPlayback";
+import { BeltPlaybackHud } from "./BeltSimPanel";
+import {
   ModalBedMountItem,
   ModalGe5cJointItem,
   buildBedMountsGroup,
@@ -115,6 +125,8 @@ import {
 import {
   AdjointLens,
   BedMountType,
+  BeltPathsData,
+  BeltSimRun,
   FeaLoadCase,
   FrameFeetType,
   GeometryMember,
@@ -165,6 +177,9 @@ interface Props {
   onFlexIsolationChange?: (target: FlexIsolationTarget) => void;
   focusFlexRequest?: { target: FlexIsolationTarget; nonce: number } | null;
   onRegisterCapture?: (fn: (frames?: number, delayMs?: number) => Promise<string[]>) => void;
+  /** Belt drive run to play back in the Assembly view (null when none, or out of date) */
+  beltSim?: BeltSimRun | null;
+  beltPlayback?: BeltPlaybackStore;
 }
 
 type FeaVisLayer = "panels" | "frame" | "gantry" | "toolhead" | "bed";
@@ -239,8 +254,18 @@ export const PrinterViewport: React.FC<Props> = ({
   onFlexIsolationChange,
   focusFlexRequest,
   onRegisterCapture,
+  beltSim = null,
+  beltPlayback,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const beltSimRef = useRef<BeltSimRun | null>(beltSim);
+  beltSimRef.current = beltSim;
+  const beltPlaybackRef = useRef<BeltPlaybackStore | undefined>(beltPlayback);
+  beltPlaybackRef.current = beltPlayback;
+  const viewModeRef = useRef<ViewMode>(viewMode);
+  viewModeRef.current = viewMode;
+  const beltFrameRef = useRef<BeltFrameSample | undefined>(undefined);
+  const beltDeltaRef = useRef({ toolhead: new THREE.Vector3(), gantry: new THREE.Vector3() });
   const initialUiState = useMemo(() => loadViewportUiState(), []);
   const hadSavedCameraOnMountRef = useRef<boolean>(loadViewportCameraPose() !== null);
   const hadSimForPunchInRef = useRef<boolean>(false);
@@ -871,7 +896,16 @@ export const PrinterViewport: React.FC<Props> = ({
     isToolheadExplode: boolean;
     ecoDpr: boolean;
     modalPaused: boolean;
+    /** XY belts of the current Assembly scene (`geometry.belt_paths`) and their playback state */
+    beltMeshes?: BeltPathMeshes;
+    beltPaths?: BeltPathsData;
+    beltCy: number;
+    beltMovers: BeltPlaybackMover[] | null;
+    beltPlaybackOn: boolean;
   }>({
+    beltCy: 0,
+    beltMovers: null,
+    beltPlaybackOn: false,
     inspectableMeshes: [],
     hoveredMesh: null,
     pinnedMesh: null,
@@ -915,6 +949,66 @@ export const PrinterViewport: React.FC<Props> = ({
     ecoDpr: false,
     modalPaused: false,
   });
+
+  // Belt drive playback: draw the loaded run's frame at the playback time (Assembly view only).
+  // Runs from the playback store's subscription, so the time can change every animation frame
+  // without re-rendering this component. The toolhead layer moves by the run's XY offset and
+  // the gantry hardware around the XY joints by its Y part (see `collectBeltPlaybackMovers`).
+  const applyBeltPlayback = useCallback(() => {
+    const st = stateRef.current;
+    const meshes = st.beltMeshes;
+    const paths = st.beltPaths;
+    const result = beltSimRef.current?.result;
+    const pb = beltPlaybackRef.current?.getState();
+    const active =
+      meshes &&
+      paths &&
+      result &&
+      result.frames &&
+      pb &&
+      pb.showInViewport &&
+      pb.durationMs > 0 &&
+      viewModeRef.current === "assembly" &&
+      result.spans.length === meshes.totalSpans &&
+      meshes.matches(result.layout);
+    if (!active) {
+      if (st.beltPlaybackOn) {
+        meshes?.setStatic();
+        if (st.beltMovers) restoreBeltPlaybackMovers(st.beltMovers);
+        st.beltPlaybackOn = false;
+        requestRenderRef.current?.();
+      }
+      return;
+    }
+    const frame = sampleBeltFrame(result, pb.timeMs, beltFrameRef.current);
+    if (!frame) return;
+    beltFrameRef.current = frame;
+    meshes.setFrame(result.layout, frame, result.belt.pretension_n, pb.exaggeration);
+    if (!st.beltMovers && st.dynamicGroup) {
+      st.beltMovers = collectBeltPlaybackMovers(st.dynamicGroup, paths, st.beltCy);
+    }
+    // The run's toolhead sits at its layout's reference + offset; the drawing has it at the
+    // geometry's reference (the two differ when the Studio's toolhead position is not centred).
+    const runRef = result.layout.ref_toolhead_xy_mm;
+    const geoRef = paths.ref_toolhead_xy_mm;
+    const dxMm = runRef[0] + frame.offsetMm[0] - geoRef[0];
+    const dyMm = runRef[1] + frame.offsetMm[1] - geoRef[1];
+    const delta = beltDeltaRef.current;
+    delta.toolhead.set(dxMm * SCALE, 0, -dyMm * SCALE);
+    delta.gantry.set(0, 0, -dyMm * SCALE);
+    applyBeltPlaybackMovers(st.beltMovers ?? [], delta.toolhead, delta.gantry);
+    st.beltPlaybackOn = true;
+    requestRenderRef.current?.();
+  }, []);
+
+  useEffect(() => {
+    if (!beltPlayback) return;
+    return beltPlayback.subscribe(applyBeltPlayback);
+  }, [beltPlayback, applyBeltPlayback]);
+
+  useEffect(() => {
+    applyBeltPlayback();
+  }, [beltSim, viewMode, applyBeltPlayback]);
 
   useEffect(() => {
     stateRef.current.isolateToolheadModal = isToolheadIsolated;
@@ -2489,6 +2583,11 @@ export const PrinterViewport: React.FC<Props> = ({
     stateRef.current.modalRotations = {};
     stateRef.current.modalHotendLen = 0.45;
     stateRef.current.isModal = viewMode === "modal";
+    // The new scene starts at rest; belt playback re-applies itself once the belts exist.
+    stateRef.current.beltMeshes = undefined;
+    stateRef.current.beltPaths = undefined;
+    stateRef.current.beltMovers = null;
+    stateRef.current.beltPlaybackOn = false;
 
     // Render 3D Solid Part FEA mode (Curved Tet10 Gmsh+scikit-fem OR Voxel Hex8)
     if (viewMode === "solid_part") {
@@ -3588,6 +3687,21 @@ export const PrinterViewport: React.FC<Props> = ({
         memberSensMap,
         tagInspectable,
       });
+      // XY belts along the backend's exact belt path (CoreXY only), on the Gantry display layer
+      if (geom.belt_paths && geom.belt_paths.chains.length > 0) {
+        const beltMeshes = new BeltPathMeshes(
+          geom.belt_paths,
+          cx,
+          cy,
+          beltWidthFromType(sim.spec.gantry?.belt?.type)
+        );
+        addLayered(beltMeshes.group, "gantry");
+        stateRef.current.beltMeshes = beltMeshes;
+        stateRef.current.beltPaths = geom.belt_paths;
+        stateRef.current.beltCy = cy;
+        // After the rest of this scene is built (the playback moves toolhead and gantry meshes)
+        queueMicrotask(applyBeltPlayback);
+      }
     } else if (viewMode === "fea_stress" || viewMode === "modal" || viewMode === "sensitivity") {
       const activeModeForFields =
         viewMode === "modal"
@@ -10897,6 +11011,10 @@ export const PrinterViewport: React.FC<Props> = ({
             Run 3D Topology Optimization from the <strong style={{ color: "var(--text)" }}>Parts &amp; Topo</strong> tab
             to carve and inspect optimal material paths.
           </div>
+        )}
+
+        {viewMode === "assembly" && beltSim && beltPlayback && sim?.geometry.belt_paths && (
+          <BeltPlaybackHud run={beltSim} playback={beltPlayback} />
         )}
 
         {viewMode === "assembly" && (

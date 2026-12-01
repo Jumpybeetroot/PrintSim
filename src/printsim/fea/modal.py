@@ -22,7 +22,6 @@ from printsim.fea.beam3d import (
     superelement_element_matrices,
     transformation_12x12,
 )
-from printsim.fea.belt_micromechanics import cord_crimp_factor_micromechanics
 from printsim.fea.belt_nonlinear import (
     NonlinearBeltDriveSpec,
     solve_nonlinear_belt_shaker_response,
@@ -30,6 +29,7 @@ from printsim.fea.belt_nonlinear import (
 from printsim.fea.components import (
     belt_flexural_rigidity_nm2,
     belt_operating_pretension_n,
+    belt_tangent_ea_fn,
     belt_thermal_tension_delta_n,
     operating_belt,
 )
@@ -634,7 +634,6 @@ def _recommend_shaper(
         # Belt material damping from the parts: strain-energy shares of cord stretch, tooth/elastomer
         # mesh shear and idler shafts, each with its cited loss factor (fea/modal_damping.py). Low
         # tension slackening and transverse whip come from NonlinearBeltDriveSpec (nl_zeta_delta).
-        ret_t = belt.tooth_modulus_retention(t_ch)
         # Linear coupled drive-mode frequency (structure + 2-DOF drive in series): the frequency at
         # which a frequency-proportional (Kelvin-Voigt) cord loss factor is evaluated.
         f_drive_lin_hz = 1.0 / (
@@ -671,21 +670,7 @@ def _recommend_shaper(
         )
         zeta_friction = coulomb_friction_damping_ratio(f_rail_n, m_eff, f_drive_lin_hz, zeta_other_lin)
 
-        profile_family = str(belt.catalog_entry.get("profile_family", "2gt"))
-        width_mm = float(belt.width_mm)
-        core = belt.core
-        e_seat = max(float(belt.elastomer_seating_factor), 0.1)
-
-        def _belt_ea_fn(tension_n: float) -> float:
-            c_t = cord_crimp_factor_micromechanics(
-                max(tension_n, 0.05),
-                profile_family=profile_family,
-                width_mm=width_mm,
-                core=core,
-                matrix_modulus_retention=ret_t,
-                elastomer_modulus_scale=e_seat,
-            )
-            return max(ea_override_n * c_t * e_seat, 100.0)
+        _belt_ea_fn = belt_tangent_ea_fn(belt, ea_override_n, t_ch)
 
         nl_drive = NonlinearBeltDriveSpec(
             m_car_eff_kg=m_eff,

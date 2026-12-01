@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { onTabListKeyDown } from "../utils/a11y";
 import { AdxlCalibrationPanel } from "./AdxlCalibrationPanel";
+import { BeltSimPanel } from "./BeltSimPanel";
+import { BeltPlaybackStore } from "../viewport/beltPlayback";
 import { AdjointSensitivityContent, CncMetrologyContent } from "./CncMetrologyPanel";
 import { FlexIsolationTarget } from "../viewport/flexIsolation";
 import { KlipperShaperPsdCard } from "./KlipperShaperCard";
@@ -11,6 +13,8 @@ import {
   AccelBottleneckData,
   AccelBottleneckShares,
   BedPlateFeaData,
+  BeltSimRun,
+  BeltSimScenarioChoice,
   CompareMode,
   CustomBracketOverrideData,
   DeepVerifyResponse,
@@ -73,6 +77,13 @@ interface Props {
   flexIsolation?: FlexIsolationTarget;
   onIsolateFlexTarget?: (target: FlexIsolationTarget) => void;
   error: string | null;
+  /** Time-domain belt drive simulation (Shaper tab) */
+  beltSimRun?: BeltSimRun | null;
+  beltSimIsCurrent?: boolean;
+  beltSimLoading?: boolean;
+  beltSimError?: string | null;
+  onRunBeltSim?: (choice: BeltSimScenarioChoice, spec: PrinterSpecData) => void;
+  beltPlayback?: BeltPlaybackStore;
 }
 
 function formatBackendLabel(backend: string): string {
@@ -2587,6 +2598,12 @@ export const MetricsPanel: React.FC<Props> = ({
   flexIsolation,
   onIsolateFlexTarget,
   error,
+  beltSimRun = null,
+  beltSimIsCurrent = false,
+  beltSimLoading = false,
+  beltSimError = null,
+  onRunBeltSim,
+  beltPlayback,
 }) => {
   const [rightTab, setRightTab] = useState<"overview" | "shaper" | "deep" | "bom">("overview");
   const [bomCategoryFilter, setBomCategoryFilter] = useState<string>("all");
@@ -3056,7 +3073,7 @@ export const MetricsPanel: React.FC<Props> = ({
           className={`tab-btn ${rightTab === "shaper" ? "active" : ""}`}
           style={{ whiteSpace: "nowrap", padding: "9px 4px" }}
           onClick={() => setRightTab("shaper")}
-          title="Klipper Input Shaper PSD Graphs, ADXL345 Overlay & Modal Modes"
+          title="Klipper Input Shaper PSD Graphs, ADXL345 Overlay, Modal Modes & Belt Drive Simulation"
         >
           Shaper
         </button>
@@ -3644,6 +3661,20 @@ export const MetricsPanel: React.FC<Props> = ({
                 onViewModeChange={onViewModeChange}
                 onInspectModalMode={onInspectModalMode}
                 changed={modalChanged}
+              />
+            )}
+
+            {beltPlayback && onRunBeltSim && (
+              <BeltSimPanel
+                sim={sim}
+                run={beltSimRun}
+                isCurrent={beltSimIsCurrent}
+                loading={beltSimLoading}
+                error={beltSimError}
+                onRun={onRunBeltSim}
+                playback={beltPlayback}
+                viewMode={viewMode}
+                onViewModeChange={onViewModeChange}
               />
             )}
           </>

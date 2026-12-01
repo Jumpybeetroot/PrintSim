@@ -43,10 +43,11 @@ def test_mcp_server_metadata_and_enriched_list_catalog() -> None:
     tools_resp = handle_jsonrpc_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     assert tools_resp is not None
     tools = tools_resp["result"]["tools"]
-    assert len(tools) == 24
+    assert len(tools) == 25
     names = {t["name"] for t in tools}
     assert {
         "list_catalog",
+        "belt_sim",
         "get_preset_yaml",
         "evaluate_printer_yaml",
         "check_kalico_fine_detail",

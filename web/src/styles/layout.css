@@ -243,6 +243,12 @@
   gap: 4px 8px;
 }
 
+/* A unit inside an uppercase title, sub-title or table header keeps its glyphs: "(µm)", not "(ΜM)" */
+.heading-unit {
+  text-transform: none;
+  letter-spacing: 0;
+}
+
 .section-title-pills {
   display: inline-flex;
   align-items: center;

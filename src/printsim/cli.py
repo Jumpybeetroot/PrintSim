@@ -1928,6 +1928,96 @@ def diagnose_cmd(
     print(diag.to_markdown())
 
 
+@app.command("belt-sim")
+def belt_sim_cmd(
+    spec_path: Path = typer.Argument(..., exists=True, help="Path to printer YAML spec (CoreXY)"),
+    scenario: str = typer.Option("corner", "--scenario", "-s", help="corner | line | shaker | gcode"),
+    axis: str = typer.Option("x", "--axis", "-a", help="Axis for line / shaker: x or y"),
+    gcode: Optional[Path] = typer.Option(None, "--gcode", exists=True, help="G-code file for --scenario gcode"),
+    speed: Optional[float] = typer.Option(None, "--speed", help="Move speed (mm/s); default the spec's limit"),
+    accel: Optional[float] = typer.Option(None, "--accel", help="Acceleration (mm/s^2); default the spec's limit"),
+    shaper: Optional[str] = typer.Option(None, "--shaper", help="Klipper input shaper, e.g. mzv"),
+    shaper_freq: Optional[float] = typer.Option(None, "--shaper-freq", help="Shaper frequency (Hz)"),
+    override: Optional[list[str]] = typer.Option(None, "--override", "-O", help="Dot-path override key=value (repeatable)"),
+    no_lumped: bool = typer.Option(False, "--no-lumped", help="Skip the lumped one-spring comparison run"),
+    json_out: bool = typer.Option(False, "--json", help="Emit the summary as JSON"),
+    out: Optional[Path] = typer.Option(None, "--out", help="Write the full result (series and frames) as JSON"),
+) -> None:
+    """Simulate the belts in time along their real path: span tension, span flapping, nozzle error."""
+    from printsim.engine.diagnostics import apply_dot_overrides
+    from printsim.fea.belt_drive_sim import run_belt_scenario
+
+    spec = PrinterSpec.from_yaml(spec_path)
+    if override:
+        spec = apply_dot_overrides(spec, override)
+    if spec.architecture != "corexy":
+        raise typer.BadParameter("belt-sim covers CoreXY machines only")
+    result = run_belt_scenario(
+        spec,
+        scenario,
+        axis=axis,
+        gcode_text=gcode.read_text() if gcode else None,
+        speed_mm_s=speed,
+        accel_mm_s2=accel,
+        shaper=shaper,
+        shaper_freq_hz=shaper_freq,
+        compare_lumped=not no_lumped,
+        include_series=out is not None,
+        include_frames=out is not None,
+    )
+    if out is not None:
+        out.write_text(json.dumps(result))
+    if json_out:
+        slim = {k: v for k, v in result.items() if k not in ("layout", "full_series", "lumped_series", "frames")}
+        print(json.dumps(slim, indent=2))
+        return
+
+    full = result["full"]
+    console.print(
+        Panel.fit(
+            f"[bold]{spec_path.name}[/bold] · {result['trajectory']['label']} · "
+            f"{result['trajectory']['duration_ms']:.0f} ms simulated · pretension {result['belt']['pretension_n']:.1f} N",
+            title="Belt drive simulation",
+        )
+    )
+    def _short(label: str) -> str:
+        chain, path = label.split(": ", 1)
+        ends = [p.removesuffix("_A").removesuffix("_B").removesuffix("_A1").removesuffix("_B1") for p in path.split(" → ")]
+        return f"{chain} {ends[0]}→{ends[-1]}"
+
+    tbl = Table(title="Spans (full belt)")
+    tbl.add_column("Span", no_wrap=True)
+    for col in ("Length (mm)", "Tension (N)", "Slack (%)", "Flap peak (µm)", "Rings at (Hz)", "f1 at rest (Hz)"):
+        tbl.add_column(col, justify="right")
+    for sp in full["spans"]:
+        tbl.add_row(
+            _short(sp["label"]),
+            f"{sp['length_mm']:.1f}",
+            f"{sp['tension_min_n']:.1f}–{sp['tension_max_n']:.1f}",
+            f"{sp['slack_pct']:.1f}",
+            f"{sp['flap_peak_um']:.1f}" if sp["flap_shapes"] else "-",
+            f"{sp['flap_main_freq_hz']:.0f}" if sp["flap_main_freq_hz"] else "-",
+            f"{sp['flap_f1_at_rest_hz']:.0f}" if sp["flap_shapes"] else "-",
+        )
+    console.print(tbl)
+    nz = Table(title="Nozzle error (µm)")
+    for col in ("Belt model", "Peak during move", "Peak after move", "RMS after move", "Min span tension (N)"):
+        nz.add_column(col)
+    runs = [("Full", full)] + ([("Lumped", result["lumped"])] if "lumped" in result else [])
+    for label, r in runs:
+        nz.add_row(
+            label,
+            f"{r['nozzle_error_peak_during_move_um']:.1f}",
+            f"{r['ringing_peak_after_move_um']:.1f}",
+            f"{r['ringing_rms_after_move_um']:.1f}",
+            f"{r['min_span_tension_n']:.2f}",
+        )
+    console.print(nz)
+    loop = result["loop_length_across_bed_mm"]
+    spread = max((v["spread_mm"] for v in loop.values()), default=0.0)
+    console.print(f"Loop length change across the bed: {spread:.3f} mm · runtime {result['runtime_s']}")
+
+
 @app.command("belt-identify")
 def belt_identify_cmd(
     spec_path: Path = typer.Argument(..., exists=True, help="Path to printer YAML spec"),
