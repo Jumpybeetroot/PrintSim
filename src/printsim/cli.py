@@ -433,6 +433,14 @@ def shaper_readiness_cmd(
     firmware: Optional[str] = typer.Option(
         None, "--firmware", help="klipper (since Nov 2025), klipper_legacy or kalico; default: the spec's, else klipper"
     ),
+    ei_defs: Optional[str] = typer.Option(
+        None,
+        "--ei-defs",
+        help=(
+            "EI / 2HUMP_EI / 3HUMP_EI definition: auto, closed_form (Klipper before Sep 2025), "
+            "polynomial_missing_comma (Klipper Sep 2025 - Mar 2026) or polynomial; default: the spec's, else auto"
+        ),
+    ),
     scv: float = typer.Option(5.0, "--scv", min=0.1, help="square_corner_velocity (mm/s) for CSV checks"),
     json_out: bool = typer.Option(False, "--json", help="Emit machine-readable JSON"),
 ) -> None:
@@ -448,6 +456,8 @@ def shaper_readiness_cmd(
         spec = PrinterSpec.from_yaml(spec_path)
         if firmware is not None:
             spec.kinematics.shaper_firmware = firmware  # type: ignore[assignment]
+        if ei_defs is not None:
+            spec.kinematics.shaper_ei_defs = ei_defs  # type: ignore[assignment]
         report = evaluate_printer(spec)
         for g in (report.modal_fea.shaper_graph_x, report.modal_fea.shaper_graph_y):
             if g is not None:
@@ -460,7 +470,7 @@ def shaper_readiness_cmd(
     for path in csv_paths or []:
         ax = (axis or _guess_csv_axis(path)).upper()
         results[f"{path.name} {ax}"] = shaper_readiness_from_csv(
-            path.read_text(encoding="utf-8", errors="replace"), axis=ax, firmware=firmware, scv=scv
+            path.read_text(encoding="utf-8", errors="replace"), axis=ax, firmware=firmware, scv=scv, shaper_ei_defs=ei_defs
         )
     if not results:
         raise typer.BadParameter("Give at least one CSV or --spec.")
@@ -2255,6 +2265,16 @@ def shaper_benchmark_cmd(
             f"Controlled A/B Sweeps: {sw_dir}/{sw_eval} direction match | "
             f"Ratio MAPE: [bold]{sw_mape}%[/bold]"
         )
+    s_damp = rep["summary"].get("damping") or {}
+    if s_damp.get("axes_evaluated"):
+        m_lo, m_hi = s_damp["measured_range"]
+        p_lo, p_hi = s_damp["predicted_range"]
+        summary_lines.append(
+            f"Damping ratio, shown not gated ({s_damp['machines_evaluated']} machines, "
+            f"{s_damp['axes_evaluated']} axes): MAPE {s_damp['mape_pct']}% | bias "
+            f"{s_damp['mean_signed_error_pct']:+.1f}% | measured {m_lo:.3f}-{m_hi:.3f} vs predicted "
+            f"{p_lo:.3f}-{p_hi:.3f}"
+        )
     if save is not None:
         summary_lines.append(f"Saved snapshot: [dim]{save}[/dim]")
 
@@ -2295,6 +2315,37 @@ def shaper_benchmark_cmd(
             _fmt_err(r["y_error_pct"]),
         )
     console.print(tbl)
+
+    damp_rows = [
+        r for r in rep["machines"] if any(r.get(f"{ax}_damping_error_pct") is not None for ax in ("x", "y"))
+    ]
+    if damp_rows:
+        ztbl = Table(
+            title="Damping Ratio (predicted read the way each row was measured; shown, not gated)",
+            show_header=True,
+            header_style="bold cyan",
+        )
+        ztbl.add_column("Machine")
+        ztbl.add_column("Read as")
+        for ax in ("X", "Y"):
+            ztbl.add_column(f"Meas {ax}", justify="right")
+            ztbl.add_column(f"Pred {ax}", justify="right")
+            ztbl.add_column(f"{ax} Err", justify="right")
+
+        def _z(v: float | None) -> str:
+            return f"{v:.3f}" if v is not None else "-"
+
+        for r in damp_rows:
+            cells: list[str] = []
+            for ax in ("x", "y"):
+                cells += [
+                    _z(r.get(f"measured_{ax}_damping_ratio")),
+                    _z(r.get(f"predicted_{ax}_damping_ratio")),
+                    _fmt_err(r.get(f"{ax}_damping_error_pct")),
+                ]
+            est = r.get("x_damping_estimator") or r.get("y_damping_estimator") or "-"
+            ztbl.add_row(str(r["name"]), str(est), *cells)
+        console.print(ztbl)
 
     if rep["controlled_sweeps"]:
         stbl = Table(title="Controlled Same-Machine A/B Sweeps", show_header=True, header_style="bold cyan")

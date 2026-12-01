@@ -342,6 +342,7 @@ def _show_active_damping_on_graph(
             shaper_name=graph.recommended_shaper,
             shaper_freq_hz=graph.recommended_freq_hz,
             shaper_damping_ratio=shaper_damping,
+            shaper_ei_defs=graph.shaper_ei_defs,
         )
 
 
@@ -808,6 +809,7 @@ def _recommend_shaper(
         # Measured graphs carry content above the main resonance that the FE does not resolve.
         upper_mode_height=UNRESOLVED_UPPER_MODE_HEIGHT,
         max_smoothing_mm=assembly.spec.kinematics.shaper_max_smoothing_mm if assembly is not None else None,
+        shaper_ei_defs=assembly.spec.kinematics.shaper_ei_defs if assembly is not None else None,
     )
 
     shaper = graph.recommended_shaper

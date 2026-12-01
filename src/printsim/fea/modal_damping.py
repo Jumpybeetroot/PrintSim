@@ -161,7 +161,7 @@ LOSS_FACTOR_TABLE: dict[str, LossFactor] = {
         "acm_sheet",
         0.0057,
         "cited",
-        "3A Composites DIBOND product guide p.4 acoustical properties: loss factor 0.0048/0.0057/0.0072/"
+        "3A Composites DIBOND product guide, Technical Data Sheet (printed p. 7): loss factor 0.0048/0.0057/0.0072/"
         "0.0102 at 2/3/4/6 mm (manufacturer; interpolated by panel thickness)",
     ),
     # ---- joints and contacts (no element-level loss factor found) ----
@@ -517,7 +517,7 @@ def aluminium_sheet_loss_factor(material: Any, thickness_m: float, freq_hz: floa
     return max(component_loss_factor("aluminium", temp_c), zen)
 
 
-# 3A Composites DIBOND product guide: loss factor by panel thickness (mm)
+# 3A Composites DIBOND product guide, Technical Data Sheet (printed p. 7): loss factor by panel thickness (mm)
 _ACM_THICKNESS_MM = (2.0, 3.0, 4.0, 6.0)
 _ACM_LOSS_FACTOR = (0.0048, 0.0057, 0.0072, 0.0102)
 
