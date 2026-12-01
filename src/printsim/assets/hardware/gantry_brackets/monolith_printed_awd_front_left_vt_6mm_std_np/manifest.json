@@ -1,0 +1,709 @@
+{
+  "schema_version": 1,
+  "category": "gantry_brackets",
+  "asset_id": "monolith_printed_awd_front_left_vt_6mm_std_np",
+  "name": "Monolith Printed Front-Left Motor Mount (VT AWD 6mm std-shaft NP)",
+  "source_cad": "Printed_AWD_VT_6mm_1_NP.step",
+  "source_url": "https://github.com/Monolith3D/Monolith_Gantry/blob/5a614aa053e91d6348939f447ec03b974694527a/CAD/Front_left/Printed_AWD_VT_6mm_1_NP.step",
+  "source_license": "CC BY-NC-SA 4.0",
+  "reference_material_id": "abs_printed",
+  "reference_youngs_modulus_pa": 2100000000.0,
+  "reference_density_kg_m3": 1040.0,
+  "is_multi_material": false,
+  "is_fdm_anisotropic": true,
+  "port0_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "port1_mm": [
+    32.5,
+    11.0,
+    0.0
+  ],
+  "visual_glb": "visual.glb",
+  "visual_triangles": 11975,
+  "visual_bytes": 511960,
+  "cad_trust_pct": 88,
+  "source_hash": "70fdd09077af526be5835515b61a8cf293ea643ffba412b360a42e19842d69b5",
+  "monolith_variant": {
+    "station": "front",
+    "material": "printed",
+    "side": "left",
+    "drive": "awd",
+    "frame": "vt",
+    "belt_mm": 6,
+    "motor_layout": "std",
+    "protrusion": "np"
+  },
+  "body_materials": [
+    "abs_printed"
+  ],
+  "explicit_recipe": "cad_recipes/bake_monolith_gantry_variants.py",
+  "print_settings": {
+    "source": "Monolith Gantry FAQ 'What print settings should I use?': 8 walls, 8 top/bottom layers, 40 % infill; 0.4 mm line width and 0.2 mm layers assumed (not stated)",
+    "walls": 8,
+    "top_bottom_layers": 8,
+    "infill_fraction": 0.4,
+    "line_width_mm": 0.4,
+    "layer_height_mm": 0.2
+  },
+  "print_orientation": {
+    "Printed_short_shaft_double_shear_twist_lock": {
+      "stl": "monolith_gantry/STLs/Mounts/Printed_mounts/Printed_short_shaft_double_shear_twist_lock.stl",
+      "registration_mean_mm": 0.088,
+      "registration_p95_mm": 0.17,
+      "stl_volume_mm3": 1093.0,
+      "step_volume_mm3": 1092.0,
+      "build_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ]
+    },
+    "Printed_short_shaft_double_shear_housing": {
+      "stl": "monolith_gantry/STLs/Mounts/Printed_mounts/Printed_short_shaft_double_shear_housing.stl",
+      "registration_mean_mm": 0.468,
+      "registration_p95_mm": 1.638,
+      "stl_volume_mm3": 7719.0,
+      "step_volume_mm3": 7724.0,
+      "build_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ]
+    },
+    "Printed_VT_6mm_front_motor_mount_a": {
+      "stl": "monolith_gantry/STLs/Mounts/Printed_mounts/Printed_VT_6mm_front_motor_mount/Printed_VT_6mm_front_motor_mount_a.stl",
+      "registration_mean_mm": 0.241,
+      "registration_p95_mm": 0.459,
+      "stl_volume_mm3": 19524.0,
+      "step_volume_mm3": 19553.0,
+      "build_dir": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    "Printed_VT_6mm_front_motor_mount_b": {
+      "stl": "monolith_gantry/STLs/Mounts/Printed_mounts/Printed_VT_6mm_front_motor_mount/Printed_VT_6mm_front_motor_mount_b.stl",
+      "registration_mean_mm": 0.246,
+      "registration_p95_mm": 0.473,
+      "stl_volume_mm3": 21977.0,
+      "step_volume_mm3": 22002.0,
+      "build_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ]
+    },
+    "VT_6mm_NP_spacer": {
+      "stl": "monolith_gantry/STLs/Mounts/Printed_mounts/VT_6mm_NP_spacer.stl",
+      "registration_mean_mm": 0.055,
+      "registration_p95_mm": 0.107,
+      "stl_volume_mm3": 405.0,
+      "step_volume_mm3": 405.0,
+      "build_dir": [
+        0.0,
+        -1.0,
+        0.0
+      ]
+    },
+    "VT_6mm_NP_spacer_2": {
+      "stl": "monolith_gantry/STLs/Mounts/Printed_mounts/VT_6mm_NP_spacer.stl",
+      "registration_mean_mm": 0.055,
+      "registration_p95_mm": 0.107,
+      "stl_volume_mm3": 405.0,
+      "step_volume_mm3": 405.0,
+      "build_dir": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    }
+  },
+  "mate_joint_model": "tslot_fe",
+  "subparts": [
+    {
+      "id": "Printed_short_shaft_double_shear_twist_lock",
+      "name": "Printed Short Shaft Double Shear Twist Lock",
+      "material_id": "abs_printed",
+      "mass_g": 1.14,
+      "com_mm": [
+        32.38,
+        11.03,
+        15.92
+      ],
+      "num_elements": 2905
+    },
+    {
+      "id": "Printed_short_shaft_double_shear_housing",
+      "name": "Printed Short Shaft Double Shear Housing",
+      "material_id": "abs_printed",
+      "mass_g": 7.69,
+      "com_mm": [
+        32.24,
+        11.16,
+        15.56
+      ],
+      "num_elements": 20085
+    },
+    {
+      "id": "Printed_VT_6mm_front_motor_mount_a",
+      "name": "Printed Vt 6Mm Front Motor Mount A",
+      "material_id": "abs_printed",
+      "mass_g": 17.3,
+      "com_mm": [
+        22.2,
+        19.41,
+        -9.43
+      ],
+      "num_elements": 50635
+    },
+    {
+      "id": "Printed_VT_6mm_front_motor_mount_b",
+      "name": "Printed Vt 6Mm Front Motor Mount B",
+      "material_id": "abs_printed",
+      "mass_g": 19.16,
+      "com_mm": [
+        23.42,
+        20.48,
+        9.03
+      ],
+      "num_elements": 57245
+    },
+    {
+      "id": "VT_6mm_NP_spacer",
+      "name": "Vt 6Mm Np Spacer",
+      "material_id": "abs_printed",
+      "mass_g": 0.41,
+      "com_mm": [
+        0.01,
+        11.78,
+        -11.77
+      ],
+      "num_elements": 1050
+    },
+    {
+      "id": "VT_6mm_NP_spacer_2",
+      "name": "Vt 6Mm Np Spacer 2",
+      "material_id": "abs_printed",
+      "mass_g": 0.41,
+      "com_mm": [
+        0.01,
+        11.78,
+        11.77
+      ],
+      "num_elements": 1050
+    },
+    {
+      "id": "bolted_joints",
+      "name": "Bolted Joints",
+      "material_id": "steel_4140",
+      "mass_g": 0.0,
+      "com_mm": [
+        15.5,
+        20.89,
+        -0.33
+      ],
+      "num_elements": 0
+    }
+  ],
+  "baked_at": "2026-12-01T03:49:27Z",
+  "joint_model": "explicit",
+  "element_type": "Tet4",
+  "num_elements": 132970,
+  "num_vertices": 36692,
+  "num_dofs": 110076,
+  "n_boundary_dofs": 12,
+  "n_internal_modes": 6,
+  "rigid_body_max_freq_hz": 0.002728,
+  "mass_kg": 0.046109,
+  "com_mm": [
+    24.2379,
+    18.1371,
+    3.2008
+  ],
+  "port_stiffness_n_per_mm": {
+    "kx": 5221.415,
+    "ky": 4002.548,
+    "kz": 2639.535
+  },
+  "port_rot_stiffness_nm_per_rad": {
+    "krx": 1841.243,
+    "kry": 2131.254,
+    "krz": 1932.551
+  },
+  "fixed_interface_freqs_hz": [
+    3949.99,
+    4136.73,
+    4524.2,
+    5052.74,
+    5247.53,
+    5967.54
+  ],
+  "explicit_joint_report": {
+    "bodies": {
+      "Printed_short_shaft_double_shear_twist_lock": {
+        "nodes": 1065,
+        "elements": 2905,
+        "skin_volume_fraction": 0.978,
+        "printed_mass_g": 1.14,
+        "solid_mass_g": 1.14
+      },
+      "Printed_short_shaft_double_shear_housing": {
+        "nodes": 6210,
+        "elements": 20085,
+        "skin_volume_fraction": 0.947,
+        "printed_mass_g": 7.69,
+        "solid_mass_g": 8.03
+      },
+      "Printed_VT_6mm_front_motor_mount_a": {
+        "nodes": 13593,
+        "elements": 50635,
+        "skin_volume_fraction": 0.774,
+        "printed_mass_g": 17.3,
+        "solid_mass_g": 20.34
+      },
+      "Printed_VT_6mm_front_motor_mount_b": {
+        "nodes": 15000,
+        "elements": 57245,
+        "skin_volume_fraction": 0.744,
+        "printed_mass_g": 19.16,
+        "solid_mass_g": 22.88
+      },
+      "VT_6mm_NP_spacer": {
+        "nodes": 412,
+        "elements": 1050,
+        "skin_volume_fraction": 0.978,
+        "printed_mass_g": 0.41,
+        "solid_mass_g": 0.42
+      },
+      "VT_6mm_NP_spacer_2": {
+        "nodes": 412,
+        "elements": 1050,
+        "skin_volume_fraction": 0.977,
+        "printed_mass_g": 0.41,
+        "solid_mass_g": 0.42
+      }
+    },
+    "floating_bodies_excluded_from_stiffness": [
+      "Printed_short_shaft_double_shear_twist_lock",
+      "VT_6mm_NP_spacer",
+      "VT_6mm_NP_spacer_2"
+    ],
+    "joints": [
+      {
+        "bolt": "M3x35_SHCS@[17, -5, 10]+washer",
+        "d_mm": 2.71,
+        "preload_n": 816.0,
+        "stack": [
+          "Printed_short_shaft_double_shear_housing",
+          "Printed_VT_6mm_front_motor_mount_b",
+          "Printed_VT_6mm_front_motor_mount_a"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Printed_short_shaft_double_shear_housing",
+              "Printed_VT_6mm_front_motor_mount_b"
+            ],
+            "s_mm": 1.5,
+            "cone_radius_mm": 4.38,
+            "k_normal_n_per_mm": 96168.0
+          },
+          {
+            "between": [
+              "Printed_VT_6mm_front_motor_mount_b",
+              "Printed_VT_6mm_front_motor_mount_a"
+            ],
+            "s_mm": 16.5,
+            "cone_radius_mm": 13.04,
+            "k_normal_n_per_mm": 96168.0
+          },
+          {
+            "between": [
+              "Printed_VT_6mm_front_motor_mount_a",
+              "port1"
+            ],
+            "s_mm": 32.0,
+            "cone_radius_mm": 14.04,
+            "k_normal_n_per_mm": 135235.0
+          }
+        ],
+        "shank": {
+          "from": "Printed_short_shaft_double_shear_housing",
+          "to": "port1",
+          "length_mm": 34.1
+        }
+      },
+      {
+        "bolt": "M3x35_SHCS@[48, 26, 10]+washer",
+        "d_mm": 2.71,
+        "preload_n": 816.0,
+        "stack": [
+          "Printed_short_shaft_double_shear_housing",
+          "Printed_VT_6mm_front_motor_mount_b",
+          "Printed_VT_6mm_front_motor_mount_a"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Printed_short_shaft_double_shear_housing",
+              "Printed_VT_6mm_front_motor_mount_b"
+            ],
+            "s_mm": 1.5,
+            "cone_radius_mm": 4.38,
+            "k_normal_n_per_mm": 96168.0
+          },
+          {
+            "between": [
+              "Printed_VT_6mm_front_motor_mount_b",
+              "Printed_VT_6mm_front_motor_mount_a"
+            ],
+            "s_mm": 16.5,
+            "cone_radius_mm": 13.04,
+            "k_normal_n_per_mm": 96168.0
+          },
+          {
+            "between": [
+              "Printed_VT_6mm_front_motor_mount_a",
+              "port1"
+            ],
+            "s_mm": 32.0,
+            "cone_radius_mm": 14.04,
+            "k_normal_n_per_mm": 135235.0
+          }
+        ],
+        "shank": {
+          "from": "Printed_short_shaft_double_shear_housing",
+          "to": "port1",
+          "length_mm": 34.1
+        }
+      },
+      {
+        "bolt": "M3x35_SHCS@[48, -5, 10]+washer",
+        "d_mm": 2.71,
+        "preload_n": 816.0,
+        "stack": [
+          "Printed_short_shaft_double_shear_housing",
+          "Printed_VT_6mm_front_motor_mount_b",
+          "Printed_VT_6mm_front_motor_mount_a"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Printed_short_shaft_double_shear_housing",
+              "Printed_VT_6mm_front_motor_mount_b"
+            ],
+            "s_mm": 1.5,
+            "cone_radius_mm": 4.38,
+            "k_normal_n_per_mm": 96168.0
+          },
+          {
+            "between": [
+              "Printed_VT_6mm_front_motor_mount_b",
+              "Printed_VT_6mm_front_motor_mount_a"
+            ],
+            "s_mm": 14.8,
+            "cone_radius_mm": 12.03,
+            "k_normal_n_per_mm": 96168.0
+          },
+          {
+            "between": [
+              "Printed_VT_6mm_front_motor_mount_a",
+              "port1"
+            ],
+            "s_mm": 32.0,
+            "cone_radius_mm": 14.04,
+            "k_normal_n_per_mm": 135235.0
+          }
+        ],
+        "shank": {
+          "from": "Printed_short_shaft_double_shear_housing",
+          "to": "port1",
+          "length_mm": 34.1
+        }
+      },
+      {
+        "bolt": "M3x35_SHCS@[17, 26, 10]+washer",
+        "d_mm": 2.71,
+        "preload_n": 816.0,
+        "stack": [
+          "Printed_short_shaft_double_shear_housing",
+          "Printed_VT_6mm_front_motor_mount_b",
+          "Printed_VT_6mm_front_motor_mount_a"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Printed_short_shaft_double_shear_housing",
+              "Printed_VT_6mm_front_motor_mount_b"
+            ],
+            "s_mm": 1.5,
+            "cone_radius_mm": 4.38,
+            "k_normal_n_per_mm": 96168.0
+          },
+          {
+            "between": [
+              "Printed_VT_6mm_front_motor_mount_b",
+              "Printed_VT_6mm_front_motor_mount_a"
+            ],
+            "s_mm": 14.8,
+            "cone_radius_mm": 12.03,
+            "k_normal_n_per_mm": 96168.0
+          },
+          {
+            "between": [
+              "Printed_VT_6mm_front_motor_mount_a",
+              "port1"
+            ],
+            "s_mm": 32.0,
+            "cone_radius_mm": 14.04,
+            "k_normal_n_per_mm": 135235.0
+          }
+        ],
+        "shank": {
+          "from": "Printed_short_shaft_double_shear_housing",
+          "to": "port1",
+          "length_mm": 34.1
+        }
+      },
+      {
+        "bolt": "M5x10_BHCS@[0, 41, -14]",
+        "d_mm": 4.53,
+        "preload_n": 2280.0,
+        "stack": [
+          "Printed_VT_6mm_front_motor_mount_a"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Printed_VT_6mm_front_motor_mount_a",
+              "port0"
+            ],
+            "s_mm": 5.5,
+            "cone_radius_mm": 7.93,
+            "k_normal_n_per_mm": 377873.0
+          }
+        ],
+        "shank": {
+          "from": "Printed_VT_6mm_front_motor_mount_a",
+          "to": "port0",
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            817356.0,
+            123045.0,
+            145955.0
+          ],
+          "k_local_nm_per_rad": [
+            9669.0,
+            8539.0,
+            31374.0
+          ]
+        }
+      },
+      {
+        "bolt": "M5x10_BHCS@[0, 23, -14]",
+        "d_mm": 4.53,
+        "preload_n": 2280.0,
+        "stack": [
+          "Printed_VT_6mm_front_motor_mount_a"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Printed_VT_6mm_front_motor_mount_a",
+              "port0"
+            ],
+            "s_mm": 5.5,
+            "cone_radius_mm": 7.93,
+            "k_normal_n_per_mm": 377873.0
+          }
+        ],
+        "shank": {
+          "from": "Printed_VT_6mm_front_motor_mount_a",
+          "to": "port0",
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            817356.0,
+            123045.0,
+            145955.0
+          ],
+          "k_local_nm_per_rad": [
+            9669.0,
+            8539.0,
+            31374.0
+          ]
+        }
+      },
+      {
+        "bolt": "M5x10_BHCS@[0, 41, 14]",
+        "d_mm": 4.53,
+        "preload_n": 2280.0,
+        "stack": [
+          "Printed_VT_6mm_front_motor_mount_b"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Printed_VT_6mm_front_motor_mount_b",
+              "port0"
+            ],
+            "s_mm": 5.5,
+            "cone_radius_mm": 7.93,
+            "k_normal_n_per_mm": 377873.0
+          }
+        ],
+        "shank": {
+          "from": "Printed_VT_6mm_front_motor_mount_b",
+          "to": "port0",
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            817356.0,
+            123045.0,
+            145955.0
+          ],
+          "k_local_nm_per_rad": [
+            9669.0,
+            8539.0,
+            31374.0
+          ]
+        }
+      },
+      {
+        "bolt": "M5x10_BHCS@[0, 22, 14]",
+        "d_mm": 4.53,
+        "preload_n": 2280.0,
+        "stack": [
+          "Printed_VT_6mm_front_motor_mount_b"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Printed_VT_6mm_front_motor_mount_b",
+              "port0"
+            ],
+            "s_mm": 5.5,
+            "cone_radius_mm": 7.93,
+            "k_normal_n_per_mm": 377873.0
+          }
+        ],
+        "shank": {
+          "from": "Printed_VT_6mm_front_motor_mount_b",
+          "to": "port0",
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            817356.0,
+            123045.0,
+            145955.0
+          ],
+          "k_local_nm_per_rad": [
+            9669.0,
+            8539.0,
+            31374.0
+          ]
+        }
+      },
+      {
+        "bolt": "M5x16_BHCS@[19, 38, 0]+washer",
+        "d_mm": 4.53,
+        "preload_n": 2280.0,
+        "stack": [
+          "Printed_VT_6mm_front_motor_mount_a"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Printed_VT_6mm_front_motor_mount_a",
+              "port0"
+            ],
+            "s_mm": 10.5,
+            "cone_radius_mm": 11.08,
+            "k_normal_n_per_mm": 377873.0
+          }
+        ],
+        "shank": {
+          "from": "Printed_VT_6mm_front_motor_mount_a",
+          "to": "port0",
+          "length_mm": 14.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            146180.0,
+            974631.0,
+            169567.0
+          ],
+          "k_local_nm_per_rad": [
+            13763.0,
+            12274.0,
+            43778.0
+          ]
+        }
+      },
+      {
+        "bolt": "M5x16_BHCS@[19, 0, 0]+washer",
+        "skipped": "passes through no printed body"
+      }
+    ],
+    "bore_seats": [
+      {
+        "seat": "F695_flanged_bearing@[33, 11, 8]",
+        "body": "Printed_VT_6mm_front_motor_mount_b",
+        "port": "port1",
+        "nodes": 312,
+        "k_radial_n_per_mm": 10000000.0
+      }
+    ],
+    "inputs": {
+      "mesh_size_mm": 2.0,
+      "m3_torque_nm": 0.6,
+      "m3_preload_n": 1000.0,
+      "printed_roughness_um": 15.0,
+      "metal_roughness_um": 1.6,
+      "rough_contact_gamma": 0.4,
+      "body_roughness_rms_um": 2.0,
+      "rigid_seat_k_n_per_mm": 10000000.0
+    },
+    "tslot_joints": {
+      "port0": {
+        "tnut_length_mm": 13.0,
+        "tnut_length_source": "T-nut solids in the CAD",
+        "model": "printsim.fea.tslot_joint (HFS5-2020 Tet10 unit cell, local slot compliance)",
+        "lip_mesh_mm": 0.5
+      }
+    },
+    "mates": {
+      "port0": "frame extrusions the mount bolts into (Y 2020)",
+      "port1": "NEMA17 can + shaft (rigid; shaft bending and bearings are in the drive-train model)",
+      "treatment": "rigid bodies; see cad_recipes/_gantry_kit_explicit.py for what that covers and leaves out"
+    },
+    "notes": "frame extrusions from T-nut slot lines: y@+0",
+    "notes_variant": [
+      "frame extrusions from T-nut slot lines: y@+0"
+    ]
+  },
+  "mirror_partner_differences": {
+    "flip_z": true,
+    "flip_z_reason": "standard-shaft steppers in crazy-ivan layout: the motor is on top on one side and underneath on the other",
+    "flip_z_source": "Monolith3D/Monolith_Gantry FAQ.md, 'What are long-shaft stepper motors?': for 6 mm belts regular steppers work in crazy ivan mode (up on one side, down on the other); stator position in Printed_AWD_VT_6mm_1_NP.step"
+  }
+}

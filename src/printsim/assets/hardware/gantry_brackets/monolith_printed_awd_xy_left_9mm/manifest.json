@@ -1,0 +1,454 @@
+{
+  "schema_version": 1,
+  "category": "gantry_brackets",
+  "asset_id": "monolith_printed_awd_xy_left_9mm",
+  "name": "Monolith Printed XY-Joint Left (AWD 9mm)",
+  "source_cad": "Printed_AWD_9mm.step",
+  "source_url": "https://github.com/Monolith3D/Monolith_Gantry/blob/5a614aa053e91d6348939f447ec03b974694527a/CAD/XY_left/Printed_AWD_9mm.step",
+  "source_license": "CC BY-NC-SA 4.0",
+  "reference_material_id": "abs_printed",
+  "reference_youngs_modulus_pa": 2100000000.0,
+  "reference_density_kg_m3": 1040.0,
+  "is_multi_material": false,
+  "is_fdm_anisotropic": true,
+  "port0_mm": [
+    16.0,
+    -16.0,
+    0.0
+  ],
+  "port1_mm": [
+    45.0,
+    0.0,
+    0.0
+  ],
+  "visual_glb": "visual.glb",
+  "visual_triangles": 11988,
+  "visual_bytes": 485776,
+  "cad_trust_pct": 88,
+  "source_hash": "e2c8ff788d5065b88dc3461be4a4c2168192e988c82d9a71b154e5ec58c148b9",
+  "monolith_variant": {
+    "station": "xy",
+    "material": "printed",
+    "side": "left",
+    "drive": "awd",
+    "belt_mm": 9
+  },
+  "body_materials": [
+    "abs_printed"
+  ],
+  "explicit_recipe": "cad_recipes/bake_monolith_gantry_variants.py",
+  "print_settings": {
+    "source": "Monolith Gantry FAQ 'What print settings should I use?': 8 walls, 8 top/bottom layers, 40 % infill; 0.4 mm line width and 0.2 mm layers assumed (not stated)",
+    "walls": 8,
+    "top_bottom_layers": 8,
+    "infill_fraction": 0.4,
+    "line_width_mm": 0.4,
+    "layer_height_mm": 0.2
+  },
+  "print_orientation": {
+    "Printed_9mm_AWD_XY_joint_left_a": {
+      "stl": "monolith_gantry/STLs/XY_joints/Printed_XY_joints/Printed_9mm_AWD_XY_joints/Printed_9mm_AWD_XY_joint_left_a.stl",
+      "registration_mean_mm": 0.215,
+      "registration_p95_mm": 0.418,
+      "stl_volume_mm3": 15762.0,
+      "step_volume_mm3": 15756.0,
+      "build_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ]
+    },
+    "Printed_9mm_AWD_XY_joint_left_b": {
+      "stl": "monolith_gantry/STLs/XY_joints/Printed_XY_joints/Printed_9mm_AWD_XY_joints/Printed_9mm_AWD_XY_joint_left_b.stl",
+      "registration_mean_mm": 0.186,
+      "registration_p95_mm": 0.361,
+      "stl_volume_mm3": 10040.0,
+      "step_volume_mm3": 10055.0,
+      "build_dir": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    }
+  },
+  "mate_joint_model": "tslot_fe",
+  "subparts": [
+    {
+      "id": "Printed_9mm_AWD_XY_joint_left_a",
+      "name": "Printed 9Mm Awd Xy Joint Left A",
+      "material_id": "abs_printed",
+      "mass_g": 14.98,
+      "com_mm": [
+        33.56,
+        -14.96,
+        12.37
+      ],
+      "num_elements": 41840
+    },
+    {
+      "id": "Printed_9mm_AWD_XY_joint_left_b",
+      "name": "Printed 9Mm Awd Xy Joint Left B",
+      "material_id": "abs_printed",
+      "mass_g": 9.88,
+      "com_mm": [
+        29.5,
+        -13.48,
+        -13.7
+      ],
+      "num_elements": 27290
+    },
+    {
+      "id": "bolted_joints",
+      "name": "Bolted Joints",
+      "material_id": "steel_4140",
+      "mass_g": 0.0,
+      "com_mm": [
+        27.76,
+        -10.66,
+        1.27
+      ],
+      "num_elements": 0
+    }
+  ],
+  "baked_at": "2026-12-01T04:25:55Z",
+  "joint_model": "explicit",
+  "element_type": "Tet4",
+  "num_elements": 69130,
+  "num_vertices": 18712,
+  "num_dofs": 56136,
+  "n_boundary_dofs": 12,
+  "n_internal_modes": 6,
+  "rigid_body_max_freq_hz": 0.00196,
+  "mass_kg": 0.024859,
+  "com_mm": [
+    31.947,
+    -14.3727,
+    2.0145
+  ],
+  "port_stiffness_n_per_mm": {
+    "kx": 3685.017,
+    "ky": 1403.977,
+    "kz": 1352.512
+  },
+  "port_rot_stiffness_nm_per_rad": {
+    "krx": 1492.536,
+    "kry": 1059.224,
+    "krz": 659.797
+  },
+  "fixed_interface_freqs_hz": [
+    3141.14,
+    3414.6,
+    4344.97,
+    5007.79,
+    7079.67,
+    7397.0
+  ],
+  "explicit_joint_report": {
+    "bodies": {
+      "Printed_9mm_AWD_XY_joint_left_a": {
+        "nodes": 11180,
+        "elements": 41840,
+        "skin_volume_fraction": 0.84,
+        "printed_mass_g": 14.98,
+        "solid_mass_g": 16.39
+      },
+      "Printed_9mm_AWD_XY_joint_left_b": {
+        "nodes": 7532,
+        "elements": 27290,
+        "skin_volume_fraction": 0.856,
+        "printed_mass_g": 9.88,
+        "solid_mass_g": 10.46
+      }
+    },
+    "floating_bodies_excluded_from_stiffness": [],
+    "joints": [
+      {
+        "bolt": "M3x6_BHCS@[23, -24, 7]",
+        "d_mm": 2.71,
+        "preload_n": 816.0,
+        "stack": [
+          "Printed_9mm_AWD_XY_joint_left_a"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Printed_9mm_AWD_XY_joint_left_a",
+              "port0"
+            ],
+            "s_mm": 4.0,
+            "cone_radius_mm": 5.16,
+            "k_normal_n_per_mm": 135235.0
+          }
+        ],
+        "shank": {
+          "from": "Printed_9mm_AWD_XY_joint_left_a",
+          "to": "port0",
+          "length_mm": 5.7
+        }
+      },
+      {
+        "bolt": "M3x6_BHCS@[23, -8, 7]",
+        "d_mm": 2.71,
+        "preload_n": 816.0,
+        "stack": [
+          "Printed_9mm_AWD_XY_joint_left_a"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Printed_9mm_AWD_XY_joint_left_a",
+              "port0"
+            ],
+            "s_mm": 4.0,
+            "cone_radius_mm": 5.16,
+            "k_normal_n_per_mm": 135235.0
+          }
+        ],
+        "shank": {
+          "from": "Printed_9mm_AWD_XY_joint_left_a",
+          "to": "port0",
+          "length_mm": 5.7
+        }
+      },
+      {
+        "bolt": "M3x6_BHCS@[23, -8, -8]",
+        "d_mm": 2.71,
+        "preload_n": 816.0,
+        "stack": [
+          "Printed_9mm_AWD_XY_joint_left_b"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Printed_9mm_AWD_XY_joint_left_b",
+              "port0"
+            ],
+            "s_mm": 4.0,
+            "cone_radius_mm": 5.16,
+            "k_normal_n_per_mm": 135235.0
+          }
+        ],
+        "shank": {
+          "from": "Printed_9mm_AWD_XY_joint_left_b",
+          "to": "port0",
+          "length_mm": 5.7
+        }
+      },
+      {
+        "bolt": "M3x6_BHCS@[23, -24, -8]",
+        "d_mm": 2.71,
+        "preload_n": 816.0,
+        "stack": [
+          "Printed_9mm_AWD_XY_joint_left_b"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Printed_9mm_AWD_XY_joint_left_b",
+              "port0"
+            ],
+            "s_mm": 4.0,
+            "cone_radius_mm": 5.16,
+            "k_normal_n_per_mm": 135235.0
+          }
+        ],
+        "shank": {
+          "from": "Printed_9mm_AWD_XY_joint_left_b",
+          "to": "port0",
+          "length_mm": 5.7
+        }
+      },
+      {
+        "bolt": "M3x40_BHCS@[22, -29, 12]",
+        "d_mm": 2.71,
+        "preload_n": 816.0,
+        "stack": [
+          "Printed_9mm_AWD_XY_joint_left_a",
+          "Printed_9mm_AWD_XY_joint_left_b"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Printed_9mm_AWD_XY_joint_left_a",
+              "Printed_9mm_AWD_XY_joint_left_b"
+            ],
+            "s_mm": 21.5,
+            "cone_radius_mm": 11.42,
+            "k_normal_n_per_mm": 96168.0
+          }
+        ],
+        "shank": {
+          "from": "Printed_9mm_AWD_XY_joint_left_a",
+          "to": "Printed_9mm_AWD_XY_joint_left_b",
+          "length_mm": 39.5
+        }
+      },
+      {
+        "bolt": "M3x40_BHCS@[22, -2, 12]",
+        "d_mm": 2.71,
+        "preload_n": 816.0,
+        "stack": [
+          "Printed_9mm_AWD_XY_joint_left_a",
+          "Printed_9mm_AWD_XY_joint_left_b"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Printed_9mm_AWD_XY_joint_left_a",
+              "Printed_9mm_AWD_XY_joint_left_b"
+            ],
+            "s_mm": 21.5,
+            "cone_radius_mm": 11.42,
+            "k_normal_n_per_mm": 96168.0
+          }
+        ],
+        "shank": {
+          "from": "Printed_9mm_AWD_XY_joint_left_a",
+          "to": "Printed_9mm_AWD_XY_joint_left_b",
+          "length_mm": 39.5
+        }
+      },
+      {
+        "bolt": "M5x12_BHCS@[37, 0, -16]",
+        "d_mm": 4.53,
+        "preload_n": 2280.0,
+        "stack": [
+          "Printed_9mm_AWD_XY_joint_left_b"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Printed_9mm_AWD_XY_joint_left_b",
+              "port1"
+            ],
+            "s_mm": 8.0,
+            "cone_radius_mm": 9.37,
+            "k_normal_n_per_mm": 377873.0
+          }
+        ],
+        "shank": {
+          "from": "Printed_9mm_AWD_XY_joint_left_b",
+          "to": "port1",
+          "length_mm": 11.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port1",
+          "k_local_n_per_mm": [
+            141261.0,
+            939971.0,
+            166025.0
+          ],
+          "k_local_nm_per_rad": [
+            12167.0,
+            11905.0,
+            40894.0
+          ]
+        }
+      },
+      {
+        "bolt": "M5x12_BHCS@[52, 0, 16]",
+        "d_mm": 4.53,
+        "preload_n": 2280.0,
+        "stack": [
+          "Printed_9mm_AWD_XY_joint_left_a"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Printed_9mm_AWD_XY_joint_left_a",
+              "port1"
+            ],
+            "s_mm": 8.0,
+            "cone_radius_mm": 9.37,
+            "k_normal_n_per_mm": 377873.0
+          }
+        ],
+        "shank": {
+          "from": "Printed_9mm_AWD_XY_joint_left_a",
+          "to": "port1",
+          "length_mm": 11.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port1",
+          "k_local_n_per_mm": [
+            141261.0,
+            939971.0,
+            166025.0
+          ],
+          "k_local_nm_per_rad": [
+            12167.0,
+            11905.0,
+            40894.0
+          ]
+        }
+      },
+      {
+        "bolt": "M5x12_BHCS@[37, 0, 16]",
+        "d_mm": 4.53,
+        "preload_n": 2280.0,
+        "stack": [
+          "Printed_9mm_AWD_XY_joint_left_a"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Printed_9mm_AWD_XY_joint_left_a",
+              "port1"
+            ],
+            "s_mm": 8.0,
+            "cone_radius_mm": 9.37,
+            "k_normal_n_per_mm": 377873.0
+          }
+        ],
+        "shank": {
+          "from": "Printed_9mm_AWD_XY_joint_left_a",
+          "to": "port1",
+          "length_mm": 11.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port1",
+          "k_local_n_per_mm": [
+            141261.0,
+            939971.0,
+            166025.0
+          ],
+          "k_local_nm_per_rad": [
+            12167.0,
+            11905.0,
+            40894.0
+          ]
+        }
+      }
+    ],
+    "inputs": {
+      "mesh_size_mm": 2.0,
+      "m3_torque_nm": 0.6,
+      "m3_preload_n": 1000.0,
+      "printed_roughness_um": 15.0,
+      "metal_roughness_um": 1.6,
+      "rough_contact_gamma": 0.4,
+      "body_roughness_rms_um": 2.0,
+      "rigid_seat_k_n_per_mm": 10000000.0
+    },
+    "tslot_joints": {
+      "port1": {
+        "tnut_length_mm": 13.0,
+        "tnut_length_source": "T-nut solids in the CAD",
+        "model": "printsim.fea.tslot_joint (HFS5-2020 Tet10 unit cell, local slot compliance)",
+        "lip_mesh_mm": 0.5
+      }
+    },
+    "mates": {
+      "port0": "MGN9H Y-rail carriage (steel)",
+      "port1": "X beam (2020 extrusion end)",
+      "treatment": "rigid bodies; see cad_recipes/_gantry_kit_explicit.py for what that covers and leaves out"
+    },
+    "notes": "X beam butts on the joint at x = 25.00 mm",
+    "notes_variant": [
+      "X beam butts on the joint at x = 25.00 mm"
+    ]
+  }
+}

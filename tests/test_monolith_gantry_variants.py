@@ -238,3 +238,31 @@ def test_browser_bundle_keeps_only_the_kits_default_monolith_stations():
     # every excluded one is a Monolith variant, never another kit's asset
     assert all(a.startswith("monolith_") for a in excluded)
     assert "monolith_awd_xy_left" not in excluded and "monolith_v24_z_joint" not in excluded
+
+
+def test_side_partner_finds_the_side_anywhere_in_the_id():
+    from printsim.cad_assets.contracts import side_partner_id
+
+    assert side_partner_id("voron_stock_xy_left") == ("left", "voron_stock_xy_right")
+    assert side_partner_id("monolith_sheet_rear_right_vt_9mm_long_ft") == ("right", "monolith_sheet_rear_left_vt_9mm_long_ft")
+    assert side_partner_id("monolith_v24_z_joint") is None
+
+
+def test_only_nema17_pattern_screws_clamp_a_monolith_motor():
+    """A screw tied to the motor port sits on the 31 mm NEMA17 hole pattern around the shaft (port 1)."""
+    import re
+
+    n = 0
+    for aid, man in _monolith_variant_manifests():
+        var = man["monolith_variant"]
+        if var["station"] not in ("front", "rear") or "Stepper" not in json.dumps(man["explicit_joint_report"]["mates"]):
+            continue
+        p1 = np.asarray(man["port1_mm"][:2], dtype=float)
+        for j in man["explicit_joint_report"]["joints"]:
+            if not any("port1" in c.get("between", []) and "k_normal_n_per_mm" in c for c in j.get("contacts", [])):
+                continue
+            m = re.search(r"@\[(-?\d+), (-?\d+), (-?\d+)\]", j["bolt"])
+            d = np.abs(np.array([float(m.group(1)), float(m.group(2))]) - p1)
+            assert np.all(np.abs(d - 15.5) < 1.6), (aid, j["bolt"])
+            n += 1
+    assert n > 0

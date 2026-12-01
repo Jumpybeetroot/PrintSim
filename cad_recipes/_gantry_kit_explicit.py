@@ -153,6 +153,9 @@ class PortDef:
     # the builder's Hertzian rail spring), or a motor or idler axle (shaft bending and bearings are in
     # the drive-train model). False for an extrusion without ``tslot``, a CF tube, a gantry corner.
     mate_rigid_adequate: bool = False
+    # A screw counts as threading into this port only when its tip is this far inside it
+    # (``RigidPort.min_thread_engagement_mm``). None keeps ``Station.tip_port_margin_mm``.
+    min_thread_engagement_mm: float | None = None
 
 
 # What a CAD solid is, for ``Station.classify``
@@ -479,7 +482,8 @@ def collect(st: Station, body_roughness_m: float = MACHINED_AL_RMS_ROUGHNESS_M):
         boxes = port_boxes[k]
         if not boxes:
             raise RuntimeError(f"{st.asset_id}: port{k} has no volume")
-        ports.append(RigidPort(f"port{k}", tuple(pdef.vp_mm), boxes[0], tuple(boxes[1:])))
+        ports.append(RigidPort(f"port{k}", tuple(pdef.vp_mm), boxes[0], tuple(boxes[1:]),
+                               min_thread_engagement_mm=pdef.min_thread_engagement_mm))
     seats: list[BoreSeat] = []
     for k, pdef in ((0, st.port0), (1, st.port1)):
         if pdef.shaft_axis is None:

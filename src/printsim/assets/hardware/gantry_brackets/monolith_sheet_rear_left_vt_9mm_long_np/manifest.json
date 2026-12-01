@@ -1,0 +1,1706 @@
+{
+  "schema_version": 1,
+  "category": "gantry_brackets",
+  "asset_id": "monolith_sheet_rear_left_vt_9mm_long_np",
+  "name": "Monolith Sheet-Metal Rear-Left Motor Mount (VT 9mm long-shaft NP)",
+  "source_cad": "Sheet_metal_VT_9mm_0_NP.step",
+  "source_url": "https://github.com/Monolith3D/Monolith_Gantry/blob/5a614aa053e91d6348939f447ec03b974694527a/CAD/Rear_left/Sheet_metal_VT_9mm_0_NP.step",
+  "source_license": "CC BY-NC-SA 4.0",
+  "reference_material_id": "aluminum_5052_sheet",
+  "reference_youngs_modulus_pa": 70300000000.0,
+  "reference_density_kg_m3": 2680.0,
+  "is_multi_material": false,
+  "is_fdm_anisotropic": true,
+  "port0_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "port1_mm": [
+    32.5,
+    -11.0,
+    0.0
+  ],
+  "visual_glb": "visual.glb",
+  "visual_triangles": 11955,
+  "visual_bytes": 576156,
+  "cad_trust_pct": 85,
+  "source_hash": "de63e9a589b5c69928695795072dfc17a6a17658be25fa04856f36471f21b226",
+  "monolith_variant": {
+    "station": "rear",
+    "material": "sheet",
+    "side": "left",
+    "frame": "vt",
+    "belt_mm": 9,
+    "motor_layout": "long",
+    "protrusion": "np"
+  },
+  "body_materials": [
+    "abs_printed",
+    "aluminum_5052_sheet"
+  ],
+  "explicit_recipe": "cad_recipes/bake_monolith_gantry_variants.py",
+  "print_settings": {
+    "source": "Monolith Gantry FAQ 'What print settings should I use?': 8 walls, 8 top/bottom layers, 40 % infill; 0.4 mm line width and 0.2 mm layers assumed (not stated)",
+    "walls": 8,
+    "top_bottom_layers": 8,
+    "infill_fraction": 0.4,
+    "line_width_mm": 0.4,
+    "layer_height_mm": 0.2
+  },
+  "print_orientation": {
+    "VT_9mm_NP_spacer": {
+      "stl": "monolith_gantry/STLs/Mounts/Printed_mounts/VT_9mm_NP_spacer.stl",
+      "registration_mean_mm": 0.067,
+      "registration_p95_mm": 0.131,
+      "stl_volume_mm3": 777.0,
+      "step_volume_mm3": 777.0,
+      "build_dir": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    },
+    "VT_9mm_NP_spacer_2": {
+      "stl": "monolith_gantry/STLs/Mounts/Printed_mounts/VT_9mm_NP_spacer.stl",
+      "registration_mean_mm": 0.067,
+      "registration_p95_mm": 0.131,
+      "stl_volume_mm3": 777.0,
+      "step_volume_mm3": 777.0,
+      "build_dir": [
+        0.0,
+        -1.0,
+        0.0
+      ]
+    }
+  },
+  "mate_joint_model": "tslot_fe",
+  "subparts": [
+    {
+      "id": "VT_9mm_NP_spacer",
+      "name": "Vt 9Mm Np Spacer",
+      "material_id": "abs_printed",
+      "mass_g": 0.77,
+      "com_mm": [
+        -0.02,
+        -12.05,
+        14.54
+      ],
+      "num_elements": 15976
+    },
+    {
+      "id": "VT_9mm_NP_spacer_2",
+      "name": "Vt 9Mm Np Spacer 2",
+      "material_id": "abs_printed",
+      "mass_g": 0.77,
+      "com_mm": [
+        -0.03,
+        -12.05,
+        -14.56
+      ],
+      "num_elements": 16192
+    },
+    {
+      "id": "Sheet_metal_9mm_tensioner_c_4_7-5mm",
+      "name": "Sheet Metal 9Mm Tensioner C 4 7-5Mm",
+      "material_id": "aluminum_5052_sheet",
+      "mass_g": 4.29,
+      "com_mm": [
+        101.0,
+        -17.04,
+        0.65
+      ],
+      "num_elements": 15400
+    },
+    {
+      "id": "Sheet_metal_9mm_tensioner_b_4_7-5mm",
+      "name": "Sheet Metal 9Mm Tensioner B 4 7-5Mm",
+      "material_id": "aluminum_5052_sheet",
+      "mass_g": 5.96,
+      "com_mm": [
+        96.0,
+        -17.12,
+        0.01
+      ],
+      "num_elements": 11384
+    },
+    {
+      "id": "Sheet_metal_9mm_tensioner_a_4_7-5mm",
+      "name": "Sheet Metal 9Mm Tensioner A 4 7-5Mm",
+      "material_id": "aluminum_5052_sheet",
+      "mass_g": 11.93,
+      "com_mm": [
+        71.04,
+        -18.5,
+        0.65
+      ],
+      "num_elements": 15712
+    },
+    {
+      "id": "Sheet_metal_9mm_spacer_a_2x2_5_or_5mm",
+      "name": "Sheet Metal 9Mm Spacer A 2X2 5 Or 5Mm",
+      "material_id": "aluminum_5052_sheet",
+      "mass_g": 5.59,
+      "com_mm": [
+        89.0,
+        0.0,
+        12.5
+      ],
+      "num_elements": 16264
+    },
+    {
+      "id": "Sheet_metal_9mm_spacer_a_2x2_5_or_5mm_2",
+      "name": "Sheet Metal 9Mm Spacer A 2X2 5 Or 5Mm 2",
+      "material_id": "aluminum_5052_sheet",
+      "mass_g": 5.59,
+      "com_mm": [
+        89.0,
+        0.0,
+        -12.5
+      ],
+      "num_elements": 16296
+    },
+    {
+      "id": "Sheet_metal_9mm_spacer_d_2x2_5_or_5mm",
+      "name": "Sheet Metal 9Mm Spacer D 2X2 5 Or 5Mm",
+      "material_id": "aluminum_5052_sheet",
+      "mass_g": 6.9,
+      "com_mm": [
+        -0.0,
+        -30.84,
+        -12.5
+      ],
+      "num_elements": 14368
+    },
+    {
+      "id": "Sheet_metal_9mm_spacer_d_2x2_5_or_5mm_2",
+      "name": "Sheet Metal 9Mm Spacer D 2X2 5 Or 5Mm 2",
+      "material_id": "aluminum_5052_sheet",
+      "mass_g": 6.9,
+      "com_mm": [
+        -0.0,
+        -30.84,
+        12.5
+      ],
+      "num_elements": 14368
+    },
+    {
+      "id": "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm",
+      "name": "Sheet Metal Vt Rear Motor Mount B 4 7-5Mm",
+      "material_id": "aluminum_5052_sheet",
+      "mass_g": 54.25,
+      "com_mm": [
+        44.39,
+        -15.05,
+        -17.5
+      ],
+      "num_elements": 116920
+    },
+    {
+      "id": "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm",
+      "name": "Sheet Metal Vt Rear Motor Mount A 4 7-5Mm",
+      "material_id": "aluminum_5052_sheet",
+      "mass_g": 51.06,
+      "com_mm": [
+        45.13,
+        -15.31,
+        17.5
+      ],
+      "num_elements": 101328
+    },
+    {
+      "id": "bolted_joints",
+      "name": "Bolted Joints",
+      "material_id": "steel_4140",
+      "mass_g": 0.0,
+      "com_mm": [
+        42.98,
+        -17.45,
+        -2.48
+      ],
+      "num_elements": 0
+    }
+  ],
+  "baked_at": "2026-12-01T02:22:55Z",
+  "joint_model": "explicit",
+  "element_type": "Tet10",
+  "num_elements": 44276,
+  "num_vertices": 89919,
+  "num_dofs": 269757,
+  "n_boundary_dofs": 12,
+  "n_internal_modes": 6,
+  "rigid_body_max_freq_hz": 0.00896,
+  "mass_kg": 0.15867,
+  "com_mm": [
+    48.4468,
+    -15.54,
+    -0.2855
+  ],
+  "port_stiffness_n_per_mm": {
+    "kx": 264942.589,
+    "ky": 158563.944,
+    "kz": 46975.405
+  },
+  "port_rot_stiffness_nm_per_rad": {
+    "krx": 51886.849,
+    "kry": 126267.037,
+    "krz": 99097.46
+  },
+  "fixed_interface_freqs_hz": [
+    4714.68,
+    4760.03,
+    4802.44,
+    5674.58,
+    6576.07,
+    8234.5
+  ],
+  "explicit_joint_report": {
+    "bodies": {
+      "VT_9mm_NP_spacer": {
+        "nodes": 4106,
+        "elements": 1997,
+        "skin_volume_fraction": 0.971,
+        "printed_mass_g": 0.77,
+        "solid_mass_g": 0.81
+      },
+      "VT_9mm_NP_spacer_2": {
+        "nodes": 4140,
+        "elements": 2024,
+        "skin_volume_fraction": 0.971,
+        "printed_mass_g": 0.77,
+        "solid_mass_g": 0.81
+      },
+      "Sheet_metal_9mm_tensioner_c_4_7-5mm": {
+        "nodes": 4046,
+        "elements": 1925,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 4.29,
+        "solid_mass_g": 4.27,
+        "surface_roughness_um": 2.0
+      },
+      "Sheet_metal_9mm_tensioner_b_4_7-5mm": {
+        "nodes": 2998,
+        "elements": 1423,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 5.96,
+        "solid_mass_g": 5.95,
+        "surface_roughness_um": 2.0
+      },
+      "Sheet_metal_9mm_tensioner_a_4_7-5mm": {
+        "nodes": 4220,
+        "elements": 1964,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 11.93,
+        "solid_mass_g": 11.92,
+        "surface_roughness_um": 2.0
+      },
+      "Sheet_metal_9mm_spacer_a_2x2_5_or_5mm": {
+        "nodes": 4272,
+        "elements": 2033,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 5.59,
+        "solid_mass_g": 5.58,
+        "surface_roughness_um": 2.0
+      },
+      "Sheet_metal_9mm_spacer_a_2x2_5_or_5mm_2": {
+        "nodes": 4276,
+        "elements": 2037,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 5.59,
+        "solid_mass_g": 5.58,
+        "surface_roughness_um": 2.0
+      },
+      "Sheet_metal_9mm_spacer_d_2x2_5_or_5mm": {
+        "nodes": 3718,
+        "elements": 1796,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 6.9,
+        "solid_mass_g": 6.89,
+        "surface_roughness_um": 2.0
+      },
+      "Sheet_metal_9mm_spacer_d_2x2_5_or_5mm_2": {
+        "nodes": 3718,
+        "elements": 1796,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 6.9,
+        "solid_mass_g": 6.89,
+        "surface_roughness_um": 2.0
+      },
+      "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm": {
+        "nodes": 29025,
+        "elements": 14615,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 54.25,
+        "solid_mass_g": 53.95,
+        "surface_roughness_um": 2.0
+      },
+      "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm": {
+        "nodes": 25400,
+        "elements": 12666,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 51.06,
+        "solid_mass_g": 50.72,
+        "surface_roughness_um": 2.0
+      }
+    },
+    "floating_bodies_excluded_from_stiffness": [],
+    "joints": [
+      {
+        "bolt": "M5x16_BHCS@[81, 0, 19]+washer",
+        "d_mm": 4.53,
+        "preload_n": 5900.0,
+        "stack": [
+          "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm",
+          "Sheet_metal_9mm_spacer_a_2x2_5_or_5mm"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm",
+              "Sheet_metal_9mm_spacer_a_2x2_5_or_5mm"
+            ],
+            "s_mm": 5.0,
+            "cone_radius_mm": 7.9,
+            "k_normal_n_per_mm": 5214913.0
+          },
+          {
+            "between": [
+              "Sheet_metal_9mm_spacer_a_2x2_5_or_5mm",
+              "port0"
+            ],
+            "s_mm": 10.5,
+            "cone_radius_mm": 11.08,
+            "k_normal_n_per_mm": 5758907.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm",
+          "to": "port0",
+          "length_mm": 14.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            146180.0,
+            974631.0,
+            169567.0
+          ],
+          "k_local_nm_per_rad": [
+            13763.0,
+            12274.0,
+            43778.0
+          ]
+        }
+      },
+      {
+        "bolt": "M5x16_BHCS@[97, 0, 19]+washer",
+        "d_mm": 4.53,
+        "preload_n": 5900.0,
+        "stack": [
+          "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm",
+          "Sheet_metal_9mm_spacer_a_2x2_5_or_5mm"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm",
+              "Sheet_metal_9mm_spacer_a_2x2_5_or_5mm"
+            ],
+            "s_mm": 5.0,
+            "cone_radius_mm": 7.9,
+            "k_normal_n_per_mm": 5214913.0
+          },
+          {
+            "between": [
+              "Sheet_metal_9mm_spacer_a_2x2_5_or_5mm",
+              "port0"
+            ],
+            "s_mm": 10.5,
+            "cone_radius_mm": 11.08,
+            "k_normal_n_per_mm": 5758907.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm",
+          "to": "port0",
+          "length_mm": 14.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            146180.0,
+            974631.0,
+            169567.0
+          ],
+          "k_local_nm_per_rad": [
+            13763.0,
+            12274.0,
+            43778.0
+          ]
+        }
+      },
+      {
+        "bolt": "M5x16_BHCS@[97, 0, -19]+washer",
+        "d_mm": 4.53,
+        "preload_n": 5900.0,
+        "stack": [
+          "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm",
+          "Sheet_metal_9mm_spacer_a_2x2_5_or_5mm_2"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm",
+              "Sheet_metal_9mm_spacer_a_2x2_5_or_5mm_2"
+            ],
+            "s_mm": 5.0,
+            "cone_radius_mm": 7.9,
+            "k_normal_n_per_mm": 5214913.0
+          },
+          {
+            "between": [
+              "Sheet_metal_9mm_spacer_a_2x2_5_or_5mm_2",
+              "port0"
+            ],
+            "s_mm": 10.5,
+            "cone_radius_mm": 11.08,
+            "k_normal_n_per_mm": 5758907.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm",
+          "to": "port0",
+          "length_mm": 14.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            146180.0,
+            974631.0,
+            169567.0
+          ],
+          "k_local_nm_per_rad": [
+            13763.0,
+            12274.0,
+            43778.0
+          ]
+        }
+      },
+      {
+        "bolt": "M5x16_BHCS@[81, 0, -19]+washer",
+        "d_mm": 4.53,
+        "preload_n": 5900.0,
+        "stack": [
+          "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm",
+          "Sheet_metal_9mm_spacer_a_2x2_5_or_5mm_2"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm",
+              "Sheet_metal_9mm_spacer_a_2x2_5_or_5mm_2"
+            ],
+            "s_mm": 5.0,
+            "cone_radius_mm": 7.9,
+            "k_normal_n_per_mm": 5214913.0
+          },
+          {
+            "between": [
+              "Sheet_metal_9mm_spacer_a_2x2_5_or_5mm_2",
+              "port0"
+            ],
+            "s_mm": 10.5,
+            "cone_radius_mm": 11.08,
+            "k_normal_n_per_mm": 5758907.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm",
+          "to": "port0",
+          "length_mm": 14.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            146180.0,
+            974631.0,
+            169567.0
+          ],
+          "k_local_nm_per_rad": [
+            13763.0,
+            12274.0,
+            43778.0
+          ]
+        }
+      },
+      {
+        "bolt": "M5x16_BHCS@[0, -41, 19]+washer",
+        "d_mm": 4.53,
+        "preload_n": 5900.0,
+        "stack": [
+          "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm",
+          "Sheet_metal_9mm_spacer_d_2x2_5_or_5mm_2"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm",
+              "Sheet_metal_9mm_spacer_d_2x2_5_or_5mm_2"
+            ],
+            "s_mm": 5.0,
+            "cone_radius_mm": 7.9,
+            "k_normal_n_per_mm": 5214913.0
+          },
+          {
+            "between": [
+              "Sheet_metal_9mm_spacer_d_2x2_5_or_5mm_2",
+              "port0"
+            ],
+            "s_mm": 10.5,
+            "cone_radius_mm": 11.08,
+            "k_normal_n_per_mm": 5758907.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm",
+          "to": "port0",
+          "length_mm": 14.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            974631.0,
+            146180.0,
+            169567.0
+          ],
+          "k_local_nm_per_rad": [
+            12274.0,
+            13763.0,
+            43778.0
+          ]
+        }
+      },
+      {
+        "bolt": "M5x16_BHCS@[0, -23, -19]+washer",
+        "d_mm": 4.53,
+        "preload_n": 5900.0,
+        "stack": [
+          "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm",
+          "Sheet_metal_9mm_spacer_d_2x2_5_or_5mm"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm",
+              "Sheet_metal_9mm_spacer_d_2x2_5_or_5mm"
+            ],
+            "s_mm": 5.0,
+            "cone_radius_mm": 7.9,
+            "k_normal_n_per_mm": 5214913.0
+          },
+          {
+            "between": [
+              "Sheet_metal_9mm_spacer_d_2x2_5_or_5mm",
+              "port0"
+            ],
+            "s_mm": 10.5,
+            "cone_radius_mm": 11.08,
+            "k_normal_n_per_mm": 5758907.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm",
+          "to": "port0",
+          "length_mm": 14.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            974631.0,
+            146180.0,
+            169567.0
+          ],
+          "k_local_nm_per_rad": [
+            12274.0,
+            13763.0,
+            43778.0
+          ]
+        }
+      },
+      {
+        "bolt": "M5x16_BHCS@[0, -41, -19]+washer",
+        "d_mm": 4.53,
+        "preload_n": 5900.0,
+        "stack": [
+          "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm",
+          "Sheet_metal_9mm_spacer_d_2x2_5_or_5mm"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm",
+              "Sheet_metal_9mm_spacer_d_2x2_5_or_5mm"
+            ],
+            "s_mm": 5.0,
+            "cone_radius_mm": 7.9,
+            "k_normal_n_per_mm": 5214913.0
+          },
+          {
+            "between": [
+              "Sheet_metal_9mm_spacer_d_2x2_5_or_5mm",
+              "port0"
+            ],
+            "s_mm": 10.5,
+            "cone_radius_mm": 11.08,
+            "k_normal_n_per_mm": 5758907.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm",
+          "to": "port0",
+          "length_mm": 14.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            974631.0,
+            146180.0,
+            169567.0
+          ],
+          "k_local_nm_per_rad": [
+            12274.0,
+            13763.0,
+            43778.0
+          ]
+        }
+      },
+      {
+        "bolt": "M5x16_BHCS@[0, -23, 19]+washer",
+        "d_mm": 4.53,
+        "preload_n": 5900.0,
+        "stack": [
+          "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm",
+          "Sheet_metal_9mm_spacer_d_2x2_5_or_5mm_2"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm",
+              "Sheet_metal_9mm_spacer_d_2x2_5_or_5mm_2"
+            ],
+            "s_mm": 5.0,
+            "cone_radius_mm": 7.9,
+            "k_normal_n_per_mm": 5214913.0
+          },
+          {
+            "between": [
+              "Sheet_metal_9mm_spacer_d_2x2_5_or_5mm_2",
+              "port0"
+            ],
+            "s_mm": 10.5,
+            "cone_radius_mm": 11.08,
+            "k_normal_n_per_mm": 5758907.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm",
+          "to": "port0",
+          "length_mm": 14.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            974631.0,
+            146180.0,
+            169567.0
+          ],
+          "k_local_nm_per_rad": [
+            12274.0,
+            13763.0,
+            43778.0
+          ]
+        }
+      },
+      {
+        "bolt": "M5x30_BHCS@[99, -18, 0]+washer",
+        "d_mm": 4.58,
+        "preload_n": 5900.0,
+        "stack": [
+          "Sheet_metal_9mm_tensioner_c_4_7-5mm",
+          "Sheet_metal_9mm_tensioner_b_4_7-5mm"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Sheet_metal_9mm_tensioner_c_4_7-5mm",
+              "Sheet_metal_9mm_tensioner_b_4_7-5mm"
+            ],
+            "s_mm": 5.0,
+            "cone_radius_mm": 7.9,
+            "k_normal_n_per_mm": 5214913.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "Sheet_metal_9mm_tensioner_c_4_7-5mm",
+          "to": "Sheet_metal_9mm_tensioner_b_4_7-5mm",
+          "length_mm": 10.0
+        }
+      },
+      {
+        "bolt": "M3x8_BHCS@[56, -19, -3]",
+        "d_mm": 2.71,
+        "preload_n": 2167.0,
+        "stack": [
+          "Sheet_metal_9mm_tensioner_a_4_7-5mm"
+        ],
+        "contacts": [],
+        "nominal_d_mm": 3.0
+      },
+      {
+        "bolt": "M3x8_BHCS@[84, -18, -20]",
+        "d_mm": 2.71,
+        "preload_n": 2167.0,
+        "stack": [
+          "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm"
+        ],
+        "contacts": [],
+        "nominal_d_mm": 3.0
+      },
+      {
+        "bolt": "M3x6_BHCS@[32, -1, -20]",
+        "d_mm": 2.71,
+        "preload_n": 2167.0,
+        "stack": [
+          "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm"
+        ],
+        "contacts": [],
+        "nominal_d_mm": 3.0
+      },
+      {
+        "bolt": "M3x6_BHCS@[32, -21, -20]",
+        "d_mm": 2.71,
+        "preload_n": 2167.0,
+        "stack": [
+          "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm"
+        ],
+        "contacts": [],
+        "nominal_d_mm": 3.0
+      },
+      {
+        "bolt": "M3x6_FHCS@[41, -37, -16]",
+        "d_mm": 2.68,
+        "preload_n": 2167.0,
+        "stack": [
+          "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm"
+        ],
+        "contacts": [],
+        "nominal_d_mm": 3.0
+      },
+      {
+        "bolt": "M3x6_FHCS@[24, -26, -16]",
+        "d_mm": 2.68,
+        "preload_n": 2167.0,
+        "stack": [
+          "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm"
+        ],
+        "contacts": [],
+        "nominal_d_mm": 3.0
+      },
+      {
+        "bolt": "M3x6_FHCS@[24, -26, 16]",
+        "d_mm": 2.68,
+        "preload_n": 2167.0,
+        "stack": [
+          "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm"
+        ],
+        "contacts": [],
+        "nominal_d_mm": 3.0
+      },
+      {
+        "bolt": "M3x6_FHCS@[41, -37, 16]",
+        "d_mm": 2.68,
+        "preload_n": 2167.0,
+        "stack": [
+          "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm"
+        ],
+        "contacts": [],
+        "nominal_d_mm": 3.0
+      },
+      {
+        "bolt": "M3x45_BHCS@[48, 5, -11]+washer",
+        "d_mm": 2.71,
+        "preload_n": 2167.0,
+        "stack": [
+          "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm",
+          "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm",
+              "port1"
+            ],
+            "s_mm": 40.5,
+            "cone_radius_mm": 14.04,
+            "k_normal_n_per_mm": 2114853.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm",
+          "to": "port1",
+          "length_mm": 44.1
+        }
+      },
+      {
+        "bolt": "M3x45_BHCS@[17, -26, -11]+washer",
+        "d_mm": 2.71,
+        "preload_n": 2167.0,
+        "stack": [
+          "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm",
+          "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm",
+              "port1"
+            ],
+            "s_mm": 40.5,
+            "cone_radius_mm": 14.04,
+            "k_normal_n_per_mm": 2114853.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm",
+          "to": "port1",
+          "length_mm": 44.1
+        }
+      },
+      {
+        "bolt": "M3x45_BHCS@[17, 5, -11]+washer",
+        "d_mm": 2.71,
+        "preload_n": 2167.0,
+        "stack": [
+          "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm",
+          "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm",
+              "port1"
+            ],
+            "s_mm": 40.5,
+            "cone_radius_mm": 14.04,
+            "k_normal_n_per_mm": 2114853.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm",
+          "to": "port1",
+          "length_mm": 44.1
+        }
+      }
+    ],
+    "bore_seats": [
+      {
+        "seat": "F695_flanged_bearing@[32, -11, -19]",
+        "body": "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm",
+        "port": "port1",
+        "nodes": 200,
+        "k_radial_n_per_mm": 10000000.0
+      }
+    ],
+    "spacers": [
+      {
+        "spacer": "M3xD6x30_spacer@[17, 4, 0]",
+        "between": [
+          "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm",
+          "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm"
+        ],
+        "length_mm": 30.0,
+        "od_mm": 5.99,
+        "id_mm": 3.38,
+        "preload_n": 2167.0,
+        "k_axial_n_per_mm": 42170.0
+      },
+      {
+        "spacer": "M3xD6x30_spacer@[48, 4, 0]",
+        "between": [
+          "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm",
+          "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm"
+        ],
+        "length_mm": 30.0,
+        "od_mm": 5.99,
+        "id_mm": 3.38,
+        "preload_n": 2167.0,
+        "k_axial_n_per_mm": 42170.0
+      },
+      {
+        "spacer": "M3xD6x30_spacer@[17, -27, 0]",
+        "between": [
+          "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm",
+          "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm"
+        ],
+        "length_mm": 30.0,
+        "od_mm": 5.99,
+        "id_mm": 3.38,
+        "preload_n": 2167.0,
+        "k_axial_n_per_mm": 42170.0
+      }
+    ],
+    "bonded_patches": [
+      {
+        "patch": "VT_9mm_NP_spacer|Sheet_metal_9mm_spac@[-4, -14, 13]",
+        "between": [
+          "VT_9mm_NP_spacer",
+          "Sheet_metal_9mm_spacer_d_2x2_5_or_5mm_2"
+        ],
+        "centre_mm": [
+          -3.8,
+          -14.0,
+          12.83
+        ],
+        "normal": [
+          -0.015,
+          1.0,
+          -0.0
+        ],
+        "radius_mm": 6.64,
+        "nodes": [
+          268,
+          57
+        ]
+      },
+      {
+        "patch": "VT_9mm_NP_spacer|Sheet_metal_9mm_spac@[6, -14, 13]",
+        "between": [
+          "VT_9mm_NP_spacer",
+          "Sheet_metal_9mm_spacer_d_2x2_5_or_5mm_2"
+        ],
+        "centre_mm": [
+          6.22,
+          -14.0,
+          12.63
+        ],
+        "normal": [
+          0.028,
+          1.0,
+          -0.0
+        ],
+        "radius_mm": 4.35,
+        "nodes": [
+          123,
+          45
+        ]
+      },
+      {
+        "patch": "VT_9mm_NP_spacer|Sheet_metal_VT_rear_@[0, -14, 17]",
+        "between": [
+          "VT_9mm_NP_spacer",
+          "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm"
+        ],
+        "centre_mm": [
+          0.4,
+          -14.0,
+          17.43
+        ],
+        "normal": [
+          0.002,
+          1.0,
+          -0.0
+        ],
+        "radius_mm": 10.07,
+        "nodes": [
+          282,
+          138
+        ]
+      },
+      {
+        "patch": "VT_9mm_NP_spacer_2|Sheet_metal_9mm_spac@[-4, -14, -13]",
+        "between": [
+          "VT_9mm_NP_spacer_2",
+          "Sheet_metal_9mm_spacer_d_2x2_5_or_5mm"
+        ],
+        "centre_mm": [
+          -3.68,
+          -14.0,
+          -12.66
+        ],
+        "normal": [
+          -0.017,
+          1.0,
+          -0.0
+        ],
+        "radius_mm": 6.45,
+        "nodes": [
+          252,
+          57
+        ]
+      },
+      {
+        "patch": "VT_9mm_NP_spacer_2|Sheet_metal_9mm_spac@[6, -14, -13]",
+        "between": [
+          "VT_9mm_NP_spacer_2",
+          "Sheet_metal_9mm_spacer_d_2x2_5_or_5mm"
+        ],
+        "centre_mm": [
+          5.84,
+          -14.0,
+          -12.6
+        ],
+        "normal": [
+          0.013,
+          1.0,
+          -0.0
+        ],
+        "radius_mm": 4.22,
+        "nodes": [
+          119,
+          44
+        ]
+      },
+      {
+        "patch": "VT_9mm_NP_spacer_2|Sheet_metal_VT_rear_@[0, -14, -17]",
+        "between": [
+          "VT_9mm_NP_spacer_2",
+          "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm"
+        ],
+        "centre_mm": [
+          0.39,
+          -14.0,
+          -17.31
+        ],
+        "normal": [
+          -0.005,
+          1.0,
+          -0.0
+        ],
+        "radius_mm": 10.19,
+        "nodes": [
+          283,
+          149
+        ]
+      },
+      {
+        "patch": "Sheet_metal_9mm_tens|Sheet_metal_9mm_tens@[101, -18, -10]",
+        "between": [
+          "Sheet_metal_9mm_tensioner_c_4_7-5mm",
+          "Sheet_metal_9mm_tensioner_a_4_7-5mm"
+        ],
+        "centre_mm": [
+          101.14,
+          -18.36,
+          -10.5
+        ],
+        "normal": [
+          -0.026,
+          0.0,
+          1.0
+        ],
+        "radius_mm": 3.28,
+        "nodes": [
+          114,
+          98
+        ]
+      },
+      {
+        "patch": "Sheet_metal_9mm_tens|Sheet_metal_9mm_tens@[101, -21, 13]",
+        "between": [
+          "Sheet_metal_9mm_tensioner_c_4_7-5mm",
+          "Sheet_metal_9mm_tensioner_a_4_7-5mm"
+        ],
+        "centre_mm": [
+          100.97,
+          -21.06,
+          13.28
+        ],
+        "normal": [
+          -0.0,
+          -1.0,
+          0.0
+        ],
+        "radius_mm": 3.2,
+        "nodes": [
+          130,
+          52
+        ]
+      },
+      {
+        "patch": "Sheet_metal_9mm_tens|Sheet_metal_9mm_tens@[99, -19, -9]",
+        "between": [
+          "Sheet_metal_9mm_tensioner_c_4_7-5mm",
+          "Sheet_metal_9mm_tensioner_a_4_7-5mm"
+        ],
+        "centre_mm": [
+          98.5,
+          -18.74,
+          -8.67
+        ],
+        "normal": [
+          0.999,
+          -0.0,
+          -0.038
+        ],
+        "radius_mm": 3.29,
+        "nodes": [
+          102,
+          65
+        ]
+      },
+      {
+        "patch": "Sheet_metal_9mm_tens|Sheet_metal_9mm_tens@[101, -18, 12]",
+        "between": [
+          "Sheet_metal_9mm_tensioner_c_4_7-5mm",
+          "Sheet_metal_9mm_tensioner_a_4_7-5mm"
+        ],
+        "centre_mm": [
+          101.4,
+          -18.44,
+          11.8
+        ],
+        "normal": [
+          0.001,
+          0.0,
+          -1.0
+        ],
+        "radius_mm": 3.31,
+        "nodes": [
+          112,
+          95
+        ]
+      },
+      {
+        "patch": "Sheet_metal_9mm_tens|Sheet_metal_9mm_tens@[101, -16, -12]",
+        "between": [
+          "Sheet_metal_9mm_tensioner_c_4_7-5mm",
+          "Sheet_metal_9mm_tensioner_a_4_7-5mm"
+        ],
+        "centre_mm": [
+          101.23,
+          -15.95,
+          -11.91
+        ],
+        "normal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "radius_mm": 3.39,
+        "nodes": [
+          129,
+          54
+        ]
+      },
+      {
+        "patch": "Sheet_metal_9mm_tens|Sheet_metal_9mm_tens@[101, -21, -12]",
+        "between": [
+          "Sheet_metal_9mm_tensioner_c_4_7-5mm",
+          "Sheet_metal_9mm_tensioner_a_4_7-5mm"
+        ],
+        "centre_mm": [
+          100.95,
+          -21.06,
+          -12.26
+        ],
+        "normal": [
+          -0.0,
+          -1.0,
+          -0.0
+        ],
+        "radius_mm": 3.14,
+        "nodes": [
+          117,
+          51
+        ]
+      },
+      {
+        "patch": "Sheet_metal_9mm_tens|Sheet_metal_9mm_tens@[101, -16, 13]",
+        "between": [
+          "Sheet_metal_9mm_tensioner_c_4_7-5mm",
+          "Sheet_metal_9mm_tensioner_a_4_7-5mm"
+        ],
+        "centre_mm": [
+          100.71,
+          -15.94,
+          13.29
+        ],
+        "normal": [
+          0.0,
+          1.0,
+          -0.0
+        ],
+        "radius_mm": 3.37,
+        "nodes": [
+          124,
+          54
+        ]
+      },
+      {
+        "patch": "Sheet_metal_9mm_tens|Sheet_metal_9mm_tens@[99, -18, 10]",
+        "between": [
+          "Sheet_metal_9mm_tensioner_c_4_7-5mm",
+          "Sheet_metal_9mm_tensioner_a_4_7-5mm"
+        ],
+        "centre_mm": [
+          98.5,
+          -18.37,
+          9.92
+        ],
+        "normal": [
+          1.0,
+          -0.0,
+          0.029
+        ],
+        "radius_mm": 3.34,
+        "nodes": [
+          106,
+          53
+        ]
+      },
+      {
+        "patch": "Sheet_metal_9mm_tens|Sheet_metal_9mm_tens@[96, -16, -10]",
+        "between": [
+          "Sheet_metal_9mm_tensioner_b_4_7-5mm",
+          "Sheet_metal_9mm_tensioner_a_4_7-5mm"
+        ],
+        "centre_mm": [
+          96.01,
+          -16.0,
+          -10.17
+        ],
+        "normal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "radius_mm": 4.31,
+        "nodes": [
+          22,
+          50
+        ]
+      },
+      {
+        "patch": "Sheet_metal_9mm_tens|Sheet_metal_9mm_tens@[96, -16, 11]",
+        "between": [
+          "Sheet_metal_9mm_tensioner_b_4_7-5mm",
+          "Sheet_metal_9mm_tensioner_a_4_7-5mm"
+        ],
+        "centre_mm": [
+          95.95,
+          -16.0,
+          11.35
+        ],
+        "normal": [
+          0.0,
+          1.0,
+          -0.0
+        ],
+        "radius_mm": 4.28,
+        "nodes": [
+          22,
+          42
+        ]
+      },
+      {
+        "patch": "Sheet_metal_9mm_tens|Sheet_metal_9mm_tens@[96, -18, 15]",
+        "between": [
+          "Sheet_metal_9mm_tensioner_b_4_7-5mm",
+          "Sheet_metal_9mm_tensioner_a_4_7-5mm"
+        ],
+        "centre_mm": [
+          95.96,
+          -18.35,
+          14.5
+        ],
+        "normal": [
+          -0.0,
+          0.0,
+          1.0
+        ],
+        "radius_mm": 4.16,
+        "nodes": [
+          27,
+          15
+        ]
+      },
+      {
+        "patch": "Sheet_metal_9mm_tens|Sheet_metal_9mm_tens@[96, -19, -7]",
+        "between": [
+          "Sheet_metal_9mm_tensioner_b_4_7-5mm",
+          "Sheet_metal_9mm_tensioner_a_4_7-5mm"
+        ],
+        "centre_mm": [
+          96.1,
+          -18.64,
+          -7.3
+        ],
+        "normal": [
+          -0.0,
+          0.0,
+          1.0
+        ],
+        "radius_mm": 4.14,
+        "nodes": [
+          25,
+          10
+        ]
+      },
+      {
+        "patch": "Sheet_metal_9mm_tens|Sheet_metal_9mm_spac@[96, -10, 12]",
+        "between": [
+          "Sheet_metal_9mm_tensioner_b_4_7-5mm",
+          "Sheet_metal_9mm_spacer_a_2x2_5_or_5mm"
+        ],
+        "centre_mm": [
+          95.59,
+          -10.01,
+          12.47
+        ],
+        "normal": [
+          -0.0,
+          -1.0,
+          0.0
+        ],
+        "radius_mm": 4.33,
+        "nodes": [
+          57,
+          35
+        ]
+      },
+      {
+        "patch": "Sheet_metal_9mm_tens|Sheet_metal_9mm_spac@[96, -10, -12]",
+        "between": [
+          "Sheet_metal_9mm_tensioner_b_4_7-5mm",
+          "Sheet_metal_9mm_spacer_a_2x2_5_or_5mm_2"
+        ],
+        "centre_mm": [
+          95.93,
+          -10.01,
+          -11.96
+        ],
+        "normal": [
+          -0.0,
+          -1.0,
+          0.0
+        ],
+        "radius_mm": 3.56,
+        "nodes": [
+          55,
+          27
+        ]
+      },
+      {
+        "patch": "Sheet_metal_9mm_tens|Sheet_metal_VT_rear_@[98, -19, -18]",
+        "between": [
+          "Sheet_metal_9mm_tensioner_b_4_7-5mm",
+          "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm"
+        ],
+        "centre_mm": [
+          98.5,
+          -19.05,
+          -17.61
+        ],
+        "normal": [
+          -1.0,
+          -0.015,
+          0.0
+        ],
+        "radius_mm": 6.44,
+        "nodes": [
+          84,
+          162
+        ]
+      },
+      {
+        "patch": "Sheet_metal_9mm_tens|Sheet_metal_VT_rear_@[94, -18, -18]",
+        "between": [
+          "Sheet_metal_9mm_tensioner_b_4_7-5mm",
+          "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm"
+        ],
+        "centre_mm": [
+          93.5,
+          -18.44,
+          -17.56
+        ],
+        "normal": [
+          1.0,
+          0.001,
+          0.0
+        ],
+        "radius_mm": 6.07,
+        "nodes": [
+          89,
+          155
+        ]
+      },
+      {
+        "patch": "Sheet_metal_9mm_tens|Sheet_metal_VT_rear_@[96, -24, -17]",
+        "between": [
+          "Sheet_metal_9mm_tensioner_b_4_7-5mm",
+          "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm"
+        ],
+        "centre_mm": [
+          96.0,
+          -24.0,
+          -17.3
+        ],
+        "normal": [
+          -0.01,
+          1.0,
+          0.0
+        ],
+        "radius_mm": 3.4,
+        "nodes": [
+          51,
+          115
+        ]
+      },
+      {
+        "patch": "Sheet_metal_9mm_tens|Sheet_metal_VT_rear_@[96, -13, -17]",
+        "between": [
+          "Sheet_metal_9mm_tensioner_b_4_7-5mm",
+          "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm"
+        ],
+        "centre_mm": [
+          95.72,
+          -13.1,
+          -17.29
+        ],
+        "normal": [
+          -0.002,
+          -1.0,
+          0.0
+        ],
+        "radius_mm": 3.29,
+        "nodes": [
+          73,
+          112
+        ]
+      },
+      {
+        "patch": "Sheet_metal_9mm_tens|Sheet_metal_VT_rear_@[94, -18, 17]",
+        "between": [
+          "Sheet_metal_9mm_tensioner_b_4_7-5mm",
+          "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm"
+        ],
+        "centre_mm": [
+          93.5,
+          -18.04,
+          17.28
+        ],
+        "normal": [
+          1.0,
+          0.003,
+          0.0
+        ],
+        "radius_mm": 6.17,
+        "nodes": [
+          95,
+          161
+        ]
+      },
+      {
+        "patch": "Sheet_metal_9mm_tens|Sheet_metal_VT_rear_@[98, -19, 17]",
+        "between": [
+          "Sheet_metal_9mm_tensioner_b_4_7-5mm",
+          "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm"
+        ],
+        "centre_mm": [
+          98.5,
+          -18.57,
+          17.42
+        ],
+        "normal": [
+          -1.0,
+          -0.012,
+          0.0
+        ],
+        "radius_mm": 5.8,
+        "nodes": [
+          79,
+          125
+        ]
+      },
+      {
+        "patch": "Sheet_metal_9mm_tens|Sheet_metal_VT_rear_@[96, -24, 18]",
+        "between": [
+          "Sheet_metal_9mm_tensioner_b_4_7-5mm",
+          "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm"
+        ],
+        "centre_mm": [
+          95.99,
+          -24.0,
+          17.52
+        ],
+        "normal": [
+          -0.023,
+          1.0,
+          0.0
+        ],
+        "radius_mm": 3.49,
+        "nodes": [
+          51,
+          119
+        ]
+      },
+      {
+        "patch": "Sheet_metal_9mm_tens|Sheet_metal_VT_rear_@[96, -11, 15]",
+        "between": [
+          "Sheet_metal_9mm_tensioner_b_4_7-5mm",
+          "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm"
+        ],
+        "centre_mm": [
+          96.35,
+          -11.4,
+          14.98
+        ],
+        "normal": [
+          -0.0,
+          -0.0,
+          -1.0
+        ],
+        "radius_mm": 3.56,
+        "nodes": [
+          110,
+          127
+        ]
+      },
+      {
+        "patch": "Sheet_metal_9mm_tens|Sheet_metal_VT_rear_@[96, -13, 18]",
+        "between": [
+          "Sheet_metal_9mm_tensioner_b_4_7-5mm",
+          "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm"
+        ],
+        "centre_mm": [
+          95.84,
+          -13.1,
+          17.8
+        ],
+        "normal": [
+          0.001,
+          -1.0,
+          0.0
+        ],
+        "radius_mm": 3.03,
+        "nodes": [
+          80,
+          90
+        ]
+      },
+      {
+        "patch": "Sheet_metal_9mm_tens|Sheet_metal_VT_rear_@[55, -16, -17]",
+        "between": [
+          "Sheet_metal_9mm_tensioner_a_4_7-5mm",
+          "Sheet_metal_VT_rear_motor_mount_b_4_7-5mm"
+        ],
+        "centre_mm": [
+          55.33,
+          -16.0,
+          -16.96
+        ],
+        "normal": [
+          -0.0,
+          -1.0,
+          -0.0
+        ],
+        "radius_mm": 7.03,
+        "nodes": [
+          60,
+          26
+        ]
+      },
+      {
+        "patch": "Sheet_metal_9mm_tens|Sheet_metal_VT_rear_@[55, -16, 17]",
+        "between": [
+          "Sheet_metal_9mm_tensioner_a_4_7-5mm",
+          "Sheet_metal_VT_rear_motor_mount_a_4_7-5mm"
+        ],
+        "centre_mm": [
+          55.12,
+          -16.0,
+          17.21
+        ],
+        "normal": [
+          -0.0,
+          -1.0,
+          0.0
+        ],
+        "radius_mm": 6.92,
+        "nodes": [
+          66,
+          27
+        ]
+      }
+    ],
+    "inputs": {
+      "mesh_size_mm": 3.2,
+      "element": "Tet10",
+      "mesher": "gmsh_conformal",
+      "anchor_nodes": "mid",
+      "m3_torque_nm": 0.6,
+      "m3_preload_n": 2167.0,
+      "torque_nm_by_d_mm": {
+        "3.0": 1.3,
+        "4.0": 3.0,
+        "5.0": 5.9
+      },
+      "preload_n_by_d_mm": {
+        "3.0": 2167.0,
+        "4.0": 3750.0,
+        "5.0": 5900.0
+      },
+      "printed_roughness_um": 15.0,
+      "metal_roughness_um": 1.6,
+      "rough_contact_gamma": 0.4,
+      "body_roughness_rms_um": 2.0,
+      "rigid_seat_k_n_per_mm": 10000000.0
+    },
+    "tslot_joints": {
+      "port0": {
+        "tnut_length_mm": 13.0,
+        "tnut_length_source": "T-nut solids in the CAD",
+        "model": "printsim.fea.tslot_joint (HFS5-2020 Tet10 unit cell, local slot compliance)",
+        "lip_mesh_mm": 0.5
+      }
+    },
+    "mates": {
+      "port0": "frame extrusions the mount bolts into (rear X 2020, Y 2020)",
+      "port1": "NEMA17 can + shaft (rigid; shaft bending and bearings are in the drive-train model)",
+      "treatment": "rigid bodies; see cad_recipes/_gantry_kit_explicit.py for what that covers and leaves out"
+    },
+    "notes": "frame extrusions from T-nut slot lines: x@+0, y@+0",
+    "notes_variant": [
+      "frame extrusions from T-nut slot lines: x@+0, y@+0"
+    ]
+  },
+  "minor_bodies_scaled_with_reference": {
+    "bodies": [
+      "Bolted Joints",
+      "Vt 9Mm Np Spacer",
+      "Vt 9Mm Np Spacer 2"
+    ],
+    "mass_g": 1.54,
+    "mass_fraction": 0.01
+  }
+}

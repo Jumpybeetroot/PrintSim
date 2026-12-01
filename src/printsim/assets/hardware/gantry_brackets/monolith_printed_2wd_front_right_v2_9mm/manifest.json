@@ -1,0 +1,278 @@
+{
+  "schema_version": 1,
+  "category": "gantry_brackets",
+  "asset_id": "monolith_printed_2wd_front_right_v2_9mm",
+  "name": "Monolith Printed Front-Right Motorless Mount (V2 2WD 9mm)",
+  "source_cad": "Printed_2WD_V2_9mm.step",
+  "source_url": "https://github.com/Monolith3D/Monolith_Gantry/blob/5a614aa053e91d6348939f447ec03b974694527a/CAD/Front_right/Printed_2WD_V2_9mm.step",
+  "source_license": "CC BY-NC-SA 4.0",
+  "reference_material_id": "abs_printed",
+  "reference_youngs_modulus_pa": 2100000000.0,
+  "reference_density_kg_m3": 1040.0,
+  "is_multi_material": false,
+  "is_fdm_anisotropic": true,
+  "port0_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "port1_mm": [
+    -23.51,
+    4.4,
+    0.0
+  ],
+  "visual_glb": "visual.glb",
+  "visual_triangles": 11984,
+  "visual_bytes": 496552,
+  "cad_trust_pct": 88,
+  "source_hash": "60305353640b2a009396f2da562976f457f4e9e1f84e68c5506a7efce2a4f1b4",
+  "monolith_variant": {
+    "station": "front",
+    "material": "printed",
+    "side": "right",
+    "drive": "2wd",
+    "frame": "v2",
+    "belt_mm": 9
+  },
+  "body_materials": [
+    "abs_printed"
+  ],
+  "explicit_recipe": "cad_recipes/bake_monolith_gantry_variants.py",
+  "print_settings": {
+    "source": "Monolith Gantry FAQ 'What print settings should I use?': 8 walls, 8 top/bottom layers, 40 % infill; 0.4 mm line width and 0.2 mm layers assumed (not stated)",
+    "walls": 8,
+    "top_bottom_layers": 8,
+    "infill_fraction": 0.4,
+    "line_width_mm": 0.4,
+    "layer_height_mm": 0.2
+  },
+  "print_orientation": {
+    "Printed_V2_9mm_front_motorless_mount_b": {
+      "stl": "monolith_gantry/STLs/Mounts/Printed_mounts/Printed_V2_9mm_front_motorless_mount/Printed_V2_9mm_front_motorless_mount_b.stl",
+      "registration_mean_mm": 0.223,
+      "registration_p95_mm": 0.431,
+      "stl_volume_mm3": 16329.0,
+      "step_volume_mm3": 16354.0,
+      "build_dir": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    "Printed_V2_9mm_front_motorless_mount_a": {
+      "stl": "monolith_gantry/STLs/Mounts/Printed_mounts/Printed_V2_9mm_front_motorless_mount/Printed_V2_9mm_front_motorless_mount_a.stl",
+      "registration_mean_mm": 0.227,
+      "registration_p95_mm": 0.441,
+      "stl_volume_mm3": 20357.0,
+      "step_volume_mm3": 20379.0,
+      "build_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ]
+    }
+  },
+  "mate_joint_model": "tslot_fe",
+  "subparts": [
+    {
+      "id": "Printed_V2_9mm_front_motorless_mount_b",
+      "name": "Printed V2 9Mm Front Motorless Mount B",
+      "material_id": "abs_printed",
+      "mass_g": 14.25,
+      "com_mm": [
+        -11.35,
+        23.6,
+        -13.16
+      ],
+      "num_elements": 41455
+    },
+    {
+      "id": "Printed_V2_9mm_front_motorless_mount_a",
+      "name": "Printed V2 9Mm Front Motorless Mount A",
+      "material_id": "abs_printed",
+      "mass_g": 17.93,
+      "com_mm": [
+        -13.73,
+        23.36,
+        11.89
+      ],
+      "num_elements": 52685
+    },
+    {
+      "id": "bolted_joints",
+      "name": "Bolted Joints",
+      "material_id": "steel_4140",
+      "mass_g": 0.0,
+      "com_mm": [
+        -13.25,
+        14.75,
+        0.01
+      ],
+      "num_elements": 0
+    }
+  ],
+  "baked_at": "2026-12-01T03:51:37Z",
+  "joint_model": "explicit",
+  "element_type": "Tet4",
+  "num_elements": 94140,
+  "num_vertices": 24668,
+  "num_dofs": 74004,
+  "n_boundary_dofs": 12,
+  "n_internal_modes": 6,
+  "rigid_body_max_freq_hz": 0.00784,
+  "mass_kg": 0.032181,
+  "com_mm": [
+    -12.6729,
+    23.4652,
+    0.7977
+  ],
+  "port_stiffness_n_per_mm": {
+    "kx": 168.48,
+    "ky": 381.037,
+    "kz": 249.858
+  },
+  "port_rot_stiffness_nm_per_rad": {
+    "krx": 100.123,
+    "kry": 57.923,
+    "krz": 161.652
+  },
+  "fixed_interface_freqs_hz": [
+    541.16,
+    1141.63,
+    1210.92,
+    1772.2,
+    3018.7,
+    3100.14
+  ],
+  "explicit_joint_report": {
+    "bodies": {
+      "Printed_V2_9mm_front_motorless_mount_b": {
+        "nodes": 11112,
+        "elements": 41455,
+        "skin_volume_fraction": 0.78,
+        "printed_mass_g": 14.25,
+        "solid_mass_g": 17.01
+      },
+      "Printed_V2_9mm_front_motorless_mount_a": {
+        "nodes": 13556,
+        "elements": 52685,
+        "skin_volume_fraction": 0.766,
+        "printed_mass_g": 17.93,
+        "solid_mass_g": 21.19
+      }
+    },
+    "floating_bodies_excluded_from_stiffness": [],
+    "joints": [
+      {
+        "bolt": "M5x10_BHCS@[-15, 34, 0]+washer",
+        "d_mm": 4.53,
+        "preload_n": 2280.0,
+        "stack": [
+          "Printed_V2_9mm_front_motorless_mount_a"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Printed_V2_9mm_front_motorless_mount_a",
+              "port0"
+            ],
+            "s_mm": 5.5,
+            "cone_radius_mm": 8.19,
+            "k_normal_n_per_mm": 377873.0
+          }
+        ],
+        "shank": {
+          "from": "Printed_V2_9mm_front_motorless_mount_a",
+          "to": "port0",
+          "length_mm": 8.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            123045.0,
+            817356.0,
+            145955.0
+          ],
+          "k_local_nm_per_rad": [
+            8539.0,
+            9669.0,
+            31374.0
+          ]
+        }
+      },
+      {
+        "bolt": "M3x40_BHCS@[-16, -4, 12]",
+        "d_mm": 2.71,
+        "preload_n": 816.0,
+        "stack": [
+          "Printed_V2_9mm_front_motorless_mount_a",
+          "Printed_V2_9mm_front_motorless_mount_b"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Printed_V2_9mm_front_motorless_mount_a",
+              "Printed_V2_9mm_front_motorless_mount_b"
+            ],
+            "s_mm": 21.5,
+            "cone_radius_mm": 11.42,
+            "k_normal_n_per_mm": 96168.0
+          }
+        ],
+        "shank": {
+          "from": "Printed_V2_9mm_front_motorless_mount_a",
+          "to": "Printed_V2_9mm_front_motorless_mount_b",
+          "length_mm": 39.5
+        }
+      }
+    ],
+    "bore_seats": [
+      {
+        "seat": "F695_flanged_bearing@[-24, 4, 16]",
+        "body": "Printed_V2_9mm_front_motorless_mount_a",
+        "port": "port1",
+        "nodes": 269,
+        "k_radial_n_per_mm": 10000000.0,
+        "k_axial_n_per_mm": 10000000.0,
+        "k_twist_nm_per_rad": 1000000.0
+      },
+      {
+        "seat": "F695_flanged_bearing@[-24, 4, -16]",
+        "body": "Printed_V2_9mm_front_motorless_mount_b",
+        "port": "port1",
+        "nodes": 170,
+        "k_radial_n_per_mm": 10000000.0,
+        "k_axial_n_per_mm": 10000000.0,
+        "k_twist_nm_per_rad": 1000000.0
+      }
+    ],
+    "inputs": {
+      "mesh_size_mm": 2.0,
+      "m3_torque_nm": 0.6,
+      "m3_preload_n": 1000.0,
+      "printed_roughness_um": 15.0,
+      "metal_roughness_um": 1.6,
+      "rough_contact_gamma": 0.4,
+      "body_roughness_rms_um": 2.0,
+      "rigid_seat_k_n_per_mm": 10000000.0
+    },
+    "tslot_joints": {
+      "port0": {
+        "tnut_length_mm": 13.0,
+        "tnut_length_source": "T-nut solids in the CAD",
+        "model": "printsim.fea.tslot_joint (HFS5-2020 Tet10 unit cell, local slot compliance)",
+        "lip_mesh_mm": 0.5
+      }
+    },
+    "mates": {
+      "port0": "frame extrusions the mount bolts into (Y 2020)",
+      "port1": "toothed idler pin in its F695 seats (rigid; pin bending and bearings are in the drive-train model)",
+      "treatment": "rigid bodies; see cad_recipes/_gantry_kit_explicit.py for what that covers and leaves out"
+    },
+    "notes": "frame extrusions from T-nut slot lines: y@+0",
+    "notes_variant": [
+      "frame extrusions from T-nut slot lines: y@+0"
+    ]
+  }
+}

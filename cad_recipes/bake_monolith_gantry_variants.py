@@ -397,6 +397,11 @@ def extrusion_boxes_from_tnuts(pairs, shift: np.ndarray, exclude_x_beam: bool = 
         if not len(v):
             continue
         c = 0.5 * (v.min(axis=0) + v.max(axis=0))
+        if abs(float(c[2])) < 3.0:
+            # a side-slot T-nut (centre at the belt plane, z ~ 0): the M4 one that holds a belt clamp.
+            # The mounts clamp the frame through the top and bottom slots (centres at |z| ~ 6.45 mm);
+            # counting a side slot drew a second, phantom 2020 box 6.45 mm off the real one.
+            continue
         ext = np.ptp(v, axis=0)
         axis = "y" if ext[1] >= ext[0] else "x"  # a T-nut is longest along its slot
         cross = float(c[0] if axis == "y" else c[1])
@@ -461,13 +466,27 @@ def _samples(mesh, pitch_mm: float, seed: int):
     return np.asarray(pts, dtype=float), np.asarray(mesh.face_normals[fid], dtype=float)
 
 
+def _bond_candidate(name: str) -> bool:
+    """Bodies whose touching faces are joints the screws do not make: a sheet-metal plate (its tabs sit
+    in slots) or a hybrid Z joint's metal tube (the printed shell is located on it).
+
+    Printed and machined bodies are joined at their screws only, as every other explicit asset: a
+    tie on their other touching faces (a block resting in a pocket, a housing against a wall) is
+    contact the method leaves out (``docs/CAD_AND_FEA_PITFALLS.md`` §1I), and on mirrored left/right
+    stations the sampled faces came out uneven (12 vs 14 ties, up to 11 % apart; §1M item 5).
+    """
+    base = name.lower()
+    return base.startswith("sheet_metal_") or _is_hybrid_insert(name)
+
+
 def find_bonded_patches(bodies) -> list:
     """Faces two bodies touch on that are not a stacked (clamped) face: tab walls, tab ends, edges.
 
-    A sample of body A's surface touches body B where it is within ``TAB_TOUCH_MM`` of B's surface.
-    It is a stacked face, which the screws already join as a clamped contact, when B's surface
-    normal there runs along the thin direction of both plates. Every other touching sample belongs
-    to a tab or edge face; those are grouped by normal direction and by distance into patches.
+    Only pairs with a sheet-metal plate or a hybrid tube in them (``_bond_candidate``). A sample of
+    body A's surface touches body B where it is within ``TAB_TOUCH_MM`` of B's surface. It is a
+    stacked face, which the screws already join as a clamped contact, when B's surface normal there
+    runs along the thin direction of both plates. Every other touching sample belongs to a tab or
+    edge face; those are grouped by normal direction and by distance into patches.
     """
     from scipy.sparse.csgraph import connected_components
     from scipy.spatial import cKDTree
@@ -477,10 +496,14 @@ def find_bonded_patches(bodies) -> list:
     out = []
     meshes = {b.name: b.mesh_mm for b in bodies}
     names = list(meshes)
+    if not any(_bond_candidate(n) for n in names):
+        return out
     dense = {n: _samples(meshes[n], TAB_SAMPLE_MM * 0.5, 11) for n in names}
     trees = {n: cKDTree(dense[n][0]) for n in names}
     for i, na in enumerate(names):
         for nb in names[i + 1:]:
+            if not (_bond_candidate(na) or _bond_candidate(nb)):
+                continue
             ma, mb = meshes[na], meshes[nb]
             lo = np.maximum(ma.bounds[0], mb.bounds[0]) - 0.5
             hi = np.minimum(ma.bounds[1], mb.bounds[1]) + 0.5
@@ -786,8 +809,10 @@ def build_station(v: Variant, pairs) -> Built:
             sv = _verts(stepper[0][1], shift)
             cx, cy = 0.5 * (sv[:, 0].min() + sv[:, 0].max()), 0.5 * (sv[:, 1].min() + sv[:, 1].max())
             port1_mm = (round(float(cx), 2), round(float(cy), 2), 0.0)
+            # a bearing-retainer screw whose tip stops 0.3 mm short of the stator is not a motor
+            # screw: the motor screws (M3x45 into the can) engage several mm (asset review 2026-11-30)
             p1 = PortDef(port1_mm, from_solids=("Stepper", "NEMA17"), shaft_axis=(0.0, 0.0, 1.0),
-                         mate_rigid_adequate=True,
+                         mate_rigid_adequate=True, min_thread_engagement_mm=MOTOR_THREAD_ENGAGEMENT_MM,
                          label="NEMA17 can + shaft (rigid; shaft bending and bearings are in the drive-train model)")
         else:
             # motorless 2WD front mount: the pin the toothed idler turns on
@@ -996,6 +1021,7 @@ def base_manifest(v: Variant, b: Built, vis: tuple[int, int]) -> dict:
 CAD_TRUST_PCT = {"printed": 88, "sheet": 85, "hybrid": 85, "ldo_hybrid": 85, "ldo": 90, "ldo_milled": 90,
                  "slm": 90, "ldo_slm": 90}
 MINOR_MATERIAL_MASS_FRACTION = 0.05
+MOTOR_THREAD_ENGAGEMENT_MM = 1.0
 
 
 def settle_multi_material(manifest: dict) -> bool:
@@ -1022,6 +1048,85 @@ def settle_multi_material(manifest: dict) -> bool:
         "mass_fraction": round(minor_g / total, 4),
     }
     return True
+
+
+CRAZY_IVAN_SOURCE = (
+    "Monolith3D/Monolith_Gantry FAQ.md, 'What are long-shaft stepper motors?': for 6 mm belts regular "
+    "steppers work in crazy ivan mode (up on one side, down on the other)"
+)
+
+
+def _base_name(name: str) -> str:
+    """A body's name with its copy number and its side removed (``..._left_a`` and ``..._right_a`` match)."""
+    n = re.sub(r"(_\d+)$", "", str(name).strip().lower().replace(" ", "_"))
+    n = re.sub(r"^(v[a-z0-9]{2}-[a-z])[lr]([a-z])$", r"\1s\2", n)  # LDO codes: V29-FLA / V29-FRA
+    return re.sub(r"(^|_)(left|right)(?=_|$)", r"\1side", n)
+
+
+def declare_mirror_differences(root: Path | None = None, only: set[str] | None = None) -> list[str]:
+    """Write ``mirror_partner_differences`` on left/right stations whose published CAD differs.
+
+    Read from the baked pair, which is the CAD: the standard-shaft 6 mm stations put the motor on
+    top on one side and underneath on the other (the Monolith FAQ's "crazy ivan"), so the pair
+    mirrors in X with a flip in Z; a body present in one side's STEP and not the other's (the 2 mm
+    sheet spacer under the right motor of the 6 mm long-shaft sheet rears) is declared with its mass.
+    ``printsim.cad_assets.contracts.check_mirror_pairs`` honours exactly these and compares the rest.
+    Returns the ids it wrote.
+    """
+    from printsim.cad_assets.contracts import side_partner_id, visual_bounds_mm
+
+    root = Path(root) if root is not None else ASSETS_ROOT
+    written = []
+    by_id = {v.asset_id: v for v in all_variants()}
+    for aid, v in sorted(by_id.items()):
+        sp = side_partner_id(aid)
+        if sp is None or sp[0] != "left" or sp[1] not in by_id:
+            continue
+        rid = sp[1]
+        if only is not None and aid not in only and rid not in only:
+            continue
+        paths = {a: root / CATEGORY / a / "manifest.json" for a in (aid, rid)}
+        if not all(pth.exists() for pth in paths.values()):
+            continue
+        mans = {a: json.loads(pth.read_text(encoding="utf-8")) for a, pth in paths.items()}
+        decl = {a: {} for a in (aid, rid)}
+        bl = visual_bounds_mm(CATEGORY, aid, root)
+        br = visual_bounds_mm(CATEGORY, rid, root)
+        if v.layout == "std" and bl is not None and br is not None:
+            # left z-range == right z-range flipped (the motor stands up on one side, hangs on the other)
+            if abs(float(bl[0][2]) + float(br[1][2])) < 1.0 and abs(float(bl[1][2]) + float(br[0][2])) < 1.0:
+                for a in (aid, rid):
+                    decl[a]["flip_z"] = True
+                    decl[a]["flip_z_reason"] = ("standard-shaft steppers in crazy-ivan layout: the motor is on top "
+                                                "on one side and underneath on the other")
+                    decl[a]["flip_z_source"] = CRAZY_IVAN_SOURCE + f"; stator position in {by_id[a].step.name}"
+        names = {a: {} for a in (aid, rid)}
+        for a in (aid, rid):
+            for sp_ in mans[a].get("subparts") or []:
+                if sp_.get("id") == "bolted_joints" or str(sp_.get("name", "")).lower() == "bolted joints":
+                    continue
+                names[a].setdefault(_base_name(sp_.get("name") or sp_.get("id")), []).append(float(sp_.get("mass_g", 0.0)))
+        for a, b in ((aid, rid), (rid, aid)):
+            extra = []
+            for nm, masses in names[a].items():
+                n_extra = len(masses) - len(names[b].get(nm, []))
+                if n_extra > 0:
+                    extra += [{"name": nm, "mass_g": round(m, 2)} for m in sorted(masses)[-n_extra:]]
+            if extra:
+                decl[a]["extra_bodies"] = extra
+                decl[a]["extra_bodies_source"] = (f"present in {by_id[a].step.name} and not in "
+                                                  f"{by_id[b].step.name} ({by_id[a].source_url.split('/blob/')[0]})")
+        for a in (aid, rid):
+            man = mans[a]
+            if decl[a]:
+                man["mirror_partner_differences"] = decl[a]
+            elif "mirror_partner_differences" in man:
+                del man["mirror_partner_differences"]
+            else:
+                continue
+            paths[a].write_text(json.dumps(man, indent=2), encoding="utf-8")
+            written.append(a)
+    return written
 
 
 def bake_variant(v: Variant, out_root: Path | None = None, mesh_mm: float | None = None,
@@ -1063,6 +1168,8 @@ def main() -> None:
     ap.add_argument("--mesh-mm", type=float, default=None)
     ap.add_argument("--element", choices=("tet4", "tet10"), default=None)
     ap.add_argument("--skip-baked", action="store_true", help="skip ids that already have a superelement.npz")
+    ap.add_argument("--declare-mirror-differences", action="store_true",
+                    help="only write the left/right differences the CAD shows (declare_mirror_differences)")
     ap.add_argument("--sheet-max-mesh-mm", type=float, default=None,
                     help="largest Tet10 edge on a thick sheet plate (default SHEET_MESH_MAX_MM; needs --out-dir)")
     ap.add_argument("--max-anchor-nodes", type=int, default=None,
@@ -1074,6 +1181,10 @@ def main() -> None:
     if args.sheet_max_mesh_mm is not None:
         global SHEET_MESH_MAX_MM
         SHEET_MESH_MAX_MM = float(args.sheet_max_mesh_mm)
+    if args.declare_mirror_differences:
+        ids = declare_mirror_differences(args.out_dir)
+        print(f"declared on {len(ids)} stations: {ids}")
+        return
     vs = all_variants()
     if args.only:
         want = set(args.only.split(","))
@@ -1094,6 +1205,8 @@ def main() -> None:
             continue
         bake_variant(v, args.out_dir, mesh_mm=args.mesh_mm, element=args.element,
                      max_anchor_nodes=args.max_anchor_nodes)
+    # a re-baked side rewrote its manifest: declare the pair's CAD differences again
+    declare_mirror_differences(args.out_dir, only={v.asset_id for v in vs})
 
 
 if __name__ == "__main__":

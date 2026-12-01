@@ -1,0 +1,845 @@
+{
+  "schema_version": 1,
+  "category": "gantry_brackets",
+  "asset_id": "monolith_ldo_rear_left_vt_9mm_long_np",
+  "name": "Monolith LDO CNC 6061 Rear-Left Motor Mount (VT 9mm long-shaft NP)",
+  "source_cad": "LDO_VT_9mm_0_NP.step",
+  "source_url": "https://github.com/Monolith3D/LDO_Monolith_Gantry_Kits/blob/95cb5fc3957369aeb1e631f4656880bdb69ea770/CAD/Rear_left/LDO_VT_9mm_0_NP.step",
+  "source_license": "CC BY-NC-SA 4.0",
+  "reference_material_id": "aluminum_6061_t6",
+  "reference_youngs_modulus_pa": 68900000000.0,
+  "reference_density_kg_m3": 2700.0,
+  "is_multi_material": false,
+  "is_fdm_anisotropic": true,
+  "port0_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "port1_mm": [
+    32.5,
+    -11.0,
+    0.0
+  ],
+  "visual_glb": "visual.glb",
+  "visual_triangles": 11969,
+  "visual_bytes": 557632,
+  "cad_trust_pct": 90,
+  "source_hash": "0fc055ad9058c06a9b5d715b277fa1e56aa15eb5b097fb0dd5ff747174fedac7",
+  "monolith_variant": {
+    "station": "rear",
+    "material": "ldo",
+    "side": "left",
+    "frame": "vt",
+    "belt_mm": 9,
+    "motor_layout": "long",
+    "protrusion": "np"
+  },
+  "body_materials": [
+    "abs_printed",
+    "aluminum_6061_t6"
+  ],
+  "explicit_recipe": "cad_recipes/bake_monolith_gantry_variants.py",
+  "print_settings": {
+    "source": "Monolith Gantry FAQ 'What print settings should I use?': 8 walls, 8 top/bottom layers, 40 % infill; 0.4 mm line width and 0.2 mm layers assumed (not stated)",
+    "walls": 8,
+    "top_bottom_layers": 8,
+    "infill_fraction": 0.4,
+    "line_width_mm": 0.4,
+    "layer_height_mm": 0.2
+  },
+  "print_orientation": {
+    "VT_NP_spacer": {
+      "stl": null,
+      "build_dir_source": "no STL published; flat on Z assumed",
+      "build_dir": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    "VT_NP_spacer_2": {
+      "stl": null,
+      "build_dir_source": "no STL published; flat on Z assumed",
+      "build_dir": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    }
+  },
+  "mate_joint_model": "tslot_fe",
+  "subparts": [
+    {
+      "id": "VC9-RTB",
+      "name": "Vc9-Rtb",
+      "material_id": "aluminum_6061_t6",
+      "mass_g": 7.81,
+      "com_mm": [
+        81.25,
+        -16.79,
+        3.36
+      ],
+      "num_elements": 10410
+    },
+    {
+      "id": "VC9-RTA",
+      "name": "Vc9-Rta",
+      "material_id": "aluminum_6061_t6",
+      "mass_g": 33.22,
+      "com_mm": [
+        77.59,
+        -16.7,
+        2.0
+      ],
+      "num_elements": 44265
+    },
+    {
+      "id": "VT9-RLB",
+      "name": "Vt9-Rlb",
+      "material_id": "aluminum_6061_t6",
+      "mass_g": 89.08,
+      "com_mm": [
+        44.59,
+        -15.38,
+        -14.71
+      ],
+      "num_elements": 118685
+    },
+    {
+      "id": "VT9-RLA",
+      "name": "Vt9-Rla",
+      "material_id": "aluminum_6061_t6",
+      "mass_g": 72.94,
+      "com_mm": [
+        40.05,
+        -15.34,
+        14.82
+      ],
+      "num_elements": 97185
+    },
+    {
+      "id": "VT_NP_spacer",
+      "name": "Vt Np Spacer",
+      "material_id": "abs_printed",
+      "mass_g": 0.76,
+      "com_mm": [
+        -0.1,
+        -12.16,
+        -14.2
+      ],
+      "num_elements": 2650
+    },
+    {
+      "id": "VT_NP_spacer_2",
+      "name": "Vt Np Spacer 2",
+      "material_id": "abs_printed",
+      "mass_g": 0.76,
+      "com_mm": [
+        -0.1,
+        -12.16,
+        14.2
+      ],
+      "num_elements": 2650
+    },
+    {
+      "id": "bolted_joints",
+      "name": "Bolted Joints",
+      "material_id": "steel_4140",
+      "mass_g": 0.0,
+      "com_mm": [
+        45.28,
+        -14.65,
+        -0.64
+      ],
+      "num_elements": 0
+    }
+  ],
+  "baked_at": "2026-12-01T04:37:01Z",
+  "joint_model": "explicit",
+  "element_type": "Tet4",
+  "num_elements": 275845,
+  "num_vertices": 72302,
+  "num_dofs": 216906,
+  "n_boundary_dofs": 12,
+  "n_internal_modes": 6,
+  "rigid_body_max_freq_hz": 0.012642,
+  "mass_kg": 0.208772,
+  "com_mm": [
+    48.9528,
+    -15.4136,
+    -0.6528
+  ],
+  "port_stiffness_n_per_mm": {
+    "kx": 445424.42,
+    "ky": 230621.926,
+    "kz": 88979.824
+  },
+  "port_rot_stiffness_nm_per_rad": {
+    "krx": 59921.602,
+    "kry": 165684.439,
+    "krz": 164603.77
+  },
+  "fixed_interface_freqs_hz": [
+    1011.63,
+    1448.76,
+    1720.1,
+    3309.8,
+    4275.31,
+    4408.04
+  ],
+  "explicit_joint_report": {
+    "bodies": {
+      "VC9-RTB": {
+        "nodes": 3029,
+        "elements": 10410,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 7.81,
+        "solid_mass_g": 7.93,
+        "surface_roughness_um": 2.0
+      },
+      "VC9-RTA": {
+        "nodes": 12239,
+        "elements": 44265,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 33.22,
+        "solid_mass_g": 31.74,
+        "surface_roughness_um": 2.0
+      },
+      "VT9-RLB": {
+        "nodes": 29905,
+        "elements": 118685,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 89.08,
+        "solid_mass_g": 85.85,
+        "surface_roughness_um": 2.0
+      },
+      "VT9-RLA": {
+        "nodes": 25381,
+        "elements": 97185,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 72.94,
+        "solid_mass_g": 70.85,
+        "surface_roughness_um": 2.0
+      },
+      "VT_NP_spacer": {
+        "nodes": 874,
+        "elements": 2650,
+        "skin_volume_fraction": 0.995,
+        "printed_mass_g": 0.76,
+        "solid_mass_g": 0.69
+      },
+      "VT_NP_spacer_2": {
+        "nodes": 874,
+        "elements": 2650,
+        "skin_volume_fraction": 0.995,
+        "printed_mass_g": 0.76,
+        "solid_mass_g": 0.69
+      }
+    },
+    "floating_bodies_excluded_from_stiffness": [
+      "VT_NP_spacer",
+      "VT_NP_spacer_2"
+    ],
+    "joints": [
+      {
+        "bolt": "M3x40_FHCS@[17, -26, -6]",
+        "d_mm": 2.69,
+        "preload_n": 2167.0,
+        "stack": [
+          "VT9-RLB",
+          "VT9-RLA"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "VT9-RLA",
+              "port1"
+            ],
+            "s_mm": 36.5,
+            "cone_radius_mm": 12.0,
+            "k_normal_n_per_mm": 2114853.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "VT9-RLB",
+          "to": "port1",
+          "length_mm": 38.8
+        }
+      },
+      {
+        "bolt": "M3x40_FHCS@[48, 5, -6]",
+        "d_mm": 2.69,
+        "preload_n": 2167.0,
+        "stack": [
+          "VT9-RLB",
+          "VT9-RLA"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "VT9-RLA",
+              "port1"
+            ],
+            "s_mm": 36.5,
+            "cone_radius_mm": 12.0,
+            "k_normal_n_per_mm": 2114853.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "VT9-RLB",
+          "to": "port1",
+          "length_mm": 38.8
+        }
+      },
+      {
+        "bolt": "M3x40_FHCS@[17, 5, -6]",
+        "d_mm": 2.69,
+        "preload_n": 2167.0,
+        "stack": [
+          "VT9-RLB",
+          "VT9-RLA"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "VT9-RLA",
+              "port1"
+            ],
+            "s_mm": 36.5,
+            "cone_radius_mm": 12.0,
+            "k_normal_n_per_mm": 2114853.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "VT9-RLB",
+          "to": "port1",
+          "length_mm": 38.8
+        }
+      },
+      {
+        "bolt": "M3x4_special_BHCS@[33, -1, -18]",
+        "skipped": "passes through no printed body"
+      },
+      {
+        "bolt": "M3x4_special_BHCS@[33, -21, -18]",
+        "skipped": "passes through no printed body"
+      },
+      {
+        "bolt": "M3x8_FHCS@[46, -18, -8]",
+        "d_mm": 2.69,
+        "preload_n": 2167.0,
+        "stack": [
+          "VC9-RTA"
+        ],
+        "contacts": [],
+        "nominal_d_mm": 3.0
+      },
+      {
+        "bolt": "M3x8_FHCS@[46, -18, 13]",
+        "d_mm": 2.69,
+        "preload_n": 2167.0,
+        "stack": [
+          "VC9-RTA"
+        ],
+        "contacts": [],
+        "nominal_d_mm": 3.0
+      },
+      {
+        "bolt": "M5x10_LP_SHCS@[81, 0, -14]",
+        "d_mm": 4.58,
+        "preload_n": 5900.0,
+        "stack": [
+          "VT9-RLB"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "VT9-RLB",
+              "port0"
+            ],
+            "s_mm": 5.5,
+            "cone_radius_mm": 7.44,
+            "k_normal_n_per_mm": 5758907.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "VT9-RLB",
+          "to": "port0",
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            115361.0,
+            774248.0,
+            138245.0
+          ],
+          "k_local_nm_per_rad": [
+            7935.0,
+            8682.0,
+            28597.0
+          ]
+        }
+      },
+      {
+        "bolt": "M5x10_LP_SHCS@[97, 0, -14]",
+        "d_mm": 4.58,
+        "preload_n": 5900.0,
+        "stack": [
+          "VT9-RLB"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "VT9-RLB",
+              "port0"
+            ],
+            "s_mm": 5.5,
+            "cone_radius_mm": 7.44,
+            "k_normal_n_per_mm": 5758907.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "VT9-RLB",
+          "to": "port0",
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            115361.0,
+            774248.0,
+            138245.0
+          ],
+          "k_local_nm_per_rad": [
+            7935.0,
+            8682.0,
+            28597.0
+          ]
+        }
+      },
+      {
+        "bolt": "M5x10_LP_SHCS@[97, 0, 14]",
+        "d_mm": 4.58,
+        "preload_n": 5900.0,
+        "stack": [
+          "VT9-RLA"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "VT9-RLA",
+              "port0"
+            ],
+            "s_mm": 5.5,
+            "cone_radius_mm": 7.44,
+            "k_normal_n_per_mm": 5758907.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "VT9-RLA",
+          "to": "port0",
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            115361.0,
+            774248.0,
+            138245.0
+          ],
+          "k_local_nm_per_rad": [
+            7935.0,
+            8682.0,
+            28597.0
+          ]
+        }
+      },
+      {
+        "bolt": "M5x10_LP_SHCS@[81, 0, 14]",
+        "d_mm": 4.58,
+        "preload_n": 5900.0,
+        "stack": [
+          "VT9-RLA"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "VT9-RLA",
+              "port0"
+            ],
+            "s_mm": 5.5,
+            "cone_radius_mm": 7.44,
+            "k_normal_n_per_mm": 5758907.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "VT9-RLA",
+          "to": "port0",
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            115361.0,
+            774248.0,
+            138245.0
+          ],
+          "k_local_nm_per_rad": [
+            7935.0,
+            8682.0,
+            28597.0
+          ]
+        }
+      },
+      {
+        "bolt": "M5x10_ULP_SHCS@[81, -17, -15]",
+        "d_mm": 4.56,
+        "preload_n": 5900.0,
+        "stack": [
+          "VT9-RLB",
+          "VC9-RTB"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "VT9-RLB",
+              "VC9-RTB"
+            ],
+            "s_mm": 2.8,
+            "cone_radius_mm": 6.6,
+            "k_normal_n_per_mm": 5214913.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "VT9-RLB",
+          "to": "VC9-RTB",
+          "length_mm": 9.5
+        }
+      },
+      {
+        "bolt": "M5x40_LP_SHCS@[95, -17, 6]",
+        "d_mm": 4.58,
+        "preload_n": 5900.0,
+        "stack": [
+          "VC9-RTA",
+          "VC9-RTB"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "VC9-RTA",
+              "VC9-RTB"
+            ],
+            "s_mm": 16.2,
+            "cone_radius_mm": 13.65,
+            "k_normal_n_per_mm": 5214913.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "VC9-RTA",
+          "to": "VC9-RTB",
+          "length_mm": 28.5
+        }
+      },
+      {
+        "bolt": "M3x5_LP_SHCS@[48, -26, 17]",
+        "d_mm": 2.74,
+        "preload_n": 2167.0,
+        "stack": [
+          "VT9-RLA"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "VT9-RLA",
+              "port1"
+            ],
+            "s_mm": 2.5,
+            "cone_radius_mm": 4.2,
+            "k_normal_n_per_mm": 2114853.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "VT9-RLA",
+          "to": "port1",
+          "length_mm": 4.7
+        }
+      },
+      {
+        "bolt": "M5x10_LP_SHCS@[0, -41, -14]",
+        "d_mm": 4.58,
+        "preload_n": 5900.0,
+        "stack": [
+          "VT9-RLB"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "VT9-RLB",
+              "port0"
+            ],
+            "s_mm": 5.5,
+            "cone_radius_mm": 7.44,
+            "k_normal_n_per_mm": 5758907.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "VT9-RLB",
+          "to": "port0",
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            774248.0,
+            115361.0,
+            138245.0
+          ],
+          "k_local_nm_per_rad": [
+            8682.0,
+            7935.0,
+            28597.0
+          ]
+        }
+      },
+      {
+        "bolt": "M5x10_LP_SHCS@[0, -22, -14]",
+        "d_mm": 4.58,
+        "preload_n": 5900.0,
+        "stack": [
+          "VT9-RLB"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "VT9-RLB",
+              "port0"
+            ],
+            "s_mm": 5.5,
+            "cone_radius_mm": 7.44,
+            "k_normal_n_per_mm": 5758907.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "VT9-RLB",
+          "to": "port0",
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            774248.0,
+            115361.0,
+            138245.0
+          ],
+          "k_local_nm_per_rad": [
+            8682.0,
+            7935.0,
+            28597.0
+          ]
+        }
+      },
+      {
+        "bolt": "M5x10_LP_SHCS@[0, -22, 14]",
+        "d_mm": 4.58,
+        "preload_n": 5900.0,
+        "stack": [
+          "VT9-RLA"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "VT9-RLA",
+              "port0"
+            ],
+            "s_mm": 5.5,
+            "cone_radius_mm": 7.44,
+            "k_normal_n_per_mm": 5758907.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "VT9-RLA",
+          "to": "port0",
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            774248.0,
+            115361.0,
+            138245.0
+          ],
+          "k_local_nm_per_rad": [
+            8682.0,
+            7935.0,
+            28597.0
+          ]
+        }
+      },
+      {
+        "bolt": "M5x10_LP_SHCS@[0, -41, 14]",
+        "d_mm": 4.58,
+        "preload_n": 5900.0,
+        "stack": [
+          "VT9-RLA"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "VT9-RLA",
+              "port0"
+            ],
+            "s_mm": 5.5,
+            "cone_radius_mm": 7.44,
+            "k_normal_n_per_mm": 5758907.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "VT9-RLA",
+          "to": "port0",
+          "length_mm": 9.7,
+          "via": "port_joint"
+        },
+        "port_joint": {
+          "port": "port0",
+          "k_local_n_per_mm": [
+            774248.0,
+            115361.0,
+            138245.0
+          ],
+          "k_local_nm_per_rad": [
+            8682.0,
+            7935.0,
+            28597.0
+          ]
+        }
+      }
+    ],
+    "bore_seats": [
+      {
+        "seat": "F695_flanged_bearing@[32, -11, -17]",
+        "body": "VT9-RLB",
+        "port": "port1",
+        "nodes": 294,
+        "k_radial_n_per_mm": 10000000.0
+      }
+    ],
+    "spacers": [
+      {
+        "spacer": "M5x13_spacer__8mm_OD,_no_thr@[32, -32, 8]",
+        "skipped": "ends do not sit on two bodies (None, None)"
+      },
+      {
+        "spacer": "M3x25mm_spacer__6mm_OD,_no_t@[48, 4, 0]",
+        "between": [
+          "VT9-RLB",
+          "VT9-RLA"
+        ],
+        "length_mm": 25.0,
+        "od_mm": 5.98,
+        "id_mm": 3.07,
+        "preload_n": 2167.0,
+        "k_axial_n_per_mm": 53802.0
+      },
+      {
+        "spacer": "M3x25mm_spacer__6mm_OD,_no_t@[17, -27, 0]",
+        "between": [
+          "VT9-RLB",
+          "VT9-RLA"
+        ],
+        "length_mm": 25.0,
+        "od_mm": 5.98,
+        "id_mm": 3.07,
+        "preload_n": 2167.0,
+        "k_axial_n_per_mm": 53802.0
+      },
+      {
+        "spacer": "M3x25mm_spacer__6mm_OD,_no_t@[17, 4, 0]",
+        "between": [
+          "VT9-RLB",
+          "VT9-RLA"
+        ],
+        "length_mm": 25.0,
+        "od_mm": 5.98,
+        "id_mm": 3.07,
+        "preload_n": 2167.0,
+        "k_axial_n_per_mm": 53802.0
+      },
+      {
+        "spacer": "Custom_M3x24mm_standoff__5mm@[47, -19, 3]",
+        "skipped": "ends do not sit on two bodies (VC9-RTA, VC9-RTA)"
+      }
+    ],
+    "inputs": {
+      "mesh_size_mm": 1.8,
+      "m3_torque_nm": 0.6,
+      "m3_preload_n": 2167.0,
+      "torque_nm_by_d_mm": {
+        "3.0": 1.3,
+        "4.0": 3.0,
+        "5.0": 5.9
+      },
+      "preload_n_by_d_mm": {
+        "3.0": 2167.0,
+        "4.0": 3750.0,
+        "5.0": 5900.0
+      },
+      "printed_roughness_um": 15.0,
+      "metal_roughness_um": 1.6,
+      "rough_contact_gamma": 0.4,
+      "body_roughness_rms_um": 2.0,
+      "rigid_seat_k_n_per_mm": 10000000.0
+    },
+    "tslot_joints": {
+      "port0": {
+        "tnut_length_mm": 13.0,
+        "tnut_length_source": "T-nut solids in the CAD",
+        "model": "printsim.fea.tslot_joint (HFS5-2020 Tet10 unit cell, local slot compliance)",
+        "lip_mesh_mm": 0.5
+      }
+    },
+    "mates": {
+      "port0": "frame extrusions the mount bolts into (rear X 2020, Y 2020)",
+      "port1": "NEMA17 can + shaft (rigid; shaft bending and bearings are in the drive-train model)",
+      "treatment": "rigid bodies; see cad_recipes/_gantry_kit_explicit.py for what that covers and leaves out"
+    },
+    "notes": "frame extrusions from T-nut slot lines: x@+0, y@+0",
+    "notes_variant": [
+      "frame extrusions from T-nut slot lines: x@+0, y@+0",
+      "VT_NP_spacer: no STL, build direction +Z assumed",
+      "VT_NP_spacer: no STL, build direction +Z assumed"
+    ]
+  },
+  "minor_bodies_scaled_with_reference": {
+    "bodies": [
+      "Bolted Joints",
+      "Vt Np Spacer",
+      "Vt Np Spacer 2"
+    ],
+    "mass_g": 1.52,
+    "mass_fraction": 0.0074
+  }
+}

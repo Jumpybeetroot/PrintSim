@@ -26,6 +26,8 @@ This module imports ``trimesh`` lazily and is NOT reachable from ``wasm_dispatch
 
 from __future__ import annotations
 
+import re
+
 import json
 import math
 from dataclasses import asdict, dataclass, field
@@ -428,27 +430,47 @@ def _mirror_x(vec: np.ndarray) -> np.ndarray:
     return np.array([-vec[0], vec[1], vec[2]], dtype=float)
 
 
+_SIDE_TOKEN = re.compile(r"_(left|right)(?=_|$)")
+
+
+def side_partner_id(asset_id: str) -> tuple[str, str] | None:
+    """``(side, partner id)`` of a ``_left`` / ``_right`` station, the side token anywhere in the id
+    (``monolith_sheet_rear_left_vt_9mm_long_ft`` <-> ``..._rear_right_vt_9mm_long_ft``); None if it has none."""
+    hits = list(_SIDE_TOKEN.finditer(asset_id))
+    if not hits:
+        return None
+    m = hits[-1]
+    side = m.group(1)
+    other = "right" if side == "left" else "left"
+    return side, asset_id[: m.start()] + "_" + other + asset_id[m.end():]
+
+
 def check_mirror_pairs(assets_root: Path | None = None) -> list[ContractCheck]:
-    """``*_left`` / ``*_right`` stations must exist as pairs and mirror each other about X."""
+    """``_left`` / ``_right`` stations must exist as pairs and mirror each other about X.
+
+    The side may sit anywhere in the id (the Monolith variants carry their configuration after it).
+    """
     targets = list_asset_targets(assets_root)
     ids = {(c, a) for c, a in targets}
     checks: list[ContractCheck] = []
     ref = f"{_PITFALLS} §1F"
 
     for cat, aid in targets:
-        for side, other in (("_left", "_right"), ("_right", "_left")):
-            if aid.endswith(side) and (cat, aid[: -len(side)] + other) not in ids:
-                checks.append(ContractCheck(
-                    "mirror_pair_complete", f"{cat}/{aid}", "fail", None,
-                    f"partner {aid[: -len(side)] + other} exists", reference=ref))
+        sp = side_partner_id(aid)
+        if sp is not None and (cat, sp[1]) not in ids:
+            checks.append(ContractCheck(
+                "mirror_pair_complete", f"{cat}/{aid}", "fail", None,
+                f"partner {sp[1]} exists", reference=ref))
 
     for cat, aid in targets:
-        if not aid.endswith("_left"):
+        sp = side_partner_id(aid)
+        if sp is None or sp[0] != "left":
             continue
-        rid = aid[: -len("_left")] + "_right"
+        rid = sp[1]
         if (cat, rid) not in ids:
             continue
-        target = f"{cat}/{aid[: -len('_left')]}_left|right"
+        m_side = list(_SIDE_TOKEN.finditer(aid))[-1]
+        target = f"{cat}/{aid[: m_side.start()]}_left|right{aid[m_side.end():]}"
         ml, mr = read_manifest(cat, aid, assets_root) or {}, read_manifest(cat, rid, assets_root) or {}
 
         def rec(name: str, ok: bool, measured: Any, expected: str) -> None:
@@ -463,18 +485,31 @@ def check_mirror_pairs(assets_root: Path | None = None) -> list[ContractCheck]:
             rec("mirror_pair_ports_mirrored", all(d <= MIRROR_PORT_TOL_MM for d in port_dev.values()),
                 {"max_deviation_mm": port_dev}, f"right ports == left ports mirrored in X (<= {MIRROR_PORT_TOL_MM:g} mm)")
 
+        # Differences the published CAD has and the manifests declare (``mirror_partner_differences``,
+        # written from the CAD by the bake): a motor flipped in Z (crazy-ivan steppers), bodies one
+        # side has and the other has not. Everything else is compared as for any pair.
+        dl, dr = ml.get("mirror_partner_differences") or {}, mr.get("mirror_partner_differences") or {}
+        flip_z = bool(dl.get("flip_z")) and bool(dr.get("flip_z"))
         bl, br = visual_bounds_mm(cat, aid, assets_root), visual_bounds_mm(cat, rid, assets_root)
         if bl is not None and br is not None:
-            mirrored = np.array([[-bl[1][0], bl[0][1], bl[0][2]], [-bl[0][0], bl[1][1], bl[1][2]]])
+            if flip_z:
+                mirrored = np.array([[-bl[1][0], bl[0][1], -bl[1][2]], [-bl[0][0], bl[1][1], -bl[0][2]]])
+            else:
+                mirrored = np.array([[-bl[1][0], bl[0][1], bl[0][2]], [-bl[0][0], bl[1][1], bl[1][2]]])
             dev = round(float(np.max(np.abs(mirrored - br))), 2)
-            rec("mirror_pair_bbox_mirrored", dev <= MIRROR_BBOX_TOL_MM, {"max_deviation_mm": dev},
-                f"right visual bbox == left bbox mirrored in X (<= {MIRROR_BBOX_TOL_MM:g} mm)")
+            rec("mirror_pair_bbox_mirrored", dev <= MIRROR_BBOX_TOL_MM, {"max_deviation_mm": dev, "flip_z_declared": flip_z},
+                f"right visual bbox == left bbox mirrored in X{' and Z (declared)' if flip_z else ''} "
+                f"(<= {MIRROR_BBOX_TOL_MM:g} mm)")
 
         ma, mb = ml.get("mass_kg"), mr.get("mass_kg")
         if isinstance(ma, (int, float)) and isinstance(mb, (int, float)) and max(ma, mb) > 0:
-            frac = abs(float(ma) - float(mb)) / max(float(ma), float(mb))
-            rec("mirror_pair_mass_matches", frac <= MIRROR_MASS_TOL_FRAC, {"difference_pct": round(100.0 * frac, 2)},
-                f"mass within {100.0 * MIRROR_MASS_TOL_FRAC:g} %")
+            xa = sum(float(e.get("mass_g", 0.0)) for e in dl.get("extra_bodies") or []) * 1e-3
+            xb = sum(float(e.get("mass_g", 0.0)) for e in dr.get("extra_bodies") or []) * 1e-3
+            a_, b_ = float(ma) - xa, float(mb) - xb
+            frac = abs(a_ - b_) / max(a_, b_) if max(a_, b_) > 0.0 else 1.0
+            rec("mirror_pair_mass_matches", frac <= MIRROR_MASS_TOL_FRAC,
+                {"difference_pct": round(100.0 * frac, 2), "declared_extra_g": [round(1e3 * xa, 2), round(1e3 * xb, 2)]},
+                f"mass within {100.0 * MIRROR_MASS_TOL_FRAC:g} %, after declared extra bodies")
 
         ka, kb = ml.get("port_stiffness_n_per_mm") or {}, mr.get("port_stiffness_n_per_mm") or {}
         k_dev = {

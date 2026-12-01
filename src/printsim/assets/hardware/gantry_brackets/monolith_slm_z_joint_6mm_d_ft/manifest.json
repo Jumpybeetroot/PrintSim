@@ -1,0 +1,422 @@
+{
+  "schema_version": 1,
+  "category": "gantry_brackets",
+  "asset_id": "monolith_slm_z_joint_6mm_d_ft",
+  "name": "Monolith SLM V2 Z-Joint (6mm double FT)",
+  "source_cad": "SLM_V2_6mm_D_FT.step",
+  "source_url": "https://github.com/Monolith3D/Monolith_Gantry/blob/5a614aa053e91d6348939f447ec03b974694527a/CAD/Z_joint/SLM_V2_6mm_D_FT.step",
+  "source_license": "CC BY-NC-SA 4.0",
+  "reference_material_id": "slm_aluminum",
+  "reference_youngs_modulus_pa": 68000000000.0,
+  "reference_density_kg_m3": 2670.0,
+  "is_multi_material": false,
+  "is_fdm_anisotropic": false,
+  "port0_mm": [
+    0.0,
+    20.0,
+    -0.0
+  ],
+  "port1_mm": [
+    0.0,
+    25.88,
+    15.2
+  ],
+  "visual_glb": "visual.glb",
+  "visual_triangles": 11996,
+  "visual_bytes": 417836,
+  "cad_trust_pct": 90,
+  "source_hash": "cbe519740345f13c1385183613957dfe439c3907fd8fdae6ed47f26ddab28602",
+  "monolith_variant": {
+    "station": "z_joint",
+    "material": "slm",
+    "frame": "v2",
+    "belt_mm": 6,
+    "protrusion": "ft",
+    "z_carriages": "double"
+  },
+  "body_materials": [
+    "slm_aluminum"
+  ],
+  "explicit_recipe": "cad_recipes/bake_monolith_gantry_variants.py",
+  "subparts": [
+    {
+      "id": "SLM_V2_Z_joint",
+      "name": "Slm V2 Z Joint",
+      "material_id": "slm_aluminum",
+      "mass_g": 7.45,
+      "com_mm": [
+        -0.0,
+        23.51,
+        -27.67
+      ],
+      "num_elements": 10040
+    },
+    {
+      "id": "SLM_V2_Z_joint_2",
+      "name": "Slm V2 Z Joint 2",
+      "material_id": "slm_aluminum",
+      "mass_g": 7.51,
+      "com_mm": [
+        -0.0,
+        23.52,
+        28.1
+      ],
+      "num_elements": 10120
+    },
+    {
+      "id": "bolted_joints",
+      "name": "Bolted Joints",
+      "material_id": "steel_4140",
+      "mass_g": 0.0,
+      "com_mm": [
+        -0.0,
+        25.83,
+        -0.0
+      ],
+      "num_elements": 0
+    }
+  ],
+  "baked_at": "2026-12-01T00:37:14Z",
+  "joint_model": "explicit",
+  "element_type": "Tet4",
+  "num_elements": 20160,
+  "num_vertices": 6598,
+  "num_dofs": 19794,
+  "n_boundary_dofs": 12,
+  "n_internal_modes": 6,
+  "rigid_body_max_freq_hz": 0.010492,
+  "mass_kg": 0.014963,
+  "com_mm": [
+    -0.0,
+    23.5152,
+    0.3261
+  ],
+  "port_stiffness_n_per_mm": {
+    "kx": 84158.893,
+    "ky": 94997.534,
+    "kz": 358021.224
+  },
+  "port_rot_stiffness_nm_per_rad": {
+    "krx": 60165.049,
+    "kry": 55071.077,
+    "krz": 8844.762
+  },
+  "fixed_interface_freqs_hz": [
+    54750.67,
+    55073.12,
+    55743.54,
+    56375.07,
+    62962.96,
+    63319.84
+  ],
+  "explicit_joint_report": {
+    "bodies": {
+      "SLM_V2_Z_joint": {
+        "nodes": 3296,
+        "elements": 10040,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 7.45,
+        "solid_mass_g": 7.38,
+        "surface_roughness_um": 12.5
+      },
+      "SLM_V2_Z_joint_2": {
+        "nodes": 3302,
+        "elements": 10120,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 7.51,
+        "solid_mass_g": 7.38,
+        "surface_roughness_um": 12.5
+      }
+    },
+    "floating_bodies_excluded_from_stiffness": [],
+    "joints": [
+      {
+        "bolt": "M5x10_BHCS@[0, 42, -14]",
+        "skipped": "passes through no printed body"
+      },
+      {
+        "bolt": "M5x16_BHCS@[0, 26, -18]",
+        "d_mm": 4.53,
+        "preload_n": 5900.0,
+        "stack": [
+          "SLM_V2_Z_joint"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "SLM_V2_Z_joint",
+              "port1"
+            ],
+            "s_mm": 6.0,
+            "cone_radius_mm": 8.22,
+            "k_normal_n_per_mm": 1170451.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "SLM_V2_Z_joint",
+          "to": "port1",
+          "length_mm": 15.7
+        }
+      },
+      {
+        "bolt": "M5x16_BHCS@[0, 26, 18]",
+        "d_mm": 4.53,
+        "preload_n": 5900.0,
+        "stack": [
+          "SLM_V2_Z_joint_2"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "SLM_V2_Z_joint_2",
+              "port1"
+            ],
+            "s_mm": 6.0,
+            "cone_radius_mm": 8.22,
+            "k_normal_n_per_mm": 1170451.0
+          }
+        ],
+        "nominal_d_mm": 5.0,
+        "shank": {
+          "from": "SLM_V2_Z_joint_2",
+          "to": "port1",
+          "length_mm": 15.7
+        }
+      },
+      {
+        "bolt": "M5x10_BHCS@[0, 42, 14]",
+        "skipped": "passes through no printed body"
+      },
+      {
+        "bolt": "M3x10_SHCS@[7, 26, -28]",
+        "d_mm": 2.77,
+        "preload_n": 2167.0,
+        "stack": [
+          "SLM_V2_Z_joint"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "SLM_V2_Z_joint",
+              "port0"
+            ],
+            "s_mm": 7.5,
+            "cone_radius_mm": 7.09,
+            "k_normal_n_per_mm": 429827.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "SLM_V2_Z_joint",
+          "to": "port0",
+          "length_mm": 9.7
+        }
+      },
+      {
+        "bolt": "M3x10_SHCS@[7, 26, -44]",
+        "d_mm": 2.77,
+        "preload_n": 2167.0,
+        "stack": [
+          "SLM_V2_Z_joint"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "SLM_V2_Z_joint",
+              "port0"
+            ],
+            "s_mm": 7.5,
+            "cone_radius_mm": 7.09,
+            "k_normal_n_per_mm": 429827.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "SLM_V2_Z_joint",
+          "to": "port0",
+          "length_mm": 9.7
+        }
+      },
+      {
+        "bolt": "M3x10_SHCS@[-8, 26, -28]",
+        "d_mm": 2.77,
+        "preload_n": 2167.0,
+        "stack": [
+          "SLM_V2_Z_joint"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "SLM_V2_Z_joint",
+              "port0"
+            ],
+            "s_mm": 7.5,
+            "cone_radius_mm": 7.09,
+            "k_normal_n_per_mm": 429827.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "SLM_V2_Z_joint",
+          "to": "port0",
+          "length_mm": 9.7
+        }
+      },
+      {
+        "bolt": "M3x10_SHCS@[-8, 26, -44]",
+        "d_mm": 2.77,
+        "preload_n": 2167.0,
+        "stack": [
+          "SLM_V2_Z_joint"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "SLM_V2_Z_joint",
+              "port0"
+            ],
+            "s_mm": 7.5,
+            "cone_radius_mm": 7.09,
+            "k_normal_n_per_mm": 429827.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "SLM_V2_Z_joint",
+          "to": "port0",
+          "length_mm": 9.7
+        }
+      },
+      {
+        "bolt": "M3x10_SHCS@[-7, 26, 28]",
+        "d_mm": 2.77,
+        "preload_n": 2167.0,
+        "stack": [
+          "SLM_V2_Z_joint_2"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "SLM_V2_Z_joint_2",
+              "port0"
+            ],
+            "s_mm": 7.5,
+            "cone_radius_mm": 7.09,
+            "k_normal_n_per_mm": 429827.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "SLM_V2_Z_joint_2",
+          "to": "port0",
+          "length_mm": 9.7
+        }
+      },
+      {
+        "bolt": "M3x10_SHCS@[-7, 26, 44]",
+        "d_mm": 2.77,
+        "preload_n": 2167.0,
+        "stack": [
+          "SLM_V2_Z_joint_2"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "SLM_V2_Z_joint_2",
+              "port0"
+            ],
+            "s_mm": 7.5,
+            "cone_radius_mm": 7.09,
+            "k_normal_n_per_mm": 429827.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "SLM_V2_Z_joint_2",
+          "to": "port0",
+          "length_mm": 9.7
+        }
+      },
+      {
+        "bolt": "M3x10_SHCS@[8, 26, 28]",
+        "d_mm": 2.77,
+        "preload_n": 2167.0,
+        "stack": [
+          "SLM_V2_Z_joint_2"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "SLM_V2_Z_joint_2",
+              "port0"
+            ],
+            "s_mm": 7.5,
+            "cone_radius_mm": 7.09,
+            "k_normal_n_per_mm": 429827.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "SLM_V2_Z_joint_2",
+          "to": "port0",
+          "length_mm": 9.7
+        }
+      },
+      {
+        "bolt": "M3x10_SHCS@[8, 26, 44]",
+        "d_mm": 2.77,
+        "preload_n": 2167.0,
+        "stack": [
+          "SLM_V2_Z_joint_2"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "SLM_V2_Z_joint_2",
+              "port0"
+            ],
+            "s_mm": 7.5,
+            "cone_radius_mm": 7.09,
+            "k_normal_n_per_mm": 429827.0
+          }
+        ],
+        "nominal_d_mm": 3.0,
+        "shank": {
+          "from": "SLM_V2_Z_joint_2",
+          "to": "port0",
+          "length_mm": 9.7
+        }
+      }
+    ],
+    "inputs": {
+      "mesh_size_mm": 1.8,
+      "m3_torque_nm": 0.6,
+      "m3_preload_n": 2167.0,
+      "torque_nm_by_d_mm": {
+        "3.0": 1.3,
+        "4.0": 3.0,
+        "5.0": 5.9
+      },
+      "preload_n_by_d_mm": {
+        "3.0": 2167.0,
+        "4.0": 3750.0,
+        "5.0": 5900.0
+      },
+      "printed_roughness_um": 15.0,
+      "metal_roughness_um": 1.6,
+      "rough_contact_gamma": 0.4,
+      "body_roughness_rms_um": 2.0,
+      "rigid_seat_k_n_per_mm": 10000000.0
+    },
+    "mates": {
+      "port0": "MGN9H Z-rail carriages (steel)",
+      "port1": "gantry corner under the joint (rigid)",
+      "treatment": "rigid bodies; see cad_recipes/_gantry_kit_explicit.py for what that covers and leaves out"
+    },
+    "notes": "gantry corner under the joint: z -15.2..15.2 mm; carriage face y 12.0",
+    "notes_variant": [
+      "gantry corner under the joint: z -15.2..15.2 mm; carriage face y 12.0"
+    ]
+  }
+}

@@ -1,0 +1,1209 @@
+{
+  "schema_version": 1,
+  "category": "gantry_brackets",
+  "asset_id": "monolith_hybrid_z_joint_9mm_d_ft",
+  "name": "Monolith Hybrid V2 Z-Joint (9mm double FT)",
+  "source_cad": "Hybrid_V2_9mm_A_D_FT.step",
+  "source_url": "https://github.com/Monolith3D/Monolith_Gantry/blob/5a614aa053e91d6348939f447ec03b974694527a/CAD/Z_joint/Hybrid_V2_9mm_A_D_FT.step",
+  "source_license": "CC BY-NC-SA 4.0",
+  "reference_material_id": "abs_printed",
+  "reference_youngs_modulus_pa": 2100000000.0,
+  "reference_density_kg_m3": 1040.0,
+  "is_multi_material": true,
+  "is_fdm_anisotropic": true,
+  "port0_mm": [
+    0.0,
+    20.0,
+    -0.0
+  ],
+  "port1_mm": [
+    0.0,
+    34.5,
+    20.0
+  ],
+  "visual_glb": "visual.glb",
+  "visual_triangles": 11996,
+  "visual_bytes": 484464,
+  "cad_trust_pct": 85,
+  "source_hash": "5b5ce4a1c47e16c2beee8c2b9b3f1e1abe330763d04bc1b137ff0fe81111aea7",
+  "monolith_variant": {
+    "station": "z_joint",
+    "material": "hybrid",
+    "frame": "v2",
+    "belt_mm": 9,
+    "protrusion": "ft",
+    "z_carriages": "double"
+  },
+  "body_materials": [
+    "abs_printed",
+    "aluminum_6061_t6"
+  ],
+  "explicit_recipe": "cad_recipes/bake_monolith_gantry_variants.py",
+  "print_settings": {
+    "source": "Monolith Gantry FAQ 'What print settings should I use?': 8 walls, 8 top/bottom layers, 40 % infill; 0.4 mm line width and 0.2 mm layers assumed (not stated)",
+    "walls": 8,
+    "top_bottom_layers": 8,
+    "infill_fraction": 0.4,
+    "line_width_mm": 0.4,
+    "layer_height_mm": 0.2
+  },
+  "print_orientation": {
+    "Hybrid_V2_Z_joint_b": {
+      "stl": "monolith_gantry/STLs/Z_joints/Hybrid_Z_joints/Hybrid_V2_Z_joint_b.stl",
+      "registration_mean_mm": 0.233,
+      "registration_p95_mm": 0.452,
+      "stl_volume_mm3": 15610.0,
+      "step_volume_mm3": 15607.0,
+      "build_dir": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    },
+    "Hybrid_V2_Z_joint_a": {
+      "stl": "monolith_gantry/STLs/Z_joints/Hybrid_Z_joints/Hybrid_V2_Z_joint_a.stl",
+      "registration_mean_mm": 0.235,
+      "registration_p95_mm": 0.454,
+      "stl_volume_mm3": 15610.0,
+      "step_volume_mm3": 15607.0,
+      "build_dir": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    }
+  },
+  "subparts": [
+    {
+      "id": "M5xD8x25_spacer",
+      "name": "M5Xd8X25 Spacer",
+      "material_id": "aluminum_6061_t6",
+      "mass_g": 2.0,
+      "com_mm": [
+        -0.0,
+        26.12,
+        -32.5
+      ],
+      "num_elements": 8780
+    },
+    {
+      "id": "M5xD8x25_spacer_2",
+      "name": "M5Xd8X25 Spacer 2",
+      "material_id": "aluminum_6061_t6",
+      "mass_g": 2.17,
+      "com_mm": [
+        0.0,
+        41.75,
+        -32.5
+      ],
+      "num_elements": 9520
+    },
+    {
+      "id": "M5xD8x25_spacer_3",
+      "name": "M5Xd8X25 Spacer 3",
+      "material_id": "aluminum_6061_t6",
+      "mass_g": 1.95,
+      "com_mm": [
+        -0.0,
+        26.12,
+        32.38
+      ],
+      "num_elements": 8580
+    },
+    {
+      "id": "M5xD8x25_spacer_4",
+      "name": "M5Xd8X25 Spacer 4",
+      "material_id": "aluminum_6061_t6",
+      "mass_g": 2.1,
+      "com_mm": [
+        0.0,
+        41.75,
+        32.38
+      ],
+      "num_elements": 9240
+    },
+    {
+      "id": "Hybrid_V2_Z_joint_b",
+      "name": "Hybrid V2 Z Joint B",
+      "material_id": "abs_printed",
+      "mass_g": 15.46,
+      "com_mm": [
+        0.02,
+        33.96,
+        -40.34
+      ],
+      "num_elements": 40310
+    },
+    {
+      "id": "Hybrid_V2_Z_joint_a",
+      "name": "Hybrid V2 Z Joint A",
+      "material_id": "abs_printed",
+      "mass_g": 16.26,
+      "com_mm": [
+        0.01,
+        33.93,
+        40.05
+      ],
+      "num_elements": 42340
+    },
+    {
+      "id": "bolted_joints",
+      "name": "Bolted Joints",
+      "material_id": "steel_4140",
+      "mass_g": 0.0,
+      "com_mm": [
+        0.25,
+        33.0,
+        -0.0
+      ],
+      "num_elements": 0
+    }
+  ],
+  "baked_at": "2026-12-01T03:12:48Z",
+  "joint_model": "explicit",
+  "element_type": "Tet4",
+  "num_elements": 118770,
+  "num_vertices": 34672,
+  "num_dofs": 104016,
+  "n_boundary_dofs": 12,
+  "n_internal_modes": 6,
+  "rigid_body_max_freq_hz": 0.013491,
+  "mass_kg": 0.039944,
+  "com_mm": [
+    0.0116,
+    34.0074,
+    0.5958
+  ],
+  "port_stiffness_n_per_mm": {
+    "kx": 19552.19,
+    "ky": 52493.417,
+    "kz": 88139.236
+  },
+  "port_rot_stiffness_nm_per_rad": {
+    "krx": 68564.905,
+    "kry": 31661.638,
+    "krz": 4709.466
+  },
+  "fixed_interface_freqs_hz": [
+    5060.36,
+    5060.55,
+    11177.02,
+    11334.79,
+    11451.47,
+    11679.88
+  ],
+  "explicit_joint_report": {
+    "bodies": {
+      "M5xD8x25_spacer": {
+        "nodes": 2996,
+        "elements": 8780,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 2.0,
+        "solid_mass_g": 2.06,
+        "surface_roughness_um": 2.0
+      },
+      "M5xD8x25_spacer_2": {
+        "nodes": 3080,
+        "elements": 9520,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 2.17,
+        "solid_mass_g": 2.06,
+        "surface_roughness_um": 2.0
+      },
+      "M5xD8x25_spacer_3": {
+        "nodes": 2924,
+        "elements": 8580,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 1.95,
+        "solid_mass_g": 2.06,
+        "surface_roughness_um": 2.0
+      },
+      "M5xD8x25_spacer_4": {
+        "nodes": 2992,
+        "elements": 9240,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 2.1,
+        "solid_mass_g": 2.06,
+        "surface_roughness_um": 2.0
+      },
+      "Hybrid_V2_Z_joint_b": {
+        "nodes": 11165,
+        "elements": 40310,
+        "skin_volume_fraction": 0.945,
+        "printed_mass_g": 15.46,
+        "solid_mass_g": 16.23
+      },
+      "Hybrid_V2_Z_joint_a": {
+        "nodes": 11515,
+        "elements": 42340,
+        "skin_volume_fraction": 0.947,
+        "printed_mass_g": 16.26,
+        "solid_mass_g": 16.23
+      }
+    },
+    "floating_bodies_excluded_from_stiffness": [],
+    "joints": [
+      {
+        "bolt": "M5x40_SHCS@[0, 26, -45]",
+        "d_mm": 4.64,
+        "preload_n": 2392.0,
+        "stack": [
+          "M5xD8x25_spacer"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "M5xD8x25_spacer",
+              "port1"
+            ],
+            "s_mm": 25.5,
+            "cone_radius_mm": 17.04,
+            "k_normal_n_per_mm": 2334971.0
+          }
+        ],
+        "shank": {
+          "from": "M5xD8x25_spacer",
+          "to": "port1",
+          "length_mm": 39.7
+        }
+      },
+      {
+        "bolt": "M5x40_SHCS@[0, 42, -45]",
+        "d_mm": 4.64,
+        "preload_n": 2392.0,
+        "stack": [
+          "M5xD8x25_spacer_2"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "M5xD8x25_spacer_2",
+              "port1"
+            ],
+            "s_mm": 25.5,
+            "cone_radius_mm": 17.04,
+            "k_normal_n_per_mm": 2334971.0
+          }
+        ],
+        "shank": {
+          "from": "M5xD8x25_spacer_2",
+          "to": "port1",
+          "length_mm": 39.7
+        }
+      },
+      {
+        "bolt": "M5x40_SHCS@[0, 42, 45]",
+        "d_mm": 4.64,
+        "preload_n": 2392.0,
+        "stack": [
+          "M5xD8x25_spacer_4"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "M5xD8x25_spacer_4",
+              "port1"
+            ],
+            "s_mm": 25.5,
+            "cone_radius_mm": 17.04,
+            "k_normal_n_per_mm": 2334971.0
+          }
+        ],
+        "shank": {
+          "from": "M5xD8x25_spacer_4",
+          "to": "port1",
+          "length_mm": 39.7
+        }
+      },
+      {
+        "bolt": "M5x40_SHCS@[0, 26, 45]",
+        "d_mm": 4.64,
+        "preload_n": 2392.0,
+        "stack": [
+          "M5xD8x25_spacer_3"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "M5xD8x25_spacer_3",
+              "port1"
+            ],
+            "s_mm": 25.5,
+            "cone_radius_mm": 17.04,
+            "k_normal_n_per_mm": 2334971.0
+          }
+        ],
+        "shank": {
+          "from": "M5xD8x25_spacer_3",
+          "to": "port1",
+          "length_mm": 39.7
+        }
+      },
+      {
+        "bolt": "M3x30_BHCS@[-7, 41, -33]",
+        "d_mm": 2.71,
+        "preload_n": 816.0,
+        "stack": [
+          "Hybrid_V2_Z_joint_b"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Hybrid_V2_Z_joint_b",
+              "port0"
+            ],
+            "s_mm": 27.5,
+            "cone_radius_mm": 11.42,
+            "k_normal_n_per_mm": 135235.0
+          }
+        ],
+        "shank": {
+          "from": "Hybrid_V2_Z_joint_b",
+          "to": "port0",
+          "length_mm": 29.7
+        }
+      },
+      {
+        "bolt": "M3x30_BHCS@[-7, 41, -49]",
+        "d_mm": 2.71,
+        "preload_n": 816.0,
+        "stack": [
+          "Hybrid_V2_Z_joint_b"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Hybrid_V2_Z_joint_b",
+              "port0"
+            ],
+            "s_mm": 27.5,
+            "cone_radius_mm": 11.42,
+            "k_normal_n_per_mm": 135235.0
+          }
+        ],
+        "shank": {
+          "from": "Hybrid_V2_Z_joint_b",
+          "to": "port0",
+          "length_mm": 29.7
+        }
+      },
+      {
+        "bolt": "M3x30_BHCS@[8, 41, -33]",
+        "d_mm": 2.71,
+        "preload_n": 816.0,
+        "stack": [
+          "Hybrid_V2_Z_joint_b"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Hybrid_V2_Z_joint_b",
+              "port0"
+            ],
+            "s_mm": 27.5,
+            "cone_radius_mm": 11.42,
+            "k_normal_n_per_mm": 135235.0
+          }
+        ],
+        "shank": {
+          "from": "Hybrid_V2_Z_joint_b",
+          "to": "port0",
+          "length_mm": 29.7
+        }
+      },
+      {
+        "bolt": "M3x30_BHCS@[8, 41, -49]",
+        "d_mm": 2.71,
+        "preload_n": 816.0,
+        "stack": [
+          "Hybrid_V2_Z_joint_b"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Hybrid_V2_Z_joint_b",
+              "port0"
+            ],
+            "s_mm": 27.5,
+            "cone_radius_mm": 11.42,
+            "k_normal_n_per_mm": 135235.0
+          }
+        ],
+        "shank": {
+          "from": "Hybrid_V2_Z_joint_b",
+          "to": "port0",
+          "length_mm": 29.7
+        }
+      },
+      {
+        "bolt": "M3x30_BHCS@[7, 41, 33]",
+        "d_mm": 2.71,
+        "preload_n": 816.0,
+        "stack": [
+          "Hybrid_V2_Z_joint_a"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Hybrid_V2_Z_joint_a",
+              "port0"
+            ],
+            "s_mm": 27.5,
+            "cone_radius_mm": 11.42,
+            "k_normal_n_per_mm": 135235.0
+          }
+        ],
+        "shank": {
+          "from": "Hybrid_V2_Z_joint_a",
+          "to": "port0",
+          "length_mm": 29.7
+        }
+      },
+      {
+        "bolt": "M3x30_BHCS@[7, 41, 49]",
+        "d_mm": 2.71,
+        "preload_n": 816.0,
+        "stack": [
+          "Hybrid_V2_Z_joint_a"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Hybrid_V2_Z_joint_a",
+              "port0"
+            ],
+            "s_mm": 27.5,
+            "cone_radius_mm": 11.42,
+            "k_normal_n_per_mm": 135235.0
+          }
+        ],
+        "shank": {
+          "from": "Hybrid_V2_Z_joint_a",
+          "to": "port0",
+          "length_mm": 29.7
+        }
+      },
+      {
+        "bolt": "M3x30_BHCS@[-8, 41, 33]",
+        "d_mm": 2.71,
+        "preload_n": 816.0,
+        "stack": [
+          "Hybrid_V2_Z_joint_a"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Hybrid_V2_Z_joint_a",
+              "port0"
+            ],
+            "s_mm": 27.5,
+            "cone_radius_mm": 11.42,
+            "k_normal_n_per_mm": 135235.0
+          }
+        ],
+        "shank": {
+          "from": "Hybrid_V2_Z_joint_a",
+          "to": "port0",
+          "length_mm": 29.7
+        }
+      },
+      {
+        "bolt": "M3x30_BHCS@[-8, 41, 49]",
+        "d_mm": 2.71,
+        "preload_n": 816.0,
+        "stack": [
+          "Hybrid_V2_Z_joint_a"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Hybrid_V2_Z_joint_a",
+              "port0"
+            ],
+            "s_mm": 27.5,
+            "cone_radius_mm": 11.42,
+            "k_normal_n_per_mm": 135235.0
+          }
+        ],
+        "shank": {
+          "from": "Hybrid_V2_Z_joint_a",
+          "to": "port0",
+          "length_mm": 29.7
+        }
+      },
+      {
+        "bolt": "M3x16_SHCS@[-5, 34, -40]",
+        "d_mm": 2.77,
+        "preload_n": 853.0,
+        "stack": [
+          "Hybrid_V2_Z_joint_b"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "M3x16_SHCS@[-5, 34, -25]",
+        "d_mm": 2.77,
+        "preload_n": 853.0,
+        "stack": [
+          "Hybrid_V2_Z_joint_b"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "M3x16_SHCS@[-5, 34, 25]",
+        "d_mm": 2.77,
+        "preload_n": 853.0,
+        "stack": [
+          "Hybrid_V2_Z_joint_a"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "M3x16_SHCS@[-5, 34, 40]",
+        "d_mm": 2.77,
+        "preload_n": 853.0,
+        "stack": [
+          "Hybrid_V2_Z_joint_a"
+        ],
+        "contacts": []
+      }
+    ],
+    "bonded_patches": [
+      {
+        "patch": "M5xD8x25_spacer|Hybrid_V2_Z_joint_b@[-3, 29, -32]",
+        "between": [
+          "M5xD8x25_spacer",
+          "Hybrid_V2_Z_joint_b"
+        ],
+        "centre_mm": [
+          -2.84,
+          29.01,
+          -31.52
+        ],
+        "normal": [
+          0.707,
+          -0.707,
+          0.001
+        ],
+        "radius_mm": 12.81,
+        "nodes": [
+          263,
+          135
+        ]
+      },
+      {
+        "patch": "M5xD8x25_spacer|Hybrid_V2_Z_joint_b@[3, 23, -32]",
+        "between": [
+          "M5xD8x25_spacer",
+          "Hybrid_V2_Z_joint_b"
+        ],
+        "centre_mm": [
+          2.8,
+          23.46,
+          -32.49
+        ],
+        "normal": [
+          -0.707,
+          0.707,
+          -0.002
+        ],
+        "radius_mm": 12.33,
+        "nodes": [
+          257,
+          106
+        ]
+      },
+      {
+        "patch": "M5xD8x25_spacer|Hybrid_V2_Z_joint_b@[-3, 23, -32]",
+        "between": [
+          "M5xD8x25_spacer",
+          "Hybrid_V2_Z_joint_b"
+        ],
+        "centre_mm": [
+          -2.81,
+          23.46,
+          -32.07
+        ],
+        "normal": [
+          0.707,
+          0.707,
+          -0.002
+        ],
+        "radius_mm": 12.49,
+        "nodes": [
+          248,
+          102
+        ]
+      },
+      {
+        "patch": "M5xD8x25_spacer|Hybrid_V2_Z_joint_b@[4, 26, -32]",
+        "between": [
+          "M5xD8x25_spacer",
+          "Hybrid_V2_Z_joint_b"
+        ],
+        "centre_mm": [
+          3.99,
+          26.2,
+          -31.74
+        ],
+        "normal": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "radius_mm": 12.36,
+        "nodes": [
+          230,
+          95
+        ]
+      },
+      {
+        "patch": "M5xD8x25_spacer|Hybrid_V2_Z_joint_b@[3, 29, -32]",
+        "between": [
+          "M5xD8x25_spacer",
+          "Hybrid_V2_Z_joint_b"
+        ],
+        "centre_mm": [
+          2.78,
+          29.07,
+          -31.74
+        ],
+        "normal": [
+          -0.707,
+          -0.707,
+          0.006
+        ],
+        "radius_mm": 12.87,
+        "nodes": [
+          269,
+          139
+        ]
+      },
+      {
+        "patch": "M5xD8x25_spacer|Hybrid_V2_Z_joint_b@[-4, 26, -33]",
+        "between": [
+          "M5xD8x25_spacer",
+          "Hybrid_V2_Z_joint_b"
+        ],
+        "centre_mm": [
+          -3.99,
+          26.26,
+          -32.67
+        ],
+        "normal": [
+          1.0,
+          -0.0,
+          -0.001
+        ],
+        "radius_mm": 12.52,
+        "nodes": [
+          231,
+          100
+        ]
+      },
+      {
+        "patch": "M5xD8x25_spacer_2|Hybrid_V2_Z_joint_b@[-3, 44, -32]",
+        "between": [
+          "M5xD8x25_spacer_2",
+          "Hybrid_V2_Z_joint_b"
+        ],
+        "centre_mm": [
+          -2.86,
+          44.49,
+          -32.23
+        ],
+        "normal": [
+          0.707,
+          -0.707,
+          0.0
+        ],
+        "radius_mm": 12.33,
+        "nodes": [
+          228,
+          58
+        ]
+      },
+      {
+        "patch": "M5xD8x25_spacer_2|Hybrid_V2_Z_joint_b@[-3, 39, -32]",
+        "between": [
+          "M5xD8x25_spacer_2",
+          "Hybrid_V2_Z_joint_b"
+        ],
+        "centre_mm": [
+          -2.8,
+          38.95,
+          -31.74
+        ],
+        "normal": [
+          0.707,
+          0.707,
+          0.003
+        ],
+        "radius_mm": 12.45,
+        "nodes": [
+          231,
+          58
+        ]
+      },
+      {
+        "patch": "M5xD8x25_spacer_2|Hybrid_V2_Z_joint_b@[4, 42, -36]",
+        "between": [
+          "M5xD8x25_spacer_2",
+          "Hybrid_V2_Z_joint_b"
+        ],
+        "centre_mm": [
+          3.99,
+          41.77,
+          -35.67
+        ],
+        "normal": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "radius_mm": 8.45,
+        "nodes": [
+          157,
+          78
+        ]
+      },
+      {
+        "patch": "M5xD8x25_spacer_2|Hybrid_V2_Z_joint_b@[3, 45, -32]",
+        "between": [
+          "M5xD8x25_spacer_2",
+          "Hybrid_V2_Z_joint_b"
+        ],
+        "centre_mm": [
+          2.79,
+          44.56,
+          -31.83
+        ],
+        "normal": [
+          -0.707,
+          -0.707,
+          0.009
+        ],
+        "radius_mm": 12.47,
+        "nodes": [
+          231,
+          56
+        ]
+      },
+      {
+        "patch": "M5xD8x25_spacer_2|Hybrid_V2_Z_joint_b@[3, 39, -33]",
+        "between": [
+          "M5xD8x25_spacer_2",
+          "Hybrid_V2_Z_joint_b"
+        ],
+        "centre_mm": [
+          2.79,
+          38.95,
+          -32.88
+        ],
+        "normal": [
+          -0.707,
+          0.707,
+          -0.009
+        ],
+        "radius_mm": 12.72,
+        "nodes": [
+          238,
+          62
+        ]
+      },
+      {
+        "patch": "M5xD8x25_spacer_2|Hybrid_V2_Z_joint_b@[-4, 42, -35]",
+        "between": [
+          "M5xD8x25_spacer_2",
+          "Hybrid_V2_Z_joint_b"
+        ],
+        "centre_mm": [
+          -3.99,
+          41.77,
+          -34.88
+        ],
+        "normal": [
+          1.0,
+          -0.0,
+          -0.0
+        ],
+        "radius_mm": 8.2,
+        "nodes": [
+          150,
+          76
+        ]
+      },
+      {
+        "patch": "M5xD8x25_spacer_2|Hybrid_V2_Z_joint_b@[4, 42, -26]",
+        "between": [
+          "M5xD8x25_spacer_2",
+          "Hybrid_V2_Z_joint_b"
+        ],
+        "centre_mm": [
+          3.99,
+          41.8,
+          -25.77
+        ],
+        "normal": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "radius_mm": 3.2,
+        "nodes": [
+          53,
+          20
+        ]
+      },
+      {
+        "patch": "M5xD8x25_spacer_2|Hybrid_V2_Z_joint_b@[-4, 42, -23]",
+        "between": [
+          "M5xD8x25_spacer_2",
+          "Hybrid_V2_Z_joint_b"
+        ],
+        "centre_mm": [
+          -3.99,
+          41.71,
+          -22.99
+        ],
+        "normal": [
+          1.0,
+          -0.0,
+          0.002
+        ],
+        "radius_mm": 3.2,
+        "nodes": [
+          52,
+          20
+        ]
+      },
+      {
+        "patch": "M5xD8x25_spacer_3|Hybrid_V2_Z_joint_a@[3, 23, 32]",
+        "between": [
+          "M5xD8x25_spacer_3",
+          "Hybrid_V2_Z_joint_a"
+        ],
+        "centre_mm": [
+          2.82,
+          23.47,
+          31.95
+        ],
+        "normal": [
+          -0.707,
+          0.707,
+          -0.002
+        ],
+        "radius_mm": 12.64,
+        "nodes": [
+          243,
+          108
+        ]
+      },
+      {
+        "patch": "M5xD8x25_spacer_3|Hybrid_V2_Z_joint_a@[3, 29, 32]",
+        "between": [
+          "M5xD8x25_spacer_3",
+          "Hybrid_V2_Z_joint_a"
+        ],
+        "centre_mm": [
+          2.84,
+          29.0,
+          32.02
+        ],
+        "normal": [
+          -0.707,
+          -0.707,
+          0.005
+        ],
+        "radius_mm": 12.59,
+        "nodes": [
+          264,
+          144
+        ]
+      },
+      {
+        "patch": "M5xD8x25_spacer_3|Hybrid_V2_Z_joint_a@[-3, 23, 32]",
+        "between": [
+          "M5xD8x25_spacer_3",
+          "Hybrid_V2_Z_joint_a"
+        ],
+        "centre_mm": [
+          -2.81,
+          23.47,
+          32.41
+        ],
+        "normal": [
+          0.707,
+          0.707,
+          -0.004
+        ],
+        "radius_mm": 12.51,
+        "nodes": [
+          258,
+          105
+        ]
+      },
+      {
+        "patch": "M5xD8x25_spacer_3|Hybrid_V2_Z_joint_a@[-3, 29, 32]",
+        "between": [
+          "M5xD8x25_spacer_3",
+          "Hybrid_V2_Z_joint_a"
+        ],
+        "centre_mm": [
+          -2.78,
+          29.06,
+          31.64
+        ],
+        "normal": [
+          0.707,
+          -0.707,
+          -0.007
+        ],
+        "radius_mm": 12.61,
+        "nodes": [
+          264,
+          144
+        ]
+      },
+      {
+        "patch": "M5xD8x25_spacer_3|Hybrid_V2_Z_joint_a@[-4, 26, 32]",
+        "between": [
+          "M5xD8x25_spacer_3",
+          "Hybrid_V2_Z_joint_a"
+        ],
+        "centre_mm": [
+          -3.99,
+          26.27,
+          32.42
+        ],
+        "normal": [
+          1.0,
+          0.0,
+          0.003
+        ],
+        "radius_mm": 11.99,
+        "nodes": [
+          224,
+          95
+        ]
+      },
+      {
+        "patch": "M5xD8x25_spacer_3|Hybrid_V2_Z_joint_a@[4, 26, 34]",
+        "between": [
+          "M5xD8x25_spacer_3",
+          "Hybrid_V2_Z_joint_a"
+        ],
+        "centre_mm": [
+          3.99,
+          26.32,
+          33.91
+        ],
+        "normal": [
+          -1.0,
+          -0.0,
+          -0.0
+        ],
+        "radius_mm": 7.23,
+        "nodes": [
+          132,
+          56
+        ]
+      },
+      {
+        "patch": "M5xD8x25_spacer_3|Hybrid_V2_Z_joint_a@[4, 26, 24]",
+        "between": [
+          "M5xD8x25_spacer_3",
+          "Hybrid_V2_Z_joint_a"
+        ],
+        "centre_mm": [
+          3.99,
+          26.23,
+          23.58
+        ],
+        "normal": [
+          -1.0,
+          -0.0,
+          -0.0
+        ],
+        "radius_mm": 3.03,
+        "nodes": [
+          49,
+          21
+        ]
+      },
+      {
+        "patch": "M5xD8x25_spacer_3|Hybrid_V2_Z_joint_a@[4, 26, 41]",
+        "between": [
+          "M5xD8x25_spacer_3",
+          "Hybrid_V2_Z_joint_a"
+        ],
+        "centre_mm": [
+          3.98,
+          26.01,
+          40.79
+        ],
+        "normal": [
+          -1.0,
+          -0.0,
+          -0.0
+        ],
+        "radius_mm": 2.23,
+        "nodes": [
+          26,
+          10
+        ]
+      },
+      {
+        "patch": "M5xD8x25_spacer_4|Hybrid_V2_Z_joint_a@[3, 39, 32]",
+        "between": [
+          "M5xD8x25_spacer_4",
+          "Hybrid_V2_Z_joint_a"
+        ],
+        "centre_mm": [
+          2.83,
+          38.98,
+          32.09
+        ],
+        "normal": [
+          -0.707,
+          0.707,
+          0.0
+        ],
+        "radius_mm": 12.51,
+        "nodes": [
+          231,
+          62
+        ]
+      },
+      {
+        "patch": "M5xD8x25_spacer_4|Hybrid_V2_Z_joint_a@[3, 45, 32]",
+        "between": [
+          "M5xD8x25_spacer_4",
+          "Hybrid_V2_Z_joint_a"
+        ],
+        "centre_mm": [
+          2.81,
+          44.53,
+          32.05
+        ],
+        "normal": [
+          -0.707,
+          -0.707,
+          0.002
+        ],
+        "radius_mm": 12.57,
+        "nodes": [
+          231,
+          60
+        ]
+      },
+      {
+        "patch": "M5xD8x25_spacer_4|Hybrid_V2_Z_joint_a@[-3, 39, 32]",
+        "between": [
+          "M5xD8x25_spacer_4",
+          "Hybrid_V2_Z_joint_a"
+        ],
+        "centre_mm": [
+          -2.79,
+          38.95,
+          31.91
+        ],
+        "normal": [
+          0.707,
+          0.707,
+          -0.0
+        ],
+        "radius_mm": 12.47,
+        "nodes": [
+          231,
+          62
+        ]
+      },
+      {
+        "patch": "M5xD8x25_spacer_4|Hybrid_V2_Z_joint_a@[-3, 45, 32]",
+        "between": [
+          "M5xD8x25_spacer_4",
+          "Hybrid_V2_Z_joint_a"
+        ],
+        "centre_mm": [
+          -2.78,
+          44.57,
+          31.59
+        ],
+        "normal": [
+          0.707,
+          -0.707,
+          -0.0
+        ],
+        "radius_mm": 12.71,
+        "nodes": [
+          231,
+          60
+        ]
+      },
+      {
+        "patch": "M5xD8x25_spacer_4|Hybrid_V2_Z_joint_a@[-4, 42, 32]",
+        "between": [
+          "M5xD8x25_spacer_4",
+          "Hybrid_V2_Z_joint_a"
+        ],
+        "centre_mm": [
+          -3.99,
+          41.75,
+          32.04
+        ],
+        "normal": [
+          1.0,
+          -0.0,
+          -0.006
+        ],
+        "radius_mm": 12.17,
+        "nodes": [
+          227,
+          116
+        ]
+      },
+      {
+        "patch": "M5xD8x25_spacer_4|Hybrid_V2_Z_joint_a@[4, 42, 32]",
+        "between": [
+          "M5xD8x25_spacer_4",
+          "Hybrid_V2_Z_joint_a"
+        ],
+        "centre_mm": [
+          3.99,
+          41.73,
+          31.76
+        ],
+        "normal": [
+          -1.0,
+          -0.0,
+          -0.0
+        ],
+        "radius_mm": 11.6,
+        "nodes": [
+          215,
+          108
+        ]
+      }
+    ],
+    "inputs": {
+      "mesh_size_mm": 2.0,
+      "m3_torque_nm": 0.6,
+      "m3_preload_n": 1000.0,
+      "printed_roughness_um": 15.0,
+      "metal_roughness_um": 1.6,
+      "rough_contact_gamma": 0.4,
+      "body_roughness_rms_um": 2.0,
+      "rigid_seat_k_n_per_mm": 10000000.0
+    },
+    "mates": {
+      "port0": "MGN9H Z-rail carriages (steel)",
+      "port1": "gantry corner under the joint (rigid)",
+      "treatment": "rigid bodies; see cad_recipes/_gantry_kit_explicit.py for what that covers and leaves out"
+    },
+    "notes": "gantry corner under the joint: z -20.0..20.0 mm; carriage face y 12.0",
+    "notes_variant": [
+      "gantry corner under the joint: z -20.0..20.0 mm; carriage face y 12.0"
+    ]
+  }
+}
