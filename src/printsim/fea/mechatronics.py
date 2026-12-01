@@ -439,7 +439,13 @@ def stepper_em_damping_at_rpm(
     """
     rpm_f = max(float(rpm), 0.0)
     omega_m = rpm_f * (2.0 * math.pi / 60.0)
-    k_th = float(k_theta) if k_theta is not None else stepper.torsional_stiffness_nm_per_rad(rpm=rpm_f)
+    # Default spring kept as before (p * T_hold * eta_V) so the damping model is unchanged by the
+    # move of the stiffness law to the resonance-test condition.
+    k_th = (
+        float(k_theta)
+        if k_theta is not None
+        else stepper.pole_pairs * stepper.effective_holding_torque_nm * stepper.dynamic_voltage_efficiency(rpm=rpm_f)
+    )
     j_m = stepper.rotor_inertia_kg_m2
     r_ohm = max(float(stepper.phase_resistance_ohm), 0.05)
     l_h = max(float(stepper.inductance_mh) * 1e-3, 1e-5)
@@ -481,15 +487,22 @@ def _stepper_em_params(
     belt = spec.gantry.belt
     r_p = belt.pitch_radius_m
 
-    # Nominal mid-band operating speed (~35% peak speed, matches kinematics/solvers.py)
+    # Electromagnetic spring at the resonance-test condition, as in kinematics/solvers.py.
+    from printsim.kinematics.solvers import resonance_test_motor_rpm
+
+    k_theta = stepper.torsional_stiffness_nm_per_rad(rpm=resonance_test_motor_rpm(spec, r_p))
+    k_em_stepper = k_theta / (r_p**2)
+
+    # Damping operating speed (~35 % of peak speed) is unchanged here; the damping model is
+    # owned separately and still evaluates the Acarnley/Leenhouts terms at this speed.
     motor_lin_v = (spec.kinematics.max_velocity_mm_s * 1e-3) * (
         1.4142 if spec.architecture == "corexy" else 1.0
     )
     max_rpm = (motor_lin_v / (2.0 * math.pi * r_p)) * 60.0
     rpm_op = max(120.0, 0.35 * max_rpm)
-
-    k_theta = stepper.torsional_stiffness_nm_per_rad(rpm=rpm_op)
-    k_em_stepper = k_theta / (r_p**2)
+    # Mid-band damping keeps its own operating point and spring (p * T_hold * eta_V at rpm_op),
+    # bit-identical to before this change; only the stiffness above moved to the test condition.
+    k_theta_mid = stepper.pole_pairs * stepper.effective_holding_torque_nm * stepper.dynamic_voltage_efficiency(rpm_op)
 
     if drive_cfg.drive_type == "foc_servo":
         # Cascade gains sized the way the TMC4671 auto-tune sizes them: velocity P = omega_v times
@@ -521,11 +534,11 @@ def _stepper_em_params(
 
     # Open-loop stepper: Acarnley (2002) & Leenhouts (1991) speed-dependent electrical damping
     j_m = stepper.rotor_inertia_kg_m2
-    b_rot_raw, zeta_raw, _ = stepper_em_damping_at_rpm(stepper, rpm=rpm_op, k_theta=k_theta)
+    b_rot_raw, zeta_raw, _ = stepper_em_damping_at_rpm(stepper, rpm=rpm_op, k_theta=k_theta_mid)
     midband_risk = bool(zeta_raw < 0.015)
 
     # Enforce tiny positive LTI floor so linearized state-space stays numerically bounded in time domain
-    b_rot_floor = 2.0 * 0.005 * math.sqrt(max(k_theta * j_m, 1e-12))
+    b_rot_floor = 2.0 * 0.005 * math.sqrt(max(k_theta_mid * j_m, 1e-12))
     b_rot_eff = max(b_rot_raw, b_rot_floor)
     b_em = b_rot_eff / (r_p**2)
     return k_em_stepper, b_em, midband_risk

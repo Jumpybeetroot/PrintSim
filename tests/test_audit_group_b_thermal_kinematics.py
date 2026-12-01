@@ -107,9 +107,13 @@ def test_b03_delta_perimeter_torque_rpm_gravity_and_stiffness_j_norm() -> None:
     h0 = math.sqrt(l_arm_m**2 - r_del_m**2)
     assert j_norm == pytest.approx(1.5 * (r_del_m / h0) ** 2, rel=1e-9)
 
-    center_rpm = (v_max_m_s * (r_del_m / h0) / (2.0 * math.pi * r_p)) * 60.0
-    rpm_op = max(120.0, 0.35 * center_rpm)
-    k_mot_expected = j_norm * spec.kinematics.xy_stepper.torsional_stiffness_nm_per_rad(rpm=rpm_op) / (r_p**2)
+    # Re-pointed (2026-11-29): motor spring at the resonance-test carriage speed (Klipper
+    # accel_per_hz / 4 times the centre Jacobian ratio R / h0), not 35 % of max speed.
+    from printsim.kinematics.solvers import resonance_test_peak_speed_mm_s
+
+    test_rpm = (resonance_test_peak_speed_mm_s() * 1e-3 * (r_del_m / h0) / (2.0 * math.pi * r_p)) * 60.0
+    assert details["motor_test_rpm"] == pytest.approx(test_rpm, rel=1e-9)
+    k_mot_expected = j_norm * spec.kinematics.xy_stepper.torsional_stiffness_nm_per_rad(rpm=test_rpm) / (r_p**2)
     assert details["k_motor_axis_n_m"] == pytest.approx(k_mot_expected, rel=1e-4)
 
     # Larger delta radius raises (R/h0)^2 -> higher XY Jacobian stiffness

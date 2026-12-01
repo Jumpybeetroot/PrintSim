@@ -445,6 +445,68 @@ def _compute_motor_max_velocity_mm_s(
     return lo * 1000.0
 
 
+
+
+def measured_gantry_kit_for_spec(spec) -> str | None:
+    """Kit whose measured idler/drive geometry describes this spec, or ``None``.
+
+    The kit's CAD stacks apply only while the spec keeps the kit's geometry-defining settings
+    (belt routing, drive mode, double-shear pulleys); a modified build, or a kit guessed from
+    the bracket material alone, falls back to the assumed lumped model.
+    """
+    from printsim.kinematics.idler_shafts import KIT_STACK_MAP
+
+    if spec.architecture != "corexy":
+        return None
+    kit = spec.gantry.effective_hardware_kit(spec.architecture)
+    if kit not in KIT_STACK_MAP:
+        return None
+    # "auto" names real hardware only when inferred from the Monolith short-path routing, which
+    # only that gantry uses; an inference from bracket material alone is not a kit.
+    if spec.gantry.hardware_kit == "auto" and spec.gantry.belt_routing != "monolith_short":
+        return None
+    from printsim.schema.printer import GANTRY_HARDWARE_KIT_CATALOG
+
+    settings = (GANTRY_HARDWARE_KIT_CATALOG.get(kit) or {}).get("kit_settings") or {}
+    g = spec.gantry
+    if settings.get("belt_routing") not in (None, g.belt_routing):
+        return None
+    if settings.get("drive_mode") not in (None, g.drive_mode):
+        return None
+    if settings.get("double_shear_pulleys") not in (None, bool(g.double_shear_pulleys)):
+        return None
+    return kit
+
+def resonance_test_peak_speed_mm_s(accel_per_hz_mm_s2: float | None = None) -> float:
+    """Peak toolhead speed of Klipper's resonance test (mm/s): ``accel_per_hz / 4``.
+
+    ``klippy/extras/resonance_tester.py`` (Klipper; same code in Kalico) builds each test period
+    from segments of ``t_seg = 0.25 / f`` at acceleration ``+/- accel_per_hz * f``, so the
+    velocity is a triangle wave of peak ``accel_per_hz * f * t_seg = accel_per_hz / 4``, the same
+    at every frequency, reversing through zero twice per period. With the default
+    ``accel_per_hz = 75`` that is 18.75 mm/s.
+    """
+    from printsim.fea.belt_nonlinear import KLIPPER_DEFAULT_ACCEL_PER_HZ_MM_S2
+
+    a = KLIPPER_DEFAULT_ACCEL_PER_HZ_MM_S2 if accel_per_hz_mm_s2 is None else float(accel_per_hz_mm_s2)
+    return max(a, 0.0) / 4.0
+
+
+def resonance_test_motor_rpm(spec, pulley_radius_m: float, test_speed_mm_s: float | None = None) -> float:
+    """Motor speed (rpm) during a single-axis resonance test at ``test_speed_mm_s``.
+
+    CoreXY X or Y moves turn each motor at the toolhead speed (``A = X + Y``, ``B = X - Y``);
+    Cartesian drives are direct; a delta's carriages move at the centre Jacobian ratio.
+    """
+    v = resonance_test_peak_speed_mm_s() if test_speed_mm_s is None else max(float(test_speed_mm_s), 0.0)
+    if spec.architecture == "delta":
+        j_xy_center = _delta_jacobian(spec, 0.0, 0.0)[:, :2]
+        scale = max(float(np.max(np.linalg.norm(j_xy_center, axis=1))), 1e-6)
+    else:
+        scale = 1.0
+    return (v * 1e-3 * scale) / (2.0 * math.pi * max(float(pulley_radius_m), 1e-6)) * 60.0
+
+
 def compute_bracket_stiffness_n_per_m(assembly: AssemblyModel) -> float:
     """Gantry bracket / motor-mount stiffness alone (N/m), scaled by E(T): the lumped bracket term.
 
@@ -537,8 +599,95 @@ def compute_per_idler_stiffness_n_m(
     wrap_angle_deg: float = 90.0,
     thermal_clearance_um: float = 0.0,
     axial_preload_active: bool = False,
+    *,
+    kit_id: str | None = None,
+    role: str = "",
+    station: str = "",
+    belt_plane: str = "",
+    radial_play_um: float = 0.0,
+    bracket_poisson: float = 0.33,
+    motor_shaft_diameter_mm: float = 5.0,
 ) -> dict[str, float]:
-    """Compute exact per-idler Euler-Bernoulli shaft/bolt bending + root + Harris Hertzian bearing stiffness.
+    """Radial stiffness of one idler or drive shaft at its belt line (N/m).
+
+    When the gantry kit's geometry was measured from its STEP files (``kit_id`` with a
+    ``role`` / ``station`` / ``belt_plane`` from the 3D belt graph), the shaft, shoulder bolt or
+    standoff is solved as an Euler-Bernoulli beam on its real supports (bracket bores as a
+    Vesic elastic foundation, screwed ends, seated ball bearings) with the belt-wrap resultant
+    ``2 T sin(wrap / 2)`` applied at the belt plane (:mod:`printsim.kinematics.idler_shafts`).
+    Bearings follow the Palmgren contact law with the Harris load distribution, including the
+    internal radial clearance (``radial_play_um``, ISO 5753 diametral) and any thermal
+    housing-fit clearance. Kits/roles without measured geometry fall back to the assumed
+    legacy lumped model (:func:`_legacy_lumped_idler_stiffness_n_m`).
+    """
+    from printsim.kinematics.idler_shafts import cached_stack_breakdown, lookup_stack
+
+    # Measured stacks hold 5 mm shafts (NEMA 17 output shafts, M5 / 5 mm idler hardware); any
+    # other shaft size is not described by them.
+    shaft_d = float(motor_shaft_diameter_mm) if role == "drive" else float(belt.idler_shaft_diameter_mm)
+    found = (
+        lookup_stack(kit_id, role, station, belt_plane)
+        if kit_id is not None and belt_plane in ("A", "B") and abs(shaft_d - 5.0) < 0.05
+        else None
+    )
+    if found is None:
+        res = _legacy_lumped_idler_stiffness_n_m(
+            belt,
+            shaft_architecture,
+            bracket_e_pa,
+            z_overhang_extra_m=z_overhang_extra_m,
+            wrap_angle_deg=wrap_angle_deg,
+            thermal_clearance_um=thermal_clearance_um,
+            axial_preload_active=axial_preload_active,
+        )
+        res["geometry_source"] = "assumed_lumped"
+        return res
+
+    stack, key = found
+    wrap_rad = math.radians(max(float(wrap_angle_deg), 10.0))
+    f_pulley = max(2.0 * float(belt.pretension_n) * math.sin(0.5 * wrap_rad), 0.5)
+    preloaded = bool(axial_preload_active and stack.disc_spring_preload)
+    # Axial disc-spring preload takes up the internal clearance; the remaining stiffening of a
+    # preloaded deep-groove bearing needs the spring force, which no kit document gives, so the
+    # legacy x1.8 factor is kept for it (assumed).
+    clearance_um = 0.0 if preloaded else 0.5 * max(float(radial_play_um), 0.0) + max(
+        float(thermal_clearance_um), 0.0
+    )
+    brk = cached_stack_breakdown(
+        stack,
+        key,
+        f_pulley,
+        max(float(bracket_e_pa), 1.0e8),
+        float(bracket_poisson),
+        clearance_um,
+        1.8 if preloaded else 1.0,
+    )
+    return {
+        "k_shaft_n_m": brk["k_shaft_n_m"],
+        "k_bearing_n_m": brk["k_bearing_n_m"],
+        "k_idler_n_m": brk["k_idler_n_m"],
+        # Shaft-and-support deflection only (bearings excluded), as in the lumped model.
+        "shaft_deflection_um": f_pulley / max(brk["k_shaft_n_m"], 1.0) * 1e6,
+        "f_pulley_n": f_pulley,
+        "geometry_source": stack.stack_id,
+    }
+
+
+def _legacy_lumped_idler_stiffness_n_m(
+    belt: BeltSpec,
+    shaft_architecture: str,
+    bracket_e_pa: float,
+    z_overhang_extra_m: float = 0.0,
+    wrap_angle_deg: float = 90.0,
+    thermal_clearance_um: float = 0.0,
+    axial_preload_active: bool = False,
+) -> dict[str, float]:
+    """ASSUMED legacy lumped idler model, kept only for kits/roles whose geometry was not read.
+
+    Its spans (``8 mm + 0.7 w``, ``9 mm + 0.5 w``, ``w + 5.5 mm``), root coefficients
+    (``18 / 12 / 1.2 x E d``), knockdowns (0.85, 0.88, ``0.94 d``), end restraint (0.65 / 0.35),
+    preload factor (1.8) and clearance factor (0.08 per um) have no source. Measured kits use
+    :mod:`printsim.kinematics.idler_shafts` instead (see ``compute_per_idler_stiffness_n_m``).
 
     Distinguishes:
       - ``single_shear_bolt`` / ``motor_single_shear``: cantilevered shaft with explicit stacked
@@ -629,6 +778,11 @@ def compute_branch_idler_stiffness_n_m(
     thermal_clearance_um: float = 0.0,
     include_drive_pulley: bool = True,
     axial_preload_active: bool = False,
+    *,
+    kit_id: str | None = None,
+    radial_play_um: float = 0.0,
+    bracket_poisson: float = 0.33,
+    motor_shaft_diameter_mm: float = 5.0,
 ) -> dict[str, float]:
     """Combine per-idler and drive-pulley shaft compliances along a 3D CoreXY belt branch.
 
@@ -654,6 +808,13 @@ def compute_branch_idler_stiffness_n_m(
             wrap_angle_deg=wrap_deg,
             thermal_clearance_um=thermal_clearance_um,
             axial_preload_active=axial_preload_active,
+            kit_id=kit_id,
+            role=str(getattr(node, "role", "")),
+            station=str(getattr(node, "station", "")),
+            belt_plane=str(getattr(node, "belt_plane", "")),
+            radial_play_um=radial_play_um,
+            bracket_poisson=bracket_poisson,
+            motor_shaft_diameter_mm=motor_shaft_diameter_mm,
         )
         alpha = 2.0 * math.sin(0.5 * math.radians(wrap_deg))
         c_total += (alpha * alpha) / max(res["k_idler_n_m"], 1.0)
@@ -669,6 +830,13 @@ def compute_branch_idler_stiffness_n_m(
             wrap_angle_deg=float(drv.wrap_angle_deg),  # type: ignore[attr-defined]
             thermal_clearance_um=thermal_clearance_um,
             axial_preload_active=axial_preload_active,
+            kit_id=kit_id,
+            role=str(getattr(drv, "role", "")),
+            station=str(getattr(drv, "station", "")),
+            belt_plane=str(getattr(drv, "belt_plane", "")),
+            radial_play_um=radial_play_um,
+            bracket_poisson=bracket_poisson,
+            motor_shaft_diameter_mm=motor_shaft_diameter_mm,
         )
         c_total += 1.0 / max(res_drv["k_idler_n_m"], 1.0)
         max_defl_um = max(max_defl_um, res_drv["shaft_deflection_um"])
@@ -707,6 +875,7 @@ def compute_drive_stiffness_details_n_per_m(
     u_rel: float | None = None,
     v_rel: float | None = None,
     belt_override: BeltSpec | None = None,
+    test_speed_mm_s: float | None = None,
 ) -> dict[str, object]:
     """`_compute_drive_stiffness_details_n_per_m`, memoised inside a `drive_details_memo` block.
 
@@ -741,7 +910,9 @@ def _compute_drive_stiffness_details_n_per_m(
     stations when present, and per-idler Euler-Bernoulli bolt cantilever vs live-shaft
     compliance. ``belt_override`` evaluates the same drive with a different belt state (e.g.
     the A or B loop of a CoreXY with mismatched tension); ``u_rel`` / ``v_rel`` default to
-    the toolhead position the assembly was built at.
+    the toolhead position the assembly was built at. ``test_speed_mm_s`` is the peak toolhead
+    speed of the resonance test at which the motor's electromagnetic spring is evaluated
+    (default: Klipper's ``accel_per_hz / 4``).
     """
     from printsim.fea.components import (
         operating_belt,
@@ -849,6 +1020,12 @@ def _compute_drive_stiffness_details_n_per_m(
         ea_eff = 0.25 * (ea_a1 + ea_a2 + ea_b1 + ea_b2)
 
         axial_preload = spec.gantry.effective_idler_axial_preload == "disc_spring_m5"
+        idler_kw = {
+            "kit_id": measured_gantry_kit_for_spec(spec),
+            "motor_shaft_diameter_mm": float(kin.xy_stepper.shaft_diameter_mm),
+            "radial_play_um": float(bc_cfg["radial_play_um"]),
+            "bracket_poisson": float(bkt_mat.poisson_ratio),
+        }
         if spec.gantry.drive_mode == "awd":
             drive_branches = 4.0
             k_mesh_a1 = gerbert_tooth_mesh_stiffness_n_m(
@@ -864,16 +1041,20 @@ def _compute_drive_stiffness_details_n_per_m(
                 belt, ea_b2, t_ch, tooth_shear_override=belt_tooth_k
             )
             id_a1 = compute_branch_idler_stiffness_n_m(
-                br_a1, belt_graph_3d.pulleys, belt, e_bkt_eff, e_bkt_ch, cte_clearance_um, True, axial_preload
+                br_a1, belt_graph_3d.pulleys, belt, e_bkt_eff, e_bkt_ch, cte_clearance_um, True, axial_preload,
+                **idler_kw,
             )
             id_a2 = compute_branch_idler_stiffness_n_m(
-                br_a2, belt_graph_3d.pulleys, belt, e_bkt_eff, e_bkt_ch, cte_clearance_um, True, axial_preload
+                br_a2, belt_graph_3d.pulleys, belt, e_bkt_eff, e_bkt_ch, cte_clearance_um, True, axial_preload,
+                **idler_kw,
             )
             id_b1 = compute_branch_idler_stiffness_n_m(
-                br_b1, belt_graph_3d.pulleys, belt, e_bkt_eff, e_bkt_ch, cte_clearance_um, True, axial_preload
+                br_b1, belt_graph_3d.pulleys, belt, e_bkt_eff, e_bkt_ch, cte_clearance_um, True, axial_preload,
+                **idler_kw,
             )
             id_b2 = compute_branch_idler_stiffness_n_m(
-                br_b2, belt_graph_3d.pulleys, belt, e_bkt_eff, e_bkt_ch, cte_clearance_um, True, axial_preload
+                br_b2, belt_graph_3d.pulleys, belt, e_bkt_eff, e_bkt_ch, cte_clearance_um, True, axial_preload,
+                **idler_kw,
             )
             ki_a1 = id_a1["k_branch_idler_n_m"] * ov_idler_scale
             ki_a2 = id_a2["k_branch_idler_n_m"] * ov_idler_scale
@@ -907,26 +1088,32 @@ def _compute_drive_stiffness_details_n_per_m(
             # per-branch idler compliance is in series with each branch cord, while the shared motor
             # shaft + tooth mesh sit in series with the parallel sum of the two branches.
             id_a1 = compute_branch_idler_stiffness_n_m(
-                br_a1, belt_graph_3d.pulleys, belt, e_bkt_eff, e_bkt_ch, cte_clearance_um, False, axial_preload
+                br_a1, belt_graph_3d.pulleys, belt, e_bkt_eff, e_bkt_ch, cte_clearance_um, False, axial_preload,
+                **idler_kw,
             )
             id_a2 = compute_branch_idler_stiffness_n_m(
-                br_a2, belt_graph_3d.pulleys, belt, e_bkt_eff, e_bkt_ch, cte_clearance_um, False, axial_preload
+                br_a2, belt_graph_3d.pulleys, belt, e_bkt_eff, e_bkt_ch, cte_clearance_um, False, axial_preload,
+                **idler_kw,
             )
             id_b1 = compute_branch_idler_stiffness_n_m(
-                br_b1, belt_graph_3d.pulleys, belt, e_bkt_eff, e_bkt_ch, cte_clearance_um, False, axial_preload
+                br_b1, belt_graph_3d.pulleys, belt, e_bkt_eff, e_bkt_ch, cte_clearance_um, False, axial_preload,
+                **idler_kw,
             )
             id_b2 = compute_branch_idler_stiffness_n_m(
-                br_b2, belt_graph_3d.pulleys, belt, e_bkt_eff, e_bkt_ch, cte_clearance_um, False, axial_preload
+                br_b2, belt_graph_3d.pulleys, belt, e_bkt_eff, e_bkt_ch, cte_clearance_um, False, axial_preload,
+                **idler_kw,
             )
             drv_a = belt_graph_3d.pulleys[br_a1.drive_node_id]
             drv_b = belt_graph_3d.pulleys[br_b1.drive_node_id]
             res_drv_a = compute_per_idler_stiffness_n_m(
                 belt, drv_a.shaft_architecture, e_bkt_eff, drv_a.z_overhang_extra_m,
                 drv_a.wrap_angle_deg, cte_clearance_um, axial_preload,
+                role=drv_a.role, station=drv_a.station, belt_plane=drv_a.belt_plane, **idler_kw,
             )
             res_drv_b = compute_per_idler_stiffness_n_m(
                 belt, drv_b.shaft_architecture, e_bkt_eff, drv_b.z_overhang_extra_m,
                 drv_b.wrap_angle_deg, cte_clearance_um, axial_preload,
+                role=drv_b.role, station=drv_b.station, belt_plane=drv_b.belt_plane, **idler_kw,
             )
             ki_a1 = id_a1["k_branch_idler_n_m"] * ov_idler_scale
             ki_a2 = id_a2["k_branch_idler_n_m"] * ov_idler_scale
@@ -1047,19 +1234,15 @@ def _compute_drive_stiffness_details_n_per_m(
         branch_stiffnesses = (k_belt_subsystem,)
 
     r_p = belt.pitch_radius_m
-    if spec.architecture == "corexy":
-        vel_scale = 1.4142
-    elif spec.architecture == "delta":
-        # Drive stiffness is evaluated at bed center (where ADXL resonance testing occurs):
-        # center carriage-to-effector velocity ratio is R / h0 (not extreme perimeter 2.5x).
-        j_xy_center = _delta_jacobian(spec, 0.0, 0.0)[:, :2]
-        vel_scale = max(float(np.max(np.linalg.norm(j_xy_center, axis=1))), 1e-6)
-    else:
-        vel_scale = 1.0
-    motor_lin_v = (kin.max_velocity_mm_s * 1e-3) * vel_scale
-    max_rpm = (motor_lin_v / (2.0 * math.pi * r_p)) * 60.0
-    rpm_op = max(120.0, 0.35 * max_rpm)
-    k_theta = kin.xy_stepper.torsional_stiffness_nm_per_rad(rpm=rpm_op)
+    # Electromagnetic spring at the condition the shaper is measured in: Klipper's resonance
+    # test, where the motors hold position and reverse at low speed (see
+    # ``resonance_test_motor_rpm``). Below the driver's corner speed the chopper holds the set
+    # current, so k_theta = N_r * h(I_run) (Jones).
+    test_speed = (
+        resonance_test_peak_speed_mm_s() if test_speed_mm_s is None else max(float(test_speed_mm_s), 0.0)
+    )
+    rpm_test = resonance_test_motor_rpm(spec, r_p, test_speed)
+    k_theta = kin.xy_stepper.torsional_stiffness_nm_per_rad(rpm=rpm_test)
     k_motor_single = k_theta / (r_p**2)
 
     if spec.architecture == "corexy":
@@ -1103,6 +1286,9 @@ def _compute_drive_stiffness_details_n_per_m(
         "k_structure_source": k_struct["source"],
         "k_structure_detail": k_struct,
         "k_drive_n_m": k_drive,
+        "k_theta_nm_per_rad": k_theta,
+        "motor_test_speed_mm_s": test_speed,
+        "motor_test_rpm": rpm_test,
         "idler_info": idler_info,
         "bracket_retention_pct": bracket_retention_pct,
         "k_A_n_m": k_a_loop,
