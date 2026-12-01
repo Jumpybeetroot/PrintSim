@@ -472,6 +472,234 @@ export type InputShaperType =
 
 /** Whose SHAPER_CALIBRATE automatic shaper pick is reproduced (`kinematics.shaper_firmware`). */
 export type ShaperFirmwareType = "klipper" | "klipper_legacy" | "kalico";
+export type BeltFreqBedSpreadSource = "fixed" | "workspace" | "larger";
+export type FocFeedforwardSource = "internal" | "host_table";
+
+/** One flag on a usable-acceleration figure (second-mode share, FOC feedforward, motor limit). */
+export interface KalicoUsableAccelFlag {
+  id: "second_mode_share" | "foc_internal_ff" | "foc_host_table" | "motor_accel_limit" | "belt_slack" | string;
+  text: string;
+  freq_hz?: number;
+  label?: string;
+  share?: number;
+  position?: string;
+}
+
+export type KalicoUsableAccelLimit = "rounding" | "ringing" | "anchor" | "drive";
+export type KalicoExpectedSetBy = "whole_chain" | "fine_detail" | "drive";
+
+/** Fine-detail figure: interpolated from Kalico's tables, or Kalico's path check run on this machine. */
+export interface KalicoFineDetail {
+  gain: number;
+  method: "interpolated" | "path_check";
+  /** Inputs held at the nearest table entry (interpolated only). */
+  held: string[];
+  note: string;
+  corner_gain?: number | null;
+  worst_path?: string | null;
+  holds?: Record<string, number> | null;
+  speed_mm_s?: number;
+}
+
+/** Corner, whole-chain, fine-detail and expected figures of one kernel choice. */
+export interface KalicoUsableAccelFigures {
+  usable_accel_predicted_mm_s2: number;
+  gain_predicted: number;
+  usable_accel_whole_chain_mm_s2: number;
+  gain_whole_chain: number;
+  usable_accel_fine_detail_mm_s2: number;
+  gain_fine_detail: number;
+  usable_accel_expected_mm_s2: number;
+  gain_expected: number;
+  expected_set_by: KalicoExpectedSetBy;
+  best_window_belt_periods: number | null;
+  limiting_factor: KalicoUsableAccelLimit;
+  fine_detail: KalicoFineDetail;
+}
+
+export type KalicoUsableAccelNoMap = KalicoUsableAccelFigures;
+
+/** Kalico's two-mode share of a second mode at the nozzle, at one bed position. */
+export interface SecondModeNozzle {
+  verification: string;
+  axis_freq_hz: number;
+  axis_damping_ratio: number;
+  found: boolean;
+  freq_hz: number | null;
+  freq_ratio?: number;
+  label: string | null;
+  source?: string;
+  damping_ratio?: number;
+  /** Share of the nozzle's motion through the second mode (signed; negative = other side of the rocking axis). */
+  share: number;
+  share_of_mode?: number;
+  read_from?: "peak_heights" | "mode";
+  separate_peak?: boolean;
+  shoulder_share?: number | null;
+  /** Second peak height as % of the main one, accelerometer at nozzle height. */
+  peak_height_pct?: {
+    divided: number | null;
+    divided_freq_hz: number | null;
+    not_divided: number | null;
+    not_divided_freq_hz: number | null;
+  };
+  dip_hz?: number | null;
+  strongest?: { freq_hz: number; freq_ratio: number; damping_ratio: number; label: string; share: number } | null;
+  fe_modes_up_to_hz?: number;
+  searched_to_hz?: number;
+  covers_window?: boolean;
+}
+
+/** Axis-frequency shift of a belt tensioned cold (22 C) and run hot. */
+export interface BeltHeatCheck {
+  verification: string;
+  set_temp_c: number;
+  cold_tension_n: number;
+  belt_compliance_share_pct: number;
+  rows: Array<{
+    temp_c: number;
+    model: { tension_n: number; tension_ratio: number; freq_shift_pct: number };
+    pluck_reference: { tension_n: number; tension_ratio: number; freq_shift_pct: number };
+  }>;
+  low_tension: Array<{ tension_ratio: number; tension_n: number; freq_shift_pct: number | null }>;
+  freq_per_tension_exponent: number | null;
+  map_residual_pct: number;
+  cold_map_within_residual_hot: { model: boolean; pluck_reference: boolean };
+  worst_shift_pct: number;
+  note: string;
+}
+
+/** Another mode the toolhead sees when an axis rings, relative to the axis mode. */
+export interface AxisModeRow {
+  freq_hz: number;
+  freq_ratio?: number;
+  label: string;
+  source: "structure" | "drive" | "belt_mismatch" | "gantry_belts" | string;
+  /** Peak toolhead acceleration in the axis direction, as a fraction of the axis mode's. */
+  toolhead_share: number;
+  nozzle_share: number;
+}
+
+export interface AxisModesAtPosition {
+  axis_freq_hz: number;
+  modes: AxisModeRow[];
+  racking: {
+    freq_hz: number;
+    freq_ratio: number;
+    toolhead_share: number;
+    within_50pct: boolean;
+    toolhead_offset_mm: number;
+  } | null;
+  verdict: { passes: boolean; worst_mode: AxisModeRow | null; rule: string };
+  second_mode_nozzle?: SecondModeNozzle;
+}
+
+/** Modes by bed position and CoreXY gantry racking (simulated, not hardware-verified). */
+export interface AxisModesByPosition {
+  verification: string;
+  positions: Array<{
+    position: "centre" | "x_left" | "x_right" | string;
+    u_rel: number;
+    v_rel: number;
+    x: AxisModesAtPosition | null;
+    y: AxisModesAtPosition | null;
+  }>;
+  racking_grid: Record<"x" | "y", Array<{
+    u_rel: number;
+    v_rel: number;
+    axis_freq_hz: number | null;
+    racking_freq_hz: number | null;
+    racking_freq_ratio: number;
+    racking_toolhead_share: number;
+  }>>;
+  racking_notes: Record<"x" | "y", string>;
+  belt_ab_stiffness_scale: [number, number];
+}
+
+/** Usable acceleration of Kalico's belt-stretch compensation on one axis (simulated, not hardware-verified). */
+export interface KalicoUsableAccelAxis extends KalicoUsableAccelFigures {
+  axis: "X" | "Y";
+  verification: string;
+  belt_freq_hz: number;
+  damping_ratio: number;
+  stock_shaper: string;
+  stock_max_accel_mm_s2: number;
+  anchor: {
+    kernel: string;
+    kernel_freq_hz: number;
+    accel_mm_s2: number;
+    ring_allowance_um: number;
+  };
+  bed_spread_pct: number;
+  bed_spread_source: BeltFreqBedSpreadSource;
+  workspace_spread_pct: number | null;
+  belt_freq_map: boolean;
+  map_residual_spread_pct: number | null;
+  freq_error_pct: number;
+  large_deflection_shift_pct: number | null;
+  window_mode: "auto" | "fixed";
+  motor_accel_factor: number;
+  no_map: KalicoUsableAccelNoMap;
+  /** The same figures at Kalico's ±12.3% bed spread. */
+  kalico_default_spread: KalicoUsableAccelFigures & {
+    bed_spread_pct: number;
+    freq_error_pct: number;
+    large_deflection_shift_pct: number | null;
+    motor_accel_factor: number;
+    no_map: KalicoUsableAccelNoMap;
+  };
+  /** Belt frequency shift between the resonance test and a move at the usable acceleration. */
+  large_deflection: {
+    shift_pct: number;
+    pretension_n: number;
+    test_accel_mm_s2: number;
+    test_tension_swing_n: number;
+    accel_mm_s2: number;
+    tension_swing_n: number;
+    belt_compliance_share_pct: number;
+    branch_goes_slack: boolean;
+  } | null;
+  second_mode: {
+    passes: boolean;
+    failing_positions: string[];
+    worst_mode: (AxisModeRow & { position?: string }) | null;
+    by_position: Record<string, { passes: boolean; worst_mode: AxisModeRow | null }>;
+    rule: string;
+  };
+  /** The second mode that sets the fine-detail figure (largest share over the bed positions). */
+  second_mode_fine_detail: {
+    freq_hz: number;
+    freq_ratio: number;
+    share: number;
+    damping_ratio: number;
+    label: string;
+    basis: "nearest" | "strongest";
+    position: string;
+  } | null;
+  single_mode_drive_follows: {
+    usable_accel_predicted_mm_s2: number;
+    usable_accel_whole_chain_mm_s2: number;
+    gain_predicted: number;
+    gain_whole_chain: number;
+    best_window_belt_periods: number | null;
+    limiting_factor: KalicoUsableAccelLimit;
+    motor_accel_factor: number;
+  };
+  belt_heat?: BeltHeatCheck | null;
+  flags: KalicoUsableAccelFlag[];
+}
+
+export interface KalicoUsableAccelReport {
+  verification: string;
+  note: string;
+  inputs: Record<string, unknown>;
+  drive_follows_command: boolean;
+  whole_chain_gain_share: number;
+  basis?: string;
+  fine_detail_method?: "interpolated" | "path_check";
+  x: KalicoUsableAccelAxis | null;
+  y: KalicoUsableAccelAxis | null;
+}
 
 export type AwdSyncMode = "none" | "torque_mirror" | "position_equalizer";
 
@@ -1202,6 +1430,17 @@ export interface PrinterSpecData {
     pin_rotor_ff?: boolean;
     toolhead_imu_active_damping?: boolean;
     mode_space_torque_ff?: boolean;
+    /** Kalico [belt_frequency_map] present (belt-stretch compensation inputs). */
+    belt_freq_map?: boolean;
+    /** Belt-frequency error the map leaves (± %). */
+    belt_freq_map_residual_spread_pct?: number;
+    belt_freq_bed_spread?: BeltFreqBedSpreadSource;
+    /** Fixed belt-frequency spread of an unmapped bed (± %). */
+    belt_freq_bed_spread_pct?: number;
+    /** smooth_flatness window in belt periods (0.30–1.50), or "auto". */
+    smoother_window_belt_periods?: number | "auto";
+    foc_ff_source?: FocFeedforwardSource;
+    smoother_max_motor_accel_factor?: number;
     delta_arm_length_mm: number;
     delta_radius_mm: number;
     xy_stepper: {
@@ -2223,6 +2462,165 @@ export interface GeometryData {
   panel_mesh_n?: number;
   shell_panels?: ShellPanelGeometryData[];
   mass_summary: GeometryMassSummaryData;
+  /** Exact CoreXY belt path in the machine frame (null for other architectures). */
+  belt_paths?: BeltPathsData | null;
+}
+
+// ---------------------------------------------------------------------------
+// CoreXY belt paths (`belt_paths_to_dict`, src/printsim/geometry/belt_path.py)
+// ---------------------------------------------------------------------------
+
+export interface BeltPathPulleyData {
+  id: string;
+  role: string;
+  station: string;
+  /** What the pulley rides on: the frame, the gantry (moves in Y) or the toolhead (moves in X and Y). */
+  body: "fixed" | "gantry" | "toolhead";
+  center_mm: [number, number];
+  radius_mm: number;
+  /** +1 counter-clockwise, -1 clockwise, 0 clamp */
+  winding: number;
+  belt_contact: string;
+}
+
+export interface BeltPathSpanData {
+  branch_id: string;
+  start_mm: [number, number];
+  end_mm: [number, number];
+  length_mm: number;
+}
+
+export interface BeltPathArcData {
+  pulley_id: string;
+  center_mm: [number, number];
+  radius_mm: number;
+  start_rad: number;
+  /** Signed sweep; the sign is the pulley's winding. */
+  sweep_rad: number;
+}
+
+export interface BeltPathChainData {
+  /** "A" | "B" for 2WD loops, "A1".."B2" for AWD branches */
+  chain_id: string;
+  belt_plane: string;
+  z_mm: number;
+  terminal_drive: boolean;
+  pulleys: BeltPathPulleyData[];
+  spans: BeltPathSpanData[];
+  arcs: BeltPathArcData[];
+  path_length_mm: number;
+}
+
+export interface BeltPathsData {
+  routing: string;
+  drive_mode: string;
+  ref_toolhead_xy_mm: [number, number];
+  chains: BeltPathChainData[];
+}
+
+// ---------------------------------------------------------------------------
+// Time-domain belt drive simulation (`POST /api/belt-sim`, src/printsim/fea/belt_drive_sim.py)
+// ---------------------------------------------------------------------------
+
+export type BeltSimScenario = "corner" | "line" | "shaker" | "gcode";
+
+export interface BeltSimSpanSummary {
+  label: string;
+  chain: string;
+  branch: string;
+  length_mm: number;
+  tension_min_n: number;
+  tension_max_n: number;
+  tension_mean_n: number;
+  slack_pct: number;
+  flap_shapes: number;
+  flap_peak_um: number;
+  flap_main_freq_hz: number | null;
+  flap_f1_at_rest_hz: number | null;
+}
+
+export interface BeltSimRunSummary {
+  mode: "full" | "lumped";
+  nozzle_error_peak_um: number;
+  nozzle_error_peak_during_move_um: number;
+  ringing_peak_after_move_um: number;
+  ringing_rms_after_move_um: number;
+  min_span_tension_n: number;
+  max_span_tension_n: number;
+  any_slack: boolean;
+  spans: BeltSimSpanSummary[];
+}
+
+export interface BeltSimResponse {
+  scenario: BeltSimScenario;
+  trajectory: {
+    label: string;
+    duration_ms: number;
+    move_end_ms: number;
+    speed_mm_s?: number;
+    accel_mm_s2?: number;
+    leg_mm?: number;
+    [key: string]: string | number | boolean | null | undefined;
+  };
+  belt: {
+    pretension_n: number;
+    linear_mass_g_m: number;
+    ea_at_pretension_n: number;
+    bending_stiffness_nm2: number;
+    damping_ratio: number;
+  };
+  motor: { stiffness_nm_rad: number; damping_nms_rad: number };
+  layout: BeltPathsData;
+  loop_length_across_bed_mm: Record<string, { min_mm: number; max_mm: number; spread_mm: number }>;
+  /** Model spans in model order (S of them); `frames` and `full_series` index spans in this order. */
+  spans: Array<{
+    label: string;
+    chain: string;
+    branch: string;
+    length_mm: number;
+    z_mm: number;
+    flap_shapes: number;
+  }>;
+  full: BeltSimRunSummary;
+  lumped?: BeltSimRunSummary;
+  comparison?: { nozzle_error_peak_delta_um: number; ringing_rms_delta_um: number };
+  full_series?: {
+    t_ms: number[];
+    cmd_xy_mm: [number, number][];
+    xy_mm: [number, number][];
+    error_xy_um: [number, number][];
+    /** [S][n] */
+    tension_n: number[][];
+    /** [S][n] */
+    flap_mid_um: number[][];
+  };
+  lumped_series?: { t_ms: number[]; error_xy_um: [number, number][] };
+  frames?: {
+    t_ms: number[];
+    /** Toolhead offset from the layout's reference position (mm); the gantry moves by the Y part only. */
+    offset_mm: [number, number][];
+    /** [F][S][2] */
+    span_start_mm: [number, number][][];
+    /** [F][S][2] */
+    span_end_mm: [number, number][][];
+    /** [F][S][K] flap shape amplitudes (µm) */
+    modes_um: number[][][];
+    /** [F][S] */
+    tension_n: number[][];
+  };
+  runtime_s: { full: number; lumped?: number };
+  dt_us: number;
+}
+
+/** UI scenario choices (the slow shaker and G-code scenarios are CLI/API only). */
+export type BeltSimScenarioChoice = "corner" | "line_x" | "line_y";
+
+/** A belt simulation result as the Studio keeps it: the response plus what it was run for. */
+export interface BeltSimRun {
+  result: BeltSimResponse;
+  scenarioChoice: BeltSimScenarioChoice;
+  /** JSON of the spec it was run on, to tell when the design has changed since. */
+  specKey: string;
 }
 
 export interface SuperelementStaticMetrics {
@@ -2734,6 +3132,10 @@ export interface SimulationResponse {
   pressure_advance?: PressureAdvanceReport;
   effective_model_params?: EffectiveModelParamsData;
   model_confidence?: ModelConfidenceReport;
+  /** Kalico belt-stretch compensation per axis; null without the advanced analysis. */
+  kalico_usable_accel?: KalicoUsableAccelReport | null;
+  /** Other modes by bed position and gantry racking; null without the advanced analysis. */
+  axis_modes_by_position?: AxisModesByPosition | null;
 }
 
 export interface PressureAdvanceCurvePoint {

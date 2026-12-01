@@ -24,6 +24,7 @@ from printsim.fea.adxl_calibration import (
 )
 from printsim.fea.bracket_designer import design_and_evaluate_bracket
 from printsim.fea.kalico_features import kalico_feature_status_payload
+from printsim.fea.kalico_usable_accel import usable_accel_summary
 from printsim.fea.solid_fem import solve_preset_part_fea, solve_solid_voxel_fea, voxelize_stl_file
 from printsim.fea.superelement import condense_parametric_bracket
 from printsim.fea.tet_fem import solve_preset_tet_fea, solve_step_tet_fea
@@ -162,6 +163,8 @@ def _summarize_printer(
         "total_mass_kg": round(float(bom.total_mass_kg), 3),
         "estimated_cost_usd": round(float(bom.total_cost_usd), 2),
         "diagnostics_count": len(real_diags),
+        # Kalico belt-stretch compensation, per axis (simulated, not hardware-verified)
+        "kalico_usable_accel": usable_accel_summary(report.kalico_usable_accel),
     }
 
 
@@ -195,7 +198,13 @@ TOOLS_SCHEMA = [
             "Run full multiphysics 3D printer simulation (static 3D frame FEA, modal resonance & "
             "print-impact ranking, Klipper input shaper, kinematics/belt/torque, hotend FVM thermal, "
             "adjoint ROI subsystem breakdown, bed plate thermal/modal FEA, and virtual G-code print) "
-            "on a YAML printer specification."
+            "on a YAML printer specification. `kalico_usable_accel` (and `summary.kalico_usable_accel`) "
+            "gives, per axis, the usable acceleration Kalico's belt-stretch compensation could reach "
+            "(corner, whole chain, fine detail interpolated from Kalico's tables, expected = the smaller of "
+            "whole chain and fine detail; best smooth_flatness window, limiting factor, second-mode share at "
+            "the nozzle, flags; check_kalico_fine_detail runs the fine-detail check itself), set by "
+            "kinematics.belt_freq_map / belt_freq_map_residual_spread_pct / smoother_window_belt_periods / "
+            "foc_ff_source; simulated, not hardware-verified."
         ),
         "inputSchema": {
             "type": "object",
@@ -234,6 +243,34 @@ TOOLS_SCHEMA = [
                     "minimum": 500.0,
                     "maximum": 100000.0,
                     "description": "Optional inertial acceleration override (mm/s^2) for static FEA probe",
+                },
+            },
+            "required": ["yaml_text"],
+        },
+    },
+    {
+        "name": "check_kalico_fine_detail",
+        "description": (
+            "Run Kalico's fine-detail path check (sim_awd_corexy.py --paths, reimplemented: short segments, "
+            "a 1 mm notch, 0.5 mm staircases, a 3 mm circle and random 0.3-2 mm walks, planned as Klipper "
+            "plans them) on a printer YAML for the usable-acceleration figures of Kalico's belt-stretch "
+            "compensation, instead of the interpolated tables the normal evaluation uses. Returns per axis "
+            "stock, corner, whole-chain, fine-detail and expected usable acceleration (expected = the smaller "
+            "of whole chain and fine detail, with which one sets it), for PrintSim's own bed spread and "
+            "Kalico's +/-12.3%, with and without the belt-frequency map, and the second mode's share of the "
+            "nozzle's motion at bed centre and both X edges. Takes tens of seconds. Simulated, not "
+            "hardware-verified."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "yaml_text": {"type": "string", "description": "Declarative PrintSim YAML specification"},
+                "speed_mm_s": {
+                    "type": "number",
+                    "minimum": 50.0,
+                    "maximum": 1000.0,
+                    "default": 300.0,
+                    "description": "Path speed (mm/s); Kalico's tables cover 150-500",
                 },
             },
             "required": ["yaml_text"],
@@ -686,6 +723,32 @@ TOOLS_SCHEMA = [
         },
     },
     {
+        "name": "belt_sim",
+        "description": (
+            "Time-domain CoreXY belt drive simulation along the exact belt path: tension in every "
+            "span over time (and where spans go slack), each free span's flapping and ringing "
+            "frequency, and nozzle error during and after the move, run with the full belt and with "
+            "today's lumped one-spring-per-branch belt for comparison. Scenarios: corner (40 mm +X "
+            "then +Y), line (long straight move), shaker (Klipper resonance sweep, slow), gcode "
+            "(first ~1.5 s of a snippet). Frame is rigid; CoreXY only."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "yaml_text": {"type": "string", "description": "Declarative PrintSim YAML specification"},
+                "scenario": {"type": "string", "enum": ["corner", "line", "shaker", "gcode"], "default": "corner"},
+                "axis": {"type": "string", "enum": ["x", "y"], "default": "x", "description": "Axis for line / shaker"},
+                "gcode_text": {"type": "string", "description": "G-code for the gcode scenario"},
+                "speed_mm_s": {"type": "number", "description": "Move speed (mm/s); default the spec's limit"},
+                "accel_mm_s2": {"type": "number", "description": "Acceleration (mm/s^2); default the spec's limit"},
+                "shaper": {"type": "string", "description": "Optional Klipper shaper name, e.g. mzv"},
+                "shaper_freq_hz": {"type": "number", "description": "Shaper frequency (Hz) when shaper is set"},
+                "include_series": {"type": "boolean", "default": False, "description": "Return the decimated time series"},
+            },
+            "required": ["yaml_text"],
+        },
+    },
+    {
         "name": "get_live_studio_state",
         "description": (
             "Inspect the user's live PrintSim Web Studio session: active printer YAML/spec, "
@@ -926,8 +989,28 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 "plate_first_mode_hz": bed_plate.get("plate_first_mode_hz"),
                 "first_layer_risk": bed_plate.get("first_layer_risk"),
             }
+        # Kalico belt-stretch compensation, per axis (simulated, not hardware-verified)
+        summary["kalico_usable_accel"] = usable_accel_summary(payload.get("kalico_usable_accel"))
         payload["summary"] = summary
         return payload
+
+    if name == "check_kalico_fine_detail":
+        spec = PrinterSpec.model_validate(yaml.safe_load(args["yaml_text"]))
+        speed = float(args.get("speed_mm_s", 300.0))
+        if not 50.0 <= speed <= 1000.0:
+            raise ValueError("speed_mm_s must be between 50 and 1000")
+        report = evaluate_printer(spec, kalico_fine_detail=True, fine_detail_speed_mm_s=speed)
+        usable = report.kalico_usable_accel
+        positions = (report.axis_modes_by_position or {}).get("positions", [])
+        second = {
+            p["position"]: {ax: (p.get(ax) or {}).get("second_mode_nozzle") for ax in ("x", "y")} for p in positions
+        }
+        return {
+            "verification": "simulated, not hardware-verified",
+            "kalico_usable_accel": usable,
+            "second_mode_nozzle_by_position": second,
+            "summary": usable_accel_summary(usable),
+        }
 
     if name == "mutate_and_compare_printer":
         base_spec = PrinterSpec.model_validate(yaml.safe_load(args["yaml_text"]))
@@ -1326,6 +1409,25 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             ),
             shaper_ei_defs=args.get("shaper_ei_defs"),
         )
+
+    if name == "belt_sim":
+        from printsim.fea.belt_drive_sim import run_belt_scenario
+
+        spec = PrinterSpec.model_validate(yaml.safe_load(args["yaml_text"]))
+        out = run_belt_scenario(
+            spec,
+            str(args.get("scenario", "corner")),
+            axis=str(args.get("axis", "x")),
+            gcode_text=args.get("gcode_text"),
+            speed_mm_s=args.get("speed_mm_s"),
+            accel_mm_s2=args.get("accel_mm_s2"),
+            shaper=args.get("shaper"),
+            shaper_freq_hz=args.get("shaper_freq_hz"),
+            include_series=bool(args.get("include_series", False)),
+            include_frames=False,
+        )
+        out.pop("layout", None)
+        return out
 
     if name == "get_live_studio_state":
         include_yaml = bool(args.get("include_yaml", True))

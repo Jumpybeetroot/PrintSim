@@ -6,10 +6,22 @@ on:
   pull_request:
     branches: [main]
 
+# A new push to a pull request cancels that PR's older, still-running CI run.
+# Pushes to main are grouped by commit, so every main commit still gets its own full run.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  python:
-    name: Python Physics & API Tests
+  # The suite is split across 3 runners by scripts/ci_shard.py, about equal run time each;
+  # every tests/test_*.py file runs in exactly one shard (tests/test_ci_shard.py checks this).
+  tests:
+    name: Pytest shard ${{ matrix.shard }}/3
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -23,12 +35,38 @@ jobs:
       - name: Install Python dependencies
         run: uv sync --extra dev
 
-      - name: Run pytest suite
+      # How many cores -n auto gets, and whether they are real cores or hyperthreads
+      - name: Runner CPU layout
+        run: |
+          echo "nproc: $(nproc)"
+          lscpu | grep -E '^(Model name|CPU\(s\)|Thread\(s\) per core|Core\(s\) per socket|Socket\(s\))'
+
+      # -n auto starts one worker per available CPU (os.sched_getaffinity)
+      - name: Run pytest shard
         env:
           OPENBLAS_NUM_THREADS: "1"
           OMP_NUM_THREADS: "1"
           MKL_NUM_THREADS: "1"
-        run: uv run pytest -n 2 -q --tb=short
+        run: |
+          files=$(uv run python scripts/ci_shard.py --shard ${{ matrix.shard }} --of 3)
+          echo "Shard ${{ matrix.shard }}/3: $(echo $files | wc -w) test files"
+          uv run pytest -n auto -q --tb=short $files
+
+  gates:
+    name: CLI, contract & shaper gates
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: uv sync --extra dev
 
       - name: CLI evaluation smoke check
         run: uv run printsim evaluate examples/corexy_voron_style.yaml --json --no-segments > /dev/null
@@ -44,6 +82,19 @@ jobs:
           uv run printsim shaper-benchmark
           --compare data/touchstones/shaper_baseline.json
           --max-regression-pp 0.3 > /dev/null
+
+  # Keeps the check name that branch protection on main requires; passes only when
+  # every test shard and the gates pass.
+  python:
+    name: Python Physics & API Tests
+    runs-on: ubuntu-latest
+    needs: [tests, gates]
+    if: always()
+    steps:
+      - name: Require tests and gates to pass
+        run: |
+          echo "tests: ${{ needs.tests.result }}  gates: ${{ needs.gates.result }}"
+          test "${{ needs.tests.result }}" = "success" && test "${{ needs.gates.result }}" = "success"
 
   web:
     name: Web Studio TypeScript & Vite Build

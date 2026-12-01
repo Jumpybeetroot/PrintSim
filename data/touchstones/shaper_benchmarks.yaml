@@ -46,13 +46,15 @@
 #   damping_estimator (one per row): how x_/y_damping_ratio were read, so the benchmark reads
 #           PrintSim's predicted PSD the same way: `shaketune` (default on Shake&Tune rows) or
 #           `half_power` (default otherwise: the peak/2 band, as `printsim calibrate-adxl` reports it
-#           from a raw CSV). Damping is shown, never gated.
+#           from a raw CSV). PrintSim's PSD goes through Klipper's Welch window and the end of the
+#           test before it is read (fea/psd_damping_reading.py). Damping is shown, never gated.
 #
 # firmware: {name: klipper|kalico, run_date: YYYY-MM-DD, version: optional,
 #            pick_rule: optional pre_2025_10|post_2025_10 (Klipper) or pre_2026_11 (Kalico),
 #            max_shaper_freq_hz: optional (150), max_smoothing_mm: optional,
 #            shaper_ei_defs: optional closed_form|polynomial_missing_comma|polynomial,
-#            tool: optional shaketune}
+#            test_max_freq_hz: optional ([resonance_tester] max_freq or FREQ_END of the run; default
+#            135, or 133.3 for Klipper before 2024-12-06), tool: optional shaketune}
 #   EI / 2HUMP_EI / 3HUMP_EI have three definitions (kinematics.shaper_ei_defs): the closed forms
 #   (Klipper before 2025-09-22, Kalico before 2026-11-02), damping polynomials with 3HUMP_EI's
 #   missing comma (Klipper to 2026-03-31, Kalico to 2026-11-18), then fixed. The run date picks them

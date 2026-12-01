@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from _timing import time_budget
 from printsim.api.server import create_app
 from printsim.engine import evaluate_printer
 from printsim.fea import (
@@ -96,9 +97,11 @@ def test_evaluator_v11_reports_and_speed_on_examples() -> None:
         t0 = time.perf_counter()
         rep = evaluate_printer(spec, panel_mesh_n=2)
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
-        import os
 
-        budget_ms = 2500.0 if os.environ.get("CI") else 450.0
+        # 450 -> 550 ms locally (2026-11-30): the full evaluation now also solves the mode list at both
+        # X edges and the Kalico usable-acceleration window scans (fea/gantry_racking.py,
+        # fea/kalico_usable_accel.py), about +80 ms on a fresh spec measured against main.
+        budget_ms = time_budget(550.0, 2500.0)
         assert elapsed_ms < budget_ms, f"{fname} evaluate_printer took {elapsed_ms:.1f} ms (>= {budget_ms:.0f} ms)"
 
         d = rep.to_dict(include_toolpath_segments=False)

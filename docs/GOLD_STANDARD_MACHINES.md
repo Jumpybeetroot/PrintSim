@@ -64,7 +64,9 @@ compare the physics without any shaper fitting in between. Damping is the least 
 model, so record it whenever the output shows it, with `damping_estimator` saying how it was read:
 `shaketune` for the Shake&Tune legend (the default on Shake&Tune rows), `half_power` for a value
 `printsim calibrate-adxl` reports from a raw CSV (the default otherwise). A raw CSV is the best
-source: it gives the half-power value, the peak and every shaper fit at once.
+source: it gives the half-power value, the peak and every shaper fit at once. Record where the test
+stopped (`firmware.test_max_freq_hz`, the run's `FREQ_END` or `[resonance_tester] max_freq`) when it
+was not the firmware's default: a peak within 10 % of an unknown end is shown but not compared.
 
 ## Getting the numbers into the file
 

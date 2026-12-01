@@ -170,3 +170,40 @@ def test_studio_catalog_presets_are_grouped_by_model_status() -> None:
         assert by_id[wip_build_id].get("wip_notes")
         r_test = client.get(f"/api/presets/{wip_build_id}")
         assert r_test.status_code == 200
+
+
+def test_part_fields_false_skips_only_the_part_fields():
+    """``part_fields=False`` empties the per-part 3D fields and changes nothing else in the report."""
+    import json
+
+    dropped = {
+        "part_fields",
+        "toolhead_part_fields",
+        "toolhead_part_flex",
+        "toolhead_mode_fields",
+        "mode_part_fields",
+    }
+
+    def strip(o):
+        if isinstance(o, dict):
+            return {k: strip(v) for k, v in o.items() if k not in dropped}
+        if isinstance(o, list):
+            return [strip(v) for v in o]
+        return o
+
+    spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "voron_trident_300.yaml")
+    full = evaluate_printer(spec, include_advanced_analysis=False)
+    fast = evaluate_printer(spec, include_advanced_analysis=False, part_fields=False)
+
+    assert full.static_fea.part_fields and any(m.mode_part_fields for m in full.modal_fea.modes)
+    assert not fast.static_fea.part_fields and not fast.static_fea.toolhead_part_fields
+    assert all(
+        not (m.mode_part_fields or m.toolhead_mode_fields or m.toolhead_part_flex)
+        for m in fast.modal_fea.modes
+    )
+
+    def as_json(report):
+        body = strip(report.to_dict(include_toolpath_segments=False))
+        return json.dumps(body, sort_keys=True, default=str)
+
+    assert as_json(fast) == as_json(full)

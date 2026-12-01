@@ -13,6 +13,8 @@ import {
   NO_FLEX_ISOLATION,
   isSameFlexIsolation,
 } from "./viewport/flexIsolation";
+import { BELT_SIM_SCENARIOS } from "./components/BeltSimPanel";
+import { BeltPlaybackStore, createBeltPlaybackStore } from "./viewport/beltPlayback";
 import {
   ARCH_LABELS,
   AWD_SYNC_LABELS,
@@ -50,6 +52,9 @@ import {
 } from "./utils/studioStorage";
 import {
   AdjointLens,
+  BeltSimResponse,
+  BeltSimRun,
+  BeltSimScenarioChoice,
   CatalogResponse,
   CompareMode,
   CustomBracketOverrideData,
@@ -861,6 +866,14 @@ export default function App() {
   const [activeSolidEngine, setActiveSolidEngine] = useState<SolidFeaEngine>("tet10");
   const [topoResult, setTopoResult] = useState<TopologyOptResponse | null>(null);
   const [topoLoading, setTopoLoading] = useState<boolean>(false);
+  // Time-domain belt drive simulation (Shaper tab card + Assembly-view playback)
+  const [beltSimRun, setBeltSimRun] = useState<BeltSimRun | null>(null);
+  const [beltSimLoading, setBeltSimLoading] = useState<boolean>(false);
+  const [beltSimError, setBeltSimError] = useState<string | null>(null);
+  const beltSimReqIdRef = useRef<number>(0);
+  const beltSimAbortRef = useRef<AbortController | null>(null);
+  const [beltPlayback] = useState<BeltPlaybackStore>(() => createBeltPlaybackStore());
+  useEffect(() => () => beltPlayback.dispose(), [beltPlayback]);
   const [exportingStep, setExportingStep] = useState<boolean>(false);
   const [exportingDxf, setExportingDxf] = useState<boolean>(false);
   const [shareCopied, setShareCopied] = useState<boolean>(false);
@@ -1391,6 +1404,58 @@ export default function App() {
       setTopoLoading(false);
     }
   }, []);
+
+  // Time-domain CoreXY belt drive simulation (local server only; ~5-10 s). The result stays here
+  // so the Shaper-tab card and the Assembly view play back the same run.
+  const runBeltSim = useCallback(
+    async (choice: BeltSimScenarioChoice, runSpec: PrinterSpecData) => {
+      const scenario = BELT_SIM_SCENARIOS.find((s) => s.id === choice) ?? BELT_SIM_SCENARIOS[0];
+      const reqId = ++beltSimReqIdRef.current;
+      beltSimAbortRef.current?.abort();
+      const abortCtl = new AbortController();
+      beltSimAbortRef.current = abortCtl;
+      beltPlayback.pause();
+      setBeltSimLoading(true);
+      setBeltSimError(null);
+      try {
+        const res = await fetch("/api/belt-sim", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            spec: runSpec,
+            scenario: scenario.scenario,
+            axis: scenario.axis,
+            toolhead_rel_pos: toolheadRelPosRef.current,
+            include_series: true,
+            include_frames: true,
+          }),
+          signal: abortCtl.signal,
+        });
+        if (res.status === 404 || res.status === 405) {
+          throw new Error("This PrintSim server has no belt simulation yet: update it and restart printsim serve.");
+        }
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({ detail: res.statusText }));
+          throw new Error(errBody.detail || "Belt simulation failed");
+        }
+        const data: BeltSimResponse = await res.json();
+        if (reqId !== beltSimReqIdRef.current) return;
+        setBeltSimRun({ result: data, scenarioChoice: scenario.id, specKey: JSON.stringify(runSpec) });
+        const frameTimes = data.frames?.t_ms;
+        beltPlayback.load(
+          frameTimes && frameTimes.length > 0 ? frameTimes[frameTimes.length - 1] : data.trajectory.duration_ms
+        );
+      } catch (e) {
+        if (reqId !== beltSimReqIdRef.current) return;
+        if (e instanceof DOMException && e.name === "AbortError") return;
+        const msg = e instanceof Error ? e.message : String(e);
+        setBeltSimError(msg ? msg[0].toUpperCase() + msg.slice(1) : "Belt simulation failed");
+      } finally {
+        if (reqId === beltSimReqIdRef.current) setBeltSimLoading(false);
+      }
+    },
+    [beltPlayback]
+  );
 
   const downloadTopoStl = useCallback(async (params: TopoOptRequestParams) => {
     setTopoLoading(true);
@@ -2347,6 +2412,15 @@ export default function App() {
         }
       : sim;
 
+  // A belt run belongs to the spec it was run on; once the design changes it is kept for
+  // reading but no longer drawn in 3D (its belt layout may not match the new geometry).
+  const displaySpec = displaySim?.spec;
+  const displaySpecKey = useMemo(() => (displaySpec ? JSON.stringify(displaySpec) : ""), [displaySpec]);
+  const beltSimIsCurrent = Boolean(beltSimRun && beltSimRun.specKey === displaySpecKey);
+  useEffect(() => {
+    if (!beltSimIsCurrent) beltPlayback.pause();
+  }, [beltSimIsCurrent, beltPlayback]);
+
   const handleExportDxf = async () => {
     if (!spec) return;
     setExportingDxf(true);
@@ -2945,6 +3019,8 @@ export default function App() {
           onFlexIsolationChange={setFlexIsolation}
           focusFlexRequest={focusFlexRequest}
           onRegisterCapture={handleRegisterCapture}
+          beltSim={beltSimIsCurrent ? beltSimRun : null}
+          beltPlayback={beltPlayback}
         />
 
         <MetricsPanel
@@ -2987,6 +3063,12 @@ export default function App() {
           flexIsolation={flexIsolation}
           onIsolateFlexTarget={handleIsolateFlexTarget}
           error={error}
+          beltSimRun={beltSimRun}
+          beltSimIsCurrent={beltSimIsCurrent}
+          beltSimLoading={beltSimLoading}
+          beltSimError={beltSimError}
+          onRunBeltSim={runBeltSim}
+          beltPlayback={beltPlayback}
         />
       </main>
 

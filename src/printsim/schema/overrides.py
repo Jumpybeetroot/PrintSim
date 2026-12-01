@@ -1425,6 +1425,13 @@ def _kalico_feature_solver_confidence(spec: PrinterSpec) -> tuple[int, str]:
             "Inverse-model smoother scored as Kalico's calibrator does (kernel sent to the motor, worst case over "
             "a +/-12.3% belt-frequency spread); simulation only."
         )
+    if kin.belt_freq_map or kin.foc_ff_source == "host_table" or kin.smoother_window_belt_periods != "auto":
+        # Inputs of the usable-acceleration figures only: the stock figure and its trust are unchanged
+        notes.append(
+            "Belt-stretch compensation inputs set: the usable-acceleration figures (kalico_usable_accel) are "
+            "Kalico's toolhead-side corner rule, whole chain and fine-detail check, simulation only; the "
+            "recommended acceleration does not use them."
+        )
     if kin.drive_type in ("foc_servo", "closed_loop_stepper"):
         unbuilt = [
             str(KALICO_FEATURE_STATUS[key]["label"])
@@ -2698,6 +2705,33 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
             ),
         ),
     ]
+    if spec.architecture == "corexy":
+        # Optional time-domain analysis (printsim belt-sim, /api/belt-sim); CoreXY only.
+        entries.append(
+            _make_confidence_entry(
+                spec,
+                entry_id="belt_drive_sim",
+                subsystem="solver",
+                name="Time-Domain Belt Drive Simulator",
+                active_selection=f"{br_entry['name']} · {'AWD' if spec.gantry.drive_mode == 'awd' else '2WD'}",
+                active_values=(
+                    "Per-span tension (shared Costello EA(T), branch stiffness = drive model), Galerkin "
+                    "moving-string span flapping, idler/rotor inertia, stepper spring, rail friction, RK4"
+                ),
+                trust_pct=62,
+                override_group=None,
+                basis=(
+                    "Closed-form checks: string and Wickert-Mote (1990) moving-string frequencies, static branch "
+                    "stiffness equal to the drive-stiffness model, spring-mass and 2-DOF drive frequencies, CoreXY "
+                    "motor kinematics (tests/test_belt_drive_sim.py). Belt constants inherit the belt model's calibration."
+                ),
+                caveat=(
+                    "No measured per-span tension or span-flapping data yet. Frame rigid; S-wrap idlers left out of the "
+                    "path; idler inertia and bearing drag ASSUMED; series compliance shared by pulley contacts; span "
+                    "length changes treated as slow; no tooth skipping or out-of-plane flapping."
+                ),
+            )
+        )
 
     overall_trust_pct = int(
         round(sum(entry["trust_pct"] for entry in entries) / max(len(entries), 1))

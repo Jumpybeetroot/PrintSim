@@ -31,6 +31,8 @@ import {
   RailQualityType,
   ShaperFirmwareType,
   SimulationResponse,
+  BeltFreqBedSpreadSource,
+  FocFeedforwardSource,
   StepperThermalGasketType,
   XRailMountType,
   YRailMountType,
@@ -64,7 +66,24 @@ const AWD_SYNC_OPTIONS: Array<{ id: AwdSyncMode; label: string; shortLabel: stri
   { id: "position_equalizer", label: AWD_SYNC_LABELS.position_equalizer, shortLabel: "Pos + Equalizer" },
 ];
 
-/** Kalico inverse-model ("flatness") smoothers. They reduce ringing; they do not raise acceleration. */
+/** Belt-frequency spread an unmapped bed is scored against (kinematics.belt_freq_bed_spread). */
+const BED_SPREAD_LABELS: Record<BeltFreqBedSpreadSource, string> = {
+  workspace: "PrintSim workspace map",
+  fixed: "Fixed (Bed Spread)",
+  larger: "Larger of the two",
+};
+
+/** FOC feedforward source (kinematics.foc_ff_source, Kalico ff_source). */
+const FF_SOURCE_LABELS: Record<FocFeedforwardSource, string> = {
+  internal: "Internal (MCU)",
+  host_table: "Host table",
+};
+
+/**
+ * Kalico inverse-model ("flatness") smoothers. Scored on the motor side they reduce ringing and do
+ * not raise acceleration; single-zero SMOOTH_FLATNESS with a belt-frequency map does (see the
+ * Belt-Stretch Compensation controls).
+ */
 const FLATNESS_SHAPER_IDS: ReadonlyArray<PrinterSpecData["kinematics"]["input_shaper"]> = [
   "smooth_flatness",
   "smooth_flatness_zvd",
@@ -1044,10 +1063,19 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
   const currentPinRotor = Boolean(spec.kinematics.pin_rotor_ff ?? false);
   const currentImuDamping = Boolean(spec.kinematics.toolhead_imu_active_damping ?? false);
   const currentModeSpaceFf = Boolean(spec.kinematics.mode_space_torque_ff ?? false);
+  const currentBeltFreqMap = Boolean(spec.kinematics.belt_freq_map ?? false);
+  const currentMapResidualPct = spec.kinematics.belt_freq_map_residual_spread_pct ?? 3.0;
+  const currentBedSpreadSource: BeltFreqBedSpreadSource = spec.kinematics.belt_freq_bed_spread ?? "workspace";
+  const currentBedSpreadPct = spec.kinematics.belt_freq_bed_spread_pct ?? 12.3;
+  const currentWindow: number | "auto" = spec.kinematics.smoother_window_belt_periods ?? "auto";
+  const currentFfSource: FocFeedforwardSource = spec.kinematics.foc_ff_source ?? "internal";
+  const currentMaxMotorAccel = spec.kinematics.smoother_max_motor_accel_factor ?? 2.0;
 
   const isFlatnessShaper = FLATNESS_SHAPER_IDS.includes(spec.kinematics.input_shaper);
   const activeBetaCount =
     (isFlatnessShaper ? 1 : 0) +
+    (currentBeltFreqMap ? 1 : 0) +
+    (currentFfSource === "host_table" && !isOpenLoopDrive ? 1 : 0) +
     (currentLpv ? 1 : 0) +
     (currentAwdSync !== "none" ? 1 : 0) +
     (currentPinRotor ? 1 : 0) +
@@ -1156,6 +1184,9 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
         d.kinematics.pin_rotor_ff = false;
         d.kinematics.toolhead_imu_active_damping = false;
         d.kinematics.mode_space_torque_ff = false;
+        d.kinematics.belt_freq_map = false;
+        d.kinematics.foc_ff_source = "internal";
+        d.kinematics.smoother_window_belt_periods = "auto";
       },
       "Disabled Kalico / FOC Beta Stack"
     );
@@ -2433,9 +2464,12 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                     <p className="beta-guide-line">
                       <strong>What they are:</strong> Kalico inverse-model smoothers. The kernel
                       sent to the motor leads the predicted belt stretch and places exact zeros on
-                      the belt resonance. They reduce ringing; they do not raise acceleration at a
-                      given corner accuracy. Every shaper here is scored on the kernel sent to the
-                      motor.
+                      the belt resonance. The recommendation here scores every shaper on the kernel
+                      sent to the motor; on that score they reduce ringing and do not raise
+                      acceleration. Scored on what the toolhead does, single-zero{" "}
+                      <code>SMOOTH_FLATNESS</code> with a belt-frequency map and a shorter window
+                      does: none without a map, about 2× predicted with a map good to ±3–5% (Shaper
+                      tab, Kalico Belt-Stretch Compensation).
                     </p>
                     <p className="beta-guide-line">
                       <strong>Which one:</strong> <strong>Single zero</strong> (
@@ -3934,6 +3968,210 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                     </div>
                   </div>
 
+                  {/* Belt-stretch compensation: inputs of the usable-acceleration figures */}
+                  <div className="beta-subcard">
+                    <div className="beta-subcard-head">
+                      <span>Belt-Stretch Compensation</span>
+                      <span
+                        className="beta-pill muted"
+                        title="Sets the usable-acceleration figures on the Shaper tab. The stock recommendation does not change."
+                      >
+                        {currentBeltFreqMap ? `Map ±${currentMapResidualPct.toFixed(1)}%` : "No map"}
+                      </span>
+                    </div>
+                    <label
+                      className={`beta-toggle-row ${currentBeltFreqMap ? "active" : ""}`}
+                      title="Kalico [belt_frequency_map]: a measured grid of belt frequencies. The step generator scales smooth_flatness's stretch term to the frequency where the toolhead is. Built in the firmware; tested as a library, not on a running printer."
+                    >
+                      <div className="beta-toggle-main">
+                        <span className="beta-toggle-head">
+                          <span>Belt-Frequency Map</span>
+                          <span className="beta-pill">f(x, y)</span>
+                        </span>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={currentBeltFreqMap}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          update(
+                            (d) => {
+                              d.kinematics.belt_freq_map = checked;
+                            },
+                            `Belt-Frequency Map: ${currentBeltFreqMap ? "On" : "Off"} → ${checked ? "On" : "Off"}`
+                          );
+                        }}
+                      />
+                    </label>
+                    <div className="field-grid-2">
+                      <div className="field-row">
+                        <label
+                          htmlFor="dp-kalico-map-error"
+                          title="Belt-frequency error the map leaves: measurement, interpolation, and drift with temperature and tension (Kalico residual_spread)"
+                        >
+                          Map Error (±%)
+                        </label>
+                        <input
+                          id="dp-kalico-map-error"
+                          type="number"
+                          min={0}
+                          max={50}
+                          step={0.5}
+                          disabled={!currentBeltFreqMap}
+                          value={currentMapResidualPct}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (!Number.isFinite(v) || v < 0 || v > 50 || v === currentMapResidualPct) return;
+                            update((d) => {
+                              d.kinematics.belt_freq_map_residual_spread_pct = v;
+                            }, `Belt Map Error: ±${currentMapResidualPct}% → ±${v}%`);
+                          }}
+                        />
+                      </div>
+                      <div className="field-row">
+                        <label
+                          htmlFor="dp-kalico-bed-spread"
+                          title="Belt-frequency spread across an unmapped bed, used when the source is Fixed (and as the floor for Larger). Kalico's default is ±12.3%, the corner-to-centre shift of a 300 mm AWD CoreXY."
+                        >
+                          Bed Spread (±%)
+                        </label>
+                        <input
+                          id="dp-kalico-bed-spread"
+                          type="number"
+                          min={0}
+                          max={50}
+                          step={0.1}
+                          disabled={currentBedSpreadSource === "workspace"}
+                          value={currentBedSpreadPct}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (!Number.isFinite(v) || v < 0 || v > 50 || v === currentBedSpreadPct) return;
+                            update((d) => {
+                              d.kinematics.belt_freq_bed_spread_pct = v;
+                            }, `Bed Belt-Frequency Spread: ±${currentBedSpreadPct}% → ±${v}%`);
+                          }}
+                        />
+                      </div>
+                    </div>
+                    <div className="field-grid-2 stack">
+                      <div className="field-row">
+                        <label
+                          htmlFor="dp-kalico-bed-spread-source"
+                          title="What a fixed kernel (and smooth_flatness without a map) is scored against: the fixed spread, PrintSim's 5×5 workspace frequency map for the axis, or the larger of the two"
+                        >
+                          Bed Spread Source
+                        </label>
+                        <select
+                          id="dp-kalico-bed-spread-source"
+                          value={currentBedSpreadSource}
+                          onChange={(e) => {
+                            const next = e.target.value as BeltFreqBedSpreadSource;
+                            if (next === currentBedSpreadSource) return;
+                            update((d) => {
+                              d.kinematics.belt_freq_bed_spread = next;
+                            }, `Bed Spread Source: ${BED_SPREAD_LABELS[currentBedSpreadSource]} → ${BED_SPREAD_LABELS[next]}`);
+                          }}
+                        >
+                          {(Object.keys(BED_SPREAD_LABELS) as BeltFreqBedSpreadSource[]).map((id) => (
+                            <option key={id} value={id}>
+                              {BED_SPREAD_LABELS[id]}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="field-row">
+                        <label
+                          htmlFor="dp-kalico-ff-source"
+                          title="FOC drives only. With the feedforward built into the MCU the servo does not follow a compensating kernel (0.7–0.9× of smooth_mzv in Kalico's simulator). The host table (ff_source: host_table) does, on AWD and 2WD; it has never run on a board."
+                        >
+                          FOC Feedforward
+                        </label>
+                        <select
+                          id="dp-kalico-ff-source"
+                          value={currentFfSource}
+                          disabled={isOpenLoopDrive}
+                          onChange={(e) => {
+                            const next = e.target.value as FocFeedforwardSource;
+                            if (next === currentFfSource) return;
+                            update((d) => {
+                              d.kinematics.foc_ff_source = next;
+                            }, `FOC Feedforward: ${FF_SOURCE_LABELS[currentFfSource]} → ${FF_SOURCE_LABELS[next]}`);
+                          }}
+                        >
+                          {(Object.keys(FF_SOURCE_LABELS) as FocFeedforwardSource[]).map((id) => (
+                            <option key={id} value={id}>
+                              {FF_SOURCE_LABELS[id]}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                    <div className="field-grid-2">
+                      <div className="field-row">
+                        <label
+                          htmlFor="dp-kalico-window"
+                          title="smooth_flatness smoothing window in belt periods (Kalico smoother_window_x/_y, 0.30–1.50). Empty = scan 0.35–1.30 for the best window within the motor limit."
+                        >
+                          Window (belt periods)
+                        </label>
+                        <input
+                          id="dp-kalico-window"
+                          type="number"
+                          min={0.3}
+                          max={1.5}
+                          step={0.05}
+                          placeholder="Auto"
+                          value={currentWindow === "auto" ? "" : currentWindow}
+                          onChange={(e) => {
+                            const raw = e.target.value.trim();
+                            const next: number | "auto" = raw === "" ? "auto" : Number(raw);
+                            if (next !== "auto" && (!Number.isFinite(next) || next < 0.3 || next > 1.5)) return;
+                            if (next === currentWindow) return;
+                            update((d) => {
+                              d.kinematics.smoother_window_belt_periods = next;
+                            }, `Smoothing Window: ${currentWindow === "auto" ? "Auto" : currentWindow} → ${next === "auto" ? "Auto" : next}`);
+                          }}
+                        />
+                      </div>
+                      <div className="field-row">
+                        <label
+                          htmlFor="dp-kalico-max-motor-accel"
+                          title="Largest motor acceleration a window may ask for, as a multiple of the commanded toolhead acceleration (kernel L1 norm: 1.17× at 0.70 periods, 1.64× at 0.60, 2.0× at 0.55)"
+                        >
+                          Max Motor Accel (×)
+                        </label>
+                        <input
+                          id="dp-kalico-max-motor-accel"
+                          type="number"
+                          min={1}
+                          max={10}
+                          step={0.1}
+                          value={currentMaxMotorAccel}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (!Number.isFinite(v) || v < 1 || v > 10 || v === currentMaxMotorAccel) return;
+                            update((d) => {
+                              d.kinematics.smoother_max_motor_accel_factor = v;
+                            }, `Max Motor Accel: ${currentMaxMotorAccel}× → ${v}×`);
+                          }}
+                        />
+                      </div>
+                    </div>
+                    <div className="beta-setting-note">
+                      <span>
+                        <strong>What:</strong> <code>smooth_flatness</code> sends the motor the belt
+                        stretch to come. Scored on what the toolhead does, that is worth acceleration
+                        only where the belt frequency is known: none without a map, about 2× predicted
+                        with a map good to ±3–5% and a shorter window.
+                      </span>{" "}
+                      <span>
+                        <strong>Where:</strong> per-axis figures, window and limit are on the Shaper
+                        tab. The stock recommendation is unchanged. Simulation only, not
+                        hardware-verified.
+                      </span>
+                    </div>
+                  </div>
+
                   {/* 2. AWD FOC Sync Mode + Equalizer BW */}
                   <div className="beta-subcard">
                     <div className="beta-subcard-head">
@@ -4033,9 +4271,11 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                         pulley runout (6–25 Hz).
                       </span>{" "}
                       <span>
-                        <strong>Feedforward:</strong> The firmware&apos;s velocity/acceleration
-                        feedforward (<code>0x67</code>/<code>0x65</code>) exists for a
-                        leader/follower pair only, so not on 2WD. PrintSim has no switch for it.
+                        <strong>Feedforward:</strong> The velocity/acceleration feedforward built
+                        into the MCU (<code>0x67</code>/<code>0x65</code>) exists for a
+                        leader/follower pair only, so not on 2WD. The host feedforward table (FOC
+                        Feedforward: Host table, Kalico <code>sync_mode: feedforward</code> on 2WD)
+                        covers both; see Belt-Stretch Compensation above.
                       </span>
                     </div>
                   </div>

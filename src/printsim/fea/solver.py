@@ -425,11 +425,14 @@ def solve_static_fea(
     assembly: AssemblyModel,
     accel_mm_s2: float | None = None,
     system: GlobalSystem | None = None,
+    part_fields: bool = True,
 ) -> StaticFEAResult:
     """Run static 3D frame FEA under gravity and peak toolhead acceleration loads.
 
     Pass a pre-assembled ``system`` (``assemble_global_system(assembly)``) to share the global
     matrices and ``K_ff`` factorization with the modal and sensitivity solvers.
+    ``part_fields=False`` skips the per-part 3D flex/stress fields (``part_fields`` and
+    ``toolhead_part_fields`` stay empty): for callers that only read scalar results.
     """
     if system is None:
         system = shared_global_system(assembly)
@@ -1030,15 +1033,19 @@ def solve_static_fea(
         toolhead_flex_breakdown=toolhead_flex_breakdown,
         member_stress_map=member_stress_map,
     )
-    part_fields = compute_printer_part_fields(
-        assembly=assembly,
-        node_idx=node_idx,
-        u_vec=u_xy_comb,
-        u_bed_vec=u_comb,
-        normalized=False,
+    printer_part_fields: dict[str, dict[str, Any]] = (
+        compute_printer_part_fields(
+            assembly=assembly,
+            node_idx=node_idx,
+            u_vec=u_xy_comb,
+            u_bed_vec=u_comb,
+            normalized=False,
+        )
+        if part_fields
+        else {}
     )
     toolhead_part_fields = {
-        k: v for k, v in part_fields.items() if k in ("toolhead_mount", "nozzle_stem")
+        k: v for k, v in printer_part_fields.items() if k in ("toolhead_mount", "nozzle_stem")
     }
 
     return StaticFEAResult(
@@ -1075,5 +1082,5 @@ def solve_static_fea(
         toolhead_flex_breakdown=toolhead_flex_breakdown,
         toolhead_parts=toolhead_parts,
         toolhead_part_fields=toolhead_part_fields,
-        part_fields=part_fields,
+        part_fields=printer_part_fields,
     )

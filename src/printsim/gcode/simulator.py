@@ -278,67 +278,19 @@ def simulate_gcode(
     pts = np.array([m.end_mm for m in moves], dtype=float)
     oob_issues = check_trajectory_bounds(assembly, pts)
 
-    # Precompute unit direction vectors and junction corner speeds (Klipper square_corner_velocity)
+    # Klipper lookahead: square-corner-velocity junctions, then backward and forward passes
+    # (shared with the belt drive simulator through printsim.gcode.trajectory).
+    from printsim.gcode.trajectory import plan_moves
+
     n = len(moves)
-    dirs = np.zeros((n, 3), dtype=float)
-    lengths = np.zeros(n, dtype=float)
-    v_targets = np.zeros(n, dtype=float)
-    accels = np.zeros(n, dtype=float)
-
-    for i, m in enumerate(moves):
-        d_vec = np.array(m.end_mm) - np.array(m.start_mm)
-        dist = float(np.linalg.norm(d_vec))
-        lengths[i] = dist
-        if dist > 1e-6:
-            dirs[i] = d_vec / dist
-            # Clamp requested feedrate to machine max velocity (Z-only moves clamped to max_z_vel)
-            is_z_only = abs(dirs[i, 2]) > 0.9
-            v_cap = kin.max_z_velocity_mm_s if is_z_only else kin.max_velocity_mm_s
-            v_targets[i] = min(m.feedrate_mm_s, v_cap)
-            a_base = m.accel_override_mm_s2 if m.accel_override_mm_s2 else kin.max_accel_mm_s2
-            accels[i] = min(a_base, kin.max_z_accel_mm_s2 if is_z_only else kin.max_accel_mm_s2)
-        else:
-            # Zero-length E-only move (retract / unretract) stops XY motion at both ends
-            v_targets[i] = 0.0
-            accels[i] = kin.max_accel_mm_s2
-
-    # Junction speed calculation between consecutive moves
     scv = kin.square_corner_velocity_mm_s
-    junction_v = np.zeros(n + 1, dtype=float)
-    corner_angles_deg = np.zeros(n, dtype=float)
-    for i in range(1, n):
-        if lengths[i - 1] <= 1e-6 or lengths[i] <= 1e-6:
-            corner_angles_deg[i] = 0.0
-            junction_v[i] = 0.0
-            continue
-        cos_turn = float(np.clip(np.dot(dirs[i - 1], dirs[i]), -1.0, 1.0))
-        corner_angles_deg[i] = math.degrees(math.acos(cos_turn))
-        junction_v[i] = _klipper_junction_speed_mm_s(
-            d_prev=dirs[i - 1],
-            d_next=dirs[i],
-            len_prev=lengths[i - 1],
-            len_next=lengths[i],
-            v_prev=v_targets[i - 1],
-            v_next=v_targets[i],
-            accel_j=min(accels[i - 1], accels[i]),
-            scv=scv,
-        )
-
-    # Backward + forward lookahead pass so segments can decelerate/accelerate smoothly
-    for i in range(n - 1, 0, -1):
-        if lengths[i] <= 1e-6:
-            junction_v[i] = 0.0
-            junction_v[i + 1] = 0.0
-            continue
-        v_max_entry = math.sqrt(junction_v[i + 1] ** 2 + 2.0 * accels[i] * lengths[i])
-        junction_v[i] = min(junction_v[i], v_max_entry)
-    for i in range(n):
-        if lengths[i] <= 1e-6:
-            junction_v[i] = 0.0
-            junction_v[i + 1] = 0.0
-            continue
-        v_max_exit = math.sqrt(junction_v[i] ** 2 + 2.0 * accels[i] * lengths[i])
-        junction_v[i + 1] = min(junction_v[i + 1], v_max_exit)
+    plan = plan_moves(moves, kin)
+    dirs = plan.dirs
+    lengths = plan.lengths_mm
+    v_targets = plan.v_targets_mm_s
+    accels = plan.accels_mm_s2
+    junction_v = plan.junction_v_mm_s
+    corner_angles_deg = plan.corner_angles_deg
 
     # Precompute segment durations and actual peak velocities before junction impulse evaluation
     durations = np.zeros(n, dtype=float)
