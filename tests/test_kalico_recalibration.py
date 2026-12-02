@@ -235,16 +235,22 @@ def test_fitted_inverse_model_accel_is_the_motor_kernel_smoothing_limit() -> Non
     flat = graphs["SMOOTH_FLATNESS"].recommended_max_accel_mm_s2
     # Single zero is a ZV-class kernel: no multiple of anything (it was 3.8x ZV on the bell)
     assert 0.85 * g_zv.recommended_max_accel_mm_s2 < flat < 1.10 * g_zv.recommended_max_accel_mm_s2
-    for name in ("SMOOTH_FLATNESS_ZVD", "SMOOTH_FLATNESS_EI"):
-        robust = graphs[name].recommended_max_accel_mm_s2
-        assert 0.55 * g_mzv.recommended_max_accel_mm_s2 < robust < 0.80 * g_mzv.recommended_max_accel_mm_s2
+    # Robust kernels: about three quarters of MZV fitted over the default +/-5% bed spread, about two
+    # thirds over +/-12.3% (a narrower spread lets the fit move their zeros up)
+    for spread, hi in ((None, 0.85), (0.123, 0.75)):
+        for name in ("SMOOTH_FLATNESS_ZVD", "SMOOTH_FLATNESS_EI"):
+            graph = graphs[name] if spread is None else calibrate_axis_shapers(
+                "Y", f_test, shaper_choice=name.lower(), inverse_model_freq_spread=spread
+            )
+            robust = graph.recommended_max_accel_mm_s2
+            assert 0.55 * g_mzv.recommended_max_accel_mm_s2 < robust < hi * g_mzv.recommended_max_accel_mm_s2
 
 
 def test_frequency_spread_scoring_only_touches_inverse_model_kernels() -> None:
     """Stock shapers are fitted at the measured peak alone; inverse-model kernels over the spread."""
     assert freq_spread_shifts(0.0) == (0.0,)
     assert freq_spread_shifts(0.1) == pytest.approx((-0.1, -0.05, 0.0, 0.05, 0.1))
-    assert INVERSE_MODEL_FREQ_SPREAD == pytest.approx(0.123)
+    assert INVERSE_MODEL_FREQ_SPREAD == pytest.approx(0.05)  # Kalico's default (+/-12.3% until 2026-11-30)
 
     f_test = 80.0
     # A stock shaper ignores the spread argument entirely
@@ -263,7 +269,13 @@ def test_frequency_spread_scoring_only_touches_inverse_model_kernels() -> None:
 
 def test_robustness_derate_is_ringing_parity_with_the_five_percent_tolerance() -> None:
     f_n = 71.0
-    spread = INVERSE_MODEL_FREQ_SPREAD
+    # Over the default +/-5% bed spread single zero rings a little over tolerance and loses about a fifth
+    derate, worst = inverse_model_robustness_derate("SMOOTH_FLATNESS", f_n, f_n, INVERSE_MODEL_FREQ_SPREAD)
+    assert EI_SHAPER_VIB_TOL < worst < 0.08
+    assert derate == pytest.approx(EI_SHAPER_VIB_TOL / worst, rel=1e-12)
+    assert 0.70 < derate < 0.90
+    # Over a +/-12.3% bed (Kalico's default until 2026-11-30) it loses about two thirds
+    spread = 0.123
     derate, worst = inverse_model_robustness_derate("SMOOTH_FLATNESS", f_n, f_n, spread)
     assert 0.12 < worst < 0.20
     assert derate == pytest.approx(EI_SHAPER_VIB_TOL / worst, rel=1e-12)
@@ -319,16 +331,18 @@ def proxy_accels() -> dict[str, float]:
 
 def test_proxy_flatness_no_longer_multiplies_recommended_accel(proxy_accels: dict[str, float]) -> None:
     base = proxy_accels["baseline"]
-    # Before: 3.8x. Single zero now collapses over the bed spread.
-    assert proxy_accels["flat"] < 0.45 * base
+    # Before: 3.8x. Single zero is now derated over the bed spread: about two thirds of the pick
+    # over the default +/-5% (it was under 0.45x over +/-12.3%).
+    assert proxy_accels["flat"] < 0.75 * base
     # Bed-map scheduling (not built) can at best restore the kernel's at-peak, ZV-class score
     assert proxy_accels["flat_lpv"] == pytest.approx(proxy_accels["zv"], rel=0.10)
     # ...and no more: never above the ZV class. (The automatic pick was ZV-class until the graph
     # carried the unresolved upper mode on 2026-11-30; it is MZV now.)
     assert proxy_accels["flat_lpv"] < 1.10 * max(base, proxy_accels["zv"])
-    # Robust kernels: about two thirds of MZV, below the baseline
+    # Robust kernels: about three quarters of MZV over the default +/-5% (two thirds over +/-12.3%),
+    # below the baseline
     for key in ("zvd", "ei"):
-        assert 0.55 * proxy_accels["mzv"] < proxy_accels[key] < 0.80 * proxy_accels["mzv"]
+        assert 0.55 * proxy_accels["mzv"] < proxy_accels[key] < 0.85 * proxy_accels["mzv"]
         assert proxy_accels[key] < base
     # LPV on a robust kernel is bounded by that kernel's own at-peak score, still under MZV
     assert proxy_accels["zvd"] <= proxy_accels["zvd_lpv"] < proxy_accels["mzv"]
@@ -497,9 +511,9 @@ def test_feature_status_labels_and_diagnostics() -> None:
         "not robust" in d and "belt_freq_map" in d and "smooth_flatness_zvd" in d and "not built" in d
         for d in rep_flat.diagnostics
     )
-    # Built belt_freq_map narrows single-zero SMOOTH_FLATNESS's spread monotonically (12.3% -> 5% -> 3% -> 1.5%)
-    rep_flat_map5 = evaluate_printer(
-        _proxy_2wd_foc(input_shaper="smooth_flatness", belt_freq_map=True, belt_freq_map_residual_spread_pct=5.0),
+    # Built belt_freq_map narrows single-zero SMOOTH_FLATNESS's spread monotonically (5% -> 4% -> 3% -> 1.5%)
+    rep_flat_map4 = evaluate_printer(
+        _proxy_2wd_foc(input_shaper="smooth_flatness", belt_freq_map=True, belt_freq_map_residual_spread_pct=4.0),
         panel_mesh_n=2,
     )
     rep_flat_map3 = evaluate_printer(
@@ -509,15 +523,15 @@ def test_feature_status_labels_and_diagnostics() -> None:
         _proxy_2wd_foc(input_shaper="smooth_flatness", belt_freq_map=True, belt_freq_map_residual_spread_pct=1.5),
         panel_mesh_n=2,
     )
-    assert any("belt-frequency map residual spread" in d for d in rep_flat_map5.diagnostics)
+    assert any("belt-frequency map residual spread" in d for d in rep_flat_map4.diagnostics)
     assert not any("not robust" in d for d in rep_flat_map15.diagnostics)
     assert (
         rep_flat.modal_fea.recommended_max_accel_mm_s2
-        < rep_flat_map5.modal_fea.recommended_max_accel_mm_s2
+        < rep_flat_map4.modal_fea.recommended_max_accel_mm_s2
         < rep_flat_map3.modal_fea.recommended_max_accel_mm_s2
         < rep_flat_map15.modal_fea.recommended_max_accel_mm_s2
     )
-    assert rep_flat_map3.modal_fea.recommended_max_accel_mm_s2 > rep_flat.modal_fea.recommended_max_accel_mm_s2 * 2.0
+    assert rep_flat_map3.modal_fea.recommended_max_accel_mm_s2 > rep_flat.modal_fea.recommended_max_accel_mm_s2 * 1.4
 
     rep_zvd = evaluate_printer(_proxy_2wd_foc(input_shaper="smooth_flatness_zvd"), panel_mesh_n=2)
     assert not any("not robust" in d for d in rep_zvd.diagnostics)

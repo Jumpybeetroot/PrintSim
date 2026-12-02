@@ -1156,7 +1156,7 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
   const currentBeltFreqMap = Boolean(spec.kinematics.belt_freq_map ?? false);
   const currentMapResidualPct = spec.kinematics.belt_freq_map_residual_spread_pct ?? 3.0;
   const currentBedSpreadSource: BeltFreqBedSpreadSource = spec.kinematics.belt_freq_bed_spread ?? "workspace";
-  const currentBedSpreadPct = spec.kinematics.belt_freq_bed_spread_pct ?? 12.3;
+  const currentBedSpreadPct = spec.kinematics.belt_freq_bed_spread_pct ?? 5.0;
   const currentWindow: number | "auto" = spec.kinematics.smoother_window_belt_periods ?? "auto";
   const currentFfSource: FocFeedforwardSource = spec.kinematics.foc_ff_source ?? "internal";
   const currentMaxMotorAccel = spec.kinematics.smoother_max_motor_accel_factor ?? 2.0;
@@ -3207,9 +3207,9 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                       {spec.kinematics.input_shaper === "smooth_flatness" ? (
                         <span
                           className="beta-pill warn"
-                          title="One exact zero is only as good as the frequency it sits at. Over the ±12.3% corner-to-centre belt-frequency spread of a 300 mm CoreXY its residual reaches about 15%."
+                          title="One exact zero is only as good as the frequency it sits at. Over Kalico's default ±5% belt-frequency spread across the bed its residual reaches about 6% (about 15% over ±12.3%)."
                         >
-                          Not robust
+                          Least robust
                         </span>
                       ) : (
                         <span
@@ -3217,7 +3217,7 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                           title={
                             spec.kinematics.input_shaper === "smooth_flatness_ei"
                               ? "Residual stays under 4.5% over a ±20% belt-frequency spread"
-                              : "Residual stays under 3% over a ±12.3% belt-frequency spread"
+                              : "Residual stays under 3% even over a ±12.3% belt-frequency spread"
                           }
                         >
                           Robust
@@ -3231,18 +3231,21 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                       sent to the motor; on that score they reduce ringing and do not raise
                       acceleration. Scored on what the toolhead does, single-zero{" "}
                       <code>SMOOTH_FLATNESS</code> with a belt-frequency map and a shorter window
-                      does: none without a map, about 2× predicted with a map good to ±3–5% (Shaper
-                      tab, Kalico Belt-Stretch Compensation).
+                      does: on Kalico&apos;s default ±5% bed about 1.5× predicted without a map and
+                      2.0–2.4× with a map good to ±3–2% (Shaper tab, Kalico Belt-Stretch
+                      Compensation).
                     </p>
                     <p className="beta-guide-line">
                       <strong>Which one:</strong> <strong>Single zero</strong> (
-                      <code>t_sm = 0.70 / f</code>, <code>1.169×</code> motor acceleration) is not
-                      robust: PrintSim cuts its recommended acceleration to about a third and
-                      Kalico&apos;s calibrator rejects it. <strong>Double zero</strong> (ZVD,{" "}
+                      <code>t_sm = 0.70 / f</code>, <code>1.169×</code> motor acceleration) is the
+                      least robust: over the default ±5% bed spread PrintSim cuts its recommended
+                      acceleration by about a fifth (to about a third over ±12.3%, where
+                      Kalico&apos;s calibrator rejects it). <strong>Double zero</strong> (ZVD,{" "}
                       <code>t_sm = 1.18 / f</code>, <code>1.127×</code>) stays under 3% residual
-                      over ±12.3%. <strong>Split zeros</strong> (EI, <code>1.087×</code>) stays
-                      under 4.5% over ±20%. The two robust kernels give about two thirds of{" "}
-                      <code>MZV</code>&apos;s acceleration for roughly half the ringing.
+                      even over ±12.3%. <strong>Split zeros</strong> (EI, <code>1.087×</code>) stays
+                      under 4.5% over ±20%. Fitted over the default ±5% bed spread, the two robust
+                      kernels give about three quarters of <code>MZV</code>&apos;s acceleration (two
+                      thirds over ±12.3%) for roughly half the ringing.
                     </p>
                     <p className="beta-guide-line">
                       <strong>How to set it:</strong> Tune to your <strong>locked-rotor</strong>{" "}

@@ -1455,7 +1455,7 @@ def _kalico_feature_solver_confidence(spec: PrinterSpec) -> tuple[int, str]:
         trust = min(trust, _SOLVER_TRUST_INVERSE_MODEL_PCT)
         notes.append(
             "Inverse-model smoother scored as Kalico's calibrator does (kernel sent to the motor, worst case over "
-            "a +/-12.3% belt-frequency spread); simulation only."
+            "the bed's belt-frequency spread, +/-5% by default); simulation only."
         )
     if kin.belt_freq_map or kin.foc_ff_source == "host_table" or kin.smoother_window_belt_periods != "auto":
         # Inputs of the usable-acceleration figures only: the stock figure and its trust are unchanged

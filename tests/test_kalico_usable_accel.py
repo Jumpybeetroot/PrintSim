@@ -162,47 +162,73 @@ def test_each_limit_binds() -> None:
     assert quiet["ring_accel"] == pytest.approx(1000.0 * ua.RESIDUAL_FLOOR / 0.10)
     # On real kernels: a coarse map is stopped by ringing, a fine one by rounding
     freqs, psd = _synthetic_psd()
-    assert ua.recommend_from_psd(freqs, psd, 31000.0, mapped_spread=0.05)["best"]["limit"] == "ringing"
-    assert ua.recommend_from_psd(freqs, psd, 31000.0, mapped_spread=0.02)["best"]["limit"] == "rounding"
+    assert ua.recommend_from_psd(freqs, psd, 31000.0, mapped_spread=0.03)["best"]["limit"] == "ringing"
+    assert ua.recommend_from_psd(freqs, psd, 31000.0, mapped_spread=0.01)["best"]["limit"] == "rounding"
 
 
-# Kalico README_AWD.md, "What it says on a clean 100 Hz resonance": (window, gain, limit)
+# Kalico README_AWD.md, "What it says on a clean 100 Hz resonance": (window, gain, limit), on
+# Kalico's default +/-5% bed (rerun 2026-11-30, Kalico 71ba412a) and on the earlier +/-12.3% bed
+# (passed explicitly: the point of those rows is a wide bed).
 KALICO_REFERENCE: dict[float | None, tuple[float, float, str]] = {
+    None: (0.75, 47300.0 / 31000.0, "ringing"),
+    0.03: (0.65, 60900.0 / 31000.0, "ringing"),
+    0.02: (0.60, 75200.0 / 31000.0, "ringing"),
+    0.01: (0.60, 89900.0 / 31000.0, "rounding"),
+}
+KALICO_REFERENCE_BED_123: dict[float | None, tuple[float, float, str]] = {
     None: (0.85, 35000.0 / 31000.0, "ringing"),
     0.05: (0.65, 65700.0 / 31000.0, "ringing"),
     0.03: (0.60, 90500.0 / 31000.0, "rounding"),
     0.02: (0.60, 97800.0 / 31000.0, "rounding"),
 }
+WIDE_BED = 0.123
 
 
-@pytest.mark.parametrize("mapped_spread", list(KALICO_REFERENCE))
-def test_reference_numbers_on_a_clean_100_hz_axis(mapped_spread: float | None) -> None:
-    window, gain, limit = KALICO_REFERENCE[mapped_spread]
+@pytest.mark.parametrize(
+    "bed_spread,mapped_spread",
+    [(ua.DEFAULT_BED_SPREAD, m) for m in KALICO_REFERENCE] + [(WIDE_BED, m) for m in KALICO_REFERENCE_BED_123],
+)
+def test_reference_numbers_on_a_clean_100_hz_axis(bed_spread: float, mapped_spread: float | None) -> None:
+    table = KALICO_REFERENCE if bed_spread == ua.DEFAULT_BED_SPREAD else KALICO_REFERENCE_BED_123
+    window, gain, limit = table[mapped_spread]
     freqs, psd = _synthetic_psd()
-    best = ua.recommend_from_psd(freqs, psd, 31000.0, mapped_spread=mapped_spread)["best"]
+    best = ua.recommend_from_psd(freqs, psd, 31000.0, mapped_spread=mapped_spread, bed_spread=bed_spread)["best"]
     assert best["window"] == pytest.approx(window, abs=1e-9)
     assert best["gain"] == pytest.approx(gain, rel=0.10)
     assert best["limit"] == limit
     assert best["motor_accel_factor"] <= ua.DEFAULT_MAX_MOTOR_ACCEL_FACTOR
 
 
-def test_window_at_two_percent_is_held_by_the_motor_limit() -> None:
+@pytest.mark.parametrize("bed_spread,mapped_spread", [(ua.DEFAULT_BED_SPREAD, 0.01), (WIDE_BED, 0.02)])
+def test_window_of_a_fine_map_is_held_by_the_motor_limit(bed_spread: float, mapped_spread: float) -> None:
     freqs, psd = _synthetic_psd()
-    held = ua.recommend_from_psd(freqs, psd, 31000.0, mapped_spread=0.02)["best"]
-    loose = ua.recommend_from_psd(freqs, psd, 31000.0, mapped_spread=0.02, max_motor_accel_factor=6.0)["best"]
+    kw = dict(mapped_spread=mapped_spread, bed_spread=bed_spread)
+    held = ua.recommend_from_psd(freqs, psd, 31000.0, **kw)["best"]
+    loose = ua.recommend_from_psd(freqs, psd, 31000.0, max_motor_accel_factor=6.0, **kw)["best"]
     assert held["window"] == pytest.approx(0.60) and held["motor_accel_factor"] <= 2.0
     assert loose["window"] < held["window"] and loose["motor_accel_factor"] > 2.0
     assert loose["accel"] > held["accel"]
 
 
-def test_a_belt_frequency_map_is_what_buys_acceleration() -> None:
+def test_a_belt_frequency_map_adds_acceleration_and_matters_more_on_a_wide_bed() -> None:
     freqs, psd = _synthetic_psd()
-    gains = {}
-    for spread in (None, 0.05, 0.03, 0.02, 0.01):
-        best = ua.recommend_from_psd(freqs, psd, 31000.0, mapped_spread=spread)["best"]
-        gains[spread] = 1.0 if best is None else best["gain"]
-    assert gains[None] < 1.25
-    assert 1.5 < gains[0.05] < gains[0.03] <= gains[0.02] <= gains[0.01]
+
+    def gains(bed: float) -> dict[float | None, float]:
+        out = {}
+        for spread in (None, 0.05, 0.03, 0.02, 0.01):
+            best = ua.recommend_from_psd(freqs, psd, 31000.0, mapped_spread=spread, bed_spread=bed)["best"]
+            out[spread] = 1.0 if best is None else best["gain"]
+        return out
+
+    # Default +/-5% bed: a gain without a map, a map no better than the bed adds nothing
+    g = gains(ua.DEFAULT_BED_SPREAD)
+    assert g[0.05] == pytest.approx(g[None])
+    assert 1.35 < g[None] < g[0.03] < g[0.02] <= g[0.01]
+    # +/-12.3% bed: about nothing without a map, and the map buys more
+    w = gains(WIDE_BED)
+    assert w[None] < 1.25
+    assert 1.5 < w[0.05] < w[0.03] <= w[0.02] <= w[0.01]
+    assert w[None] < g[None] and w[0.02] - w[None] > g[0.02] - g[None]
 
 
 # ---------------------------------------------------------------------------------------------
@@ -251,7 +277,7 @@ def test_whole_chain_keeps_the_named_share_and_expected_is_the_smaller_figure() 
     out = ua.axis_usable_accel("y", rec, graph, SETTINGS_3PCT)
     assert out["verification"] == ua.VERIFICATION_LABEL
     gain = out["gain_predicted"]
-    assert gain > 2.0 and out["flags"] == []
+    assert gain > 1.8 and out["flags"] == []
     assert out["gain_whole_chain"] == pytest.approx(1.0 + WHOLE_CHAIN_GAIN_SHARE * (gain - 1.0), abs=2e-3)
     assert out["usable_accel_whole_chain_mm_s2"] == pytest.approx(31000.0 * out["gain_whole_chain"], abs=40.0)
     # Fine detail is interpolated from Kalico's tables (not run here), and expected is the smaller one
@@ -347,7 +373,7 @@ def test_foc_internal_feedforward_is_a_penalty_not_a_gain() -> None:
     assert internal["limiting_factor"] == "drive"
     assert any(f["id"] == "foc_internal_ff" for f in internal["flags"])
     assert internal["no_map"]["gain_expected"] == FOC_INTERNAL_FF_GAIN
-    assert host["gain_predicted"] == stepper["gain_predicted"] > 2.0
+    assert host["gain_predicted"] == stepper["gain_predicted"] > 1.8
     assert any(f["id"] == "foc_host_table" for f in host["flags"])
     # The host table does not exist for a delta
     delta = ua.UsableAccelSettings(**common, ff_source="host_table", architecture="delta")
@@ -397,7 +423,7 @@ def test_both_spreads_are_reported() -> None:
     out = ua.axis_usable_accel("y", rec, graph, settings, workspace=0.03)
     assert out["bed_spread_pct"] == pytest.approx(3.0) and out["workspace_spread_pct"] == pytest.approx(3.0)
     kd = out["kalico_default_spread"]
-    assert kd["bed_spread_pct"] == pytest.approx(12.3)
+    assert kd["bed_spread_pct"] == pytest.approx(5.0)
     # A bed that varies less is worth more to the stretch-compensating kernel without a map
     assert out["gain_predicted"] > kd["gain_predicted"]
 
@@ -407,10 +433,26 @@ def test_both_spreads_are_reported() -> None:
 # ---------------------------------------------------------------------------------------------
 
 
+def test_bed_spread_defaults_agree_with_kalicos_five_percent() -> None:
+    # Kalico 710e9bb6 (2026-11-30) defaults shaper_defs.DEFAULT_INVERSE_MODEL_FREQ_SPREAD,
+    # usable_accel.DEFAULT_BED_SPREAD and the simulator's --freq-spread to +/-5% (was +/-12.3%).
+    # PrintSim's copies (scoring spread, usable-acceleration bed, schema field, Studio fallback) stay equal.
+    from printsim.fea.klipper_shaper import INVERSE_MODEL_FREQ_SPREAD
+    from printsim.schema.printer import KinematicsSpec
+
+    assert INVERSE_MODEL_FREQ_SPREAD == pytest.approx(0.05)
+    assert ua.DEFAULT_BED_SPREAD == INVERSE_MODEL_FREQ_SPREAD
+    assert ua.UsableAccelSettings().bed_spread == INVERSE_MODEL_FREQ_SPREAD
+    field_default = KinematicsSpec.model_fields["belt_freq_bed_spread_pct"].default
+    assert field_default == pytest.approx(100.0 * INVERSE_MODEL_FREQ_SPREAD)
+    studio = (Path(__file__).resolve().parents[1] / "web/src/components/DesignGantrySection.tsx").read_text()
+    assert f"belt_freq_bed_spread_pct ?? {field_default:.1f};" in studio
+
+
 def test_schema_inputs_validate() -> None:
     kin = _monolith().kinematics
     assert kin.belt_freq_map is False and kin.belt_freq_map_residual_spread_pct == 3.0
-    assert kin.belt_freq_bed_spread == "workspace" and kin.belt_freq_bed_spread_pct == 12.3
+    assert kin.belt_freq_bed_spread == "workspace" and kin.belt_freq_bed_spread_pct == 5.0
     assert kin.smoother_window_belt_periods == "auto" and kin.foc_ff_source == "internal"
     assert kin.smoother_max_motor_accel_factor == 2.0
     assert _monolith(kinematics__smoother_window_belt_periods=0.6).kinematics.smoother_window_belt_periods == 0.6
@@ -448,32 +490,40 @@ def test_stock_recommendation_is_unchanged_by_the_new_inputs() -> None:
 
 
 def test_monolith_2wd_y_matches_kalicos_whole_chain_figures() -> None:
-    # Kalico's whole chain on its 2WD stand-in: 16,000 -> about 27,000 (+/-5%) and 34,500 (+/-3%)
-    # mm/s^2 on Y (README_AWD.md, "Checked against the whole chain"), at Kalico's +/-12.3% bed spread.
+    # Kalico's whole chain on its 2WD stand-in on a +/-12.3% bed (--freq-spread 0.123): 16,000 -> about
+    # 27,000 (+/-5% map) and 34,500 (+/-3%) mm/s^2 on Y (README_AWD.md, "Checked against the whole chain").
+    # The bed is passed explicitly: the point of these figures is a wide bed.
     for spread_pct, lo, hi in ((5.0, 1.55, 1.95), (3.0, 1.9, 2.6)):
         rep = evaluate_printer(
             _monolith(
                 gantry__drive_mode="2wd",
                 kinematics__belt_freq_map=True,
                 kinematics__belt_freq_map_residual_spread_pct=spread_pct,
+                kinematics__belt_freq_bed_spread="fixed",
+                kinematics__belt_freq_bed_spread_pct=12.3,
             ),
             panel_mesh_n=2,
         )
         y = rep.kalico_usable_accel["y"]
-        kd = y["kalico_default_spread"]
-        assert lo <= kd["gain_whole_chain"] <= hi
+        assert y["bed_spread_pct"] == pytest.approx(12.3)
+        assert lo <= y["gain_whole_chain"] <= hi
         assert y["second_mode"]["passes"]
         # The map's error grows by the large-deflection shift (both reported), up to the bed's own spread
         shift_pct = abs(y["large_deflection"]["shift_pct"])
         assert y["large_deflection_shift_pct"] == y["large_deflection"]["shift_pct"]
-        assert kd["freq_error_pct"] == pytest.approx(spread_pct + abs(kd["large_deflection_shift_pct"]), abs=0.01)
-        assert y["freq_error_pct"] == pytest.approx(min(spread_pct + shift_pct, y["bed_spread_pct"]), abs=0.01)
-        # On PrintSim's own, smaller bed spread a map of this quality adds nothing
-        assert y["gain_predicted"] == pytest.approx(y["no_map"]["gain_predicted"])
+        assert y["freq_error_pct"] == pytest.approx(spread_pct + shift_pct, abs=0.01)
+        kd = y["kalico_default_spread"]
+        assert kd["bed_spread_pct"] == pytest.approx(100.0 * ua.DEFAULT_BED_SPREAD)
+        kd_error = spread_pct + abs(kd["large_deflection_shift_pct"])
+        assert kd["freq_error_pct"] == pytest.approx(min(kd_error, kd["bed_spread_pct"]), abs=0.01)
     no_map = evaluate_printer(_monolith(gantry__drive_mode="2wd"), panel_mesh_n=2).kalico_usable_accel["y"]
-    assert no_map["kalico_default_spread"]["gain_predicted"] < 1.15
-    # PrintSim's own bed spread is the workspace map's, far below Kalico's default
-    assert no_map["bed_spread_pct"] == no_map["workspace_spread_pct"] < 5.0
+    # Without a map, a modest gain at most at Kalico's default +/-5%. Kalico's own run says 1.26-1.30x
+    # at a damping ratio of 0.05; PrintSim's Monolith Y is damped more (about 0.07), which lowers it.
+    kd_no_map = no_map["kalico_default_spread"]["gain_predicted"]
+    assert 1.0 <= kd_no_map < 1.35
+    # PrintSim's own bed spread is the workspace map's, below Kalico's default, and worth more
+    assert no_map["bed_spread_pct"] == no_map["workspace_spread_pct"] < 100.0 * ua.DEFAULT_BED_SPREAD
+    assert no_map["gain_predicted"] > kd_no_map
     assert no_map["large_deflection"] is None
 
 
@@ -661,7 +711,7 @@ def test_anchor_is_invariant_to_selected_shaper_and_never_double_penalizes_foc_i
 def test_gain_ladder_and_plain_english_guidance() -> None:
     rec, graph = _axis()
 
-    # 1. FOC with internal FF + no map on a +/-12.3% bed: 4-rung ladder (stock -> current -> host_table -> host+map)
+    # 1. FOC with internal FF + no map on the default +/-5% bed: 4-rung ladder (stock -> current -> host_table -> host+map)
     foc_internal = ua.axis_usable_accel(
         "y",
         rec,
@@ -683,11 +733,11 @@ def test_gain_ladder_and_plain_english_guidance() -> None:
     assert all(r["verification"] == ua.VERIFICATION_LABEL for r in foc_internal["gain_ladder"])
     assert foc_internal["gain_ladder"][1]["is_current"] is True
     assert foc_internal["potential_unlocked"] is False
-    assert foc_internal["potential_accel_mm_s2"] > foc_internal["stock_max_accel_mm_s2"] * 1.8
+    assert foc_internal["potential_accel_mm_s2"] > foc_internal["stock_max_accel_mm_s2"] * 1.4
     assert "internal" in foc_internal["limiting_reason"].lower()
     assert "Host Table" in (foc_internal["next_unlock"] or "")
 
-    # 2. Open-loop stepper without map on a +/-12.3% bed: next_unlock recommends Belt-Frequency Map
+    # 2. Open-loop stepper without map on the default +/-5% bed: next_unlock recommends Belt-Frequency Map
     unmapped = ua.axis_usable_accel(
         "y",
         rec,
@@ -697,7 +747,7 @@ def test_gain_ladder_and_plain_english_guidance() -> None:
     assert [r["id"] for r in unmapped["gain_ladder"]] == ["stock_baseline", "current_config", "with_belt_freq_map"]
     assert unmapped["potential_unlocked"] is False
     assert "Belt-Frequency Map" in (unmapped["next_unlock"] or "")
-    assert unmapped["potential_accel_mm_s2"] > unmapped["usable_accel_expected_mm_s2"] * 1.5
+    assert unmapped["potential_accel_mm_s2"] > unmapped["usable_accel_expected_mm_s2"] * 1.2
 
     # 3. Already mapped + host_table: potential_unlocked is True and ladder has no redundant unlock rung
     unlocked = ua.axis_usable_accel(

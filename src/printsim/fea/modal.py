@@ -277,7 +277,7 @@ def _shaper_dict(s: InputShaperRecommendation) -> dict:
 def inverse_model_freq_spread(assembly: AssemblyModel | None, shaper_name: str | None = None) -> float:
     """+/- belt-frequency spread an inverse-model smoother has to absorb on this machine.
 
-    `INVERSE_MODEL_FREQ_SPREAD` (the corner-to-centre shift of a 300 mm CoreXY, Kalico's calibrator
+    `INVERSE_MODEL_FREQ_SPREAD` (the belt-frequency spread across the bed, +/-5%, Kalico's calibrator
     default), reduced to `belt_freq_map_residual_spread_pct` for `SMOOTH_FLATNESS` when Kalico's
     built `[belt_frequency_map]` (`belt_freq_map`) is enabled, or to `LPV_RESIDUAL_SPREAD_FRACTION`
     of the default spread when unbuilt LPV bed-map scheduling is enabled.
@@ -320,10 +320,10 @@ def inverse_model_robustness_derate(
     `resonance_hz * (1 +/- freq_spread)`. Ringing left after a move scales with residual times
     acceleration, so the acceleration at which that worst case rings no more than a kernel meeting
     Klipper's 5% tolerance (`EI_SHAPER_VIB_TOL`) is `tolerance / worst_residual` of the smoothing-
-    limited one. The double-zero and split-zero kernels stay under 5% over +/-12.3% and are not
-    derated; the single-zero kernel reaches about 15% and loses about two thirds. Kalico's own
-    calibrator goes further and rejects it (it retreats to its minimum frequency). The derate was
-    `max(0.60, ...)` on a narrower spread until 2026-11-30.
+    limited one. The double-zero and split-zero kernels stay under 5% over +/-5% (and over +/-12.3%)
+    and are not derated; the single-zero kernel reaches about 6% over +/-5% and loses about a fifth
+    (over +/-12.3% it reaches about 15% and loses about two thirds, and Kalico's calibrator rejects
+    it). The derate was `max(0.60, ...)` on a narrower spread until 2026-11-30.
     """
     pulses = get_shaper_pulses(shaper_name, float(shaper_freq_hz), damping_ratio=damping_ratio)
     test_freqs = [float(resonance_hz) * (1.0 + shift) for shift in freq_spread_shifts(freq_spread)]

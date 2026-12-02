@@ -5170,14 +5170,14 @@ class KinematicsSpec(BaseModel):
         description=(
             "Belt-frequency error of an unmapped bed: 'workspace' PrintSim's workspace frequency map for the axis "
             "(belt_freq_bed_spread_pct when the map is not computed), 'fixed' belt_freq_bed_spread_pct, 'larger' "
-            "the larger of the two. The figures at Kalico's +/-12.3% are always reported beside them"
+            "the larger of the two. The figures at Kalico's default +/-5% are always reported beside them"
         ),
     )
     belt_freq_bed_spread_pct: float = Field(
-        12.3,
+        5.0,
         ge=0.0,
         le=50.0,
-        description="Fixed belt-frequency spread of an unmapped bed (+/- %; Kalico default 12.3)",
+        description="Fixed belt-frequency spread of an unmapped bed (+/- %; Kalico default 5, was 12.3)",
     )
     smoother_window_belt_periods: float | Literal["auto"] = Field(
         "auto",

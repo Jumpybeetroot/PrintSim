@@ -291,7 +291,7 @@ def build_catalog_payload() -> dict[str, Any]:
             {"id": "zvdd", "name": "ZVDD (Zero Vibration Double-Derivative)", "short_name": "ZVDD"},
             {"id": "smooth_zv", "name": "SMOOTH_ZV (PrintSim sin² approximation of a smooth ZV)", "short_name": "SMOOTH_ZV"},
             {"id": "smooth_ei", "name": "SMOOTH_EI (PrintSim sin² approximation of a smooth EI)", "short_name": "SMOOTH_EI"},
-            {"id": "smooth_flatness", "name": "SMOOTH_FLATNESS (Kalico single-zero inverse-model smoother, not robust)", "short_name": "SMOOTH_FLATNESS"},
+            {"id": "smooth_flatness", "name": "SMOOTH_FLATNESS (Kalico single-zero inverse-model smoother, least robust)", "short_name": "SMOOTH_FLATNESS"},
             {"id": "smooth_flatness_zvd", "name": "SMOOTH_FLATNESS_ZVD (Kalico double-zero inverse-model smoother)", "short_name": "SMOOTH_FLATNESS_ZVD"},
             {"id": "smooth_flatness_ei", "name": "SMOOTH_FLATNESS_EI (Kalico split-zero inverse-model smoother)", "short_name": "SMOOTH_FLATNESS_EI"},
             {"id": "kalico_smooth_zv", "name": "smooth_zv (Kalico polynomial smoother)", "short_name": "smooth_zv"},

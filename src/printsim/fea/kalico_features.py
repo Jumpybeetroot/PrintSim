@@ -15,14 +15,15 @@ What the Kalico work established (2026-11):
   the fixed inverse-model kernels reduce ringing and do not raise acceleration.
 * Scored on what the toolhead does (Kalico `usable_accel.py`, `fea/kalico_usable_accel.py`), the
   belt-stretch term of `smooth_flatness` is worth acceleration only when the belt frequency is
-  known where the toolhead is. On corners (the calibrator rule): about 1.0-1.15x without a
-  belt-frequency map, about 2.1x and 2.9x with a map good to +/-5% or +/-3% on a clean 100 Hz axis,
-  of which Kalico's whole-chain simulation held about 75-100%. These are corner figures and an
-  upper estimate: on fine detail (`sim_awd_corexy.py --paths`: short segments, notches,
-  staircases; `fea/kalico_fine_detail.py`) Kalico holds less, nothing without a map, about
-  1.4-1.5x at +/-5% and about 2x at +/-3% on Monolith-class Y, and a second resonance carrying 30%
-  or more of the nozzle's motion (`fea/kalico_second_mode.py`) caps it at about 1.5-1.9x. The
-  expected figure is the smaller of the whole-chain and fine-detail ones.
+  known where the toolhead is. On corners (the calibrator rule) on Kalico's default +/-5% bed:
+  about 1.5x without a belt-frequency map, 2.0x and 2.4x with a map good to +/-3% or +/-2% on a
+  clean 100 Hz axis, which Kalico's whole-chain simulation held (on a +/-12.3% bed: 1.1x, 2.1x at
+  +/-5%, 2.9x at +/-3%, of which it held 75-100%). These are corner figures and an upper estimate:
+  on fine detail (`sim_awd_corexy.py --paths`: short segments, notches, staircases;
+  `fea/kalico_fine_detail.py`) Kalico holds less, about 1.25x without a map, 1.4-1.6x at +/-3% and
+  1.9-2.0x at +/-2% on Monolith-class Y, and a second resonance carrying 30% of the nozzle's motion
+  (`fea/kalico_second_mode.py`) caps it at about 1.1-1.4x (50%: 1.1x). The expected figure is the
+  smaller of the whole-chain and fine-detail ones.
 * With an ideal motor, one belt mode at 100 Hz, damping ratio 0.05, 25,000 mm/s^2 and a 300 mm/s
   reversal, the miss at the turnaround / ring left over +/-12.3% belt frequency is: `smooth_mzv`
   30 um / 9-11 um, `smooth_flatness` 15 / 3-10, `smooth_flatness_zvd` 91 / 2-6,
@@ -87,9 +88,11 @@ LPV_RESIDUAL_SPREAD_FRACTION: float = 0.15
 #
 # Share of the predicted gain the expected figure keeps: expected = anchor x (1 + share x (predicted
 # gain - 1)). Kalico's whole-chain simulation (`sim_awd_corexy.py --chain`: a belt whose frequency
-# changes +/-12.3% along the axis, the mapped smoother, the map-following feedforward and the servo)
-# held about 75-100% of the predicted gain on its two test machines (README_AWD.md, "Checked against
-# the whole chain"); Kalico's own advice is to take about 0.85 of the calibrator's gain.
+# changes along the axis, the mapped smoother, the map-following feedforward and the servo) held
+# about 75-100% of the predicted gain on its two test machines with a +/-12.3% bed and the predicted
+# gain or a little more with its default +/-5% (README_AWD.md, "Checked against the whole chain"); a
+# third machine held only half on its worst axis. 0.85 stays as the conservative share and Kalico
+# still calls the calibrator's figure an upper estimate.
 WHOLE_CHAIN_GAIN_SHARE: float = 0.85
 # FOC with the feedforward built into the MCU (`ff_source: internal`): the servo does not follow the
 # sharper motor command of a compensating kernel. In Kalico's simulator those kernels came out at
@@ -113,21 +116,22 @@ KALICO_FEATURE_STATUS: dict[str, dict[str, object]] = {
         "label": "SMOOTH_FLATNESS (single zero)",
         "built": True,
         "note": (
-            "Not robust at its default window without a belt-frequency map: an exact zero is only as "
-            "good as the frequency it sits at. Over the +/-12.3% corner-to-centre belt-frequency "
-            "spread of a 300 mm CoreXY its residual reaches about 15%, and Kalico's calibrator "
-            "rejects it. With a belt-frequency map and a shorter window its stretch term is what "
-            "the usable-acceleration figures are for: none without a map, about 1.4-1.5x with one "
-            "good to +/-5% and about 2x at +/-3% in Kalico's fine-detail check (its corner rule "
-            "says more and is an upper estimate)."
+            "An exact zero is only as good as the frequency it sits at. Over Kalico's default "
+            "+/-5% belt-frequency spread across the bed its residual reaches about 6% and it keeps "
+            "about four fifths of its acceleration (over +/-12.3% it reaches about 15% and Kalico's "
+            "calibrator rejects it). Its stretch term is what the usable-acceleration figures are "
+            "for: on a +/-5% bed about 1.25x without a map, 1.4-1.6x with one good to +/-3% and "
+            "1.9-2.0x at +/-2% in Kalico's fine-detail check (its corner rule says more and is an "
+            "upper estimate)."
         ),
     },
     "input_shaper:smooth_flatness_zvd": {
         "label": "SMOOTH_FLATNESS_ZVD (double zero)",
         "built": True,
         "note": (
-            "Robust low-ringing smoother (under 3% residual over +/-12.3%). About two thirds of "
-            "MZV's acceleration for roughly half the ringing; it does not raise acceleration."
+            "Robust low-ringing smoother (under 3% residual even over +/-12.3%). About three quarters "
+            "of MZV's acceleration when fitted over the default +/-5% bed spread (two thirds over "
+            "+/-12.3%) for roughly half the ringing; it does not raise acceleration."
         ),
     },
     "input_shaper:smooth_flatness_ei": {
@@ -175,9 +179,10 @@ KALICO_FEATURE_STATUS: dict[str, dict[str, object]] = {
             "A measured grid of belt frequencies; the step generator scales smooth_flatness's "
             "stretch term to the frequency where the toolhead is. Reduces single-zero smooth_flatness's "
             "frequency-spread error to the map residual (default +/-3%, removing its unmapped robustness "
-            "derate) and is what buys usable acceleration: none without it on a +/-12.3% bed, about "
-            "1.4-1.5x with a map good to +/-5% and about 2x at +/-3% on fine detail in Kalico's "
-            "simulator, less if a second resonance carries 30% or more of the nozzle's motion. Tested "
+            "derate) and adds usable acceleration: on Kalico's default +/-5% bed about 1.25x without "
+            "it, 1.4-1.6x with a map good to +/-3% and 1.9-2.0x at +/-2% on fine detail in Kalico's "
+            "simulator (on a +/-12.3% bed none without it, and the map buys more), less if a second "
+            "resonance carries 30% or more of the nozzle's motion. Tested "
             "as a small library built from the step generator sources, not inside a live Klipper."
         ),
     },

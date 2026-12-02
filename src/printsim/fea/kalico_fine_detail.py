@@ -482,7 +482,13 @@ def stock_smoother_max_accel(kernel: Kernel, scv_mm_s: float = PATH_SCV, target_
 
 # Kalico README_AWD.md "Checked on fine detail (--paths)", Y axis, both Monolith presets,
 # 150-500 mm/s: fine-detail gain over smooth_mzv at its stock recommendation, (low, high).
-# Key: map error (fraction), None = no map. ±12.3% bed, then a bed within ±3% (--freq-spread 0.03).
+# Key: map error (fraction), None = no map. Kalico's default ±5% bed (rerun 2026-11-30, Kalico
+# 71ba412a), the earlier ±12.3% bed (--freq-spread 0.123), and a bed within ±3% (--freq-spread 0.03).
+FINE_DETAIL_TABLE_BED_5: dict[float | None, tuple[float, float]] = {
+    None: (1.12, 1.25),
+    0.03: (1.38, 1.62),
+    0.02: (1.88, 2.00),
+}
 FINE_DETAIL_TABLE_BED_123: dict[float | None, tuple[float, float]] = {
     None: (0.88, 0.88),
     0.05: (1.38, 1.50),
@@ -494,29 +500,48 @@ FINE_DETAIL_TABLE_BED_3: dict[float | None, tuple[float, float]] = {
     0.02: (1.60, 1.75),
 }
 # "With a second mode (--paths --second-mode SHARE)": second mode at 1.4x the belt frequency,
-# equal damping, known to ±3%; ±12.3% bed, 300 mm/s. Key: share, then map error.
-FINE_DETAIL_SECOND_MODE_TABLE: dict[float, dict[float | None, tuple[float, float]]] = {
+# equal damping, known to ±3%; Y, 300 mm/s. Key: share (0.0 = no second mode, the same runs' own
+# baseline), then map error. On the default ±5% bed, then on the ±12.3% bed (whose baseline is
+# FINE_DETAIL_TABLE_BED_123).
+FINE_DETAIL_SECOND_MODE_TABLE_BED_5: dict[float, dict[float | None, tuple[float, float]]] = {
+    0.0: {None: (1.25, 1.25), 0.03: (1.50, 1.50), 0.02: (1.88, 1.88)},
+    0.15: {None: (1.12, 1.25), 0.03: (1.50, 1.50), 0.02: (1.88, 1.88)},
+    0.30: {None: (1.12, 1.12), 0.03: (1.25, 1.38), 0.02: (1.25, 1.75)},
+    0.50: {None: (0.88, 1.00), 0.03: (1.00, 1.12), 0.02: (1.00, 1.12)},
+}
+FINE_DETAIL_SECOND_MODE_TABLE_BED_123: dict[float, dict[float | None, tuple[float, float]]] = {
+    0.0: dict(FINE_DETAIL_TABLE_BED_123),
     0.15: {None: (0.75, 0.88), 0.05: (1.38, 1.38), 0.03: (1.88, 2.00), 0.02: (2.38, 2.38)},
     0.30: {None: (0.75, 0.88), 0.05: (1.38, 1.38), 0.03: (1.62, 1.75), 0.02: (1.50, 1.88)},
     0.50: {None: (0.62, 0.88), 0.05: (1.12, 1.12), 0.03: (1.12, 1.12), 0.02: (1.12, 1.12)},
 }
-TABLE_BED_SPREADS = (0.03, 0.123)
+TABLE_BED_SPREADS = (0.03, 0.05, 0.123)
 TABLE_SECOND_RATIO = 1.4
 TABLE_SHARE_MAX = 0.5
-_TABLE_ERRORS = (None, 0.05, 0.03, 0.02)
 
 
 def _mid(rng: tuple[float, float]) -> float:
     return 0.5 * (rng[0] + rng[1])
 
 
-def _row(table: dict[float | None, tuple[float, float]]) -> tuple[list[float], list[float]]:
-    """A ±12.3% row as (x, gain) with x = ln(0.123 / error), no map at x = 0."""
-    xs, gs = [], []
-    for err in _TABLE_ERRORS:
-        xs.append(0.0 if err is None else math.log(TABLE_BED_SPREADS[1] / err))
-        gs.append(_mid(table[err]))
-    return xs, gs
+def _row(table: dict[float | None, tuple[float, float]], bed: float) -> tuple[list[float], list[float]]:
+    """A bed's row as (x, gain) with x = ln(bed / error), no map at x = 0, in increasing x."""
+    pts = sorted((0.0 if err is None else math.log(bed / err), _mid(rng)) for err, rng in table.items())
+    return [x for x, _ in pts], [g for _, g in pts]
+
+
+def _with_second_mode(
+    tables: dict[float, dict[float | None, tuple[float, float]]], bed: float, x: float, share: float, gain: float
+) -> float:
+    """``gain`` scaled by a second-mode table's ratio to its own no-second-mode row at improvement
+    ``x``, capped at that share's best entry."""
+    shares = sorted(tables)
+    rows = [_row(tables[s], bed) for s in shares]
+    at_x = [float(np.interp(x, xs, gs)) for xs, gs in rows]
+    ratio = float(np.interp(share, shares, [a / at_x[0] for a in at_x]))
+    inv_caps = [0.0] + [1.0 / max(gs) for _, gs in rows[1:]]
+    cap = 1.0 / max(float(np.interp(share, shares, inv_caps)), 1e-9)
+    return min(gain * ratio, cap)
 
 
 def interpolate_fine_detail_gain(
@@ -527,42 +552,41 @@ def interpolate_fine_detail_gain(
 ) -> dict[str, Any]:
     """Fine-detail gain over the anchor, read from Kalico's tables (not run on this machine).
 
-    No map: log-linear in the bed spread between ±3% (1.45x) and ±12.3% (0.88x). With a map: the
-    no-map figure of this bed plus what a map of the same improvement ``ln(bed / error)`` adds on
-    the ±12.3% bed (reproduces the ±3% bed's ±2% entry, 1.70x against 1.60-1.75x). A second mode
-    scales it by the second-mode table's ratio at that improvement and caps it at that share's best
-    entry (1.12x at a share of 0.5). Outside the tables every input is held at the nearest entry,
-    and ``held`` lists which.
+    No map: piecewise log-linear in the bed spread through ±3% (1.45x), ±5% (1.19x) and ±12.3%
+    (0.88x). With a map: the no-map figure of this bed plus what a map of the same improvement
+    ``ln(bed / error)`` adds on the ±5% and ±12.3% beds, blended log-linearly between them (the ±5%
+    bed's alone for narrower beds; it reproduces the ±3% bed's ±2% entry, 1.70x against 1.60-1.75x).
+    A second mode scales it by each bed's second-mode table's ratio at that improvement, capped at
+    that share's best entry, blended the same way (about 1.1x at a share of 0.5). Each table entry
+    is reproduced at its own bed. Outside the tables every input is held at the nearest entry, and
+    ``held`` lists which.
     """
-    b_lo, b_hi = TABLE_BED_SPREADS
+    b_lo, b_mid, b_hi = TABLE_BED_SPREADS
     held: list[str] = []
     b = float(bed_spread)
     if b < b_lo - 1e-9 or b > b_hi + 1e-9:
         held.append("bed_spread")
     b_c = min(max(b, b_lo), b_hi)
-    g_lo, g_hi = _mid(FINE_DETAIL_TABLE_BED_3[None]), _mid(FINE_DETAIL_TABLE_BED_123[None])
-    t = math.log(b_c / b_lo) / math.log(b_hi / b_lo)
-    no_map = g_lo + t * (g_hi - g_lo)
-    xs, base = _row(FINE_DETAIL_TABLE_BED_123)
+    logs = [math.log(v) for v in TABLE_BED_SPREADS]
+    no_map_at = [_mid(t[None]) for t in (FINE_DETAIL_TABLE_BED_3, FINE_DETAIL_TABLE_BED_5, FINE_DETAIL_TABLE_BED_123)]
+    no_map = float(np.interp(math.log(b_c), logs, no_map_at))
+    # Weight of the ±12.3% bed's map increments against the ±5% bed's
+    t = min(max((math.log(b_c) - logs[1]) / (logs[2] - logs[1]), 0.0), 1.0)
+    rows = ((1.0 - t, _row(FINE_DETAIL_TABLE_BED_5, b_mid)), (t, _row(FINE_DETAIL_TABLE_BED_123, b_hi)))
     x = 0.0
     if map_error is not None and map_error < b - 1e-12:
         x = math.log(b / max(float(map_error), 1e-6))
-        if x > xs[-1] + 1e-9:
-            held.append("map_error")
-    x_c = min(max(x, 0.0), xs[-1])
-    gain = no_map + float(np.interp(x_c, xs, base)) - base[0]
+    if any(w > 1e-9 and x > xs[-1] + 1e-9 for w, (xs, _) in rows):
+        held.append("map_error")
+    gain = no_map + sum(w * (float(np.interp(x, xs, gs)) - gs[0]) for w, (xs, gs) in rows)
     c = abs(float(share))
     if c > 0.0:
         if c > TABLE_SHARE_MAX + 1e-9:
             held.append("share")
         c = min(c, TABLE_SHARE_MAX)
-        shares = [0.0] + sorted(FINE_DETAIL_SECOND_MODE_TABLE)
-        rows = [base] + [_row(FINE_DETAIL_SECOND_MODE_TABLE[s])[1] for s in shares[1:]]
-        at_x = [float(np.interp(x_c, xs, r)) for r in rows]
-        ratio = float(np.interp(c, shares, [a / at_x[0] for a in at_x]))
-        inv_caps = [0.0] + [1.0 / max(r) for r in rows[1:]]
-        cap = 1.0 / max(float(np.interp(c, shares, inv_caps)), 1e-9)
-        gain = min(gain * ratio, cap)
+        gain = (1.0 - t) * _with_second_mode(FINE_DETAIL_SECOND_MODE_TABLE_BED_5, b_mid, x, c, gain) + t * (
+            _with_second_mode(FINE_DETAIL_SECOND_MODE_TABLE_BED_123, b_hi, x, c, gain)
+        )
         if abs(float(share_ratio) - TABLE_SECOND_RATIO) > 0.2:
             held.append("share_ratio")
         if share < 0.0:
@@ -574,7 +598,9 @@ def interpolation_note(held: Sequence[str]) -> str:
     """Plain words for `interpolate_fine_detail_gain`'s ``held`` list."""
     text = {
         "bed_spread": "the bed spread is outside the tables' ±3-12.3% and is held at the nearest end",
-        "map_error": "the map is better than the tables' best (an improvement of ±12.3% to ±2%) and is held there",
+        "map_error": (
+            "the map's improvement over the bed is beyond the tables' (±5% to ±2%, ±12.3% to ±2%) and is held there"
+        ),
         "share": "the second mode's share is above the tables' 0.5 and is held there",
         "share_ratio": "the second mode is not near the tables' 1.4x the belt frequency",
         "share_sign": "the second mode's share is negative (sensor side); its size is used",
@@ -596,7 +622,7 @@ def run_fine_detail_paths(
     """Replace the interpolated fine-detail figures of ``usable`` by the path check's, in place.
 
     ``usable`` is a `kalico_usable_accel.compute_kalico_usable_accel` result. For each axis, its own
-    bed spread and Kalico's ±12.3%, with and without the map, the candidate is ``smooth_flatness``
+    bed spread and Kalico's default ±5%, with and without the map, the candidate is ``smooth_flatness``
     at that scenario's window; ``expected`` is recomputed as the smaller of whole chain and fine
     detail. Returns ``usable``.
     """

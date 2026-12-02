@@ -299,7 +299,7 @@ def test_all_five_honest_engineering_diagnostics_and_api_catalog() -> None:
     s1.kinematics.input_shaper = "smooth_flatness"
     s1.kinematics.lpv_workspace_scheduling = False
     r1 = evaluate_printer(s1, panel_mesh_n=2)
-    assert any("lpv" in d.lower() and "corner" in d.lower() for d in r1.diagnostics)
+    assert any("lpv" in d.lower() and "spread across the bed" in d.lower() for d in r1.diagnostics)
 
     # 2. smooth_flatness with torque_safety_margin < 1.25
     # (With B-04 consistent peak/RMS pull-out curve & B-06 exact CoreXY vector torque, margin at 35k is ~1.34;

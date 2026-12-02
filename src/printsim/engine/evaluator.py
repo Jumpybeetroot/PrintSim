@@ -204,13 +204,13 @@ def _kalico_feature_diagnostics(
             spread_label = (
                 "belt-frequency map residual spread"
                 if (shaper_id == "SMOOTH_FLATNESS" and kin_spec.belt_freq_map and not kin_spec.lpv_workspace_scheduling)
-                else "corner-to-centre belt-frequency spread"
+                else "belt-frequency spread across the bed"
             )
             out.append(
                 f"{shaper_id} is not robust to the +/-{100.0 * spread:.1f}% {spread_label}: "
                 f"worst-case residual {100.0 * worst:.0f}% against a 5% tolerance, so the recommended "
                 f"acceleration is cut to {100.0 * derate:.0f}% of its smoothing limit (Kalico's SHAPER_CALIBRATE "
-                f"rejects it outright). {fix}{lpv_note}"
+                f"fits it with a small residual over its default +/-5% and rejects it over +/-12.3%). {fix}{lpv_note}"
             )
         if shaper_id == "SMOOTH_FLATNESS":
             effect = (

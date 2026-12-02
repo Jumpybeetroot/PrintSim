@@ -54,8 +54,9 @@ if TYPE_CHECKING:  # pragma: no cover
 # Label carried by every figure this module reports.
 VERIFICATION_LABEL = "simulated, not hardware-verified"
 
-# Belt-frequency error of an unmapped bed: the +/-12.3% corner-to-centre shift of a 300 mm AWD CoreXY
-# (Kalico `shaper_defs.DEFAULT_INVERSE_MODEL_FREQ_SPREAD`).
+# Belt-frequency error of an unmapped bed, +/-5% (Kalico `usable_accel.DEFAULT_BED_SPREAD` and
+# `shaper_defs.DEFAULT_INVERSE_MODEL_FREQ_SPREAD`, +/-12.3% before 2026-11-30; see
+# `klipper_shaper.INVERSE_MODEL_FREQ_SPREAD`).
 DEFAULT_BED_SPREAD: float = INVERSE_MODEL_FREQ_SPREAD
 # The anchor is granted at least the residual stock shapers are designed for.
 RESIDUAL_FLOOR: float = 0.05
@@ -1807,7 +1808,7 @@ def compute_kalico_usable_accel(
             "and fine detail ('expected_set_by'). The second mode's share at the nozzle comes from PrintSim's own "
             "modal result at bed centre and both X edges (Kalico's two-mode form, read from the two peak heights). "
             "The unmapped bed spread is PrintSim's own workspace map unless set otherwise; "
-            "'kalico_default_spread' repeats the figures at Kalico's +/-12.3%. With a map, the large-deflection "
+            "'kalico_default_spread' repeats the figures at Kalico's default +/-5%. With a map, the large-deflection "
             "belt-stiffness shift is added to the map's error. 'second_mode' is Kalico's earlier amplitude rule, "
             "reported only. Linear belt otherwise. Simulated, not hardware-verified. The stock recommendation is "
             "unchanged."

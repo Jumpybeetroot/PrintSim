@@ -692,7 +692,7 @@ export interface KalicoUsableAccelAxis extends KalicoUsableAccelFigures {
   window_mode: "auto" | "fixed";
   motor_accel_factor: number;
   no_map: KalicoUsableAccelNoMap;
-  /** The same figures at Kalico's ±12.3% bed spread. */
+  /** The same figures at Kalico's default ±5% bed spread. */
   kalico_default_spread: KalicoUsableAccelFigures & {
     bed_spread_pct: number;
     freq_error_pct: number;

@@ -260,7 +260,7 @@ TOOLS_SCHEMA = [
             "compensation, instead of the interpolated tables the normal evaluation uses. Returns per axis "
             "stock, corner, whole-chain, fine-detail and expected usable acceleration (expected = the smaller "
             "of whole chain and fine detail, with which one sets it), for PrintSim's own bed spread and "
-            "Kalico's +/-12.3%, with and without the belt-frequency map, and the second mode's share of the "
+            "Kalico's default +/-5%, with and without the belt-frequency map, and the second mode's share of the "
             "nozzle's motion at bed centre and both X edges. Takes tens of seconds. Simulated, not "
             "hardware-verified."
         ),

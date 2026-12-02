@@ -51,7 +51,15 @@ def _check(machine: tuple[float, float], bed: float, err: float | None, share: f
 # ---------------------------------------------------------------------------------------------
 
 # (machine, bed spread, map error, second-mode share, (low, high)) from README_AWD.md, 300 mm/s
+# (the ±5% fine-detail rows span 150-500 mm/s; their second-mode rows are at 300 mm/s)
 REFERENCE_CASES = [
+    (AWD_Y, 0.05, None, 0.0, (1.12, 1.25)),
+    (AWD_Y, 0.05, 0.03, 0.0, (1.50, 1.62)),
+    (AWD_Y, 0.05, 0.02, 0.0, (1.88, 2.00)),
+    (TWO_WD_Y, 0.05, None, 0.0, (1.25, 1.25)),
+    (TWO_WD_Y, 0.05, 0.03, 0.0, (1.38, 1.50)),
+    (AWD_Y, 0.05, 0.03, 0.30, (1.25, 1.38)),
+    (AWD_Y, 0.05, 0.02, 0.50, (1.00, 1.12)),
     (AWD_Y, 0.123, None, 0.0, (0.88, 0.88)),
     (AWD_Y, 0.123, 0.05, 0.0, (1.38, 1.50)),
     (AWD_Y, 0.123, 0.03, 0.0, (2.12, 2.12)),
@@ -99,16 +107,31 @@ def test_a_second_mode_lowers_the_fine_detail_figure() -> None:
 
 
 def test_interpolation_reproduces_the_table_entries_and_says_what_it_held() -> None:
-    for err, rng in fd.FINE_DETAIL_TABLE_BED_123.items():
-        assert fd.interpolate_fine_detail_gain(0.123, err)["gain"] == pytest.approx(sum(rng) / 2, abs=1e-3)
+    for bed, table in ((0.05, fd.FINE_DETAIL_TABLE_BED_5), (0.123, fd.FINE_DETAIL_TABLE_BED_123)):
+        for err, rng in table.items():
+            assert fd.interpolate_fine_detail_gain(bed, err)["gain"] == pytest.approx(sum(rng) / 2, abs=1e-3)
     assert fd.interpolate_fine_detail_gain(0.03, None)["gain"] == pytest.approx(1.45, abs=1e-3)
     lo, hi = fd.FINE_DETAIL_TABLE_BED_3[0.02]
     assert lo <= fd.interpolate_fine_detail_gain(0.03, 0.02)["gain"] <= hi
-    for share, row in fd.FINE_DETAIL_SECOND_MODE_TABLE.items():
-        for err, (lo, hi) in row.items():
-            got = fd.interpolate_fine_detail_gain(0.123, err, share)["gain"]
-            assert lo - 1e-3 <= got <= hi + 1e-3, (share, err, got)
+    # No map, the gain falls as the bed widens; between the tables a map's worth is blended
+    no_map = [fd.interpolate_fine_detail_gain(b, None)["gain"] for b in (0.03, 0.05, 0.08, 0.123)]
+    assert no_map == sorted(no_map, reverse=True)
+    mid = fd.interpolate_fine_detail_gain(0.08, 0.05)["gain"]
+    assert no_map[2] < mid < fd.interpolate_fine_detail_gain(0.123, 0.05)["gain"]
+    # Second mode, shares > 0: within the ranges on the ±12.3% bed; on the ±5% bed within 6% of them
+    # (the fine-detail row spans 150-500 mm/s and is scaled by the 300 mm/s runs' ratio)
+    for bed, tables, tol in (
+        (0.123, fd.FINE_DETAIL_SECOND_MODE_TABLE_BED_123, 0.0),
+        (0.05, fd.FINE_DETAIL_SECOND_MODE_TABLE_BED_5, 0.06),
+    ):
+        for share, row in tables.items():
+            if share == 0.0:
+                continue
+            for err, (lo, hi) in row.items():
+                got = fd.interpolate_fine_detail_gain(bed, err, share)["gain"]
+                assert (1 - tol) * lo - 1e-3 <= got <= (1 + tol) * hi + 1e-3, (bed, share, err, got)
     assert fd.interpolate_fine_detail_gain(0.123, 0.03)["held"] == []
+    assert fd.interpolate_fine_detail_gain(0.05, 0.02)["held"] == []
     out = fd.interpolate_fine_detail_gain(0.015, 0.001, 0.7, share_ratio=2.0)
     assert set(out["held"]) == {"bed_spread", "map_error", "share", "share_ratio"}
     assert "nearest" in fd.interpolation_note(out["held"])

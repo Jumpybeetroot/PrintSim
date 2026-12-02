@@ -60,11 +60,17 @@ INVERSE_MODEL_SHAPER_NAMES: tuple[str, ...] = (
     "SMOOTH_FLATNESS_ZVD",
     "SMOOTH_FLATNESS_EI",
 )
-# Belt-frequency spread (+/- fraction of the tuned frequency) the inverse-model smoothers are scored
-# over: the corner-to-centre shift of a 300 mm CoreXY, Kalico's ``DEFAULT_INVERSE_MODEL_FREQ_SPREAD``.
-# An exact zero is only as good as the frequency it sits at, so these kernels are scored on their
-# worst case over the spread instead of at the measured peak alone (Kalico ``shaper_calibrate.py``).
-INVERSE_MODEL_FREQ_SPREAD: float = 0.123
+# Belt-frequency spread across the bed (+/- fraction of the tuned frequency) the inverse-model
+# smoothers are scored over, Kalico's ``DEFAULT_INVERSE_MODEL_FREQ_SPREAD``. An exact zero is only as
+# good as the frequency it sits at, so these kernels are scored on their worst case over the spread
+# instead of at the measured peak alone (Kalico ``shaper_calibrate.py``). 5% is a round figure above
+# what PrintSim's belt-branch model gives for a 300 mm CoreXY with the motors and the frame in series
+# (about +/-3.5% AWD on open-loop steppers, +/-4.4% AWD with the rotor held by FOC, +/-2% 2WD, +/-5.5%
+# if the belt were the only compliance). It was +/-12.3% until 2026-12-02 (Kalico until 710e9bb6,
+# 2026-11-30), from a belt-only estimate with shorter fixed runs. No measured bed map backs either
+# figure. Keep it equal to `kalico_usable_accel.DEFAULT_BED_SPREAD` and the schema default
+# `belt_freq_bed_spread_pct` (tests/test_kalico_usable_accel.py).
+INVERSE_MODEL_FREQ_SPREAD: float = 0.05
 # Motor acceleration relative to commanded toolhead acceleration (the kernel's L1 norm; the negative
 # lobes are the belt-stretch pre-lead). 1.0 for every non-negative kernel.
 INVERSE_MODEL_L1_ACCEL_FACTOR: dict[str, float] = {

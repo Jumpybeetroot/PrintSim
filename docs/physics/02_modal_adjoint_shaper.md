@@ -304,8 +304,12 @@ is not used for scoring anywhere.
 
 **Robustness.** An exact zero is only as good as the frequency it sits at. As in Kalico's
 calibrator, the three inverse-model smoothers are fitted on their worst-case remaining vibration over
-a belt-frequency spread of $\pm12.3\%$ (`INVERSE_MODEL_FREQ_SPREAD`, five points; the
-corner-to-centre shift of a 300 mm CoreXY). Every other shaper is fitted at the measured peak alone,
+a belt-frequency spread across the bed of $\pm5\%$ (`INVERSE_MODEL_FREQ_SPREAD`, five points; Kalico's
+`DEFAULT_INVERSE_MODEL_FREQ_SPREAD` since 710e9bb6, 2026-11-30, and PrintSim's since 2026-12-02). 5% is a
+round figure above PrintSim's belt-branch model for a 300 mm CoreXY with the motors and the frame in
+series: about $\pm3.5\%$ AWD on open-loop steppers, $\pm4.4\%$ AWD with the rotor held by FOC, $\pm2\%$
+2WD, $\pm5.5\%$ if the belt were the only compliance. Both used $\pm12.3\%$ before, from a belt-only
+estimate with shorter fixed runs; no measured bed map backs either figure. Every other shaper is fitted at the measured peak alone,
 so stock results are unchanged. The recommended acceleration is then derated to ringing parity with
 Klipper's 5% tolerance: ringing after a move scales with residual times acceleration, so
 
@@ -329,8 +333,8 @@ once the belt frequency is mapped: see §4.3.1.
 
 | Feature (`kinematics.*`) | In the firmware? | Effect on recommended acceleration | Why |
 | :--- | :---: | :--- | :--- |
-| `input_shaper: smooth_flatness` | built | about a third of its ZV-class smoothing limit unmapped; scales up with `belt_freq_map` residual (full at <= +/-2%) | single zero is not robust to +/-12.3% unmapped spread; built `[belt_frequency_map]` scales its stretch term across the bed |
-| `input_shaper: smooth_flatness_zvd` / `_ei` | built | about 0.64 / 0.69 of MZV | motor-side scoring; robust fixed kernels (cannot follow `[belt_frequency_map]`), so no derate |
+| `input_shaper: smooth_flatness` | built | about four fifths of its ZV-class smoothing limit unmapped over the default +/-5% (about a third over +/-12.3%); scales up with `belt_freq_map` residual (full at <= +/-2%) | single zero rings about 6% over +/-5% (15% over +/-12.3%) against the 5% tolerance; built `[belt_frequency_map]` scales its stretch term across the bed |
+| `input_shaper: smooth_flatness_zvd` / `_ei` | built | about 0.76 / 0.81 of MZV fitted over +/-5% (0.64 / 0.69 over +/-12.3%) | motor-side scoring; robust fixed kernels (cannot follow `[belt_frequency_map]`), so no derate |
 | `notch_filter_hz` (TMC4671 `BIQUAD_T`) | built | none | A loop-stability device inside the velocity loop. In Kalico's simulator it gave no corner-error benefit, roughly halved belt-mode damping (0.13 to 0.07) and lowered the coupled mode about 7%. It used to be carved out of the resonance PSD (+35% to +79%) and cascaded on the position command in `mechatronics.py`. Since 2026-11-30 the coupled servo model carries it on the torque command inside the closed loop, so the workspace map and ballbar show its damping and frequency cost (finding M8 in [03](03_kinematics_mechatronics_components.md), audit B-29); the recommended acceleration is unchanged. |
 | `awd_sync_mode` | built (four motors) | unchanged model (motor stiffness x1.06 / x1.12, small damping) | not part of this recalibration |
 | velocity / acceleration feedforward, built into the MCU (`ff_source: internal`) | built for a leader/follower pair only, so not on 2WD | none on the stock figure; FOC results assume the tracking set by `servo_pos_bw_hz` | with it the servo does not follow a stretch-compensating kernel (0.8x penalty on the usable figure, §4.3.1) |
@@ -429,14 +433,16 @@ and the output names which of the two binds (`limiting_factor`: `rounding` or `r
 **Which error $e$.** A fixed kernel (the anchor, `smooth_flatness_zvd`, ...) sees the whole bed.
 `kinematics.belt_freq_bed_spread` picks `workspace` (the default: PrintSim's 5x5 workspace frequency
 map for the axis, $(f_{\max}-f_{\min})/(f_{\max}+f_{\min})$ as Kalico computes a map's spread),
-`fixed` (`belt_freq_bed_spread_pct`, default ±12.3%, Kalico's default) or `larger`. The same figures
-at Kalico's ±12.3% are always reported beside them (`kalico_default_spread`). `smooth_flatness` with
+`fixed` (`belt_freq_bed_spread_pct`, default ±5%, Kalico's default; ±12.3% until 2026-12-02) or
+`larger`. The same figures at Kalico's default ±5% are always reported beside them
+(`kalico_default_spread`). `smooth_flatness` with
 `belt_freq_map: true` sees the map's residual (`belt_freq_map_residual_spread_pct`, default ±3%) plus
 the large-deflection shift below, because its stretch term follows the map; never more than the bed's
 own spread (a map worse than the bed would not be used). Without a map it sees the whole bed. Kalico's
 calibrator instead raises the bed spread to the map's residual, because there the bed spread is the
-map's own measurement; here it is modelled. On the Monolith the workspace map gives about ±3% per
-axis, so a ±3-5% map adds nothing there; at ±12.3% it is what buys acceleration.
+map's own measurement; here it is modelled. On the Monolith the workspace map gives about ±2-4% per
+axis, so a ±3-5% map adds little there. At Kalico's ±5% the unmapped kernel already gains (about
+1.25x on fine detail) and a map adds to it; at the earlier ±12.3% the map is what buys acceleration.
 
 **Large deflection** (`large_deflection_shift`). The belt's small-signal stiffness depends on its
 tension (cord crimp, pulley-wrap bending, catenary sag: `compute_drive_stiffness_details_n_per_m` with
@@ -533,9 +539,10 @@ belt A 529 and belt B 515 N/mm: X/Y cross-coupling 1.8-2.1% along mid-Y (was 0),
 little with tension above its crimp toe.
 
 **Corner, whole chain, fine detail, expected.** "Predicted" is the calibrator's corner rule, an
-upper estimate. Kalico's whole-chain simulation (a belt whose frequency changes ±12.3% along the
-axis, the mapped smoother, map-following feedforward, the servo) held about 75-100% of its gain on
-corners and reversals, so "whole chain" is $a_{\text{stock}}\,(1 + 0.85\,(g_{\text{predicted}} - 1))$
+upper estimate. Kalico's whole-chain simulation (a belt whose frequency changes along the axis, the
+mapped smoother, map-following feedforward, the servo) held about 75-100% of its gain on corners and
+reversals with a ±12.3% bed and the predicted gain or a little more with its default ±5% (a third test
+machine held only half on its worst axis), so "whole chain" stays $a_{\text{stock}}\,(1 + 0.85\,(g_{\text{predicted}} - 1))$
 (`WHOLE_CHAIN_GAIN_SHARE`); a penalty or a loss is not derated. Both test corners whose acceleration
 phases are at least as long as the kernel.
 
@@ -551,10 +558,13 @@ toolhead went; "holds" is the highest multiple of the anchor's acceleration, in 
 before that error first exceeds the anchor's on the same path by more than 2% + 1 µm, the anchor at
 ±bed spread and the candidate at ± its error. The fine-detail gain is the worst path's other than the
 plain corner. The default evaluation does not run it: it interpolates Kalico's published tables
-(`interpolate_fine_detail_gain`; no map log-linear in the bed spread between ±3% (1.45x) and ±12.3%
-(0.88x); a map adds what a map of the same improvement $\ln(\text{bed}/\text{error})$ adds on the
-±12.3% bed; a second mode scales that by the share table's ratio and caps it at the share's best
-entry; inputs outside the tables are held at the nearest entry and listed in `held`) and says so
+(`interpolate_fine_detail_gain`; no map piecewise log-linear in the bed spread through ±3% (1.45x),
+±5% (1.19x) and ±12.3% (0.88x); a map adds what a map of the same improvement
+$\ln(\text{bed}/\text{error})$ adds on the ±5% and ±12.3% beds, blended log-linearly between them and
+the ±5% bed's alone on narrower beds; a second mode scales that by each bed's share table's ratio
+(to the same runs' no-second-mode row) and caps it at the share's best entry, blended the same way;
+every table entry is reproduced at its own bed; inputs outside the tables are held at the nearest
+entry and listed in `held`) and says so
 (`fine_detail.method: interpolated`). `printsim evaluate --fine-detail` and the MCP tool
 `check_kalico_fine_detail` run the check on the machine (2-5 s per kernel, about half a minute per
 spec). **Expected** is the smaller of whole chain and fine detail (`expected_set_by`). Below 1.0x the
@@ -565,6 +575,9 @@ them, Y, 300 mm/s, `tests/test_kalico_fine_detail.py`; Kalico `README_AWD.md` "C
 
 | Bed | Map | AWD preset (98.7 Hz) | 2WD stand-in (74.5 Hz) | Kalico |
 | :--- | :--- | :---: | :---: | :---: |
+| ±5% (default) | none | 1.25 | 1.25 | 1.12-1.25 / 1.25 |
+| ±5% | ±3% | 1.50 | 1.625 | 1.50-1.62 / 1.38-1.50 |
+| ±5% | ±2% | 1.875 | 2.00 | 1.88-2.00 / 1.88 |
 | ±12.3% | none | 0.875 | 0.875 | 0.88 |
 | ±12.3% | ±5% | 1.375 | 1.50 | 1.38-1.50 |
 | ±12.3% | ±3% | 2.125 | 2.125 | 2.12 |
@@ -572,7 +585,11 @@ them, Y, 300 mm/s, `tests/test_kalico_fine_detail.py`; Kalico `README_AWD.md` "C
 | ±3% | none | 1.375 | 1.50 | 1.40-1.50 |
 | ±3% | ±2% | 1.75 | 1.75 | 1.60-1.75 |
 
-With a second mode at 1.4x (±12.3% bed, AWD preset; none / ±5% / ±3% / ±2%): a 15% share 0.875 /
+The ±5% rows (Kalico's rerun at its new default, 71ba412a) give AWD preset / 2WD stand-in separately;
+Kalico's ranges span 150-500 mm/s, PrintSim's figures are at 300 mm/s. With a second mode at 1.4x
+(±5% bed, AWD preset; none / ±3% / ±2%): a 15% share 1.125 / 1.50 / 1.875 (Kalico 1.12-1.25 / 1.50 /
+1.88), 30% 1.125 / 1.25 / 1.25 (1.12 / 1.25-1.38 / 1.25-1.75), 50% 0.875 / 1.00 / 1.00 (0.88-1.00 /
+1.00-1.12 / 1.00-1.12). With a second mode at 1.4x (±12.3% bed, AWD preset; none / ±5% / ±3% / ±2%): a 15% share 0.875 /
 1.375 / 2.00 / 2.375 (Kalico 0.75-0.88 / 1.38 / 1.88-2.00 / 2.38), 30% 0.875 / 1.375 / 1.625 / 1.50
 (0.75-0.88 / 1.38 / 1.62-1.75 / 1.50-1.88), 50% 0.625 / 1.125 / 1.125 / 1.125 (0.62-0.88 / 1.12). The
 2WD stand-in agrees too except at a 50% share without a map, 1.0 against 0.62-0.88. Kalico's
@@ -591,7 +608,16 @@ residual error hot. The drive model does not soften the belt teeth with temperat
 tension moves it.
 
 **Reproduced reference** (clean 100 Hz axis, $\zeta = 0.05$, Kalico's synthetic PSD and calibrator
-path, `tests/test_kalico_usable_accel.py`):
+path, `tests/test_kalico_usable_accel.py`). On Kalico's default ±5% bed:
+
+| Belt frequency known to | Window (periods) | Gain | Limited by | Kalico |
+| :--- | :---: | :---: | :--- | :--- |
+| ±5% (no map) | 0.75 | 1.52x | ringing | 0.75, 1.5x, ringing |
+| ±3% | 0.65 | 1.96x | ringing | 0.65, 2.0x, ringing |
+| ±2% | 0.60 | 2.42x | ringing | 0.60, 2.4x, ringing |
+| ±1% | 0.60 | 2.90x | rounding (window held by the motor limit) | 0.60, 2.9x, rounding |
+
+On a ±12.3% bed (Kalico's default until 2026-11-30, passed explicitly):
 
 | Belt frequency known to | Window (periods) | Gain | Limited by | Kalico |
 | :--- | :---: | :---: | :--- | :--- |
