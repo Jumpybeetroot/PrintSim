@@ -637,7 +637,24 @@ shift). Y axis:
 | 2WD | open-loop steppers | 15,800 | ±1.93%: 23,300 / 22,100 / 23,700 → 22,100 | 15,800 | 27,200 / 25,500 / 23,700 → 23,700 | 35,600 / 32,600 / 31,600 → 31,600 |
 | 2WD | FOC + host table | 15,700 | ±2.31%: 21,400 / 20,500 / 21,600 → 20,500 | 15,700 | 26,000 / 24,400 / 23,600 → 23,600 | 33,800 / 31,100 / 31,400 → 31,100 |
 
-Kalico's own figures on its presets: AWD 28,000 → about 40,000 (±5%) and 59,000 (±3%), 2WD 16,000 →
+At Kalico's default ±5% bed (`kalico_default_spread`, rerun 2026-12-02 with the fine detail checked):
+
+| Build | Drive | Stock | ±5%, no map | ±5%, map ±3% | ±5%, map ±2% |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| AWD | open-loop steppers | 30,100 | 34,900 / 34,200 / 33,900 → 33,900 | 44,400 / 42,300 / 45,200 → 42,300 | 52,600 / 49,200 / 52,700 → 49,200 |
+| AWD | FOC + host table | 29,800 | 32,800 / 32,400 / 33,500 → 32,400 | 41,000 / 39,300 / 37,300 → 37,300 | 48,200 / 45,400 / 48,400 → 45,400 |
+| 2WD | open-loop steppers | 15,900 | 17,200 / 17,000 / 17,900 → 17,000 | 21,800 / 21,000 / 21,900 → 21,000 | 25,800 / 24,300 / 25,800 → 24,300 |
+| 2WD | FOC + host table | 15,700 | 16,300 / 16,200 / 15,700 → 15,700 | 21,000 / 20,200 / 21,600 → 20,200 | 25,100 / 23,700 / 25,500 → 23,700 |
+
+Kalico's own ±5% figures on its presets (README_AWD.md, 71ba412a), Y: AWD 28,000 → about 35,000 (no
+map), 42,000 (±3%) and 53,000 (±2%); 2WD 16,000 → about 20,000, 24,000 and 30,000. PrintSim's AWD rows
+sit close (1.12x / 1.41x / 1.64x on steppers against 1.25x / 1.5x / 1.9x); its 2WD rows sit lower
+(1.07x / 1.32x / 1.53x) because PrintSim damps the 2WD Y mode more (ζ 0.073, AWD 0.064, against
+Kalico's 0.05; at 0.05 the rule gives the 2WD axis 1.27x without a map and 1.65x at ±3%, Kalico's
+1.26-1.30x and 1.70-1.72x). Map errors include the large-deflection shift (±3.03-3.13% and
+±2.04-2.19%).
+
+At ±12.3%, Kalico's own figures on its presets: AWD 28,000 → about 40,000 (±5%) and 59,000 (±3%), 2WD 16,000 →
 about 23,000 and 30,000-34,000. PrintSim's AWD ±3% figure (1.75x) is below Kalico's 2.12x because its
 map error includes the large-deflection shift, ±3.35% (at exactly ±3% the check gives 2.125x, Kalico's
 figure). All four rows were re-run after the damping calibration (#54) and the servo-loop fix (audit
