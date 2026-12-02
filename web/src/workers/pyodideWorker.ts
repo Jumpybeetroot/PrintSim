@@ -8,7 +8,8 @@
 
 const PYODIDE_INDEX_URL = "https://cdn.jsdelivr.net/pyodide/v0.27.5/full/";
 const PYODIDE_MJS_URL = `${PYODIDE_INDEX_URL}pyodide.mjs`;
-const WASM_ZIP_CACHE_NAME = "printsim-wasm-bundle-v1";
+const WASM_ZIP_CACHE_NAME = "printsim-wasm-bundle-v2";
+const LEGACY_WASM_ZIP_CACHE_NAMES = ["printsim-wasm-bundle-v1"];
 
 interface PyodideInstance {
   loadPackage(names: string | string[]): Promise<void>;
@@ -95,12 +96,16 @@ async function fetchWasmZipBytes(wasmZipUrl: string, buildHash: string): Promise
 
   if (typeof caches !== "undefined" && buildHash) {
     try {
+      // Remove legacy caches that could hold a stale zip fetched without the build-hash query param.
+      void Promise.all(LEGACY_WASM_ZIP_CACHE_NAMES.map((name) => caches.delete(name))).catch(() => undefined);
       const cache = await caches.open(WASM_ZIP_CACHE_NAME);
       const cached = await cache.match(cacheKeyUrl);
       if (cached && cached.ok) {
         return new Uint8Array(await cached.arrayBuffer());
       }
-      const res = await fetch(wasmZipUrl);
+      // Fetch using cacheKeyUrl (?h=<buildHash>) + no-cache so browser/CDN HTTP caches cannot
+      // serve a pre-deploy printsim_wasm.zip and poison the new buildHash cache entry.
+      const res = await fetch(cacheKeyUrl, { cache: "no-cache" });
       if (!res.ok) {
         throw new Error(`Failed to fetch PrintSim WASM bundle (${res.status})`);
       }
@@ -123,7 +128,7 @@ async function fetchWasmZipBytes(wasmZipUrl: string, buildHash: string): Promise
     }
   }
 
-  const zipRes = await fetch(wasmZipUrl);
+  const zipRes = await fetch(cacheKeyUrl, { cache: "no-cache" });
   if (!zipRes.ok) {
     throw new Error(`Failed to fetch PrintSim WASM bundle (${zipRes.status})`);
   }
