@@ -151,7 +151,7 @@ InputShaperType = Literal[
 # (since commit c339bb0c, on master 2025-11-21), Klipper before that change, or Kalico (its polynomial
 # smoothers first, then MZV / EI / 2HUMP_EI).
 ShaperFirmwareType = Literal["klipper", "klipper_legacy", "kalico"]
-BeltFreqBedSpreadSource = Literal["fixed", "workspace", "larger"]
+BeltFreqBedSpreadSource = Literal["fixed", "workspace", "belt_span", "larger"]
 FocFeedforwardSource = Literal["internal", "host_table"]
 # Which definition of EI, 2HUMP_EI and 3HUMP_EI the shaper fit uses. ``auto``: the rule's own (the damping
 # polynomials under klipper and kalico, the closed forms under klipper_legacy). ``closed_form``: Klipper
@@ -4227,8 +4227,17 @@ class GantrySpec(BaseModel):
         False,
         description=(
             "Bolt-on Smart Idler magnetic rotary encoder pod (MT6825/AS5048A + 20T rotating shaft) on opposite-end "
-            "frame toothed idler(s) — measures live belt stretch, tightens belt_freq_map residual to <=1.5%, halves "
-            "large-deflection map error, and detects tension creep/skip (0 g moving mass on CoreXY/Y)"
+            "frame toothed idler(s) for 2WD/open-loop builds — exploratory model: tightens belt_freq_map residual to "
+            "<=1.5% and halves large-deflection map error (0 g moving mass on CoreXY/Y; ignored on 4-motor AWD FOC, "
+            "which uses awd_diff_encoder_telemetry instead)"
+        ),
+    )
+    awd_diff_encoder_telemetry: bool = Field(
+        False,
+        description=(
+            "Software-only AWD Differential Encoder / Torque-Current Telemetry on 4-motor AWD FOC ($0 extra hardware, "
+            "0 g moving mass) — monitors inter-motor span & front/rear Iq torque share for tension imbalance, creep, "
+            "and skip. Given 0% map-residual credit until hardware logs establish a measured residual."
         ),
     )
     load_cell_tensioner: bool = Field(
@@ -5169,8 +5178,9 @@ class KinematicsSpec(BaseModel):
         "workspace",
         description=(
             "Belt-frequency error of an unmapped bed: 'workspace' PrintSim's workspace frequency map for the axis "
-            "(belt_freq_bed_spread_pct when the map is not computed), 'fixed' belt_freq_bed_spread_pct, 'larger' "
-            "the larger of the two. The figures at Kalico's default +/-5% are always reported beside them"
+            "(belt_freq_bed_spread_pct when the map is not computed), 'belt_span' PrintSim's 11x11 drive-stiffness "
+            "belt-span spread (computed lazily only when selected), 'fixed' belt_freq_bed_spread_pct, 'larger' "
+            "the larger of workspace and fixed. The figures at Kalico's default +/-5% are always reported beside them"
         ),
     )
     belt_freq_bed_spread_pct: float = Field(

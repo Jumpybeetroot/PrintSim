@@ -492,7 +492,7 @@ export type InputShaperType =
 
 /** Whose SHAPER_CALIBRATE automatic shaper pick is reproduced (`kinematics.shaper_firmware`). */
 export type ShaperFirmwareType = "klipper" | "klipper_legacy" | "kalico";
-export type BeltFreqBedSpreadSource = "fixed" | "workspace" | "larger";
+export type BeltFreqBedSpreadSource = "fixed" | "workspace" | "belt_span" | "larger";
 export type FocFeedforwardSource = "internal" | "host_table";
 
 /** One flag on a usable-acceleration figure (second-mode share, FOC feedforward, motor limit). */
@@ -1516,6 +1516,7 @@ export interface PrinterSpecData {
     stepper_thermal_gasket?: StepperThermalGasketType;
     idler_axial_preload?: IdlerAxialPreloadType;
     smart_idler_encoder?: boolean;
+    awd_diff_encoder_telemetry?: boolean;
     load_cell_tensioner?: boolean;
     linear_axis_encoders?: boolean;
     z_joint_type?: ZJointType;

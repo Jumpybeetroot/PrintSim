@@ -614,6 +614,7 @@ class UsableAccelSettings:
     ff_source: str = "internal"
     architecture: str = "corexy"
     smart_idler_encoder: bool = False
+    awd_diff_encoder_telemetry: bool = False
     load_cell_tensioner: bool = False
     linear_axis_encoders: bool = False
     tmd_mass_g: float = 0.0
@@ -633,10 +634,14 @@ class UsableAccelSettings:
         th = spec.toolhead
         window = kin.smoother_window_belt_periods
         res_pct = float(kin.belt_freq_map_residual_spread_pct)
-        smart_idler = bool(getattr(g, "smart_idler_encoder", False))
+        is_foc = str(kin.drive_type) in ("foc_servo", "closed_loop_stepper")
+        is_awd_foc = str(getattr(g, "drive_mode", "2wd")) == "awd" and is_foc
+        # Smart Idler pods apply to 2WD/open-loop builds; 4-motor AWD FOC uses awd_diff_encoder_telemetry
+        # (which receives 0% unmeasured map-residual credit until hardware measurements replace the assumption).
+        smart_idler = bool(getattr(g, "smart_idler_encoder", False)) and not is_awd_foc
+        awd_diff_telem = bool(getattr(g, "awd_diff_encoder_telemetry", False)) and is_awd_foc
         load_cell = bool(getattr(g, "load_cell_tensioner", False))
         linear_enc = bool(getattr(g, "linear_axis_encoders", False))
-        is_foc = str(kin.drive_type) in ("foc_servo", "closed_loop_stepper")
         is_decoupled = str(spec.architecture) in ("box_cartesian", "cartesian_bedslinger")
 
         if bool(kin.belt_freq_map):
@@ -663,6 +668,7 @@ class UsableAccelSettings:
             ff_source=str(kin.foc_ff_source),
             architecture=str(spec.architecture),
             smart_idler_encoder=smart_idler,
+            awd_diff_encoder_telemetry=awd_diff_telem,
             load_cell_tensioner=load_cell,
             linear_axis_encoders=linear_enc,
             tmd_mass_g=max(0.0, float(getattr(th, "tmd_mass_g", 0.0) or 0.0)),
@@ -692,8 +698,50 @@ def workspace_spread(workspace_frf: WorkspaceFRFMap | None, axis: str) -> float 
     return (max(vals) - min(vals)) / (max(vals) + min(vals))
 
 
-def resolve_bed_spread(settings: UsableAccelSettings, workspace: float | None) -> float:
+def belt_span_spread(assembly: Any, axis: str, grid_n: int = 11) -> float | None:
+    """+/- spread of drive stiffness frequency f ~ sqrt(k_drive) over a (grid_n x grid_n) bed grid.
+
+    Evaluates ``compute_drive_stiffness_details_n_per_m`` across 5-95% bed coordinates, giving the
+    quasi-static belt-span frequency spread ``(f_max - f_min) / (f_max + f_min)`` independently of
+    the structural heuristic in ``compute_workspace_frf_map``. Default ``grid_n=11`` captures off-corner
+    stiffness peaks (e.g. ``u ~ 0.23, v ~ 0.95``) to within ~0.02 pp of a 21x21 sweep.
+    """
+    if assembly is None or getattr(assembly.spec, "architecture", None) not in (
+        "corexy",
+        "box_cartesian",
+        "cartesian_bedslinger",
+    ):
+        return None
+    from printsim.kinematics.solvers import compute_drive_stiffness_details_n_per_m
+
+    coords = np.linspace(0.05, 0.95, max(2, int(grid_n)), dtype=float)
+    freqs: list[float] = []
+    ax = axis.upper()
+    for u in coords:
+        for v in coords:
+            k_drv = float(
+                compute_drive_stiffness_details_n_per_m(assembly, ax, u_rel=float(u), v_rel=float(v))[
+                    "k_drive_n_m"
+                ]
+            )
+            if k_drv > 0.0:
+                freqs.append(math.sqrt(k_drv))
+    if len(freqs) < 2:
+        return None
+    f_min, f_max = min(freqs), max(freqs)
+    if f_max + f_min <= 0.0:
+        return None
+    return (f_max - f_min) / (f_max + f_min)
+
+
+def resolve_bed_spread(
+    settings: UsableAccelSettings,
+    workspace: float | None,
+    belt_span: float | None = None,
+) -> float:
     """Belt-frequency error an unmapped bed leaves, per ``belt_freq_bed_spread``."""
+    if settings.bed_spread_source == "belt_span" and belt_span is not None:
+        return belt_span
     if settings.bed_spread_source == "workspace" and workspace is not None:
         return workspace
     if settings.bed_spread_source == "larger" and workspace is not None:
@@ -733,6 +781,11 @@ def large_deflection_shift(
         return None
     spec = assembly.spec
     if spec.architecture not in ("corexy", "box_cartesian", "cartesian_bedslinger"):
+        return None
+    if spec.architecture in ("box_cartesian", "cartesian_bedslinger") and (
+        (axis.upper() == "X" and getattr(spec.gantry, "x_drive_kind", "belt") == "linear_motor")
+        or (axis.upper() == "Y" and getattr(spec.gantry, "y_drive_kind", "belt") == "linear_motor")
+    ):
         return None
     from printsim.fea.components import belt_operating_pretension_n, operating_belt
     from printsim.kinematics.solvers import compute_drive_stiffness_details_n_per_m
@@ -1183,7 +1236,10 @@ def axis_usable_accel(
             out.update(mapped=out["no_map"], error=bed_spread, shift=None, potential_mapped=mapped_s, potential_error=error)
         return out
 
-    bed_spread = resolve_bed_spread(settings, workspace)
+    span_spread = (
+        belt_span_spread(assembly, axis) if settings.bed_spread_source == "belt_span" else None
+    )
+    bed_spread = resolve_bed_spread(settings, workspace, span_spread)
     main = scenario(bed_spread, compute_potential=True)
     kalico = main if abs(bed_spread - DEFAULT_BED_SPREAD) < 1e-9 else scenario(DEFAULT_BED_SPREAD)
     second = second_mode or {"passes": True, "failing_positions": [], "worst_mode": None, "by_position": {}}
@@ -1304,25 +1360,23 @@ def axis_usable_accel(
             }
         )
     if settings.smart_idler_encoder:
-        is_awd_foc_telem = (
-            assembly is not None
-            and getattr(assembly.spec.gantry, "drive_mode", None) == "awd"
-            and settings.is_foc
-        )
         flags.append(
             {
                 "id": "smart_idler_encoder",
                 "text": (
-                    (
-                        "AWD Differential Encoder Telemetry active (software only, $0 extra hardware): "
-                        "uses opposite-corner AWD FOC motor encoders to tighten belt-frequency map residual "
-                        "to <=1.5% and halve nonlinear large-deflection map error."
-                    )
-                    if is_awd_foc_telem
-                    else (
-                        "Smart Idler magnetic encoder pod active: live opposite-end belt-stretch telemetry "
-                        "tightens belt-frequency map residual to <=1.5% and halves nonlinear large-deflection map error."
-                    )
+                    "Smart Idler magnetic encoder pod active (exploratory, unmeasured): opposite-end belt-stretch "
+                    "telemetry tightens belt-frequency map residual to <=1.5% and halves large-deflection map error."
+                ),
+            }
+        )
+    if settings.awd_diff_encoder_telemetry:
+        flags.append(
+            {
+                "id": "awd_diff_encoder_telemetry",
+                "text": (
+                    "AWD Differential Encoder / Torque-Current Telemetry active (software only, $0 extra hardware): "
+                    "monitors inter-motor span & front/rear Iq torque share for imbalance, creep, and skip "
+                    "(0% assumed map-residual credit until hardware logs establish a measured residual)."
                 ),
             }
         )
@@ -1685,6 +1739,7 @@ def axis_usable_accel(
         },
         "bed_spread_source": settings.bed_spread_source,
         "workspace_spread_pct": None if workspace is None else round(100.0 * workspace, 2),
+        "belt_span_spread_pct": None if span_spread is None else round(100.0 * span_spread, 2),
         "belt_freq_map": settings.belt_freq_map,
         "map_residual_spread_pct": round(100.0 * settings.map_residual_spread, 2) if settings.belt_freq_map else None,
         "large_deflection": (
@@ -1825,6 +1880,7 @@ def compute_kalico_usable_accel(
             "drive_type": settings.drive_type,
             "foc_ff_source": settings.ff_source,
             "smart_idler_encoder": settings.smart_idler_encoder,
+            "awd_diff_encoder_telemetry": settings.awd_diff_encoder_telemetry,
             "load_cell_tensioner": settings.load_cell_tensioner,
             "linear_axis_encoders": settings.linear_axis_encoders,
             "tmd_mass_g": settings.tmd_mass_g,

@@ -68,6 +68,7 @@ const AWD_SYNC_OPTIONS: Array<{ id: AwdSyncMode; label: string; shortLabel: stri
 /** Belt-frequency spread an unmapped bed is scored against (kinematics.belt_freq_bed_spread). */
 const BED_SPREAD_LABELS: Record<BeltFreqBedSpreadSource, string> = {
   workspace: "PrintSim workspace map",
+  belt_span: "Belt-span stiffness model",
   fixed: "Fixed (Bed Spread)",
   larger: "Larger of the two",
 };
@@ -1162,14 +1163,16 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
   const currentMaxMotorAccel = spec.kinematics.smoother_max_motor_accel_factor ?? 2.0;
 
   const currentSmartIdler = Boolean(spec.gantry.smart_idler_encoder ?? false);
+  const currentAwdDiffTelem = Boolean(spec.gantry.awd_diff_encoder_telemetry ?? false);
   const currentLoadCell = Boolean(spec.gantry.load_cell_tensioner ?? false);
   const currentLinearEnc = Boolean(spec.gantry.linear_axis_encoders ?? false);
   const currentTmdMassG = spec.toolhead.tmd_mass_g ?? 0;
   const currentTmdTarget = spec.toolhead.tmd_target ?? "belt_mode";
 
+  const isAwdFocDrive = driveMode === "awd" && !isOpenLoopDrive;
   const isFlatnessShaper = FLATNESS_SHAPER_IDS.includes(spec.kinematics.input_shaper);
   const activeBoltOnCount =
-    (currentSmartIdler ? 1 : 0) +
+    (isAwdFocDrive ? (currentAwdDiffTelem ? 1 : 0) : (currentSmartIdler ? 1 : 0)) +
     (currentLoadCell ? 1 : 0) +
     (currentLinearEnc ? 1 : 0) +
     (currentTmdMassG > 0 ? 1 : 0);
@@ -1198,14 +1201,14 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
     currentAwdSync === expectedBetaAwdSync &&
     activeBoltOnCount === 0 &&
     allWhatIfOff;
-  // Built preset 2: Stretch-Comp + Bolt-On Belt-Counter Kit (Smart Idler + Load-Cell + 30g 2nd-mode TMD).
+  // Built preset 2: Stretch-Comp + Bolt-On Belt-Counter Kit (Smart Idler or AWD Telemetry + Load-Cell + 30g 2nd-mode TMD).
   const isBoltOnSpeedStackActive =
     currentDriveType === "foc_servo" &&
     !isFlatnessShaper &&
     currentFfSource === "host_table" &&
     currentBeltFreqMap &&
     currentAwdSync === expectedBetaAwdSync &&
-    currentSmartIdler &&
+    (isAwdFocDrive ? currentAwdDiffTelem : currentSmartIdler) &&
     currentLoadCell &&
     !currentLinearEnc &&
     currentTmdMassG === 30 &&
@@ -1299,6 +1302,7 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
         d.kinematics.toolhead_imu_active_damping = false;
         d.kinematics.mode_space_torque_ff = false;
         d.gantry.smart_idler_encoder = false;
+        d.gantry.awd_diff_encoder_telemetry = false;
         d.gantry.load_cell_tensioner = false;
         d.gantry.linear_axis_encoders = false;
         d.toolhead.tmd_mass_g = 0;
@@ -1323,7 +1327,13 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
         d.kinematics.awd_sync_mode =
           d.gantry.drive_mode === "awd" ? "position_equalizer" : "none";
         d.kinematics.awd_equalizer_bw_hz = 2.0;
-        d.gantry.smart_idler_encoder = true;
+        if (d.gantry.drive_mode === "awd") {
+          d.gantry.smart_idler_encoder = false;
+          d.gantry.awd_diff_encoder_telemetry = true;
+        } else {
+          d.gantry.smart_idler_encoder = true;
+          d.gantry.awd_diff_encoder_telemetry = false;
+        }
         d.gantry.load_cell_tensioner = true;
         d.gantry.linear_axis_encoders = false;
         d.toolhead.tmd_mass_g = 30;
@@ -1377,6 +1387,7 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
         d.kinematics.foc_ff_source = "internal";
         d.kinematics.smoother_window_belt_periods = "auto";
         d.gantry.smart_idler_encoder = false;
+        d.gantry.awd_diff_encoder_telemetry = false;
         d.gantry.load_cell_tensioner = false;
         d.gantry.linear_axis_encoders = false;
         d.toolhead.tmd_mass_g = 0;
@@ -4863,50 +4874,56 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
 
                   <div className="beta-subcard">
                     <label
-                      className={`beta-toggle-row ${currentSmartIdler ? "active" : ""}`}
+                      className={`beta-toggle-row ${(isAwdFocDrive ? currentAwdDiffTelem : currentSmartIdler) ? "active" : ""}`}
                       title={
-                        driveMode === "awd" && !isOpenLoopDrive
-                          ? "Software-only differential belt-stretch telemetry using your 4 existing AWD FOC motor encoders (no extra idler pods needed)."
-                          : "Opposite-end magnetic encoder on frame toothed idlers for live belt-stretch & creep tracking."
+                        isAwdFocDrive
+                          ? "Software-only differential encoder & Iq torque-share telemetry on 4-motor AWD FOC ($0 hardware, 0% assumed map-residual credit until hardware logs establish a measured residual)."
+                          : "Opposite-end magnetic encoder on frame toothed idlers for live belt-stretch & creep tracking (exploratory: <=1.5% map cap)."
                       }
                     >
                       <div className="beta-toggle-main">
                         <span className="beta-toggle-head">
                           <span>
-                            {driveMode === "awd" && !isOpenLoopDrive
-                              ? "AWD Differential Encoder Telemetry"
+                            {isAwdFocDrive
+                              ? "AWD Differential Encoder / Iq Telemetry"
                               : "Smart Idler Encoder Pod"}
                           </span>
-                          <span className="beta-pill">≤±1.5% map</span>
+                          <span className="beta-pill">
+                            {isAwdFocDrive ? "0% map credit" : "≤±1.5% map"}
+                          </span>
                           <span className="beta-pill muted">
-                            {driveMode === "awd" && !isOpenLoopDrive ? "Software · $0" : "0 g CoreXY"}
+                            {isAwdFocDrive ? "Software · $0" : "0 g CoreXY"}
                           </span>
                         </span>
                         <span className="beta-toggle-desc">
-                          {driveMode === "awd" && !isOpenLoopDrive
-                            ? "Uses opposite-corner AWD motor encoders + torque to track belt stretch & creep; tightens map error to ≤±1.5% and halves nonlinear stretch error."
-                            : "Measures live belt stretch & creep across the span; tightens map error to ≤±1.5% and halves nonlinear stretch error (+20–30% accel over ±3% map)."}
+                          {isAwdFocDrive
+                            ? "Monitors inter-motor span & front/rear Iq torque share for imbalance, creep & skip; no assumed map-residual credit until measured on hardware."
+                            : "Measures live opposite-end belt stretch & creep; exploratory model tightens map error to ≤±1.5% and halves nonlinear stretch error."}
                         </span>
                         <span className="beta-req-line">
                           <strong>Requires:</strong>{" "}
-                          {driveMode === "awd" && !isOpenLoopDrive
-                            ? "Software only ($0 extra hardware — reuses your 4 existing AWD FOC motor encoders)"
+                          {isAwdFocDrive
+                            ? "Software only ($0 extra hardware — streamed TMC4671 Iq capture + existing 4 motor encoders)"
                             : "2× MT6825/AS5048A pods + 20T rotating shafts on front frame idlers (~$24)"}
                         </span>
                       </div>
                       <input
                         type="checkbox"
-                        checked={currentSmartIdler}
+                        checked={isAwdFocDrive ? currentAwdDiffTelem : currentSmartIdler}
                         onChange={(e) => {
                           const checked = e.target.checked;
                           update(
                             (d) => {
-                              d.gantry.smart_idler_encoder = checked;
-                              if (checked) {
-                                d.kinematics.belt_freq_map = true;
+                              if (isAwdFocDrive) {
+                                d.gantry.awd_diff_encoder_telemetry = checked;
+                              } else {
+                                d.gantry.smart_idler_encoder = checked;
+                                if (checked) {
+                                  d.kinematics.belt_freq_map = true;
+                                }
                               }
                             },
-                            `${driveMode === "awd" && !isOpenLoopDrive ? "AWD Differential Encoder Telemetry" : "Smart Idler Encoder Pod"}: ${currentSmartIdler ? "On" : "Off"} → ${checked ? "On" : "Off"}`
+                            `${isAwdFocDrive ? "AWD Differential Encoder / Iq Telemetry" : "Smart Idler Encoder Pod"}: ${(isAwdFocDrive ? currentAwdDiffTelem : currentSmartIdler) ? "On" : "Off"} → ${checked ? "On" : "Off"}`
                           );
                         }}
                       />
@@ -5087,7 +5104,7 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                             min={0}
                             max={50}
                             step={0.1}
-                            disabled={currentBedSpreadSource === "workspace"}
+                            disabled={currentBedSpreadSource === "workspace" || currentBedSpreadSource === "belt_span"}
                             value={currentBedSpreadPct}
                             onChange={(e) => {
                               const v = Number(e.target.value);

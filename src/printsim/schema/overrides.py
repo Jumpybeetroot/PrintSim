@@ -1475,7 +1475,9 @@ def _kalico_feature_solver_confidence(spec: PrinterSpec) -> tuple[int, str]:
             notes.append("Not built in the Kalico firmware (bounded what-if): " + "; ".join(unbuilt) + ".")
     bolt_ons: list[str] = []
     if bool(getattr(spec.gantry, "smart_idler_encoder", False)):
-        bolt_ons.append("Smart Idler / AWD diff encoder telemetry (1.5% map cap, 0.5x NL scale)")
+        bolt_ons.append("Smart Idler encoder pod (2WD/open-loop; 1.5% map cap, 0.5x NL scale)")
+    if bool(getattr(spec.gantry, "awd_diff_encoder_telemetry", False)):
+        bolt_ons.append("AWD differential encoder/Iq telemetry ($0 software, 0% map-residual credit until measured)")
     if bool(getattr(spec.gantry, "load_cell_tensioner", False)):
         bolt_ons.append("Load-Cell tensioner (<=1% A/B, 2.0% map cap)")
     if bool(getattr(spec.gantry, "linear_axis_encoders", False)):

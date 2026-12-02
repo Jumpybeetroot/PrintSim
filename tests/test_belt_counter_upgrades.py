@@ -45,12 +45,48 @@ def test_smart_idler_encoder_tightens_map_and_raises_kalico_accel() -> None:
     bom_2wd = generate_bom(with_idler)
     assert any(item.sku == "GNT-SMART-IDLER-ENC" for item in bom_2wd.items)
 
-    # On 4-motor AWD FOC, all 4 corners already have rotary encoders -> no extra idler BOM cost
+    # On 4-motor AWD FOC, smart_idler_encoder does not apply; awd_diff_encoder_telemetry is separate
+    # and gives 0% unmeasured map-residual credit until measured on hardware.
     awd_foc = PrinterSpec.from_yaml("examples/voron_monolith_awd.yaml")
     awd_foc.kinematics.drive_type = "foc_servo"
-    awd_foc.gantry.smart_idler_encoder = True
+    awd_foc.kinematics.foc_ff_source = "host_table"
+    awd_foc.kinematics.belt_freq_map = True
+    awd_foc.kinematics.belt_freq_map_residual_spread_pct = 3.0
+    awd_foc.gantry.awd_diff_encoder_telemetry = True
     bom_awd_foc = generate_bom(awd_foc)
     assert not any(item.sku == "GNT-SMART-IDLER-ENC" for item in bom_awd_foc.items)
+    rep_awd = evaluate_printer(awd_foc)
+    assert rep_awd.kalico_usable_accel["inputs"]["belt_freq_map_residual_spread_pct"] == 3.0
+    assert any(f["id"] == "awd_diff_encoder_telemetry" for f in rep_awd.kalico_usable_accel["x"]["flags"])
+
+
+def test_belt_span_bed_spread_and_linear_motor_guard() -> None:
+    spec = PrinterSpec.from_yaml("examples/voron_monolith_awd.yaml")
+    spec.kinematics.drive_type = "foc_servo"
+    spec.kinematics.foc_ff_source = "host_table"
+    spec.kinematics.belt_freq_map = True
+
+    # Default bed spread ("workspace") must NOT pay the 11x11 belt_span grid cost
+    rep_ws = evaluate_printer(spec)
+    assert rep_ws.kalico_usable_accel["x"]["belt_span_spread_pct"] is None
+    assert rep_ws.kalico_usable_accel["y"]["belt_span_spread_pct"] is None
+
+    # Selecting "belt_span" lazily computes the 11x11 drive-stiffness spread
+    spec.kinematics.belt_freq_bed_spread = "belt_span"
+    rep = evaluate_printer(spec)
+    kx = rep.kalico_usable_accel["x"]
+    ky = rep.kalico_usable_accel["y"]
+    assert kx["belt_span_spread_pct"] is not None and kx["belt_span_spread_pct"] > 0.0
+    assert ky["belt_span_spread_pct"] is not None and ky["belt_span_spread_pct"] > 0.0
+    assert kx["bed_spread_pct"] == kx["belt_span_spread_pct"]
+    assert ky["bed_spread_pct"] == ky["belt_span_spread_pct"]
+
+    # Linear-motor axis has no belt -> large_deflection must be None (never spurious SLACK!)
+    bc = PrinterSpec.from_yaml("examples/box_cartesian_renocart.yaml")
+    bc.gantry.y_drive_kind = "linear_motor"
+    bc.kinematics.belt_freq_map = True
+    rep_bc = evaluate_printer(bc)
+    assert rep_bc.kalico_usable_accel["y"]["large_deflection"] is None
 
 
 def test_load_cell_tensioner_eliminates_ab_mismatch_and_adds_bom() -> None:
