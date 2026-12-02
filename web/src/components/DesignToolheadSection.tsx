@@ -4,6 +4,7 @@ import {
   AccelerometerSourceType,
   CadSuperelementSummary,
   CatalogResponse,
+  ConduitEntryWallType,
   ExtruderPresetType,
   HotendMountStyle,
   PrinterSpecData,
@@ -1104,9 +1105,7 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                         if (chosen.part_cooling_cfm != null && d.toolhead.hotend) {
                           d.toolhead.hotend.part_cooling_cfm = chosen.part_cooling_cfm;
                         }
-                        if (chosen.cpap_blower_id != null) {
-                          d.toolhead.cpap_blower_id = chosen.cpap_blower_id;
-                        }
+                        d.toolhead.cpap_blower_id = chosen.cpap_blower_id ?? "none";
                         if (chosen.cpap_hose_id_mm != null) {
                           d.toolhead.cpap_hose_id_mm = chosen.cpap_hose_id_mm;
                         }
@@ -2324,7 +2323,6 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                     { id: "cpap_15mm" as UmbilicalType, name: "15 mm HT CPAP Hose + Umbilical (38 g)", short_name: "15mm CPAP", mass_g: 38 },
                     { id: "standard" as UmbilicalType, name: "Standard Wire Loom (40 g)", short_name: "Standard Loom", mass_g: 40 },
                     { id: "cpap_18mm" as UmbilicalType, name: "18 mm CPAP Hose + Umbilical (55 g)", short_name: "18mm CPAP", mass_g: 55 },
-                    { id: "cable_chain" as UmbilicalType, name: "X/Y Drag Cable Chains (60 g)", short_name: "Cable Chain", mass_g: 60 },
                     { id: "custom" as UmbilicalType, name: "Custom Umbilical Mass", short_name: "Custom", mass_g: 40 },
                   ];
                   const umbilicalSupports = catalog?.umbilical_supports ?? [
@@ -2339,6 +2337,17 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                     { id: "x_beam" as UmbilicalRubbingType, name: "Rubbing on 2020 X-Beam", short_name: "X-Beam Rub", friction_x_n: 0.34, friction_y_n: 0, stick_slip_noise_mm_s2: 860 },
                     { id: "frame_panel" as UmbilicalRubbingType, name: "Rubbing on Rear / Side Panel", short_name: "Panel Rub", friction_x_n: 0.28, friction_y_n: 0.28, stick_slip_noise_mm_s2: 620 },
                     { id: "gantry_belt" as UmbilicalRubbingType, name: "Rubbing on Moving XY Belt", short_name: "Belt Rub", friction_x_n: 0.55, friction_y_n: 0.5, stick_slip_noise_mm_s2: 1050 },
+                  ];
+                  const entryWalls = catalog?.conduit_entry_walls ?? [
+                    { id: "auto" as ConduitEntryWallType, name: "Auto (Architecture Default)", short_name: "Auto" },
+                    { id: "rear_center" as ConduitEntryWallType, name: "Rear Wall — Upper Center", short_name: "Rear Center" },
+                    { id: "rear_left" as ConduitEntryWallType, name: "Rear Wall — Upper Left", short_name: "Rear Left" },
+                    { id: "rear_right" as ConduitEntryWallType, name: "Rear Wall — Upper Right", short_name: "Rear Right" },
+                    { id: "top_center" as ConduitEntryWallType, name: "Top Panel — Center Overhead", short_name: "Top Center" },
+                    { id: "top_rear" as ConduitEntryWallType, name: "Top Panel — Rear Edge", short_name: "Top Rear" },
+                    { id: "left_side" as ConduitEntryWallType, name: "Left Side Panel — Upper Rear", short_name: "Left Side" },
+                    { id: "right_side" as ConduitEntryWallType, name: "Right Side Panel — Upper Rear", short_name: "Right Side" },
+                    { id: "rear_bottom" as ConduitEntryWallType, name: "Rear Wall — Lower Bay", short_name: "Rear Bottom" },
                   ];
 
                   const currentBoard = spec.toolhead.toolhead_board ?? { preset_id: "none" as ToolheadBoardPresetType };
@@ -2700,7 +2709,7 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                             max={250}
                             step={1}
                             value={spec.toolhead.umbilical_mass_g ?? currentUmbMeta?.mass_g ?? 40}
-                            title="Base moving mass of umbilical harness, drag chains, or CPAP hose (g)"
+                            title="Base moving mass of umbilical harness or CPAP hose (g)"
                             onChange={(e) => {
                               const v = Number(e.target.value);
                               if (!Number.isFinite(v)) return;
@@ -2716,6 +2725,48 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                           />
                         </div>
                       </div>
+
+                      {(currentUmbSupport === "badge_retractor" ||
+                        currentUmbSupport === "bungee_cord" ||
+                        currentUmbSupport === "flex_boom") && (
+                        <div className="field-grid-3">
+                          {(["X", "Y", "Z"] as const).map((axis, axisIdx) => {
+                            const off = spec.toolhead.umbilical_suspension_offset_mm ?? [0, 0, 0];
+                            return (
+                              <div className="field-row" key={axis}>
+                                <label htmlFor={`dp-umb-susp-off-${axis.toLowerCase()}`}>
+                                  Mount {axis} (mm)
+                                </label>
+                                <input
+                                  id={`dp-umb-susp-off-${axis.toLowerCase()}`}
+                                  type="number"
+                                  min={-600}
+                                  max={600}
+                                  step={5}
+                                  value={off[axisIdx]}
+                                  title={`Fine ${axis} shift (mm) of the ${humanizeId(currentUmbSupport)} mount point (can extend outside the bare frame for tall toppers)`}
+                                  onChange={(e) => {
+                                    const v = Number(e.target.value);
+                                    if (!Number.isFinite(v)) return;
+                                    const clamped = Math.max(-600, Math.min(600, v));
+                                    update(
+                                      (d) => {
+                                        const cur: [number, number, number] = d.toolhead.umbilical_suspension_offset_mm
+                                          ? [...d.toolhead.umbilical_suspension_offset_mm]
+                                          : [0, 0, 0];
+                                        cur[axisIdx] = clamped;
+                                        d.toolhead.umbilical_suspension_offset_mm =
+                                          cur[0] === 0 && cur[1] === 0 && cur[2] === 0 ? null : cur;
+                                      },
+                                      `Suspension Mount ${axis}: ${clamped} mm`
+                                    );
+                                  }}
+                                />
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
 
                       {geomUmb?.active && (
                         <div
@@ -2741,6 +2792,202 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                             </>
                           )}
                         </div>
+                      )}
+
+                      {geomUmb?.active && (
+                        <>
+                          <div className="field-grid-2">
+                            <div className="field-row">
+                              <label htmlFor="dp-umbilical-entry-wall">
+                                <span>Umbilical Frame Entry</span>
+                                <span className="sub-block-tag">
+                                  {entryWalls.find((w) => w.id === (spec.toolhead.umbilical_entry_wall ?? "auto"))?.short_name ?? "Auto"}
+                                </span>
+                              </label>
+                              <select
+                                id="dp-umbilical-entry-wall"
+                                value={spec.toolhead.umbilical_entry_wall ?? "auto"}
+                                title="Choose which frame wall or enclosure panel the umbilical cable enters through"
+                                onChange={(e) => {
+                                  const nextWall = e.target.value as ConduitEntryWallType;
+                                  const meta = entryWalls.find((w) => w.id === nextWall);
+                                  update(
+                                    (d) => {
+                                      d.toolhead.umbilical_entry_wall = nextWall;
+                                    },
+                                    `Umbilical Entry: ${meta?.short_name ?? nextWall}`
+                                  );
+                                }}
+                              >
+                                {entryWalls.map((w) => (
+                                  <option key={w.id} value={w.id}>
+                                    {w.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+
+                            <div className="field-row">
+                              <label htmlFor="dp-umbilical-slack-mm">Extra Slack (mm)</label>
+                              <input
+                                id="dp-umbilical-slack-mm"
+                                type="number"
+                                min={-60}
+                                max={250}
+                                step={10}
+                                value={spec.toolhead.umbilical_slack_mm ?? 0}
+                                title="Extra umbilical cable slack fed inside the chamber so the toolhead reaches front corners (mm; 0 = auto)"
+                                onChange={(e) => {
+                                  const v = Number(e.target.value);
+                                  if (!Number.isFinite(v)) return;
+                                  const clamped = Math.max(-60, Math.min(250, v));
+                                  update(
+                                    (d) => {
+                                      d.toolhead.umbilical_slack_mm = clamped;
+                                    },
+                                    `Umbilical Extra Slack: ${clamped} mm`
+                                  );
+                                }}
+                              />
+                            </div>
+                          </div>
+
+                          <div className="field-grid-3">
+                            {(["X", "Y", "Z"] as const).map((axis, axisIdx) => {
+                              const off = spec.toolhead.umbilical_entry_offset_mm ?? [0, 0, 0];
+                              return (
+                                <div className="field-row" key={axis}>
+                                  <label htmlFor={`dp-umb-entry-off-${axis.toLowerCase()}`}>
+                                    Entry {axis} (mm)
+                                  </label>
+                                  <input
+                                    id={`dp-umb-entry-off-${axis.toLowerCase()}`}
+                                    type="number"
+                                    min={-600}
+                                    max={600}
+                                    step={5}
+                                    value={off[axisIdx]}
+                                    title={`Fine ${axis} shift (mm) of the umbilical entry point (can extend outside the bare frame for tall toppers / external mounts)`}
+                                    onChange={(e) => {
+                                      const v = Number(e.target.value);
+                                      if (!Number.isFinite(v)) return;
+                                      const clamped = Math.max(-600, Math.min(600, v));
+                                      update(
+                                        (d) => {
+                                          const cur: [number, number, number] = d.toolhead.umbilical_entry_offset_mm
+                                            ? [...d.toolhead.umbilical_entry_offset_mm]
+                                            : [0, 0, 0];
+                                          cur[axisIdx] = clamped;
+                                          d.toolhead.umbilical_entry_offset_mm =
+                                            cur[0] === 0 && cur[1] === 0 && cur[2] === 0 ? null : cur;
+                                        },
+                                        `Umbilical Entry ${axis} Offset: ${clamped} mm`
+                                      );
+                                    }}
+                                  />
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </>
+                      )}
+
+                      {sim?.geometry?.cpap_hose?.active && (
+                        <>
+                          <div className="field-grid-2">
+                            <div className="field-row">
+                              <label htmlFor="dp-cpap-entry-wall-th">
+                                <span>CPAP Hose Frame Entry</span>
+                                <span className="sub-block-tag info">
+                                  {entryWalls.find((w) => w.id === (spec.toolhead.cpap_entry_wall ?? "auto"))?.short_name ?? "Auto"}
+                                </span>
+                              </label>
+                              <select
+                                id="dp-cpap-entry-wall-th"
+                                value={spec.toolhead.cpap_entry_wall ?? "auto"}
+                                title="Choose which frame wall or enclosure panel the CPAP hose enters through"
+                                onChange={(e) => {
+                                  const nextWall = e.target.value as ConduitEntryWallType;
+                                  const meta = entryWalls.find((w) => w.id === nextWall);
+                                  update(
+                                    (d) => {
+                                      d.toolhead.cpap_entry_wall = nextWall;
+                                    },
+                                    `CPAP Entry: ${meta?.short_name ?? nextWall}`
+                                  );
+                                }}
+                              >
+                                {entryWalls.map((w) => (
+                                  <option key={w.id} value={w.id}>
+                                    {w.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+
+                            <div className="field-row">
+                              <label htmlFor="dp-cpap-slack-mm-th">CPAP Slack (mm)</label>
+                              <input
+                                id="dp-cpap-slack-mm-th"
+                                type="number"
+                                min={-60}
+                                max={250}
+                                step={10}
+                                value={spec.toolhead.cpap_slack_mm ?? 0}
+                                title="Extra CPAP hose slack fed inside the chamber so the toolhead reaches front corners (mm; 0 = auto)"
+                                onChange={(e) => {
+                                  const v = Number(e.target.value);
+                                  if (!Number.isFinite(v)) return;
+                                  const clamped = Math.max(-60, Math.min(250, v));
+                                  update(
+                                    (d) => {
+                                      d.toolhead.cpap_slack_mm = clamped;
+                                    },
+                                    `CPAP Extra Slack: ${clamped} mm`
+                                  );
+                                }}
+                              />
+                            </div>
+                          </div>
+
+                          <div className="field-grid-3">
+                            {(["X", "Y", "Z"] as const).map((axis, axisIdx) => {
+                              const off = spec.toolhead.cpap_entry_offset_mm ?? [0, 0, 0];
+                              return (
+                                <div className="field-row" key={axis}>
+                                  <label htmlFor={`dp-cpap-entry-off-${axis.toLowerCase()}`}>
+                                    CPAP {axis} (mm)
+                                  </label>
+                                  <input
+                                    id={`dp-cpap-entry-off-${axis.toLowerCase()}`}
+                                    type="number"
+                                    min={-600}
+                                    max={600}
+                                    step={5}
+                                    value={off[axisIdx]}
+                                    title={`Fine ${axis} shift (mm) of the CPAP hose entry point (can extend outside the bare frame for tall toppers / external mounts)`}
+                                    onChange={(e) => {
+                                      const v = Number(e.target.value);
+                                      if (!Number.isFinite(v)) return;
+                                      const clamped = Math.max(-600, Math.min(600, v));
+                                      update(
+                                        (d) => {
+                                          const cur: [number, number, number] = d.toolhead.cpap_entry_offset_mm
+                                            ? [...d.toolhead.cpap_entry_offset_mm]
+                                            : [0, 0, 0];
+                                          cur[axisIdx] = clamped;
+                                          d.toolhead.cpap_entry_offset_mm =
+                                            cur[0] === 0 && cur[1] === 0 && cur[2] === 0 ? null : cur;
+                                        },
+                                        `CPAP Entry ${axis} Offset: ${clamped} mm`
+                                      );
+                                    }}
+                                  />
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </>
                       )}
 
                       <div className="field-row">

@@ -268,7 +268,6 @@ UmbilicalType = Literal[
     "standard",
     "usb_umbilical",
     "can_umbilical",
-    "cable_chain",
     "cpap_15mm",
     "cpap_18mm",
     "custom",
@@ -284,6 +283,17 @@ UmbilicalSupportType = Literal[
     "flex_boom",
 ]
 UmbilicalRubbingType = Literal["none", "x_beam", "frame_panel", "gantry_belt"]
+ConduitEntryWallType = Literal[
+    "auto",
+    "rear_center",
+    "rear_left",
+    "rear_right",
+    "top_center",
+    "top_rear",
+    "left_side",
+    "right_side",
+    "rear_bottom",
+]
 BeltRoutingType = Literal["stock_corexy", "monolith_short"]
 BeltType = Literal[
     "gt2_6mm",
@@ -5173,18 +5183,22 @@ TOOLHEAD_EXTRUDER_MOUNT_CATALOG: dict[str, dict[str, Any]] = {
     },
     "vz_printhead_cnc": {
         "default_extruder_id": "vz_hextrudort_cnc",
-        "has_integrated_extruder_mesh": False,
+        "has_integrated_extruder_mesh": True,
         "mount_pad_from_port0_mm": [-0.06, -22.36, 1.5],
+        "integrated_stepper_rear_from_port0_mm": [10.0, 37.1, 44.0],
+        "integrated_umbilical_tie_from_port0_mm": [10.0, 37.1, 64.0],
     },
     "vz_printhead_printed": {
         "default_extruder_id": "vz_hextrudort_cnc",
-        "has_integrated_extruder_mesh": False,
+        "has_integrated_extruder_mesh": True,
         "mount_pad_from_port0_mm": [-0.06, -22.36, 1.5],
+        "integrated_stepper_rear_from_port0_mm": [10.0, 37.1, 44.0],
+        "integrated_umbilical_tie_from_port0_mm": [10.0, 37.1, 64.0],
     },
     "sphinx_tlw": {
         "default_extruder_id": "sherpa_micro",
         "has_integrated_extruder_mesh": False,
-        "mount_pad_from_port0_mm": [0.0, -10.0, 58.6],
+        "mount_pad_from_port0_mm": [0.0, 8.4, 58.6],
     },
     "trinity_1_6_dav": {
         "default_extruder_id": "sherpa_mini",
@@ -5200,8 +5214,8 @@ TOOLHEAD_EXTRUDER_MOUNT_CATALOG: dict[str, dict[str, Any]] = {
         "default_extruder_id": "sherpa_mini",
         "has_integrated_extruder_mesh": True,
         "mount_pad_from_port0_mm": [-0.1, -24.35, 36.0],
-        "integrated_stepper_rear_from_port0_mm": [0.0, 6.3, 45.4],
-        "integrated_umbilical_tie_from_port0_mm": [0.0, 15.0, 82.0],
+        "integrated_stepper_rear_from_port0_mm": [0.0, 10.8, 48.0],
+        "integrated_umbilical_tie_from_port0_mm": [0.0, 19.2, 82.0],
     },
     "archetype_cpap": {
         "default_extruder_id": "sherpa_micro",
@@ -5214,37 +5228,44 @@ TOOLHEAD_EXTRUDER_MOUNT_CATALOG: dict[str, dict[str, Any]] = {
         "default_extruder_id": "orbiter_v2",
         "has_integrated_extruder_mesh": True,
         "mount_pad_from_port0_mm": [0.0, -30.15, 30.0],
-        "integrated_stepper_rear_from_port0_mm": [0.0, 12.4, 56.0],
-        "integrated_umbilical_tie_from_port0_mm": [0.0, 12.4, 74.0],
+        "integrated_stepper_rear_from_port0_mm": [0.0, 12.4, 42.0],
+        "integrated_umbilical_tie_from_port0_mm": [0.0, 12.4, 68.0],
     },
     "stealthburner": {
         "default_extruder_id": "cw2_integrated",
         "has_integrated_extruder_mesh": True,
         "mount_pad_from_port0_mm": [0.2, -28.9, 24.0],
         "integrated_stepper_rear_from_port0_mm": [0.0, 13.3, 47.3],
-        "integrated_umbilical_tie_from_port0_mm": [0.0, 13.3, 72.0],
+        "integrated_umbilical_tie_from_port0_mm": [-0.6, 13.4, 107.3],
     },
     "stealthburner_tap": {
         "default_extruder_id": "cw2_integrated",
         "has_integrated_extruder_mesh": True,
         "mount_pad_from_port0_mm": [0.2, -37.4, 24.0],
         "integrated_stepper_rear_from_port0_mm": [0.0, 4.8, 47.3],
-        "integrated_umbilical_tie_from_port0_mm": [0.0, 4.8, 72.0],
+        "integrated_umbilical_tie_from_port0_mm": [-0.6, 5.0, 107.3],
     },
     "microwaved_bowden": {
         "default_extruder_id": "bowden_remote",
         "has_integrated_extruder_mesh": False,
         "mount_pad_from_port0_mm": [0.0, -9.76, 52.6],
+        "bowden_board_mount_from_port0_mm": [0.0, 24.9, 14.0],
     },
     "microwaved_bowden_chube": {
         "default_extruder_id": "bowden_remote",
         "has_integrated_extruder_mesh": False,
         "mount_pad_from_port0_mm": [0.0, -12.76, 50.1],
+        "bowden_board_mount_from_port0_mm": [0.0, 24.9, 14.0],
     },
     "monolith_toolhead_cpap": {
         "default_extruder_id": "sherpa_micro",
         "has_integrated_extruder_mesh": False,
         "mount_pad_from_port0_mm": [0.0, -29.5, 22.0],
+    },
+    "heavy_uhf_long": {
+        "default_extruder_id": "sherpa_mini",
+        "has_integrated_extruder_mesh": False,
+        "mount_pad_from_port0_mm": [0.0, -22.0, 26.0],
     },
     "anthead": {
         "default_extruder_id": "sherpa_mini",
@@ -5847,20 +5868,6 @@ UMBILICAL_TYPE_CATALOG: dict[str, dict[str, Any]] = {
         "sheath_kind": "silicone_can",
         "notes": "Lightweight 4-wire silicone CAN + 24V umbilical + PTFE tube.",
     },
-    "cable_chain": {
-        "id": "cable_chain",
-        "name": "X/Y Drag Cable Chains (60 g)",
-        "short_name": "Cable Chain",
-        "mass_g": 60.0,
-        "whip_stiffness_n_per_m": 24.0,
-        "whip_damping_ratio": 0.006,
-        "outer_diameter_mm": 15.0,
-        "linear_mass_kg_m": 0.115,
-        "sheath_ei_nm2": 0.025,
-        "min_bend_radius_mm": 28.0,
-        "sheath_kind": "drag_chain",
-        "notes": "Traditional Voron plastic drag chains on X and Y beams (~60 g effective moving mass + link friction).",
-    },
     "cpap_15mm": {
         "id": "cpap_15mm",
         "name": "15 mm HT CPAP Hose + Umbilical (38 g)",
@@ -5910,8 +5917,10 @@ UMBILICAL_SUPPORT_CATALOG: dict[str, dict[str, Any]] = {
         "id": "none",
         "name": "None (Unsupported Loop)",
         "short_name": "None",
+        "moving_mass_factor": 1.0,
         "mass_delta_g": 0.0,
         "whip_stiffness_delta_n_per_m": 0.0,
+        "whip_damping_factor": 1.0,
         "whip_damping_delta": 0.0,
         "support_ei_delta_nm2": 0.0,
         "launch_elevation_deg": 20.0,
@@ -5922,21 +5931,25 @@ UMBILICAL_SUPPORT_CATALOG: dict[str, dict[str, Any]] = {
         "id": "nitinol_wire",
         "name": "Nitinol Support Wire (Superelastic)",
         "short_name": "Nitinol Wire",
-        "mass_delta_g": 4.0,
+        "moving_mass_factor": 0.82,
+        "mass_delta_g": 2.0,
         "whip_stiffness_delta_n_per_m": 16.0,
-        "whip_damping_delta": 0.003,
+        "whip_damping_factor": 0.55,
+        "whip_damping_delta": 0.0,
         "support_ei_delta_nm2": 0.0085,
         "launch_elevation_deg": 62.0,
         "arch_lift_mm": 24.0,
-        "notes": "Superelastic Ø1.2 mm NiTi support spine (E~75 GPa) holding umbilical arch upright (common with Nitehawk + PUG).",
+        "notes": "Superelastic Ø1.2 mm NiTi support spine (E~75 GPa) holding umbilical arch upright and taming cable whip (common with Nitehawk + PUG).",
     },
     "piano_wire": {
         "id": "piano_wire",
         "name": "Spring Steel Piano Wire",
         "short_name": "Piano Wire",
-        "mass_delta_g": 5.0,
+        "moving_mass_factor": 0.80,
+        "mass_delta_g": 2.5,
         "whip_stiffness_delta_n_per_m": 26.0,
-        "whip_damping_delta": 0.002,
+        "whip_damping_factor": 0.50,
+        "whip_damping_delta": 0.0,
         "support_ei_delta_nm2": 0.0240,
         "launch_elevation_deg": 70.0,
         "arch_lift_mm": 32.0,
@@ -5946,9 +5959,11 @@ UMBILICAL_SUPPORT_CATALOG: dict[str, dict[str, Any]] = {
         "id": "pug",
         "name": "PUG (Parametric Umbilical Gland)",
         "short_name": "PUG Gland",
-        "mass_delta_g": 3.0,
+        "moving_mass_factor": 0.90,
+        "mass_delta_g": 1.5,
         "whip_stiffness_delta_n_per_m": 10.0,
-        "whip_damping_delta": 0.002,
+        "whip_damping_factor": 0.72,
+        "whip_damping_delta": 0.0,
         "support_ei_delta_nm2": 0.0035,
         "launch_elevation_deg": 54.0,
         "arch_lift_mm": 14.0,
@@ -5958,9 +5973,11 @@ UMBILICAL_SUPPORT_CATALOG: dict[str, dict[str, Any]] = {
         "id": "pg7_gland",
         "name": "PG7 Cable Gland Strain Relief",
         "short_name": "PG7 Gland",
-        "mass_delta_g": 6.0,
+        "moving_mass_factor": 0.88,
+        "mass_delta_g": 2.5,
         "whip_stiffness_delta_n_per_m": 14.0,
-        "whip_damping_delta": 0.003,
+        "whip_damping_factor": 0.68,
+        "whip_damping_delta": 0.0,
         "support_ei_delta_nm2": 0.0055,
         "launch_elevation_deg": 66.0,
         "arch_lift_mm": 18.0,
@@ -5970,46 +5987,52 @@ UMBILICAL_SUPPORT_CATALOG: dict[str, dict[str, Any]] = {
         "id": "badge_retractor",
         "name": "Keychain Badge Retractor Suspension",
         "short_name": "Badge Retractor",
-        "mass_delta_g": 2.0,
+        "moving_mass_factor": 0.62,
+        "mass_delta_g": 1.5,
         "whip_stiffness_delta_n_per_m": 24.0,
-        "whip_damping_delta": 0.014,
+        "whip_damping_factor": 0.35,
+        "whip_damping_delta": 0.0,
         "support_ei_delta_nm2": 0.0025,
         "launch_elevation_deg": 78.0,
         "arch_lift_mm": 30.0,
         "suspension_kind": "badge_retractor",
         "suspension_tension_n": 0.85,
         "suspension_stiffness_n_per_m": 28.0,
-        "notes": "Overhead spring-reel keychain/badge retractor (~3 oz / 0.85 N constant upward tension) clipped to mid-span umbilical to prevent flopping and X-beam droop.",
+        "notes": "Overhead spring-reel keychain/badge retractor (~3 oz / 0.85 N constant upward tension) offloads mid-span cable inertia to the frame and eliminates parasitic whip.",
     },
     "bungee_cord": {
         "id": "bungee_cord",
         "name": "Overhead Bungee / Shock-Cord Suspension",
         "short_name": "Bungee Suspension",
-        "mass_delta_g": 3.0,
+        "moving_mass_factor": 0.64,
+        "mass_delta_g": 1.5,
         "whip_stiffness_delta_n_per_m": 28.0,
-        "whip_damping_delta": 0.018,
+        "whip_damping_factor": 0.30,
+        "whip_damping_delta": 0.0,
         "support_ei_delta_nm2": 0.0025,
         "launch_elevation_deg": 76.0,
         "arch_lift_mm": 28.0,
         "suspension_kind": "bungee_cord",
         "suspension_tension_n": 0.65,
         "suspension_stiffness_n_per_m": 38.0,
-        "notes": "Elastic 2.5 mm shock-cord tether from top crossmember to mid-span umbilical ring; damps cable whip with viscoelastic cord loss.",
+        "notes": "Elastic 2.5 mm shock-cord tether from top crossmember to mid-span umbilical ring; offloads cable weight and suppresses erratic whip.",
     },
     "flex_boom": {
         "id": "flex_boom",
         "name": "Flexible Whip Boom (Fiberglass / CF Rod)",
         "short_name": "Flex Whip Boom",
-        "mass_delta_g": 4.5,
+        "moving_mass_factor": 0.58,
+        "mass_delta_g": 2.0,
         "whip_stiffness_delta_n_per_m": 38.0,
-        "whip_damping_delta": 0.008,
+        "whip_damping_factor": 0.38,
+        "whip_damping_delta": 0.0,
         "support_ei_delta_nm2": 0.0180,
         "launch_elevation_deg": 80.0,
         "arch_lift_mm": 36.0,
         "suspension_kind": "flex_boom",
         "suspension_tension_n": 1.10,
         "suspension_stiffness_n_per_m": 55.0,
-        "notes": "Flexible 2 mm fiberglass/carbon whip rod mounted to top-rear frame extrusion arching overhead to suspend the umbilical mid-span.",
+        "notes": "Flexible 2 mm fiberglass/carbon whip rod mounted to top-rear frame extrusion arching overhead to suspend the umbilical mid-span and offload moving inertia.",
     },
 }
 
@@ -6057,6 +6080,64 @@ UMBILICAL_RUBBING_CATALOG: dict[str, dict[str, Any]] = {
         "psd_floor_delta_x": 0.014,
         "psd_floor_delta_y": 0.012,
         "notes": "Umbilical snagging against a moving GT2 gantry belt; severe broadband noise, belt wear, and elevated damping.",
+    },
+}
+
+# Frame/enclosure entry-point wall presets for umbilical cable & CPAP hose bulkheads
+CONDUIT_ENTRY_WALL_CATALOG: dict[str, dict[str, Any]] = {
+    "auto": {
+        "id": "auto",
+        "name": "Auto (Architecture Default)",
+        "short_name": "Auto",
+        "notes": "Uses architecture default (CoreXY rear-center upper exhaust; Delta top center; Bedslinger rear-left/right).",
+    },
+    "rear_center": {
+        "id": "rear_center",
+        "name": "Rear Wall — Upper Center",
+        "short_name": "Rear Center",
+        "notes": "Rear-center upper bulkhead / Voron exhaust port.",
+    },
+    "rear_left": {
+        "id": "rear_left",
+        "name": "Rear Wall — Upper Left",
+        "short_name": "Rear Left",
+        "notes": "Rear-left upper corner bulkhead near A-motor.",
+    },
+    "rear_right": {
+        "id": "rear_right",
+        "name": "Rear Wall — Upper Right",
+        "short_name": "Rear Right",
+        "notes": "Rear-right upper corner bulkhead near B-motor.",
+    },
+    "top_center": {
+        "id": "top_center",
+        "name": "Top Panel — Center Overhead",
+        "short_name": "Top Center",
+        "notes": "Overhead center drop through top panel or tophat.",
+    },
+    "top_rear": {
+        "id": "top_rear",
+        "name": "Top Panel — Rear Edge",
+        "short_name": "Top Rear",
+        "notes": "Overhead entry near the rear edge of the top panel.",
+    },
+    "left_side": {
+        "id": "left_side",
+        "name": "Left Side Panel — Upper Rear",
+        "short_name": "Left Side",
+        "notes": "Side-wall bulkhead entry on the left (-X) enclosure panel.",
+    },
+    "right_side": {
+        "id": "right_side",
+        "name": "Right Side Panel — Upper Rear",
+        "short_name": "Right Side",
+        "notes": "Side-wall bulkhead entry on the right (+X) enclosure panel.",
+    },
+    "rear_bottom": {
+        "id": "rear_bottom",
+        "name": "Rear Wall — Lower Bay",
+        "short_name": "Rear Bottom",
+        "notes": "Lower rear deck/electronics bay entry (e.g., skirt-mounted CPAP blower).",
     },
 }
 
@@ -6264,13 +6345,15 @@ TOOLHEAD_UMBILICAL_CONNECTION_CATALOG: dict[str, dict[str, Any]] = {
     },
 }
 
-# Per-toolhead CPAP hose coupler datums (offsets in mm from X-beam centerline)
+# Per-toolhead CPAP hose coupler datums (inlet_from_port0_mm measured directly from baked CAD GLBs;
+# inlet_offset_mm retained as fallback relative to X-beam centerline)
 TOOLHEAD_CPAP_INLET_CATALOG: dict[str, dict[str, Any]] = {
     "archetype_cpap": {
         "collar_style": "top_vertical_coupler",
         "collar_label": "Breakneck Top-Center 19 mm Coupler",
-        "inlet_offset_mm": [0.0, -34.0, 48.0],
-        "launch_dir": [0.0, 0.28, 0.96],
+        "inlet_from_port0_mm": [0.0, -25.4, 77.5],
+        "inlet_offset_mm": [0.0, -48.4, 77.5],
+        "launch_dir": [0.0, 0.22, 0.98],
         "default_hose_id_mm": 19.0,
         "collar_stiffness_n_per_mm": 38.0,
         "is_native_cpap": True,
@@ -6278,7 +6361,8 @@ TOOLHEAD_CPAP_INLET_CATALOG: dict[str, dict[str, Any]] = {
     "monolith_toolhead_cpap": {
         "collar_style": "rear_integrated_port",
         "collar_label": "Monolith SLM Top-Rear 15 mm Port",
-        "inlet_offset_mm": [0.0, -22.0, 36.0],
+        "inlet_from_port0_mm": [0.0, 10.0, 42.0],
+        "inlet_offset_mm": [0.0, -13.0, 42.0],
         "launch_dir": [0.0, 0.42, 0.91],
         "default_hose_id_mm": 15.0,
         "collar_stiffness_n_per_mm": 52.0,
@@ -6287,8 +6371,9 @@ TOOLHEAD_CPAP_INLET_CATALOG: dict[str, dict[str, Any]] = {
     "el_fuego": {
         "collar_style": "top_vertical_coupler",
         "collar_label": "El Fuego SLM Top 19 mm Coupler",
-        "inlet_offset_mm": [0.0, -30.0, 44.0],
-        "launch_dir": [0.0, 0.34, 0.94],
+        "inlet_from_port0_mm": [0.0, -19.0, 85.1],
+        "inlet_offset_mm": [0.0, -42.0, 85.1],
+        "launch_dir": [0.0, 0.30, 0.95],
         "default_hose_id_mm": 19.0,
         "collar_stiffness_n_per_mm": 50.0,
         "is_native_cpap": True,
@@ -6296,8 +6381,9 @@ TOOLHEAD_CPAP_INLET_CATALOG: dict[str, dict[str, Any]] = {
     "vz_printhead_cnc": {
         "collar_style": "top_rear_swept_45",
         "collar_label": "VzBoT CNC Top-Rear 15 mm Coupler",
-        "inlet_offset_mm": [0.0, -26.0, 42.0],
-        "launch_dir": [0.0, 0.45, 0.89],
+        "inlet_from_port0_mm": [-10.0, 26.4, 61.5],
+        "inlet_offset_mm": [-10.0, 3.4, 61.5],
+        "launch_dir": [0.0, 0.30, 0.95],
         "default_hose_id_mm": 15.0,
         "collar_stiffness_n_per_mm": 45.0,
         "is_native_cpap": True,
@@ -6305,26 +6391,29 @@ TOOLHEAD_CPAP_INLET_CATALOG: dict[str, dict[str, Any]] = {
     "vz_printhead_printed": {
         "collar_style": "top_rear_swept_45",
         "collar_label": "VzBoT Printed Top-Rear 15 mm Coupler",
-        "inlet_offset_mm": [0.0, -26.0, 42.0],
-        "launch_dir": [0.0, 0.45, 0.89],
+        "inlet_from_port0_mm": [-10.0, 26.4, 61.5],
+        "inlet_offset_mm": [-10.0, 3.4, 61.5],
+        "launch_dir": [0.0, 0.30, 0.95],
         "default_hose_id_mm": 15.0,
         "collar_stiffness_n_per_mm": 32.0,
         "is_native_cpap": True,
     },
     "dreadnaught_cpap": {
         "collar_style": "dual_manifold_y_coupler",
-        "collar_label": "Dreadnaught Top-Rear 16 mm Y-Coupler",
-        "inlet_offset_mm": [0.0, -28.0, 46.0],
-        "launch_dir": [0.0, 0.36, 0.93],
+        "collar_label": "Dreadnaught Front-Duct 16 mm Y-Coupler",
+        "inlet_from_port0_mm": [0.0, -31.1, 7.9],
+        "inlet_offset_mm": [0.0, -54.1, 7.9],
+        "launch_dir": [0.0, 0.12, 0.99],
         "default_hose_id_mm": 16.0,
         "collar_stiffness_n_per_mm": 36.0,
         "is_native_cpap": True,
     },
     "sphinx_tlw": {
         "collar_style": "top_rear_swept_45",
-        "collar_label": "Sphinx TLW Top-Rear 15 mm Coupler",
-        "inlet_offset_mm": [0.0, -28.0, 44.0],
-        "launch_dir": [0.0, 0.38, 0.92],
+        "collar_label": "Sphinx TLW Rear-Duct 15 mm Coupler",
+        "inlet_from_port0_mm": [0.0, 45.7, 45.0],
+        "inlet_offset_mm": [0.0, 22.7, 45.0],
+        "launch_dir": [0.0, 0.35, 0.94],
         "default_hose_id_mm": 15.0,
         "collar_stiffness_n_per_mm": 40.0,
         "is_native_cpap": True,
@@ -6332,8 +6421,9 @@ TOOLHEAD_CPAP_INLET_CATALOG: dict[str, dict[str, Any]] = {
     "microwaved_bowden": {
         "collar_style": "rear_integrated_port",
         "collar_label": "Microwaved SLM Top 15 mm CPAP Port",
-        "inlet_offset_mm": [0.0, -22.0, 26.0],
-        "launch_dir": [0.0, 0.36, 0.93],
+        "inlet_from_port0_mm": [0.0, 16.0, 52.6],
+        "inlet_offset_mm": [0.0, -7.0, 52.6],
+        "launch_dir": [0.0, 0.25, 0.97],
         "default_hose_id_mm": 15.0,
         "collar_stiffness_n_per_mm": 54.0,
         "is_native_cpap": True,
@@ -6341,11 +6431,103 @@ TOOLHEAD_CPAP_INLET_CATALOG: dict[str, dict[str, Any]] = {
     "microwaved_bowden_chube": {
         "collar_style": "rear_integrated_port",
         "collar_label": "Microwaved Chube Top 15 mm CPAP Port",
-        "inlet_offset_mm": [0.0, -24.0, 26.0],
-        "launch_dir": [0.0, 0.36, 0.93],
+        "inlet_from_port0_mm": [0.0, 14.4, 50.1],
+        "inlet_offset_mm": [0.0, -8.6, 50.1],
+        "launch_dir": [0.0, 0.25, 0.97],
         "default_hose_id_mm": 15.0,
         "collar_stiffness_n_per_mm": 54.0,
         "is_native_cpap": True,
+    },
+    # Non-native CPAP toolheads: clean aftermarket CPAP shroud/adapter inlet datums clear of extruder & cowl
+    "stealthburner": {
+        "collar_style": "top_vertical_coupler",
+        "collar_label": "StealthBurner Aftermarket CPAP Shroud Adapter",
+        "inlet_from_port0_mm": [0.0, -52.0, 78.3],
+        "inlet_offset_mm": [0.0, -75.0, 78.3],
+        "launch_dir": [0.0, 0.25, 0.97],
+        "default_hose_id_mm": 15.0,
+        "collar_stiffness_n_per_mm": 32.0,
+        "is_native_cpap": False,
+    },
+    "stealthburner_tap": {
+        "collar_style": "top_vertical_coupler",
+        "collar_label": "StealthBurner Tap Aftermarket CPAP Shroud Adapter",
+        "inlet_from_port0_mm": [0.0, -60.5, 78.3],
+        "inlet_offset_mm": [0.0, -83.5, 78.3],
+        "launch_dir": [0.0, 0.25, 0.97],
+        "default_hose_id_mm": 15.0,
+        "collar_stiffness_n_per_mm": 32.0,
+        "is_native_cpap": False,
+    },
+    "xol_compact": {
+        "collar_style": "top_vertical_coupler",
+        "collar_label": "XOL Aftermarket Front CPAP Shroud Adapter",
+        "inlet_from_port0_mm": [0.0, -45.0, 26.0],
+        "inlet_offset_mm": [0.0, -68.0, 26.0],
+        "launch_dir": [0.0, 0.18, 0.98],
+        "default_hose_id_mm": 15.0,
+        "collar_stiffness_n_per_mm": 34.0,
+        "is_native_cpap": False,
+    },
+    "a4t_beacon": {
+        "collar_style": "top_vertical_coupler",
+        "collar_label": "A4T Aftermarket Front CPAP Shroud Adapter",
+        "inlet_from_port0_mm": [0.0, -42.0, 25.9],
+        "inlet_offset_mm": [0.0, -65.0, 25.9],
+        "launch_dir": [0.0, 0.22, 0.98],
+        "default_hose_id_mm": 15.0,
+        "collar_stiffness_n_per_mm": 34.0,
+        "is_native_cpap": False,
+    },
+    "dragon_burner": {
+        "collar_style": "top_vertical_coupler",
+        "collar_label": "Dragon Burner Aftermarket Front CPAP Adapter",
+        "inlet_from_port0_mm": [0.0, -36.0, 19.9],
+        "inlet_offset_mm": [0.0, -59.0, 19.9],
+        "launch_dir": [0.0, 0.20, 0.98],
+        "default_hose_id_mm": 15.0,
+        "collar_stiffness_n_per_mm": 32.0,
+        "is_native_cpap": False,
+    },
+    "eva3": {
+        "collar_style": "top_rear_swept_45",
+        "collar_label": "EVA 3 Rear CPAP Duct Adapter",
+        "inlet_from_port0_mm": [0.0, 52.0, 31.1],
+        "inlet_offset_mm": [0.0, 29.0, 31.1],
+        "launch_dir": [0.0, 0.35, 0.94],
+        "default_hose_id_mm": 15.0,
+        "collar_stiffness_n_per_mm": 35.0,
+        "is_native_cpap": False,
+    },
+    "trinity_1_6_dav": {
+        "collar_style": "top_vertical_coupler",
+        "collar_label": "Trinity 1.6 Aftermarket Front CPAP Adapter",
+        "inlet_from_port0_mm": [0.0, -24.0, 32.1],
+        "inlet_offset_mm": [0.0, -47.0, 32.1],
+        "launch_dir": [0.0, 0.20, 0.98],
+        "default_hose_id_mm": 15.0,
+        "collar_stiffness_n_per_mm": 36.0,
+        "is_native_cpap": False,
+    },
+    "trinity_1_6_chube": {
+        "collar_style": "top_vertical_coupler",
+        "collar_label": "Trinity 1.6 Chube Aftermarket Front CPAP Adapter",
+        "inlet_from_port0_mm": [0.0, -24.0, 32.1],
+        "inlet_offset_mm": [0.0, -47.0, 32.1],
+        "launch_dir": [0.0, 0.20, 0.98],
+        "default_hose_id_mm": 15.0,
+        "collar_stiffness_n_per_mm": 36.0,
+        "is_native_cpap": False,
+    },
+    "heavy_uhf_long": {
+        "collar_style": "top_rear_swept_45",
+        "collar_label": "Heavy UHF Rear CPAP Adapter",
+        "inlet_from_port0_mm": [0.0, -34.0, 34.0],
+        "inlet_offset_mm": [0.0, -57.0, 34.0],
+        "launch_dir": [0.0, 0.28, 0.96],
+        "default_hose_id_mm": 15.0,
+        "collar_stiffness_n_per_mm": 35.0,
+        "is_native_cpap": False,
     },
     "default": {
         "collar_style": "top_rear_swept_45",
@@ -6575,6 +6757,20 @@ class ToolheadSpec(BaseModel):
         False,
         description="Enforce Kalico [heater_fan] minimum CPAP airflow through hotend heatsink duct when hotend > 50 C",
     )
+    cpap_entry_wall: ConduitEntryWallType = Field(
+        "auto",
+        description="Frame/enclosure bulkhead entry wall for CPAP air hose (auto, rear_center, rear_left, rear_right, top_center, top_rear, left_side, right_side, rear_bottom)",
+    )
+    cpap_entry_offset_mm: tuple[float, float, float] | None = Field(
+        None,
+        description="Optional fine [dx, dy, dz] shift (mm) applied to the CPAP hose frame bulkhead entry point",
+    )
+    cpap_slack_mm: float = Field(
+        0.0,
+        ge=-60.0,
+        le=250.0,
+        description="Extra CPAP hose slack fed inside the chamber (mm; 0 = auto reach slack, positive = longer/looser arch, negative = tighter)",
+    )
     belt_plane_z_offset_mm: float = Field(
         0.0,
         ge=-40.0,
@@ -6625,6 +6821,24 @@ class ToolheadSpec(BaseModel):
         "none",
         description="Mechanical rubbing contact of umbilical loop: none, x_beam, frame_panel, or gantry_belt",
     )
+    umbilical_entry_wall: ConduitEntryWallType = Field(
+        "auto",
+        description="Frame/enclosure bulkhead entry wall for umbilical harness (auto, rear_center, rear_left, rear_right, top_center, top_rear, left_side, right_side, rear_bottom)",
+    )
+    umbilical_entry_offset_mm: tuple[float, float, float] | None = Field(
+        None,
+        description="Optional fine [dx, dy, dz] shift (mm) applied to the umbilical frame bulkhead entry point",
+    )
+    umbilical_slack_mm: float = Field(
+        0.0,
+        ge=-60.0,
+        le=250.0,
+        description="Extra umbilical cable slack fed inside the chamber (mm; 0 = auto reach slack, positive = longer/looser loop, negative = tighter)",
+    )
+    umbilical_suspension_offset_mm: tuple[float, float, float] | None = Field(
+        None,
+        description="Optional [dx, dy, dz] shift (mm) applied to the overhead umbilical suspension mount point (badge retractor, bungee cord, or flex boom); can extend outside bare frame for tall toppers",
+    )
     toolhead_board: ToolheadBoardSpec = Field(
         default_factory=ToolheadBoardSpec,
         description="Toolhead PCB / onboard ADXL345 mount substructure specification",
@@ -6635,16 +6849,22 @@ class ToolheadSpec(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _coerce_adxl_source_alias(cls, v: Any) -> Any:
-        if isinstance(v, dict) and "adxl_source" in v:
-            out = dict(v)
+        if not isinstance(v, dict):
+            return v
+        out = dict(v)
+        if "adxl_source" in out:
             alias_val = out.pop("adxl_source")
             if alias_val is not None and (
                 "accelerometer_source" not in out
                 or out.get("accelerometer_source") in (None, "auto")
             ):
                 out["accelerometer_source"] = alias_val
-            return out
-        return v
+        # Migrate removed legacy 'cable_chain' YAML specs to custom 60 g moving harness
+        if out.get("umbilical_type") == "cable_chain":
+            out["umbilical_type"] = "custom"
+            if out.get("umbilical_mass_g") is None:
+                out["umbilical_mass_g"] = 60.0
+        return out
 
     @field_validator("toolhead_board", mode="before")
     @classmethod
@@ -6670,10 +6890,11 @@ class ToolheadSpec(BaseModel):
     def effective_umbilical_mass_g(self) -> float:
         sup = UMBILICAL_SUPPORT_CATALOG.get(self.umbilical_support, UMBILICAL_SUPPORT_CATALOG["none"])
         sup_g = float(sup["mass_delta_g"])
+        mass_factor = float(sup.get("moving_mass_factor", 1.0))
         if self.umbilical_mass_g is not None:
-            return float(self.umbilical_mass_g) + sup_g
+            return float(self.umbilical_mass_g) * mass_factor + sup_g
         u_cat = UMBILICAL_TYPE_CATALOG.get(self.umbilical_type, UMBILICAL_TYPE_CATALOG["standard"])
-        return float(u_cat["mass_g"]) + sup_g
+        return float(u_cat["mass_g"]) * mass_factor + sup_g
 
     @property
     def effective_umbilical_whip_stiffness_n_per_m(self) -> float:
@@ -6690,13 +6911,15 @@ class ToolheadSpec(BaseModel):
         if self.umbilical_whip_damping_ratio is not None:
             return float(self.umbilical_whip_damping_ratio)
         # Preserve bit-exact legacy behavior for default 'standard' / 'none' / 'custom' when unsupported;
-        # real physical cables (can_umbilical, usb_umbilical, cable_chain, cpap_15mm, cpap_18mm) always
-        # contribute their real sheath/link viscoelastic damping!
+        # real physical cables (can_umbilical, usb_umbilical, cable_chain, cpap_15mm, cpap_18mm) contribute
+        # parasitic whip damping that is REDUCED when stabilized by a support spine or overhead suspension!
         if self.umbilical_support == "none" and self.umbilical_type in ("none", "standard", "custom"):
             return 0.0
         u_cat = UMBILICAL_TYPE_CATALOG.get(self.umbilical_type, UMBILICAL_TYPE_CATALOG["standard"])
         sup = UMBILICAL_SUPPORT_CATALOG.get(self.umbilical_support, UMBILICAL_SUPPORT_CATALOG["none"])
-        return float(u_cat["whip_damping_ratio"]) + float(sup["whip_damping_delta"])
+        base_z = float(u_cat["whip_damping_ratio"])
+        z_factor = float(sup.get("whip_damping_factor", 1.0))
+        return max(0.0, base_z * z_factor + float(sup["whip_damping_delta"]))
 
     @property
     def effective_carriage_mount_material(self) -> str:

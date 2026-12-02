@@ -10,6 +10,7 @@ import {
 import { publishSceneState } from "../viewport/sceneState";
 import {
   SoftBodyCableState,
+  SoftBodyFlexMastMeshEntry,
   createSoftBodyCable,
   stepSoftBodyCable,
 } from "../viewport/softBodyCable";
@@ -1132,6 +1133,7 @@ export const PrinterViewport: React.FC<Props> = ({
     modalToolheadNodeId?: string;
     modalBackplateGroup?: THREE.Group;
     modalCogMarker?: THREE.Group;
+    modalBodyAnchor?: THREE.Group;
     modalCogNodeId?: string;
     modalCogParentNodeId?: string;
     modalCogOffset: THREE.Vector3;
@@ -1729,6 +1731,7 @@ export const PrinterViewport: React.FC<Props> = ({
           modalToolheadNodeId,
           modalBackplateGroup,
           modalCogMarker,
+          modalBodyAnchor,
           modalCogNodeId,
           modalCogParentNodeId,
           modalCogOffset,
@@ -2210,6 +2213,13 @@ export const PrinterViewport: React.FC<Props> = ({
               }
               modalCogMarker.quaternion.copy(tmpRailQuat);
             }
+            if (modalBodyAnchor) {
+              modalBodyAnchor.position.copy(tmpCollarWorldPos);
+              if (stateRef.current.isToolheadExplode) {
+                modalBodyAnchor.position.z += 0.34;
+              }
+              modalBodyAnchor.quaternion.copy(tmpCollarWorldQuat);
+            }
 
             const pvx = modalBackplatePivotLocal.x;
             const pvy = modalBackplatePivotLocal.y;
@@ -2292,6 +2302,10 @@ export const PrinterViewport: React.FC<Props> = ({
                 modalCogMarker.position.z += 0.34;
               }
               modalCogMarker.quaternion.copy(tmpStage1Quat);
+            }
+            if (modalBodyAnchor && modalCogMarker) {
+              modalBodyAnchor.position.copy(modalCogMarker.position);
+              modalBodyAnchor.quaternion.copy(modalCogMarker.quaternion);
             }
           }
         }
@@ -3305,6 +3319,7 @@ export const PrinterViewport: React.FC<Props> = ({
     stateRef.current.modalToolheadNodeId = undefined;
     stateRef.current.modalBackplateGroup = undefined;
     stateRef.current.modalCogMarker = undefined;
+    stateRef.current.modalBodyAnchor = undefined;
     stateRef.current.modalCogNodeId = undefined;
     stateRef.current.modalCogParentNodeId = undefined;
     stateRef.current.modalCogOffset.set(0, 0, 0);
@@ -7911,6 +7926,7 @@ export const PrinterViewport: React.FC<Props> = ({
         fallbackInspect: nozzleInspectInfo,
       });
 
+      let cadToolheadObj: THREE.Object3D | null = null;
       if (cachedToolheadGlb) {
         // Real 3D CAD Toolhead GLB (PrintSim SI meters Z-up -> Three.js Y-up via Rx(-90 deg) * 10.0)
         // Port 0 = MGN carriage bolt face at local (0, 0, 0); Port 1 = hotend top crown at cadPort1Three.
@@ -8066,6 +8082,7 @@ export const PrinterViewport: React.FC<Props> = ({
           applyCadSubmeshExplode(cadToolhead, "chassis");
         }
         cogGroup.add(cadToolhead);
+        cadToolheadObj = cadToolhead;
       } else {
         const bodyMat = new THREE.MeshStandardMaterial({
           color: bodyColorObj,
@@ -8511,6 +8528,14 @@ export const PrinterViewport: React.FC<Props> = ({
         cogGroup.position.z += 0.34;
       }
       addLayered(cogGroup, "toolhead");
+
+      // Anchor tracking the exact elastically deformed toolhead body pose (tmpCollarWorldPos/Quat)
+      // so umbilical cables, zip-ties, and CPAP hoses move 1:1 with deformBodyMesh in Modal & Motion Amp!
+      const bodyPinAnchor = new THREE.Group();
+      bodyPinAnchor.name = "toolhead_body_pin_anchor";
+      bodyPinAnchor.position.copy(cogGroup.position);
+      bodyPinAnchor.quaternion.copy(cogGroup.quaternion);
+      group.add(bodyPinAnchor);
 
       // =====================================================================
       // STAGE 3: High-Detail Articulated Hotend Assembly
@@ -9502,14 +9527,10 @@ export const PrinterViewport: React.FC<Props> = ({
         let activeFlexMast:
           | {
               mastClone: THREE.Object3D;
-              meshes: Array<{
-                mesh: THREE.Mesh;
-                restPos: Float32Array;
-                zBase: number;
-                zSpan: number;
-              }>;
+              meshes: SoftBodyFlexMastMeshEntry[];
               mastLengthScene: number;
               maxFlexScene: number;
+              restoreAlpha?: number;
             }
           | undefined;
         if (boardActive && thBoard) {
@@ -9724,13 +9745,52 @@ export const PrinterViewport: React.FC<Props> = ({
               ? geomUmb.outer_diameter_mm
               : isCpap
                 ? 15.0
-                : umbType === "cable_chain"
-                  ? 10.4
-                  : 7.2;
+                : 7.2;
           const tubeRadius = 0.5 * outerDiamMm * SCALE;
 
           let curvePts: THREE.Vector3[] = [];
-          if (isStaticDeformedView && umbFea?.rest_points_mm && umbFea.rest_points_mm.length >= 2) {
+          if (geomUmb?.path_points_mm && geomUmb.path_points_mm.length >= 2) {
+            // Always use the high-resolution smooth routing polyline (36+ points) so strain-relief
+            // curvature is never collapsed into coarse 12-segment FEA facets; smoothly interpolate
+            // static FEA deflections onto it when in FEA Stress view.
+            const rawPts = geomUmb.path_points_mm;
+            const dispArr = isStaticDeformedView && umbFea
+              ? (feaLoadCase === "x"
+                ? umbFea.static_disp_x_mm
+                : feaLoadCase === "y"
+                  ? umbFea.static_disp_y_mm
+                  : feaLoadCase === "gravity"
+                    ? umbFea.static_disp_gravity_mm
+                    : umbFea.static_disp_x_mm)
+              : null;
+            const conduitStaticGain = Math.min(feaScale * 0.08, 2.5);
+            const nDisp = dispArr ? dispArr.length : 0;
+            const nRaw = rawPts.length;
+            // Zero relative FEA cable drift on the strain-relief post (idx <= 3) so gland, zip-ties,
+            // strain-relief tower, and clamped cable stay 100% locked together as one rigid unit.
+            const rigidClampEndIdx = nRaw >= 8 ? 3 : 0;
+            curvePts = rawPts.map((p, idx) => {
+              const basePt = worldMmToThree(p);
+              if (dispArr && nDisp >= 2 && idx > rigidClampEndIdx) {
+                const clampBlend = Math.min(1, (idx - rigidClampEndIdx) / 3);
+                const u = (idx / Math.max(1, nRaw - 1)) * (nDisp - 1);
+                const i0 = Math.min(nDisp - 1, Math.floor(u));
+                const i1 = Math.min(nDisp - 1, i0 + 1);
+                const frac = u - i0;
+                const d0 = dispArr[i0];
+                const d1 = dispArr[i1];
+                if (d0 && d1) {
+                  const interpDisp: [number, number, number] = [
+                    d0[0] + (d1[0] - d0[0]) * frac,
+                    d0[1] + (d1[1] - d0[1]) * frac,
+                    d0[2] + (d1[2] - d0[2]) * frac,
+                  ];
+                  basePt.addScaledVector(cadDispMmToThree(interpDisp), conduitStaticGain * clampBlend);
+                }
+              }
+              return basePt;
+            });
+          } else if (isStaticDeformedView && umbFea?.rest_points_mm && umbFea.rest_points_mm.length >= 2) {
             const dispArr =
               feaLoadCase === "x"
                 ? umbFea.static_disp_x_mm
@@ -9739,7 +9799,6 @@ export const PrinterViewport: React.FC<Props> = ({
                   : feaLoadCase === "gravity"
                     ? umbFea.static_disp_gravity_mm
                     : umbFea.static_disp_x_mm;
-            // Clamp visual conduit static deflection so flexible cable stays clean at high FEA scale
             const conduitStaticGain = Math.min(feaScale * 0.08, 2.5);
             curvePts = umbFea.rest_points_mm.map((p, idx) => {
               const basePt = worldMmToThree(p);
@@ -9749,8 +9808,6 @@ export const PrinterViewport: React.FC<Props> = ({
               }
               return basePt;
             });
-          } else if (geomUmb?.path_points_mm && geomUmb.path_points_mm.length >= 2) {
-            curvePts = geomUmb.path_points_mm.map((p) => worldMmToThree(p));
           } else {
             const cogOff = sim.spec.toolhead.cog_offset_mm ?? [0, -35, 10];
             const attachOff: [number, number, number] =
@@ -9774,11 +9831,10 @@ export const PrinterViewport: React.FC<Props> = ({
             curvePts = [pStart, pMid1, pMid2, pEnd];
           }
 
-          // Keep umbilical locked to the statically deformed toolhead / board / flex strain relief in FEA Stress view
-          if (isStaticDeformedView && umbType !== "cable_chain" && curvePts.length >= 4) {
-            const p0Rest = curvePts[0].clone();
-            const p1Rest = curvePts[1].clone();
-            const p2Rest = curvePts[2].clone();
+          // Keep umbilical locked to the statically deformed toolhead / board / strain relief in FEA Stress view
+          const restCurvePtsForPin = curvePts.map((p) => p.clone());
+          if (isStaticDeformedView && curvePts.length >= 5) {
+            const rigidEnd = curvePts.length >= 8 ? 3 : 2;
             const toCogDef = (pt: THREE.Vector3) =>
               pt
                 .clone()
@@ -9786,17 +9842,16 @@ export const PrinterViewport: React.FC<Props> = ({
                 .applyQuaternion(cogGroup.quaternion)
                 .add(cogGroup.position)
                 .sub(pt);
-            const pinDelta0 = toCogDef(p0Rest);
-            const pinDelta1 = toCogDef(p1Rest);
-            const pinDelta2 = toCogDef(p2Rest);
             const nPts = curvePts.length;
-            curvePts[0].add(pinDelta0);
-            curvePts[1].add(pinDelta1);
-            curvePts[2].add(pinDelta2);
-            for (let i = 3; i < nPts - 1; i++) {
-              const s = (i - 2) / Math.max(1, nPts - 3);
-              const w = (1 - s) * (1 - s);
-              curvePts[i].addScaledVector(pinDelta2, w);
+            for (let i = 0; i <= rigidEnd; i++) {
+              curvePts[i].add(toCogDef(restCurvePtsForPin[i]));
+            }
+            for (let i = rigidEnd + 1; i < nPts - 1; i++) {
+              const s = (i - rigidEnd) / Math.max(1, nPts - 1 - rigidEnd);
+              // Smooth cubic Hermite falloff (1 -> 0 with zero derivative at rigidEnd) so the
+              // cable leaves the tilted strain-relief tower with C1/C2 smoothness (zero kink!)
+              const w = (1 - s) * (1 - s) * (1 + 2 * s);
+              curvePts[i].addScaledVector(toCogDef(restCurvePtsForPin[i]), w);
             }
           }
 
@@ -9859,8 +9914,8 @@ export const PrinterViewport: React.FC<Props> = ({
           }
 
           const umbCurve = new THREE.CatmullRomCurve3(curvePts, false, "centripetal");
-          const umbSegments = Math.max(72, curvePts.length * 3);
-          const umbRadial = 12;
+          const umbSegments = Math.max(128, curvePts.length * 4);
+          const umbRadial = 14;
           const umbGeo = new THREE.TubeGeometry(umbCurve, umbSegments, tubeRadius, umbRadial, false);
           const umbHasVColors = configureConduitTube(umbGeo, umbSegments, umbRadial, umbFea, {
             baseRadius: tubeRadius,
@@ -9905,7 +9960,6 @@ export const PrinterViewport: React.FC<Props> = ({
           // Nitinol / Piano-wire support spine parallel to the umbilical arch
           if (
             (umbSupport === "nitinol_wire" || umbSupport === "piano_wire") &&
-            umbType !== "cable_chain" &&
             curvePts.length >= 3
           ) {
             const spineOffset = tubeRadius + 1.1 * SCALE;
@@ -9936,23 +9990,29 @@ export const PrinterViewport: React.FC<Props> = ({
             addLayered(spineMesh, "umbilical", `umbilical_${umbType}`);
           }
 
-          // Strain-relief zip-tie bands (for vertical printed strain-relief posts like XOL/A4T/DB)
-          // OR coaxial PG7 hex gland (only when pg7_gland / CW2 PG7 is selected)
+          // Strain-relief zip-tie bands (parented to activeBoardObj / cogGroup so gland, zip-ties,
+          // strain relief, and clamped cable all move together as one rigid unit!)
           const hasBakedBoardPug = Boolean(boardActive && boardMountInfo?.mount_visual_glb_url);
-          if (umbType !== "cable_chain" && !hasBakedBoardPug && curvePts.length >= 3) {
+          const clampParentObj = activeBoardObj ?? cogGroup;
+          const clampParentRest = activeBoardRestPos ?? stage2RestPos;
+          const liveTieRings: Array<{ mesh: THREE.Object3D; tFrac: number }> = [];
+          if (!hasBakedBoardPug && restCurvePtsForPin.length >= 4) {
             const connStyle = geomUmb?.connection_style ?? "nema14_pug_rear";
             const glandMat = new THREE.MeshStandardMaterial({
               color: 0x0f172a,
               roughness: 0.48,
               metalness: 0.22,
             });
-            if (connStyle === "cw2_pg7_rear" || umbSupport === "pg7_gland") {
-              const bootStart = curvePts[0];
-              const launchDir = umbCurve.getTangent(0.0).normalize();
+            const p0Local = restCurvePtsForPin[0].clone().sub(clampParentRest);
+            const p1Local = restCurvePtsForPin[1].clone().sub(clampParentRest);
+            const p2Local = restCurvePtsForPin[2].clone().sub(clampParentRest);
+            const p3Local = restCurvePtsForPin[3].clone().sub(clampParentRest);
+            if (umbSupport === "pg7_gland") {
+              const launchDir = p2Local.clone().sub(p0Local).normalize();
               const bootLen = 9.0 * SCALE;
               const connGrp = new THREE.Group();
               connGrp.name = `umbilical_connector_${connStyle}`;
-              connGrp.position.copy(bootStart).addScaledVector(launchDir, bootLen * 0.45);
+              connGrp.position.copy(p0Local).addScaledVector(launchDir, bootLen * 0.45);
               if (launchDir.lengthSq() > 1e-5) {
                 connGrp.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), launchDir);
               }
@@ -9966,25 +10026,45 @@ export const PrinterViewport: React.FC<Props> = ({
                 glandMat
               );
               connGrp.add(hexNut, boot);
-              addLayered(connGrp, "umbilical", `umbilical_${umbType}`);
+              connGrp.userData.visLayer = "umbilical";
+              connGrp.userData.partKey = `umbilical_${umbType}`;
+              clampParentObj.add(connGrp);
             } else {
-              // Two slim black zip-ties clamping the vertical umbilical flush against the printed strain-relief post
+              // Two slim black zip-ties in the exact same world space as umbMesh (and updated live in stepSoftBodyCable)
               const tieGrp = new THREE.Group();
               tieGrp.name = `umbilical_zipties_${connStyle}`;
-              const p0 = curvePts[0];
-              const p1 = curvePts[1];
-              const p2 = curvePts[2];
-              const upDir = p2.clone().sub(p0).normalize();
-              for (const tiePt of [p0.clone().lerp(p1, 0.55), p1.clone().lerp(p2, 0.55)]) {
-                const tie = new THREE.Mesh(
-                  new THREE.TorusGeometry(tubeRadius * 1.18, 0.9 * SCALE, 8, 18),
+              const refCurve = isStaticDeformedView
+                ? umbCurve
+                : new THREE.CatmullRomCurve3(restCurvePtsForPin, false, "centripetal");
+              const refTotalLen = Math.max(refCurve.getLength(), 1e-4);
+              const postLen = Math.max(p3Local.distanceTo(p0Local), 1e-4);
+              const isCw2Tower = connStyle === "cw2_pg7_rear";
+              for (const postFrac of [0.42, 0.78]) {
+                const u = Math.min(0.25, (postFrac * postLen) / refTotalLen);
+                const tieWorldPt = refCurve.getPointAt(u);
+                const tieTang = refCurve.getTangentAt(u).normalize();
+                const tieUnit = new THREE.Group();
+                const ring = new THREE.Mesh(
+                  new THREE.TorusGeometry(tubeRadius + 0.6 * SCALE, 0.55 * SCALE, 8, 24),
                   glandMat
                 );
-                tie.position.copy(tiePt);
-                if (upDir.lengthSq() > 1e-5) {
-                  tie.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), upDir);
+                tieUnit.add(ring);
+                if (isCw2Tower) {
+                  // Physical zip-tie strap passing rearward from the cable ring around the CW2 strain-relief tower
+                  const strap = new THREE.Mesh(
+                    new THREE.BoxGeometry(tubeRadius * 2.05, 8.8 * SCALE, 1.15 * SCALE),
+                    glandMat
+                  );
+                  // Local +Y in torus-aligned frame maps to -Z in Three.js (= +Y in CAD, rearward into the CW2 tower)
+                  strap.position.set(0, 4.4 * SCALE, 0);
+                  tieUnit.add(strap);
                 }
-                tieGrp.add(tie);
+                tieUnit.position.copy(tieWorldPt);
+                if (tieTang.lengthSq() > 1e-5) {
+                  tieUnit.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), tieTang);
+                }
+                tieGrp.add(tieUnit);
+                liveTieRings.push({ mesh: tieUnit, tFrac: u });
               }
               addLayered(tieGrp, "umbilical", `umbilical_${umbType}`);
             }
@@ -10012,7 +10092,7 @@ export const PrinterViewport: React.FC<Props> = ({
           // Overhead Umbilical Suspension System (Keychain Badge Retractor / Bungee Cord / Flex Whip Boom)
           let suspCordMesh: THREE.Mesh | undefined;
           let suspClipRingMesh: THREE.Mesh | undefined;
-          if (geomUmb?.suspension?.active && umbType !== "cable_chain") {
+          if (geomUmb?.suspension?.active) {
             const susp = geomUmb.suspension;
             const anchorPos = worldMmToThree(susp.frame_anchor_mm);
             const clipIdx = Math.min(
@@ -10131,14 +10211,147 @@ export const PrinterViewport: React.FC<Props> = ({
             addLayered(suspGrp, "umbilical", `umbilical_${umbType}`);
           }
 
+          // For integrated CAD strain-relief posts (e.g. CW2 rear tower, Xol PUG post) without a separate
+          // board-mount flex mast, capture sparse vertices along the [toolhead_exit -> strain_relief] post
+          // so the integrated post flexes elastically as an Euler-Bernoulli cantilever when pulled by the cable!
+          if (
+            !activeFlexMast &&
+            cadToolheadObj &&
+            (isAnimatedDeform || isStaticDeformedView) &&
+            geomUmb?.anchors_mm?.toolhead_exit_mm &&
+            geomUmb?.anchors_mm?.strain_relief_mm
+          ) {
+            const pExitW = worldMmToThree(geomUmb.anchors_mm.toolhead_exit_mm);
+            const pRelW = worldMmToThree(geomUmb.anchors_mm.strain_relief_mm);
+            const postLenScene = pExitW.distanceTo(pRelW);
+            if (postLenScene >= 10.0 * SCALE) {
+              group.updateMatrixWorld(true);
+              const integratedEntries: SoftBodyFlexMastMeshEntry[] = [];
+              const tmpBaseL = new THREE.Vector3();
+              const tmpTipL = new THREE.Vector3();
+              const tmpAxisL = new THREE.Vector3();
+              const tmpV = new THREE.Vector3();
+              const tmpDv = new THREE.Vector3();
+              const tmpPerp = new THREE.Vector3();
+              const rInnerM = 0.011; // 11 mm full cantilever weight around post centerline
+              const rOuterM = 0.019; // 19 mm smoothstep taper to zero at housing junction
+              cadToolheadObj.traverse((obj) => {
+                if (!(obj instanceof THREE.Mesh) || !obj.geometry) return;
+                const posAttr = obj.geometry.getAttribute("position");
+                if (!posAttr || posAttr.count === 0) return;
+                obj.updateWorldMatrix(true, false);
+                tmpBaseL.copy(pExitW);
+                tmpTipL.copy(pRelW);
+                obj.worldToLocal(tmpBaseL);
+                obj.worldToLocal(tmpTipL);
+                tmpAxisL.subVectors(tmpTipL, tmpBaseL);
+                const lenLocal = tmpAxisL.length();
+                if (lenLocal < 0.008) return;
+                tmpAxisL.divideScalar(lenLocal);
+
+                const idxs: number[] = [];
+                const phis: number[] = [];
+                for (let vi = 0; vi < posAttr.count; vi++) {
+                  tmpV.set(posAttr.getX(vi), posAttr.getY(vi), posAttr.getZ(vi));
+                  tmpDv.subVectors(tmpV, tmpBaseL);
+                  const s = tmpDv.dot(tmpAxisL) / lenLocal;
+                  if (s <= 0.06 || s > 1.30) continue;
+                  tmpPerp.copy(tmpDv).addScaledVector(tmpAxisL, -s * lenLocal);
+                  const r = tmpPerp.length();
+                  if (r >= rOuterM) continue;
+                  const tRad = THREE.MathUtils.clamp((r - rInnerM) / (rOuterM - rInnerM), 0, 1);
+                  const wRad = 1.0 - tRad * tRad * (3.0 - 2.0 * tRad);
+                  const u = Math.min(1.0, (s - 0.06) / 0.94);
+                  const phi = 0.5 * u * u * (3.0 - u) * wRad;
+                  if (phi > 1e-4) {
+                    idxs.push(vi);
+                    phis.push(phi);
+                  }
+                }
+                if (idxs.length > 0) {
+                  obj.frustumCulled = false;
+                  integratedEntries.push({
+                    mesh: obj,
+                    additive: true,
+                    vertIndices: new Uint32Array(idxs),
+                    vertPhi: new Float32Array(phis),
+                  });
+                }
+              });
+
+              if (integratedEntries.length > 0) {
+                if (isAnimatedDeform) {
+                  const kSr = geomUmb.strain_relief_stiffness_n_per_mm ?? 24.0;
+                  const restoreAlpha = THREE.MathUtils.clamp(0.44 + 0.008 * kSr, 0.50, 0.80);
+                  const maxFlexScene = Math.min(5.5 * SCALE, Math.max(2.2 * SCALE, 0.22 * postLenScene));
+                  activeFlexMast = {
+                    mastClone: cadToolheadObj,
+                    meshes: integratedEntries,
+                    mastLengthScene: postLenScene,
+                    maxFlexScene,
+                    restoreAlpha,
+                  };
+                } else if (isStaticDeformedView && umbFea) {
+                  const activeDispArr =
+                    (feaLoadCase === "y"
+                      ? umbFea.static_disp_y_mm
+                      : feaLoadCase === "gravity"
+                        ? umbFea.static_disp_gravity_mm
+                        : umbFea.static_disp_x_mm) ?? umbFea.static_disp_gravity_mm;
+                  const srStaticGain = Math.min(feaScale * 0.08, 2.5);
+                  if (activeDispArr && activeDispArr.length >= 2) {
+                    const d0 = activeDispArr[0];
+                    const d1 = activeDispArr[1];
+                    const tipDispWorld = cadDispMmToThree([
+                      (d1[0] - d0[0]) * 0.5 + d0[0],
+                      (d1[1] - d0[1]) * 0.5 + d0[1],
+                      (d1[2] - d0[2]) * 0.5 + d0[2],
+                    ]).multiplyScalar(srStaticGain);
+                    if (tipDispWorld.lengthSq() > 1e-10) {
+                      const pTipDefW = pRelW.clone().add(tipDispWorld);
+                      for (const entry of integratedEntries) {
+                        if (!entry.vertIndices || !entry.vertPhi) continue;
+                        const posAttr = entry.mesh.geometry.getAttribute("position");
+                        if (!posAttr) continue;
+                        const aL = pRelW.clone();
+                        const bL = pTipDefW.clone();
+                        entry.mesh.worldToLocal(aL);
+                        entry.mesh.worldToLocal(bL);
+                        bL.sub(aL);
+                        const dx = THREE.MathUtils.clamp(bL.x, -0.008, 0.008);
+                        const dy = THREE.MathUtils.clamp(bL.y, -0.008, 0.008);
+                        const dz = THREE.MathUtils.clamp(bL.z, -0.008, 0.008);
+                        for (let ii = 0; ii < entry.vertIndices.length; ii++) {
+                          const vi = entry.vertIndices[ii];
+                          const phi = entry.vertPhi[ii];
+                          posAttr.setXYZ(
+                            vi,
+                            posAttr.getX(vi) + phi * dx,
+                            posAttr.getY(vi) + phi * dy,
+                            posAttr.getZ(vi) + phi * dz
+                          );
+                        }
+                        posAttr.needsUpdate = true;
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+
           // Upgrade animated umbilical to 60 FPS XPBD soft-body physics pinned LIVE to boardWrap / cogGroup!
-          if (isAnimatedDeform && umbType !== "cable_chain" && curvePts.length >= 3) {
+          if (isAnimatedDeform && curvePts.length >= 3) {
             stateRef.current.modalConduitTubes = stateRef.current.modalConduitTubes.filter(
               (c) => c.geometry !== umbGeo
             );
-            const pinParent = activeBoardObj ?? cogGroup;
+            const pinParent = activeBoardObj ?? bodyPinAnchor;
             const pinParentRest = activeBoardRestPos ?? stage2RestPos;
-            const pinLocalOff = curvePts[0].clone().sub(pinParentRest);
+            const pinLocalOff = restCurvePtsForPin[0].clone().sub(pinParentRest);
+            const rigidPinEndDist =
+              restCurvePtsForPin.length >= 4
+                ? restCurvePtsForPin[0].distanceTo(restCurvePtsForPin[3])
+                : 0;
             if (isHeatModeAcc) {
               umbMat.vertexColors = true;
               umbMat.color.setHex(0xffffff);
@@ -10147,7 +10360,7 @@ export const PrinterViewport: React.FC<Props> = ({
             stateRef.current.softBodyCables.push(
               createSoftBodyCable({
                 geometry: umbGeo,
-                curvePts,
+                curvePts: restCurvePtsForPin,
                 tubularSegs: umbSegments,
                 radialSegs: umbRadial,
                 radius: tubeRadius,
@@ -10155,6 +10368,7 @@ export const PrinterViewport: React.FC<Props> = ({
                 dampingRatio: geomUmb?.suspension?.active ? 0.22 : 0.12,
                 pinParentObj: pinParent,
                 pinLocalOffset: pinLocalOff,
+                rigidPinEndDist,
                 colorByStress: isHeatModeAcc,
                 suspension: geomUmb?.suspension?.active
                   ? {
@@ -10167,26 +10381,175 @@ export const PrinterViewport: React.FC<Props> = ({
                     }
                   : undefined,
                 flexMast: activeFlexMast,
+                tieRings: liveTieRings.length > 0 ? liveTieRings : undefined,
               })
             );
           }
 
-          // Rear frame bulkhead grommet at frame_entry anchor
-          if (geomUmb?.anchors_mm?.frame_entry_mm && umbType !== "cable_chain") {
-            const entryPos = worldMmToThree(geomUmb.anchors_mm.frame_entry_mm);
-            const grommetMat = new THREE.MeshStandardMaterial({
-              color: 0x1e293b,
-              roughness: 0.5,
-              metalness: 0.25,
+          // Helper: build realistic 3D PUG (Parametric Umbilical Gland) or PG7 Cable Gland along +Y axis
+          const activeGlandKind =
+            geomUmb?.gland_kind ??
+            (geomUmb?.support === "pug" || geomUmb?.support === "pg7_gland" ? geomUmb.support : null);
+          const buildCableGlandMesh = (
+            kind: "pug" | "pg7_gland",
+            cableR: number,
+            tagKey: string,
+            locationLabel: string
+          ): THREE.Group => {
+            const g = new THREE.Group();
+            g.name = `umbilical_gland_${kind}_${tagKey}`;
+            const bodyMat = new THREE.MeshStandardMaterial({
+              color: kind === "pug" ? 0x262c36 : 0x181c24,
+              roughness: kind === "pug" ? 0.55 : 0.38,
+              metalness: kind === "pug" ? 0.15 : 0.32,
             });
-            const grommetMesh = new THREE.Mesh(
-              new THREE.CylinderGeometry(tubeRadius * 1.6, tubeRadius * 1.6, 8 * SCALE, 12),
-              grommetMat
-            );
-            grommetMesh.name = "umbilical_frame_grommet";
-            grommetMesh.position.copy(entryPos);
-            grommetMesh.rotation.x = Math.PI * 0.5;
-            addLayered(grommetMesh, "umbilical", `umbilical_${umbType}`);
+            const accentMat = new THREE.MeshStandardMaterial({
+              color: kind === "pug" ? 0xdc2626 : 0x94a3b8,
+              roughness: kind === "pug" ? 0.48 : 0.28,
+              metalness: kind === "pug" ? 0.18 : 0.78,
+            });
+            const bootMat = new THREE.MeshStandardMaterial({
+              color: 0x111827,
+              roughness: 0.72,
+              metalness: 0.08,
+            });
+
+            if (kind === "pug") {
+              // Voron PUG: flanged base + 6-sided hex collet body + accent compression nut + tapered strain relief
+              const baseFlange = new THREE.Mesh(
+                new THREE.CylinderGeometry(cableR * 2.1, cableR * 2.3, 3.0 * SCALE, 16),
+                bodyMat
+              );
+              baseFlange.position.y = 1.5 * SCALE;
+              const hexBody = new THREE.Mesh(
+                new THREE.CylinderGeometry(cableR * 1.95, cableR * 1.95, 7.5 * SCALE, 6),
+                bodyMat
+              );
+              hexBody.position.y = 6.5 * SCALE;
+              const colletNut = new THREE.Mesh(
+                new THREE.CylinderGeometry(cableR * 1.65, cableR * 1.9, 5.5 * SCALE, 6),
+                accentMat
+              );
+              colletNut.position.y = 12.8 * SCALE;
+              const taperCollar = new THREE.Mesh(
+                new THREE.CylinderGeometry(cableR * 1.18, cableR * 1.52, 6.5 * SCALE, 14),
+                bodyMat
+              );
+              taperCollar.position.y = 18.5 * SCALE;
+              g.add(baseFlange, hexBody, colletNut, taperCollar);
+            } else {
+              // PG7 Cable Gland: hex locknut + metallic threaded barrel + dome cap + ribbed flex relief boot
+              const locknut = new THREE.Mesh(
+                new THREE.CylinderGeometry(cableR * 2.15, cableR * 2.15, 3.5 * SCALE, 6),
+                accentMat
+              );
+              locknut.position.y = 1.75 * SCALE;
+              const threadBarrel = new THREE.Mesh(
+                new THREE.CylinderGeometry(cableR * 1.68, cableR * 1.68, 6.5 * SCALE, 16),
+                accentMat
+              );
+              threadBarrel.position.y = 6.5 * SCALE;
+              const hexNut = new THREE.Mesh(
+                new THREE.CylinderGeometry(cableR * 2.05, cableR * 2.05, 5.0 * SCALE, 6),
+                bodyMat
+              );
+              hexNut.position.y = 11.8 * SCALE;
+              const domeCap = new THREE.Mesh(
+                new THREE.CylinderGeometry(cableR * 1.38, cableR * 1.82, 4.5 * SCALE, 16),
+                bodyMat
+              );
+              domeCap.position.y = 16.3 * SCALE;
+              g.add(locknut, threadBarrel, hexNut, domeCap);
+              // 4-ring tapered flexible rubber strain-relief boot extending along cable axis
+              for (let ri = 0; ri < 4; ri++) {
+                const frac = ri / 3;
+                const rTop = cableR * (1.36 - 0.24 * frac);
+                const rBot = cableR * (1.42 - 0.24 * frac);
+                const rib = new THREE.Mesh(
+                  new THREE.CylinderGeometry(rTop, rBot, 2.2 * SCALE, 14),
+                  bootMat
+                );
+                rib.position.y = (19.6 + ri * 2.6) * SCALE;
+                g.add(rib);
+              }
+            }
+
+            const glandInspect: InspectedPartInfo = {
+              key: `umbilical_gland_${kind}_${tagKey}`,
+              name:
+                kind === "pug"
+                  ? `PUG Umbilical Gland (${locationLabel})`
+                  : `PG7 Cable Gland (${locationLabel})`,
+              subsystem: "toolhead",
+              partGroupId: "umbilical",
+              role:
+                kind === "pug"
+                  ? "Printed Parametric Umbilical Gland clamping cable launch angle & root strain relief (+10 N/mm)"
+                  : "Threaded PG7 cable gland with flexible spiral strain-relief boot (+16 N/mm)",
+              material: kind === "pug" ? "Printed ABS/ASA" : "Nylon / Nickel-Plated Brass + Rubber Boot",
+            };
+            g.traverse((child) => {
+              if (child instanceof THREE.Mesh) {
+                tagInspectable(child, glandInspect);
+              }
+            });
+            return g;
+          };
+
+          // Toolhead-side PUG / PG7 cable gland mounted coaxially at the cable exit (moves 1:1 with toolhead!)
+          if (activeGlandKind && restCurvePtsForPin.length >= 2) {
+            const pGlandStart = restCurvePtsForPin[0].clone();
+            const pGlandNext =
+              restCurvePtsForPin.length >= 4 &&
+              restCurvePtsForPin[0].distanceTo(restCurvePtsForPin[3]) > 8 * SCALE
+                ? restCurvePtsForPin[3]
+                : restCurvePtsForPin[1];
+            const glandDir = pGlandNext.clone().sub(pGlandStart).normalize();
+            const thGland = buildCableGlandMesh(activeGlandKind, tubeRadius, "toolhead", "Toolhead Exit");
+            if (glandDir.lengthSq() > 1e-5) {
+              thGland.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), glandDir);
+            }
+            if (isAnimatedDeform) {
+              const gParent = activeBoardObj ?? bodyPinAnchor;
+              const gParentRest = activeBoardRestPos ?? stage2RestPos;
+              thGland.position.copy(pGlandStart).sub(gParentRest);
+              gParent.add(thGland);
+            } else {
+              thGland.position.copy(curvePts[0]);
+              addLayered(thGland, "umbilical", `umbilical_${umbType}`);
+            }
+          }
+
+          // Frame bulkhead grommet (or matching PUG / PG7 bulkhead gland) at frame_entry anchor
+          if (geomUmb?.anchors_mm?.frame_entry_mm) {
+            const entryPos = worldMmToThree(geomUmb.anchors_mm.frame_entry_mm);
+            const entryNormalThree = geomUmb.anchors_mm.frame_entry_normal
+              ? cadVecToThree(geomUmb.anchors_mm.frame_entry_normal).normalize()
+              : new THREE.Vector3(0, 0, -1);
+            if (activeGlandKind) {
+              const bhGland = buildCableGlandMesh(activeGlandKind, tubeRadius, "bulkhead", "Frame Bulkhead");
+              bhGland.position.copy(entryPos);
+              if (entryNormalThree.lengthSq() > 1e-5) {
+                bhGland.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), entryNormalThree);
+              }
+              addLayered(bhGland, "umbilical", `umbilical_${umbType}`);
+            } else {
+              const grommetMat = new THREE.MeshStandardMaterial({
+                color: 0x1e293b,
+                roughness: 0.5,
+                metalness: 0.25,
+              });
+              const grommetMesh = new THREE.Mesh(
+                new THREE.CylinderGeometry(tubeRadius * 1.6, tubeRadius * 1.6, 8 * SCALE, 12),
+                grommetMat
+              );
+              grommetMesh.name = "umbilical_frame_grommet";
+              grommetMesh.position.copy(entryPos);
+              if (entryNormalThree.lengthSq() > 1e-5) {
+                grommetMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), entryNormalThree);
+              }
+              addLayered(grommetMesh, "umbilical", `umbilical_${umbType}`);
+            }
           }
 
           // Contact / Rubbing Zone Highlight — ONLY where geometry actually intersects
@@ -10217,7 +10580,7 @@ export const PrinterViewport: React.FC<Props> = ({
           const cpapRadius = 0.5 * cpapOdMm * SCALE;
 
           let cpapPts: THREE.Vector3[];
-          if (isStaticDeformedView && cpapFea?.rest_points_mm && cpapFea.rest_points_mm.length >= 2) {
+          if (isStaticDeformedView && cpapFea) {
             const dispArr =
               feaLoadCase === "x"
                 ? cpapFea.static_disp_x_mm
@@ -10227,11 +10590,26 @@ export const PrinterViewport: React.FC<Props> = ({
                     ? cpapFea.static_disp_gravity_mm
                     : cpapFea.static_disp_x_mm;
             const hoseStaticGain = Math.min(feaScale * 0.08, 2.5);
-            cpapPts = cpapFea.rest_points_mm.map((p, idx) => {
+            const rawCpap = geomCpap.path_points_mm;
+            const nDisp = dispArr ? dispArr.length : 0;
+            const nRaw = rawCpap.length;
+            cpapPts = rawCpap.map((p, idx) => {
               const basePt = worldMmToThree(p);
-              const d = dispArr?.[idx];
-              if (d) {
-                basePt.addScaledVector(cadDispMmToThree(d), hoseStaticGain);
+              if (dispArr && nDisp >= 2) {
+                const u = (idx / Math.max(1, nRaw - 1)) * (nDisp - 1);
+                const i0 = Math.min(nDisp - 1, Math.floor(u));
+                const i1 = Math.min(nDisp - 1, i0 + 1);
+                const frac = u - i0;
+                const d0 = dispArr[i0];
+                const d1 = dispArr[i1];
+                if (d0 && d1) {
+                  const interpDisp: [number, number, number] = [
+                    d0[0] + (d1[0] - d0[0]) * frac,
+                    d0[1] + (d1[1] - d0[1]) * frac,
+                    d0[2] + (d1[2] - d0[2]) * frac,
+                  ];
+                  basePt.addScaledVector(cadDispMmToThree(interpDisp), hoseStaticGain);
+                }
               }
               return basePt;
             });
@@ -10321,7 +10699,7 @@ export const PrinterViewport: React.FC<Props> = ({
                 radius: cpapRadius,
                 eiNm2: geomCpap.hose_ei_nm2 ?? 0.022,
                 dampingRatio: 0.14,
-                pinParentObj: cogGroup,
+                pinParentObj: bodyPinAnchor,
                 pinLocalOffset: cpapPts[0].clone().sub(stage2RestPos),
                 colorByStress: isHeatModeAcc,
                 corrugated: { ribAmpFrac: 0.09, ribCount },
@@ -10329,9 +10707,9 @@ export const PrinterViewport: React.FC<Props> = ({
             );
           }
 
-          // Toolhead CPAP inlet coupler collar oriented along launch vector
+          // Toolhead CPAP inlet coupler collar oriented along launch vector (parented to cogGroup so it moves as one!)
           if (geomCpap.anchors_mm?.toolhead_inlet_mm) {
-            const inletPos = worldMmToThree(geomCpap.anchors_mm.toolhead_inlet_mm);
+            const inletPosLocal = worldMmToThree(geomCpap.anchors_mm.toolhead_inlet_mm).sub(stage2RestPos);
             const launchV = geomCpap.anchors_mm.inlet_launch_dir
               ? cadVecToThree(geomCpap.anchors_mm.inlet_launch_dir).normalize()
               : new THREE.Vector3(0, 1, 0);
@@ -10345,16 +10723,21 @@ export const PrinterViewport: React.FC<Props> = ({
               collarMat
             );
             collarMesh.name = `cpap_toolhead_collar_${geomCpap.collar_style ?? "coupler"}`;
-            collarMesh.position.copy(inletPos);
+            collarMesh.position.copy(inletPosLocal);
             if (launchV.lengthSq() > 1e-5) {
               collarMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), launchV);
             }
-            addLayered(collarMesh, "cpap_hose", `cpap_hose_${geomCpap.blower_id}`);
+            collarMesh.userData.visLayer = "cpap_hose";
+            collarMesh.userData.partKey = `cpap_hose_${geomCpap.blower_id}`;
+            bodyPinAnchor.add(collarMesh);
           }
 
-          // Rear frame bulkhead CPAP flange + blower port stub
+          // Frame bulkhead CPAP flange + blower port stub (oriented along bulkhead inward normal)
           if (geomCpap.anchors_mm?.frame_entry_mm) {
             const entryPos = worldMmToThree(geomCpap.anchors_mm.frame_entry_mm);
+            const entryNormalThree = geomCpap.anchors_mm.frame_entry_normal
+              ? cadVecToThree(geomCpap.anchors_mm.frame_entry_normal).normalize()
+              : new THREE.Vector3(0, 0, -1);
             const flangeMat = new THREE.MeshStandardMaterial({
               color: 0x334155,
               roughness: 0.45,
@@ -10363,17 +10746,18 @@ export const PrinterViewport: React.FC<Props> = ({
             const flangeGrp = new THREE.Group();
             flangeGrp.name = "cpap_rear_bulkhead_flange";
             flangeGrp.position.copy(entryPos);
+            if (entryNormalThree.lengthSq() > 1e-5) {
+              flangeGrp.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), entryNormalThree);
+            }
             const plate = new THREE.Mesh(
               new THREE.CylinderGeometry(cpapRadius * 1.65, cpapRadius * 1.65, 5 * SCALE, 16),
               flangeMat
             );
-            plate.rotation.x = Math.PI * 0.5;
             const stub = new THREE.Mesh(
               new THREE.CylinderGeometry(cpapRadius * 1.18, cpapRadius * 1.18, 14 * SCALE, 16),
               flangeMat
             );
-            stub.rotation.x = Math.PI * 0.5;
-            stub.position.z = -5 * SCALE;
+            stub.position.y = 5 * SCALE;
             flangeGrp.add(plate, stub);
             addLayered(flangeGrp, "cpap_hose", `cpap_hose_${geomCpap.blower_id}`);
           }
@@ -10783,6 +11167,7 @@ export const PrinterViewport: React.FC<Props> = ({
         stateRef.current.modalToolheadNodeId = thNodeId;
         stateRef.current.modalBackplateGroup = backplateGroup;
         stateRef.current.modalCogMarker = cogGroup;
+        stateRef.current.modalBodyAnchor = bodyPinAnchor;
         stateRef.current.modalCogNodeId = cogNodeId;
         stateRef.current.modalCogParentNodeId = thNodeId;
         stateRef.current.modalCogOffset.copy(stage2Offset);

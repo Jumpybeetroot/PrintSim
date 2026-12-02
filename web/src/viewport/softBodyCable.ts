@@ -24,9 +24,18 @@ export interface SoftBodySuspensionConfig {
 
 export interface SoftBodyFlexMastMeshEntry {
   mesh: THREE.Mesh;
-  restPos: Float32Array;
-  zBase: number;
-  zSpan: number;
+  /** Full rest positions (used when additive is false/omitted, e.g. standalone board-mount mast). */
+  restPos?: Float32Array;
+  zBase?: number;
+  zSpan?: number;
+  /**
+   * When true, this mesh belongs to the toolhead CAD body (already deformed by deformBodyMesh
+   * earlier in the frame), so we superpose cantilever flex ONLY onto the sparse strain-relief
+   * vertices `vertIndices` with precomputed Euler-Bernoulli + radial falloff weights `vertPhi`.
+   */
+  additive?: boolean;
+  vertIndices?: Uint32Array;
+  vertPhi?: Float32Array;
 }
 
 export interface SoftBodyFlexMastConfig {
@@ -38,6 +47,8 @@ export interface SoftBodyFlexMastConfig {
   mastNodeOffsets: THREE.Vector3[];
   /** Max elastic tip deflection in scene units. */
   maxFlexScene: number;
+  /** Cantilever restoring spring factor per XPBD iteration [0.42..0.85]. */
+  restoreAlpha: number;
 }
 
 export interface SoftBodyCableState {
@@ -68,6 +79,8 @@ export interface SoftBodyCableState {
   pinParentObj?: THREE.Object3D;
   /** Optional clamped tangent node 1 offset from node 0 (preserves vertical entry into strain relief). */
   pin1LocalOffset: THREE.Vector3;
+  /** Optional multi-node rigid clamp offsets (e.g. along CW2/PUG strain-relief post) that move as one with pinParentObj. */
+  rigidPinOffsets?: THREE.Vector3[];
   /** Bending stiffness [0.02..0.92] derived from sheath EI. */
   bendStiffness: number;
   /** Velocity damping factor per frame [0.88..0.98]. */
@@ -86,6 +99,8 @@ export interface SoftBodyCableState {
   suspension?: SoftBodySuspensionConfig;
   /** Optional live-flexing compliant strain-relief mast coupled 1:1 with the cable bore. */
   flexMast?: SoftBodyFlexMastConfig;
+  /** Optional strain-relief zip-tie rings updated coaxially on the live tube centerline (zero clip!). */
+  tieRings?: Array<{ mesh: THREE.Object3D; tFrac: number }>;
 }
 
 const _tmpV0 = new THREE.Vector3();
@@ -114,6 +129,7 @@ export function createSoftBodyCable(params: {
   dampingRatio: number;
   pinParentObj?: THREE.Object3D;
   pinLocalOffset: THREE.Vector3;
+  rigidPinEndDist?: number;
   colorByStress: boolean;
   corrugated?: { ribAmpFrac: number; ribCount: number };
   suspension?: {
@@ -129,7 +145,9 @@ export function createSoftBodyCable(params: {
     meshes: SoftBodyFlexMastMeshEntry[];
     mastLengthScene: number;
     maxFlexScene: number;
+    restoreAlpha?: number;
   };
+  tieRings?: Array<{ mesh: THREE.Object3D; tFrac: number }>;
 }): SoftBodyCableState {
   const nNodes = 25;
   const curve = new THREE.CatmullRomCurve3(params.curvePts, false, "centripetal");
@@ -210,6 +228,7 @@ export function createSoftBodyCable(params: {
       mastEndNodeIdx: mastEndIdx,
       mastNodeOffsets,
       maxFlexScene: params.flexMast.maxFlexScene,
+      restoreAlpha: params.flexMast.restoreAlpha ?? 0.56,
     };
   }
 
@@ -222,6 +241,22 @@ export function createSoftBodyCable(params: {
   }
   const totalRestLen = restLens.reduce((acc, l) => acc + l, 0);
   const rearMaxSlide = Math.max(totalRestLen * 0.12, 0.25);
+
+  let rigidPinOffsets: THREE.Vector3[] | undefined;
+  if (!flexMastCfg && params.rigidPinEndDist && params.rigidPinEndDist > 1e-4) {
+    let accLen = 0;
+    let rigidEndIdx = 1;
+    for (let i = 0; i < nNodes - 2; i++) {
+      accLen += restLens[i];
+      rigidEndIdx = i + 1;
+      if (accLen >= params.rigidPinEndDist * 0.95) break;
+    }
+    rigidEndIdx = Math.min(Math.max(rigidEndIdx, 1), Math.min(6, nNodes - 3));
+    rigidPinOffsets = [];
+    for (let i = 0; i <= rigidEndIdx; i++) {
+      rigidPinOffsets.push(restPos[i].clone().sub(restPos[0]));
+    }
+  }
 
   return {
     geometry: params.geometry,
@@ -239,6 +274,7 @@ export function createSoftBodyCable(params: {
     pinLocalOffset: params.pinLocalOffset.clone(),
     pinParentObj: params.pinParentObj,
     pin1LocalOffset: restPos[1].clone().sub(restPos[0]),
+    rigidPinOffsets,
     bendStiffness,
     damping,
     gravityScale: 0.45,
@@ -248,6 +284,7 @@ export function createSoftBodyCable(params: {
     stressGain: 0.8 + 1.4 * eiNorm,
     suspension: suspCfg,
     flexMast: flexMastCfg,
+    tieRings: params.tieRings,
   };
 }
 
@@ -263,7 +300,11 @@ export function stepSoftBodyCable(
   const dt2 = dt * dt;
 
   const fm = state.flexMast;
-  const mastEndIdx = fm ? fm.mastEndNodeIdx : 1;
+  const mastEndIdx = fm
+    ? fm.mastEndNodeIdx
+    : state.rigidPinOffsets && state.rigidPinOffsets.length > 1
+      ? state.rigidPinOffsets.length - 1
+      : 1;
 
   // Constrain node N-1 to slide freely IN/OUT along the rear bulkhead grommet axis (not fixed!)
   const projectRearGrommetSlide = () => {
@@ -291,12 +332,20 @@ export function stepSoftBodyCable(
         state.pinParentObj.localToWorld(_tmpV2);
         if (softFlexTip) {
           // Cantilever restoring spring on the flex mast tip (elastically flexes with cable pull!)
-          pos[mastEndIdx].lerp(_tmpV2, 0.56);
+          pos[mastEndIdx].lerp(_tmpV2, fm.restoreAlpha);
           _tmpV3.subVectors(pos[mastEndIdx], _tmpV2);
+          // Real cantilever posts bend transversely with negligible axial elongation
+          _tmpV0.subVectors(_tmpV2, pos[0]);
+          const postLen = _tmpV0.length();
+          if (postLen > 1e-5) {
+            _tmpV0.divideScalar(postLen);
+            const axial = _tmpV3.dot(_tmpV0);
+            _tmpV3.addScaledVector(_tmpV0, -0.85 * axial);
+          }
           if (_tmpV3.length() > fm.maxFlexScene) {
             _tmpV3.setLength(fm.maxFlexScene);
-            pos[mastEndIdx].copy(_tmpV2).add(_tmpV3);
           }
+          pos[mastEndIdx].copy(_tmpV2).add(_tmpV3);
         } else {
           pos[mastEndIdx].copy(_tmpV2);
           _tmpV3.set(0, 0, 0);
@@ -308,6 +357,12 @@ export function stepSoftBodyCable(
           _tmpV0.copy(state.pinLocalOffset).add(fm.mastNodeOffsets[i]);
           state.pinParentObj.localToWorld(_tmpV0);
           pos[i].copy(_tmpV0).addScaledVector(_tmpV3, phi);
+          prevPos[i].copy(pos[i]);
+        }
+      } else if (state.rigidPinOffsets && state.rigidPinOffsets.length > 1) {
+        for (let i = 1; i < state.rigidPinOffsets.length; i++) {
+          pos[i].copy(state.pinLocalOffset).add(state.rigidPinOffsets[i]);
+          state.pinParentObj.localToWorld(pos[i]);
           prevPos[i].copy(pos[i]);
         }
       } else {
@@ -335,7 +390,8 @@ export function stepSoftBodyCable(
   // 2. Verlet integration for interior soft-body nodes + axially sliding rear grommet node N-1
   const damp = state.damping;
   const restPull = 9.5 * state.bendStiffness;
-  const freeStartIdx = fm ? mastEndIdx : 2;
+  const hasRigidPin = Boolean(!fm && state.rigidPinOffsets && state.rigidPinOffsets.length > 1);
+  const freeStartIdx = fm ? mastEndIdx : hasRigidPin ? mastEndIdx + 1 : 2;
   for (let i = freeStartIdx; i < nNodes; i++) {
     const isRearSlide = i === nNodes - 1;
     const p = pos[i];
@@ -358,12 +414,20 @@ export function stepSoftBodyCable(
   }
   projectRearGrommetSlide();
 
-  // 3. Overhead suspension tether (keychain badge retractor / bungee cord / flex boom)
+  // 3. Overhead suspension tether (keychain badge retractor / bungee cord / flex boom):
+  // Active tether tension pulls the mid-span clip directly toward anchorWorld (overcoming gravity!)
   if (state.suspension) {
     const s = state.suspension;
     const cp = pos[s.clipNodeIdx];
-    const pull = THREE.MathUtils.clamp(0.10 + s.stiffnessNPerM * 0.005, 0.12, 0.40);
-    cp.lerp(restPos[s.clipNodeIdx], pull);
+    const pullRest = THREE.MathUtils.clamp(0.16 + s.stiffnessNPerM * 0.006, 0.18, 0.48);
+    cp.lerp(restPos[s.clipNodeIdx], pullRest);
+    _tmpV0.subVectors(s.anchorWorld, cp);
+    const dist = _tmpV0.length();
+    const minClear = 0.22; // ~22 mm hardware clearance below reel/eyelet
+    if (dist > minClear) {
+      const tetherStep = Math.min(dist - minClear, (0.014 + 0.012 * s.tensionN) * dist);
+      cp.addScaledVector(_tmpV0, tetherStep / dist);
+    }
   }
 
   // 4. XPBD Constraint Projection (8 iterations: inextensible sheath + sliding rear grommet + Cosserat bending!)
@@ -379,7 +443,12 @@ export function stepSoftBodyCable(
       const d = _tmpV0.length();
       if (d < 1e-6) continue;
       const diff = (d - restLens[i]) / d;
-      const w0 = i < mastEndIdx ? 0.0 : i === mastEndIdx ? 0.22 : 0.5;
+      const w0 =
+        i < mastEndIdx || (hasRigidPin && i === mastEndIdx)
+          ? 0.0
+          : i === mastEndIdx
+            ? 0.22
+            : 0.5;
       const w1 = i + 1 === nNodes - 1 ? 0.35 : 0.5;
       const wSum = w0 + w1;
       if (wSum <= 0) continue;
@@ -390,7 +459,8 @@ export function stepSoftBodyCable(
     }
 
     // 1-hop bending stiffness (prevents sharp single-node kinks)
-    for (let i = Math.max(2, mastEndIdx); i < nNodes - 1; i++) {
+    const bendStartIdx = hasRigidPin ? mastEndIdx + 1 : Math.max(2, mastEndIdx);
+    for (let i = bendStartIdx; i < nNodes - 1; i++) {
       _tmpV0.addVectors(pos[i - 1], pos[i + 1]).multiplyScalar(0.5);
       _tmpV1.addVectors(restPos[i - 1], restPos[i + 1]).multiplyScalar(0.5);
       _tmpV1.subVectors(restPos[i], _tmpV1);
@@ -399,7 +469,7 @@ export function stepSoftBodyCable(
     }
 
     // 2-hop Cosserat bending stiffness (enforces wide, graceful braided-sheath bend radius)
-    for (let i = Math.max(2, mastEndIdx); i < nNodes - 2; i++) {
+    for (let i = bendStartIdx; i < nNodes - 2; i++) {
       _tmpV0.addVectors(pos[i - 2], pos[i + 2]).multiplyScalar(0.5);
       _tmpV1.addVectors(restPos[i - 2], restPos[i + 2]).multiplyScalar(0.5);
       _tmpV1.subVectors(restPos[i], _tmpV1);
@@ -411,13 +481,13 @@ export function stepSoftBodyCable(
     applyLivePin(true);
   }
 
-  // 4b. Deform the compliant slotted flex strain-relief mast GLB vertices LIVE with the cable tip!
+  // 4b. Deform the compliant flex strain-relief mast (or integrated CAD tower) GLB vertices LIVE with the cable tip!
   if (fm && state.pinParentObj) {
     state.pinParentObj.updateWorldMatrix(true, false);
     for (const entry of fm.meshes) {
       entry.mesh.updateWorldMatrix(true, false);
       const posAttr = entry.mesh.geometry.getAttribute("position");
-      if (!posAttr || posAttr.count * 3 !== entry.restPos.length) continue;
+      if (!posAttr) continue;
 
       _tmpV2.copy(state.pinLocalOffset).add(fm.mastNodeOffsets[mastEndIdx]);
       state.pinParentObj.localToWorld(_tmpV2); // rigid tip world
@@ -426,28 +496,44 @@ export function stepSoftBodyCable(
       entry.mesh.worldToLocal(_tmpV3);
       _tmpV3.sub(_tmpV2); // exact tip flex delta in entry.mesh's local CAD-meter space!
 
-      const dx = Number.isFinite(_tmpV3.x) ? THREE.MathUtils.clamp(_tmpV3.x, -0.008, 0.008) : 0;
-      const dy = Number.isFinite(_tmpV3.y) ? THREE.MathUtils.clamp(_tmpV3.y, -0.008, 0.008) : 0;
-      const dz = Number.isFinite(_tmpV3.z) ? THREE.MathUtils.clamp(_tmpV3.z, -0.008, 0.008) : 0;
+      const dx = Number.isFinite(_tmpV3.x) ? THREE.MathUtils.clamp(_tmpV3.x, -0.010, 0.010) : 0;
+      const dy = Number.isFinite(_tmpV3.y) ? THREE.MathUtils.clamp(_tmpV3.y, -0.010, 0.010) : 0;
+      const dz = Number.isFinite(_tmpV3.z) ? THREE.MathUtils.clamp(_tmpV3.z, -0.010, 0.010) : 0;
 
-      const rest = entry.restPos;
-      const zBase = entry.zBase;
-      const invSpan = 1.0 / Math.max(entry.zSpan, 1e-4);
-      const count = posAttr.count;
-      for (let vi = 0; vi < count; vi++) {
-        const k = vi * 3;
-        const x0 = rest[k];
-        const y0 = rest[k + 1];
-        const z0 = rest[k + 2];
-        if (z0 <= zBase) {
-          posAttr.setXYZ(vi, x0, y0, z0);
-        } else {
-          const u = Math.min(1.0, (z0 - zBase) * invSpan);
-          const phi = 0.5 * u * u * (3.0 - u);
-          posAttr.setXYZ(vi, x0 + phi * dx, y0 + phi * dy, z0 + phi * dz);
+      if (entry.additive && entry.vertIndices && entry.vertPhi) {
+        const vIdx = entry.vertIndices;
+        const vPhi = entry.vertPhi;
+        for (let ii = 0; ii < vIdx.length; ii++) {
+          const vi = vIdx[ii];
+          const phi = vPhi[ii];
+          posAttr.setXYZ(
+            vi,
+            posAttr.getX(vi) + phi * dx,
+            posAttr.getY(vi) + phi * dy,
+            posAttr.getZ(vi) + phi * dz
+          );
         }
+        posAttr.needsUpdate = true;
+      } else if (entry.restPos && posAttr.count * 3 === entry.restPos.length) {
+        const rest = entry.restPos;
+        const zBase = entry.zBase ?? 0;
+        const invSpan = 1.0 / Math.max(entry.zSpan ?? 0.03, 1e-4);
+        const count = posAttr.count;
+        for (let vi = 0; vi < count; vi++) {
+          const k = vi * 3;
+          const x0 = rest[k];
+          const y0 = rest[k + 1];
+          const z0 = rest[k + 2];
+          if (z0 <= zBase) {
+            posAttr.setXYZ(vi, x0, y0, z0);
+          } else {
+            const u = Math.min(1.0, (z0 - zBase) * invSpan);
+            const phi = 0.5 * u * u * (3.0 - u);
+            posAttr.setXYZ(vi, x0 + phi * dx, y0 + phi * dy, z0 + phi * dz);
+          }
+        }
+        posAttr.needsUpdate = true;
       }
-      posAttr.needsUpdate = true;
     }
   }
 
@@ -471,10 +557,38 @@ export function stepSoftBodyCable(
     }
   }
 
+  // 5b. Keep strain-relief zip-tie rings 100% coaxial with the live Catmull-Rom cable centerline
+  if (state.tieRings && state.tieRings.length > 0) {
+    for (const tr of state.tieRings) {
+      const fIdx = THREE.MathUtils.clamp(tr.tFrac, 0, 1) * (nNodes - 1);
+      const i0 = Math.floor(fIdx);
+      const i1 = Math.min(nNodes - 1, i0 + 1);
+      const u = fIdx - i0;
+      const u2 = u * u;
+      const u3 = u2 * u;
+      const pM1 = pos[Math.max(0, i0 - 1)];
+      const p0c = pos[i0];
+      const p1c = pos[i1];
+      const p2c = pos[Math.min(nNodes - 1, i1 + 1)];
+      _tmpV0.set(
+        0.5 * (2 * p0c.x + (-pM1.x + p1c.x) * u + (2 * pM1.x - 5 * p0c.x + 4 * p1c.x - p2c.x) * u2 + (-pM1.x + 3 * p0c.x - 3 * p1c.x + p2c.x) * u3),
+        0.5 * (2 * p0c.y + (-pM1.y + p1c.y) * u + (2 * pM1.y - 5 * p0c.y + 4 * p1c.y - p2c.y) * u2 + (-pM1.y + 3 * p0c.y - 3 * p1c.y + p2c.y) * u3),
+        0.5 * (2 * p0c.z + (-pM1.z + p1c.z) * u + (2 * pM1.z - 5 * p0c.z + 4 * p1c.z - p2c.z) * u2 + (-pM1.z + 3 * p0c.z - 3 * p1c.z + p2c.z) * u3)
+      );
+      _tmpT.subVectors(pos[Math.min(nNodes - 1, i1 + 1)], pos[Math.max(0, i0 - 1)]);
+      if (_tmpT.lengthSq() < 1e-8) _tmpT.set(0, 1, 0);
+      else _tmpT.normalize();
+      tr.mesh.position.copy(_tmpV0);
+      tr.mesh.quaternion.setFromUnitVectors(_upZ, _tmpT);
+    }
+  }
+
   // 6. Sweep TubeGeometry rings smoothly along the live soft-body chain (zero allocations!)
   const posAttr = state.geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
   if (!posAttr) return;
   const arr = posAttr.array as Float32Array;
+  const normAttr = state.geometry.getAttribute("normal") as THREE.BufferAttribute | undefined;
+  const normArr = normAttr ? (normAttr.array as Float32Array) : null;
   const colAttr = state.colorByStress
     ? (state.geometry.getAttribute("color") as THREE.BufferAttribute | undefined)
     : undefined;
@@ -513,10 +627,34 @@ export function stepSoftBodyCable(
     const i1 = Math.min(nNodes - 1, i0 + 1);
     const frac = fIdx - i0;
 
-    // Center point on live chain
-    const cx = pos[i0].x + (pos[i1].x - pos[i0].x) * frac;
-    const cy = pos[i0].y + (pos[i1].y - pos[i0].y) * frac;
-    const cz = pos[i0].z + (pos[i1].z - pos[i0].z) * frac;
+    // Smooth Catmull-Rom center point along the live chain (eliminates polygonal faceting at bends!)
+    const im1 = Math.max(0, i0 - 1);
+    const ip2 = Math.min(nNodes - 1, i1 + 1);
+    const pM1 = pos[im1];
+    const p0c = pos[i0];
+    const p1c = pos[i1];
+    const p2c = pos[ip2];
+    const u = frac;
+    const u2 = u * u;
+    const u3 = u2 * u;
+    const cx =
+      0.5 *
+      (2 * p0c.x +
+        (-pM1.x + p1c.x) * u +
+        (2 * pM1.x - 5 * p0c.x + 4 * p1c.x - p2c.x) * u2 +
+        (-pM1.x + 3 * p0c.x - 3 * p1c.x + p2c.x) * u3);
+    const cy =
+      0.5 *
+      (2 * p0c.y +
+        (-pM1.y + p1c.y) * u +
+        (2 * pM1.y - 5 * p0c.y + 4 * p1c.y - p2c.y) * u2 +
+        (-pM1.y + 3 * p0c.y - 3 * p1c.y + p2c.y) * u3);
+    const cz =
+      0.5 *
+      (2 * p0c.z +
+        (-pM1.z + p1c.z) * u +
+        (2 * pM1.z - 5 * p0c.z + 4 * p1c.z - p2c.z) * u2 +
+        (-pM1.z + 3 * p0c.z - 3 * p1c.z + p2c.z) * u3);
 
     // Smooth tangent
     const ia = Math.max(0, i0 - 1);
@@ -560,12 +698,22 @@ export function stepSoftBodyCable(
       const vi = si * ringStride + ri;
       if (vi >= vCount) break;
       const ang = (ri / radialSegs) * Math.PI * 2;
-      const ca = Math.cos(ang) * ringR;
-      const sa = Math.sin(ang) * ringR;
+      // Match Three.js TubeGeometry's exact outward winding (-cos * N + sin * B);
+      // +cos inverts triangle winding so front faces are back-face culled (inside-out tube!).
+      const nc = -Math.cos(ang);
+      const ns = Math.sin(ang);
+      const nx = _tmpN.x * nc + _tmpB.x * ns;
+      const ny = _tmpN.y * nc + _tmpB.y * ns;
+      const nz = _tmpN.z * nc + _tmpB.z * ns;
       const o = vi * 3;
-      arr[o] = cx + _tmpN.x * ca + _tmpB.x * sa;
-      arr[o + 1] = cy + _tmpN.y * ca + _tmpB.y * sa;
-      arr[o + 2] = cz + _tmpN.z * ca + _tmpB.z * sa;
+      arr[o] = cx + nx * ringR;
+      arr[o + 1] = cy + ny * ringR;
+      arr[o + 2] = cz + nz * ringR;
+      if (normArr) {
+        normArr[o] = nx;
+        normArr[o + 1] = ny;
+        normArr[o + 2] = nz;
+      }
       if (colArr) {
         colArr[o] = _tmpCol.r;
         colArr[o + 1] = _tmpCol.g;
@@ -574,5 +722,6 @@ export function stepSoftBodyCable(
     }
   }
   posAttr.needsUpdate = true;
+  if (normAttr) normAttr.needsUpdate = true;
   if (colAttr) colAttr.needsUpdate = true;
 }

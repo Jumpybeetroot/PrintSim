@@ -1028,6 +1028,7 @@ export interface CatalogResponse {
   probe_mounts?: ProbeMountCatalogItem[];
   umbilical_types?: UmbilicalTypeCatalogItem[];
   umbilical_supports?: UmbilicalSupportCatalogItem[];
+  conduit_entry_walls?: ConduitEntryWallCatalogItem[];
   umbilical_rubbing_modes?: UmbilicalRubbingCatalogItem[];
   machine_issue_definitions?: MachineIssueDefinitionItem[];
   toolhead_constructions?: ToolheadConstructionCatalogItem[];
@@ -1590,6 +1591,9 @@ export interface PrinterSpecData {
     cpap_hose_id_mm?: number;
     cpap_pwm_pct?: number;
     shared_heatsink_cpap_duct?: boolean;
+    cpap_entry_wall?: ConduitEntryWallType;
+    cpap_entry_offset_mm?: [number, number, number] | null;
+    cpap_slack_mm?: number;
     belt_plane_z_offset_mm?: number;
     umbilical_type?: UmbilicalType;
     umbilical_mass_g?: number | null;
@@ -1598,6 +1602,10 @@ export interface PrinterSpecData {
     umbilical_whip_stiffness_n_per_m?: number | null;
     umbilical_whip_damping_ratio?: number | null;
     umbilical_rubbing?: UmbilicalRubbingType;
+    umbilical_entry_wall?: ConduitEntryWallType;
+    umbilical_entry_offset_mm?: [number, number, number] | null;
+    umbilical_slack_mm?: number;
+    umbilical_suspension_offset_mm?: [number, number, number] | null;
     toolhead_board?: ToolheadBoardSpecData | null;
     envelope_mm: [number, number, number];
     hotend: {
@@ -3531,7 +3539,6 @@ export type UmbilicalType =
   | "standard"
   | "usb_umbilical"
   | "can_umbilical"
-  | "cable_chain"
   | "cpap_15mm"
   | "cpap_18mm"
   | "custom";
@@ -3551,6 +3558,24 @@ export type UmbilicalRubbingType =
   | "x_beam"
   | "frame_panel"
   | "gantry_belt";
+
+export type ConduitEntryWallType =
+  | "auto"
+  | "rear_center"
+  | "rear_left"
+  | "rear_right"
+  | "top_center"
+  | "top_rear"
+  | "left_side"
+  | "right_side"
+  | "rear_bottom";
+
+export interface ConduitEntryWallCatalogItem {
+  id: ConduitEntryWallType;
+  name: string;
+  short_name: string;
+  notes?: string;
+}
 
 export interface ToolheadBoardSpecData {
   preset_id: ToolheadBoardPresetType;
@@ -3705,6 +3730,7 @@ export interface GeometryUmbilicalData {
   active: boolean;
   type: UmbilicalType | string;
   support: UmbilicalSupportType | string;
+  gland_kind?: "pug" | "pg7_gland" | null;
   sheath_kind: string;
   connection_style?: string;
   connection_label?: string;
@@ -3730,6 +3756,8 @@ export interface GeometryUmbilicalData {
     toolhead_exit_mm: [number, number, number];
     strain_relief_mm: [number, number, number];
     frame_entry_mm: [number, number, number];
+    frame_entry_normal?: [number, number, number];
+    entry_wall?: ConduitEntryWallType | string;
   } | null;
   path_points_mm: [number, number, number][];
   arc_length_mm: number;
@@ -3767,6 +3795,8 @@ export interface GeometryCpapHoseData {
   anchors_mm?: {
     toolhead_inlet_mm: [number, number, number];
     frame_entry_mm: [number, number, number];
+    frame_entry_normal?: [number, number, number];
+    entry_wall?: ConduitEntryWallType | string;
     inlet_launch_dir: [number, number, number];
   } | null;
   path_points_mm: [number, number, number][];

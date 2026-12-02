@@ -545,26 +545,44 @@ def resolve_probe_and_board_mounts(spec: PrinterSpec) -> dict[str, Any]:
                     f"Board mount '{eff_mt}' is not natively designed for toolhead '{th_pid}'."
                 )
 
+    bowden_board_mount_mm: np.ndarray | None = None
+    if th_ext_mount.get("bowden_board_mount_from_port0_mm") is not None:
+        bowden_board_mount_mm = p0_xbeam_mm + np.asarray(
+            th_ext_mount["bowden_board_mount_from_port0_mm"], dtype=float
+        )
+
     if board.is_active and mt_cat is not None:
-        if board.mount_type == "auto" and b_pid not in ("board_36", "board_42"):
-            # Preserve exact legacy user/preset cog_offset_mm & sensor_offset_mm while grounding umbilical datums
-            board_mount_face_mm = np.array(board.cog_offset_mm, dtype=float)
+        cat_default_cog = np.asarray(b_cat.get("cog_offset_mm", [0.0, -18.0, 36.0]), dtype=float)
+        cur_cog_arr = np.asarray(board.cog_offset_mm, dtype=float)
+        is_custom_manual_cog = (
+            board.mount_type == "auto"
+            and b_pid not in ("board_36", "board_42")
+            and float(np.linalg.norm(cur_cog_arr - cat_default_cog)) > 1.0
+        )
+        if is_custom_manual_cog:
+            # Preserve explicit user-edited cog_offset_mm & sensor_offset_mm on mount_type='auto'
+            board_mount_face_mm = cur_cog_arr
             mount_base_mm = board_mount_face_mm - bm_board_off
             board_adxl_mm = np.array(board.sensor_offset_mm, dtype=float)
-            # Only add bracket mass delta when user explicitly selects a physical mount_type != 'auto'
             bm_added_mass_g = 0.0
         else:
-            # Explicit physical mount_type (or generic board_36 / board_42): bolt flush onto stepper rear face
+            # Bolt flush onto stepper rear face (or rear chassis pad on Bowden toolheads)
             base_def = np.array(mt_cat.get("default_attach_offset_mm", [0.0, -24.0, 26.0]), dtype=float)
-            if eff_mt in ("rear_nema14_standoff", "rear_nema17_standoff", "cnc_mount") and stepper_rear_mm is not None:
-                mount_base_mm = stepper_rear_mm.copy()
+            anchor_mm = stepper_rear_mm if stepper_rear_mm is not None else bowden_board_mount_mm
+            if eff_mt in ("rear_nema14_standoff", "rear_nema17_standoff", "cnc_mount") and anchor_mm is not None:
+                mount_base_mm = anchor_mm.copy()
             elif eff_mt == "sb_cowl_internal":
-                if stepper_rear_mm is not None:
-                    mount_base_mm = stepper_rear_mm.copy()
+                if anchor_mm is not None:
+                    mount_base_mm = anchor_mm.copy()
                 else:
                     mount_base_mm = np.array([0.0, min(float(cog_mm[1]) + 8.0, -26.0), max(float(cog_mm[2]) + 8.0, 22.0)], dtype=float)
             elif eff_mt == "top_bracket":
-                mount_base_mm = np.array([0.0, min(float(cog_mm[1]) + 16.0, -16.0), max(float(cog_mm[2]) + 26.0, 36.0)], dtype=float)
+                if anchor_mm is not None:
+                    mount_base_mm = anchor_mm + np.array([0.0, 0.0, 10.0], dtype=float)
+                else:
+                    mount_base_mm = np.array([0.0, min(float(cog_mm[1]) + 16.0, -16.0), max(float(cog_mm[2]) + 26.0, 36.0)], dtype=float)
+            elif anchor_mm is not None:
+                mount_base_mm = anchor_mm.copy()
             else:
                 mount_base_mm = np.array(
                     [
@@ -576,13 +594,25 @@ def resolve_probe_and_board_mounts(spec: PrinterSpec) -> dict[str, Any]:
                 )
             board_mount_face_mm = mount_base_mm + bm_board_off
             board_adxl_mm = board_mount_face_mm + b_adxl_local
-            bm_added_mass_g = (
-                float(bm_man["mass_kg"]) * 1000.0
-                if bm_man and bm_man.get("mass_kg") is not None
-                else float(mt_cat.get("mass_g", 0.0))
-            )
+            # Only add bracket mass delta when user explicitly selects a physical mount_type != 'auto' (or generic 36/42 board)
+            if board.mount_type == "auto" and b_pid not in ("board_36", "board_42"):
+                bm_added_mass_g = 0.0
+            else:
+                bm_added_mass_g = (
+                    float(bm_man["mass_kg"]) * 1000.0
+                    if bm_man and bm_man.get("mass_kg") is not None
+                    else float(mt_cat.get("mass_g", 0.0))
+                )
         board_umb_exit_mm = board_mount_face_mm + b_umb_local
         strain_relief_mm = mount_base_mm + bm_relief_local
+        # StealthBurner CW2 has an integrated tall rear cable-door strain-relief tower (sb_body_168);
+        # route the umbilical from the board/CW2 exit flush up to the tower tip so it attaches cleanly.
+        if th_pid in ("stealthburner", "stealthburner_tap") and not is_custom_manual_cog:
+            strain_relief_mm = ext_umb_tie_mm.copy()
+            if float(strain_relief_mm[2] - board_umb_exit_mm[2]) < 12.0 or float(
+                np.linalg.norm(strain_relief_mm[:2] - board_umb_exit_mm[:2])
+            ) > 10.0:
+                board_umb_exit_mm = strain_relief_mm + np.array([0.6, -2.0, -28.5], dtype=float)
         bm_catalog_mass_g = (
             float(bm_man["mass_kg"]) * 1000.0
             if bm_man and bm_man.get("mass_kg") is not None

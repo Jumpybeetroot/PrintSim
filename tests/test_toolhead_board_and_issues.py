@@ -146,13 +146,14 @@ def test_umbilical_mass_cog_and_rubbing_physics() -> None:
     """Umbilical types/supports shift moving mass & CoG; rubbing elevates motion noise and damping."""
     base = PrinterSpec.from_yaml(EXAMPLES_DIR / "corexy_voron_style.yaml")
     masses = {}
-    for utype in ("none", "can_umbilical", "usb_umbilical", "standard", "cable_chain"):
+    for utype in ("none", "can_umbilical", "usb_umbilical", "standard", "cpap_18mm"):
         s = base.model_copy(deep=True)
         s.toolhead.umbilical_type = utype
         masses[utype] = s.toolhead.effective_umbilical_mass_g
-    assert masses["none"] < masses["can_umbilical"] < masses["usb_umbilical"] < masses["standard"] < masses["cable_chain"]
+    assert masses["none"] < masses["can_umbilical"] < masses["usb_umbilical"] < masses["standard"] < masses["cpap_18mm"]
 
-    # Adding nitinol_wire support adds mass and pulls effective CoG upward (+Z)
+    # Adding nitinol_wire support stabilizes the umbilical (offloading moving inertia, raising whip
+    # stiffness, reducing parasitic whip damping) and pulls effective CoG upward (+Z)
     s_plain = base.model_copy(deep=True)
     s_plain.toolhead.umbilical_type = "can_umbilical"
     asm_plain = build_assembly(s_plain)
@@ -162,7 +163,9 @@ def test_umbilical_mass_cog_and_rubbing_physics() -> None:
     s_sup.toolhead.umbilical_support = "nitinol_wire"
     asm_sup = build_assembly(s_sup)
     cog_z_sup = asm_sup.to_geometry_dict()["cog_offset_mm"][2]
-    assert s_sup.toolhead.effective_umbilical_mass_g > s_plain.toolhead.effective_umbilical_mass_g
+    assert s_sup.toolhead.effective_umbilical_mass_g < s_plain.toolhead.effective_umbilical_mass_g
+    assert s_sup.toolhead.effective_umbilical_whip_stiffness_n_per_m > s_plain.toolhead.effective_umbilical_whip_stiffness_n_per_m
+    assert s_sup.toolhead.effective_umbilical_whip_damping_ratio < s_plain.toolhead.effective_umbilical_whip_damping_ratio
     assert cog_z_sup > cog_z_plain
 
     # Rubbing contact raises Coulomb drag and AXES_MAP motion noise while stationary stays low
@@ -312,7 +315,7 @@ def test_catalog_payload_exposes_boards_umbilicals_and_issues() -> None:
     assert len(cat["accelerometer_sources"]) == 7
     assert len(cat["probe_mounts"]) >= 6
     assert len(cat["z_probes"]) == 9
-    assert len(cat["umbilical_types"]) == 8
+    assert len(cat["umbilical_types"]) == 7
     assert len(cat["umbilical_supports"]) == 8
     assert len(cat["umbilical_rubbing_modes"]) == 4
     assert len(cat["machine_issue_definitions"]) == len(MACHINE_ISSUE_DEFINITIONS) == 7
@@ -555,12 +558,15 @@ def test_umbilical_3d_routing_sheath_stiffness_and_clearance_detection() -> None
     assert u_droop["detected_rubbing_mode"] in ("x_beam", "gantry_belt")
     assert len(u_droop["contact_warnings"]) >= 1
 
-    # Cable chain follows constrained drag-chain routing with zero aerial X-beam droop
-    s_chain = base.model_copy(deep=True)
-    s_chain.toolhead.umbilical_type = "cable_chain"
-    u_chain = build_assembly(s_chain).to_geometry_dict()["umbilical"]
-    assert u_chain["sheath_kind"] == "drag_chain"
-    assert u_chain["clearances_mm"]["x_beam"] >= 20.0
+    # Legacy cable_chain YAML values migrate cleanly to custom 60 g moving harness
+    s_legacy = PrinterSpec.model_validate(
+        {
+            **base.model_dump(),
+            "toolhead": {**base.toolhead.model_dump(), "umbilical_type": "cable_chain"},
+        }
+    )
+    assert s_legacy.toolhead.umbilical_type == "custom"
+    assert s_legacy.toolhead.effective_umbilical_mass_g == pytest.approx(60.0)
 
     # evaluate_printer exposes umbilical_routing, probe_mount, and board_mount in JSON-serializable report
     rep = evaluate_printer(s_niti, include_advanced_analysis=False, part_fields=False)
@@ -910,3 +916,204 @@ def test_umbilical_overhead_suspension_retractor_bungee_and_flex_boom_fea() -> N
         assert u_fea["fundamental_whip_hz"] > u_none["fundamental_whip_hz"]
         assert u_fea["max_deflection_mm"] < u_none["max_deflection_mm"]
     assert len(r_boom.assembly.to_geometry_dict()["umbilical"]["suspension"]["boom_points_mm"]) == 9
+
+
+def test_all_toolhead_presets_board_mount_umbilical_and_cpap_datums() -> None:
+    """Every toolhead preset resolves valid board mount, umbilical, and port0-grounded CPAP datums."""
+    import numpy as np
+
+    from printsim.fea.components import compute_cpap_hose_routing, compute_umbilical_routing
+    from printsim.geometry._builder_toolhead import resolve_probe_and_board_mounts
+    from printsim.schema.printer import (
+        TOOLHEAD_CPAP_INLET_CATALOG,
+        TOOLHEAD_EXTRUDER_MOUNT_CATALOG,
+        TOOLHEAD_PRESETS,
+    )
+
+    base = PrinterSpec.from_yaml("examples/corexy_voron_style.yaml")
+    th_world = np.array([230.0, 230.0, 380.0])
+
+    for pid, preset in TOOLHEAD_PRESETS.items():
+        assert pid in TOOLHEAD_EXTRUDER_MOUNT_CATALOG, f"{pid} missing from TOOLHEAD_EXTRUDER_MOUNT_CATALOG"
+        assert pid in TOOLHEAD_CPAP_INLET_CATALOG, f"{pid} missing from TOOLHEAD_CPAP_INLET_CATALOG"
+        assert "inlet_from_port0_mm" in TOOLHEAD_CPAP_INLET_CATALOG[pid]
+
+        spec = base.model_copy(deep=True)
+        spec.toolhead.preset_id = pid
+        spec.toolhead.nozzle_offset_mm = tuple(preset["nozzle_offset_mm"])
+        spec.toolhead.cog_offset_mm = tuple(preset["cog_offset_mm"])
+        spec.toolhead.total_mass_g = float(preset["total_mass_g"])
+        spec.toolhead.toolhead_board = ToolheadBoardSpec(preset_id="ebb36", mount_type="auto")
+        spec.toolhead.umbilical_type = "usb_umbilical"
+        spec.toolhead.umbilical_support = "pug"
+        spec.toolhead.cpap_blower_id = "ws7040_24v"
+
+        pb = resolve_probe_and_board_mounts(spec)
+        ext = pb["extruder"]
+        bm = pb["board_mount"]
+        assert bm["active"] is True
+        if ext["stepper_rear_face_offset_mm"] is not None:
+            # Direct-drive toolheads bolt flush onto the stepper rear face even on mount_type='auto'
+            assert bm["mount_base_offset_mm"] == ext["stepper_rear_face_offset_mm"], f"{pid} board not on stepper rear"
+        else:
+            # Bowden toolheads bolt cleanly onto the rear chassis mount pad (never buried in front)
+            assert bm["mount_base_offset_mm"][1] > -5.0, f"{pid} bowden board buried in chassis"
+
+        cpap = compute_cpap_hose_routing(spec, th_world)
+        is_native_cpap = bool(TOOLHEAD_CPAP_INLET_CATALOG[pid].get("is_native_cpap", False))
+        assert cpap["active"] is is_native_cpap, f"{pid} cpap active should be {is_native_cpap}"
+        if is_native_cpap:
+            assert cpap["arc_length_mm"] > 100.0
+            assert cpap["anchors_mm"]["frame_entry_normal"] == [0.0, -1.0, 0.0]
+
+        umb = compute_umbilical_routing(
+            spec,
+            th_world,
+            toolhead_exit_rel_mm=tuple(bm["umbilical_exit_offset_mm"]),
+            strain_relief_rel_mm=tuple(bm["strain_relief_offset_mm"]),
+            cpap_routing=cpap if cpap["active"] else None,
+        )
+        assert umb["active"] is True
+        assert umb["arc_length_mm"] > 100.0
+        assert umb["anchors_mm"]["frame_entry_normal"] == [0.0, -1.0, 0.0]
+
+
+def test_configurable_umbilical_and_cpap_frame_entry_walls_and_offsets() -> None:
+    """Users can relocate umbilical and CPAP frame entry points across walls and fine XYZ offsets."""
+    import numpy as np
+
+    from printsim.fea.components import compute_cpap_hose_routing, compute_umbilical_routing
+    from printsim.schema.printer import CONDUIT_ENTRY_WALL_CATALOG
+
+    base = PrinterSpec.from_yaml("examples/corexy_voron_style.yaml")
+    base.toolhead.preset_id = "archetype_cpap"
+    base.toolhead.cpap_blower_id = "ws7040_24v"
+    base.toolhead.umbilical_type = "usb_umbilical"
+    th_world = np.array([230.0, 230.0, 380.0])
+
+    expected_normals = {
+        "rear_center": [0.0, -1.0, 0.0],
+        "rear_left": [0.0, -1.0, 0.0],
+        "rear_right": [0.0, -1.0, 0.0],
+        "rear_bottom": [0.0, -1.0, 0.0],
+        "top_center": [0.0, 0.0, -1.0],
+        "top_rear": [0.0, 0.0, -1.0],
+        "left_side": [1.0, 0.0, 0.0],
+        "right_side": [-1.0, 0.0, 0.0],
+    }
+
+    entries_by_wall: dict[str, list[float]] = {}
+    for wall_id in CONDUIT_ENTRY_WALL_CATALOG:
+        s = base.model_copy(deep=True)
+        s.toolhead.cpap_entry_wall = wall_id
+        s.toolhead.umbilical_entry_wall = wall_id
+        cpap = compute_cpap_hose_routing(s, th_world)
+        umb = compute_umbilical_routing(s, th_world, cpap_routing=cpap)
+        assert cpap["active"] and umb["active"]
+        if wall_id in expected_normals:
+            assert cpap["anchors_mm"]["frame_entry_normal"] == expected_normals[wall_id]
+            assert umb["anchors_mm"]["frame_entry_normal"] == expected_normals[wall_id]
+            assert cpap["anchors_mm"]["entry_wall"] == wall_id
+            assert umb["anchors_mm"]["entry_wall"] == wall_id
+        entries_by_wall[wall_id] = umb["anchors_mm"]["frame_entry_mm"]
+
+    # Left vs right side entries sit on opposite sides of X; top_center sits near ceiling; rear_bottom near floor
+    assert entries_by_wall["left_side"][0] < 60.0
+    assert entries_by_wall["right_side"][0] > base.frame.width_mm - 60.0
+    assert entries_by_wall["top_center"][2] > base.frame.height_mm - 40.0
+    assert entries_by_wall["rear_bottom"][2] < 120.0
+
+    # Fine XYZ offset shifts the bulkhead anchor cleanly
+    s_off = base.model_copy(deep=True)
+    s_off.toolhead.cpap_entry_wall = "rear_center"
+    s_off.toolhead.cpap_entry_offset_mm = (-40.0, 0.0, -30.0)
+    s_off.toolhead.umbilical_entry_wall = "left_side"
+    s_off.toolhead.umbilical_entry_offset_mm = (0.0, -50.0, -20.0)
+    cpap_base = compute_cpap_hose_routing(base, th_world)
+    cpap_off = compute_cpap_hose_routing(s_off, th_world)
+    umb_off = compute_umbilical_routing(s_off, th_world, cpap_routing=cpap_off)
+    assert cpap_off["anchors_mm"]["frame_entry_mm"][0] < cpap_base["anchors_mm"]["frame_entry_mm"][0] - 35.0
+    assert cpap_off["anchors_mm"]["frame_entry_mm"][2] < cpap_base["anchors_mm"]["frame_entry_mm"][2] - 25.0
+    # Different entry walls decouple umbilical from CPAP co-routing
+    assert umb_off["corouted_with_cpap"] is False
+    assert umb_off["anchors_mm"]["frame_entry_mm"][0] < 60.0
+
+    # Extra slack monotonically increases arc length for both umbilical and CPAP hose
+    s_slack = base.model_copy(deep=True)
+    s_slack.toolhead.umbilical_slack_mm = 120.0
+    s_slack.toolhead.cpap_slack_mm = 120.0
+    cpap_slack = compute_cpap_hose_routing(s_slack, th_world)
+    umb_base = compute_umbilical_routing(base, th_world, cpap_routing=cpap_base)
+    umb_slack = compute_umbilical_routing(s_slack, th_world, cpap_routing=cpap_slack)
+    assert cpap_slack["arc_length_mm"] > cpap_base["arc_length_mm"] + 20.0
+    assert umb_slack["arc_length_mm"] > umb_base["arc_length_mm"] + 20.0
+    assert cpap_slack["extra_slack_mm"] == 120.0
+    assert umb_slack["extra_slack_mm"] == 120.0
+
+    # Outside-frame entry points (tall topper +200 mm above frame top, rear external mount +140 mm past rear)
+    s_topper = base.model_copy(deep=True)
+    s_topper.frame.enclosed_panels = True
+    s_topper.toolhead.cpap_entry_wall = "top_center"
+    s_topper.toolhead.cpap_entry_offset_mm = (0.0, 0.0, 200.0)
+    s_topper.toolhead.umbilical_entry_wall = "rear_center"
+    s_topper.toolhead.umbilical_entry_offset_mm = (0.0, 140.0, 180.0)
+    cpap_topper = compute_cpap_hose_routing(s_topper, th_world)
+    umb_topper = compute_umbilical_routing(s_topper, th_world, cpap_routing=cpap_topper)
+    assert cpap_topper["anchors_mm"]["frame_entry_mm"][2] > base.frame.height_mm + 150.0
+    assert cpap_topper["path_points_mm"][-1][2] > base.frame.height_mm + 150.0
+    assert not any("top enclosure panel" in w for w in cpap_topper["contact_warnings"])
+    assert umb_topper["anchors_mm"]["frame_entry_mm"][1] > base.frame.depth_mm + 90.0
+    assert umb_topper["anchors_mm"]["frame_entry_mm"][2] > base.frame.height_mm + 100.0
+
+    # Configurable overhead suspension mount offset (badge_retractor, bungee_cord, flex_boom)
+    for susp_kind in ("badge_retractor", "bungee_cord", "flex_boom"):
+        s_def = base.model_copy(deep=True)
+        s_def.toolhead.umbilical_support = susp_kind
+        u_def = compute_umbilical_routing(s_def, th_world)
+        s_shift = s_def.model_copy(deep=True)
+        s_shift.toolhead.umbilical_suspension_offset_mm = (35.0, -45.0, 160.0)
+        u_shift = compute_umbilical_routing(s_shift, th_world)
+        assert u_def["suspension"]["active"] and u_shift["suspension"]["active"]
+        a0 = u_def["suspension"]["frame_anchor_mm"]
+        a1 = u_shift["suspension"]["frame_anchor_mm"]
+        assert abs((a1[0] - a0[0]) - 35.0) < 0.5
+        assert abs((a1[1] - a0[1]) - (-45.0)) < 0.5
+        assert a1[2] > base.frame.height_mm + 100.0
+        # Moving the suspension mount visibly pulls the mid-span cable toward the moved mount
+        c0 = u_def["suspension"]["cable_clip_mm"]
+        c1 = u_shift["suspension"]["cable_clip_mm"]
+        assert c1[0] > c0[0] + 5.0
+        assert c1[2] > c0[2] + 8.0
+        if susp_kind == "flex_boom":
+            assert u_shift["suspension"]["boom_points_mm"][0] == a1
+
+    # PUG and PG7 glands expose gland_kind and increase root strain-relief stiffness
+    s_none_g = base.model_copy(deep=True)
+    s_none_g.toolhead.umbilical_support = "none"
+    s_pug = base.model_copy(deep=True)
+    s_pug.toolhead.umbilical_support = "pug"
+    s_pg7 = base.model_copy(deep=True)
+    s_pg7.toolhead.umbilical_support = "pg7_gland"
+    u_none_g = compute_umbilical_routing(s_none_g, th_world)
+    u_pug = compute_umbilical_routing(s_pug, th_world)
+    u_pg7 = compute_umbilical_routing(s_pg7, th_world)
+    assert u_none_g["gland_kind"] is None
+    assert u_pug["gland_kind"] == "pug"
+    assert u_pg7["gland_kind"] == "pg7_gland"
+    assert u_pg7["strain_relief_stiffness_n_per_mm"] > u_pug["strain_relief_stiffness_n_per_mm"] > u_none_g["strain_relief_stiffness_n_per_mm"]
+
+    # Supported / suspended umbilical strictly improves shaper frequency & accel vs unsupported loop
+    s_unsup = base.model_copy(deep=True)
+    s_unsup.toolhead.cpap_blower_id = "none"
+    s_unsup.toolhead.umbilical_type = "usb_umbilical"
+    s_unsup.toolhead.umbilical_support = "none"
+    s_badge = s_unsup.model_copy(deep=True)
+    s_badge.toolhead.umbilical_support = "badge_retractor"
+    r_unsup = evaluate_printer(s_unsup, include_advanced_analysis=False, part_fields=False).to_dict(
+        include_toolpath_segments=False
+    )
+    r_badge = evaluate_printer(s_badge, include_advanced_analysis=False, part_fields=False).to_dict(
+        include_toolpath_segments=False
+    )
+    assert r_badge["modal_fea"]["shaper_x"]["effective_freq_hz"] > r_unsup["modal_fea"]["shaper_x"]["effective_freq_hz"]
+    assert r_badge["modal_fea"]["shaper_x"]["max_accel_mm_s2"] >= r_unsup["modal_fea"]["shaper_x"]["max_accel_mm_s2"]

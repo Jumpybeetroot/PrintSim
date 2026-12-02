@@ -408,23 +408,23 @@ def test_umbilical_type_and_mass_override_affect_xy_moving_mass_and_shaper() -> 
 
     s_can = base.model_copy(deep=True)
     s_can.toolhead.umbilical_type = "can_umbilical"  # 20 g
-    s_chain = base.model_copy(deep=True)
-    s_chain.toolhead.umbilical_type = "cable_chain"  # 60 g
+    s_cpap18 = base.model_copy(deep=True)
+    s_cpap18.toolhead.umbilical_type = "cpap_18mm"  # 55 g
     s_custom = base.model_copy(deep=True)
     s_custom.toolhead.umbilical_mass_g = 90.0
 
     asm_can = build_assembly(s_can)
     asm_std = build_assembly(base)
-    asm_chain = build_assembly(s_chain)
+    asm_cpap18 = build_assembly(s_cpap18)
     asm_custom = build_assembly(s_custom)
 
     assert (asm_std.x_moving_mass_kg - asm_can.x_moving_mass_kg) * 1000.0 == pytest.approx(20.0, abs=1e-6)
-    assert (asm_chain.x_moving_mass_kg - asm_std.x_moving_mass_kg) * 1000.0 == pytest.approx(20.0, abs=1e-6)
+    assert (asm_cpap18.x_moving_mass_kg - asm_std.x_moving_mass_kg) * 1000.0 == pytest.approx(15.0, abs=1e-6)
     assert (asm_custom.y_moving_mass_kg - asm_std.y_moving_mass_kg) * 1000.0 == pytest.approx(50.0, abs=1e-6)
 
     mo_can = solve_modal_fea(asm_can)
-    mo_chain = solve_modal_fea(asm_chain)
-    assert mo_can.shaper_x is not None and mo_chain.shaper_x is not None
-    assert mo_can.shaper_y is not None and mo_chain.shaper_y is not None
-    assert mo_can.shaper_x.effective_freq_hz > mo_chain.shaper_x.effective_freq_hz
-    assert mo_can.shaper_y.effective_freq_hz > mo_chain.shaper_y.effective_freq_hz
+    mo_cpap18 = solve_modal_fea(asm_cpap18)
+    assert mo_can.shaper_x is not None and mo_cpap18.shaper_x is not None
+    assert mo_can.shaper_y is not None and mo_cpap18.shaper_y is not None
+    assert mo_can.shaper_x.effective_freq_hz > mo_cpap18.shaper_x.effective_freq_hz
+    assert mo_can.shaper_y.effective_freq_hz > mo_cpap18.shaper_y.effective_freq_hz

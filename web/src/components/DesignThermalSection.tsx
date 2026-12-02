@@ -3,6 +3,7 @@ import { CPAP_BLOWER_LABELS } from "../constants/printerLabels";
 import { humanizeId } from "../utils/displayText";
 import {
   CatalogResponse,
+  ConduitEntryWallType,
   CpapBlowerType,
   HotendMountStyle,
   HotendPresetItem,
@@ -901,6 +902,104 @@ export const DesignThermalSection: React.FC<DesignThermalSectionProps> = ({
                               }}
                             />
                           </div>
+                        </div>
+
+                        <div className="field-grid-2">
+                          <div className="field-row">
+                            <label htmlFor="dp-cpap-entry-wall">CPAP Hose Frame Entry</label>
+                            <select
+                              id="dp-cpap-entry-wall"
+                              value={spec.toolhead.cpap_entry_wall ?? "auto"}
+                              title="Choose which frame wall or enclosure panel the CPAP hose enters through"
+                              onChange={(e) => {
+                                const nextWall = e.target.value as ConduitEntryWallType;
+                                update(
+                                  (d) => {
+                                    d.toolhead.cpap_entry_wall = nextWall;
+                                  },
+                                  `CPAP Entry: ${humanizeId(nextWall)}`
+                                );
+                              }}
+                            >
+                              {(catalog?.conduit_entry_walls ?? [
+                                { id: "auto" as ConduitEntryWallType, name: "Auto (Architecture Default)" },
+                                { id: "rear_center" as ConduitEntryWallType, name: "Rear Wall — Upper Center" },
+                                { id: "rear_left" as ConduitEntryWallType, name: "Rear Wall — Upper Left" },
+                                { id: "rear_right" as ConduitEntryWallType, name: "Rear Wall — Upper Right" },
+                                { id: "top_center" as ConduitEntryWallType, name: "Top Panel — Center Overhead" },
+                                { id: "top_rear" as ConduitEntryWallType, name: "Top Panel — Rear Edge" },
+                                { id: "left_side" as ConduitEntryWallType, name: "Left Side Panel — Upper Rear" },
+                                { id: "right_side" as ConduitEntryWallType, name: "Right Side Panel — Upper Rear" },
+                                { id: "rear_bottom" as ConduitEntryWallType, name: "Rear Wall — Lower Bay" },
+                              ]).map((w) => (
+                                <option key={w.id} value={w.id}>
+                                  {w.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="field-row">
+                            <label htmlFor="dp-cpap-slack-mm">CPAP Slack (mm)</label>
+                            <input
+                              id="dp-cpap-slack-mm"
+                              type="number"
+                              min={-60}
+                              max={250}
+                              step={10}
+                              value={spec.toolhead.cpap_slack_mm ?? 0}
+                              title="Extra CPAP hose slack fed inside the chamber so the toolhead reaches front corners (mm; 0 = auto)"
+                              onChange={(e) => {
+                                const v = Number(e.target.value);
+                                if (!Number.isFinite(v)) return;
+                                const clamped = Math.max(-60, Math.min(250, v));
+                                update(
+                                  (d) => {
+                                    d.toolhead.cpap_slack_mm = clamped;
+                                  },
+                                  `CPAP Extra Slack: ${clamped} mm`
+                                );
+                              }}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="field-grid-3">
+                          {(["X", "Y", "Z"] as const).map((axis, axisIdx) => {
+                            const off = spec.toolhead.cpap_entry_offset_mm ?? [0, 0, 0];
+                            return (
+                              <div className="field-row" key={axis}>
+                                <label htmlFor={`dp-cpap-thermal-off-${axis.toLowerCase()}`}>
+                                  CPAP {axis} (mm)
+                                </label>
+                                <input
+                                  id={`dp-cpap-thermal-off-${axis.toLowerCase()}`}
+                                  type="number"
+                                  min={-600}
+                                  max={600}
+                                  step={5}
+                                  value={off[axisIdx]}
+                                  title={`Fine ${axis} shift (mm) of the CPAP hose entry point (can extend outside the bare frame for tall toppers / external mounts)`}
+                                  onChange={(e) => {
+                                    const v = Number(e.target.value);
+                                    if (!Number.isFinite(v)) return;
+                                    const clamped = Math.max(-600, Math.min(600, v));
+                                    update(
+                                      (d) => {
+                                        const cur: [number, number, number] = d.toolhead.cpap_entry_offset_mm
+                                          ? [...d.toolhead.cpap_entry_offset_mm]
+                                          : [0, 0, 0];
+                                        cur[axisIdx] = clamped;
+                                        d.toolhead.cpap_entry_offset_mm =
+                                          cur[0] === 0 && cur[1] === 0 && cur[2] === 0 ? null : cur;
+                                      },
+                                      `CPAP Entry ${axis} Offset: ${clamped} mm`
+                                    );
+                                  }}
+                                />
+                              </div>
+                            );
+                          })}
                         </div>
 
                         <label className="checkbox-row">
