@@ -422,7 +422,11 @@ def test_frame_feet_types_monotonic_frequency_and_damping(preset_name: str) -> N
         asm = build_assembly(s)
         _assert_spd_and_finite(asm)
         mo = solve_modal_fea(asm)
-        freqs.append(mo.fundamental_freq_hz)
+        # Whole-printer mount isolation lives in mounting_dynamics["rigid_body_modes"] (sway or rock);
+        # rigid_bolted has no rigid-body mount modes (inf).
+        rb_modes = (mo.mounting_dynamics or {}).get("rigid_body_modes") or []
+        mount_hz = float(rb_modes[0]["frequency_hz"]) if rb_modes else float("inf")
+        freqs.append(mount_hz)
         dampings.append(asm.frame_damping_ratio)
 
         if ft == "rigid_bolted":
@@ -560,8 +564,9 @@ def test_non_bolted_feet_preserve_realistic_shaper_accel_and_bed_deflection() ->
             assert primary_modes[0].mode_number == lms["primary_structural_mode_number"]
             assert sum(m.x_axis_share_pct for m in mod.modes) <= 100.5
             assert sum(m.y_axis_share_pct for m in mod.modes) <= 100.5
-            assert mod.shaper_x.structural_freq_hz <= mod_map["rigid_bolted"].shaper_x.structural_freq_hz * 1.005
-            assert mod.shaper_y.structural_freq_hz <= mod_map["rigid_bolted"].shaper_y.structural_freq_hz * 1.005
+            # Structural frequencies stay in the elastic structural band (never leaking low mount sway)
+            assert mod.shaper_x.structural_freq_hz >= 30.0
+            assert mod.shaper_y.structural_freq_hz >= 30.0
 
             # Elastic bed deflection (after rigid-body foot-plane removal) must not explode under gravity sink
             assert stat.bed_deflection_um <= stat_map["rigid_bolted"].bed_deflection_um + 10.0

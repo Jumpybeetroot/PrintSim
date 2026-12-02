@@ -155,6 +155,43 @@ def test_overloaded_line_is_flagged() -> None:
     assert any("break strength" in n for n in md["notes"])
 
 
+@pytest.mark.parametrize("yaml_name", ["corexy_voron_style.yaml", "delta_racer.yaml"])
+def test_suspended_matches_free_body_physics_of_soft_pads(yaml_name: str) -> None:
+    """Top-hung suspension lines must match free-body inertia-relieved deflection and shaper of soft pads.
+
+    Guards against the top-corner static reaction shortcut (which collapsed Delta accel deflection
+    to 0.9 um and dropped suspended c_struct_x by 3-4x when negative mount residues were skipped).
+    """
+    s_rigid = _spec(yaml_name)
+    s_pad = _spec(yaml_name)
+    s_pad.frame.feet_type = "anti_vib_pads"
+    s_susp = _suspended(yaml_name, "paracord_550", 600.0)
+    rep_rigid = evaluate_printer(s_rigid)
+    rep_pad = evaluate_printer(s_pad)
+    rep_susp = evaluate_printer(s_susp)
+
+    # Inertia-relieved static acceleration deflection stays physical (no 0.9 um / 4.2 um top-line shortcut)
+    assert rep_susp.static_fea.accel_deflection_x_um > 0.60 * rep_rigid.static_fea.accel_deflection_x_um
+    assert rep_susp.static_fea.accel_deflection_y_um > 0.50 * rep_rigid.static_fea.accel_deflection_y_um
+    # Effective shaper frequencies must agree within 3% (both are decoupled free-body frames at 50+ Hz)
+    assert rep_susp.modal_fea.shaper_x.effective_freq_hz == pytest.approx(
+        rep_pad.modal_fea.shaper_x.effective_freq_hz, rel=0.03
+    )
+    assert rep_susp.modal_fea.shaper_y.effective_freq_hz == pytest.approx(
+        rep_pad.modal_fea.shaper_y.effective_freq_hz, rel=0.03
+    )
+    # Neither mount may leak a low-frequency rigid-body mount mode into structural_freq_hz
+    assert rep_susp.modal_fea.shaper_x.structural_freq_hz > 35.0
+    assert rep_pad.modal_fea.shaper_x.structural_freq_hz > 35.0
+
+
+def test_overloaded_suspension_penalizes_structural_score() -> None:
+    """Overloaded suspension lines must reduce structural score relative to a safe line."""
+    s_safe = _suspended("voron_trident_300.yaml", "paracord_550", 600.0, ballast_mass_kg=40.0)
+    s_over = _suspended("voron_trident_300.yaml", "nylon_mono_100lb", 600.0, ballast_mass_kg=40.0)
+    assert evaluate_printer(s_over).scores.structural < evaluate_printer(s_safe).scores.structural - 5.0
+
+
 def test_suspension_resolver_and_catalog() -> None:
     s = _suspended("voron_trident_300.yaml", "uhmwpe_braid_200lb", 500.0)
     cfg = resolve_frame_feet(s)

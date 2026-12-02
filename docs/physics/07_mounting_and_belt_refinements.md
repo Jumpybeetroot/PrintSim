@@ -29,11 +29,22 @@ the moving mass. For each mount mode (at least 50% of its strain energy in the m
 is stiff compared with the axis (quasi-static spring, the old series-compliance picture), 1 when
 the frame is inertially free. The singularity at `r = 1` is removed because the mount mode is
 drawn as its own peak. For a rigid frame of mass `M_f`, `A = 1/(M_f + m)` and the result is the
-textbook two-body value `f = f_fixed √(1 + m/M_f)`. Only genuine positive mount-rocking residues
-(`0 < R_k ≤ c_static`) are stripped, and hybridized cantilevered-bed modes (`u_feet_share < 0.50`
-with `bed_ke_share > 0.35`, e.g., Voron 0.2 single-leadscrew bed sway at 31–38 Hz) are excluded
-from `mount_modes` so an unpaired negative/oversized bed-tilt residue cannot inflate or collapse
-`c_dyn`.
+textbook two-body value `f = f_fixed √(1 + m/M_f)`. For bottom-mounted feet, only genuine positive
+mount-rocking residues (`0 < R_k ≤ c_static`) are stripped, and hybridized cantilevered-bed modes
+(`u_feet_share < 0.50` with `bed_ke_share > 0.35`, e.g., Voron 0.2 single-leadscrew bed sway at
+31–38 Hz) are excluded from `mount_modes` so an unpaired negative/oversized bed-tilt residue cannot
+inflate or collapse `c_dyn`. For top-hung `suspended_lines`, pure rigid-body pendulum modes
+(`u_feet_share ≥ 0.85`) legitimately have `R_k < 0` because the bottom bed swings farther than the
+top-hung nozzle; subtracting those negative residues restores the true free-free elastic compliance
+`c_dyn` matching soft bottom isolators (`anti_vib_pads`).
+
+All whole-printer rigid-body mount modes (`is_mount_mode`) are reported under `mounting_dynamics`
+and excluded from the elastic `modes[]` list, `fundamental_freq_hz`, and `shaper_*.structural_freq_hz`
+so mount sway/rocking never masquerades as a low frame-racking mode. In `solve_static_fea`, peak
+inertial loads (`F_x`, `F_y`) on top-hung `suspended_lines` use exact d'Alembert inertia relief
+(`apply_inertia_relief`: `f_ir = f − M R (Rᵀ M R)⁻¹ (Rᵀ f)`) so dynamic deflection is reacted by
+distributed frame inertia rather than exiting statically through the top suspension lines, and
+`evaluator.py` applies a mount-recoil & suspension-safety penalty in `scores.structural`.
 
 Consequences (Voron Trident 300 preset, values move with the preset):
 

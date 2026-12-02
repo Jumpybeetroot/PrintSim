@@ -2160,6 +2160,7 @@ def solve_mount_coupled_axis(
     c_drive_m_per_n: float,
     m_moving_kg: float,
     residue_key: str | None = None,
+    allow_negative_mount_residues: bool = False,
 ) -> dict[str, float]:
     """Couple one drive axis to the mount's rigid-body modes (modal receptance, fixed point).
 
@@ -2173,8 +2174,11 @@ def solve_mount_coupled_axis(
         m_red  = m (1 - m A_dyn)               (two-body reduced mass: 1 + m/M_f = 1/(1 - m A))
         f      = 1 / (2 pi sqrt(m_red (c_dyn + c_drive)))
 
-    solved by fixed-point iteration on ``r_k = f / f_k``. With no mount modes this returns the
-    static chain unchanged.
+    For top-hung suspension lines (``allow_negative_mount_residues=True``), pure rigid-body
+    pendulum sway/rocking modes have ``R_k < 0`` because the bottom bed swings farther than the
+    top-hung nozzle; subtracting those negative residues restores the true free-free elastic
+    compliance ``c_dyn > c_static``. Solved by fixed-point iteration on ``r_k = f / f_k``.
+    With no mount modes this returns the static chain unchanged.
     """
     key_r = residue_key or f"r_{axis.lower()}"
     key_a = f"a_{axis.lower()}"
@@ -2207,15 +2211,20 @@ def solve_mount_coupled_axis(
             f_k = max(float(mm["freq_hz"]), 1e-3)
             d = mount_decoupling_factor(f / f_k)
             r_k = float(mm.get(key_r, 0.0))
-            # Only remove positive mount-rocking static compliance (0 < r_k <= c_static).
-            # Negative or oversized (> c_static) residues occur when a cantilevered bed bends
-            # elastically inside a sway mode, forming a cancelling pair with a structural bed mode
-            # that is not in mount_modes; stripping one half without its partner corrupts c_dyn.
-            if 0.0 < r_k <= c_static:
+            # For bottom-mounted feet, only remove positive mount-rocking compliance (0 < r_k <= c_static)
+            # so cantilevered-bed hybridization (r_k < 0 paired with an elastic bed mode) is not corrupted.
+            # For top-hung suspension lines, pure rigid-body mount modes (u_feet_share >= 0.85) legitimately
+            # have r_k < 0 and must be subtracted to recover the true free-free elastic compliance.
+            is_pure_mount = float(mm.get("u_feet_share", 1.0)) >= 0.85
+            if (0.0 < r_k <= c_static) or (allow_negative_mount_residues and is_pure_mount and r_k < 0.0):
                 removed += r_k * d
-                retained += r_k * (1.0 - d)
+                if r_k > 0.0:
+                    retained += r_k * (1.0 - d)
             a_dyn += float(mm.get(key_a, 0.0)) * d
-        c_dyn = min(max(c_static - removed, 0.05 * c_static), c_static)
+        if allow_negative_mount_residues:
+            c_dyn = max(c_static - removed, 0.05 * c_static)
+        else:
+            c_dyn = min(max(c_static - removed, 0.05 * c_static), c_static)
         mass_ratio = min(max(m * a_dyn, 0.0), _MOUNT_MASS_RATIO_CAP)
         m_red = m * (1.0 - mass_ratio)
         f_new = 1.0 / (two_pi * math.sqrt(max(m_red * (c_dyn + c_drv), 1e-18)))
@@ -3075,7 +3084,7 @@ def solve_modal_fea(
                 )
                 is_local_paver_mode = ke_foot > 0.12
 
-            if not is_isolated_panel_drum and not is_local_paver_mode:
+            if not is_isolated_panel_drum and not is_local_paver_mode and not is_mount_mode:
                 receptance_x.append((freq_hz, comp_x_noz))
                 receptance_y.append((freq_hz, comp_y_noz))
                 if noz_idx != th_idx:
@@ -3104,6 +3113,7 @@ def solve_modal_fea(
                 "noz_th_diff_norm": noz_th_diff_norm,
                 "is_isolated_panel_drum": is_isolated_panel_drum,
                 "is_bed_z_mode": is_bed_z_mode,
+                "is_mount_mode": is_mount_mode if lam > 1.0 else False,
                 "u_feet_share": u_feet_share,
                 "rec_x": rec_x,
                 "rec_y": rec_y,
@@ -3411,11 +3421,10 @@ def solve_modal_fea(
         )
 
         c_feet_share = float(c.get("u_feet_share", 0.0))
-        # Sub-band rigid-body mount modes (e.g. sub-1 Hz pendulum sway on suspension lines) are
-        # reported in `mounting_dynamics`, never as the structural fundamental.
-        is_extra_feet_mode = (len(modes) >= 1 and c_feet_share > 0.72) or (
-            c_feet_share >= MOUNT_MODE_STRAIN_SHARE
-            and (mount_is_suspended or freq_hz < MOUNT_MODE_BAND_FLOOR_HZ)
+        # Whole-printer rigid-body mount modes (feet sway/rock/bounce or overhead pendulum swing)
+        # are reported in `mounting_dynamics`, never as the frame's structural elastic fundamental.
+        is_extra_feet_mode = bool(c.get("is_mount_mode", False)) or (
+            len(modes) >= 1 and c_feet_share > 0.72
         )
         if not c["is_isolated_panel_drum"] and not is_pure_vertical_z and not is_extra_feet_mode:
             if len(modes) < k_ret:
@@ -3531,10 +3540,12 @@ def solve_modal_fea(
     # B-14: mount (feet / suspension) rigid-body modes couple to each drive axis through their
     # FE modal receptance: inertia relief of the static compliance + free-frame reduced mass.
     mount_x = solve_mount_coupled_axis(
-        mount_modes, "X", c_struct_fe_x, 1.0 / max(k_drive_x, 1.0), m_x_eff
+        mount_modes, "X", c_struct_fe_x, 1.0 / max(k_drive_x, 1.0), m_x_eff,
+        allow_negative_mount_residues=mount_is_suspended,
     )
     mount_y = solve_mount_coupled_axis(
-        mount_modes, "Y", c_struct_fe_y, 1.0 / max(k_drive_y, 1.0), m_y_eff
+        mount_modes, "Y", c_struct_fe_y, 1.0 / max(k_drive_y, 1.0), m_y_eff,
+        allow_negative_mount_residues=mount_is_suspended,
     )
     c_struct_x = float(mount_x["c_dyn_m_per_n"])
     c_struct_y = float(mount_y["c_dyn_m_per_n"])
@@ -3632,12 +3643,14 @@ def solve_modal_fea(
             solve_mount_coupled_axis(
                 mount_modes, "X", c_struct_fe_sens_x, 1.0 / max(k_drive_x, 1.0), m_x_eff,
                 residue_key=r_key_x,
+                allow_negative_mount_residues=mount_is_suspended,
             )["c_dyn_m_per_n"]
         )
         c_struct_sens_y = float(
             solve_mount_coupled_axis(
                 mount_modes, "Y", c_struct_fe_sens_y, 1.0 / max(k_drive_y, 1.0), m_y_eff,
                 residue_key=r_key_y,
+                allow_negative_mount_residues=mount_is_suspended,
             )["c_dyn_m_per_n"]
         )
     else:

@@ -337,9 +337,13 @@ def test_b14_feet_sprung_receptance_no_fixed_45hz_penalty() -> None:
         s.frame.feet_type = ft  # type: ignore[assignment]
         mods[ft] = solve_modal_fea(build_assembly(s))
 
-    assert mods["paver_on_foam"].shaper_x.structural_freq_hz < mods["rigid_bolted"].shaper_x.structural_freq_hz
-    assert mods["rubber_feet"].shaper_x.structural_freq_hz < mods["rigid_bolted"].shaper_x.structural_freq_hz
-    assert mods["anti_vib_pads"].shaper_x.structural_freq_hz < mods["rubber_feet"].shaper_x.structural_freq_hz
+    # Whole-printer mount isolation frequencies live in mounting_dynamics (never leaking into
+    # shaper_x.structural_freq_hz or fundamental_freq_hz as fake frame-racking modes).
+    assert mods["anti_vib_pads"].mounting_dynamics["lowest_sway_hz"] < mods["paver_on_foam"].mounting_dynamics["lowest_sway_hz"]
+    assert mods["paver_on_foam"].mounting_dynamics["lowest_sway_hz"] < mods["rubber_feet"].mounting_dynamics["lowest_sway_hz"]
+    for ft in ("paver_on_foam", "rubber_feet", "anti_vib_pads"):
+        assert mods[ft].fundamental_freq_hz > 35.0
+        assert mods[ft].shaper_x.structural_freq_hz > 35.0
     # Mount modes couple through their FE modal receptance (inertia relief + frame recoil), so a
     # softer mount leaves less quasi-static mount compliance in the limiting axis and the heavier
     # paver base recoils less than bare feet.

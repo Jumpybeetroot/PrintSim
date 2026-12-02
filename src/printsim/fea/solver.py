@@ -13,6 +13,7 @@ from scipy.sparse.linalg import splu, spsolve
 
 from printsim.fea.beam3d import (
     GlobalSystem,
+    apply_inertia_relief,
     register_shared_global_system,
     shared_global_system,
     element_internal_forces,
@@ -783,9 +784,20 @@ def solve_static_fea(
     F_x, F_y, f_inertial_x, f_inertial_y = build_inertial_load_vectors(
         assembly, node_idx, n_dof, accel_m_s2
     )
-    u_x = solve_rhs(F_x)
+    if has_feet and assembly.spec.frame.feet_type == "suspended_lines":
+        # Overhead suspension lines attach at the top corners next to the gantry; a raw static
+        # solve exits 100% of the shear through the top lines without loading the frame columns.
+        # Balance F_x / F_y with exact d'Alembert inertia relief so the frame reacts as a free body.
+        F_x_solve = np.zeros(n_dof, dtype=float)
+        F_y_solve = np.zeros(n_dof, dtype=float)
+        F_x_solve[free_dofs] = apply_inertia_relief(assembly, system, F_x[free_dofs])
+        F_y_solve[free_dofs] = apply_inertia_relief(assembly, system, F_y[free_dofs])
+    else:
+        F_x_solve = F_x
+        F_y_solve = F_y
+    u_x = solve_rhs(F_x_solve)
     defl_x_um = float(np.linalg.norm(_rel_disp_vec(u_x))) * 1e6
-    u_y = solve_rhs(F_y)
+    u_y = solve_rhs(F_y_solve)
     defl_y_um = float(np.linalg.norm(_rel_disp_vec(u_y))) * 1e6
 
     # 4. Belt-induced frame preload (true CoreXY belt routing: self-equilibrating, sum F = 0, sum M = 0)

@@ -390,7 +390,13 @@ def test_frame_feet_override_changes_rocking_and_damping() -> None:
     rep_soft = evaluate_printer(spec_soft, include_advanced_analysis=False)
     rep_stiff = evaluate_printer(spec_stiff, include_advanced_analysis=False)
 
-    assert rep_stiff.modal_fea.fundamental_freq_hz > rep_soft.modal_fea.fundamental_freq_hz
+    sway_soft = float(rep_soft.modal_fea.mounting_dynamics["lowest_sway_hz"])
+    sway_stiff = (
+        float(rep_stiff.modal_fea.mounting_dynamics["lowest_sway_hz"])
+        if (rep_stiff.modal_fea.mounting_dynamics and rep_stiff.modal_fea.mounting_dynamics.get("lowest_sway_hz"))
+        else float(rep_stiff.modal_fea.fundamental_freq_hz)
+    )
+    assert sway_stiff > sway_soft
     assert rep_soft.modal_fea.frame_damping_ratio > rep_stiff.modal_fea.frame_damping_ratio
     assert rep_soft.assembly.total_mass_kg > evaluate_printer(_load_preset("corexy_voron_style.yaml"), include_advanced_analysis=False).assembly.total_mass_kg
 

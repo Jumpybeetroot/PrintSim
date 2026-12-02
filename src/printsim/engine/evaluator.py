@@ -551,7 +551,23 @@ def _compute_scores_and_diagnostics(
     f0 = modal_fea.fundamental_freq_hz
     freq_bonus = min(36.0, f0 * 0.60) + min(12.0, max(0.0, f0 - 60.0) / 12.0)
     sf_pen = 0.0 if static_fea.min_safety_factor >= 4.0 else (4.0 - static_fea.min_safety_factor) * 10.0
-    structural = max(0.0, min(100.0, 52.0 + freq_bonus - defl_pen - sf_pen))
+    mount_dyn = modal_fea.mounting_dynamics or {}
+    mount_pen = 0.0
+    if mount_dyn:
+        # Compliant/suspended mounts trade anchoring rigidity for vibration isolation:
+        # penalize whole-printer recoil (and overloaded/overstretched suspension lines) so
+        # unbolting a frame into a free-free mode does not look like a structural upgrade.
+        rx = float((mount_dyn.get("x") or {}).get("frame_recoil_ratio", 0.0))
+        ry = float((mount_dyn.get("y") or {}).get("frame_recoil_ratio", 0.0))
+        max_recoil = max(rx, ry)
+        mount_pen += min(12.0, 90.0 * max_recoil)
+        susp_info = mount_dyn.get("suspension")
+        if susp_info:
+            if float(susp_info["safety_factor"]) < float(susp_info["design_factor"]):
+                mount_pen += 10.0
+            if float(susp_info["static_stretch_mm"]) > 0.5 * float(susp_info["line_length_mm"]):
+                mount_pen += 8.0
+    structural = max(0.0, min(100.0, 52.0 + freq_bonus - defl_pen - sf_pen - mount_pen))
 
     if modal_fea.fundamental_freq_hz < 40.0:
         fund_mode = modal_fea.modes[0] if modal_fea.modes else None
@@ -576,7 +592,6 @@ def _compute_scores_and_diagnostics(
                 f"Low frame natural frequency ({modal_fea.fundamental_freq_hz:.1f} Hz): "
                 "main limit is outer frame racking and bending stiffness relative to moving/frame mass."
             )
-    mount_dyn = modal_fea.mounting_dynamics or {}
     suspension = mount_dyn.get("suspension")
     if suspension:
         if float(suspension["safety_factor"]) < float(suspension["design_factor"]):

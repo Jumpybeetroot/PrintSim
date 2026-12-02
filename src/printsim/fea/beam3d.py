@@ -727,3 +727,61 @@ def element_internal_forces(
         "von_mises_mpa": von_mises_pa * 1e-6,
         "safety_factor": float(member.material.yield_strength_pa / max(von_mises_pa, 1.0)),
     }
+
+
+def apply_inertia_relief(
+    assembly: AssemblyModel,
+    system: GlobalSystem,
+    f_free: np.ndarray,
+) -> np.ndarray:
+    """Project out the 6 rigid-body accelerations via d'Alembert inertia relief.
+
+    For a printer on compliant feet or overhead suspension lines, dynamic acceleration
+    loads well above the mount isolation frequency are reacted by the printer's own
+    distributed inertia rather than statically through the mount springs:
+
+        f_ir = f - M_ff R (R^T M_ff R)^{-1} (R^T f)
+
+    where ``R`` is the 6-column rigid-body motion basis on ``free_dofs``. The resulting
+    load ``f_ir`` is strictly self-equilibrating (zero net force and moment), so the
+    elastic deformation is independent of where soft mounts or overhead lines attach.
+    """
+    def _build_ir_projector() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        free_dofs = system.free_dofs
+        M_ff = system.reduced_mass()
+        n_nodes = len(assembly.nodes)
+        n_nodal_dofs = 6 * n_nodes
+        coords = np.array([n.position_m for n in assembly.nodes], dtype=float)
+        c0 = np.mean(coords, axis=0) if n_nodes > 0 else np.zeros(3, dtype=float)
+        R = np.zeros((len(free_dofs), 6), dtype=float)
+        for fi, gdof in enumerate(free_dofs):
+            g_int = int(gdof)
+            if g_int >= n_nodal_dofs:
+                continue
+            ni, d = divmod(g_int, 6)
+            r = coords[ni] - c0
+            if d == 0:
+                R[fi, 0] = 1.0
+                R[fi, 4] = r[2]
+                R[fi, 5] = -r[1]
+            elif d == 1:
+                R[fi, 1] = 1.0
+                R[fi, 3] = -r[2]
+                R[fi, 5] = r[0]
+            elif d == 2:
+                R[fi, 2] = 1.0
+                R[fi, 3] = r[1]
+                R[fi, 4] = -r[0]
+            else:
+                R[fi, d] = 1.0
+        MR = M_ff @ R
+        G = R.T @ MR
+        return R, MR, G
+
+    R, MR, G = system.cached("inertia_relief_projector", _build_ir_projector)
+    rhs = R.T @ f_free
+    try:
+        a_rb = np.linalg.solve(G, rhs)
+    except np.linalg.LinAlgError:
+        a_rb, *_ = np.linalg.lstsq(G, rhs, rcond=None)
+    return f_free - MR @ a_rb
