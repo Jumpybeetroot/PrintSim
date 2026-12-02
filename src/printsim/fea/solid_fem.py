@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 import math
 from pathlib import Path
+import struct
 from typing import Literal
 
 import numpy as np
@@ -339,13 +340,161 @@ def generate_parametric_part_grid(
     raise ValueError(f"Unknown solid part preset: {preset}")
 
 
+_STL_BINARY_DTYPE = np.dtype(
+    [
+        ("normal", "<f4", (3,)),
+        ("v0", "<f4", (3,)),
+        ("v1", "<f4", (3,)),
+        ("v2", "<f4", (3,)),
+        ("attr", "<u2"),
+    ]
+)
+
+
+def _parse_stl_triangles_numpy(stl_bytes: bytes) -> np.ndarray:
+    """Parse binary or ASCII STL bytes into an (N, 3, 3) float64 array of triangle vertices."""
+    if not stl_bytes:
+        raise ValueError("Empty STL byte buffer")
+
+    n_bin = 0
+    if len(stl_bytes) >= 84:
+        n_bin = int(struct.unpack_from("<I", stl_bytes, 80)[0])
+        if n_bin > 0 and len(stl_bytes) == 84 + n_bin * 50:
+            records = np.frombuffer(stl_bytes, dtype=_STL_BINARY_DTYPE, offset=84, count=n_bin)
+            return np.stack([records["v0"], records["v1"], records["v2"]], axis=1).astype(np.float64)
+
+    # Try ASCII STL parsing
+    text = stl_bytes.decode("utf-8", errors="ignore")
+    verts: list[tuple[float, float, float]] = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if line.lower().startswith("vertex "):
+            parts = line.split()
+            if len(parts) >= 4:
+                try:
+                    verts.append((float(parts[1]), float(parts[2]), float(parts[3])))
+                except ValueError:
+                    continue
+    if len(verts) >= 3 and len(verts) % 3 == 0:
+        return np.asarray(verts, dtype=np.float64).reshape(-1, 3, 3)
+
+    # Fallback: binary STL with trailing padding bytes
+    if len(stl_bytes) >= 84 and n_bin > 0 and len(stl_bytes) > 84 + n_bin * 50:
+        records = np.frombuffer(stl_bytes, dtype=_STL_BINARY_DTYPE, offset=84, count=n_bin)
+        return np.stack([records["v0"], records["v1"], records["v2"]], axis=1).astype(np.float64)
+
+    raise ValueError("Could not parse STL data as binary or ASCII STL")
+
+
+def _voxelize_stl_bytes_numpy(
+    stl_bytes: bytes,
+    target_max_dim_voxels: int = 18,
+) -> tuple[np.ndarray, float]:
+    """Pure-NumPy STL voxelizer using ray-parity z-column fill + surface rasterization."""
+    triangles = _parse_stl_triangles_numpy(stl_bytes)
+    if triangles.shape[0] == 0:
+        raise ValueError("Uploaded STL contains 0 triangles")
+
+    verts = triangles.reshape(-1, 3)
+    bmin = verts.min(axis=0)
+    bmax = verts.max(axis=0)
+    extents = bmax - bmin
+    max_ext = float(np.max(extents))
+    if max_ext < 1e-6:
+        raise ValueError("Uploaded mesh has degenerate zero dimensions")
+
+    pitch_mm = max_ext / float(max(6, min(target_max_dim_voxels, 24)))
+    shape = np.maximum(1, np.ceil(extents / pitch_mm).astype(int))
+    nx, ny, nz = int(shape[0]), int(shape[1]), int(shape[2])
+
+    # Small deterministic XY ray perturbation avoids grazing-edge double counting
+    cx = bmin[0] + (np.arange(nx, dtype=np.float64) + 0.5) * pitch_mm + 1.2345e-5 * pitch_mm
+    cy = bmin[1] + (np.arange(ny, dtype=np.float64) + 0.5) * pitch_mm + 2.3456e-5 * pitch_mm
+    cz = bmin[2] + (np.arange(nz, dtype=np.float64) + 0.5) * pitch_mm
+
+    parity_diff = np.zeros((nx, ny, nz + 1), dtype=np.uint8)
+    surface = np.zeros((nx, ny, nz), dtype=bool)
+    max_idx = np.array([nx - 1, ny - 1, nz - 1], dtype=int)
+
+    for tri in triangles:
+        v0, v1, v2 = tri[0], tri[1], tri[2]
+
+        # 1. Surface rasterization via barycentric sampling along triangle edges/interior
+        e01 = v1 - v0
+        e02 = v2 - v0
+        max_edge = max(
+            float(np.linalg.norm(e01)),
+            float(np.linalg.norm(e02)),
+            float(np.linalg.norm(v2 - v1)),
+        )
+        steps = min(32, max(1, int(math.ceil(max_edge / (0.5 * pitch_mm)))))
+        if steps == 1:
+            pts = tri
+        else:
+            t = np.linspace(0.0, 1.0, steps + 1, dtype=np.float64)
+            uu, vv = np.meshgrid(t, t, indexing="ij")
+            mask = (uu + vv) <= 1.0 + 1e-9
+            u_s = uu[mask][:, None]
+            v_s = vv[mask][:, None]
+            pts = v0[None, :] + u_s * e01[None, :] + v_s * e02[None, :]
+        idx = np.clip(np.floor((pts - bmin[None, :]) / pitch_mm).astype(int), 0, max_idx)
+        surface[idx[:, 0], idx[:, 1], idx[:, 2]] = True
+
+        # 2. Z-ray parity intersection in XY projection
+        det = e01[0] * e02[1] - e01[1] * e02[0]
+        if abs(det) < 1e-12:
+            continue
+
+        tx_min = min(v0[0], v1[0], v2[0])
+        tx_max = max(v0[0], v1[0], v2[0])
+        ty_min = min(v0[1], v1[1], v2[1])
+        ty_max = max(v0[1], v1[1], v2[1])
+
+        ix0 = int(np.searchsorted(cx, tx_min, side="left"))
+        ix1 = int(np.searchsorted(cx, tx_max, side="right"))
+        iy0 = int(np.searchsorted(cy, ty_min, side="left"))
+        iy1 = int(np.searchsorted(cy, ty_max, side="right"))
+        if ix0 >= ix1 or iy0 >= iy1:
+            continue
+
+        px = cx[ix0:ix1][:, None]
+        py = cy[iy0:iy1][None, :]
+        dx = px - v0[0]
+        dy = py - v0[1]
+        inv_det = 1.0 / det
+        u = (dx * e02[1] - dy * e02[0]) * inv_det
+        v = (e01[0] * dy - e01[1] * dx) * inv_det
+        hit = (u >= 0.0) & (v >= 0.0) & ((u + v) <= 1.0)
+        if not np.any(hit):
+            continue
+
+        hi_x, hi_y = np.nonzero(hit)
+        z_hits = v0[2] + u[hi_x, hi_y] * e01[2] + v[hi_x, hi_y] * e02[2]
+        iz_hits = np.searchsorted(cz, z_hits, side="right")
+        np.bitwise_xor.at(parity_diff, (ix0 + hi_x, iy0 + hi_y, iz_hits), 1)
+
+    inside = (np.cumsum(parity_diff[:, :, :nz], axis=2) & 1).astype(bool)
+    grid = inside | surface
+    if grid.sum() == 0:
+        raise ValueError("Voxelization produced 0 solid elements; ensure mesh is closed/valid.")
+    return grid, float(pitch_mm)
+
+
 def voxelize_stl_bytes(
     stl_bytes: bytes,
     file_type: str = "stl",
     target_max_dim_voxels: int = 18,
 ) -> tuple[np.ndarray, float]:
     """Load an STL/OBJ byte buffer and voxelize it into a solid 3D boolean grid for Hex8 FEA."""
-    import trimesh
+    try:
+        import trimesh
+    except ImportError:
+        if file_type.lower() == "stl":
+            return _voxelize_stl_bytes_numpy(
+                stl_bytes,
+                target_max_dim_voxels=target_max_dim_voxels,
+            )
+        raise
 
     loaded = trimesh.load(trimesh.util.wrap_as_stream(stl_bytes), file_type=file_type, force="mesh")
     if isinstance(loaded, trimesh.Scene):

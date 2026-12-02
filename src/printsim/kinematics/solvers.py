@@ -95,6 +95,8 @@ class KinematicsReport:
     belt_max_accel_mm_s2: float = 0.0
     motor_max_velocity_mm_s: float = 0.0
     shaper_l1_accel_factor: float = 1.0
+    rail_friction_x_n: float = 0.0
+    rail_friction_y_n: float = 0.0
 
     def to_dict(self) -> dict:
         return {
@@ -166,6 +168,8 @@ class KinematicsReport:
             "belt_max_accel_mm_s2": round(self.belt_max_accel_mm_s2, 0),
             "motor_max_velocity_mm_s": round(self.motor_max_velocity_mm_s, 0),
             "shaper_l1_accel_factor": round(self.shaper_l1_accel_factor, 3),
+            "rail_friction_x_n": round(self.rail_friction_x_n, 3),
+            "rail_friction_y_n": round(self.rail_friction_y_n, 3),
         }
 
 
@@ -180,7 +184,7 @@ def inverse_kinematics(spec: PrinterSpec, xyz_mm: tuple[float, float, float]) ->
     x, y, z = xyz_mm
     if spec.architecture == "corexy":
         return (x + y, x - y, z)
-    if spec.architecture == "cartesian_bedslinger":
+    if spec.architecture in ("cartesian_bedslinger", "box_cartesian"):
         return (x, y, z)
     if spec.architecture == "delta":
         # Center delta coordinates around build center
@@ -203,7 +207,7 @@ def forward_kinematics(spec: PrinterSpec, abc_mm: tuple[float, float, float]) ->
     a, b, c = abc_mm
     if spec.architecture == "corexy":
         return (0.5 * (a + b), 0.5 * (a - b), c)
-    if spec.architecture == "cartesian_bedslinger":
+    if spec.architecture in ("cartesian_bedslinger", "box_cartesian"):
         return (a, b, c)
     if spec.architecture == "delta":
         # Exact trilateration of 3 spheres centered at (tx_i, ty_i, z_i) with radius L
@@ -754,8 +758,48 @@ def _compute_drive_stiffness_details_n_per_m(
     from printsim.schema import get_profile
 
     spec = assembly.spec
-    belt = belt_override if belt_override is not None else operating_belt(spec)
+    use_y_axis = axis.upper() == "Y" and spec.architecture in ("box_cartesian", "cartesian_bedslinger")
+    is_linear_axis = spec.architecture in ("box_cartesian", "cartesian_bedslinger") and (
+        (axis.upper() == "X" and spec.gantry.x_drive_kind == "linear_motor")
+        or (axis.upper() == "Y" and spec.gantry.y_drive_kind == "linear_motor")
+    )
+    if is_linear_axis:
+        lm = spec.gantry.linear_motor
+        n_movers = 2.0 if (spec.architecture == "box_cartesian" and axis.upper() == "Y") else 1.0
+        k_servo_n_m = n_movers * float(lm.servo_stiffness_n_per_mm) * 1e6
+        k_struct = compute_drive_structure_stiffness_n_per_m(assembly, axis)
+        k_bracket = float(k_struct["k_n_m"])
+        k_belt_rigid = 1.0e12
+        k_drive = 1.0 / (1.0 / max(k_servo_n_m, 1e-9) + 1.0 / max(k_bracket, 1e-9))
+        return {
+            "k_belt_cord_n_m": k_belt_rigid,
+            "k_tooth_mesh_n_m": k_belt_rigid,
+            "k_idler_shaft_n_m": k_belt_rigid,
+            "k_belt_subsystem_n_m": k_belt_rigid,
+            "k_motor_axis_n_m": k_servo_n_m,
+            "k_bracket_n_m": k_bracket,
+            "k_structure_source": k_struct["source"],
+            "k_structure_detail": k_struct,
+            "k_drive_n_m": k_drive,
+            "idler_info": {
+                "k_idler_n_m": k_belt_rigid,
+                "idler_shaft_deflection_um": 0.0,
+                "bearing_play_um": 0.0,
+                "min_slack_tension_n": 0.0,
+            },
+            "bracket_retention_pct": 100.0,
+            "k_A_n_m": k_servo_n_m,
+            "k_B_n_m": k_servo_n_m,
+            "branch_stiffnesses_n_m": (k_servo_n_m,),
+            "branch_k_by_id_n_m": {},
+            "belt_moving_mass_kg": 0.0,
+            "longest_free_span_m": 0.0,
+            "slack_load_share": 0.5,
+            "cord_geometry_factor_m": 0.0,
+        }
+    belt = belt_override if belt_override is not None else operating_belt(spec, axis=axis)
     kin = spec.kinematics
+    stepper_axis = kin.effective_y_stepper if use_y_axis else kin.effective_x_stepper
     w = spec.frame.width_mm * 1e-3
     d = spec.frame.depth_mm * 1e-3
     bx, by, _ = [v * 1e-3 for v in kin.build_volume_mm]
@@ -772,7 +816,12 @@ def _compute_drive_stiffness_details_n_per_m(
     e_bkt_eff = bkt_mat.effective_modulus_pa(motor_mount_temp_c)
     e_bkt_ch = bkt_mat.effective_modulus_pa(t_ch)
 
-    belt_cfg = resolve_belt(spec)
+    if use_y_axis and spec.gantry.y_belt is not None:
+        belt_cfg = resolve_belt(
+            spec.model_copy(update={"gantry": spec.gantry.model_copy(update={"belt": spec.gantry.y_belt})})
+        )
+    else:
+        belt_cfg = resolve_belt(spec)
     belt_ea_n = float(belt_cfg["stiffness_ea_n"])
     belt_tooth_k = float(belt_cfg["tooth_shear_k_n_per_m_mm"])
     belt_mu_kg_m = float(belt_cfg["linear_mass_kg_m"])
@@ -1005,6 +1054,59 @@ def _compute_drive_stiffness_details_n_per_m(
         belt_moving_mass_kg = j_norm * (1.0 / 3.0) * belt_mu_kg_m * (span_short + span_long)
         longest_free_span_m = span_len
         slack_load_share = max(kc_s, kc_l) / max(kc_s + kc_l, 1e-9)
+    elif spec.architecture == "box_cartesian":
+        # Box Cartesian: decoupled short straight belt loops with zero 90-deg reverse bends.
+        # - X axis: single straight loop along the X beam (1 motor + 1 idler in standard;
+        #   2 opposing end motors with zero idlers in AWD, e.g. CT-300 / RenoCart).
+        # - Y axis: two parallel straight side loops (left & right), each spanning frame depth
+        #   (2 rear motors + 2 front idlers in standard; 4 corner motors with zero idlers in AWD).
+        is_awd_bc = spec.gantry.drive_mode == "awd"
+        axis_u = axis.upper()
+        if axis_u == "X":
+            span_total = max(wp, 0.22) * ov_span_scale
+            n_parallel_loops = 1.0
+            if is_awd_bc:
+                l1 = max(u * span_total, 0.05)
+                l2 = max((1.0 - u) * span_total, 0.05)
+                n_tan_1, n_tan_2 = 1.0, 1.0
+                drive_branches = 2.0
+            else:
+                l1 = max(u * span_total, 0.05)
+                l2 = max((2.0 - u) * span_total, 0.10)
+                n_tan_1, n_tan_2 = 1.0, 3.0
+                drive_branches = 1.0
+        else:
+            span_total = max(dp, 0.22) * ov_span_scale
+            n_parallel_loops = 2.0
+            if is_awd_bc:
+                l1 = max(v * span_total, 0.05)
+                l2 = max((1.0 - v) * span_total, 0.05)
+                n_tan_1, n_tan_2 = 1.0, 1.0
+                drive_branches = 4.0
+            else:
+                l1 = max((1.0 - v) * span_total, 0.05)
+                l2 = max((1.0 + v) * span_total, 0.10)
+                n_tan_1, n_tan_2 = 1.0, 3.0
+                drive_branches = 2.0
+
+        ea1 = belt_effective_ea_n(
+            belt, l1, ea_override_n=belt_ea_n, linear_mass_override_kg_m=belt_mu_kg_m,
+            n_pulley_tangents=n_tan_1, chamber_temp_c=t_ch,
+        )
+        ea2 = belt_effective_ea_n(
+            belt, l2, ea_override_n=belt_ea_n, linear_mass_override_kg_m=belt_mu_kg_m,
+            n_pulley_tangents=n_tan_2, chamber_temp_c=t_ch,
+        )
+        kc1, kc2 = ea1 / l1, ea2 / l2
+        k_belt_cord = n_parallel_loops * (kc1 + kc2)
+        inv_len_sum = n_parallel_loops * (1.0 / l1 + 1.0 / l2)
+        ea_eff = 0.5 * (ea1 + ea2)
+        k_a_loop = 0.0
+        k_b_loop = 0.0
+        branch_stiffnesses = ()
+        belt_moving_mass_kg = n_parallel_loops * (1.0 / 3.0) * belt_mu_kg_m * (l1 + l2)
+        longest_free_span_m = span_total
+        slack_load_share = max(kc1, kc2) / max(kc1 + kc2, 1e-9)
     else:
         pos_rel = u if axis.upper() == "X" else v
         span_total = max(wp if axis.upper() == "X" else dp, 0.22)
@@ -1059,11 +1161,16 @@ def _compute_drive_stiffness_details_n_per_m(
     motor_lin_v = (kin.max_velocity_mm_s * 1e-3) * vel_scale
     max_rpm = (motor_lin_v / (2.0 * math.pi * r_p)) * 60.0
     rpm_op = max(120.0, 0.35 * max_rpm)
-    k_theta = kin.xy_stepper.torsional_stiffness_nm_per_rad(rpm=rpm_op)
+    k_theta = stepper_axis.torsional_stiffness_nm_per_rad(rpm=rpm_op)
     k_motor_single = k_theta / (r_p**2)
 
     if spec.architecture == "corexy":
         motor_factor = 4.0 if spec.gantry.drive_mode == "awd" else 2.0
+    elif spec.architecture == "box_cartesian":
+        if axis.upper() == "X":
+            motor_factor = 2.0 if spec.gantry.drive_mode == "awd" else 1.0
+        else:
+            motor_factor = 4.0 if spec.gantry.drive_mode == "awd" else 2.0
     elif spec.architecture == "delta":
         motor_factor = j_norm
     else:
@@ -1171,16 +1278,23 @@ def analyze_kinematics(assembly: AssemblyModel) -> KinematicsReport:
     v_max_m_s = kin.max_velocity_mm_s * 1e-3
     a_max_m_s2 = kin.max_accel_mm_s2 * 1e-3
 
-    is_awd = spec.architecture == "corexy" and spec.gantry.drive_mode == "awd"
+    is_awd = spec.architecture in ("corexy", "box_cartesian") and spec.gantry.drive_mode == "awd"
     drive_mode = "awd" if is_awd else "2wd"
-    xy_motor_count = 4 if is_awd else (3 if spec.architecture == "delta" else 2)
+    if spec.architecture == "box_cartesian":
+        xy_motor_count = 6 if is_awd else 3
+    else:
+        xy_motor_count = 4 if is_awd else (3 if spec.architecture == "delta" else 2)
 
-    # Linear friction estimate (extra AWD idlers/motors add modest drag: 3.6 N vs 2.5 N).
-    # Belt/idler rolling hysteresis (~60% of gantry drag) scales by belt.rolling_drag_mult
-    # (1.0 for standard 2GT EPDM, 1.18 for softer-elastomer GT3 2MGT).
+    # Linear friction: belt/idler rolling hysteresis (~60% of baseline 2.5 N / 3.6 N AWD,
+    # scaled by belt.rolling_drag_mult) plus per-axis guideway carriage seal & preload friction
+    # from HIWIN/THK rolling + seal drag (`axis_guideway_friction_n`).
+    from printsim.fea.modal_damping import axis_guideway_friction_n
+
     f_fric_base = 3.6 if is_awd else 2.5
     drag_mult = max(float(belt.rolling_drag_mult), 0.5)
-    f_fric = f_fric_base * (0.40 + 0.60 * drag_mult)
+    f_belt_drag = 0.60 * f_fric_base * drag_mult
+    rail_fric_x_n = float(axis_guideway_friction_n(assembly, "X")[0])
+    rail_fric_y_n = float(axis_guideway_friction_n(assembly, "Y")[0])
     j_rot = kin.xy_stepper.rotor_inertia_kg_m2
     m_x = assembly.x_moving_mass_kg
     m_y = assembly.y_moving_mass_kg
@@ -1196,7 +1310,7 @@ def analyze_kinematics(assembly: AssemblyModel) -> KinematicsReport:
             m_c_kg=m_c_car,
             r_p_m=r_p,
             j_rot_kg_m2=j_rot,
-            f_fric_car_n=f_fric / 3.0,
+            f_fric_car_n=(f_belt_drag + rail_fric_x_n) / 3.0,
         )
         vel_scale = float(delta_env["max_speed_ratio"])
     else:
@@ -1223,7 +1337,8 @@ def analyze_kinematics(assembly: AssemblyModel) -> KinematicsReport:
         # CoreXY always has 2 belt loops (A and B) transmitting carriage force; AWD halves per-motor
         # torque (k_mot = 4) and balances the 2WD 3:1 unequal branch split to 50/50, rather than doubling belts.
         k_belts_xy = 2.0
-        fx_fric, fy_fric = f_fric, f_fric
+        fx_fric = f_belt_drag + rail_fric_x_n
+        fy_fric = f_belt_drag + rail_fric_y_n
         m_x_mot = m_x + k_mot * j_rot / (r_p**2)
         m_y_mot = m_y + k_mot * j_rot / (r_p**2)
         # Pure X & pure Y motor torque demands (single-axis move) + exact worst-direction torque
@@ -1262,9 +1377,69 @@ def analyze_kinematics(assembly: AssemblyModel) -> KinematicsReport:
         motor_max_accel_y_mm_s2 = (a_y_m_s2 / shaper_l1_factor) * 1000.0
         motor_max_accel_mm_s2 = (a_worst_m_s2 / shaper_l1_factor) * 1000.0
         t_req_reserve = float(max_torque_fn(a_reserve_m_s2, None))  # type: ignore[operator]
+    elif spec.architecture == "box_cartesian":
+        # Decoupled Cartesian axes in a box frame with independent X and Y steppers & belts:
+        # X: 1 motor (2WD) or 2 opposing motors (AWD) on 1 short belt loop.
+        # Y: 2 motors (2WD) or 4 corner motors (AWD) on 2 parallel side belt loops.
+        stepper_x = kin.effective_x_stepper
+        stepper_y = kin.effective_y_stepper
+        belt_x = operating_belt(spec, axis="X")
+        belt_y = operating_belt(spec, axis="Y")
+        r_px = belt_x.pitch_radius_m
+        r_py = belt_y.pitch_radius_m
+        j_rot_x = stepper_x.rotor_inertia_kg_m2
+        j_rot_y = stepper_y.rotor_inertia_kg_m2
+        op_rpm_x = ((v_max_m_s / (2.0 * math.pi * r_px)) * 60.0) * 0.7
+        op_rpm_y = ((v_max_m_s / (2.0 * math.pi * r_py)) * 60.0) * 0.7
+        t_avail_x = stepper_available_torque_nm(stepper_x, op_rpm_x, drive_type=drive_type)
+        t_avail_y = stepper_available_torque_nm(stepper_y, op_rpm_y, drive_type=drive_type)
+
+        n_mot_x = 2.0 if is_awd else 1.0
+        n_mot_y = 4.0 if is_awd else 2.0
+        fx_fric = (0.0 if spec.gantry.x_drive_kind == "linear_motor" else f_belt_drag * 0.65) + rail_fric_x_n
+        fy_fric = (0.0 if spec.gantry.y_drive_kind == "linear_motor" else f_belt_drag * 1.15) + rail_fric_y_n
+        m_x_mot = m_x + n_mot_x * j_rot_x / (r_px**2)
+        m_y_mot = m_y + n_mot_y * j_rot_y / (r_py**2)
+        t_req_x = ((m_x_mot * a_max_m_s2 + fx_fric) / n_mot_x) * r_px
+        t_req_y = ((m_y_mot * a_max_m_s2 + fy_fric) / n_mot_y) * r_py
+        t_req_max = max(t_req_x, t_req_y, 1e-6)
+        peak_belt_force = max(m_x * a_max_m_s2 + fx_fric, (m_y * a_max_m_s2 + fy_fric) / 2.0)
+
+        f_mot_x_budget = (
+            (1.0 * spec.gantry.linear_motor.peak_force_n) / 1.15
+            if spec.gantry.x_drive_kind == "linear_motor"
+            else (t_avail_x / sf) / max(r_px, 1e-6) * n_mot_x
+        )
+        f_mot_y_budget = (
+            (2.0 * spec.gantry.linear_motor.peak_force_n) / 1.15
+            if spec.gantry.y_drive_kind == "linear_motor"
+            else (t_avail_y / sf) / max(r_py, 1e-6) * n_mot_y
+        )
+        m_x_eff_acc = m_x if spec.gantry.x_drive_kind == "linear_motor" else m_x_mot
+        m_y_eff_acc = m_y if spec.gantry.y_drive_kind == "linear_motor" else m_y_mot
+        a_x_m_s2 = max(f_mot_x_budget - fx_fric, 0.0) / max(m_x_eff_acc, 1e-9)
+        a_y_m_s2 = max(f_mot_y_budget - fy_fric, 0.0) / max(m_y_eff_acc, 1e-9)
+        if spec.gantry.x_drive_kind == "linear_motor":
+            t_req_x = ((m_x * a_max_m_s2 + fx_fric) / max(spec.gantry.linear_motor.peak_force_n, 1e-6)) * t_avail_x
+        if spec.gantry.y_drive_kind == "linear_motor":
+            t_req_y = ((m_y * a_max_m_s2 + fy_fric) / max(2.0 * spec.gantry.linear_motor.peak_force_n, 1e-6)) * t_avail_y
+        t_req_max = max(t_req_x, t_req_y, 1e-6)
+        peak_belt_force = max(
+            0.0 if spec.gantry.x_drive_kind == "linear_motor" else (m_x * a_max_m_s2 + fx_fric),
+            0.0 if spec.gantry.y_drive_kind == "linear_motor" else ((m_y * a_max_m_s2 + fy_fric) / 2.0),
+        )
+        motor_max_accel_x_mm_s2 = (a_x_m_s2 / shaper_l1_factor) * 1000.0
+        motor_max_accel_y_mm_s2 = (a_y_m_s2 / shaper_l1_factor) * 1000.0
+        motor_max_accel_mm_s2 = min(motor_max_accel_x_mm_s2, motor_max_accel_y_mm_s2)
+        t_req_reserve = max(
+            ((m_x_mot * a_reserve_m_s2 + fx_fric) / n_mot_x) * r_px,
+            ((m_y_mot * a_reserve_m_s2 + fy_fric) / n_mot_y) * r_py,
+        )
+        t_avail = min(t_avail_x, t_avail_y)
     else:
         # Cartesian bedslinger: 1 motor for X, 1 motor for heavy Y bed
-        fx_fric, fy_fric = f_fric, f_fric * 1.4
+        fx_fric = f_belt_drag + rail_fric_x_n
+        fy_fric = f_belt_drag * 1.4 + rail_fric_y_n
         f_x = m_x * a_max_m_s2 + fx_fric
         f_y = m_y * a_max_m_s2 + fy_fric
         alpha_max = (1.0 / r_p) * a_max_m_s2
@@ -1318,6 +1493,26 @@ def analyze_kinematics(assembly: AssemblyModel) -> KinematicsReport:
         max_a_belt_fn = delta_env["max_accel_belt_m_s2"]  # type: ignore[assignment]
         a_belt_worst = float(max_a_belt_fn(f_belt_avail))  # type: ignore[operator]
         belt_max_accel_mm_s2 = (a_belt_worst / shaper_l1_factor) * 1000.0
+    elif spec.architecture == "box_cartesian":
+        belt_y_op = operating_belt(spec, axis="Y")
+        det_y_bc = compute_drive_stiffness_details_n_per_m(assembly, "Y")
+        slack_share_y = float(det_y_bc.get("slack_load_share", 0.5))
+        idler_y_info: dict[str, float] = det_y_bc["idler_info"]  # type: ignore[assignment]
+        f_belt_y_avail = max(
+            (belt_y_op.pretension_n - idler_y_info["min_slack_tension_n"]) / max(slack_share_y, 0.5),
+            0.0,
+        )
+        a_belt_x = (
+            1e6
+            if spec.gantry.x_drive_kind == "linear_motor"
+            else max(f_belt_avail - fx_fric, 0.0) / max(m_x, 1e-6)
+        )
+        a_belt_y = (
+            1e6
+            if spec.gantry.y_drive_kind == "linear_motor"
+            else max(2.0 * f_belt_y_avail - fy_fric, 0.0) / max(m_y, 1e-6)
+        )
+        belt_max_accel_mm_s2 = (min(a_belt_x, a_belt_y) / shaper_l1_factor) * 1000.0
     else:
         a_belt_x = max(f_belt_avail - fx_fric, 0.0) / max(m_x, 1e-6)
         a_belt_y = max(f_belt_avail - fy_fric, 0.0) / max(m_y, 1e-6)
@@ -1348,6 +1543,10 @@ def analyze_kinematics(assembly: AssemblyModel) -> KinematicsReport:
     # Total tension preload reacted into the frame: 2 belt spans per belt loop
     if spec.architecture == "corexy":
         frame_preload = (8.0 if is_awd else 4.0) * belt.pretension_n
+    elif spec.architecture == "box_cartesian":
+        t_y_pre = 0.0 if spec.gantry.y_drive_kind == "linear_motor" else operating_belt(spec, axis="Y").pretension_n
+        t_x_pre = 0.0 if spec.gantry.x_drive_kind == "linear_motor" else belt.pretension_n
+        frame_preload = 4.0 * t_y_pre + 2.0 * t_x_pre
     elif spec.architecture == "delta":
         frame_preload = 6.0 * belt.pretension_n
     else:
@@ -1420,7 +1619,7 @@ def analyze_kinematics(assembly: AssemblyModel) -> KinematicsReport:
     m_y_eff = max(assembly.y_moving_mass_kg, 0.05)
     k_drive_y_n_m = (
         k_drive_n_m
-        if spec.architecture != "cartesian_bedslinger"
+        if spec.architecture not in ("cartesian_bedslinger", "box_cartesian")
         else float(compute_drive_stiffness_details_n_per_m(assembly, "Y")["k_drive_n_m"])
     )
     f_drive_x = math.sqrt(max(k_drive_n_m, 1.0) / m_x_eff) / (2.0 * math.pi)
@@ -1500,4 +1699,6 @@ def analyze_kinematics(assembly: AssemblyModel) -> KinematicsReport:
         belt_max_accel_mm_s2=belt_max_accel_mm_s2,
         motor_max_velocity_mm_s=motor_max_velocity_mm_s,
         shaper_l1_accel_factor=shaper_l1_factor,
+        rail_friction_x_n=rail_fric_x_n,
+        rail_friction_y_n=rail_fric_y_n,
     )

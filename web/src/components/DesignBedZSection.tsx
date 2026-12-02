@@ -1075,6 +1075,36 @@ export const DesignBedZSection: React.FC<DesignBedZSectionProps> = ({
             </select>
           </div>
 
+          {currentZRailProfile !== "none" && !currentZRailProfile.startsWith("steel_rod") && (
+            <div className="field-row">
+              <label htmlFor="db-z-rail-preload">Z Rail Preload</label>
+              <select
+                id="db-z-rail-preload"
+                value={spec.gantry.z_rail_preload ?? ""}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  const nextVal = raw ? (raw as "ZF" | "Z0" | "Z1" | "ZA" | "ZB") : null;
+                  const defPre = spec.gantry.rail_preload ?? "Z1";
+                  const prevLbl = spec.gantry.z_rail_preload ?? `Match Default (${defPre})`;
+                  const nextLbl = nextVal ?? `Match Default (${defPre})`;
+                  update(
+                    (d) => {
+                      d.gantry.z_rail_preload = nextVal;
+                    },
+                    `Z Rail Preload: ${prevLbl} → ${nextLbl}`
+                  );
+                }}
+              >
+                <option value="">Match Default ({spec.gantry.rail_preload ?? "Z1"})</option>
+                <option value="ZF">ZF Clearance</option>
+                <option value="Z0">Z0 Very Light</option>
+                <option value="Z1">Z1 Light Preload</option>
+                <option value="ZA">ZA Medium</option>
+                <option value="ZB">ZB Heavy</option>
+              </select>
+            </div>
+          )}
+
           <div className="field-row">
             <label htmlFor="db-field-9">
               <span>{isBeltedQuadZ ? "Z Belt Drive" : "Z Leadscrew / Drive"}</span>

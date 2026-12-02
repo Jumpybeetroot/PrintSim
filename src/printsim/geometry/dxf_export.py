@@ -787,11 +787,167 @@ def _emit_lwpolyline(
         msp.add_lwpolyline(xy, close=True, dxfattribs={"layer": layer})
 
 
+def _plate_annotation_layout(
+    plate: _Plate2D,
+    ox: float,
+    oy: float,
+) -> tuple[str, str, float, float, float, float]:
+    """Compute annotation text strings, height, and placement coordinates for a plate."""
+    text_h = max(2.2, min(8.0, plate.width_mm * 0.022))
+    t_str = (
+        f"{plate.thickness_mm:.2f}"
+        if abs(plate.thickness_mm - round(plate.thickness_mm, 1)) > 1e-4
+        else f"{plate.thickness_mm:.1f}"
+    )
+    slot_suffix = f", {len(plate.hole_contours)} slots" if plate.hole_contours else ""
+    line1 = f"{plate.title} ({plate.width_mm:.1f} x {plate.height_mm:.1f} mm)"
+    line2 = (
+        f"{plate.material_label} | t={t_str} mm | "
+        f"{len(plate.holes)} holes{slot_suffix}"
+    )
+    if plate.width_mm < 100.0:
+        tx = ox
+        ty1 = oy + plate.height_mm + text_h * 2.2
+        ty2 = oy + plate.height_mm + text_h * 0.6
+    else:
+        tx = ox + 0.06 * plate.width_mm
+        ty1 = oy + 0.54 * plate.height_mm
+        ty2 = ty1 - text_h * 1.6
+    return line1, line2, text_h, tx, ty1, ty2
+
+
+def _export_plates_dxf_bytes_pure_python(plates: list[_Plate2D]) -> bytes:
+    """Pure-Python R2000 (AC1015) ASCII DXF serializer for environments without ``ezdxf``."""
+    next_handle = 0x100
+
+    def alloc_handle() -> str:
+        nonlocal next_handle
+        h = f"{next_handle:X}"
+        next_handle += 1
+        return h
+
+    def pair(code: int, value: object) -> list[str]:
+        return [str(code), str(value)]
+
+    entities: list[str] = []
+
+    def emit_lwpolyline(ox: float, oy: float, pts: list[_ContourPt], layer: str) -> None:
+        if not pts:
+            return
+        entities.extend(pair(0, "LWPOLYLINE"))
+        entities.extend(pair(5, alloc_handle()))
+        entities.extend(pair(100, "AcDbEntity"))
+        entities.extend(pair(8, layer))
+        entities.extend(pair(100, "AcDbPolyline"))
+        entities.extend(pair(90, len(pts)))
+        entities.extend(pair(70, 1))
+        for p in pts:
+            entities.extend(pair(10, f"{ox + float(p[0]):.6f}"))
+            entities.extend(pair(20, f"{oy + float(p[1]):.6f}"))
+            if len(p) > 2 and abs(float(p[2])) > 1e-9:
+                entities.extend(pair(42, f"{float(p[2]):.8f}"))
+
+    def emit_circle(cx: float, cy: float, radius: float, layer: str) -> None:
+        entities.extend(pair(0, "CIRCLE"))
+        entities.extend(pair(5, alloc_handle()))
+        entities.extend(pair(100, "AcDbEntity"))
+        entities.extend(pair(8, layer))
+        entities.extend(pair(100, "AcDbCircle"))
+        entities.extend(pair(10, f"{cx:.6f}"))
+        entities.extend(pair(20, f"{cy:.6f}"))
+        entities.extend(pair(30, "0.0"))
+        entities.extend(pair(40, f"{radius:.6f}"))
+
+    def emit_text(text: str, tx: float, ty: float, height: float, layer: str) -> None:
+        entities.extend(pair(0, "TEXT"))
+        entities.extend(pair(5, alloc_handle()))
+        entities.extend(pair(100, "AcDbEntity"))
+        entities.extend(pair(8, layer))
+        entities.extend(pair(100, "AcDbText"))
+        entities.extend(pair(10, f"{tx:.6f}"))
+        entities.extend(pair(20, f"{ty:.6f}"))
+        entities.extend(pair(30, "0.0"))
+        entities.extend(pair(40, f"{height:.6f}"))
+        entities.extend(pair(1, text))
+        entities.extend(pair(100, "AcDbText"))
+
+    x_cursor = 0.0
+    for plate in plates:
+        ox = x_cursor
+        oy = 0.0
+
+        for contour in plate.contours:
+            emit_lwpolyline(ox, oy, contour, layer="CUT_OUTER")
+
+        for slot_contour in plate.hole_contours:
+            emit_lwpolyline(ox, oy, slot_contour, layer="HOLES")
+
+        for cx, cy, diam in plate.holes:
+            emit_circle(ox + cx, oy + cy, 0.5 * diam, layer="HOLES")
+
+        line1, line2, text_h, tx, ty1, ty2 = _plate_annotation_layout(plate, ox, oy)
+        emit_text(line1, tx, ty1, text_h, layer="ANNOTATIONS")
+        emit_text(line2, tx, ty2, text_h * 0.85, layer="ANNOTATIONS")
+
+        x_cursor += plate.width_mm + DXF_SPACING_MM
+
+    layers = [
+        ("0", 7, "10"),
+        ("CUT_OUTER", 7, "11"),
+        ("HOLES", 1, "12"),
+        ("ANNOTATIONS", 3, "13"),
+    ]
+
+    lines: list[str] = []
+    # HEADER section
+    lines.extend(pair(0, "SECTION"))
+    lines.extend(pair(2, "HEADER"))
+    lines.extend(pair(9, "$ACADVER"))
+    lines.extend(pair(1, "AC1015"))
+    lines.extend(pair(9, "$INSUNITS"))
+    lines.extend(pair(70, 4))
+    lines.extend(pair(9, "$MEASUREMENT"))
+    lines.extend(pair(70, 1))
+    lines.extend(pair(9, "$HANDSEED"))
+    lines.extend(pair(5, f"{next_handle:X}"))
+    lines.extend(pair(0, "ENDSEC"))
+
+    # TABLES section (LAYER table)
+    lines.extend(pair(0, "SECTION"))
+    lines.extend(pair(2, "TABLES"))
+    lines.extend(pair(0, "TABLE"))
+    lines.extend(pair(2, "LAYER"))
+    lines.extend(pair(5, "2"))
+    lines.extend(pair(100, "AcDbSymbolTable"))
+    lines.extend(pair(70, len(layers)))
+    for layer_name, color, handle in layers:
+        lines.extend(pair(0, "LAYER"))
+        lines.extend(pair(5, handle))
+        lines.extend(pair(100, "AcDbSymbolTableRecord"))
+        lines.extend(pair(100, "AcDbLayerTableRecord"))
+        lines.extend(pair(2, layer_name))
+        lines.extend(pair(70, 0))
+        lines.extend(pair(62, color))
+        lines.extend(pair(6, "CONTINUOUS"))
+    lines.extend(pair(0, "ENDTAB"))
+    lines.extend(pair(0, "ENDSEC"))
+
+    # ENTITIES section
+    lines.extend(pair(0, "SECTION"))
+    lines.extend(pair(2, "ENTITIES"))
+    lines.extend(entities)
+    lines.extend(pair(0, "ENDSEC"))
+    lines.extend(pair(0, "EOF"))
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
 def export_panels_dxf_bytes(spec: PrinterSpec, part: str = "all_plates") -> bytes:
     """Generate a 2D CNC/Laser DXF R2010 (mm) drawing for a plate or nested kit."""
-    import ezdxf
-
     plates = _build_plates_for_part(spec, part)
+    try:
+        import ezdxf
+    except ImportError:
+        return _export_plates_dxf_bytes_pure_python(plates)
 
     doc = ezdxf.new("R2010")
     doc.units = ezdxf.units.MM
@@ -818,26 +974,7 @@ def export_panels_dxf_bytes(spec: PrinterSpec, part: str = "all_plates") -> byte
                 dxfattribs={"layer": "HOLES"},
             )
 
-        text_h = max(2.2, min(8.0, plate.width_mm * 0.022))
-        t_str = (
-            f"{plate.thickness_mm:.2f}"
-            if abs(plate.thickness_mm - round(plate.thickness_mm, 1)) > 1e-4
-            else f"{plate.thickness_mm:.1f}"
-        )
-        slot_suffix = f", {len(plate.hole_contours)} slots" if plate.hole_contours else ""
-        line1 = f"{plate.title} ({plate.width_mm:.1f} x {plate.height_mm:.1f} mm)"
-        line2 = (
-            f"{plate.material_label} | t={t_str} mm | "
-            f"{len(plate.holes)} holes{slot_suffix}"
-        )
-        if plate.width_mm < 100.0:
-            tx = ox
-            ty1 = oy + plate.height_mm + text_h * 2.2
-            ty2 = oy + plate.height_mm + text_h * 0.6
-        else:
-            tx = ox + 0.06 * plate.width_mm
-            ty1 = oy + 0.54 * plate.height_mm
-            ty2 = ty1 - text_h * 1.6
+        line1, line2, text_h, tx, ty1, ty2 = _plate_annotation_layout(plate, ox, oy)
 
         t1 = msp.add_text(line1, height=text_h, dxfattribs={"layer": "ANNOTATIONS"})
         t1.set_placement((tx, ty1))

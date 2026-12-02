@@ -747,12 +747,11 @@ def optimize_preset_topology(
     )
 
 
-def voxel_grid_to_trimesh(
+def _voxel_grid_to_surface_mesh(
     grid: np.ndarray,
     voxel_size_mm: VoxelSize,
-    smooth_iterations: int = 0,
-) -> trimesh.Trimesh:
-    """Convert a 3D boolean voxel grid into a watertight, outward-wound Trimesh without skimage."""
+) -> tuple[np.ndarray, np.ndarray]:
+    """Extract watertight, outward-wound (vertices, faces) from a 3D boolean voxel grid."""
     domain = np.asarray(grid, dtype=bool)
     if domain.ndim != 3:
         raise ValueError(f"Expected 3D boolean grid, got shape {domain.shape}")
@@ -790,6 +789,47 @@ def voxel_grid_to_trimesh(
 
     quads = inverse.reshape(-1, 4)
     faces = np.vstack([quads[:, [0, 1, 2]], quads[:, [0, 2, 3]]])
+    return vertices, faces
+
+
+def _taubin_smooth_numpy(
+    vertices: np.ndarray,
+    faces: np.ndarray,
+    iterations: int,
+    lamb: float = 0.5,
+    nu: float = -0.53,
+) -> np.ndarray:
+    """Volume-preserving Taubin Laplacian smoothing in pure NumPy/SciPy."""
+    verts = np.array(vertices, dtype=np.float64, copy=True)
+    n_verts = len(verts)
+    if iterations <= 0 or n_verts == 0 or len(faces) == 0:
+        return verts
+
+    edges = np.vstack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
+    edges = np.sort(edges, axis=1)
+    edges = np.unique(edges, axis=0)
+    rows = np.concatenate([edges[:, 0], edges[:, 1]])
+    cols = np.concatenate([edges[:, 1], edges[:, 0]])
+    deg = np.bincount(rows, minlength=n_verts).astype(np.float64)
+    weights = np.where(deg[rows] > 0.0, 1.0 / np.maximum(deg[rows], 1.0), 0.0)
+    avg_op = sparse.csr_matrix((weights, (rows, cols)), shape=(n_verts, n_verts))
+    has_nbr = deg > 0.0
+
+    for _ in range(int(iterations)):
+        for factor in (lamb, nu):
+            lap = avg_op @ verts - verts
+            lap[~has_nbr] = 0.0
+            verts = verts + factor * lap
+    return verts
+
+
+def voxel_grid_to_trimesh(
+    grid: np.ndarray,
+    voxel_size_mm: VoxelSize,
+    smooth_iterations: int = 0,
+) -> trimesh.Trimesh:
+    """Convert a 3D boolean voxel grid into a watertight, outward-wound Trimesh without skimage."""
+    vertices, faces = _voxel_grid_to_surface_mesh(grid, voxel_size_mm=voxel_size_mm)
 
     import trimesh
 
@@ -805,15 +845,29 @@ def topology_result_to_stl_bytes(
 ) -> bytes:
     """Serialize an optimized topology voxel grid into binary STL bytes."""
     vox_size: VoxelSize = result.voxel_dims_mm if result.voxel_dims_mm is not None else result.voxel_size_mm
-    mesh = voxel_grid_to_trimesh(
-        result.optimized_grid,
-        voxel_size_mm=vox_size,
-        smooth_iterations=smooth_iterations,
-    )
-    exported = mesh.export(file_type="stl")
-    if isinstance(exported, str):
-        return exported.encode("utf-8")
-    return bytes(exported)
+    try:
+        mesh = voxel_grid_to_trimesh(
+            result.optimized_grid,
+            voxel_size_mm=vox_size,
+            smooth_iterations=smooth_iterations,
+        )
+        exported = mesh.export(file_type="stl")
+        if isinstance(exported, str):
+            return exported.encode("utf-8")
+        return bytes(exported)
+    except ImportError:
+        vertices, faces = _voxel_grid_to_surface_mesh(
+            result.optimized_grid,
+            voxel_size_mm=vox_size,
+        )
+        if smooth_iterations > 0:
+            vertices = _taubin_smooth_numpy(vertices, faces, iterations=int(smooth_iterations))
+        from printsim.geometry.cad_io import _triangles_to_binary_stl_bytes
+
+        return _triangles_to_binary_stl_bytes(
+            vertices[faces],
+            header_text="PrintSim topology binary STL",
+        )
 
 
 def export_topology_stl(

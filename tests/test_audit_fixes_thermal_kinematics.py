@@ -362,16 +362,19 @@ def test_m1_corexy_diagonal_45deg_torque_and_rotor_inertia() -> None:
     alpha_axis = a_m_s2 / r_p
 
     # B-06 upgrade: required_torque_x_nm / _y_nm report true per-axis (pure X / pure Y) motor demand:
-    # 2WD pure-axis: F_mot = 0.5 * (m_axis * a + f_fric) + (J_rot / r_p) * (a / r_p)
-    expected_tx_2wd = 0.5 * (asm_2wd.x_moving_mass_kg * a_m_s2 + 2.5) * r_p + j_rot * alpha_axis
-    expected_ty_2wd = 0.5 * (asm_2wd.y_moving_mass_kg * a_m_s2 + 2.5) * r_p + j_rot * alpha_axis
+    # 2WD pure-axis: F_mot = 0.5 * (m_axis * a + f_axis_fric) + (J_rot / r_p) * (a / r_p)
+    drag_mult = max(float(spec_2wd.gantry.belt.rolling_drag_mult), 0.5)
+    fx_2wd = 0.60 * 2.5 * drag_mult + kin_2wd.rail_friction_x_n
+    fy_2wd = 0.60 * 2.5 * drag_mult + kin_2wd.rail_friction_y_n
+    expected_tx_2wd = 0.5 * (asm_2wd.x_moving_mass_kg * a_m_s2 + fx_2wd) * r_p + j_rot * alpha_axis
+    expected_ty_2wd = 0.5 * (asm_2wd.y_moving_mass_kg * a_m_s2 + fy_2wd) * r_p + j_rot * alpha_axis
     assert kin_2wd.required_torque_x_nm == pytest.approx(expected_tx_2wd, rel=1e-6)
     assert kin_2wd.required_torque_y_nm == pytest.approx(expected_ty_2wd, rel=1e-6)
 
-    # Worst-direction torque governs torque_safety_margin: T_worst = 0.5 * hypot(M_x*a + f, M_y*a + f) * r_p
+    # Worst-direction torque governs torque_safety_margin: T_worst = 0.5 * hypot(M_x*a + fx, M_y*a + fy) * r_p
     mx_2wd = asm_2wd.x_moving_mass_kg + 2.0 * j_rot / (r_p**2)
     my_2wd = asm_2wd.y_moving_mass_kg + 2.0 * j_rot / (r_p**2)
-    t_worst_2wd = 0.5 * math.hypot(mx_2wd * a_m_s2 + 2.5, my_2wd * a_m_s2 + 2.5) * r_p
+    t_worst_2wd = 0.5 * math.hypot(mx_2wd * a_m_s2 + fx_2wd, my_2wd * a_m_s2 + fy_2wd) * r_p
     assert kin_2wd.torque_safety_margin == pytest.approx(
         kin_2wd.available_torque_at_vmax_nm / t_worst_2wd, rel=1e-4
     )
@@ -380,7 +383,8 @@ def test_m1_corexy_diagonal_45deg_torque_and_rotor_inertia() -> None:
     spec_awd.gantry.drive_mode = "awd"
     asm_awd = build_assembly(spec_awd)
     kin_awd = analyze_kinematics(asm_awd)
-    expected_ty_awd = 0.25 * (asm_awd.y_moving_mass_kg * a_m_s2 + 3.6) * r_p + j_rot * alpha_axis
+    fy_awd = 0.60 * 3.6 * drag_mult + kin_awd.rail_friction_y_n
+    expected_ty_awd = 0.25 * (asm_awd.y_moving_mass_kg * a_m_s2 + fy_awd) * r_p + j_rot * alpha_axis
     assert kin_awd.required_torque_y_nm == pytest.approx(expected_ty_awd, rel=1e-6)
 
 

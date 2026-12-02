@@ -941,76 +941,97 @@ def solve_toolhead_accessories_fea(
     pb_mounts = resolve_probe_and_board_mounts(spec)
     probe_info = pb_mounts["probe"]
     board_info = pb_mounts["board_mount"]
+    ext_info = pb_mounts.get("extruder") or {}
+    simple_conduits = getattr(th, "conduit_sim_mode", "simple") == "simple"
 
     # 1. CPAP Hose 3D Routing & FEA
-    cpap_routing = compute_cpap_hose_routing(spec, th_world_mm)
-    if cpap_routing.get("active"):
-        cpap_fea = solve_flexible_conduit_fea(
-            cpap_routing["path_points_mm"],
-            outer_diameter_mm=float(cpap_routing["outer_diameter_mm"]),
-            ei_nm2=float(cpap_routing["hose_ei_nm2"]),
-            linear_mass_kg_m=float(cpap_routing["linear_mass_kg_m"]),
-            accel_m_s2=accel_m_s2,
-            strain_relief_stiffness_n_per_mm=float(cpap_routing.get("collar_stiffness_n_per_mm", 38.0)),
-            damping_ratio=0.11,
-            yield_stress_mpa=14.0,  # Silicone/EVA corrugated hose wall fatigue limit
-            base_disp_x_m=base_u_x,
-            base_disp_y_m=base_u_y,
-            global_mode_freqs_hz=g_freqs,
-            global_mode_base_vecs=g_base_u,
-            n_nodes=25,
-            is_corrugated=True,
-        )
+    if simple_conduits:
+        cpap_routing: dict[str, Any] = {"active": False, "sim_mode": "simple"}
+        cpap_fea: dict[str, Any] = {"active": False, "sim_mode": "simple"}
     else:
-        cpap_fea = {"active": False}
+        cpap_routing = compute_cpap_hose_routing(spec, th_world_mm)
+        if cpap_routing.get("active"):
+            cpap_susp = cpap_routing.get("suspension")
+            cpap_zeta = 0.11 + (0.04 if (cpap_susp and cpap_susp.get("active")) else 0.0)
+            cpap_fea = solve_flexible_conduit_fea(
+                cpap_routing["path_points_mm"],
+                outer_diameter_mm=float(cpap_routing["outer_diameter_mm"]),
+                ei_nm2=float(cpap_routing["hose_ei_nm2"]),
+                linear_mass_kg_m=float(cpap_routing["linear_mass_kg_m"]),
+                accel_m_s2=accel_m_s2,
+                strain_relief_stiffness_n_per_mm=float(cpap_routing.get("collar_stiffness_n_per_mm", 38.0)),
+                damping_ratio=cpap_zeta,
+                yield_stress_mpa=14.0,  # Silicone/EVA corrugated hose wall fatigue limit
+                base_disp_x_m=base_u_x,
+                base_disp_y_m=base_u_y,
+                global_mode_freqs_hz=g_freqs,
+                global_mode_base_vecs=g_base_u,
+                suspension=cpap_susp,
+                n_nodes=25,
+                is_corrugated=True,
+            )
+        else:
+            cpap_fea = {"active": False}
 
     # 2. Umbilical Harness 3D Routing & FEA
-    umb_routing = compute_umbilical_routing(
-        spec,
-        th_world_mm,
-        toolhead_exit_rel_mm=(
+    if simple_conduits:
+        umb_fea: dict[str, Any] = {"active": False, "sim_mode": "simple"}
+    else:
+        umb_exit_rel = (
             tuple(board_info["umbilical_exit_offset_mm"])
             if board_info.get("active") and board_info.get("umbilical_exit_offset_mm")
-            else None
-        ),
-        strain_relief_rel_mm=(
-            tuple(board_info["strain_relief_offset_mm"])
-            if board_info.get("active") and board_info.get("strain_relief_offset_mm")
-            else None
-        ),
-        cpap_routing=cpap_routing if cpap_routing.get("active") else None,
-    )
-    if umb_routing.get("active"):
-        u_cat = UMBILICAL_TYPE_CATALOG.get(str(th.umbilical_type), UMBILICAL_TYPE_CATALOG["standard"])
-        umb_susp = umb_routing.get("suspension")
-        umb_zeta = 0.14 + (0.04 if (umb_susp and umb_susp.get("active")) else 0.0)
-        umb_fea = solve_flexible_conduit_fea(
-            umb_routing["path_points_mm"],
-            outer_diameter_mm=float(umb_routing["outer_diameter_mm"]),
-            ei_nm2=float(umb_routing["sheath_ei_nm2"]),
-            linear_mass_kg_m=float(u_cat.get("linear_mass_kg_m", 0.055)),
-            accel_m_s2=accel_m_s2,
-            strain_relief_stiffness_n_per_mm=float(umb_routing.get("strain_relief_stiffness_n_per_mm", 22.0)),
-            damping_ratio=umb_zeta,
-            yield_stress_mpa=22.0,  # Silicone/PTFE conductor insulation bend fatigue limit
-            base_disp_x_m=base_u_x,
-            base_disp_y_m=base_u_y,
-            global_mode_freqs_hz=g_freqs,
-            global_mode_base_vecs=g_base_u,
-            suspension=umb_susp,
-            n_nodes=25,
-            is_corrugated=str(th.umbilical_type) in ("cpap_15mm", "cpap_18mm"),
-            is_drag_chain=str(th.umbilical_type) == "cable_chain",
+            else (
+                tuple(ext_info["umbilical_tie_offset_mm"])
+                if ext_info.get("active") and ext_info.get("umbilical_tie_offset_mm")
+                else None
+            )
         )
-    else:
-        umb_fea = {"active": False}
+        umb_routing = compute_umbilical_routing(
+            spec,
+            th_world_mm,
+            toolhead_exit_rel_mm=umb_exit_rel,
+            strain_relief_rel_mm=(
+                tuple(board_info["strain_relief_offset_mm"])
+                if board_info.get("active") and board_info.get("strain_relief_offset_mm")
+                else None
+            ),
+            cpap_routing=cpap_routing if cpap_routing.get("active") else None,
+        )
+        if umb_routing.get("active"):
+            u_cat = UMBILICAL_TYPE_CATALOG.get(str(th.umbilical_type), UMBILICAL_TYPE_CATALOG["standard"])
+            umb_susp = umb_routing.get("suspension")
+            umb_zeta = 0.14 + (0.04 if (umb_susp and umb_susp.get("active")) else 0.0)
+            umb_fea = solve_flexible_conduit_fea(
+                umb_routing["path_points_mm"],
+                outer_diameter_mm=float(umb_routing["outer_diameter_mm"]),
+                ei_nm2=float(umb_routing["sheath_ei_nm2"]),
+                linear_mass_kg_m=float(u_cat.get("linear_mass_kg_m", 0.055)),
+                accel_m_s2=accel_m_s2,
+                strain_relief_stiffness_n_per_mm=float(umb_routing.get("strain_relief_stiffness_n_per_mm", 22.0)),
+                damping_ratio=umb_zeta,
+                yield_stress_mpa=22.0,  # Silicone/PTFE conductor insulation bend fatigue limit
+                base_disp_x_m=base_u_x,
+                base_disp_y_m=base_u_y,
+                global_mode_freqs_hz=g_freqs,
+                global_mode_base_vecs=g_base_u,
+                suspension=umb_susp,
+                n_nodes=25,
+                is_corrugated=str(th.umbilical_type) in ("cpap_15mm", "cpap_18mm"),
+                is_drag_chain=str(th.umbilical_type) == "cable_chain",
+            )
+        else:
+            umb_fea = {"active": False}
 
     # 3. Toolhead Board + Printed/Metal Multi-Standoff 3D FEA (includes umbilical pull force!)
     board = th.toolhead_board
     if board_info.get("active") or board.is_active:
         is_metal_st = str(board_info.get("standoff_material", "printed")) == "metal" or board.mount_style == "rigid_cnc"
         loose_sev = float(getattr(spec.issues, "loose_toolhead_board", 0.0) or 0.0)
-        umb_pull_n = float(umb_fea.get("toolhead_reaction_force_n", 0.0)) if umb_fea.get("active") else 0.0
+        umb_pull_n = (
+            float(umb_fea.get("toolhead_reaction_force_n", 0.0))
+            if umb_fea.get("active")
+            else (0.5 * float(th.effective_umbilical_mass_g) * 1e-3 * accel_m_s2 if simple_conduits else 0.0)
+        )
         poly_e_pa = float(body_mat.effective_modulus_pa(t_chamber)) if body_mat.is_printed_polymer else 2.2e9
 
         board_fea = solve_board_standoff_fea(
@@ -1072,4 +1093,191 @@ def solve_toolhead_accessories_fea(
         "eddy_probe": probe_fea,
         "umbilical": umb_fea,
         "cpap_hose": cpap_fea,
+    }
+
+
+def recompute_conduits_fast(
+    spec: Any,
+    *,
+    toolhead_rel_pos: tuple[float, float, float] = (0.5, 0.5, 0.5),
+    toolhead_world_mm: tuple[float, float, float] | list[float] | None = None,
+    base_disp_x_um: tuple[float, float, float] | list[float] | None = None,
+    base_disp_y_um: tuple[float, float, float] | list[float] | None = None,
+    base_rot_x_rad: tuple[float, float, float] | list[float] | None = None,
+    base_rot_y_rad: tuple[float, float, float] | list[float] | None = None,
+    global_mode_freqs_hz: list[float] | None = None,
+    global_mode_base_vecs: list[list[float]] | None = None,
+) -> dict[str, Any]:
+    """Fast (~5 ms) recomputation of umbilical + CPAP routing and 25-node conduit FEA.
+
+    Used by Studio interactive edits on pure conduit routing parameters (slack, entry wall,
+    entry/suspension XYZ offsets, CPAP support) without re-running the full global FEA/modal
+    pipeline, and as an instant optimistic geometry preview while full simulation runs.
+    """
+    from printsim.fea.components import compute_cpap_hose_routing, compute_umbilical_routing
+    from printsim.geometry._builder_toolhead import resolve_probe_and_board_mounts
+    from printsim.schema.printer import UMBILICAL_TYPE_CATALOG
+    from printsim.thermal.chamber import cpap_hose_moving_mass_g
+
+    if getattr(spec.toolhead, "conduit_sim_mode", "simple") == "simple":
+        hose_id = float(spec.toolhead.cpap_hose_id_mm or 15.0)
+        cpap_blower = str(spec.toolhead.cpap_blower_id or "none")
+        return {
+            "umbilical": {
+                "active": False,
+                "sim_mode": "simple",
+                "type": str(spec.toolhead.umbilical_type),
+                "support": "none",
+                "effective_mass_g": round(float(spec.toolhead.effective_umbilical_mass_g), 1),
+                "path_points_mm": [],
+                "arc_length_mm": 0.0,
+                "contact_warnings": [],
+                "rubbing": spec.effective_umbilical_rubbing,
+            },
+            "cpap_hose": {
+                "active": False,
+                "sim_mode": "simple",
+                "blower_id": cpap_blower,
+                "hose_id_mm": hose_id if cpap_blower != "none" else 0.0,
+                "effective_mass_g": round(float(cpap_hose_moving_mass_g(hose_id)), 1)
+                if cpap_blower != "none"
+                else 0.0,
+                "path_points_mm": [],
+                "arc_length_mm": 0.0,
+                "contact_warnings": [],
+            },
+            "umbilical_fea": {"active": False, "sim_mode": "simple"},
+            "cpap_hose_fea": {"active": False, "sim_mode": "simple"},
+            "yaml_text": spec.to_yaml(),
+        }
+
+    if toolhead_world_mm is not None and len(toolhead_world_mm) == 3:
+        th_world_mm = np.asarray(toolhead_world_mm, dtype=np.float64)
+    else:
+        from printsim.geometry.builder import build_assembly
+
+        assembly = build_assembly(spec, toolhead_rel_pos=toolhead_rel_pos)
+        nmap = assembly.node_map
+        th_node = nmap.get(assembly.toolhead_node_id)
+        if th_node is not None:
+            th_world_mm = th_node.position_m * 1e3
+        else:
+            th_world_mm = np.array(
+                [
+                    0.5 * float(spec.frame.width_mm),
+                    0.5 * float(spec.frame.depth_mm),
+                    0.75 * float(spec.frame.height_mm),
+                ],
+                dtype=np.float64,
+            )
+
+    base_u_x = np.zeros(6, dtype=np.float64)
+    base_u_y = np.zeros(6, dtype=np.float64)
+    if base_disp_x_um is not None and len(base_disp_x_um) >= 3:
+        base_u_x[:3] = np.asarray(base_disp_x_um[:3], dtype=np.float64) * 1e-6
+    if base_rot_x_rad is not None and len(base_rot_x_rad) >= 3:
+        base_u_x[3:6] = np.asarray(base_rot_x_rad[:3], dtype=np.float64)
+    if base_disp_y_um is not None and len(base_disp_y_um) >= 3:
+        base_u_y[:3] = np.asarray(base_disp_y_um[:3], dtype=np.float64) * 1e-6
+    if base_rot_y_rad is not None and len(base_rot_y_rad) >= 3:
+        base_u_y[3:6] = np.asarray(base_rot_y_rad[:3], dtype=np.float64)
+
+    g_freqs: list[float] | None = None
+    g_base_u: list[np.ndarray] | None = None
+    if global_mode_freqs_hz and global_mode_base_vecs:
+        n_m = min(len(global_mode_freqs_hz), len(global_mode_base_vecs))
+        g_freqs = [float(global_mode_freqs_hz[i]) for i in range(n_m)]
+        g_base_u = []
+        for i in range(n_m):
+            row = global_mode_base_vecs[i]
+            u6 = np.zeros(6, dtype=np.float64)
+            n_copy = min(6, len(row))
+            if n_copy > 0:
+                u6[:n_copy] = np.asarray(row[:n_copy], dtype=np.float64)
+            g_base_u.append(u6)
+
+    th = spec.toolhead
+    accel_m_s2 = max(float(spec.kinematics.max_accel_mm_s2) * 1e-3, 1.0)
+    pb_mounts = resolve_probe_and_board_mounts(spec)
+    board_info = pb_mounts["board_mount"]
+    ext_info = pb_mounts.get("extruder") or {}
+
+    cpap_routing = compute_cpap_hose_routing(spec, th_world_mm)
+    if cpap_routing.get("active"):
+        cpap_susp = cpap_routing.get("suspension")
+        cpap_zeta = 0.11 + (0.04 if (cpap_susp and cpap_susp.get("active")) else 0.0)
+        cpap_fea = solve_flexible_conduit_fea(
+            cpap_routing["path_points_mm"],
+            outer_diameter_mm=float(cpap_routing["outer_diameter_mm"]),
+            ei_nm2=float(cpap_routing["hose_ei_nm2"]),
+            linear_mass_kg_m=float(cpap_routing["linear_mass_kg_m"]),
+            accel_m_s2=accel_m_s2,
+            strain_relief_stiffness_n_per_mm=float(cpap_routing.get("collar_stiffness_n_per_mm", 38.0)),
+            damping_ratio=cpap_zeta,
+            yield_stress_mpa=14.0,
+            base_disp_x_m=base_u_x,
+            base_disp_y_m=base_u_y,
+            global_mode_freqs_hz=g_freqs,
+            global_mode_base_vecs=g_base_u,
+            suspension=cpap_susp,
+            n_nodes=25,
+            is_corrugated=True,
+        )
+    else:
+        cpap_fea = {"active": False}
+
+    umb_exit_rel = (
+        tuple(board_info["umbilical_exit_offset_mm"])
+        if board_info.get("active") and board_info.get("umbilical_exit_offset_mm")
+        else (
+            tuple(ext_info["umbilical_tie_offset_mm"])
+            if ext_info.get("active") and ext_info.get("umbilical_tie_offset_mm")
+            else None
+        )
+    )
+    umb_routing = compute_umbilical_routing(
+        spec,
+        th_world_mm,
+        toolhead_exit_rel_mm=umb_exit_rel,
+        strain_relief_rel_mm=(
+            tuple(board_info["strain_relief_offset_mm"])
+            if board_info.get("active") and board_info.get("strain_relief_offset_mm")
+            else None
+        ),
+        cpap_routing=cpap_routing if cpap_routing.get("active") else None,
+    )
+    if umb_routing.get("active"):
+        u_cat = UMBILICAL_TYPE_CATALOG.get(str(th.umbilical_type), UMBILICAL_TYPE_CATALOG["standard"])
+        umb_susp = umb_routing.get("suspension")
+        umb_zeta = 0.14 + (0.04 if (umb_susp and umb_susp.get("active")) else 0.0)
+        umb_fea = solve_flexible_conduit_fea(
+            umb_routing["path_points_mm"],
+            outer_diameter_mm=float(umb_routing["outer_diameter_mm"]),
+            ei_nm2=float(umb_routing["sheath_ei_nm2"]),
+            linear_mass_kg_m=float(u_cat.get("linear_mass_kg_m", 0.055)),
+            accel_m_s2=accel_m_s2,
+            strain_relief_stiffness_n_per_mm=float(umb_routing.get("strain_relief_stiffness_n_per_mm", 22.0)),
+            damping_ratio=umb_zeta,
+            yield_stress_mpa=22.0,
+            base_disp_x_m=base_u_x,
+            base_disp_y_m=base_u_y,
+            global_mode_freqs_hz=g_freqs,
+            global_mode_base_vecs=g_base_u,
+            suspension=umb_susp,
+            n_nodes=25,
+            is_corrugated=str(th.umbilical_type) in ("cpap_15mm", "cpap_18mm"),
+            is_drag_chain=str(th.umbilical_type) == "cable_chain",
+        )
+    else:
+        umb_fea = {"active": False}
+
+    return {
+        "umbilical": {
+            **umb_routing,
+            "rubbing": spec.effective_umbilical_rubbing,
+        },
+        "cpap_hose": cpap_routing,
+        "umbilical_fea": umb_fea,
+        "cpap_hose_fea": cpap_fea,
+        "yaml_text": spec.to_yaml(),
     }

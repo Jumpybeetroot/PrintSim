@@ -418,7 +418,7 @@ def _attach_cad_corner_braces(
         or f"/api/assets/hardware/frame_braces/{asset_id}/visual.glb"
     )
 
-    if spec.architecture == "corexy":
+    if spec.architecture in ("corexy", "box_cartesian"):
         w = float(np.linalg.norm(nmap["t_fr"].position_m - nmap["t_fl"].position_m))
         d = float(np.linalg.norm(nmap["t_rl"].position_m - nmap["t_fl"].position_m))
         h = float(np.linalg.norm(nmap["t_fl"].position_m - nmap["b_fl"].position_m))
@@ -577,7 +577,7 @@ def _add_bolted_flat_bar_braces(
     total_mass_kg = 0.0
     n_bars = 0
 
-    if spec.architecture == "corexy":
+    if spec.architecture in ("corexy", "box_cartesian"):
         side_top_prefix = "col_g_" if spec.is_flying_gantry else ("g_" if "g_fl" in nmap else "t_")
 
         if mode in ("rear_flat_bar_x", "rear_and_side_flat_bars", "gussets_and_flat_bars"):

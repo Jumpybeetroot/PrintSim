@@ -601,7 +601,7 @@ def recommend_from_psd(
 
 @dataclass(frozen=True)
 class UsableAccelSettings:
-    """Inputs of the usable-acceleration figures, resolved from ``spec.kinematics``."""
+    """Inputs of the usable-acceleration figures, resolved from ``spec.kinematics`` and gantry/toolhead sensors."""
 
     belt_freq_map: bool = False
     map_residual_spread: float = BELT_FREQ_MAP_RESIDUAL_SPREAD_PCT / 100.0
@@ -612,14 +612,48 @@ class UsableAccelSettings:
     drive_type: str = "open_loop_stepper"
     ff_source: str = "internal"
     architecture: str = "corexy"
+    smart_idler_encoder: bool = False
+    load_cell_tensioner: bool = False
+    linear_axis_encoders: bool = False
+    tmd_mass_g: float = 0.0
+    tmd_target: str = "belt_mode"
 
     @classmethod
     def from_spec(cls, spec: PrinterSpec) -> UsableAccelSettings:
+        from printsim.fea.kalico_features import (
+            LINEAR_ENCODER_CARTESIAN_FOC_MAP_RESIDUAL_CAP_PCT,
+            LINEAR_ENCODER_COREXY_MAP_RESIDUAL_CAP_PCT,
+            LOAD_CELL_TENSIONER_MAP_RESIDUAL_CAP_PCT,
+            SMART_IDLER_MAP_RESIDUAL_CAP_PCT,
+        )
+
         kin = spec.kinematics
+        g = spec.gantry
+        th = spec.toolhead
         window = kin.smoother_window_belt_periods
+        res_pct = float(kin.belt_freq_map_residual_spread_pct)
+        smart_idler = bool(getattr(g, "smart_idler_encoder", False))
+        load_cell = bool(getattr(g, "load_cell_tensioner", False))
+        linear_enc = bool(getattr(g, "linear_axis_encoders", False))
+        is_foc = str(kin.drive_type) in ("foc_servo", "closed_loop_stepper")
+        is_decoupled = str(spec.architecture) in ("box_cartesian", "cartesian_bedslinger")
+
+        if bool(kin.belt_freq_map):
+            if load_cell:
+                res_pct = min(res_pct, LOAD_CELL_TENSIONER_MAP_RESIDUAL_CAP_PCT)
+            if smart_idler:
+                res_pct = min(res_pct, SMART_IDLER_MAP_RESIDUAL_CAP_PCT)
+            if linear_enc:
+                lin_cap = (
+                    LINEAR_ENCODER_CARTESIAN_FOC_MAP_RESIDUAL_CAP_PCT
+                    if (is_decoupled and is_foc)
+                    else LINEAR_ENCODER_COREXY_MAP_RESIDUAL_CAP_PCT
+                )
+                res_pct = min(res_pct, lin_cap)
+
         return cls(
             belt_freq_map=bool(kin.belt_freq_map),
-            map_residual_spread=float(kin.belt_freq_map_residual_spread_pct) / 100.0,
+            map_residual_spread=res_pct / 100.0,
             bed_spread_source=str(kin.belt_freq_bed_spread),
             bed_spread=float(kin.belt_freq_bed_spread_pct) / 100.0,
             window=None if window == "auto" else float(window),
@@ -627,6 +661,11 @@ class UsableAccelSettings:
             drive_type=str(kin.drive_type),
             ff_source=str(kin.foc_ff_source),
             architecture=str(spec.architecture),
+            smart_idler_encoder=smart_idler,
+            load_cell_tensioner=load_cell,
+            linear_axis_encoders=linear_enc,
+            tmd_mass_g=max(0.0, float(getattr(th, "tmd_mass_g", 0.0) or 0.0)),
+            tmd_target=str(getattr(th, "tmd_target", "belt_mode")),
         )
 
     @property
@@ -638,7 +677,7 @@ class UsableAccelSettings:
         """Whether the drive follows a stretch-compensating motor command (README_AWD.md, feedforward)."""
         if not self.is_foc:
             return True
-        return self.ff_source == "host_table" and self.architecture in ("corexy", "cartesian_bedslinger")
+        return self.ff_source == "host_table" and self.architecture in ("corexy", "box_cartesian", "cartesian_bedslinger")
 
 
 def workspace_spread(workspace_frf: WorkspaceFRFMap | None, axis: str) -> float | None:
@@ -692,7 +731,7 @@ def large_deflection_shift(
     if assembly is None or rec is None:
         return None
     spec = assembly.spec
-    if spec.architecture not in ("corexy", "cartesian_bedslinger"):
+    if spec.architecture not in ("corexy", "box_cartesian", "cartesian_bedslinger"):
         return None
     from printsim.fea.components import belt_operating_pretension_n, operating_belt
     from printsim.kinematics.solvers import compute_drive_stiffness_details_n_per_m
@@ -772,7 +811,7 @@ def belt_heat_check(
     at low tension, and whether a map taken cold stays within its residual error when hot. The drive
     stiffness model does not soften the belt teeth with temperature, so only tension moves it.
     """
-    if assembly is None or rec is None or spec.architecture not in ("corexy", "cartesian_bedslinger"):
+    if assembly is None or rec is None or spec.architecture not in ("corexy", "box_cartesian", "cartesian_bedslinger"):
         return None
     from printsim.fea.components import belt_thermal_tension_delta_n
     from printsim.kinematics.solvers import compute_drive_stiffness_details_n_per_m
@@ -1128,7 +1167,12 @@ def axis_usable_accel(
             mapped = stretch_comp_recommendation(plant, zeta, anchor_kernel, stock, mapped_spread=error, **common)
             mapped_s = _summary(mapped, settings.window)
             shift = large_deflection_shift(assembly, axis, rec, stock * mapped_s["gain"], k_cache)
-            new_error = min(settings.map_residual_spread + (abs(shift["shift"]) if shift else 0.0), bed_spread)
+            shift_mag = abs(shift["shift"]) if shift else 0.0
+            if settings.smart_idler_encoder:
+                from printsim.fea.kalico_features import SMART_IDLER_LARGE_DEFLECTION_SCALE
+
+                shift_mag *= SMART_IDLER_LARGE_DEFLECTION_SCALE
+            new_error = min(settings.map_residual_spread + shift_mag, bed_spread)
             if abs(new_error - error) < 2e-4:
                 break
             error = new_error
@@ -1144,6 +1188,27 @@ def axis_usable_accel(
     second = second_mode or {"passes": True, "failing_positions": [], "worst_mode": None, "by_position": {}}
 
     fd_second = fine_detail_second_mode(nozzle_second)
+    tmd_second_mode_attenuation = 1.0
+    if (
+        fd_second
+        and settings.tmd_mass_g > 0.0
+        and settings.tmd_target == "second_mode"
+        and assembly is not None
+    ):
+        from printsim.fea.kalico_features import tmd_den_hartog_delta_zeta
+
+        host_kg = (
+            float(assembly.x_moving_mass_kg)
+            if axis.upper() == "X"
+            else float(assembly.y_moving_mass_kg)
+        )
+        dz_tmd = tmd_den_hartog_delta_zeta(settings.tmd_mass_g, host_kg)
+        z2 = max(0.015, float(fd_second.get("damping_ratio", 0.03) or 0.03))
+        tmd_second_mode_attenuation = 1.0 / (1.0 + dz_tmd / z2)
+        fd_second = dict(fd_second)
+        fd_second["raw_share"] = float(fd_second["share"])
+        fd_second["share"] = round(float(fd_second["share"]) * tmd_second_mode_attenuation, 4)
+        fd_second["tmd_attenuation"] = round(tmd_second_mode_attenuation, 3)
     share = float(fd_second["share"]) if fd_second else 0.0
     share_ratio = float(fd_second["freq_ratio"]) if fd_second else TABLE_SECOND_RATIO_DEFAULT
 
@@ -1237,6 +1302,82 @@ def axis_usable_accel(
                 ),
             }
         )
+    if settings.smart_idler_encoder:
+        is_awd_foc_telem = (
+            assembly is not None
+            and getattr(assembly.spec.gantry, "drive_mode", None) == "awd"
+            and settings.is_foc
+        )
+        flags.append(
+            {
+                "id": "smart_idler_encoder",
+                "text": (
+                    (
+                        "AWD Differential Encoder Telemetry active (software only, $0 extra hardware): "
+                        "uses opposite-corner AWD FOC motor encoders to tighten belt-frequency map residual "
+                        "to <=1.5% and halve nonlinear large-deflection map error."
+                    )
+                    if is_awd_foc_telem
+                    else (
+                        "Smart Idler magnetic encoder pod active: live opposite-end belt-stretch telemetry "
+                        "tightens belt-frequency map residual to <=1.5% and halves nonlinear large-deflection map error."
+                    )
+                ),
+            }
+        )
+    if settings.load_cell_tensioner:
+        flags.append(
+            {
+                "id": "load_cell_tensioner",
+                "text": (
+                    "Load-Cell belt tensioner active: equalizes A/B tension to <=1.0% (preventing split double-peaks) "
+                    "and compensates thermal/creep tension drift (map residual <=2.0%)."
+                ),
+            }
+        )
+    if settings.linear_axis_encoders:
+        if settings.architecture in ("box_cartesian", "cartesian_bedslinger") and settings.is_foc:
+            flags.append(
+                {
+                    "id": "linear_axis_encoders",
+                    "text": (
+                        "1-5 um Linear Axis Encoders active (decoupled Cartesian FOC dual-loop): tightens map residual "
+                        "to <=1.2% and removes belt pitch/eccentricity error (+20 g readhead mass per axis)."
+                    ),
+                }
+            )
+        else:
+            flags.append(
+                {
+                    "id": "linear_axis_encoders",
+                    "text": (
+                        "1-5 um Linear Axis Encoders active (CoreXY / open-loop calibration mode): tightens map residual "
+                        "to <=2.0% (+20 g readhead mass per axis); real-time CoreXY dual-loop servoing requires a custom kHz MIMO loop."
+                    ),
+                }
+            )
+    if settings.tmd_mass_g > 0.0:
+        if settings.tmd_target == "second_mode" and tmd_second_mode_attenuation < 0.99:
+            flags.append(
+                {
+                    "id": "tmd_second_mode",
+                    "text": (
+                        f"Bolt-on {settings.tmd_mass_g:.0f} g Den Hartog TMD tuned to 2nd mode: attenuates 2nd-mode nozzle "
+                        f"share by {100.0 * (1.0 - tmd_second_mode_attenuation):.0f}% (includes +{settings.tmd_mass_g:.0f} g moving mass)."
+                    ),
+                }
+            )
+        elif settings.tmd_target == "belt_mode":
+            flags.append(
+                {
+                    "id": "tmd_belt_mode",
+                    "text": (
+                        f"Bolt-on {settings.tmd_mass_g:.0f} g Den Hartog TMD tuned to primary belt mode: increases "
+                        f"effective belt damping (includes +{settings.tmd_mass_g:.0f} g moving mass)."
+                    ),
+                }
+            )
+
     if settings.drive_follows_command:
         if settings.is_foc:
             flags.append(
@@ -1271,7 +1412,7 @@ def axis_usable_accel(
 
     stock_r = round(stock, 0)
     map_pct = round(100.0 * settings.map_residual_spread, 1)
-    can_drive_follow = (not settings.is_foc) or settings.architecture in ("corexy", "cartesian_bedslinger")
+    can_drive_follow = (not settings.is_foc) or settings.architecture in ("corexy", "box_cartesian", "cartesian_bedslinger")
 
     def _rung(
         rung_id: str,
@@ -1682,6 +1823,11 @@ def compute_kalico_usable_accel(
             "smoother_max_motor_accel_factor": settings.max_motor_accel_factor,
             "drive_type": settings.drive_type,
             "foc_ff_source": settings.ff_source,
+            "smart_idler_encoder": settings.smart_idler_encoder,
+            "load_cell_tensioner": settings.load_cell_tensioner,
+            "linear_axis_encoders": settings.linear_axis_encoders,
+            "tmd_mass_g": settings.tmd_mass_g,
+            "tmd_target": settings.tmd_target,
         },
         "drive_follows_command": settings.drive_follows_command,
         "whole_chain_gain_share": WHOLE_CHAIN_GAIN_SHARE,

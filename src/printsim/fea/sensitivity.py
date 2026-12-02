@@ -376,7 +376,7 @@ def _stiffen_hint(group_id: str, role: str, spec: PrinterSpec | None = None) -> 
     if group_id == "y_rail_carriages":
         return (
             f"Main limit: Y-axis linear-rail carriage Hertzian contact & roll compliance "
-            f"('{spec.gantry.y_rail_profile}', preload '{spec.gantry.rail_preload}')."
+            f"('{spec.gantry.y_rail_profile}', preload '{spec.gantry.effective_y_rail_preload}')."
         )
 
     if group_id == "gantry_brackets":

@@ -1,8 +1,9 @@
 """Zero-FastAPI request dispatcher for in-browser Pyodide WASM and static Pages pre-baking.
 
 Mirrors the JSON/binary contracts of ``printsim.api.server`` using only pure-Python
-core dependencies (``numpy``, ``scipy``, ``pydantic``, ``pyyaml``), with lazy on-demand
-imports for ``trimesh`` (STL export/import) and ``ezdxf`` (2D DXF export).
+core dependencies (``numpy``, ``scipy``, ``pydantic``, ``pyyaml``). STL export/voxelization
+and 2D DXF export work offline with zero extra wheels; ``trimesh`` is only needed on demand
+for non-STL mesh uploads (``.obj`` / ``.3mf``).
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ import base64
 import json
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import yaml
 
@@ -89,6 +90,7 @@ from printsim.schema import (
     TOP_BRACE_CATALOG,
     UMBILICAL_RUBBING_CATALOG,
     CONDUIT_ENTRY_WALL_CATALOG,
+    CPAP_SUPPORT_CATALOG,
     UMBILICAL_SUPPORT_CATALOG,
     UMBILICAL_TYPE_CATALOG,
     MACHINE_ISSUE_DEFINITIONS,
@@ -109,6 +111,34 @@ _BRACKET_TYPE_TO_CMS: dict[str, str] = {
     "xy_joint": "toolhead_carriage",
 }
 
+_PROGRESS_CALLBACK: Callable[[int, int, str], None] | None = None
+_UNSET: Any = object()
+
+
+def set_progress_callback(cb: Callable[[int, int, str], None] | None) -> None:
+    """Register an optional progress callback ``(step, total, label) -> None`` for long solves."""
+    global _PROGRESS_CALLBACK
+    _PROGRESS_CALLBACK = cb
+
+
+def get_progress_callback() -> Callable[[int, int, str], None] | None:
+    """Return the currently registered progress callback, or ``None``."""
+    return _PROGRESS_CALLBACK
+
+
+def configure_wasm_runtime(
+    *,
+    asset_fetcher: Any = _UNSET,
+    progress_cb: Any = _UNSET,
+) -> None:
+    """Configure Pyodide/WASM runtime hooks (on-demand superelement fetcher & progress callback)."""
+    if asset_fetcher is not _UNSET:
+        from printsim.cad_assets.registry import set_superelement_fetcher
+
+        set_superelement_fetcher(asset_fetcher)
+    if progress_cb is not _UNSET:
+        set_progress_callback(progress_cb)
+
 
 def build_catalog_payload() -> dict[str, Any]:
     return {
@@ -125,6 +155,7 @@ def build_catalog_payload() -> dict[str, Any]:
         "probe_mounts": list(PROBE_MOUNT_CATALOG.values()),
         "umbilical_types": list(UMBILICAL_TYPE_CATALOG.values()),
         "umbilical_supports": list(UMBILICAL_SUPPORT_CATALOG.values()),
+        "cpap_supports": list(CPAP_SUPPORT_CATALOG.values()),
         "conduit_entry_walls": list(CONDUIT_ENTRY_WALL_CATALOG.values()),
         "umbilical_rubbing_modes": list(UMBILICAL_RUBBING_CATALOG.values()),
         "machine_issue_definitions": list(MACHINE_ISSUE_DEFINITIONS),
@@ -396,6 +427,25 @@ def dispatch_api_request(
             out["yaml_text"] = spec.to_yaml()
             return _ok_json(out)
 
+        if verb == "POST" and clean_path == "/api/conduits":
+            from printsim.fea.toolhead_accessories_fea import recompute_conduits_fast
+
+            spec = _resolve_spec_payload(payload)
+            pos = tuple(float(v) for v in payload.get("toolhead_rel_pos", (0.5, 0.5, 0.5)))
+            out = recompute_conduits_fast(
+                spec,
+                toolhead_rel_pos=(pos[0], pos[1], pos[2]),
+                toolhead_world_mm=payload.get("toolhead_world_mm"),
+                base_disp_x_um=payload.get("base_disp_x_um"),
+                base_disp_y_um=payload.get("base_disp_y_um"),
+                base_rot_x_rad=payload.get("base_rot_x_rad"),
+                base_rot_y_rad=payload.get("base_rot_y_rad"),
+                global_mode_freqs_hz=payload.get("global_mode_freqs_hz"),
+                global_mode_base_vecs=payload.get("global_mode_base_vecs"),
+            )
+            out["spec"] = spec.model_dump(mode="json")
+            return _ok_json(out)
+
         if verb == "POST" and clean_path == "/api/verify/deep":
             spec = _resolve_spec_payload(payload)
             pos = tuple(float(v) for v in payload.get("toolhead_rel_pos", (0.5, 0.5, 0.5)))
@@ -406,6 +456,7 @@ def dispatch_api_request(
                 filament_id=str(payload.get("filament_id", "pla")),
                 deep_mesh_n=int(payload.get("deep_mesh_n", 8)),
                 deep_bed_mesh_n=int(payload.get("deep_bed_mesh_n", 16)),
+                progress_cb=_PROGRESS_CALLBACK,
             )
             deep_sim = res.get("deep_simulation")
             if isinstance(deep_sim, dict):
@@ -425,6 +476,7 @@ def dispatch_api_request(
                 workspace_grid_n=int(payload.get("workspace_grid_n", 3)),
                 include_z_extremes=bool(payload.get("include_z_extremes", True)),
                 max_uncertainty_groups=int(max_groups) if max_groups is not None else None,
+                progress_cb=_PROGRESS_CALLBACK,
             )
             deep_sim = res.get("deep_simulation")
             if isinstance(deep_sim, dict):
@@ -465,6 +517,7 @@ def dispatch_api_request(
                 iterations=int(payload.get("iterations", 20)),
                 objective=payload.get("objective", "balanced"),
                 seed=int(payload.get("seed", 42)),
+                progress_cb=_PROGRESS_CALLBACK,
             )
             data = res.to_dict()
             data["best_yaml"] = res.best_spec.to_yaml()
@@ -478,8 +531,27 @@ def dispatch_api_request(
                 generations=int(payload.get("generations", 6)),
                 seed=int(payload.get("seed", 42)),
                 filament_id=str(payload.get("filament_id", "pla")),
+                progress_cb=_PROGRESS_CALLBACK,
             )
             return _ok_json(res.to_dict(include_specs=True))
+
+        if verb == "POST" and clean_path == "/api/internal/eval-pareto-batch":
+            from printsim.engine.pareto import evaluate_pareto_batch
+
+            spec = _resolve_spec_payload(payload)
+            genes_list = payload.get("genes_list")
+            if not isinstance(genes_list, list):
+                return _err_json(
+                    "Provide 'genes_list' as a list of 12-gene integer lists.",
+                    status=400,
+                )
+            results = evaluate_pareto_batch(
+                spec,
+                genes_list=genes_list,
+                filament_id=str(payload.get("filament_id", "pla")),
+                progress_cb=_PROGRESS_CALLBACK,
+            )
+            return _ok_json({"results": results})
 
         if verb == "POST" and clean_path in ("/api/calibration/adxl", "/api/calibration/adxl/fit"):
             spec = _resolve_spec_payload(payload)
@@ -493,7 +565,11 @@ def dispatch_api_request(
             max_freq = float(payload.get("max_freq_hz", 200.0))
             if clean_path.endswith("/fit"):
                 fit_rep = fit_printer_to_adxl(
-                    spec, axis_x_csv=axis_x, axis_y_csv=axis_y, max_freq_hz=max_freq
+                    spec,
+                    axis_x_csv=axis_x,
+                    axis_y_csv=axis_y,
+                    max_freq_hz=max_freq,
+                    progress_cb=_PROGRESS_CALLBACK,
                 )
                 return _ok_json(fit_rep.to_dict())
             rep = calibrate_printer_against_adxl(
@@ -683,6 +759,26 @@ def dispatch_api_request(
                 }
             )
 
+        if verb == "POST" and clean_path == "/api/recommend/motors":
+            from printsim.engine.motor_recommender import recommend_best_motors
+
+            spec = _resolve_spec_payload(payload)
+            axis = str(payload.get("axis", "xy")).lower().strip()
+            v_bus = payload.get("supply_voltage_v")
+            top_n = payload.get("top_n")
+            res = recommend_best_motors(
+                spec,
+                axis=axis,  # type: ignore[arg-type]
+                supply_voltage_v=float(v_bus) if v_bus is not None else None,
+                top_n=int(top_n) if top_n is not None else None,
+                search_x_motor=payload.get("search_x_motor"),
+                search_y_motor=payload.get("search_y_motor"),
+                search_x_pulley=bool(payload.get("search_x_pulley", False)),
+                search_y_pulley=bool(payload.get("search_y_pulley", False)),
+                pulley_teeth_options=payload.get("pulley_teeth_options"),
+            )
+            return _ok_json(res)
+
         if verb == "POST" and clean_path == "/api/vfa-sweep":
             from printsim.fea.mechatronics import DriveControlConfig, compute_vfa_speed_sweep
             from printsim.fea.modal import solve_modal_fea
@@ -712,6 +808,43 @@ def dispatch_api_request(
                 n_points=int(payload.get("n_points", 40)),
             )
             return _ok_json(res.to_dict())
+
+        if verb == "POST" and clean_path == "/api/belt-sim":
+            from printsim.fea.belt_drive_sim import run_belt_scenario
+
+            spec = _resolve_spec_payload(payload)
+
+            def _opt_float(key: str) -> float | None:
+                return float(payload[key]) if payload.get(key) is not None else None
+
+            def _opt_int(key: str) -> int | None:
+                return int(payload[key]) if payload.get(key) is not None else None
+
+            raw_pos = payload.get("toolhead_rel_pos")
+            rel_pos = (
+                (float(raw_pos[0]), float(raw_pos[1]), float(raw_pos[2]))
+                if isinstance(raw_pos, (list, tuple)) and len(raw_pos) == 3
+                else None
+            )
+            res = run_belt_scenario(
+                spec,
+                str(payload.get("scenario", "corner")),
+                axis=str(payload.get("axis", "x")),
+                gcode_text=payload.get("gcode_text"),
+                speed_mm_s=_opt_float("speed_mm_s"),
+                accel_mm_s2=_opt_float("accel_mm_s2"),
+                shaper=payload.get("shaper") or None,
+                shaper_freq_hz=_opt_float("shaper_freq_hz"),
+                compare_lumped=bool(payload.get("compare_lumped", True)),
+                include_series=bool(payload.get("include_series", True)),
+                include_frames=bool(payload.get("include_frames", True)),
+                fast_preview=bool(payload.get("fast_preview", False)),
+                max_flap_modes=_opt_int("max_flap_modes"),
+                flap_cutoff_hz=_opt_float("flap_cutoff_hz"),
+                toolhead_rel_pos=rel_pos,
+                progress_cb=_PROGRESS_CALLBACK,
+            )
+            return _ok_json(res)
 
         if verb == "POST" and clean_path == "/api/export/stl":
             spec = _resolve_spec_payload(payload)

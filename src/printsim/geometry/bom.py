@@ -603,17 +603,17 @@ def _compute_net_cut_length_mm(
     upright_prof = get_profile(spec.frame.effective_upright_profile)
     upright_w_mm = upright_prof.width_m * 1000.0
     upright_d_mm = upright_prof.height_m * 1000.0
-    if spec.architecture == "corexy" and role == "gantry":
+    if spec.is_box_frame and role == "gantry":
         from printsim.geometry._builder_gantry import corexy_x_beam_span_m
 
         return round(corexy_x_beam_span_m(spec) * 1000.0, 1)
-    if spec.architecture == "corexy" and any(mid.startswith("gantry_rear_bar") for mid in ids_lower):
+    if spec.is_box_frame and any(mid.startswith("gantry_rear_bar") for mid in ids_lower):
         from printsim.geometry._builder_gantry import corexy_rear_gantry_bar_geometry_mm
 
         rear_geom = corexy_rear_gantry_bar_geometry_mm(spec)
         if rear_geom is not None:
             return round(rear_geom["length_mm"], 1)
-    if spec.architecture == "corexy" and role in ("frame", "rail"):
+    if spec.is_box_frame and role in ("frame", "rail"):
         nmap = assembly.node_map
         u_dir = (
             _unit_direction(nmap[seg.start_id].position_m, nmap[seg.end_id].position_m)
@@ -959,7 +959,7 @@ def generate_bom(
             ),
         )
 
-    if arch == "corexy" and spec.frame.top_brace != "none" and assembly.top_brace_active:
+    if arch in ("corexy", "box_cartesian") and spec.frame.top_brace != "none" and assembly.top_brace_active:
         tb_id = spec.frame.top_brace
         tb_info = TOP_BRACE_CATALOG.get(tb_id, TOP_BRACE_CATALOG["none"])
         tb_dims = top_brace_dimensions_mm(spec)
@@ -982,7 +982,7 @@ def generate_bom(
             unit_mass_g=float(assembly.top_brace_mass_kg) * 1000.0,
         )
 
-    if arch == "corexy" and spec.frame.front_brace != "none" and assembly.front_brace_active:
+    if arch in ("corexy", "box_cartesian") and spec.frame.front_brace != "none" and assembly.front_brace_active:
         fb_id = spec.frame.front_brace
         fb_info = FRONT_BRACE_CATALOG.get(fb_id, FRONT_BRACE_CATALOG["none"])
         fb_dims = front_brace_dimensions_mm(spec)
@@ -1027,7 +1027,7 @@ def generate_bom(
         from printsim.geometry._builder_gantry import corexy_x_beam_span_m
 
         cf_mount = spec.gantry.effective_cf_rail_mounting
-        x_span_m = corexy_x_beam_span_m(spec) if arch == "corexy" else (w * 1e-3)
+        x_span_m = corexy_x_beam_span_m(spec) if arch in ("corexy", "box_cartesian") else (w * 1e-3)
         default_mass_g = (14.0 + 48.0 * x_span_m) if cf_mount == "metal_inserts" else (4.0 + 18.0 * x_span_m)
         insert_mass_g = round(
             assembly.x_beam_insert_mass_kg * 1000.0
@@ -1099,6 +1099,61 @@ def generate_bom(
             unit="pcs",
             unit_cost_usd=0.35,
             unit_mass_g=0.25,
+        )
+    if bool(getattr(spec.gantry, "smart_idler_encoder", False)):
+        is_awd_foc = (
+            spec.gantry.drive_mode == "awd"
+            and spec.kinematics.drive_type in ("foc_servo", "closed_loop_stepper")
+        )
+        if not is_awd_foc:
+            pod_qty = 1 if (arch == "box_cartesian" and spec.gantry.drive_mode == "awd") else 2
+            _add_bom_item(
+                items,
+                sku="GNT-SMART-IDLER-ENC",
+                category="gantry",
+                name="Smart Idler Magnetic Encoder Pod (MT6825 + 20T Shaft)",
+                specification="Frame-mounted opposite-end toothed idler rotary encoder for live belt-stretch & creep tracking",
+                quantity=pod_qty,
+                unit="pcs",
+                unit_cost_usd=12.00,
+                unit_mass_g=12.0,
+            )
+    if bool(getattr(spec.gantry, "load_cell_tensioner", False)):
+        _add_bom_item(
+            items,
+            sku="GNT-LOADCELL-TENS",
+            category="gantry",
+            name="Instrumented Load-Cell Belt Tensioner Kit (2x 10kg + ADS1220)",
+            specification="Strain-gauge front idler tensioners for live Newton readout, A/B balance (<=1%) & thermal drift tracking",
+            quantity=1,
+            unit="kit",
+            unit_cost_usd=18.00,
+            unit_mass_g=28.0,
+        )
+    if bool(getattr(spec.gantry, "linear_axis_encoders", False)):
+        _add_bom_item(
+            items,
+            sku="GNT-LIN-ENC-XY",
+            category="gantry",
+            name="1-5 um Linear Magnetic/Optical Axis Encoder Kit (X & Y)",
+            specification="Non-contact linear magnetic/optical scale + readheads (45 g/axis total kit: 20 g moving readhead + 25 g stationary rail scale/brackets)",
+            quantity=2,
+            unit="axes",
+            unit_cost_usd=70.00,
+            unit_mass_g=45.0,
+        )
+    tmd_g = max(0.0, float(getattr(spec.toolhead, "tmd_mass_g", 0.0) or 0.0))
+    if tmd_g > 0.0:
+        _add_bom_item(
+            items,
+            sku="TH-TMD-FLEXURE",
+            category="toolhead",
+            name=f"Bolt-On Tuned Mass Damper ({tmd_g:.0f}g Slug + TPU Flexure)",
+            specification=f"Den Hartog tuned mass damper targeted at {spec.toolhead.tmd_target}",
+            quantity=1,
+            unit="kit",
+            unit_cost_usd=8.00,
+            unit_mass_g=tmd_g,
         )
     if spec.gantry.stepper_thermal_gasket == "ptfe_2mm":
         gasket_qty = 4 if (arch == "corexy" and spec.gantry.drive_mode == "awd") else 2
@@ -1258,7 +1313,7 @@ def generate_bom(
         "bottom": "bottom-face mount (inverted)",
     }.get(spec.gantry.y_rail_mount, f"{spec.gantry.y_rail_mount} mount")
 
-    if arch == "corexy":
+    if arch in ("corexy", "box_cartesian"):
         from printsim.geometry._builder_gantry import corexy_x_rail_len_m
 
         x_rail_len = round(corexy_x_rail_len_m(spec) * 1000.0, 0)
@@ -1371,7 +1426,7 @@ def generate_bom(
 
     # Drive belts, pulleys, idlers (architecture-specific exact formulas)
     belt = spec.gantry.belt
-    is_awd = arch == "corexy" and spec.gantry.drive_mode == "awd"
+    is_awd = arch in ("corexy", "box_cartesian") and spec.gantry.drive_mode == "awd"
     belt_cost_m = _BELT_COST_USD_PER_M.get(
         (belt.type, belt.core),
         float(belt.catalog_entry.get("cost_usd_per_m", 6.0)),
@@ -1391,6 +1446,11 @@ def generate_bom(
             drive_belt_m = round(2.0 * (2.0 * (w + d) + 400.0) / 1000.0, 2)
             pulley_qty = 2
             idler_qty = 8
+    elif arch == "box_cartesian":
+        # Box Cartesian: 2 short straight Y side loops + 1 short straight X loop
+        drive_belt_m = round((2.0 * (2.0 * d + 120.0) + (2.0 * w + 120.0)) / 1000.0, 2)
+        pulley_qty = 6 if is_awd else 3
+        idler_qty = 0 if is_awd else 3
     elif arch == "cartesian_bedslinger":
         drive_belt_m = round((2.0 * w + 150.0 + 2.0 * d + 150.0) / 1000.0, 2)
         pulley_qty = 2
@@ -1726,7 +1786,7 @@ def generate_bom(
         else 12.0 + xy_stepper.holding_torque_nm * 18.0
     )
     xy_motor_label = "Tower" if arch == "delta" else ("XY AWD" if is_awd else "XY")
-    xy_enc_tag = ", 1000 PPR encoder" if xy_stepper.has_encoder else ""
+    xy_enc_tag = ", closed-loop encoder" if xy_stepper.has_encoder else ""
     _add_bom_item(
         items,
         sku="MTR-XY",
@@ -2116,7 +2176,7 @@ def generate_bom(
     # ------------------------------------------------------------------
     # 7. FASTENERS (corner joints, M5 frame bolts/T-nuts, M3 rail/motor HW)
     # ------------------------------------------------------------------
-    if arch == "corexy":
+    if arch in ("corexy", "box_cartesian"):
         corner_joints = 16  # 8 outer cube corners + 4 gantry junctions + 4 reinforced corner brackets
     elif arch == "cartesian_bedslinger":
         corner_joints = 12

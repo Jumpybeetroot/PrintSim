@@ -86,13 +86,19 @@ interface Props {
   flexIsolation?: FlexIsolationTarget;
   onIsolateFlexTarget?: (target: FlexIsolationTarget) => void;
   error: string | null;
-  /** Time-domain belt drive simulation (Shaper tab) */
+  /** Time-domain belt drive simulation (Belts tab) */
   beltSimRun?: BeltSimRun | null;
   beltSimIsCurrent?: boolean;
   beltSimLoading?: boolean;
   beltSimError?: string | null;
-  onRunBeltSim?: (choice: BeltSimScenarioChoice, spec: PrinterSpecData) => void;
+  onRunBeltSim?: (
+    choice: BeltSimScenarioChoice,
+    spec: PrinterSpecData,
+    options?: { fastPreview?: boolean }
+  ) => void;
+  onCancelBeltSim?: () => void;
   beltPlayback?: BeltPlaybackStore;
+  beltTabFocusNonce?: number;
   /** Unified Studio detail level (Simple / Advanced / Engineer), shared with the 3D viewport. */
   detailLevel?: MotionAmpViewLevel;
 }
@@ -2614,20 +2620,31 @@ export const MetricsPanel: React.FC<Props> = ({
   beltSimLoading = false,
   beltSimError = null,
   onRunBeltSim,
+  onCancelBeltSim,
   beltPlayback,
+  beltTabFocusNonce = 0,
   detailLevel = "simple",
 }) => {
-  const [rightTab, setRightTab] = useState<"overview" | "shaper" | "deep" | "bom">("overview");
+  const [rightTab, setRightTab] = useState<"overview" | "shaper" | "belts" | "deep" | "bom">("overview");
   const [weightCutG, setWeightCutG] = useState<number>(10);
   const [bomCategoryFilter, setBomCategoryFilter] = useState<string>("all");
+  const showBeltsTab = Boolean(beltPlayback && onRunBeltSim && sim?.spec.architecture === "corexy");
 
   useEffect(() => {
     if (detailLevel === "simple" && (rightTab === "shaper" || rightTab === "deep")) {
       setRightTab("overview");
     } else if (detailLevel === "advanced" && rightTab === "deep") {
       setRightTab("overview");
+    } else if (!showBeltsTab && rightTab === "belts") {
+      setRightTab("overview");
     }
-  }, [detailLevel, rightTab]);
+  }, [detailLevel, rightTab, showBeltsTab]);
+
+  useEffect(() => {
+    if (beltTabFocusNonce > 0 && showBeltsTab) {
+      setRightTab("belts");
+    }
+  }, [beltTabFocusNonce, showBeltsTab]);
   const [sectionOpen, setSectionOpen] = useState<Record<string, boolean>>({
     fea_thermal_struct: true,
     print_settings_rec: true,
@@ -3143,7 +3160,6 @@ export const MetricsPanel: React.FC<Props> = ({
           aria-selected={rightTab === "overview"}
           tabIndex={rightTab === "overview" ? 0 : -1}
           className={`tab-btn ${rightTab === "overview" ? "active" : ""}`}
-          style={{ whiteSpace: "nowrap", padding: "9px 4px" }}
           onClick={() => setRightTab("overview")}
           title="Composite Score, KPIs, Limiting Resonance & Diagnostics"
         >
@@ -3156,11 +3172,23 @@ export const MetricsPanel: React.FC<Props> = ({
             aria-selected={rightTab === "shaper"}
             tabIndex={rightTab === "shaper" ? 0 : -1}
             className={`tab-btn ${rightTab === "shaper" ? "active" : ""}`}
-            style={{ whiteSpace: "nowrap", padding: "9px 4px" }}
             onClick={() => setRightTab("shaper")}
-            title="Klipper Input Shaper PSD Graphs, ADXL345 Overlay, Modal Modes & Belt Drive Simulation"
+            title="Klipper Input Shaper PSD Graphs, ADXL345 Overlay & Modal Vibration Modes"
           >
             Shaper
+          </button>
+        )}
+        {showBeltsTab && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={rightTab === "belts"}
+            tabIndex={rightTab === "belts" ? 0 : -1}
+            className={`tab-btn ${rightTab === "belts" ? "active" : ""}`}
+            onClick={() => setRightTab("belts")}
+            title="Time-Domain CoreXY Belt Drive Simulation — span tension, slack, flapping, nozzle error & 3D playback"
+          >
+            Belts
           </button>
         )}
         {detailLevel === "engineer" && (
@@ -3170,7 +3198,6 @@ export const MetricsPanel: React.FC<Props> = ({
             aria-selected={rightTab === "deep"}
             tabIndex={rightTab === "deep" ? 0 : -1}
             className={`tab-btn ${rightTab === "deep" ? "active" : ""}`}
-            style={{ whiteSpace: "nowrap", padding: "9px 4px" }}
             onClick={() => setRightTab("deep")}
             title="Static FEA, Thermal-Structural, Kinematics, Metrology, Sensitivity & Thermal"
           >
@@ -3183,7 +3210,6 @@ export const MetricsPanel: React.FC<Props> = ({
           aria-selected={rightTab === "bom"}
           tabIndex={rightTab === "bom" ? 0 : -1}
           className={`tab-btn ${rightTab === "bom" ? "active" : ""}`}
-          style={{ whiteSpace: "nowrap", padding: "9px 4px" }}
           onClick={() => setRightTab("bom")}
           title={
             bom
@@ -3193,7 +3219,7 @@ export const MetricsPanel: React.FC<Props> = ({
         >
           BOM
           {bom && (
-            <span style={{ fontSize: 11, opacity: 0.78, marginLeft: 3, fontWeight: 500 }}>
+            <span className="tab-btn-sub">
               ${Math.round(bom.total_cost_usd)}
             </span>
           )}
@@ -3960,21 +3986,22 @@ export const MetricsPanel: React.FC<Props> = ({
                 changed={modalChanged}
               />
             )}
-
-            {beltPlayback && onRunBeltSim && (
-              <BeltSimPanel
-                sim={sim}
-                run={beltSimRun}
-                isCurrent={beltSimIsCurrent}
-                loading={beltSimLoading}
-                error={beltSimError}
-                onRun={onRunBeltSim}
-                playback={beltPlayback}
-                viewMode={viewMode}
-                onViewModeChange={onViewModeChange}
-              />
-            )}
           </>
+        )}
+
+        {rightTab === "belts" && beltPlayback && onRunBeltSim && (
+          <BeltSimPanel
+            sim={sim}
+            run={beltSimRun}
+            isCurrent={beltSimIsCurrent}
+            loading={beltSimLoading}
+            error={beltSimError}
+            onRun={onRunBeltSim}
+            onCancel={onCancelBeltSim}
+            playback={beltPlayback}
+            viewMode={viewMode}
+            onViewModeChange={onViewModeChange}
+          />
         )}
 
         {rightTab === "deep" && (

@@ -7,6 +7,7 @@ design while preserving the user's architecture, build volume, and outer frame d
 from __future__ import annotations
 
 import copy
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -971,6 +972,7 @@ def _run_numpy_nsga2(
     population_size: int,
     generations: int,
     seed: int,
+    progress_cb: Callable[[int, int, str], None] | None = None,
 ) -> None:
     """Clean pure-NumPy NSGA-II fallback operating on the discrete 12-gene vector."""
     is_corexy = baseline_spec.architecture == "corexy"
@@ -979,8 +981,10 @@ def _run_numpy_nsga2(
     pop = [tuple(int(v) for v in row) for row in _build_seed_vectors(baseline_spec, population_size, seed)]
     for x in pop:
         eval_fn(x)
+    if progress_cb is not None:
+        progress_cb(1, generations, f"Generation 1/{generations}")
 
-    for _ in range(max(generations - 1, 0)):
+    for gen_idx in range(2, generations + 1):
         # Create offspring via uniform crossover + integer mutation
         offspring: list[tuple[int, ...]] = []
         for _k in range(population_size):
@@ -1014,6 +1018,222 @@ def _run_numpy_nsga2(
                 next_pop.extend(combined[i] for i in ranked[:slots])
                 break
         pop = next_pop
+        if progress_cb is not None:
+            progress_cb(gen_idx, generations, f"Generation {gen_idx}/{generations}")
+
+
+# ---------------------------------------------------------------------------
+# Pure-Python/NumPy Batch Helpers (for Parallel Browser / Worker Pool Runs)
+# ---------------------------------------------------------------------------
+
+
+def generate_pareto_seed_genes(
+    base_spec: PrinterSpec,
+    population_size: int = 16,
+    seed: int = 42,
+) -> list[list[int]]:
+    """Return the initial seeded population as JSON-serializable 12-gene integer lists."""
+    pop_size = max(4, int(population_size))
+    return _build_seed_vectors(base_spec, pop_size, seed).tolist()
+
+
+def evaluate_pareto_batch(
+    base_spec: PrinterSpec,
+    genes_list: list[list[int] | tuple[int, ...]],
+    filament_id: str = "pla",
+    progress_cb: Callable[[int, int, str], None] | None = None,
+) -> list[dict[str, Any]]:
+    """Evaluate a batch of 12-gene candidate vectors and return JSON-serializable records.
+
+    Designed for parallel worker pools (e.g., Web Workers running Pyodide) where each worker
+    evaluates a slice of candidate genes independently and returns lightweight dicts to the
+    coordinator for ``evolve_pareto_offspring`` and ``finalize_pareto_from_evaluations``.
+    """
+    is_corexy = base_spec.architecture == "corexy"
+    total = len(genes_list)
+    memo: dict[tuple[int, ...], dict[str, Any]] = {}
+    results: list[dict[str, Any]] = []
+
+    if progress_cb is not None:
+        progress_cb(0, total, f"Evaluating Pareto batch ({total} candidates)")
+
+    for idx, raw_genes in enumerate(genes_list):
+        key = _normalize_gene_vector(raw_genes, is_corexy)
+        rec = memo.get(key)
+        if rec is None:
+            cand_spec, changes = _decode_candidate(base_spec, key)
+            cand = _evaluate_spec_candidate(
+                spec=cand_spec,
+                changes=changes,
+                filament_id=filament_id,
+                point_id=f"batch_{idx + 1:03d}",
+            )
+            pt = cand.point
+            rec = {
+                "genes": list(key),
+                "changes": list(pt.changes),
+                "f": [float(v) for v in cand.f],
+                "g": [float(v) for v in cand.g],
+                "feasible": bool(cand.feasible),
+                "total_cost_usd": float(pt.total_cost_usd),
+                "safe_max_accel_mm_s2": float(pt.safe_max_accel_mm_s2),
+                "nozzle_deflection_um": float(pt.nozzle_deflection_um),
+                "fundamental_freq_hz": float(pt.fundamental_freq_hz),
+                "max_flow_mm3_s": float(pt.max_flow_mm3_s),
+                "total_mass_kg": float(pt.total_mass_kg),
+                "composite_score": float(pt.composite_score),
+                "primary_problem_subsystem": pt.primary_problem_subsystem,
+            }
+            memo[key] = rec
+        results.append(dict(rec))
+        if progress_cb is not None:
+            progress_cb(idx + 1, total, f"Evaluated candidate {idx + 1}/{total}")
+
+    return results
+
+
+def evolve_pareto_offspring(
+    base_spec: PrinterSpec,
+    evaluated_records: list[dict[str, Any]],
+    population_size: int = 16,
+    seed: int = 42,
+    generation: int = 1,
+) -> list[list[int]]:
+    """Select surviving parents via NSGA-II and generate the next batch of offspring genes."""
+    is_corexy = base_spec.architecture == "corexy"
+    pop_size = max(4, int(population_size))
+    rng = np.random.default_rng(int(seed) + 1009 * int(generation))
+
+    by_key: dict[tuple[int, ...], dict[str, Any]] = {}
+    for rec in evaluated_records:
+        key = _normalize_gene_vector(rec["genes"], is_corexy)
+        by_key.setdefault(key, rec)
+
+    if not by_key:
+        return generate_pareto_seed_genes(base_spec, pop_size, seed)
+
+    keys = list(by_key.keys())
+    objs = [
+        (float(by_key[k]["f"][0]), float(by_key[k]["f"][1]), float(by_key[k]["f"][2]))
+        for k in keys
+    ]
+    feas = [bool(by_key[k]["feasible"]) for k in keys]
+    fronts = _fast_nondominated_sort_indices(objs, feas)
+
+    parents: list[tuple[int, ...]] = []
+    for front in fronts:
+        if len(parents) + len(front) <= pop_size:
+            parents.extend(keys[i] for i in front)
+        else:
+            cd = _crowding_distance(front, objs)
+            ranked = sorted(front, key=lambda i: cd[i], reverse=True)
+            slots = pop_size - len(parents)
+            parents.extend(keys[i] for i in ranked[:slots])
+            break
+
+    offspring: list[list[int]] = []
+    for _ in range(pop_size):
+        p1 = parents[int(rng.integers(0, len(parents)))]
+        p2 = parents[int(rng.integers(0, len(parents)))]
+        child = list(p1)
+        for g in range(_N_VARS):
+            if rng.random() < 0.5:
+                child[g] = p2[g]
+            if rng.random() < 0.22:
+                child[g] = int(rng.integers(_XL[g], _XU[g] + 1))
+        offspring.append(list(_normalize_gene_vector(child, is_corexy)))
+    return offspring
+
+
+def finalize_pareto_from_evaluations(
+    base_spec: PrinterSpec,
+    evaluations: list[dict[str, Any]],
+    *,
+    baseline_evaluation: dict[str, Any] | None = None,
+    population_size: int = 16,
+    generations: int = 1,
+    filament_id: str = "pla",
+    backend: str = "numpy (parallel batch)",
+) -> ParetoResult:
+    """Assemble a ``ParetoResult`` from pre-evaluated batch records (e.g., from Web Workers)."""
+    is_corexy = base_spec.architecture == "corexy"
+
+    if baseline_evaluation is not None:
+        base_pt = ParetoPoint(
+            id="baseline",
+            label="Baseline",
+            changes=["Baseline (unchanged)"],
+            total_cost_usd=float(baseline_evaluation["total_cost_usd"]),
+            safe_max_accel_mm_s2=float(baseline_evaluation["safe_max_accel_mm_s2"]),
+            nozzle_deflection_um=float(baseline_evaluation["nozzle_deflection_um"]),
+            fundamental_freq_hz=float(baseline_evaluation["fundamental_freq_hz"]),
+            max_flow_mm3_s=float(baseline_evaluation["max_flow_mm3_s"]),
+            total_mass_kg=float(baseline_evaluation["total_mass_kg"]),
+            composite_score=float(baseline_evaluation["composite_score"]),
+            spec=copy.deepcopy(base_spec),
+            primary_problem_subsystem=baseline_evaluation.get("primary_problem_subsystem"),
+        )
+        f_b = baseline_evaluation["f"]
+        g_b = baseline_evaluation["g"]
+        baseline_cand = _EvaluatedCandidate(
+            point=base_pt,
+            f=(float(f_b[0]), float(f_b[1]), float(f_b[2])),
+            g=(float(g_b[0]), float(g_b[1]), float(g_b[2]), float(g_b[3]), float(g_b[4])),
+            feasible=bool(baseline_evaluation["feasible"]),
+        )
+    else:
+        baseline_cand = _evaluate_spec_candidate(
+            spec=copy.deepcopy(base_spec),
+            changes=["Baseline (unchanged)"],
+            filament_id=filament_id,
+            point_id="baseline",
+            label="Baseline",
+        )
+
+    unique_cands: dict[tuple[int, ...], _EvaluatedCandidate] = {}
+    for rec in evaluations:
+        key = _normalize_gene_vector(rec["genes"], is_corexy)
+        if key in unique_cands:
+            continue
+        cand_spec, changes = _decode_candidate(base_spec, key)
+        rec_changes = list(rec.get("changes") or changes)
+        pt = ParetoPoint(
+            id=f"cand_{len(unique_cands) + 1:03d}",
+            label="",
+            changes=rec_changes,
+            total_cost_usd=float(rec["total_cost_usd"]),
+            safe_max_accel_mm_s2=float(rec["safe_max_accel_mm_s2"]),
+            nozzle_deflection_um=float(rec["nozzle_deflection_um"]),
+            fundamental_freq_hz=float(rec["fundamental_freq_hz"]),
+            max_flow_mm3_s=float(rec["max_flow_mm3_s"]),
+            total_mass_kg=float(rec["total_mass_kg"]),
+            composite_score=float(rec["composite_score"]),
+            spec=cand_spec,
+            primary_problem_subsystem=rec.get("primary_problem_subsystem"),
+        )
+        f_r = rec["f"]
+        g_r = rec["g"]
+        unique_cands[key] = _EvaluatedCandidate(
+            point=pt,
+            f=(float(f_r[0]), float(f_r[1]), float(f_r[2])),
+            g=(float(g_r[0]), float(g_r[1]), float(g_r[2]), float(g_r[3]), float(g_r[4])),
+            feasible=bool(rec["feasible"]),
+        )
+
+    all_candidates = [baseline_cand, *unique_cands.values()]
+    pareto_front = _extract_pareto_front(
+        candidates=all_candidates,
+        baseline_spec=base_spec,
+        max_points=MAX_PARETO_POINTS,
+    )
+    return ParetoResult(
+        backend=backend,
+        evaluations=len(unique_cands) + 1,
+        population_size=max(4, int(population_size)),
+        generations=max(1, int(generations)),
+        baseline=baseline_cand.point,
+        pareto_front=pareto_front,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1027,6 +1247,7 @@ def optimize_pareto_front(
     generations: int = 6,
     seed: int = 42,
     filament_id: str = "pla",
+    progress_cb: Callable[[int, int, str], None] | None = None,
 ) -> ParetoResult:
     """Explore the Speed vs. Stiffness vs. Build Cost Pareto frontier using NSGA-II.
 
@@ -1043,10 +1264,15 @@ def optimize_pareto_front(
         Random seed for deterministic, reproducible optimization.
     filament_id:
         Filament material ID passed to ``evaluate_printer`` (default ``"pla"``).
+    progress_cb:
+        Optional callback ``(current_gen, total_gens, message)`` invoked per generation.
     """
     pop_size = max(4, int(population_size))
     n_gen = max(1, int(generations))
     is_corexy = baseline_spec.architecture == "corexy"
+
+    if progress_cb is not None:
+        progress_cb(0, n_gen, "Evaluating baseline design")
 
     # Evaluate exact unmodified baseline first for faithful side-by-side comparison
     baseline_cand = _evaluate_spec_candidate(
@@ -1077,6 +1303,7 @@ def optimize_pareto_front(
 
     if is_pymoo_available():
         from pymoo.algorithms.moo.nsga2 import NSGA2
+        from pymoo.core.callback import Callback
         from pymoo.core.problem import ElementwiseProblem
         from pymoo.core.sampling import Sampling
         from pymoo.operators.crossover.sbx import SBX
@@ -1109,6 +1336,21 @@ def optimize_pareto_front(
                 out["F"] = list(cand.f)
                 out["G"] = list(cand.g)
 
+        pymoo_cb = None
+        if progress_cb is not None:
+            cb_fn = progress_cb
+
+            class _ProgressCallback(Callback):
+                def notify(self, algorithm) -> None:
+                    gen = int(getattr(algorithm, "n_gen", 0))
+                    cb_fn(
+                        min(gen, n_gen),
+                        n_gen,
+                        f"Generation {gen}/{n_gen} ({len(cache)} unique designs)",
+                    )
+
+            pymoo_cb = _ProgressCallback()
+
         problem = _PrinterParetoProblem()
         algorithm = NSGA2(
             pop_size=pop_size,
@@ -1117,13 +1359,14 @@ def optimize_pareto_front(
             mutation=PM(prob=0.25, eta=20, vtype=float, repair=RoundingRepair()),
             eliminate_duplicates=True,
         )
-        minimize(
-            problem,
-            algorithm,
-            termination=("n_gen", n_gen),
-            seed=seed,
-            verbose=False,
-        )
+        minimize_kwargs: dict[str, Any] = {
+            "termination": ("n_gen", n_gen),
+            "seed": seed,
+            "verbose": False,
+        }
+        if pymoo_cb is not None:
+            minimize_kwargs["callback"] = pymoo_cb
+        minimize(problem, algorithm, **minimize_kwargs)
         backend = "pymoo (NSGA-II)"
     else:
         _run_numpy_nsga2(
@@ -1132,6 +1375,7 @@ def optimize_pareto_front(
             population_size=pop_size,
             generations=n_gen,
             seed=seed,
+            progress_cb=progress_cb,
         )
         backend = "numpy (NSGA-II fallback)"
 

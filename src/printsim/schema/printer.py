@@ -14,7 +14,7 @@ from .overrides import (
     ModelOverridesSpec,
 )
 
-Architecture = Literal["corexy", "cartesian_bedslinger", "delta"]
+Architecture = Literal["corexy", "box_cartesian", "cartesian_bedslinger", "delta"]
 BracingType = Literal[
     "none",
     "cast_corner_brackets",
@@ -113,11 +113,13 @@ ChamberHeaterType = Literal["none", "monolith_100w_ptc", "monolith_500w_ptc"]
 CpapBlowerType = Literal["none", "ws7040_24v", "wm9290_24v", "wm7575_220vac"]
 StepperThermalGasketType = Literal["none", "ptfe_2mm"]
 IdlerAxialPreloadType = Literal["auto", "none", "disc_spring_m5"]
+TmdTargetType = Literal["belt_mode", "second_mode"]
 ZJointType = Literal["single", "double"]
 ZJointMaterialType = Literal["printed", "hybrid", "slm", "milled"]
 MotorMountProtrusionType = Literal["full_travel", "no_protrusion"]
 MotorShaftLayoutType = Literal["long_shaft", "standard_shaft"]
 DriveModeType = Literal["2wd", "awd"]
+AxisDriveKindType = Literal["belt", "linear_motor"]
 XRailMountType = Literal["front", "top", "bottom", "dual_top_bottom"]
 YRailMountType = Literal["top", "inner", "bottom"]
 DriveType = Literal["open_loop_stepper", "closed_loop_stepper", "foc_servo"]
@@ -282,6 +284,13 @@ UmbilicalSupportType = Literal[
     "bungee_cord",
     "flex_boom",
 ]
+CpapSupportType = Literal[
+    "none",
+    "coroute_umbilical",
+    "badge_retractor",
+    "bungee_cord",
+    "flex_boom",
+]
 UmbilicalRubbingType = Literal["none", "x_beam", "frame_panel", "gantry_belt"]
 ConduitEntryWallType = Literal[
     "auto",
@@ -294,6 +303,7 @@ ConduitEntryWallType = Literal[
     "right_side",
     "rear_bottom",
 ]
+ConduitSimModeType = Literal["simple", "detailed"]
 BeltRoutingType = Literal["stock_corexy", "monolith_short"]
 BeltType = Literal[
     "gt2_6mm",
@@ -4067,6 +4077,27 @@ class CustomBracketOverride(BaseModel):
     )
 
 
+class LinearMotorSpec(BaseModel):
+    """Direct-drive ironless tubular linear servo motor (default: WD DRIVE TL-7230-400-13)."""
+
+    preset_id: str = "wd_drive_tl_7230"
+    name: str = "WD DRIVE TL-7230 Tubular Linear Motor (48V FOC)"
+    peak_force_n: float = Field(34.0, gt=1.0, le=500.0, description="Peak thrust force per mover (N)")
+    continuous_force_n: float = Field(10.0, gt=0.5, le=200.0, description="Continuous thrust force per mover (N)")
+    mover_mass_g: float = Field(380.0, gt=20.0, le=3000.0, description="Moving coil/forcer mass per mover (g)")
+    stator_mass_g: float = Field(
+        1120.0, gt=50.0, le=8000.0, description="Magnetic stator rod + rail/end-mount mass per axis (g)"
+    )
+    max_velocity_mm_s: float = Field(5800.0, gt=100.0, le=15000.0, description="Max rated linear speed (mm/s)")
+    servo_stiffness_n_per_mm: float = Field(
+        1500.0, gt=50.0, le=20000.0, description="Closed-loop 20 kHz FOC active stiffness per mover (N/mm)"
+    )
+    phase_resistance_ohm: float = Field(2.3, gt=0.05)
+    force_constant_n_per_a: float = Field(4.34, gt=0.1)
+    max_ambient_c: float = Field(70.0, ge=25.0, le=150.0)
+    max_coil_temp_c: float = Field(100.0, ge=50.0, le=200.0)
+
+
 class GantrySpec(BaseModel):
     """X/Y gantry beam, rails, drive architecture (2WD/AWD), and belt parameters."""
 
@@ -4086,6 +4117,13 @@ class GantrySpec(BaseModel):
     drive_mode: DriveModeType = Field(
         "2wd", description="XY drive layout: 2wd (2-motor CoreXY) or awd (4-motor All-Wheel Drive)"
     )
+    x_drive_kind: AxisDriveKindType = Field(
+        "belt", description="X-axis actuation: belt or direct-drive linear_motor (Box Cartesian / Bedslinger)"
+    )
+    y_drive_kind: AxisDriveKindType = Field(
+        "belt", description="Y-axis actuation: belt or direct-drive linear_motor (Box Cartesian / Bedslinger)"
+    )
+    linear_motor: LinearMotorSpec = Field(default_factory=LinearMotorSpec)
     belt_routing: BeltRoutingType = Field(
         "stock_corexy",
         description="CoreXY belt routing & idler shaft architecture: stock_corexy or monolith_short",
@@ -4111,7 +4149,19 @@ class GantrySpec(BaseModel):
         description="Y-axis linear rail mounting face on the left/right Y extrusions: top (Voron standard), inner (side-mounted Monolith/VzBot, max X stiffness), or bottom (inverted)",
     )
     rail_preload: RailPreloadType = Field(
-        "Z1", description="HIWIN MGN/HGH carriage ball preload class (ZF, Z0, Z1, ZA, ZB)"
+        "Z1", description="Default HIWIN MGN/HGH carriage ball preload class (ZF, Z0, Z1, ZA, ZB) for rails without a per-axis override"
+    )
+    x_rail_preload: RailPreloadType | None = Field(
+        None,
+        description="Optional X-axis linear rail preload class (ZF, Z0, Z1, ZA, ZB); None falls back to rail_preload",
+    )
+    y_rail_preload: RailPreloadType | None = Field(
+        None,
+        description="Optional Y-axis linear rail preload class (ZF, Z0, Z1, ZA, ZB); None falls back to rail_preload",
+    )
+    z_rail_preload: RailPreloadType | None = Field(
+        None,
+        description="Optional Z-axis linear rail preload class (ZF, Z0, Z1, ZA, ZB); None falls back to rail_preload",
     )
     rail_quality: RailQualityType = Field(
         "hiwin_genuine",
@@ -4161,6 +4211,10 @@ class GantrySpec(BaseModel):
         140.0, ge=20.0, le=1200.0, description="Combined X/Y gantry carriages & joints (g)"
     )
     belt: BeltSpec = Field(default_factory=BeltSpec)
+    y_belt: BeltSpec | None = Field(
+        None,
+        description="Optional independent Y-axis belt for decoupled Cartesian architectures (Box Cartesian / Bedslinger); defaults to `belt` when None",
+    )
     stepper_thermal_gasket: StepperThermalGasketType = Field(
         "none",
         description="Stepper-to-bracket thermal isolation gasket: none or ptfe_2mm (drops motor mount temp ~14 C in 80 C chambers)",
@@ -4168,6 +4222,29 @@ class GantrySpec(BaseModel):
     idler_axial_preload: IdlerAxialPreloadType = Field(
         "auto",
         description="Axial preload on F695/695 live-shaft bearings to prevent Al-housing CTE press-fit loss >66 C: auto (disc_spring_m5 on monolith_short), none, or disc_spring_m5",
+    )
+    smart_idler_encoder: bool = Field(
+        False,
+        description=(
+            "Bolt-on Smart Idler magnetic rotary encoder pod (MT6825/AS5048A + 20T rotating shaft) on opposite-end "
+            "frame toothed idler(s) — measures live belt stretch, tightens belt_freq_map residual to <=1.5%, halves "
+            "large-deflection map error, and detects tension creep/skip (0 g moving mass on CoreXY/Y)"
+        ),
+    )
+    load_cell_tensioner: bool = Field(
+        False,
+        description=(
+            "Instrumented strain-gauge / load-cell front idler belt tensioner — equalizes A/B belt tension to <=1.0% "
+            "(eliminating split double-peaks) and tracks thermal/creep tension shifts (tightens belt_freq_map residual to <=2.0%)"
+        ),
+    )
+    linear_axis_encoders: bool = Field(
+        False,
+        description=(
+            "1-5 um linear magnetic/optical axis encoders on X and Y rails (+20 g readhead mass per axis) — enables "
+            "dual-loop outer position trim (<=1.2% map residual) on decoupled Cartesian/Box Cartesian FOC, or "
+            "calibration/telemetry (<=2.0% map residual) on CoreXY"
+        ),
     )
     z_joint_type: ZJointType = Field(
         "single",
@@ -4198,6 +4275,21 @@ class GantrySpec(BaseModel):
         None,
         description="Optional custom CAD/CMS-condensed bracket stiffness & mass injected into full-printer FEA",
     )
+
+    @property
+    def effective_x_rail_preload(self) -> RailPreloadType:
+        """Resolved X-axis rail preload class, falling back to the shared rail_preload."""
+        return self.x_rail_preload or self.rail_preload
+
+    @property
+    def effective_y_rail_preload(self) -> RailPreloadType:
+        """Resolved Y-axis rail preload class, falling back to the shared rail_preload."""
+        return self.y_rail_preload or self.rail_preload
+
+    @property
+    def effective_z_rail_preload(self) -> RailPreloadType:
+        """Resolved Z-axis rail preload class, falling back to the shared rail_preload."""
+        return self.z_rail_preload or self.rail_preload
 
     @property
     def effective_x_rail_bolt_pitch_mm(self) -> float:
@@ -4251,6 +4343,16 @@ class GantrySpec(BaseModel):
         if self.idler_axial_preload == "auto":
             return "disc_spring_m5" if self.belt_routing == "monolith_short" else "none"
         return self.idler_axial_preload
+
+    @property
+    def effective_x_belt(self) -> BeltSpec:
+        """Primary / X-axis belt specification."""
+        return self.belt
+
+    @property
+    def effective_y_belt(self) -> BeltSpec:
+        """Y-axis belt specification (uses `y_belt` when set, else falls back to `belt`)."""
+        return self.y_belt if self.y_belt is not None else self.belt
 
     def effective_xy_joints(self, architecture: str = "corexy") -> str:
         """Resolve the fitted XY-joint option; falls back to 'kit' when the kit cannot take it."""
@@ -4481,6 +4583,40 @@ STEPPER_CATALOG: dict[str, dict] = {
         "insulation_class": "B",
         "has_encoder": True,
         "unit_cost_usd": 39.0,
+    },
+    "wd_drive_stp_42_47_60": {
+        "preset_id": "wd_drive_stp_42_47_60",
+        "name": "WD DRIVE STP-42-47-60 (47mm 1.8° 20kHz FOC CANopen/Klipper, 14-bit Enc)",
+        "holding_torque_nm": 0.60,
+        "rated_current_a": 2.5,
+        "run_current_a": 2.0,
+        "phase_resistance_ohm": 0.9,
+        "inductance_mh": 1.6,
+        "rotor_inertia_kg_m2": 7.2e-6,
+        "motor_mass_g": 350.0,
+        "steps_per_rev": 200,
+        "nema_size": 17,
+        "body_length_mm": 47.4,
+        "insulation_class": "B",
+        "has_encoder": True,
+        "unit_cost_usd": 65.0,
+    },
+    "nanotec_sc4118l1804_eno05k": {
+        "preset_id": "nanotec_sc4118l1804_eno05k",
+        "name": "Nanotec SC4118L1804-ENO05K (48.5mm 1.8° 4000 CPR Optical Encoder)",
+        "holding_torque_nm": 0.50,
+        "rated_current_a": 1.8,
+        "run_current_a": 1.5,
+        "phase_resistance_ohm": 1.75,
+        "inductance_mh": 3.3,
+        "rotor_inertia_kg_m2": 8.2e-6,
+        "motor_mass_g": 340.0,
+        "steps_per_rev": 200,
+        "nema_size": 17,
+        "body_length_mm": 48.5,
+        "insulation_class": "B",
+        "has_encoder": True,
+        "unit_cost_usd": 95.0,
     },
     "ldo_2504ac": {
         "preset_id": "ldo_2504ac",
@@ -4825,6 +4961,159 @@ STEPPER_CATALOG: dict[str, dict] = {
         "has_encoder": False,
         "unit_cost_usd": 29.0,
     },
+    "stepperonline_17hs08_1004s": {
+        "preset_id": "stepperonline_17hs08_1004s",
+        "name": "STEPPERONLINE 17HS08-1004S (NEMA 17 20mm Pancake, 140g)",
+        "holding_torque_nm": 0.16,
+        "rated_current_a": 1.0,
+        "run_current_a": 0.85,
+        "phase_resistance_ohm": 3.5,
+        "inductance_mh": 4.5,
+        "rotor_inertia_kg_m2": 2.2e-6,
+        "motor_mass_g": 140.0,
+        "steps_per_rev": 200,
+        "nema_size": 17,
+        "body_length_mm": 20.0,
+        "insulation_class": "B",
+        "has_encoder": False,
+        "unit_cost_usd": 12.0,
+    },
+    "ldo_42sth25_1404mac": {
+        "preset_id": "ldo_42sth25_1404mac",
+        "name": "LDO 42STH25-1404MAC (NEMA 17 25mm Slim 0.9°, 150g)",
+        "holding_torque_nm": 0.18,
+        "rated_current_a": 1.4,
+        "run_current_a": 1.1,
+        "phase_resistance_ohm": 2.4,
+        "inductance_mh": 5.5,
+        "rotor_inertia_kg_m2": 2.0e-6,
+        "motor_mass_g": 150.0,
+        "steps_per_rev": 400,
+        "nema_size": 17,
+        "body_length_mm": 25.0,
+        "insulation_class": "B",
+        "has_encoder": False,
+        "unit_cost_usd": 22.0,
+    },
+    "stepperonline_17hs13_1504s": {
+        "preset_id": "stepperonline_17hs13_1504s",
+        "name": "STEPPERONLINE 17HS13-1504S (NEMA 17 33mm Low-L 1.6mH, 220g)",
+        "holding_torque_nm": 0.23,
+        "rated_current_a": 1.5,
+        "run_current_a": 1.3,
+        "phase_resistance_ohm": 1.1,
+        "inductance_mh": 1.6,
+        "rotor_inertia_kg_m2": 3.5e-6,
+        "motor_mass_g": 220.0,
+        "steps_per_rev": 200,
+        "nema_size": 17,
+        "body_length_mm": 33.0,
+        "insulation_class": "B",
+        "has_encoder": False,
+        "unit_cost_usd": 14.0,
+    },
+    "moons_ms14hs5p4150": {
+        "preset_id": "moons_ms14hs5p4150",
+        "name": "MOONS' MS14HS5P4150 (NEMA 14 55mm 0.40 N·m, 240g)",
+        "holding_torque_nm": 0.40,
+        "rated_current_a": 1.5,
+        "run_current_a": 1.2,
+        "phase_resistance_ohm": 2.2,
+        "inductance_mh": 3.6,
+        "rotor_inertia_kg_m2": 3.5e-6,
+        "motor_mass_g": 240.0,
+        "steps_per_rev": 200,
+        "nema_size": 14,
+        "body_length_mm": 55.0,
+        "insulation_class": "B",
+        "has_encoder": False,
+        "unit_cost_usd": 24.0,
+    },
+    "ldo_35sth52_1504ah": {
+        "preset_id": "ldo_35sth52_1504ah",
+        "name": "LDO 35STH52-1504AH (NEMA 14 52mm Class H 180°C, 290g)",
+        "holding_torque_nm": 0.37,
+        "rated_current_a": 1.5,
+        "run_current_a": 1.2,
+        "phase_resistance_ohm": 2.8,
+        "inductance_mh": 3.8,
+        "rotor_inertia_kg_m2": 5.18e-6,
+        "motor_mass_g": 290.0,
+        "steps_per_rev": 200,
+        "nema_size": 14,
+        "body_length_mm": 52.0,
+        "insulation_class": "H",
+        "has_encoder": False,
+        "unit_cost_usd": 25.0,
+    },
+    "jmc_ihsv57_180w": {
+        "preset_id": "jmc_ihsv57_180w",
+        "name": "JMC iHSV57-30-18-36 (180W Integrated NEMA 23 Servo, 1.71 N·m peak)",
+        "holding_torque_nm": 1.71,
+        "rated_current_a": 7.5,
+        "run_current_a": 5.5,
+        "phase_resistance_ohm": 0.35,
+        "inductance_mh": 0.8,
+        "rotor_inertia_kg_m2": 30.0e-6,
+        "motor_mass_g": 1600.0,
+        "steps_per_rev": 200,
+        "nema_size": 23,
+        "body_length_mm": 116.0,
+        "insulation_class": "B",
+        "has_encoder": True,
+        "unit_cost_usd": 115.0,
+    },
+    "delta_ecma_400w_ac_servo": {
+        "preset_id": "delta_ecma_400w_ac_servo",
+        "name": "Delta ECMA-C20604RS (400W 60mm AC Servo, 3.82 N·m peak, 5000 RPM)",
+        "holding_torque_nm": 3.82,
+        "rated_current_a": 2.6,
+        "run_current_a": 2.6,
+        "phase_resistance_ohm": 0.4,
+        "inductance_mh": 0.6,
+        "rotor_inertia_kg_m2": 27.7e-6,
+        "motor_mass_g": 1600.0,
+        "steps_per_rev": 200,
+        "nema_size": 24,
+        "body_length_mm": 130.6,
+        "insulation_class": "F",
+        "has_encoder": True,
+        "unit_cost_usd": 320.0,
+    },
+    "stepperonline_23hs30_2804s": {
+        "preset_id": "stepperonline_23hs30_2804s",
+        "name": "STEPPERONLINE 23HS30-2804S (NEMA 23 76mm 1.9 N·m, 1100g)",
+        "holding_torque_nm": 1.9,
+        "rated_current_a": 2.8,
+        "run_current_a": 2.4,
+        "phase_resistance_ohm": 1.13,
+        "inductance_mh": 5.4,
+        "rotor_inertia_kg_m2": 44.0e-6,
+        "motor_mass_g": 1100.0,
+        "steps_per_rev": 200,
+        "nema_size": 23,
+        "body_length_mm": 76.0,
+        "insulation_class": "B",
+        "has_encoder": False,
+        "unit_cost_usd": 34.0,
+    },
+    "stepperonline_23hs45_4204s": {
+        "preset_id": "stepperonline_23hs45_4204s",
+        "name": "STEPPERONLINE 23HS45-4204S (NEMA 23 113mm 3.0 N·m, 1600g)",
+        "holding_torque_nm": 3.0,
+        "rated_current_a": 4.2,
+        "run_current_a": 3.6,
+        "phase_resistance_ohm": 0.88,
+        "inductance_mh": 3.4,
+        "rotor_inertia_kg_m2": 80.0e-6,
+        "motor_mass_g": 1600.0,
+        "steps_per_rev": 200,
+        "nema_size": 23,
+        "body_length_mm": 113.0,
+        "insulation_class": "B",
+        "has_encoder": False,
+        "unit_cost_usd": 49.0,
+    },
 }
 _hydrate_stepper_catalog(STEPPER_CATALOG)
 _hydrate_z_drive_catalog(Z_DRIVE_MECHANISM_CATALOG)
@@ -4905,11 +5194,25 @@ class KinematicsSpec(BaseModel):
         description="Largest motor acceleration a smoothing window may ask for, as a multiple of the toolhead's",
     )
     xy_stepper: StepperSpec = Field(default_factory=StepperSpec)
+    y_stepper: StepperSpec | None = Field(
+        None,
+        description="Optional independent Y-axis stepper motor for decoupled Cartesian architectures (Box Cartesian / Bedslinger); defaults to `xy_stepper` when None",
+    )
     z_stepper: StepperSpec = Field(
         default_factory=lambda: StepperSpec(
             name="NEMA17-40mm Z", holding_torque_nm=0.45, motor_mass_g=280.0
         )
     )
+
+    @property
+    def effective_x_stepper(self) -> StepperSpec:
+        """Primary / X-axis stepper motor."""
+        return self.xy_stepper
+
+    @property
+    def effective_y_stepper(self) -> StepperSpec:
+        """Y-axis stepper motor (uses `y_stepper` when set, else falls back to `xy_stepper`)."""
+        return self.y_stepper if self.y_stepper is not None else self.xy_stepper
     # Delta-specific parameters (ignored for CoreXY/Cartesian)
     delta_arm_length_mm: float = Field(280.0, gt=50)
     delta_radius_mm: float = Field(145.0, gt=30)
@@ -5221,8 +5524,10 @@ TOOLHEAD_EXTRUDER_MOUNT_CATALOG: dict[str, dict[str, Any]] = {
         "default_extruder_id": "sherpa_micro",
         "has_integrated_extruder_mesh": True,
         "mount_pad_from_port0_mm": [0.0, -21.7, 25.0],
-        "integrated_stepper_rear_from_port0_mm": [-18.2, 39.9, 45.4],
-        "integrated_umbilical_tie_from_port0_mm": [-12.0, 39.9, 64.0],
+        "integrated_stepper_rear_from_port0_mm": [15.4, 15.4, 43.3],
+        "integrated_stepper_yaw_deg": -90.0,
+        "integrated_umbilical_tie_from_port0_mm": [19.2, 2.0, 68.0],
+        "default_board_mount_asset_id": "board_mount_archetype_breakneck",
     },
     "eva3": {
         "default_extruder_id": "orbiter_v2",
@@ -6036,6 +6341,74 @@ UMBILICAL_SUPPORT_CATALOG: dict[str, dict[str, Any]] = {
     },
 }
 
+CPAP_SUPPORT_CATALOG: dict[str, dict[str, Any]] = {
+    "none": {
+        "id": "none",
+        "name": "Free / Unsupported Hose",
+        "short_name": "Free Hose",
+        "moving_mass_factor": 1.0,
+        "whip_stiffness_delta_n_per_m": 0.0,
+        "whip_damping_factor": 1.0,
+        "arch_lift_scale": 0.42,
+        "sag_scale": 1.55,
+        "notes": "Unconstrained corrugated CPAP hose draping freely with natural gravity slack and zero umbilical tie-clips.",
+    },
+    "coroute_umbilical": {
+        "id": "coroute_umbilical",
+        "name": "Clipped to Umbilical (Co-Routed Spine)",
+        "short_name": "Clip to Umbilical",
+        "moving_mass_factor": 0.92,
+        "whip_stiffness_delta_n_per_m": 12.0,
+        "whip_damping_factor": 0.80,
+        "arch_lift_scale": 1.0,
+        "sag_scale": 1.0,
+        "coroute_umbilical": True,
+        "notes": "Bundles the umbilical harness alongside the CPAP hose with figure-8 spine clips so both travel together as a single guided arch.",
+    },
+    "badge_retractor": {
+        "id": "badge_retractor",
+        "name": "Keychain Badge Retractor Suspension",
+        "short_name": "Badge Retractor",
+        "moving_mass_factor": 0.65,
+        "whip_stiffness_delta_n_per_m": 26.0,
+        "whip_damping_factor": 0.42,
+        "arch_lift_scale": 0.96,
+        "sag_scale": 0.20,
+        "suspension_kind": "badge_retractor",
+        "suspension_tension_n": 1.55,
+        "suspension_stiffness_n_per_m": 38.0,
+        "notes": "Overhead spring-reel retractor suspending the mid-span CPAP hose to offload moving inertia and keep the hose clear of the gantry.",
+    },
+    "bungee_cord": {
+        "id": "bungee_cord",
+        "name": "Overhead Bungee / Shock-Cord Suspension",
+        "short_name": "Bungee Suspension",
+        "moving_mass_factor": 0.68,
+        "whip_stiffness_delta_n_per_m": 30.0,
+        "whip_damping_factor": 0.38,
+        "arch_lift_scale": 0.96,
+        "sag_scale": 0.22,
+        "suspension_kind": "bungee_cord",
+        "suspension_tension_n": 1.45,
+        "suspension_stiffness_n_per_m": 46.0,
+        "notes": "Elastic shock-cord tether from the top frame crossmember to a mid-span CPAP hose ring.",
+    },
+    "flex_boom": {
+        "id": "flex_boom",
+        "name": "Flexible Whip Boom (Fiberglass / CF Rod)",
+        "short_name": "Flex Whip Boom",
+        "moving_mass_factor": 0.60,
+        "whip_stiffness_delta_n_per_m": 42.0,
+        "whip_damping_factor": 0.40,
+        "arch_lift_scale": 1.05,
+        "sag_scale": 0.16,
+        "suspension_kind": "flex_boom",
+        "suspension_tension_n": 1.85,
+        "suspension_stiffness_n_per_m": 62.0,
+        "notes": "Flexible fiberglass/carbon whip rod mounted to the rear-top extrusion suspending the CPAP hose cleanly overhead.",
+    },
+}
+
 UMBILICAL_RUBBING_CATALOG: dict[str, dict[str, Any]] = {
     "none": {
         "id": "none",
@@ -6216,12 +6589,12 @@ TOOLHEAD_UMBILICAL_CONNECTION_CATALOG: dict[str, dict[str, Any]] = {
     "archetype_cpap": {
         "connection_style": "cpap_corouted_clip",
         "connection_label": "Archetype CPAP Co-Routed Spine Clip",
-        "exit_offset_mm": [14.0, -24.0, 48.0],
-        "strain_relief_offset_mm": [16.0, -18.0, 68.0],
-        "launch_elevation_deg": 58.0,
+        "exit_offset_mm": [19.2, -21.0, 52.0],
+        "strain_relief_offset_mm": [19.2, -21.0, 68.0],
+        "launch_elevation_deg": 52.0,
         "coroute_with_cpap": True,
         "strain_relief_stiffness_n_per_mm": 24.0,
-        "notes": "Umbilical exits beside the Breakneck 19 mm CPAP inlet and clips along the hose arch.",
+        "notes": "Umbilical exits beside the Sherpa Micro / Breakneck 45° 19 mm CPAP coupler and clips along the hose arch.",
     },
     "monolith_toolhead_cpap": {
         "connection_style": "cpap_corouted_clip",
@@ -6349,13 +6722,13 @@ TOOLHEAD_UMBILICAL_CONNECTION_CATALOG: dict[str, dict[str, Any]] = {
 # inlet_offset_mm retained as fallback relative to X-beam centerline)
 TOOLHEAD_CPAP_INLET_CATALOG: dict[str, dict[str, Any]] = {
     "archetype_cpap": {
-        "collar_style": "top_vertical_coupler",
-        "collar_label": "Breakneck Top-Center 19 mm Coupler",
-        "inlet_from_port0_mm": [0.0, -25.4, 77.5],
-        "inlet_offset_mm": [0.0, -48.4, 77.5],
-        "launch_dir": [0.0, 0.22, 0.98],
+        "collar_style": "top_rear_swept_45",
+        "collar_label": "Breakneck 45° Swept 19 mm Coupler",
+        "inlet_from_port0_mm": [0.0, -17.1, 70.2],
+        "inlet_offset_mm": [0.0, -40.1, 70.2],
+        "launch_dir": [0.0, 0.7071, 0.7071],
         "default_hose_id_mm": 19.0,
-        "collar_stiffness_n_per_mm": 38.0,
+        "collar_stiffness_n_per_mm": 42.0,
         "is_native_cpap": True,
     },
     "monolith_toolhead_cpap": {
@@ -6771,6 +7144,14 @@ class ToolheadSpec(BaseModel):
         le=250.0,
         description="Extra CPAP hose slack fed inside the chamber (mm; 0 = auto reach slack, positive = longer/looser arch, negative = tighter)",
     )
+    cpap_support: CpapSupportType = Field(
+        "none",
+        description="CPAP hose support system: none (free unconstrained hose), coroute_umbilical (clipped to umbilical), badge_retractor, bungee_cord, or flex_boom",
+    )
+    cpap_suspension_offset_mm: tuple[float, float, float] | None = Field(
+        None,
+        description="Optional [dx, dy, dz] shift (mm) applied to the overhead CPAP suspension mount point (badge retractor, bungee cord, or flex boom); can extend outside bare frame for tall toppers",
+    )
     belt_plane_z_offset_mm: float = Field(
         0.0,
         ge=-40.0,
@@ -6839,9 +7220,34 @@ class ToolheadSpec(BaseModel):
         None,
         description="Optional [dx, dy, dz] shift (mm) applied to the overhead umbilical suspension mount point (badge retractor, bungee cord, or flex boom); can extend outside bare frame for tall toppers",
     )
+    conduit_sim_mode: ConduitSimModeType = Field(
+        "simple",
+        description=(
+            "Umbilical & CPAP simulation mode: "
+            "'simple' simulates only moving drag mass and lumped whip damping/inertia without 3D routing, "
+            "slack, entry walls, or suspension hardware; "
+            "'detailed' runs full 3D elastica routing, clearances, glands, suspensions, and 25-node conduit FEA."
+        ),
+    )
     toolhead_board: ToolheadBoardSpec = Field(
         default_factory=ToolheadBoardSpec,
         description="Toolhead PCB / onboard ADXL345 mount substructure specification",
+    )
+    tmd_mass_g: float = Field(
+        0.0,
+        ge=0.0,
+        le=120.0,
+        description=(
+            "Bolt-on Den Hartog Tuned Mass Damper (TMD) absorber mass on carriage/toolhead (g; 0 = disabled, "
+            "typical 20-45 g brass/tungsten slug on TPU/flexure mount)"
+        ),
+    )
+    tmd_target: TmdTargetType = Field(
+        "belt_mode",
+        description=(
+            "Target resonance for bolt-on TMD tuning: 'belt_mode' (adds Den Hartog damping to primary belt/drive mode) "
+            "or 'second_mode' (attenuates dominant secondary mode / toolhead pitch whip to unlock Kalico stretch compensation)"
+        ),
     )
     hotend: HotendSpec = Field(default_factory=HotendSpec)
     extruder: ExtruderSpec = Field(default_factory=ExtruderSpec)
@@ -7852,12 +8258,18 @@ class PrinterSpec(BaseModel):
 
     @property
     def effective_belt_tension_mismatch_pct(self) -> float:
-        """Combined CoreXY A/B belt tension mismatch from gantry.belt and issues."""
-        return min(
+        """Combined CoreXY A/B belt tension mismatch from gantry.belt and issues.
+
+        An instrumented load-cell tensioner equalizes A/B pretension in Newtons to within <= 1.0%.
+        """
+        raw = min(
             60.0,
             max(0.0, float(self.gantry.belt.tension_mismatch_pct))
             + max(0.0, float(self.issues.belt_tension_mismatch_pct)),
         )
+        if self.gantry.load_cell_tensioner:
+            return min(raw, 1.0)
+        return raw
 
     @property
     def effective_umbilical_rubbing(self) -> UmbilicalRubbingType:
@@ -7867,16 +8279,21 @@ class PrinterSpec(BaseModel):
         return self.toolhead.umbilical_rubbing
 
     @property
+    def is_box_frame(self) -> bool:
+        """True for cubic box-frame architectures (CoreXY and Box Cartesian)."""
+        return self.architecture in ("corexy", "box_cartesian")
+
+    @property
     def is_flying_gantry(self) -> bool:
-        """True for flying-gantry CoreXY machines (e.g. Voron 2.4 quad-belted Z) where the gantry moves in Z."""
-        return self.architecture == "corexy" and self.bed.z_drive == "belted_quad_z"
+        """True for flying-gantry box-frame machines (e.g. Voron 2.4 / Flying BoxCart) where the gantry moves in Z."""
+        return self.is_box_frame and self.bed.z_drive == "belted_quad_z"
 
     @property
     def effective_bed_subframe_style(self) -> str:
         """Resolve the physical bed subframe / Z-carrier topology from kit & Z-drive settings."""
         if self.bed.subframe_style != "auto":
             return self.bed.subframe_style
-        if self.architecture != "corexy":
+        if not self.is_box_frame:
             return "generic_twin_rail"
         if self.is_flying_gantry:
             return "voron_24_twin_2020"
@@ -7896,7 +8313,7 @@ class PrinterSpec(BaseModel):
     def panels_bolted_to_gantry_effective(self) -> bool:
         """True when bolted structural panels can and do tie directly into fixed gantry beams."""
         return (
-            self.architecture == "corexy"
+            self.is_box_frame
             and self.frame.enclosed_panels
             and self.frame.panel_mounting == "bolted_structural"
             and self.frame.bolt_panels_to_gantry

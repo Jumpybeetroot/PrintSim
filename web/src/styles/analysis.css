@@ -1905,13 +1905,19 @@
 }
 
 /* ==========================================================================
-   Belt Drive Simulation card (BeltSimPanel, Shaper tab) and its viewport HUD
+   Belt Drive Simulation card (BeltSimPanel, Belts tab) and its viewport HUD
    ========================================================================== */
 
 .belt-sim-note {
   font-size: var(--fs-xs);
   color: var(--muted);
   line-height: 1.35;
+}
+
+.belt-interp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .belt-sim-meta {

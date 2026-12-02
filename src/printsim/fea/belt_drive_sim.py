@@ -58,6 +58,7 @@ from __future__ import annotations
 
 import math
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -108,6 +109,7 @@ class BeltSimOptions:
     transverse_seed_m: float = 0.0
     initial_carriage_offset_m: tuple[float, float] = (0.0, 0.0)
     geometry_step_s: float = 1.0e-3
+    fast_preview: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -163,10 +165,11 @@ class _TensionLaw:
     def __init__(self, ea_fn, t_ref_n: float, linear: bool) -> None:
         self.linear = bool(linear)
         self.ea0 = float(ea_fn(t_ref_n))
+        self.inv_ea0 = 1.0 / self.ea0
         t_max = max(40.0 * t_ref_n, 2000.0)
         tg = np.concatenate([[0.0], np.geomspace(1e-3, t_max, 600)])
         if self.linear:
-            inv = np.full_like(tg, 1.0 / self.ea0)
+            inv = np.full_like(tg, self.inv_ea0)
         else:
             inv = np.array([1.0 / ea_fn(float(t)) for t in tg])
         g = np.concatenate([[0.0], np.cumsum(0.5 * (inv[1:] + inv[:-1]) * np.diff(tg))])
@@ -176,19 +179,57 @@ class _TensionLaw:
 
     def g_of(self, t: np.ndarray | float) -> np.ndarray:
         if self.linear:
-            return np.asarray(t) / self.ea0
+            return np.asarray(t) * self.inv_ea0
         return np.interp(t, self.tg, self.g)
 
-    def solve(self, delta: np.ndarray, m: np.ndarray, c: np.ndarray) -> np.ndarray:
+    def solve(
+        self,
+        delta: np.ndarray,
+        m: np.ndarray,
+        c: np.ndarray,
+        t_guess: np.ndarray | None = None,
+    ) -> np.ndarray:
         """Tension of each span for stretch ``delta`` (m), unstretched length ``m`` (m), ``c`` (m/N)."""
+        min_r = np.minimum.reduce
         if self.linear:
-            return np.maximum(delta, 0.0) / (m / self.ea0 + c)
-        t = np.maximum(delta, 0.0) / (m / self.ea0 + c)
-        for _ in range(4):
-            f = m * np.interp(t, self.tg, self.g) + c * t - delta
-            fp = m * np.interp(t, self.tg, self.inv_ea) + c
-            t = np.maximum(t - f / fp, 0.0)
-        return np.where(delta > 0.0, t, 0.0)
+            t = delta / (m * self.inv_ea0 + c)
+            np.maximum(t, 0.0, out=t)
+            return t
+        tg = self.tg
+        g = self.g
+        inv_ea = self.inv_ea
+        any_slack = min_r(delta) <= 0.0
+        if t_guess is None:
+            t = np.maximum(delta, 0.0) / (m * self.inv_ea0 + c) if any_slack else delta / (m * self.inv_ea0 + c)
+            for _ in range(4):
+                f = m * np.interp(t, tg, g) + c * t - delta
+                fp = m * np.interp(t, tg, inv_ea) + c
+                step_t = f / fp
+                t -= step_t
+                np.maximum(t, 0.0, out=t)
+                if float(np.dot(step_t, step_t)) <= 1e-8:
+                    break
+            return np.where(delta > 0.0, t, 0.0) if any_slack else t
+
+        if any_slack or min_r(t_guess) <= 0.0:
+            t = np.where(delta > 0.0, np.where(t_guess > 0.0, t_guess, delta / (m * self.inv_ea0 + c)), 0.0)
+        else:
+            t = t_guess.copy()
+        f = m * np.interp(t, tg, g) + c * t - delta
+        fp = m * np.interp(t, tg, inv_ea) + c
+        step_t = f / fp
+        t -= step_t
+        np.maximum(t, 0.0, out=t)
+        if float(np.dot(step_t, step_t)) > 2.5e-3 or any_slack:
+            for _ in range(3):
+                f = m * np.interp(t, tg, g) + c * t - delta
+                fp = m * np.interp(t, tg, inv_ea) + c
+                step_t = f / fp
+                t -= step_t
+                np.maximum(t, 0.0, out=t)
+                if float(np.dot(step_t, step_t)) <= 1e-8:
+                    break
+        return np.where(delta > 0.0, t, 0.0) if any_slack else t
 
     def energy(self, delta: np.ndarray, m: np.ndarray, c: np.ndarray) -> np.ndarray:
         """Strain energy ``integral_0^delta T d(delta)`` (linear law only; used by tests)."""
@@ -596,13 +637,19 @@ def _span_geometry(layout, span_defs, refs, dx, dy):
     out_b = np.zeros((n_s, 2))
     for s, d in enumerate(span_defs):
         g = geos[d.chain_idx]
-        out_lam[s] = float(np.sum(lam[d.chain_idx][d.members]))
-        m = d.members[0]
-        out_ell[s] = float(np.sum(g.span_length_m[d.members]))
+        members = d.members
+        m = members[0]
+        if len(members) == 1:
+            out_lam[s] = lam[d.chain_idx][m]
+            out_ell[s] = g.span_length_m[m]
+        else:
+            out_lam[s] = float(np.sum(lam[d.chain_idx][members]))
+            out_ell[s] = float(np.sum(g.span_length_m[members]))
         u = g.span_dir[m]
-        out_nrm[s] = (-u[1], u[0])
+        out_nrm[s, 0] = -u[1]
+        out_nrm[s, 1] = u[0]
         out_a[s] = g.span_start_m[m]
-        out_b[s] = g.span_end_m[d.members[-1]]
+        out_b[s] = g.span_end_m[members[-1]]
     return out_lam, out_ell, out_nrm, out_a, out_b
 
 
@@ -730,6 +777,8 @@ def _estimate_dt(model: BeltDriveModel) -> float:
     k_q = np.einsum("s,si,sj->ij", model.k_lin, model.meta["j0"], model.meta["j0"])
     w2 += list(np.linalg.eigvalsh(model.mass_inv @ k_q).real)
     w_max = math.sqrt(max(max(w2), 1.0))
+    if model.options.fast_preview:
+        return float(min(1.0e-4, max(4.0e-6, 1.1 / w_max)))
     return float(min(5e-5, max(2e-6, 0.5 / w_max)))
 
 
@@ -738,6 +787,7 @@ def simulate_belt_drive(
     trajectory: Trajectory,
     options: BeltSimOptions | None = None,
     model: BeltDriveModel | None = None,
+    progress_cb: Callable[[int, int, str], None] | None = None,
 ) -> BeltDriveSimResult:
     """Integrate the belt drive through ``trajectory`` (bed coordinates, SI)."""
     t_start = time.perf_counter()
@@ -755,7 +805,7 @@ def simulate_belt_drive(
     dt_tr = float(t_tr[1] - t_tr[0])
     t_end = float(t_tr[-1])
 
-    # Geometry along the commanded path (linearised between samples)
+    # Geometry along the commanded path (linearised between samples; skip stationary repeats)
     n_g = max(int(math.ceil(t_end / opt.geometry_step_s)) + 1, 2)
     t_g = np.linspace(0.0, t_end, n_g)
     qc_g = np.column_stack([np.interp(t_g, t_tr, qc_tr[:, 0]), np.interp(t_g, t_tr, qc_tr[:, 1])])
@@ -763,9 +813,20 @@ def simulate_belt_drive(
     ell_g = np.zeros((n_g, n_s))
     nrm_g = np.zeros((n_g, n_s, 2))
     jac_g = np.zeros((n_g, n_s, 2))
+    prev_dx = float("nan")
+    prev_dy = float("nan")
     for k in range(n_g):
-        lam_g[k], ell_g[k], nrm_g[k], _, _ = _span_geometry(lay, mdl.span_defs, refs, qc_g[k, 0], qc_g[k, 1])
-        jac_g[k] = _span_jacobian(lay, mdl.span_defs, refs, qc_g[k, 0], qc_g[k, 1])
+        dx_k = float(qc_g[k, 0])
+        dy_k = float(qc_g[k, 1])
+        if k > 0 and dx_k == prev_dx and dy_k == prev_dy:
+            lam_g[k] = lam_g[k - 1]
+            ell_g[k] = ell_g[k - 1]
+            nrm_g[k] = nrm_g[k - 1]
+            jac_g[k] = jac_g[k - 1]
+        else:
+            lam_g[k], ell_g[k], nrm_g[k], _, _ = _span_geometry(lay, mdl.span_defs, refs, dx_k, dy_k)
+            jac_g[k] = _span_jacobian(lay, mdl.span_defs, refs, dx_k, dy_k)
+            prev_dx, prev_dy = dx_k, dy_k
 
     # Belt material that keeps every span at pretension moves by dLambda / (1 + g(T0)).
     lam_ref = np.asarray(mdl.meta["lam0"], dtype=float)
@@ -811,168 +872,376 @@ def simulate_belt_drive(
     n_steps = max(int(math.ceil(t_end / dt)), 1)
     dt = t_end / n_steps
 
-    mm = np.arange(1, kmax + 1, dtype=float)
-    gmat = gyroscopic_matrix(kmax)
-    sgn = np.where(mm % 2 == 1, 1.0, -1.0)  # (-1)^(m+1)
-    c_a = -2.0 / (mm * math.pi)
-    c_b = -2.0 * sgn / (mm * math.pi)
-    sin_mid = np.sin(mm * math.pi / 2.0)
-    mask = mdl.mode_mask.astype(float)
+    # Hoist all invariant matrices, scalars, and feature flags outside the RK4 loop.
+    mask_full = mdl.mode_mask
+    has_flap = bool(kmax and mask_full.any())
+    k_eff = int(np.max(np.sum(mask_full, axis=1))) if has_flap else 0
+    o_flap = 4 + 2 * n_r
+    n_sk = n_s * k_eff
+    state_size = o_flap + (2 * n_sk if has_flap else 0)
+
+    mm_eff = np.arange(1, k_eff + 1, dtype=float) if has_flap else np.zeros(0, dtype=float)
+    mm2_eff = mm_eff * mm_eff
+    mm_pi2_eff = (mm_eff * math.pi) ** 2
+    gmat_T = np.ascontiguousarray(gyroscopic_matrix(k_eff).T) if has_flap else np.zeros((0, 0))
+    sgn_eff = np.where(mm_eff % 2 == 1, 1.0, -1.0)
+    c_a_eff = -2.0 / (mm_eff * math.pi) if has_flap else np.zeros(0)
+    c_b_eff = -2.0 * sgn_eff / (mm_eff * math.pi) if has_flap else np.zeros(0)
+    sin_mid_eff = np.sin(mm_eff * math.pi / 2.0) if has_flap else np.zeros(0)
+    mask_eff = mask_full[:, :k_eff].astype(float) if has_flap else np.zeros((n_s, 0))
+    all_modes_active = bool(np.all(mask_eff)) if has_flap else True
+
     mu, ei = mdl.mu_kg_m, mdl.ei_nm2
+    inv_mu = 1.0 / mu
+    ei_mu_mm_pi4 = (ei * inv_mu) * (mm_pi2_eff * mm_pi2_eff)
     zeta_w = mdl.zeta_flap
+    two_zeta_w = 2.0 * zeta_w
+    has_zeta_w = bool(zeta_w > 0.0)
     m0, c_ser, c_damp = mdl.m0, mdl.c_ser, mdl.c_damp
-    bmat, cmat = mdl.b_mat, mdl.c_mat
-    j_rot = mdl.rot_inertia
+    has_damp = bool(np.any(c_damp > 0.0))
+    bmat = np.ascontiguousarray(mdl.b_mat)
+    bmat_T = np.ascontiguousarray(mdl.b_mat.T)
+    cmat = np.ascontiguousarray(mdl.c_mat)
+    inv_j_rot = 1.0 / mdl.rot_inertia
     k_th, b_th = mdl.rot_k_theta, mdl.rot_b_theta
+    has_k_th = bool(np.any(k_th != 0.0))
+    has_b_th = bool(np.any(b_th != 0.0))
+    k_th_drive = k_th[rot_drive] if n_d else np.zeros(0)
+    b_th_drive = b_th[rot_drive] if n_d else np.zeros(0)
     drag = mdl.rot_drag_nm
-    back_t = mdl.rot_back_tension
-    rot_r = mdl.rot_radius
+    has_drag = bool(np.any(drag > 0.0))
+    rot_r_back_t = mdl.rot_radius * mdl.rot_back_tension
     minv = mdl.mass_inv
+    m00, m01 = float(minv[0, 0]), float(minv[0, 1])
+    m10, m11 = float(minv[1, 0]), float(minv[1, 1])
     fr = mdl.rail_friction_n
-    hold = hold_start
-    upx, upy, dnx, dny = mdl.up_body_x, mdl.up_body_y, mdl.dn_body_x, mdl.dn_body_y
+    fr0, fr1 = float(fr[0]), float(fr[1])
+    has_rail_fr = bool(fr0 > 0.0 or fr1 > 0.0)
+    inv_fr_v_eps = 1.0 / _FRICTION_V_EPS_M_S
+    inv_fr_w_eps = 1.0 / _FRICTION_W_EPS_RAD_S
+    hold0, hold1 = float(hold_start[0]), float(hold_start[1])
     lock = bool(opt.lock_motors)
+    has_lock_drive = bool(lock and rot_drive.size)
+    law_solve = mdl.law.solve
+
+    if has_flap:
+        upx_ca_dnx_cb = (
+            mdl.up_body_x[:, None] * c_a_eff[None, :] + mdl.dn_body_x[:, None] * c_b_eff[None, :]
+        )
+        upy_ca_dny_cb = (
+            mdl.up_body_y[:, None] * c_a_eff[None, :] + mdl.dn_body_y[:, None] * c_b_eff[None, :]
+        )
+    else:
+        upx_ca_dnx_cb = np.zeros((n_s, 0))
+        upy_ca_dny_cb = np.zeros((n_s, 0))
+
+    # Precompute forward finite differences for fast vectorized chunk interpolation
+    dlam_g = np.diff(lam_g, axis=0)
+    djac_g = np.diff(jac_g, axis=0)
+    dell_g = np.diff(ell_g, axis=0)
+    dnrm_g = np.diff(nrm_g, axis=0)
+    dqc_g = np.diff(qc_g, axis=0)
+    dphi_g_val = np.diff(phi_g, axis=0)
+    ddphi_g = np.diff(dphi_g, axis=0)
+    dqc_tr = np.diff(qc_tr, axis=0)
+    dvc_tr = np.diff(vc_tr, axis=0)
     inv_dtg = (n_g - 1) / max(t_end, 1e-12)
     inv_dtr = 1.0 / dt_tr
     n_tr = len(t_tr)
+    g_clamp = n_g - 1.000001
+    tr_clamp = n_tr - 1.000001
 
-    def _interp_g(t: float):
-        x = min(max(t * inv_dtg, 0.0), n_g - 1.000001)
-        k = int(x)
-        w = x - k
-        return k, w
+    def _prepare_chunk(step_start: int, step_end: int):
+        """Vectorized pre-interpolation of geometry & motor commands over [step_start, step_end]."""
+        n_half = 2 * (step_end - step_start) + 1
+        t_c = (2 * step_start + np.arange(n_half, dtype=float)) * (0.5 * dt)
+        xg = np.clip(t_c * inv_dtg, 0.0, g_clamp)
+        kg = xg.astype(np.intp)
+        wg = xg - kg
+        wg1 = wg[:, None]
+        wg2 = wg[:, None, None]
 
-    def _cmd(t: float):
-        x = min(max(t * inv_dtr, 0.0), n_tr - 1.000001)
-        k = int(x)
-        w = x - k
-        qc = qc_tr[k] * (1.0 - w) + qc_tr[k + 1] * w
-        vc = vc_tr[k] * (1.0 - w) + vc_tr[k + 1] * w
-        return qc, vc
+        lam_c = lam_g[kg] + wg1 * dlam_g[kg]
+        jac_c = jac_g[kg] + wg2 * djac_g[kg]
+        qcg_c = qc_g[kg] + wg1 * dqc_g[kg]
+        lam_eff_c = lam_c - np.einsum("mij,mj->mi", jac_c, qcg_c)
 
-    def _state_forces(t, q, qd, phi, phid, wq, wd):
-        k, w = _interp_g(t)
-        lam = lam_g[k] * (1.0 - w) + lam_g[k + 1] * w
-        jac = jac_g[k] * (1.0 - w) + jac_g[k + 1] * w
-        ell = ell_g[k] * (1.0 - w) + ell_g[k + 1] * w
-        nrm = nrm_g[k] * (1.0 - w) + nrm_g[k + 1] * w
-        qcg = qc_g[k] * (1.0 - w) + qc_g[k + 1] * w
-        kk = (mm[None, :] * math.pi) / ell[:, None]
-        dl_w = (math.pi**2 / (4.0 * ell)) * np.sum((mm[None, :] ** 2) * wq * wq, axis=1)
-        dl_w_dot = (math.pi**2 / (2.0 * ell)) * np.sum((mm[None, :] ** 2) * wq * wd, axis=1)
-        m_s = m0 + bmat @ phi
-        delta = lam + jac @ (q - qcg) + dl_w - m_s
-        ddot = jac @ qd + dl_w_dot - bmat @ phid
-        tens = mdl.law.solve(delta, m_s, c_ser) + c_damp * ddot
-        tens = np.where(delta > 0.0, np.maximum(tens, 0.0), 0.0)
-        return tens, jac, ell, nrm, kk
+        xtr = np.clip(t_c * inv_dtr, 0.0, tr_clamp)
+        ktr = xtr.astype(np.intp)
+        wtr1 = (xtr - ktr)[:, None]
+        qc_c = qc_tr[ktr] + wtr1 * dqc_tr[ktr]
+        vc_c = vc_tr[ktr] + wtr1 * dvc_tr[ktr]
 
-    def rhs(t: float, y: np.ndarray) -> np.ndarray:
-        q, qd = y[0:2], y[2:4]
-        phi, phid = y[4 : 4 + n_r], y[4 + n_r : 4 + 2 * n_r]
-        o = 4 + 2 * n_r
-        wq = y[o : o + n_s * kmax].reshape(n_s, kmax)
-        wd = y[o + n_s * kmax :].reshape(n_s, kmax)
-        tens, jac, ell, nrm, kk = _state_forces(t, q, qd, phi, phid, wq, wd)
-        f_q = -(tens @ jac) + hold
-        if fr[0] > 0.0 or fr[1] > 0.0:
-            f_q = f_q - fr * np.tanh(qd / _FRICTION_V_EPS_M_S)
-        qdd = minv @ f_q
-        torque = bmat.T @ tens + rot_r * back_t - drag * np.tanh(phid / _FRICTION_W_EPS_RAD_S)
-        if rot_drive.size:
-            k_, w_ = _interp_g(t)
-            qc, vc = _cmd(t)
-            qcg = qc_g[k_] * (1.0 - w_) + qc_g[k_ + 1] * w_
-            dph = dphi_g[k_] * (1.0 - w_) + dphi_g[k_ + 1] * w_
-            ph_c = phi_g[k_] * (1.0 - w_) + phi_g[k_ + 1] * w_ + dph @ (qc - qcg)
-            phd_c = dph @ vc
-            torque[rot_drive] += k_th[rot_drive] * (ph_c - phi[rot_drive]) + b_th[rot_drive] * (
-                phd_c - phid[rot_drive]
-            )
-        phidd = torque / j_rot
-        if lock and rot_drive.size:
-            phidd[rot_drive] = 0.0
-        if kmax and mask.any():
-            v = cmat @ phid
-            vdot = cmat @ phidd
-            om2 = np.maximum(tens / mu - v * v, 0.0)[:, None] * kk * kk + (ei / mu) * kk**4
-            om = np.sqrt(om2)
-            a0 = nrm[:, 0] * qdd[0] * upx + nrm[:, 1] * qdd[1] * upy
-            al = nrm[:, 0] * qdd[0] * dnx + nrm[:, 1] * qdd[1] * dny
-            wdd = (
-                -om2 * wq
-                - 2.0 * zeta_w * om * wd
-                - (4.0 * v / ell)[:, None] * (wd @ gmat.T)
-                - (2.0 * vdot / ell)[:, None] * (wq @ gmat.T)
-                + a0[:, None] * c_a[None, :]
-                + al[:, None] * c_b[None, :]
-            ) * mask
+        rot_cmd_c = np.broadcast_to(rot_r_back_t, (n_half, n_r)).copy()
+        if n_d:
+            dph_c = dphi_g[kg] + wg2 * ddphi_g[kg]
+            ph_c = phi_g[kg] + wg1 * dphi_g_val[kg] + np.einsum("mij,mj->mi", dph_c, qc_c - qcg_c)
+            phd_c = np.einsum("mij,mj->mi", dph_c, vc_c)
+            rot_cmd_c[:, rot_drive] += k_th_drive[None, :] * ph_c + b_th_drive[None, :] * phd_c
+
+        if has_flap:
+            ell_c = ell_g[kg] + wg1 * dell_g[kg]
+            nrm_c = nrm_g[kg] + wg2 * dnrm_g[kg]
+            inv_ell_c = 1.0 / ell_c
+            inv_ell2_c = inv_ell_c * inv_ell_c
+            pi2_4_c = (math.pi**2 / 4.0) * inv_ell_c
+            pi2_2_c = (math.pi**2 / 2.0) * inv_ell_c
+            four_inv_ell_c = 4.0 * inv_ell_c
+            two_inv_ell_c = 2.0 * inv_ell_c
+            ei_mu_kk4_c = (inv_ell2_c * inv_ell2_c)[:, :, None] * ei_mu_mm_pi4[None, None, :]
+            nrm_fx_c = nrm_c[:, :, 0:1] * upx_ca_dnx_cb[None, :, :]
+            nrm_fy_c = nrm_c[:, :, 1:2] * upy_ca_dny_cb[None, :, :]
         else:
-            wdd = np.zeros((n_s, kmax))
-        return np.concatenate([qd, qdd, phid, phidd, wd.ravel(), wdd.ravel()])
+            inv_ell2_c = pi2_4_c = pi2_2_c = four_inv_ell_c = two_inv_ell_c = None
+            ei_mu_kk4_c = nrm_fx_c = nrm_fy_c = None
+        return (
+            lam_eff_c,
+            jac_c,
+            rot_cmd_c,
+            qc_c,
+            inv_ell2_c,
+            pi2_4_c,
+            pi2_2_c,
+            four_inv_ell_c,
+            two_inv_ell_c,
+            ei_mu_kk4_c,
+            nrm_fx_c,
+            nrm_fy_c,
+        )
 
     # Initial state: at rest on the command, pretension everywhere
-    qc0, _ = _cmd(0.0)
-    y = np.zeros(4 + 2 * n_r + 2 * n_s * kmax)
-    y[0:2] = qc0 + np.asarray(opt.initial_carriage_offset_m, dtype=float)
+    y = np.zeros(state_size, dtype=float)
+    y[0:2] = qc_tr[0] + np.asarray(opt.initial_carriage_offset_m, dtype=float)
     y[4 : 4 + n_r] = phi0
-    if opt.transverse_seed_m and mask.any():
-        o = 4 + 2 * n_r
-        seed = np.zeros((n_s, kmax))
-        seed[:, 0] = float(opt.transverse_seed_m) * mask[:, 0]
-        y[o : o + n_s * kmax] = seed.ravel()
+    if opt.transverse_seed_m and has_flap:
+        seed = np.zeros((n_s, k_eff), dtype=float)
+        seed[:, 0] = float(opt.transverse_seed_m) * mask_eff[:, 0]
+        y[o_flap : o_flap + n_sk] = seed.ravel()
+
+    # Preallocated RK4 scratch arrays and warm-start tension buffer
+    k1 = np.empty(state_size, dtype=float)
+    k2 = np.empty(state_size, dtype=float)
+    k3 = np.empty(state_size, dtype=float)
+    k4 = np.empty(state_size, dtype=float)
+    y_tmp = np.empty(state_size, dtype=float)
+    t_warm = np.full(n_s, mdl.t0_n, dtype=float)
 
     # Uniform strides, so the recorded series have one fixed time step (needed by the FFTs).
     rec_stride = max(1, int(math.ceil(n_steps / max(int(opt.n_record) - 1, 1))))
     fr_stride = max(1, int(math.ceil(n_steps / max(int(opt.n_frames) - 1, 1))))
-    rec_set = set(range(0, n_steps + 1, rec_stride))
-    fr_steps = set(range(0, n_steps + 1, fr_stride))
 
     rec_t, rec_qc, rec_q, rec_t_n, rec_w, rec_phi = [], [], [], [], [], []
     fr_t, fr_q, fr_modes, fr_tn = [], [], [], []
+    zero_flap_mid = np.zeros(n_s, dtype=float)
+    zero_modes_full = np.zeros((n_s, kmax), dtype=float)
+    empty_phi = np.zeros(0, dtype=float)
+    pad_k = kmax - k_eff
 
-    def _record(step: int, t: float, yv: np.ndarray) -> None:
-        q, qd = yv[0:2], yv[2:4]
-        phi, phid = yv[4 : 4 + n_r], yv[4 + n_r : 4 + 2 * n_r]
-        o = 4 + 2 * n_r
-        wq = yv[o : o + n_s * kmax].reshape(n_s, kmax)
-        wd = yv[o + n_s * kmax :].reshape(n_s, kmax)
-        tens = _state_forces(t, q, qd, phi, phid, wq, wd)[0]
-        qc, _ = _cmd(t)
-        if step in rec_set:
+    h = dt
+    half_h = 0.5 * h
+    h_sixth = h / 6.0
+    chunk_steps = 512
+    prog_label = "Integrating lumped belt drive" if opt.lumped else "Integrating CoreXY belt drive"
+    if progress_cb is not None:
+        progress_cb(0, n_steps, prog_label)
+
+    # Chunk-local state references updated on every chunk boundary
+    lam_eff_c = jac_c = rot_cmd_c = qc_c = None
+    inv_ell2_c = pi2_4_c = pi2_2_c = four_inv_ell_c = two_inv_ell_c = None
+    ei_mu_kk4_c = nrm_fx_c = nrm_fy_c = None
+
+    def _compute_tension(ci: int, yv: np.ndarray) -> np.ndarray:
+        q = yv[0:2]
+        qd = yv[2:4]
+        phi = yv[4 : 4 + n_r]
+        phid = yv[4 + n_r : o_flap]
+        jac = jac_c[ci]
+        m_s = m0 + bmat @ phi
+        delta = lam_eff_c[ci] + jac @ q - m_s
+        if has_flap:
+            wq = yv[o_flap : o_flap + n_sk].reshape(n_s, k_eff)
+            wd = yv[o_flap + n_sk :].reshape(n_s, k_eff)
+            delta += pi2_4_c[ci] * ((wq * wq) @ mm2_eff)
+        t_el = law_solve(delta, m_s, c_ser, t_warm)
+        t_warm[:] = t_el
+        if has_damp:
+            ddot = jac @ qd - bmat @ phid
+            if has_flap:
+                ddot += pi2_2_c[ci] * ((wq * wd) @ mm2_eff)
+            tens = t_el + c_damp * ddot
+            np.maximum(tens, 0.0, out=tens)
+            if np.minimum.reduce(delta) <= 0.0:
+                tens = np.where(delta > 0.0, tens, 0.0)
+            return tens
+        return t_el
+
+    def _rhs_into(ci: int, yv: np.ndarray, out: np.ndarray) -> None:
+        q = yv[0:2]
+        qd = yv[2:4]
+        phi = yv[4 : 4 + n_r]
+        phid = yv[4 + n_r : o_flap]
+        jac = jac_c[ci]
+        m_s = m0 + bmat @ phi
+        delta = lam_eff_c[ci] + jac @ q - m_s
+        if has_flap:
+            wq = yv[o_flap : o_flap + n_sk].reshape(n_s, k_eff)
+            wd = yv[o_flap + n_sk :].reshape(n_s, k_eff)
+            delta += pi2_4_c[ci] * ((wq * wq) @ mm2_eff)
+        t_el = law_solve(delta, m_s, c_ser, t_warm)
+        t_warm[:] = t_el
+        if has_damp:
+            ddot = jac @ qd - bmat @ phid
+            if has_flap:
+                ddot += pi2_2_c[ci] * ((wq * wd) @ mm2_eff)
+            tens = t_el + c_damp * ddot
+            np.maximum(tens, 0.0, out=tens)
+            if np.minimum.reduce(delta) <= 0.0:
+                tens = np.where(delta > 0.0, tens, 0.0)
+        else:
+            tens = t_el
+
+        tj = tens @ jac
+        fq0 = hold0 - float(tj[0])
+        fq1 = hold1 - float(tj[1])
+        if has_rail_fr:
+            fq0 -= fr0 * math.tanh(float(qd[0]) * inv_fr_v_eps)
+            fq1 -= fr1 * math.tanh(float(qd[1]) * inv_fr_v_eps)
+        qdd0 = m00 * fq0 + m01 * fq1
+        qdd1 = m10 * fq0 + m11 * fq1
+
+        out[0] = qd[0]
+        out[1] = qd[1]
+        out[2] = qdd0
+        out[3] = qdd1
+
+        torque = bmat_T @ tens + rot_cmd_c[ci]
+        if has_k_th:
+            torque -= k_th * phi
+        if has_b_th:
+            torque -= b_th * phid
+        if has_drag:
+            torque -= drag * np.tanh(phid * inv_fr_w_eps)
+        phidd = torque * inv_j_rot
+        if has_lock_drive:
+            phidd[rot_drive] = 0.0
+
+        out[4 : 4 + n_r] = phid
+        out[4 + n_r : o_flap] = phidd
+
+        if has_flap:
+            out[o_flap : o_flap + n_sk] = yv[o_flap + n_sk :]
+            v = cmat @ phid
+            vdot = cmat @ phidd
+            c2 = tens * inv_mu - v * v
+            np.maximum(c2, 0.0, out=c2)
+            om2 = (c2 * inv_ell2_c[ci])[:, None] * mm_pi2_eff + ei_mu_kk4_c[ci]
+            wdd = -om2 * wq
+            if has_zeta_w:
+                wdd -= (two_zeta_w * np.sqrt(om2)) * wd
+            wdd -= (
+                (four_inv_ell_c[ci] * v)[:, None] * wd + (two_inv_ell_c[ci] * vdot)[:, None] * wq
+            ) @ gmat_T
+            wdd += qdd0 * nrm_fx_c[ci] + qdd1 * nrm_fy_c[ci]
+            if not all_modes_active:
+                wdd *= mask_eff
+            out[o_flap + n_sk :] = wdd.ravel()
+
+    def _record(step: int, ci: int, t: float, yv: np.ndarray) -> None:
+        tens = _compute_tension(ci, yv)
+        q = yv[0:2]
+        if step % rec_stride == 0:
             rec_t.append(t)
-            rec_qc.append(qc + ref)
+            rec_qc.append(qc_c[ci] + ref)
             rec_q.append(q + ref)
-            rec_t_n.append(tens)
-            rec_w.append(wq @ sin_mid)
-            rec_phi.append(phi[rot_drive] if n_d else np.zeros(0))
-        if step in fr_steps:
+            rec_t_n.append(tens.copy())
+            if has_flap:
+                wq = yv[o_flap : o_flap + n_sk].reshape(n_s, k_eff)
+                rec_w.append(wq @ sin_mid_eff)
+            else:
+                rec_w.append(zero_flap_mid.copy())
+            rec_phi.append(yv[4 : 4 + n_r][rot_drive].copy() if n_d else empty_phi)
+        if step % fr_stride == 0:
             fr_t.append(t)
             fr_q.append(q.copy())
-            fr_modes.append(wq.copy())
-            fr_tn.append(tens)
+            if has_flap:
+                wq = yv[o_flap : o_flap + n_sk].reshape(n_s, k_eff)
+                if pad_k > 0:
+                    padded = np.zeros((n_s, kmax), dtype=float)
+                    padded[:, :k_eff] = wq
+                    fr_modes.append(padded)
+                else:
+                    fr_modes.append(wq.copy())
+            else:
+                fr_modes.append(zero_modes_full.copy())
+            fr_tn.append(tens.copy())
 
-    t = 0.0
-    _record(0, t, y)
-    h = dt
-    for step in range(1, n_steps + 1):
-        k1 = rhs(t, y)
-        k2 = rhs(t + 0.5 * h, y + 0.5 * h * k1)
-        k3 = rhs(t + 0.5 * h, y + 0.5 * h * k2)
-        k4 = rhs(t + h, y + h * k3)
-        y = y + (h / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
-        t = step * h
-        if not np.all(np.isfinite(y)):
-            raise FloatingPointError(f"belt drive integration diverged at t = {t:.4f} s")
-        if step in rec_set or step in fr_steps:
-            _record(step, t, y)
+    for chunk_start in range(0, n_steps, chunk_steps):
+        chunk_end = min(chunk_start + chunk_steps, n_steps)
+        (
+            lam_eff_c,
+            jac_c,
+            rot_cmd_c,
+            qc_c,
+            inv_ell2_c,
+            pi2_4_c,
+            pi2_2_c,
+            four_inv_ell_c,
+            two_inv_ell_c,
+            ei_mu_kk4_c,
+            nrm_fx_c,
+            nrm_fy_c,
+        ) = _prepare_chunk(chunk_start, chunk_end)
+
+        if chunk_start == 0:
+            _record(0, 0, 0.0, y)
+
+        for local_s in range(chunk_end - chunk_start):
+            step = chunk_start + local_s + 1
+            ci0 = 2 * local_s
+            ci_half = ci0 + 1
+            ci1 = ci0 + 2
+
+            _rhs_into(ci0, y, k1)
+            np.multiply(k1, half_h, out=y_tmp)
+            y_tmp += y
+            _rhs_into(ci_half, y_tmp, k2)
+            np.multiply(k2, half_h, out=y_tmp)
+            y_tmp += y
+            _rhs_into(ci_half, y_tmp, k3)
+            np.multiply(k3, h, out=y_tmp)
+            y_tmp += y
+            _rhs_into(ci1, y_tmp, k4)
+
+            k2 += k3
+            k2 *= 2.0
+            k1 += k2
+            k1 += k4
+            k1 *= h_sixth
+            y += k1
+
+            if (step & 31) == 0 or step == n_steps:
+                if not np.all(np.isfinite(y)):
+                    raise FloatingPointError(f"belt drive integration diverged at t = {step * h:.4f} s")
+            if step % rec_stride == 0 or step % fr_stride == 0:
+                _record(step, ci1, step * h, y)
+
+        if progress_cb is not None:
+            progress_cb(chunk_end, n_steps, prog_label)
 
     # Frame geometry at the simulated positions
     f_start = np.zeros((len(fr_t), n_s, 2))
     f_end = np.zeros((len(fr_t), n_s, 2))
+    prev_qx = float("nan")
+    prev_qy = float("nan")
     for i, q in enumerate(fr_q):
-        _, _, _, a, b = _span_geometry(lay, mdl.span_defs, refs, float(q[0]), float(q[1]))
-        f_start[i], f_end[i] = a, b
+        qx, qy = float(q[0]), float(q[1])
+        if i > 0 and qx == prev_qx and qy == prev_qy:
+            f_start[i] = f_start[i - 1]
+            f_end[i] = f_end[i - 1]
+        else:
+            _, _, _, a, b = _span_geometry(lay, mdl.span_defs, refs, qx, qy)
+            f_start[i], f_end[i] = a, b
+            prev_qx, prev_qy = qx, qy
     span_z = np.array([lay.chains[d.chain_idx].z_m for d in mdl.span_defs])
     return BeltDriveSimResult(
         mode="lumped" if opt.lumped else "full",
@@ -1058,6 +1327,10 @@ def run_belt_scenario(
     include_frames: bool = True,
     options: BeltSimOptions | None = None,
     toolhead_rel_pos: tuple[float, float, float] | None = None,
+    fast_preview: bool = False,
+    max_flap_modes: int | None = None,
+    flap_cutoff_hz: float | None = None,
+    progress_cb: Callable[[int, int, str], None] | None = None,
 ) -> dict:
     """Build the assembly, run one scenario with the full belt (and lumped), return a JSON dict.
 
@@ -1079,7 +1352,25 @@ def run_belt_scenario(
         raise ValueError(f"scenario must be one of {BELT_SIM_SCENARIOS}")
     if spec.architecture != "corexy":
         raise ValueError("the belt drive simulator covers CoreXY machines only")
-    opt = options or BeltSimOptions()
+
+    base_opt = options if options is not None else BeltSimOptions()
+    opt_kwargs = dict(base_opt.__dict__)
+    if fast_preview:
+        opt_kwargs["fast_preview"] = True
+        opt_kwargs["max_flap_modes"] = min(int(opt_kwargs["max_flap_modes"]), 3)
+        opt_kwargs["flap_cutoff_hz"] = min(float(opt_kwargs["flap_cutoff_hz"]), 700.0)
+        opt_kwargs["n_frames"] = min(int(opt_kwargs["n_frames"]), 120)
+        opt_kwargs["n_record"] = min(int(opt_kwargs["n_record"]), 800)
+        opt_kwargs["geometry_step_s"] = max(float(opt_kwargs["geometry_step_s"]), 2.0e-3)
+    if max_flap_modes is not None:
+        opt_kwargs["max_flap_modes"] = max(1, int(max_flap_modes))
+    if flap_cutoff_hz is not None:
+        opt_kwargs["flap_cutoff_hz"] = float(flap_cutoff_hz)
+    opt = BeltSimOptions(**opt_kwargs)
+
+    if progress_cb is not None:
+        progress_cb(0, 100, "Building belt drive model")
+
     asm = (
         build_assembly(spec, toolhead_rel_pos=tuple(float(v) for v in toolhead_rel_pos))  # type: ignore[arg-type]
         if toolhead_rel_pos is not None
@@ -1115,9 +1406,20 @@ def run_belt_scenario(
         traj = apply_input_shaper(traj, shaper, float(shaper_freq_hz), ei_defs=ei_defs)
 
     model_full = build_belt_drive_model(asm, opt)
-    full = simulate_belt_drive(asm, traj, opt, model=model_full)
+    full_cb: Callable[[int, int, str], None] | None = None
+    if progress_cb is not None:
+        full_span = 70 if compare_lumped else 90
+
+        def _full_cb(step: int, total: int, msg: str) -> None:
+            pct = 5 + int(full_span * step / max(total, 1))
+            progress_cb(pct, 100, msg)
+
+        full_cb = _full_cb
+
+    full = simulate_belt_drive(asm, traj, opt, model=model_full, progress_cb=full_cb)
     out: dict = {
         "scenario": scenario,
+        "fast_preview": bool(opt.fast_preview),
         "trajectory": {
             "label": traj.label,
             "duration_ms": round(traj.duration_s * 1e3, 2),
@@ -1159,7 +1461,16 @@ def run_belt_scenario(
     if compare_lumped:
         opt_l = BeltSimOptions(**{**opt.__dict__, "lumped": True, "flapping": False})
         model_l = build_belt_drive_model(asm, opt_l)
-        lump = simulate_belt_drive(asm, traj, opt_l, model=model_l)
+        lump_cb: Callable[[int, int, str], None] | None = None
+        if progress_cb is not None:
+
+            def _lump_cb(step: int, total: int, msg: str) -> None:
+                pct = 75 + int(20 * step / max(total, 1))
+                progress_cb(pct, 100, msg)
+
+            lump_cb = _lump_cb
+
+        lump = simulate_belt_drive(asm, traj, opt_l, model=model_l, progress_cb=lump_cb)
         out["lumped"] = lump.summary(model_l.mu_kg_m, model_l.ei_nm2)
         out["runtime_s"]["lumped"] = round(lump.runtime_s, 3)
         if include_series:
@@ -1175,6 +1486,8 @@ def run_belt_scenario(
                 out["full"]["ringing_rms_after_move_um"] - out["lumped"]["ringing_rms_after_move_um"], 3
             ),
         }
+    if progress_cb is not None:
+        progress_cb(100, 100, "Belt drive simulation complete")
     return out
 
 

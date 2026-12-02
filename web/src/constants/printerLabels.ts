@@ -50,6 +50,7 @@ export const FRONT_BRACE_LABELS: Record<FrontBraceType, string> = {
 
 export const ARCH_LABELS: Record<PrinterSpecData["architecture"], string> = {
   corexy: "CoreXY",
+  box_cartesian: "Box Cartesian",
   cartesian_bedslinger: "Cartesian Bedslinger",
   delta: "Delta",
 };

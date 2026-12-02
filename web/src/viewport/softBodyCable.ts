@@ -83,6 +83,8 @@ export interface SoftBodyCableState {
   rigidPinOffsets?: THREE.Vector3[];
   /** Bending stiffness [0.02..0.92] derived from sheath EI. */
   bendStiffness: number;
+  /** Scale on elastic memory toward restPos (1.0 = guided/supported, ~0.22 = free unconstrained CPAP hose). */
+  restPullScale: number;
   /** Velocity damping factor per frame [0.88..0.98]. */
   damping: number;
   /** Gravity acceleration in scene units/s^2 (scaled subtly around rest equilibrium). */
@@ -131,6 +133,8 @@ export function createSoftBodyCable(params: {
   pinLocalOffset: THREE.Vector3;
   rigidPinEndDist?: number;
   colorByStress: boolean;
+  /** True for unsupported CPAP hoses so they sway and drape freely instead of locking tightly to restPos. */
+  freeMode?: boolean;
   corrugated?: { ribAmpFrac: number; ribCount: number };
   suspension?: {
     anchorWorld: THREE.Vector3;
@@ -179,10 +183,17 @@ export function createSoftBodyCable(params: {
   }
 
   // Map physical flexural rigidity EI (0.002 .. 0.045 N*m^2) to stiff Cosserat bending [0.45 .. 0.88]
-  // so the braided sheath / corrugated hose bends in a wide, smooth elastic arch (zero wet-noodle kinking!)
+  // so the braided sheath / corrugated hose bends in a wide, smooth elastic arch (zero wet-noodle kinking!).
+  // When freeMode is enabled (unsupported CPAP hose), soften bending & rest-memory so the hose swings freely.
   const eiNorm = THREE.MathUtils.clamp((Math.log10(Math.max(params.eiNm2, 1e-4)) + 3.2) / 2.2, 0, 1);
-  const bendStiffness = 0.45 + 0.43 * eiNorm;
-  const damping = THREE.MathUtils.clamp(0.955 - params.dampingRatio * 0.22, 0.84, 0.955);
+  const rawBendStiffness = 0.45 + 0.43 * eiNorm;
+  const bendStiffness = params.freeMode ? Math.max(0.24, rawBendStiffness * 0.56) : rawBendStiffness;
+  const restPullScale = params.freeMode ? 0.22 : 1.0;
+  const damping = THREE.MathUtils.clamp(
+    (params.freeMode ? 0.962 : 0.955) - params.dampingRatio * 0.22,
+    0.84,
+    0.962
+  );
 
   // Ensure vertex color attribute exists if stress coloring is enabled
   if (params.colorByStress && !params.geometry.getAttribute("color")) {
@@ -276,6 +287,7 @@ export function createSoftBodyCable(params: {
     pin1LocalOffset: restPos[1].clone().sub(restPos[0]),
     rigidPinOffsets,
     bendStiffness,
+    restPullScale,
     damping,
     gravityScale: 0.45,
     radius: params.radius,
@@ -389,7 +401,7 @@ export function stepSoftBodyCable(
 
   // 2. Verlet integration for interior soft-body nodes + axially sliding rear grommet node N-1
   const damp = state.damping;
-  const restPull = 9.5 * state.bendStiffness;
+  const restPull = 9.5 * state.bendStiffness * state.restPullScale;
   const hasRigidPin = Boolean(!fm && state.rigidPinOffsets && state.rigidPinOffsets.length > 1);
   const freeStartIdx = fm ? mastEndIdx : hasRigidPin ? mastEndIdx + 1 : 2;
   for (let i = freeStartIdx; i < nNodes; i++) {

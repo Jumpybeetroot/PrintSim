@@ -294,6 +294,7 @@ def _run_workspace_fea_sweep(
     grid_n: int = 3,
     include_z_extremes: bool = True,
     sweep_panel_mesh_n: int = 3,
+    progress_cb: Callable[[int, int, str], None] | None = None,
 ) -> dict[str, Any]:
     """Run true 3D FEA assembly solves across a grid of real (u, v, z) positions.
 
@@ -311,6 +312,15 @@ def _run_workspace_fea_sweep(
 
     xy_modeled = spec.architecture not in _XY_INSENSITIVE_ARCHITECTURES
     z_stations = _Z_SWEEP_STATIONS if xy_modeled else _Z_SWEEP_STATIONS_DELTA
+
+    n_xy_extra = (
+        (len(coords) * len(coords) - (1 if any(abs(c - 0.5) < 1e-6 for c in coords) else 0))
+        if xy_modeled
+        else 0
+    )
+    n_z_extra = sum(1 for z in z_stations if abs(z - 0.5) >= 1e-6) if include_z_extremes else 0
+    n_worst_xy_z = n_z_extra if (include_z_extremes and xy_modeled) else 0
+    est_total = max(1, 1 + n_xy_extra + n_z_extra + n_worst_xy_z)
 
     t0 = time.perf_counter()
     freq_x_grid: list[list[float]] = []
@@ -344,6 +354,12 @@ def _run_workspace_fea_sweep(
                 **{k: round(val, 2) for k, val in m.items()},
             }
         )
+        if progress_cb is not None:
+            progress_cb(
+                min(num_solves, est_total),
+                est_total,
+                f"Workspace FEA ({u_rel:.2f}, {v_rel:.2f}, {z_rel:.2f})",
+            )
         return m
 
     center_metrics = _solve(0.5, 0.5, 0.5)
@@ -462,6 +478,7 @@ def _run_uncertainty_analysis(
     nominal_deep_metrics: dict[str, float],
     filament_id: str,
     max_groups: int | None = None,
+    progress_cb: Callable[[int, int, str], None] | None = None,
 ) -> dict[str, Any]:
     """Propagate model-confidence uncertainties via central-difference 3D FEA perturbations.
 
@@ -554,13 +571,16 @@ def _run_uncertainty_analysis(
     accel_x_nom = float(nominal_deep_metrics.get("accel_x_mm_s2") or nominal_accel)
     accel_y_nom = float(nominal_deep_metrics.get("accel_y_mm_s2") or nominal_accel)
 
-    for trust_pct, og, entry, label, advice, perturb in selected:
+    n_selected = max(len(selected), 1)
+    for grp_idx, (trust_pct, og, entry, label, advice, perturb) in enumerate(selected, start=1):
         overridden = bool(entry.get("overridden", False))
         sigma_rel = _trust_to_sigma_rel(trust_pct, overridden=overridden)
 
         spec_minus = perturb(1.0 - sigma_rel)
         spec_plus = perturb(1.0 + sigma_rel)
         if spec_minus is None or spec_plus is None:
+            if progress_cb is not None:
+                progress_cb(grp_idx, n_selected, f"Uncertainty: {label} (skipped)")
             continue
 
         rep_m = evaluate_printer(
@@ -618,6 +638,8 @@ def _run_uncertainty_analysis(
                 "how_to_tighten": advice,
             }
         )
+        if progress_cb is not None:
+            progress_cb(grp_idx, n_selected, f"Uncertainty: {label} ({grp_idx}/{n_selected})")
 
     # Rank by the larger of the frequency and flex variance shares, so an input that dominates
     # nozzle-bed flex (e.g. the Z drive) is not buried under ones that only move resonance.
@@ -863,6 +885,7 @@ def run_signoff_verification(
     workspace_grid_n: int = 3,
     include_z_extremes: bool = True,
     max_uncertainty_groups: int | None = None,
+    progress_cb: Callable[[int, int, str], None] | None = None,
 ) -> dict[str, Any]:
     """Run Sign-Off Verification: fine-mesh convergence, workspace 3D FEA, 90% parametric bands."""
     t_total = time.perf_counter()
@@ -871,6 +894,25 @@ def run_signoff_verification(
         _DEEP_BED_MESH_N_RANGE[0], min(_DEEP_BED_MESH_N_RANGE[1], int(deep_bed_mesh_n))
     )
 
+    deep_cb: Callable[[int, int, str], None] | None = None
+    ws_cb: Callable[[int, int, str], None] | None = None
+    unc_cb: Callable[[int, int, str], None] | None = None
+    if progress_cb is not None:
+        progress_cb(0, 100, "Stage 1/3: Fine-mesh convergence")
+
+        def _deep_cb(cur: int, tot: int, msg: str) -> None:
+            progress_cb(int(20 * cur / max(tot, 1)), 100, f"Stage 1/3: {msg}")
+
+        def _ws_cb(cur: int, tot: int, msg: str) -> None:
+            progress_cb(20 + int(40 * cur / max(tot, 1)), 100, f"Stage 2/3: {msg}")
+
+        def _unc_cb(cur: int, tot: int, msg: str) -> None:
+            progress_cb(60 + int(36 * cur / max(tot, 1)), 100, f"Stage 3/3: {msg}")
+
+        deep_cb = _deep_cb
+        ws_cb = _ws_cb
+        unc_cb = _unc_cb
+
     # Stage 1: Fine-mesh MITC4 panel + bed convergence
     deep_verify = verify_printer_deep(
         spec,
@@ -878,6 +920,7 @@ def run_signoff_verification(
         filament_id=filament_id,
         deep_mesh_n=deep_mesh_n,
         deep_bed_mesh_n=deep_bed_mesh_n,
+        progress_cb=deep_cb,
     )
 
     # Extract nominal high-accuracy metrics from the fine-mesh solve
@@ -905,6 +948,7 @@ def run_signoff_verification(
         filament_id=filament_id,
         grid_n=workspace_grid_n,
         include_z_extremes=include_z_extremes,
+        progress_cb=ws_cb,
     )
 
     # Stage 3: Confidence-driven 90% CI uncertainty propagation & ranked drivers
@@ -913,10 +957,14 @@ def run_signoff_verification(
         nominal_deep_metrics=nominal_deep_metrics,
         filament_id=filament_id,
         max_groups=max_uncertainty_groups,
+        progress_cb=unc_cb,
     )
 
     # Stage 4: Readiness checks & overall verdict
     verdict, checks = _build_readiness_checks(deep_verify, workspace_fea, uncertainty)
+
+    if progress_cb is not None:
+        progress_cb(100, 100, "Sign-off verification complete")
 
     total_ms = (time.perf_counter() - t_total) * 1000.0
     total_solves = (

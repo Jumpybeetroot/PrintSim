@@ -35,6 +35,34 @@ What the Kalico work established (2026-11):
 
 from __future__ import annotations
 
+import math
+
+# Bolt-on belt-counter hardware upgrade constants (first-class PrintSim models)
+SMART_IDLER_MAP_RESIDUAL_CAP_PCT: float = 1.5
+SMART_IDLER_LARGE_DEFLECTION_SCALE: float = 0.5
+LOAD_CELL_TENSIONER_MAP_RESIDUAL_CAP_PCT: float = 2.0
+LINEAR_ENCODER_CARTESIAN_FOC_MAP_RESIDUAL_CAP_PCT: float = 1.2
+LINEAR_ENCODER_COREXY_MAP_RESIDUAL_CAP_PCT: float = 2.0
+TMD_DEN_HARTOG_TUNE_EFFICIENCY: float = 0.70
+
+
+def tmd_den_hartog_delta_zeta(
+    tmd_mass_g: float,
+    host_mass_kg: float,
+    tune_efficiency: float = TMD_DEN_HARTOG_TUNE_EFFICIENCY,
+) -> float:
+    """Equivalent modal damping added by a Den Hartog Tuned Mass Damper (TMD).
+
+    Uses the classical optimal absorber mass-ratio damping relation
+    ``delta_zeta = 0.5 * sqrt(mu / (2 + mu)) * tune_efficiency`` with ``mu = m_tmd / M_host``.
+    Returns 0.0 when ``tmd_mass_g <= 0``.
+    """
+    m_kg = max(0.0, float(tmd_mass_g)) * 1e-3
+    if m_kg <= 0.0 or host_mass_kg <= 0.0:
+        return 0.0
+    mu = min(0.25, m_kg / max(float(host_mass_kg), 0.05))
+    return float(min(0.14, 0.5 * math.sqrt(mu / (2.0 + mu)) * float(tune_efficiency)))
+
 # Rotor recoil cancellation (`pin_rotor_ff`, not built): a planned-trajectory torque that holds the
 # rotor against the belt's reaction, so the commanded path sees less of the motor's compliance. It
 # can at best remove the motor's compliance share (about 19% of Y compliance on a Monolith-class

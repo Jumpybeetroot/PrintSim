@@ -604,35 +604,35 @@ class AssemblyModel:
         n_mount_pts = int(resolve_bed_mount(self.spec)["mount_points"])
         bed_mount_anchor_nodes: list[str]
         if (
-            self.spec.architecture == "corexy"
+            self.spec.is_box_frame
             and self.spec.bed.z_drive == "leadscrew_triple"
             and n_mount_pts == 3
             and all(nid in nmap for nid in ("bed_t_fl", "bed_t_fr", "bed_t_rear_mount"))
         ):
             bed_mount_anchor_nodes = ["bed_t_fl", "bed_t_fr", "bed_t_rear_mount"]
         elif (
-            self.spec.architecture == "corexy"
+            self.spec.is_box_frame
             and self.spec.bed.z_drive == "belted_quad_z"
             and n_mount_pts == 4
             and all(nid in nmap for nid in ("bed_rail_fl", "bed_rail_fr", "bed_rail_rl", "bed_rail_rr"))
         ):
             bed_mount_anchor_nodes = ["bed_rail_fl", "bed_rail_fr", "bed_rail_rl", "bed_rail_rr"]
         elif (
-            self.spec.architecture == "corexy"
+            self.spec.is_box_frame
             and self.spec.bed.z_drive == "belted_quad_z"
             and n_mount_pts == 3
             and all(nid in nmap for nid in ("bed_rail_fl", "bed_rail_fr", "bed_rail_r"))
         ):
             bed_mount_anchor_nodes = ["bed_rail_fl", "bed_rail_fr", "bed_rail_r"]
         elif (
-            self.spec.architecture == "corexy"
+            self.spec.is_box_frame
             and self.spec.bed.z_drive == "leadscrew_single"
             and n_mount_pts == 3
             and all(nid in nmap for nid in ("bed_v0_fl", "bed_v0_fr", "bed_v0_r"))
         ):
             bed_mount_anchor_nodes = ["bed_v0_fl", "bed_v0_fr", "bed_v0_r"]
         elif (
-            self.spec.architecture == "corexy"
+            self.spec.is_box_frame
             and self.spec.bed.z_drive == "leadscrew_dual_belt_sync"
             and n_mount_pts == 4
             and all(nid in nmap for nid in ("bed_car_fl", "bed_car_fr", "bed_car_rl", "bed_car_rr"))
@@ -723,6 +723,7 @@ class AssemblyModel:
                 belt_paths = None
 
         from printsim.fea.components import compute_cpap_hose_routing, compute_umbilical_routing
+        from printsim.thermal.chamber import cpap_hose_moving_mass_g
 
         th_world_mm = (
             nmap[self.toolhead_node_id].position_m * 1000.0
@@ -736,29 +737,55 @@ class AssemblyModel:
                 dtype=float,
             )
         )
-        cpap_hose_routing = compute_cpap_hose_routing(self.spec, th_world_mm)
-        bm_info = th_acc.get("board_mount") or {}
-        ext_info = th_acc.get("extruder") or {}
-        umb_exit_rel = (
-            tuple(bm_info["umbilical_exit_offset_mm"])
-            if bm_info.get("active") and bm_info.get("umbilical_exit_offset_mm")
-            else (
-                tuple(ext_info["umbilical_tie_offset_mm"])
-                if ext_info.get("active") and ext_info.get("umbilical_tie_offset_mm")
-                else None
+        if getattr(self.spec.toolhead, "conduit_sim_mode", "simple") == "simple":
+            hose_id = float(self.spec.toolhead.cpap_hose_id_mm or 15.0)
+            cpap_blower = str(self.spec.toolhead.cpap_blower_id or "none")
+            cpap_hose_routing = {
+                "active": False,
+                "sim_mode": "simple",
+                "blower_id": cpap_blower,
+                "hose_id_mm": hose_id if cpap_blower != "none" else 0.0,
+                "effective_mass_g": round(float(cpap_hose_moving_mass_g(hose_id)), 1)
+                if cpap_blower != "none"
+                else 0.0,
+                "path_points_mm": [],
+                "arc_length_mm": 0.0,
+                "contact_warnings": [],
+            }
+            umbilical_routing = {
+                "active": False,
+                "sim_mode": "simple",
+                "type": str(self.spec.toolhead.umbilical_type),
+                "support": "none",
+                "effective_mass_g": round(float(self.spec.toolhead.effective_umbilical_mass_g), 1),
+                "path_points_mm": [],
+                "arc_length_mm": 0.0,
+                "contact_warnings": [],
+            }
+        else:
+            cpap_hose_routing = compute_cpap_hose_routing(self.spec, th_world_mm)
+            bm_info = th_acc.get("board_mount") or {}
+            ext_info = th_acc.get("extruder") or {}
+            umb_exit_rel = (
+                tuple(bm_info["umbilical_exit_offset_mm"])
+                if bm_info.get("active") and bm_info.get("umbilical_exit_offset_mm")
+                else (
+                    tuple(ext_info["umbilical_tie_offset_mm"])
+                    if ext_info.get("active") and ext_info.get("umbilical_tie_offset_mm")
+                    else None
+                )
             )
-        )
-        umbilical_routing = compute_umbilical_routing(
-            self.spec,
-            th_world_mm,
-            toolhead_exit_rel_mm=umb_exit_rel,
-            strain_relief_rel_mm=(
-                tuple(bm_info["strain_relief_offset_mm"])
-                if bm_info.get("active") and bm_info.get("strain_relief_offset_mm")
-                else None
-            ),
-            cpap_routing=cpap_hose_routing if cpap_hose_routing.get("active") else None,
-        )
+            umbilical_routing = compute_umbilical_routing(
+                self.spec,
+                th_world_mm,
+                toolhead_exit_rel_mm=umb_exit_rel,
+                strain_relief_rel_mm=(
+                    tuple(bm_info["strain_relief_offset_mm"])
+                    if bm_info.get("active") and bm_info.get("strain_relief_offset_mm")
+                    else None
+                ),
+                cpap_routing=cpap_hose_routing if cpap_hose_routing.get("active") else None,
+            )
 
         return {
             "architecture": self.spec.architecture,
@@ -828,6 +855,9 @@ class AssemblyModel:
                 "rail_material": self.spec.gantry.rail_material,
                 "rail_quality": self.spec.gantry.rail_quality,
                 "rail_preload": self.spec.gantry.rail_preload,
+                "x_rail_preload": self.spec.gantry.effective_x_rail_preload,
+                "y_rail_preload": self.spec.gantry.effective_y_rail_preload,
+                "z_rail_preload": self.spec.gantry.effective_z_rail_preload,
                 "x_rail_mount": self.spec.gantry.effective_x_rail_mount,
                 "y_rail_mount": self.spec.gantry.y_rail_mount,
                 "cf_rail_mounting": self.spec.gantry.effective_cf_rail_mounting,
@@ -838,13 +868,13 @@ class AssemblyModel:
                 "y_rail_height_mm": round(get_profile(self.spec.gantry.y_rail_profile).height_m * 1e3, 1),
                 "x_beam_span_mm": (
                     round(corexy_x_beam_span_m(self.spec) * 1e3, 1)
-                    if self.spec.architecture == "corexy"
+                    if self.spec.is_box_frame
                     and self.spec.gantry.x_beam_profile != "unsupported_rail"
                     else None
                 ),
                 "rear_gantry_bar": (
                     corexy_rear_gantry_bar_geometry_mm(self.spec)
-                    if self.spec.architecture == "corexy"
+                    if self.spec.is_box_frame
                     else None
                 ),
                 "x_beam_ei_y_boost_pct": round(self.x_rail_ei_y_boost_pct, 1),
@@ -1186,7 +1216,7 @@ class AssemblyModel:
                 "carriage_mount_visual_glb_url": (
                     "/api/assets/hardware/gantry_brackets/siboor_cnc_x_carriage/visual.glb"
                     if (
-                        self.spec.architecture in ("corexy", "cartesian")
+                        self.spec.architecture in ("corexy", "box_cartesian", "cartesian")
                         and self.spec.gantry.effective_x_rail_mount == "front"
                         and (
                             not bool(any(se.category == "toolheads" for se in self.superelements))
@@ -1445,7 +1475,7 @@ def _apply_corner_joint_compliance(
     kr_in = float(cj["k_r_inplane_nm_rad"]) * joint_fill_boost + kr_cad_in
     kr_tor = float(cj["k_r_torsion_nm_rad"]) * joint_fill_boost + kr_cad_tor
     backbone_lower_col_boost = (
-        spec.architecture == "corexy"
+        spec.is_box_frame
         and bool(spec.frame.trident_backbone)
         and not spec.is_flying_gantry
     )
@@ -1739,7 +1769,7 @@ def build_assembly(
         model.panel_mesh_n = mesh_n
         return model
 
-    if spec.architecture == "corexy":
+    if spec.architecture in ("corexy", "box_cartesian"):
         model = _build_corexy(spec, toolhead_rel_pos, panel_mesh_n=mesh_n)
     elif spec.architecture == "cartesian_bedslinger":
         model = _build_cartesian_bedslinger(spec, toolhead_rel_pos)
@@ -2073,8 +2103,18 @@ def _build_corexy(
         bkt_delta_kg += float(spec.gantry.custom_bracket_override.mass_delta_g) * 1e-3
     _, y_block_delta_g = y_carriage_block_mass_delta_g(spec)
     y_block_delta_kg = y_block_delta_g * 1e-3
+    # Bolt-on gantry sensor mass on Y-moving carriage (exact no-op when disabled)
+    y_sensor_kg = 0.0
+    if bool(getattr(spec.gantry, "linear_axis_encoders", False)):
+        y_sensor_kg += 0.020  # 20 g Y-axis magnetic/optical readhead
+    if (
+        bool(getattr(spec.gantry, "smart_idler_encoder", False))
+        and spec.architecture == "box_cartesian"
+        and spec.gantry.drive_mode != "awd"
+    ):
+        y_sensor_kg += 0.012  # 12 g X-beam far-end idler encoder pod riding on Y
     y_carriage_total_kg = max(
-        spec.gantry.carriage_mass_g * 1e-3 + bkt_delta_kg + y_block_delta_kg, 0.04
+        spec.gantry.carriage_mass_g * 1e-3 + bkt_delta_kg + y_block_delta_kg + y_sensor_kg, 0.04
     )
     carriage_side_kg = 0.5 * y_carriage_total_kg
     toolhead_kg = _effective_toolhead_mass_kg(spec)
@@ -2132,8 +2172,13 @@ def _build_corexy(
         cnc_motor_mount_kg = 0.065 * (bkt_mat_obj.density_kg_m3 / 2670.0)
     else:
         cnc_motor_mount_kg = 0.11 if bool(bkt_info["cnc_machined"]) else 0.0
-    rear_motor_kg = xy_motor_kg + cnc_motor_mount_kg
-    front_motor_kg = (xy_motor_kg + 0.03 + cnc_motor_mount_kg) if is_awd else 0.0
+    y_corner_motor_kg = (
+        spec.kinematics.effective_y_stepper.motor_mass_g * 1e-3
+        if spec.architecture == "box_cartesian"
+        else xy_motor_kg
+    )
+    rear_motor_kg = y_corner_motor_kg + cnc_motor_mount_kg
+    front_motor_kg = (y_corner_motor_kg + 0.03 + cnc_motor_mount_kg) if is_awd else 0.0
     front_role = "mount" if is_awd else "frame"
     bed_center = np.array([w * 0.5, bed_center_y, z_bed])
     fastener_springs: list[FastenerSpring] = []
@@ -2297,6 +2342,29 @@ def _build_corexy(
                 )
             )
 
+    x_motor_l_kg = 0.0
+    x_motor_r_kg = 0.0
+    x_linear_mover_kg = 0.0
+    x_linear_stator_kg = 0.0
+    y_linear_mover_each_kg = 0.0
+    if spec.architecture == "box_cartesian":
+        lm = spec.gantry.linear_motor
+        if spec.gantry.x_drive_kind == "linear_motor":
+            # Direct-drive tubular linear motor on X: mover rides on toolhead, magnetic stator rod rides on X gantry.
+            x_linear_mover_kg = lm.mover_mass_g * 1e-3
+            x_linear_stator_kg = lm.stator_mass_g * 1e-3
+            x_motor_l_kg = 0.5 * x_linear_stator_kg
+            x_motor_r_kg = 0.5 * x_linear_stator_kg
+        else:
+            # Box Cartesian carries its X-axis stepper motor(s) on the moving X-gantry ends
+            # (1 motor on left XY joint in standard 2WD; 2 symmetric motors in AWD, e.g. RenoCart).
+            x_mot_each_kg = spec.kinematics.effective_x_stepper.motor_mass_g * 1e-3
+            x_motor_l_kg = x_mot_each_kg
+            x_motor_r_kg = x_mot_each_kg if is_awd else 0.0
+        if spec.gantry.y_drive_kind == "linear_motor":
+            # Two parallel Y linear motor movers ride on left/right Y carriages (stator rods stay on outer frame).
+            y_linear_mover_each_kg = lm.mover_mass_g * 1e-3
+
     nodes.extend(
         [
             # Top 4 corners
@@ -2308,10 +2376,25 @@ def _build_corexy(
             StructuralNode("y_rail_car_l", np.array([0.0, y_gantry, z_gantry]), role="rail"),
             StructuralNode("y_rail_car_r", np.array([w, y_gantry, z_gantry]), role="rail"),
             # Moving Y carriages coupled to y_rail_car_{l,r} through 6-DOF Hertzian linear-rail bearings
-            StructuralNode("y_car_l", np.array([0.0, y_gantry, z_gantry]), lumped_mass_kg=carriage_side_kg, role="gantry"),
-            StructuralNode("y_car_r", np.array([w, y_gantry, z_gantry]), lumped_mass_kg=carriage_side_kg, role="gantry"),
+            StructuralNode(
+                "y_car_l",
+                np.array([0.0, y_gantry, z_gantry]),
+                lumped_mass_kg=carriage_side_kg + x_motor_l_kg + y_linear_mover_each_kg,
+                role="gantry",
+            ),
+            StructuralNode(
+                "y_car_r",
+                np.array([w, y_gantry, z_gantry]),
+                lumped_mass_kg=carriage_side_kg + x_motor_r_kg + y_linear_mover_each_kg,
+                role="gantry",
+            ),
             # Toolhead node on the X gantry beam
-            StructuralNode("toolhead", np.array([x_tool, y_gantry, z_gantry]), lumped_mass_kg=toolhead_kg, role="toolhead"),
+            StructuralNode(
+                "toolhead",
+                np.array([x_tool, y_gantry, z_gantry]),
+                lumped_mass_kg=toolhead_kg + x_linear_mover_kg,
+                role="toolhead",
+            ),
         ]
     )
     if spec.gantry.y_rail_mount == "inner":
@@ -2750,19 +2833,24 @@ def _build_corexy(
         if spec.gantry.effective_dual_x_rails:
             x_rail_mass *= 2.0
 
-    # In CoreXY, X moves toolhead + effective umbilical/cable-chain/CPAP-hose/PTFE drag mass
+    # In CoreXY / Box Cartesian, X moves toolhead + effective umbilical/cable-chain/CPAP-hose/PTFE drag mass
     # (Rayleigh moving-belt inertia is added separately via belt_moving_mass_kg).
-    # Y moves that same toolhead + umbilical + X beam + X rail + backer + CF inserts + Y carriages.
+    # Y moves that same toolhead + umbilical + X beam + X rail + backer + CF inserts + Y carriages
+    # (+ riding X-axis stepper motor(s) on Box Cartesian).
     umbilical_drag_kg = float(spec.toolhead.effective_umbilical_mass_g) * 1e-3
-    x_moving = toolhead_kg + umbilical_drag_kg
+    x_moving = toolhead_kg + umbilical_drag_kg + x_linear_mover_kg
     y_moving = (
         toolhead_kg
         + umbilical_drag_kg
+        + x_linear_mover_kg
         + x_beam_mass
         + x_rail_mass
         + x_backer_mass
         + x_beam_insert_mass_kg
         + y_carriage_total_kg
+        + x_motor_l_kg
+        + x_motor_r_kg
+        + 2.0 * y_linear_mover_each_kg
     )
 
     stage_stiffnesses = _attach_toolhead_cog_and_nozzle(

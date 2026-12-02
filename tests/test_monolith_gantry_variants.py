@@ -224,20 +224,21 @@ def test_variant_sources_and_license():
         assert man["source_license"] == "CC BY-NC-SA 4.0", aid
 
 
-def test_browser_bundle_keeps_only_the_kits_default_monolith_stations():
+def test_browser_bundle_ships_all_monolith_stations_on_demand(tmp_path):
     import sys
 
     sys.path.insert(0, str(REPO / "scripts"))
-    from build_gh_pages_data import browser_excluded_asset_dirs
+    from build_gh_pages_data import _ZIP_EXCLUDED_SUFFIXES, _copy_hardware_superelements
 
-    excluded = {d.name for d in browser_excluded_asset_dirs()}
+    assert ".npz" in _ZIP_EXCLUDED_SUFFIXES
     defaults = {aid for kid in MONOLITH_KITS for aid in GANTRY_HARDWARE_KIT_CATALOG[kid]["stations"].values()}
-    assert excluded and not (excluded & defaults)
     for aid in defaults:
         assert has_hardware_asset("gantry_brackets", aid), aid
-    # every excluded one is a Monolith variant, never another kit's asset
-    assert all(a.startswith("monolith_") for a in excluded)
-    assert "monolith_awd_xy_left" not in excluded and "monolith_v24_z_joint" not in excluded
+
+    copied = _copy_hardware_superelements(dest_root=tmp_path / "assets")
+    assert copied > len(defaults)
+    for aid in defaults:
+        assert (tmp_path / "assets" / "gantry_brackets" / aid / "superelement.npz").is_file(), aid
 
 
 def test_side_partner_finds_the_side_anywhere_in_the_id():

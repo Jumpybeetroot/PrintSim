@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import base64
+import inspect
 import re
 import tempfile
+import threading
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -108,6 +112,7 @@ from printsim.schema import (
     TOP_BRACE_CATALOG,
     UMBILICAL_RUBBING_CATALOG,
     CONDUIT_ENTRY_WALL_CATALOG,
+    CPAP_SUPPORT_CATALOG,
     UMBILICAL_SUPPORT_CATALOG,
     UMBILICAL_TYPE_CATALOG,
     MACHINE_ISSUE_DEFINITIONS,
@@ -149,6 +154,19 @@ class SimulateRequest(BaseModel):
     panel_mesh_n: int = Field(3, ge=2, le=10)
     bed_mesh_n: int = Field(8, ge=4, le=16)
     accel_override_mm_s2: float | None = Field(None, ge=500.0, le=100000.0)
+
+
+class ConduitsRequest(BaseModel):
+    spec: PrinterSpec | None = None
+    yaml_text: str | None = None
+    toolhead_rel_pos: tuple[float, float, float] = (0.5, 0.5, 0.5)
+    toolhead_world_mm: tuple[float, float, float] | None = None
+    base_disp_x_um: tuple[float, float, float] | None = None
+    base_disp_y_um: tuple[float, float, float] | None = None
+    base_rot_x_rad: tuple[float, float, float] | None = None
+    base_rot_y_rad: tuple[float, float, float] | None = None
+    global_mode_freqs_hz: list[float] | None = None
+    global_mode_base_vecs: list[list[float]] | None = None
 
 
 class DeepVerifyRequest(BaseModel):
@@ -377,6 +395,73 @@ def _load_presets(*, include_test_builds: bool = True) -> dict[str, PrinterSpec]
     return load_presets(include_test_builds=include_test_builds)
 
 
+class _JobCancelledError(Exception):
+    """Raised inside a tracked solver's progress callback when the client cancels the job."""
+
+
+_JOB_LOCK = threading.Lock()
+_JOB_STATE: dict[str, dict[str, Any]] = {}
+_JOB_TTL_S = 120.0
+_JOB_MAX_ENTRIES = 64
+
+
+def _prune_jobs_locked(now: float) -> None:
+    stale = [
+        jid
+        for jid, rec in _JOB_STATE.items()
+        if rec.get("done") and (now - float(rec.get("updated_at", 0.0))) > _JOB_TTL_S
+    ]
+    for jid in stale:
+        _JOB_STATE.pop(jid, None)
+    if len(_JOB_STATE) > _JOB_MAX_ENTRIES:
+        ordered = sorted(_JOB_STATE.items(), key=lambda kv: float(kv[1].get("updated_at", 0.0)))
+        for jid, _ in ordered[: len(_JOB_STATE) - _JOB_MAX_ENTRIES]:
+            _JOB_STATE.pop(jid, None)
+
+
+def _start_tracked_job(
+    request: Request | None, initial_label: str
+) -> tuple[Callable[[int, int, str], None] | None, Callable[[], None]]:
+    """Create a thread-safe progress/cancel hook keyed by optional ``X-PrintSim-Job-Id`` header."""
+    raw_id = request.headers.get("x-printsim-job-id", "").strip() if request is not None else ""
+    if not raw_id:
+        return None, (lambda: None)
+    job_id = raw_id[:64]
+    now = time.monotonic()
+    with _JOB_LOCK:
+        _prune_jobs_locked(now)
+        existing = _JOB_STATE.get(job_id)
+        already_cancelled = bool(existing.get("cancelled")) if existing else False
+        _JOB_STATE[job_id] = {
+            "step": 0,
+            "total": 100,
+            "label": initial_label,
+            "done": False,
+            "cancelled": already_cancelled,
+            "updated_at": now,
+        }
+
+    def _progress_cb(step: int, total: int, label: str) -> None:
+        with _JOB_LOCK:
+            rec = _JOB_STATE.get(job_id)
+            if rec is not None and rec.get("cancelled"):
+                raise _JobCancelledError("Job cancelled by client")
+            if rec is not None:
+                rec["step"] = int(step)
+                rec["total"] = max(int(total), 1)
+                rec["label"] = str(label or initial_label)
+                rec["updated_at"] = time.monotonic()
+
+    def _finish() -> None:
+        with _JOB_LOCK:
+            rec = _JOB_STATE.get(job_id)
+            if rec is not None:
+                rec["done"] = True
+                rec["updated_at"] = time.monotonic()
+
+    return _progress_cb, _finish
+
+
 def create_app() -> FastAPI:
     from printsim import __version__
 
@@ -386,17 +471,66 @@ def create_app() -> FastAPI:
         description="Frame, MITC4 Shell Panel & solid Hex8/Tet10 FEA (Gmsh + scikit-fem), Craig-Bampton VPT superelements, Huth CBUSH bolted fasteners, Hertzian rail carriages, Newmark composite rails, Timoshenko thermal-structural coupling, coupled LPV mechatronics & workspace FRF maps, ZOH time-domain corner/ballbar metrology, RCSA toolhead whip, exact adjoint & Fox-Kapoor sensitivities, Klipper ADXL345 shaper PSD, pymoo NSGA-II Pareto optimization, SIMP topology optimization, manufacturable BOM, hotend FVM thermal, and virtual G-code API.",
     )
 
-    api.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+    cors_kwargs: dict[str, Any] = {
+        "allow_origins": ["*"],
+        "allow_credentials": True,
+        "allow_methods": ["*"],
+        "allow_headers": ["*"],
+    }
+    has_pna_kwarg = "allow_private_network" in inspect.signature(CORSMiddleware.__init__).parameters
+    if has_pna_kwarg:
+        cors_kwargs["allow_private_network"] = True
+
+    api.add_middleware(CORSMiddleware, **cors_kwargs)
+
+    @api.middleware("http")
+    async def add_private_network_access_header(request: Request, call_next):
+        response = await call_next(request)
+        if (
+            request.headers.get("access-control-request-private-network", "").lower() == "true"
+            or (request.method == "OPTIONS" and "origin" in request.headers)
+        ):
+            response.headers.setdefault("Access-Control-Allow-Private-Network", "true")
+        return response
 
     @api.get("/api/health")
     def health() -> dict:
         return {"status": "ok", "version": __version__}
+
+    @api.get("/api/jobs/{job_id}/progress")
+    def get_job_progress(job_id: str) -> dict:
+        with _JOB_LOCK:
+            rec = _JOB_STATE.get(job_id[:64])
+            if rec is None:
+                return {"found": False, "done": True}
+            return {
+                "found": True,
+                "step": rec["step"],
+                "total": rec["total"],
+                "label": rec["label"],
+                "done": bool(rec["done"]),
+                "cancelled": bool(rec["cancelled"]),
+            }
+
+    @api.post("/api/jobs/{job_id}/cancel")
+    def cancel_job(job_id: str) -> dict:
+        key = job_id[:64]
+        now = time.monotonic()
+        with _JOB_LOCK:
+            rec = _JOB_STATE.get(key)
+            if rec is None:
+                _JOB_STATE[key] = {
+                    "step": 0,
+                    "total": 100,
+                    "label": "Cancelled",
+                    "done": True,
+                    "cancelled": True,
+                    "updated_at": now,
+                }
+            else:
+                rec["cancelled"] = True
+                rec["updated_at"] = now
+        return {"ok": True, "cancelled": True}
 
     @api.get("/api/catalog")
     def catalog() -> dict:
@@ -414,6 +548,7 @@ def create_app() -> FastAPI:
             "probe_mounts": list(PROBE_MOUNT_CATALOG.values()),
             "umbilical_types": list(UMBILICAL_TYPE_CATALOG.values()),
             "umbilical_supports": list(UMBILICAL_SUPPORT_CATALOG.values()),
+            "cpap_supports": list(CPAP_SUPPORT_CATALOG.values()),
             "conduit_entry_walls": list(CONDUIT_ENTRY_WALL_CATALOG.values()),
             "umbilical_rubbing_modes": list(UMBILICAL_RUBBING_CATALOG.values()),
             "machine_issue_definitions": list(MACHINE_ISSUE_DEFINITIONS),
@@ -656,9 +791,32 @@ def create_app() -> FastAPI:
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @api.post("/api/verify/deep")
-    def run_deep_verify(req: DeepVerifyRequest) -> dict:
+    @api.post("/api/conduits")
+    def run_conduits_fast(req: ConduitsRequest) -> dict:
         spec = _resolve_spec(req.spec, req.yaml_text)
+        try:
+            from printsim.fea.toolhead_accessories_fea import recompute_conduits_fast
+
+            out = recompute_conduits_fast(
+                spec,
+                toolhead_rel_pos=req.toolhead_rel_pos,
+                toolhead_world_mm=req.toolhead_world_mm,
+                base_disp_x_um=req.base_disp_x_um,
+                base_disp_y_um=req.base_disp_y_um,
+                base_rot_x_rad=req.base_rot_x_rad,
+                base_rot_y_rad=req.base_rot_y_rad,
+                global_mode_freqs_hz=req.global_mode_freqs_hz,
+                global_mode_base_vecs=req.global_mode_base_vecs,
+            )
+            out["spec"] = spec.model_dump(mode="json")
+            return out
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @api.post("/api/verify/deep")
+    def run_deep_verify(req: DeepVerifyRequest, request: Request) -> dict:
+        spec = _resolve_spec(req.spec, req.yaml_text)
+        progress_cb, finish_job = _start_tracked_job(request, "Deep FEA verification")
         try:
             result = verify_printer_deep(
                 spec,
@@ -667,18 +825,24 @@ def create_app() -> FastAPI:
                 filament_id=req.filament_id,
                 deep_mesh_n=req.deep_mesh_n,
                 deep_bed_mesh_n=req.deep_bed_mesh_n,
+                progress_cb=progress_cb,
             )
             deep_sim = result.get("deep_simulation")
             if isinstance(deep_sim, dict):
                 deep_sim.setdefault("spec", spec.model_dump(mode="json"))
                 deep_sim.setdefault("yaml_text", spec.to_yaml())
             return result
+        except _JobCancelledError as exc:
+            raise HTTPException(status_code=499, detail=str(exc)) from exc
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            finish_job()
 
     @api.post("/api/verify/signoff")
-    def run_signoff_verify(req: SignoffVerifyRequest) -> dict:
+    def run_signoff_verify(req: SignoffVerifyRequest, request: Request) -> dict:
         spec = _resolve_spec(req.spec, req.yaml_text)
+        progress_cb, finish_job = _start_tracked_job(request, "Sign-Off verification")
         try:
             result = run_signoff_verification(
                 spec,
@@ -689,14 +853,19 @@ def create_app() -> FastAPI:
                 workspace_grid_n=req.workspace_grid_n,
                 include_z_extremes=req.include_z_extremes,
                 max_uncertainty_groups=req.max_uncertainty_groups,
+                progress_cb=progress_cb,
             )
             deep_sim = result.get("deep_simulation")
             if isinstance(deep_sim, dict):
                 deep_sim.setdefault("spec", spec.model_dump(mode="json"))
                 deep_sim.setdefault("yaml_text", spec.to_yaml())
             return result
+        except _JobCancelledError as exc:
+            raise HTTPException(status_code=499, detail=str(exc)) from exc
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            finish_job()
 
     def _resolve_adxl_request(req: AdxlCalibrationRequest) -> PrinterSpec:
         if req.spec is not None:
@@ -733,20 +902,26 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @api.post("/api/calibration/adxl/fit")
-    def run_adxl_calibration_fit(req: AdxlCalibrationRequest) -> dict:
+    def run_adxl_calibration_fit(req: AdxlCalibrationRequest, request: Request) -> dict:
         spec = _resolve_adxl_request(req)
+        progress_cb, finish_job = _start_tracked_job(request, "ADXL auto-fit")
         try:
             fit_report = fit_printer_to_adxl(
                 spec,
                 axis_x_csv=req.axis_x_csv,
                 axis_y_csv=req.axis_y_csv,
                 max_freq_hz=req.max_freq_hz,
+                progress_cb=progress_cb,
             )
             return fit_report.to_dict()
+        except _JobCancelledError as exc:
+            raise HTTPException(status_code=499, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            finish_job()
 
     @api.post("/api/shaper/readiness")
     def run_shaper_readiness(req: ShaperReadinessRequest) -> dict:
@@ -894,23 +1069,30 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @api.post("/api/optimize")
-    def run_optimization(req: OptimizeRequest) -> dict:
+    def run_optimization(req: OptimizeRequest, request: Request) -> dict:
+        progress_cb, finish_job = _start_tracked_job(request, "AI design optimization")
         try:
             res = optimize_design(
                 req.spec,
                 iterations=req.iterations,
                 objective=req.objective,
                 seed=req.seed,
+                progress_cb=progress_cb,
             )
             data = res.to_dict()
             data["best_yaml"] = res.best_spec.to_yaml()
             return data
+        except _JobCancelledError as exc:
+            raise HTTPException(status_code=499, detail=str(exc)) from exc
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            finish_job()
 
     @api.post("/api/optimize/pareto")
-    def run_pareto_optimization(req: ParetoOptimizeRequest) -> dict:
+    def run_pareto_optimization(req: ParetoOptimizeRequest, request: Request) -> dict:
         spec = _resolve_spec(req.spec, req.yaml_text)
+        progress_cb, finish_job = _start_tracked_job(request, "Pareto optimization")
         try:
             res = optimize_pareto_front(
                 spec,
@@ -918,10 +1100,15 @@ def create_app() -> FastAPI:
                 generations=req.generations,
                 seed=req.seed,
                 filament_id=req.filament_id,
+                progress_cb=progress_cb,
             )
             return res.to_dict(include_specs=True)
+        except _JobCancelledError as exc:
+            raise HTTPException(status_code=499, detail=str(exc)) from exc
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            finish_job()
 
     @api.post("/api/fea/tet-part")
     def run_tet_part_fea(req: TetPartFEARequest) -> dict:
@@ -1190,6 +1377,36 @@ def create_app() -> FastAPI:
         cmd = enqueue_command(req.type, cmd_payload)
         return {"ok": True, "command": cmd}
 
+    @api.post("/api/recommend/motors")
+    def post_recommend_motors(payload: dict) -> dict:
+        from printsim.engine.motor_recommender import recommend_best_motors
+
+        try:
+            spec_raw = payload.get("spec")
+            yaml_text = payload.get("yaml_text")
+            if spec_raw is not None:
+                spec = PrinterSpec.model_validate(spec_raw)
+            elif yaml_text:
+                spec = PrinterSpec.model_validate(yaml.safe_load(str(yaml_text)))
+            else:
+                raise ValueError("Provide either 'spec' or 'yaml_text'.")
+            axis = str(payload.get("axis", "xy")).lower().strip()
+            v_bus = payload.get("supply_voltage_v")
+            top_n = payload.get("top_n")
+            return recommend_best_motors(
+                spec,
+                axis=axis,  # type: ignore[arg-type]
+                supply_voltage_v=float(v_bus) if v_bus is not None else None,
+                top_n=int(top_n) if top_n is not None else None,
+                search_x_motor=payload.get("search_x_motor"),
+                search_y_motor=payload.get("search_y_motor"),
+                search_x_pulley=bool(payload.get("search_x_pulley", False)),
+                search_y_pulley=bool(payload.get("search_y_pulley", False)),
+                pulley_teeth_options=payload.get("pulley_teeth_options"),
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @api.post("/api/vfa-sweep")
     def post_vfa_sweep(payload: dict) -> dict:
         from printsim.fea.mechatronics import DriveControlConfig, compute_vfa_speed_sweep
@@ -1232,10 +1449,11 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @api.post("/api/belt-sim")
-    def post_belt_sim(payload: dict) -> dict:
-        """Time-domain CoreXY belt drive simulation (local backend only; not in the WASM build)."""
+    def post_belt_sim(payload: dict, request: Request) -> dict:
+        """Time-domain CoreXY belt drive simulation."""
         from printsim.fea.belt_drive_sim import run_belt_scenario
 
+        progress_cb, finish_job = _start_tracked_job(request, "CoreXY belt drive simulation")
         try:
             spec_raw = payload.get("spec")
             yaml_text = payload.get("yaml_text")
@@ -1249,6 +1467,9 @@ def create_app() -> FastAPI:
             def _num(key: str) -> float | None:
                 return float(payload[key]) if payload.get(key) is not None else None
 
+            def _int(key: str) -> int | None:
+                return int(payload[key]) if payload.get(key) is not None else None
+
             return run_belt_scenario(
                 spec,
                 str(payload.get("scenario", "corner")),
@@ -1258,17 +1479,26 @@ def create_app() -> FastAPI:
                 accel_mm_s2=_num("accel_mm_s2"),
                 shaper=payload.get("shaper") or None,
                 shaper_freq_hz=_num("shaper_freq_hz"),
+                compare_lumped=bool(payload.get("compare_lumped", True)),
                 include_series=bool(payload.get("include_series", True)),
                 include_frames=bool(payload.get("include_frames", True)),
+                fast_preview=bool(payload.get("fast_preview", False)),
+                max_flap_modes=_int("max_flap_modes"),
+                flap_cutoff_hz=_num("flap_cutoff_hz"),
                 toolhead_rel_pos=(
                     tuple(float(v) for v in payload["toolhead_rel_pos"])[:3]  # type: ignore[arg-type]
                     if isinstance(payload.get("toolhead_rel_pos"), (list, tuple))
                     and len(payload["toolhead_rel_pos"]) == 3
                     else None
                 ),
+                progress_cb=progress_cb,
             )
+        except _JobCancelledError as exc:
+            raise HTTPException(status_code=499, detail=str(exc)) from exc
         except Exception as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        finally:
+            finish_job()
 
     @api.post("/api/studio/snapshot")
     def post_studio_snapshot(req: StudioSnapshotRequest) -> dict:

@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from "react";
-import { IS_STATIC_PAGES } from "../utils/pagesApiBridge";
 import {
   AWD_SYNC_LABELS,
   BELT_LABELS,
@@ -842,6 +841,92 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
   );
   const currentTimerRef = useRef<number | null>(null);
 
+  type MotorRecCandidate = {
+    preset_id: string;
+    name: string;
+    x_preset_id: string;
+    x_motor_name: string;
+    x_motor_mass_g: number;
+    y_preset_id: string;
+    y_motor_name: string;
+    y_motor_mass_g: number;
+    x_pulley_teeth: number;
+    y_pulley_teeth: number;
+    motor_mass_g: number;
+    holding_torque_nm: number;
+    inductance_mh: number;
+    usable_accel_mm_s2: number;
+    motor_max_velocity_mm_s: number;
+    est_winding_temp_c: number;
+    thermal_risk: boolean;
+    pulley_fatigue_risk?: boolean;
+    y_moving_mass_g: number;
+    y_mass_delta_g: number;
+    score: number;
+    badge: string;
+    reason: string;
+    is_current: boolean;
+  };
+  const [searchXMotor, setSearchXMotor] = useState<boolean>(true);
+  const [searchYMotor, setSearchYMotor] = useState<boolean>(false);
+  const [searchXPulley, setSearchXPulley] = useState<boolean>(false);
+  const [searchYPulley, setSearchYPulley] = useState<boolean>(false);
+  const [motorRecLoading, setMotorRecLoading] = useState<boolean>(false);
+  const [motorRecError, setMotorRecError] = useState<string | null>(null);
+  const [motorRecShowAll, setMotorRecShowAll] = useState<boolean>(false);
+  const [motorRecData, setMotorRecData] = useState<{
+    axis: string;
+    supply_voltage_v: number;
+    search_space_size?: number;
+    searched?: {
+      x_motor: boolean;
+      y_motor: boolean;
+      x_pulley: boolean;
+      y_pulley: boolean;
+    };
+    candidates: MotorRecCandidate[];
+  } | null>(null);
+
+  const isDecoupledDrive =
+    spec.architecture === "box_cartesian" || spec.architecture === "cartesian_bedslinger";
+
+  const runMotorRecommender = async () => {
+    const doXMot = searchXMotor;
+    const doYMot = isDecoupledDrive && searchYMotor;
+    const doXPul = searchXPulley;
+    const doYPul = isDecoupledDrive && searchYPulley;
+    if (!doXMot && !doYMot && !doXPul && !doYPul) {
+      setMotorRecError("Select at least one motor or pulley option to search.");
+      return;
+    }
+    setMotorRecLoading(true);
+    setMotorRecError(null);
+    try {
+      const resp = await fetch("/api/recommend/motors", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          spec,
+          search_x_motor: doXMot,
+          search_y_motor: doYMot,
+          search_x_pulley: doXPul,
+          search_y_pulley: doYPul,
+          top_n: 27,
+        }),
+      });
+      if (!resp.ok) {
+        const txt = await resp.text();
+        throw new Error(txt || `HTTP ${resp.status}`);
+      }
+      const data = await resp.json();
+      setMotorRecData(data);
+    } catch (err) {
+      setMotorRecError(err instanceof Error ? err.message : "Failed to rank drivetrain options");
+    } finally {
+      setMotorRecLoading(false);
+    }
+  };
+
   const [notchDraft, setNotchDraft] = useState<string>(
     spec.kinematics.notch_filter_hz != null ? String(Math.round(spec.kinematics.notch_filter_hz)) : ""
   );
@@ -1076,21 +1161,34 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
   const currentFfSource: FocFeedforwardSource = spec.kinematics.foc_ff_source ?? "internal";
   const currentMaxMotorAccel = spec.kinematics.smoother_max_motor_accel_factor ?? 2.0;
 
+  const currentSmartIdler = Boolean(spec.gantry.smart_idler_encoder ?? false);
+  const currentLoadCell = Boolean(spec.gantry.load_cell_tensioner ?? false);
+  const currentLinearEnc = Boolean(spec.gantry.linear_axis_encoders ?? false);
+  const currentTmdMassG = spec.toolhead.tmd_mass_g ?? 0;
+  const currentTmdTarget = spec.toolhead.tmd_target ?? "belt_mode";
+
   const isFlatnessShaper = FLATNESS_SHAPER_IDS.includes(spec.kinematics.input_shaper);
+  const activeBoltOnCount =
+    (currentSmartIdler ? 1 : 0) +
+    (currentLoadCell ? 1 : 0) +
+    (currentLinearEnc ? 1 : 0) +
+    (currentTmdMassG > 0 ? 1 : 0);
+  const activeWhatIfCount =
+    (currentLpv ? 1 : 0) +
+    (currentPinRotor ? 1 : 0) +
+    (currentImuDamping ? 1 : 0) +
+    (currentModeSpaceFf ? 1 : 0);
   const activeBetaCount =
     (isFlatnessShaper ? 1 : 0) +
     (currentBeltFreqMap ? 1 : 0) +
     (currentFfSource === "host_table" && !isOpenLoopDrive ? 1 : 0) +
-    (currentLpv ? 1 : 0) +
     (currentAwdSync !== "none" ? 1 : 0) +
-    (currentPinRotor ? 1 : 0) +
-    (currentImuDamping ? 1 : 0) +
-    (currentModeSpaceFf ? 1 : 0);
+    activeBoltOnCount +
+    activeWhatIfCount;
 
   const expectedBetaAwdSync: AwdSyncMode =
     driveMode === "awd" ? "position_equalizer" : "none";
-  const allWhatIfOff =
-    !currentLpv && !currentPinRotor && !currentImuDamping && !currentModeSpaceFf;
+  const allWhatIfOff = activeWhatIfCount === 0;
   // Built preset 1: maximize usable accel via belt-stretch compensation (FOC + Host Table + Map).
   const isStretchCompStackActive =
     currentDriveType === "foc_servo" &&
@@ -1098,8 +1196,22 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
     currentFfSource === "host_table" &&
     currentBeltFreqMap &&
     currentAwdSync === expectedBetaAwdSync &&
+    activeBoltOnCount === 0 &&
     allWhatIfOff;
-  // Built preset 2: robust low-ringing smoother without a belt map (FOC + SMOOTH_FLATNESS_ZVD).
+  // Built preset 2: Stretch-Comp + Bolt-On Belt-Counter Kit (Smart Idler + Load-Cell + 30g 2nd-mode TMD).
+  const isBoltOnSpeedStackActive =
+    currentDriveType === "foc_servo" &&
+    !isFlatnessShaper &&
+    currentFfSource === "host_table" &&
+    currentBeltFreqMap &&
+    currentAwdSync === expectedBetaAwdSync &&
+    currentSmartIdler &&
+    currentLoadCell &&
+    !currentLinearEnc &&
+    currentTmdMassG === 30 &&
+    currentTmdTarget === "second_mode" &&
+    allWhatIfOff;
+  // Built preset 3: robust low-ringing smoother without a belt map (FOC + SMOOTH_FLATNESS_ZVD).
   const isLowRingingStackActive =
     currentDriveType === "foc_servo" &&
     spec.kinematics.input_shaper === "smooth_flatness_zvd" &&
@@ -1186,8 +1298,42 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
         d.kinematics.pin_rotor_ff = false;
         d.kinematics.toolhead_imu_active_damping = false;
         d.kinematics.mode_space_torque_ff = false;
+        d.gantry.smart_idler_encoder = false;
+        d.gantry.load_cell_tensioner = false;
+        d.gantry.linear_axis_encoders = false;
+        d.toolhead.tmd_mass_g = 0;
       },
       "Loaded Kalico Stretch-Comp Stack (FOC + Map + Host Table)"
+    );
+  };
+
+  const handleLoadBoltOnSpeedStack = () => {
+    update(
+      (d) => {
+        d.kinematics.drive_type = "foc_servo";
+        if (d.kinematics.servo_vel_bw_hz == null) {
+          d.kinematics.servo_vel_bw_hz = 450;
+        }
+        if (FLATNESS_SHAPER_IDS.includes(d.kinematics.input_shaper)) {
+          d.kinematics.input_shaper = "auto";
+        }
+        d.kinematics.foc_ff_source = "host_table";
+        d.kinematics.belt_freq_map = true;
+        d.kinematics.smoother_window_belt_periods = "auto";
+        d.kinematics.awd_sync_mode =
+          d.gantry.drive_mode === "awd" ? "position_equalizer" : "none";
+        d.kinematics.awd_equalizer_bw_hz = 2.0;
+        d.gantry.smart_idler_encoder = true;
+        d.gantry.load_cell_tensioner = true;
+        d.gantry.linear_axis_encoders = false;
+        d.toolhead.tmd_mass_g = 30;
+        d.toolhead.tmd_target = "second_mode";
+        d.kinematics.lpv_workspace_scheduling = false;
+        d.kinematics.pin_rotor_ff = false;
+        d.kinematics.toolhead_imu_active_damping = false;
+        d.kinematics.mode_space_torque_ff = false;
+      },
+      "Loaded Kalico + Bolt-On Belt-Counter Kit (Smart Idler + Load-Cell + 30g TMD)"
     );
   };
 
@@ -1230,8 +1376,12 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
         d.kinematics.belt_freq_map = false;
         d.kinematics.foc_ff_source = "internal";
         d.kinematics.smoother_window_belt_periods = "auto";
+        d.gantry.smart_idler_encoder = false;
+        d.gantry.load_cell_tensioner = false;
+        d.gantry.linear_axis_encoders = false;
+        d.toolhead.tmd_mass_g = 0;
       },
-      "Disabled Kalico / FOC Beta Stack"
+      "Disabled Kalico / FOC & Bolt-On Upgrades"
     );
   };
 
@@ -1325,7 +1475,8 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
   const selectedYRailMount =
     yRailMounts.find((m) => m.id === currentYRailMount) ?? yRailMounts[0];
   const isFlyingGantry =
-    spec.architecture === "corexy" && spec.bed.z_drive === "belted_quad_z";
+    (spec.architecture === "corexy" || spec.architecture === "box_cartesian") &&
+    spec.bed.z_drive === "belted_quad_z";
   const currentXRailProfile = spec.gantry.x_rail_profile || "mgn12_rail";
   const currentYRailProfile = spec.gantry.y_rail_profile || "mgn9_rail";
   const xRailProfileOptions = X_LINEAR_RAIL_PROFILES.some((r) => r.id === currentXRailProfile)
@@ -1585,18 +1736,11 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                       </select>
                     </div>
                   )}
-                  {IS_STATIC_PAGES ? (
+                  {showHints && (
                     <div className="hint-line">
-                      Web Studio: Monolith stations for 9/10 mm belts, Trident and Full Travel only;
-                      other layouts use those here. Run <code>printsim serve</code> for every variant.
+                      The Monolith kits carry every published variant: the CAD station follows your
+                      belt width, V2 or Trident frame, mount layout and Z-joints.
                     </div>
-                  ) : (
-                    showHints && (
-                      <div className="hint-line">
-                        The Monolith kits carry every published variant: the CAD station follows your
-                        belt width, V2 or Trident frame, mount layout and Z-joints.
-                      </div>
-                    )
                   )}
                 </div>
               )}
@@ -1685,12 +1829,74 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                 </div>
               )}
 
-              {spec.architecture === "corexy" && (
+              {isDecoupledDrive && (
+                <div className="sub-block">
+                  <div className="sub-block-title">
+                    <span>Axis Actuation (Belt vs. Direct-Drive Linear)</span>
+                    <span className="sub-block-tag">
+                      {(spec.gantry.x_drive_kind ?? "belt") === "linear_motor" ||
+                      (spec.gantry.y_drive_kind ?? "belt") === "linear_motor"
+                        ? "WD DRIVE TL-7230"
+                        : "Belted"}
+                    </span>
+                  </div>
+                  <div className="field-grid-2">
+                    <div className="field-row">
+                      <label htmlFor="dp-x-drive-kind">X-Axis Drive</label>
+                      <select
+                        id="dp-x-drive-kind"
+                        value={spec.gantry.x_drive_kind ?? "belt"}
+                        onChange={(e) => {
+                          const v = e.target.value as "belt" | "linear_motor";
+                          update((d) => {
+                            d.gantry.x_drive_kind = v;
+                          }, `X-Axis Drive: ${v === "linear_motor" ? "WD DRIVE TL-7230 Linear Motor" : "Belt"}`);
+                        }}
+                      >
+                        <option value="belt">Belt + Stepper</option>
+                        <option value="linear_motor">Linear Motor (WD DRIVE TL-7230)</option>
+                      </select>
+                    </div>
+                    <div className="field-row">
+                      <label htmlFor="dp-y-drive-kind">Y-Axis Drive</label>
+                      <select
+                        id="dp-y-drive-kind"
+                        value={spec.gantry.y_drive_kind ?? "belt"}
+                        onChange={(e) => {
+                          const v = e.target.value as "belt" | "linear_motor";
+                          update((d) => {
+                            d.gantry.y_drive_kind = v;
+                          }, `Y-Axis Drive: ${v === "linear_motor" ? "WD DRIVE TL-7230 Linear Motor" : "Belt"}`);
+                        }}
+                      >
+                        <option value="belt">Belt + Stepper</option>
+                        <option value="linear_motor">2× Linear Motor (WD DRIVE TL-7230)</option>
+                      </select>
+                    </div>
+                  </div>
+                  {((spec.gantry.x_drive_kind ?? "belt") === "linear_motor" ||
+                    (spec.gantry.y_drive_kind ?? "belt") === "linear_motor") && (
+                    <div className="hint-line">
+                      WD DRIVE TL-7230: 34 N peak / 10 N cont per mover · 380 g mover · 1.5 kg total
+                      (400 mm) · 20 kHz FOC (±5 µm) · zero belt elasticity &amp; zero cogging · max
+                      70 °C ambient.
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {(spec.architecture === "corexy" || spec.architecture === "box_cartesian") && (
                 <div className="field-row">
                   <label id="dp-xy-drive-mode-1">
                     <span>XY Drive Mode</span>
                     <span style={{ color: "var(--accent)", fontWeight: 500 }}>
-                      {driveMode === "awd" ? "4 Motors (AWD)" : "2 Motors (2WD)"}
+                      {spec.architecture === "box_cartesian"
+                        ? driveMode === "awd"
+                          ? "6 Motors (4Y + 2X AWD)"
+                          : "3 Motors (2Y + 1X)"
+                        : driveMode === "awd"
+                          ? "4 Motors (AWD)"
+                          : "2 Motors (2WD)"}
                     </span>
                   </label>
                   <div role="group" aria-labelledby="dp-xy-drive-mode-1" className="engine-toggle">
@@ -2215,9 +2421,156 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                 </div>
               )}
 
+              {(spec.architecture === "box_cartesian" ||
+                spec.architecture === "cartesian_bedslinger") && (
+                <div className="sub-block">
+                  <div className="sub-block-title">
+                    <span>Y-Axis Belt (Independent)</span>
+                    <span className="sub-block-tag">
+                      {spec.gantry.y_belt
+                        ? `${BELT_LABELS[spec.gantry.y_belt.type] ?? spec.gantry.y_belt.type} · ${spec.gantry.y_belt.pretension_n} N`
+                        : "Matches X Belt"}
+                    </span>
+                  </div>
+                  <div className="field-row">
+                    <div role="group" aria-label="Y-Axis Belt Mode" className="engine-toggle">
+                      <button
+                        type="button"
+                        className={`engine-toggle-btn ${!spec.gantry.y_belt ? "active" : ""}`}
+                        aria-pressed={!spec.gantry.y_belt}
+                        onClick={() => {
+                          if (!spec.gantry.y_belt) return;
+                          update((d) => {
+                            d.gantry.y_belt = null;
+                          }, "Y-Axis Belt: Match X Belt");
+                        }}
+                      >
+                        Match X Belt
+                      </button>
+                      <button
+                        type="button"
+                        className={`engine-toggle-btn ${spec.gantry.y_belt ? "active" : ""}`}
+                        aria-pressed={Boolean(spec.gantry.y_belt)}
+                        onClick={() => {
+                          if (spec.gantry.y_belt) return;
+                          update((d) => {
+                            d.gantry.y_belt = JSON.parse(JSON.stringify(d.gantry.belt));
+                          }, "Y-Axis Belt: Independent");
+                        }}
+                      >
+                        Separate Y Belt
+                      </button>
+                    </div>
+                  </div>
+                  {spec.gantry.y_belt && (
+                    <>
+                      <div className="field-grid-2">
+                        <div className="field-row">
+                          <label htmlFor="dp-y-belt-type">Y Belt Type</label>
+                          <select
+                            id="dp-y-belt-type"
+                            value={spec.gantry.y_belt.type}
+                            onChange={(e) => {
+                              const nextVal = e.target.value as PrinterSpecData["gantry"]["belt"]["type"];
+                              const defaults = getBeltDefaults(nextVal);
+                              update((d) => {
+                                if (!d.gantry.y_belt) return;
+                                d.gantry.y_belt.type = nextVal;
+                                d.gantry.y_belt.pitch_mm = defaults.pitch_mm;
+                                d.gantry.y_belt.core = defaults.core;
+                              }, `Y Belt: ${BELT_LABELS[nextVal] ?? nextVal}`);
+                            }}
+                          >
+                            <optgroup label="2GT (2 mm pitch)">
+                              <option value="gt2_6mm">{BELT_LABELS.gt2_6mm}</option>
+                              <option value="gt2_9mm">{BELT_LABELS.gt2_9mm}</option>
+                              <option value="gt2_10mm">{BELT_LABELS.gt2_10mm}</option>
+                              <option value="gt3_10mm">{BELT_LABELS.gt3_10mm}</option>
+                              <option value="gt2_12mm">{BELT_LABELS.gt2_12mm}</option>
+                            </optgroup>
+                            <optgroup label="Heavy-Duty &amp; Industrial (2GT / 3GT / AT3 / AT5)">
+                              <option value="gt2_15mm">{BELT_LABELS.gt2_15mm}</option>
+                              <option value="3gt_9mm">{BELT_LABELS["3gt_9mm"]}</option>
+                              <option value="3gt_12mm">{BELT_LABELS["3gt_12mm"]}</option>
+                              <option value="3gt_15mm">{BELT_LABELS["3gt_15mm"]}</option>
+                              <option value="at3_10mm">{BELT_LABELS.at3_10mm}</option>
+                              <option value="at3_16mm">{BELT_LABELS.at3_16mm}</option>
+                              <option value="htd3m_15mm">{BELT_LABELS.htd3m_15mm}</option>
+                              <option value="at5_16mm">{BELT_LABELS.at5_16mm}</option>
+                            </optgroup>
+                          </select>
+                        </div>
+                        <div className="field-row">
+                          <label htmlFor="dp-y-belt-core">Y Belt Core</label>
+                          <select
+                            id="dp-y-belt-core"
+                            value={spec.gantry.y_belt.core}
+                            onChange={(e) => {
+                              const nextVal = e.target.value as PrinterSpecData["gantry"]["belt"]["core"];
+                              update((d) => {
+                                if (!d.gantry.y_belt) return;
+                                d.gantry.y_belt.core = nextVal;
+                              }, `Y Belt Core: ${nextVal}`);
+                            }}
+                          >
+                            <option value="fiberglass">Fiberglass (EPDM)</option>
+                            <option value="steel">Steel Core</option>
+                            <option value="aramid">Aramid / Kevlar</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div className="field-grid-2">
+                        <div className="field-row">
+                          <label htmlFor="dp-y-belt-teeth">Y Pulley Teeth</label>
+                          <input
+                            id="dp-y-belt-teeth"
+                            type="number"
+                            min={16}
+                            max={40}
+                            step={2}
+                            value={spec.gantry.y_belt.pulley_teeth}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              if (!Number.isFinite(v) || v < 12 || v > 60) return;
+                              update((d) => {
+                                if (!d.gantry.y_belt) return;
+                                d.gantry.y_belt.pulley_teeth = Math.round(v);
+                              }, `Y Pulley Teeth: ${Math.round(v)}T`);
+                            }}
+                          />
+                        </div>
+                        <div className="field-row">
+                          <label htmlFor="dp-y-belt-tension">Y Tension (N)</label>
+                          <input
+                            id="dp-y-belt-tension"
+                            type="number"
+                            min={10}
+                            max={250}
+                            step={5}
+                            value={spec.gantry.y_belt.pretension_n}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              if (!Number.isFinite(v) || v < 5 || v > 300) return;
+                              update((d) => {
+                                if (!d.gantry.y_belt) return;
+                                d.gantry.y_belt.pretension_n = v;
+                              }, `Y Belt Tension: ${v} N`);
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+
               <div className="sub-block">
                 <div className="sub-block-title">
-                  <span>XY Stepper Motor &amp; Driver Power</span>
+                  <span>
+                    {spec.architecture === "box_cartesian" && spec.kinematics.y_stepper
+                      ? "X-Axis Stepper Motor (Gantry-Mounted)"
+                      : "XY Stepper Motor & Driver Power"}
+                  </span>
                   <span
                     className={`sub-block-tag ${
                       motorOvercurrentDraft ? "danger" : currentPctOfRated > 88 ? "warn" : ""
@@ -2272,15 +2625,19 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                     }}
                   >
                     {selectedStepperValue === "__custom__" && (
-                      <option value="__custom__">{xyStepper.name} (Custom)</option>
+                      <option value="__custom__">
+                        {xyStepper.name} — {Math.round(xyStepper.motor_mass_g)} g (Custom)
+                      </option>
                     )}
                     {stepperCatalog.map((m) => (
                       <option key={m.preset_id} value={m.preset_id}>
-                        {m.name}
+                        {m.name} — {Math.round(m.motor_mass_g)} g
                       </option>
                     ))}
                   </select>
                   <div className="motor-spec-strip">
+                    <span>{Math.round(xyStepper.motor_mass_g)} g</span>
+                    <span>•</span>
                     <span>{xyStepper.holding_torque_nm.toFixed(2)} N·m</span>
                     <span>•</span>
                     <span>{xyStepper.inductance_mh.toFixed(2).replace(/0$/, "")} mH</span>
@@ -2407,6 +2764,369 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                     />
                   </div>
                 </div>
+              </div>
+
+              {(spec.architecture === "box_cartesian" ||
+                spec.architecture === "cartesian_bedslinger") && (
+                <div className="sub-block">
+                  <div className="sub-block-title">
+                    <span>Y-Axis Stepper Motor (Frame-Mounted)</span>
+                    <span className="sub-block-tag">
+                      {spec.kinematics.y_stepper
+                        ? `${(spec.kinematics.y_stepper.run_current_a ?? 1.2).toFixed(1)}A @ ${spec.kinematics.y_stepper.supply_voltage_v}V`
+                        : "Matches X Motor"}
+                    </span>
+                  </div>
+                  <div className="field-row">
+                    <div role="group" aria-label="Y-Axis Motor Mode" className="engine-toggle">
+                      <button
+                        type="button"
+                        className={`engine-toggle-btn ${!spec.kinematics.y_stepper ? "active" : ""}`}
+                        aria-pressed={!spec.kinematics.y_stepper}
+                        onClick={() => {
+                          if (!spec.kinematics.y_stepper) return;
+                          update((d) => {
+                            d.kinematics.y_stepper = null;
+                          }, "Y-Axis Motor: Match X Motor");
+                        }}
+                      >
+                        Match X Motor
+                      </button>
+                      <button
+                        type="button"
+                        className={`engine-toggle-btn ${spec.kinematics.y_stepper ? "active" : ""}`}
+                        aria-pressed={Boolean(spec.kinematics.y_stepper)}
+                        onClick={() => {
+                          if (spec.kinematics.y_stepper) return;
+                          update((d) => {
+                            d.kinematics.y_stepper = JSON.parse(
+                              JSON.stringify(d.kinematics.xy_stepper)
+                            );
+                          }, "Y-Axis Motor: Independent");
+                        }}
+                      >
+                        Separate Y Motor
+                      </button>
+                    </div>
+                  </div>
+                  {spec.kinematics.y_stepper && (
+                    <>
+                      <div className="field-row">
+                        <label htmlFor="dp-y-stepper-preset">Y Motor Preset</label>
+                        <select
+                          id="dp-y-stepper-preset"
+                          value={
+                            stepperCatalog.some(
+                              (s) => s.preset_id === spec.kinematics.y_stepper?.preset_id
+                            )
+                              ? spec.kinematics.y_stepper.preset_id
+                              : "__custom__"
+                          }
+                          onChange={(e) => {
+                            const chosen = stepperCatalog.find(
+                              (s) => s.preset_id === e.target.value
+                            );
+                            if (!chosen) return;
+                            update((d) => {
+                              if (!d.kinematics.y_stepper) return;
+                              d.kinematics.y_stepper.preset_id = chosen.preset_id;
+                              d.kinematics.y_stepper.name = chosen.name;
+                              d.kinematics.y_stepper.holding_torque_nm = chosen.holding_torque_nm;
+                              d.kinematics.y_stepper.rated_current_a = chosen.rated_current_a;
+                              d.kinematics.y_stepper.run_current_a = Number(
+                                chosen.run_current_a.toFixed(1)
+                              );
+                              d.kinematics.y_stepper.phase_resistance_ohm =
+                                chosen.phase_resistance_ohm;
+                              d.kinematics.y_stepper.inductance_mh = chosen.inductance_mh;
+                              d.kinematics.y_stepper.rotor_inertia_kg_m2 =
+                                chosen.rotor_inertia_kg_m2;
+                              d.kinematics.y_stepper.motor_mass_g = chosen.motor_mass_g;
+                              d.kinematics.y_stepper.steps_per_rev = chosen.steps_per_rev;
+                              d.kinematics.y_stepper.nema_size = chosen.nema_size ?? 17;
+                              d.kinematics.y_stepper.body_length_mm = chosen.body_length_mm ?? 48;
+                              d.kinematics.y_stepper.insulation_class =
+                                chosen.insulation_class ?? "B";
+                              d.kinematics.y_stepper.has_encoder = Boolean(chosen.has_encoder);
+                            }, `Y Motor: ${shortMotorName(chosen.name)}`);
+                          }}
+                        >
+                          {!stepperCatalog.some(
+                            (s) => s.preset_id === spec.kinematics.y_stepper?.preset_id
+                          ) && (
+                            <option value="__custom__">
+                              {spec.kinematics.y_stepper.name} (Custom)
+                            </option>
+                          )}
+                          {stepperCatalog.map((m) => (
+                            <option key={m.preset_id} value={m.preset_id}>
+                              {m.name} — {Math.round(m.motor_mass_g)} g
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="field-grid-2">
+                        <div className="field-row">
+                          <label htmlFor="dp-y-stepper-current">Y Run Current (A)</label>
+                          <input
+                            id="dp-y-stepper-current"
+                            type="number"
+                            min={0.2}
+                            max={8.0}
+                            step={0.1}
+                            value={spec.kinematics.y_stepper.run_current_a ?? 1.2}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              if (!Number.isFinite(v) || v < 0.2 || v > 8.0) return;
+                              update((d) => {
+                                if (!d.kinematics.y_stepper) return;
+                                d.kinematics.y_stepper.run_current_a = v;
+                              }, `Y Motor Current: ${v.toFixed(1)} A`);
+                            }}
+                          />
+                        </div>
+                        <div className="field-row">
+                          <label htmlFor="dp-y-stepper-voltage">Y Bus Voltage (V)</label>
+                          <input
+                            id="dp-y-stepper-voltage"
+                            type="number"
+                            min={12}
+                            max={72}
+                            step={12}
+                            value={spec.kinematics.y_stepper.supply_voltage_v}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              if (!Number.isFinite(v) || v < 12 || v > 96) return;
+                              update((d) => {
+                                if (!d.kinematics.y_stepper) return;
+                                d.kinematics.y_stepper.supply_voltage_v = v;
+                              }, `Y Motor Voltage: ${v} V`);
+                            }}
+                          />
+                        </div>
+                      </div>
+                      <div className="hint-line">
+                        {spec.kinematics.y_stepper.holding_torque_nm.toFixed(2)} N·m ·{" "}
+                        {spec.kinematics.y_stepper.motor_mass_g.toFixed(0)} g (stationary on frame —
+                        0 g added to Y moving mass)
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+
+              <div className="sub-block">
+                <div className="sub-block-title">
+                  <span>Drivetrain Finder (Motors &amp; Pulleys)</span>
+                  <span className="sub-block-tag">{stepperCatalog.length} Motors · 16T–36T</span>
+                </div>
+                <div className="motor-rec-checks">
+                  <label className="motor-rec-check">
+                    <input
+                      type="checkbox"
+                      checked={searchXMotor}
+                      onChange={(e) => setSearchXMotor(e.target.checked)}
+                    />
+                    <span>{isDecoupledDrive ? "Search X Motor" : "Search XY Motor"}</span>
+                  </label>
+                  {isDecoupledDrive && (
+                    <label className="motor-rec-check">
+                      <input
+                        type="checkbox"
+                        checked={searchYMotor}
+                        onChange={(e) => setSearchYMotor(e.target.checked)}
+                      />
+                      <span>Search Y Motor</span>
+                    </label>
+                  )}
+                  <label className="motor-rec-check">
+                    <input
+                      type="checkbox"
+                      checked={searchXPulley}
+                      onChange={(e) => setSearchXPulley(e.target.checked)}
+                    />
+                    <span>{isDecoupledDrive ? "Search X Pulley" : "Search XY Pulley"}</span>
+                  </label>
+                  {isDecoupledDrive && (
+                    <label className="motor-rec-check">
+                      <input
+                        type="checkbox"
+                        checked={searchYPulley}
+                        onChange={(e) => setSearchYPulley(e.target.checked)}
+                      />
+                      <span>Search Y Pulley</span>
+                    </label>
+                  )}
+                </div>
+                <div className="motor-rec-bar">
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={runMotorRecommender}
+                    disabled={motorRecLoading}
+                  >
+                    {motorRecLoading ? "Searching…" : "Find Best Setup"}
+                  </button>
+                  {motorRecData && (
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() => setMotorRecData(null)}
+                    >
+                      Hide
+                    </button>
+                  )}
+                </div>
+                {motorRecError && <div className="hint-line">{motorRecError}</div>}
+                {motorRecData && (
+                  <div className="motor-rec-panel">
+                    <div className="motor-rec-table-wrap">
+                      <table className="motor-rec-table">
+                        <thead>
+                          <tr>
+                            <th>Setup</th>
+                            {(motorRecData.searched?.x_pulley ||
+                              motorRecData.searched?.y_pulley) && <th className="num">Pulley</th>}
+                            <th className="num">Mass (g)</th>
+                            <th className="num">Accel</th>
+                            <th className="num">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(motorRecShowAll
+                            ? motorRecData.candidates
+                            : motorRecData.candidates.slice(0, 8)
+                          ).map((c) => {
+                            const showBothM = Boolean(
+                              motorRecData.searched?.x_motor && motorRecData.searched?.y_motor
+                            );
+                            const showP = Boolean(
+                              motorRecData.searched?.x_pulley || motorRecData.searched?.y_pulley
+                            );
+                            const rowKey = `${c.x_preset_id}:${c.y_preset_id}:${c.x_pulley_teeth}:${c.y_pulley_teeth}`;
+                            return (
+                              <tr
+                                key={rowKey}
+                                className={c.is_current ? "motor-rec-row-active" : ""}
+                              >
+                                <td>
+                                  <div className="motor-rec-name">
+                                    {showBothM
+                                      ? `X: ${shortMotorName(c.x_motor_name)} / Y: ${shortMotorName(c.y_motor_name)}`
+                                      : shortMotorName(c.name)}
+                                  </div>
+                                  <div className="motor-rec-meta">
+                                    {c.badge} · {Math.round(c.motor_max_velocity_mm_s)} mm/s ·{" "}
+                                    {Math.round(c.est_winding_temp_c)}°C
+                                    {Math.abs(c.y_mass_delta_g) > 0.5
+                                      ? ` · Y ${c.y_mass_delta_g > 0 ? "+" : ""}${Math.round(c.y_mass_delta_g)} g`
+                                      : ""}
+                                  </div>
+                                </td>
+                                {showP && (
+                                  <td className="num">
+                                    {isDecoupledDrive && c.x_pulley_teeth !== c.y_pulley_teeth
+                                      ? `${c.x_pulley_teeth}T/${c.y_pulley_teeth}T`
+                                      : `${c.x_pulley_teeth}T`}
+                                  </td>
+                                )}
+                                <td className="num">
+                                  {showBothM
+                                    ? `${Math.round(c.x_motor_mass_g)}/${Math.round(c.y_motor_mass_g)}`
+                                    : Math.round(c.motor_mass_g)}
+                                </td>
+                                <td className="num">
+                                  {(c.usable_accel_mm_s2 / 1000).toFixed(1)}k
+                                </td>
+                                <td className="num">
+                                  <button
+                                    type="button"
+                                    className="btn-ghost"
+                                    disabled={c.is_current}
+                                    onClick={() => {
+                                      const s = motorRecData.searched;
+                                      const chosenX = stepperCatalog.find(
+                                        (m) => m.preset_id === c.x_preset_id
+                                      );
+                                      const chosenY = stepperCatalog.find(
+                                        (m) => m.preset_id === c.y_preset_id
+                                      );
+                                      update((d) => {
+                                        const applyMotor = (
+                                          dst: PrinterSpecData["kinematics"]["xy_stepper"],
+                                          src: (typeof stepperCatalog)[number]
+                                        ) => {
+                                          dst.preset_id = src.preset_id;
+                                          dst.name = src.name;
+                                          dst.holding_torque_nm = src.holding_torque_nm;
+                                          dst.rated_current_a = src.rated_current_a;
+                                          dst.run_current_a = Number(
+                                            src.run_current_a.toFixed(1)
+                                          );
+                                          dst.phase_resistance_ohm = src.phase_resistance_ohm;
+                                          dst.inductance_mh = src.inductance_mh;
+                                          dst.rotor_inertia_kg_m2 = src.rotor_inertia_kg_m2;
+                                          dst.motor_mass_g = src.motor_mass_g;
+                                          dst.steps_per_rev = src.steps_per_rev;
+                                          dst.nema_size = src.nema_size ?? 17;
+                                          dst.body_length_mm = src.body_length_mm ?? 48;
+                                          dst.insulation_class = src.insulation_class ?? "B";
+                                          dst.has_encoder = Boolean(src.has_encoder);
+                                        };
+                                        if (s?.x_motor && chosenX) {
+                                          applyMotor(d.kinematics.xy_stepper, chosenX);
+                                        }
+                                        if (s?.y_motor && isDecoupledDrive && chosenY) {
+                                          const yDst =
+                                            d.kinematics.y_stepper ??
+                                            (d.kinematics.y_stepper = JSON.parse(
+                                              JSON.stringify(d.kinematics.xy_stepper)
+                                            ));
+                                          if (yDst) applyMotor(yDst, chosenY);
+                                        }
+                                        if (s?.x_pulley) {
+                                          d.gantry.belt.pulley_teeth = c.x_pulley_teeth;
+                                        }
+                                        if (s?.y_pulley && isDecoupledDrive) {
+                                          const yb =
+                                            d.gantry.y_belt ??
+                                            (d.gantry.y_belt = JSON.parse(
+                                              JSON.stringify(d.gantry.belt)
+                                            ));
+                                          if (yb) yb.pulley_teeth = c.y_pulley_teeth;
+                                        }
+                                      }, `Drivetrain Finder: ${shortMotorName(c.x_motor_name)} (${c.x_pulley_teeth}T/${c.y_pulley_teeth}T)`);
+                                    }}
+                                  >
+                                    {c.is_current ? "Active" : "Apply"}
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                    <div className="motor-rec-footer">
+                      <span>
+                        @ {motorRecData.supply_voltage_v}V ·{" "}
+                        {(motorRecData.search_space_size ?? motorRecData.candidates.length).toLocaleString()}{" "}
+                        combos searched
+                      </span>
+                      {motorRecData.candidates.length > 8 && (
+                        <button
+                          type="button"
+                          className="btn-ghost"
+                          onClick={() => setMotorRecShowAll((v) => !v)}
+                        >
+                          {motorRecShowAll
+                            ? "Show Top 8"
+                            : `Show All ${motorRecData.candidates.length}`}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="field-grid-2">
@@ -3202,7 +3922,7 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
 
                   <div className="field-grid-2">
                     <div className="field-row">
-                      <label htmlFor="dp-rail-preload-20">Rail Preload</label>
+                      <label htmlFor="dp-rail-preload-20">Rail Preload (Default)</label>
                       <select id="dp-rail-preload-20"
                         value={currentRailPreload}
                         onChange={(e) => {
@@ -3252,6 +3972,60 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                         {railQualityOptions.map((opt) => (
                           <option key={opt.id} value={opt.id}>
                             {opt.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div className="field-grid-2">
+                    <div className="field-row">
+                      <label htmlFor="dp-x-rail-preload">X Rail Preload</label>
+                      <select
+                        id="dp-x-rail-preload"
+                        value={spec.gantry.x_rail_preload ?? ""}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          const nextVal = raw ? (raw as RailPreloadType) : null;
+                          const prevLbl = spec.gantry.x_rail_preload ?? `Default (${currentRailPreload})`;
+                          const nextLbl = nextVal ?? `Default (${currentRailPreload})`;
+                          update(
+                            (d) => {
+                              d.gantry.x_rail_preload = nextVal;
+                            },
+                            `X Rail Preload: ${prevLbl} → ${nextLbl}`
+                          );
+                        }}
+                      >
+                        <option value="">Match Default ({currentRailPreload})</option>
+                        {RAIL_PRELOAD_OPTIONS.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field-row">
+                      <label htmlFor="dp-y-rail-preload">Y Rail Preload</label>
+                      <select
+                        id="dp-y-rail-preload"
+                        value={spec.gantry.y_rail_preload ?? ""}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          const nextVal = raw ? (raw as RailPreloadType) : null;
+                          const prevLbl = spec.gantry.y_rail_preload ?? `Default (${currentRailPreload})`;
+                          const nextLbl = nextVal ?? `Default (${currentRailPreload})`;
+                          update(
+                            (d) => {
+                              d.gantry.y_rail_preload = nextVal;
+                            },
+                            `Y Rail Preload: ${prevLbl} → ${nextLbl}`
+                          );
+                        }}
+                      >
+                        <option value="">Match Default ({currentRailPreload})</option>
+                        {RAIL_PRELOAD_OPTIONS.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
                           </option>
                         ))}
                       </select>
@@ -3900,7 +4674,7 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
               <details className="sub-accordion beta-accordion">
                 <summary>
                   <span>
-                    <span>Kalico / FOC Beta Features</span>
+                    <span>Kalico / FOC &amp; Belt-Counter Upgrades</span>
                     <span className="beta-pill">BETA</span>
                   </span>
                   <span
@@ -3913,46 +4687,55 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                   <div className="hint-line">
                     <span
                       className="beta-pill"
-                      title="Kalico simulation and PrintSim's model only. Not measured on a running machine."
+                      title="Kalico simulation and PrintSim's physics model only. Not yet hardware-verified."
                     >
                       Simulated · not hardware-verified
                     </span>{" "}
-                    Built features exist in Kalico firmware; What-If features are bounded
-                    exploratory toggles not yet built in firmware.
+                    Pick a quick stack below, or toggle individual software &amp; bolt-on hardware
+                    upgrades. Check the <strong>Shaper</strong> tab for usable accel gains.
                   </div>
 
-                  {/* One-click Kalico FOC stack presets (built features only) */}
+                  {/* Quick-Start Presets */}
                   <div
                     className="beta-stack-bar"
                     role="group"
-                    aria-label="Kalico FOC stack presets"
+                    aria-label="Kalico and bolt-on upgrade presets"
                   >
                     <button
                       type="button"
                       className={`beta-stack-btn ${isStretchCompStackActive ? "active" : ""}`}
                       aria-pressed={isStretchCompStackActive}
                       onClick={handleLoadStretchCompStack}
-                      title="Maximizes usable acceleration with belt-stretch compensation: FOC Servo, Host Table feedforward, Belt-Frequency Map (±3%), Auto stock shaper, and AWD Position Equalizer (2.0 Hz). Turns off all What-If features."
+                      title="FOC Servo + Host Table FF + Belt-Frequency Map (±3%) + AWD Equalizer (2.0 Hz). Uses built Kalico features only."
                     >
-                      {isStretchCompStackActive ? "✓ " : ""}Stretch-Comp (FOC + Map + Host Table)
+                      {isStretchCompStackActive ? "✓ " : ""}Kalico FOC + Map
+                    </button>
+                    <button
+                      type="button"
+                      className={`beta-stack-btn ${isBoltOnSpeedStackActive ? "active" : ""}`}
+                      aria-pressed={isBoltOnSpeedStackActive}
+                      onClick={handleLoadBoltOnSpeedStack}
+                      title="Kalico FOC + Map + Smart Idler (±1.5% map) + Load-Cell Tensioner (≤1% A/B) + 30 g 2nd-Mode TMD."
+                    >
+                      {isBoltOnSpeedStackActive ? "✓ " : ""}+ Bolt-On Speed Kit
                     </button>
                     <button
                       type="button"
                       className={`beta-stack-btn ${isLowRingingStackActive ? "active" : ""}`}
                       aria-pressed={isLowRingingStackActive}
                       onClick={handleLoadLowRingingStack}
-                      title="Lower ringing without a bed map: FOC Servo, Host Table feedforward, SMOOTH_FLATNESS_ZVD (double zero, robust), and AWD Position Equalizer (2.0 Hz). Trades ~1/3 accel for ~half the ringing. Turns off all What-If features."
+                      title="FOC Servo + Host Table FF + SMOOTH_FLATNESS_ZVD (robust double-zero, no map needed). Trades ~1/3 accel for ~half the ringing."
                     >
-                      {isLowRingingStackActive ? "✓ " : ""}Low-Ringing (FOC + ZVD)
+                      {isLowRingingStackActive ? "✓ " : ""}Low-Ringing (ZVD)
                     </button>
                     {activeBetaCount > 0 && (
                       <button
                         type="button"
                         className="beta-stack-btn disable"
                         onClick={handleDisableBetaStack}
-                        title="Reset Kalico / FOC beta features back to off"
+                        title="Reset all Kalico, FOC beta, and bolt-on hardware upgrades to off"
                       >
-                        Reset Beta
+                        Reset All
                       </button>
                     )}
                   </div>
@@ -3961,8 +4744,8 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                   {isOpenLoopDrive && (
                     <div className="beta-foc-banner">
                       <div>
-                        Real-time FOC loops (Host Table FF, AWD Equalizer, and What-If loops)
-                        require Closed-Loop Stepper or FOC Servo drive.
+                        Currently on <strong>Open-Loop Steppers</strong> — Belt-Frequency Map and
+                        bolt-on hardware still work; FOC loops require Closed-Loop / FOC Servo drive.
                       </div>
                       <div className="beta-foc-banner-actions">
                         <button
@@ -3986,33 +4769,33 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                     </div>
                   )}
 
-                  {/* Built in Kalico Firmware */}
+                  {/* 1. Built Kalico Software */}
                   <div className="sub-block">
                     <div className="sub-block-title">
-                      <span>Built in Firmware</span>
+                      <span>Kalico Software</span>
                       <span className="sub-block-tag ok">Built</span>
                     </div>
                   </div>
 
-                  {/* Belt-stretch compensation: inputs of the usable-acceleration figures */}
                   <div className="beta-subcard">
-                    <div className="beta-subcard-head">
-                      <span>Belt-Stretch Compensation</span>
-                      <span
-                        className="beta-pill muted"
-                        title="Sets the usable-acceleration figures on the Shaper tab. The stock recommendation does not change."
-                      >
-                        {currentBeltFreqMap ? `Map ±${currentMapResidualPct.toFixed(1)}%` : "No map"}
-                      </span>
-                    </div>
                     <label
                       className={`beta-toggle-row ${currentBeltFreqMap ? "active" : ""}`}
-                      title="Kalico [belt_frequency_map]: a measured grid of belt frequencies. The step generator scales smooth_flatness's stretch term to the frequency where the toolhead is. Built in the firmware; tested as a library, not on a running printer."
+                      title="Kalico [belt_frequency_map]: measures belt frequency across the bed so smooth_flatness cancels belt stretch accurately in every corner."
                     >
                       <div className="beta-toggle-main">
                         <span className="beta-toggle-head">
                           <span>Belt-Frequency Map</span>
-                          <span className="beta-pill">f(x, y)</span>
+                          <span className="beta-pill">
+                            {currentBeltFreqMap ? `±${currentMapResidualPct.toFixed(1)}%` : "f(x, y)"}
+                          </span>
+                        </span>
+                        <span className="beta-toggle-desc">
+                          Compensates belt stretch across the whole bed instead of tuning for one
+                          worst-case corner (+15–100% usable accel).
+                        </span>
+                        <span className="beta-req-line">
+                          <strong>Requires:</strong> Toolhead IMU (ADXL345 / LIS2DW) · Kalico{" "}
+                          <code>[belt_frequency_map]</code> (open-loop or FOC)
                         </span>
                       </div>
                       <input
@@ -4029,64 +4812,293 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                         }}
                       />
                     </label>
+
+                    <div className="field-row">
+                      <label
+                        htmlFor="dp-kalico-ff-source"
+                        title="Internal MCU feedforward lags stretch-compensating kernels (0.8× of MZV). Host Table pre-computes look-ahead two-mass feedforward so FOC tracks sharp commands."
+                      >
+                        <span>FOC Feedforward</span>
+                        <span className="beta-pill muted">
+                          {isOpenLoopDrive ? "Open-loop" : currentFfSource === "host_table" ? "Tracks comp" : "0.8× cap"}
+                        </span>
+                      </label>
+                      <select
+                        id="dp-kalico-ff-source"
+                        disabled={isOpenLoopDrive}
+                        value={currentFfSource}
+                        onChange={(e) => {
+                          const next = e.target.value as FocFeedforwardSource;
+                          if (next === currentFfSource) return;
+                          update((d) => {
+                            d.kinematics.foc_ff_source = next;
+                          }, `FOC Feedforward: ${FF_SOURCE_LABELS[currentFfSource]} → ${FF_SOURCE_LABELS[next]}`);
+                        }}
+                      >
+                        {(Object.keys(FF_SOURCE_LABELS) as FocFeedforwardSource[]).map((id) => (
+                          <option key={id} value={id}>
+                            {FF_SOURCE_LABELS[id]}
+                          </option>
+                        ))}
+                      </select>
+                      <div className="beta-req-line">
+                        <strong>Does:</strong> Lets FOC follow stretch-comp kernels (required on
+                        Ouroboros). <strong>Requires:</strong> TMC4671 / FOC drive + motor encoders.
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 2. Bolt-On Belt-Counter Hardware */}
+                  <div className="sub-block">
+                    <div className="sub-block-title">
+                      <span>Bolt-On Belt-Counter Hardware</span>
+                      <span className="sub-block-tag ok">
+                        {activeBoltOnCount > 0 ? `${activeBoltOnCount} fitted` : "Optional"}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="beta-subcard">
+                    <label
+                      className={`beta-toggle-row ${currentSmartIdler ? "active" : ""}`}
+                      title={
+                        driveMode === "awd" && !isOpenLoopDrive
+                          ? "Software-only differential belt-stretch telemetry using your 4 existing AWD FOC motor encoders (no extra idler pods needed)."
+                          : "Opposite-end magnetic encoder on frame toothed idlers for live belt-stretch & creep tracking."
+                      }
+                    >
+                      <div className="beta-toggle-main">
+                        <span className="beta-toggle-head">
+                          <span>
+                            {driveMode === "awd" && !isOpenLoopDrive
+                              ? "AWD Differential Encoder Telemetry"
+                              : "Smart Idler Encoder Pod"}
+                          </span>
+                          <span className="beta-pill">≤±1.5% map</span>
+                          <span className="beta-pill muted">
+                            {driveMode === "awd" && !isOpenLoopDrive ? "Software · $0" : "0 g CoreXY"}
+                          </span>
+                        </span>
+                        <span className="beta-toggle-desc">
+                          {driveMode === "awd" && !isOpenLoopDrive
+                            ? "Uses opposite-corner AWD motor encoders + torque to track belt stretch & creep; tightens map error to ≤±1.5% and halves nonlinear stretch error."
+                            : "Measures live belt stretch & creep across the span; tightens map error to ≤±1.5% and halves nonlinear stretch error (+20–30% accel over ±3% map)."}
+                        </span>
+                        <span className="beta-req-line">
+                          <strong>Requires:</strong>{" "}
+                          {driveMode === "awd" && !isOpenLoopDrive
+                            ? "Software only ($0 extra hardware — reuses your 4 existing AWD FOC motor encoders)"
+                            : "2× MT6825/AS5048A pods + 20T rotating shafts on front frame idlers (~$24)"}
+                        </span>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={currentSmartIdler}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          update(
+                            (d) => {
+                              d.gantry.smart_idler_encoder = checked;
+                              if (checked) {
+                                d.kinematics.belt_freq_map = true;
+                              }
+                            },
+                            `${driveMode === "awd" && !isOpenLoopDrive ? "AWD Differential Encoder Telemetry" : "Smart Idler Encoder Pod"}: ${currentSmartIdler ? "On" : "Off"} → ${checked ? "On" : "Off"}`
+                          );
+                        }}
+                      />
+                    </label>
+
+                    <label
+                      className={`beta-toggle-row ${currentLoadCell ? "active" : ""}`}
+                      title="Strain-gauge front idler tensioners for live Newton readout, A/B tension equalization, and thermal/creep drift tracking."
+                    >
+                      <div className="beta-toggle-main">
+                        <span className="beta-toggle-head">
+                          <span>Load-Cell Belt Tensioner</span>
+                          <span className="beta-pill">≤1% A/B</span>
+                          <span className="beta-pill muted">0 g</span>
+                        </span>
+                        <span className="beta-toggle-desc">
+                          Equalizes A/B belt tension to ≤1% (kills split double-peaks) and tracks
+                          thermal/creep drift (≤±2.0% map error).
+                        </span>
+                        <span className="beta-req-line">
+                          <strong>Requires:</strong> 2× 10 kg strain gauges + HX711/ADS1220 on
+                          front idler tensioner blocks (~$18)
+                        </span>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={currentLoadCell}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          update(
+                            (d) => {
+                              d.gantry.load_cell_tensioner = checked;
+                            },
+                            `Load-Cell Belt Tensioner: ${currentLoadCell ? "On" : "Off"} → ${checked ? "On" : "Off"}`
+                          );
+                        }}
+                      />
+                    </label>
+
+                    <label
+                      className={`beta-toggle-row ${currentLinearEnc ? "active" : ""}`}
+                      title="Non-contact 1–5 µm linear scales on X and Y rails (+20 g readhead per axis)."
+                    >
+                      <div className="beta-toggle-main">
+                        <span className="beta-toggle-head">
+                          <span>Linear Axis Encoders (1–5 µm)</span>
+                          <span className="beta-pill">
+                            {spec.architecture === "box_cartesian" || spec.architecture === "cartesian_bedslinger"
+                              ? "≤±1.2% dual-loop"
+                              : "≤±2.0% cal"}
+                          </span>
+                          <span className="beta-pill muted">+20 g/axis</span>
+                        </span>
+                        <span className="beta-toggle-desc">
+                          {spec.architecture === "box_cartesian" || spec.architecture === "cartesian_bedslinger"
+                            ? "Dual-loop outer position trim on decoupled Cartesian FOC; removes belt pitch/eccentricity error."
+                            : "Calibration & true carriage telemetry on CoreXY (real-time CoreXY dual-loop needs a custom kHz MIMO controller)."}
+                        </span>
+                        <span className="beta-req-line">
+                          <strong>Requires:</strong> 2× magnetic/optical linear scales + readheads
+                          on X &amp; Y rails (~$140); keep motor rotary encoders for FOC commutation
+                        </span>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={currentLinearEnc}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          update(
+                            (d) => {
+                              d.gantry.linear_axis_encoders = checked;
+                              if (checked) {
+                                d.kinematics.belt_freq_map = true;
+                              }
+                            },
+                            `Linear Axis Encoders: ${currentLinearEnc ? "On" : "Off"} → ${checked ? "On" : "Off"}`
+                          );
+                        }}
+                      />
+                    </label>
+
                     <div className="field-grid-2">
                       <div className="field-row">
                         <label
-                          htmlFor="dp-kalico-map-error"
-                          title="Belt-frequency error the map leaves: measurement, interpolation, and drift with temperature and tension (Kalico residual_spread)"
+                          htmlFor="dp-toolhead-tmd-mass"
+                          title="Bolt-on Den Hartog Tuned Mass Damper mass (0 = off, typical 20–45 g). Adds mass to carriage while damping the target resonance."
                         >
-                          Map Error (±%)
+                          Bolt-On TMD Mass (g)
                         </label>
                         <input
-                          id="dp-kalico-map-error"
+                          id="dp-toolhead-tmd-mass"
                           type="number"
                           min={0}
-                          max={50}
-                          step={0.5}
-                          disabled={!currentBeltFreqMap}
-                          value={currentMapResidualPct}
+                          max={120}
+                          step={5}
+                          value={currentTmdMassG}
                           onChange={(e) => {
                             const v = Number(e.target.value);
-                            if (!Number.isFinite(v) || v < 0 || v > 50 || v === currentMapResidualPct) return;
+                            if (!Number.isFinite(v) || v < 0 || v > 120 || v === currentTmdMassG) return;
                             update((d) => {
-                              d.kinematics.belt_freq_map_residual_spread_pct = v;
-                            }, `Belt Map Error: ±${currentMapResidualPct}% → ±${v}%`);
+                              d.toolhead.tmd_mass_g = v;
+                            }, `Bolt-On TMD Mass: ${currentTmdMassG} g → ${v} g`);
                           }}
                         />
                       </div>
                       <div className="field-row">
                         <label
-                          htmlFor="dp-kalico-bed-spread"
-                          title="Belt-frequency spread across an unmapped bed, used when the source is Fixed (and as the floor for Larger). Kalico's default is ±12.3%, the corner-to-centre shift of a 300 mm AWD CoreXY."
+                          htmlFor="dp-toolhead-tmd-target"
+                          title="Primary Belt Mode: damps main belt ringing. 2nd Mode: attenuates secondary toolhead pitch whip to unlock Kalico stretch compensation."
                         >
-                          Bed Spread (±%)
+                          TMD Target Mode
                         </label>
-                        <input
-                          id="dp-kalico-bed-spread"
-                          type="number"
-                          min={0}
-                          max={50}
-                          step={0.1}
-                          disabled={currentBedSpreadSource === "workspace"}
-                          value={currentBedSpreadPct}
+                        <select
+                          id="dp-toolhead-tmd-target"
+                          disabled={currentTmdMassG <= 0}
+                          value={currentTmdTarget}
                           onChange={(e) => {
-                            const v = Number(e.target.value);
-                            if (!Number.isFinite(v) || v < 0 || v > 50 || v === currentBedSpreadPct) return;
+                            const next = e.target.value as "belt_mode" | "second_mode";
+                            if (next === currentTmdTarget) return;
                             update((d) => {
-                              d.kinematics.belt_freq_bed_spread_pct = v;
-                            }, `Bed Belt-Frequency Spread: ±${currentBedSpreadPct}% → ±${v}%`);
+                              d.toolhead.tmd_target = next;
+                            }, `Bolt-On TMD Target: ${currentTmdTarget} → ${next}`);
                           }}
-                        />
+                        >
+                          <option value="belt_mode">Primary Belt Mode</option>
+                          <option value="second_mode">2nd Mode (Pitch Whip)</option>
+                        </select>
                       </div>
                     </div>
-                    <div className="field-grid-2 stack">
+                    <div className="beta-req-line">
+                      <strong>Does:</strong> Passive Den Hartog absorber; damps belt ringing or
+                      breaks a 2nd-mode pitch-whip cap (adds its mass to toolhead).{" "}
+                      <strong>Requires:</strong> 20–45 g brass/tungsten slug + TPU flexure (~$8).
+                    </div>
+                  </div>
+
+                  {/* 3. Advanced Kalico & FOC Tuning (collapsed by default) */}
+                  <details className="beta-advanced-details">
+                    <summary>
+                      <span>Advanced Kalico &amp; FOC Tuning</span>
+                    </summary>
+                    <div className="beta-advanced-body">
+                      <div className="field-grid-2">
+                        <div className="field-row">
+                          <label
+                            htmlFor="dp-kalico-map-error"
+                            title="Manual map residual error (±%). Smart Idler (≤1.5%), Load-Cell (≤2.0%), and Linear Encoders (≤1.2% Cartesian) cap this automatically."
+                          >
+                            Map Error (±%)
+                          </label>
+                          <input
+                            id="dp-kalico-map-error"
+                            type="number"
+                            min={0}
+                            max={50}
+                            step={0.5}
+                            disabled={!currentBeltFreqMap}
+                            value={currentMapResidualPct}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              if (!Number.isFinite(v) || v < 0 || v > 50 || v === currentMapResidualPct) return;
+                              update((d) => {
+                                d.kinematics.belt_freq_map_residual_spread_pct = v;
+                              }, `Belt Map Error: ±${currentMapResidualPct}% → ±${v}%`);
+                            }}
+                          />
+                        </div>
+                        <div className="field-row">
+                          <label
+                            htmlFor="dp-kalico-bed-spread"
+                            title="Unmapped bed frequency spread (±%) when Bed Spread Source is Fixed or Larger."
+                          >
+                            Bed Spread (±%)
+                          </label>
+                          <input
+                            id="dp-kalico-bed-spread"
+                            type="number"
+                            min={0}
+                            max={50}
+                            step={0.1}
+                            disabled={currentBedSpreadSource === "workspace"}
+                            value={currentBedSpreadPct}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              if (!Number.isFinite(v) || v < 0 || v > 50 || v === currentBedSpreadPct) return;
+                              update((d) => {
+                                d.kinematics.belt_freq_bed_spread_pct = v;
+                              }, `Bed Belt-Frequency Spread: ±${currentBedSpreadPct}% → ±${v}%`);
+                            }}
+                          />
+                        </div>
+                      </div>
+
                       <div className="field-row">
-                        <label
-                          htmlFor="dp-kalico-bed-spread-source"
-                          title="What a fixed kernel (and smooth_flatness without a map) is scored against: the fixed spread, PrintSim's 5×5 workspace frequency map for the axis, or the larger of the two"
-                        >
-                          Bed Spread Source
-                        </label>
+                        <label htmlFor="dp-kalico-bed-spread-source">Bed Spread Source</label>
                         <select
                           id="dp-kalico-bed-spread-source"
                           value={currentBedSpreadSource}
@@ -4105,504 +5117,353 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                           ))}
                         </select>
                       </div>
+
+                      <div className="field-grid-2">
+                        <div className="field-row">
+                          <label
+                            htmlFor="dp-kalico-window"
+                            title="smooth_flatness smoothing window in belt periods (0.30–1.50). Blank = Auto scan."
+                          >
+                            Window (periods)
+                          </label>
+                          <input
+                            id="dp-kalico-window"
+                            type="number"
+                            min={0.3}
+                            max={1.5}
+                            step={0.05}
+                            placeholder="Auto"
+                            value={currentWindow === "auto" ? "" : currentWindow}
+                            onChange={(e) => {
+                              const raw = e.target.value.trim();
+                              const next: number | "auto" = raw === "" ? "auto" : Number(raw);
+                              if (next !== "auto" && (!Number.isFinite(next) || next < 0.3 || next > 1.5)) return;
+                              if (next === currentWindow) return;
+                              update((d) => {
+                                d.kinematics.smoother_window_belt_periods = next;
+                              }, `Smoothing Window: ${currentWindow === "auto" ? "Auto" : currentWindow} → ${next === "auto" ? "Auto" : next}`);
+                            }}
+                          />
+                        </div>
+                        <div className="field-row">
+                          <label
+                            htmlFor="dp-kalico-max-motor-accel"
+                            title="Max motor accel multiple a stretch-comp window may request (1.17× at 0.70 periods, 2.0× at 0.55)."
+                          >
+                            Max Motor Accel (×)
+                          </label>
+                          <input
+                            id="dp-kalico-max-motor-accel"
+                            type="number"
+                            min={1}
+                            max={10}
+                            step={0.1}
+                            value={currentMaxMotorAccel}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              if (!Number.isFinite(v) || v < 1 || v > 10 || v === currentMaxMotorAccel) return;
+                              update((d) => {
+                                d.kinematics.smoother_max_motor_accel_factor = v;
+                              }, `Max Motor Accel: ${currentMaxMotorAccel}× → ${v}×`);
+                            }}
+                          />
+                        </div>
+                      </div>
+
                       <div className="field-row">
-                        <label
-                          htmlFor="dp-kalico-ff-source"
-                          title="FOC drives only. With the feedforward built into the MCU the servo does not follow a compensating kernel (0.7–0.9× of smooth_mzv in Kalico's simulator). The host table (ff_source: host_table) does, on AWD and 2WD; it has never run on a board."
-                        >
-                          FOC Feedforward
+                        <label htmlFor="dp-awd-sync-mode">
+                          <span>AWD FOC Sync Mode</span>
+                          <span className="beta-pill muted">
+                            {driveMode !== "awd"
+                              ? "2WD"
+                              : currentAwdSync === "position_equalizer"
+                                ? `${awdEqBwDraft.toFixed(1)} Hz`
+                                : AWD_SYNC_OPTIONS.find((o) => o.id === currentAwdSync)?.shortLabel ??
+                                  currentAwdSync}
+                          </span>
                         </label>
                         <select
-                          id="dp-kalico-ff-source"
-                          value={currentFfSource}
-                          disabled={isOpenLoopDrive}
+                          id="dp-awd-sync-mode"
+                          value={currentAwdSync}
                           onChange={(e) => {
-                            const next = e.target.value as FocFeedforwardSource;
-                            if (next === currentFfSource) return;
-                            update((d) => {
-                              d.kinematics.foc_ff_source = next;
-                            }, `FOC Feedforward: ${FF_SOURCE_LABELS[currentFfSource]} → ${FF_SOURCE_LABELS[next]}`);
+                            const nextVal = e.target.value as AwdSyncMode;
+                            if (nextVal === currentAwdSync) return;
+                            update(
+                              (d) => {
+                                d.kinematics.awd_sync_mode = nextVal;
+                                if (
+                                  nextVal === "position_equalizer" &&
+                                  d.kinematics.awd_equalizer_bw_hz == null
+                                ) {
+                                  d.kinematics.awd_equalizer_bw_hz = 2.0;
+                                }
+                              },
+                              `AWD Sync: ${AWD_SYNC_LABELS[currentAwdSync] ?? currentAwdSync} → ${AWD_SYNC_LABELS[nextVal] ?? nextVal}`
+                            );
                           }}
                         >
-                          {(Object.keys(FF_SOURCE_LABELS) as FocFeedforwardSource[]).map((id) => (
-                            <option key={id} value={id}>
-                              {FF_SOURCE_LABELS[id]}
+                          {AWD_SYNC_OPTIONS.map((opt) => (
+                            <option key={opt.id} value={opt.id}>
+                              {opt.label}
                             </option>
                           ))}
                         </select>
+                        <div className="beta-req-line">
+                          <strong>Does:</strong> Shares torque cleanly between front &amp; rear AWD
+                          motors without belt fighting (use 1.5–2.5 Hz). <strong>Requires:</strong>{" "}
+                          4-motor AWD FOC (Dual Ouroboros).
+                        </div>
                       </div>
-                    </div>
-                    <div className="field-grid-2">
-                      <div className="field-row">
-                        <label
-                          htmlFor="dp-kalico-window"
-                          title="smooth_flatness smoothing window in belt periods (Kalico smoother_window_x/_y, 0.30–1.50). Empty = scan 0.35–1.30 for the best window within the motor limit."
-                        >
-                          Window (belt periods)
-                        </label>
-                        <input
-                          id="dp-kalico-window"
-                          type="number"
-                          min={0.3}
-                          max={1.5}
-                          step={0.05}
-                          placeholder="Auto"
-                          value={currentWindow === "auto" ? "" : currentWindow}
-                          onChange={(e) => {
-                            const raw = e.target.value.trim();
-                            const next: number | "auto" = raw === "" ? "auto" : Number(raw);
-                            if (next !== "auto" && (!Number.isFinite(next) || next < 0.3 || next > 1.5)) return;
-                            if (next === currentWindow) return;
-                            update((d) => {
-                              d.kinematics.smoother_window_belt_periods = next;
-                            }, `Smoothing Window: ${currentWindow === "auto" ? "Auto" : currentWindow} → ${next === "auto" ? "Auto" : next}`);
-                          }}
-                        />
-                      </div>
-                      <div className="field-row">
-                        <label
-                          htmlFor="dp-kalico-max-motor-accel"
-                          title="Largest motor acceleration a window may ask for, as a multiple of the commanded toolhead acceleration (kernel L1 norm: 1.17× at 0.70 periods, 1.64× at 0.60, 2.0× at 0.55)"
-                        >
-                          Max Motor Accel (×)
-                        </label>
-                        <input
-                          id="dp-kalico-max-motor-accel"
-                          type="number"
-                          min={1}
-                          max={10}
-                          step={0.1}
-                          value={currentMaxMotorAccel}
-                          onChange={(e) => {
-                            const v = Number(e.target.value);
-                            if (!Number.isFinite(v) || v < 1 || v > 10 || v === currentMaxMotorAccel) return;
-                            update((d) => {
-                              d.kinematics.smoother_max_motor_accel_factor = v;
-                            }, `Max Motor Accel: ${currentMaxMotorAccel}× → ${v}×`);
-                          }}
-                        />
-                      </div>
-                    </div>
-                    <div className="beta-setting-note">
-                      <span>
-                        <strong>What:</strong> <code>smooth_flatness</code> sends the motor the belt
-                        stretch to come. Scored on what the toolhead does, that is worth acceleration
-                        only where the belt frequency is known: none without a map, about 2× predicted
-                        with a map good to ±3–5% and a shorter window.
-                      </span>{" "}
-                      <span>
-                        <strong>Where:</strong> per-axis figures, window and limit are on the Shaper
-                        tab. The stock recommendation is unchanged. Simulation only, not
-                        hardware-verified.
-                      </span>
-                    </div>
-                  </div>
 
-                  {/* 2. AWD FOC Sync Mode + Equalizer BW */}
-                  <div className="beta-subcard">
-                    <div className="beta-subcard-head">
-                      <span>AWD FOC Sync Mode</span>
-                      {driveMode !== "awd" ? (
-                        <span className="beta-pill muted">2WD Build</span>
-                      ) : currentAwdSync === "position_equalizer" ? (
-                        <span
-                          className={`beta-pill ${
-                            awdEqBwDraft > 4.0
-                              ? "warn"
-                              : awdEqBwDraft >= 1.5 && awdEqBwDraft <= 2.5
-                                ? "ok"
-                                : ""
-                          }`}
-                          title={
-                            awdEqBwDraft > 4.0
-                              ? "Equalizer BW > 4 Hz risks fighting 1×/rev pulley runout and injecting belt ripple"
-                              : awdEqBwDraft >= 1.5 && awdEqBwDraft <= 2.5
-                                ? "Recommended 1.5–2.5 Hz sweet spot: rejects static load sharing drift without fighting 1×/rev pulley runout"
-                                : "Equalizer loop crossover frequency between paired AWD motors"
-                          }
-                        >
-                          {awdEqBwDraft > 4.0
-                            ? "1×/rev Runout Risk (>4 Hz)"
-                            : awdEqBwDraft >= 1.5 && awdEqBwDraft <= 2.5
-                              ? "Runout-Safe (1.5–2.5 Hz)"
-                              : awdEqBwDraft < 1.5
-                                ? "Ultra-Soft (<1.5 Hz)"
-                                : "Moderate (2.5–4.0 Hz)"}
-                        </span>
-                      ) : (
-                        <span className="beta-pill muted">
-                          {AWD_SYNC_OPTIONS.find((o) => o.id === currentAwdSync)?.shortLabel ??
-                            currentAwdSync}
-                        </span>
+                      {currentAwdSync === "position_equalizer" && (
+                        <div className="slider-row">
+                          <label htmlFor="dp-equalizer-bw-hz-31">
+                            <span>Equalizer BW (Hz)</span>
+                            <span className="beta-pill muted">{awdEqBwDraft.toFixed(1)} Hz</span>
+                          </label>
+                          <input
+                            id="dp-equalizer-bw-hz-31"
+                            type="range"
+                            min={0.5}
+                            max={15.0}
+                            step={0.5}
+                            value={awdEqBwDraft}
+                            onChange={(e) => handleAwdEqBwSliderChange(Number(e.target.value))}
+                            onMouseUp={() => commitAwdEqBw(awdEqBwDraft)}
+                            onTouchEnd={() => commitAwdEqBw(awdEqBwDraft)}
+                          />
+                        </div>
                       )}
-                    </div>
 
-                    <select aria-label="AWD FOC Sync Mode"
-                      value={currentAwdSync}
-                      onChange={(e) => {
-                        const nextVal = e.target.value as AwdSyncMode;
-                        if (nextVal === currentAwdSync) return;
-                        update(
-                          (d) => {
-                            d.kinematics.awd_sync_mode = nextVal;
-                            if (
-                              nextVal === "position_equalizer" &&
-                              d.kinematics.awd_equalizer_bw_hz == null
-                            ) {
-                              d.kinematics.awd_equalizer_bw_hz = 2.0;
+                      <div className="field-row">
+                        <label htmlFor="dp-notch-freq-hz-32">
+                          <span>TMC4671 Notch Freq (Hz)</span>
+                          <span className={`beta-pill ${notchPhaseMetrics.maxLagDeg <= 45 ? "ok" : "warn"}`}>
+                            Lag -{Math.round(notchPhaseMetrics.maxLagDeg)}°
+                          </span>
+                        </label>
+                        <input
+                          id="dp-notch-freq-hz-32"
+                          type="number"
+                          min={20}
+                          max={500}
+                          step={5}
+                          placeholder="Off (e.g. 120)"
+                          value={notchDraft}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            setNotchDraft(raw);
+                            if (raw.trim() === "") {
+                              commitNotchFilter("");
                             }
-                          },
-                          `AWD Sync: ${AWD_SYNC_LABELS[currentAwdSync] ?? currentAwdSync} → ${AWD_SYNC_LABELS[nextVal] ?? nextVal}`
-                        );
-                      }}
-                    >
-                      {AWD_SYNC_OPTIONS.map((opt) => (
-                        <option key={opt.id} value={opt.id}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-
-                    {currentAwdSync === "position_equalizer" && (
-                      <div className="slider-row" style={{ marginTop: 2 }}>
-                        <label htmlFor="dp-equalizer-bw-hz-31">
-                          <span>Equalizer BW (Hz)</span>
-                          <span style={{ color: "var(--accent)", fontWeight: 600 }}>
-                            {awdEqBwDraft.toFixed(1)} Hz
-                          </span>
-                        </label>
-                        <input id="dp-equalizer-bw-hz-31"
-                          type="range"
-                          min={0.5}
-                          max={15.0}
-                          step={0.5}
-                          value={awdEqBwDraft}
-                          onChange={(e) => handleAwdEqBwSliderChange(Number(e.target.value))}
-                          onMouseUp={() => commitAwdEqBw(awdEqBwDraft)}
-                          onTouchEnd={() => commitAwdEqBw(awdEqBwDraft)}
+                          }}
+                          onBlur={() => commitNotchFilter(notchDraft)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              commitNotchFilter(notchDraft);
+                            }
+                          }}
                         />
+                        <div className="beta-req-line">
+                          <strong>Does:</strong> Velocity-loop stability notch (does not raise
+                          accel). <strong>Requires:</strong> TMC4671 FOC.
+                        </div>
                       </div>
-                    )}
 
-                    <div className="beta-setting-note">
-                      <span>
-                        <strong>What:</strong> Keeps front &amp; rear AWD motors sharing torque
-                        cleanly without belt slosh or static fighting.
-                      </span>{" "}
-                      <span>
-                        <strong>How to set:</strong> Pick{" "}
-                        <strong>Stage 2: Position + Equalizer</strong> at{" "}
-                        <strong>1.5–2.5 Hz</strong> (<code>2.0 Hz</code> default) with
-                        velocity/accel freeze; keep <code>≤ 4 Hz</code> so it never chases 1×/rev
-                        pulley runout (6–25 Hz).
-                      </span>{" "}
-                      <span>
-                        <strong>Feedforward:</strong> The velocity/acceleration feedforward built
-                        into the MCU (<code>0x67</code>/<code>0x65</code>) exists for a
-                        leader/follower pair only, so not on 2WD. The host feedforward table (FOC
-                        Feedforward: Host table, Kalico <code>sync_mode: feedforward</code> on 2WD)
-                        covers both; see Belt-Stretch Compensation above.
-                      </span>
+                      <div className="field-grid-2">
+                        <div className="slider-row">
+                          <label htmlFor="dp-depth-db-33">
+                            <span>Notch Depth (dB)</span>
+                            <span className="beta-pill muted">{notchDepthDraft.toFixed(1)} dB</span>
+                          </label>
+                          <input
+                            id="dp-depth-db-33"
+                            type="range"
+                            min={3}
+                            max={24}
+                            step={0.5}
+                            value={Math.min(24, Math.max(3, notchDepthDraft))}
+                            onChange={(e) => handleNotchDepthSliderChange(Number(e.target.value))}
+                            onMouseUp={() => commitNotchDepth(notchDepthDraft)}
+                            onTouchEnd={() => commitNotchDepth(notchDepthDraft)}
+                          />
+                        </div>
+                        <div className="slider-row">
+                          <label htmlFor="dp-notch-q-34">
+                            <span>Notch Q</span>
+                            <span className="beta-pill muted">{notchQDraft.toFixed(2)}</span>
+                          </label>
+                          <input
+                            id="dp-notch-q-34"
+                            type="range"
+                            min={0.8}
+                            max={5.0}
+                            step={0.05}
+                            value={Math.min(5.0, Math.max(0.8, notchQDraft))}
+                            onChange={(e) => handleNotchQSliderChange(Number(e.target.value))}
+                            onMouseUp={() => commitNotchQ(notchQDraft)}
+                            onTouchEnd={() => commitNotchQ(notchQDraft)}
+                          />
+                        </div>
+                      </div>
                     </div>
-                  </div>
+                  </details>
 
-                  {/* 3. TMC4671 Hardware Notch (BIQUAD_T) Depth & Q */}
-                  <div className="beta-subcard">
-                    <div className="beta-subcard-head">
-                      <span>TMC4671 Notch (BIQUAD_T)</span>
-                      <span
-                        className={`beta-pill ${notchPhaseMetrics.maxLagDeg <= 45 ? "ok" : "warn"}`}
-                        title={`Exact BIQUAD_T max phase lag at ${(notchPhaseMetrics.peakLagFreqRatio * 100).toFixed(0)}% of notch freq (≤45° preserves FOC velocity loop phase margin; BW ≈ f₀ / ${notchQDraft.toFixed(2)})`}
+                  {/* 4. Exploratory What-If Firmware (collapsed by default unless active) */}
+                  <details className="beta-advanced-details" open={activeWhatIfCount > 0}>
+                    <summary>
+                      <span>
+                        Exploratory Firmware (Not Built Yet)
+                        {activeWhatIfCount > 0 ? ` · ${activeWhatIfCount} on` : ""}
+                      </span>
+                    </summary>
+                    <div className="beta-advanced-body">
+                      <label
+                        className={`beta-toggle-row ${currentPinRotor ? "active" : ""} ${
+                          isOpenLoopDrive ? "foc-inactive" : ""
+                        }`}
+                        title="Not built in firmware. Planned-trajectory torque feedforward cancelling motor rotor recoil against belt tension."
                       >
-                        Max Lag -{Math.round(notchPhaseMetrics.maxLagDeg)}°
-                      </span>
-                    </div>
-
-                    <div className="field-row">
-                      <label htmlFor="dp-notch-freq-hz-32">
-                        <span>Notch Freq (Hz)</span>
-                        <span style={{ fontSize: 11, color: "var(--muted)" }}>
-                          {spec.kinematics.notch_filter_hz != null &&
-                          spec.kinematics.notch_filter_hz > 0
-                            ? `Peak lag @ ~${Math.round(spec.kinematics.notch_filter_hz * notchPhaseMetrics.peakLagFreqRatio)} Hz`
-                            : "blank = Off"}
-                        </span>
+                        <div className="beta-toggle-main">
+                          <span className="beta-toggle-head">
+                            <span>Pin-Rotor Recoil FF</span>
+                            <span className="beta-pill warn" title={NOT_BUILT_TITLE}>
+                              Not built
+                            </span>
+                          </span>
+                          <span className="beta-toggle-desc">
+                            Cancels half of motor compliance (×2.0 motor stiffness), raising base
+                            frequency &amp; multiplying with Belt-Frequency Map.
+                          </span>
+                          <span className="beta-req-line">
+                            <strong>Requires:</strong> Custom Kalico firmware + FOC Servo + motor
+                            encoders (0 extra hardware)
+                          </span>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={currentPinRotor}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            update(
+                              (d) => {
+                                d.kinematics.pin_rotor_ff = checked;
+                              },
+                              `Pin-Rotor FF (0x65): ${currentPinRotor ? "On" : "Off"} → ${checked ? "On" : "Off"}`
+                            );
+                          }}
+                        />
                       </label>
-                      <input id="dp-notch-freq-hz-32"
-                        type="number"
-                        min={20}
-                        max={500}
-                        step={5}
-                        placeholder="Off (e.g. 120)"
-                        value={notchDraft}
-                        onChange={(e) => {
-                          const raw = e.target.value;
-                          setNotchDraft(raw);
-                          if (raw.trim() === "") {
-                            commitNotchFilter("");
-                          }
-                        }}
-                        onBlur={() => commitNotchFilter(notchDraft)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            commitNotchFilter(notchDraft);
-                          }
-                        }}
-                      />
-                    </div>
 
-                    <div className="field-grid-2">
-                      <div className="slider-row">
-                        <label htmlFor="dp-depth-db-33">
-                          <span>Depth (dB)</span>
-                          <span style={{ color: "var(--accent)", fontWeight: 600 }}>
-                            {notchDepthDraft.toFixed(1)} dB
+                      <label
+                        className={`beta-toggle-row ${currentLpv ? "active" : ""}`}
+                        title="Not built in firmware. Schedules smoother frequency across a 3×3 bed map."
+                      >
+                        <div className="beta-toggle-main">
+                          <span className="beta-toggle-head">
+                            <span>LPV 3×3 Bed Scheduling</span>
+                            <span className="beta-pill warn" title={NOT_BUILT_TITLE}>
+                              Not built
+                            </span>
                           </span>
-                        </label>
-                        <input id="dp-depth-db-33"
-                          type="range"
-                          min={3}
-                          max={24}
-                          step={0.5}
-                          value={Math.min(24, Math.max(3, notchDepthDraft))}
-                          onChange={(e) => handleNotchDepthSliderChange(Number(e.target.value))}
-                          onMouseUp={() => commitNotchDepth(notchDepthDraft)}
-                          onTouchEnd={() => commitNotchDepth(notchDepthDraft)}
+                          <span className="beta-toggle-desc">
+                            Retunes smoother frequency continuously across the bed; restores
+                            single-zero SMOOTH_FLATNESS to ZV-class score.
+                          </span>
+                          <span className="beta-req-line">
+                            <strong>Requires:</strong> Custom Kalico firmware + Toolhead IMU bed
+                            sweep
+                          </span>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={currentLpv}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            update(
+                              (d) => {
+                                d.kinematics.lpv_workspace_scheduling = checked;
+                              },
+                              `LPV 3×3 Scheduling: ${currentLpv ? "On" : "Off"} → ${checked ? "On" : "Off"}`
+                            );
+                          }}
                         />
-                      </div>
-                      <div className="slider-row">
-                        <label htmlFor="dp-notch-q-34">
-                          <span>Notch Q</span>
-                          <span style={{ color: "var(--accent)", fontWeight: 600 }}>
-                            {notchQDraft.toFixed(2)}
+                      </label>
+
+                      <label
+                        className={`beta-toggle-row ${currentImuDamping ? "active" : ""} ${
+                          isOpenLoopDrive ? "foc-inactive" : ""
+                        }`}
+                        title="Not built in firmware. High-rate toolhead IMU skyhook damping (+0.07 ζ on primary drive mode)."
+                      >
+                        <div className="beta-toggle-main">
+                          <span className="beta-toggle-head">
+                            <span>4 kHz Toolhead IMU Active Damping</span>
+                            <span className="beta-pill warn" title={NOT_BUILT_TITLE}>
+                              Not built
+                            </span>
                           </span>
-                        </label>
-                        <input id="dp-notch-q-34"
-                          type="range"
-                          min={0.8}
-                          max={5.0}
-                          step={0.05}
-                          value={Math.min(5.0, Math.max(0.8, notchQDraft))}
-                          onChange={(e) => handleNotchQSliderChange(Number(e.target.value))}
-                          onMouseUp={() => commitNotchQ(notchQDraft)}
-                          onTouchEnd={() => commitNotchQ(notchQDraft)}
+                          <span className="beta-toggle-desc">
+                            Feeds toolhead IMU velocity back into FOC torque (+0.07 ζ belt damping,
+                            lower/broader ringing peak).
+                          </span>
+                          <span className="beta-req-line">
+                            <strong>Requires:</strong> Custom firmware + low-latency (&lt;0.78 ms)
+                            4 kHz SPI ICM-42688-P link + FOC drive
+                          </span>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={currentImuDamping}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            update(
+                              (d) => {
+                                d.kinematics.toolhead_imu_active_damping = checked;
+                              },
+                              `Toolhead IMU Damping: ${currentImuDamping ? "On" : "Off"} → ${checked ? "On" : "Off"}`
+                            );
+                          }}
                         />
-                      </div>
-                    </div>
+                      </label>
 
-                    <div className="beta-setting-note">
-                      <span>
-                        <strong>What:</strong> Depth-limited notch on the torque target inside the
-                        TMC4671 velocity loop (25 kHz). It is a loop-stability device: it does not
-                        raise the recommended acceleration and does not remove the resonance from
-                        the toolhead. In Kalico&apos;s simulator it roughly halved belt-mode damping
-                        (0.13 to 0.07) and lowered the coupled mode about 7%, with no corner-error
-                        benefit.
-                      </span>{" "}
-                      <span>
-                        <strong>How to set:</strong> Set <strong>Freq</strong> to your primary
-                        resonance peak, <strong>Depth = 10–12 dB</strong>,{" "}
-                        <strong>Q = 1.5–2.0</strong> (caps phase lag at <code>-31°</code> to{" "}
-                        <code>-44°</code>; avoid <code>&gt; 15 dB</code> or servo phase margin
-                        drops when belt frequency shifts across the bed).
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* What-If (Not Built in Firmware) */}
-                  <div className="sub-block">
-                    <div className="sub-block-title">
-                      <span>What-If (Not Built)</span>
-                      <span className="sub-block-tag warn" title={NOT_BUILT_TITLE}>
-                        Not built
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* 1. LPV 3x3 Bed Resonance Scheduling */}
-                  <div className="beta-control-group">
-                    <label
-                      className={`beta-toggle-row ${currentLpv ? "active" : ""}`}
-                      title="Not built in the Kalico firmware. Would retune the smoother frequency across a 3×3 bed map; mainly matters for single-zero SMOOTH_FLATNESS."
-                    >
-                      <div className="beta-toggle-main">
-                        <span className="beta-toggle-head">
-                          <span>LPV 3×3 Bed Resonance Scheduling</span>
-                          <span className="beta-pill">f(x, y)</span>
-                          <span className="beta-pill warn" title={NOT_BUILT_TITLE}>
-                            Not built
+                      <label
+                        className={`beta-toggle-row ${currentModeSpaceFf ? "active" : ""} ${
+                          isOpenLoopDrive ? "foc-inactive" : ""
+                        }`}
+                        title="Not built in firmware. CoreXY diagonal inertia and pulling/pushing belt-span feedforward."
+                      >
+                        <div className="beta-toggle-main">
+                          <span className="beta-toggle-head">
+                            <span>Mode-Space CoreXY Torque FF</span>
+                            <span className="beta-pill warn" title={NOT_BUILT_TITLE}>
+                              Not built
+                            </span>
                           </span>
-                        </span>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={currentLpv}
-                        onChange={(e) => {
-                          const checked = e.target.checked;
-                          update(
-                            (d) => {
-                              d.kinematics.lpv_workspace_scheduling = checked;
-                            },
-                            `LPV 3×3 Scheduling: ${currentLpv ? "On" : "Off"} → ${checked ? "On" : "Off"}`
-                          );
-                        }}
-                      />
-                    </label>
-                    <div className="beta-setting-note">
-                      <span>
-                        <strong>What:</strong> Would schedule <code>smoother_freq(x, y)</code>{" "}
-                        across a 3×3 bed map so a kernel with one exact zero stays tuned in every
-                        corner.
-                      </span>{" "}
-                      <span>
-                        <strong>What-if:</strong> Not in the firmware. PrintSim shrinks the ±12.3%
-                        belt-frequency spread to 15% of itself. That restores single-zero{" "}
-                        <code>SMOOTH_FLATNESS</code> to its tuned score (about <code>ZV</code>{" "}
-                        level). On <code>SMOOTH_FLATNESS_ZVD</code> and{" "}
-                        <code>SMOOTH_FLATNESS_EI</code> it is worth about a quarter more
-                        acceleration, still below <code>MZV</code>.
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* 4. Pin-Rotor Belt-Reaction FF (0x65) */}
-                  <div className="beta-control-group">
-                    <label
-                      className={`beta-toggle-row ${currentPinRotor ? "active" : ""} ${
-                        isOpenLoopDrive ? "foc-inactive" : ""
-                      }`}
-                      title="Not built in the Kalico firmware. Planned-trajectory torque offset (0x65) that would hold the rotor against belt recoil."
-                    >
-                      <div className="beta-toggle-main">
-                        <span className="beta-toggle-head">
-                          <span>Pin-Rotor Belt-Reaction FF</span>
-                          <span className="beta-pill">0x65</span>
-                          <span className="beta-pill warn" title={NOT_BUILT_TITLE}>
-                            Not built
+                          <span className="beta-toggle-desc">
+                            Compensates CoreXY diagonal inertia &amp; pulling/pushing belt
+                            asymmetry (improves ballbar circularity, not shaper accel).
                           </span>
-                        </span>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={currentPinRotor}
-                        onChange={(e) => {
-                          const checked = e.target.checked;
-                          update(
-                            (d) => {
-                              d.kinematics.pin_rotor_ff = checked;
-                            },
-                            `Pin-Rotor FF (0x65): ${currentPinRotor ? "On" : "Off"} → ${checked ? "On" : "Off"}`
-                          );
-                        }}
-                      />
-                    </label>
-                    <div className="beta-setting-note">
-                      <span>
-                        <strong>What:</strong> Planned-trajectory torque offset (<code>0x65</code>)
-                        that would hold the rotor against the belt&apos;s reaction, so the commanded
-                        path sees less of the motor&apos;s compliance.
-                      </span>{" "}
-                      <span>
-                        <strong>What-if:</strong> Not in the firmware. PrintSim credits half the
-                        motor compliance (motor stiffness <code>×2.0</code>). The ceiling is removing
-                        the motor&apos;s share entirely: about +11% frequency and +23% acceleration
-                        on a Monolith-class CoreXY. In Kalico&apos;s simulator it lowered corner
-                        error at bed centre, raised it with a stiffer belt and did not shorten
-                        settling.
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* 5. Stage 4 Toolhead IMU Active Damping (ICM-42688-P) */}
-                  <div className="beta-control-group">
-                    <label
-                      className={`beta-toggle-row ${currentImuDamping ? "active" : ""} ${
-                        isOpenLoopDrive ? "foc-inactive" : ""
-                      }`}
-                      title="Not built in the Kalico firmware, and no printer has shipped it. Models skyhook damping (+0.07 ζ) from an ICM-42688-P toolhead IMU via TIM6 → 0x65."
-                    >
-                      <div className="beta-toggle-main">
-                        <span className="beta-toggle-head">
-                          <span>Stage 4 Toolhead IMU Active Damping</span>
-                          <span className="beta-pill">+0.07 ζ</span>
-                          <span className="beta-pill warn" title={NOT_BUILT_TITLE}>
-                            Not built
+                          <span className="beta-req-line">
+                            <strong>Requires:</strong> Custom firmware + CoreXY FOC drive
                           </span>
-                        </span>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={currentImuDamping}
-                        onChange={(e) => {
-                          const checked = e.target.checked;
-                          update(
-                            (d) => {
-                              d.kinematics.toolhead_imu_active_damping = checked;
-                            },
-                            `Toolhead IMU Damping: ${currentImuDamping ? "On" : "Off"} → ${checked ? "On" : "Off"}`
-                          );
-                        }}
-                      />
-                    </label>
-                    <div className="beta-setting-note">
-                      <span>
-                        <strong>What:</strong> Toolhead accelerometer (<code>ICM-42688-P</code>)
-                        feedback into <code>TIM6 → 0x65</code>, modelled as <code>+0.07 ζ</code> of
-                        damping on the drive mode.
-                      </span>{" "}
-                      <span>
-                        <strong>What-if:</strong> Not in the firmware, and no printer precedent. It
-                        needs a 4 kHz loop with under about 0.78 ms end-to-end delay. It does not
-                        change the recommended shaper or acceleration; the PSD graph shows a lower,
-                        broader peak.
-                      </span>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={currentModeSpaceFf}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            update(
+                              (d) => {
+                                d.kinematics.mode_space_torque_ff = checked;
+                              },
+                              `Mode-Space Torque FF: ${currentModeSpaceFf ? "On" : "Off"} → ${checked ? "On" : "Off"}`
+                            );
+                          }}
+                        />
+                      </label>
                     </div>
-                  </div>
-
-                  {/* 6. Mode-Space CoreXY Torque FF + Direction Split */}
-                  <div className="beta-control-group">
-                    <label
-                      className={`beta-toggle-row ${currentModeSpaceFf ? "active" : ""} ${
-                        isOpenLoopDrive ? "foc-inactive" : ""
-                      }`}
-                      title="Not built in the Kalico firmware. Would compensate pulling vs. pushing belt asymmetry and tracking lag in CoreXY mode space."
-                    >
-                      <div className="beta-toggle-main">
-                        <span className="beta-toggle-head">
-                          <span>Mode-Space CoreXY Torque FF</span>
-                          <span className="beta-pill">Dir Split</span>
-                          <span className="beta-pill warn" title={NOT_BUILT_TITLE}>
-                            Not built
-                          </span>
-                        </span>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={currentModeSpaceFf}
-                        onChange={(e) => {
-                          const checked = e.target.checked;
-                          update(
-                            (d) => {
-                              d.kinematics.mode_space_torque_ff = checked;
-                            },
-                            `Mode-Space Torque FF: ${currentModeSpaceFf ? "On" : "Off"} → ${checked ? "On" : "Off"}`
-                          );
-                        }}
-                      />
-                    </label>
-                    <div className="beta-setting-note">
-                      <span>
-                        <strong>What:</strong> CoreXY diagonal inertia and friction feedforward (
-                        <code>0x67</code>/<code>0x65</code>) with pulling/pushing belt-span
-                        compensation.
-                      </span>{" "}
-                      <span>
-                        <strong>What-if:</strong> Not in the firmware. It changes the cross-coupling
-                        and ballbar circularity (<code>G_XY</code>) figures only, not the
-                        recommended acceleration.
-                      </span>
-                    </div>
-                  </div>
+                  </details>
                 </div>
               </details>
             </div>

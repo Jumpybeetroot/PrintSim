@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 import json
 import math
@@ -227,6 +228,24 @@ class _RawCachedAsset:
 
 _ASSET_CACHE: dict[tuple[str, str], _RawCachedAsset] = {}
 _VISUAL_MANIFEST_CACHE: dict[tuple[str, str], tuple[dict[str, Any], Path]] = {}
+_MANIFEST_CACHE: dict[tuple[str, str], dict[str, Any]] = {}
+_SUPERELEMENT_FETCHER: Callable[[str, str, Path], bool] | None = None
+
+
+def set_superelement_fetcher(fn: Callable[[str, str, Path], bool] | None) -> None:
+    """Register an optional on-demand superelement fetcher ``(category, asset_id, npz_path) -> bool``.
+
+    Used by browser/WASM runtimes to fetch ``superelement.npz`` over HTTP/IndexedDB on first
+    demand without bundling all binary superelements into the initial archive. Pass ``None``
+    to restore pure local-disk behavior.
+    """
+    global _SUPERELEMENT_FETCHER
+    _SUPERELEMENT_FETCHER = fn
+
+
+def get_superelement_fetcher() -> Callable[[str, str, Path], bool] | None:
+    """Return the currently registered on-demand superelement fetcher, or ``None``."""
+    return _SUPERELEMENT_FETCHER
 
 # PrintDB-calibrated printed-polymer gantry-bracket creep, HDT & moisture knockdown defaults.
 # Hydrated lazily from PrintDB records (``materials/generic-abs``, ``materials/bambu-pet-cf``,
@@ -465,6 +484,7 @@ def clear_asset_cache() -> None:
     """Clear the in-memory hardware superelement & visual manifest caches (useful after re-baking)."""
     _ASSET_CACHE.clear()
     _VISUAL_MANIFEST_CACHE.clear()
+    _MANIFEST_CACHE.clear()
     _POLYMER_CREEP_CACHE.clear()
 
 
@@ -521,6 +541,34 @@ def _read_visual_only_manifest(
     return entry
 
 
+def _read_manifest_only(category: str, asset_id: str) -> dict[str, Any] | None:
+    """Read ``manifest.json`` without loading or fetching ``superelement.npz``."""
+    key = (category, asset_id)
+    cached_manifest = _MANIFEST_CACHE.get(key)
+    if cached_manifest is not None:
+        return cached_manifest
+    cached_raw = _ASSET_CACHE.get(key)
+    if cached_raw is not None:
+        _MANIFEST_CACHE[key] = cached_raw.manifest
+        return cached_raw.manifest
+
+    adir = _asset_dir(category, asset_id)
+    if adir is None:
+        return None
+    manifest_path = adir / "manifest.json"
+    if not manifest_path.is_file():
+        return None
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    _MANIFEST_CACHE[key] = manifest
+    return manifest
+
+
+def _manifest_declares_superelement(manifest: dict[str, Any]) -> bool:
+    if "has_superelement" in manifest:
+        return bool(manifest["has_superelement"])
+    return not bool(manifest.get("visual_only", False))
+
+
 def _read_raw_bundle(category: str, asset_id: str) -> _RawCachedAsset | None:
     key = (category, asset_id)
     cached = _ASSET_CACHE.get(key)
@@ -531,11 +579,21 @@ def _read_raw_bundle(category: str, asset_id: str) -> _RawCachedAsset | None:
     if adir is None:
         return None
     manifest_path = adir / "manifest.json"
-    npz_path = adir / "superelement.npz"
-    if not (manifest_path.is_file() and npz_path.is_file()):
+    if not manifest_path.is_file():
         return None
+    npz_path = adir / "superelement.npz"
+    if not npz_path.is_file():
+        if _SUPERELEMENT_FETCHER is None:
+            return None
+        manifest_preview = _read_manifest_only(category, asset_id)
+        if manifest_preview is not None and not _manifest_declares_superelement(manifest_preview):
+            return None
+        fetched = bool(_SUPERELEMENT_FETCHER(category, asset_id, npz_path))
+        if not (fetched and npz_path.is_file()):
+            return None
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    _MANIFEST_CACHE[key] = manifest
     subpart_recovery: SubpartRecoveryData | None = None
     with np.load(npz_path, allow_pickle=False) as data:
         K_cb = np.array(data["K_cb"], dtype=np.float64)
@@ -629,7 +687,15 @@ def has_hardware_asset(category: str, asset_id: str | None) -> bool:
     adir = _asset_dir(category, asset_id)
     if adir is None:
         return False
-    return (adir / "manifest.json").is_file() and (adir / "superelement.npz").is_file()
+    if not (adir / "manifest.json").is_file():
+        return False
+    if (adir / "superelement.npz").is_file():
+        return True
+    if _SUPERELEMENT_FETCHER is not None and asset_id is not None:
+        manifest = _read_manifest_only(category, str(asset_id))
+        if manifest is not None and _manifest_declares_superelement(manifest):
+            return True
+    return False
 
 
 def has_visual_asset(category: str, asset_id: str | None) -> bool:
@@ -647,12 +713,21 @@ def get_hardware_asset_manifest(category: str, asset_id: str | None) -> dict[str
     if not asset_id:
         return None
     aid = str(asset_id)
-    raw = _read_raw_bundle(category, aid)
-    if raw is not None:
-        return _manifest_with_visual_url(raw.manifest, category, aid, has_superelement=True)
-    vis = _read_visual_only_manifest(category, aid)
-    if vis is not None:
-        return _manifest_with_visual_url(vis[0], category, aid, has_superelement=False)
+    adir = _asset_dir(category, aid)
+    if adir is None:
+        return None
+    manifest = _read_manifest_only(category, aid)
+    if manifest is None:
+        return None
+    has_local_npz = (adir / "superelement.npz").is_file()
+    if has_local_npz:
+        return _manifest_with_visual_url(manifest, category, aid, has_superelement=True)
+    if _SUPERELEMENT_FETCHER is not None:
+        has_remote_se = bool(manifest.get("has_superelement", False))
+        return _manifest_with_visual_url(manifest, category, aid, has_superelement=has_remote_se)
+    glb_name = str(manifest.get("visual_glb") or "visual.glb")
+    if (adir / glb_name).is_file():
+        return _manifest_with_visual_url(manifest, category, aid, has_superelement=False)
     return None
 
 
@@ -685,17 +760,9 @@ def list_hardware_assets() -> dict[str, dict[str, dict[str, Any]]]:
         bucket = catalog.setdefault(cat_name, {})
         for asset_dir in sorted(p for p in cat_dir.iterdir() if p.is_dir()):
             aid = asset_dir.name
-            raw = _read_raw_bundle(cat_name, aid)
-            if raw is not None:
-                bucket[aid] = _manifest_with_visual_url(
-                    raw.manifest, cat_name, aid, has_superelement=True
-                )
-            else:
-                vis = _read_visual_only_manifest(cat_name, aid)
-                if vis is not None:
-                    bucket[aid] = _manifest_with_visual_url(
-                        vis[0], cat_name, aid, has_superelement=False
-                    )
+            entry = get_hardware_asset_manifest(cat_name, aid)
+            if entry is not None:
+                bucket[aid] = entry
     return catalog
 
 

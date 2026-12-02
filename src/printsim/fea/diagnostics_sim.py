@@ -324,7 +324,7 @@ def compute_toolhead_board_substructure(spec: PrinterSpec) -> dict[str, Any]:
         # negligible on MGN12H Z1 (k_rz ~ 5500 Nm/rad), strong on single MGN7H Z0 (k_rz ~ 588 Nm/rad).
         car = hertzian_rail_carriage_stiffness(
             spec.gantry.x_rail_profile,
-            preload=spec.gantry.rail_preload,
+            preload=spec.gantry.effective_x_rail_preload,
             block_type=spec.gantry.rail_block_type,
             rail_quality=spec.gantry.rail_quality,
         )
@@ -1047,20 +1047,32 @@ def build_shaketune_diagnostics(
         )
     )
     bm_info = pb_mounts["board_mount"]
-    umbilical_routing = compute_umbilical_routing(
-        spec,
-        th_world_mm,
-        toolhead_exit_rel_mm=(
-            tuple(bm_info["umbilical_exit_offset_mm"])
-            if bm_info.get("active") and bm_info.get("umbilical_exit_offset_mm")
-            else None
-        ),
-        strain_relief_rel_mm=(
-            tuple(bm_info["strain_relief_offset_mm"])
-            if bm_info.get("active") and bm_info.get("strain_relief_offset_mm")
-            else None
-        ),
-    )
+    if getattr(spec.toolhead, "conduit_sim_mode", "simple") == "simple":
+        umbilical_routing = {
+            "active": False,
+            "sim_mode": "simple",
+            "type": str(spec.toolhead.umbilical_type),
+            "support": "none",
+            "effective_mass_g": round(float(spec.toolhead.effective_umbilical_mass_g), 1),
+            "path_points_mm": [],
+            "arc_length_mm": 0.0,
+            "contact_warnings": [],
+        }
+    else:
+        umbilical_routing = compute_umbilical_routing(
+            spec,
+            th_world_mm,
+            toolhead_exit_rel_mm=(
+                tuple(bm_info["umbilical_exit_offset_mm"])
+                if bm_info.get("active") and bm_info.get("umbilical_exit_offset_mm")
+                else None
+            ),
+            strain_relief_rel_mm=(
+                tuple(bm_info["strain_relief_offset_mm"])
+                if bm_info.get("active") and bm_info.get("strain_relief_offset_mm")
+                else None
+            ),
+        )
 
     return {
         "compare_belts": compare_belts,

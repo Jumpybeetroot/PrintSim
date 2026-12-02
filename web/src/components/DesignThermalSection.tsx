@@ -4,6 +4,7 @@ import { humanizeId } from "../utils/displayText";
 import {
   CatalogResponse,
   ConduitEntryWallType,
+  CpapSupportType,
   CpapBlowerType,
   HotendMountStyle,
   HotendPresetItem,
@@ -15,6 +16,7 @@ import {
   PresetAffectsStrip,
   clearModelOverrideGroup,
 } from "./ModelOverrideControl";
+import { DebouncedNumberInput } from "./DebouncedNumberInput";
 import {
   cadHarmonicTipStiffness,
   fmtMassG,
@@ -880,28 +882,121 @@ export const DesignThermalSection: React.FC<DesignThermalSectionProps> = ({
                           </div>
                           <div className="field-row">
                             <label htmlFor="dp-cpap-pwm-pct">CPAP Duty (%)</label>
-                            <input
+                            <DebouncedNumberInput
                               id="dp-cpap-pwm-pct"
-                              type="number"
                               min={0}
                               max={100}
                               step={5}
                               value={currentCpapPwm}
                               title="CPAP blower PWM duty cycle (%)"
-                              onChange={(e) => {
-                                const parsed = Number(e.target.value);
-                                if (!Number.isFinite(parsed)) return;
-                                const clamped = Math.max(0, Math.min(100, Math.round(parsed)));
-                                if (clamped === currentCpapPwm) return;
+                              onCommit={(clamped) => {
+                                const rounded = Math.round(clamped);
+                                if (rounded === currentCpapPwm) return;
                                 update(
                                   (d) => {
-                                    d.toolhead.cpap_pwm_pct = clamped;
+                                    d.toolhead.cpap_pwm_pct = rounded;
                                   },
-                                  `CPAP Duty: ${currentCpapPwm}% → ${clamped}%`
+                                  `CPAP Duty: ${currentCpapPwm}% → ${rounded}%`
                                 );
                               }}
                             />
                           </div>
+                        </div>
+
+                        {(() => {
+                          const isSimpleConduit = (spec.toolhead.conduit_sim_mode ?? "simple") === "simple";
+                          const hoseDragG = Math.round(
+                            18 * Math.pow(Math.max(currentHoseIdMm, 5) / 15, 3.15)
+                          );
+                          return (
+                            <>
+                              <div className="field-row">
+                                <div className="field-label" id="dp-cpap-conduit-mode-label">
+                                  <span>Hose &amp; Cable Mode</span>
+                                  <span className={`sub-block-tag ${isSimpleConduit ? "" : "info"}`}>
+                                    {isSimpleConduit ? "Simple" : "3D Routing"}
+                                  </span>
+                                </div>
+                                <div
+                                  className="pill-toggle-row"
+                                  role="group"
+                                  aria-labelledby="dp-cpap-conduit-mode-label"
+                                >
+                                  <button
+                                    type="button"
+                                    className={`pill-toggle-btn ${isSimpleConduit ? "active" : ""}`}
+                                    aria-pressed={isSimpleConduit}
+                                    title="Simulate airflow and moving hose drag weight only — hides 3D routing, slack, and suspension settings"
+                                    onClick={() => {
+                                      if (isSimpleConduit) return;
+                                      update(
+                                        (d) => {
+                                          d.toolhead.conduit_sim_mode = "simple";
+                                          d.toolhead.umbilical_support = "none";
+                                          d.toolhead.cpap_support = "none";
+                                          d.toolhead.umbilical_rubbing = "none";
+                                        },
+                                        "Cable & CPAP Mode: Simple (Mass & Drag)"
+                                      );
+                                    }}
+                                  >
+                                    Simple (Mass &amp; Drag)
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={`pill-toggle-btn ${!isSimpleConduit ? "active" : ""}`}
+                                    aria-pressed={!isSimpleConduit}
+                                    title="Full 3D corrugated CPAP hose routing with entry wall, slack, and overhead suspension"
+                                    onClick={() => {
+                                      if (!isSimpleConduit) return;
+                                      update(
+                                        (d) => {
+                                          d.toolhead.conduit_sim_mode = "detailed";
+                                        },
+                                        "Cable & CPAP Mode: 3D Routing"
+                                      );
+                                    }}
+                                  >
+                                    3D Routing
+                                  </button>
+                                </div>
+                              </div>
+
+                              {isSimpleConduit ? (
+                                <div className="hint-line">
+                                  Simple mode: models Ø{currentHoseIdMm} mm hose airflow &amp; ~{hoseDragG} g moving drag
+                                  without 3D hose routing or suspension settings.
+                                </div>
+                              ) : (
+                                <>
+                        <div className="field-row">
+                          <label htmlFor="dp-cpap-support-thermal">CPAP Hose Support</label>
+                          <select
+                            id="dp-cpap-support-thermal"
+                            value={spec.toolhead.cpap_support ?? "none"}
+                            title="Leave CPAP hose free/unconstrained or attach a support system (clip to umbilical, badge retractor, bungee, or flex boom)"
+                            onChange={(e) => {
+                              const nextSup = e.target.value as CpapSupportType;
+                              update(
+                                (d) => {
+                                  d.toolhead.cpap_support = nextSup;
+                                },
+                                `CPAP Support: ${humanizeId(nextSup)}`
+                              );
+                            }}
+                          >
+                            {(catalog?.cpap_supports ?? [
+                              { id: "none" as CpapSupportType, name: "Free / Unsupported Hose" },
+                              { id: "coroute_umbilical" as CpapSupportType, name: "Clipped to Umbilical (Co-Routed Spine)" },
+                              { id: "badge_retractor" as CpapSupportType, name: "Keychain Badge Retractor Suspension" },
+                              { id: "bungee_cord" as CpapSupportType, name: "Overhead Bungee / Shock-Cord Suspension" },
+                              { id: "flex_boom" as CpapSupportType, name: "Flexible Whip Boom (Fiberglass / CF Rod)" },
+                            ]).map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.name}
+                              </option>
+                            ))}
+                          </select>
                         </div>
 
                         <div className="field-grid-2">
@@ -941,18 +1036,14 @@ export const DesignThermalSection: React.FC<DesignThermalSectionProps> = ({
 
                           <div className="field-row">
                             <label htmlFor="dp-cpap-slack-mm">CPAP Slack (mm)</label>
-                            <input
+                            <DebouncedNumberInput
                               id="dp-cpap-slack-mm"
-                              type="number"
                               min={-60}
                               max={250}
                               step={10}
                               value={spec.toolhead.cpap_slack_mm ?? 0}
                               title="Extra CPAP hose slack fed inside the chamber so the toolhead reaches front corners (mm; 0 = auto)"
-                              onChange={(e) => {
-                                const v = Number(e.target.value);
-                                if (!Number.isFinite(v)) return;
-                                const clamped = Math.max(-60, Math.min(250, v));
+                              onCommit={(clamped) => {
                                 update(
                                   (d) => {
                                     d.toolhead.cpap_slack_mm = clamped;
@@ -972,18 +1063,14 @@ export const DesignThermalSection: React.FC<DesignThermalSectionProps> = ({
                                 <label htmlFor={`dp-cpap-thermal-off-${axis.toLowerCase()}`}>
                                   CPAP {axis} (mm)
                                 </label>
-                                <input
+                                <DebouncedNumberInput
                                   id={`dp-cpap-thermal-off-${axis.toLowerCase()}`}
-                                  type="number"
                                   min={-600}
                                   max={600}
                                   step={5}
                                   value={off[axisIdx]}
                                   title={`Fine ${axis} shift (mm) of the CPAP hose entry point (can extend outside the bare frame for tall toppers / external mounts)`}
-                                  onChange={(e) => {
-                                    const v = Number(e.target.value);
-                                    if (!Number.isFinite(v)) return;
-                                    const clamped = Math.max(-600, Math.min(600, v));
+                                  onCommit={(clamped) => {
                                     update(
                                       (d) => {
                                         const cur: [number, number, number] = d.toolhead.cpap_entry_offset_mm
@@ -1001,6 +1088,11 @@ export const DesignThermalSection: React.FC<DesignThermalSectionProps> = ({
                             );
                           })}
                         </div>
+                                </>
+                              )}
+                            </>
+                          );
+                        })()}
 
                         <label className="checkbox-row">
                           <input

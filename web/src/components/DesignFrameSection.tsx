@@ -683,7 +683,7 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
   const extraUprightYMm = Math.max(0, 2 * (uprightProfileDepthMm - 20));
 
   const sizePresets: FrameSizePreset[] | null =
-    spec.architecture === "corexy"
+    (spec.architecture === "corexy" || spec.architecture === "box_cartesian")
       ? (isFlyingGantry ? COREXY_V24_FRAME_SIZE_PRESETS : COREXY_TRIDENT_FRAME_SIZE_PRESETS).map(
           (p) => ({
             ...p,
@@ -859,12 +859,13 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
           }}
         >
           <option value="corexy">CoreXY</option>
+          <option value="box_cartesian">Box Cartesian</option>
           <option value="cartesian_bedslinger">Cartesian Bedslinger</option>
           <option value="delta">Delta (3-Tower)</option>
         </select>
       </div>
 
-      {spec.architecture === "corexy" && (
+      {(spec.architecture === "corexy" || spec.architecture === "box_cartesian") && (
         <>
           <div className="field-row">
             <label htmlFor="df-gantry-and-z-architecture-2">
@@ -1284,7 +1285,7 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
         );
       })()}
 
-      {spec.architecture === "corexy" && !isFlyingGantry && (
+      {(spec.architecture === "corexy" || spec.architecture === "box_cartesian") && !isFlyingGantry && (
         <label className="checkbox-row">
           <input
             type="checkbox"
@@ -1305,7 +1306,7 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
         </label>
       )}
 
-      {spec.architecture === "corexy" && !(spec.frame.gantry_on_top_frame && !isFlyingGantry) && (
+      {(spec.architecture === "corexy" || spec.architecture === "box_cartesian") && !(spec.frame.gantry_on_top_frame && !isFlyingGantry) && (
         <div className="slider-row">
           <label htmlFor="df-top-to-gantry-clearance-mm-13">
             <span>Top-to-Gantry Clearance (mm)</span>
@@ -1423,7 +1424,7 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
         )}
       </div>
 
-      {spec.architecture === "corexy" && (
+      {(spec.architecture === "corexy" || spec.architecture === "box_cartesian") && (
         <div className="gantry-bolt-block">
           {isFlyingGantry ? (
             <>
@@ -1492,7 +1493,7 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
         </div>
       )}
 
-      {spec.architecture === "corexy" && (
+      {(spec.architecture === "corexy" || spec.architecture === "box_cartesian") && (
         <>
           <div className="field-row">
             <label htmlFor="df-top-brace-open-center-15">
@@ -1887,7 +1888,7 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
             />
           </div>
 
-          {spec.architecture === "corexy" && (
+          {(spec.architecture === "corexy" || spec.architecture === "box_cartesian") && (
             <div className="field-row">
               <label className="checkbox-row">
                 <input
@@ -1925,7 +1926,7 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
           {panelsEnabled && (
             <span className="sub-block-tag">
               {currentPanelThickness}mm {panelMaterialShort(currentPanelMaterial)}
-              {spec.architecture === "corexy" && !topPanelInstalled ? " · No Top" : ""}
+              {(spec.architecture === "corexy" || spec.architecture === "box_cartesian") && !topPanelInstalled ? " · No Top" : ""}
             </span>
           )}
         </div>
@@ -1974,7 +1975,7 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
             type PanelFace = "rear" | "left" | "right" | "top";
             const overrides = spec.frame.panel_overrides ?? {};
             const mixedPanelsEnabled =
-              spec.architecture === "corexy" &&
+              (spec.architecture === "corexy" || spec.architecture === "box_cartesian") &&
               (Boolean(spec.frame.side_panel_material) ||
                 Object.values(overrides).some(
                   (ov) => Boolean(ov?.material) || ov?.thickness_mm != null
@@ -2066,7 +2067,7 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
                   </div>
                 )}
 
-                {spec.architecture === "corexy" && (
+                {(spec.architecture === "corexy" || spec.architecture === "box_cartesian") && (
                   <label className="checkbox-row" style={{ marginTop: 4 }}>
                     <input
                       type="checkbox"
@@ -2202,7 +2203,7 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
             );
           })()}
 
-        {spec.architecture === "corexy" && panelsEnabled && (
+        {(spec.architecture === "corexy" || spec.architecture === "box_cartesian") && panelsEnabled && (
           <label className="checkbox-row" style={{ marginTop: 4 }}>
             <input
               type="checkbox"
@@ -2223,7 +2224,7 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
           </label>
         )}
 
-        {spec.architecture === "corexy" &&
+        {(spec.architecture === "corexy" || spec.architecture === "box_cartesian") &&
           panelsEnabled &&
           effectivePanelMounting === "bolted_structural" && (
             <div className="gantry-bolt-block">

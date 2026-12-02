@@ -411,3 +411,210 @@ def test_belt_sim_api_and_mcp_tool() -> None:
     )
     assert bad.status_code == 422
     assert client.post("/api/belt-sim", json={}).status_code == 422
+
+    # Fast preview & explicit flap parameters pass through POST /api/belt-sim
+    ok = client.post(
+        "/api/belt-sim",
+        json={
+            "yaml_text": yaml_text,
+            "scenario": "corner",
+            "fast_preview": True,
+            "max_flap_modes": 2,
+            "flap_cutoff_hz": 650.0,
+            "compare_lumped": False,
+            "include_series": False,
+            "include_frames": False,
+        },
+    )
+    assert ok.status_code == 200
+    body = ok.json()
+    assert body["fast_preview"] is True
+    assert max(sp["flap_shapes"] for sp in body["spans"]) <= 2
+    assert "lumped" not in body
+
+    # Chromium Private Network Access (PNA) preflight OPTIONS check
+    preflight = client.options(
+        "/api/belt-sim",
+        headers={
+            "Origin": "https://jumpybeetroot.github.io",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+            "Access-Control-Request-Private-Network": "true",
+        },
+    )
+    assert preflight.status_code == 200
+    assert preflight.headers.get("access-control-allow-private-network") == "true"
+
+
+def test_belt_sim_fast_preview_speedup_and_accuracy() -> None:
+    """fast_preview=True runs meaningfully faster while preserving primary flapping & tension dynamics."""
+    spec = PrinterSpec.from_yaml(EXAMPLES / "voron_monolith_awd.yaml")
+    full_out = run_belt_scenario(
+        spec, "corner", compare_lumped=False, include_series=True, include_frames=True, fast_preview=False
+    )
+    fast_out = run_belt_scenario(
+        spec, "corner", compare_lumped=False, include_series=True, include_frames=True, fast_preview=True
+    )
+
+    assert fast_out["fast_preview"] is True
+    assert full_out["fast_preview"] is False
+    # Fast preview uses lighter resolution & mode caps
+    assert max(sp["flap_shapes"] for sp in fast_out["spans"]) <= 3
+    assert len(fast_out["frames"]["t_ms"]) <= 121
+    assert len(fast_out["full_series"]["t_ms"]) <= 801
+    # Speedup: at least 1.5x faster than full (typically ~2.2x)
+    assert fast_out["runtime_s"]["full"] < full_out["runtime_s"]["full"] / 1.5
+
+    # Primary dynamics remain tightly consistent
+    ff = full_out["full"]
+    fp = fast_out["full"]
+    assert fp["nozzle_error_peak_um"] == pytest.approx(ff["nozzle_error_peak_um"], rel=0.05)
+    assert fp["ringing_rms_after_move_um"] == pytest.approx(ff["ringing_rms_after_move_um"], rel=0.08)
+    assert fp["min_span_tension_n"] == pytest.approx(ff["min_span_tension_n"], rel=0.05)
+    assert fp["max_span_tension_n"] == pytest.approx(ff["max_span_tension_n"], rel=0.05)
+
+    top_full = max(ff["spans"], key=lambda s: s["flap_peak_um"])
+    top_fast = next(s for s in fp["spans"] if s["label"] == top_full["label"])
+    assert top_fast["flap_peak_um"] == pytest.approx(top_full["flap_peak_um"], rel=0.08)
+    assert top_fast["flap_main_freq_hz"] == pytest.approx(top_full["flap_main_freq_hz"], rel=0.05)
+
+
+def test_belt_sim_progress_callbacks() -> None:
+    """Both simulate_belt_drive and run_belt_scenario emit monotonic progress callbacks."""
+    spec = PrinterSpec.from_yaml(EXAMPLES / "corexy_voron_style.yaml")
+    events_scen: list[tuple[int, int, str]] = []
+    run_belt_scenario(
+        spec,
+        "corner",
+        fast_preview=True,
+        compare_lumped=True,
+        include_series=False,
+        include_frames=False,
+        progress_cb=lambda cur, tot, msg: events_scen.append((cur, tot, msg)),
+    )
+    assert len(events_scen) >= 4
+    assert events_scen[0][0] == 0
+    assert events_scen[-1][0] == events_scen[-1][1] == 100
+    assert all(a[0] <= b[0] for a, b in zip(events_scen, events_scen[1:]))
+
+    asm = build_assembly(spec)
+    opt = BeltSimOptions(fast_preview=True, max_flap_modes=2, n_frames=20, n_record=100)
+    mdl = build_belt_drive_model(asm, opt)
+    events_sim: list[tuple[int, int, str]] = []
+    res = simulate_belt_drive(
+        asm,
+        _rest(mdl, 0.05),
+        opt,
+        model=mdl,
+        progress_cb=lambda cur, tot, msg: events_sim.append((cur, tot, msg)),
+    )
+    assert len(events_sim) >= 2
+    assert events_sim[0][0] == 0
+    assert events_sim[-1][0] == events_sim[-1][1] == res.n_steps
+    assert all(a[0] <= b[0] for a, b in zip(events_sim, events_sim[1:]))
+
+
+def test_solver_progress_callbacks_and_pareto_batch_helpers() -> None:
+    """Long-running solvers emit monotonic progress_cb hooks and Pareto batch helpers round-trip cleanly."""
+    from printsim.engine.evaluator import verify_printer_deep
+    from printsim.engine.optimizer import optimize_design
+    from printsim.engine.pareto import (
+        evaluate_pareto_batch,
+        evolve_pareto_offspring,
+        finalize_pareto_from_evaluations,
+        generate_pareto_seed_genes,
+        optimize_pareto_front,
+    )
+    from printsim.engine.signoff import run_signoff_verification
+    from printsim.fea.adxl_calibration import fit_printer_to_adxl
+
+    spec = PrinterSpec.from_yaml(EXAMPLES / "corexy_voron_style.yaml")
+
+    # 1. Pareto progress_cb + batch worker-pool helpers
+    pareto_events: list[tuple[int, int, str]] = []
+    res_p = optimize_pareto_front(
+        spec,
+        population_size=4,
+        generations=2,
+        seed=7,
+        progress_cb=lambda cur, tot, msg: pareto_events.append((cur, tot, msg)),
+    )
+    assert res_p.pareto_front
+    assert len(pareto_events) >= 2
+    assert pareto_events[-1][0] == pareto_events[-1][1] == 2
+    assert all(a[0] <= b[0] for a, b in zip(pareto_events, pareto_events[1:]))
+
+    seed_genes = generate_pareto_seed_genes(spec, population_size=4, seed=7)
+    assert len(seed_genes) == 4
+    batch_events: list[tuple[int, int, str]] = []
+    evals_g1 = evaluate_pareto_batch(
+        spec,
+        seed_genes,
+        filament_id="pla",
+        progress_cb=lambda cur, tot, msg: batch_events.append((cur, tot, msg)),
+    )
+    assert len(evals_g1) == 4
+    assert batch_events[-1][0] == batch_events[-1][1] == 4
+    offspring_g2 = evolve_pareto_offspring(spec, evals_g1, population_size=4, seed=7, generation=1)
+    assert len(offspring_g2) == 4
+    evals_g2 = evaluate_pareto_batch(spec, offspring_g2, filament_id="pla")
+    final_batch = finalize_pareto_from_evaluations(
+        spec,
+        evals_g1 + evals_g2,
+        population_size=4,
+        generations=2,
+        filament_id="pla",
+    )
+    assert final_batch.pareto_front
+    assert final_batch.evaluations >= 2
+
+    # 2. Optimizer progress_cb
+    opt_events: list[tuple[int, int, str]] = []
+    optimize_design(
+        spec,
+        iterations=2,
+        seed=7,
+        progress_cb=lambda cur, tot, msg: opt_events.append((cur, tot, msg)),
+    )
+    assert [e[0] for e in opt_events] == [0, 1, 2]
+    assert all(e[1] == 2 for e in opt_events)
+
+    # 3. Deep verify & Sign-Off progress_cb
+    deep_events: list[tuple[int, int, str]] = []
+    verify_printer_deep(
+        spec,
+        deep_mesh_n=4,
+        deep_bed_mesh_n=8,
+        progress_cb=lambda cur, tot, msg: deep_events.append((cur, tot, msg)),
+    )
+    assert [e[0] for e in deep_events] == [0, 1, 2]
+
+    signoff_events: list[tuple[int, int, str]] = []
+    run_signoff_verification(
+        spec,
+        deep_mesh_n=4,
+        deep_bed_mesh_n=8,
+        workspace_grid_n=2,
+        include_z_extremes=False,
+        max_uncertainty_groups=1,
+        progress_cb=lambda cur, tot, msg: signoff_events.append((cur, tot, msg)),
+    )
+    assert len(signoff_events) >= 5
+    assert signoff_events[0][0] == 0
+    assert signoff_events[-1][0] == signoff_events[-1][1] == 100
+    assert all(a[0] <= b[0] for a, b in zip(signoff_events, signoff_events[1:]))
+
+    # 4. ADXL calibration fit_printer_to_adxl progress_cb
+    freqs = np.linspace(5.0, 180.0, 90)
+    psd_x = 1e3 / ((freqs - 58.0) ** 2 + 16.0)
+    csv_x = "freq,psd_x\n" + "\n".join(f"{f:.2f},{p:.6f}" for f, p in zip(freqs, psd_x))
+    adxl_events: list[tuple[int, int, str]] = []
+    fit_printer_to_adxl(
+        spec,
+        axis_x_csv=csv_x,
+        progress_cb=lambda cur, tot, msg: adxl_events.append((cur, tot, msg)),
+    )
+    assert len(adxl_events) >= 3
+    assert adxl_events[0][0] == 0
+    assert adxl_events[-1][0] == adxl_events[-1][1]
+    assert all(a[0] <= b[0] for a, b in zip(adxl_events, adxl_events[1:]))

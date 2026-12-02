@@ -63,6 +63,12 @@ def test_printdb_hydrated_catalogs_when_available() -> None:
     assert STEPPER_CATALOG["ldo_2504ac"]["printdb_id"] == "components/motors/ldo-42sth48-2504ac"
     assert STEPPER_CATALOG["excit3d_max"]["printdb_id"] == "components/motors/excit3d-max-ol"
     assert STEPPER_CATALOG["isik_ouroboros"]["printdb_id"] == "components/motors/isik-tech-ouroboros-encstp"
+    assert STEPPER_CATALOG["wd_drive_stp_42_47_60"]["printdb_id"] == "components/motors/wd-drive-stp-42-47-60"
+    assert STEPPER_CATALOG["nanotec_sc4118l1804_eno05k"]["printdb_id"] == "components/motors/nanotec-sc4118l1804-eno05k"
+    assert STEPPER_CATALOG["wd_drive_stp_42_47_60"]["holding_torque_nm"] == pytest.approx(0.60)
+    assert STEPPER_CATALOG["wd_drive_stp_42_47_60"]["phase_resistance_ohm"] == pytest.approx(0.9)
+    assert STEPPER_CATALOG["wd_drive_stp_42_47_60"]["inductance_mh"] == pytest.approx(1.6)
+    assert STEPPER_CATALOG["wd_drive_stp_42_47_60"]["rotor_inertia_kg_m2"] == pytest.approx(7.2e-6)
     assert STEPPER_CATALOG["ldo_2504ac"]["motor_mass_g"] == pytest.approx(350.0)
     assert STEPPER_CATALOG["ldo_2504ac"]["holding_torque_nm"] == pytest.approx(0.55)
 

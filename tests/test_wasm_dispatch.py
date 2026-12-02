@@ -5,7 +5,12 @@ from __future__ import annotations
 import base64
 import json
 
-from printsim.wasm_dispatch import dispatch_api_request
+from printsim.wasm_dispatch import (
+    configure_wasm_runtime,
+    dispatch_api_request,
+    get_progress_callback,
+    set_progress_callback,
+)
 
 
 def test_wasm_dispatch_catalog_presets_and_hardware() -> None:
@@ -159,3 +164,74 @@ def test_wasm_dispatch_boot_and_simulate_keep_heavy_scipy_subpackages_unloaded()
     )
     proc = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, f"Lean-import probe failed:\n{proc.stderr}"
+
+
+def test_wasm_dispatch_belt_sim_and_progress_callback() -> None:
+    """POST /api/belt-sim works through wasm_dispatch and streams progress callbacks."""
+    preset = json.loads(dispatch_api_request("GET", "/api/presets/voron_trident_300")["body_text"])
+    spec = preset["spec"]
+
+    events: list[tuple[int, int, str]] = []
+    set_progress_callback(lambda step, total, label: events.append((step, total, label)))
+    try:
+        assert get_progress_callback() is not None
+        env = dispatch_api_request(
+            "POST",
+            "/api/belt-sim",
+            json.dumps(
+                {
+                    "spec": spec,
+                    "scenario": "corner",
+                    "axis": "x",
+                    "fast_preview": True,
+                    "compare_lumped": False,
+                    "include_series": False,
+                    "include_frames": False,
+                }
+            ),
+        )
+        assert env["status"] == 200, env
+        data = json.loads(env["body_text"])
+        assert "full" in data and "trajectory" in data
+        assert len(events) >= 2
+        assert events[-1][0] == events[-1][1]
+    finally:
+        set_progress_callback(None)
+        assert get_progress_callback() is None
+
+
+def test_wasm_dispatch_configure_runtime_and_pareto_batch() -> None:
+    """configure_wasm_runtime wires both asset_fetcher and progress_cb; eval-pareto-batch works."""
+    from printsim.cad_assets.registry import get_superelement_fetcher
+
+    events: list[tuple[int, int, str]] = []
+    dummy_fetcher = lambda cat, aid, p: False
+    configure_wasm_runtime(
+        asset_fetcher=dummy_fetcher,
+        progress_cb=lambda step, total, label: events.append((step, total, label)),
+    )
+    try:
+        assert get_superelement_fetcher() is dummy_fetcher
+        assert get_progress_callback() is not None
+
+        preset = json.loads(dispatch_api_request("GET", "/api/presets/voron_trident_300")["body_text"])
+        spec = preset["spec"]
+        env = dispatch_api_request(
+            "POST",
+            "/api/internal/eval-pareto-batch",
+            json.dumps(
+                {
+                    "spec": spec,
+                    "genes_list": [[0] * 12, [1] * 12],
+                    "filament_id": "pla",
+                }
+            ),
+        )
+        assert env["status"] == 200, env
+        data = json.loads(env["body_text"])
+        assert len(data["results"]) == 2
+        assert len(events) >= 2
+    finally:
+        configure_wasm_runtime(asset_fetcher=None, progress_cb=None)
+        assert get_superelement_fetcher() is None
+        assert get_progress_callback() is None

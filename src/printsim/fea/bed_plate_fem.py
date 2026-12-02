@@ -285,9 +285,9 @@ def _apply_mount_springs(
     k_xy_each = k_xy_mount / n_anc
 
     k_pitch_each = 0.0
-    if spec.architecture == "corexy" and spec.bed.z_drive == "leadscrew_single":
+    if spec.is_box_frame and spec.bed.z_drive == "leadscrew_single":
         k_pitch_each = (1200.0 * math.sqrt(max(thickness_m, 1e-4) / 0.008)) / n_anc
-    elif spec.architecture == "corexy" and spec.bed.z_drive == "leadscrew_dual":
+    elif spec.is_box_frame and spec.bed.z_drive == "leadscrew_dual":
         k_pitch_each = 2200.0 / n_anc
 
     bed_lx_m = lx_m if lx_m is not None else max(float(spec.bed.size_mm[0]) * 1e-3, 0.05)
@@ -301,7 +301,7 @@ def _apply_mount_springs(
     else:
         rel_pts = mount_points_rel
 
-    is_bracket_line = spec.architecture == "corexy" and spec.bed.z_drive in (
+    is_bracket_line = spec.is_box_frame and spec.bed.z_drive in (
         "leadscrew_single",
         "leadscrew_dual",
     )

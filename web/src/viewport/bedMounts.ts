@@ -539,7 +539,8 @@ export function buildBedMountsGroup(params: BedMountsBuildParams): BedMountsBuil
   }
 
   const isTridentTriple =
-    zDriveMode === "leadscrew_triple" && (architecture === "corexy" || architecture === undefined);
+    zDriveMode === "leadscrew_triple" &&
+    (architecture === "corexy" || architecture === "box_cartesian" || architecture === undefined);
 
   const rearPtsAll = localPts.filter((lp) => lp.z < maxMountZ - 15 * s);
   const centerSpineXAll =

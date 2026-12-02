@@ -2637,5 +2637,83 @@ def parse_shaper_output_cmd(
     print(yaml.safe_dump({"measured": measured}, sort_keys=False, default_flow_style=None).rstrip())
 
 
+@app.command("recommend-motors")
+def recommend_motors_cmd(
+    spec_path: Path = typer.Argument(..., help="Path to printer YAML specification"),
+    axis: str = typer.Option("xy", "--axis", help="Target axis: xy, x, or y (legacy shortcut)"),
+    x_motor: Optional[bool] = typer.Option(None, "--x-motor/--no-x-motor", help="Search X (or XY) motor catalog"),
+    y_motor: Optional[bool] = typer.Option(None, "--y-motor/--no-y-motor", help="Search independent Y motor catalog"),
+    x_pulley: bool = typer.Option(False, "--x-pulley/--no-x-pulley", help="Search X (or XY) pulley teeth (16T-36T)"),
+    y_pulley: bool = typer.Option(False, "--y-pulley/--no-y-pulley", help="Search independent Y pulley teeth (16T-36T)"),
+    voltage: Optional[float] = typer.Option(None, "--voltage", help="Override bus voltage (V)"),
+    top: int = typer.Option(12, "--top", help="Number of top candidates to display"),
+    json_out: bool = typer.Option(False, "--json", help="Emit JSON output"),
+) -> None:
+    """Rank stepper motor and pulley-teeth combinations for a printer."""
+    from printsim.engine.motor_recommender import recommend_best_motors
+
+    spec = PrinterSpec.from_yaml(spec_path)
+    result = recommend_best_motors(
+        spec,
+        axis=axis.lower().strip(),  # type: ignore[arg-type]
+        supply_voltage_v=voltage,
+        top_n=top,
+        search_x_motor=x_motor,
+        search_y_motor=y_motor,
+        search_x_pulley=x_pulley,
+        search_y_pulley=y_pulley,
+    )
+    if json_out:
+        print(json.dumps(result, indent=2))
+        return
+
+    searched = result.get("searched", {})
+    show_pulleys = bool(searched.get("x_pulley") or searched.get("y_pulley"))
+    show_both_motors = bool(searched.get("x_motor") and searched.get("y_motor"))
+    table = Table(
+        title=f"Drivetrain Recommender — {spec.name} ({result['axis'].upper()} @ {result['supply_voltage_v']}V · {result['search_space_size']:,} combos)"
+    )
+    table.add_column("#", justify="right")
+    table.add_column("Motor(s)")
+    if show_pulleys:
+        table.add_column("Pulley", justify="right")
+    table.add_column("Mass", justify="right")
+    table.add_column("Usable Accel", justify="right")
+    table.add_column("Max Vel", justify="right")
+    table.add_column("Y Mass", justify="right")
+    table.add_column("Temp", justify="right")
+    table.add_column("Score", justify="right")
+    table.add_column("Verdict")
+    for i, c in enumerate(result["candidates"], 1):
+        cur = " *" if c["is_current"] else ""
+        delta_str = f"{c['y_mass_delta_g']:+.0f}g" if abs(c["y_mass_delta_g"]) > 0.5 else "0g"
+        mot_label = (
+            f"X: {c['x_motor_name'][:24]} | Y: {c['y_motor_name'][:24]}{cur}"
+            if show_both_motors
+            else f"{c['name'][:42]}{cur}"
+        )
+        pul_label = (
+            f"{c['x_pulley_teeth']}T/{c['y_pulley_teeth']}T"
+            if c["x_pulley_teeth"] != c["y_pulley_teeth"]
+            else f"{c['x_pulley_teeth']}T"
+        )
+        row_cells = [str(i), mot_label]
+        if show_pulleys:
+            row_cells.append(pul_label)
+        row_cells.extend(
+            [
+                f"{c['motor_mass_g']:.0f} g",
+                f"{int(c['usable_accel_mm_s2']):,} mm/s²",
+                f"{int(c['motor_max_velocity_mm_s'])} mm/s",
+                f"{c['y_moving_mass_g']:.0f} g ({delta_str})",
+                f"{c['est_winding_temp_c']:.0f}°C",
+                f"{c['score']:.1f}",
+                str(c["badge"]),
+            ]
+        )
+        table.add_row(*row_cells)
+    console.print(table)
+
+
 if __name__ == "__main__":
     app()

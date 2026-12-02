@@ -8,7 +8,13 @@ import {
   ViewMode,
 } from "../types";
 import { beltPulleyName } from "../utils/displayText";
-import { IS_STATIC_PAGES } from "../utils/pagesApiBridge";
+import {
+  getEngineMode,
+  IS_STATIC_PAGES,
+  PagesJobProgress,
+  subscribePagesEngineStatus,
+  subscribePagesProgress,
+} from "../utils/pagesApiBridge";
 import {
   BELT_EXAGGERATION_MAX,
   BELT_EXAGGERATION_MIN,
@@ -682,6 +688,188 @@ const SpanTable: React.FC<{
 };
 
 // ---------------------------------------------------------------------------
+// Plain-English result interpretation
+// ---------------------------------------------------------------------------
+
+type BeltInterpTone = "ok" | "warn" | "bad" | "info";
+
+interface BeltInterpItem {
+  tone: BeltInterpTone;
+  tag: string;
+  text: string;
+}
+
+interface BeltInterpretation {
+  overallTone: "ok" | "warn" | "bad";
+  overallLabel: string;
+  items: BeltInterpItem[];
+}
+
+function buildBeltInterpretation(
+  result: BeltSimResponse,
+  rows: SpanRow[],
+  loopSpread: { max: number; parts: string } | null,
+  recommendedAccelMmS2: number | null
+): BeltInterpretation {
+  const full = result.full;
+  const t0 = Math.max(result.belt.pretension_n, 1e-6);
+  const runAccel =
+    result.trajectory.accel_mm_s2 != null ? Number(result.trajectory.accel_mm_s2) : null;
+  const overRecAccel =
+    runAccel != null &&
+    recommendedAccelMmS2 != null &&
+    recommendedAccelMmS2 > 0 &&
+    runAccel > recommendedAccelMmS2 * 1.05;
+  const items: BeltInterpItem[] = [];
+  let worstRank = 0; // 0 = ok, 1 = warn, 2 = bad
+  const bump = (t: "ok" | "warn" | "bad") => {
+    const r = t === "bad" ? 2 : t === "warn" ? 1 : 0;
+    if (r > worstRank) worstRank = r;
+  };
+
+  // 1. Tension & slack
+  const slackRows = rows.filter((r) => r.summary.slack_pct > 0);
+  const minRatio = full.min_span_tension_n / t0;
+  if (full.any_slack || slackRows.length > 0) {
+    bump("bad");
+    const worstSlack = slackRows.reduce<SpanRow | null>(
+      (acc, r) => (!acc || r.summary.slack_pct > acc.summary.slack_pct ? r : acc),
+      null
+    );
+    const who = worstSlack
+      ? ` (worst: ${worstSlack.name}, slack ${fmt(worstSlack.summary.slack_pct, 1)}% of the run)`
+      : "";
+    items.push({
+      tone: "bad",
+      tag: "Slack",
+      text: `${Math.max(slackRows.length, 1)} span(s) lost all tension during this move${who}. On a real printer this risks tooth skipping, backlash on direction changes, and snap-back ringing — try raising belt pretension above ${fmt(t0, 0)} N, lowering acceleration, or using a wider belt.`,
+    });
+  } else if (minRatio < 0.25) {
+    bump("warn");
+    items.push({
+      tone: "warn",
+      tag: "Low Margin",
+      text: `Lowest span tension dropped to ${fmt(full.min_span_tension_n, 1)} N (${Math.round(minRatio * 100)}% of your ${fmt(t0, 0)} N pretension). It did not go slack here, but higher acceleration could unload the belt.`,
+    });
+  } else {
+    items.push({
+      tone: "ok",
+      tag: "Tension OK",
+      text: `Every span stayed taut (${fmt(full.min_span_tension_n, 1)}–${fmt(full.max_span_tension_n, 1)} N around ${fmt(t0, 0)} N pretension) with good margin against tooth skip or backlash.`,
+    });
+  }
+
+  // 2. Unshaped nozzle lag & ringing (calibrated for raw open-loop belt stretch, before Input Shaper)
+  const moveErr = full.nozzle_error_peak_during_move_um;
+  const ringPeak = full.ringing_peak_after_move_um;
+  const ringRms = full.ringing_rms_after_move_um;
+  const accelContext =
+    overRecAccel && runAccel != null && recommendedAccelMmS2 != null
+      ? ` This run used ${Math.round(runAccel).toLocaleString()} mm/s², which is above your recommended ${Math.round(recommendedAccelMmS2).toLocaleString()} mm/s².`
+      : recommendedAccelMmS2 != null
+        ? ` Because this simulation runs raw unshaped motion (no Klipper Input Shaper), staying under your ${Math.round(recommendedAccelMmS2).toLocaleString()} mm/s² recommended accel with Input Shaper enabled will damp out this ringing on real prints.`
+        : " Because this simulation runs raw unshaped motion (no Klipper Input Shaper), enabling Input Shaper will damp out most of the post-move ringing on real prints.";
+
+  if (moveErr > 600 || ringPeak > 250) {
+    bump("bad");
+    items.push({
+      tone: "bad",
+      tag: "Heavy Flex",
+      text: `Very high raw belt deflection (${fmt(moveErr, 1)} µm lag during the move, ${fmt(ringPeak, 1)} µm peak / ${fmt(ringRms, 1)} µm RMS ringing after). Even with Input Shaper, elastic belt stretch this large can soften sharp corners — consider stiffer belts (9 mm / steel core), lighter moving mass, or lower acceleration.${overRecAccel && runAccel != null && recommendedAccelMmS2 != null ? ` (Simulated at ${Math.round(runAccel).toLocaleString()} mm/s² vs ${Math.round(recommendedAccelMmS2).toLocaleString()} mm/s² recommended.)` : ""}`,
+    });
+  } else if (moveErr > 350 || ringPeak > 150 || ringRms > 50 || overRecAccel) {
+    bump("warn");
+    items.push({
+      tone: "warn",
+      tag: "Unshaped Flex",
+      text: `Noticeable raw belt stretch (${fmt(moveErr, 1)} µm lag while accelerating) and unshaped ringing (${fmt(ringPeak, 1)} µm peak, ${fmt(ringRms, 1)} µm RMS after the move).${accelContext}`,
+    });
+  } else if (moveErr > 150 || ringPeak > 60 || ringRms > 20) {
+    items.push({
+      tone: "ok",
+      tag: "Normal Unshaped",
+      text: `Typical elastic belt stretch for a CoreXY (${fmt(moveErr, 1)} µm lag during hard accel, ${fmt(ringPeak, 1)} µm peak / ${fmt(ringRms, 1)} µm RMS unshaped ringing).${accelContext}`,
+    });
+  } else {
+    items.push({
+      tone: "ok",
+      tag: "Very Stiff",
+      text: `Very tight raw belt tracking: ${fmt(moveErr, 1)} µm elastic lag during the move and only ${fmt(ringPeak, 1)} µm peak unshaped ringing (${fmt(ringRms, 1)} µm RMS) — crisp corners even before Input Shaper.`,
+    });
+  }
+
+  // 3. Span flapping & full vs lumped comparison
+  const worstFlap = rows.reduce<SpanRow | null>(
+    (acc, r) => (!acc || r.summary.flap_peak_um > acc.summary.flap_peak_um ? r : acc),
+    null
+  );
+  const delta = result.comparison?.nozzle_error_peak_delta_um;
+  const fullPeak = Math.max(full.nozzle_error_peak_um, 1e-6);
+  const flapNote =
+    worstFlap && worstFlap.summary.flap_peak_um >= 150
+      ? ` Most active span: ${worstFlap.name} (${fmt(worstFlap.summary.flap_peak_um, 0)} µm sideways flap${
+          worstFlap.summary.flap_main_freq_hz != null
+            ? ` at ${fmt(worstFlap.summary.flap_main_freq_hz, 0)} Hz`
+            : ""
+        }).`
+      : "";
+  if (worstFlap && worstFlap.summary.flap_peak_um >= 300) {
+    bump("warn");
+  }
+  if (delta != null && delta > 3 && delta / fullPeak > 0.1) {
+    bump("warn");
+    items.push({
+      tone: "warn",
+      tag: "Span Effects",
+      text: `Multi-span routing and sideways flapping add +${fmt(delta, 1)} µm of nozzle error on top of simple axial belt stretch (the dashed "lumped" curve).${flapNote}`,
+    });
+  } else if (delta != null) {
+    items.push({
+      tone: worstFlap && worstFlap.summary.flap_peak_um >= 300 ? "warn" : "info",
+      tag: "Span Effects",
+      text: `Full multi-span belt tracks within ${fmt(Math.abs(delta), 1)} µm of a simple single-spring ("lumped") belt — meaning straight belt stretch dominates over sideways span whipping.${flapNote}`,
+    });
+  } else if (flapNote) {
+    items.push({
+      tone: worstFlap && worstFlap.summary.flap_peak_um >= 300 ? "warn" : "info",
+      tag: "Span Flapping",
+      text: flapNote.trim(),
+    });
+  }
+
+  // 4. Loop length geometry across bed
+  if (loopSpread) {
+    if (loopSpread.max > 0.25) {
+      bump("bad");
+      items.push({
+        tone: "bad",
+        tag: "Belt Path",
+        text: `Total belt loop length shifts by ${fmt(loopSpread.max, 3)} mm across the bed — non-parallel belt segments are changing tension as the toolhead moves, which can cause uneven ringing or skew.`,
+      });
+    } else if (loopSpread.max > 0.05) {
+      bump("warn");
+      items.push({
+        tone: "warn",
+        tag: "Belt Path",
+        text: `Belt loop length varies by ${fmt(loopSpread.max, 3)} mm across the bed — a small tension shift between corners, usually minor.`,
+      });
+    } else {
+      items.push({
+        tone: "ok",
+        tag: "Belt Path",
+        text: `Belt loop length stays virtually constant across the bed (${fmt(loopSpread.max, 3)} mm spread), so tension stays uniform everywhere.`,
+      });
+    }
+  }
+
+  const overallTone: "ok" | "warn" | "bad" =
+    worstRank === 2 ? "bad" : worstRank === 1 ? "warn" : "ok";
+  const overallLabel =
+    overallTone === "bad" ? "Action Needed" : overallTone === "warn" ? "Watch" : "Healthy";
+  return { overallTone, overallLabel, items };
+}
+
+// ---------------------------------------------------------------------------
 // Card
 // ---------------------------------------------------------------------------
 
@@ -692,7 +880,12 @@ interface Props {
   isCurrent: boolean;
   loading: boolean;
   error: string | null;
-  onRun: (choice: BeltSimScenarioChoice, spec: SimulationResponse["spec"]) => void;
+  onRun: (
+    choice: BeltSimScenarioChoice,
+    spec: SimulationResponse["spec"],
+    options?: { fastPreview?: boolean }
+  ) => void;
+  onCancel?: () => void;
   playback: BeltPlaybackStore;
   viewMode: ViewMode;
   onViewModeChange: (m: ViewMode) => void;
@@ -705,21 +898,42 @@ export const BeltSimPanel: React.FC<Props> = ({
   loading,
   error,
   onRun,
+  onCancel,
   playback,
   viewMode,
   onViewModeChange,
 }) => {
   const [choice, setChoice] = useState<BeltSimScenarioChoice>(run?.scenarioChoice ?? "corner");
   const [selectedSpan, setSelectedSpan] = useState<number | null>(null);
+  const [isLocalEngine, setIsLocalEngine] = useState<boolean>(
+    () => !IS_STATIC_PAGES || getEngineMode() === "local"
+  );
+  const [fastPreview, setFastPreview] = useState<boolean>(
+    () => IS_STATIC_PAGES && getEngineMode() !== "local"
+  );
+  const [progress, setProgress] = useState<PagesJobProgress | null>(null);
   const result = run?.result ?? null;
   useEffect(() => setSelectedSpan(null), [result]);
 
+  useEffect(() => {
+    if (!IS_STATIC_PAGES) return;
+    const unsubStatus = subscribePagesEngineStatus((status) => {
+      const local = status.mode === "local";
+      setIsLocalEngine(local);
+    });
+    const unsubProg = subscribePagesProgress((p) => {
+      setProgress(p && p.path === "/api/belt-sim" ? p : null);
+    });
+    return () => {
+      unsubStatus();
+      unsubProg();
+    };
+  }, []);
+
   const isCoreXY = sim.spec.architecture === "corexy";
-  const unavailable = IS_STATIC_PAGES
-    ? "Needs the local PrintSim server (printsim serve); the browser-only Studio cannot run it."
-    : !isCoreXY
-      ? "The belt drive simulation covers CoreXY printers only."
-      : null;
+  const unavailable = !isCoreXY
+    ? "The belt drive simulation covers CoreXY printers only."
+    : null;
 
   const rows: SpanRow[] = useMemo(() => {
     if (!result) return [];
@@ -758,6 +972,12 @@ export const BeltSimPanel: React.FC<Props> = ({
 
   const full = result?.full;
   const lumped = result?.lumped;
+  const recommendedAccelMmS2 =
+    sim.motion_limits?.achievable_max_accel_mm_s2 ?? sim.modal_fea.recommended_max_accel_mm_s2 ?? null;
+  const interpretation = useMemo(
+    () => (result ? buildBeltInterpretation(result, rows, loopSpread, recommendedAccelMmS2) : null),
+    [result, rows, loopSpread, recommendedAccelMmS2]
+  );
 
   return (
     <div className="section-card belt-sim-card">
@@ -768,8 +988,8 @@ export const BeltSimPanel: React.FC<Props> = ({
         </span>
       </div>
       <div className="belt-sim-note">
-        Runs every belt span along its real path: span tension, sideways flapping and the nozzle
-        error they cause, next to a lumped one-spring belt.
+        Simulates a real move across every individual CoreXY belt span to check whether any belt
+        goes slack, how much the nozzle lags or rings on corners, and which spans flap the most.
       </div>
 
       {unavailable ? (
@@ -794,16 +1014,66 @@ export const BeltSimPanel: React.FC<Props> = ({
           ))}
         </div>
       </div>
-      <button
-        type="button"
-        className="btn primary"
-        disabled={Boolean(unavailable) || loading}
-        aria-busy={loading}
-        onClick={() => onRun(choice, sim.spec)}
-        title="Runs on the local server, about 5 to 10 s"
-      >
-        {loading ? "Running Belt Simulation…" : "Run Belt Simulation"}
-      </button>
+      <div className="belt-sim-row">
+        <label id="bs-mode-label">Fidelity</label>
+        <div className="bottleneck-axis-tabs" role="group" aria-labelledby="bs-mode-label">
+          <button
+            type="button"
+            className={`bottleneck-axis-btn ${fastPreview ? "active" : ""}`}
+            aria-pressed={fastPreview}
+            disabled={Boolean(unavailable) || loading}
+            title="Coarser timestep & truncated flap modes for fast in-browser feedback (~1–3 s)"
+            onClick={() => setFastPreview(true)}
+          >
+            Fast Preview
+          </button>
+          <button
+            type="button"
+            className={`bottleneck-axis-btn ${!fastPreview ? "active" : ""}`}
+            aria-pressed={!fastPreview}
+            disabled={Boolean(unavailable) || loading}
+            title="Full timestep and transverse flap modes (higher accuracy, slower in WASM)"
+            onClick={() => setFastPreview(false)}
+          >
+            Full
+          </button>
+        </div>
+      </div>
+      <div className="belt-sim-actions">
+        <button
+          type="button"
+          className="btn primary"
+          disabled={Boolean(unavailable) || loading}
+          aria-busy={loading}
+          onClick={() => onRun(choice, sim.spec, { fastPreview })}
+          title={
+            isLocalEngine
+              ? "Runs on the local PrintSim server (~2–8 s)"
+              : fastPreview
+                ? "Runs in the browser WebAssembly worker (~1–3 s in Fast Preview)"
+                : "Runs full time-domain integration in the browser WebAssembly worker"
+          }
+        >
+          {loading
+            ? progress
+              ? `Running (${Math.round((progress.step / Math.max(progress.total, 1)) * 100)}%)…`
+              : "Running Belt Simulation…"
+            : "Run Belt Simulation"}
+        </button>
+        {loading && onCancel && (
+          <button
+            type="button"
+            className="btn"
+            onClick={onCancel}
+            title="Abort the running belt drive simulation immediately"
+          >
+            Cancel
+          </button>
+        )}
+      </div>
+      {loading && progress && (
+        <div className="belt-sim-meta">{progress.label}</div>
+      )}
       {error && (
         <div className="hint-line danger" role="alert">
           {error}
@@ -818,6 +1088,28 @@ export const BeltSimPanel: React.FC<Props> = ({
             </div>
           )}
           {runDescription && <div className="belt-sim-meta">{runDescription}</div>}
+
+          {interpretation && (
+            <div className="sub-block">
+              <div className="sub-block-title">
+                <span>What These Results Mean</span>
+                <span className={`badge-pill ${interpretation.overallTone}`}>
+                  {interpretation.overallLabel}
+                </span>
+              </div>
+              <div className="belt-interp-list">
+                {interpretation.items.map((item, idx) => (
+                  <div
+                    key={`interp-${idx}`}
+                    className={`diag-item ${item.tone === "info" ? "" : item.tone}`}
+                  >
+                    <span className="diag-sev">{item.tag}</span>
+                    {item.text}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="kpi-grid">
             <div className="kpi-box" title="Largest distance between the commanded and the simulated nozzle position while moving">
@@ -877,6 +1169,10 @@ export const BeltSimPanel: React.FC<Props> = ({
                   Span Tension <span className="heading-unit">(N)</span>
                 </span>
               </div>
+              <div className="belt-sim-note">
+                Dashed line is resting pretension. Any line dropping to 0 N means that span went
+                slack; wider swings mean heavier belt loading during acceleration.
+              </div>
               <TensionChart
                 result={result}
                 rows={rows}
@@ -902,6 +1198,10 @@ export const BeltSimPanel: React.FC<Props> = ({
                   </span>
                 )}
               </div>
+              <div className="belt-sim-note">
+                Raw unshaped distance between commanded and actual nozzle position (before Klipper
+                Input Shaper). Everything right of the vertical dashed line is post-move ringing.
+              </div>
               <ErrorChart result={result} playback={playback} />
             </div>
           )}
@@ -912,6 +1212,10 @@ export const BeltSimPanel: React.FC<Props> = ({
               <span className="sub-accordion-tag">{rows.length} spans</span>
             </summary>
             <div className="sub-accordion-body">
+              <div className="belt-sim-note">
+                Click any span name to highlight it in the tension chart above. &ldquo;Rings
+                At&rdquo; is that span&rsquo;s guitar-string flapping frequency.
+              </div>
               <SpanTable rows={rows} selectedSpan={selectedSpan} onSelectSpan={setSelectedSpan} />
             </div>
           </details>

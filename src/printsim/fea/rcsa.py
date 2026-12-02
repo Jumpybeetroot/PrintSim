@@ -401,7 +401,7 @@ def analyze_toolhead_rcsa(
         rail_qual = resolve_rail_quality(spec)
         car = hertzian_rail_carriage_stiffness(
             spec.gantry.x_rail_profile,
-            preload=spec.gantry.rail_preload,
+            preload=spec.gantry.effective_x_rail_preload,
             block_type=spec.gantry.rail_block_type,
             rail_quality=spec.gantry.rail_quality,
             preload_fraction_override=spec.model_overrides.rail_preload.preload_fraction,

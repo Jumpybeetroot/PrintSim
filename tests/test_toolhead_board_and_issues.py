@@ -530,6 +530,7 @@ def test_umbilical_3d_routing_sheath_stiffness_and_clearance_detection() -> None
     base = PrinterSpec.from_yaml(EXAMPLES_DIR / "corexy_voron_style.yaml")
     base.toolhead.toolhead_board = ToolheadBoardSpec(preset_id="nitehawk_36", mount_type="rear_nema14_standoff")
     base.toolhead.umbilical_type = "can_umbilical"
+    base.toolhead.conduit_sim_mode = "detailed"
 
     # Unsupported silicone CAN loop sags lower than nitinol_wire & piano_wire supported arches
     s_unsup = base.model_copy(deep=True)
@@ -630,6 +631,7 @@ def test_toolhead_board_and_eddy_probe_3d_fea_monotonic() -> None:
                 },
                 "umbilical_type": "can_umbilical",
                 "umbilical_support": "pug",
+                "conduit_sim_mode": "detailed",
             },
         }
     )
@@ -684,6 +686,7 @@ def test_per_toolhead_umbilical_connections_and_cpap_hose_3d_fea() -> None:
                 "umbilical_type": "can_umbilical",
                 "umbilical_support": "pg7_gland",
                 "cpap_blower_id": "none",
+                "conduit_sim_mode": "detailed",
             },
         }
     )
@@ -697,6 +700,7 @@ def test_per_toolhead_umbilical_connections_and_cpap_hose_3d_fea() -> None:
                 "cpap_hose_id_mm": 19.0,
                 "umbilical_type": "can_umbilical",
                 "umbilical_support": "pug",
+                "conduit_sim_mode": "detailed",
             },
         }
     )
@@ -712,14 +716,25 @@ def test_per_toolhead_umbilical_connections_and_cpap_hose_3d_fea() -> None:
     assert g_sb["cpap_hose"]["active"] is False
     assert rep_sb.toolhead_accessories_fea["cpap_hose"]["active"] is False
 
-    # Archetype CPAP has active 19 mm corrugated CPAP hose + co-routed umbilical with tie clips + Beacon FEA
+    # Archetype CPAP has active 19 mm corrugated CPAP hose (free by default until cpap_support is set) + Beacon FEA
     assert g_arch["cpap_hose"]["active"] is True
+    assert g_arch["cpap_hose"]["is_free"] is True
+    assert g_arch["cpap_hose"]["support"] == "none"
     assert g_arch["cpap_hose"]["hose_id_mm"] == 19.0
     assert g_arch["cpap_hose"]["outer_diameter_mm"] > 22.0
     assert len(g_arch["cpap_hose"]["path_points_mm"]) >= 15
     assert g_arch["umbilical"]["connection_style"] == "cpap_corouted_clip"
-    assert g_arch["umbilical"]["corouted_with_cpap"] is True
-    assert len(g_arch["umbilical"]["clip_points_mm"]) == 4
+    assert g_arch["umbilical"]["corouted_with_cpap"] is False
+    assert len(g_arch["umbilical"]["clip_points_mm"]) == 0
+
+    # Enabling cpap_support='coroute_umbilical' clips the umbilical alongside the CPAP hose with 4 spine clips
+    arch_co = arch.model_copy(deep=True)
+    arch_co.toolhead.cpap_support = "coroute_umbilical"
+    rep_arch_co = evaluate_printer(arch_co, include_advanced_analysis=False, part_fields=False)
+    g_arch_co = rep_arch_co.assembly.to_geometry_dict()
+    assert g_arch_co["cpap_hose"]["is_free"] is False
+    assert g_arch_co["umbilical"]["corouted_with_cpap"] is True
+    assert len(g_arch_co["umbilical"]["clip_points_mm"]) == 4
 
     cpap_fea = rep_arch.toolhead_accessories_fea["cpap_hose"]
     assert cpap_fea["active"] is True
@@ -762,6 +777,7 @@ def test_extruder_stepper_rear_face_locks_toolhead_board_and_umbilical() -> None
                 },
                 "umbilical_type": "can_umbilical",
                 "umbilical_support": "pug",
+                "conduit_sim_mode": "detailed",
             },
         }
     )
@@ -779,6 +795,7 @@ def test_extruder_stepper_rear_face_locks_toolhead_board_and_umbilical() -> None
                 },
                 "umbilical_type": "can_umbilical",
                 "umbilical_support": "pug",
+                "conduit_sim_mode": "detailed",
             },
         }
     )
@@ -887,6 +904,7 @@ def test_umbilical_overhead_suspension_retractor_bungee_and_flex_boom_fea() -> N
                 "preset_id": "xol_compact",
                 "umbilical_type": "can_umbilical",
                 "umbilical_support": "none",
+                "conduit_sim_mode": "detailed",
             },
         }
     )
@@ -1117,3 +1135,239 @@ def test_configurable_umbilical_and_cpap_frame_entry_walls_and_offsets() -> None
     )
     assert r_badge["modal_fea"]["shaper_x"]["effective_freq_hz"] > r_unsup["modal_fea"]["shaper_x"]["effective_freq_hz"]
     assert r_badge["modal_fea"]["shaper_x"]["max_accel_mm_s2"] >= r_unsup["modal_fea"]["shaper_x"]["max_accel_mm_s2"]
+
+
+def test_archetype_breakneck_45deg_cpap_side_motor_and_corouted_umbilical() -> None:
+    """Archetype Breakneck: 45-deg swept CPAP coupler, side-facing NEMA14 board mount, and same-side co-routing."""
+    from printsim.fea.components import compute_cpap_hose_routing, compute_umbilical_routing
+    from printsim.geometry._builder_toolhead import resolve_probe_and_board_mounts, x_carriage_mount_points_m
+    from printsim.schema.printer import PrinterSpec, ToolheadBoardSpec
+
+    base = PrinterSpec.from_yaml("examples/corexy_voron_style.yaml")
+    base.toolhead.preset_id = "archetype_cpap"
+    base.toolhead.cpap_blower_id = "ws7040_24v"
+    base.toolhead.cpap_hose_id_mm = 19.0
+    base.toolhead.umbilical_type = "standard"
+    base.toolhead.umbilical_support = "none"
+    th_world = [230.0, 230.0, 380.0]
+
+    _, bolt_face_m = x_carriage_mount_points_m(base)
+    p0_xb = [c * 1000.0 for c in bolt_face_m]
+
+    # 1. CPAP coupler sits on the exact 45-deg Breakneck port rim and launches at 45 deg up/rearward
+    cpap = compute_cpap_hose_routing(base, th_world)
+    assert cpap["active"] is True
+    assert cpap["collar_style"] == "top_rear_swept_45"
+    inlet_p0 = [cpap["anchors_mm"]["toolhead_inlet_mm"][i] - th_world[i] - p0_xb[i] for i in range(3)]
+    assert abs(inlet_p0[0] - 0.0) < 0.2
+    assert abs(inlet_p0[1] - (-17.1)) < 0.2
+    assert abs(inlet_p0[2] - 70.2) < 0.2
+    ldir = cpap["anchors_mm"]["inlet_launch_dir"]
+    assert abs(ldir[1] - 0.7071) < 0.01 and abs(ldir[2] - 0.7071) < 0.01
+
+    # 2. Default cpap_support='none' leaves the CPAP hose free (unclipped, relaxed arch)
+    assert cpap["is_free"] is True
+    assert cpap["support"] == "none"
+    assert cpap["suspension"] is None
+    pb_none = resolve_probe_and_board_mounts(base)
+    umb_free = compute_umbilical_routing(
+        base,
+        th_world,
+        toolhead_exit_rel_mm=tuple(pb_none["extruder"]["umbilical_tie_offset_mm"]),
+        cpap_routing=cpap,
+    )
+    assert umb_free["corouted_with_cpap"] is False
+    assert len(umb_free["clip_fracs"]) == 0
+
+    # 2b. With cpap_support='coroute_umbilical', umbilical co-routes on +X side of hose with 4 spine clips
+    s_co = base.model_copy(deep=True)
+    s_co.toolhead.cpap_support = "coroute_umbilical"
+    cpap_co = compute_cpap_hose_routing(s_co, th_world)
+    assert cpap_co["is_free"] is False
+    # At mid-chamber Z (with headroom below the enclosed top panel), free hose drapes lower than supported arch
+    cpap_free_mid = compute_cpap_hose_routing(base, (th_world[0], th_world[1], 280.0))
+    cpap_co_mid = compute_cpap_hose_routing(s_co, (th_world[0], th_world[1], 280.0))
+    assert cpap_co_mid["apex_z_mm"] > cpap_free_mid["apex_z_mm"] + 15.0
+    umb_none = compute_umbilical_routing(
+        s_co,
+        th_world,
+        toolhead_exit_rel_mm=tuple(pb_none["extruder"]["umbilical_tie_offset_mm"]),
+        cpap_routing=cpap_co,
+    )
+    assert umb_none["corouted_with_cpap"] is True
+    assert umb_none["coroute_side_sign"] == 1.0
+    assert len(umb_none["clip_fracs"]) == 4
+    # Strain-relief post stays locked vertically on +X (not pulled sideways by co-routing blend)
+    assert abs(umb_none["path_points_mm"][3][0] - umb_none["path_points_mm"][0][0]) < 0.5
+
+    # 2c. Overhead CPAP suspension (badge retractor / bungee / flex boom) with movable mount offset
+    s_susp = base.model_copy(deep=True)
+    s_susp.toolhead.cpap_support = "badge_retractor"
+    s_susp.toolhead.cpap_suspension_offset_mm = (20.0, -15.0, 60.0)
+    cpap_susp = compute_cpap_hose_routing(s_susp, th_world)
+    assert cpap_susp["is_free"] is False
+    assert cpap_susp["suspension"] is not None
+    assert cpap_susp["suspension"]["active"] is True
+    assert cpap_susp["suspension"]["kind"] == "badge_retractor"
+    assert cpap_susp["effective_mass_g"] < cpap["effective_mass_g"]
+
+    # 3. With a mounted toolhead board on the right (+X) Breakneck MicroSherpa faceplate (even when
+    #    preset_id is switched from 'none' with default cog_offset_mm=[0,0,0]), it uses the dedicated
+    #    printed board_mount_archetype_breakneck CAD with mount_yaw_deg == -90, board sits flush on
+    #    the +X 12.54 mm standoffs (+27.9 mm X), strain relief extends cleanly above the exit,
+    #    and co-routing (when enabled) stays on the +X side of the CPAP hose without crossing over.
+    for bid in ("board_36", "ebb36", "nitehawk_36", "fly_sht36_v3"):
+        s_brd = base.model_copy(deep=True)
+        s_brd.toolhead.toolhead_board.preset_id = bid  # keep default [0,0,0] cog_offset_mm to test regression
+        s_brd.toolhead.cpap_support = "coroute_umbilical"
+        pb_brd = resolve_probe_and_board_mounts(s_brd)
+        bm = pb_brd["board_mount"]
+        assert bm["mount_asset_id"] == "board_mount_archetype_breakneck"
+        assert bm["mount_yaw_deg"] == -90.0
+        brd_p0 = [bm["board_offset_mm"][i] - p0_xb[i] for i in range(3)]
+        # Standoffs extend 12.54 mm along +X from the +15.4 mm Sherpa Micro right faceplate
+        assert abs(brd_p0[0] - 27.94) < 0.2, f"{bid} did not mount on +X Breakneck bracket: {brd_p0}"
+        assert bm["strain_relief_offset_mm"][2] > bm["umbilical_exit_offset_mm"][2] + 10.0
+        umb_brd = compute_umbilical_routing(
+            s_brd,
+            th_world,
+            toolhead_exit_rel_mm=tuple(bm["umbilical_exit_offset_mm"]),
+            strain_relief_rel_mm=tuple(bm["strain_relief_offset_mm"]),
+            cpap_routing=cpap_co,
+        )
+        assert umb_brd["corouted_with_cpap"] is True
+        assert umb_brd["coroute_side_sign"] == 1.0
+
+
+def test_recompute_conduits_fast_parity_and_endpoints():
+    """POST /api/conduits (FastAPI & Pyodide WASM) matches full evaluate_printer conduit outputs."""
+    import json
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from printsim.api.server import create_app
+    from printsim.engine import evaluate_printer
+    from printsim.fea.toolhead_accessories_fea import recompute_conduits_fast
+    from printsim.wasm_dispatch import dispatch_api_request
+    from _timing import time_budget
+
+    spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "corexy_voron_style.yaml")
+    spec.toolhead.conduit_sim_mode = "detailed"
+    spec.toolhead.preset_id = "archetype_cpap"
+    spec.toolhead.cpap_blower_id = "ws7040_24v"
+    spec.toolhead.cpap_support = "badge_retractor"
+    spec.toolhead.cpap_slack_mm = 60.0
+    spec.toolhead.umbilical_support = "bungee_cord"
+    spec.toolhead.umbilical_slack_mm = 80.0
+
+    rep = evaluate_printer(spec, include_advanced_analysis=False, part_fields=False)
+    rep_dict = rep.to_dict(include_toolpath_segments=False)
+    th_node = next(n for n in rep_dict["geometry"]["nodes"] if n["id"] == rep_dict["geometry"]["toolhead_node_id"])
+    base_id = (
+        rep_dict["geometry"].get("toolhead_junction_node_id")
+        or rep_dict["geometry"].get("toolhead_cog_node_id")
+        or th_node["id"]
+    )
+    dx_mm = rep_dict["static_fea"]["nodal_displacements_x_mm"][base_id]
+    dy_mm = rep_dict["static_fea"]["nodal_displacements_y_mm"][base_id]
+    rx_mrad = rep_dict["static_fea"]["nodal_rotations_x_mrad"][base_id]
+    ry_mrad = rep_dict["static_fea"]["nodal_rotations_y_mrad"][base_id]
+    g_freqs = [m["frequency_hz"] for m in rep_dict["modal_fea"]["modes"]]
+    g_vecs = [
+        [
+            *m["nodal_vectors"].get(base_id, m["nodal_vectors"][th_node["id"]]),
+            *m["nodal_rotations"].get(base_id, m["nodal_rotations"][th_node["id"]]),
+        ]
+        for m in rep_dict["modal_fea"]["modes"]
+    ]
+
+    # Warm once, then verify parity and fast runtime budget
+    fast = recompute_conduits_fast(
+        spec,
+        toolhead_world_mm=th_node["position_mm"],
+        base_disp_x_um=[v * 1000.0 for v in dx_mm],
+        base_disp_y_um=[v * 1000.0 for v in dy_mm],
+        base_rot_x_rad=[v * 1e-3 for v in rx_mrad],
+        base_rot_y_rad=[v * 1e-3 for v in ry_mrad],
+        global_mode_freqs_hz=g_freqs,
+        global_mode_base_vecs=g_vecs,
+    )
+    t0 = time.perf_counter()
+    fast2 = recompute_conduits_fast(
+        spec,
+        toolhead_world_mm=th_node["position_mm"],
+        base_disp_x_um=[v * 1000.0 for v in dx_mm],
+        base_disp_y_um=[v * 1000.0 for v in dy_mm],
+        base_rot_x_rad=[v * 1e-3 for v in rx_mrad],
+        base_rot_y_rad=[v * 1e-3 for v in ry_mrad],
+        global_mode_freqs_hz=g_freqs,
+        global_mode_base_vecs=g_vecs,
+    )
+    elapsed_s = time.perf_counter() - t0
+    assert elapsed_s < time_budget(0.15, 1.5), f"recompute_conduits_fast took {elapsed_s:.3f}s"
+
+    assert fast["umbilical"]["arc_length_mm"] == rep_dict["geometry"]["umbilical"]["arc_length_mm"]
+    assert fast["cpap_hose"]["arc_length_mm"] == rep_dict["geometry"]["cpap_hose"]["arc_length_mm"]
+    assert fast["umbilical_fea"]["fundamental_whip_hz"] == rep_dict["toolhead_accessories_fea"]["umbilical"]["fundamental_whip_hz"]
+    assert fast["cpap_hose_fea"]["fundamental_whip_hz"] == rep_dict["toolhead_accessories_fea"]["cpap_hose"]["fundamental_whip_hz"]
+    assert fast2["cpap_hose_fea"]["suspension_active"] is True
+
+    # Verify FastAPI /api/conduits and Pyodide WASM dispatch /api/conduits
+    req_body = {
+        "spec": spec.model_dump(mode="json"),
+        "toolhead_world_mm": th_node["position_mm"],
+    }
+    client = TestClient(create_app())
+    resp = client.post("/api/conduits", json=req_body)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["umbilical"]["active"] is True
+    assert body["cpap_hose"]["active"] is True
+    assert body["umbilical_fea"]["active"] is True
+    assert body["cpap_hose_fea"]["active"] is True
+
+    wasm_env = dispatch_api_request("POST", "/api/conduits", json.dumps(req_body))
+    assert wasm_env["status"] == 200
+    wasm_body = json.loads(wasm_env["body_text"])
+    assert wasm_body["umbilical"]["arc_length_mm"] == body["umbilical"]["arc_length_mm"]
+    assert wasm_body["cpap_hose"]["arc_length_mm"] == body["cpap_hose"]["arc_length_mm"]
+
+
+def test_simple_conduit_mode_drag_mass_without_3d_routing() -> None:
+    """Default simple mode models moving drag mass & whip damping without 3D routing or conduit FEA."""
+    from printsim.fea.toolhead_accessories_fea import recompute_conduits_fast
+
+    base = PrinterSpec.from_yaml(EXAMPLES_DIR / "corexy_voron_style.yaml")
+    assert base.toolhead.conduit_sim_mode == "simple"
+
+    light = base.model_copy(deep=True)
+    light.toolhead.umbilical_type = "custom"
+    light.toolhead.umbilical_mass_g = 15.0
+    light.toolhead.cpap_blower_id = "ws7040_24v"
+
+    heavy = light.model_copy(deep=True)
+    heavy.toolhead.umbilical_mass_g = 120.0
+
+    rep_light = evaluate_printer(light, include_advanced_analysis=False, part_fields=False)
+    rep_heavy = evaluate_printer(heavy, include_advanced_analysis=False, part_fields=False)
+
+    g_light = rep_light.assembly.to_geometry_dict()
+    assert g_light["umbilical"]["active"] is False
+    assert g_light["umbilical"]["sim_mode"] == "simple"
+    assert g_light["umbilical"]["effective_mass_g"] == 15.0
+    assert g_light["cpap_hose"]["active"] is False
+    assert g_light["cpap_hose"]["sim_mode"] == "simple"
+    assert rep_light.toolhead_accessories_fea["umbilical"]["active"] is False
+    assert rep_light.toolhead_accessories_fea["cpap_hose"]["active"] is False
+
+    # Lumped moving drag mass still enters X/Y moving inertia and shifts X resonance monotonically
+    assert rep_heavy.assembly.x_moving_mass_kg > rep_light.assembly.x_moving_mass_kg + 0.09
+    assert rep_heavy.modal_fea.shaper_x.effective_freq_hz < rep_light.modal_fea.shaper_x.effective_freq_hz
+
+    # Fast conduit endpoint respects simple mode immediately
+    fast_simple = recompute_conduits_fast(light)
+    assert fast_simple["umbilical"]["active"] is False
+    assert fast_simple["cpap_hose"]["active"] is False
+    assert fast_simple["umbilical_fea"]["active"] is False
+    assert fast_simple["cpap_hose_fea"]["active"] is False

@@ -688,7 +688,7 @@ def solve_static_fea(
             "detail": (
                 (
                     f"{k_rail_car_disp:,.0f} N/mm · {spec_gan.x_rail_profile} "
-                    f"{spec_gan.rail_block_type}-block ({spec_gan.rail_preload}, {spec_gan.rail_quality})"
+                    f"{spec_gan.rail_block_type}-block ({spec_gan.effective_x_rail_preload}, {spec_gan.rail_quality})"
                 )
                 if (not is_delta_arch and k_rail_car_disp is not None)
                 else (
@@ -845,6 +845,34 @@ def solve_static_fea(
                 F_belt[bi + 3] += mx
                 F_belt[bi + 4] += my
                 F_belt[bi + 5] += mz
+    elif assembly.spec.architecture == "box_cartesian":
+        # Box Cartesian: two independent straight Y side loops (g_fl <-> g_rl, g_fr <-> g_rr)
+        # plus one straight X loop compressing the X gantry beam (y_car_l <-> y_car_r).
+        # Self-equilibrating with zero CoreXY stacked-plane twist moment.
+        from printsim.fea.components import belt_operating_pretension_n
+
+        t0_x = (
+            0.0
+            if assembly.spec.gantry.x_drive_kind == "linear_motor"
+            else belt_operating_pretension_n(assembly.spec, axis="X")
+        )
+        t0_y = (
+            0.0
+            if assembly.spec.gantry.y_drive_kind == "linear_motor"
+            else belt_operating_pretension_n(assembly.spec, axis="Y")
+        )
+        for nid, fx, fy in (
+            ("g_fl", 0.0, +2.0 * t0_y),
+            ("g_rl", 0.0, -2.0 * t0_y),
+            ("g_fr", 0.0, +2.0 * t0_y),
+            ("g_rr", 0.0, -2.0 * t0_y),
+            ("y_car_l", +2.0 * t0_x, 0.0),
+            ("y_car_r", -2.0 * t0_x, 0.0),
+        ):
+            if nid in node_idx:
+                bi = 6 * node_idx[nid]
+                F_belt[bi + 0] += fx
+                F_belt[bi + 1] += fy
     u_belt = solve_rhs(F_belt)
 
     # 5. Combined worst-case envelope (gravity + belt preload + peak unit-circle XY acceleration)

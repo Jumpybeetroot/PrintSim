@@ -63,7 +63,7 @@ def cnc_x_carriage_is_modelled(spec: PrinterSpec) -> bool:
     and the mesh the Studio draws, so mass, stiffness and picture change together.
     """
     return bool(
-        spec.architecture in ("corexy", "cartesian")
+        spec.architecture in ("corexy", "box_cartesian", "cartesian")
         and spec.gantry.effective_x_rail_mount == "front"
         and not bool(get_material(spec.toolhead.effective_carriage_mount_material).is_printed_polymer)
         and _has_cad_asset(*CNC_X_CARRIAGE_ASSET)
@@ -491,7 +491,16 @@ def resolve_probe_and_board_mounts(spec: PrinterSpec) -> dict[str, Any]:
     is_42_board = b_pid in ("board_42", "ebb42") or eff_mt == "rear_nema17_standoff"
     standoff_size_mm = 42 if is_42_board else 36
     is_metal_standoff = board.mount_style == "rigid_cnc" or eff_mt == "cnc_mount"
-    if board.is_active and b_pid in ("board_36", "board_42"):
+    custom_bm_asset = th_ext_mount.get("default_board_mount_asset_id")
+    use_custom_printed_mount = bool(
+        board.is_active
+        and custom_bm_asset
+        and eff_mt == "rear_nema14_standoff"
+        and (board.mount_type == "auto" or not is_metal_standoff)
+    )
+    if use_custom_printed_mount:
+        bm_asset_id = str(custom_bm_asset)
+    elif board.is_active and b_pid in ("board_36", "board_42"):
         bm_asset_id = f"standoff_{standoff_size_mm}_{'metal' if is_metal_standoff else 'printed'}"
     elif board.is_active and is_metal_standoff and eff_mt in ("rear_nema14_standoff", "rear_nema17_standoff", "cnc_mount"):
         bm_asset_id = f"standoff_{standoff_size_mm}_metal"
@@ -502,24 +511,49 @@ def resolve_probe_and_board_mounts(spec: PrinterSpec) -> dict[str, Any]:
     b_ports = (board_man or {}).get("ports") or {}
     bm_ports = (bm_man or {}).get("ports") or {}
 
-    b_adxl_local = np.array(
-        b_ports.get("adxl_sensor", b_cat.get("adxl_local_offset_mm", [0.0, 0.0, 0.0])),
-        dtype=float,
+    def _rot_z_mm(vec: np.ndarray, deg: float) -> np.ndarray:
+        if abs(deg) <= 1e-3:
+            return vec
+        rad = math.radians(deg)
+        c, s = math.cos(rad), math.sin(rad)
+        return np.array([vec[0] * c - vec[1] * s, vec[0] * s + vec[1] * c, vec[2]], dtype=float)
+
+    mount_yaw_deg = (
+        float(th_ext_mount.get("integrated_stepper_yaw_deg", 0.0))
+        if (has_integrated_ext and not render_external_ext and stepper_rear_mm is not None)
+        else 0.0
     )
-    b_umb_local = np.array(
-        b_ports.get("umbilical_exit", b_cat.get("umbilical_exit_local_mm", [0.0, 5.0, 18.0])),
-        dtype=float,
-    )
-    bm_board_off = np.array(
-        bm_ports.get("board_mount", (mt_cat or {}).get("board_offset_from_base_mm", [0.0, 6.0, 0.0])),
-        dtype=float,
-    )
-    bm_relief_local = np.array(
-        bm_ports.get(
-            "umbilical_strain_relief",
-            (mt_cat or {}).get("strain_relief_local_mm", [0.0, 5.0, 28.0]),
+
+    b_adxl_local = _rot_z_mm(
+        np.array(
+            b_ports.get("adxl_sensor", b_cat.get("adxl_local_offset_mm", [0.0, 0.0, 0.0])),
+            dtype=float,
         ),
-        dtype=float,
+        mount_yaw_deg,
+    )
+    b_umb_local = _rot_z_mm(
+        np.array(
+            b_ports.get("umbilical_exit", b_cat.get("umbilical_exit_local_mm", [0.0, 5.0, 18.0])),
+            dtype=float,
+        ),
+        mount_yaw_deg,
+    )
+    bm_board_off = _rot_z_mm(
+        np.array(
+            bm_ports.get("board_mount", (mt_cat or {}).get("board_offset_from_base_mm", [0.0, 6.0, 0.0])),
+            dtype=float,
+        ),
+        mount_yaw_deg,
+    )
+    bm_relief_local = _rot_z_mm(
+        np.array(
+            bm_ports.get(
+                "umbilical_strain_relief",
+                (mt_cat or {}).get("strain_relief_local_mm", [0.0, 5.0, 28.0]),
+            ),
+            dtype=float,
+        ),
+        mount_yaw_deg,
     )
 
     compat_warnings: list[str] = []
@@ -557,6 +591,7 @@ def resolve_probe_and_board_mounts(spec: PrinterSpec) -> dict[str, Any]:
         is_custom_manual_cog = (
             board.mount_type == "auto"
             and b_pid not in ("board_36", "board_42")
+            and float(np.linalg.norm(cur_cog_arr)) > 1.0
             and float(np.linalg.norm(cur_cog_arr - cat_default_cog)) > 1.0
         )
         if is_custom_manual_cog:
@@ -603,7 +638,11 @@ def resolve_probe_and_board_mounts(spec: PrinterSpec) -> dict[str, Any]:
                     if bm_man and bm_man.get("mass_kg") is not None
                     else float(mt_cat.get("mass_g", 0.0))
                 )
-        board_umb_exit_mm = board_mount_face_mm + b_umb_local
+        if bm_ports.get("umbilical_exit") is not None and not is_custom_manual_cog:
+            bm_umb_exit_local = _rot_z_mm(np.array(bm_ports["umbilical_exit"], dtype=float), mount_yaw_deg)
+            board_umb_exit_mm = mount_base_mm + bm_umb_exit_local
+        else:
+            board_umb_exit_mm = board_mount_face_mm + b_umb_local
         strain_relief_mm = mount_base_mm + bm_relief_local
         # StealthBurner CW2 has an integrated tall rear cable-door strain-relief tower (sb_body_168);
         # route the umbilical from the board/CW2 exit flush up to the tower tip so it attaches cleanly.
@@ -652,6 +691,7 @@ def resolve_probe_and_board_mounts(spec: PrinterSpec) -> dict[str, Any]:
         "standoff_length_mm": float((bm_man or {}).get("standoff_length_mm", 10.0)),
         "standoff_material": "metal" if is_metal_standoff else "printed",
         "mount_base_offset_mm": [round(float(v), 2) for v in mount_base_mm],
+        "mount_yaw_deg": round(mount_yaw_deg, 2),
         "board_offset_mm": [round(float(v), 2) for v in board_mount_face_mm],
         "adxl_offset_mm": [round(float(v), 2) for v in board_adxl_mm],
         "umbilical_exit_offset_mm": [round(float(v), 2) for v in board_umb_exit_mm],
@@ -752,6 +792,19 @@ def resolve_toolhead_hardware_accessories(spec: PrinterSpec) -> dict[str, Any]:
     if bm_added_g > 0.0:
         body_delta_g += bm_added_g
         moment_delta_g_mm += bm_added_g * np.array(board_info["mount_base_offset_mm"], dtype=float)
+
+    # Bolt-on Tuned Mass Damper (TMD) absorber mass on carriage/toolhead (exact no-op when 0)
+    tmd_g = max(0.0, float(getattr(spec.toolhead, "tmd_mass_g", 0.0) or 0.0))
+    if tmd_g > 0.0:
+        body_delta_g += tmd_g
+        # Mounted compactly near carriage / toolhead upper face
+        moment_delta_g_mm += tmd_g * np.array((0.0, -18.0, 12.0), dtype=float)
+
+    # Linear axis encoder X-rail readhead mass (+20 g on carriage, exact no-op when False)
+    lin_enc_x_g = 20.0 if bool(getattr(spec.gantry, "linear_axis_encoders", False)) else 0.0
+    if lin_enc_x_g > 0.0:
+        body_delta_g += lin_enc_x_g
+        moment_delta_g_mm += lin_enc_x_g * np.array((0.0, -10.0, 0.0), dtype=float)
 
     # Umbilical upper CoG shift when an explicit attach offset, USB umbilical, or support spine is configured
     umb_attach = spec.toolhead.umbilical_attach_offset_mm
@@ -920,7 +973,7 @@ def compute_toolhead_link_props(
         rail_qual = resolve_rail_quality(spec)
         car = hertzian_rail_carriage_stiffness(
             spec.gantry.x_rail_profile,
-            preload=spec.gantry.rail_preload,
+            preload=spec.gantry.effective_x_rail_preload,
             block_type=spec.gantry.rail_block_type,
             rail_quality=spec.gantry.rail_quality,
             preload_fraction_override=spec.model_overrides.rail_preload.preload_fraction,

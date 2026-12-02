@@ -1,0 +1,83 @@
+{
+  "asset_id": "board_mount_archetype_shorty",
+  "category": "mounts",
+  "visual_glb": "visual.glb",
+  "has_superelement": false,
+  "visual_triangles": 5916,
+  "visual_bytes": 104124,
+  "name": "Archetype Breakneck EBB36 Shorty Printed Mount (Triple Zip-Tie Strain Relief)",
+  "mount_kind": "board_mount",
+  "compatible_boards": [
+    "ldo_nitehawk_36",
+    "btt_ebb36_v1_2",
+    "mellow_fly_sht36_v3"
+  ],
+  "compatible_extruders": [
+    "sherpa_micro",
+    "sherpa_mini"
+  ],
+  "compatible_toolheads": [
+    "archetype_cpap"
+  ],
+  "material_id": "abs_printed",
+  "mass_kg": 0.00377,
+  "com_mm": [
+    -4.71,
+    3.1,
+    4.18
+  ],
+  "port0_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "port1_mm": [
+    0.0,
+    8.5,
+    0.0
+  ],
+  "ports": {
+    "mount_base": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "board_mount": [
+      0.0,
+      8.5,
+      0.0
+    ],
+    "umbilical_exit": [
+      -35.2,
+      4.25,
+      -4.0
+    ],
+    "umbilical_strain_relief": [
+      -35.2,
+      4.25,
+      19.7
+    ]
+  },
+  "mounting_holes_mm": [
+    [
+      -21.925,
+      8.5,
+      0.0
+    ],
+    [
+      21.925,
+      8.5,
+      0.0
+    ]
+  ],
+  "mount_pattern": "NEMA14-36mm (43.85 mm 2x M3)",
+  "dimensions_mm": {
+    "width_x": 57.93,
+    "depth_y": 8.5,
+    "height_z": 40.76
+  },
+  "source": "Armchair Heavy Industries Armchair-Usermods \u2014 EBB36_Shorty_Archetype.stl (original by neon.blue)",
+  "source_url": "https://github.com/Armchair-Heavy-Industries/Armchair-Usermods/tree/main/files/Archetype/EBB36_Shorty_Mount_For_Archetype",
+  "source_hash": "d52466f6cb7b985a94ca5a24b00e4030828e2c542944c8aa7032e14f6b9fa73f",
+  "baked_at": "2026-12-02T16:08:43Z"
+}

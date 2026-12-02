@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import random
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -294,9 +295,12 @@ def optimize_design(
     iterations: int = 20,
     objective: Objective = "balanced",
     seed: int = 42,
+    progress_cb: Callable[[int, int, str], None] | None = None,
 ) -> OptimizationResult:
     """Run an evolutionary hill-climbing search to improve a 3D printer design."""
     rng = random.Random(seed)
+    if progress_cb is not None:
+        progress_cb(0, iterations, "Evaluating baseline design")
     base_report = evaluate_printer(
         base_spec, panel_mesh_n=2, include_advanced_analysis=False, part_fields=False
     )
@@ -363,6 +367,8 @@ def optimize_design(
             best_obj = val
             best_spec = cand_spec
             best_report = rep
+        if progress_cb is not None:
+            progress_cb(it, iterations, f"Iteration {it}/{iterations} (best {best_obj:.1f})")
 
     best_report = evaluate_printer(best_spec)
     return OptimizationResult(

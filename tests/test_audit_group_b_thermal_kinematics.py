@@ -217,7 +217,10 @@ def test_b05_motor_max_velocity_solves_torque_balance_beyond_corner_speed() -> N
     t_avail_sol = stepper_available_torque_nm(st, rpm_sol, drive_type=spec.kinematics.drive_type)
     m_x_mot = asm.x_moving_mass_kg + 2.0 * st.rotor_inertia_kg_m2 / (r_p**2)
     m_y_mot = asm.y_moving_mass_kg + 2.0 * st.rotor_inertia_kg_m2 / (r_p**2)
-    t_res = 0.5 * math.hypot(m_x_mot * 0.5 + 2.5, m_y_mot * 0.5 + 2.5) * r_p
+    f_belt_drag = 0.60 * 2.5 * max(float(spec.gantry.belt.rolling_drag_mult), 0.5)
+    fx_fric = f_belt_drag + kin.rail_friction_x_n
+    fy_fric = f_belt_drag + kin.rail_friction_y_n
+    t_res = 0.5 * math.hypot(m_x_mot * 0.5 + fx_fric, m_y_mot * 0.5 + fy_fric) * r_p
     assert (t_avail_sol / 1.35) == pytest.approx(t_res, rel=1e-3, abs=2e-4)
 
     # Cartesian (vel_scale=1.0) achieves ~sqrt(2)x higher linear velocity than 2WD CoreXY for the same motor
@@ -250,15 +253,18 @@ def test_b06_corexy_per_axis_and_worst_direction_accel_2wd_and_awd() -> None:
 
         t_avail = kin.available_torque_at_vmax_nm
         f_budget = (t_avail / 1.35) / r_p * k_mot
-        expected_ax = (f_budget - f_fric) / mx_mot * 1000.0
-        expected_ay = (f_budget - f_fric) / my_mot * 1000.0
+        f_belt_drag = 0.60 * f_fric * max(float(spec.gantry.belt.rolling_drag_mult), 0.5)
+        fx_fric = f_belt_drag + kin.rail_friction_x_n
+        fy_fric = f_belt_drag + kin.rail_friction_y_n
+        expected_ax = (f_budget - fx_fric) / mx_mot * 1000.0
+        expected_ay = (f_budget - fy_fric) / my_mot * 1000.0
         assert kin.motor_max_accel_x_mm_s2 == pytest.approx(expected_ax, rel=1e-6)
         assert kin.motor_max_accel_y_mm_s2 == pytest.approx(expected_ay, rel=1e-6)
 
         # Exact worst direction over 360 deg numerical sweep matches motor_max_accel_mm_s2
         angles = np.linspace(0.0, 2.0 * math.pi, 720, endpoint=False)
         a_dir_proj = min(
-            (f_budget - f_fric * (abs(math.cos(phi)) + abs(math.sin(phi))))
+            (f_budget - (fx_fric * abs(math.cos(phi)) + fy_fric * abs(math.sin(phi))))
             / (mx_mot * abs(math.cos(phi)) + my_mot * abs(math.sin(phi)))
             for phi in angles
         ) * 1000.0
@@ -266,9 +272,9 @@ def test_b06_corexy_per_axis_and_worst_direction_accel_2wd_and_awd() -> None:
         assert kin.motor_max_accel_mm_s2 < min(kin.motor_max_accel_x_mm_s2, kin.motor_max_accel_y_mm_s2)
 
         # Closed-form check at reported motor_max_accel_mm_s2:
-        # F_mot_max = hypot(M_x*a + f_fric, M_y*a + f_fric) / k_mot == (t_avail / 1.35) / r_p
+        # F_mot_max = hypot(M_x*a + fx_fric, M_y*a + fy_fric) / k_mot == (t_avail / 1.35) / r_p
         a_rep_m_s2 = kin.motor_max_accel_mm_s2 * 1e-3
-        assert math.hypot(mx_mot * a_rep_m_s2 + f_fric, my_mot * a_rep_m_s2 + f_fric) == pytest.approx(
+        assert math.hypot(mx_mot * a_rep_m_s2 + fx_fric, my_mot * a_rep_m_s2 + fy_fric) == pytest.approx(
             f_budget, rel=1e-6
         )
 

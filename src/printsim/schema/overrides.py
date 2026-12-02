@@ -397,7 +397,7 @@ def _material_bracket_stiffness_n_m(spec: PrinterSpec) -> float:
     )
     k_ref = 5.0e5
     ds_mult = 1.45 if spec.gantry.double_shear_pulleys else 1.0
-    awd_mult = 1.65 if (spec.architecture == "corexy" and spec.gantry.drive_mode == "awd") else 1.0
+    awd_mult = 1.65 if (spec.is_box_frame and spec.gantry.drive_mode == "awd") else 1.0
     k_mat = k_ref * ds_mult * awd_mult * (e_bkt / 2.1e9)
     # The former 8 MN/m "bolted fastener / bearing compliance ceiling" in series (8555dd9, no
     # source) is gone: bearings are in the drive chain's idler and motor-shaft term, and for a
@@ -635,13 +635,18 @@ def resolve_rail_preload(spec: PrinterSpec) -> dict[str, Any]:
     """Resolve linear rail Hertzian ball preload fraction (Q / C) for MG vs HG series."""
     from printsim.schema import printer as _p
 
-    pre_key = spec.gantry.rail_preload.upper()
-    base_frac = float(_p.rail_preload_fraction(spec.gantry.x_rail_profile, pre_key))
+    x_pre = spec.gantry.effective_x_rail_preload.upper()
+    y_pre = spec.gantry.effective_y_rail_preload.upper()
+    z_pre = spec.gantry.effective_z_rail_preload.upper()
+    base_frac = float(_p.rail_preload_fraction(spec.gantry.x_rail_profile, x_pre))
     ov = spec.model_overrides.rail_preload
     eff_frac = float(ov.preload_fraction) if ov.preload_fraction is not None else base_frac
     return {
         "preload_fraction": eff_frac,
         "baseline_preload_fraction": base_frac,
+        "x_rail_preload": x_pre,
+        "y_rail_preload": y_pre,
+        "z_rail_preload": z_pre,
     }
 
 
@@ -1468,6 +1473,22 @@ def _kalico_feature_solver_confidence(spec: PrinterSpec) -> tuple[int, str]:
         if unbuilt:
             trust = min(trust, _SOLVER_TRUST_UNBUILT_PCT)
             notes.append("Not built in the Kalico firmware (bounded what-if): " + "; ".join(unbuilt) + ".")
+    bolt_ons: list[str] = []
+    if bool(getattr(spec.gantry, "smart_idler_encoder", False)):
+        bolt_ons.append("Smart Idler / AWD diff encoder telemetry (1.5% map cap, 0.5x NL scale)")
+    if bool(getattr(spec.gantry, "load_cell_tensioner", False)):
+        bolt_ons.append("Load-Cell tensioner (<=1% A/B, 2.0% map cap)")
+    if bool(getattr(spec.gantry, "linear_axis_encoders", False)):
+        bolt_ons.append("Linear axis encoders (1.2%/2.0% map cap)")
+    if float(getattr(spec.toolhead, "tmd_mass_g", 0.0) or 0.0) > 0.0:
+        bolt_ons.append("Bolt-on Den Hartog TMD (0.70 flat tune efficiency, ignores bed-position detuning)")
+        trust = min(trust, _SOLVER_TRUST_UNBUILT_PCT)
+    if bolt_ons:
+        notes.append(
+            "Exploratory belt-counter hardware active (unmeasured assumptions, simulation only): "
+            + "; ".join(bolt_ons)
+            + "."
+        )
     return trust, ((" " + " ".join(notes)) if notes else "")
 
 
@@ -1751,8 +1772,11 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
     rq = resolve_rail_quality(spec)
     x_rail_prof = get_profile(spec.gantry.x_rail_profile)
     y_rail_prof = get_profile(spec.gantry.y_rail_profile)
-    pre_key = spec.gantry.rail_preload.upper()
-    pre_label = _RAIL_PRELOAD_LABELS.get(pre_key, pre_key)
+    x_pre_key = spec.gantry.effective_x_rail_preload.upper()
+    y_pre_key = spec.gantry.effective_y_rail_preload.upper()
+    x_pre_label = _RAIL_PRELOAD_LABELS.get(x_pre_key, x_pre_key)
+    y_pre_label = _RAIL_PRELOAD_LABELS.get(y_pre_key, y_pre_key)
+    pre_label = x_pre_label if x_pre_key == y_pre_key else f"X: {x_pre_key} / Y: {y_pre_key}"
     blk_label = _RAIL_BLOCK_LABELS.get(
         spec.gantry.rail_block_type.upper(), spec.gantry.rail_block_type.upper()
     )
@@ -1765,7 +1789,7 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
         )
     car_x = hertzian_rail_carriage_stiffness(
         spec.gantry.x_rail_profile,
-        preload=spec.gantry.rail_preload,
+        preload=spec.gantry.effective_x_rail_preload,
         block_type=spec.gantry.rail_block_type,
         rail_quality=spec.gantry.rail_quality,
         preload_fraction_override=spec.model_overrides.rail_preload.preload_fraction,

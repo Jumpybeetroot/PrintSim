@@ -253,7 +253,7 @@ def compute_static_toolhead_parts(
     if k_bp > 1e-9:
         bp_comp_pct = round(pct_car_body * frac_bp, 2)
         is_cnc_cad_car = (
-            spec.architecture in ("corexy", "cartesian")
+            spec.architecture in ("corexy", "box_cartesian", "cartesian")
             and spec.gantry.effective_x_rail_mount == "front"
             and not bool(car_mat.is_printed_polymer)
         )
@@ -1371,7 +1371,7 @@ def compute_printer_part_fields(
         # 2b. X-rail carriage under toolhead (Stage-1 Hertzian carriage compliance share)
         x_cid = (
             _resolve_carriage_asset_id(getattr(gantry, "x_rail_profile", None), block_type)
-            if gantry is not None and getattr(spec, "architecture", "corexy") in ("corexy", "cartesian", "cartesian_bedslinger")
+            if gantry is not None and getattr(spec, "architecture", "corexy") in ("corexy", "box_cartesian", "cartesian", "cartesian_bedslinger")
             else None
         )
         if x_cid and "x_carriage" not in fields:

@@ -559,7 +559,7 @@ export function buildCadGantryStationMeshes({
   };
 
   // 1. CoreXY CAD gantry corner stations (A/B rear motor mounts & front idlers/AWD motors)
-  if (geom.architecture === "corexy") {
+  if ((geom.architecture === "corexy" || geom.architecture === "box_cartesian")) {
     const corexyCornerSpecs: Array<{
       stationKey: string;
       nodeIds: string[];
@@ -680,7 +680,7 @@ export function buildCadGantryStationMeshes({
   stationLayer = "bed";
   // 3. Voron 2.4 Belted Quad-Z CAD hardware (bottom Z-drive units & flying gantry Z-joints)
   const activeBedZDrive = geom.bed_z_drive ?? sim.spec.bed.z_drive;
-  if (geom.architecture === "corexy" && activeBedZDrive === "belted_quad_z") {
+  if ((geom.architecture === "corexy" || geom.architecture === "box_cartesian") && activeBedZDrive === "belted_quad_z") {
     const zDriveCorners: Array<{
       ids: string[];
       primaryStation: string;
@@ -787,7 +787,7 @@ export function buildCadGantryStationMeshes({
 
   // 4. Voron Trident Leadscrew Triple-Z CAD hardware (bottom Z motor mounts & bed support arms)
   if (
-    geom.architecture === "corexy" &&
+    (geom.architecture === "corexy" || geom.architecture === "box_cartesian") &&
     activeBedZDrive === "leadscrew_triple" &&
     geom.bed_subframe_style !== "ratrig_vcore_3pt"
   ) {
@@ -1350,7 +1350,7 @@ export function buildAssemblyHardwareMeshes({
           string,
           { x: number; z: number; yMm: number; rMm: number }
         >();
-        if (geom.architecture === "corexy" && geom.belt_paths && geom.belt_paths.chains.length > 0) {
+        if ((geom.architecture === "corexy" || geom.architecture === "box_cartesian") && geom.belt_paths && geom.belt_paths.chains.length > 0) {
           const stationToNodes: Record<string, string[]> = {
             fl: ["g_fl", "gantry_fl"],
             fr: ["g_fr", "gantry_fr"],
@@ -1730,7 +1730,7 @@ export function buildAssemblyHardwareMeshes({
         }
 
         // CoreXY Y-axis linear rails on left (x=0) and right (x=W) Y-rail extrusions
-        if (geom.architecture === "corexy") {
+        if ((geom.architecture === "corexy" || geom.architecture === "box_cartesian")) {
           const yRailLF = geom.members.find((m) => m.id === "y_rail_l_f");
           const yRailRF = geom.members.find((m) => m.id === "y_rail_r_f");
           const pLF = basePos["g_fl"];
@@ -2864,7 +2864,7 @@ export function buildAssemblyHardwareMeshes({
       // true deformed/colored 2D MITC4 `geom.shell_panels` meshes instead).
       if (viewMode === "assembly") {
       // Translucent / semi-opaque 3D structural panels mounted flush on outer extrusion faces (CoreXY Left, Right, Rear)
-      if (geom.architecture === "corexy" && geom.panels?.enabled) {
+      if ((geom.architecture === "corexy" || geom.architecture === "box_cartesian") && geom.panels?.enabled) {
         const panels = geom.panels;
         const [fw, fd, fh] = geom.frame_dims_mm;
         const frameMember = geom.members.find(
@@ -3318,7 +3318,7 @@ export function buildAssemblyHardwareMeshes({
       // 86x20mm split rear Z-motor tab with 20.4x20.1mm U-notch, 25x8mm rear wiring notch,
       // R10mm central cutout, 3x Ø26mm Z-motor bores, and 8x 3.6mm DIN/accessory slots.
       const showTridentBackbone =
-        geom.architecture === "corexy" &&
+        (geom.architecture === "corexy" || geom.architecture === "box_cartesian") &&
         (Boolean(geom.trident_backbone?.active) ||
           (Boolean(sim.spec.frame.trident_backbone) &&
             !geom.panels?.is_flying_gantry &&
@@ -3732,7 +3732,7 @@ export function buildAssemblyHardwareMeshes({
       // Open-Center Top CNC Halo Ring (5mm brushed 6061 aluminum plate resting flush on top rails)
       const topBrace = geom.top_brace;
       if (
-        geom.architecture === "corexy" &&
+        (geom.architecture === "corexy" || geom.architecture === "box_cartesian") &&
         Boolean(topBrace?.active) &&
         topBrace?.id === "cnc_halo_ring"
       ) {
@@ -3880,7 +3880,7 @@ export function buildAssemblyHardwareMeshes({
       // Open-Door Front CNC Portal Frame (5mm brushed 6061 aluminum picture-frame plate at y = -extHalf)
       const frontBrace = geom.front_brace;
       if (
-        geom.architecture === "corexy" &&
+        (geom.architecture === "corexy" || geom.architecture === "box_cartesian") &&
         Boolean(frontBrace?.active) &&
         frontBrace?.id === "cnc_portal_frame"
       ) {
@@ -4024,7 +4024,7 @@ export function buildAssemblyHardwareMeshes({
 
       // Open-Door Front Upper Header + Lower Skirt (two 5mm brushed 6061 aluminum plates at y = -extHalf)
       if (
-        geom.architecture === "corexy" &&
+        (geom.architecture === "corexy" || geom.architecture === "box_cartesian") &&
         Boolean(frontBrace?.active) &&
         frontBrace?.id === "header_and_skirt"
       ) {

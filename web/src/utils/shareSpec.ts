@@ -1,7 +1,7 @@
 import { PrinterSpecData } from "../types";
 
 const HASH_PREFIX = "#spec=";
-const VALID_ARCHITECTURES = new Set(["corexy", "cartesian_bedslinger", "delta"]);
+const VALID_ARCHITECTURES = new Set(["corexy", "box_cartesian", "cartesian_bedslinger", "delta"]);
 
 function bytesToBase64Url(bytes: Uint8Array): string {
   const chunkSize = 0x8000;

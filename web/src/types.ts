@@ -1028,6 +1028,7 @@ export interface CatalogResponse {
   probe_mounts?: ProbeMountCatalogItem[];
   umbilical_types?: UmbilicalTypeCatalogItem[];
   umbilical_supports?: UmbilicalSupportCatalogItem[];
+  cpap_supports?: CpapSupportCatalogItem[];
   conduit_entry_walls?: ConduitEntryWallCatalogItem[];
   umbilical_rubbing_modes?: UmbilicalRubbingCatalogItem[];
   machine_issue_definitions?: MachineIssueDefinitionItem[];
@@ -1426,7 +1427,7 @@ export type PanelSpacerMode =
 export interface PrinterSpecData {
   name: string;
   description: string;
-  architecture: "corexy" | "cartesian_bedslinger" | "delta";
+  architecture: "corexy" | "box_cartesian" | "cartesian_bedslinger" | "delta";
   frame: {
     width_mm: number;
     depth_mm: number;
@@ -1481,6 +1482,9 @@ export interface PrinterSpecData {
     y_rail_mount?: YRailMountType;
     dual_x_rails: boolean;
     rail_preload?: RailPreloadType;
+    x_rail_preload?: RailPreloadType | null;
+    y_rail_preload?: RailPreloadType | null;
+    z_rail_preload?: RailPreloadType | null;
     rail_quality?: RailQualityType;
     rail_block_type?: RailBlockType;
     rail_bolt_pitch_mm?: number;
@@ -1488,6 +1492,20 @@ export interface PrinterSpecData {
     rail_backer_thickness_mm?: number;
     cf_rail_mounting?: CFRailMountingType;
     drive_mode: "2wd" | "awd";
+    x_drive_kind?: "belt" | "linear_motor";
+    y_drive_kind?: "belt" | "linear_motor";
+    linear_motor?: {
+      preset_id?: string;
+      name?: string;
+      peak_force_n?: number;
+      continuous_force_n?: number;
+      mover_mass_g?: number;
+      stator_mass_g?: number;
+      max_velocity_mm_s?: number;
+      servo_stiffness_n_per_mm?: number;
+      max_ambient_c?: number;
+      max_coil_temp_c?: number;
+    };
     belt_routing?: BeltRoutingType;
     double_shear_pulleys: boolean;
     bracket_material?: BracketMaterialType;
@@ -1497,6 +1515,9 @@ export interface PrinterSpecData {
     carriage_mass_g: number;
     stepper_thermal_gasket?: StepperThermalGasketType;
     idler_axial_preload?: IdlerAxialPreloadType;
+    smart_idler_encoder?: boolean;
+    load_cell_tensioner?: boolean;
+    linear_axis_encoders?: boolean;
     z_joint_type?: ZJointType;
     z_joint_material?: ZJointMaterialType;
     motor_mount_protrusion?: MotorMountProtrusionType;
@@ -1514,6 +1535,19 @@ export interface PrinterSpecData {
       back_idler_diameter_mm?: number | null;
       bearing_clearance_class?: BearingClearanceClass;
     };
+    y_belt?: {
+      type: BeltType;
+      core: "fiberglass" | "steel" | "aramid";
+      pulley_teeth: number;
+      pitch_mm: number;
+      pretension_n: number;
+      pretension_set_temp_c?: number | null;
+      tension_mismatch_pct?: number;
+      wrap_angle_deg?: number;
+      idler_shaft_diameter_mm?: number;
+      back_idler_diameter_mm?: number | null;
+      bearing_clearance_class?: BearingClearanceClass;
+    } | null;
   };
   kinematics: {
     build_volume_mm: [number, number, number];
@@ -1566,6 +1600,23 @@ export interface PrinterSpecData {
       insulation_class?: "B" | "F" | "H";
       has_encoder?: boolean;
     };
+    y_stepper?: {
+      preset_id?: string;
+      name: string;
+      holding_torque_nm: number;
+      rated_current_a: number;
+      run_current_a?: number;
+      phase_resistance_ohm?: number;
+      inductance_mh: number;
+      supply_voltage_v: number;
+      rotor_inertia_kg_m2: number;
+      motor_mass_g: number;
+      steps_per_rev?: number;
+      nema_size?: number;
+      body_length_mm?: number;
+      insulation_class?: "B" | "F" | "H";
+      has_encoder?: boolean;
+    } | null;
   };
   toolhead: {
     preset_id?: string;
@@ -1594,6 +1645,8 @@ export interface PrinterSpecData {
     cpap_entry_wall?: ConduitEntryWallType;
     cpap_entry_offset_mm?: [number, number, number] | null;
     cpap_slack_mm?: number;
+    cpap_support?: CpapSupportType;
+    cpap_suspension_offset_mm?: [number, number, number] | null;
     belt_plane_z_offset_mm?: number;
     umbilical_type?: UmbilicalType;
     umbilical_mass_g?: number | null;
@@ -1606,7 +1659,10 @@ export interface PrinterSpecData {
     umbilical_entry_offset_mm?: [number, number, number] | null;
     umbilical_slack_mm?: number;
     umbilical_suspension_offset_mm?: [number, number, number] | null;
+    conduit_sim_mode?: ConduitSimModeType;
     toolhead_board?: ToolheadBoardSpecData | null;
+    tmd_mass_g?: number;
+    tmd_target?: "belt_mode" | "second_mode";
     envelope_mm: [number, number, number];
     hotend: {
       preset_id?: string | null;
@@ -3152,6 +3208,8 @@ export interface KinematicsData {
   belt_max_accel_mm_s2?: number;
   motor_max_velocity_mm_s?: number;
   shaper_l1_accel_factor?: number;
+  rail_friction_x_n?: number;
+  rail_friction_y_n?: number;
   delta_workspace_valid: boolean;
 }
 
@@ -3553,6 +3611,24 @@ export type UmbilicalSupportType =
   | "bungee_cord"
   | "flex_boom";
 
+export type CpapSupportType =
+  | "none"
+  | "coroute_umbilical"
+  | "badge_retractor"
+  | "bungee_cord"
+  | "flex_boom";
+
+export interface CpapSupportCatalogItem {
+  id: CpapSupportType;
+  name: string;
+  short_name: string;
+  moving_mass_factor?: number;
+  whip_stiffness_delta_n_per_m?: number;
+  whip_damping_factor?: number;
+  suspension_kind?: "badge_retractor" | "bungee_cord" | "flex_boom";
+  notes?: string;
+}
+
 export type UmbilicalRubbingType =
   | "none"
   | "x_beam"
@@ -3569,6 +3645,8 @@ export type ConduitEntryWallType =
   | "left_side"
   | "right_side"
   | "rear_bottom";
+
+export type ConduitSimModeType = "simple" | "detailed";
 
 export interface ConduitEntryWallCatalogItem {
   id: ConduitEntryWallType;
@@ -3678,6 +3756,7 @@ export interface GeometryBoardMountData {
   mount_stiffness_n_per_mm: number;
   is_polymer_mount?: boolean;
   mount_base_offset_mm: [number, number, number];
+  mount_yaw_deg?: number;
   board_offset_mm: [number, number, number];
   adxl_offset_mm: [number, number, number];
   umbilical_exit_offset_mm: [number, number, number];
@@ -3735,7 +3814,9 @@ export interface GeometryUmbilicalData {
   connection_style?: string;
   connection_label?: string;
   corouted_with_cpap?: boolean;
+  coroute_side_sign?: number;
   clip_points_mm?: [number, number, number][];
+  clip_fracs?: number[];
   suspension?: {
     active: boolean;
     kind: "badge_retractor" | "bungee_cord" | "flex_boom" | string;
@@ -3782,6 +3863,20 @@ export interface GeometryUmbilicalData {
 
 export interface GeometryCpapHoseData {
   active: boolean;
+  support?: CpapSupportType | string;
+  is_free?: boolean;
+  suspension?: {
+    active: boolean;
+    kind: "badge_retractor" | "bungee_cord" | "flex_boom" | string;
+    label: string;
+    frame_anchor_mm: [number, number, number];
+    hose_clip_mm: [number, number, number];
+    hose_clip_frac: number;
+    tension_n: number;
+    spring_stiffness_n_per_m: number;
+    cord_length_mm: number;
+    boom_points_mm?: [number, number, number][];
+  } | null;
   blower_id: string;
   blower_name?: string | null;
   collar_style?: string | null;

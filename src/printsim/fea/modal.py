@@ -416,12 +416,23 @@ def _awd_sync_damping_delta(assembly: AssemblyModel) -> float:
     return 0.0
 
 
-def _reflected_rotor_mass_kg(assembly: AssemblyModel) -> float:
+def _reflected_rotor_mass_kg(assembly: AssemblyModel, axis: str = "X") -> float:
     """Reflected stepper rotor inertia J_rot / r_p^2 projected onto one Cartesian axis (kg)."""
     spec = assembly.spec
-    r_p = max(float(spec.gantry.belt.pitch_radius_m), 1e-6)
-    m_rot_1 = max(float(spec.kinematics.xy_stepper.rotor_inertia_kg_m2), 0.0) / (r_p**2)
+    use_y = axis.upper() == "Y" and spec.architecture in ("box_cartesian", "cartesian_bedslinger")
+    belt_axis = spec.gantry.effective_y_belt if use_y else spec.gantry.effective_x_belt
+    stepper_axis = spec.kinematics.effective_y_stepper if use_y else spec.kinematics.effective_x_stepper
+    r_p = max(float(belt_axis.pitch_radius_m), 1e-6)
+    m_rot_1 = max(float(stepper_axis.rotor_inertia_kg_m2), 0.0) / (r_p**2)
     if spec.architecture == "corexy":
+        return (4.0 if spec.gantry.drive_mode == "awd" else 2.0) * m_rot_1
+    if spec.architecture == "box_cartesian":
+        if axis.upper() == "X":
+            if spec.gantry.x_drive_kind == "linear_motor":
+                return 0.0
+            return (2.0 if spec.gantry.drive_mode == "awd" else 1.0) * m_rot_1
+        if spec.gantry.y_drive_kind == "linear_motor":
+            return 0.0
         return (4.0 if spec.gantry.drive_mode == "awd" else 2.0) * m_rot_1
     if spec.architecture == "delta":
         from printsim.kinematics.solvers import _delta_center_j_norm
@@ -462,6 +473,7 @@ def _solve_coupled_drive_2dof(
             "u_motor_frac": (1.0 / km) / c_drv,
             "u_bracket_frac": (1.0 / kbkt) / c_drv,
             "mode2_car_part": 0.0,
+            "mode2_accel_share": 0.0,
         }
 
     # det([[km + k_bb - w^2*mr, -k_bb], [-k_bb, k_bb - w^2*mc]]) = 0
@@ -526,7 +538,7 @@ def _drive_axis_stiffness_n_per_m(
     mass_base = max(assembly.x_moving_mass_kg if axis == "X" else assembly.y_moving_mass_kg, 0.05)
     m_belt_eff = float(details.get("belt_moving_mass_kg", 0.0))
     mass = mass_base + m_belt_eff
-    m_rot = _reflected_rotor_mass_kg(assembly)
+    m_rot = _reflected_rotor_mass_kg(assembly, axis=axis)
     sol = _solve_coupled_drive_2dof(k_belt, k_motor_raw, k_bracket, mass, m_rot)
     # Expose rigid-belt rotor-adjusted motor stiffness for standalone motor_freq_hz readout
     k_motor_eff = k_motor_raw * (mass / max(mass + m_rot, 1e-6))
@@ -648,7 +660,7 @@ def _recommend_shaper(
 
         details = compute_drive_stiffness_details_n_per_m(assembly, axis)
         k_motor_raw = float(details["k_motor_axis_n_m"]) * _foc_motor_stiffness_multiplier(assembly)
-        m_rot = _reflected_rotor_mass_kg(assembly)
+        m_rot = _reflected_rotor_mass_kg(assembly, axis=axis)
         sol = _solve_coupled_drive_2dof(k_belt_eff, k_motor_raw, k_bracket_eff, m_eff, m_rot)
         c_drv = float(sol["c_drive_n_inv"])
 
@@ -819,15 +831,29 @@ def _recommend_shaper(
         zeta_base = zeta_frame
 
     delta_zeta_awd = _awd_sync_damping_delta(assembly) if assembly is not None else 0.0
+    delta_zeta_tmd = 0.0
+    if assembly is not None:
+        tmd_g = float(getattr(assembly.spec.toolhead, "tmd_mass_g", 0.0) or 0.0)
+        tmd_tgt = str(getattr(assembly.spec.toolhead, "tmd_target", "belt_mode"))
+        if tmd_g > 0.0 and tmd_tgt == "belt_mode":
+            from printsim.fea.kalico_features import tmd_den_hartog_delta_zeta
+
+            host_kg = (
+                float(assembly.x_moving_mass_kg)
+                if axis.upper() == "X"
+                else float(assembly.y_moving_mass_kg)
+            )
+            delta_zeta_tmd = tmd_den_hartog_delta_zeta(tmd_g, host_kg)
     delta_zeta_active = (
         IMU_ACTIVE_DAMPING_DELTA_ZETA
         if (is_foc and assembly is not None and assembly.spec.kinematics.toolhead_imu_active_damping)
         else 0.0
     )
-    # The shaper is fitted with the active-damping loop off; see the notes below.
-    zeta_fit = float(min(0.25, zeta_base + delta_zeta_awd))
+    # The shaper is fitted with the active-damping loop off; a passive bolt-on TMD is physically
+    # present during the sweep so it damps the measured belt peak directly.
+    zeta_fit = float(min(0.25, zeta_base + delta_zeta_awd + delta_zeta_tmd))
     zeta_eff = float(min(0.25, zeta_fit + delta_zeta_active))
-    shaper_damping = float(min(0.25, DEFAULT_SHAPER_DAMPING_RATIO + delta_zeta_awd))
+    shaper_damping = float(min(0.25, DEFAULT_SHAPER_DAMPING_RATIO + delta_zeta_awd + 0.5 * delta_zeta_tmd))
 
     # Every Kalico / FOC feature goes through the same calibration as a stock machine: the PSD an
     # accelerometer sweep would measure, normalised to its peak, and the shaper fit on it.

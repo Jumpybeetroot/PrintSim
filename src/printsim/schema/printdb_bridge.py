@@ -103,6 +103,8 @@ def hydrate_stepper_catalog(catalog: dict[str, dict[str, Any]]) -> None:
     mapping: dict[str, str] = {
         "excit3d_max": "components/motors/excit3d-max-ol",
         "isik_ouroboros": "components/motors/isik-tech-ouroboros-encstp",
+        "wd_drive_stp_42_47_60": "components/motors/wd-drive-stp-42-47-60",
+        "nanotec_sc4118l1804_eno05k": "components/motors/nanotec-sc4118l1804-eno05k",
         "ldo_2504ac": "components/motors/ldo-42sth48-2504ac",
         "ldo_2504ah": "components/motors/ldo-42sth48-2504ah",
         "ldo_2504ah_s45r": "components/motors/ldo-42sth48-2504ah-s45r",
@@ -123,6 +125,15 @@ def hydrate_stepper_catalog(catalog: dict[str, dict[str, Any]]) -> None:
         "ldo_40_1684ac": "components/motors/ldo-42sth40-1684ac",
         "ldo_57_2804mac": "components/motors/ldo-57sth41-2804mac",
         "stepperonline_23hs22_2804": "components/motors/stepperonline-23hs22-2804s",
+        "stepperonline_17hs08_1004s": "components/motors/stepperonline-17hs08-1004s",
+        "ldo_42sth25_1404mac": "components/motors/ldo-42sth25-1404mac",
+        "stepperonline_17hs13_1504s": "components/motors/stepperonline-17hs13-1504s",
+        "moons_ms14hs5p4150": "components/motors/moons-ms14hs5p4150",
+        "ldo_35sth52_1504ah": "components/motors/ldo-35sth52-1504ah",
+        "jmc_ihsv57_180w": "components/motors/jmc-ihsv57-30-18-36",
+        "delta_ecma_400w_ac_servo": "components/motors/delta-ecma-c20604rs",
+        "stepperonline_23hs30_2804s": "components/motors/stepperonline-23hs30-2804s",
+        "stepperonline_23hs45_4204s": "components/motors/stepperonline-23hs45-4204s",
     }
     for key, rid in mapping.items():
         if key not in catalog:

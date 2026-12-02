@@ -888,7 +888,11 @@ def _rail_size_key(rail_profile_id: str) -> str:
 
 
 def guideway_block_friction_n(
-    rail_profile_id: str, preload: str, block_type: str, load_n: float
+    rail_profile_id: str,
+    preload: str,
+    block_type: str,
+    load_n: float,
+    preload_fraction_override: float | None = None,
 ) -> tuple[float, bool]:
     """Coulomb friction of one carriage block, ``(force_n, cited)``.
 
@@ -908,7 +912,11 @@ def guideway_block_friction_n(
     if entry is None:
         return 0.0, False
     c_dyn = float(entry[6] if str(block_type).upper() == "H" else entry[4])
-    f_pre = float(rail_preload_fraction(cat_key, str(preload).upper()))
+    f_pre = (
+        float(preload_fraction_override)
+        if preload_fraction_override is not None
+        else float(rail_preload_fraction(cat_key, str(preload).upper()))
+    )
     cited = size in SEAL_RESISTANCE_MAX_N
     s_n = SEAL_RESISTANCE_MAX_N[size] if cited else float(entry[7])
     return s_n + GUIDEWAY_FRICTION_COEFFICIENT * (max(load_n, 0.0) + f_pre * c_dyn), cited
@@ -921,26 +929,37 @@ def axis_guideway_friction_n(assembly: Any, axis: str) -> tuple[float, dict[str,
     arch = spec.architecture
     g_acc = 9.80665
     axis = axis.upper()
+    pre_ov = spec.model_overrides.rail_preload.preload_fraction
     if arch == "delta":
         rail = spec.bed.z_rail_profile
         if rail == "none":
             return 0.0, {"blocks": 0, "rail": "none", "cited": False}
         from printsim.kinematics.solvers import _delta_center_j_norm
 
-        f_blk, cited = guideway_block_friction_n(rail, g.rail_preload, g.rail_block_type, 0.0)
+        z_pre = g.effective_z_rail_preload
+        f_blk, cited = guideway_block_friction_n(rail, z_pre, g.rail_block_type, 0.0, pre_ov)
         j = max(float(_delta_center_j_norm(spec)), 1.0)
-        return 3.0 * f_blk * j / 3.0, {"blocks": 3, "rail": rail, "cited": cited, "jacobian_norm": j}
+        return 3.0 * f_blk * j / 3.0, {
+            "blocks": 3,
+            "rail": rail,
+            "preload": z_pre,
+            "cited": cited,
+            "jacobian_norm": j,
+        }
     if axis == "X":
         rail, n_blk = g.x_rail_profile, (2 if g.effective_dual_x_rails else 1)
         load = assembly.toolhead_moving_mass_kg * g_acc / n_blk
+        axis_pre = g.effective_x_rail_preload
     else:
         rail, n_blk = g.y_rail_profile, 2
         load = assembly.y_moving_mass_kg * g_acc / n_blk
-    f_blk, cited = guideway_block_friction_n(rail, g.rail_preload, g.rail_block_type, load)
+        axis_pre = g.effective_y_rail_preload
+    f_blk, cited = guideway_block_friction_n(rail, axis_pre, g.rail_block_type, load, pre_ov)
     f_total = n_blk * f_blk
     info: dict[str, Any] = {
         "blocks": n_blk,
         "rail": rail,
+        "preload": axis_pre,
         "cited": cited,
         "per_block_n": round(f_blk, 4),
     }

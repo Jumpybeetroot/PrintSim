@@ -317,7 +317,7 @@ def _corexy_branch_details(
             "branches": (k_a, k_b),
         }
 
-    if spec.architecture == "cartesian_bedslinger":
+    if spec.architecture in ("cartesian_bedslinger", "box_cartesian"):
         det_y = compute_drive_stiffness_details_n_per_m(assembly, axis="Y", u_rel=u_rel, v_rel=v_rel)
         k_x = 1.0 / (1.0 / max(float(det_x["k_belt_subsystem_n_m"]), 1e-9) + 1.0 / max(k_bkt_total, 1e-9))
         k_y = 1.0 / (1.0 / max(float(det_y["k_belt_subsystem_n_m"]), 1e-9) + 1.0 / max(k_bkt_total, 1e-9))

@@ -571,7 +571,7 @@ def simulate_time_domain_metrology(
     rail_qual = resolve_rail_quality(spec)
     rail_info_x = hertzian_rail_carriage_stiffness(
         spec.gantry.x_rail_profile,
-        preload=spec.gantry.rail_preload,
+        preload=spec.gantry.effective_x_rail_preload,
         block_type=spec.gantry.rail_block_type,
         rail_quality=spec.gantry.rail_quality,
         preload_fraction_override=spec.model_overrides.rail_preload.preload_fraction,
@@ -580,7 +580,7 @@ def simulate_time_domain_metrology(
     )
     rail_info_y = hertzian_rail_carriage_stiffness(
         spec.gantry.y_rail_profile,
-        preload=spec.gantry.rail_preload,
+        preload=spec.gantry.effective_y_rail_preload,
         block_type=spec.gantry.rail_block_type,
         rail_quality=spec.gantry.rail_quality,
         preload_fraction_override=spec.model_overrides.rail_preload.preload_fraction,
@@ -588,7 +588,7 @@ def simulate_time_domain_metrology(
         drag_mult_override=rail_qual["drag_mult"],
     )
     n_x_blocks = 2.0 if (spec.gantry.dual_x_rails or spec.gantry.x_rail_mount == "dual_top_bottom") else 1.0
-    n_y_blocks = 2.0 if spec.architecture in ("corexy", "cartesian_bedslinger") else 1.0
+    n_y_blocks = 2.0 if spec.architecture in ("corexy", "box_cartesian", "cartesian_bedslinger") else 1.0
     f_coulomb_x = n_x_blocks * float(rail_info_x["rolling_friction_n"] + rail_info_x["seal_drag_n"])
     f_break_x = n_x_blocks * float(rail_info_x["breakaway_friction_n"])
     f_coulomb_y = n_y_blocks * float(rail_info_y["rolling_friction_n"] + rail_info_y["seal_drag_n"])

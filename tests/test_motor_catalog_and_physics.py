@@ -27,6 +27,8 @@ def test_all_catalog_motors_evaluate_cleanly_across_physics_and_bom() -> None:
     for required_id in (
         "excit3d_max",
         "isik_ouroboros",
+        "wd_drive_stp_42_47_60",
+        "nanotec_sc4118l1804_eno05k",
         "ldo_2504ac",
         "ldo_2504ah",
         "ldo_2804ah",
@@ -47,7 +49,10 @@ def test_all_catalog_motors_evaluate_cleanly_across_physics_and_bom() -> None:
 
     base = PrinterSpec.from_yaml(EXAMPLES_DIR / "voron_trident_300.yaml")
     for pid, entry in STEPPER_CATALOG.items():
-        stepper = StepperSpec(**{**entry, "supply_voltage_v": 48.0})
+        # 220 VAC AC servo has high K_t (~1.04 N*m/A) and hits back-EMF ceiling at 48 V DC (~204 mm/s);
+        # test it at the schema's 96 V max with a compatible speed target while keeping 48 V for DC steppers.
+        v_bus = 96.0 if pid == "delta_ecma_400w_ac_servo" else 48.0
+        stepper = StepperSpec(**{**entry, "supply_voltage_v": v_bus})
         assert stepper.preset_id == pid
         assert stepper.holding_torque_nm > 0.0
         assert stepper.rated_current_a > 0.0
@@ -57,11 +62,13 @@ def test_all_catalog_motors_evaluate_cleanly_across_physics_and_bom() -> None:
         assert stepper.rotor_inertia_kg_m2 > 0.0
         assert stepper.motor_mass_g > 0.0
         assert stepper.steps_per_rev in (200, 400)
-        assert stepper.nema_size in (14, 17, 23)
+        assert stepper.nema_size in (14, 17, 23, 24)
         assert stepper.insulation_class in ("B", "F", "H")
 
         spec = base.model_copy(deep=True)
         spec.kinematics.xy_stepper = stepper
+        if pid == "delta_ecma_400w_ac_servo":
+            spec.kinematics.max_velocity_mm_s = 300.0
         spec.kinematics.drive_type = "foc_servo" if stepper.has_encoder else "open_loop_stepper"
         rep = evaluate_printer(spec)
 
@@ -167,6 +174,48 @@ def test_isik_ouroboros_stepper_datasheet_and_foc_closed_loop_physics() -> None:
 
     assert k_foc.motor_max_accel_mm_s2 > k_ol.motor_max_accel_mm_s2 * 1.35
     assert k_foc.motor_max_velocity_mm_s > k_ol.motor_max_velocity_mm_s * 1.06
+    assert k_foc.motor_overcurrent_risk is False
+
+
+def test_wd_drive_stp_42_47_60_datasheet_and_foc_physics() -> None:
+    """Verify WD DRIVE STP-42-47-60 datasheet parity, Leadshine 42CM06 electrical match, and FOC boost."""
+    st = StepperSpec(**{**STEPPER_CATALOG["wd_drive_stp_42_47_60"], "supply_voltage_v": 48.0})
+    ls = StepperSpec(**{**STEPPER_CATALOG["leadshine_42cm06"], "supply_voltage_v": 48.0})
+
+    assert st.holding_torque_nm == pytest.approx(0.60)
+    assert st.rated_current_a == pytest.approx(2.5)
+    assert st.phase_resistance_ohm == pytest.approx(0.9)
+    assert st.inductance_mh == pytest.approx(1.6)
+    assert st.rotor_inertia_kg_m2 == pytest.approx(7.2e-6)
+    assert st.motor_mass_g == pytest.approx(350.0)
+    assert st.body_length_mm == pytest.approx(47.4)
+    assert st.steps_per_rev == 200
+    assert st.has_encoder is True
+
+    # Electromechanical stator/rotor matches Leadshine 42CM06 at identical current & voltage
+    assert stepper_available_torque_nm(st, 1000.0) == pytest.approx(
+        stepper_available_torque_nm(ls, 1000.0), rel=1e-6
+    )
+
+    # Lower copper loss than Isik Ouroboros (0.9 vs 1.2 ohm) at same RMS current
+    ouro = StepperSpec(**{**STEPPER_CATALOG["isik_ouroboros"], "supply_voltage_v": 48.0, "run_current_a": 2.0})
+    assert st.power_dissipation_w < ouro.power_dissipation_w
+
+    # Integrated FOC servo mode beats open-loop stepper in accel, velocity, and heat on a CoreXY rig
+    base = PrinterSpec.from_yaml(EXAMPLES_DIR / "voron_trident_300.yaml")
+    ol = base.model_copy(deep=True)
+    ol.kinematics.xy_stepper = st
+    ol.kinematics.drive_type = "open_loop_stepper"
+    k_ol = analyze_kinematics(build_assembly(ol))
+
+    foc = base.model_copy(deep=True)
+    foc.kinematics.xy_stepper = st
+    foc.kinematics.drive_type = "foc_servo"
+    k_foc = analyze_kinematics(build_assembly(foc))
+
+    assert k_foc.motor_max_accel_mm_s2 > k_ol.motor_max_accel_mm_s2 * 1.35
+    assert k_foc.motor_max_velocity_mm_s > k_ol.motor_max_velocity_mm_s * 1.06
+    assert k_foc.motor_heat_w_each < k_ol.motor_heat_w_each
     assert k_foc.motor_overcurrent_risk is False
 
 

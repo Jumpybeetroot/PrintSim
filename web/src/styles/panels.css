@@ -538,6 +538,61 @@
   line-height: 1.32;
 }
 
+.beta-req-line {
+  font-size: var(--fs-xs);
+  color: var(--text-dim);
+  line-height: 1.3;
+  margin-top: 2px;
+}
+
+.beta-req-line strong {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.beta-advanced-details {
+  border: 1px solid rgb(var(--border-rgb) / 0.85);
+  border-radius: var(--radius);
+  background: rgb(var(--inset-rgb) / 0.45);
+}
+
+.beta-advanced-details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-2);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.beta-advanced-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.beta-advanced-details > summary::after {
+  content: "▸";
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  transition: transform 0.14s;
+}
+
+.beta-advanced-details[open] > summary::after {
+  transform: rotate(90deg);
+}
+
+.beta-advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 8px 8px;
+  border-top: 1px solid rgb(var(--border-rgb) / 0.6);
+}
+
 .beta-subcard {
   display: flex;
   flex-direction: column;
@@ -2404,4 +2459,94 @@
   font-size: var(--fs-xs);
   color: var(--muted);
   line-height: 1.35;
+}
+
+/* Motor recommender inline trade-study table */
+.motor-rec-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.motor-rec-panel {
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev, var(--surface));
+  overflow: hidden;
+}
+
+.motor-rec-table-wrap {
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.motor-rec-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-xs);
+}
+
+.motor-rec-table th,
+.motor-rec-table td {
+  padding: 5px 6px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.motor-rec-table th {
+  font-weight: 600;
+  color: var(--text-muted);
+  position: sticky;
+  top: 0;
+  background: var(--bg-elev, var(--surface));
+}
+
+.motor-rec-table td.num,
+.motor-rec-table th.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.motor-rec-name {
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.motor-rec-meta {
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+.motor-rec-row-active {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.motor-rec-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 8px;
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+.motor-rec-checks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 10px;
+  margin-top: 6px;
+}
+
+.motor-rec-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  color: var(--text);
+  cursor: pointer;
 }

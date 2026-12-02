@@ -314,6 +314,19 @@ STUDIO_DEFAULT_PRESET_META: tuple[dict[str, Any], ...] = (
         ],
     },
     {
+        "id": "box_cartesian_renocart",
+        "short_name": "RenoCart Box Cartesian 350 AWD",
+        "base_kit": "generic",
+        "category": "generic_standin",
+        "category_label": "Generic Stand-Ins",
+        "summary": "350 mm · RenoCart-Gantry Stand-In · Independent X/Y Motors & Belts",
+        "highlights": [
+            "RenoCart-Gantry Inspired",
+            "4Y + 2X Independent Motors",
+            "Independent X / Y Belts",
+        ],
+    },
+    {
         "id": "hyper_corexy_carbon",
         "short_name": "Generic Carbon Truss CoreXY 300",
         "base_kit": "generic",

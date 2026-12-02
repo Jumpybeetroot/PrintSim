@@ -8,23 +8,50 @@
  *   1. Instant (<1 s): Catalog, hardware GLB assets, preset specs, pre-baked preset
  *      simulations & BOMs, and default Hex8 solid FEA are served directly from static
  *      files under `${BASE_URL}pages-data/` and `${BASE_URL}api/assets/hardware/`.
- *   2. Live In-Browser Engine: A background Pyodide Web Worker boots NumPy, SciPy,
- *      Pydantic, PyYAML, and PrintSim's Python solver so any parameter edit, custom YAML,
- *      ADXL calibration/fit, Pareto/AI optimization, Solid Hex8 FEA, SIMP topology opt,
- *      and STL/DXF/CSV export runs 100% live in the browser.
- *   3. Latency guards for the single-threaded engine: identical deterministic requests are
- *      answered from a bounded in-memory LRU (returning to an earlier design is instant), and
- *      an aborted `fetch` (AbortSignal) removes its request from the worker queue so
- *      superseded simulations from rapid edits never run.
+ *   2. 2-Worker Pyodide Engine:
+ *      - Worker #1 (interactive): fast routes (/api/simulate, /api/bom, /api/export/*, etc.)
+ *      - Worker #2 (heavy, lazy-booted): long-running routes (/api/verify/deep,
+ *        /api/verify/signoff, /api/optimize*, /api/belt-sim, /api/fea/topology-optimize*,
+ *        /api/calibration/adxl/fit). Aborting a heavy job terminates Worker #2 immediately
+ *        for instant cancellation without blocking interactive edits.
+ *   3. Persistent Caching: Deterministic responses are cached in a bounded in-memory LRU
+ *      mirrored to IndexedDB keyed by `pages-data/manifest.json` `build_hash`.
+ *   4. Connect to Local Engine: Optional 1-click toggle to route all `/api/*` requests to
+ *      a local `printsim serve` instance (`http://127.0.0.1:8000`), unlocking Tet10 FEA,
+ *      B-Rep STEP export, native speed, and MCP Studio bridge.
  */
+
+import {
+  cancelActiveLocalJob,
+  isTrackedHeavyApiPath,
+  runTrackedLocalFetch,
+} from "./localJobProgress";
 
 export const IS_STATIC_PAGES = import.meta.env.VITE_STATIC_PAGES === "true";
 
 export type PagesEngineState = "idle" | "booting" | "ready" | "error";
+export type PagesEngineMode = "wasm" | "local";
 
 export interface PagesEngineStatus {
   state: PagesEngineState;
   detail: string;
+  mode: PagesEngineMode;
+  localUrl: string | null;
+}
+
+export interface PagesJobProgress {
+  id: number;
+  path: string;
+  step: number;
+  total: number;
+  label: string;
+}
+
+export interface LocalConnectResult {
+  ok: boolean;
+  url: string;
+  version?: string;
+  error?: string;
 }
 
 interface WorkerEnvelope {
@@ -35,11 +62,40 @@ interface WorkerEnvelope {
   body_base64?: string;
 }
 
-let currentStatus: PagesEngineStatus = {
+const DEFAULT_LOCAL_URL = "http://127.0.0.1:8000";
+const LS_LOCAL_URL_KEY = "printsim:localBackendUrl";
+const LS_LOCAL_ENABLED_KEY = "printsim:useLocalBackend";
+const IDB_NAME = "printsim-pages-cache-v1";
+const IDB_STORE = "responses";
+const IDB_MAX_ENTRIES = 48;
+const IDB_MAX_PAYLOAD_CHARS = 8_000_000;
+
+let wasmWorkerStatus: { state: PagesEngineState; detail: string } = {
   state: IS_STATIC_PAGES ? "booting" : "idle",
   detail: IS_STATIC_PAGES ? "Pre-baked presets instant · booting Python WASM…" : "",
 };
+
+let engineMode: PagesEngineMode = "wasm";
+let activeLocalUrl: string | null = null;
+
+let currentStatus: PagesEngineStatus = {
+  state: wasmWorkerStatus.state,
+  detail: wasmWorkerStatus.detail,
+  mode: "wasm",
+  localUrl: null,
+};
+
+let currentProgress: PagesJobProgress | null = null;
+
 const statusListeners = new Set<(s: PagesEngineStatus) => void>();
+const progressListeners = new Set<(p: PagesJobProgress | null) => void>();
+
+// Hook set by installPagesApiBridge() so exported helpers can interact with live bridge state.
+let bridgeActions: {
+  origFetch: typeof window.fetch;
+  clearMemoryCache: () => void;
+  cancelActiveHeavy: () => void;
+} | null = null;
 
 export function getPagesEngineStatus(): PagesEngineStatus {
   return currentStatus;
@@ -55,9 +111,145 @@ export function subscribePagesEngineStatus(
   };
 }
 
-function setStatus(next: PagesEngineStatus): void {
-  currentStatus = next;
-  statusListeners.forEach((fn) => fn(next));
+export function getPagesProgress(): PagesJobProgress | null {
+  return currentProgress;
+}
+
+export function subscribePagesProgress(
+  listener: (progress: PagesJobProgress | null) => void
+): () => void {
+  progressListeners.add(listener);
+  listener(currentProgress);
+  return () => {
+    progressListeners.delete(listener);
+  };
+}
+
+export function getEngineMode(): PagesEngineMode {
+  return engineMode;
+}
+
+export function getLocalBackendUrl(): string {
+  try {
+    return localStorage.getItem(LS_LOCAL_URL_KEY) || DEFAULT_LOCAL_URL;
+  } catch {
+    return DEFAULT_LOCAL_URL;
+  }
+}
+
+export function cancelActiveHeavyJob(): void {
+  if (engineMode === "local") {
+    cancelActiveLocalJob();
+    return;
+  }
+  bridgeActions?.cancelActiveHeavy();
+}
+
+function emitStatus(): void {
+  if (engineMode === "local" && activeLocalUrl) {
+    currentStatus = {
+      state: "ready",
+      detail: `Connected to local PrintSim engine (${activeLocalUrl})`,
+      mode: "local",
+      localUrl: activeLocalUrl,
+    };
+  } else {
+    currentStatus = {
+      state: wasmWorkerStatus.state,
+      detail: wasmWorkerStatus.detail,
+      mode: "wasm",
+      localUrl: null,
+    };
+  }
+  statusListeners.forEach((fn) => fn(currentStatus));
+}
+
+function setWasmStatus(state: PagesEngineState, detail: string): void {
+  wasmWorkerStatus = { state, detail };
+  emitStatus();
+}
+
+function setProgress(next: PagesJobProgress | null): void {
+  currentProgress = next;
+  progressListeners.forEach((fn) => fn(next));
+}
+
+function normalizeLocalUrl(raw?: string): string {
+  const trimmed = (raw ?? getLocalBackendUrl()).trim().replace(/\/+$/, "");
+  if (!trimmed) return DEFAULT_LOCAL_URL;
+  if (!/^https?:\/\//i.test(trimmed)) {
+    return `http://${trimmed}`;
+  }
+  return trimmed;
+}
+
+export async function connectLocalEngine(rawUrl?: string): Promise<LocalConnectResult> {
+  const url = normalizeLocalUrl(rawUrl);
+  const fetchFn = bridgeActions?.origFetch ?? window.fetch.bind(window);
+  const ctl = new AbortController();
+  const timer = window.setTimeout(() => ctl.abort(), 4000);
+  try {
+    const res = await fetchFn(`${url}/api/health`, {
+      method: "GET",
+      signal: ctl.signal,
+    });
+    if (!res.ok) {
+      return { ok: false, url, error: `Server responded HTTP ${res.status}` };
+    }
+    const data = await res.json().catch(() => ({}));
+    engineMode = "local";
+    activeLocalUrl = url;
+    try {
+      localStorage.setItem(LS_LOCAL_URL_KEY, url);
+      localStorage.setItem(LS_LOCAL_ENABLED_KEY, "true");
+    } catch {
+      // ignore storage errors
+    }
+    emitStatus();
+    return {
+      ok: true,
+      url,
+      version: typeof data?.version === "string" ? data.version : undefined,
+    };
+  } catch (err) {
+    const msg =
+      err instanceof DOMException && err.name === "AbortError"
+        ? "Timed out connecting to local engine"
+        : err instanceof Error
+        ? err.message
+        : "Could not reach local engine";
+    return { ok: false, url, error: msg };
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+export function disconnectLocalEngine(): void {
+  engineMode = "wasm";
+  activeLocalUrl = null;
+  try {
+    localStorage.setItem(LS_LOCAL_ENABLED_KEY, "false");
+  } catch {
+    // ignore storage errors
+  }
+  emitStatus();
+}
+
+export async function clearPagesCache(): Promise<void> {
+  bridgeActions?.clearMemoryCache();
+  await idbClearAll();
+  if (typeof caches !== "undefined") {
+    try {
+      const names = await caches.keys();
+      await Promise.all(
+        names
+          .filter((n) => n.startsWith("printsim-"))
+          .map((n) => caches.delete(n))
+      );
+    } catch {
+      // ignore Cache Storage errors
+    }
+  }
 }
 
 function baseUrlPrefix(): string {
@@ -100,12 +292,50 @@ function jsonResponse(data: unknown, status = 200): Response {
  */
 const CACHEABLE_POST_PATHS = new Set<string>([
   "/api/simulate",
+  "/api/conduits",
   "/api/bom",
+  "/api/recommend/motors",
   "/api/verify/deep",
   "/api/verify/signoff",
   "/api/fea/solid-part",
   "/api/superelement/bracket",
+  "/api/belt-sim",
 ]);
+
+/** Long-running endpoints routed to Worker #2 (heavy) so interactive edits stay responsive. */
+const HEAVY_POST_PATHS = new Set<string>([
+  "/api/verify/deep",
+  "/api/verify/signoff",
+  "/api/optimize",
+  "/api/optimize/pareto",
+  "/api/fea/topology-optimize",
+  "/api/fea/topology-optimize/stl",
+  "/api/calibration/adxl/fit",
+  "/api/belt-sim",
+]);
+
+function defaultJobLabel(cleanPath: string): string {
+  switch (cleanPath) {
+    case "/api/belt-sim":
+      return "Running belt drive simulation…";
+    case "/api/verify/deep":
+      return "Running deep mesh verification…";
+    case "/api/verify/signoff":
+      return "Running sign-off verification…";
+    case "/api/optimize":
+      return "Optimizing printer design…";
+    case "/api/optimize/pareto":
+      return "Computing Pareto front…";
+    case "/api/fea/topology-optimize":
+    case "/api/fea/topology-optimize/stl":
+      return "Running SIMP topology optimization…";
+    case "/api/calibration/adxl/fit":
+      return "Fitting model to ADXL data…";
+    default:
+      return "Running browser computation…";
+  }
+}
+
 const RESPONSE_CACHE_MAX_ENTRIES = 24;
 /** UTF-16 code units; ~2 bytes each worst case, so the cache stays under roughly 48 MB. */
 const RESPONSE_CACHE_MAX_CHARS = 24_000_000;
@@ -150,6 +380,153 @@ class ResponseLru {
       this.entries.delete(oldestKey);
     }
   }
+
+  clear(): void {
+    this.entries.clear();
+    this.totalChars = 0;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Persistent IndexedDB mirror (keyed by buildHash)
+// ---------------------------------------------------------------------------
+
+interface IdbCacheRecord {
+  key: string;
+  buildHash: string;
+  ts: number;
+  envelope: WorkerEnvelope;
+}
+
+let idbPromise: Promise<IDBDatabase | null> | null = null;
+
+function openCacheDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === "undefined") return Promise.resolve(null);
+  if (idbPromise) return idbPromise;
+  idbPromise = new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) {
+          const store = db.createObjectStore(IDB_STORE, { keyPath: "key" });
+          store.createIndex("by_ts", "ts");
+          store.createIndex("by_hash", "buildHash");
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+  return idbPromise;
+}
+
+/** Fast deterministic FNV-1a 64-bit pair hash for compact IndexedDB keys. */
+function hashCacheKey(buildHash: string, rawKey: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < rawKey.length; i += 1) {
+    const c = rawKey.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
+  }
+  return `${buildHash}:${rawKey.length}:${(h1 >>> 0).toString(36)}_${(h2 >>> 0).toString(36)}`;
+}
+
+async function idbGet(buildHash: string, rawKey: string): Promise<WorkerEnvelope | null> {
+  if (!buildHash) return null;
+  const db = await openCacheDb();
+  if (!db) return null;
+  const key = hashCacheKey(buildHash, rawKey);
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, "readonly");
+      const req = tx.objectStore(IDB_STORE).get(key);
+      req.onsuccess = () => {
+        const rec = req.result as IdbCacheRecord | undefined;
+        if (rec && rec.buildHash === buildHash && rec.envelope) {
+          resolve(rec.envelope);
+        } else {
+          resolve(null);
+        }
+      };
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function idbSet(buildHash: string, rawKey: string, envelope: WorkerEnvelope): Promise<void> {
+  if (!buildHash) return;
+  if ((envelope.body_text?.length ?? 0) > IDB_MAX_PAYLOAD_CHARS) return;
+  const db = await openCacheDb();
+  if (!db) return;
+  const key = hashCacheKey(buildHash, rawKey);
+  try {
+    const tx = db.transaction(IDB_STORE, "readwrite");
+    const store = tx.objectStore(IDB_STORE);
+    const rec: IdbCacheRecord = { key, buildHash, ts: Date.now(), envelope };
+    store.put(rec);
+    // Bound entry count lazily
+    const countReq = store.count();
+    countReq.onsuccess = () => {
+      const overflow = countReq.result - IDB_MAX_ENTRIES;
+      if (overflow <= 0) return;
+      const idx = store.index("by_ts");
+      let deleted = 0;
+      const curReq = idx.openCursor();
+      curReq.onsuccess = () => {
+        const cursor = curReq.result;
+        if (cursor && deleted < overflow) {
+          cursor.delete();
+          deleted += 1;
+          cursor.continue();
+        }
+      };
+    };
+  } catch {
+    // ignore quota / transaction errors
+  }
+}
+
+async function idbPruneStaleHash(currentHash: string): Promise<void> {
+  if (!currentHash) return;
+  const db = await openCacheDb();
+  if (!db) return;
+  try {
+    const tx = db.transaction(IDB_STORE, "readwrite");
+    const store = tx.objectStore(IDB_STORE);
+    const curReq = store.openCursor();
+    curReq.onsuccess = () => {
+      const cursor = curReq.result;
+      if (!cursor) return;
+      const rec = cursor.value as IdbCacheRecord;
+      if (rec.buildHash !== currentHash) {
+        cursor.delete();
+      }
+      cursor.continue();
+    };
+  } catch {
+    // ignore
+  }
+}
+
+async function idbClearAll(): Promise<void> {
+  const db = await openCacheDb();
+  if (!db) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, "readwrite");
+      tx.objectStore(IDB_STORE).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
 }
 
 function abortError(): DOMException {
@@ -167,38 +544,63 @@ export function installPagesApiBridge(): void {
   const origFetch = window.fetch.bind(window);
   const base = baseUrlPrefix();
   const pagesDataUrl = (rel: string) => `${base}pages-data/${rel}`;
+  const pagesDataAbsBase = new URL(pagesDataUrl(""), window.location.href).href;
+  const wasmZipAbsUrl = new URL(pagesDataUrl("printsim_wasm.zip"), window.location.href).href;
 
   // Canonical spec string -> presetId cache so untouched presets serve in <50ms
   const presetSpecToId = new Map<string, string>();
   const presetYamlToId = new Map<string, string>();
 
-  // Spawn background Pyodide Web Worker immediately
-  let worker: Worker | null = null;
+  let currentBuildHash = "";
   let nextReqId = 1;
-  const pending = new Map<
-    number,
-    { resolve: (env: WorkerEnvelope) => void; reject: (err: Error) => void }
-  >();
+
+  // Worker #1 (interactive) & Worker #2 (heavy)
+  let interactiveWorker: Worker | null = null;
+  let heavyWorker: Worker | null = null;
+
+  interface PendingEntry {
+    path: string;
+    cacheKey: string | null;
+    resolve: (env: WorkerEnvelope) => void;
+    reject: (err: Error) => void;
+    cleanupAbort: () => void;
+    method: string;
+    bodyJson: string | null;
+  }
+
+  const pendingInteractive = new Map<number, PendingEntry>();
+  const pendingHeavy = new Map<number, PendingEntry>();
+  let activeHeavyId: number | null = null;
+
   const responseCache = new ResponseLru();
-  // Aborted requests that were already executing still finish in the worker; remember their
-  // cache key so the finished result is kept for an instant return to that design.
+  // Aborted interactive requests that were already executing still finish in Worker #1;
+  // remember their cache key so the finished result is kept for an instant return.
   const abandonedCacheKeys = new Map<number, string>();
 
-  const ensureWorker = (): Worker => {
-    if (worker) return worker;
-    worker = new Worker(new URL("../workers/pyodideWorker.ts", import.meta.url), {
+  const storeCache = (cacheKey: string, env: WorkerEnvelope) => {
+    responseCache.set(cacheKey, env);
+    if (currentBuildHash) {
+      void idbSet(currentBuildHash, cacheKey, env);
+    }
+  };
+
+  const spawnInteractiveWorker = (): Worker => {
+    if (interactiveWorker) return interactiveWorker;
+    const w = new Worker(new URL("../workers/pyodideWorker.ts", import.meta.url), {
       type: "module",
     });
-    worker.onmessage = (event: MessageEvent<any>) => {
+    interactiveWorker = w;
+    w.onmessage = (event: MessageEvent<any>) => {
       const msg = event.data;
       if (msg?.type === "status") {
-        setStatus({ state: msg.state, detail: msg.detail || "" });
+        setWasmStatus(msg.state, msg.detail || "");
         return;
       }
       if (msg?.type === "response") {
-        const entry = pending.get(msg.id);
+        const entry = pendingInteractive.get(msg.id);
         if (entry) {
-          pending.delete(msg.id);
+          pendingInteractive.delete(msg.id);
+          entry.cleanupAbort();
           entry.resolve(msg.envelope);
           return;
         }
@@ -207,39 +609,193 @@ export function installPagesApiBridge(): void {
           abandonedCacheKeys.delete(msg.id);
           const env = msg.envelope as WorkerEnvelope;
           if (env?.status === 200 && env.body_text !== undefined) {
-            responseCache.set(abandonedKey, env);
+            storeCache(abandonedKey, env);
           }
         }
         return;
       }
       if (msg?.type === "cancelled") {
-        // The worker dropped the request before it started: nothing will ever arrive for it.
         abandonedCacheKeys.delete(msg.id);
       }
     };
-    worker.onerror = (ev) => {
-      const detail = ev.message || "Pyodide worker crashed";
-      setStatus({ state: "error", detail });
-      pending.forEach((p) => p.reject(new Error(detail)));
-      pending.clear();
+    w.onerror = (ev) => {
+      const detail = ev.message || "Pyodide interactive worker crashed";
+      setWasmStatus("error", detail);
+      pendingInteractive.forEach((p) => {
+        p.cleanupAbort();
+        p.reject(new Error(detail));
+      });
+      pendingInteractive.clear();
       abandonedCacheKeys.clear();
+      interactiveWorker = null;
     };
-    const wasmZipAbsUrl = new URL(pagesDataUrl("printsim_wasm.zip"), window.location.href).href;
-    worker.postMessage({ type: "init", wasmZipUrl: wasmZipAbsUrl });
-    return worker;
+    w.postMessage({
+      type: "init",
+      wasmZipUrl: wasmZipAbsUrl,
+      pagesDataBaseUrl: pagesDataAbsBase,
+      buildHash: currentBuildHash,
+      role: "interactive",
+    });
+    return w;
   };
 
-  // Start booting Pyodide right away in background
-  ensureWorker();
+  const spawnHeavyWorker = (): Worker => {
+    if (heavyWorker) return heavyWorker;
+    const w = new Worker(new URL("../workers/pyodideWorker.ts", import.meta.url), {
+      type: "module",
+    });
+    heavyWorker = w;
+    w.onmessage = (event: MessageEvent<any>) => {
+      const msg = event.data;
+      if (msg?.type === "progress") {
+        const entry = pendingHeavy.get(msg.id);
+        if (entry) {
+          activeHeavyId = msg.id;
+          setProgress({
+            id: msg.id,
+            path: entry.path,
+            step: Number(msg.step) || 0,
+            total: Math.max(1, Number(msg.total) || 100),
+            label: String(msg.label || defaultJobLabel(entry.path)),
+          });
+        }
+        return;
+      }
+      if (msg?.type === "response") {
+        const entry = pendingHeavy.get(msg.id);
+        if (entry) {
+          pendingHeavy.delete(msg.id);
+          entry.cleanupAbort();
+          if (activeHeavyId === msg.id) {
+            activeHeavyId = null;
+            setProgress(null);
+          }
+          entry.resolve(msg.envelope);
+        }
+        return;
+      }
+      if (msg?.type === "cancelled") {
+        if (activeHeavyId === msg.id) {
+          activeHeavyId = null;
+          setProgress(null);
+        }
+      }
+    };
+    w.onerror = (ev) => {
+      const detail = ev.message || "Pyodide heavy worker crashed";
+      pendingHeavy.forEach((p) => {
+        p.cleanupAbort();
+        p.reject(new Error(detail));
+      });
+      pendingHeavy.clear();
+      activeHeavyId = null;
+      setProgress(null);
+      heavyWorker = null;
+    };
+    w.postMessage({
+      type: "init",
+      wasmZipUrl: wasmZipAbsUrl,
+      pagesDataBaseUrl: pagesDataAbsBase,
+      buildHash: currentBuildHash,
+      role: "heavy",
+    });
+    return w;
+  };
 
-  const callWorker = (
+  const terminateAndRespawnHeavy = (abortedId: number): void => {
+    const aborted = pendingHeavy.get(abortedId);
+    if (!aborted) return;
+    pendingHeavy.delete(abortedId);
+    aborted.cleanupAbort();
+
+    // Terminate Worker #2 immediately so synchronous Python execution stops instantly!
+    if (heavyWorker) {
+      heavyWorker.terminate();
+      heavyWorker = null;
+    }
+    if (activeHeavyId === abortedId) {
+      activeHeavyId = null;
+    }
+    setProgress(null);
+    aborted.reject(abortError());
+
+    // If other heavy jobs were queued behind the cancelled one, respawn Worker #2 and replay them.
+    if (pendingHeavy.size > 0) {
+      const fresh = spawnHeavyWorker();
+      pendingHeavy.forEach((entry, reqId) => {
+        fresh.postMessage({
+          type: "request",
+          id: reqId,
+          method: entry.method,
+          path: entry.path,
+          bodyJson: entry.bodyJson,
+        });
+      });
+    }
+  };
+
+  const cancelActiveHeavy = (): void => {
+    if (activeHeavyId !== null && pendingHeavy.has(activeHeavyId)) {
+      terminateAndRespawnHeavy(activeHeavyId);
+      return;
+    }
+    const firstId = pendingHeavy.keys().next().value as number | undefined;
+    if (firstId !== undefined) {
+      terminateAndRespawnHeavy(firstId);
+    }
+  };
+
+  bridgeActions = {
+    origFetch,
+    clearMemoryCache: () => responseCache.clear(),
+    cancelActiveHeavy,
+  };
+
+  // Load manifest.json first (with a short timeout) so we have build_hash for Cache Storage & IDB,
+  // then boot Worker #1 immediately.
+  const manifestPromise = (async () => {
+    const ctl = new AbortController();
+    const timer = window.setTimeout(() => ctl.abort(), 1500);
+    try {
+      const res = await origFetch(pagesDataUrl("manifest.json"), {
+        cache: "no-cache",
+        signal: ctl.signal,
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (typeof data?.build_hash === "string") {
+          currentBuildHash = data.build_hash;
+          void idbPruneStaleHash(currentBuildHash);
+        }
+      }
+    } catch {
+      // ignore offline/timeout; proceed without build_hash
+    } finally {
+      window.clearTimeout(timer);
+    }
+  })();
+
+  void manifestPromise.then(() => {
+    spawnInteractiveWorker();
+  });
+
+  // Restore saved local-engine preference if user had connected previously.
+  try {
+    if (localStorage.getItem(LS_LOCAL_ENABLED_KEY) === "true") {
+      void connectLocalEngine(getLocalBackendUrl());
+    }
+  } catch {
+    // ignore storage errors
+  }
+
+  const callWorker = async (
     method: string,
     path: string,
     bodyJson: string | null,
     signal?: AbortSignal | null
   ): Promise<Response> => {
     if (signal?.aborted) {
-      return Promise.reject(abortError());
+      throw abortError();
     }
 
     const cleanPath = path.split("?", 1)[0].replace(/\/+$/, "");
@@ -247,34 +803,88 @@ export function installPagesApiBridge(): void {
       method === "POST" && bodyJson !== null && CACHEABLE_POST_PATHS.has(cleanPath)
         ? `${method} ${cleanPath}\n${bodyJson}`
         : null;
+
     if (cacheKey) {
-      const hit = responseCache.get(cacheKey);
-      if (hit) return Promise.resolve(envelopeToResponse(hit));
+      const memHit = responseCache.get(cacheKey);
+      if (memHit) return envelopeToResponse(memHit);
+      await manifestPromise;
+      const idbHit = await idbGet(currentBuildHash, cacheKey);
+      if (idbHit) {
+        responseCache.set(cacheKey, idbHit);
+        return envelopeToResponse(idbHit);
+      }
+      if (signal?.aborted) {
+        throw abortError();
+      }
+    } else {
+      await manifestPromise;
     }
 
-    const w = ensureWorker();
+    const isHeavy = method === "POST" && HEAVY_POST_PATHS.has(cleanPath);
     const id = nextReqId++;
+
+    if (isHeavy) {
+      const w = spawnHeavyWorker();
+      return new Promise<Response>((resolve, reject) => {
+        const onAbort = () => {
+          terminateAndRespawnHeavy(id);
+        };
+        const cleanupAbort = () => {
+          signal?.removeEventListener("abort", onAbort);
+        };
+        pendingHeavy.set(id, {
+          path: cleanPath,
+          cacheKey,
+          method,
+          bodyJson,
+          cleanupAbort,
+          resolve: (env) => {
+            if (cacheKey && env.status === 200 && env.body_text !== undefined) {
+              storeCache(cacheKey, env);
+            }
+            resolve(envelopeToResponse(env));
+          },
+          reject,
+        });
+        signal?.addEventListener("abort", onAbort, { once: true });
+        if (activeHeavyId === null) {
+          activeHeavyId = id;
+          setProgress({
+            id,
+            path: cleanPath,
+            step: 0,
+            total: 100,
+            label: defaultJobLabel(cleanPath),
+          });
+        }
+        w.postMessage({ type: "request", id, method, path, bodyJson });
+      });
+    }
+
+    const w = spawnInteractiveWorker();
     return new Promise<Response>((resolve, reject) => {
       const onAbort = () => {
-        // Drop the request if it is still queued behind another solve; a request that is
-        // already executing cannot be interrupted, so its late response is simply ignored.
-        if (!pending.delete(id)) return;
+        if (!pendingInteractive.delete(id)) return;
         if (cacheKey) abandonedCacheKeys.set(id, cacheKey);
         w.postMessage({ type: "cancel", id });
         reject(abortError());
       };
-      pending.set(id, {
+      const cleanupAbort = () => {
+        signal?.removeEventListener("abort", onAbort);
+      };
+      pendingInteractive.set(id, {
+        path: cleanPath,
+        cacheKey,
+        method,
+        bodyJson,
+        cleanupAbort,
         resolve: (env) => {
-          signal?.removeEventListener("abort", onAbort);
           if (cacheKey && env.status === 200 && env.body_text !== undefined) {
-            responseCache.set(cacheKey, env);
+            storeCache(cacheKey, env);
           }
           resolve(envelopeToResponse(env));
         },
-        reject: (err) => {
-          signal?.removeEventListener("abort", onAbort);
-          reject(err);
-        },
+        reject,
       });
       signal?.addEventListener("abort", onAbort, { once: true });
       w.postMessage({ type: "request", id, method, path, bodyJson });
@@ -336,6 +946,42 @@ export function installPagesApiBridge(): void {
     const apiPath = extractPathname(input);
     if (!apiPath) {
       return origFetch(input, init);
+    }
+
+    // 0. If connected to a local native PrintSim server, route all /api/* requests directly.
+    if (engineMode === "local" && activeLocalUrl) {
+      const targetUrl = `${activeLocalUrl}${apiPath}`;
+      const cleanPathLocal = apiPath.split("?", 1)[0].replace(/\/+$/, "");
+      const methodLocal = (
+        init?.method ||
+        (input instanceof Request ? input.method : "GET")
+      ).toUpperCase();
+      if (methodLocal === "POST" && isTrackedHeavyApiPath(cleanPathLocal)) {
+        let effectiveInit = init;
+        if (input instanceof Request && !init?.body) {
+          const bodyText = await input.clone().text();
+          effectiveInit = {
+            method: methodLocal,
+            headers: input.headers,
+            body: bodyText,
+            signal: init?.signal ?? input.signal,
+            ...init,
+          };
+        }
+        return runTrackedLocalFetch(
+          origFetch,
+          targetUrl,
+          cleanPathLocal,
+          effectiveInit,
+          activeLocalUrl,
+          setProgress
+        );
+      }
+      if (input instanceof Request) {
+        const forwarded = new Request(targetUrl, input);
+        return origFetch(forwarded, init);
+      }
+      return origFetch(targetUrl, init);
     }
 
     const cleanPath = apiPath.split("?", 1)[0].replace(/\/+$/, "");
@@ -453,7 +1099,7 @@ export function installPagesApiBridge(): void {
       }
     }
 
-    // 6. All live edits, optimizations, ADXL fits, FEA, and exports -> Pyodide Web Worker
+    // 6. All live edits, optimizations, ADXL fits, FEA, belt-sim, and exports -> 2-Worker Pool
     const signal = init?.signal ?? (input instanceof Request ? input.signal : null);
     return callWorker(method, apiPath, bodyText, signal);
   };

@@ -219,3 +219,41 @@ def test_part_fields_false_skips_only_the_part_fields():
         return json.dumps(body, sort_keys=True, default=str)
 
     assert as_json(fast) == as_json(full)
+
+
+def test_local_api_job_progress_and_cancel() -> None:
+    """Heavy local FastAPI routes report progress via X-PrintSim-Job-Id and stop cleanly on cancel."""
+    from fastapi.testclient import TestClient
+    from printsim.api.server import create_app
+
+    client = TestClient(create_app())
+    spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "voron_trident_300.yaml").model_dump(mode="json")
+
+    # 1. Tracked run populates progress and marks done on completion
+    job_ok = "test-job-progress-ok"
+    r_opt = client.post(
+        "/api/optimize",
+        headers={"X-PrintSim-Job-Id": job_ok},
+        json={"spec": spec, "iterations": 3, "objective": "balanced", "seed": 7},
+    )
+    assert r_opt.status_code == 200
+    r_prog = client.get(f"/api/jobs/{job_ok}/progress")
+    assert r_prog.status_code == 200
+    prog = r_prog.json()
+    assert prog["found"] is True
+    assert prog["done"] is True
+    assert prog["cancelled"] is False
+    assert prog["step"] >= 1
+
+    # 2. Pre-cancelled job exits immediately with 499 on the first progress callback tick
+    job_cancel = "test-job-progress-cancel"
+    r_cancel = client.post(f"/api/jobs/{job_cancel}/cancel")
+    assert r_cancel.status_code == 200
+    assert r_cancel.json()["cancelled"] is True
+    r_aborted = client.post(
+        "/api/optimize",
+        headers={"X-PrintSim-Job-Id": job_cancel},
+        json={"spec": spec, "iterations": 10, "objective": "balanced", "seed": 7},
+    )
+    assert r_aborted.status_code == 499
+

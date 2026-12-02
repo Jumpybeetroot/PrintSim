@@ -1093,6 +1093,73 @@ def test_rail_quality_and_preload_stiffness_drag_and_catalog() -> None:
         assert p_carriage_ks[idx + 1] > p_carriage_ks[idx]
 
 
+def test_per_axis_rail_preload_stiffness_and_kinematics_friction() -> None:
+    """Per-axis rail preloads (X/Y/Z) override rail_preload independently and drive kinematics friction."""
+    from printsim.fea.modal_damping import axis_guideway_friction_n
+    from printsim.kinematics.solvers import analyze_kinematics
+
+    base = PrinterSpec.from_yaml(EXAMPLES_DIR / "corexy_voron_style.yaml")
+    base.gantry.rail_preload = "Z0"
+    base.gantry.x_rail_preload = None
+    base.gantry.y_rail_preload = None
+    base.gantry.z_rail_preload = None
+
+    asm_base = build_assembly(base)
+    kin_base = analyze_kinematics(asm_base)
+    fx_base, ix_base = axis_guideway_friction_n(asm_base, "X")
+    fy_base, iy_base = axis_guideway_friction_n(asm_base, "Y")
+    assert ix_base["preload"] == "Z0"
+    assert iy_base["preload"] == "Z0"
+    assert kin_base.rail_friction_x_n == pytest.approx(fx_base, rel=1e-6)
+    assert kin_base.rail_friction_y_n == pytest.approx(fy_base, rel=1e-6)
+
+    # Raise ONLY X rail preload to ZB: X stiffness & X friction rise, Y stays identical
+    x_heavy = base.model_copy(deep=True)
+    x_heavy.gantry.x_rail_preload = "ZB"
+    asm_xh = build_assembly(x_heavy)
+    kin_xh = analyze_kinematics(asm_xh)
+    lr_xh = asm_xh.to_geometry_dict()["linear_rails"]
+    assert lr_xh["x_rail_preload"] == "ZB"
+    assert lr_xh["y_rail_preload"] == "Z0"
+    assert lr_xh["z_rail_preload"] == "Z0"
+    assert (
+        asm_xh.toolhead_stage_stiffnesses_n_per_mm["rail_carriage_n_per_mm"]
+        > asm_base.toolhead_stage_stiffnesses_n_per_mm["rail_carriage_n_per_mm"]
+    )
+    assert kin_xh.rail_friction_x_n > kin_base.rail_friction_x_n
+    assert kin_xh.rail_friction_y_n == pytest.approx(kin_base.rail_friction_y_n, rel=1e-9)
+    assert kin_xh.required_torque_x_nm > kin_base.required_torque_x_nm
+    assert kin_xh.required_torque_y_nm == pytest.approx(kin_base.required_torque_y_nm, rel=1e-9)
+    assert kin_xh.motor_max_accel_x_mm_s2 < kin_base.motor_max_accel_x_mm_s2
+    assert kin_xh.motor_max_accel_y_mm_s2 == pytest.approx(kin_base.motor_max_accel_y_mm_s2, rel=1e-9)
+
+    # Raise ONLY Y rail preload to ZB: Y friction & Y torque rise, X stays identical
+    y_heavy = base.model_copy(deep=True)
+    y_heavy.gantry.y_rail_preload = "ZB"
+    asm_yh = build_assembly(y_heavy)
+    kin_yh = analyze_kinematics(asm_yh)
+    assert (
+        asm_yh.toolhead_stage_stiffnesses_n_per_mm["rail_carriage_n_per_mm"]
+        == pytest.approx(asm_base.toolhead_stage_stiffnesses_n_per_mm["rail_carriage_n_per_mm"], rel=1e-12)
+    )
+    assert kin_yh.rail_friction_y_n > kin_base.rail_friction_y_n
+    assert kin_yh.rail_friction_x_n == pytest.approx(kin_base.rail_friction_x_n, rel=1e-9)
+    assert kin_yh.required_torque_y_nm > kin_base.required_torque_y_nm
+    assert kin_yh.required_torque_x_nm == pytest.approx(kin_base.required_torque_x_nm, rel=1e-9)
+    assert kin_yh.motor_max_accel_y_mm_s2 < kin_base.motor_max_accel_y_mm_s2
+    assert kin_yh.motor_max_accel_x_mm_s2 == pytest.approx(kin_base.motor_max_accel_x_mm_s2, rel=1e-9)
+
+    # Raise ONLY Z rail preload to ZB: Z guideway radial/rotational stiffness rises
+    from printsim.geometry._builder_bed import _compute_z_carriage_spring_stiffness
+
+    z_heavy = base.model_copy(deep=True)
+    z_heavy.gantry.z_rail_preload = "ZB"
+    _, k_rad_base, k_rot_base = _compute_z_carriage_spring_stiffness(base, base.bed.z_drive, 1.0e7)
+    _, k_rad_zh, k_rot_zh = _compute_z_carriage_spring_stiffness(z_heavy, z_heavy.bed.z_drive, 1.0e7)
+    assert k_rad_zh > k_rad_base
+    assert k_rot_zh > k_rot_base
+
+
 # ---------------------------------------------------------------------------
 # 6. Gantry Weight Classes & Exact Y-Gantry Moving Mass Breakdown
 # ---------------------------------------------------------------------------

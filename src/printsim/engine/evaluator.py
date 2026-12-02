@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 import math
 import time
@@ -1734,12 +1735,16 @@ def verify_printer_deep(
     filament_id: str = "pla",
     deep_mesh_n: int = 8,
     deep_bed_mesh_n: int = 16,
+    progress_cb: Callable[[int, int, str], None] | None = None,
 ) -> dict:
     """Compare balanced interactive 3x3/8x8 FEA vs maximum-accuracy 8x8/16x16 verification."""
     fast_n = 3
     fast_bed_n = 8
     deep_n = max(4, int(deep_mesh_n))
     deep_bed_n = max(8, int(deep_bed_mesh_n))
+
+    if progress_cb is not None:
+        progress_cb(0, 2, f"Solving baseline {fast_n}x{fast_n}/{fast_bed_n}x{fast_bed_n} mesh")
 
     t0 = time.perf_counter()
     fast_report = evaluate_printer(
@@ -1752,6 +1757,9 @@ def verify_printer_deep(
     )
     fast_ms = (time.perf_counter() - t0) * 1000.0
 
+    if progress_cb is not None:
+        progress_cb(1, 2, f"Solving fine {deep_n}x{deep_n}/{deep_bed_n}x{deep_bed_n} mesh")
+
     t1 = time.perf_counter()
     deep_report = evaluate_printer(
         spec,
@@ -1762,6 +1770,9 @@ def verify_printer_deep(
         bed_mesh_n=deep_bed_n,
     )
     deep_ms = (time.perf_counter() - t1) * 1000.0
+
+    if progress_cb is not None:
+        progress_cb(2, 2, "Deep verification complete")
 
     fast_summary = _extract_verify_summary(fast_report, fast_ms)
     deep_summary = _extract_verify_summary(deep_report, deep_ms)

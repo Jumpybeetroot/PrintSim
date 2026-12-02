@@ -1301,16 +1301,23 @@ def belt_thermal_tension_delta_n(spec: PrinterSpec) -> float:
     return ea_static * (alpha_frame - alpha_cord) * d_temp
 
 
-def belt_operating_pretension_n(spec: PrinterSpec) -> float:
+def belt_operating_pretension_n(spec: PrinterSpec, axis: str = "X") -> float:
     """Belt pretension (N) at chamber temperature: installed tension + CTE-mismatch rise."""
-    belt = spec.gantry.belt
-    return float(min(400.0, max(0.25, float(belt.pretension_n) + belt_thermal_tension_delta_n(spec))))
+    use_y = axis.upper() == "Y" and spec.architecture in ("box_cartesian", "cartesian_bedslinger") and spec.gantry.y_belt is not None
+    belt = spec.gantry.effective_y_belt if use_y else spec.gantry.belt
+    spec_for_delta = (
+        spec.model_copy(update={"gantry": spec.gantry.model_copy(update={"belt": belt})})
+        if use_y
+        else spec
+    )
+    return float(min(400.0, max(0.25, float(belt.pretension_n) + belt_thermal_tension_delta_n(spec_for_delta))))
 
 
-def operating_belt(spec: PrinterSpec, pretension_scale: float = 1.0) -> BeltSpec:
-    """`spec.gantry.belt` at its operating pretension (same object when nothing changes)."""
-    belt = spec.gantry.belt
-    t_op = belt_operating_pretension_n(spec) * float(pretension_scale)
+def operating_belt(spec: PrinterSpec, pretension_scale: float = 1.0, axis: str = "X") -> BeltSpec:
+    """`spec.gantry.belt` (or `y_belt` for axis='Y' on decoupled Cartesian) at its operating pretension."""
+    use_y = axis.upper() == "Y" and spec.architecture in ("box_cartesian", "cartesian_bedslinger") and spec.gantry.y_belt is not None
+    belt = spec.gantry.effective_y_belt if use_y else spec.gantry.belt
+    t_op = belt_operating_pretension_n(spec, axis=axis) * float(pretension_scale)
     t_op = float(min(400.0, max(0.25, t_op)))
     if abs(t_op - float(belt.pretension_n)) < 1e-12:
         return belt
@@ -1802,7 +1809,7 @@ def compute_thermal_structural_report(assembly: AssemblyModel) -> ThermalStructu
     rail_qual = resolve_rail_quality(spec)
     carriage = hertzian_rail_carriage_stiffness(
         spec.gantry.x_rail_profile,
-        preload=spec.gantry.rail_preload,
+        preload=spec.gantry.effective_x_rail_preload,
         block_type=spec.gantry.rail_block_type,
         rail_quality=spec.gantry.rail_quality,
         preload_fraction_override=spec.model_overrides.rail_preload.preload_fraction,
@@ -2207,7 +2214,10 @@ def compute_umbilical_routing(
     umb_entry_wall_cfg = str(getattr(th, "umbilical_entry_wall", "auto") or "auto").lower().strip()
     cpap_entry_wall_cfg = str(getattr(th, "cpap_entry_wall", "auto") or "auto").lower().strip()
     umb_entry_off_cfg = getattr(th, "umbilical_entry_offset_mm", None)
-    # Only co-route umbilical onto the CPAP hose when both target the same entry wall (or both auto)
+    # Only co-route umbilical onto the CPAP hose when the user explicitly selects
+    # cpap_support='coroute_umbilical' and both conduits target the same entry region;
+    # otherwise the CPAP hose runs free (or on its own overhead suspension).
+    cpap_sup_cfg = str(getattr(th, "cpap_support", "none") or "none").lower().strip()
     same_entry_region = (
         (umb_entry_wall_cfg == cpap_entry_wall_cfg)
         and (umb_entry_off_cfg is None or float(np.linalg.norm(np.asarray(umb_entry_off_cfg, dtype=float))) < 25.0)
@@ -2216,7 +2226,7 @@ def compute_umbilical_routing(
         cpap_active
         and same_entry_region
         and u_type != "cable_chain"
-        and (bool(conn_cat.get("coroute_with_cpap")) or th.cpap_blower_id != "none")
+        and cpap_sup_cfg == "coroute_umbilical"
     )
 
     if u_type == "none":
@@ -2701,31 +2711,47 @@ def compute_umbilical_routing(
     # When co-routed with an active CPAP hose, snap interior stations alongside the CPAP hose
     # with lateral clearance = 0.5*(D_cpap + D_umb) + 2.5 mm and record tie-clip stations.
     clip_points_mm: list[list[float]] = []
+    coroute_side_sign = 1.0
+    clip_fracs: list[float] = []
     if coroute_with_cpap and cpap_routing and len(cpap_routing.get("path_points_mm") or []) >= 5:
         cpap_pts = np.asarray(cpap_routing["path_points_mm"], dtype=float)
         cpap_od = float(cpap_routing.get("outer_diameter_mm", 19.5))
         lat_sep_mm = 0.5 * (cpap_od + outer_d_mm) + 2.5
-        # Resample CPAP path to match interior of pts_cur
+        # Keep the umbilical on the same lateral side of the CPAP hose as its toolhead exit/relief
+        # so it never slashes across the extruder or hose neck (e.g., side-mounted EBB36 on -X).
+        coroute_side_sign = -1.0 if float(p_relief[0] - cpap_pts[0, 0]) < -2.0 else 1.0
+        has_prefix_post = (
+            u_type != "cable_chain"
+            and float(p_relief[2] - p_exit[2]) > 6.0
+            and float(np.linalg.norm(p_relief[:2] - p_exit[:2])) <= 12.0
+            and len(pts_cur) > 6
+        )
+        prefix_end_idx = 3 if has_prefix_post else 0
+        # Resample CPAP path to match interior of pts_cur after any vertical strain-relief post
         n_c = len(cpap_pts)
         n_u = len(pts_cur)
         s_u = np.linspace(0.0, 1.0, n_u)
         s_c = np.linspace(0.0, 1.0, n_c)
-        cpap_interp = np.column_stack([np.interp(s_u, s_c, cpap_pts[:, k]) for k in range(3)])
-        # Smooth blend: exact toolhead exit at s=0, co-routed alongside hose for s in [0.18, 0.88], exact frame entry at s=1
-        blend = np.sin(np.pi * s_u) ** 1.2
-        blend[0] = 0.0
+        s_start = float(s_u[prefix_end_idx])
+        s_post = np.clip((s_u - s_start) / max(1.0 - s_start, 1e-6), 0.0, 1.0)
+        cpap_interp = np.column_stack([np.interp(s_post, s_c, cpap_pts[:, k]) for k in range(3)])
+        # Smooth blend: exact toolhead exit & strain-relief post locked at blend=0,
+        # co-routed alongside hose over the free arch, exact frame entry at s=1.
+        blend = np.sin(np.pi * s_post) ** 1.15
+        blend[: prefix_end_idx + 1] = 0.0
         blend[-1] = 0.0
         co_target = cpap_interp.copy()
-        co_target[:, 0] += lat_sep_mm
+        co_target[:, 0] += coroute_side_sign * lat_sep_mm
         pts_cur = (1.0 - blend[:, None]) * pts_cur + blend[:, None] * co_target
         # Recompute arc length after co-routing
         diffs = np.diff(pts_cur, axis=0)
         arc_len_mm = float(np.sum(np.linalg.norm(diffs, axis=1)))
         # Record 4 zip-tie/clip anchor points along the shared arch
         for frac in (0.24, 0.44, 0.64, 0.82):
-            idx_c = min(n_u - 1, max(1, int(round(frac * (n_u - 1)))))
+            idx_c = min(n_u - 1, max(prefix_end_idx + 1, int(round(prefix_end_idx + frac * (n_u - 1 - prefix_end_idx)))))
             mid_clip = 0.5 * (pts_cur[idx_c] + cpap_interp[idx_c])
             clip_points_mm.append([round(float(v), 2) for v in mid_clip])
+            clip_fracs.append(frac)
 
     # Overhead umbilical suspension hardware geometry (keychain badge retractor, bungee cord, flex boom)
     susp_kind = sup_cat.get("suspension_kind")
@@ -2787,7 +2813,9 @@ def compute_umbilical_routing(
         "connection_style": conn_style,
         "connection_label": conn_label,
         "corouted_with_cpap": coroute_with_cpap,
+        "coroute_side_sign": coroute_side_sign,
         "clip_points_mm": clip_points_mm,
+        "clip_fracs": clip_fracs,
         "suspension": suspension_info,
         "strain_relief_stiffness_n_per_mm": float(conn_cat.get("strain_relief_stiffness_n_per_mm", 22.0))
         + gland_stiff_bonus,
@@ -2835,7 +2863,11 @@ def compute_cpap_hose_routing(
     native CPAP toolhead (Archetype Breakneck, Monolith CPAP, El Fuego, VzBoT, Dreadnaught,
     Sphinx TLW, Microwaved Bowden).
     """
-    from printsim.schema.printer import CPAP_BLOWER_CATALOG, TOOLHEAD_CPAP_INLET_CATALOG
+    from printsim.schema.printer import (
+        CPAP_BLOWER_CATALOG,
+        CPAP_SUPPORT_CATALOG,
+        TOOLHEAD_CPAP_INLET_CATALOG,
+    )
     from printsim.schema.profiles import get_profile
     from printsim.thermal.chamber import cpap_hose_moving_mass_g
 
@@ -2843,6 +2875,9 @@ def compute_cpap_hose_routing(
     th_pid = (th.preset_id or "").lower().strip()
     inlet_cat = TOOLHEAD_CPAP_INLET_CATALOG.get(th_pid, TOOLHEAD_CPAP_INLET_CATALOG["default"])
     blower_id = str(th.cpap_blower_id or "none")
+    cpap_sup = str(getattr(th, "cpap_support", "none") or "none").lower().strip()
+    cpap_sup_cat = CPAP_SUPPORT_CATALOG.get(cpap_sup, CPAP_SUPPORT_CATALOG["none"])
+    is_free_hose = cpap_sup == "none"
     is_known_non_cpap = th_pid in TOOLHEAD_CPAP_INLET_CATALOG and not bool(
         inlet_cat.get("is_native_cpap", False)
     )
@@ -2853,6 +2888,9 @@ def compute_cpap_hose_routing(
     if not is_active:
         return {
             "active": False,
+            "support": cpap_sup,
+            "is_free": True,
+            "suspension": None,
             "blower_id": blower_id,
             "blower_name": None,
             "collar_style": None,
@@ -2937,12 +2975,16 @@ def compute_cpap_hose_routing(
     slack_mm = max(25.0, base_cpap_slack_mm + cpap_extra_slack_mm)
     loop_len_m = (chord_mm + slack_mm) * 1e-3
 
-    # Corrugated hose rises smoothly out of the top coupler into a generous overhead arch
+    # Corrugated hose rises smoothly out of the top coupler:
+    # - Free / unsupported hose ('none') drapes with natural gravity slack and low artificial arch lift.
+    # - Supported hoses (co-routed spine or overhead suspension) hold a taller, stabilized arch.
+    arch_lift_scale = float(cpap_sup_cat.get("arch_lift_scale", 1.0))
+    sag_scale = float(cpap_sup_cat.get("sag_scale", 1.0))
     gamma = (mu_kg_m * _G_ACC * (loop_len_m**3)) / max(ei_hose, 1e-3)
-    sag_mm = min(75.0, 10.5 * math.sqrt(max(gamma, 0.0)) * (slack_mm / 100.0))
+    sag_mm = min(95.0, 10.5 * math.sqrt(max(gamma, 0.0)) * (slack_mm / 100.0) * sag_scale)
     arch_lift_mm = max(
-        20.0,
-        min(175.0, 0.24 * (chord_mm + slack_mm) + 0.32 * cpap_extra_slack_mm),
+        8.0 if is_free_hose else 20.0,
+        min(195.0, (0.24 * (chord_mm + slack_mm) + 0.42 * cpap_extra_slack_mm) * arch_lift_scale),
     )
 
     t0 = launch_vec.copy()
@@ -2961,6 +3003,11 @@ def compute_cpap_hose_routing(
     is_overhead_cpap = resolved_entry_wall in ("top_center", "top_rear")
     if is_overhead_cpap:
         scale_t = 0.50 * chord_mm
+    elif is_free_hose:
+        scale_t = max(
+            0.40 * chord_mm,
+            0.38 * (chord_mm + slack_mm) + max(0.0, 0.42 * cpap_extra_slack_mm),
+        )
     else:
         scale_t = max(
             0.88 * chord_mm,
@@ -2978,25 +3025,100 @@ def compute_cpap_hose_routing(
         + h01[:, None] * frame_entry[None, :]
         + h11[:, None] * (-scale_t * t1)[None, :]
     )
-    arch_env = 4.0 * s_grid * (1.0 - s_grid)
+    cpap_susp_kind = cpap_sup_cat.get("suspension_kind")
+    # Clamped-beam envelope (zero slope at s=0 and s=1) so the hose exits the rigid toolhead
+    # coupler collar strictly along launch_dir (t0) and enters the bulkhead along t1 without kinking.
+    arch_env = 16.0 * (s_grid**2) * ((1.0 - s_grid) ** 2)
     if is_overhead_cpap:
-        # Overhead CPAP entry hangs downward under gravity + bows gently rearward with extra slack
-        cpap_droop = sag_mm + max(0.0, min(95.0, 0.36 * cpap_extra_slack_mm))
+        # Overhead CPAP entry hangs downward under gravity + bows gently rearward with extra slack;
+        # active overhead suspension (bungee / badge retractor / flex boom) counteracts most of that droop.
+        susp_droop_scale = 0.28 if cpap_susp_kind else 1.0
+        cpap_droop = sag_mm + susp_droop_scale * max(0.0, min(95.0, 0.36 * cpap_extra_slack_mm))
         cpap_bow_y = max(0.0, min(80.0, 0.28 * cpap_extra_slack_mm))
         pts[:, 2] -= arch_env * cpap_droop
         pts[:, 1] += arch_env * cpap_bow_y
+    elif is_free_hose:
+        # Free / unsupported CPAP hose drapes naturally under gravity instead of forcing a stiff high arch;
+        # extra slack bows naturally rearward/downward so the hose moves freely across the chamber.
+        free_extra_droop = max(0.0, min(85.0, 0.32 * cpap_extra_slack_mm))
+        free_extra_bow_y = max(0.0, min(70.0, 0.26 * cpap_extra_slack_mm))
+        pts[:, 2] += arch_env * (arch_lift_mm - sag_mm - free_extra_droop)
+        pts[:, 1] += arch_env * free_extra_bow_y
     else:
         pts[:, 2] += arch_env * (arch_lift_mm - sag_mm)
+
+    # Overhead CPAP suspension tether pull (badge retractor / bungee cord / flex boom):
+    # Active upward/lateral tension (~1.4-1.9 N) overcomes corrugated hose weight (~0.3-0.6 N)
+    # and lifts the mid-span hose cleanly toward the (user-movable) suspension anchor,
+    # bounded by the inextensible hose reach budget (chord + slack).
+    cpap_susp_anchor: np.ndarray | None = None
+    cpap_clip_frac = 0.48
+    if cpap_susp_kind:
+        z_top_anchor = fh - frame_bw - 6.0
+        if cpap_susp_kind == "flex_boom":
+            cpap_susp_anchor = np.array([float(frame_entry[0]), fd - frame_bw - 10.0, z_top_anchor], dtype=float)
+        else:
+            mid_xy = 0.5 * (p_inlet[:2] + frame_entry[:2])
+            y_anchor = min(fd - frame_bw - 18.0, max(frame_bw + 25.0, float(mid_xy[1]) + 22.0))
+            cpap_susp_anchor = np.array([float(mid_xy[0]), y_anchor, z_top_anchor], dtype=float)
+        cpap_susp_off = getattr(th, "cpap_suspension_offset_mm", None)
+        if cpap_susp_off is not None:
+            cpap_susp_anchor = cpap_susp_anchor + np.asarray(cpap_susp_off, dtype=float)
+            cpap_susp_anchor[0] = float(np.clip(cpap_susp_anchor[0], -500.0, fw + 500.0))
+            cpap_susp_anchor[1] = float(np.clip(cpap_susp_anchor[1], -500.0, fd + 500.0))
+            cpap_susp_anchor[2] = float(np.clip(cpap_susp_anchor[2], 0.0, fh + 600.0))
+        clip_idx_c = min(len(pts) - 2, max(2, int(round(cpap_clip_frac * (len(pts) - 1)))))
+        clip_base_c = pts[clip_idx_c].copy()
+        t_susp_n = float(cpap_sup_cat.get("suspension_tension_n", 1.45))
+        w_hose_n = max(mu_kg_m * _G_ACC * loop_len_m, 0.12)
+        pull_frac = min(0.84, max(0.62, t_susp_n / (t_susp_n + 0.30 * w_hose_n)))
+        to_anchor_c = cpap_susp_anchor - clip_base_c
+        # Only pull upward (or laterally) unless the user explicitly lowered the suspension mount
+        user_lowered_z = cpap_susp_off is not None and float(cpap_susp_off[2]) < -1.0
+        if to_anchor_c[2] < 0.0 and not user_lowered_z:
+            to_anchor_c[2] = 0.0
+        min_clear_mm = max(24.0, outer_r_mm + 16.0)
+        dist_to_anchor_c = float(np.linalg.norm(to_anchor_c))
+        if dist_to_anchor_c > min_clear_mm + 2.0:
+            desired_shift_c = to_anchor_c * min(
+                pull_frac, (dist_to_anchor_c - min_clear_mm) / dist_to_anchor_c
+            )
+            max_len_c = chord_mm + max(slack_mm, 45.0) + 25.0
+            cand_clip_c = clip_base_c + desired_shift_c
+            leg_sum_c = float(np.linalg.norm(cand_clip_c - p_inlet) + np.linalg.norm(frame_entry - cand_clip_c))
+            if leg_sum_c > max_len_c:
+                lo_f, hi_f = 0.0, 1.0
+                for _ in range(10):
+                    mid_f = 0.5 * (lo_f + hi_f)
+                    p_mid = clip_base_c + mid_f * desired_shift_c
+                    if float(np.linalg.norm(p_mid - p_inlet) + np.linalg.norm(frame_entry - p_mid)) <= max_len_c:
+                        lo_f = mid_f
+                    else:
+                        hi_f = mid_f
+                desired_shift_c = lo_f * desired_shift_c
+            # Smooth C2 bell envelope peaked at cpap_clip_frac and zero at both endpoints
+            u_dist_c = np.abs(s_grid - cpap_clip_frac) / 0.48
+            pull_env_c = np.where(u_dist_c < 1.0, (1.0 - u_dist_c**2) ** 2, 0.0)
+            pull_env_c[0] = 0.0
+            pull_env_c[-1] = 0.0
+            pts = pts + pull_env_c[:, None] * desired_shift_c[None, :]
+
     # Clamp apex inside enclosed top panel if enclosed — unless the user placed the entry
-    # above the bare frame (e.g. tall topper / riser), in which case respect the raised topper height.
-    entry_above_top = float(frame_entry[2]) > (fh - frame_bw - 20.0)
+    # (or overhead suspension mount) above the bare frame (e.g. tall topper / riser).
+    entry_above_top = float(frame_entry[2]) > (fh - frame_bw - 20.0) or (
+        cpap_susp_anchor is not None and float(cpap_susp_anchor[2]) > (fh - frame_bw - 20.0)
+    )
     if bool(spec.frame.enclosed_panels):
         base_z_ceil = fh - frame_bw - outer_r_mm - 8.0
-        z_ceil = max(base_z_ceil, float(frame_entry[2]) + 15.0) if entry_above_top else base_z_ceil
+        max_anchor_z = max(
+            float(frame_entry[2]),
+            float(cpap_susp_anchor[2]) if cpap_susp_anchor is not None else 0.0,
+        )
+        z_ceil = max(base_z_ceil, max_anchor_z + 15.0) if entry_above_top else base_z_ceil
         if float(np.max(pts[:, 2])) > z_ceil:
             excess = np.maximum(pts[:, 2] - z_ceil, 0.0)
             pts[:, 2] -= excess
-            pts[:, 1] -= 0.75 * excess
+            pts[:, 1] -= 0.85 * excess
 
     diffs = np.diff(pts, axis=0)
     arc_len_mm = float(np.sum(np.linalg.norm(diffs, axis=1)))
@@ -3044,14 +3166,50 @@ def compute_cpap_hose_routing(
             f"CPAP hose arch crowds the top enclosure panel (clearance {top_clear:.1f} mm; consider top-hat riser)."
         )
 
-    eff_mass_g = float(cpap_hose_moving_mass_g(hose_id_mm))
+    eff_mass_g = float(cpap_hose_moving_mass_g(hose_id_mm)) * float(
+        cpap_sup_cat.get("moving_mass_factor", 1.0)
+    )
     l_m = max(arc_len_mm * 1e-3, 0.15)
-    k_whip = 12.0 * ei_hose / max(l_m**3, 1e-4)
+    k_whip = (12.0 * ei_hose / max(l_m**3, 1e-4)) + float(
+        cpap_sup_cat.get("whip_stiffness_delta_n_per_m", 0.0)
+    )
     f_whip_hz = round(math.sqrt(k_whip / max(eff_mass_g * 1e-3, 1e-3)) / (2.0 * math.pi), 1)
     blower_entry = CPAP_BLOWER_CATALOG.get(blower_id)
 
+    cpap_suspension_info: dict[str, Any] | None = None
+    if cpap_susp_kind and cpap_susp_anchor is not None and len(pts) >= 5:
+        clip_idx_c = min(len(pts) - 2, max(2, int(round(cpap_clip_frac * (len(pts) - 1)))))
+        clip_pt_c = pts[clip_idx_c].copy()
+        if cpap_susp_kind == "flex_boom":
+            s_b = np.linspace(0.0, 1.0, 9)
+            p_ctrl = 0.5 * (cpap_susp_anchor + clip_pt_c) + np.array([0.0, 0.0, 26.0], dtype=float)
+            boom_pts = (
+                ((1.0 - s_b) ** 2)[:, None] * cpap_susp_anchor[None, :]
+                + (2.0 * (1.0 - s_b) * s_b)[:, None] * p_ctrl[None, :]
+                + (s_b**2)[:, None] * clip_pt_c[None, :]
+            )
+            boom_list = [[round(float(c), 2) for c in row] for row in boom_pts]
+        else:
+            boom_list = []
+        cord_len_mm = max(float(np.linalg.norm(cpap_susp_anchor - clip_pt_c)), 15.0)
+        cpap_suspension_info = {
+            "active": True,
+            "kind": str(cpap_susp_kind),
+            "label": str(cpap_sup_cat["name"]),
+            "frame_anchor_mm": [round(float(v), 2) for v in cpap_susp_anchor],
+            "hose_clip_mm": [round(float(v), 2) for v in clip_pt_c],
+            "hose_clip_frac": cpap_clip_frac,
+            "tension_n": float(cpap_sup_cat.get("suspension_tension_n", 1.3)),
+            "spring_stiffness_n_per_m": float(cpap_sup_cat.get("suspension_stiffness_n_per_m", 34.0)),
+            "cord_length_mm": round(cord_len_mm, 1),
+            "boom_points_mm": boom_list,
+        }
+
     return {
         "active": True,
+        "support": cpap_sup,
+        "is_free": is_free_hose,
+        "suspension": cpap_suspension_info,
         "blower_id": blower_id,
         "blower_name": blower_entry["name"] if blower_entry else "Remote CPAP Blower",
         "collar_style": str(inlet_cat["collar_style"]),

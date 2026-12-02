@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import {
+  loadDetailLevelPreference,
   loadViewportCameraPose,
   loadViewportUiState,
+  saveDetailLevelPreference,
   saveViewportCameraPose,
   saveViewportUiState,
 } from "../utils/studioStorage";
@@ -221,6 +223,7 @@ interface Props {
   /** Belt drive run to play back in the Assembly view (null when none, or out of date) */
   beltSim?: BeltSimRun | null;
   beltPlayback?: BeltPlaybackStore;
+  onOpenBeltSimTab?: () => void;
   /** Unified Studio detail level (Simple / Advanced / Engineer), shared with the right sidebar. */
   detailLevel?: MotionAmpViewLevel;
   onDetailLevelChange?: (level: MotionAmpViewLevel) => void;
@@ -329,6 +332,7 @@ export const PrinterViewport: React.FC<Props> = ({
   onRegisterCapture,
   beltSim = null,
   beltPlayback,
+  onOpenBeltSimTab,
   detailLevel: detailLevelProp,
   onDetailLevelChange,
 }) => {
@@ -358,12 +362,15 @@ export const PrinterViewport: React.FC<Props> = ({
   const [modalPaused, setModalPaused] = useState<boolean>(initialUiState.modalPaused);
   const [motionAmpEnabled, setMotionAmpEnabled] = useState<boolean>(true);
   const [internalMotionAmpLevel, setInternalMotionAmpLevel] =
-    useState<MotionAmpViewLevel>("simple");
+    useState<MotionAmpViewLevel>(() => loadDetailLevelPreference());
   const motionAmpLevel = detailLevelProp ?? internalMotionAmpLevel;
   const setMotionAmpLevel = useCallback(
     (next: MotionAmpViewLevel) => {
       if (onDetailLevelChange) onDetailLevelChange(next);
-      else setInternalMotionAmpLevel(next);
+      else {
+        setInternalMotionAmpLevel(next);
+        saveDetailLevelPreference(next);
+      }
     },
     [onDetailLevelChange]
   );
@@ -1185,6 +1192,7 @@ export const PrinterViewport: React.FC<Props> = ({
       relDispCad: THREE.Vector3;
     }>;
     softBodyCables: SoftBodyCableState[];
+    rebuildConduits?: (nextSim: SimulationResponse, incremental?: boolean) => void;
     modalBeltMeshes?: BeltPathMeshes;
     modalBeltPulleyNodeIds?: string[][];
     modalBeltGetScalar?: (nodeId: string) => number;
@@ -3289,10 +3297,50 @@ export const PrinterViewport: React.FC<Props> = ({
     };
   }, []);
 
+  // Core simulation identity excluding conduit-only geometry/FEA patches so umbilical/CPAP
+  // routing edits do NOT tear down and rebuild the entire 3D printer scene.
+  const simCore = useMemo(
+    () =>
+      sim
+        ? {
+            static_fea: sim.static_fea,
+            modal_fea: sim.modal_fea,
+            nodes: sim.geometry.nodes,
+            members: sim.geometry.members,
+            panels: sim.geometry.panels,
+            belt_paths: sim.geometry.belt_paths,
+            toolhead_structure: sim.geometry.toolhead_structure,
+            board_mount: sim.geometry.board_mount,
+            probe_mount: sim.geometry.probe_mount,
+            extruder: sim.geometry.extruder,
+            virtual_print: sim.virtual_print,
+          }
+        : null,
+    [
+      sim?.static_fea,
+      sim?.modal_fea,
+      sim?.geometry.nodes,
+      sim?.geometry.members,
+      sim?.geometry.panels,
+      sim?.geometry.belt_paths,
+      sim?.geometry.toolhead_structure,
+      sim?.geometry.board_mount,
+      sim?.geometry.probe_mount,
+      sim?.geometry.extruder,
+      sim?.virtual_print,
+    ]
+  );
+  const lastBuiltCoreRef = useRef<typeof simCore>(null);
+  const lastConduitSimRef = useRef<SimulationResponse | null>(null);
+
   // Rebuild 3D geometry when simulation results or visualization mode changes
   useEffect(() => {
+    const sim = simRef.current;
     const group = stateRef.current.dynamicGroup;
     if (!group) return;
+    lastBuiltCoreRef.current = simCore;
+    lastConduitSimRef.current = sim;
+    stateRef.current.rebuildConduits = undefined;
 
     try {
     // Dispose and clear previous meshes cleanly
@@ -6456,7 +6504,10 @@ export const PrinterViewport: React.FC<Props> = ({
         const zDriveMode = geom.bed_z_drive ?? sim.spec.bed.z_drive;
         const zArmNodes: Array<{ nodeId: string; pos: THREE.Vector3 }> = [];
         const zArmDispDeltas: Record<string, THREE.Vector3> = {};
-        if (sim.spec.architecture === "corexy" && zDriveMode === "leadscrew_triple") {
+        if (
+          (sim.spec.architecture === "corexy" || sim.spec.architecture === "box_cartesian") &&
+          zDriveMode === "leadscrew_triple"
+        ) {
           for (const nid of ["z_bed_fl", "z_bed_fr", "z_bed_r"]) {
             if (basePos[nid]) {
               zArmNodes.push({ nodeId: nid, pos: basePos[nid].clone() });
@@ -9604,6 +9655,9 @@ export const PrinterViewport: React.FC<Props> = ({
               bmWrap.name = `board_mount_${boardMountInfo.mount_asset_id ?? boardMountInfo.mount_type}`;
               const bmBasePos = offsetToThree(boardMountInfo.mount_base_offset_mm);
               bmWrap.position.copy(bmBasePos).sub(stage2RestPos);
+              if (boardMountInfo.mount_yaw_deg) {
+                bmWrap.rotation.y = (boardMountInfo.mount_yaw_deg * Math.PI) / 180;
+              }
               bmWrap.add(bmClone);
               addToCogLayered(bmWrap, "toolhead_board", bmInspect.key);
 
@@ -9682,7 +9736,17 @@ export const PrinterViewport: React.FC<Props> = ({
             boardWrap.name = `toolhead_board_${boardMountInfo.board_asset_id ?? thBoard.preset_id}`;
             const boardBasePos = offsetToThree(boardMountInfo.board_offset_mm);
             boardWrap.position.copy(boardBasePos).sub(stage2RestPos);
-            boardWrap.add(boardClone);
+            // Keep boardWrap (activeBoardObj) at identity rest rotation so world-space umbilical pins,
+            // flex-mast node offsets, and cable glands never get double-rotated on side-mounted extruders (e.g. Breakneck 90°).
+            if (boardMountInfo.mount_yaw_deg) {
+              const boardYawGrp = new THREE.Group();
+              boardYawGrp.name = "toolhead_board_yaw";
+              boardYawGrp.rotation.y = (boardMountInfo.mount_yaw_deg * Math.PI) / 180;
+              boardYawGrp.add(boardClone);
+              boardWrap.add(boardYawGrp);
+            } else {
+              boardWrap.add(boardClone);
+            }
             addToCogLayered(boardWrap, "toolhead_board", boardInspect.key);
             activeBoardObj = boardWrap;
             activeBoardRestPos = boardBasePos.clone();
@@ -9694,6 +9758,11 @@ export const PrinterViewport: React.FC<Props> = ({
               boardMountInfo?.board_offset_mm ?? thBoard.cog_offset_mm ?? [0, -28, 28];
             const boardBasePos = offsetToThree(boardOff);
             boardGrp.position.copy(boardBasePos).sub(stage2RestPos);
+            const boardVisualParent = new THREE.Group();
+            if (boardMountInfo?.mount_yaw_deg) {
+              boardVisualParent.rotation.y = (boardMountInfo.mount_yaw_deg * Math.PI) / 180;
+            }
+            boardGrp.add(boardVisualParent);
 
             const pcbW = 24 * SCALE;
             const pcbH = 24 * SCALE;
@@ -9706,7 +9775,7 @@ export const PrinterViewport: React.FC<Props> = ({
               emissiveIntensity: isLooseOrFlex ? 0.35 : 0.14,
             });
             const pcbMesh = new THREE.Mesh(new THREE.BoxGeometry(pcbW, pcbH, pcbT), pcbMat);
-            boardGrp.add(pcbMesh);
+            boardVisualParent.add(pcbMesh);
 
             const sensorOff: [number, number, number] =
               boardMountInfo?.adxl_offset_mm ?? thBoard.sensor_offset_mm ?? boardOff;
@@ -9733,12 +9802,103 @@ export const PrinterViewport: React.FC<Props> = ({
           }
         }
 
+        // 3 & 4. Incremental Umbilical + CPAP Hose Subgroup Builder
+        // Isolates conduit meshes in dedicated containers so slack/entry/support edits rebuild
+        // ONLY the cables/hoses/suspensions (~2 ms) without rebuilding the full 3D printer scene.
+        const outerAddLayered = addLayered;
+        const outerTagInspectable = tagInspectable;
+        const conduitWorldGroup = new THREE.Group();
+        conduitWorldGroup.name = "conduit_world_group";
+        group.add(conduitWorldGroup);
+        const conduitBoardGroup = new THREE.Group();
+        conduitBoardGroup.name = "conduit_board_group";
+        if (activeBoardObj) activeBoardObj.add(conduitBoardGroup);
+        const conduitBodyGroup = new THREE.Group();
+        conduitBodyGroup.name = "conduit_body_group";
+        bodyPinAnchor.add(conduitBodyGroup);
+
+        const conduitInspectMeshes = new Set<THREE.Mesh>();
+        const savedStaticTowerVerts: Array<{
+          posAttr: THREE.BufferAttribute;
+          vertIndices: Uint32Array;
+          origXyz: Float32Array;
+        }> = [];
+        const baseFlexMast = activeFlexMast;
+
+        const buildConduits = (curSim: SimulationResponse, incremental = false) => {
+          const sim = curSim;
+          if (incremental) {
+            disposeGroupChildren(conduitWorldGroup);
+            disposeGroupChildren(conduitBoardGroup);
+            disposeGroupChildren(conduitBodyGroup);
+            if (savedStaticTowerVerts.length > 0) {
+              for (const saved of savedStaticTowerVerts) {
+                for (let ii = 0; ii < saved.vertIndices.length; ii++) {
+                  const vi = saved.vertIndices[ii];
+                  saved.posAttr.setXYZ(
+                    vi,
+                    saved.origXyz[ii * 3],
+                    saved.origXyz[ii * 3 + 1],
+                    saved.origXyz[ii * 3 + 2]
+                  );
+                }
+                saved.posAttr.needsUpdate = true;
+              }
+              savedStaticTowerVerts.length = 0;
+            }
+            if (conduitInspectMeshes.size > 0) {
+              stateRef.current.inspectableMeshes = stateRef.current.inspectableMeshes.filter(
+                (m) => !conduitInspectMeshes.has(m)
+              );
+              if (stateRef.current.hoveredMesh && conduitInspectMeshes.has(stateRef.current.hoveredMesh)) {
+                stateRef.current.hoveredMesh = null;
+                stateRef.current.hoveredKey = null;
+                setHoveredPart(null);
+              }
+              if (stateRef.current.pinnedMesh && conduitInspectMeshes.has(stateRef.current.pinnedMesh)) {
+                stateRef.current.pinnedMesh = null;
+              }
+              conduitInspectMeshes.clear();
+            }
+            stateRef.current.softBodyCables = [];
+            stateRef.current.modalConduitTubes = [];
+          }
+
+          const addLayered = <T extends THREE.Object3D>(
+            obj: T,
+            visLayer: FeaVisLayer,
+            partKey?: string
+          ): T => {
+            obj.userData.visLayer = visLayer;
+            if (partKey) obj.userData.partKey = partKey;
+            conduitWorldGroup.add(obj);
+            return obj;
+          };
+          const tagInspectable = (mesh: THREE.Mesh, info: InspectedPartInfo) => {
+            outerTagInspectable(mesh, info);
+            conduitInspectMeshes.add(mesh);
+          };
+          // Unused alias suppression check
+          void outerAddLayered;
+
+          const geomUmb = sim.geometry.umbilical ?? null;
+          const geomCpap = sim.geometry.cpap_hose ?? null;
+          const accFea = sim.toolhead_accessories_fea ?? null;
+          const umbFea = accFea?.umbilical?.active ? accFea.umbilical : null;
+          const cpapFea = accFea?.cpap_hose?.active ? accFea.cpap_hose : null;
+          const effRub =
+            sim.spec.issues?.umbilical_rubbing && sim.spec.issues.umbilical_rubbing !== "none"
+              ? sim.spec.issues.umbilical_rubbing
+              : (sim.spec.toolhead.umbilical_rubbing ?? "none");
+          let activeFlexMast = baseFlexMast;
+
         // 3. Accurate 3D Umbilical Curve (Backend 3D Beam FEA + Per-Toolhead Connectors + Co-Routed CPAP Clips)
+        const isSimpleConduitMode = (sim.spec.toolhead.conduit_sim_mode ?? "simple") === "simple";
         const umbType = sim.spec.toolhead.umbilical_type ?? "standard";
         const umbSupport = sim.spec.toolhead.umbilical_support ?? "none";
         const detectedRub = geomUmb?.detected_rubbing_mode ?? "none";
         const activeRubMode = effRub !== "none" ? effRub : detectedRub;
-        if ((geomUmb?.active || umbType !== "none") || activeRubMode !== "none") {
+        if (!isSimpleConduitMode && ((geomUmb?.active || umbType !== "none") || activeRubMode !== "none")) {
           const isCpap = umbType === "cpap_15mm" || umbType === "cpap_18mm";
           const outerDiamMm =
             geomUmb?.outer_diameter_mm && geomUmb.outer_diameter_mm > 0
@@ -10028,7 +10188,10 @@ export const PrinterViewport: React.FC<Props> = ({
               connGrp.add(hexNut, boot);
               connGrp.userData.visLayer = "umbilical";
               connGrp.userData.partKey = `umbilical_${umbType}`;
-              clampParentObj.add(connGrp);
+              (clampParentObj === activeBoardObj && activeBoardObj
+                ? conduitBoardGroup
+                : conduitBodyGroup
+              ).add(connGrp);
             } else {
               // Two slim black zip-ties in the exact same world space as umbMesh (and updated live in stepSoftBodyCable)
               const tieGrp = new THREE.Group();
@@ -10070,24 +10233,8 @@ export const PrinterViewport: React.FC<Props> = ({
             }
           }
 
-          // Co-routed CPAP-to-Umbilical zip-tie / printed clip collars along shared arch
-          if (geomUmb?.corouted_with_cpap && geomUmb.clip_points_mm && geomUmb.clip_points_mm.length > 0) {
-            const clipMat = new THREE.MeshStandardMaterial({
-              color: 0x0f172a,
-              roughness: 0.5,
-              metalness: 0.25,
-            });
-            for (let ci = 0; ci < geomUmb.clip_points_mm.length; ci++) {
-              const cp = worldMmToThree(geomUmb.clip_points_mm[ci]);
-              const clipMesh = new THREE.Mesh(
-                new THREE.BoxGeometry(16 * SCALE, 4.5 * SCALE, 6 * SCALE),
-                clipMat
-              );
-              clipMesh.name = `umbilical_cpap_clip_${ci}`;
-              clipMesh.position.copy(cp);
-              addLayered(clipMesh, "umbilical", `umbilical_${umbType}`);
-            }
-          }
+          // Co-routed CPAP-to-Umbilical figure-8 spine clips are constructed in the CPAP hose block below
+          // so they orient coaxially with the CPAP hose tangent and animate live with the soft-body hose.
 
           // Overhead Umbilical Suspension System (Keychain Badge Retractor / Bungee Cord / Flex Whip Boom)
           let suspCordMesh: THREE.Mesh | undefined;
@@ -10311,8 +10458,20 @@ export const PrinterViewport: React.FC<Props> = ({
                       const pTipDefW = pRelW.clone().add(tipDispWorld);
                       for (const entry of integratedEntries) {
                         if (!entry.vertIndices || !entry.vertPhi) continue;
-                        const posAttr = entry.mesh.geometry.getAttribute("position");
+                        const posAttr = entry.mesh.geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
                         if (!posAttr) continue;
+                        const origXyz = new Float32Array(entry.vertIndices.length * 3);
+                        for (let ii = 0; ii < entry.vertIndices.length; ii++) {
+                          const vi = entry.vertIndices[ii];
+                          origXyz[ii * 3] = posAttr.getX(vi);
+                          origXyz[ii * 3 + 1] = posAttr.getY(vi);
+                          origXyz[ii * 3 + 2] = posAttr.getZ(vi);
+                        }
+                        savedStaticTowerVerts.push({
+                          posAttr,
+                          vertIndices: entry.vertIndices,
+                          origXyz,
+                        });
                         const aL = pRelW.clone();
                         const bL = pTipDefW.clone();
                         entry.mesh.worldToLocal(aL);
@@ -10513,7 +10672,10 @@ export const PrinterViewport: React.FC<Props> = ({
               const gParent = activeBoardObj ?? bodyPinAnchor;
               const gParentRest = activeBoardRestPos ?? stage2RestPos;
               thGland.position.copy(pGlandStart).sub(gParentRest);
-              gParent.add(thGland);
+              (gParent === activeBoardObj && activeBoardObj
+                ? conduitBoardGroup
+                : conduitBodyGroup
+              ).add(thGland);
             } else {
               thGland.position.copy(curvePts[0]);
               addLayered(thGland, "umbilical", `umbilical_${umbType}`);
@@ -10575,7 +10737,7 @@ export const PrinterViewport: React.FC<Props> = ({
         }
 
         // 4. Corrugated 3D CPAP Air Hose + Toolhead Inlet Coupler + Rear Blower Bulkhead (with 3D FEA)
-        if (geomCpap?.active && geomCpap.path_points_mm && geomCpap.path_points_mm.length >= 2) {
+        if (!isSimpleConduitMode && geomCpap?.active && geomCpap.path_points_mm && geomCpap.path_points_mm.length >= 2) {
           const cpapOdMm = geomCpap.outer_diameter_mm > 0 ? geomCpap.outer_diameter_mm : 19.5;
           const cpapRadius = 0.5 * cpapOdMm * SCALE;
 
@@ -10680,7 +10842,163 @@ export const PrinterViewport: React.FC<Props> = ({
           });
           addLayered(cpapMesh, "cpap_hose", `cpap_hose_${geomCpap.blower_id}`);
 
-          // Upgrade animated corrugated CPAP hose to 60 FPS XPBD soft-body physics pinned LIVE to cogGroup!
+          // Oriented figure-8 CPAP-to-Umbilical spine clips (coaxial with hose tangent + live animated!)
+          const cpapTieRings: Array<{ mesh: THREE.Object3D; tFrac: number }> = [];
+          if (geomUmb?.active && geomUmb.corouted_with_cpap) {
+            const clipFracs =
+              geomUmb.clip_fracs && geomUmb.clip_fracs.length > 0
+                ? geomUmb.clip_fracs
+                : [0.24, 0.44, 0.64, 0.82];
+            const sideSign = (geomUmb.coroute_side_sign ?? 1) < 0 ? -1 : 1;
+            const umbOdMm = geomUmb.outer_diameter_mm || 7.5;
+            const umbR = 0.5 * umbOdMm * SCALE;
+            const latSep = (0.5 * (cpapOdMm + umbOdMm) + 2.5) * SCALE;
+            const clipMat = new THREE.MeshStandardMaterial({
+              color: 0x0f172a,
+              roughness: 0.48,
+              metalness: 0.22,
+            });
+            const clipGrp = new THREE.Group();
+            clipGrp.name = "umbilical_cpap_spine_clips";
+            for (let ci = 0; ci < clipFracs.length; ci++) {
+              const frac = THREE.MathUtils.clamp(clipFracs[ci], 0.08, 0.92);
+              const clipPt = cpapCurve.getPointAt(frac);
+              const clipTang = cpapCurve.getTangentAt(frac).normalize();
+              const clipUnit = new THREE.Group();
+              clipUnit.name = `umbilical_cpap_clip_${ci}`;
+              const hoseRing = new THREE.Mesh(
+                new THREE.TorusGeometry(cpapRadius + 0.75 * SCALE, 0.72 * SCALE, 8, 24),
+                clipMat
+              );
+              const umbRing = new THREE.Mesh(
+                new THREE.TorusGeometry(umbR + 0.6 * SCALE, 0.58 * SCALE, 8, 18),
+                clipMat
+              );
+              umbRing.position.set(sideSign * latSep, 0, 0);
+              const bridgeSpan = Math.max(2.0 * SCALE, latSep - cpapRadius - umbR + 0.6 * SCALE);
+              const bridgeMid = cpapRadius + 0.5 * (latSep - cpapRadius - umbR);
+              const bridge = new THREE.Mesh(
+                new THREE.BoxGeometry(bridgeSpan, 2.0 * SCALE, 2.4 * SCALE),
+                clipMat
+              );
+              bridge.position.set(sideSign * bridgeMid, 0, 0);
+              clipUnit.add(hoseRing, umbRing, bridge);
+              clipUnit.position.copy(clipPt);
+              if (clipTang.lengthSq() > 1e-5) {
+                clipUnit.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), clipTang);
+              }
+              clipGrp.add(clipUnit);
+              cpapTieRings.push({ mesh: clipUnit, tFrac: frac });
+            }
+            addLayered(clipGrp, "umbilical", `umbilical_${umbType}`);
+          }
+
+          // Overhead CPAP hose suspension hardware (keychain badge retractor, bungee cord, or flexible whip boom)
+          let cpapSuspCordMesh: THREE.Mesh | undefined;
+          let cpapSuspClipRingMesh: THREE.Mesh | undefined;
+          if (geomCpap.suspension?.active) {
+            const csusp = geomCpap.suspension;
+            const cAnchorPos = worldMmToThree(csusp.frame_anchor_mm);
+            const cClipPos = cpapCurve.getPointAt(csusp.hose_clip_frac ?? 0.48);
+            const cSuspGrp = new THREE.Group();
+            cSuspGrp.name = `cpap_suspension_${csusp.kind}`;
+            const cDarkHousingMat = new THREE.MeshStandardMaterial({
+              color: 0x1e293b,
+              roughness: 0.42,
+              metalness: 0.38,
+            });
+            const cMetalClipMat = new THREE.MeshStandardMaterial({
+              color: 0x94a3b8,
+              roughness: 0.3,
+              metalness: 0.78,
+            });
+
+            if (csusp.kind === "badge_retractor") {
+              const reel = new THREE.Mesh(
+                new THREE.CylinderGeometry(14 * SCALE, 14 * SCALE, 9 * SCALE, 20),
+                cDarkHousingMat
+              );
+              reel.position.copy(cAnchorPos);
+              reel.rotation.x = Math.PI * 0.5;
+              cSuspGrp.add(reel);
+
+              const cCordDir = cClipPos.clone().sub(cAnchorPos);
+              const cCordLen = Math.max(cCordDir.length(), 1e-4);
+              const cCordMesh = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.95 * SCALE, 0.95 * SCALE, cCordLen, 8),
+                new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.4, metalness: 0.5 })
+              );
+              cCordMesh.position.copy(cAnchorPos).add(cClipPos).multiplyScalar(0.5);
+              cCordMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), cCordDir.normalize());
+              cpapSuspCordMesh = cCordMesh;
+              cSuspGrp.add(cCordMesh);
+            } else if (csusp.kind === "bungee_cord") {
+              const eyelet = new THREE.Mesh(
+                new THREE.TorusGeometry(6 * SCALE, 1.8 * SCALE, 8, 16),
+                cMetalClipMat
+              );
+              eyelet.position.copy(cAnchorPos);
+              cSuspGrp.add(eyelet);
+
+              const cCordDir = cClipPos.clone().sub(cAnchorPos);
+              const cCordLen = Math.max(cCordDir.length(), 1e-4);
+              const cBungeeMesh = new THREE.Mesh(
+                new THREE.CylinderGeometry(1.6 * SCALE, 1.6 * SCALE, cCordLen, 10),
+                new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.72, metalness: 0.08 })
+              );
+              cBungeeMesh.position.copy(cAnchorPos).add(cClipPos).multiplyScalar(0.5);
+              cBungeeMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), cCordDir.normalize());
+              cpapSuspCordMesh = cBungeeMesh;
+              cSuspGrp.add(cBungeeMesh);
+            } else if (csusp.kind === "flex_boom") {
+              const mountBlk = new THREE.Mesh(
+                new THREE.BoxGeometry(18 * SCALE, 14 * SCALE, 18 * SCALE),
+                cDarkHousingMat
+              );
+              mountBlk.position.copy(cAnchorPos);
+              cSuspGrp.add(mountBlk);
+
+              const boomPts =
+                csusp.boom_points_mm && csusp.boom_points_mm.length >= 3
+                  ? csusp.boom_points_mm.map((p) => worldMmToThree(p))
+                  : [cAnchorPos, cAnchorPos.clone().lerp(cClipPos, 0.5).add(new THREE.Vector3(0, 26 * SCALE, 0)), cClipPos];
+              boomPts[boomPts.length - 1] = cClipPos.clone();
+              const boomCurve = new THREE.CatmullRomCurve3(boomPts);
+              const boomMesh = new THREE.Mesh(
+                new THREE.TubeGeometry(boomCurve, 20, 1.4 * SCALE, 8, false),
+                new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.32, metalness: 0.45 })
+              );
+              cSuspGrp.add(boomMesh);
+            }
+
+            const cClipTang = cpapCurve.getTangentAt(csusp.hose_clip_frac ?? 0.48).normalize();
+            const cClipRing = new THREE.Mesh(
+              new THREE.TorusGeometry(cpapRadius + 1.4 * SCALE, 1.4 * SCALE, 8, 22),
+              cMetalClipMat
+            );
+            cClipRing.position.copy(cClipPos);
+            if (cClipTang.lengthSq() > 1e-5) {
+              cClipRing.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), cClipTang);
+            }
+            cpapSuspClipRingMesh = cClipRing;
+            cSuspGrp.add(cClipRing);
+
+            const cSuspInspect: InspectedPartInfo = {
+              key: `cpap_suspension_${csusp.kind}`,
+              name: csusp.label || "CPAP Hose Suspension",
+              subsystem: "toolhead",
+              partGroupId: "cpap_hose",
+              role: `Overhead CPAP hose suspension (${csusp.tension_n.toFixed(2)} N upward tension, ${Math.round(csusp.cord_length_mm)} mm span, k=${csusp.spring_stiffness_n_per_m.toFixed(0)} N/m)`,
+            };
+            cSuspGrp.traverse((child) => {
+              if (child instanceof THREE.Mesh) {
+                tagInspectable(child, cSuspInspect);
+              }
+            });
+            addLayered(cSuspGrp, "cpap_hose", `cpap_hose_${geomCpap.blower_id}`);
+          }
+
+          // Upgrade animated corrugated CPAP hose to 60 FPS XPBD soft-body physics pinned LIVE to bodyPinAnchor!
           if (isAnimatedDeform && cpapPts.length >= 3) {
             stateRef.current.modalConduitTubes = stateRef.current.modalConduitTubes.filter(
               (c) => c.geometry !== cpapGeo
@@ -10690,6 +11008,10 @@ export const PrinterViewport: React.FC<Props> = ({
               cpapMat.color.setHex(0xffffff);
               cpapMat.needsUpdate = true;
             }
+            const cpapIsFree = Boolean(
+              geomCpap.is_free ??
+                (!geomCpap.suspension?.active && !(geomUmb?.active && geomUmb.corouted_with_cpap))
+            );
             stateRef.current.softBodyCables.push(
               createSoftBodyCable({
                 geometry: cpapGeo,
@@ -10698,11 +11020,24 @@ export const PrinterViewport: React.FC<Props> = ({
                 radialSegs: cpapRadial,
                 radius: cpapRadius,
                 eiNm2: geomCpap.hose_ei_nm2 ?? 0.022,
-                dampingRatio: 0.14,
+                dampingRatio: geomCpap.suspension?.active ? 0.22 : cpapIsFree ? 0.08 : 0.14,
                 pinParentObj: bodyPinAnchor,
                 pinLocalOffset: cpapPts[0].clone().sub(stage2RestPos),
+                rigidPinEndDist: 14 * SCALE,
                 colorByStress: isHeatModeAcc,
+                freeMode: cpapIsFree,
                 corrugated: { ribAmpFrac: 0.09, ribCount },
+                suspension: geomCpap.suspension?.active
+                  ? {
+                      anchorWorld: worldMmToThree(geomCpap.suspension.frame_anchor_mm),
+                      clipFrac: geomCpap.suspension.hose_clip_frac ?? 0.48,
+                      tensionN: geomCpap.suspension.tension_n,
+                      stiffnessNPerM: geomCpap.suspension.spring_stiffness_n_per_m,
+                      cordMesh: cpapSuspCordMesh,
+                      clipRingMesh: cpapSuspClipRingMesh,
+                    }
+                  : undefined,
+                tieRings: cpapTieRings.length > 0 ? cpapTieRings : undefined,
               })
             );
           }
@@ -10729,7 +11064,7 @@ export const PrinterViewport: React.FC<Props> = ({
             }
             collarMesh.userData.visLayer = "cpap_hose";
             collarMesh.userData.partKey = `cpap_hose_${geomCpap.blower_id}`;
-            bodyPinAnchor.add(collarMesh);
+            conduitBodyGroup.add(collarMesh);
           }
 
           // Frame bulkhead CPAP flange + blower port stub (oriented along bulkhead inward normal)
@@ -10762,6 +11097,33 @@ export const PrinterViewport: React.FC<Props> = ({
             addLayered(flangeGrp, "cpap_hose", `cpap_hose_${geomCpap.blower_id}`);
           }
         }
+
+        if (incremental) {
+          if (stateRef.current.pinnedKey && !stateRef.current.pinnedMesh) {
+            const matched = stateRef.current.inspectableMeshes.find(
+              (mesh) =>
+                (mesh.userData?.inspectInfo as InspectedPartInfo | undefined)?.key ===
+                stateRef.current.pinnedKey
+            );
+            if (matched && matched.userData?.inspectInfo) {
+              stateRef.current.pinnedMesh = matched;
+              applyInspectHighlight(matched, "pin", 0.65);
+              setPinnedPart(matched.userData.inspectInfo as InspectedPartInfo);
+            }
+          }
+          applyFeaVisibility(
+            hiddenFeaLayersRef.current,
+            hiddenFeaPartsRef.current,
+            viewMode,
+            flexIsolationRef.current,
+            flexIsolationStyleRef.current
+          );
+          requestRenderRef.current?.();
+        }
+        };
+
+        buildConduits(sim, false);
+        stateRef.current.rebuildConduits = buildConduits;
       }
 
       // =====================================================================
@@ -11357,7 +11719,7 @@ export const PrinterViewport: React.FC<Props> = ({
       requestRenderRef.current?.();
     }
   }, [
-    sim,
+    simCore,
     solidFea,
     tetFea,
     showTetPart,
@@ -11385,6 +11747,17 @@ export const PrinterViewport: React.FC<Props> = ({
     beltSelectedSpanIdx,
     beltHarmonic,
   ]);
+
+  // Incremental conduit-only rebuild (~2 ms) when umbilical/CPAP slack, entry, or support changes
+  // without altering the rest of the printer simulation (`simCore` unchanged).
+  useEffect(() => {
+    if (!sim) return;
+    if (lastConduitSimRef.current === sim) return;
+    if (lastBuiltCoreRef.current === simCore && stateRef.current.rebuildConduits) {
+      lastConduitSimRef.current = sim;
+      stateRef.current.rebuildConduits(sim, true);
+    }
+  }, [sim, simCore]);
 
   // Smooth camera transition into / out of Toolhead Punch-In macro view
   useEffect(() => {
@@ -14144,6 +14517,19 @@ export const PrinterViewport: React.FC<Props> = ({
                 >
                   Motion Amp
                 </button>
+                {onOpenBeltSimTab && sim.spec.architecture === "corexy" && (
+                  <>
+                    <span className="hud-divider" aria-hidden="true">|</span>
+                    <button
+                      type="button"
+                      className="hud-pill"
+                      onClick={onOpenBeltSimTab}
+                      title="Open the time-domain Belt Drive Simulation tab to simulate cornering tension, slack, and nozzle ringing"
+                    >
+                      Belt Drive Sim
+                    </button>
+                  </>
+                )}
               </div>
               {motionAmpEnabled && (
                 <div className="hud-card motion-amp-bar" role="region" aria-label="Belts Motion Amplification controls">

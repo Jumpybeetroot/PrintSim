@@ -544,7 +544,7 @@ def x_carriage_block_mass_delta_g(spec: PrinterSpec) -> tuple[float, float]:
     rail_qual = resolve_rail_quality(spec)
     car = hertzian_rail_carriage_stiffness(
         spec.gantry.x_rail_profile,
-        preload=spec.gantry.rail_preload,
+        preload=spec.gantry.effective_x_rail_preload,
         block_type=spec.gantry.rail_block_type,
         rail_quality=spec.gantry.rail_quality,
         preload_fraction_override=spec.model_overrides.rail_preload.preload_fraction,
@@ -566,7 +566,7 @@ def y_carriage_block_mass_delta_g(spec: PrinterSpec) -> tuple[float, float]:
     rail_qual = resolve_rail_quality(spec)
     car = hertzian_rail_carriage_stiffness(
         spec.gantry.y_rail_profile,
-        preload=spec.gantry.rail_preload,
+        preload=spec.gantry.effective_y_rail_preload,
         block_type=spec.gantry.rail_block_type,
         rail_quality=spec.gantry.rail_quality,
         preload_fraction_override=spec.model_overrides.rail_preload.preload_fraction,
@@ -676,7 +676,7 @@ def _populate_linear_rail_telemetry(model: AssemblyModel) -> None:
     model.x_carriage_k_rx_nm_rad = float(props["k_rx_car"])
     model.x_carriage_k_ry_nm_rad = float(props["k_ry_car"])
 
-    if spec.architecture in ("corexy", "cartesian_bedslinger"):
+    if spec.architecture in ("corexy", "box_cartesian", "cartesian_bedslinger"):
         is_unsupported_rail = spec.gantry.x_beam_profile == "unsupported_rail"
         x_rail_prof = get_profile(spec.gantry.x_rail_profile)
         rail_mat = get_material(spec.gantry.rail_material)
@@ -773,7 +773,7 @@ def _populate_linear_rail_telemetry(model: AssemblyModel) -> None:
         rail_qual = resolve_rail_quality(spec)
         y_car = hertzian_rail_carriage_stiffness(
             spec.gantry.y_rail_profile,
-            preload=spec.gantry.rail_preload,
+            preload=spec.gantry.effective_y_rail_preload,
             block_type=spec.gantry.rail_block_type,
             rail_quality=spec.gantry.rail_quality,
             preload_fraction_override=spec.model_overrides.rail_preload.preload_fraction,
@@ -822,7 +822,7 @@ def _apply_corexy_gantry_rails(
     rail_qual_y = resolve_rail_quality(spec)
     y_car = hertzian_rail_carriage_stiffness(
         spec.gantry.y_rail_profile,
-        preload=spec.gantry.rail_preload,
+        preload=spec.gantry.effective_y_rail_preload,
         block_type=spec.gantry.rail_block_type,
         rail_quality=spec.gantry.rail_quality,
         preload_fraction_override=spec.model_overrides.rail_preload.preload_fraction,

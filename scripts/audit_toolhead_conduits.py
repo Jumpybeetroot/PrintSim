@@ -72,6 +72,7 @@ def audit_toolhead(pid: str, base_spec: PrinterSpec, verbose: bool = False) -> l
     spec.toolhead.total_mass_g = float(preset["total_mass_g"])
     spec.toolhead.umbilical_type = "standard"
     spec.toolhead.umbilical_support = "none"
+    spec.toolhead.conduit_sim_mode = "detailed"
 
     is_native_cpap = bool(TOOLHEAD_CPAP_INLET_CATALOG.get(pid, {}).get("is_native_cpap", False))
     spec.toolhead.cpap_blower_id = "ws7040_24v"

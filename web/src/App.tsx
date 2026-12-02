@@ -2,6 +2,7 @@ import { getSceneState, subscribeSceneState } from "./viewport/sceneState";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TooltipLayer } from "./components/TooltipLayer";
 import { BaseMachineModal } from "./components/BaseMachineModal";
+import { RunLocalModal } from "./components/RunLocalModal";
 import { BaselineCompareDrawer } from "./components/BaselineCompareDrawer";
 import { DesignPanel } from "./components/DesignPanel";
 import { MetricsPanel } from "./components/MetricsPanel";
@@ -32,20 +33,37 @@ import {
   encodeSpecToHash,
 } from "./utils/shareSpec";
 import {
+  cancelActiveLocalJob,
+  getLocalProgress,
+  isAbortLikeError,
+  LocalJobProgress,
+  subscribeLocalProgress,
+} from "./utils/localJobProgress";
+import {
+  cancelActiveHeavyJob,
+  clearPagesCache,
+  connectLocalEngine,
+  disconnectLocalEngine,
+  getLocalBackendUrl,
   getPagesEngineStatus,
+  getPagesProgress,
   IS_STATIC_PAGES,
   PagesEngineStatus,
+  PagesJobProgress,
   subscribePagesEngineStatus,
+  subscribePagesProgress,
 } from "./utils/pagesApiBridge";
 import {
   clearAutoSavedSession,
   deleteSavedBuild,
   loadAutoSavedSession,
   loadBaseMachineChosenPreference,
+  loadDetailLevelPreference,
   loadSavedBuilds,
   parseSettingsFile,
   saveAutoSavedSession,
   saveBaseMachineChosenPreference,
+  saveDetailLevelPreference,
   SavedBuildEntry,
   serializeSettingsFile,
   StudioPersistedSettings,
@@ -637,6 +655,21 @@ function describeSpecDiff(
   if ((prev.gantry.rail_preload ?? "Z0") !== (next.gantry.rail_preload ?? "Z0")) {
     diffs.push(`Rail Preload: ${prev.gantry.rail_preload ?? "Z0"} → ${next.gantry.rail_preload ?? "Z0"}`);
   }
+  if ((prev.gantry.x_rail_preload ?? null) !== (next.gantry.x_rail_preload ?? null)) {
+    diffs.push(
+      `X Rail Preload: ${prev.gantry.x_rail_preload ?? "Default"} → ${next.gantry.x_rail_preload ?? "Default"}`
+    );
+  }
+  if ((prev.gantry.y_rail_preload ?? null) !== (next.gantry.y_rail_preload ?? null)) {
+    diffs.push(
+      `Y Rail Preload: ${prev.gantry.y_rail_preload ?? "Default"} → ${next.gantry.y_rail_preload ?? "Default"}`
+    );
+  }
+  if ((prev.gantry.z_rail_preload ?? null) !== (next.gantry.z_rail_preload ?? null)) {
+    diffs.push(
+      `Z Rail Preload: ${prev.gantry.z_rail_preload ?? "Default"} → ${next.gantry.z_rail_preload ?? "Default"}`
+    );
+  }
   if ((prev.gantry.rail_block_type ?? "H") !== (next.gantry.rail_block_type ?? "H")) {
     diffs.push(`Carriage Block: ${prev.gantry.rail_block_type ?? "H"} → ${next.gantry.rail_block_type ?? "H"}`);
   }
@@ -912,14 +945,19 @@ export default function App() {
   const [activeSolidEngine, setActiveSolidEngine] = useState<SolidFeaEngine>("tet10");
   const [topoResult, setTopoResult] = useState<TopologyOptResponse | null>(null);
   const [topoLoading, setTopoLoading] = useState<boolean>(false);
-  // Time-domain belt drive simulation (Shaper tab card + Assembly-view playback)
+  // Time-domain belt drive simulation (Belts tab card + Assembly-view playback)
   const [beltSimRun, setBeltSimRun] = useState<BeltSimRun | null>(null);
   const [beltSimLoading, setBeltSimLoading] = useState<boolean>(false);
   const [beltSimError, setBeltSimError] = useState<string | null>(null);
+  const [beltTabFocusNonce, setBeltTabFocusNonce] = useState<number>(0);
   const beltSimReqIdRef = useRef<number>(0);
   const beltSimAbortRef = useRef<AbortController | null>(null);
   const [beltPlayback] = useState<BeltPlaybackStore>(() => createBeltPlaybackStore());
   useEffect(() => () => beltPlayback.dispose(), [beltPlayback]);
+  const handleOpenBeltSimTab = useCallback(() => {
+    setBeltTabFocusNonce((n) => n + 1);
+    setNarrowPane("results");
+  }, []);
   const [exportingStep, setExportingStep] = useState<boolean>(false);
   const [exportingDxf, setExportingDxf] = useState<boolean>(false);
   const [shareCopied, setShareCopied] = useState<boolean>(false);
@@ -990,7 +1028,13 @@ export default function App() {
   const [modalScaleMode, setModalScaleMode] = useState<ModalScaleMode>(
     () => initialAutoSaved?.modalScaleMode ?? "impact"
   );
-  const [studioDetailLevel, setStudioDetailLevel] = useState<MotionAmpViewLevel>("simple");
+  const [studioDetailLevel, setStudioDetailLevel] = useState<MotionAmpViewLevel>(() =>
+    loadDetailLevelPreference()
+  );
+  const handleDetailLevelChange = useCallback((next: MotionAmpViewLevel) => {
+    setStudioDetailLevel(next);
+    saveDetailLevelPreference(next);
+  }, []);
   const [inspectedPartId, setInspectedPartId] = useState<string | null>(null);
   const [flexIsolation, setFlexIsolation] = useState<FlexIsolationTarget>(NO_FLEX_ISOLATION);
   const [focusFlexRequest, setFocusFlexRequest] = useState<{
@@ -1029,19 +1073,49 @@ export default function App() {
   const [pagesEngineStatus, setPagesEngineStatus] = useState<PagesEngineStatus>(() =>
     getPagesEngineStatus()
   );
+  const [pagesProgress, setPagesProgress] = useState<PagesJobProgress | null>(() =>
+    getPagesProgress()
+  );
+  const [localJobProgress, setLocalJobProgress] = useState<LocalJobProgress | null>(() =>
+    getLocalProgress()
+  );
+  const [localUrlInput, setLocalUrlInput] = useState<string>(() => getLocalBackendUrl());
+  const [localConnectBusy, setLocalConnectBusy] = useState<boolean>(false);
+  const [runLocalModalOpen, setRunLocalModalOpen] = useState<boolean>(false);
+  const [localBannerDismissed, setLocalBannerDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("printsim:dismissLocalBanner") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [enginePopoverMsg, setEnginePopoverMsg] = useState<{
+    kind: "info" | "error";
+    text: string;
+  } | null>(null);
 
   useEffect(() => {
-    if (!IS_STATIC_PAGES) return;
-    return subscribePagesEngineStatus(setPagesEngineStatus);
+    if (!IS_STATIC_PAGES) {
+      return subscribeLocalProgress(setLocalJobProgress);
+    }
+    const unsubStatus = subscribePagesEngineStatus(setPagesEngineStatus);
+    const unsubProg = subscribePagesProgress(setPagesProgress);
+    return () => {
+      unsubStatus();
+      unsubProg();
+    };
   }, []);
-  const [openMenu, setOpenMenu] = useState<"optimize" | "export" | null>(null);
+  const [openMenu, setOpenMenu] = useState<"optimize" | "export" | "engine" | null>(null);
   const optimizeMenuRef = useRef<HTMLDivElement | null>(null);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
+  const engineMenuRef = useRef<HTMLDivElement | null>(null);
 
   // Refs for atomic history capture, live studio bridge & stale-request guarding
   const clientIdRef = useRef<string>(getOrCreateStudioClientId());
   const simReqIdRef = useRef<number>(0);
   const simAbortRef = useRef<AbortController | null>(null);
+  const simInFlightRef = useRef<boolean>(false);
+  const conduitAbortRef = useRef<AbortController | null>(null);
   const paretoReqIdRef = useRef<number>(0);
   const deepVerifyReqIdRef = useRef<number>(0);
   const simRef = useRef<SimulationResponse | null>(null);
@@ -1143,6 +1217,8 @@ export default function App() {
         baselineName?: string;
         toolheadRelPosOverride?: [number, number, number];
         panelMeshNOverride?: number;
+        historyBaseSim?: SimulationResponse | null;
+        keepConduitPreview?: boolean;
       }
     ) => {
       const reqId = ++simReqIdRef.current;
@@ -1150,11 +1226,17 @@ export default function App() {
       // drop it from its queue (and the local server connection is released) instead of making
       // the latest edit wait behind results that will be discarded anyway.
       simAbortRef.current?.abort();
+      if (!options?.keepConduitPreview) {
+        conduitAbortRef.current?.abort();
+      }
       const abortCtl = new AbortController();
       simAbortRef.current = abortCtl;
+      simInFlightRef.current = true;
       const activeFil = filOverride ?? filamentRef.current;
       const activeRelPos = options?.toolheadRelPosOverride ?? toolheadRelPosRef.current;
       const activePanelMeshN = options?.panelMeshNOverride ?? panelMeshNRef.current;
+      const baseSimForHistory =
+        options?.historyBaseSim !== undefined ? options.historyBaseSim : simRef.current;
       clearDeepVerify();
       setLoading(true);
       setBomLoading(true);
@@ -1177,68 +1259,192 @@ export default function App() {
           throw new Error(errBody.detail || "Simulation failed");
         }
         const data: SimulationResponse = await res.json();
-        // Superseded while solving: skip the follow-up BOM request entirely
-        if (reqId !== simReqIdRef.current) return false;
-        const bomData = await fetchBomForSpec(data.spec, stockLengthRef.current);
-
-        // Ignore stale out-of-order responses
+        // Superseded while solving: skip state commit and follow-up BOM request entirely
         if (reqId !== simReqIdRef.current) return false;
 
+        const isFirstSim = !baseSimForHistory;
         if (options?.isBaselineReset) {
           const label = `Stock ${options.baselineName || data.printer_name}`;
           setBaselineSim(data);
-          setBaselineBom(bomData);
           setBaselineSpec(data.spec);
           setBaselineFilamentId(activeFil);
           setBaselineLabel(label);
           setHistory([]);
           setLastChangeSummary(null);
           setCompareMode("last");
+        } else if (baseSimForHistory) {
+          const snap: HistorySnapshot = {
+            sim: baseSimForHistory,
+            bom: bomRef.current,
+            spec: baseSimForHistory.spec,
+            filamentId: filamentRef.current,
+            label: lastChangeRef.current,
+          };
+          setHistory((prev) => [...prev.slice(-19), snap]);
+          const resolvedLabel =
+            options?.changeLabel ||
+            describeSpecDiff(baseSimForHistory.spec, data.spec, catalogRef.current);
+          setLastChangeSummary(resolvedLabel);
+          setCompareMode("last");
         } else {
-          const currentSim = simRef.current;
-          if (currentSim) {
-            const snap: HistorySnapshot = {
-              sim: currentSim,
-              bom: bomRef.current,
-              spec: currentSim.spec,
-              filamentId: filamentRef.current,
-              label: lastChangeRef.current,
-            };
-            setHistory((prev) => [...prev.slice(-19), snap]);
-            const resolvedLabel =
-              options?.changeLabel ||
-              describeSpecDiff(currentSim.spec, data.spec, catalogRef.current);
-            setLastChangeSummary(resolvedLabel);
-            setCompareMode("last");
-          } else {
-            // First simulation ever loaded
-            setBaselineSim(data);
-            setBaselineBom(bomData);
-            setBaselineSpec(data.spec);
-            setBaselineFilamentId(activeFil);
-            setBaselineLabel(`Stock ${data.printer_name}`);
-          }
+          // First simulation ever loaded
+          setBaselineSim(data);
+          setBaselineSpec(data.spec);
+          setBaselineFilamentId(activeFil);
+          setBaselineLabel(`Stock ${data.printer_name}`);
         }
 
+        // Commit simulation immediately so 3D viewport & KPIs update without waiting on /api/bom
         setSim(data);
-        setBom(bomData);
         setSpec(data.spec);
         setYamlText(data.yaml_text);
         setLayerLimit(Math.max(0, data.virtual_print.layer_count - 1));
+        setLoading(false);
+        simInFlightRef.current = false;
+
+        // Fetch BOM asynchronously in the background without delaying the viewport
+        void fetchBomForSpec(data.spec, stockLengthRef.current).then((bomData) => {
+          if (reqId !== simReqIdRef.current) return;
+          setBom(bomData);
+          if (options?.isBaselineReset || isFirstSim) {
+            setBaselineBom(bomData);
+          }
+          setBomLoading(false);
+        });
         return true;
       } catch (e) {
         if (reqId === simReqIdRef.current) {
-          setError(e instanceof Error ? e.message : String(e));
+          const isAbort = e instanceof DOMException && e.name === "AbortError";
+          if (!isAbort) {
+            setError(e instanceof Error ? e.message : String(e));
+          }
         }
         return false;
       } finally {
         if (reqId === simReqIdRef.current) {
+          simInFlightRef.current = false;
           setLoading(false);
           setBomLoading(false);
         }
       }
     },
     [clearDeepVerify, fetchBomForSpec]
+  );
+
+  const runConduitsFast = useCallback(
+    async (
+      nextSpec: PrinterSpecData,
+      currentSim: SimulationResponse,
+      options: {
+        changeLabel: string;
+        mode: "commit" | "preview";
+        pairedSimReqId?: number;
+      }
+    ): Promise<boolean> => {
+      conduitAbortRef.current?.abort();
+      const abortCtl = new AbortController();
+      conduitAbortRef.current = abortCtl;
+
+      const reqIdAtStart =
+        options.mode === "commit" ? ++simReqIdRef.current : (options.pairedSimReqId ?? simReqIdRef.current);
+
+      const geom = currentSim.geometry;
+      const thNodeId = geom.toolhead_node_id || "toolhead";
+      const thNode = geom.nodes.find((n) => n.id === thNodeId);
+      const baseNodeId =
+        geom.toolhead_junction_node_id || geom.toolhead_cog_node_id || thNodeId;
+
+      const sf = currentSim.static_fea;
+      const dispXMap = sf.nodal_displacements_x_mm ?? sf.nodal_displacements_mm;
+      const dispYMap = sf.nodal_displacements_y_mm ?? sf.nodal_displacements_mm;
+      const rotXMap = sf.nodal_rotations_x_mrad ?? sf.nodal_rotations_mrad;
+      const rotYMap = sf.nodal_rotations_y_mrad ?? sf.nodal_rotations_mrad;
+      const dX = dispXMap?.[baseNodeId];
+      const dY = dispYMap?.[baseNodeId];
+      const rX = rotXMap?.[baseNodeId];
+      const rY = rotYMap?.[baseNodeId];
+
+      const modes = currentSim.modal_fea?.modes ?? [];
+      const globalModeFreqs: number[] = [];
+      const globalModeBaseVecs: number[][] = [];
+      for (const m of modes) {
+        globalModeFreqs.push(m.frequency_hz);
+        const v = m.nodal_vectors?.[baseNodeId] ?? m.nodal_vectors?.[thNodeId] ?? [0, 0, 0];
+        const r = m.nodal_rotations?.[baseNodeId] ?? m.nodal_rotations?.[thNodeId] ?? [0, 0, 0];
+        globalModeBaseVecs.push([v[0], v[1], v[2], r[0], r[1], r[2]]);
+      }
+
+      try {
+        const res = await fetch("/api/conduits", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            spec: nextSpec,
+            toolhead_rel_pos: toolheadRelPosRef.current,
+            toolhead_world_mm: thNode ? thNode.position_mm : null,
+            base_disp_x_um: dX ? [dX[0] * 1000, dX[1] * 1000, dX[2] * 1000] : null,
+            base_disp_y_um: dY ? [dY[0] * 1000, dY[1] * 1000, dY[2] * 1000] : null,
+            base_rot_x_rad: rX ? [rX[0] * 1e-3, rX[1] * 1e-3, rX[2] * 1e-3] : null,
+            base_rot_y_rad: rY ? [rY[0] * 1e-3, rY[1] * 1e-3, rY[2] * 1e-3] : null,
+            global_mode_freqs_hz: globalModeFreqs,
+            global_mode_base_vecs: globalModeBaseVecs,
+          }),
+          signal: abortCtl.signal,
+        });
+        if (!res.ok) return false;
+        const patch = (await res.json()) as {
+          umbilical: SimulationResponse["geometry"]["umbilical"];
+          cpap_hose: SimulationResponse["geometry"]["cpap_hose"];
+          umbilical_fea: NonNullable<SimulationResponse["toolhead_accessories_fea"]>["umbilical"];
+          cpap_hose_fea: NonNullable<SimulationResponse["toolhead_accessories_fea"]>["cpap_hose"];
+          spec: PrinterSpecData;
+          yaml_text: string;
+        };
+
+        // Ignore if superseded by a newer simulation or if the full sim already landed
+        if (reqIdAtStart !== simReqIdRef.current) return false;
+        if (options.mode === "preview" && !simInFlightRef.current) return false;
+
+        const baseForPatch = simRef.current ?? currentSim;
+        // Preserve static_fea, modal_fea, geometry.nodes/members/belts/etc. object references
+        // so PrinterViewport skips full scene rebuild and only rebuilds the conduit subgroup!
+        const patchedSim: SimulationResponse = {
+          ...baseForPatch,
+          spec: patch.spec,
+          yaml_text: patch.yaml_text,
+          geometry: {
+            ...baseForPatch.geometry,
+            umbilical: patch.umbilical,
+            cpap_hose: patch.cpap_hose,
+          },
+          toolhead_accessories_fea: {
+            ...(baseForPatch.toolhead_accessories_fea ?? {}),
+            umbilical: patch.umbilical_fea,
+            cpap_hose: patch.cpap_hose_fea,
+          },
+        };
+
+        if (options.mode === "commit") {
+          const snap: HistorySnapshot = {
+            sim: baseForPatch,
+            bom: bomRef.current,
+            spec: baseForPatch.spec,
+            filamentId: filamentRef.current,
+            label: lastChangeRef.current,
+          };
+          setHistory((prev) => [...prev.slice(-19), snap]);
+          setLastChangeSummary(options.changeLabel);
+          setCompareMode("last");
+          setSpec(patch.spec);
+          setYamlText(patch.yaml_text);
+        }
+        setSim(patchedSim);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    []
   );
 
   // Refresh BOM when user switches stock bar length (1000mm <-> 2000mm)
@@ -1452,10 +1658,14 @@ export default function App() {
     }
   }, []);
 
-  // Time-domain CoreXY belt drive simulation (local server only; ~5-10 s). The result stays here
-  // so the Shaper-tab card and the Assembly view play back the same run.
+  // Time-domain CoreXY belt drive simulation (runs in browser WASM heavy worker or local server).
+  // The result stays here so the Shaper-tab card and the Assembly view play back the same run.
   const runBeltSim = useCallback(
-    async (choice: BeltSimScenarioChoice, runSpec: PrinterSpecData) => {
+    async (
+      choice: BeltSimScenarioChoice,
+      runSpec: PrinterSpecData,
+      options?: { fastPreview?: boolean }
+    ) => {
       const scenario = BELT_SIM_SCENARIOS.find((s) => s.id === choice) ?? BELT_SIM_SCENARIOS[0];
       const reqId = ++beltSimReqIdRef.current;
       beltSimAbortRef.current?.abort();
@@ -1475,6 +1685,7 @@ export default function App() {
             toolhead_rel_pos: toolheadRelPosRef.current,
             include_series: true,
             include_frames: true,
+            fast_preview: Boolean(options?.fastPreview),
           }),
           signal: abortCtl.signal,
         });
@@ -1503,6 +1714,13 @@ export default function App() {
     },
     [beltPlayback]
   );
+
+  const cancelBeltSim = useCallback(() => {
+    beltSimReqIdRef.current += 1;
+    beltSimAbortRef.current?.abort();
+    beltSimAbortRef.current = null;
+    setBeltSimLoading(false);
+  }, []);
 
   const downloadTopoStl = useCallback(async (params: TopoOptRequestParams) => {
     setTopoLoading(true);
@@ -1946,8 +2164,9 @@ export default function App() {
   useEffect(() => subscribeSceneState(() => setSceneRev((r) => r + 1)), []);
 
   // Live Studio Session Bridge: debounced state sync -> POST /api/studio/state
+  // Active in local `printsim serve` sessions and whenever GitHub Pages is connected to a local server.
   useEffect(() => {
-    if (IS_STATIC_PAGES) return;
+    if (IS_STATIC_PAGES && pagesEngineStatus.mode !== "local") return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       if (cancelled) return;
@@ -2001,11 +2220,12 @@ export default function App() {
     inspectedPartId,
     spec,
     sceneRev,
+    pagesEngineStatus.mode,
   ]);
 
   // Live Studio Session Bridge: visibility-aware poll GET /api/studio/commands every 2000ms
   useEffect(() => {
-    if (IS_STATIC_PAGES) return;
+    if (IS_STATIC_PAGES && pagesEngineStatus.mode !== "local") return;
     let active = true;
     let inFlight = false;
     let pollTimerId: number | null = null;
@@ -2186,17 +2406,114 @@ export default function App() {
       clearPollTimer();
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, []);
+  }, [pagesEngineStatus.mode]);
 
   const handleSpecChange = useCallback(
     (next: PrinterSpecData, changeLabel?: string) => {
       const label = changeLabel || describeSpecDiff(spec, next, catalog);
+      const currentSim = simRef.current;
       clearDeepVerify();
       setSpec(next);
       setOptMessage(null);
+
+      // Classify whether this edit only touches umbilical/CPAP conduit parameters:
+      // - "conduit_only": pure routing/geometry fields (slack, entry wall/offset, suspension offset,
+      //   CPAP support) that never change global FEA, modal, thermal, or BOM -> ~7 ms fast path.
+      // - "conduit_with_physics": umbilical_support / type / mass / rubbing -> instant ~7 ms 3D
+      //   conduit preview while full /api/simulate computes updated modal/shaper KPIs in parallel.
+      const classifyConduitDiff = (
+        prev: PrinterSpecData | null,
+        candidate: PrinterSpecData
+      ): "conduit_only" | "conduit_with_physics" | "full" => {
+        if (!prev) return "full";
+        const allTopKeys = new Set([...Object.keys(prev), ...Object.keys(candidate)]);
+        for (const k of allTopKeys) {
+          if (k === "toolhead") continue;
+          if (
+            JSON.stringify((prev as unknown as Record<string, unknown>)[k]) !==
+            JSON.stringify((candidate as unknown as Record<string, unknown>)[k])
+          ) {
+            return "full";
+          }
+        }
+        const pureFields = new Set([
+          "umbilical_slack_mm",
+          "umbilical_entry_wall",
+          "umbilical_entry_offset_mm",
+          "umbilical_suspension_offset_mm",
+          "cpap_slack_mm",
+          "cpap_entry_wall",
+          "cpap_entry_offset_mm",
+          "cpap_suspension_offset_mm",
+          "cpap_support",
+        ]);
+        const physicsConduitFields = new Set([
+          "umbilical_support",
+          "umbilical_type",
+          "umbilical_rubbing",
+          "umbilical_mass_g",
+        ]);
+        const prevTh = prev.toolhead as unknown as Record<string, unknown>;
+        const nextTh = candidate.toolhead as unknown as Record<string, unknown>;
+        const thKeys = new Set([...Object.keys(prevTh), ...Object.keys(nextTh)]);
+        let hasPhysicsConduitChange = false;
+        let hasPureConduitChange = false;
+        for (const k of thKeys) {
+          if (JSON.stringify(prevTh[k]) === JSON.stringify(nextTh[k])) continue;
+          if (k === "conduit_sim_mode") {
+            const hasSupportOrRub =
+              (prev.toolhead.umbilical_support ?? "none") !== "none" ||
+              (candidate.toolhead.umbilical_support ?? "none") !== "none" ||
+              (prev.toolhead.umbilical_rubbing ?? "none") !== "none" ||
+              (candidate.toolhead.umbilical_rubbing ?? "none") !== "none";
+            if (hasSupportOrRub) {
+              hasPhysicsConduitChange = true;
+            } else {
+              hasPureConduitChange = true;
+            }
+          } else if (pureFields.has(k)) {
+            hasPureConduitChange = true;
+          } else if (physicsConduitFields.has(k)) {
+            hasPhysicsConduitChange = true;
+          } else {
+            return "full";
+          }
+        }
+        if (hasPhysicsConduitChange) return "conduit_with_physics";
+        if (hasPureConduitChange) return "conduit_only";
+        return "conduit_only";
+      };
+
+      const diffKind = currentSim ? classifyConduitDiff(currentSim.spec, next) : "full";
+      if (diffKind === "conduit_only" && currentSim && !simInFlightRef.current) {
+        void runConduitsFast(next, currentSim, { changeLabel: label, mode: "commit" }).then(
+          (ok) => {
+            if (!ok) {
+              void runSimulate({ spec: next }, gcodeText, undefined, { changeLabel: label });
+            }
+          }
+        );
+        return;
+      }
+
+      if (diffKind === "conduit_with_physics" && currentSim) {
+        void runSimulate({ spec: next }, gcodeText, undefined, {
+          changeLabel: label,
+          historyBaseSim: currentSim,
+          keepConduitPreview: true,
+        });
+        const pairedSimReqId = simReqIdRef.current;
+        void runConduitsFast(next, currentSim, {
+          changeLabel: label,
+          mode: "preview",
+          pairedSimReqId,
+        });
+        return;
+      }
+
       void runSimulate({ spec: next }, gcodeText, undefined, { changeLabel: label });
     },
-    [catalog, clearDeepVerify, gcodeText, runSimulate, spec]
+    [catalog, clearDeepVerify, gcodeText, runConduitsFast, runSimulate, spec]
   );
 
   const handleInspectBedWarp = useCallback(() => {
@@ -2357,7 +2674,9 @@ export default function App() {
         changeLabel: `AI Optimize (${optObjective})`,
       });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (!isAbortLikeError(e)) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
     } finally {
       setOptimizing(false);
     }
@@ -2388,7 +2707,7 @@ export default function App() {
       if (reqId !== paretoReqIdRef.current) return;
       setParetoData(data);
     } catch (e) {
-      if (reqId === paretoReqIdRef.current) {
+      if (reqId === paretoReqIdRef.current && !isAbortLikeError(e)) {
         setParetoError(e instanceof Error ? e.message : String(e));
       }
     } finally {
@@ -2427,7 +2746,7 @@ export default function App() {
       setDeepVerifyResult(data);
       setViewingDeepSim(true);
     } catch (e) {
-      if (reqId === deepVerifyReqIdRef.current) {
+      if (reqId === deepVerifyReqIdRef.current && !isAbortLikeError(e)) {
         setError(e instanceof Error ? e.message : String(e));
       }
     } finally {
@@ -2598,6 +2917,7 @@ export default function App() {
       if (!target) return;
       if (openMenu === "optimize" && optimizeMenuRef.current?.contains(target)) return;
       if (openMenu === "export" && exportMenuRef.current?.contains(target)) return;
+      if (openMenu === "engine" && engineMenuRef.current?.contains(target)) return;
       setOpenMenu(null);
     };
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -2638,22 +2958,190 @@ export default function App() {
           <span className="brand-badge">PrintSim v{__APP_VERSION__}</span>
           <span className="brand-subtitle">Multiphysics 3D Printer Studio</span>
           {IS_STATIC_PAGES ? (
-            <span
-              className={`wasm-engine-pill ${pagesEngineStatus.state}`}
-              title={
-                pagesEngineStatus.detail ||
-                "In-browser Python WebAssembly (Pyodide) multiphysics engine"
-              }
-            >
-              <span className="wasm-engine-dot" aria-hidden="true" />
-              <span>
-                {pagesEngineStatus.state === "ready"
-                  ? "Browser Engine"
-                  : pagesEngineStatus.state === "error"
-                  ? "WASM Error"
-                  : "WASM Loading…"}
-              </span>
-            </span>
+            <div className="wasm-engine-menu-wrap" ref={engineMenuRef}>
+              <button
+                type="button"
+                className={`wasm-engine-pill ${
+                  pagesProgress
+                    ? "booting"
+                    : pagesEngineStatus.mode === "local"
+                      ? "ready"
+                      : pagesEngineStatus.state
+                }`}
+                aria-expanded={openMenu === "engine"}
+                aria-haspopup="dialog"
+                onClick={() => {
+                  setEnginePopoverMsg(null);
+                  setOpenMenu((prev) => (prev === "engine" ? null : "engine"));
+                }}
+                title={
+                  pagesProgress
+                    ? `${pagesProgress.label} (${Math.round((pagesProgress.step / Math.max(pagesProgress.total, 1)) * 100)}%) — click to manage or cancel`
+                    : pagesEngineStatus.detail ||
+                      "In-browser Python WebAssembly (Pyodide) multiphysics engine — click to configure or connect to a local server"
+                }
+              >
+                <span className="wasm-engine-dot" aria-hidden="true" />
+                <span>
+                  {pagesProgress
+                    ? `${Math.round((pagesProgress.step / Math.max(pagesProgress.total, 1)) * 100)}% · Working…`
+                    : pagesEngineStatus.mode === "local"
+                      ? "Local Engine ▾"
+                      : pagesEngineStatus.state === "ready"
+                        ? "Browser WASM ▾"
+                        : pagesEngineStatus.state === "error"
+                          ? "WASM Error ▾"
+                          : "WASM Loading…"}
+                </span>
+              </button>
+              {openMenu === "engine" && (
+                <div
+                  className="wasm-engine-popover"
+                  role="dialog"
+                  aria-label="Compute Engine Settings"
+                >
+                  <div className="wasm-engine-popover-header">
+                    <span className="wasm-engine-popover-title">Compute Engine</span>
+                    <span className="badge-pill">
+                      {pagesEngineStatus.mode === "local" ? "Local Server" : "Browser WASM"}
+                    </span>
+                  </div>
+                  <div className="wasm-engine-popover-detail">
+                    {pagesEngineStatus.detail || "In-browser Pyodide 2-worker engine"}
+                  </div>
+
+                  {pagesProgress && (
+                    <div className="wasm-engine-section">
+                      <div className="wasm-engine-progress-head">
+                        <span>{pagesProgress.label}</span>
+                        <span className="wasm-engine-pct">
+                          {Math.round(
+                            (pagesProgress.step / Math.max(pagesProgress.total, 1)) * 100
+                          )}
+                          %
+                        </span>
+                      </div>
+                      <progress
+                        className="wasm-engine-progress"
+                        value={pagesProgress.step}
+                        max={Math.max(pagesProgress.total, 1)}
+                      />
+                      <div className="wasm-engine-actions">
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => {
+                            cancelActiveHeavyJob();
+                            setEnginePopoverMsg({ kind: "info", text: "Active job cancelled." });
+                          }}
+                        >
+                          Cancel Job
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="wasm-engine-section">
+                    <div className="field-row">
+                      <label htmlFor="engine-local-url">Local Server URL</label>
+                      <input
+                        id="engine-local-url"
+                        type="url"
+                        value={localUrlInput}
+                        disabled={localConnectBusy || pagesEngineStatus.mode === "local"}
+                        placeholder="http://127.0.0.1:8000"
+                        onChange={(e) => setLocalUrlInput(e.target.value)}
+                      />
+                    </div>
+                    <div className="wasm-engine-actions">
+                      {pagesEngineStatus.mode === "local" ? (
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => {
+                            disconnectLocalEngine();
+                            setEnginePopoverMsg({
+                              kind: "info",
+                              text: "Disconnected. Switched back to Browser WASM.",
+                            });
+                          }}
+                        >
+                          Disconnect (Use WASM)
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn primary"
+                          disabled={localConnectBusy}
+                          onClick={async () => {
+                            setLocalConnectBusy(true);
+                            setEnginePopoverMsg(null);
+                            const res = await connectLocalEngine(localUrlInput);
+                            setLocalConnectBusy(false);
+                            if (res.ok) {
+                              setEnginePopoverMsg({
+                                kind: "info",
+                                text: `Connected to PrintSim${res.version ? ` v${res.version}` : ""} at ${res.url}`,
+                              });
+                            } else {
+                              setEnginePopoverMsg({
+                                kind: "error",
+                                text: res.error || "Could not reach local PrintSim server.",
+                              });
+                            }
+                          }}
+                        >
+                          {localConnectBusy ? "Connecting…" : "Connect to Local Server"}
+                        </button>
+                      )}
+                    </div>
+                    <div className="hint-line">
+                      Run <code>uv run printsim serve</code> locally for 3–5× native speed, Curved
+                      Tet10 FEA, OpenCASCADE STEP export, CLI sweeps &amp; AI MCP tools.
+                    </div>
+                    <div className="wasm-engine-actions">
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => {
+                          setOpenMenu(null);
+                          setRunLocalModalOpen(true);
+                        }}
+                      >
+                        How to Install &amp; Run Locally…
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="wasm-engine-section">
+                    <div className="wasm-engine-actions">
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={async () => {
+                          await clearPagesCache();
+                          setEnginePopoverMsg({
+                            kind: "info",
+                            text: "Cleared cached simulations and WASM bundle.",
+                          });
+                        }}
+                      >
+                        Clear Cache
+                      </button>
+                    </div>
+                  </div>
+
+                  {enginePopoverMsg && (
+                    <div
+                      className={`hint-line ${enginePopoverMsg.kind === "error" ? "danger" : ""}`}
+                      role="status"
+                    >
+                      {enginePopoverMsg.text}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           ) : (
             <span
               className="agent-sync-pill"
@@ -2712,6 +3200,32 @@ export default function App() {
                 }}
               />
               <span>Agent Sync</span>
+            </span>
+          )}
+          {!IS_STATIC_PAGES && localJobProgress && (
+            <span
+              className="local-job-pill"
+              role="status"
+              title={`${localJobProgress.label} (${Math.round(
+                (localJobProgress.step / Math.max(localJobProgress.total, 1)) * 100
+              )}%)`}
+            >
+              <span className="wasm-engine-dot" aria-hidden="true" />
+              <span className="local-job-pill-pct">
+                {Math.round(
+                  (localJobProgress.step / Math.max(localJobProgress.total, 1)) * 100
+                )}
+                %
+              </span>
+              <span className="local-job-pill-label">{localJobProgress.label}</span>
+              <button
+                type="button"
+                className="local-job-pill-cancel"
+                aria-label={`Cancel ${localJobProgress.label}`}
+                onClick={cancelActiveLocalJob}
+              >
+                Cancel
+              </button>
             </span>
           )}
           {optMessage && (
@@ -2976,6 +3490,43 @@ export default function App() {
         </div>
       </header>
 
+      {IS_STATIC_PAGES && pagesEngineStatus.mode !== "local" && !localBannerDismissed && (
+        <div className="pages-local-banner" role="region" aria-label="Run PrintSim locally">
+          <div className="pages-local-banner-text">
+            <span>
+              <strong>Running in Browser (WebAssembly)</strong> — Install PrintSim locally for 3–5×
+              native speed, Curved Tet10 FEA, OpenCASCADE STEP export, CLI sweeps &amp; AI MCP
+              tools.
+            </span>
+          </div>
+          <div className="pages-local-banner-actions">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setRunLocalModalOpen(true)}
+            >
+              Install &amp; Run Locally
+            </button>
+            <button
+              type="button"
+              className="pages-local-banner-dismiss"
+              aria-label="Dismiss local install notice"
+              title="Dismiss (always available under Browser WASM ▾)"
+              onClick={() => {
+                setLocalBannerDismissed(true);
+                try {
+                  localStorage.setItem("printsim:dismissLocalBanner", "1");
+                } catch {
+                  // ignore storage errors
+                }
+              }}
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      )}
+
       <nav className="pane-switch" aria-label="Workspace pane">
         {(
           [
@@ -3068,8 +3619,9 @@ export default function App() {
           onRegisterCapture={handleRegisterCapture}
           beltSim={beltSimIsCurrent ? beltSimRun : null}
           beltPlayback={beltPlayback}
+          onOpenBeltSimTab={handleOpenBeltSimTab}
           detailLevel={studioDetailLevel}
-          onDetailLevelChange={setStudioDetailLevel}
+          onDetailLevelChange={handleDetailLevelChange}
         />
 
         <MetricsPanel
@@ -3118,7 +3670,9 @@ export default function App() {
           beltSimLoading={beltSimLoading}
           beltSimError={beltSimError}
           onRunBeltSim={runBeltSim}
+          onCancelBeltSim={cancelBeltSim}
           beltPlayback={beltPlayback}
+          beltTabFocusNonce={beltTabFocusNonce}
         />
       </main>
 
@@ -3132,6 +3686,16 @@ export default function App() {
           setBaseMachineModalOpen(false);
         }}
       />
+
+      {IS_STATIC_PAGES && (
+        <RunLocalModal
+          open={runLocalModalOpen}
+          onClose={() => setRunLocalModalOpen(false)}
+          engineStatus={pagesEngineStatus}
+          localUrlInput={localUrlInput}
+          onLocalUrlInputChange={setLocalUrlInput}
+        />
+      )}
 
       <ParetoModal
         open={paretoOpen}

@@ -16,7 +16,7 @@ uv run python scripts/audit_toolhead_conduits.py --all
 ```
 
 Record the exact **Port-0–relative** coordinates (`mm`) from the GLB submeshes:
-- **Extruder mount pad / integrated stepper rear face**: `mount_pad_from_port0_mm` or `integrated_stepper_rear_from_port0_mm` (or `bowden_board_mount_from_port0_mm` for remote-Bowden toolheads).
+- **Extruder mount pad / integrated stepper rear face**: `mount_pad_from_port0_mm` or `integrated_stepper_rear_from_port0_mm` (or `bowden_board_mount_from_port0_mm` for remote-Bowden toolheads). For side-facing integrated NEMA14 motors (e.g., Archetype Breakneck Sherpa Micro facing `-X`), also set `"integrated_stepper_yaw_deg": 90.0` so `resolve_probe_and_board_mounts()` and `PrinterViewport.tsx` rotate the board/standoff mount flush onto the actual motor face.
 - **Integrated extruder check**: If the toolhead GLB already includes an extruder/motor mesh (e.g. `cw2_motor`, `xol_motor`, `arch_motor`, `eva3_extruder`, `vz_printhead` `component25`), set `"has_integrated_extruder_mesh": True` in `TOOLHEAD_EXTRUDER_MOUNT_CATALOG` so an external extruder GLB is never double-rendered.
 - **Umbilical gland & strain-relief tower**: Measure both the cable exit/gland center (`p_exit`) and the top of the strain-relief post/tower (`p_relief`).
   - **Exact tangent clearance rule**: For an `8 mm` OD umbilical (`4 mm` radius) sitting in front of a vertical strain-relief tower whose front face is at `Y_tower`:
@@ -70,3 +70,7 @@ uv run printsim check               # CAD asset contract gate
    `resolve_conduit_frame_entry()` allows `X/Y` up to `±500 mm` outside the bare frame and `Z` up to `fh + 600 mm` (UI inputs `±600 mm`), and `compute_cpap_hose_routing()` / `compute_umbilical_routing()` automatically lift ceiling clamps and suppress spurious panel-rub warnings on panels the user intentionally routed beyond.
 8. **Integrated CAD strain-relief cantilever flex**:
    Any integrated strain-relief post (`||strain_relief_mm - toolhead_exit_mm|| >= 10 mm`) without a separate board-mount flex mast automatically captures sparse post vertices along `[toolhead_exit_mm → strain_relief_mm]` (`additive: true` in `softBodyCable.ts`) so the printed post bends elastically as an Euler-Bernoulli cantilever on top of `deformBodyMesh` when pulled by the umbilical in Modal, FEA Stress (Motion Amp), and static FEA Stress views.
+9. **Keep `activeBoardObj` at identity rest rotation (`mount_yaw_deg` on inner child group)**:
+   For side-facing integrated extruders (e.g., Archetype Breakneck Sherpa Micro with `integrated_stepper_yaw_deg = 90.0`), apply `mount_yaw_deg` to an inner child group inside `boardWrap`/`boardGrp` while keeping `activeBoardObj` unrotated. Otherwise `localToWorld` double-rotates world-space `pinLocalOffset`, `mastNodeOffsets`, `rigidPinOffsets`, and `thGland` by another `90°` during animation.
+10. **CPAP hose is free by default unless `cpap_support` is set**:
+    `toolhead.cpap_support` defaults to `"none"` (free unconstrained hose: no forced umbilical spine clips, relaxed gravity drape, softened `freeMode` XPBD soft-body sway). Co-routing (`coroute_umbilical`) or overhead suspension (`badge_retractor`, `bungee_cord`, `flex_boom` with movable `cpap_suspension_offset_mm`) activates only when selected.

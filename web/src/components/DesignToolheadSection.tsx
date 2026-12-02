@@ -5,6 +5,7 @@ import {
   CadSuperelementSummary,
   CatalogResponse,
   ConduitEntryWallType,
+  CpapSupportType,
   ExtruderPresetType,
   HotendMountStyle,
   PrinterSpecData,
@@ -26,6 +27,7 @@ import {
   PresetAffectsStrip,
   clearModelOverrideGroup,
 } from "./ModelOverrideControl";
+import { DebouncedNumberInput } from "./DebouncedNumberInput";
 
 export interface BakedHardwareAssetManifest {
   asset_id?: string;
@@ -2393,14 +2395,23 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                           ? "No toolhead board is selected below — select a board to model PCB standoff resonance."
                           : null;
 
+                  const currentConduitMode = spec.toolhead.conduit_sim_mode ?? "simple";
+                  const isSimpleConduit = currentConduitMode === "simple";
                   const currentUmbType: UmbilicalType = spec.toolhead.umbilical_type ?? "standard";
                   const currentUmbMeta = umbilicalTypes.find((u) => u.id === currentUmbType);
                   const currentUmbSupport: UmbilicalSupportType = spec.toolhead.umbilical_support ?? "none";
                   const currentSupportMeta = umbilicalSupports.find((s) => s.id === currentUmbSupport);
                   const currentUmbMassG =
                     (spec.toolhead.umbilical_mass_g ?? currentUmbMeta?.mass_g ?? 40) +
-                    (currentSupportMeta?.mass_delta_g ?? 0);
+                    (isSimpleConduit ? 0 : (currentSupportMeta?.mass_delta_g ?? 0));
                   const currentRub: UmbilicalRubbingType = spec.toolhead.umbilical_rubbing ?? "none";
+                  const cpapBlowerActive = Boolean(
+                    spec.toolhead.cpap_blower_id && spec.toolhead.cpap_blower_id !== "none"
+                  );
+                  const cpapHoseIdMm = spec.toolhead.cpap_hose_id_mm ?? 15;
+                  const cpapDragMassG = cpapBlowerActive
+                    ? Math.round(18 * Math.pow(Math.max(cpapHoseIdMm, 5) / 15, 3.15))
+                    : 0;
 
                   return (
                     <>
@@ -2643,38 +2654,127 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                       )}
 
                       <div className="field-row">
-                        <label htmlFor="dp-umbilical-type">
-                          <span>Umbilical Routing</span>
-                          <span className="sub-block-tag">{Math.round(currentUmbMassG)} g</span>
-                        </label>
-                        <select
-                          id="dp-umbilical-type"
-                          value={currentUmbType}
-                          title="Toolhead wiring/hose architecture governing moving umbilical mass and cable whip"
-                          onChange={(e) => {
-                            const nextType = e.target.value as UmbilicalType;
-                            const meta = umbilicalTypes.find((u) => u.id === nextType);
-                            update(
-                              (d) => {
-                                d.toolhead.umbilical_type = nextType;
-                                if (nextType !== "custom") {
-                                  d.toolhead.umbilical_mass_g = meta?.mass_g ?? 40;
-                                } else if (d.toolhead.umbilical_mass_g == null) {
-                                  d.toolhead.umbilical_mass_g = 40;
-                                }
-                              },
-                              `Umbilical Routing: ${meta?.short_name ?? nextType}`
-                            );
-                          }}
+                        <div className="field-label" id="dp-conduit-mode-label">
+                          <span>Cable &amp; CPAP Mode</span>
+                          <span className={`sub-block-tag ${isSimpleConduit ? "" : "info"}`}>
+                            {isSimpleConduit ? "Simple" : "3D Routing"}
+                          </span>
+                        </div>
+                        <div
+                          className="pill-toggle-row"
+                          role="group"
+                          aria-labelledby="dp-conduit-mode-label"
                         >
-                          {umbilicalTypes.map((u) => (
-                            <option key={u.id} value={u.id}>
-                              {u.name}
-                            </option>
-                          ))}
-                        </select>
+                          <button
+                            type="button"
+                            className={`pill-toggle-btn ${isSimpleConduit ? "active" : ""}`}
+                            aria-pressed={isSimpleConduit}
+                            title="Simulate moving drag mass & lumped cable whip only — hides 3D routing, slack, and suspension settings"
+                            onClick={() => {
+                              if (isSimpleConduit) return;
+                              update(
+                                (d) => {
+                                  d.toolhead.conduit_sim_mode = "simple";
+                                  d.toolhead.umbilical_support = "none";
+                                  d.toolhead.cpap_support = "none";
+                                  d.toolhead.umbilical_rubbing = "none";
+                                },
+                                "Cable & CPAP Mode: Simple (Mass & Drag)"
+                              );
+                            }}
+                          >
+                            Simple (Mass &amp; Drag)
+                          </button>
+                          <button
+                            type="button"
+                            className={`pill-toggle-btn ${!isSimpleConduit ? "active" : ""}`}
+                            aria-pressed={!isSimpleConduit}
+                            title="Full 3D cable & CPAP hose routing with entry walls, slack, overhead suspension, clearances, and 25-node FEA"
+                            onClick={() => {
+                              if (!isSimpleConduit) return;
+                              update(
+                                (d) => {
+                                  d.toolhead.conduit_sim_mode = "detailed";
+                                },
+                                "Cable & CPAP Mode: 3D Routing"
+                              );
+                            }}
+                          >
+                            3D Routing
+                          </button>
+                        </div>
                       </div>
 
+                      <div className={isSimpleConduit ? "field-grid-2" : undefined}>
+                        <div className="field-row">
+                          <label htmlFor="dp-umbilical-type">
+                            <span>{isSimpleConduit ? "Umbilical / Hose" : "Umbilical Routing"}</span>
+                            {!isSimpleConduit && (
+                              <span className="sub-block-tag">{Math.round(currentUmbMassG)} g</span>
+                            )}
+                          </label>
+                          <select
+                            id="dp-umbilical-type"
+                            value={currentUmbType}
+                            title="Toolhead wiring/hose architecture governing moving umbilical mass and cable whip"
+                            onChange={(e) => {
+                              const nextType = e.target.value as UmbilicalType;
+                              const meta = umbilicalTypes.find((u) => u.id === nextType);
+                              update(
+                                (d) => {
+                                  d.toolhead.umbilical_type = nextType;
+                                  if (nextType !== "custom") {
+                                    d.toolhead.umbilical_mass_g = meta?.mass_g ?? 40;
+                                  } else if (d.toolhead.umbilical_mass_g == null) {
+                                    d.toolhead.umbilical_mass_g = 40;
+                                  }
+                                },
+                                `Umbilical Routing: ${meta?.short_name ?? nextType}`
+                              );
+                            }}
+                          >
+                            {umbilicalTypes.map((u) => (
+                              <option key={u.id} value={u.id}>
+                                {u.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        {isSimpleConduit && (
+                          <div className="field-row">
+                            <label htmlFor="dp-umbilical-mass-g">Drag Mass (g)</label>
+                            <DebouncedNumberInput
+                              id="dp-umbilical-mass-g"
+                              min={0}
+                              max={250}
+                              step={1}
+                              value={spec.toolhead.umbilical_mass_g ?? currentUmbMeta?.mass_g ?? 40}
+                              title="Total moving drag mass of umbilical harness / CPAP hose carried by the toolhead (g)"
+                              onCommit={(clamped) => {
+                                update(
+                                  (d) => {
+                                    d.toolhead.umbilical_mass_g = clamped;
+                                    d.toolhead.umbilical_type = "custom";
+                                  },
+                                  `Umbilical Drag Mass: ${clamped} g`
+                                );
+                              }}
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      {isSimpleConduit && (
+                        <div className="hint-line">
+                          Simulates {Math.round(currentUmbMassG)} g moving drag mass &amp; lumped cable whip
+                          {cpapBlowerActive ? ` (CPAP Ø${cpapHoseIdMm} mm hose ~${cpapDragMassG} g ref)` : ""}.
+                          Switch to 3D Routing for slack, entry walls, or suspension hardware.
+                        </div>
+                      )}
+
+                      {!isSimpleConduit && (
+                        <>
                       <div className="field-grid-2">
                         <div className="field-row">
                           <label htmlFor="dp-umbilical-support">Support / Suspension</label>
@@ -2702,18 +2802,14 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
 
                         <div className="field-row">
                           <label htmlFor="dp-umbilical-mass-g">Drag Mass (g)</label>
-                          <input
+                          <DebouncedNumberInput
                             id="dp-umbilical-mass-g"
-                            type="number"
                             min={0}
                             max={250}
                             step={1}
                             value={spec.toolhead.umbilical_mass_g ?? currentUmbMeta?.mass_g ?? 40}
                             title="Base moving mass of umbilical harness or CPAP hose (g)"
-                            onChange={(e) => {
-                              const v = Number(e.target.value);
-                              if (!Number.isFinite(v)) return;
-                              const clamped = Math.max(0, Math.min(250, v));
+                            onCommit={(clamped) => {
                               update(
                                 (d) => {
                                   d.toolhead.umbilical_mass_g = clamped;
@@ -2737,18 +2833,14 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                                 <label htmlFor={`dp-umb-susp-off-${axis.toLowerCase()}`}>
                                   Mount {axis} (mm)
                                 </label>
-                                <input
+                                <DebouncedNumberInput
                                   id={`dp-umb-susp-off-${axis.toLowerCase()}`}
-                                  type="number"
                                   min={-600}
                                   max={600}
                                   step={5}
                                   value={off[axisIdx]}
                                   title={`Fine ${axis} shift (mm) of the ${humanizeId(currentUmbSupport)} mount point (can extend outside the bare frame for tall toppers)`}
-                                  onChange={(e) => {
-                                    const v = Number(e.target.value);
-                                    if (!Number.isFinite(v)) return;
-                                    const clamped = Math.max(-600, Math.min(600, v));
+                                  onCommit={(clamped) => {
                                     update(
                                       (d) => {
                                         const cur: [number, number, number] = d.toolhead.umbilical_suspension_offset_mm
@@ -2829,18 +2921,14 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
 
                             <div className="field-row">
                               <label htmlFor="dp-umbilical-slack-mm">Extra Slack (mm)</label>
-                              <input
+                              <DebouncedNumberInput
                                 id="dp-umbilical-slack-mm"
-                                type="number"
                                 min={-60}
                                 max={250}
                                 step={10}
                                 value={spec.toolhead.umbilical_slack_mm ?? 0}
                                 title="Extra umbilical cable slack fed inside the chamber so the toolhead reaches front corners (mm; 0 = auto)"
-                                onChange={(e) => {
-                                  const v = Number(e.target.value);
-                                  if (!Number.isFinite(v)) return;
-                                  const clamped = Math.max(-60, Math.min(250, v));
+                                onCommit={(clamped) => {
                                   update(
                                     (d) => {
                                       d.toolhead.umbilical_slack_mm = clamped;
@@ -2860,18 +2948,14 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                                   <label htmlFor={`dp-umb-entry-off-${axis.toLowerCase()}`}>
                                     Entry {axis} (mm)
                                   </label>
-                                  <input
+                                  <DebouncedNumberInput
                                     id={`dp-umb-entry-off-${axis.toLowerCase()}`}
-                                    type="number"
                                     min={-600}
                                     max={600}
                                     step={5}
                                     value={off[axisIdx]}
                                     title={`Fine ${axis} shift (mm) of the umbilical entry point (can extend outside the bare frame for tall toppers / external mounts)`}
-                                    onChange={(e) => {
-                                      const v = Number(e.target.value);
-                                      if (!Number.isFinite(v)) return;
-                                      const clamped = Math.max(-600, Math.min(600, v));
+                                    onCommit={(clamped) => {
                                       update(
                                         (d) => {
                                           const cur: [number, number, number] = d.toolhead.umbilical_entry_offset_mm
@@ -2892,8 +2976,85 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                         </>
                       )}
 
-                      {sim?.geometry?.cpap_hose?.active && (
+                      {sim?.geometry?.cpap_hose?.active && (() => {
+                        const cpapSupports = catalog?.cpap_supports ?? [
+                          { id: "none" as CpapSupportType, name: "Free / Unsupported Hose", short_name: "Free Hose" },
+                          { id: "coroute_umbilical" as CpapSupportType, name: "Clipped to Umbilical (Co-Routed Spine)", short_name: "Clip to Umbilical" },
+                          { id: "badge_retractor" as CpapSupportType, name: "Keychain Badge Retractor Suspension", short_name: "Badge Retractor" },
+                          { id: "bungee_cord" as CpapSupportType, name: "Overhead Bungee / Shock-Cord Suspension", short_name: "Bungee Suspension" },
+                          { id: "flex_boom" as CpapSupportType, name: "Flexible Whip Boom (Fiberglass / CF Rod)", short_name: "Flex Whip Boom" },
+                        ];
+                        const currentCpapSupport: CpapSupportType = spec.toolhead.cpap_support ?? "none";
+                        return (
                         <>
+                          <div className="field-row">
+                            <label htmlFor="dp-cpap-support-th">
+                              <span>CPAP Hose Support</span>
+                              <span className="sub-block-tag info">
+                                {cpapSupports.find((s) => s.id === currentCpapSupport)?.short_name ?? "Free Hose"}
+                              </span>
+                            </label>
+                            <select
+                              id="dp-cpap-support-th"
+                              value={currentCpapSupport}
+                              title="Leave CPAP hose free/unconstrained or attach a support system (clip to umbilical, badge retractor, bungee, or flex boom)"
+                              onChange={(e) => {
+                                const nextSup = e.target.value as CpapSupportType;
+                                const meta = cpapSupports.find((s) => s.id === nextSup);
+                                update(
+                                  (d) => {
+                                    d.toolhead.cpap_support = nextSup;
+                                  },
+                                  `CPAP Support: ${meta?.short_name ?? humanizeId(nextSup)}`
+                                );
+                              }}
+                            >
+                              {cpapSupports.map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {s.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          {(currentCpapSupport === "badge_retractor" ||
+                            currentCpapSupport === "bungee_cord" ||
+                            currentCpapSupport === "flex_boom") && (
+                            <div className="field-grid-3">
+                              {(["X", "Y", "Z"] as const).map((axis, axisIdx) => {
+                                const off = spec.toolhead.cpap_suspension_offset_mm ?? [0, 0, 0];
+                                return (
+                                  <div className="field-row" key={axis}>
+                                    <label htmlFor={`dp-cpap-susp-off-${axis.toLowerCase()}`}>
+                                      CPAP Mount {axis} (mm)
+                                    </label>
+                                    <DebouncedNumberInput
+                                      id={`dp-cpap-susp-off-${axis.toLowerCase()}`}
+                                      min={-600}
+                                      max={600}
+                                      step={5}
+                                      value={off[axisIdx]}
+                                      title={`Fine ${axis} shift (mm) of the CPAP ${humanizeId(currentCpapSupport)} mount point (can extend outside the bare frame for tall toppers)`}
+                                      onCommit={(clamped) => {
+                                        update(
+                                          (d) => {
+                                            const cur: [number, number, number] = d.toolhead.cpap_suspension_offset_mm
+                                              ? [...d.toolhead.cpap_suspension_offset_mm]
+                                              : [0, 0, 0];
+                                            cur[axisIdx] = clamped;
+                                            d.toolhead.cpap_suspension_offset_mm =
+                                              cur[0] === 0 && cur[1] === 0 && cur[2] === 0 ? null : cur;
+                                          },
+                                          `CPAP Suspension Mount ${axis}: ${clamped} mm`
+                                        );
+                                      }}
+                                    />
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+
                           <div className="field-grid-2">
                             <div className="field-row">
                               <label htmlFor="dp-cpap-entry-wall-th">
@@ -2927,18 +3088,14 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
 
                             <div className="field-row">
                               <label htmlFor="dp-cpap-slack-mm-th">CPAP Slack (mm)</label>
-                              <input
+                              <DebouncedNumberInput
                                 id="dp-cpap-slack-mm-th"
-                                type="number"
                                 min={-60}
                                 max={250}
                                 step={10}
                                 value={spec.toolhead.cpap_slack_mm ?? 0}
                                 title="Extra CPAP hose slack fed inside the chamber so the toolhead reaches front corners (mm; 0 = auto)"
-                                onChange={(e) => {
-                                  const v = Number(e.target.value);
-                                  if (!Number.isFinite(v)) return;
-                                  const clamped = Math.max(-60, Math.min(250, v));
+                                onCommit={(clamped) => {
                                   update(
                                     (d) => {
                                       d.toolhead.cpap_slack_mm = clamped;
@@ -2958,18 +3115,14 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                                   <label htmlFor={`dp-cpap-entry-off-${axis.toLowerCase()}`}>
                                     CPAP {axis} (mm)
                                   </label>
-                                  <input
+                                  <DebouncedNumberInput
                                     id={`dp-cpap-entry-off-${axis.toLowerCase()}`}
-                                    type="number"
                                     min={-600}
                                     max={600}
                                     step={5}
                                     value={off[axisIdx]}
                                     title={`Fine ${axis} shift (mm) of the CPAP hose entry point (can extend outside the bare frame for tall toppers / external mounts)`}
-                                    onChange={(e) => {
-                                      const v = Number(e.target.value);
-                                      if (!Number.isFinite(v)) return;
-                                      const clamped = Math.max(-600, Math.min(600, v));
+                                    onCommit={(clamped) => {
                                       update(
                                         (d) => {
                                           const cur: [number, number, number] = d.toolhead.cpap_entry_offset_mm
@@ -2988,7 +3141,8 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                             })}
                           </div>
                         </>
-                      )}
+                        );
+                      })()}
 
                       <div className="field-row">
                         <label htmlFor="dp-umbilical-rubbing">
@@ -3024,6 +3178,8 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                           </div>
                         )}
                       </div>
+                        </>
+                      )}
                     </>
                   );
                 })()}

@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from "react";
+import { isAbortLikeError } from "../utils/localJobProgress";
 import {
   AdxlAxisCalibrationData,
   AdxlCalibrationResponse,
@@ -517,7 +518,9 @@ export const AdxlCalibrationPanel: React.FC<Props> = ({ spec, onApplyFittedSpec 
       const data: AdxlCalibrationResponse = await res.json();
       setResult(data);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (!isAbortLikeError(e)) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
     } finally {
       setLoading(false);
     }
@@ -546,7 +549,9 @@ export const AdxlCalibrationPanel: React.FC<Props> = ({ spec, onApplyFittedSpec 
       const data: AdxlFitResponse = await res.json();
       setFitResult(data);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (!isAbortLikeError(e)) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
     } finally {
       setFitting(false);
     }

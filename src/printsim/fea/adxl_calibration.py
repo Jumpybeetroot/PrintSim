@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import math
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -1142,8 +1143,21 @@ def fit_printer_to_adxl(
     axis_x_csv: str | None = None,
     axis_y_csv: str | None = None,
     max_freq_hz: float = 200.0,
+    progress_cb: Callable[[int, int, str], None] | None = None,
 ) -> AdxlFitReport:
     """Auto-fit belt pretension and discrete frame/rail stiffness knobs to measured ADXL345 PSDs."""
+    est_total = (
+        1
+        + max(len(_FIT_CORNER_JOINTS) - 1, 0)
+        + max(len(_FIT_RAIL_PRELOADS) - 1, 0)
+        + max(len(_FIT_RAIL_QUALITIES) - 1, 0)
+        + 12
+    )
+    eval_count = 0
+    stage_label = "Parsing measured ADXL345 PSDs"
+    if progress_cb is not None:
+        progress_cb(0, est_total, stage_label)
+
     contexts = _collect_measured_contexts(spec, axis_x_csv, axis_y_csv, max_freq_hz)
     axes_label = "/".join(contexts.keys())
 
@@ -1172,7 +1186,7 @@ def fit_printer_to_adxl(
         rail_preload: RailPreloadType,
         corner_joint: CornerJointType,
     ) -> tuple[float, float, ModalResult, PrinterSpec]:
-        nonlocal best_record
+        nonlocal best_record, eval_count
         t_clean = float(tension_n)
         key = (round(t_clean, 2), rail_quality, rail_preload, corner_joint)
         if key in eval_cache:
@@ -1193,10 +1207,14 @@ def fit_printer_to_adxl(
         )
         entry = (loss, mean_err, modal_res, cand_spec)
         eval_cache[key] = entry
+        eval_count += 1
+        if progress_cb is not None:
+            progress_cb(min(eval_count, est_total - 1), est_total, stage_label)
         if best_record is None or loss < best_record[0] - 1e-12:
             best_record = (loss, mean_err, modal_res, cand_spec, t_clean, rail_quality, rail_preload, corner_joint)
         return entry
 
+    stage_label = "Evaluating baseline modal response"
     base_loss, base_err, base_modal, base_spec = _evaluate(orig_t, orig_rq, orig_rp, orig_cj)
     before_report = _build_report_from_contexts(base_spec, base_modal, contexts, max_freq_hz)
     before_axes = before_report.axes
@@ -1205,6 +1223,7 @@ def fit_printer_to_adxl(
     cur_rq, cur_rp, cur_cj = orig_rq, orig_rp, orig_cj
     if before_mean_abs_error_pct > 3.0:
         cur_loss = base_loss
+        stage_label = "Fitting frame corner joints"
         for cand_cj in _FIT_CORNER_JOINTS:
             if cand_cj == cur_cj:
                 continue
@@ -1213,6 +1232,7 @@ def fit_printer_to_adxl(
                 cur_loss = cand_loss
                 cur_cj = cand_cj
 
+        stage_label = "Fitting rail preload"
         for cand_rp in _FIT_RAIL_PRELOADS:
             if cand_rp == cur_rp:
                 continue
@@ -1221,6 +1241,7 @@ def fit_printer_to_adxl(
                 cur_loss = cand_loss
                 cur_rp = cand_rp
 
+        stage_label = "Fitting rail quality"
         for cand_rq in _FIT_RAIL_QUALITIES:
             if cand_rq == cur_rq:
                 continue
@@ -1231,6 +1252,7 @@ def fit_printer_to_adxl(
 
     from scipy.optimize import minimize_scalar  # lazy: see module-level import note
 
+    stage_label = "Optimizing belt pretension"
     opt_res = minimize_scalar(
         lambda t_val: _evaluate(float(t_val), cur_rq, cur_rp, cur_cj)[0],
         bounds=(t_lo, t_hi),
@@ -1247,6 +1269,7 @@ def fit_printer_to_adxl(
     assert best_record is not None
     _, best_err, best_modal, best_spec, best_t, best_rq, best_rp, best_cj = best_record
 
+    stage_label = "Finalizing ADXL calibration"
     if abs(best_t - orig_t) < 0.25:
         final_t = orig_t
     else:
@@ -1260,6 +1283,9 @@ def fit_printer_to_adxl(
     after_mean_abs_error_pct = sum(abs(ax.peak_error_pct) for ax in after_axes.values()) / len(after_axes)
 
     changes = _build_fit_changes(spec, final_spec, axes_label)
+
+    if progress_cb is not None:
+        progress_cb(est_total, est_total, "ADXL calibration complete")
 
     if after_mean_abs_error_pct >= before_mean_abs_error_pct - 1e-4 or not changes:
         return AdxlFitReport(

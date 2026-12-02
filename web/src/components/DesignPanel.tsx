@@ -36,6 +36,7 @@ const PRINTER_TYPE_ORDER = [
   "ldo_kit",
   "diy_build",
   "corexy",
+  "box_cartesian",
   "cartesian_bedslinger",
   "delta",
 ] as const;
@@ -48,6 +49,7 @@ const PRINTER_TYPE_FALLBACK_LABELS: Record<string, string> = {
   ldo_kit: "LDO Kit",
   diy_build: "DIY / Self-Sourced Build",
   corexy: "CoreXY",
+  box_cartesian: "Box Cartesian",
   cartesian_bedslinger: "Cartesian Bedslinger",
   delta: "Delta",
 };

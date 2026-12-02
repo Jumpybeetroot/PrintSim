@@ -6,6 +6,7 @@ import {
   PrinterSpecData,
   ViewMode,
 } from "../types";
+import type { MotionAmpViewLevel } from "../viewport/motionAmplification";
 import { isValidPrinterSpec } from "./shareSpec";
 
 export type OptObjective = "balanced" | "speed" | "rigidity" | "budget";
@@ -50,6 +51,7 @@ const AUTOSAVE_KEY = "printsim_studio_autosave_v1";
 const SAVED_BUILDS_KEY = "printsim_studio_saved_builds_v1";
 const SHOW_HINTS_KEY = "printsim_studio_show_hints_v1";
 const ADVANCED_MODE_KEY = "printsim_studio_advanced_mode_v1";
+const DETAIL_LEVEL_KEY = "printsim_studio_detail_level_v1";
 const BASE_MACHINE_CHOSEN_KEY = "printsim_studio_base_machine_chosen_v1";
 const VIEWPORT_CAMERA_KEY = "printsim_studio_viewport_camera_v1";
 const VIEWPORT_UI_STATE_KEY = "printsim_studio_viewport_ui_v1";
@@ -81,6 +83,11 @@ const VALID_OPT_OBJECTIVES = new Set<OptObjective>([
   "speed",
   "rigidity",
   "budget",
+]);
+const VALID_DETAIL_LEVELS = new Set<MotionAmpViewLevel>([
+  "simple",
+  "advanced",
+  "engineer",
 ]);
 
 function isPlainObject(val: unknown): val is Record<string, unknown> {
@@ -453,6 +460,27 @@ export function loadAdvancedModePreference(): boolean {
 export function saveAdvancedModePreference(enabled: boolean): void {
   try {
     window.localStorage.setItem(ADVANCED_MODE_KEY, enabled ? "1" : "0");
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadDetailLevelPreference(): MotionAmpViewLevel {
+  try {
+    const raw = window.localStorage.getItem(DETAIL_LEVEL_KEY);
+    if (raw && VALID_DETAIL_LEVELS.has(raw as MotionAmpViewLevel)) {
+      return raw as MotionAmpViewLevel;
+    }
+    return "simple";
+  } catch {
+    return "simple";
+  }
+}
+
+export function saveDetailLevelPreference(level: MotionAmpViewLevel): void {
+  try {
+    if (!VALID_DETAIL_LEVELS.has(level)) return;
+    window.localStorage.setItem(DETAIL_LEVEL_KEY, level);
   } catch {
     // Ignore storage errors
   }
