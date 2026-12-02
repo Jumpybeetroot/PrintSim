@@ -86,7 +86,7 @@ Each **Ouroboros** board provides 2× TMC4671 FOC channels, requiring an **incre
 
 ## 4. Print-Quality-Preserving Upgrade Ladder (Target Machine, Simulated)
 
-All expected accel figures maintain the **same corner-rounding and fine-detail ringing budget** as the **39.3k Y / 89.7k X** stock MZV baseline. The steps are **separate scenarios, not cumulative**: Step 3 does not include Step 2's sensors, and Step 5 builds on Step 2 (9 mm belts), not on Step 4.
+All expected accel figures maintain the **same corner-rounding and fine-detail ringing budget** as the **39.3k Y / 89.7k X** stock MZV baseline (under Step 1's FOC settings the budget comes from their own stock MZV, 39.2k Y / 91.1k X; see "Stock" under FOC settings below). The steps are **separate scenarios, not cumulative**: Step 3 does not include Step 2's sensors, and Step 5 builds on Step 2 (9 mm belts), not on Step 4.
 
 | Upgrade Step | Y Accel (Bottleneck) | X Accel | Gain on Y vs. Stock | Certainty & Notes |
 | :--- | :---: | :---: | :---: | :--- |
@@ -102,8 +102,11 @@ All expected accel figures maintain the **same corner-rounding and fine-detail r
 - **Step 2:** Step 1 + `gantry.smart_idler_encoder: true` + `gantry.load_cell_tensioner: true`.
 - **Step 3:** `gantry.belt.type: gt2_12mm`, `pretension_n: 85`, with or without Step 1.
 - **Step 4:** Step 3 + Step 1 + both sensors. **Step 5:** Step 2 + `kinematics.pin_rotor_ff: true`.
-- **Re-run after the ±5% sync (2026-12-02):** every Y figure and every stock figure is unchanged. X figures with a map moved by −2% to −3% (+3% to +6% for Steps 2, 4 and 5), because the fine-detail figure is now read from Kalico's ±5% tables as well as its ±12.3% ones, and X's ±4.0% workspace spread sits nearest the ±5% table.
-- **"Stock" under FOC settings:** Step 1's settings shift the stock shaper slightly (Y 112.5 Hz / 39,200, X 175.8 Hz / 91,100). The "stock" column of the §7 lever table and the 46.6k / 99.3k / 63.8k "stock" figures quoted earlier use those settings; the as-built stock figures (39,300 / 89,700 here, 46,500 / 96,600 for 12 mm belts, 62,500 Y for steel core) do not.
+- **Re-run after the ±5% sync (2026-12-02):** every Y figure and every stock figure is unchanged.
+  - In every step, Y with a map is set by the whole-chain figure, which sits below the fine-detail one (Step 1: 48,412 against 57,193, limited by corner rounding). The sync did not change the whole-chain figure on this spec.
+  - In every step, X with a map is set by the fine-detail figure (Step 1: 133,917 against a whole-chain 145,851). That figure is now read from Kalico's ±5% tables as well as its ±12.3% ones, and X's ±4.0% workspace spread sits nearest the ±5% table.
+  - So X figures with a map fell by 0.8% to 2.4% (most by 2.3–2.4%), and rose by 3% to 6% for Steps 2, 4 and 5.
+- **"Stock" under FOC settings:** Step 1's settings shift the stock shaper slightly (Y 112.5 Hz / 39,200, X 175.8 Hz / 91,100). The "stock" columns of the §7 lever table (46.6k Y / 99.3k X for 12 mm belts) and the 63.8k steel-core figure in What to Skip use those settings; the as-built stock figures (39,300 / 89,700 here, 46,500 / 96,600 for 12 mm belts, 62,500 Y for steel core) do not.
 
 ### Bed-Spread Sensitivity (Affects Steps 1–5)
 
@@ -113,19 +116,22 @@ Usable acceleration with a map depends on how much the belt frequency varies acr
 | :--- | :--- | :---: | :---: |
 | ±4.0% X / ±4.4% Y | `workspace` (spec default) | 42,454 → 48,412 | 117,974 → 133,917 |
 | ±5.0% X / ±5.2% Y | belt-span drive stiffness model (§7 idea 5) | 40,846 → 51,430 | 101,941 → 135,830 |
-| ±5% | `fixed`, PrintSim's `belt_freq_bed_spread_pct` default since 2026-12-02 (Kalico's since 2026-11-30) | 40,729 → 50,568 | 101,941 → 135,830 |
+| ±5% | `fixed`, PrintSim's `belt_freq_bed_spread_pct` default since 2026-12-02 (Kalico's local branch: 2026-11-30) | 40,729 → 50,568 | 101,941 → 135,830 |
 | ±12.3% | `fixed`, the default until 2026-12-02 | 54,762 → 76,048 | 101,941 → 145,851 |
 
-With the new ±5% default, a ±2% map gives Step 1 58,800 Y / 173,300 X.
+With the new ±5% default, a ±2% map gives Step 1 58,800 Y / 173,300 X. On X, the ±3% map figure climbs from 135,830 at ±5% and 138,199 at ±5.2% to 145,851 at ±6.4%, and stays there at ±12.3%: 145,851 is X's whole-chain figure, which caps the fine-detail one.
 
-- With the `workspace` spread, a ±5% map is worse than the 4.4% bed spread and is treated as not used, so Step 1's lower bound is effectively "no map". On the belt-span spread, a ±5% map buys only +4% on Y.
+- A ±5% map adds almost nothing at any of these spreads except the old ±12.3%, so Step 1's lower bound is effectively "no map":
+  - With the `workspace` spread (4.4% on Y) the map is wider than the bed spread, and at the new ±5% default it is the same width. Either way it is treated as not used.
+  - On the belt-span spread (5.2% on Y) it is used, but is only slightly narrower than the bed spread.
+  - Those lower bounds (40.7k–42.5k Y) sit 4–8% above stock. Almost all of that gain comes from the rest of Step 1, not from the map.
 - A wider assumed spread raises the mapped figures, because the stock-MZV ringing budget the map is compared against is then looser. The ±3% map result swings from 48.4k (workspace) through 50.6k (new ±5% default) and 51.4k (belt span) to 76.0k (old ±12.3% default) on Y depending on this one assumption. The new default and the belt-span model now agree to within 2%.
-- **Default changed to ±5% (resolved 2026-12-02):** the old ±12.3% `fixed` default came from a belt-only estimate with shorter fixed runs and was described as a corner-to-centre shift, while the workspace spread is $(f_{max} - f_{min}) / (f_{max} + f_{min})$. The belt-span model's corner-to-centre rise of +9.9% (full drive) to +12.5% (belt alone) is only about ±5–6% in that form. Kalico moved its defaults to ±5% on 2026-11-30 (710e9bb6: about ±3.5% AWD open-loop, ±4.4% AWD FOC with the rotor held, ±5.5% belt only, ±2% 2WD from PrintSim's belt-branch model) and PrintSim followed on 2026-12-02 (`belt_freq_bed_spread_pct` 12.3 → 5.0, audit B-31). No measured bed map backs either figure.
+- **Default changed to ±5% (resolved 2026-12-02):** the old ±12.3% `fixed` default came from a belt-only estimate with shorter fixed runs and was described as a corner-to-centre shift, while the workspace spread is $(f_{max} - f_{min}) / (f_{max} + f_{min})$. On this spec, the belt-span model's corner-to-centre rise of +9.5–9.9% (full drive) to +12.5% (belt alone) is only ±5.0–6.4% in that form (§7 idea 5). Kalico moved its defaults to ±5% on 2026-11-30, on the local `feat/awd-equalizer-and-flatness` branch (710e9bb6). Its basis is PrintSim's belt-branch model for a generic 300 mm CoreXY: about ±3.5% AWD open-loop, ±4.4% AWD FOC with the rotor held, ±5.5% belt only and ±2% 2WD. That ±5.5% belt-only figure is for a different machine from this spec's ±6.4%. PrintSim followed on 2026-12-02 (`belt_freq_bed_spread_pct` 12.3 → 5.0, audit B-31). No measured bed map backs either figure.
 - §7 idea 1's 5×5 measurement also measures the real bed spread, which settles this.
 
 ### What to Skip on This Specific Machine
 Compared against the Step 1 mapped figures (134k X / 48.4k Y):
-- **Skip Bolt-On TMD:** a 25 g TMD tuned to the belt mode (`tmd_target: belt_mode`) on this 130 g CNC toolhead drops accel (`X: 134k → 101k`, `Y: 48.4k → 41.2k`). Tuned to the second mode (`second_mode`, the spec's default target), the penalty is smaller (`X: 134k → 125k`, `Y: 48.4k → 46.3k`) but still a loss.
+- **Skip Bolt-On TMD:** a 25 g TMD tuned to the belt mode (`tmd_target: belt_mode`) on this 130 g CNC toolhead drops accel (`X: 134k → 101k`, `Y: 48.4k → 41.2k`). Tuned to the second mode (`second_mode`, the target this spec sets; the schema default is `belt_mode`), the penalty is smaller (`X: 134k → 125k`, `Y: 48.4k → 46.3k`) but still a loss.
 - **Skip MGN9 → MGN12 on Y:** Extra Y carriage block mass drops Y accel (`48.4k → 44.4k`).
 - **Avoid 9 mm Steel-Core GT2 on 20T pulleys:** High simulated stiffness (`62.5k` stock as built, `63.8k` under Step 1's FOC settings, `76.8k` mapped), but steel cords fatigue-fracture on tight 20T bend radii (requires 30T–36T pulleys).
 
