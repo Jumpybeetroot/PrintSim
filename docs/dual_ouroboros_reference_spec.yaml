@@ -1,0 +1,310 @@
+name: Siboor Voron Trident June CNC AWD (300)
+description: Reference spec for docs/DUAL_OUROBOROS_BELT_COUNTER_ROADMAP.md (exported from Studio
+  2026-12-02). Siboor Voron Trident June 300 frame with Monolith LDO CNC AWD gantry, CF X-beam,
+  9mm fiberglass GT2 at 65 N, 4x Isik's Tech Ouroboros encoder steppers on 48 V TMC4671 FOC,
+  130 g Microwaved Bowden toolhead + Tricorn Long. Settings are as exported except
+  belt_freq_bed_spread_pct, set to the new 5.0 default (exported as 12.3, the old default; the
+  workspace bed spread source does not use it while the workspace map is computed).
+architecture: corexy
+frame:
+  width_mm: 460.0
+  depth_mm: 460.0
+  height_mm: 500.0
+  profile: extrusion_2020
+  upright_profile: null
+  material: aluminum_6063_t5
+  bracing: none
+  brace_profile: brace_rod_10mm
+  brace_material: aluminum_6063_t5
+  enclosed_panels: true
+  top_panel: false
+  panel_mounting: bolted_structural
+  panel_spacer_mode: none
+  panel_spacer_material: epdm_foam_gasket
+  panel_spacer_thickness_mm: 3.0
+  panel_gasket_compression: 0.5
+  panel_material: aluminum_5052_sheet
+  panel_thickness_mm: 5.0
+  side_panel_material: null
+  panel_overrides: {}
+  bolt_panels_to_gantry: true
+  gantry_top_clearance_mm: 110.0
+  gantry_on_top_frame: false
+  trident_backbone: true
+  top_brace: none
+  front_brace: none
+  extrusion_filling: none
+  corner_joint_type: blind_joint
+  feet_type: rigid_bolted
+  suspension_line: paracord_550
+  suspension_length_mm: 600.0
+  ballast_mass_kg: 0.0
+  ballast_location: base
+  chamber_temp_c: 25.0
+  chamber_heater_id: none
+  chamber_insulation_mm: 0.0
+  rear_bottom_extrusion: true
+  custom_nodes: []
+  custom_members: []
+gantry:
+  hardware_kit: monolith_ldo_cnc_awd
+  xy_joints: kit
+  drive_mode: awd
+  x_drive_kind: belt
+  y_drive_kind: belt
+  linear_motor:
+    preset_id: wd_drive_tl_7230
+    name: WD DRIVE TL-7230 Tubular Linear Motor (48V FOC)
+    peak_force_n: 34.0
+    continuous_force_n: 10.0
+    mover_mass_g: 380.0
+    stator_mass_g: 1120.0
+    max_velocity_mm_s: 5800.0
+    servo_stiffness_n_per_mm: 1500.0
+    phase_resistance_ohm: 2.3
+    force_constant_n_per_a: 4.34
+    max_ambient_c: 70.0
+    max_coil_temp_c: 100.0
+  belt_routing: monolith_short
+  double_shear_pulleys: true
+  bracket_material: aluminum_6061_t6
+  x_beam_profile: cf_tube_20x20_carbonara
+  x_beam_material: carbon_fiber_torsional_45
+  x_rail_profile: mgn12_rail
+  y_rail_profile: mgn9_rail
+  rail_material: steel_4140
+  x_rail_mount: front
+  y_rail_mount: inner
+  rail_preload: ZA
+  x_rail_preload: null
+  y_rail_preload: Z1
+  z_rail_preload: null
+  rail_quality: hiwin_genuine
+  rail_block_type: H
+  rail_bolt_pitch_mm: 25.0
+  x_rail_bolt_pitch_mm: null
+  y_rail_bolt_pitch_mm: null
+  rail_backer_material: none
+  rail_backer_thickness_mm: 3.0
+  cf_rail_mounting: two_wall_clamped_inserts
+  dual_x_rails: false
+  carriage_mass_g: 214.0
+  belt:
+    type: gt2_9mm
+    core: fiberglass
+    pulley_teeth: 20
+    pitch_mm: 2.0
+    pretension_n: 65.0
+    pretension_set_temp_c: null
+    tension_mismatch_pct: 0.0
+    wrap_angle_deg: 180.0
+    idler_shaft_diameter_mm: 5.0
+    back_idler_diameter_mm: null
+    bearing_clearance_class: CN
+  y_belt: null
+  stepper_thermal_gasket: none
+  idler_axial_preload: disc_spring_m5
+  smart_idler_encoder: false
+  load_cell_tensioner: false
+  linear_axis_encoders: false
+  z_joint_type: single
+  z_joint_material: printed
+  motor_mount_protrusion: full_travel
+  motor_shaft_layout: long_shaft
+  custom_bracket_override: null
+kinematics:
+  build_volume_mm:
+  - 300.0
+  - 300.0
+  - 250.0
+  max_velocity_mm_s: 800.0
+  max_accel_mm_s2: 50000.0
+  max_z_velocity_mm_s: 15.0
+  max_z_accel_mm_s2: 200.0
+  square_corner_velocity_mm_s: 5.0
+  input_shaper: auto
+  shaper_firmware: klipper
+  shaper_max_smoothing_mm: null
+  shaper_ei_defs: auto
+  drive_type: foc_servo
+  servo_vel_bw_hz: 450.0
+  servo_pos_bw_hz: 25.0
+  notch_filter_hz: null
+  lpv_workspace_scheduling: false
+  awd_sync_mode: none
+  awd_equalizer_bw_hz: 2.0
+  notch_depth_db: 12.0
+  notch_q: 1.75
+  pin_rotor_ff: false
+  toolhead_imu_active_damping: false
+  mode_space_torque_ff: false
+  belt_freq_map: false
+  belt_freq_map_residual_spread_pct: 3.0
+  belt_freq_bed_spread: workspace
+  belt_freq_bed_spread_pct: 5.0
+  smoother_window_belt_periods: auto
+  foc_ff_source: internal
+  smoother_max_motor_accel_factor: 2.0
+  xy_stepper:
+    preset_id: isik_ouroboros
+    name: "Isik's Tech Ouroboros (48mm 1.8\xB0 1000 PPR Encoder)"
+    holding_torque_nm: 0.55
+    rated_current_a: 2.5
+    run_current_a: 2.5
+    phase_resistance_ohm: 1.2
+    inductance_mh: 1.6
+    supply_voltage_v: 48.0
+    rotor_inertia_kg_m2: 8.2e-06
+    motor_mass_g: 375.0
+    steps_per_rev: 200
+    nema_size: 17
+    body_length_mm: 48.0
+    insulation_class: B
+    has_encoder: true
+  y_stepper: null
+  z_stepper:
+    preset_id: ldo_2504ac
+    name: NEMA17-42mm Integrated TR8x4 (Siboor)
+    holding_torque_nm: 0.45
+    rated_current_a: 1.5
+    run_current_a: 0.8
+    phase_resistance_ohm: 2.3
+    inductance_mh: 3.0
+    supply_voltage_v: 24.0
+    rotor_inertia_kg_m2: 5.4e-06
+    motor_mass_g: 290.0
+    steps_per_rev: 200
+    nema_size: 17
+    body_length_mm: 42.0
+    insulation_class: B
+    has_encoder: false
+  delta_arm_length_mm: 280.0
+  delta_radius_mm: 145.0
+toolhead:
+  preset_id: microwaved_bowden
+  name: Microwaved Bowden SLM (CPAP + Beacon)
+  total_mass_g: 130.0
+  cog_offset_mm:
+  - 0.0
+  - -23.8
+  - -2.0
+  nozzle_offset_mm:
+  - 0.0
+  - -32.8
+  - -35.5
+  mount_material: aluminum_6061_t6
+  carriage_mount_material: aluminum_6061_t6
+  body_material: aluminum_6061_t6
+  hotend_mount_material: aluminum_6061_t6
+  carriage_plate_thickness_mm: 5.0
+  body_wall_thickness_mm: 4.0
+  hotend_mount_thickness_mm: 8.0
+  body_construction: cnc_monoblock
+  internal_stiffness_n_per_mm: 5340.0
+  z_probe_type: static_eddy
+  accelerometer_source: nozzle
+  use_hotend_bottom_brace: true
+  nozzle_shield_mode: auto
+  envelope_mm:
+  - 68.0
+  - 74.0
+  - 95.0
+  offset_datum_rail_mount: front
+  cpap_blower_id: none
+  cpap_hose_id_mm: 19.0
+  cpap_pwm_pct: 60.0
+  shared_heatsink_cpap_duct: false
+  cpap_entry_wall: top_rear
+  cpap_entry_offset_mm:
+  - 0.0
+  - 0.0
+  - 115.0
+  cpap_slack_mm: 250.0
+  cpap_support: badge_retractor
+  cpap_suspension_offset_mm:
+  - 0.0
+  - -45.0
+  - 115.0
+  belt_plane_z_offset_mm: 0.0
+  umbilical_type: can_umbilical
+  umbilical_mass_g: 20.0
+  umbilical_support: bungee_cord
+  umbilical_attach_offset_mm: null
+  umbilical_whip_stiffness_n_per_m: null
+  umbilical_whip_damping_ratio: null
+  umbilical_rubbing: none
+  umbilical_entry_wall: top_rear
+  umbilical_entry_offset_mm:
+  - 0.0
+  - 0.0
+  - 115.0
+  umbilical_slack_mm: 250.0
+  umbilical_suspension_offset_mm:
+  - 0.0
+  - 0.0
+  - 80.0
+  conduit_sim_mode: simple
+  toolhead_board:
+    preset_id: none
+    mount_type: auto
+    mass_g: 0.0
+    cog_offset_mm:
+    - 0.0
+    - 0.0
+    - 0.0
+    sensor_offset_mm:
+    - 0.0
+    - 0.0
+    - 0.0
+    mount_style: rigid_cnc
+    mount_stiffness_n_per_mm: 500.0
+    sensor_angle_error_deg: 0.0
+    stationary_noise_mm_s2: 20.0
+  tmd_mass_g: 0.0
+  tmd_target: second_mode
+  hotend:
+    preset_id: tricorn_long
+    mount_style: rigid_4bolt_m3
+    structural_stiffness_n_per_mm: 265.0
+    mass_g: 62.0
+    overall_length_mm: 66.0
+    name: "Tricorn Long (120W 3\xD740W Inverted Ti)"
+    heater_power_w: 120.0
+    block_material: copper_c110
+    block_mass_g: 31.4
+    nozzle_material: copper_c110
+    nozzle_diameter_mm: 0.4
+    melt_zone_length_mm: 53.5
+    heatbreak_material: titanium_grade5
+    heatbreak_length_mm: 13.0
+    heatbreak_wall_mm: 0.45
+    heatbreak_id_mm: 1.9
+    heatsink_thermal_resistance_k_w: 2.4
+    part_cooling_cfm: 9.0
+    max_temp_c: 450.0
+    ambient_temp_c: 25.0
+  extruder:
+    preset_id: auto
+    type: bowden
+    gear_ratio: 5.0
+    max_push_force_n: 55.0
+    filament_diameter_mm: 1.75
+    filament_path_length_mm: 50.0
+    bowden_tube_length_mm: 500.0
+    bowden_tube_id_mm: 2.0
+bed:
+  size_mm:
+  - 300.0
+  - 300.0
+  plate_material: mic6_aluminum
+  plate_thickness_mm: 8.0
+  heater_power_w: 450.0
+  mass_g: 2800.0
+  z_drive: leadscrew_triple
+  z_rail_profile: mgn9_rail
+  z_leadscrew_type: tr8x4_pom
+  target_temp_c: 60.0
+  mount_type: trident_3pt_standoffs
+  subframe_style: auto
+custom_meshes: []
+use_cad_superelements: true
