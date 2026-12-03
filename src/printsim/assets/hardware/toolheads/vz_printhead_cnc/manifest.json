@@ -5,24 +5,24 @@
   "name": "VzBot Vz-Printhead CNC 6061 (Mellow, MGN9H top carriage)",
   "source_cad": "Vz-330_v1.2.zip / Vz-330_WEB v2.step",
   "source_url": "https://github.com/VzBoT3D/VzBoT-Vz330/tree/master/CAD/Full%20Printer",
-  "baked_at": "2026-11-27T15:18:18Z",
+  "baked_at": "2026-12-03T23:38:03Z",
   "reference_material_id": "aluminum_6061_t6",
   "reference_youngs_modulus_pa": 68900000000.0,
   "reference_density_kg_m3": 2700.0,
   "is_multi_material": false,
   "is_fdm_anisotropic": false,
   "element_type": "Tet4",
-  "num_vertices": 22276,
-  "num_elements": 78589,
-  "num_dofs": 66828,
+  "num_vertices": 20516,
+  "num_elements": 78414,
+  "num_dofs": 61548,
   "n_boundary_dofs": 12,
   "n_internal_modes": 8,
-  "rigid_body_max_freq_hz": 0.010812,
-  "mass_kg": 0.03748,
+  "rigid_body_max_freq_hz": 0.007048,
+  "mass_kg": 0.040786,
   "com_mm": [
-    -0.0014,
-    -7.0414,
-    -7.9019
+    0.0035,
+    -5.2986,
+    -7.5366
   ],
   "port0_mm": [
     0.0,
@@ -35,68 +35,68 @@
     -5.0
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 20515.135,
-    "ky": 8944.071,
-    "kz": 1406.05
+    "kx": 35601.09,
+    "ky": 21650.03,
+    "kz": 4344.64
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 286.613,
-    "kry": 1119.728,
-    "krz": 8631.996
+    "krx": 856.341,
+    "kry": 2372.999,
+    "krz": 15064.841
   },
   "fixed_interface_freqs_hz": [
-    759.57,
-    1339.45,
-    1369.16,
-    2066.9,
-    2724.35,
-    2770.07,
-    3184.5,
-    3302.4
+    954.38,
+    1693.52,
+    1931.85,
+    2846.4,
+    4565.05,
+    5003.18,
+    6075.08,
+    6697.34
   ],
   "visual_glb": "visual.glb",
-  "visual_triangles": 23938,
-  "visual_bytes": 1199196,
+  "visual_triangles": 23971,
+  "visual_bytes": 1199896,
   "cad_trust_pct": 62,
   "subparts": [
     {
       "id": "carriage_mount_zone",
       "name": "Carriage Mount Zone",
       "material_id": "aluminum_6061_t6",
-      "mass_g": 13.04,
+      "mass_g": 16.92,
       "com_mm": [
         0.01,
-        14.32,
-        -7.8
+        11.97,
+        -6.97
       ],
-      "num_elements": 26245
+      "num_elements": 32869
     },
     {
       "id": "main_chassis",
       "name": "Main Chassis",
       "material_id": "aluminum_6061_t6",
-      "mass_g": 8.64,
+      "mass_g": 9.69,
       "com_mm": [
-        0.07,
-        -12.05,
-        -6.44
+        0.05,
+        -11.55,
+        -7.58
       ],
-      "num_elements": 16755
+      "num_elements": 18162
     },
     {
       "id": "hotend_mount_zone",
       "name": "Hotend Mount Zone",
       "material_id": "aluminum_6061_t6",
-      "mass_g": 15.8,
+      "mass_g": 14.18,
       "com_mm": [
-        -0.05,
-        -21.93,
-        -8.79
+        -0.03,
+        -21.63,
+        -8.18
       ],
-      "num_elements": 35589
+      "num_elements": 27383
     }
   ],
-  "source_hash": "9bab9586988125bf6c4ace17b4482e12f733e8b58f3c51165bc116e04269835b",
+  "source_hash": "aec1da7a77f184b483a39bf719fce2ec5b07268bc9e6b3e8ac5b2788ee13fe0c",
   "multi_piece_bolted": true,
   "x_rail_mount": "top",
   "datum": "Port 0 = MGN9H block top face center; Port 1 = Goliath top mounting face",

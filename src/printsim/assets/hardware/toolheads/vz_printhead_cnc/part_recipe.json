@@ -12,13 +12,13 @@
     }
   ],
   "cage": "official v24 cage layout & datums; CNC plate thickness/windows fitted to Mellow 27 g (6061) & 22 g (CF hybrid)",
-  "top_bottom_t_mm": 1.5,
-  "side_t_mm": 2.5,
+  "top_bottom_t_mm": 3.0,
+  "side_t_mm": 3.0,
   "part_volumes_cm3": {
-    "top_plate": 3.187,
-    "front_piece": 2.545,
-    "back_piece": 2.978,
-    "bottom_plate": 1.438,
-    "hotend_adapter": 4.153
+    "top_plate": 4.665,
+    "front_piece": 2.621,
+    "back_piece": 3.582,
+    "bottom_plate": 1.963,
+    "hotend_adapter": 3.46
   }
 }

@@ -149,8 +149,15 @@ def load_parts(parts_path: Path | None, step_path: Path | None) -> list[dict[str
 
 
 def _mesh(part: dict[str, Any], origin: np.ndarray) -> trimesh.Trimesh:
-    m = trimesh.Trimesh(vertices=part["v"].astype(np.float64), faces=part["f"], process=False)
+    m = trimesh.Trimesh(vertices=part["v"].astype(np.float64), faces=part["f"], process=True)
     m.apply_translation(-origin)
+    # Trim the stray 4 mm reverse-Bowden PTFE tube stub extending 50 mm above the HextrudORT body
+    if "Extruders/Vz-HextrudORT" in part.get("path", "") and len(m.faces) > 0:
+        fc = m.triangles_center
+        keep = ~((fc[:, 2] > 48.0) & (np.abs(fc[:, 0]) < 3.0))
+        if not np.all(keep) and np.any(keep):
+            m.update_faces(keep)
+            m.remove_unreferenced_vertices()
     return m
 
 
@@ -656,12 +663,12 @@ def bake_toolhead_visuals(parts: list[dict[str, Any]]) -> None:
 # Structural Vz-Printhead superelements: printed (exact CAD) and CNC (CAD layout, fitted plates)
 # ---------------------------------------------------------------------------
 
-# Fitted CNC plate set (Mellow full-alu 27 g AND hybrid CF top/bottom 22 g both reproduced):
-# 1.5 mm top/bottom plates (window scale 0.93), 2.5 mm front/back side pieces (window scale 0.80)
-CNC_TOP_BOTTOM_T_MM = 1.5
-CNC_SIDE_T_MM = 2.5
-CNC_TB_WINDOW = 0.93
-CNC_SIDE_WINDOW = 0.80
+# Official VzBoT3D/Vz-Printhead-CNC (Vz-Printhead VzBoT.step) billet envelope & wall thicknesses:
+# 40 mm wide x 50.9 mm deep, 3.0 mm top/bottom plates, 3.0 mm front/back walls + CNC pocketing.
+CNC_TOP_BOTTOM_T_MM = 3.0
+CNC_SIDE_T_MM = 3.0
+CNC_TB_WINDOW = 0.90
+CNC_SIDE_WINDOW = 0.82
 
 
 def _b3d_box(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float):
@@ -682,28 +689,31 @@ def _cnc_window(x0, x1, y0, y1, z0, z1, f):
 def build_cnc_cage_cad_mm():
     """Return ``{name: build123d Solid}`` for the CNC Vz-Printhead cage in VzBot CAD coordinates (mm).
 
-    Same cage topology & datums as the official printed v24 head (top plate on the MGN9H block top
-    face Z=65, front/back pieces either side of the 20 mm CF tube, bottom plate below it, rear belt /
-    cable pillar), as in the Mellow kit assembly guide; thicknesses & windows fitted to the published
-    27 g (6061) / 22 g (CF top-bottom hybrid) masses.
+    Matches the official ``VzBoT3D/Vz-Printhead-CNC`` (``Vz-Printhead VzBoT.step``) structural
+    envelope (40 mm wide, 50.9 mm deep, 3.0 mm top/bottom/front/back CNC billet plates) anchored to
+    the VzBot 330 MGN9H top-face (Z=65) and Goliath adapter (Z=60) datums, with CNC lightening
+    pockets and the central 12 mm filament bore.
     """
-    tt, ts, ftb, fs = CNC_TOP_BOTTOM_T_MM, CNC_SIDE_T_MM, CNC_TB_WINDOW, CNC_SIDE_WINDOW
-    top = _b3d_box(-27.5, 27.5, 26.2, 82.91, 65, 65 + tt)
-    for w in ((-26, -11, 49, 80), (11, 26, 49, 80), (-10, 10, 70, 81)):
-        top = top - _cnc_window(*w, 64.9, 65.1 + tt, ftb)
-    front = _b3d_box(-27.5, 27.5, 47.67 - ts, 47.67, 33 - tt, 65)
-    for w in ((-26, -3), (3, 26)):
-        front = front - _cnc_window(w[0], w[1], 47.6 - ts, 47.7, 34, 62, fs)
-    back = _b3d_box(-22.5, 22.5, 72.91, 72.91 + ts, 33 - tt, 65) + _b3d_box(-5, 5, 72.91, 72.91 + ts, 65, 114)
-    for w in ((-21, -3, 34, 62), (3, 21, 34, 62), (-3.5, 3.5, 72, 108)):
-        back = back - _cnc_window(w[0], w[1], 72.8, 73.0 + ts, w[2], w[3], fs)
-    bottom = _b3d_box(-27.5, 27.5, 33.64, 82.9, 33 - tt, 33)
-    for w in ((-26, -3), (3, 26)):
-        bottom = bottom - _cnc_window(w[0], w[1], 36, 80, 32.9 - tt, 33.1, ftb)
-    # CNC 6061 universal hotend adapter (official outline 41.2 x 20.7 x 5 mm under the top plate front)
-    adapter = _b3d_box(-20.62, 20.61, 26.2, 46.86, 60, 65)
     import build123d as b3d
 
+    tt, ts, ftb, fs = CNC_TOP_BOTTOM_T_MM, CNC_SIDE_T_MM, CNC_TB_WINDOW, CNC_SIDE_WINDOW
+    top = _b3d_box(-20.0, 20.0, 26.2, 77.1, 65.0, 65.0 + tt)
+    for w in ((-18.0, -11.0, 48.5, 74.5), (11.0, 18.0, 48.5, 74.5), (-9.0, 9.0, 70.0, 75.0)):
+        top = top - _cnc_window(*w, 64.9, 65.1 + tt, ftb)
+    # Central Ø12 mm filament pass-through bore above the hotend (official CNC STEP feature)
+    top = top - b3d.Cylinder(6.0, tt + 0.4).moved(b3d.Location((-0.06, 35.9, 65.0 + tt / 2.0)))
+    front = _b3d_box(-20.0, 20.0, 47.67 - ts, 47.67, 33.0 - tt, 65.0)
+    for w in ((-17.5, -3.0), (3.0, 17.5)):
+        front = front - _cnc_window(w[0], w[1], 47.6 - ts, 47.7, 35.0, 62.0, fs)
+    back = _b3d_box(-20.0, 20.0, 72.91, 72.91 + ts, 33.0 - tt, 65.0) + _b3d_box(-5.0, 5.0, 72.91, 72.91 + ts, 65.0, 114.0)
+    for w in ((-17.5, -3.0, 35.0, 62.0), (3.0, 17.5, 35.0, 62.0), (-3.5, 3.5, 72.0, 108.0)):
+        back = back - _cnc_window(w[0], w[1], 72.8, 73.0 + ts, w[2], w[3], fs)
+    bottom = _b3d_box(-20.0, 20.0, 44.67, 75.91, 33.0 - tt, 33.0)
+    for w in ((-17.5, -3.0), (3.0, 17.5)):
+        bottom = bottom - _cnc_window(w[0], w[1], 47.0, 73.5, 32.9 - tt, 33.1, 0.88)
+    # CNC 6061 universal hotend adapter (40 x 20.7 x 5 mm under the top plate front)
+    adapter = _b3d_box(-20.0, 20.0, 26.2, 46.86, 60.0, 65.0)
+    adapter = adapter - b3d.Cylinder(6.0, 5.4).moved(b3d.Location((-0.06, 35.9, 62.5)))
     for hx, hy in ((-5.66, 30.21), (5.66, 30.21), (5.66, 41.52), (-5.66, 41.52)):
         adapter = adapter - b3d.Cylinder(1.3, 5.2).moved(b3d.Location((hx, hy, 62.5)))
     return {"top_plate": top, "front_piece": front, "back_piece": back, "bottom_plate": bottom, "hotend_adapter": adapter}
@@ -865,6 +875,18 @@ def _bake_toolhead_asset(
     import shutil
 
     bundle = ASSETS_ROOT / "toolheads" / asset_id
+    complete = all((bundle / f).is_file() for f in ("manifest.json", "superelement.npz", "visual.glb"))
+    if complete and VISUALS_ONLY and not FORCE_REBAKE:
+        import json
+
+        tris, nbytes = build_visual_glb(visual, bundle / "visual.glb", max_total_triangles=24000)
+        man_path = bundle / "manifest.json"
+        man = json.loads(man_path.read_text(encoding="utf-8"))
+        man["visual_triangles"] = int(tris)
+        man["visual_bytes"] = int(nbytes)
+        man_path.write_text(json.dumps(man, indent=2), encoding="utf-8")
+        print(f"  [visual] toolheads/{asset_id}: {tris} tris, {nbytes // 1024} KB")
+        return
     if (bundle / "superelement.npz").is_file() and not FORCE_REBAKE:
         print(f"  [skip] toolheads/{asset_id}: structural bundle already baked (use --force)")
         return
