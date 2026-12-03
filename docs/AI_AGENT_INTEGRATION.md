@@ -1,6 +1,6 @@
 # PrintSim AI Agent Integration Guide (v0.9)
 
-PrintSim exposes a zero-setup **Model Context Protocol (MCP)** stdio server (`printsim mcp`), a **FastAPI REST API** (`printsim serve`), and a **Python SDK** so external AI agents (**Claude Desktop**, **Cursor**, **Antigravity / Windsurf**, **Gemini CLI**, **OpenAI / LangGraph**, and autonomous Python loops) can inspect catalogs, mutate printer YAML specs, batch-compare upgrades, design parametric brackets, run Hex8/Tet10 FEA, and export printable STL/STEP CAD.
+PrintSim exposes a zero-setup **Model Context Protocol (MCP)** stdio server (`printsim mcp`), a **FastAPI REST API** (`printsim serve`), and a **Python SDK** so external AI agents (**Claude Desktop**, **Cursor**, **Antigravity / Windsurf**, **Gemini CLI**, **OpenAI / LangGraph**, and autonomous Python loops) can inspect catalogs, mutate printer YAML specs, batch-compare upgrades, design parametric brackets, run Hex8/Tet10 FEA, export printable STL/STEP CAD, and run end-to-end **Klipper/Kalico SIL/FIL motion & firmware verification** (see the dedicated quickstart in **[KLIPPER_KALICO_SIL_AGENT_GUIDE.md](KLIPPER_KALICO_SIL_AGENT_GUIDE.md)**).
 
 ---
 

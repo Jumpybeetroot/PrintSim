@@ -1,0 +1,157 @@
+# Using PrintSim to Test Klipper & Kalico Motion / Firmware Changes (Human & AI Agent Guide)
+
+**PrintSim** includes a full **Software-in-the-Loop (SIL) & Firmware-in-the-Loop (FIL)** virtual test bench (`src/printsim/sil/`) that couples a 25 kHz multiphysics CoreXY/FOC/belt/extrusion/thermal printer plant directly to **your actual Klipper or Kalico checkout** — including:
+
+- Real `klippy.py` batch-mode host replay (`limited_corexy`, `input_shaper`, `printer.cfg`, multi-MCU, decoded binary `msgproto` wire packets)
+- Real host-compiled Kalico/Klipper C `chelper` (`integrate.c`, `trapq.c`, `kin_shaper.c`, `kin_extruder.c`)
+- Real closed-loop `ControlMPC` (`klippy/extras/control_mpc.py`)
+- Real compiled C-ISR firmware (`src/tmc4671_sync.c`) + binary `msgproto` host-to-MCU wire replay + Rust `FOCI.rs` FIL parity
+- 5 advanced multiphysics suites (Digital Twin VFA tower, nonlinear belt slack/tooth-jump, dual-board USB jitter, Monte Carlo tolerance envelopes, 60-min chamber heat-soak), a 10,698-move print soak + 48 V regen analyzer, a 5-fault hardware-saving safety matrix, and an ARM STM32H723 build/TIM6 cycle audit.
+
+This guide is designed so **any Klipper/Kalico developer or AI coding agent** (Antigravity, Claude Code, Cursor, Codex, Gemini CLI) can clone PrintSim and start testing motion, shaper, extruder, MPC, or MCU changes in under 2 minutes.
+
+---
+
+## 1. Quickstart (2-Minute Setup)
+
+### Prerequisites
+- Python `>= 3.11` and [`uv`](https://docs.astral.sh/uv/)
+- `gcc` or Apple Clang (`cc` / `gcc` in `PATH`) for host-compiling `chelper` and C-ISR shared libraries
+- A local checkout of **Klipper** or **Kalico** (default sibling path: `../kalico`)
+
+### Clone & Install Side-by-Side
+
+```bash
+# Place PrintSim alongside your Klipper/Kalico repo
+git clone https://github.com/Jumpybeetroot/PrintSim.git printsim
+cd printsim
+uv sync
+
+# (Recommended for full klippy.py batch-mode replay)
+# Ensure your Klipper/Kalico checkout has a Python venv with cffi + greenlet:
+cd ../kalico
+uv venv .venv && uv pip install --python .venv/bin/python cffi greenlet pyserial jinja2 numpy
+cd ../printsim
+```
+
+### Verify Everything Works (One Command)
+
+```bash
+# Run the full 13-scenario SIL/FIL virtual bench + 5 advanced suites + 3-case hardware what-if matrix:
+uv run printsim sil docs/dual_ouroboros_reference_spec.yaml \
+  --kalico /absolute/path/to/kalico \
+  --advanced \
+  --whatif \
+  --report-html /tmp/sil_report.html \
+  --digital-twin-html /tmp/vfa_tower.html
+```
+
+To test **your own `printer.cfg` and sliced `.gcode`** through the real `klippy.py` host and 2D CoreXY plant:
+
+```bash
+uv run printsim sil docs/dual_ouroboros_reference_spec.yaml \
+  --kalico /absolute/path/to/kalico \
+  --printer-cfg /path/to/your/printer.cfg \
+  --gcode /path/to/your/part.gcode
+```
+
+To use the interactive **Web Studio SIL Virtual Bench** UI:
+
+```bash
+uv run printsim serve --reload
+# Open http://localhost:8000 and select the "SIL Bench" tab in the results panel
+```
+
+---
+
+## 2. Connecting PrintSim to AI Coding Agents (MCP Server)
+
+PrintSim ships a **26-tool stdio MCP server** (`printsim mcp`), including `run_kalico_sil`, `evaluate_printer_yaml`, `check_kalico_fine_detail`, `calibrate_adxl_csv`, `shaper_zv_readiness`, and `belt_sim`.
+
+Add this to your agent's MCP config (**Antigravity**, **Claude Code / Desktop**, **Cursor**, **Windsurf**, or **Gemini CLI**):
+
+```json
+{
+  "mcpServers": {
+    "printsim": {
+      "command": "uv",
+      "args": [
+        "--directory",
+        "/absolute/path/to/printsim",
+        "run",
+        "printsim",
+        "mcp"
+      ]
+    }
+  }
+}
+```
+
+### Key MCP Tools for Klipper / Kalico Dev
+| MCP Tool | What It Does |
+| :--- | :--- |
+| `run_kalico_sil` | Runs PrintSim's 13-scenario SIL/FIL virtual bench (plus optional `advanced=true`, custom `printer_cfg_text`, and custom `gcode_text`) against your local Kalico checkout and returns structured pass/fail JSON. |
+| `check_kalico_fine_detail` | Scores input smoothers on Kalico's 5 fine-detail torture features (`square 20 mm`, `45°`, `notch 1 mm`, `staircase 0.5 mm`, `circle r 1.5 mm`). |
+| `evaluate_printer_yaml` | Full 3D FEA + modal + belt + thermal + shaper evaluation on any printer YAML spec (`examples/*.yaml` or custom). |
+| `calibrate_adxl_csv` | Parses real Klipper `resonances_x/y.csv` logs and fits belt pretension & joint compliance so PrintSim matches your physical printer. |
+| `belt_sim` | Time-domain CoreXY per-span belt tension, flapping, and nozzle contour-error simulation. |
+
+---
+
+## 3. Copy-Paste Agent Instructions for Your Klipper / Kalico Repo
+
+Drop the snippet below into your Klipper or Kalico repository's **`AGENTS.md`** or **`CLAUDE.md`** so every coding agent automatically verifies motion/firmware changes in PrintSim before declaring a task done:
+
+```markdown
+## Pre-Hardware Motion & Firmware Verification (PrintSim SIL/FIL)
+
+Whenever you modify input shapers/smoothers (`shaper_defs.py`, `kin_shaper.c`,
+`integrate.c`, `trapq.c`), kinematics (`limited_corexy.py`, `toolhead.py`),
+extruder PA (`kin_extruder.c`), MPC (`control_mpc.py`), `feature_accel.py`,
+`cpap_lookahead.py`, `belt_frequency_map.py`, or TMC4671 sync firmware
+(`tmc4671_sync.py`, `tmc4671_ff_table.py`, `src/tmc4671_sync.c`):
+
+1. Run PrintSim's 13-scenario SIL/FIL virtual bench via the `run_kalico_sil` MCP
+   tool (pointing `kalico_repo` at this checkout) OR via CLI:
+   `uv --directory /path/to/printsim run printsim sil docs/dual_ouroboros_reference_spec.yaml --kalico $(pwd)`
+2. Confirm **13/13 PASS** (including `klippy.py` batch replay, compiled C
+   `chelper` / `kin_extruder.c`, closed-loop `ControlMPC`, `msgproto` wire
+   replay, and `tmc4671_sync.c` C-ISR underrun ramp-down).
+3. If modifying `src/tmc4671_sync.c` or safety guards, also run:
+   `uv --directory /path/to/printsim run pytest tests/test_sil_safety_faults.py tests/test_sil_stm32_build.py -q`
+```
+
+---
+
+## 4. Which PrintSim SIL Module to Run for Each Kind of Change
+
+| Area You Edited in Klipper / Kalico | Exact Command / Python API | What Gets Verified |
+| :--- | :--- | :--- |
+| **Smoothers / Shapers / `chelper`** (`shaper_defs.py`, `integrate.c`, `trapq.c`, `kin_shaper.c`) | `uv run pytest tests/test_sil_chelper.py tests/test_sil.py -q` | Exact C-level smoother convolution, `df ∈ [-5%, +5%]` ringing, 2D contour error, and 2nd frame-mode torture test. |
+| **`printer.cfg`, `limited_corexy`, planner, multi-MCU** | `uv run pytest tests/test_sil_klippy_batch.py tests/test_sil_production_cfg.py -q` | Boots real `klippy.py` in batch mode, validates every config option, and decodes binary `queue_step` / PWM wire packets via `msgproto.MessageParser`. |
+| **Extruder PA (`kin_extruder.c`) & `ControlMPC`** | `uv run pytest tests/test_sil_extruder_mpc.py -q` | Compiles real `kin_extruder.c` (`linear`/`tanh`/`recipr`) and steps real `ControlMPC` closed-loop against a physical hotend ODE. |
+| **TMC4671 `host_table` & `src/tmc4671_sync.c` C-ISR** | `uv run pytest tests/test_sil_tmc_wire_replay.py tests/test_sil_dual_board.py -q` | Encodes real `msgproto` packets, dispatches into compiled `tmc4671_sync.c`, tests dual-board USB jitter (`0.5–4.0 ms`) and 6-tick safe underrun ramp-down. |
+| **Safety Interlocks & First-Power-On Faults** | `uv run pytest tests/test_sil_safety_faults.py -q` | Inverted encoder, unplugged encoder, single-motor phase loss, mid-move USB unplug, and thermistor open/short under `ControlMPC`. |
+| **Long-Print Motor Heat, 48 V Regen & 10k-Move Soak** | `uv run pytest tests/test_sil_print_soak.py -q` | 60-min `60 °C` chamber motor winding temp, 48 V bus regen voltage spike vs. capacitance, and 10,698-move streaming soak. |
+| **STM32H723 C99 Strict Build, SRAM & TIM6 Cycle Budget** | `uv run pytest tests/test_sil_stm32_build.py -q` | `-std=gnu99 -Wall -Wextra -Werror`, `struct tmc4671_sync_s` DTCM footprint, 25 kHz TIM6 CPU %, and ARM `arm-none-eabi-gcc` build when installed. |
+| **Rust `FOCI.rs` (`ouroboros-fw`) Backend Parity** | `uv run pytest tests/test_sil_foci_fil.py -q` | 12-byte PWL contract, `foci-trace` USB codec, C-vs-FOCI tracking & underrun parity, and Katapult rollback equivalence. |
+| **Hardware-Free Phase 0A/0B What-If Envelope** | `uv run printsim sil docs/dual_ouroboros_reference_spec.yaml --whatif` | Synthesizes Best / Nominal / Worst-Case Klipper ADXL CSVs & 5-point belt maps and tests each reality end-to-end. |
+
+### Testing Against a Different Printer
+Swap `docs/dual_ouroboros_reference_spec.yaml` for any preset in `examples/` (e.g. `examples/corexy_voron_style.yaml`, `examples/vzbot_330_awd.yaml`, `examples/siboor_trident_cnc_awd.yaml`) or export your own printer YAML from the Web Studio.
+
+---
+
+## 5. GitHub Actions CI Integration
+
+Two ready-to-run workflows live in `.github/workflows/`:
+- **[`.github/workflows/sil-bench.yml`](../.github/workflows/sil-bench.yml)** — `workflow_dispatch` with an optional `kalico_ref` input to run PrintSim's full SIL test suite against any Kalico branch or PR.
+- **[`.github/workflows/stm32-firmware-check.yml`](../.github/workflows/stm32-firmware-check.yml)** — installs `gcc-arm-none-eabi` on Ubuntu and cross-compiles Kalico's real STM32H723 (`CONFIG_MACH_STM32H7=y`) `tmc4671_sync.o`, reporting exact ARM Cortex-M7 flash/SRAM usage via `arm-none-eabi-size`.
+
+---
+
+## 6. Troubleshooting & Platform Notes
+
+- **macOS (`klippy/chelper/c_helper.so`):** Upstream Klipper/Kalico's `chelper/__init__.py` passes Linux/GCC-only flags (`-fwhole-program`) and includes `<sys/prctl.h>`. PrintSim's [`klippy_batch.py`](../src/printsim/sil/klippy_batch.py) automatically pre-compiles `c_helper.so` on macOS using Apple Clang + a clean temporary `<sys/prctl.h>` shim — zero edits to your Klipper/Kalico repo required.
+- **Sandboxed AI Agents (`PermissionError` reading `../kalico`):** Some agent sandboxes restrict terminal access to the active workspace directory. If an agent running inside `printsim/` gets `PermissionError` reading `../kalico`, either grant read access to your Klipper/Kalico checkout or run the SIL command outside the sandbox. All PrintSim SIL tests catch `OSError` cleanly and skip Kalico-coupled tests gracefully when a sibling checkout isn't readable.
+- **Upstream Klipper vs. Kalico:** Full `klippy.py` batch replay (`klippy_batch.py`), `kin_extruder.c` linear PA, and PrintSim's 2D multiphysics plant work with **both** upstream Klipper and Kalico; Kalico-specific scenarios (`smooth_convex_kv`, `recipr` PA, `ControlMPC`, `[feature_accel]`, `[cpap_lookahead]`, `tmc4671_sync.c`) require a Kalico checkout containing those modules.
