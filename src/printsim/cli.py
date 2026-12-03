@@ -2738,6 +2738,19 @@ def sil_cmd(
     report_html: Optional[Path] = typer.Option(
         None, "--report-html", help="Write self-contained HTML/SVG visual inspection report"
     ),
+    advanced: bool = typer.Option(
+        False,
+        "--advanced",
+        help="Also run all 5 advanced multiphysics sims (Digital Twin, Nonlinear Belt, Dual-Board USB, Monte Carlo, Heat-Soak)",
+    ),
+    digital_twin_html: Optional[Path] = typer.Option(
+        None,
+        "--digital-twin-html",
+        help="Write self-contained HTML/SVG Digital Twin virtual VFA wall & extrusion report",
+    ),
+    monte_carlo_trials: int = typer.Option(
+        60, "--monte-carlo", help="Number of Monte Carlo tolerance trials when --advanced is set"
+    ),
 ) -> None:
     """Run the Kalico Software/Firmware-in-the-Loop (SIL/FIL) virtual bench."""
     from printsim.sil import run_virtual_bench
@@ -2775,6 +2788,86 @@ def sil_cmd(
         badge = "[bold green]PASS[/bold green]" if s.passed else "[bold red]FAIL[/bold red]"
         table.add_row(s.name, badge, s.summary)
     console.print(table)
+
+    if advanced or digital_twin_html is not None:
+        from printsim.schema.printer import PrinterSpec
+        from printsim.sil import (
+            DualBoardConfig,
+            PlantParams,
+            load_kalico_bundle,
+            run_monte_carlo_envelope,
+            simulate_digital_twin,
+            simulate_heat_soak,
+            sweep_slack_envelope,
+            sweep_usb_jitter_matrix,
+            write_digital_twin_html,
+        )
+        from printsim.sil.gcode_2d import simulate_gcode_2d
+
+        spec = PrinterSpec.from_yaml(spec_file)
+        if frame_profile:
+            spec.frame.profile = frame_profile
+        params = PlantParams.from_printer_spec(spec)
+        bundle = load_kalico_bundle(kalico)
+
+        gcode_text = gcode.read_text(encoding="utf-8", errors="ignore") if gcode else None
+        sim_2d = simulate_gcode_2d(bundle, params, gcode_text=gcode_text)
+        dt_res = simulate_digital_twin(sim_2d, params)
+        if digital_twin_html is not None:
+            write_digital_twin_html(dt_res, digital_twin_html)
+            console.print(
+                f"[dim]Wrote Digital Twin HTML/SVG wall report -> {digital_twin_html}[/dim]"
+            )
+
+        if advanced:
+            belt_env = sweep_slack_envelope(params, temps_c=(25.0, 60.0))
+            edge_25_sw = next(
+                pt
+                for pt in belt_env.points
+                if abs(pt.chamber_temp_c - 25.0) < 1e-6
+                and pt.y_pos_mm < 50.0
+                and pt.awd_drive_mode == "span_weighted"
+            )
+            usb_mat = sweep_usb_jitter_matrix(DualBoardConfig(kalico_repo=kalico))
+            mc = run_monte_carlo_envelope(params, bundle=bundle, n_trials=monte_carlo_trials)
+            soak = simulate_heat_soak(spec)
+
+            adv_table = Table(title="Advanced Multiphysics Simulation Suite")
+            adv_table.add_column("Module", style="magenta")
+            adv_table.add_column("Key Engineering Result")
+            adv_table.add_row(
+                "1. Digital Twin Extrusion & VFA",
+                f"recipr PA bulge={dt_res.recipr_corner_bulge_mm3:.2f} mm³ (vs linear {dt_res.linear_corner_bulge_mm3:.2f}), "
+                f"MPC droop={dt_res.mpc_peak_droop_c:.3f}°C (vs PID {dt_res.pid_peak_droop_c:.3f}°C), "
+                f"CPAP uncooled={dt_res.lookahead_uncooled_bridge_mm:.1f}/{dt_res.bridge_total_mm:.1f} mm, VFA RMS={dt_res.vfa_rms_um:.2f} µm",
+            )
+            adv_table.add_row(
+                "2. Nonlinear Belt Slack (25→60°C)",
+                f"Edge Y=15mm span_weighted: Tmin@140k={edge_25_sw.min_tension_at_ref_n:.1f} N, "
+                f"tooth_jump={edge_25_sw.tooth_jump_accel_mm_s2/1000:.1f}k, slack={edge_25_sw.slack_onset_accel_mm_s2/1000:.1f}k mm/s²",
+            )
+            adv_table.add_row(
+                "3. Dual-Board USB Jitter (C-ISR)",
+                f"Recommended: {usb_mat.recommended_sync_rate_hz} Hz, FLOW_DEPTH={usb_mat.recommended_flow_depth} "
+                f"({usb_mat.recommended_ring_occupancy_pct:.1f}% ring, 0 underruns under 0.5–4.0 ms USB spikes + ±30 ppm drift)",
+            )
+            top_drv = (
+                f"{mc.sensitivity_drivers[0].parameter} (ρ={mc.sensitivity_drivers[0].spearman_rho:+.2f})"
+                if mc.sensitivity_drivers
+                else "n/a"
+            )
+            adv_table.add_row(
+                f"4. Monte Carlo ({mc.n_trials} builds @ 80k)",
+                f"P50={mc.p50_ring_um:.1f} µm, P95={mc.p95_ring_um:.1f} µm, P99={mc.p99_ring_um:.1f} µm, "
+                f"pass(<30µm)={mc.pass_rate_pct:.1f}%, #1 driver={top_drv}",
+            )
+            adv_table.add_row(
+                "5. Heat-Soak 25→60°C (60 min)",
+                f"CF/MGN12 bow={soak.final_bow_z_um:+.1f} µm, Z-drift={soak.final_z_drift_um:+.1f} µm, "
+                f"belt f_y={soak.final_f_y_drift_pct:+.2f}%, soak={soak.recommended_soak_min:.1f} min",
+            )
+            console.print(adv_table)
+
     if not report.passed:
         raise typer.Exit(1)
 
