@@ -1,0 +1,324 @@
+"""25 kHz coupled 4-motor AWD CoreXY + Kelvin-Voigt belt + 48 V TMC4671 physical plant.
+
+Parameterized directly from any PrintSim `PrinterSpec` via `evaluate_printer()`
+(exact modal frequencies/damping, moving X/Y masses, Ouroboros/stepper inertia,
+electrical limits, and build volume), with a full fault-injection layer for
+pre-hardware verification of Kalico's real host & C-ISR stack.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import math
+from typing import Any
+
+import numpy as np
+
+
+@dataclasses.dataclass
+class PlantParams:
+    """Physical plant parameters in strict SI (with explicit friendly-unit labels)."""
+
+    name: str
+    f_x_hz: float = 180.63
+    zeta_x: float = 0.1042
+    m_x_kg: float = 0.2036
+    f_y_hz: float = 114.59
+    zeta_y: float = 0.0657
+    m_y_kg: float = 0.7124
+    pulley_radius_m: float = 0.040 / (2.0 * math.pi)
+    rotation_distance_mm: float = 40.0
+    rotor_inertia_kg_m2: float = 8.2e-6
+    kt_peak_nm_per_a: float = 0.1556
+    r_phase_ohm: float = 0.78
+    l_phase_h: float = 1.6e-3
+    i_peak_max_a: float = 3.54
+    v_bus_usable_v: float = 44.2
+    encoder_counts_per_rev: int = 4000  # 1,000-line x 4 quadrature = 10 um/cnt
+    foc_vel_bw_hz: float = 180.0
+    adc_noise_rms_a: float = 0.015
+    rail_friction_n: float = 2.0
+    rail_friction_v0_m_s: float = 0.005
+    x_min_mm: float = 0.0
+    x_max_mm: float = 300.0
+    y_min_mm: float = 0.0
+    y_max_mm: float = 300.0
+    fixed_span_mm: float = 31.0
+    motors_per_belt: int = 2
+    dt_plant_s: float = 1.0 / 25000.0
+
+    @classmethod
+    def from_printer_spec(cls, spec: Any) -> "PlantParams":
+        """Extract coupled plant parameters directly from a PrintSim `PrinterSpec`."""
+        from printsim.engine.evaluator import evaluate_printer
+
+        res = evaluate_printer(spec)
+        sx = res.modal_fea.shaper_x
+        sy = res.modal_fea.shaper_y
+        f_x = float(sx.effective_freq_hz or 175.0)
+        f_y = float(sy.effective_freq_hz or 112.0)
+        z_x = float(sx.damping_ratio or 0.08)
+        z_y = float(sy.damping_ratio or 0.065)
+        m_x = float(sx.moving_mass_kg or 0.2036)
+        m_y = float(sy.moving_mass_kg or 0.7124)
+
+        belt = spec.gantry.belt
+        rot_mm = float(belt.pulley_teeth * belt.pitch_mm)
+        r_p = (rot_mm * 1e-3) / (2.0 * math.pi)
+        drive_mode = str(spec.gantry.drive_mode).lower()
+        motors_per_belt = 2 if drive_mode == "awd" else 1
+
+        # Motor electrical/mechanical specs from spec.kinematics.stepper if available
+        stepper = getattr(spec.kinematics, "stepper", None)
+        v_bus = float(getattr(spec.kinematics, "supply_voltage_v", 48.0) or 48.0) * 0.92
+        j_r = 8.2e-6
+        r_ph = 0.78
+        l_ph = 1.6e-3
+        i_pk = 3.54
+        kt_pk = 0.1556
+        if stepper is not None:
+            j_gcm2 = getattr(stepper, "rotor_inertia_g_cm2", None)
+            if j_gcm2:
+                j_r = float(j_gcm2) * 1e-7
+            r_val = getattr(stepper, "phase_resistance_ohm", None)
+            if r_val:
+                r_ph = float(r_val)
+            l_val = getattr(stepper, "phase_inductance_mh", None)
+            if l_val:
+                l_ph = float(l_val) * 1e-3
+            i_rms = getattr(stepper, "rated_current_a", None)
+            if i_rms:
+                i_pk = float(i_rms) * math.sqrt(2.0)
+            ht = getattr(stepper, "holding_torque_nm", None)
+            if ht and i_pk > 0:
+                kt_pk = float(ht) / i_pk
+
+        bv = spec.kinematics.build_volume_mm
+        return cls(
+            name=spec.name,
+            f_x_hz=f_x,
+            zeta_x=z_x,
+            m_x_kg=m_x,
+            f_y_hz=f_y,
+            zeta_y=z_y,
+            m_y_kg=m_y,
+            pulley_radius_m=r_p,
+            rotation_distance_mm=rot_mm,
+            rotor_inertia_kg_m2=j_r,
+            kt_peak_nm_per_a=kt_pk,
+            r_phase_ohm=r_ph,
+            l_phase_h=l_ph,
+            i_peak_max_a=i_pk,
+            v_bus_usable_v=v_bus,
+            x_max_mm=float(bv[0]),
+            y_max_mm=float(bv[1]),
+            motors_per_belt=motors_per_belt,
+        )
+
+
+@dataclasses.dataclass
+class FaultConfig:
+    """Injectable physical faults for pre-hardware bench verification."""
+
+    df_frac: float = 0.0                  # Belt frequency error (e.g. -0.05 for -5% soft creep)
+    w_rear_true: float = 0.5              # True rear-span stiffness fraction (0.5 at bed center)
+    rail_friction_n: float | None = None  # Override plant rail friction (None = use plant default)
+    hotspot_y_range_mm: tuple[float, float] | None = None
+    hotspot_extra_n: float = 0.0          # Localized extra rail bind force (N)
+    cogging_50x_ma: float = 0.0           # 50x/rev motor cogging torque ripple amplitude (mA)
+    nozzle_strike_t_s: float | None = None
+    nozzle_strike_dur_s: float = 0.040
+    nozzle_strike_force_n: float = 95.0   # External blocking force (~1.5 A/motor residual)
+    awd_rear_bias_ma: float = 0.0         # Static AWD tension/preload imbalance on rear motors (mA)
+
+
+@dataclasses.dataclass
+class SimResult:
+    """Outputs of a 25 kHz coupled FOC + Kelvin-Voigt belt simulation run."""
+
+    t_s: np.ndarray
+    x_load_mm: np.ndarray
+    y_load_mm: np.ndarray
+    vx_load_mm_s: np.ndarray
+    vy_load_mm_s: np.ndarray
+    iq_meas_r_a: np.ndarray
+    iq_meas_f_a: np.ndarray
+    iq_ff_r_a: np.ndarray
+    iq_ff_f_a: np.ndarray
+    pid_r_a: np.ndarray
+    pid_f_a: np.ndarray
+    peak_iq_a: float
+    peak_vq_v: float
+    peak_pid_diff_ma: float
+
+
+def simulate_2d_coupled_plant(
+    params: PlantParams,
+    t_grid: np.ndarray,
+    t_tab: np.ndarray,
+    x_mot_r_mm: np.ndarray,
+    v_ref_r_mm_s: np.ndarray,
+    iq_ff_r_a: np.ndarray,
+    x_mot_f_mm: np.ndarray,
+    v_ref_f_mm_s: np.ndarray,
+    iq_ff_f_a: np.ndarray,
+    *,
+    axis: str = "y",
+    y_offset_mm: float = 150.0,
+    faults: FaultConfig | None = None,
+    seed: int = 42,
+) -> SimResult:
+    """Run a 25 kHz coupled rear-pair + front-pair TMC4671 + Kelvin-Voigt belt plant.
+
+    Simulates an entire CoreXY axis (default Y) with independent rear and front
+    motor pairs pulling on the same gantry mass through split Kelvin-Voigt belt
+    spans (`w_rear_true`, `1 - w_rear_true`), quantized ABN encoders, 15 mA ADC
+    noise, 48 V bus voltage tracking, Coulomb rail friction, and injectable faults.
+    """
+    flt = faults or FaultConfig()
+    dt = params.dt_plant_s
+    n = len(t_grid)
+    rng = np.random.default_rng(seed)
+
+    is_y = axis.lower() == "y"
+    f_nom = params.f_y_hz if is_y else params.f_x_hz
+    zeta = params.zeta_y if is_y else params.zeta_x
+    m_load = params.m_y_kg if is_y else params.m_x_kg
+    f_true = f_nom * (1.0 + flt.df_frac)
+    wn = 2.0 * math.pi * f_true
+    k_tot = m_load * wn * wn
+    c_tot = 2.0 * zeta * m_load * wn
+    w_r = float(flt.w_rear_true)
+    w_f = 1.0 - w_r
+    k_r, k_f = w_r * k_tot, w_f * k_tot
+    c_r, c_f = w_r * c_tot, w_f * c_tot
+
+    r_p = params.pulley_radius_m
+    kt = params.kt_peak_nm_per_a
+    m_rot_motor = params.rotor_inertia_kg_m2 / (r_p * r_p)
+    m_rot_pair = 2.0 * m_rot_motor  # 2 motors (A+B) per end (rear or front)
+    force_per_amp_motor = kt / r_p
+
+    # Impedance-matched TMC4671 velocity/position cascade per motor
+    kp_v = m_rot_motor * (2.0 * math.pi * params.foc_vel_bw_hz) / force_per_amp_motor
+    kp_p = 2.0 * math.pi * (params.foc_vel_bw_hz / 4.0)
+
+    # Linear interpolation of host_table onto 25 kHz FOC grid
+    xr_ref = np.interp(t_grid, t_tab, x_mot_r_mm) * 1e-3
+    vr_ref = np.interp(t_grid, t_tab, v_ref_r_mm_s) * 1e-3
+    iqr_ff = np.interp(t_grid, t_tab, iq_ff_r_a)
+    xf_ref = np.interp(t_grid, t_tab, x_mot_f_mm) * 1e-3
+    vf_ref = np.interp(t_grid, t_tab, v_ref_f_mm_s) * 1e-3
+    iqf_ff = np.interp(t_grid, t_tab, iq_ff_f_a)
+
+    enc_m = (params.rotation_distance_mm * 1e-3) / float(params.encoder_counts_per_rev)
+    f_fric_base = params.rail_friction_n if flt.rail_friction_n is None else flt.rail_friction_n
+    v0 = params.rail_friction_v0_m_s
+    cog_a = flt.cogging_50x_ma * 1e-3
+    awd_bias_a = flt.awd_rear_bias_ma * 1e-3
+    rot_m = params.rotation_distance_mm * 1e-3
+
+    xr = float(xr_ref[0])
+    xf = float(xf_ref[0])
+    xl = xr
+    vr = vf = vl = 0.0
+
+    xl_hist = np.zeros(n)
+    vl_hist = np.zeros(n)
+    iq_r_hist = np.zeros(n)
+    iq_f_hist = np.zeros(n)
+    pid_r_hist = np.zeros(n)
+    pid_f_hist = np.zeros(n)
+    vq_peak = 0.0
+
+    for i in range(n):
+        ti = float(t_grid[i])
+        xl_hist[i] = xl * 1e3
+        vl_hist[i] = vl * 1e3
+
+        xr_q = round(xr / enc_m) * enc_m
+        xf_q = round(xf / enc_m) * enc_m
+        noise_r = float(rng.normal(0.0, params.adc_noise_rms_a))
+        noise_f = float(rng.normal(0.0, params.adc_noise_rms_a))
+
+        v_cmd_r = vr_ref[i] + kp_p * (xr_ref[i] - xr_q)
+        v_cmd_f = vf_ref[i] + kp_p * (xf_ref[i] - xf_q)
+        iq_pid_r = kp_v * (v_cmd_r - vr) + noise_r
+        iq_pid_f = kp_v * (v_cmd_f - vf) + noise_f
+
+        iq_r = max(-params.i_peak_max_a, min(params.i_peak_max_a, iqr_ff[i] + iq_pid_r))
+        iq_f = max(-params.i_peak_max_a, min(params.i_peak_max_a, iqf_ff[i] + iq_pid_f))
+
+        iq_r_hist[i] = iq_r
+        iq_f_hist[i] = iq_f
+        pid_r_hist[i] = iq_pid_r
+        pid_f_hist[i] = iq_pid_f
+
+        w_m = max(abs(vr), abs(vf)) / r_p
+        vq = max(abs(iq_r), abs(iq_f)) * params.r_phase_ohm + kt * w_m
+        if vq > vq_peak:
+            vq_peak = vq
+
+        f_belt_r = k_r * (xr - xl) + c_r * (vr - vl)
+        f_belt_f = k_f * (xf - xl) + c_f * (vf - vl)
+
+        # Coulomb rail drag + optional localized rail bind hotspot
+        f_drag = f_fric_base
+        if flt.hotspot_y_range_mm is not None:
+            pos_bed_mm = y_offset_mm + xl * 1e3
+            if flt.hotspot_y_range_mm[0] <= pos_bed_mm <= flt.hotspot_y_range_mm[1]:
+                f_drag += flt.hotspot_extra_n
+        f_fric = f_drag * math.tanh(vl / v0)
+
+        # Optional nozzle-strike external blocking force
+        f_strike = 0.0
+        if (
+            flt.nozzle_strike_t_s is not None
+            and flt.nozzle_strike_t_s <= ti <= flt.nozzle_strike_t_s + flt.nozzle_strike_dur_s
+        ):
+            f_strike = flt.nozzle_strike_force_n * (1.0 if vl >= 0.0 else -1.0)
+
+        # Optional 50x/rev motor cogging disturbance + static AWD preload bias
+        f_cog_r = (
+            2.0 * force_per_amp_motor * cog_a * math.sin(2.0 * math.pi * 50.0 * xr / rot_m)
+            if cog_a != 0.0
+            else 0.0
+        )
+        f_cog_f = (
+            2.0 * force_per_amp_motor * cog_a * math.sin(2.0 * math.pi * 50.0 * xf / rot_m)
+            if cog_a != 0.0
+            else 0.0
+        )
+        f_bias_r = 2.0 * force_per_amp_motor * awd_bias_a
+
+        f_mot_r = 2.0 * force_per_amp_motor * iq_r - f_cog_r - f_bias_r
+        f_mot_f = 2.0 * force_per_amp_motor * iq_f - f_cog_f + f_bias_r
+
+        ar = (f_mot_r - f_belt_r) / m_rot_pair
+        af = (f_mot_f - f_belt_f) / m_rot_pair
+        al = (f_belt_r + f_belt_f - f_fric - f_strike) / m_load
+
+        vr += ar * dt
+        vf += af * dt
+        vl += al * dt
+        xr += vr * dt
+        xf += vf * dt
+        xl += vl * dt
+
+    zeros = np.zeros(n)
+    return SimResult(
+        t_s=t_grid,
+        x_load_mm=zeros if is_y else xl_hist,
+        y_load_mm=xl_hist if is_y else zeros,
+        vx_load_mm_s=zeros if is_y else vl_hist,
+        vy_load_mm_s=vl_hist if is_y else zeros,
+        iq_meas_r_a=iq_r_hist,
+        iq_meas_f_a=iq_f_hist,
+        iq_ff_r_a=iqr_ff,
+        iq_ff_f_a=iqf_ff,
+        pid_r_a=pid_r_hist,
+        pid_f_a=pid_f_hist,
+        peak_iq_a=float(max(np.max(np.abs(iq_r_hist)), np.max(np.abs(iq_f_hist)))),
+        peak_vq_v=float(vq_peak),
+        peak_pid_diff_ma=float(np.max(np.abs(pid_r_hist - pid_f_hist)) * 1000.0),
+    )

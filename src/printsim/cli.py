@@ -2715,5 +2715,62 @@ def recommend_motors_cmd(
     console.print(table)
 
 
+@app.command("sil")
+def sil_cmd(
+    spec_file: Path = typer.Argument(
+        ..., help="Path to PrintSim printer YAML spec (e.g. docs/dual_ouroboros_reference_spec.yaml)"
+    ),
+    kalico: Path = typer.Option(
+        Path("/Users/jumpybeetroot/Projects/kalico"),
+        "--kalico",
+        help="Path to local Kalico repository checkout",
+    ),
+    gcode: Optional[Path] = typer.Option(
+        None, "--gcode", help="Optional real OrcaSlicer/PrusaSlicer .gcode file to replay"
+    ),
+    frame_profile: Optional[str] = typer.Option(
+        None, "--frame-profile", help="Optional frame.profile override (e.g. extrusion_3030)"
+    ),
+    json_out: bool = typer.Option(False, "--json", help="Emit machine-readable JSON report"),
+    save_json: Optional[Path] = typer.Option(
+        None, "--save-json", help="Write full JSON scorecard to this path"
+    ),
+) -> None:
+    """Run the Kalico Software/Firmware-in-the-Loop (SIL/FIL) virtual bench."""
+    from printsim.sil import run_virtual_bench
+
+    report = run_virtual_bench(
+        spec_path=spec_file,
+        kalico_repo=kalico,
+        gcode_path=gcode,
+        frame_profile_override=frame_profile,
+    )
+    if save_json is not None:
+        save_json.parent.mkdir(parents=True, exist_ok=True)
+        save_json.write_text(report.to_json(), encoding="utf-8")
+
+    if json_out:
+        typer.echo(report.to_json())
+        raise typer.Exit(0 if report.passed else 1)
+
+    p = report.plant
+    console.print(
+        f"[bold]Kalico SIL/FIL Virtual Bench[/bold] — {report.printer_name}\n"
+        f"Plant: Y={p['f_y_hz']} Hz (ζ={p['zeta_y']}, m_y={p['m_y_g']} g), "
+        f"X={p['f_x_hz']} Hz (ζ={p['zeta_x']}, m_x={p['m_x_g']} g), "
+        f"FOC={p['foc_vel_bw_hz']} Hz, I_pk={p['i_peak_max_a']} A, V_bus={p['v_bus_usable_v']} V"
+    )
+    table = Table(title="Virtual Bench Scorecard (Real Kalico Host + Compiled C-ISR)")
+    table.add_column("Scenario", style="cyan")
+    table.add_column("Status", justify="center")
+    table.add_column("Measured Telemetry")
+    for s in report.scenarios:
+        badge = "[bold green]PASS[/bold green]" if s.passed else "[bold red]FAIL[/bold red]"
+        table.add_row(s.name, badge, s.summary)
+    console.print(table)
+    if not report.passed:
+        raise typer.Exit(1)
+
+
 if __name__ == "__main__":
     app()

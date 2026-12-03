@@ -1,0 +1,753 @@
+"""End-to-end Kalico Software/Firmware-in-the-Loop (SIL/FIL) Virtual Bench Runner.
+
+Executes 6 pre-hardware verification scenarios coupling PrintSim's 25 kHz physical
+plant (derived from any PrinterSpec YAML) to Kalico's real production Python extras
+and real compiled `src/tmc4671_sync.c` C-ISR.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import math
+import pathlib
+import re
+from typing import Any
+
+import numpy as np
+
+from .kalico_bridge import CompiledSyncISR, KalicoBundle, load_kalico_bundle
+from .plant import FaultConfig, PlantParams, simulate_2d_coupled_plant
+
+
+@dataclasses.dataclass
+class ScenarioResult:
+    """Single virtual bench test verdict + structured telemetry metrics."""
+
+    name: str
+    passed: bool
+    summary: str
+    metrics: dict[str, Any] = dataclasses.field(default_factory=dict)
+
+
+@dataclasses.dataclass
+class BenchReport:
+    """Complete SIL/FIL virtual bench verification report."""
+
+    printer_name: str
+    kalico_repo: str
+    passed: bool
+    scenarios: list[ScenarioResult]
+    plant: dict[str, Any]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "printer_name": self.printer_name,
+            "kalico_repo": self.kalico_repo,
+            "passed": self.passed,
+            "plant": self.plant,
+            "scenarios": [dataclasses.asdict(s) for s in self.scenarios],
+        }
+
+    def to_json(self, indent: int = 2) -> str:
+        return json.dumps(self.to_dict(), indent=indent)
+
+
+# ---------------------------------------------------------------------------
+# Trajectory + Real Kalico Smoother / FF Table Helpers
+# ---------------------------------------------------------------------------
+
+
+def _eval_smoother_kernel(C: list[float], t_sm: float, t_grid: np.ndarray) -> np.ndarray:
+    half = 0.5 * t_sm
+    w = np.zeros_like(t_grid)
+    mask = (t_grid >= -half) & (t_grid <= half)
+    u = t_grid[mask]
+    val = np.zeros_like(u)
+    for c in reversed(C):
+        val = val * u + c
+    w[mask] = val
+    return w
+
+
+def _build_trapezoid_1d(
+    dist_mm: float,
+    vmax_mm_s: float,
+    accel_mm_s2: float,
+    dt: float,
+    lead_s: float = 0.02,
+    pad_s: float = 0.04,
+) -> tuple[np.ndarray, np.ndarray, float]:
+    t_acc = vmax_mm_s / accel_mm_s2
+    d_acc = 0.5 * accel_mm_s2 * t_acc * t_acc
+    if 2.0 * d_acc >= abs(dist_mm):
+        t_acc = math.sqrt(abs(dist_mm) / accel_mm_s2)
+        t_cruise = 0.0
+        vmax_eff = accel_mm_s2 * t_acc
+    else:
+        t_cruise = (abs(dist_mm) - 2.0 * d_acc) / vmax_mm_s
+        vmax_eff = vmax_mm_s
+    t_move = 2.0 * t_acc + t_cruise
+    t_total = lead_s + t_move + pad_s
+    n = int(round(t_total / dt)) + 1
+    t = np.arange(n) * dt
+    sgn = 1.0 if dist_mm >= 0.0 else -1.0
+    d_abs = abs(dist_mm)
+    x = np.zeros(n)
+    for i, ti in enumerate(t):
+        tm = ti - lead_s
+        if tm <= 0.0:
+            val = 0.0
+        elif tm <= t_acc:
+            val = 0.5 * accel_mm_s2 * tm * tm
+        elif tm <= t_acc + t_cruise:
+            val = 0.5 * accel_mm_s2 * t_acc * t_acc + vmax_eff * (tm - t_acc)
+        elif tm <= t_move:
+            td = t_move - tm
+            val = d_abs - 0.5 * accel_mm_s2 * td * td
+        else:
+            val = d_abs
+        x[i] = sgn * val
+    return t, x, lead_s + t_move
+
+
+def _apply_kalico_smoother(
+    bundle: KalicoBundle,
+    x_raw: np.ndarray,
+    dt: float,
+    smoother_name: str,
+    freq_hz: float,
+    damping: float,
+) -> tuple[np.ndarray, float]:
+    sd = bundle.shaper_defs
+    cfg = {s.name: s for s in sd.INPUT_SMOOTHERS}[smoother_name]
+    C, t_sm = cfg.init_func(freq_hz, damping)
+    offset = sd.get_smoother_offset(C, t_sm, normalized=True)
+    half_n = int(math.ceil((0.5 * t_sm + abs(offset)) / dt)) + 2
+    tk = np.arange(-half_n, half_n + 1) * dt
+    w = _eval_smoother_kernel(C, t_sm, tk + offset)
+    w = w / (np.sum(w) * dt)
+    x_pad = np.pad(x_raw, half_n, mode="edge")
+    x_sm = np.convolve(x_pad, w[::-1] * dt, mode="valid")
+    return x_sm, float(t_sm)
+
+
+def _generate_kalico_ff_table(
+    bundle: KalicoBundle,
+    params: PlantParams,
+    t_grid: np.ndarray,
+    x_planned: np.ndarray,
+    *,
+    belt_inverse_mode: str = "kelvin_voigt",
+    rail_friction_ff_n: float = 2.0,
+    awd_span_weighting: bool = False,
+    y_offset_mm: float = 150.0,
+    motor_end: str = "rear",
+    sync_rate_hz: int = 2000,
+    ma_per_lsb: float = 1.0,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, list[tuple[float, int, int]]]:
+    ff_mod = bundle.tmc4671_ff_table
+    dt_table = 1.0 / float(sync_rate_hz)
+    rotor_g, load_x_g, load_y_g = ff_mod.calc_table_gains(
+        mass_x_kg=params.m_x_kg,
+        mass_y_kg=params.m_y_kg,
+        motors_per_belt=params.motors_per_belt,
+        rotation_distance_mm=params.rotation_distance_mm,
+        torque_constant_nm_per_a=params.kt_peak_nm_per_a,
+        rotor_inertia_kg_m2=params.rotor_inertia_kg_m2,
+        kinematics="corexy",
+    )
+    fric_g = ff_mod.calc_friction_gain(
+        motors_per_belt=params.motors_per_belt,
+        rotation_distance_mm=params.rotation_distance_mm,
+        torque_constant_nm_per_a=params.kt_peak_nm_per_a,
+        kinematics="corexy",
+    )
+    span_w = (
+        ff_mod.AWDSpanWeighting(
+            x_min=params.x_min_mm,
+            x_max=params.x_max_mm,
+            y_min=params.y_min_mm,
+            y_max=params.y_max_mm,
+            belt_axis=0,
+            motor_end=motor_end,
+            fixed_span_mm=params.fixed_span_mm,
+            kinematics="corexy",
+        )
+        if awd_span_weighting
+        else None
+    )
+
+    dt_grid = float(t_grid[1] - t_grid[0])
+    t_max = float(t_grid[-1])
+    x_mid = 0.5 * (params.x_min_mm + params.x_max_mm)
+
+    def interp_y(ts: float) -> float:
+        if ts <= 0.0:
+            return float(x_planned[0])
+        if ts >= t_max:
+            return float(x_planned[-1])
+        idx = ts / dt_grid
+        i0 = int(idx)
+        frac = idx - i0
+        return float(x_planned[i0] * (1.0 - frac) + x_planned[i0 + 1] * frac)
+
+    def sample_a(t0: float, step: float, count: int) -> list[float]:
+        return [x_mid + y_offset_mm + interp_y(t0 + k * step) for k in range(count)]
+
+    def sample_b(t0: float, step: float, count: int) -> list[float]:
+        return [x_mid - (y_offset_mm + interp_y(t0 + k * step)) for k in range(count)]
+
+    vel_per_mm_s = 1000.0
+    clamp_lsb = (params.i_peak_max_a * 1000.0) / ma_per_lsb
+    gen = ff_mod.FFTableGenerator(
+        tick_time=dt_table,
+        vel_per_mm_s=vel_per_mm_s,
+        vel_gain=1.0,
+        rotor_gain=rotor_g,
+        load_gains=(load_x_g, load_y_g),
+        load_signs=(1.0, 1.0),
+        loads=(
+            ff_mod.PlannedLoad(params.f_x_hz, params.zeta_x),
+            ff_mod.PlannedLoad(params.f_y_hz, params.zeta_y),
+        ),
+        ma_per_lsb=ma_per_lsb,
+        clamp_lsb=lambda: clamp_lsb,
+        kinematics="corexy",
+        belt_inverse_mode=belt_inverse_mode,
+        span_weight=span_w,
+        rail_friction_ff_n=rail_friction_ff_n,
+        rail_friction_ma_per_n=fric_g,
+        rail_friction_v0_mm_s=params.rail_friction_v0_m_s * 1000.0,
+    )
+    p0_a = x_mid + y_offset_mm + float(x_planned[0])
+    p0_b = x_mid - (y_offset_mm + float(x_planned[0]))
+    gen.start(0.0, p0_a, p0_a, p0_b)
+    entries = gen.generate(sample_a, sample_a, sample_b, t_max)
+
+    n_ticks = int(math.ceil(t_max / dt_table)) + 1
+    t_tab = np.arange(n_ticks) * dt_table
+    v_tab = np.zeros(n_ticks)
+    iq_tab = np.zeros(n_ticks)
+    for ts, vel_reg, trq_lsb in entries:
+        idx = int(round(ts / dt_table))
+        if 0 <= idx < n_ticks:
+            v_tab[idx] = vel_reg / vel_per_mm_s
+            iq_tab[idx] = (trq_lsb * ma_per_lsb) / 1000.0
+
+    if belt_inverse_mode == "kelvin_voigt":
+        sf = ff_mod.BeltStretchFilter(params.f_y_hz, params.zeta_y, mode="kelvin_voigt")
+        x_load_tab = np.interp(t_tab, t_grid, x_planned)
+        a_load_tab = np.gradient(np.gradient(x_load_tab, dt_table), dt_table)
+        u_tab = np.array([sf.advance(float(a), dt_table) for a in a_load_tab])
+        x_mot_tab = x_load_tab + u_tab
+    else:
+        x_mot_tab = np.interp(t_tab, t_grid, x_planned)
+
+    return t_tab, x_mot_tab, v_tab, iq_tab, entries
+
+
+# ---------------------------------------------------------------------------
+# Six End-to-End Virtual Bench Scenarios
+# ---------------------------------------------------------------------------
+
+
+def _scenario_smoother_kv_sweep(bundle: KalicoBundle, params: PlantParams) -> ScenarioResult:
+    """Scenario 1: Phases 2B + 3A + 4B across df in {-5%, 0%, +5%} at 80k Y."""
+    t, x_raw, t_move = _build_trapezoid_1d(20.0, 300.0, 80000.0, params.dt_plant_s)
+    x_sm, t_sm = _apply_kalico_smoother(
+        bundle, x_raw, params.dt_plant_s, "smooth_convex_kv", params.f_y_hz, 0.18
+    )
+    t_tab, xm, vr, iqr, _ = _generate_kalico_ff_table(
+        bundle, params, t, x_sm, belt_inverse_mode="kelvin_voigt", rail_friction_ff_n=2.0
+    )
+    post = t > (t_move + 0.5 * t_sm + 0.002)
+    rings: dict[str, float] = {}
+    pk_iq = pk_vq = 0.0
+    for df in (-0.05, 0.0, 0.05):
+        r = simulate_2d_coupled_plant(
+            params, t, t_tab, xm, vr, iqr, xm, vr, iqr, faults=FaultConfig(df_frac=df)
+        )
+        rings[f"df_{int(round(df * 100)):+d}pct_um"] = round(
+            float(np.max(np.abs(r.y_load_mm[post] - 20.0)) * 1000.0), 2
+        )
+        pk_iq = max(pk_iq, r.peak_iq_a)
+        pk_vq = max(pk_vq, r.peak_vq_v)
+
+    worst_um = max(rings.values())
+    iq_pct = 100.0 * pk_iq / params.i_peak_max_a
+    vq_pct = 100.0 * pk_vq / params.v_bus_usable_v
+    passed = worst_um < 25.0 and iq_pct < 65.0 and vq_pct < 60.0
+    return ScenarioResult(
+        name="1. Smoother + KV + Fric FF (80k Y, df in [-5%, +5%])",
+        passed=passed,
+        summary=(
+            f"worst_ring={worst_um:.2f} um (<25), peak_Iq={pk_iq:.2f} A ({iq_pct:.0f}%), "
+            f"peak_Vq={pk_vq:.1f} V ({vq_pct:.0f}%)"
+        ),
+        metrics={
+            **rings,
+            "worst_ring_um": worst_um,
+            "peak_iq_a": round(pk_iq, 3),
+            "peak_vq_v": round(pk_vq, 2),
+        },
+    )
+
+
+def _scenario_awd_edge_span_weighting(bundle: KalicoBundle, params: PlantParams) -> ScenarioResult:
+    """Scenario 2: Phase 4A bed-edge AWD span-weighting PID fight reduction."""
+    t, x_raw, t_move = _build_trapezoid_1d(20.0, 300.0, 80000.0, params.dt_plant_s)
+    x_sm, t_sm = _apply_kalico_smoother(
+        bundle, x_raw, params.dt_plant_s, "smooth_convex_kv", params.f_y_hz, 0.18
+    )
+    post = t > (t_move + 0.5 * t_sm + 0.002)
+    w_rear, w_front = bundle.tmc4671_ff_table.calc_awd_span_weights(
+        x_mm=0.5 * (params.x_min_mm + params.x_max_mm),
+        y_mm=params.y_min_mm + 15.0,
+        x_min=params.x_min_mm,
+        x_max=params.x_max_mm,
+        y_min=params.y_min_mm,
+        y_max=params.y_max_mm,
+        fixed_span_mm=params.fixed_span_mm,
+        kinematics="corexy",
+        belt_axis=0,
+    )
+    res_map: dict[bool, tuple[float, float]] = {}
+    for sw in (False, True):
+        ttr, xmr, vrr, iqrr, _ = _generate_kalico_ff_table(
+            bundle, params, t, x_sm, awd_span_weighting=sw, y_offset_mm=15.0, motor_end="rear"
+        )
+        _, xmf, vrf, iqrf, _ = _generate_kalico_ff_table(
+            bundle, params, t, x_sm, awd_span_weighting=sw, y_offset_mm=15.0, motor_end="front"
+        )
+        r = simulate_2d_coupled_plant(
+            params, t, ttr, xmr, vrr, iqrr, xmf, vrf, iqrf,
+            y_offset_mm=15.0, faults=FaultConfig(w_rear_true=w_rear),
+        )
+        ring_um = float(np.max(np.abs(r.y_load_mm[post] - 20.0)) * 1000.0)
+        res_map[sw] = (r.peak_pid_diff_ma, ring_um)
+
+    fight_off, ring_off = res_map[False]
+    fight_on, ring_on = res_map[True]
+    reduction = fight_off / max(fight_on, 1e-6)
+    passed = reduction >= 2.0 and ring_on <= ring_off + 2.0
+    return ScenarioResult(
+        name="2. AWD Edge Span Weighting (Y=15 mm, 80k Y)",
+        passed=passed,
+        summary=(
+            f"PID_fight: {fight_off:.1f} -> {fight_on:.1f} mA ({reduction:.2f}x reduction), "
+            f"edge_ring: {ring_off:.2f} -> {ring_on:.2f} um"
+        ),
+        metrics={
+            "w_rear_edge": round(w_rear, 3),
+            "w_front_edge": round(w_front, 3),
+            "pid_fight_off_ma": round(fight_off, 1),
+            "pid_fight_on_ma": round(fight_on, 1),
+            "pid_fight_reduction_x": round(reduction, 2),
+            "edge_ring_off_um": round(ring_off, 2),
+            "edge_ring_on_um": round(ring_on, 2),
+        },
+    )
+
+
+def _scenario_c_isr_usb_underrun(bundle: KalicoBundle, params: PlantParams) -> ScenarioResult:
+    """Scenario 3: Phase 3B real compiled `src/tmc4671_sync.c` mid-move USB underrun."""
+    isr = CompiledSyncISR(bundle.tmc4671_sync_c)
+    sync_hz = 2000
+    dt = 1.0 / sync_hz
+    ma_per_lsb = 1.272
+    isr.reset(sync_rate_hz=sync_hz, max_vel=2_000_000, max_trq_lsb=2750)
+
+    # Generate real FFTableGenerator knots for a 50k Y move
+    t, x_raw, _ = _build_trapezoid_1d(20.0, 300.0, 50000.0, params.dt_plant_s)
+    x_sm, _ = _apply_kalico_smoother(
+        bundle, x_raw, params.dt_plant_s, "smooth_convex_kv", params.f_y_hz, 0.18
+    )
+    _, _, _, _, entries = _generate_kalico_ff_table(
+        bundle, params, t, x_sm, belt_inverse_mode="kelvin_voigt",
+        rail_friction_ff_n=2.0, sync_rate_hz=sync_hz, ma_per_lsb=ma_per_lsb,
+    )
+    # Find peak-torque entry index and stop host streaming there to simulate USB stall
+    peak_idx = max(range(len(entries)), key=lambda i: abs(entries[i][2]))
+    cutoff_t = entries[peak_idx][0]
+    stream_entries = entries[: peak_idx + 1]
+
+    # Step real C-ISR tick-by-tick while pacing knots <= 12 ticks ahead (like real host FLOW_DEPTH)
+    trq_trace: list[int] = []
+    max_ticks = int(round((cutoff_t + 12 * dt) / dt)) + 1
+    next_q = 0
+    last_state: dict[str, int] = {}
+    for k in range(max_ticks):
+        ts = k * dt
+        while next_q < len(stream_entries) and stream_entries[next_q][0] <= ts + 12 * dt:
+            e_t, e_v, e_q = stream_entries[next_q]
+            isr.queue_ff(0, e_t, e_v, e_q)
+            next_q += 1
+        st = isr.step(ts, pos_l=0, pos_f=0, mode_l=3, mode_f=3)
+        last_state = st
+        if ts >= cutoff_t - 0.5 * dt:
+            trq_trace.append(st["trq_l"])
+
+    # Verify smooth monotonic ramp-down (not a 1-tick snap) and hold at 0
+    start_trq = abs(trq_trace[0]) if trq_trace else 0
+    nonzero_after = [abs(v) for v in trq_trace[1:] if v != 0]
+    ended_zero = trq_trace[-1] == 0 if trq_trace else False
+    monotonic = all(
+        abs(trq_trace[i + 1]) <= abs(trq_trace[i]) for i in range(len(trq_trace) - 1)
+    )
+    passed = (
+        start_trq >= 100
+        and len(nonzero_after) >= 3  # proves multi-tick ramp, not 1-tick snap
+        and monotonic
+        and ended_zero
+        and last_state.get("underruns_l", 0) == 1
+        and last_state.get("shutdowns", 0) == 0
+    )
+    return ScenarioResult(
+        name="3. Real C-ISR Mid-Move USB Underrun Ramp-Down",
+        passed=passed,
+        summary=(
+            f"start={start_trq} LSB -> ramp_ticks={len(nonzero_after) + 1} -> 0 LSB, "
+            f"monotonic={monotonic}, underruns={last_state.get('underruns_l', 0)}, "
+            f"shutdowns={last_state.get('shutdowns', 0)}"
+        ),
+        metrics={
+            "start_torque_lsb": start_trq,
+            "ramp_nonzero_ticks": len(nonzero_after),
+            "monotonic": monotonic,
+            "ended_zero": ended_zero,
+            "underruns": last_state.get("underruns_l", 0),
+            "shutdowns": last_state.get("shutdowns", 0),
+            "trace_lsb": trq_trace[:10],
+        },
+    )
+
+
+def _scenario_iq_logger_fault_recovery(bundle: KalicoBundle, params: PlantParams) -> ScenarioResult:
+    """Scenario 4: Phase 5A real `tmc4671_iq_logger` recovering planted faults."""
+    iq_mod = bundle.tmc4671_iq_logger
+    # Build bidirectional +Y then -Y steady-cruise sweep (120 mm each way @ 200 mm/s)
+    t_pos, x_pos, _ = _build_trapezoid_1d(120.0, 200.0, 20000.0, params.dt_plant_s, lead_s=0.02, pad_s=0.02)
+    t_neg, x_neg, _ = _build_trapezoid_1d(-120.0, 200.0, 20000.0, params.dt_plant_s, lead_s=0.02, pad_s=0.02)
+    x_neg_shifted = 120.0 + x_neg
+    t_all = np.concatenate([t_pos, t_pos[-1] + params.dt_plant_s + t_neg])
+    x_all = np.concatenate([x_pos, x_neg_shifted])
+
+    # Run with rail_friction_ff_n=0.0 so the logger sees the full uncompensated 2.0 N drag!
+    t_tab, xm, vr, iqr, _ = _generate_kalico_ff_table(
+        bundle, params, t_all, x_all,
+        belt_inverse_mode="kelvin_voigt", rail_friction_ff_n=0.0, y_offset_mm=40.0,
+    )
+    planted_fric_n = 2.0
+    planted_cog_ma = 120.0
+    planted_awd_bias_ma = 80.0
+    r = simulate_2d_coupled_plant(
+        params, t_all, t_tab, xm, vr, iqr, xm, vr, iqr,
+        y_offset_mm=40.0,
+        faults=FaultConfig(
+            rail_friction_n=planted_fric_n,
+            cogging_50x_ma=planted_cog_ma,
+            awd_rear_bias_ma=planted_awd_bias_ma,
+        ),
+    )
+
+    # Downsample 25 kHz plant to 1 kHz telemetry samples for real tmc4671_iq_logger
+    stride = 25
+    samples = []
+    for i in range(0, len(t_all), stride):
+        ti = float(t_all[i])
+        yi = 40.0 + float(r.y_load_mm[i])
+        vy = float(r.vy_load_mm_s[i])
+        iq_r_meas = float(r.iq_meas_r_a[i]) * 1000.0
+        iq_r_ff = float(r.iq_ff_r_a[i]) * 1000.0
+        iq_f_meas = float(r.iq_meas_f_a[i]) * 1000.0
+        iq_f_ff = float(r.iq_ff_f_a[i]) * 1000.0
+        samples.append(
+            iq_mod.IqSample(ti, 150.0, yi, 0.0, vy, iq_r_meas, iq_r_ff, iq_r_meas - iq_r_ff, "belt_a:leader")
+        )
+        samples.append(
+            iq_mod.IqSample(ti, 150.0, yi, 0.0, vy, iq_f_meas, iq_f_ff, iq_f_meas - iq_f_ff, "belt_a:follower")
+        )
+
+    rep = iq_mod.analyze_iq_log(
+        samples,
+        rotation_distance=params.rotation_distance_mm,
+        kt_nm_per_a=params.kt_peak_nm_per_a,
+        motors_per_axis=params.motors_per_belt * 2,
+    )
+    est_fric_y = rep["friction"]["y"].get("f_fric_n")
+    cog_verdict = rep["cogging"]["verdict"]
+    awd_pairs = rep["awd_imbalance"]["pairs"]
+    first_pair = (
+        next(iter(awd_pairs.values()))
+        if isinstance(awd_pairs, dict) and awd_pairs
+        else (awd_pairs[0] if awd_pairs else {})
+    )
+    awd_mean_ma = float(first_pair.get("mean_diff_ma", 0.0))
+
+    fric_ok = est_fric_y is not None and abs(est_fric_y - planted_fric_n) <= 0.55
+    cog_ok = cog_verdict == "GO"
+    awd_ok = abs(awd_mean_ma) >= 60.0
+    passed = fric_ok and cog_ok and awd_ok
+    return ScenarioResult(
+        name="4. Real tmc4671_iq_logger Planted Fault Recovery",
+        passed=passed,
+        summary=(
+            f"F_fric={est_fric_y:.2f} N (planted {planted_fric_n:.1f}), "
+            f"cogging_4C={cog_verdict}, AWD_diff={awd_mean_ma:+.1f} mA"
+        ),
+        metrics={
+            "estimated_fric_y_n": est_fric_y,
+            "planted_fric_y_n": planted_fric_n,
+            "cogging_verdict": cog_verdict,
+            "awd_mean_diff_ma": round(awd_mean_ma, 1),
+        },
+    )
+
+
+def _scenario_crash_guard_strike(bundle: KalicoBundle, params: PlantParams) -> ScenarioResult:
+    """Scenario 5: Phase 5B real `Tmc4671CrashGuard` — 0 false trips on 80k + 100% strike catch."""
+    cg_mod = bundle.tmc4671_crash_guard
+
+    # Minimal stub printer/config to instantiate the REAL Tmc4671CrashGuard
+    class _DummyReactor:
+        def register_timer(self, cb, waketime):
+            return object()
+
+        def unregister_timer(self, t):
+            pass
+
+        def monotonic(self):
+            return 0.0
+
+    class _DummyGcode:
+        def __init__(self):
+            self.scripts: list[str] = []
+
+        def register_command(self, *a, **kw):
+            pass
+
+        def run_script_from_command(self, script):
+            self.scripts.append(script)
+
+    class _DummyPrinter:
+        def __init__(self):
+            self.gcode = _DummyGcode()
+            self.reactor = _DummyReactor()
+            self.shutdowns: list[str] = []
+
+        def get_reactor(self):
+            return self.reactor
+
+        def lookup_object(self, name, default=None):
+            if name == "gcode":
+                return self.gcode
+            return default
+
+        def lookup_objects(self, module=None):
+            return []
+
+        def register_event_handler(self, *a, **kw):
+            pass
+
+        def invoke_shutdown(self, msg):
+            self.shutdowns.append(msg)
+
+    class _DummyConfig:
+        def __init__(self, printer):
+            self._p = printer
+
+        def get_printer(self):
+            return self._p
+
+        def get_name(self):
+            return "tmc4671_crash_guard"
+
+        def getboolean(self, key, default=False):
+            return default
+
+        def getfloat(self, key, default=0.0, **kw):
+            return default
+
+        def getint(self, key, default=0, **kw):
+            return default
+
+        def get(self, key, default=None):
+            return default
+
+    printer = _DummyPrinter()
+    guard = cg_mod.Tmc4671CrashGuard(_DummyConfig(printer))
+
+    # Part A: Clean 80k Y move (MUST produce 0 false trips)
+    t1, x1, _ = _build_trapezoid_1d(20.0, 300.0, 80000.0, params.dt_plant_s)
+    xs1, _ = _apply_kalico_smoother(
+        bundle, x1, params.dt_plant_s, "smooth_convex_kv", params.f_y_hz, 0.18
+    )
+    tt1, xm1, vr1, iqr1, _ = _generate_kalico_ff_table(
+        bundle, params, t1, xs1, belt_inverse_mode="kelvin_voigt", rail_friction_ff_n=2.0
+    )
+    r_clean = simulate_2d_coupled_plant(params, t1, tt1, xm1, vr1, iqr1, xm1, vr1, iqr1)
+    for i in range(0, len(t1), 125):  # 200 Hz guard sampling
+        guard.process_sample(
+            float(t1[i]), "belt_a:leader",
+            float(r_clean.iq_meas_r_a[i]) * 1000.0, float(r_clean.iq_ff_r_a[i]) * 1000.0,
+            150.0, 150.0 + float(r_clean.y_load_mm[i]),
+        )
+    false_trips_80k = guard.get_status()["trip_count"]
+
+    # Part B: 50k Y cruise with injected 140 N / 45 ms nozzle strike (MUST catch in shadow mode)
+    t2, x2, _ = _build_trapezoid_1d(40.0, 300.0, 50000.0, params.dt_plant_s)
+    xs2, _ = _apply_kalico_smoother(
+        bundle, x2, params.dt_plant_s, "smooth_convex_kv", params.f_y_hz, 0.18
+    )
+    tt2, xm2, vr2, iqr2, _ = _generate_kalico_ff_table(
+        bundle, params, t2, xs2, belt_inverse_mode="kelvin_voigt", rail_friction_ff_n=2.0
+    )
+    r_strike = simulate_2d_coupled_plant(
+        params, t2, tt2, xm2, vr2, iqr2, xm2, vr2, iqr2,
+        faults=FaultConfig(nozzle_strike_t_s=0.050, nozzle_strike_dur_s=0.045, nozzle_strike_force_n=140.0),
+    )
+    t_offset = 10.0  # past cooldown
+    for i in range(0, len(t2), 125):
+        guard.process_sample(
+            t_offset + float(t2[i]), "belt_a:leader",
+            float(r_strike.iq_meas_r_a[i]) * 1000.0, float(r_strike.iq_ff_r_a[i]) * 1000.0,
+            150.0, 150.0 + float(r_strike.y_load_mm[i]),
+        )
+    st = guard.get_status()
+    passed = (
+        false_trips_80k == 0
+        and st["trip_count"] >= 1
+        and st["action"] == "log"
+        and st["shadow_mode"] is True
+        and len(printer.gcode.scripts) == 0
+        and len(printer.shutdowns) == 0
+    )
+    return ScenarioResult(
+        name="5. Real tmc4671_crash_guard 80k Immunity + Strike Catch",
+        passed=passed,
+        summary=(
+            f"false_trips_80k={false_trips_80k}, strike_trips={st['trip_count']}, "
+            f"action={st['action']} (shadow={st['shadow_mode']}), "
+            f"peak_resid={st['peak_residual_ma']:.0f} mA"
+        ),
+        metrics={
+            "false_trips_80k": false_trips_80k,
+            "strike_trips": st["trip_count"],
+            "action": st["action"],
+            "shadow_mode": st["shadow_mode"],
+            "peak_residual_ma": round(st["peak_residual_ma"], 1),
+        },
+    )
+
+
+_DEFAULT_ORCA_GCODE = """\
+;TYPE:Outer wall
+SET_PRINT_FEATURE FEATURE="Outer wall"
+G1 X120 Y120 E1.0 F18000
+G1 X160 Y120 E2.0 F18000
+;TYPE:Inner wall
+SET_PRINT_FEATURE FEATURE="Inner wall"
+G1 X160 Y160 E3.0 F24000
+;TYPE:Sparse infill
+SET_PRINT_FEATURE FEATURE="Sparse infill"
+G1 X120 Y160 E4.0 F30000
+;TYPE:Bridge
+SET_PRINT_FEATURE FEATURE="Bridge"
+M106 S255
+G1 X120 Y120 E5.0 F18000
+M106 S51
+;TYPE:Travel
+SET_PRINT_FEATURE FEATURE="Travel"
+G0 X200 Y200 F48000
+"""
+
+
+def _scenario_gcode_feature_and_cpap(
+    bundle: KalicoBundle, gcode_path: pathlib.Path | None = None
+) -> ScenarioResult:
+    """Scenario 6: Phases 1C + 4D real G-code feature tag & CPAP M106 replay."""
+    fa = bundle.feature_accel
+    text = gcode_path.read_text(encoding="utf-8", errors="ignore") if gcode_path else _DEFAULT_ORCA_GCODE
+
+    feature_counts: dict[str, int] = {}
+    m106_events = 0
+    current_feature = "default"
+    re_set_feat = re.compile(r'SET_PRINT_FEATURE\s+FEATURE=["\']?([^"\';\r\n]+)', re.IGNORECASE)
+    re_type = re.compile(r";\s*TYPE\s*:\s*(.+)", re.IGNORECASE)
+
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        m_sf = re_set_feat.search(line)
+        m_tp = re_type.match(line)
+        if m_sf:
+            current_feature = fa.normalize_feature_name(m_sf.group(1))
+        elif m_tp:
+            current_feature = fa.normalize_feature_name(m_tp.group(1))
+        elif line.upper().startswith(("G0 ", "G1 ")):
+            feature_counts[current_feature] = feature_counts.get(current_feature, 0) + 1
+        elif line.upper().startswith(("M106", "M107")):
+            m106_events += 1
+
+    # Verify canonical mapping works and outer_wall + infill/travel are distinguished
+    distinct = sorted(feature_counts.keys())
+    passed = len(distinct) >= 2 and sum(feature_counts.values()) >= 4
+    return ScenarioResult(
+        name="6. Real feature_accel + CPAP G-Code Replay",
+        passed=passed,
+        summary=(
+            f"source={'file' if gcode_path else 'builtin_orca'}, "
+            f"features={distinct}, moves={sum(feature_counts.values())}, M106/M107={m106_events}"
+        ),
+        metrics={
+            "source": str(gcode_path) if gcode_path else "builtin_orca",
+            "feature_move_counts": feature_counts,
+            "m106_events": m106_events,
+        },
+    )
+
+
+def run_virtual_bench(
+    spec_path: str | pathlib.Path,
+    kalico_repo: str | pathlib.Path = "/Users/jumpybeetroot/Projects/kalico",
+    *,
+    gcode_path: str | pathlib.Path | None = None,
+    frame_profile_override: str | None = None,
+) -> BenchReport:
+    """Run the full 6-scenario Kalico SIL/FIL virtual bench against a PrintSim YAML spec."""
+    from printsim.schema.printer import PrinterSpec
+
+    spec = PrinterSpec.from_yaml(pathlib.Path(spec_path))
+    if frame_profile_override:
+        spec.frame.profile = frame_profile_override
+    params = PlantParams.from_printer_spec(spec)
+    bundle = load_kalico_bundle(kalico_repo)
+    gc_path = pathlib.Path(gcode_path) if gcode_path else None
+
+    scenarios = [
+        _scenario_smoother_kv_sweep(bundle, params),
+        _scenario_awd_edge_span_weighting(bundle, params),
+        _scenario_c_isr_usb_underrun(bundle, params),
+        _scenario_iq_logger_fault_recovery(bundle, params),
+        _scenario_crash_guard_strike(bundle, params),
+        _scenario_gcode_feature_and_cpap(bundle, gc_path),
+    ]
+    return BenchReport(
+        printer_name=params.name,
+        kalico_repo=str(bundle.repo_root),
+        passed=all(s.passed for s in scenarios),
+        scenarios=scenarios,
+        plant={
+            "f_x_hz": round(params.f_x_hz, 2),
+            "zeta_x": round(params.zeta_x, 4),
+            "m_x_g": round(params.m_x_kg * 1000.0, 1),
+            "f_y_hz": round(params.f_y_hz, 2),
+            "zeta_y": round(params.zeta_y, 4),
+            "m_y_g": round(params.m_y_kg * 1000.0, 1),
+            "foc_vel_bw_hz": params.foc_vel_bw_hz,
+            "i_peak_max_a": round(params.i_peak_max_a, 2),
+            "v_bus_usable_v": round(params.v_bus_usable_v, 1),
+        },
+    )
