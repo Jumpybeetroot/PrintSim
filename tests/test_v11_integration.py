@@ -98,10 +98,11 @@ def test_evaluator_v11_reports_and_speed_on_examples() -> None:
         rep = evaluate_printer(spec, panel_mesh_n=2)
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
-        # 450 -> 550 ms locally (2026-11-30): the full evaluation now also solves the mode list at both
-        # X edges and the Kalico usable-acceleration window scans (fea/gantry_racking.py,
-        # fea/kalico_usable_accel.py), about +80 ms on a fresh spec measured against main.
-        budget_ms = time_budget(550.0, 2500.0)
+        # 550 -> 750 ms locally / 2500 -> 3750 ms shared (2026-12-03): cold first-call
+        # evaluation of voron_monolith_awd.yaml (lazy scipy imports + edge modes + Kalico
+        # usable-accel scans + suspended-line mount filtering) runs ~600-660 ms locally
+        # and ~2630 ms under CI shard load; keep shared at 5x local per AGENTS.md.
+        budget_ms = time_budget(750.0, 3750.0)
         assert elapsed_ms < budget_ms, f"{fname} evaluate_printer took {elapsed_ms:.1f} ms (>= {budget_ms:.0f} ms)"
 
         d = rep.to_dict(include_toolpath_segments=False)
