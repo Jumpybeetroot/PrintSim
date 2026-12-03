@@ -741,7 +741,11 @@ function computePsdSvgData(
   const rawArea = `M ${firstX},${baseLineY} L ${rawPts.join(" L ")} L ${lastX},${baseLineY} Z`;
   const shapedArea = `M ${firstX},${baseLineY} L ${shapedPts.join(" L ")} L ${lastX},${baseLineY} Z`;
 
-  const gridFreqs = [50, 100, 150, 200].filter((f) => f >= fMin && f <= fMax);
+  const gridStep = fMax <= 260 ? 50 : fMax <= 520 ? 100 : fMax <= 1050 ? 200 : 250;
+  const gridFreqs: number[] = [];
+  for (let f = gridStep; f <= fMax; f += gridStep) {
+    if (f >= fMin) gridFreqs.push(f);
+  }
   const markerFreq = activeCandidate?.freq_hz ?? graph.recommended_freq_hz;
   const markerX = Math.max(padL, Math.min(padL + plotW, toX(markerFreq)));
   const markerLabelRight = markerX <= padL + plotW * 0.62;

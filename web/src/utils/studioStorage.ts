@@ -10,6 +10,19 @@ import type { MotionAmpViewLevel } from "../viewport/motionAmplification";
 import { isValidPrinterSpec } from "./shareSpec";
 
 export type OptObjective = "balanced" | "speed" | "rigidity" | "budget";
+export type StudioMode = "guided" | "standard" | "engineer";
+
+export function studioModeToDetailLevel(mode: StudioMode): MotionAmpViewLevel {
+  if (mode === "engineer") return "engineer";
+  if (mode === "standard") return "advanced";
+  return "simple";
+}
+
+export function detailLevelToStudioMode(level: MotionAmpViewLevel): StudioMode {
+  if (level === "engineer") return "engineer";
+  if (level === "advanced") return "standard";
+  return "guided";
+}
 
 export interface StudioPersistedSettings {
   version: 1;
@@ -52,6 +65,7 @@ const SAVED_BUILDS_KEY = "printsim_studio_saved_builds_v1";
 const SHOW_HINTS_KEY = "printsim_studio_show_hints_v1";
 const ADVANCED_MODE_KEY = "printsim_studio_advanced_mode_v1";
 const DETAIL_LEVEL_KEY = "printsim_studio_detail_level_v1";
+const STUDIO_MODE_KEY = "printsim_studio_mode_v1";
 const BASE_MACHINE_CHOSEN_KEY = "printsim_studio_base_machine_chosen_v1";
 const VIEWPORT_CAMERA_KEY = "printsim_studio_viewport_camera_v1";
 const VIEWPORT_UI_STATE_KEY = "printsim_studio_viewport_ui_v1";
@@ -89,6 +103,7 @@ const VALID_DETAIL_LEVELS = new Set<MotionAmpViewLevel>([
   "advanced",
   "engineer",
 ]);
+const VALID_STUDIO_MODES = new Set<StudioMode>(["guided", "standard", "engineer"]);
 
 function isPlainObject(val: unknown): val is Record<string, unknown> {
   return typeof val === "object" && val !== null && !Array.isArray(val);
@@ -481,6 +496,33 @@ export function saveDetailLevelPreference(level: MotionAmpViewLevel): void {
   try {
     if (!VALID_DETAIL_LEVELS.has(level)) return;
     window.localStorage.setItem(DETAIL_LEVEL_KEY, level);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadStudioModePreference(): StudioMode {
+  try {
+    const raw = window.localStorage.getItem(STUDIO_MODE_KEY);
+    if (raw && VALID_STUDIO_MODES.has(raw as StudioMode)) {
+      return raw as StudioMode;
+    }
+    const legacyDetail = window.localStorage.getItem(DETAIL_LEVEL_KEY);
+    if (legacyDetail === "engineer") return "engineer";
+    if (legacyDetail === "advanced") return "standard";
+    const legacyAdvanced = window.localStorage.getItem(ADVANCED_MODE_KEY);
+    if (legacyAdvanced === "1") return "engineer";
+    return "guided";
+  } catch {
+    return "guided";
+  }
+}
+
+export function saveStudioModePreference(mode: StudioMode): void {
+  try {
+    if (!VALID_STUDIO_MODES.has(mode)) return;
+    window.localStorage.setItem(STUDIO_MODE_KEY, mode);
+    window.localStorage.setItem(DETAIL_LEVEL_KEY, studioModeToDetailLevel(mode));
   } catch {
     // Ignore storage errors
   }

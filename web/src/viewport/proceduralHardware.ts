@@ -14,6 +14,7 @@ import {
   cadGlbBoundsCache,
   cadGlbResolvedCache,
   cloneCachedCadGlb,
+  loadCadGlbCached,
 } from "./cadGlbCache";
 import { sensitivityColorInto, stressColorInto } from "./colormaps";
 import { ModalContinuousBeam, createContinuousBeamGeometry } from "./continuousBeams";
@@ -3733,9 +3734,11 @@ export function buildAssemblyHardwareMeshes({
       const topBrace = geom.top_brace;
       if (
         (geom.architecture === "corexy" || geom.architecture === "box_cartesian") &&
-        Boolean(topBrace?.active) &&
-        topBrace?.id === "cnc_halo_ring"
+        topBrace &&
+        topBrace.active &&
+        (topBrace.id === "cnc_halo_ring" || topBrace.id === "bent_al_top_rim")
       ) {
+        const isBentTopRim = topBrace.id === "bent_al_top_rim";
         const [fw, fd, fh] = geom.frame_dims_mm;
         const frameMember =
           geom.members.find((m) => m.role === "frame" && !m.id.startsWith("col_")) ??
@@ -3807,6 +3810,27 @@ export function buildAssemblyHardwareMeshes({
         });
         const haloMesh = new THREE.Mesh(haloGeo, haloMat);
         haloMesh.position.y = plateBaseY;
+        if (isBentTopRim) {
+          // 90-deg downward outer lip (25 mm drop) wrapping all 4 top extrusions (lid / top-hat collar)
+          const lipDropScene = 25.0 * SCALE;
+          const lipCenterY = plateTopY - lipDropScene * 0.5;
+          const spanXScene = (xR - xL) * SCALE;
+          const spanZScene = (yB - yF) * SCALE;
+          const midXScene = sx(fw * 0.5);
+          const midZScene = -sy(fd * 0.5);
+          const zFrontScene = -sy(yF);
+          const zRearScene = -sy(yB);
+          const addRimLip = (wS: number, dS: number, xPos: number, zPos: number) => {
+            const g = new THREE.BoxGeometry(wS, lipDropScene, dS);
+            const m = new THREE.Mesh(g, haloMat);
+            m.position.set(xPos, lipCenterY, zPos);
+            addToLayer(m, "frame");
+          };
+          addRimLip(spanXScene + 2 * plateThickScene, plateThickScene, midXScene, zFrontScene + plateThickScene * 0.5);
+          addRimLip(spanXScene + 2 * plateThickScene, plateThickScene, midXScene, zRearScene - plateThickScene * 0.5);
+          addRimLip(plateThickScene, spanZScene, sx(xL) - plateThickScene * 0.5, midZScene);
+          addRimLip(plateThickScene, spanZScene, sx(xR) + plateThickScene * 0.5, midZScene);
+        }
 
         const tbBaySens = sim.sensitivity?.panel_bay_sensitivities?.["top_brace"];
         const tbStiff = stiffenById["top_brace"] ?? stiffenById["bay_top_brace"];
@@ -4157,6 +4181,590 @@ export function buildAssemblyHardwareMeshes({
           }
           boltInst.instanceMatrix.needsUpdate = true;
           addToLayer(boltInst, "frame");
+        }
+      }
+
+      // Open-Door Bent 4mm Al 5052-H32 C-Channel Header (with Monolith AWD motor relief pockets) + Flanged Skirt + Corner L-Shrouds
+      if (
+        (geom.architecture === "corexy" || geom.architecture === "box_cartesian") &&
+        frontBrace &&
+        frontBrace.active &&
+        frontBrace.id.startsWith("bent_al_")
+      ) {
+        const bentMode = frontBrace.id;
+        const [fw, , fh] = geom.frame_dims_mm;
+        const frameMember =
+          geom.members.find((m) => m.role === "frame" && !m.id.startsWith("col_")) ??
+          geom.members.find((m) => m.role === "frame");
+        const uprightMember =
+          geom.members.find((m) => m.id.startsWith("col_")) ?? frameMember;
+        const extWidthMm = frameMember?.width_mm ?? 20;
+        const extHalfMm = extWidthMm * 0.5;
+        const upHalfXMm = (uprightMember?.width_mm ?? extWidthMm) * 0.5;
+        const upHalfYMm = (uprightMember?.height_mm ?? extWidthMm) * 0.5;
+        const plateThickMm = frontBrace.thickness_mm > 0 ? frontBrace.thickness_mm : 4.0;
+        const plateThickScene = Math.max(plateThickMm * SCALE, 0.022);
+
+        const panelOffsetMm =
+          sim.spec.frame.enclosed_panels && sim.spec.frame.panel_mounting !== "none"
+            ? (sim.spec.frame.panel_thickness_mm ?? 3.0)
+            : 0.0;
+
+        const awdProtrusion =
+          sim.spec.gantry.drive_mode === "awd" &&
+          sim.spec.gantry.motor_mount_protrusion !== "no_protrusion";
+        const standoffMm = bentMode === "bent_al_standoff_portal" ? 10.0 : 0.0;
+        const bridgeMm = bentMode === "bent_al_bridge_header" ? 22.0 : 0.0;
+        const useDoorJamb =
+          bentMode === "bent_al_standoff_portal" || bentMode === "bent_al_mid_split_portal";
+        const useTopHood = bentMode === "bent_al_box_hood";
+        const needsPockets =
+          awdProtrusion &&
+          (bentMode === "bent_al_shroud_header" ||
+            bentMode === "bent_al_mid_split_portal" ||
+            bentMode === "bent_al_box_hood");
+
+        const shroudFrontMm =
+          frontBrace.flange_width_mm > 0
+            ? frontBrace.flange_width_mm
+            : needsPockets || bentMode === "bent_al_bridge_header"
+              ? extWidthMm
+              : Math.max(extWidthMm + 10, 30);
+        const shroudSideMm = Math.max(extWidthMm + 15, 35) + standoffMm;
+        const lipDepthMm = 20.0;
+
+        const xL = -upHalfXMm - panelOffsetMm;
+        const xR = fw + upHalfXMm + panelOffsetMm;
+        const xInL =
+          needsPockets || bridgeMm > 0
+            ? upHalfXMm
+            : Math.max(upHalfXMm, shroudFrontMm - upHalfXMm);
+        const xInR = fw - xInL;
+        const zB = -extHalfMm;
+        const zT = fh + extHalfMm;
+
+        const gantryTopClr = geom.gantry_top_clearance_mm ?? sim.spec.frame.gantry_top_clearance_mm ?? 55;
+        const headerHeightMm =
+          frontBrace.header_height_mm > 0 ? frontBrace.header_height_mm : Math.max(40, gantryTopClr);
+        const skirtHeightMm =
+          frontBrace.skirt_height_mm > 0 ? frontBrace.skirt_height_mm : 79.0;
+
+        const zHdrBot = Math.max(extHalfMm + 40, fh - headerHeightMm);
+        const zSkrTop = Math.min(zHdrBot - 40, Math.max(extWidthMm, skirtHeightMm));
+        const clearDoorH = Math.max(0, zHdrBot - zSkrTop);
+        const clearDoorW = Math.max(0, xInR - xInL);
+        const haunchMm = Math.min(65.0, clearDoorH * 0.22, clearDoorW * 0.18);
+
+        const pocketWMm = needsPockets ? Math.min(54.0, clearDoorW * 0.22) : 0.0;
+        const topStrapMm = needsPockets ? Math.max(24.0, Math.min(44.0, headerHeightMm - 76.0)) : 0.0;
+        const zPocketTop = needsPockets ? Math.min(fh - 22.0, fh - topStrapMm) : zHdrBot;
+        const useMotorPockets = needsPockets && pocketWMm >= 15.0 && zPocketTop > zHdrBot + 10.0;
+
+        const sx = (cadX: number) => (cadX - cx) * SCALE;
+        const sz = (cadZ: number) => cadZ * SCALE;
+        const frontOuterZ = toThree([0, -upHalfYMm, 0], cx, cy).z + 0.002 + standoffMm * SCALE;
+        const frontFaceZ = frontOuterZ + plateThickScene;
+        const hdrOuterZ = frontOuterZ + bridgeMm * SCALE;
+
+        const bentAlMat = new THREE.MeshStandardMaterial({
+          color: 0xd4dde8,
+          metalness: 0.84,
+          roughness: 0.24,
+          transparent: toolheadPunchIn,
+          opacity: toolheadPunchIn ? 0.16 : 1.0,
+        });
+        const bentAlEdgesMat = new THREE.LineBasicMaterial({
+          color: 0x475569,
+          transparent: true,
+          opacity: toolheadPunchIn ? 0.16 : 0.85,
+        });
+
+        const fbBaySens = sim.sensitivity?.panel_bay_sensitivities?.["front_brace"];
+        const fbStiff = stiffenById["front_brace"] ?? stiffenById["bay_front_brace"];
+        const bentInspectInfo: InspectedPartInfo = {
+          key: "frame:front_brace",
+          name: `Bent Al 5052 Header + Corner L-Shrouds (${plateThickMm.toFixed(1)}mm Al)`,
+          subsystem: "frame",
+          partGroupId: "front_brace",
+          role: "panel",
+          material: frontBrace.material_name || "5052-H32 Aluminum (CTE-Matched)",
+          profile: `${plateThickMm.toFixed(1)}mm bent Al 5052: ${Math.round(headerHeightMm)}mm C-header${useMotorPockets ? " (AWD motor pockets)" : ""} + ${Math.round(skirtHeightMm)}mm skirt + ${Math.round(shroudFrontMm)}×${Math.round(shroudSideMm)}mm L-shrouds`,
+          complianceSharePct: fbBaySens?.compliance_share_pct ?? fbStiff?.compliance_share_pct,
+          heatScore: fbBaySens ? getLensScore(fbBaySens, adjointLens) : undefined,
+          estHzGain: fbStiff?.est_hz_gain,
+          hzPer100g: fbBaySens?.hz_per_100g,
+          whyItHurts: fbStiff?.why_it_hurts,
+          actionHint: fbStiff?.action_hint,
+        };
+
+        const addBentPiece = (geo: THREE.BufferGeometry, posZ = 0) => {
+          geo.computeVertexNormals();
+          const mesh = new THREE.Mesh(geo, bentAlMat);
+          mesh.position.z = posZ;
+          if (!toolheadPunchIn) {
+            tagInspectable(mesh, bentInspectInfo);
+          }
+          addToLayer(mesh, "frame");
+          const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 28), bentAlEdgesMat);
+          edges.position.z = posZ;
+          addToLayer(edges, "frame");
+        };
+
+        // 1. Upper Header Web (with Monolith AWD motor-protrusion relief pockets or 45-deg top haunches)
+        const hdrShape = new THREE.Shape();
+        if (useMotorPockets) {
+          const xPktL = xInL + pocketWMm;
+          const xPktR = xInR - pocketWMm;
+          hdrShape.moveTo(sx(xL), sz(zT));
+          hdrShape.lineTo(sx(xR), sz(zT));
+          hdrShape.lineTo(sx(xR), sz(zPocketTop));
+          hdrShape.lineTo(sx(xPktR), sz(zPocketTop));
+          hdrShape.lineTo(sx(xPktR), sz(zHdrBot));
+          hdrShape.lineTo(sx(xPktL), sz(zHdrBot));
+          hdrShape.lineTo(sx(xPktL), sz(zPocketTop));
+          hdrShape.lineTo(sx(xL), sz(zPocketTop));
+          hdrShape.closePath();
+        } else {
+          hdrShape.moveTo(sx(xL), sz(zT));
+          hdrShape.lineTo(sx(xR), sz(zT));
+          hdrShape.lineTo(sx(xR), sz(zHdrBot - haunchMm));
+          hdrShape.lineTo(sx(xInR), sz(zHdrBot - haunchMm));
+          hdrShape.lineTo(sx(xInR - haunchMm), sz(zHdrBot));
+          hdrShape.lineTo(sx(xInL + haunchMm), sz(zHdrBot));
+          hdrShape.lineTo(sx(xInL), sz(zHdrBot - haunchMm));
+          hdrShape.lineTo(sx(xL), sz(zHdrBot - haunchMm));
+          hdrShape.closePath();
+        }
+        addBentPiece(
+          new THREE.ExtrudeGeometry(hdrShape, { depth: plateThickScene, bevelEnabled: false }),
+          hdrOuterZ
+        );
+        // Forward-stepped 22mm Z-bridge side return webs & top step shelf
+        if (bridgeMm > 0) {
+          const bridgeDepthScene = bridgeMm * SCALE;
+          const bridgeHScene = (zT - zHdrBot) * SCALE;
+          const bridgeMidY = sz((zT + zHdrBot) * 0.5);
+          const bridgeCenterZ = frontOuterZ + bridgeDepthScene * 0.5;
+          const stepL = new THREE.BoxGeometry(plateThickScene, bridgeHScene, bridgeDepthScene);
+          stepL.translate(sx(xL) + plateThickScene * 0.5, bridgeMidY, bridgeCenterZ);
+          addBentPiece(stepL, 0);
+          const stepR = new THREE.BoxGeometry(plateThickScene, bridgeHScene, bridgeDepthScene);
+          stepR.translate(sx(xR) - plateThickScene * 0.5, bridgeMidY, bridgeCenterZ);
+          addBentPiece(stepR, 0);
+          const topStep = new THREE.BoxGeometry((xR - xL) * SCALE, plateThickScene, bridgeDepthScene);
+          topStep.translate(sx(fw * 0.5), sz(zT) - plateThickScene * 0.5, bridgeCenterZ);
+          addBentPiece(topStep, 0);
+        }
+        // 3D Closed-Box Corner Hood top horizontal return flange bolted over top_front
+        if (useTopHood) {
+          const hoodDepthScene = (extWidthMm + 15.0) * SCALE;
+          const hoodGeo = new THREE.BoxGeometry((xR - xL) * SCALE, plateThickScene, hoodDepthScene);
+          hoodGeo.translate(sx(fw * 0.5), sz(zT) + plateThickScene * 0.5, frontFaceZ - hoodDepthScene * 0.5);
+          addBentPiece(hoodGeo, 0);
+        }
+
+        // 2. Haunched Lower Skirt Web (full width + 45-deg lower corner ears)
+        const skrShape = new THREE.Shape();
+        skrShape.moveTo(sx(xL), sz(zB));
+        skrShape.lineTo(sx(xR), sz(zB));
+        skrShape.lineTo(sx(xR), sz(zSkrTop + haunchMm));
+        skrShape.lineTo(sx(xInR), sz(zSkrTop + haunchMm));
+        skrShape.lineTo(sx(xInR - haunchMm), sz(zSkrTop));
+        skrShape.lineTo(sx(xInL + haunchMm), sz(zSkrTop));
+        skrShape.lineTo(sx(xInL), sz(zSkrTop + haunchMm));
+        skrShape.lineTo(sx(xL), sz(zSkrTop + haunchMm));
+        skrShape.closePath();
+        addBentPiece(
+          new THREE.ExtrudeGeometry(skrShape, { depth: plateThickScene, bevelEnabled: false }),
+          frontOuterZ
+        );
+
+        // 3. 90-deg Rearward C-Channel Return Lips on Header Bottom & Skirt Top
+        const hdrLipSpanMm = useMotorPockets
+          ? Math.max(40, xInR - xInL - 2 * pocketWMm)
+          : Math.max(40, xInR - xInL - 2 * haunchMm);
+        const skrLipSpanMm = Math.max(40, xInR - xInL - 2 * haunchMm);
+        const lipDepthScene = lipDepthMm * SCALE;
+        const lipCenterX = sx(fw * 0.5);
+        const lipCenterZ = frontOuterZ - lipDepthScene * 0.5;
+        const addLipBox = (zMm: number, spanMm: number) => {
+          const geo = new THREE.BoxGeometry(spanMm * SCALE, plateThickScene, lipDepthScene);
+          geo.translate(lipCenterX, sz(zMm), lipCenterZ);
+          addBentPiece(geo, 0);
+        };
+        addLipBox(zHdrBot, hdrLipSpanMm);
+        addLipBox(zSkrTop, skrLipSpanMm);
+
+        // 4. Left & Right Wrap-Around 90-deg L-Shroud Columns (flush with 2020 inner edge on AWD + 35mm side return)
+        const colHeightScene = (zT - zB) * SCALE;
+        const colMidY = sz((zT + zB) * 0.5);
+        const sideReturnScene = shroudSideMm * SCALE;
+        const sideReturnCenterZ = frontFaceZ - sideReturnScene * 0.5;
+        const frontLegW = (xInL - xL) * SCALE;
+
+        const midDoorZ0 = zSkrTop + haunchMm;
+        const midDoorZ1 = useMotorPockets ? zPocketTop : zHdrBot - haunchMm;
+        if (midDoorZ1 > midDoorZ0 + 5) {
+          const midH = (midDoorZ1 - midDoorZ0) * SCALE;
+          const midY = sz((midDoorZ0 + midDoorZ1) * 0.5);
+          const legZ = frontOuterZ + plateThickScene * 0.5;
+          const leftFrontGeo = new THREE.BoxGeometry(frontLegW, midH, plateThickScene);
+          leftFrontGeo.translate(sx(xL) + frontLegW * 0.5, midY, legZ);
+          addBentPiece(leftFrontGeo, 0);
+
+          const rightFrontGeo = new THREE.BoxGeometry(frontLegW, midH, plateThickScene);
+          rightFrontGeo.translate(sx(xR) - frontLegW * 0.5, midY, legZ);
+          addBentPiece(rightFrontGeo, 0);
+
+          if (useDoorJamb) {
+            const jambZ = frontOuterZ - lipDepthScene * 0.5;
+            const leftJambGeo = new THREE.BoxGeometry(plateThickScene, midH, lipDepthScene);
+            leftJambGeo.translate(sx(xInL) - plateThickScene * 0.5, midY, jambZ);
+            addBentPiece(leftJambGeo, 0);
+            const rightJambGeo = new THREE.BoxGeometry(plateThickScene, midH, lipDepthScene);
+            rightJambGeo.translate(sx(xInR) + plateThickScene * 0.5, midY, jambZ);
+            addBentPiece(rightJambGeo, 0);
+          }
+        }
+
+        const leftSideGeo = new THREE.BoxGeometry(plateThickScene, colHeightScene, sideReturnScene);
+        leftSideGeo.translate(sx(xL) - plateThickScene * 0.5, colMidY, sideReturnCenterZ);
+        addBentPiece(leftSideGeo, 0);
+
+        const rightSideGeo = new THREE.BoxGeometry(plateThickScene, colHeightScene, sideReturnScene);
+        rightSideGeo.translate(sx(xR) + plateThickScene * 0.5, colMidY, sideReturnCenterZ);
+        addBentPiece(rightSideGeo, 0);
+
+        // 5. Instanced M5 stainless socket-head bolts on front perimeter + side shroud return legs
+        if (!toolheadPunchIn) {
+          const boltZ = frontFaceZ + 0.012;
+          const frontBoltCoords: THREE.Vector3[] = [];
+          const sideBoltCoords: THREE.Vector3[] = [];
+          const xSteps = 6;
+          for (let i = 0; i <= xSteps; i++) {
+            const bx = (i / xSteps) * fw;
+            frontBoltCoords.push(new THREE.Vector3(sx(bx), sz(fh), boltZ));
+            frontBoltCoords.push(new THREE.Vector3(sx(bx), sz(0), boltZ));
+          }
+          const zSteps = 7;
+          const sideBoltZ = toThree([0, 0, 0], cx, cy).z;
+          for (let k = 1; k < zSteps; k++) {
+            const bz = (k / zSteps) * fh;
+            frontBoltCoords.push(new THREE.Vector3(sx(0), sz(bz), boltZ));
+            frontBoltCoords.push(new THREE.Vector3(sx(fw), sz(bz), boltZ));
+            sideBoltCoords.push(new THREE.Vector3(sx(xL) - plateThickScene - 0.012, sz(bz), sideBoltZ));
+            sideBoltCoords.push(new THREE.Vector3(sx(xR) + plateThickScene + 0.012, sz(bz), sideBoltZ));
+          }
+
+          const boltMat = new THREE.MeshStandardMaterial({
+            color: 0xe2e8f0,
+            metalness: 0.9,
+            roughness: 0.2,
+          });
+          const fBoltGeo = new THREE.CylinderGeometry(0.032, 0.032, 0.024, 10);
+          fBoltGeo.rotateX(Math.PI / 2);
+          const fBoltInst = new THREE.InstancedMesh(fBoltGeo, boltMat, frontBoltCoords.length);
+          const dummy = new THREE.Object3D();
+          for (let i = 0; i < frontBoltCoords.length; i++) {
+            dummy.position.copy(frontBoltCoords[i]);
+            dummy.updateMatrix();
+            fBoltInst.setMatrixAt(i, dummy.matrix);
+          }
+          fBoltInst.instanceMatrix.needsUpdate = true;
+          addToLayer(fBoltInst, "frame");
+
+          const sBoltGeo = new THREE.CylinderGeometry(0.032, 0.032, 0.024, 10);
+          sBoltGeo.rotateZ(Math.PI / 2);
+          const sBoltInst = new THREE.InstancedMesh(sBoltGeo, boltMat, sideBoltCoords.length);
+          for (let i = 0; i < sideBoltCoords.length; i++) {
+            dummy.position.copy(sideBoltCoords[i]);
+            dummy.updateMatrix();
+            sBoltInst.setMatrixAt(i, dummy.matrix);
+          }
+          sBoltInst.instanceMatrix.needsUpdate = true;
+          addToLayer(sBoltInst, "frame");
+        }
+      }
+
+      // Top-Center BFE (Dual-NEMA17 Dual-LGX) Remote Bowden Extruder + Swept PTFE Tube
+      if (
+        (geom.architecture === "corexy" || geom.architecture === "box_cartesian") &&
+        sim.spec.toolhead.extruder.type === "bowden"
+      ) {
+        const [fw, fd, fh] = geom.frame_dims_mm;
+        const frameMember =
+          geom.members.find((m) => m.role === "frame" && !m.id.startsWith("col_")) ??
+          geom.members.find((m) => m.role === "frame");
+        const extWidthMm = frameMember?.width_mm ?? 20;
+        const extHalfMm = extWidthMm * 0.5;
+        const hasTopPanel =
+          Boolean(sim.spec.frame.enclosed_panels) &&
+          sim.spec.frame.panel_mounting !== "none" &&
+          Boolean(sim.spec.frame.top_panel);
+        const topPanelThickMm = hasTopPanel
+          ? (sim.spec.frame.panel_overrides?.top?.thickness_mm ??
+              sim.spec.frame.panel_thickness_mm ??
+              3.0)
+          : 0.0;
+        const bfeBaseZMm = fh + extHalfMm + topPanelThickMm;
+
+        const bfeOpacity = toolheadPunchIn ? 0.2 : 1.0;
+        const bfeGroup = new THREE.Group();
+        const bfeOrigin = toThree([fw * 0.5, fd * 0.5, bfeBaseZMm], cx, cy);
+        bfeGroup.position.copy(bfeOrigin);
+
+        const bfeInspect: InspectedPartInfo = {
+          key: "frame:bfe_extruder",
+          name: "BFE Dual-NEMA17 Bowden Extruder (Top-Center)",
+          subsystem: "frame",
+          partGroupId: "bfe_extruder",
+          role: "mount",
+          material: "Dual 48mm NEMA17 + 37:17 Dual-LGX + ASA/Al Mount",
+          profile: "114.9 × 102.5 × 80.9 mm • ~950g frame-mounted (0g moving) • 100 mm³/s ABS",
+        };
+
+        // If top is open (no top panel), render a clean 2020 top-center BFE crossbar spanning left-mid <-> right-mid
+        if (!hasTopPanel) {
+          const barSpanScene = Math.max(0.1, (fw - extWidthMm) * SCALE);
+          const barGeo = new THREE.BoxGeometry(barSpanScene, extWidthMm * SCALE, extWidthMm * SCALE);
+          const barMat = new THREE.MeshStandardMaterial({
+            color: 0x334155,
+            metalness: 0.72,
+            roughness: 0.34,
+            transparent: toolheadPunchIn,
+            opacity: bfeOpacity,
+          });
+          const barMesh = new THREE.Mesh(barGeo, barMat);
+          barMesh.position.copy(toThree([fw * 0.5, fd * 0.5, fh], cx, cy));
+          tagInspectable(barMesh, {
+            key: "frame:bfe_crossbar",
+            name: "Top-Center 2020 BFE Crossbar",
+            subsystem: "frame",
+            partGroupId: "bfe_crossbar",
+            role: "brace",
+            material: "6063-T5 Aluminum 2020 Extrusion",
+            profile: `${Math.round(fw - extWidthMm)} × ${extWidthMm} × ${extWidthMm} mm overhead BFE mount`,
+          });
+          addToLayer(barMesh, "frame");
+        }
+
+        const plateMat = new THREE.MeshStandardMaterial({
+          color: 0x94a3b8,
+          metalness: 0.82,
+          roughness: 0.28,
+          transparent: toolheadPunchIn,
+          opacity: bfeOpacity,
+        });
+        const motorBodyMat = new THREE.MeshStandardMaterial({
+          color: 0x1e293b,
+          metalness: 0.55,
+          roughness: 0.45,
+          transparent: toolheadPunchIn,
+          opacity: bfeOpacity,
+        });
+        const motorCapMat = new THREE.MeshStandardMaterial({
+          color: 0xcbd5e1,
+          metalness: 0.85,
+          roughness: 0.25,
+          transparent: toolheadPunchIn,
+          opacity: bfeOpacity,
+        });
+        const housingMat = new THREE.MeshStandardMaterial({
+          color: 0x0f172a,
+          metalness: 0.25,
+          roughness: 0.55,
+          transparent: toolheadPunchIn,
+          opacity: bfeOpacity,
+        });
+        const accentMat = new THREE.MeshStandardMaterial({
+          color: 0xf97316,
+          metalness: 0.2,
+          roughness: 0.45,
+          transparent: toolheadPunchIn,
+          opacity: bfeOpacity,
+        });
+        const brassMat = new THREE.MeshStandardMaterial({
+          color: 0xd97706,
+          metalness: 0.88,
+          roughness: 0.24,
+          transparent: toolheadPunchIn,
+          opacity: bfeOpacity,
+        });
+
+        const bfePlaceholder = new THREE.Group();
+        bfeGroup.add(bfePlaceholder);
+
+        const attachRealBfeGlb = (root: THREE.Group) => {
+          const clone = root.clone(true);
+          clone.scale.setScalar(CAD_M_TO_THREE);
+          clone.rotation.x = -Math.PI * 0.5;
+          clone.traverse((obj) => {
+            if (obj instanceof THREE.Mesh) {
+              tagInspectable(obj, bfeInspect);
+              if (toolheadPunchIn && obj.material) {
+                const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+                obj.material = mats.map((m) => {
+                  const cm = m.clone();
+                  cm.transparent = true;
+                  cm.opacity = bfeOpacity;
+                  return cm;
+                });
+              }
+            }
+          });
+          bfePlaceholder.visible = false;
+          bfeGroup.add(clone);
+        };
+
+        const bfeGlbUrl = `${import.meta.env.BASE_URL}bfe_v1.glb`;
+        const cachedBfe = cadGlbResolvedCache.get(bfeGlbUrl);
+        if (cachedBfe) {
+          attachRealBfeGlb(cachedBfe);
+        } else {
+          void loadCadGlbCached(bfeGlbUrl).then((loaded) => {
+            if (loaded) {
+              attachRealBfeGlb(loaded);
+            }
+          });
+        }
+
+        // Fallback procedural BFE (hidden automatically once real BFEV1.STEP GLB loads)
+        // 1. Base mounting plate (115 x 102 x 5 mm)
+        const mountH = 5.0 * SCALE;
+        const mountPlate = new THREE.Mesh(
+          new THREE.BoxGeometry(115.0 * SCALE, mountH, 102.5 * SCALE),
+          plateMat
+        );
+        mountPlate.position.set(0, mountH * 0.5, 0);
+        tagInspectable(mountPlate, bfeInspect);
+        bfePlaceholder.add(mountPlate);
+
+        // 2. Dual 48 mm NEMA17 motors side-by-side at 43.0 mm C-C (X = +-21.5 mm)
+        const mW = 42.3 * SCALE;
+        const mLen = 48.0 * SCALE;
+        const mCenterY = mountH + mW * 0.5 + 8.0 * SCALE;
+        const mCenterZ = -22.0 * SCALE;
+        for (const sign of [-1, 1]) {
+          const mx = sign * 21.5 * SCALE;
+          const body = new THREE.Mesh(new THREE.BoxGeometry(mW, mW, mLen), motorBodyMat);
+          body.position.set(mx, mCenterY, mCenterZ);
+          tagInspectable(body, bfeInspect);
+          bfePlaceholder.add(body);
+
+          const capFront = new THREE.Mesh(
+            new THREE.BoxGeometry(mW * 1.01, mW * 1.01, 5.0 * SCALE),
+            motorCapMat
+          );
+          capFront.position.set(mx, mCenterY, mCenterZ + mLen * 0.5 - 2.5 * SCALE);
+          bfePlaceholder.add(capFront);
+
+          const capRear = new THREE.Mesh(
+            new THREE.BoxGeometry(mW * 1.01, mW * 1.01, 5.0 * SCALE),
+            motorCapMat
+          );
+          capRear.position.set(mx, mCenterY, mCenterZ - mLen * 0.5 + 2.5 * SCALE);
+          bfePlaceholder.add(capRear);
+
+          const hs = new THREE.Mesh(
+            new THREE.BoxGeometry(38.0 * SCALE, 8.0 * SCALE, 38.0 * SCALE),
+            motorCapMat
+          );
+          hs.position.set(mx, mCenterY + mW * 0.5 + 4.0 * SCALE, mCenterZ);
+          bfePlaceholder.add(hs);
+        }
+
+        // 3. Central Dual-LGX/HGX Geartrain Housing
+        const houseH = 56.0 * SCALE;
+        const houseW = 88.0 * SCALE;
+        const houseD = 32.0 * SCALE;
+        const houseZ = mCenterZ + mLen * 0.5 + houseD * 0.5;
+        const houseMesh = new THREE.Mesh(
+          new THREE.BoxGeometry(houseW, houseH, houseD),
+          housingMat
+        );
+        houseMesh.position.set(0, mountH + houseH * 0.5, houseZ);
+        tagInspectable(houseMesh, bfeInspect);
+        bfePlaceholder.add(houseMesh);
+
+        const tensionBar = new THREE.Mesh(
+          new THREE.BoxGeometry(58.0 * SCALE, 12.0 * SCALE, 10.0 * SCALE),
+          accentMat
+        );
+        tensionBar.position.set(0, mountH + houseH * 0.65, houseZ + houseD * 0.5 + 5.0 * SCALE);
+        bfePlaceholder.add(tensionBar);
+
+        const knob = new THREE.Mesh(
+          new THREE.CylinderGeometry(7.0 * SCALE, 7.0 * SCALE, 10.0 * SCALE, 14),
+          accentMat
+        );
+        knob.rotation.z = Math.PI / 2;
+        knob.position.set(houseW * 0.5 + 6.0 * SCALE, mountH + houseH * 0.65, houseZ);
+        bfePlaceholder.add(knob);
+
+        // 4. 6015 Cooling Fan mounted above the dual motor heatsinks
+        const fanMesh = new THREE.Mesh(
+          new THREE.BoxGeometry(60.0 * SCALE, 15.0 * SCALE, 60.0 * SCALE),
+          housingMat
+        );
+        fanMesh.position.set(0, mCenterY + mW * 0.5 + 16.0 * SCALE, mCenterZ);
+        tagInspectable(fanMesh, bfeInspect);
+        bfePlaceholder.add(fanMesh);
+
+        // 5. Top Inlet & Bottom Outlet PC4-M10 Brass Bowden Couplers
+        const couplerGeo = new THREE.CylinderGeometry(5.5 * SCALE, 5.5 * SCALE, 14.0 * SCALE, 12);
+        const topCoupler = new THREE.Mesh(couplerGeo, brassMat);
+        topCoupler.position.set(0, mountH + houseH + 7.0 * SCALE, houseZ);
+        bfePlaceholder.add(topCoupler);
+
+        const botCoupler = new THREE.Mesh(couplerGeo, brassMat);
+        botCoupler.position.set(0, -7.0 * SCALE, houseZ);
+        bfePlaceholder.add(botCoupler);
+
+        addToLayer(bfeGroup, "frame");
+
+        // 6. Swept 3D Capricorn PTFE Bowden Tube from BFE outlet coupler down to toolhead top inlet
+        const thNode =
+          geom.nodes.find((n) => n.id === "toolhead") ??
+          geom.nodes.find((n) => n.role === "toolhead");
+        if (thNode) {
+          const pStart = new THREE.Vector3(
+            bfeOrigin.x,
+            bfeOrigin.y - 12.0 * SCALE,
+            bfeOrigin.z + houseZ
+          );
+          const thPos = toThree(thNode.position_mm, cx, cy);
+          const pEnd = new THREE.Vector3(thPos.x, thPos.y + 38.0 * SCALE, thPos.z);
+          const midY = Math.min(pStart.y - 35.0 * SCALE, 0.55 * pStart.y + 0.45 * pEnd.y);
+          const pCtrl1 = new THREE.Vector3(
+            pStart.x * 0.75 + pEnd.x * 0.25,
+            midY + 18.0 * SCALE,
+            pStart.z * 0.75 + pEnd.z * 0.25
+          );
+          const pCtrl2 = new THREE.Vector3(
+            pStart.x * 0.2 + pEnd.x * 0.8,
+            pEnd.y + Math.max(32.0 * SCALE, (pStart.y - pEnd.y) * 0.35),
+            pStart.z * 0.2 + pEnd.z * 0.8
+          );
+          const bowdenCurve = new THREE.CatmullRomCurve3([pStart, pCtrl1, pCtrl2, pEnd]);
+          const bowdenGeo = new THREE.TubeGeometry(bowdenCurve, 28, 2.2 * SCALE, 10, false);
+          const bowdenMat = new THREE.MeshStandardMaterial({
+            color: 0x0284c7,
+            metalness: 0.1,
+            roughness: 0.35,
+            transparent: true,
+            opacity: toolheadPunchIn ? 0.25 : 0.85,
+          });
+          const bowdenMesh = new THREE.Mesh(bowdenGeo, bowdenMat);
+          tagInspectable(bowdenMesh, {
+            key: "toolhead:bowden_tube",
+            name: "Capricorn PTFE Bowden Tube (BFE → Toolhead)",
+            subsystem: "toolhead",
+            partGroupId: "bowden_tube",
+            role: "toolhead",
+            material: "PTFE (1.9 mm ID / 4.0 mm OD)",
+            profile: `~${Math.round(sim.spec.toolhead.extruder.bowden_tube_length_mm ?? 500)} mm top-center Bowden path`,
+          });
+          addToLayer(bowdenMesh, "toolhead");
         }
       }
       }

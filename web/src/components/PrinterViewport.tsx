@@ -4868,7 +4868,9 @@ export const PrinterViewport: React.FC<Props> = ({
             : isTopBraceBay
               ? `Top Open-Center Brace (${Math.round(topBraceThickMm)}mm Al)`
               : isFrontBraceBay
-                ? `Front Open-Door Brace (${Math.round(frontBraceThickMm)}mm Al)`
+                ? geom.front_brace?.id?.startsWith("bent_al_")
+                  ? `Bent Al 5052 Front Portal (${frontBraceThickMm.toFixed(1)}mm Al)`
+                  : `Front Open-Door Brace (${Math.round(frontBraceThickMm)}mm Al)`
                 : `${bayName.charAt(0).toUpperCase()}${bayName.slice(1)} Enclosure Panel (MITC4)`;
           const panelKey = isBackboneBay
             ? "frame:trident_backbone"
@@ -12680,49 +12682,38 @@ export const PrinterViewport: React.FC<Props> = ({
         <div className="viewport-hud-top-left">
           <div className="hud-pill-group hud-view-modes" role="group" aria-label="View mode">
             {(
-              [
-                ["assembly", "Assembly", "3D Printer Structural Assembly"],
-                ["fea_stress", "FEA", "Frame Static FEA Stress & Deflection"],
-                ["modal", "Modal", "Animated 3D Modal Vibration Shapes"],
-                ["belts", "Belts", "Isolated CoreXY Belt Routing, Span Vibration Modes & Tension"],
-                ["sensitivity", "ROI", "Adjoint Structural Sensitivity & Upgrade ROI"],
-                ["toolpath", "Print", "Virtual G-code Print Defect Simulation"],
-                ["solid_part", "Part FEA", "3D Solid Tet10 / Hex8 Bracket FEA"],
-                ["topology", "Topo", "3D SIMP Topology Optimization"],
-              ] as Array<[ViewMode, string, string]>
+              (motionAmpLevel === "simple"
+                ? [
+                    ["assembly", "Assembly", "3D Printer Structural Assembly"],
+                    ["fea_stress", "FEA", "Frame Static FEA Stress & Deflection"],
+                    ["modal", "Modal", "Animated 3D Modal Vibration Shapes"],
+                  ]
+                : motionAmpLevel === "advanced"
+                  ? [
+                      ["assembly", "Assembly", "3D Printer Structural Assembly"],
+                      ["fea_stress", "FEA", "Frame Static FEA Stress & Deflection"],
+                      ["modal", "Modal", "Animated 3D Modal Vibration Shapes"],
+                      ["sensitivity", "ROI", "Adjoint Structural Sensitivity & Upgrade ROI"],
+                      ["toolpath", "Print", "Virtual G-code Print Defect Simulation"],
+                    ]
+                  : [
+                      ["assembly", "Assembly", "3D Printer Structural Assembly"],
+                      ["fea_stress", "FEA", "Frame Static FEA Stress & Deflection"],
+                      ["modal", "Modal", "Animated 3D Modal Vibration Shapes"],
+                      ["belts", "Belts", "Isolated CoreXY Belt Routing, Span Vibration Modes & Tension"],
+                      ["sensitivity", "ROI", "Adjoint Structural Sensitivity & Upgrade ROI"],
+                      ["toolpath", "Print", "Virtual G-code Print Defect Simulation"],
+                      ["solid_part", "Part FEA", "3D Solid Tet10 / Hex8 Bracket FEA"],
+                      ["topology", "Topo", "3D SIMP Topology Optimization"],
+                    ]) as Array<[ViewMode, string, string]>
             ).map(([id, label, tooltip]) => (
               <button
                 key={id}
                 type="button"
                 className={`hud-pill ${viewMode === id ? "active" : ""}`}
- aria-pressed={viewMode === id}
+                aria-pressed={viewMode === id}
                 onClick={() => onViewModeChange(id)}
                 title={tooltip}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <div
-            className="hud-pill-group"
-            role="group"
-            aria-label="Viewport detail level"
-          >
-            {(
-              [
-                ["simple", "Simple", "Clean view — focuses on what limits your shaper & print quality"],
-                ["advanced", "Advanced", "More per-axis & per-part detail while staying concise"],
-                ["engineer", "Engineer", "Full metrology — Pin Ref, Fringes, raw X/Y/Z + mrad, and full diagnostic panels"],
-              ] as Array<[MotionAmpViewLevel, string, string]>
-            ).map(([id, label, tip]) => (
-              <button
-                key={id}
-                type="button"
-                className={`hud-pill ${motionAmpLevel === id ? "active" : ""}`}
-                aria-pressed={motionAmpLevel === id}
-                onClick={() => setMotionAmpLevel(id)}
-                title={tip}
               >
                 {label}
               </button>

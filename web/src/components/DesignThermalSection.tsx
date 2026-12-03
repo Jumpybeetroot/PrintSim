@@ -1119,6 +1119,7 @@ export const DesignThermalSection: React.FC<DesignThermalSectionProps> = ({
                 );
               })()}
 
+              {advancedMode && (
               <details className="sub-accordion">
                 <summary>
                   <span>Custom Hotend Thermal &amp; Stiffness</span>
@@ -1453,6 +1454,7 @@ export const DesignThermalSection: React.FC<DesignThermalSectionProps> = ({
                   )}
                 </div>
               </details>
+              )}
             </div>
   );
 };

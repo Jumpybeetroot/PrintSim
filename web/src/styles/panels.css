@@ -368,8 +368,6 @@
 }
 
 /* Kalico / FOC Beta Features Accordion & Controls */
-
-
 .sub-accordion.beta-accordion[open] > summary {
   color: var(--purple-text);
 }
@@ -379,10 +377,6 @@
   align-items: center;
   flex-shrink: 0;
 }
-
-
-
-
 
 .beta-stack-bar {
   display: flex;
@@ -438,42 +432,6 @@
 .beta-stack-btn.disable:hover {
   background: rgb(var(--red-rgb) / 0.24);
   border-color: rgb(var(--red-rgb) / 0.7);
-}
-
-.beta-foc-banner {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 6px 8px;
-  border-radius: var(--radius);
-  background: rgb(var(--amber-rgb) / 0.12);
-  border: 1px solid rgb(var(--amber-rgb) / 0.5);
-  color: var(--amber-text);
-  font-size: var(--fs-xs);
-  line-height: 1.38;
-}
-
-.beta-foc-banner-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-}
-
-.beta-mini-btn {
-  padding: 2px 8px;
-  border-radius: var(--radius-sm);
-  border: 1px solid rgb(var(--amber-rgb) / 0.7);
-  background: rgb(var(--amber-rgb) / 0.24);
-  color: var(--amber-text);
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.14s, border-color 0.14s;
-}
-
-.beta-mini-btn:hover {
-  background: rgb(var(--amber-rgb) / 0.32);
-  border-color: var(--amber-text);
 }
 
 .beta-toggle-row {
@@ -2549,4 +2507,235 @@
   font-size: var(--fs-xs);
   color: var(--text);
   cursor: pointer;
+}
+
+/* =========================================================
+   Guided Mode 6-Step Upgrade Wizard (.gw-*)
+   ========================================================= */
+.gw-header {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+  flex-shrink: 0;
+}
+
+.gw-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gw-eyebrow {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--accent-text);
+}
+
+.gw-stepper {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.gw-step-pill {
+  min-height: 26px;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--inset);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+
+.gw-step-pill:hover {
+  background: var(--panel-hover);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.gw-step-pill.done {
+  color: var(--text-2);
+  border-color: rgb(var(--green-rgb) / 0.35);
+  background: rgb(var(--green-rgb) / 0.08);
+}
+
+.gw-step-pill.active {
+  background: rgb(var(--accent-rgb) / 0.16);
+  border-color: rgb(var(--accent-rgb) / 0.5);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.gw-printer-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px;
+  background: var(--inset);
+  border-radius: var(--radius);
+}
+
+.gw-printer-box-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.gw-printer-name {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.gw-printer-sub {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.gw-hint {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.gw-goal-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.gw-goal-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--inset);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s;
+}
+
+.gw-goal-chip:hover {
+  background: var(--panel-hover);
+  border-color: var(--border-strong);
+}
+
+.gw-goal-chip.active {
+  background: rgb(var(--accent-rgb) / 0.12);
+  border-color: rgb(var(--accent-rgb) / 0.45);
+}
+
+.gw-goal-chip-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.gw-goal-chip.active .gw-goal-chip-title {
+  color: var(--accent-text);
+}
+
+.gw-goal-chip-sub {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.gw-seg-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.gw-seg-btn.active {
+  background: rgb(var(--accent-rgb) / 0.16);
+  border-color: rgb(var(--accent-rgb) / 0.5);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.gw-bottleneck-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+.gw-bottleneck-row:first-of-type {
+  border-top: none;
+}
+
+.gw-bottleneck-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: var(--fs-xs);
+  color: var(--text);
+}
+
+.gw-bottleneck-pct {
+  color: var(--muted);
+}
+
+.gw-review-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.gw-review-actions-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.gw-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+  flex-shrink: 0;
+}
+
+.gw-escape-link {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+}
+
+.gw-escape-link:hover {
+  color: var(--text);
+  background: var(--panel-hover);
 }

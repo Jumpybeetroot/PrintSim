@@ -37,6 +37,7 @@ export function normalizeBracingType(raw: string | undefined | null): BracingTyp
 export const TOP_BRACE_LABELS: Record<TopBraceType, string> = {
   none: "None (Open Top)",
   cnc_halo_ring: "CNC Halo Ring (5mm Al, 50mm flange)",
+  bent_al_top_rim: "Bent Al 5052 Flanged Top Rim (2.5mm, Lid Collar)",
   rear_v_and_front_corners: "Rear-V + Front Corners (25×5mm Bar)",
   corner_45_bars: "4× Top Corner 45° Bars (25×5mm)",
 };
@@ -45,6 +46,7 @@ export const FRONT_BRACE_LABELS: Record<FrontBraceType, string> = {
   none: "None (Open Front Door)",
   cnc_portal_frame: "CNC Portal Frame (5mm Al, 55mm border)",
   header_and_skirt: "Upper Header + Lower Skirt (5mm Al)",
+  bent_al_standoff_portal: "Bent Al 5052 10mm-Standoff Mid-Split U-Portal (3mm, Unbroken AWD)",
   corner_45_bars: "4× Front Corner 45° Bars (25×5mm)",
 };
 

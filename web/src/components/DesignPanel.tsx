@@ -8,10 +8,9 @@ import { DesignIssuesSection } from "./DesignIssuesSection";
 import { DesignThermalSection } from "./DesignThermalSection";
 import { PrintSettingsSection } from "./PrintSettingsSection";
 import {
-  loadAdvancedModePreference,
   loadShowHintsPreference,
-  saveAdvancedModePreference,
   saveShowHintsPreference,
+  StudioMode,
 } from "../utils/studioStorage";
 import {
   clearAllModelOverrides,
@@ -67,6 +66,8 @@ const DESIGN_SECTIONS = [
 ] as const;
 
 interface Props {
+  studioMode?: StudioMode;
+  onStudioModeChange?: (mode: StudioMode) => void;
   catalog: CatalogResponse | null;
   sim: SimulationResponse | null;
   selectedPreset: string;
@@ -140,6 +141,8 @@ const PART_FEA_METAL_IDS = new Set([
 ]);
 
 export const DesignPanel: React.FC<Props> = ({
+  studioMode = "engineer",
+  onStudioModeChange,
   catalog,
   sim,
   selectedPreset,
@@ -232,7 +235,16 @@ export const DesignPanel: React.FC<Props> = ({
   };
 
   const [showHints, setShowHints] = useState<boolean>(() => loadShowHintsPreference());
-  const [advancedMode, setAdvancedMode] = useState<boolean>(() => loadAdvancedModePreference());
+  const advancedMode = studioMode === "engineer";
+  const visibleDesignSections = advancedMode
+    ? DESIGN_SECTIONS
+    : DESIGN_SECTIONS.filter((sec) => sec.id !== "issues" && sec.id !== "sim");
+
+  useEffect(() => {
+    if (studioMode !== "engineer" && tab !== "params") {
+      setTab("params");
+    }
+  }, [studioMode, tab]);
   const [confidenceModalOpen, setConfidenceModalOpen] = useState<boolean>(false);
   const [printerPickerOpen, setPrinterPickerOpen] = useState<boolean>(false);
   const [expandedPrinterTypes, setExpandedPrinterTypes] = useState<Record<string, boolean>>({});
@@ -549,32 +561,34 @@ export const DesignPanel: React.FC<Props> = ({
         )}
       </div>
 
-      <div className="tabs" role="tablist" aria-label="Design inputs" onKeyDown={onTabListKeyDown}>
-        <button role="tab"
-          aria-selected={tab === "params"}
-          tabIndex={tab === "params" ? 0 : -1}
-          className={`tab-btn ${tab === "params" ? "active" : ""}`} onClick={() => setTab("params")}>
-          Printer
-        </button>
-        <button role="tab"
-          aria-selected={tab === "part_fea"}
-          tabIndex={tab === "part_fea" ? 0 : -1}
-          className={`tab-btn ${tab === "part_fea" ? "active" : ""}`} onClick={() => setTab("part_fea")}>
-          Parts &amp; Topo
-        </button>
-        <button role="tab"
-          aria-selected={tab === "yaml"}
-          tabIndex={tab === "yaml" ? 0 : -1}
-          className={`tab-btn ${tab === "yaml" ? "active" : ""}`} onClick={() => setTab("yaml")}>
-          YAML
-        </button>
-        <button role="tab"
-          aria-selected={tab === "gcode"}
-          tabIndex={tab === "gcode" ? 0 : -1}
-          className={`tab-btn ${tab === "gcode" ? "active" : ""}`} onClick={() => setTab("gcode")}>
-          G-code
-        </button>
-      </div>
+      {studioMode === "engineer" && (
+        <div className="tabs" role="tablist" aria-label="Design inputs" onKeyDown={onTabListKeyDown}>
+          <button role="tab"
+            aria-selected={tab === "params"}
+            tabIndex={tab === "params" ? 0 : -1}
+            className={`tab-btn ${tab === "params" ? "active" : ""}`} onClick={() => setTab("params")}>
+            Printer
+          </button>
+          <button role="tab"
+            aria-selected={tab === "part_fea"}
+            tabIndex={tab === "part_fea" ? 0 : -1}
+            className={`tab-btn ${tab === "part_fea" ? "active" : ""}`} onClick={() => setTab("part_fea")}>
+            Parts &amp; Topo
+          </button>
+          <button role="tab"
+            aria-selected={tab === "yaml"}
+            tabIndex={tab === "yaml" ? 0 : -1}
+            className={`tab-btn ${tab === "yaml" ? "active" : ""}`} onClick={() => setTab("yaml")}>
+            YAML
+          </button>
+          <button role="tab"
+            aria-selected={tab === "gcode"}
+            tabIndex={tab === "gcode" ? 0 : -1}
+            className={`tab-btn ${tab === "gcode" ? "active" : ""}`} onClick={() => setTab("gcode")}>
+            G-code
+          </button>
+        </div>
+      )}
 
       <div className="sidebar-scroll" ref={scrollRef}>
         {tab === "params" && (
@@ -595,22 +609,18 @@ export const DesignPanel: React.FC<Props> = ({
               >
                 Hints: {showHints ? "ON" : "OFF"}
               </button>
-              <button
-                type="button"
-                className={`hints-pill ${advancedMode ? "active" : ""}${!advancedMode && activeOverrideCount > 0 ? " has-overrides" : ""}`}
-                aria-pressed={advancedMode}
-                onClick={() =>
-                  setAdvancedMode((v) => {
-                    const next = !v;
-                    saveAdvancedModePreference(next);
-                    return next;
-                  })
-                }
-                title="Show underlying physics parameters and allow direct overrides on every lumped model dropdown"
-              >
-                Advanced Mode: {advancedMode ? "ON" : "OFF"}
-                {activeOverrideCount > 0 ? ` · ${activeOverrideCount}` : ""}
-              </button>
+              {!advancedMode && onStudioModeChange && (
+                <button
+                  type="button"
+                  className={`hints-pill${activeOverrideCount > 0 ? " has-overrides" : ""}`}
+                  onClick={() => onStudioModeChange("engineer")}
+                  title="Switch to Engineer mode to unlock all 221 parameters, Faults, YAML, G-code, and physics overrides"
+                >
+                  {activeOverrideCount > 0
+                    ? `Overrides: ${activeOverrideCount} · Engineer`
+                    : "All Settings →"}
+                </button>
+              )}
               <button
                 type="button"
                 className="mode-info-link"
@@ -620,7 +630,7 @@ export const DesignPanel: React.FC<Props> = ({
                 WIP · Model Trust?
               </button>
             </div>
-            {advancedMode && activeOverrideCount > 0 && (
+            {activeOverrideCount > 0 && (
               <button
                 type="button"
                 className="override-action-btn"
@@ -634,7 +644,7 @@ export const DesignPanel: React.FC<Props> = ({
                 }
                 title="Revert all manual physics model overrides back to catalog defaults"
               >
-                Reset All Overrides
+                Reset All Overrides ({activeOverrideCount})
               </button>
             )}
             {advancedMode && (
@@ -669,7 +679,7 @@ export const DesignPanel: React.FC<Props> = ({
 
         {tab === "params" && (
           <nav className="section-jump" aria-label="Jump to section">
-            {DESIGN_SECTIONS.map((sec) => (
+            {visibleDesignSections.map((sec) => (
               <button
                 key={sec.id}
                 type="button"
@@ -748,26 +758,30 @@ export const DesignPanel: React.FC<Props> = ({
               update={update}
             />
 
-            <DesignIssuesSection
-              spec={spec}
-              catalog={catalog}
-              sim={sim}
-              showHints={showHints}
-              update={update}
-            />
+            {advancedMode && (
+              <>
+                <DesignIssuesSection
+                  spec={spec}
+                  catalog={catalog}
+                  sim={sim}
+                  showHints={showHints}
+                  update={update}
+                />
 
-            <DesignAnchoringSection
-              spec={spec}
-              catalog={catalog}
-              sim={sim}
-              showHints={showHints}
-              advancedMode={advancedMode}
-              toolheadRelPos={toolheadRelPos}
-              onToolheadRelPosChange={onToolheadRelPosChange}
-              panelMeshN={panelMeshN}
-              onPanelMeshNChange={onPanelMeshNChange}
-              update={update}
-            />
+                <DesignAnchoringSection
+                  spec={spec}
+                  catalog={catalog}
+                  sim={sim}
+                  showHints={showHints}
+                  advancedMode={advancedMode}
+                  toolheadRelPos={toolheadRelPos}
+                  onToolheadRelPosChange={onToolheadRelPosChange}
+                  panelMeshN={panelMeshN}
+                  onPanelMeshNChange={onPanelMeshNChange}
+                  update={update}
+                />
+              </>
+            )}
           </>
         )}
 
@@ -1081,8 +1095,7 @@ export const DesignPanel: React.FC<Props> = ({
         report={sim?.model_confidence ?? null}
         advancedMode={advancedMode}
         onEnableAdvancedMode={() => {
-          setAdvancedMode(true);
-          saveAdvancedModePreference(true);
+          onStudioModeChange?.("engineer");
         }}
       />
     </aside>

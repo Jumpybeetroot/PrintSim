@@ -465,8 +465,7 @@ export const KalicoUsableAccelCard: React.FC<Props> = ({ report, positions = nul
       </div>
       <div className="hint-line">
         Usable acceleration gain of <code>smooth_flatness</code> over your stock shaper baseline
-        (anchored to <code>smooth_mzv</code>). Configure under Printer → Gantry → Kalico / FOC Beta
-        Features.
+        (anchored to <code>smooth_mzv</code>). Configure under Printer → Gantry → Kalico / FOC.
         {interpolated && (
           <>
             {" "}

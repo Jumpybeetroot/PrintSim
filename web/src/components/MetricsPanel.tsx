@@ -11,6 +11,7 @@ import {
   computeAxisWeightCutGain,
 } from "../viewport/motionAmplification";
 import { KlipperShaperPsdCard } from "./KlipperShaperCard";
+import { ShaperIsolationCard, activeRigidItems } from "./ShaperIsolationCard";
 import { ShakeTuneDiagnosticsCard } from "./ShakeTuneDiagnosticsCard";
 import { KalicoUsableAccelCard } from "./KalicoUsableAccelCard";
 import { ErrorSourcesTrailCard } from "./ErrorSourcesTrailCard";
@@ -2635,12 +2636,15 @@ export const MetricsPanel: React.FC<Props> = ({
   const [rightTab, setRightTab] = useState<"overview" | "shaper" | "belts" | "sil" | "deep" | "bom">("overview");
   const [weightCutG, setWeightCutG] = useState<number>(10);
   const [bomCategoryFilter, setBomCategoryFilter] = useState<string>("all");
-  const showBeltsTab = Boolean(beltPlayback && onRunBeltSim && sim?.spec.architecture === "corexy");
+  const showBeltsTab = Boolean(
+    detailLevel === "engineer" && beltPlayback && onRunBeltSim && sim?.spec.architecture === "corexy"
+  );
+  const showSilTab = detailLevel !== "simple";
 
   useEffect(() => {
-    if (detailLevel === "simple" && (rightTab === "shaper" || rightTab === "deep")) {
+    if (detailLevel === "simple" && (rightTab === "shaper" || rightTab === "deep" || rightTab === "belts" || rightTab === "sil")) {
       setRightTab("overview");
-    } else if (detailLevel === "advanced" && rightTab === "deep") {
+    } else if (detailLevel === "advanced" && (rightTab === "deep" || rightTab === "belts")) {
       setRightTab("overview");
     } else if (!showBeltsTab && rightTab === "belts") {
       setRightTab("overview");
@@ -3198,17 +3202,19 @@ export const MetricsPanel: React.FC<Props> = ({
             Belts
           </button>
         )}
-        <button
-          type="button"
-          role="tab"
-          aria-selected={rightTab === "sil"}
-          tabIndex={rightTab === "sil" ? 0 : -1}
-          className={`tab-btn ${rightTab === "sil" ? "active" : ""}`}
-          onClick={() => setRightTab("sil")}
-          title="Kalico SIL/FIL Virtual Bench — 11 closed-loop firmware scenarios + optional 5 advanced multiphysics suites"
-        >
-          SIL
-        </button>
+        {showSilTab && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={rightTab === "sil"}
+            tabIndex={rightTab === "sil" ? 0 : -1}
+            className={`tab-btn ${rightTab === "sil" ? "active" : ""}`}
+            onClick={() => setRightTab("sil")}
+            title="Kalico SIL/FIL Virtual Bench — 11 closed-loop firmware scenarios + optional 5 advanced multiphysics suites"
+          >
+            SIL
+          </button>
+        )}
         {detailLevel === "engineer" && (
           <button
             type="button"
@@ -3245,6 +3251,45 @@ export const MetricsPanel: React.FC<Props> = ({
       </div>
 
       <div className="sidebar-scroll">
+        {(() => {
+          const rigidList = activeRigidItems(sim.spec.subsystem_isolation);
+          if (rigidList.length === 0) return null;
+          return (
+            <div className="shaper-iso-banner" role="status">
+              <div className="shaper-iso-banner-text">
+                <strong>Isolation Mode Active</strong>
+                <span className="shaper-iso-banner-sub">
+                  Rigid: {rigidList.map((r) => r.shortLabel).join(", ")}
+                </span>
+              </div>
+              <div className="shaper-iso-banner-actions">
+                {rightTab !== "shaper" && detailLevel !== "simple" && (
+                  <button
+                    type="button"
+                    className="shaper-iso-reset-btn"
+                    onClick={() => setRightTab("shaper")}
+                  >
+                    Edit
+                  </button>
+                )}
+                {onApplyFittedSpec && (
+                  <button
+                    type="button"
+                    className="shaper-iso-reset-btn"
+                    onClick={() =>
+                      onApplyFittedSpec(
+                        { ...sim.spec, subsystem_isolation: null },
+                        "Shaper focus: Full Machine"
+                      )
+                    }
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })()}
         {error && (
           <div className="diag-item bad">
             <strong>Notice:</strong> {error}
@@ -3460,11 +3505,37 @@ export const MetricsPanel: React.FC<Props> = ({
                           {formatCompactAccel(ml.shaper_max_accel_mm_s2)}
                         </span>
                         <span className="kpi-tri-dot">·</span>
-                        <span className={accelLimFactor === "motor" ? "lim motor" : ""}>
+                        <span
+                          className={
+                            ml.idealized_subsystems?.includes("motors")
+                              ? "kpi-tri-rigid"
+                              : accelLimFactor === "motor"
+                                ? "lim motor"
+                                : ""
+                          }
+                          title={
+                            ml.idealized_subsystems?.includes("motors")
+                              ? "Motors idealized (rigid) — excluded from achievable accel cap"
+                              : undefined
+                          }
+                        >
                           Motor {formatCompactAccel(ml.motor_max_accel_mm_s2)}
                         </span>
                         <span className="kpi-tri-dot">·</span>
-                        <span className={accelLimFactor === "belt" ? "lim belt" : ""}>
+                        <span
+                          className={
+                            ml.idealized_subsystems?.includes("belts")
+                              ? "kpi-tri-rigid"
+                              : accelLimFactor === "belt"
+                                ? "lim belt"
+                                : ""
+                          }
+                          title={
+                            ml.idealized_subsystems?.includes("belts")
+                              ? "Belts idealized (rigid) — excluded from achievable accel cap"
+                              : undefined
+                          }
+                        >
                           Belt {formatCompactAccel(ml.belt_max_accel_mm_s2)}
                         </span>
                       </div>
@@ -3942,6 +4013,12 @@ export const MetricsPanel: React.FC<Props> = ({
 
         {rightTab === "shaper" && (
           <>
+            {onApplyFittedSpec && (
+              <ShaperIsolationCard
+                spec={sim.spec}
+                onApplySpec={onApplyFittedSpec}
+              />
+            )}
             {mod.shaper_graphs ? (
               <KlipperShaperPsdCard
                 graphs={mod.shaper_graphs}

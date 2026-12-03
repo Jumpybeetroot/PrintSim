@@ -5,6 +5,7 @@ import { BaseMachineModal } from "./components/BaseMachineModal";
 import { RunLocalModal } from "./components/RunLocalModal";
 import { BaselineCompareDrawer } from "./components/BaselineCompareDrawer";
 import { DesignPanel } from "./components/DesignPanel";
+import { GuidedWizardPanel } from "./components/GuidedWizardPanel";
 import { MetricsPanel } from "./components/MetricsPanel";
 import { ParetoModal } from "./components/ParetoModal";
 import { PrinterViewport } from "./components/PrinterViewport";
@@ -56,16 +57,19 @@ import {
 import {
   clearAutoSavedSession,
   deleteSavedBuild,
+  detailLevelToStudioMode,
   loadAutoSavedSession,
   loadBaseMachineChosenPreference,
-  loadDetailLevelPreference,
   loadSavedBuilds,
+  loadStudioModePreference,
   parseSettingsFile,
   saveAutoSavedSession,
   saveBaseMachineChosenPreference,
-  saveDetailLevelPreference,
+  saveStudioModePreference,
   SavedBuildEntry,
   serializeSettingsFile,
+  StudioMode,
+  studioModeToDetailLevel,
   StudioPersistedSettings,
   upsertSavedBuild,
 } from "./utils/studioStorage";
@@ -1028,12 +1032,18 @@ export default function App() {
   const [modalScaleMode, setModalScaleMode] = useState<ModalScaleMode>(
     () => initialAutoSaved?.modalScaleMode ?? "impact"
   );
-  const [studioDetailLevel, setStudioDetailLevel] = useState<MotionAmpViewLevel>(() =>
-    loadDetailLevelPreference()
+  const [studioMode, setStudioMode] = useState<StudioMode>(() =>
+    loadStudioModePreference()
   );
+  const studioDetailLevel: MotionAmpViewLevel = studioModeToDetailLevel(studioMode);
+  const handleStudioModeChange = useCallback((next: StudioMode) => {
+    setStudioMode(next);
+    saveStudioModePreference(next);
+  }, []);
   const handleDetailLevelChange = useCallback((next: MotionAmpViewLevel) => {
-    setStudioDetailLevel(next);
-    saveDetailLevelPreference(next);
+    const mapped = detailLevelToStudioMode(next);
+    setStudioMode(mapped);
+    saveStudioModePreference(mapped);
   }, []);
   const [inspectedPartId, setInspectedPartId] = useState<string | null>(null);
   const [flexIsolation, setFlexIsolation] = useState<FlexIsolationTarget>(NO_FLEX_ISOLATION);
@@ -3236,7 +3246,30 @@ export default function App() {
         </div>
 
         <div className="topbar-actions">
-          {/* 1. Optimize Popover Menu */}
+          {/* 0. Unified Workspace Mode Switcher */}
+          <div className="topbar-mode-switch" role="group" aria-label="Workspace mode">
+            {(
+              [
+                ["guided", "Guided", "Step-by-step upgrade & build wizard alongside the live 3D printer"],
+                ["standard", "Standard", "Clean studio with the ~28 highest-impact controls, Kalico / FOC & SIL, and Shaper view"],
+                ["engineer", "Engineer", "Full engineering suite: all 221 controls, YAML, G-code, Part FEA, Belts & Deep FEA"],
+              ] as const
+            ).map(([modeId, label, tip]) => (
+              <button
+                key={modeId}
+                type="button"
+                className={`topbar-mode-btn${studioMode === modeId ? " active" : ""}`}
+                aria-pressed={studioMode === modeId}
+                title={tip}
+                onClick={() => handleStudioModeChange(modeId)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {/* 1. Optimize Popover Menu (Standard & Engineer) */}
+          {studioMode !== "guided" && (
           <div className="topbar-menu-wrap" ref={optimizeMenuRef}>
             <button
               type="button"
@@ -3290,49 +3323,55 @@ export default function App() {
                     Optimize frame, gantry &amp; toolhead for objective
                   </span>
                 </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="topbar-menu-item pareto"
-                  disabled={paretoLoading || !spec}
-                  onClick={() => {
-                    setOpenMenu(null);
-                    void runParetoFrontier();
-                  }}
-                  title="Explore pymoo NSGA-II multi-goal Pareto trade-off frontier (Cost vs. Safe Accel vs. Stiffness)"
-                >
-                  <span className="topbar-menu-item-title">
-                    {paretoLoading ? "Searching Frontier..." : "Trade-Off Frontier (Pareto)"}
-                  </span>
-                  <span className="topbar-menu-item-sub">
-                    NSGA-II Cost vs. Safe Accel vs. Stiffness
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={`topbar-menu-item deep-verify ${deepVerifyResult ? "verified" : ""}`}
-                  disabled={deepVerifyLoading || !spec}
-                  onClick={() => {
-                    setOpenMenu(null);
-                    void runDeepVerify();
-                  }}
-                  title="Run full Sign-Off Verification: fine-mesh 8×8/16×16 convergence, true multi-position 3D FEA workspace sweep, and 90% parametric uncertainty bands"
-                >
-                  <span className="topbar-menu-item-title">
-                    {deepVerifyLoading ? "Running Sign-Off..." : "Sign-Off Verify (Full FEA)"}
-                  </span>
-                  <span className="topbar-menu-item-sub">
-                    {deepVerifyResult
-                      ? `Verified ✓ — ${deepVerifyResult.verdict ? deepVerifyResult.verdict.toUpperCase() : "Fine mesh"} (${deepVerifyResult.total_fea_solves ?? 2} FEA solves)`
-                      : "Fine mesh + 3D workspace sweep + 90% bands"}
-                  </span>
-                </button>
+                {studioMode === "engineer" && (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="topbar-menu-item pareto"
+                      disabled={paretoLoading || !spec}
+                      onClick={() => {
+                        setOpenMenu(null);
+                        void runParetoFrontier();
+                      }}
+                      title="Explore pymoo NSGA-II multi-goal Pareto trade-off frontier (Cost vs. Safe Accel vs. Stiffness)"
+                    >
+                      <span className="topbar-menu-item-title">
+                        {paretoLoading ? "Searching Frontier..." : "Trade-Off Frontier (Pareto)"}
+                      </span>
+                      <span className="topbar-menu-item-sub">
+                        NSGA-II Cost vs. Safe Accel vs. Stiffness
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={`topbar-menu-item deep-verify ${deepVerifyResult ? "verified" : ""}`}
+                      disabled={deepVerifyLoading || !spec}
+                      onClick={() => {
+                        setOpenMenu(null);
+                        void runDeepVerify();
+                      }}
+                      title="Run full Sign-Off Verification: fine-mesh 8×8/16×16 convergence, true multi-position 3D FEA workspace sweep, and 90% parametric uncertainty bands"
+                    >
+                      <span className="topbar-menu-item-title">
+                        {deepVerifyLoading ? "Running Sign-Off..." : "Sign-Off Verify (Full FEA)"}
+                      </span>
+                      <span className="topbar-menu-item-sub">
+                        {deepVerifyResult
+                          ? `Verified ✓ — ${deepVerifyResult.verdict ? deepVerifyResult.verdict.toUpperCase() : "Fine mesh"} (${deepVerifyResult.total_fea_solves ?? 2} FEA solves)`
+                          : "Fine mesh + 3D workspace sweep + 90% bands"}
+                      </span>
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </div>
+          )}
 
-          {/* 2. Export Popover Menu */}
+          {/* 2. Export Popover Menu (Standard & Engineer) */}
+          {studioMode !== "guided" && (
           <div className="topbar-menu-wrap" ref={exportMenuRef}>
             <button
               type="button"
@@ -3349,22 +3388,24 @@ export default function App() {
             </button>
             {openMenu === "export" && (
               <div className="topbar-menu-popover" role="menu">
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="topbar-menu-item"
-                  disabled={!spec || exportingDxf}
-                  onClick={() => {
-                    setOpenMenu(null);
-                    void handleExportDxf();
-                  }}
-                  title="Download 2D CNC/laser-cut DXF flat plates for frame panels, gussets, deck plates, Top CNC Halo Ring, and Front Portal / Header+Skirt plates"
-                >
-                  <span className="topbar-menu-item-title">
-                    {exportingDxf ? "Exporting DXF..." : "Export DXF Plates (.dxf)"}
-                  </span>
-                  <span className="topbar-menu-item-sub">2D CNC / laser-cut flat plates</span>
-                </button>
+                {studioMode === "engineer" && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="topbar-menu-item"
+                    disabled={!spec || exportingDxf}
+                    onClick={() => {
+                      setOpenMenu(null);
+                      void handleExportDxf();
+                    }}
+                    title="Download 2D CNC/laser-cut DXF flat plates for frame panels, gussets, deck plates, Top CNC Halo Ring, and Front Portal / Header+Skirt plates"
+                  >
+                    <span className="topbar-menu-item-title">
+                      {exportingDxf ? "Exporting DXF..." : "Export DXF Plates (.dxf)"}
+                    </span>
+                    <span className="topbar-menu-item-sub">2D CNC / laser-cut flat plates</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   role="menuitem"
@@ -3398,6 +3439,7 @@ export default function App() {
               </div>
             )}
           </div>
+          )}
 
           {/* 3. Compact Compare Control */}
           <div className="topbar-compare-group">
@@ -3432,17 +3474,19 @@ export default function App() {
             {savedBuilds.length > 0 ? `Save / Load (${savedBuilds.length})` : "Save / Load"}
           </button>
 
-          {/* 5. Re-Simulate Primary Button */}
-          <button
-            type="button"
-            className="btn primary"
-            disabled={loading || !spec}
-            onClick={() =>
-              spec && runSimulate({ spec }, gcodeText, undefined, { changeLabel: "Re-Simulated Design" })
-            }
-          >
-            {loading ? "Solving..." : "Re-Simulate"}
-          </button>
+          {/* 5. Re-Simulate Primary Button (Standard & Engineer) */}
+          {studioMode !== "guided" && (
+            <button
+              type="button"
+              className="btn primary"
+              disabled={loading || !spec}
+              onClick={() =>
+                spec && runSimulate({ spec }, gcodeText, undefined, { changeLabel: "Re-Simulated Design" })
+              }
+            >
+              {loading ? "Solving..." : "Re-Simulate"}
+            </button>
+          )}
 
           {/* 6. GitHub Repository & Feedback */}
           <a
@@ -3548,43 +3592,70 @@ export default function App() {
       </nav>
 
       <main className="workspace" data-pane={narrowPane}>
-        <DesignPanel
-          catalog={catalog}
-          sim={sim}
-          selectedPreset={selectedPreset}
-          onSelectPreset={loadPreset}
-          onOpenBaseMachineChooser={() => setBaseMachineModalOpen(true)}
-          filamentId={filamentId}
-          onFilamentChange={handleFilamentChange}
-          spec={spec}
-          onSpecChange={handleSpecChange}
-          savedBuildsCount={savedBuilds.length}
-          lastAutoSavedAt={lastAutoSavedAt}
-          onOpenSavedBuilds={handleOpenSavedBuilds}
-          toolheadRelPos={toolheadRelPos}
-          onToolheadRelPosChange={handleToolheadRelPosChange}
-          panelMeshN={panelMeshN}
-          onPanelMeshNChange={handlePanelMeshNChange}
-          yamlText={yamlText}
-          onYamlChange={setYamlText}
-          onSimulateYaml={() => runSimulate({ yaml_text: yamlText }, gcodeText)}
-          gcodeText={gcodeText}
-          onGcodeChange={setGcodeText}
-          onRunGcode={() => {
-            if (!spec) return;
-            runSimulate({ spec }, gcodeText, undefined, { changeLabel: "Ran G-code Print Simulation" });
-            setViewMode("toolpath");
-          }}
-          onRunPartFea={runPartFea}
-          onRunStlFea={runStlFea}
-          onDownloadPartStep={handleDownloadPartStep}
-          exportingStep={exportingStep}
-          onRunTopoOpt={runTopoOpt}
-          onDownloadTopoStl={downloadTopoStl}
-          hasTopoResult={Boolean(topoResult)}
-          topoLoading={topoLoading}
-          loading={loading}
-        />
+        {studioMode === "guided" ? (
+          <GuidedWizardPanel
+            catalog={catalog}
+            sim={displaySim}
+            baselineSim={baselineSim}
+            bom={bom}
+            baselineBom={baselineBom}
+            baselineLabel={baselineLabel}
+            selectedPreset={selectedPreset}
+            filamentId={filamentId}
+            onFilamentChange={handleFilamentChange}
+            spec={spec}
+            onSpecChange={handleSpecChange}
+            onOpenBaseMachineChooser={() => setBaseMachineModalOpen(true)}
+            onOpenCompareDrawer={() => setCompareDrawerOpen(true)}
+            onOpenSavedBuilds={handleOpenSavedBuilds}
+            onCopyShareLink={() => {
+              void handleShareLink();
+            }}
+            shareCopied={shareCopied}
+            onStudioModeChange={handleStudioModeChange}
+            loading={loading}
+          />
+        ) : (
+          <DesignPanel
+            studioMode={studioMode}
+            onStudioModeChange={handleStudioModeChange}
+            catalog={catalog}
+            sim={sim}
+            selectedPreset={selectedPreset}
+            onSelectPreset={loadPreset}
+            onOpenBaseMachineChooser={() => setBaseMachineModalOpen(true)}
+            filamentId={filamentId}
+            onFilamentChange={handleFilamentChange}
+            spec={spec}
+            onSpecChange={handleSpecChange}
+            savedBuildsCount={savedBuilds.length}
+            lastAutoSavedAt={lastAutoSavedAt}
+            onOpenSavedBuilds={handleOpenSavedBuilds}
+            toolheadRelPos={toolheadRelPos}
+            onToolheadRelPosChange={handleToolheadRelPosChange}
+            panelMeshN={panelMeshN}
+            onPanelMeshNChange={handlePanelMeshNChange}
+            yamlText={yamlText}
+            onYamlChange={setYamlText}
+            onSimulateYaml={() => runSimulate({ yaml_text: yamlText }, gcodeText)}
+            gcodeText={gcodeText}
+            onGcodeChange={setGcodeText}
+            onRunGcode={() => {
+              if (!spec) return;
+              runSimulate({ spec }, gcodeText, undefined, { changeLabel: "Ran G-code Print Simulation" });
+              setViewMode("toolpath");
+            }}
+            onRunPartFea={runPartFea}
+            onRunStlFea={runStlFea}
+            onDownloadPartStep={handleDownloadPartStep}
+            exportingStep={exportingStep}
+            onRunTopoOpt={runTopoOpt}
+            onDownloadTopoStl={downloadTopoStl}
+            hasTopoResult={Boolean(topoResult)}
+            topoLoading={topoLoading}
+            loading={loading}
+          />
+        )}
 
         <PrinterViewport
           sim={displaySim}

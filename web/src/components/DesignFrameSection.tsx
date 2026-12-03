@@ -648,10 +648,13 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
       : null;
   const topBraceCatalogItem = catalog.top_braces?.find((b) => b.id === currentTopBrace);
   const frontBraceCatalogItem = catalog.front_braces?.find((b) => b.id === currentFrontBrace);
+  const isBentAlFrontBrace = currentFrontBrace === "bent_al_standoff_portal";
   const hasCncOpenBracePlate =
     currentTopBrace === "cnc_halo_ring" ||
+    currentTopBrace === "bent_al_top_rim" ||
     currentFrontBrace === "cnc_portal_frame" ||
-    currentFrontBrace === "header_and_skirt";
+    currentFrontBrace === "header_and_skirt" ||
+    isBentAlFrontBrace;
   const thicknessChoices = PANEL_THICKNESS_OPTIONS.includes(currentPanelThickness)
     ? PANEL_THICKNESS_OPTIONS
     : [...PANEL_THICKNESS_OPTIONS, currentPanelThickness].sort((a, b) => a - b);
@@ -1503,9 +1506,11 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
                   {topBraceCatalogItem?.short_label ??
                     (currentTopBrace === "cnc_halo_ring"
                       ? "CNC Halo"
-                      : currentTopBrace === "rear_v_and_front_corners"
-                        ? "Rear-V + Corners"
-                        : "4× Corner Bars")}
+                      : currentTopBrace === "bent_al_top_rim"
+                        ? "Bent Al Top Rim"
+                        : currentTopBrace === "rear_v_and_front_corners"
+                          ? "Rear-V + Corners"
+                          : "4× Corner Bars")}
                 </span>
               )}
             </label>
@@ -1522,6 +1527,7 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
               }}
             >
               <option value="none">{TOP_BRACE_LABELS.none}</option>
+              <option value="bent_al_top_rim">{TOP_BRACE_LABELS.bent_al_top_rim}</option>
               <option value="cnc_halo_ring">{TOP_BRACE_LABELS.cnc_halo_ring}</option>
               <option value="rear_v_and_front_corners">
                 {TOP_BRACE_LABELS.rear_v_and_front_corners}
@@ -1579,7 +1585,9 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
                       ? "CNC Portal"
                       : currentFrontBrace === "header_and_skirt"
                         ? "Header + Skirt"
-                        : "4× Corner Bars")}
+                        : isBentAlFrontBrace
+                          ? "Bent Al Portal"
+                          : "4× Corner Bars")}
                 </span>
               )}
             </label>
@@ -1596,6 +1604,9 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
               }}
             >
               <option value="none">{FRONT_BRACE_LABELS.none}</option>
+              <option value="bent_al_standoff_portal">
+                {FRONT_BRACE_LABELS.bent_al_standoff_portal}
+              </option>
               <option value="cnc_portal_frame">{FRONT_BRACE_LABELS.cnc_portal_frame}</option>
               <option value="header_and_skirt">{FRONT_BRACE_LABELS.header_and_skirt}</option>
               <option value="corner_45_bars">{FRONT_BRACE_LABELS.corner_45_bars}</option>
@@ -1618,11 +1629,13 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
                   +
                   {(simFrontBrace && simFrontBrace.mass_kg > 0
                     ? simFrontBrace.mass_kg
-                    : currentFrontBrace === "cnc_portal_frame"
-                      ? 1.3
-                      : currentFrontBrace === "header_and_skirt"
-                        ? 0.95
-                        : 0.35
+                    : isBentAlFrontBrace
+                      ? 1.46
+                      : currentFrontBrace === "cnc_portal_frame"
+                        ? 1.3
+                        : currentFrontBrace === "header_and_skirt"
+                          ? 0.95
+                          : 0.35
                   ).toFixed(2)}{" "}
                   kg
                 </span>
@@ -1633,11 +1646,13 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
                     simFrontBrace && simFrontBrace.cost_usd > 0
                       ? simFrontBrace.cost_usd
                       : (frontBraceCatalogItem?.cost_usd ??
-                          (currentFrontBrace === "cnc_portal_frame"
-                            ? 60
-                            : currentFrontBrace === "header_and_skirt"
-                              ? 45
-                              : 22))
+                          (isBentAlFrontBrace
+                            ? 48
+                            : currentFrontBrace === "cnc_portal_frame"
+                              ? 78
+                              : currentFrontBrace === "header_and_skirt"
+                                ? 46
+                                : 24))
                   )}
                 </span>
               </div>
@@ -1649,13 +1664,14 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
 
           {hasCncOpenBracePlate && (
             <div className="hint-line" style={{ color: "var(--accent)", marginTop: -2 }}>
-              CNC Halo / Front Portal / Header+Skirt plates are automatically included in{" "}
-              <strong>DXF Plates</strong> export.
+              CNC Halo / Front Portal / Bent Al Header+Shrouds flat patterns (with BEND_LINES) are
+              automatically included in <strong>DXF Plates</strong> export.
             </div>
           )}
         </>
       )}
 
+      {advancedMode && (
       <details className="sub-accordion">
         <summary>
           <span>Advanced Frame (Joints &amp; Cavity Fill)</span>
@@ -1919,6 +1935,7 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
           )}
         </div>
       </details>
+      )}
 
       <div className="sub-block">
         <div className="sub-block-title">

@@ -358,19 +358,19 @@ const FALLBACK_TOOLHEAD_PRESETS: ToolheadPresetItem[] = [
   },
   {
     preset_id: "monolith_toolhead_cpap",
-    name: "Monolith Toolhead (Belt-Coplanar CPAP + 37:1 Worm)",
+    name: "Monolith Toolhead (Belt-Coplanar CPAP + 37:2 Worm)",
     total_mass_g: 218,
-    cog_offset_mm: [0, -29.5, -1.5],
+    cog_offset_mm: [0, -28.0, -1.5],
     nozzle_offset_mm: [0, -34, -52],
     mount_material: "slm_aluminum",
-    body_construction: "extruder_as_chassis",
+    body_construction: "cnc_monoblock",
     internal_stiffness_n_per_mm: 2400,
     z_probe_type: "static_eddy",
     cpap_blower_id: "ws7040_24v",
     cpap_hose_id_mm: 15,
     belt_plane_z_offset_mm: -1.5,
     default_hardware_summary:
-      "Back-solved from CloakedWayne ~750 g 300 mm build & monolith3d.xyz SLM BOM: SLM AlSi10Mg main body w/ CPAP ducts-as-heatsink (~48 g) + exact CAD SLM Al belt clamp (6.6 g / 2.47 cm³) + SLM Ti hotend brace (~7 g) + 37:1 worm w/ LDO-36STH17 (96 g; +15 g w/ 20 mm) + LDO MGN12H (48.3 g) + Beacon & hardware (~12 g) = 218 g on-rail excl. hotend (270 g dressed w/ 52 g 50 mm HF hotend).",
+      "BOM V0.20 + CloakedWayne ~750 g 300 mm comparison: SLM AlSi10Mg main body w/ CPAP ducts-as-heatsink (~45 g) + SLM airflow shield (~3 g) + SLM Ti hotend brace (~7 g) + SLM/milled Al belt clamp (6.6 g / 2.47 cm³) + 37:2 double-start worm w/ Bondtech plastic LGX/HGX gear & LDO-36STH17 (96 g; ~111 g w/ 20 mm integrated-worm stepper) + LDO MGN12H Z2 (48.3 g) + rear Beacon RevH Normal & hardware (~12 g) = 218 g on-rail excl. hotend (270 g dressed w/ 52 g HF3 45 mm Al-block hotend).",
   },
   {
     preset_id: "microwaved_bowden",
@@ -1222,6 +1222,7 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                       { id: "vz_hextrudort_cnc", name: "VzBoT Vz-HextrudORT Low Plus CNC", mass_g: 143 },
                       { id: "lgx_lite_v2", name: "Bondtech LGX Lite V2", mass_g: 147 },
                       { id: "cw2_integrated", name: "Voron Clockwork 2 (Integrated)", mass_g: 140 },
+                      { id: "monolith_worm_integrated", name: "Monolith 37:2 Double-Start Worm (Integrated)", mass_g: 96 },
                       { id: "bowden_remote", name: "Remote Bowden Extruder", mass_g: 0 },
                     ]).map((ext) => (
                       <option key={ext.id} value={ext.id}>
@@ -1720,7 +1721,7 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                     in Advanced Mode) to use generic structure sliders.
                   </p>
                 </div>
-              ) : (
+              ) : advancedMode ? (
                 <details className="sub-accordion">
                   <summary>
                     <span>Toolhead Structure &amp; CoG Offsets</span>
@@ -2106,9 +2107,10 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                   </div>
                 </div>
                 </details>
-              )}
+              ) : null}
 
-              {/* Toolhead Board / ADXL & Umbilical Routing */}
+              {/* Toolhead Board / ADXL & Umbilical Routing (Engineer mode) */}
+              {advancedMode && (
               <div className="sub-block">
                 <div className="sub-block-title">
                   <span>Toolhead Board, ADXL &amp; Umbilical</span>
@@ -3184,6 +3186,7 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                   );
                 })()}
               </div>
+              )}
             </div>
 
   );

@@ -89,6 +89,7 @@ export function classifyPartGroup(memberId: string, role = ""): PartGroupClassif
     mid === "bay_front_brace" ||
     mid === "front_portal_frame" ||
     mid === "front_header_skirt" ||
+    mid === "front_al_shroud_header" ||
     mid.startsWith("brace_front_open_")
   ) {
     return {

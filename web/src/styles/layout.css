@@ -56,6 +56,46 @@
   flex-shrink: 0;
 }
 
+.topbar-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  gap: 2px;
+  background: var(--inset);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+}
+
+.topbar-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  padding: 2px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.topbar-mode-btn:hover {
+  color: var(--text);
+  background: var(--panel-hover);
+}
+
+.topbar-mode-btn.active {
+  background: rgb(var(--accent-rgb) / 0.18);
+  border-color: rgb(var(--accent-rgb) / 0.45);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
 .topbar-github-pill,
 .topbar-kofi-pill {
   display: inline-flex;
@@ -424,6 +464,10 @@
 }
 
 @media (max-width: 720px) {
+  .topbar-mode-btn {
+    padding: 2px 7px;
+  }
+
   .run-local-compare {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -747,6 +791,8 @@ label > .sub-block-tag,
 
 input[type="number"],
 input[type="text"],
+input[type="search"],
+input[type="url"],
 select,
 textarea {
   background: var(--inset);
@@ -769,6 +815,8 @@ select {
 
 input[type="number"]:hover,
 input[type="text"]:hover,
+input[type="search"]:hover,
+input[type="url"]:hover,
 select:hover,
 textarea:hover {
   border-color: var(--border-strong);
@@ -776,6 +824,8 @@ textarea:hover {
 
 input[type="number"]:focus,
 input[type="text"]:focus,
+input[type="search"]:focus,
+input[type="url"]:focus,
 select:focus,
 textarea:focus {
   border-color: var(--accent);

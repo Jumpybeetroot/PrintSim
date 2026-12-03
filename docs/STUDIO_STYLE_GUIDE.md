@@ -98,12 +98,16 @@ and borders.
 ## 3. Layout
 
 ```
-top bar (48px)        brand | Optimize, Export, Pin/Compare, Save/Load, [Re-Simulate]
+top bar (48px)        brand | [Guided | Standard | Engineer] | Optimize, Export, Pin/Compare, Save/Load, [Re-Simulate]
 pane switch           only below 1100px: Design | 3D View | Results
 workspace             left sidebar 330px | 3D viewport | right sidebar 360px
 ```
 
-- **Top bar:** neutral `.btn` buttons and exactly one `.btn.primary` (Re-Simulate). Menus are
+- **Workspace modes (`.topbar-mode-switch`):** A single 3-tier mode (`Guided` | `Standard` | `Engineer`, persisted via `studioStorage.ts`) drives the whole UI:
+  - **Guided** (default for new users): 6-step upgrade wizard (`GuidedWizardPanel.tsx`) in the left sidebar alongside the live 3D viewport and `Overview` / `BOM` results. Top bar hides `Optimize`, `Export`, and `Re-Simulate`.
+  - **Standard:** Progressive-disclosure `Printer` panel (core controls, Kalico / FOC & Belt-Counter upgrades, and collapsed hardware accordions; hides `Faults`, `Sim`, `Parts & Topo`, `YAML`, `G-code`, and physics overrides) and `Overview` / `Shaper` / `SIL` / `BOM` results.
+  - **Engineer:** Full engineering suite (`Printer`, `Parts & Topo`, `YAML`, `G-code`; `Overview`, `Shaper`, `Belts`, `SIL`, `Deep`, `BOM`; physics model overrides; Pareto / Sign-Off / DXF).
+- **Top bar:** neutral `.btn` buttons and exactly one `.btn.primary` (Re-Simulate, shown in Standard & Engineer). Menus are
   plain lists (`.topbar-menu-item`); do not tint individual items.
 - **Left sidebar:** the pinned `.design-header` (expandable printer-type picker `.printer-picker`, Filament, auto-save) sits **above** the
   tabs because it applies to every tab. Do not put it back inside a tab.

@@ -351,6 +351,7 @@ export interface BeltDynamics {
 export type TopBraceType =
   | "none"
   | "cnc_halo_ring"
+  | "bent_al_top_rim"
   | "rear_v_and_front_corners"
   | "corner_45_bars";
 
@@ -358,6 +359,7 @@ export type FrontBraceType =
   | "none"
   | "cnc_portal_frame"
   | "header_and_skirt"
+  | "bent_al_standoff_portal"
   | "corner_45_bars";
 
 export interface BraceCatalogItem {
@@ -1717,8 +1719,18 @@ export interface PrinterSpecData {
   };
   issues?: MachineIssuesSpecData | null;
   model_overrides?: ModelOverridesData | null;
+  subsystem_isolation?: SubsystemIsolationSpecData | null;
   use_cad_superelements?: boolean;
   print_settings?: PrintSettingsSpec;
+}
+
+export interface SubsystemIsolationSpecData {
+  rigid_frame?: boolean;
+  rigid_gantry?: boolean;
+  rigid_belts?: boolean;
+  rigid_motors?: boolean;
+  rigid_toolhead?: boolean;
+  rigid_bed?: boolean;
 }
 
 export type PrintSettingsPresetType =
@@ -3230,6 +3242,7 @@ export interface MotionLimitsData {
   shaper_l1_accel_factor: number;
   kalico_stretch_applied?: boolean;
   kalico_stretch_disclaimer?: string | null;
+  idealized_subsystems?: string[];
 }
 
 export interface ThermalStructuralReport {
@@ -3773,6 +3786,7 @@ export type ExtruderPresetType =
   | "vz_hextrudort_cnc"
   | "lgx_lite_v2"
   | "cw2_integrated"
+  | "monolith_worm_integrated"
   | "bowden_remote";
 
 export interface ExtruderCatalogItem {
