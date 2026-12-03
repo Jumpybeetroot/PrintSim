@@ -2761,6 +2761,21 @@ def sil_cmd(
         "--whatif",
         help="Run the 3-case synthetic Phase 0A/0B hardware reality matrix (Best / Nominal / Worst-Case)",
     ),
+    wire_plant: bool = typer.Option(
+        False,
+        "--wire-plant",
+        help="Replay real klippy.py decoded MCU wire packets (queue_step/PWM/FF) directly into the physical plant",
+    ),
+    plant_mode: str = typer.Option(
+        "foc",
+        "--plant-mode",
+        help="Physical plant mode for --wire-plant: 'foc' (25 kHz coupled FOC) or 'open_loop_stepper' (2-phase stepper)",
+    ),
+    nonlinear_belt: bool = typer.Option(
+        False,
+        "--nonlinear-belt",
+        help="Run the nonlinear per-span belt + flapping + yaw-racking SIL bridge against the linear plant",
+    ),
 ) -> None:
     """Run the Kalico Software/Firmware-in-the-Loop (SIL/FIL) virtual bench."""
     from printsim.sil import run_virtual_bench
@@ -2903,8 +2918,287 @@ def sil_cmd(
             )
         console.print(wi_table)
 
+    if wire_plant:
+        from printsim.schema.printer import PrinterSpec
+        from printsim.sil import (
+            PlantParams,
+            WirePlantConfig,
+            generate_dual_ouroboros_batch_cfg,
+            replay_klippy_batch_to_plant,
+        )
+
+        spec = PrinterSpec.from_yaml(spec_file)
+        if frame_profile:
+            spec.frame.profile = frame_profile
+        params = PlantParams.from_printer_spec(spec)
+        cfg_txt = (
+            printer_cfg.read_text(encoding="utf-8", errors="ignore")
+            if printer_cfg is not None
+            else generate_dual_ouroboros_batch_cfg(f_x_hz=params.f_x_hz, f_y_hz=params.f_y_hz)
+        )
+        gcode_txt = (
+            gcode.read_text(encoding="utf-8", errors="ignore")
+            if gcode is not None
+            else None
+        )
+        wp_kwargs: dict[str, Any] = {
+            "params": params,
+            "config": WirePlantConfig(dt_plant_s=1.0 / 10_000.0),
+            "plant_mode": plant_mode,
+        }
+        if gcode_txt is not None:
+            wp_res = replay_klippy_batch_to_plant(kalico, cfg_txt, gcode_txt, **wp_kwargs)
+        else:
+            wp_res = replay_klippy_batch_to_plant(kalico, cfg_txt, **wp_kwargs)
+        wp_badge = "[bold green]PASS[/bold green]" if wp_res.passed else "[bold red]FAIL[/bold red]"
+        console.print(
+            f"[bold]Wire-to-Plant Replay ({wp_res.plant_mode})[/bold] {wp_badge}: "
+            f"steps={wp_res.step_timing.total_steps}, "
+            f"contour max={wp_res.max_contour_err_um:.1f} µm (p95={wp_res.p95_contour_err_um:.1f} µm), "
+            f"lag={wp_res.peak_tracking_lag_um:.1f} µm, missed_steps={wp_res.missed_steps}"
+        )
+
+    if nonlinear_belt:
+        from printsim.schema.printer import PrinterSpec
+        from printsim.sil import compare_linear_vs_nonlinear_sil
+
+        spec = PrinterSpec.from_yaml(spec_file)
+        if frame_profile:
+            spec.frame.profile = frame_profile
+        nb_cmp = compare_linear_vs_nonlinear_sil(spec)
+        nb_table = Table(title="Nonlinear Per-Span Belt + Yaw-Racking SIL vs. Linear Plant")
+        nb_table.add_column("Regime", style="cyan")
+        nb_table.add_column("Linear Err (µm)")
+        nb_table.add_column("Nonlinear Err (µm)")
+        nb_table.add_column("Min Span T (N)")
+        nb_table.add_column("Yaw Err (µm)")
+        for reg in nb_cmp.regimes:
+            nb_table.add_row(
+                reg.label,
+                f"{reg.linear_peak_error_um:.1f}",
+                f"{reg.nonlinear_peak_error_um:.1f}",
+                f"{reg.nonlinear_min_tension_n:.1f}",
+                f"{reg.nonlinear_peak_yaw_error_um:.1f}",
+            )
+        console.print(nb_table)
+
     if not report.passed:
         raise typer.Exit(1)
+
+
+@app.command("sil-serval")
+def sil_serval_cmd(
+    spec_file: Path = typer.Argument(
+        ..., help="Path to PrintSim printer YAML spec (e.g. examples/voron_monolith_awd.yaml)"
+    ),
+    trajectory: Optional[Path] = typer.Option(
+        None,
+        "--trajectory",
+        help="Path to Serval piecewise-cubic .json, sampled .csv, or .npz trajectory (default: built-in G2 clothoid square)",
+    ),
+    compare: Optional[Path] = typer.Option(
+        None,
+        "--compare",
+        help="Optional baseline trajectory path (.json/.csv/.npz) for A/B Pareto diff",
+    ),
+    drive: str = typer.Option(
+        "open_loop_stepper",
+        "--drive",
+        help="Drive plant model: open_loop_stepper or foc_closed_loop",
+    ),
+    fleet: bool = typer.Option(
+        False,
+        "--fleet",
+        help="Run across the standard 4-printer regression fleet instead of a single spec",
+    ),
+    torture_suite: bool = typer.Option(
+        False,
+        "--torture-suite",
+        help="Run the 5-feature fine-detail torture suite (unshaped vs MZV vs MZV+Kelvin-Voigt) with optional 5-panel SVG HTML report",
+    ),
+    bowden_mm: float = typer.Option(
+        0.0,
+        "--bowden-mm",
+        help="Bowden tube length in mm for follower-axis PA audit (0.0 = Direct Drive)",
+    ),
+    report_html: Optional[Path] = typer.Option(
+        None,
+        "--report-html",
+        help="Write self-contained dark-themed HTML/SVG visual diff report",
+    ),
+    strict: bool = typer.Option(
+        False,
+        "--strict",
+        help="Exit with code 1 if claimed corner_deviation budget is exceeded (missed steps always exit 1)",
+    ),
+    json_out: bool = typer.Option(
+        False, "--json", help="Emit machine-readable JSON report"
+    ),
+) -> None:
+    """Run the planner-agnostic Serval SIL benchmark (cubic-poly continuity, open-loop stepper/FOC plant, corner_deviation & mode_inverse mistuning)."""
+    from printsim.schema.printer import PrinterSpec
+    from printsim.sil import (
+        PlantParams,
+        StepperDriveParams,
+        build_clothoid_corner_trajectory,
+        compare_serval_torture_strategies,
+        compare_trajectories,
+        evaluate_serval_trajectory,
+        load_trajectory,
+        run_serval_fleet_bench,
+        simulate_2d_trajectory_on_plant,
+        write_serval_diff_html,
+    )
+
+    if torture_suite:
+        spec = PrinterSpec.from_yaml(spec_file)
+        params = PlantParams.from_printer_spec(spec)
+        stepper = StepperDriveParams.from_printer_spec(spec)
+        torture_res = compare_serval_torture_strategies(
+            params,
+            drive_type=drive,
+            stepper=stepper,
+            out_html=report_html,
+        )
+        if json_out:
+            typer.echo(json.dumps(torture_res, indent=2))
+            raise typer.Exit(0)
+        table = Table(
+            title=f"Serval 5-Feature Fine-Detail Torture Bake-Off — {torture_res['printer_name']} ({drive})"
+        )
+        table.add_column("Strategy", style="cyan")
+        table.add_column("Total Time (ms)", justify="right")
+        table.add_column("Worst Nominal (µm)", justify="right")
+        table.add_column("Worst Mistuned (µm)", justify="right")
+        table.add_column("Missed Steps", justify="center")
+        for rep in torture_res["reports"]:
+            table.add_row(
+                str(rep["label"]),
+                f"{rep['total_duration_ms']:.1f}",
+                f"{rep['worst_nominal_err_um']:.1f}",
+                f"{rep['worst_mistuned_err_um']:.1f}",
+                "[bold red]YES[/bold red]" if rep["any_missed_steps"] else "[green]no[/green]",
+            )
+        console.print(table)
+        console.print(
+            f"[bold]Best Nominal:[/bold] {torture_res['best_nominal_strategy']}  |  "
+            f"[bold]Best Mistuned:[/bold] {torture_res['best_mistuned_strategy']}"
+        )
+        if report_html is not None:
+            console.print(f"[dim]Wrote 5-panel SVG torture report -> {report_html}[/dim]")
+        raise typer.Exit(0)
+
+    if trajectory is not None:
+        cand_traj = load_trajectory(trajectory)
+    else:
+        cand_traj = build_clothoid_corner_trajectory(
+            [(140.0, 140.0), (160.0, 140.0), (160.0, 160.0), (140.0, 160.0), (140.0, 140.0)],
+            cruise_vel_mm_s=300.0,
+            accel_mm_s2=40000.0,
+            corner_dev_um=30.0,
+            name="builtin_clothoid_30um",
+        )
+
+    base_traj = load_trajectory(compare) if compare is not None else None
+
+    if fleet:
+        fleet_payload = run_serval_fleet_bench(
+            cand_traj, baseline=base_traj, drive_type=drive
+        )
+        any_missed_fleet = any(
+            (r["candidate"] if "candidate" in r else r)["mode_inverse_stress"]["any_missed_steps"]
+            for r in fleet_payload.get("printers", [])
+        )
+        fleet_exit = 1 if (any_missed_fleet or (strict and not fleet_payload.get("all_passed", True))) else 0
+        if json_out:
+            typer.echo(json.dumps(fleet_payload, indent=2))
+            raise typer.Exit(fleet_exit)
+        table = Table(title=f"Serval SIL 4-Printer Regression Fleet ({drive})")
+        table.add_column("Printer", style="cyan")
+        table.add_column("Geom Err (µm)", justify="right")
+        table.add_column("Mistuned Err (µm)", justify="right")
+        table.add_column("Missed Steps", justify="center")
+        table.add_column("Status / Verdict", justify="center")
+        for row in fleet_payload.get("printers", []):
+            if "candidate" in row:
+                cand_r = row["candidate"]
+                geom = cand_r["corner_audit"]["worst_geom_err_um"]
+                mist = cand_r["mode_inverse_stress"]["worst_mistuned_err_um"]
+                missed = cand_r["mode_inverse_stress"]["any_missed_steps"]
+                verdict = row.get("pareto_verdict", "n/a")
+            else:
+                geom = row["corner_audit"]["worst_geom_err_um"]
+                mist = row["mode_inverse_stress"]["worst_mistuned_err_um"]
+                missed = row["mode_inverse_stress"]["any_missed_steps"]
+                verdict = "PASS" if row.get("passed") else "FAIL"
+            table.add_row(
+                str(row.get("printer_name", row.get("spec_path", "?"))),
+                f"{geom:.1f}",
+                f"{mist:.1f}",
+                "[bold red]YES[/bold red]" if missed else "[green]no[/green]",
+                str(verdict),
+            )
+        console.print(table)
+        raise typer.Exit(fleet_exit)
+
+    spec = PrinterSpec.from_yaml(spec_file)
+    params = PlantParams.from_printer_spec(spec)
+    stepper = StepperDriveParams.from_printer_spec(spec)
+
+    if base_traj is not None:
+        diff = compare_trajectories(
+            base_traj, cand_traj, params, drive_type=drive, stepper=stepper
+        )
+        if report_html is not None:
+            b_sim = simulate_2d_trajectory_on_plant(
+                params, base_traj.t_s, base_traj.x_mm, base_traj.y_mm, drive_type=drive, stepper=stepper
+            )
+            c_sim = simulate_2d_trajectory_on_plant(
+                params, cand_traj.t_s, cand_traj.x_mm, cand_traj.y_mm, drive_type=drive, stepper=stepper
+            )
+            write_serval_diff_html(
+                diff,
+                report_html,
+                baseline_xy_mm=(b_sim.x_load_mm, b_sim.y_load_mm),
+                candidate_xy_mm=(c_sim.x_load_mm, c_sim.y_load_mm),
+                reference_xy_mm=cand_traj.reference_xy_mm,
+            )
+        if json_out:
+            typer.echo(json.dumps(diff.to_dict(), indent=2))
+            hard_fail = diff.candidate.mode_inverse_stress.any_missed_steps
+            raise typer.Exit(1 if (hard_fail or (strict and not diff.candidate.passed)) else 0)
+        console.print(diff.to_markdown())
+        if report_html is not None:
+            console.print(f"[dim]Wrote Serval SIL HTML/SVG report -> {report_html}[/dim]")
+        hard_fail = diff.candidate.mode_inverse_stress.any_missed_steps
+        raise typer.Exit(1 if (hard_fail or (strict and not diff.candidate.passed)) else 0)
+
+    ev = evaluate_serval_trajectory(
+        cand_traj,
+        params,
+        drive_type=drive,
+        stepper=stepper,
+        bowden_length_mm=bowden_mm,
+    )
+    if report_html is not None:
+        c_sim = simulate_2d_trajectory_on_plant(
+            params, cand_traj.t_s, cand_traj.x_mm, cand_traj.y_mm, drive_type=drive, stepper=stepper
+        )
+        write_serval_diff_html(
+            ev,
+            report_html,
+            candidate_xy_mm=(c_sim.x_load_mm, c_sim.y_load_mm),
+            reference_xy_mm=cand_traj.reference_xy_mm,
+        )
+    if json_out:
+        typer.echo(json.dumps(ev.to_dict(), indent=2))
+        hard_fail = ev.mode_inverse_stress.any_missed_steps
+        raise typer.Exit(1 if (hard_fail or (strict and not ev.passed)) else 0)
+    console.print(ev.to_markdown())
+    if report_html is not None:
+        console.print(f"[dim]Wrote Serval SIL HTML/SVG report -> {report_html}[/dim]")
+    hard_fail = ev.mode_inverse_stress.any_missed_steps
+    raise typer.Exit(1 if (hard_fail or (strict and not ev.passed)) else 0)
 
 
 if __name__ == "__main__":

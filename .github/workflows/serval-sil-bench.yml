@@ -1,0 +1,89 @@
+name: Serval SIL Virtual Bench
+
+on:
+  pull_request:
+    paths:
+      - "src/printsim/sil/**"
+      - "tests/test_sil_*"
+  workflow_dispatch:
+    inputs:
+      spec_path:
+        description: "Printer YAML spec to evaluate in the smoke CLI run."
+        required: false
+        default: "examples/voron_monolith_awd.yaml"
+        type: string
+      drive_type:
+        description: "Motor drive plant model for the smoke CLI run."
+        required: false
+        default: "open_loop_stepper"
+        type: choice
+        options:
+          - open_loop_stepper
+          - foc_closed_loop
+      run_fleet:
+        description: "Run across the 4-printer regression fleet (--fleet)."
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: serval-sil-bench-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  serval-sil-bench:
+    name: Serval SIL Bench
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PrintSim
+        uses: actions/checkout@v4
+
+      - name: Set up uv (Python 3.11)
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.11"
+
+      - name: Install Python dependencies
+        run: uv sync --frozen --extra dev
+
+      - name: Run Serval SIL unit tests
+        env:
+          OPENBLAS_NUM_THREADS: "1"
+          OMP_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: >-
+          uv run pytest
+          tests/test_sil_trajectory_io.py
+          tests/test_sil_stepper_plant.py
+          tests/test_sil_serval_bench.py
+          tests/test_sil_serval_batch.py
+          tests/test_sil_serval_mcp.py
+          tests/test_sil_serval_torture.py
+          tests/test_sil_serval_api.py
+          -q --tb=short
+
+      - name: Run Serval SIL CLI smoke bench
+        env:
+          OPENBLAS_NUM_THREADS: "1"
+          OMP_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: |
+          SPEC_PATH="${{ inputs.spec_path || 'examples/voron_monolith_awd.yaml' }}"
+          DRIVE_TYPE="${{ inputs.drive_type || 'open_loop_stepper' }}"
+          FLEET_FLAG=""
+          if [ "${{ inputs.run_fleet }}" = "true" ]; then
+            FLEET_FLAG="--fleet"
+          fi
+          uv run printsim sil-serval "$SPEC_PATH" \
+            --drive "$DRIVE_TYPE" \
+            $FLEET_FLAG \
+            --report-html /tmp/serval_sil_report.html
+
+      - name: Upload Serval SIL HTML report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: serval-sil-report
+          path: /tmp/serval_sil_report.html
+          if-no-files-found: warn

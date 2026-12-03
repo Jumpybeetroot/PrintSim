@@ -904,8 +904,101 @@ TOOLS_SCHEMA = [
                     "maximum": 500,
                     "description": "Number of Monte Carlo tolerance trials when advanced=true.",
                 },
+                "wire_plant": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "If true, replay real klippy.py decoded wire packets (queue_step/PWM/FF) directly into the physical plant.",
+                },
+                "plant_mode": {
+                    "type": "string",
+                    "enum": ["foc", "open_loop_stepper"],
+                    "default": "foc",
+                    "description": "Physical plant mode for wire_plant replay ('foc' or 'open_loop_stepper').",
+                },
+                "nonlinear_belt": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "If true, also run the nonlinear per-span belt + flapping + yaw-racking SIL comparison.",
+                },
             },
             "required": [],
+        },
+    },
+    {
+        "name": "evaluate_serval_trajectory",
+        "description": (
+            "Evaluate a Serval (dderg/kalico) or planner-agnostic piecewise-cubic JSON / sampled CSV / NPZ "
+            "trajectory on PrintSim's coupled 2D open-loop stepper or closed-loop FOC plant. Runs cubic "
+            "continuity checks, shaped_corner claimed-vs-actual geometric error audit, mode_inverse "
+            "df in [-6%, +6%] + bed-corner stress sweep, and follower-axis PA audit."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "spec_path": {
+                    "type": "string",
+                    "default": "examples/voron_monolith_awd.yaml",
+                    "description": "Path to a PrintSim printer YAML spec.",
+                },
+                "trajectory_path": {
+                    "type": "string",
+                    "description": "Optional path to a .json (piecewise cubic), .csv (sampled), or .npz trajectory. Omit to run built-in G2 clothoid square.",
+                },
+                "drive_type": {
+                    "type": "string",
+                    "enum": ["open_loop_stepper", "foc_closed_loop"],
+                    "default": "open_loop_stepper",
+                    "description": "Motor drive plant model.",
+                },
+                "bowden_length_mm": {
+                    "type": "number",
+                    "default": 0.0,
+                    "description": "Bowden tube length in mm (0 = Direct Drive).",
+                },
+                "fleet": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "If true, evaluate across the standard 4-printer regression fleet.",
+                },
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "compare_serval_trajectories",
+        "description": (
+            "Run an A/B Pareto comparison between a baseline and candidate Serval/planner trajectory "
+            "on PrintSim's coupled 2D open-loop stepper or FOC plant, returning delta print time, "
+            "delta geometric corner error, delta mode_inverse mistuning error, and Pareto verdict."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "spec_path": {
+                    "type": "string",
+                    "default": "examples/voron_monolith_awd.yaml",
+                    "description": "Path to a PrintSim printer YAML spec.",
+                },
+                "baseline_path": {
+                    "type": "string",
+                    "description": "Path to baseline .json/.csv/.npz trajectory.",
+                },
+                "candidate_path": {
+                    "type": "string",
+                    "description": "Path to candidate .json/.csv/.npz trajectory.",
+                },
+                "drive_type": {
+                    "type": "string",
+                    "enum": ["open_loop_stepper", "foc_closed_loop"],
+                    "default": "open_loop_stepper",
+                    "description": "Motor drive plant model.",
+                },
+                "report_html_path": {
+                    "type": "string",
+                    "description": "Optional output path for self-contained HTML/SVG visual diff report.",
+                },
+            },
+            "required": ["baseline_path", "candidate_path"],
         },
     },
 ]
@@ -1611,6 +1704,9 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         printer_cfg_text = args.get("printer_cfg_text")
         advanced = bool(args.get("advanced", False))
         monte_carlo_trials = max(1, min(500, int(args.get("monte_carlo_trials", 30))))
+        wire_plant = bool(args.get("wire_plant", False))
+        plant_mode = str(args.get("plant_mode") or "foc")
+        nonlinear_belt = bool(args.get("nonlinear_belt", False))
 
         try:
             kalico_resolved = Path(kalico_repo_raw).expanduser().resolve()
@@ -1706,7 +1802,143 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                     "heat_soak": soak.summary_dict(),
                 }
 
+            if wire_plant:
+                from printsim.sil import (
+                    PlantParams,
+                    WirePlantConfig,
+                    generate_dual_ouroboros_batch_cfg,
+                    replay_klippy_batch_to_plant,
+                )
+
+                spec_wp = PrinterSpec.from_yaml(resolved_spec_path)
+                if frame_profile:
+                    spec_wp.frame.profile = str(frame_profile)
+                params_wp = PlantParams.from_printer_spec(spec_wp)
+                cfg_wp = (
+                    str(printer_cfg_text)
+                    if printer_cfg_text is not None and str(printer_cfg_text).strip()
+                    else generate_dual_ouroboros_batch_cfg(
+                        f_x_hz=params_wp.f_x_hz, f_y_hz=params_wp.f_y_hz
+                    )
+                )
+                wp_kwargs: dict[str, Any] = {
+                    "params": params_wp,
+                    "config": WirePlantConfig(dt_plant_s=1.0 / 10_000.0),
+                    "plant_mode": plant_mode,
+                }
+                if gcode_text is not None and str(gcode_text).strip():
+                    wp_res = replay_klippy_batch_to_plant(
+                        kalico_resolved, cfg_wp, str(gcode_text), **wp_kwargs
+                    )
+                else:
+                    wp_res = replay_klippy_batch_to_plant(kalico_resolved, cfg_wp, **wp_kwargs)
+                payload["wire_plant"] = wp_res.to_dict()
+
+            if nonlinear_belt:
+                from printsim.sil import compare_linear_vs_nonlinear_sil
+
+                spec_nb = PrinterSpec.from_yaml(resolved_spec_path)
+                if frame_profile:
+                    spec_nb.frame.profile = str(frame_profile)
+                payload["nonlinear_belt_sil"] = compare_linear_vs_nonlinear_sil(spec_nb).to_dict()
+
             return payload
+
+    if name == "evaluate_serval_trajectory":
+        spec_path_raw = str(args.get("spec_path") or "examples/voron_monolith_awd.yaml")
+        traj_path_raw = args.get("trajectory_path")
+        drive_type = str(args.get("drive_type") or "open_loop_stepper")
+        bowden_length_mm = float(args.get("bowden_length_mm", 0.0))
+        fleet = bool(args.get("fleet", False))
+
+        from printsim.sil import (
+            PlantParams,
+            StepperDriveParams,
+            build_clothoid_corner_trajectory,
+            evaluate_serval_trajectory,
+            load_trajectory,
+            run_serval_fleet_bench,
+        )
+
+        if traj_path_raw:
+            traj_p = Path(str(traj_path_raw)).expanduser()
+            if not traj_p.is_absolute() and not traj_p.is_file():
+                traj_p = PROJECT_ROOT / traj_p
+            traj = load_trajectory(traj_p)
+        else:
+            traj = build_clothoid_corner_trajectory(
+                [(140.0, 140.0), (160.0, 140.0), (160.0, 160.0), (140.0, 160.0), (140.0, 140.0)],
+                cruise_vel_mm_s=300.0,
+                accel_mm_s2=40000.0,
+                corner_dev_um=30.0,
+                name="builtin_clothoid_30um",
+            )
+
+        if fleet:
+            return run_serval_fleet_bench(traj, drive_type=drive_type)
+
+        spec_p = Path(spec_path_raw).expanduser()
+        if not spec_p.is_absolute() and not spec_p.is_file():
+            spec_p = PROJECT_ROOT / spec_p
+        spec = PrinterSpec.from_yaml(spec_p)
+        params = PlantParams.from_printer_spec(spec)
+        stepper = StepperDriveParams.from_printer_spec(spec)
+        ev = evaluate_serval_trajectory(
+            traj,
+            params,
+            drive_type=drive_type,
+            stepper=stepper,
+            bowden_length_mm=bowden_length_mm,
+        )
+        return ev.to_dict()
+
+    if name == "compare_serval_trajectories":
+        spec_path_raw = str(args.get("spec_path") or "examples/voron_monolith_awd.yaml")
+        base_raw = str(args["baseline_path"])
+        cand_raw = str(args["candidate_path"])
+        drive_type = str(args.get("drive_type") or "open_loop_stepper")
+        html_raw = args.get("report_html_path")
+
+        from printsim.sil import (
+            PlantParams,
+            StepperDriveParams,
+            compare_trajectories,
+            load_trajectory,
+            simulate_2d_trajectory_on_plant,
+            write_serval_diff_html,
+        )
+
+        def _resolve(raw: str) -> Path:
+            p = Path(raw).expanduser()
+            if not p.is_absolute() and not p.is_file():
+                p = PROJECT_ROOT / p
+            return p
+
+        spec = PrinterSpec.from_yaml(_resolve(spec_path_raw))
+        params = PlantParams.from_printer_spec(spec)
+        stepper = StepperDriveParams.from_printer_spec(spec)
+        base_traj = load_trajectory(_resolve(base_raw))
+        cand_traj = load_trajectory(_resolve(cand_raw))
+        diff = compare_trajectories(
+            base_traj, cand_traj, params, drive_type=drive_type, stepper=stepper
+        )
+        out = diff.to_dict()
+        if html_raw:
+            b_sim = simulate_2d_trajectory_on_plant(
+                params, base_traj.t_s, base_traj.x_mm, base_traj.y_mm, drive_type=drive_type, stepper=stepper
+            )
+            c_sim = simulate_2d_trajectory_on_plant(
+                params, cand_traj.t_s, cand_traj.x_mm, cand_traj.y_mm, drive_type=drive_type, stepper=stepper
+            )
+            written = write_serval_diff_html(
+                diff,
+                Path(str(html_raw)).expanduser(),
+                baseline_xy_mm=(b_sim.x_load_mm, b_sim.y_load_mm),
+                candidate_xy_mm=(c_sim.x_load_mm, c_sim.y_load_mm),
+                reference_xy_mm=cand_traj.reference_xy_mm,
+            )
+            out["report_html_path"] = str(written)
+        return out
 
     raise ValueError(f"Unknown MCP tool: {name}")
 

@@ -10,6 +10,8 @@
 
 This guide is designed so **any Klipper/Kalico developer or AI coding agent** (Antigravity, Claude Code, Cursor, Codex, Gemini CLI) can clone PrintSim and start testing motion, shaper, extruder, MPC, or MCU changes in under 2 minutes.
 
+> **Developing on Serval (`dderg/kalico`)?** See the dedicated [Serval Rust Motion Planner SIL Guide](SERVAL_SIL_DEV_GUIDE.md) (`printsim sil-serval`, piecewise-cubic JSON/CSV ingestion, open-loop stepper plant, `shaped_corner` auditor, `mode_inverse` mistuning sweep, and A/B Pareto diff reports).
+
 ---
 
 ## 1. Quickstart (2-Minute Setup)
@@ -66,7 +68,7 @@ uv run printsim serve --reload
 
 ## 2. Connecting PrintSim to AI Coding Agents (MCP Server)
 
-PrintSim ships a **26-tool stdio MCP server** (`printsim mcp`), including `run_kalico_sil`, `evaluate_printer_yaml`, `check_kalico_fine_detail`, `calibrate_adxl_csv`, `shaper_zv_readiness`, and `belt_sim`.
+PrintSim ships a **28-tool stdio MCP server** (`printsim mcp`), including `run_kalico_sil`, `evaluate_serval_trajectory`, `compare_serval_trajectories`, `evaluate_printer_yaml`, `check_kalico_fine_detail`, `calibrate_adxl_csv`, `shaper_zv_readiness`, and `belt_sim`.
 
 Add this to your agent's MCP config (**Antigravity**, **Claude Code / Desktop**, **Cursor**, **Windsurf**, or **Gemini CLI**):
 
@@ -128,7 +130,8 @@ extruder PA (`kin_extruder.c`), MPC (`control_mpc.py`), `feature_accel.py`,
 | Area You Edited in Klipper / Kalico | Exact Command / Python API | What Gets Verified |
 | :--- | :--- | :--- |
 | **Smoothers / Shapers / `chelper`** (`shaper_defs.py`, `integrate.c`, `trapq.c`, `kin_shaper.c`) | `uv run pytest tests/test_sil_chelper.py tests/test_sil.py -q` | Exact C-level smoother convolution, `df ∈ [-5%, +5%]` ringing, 2D contour error, and 2nd frame-mode torture test. |
-| **`printer.cfg`, `limited_corexy`, planner, multi-MCU** | `uv run pytest tests/test_sil_klippy_batch.py tests/test_sil_production_cfg.py -q` | Boots real `klippy.py` in batch mode, validates every config option, and decodes binary `queue_step` / PWM wire packets via `msgproto.MessageParser`. |
+| **`printer.cfg`, `limited_corexy`, planner, multi-MCU** | `uv run pytest tests/test_sil_klippy_batch.py tests/test_sil_production_cfg.py tests/test_sil_wire_to_plant.py -q` | Boots real `klippy.py` in batch mode, validates every config option, decodes binary `queue_step` / `queue_step_hp` / `queue_pwm_out` / `tmc4671_sync_queue_ff` wire packets, and replays them directly into the FOC or open-loop stepper physical plant (`printsim sil ... --wire-plant --plant-mode foc\|open_loop_stepper`). |
+| **Nonlinear Per-Span Belt & `[belt_frequency_map]` SIL** | `uv run pytest tests/test_sil_belt_bridge.py -q` | Couples SIL trajectories to `fea/belt_drive_sim.py` & `fea/gantry_racking.py` (per-span slack, flapping, yaw racking, corner-vs-center stiffness sweep; `printsim sil ... --nonlinear-belt`). |
 | **Extruder PA (`kin_extruder.c`) & `ControlMPC`** | `uv run pytest tests/test_sil_extruder_mpc.py -q` | Compiles real `kin_extruder.c` (`linear`/`tanh`/`recipr`) and steps real `ControlMPC` closed-loop against a physical hotend ODE. |
 | **TMC4671 `host_table` & `src/tmc4671_sync.c` C-ISR** | `uv run pytest tests/test_sil_tmc_wire_replay.py tests/test_sil_dual_board.py -q` | Encodes real `msgproto` packets, dispatches into compiled `tmc4671_sync.c`, tests dual-board USB jitter (`0.5–4.0 ms`) and 6-tick safe underrun ramp-down. |
 | **Safety Interlocks & First-Power-On Faults** | `uv run pytest tests/test_sil_safety_faults.py -q` | Inverted encoder, unplugged encoder, single-motor phase loss, mid-move USB unplug, and thermistor open/short under `ControlMPC`. |

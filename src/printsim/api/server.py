@@ -390,6 +390,18 @@ class SilRunRequest(BaseModel):
     monte_carlo_trials: int = Field(30, ge=1, le=500)
 
 
+class ServalSilRequest(BaseModel):
+    spec_yaml: str | None = None
+    spec_path: str = "examples/voron_monolith_awd.yaml"
+    drive_type: str = "open_loop_stepper"
+    trajectory_json: dict[str, Any] | None = None
+    trajectory_csv: str | None = None
+    baseline_json: dict[str, Any] | None = None
+    baseline_csv: str | None = None
+    bowden_length_mm: float = 0.0
+    fleet: bool = False
+
+
 def _resolve_spec(spec: PrinterSpec | None, yaml_text: str | None) -> PrinterSpec:
     if spec is not None:
         return spec
@@ -1633,6 +1645,171 @@ def create_app() -> FastAPI:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             except Exception as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @api.post("/api/sil/serval")
+    def post_sil_serval(req: ServalSilRequest) -> dict[str, Any]:
+        """Run PrintSim's planner-agnostic Serval SIL benchmark (evaluate, A/B compare, or fleet)."""
+        drive_type = str(req.drive_type).strip().lower()
+        if drive_type not in ("open_loop_stepper", "foc_closed_loop"):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Unsupported drive_type={req.drive_type!r}; "
+                    "expected 'open_loop_stepper' or 'foc_closed_loop'."
+                ),
+            )
+
+        try:
+            import numpy as np
+            from printsim.sil import (
+                PlantParams,
+                StepperDriveParams,
+                build_clothoid_corner_trajectory,
+                compare_trajectories,
+                evaluate_serval_trajectory,
+                load_cubic_polynomial_json,
+                load_sampled_trajectory_csv,
+                run_serval_fleet_bench,
+                simulate_2d_trajectory_on_plant,
+            )
+
+            def _downsample_xy(
+                x_arr: np.ndarray, y_arr: np.ndarray, max_points: int = 400
+            ) -> list[list[float]]:
+                x_np = np.asarray(x_arr, dtype=float)
+                y_np = np.asarray(y_arr, dtype=float)
+                n = min(int(x_np.size), int(y_np.size))
+                if n == 0:
+                    return []
+                if n <= max_points:
+                    idx = np.arange(n, dtype=int)
+                else:
+                    idx = np.linspace(0, n - 1, max_points, dtype=int)
+                return [[round(float(x_np[i]), 4), round(float(y_np[i]), 4)] for i in idx]
+
+            if req.trajectory_json is not None:
+                cand_traj = load_cubic_polynomial_json(req.trajectory_json)
+            elif req.trajectory_csv is not None and req.trajectory_csv.strip():
+                cand_traj = load_sampled_trajectory_csv(req.trajectory_csv)
+            else:
+                cand_traj = build_clothoid_corner_trajectory(
+                    [(140.0, 140.0), (160.0, 140.0), (160.0, 160.0), (140.0, 160.0), (140.0, 140.0)],
+                    cruise_vel_mm_s=300.0,
+                    accel_mm_s2=40000.0,
+                    corner_dev_um=30.0,
+                    name="builtin_clothoid_30um",
+                )
+
+            if req.baseline_json is not None:
+                base_traj = load_cubic_polynomial_json(req.baseline_json)
+            elif req.baseline_csv is not None and req.baseline_csv.strip():
+                base_traj = load_sampled_trajectory_csv(req.baseline_csv)
+            else:
+                base_traj = None
+
+            if req.fleet:
+                return {
+                    "mode": "fleet",
+                    "fleet": run_serval_fleet_bench(
+                        cand_traj, baseline=base_traj, drive_type=drive_type
+                    ),
+                }
+
+            if req.spec_yaml is not None and req.spec_yaml.strip():
+                try:
+                    parsed_spec = yaml.safe_load(req.spec_yaml)
+                    spec = PrinterSpec.model_validate(parsed_spec)
+                except Exception as exc:
+                    raise HTTPException(
+                        status_code=422, detail=f"Invalid spec_yaml: {exc}"
+                    ) from exc
+            else:
+                candidate = Path(req.spec_path).expanduser()
+                if not candidate.is_absolute() and not candidate.is_file():
+                    candidate = PROJECT_ROOT / candidate
+                try:
+                    if not candidate.is_file():
+                        raise HTTPException(
+                            status_code=400,
+                            detail=f"Printer spec file not found: '{req.spec_path}'",
+                        )
+                    spec = PrinterSpec.from_yaml(candidate.resolve())
+                except HTTPException:
+                    raise
+                except OSError as exc:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Printer spec file is unreadable at '{req.spec_path}': {exc}",
+                    ) from exc
+
+            params = PlantParams.from_printer_spec(spec)
+            stepper = StepperDriveParams.from_printer_spec(spec)
+
+            if cand_traj.reference_xy_mm is not None and len(cand_traj.reference_xy_mm) > 0:
+                ref_arr = np.asarray(cand_traj.reference_xy_mm, dtype=float)
+                ref_xy = _downsample_xy(ref_arr[:, 0], ref_arr[:, 1])
+            else:
+                ref_xy = _downsample_xy(cand_traj.x_mm, cand_traj.y_mm)
+
+            if base_traj is not None:
+                diff = compare_trajectories(
+                    base_traj, cand_traj, params, drive_type=drive_type, stepper=stepper
+                )
+                b_sim = simulate_2d_trajectory_on_plant(
+                    params,
+                    base_traj.t_s,
+                    base_traj.x_mm,
+                    base_traj.y_mm,
+                    drive_type=drive_type,
+                    stepper=stepper,
+                )
+                c_sim = simulate_2d_trajectory_on_plant(
+                    params,
+                    cand_traj.t_s,
+                    cand_traj.x_mm,
+                    cand_traj.y_mm,
+                    drive_type=drive_type,
+                    stepper=stepper,
+                )
+                return {
+                    "mode": "compare",
+                    "diff": diff.to_dict(),
+                    "xy_overlay": {
+                        "reference_xy_mm": ref_xy,
+                        "baseline_xy_mm": _downsample_xy(b_sim.x_load_mm, b_sim.y_load_mm),
+                        "candidate_xy_mm": _downsample_xy(c_sim.x_load_mm, c_sim.y_load_mm),
+                    },
+                }
+
+            ev = evaluate_serval_trajectory(
+                cand_traj,
+                params,
+                drive_type=drive_type,
+                stepper=stepper,
+                bowden_length_mm=float(req.bowden_length_mm),
+            )
+            c_sim = simulate_2d_trajectory_on_plant(
+                params,
+                cand_traj.t_s,
+                cand_traj.x_mm,
+                cand_traj.y_mm,
+                drive_type=drive_type,
+                stepper=stepper,
+            )
+            return {
+                "mode": "evaluate",
+                "evaluation": ev.to_dict(),
+                "xy_overlay": {
+                    "reference_xy_mm": ref_xy,
+                    "candidate_xy_mm": _downsample_xy(c_sim.x_load_mm, c_sim.y_load_mm),
+                },
+            }
+        except HTTPException:
+            raise
+        except (FileNotFoundError, PermissionError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @api.post("/api/studio/snapshot")
     def post_studio_snapshot(req: StudioSnapshotRequest) -> dict:
