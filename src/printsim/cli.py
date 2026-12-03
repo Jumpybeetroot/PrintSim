@@ -2720,10 +2720,10 @@ def sil_cmd(
     spec_file: Path = typer.Argument(
         ..., help="Path to PrintSim printer YAML spec (e.g. docs/dual_ouroboros_reference_spec.yaml)"
     ),
-    kalico: Path = typer.Option(
-        Path("/Users/jumpybeetroot/Projects/kalico"),
+    kalico: Optional[Path] = typer.Option(
+        None,
         "--kalico",
-        help="Path to local Kalico repository checkout",
+        help="Path to local Kalico/Klipper checkout (defaults to $KALICO_REPO or sibling ../kalico)",
     ),
     gcode: Optional[Path] = typer.Option(
         None, "--gcode", help="Optional real OrcaSlicer/PrusaSlicer .gcode file to replay"
@@ -2778,7 +2778,9 @@ def sil_cmd(
     ),
 ) -> None:
     """Run the Kalico Software/Firmware-in-the-Loop (SIL/FIL) virtual bench."""
-    from printsim.sil import run_virtual_bench
+    from printsim.sil import resolve_kalico_repo, run_virtual_bench
+
+    kalico = resolve_kalico_repo(kalico)
 
     report = run_virtual_bench(
         spec_path=spec_file,

@@ -877,8 +877,7 @@ TOOLS_SCHEMA = [
                 },
                 "kalico_repo": {
                     "type": "string",
-                    "default": "/Users/jumpybeetroot/Projects/kalico",
-                    "description": "Path to a local Kalico repository checkout.",
+                    "description": "Optional path to a local Kalico/Klipper checkout (defaults to $KALICO_REPO or sibling ../kalico).",
                 },
                 "frame_profile": {
                     "type": "string",
@@ -1692,13 +1691,13 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return response
 
     if name == "run_kalico_sil":
+        from printsim.sil.kalico_bridge import resolve_kalico_repo
+
         spec_yaml = args.get("spec_yaml")
         spec_path_raw = str(
             args.get("spec_path") or "docs/dual_ouroboros_reference_spec.yaml"
         )
-        kalico_repo_raw = str(
-            args.get("kalico_repo") or "/Users/jumpybeetroot/Projects/kalico"
-        )
+        kalico_repo_arg = args.get("kalico_repo")
         frame_profile = args.get("frame_profile")
         gcode_text = args.get("gcode_text")
         printer_cfg_text = args.get("printer_cfg_text")
@@ -1709,16 +1708,16 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         nonlinear_belt = bool(args.get("nonlinear_belt", False))
 
         try:
-            kalico_resolved = Path(kalico_repo_raw).expanduser().resolve()
+            kalico_resolved = resolve_kalico_repo(kalico_repo_arg)
             extras_dir = kalico_resolved / "klippy" / "extras"
             has_extras = extras_dir.is_dir()
         except OSError as exc:
             raise ValueError(
-                f"Kalico repository is unreadable at '{kalico_repo_raw}': {exc}"
+                f"Kalico repository is unreadable at '{kalico_repo_arg or '../kalico'}': {exc}"
             ) from exc
         if not has_extras:
             raise FileNotFoundError(
-                f"Kalico repository is missing or unreadable at '{kalico_repo_raw}' "
+                f"Kalico repository is missing or unreadable at '{kalico_resolved}' "
                 f"(expected readable klippy/extras directory at '{extras_dir}')."
             )
 

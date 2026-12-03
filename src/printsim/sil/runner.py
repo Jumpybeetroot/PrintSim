@@ -1001,7 +1001,7 @@ def _scenario_foci_fil_parity(
 
 def run_virtual_bench(
     spec_path: str | pathlib.Path,
-    kalico_repo: str | pathlib.Path = "/Users/jumpybeetroot/Projects/kalico",
+    kalico_repo: str | pathlib.Path | None = None,
     *,
     gcode_path: str | pathlib.Path | None = None,
     frame_profile_override: str | None = None,
@@ -1010,12 +1010,14 @@ def run_virtual_bench(
 ) -> BenchReport:
     """Run the full 13-scenario Kalico SIL/FIL virtual bench against a PrintSim YAML spec."""
     from printsim.schema.printer import PrinterSpec
+    from printsim.sil.kalico_bridge import resolve_kalico_repo
 
     spec = PrinterSpec.from_yaml(pathlib.Path(spec_path))
     if frame_profile_override:
         spec.frame.profile = frame_profile_override
     params = PlantParams.from_printer_spec(spec)
-    bundle = load_kalico_bundle(kalico_repo)
+    resolved_kalico = resolve_kalico_repo(kalico_repo)
+    bundle = load_kalico_bundle(resolved_kalico)
     gc_path = pathlib.Path(gcode_path) if gcode_path else None
     cfg_path = pathlib.Path(printer_cfg_path) if printer_cfg_path else None
 

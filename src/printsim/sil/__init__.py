@@ -44,7 +44,12 @@ from .foci_fil import (
     compare_c_vs_foci_parity,
 )
 from .heat_soak import HeatSoakConfig, HeatSoakResult, simulate_heat_soak
-from .kalico_bridge import CompiledSyncISR, KalicoBundle, load_kalico_bundle
+from .kalico_bridge import (
+    CompiledSyncISR,
+    KalicoBundle,
+    load_kalico_bundle,
+    resolve_kalico_repo,
+)
 from .kalico_chelper import CompiledIntegrateSmoother, is_kalico_chelper_available
 from .kalico_extruder_mpc import (
     CompiledKalicoExtruder,

@@ -172,7 +172,7 @@ Connect PrintSim directly to **Claude Desktop**, **Cursor**, **Antigravity / Win
 ### 3. Launch the Interactive 3D Web Studio
 
 - **Zero-install Browser Studio (GitHub Pages)**: Open **[https://jumpybeetroot.github.io/PrintSim/](https://jumpybeetroot.github.io/PrintSim/)**. Built-in presets, 3D hardware GLB meshes, and BOMs load immediately from static pre-baked bundles while PrintSim's Python engine (`numpy`, `scipy`, `pydantic`, `pyyaml`) boots in a **2-worker Pyodide WebAssembly pool** (an interactive worker for instant slider edits + a dedicated heavy worker for Belt Sim, Deep/Sign-off Verify, Pareto/AI Optimize, SIMP Topology Opt, and ADXL auto-fit with live progress and instant cancel). Hardware Craig–Bampton `.npz` superelements (including all 177 Monolith variants) fetch on demand and persist in browser Cache Storage / Service Worker + IndexedDB, STL/DXF exports run offline with zero extra wheels, and the topbar **Browser WASM** pill lets you connect to a local `printsim serve` (`http://127.0.0.1:8000`) in 1 click to unlock native speed, Gmsh Tet10, and OpenCASCADE STEP export.
-- **Local Studio (full native Gmsh Tet10, OpenCASCADE STEP & MCP Live Bridge)**:
+- **Local Studio (full native Gmsh Tet10, OpenCASCADE STEP, Kalico SIL/FIL & MCP Live Bridge)**:
 
 ```bash
 # Build frontend once (if not already built)
@@ -180,7 +180,12 @@ cd web && npm install && npm run build && cd ..
 
 # Start FastAPI backend + Web 3D Studio on http://127.0.0.1:8000 (with Python hot-reload)
 uv run printsim serve --port 8000 --reload
+
+# If using the Kalico SIL/FIL Virtual Bench with a Kalico checkout outside ../kalico:
+KALICO_REPO=/absolute/path/to/kalico uv run printsim serve --port 8000 --reload
 ```
+
+> **Note for Kalico SIL/FIL Virtual Bench users:** PrintSim auto-detects a Kalico/Klipper checkout from `KALICO_REPO` (or `PRINTSIM_KALICO_REPO`) and falls back to a sibling `../kalico` directory next to `printsim/`. Start `uv run printsim serve --port 8000 --reload` from a regular local terminal (rather than a workspace-sandboxed AI agent shell) so the backend has OS read permission to your sibling `kalico/` checkout; otherwise `/api/sil/run` will fail with `[Errno 1] Operation not permitted`. See [docs/KLIPPER_KALICO_SIL_AGENT_GUIDE.md](docs/KLIPPER_KALICO_SIL_AGENT_GUIDE.md) for full SIL setup.
 
 For frontend hot-reload development, run `uv run printsim serve --port 8000 --reload` in one terminal and `cd web && npm run dev` in another (proxies `/api` to port 8000).
 

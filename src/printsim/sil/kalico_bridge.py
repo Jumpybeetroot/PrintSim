@@ -12,10 +12,28 @@ import ctypes
 import dataclasses
 import hashlib
 import importlib.util
+import os
 import pathlib
 import subprocess
 import tempfile
 from typing import Any
+
+
+def resolve_kalico_repo(kalico_repo: str | pathlib.Path | None = None) -> pathlib.Path:
+    """Resolve the local Kalico/Klipper checkout path.
+
+    Resolution order when ``kalico_repo`` is omitted or blank:
+    1. ``KALICO_REPO`` (or ``PRINTSIM_KALICO_REPO``) environment variable
+    2. Sibling ``../kalico`` checkout next to the PrintSim repository root
+    """
+    if kalico_repo is not None and str(kalico_repo).strip():
+        return pathlib.Path(kalico_repo).expanduser().resolve()
+    for env_key in ("KALICO_REPO", "PRINTSIM_KALICO_REPO"):
+        env_val = os.environ.get(env_key, "").strip()
+        if env_val:
+            return pathlib.Path(env_val).expanduser().resolve()
+    printsim_root = pathlib.Path(__file__).resolve().parents[3]
+    return (printsim_root.parent / "kalico").resolve()
 
 
 def _load_py_module(module_name: str, path: pathlib.Path) -> Any:

@@ -382,7 +382,7 @@ class StudioSnapshotRequest(BaseModel):
 class SilRunRequest(BaseModel):
     spec_yaml: str | None = None
     spec_path: str = "docs/dual_ouroboros_reference_spec.yaml"
-    kalico_repo: str = "/Users/jumpybeetroot/Projects/kalico"
+    kalico_repo: str | None = None
     frame_profile: str | None = None
     gcode_text: str | None = None
     printer_cfg_text: str | None = None
@@ -1526,22 +1526,42 @@ def create_app() -> FastAPI:
     @api.post("/api/sil/run")
     def post_sil_run(req: SilRunRequest) -> dict[str, Any]:
         """Run PrintSim's Kalico SIL/FIL virtual bench (and optional advanced suites)."""
+        import errno as _errno
+
+        from printsim.sil.kalico_bridge import resolve_kalico_repo
+
+        def _permission_detail(path_obj: Path, exc: OSError) -> str:
+            return (
+                f"Permission denied reading Kalico checkout at '{path_obj}': {exc}. "
+                "If PrintSim was launched from a workspace-sandboxed terminal or AI agent, "
+                "start the server in a regular local terminal "
+                "(`KALICO_REPO=/path/to/kalico uv run printsim serve --port 8000 --reload`) "
+                "or grant read access to your Kalico directory."
+            )
+
         try:
-            kalico_resolved = Path(req.kalico_repo).expanduser().resolve()
+            kalico_resolved = resolve_kalico_repo(req.kalico_repo)
             extras_dir = kalico_resolved / "klippy" / "extras"
             has_extras = extras_dir.is_dir()
         except OSError as exc:
+            if isinstance(exc, PermissionError) or exc.errno in (_errno.EPERM, _errno.EACCES):
+                raise HTTPException(
+                    status_code=400,
+                    detail=_permission_detail(Path(req.kalico_repo or "../kalico"), exc),
+                ) from exc
             raise HTTPException(
                 status_code=400,
-                detail=f"Kalico repository is unreadable at '{req.kalico_repo}': {exc}",
+                detail=f"Kalico repository is unreadable at '{req.kalico_repo or '../kalico'}': {exc}",
             ) from exc
 
         if not has_extras:
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    f"Kalico repository is missing or unreadable at '{req.kalico_repo}' "
-                    f"(expected readable klippy/extras directory at '{extras_dir}')."
+                    f"Kalico repository is missing or unreadable at '{kalico_resolved}' "
+                    f"(expected readable klippy/extras directory at '{extras_dir}'). "
+                    "Clone Kalico alongside PrintSim (`../kalico`), set `KALICO_REPO=/path/to/kalico`, "
+                    "or enter the checkout path in the SIL Bench panel."
                 ),
             )
 
@@ -1642,6 +1662,10 @@ def create_app() -> FastAPI:
             except HTTPException:
                 raise
             except (FileNotFoundError, PermissionError, OSError) as exc:
+                if isinstance(exc, PermissionError) or exc.errno in (_errno.EPERM, _errno.EACCES):
+                    raise HTTPException(
+                        status_code=400, detail=_permission_detail(kalico_resolved, exc)
+                    ) from exc
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             except Exception as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc

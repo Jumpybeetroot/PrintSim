@@ -19,9 +19,10 @@ interface Props {
   onOpenRunLocal?: () => void;
 }
 
-const LOCAL_SIL_CLI_CMD = `uv run printsim serve --port 8000
+const LOCAL_SIL_CLI_CMD = `# Start local Studio server (auto-detects ../kalico, or set KALICO_REPO):
+KALICO_REPO=/path/to/kalico uv run printsim serve --port 8000 --reload
 # Or run headless from the CLI:
-uv run printsim sil-bench examples/corexy_voron_style.yaml --kalico-repo /path/to/kalico`;
+uv run printsim sil examples/corexy_voron_style.yaml --kalico /path/to/kalico`;
 
 const FRAME_PROFILE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
   { value: "", label: "Current printer spec" },

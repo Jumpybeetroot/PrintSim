@@ -346,3 +346,41 @@ def test_sil_bench_workflow_yaml_contract() -> None:
     inputs = on_block["workflow_dispatch"]["inputs"]
     assert "kalico_ref" in inputs
     assert inputs["kalico_ref"].get("required") is False
+
+
+def test_resolve_kalico_repo_priority(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from printsim.sil.kalico_bridge import resolve_kalico_repo
+
+    explicit = tmp_path / "explicit_kalico"
+    env_dir = tmp_path / "env_kalico"
+    monkeypatch.setenv("KALICO_REPO", str(env_dir))
+    monkeypatch.delenv("PRINTSIM_KALICO_REPO", raising=False)
+
+    assert resolve_kalico_repo(explicit) == explicit.resolve()
+    assert resolve_kalico_repo(None) == env_dir.resolve()
+    assert resolve_kalico_repo("   ") == env_dir.resolve()
+
+    monkeypatch.delenv("KALICO_REPO", raising=False)
+    assert resolve_kalico_repo(None) == (REPO_ROOT.parent / "kalico").resolve()
+
+
+def test_api_sil_run_permission_error_returns_actionable_400(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import printsim.sil as sil_pkg
+
+    fake_kalico = _make_fake_kalico_repo(tmp_path)
+
+    def _raise_eperm(*args: Any, **kwargs: Any) -> Any:
+        raise PermissionError(1, "Operation not permitted", str(fake_kalico / "klippy/extras/tmc4671_ff_table.py"))
+
+    monkeypatch.setattr(sil_pkg, "run_virtual_bench", _raise_eperm)
+    client = TestClient(create_app())
+    resp = client.post("/api/sil/run", json={"kalico_repo": str(fake_kalico)})
+    assert resp.status_code == 400
+    detail = resp.json()["detail"]
+    assert "Permission denied" in detail
+    assert "KALICO_REPO" in detail
+    assert "printsim serve" in detail

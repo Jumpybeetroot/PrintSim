@@ -398,7 +398,7 @@ def _estimate_rls_creep_recovery(
 
 def run_hardware_whatif_matrix(
     spec_path: str | pathlib.Path,
-    kalico_repo: str | pathlib.Path | None = "/Users/jumpybeetroot/Projects/kalico",
+    kalico_repo: str | pathlib.Path | None = None,
     *,
     cases: Sequence[HardwareRealityCase] = DEFAULT_HARDWARE_REALITIES,
     frame_profile_override: str | None = "extrusion_3030",
@@ -406,20 +406,21 @@ def run_hardware_whatif_matrix(
 ) -> HardwareWhatIfReport:
     """Run the 3-reality Phase 0A/0B synthetic ground-truth & what-if decision study."""
     from printsim.schema.printer import PrinterSpec
+    from printsim.sil.kalico_bridge import resolve_kalico_repo
 
     spec = PrinterSpec.from_yaml(pathlib.Path(spec_path))
     if frame_profile_override:
         spec.frame.profile = frame_profile_override
     base_params = PlantParams.from_printer_spec(spec)
 
+    resolved_kalico = resolve_kalico_repo(kalico_repo)
     bundle: KalicoBundle | None = None
-    if kalico_repo is not None:
-        try:
-            bundle = load_kalico_bundle(kalico_repo)
-        except (OSError, FileNotFoundError):
-            bundle = None
+    try:
+        bundle = load_kalico_bundle(resolved_kalico)
+    except (OSError, FileNotFoundError):
+        bundle = None
 
-    batch_ok_avail = kalico_repo is not None and is_klippy_batch_available(kalico_repo)
+    batch_ok_avail = is_klippy_batch_available(resolved_kalico)
 
     outcomes: list[HardwareRealityOutcome] = []
     for idx, case in enumerate(cases):

@@ -60,9 +60,18 @@ uv run printsim sil docs/dual_ouroboros_reference_spec.yaml \
 To use the interactive **Web Studio SIL Virtual Bench** UI:
 
 ```bash
-uv run printsim serve --reload
-# Open http://localhost:8000 and select the "SIL Bench" tab in the results panel
+# Run from a regular local terminal (so the server can read ../kalico or $KALICO_REPO):
+uv run printsim serve --port 8000 --reload
+
+# Or point to a Kalico/Klipper checkout anywhere on disk:
+KALICO_REPO=/absolute/path/to/kalico uv run printsim serve --port 8000 --reload
+# Open http://127.0.0.1:8000 and select the "SIL" tab in the results panel
 ```
+
+PrintSim resolves the Kalico/Klipper checkout automatically in this order:
+1. Explicit `--kalico` flag / `kalico_repo` field in the SIL Bench UI or MCP tool call
+2. `KALICO_REPO` (or `PRINTSIM_KALICO_REPO`) environment variable
+3. Sibling `../kalico` directory next to your `printsim/` repository root
 
 ---
 
@@ -156,5 +165,5 @@ Two ready-to-run workflows live in `.github/workflows/`:
 ## 6. Troubleshooting & Platform Notes
 
 - **macOS (`klippy/chelper/c_helper.so`):** Upstream Klipper/Kalico's `chelper/__init__.py` passes Linux/GCC-only flags (`-fwhole-program`) and includes `<sys/prctl.h>`. PrintSim's [`klippy_batch.py`](../src/printsim/sil/klippy_batch.py) automatically pre-compiles `c_helper.so` on macOS using Apple Clang + a clean temporary `<sys/prctl.h>` shim — zero edits to your Klipper/Kalico repo required.
-- **Sandboxed AI Agents (`PermissionError` reading `../kalico`):** Some agent sandboxes restrict terminal access to the active workspace directory. If an agent running inside `printsim/` gets `PermissionError` reading `../kalico`, either grant read access to your Klipper/Kalico checkout or run the SIL command outside the sandbox. All PrintSim SIL tests catch `OSError` cleanly and skip Kalico-coupled tests gracefully when a sibling checkout isn't readable.
+- **Sandboxed AI Agents & Local Server (`[Errno 1] Operation not permitted` reading `../kalico`):** Many AI coding agent sandboxes restrict child processes to the active `printsim/` workspace directory. If `uv run printsim serve --reload` is launched inside such a sandbox, the Studio UI will load normally at `http://127.0.0.1:8000` for all PrintSim-only features, but clicking **Run SIL Bench** will fail with `[Errno 1] Operation not permitted` when the backend tries to import `klippy/extras/tmc4671_ff_table.py` from `../kalico`. To run the Kalico SIL Virtual Bench locally, either start `uv run printsim serve --port 8000 --reload` directly in your own local terminal (outside the agent sandbox) or add your `kalico/` checkout to the sandbox's allowed read directories. All PrintSim SIL tests catch `OSError` cleanly and skip Kalico-coupled tests gracefully when a sibling checkout isn't readable.
 - **Upstream Klipper vs. Kalico:** Full `klippy.py` batch replay (`klippy_batch.py`), `kin_extruder.c` linear PA, and PrintSim's 2D multiphysics plant work with **both** upstream Klipper and Kalico; Kalico-specific scenarios (`smooth_convex_kv`, `recipr` PA, `ControlMPC`, `[feature_accel]`, `[cpap_lookahead]`, `tmc4671_sync.c`) require a Kalico checkout containing those modules.
