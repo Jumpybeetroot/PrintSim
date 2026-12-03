@@ -57,6 +57,15 @@ from .nonlinear_belt import (
 )
 from .plant import FaultConfig, PlantParams, SimResult, simulate_2d_coupled_plant
 from .runner import BenchReport, ScenarioResult, run_virtual_bench
+from .synthetic_hw import (
+    DEFAULT_HARDWARE_REALITIES,
+    HardwareRealityCase,
+    HardwareRealityOutcome,
+    HardwareWhatIfReport,
+    run_hardware_whatif_matrix,
+    synthesize_5pt_belt_map,
+    synthesize_klipper_adxl_csv,
+)
 from .tmc_wire_replay import (
     WireReplaySuiteReport,
     is_tmc_wire_replay_available,

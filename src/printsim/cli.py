@@ -2756,6 +2756,11 @@ def sil_cmd(
     monte_carlo_trials: int = typer.Option(
         60, "--monte-carlo", help="Number of Monte Carlo tolerance trials when --advanced is set"
     ),
+    whatif: bool = typer.Option(
+        False,
+        "--whatif",
+        help="Run the 3-case synthetic Phase 0A/0B hardware reality matrix (Best / Nominal / Worst-Case)",
+    ),
 ) -> None:
     """Run the Kalico Software/Firmware-in-the-Loop (SIL/FIL) virtual bench."""
     from printsim.sil import run_virtual_bench
@@ -2873,6 +2878,30 @@ def sil_cmd(
                 f"belt f_y={soak.final_f_y_drift_pct:+.2f}%, soak={soak.recommended_soak_min:.1f} min",
             )
             console.print(adv_table)
+
+    if whatif:
+        from printsim.sil import run_hardware_whatif_matrix
+
+        wi = run_hardware_whatif_matrix(
+            spec_file,
+            kalico_repo=kalico,
+            frame_profile_override=frame_profile,
+        )
+        wi_table = Table(title="Simulated Phase 0A/0B Hardware Reality Matrix (Best / Nominal / Worst)")
+        wi_table.add_column("Hardware Reality", style="cyan")
+        wi_table.add_column("ADXL Y / Frame")
+        wi_table.add_column("60k / 80k / 100k Err")
+        wi_table.add_column("Safe Y")
+        wi_table.add_column("Verdict")
+        for o in wi.outcomes:
+            wi_table.add_row(
+                o.case_id,
+                f"{o.adxl_peak_y_hz:.1f} / {o.frame_mode_hz:.1f} Hz",
+                f"{o.outer_wall_err_60k_um:.1f} / {o.outer_wall_err_80k_um:.1f} / {o.outer_wall_err_100k_um:.1f} µm",
+                f"{o.max_safe_y_accel_mm_s2 / 1000:.0f}k",
+                o.recommendation,
+            )
+        console.print(wi_table)
 
     if not report.passed:
         raise typer.Exit(1)
