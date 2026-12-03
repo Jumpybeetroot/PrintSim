@@ -635,6 +635,98 @@ enabled: True
 
 ---
 
+# Part 4 — Phases 2B / 3A / 4A / 4B / 4D / 5A / 5B: Ready-to-Paste Kalico Config & OrcaSlicer Pack
+
+All modules below are already implemented and tested in `/Users/jumpybeetroot/Projects/kalico` (`feat/awd-equalizer-and-flatness`). Enable them **one layer at a time** — every block reverts cleanly in 1 line.
+
+## 4.1 Phase 2B — Convex High-Damping Asymmetric Smoother (`shaper_defs.py` + `convex_smoother.py`)
+1. **Drop-in runtime presets (zero SciPy required at runtime):**
+   - **Pre-`host_table` (host-only, `0.90 T` NN, unlocks `~60k Y` at `160–180 Hz` FOC):**
+     ```ini
+     [input_shaper]
+     shaper_type_y: smooth_convex
+     shaper_freq_y: 114.6
+     damping_ratio_y: 0.18
+     ```
+   - **With `host_table` + `belt_inverse_mode: kelvin_voigt` (`0.55 T` NN or `0.65 T` signed, unlocks `~80k Y`):**
+     ```ini
+     [input_shaper]
+     shaper_type_y: smooth_convex_kv          # or: smooth_convex_kv_signed
+     shaper_freq_y: 114.6
+     damping_ratio_y: 0.18
+     ```
+2. **Offline custom ADXL/FRF fit (optional):**
+   ```bash
+   python3 klippy/extras/convex_smoother.py \
+     --mode kv_nn --freq 114.6 --damping 0.18 \
+     --frf-csv /tmp/resonances_y_p2a_160hz_y.csv
+   ```
+   *(Prints a ready-to-paste `shaper_type_y: smoother` + `smooth_time_y` + `coeffs_y` block; no hard `216 Hz` notch by default.)*
+
+## 4.2 Phases 3A + 4A + 4B — `host_table` Feedforward Toggles (`[tmc4671_sync]`)
+Add these 3 independent 1-line toggles to your `[tmc4671_sync ...]` sections once Phase 3B `host_table` is live:
+```ini
+[tmc4671_sync belt_a]              # Repeat for belt_b
+ff_source: host_table
+belt_inverse_mode: kelvin_voigt    # Phase 3A: kelvin_voigt | ground_damped | off
+awd_span_weighting: True           # Phase 4A: True | False (auto-infers bed bounds from kin.rails)
+rail_friction_ff_n: 2.0            # Phase 4B: 0.0 to disable (start at 0.0 until Phase 5A measures real drag)
+rail_friction_v0_mm_s: 5.0
+```
+
+## 4.3 Phase 4D — Feature-Aware Dynamic Accel (`[feature_accel]` + OrcaSlicer)
+Keeps outer walls at `30–40k Y` (eliminating `500 mm` Bowden PA saturation from §6.2) while letting infill and travels run at `80k Y / 140k X`:
+```ini
+[feature_accel]
+enabled: True
+enable_shaper_switching: False     # Set True only after testing travel ZV cleanly
+outer_wall_max_x_accel: 90000
+outer_wall_max_y_accel: 35000      # Bowden PA sweet spot
+inner_wall_max_x_accel: 110000
+inner_wall_max_y_accel: 50000
+top_surface_max_x_accel: 90000
+top_surface_max_y_accel: 35000
+sparse_infill_max_x_accel: 140000
+sparse_infill_max_y_accel: 80000
+solid_infill_max_x_accel: 120000
+solid_infill_max_y_accel: 65000
+travel_max_x_accel: 140000
+travel_max_y_accel: 80000
+# Optional (only when enable_shaper_switching: True):
+# travel_shaper_type_y: zv
+```
+**OrcaSlicer → Printer Settings → Machine G-code → `Change extrusion role G-code`:**
+```gcode
+SET_PRINT_FEATURE FEATURE="[extrusion_role]"
+```
+
+## 4.4 Phases 5A + 5B — Read-Only Shadow Telemetry & Crash Guard (Zero Closed-Loop Risk)
+Enable on Day 1 of bench bring-up — strictly read-only (`action: log`), zero write/pause authority:
+```ini
+[tmc4671_iq_logger]
+enabled: True
+max_samples: 60000
+rotation_distance: 40.0
+
+[tmc4671_crash_guard]
+enabled: True
+action: log                        # Shadow mode first! Promote to 'pause' only after multi-print soak logs
+threshold_ma: 1200.0
+duration_ms: 25.0
+homing_grace_s: 0.15
+```
+**First-Print Diagnostic Workflow:**
+```gcode
+IQ_LOGGER_START
+; ... run 20 mm test cube or speed benchy ...
+IQ_LOGGER_STOP FILE=/tmp/iq_run1.csv
+IQ_LOGGER_ANALYZE
+CRASH_GUARD_STATUS
+```
+*(Or offline: `python3 klippy/extras/tmc4671_iq_logger.py /tmp/iq_run1.csv` — reports real `recommended_rail_friction_ff_n`, `(x, y)` rail drag hotspots, Phase 4C `50×/rev` cogging `GO/NO_GO`, and AWD differential `Iq` imbalance.)*
+
+---
+
 ## Quick Rollback Reference
 
 | Module | Instant 1-Line Revert |
@@ -645,3 +737,10 @@ enabled: True
 | **Phase 1B-2 Nonlinear PA** | `pressure_advance_model: linear` |
 | **Phase 1C `[cpap_lookahead]`** | Comment out `[cpap_lookahead]` (or `SET_CPAP_LOOKAHEAD ENABLE=0`) |
 | **Phase 2A `160 Hz` FOC PID** | Restore golden `foc_pid_velocity_p/i` & `foc_pid_position_p/i` |
+| **Phase 2B `smooth_convex*`** | `shaper_type_y: smooth_mzv` |
+| **Phase 3A `belt_inverse_mode`** | `belt_inverse_mode: ground_damped` (or `off`) |
+| **Phase 4A `awd_span_weighting`** | `awd_span_weighting: False` |
+| **Phase 4B `rail_friction_ff_n`** | `rail_friction_ff_n: 0.0` |
+| **Phase 4D `[feature_accel]`** | Comment out `[feature_accel]` (or `FEATURE_ACCEL_DISABLE`) |
+| **Phase 5A `[tmc4671_iq_logger]`** | Comment out `[tmc4671_iq_logger]` |
+| **Phase 5B `[tmc4671_crash_guard]`** | Comment out `[tmc4671_crash_guard]` (or `CRASH_GUARD_DISABLE`) |
