@@ -453,8 +453,9 @@ def _scenario_iq_logger_fault_recovery(bundle: KalicoBundle, params: PlantParams
         ),
     )
 
-    # Downsample 25 kHz plant to 1 kHz telemetry samples for real tmc4671_iq_logger
-    stride = 25
+    # Downsample 25 kHz plant to ~1.316 kHz (stride=19, coprime to 250 Hz 50x/rev cogging
+    # at 200 mm/s so cogging never aliases into the DC friction estimate)
+    stride = 19
     samples = []
     for i in range(0, len(t_all), stride):
         ti = float(t_all[i])

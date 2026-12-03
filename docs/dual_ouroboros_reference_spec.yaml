@@ -1,16 +1,15 @@
 name: Siboor Voron Trident June CNC AWD (300)
-description: Reference spec for docs/DUAL_OUROBOROS_BELT_COUNTER_ROADMAP.md (exported from Studio
-  2026-12-02). Siboor Voron Trident June 300 frame with Monolith LDO CNC AWD gantry, CF X-beam,
-  9mm fiberglass GT2 at 65 N, 4x Isik's Tech Ouroboros encoder steppers on 48 V TMC4671 FOC,
-  130 g Microwaved Bowden toolhead + Tricorn Long. Settings are as exported except
-  belt_freq_bed_spread_pct, set to the new 5.0 default (exported as 12.3, the old default; the
-  workspace bed spread source does not use it while the workspace map is computed).
+description: Reference spec for docs/DUAL_OUROBOROS_BELT_COUNTER_ROADMAP.md (updated
+  2026-12-03). Reinforced 3030 Voron Trident 300 frame with Monolith LDO CNC AWD gantry,
+  CF X-beam, genuine 10mm EPDM Gates GT2 at 80 N, 4x Isik's Tech Ouroboros encoder steppers
+  on 48 V TMC4671 FOC, 130 g Microwaved Bowden toolhead + Tricorn Long + Microwaved BFE
+  dual-NEMA17 Bowden extruder.
 architecture: corexy
 frame:
   width_mm: 460.0
   depth_mm: 460.0
   height_mm: 500.0
-  profile: extrusion_2020
+  profile: extrusion_3030
   upright_profile: null
   material: aluminum_6063_t5
   bracing: none
@@ -90,11 +89,11 @@ gantry:
   dual_x_rails: false
   carriage_mass_g: 214.0
   belt:
-    type: gt2_9mm
+    type: gt2_10mm
     core: fiberglass
     pulley_teeth: 20
     pitch_mm: 2.0
-    pretension_n: 65.0
+    pretension_n: 80.0
     pretension_set_temp_c: null
     tension_mismatch_pct: 0.0
     wrap_angle_deg: 180.0
