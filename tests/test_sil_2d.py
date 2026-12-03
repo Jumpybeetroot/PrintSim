@@ -1,0 +1,118 @@
+"""Tests for coupled 2D X+Y CoreXY G-code SIL simulation and HTML/SVG report."""
+
+from __future__ import annotations
+
+import math
+import pathlib
+import shutil
+
+import pytest
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
+SPEC_PATH = REPO_ROOT / "docs" / "dual_ouroboros_reference_spec.yaml"
+KALICO_REPO = REPO_ROOT.parent / "kalico"
+
+_REQUIRES_KALICO = pytest.mark.skipif(
+    not (KALICO_REPO / "klippy" / "extras" / "feature_accel.py").is_file(),
+    reason="Requires local sibling Kalico repo checkout",
+)
+_REQUIRES_KALICO_AND_GCC = pytest.mark.skipif(
+    not (KALICO_REPO / "src" / "tmc4671_sync.c").is_file() or shutil.which("gcc") is None,
+    reason="Requires local sibling Kalico repo and gcc for C-ISR compilation",
+)
+
+
+@_REQUIRES_KALICO
+def test_sil_2d_gcode_tracking_and_electrical_limits():
+    """Coupled 2D X+Y CoreXY G-code sim tracks accurately within electrical limits."""
+    from printsim.schema.printer import PrinterSpec
+    from printsim.sil.gcode_2d import simulate_gcode_2d
+    from printsim.sil.kalico_bridge import load_kalico_bundle
+    from printsim.sil.plant import PlantParams
+
+    spec = PrinterSpec.from_yaml(SPEC_PATH)
+    spec.frame.profile = "extrusion_3030"
+    params = PlantParams.from_printer_spec(spec)
+    bundle = load_kalico_bundle(KALICO_REPO)
+
+    sim = simulate_gcode_2d(bundle, params)
+
+    assert len(sim.moves) >= 12
+    assert math.isfinite(sim.max_contour_err_um)
+    assert math.isfinite(sim.outer_wall_max_err_um)
+    assert math.isfinite(sim.rms_contour_err_um)
+    assert math.isfinite(sim.bowden_pa_corner_err_um) and sim.bowden_pa_corner_err_um >= 0.0
+    assert sim.outer_wall_max_err_um < 40.0, (
+        f"Outer-wall max contour error {sim.outer_wall_max_err_um:.2f} um exceeded 40.0 um"
+    )
+    assert sim.peak_iq_a < params.i_peak_max_a, (
+        f"Peak Iq {sim.peak_iq_a:.2f} A exceeded i_peak_max_a {params.i_peak_max_a:.2f} A"
+    )
+    assert sim.peak_vq_v < params.v_bus_usable_v, (
+        f"Peak Vq {sim.peak_vq_v:.1f} V exceeded v_bus_usable_v {params.v_bus_usable_v:.1f} V"
+    )
+
+    for expected_feat in ("outer_wall", "inner_wall", "sparse_infill", "bridge", "travel"):
+        assert expected_feat in sim.feature_stats, f"Missing feature {expected_feat}"
+        assert sim.feature_stats[expected_feat].move_count >= 1
+    assert sim.m106_events >= 2
+
+
+@_REQUIRES_KALICO
+def test_sil_2d_smooth_mzv_on_x_and_custom_gcode():
+    """Supports smooth_mzv on X and parsing PrusaSlicer/SuperSlicer TYPE aliases."""
+    from printsim.sil.gcode_2d import simulate_gcode_2d
+    from printsim.sil.kalico_bridge import load_kalico_bundle
+    from printsim.sil.plant import PlantParams
+
+    params = PlantParams(name="TestCoreXY")
+    bundle = load_kalico_bundle(KALICO_REPO)
+    prusa_gcode = """\
+G90
+M83
+G0 X100 Y100 F30000
+;TYPE:External perimeter
+G1 X120 Y100 E0.8 F12000
+G1 X120 Y120 E0.8 F12000
+;TYPE:Internal infill
+G1 X100 Y120 E0.8 F24000
+;TYPE:Bridge infill
+M106 S255
+G1 X100 Y100 E0.8 F12000
+M107
+"""
+    sim = simulate_gcode_2d(bundle, params, gcode_text=prusa_gcode, smoother_x="smooth_mzv")
+    assert "outer_wall" in sim.feature_stats
+    assert "sparse_infill" in sim.feature_stats
+    assert "bridge" in sim.feature_stats
+    assert sim.m106_events == 2
+    assert sim.outer_wall_max_err_um < 40.0
+    assert sim.peak_iq_a < params.i_peak_max_a
+    assert sim.peak_vq_v < params.v_bus_usable_v
+
+
+@_REQUIRES_KALICO_AND_GCC
+def test_sil_html_report_generation(tmp_path: pathlib.Path):
+    """Virtual bench writes a valid self-contained HTML report with SVG plots and scorecard."""
+    from printsim.sil import run_virtual_bench
+
+    html_path = tmp_path / "sil_report.html"
+    report = run_virtual_bench(
+        spec_path=SPEC_PATH,
+        kalico_repo=KALICO_REPO,
+        frame_profile_override="extrusion_3030",
+        report_html_path=html_path,
+    )
+    assert report.passed, [f"{s.name}: {s.summary}" for s in report.scenarios if not s.passed]
+    assert html_path.is_file()
+
+    content = html_path.read_text(encoding="utf-8")
+    assert "<!DOCTYPE html>" in content
+    assert content.count("<svg") >= 3
+    # Zero external CDN dependencies (only the standard inline SVG XML namespace URI is allowed)
+    stripped = content.replace('xmlns="http://www.w3.org/2000/svg"', "")
+    assert "http://" not in stripped and "https://" not in stripped
+    assert "<script" not in content
+    for s in report.scenarios:
+        assert s.name in content
+    assert "PASS" in content

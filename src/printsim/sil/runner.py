@@ -11,11 +11,11 @@ import dataclasses
 import json
 import math
 import pathlib
-import re
 from typing import Any
 
 import numpy as np
 
+from .gcode_2d import Sim2DResult, simulate_gcode_2d, write_sil_html_report
 from .kalico_bridge import CompiledSyncISR, KalicoBundle, load_kalico_bundle
 from .plant import FaultConfig, PlantParams, simulate_2d_coupled_plant
 
@@ -145,6 +145,7 @@ def _generate_kalico_ff_table(
     motor_end: str = "rear",
     sync_rate_hz: int = 2000,
     ma_per_lsb: float = 1.0,
+    cogging_lut: Any = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, list[tuple[float, int, int]]]:
     ff_mod = bundle.tmc4671_ff_table
     dt_table = 1.0 / float(sync_rate_hz)
@@ -219,6 +220,7 @@ def _generate_kalico_ff_table(
         rail_friction_ff_n=rail_friction_ff_n,
         rail_friction_ma_per_n=fric_g,
         rail_friction_v0_mm_s=params.rail_friction_v0_m_s * 1000.0,
+        cogging_lut=cogging_lut,
     )
     p0_a = x_mid + y_offset_mm + float(x_planned[0])
     p0_b = x_mid - (y_offset_mm + float(x_planned[0]))
@@ -641,70 +643,154 @@ def _scenario_crash_guard_strike(bundle: KalicoBundle, params: PlantParams) -> S
     )
 
 
-_DEFAULT_ORCA_GCODE = """\
-;TYPE:Outer wall
-SET_PRINT_FEATURE FEATURE="Outer wall"
-G1 X120 Y120 E1.0 F18000
-G1 X160 Y120 E2.0 F18000
-;TYPE:Inner wall
-SET_PRINT_FEATURE FEATURE="Inner wall"
-G1 X160 Y160 E3.0 F24000
-;TYPE:Sparse infill
-SET_PRINT_FEATURE FEATURE="Sparse infill"
-G1 X120 Y160 E4.0 F30000
-;TYPE:Bridge
-SET_PRINT_FEATURE FEATURE="Bridge"
-M106 S255
-G1 X120 Y120 E5.0 F18000
-M106 S51
-;TYPE:Travel
-SET_PRINT_FEATURE FEATURE="Travel"
-G0 X200 Y200 F48000
-"""
-
-
 def _scenario_gcode_feature_and_cpap(
-    bundle: KalicoBundle, gcode_path: pathlib.Path | None = None
-) -> ScenarioResult:
-    """Scenario 6: Phases 1C + 4D real G-code feature tag & CPAP M106 replay."""
-    fa = bundle.feature_accel
-    text = gcode_path.read_text(encoding="utf-8", errors="ignore") if gcode_path else _DEFAULT_ORCA_GCODE
-
-    feature_counts: dict[str, int] = {}
-    m106_events = 0
-    current_feature = "default"
-    re_set_feat = re.compile(r'SET_PRINT_FEATURE\s+FEATURE=["\']?([^"\';\r\n]+)', re.IGNORECASE)
-    re_type = re.compile(r";\s*TYPE\s*:\s*(.+)", re.IGNORECASE)
-
-    for raw_line in text.splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        m_sf = re_set_feat.search(line)
-        m_tp = re_type.match(line)
-        if m_sf:
-            current_feature = fa.normalize_feature_name(m_sf.group(1))
-        elif m_tp:
-            current_feature = fa.normalize_feature_name(m_tp.group(1))
-        elif line.upper().startswith(("G0 ", "G1 ")):
-            feature_counts[current_feature] = feature_counts.get(current_feature, 0) + 1
-        elif line.upper().startswith(("M106", "M107")):
-            m106_events += 1
-
-    # Verify canonical mapping works and outer_wall + infill/travel are distinguished
-    distinct = sorted(feature_counts.keys())
-    passed = len(distinct) >= 2 and sum(feature_counts.values()) >= 4
-    return ScenarioResult(
-        name="6. Real feature_accel + CPAP G-Code Replay",
+    bundle: KalicoBundle,
+    params: PlantParams,
+    gcode_path: pathlib.Path | None = None,
+) -> tuple[ScenarioResult, Sim2DResult]:
+    """Scenario 6: Phases 1C + 4D coupled 2D X+Y CoreXY G-code & CPAP replay."""
+    gcode_text = (
+        gcode_path.read_text(encoding="utf-8", errors="ignore")
+        if gcode_path is not None
+        else None
+    )
+    source = str(gcode_path) if gcode_path is not None else "builtin_2d_test_shape"
+    sim_2d = simulate_gcode_2d(
+        bundle,
+        params,
+        gcode_text=gcode_text,
+        source=source,
+    )
+    distinct = sorted(sim_2d.feature_stats.keys())
+    finite = (
+        math.isfinite(sim_2d.max_contour_err_um)
+        and math.isfinite(sim_2d.outer_wall_max_err_um)
+        and math.isfinite(sim_2d.peak_iq_a)
+        and math.isfinite(sim_2d.peak_vq_v)
+    )
+    passed = (
+        finite
+        and len(distinct) >= 2
+        and len(sim_2d.moves) >= 4
+        and sim_2d.outer_wall_max_err_um < 40.0
+        and sim_2d.peak_iq_a < params.i_peak_max_a
+        and sim_2d.peak_vq_v < params.v_bus_usable_v
+    )
+    res = ScenarioResult(
+        name="6. Coupled 2D CoreXY G-Code + feature_accel + CPAP Replay",
         passed=passed,
         summary=(
-            f"source={'file' if gcode_path else 'builtin_orca'}, "
-            f"features={distinct}, moves={sum(feature_counts.values())}, M106/M107={m106_events}"
+            f"outer_wall_err={sim_2d.outer_wall_max_err_um:.2f} um (<40), "
+            f"max_err={sim_2d.max_contour_err_um:.2f} um, "
+            f"PA_corner={sim_2d.bowden_pa_corner_err_um:.1f} um, "
+            f"Iq={sim_2d.peak_iq_a:.2f} A, Vq={sim_2d.peak_vq_v:.1f} V, "
+            f"features={len(distinct)}, M106={sim_2d.m106_events}"
+        ),
+        metrics=sim_2d.summary_metrics(),
+    )
+    return res, sim_2d
+
+
+def _scenario_cogging_lut_cancellation(bundle: KalicoBundle, params: PlantParams) -> ScenarioResult:
+    """Scenario 7: Phase 4C real `CoggingHarmonicLUT` cancelling planted 50x/rev cogging."""
+    ff_mod = bundle.tmc4671_ff_table
+    # 80 mm @ 80 mm/s cruise -> 50x/rev = 100 Hz (well inside 180 Hz FOC BW)
+    t, x_raw, _ = _build_trapezoid_1d(80.0, 80.0, 20000.0, params.dt_plant_s, lead_s=0.02, pad_s=0.02)
+    # y_offset_mm=50.0 -> x_mid + y_offset = 200.0 mm = exact 5 * 40 mm rev (zero phase offset)
+    lut = ff_mod.CoggingHarmonicLUT.from_harmonics(
+        [(50, 0.0, 120.0)], rotation_distance_mm=params.rotation_distance_mm, gain=1.0
+    )
+    cruise_mask = (t > 0.15) & (t < 0.85)
+    rms_map: dict[bool, float] = {}
+    for use_lut in (False, True):
+        tt, xm, vr, iqr, _ = _generate_kalico_ff_table(
+            bundle, params, t, x_raw,
+            belt_inverse_mode="kelvin_voigt",
+            rail_friction_ff_n=2.0,
+            y_offset_mm=50.0,
+            cogging_lut=lut if use_lut else None,
+        )
+        r = simulate_2d_coupled_plant(
+            params, t, tt, xm, vr, iqr, xm, vr, iqr,
+            y_offset_mm=50.0,
+            faults=FaultConfig(rail_friction_n=2.0, cogging_50x_ma=120.0),
+        )
+        rms_map[use_lut] = float(np.sqrt(np.mean((r.pid_r_a[cruise_mask] * 1000.0) ** 2)))
+
+    rms_off, rms_on = rms_map[False], rms_map[True]
+    reduction = rms_off / max(rms_on, 1e-6)
+    passed = reduction >= 2.0 and rms_on < 45.0
+    return ScenarioResult(
+        name="7. Real CoggingHarmonicLUT 50x/rev Cancellation (Phase 4C)",
+        passed=passed,
+        summary=f"cruise_PID_RMS: {rms_off:.1f} -> {rms_on:.1f} mA ({reduction:.2f}x reduction)",
+        metrics={
+            "pid_rms_off_ma": round(rms_off, 1),
+            "pid_rms_on_ma": round(rms_on, 1),
+            "reduction_x": round(reduction, 2),
+        },
+    )
+
+
+def _scenario_rls_belt_creep_recovery(bundle: KalicoBundle, params: PlantParams) -> ScenarioResult:
+    """Scenario 8: Phase 5C real `BeltDriftRLS` recovering -5% belt creep in shadow mode."""
+    rls_mod = bundle.tmc4671_rls_drift
+    rls = rls_mod.BeltDriftRLS(
+        f_nom_hz=params.f_y_hz,
+        m_axis_kg=params.m_y_kg,
+        r_p=params.pulley_radius_m,
+        kt_nm_per_a=params.kt_peak_nm_per_a,
+        motors_per_axis=params.motors_per_belt * 2,
+    )
+    rng = np.random.default_rng(123)
+    df_true_pct = -5.0
+    # Feed 48 realistic 4-quadrant accel/decel moves (accel & vel orthogonal)
+    # with 15 mA noise + 2.0 N friction + 10 mA bias
+    fric_ma_true = 20.5
+    bias_ma_true = 10.0
+    quadrants = (
+        (50000.0, 250.0),
+        (-50000.0, 250.0),
+        (-50000.0, -250.0),
+        (50000.0, -250.0),
+    )
+    for k in range(48):
+        accel, vel = quadrants[k % 4]
+        sens = rls_mod.compute_stretch_sensitivity_ma_per_pct(
+            accel,
+            params.m_y_kg,
+            params.f_y_hz,
+            params.pulley_radius_m,
+            params.kt_peak_nm_per_a,
+            params.motors_per_belt * 2,
+        )
+        iq_resid = (
+            sens * df_true_pct
+            + fric_ma_true * math.tanh(vel / 5.0)
+            + bias_ma_true
+            + float(rng.normal(0.0, 15.0))
+        )
+        rls.update(accel, vel, iq_resid, stretch_accel_sensitivity_ma_per_pct=sens)
+
+    st = rls.get_state()
+    est_df_pct = float(st["df_pct"])
+    proposed = float(st["proposed_trim_pct"])
+    applied = float(st.get("applied_trim_pct", 0.0))
+    err_pct = abs(est_df_pct - df_true_pct)
+    passed = err_pct <= 1.0 and abs(proposed - df_true_pct) <= 1.0 and applied == 0.0
+    return ScenarioResult(
+        name="8. Real tmc4671_rls_drift -5% Belt Creep Shadow Recovery (Phase 5C)",
+        passed=passed,
+        summary=(
+            f"est_df={est_df_pct:+.2f}% (planted {df_true_pct:+.1f}%), "
+            f"proposed={proposed:+.2f}%, applied={applied:+.2f}% (shadow)"
         ),
         metrics={
-            "source": str(gcode_path) if gcode_path else "builtin_orca",
-            "feature_move_counts": feature_counts,
-            "m106_events": m106_events,
+            "estimated_df_pct": round(est_df_pct, 2),
+            "planted_df_pct": df_true_pct,
+            "proposed_trim_pct": round(proposed, 2),
+            "applied_trim_pct": round(applied, 2),
+            "updates": st["updates"],
         },
     )
 
@@ -715,8 +801,9 @@ def run_virtual_bench(
     *,
     gcode_path: str | pathlib.Path | None = None,
     frame_profile_override: str | None = None,
+    report_html_path: str | pathlib.Path | None = None,
 ) -> BenchReport:
-    """Run the full 6-scenario Kalico SIL/FIL virtual bench against a PrintSim YAML spec."""
+    """Run the full 8-scenario Kalico SIL/FIL virtual bench against a PrintSim YAML spec."""
     from printsim.schema.printer import PrinterSpec
 
     spec = PrinterSpec.from_yaml(pathlib.Path(spec_path))
@@ -726,15 +813,18 @@ def run_virtual_bench(
     bundle = load_kalico_bundle(kalico_repo)
     gc_path = pathlib.Path(gcode_path) if gcode_path else None
 
+    s6_result, sim_2d = _scenario_gcode_feature_and_cpap(bundle, params, gc_path)
     scenarios = [
         _scenario_smoother_kv_sweep(bundle, params),
         _scenario_awd_edge_span_weighting(bundle, params),
         _scenario_c_isr_usb_underrun(bundle, params),
         _scenario_iq_logger_fault_recovery(bundle, params),
         _scenario_crash_guard_strike(bundle, params),
-        _scenario_gcode_feature_and_cpap(bundle, gc_path),
+        s6_result,
+        _scenario_cogging_lut_cancellation(bundle, params),
+        _scenario_rls_belt_creep_recovery(bundle, params),
     ]
-    return BenchReport(
+    report = BenchReport(
         printer_name=params.name,
         kalico_repo=str(bundle.repo_root),
         passed=all(s.passed for s in scenarios),
@@ -751,3 +841,6 @@ def run_virtual_bench(
             "v_bus_usable_v": round(params.v_bus_usable_v, 1),
         },
     )
+    if report_html_path is not None:
+        write_sil_html_report(report, sim_2d, report_html_path)
+    return report

@@ -44,6 +44,6 @@ def test_sil_full_virtual_bench_passes_all_six_scenarios():
         kalico_repo=KALICO_REPO,
         frame_profile_override="extrusion_3030",
     )
-    assert len(report.scenarios) == 6
+    assert len(report.scenarios) == 8
     failures = [f"{s.name}: {s.summary}" for s in report.scenarios if not s.passed]
     assert report.passed, f"SIL virtual bench failures:\n" + "\n".join(failures)

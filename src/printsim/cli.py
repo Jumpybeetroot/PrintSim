@@ -2735,6 +2735,9 @@ def sil_cmd(
     save_json: Optional[Path] = typer.Option(
         None, "--save-json", help="Write full JSON scorecard to this path"
     ),
+    report_html: Optional[Path] = typer.Option(
+        None, "--report-html", help="Write self-contained HTML/SVG visual inspection report"
+    ),
 ) -> None:
     """Run the Kalico Software/Firmware-in-the-Loop (SIL/FIL) virtual bench."""
     from printsim.sil import run_virtual_bench
@@ -2744,6 +2747,7 @@ def sil_cmd(
         kalico_repo=kalico,
         gcode_path=gcode,
         frame_profile_override=frame_profile,
+        report_html_path=report_html,
     )
     if save_json is not None:
         save_json.parent.mkdir(parents=True, exist_ok=True)
@@ -2752,6 +2756,9 @@ def sil_cmd(
     if json_out:
         typer.echo(report.to_json())
         raise typer.Exit(0 if report.passed else 1)
+
+    if report_html is not None:
+        console.print(f"[dim]Wrote SIL HTML/SVG visual report -> {report_html}[/dim]")
 
     p = report.plant
     console.print(

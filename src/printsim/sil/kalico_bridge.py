@@ -40,6 +40,7 @@ class KalicoBundle:
     cpap_lookahead: Any
     tmc4671_iq_logger: Any
     tmc4671_crash_guard: Any
+    tmc4671_rls_drift: Any
     tmc4671_sync_c: pathlib.Path
 
 
@@ -63,6 +64,9 @@ def load_kalico_bundle(kalico_repo: str | pathlib.Path) -> KalicoBundle:
         ),
         tmc4671_crash_guard=_load_py_module(
             "sil_kalico_tmc4671_crash_guard", extras / "tmc4671_crash_guard.py"
+        ),
+        tmc4671_rls_drift=_load_py_module(
+            "sil_kalico_tmc4671_rls_drift", extras / "tmc4671_rls_drift.py"
         ),
         tmc4671_sync_c=sync_c,
     )
