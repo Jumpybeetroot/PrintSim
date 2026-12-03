@@ -853,6 +853,90 @@ def _scenario_2d_combined_fault_frame_mode(
     )
 
 
+def _scenario_klippy_batch_replay(
+    bundle: KalicoBundle,
+    params: PlantParams,
+    printer_cfg_path: pathlib.Path | None = None,
+) -> ScenarioResult:
+    """Scenario 10: Boot real Kalico `klippy.py` in batch mode and decode MCU wire packets."""
+    from .klippy_batch import (
+        DEFAULT_BATCH_GCODE,
+        generate_dual_ouroboros_batch_cfg,
+        is_klippy_batch_available,
+        run_klippy_batch,
+    )
+
+    if not is_klippy_batch_available(bundle.repo_root):
+        return ScenarioResult(
+            name="10. Full Klippy Batch-Mode Host Replay",
+            passed=True,
+            summary="Skipped (klippy.py not available in Kalico checkout)",
+            metrics={"skipped": True},
+        )
+
+    if printer_cfg_path is not None:
+        cfg_text = printer_cfg_path.read_text(encoding="utf-8", errors="ignore")
+    else:
+        cfg_text = generate_dual_ouroboros_batch_cfg(
+            f_x_hz=params.f_x_hz,
+            f_y_hz=params.f_y_hz,
+        )
+
+    res = run_klippy_batch(bundle.repo_root, cfg_text, DEFAULT_BATCH_GCODE)
+    summary = (
+        f"rc={res.return_code}, pkts={res.total_packets}, "
+        f"queue_step={res.queue_step_packets}, steps={res.total_steps}, "
+        f"fan_pwm={res.fan_pwm_events}, errors={len(res.error_lines)}"
+    )
+    return ScenarioResult(
+        name="10. Full Klippy Batch-Mode Host Replay",
+        passed=res.passed,
+        summary=summary,
+        metrics={
+            "return_code": res.return_code,
+            "total_packets": res.total_packets,
+            "queue_step_packets": res.queue_step_packets,
+            "total_steps": res.total_steps,
+            "fan_pwm_events": res.fan_pwm_events,
+            "shutdown_detected": res.shutdown_detected,
+            "error_count": len(res.error_lines),
+        },
+    )
+
+
+def _scenario_real_extruder_and_mpc(
+    bundle: KalicoBundle,
+) -> ScenarioResult:
+    """Scenario 11: Real compiled Kalico `kin_extruder.c` PA + real `control_mpc.py` closed-loop."""
+    from .kalico_extruder_mpc import (
+        is_kalico_extruder_available,
+        run_kalico_extruder_mpc_bench,
+    )
+
+    if not is_kalico_extruder_available(bundle.repo_root):
+        return ScenarioResult(
+            name="11. Real Kalico kin_extruder.c + ControlMPC",
+            passed=True,
+            summary="Skipped (requires Kalico kin_extruder.c, control_mpc.py, and gcc)",
+            metrics={"skipped": True},
+        )
+
+    res = run_kalico_extruder_mpc_bench(bundle.repo_root)
+    m = res.mpc_result
+    summary = (
+        f"recipr PA peak E_acc={res.recipr_pa_peak_e_acc_mm_s2:.0f} vs "
+        f"linear {res.linear_pa_peak_e_acc_mm_s2:.0f} mm/s^2 (-{res.recipr_vs_linear_acc_reduction_pct:.1f}%); "
+        f"ControlMPC droop={m.mpc_peak_droop_c:.3f} C vs PID {m.pid_peak_droop_c:.3f} C "
+        f"({m.droop_reduction_ratio:.1f}x better)"
+    )
+    return ScenarioResult(
+        name="11. Real Kalico kin_extruder.c + ControlMPC",
+        passed=res.passed,
+        summary=summary,
+        metrics=res.to_dict(),
+    )
+
+
 def run_virtual_bench(
     spec_path: str | pathlib.Path,
     kalico_repo: str | pathlib.Path = "/Users/jumpybeetroot/Projects/kalico",
@@ -860,8 +944,9 @@ def run_virtual_bench(
     gcode_path: str | pathlib.Path | None = None,
     frame_profile_override: str | None = None,
     report_html_path: str | pathlib.Path | None = None,
+    printer_cfg_path: str | pathlib.Path | None = None,
 ) -> BenchReport:
-    """Run the full 9-scenario Kalico SIL/FIL virtual bench against a PrintSim YAML spec."""
+    """Run the full 11-scenario Kalico SIL/FIL virtual bench against a PrintSim YAML spec."""
     from printsim.schema.printer import PrinterSpec
 
     spec = PrinterSpec.from_yaml(pathlib.Path(spec_path))
@@ -870,6 +955,7 @@ def run_virtual_bench(
     params = PlantParams.from_printer_spec(spec)
     bundle = load_kalico_bundle(kalico_repo)
     gc_path = pathlib.Path(gcode_path) if gcode_path else None
+    cfg_path = pathlib.Path(printer_cfg_path) if printer_cfg_path else None
 
     s6_result, sim_2d = _scenario_gcode_feature_and_cpap(bundle, params, gc_path)
     scenarios = [
@@ -882,6 +968,8 @@ def run_virtual_bench(
         _scenario_cogging_lut_cancellation(bundle, params),
         _scenario_rls_belt_creep_recovery(bundle, params),
         _scenario_2d_combined_fault_frame_mode(bundle, params, gc_path),
+        _scenario_klippy_batch_replay(bundle, params, cfg_path),
+        _scenario_real_extruder_and_mpc(bundle),
     ]
     report = BenchReport(
         printer_name=params.name,

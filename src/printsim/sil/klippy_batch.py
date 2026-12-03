@@ -1,0 +1,657 @@
+"""Full Kalico `klippy.py` batch-mode host replay & wire-packet decoder.
+
+Boots Kalico's real `klippy` host process (`python -m klippy <cfg> -i <gcode>
+-o <dump.bin> -d <stm32h723.dict>`) against a PrintSim-generated (or custom)
+`printer.cfg`, decodes the binary MCU wire output using Kalico's real
+`klippy.msgproto.MessageParser`, and verifies end-to-end config parsing,
+reactor/event-loop execution, `limited_corexy` kinematics, `input_shaper`
+(`smooth_convex_kv` / `smooth_mzv`), `[feature_accel]`, `[cpap_lookahead]`,
+`[belt_frequency_map]`, `control: mpc`, and nonlinear `recipr` pressure advance.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import importlib.util
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+from typing import Any
+
+
+# Canonical STM32H723 / Ouroboros MCU command & response dictionary matching
+# Kalico's `src/*.c` DECL_COMMAND / sendf signatures.
+_CORE_COMMANDS: list[str] = [
+    "identify offset=%u count=%c",
+    "get_uptime",
+    "get_clock",
+    "get_config",
+    "allocate_oids count=%c",
+    "finalize_config crc=%u",
+    "emergency_stop",
+    "clear_shutdown",
+    "reset",
+    "config_stepper oid=%c step_pin=%c dir_pin=%c invert_step=%c step_pulse_ticks=%u",
+    "queue_step oid=%c interval=%u count=%hu add=%hi",
+    "queue_step_hp oid=%c interval=%u count=%hu add=%hi add2=%hi shift=%hi",
+    "set_next_step_dir oid=%c dir=%c",
+    "reset_step_clock oid=%c clock=%u",
+    "stepper_get_position oid=%c",
+    "stepper_stop_on_trigger oid=%c trsync_oid=%c",
+    "config_digital_out oid=%c pin=%u value=%c default_value=%c max_duration=%u",
+    "set_digital_out pin=%u value=%c",
+    "update_digital_out oid=%c value=%c",
+    "queue_digital_out oid=%c clock=%u on_ticks=%u",
+    "set_digital_out_pwm_cycle oid=%c cycle_ticks=%u",
+    "config_pwm_out oid=%c pin=%u cycle_ticks=%u value=%hu default_value=%hu max_duration=%u",
+    "queue_pwm_out oid=%c clock=%u value=%hu",
+    "config_endstop oid=%c pin=%c pull_up=%c",
+    "endstop_home oid=%c clock=%u sample_ticks=%u sample_count=%c rest_ticks=%u pin_value=%c trsync_oid=%c trigger_reason=%c",
+    "endstop_query_state oid=%c",
+    "config_analog_in oid=%c pin=%u",
+    "query_analog_in oid=%c clock=%u sample_ticks=%u sample_count=%c rest_ticks=%u min_value=%hu max_value=%hu range_check_count=%c",
+    "config_trsync oid=%c",
+    "trsync_start oid=%c report_clock=%u report_ticks=%u expire_reason=%c",
+    "trsync_set_timeout oid=%c clock=%u",
+    "trsync_trigger oid=%c reason=%c",
+    "config_spi oid=%c pin=%u cs_active_high=%c",
+    "config_spi_without_cs oid=%c",
+    "spi_set_bus oid=%c spi_bus=%u mode=%u rate=%u",
+    "spi_set_sw_bus oid=%c miso_pin=%u mosi_pin=%u sclk_pin=%u mode=%u pulse_ticks=%u",
+    "spi_transfer oid=%c data=%*s",
+    "spi_send oid=%c data=%*s",
+    "config_spi_shutdown oid=%c spi_oid=%c shutdown_msg=%*s",
+    "config_tmc4671_sync oid=%c leader_spi_oid=%c follower_spi_oid=%c traj_decim=%c sync_mode=%c eq_gain_q16=%u eq_deadband=%hu max_trim=%i slosh_gain_q8=%hu",
+    "tmc4671_sync_config_eq oid=%c eq_gain_q16=%u eq_deadband=%hu max_trim=%i lpf_alpha_q16=%hu freeze_vel=%u freeze_accel=%u zoh_lead=%c",
+    "tmc4671_sync_config_ff oid=%c vel_gain_q16=%u accel_gain_q16=%u accel_lpf_alpha_q16=%hu max_vel=%i max_torque_lsb=%hu",
+    "tmc4671_sync_config_guard oid=%c div_thresh_lsb=%hu div_ticks=%hu",
+    "tmc4671_sync_config_ff_table oid=%c enable=%c max_gap_ticks=%c polarity=%c guard_ticks=%c min_delta=%hu",
+    "tmc4671_sync_queue_ff oid=%c motor=%c clock=%u vel=%i torque=%hi",
+    "tmc4671_sync_start oid=%c clock=%u rest_ticks=%u pos_offset=%i",
+    "tmc4671_sync_stop oid=%c",
+    "tmc4671_sync_pause oid=%c",
+    "tmc4671_sync_resume oid=%c",
+    "tmc4671_sync_status oid=%c",
+    "tmc4671_sync_ff_table_status oid=%c motor=%c",
+]
+
+_CORE_RESPONSES: list[str] = [
+    "identify_response offset=%u data=%.*s",
+    "uptime high=%u clock=%u",
+    "clock clock=%u",
+    "config is_config=%c crc=%u is_shutdown=%c move_count=%hu",
+    "shutdown clock=%u static_string_id=%hu",
+    "is_shutdown static_string_id=%hu",
+    "starting",
+    "stats count=%u sum=%u sumsq=%u",
+    "stepper_position oid=%c pos=%i",
+    "endstop_state oid=%c homing=%c next_clock=%u pin_value=%c",
+    "analog_in_state oid=%c next_clock=%u value=%hu",
+    "trsync_state oid=%c can_trigger=%c trigger_reason=%c clock=%u",
+    "spi_transfer_response oid=%c response=%*s",
+    "tmc4671_sync_status_response oid=%c cycle_count=%u overrun_count=%u paused_count=%u eq_frozen_count=%u last_leader_value=%u last_follower_value=%u trim_counts=%i max_isr_cycles=%u last_isr_cycles=%u last_vel_ff=%i last_torque_ff=%hi",
+    "tmc4671_sync_ff_table_status_response oid=%c motor=%c enable=%c queued=%c polarity=%c fault=%c applied=%u underruns=%u rejected=%u",
+]
+
+
+def build_stm32h723_mcu_dict(clock_freq_hz: int = 480_000_000) -> dict[str, Any]:
+    """Build a synthetic Kalico STM32H723 MCU data dictionary for batch mode."""
+    commands = {cmd: idx + 1 for idx, cmd in enumerate(_CORE_COMMANDS)}
+    base_resp_id = len(commands) + 1
+    responses = {resp: base_resp_id + idx for idx, resp in enumerate(_CORE_RESPONSES)}
+
+    # STM32H723 GPIO ports PA0..PH15 (16 pins per port, standard Klipper encoding)
+    pin_enum: dict[str, Any] = {}
+    for port_idx, port_letter in enumerate(("PA", "PB", "PC", "PD", "PE", "PF", "PG", "PH")):
+        pin_enum[f"{port_letter}0"] = [port_idx * 16, 16]
+
+    spi_bus_enum = {
+        "spi1": 0,
+        "spi2": 1,
+        "spi3": 2,
+        "spi4": 3,
+    }
+
+    static_strings = {
+        "Invalid command": 1,
+        "Timer too close": 2,
+        "Missed scheduling of next digital out event": 3,
+        "ADC out of range": 4,
+    }
+
+    return {
+        "app": "Kalico",
+        "version": "v0.12.0-printsim-sil",
+        "build_versions": "gcc: printsim-sil-stm32h723",
+        "commands": commands,
+        "responses": responses,
+        "output": {},
+        "enumerations": {
+            "pin": pin_enum,
+            "spi_bus": spi_bus_enum,
+            "static_string_id": static_strings,
+        },
+        "config": {
+            "ADC_MAX": 4095,
+            "CLOCK_FREQ": int(clock_freq_hz),
+            "MCU": "stm32h723xx",
+            "PWM_MAX": 255,
+            "RECEIVE_WINDOW": 192,
+            "RESERVE_PINS_USB": "PA11,PA12",
+            "STATS_SUMSQ_BASE": 256,
+            "STEPPER_BOTH_EDGE": 1,
+        },
+    }
+
+
+def _resolve_kalico_python(kalico_repo: pathlib.Path) -> pathlib.Path:
+    """Find the Python interpreter with Kalico's runtime dependencies (cffi, greenlet)."""
+    candidates = [
+        kalico_repo / ".venv" / "bin" / "python",
+        kalico_repo / "venv" / "bin" / "python",
+        pathlib.Path(sys.executable),
+    ]
+    for cand in candidates:
+        try:
+            if cand.is_file():
+                return cand
+        except OSError:
+            continue
+    return pathlib.Path(sys.executable)
+
+
+_CHELPER_ALL_SOURCES: tuple[str, ...] = (
+    "pyhelper.c",
+    "serialqueue.c",
+    "stepcompress.c",
+    "steppersync.c",
+    "stepcompress_hp.c",
+    "itersolve.c",
+    "trapq.c",
+    "pollreactor.c",
+    "msgblock.c",
+    "trdispatch.c",
+    "kin_cartesian.c",
+    "kin_corexy.c",
+    "kin_corexz.c",
+    "kin_delta.c",
+    "kin_deltesian.c",
+    "kin_polar.c",
+    "kin_rotary_delta.c",
+    "kin_winch.c",
+    "kin_extruder.c",
+    "kin_shaper.c",
+    "kin_idex.c",
+    "integrate.c",
+)
+
+_MACOS_PRCTL_SHIM = """\
+#ifndef _PRINTSIM_MACOS_PRCTL_SHIM_H
+#define _PRINTSIM_MACOS_PRCTL_SHIM_H
+#ifndef PR_SET_NAME
+#define PR_SET_NAME 15
+#endif
+static inline int prctl(int option, ...) {
+    (void)option;
+    return 0;
+}
+#endif
+"""
+
+
+def _ensure_kalico_c_helper_compiled(kalico_repo: pathlib.Path) -> None:
+    """On macOS, pre-build Kalico's `c_helper.so` with clang-compatible flags & prctl shim.
+
+    Kalico's `klippy/chelper/__init__.py` passes Linux/GCC-only flags
+    (`-fwhole-program`, `-fno-use-linker-plugin`) and `pyhelper.c` includes
+    Linux `<sys/prctl.h>`. Pre-building `c_helper.so` once lets real `klippy`
+    batch mode run unmodified on macOS as well as Linux.
+    """
+    if sys.platform != "darwin":
+        return
+    chelper_dir = kalico_repo / "klippy" / "chelper"
+    dest_lib = chelper_dir / "c_helper.so"
+    src_paths = [chelper_dir / s for s in _CHELPER_ALL_SOURCES if (chelper_dir / s).is_file()]
+    check_paths = list(src_paths) + [chelper_dir / "__init__.py"]
+    if dest_lib.is_file():
+        dest_mtime = dest_lib.stat().st_mtime
+        if all(p.stat().st_mtime <= dest_mtime for p in check_paths if p.is_file()):
+            return
+
+    import shutil
+
+    gcc = shutil.which("gcc")
+    if gcc is None:
+        return
+
+    with tempfile.TemporaryDirectory(prefix="printsim_chelper_shim_") as tmp:
+        shim_dir = pathlib.Path(tmp) / "sys"
+        shim_dir.mkdir(parents=True, exist_ok=True)
+        (shim_dir / "prctl.h").write_text(_MACOS_PRCTL_SHIM, encoding="utf-8")
+        cmd = [
+            gcc,
+            "-O2",
+            "-shared",
+            "-fPIC",
+            "-Wno-unknown-attributes",
+            f"-I{tmp}",
+            f"-I{chelper_dir}",
+            *[str(p) for p in src_paths],
+            "-lm",
+            "-o",
+            str(dest_lib),
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"Failed to build macOS Kalico c_helper.so:\n{proc.stderr[-1000:]}"
+            )
+
+
+def is_klippy_batch_available(kalico_repo: str | pathlib.Path) -> bool:
+    """Return True if a local Kalico checkout with klippy.py is readable."""
+    try:
+        root = pathlib.Path(kalico_repo).expanduser().resolve()
+        return (root / "klippy" / "klippy.py").is_file() and (
+            root / "klippy" / "msgproto.py"
+        ).is_file()
+    except OSError:
+        return False
+
+
+def generate_dual_ouroboros_batch_cfg(
+    *,
+    f_x_hz: float = 180.6,
+    f_y_hz: float = 114.6,
+    max_x_accel_mm_s2: float = 140_000.0,
+    max_y_accel_mm_s2: float = 80_000.0,
+    max_velocity_mm_s: float = 800.0,
+    bed_x_mm: float = 300.0,
+    bed_y_mm: float = 300.0,
+    bed_z_mm: float = 250.0,
+    shaper_type_x: str = "smooth_mzv",
+    shaper_type_y: str = "smooth_convex_kv",
+    pa_model: str = "recipr",
+    linear_advance: float = 0.08,
+    nonlinear_offset: float = 0.14,
+    linearization_velocity: float = 3.0,
+    pa_smooth_time_s: float = 0.020,
+    heater_power_w: float = 120.0,
+    block_heat_capacity_j_k: float = 18.0,
+    ambient_transfer_w_k: float = 0.25,
+    sensor_responsiveness: float = 0.18,
+    enable_feature_accel: bool = True,
+    enable_cpap_lookahead: bool = True,
+    enable_belt_map: bool = True,
+) -> str:
+    """Generate a realistic Dual-Ouroboros Kalico `printer.cfg` for batch-mode SIL."""
+    lines = [
+        "# Auto-generated by PrintSim SIL (klippy_batch.py)",
+        "[mcu]",
+        "serial: /dev/ttyACM0",
+        "",
+        "[printer]",
+        "kinematics: limited_corexy",
+        f"max_velocity: {max_velocity_mm_s:.1f}",
+        f"max_accel: {max(max_x_accel_mm_s2, max_y_accel_mm_s2):.1f}",
+        f"max_x_accel: {max_x_accel_mm_s2:.1f}",
+        f"max_y_accel: {max_y_accel_mm_s2:.1f}",
+        "scale_xy_accel: true",
+        "max_z_velocity: 30",
+        "max_z_accel: 500",
+        "square_corner_velocity: 5.0",
+        "",
+        "[stepper_x]",
+        "step_pin: PA0",
+        "dir_pin: PA1",
+        "enable_pin: !PA2",
+        "microsteps: 16",
+        "rotation_distance: 40",
+        "endstop_pin: ^PA3",
+        "position_endstop: 0",
+        f"position_max: {bed_x_mm:.1f}",
+        "homing_speed: 50",
+        "",
+        "[stepper_y]",
+        "step_pin: PB0",
+        "dir_pin: PB1",
+        "enable_pin: !PB2",
+        "microsteps: 16",
+        "rotation_distance: 40",
+        "endstop_pin: ^PB3",
+        "position_endstop: 0",
+        f"position_max: {bed_y_mm:.1f}",
+        "homing_speed: 50",
+        "",
+        "[stepper_z]",
+        "step_pin: PC0",
+        "dir_pin: PC1",
+        "enable_pin: !PC2",
+        "microsteps: 16",
+        "rotation_distance: 8",
+        "endstop_pin: ^PC3",
+        "position_endstop: 0.0",
+        f"position_max: {bed_z_mm:.1f}",
+        "",
+        "[fan]",
+        "pin: PD0",
+        "",
+        "[extruder]",
+        "step_pin: PE0",
+        "dir_pin: PE1",
+        "enable_pin: !PE2",
+        "microsteps: 16",
+        "rotation_distance: 22.67895",
+        "nozzle_diameter: 0.400",
+        "filament_diameter: 1.750",
+        "max_extrude_only_velocity: 150.0",
+        "max_extrude_only_accel: 10000.0",
+        "max_extrude_cross_section: 50.0",
+        "heater_pin: PD1",
+        "sensor_type: EPCOS 100K B57560G104F",
+        "sensor_pin: PC4",
+        "control: mpc",
+        f"heater_power: {heater_power_w:.1f}",
+        "cooling_fan: fan",
+        "filament_density: 1.24",
+        "filament_heat_capacity: 1.80",
+        f"block_heat_capacity: {block_heat_capacity_j_k:.3f}",
+        f"sensor_responsiveness: {sensor_responsiveness:.4f}",
+        f"ambient_transfer: {ambient_transfer_w_k:.4f}",
+        f"fan_ambient_transfer: {ambient_transfer_w_k:.4f}, {ambient_transfer_w_k * 1.28:.4f}, {ambient_transfer_w_k * 1.60:.4f}",
+        f"pressure_advance_model: {pa_model}",
+        f"linear_advance: {linear_advance:.4f}" if pa_model != "linear" else f"pressure_advance: {linear_advance:.4f}",
+    ]
+    if pa_model != "linear":
+        lines.extend([
+            f"nonlinear_offset: {nonlinear_offset:.4f}",
+            f"linearization_velocity: {linearization_velocity:.3f}",
+        ])
+    lines.extend([
+        f"pressure_advance_smooth_time: {pa_smooth_time_s:.4f}",
+        "min_temp: 0",
+        "max_temp: 320",
+        "min_extrude_temp: 0",
+        "",
+        "[input_shaper]",
+        f"shaper_type_x: {shaper_type_x}",
+        f"smoother_freq_x: {f_x_hz:.2f}",
+        f"shaper_type_y: {shaper_type_y}",
+        f"smoother_freq_y: {f_y_hz:.2f}",
+        "",
+    ])
+
+    if enable_feature_accel:
+        lines.extend([
+            "[feature_accel]",
+            f"default_accel: {min(45_000.0, max_y_accel_mm_s2):.1f}",
+            "outer_wall_accel: 30000.0",
+            "inner_wall_accel: 50000.0",
+            f"sparse_infill_accel: {max_y_accel_mm_s2:.1f}",
+            f"travel_accel: {max_y_accel_mm_s2:.1f}",
+            "",
+        ])
+
+    if enable_cpap_lookahead:
+        lines.extend([
+            "[cpap_lookahead]",
+            "spinup_lead_time: 0.200",
+            "spindown_lead_time: 0.050",
+            "",
+        ])
+
+    if enable_belt_map:
+        cx = bed_x_mm * 0.5
+        cy = bed_y_mm * 0.5
+        lines.extend([
+            "[belt_frequency_map]",
+            f"x_points: 20.0, {cx:.1f}, {bed_x_mm - 20.0:.1f}",
+            f"y_points: 20.0, {cy:.1f}, {bed_y_mm - 20.0:.1f}",
+            "freq_x: " + ", ".join(
+                f"{f_x_hz * s:.2f}"
+                for s in (0.98, 0.99, 0.98, 0.99, 1.00, 0.99, 0.98, 0.99, 0.98)
+            ),
+            "freq_y: " + ", ".join(
+                f"{f_y_hz * s:.2f}"
+                for s in (1.03, 1.03, 1.03, 1.00, 1.00, 1.00, 0.96, 0.96, 0.96)
+            ),
+            "",
+        ])
+
+    return "\n".join(lines)
+
+
+DEFAULT_BATCH_GCODE = """\
+G28
+G90
+M83
+G1 Z0.2 F1200
+SET_PRINT_FEATURE FEATURE=outer_wall
+G0 X100 Y100 F30000
+G1 X140 Y100 E1.6 F18000
+G1 X140 Y140 E1.6 F18000
+G1 X100 Y140 E1.6 F18000
+G1 X100 Y100 E1.6 F18000
+SET_PRINT_FEATURE FEATURE=sparse_infill
+G1 X138 Y138 E2.1 F30000
+G1 X102 Y138 E1.4 F30000
+SET_PRINT_FEATURE FEATURE=bridge
+M106 S255
+G1 X138 Y102 E2.1 F18000
+M106 S0
+FEATURE_ACCEL_STATUS
+QUERY_CPAP_LOOKAHEAD
+BELT_FREQUENCY_MAP
+M400
+"""
+
+
+@dataclasses.dataclass
+class KlippyBatchResult:
+    """Decoded wire-level telemetry from a real Kalico `klippy.py` batch run."""
+
+    passed: bool
+    return_code: int
+    clock_freq_hz: int
+    total_packets: int
+    command_counts: dict[str, int]
+    steps_by_oid: dict[int, int]
+    total_steps: int
+    queue_step_packets: int
+    fan_pwm_events: int
+    tmc_sync_packets: int
+    shutdown_detected: bool
+    error_lines: list[str]
+    log_tail: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return dataclasses.asdict(self)
+
+
+def _decode_wire_dump(
+    kalico_repo: pathlib.Path,
+    dict_bytes: bytes,
+    dump_path: pathlib.Path,
+) -> tuple[int, dict[str, int], dict[int, int], int, int]:
+    """Decode binary serialqueue output using Kalico's real `msgproto.MessageParser`."""
+    msgproto_path = kalico_repo / "klippy" / "msgproto.py"
+    spec = importlib.util.spec_from_file_location("sil_kalico_msgproto", msgproto_path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Unable to load Kalico msgproto from {msgproto_path}")
+    msgproto = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(msgproto)
+
+    mp = msgproto.MessageParser()
+    mp.process_identify(dict_bytes, decompress=False)
+
+    raw = dump_path.read_bytes()
+    buf = bytearray(raw)
+
+    total_packets = 0
+    command_counts: dict[str, int] = {}
+    steps_by_oid: dict[int, int] = {}
+    fan_pwm_events = 0
+    tmc_sync_packets = 0
+
+    while buf:
+        pkt_len = mp.check_packet(buf)
+        if pkt_len == 0:
+            break
+        if pkt_len < 0:
+            buf = buf[-pkt_len:]
+            continue
+        msgs = mp.dump(buf[:pkt_len])
+        buf = buf[pkt_len:]
+        total_packets += 1
+        # msgs[0] is packet header, msgs[1:] are formatted "cmd_name k=v ..." strings
+        for line in msgs[1:]:
+            parts = line.split()
+            if not parts:
+                continue
+            cmd = parts[0]
+            command_counts[cmd] = command_counts.get(cmd, 0) + 1
+            if cmd in ("queue_step", "queue_step_hp"):
+                kv = {}
+                for tok in parts[1:]:
+                    if "=" in tok:
+                        k, v = tok.split("=", 1)
+                        kv[k] = v
+                try:
+                    oid = int(kv.get("oid", "-1"))
+                    cnt = int(kv.get("count", "0"))
+                    steps_by_oid[oid] = steps_by_oid.get(oid, 0) + cnt
+                except ValueError:
+                    pass
+            elif cmd in ("queue_digital_out", "queue_pwm_out", "update_digital_out"):
+                fan_pwm_events += 1
+            elif cmd.startswith("tmc4671_sync") or cmd == "config_tmc4671_sync":
+                tmc_sync_packets += 1
+
+    return total_packets, command_counts, steps_by_oid, fan_pwm_events, tmc_sync_packets
+
+
+def run_klippy_batch(
+    kalico_repo: str | pathlib.Path,
+    cfg_text: str,
+    gcode_text: str = DEFAULT_BATCH_GCODE,
+    *,
+    clock_freq_hz: int = 480_000_000,
+    timeout_s: float = 30.0,
+) -> KlippyBatchResult:
+    """Boot Kalico's real `klippy` host in batch mode and decode the MCU wire dump."""
+    root = pathlib.Path(kalico_repo).expanduser().resolve()
+    if not is_klippy_batch_available(root):
+        raise FileNotFoundError(f"Kalico klippy.py not found under {root}")
+
+    _ensure_kalico_c_helper_compiled(root)
+    py_exe = _resolve_kalico_python(root)
+    dict_obj = build_stm32h723_mcu_dict(clock_freq_hz=clock_freq_hz)
+    dict_bytes = json.dumps(dict_obj, separators=(",", ":")).encode("utf-8")
+
+    with tempfile.TemporaryDirectory(prefix="printsim_klippy_batch_") as tmp:
+        tmp_dir = pathlib.Path(tmp)
+        cfg_path = tmp_dir / "printer.cfg"
+        gcode_path = tmp_dir / "test.gcode"
+        dict_path = tmp_dir / "stm32h723.dict"
+        out_path = tmp_dir / "mcu_dump.bin"
+        log_path = tmp_dir / "klippy.log"
+
+        cfg_path.write_text(cfg_text, encoding="utf-8")
+        gcode_path.write_text(gcode_text, encoding="utf-8")
+        dict_path.write_bytes(dict_bytes)
+
+        env = os.environ.copy()
+        existing_pp = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = f"{root}:{existing_pp}" if existing_pp else str(root)
+
+        cmd = [
+            str(py_exe),
+            "-m",
+            "klippy",
+            str(cfg_path),
+            "-i",
+            str(gcode_path),
+            "-o",
+            str(out_path),
+            "-d",
+            str(dict_path),
+            "-l",
+            str(log_path),
+        ]
+        proc = subprocess.run(
+            cmd,
+            cwd=str(root),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            check=False,
+        )
+
+        log_text = log_path.read_text(encoding="utf-8", errors="replace") if log_path.is_file() else ""
+        if proc.stderr:
+            log_text = (log_text + "\n--- STDERR ---\n" + proc.stderr).strip()
+        log_lines = log_text.splitlines()
+        log_tail = "\n".join(log_lines[-40:])
+
+        error_lines = [
+            ln
+            for ln in log_lines
+            if any(
+                tok in ln
+                for tok in (
+                    "Config error",
+                    "Unhandled exception",
+                    "MCU 'mcu' shutdown",
+                    "Transition to shutdown state",
+                    "Traceback (most recent call last)",
+                )
+            )
+        ]
+        shutdown_detected = any("shutdown" in ln.lower() for ln in error_lines)
+
+        if out_path.is_file() and out_path.stat().st_size > 0:
+            (
+                total_packets,
+                command_counts,
+                steps_by_oid,
+                fan_pwm_events,
+                tmc_sync_packets,
+            ) = _decode_wire_dump(root, dict_bytes, out_path)
+        else:
+            total_packets = 0
+            command_counts = {}
+            steps_by_oid = {}
+            fan_pwm_events = 0
+            tmc_sync_packets = 0
+
+        total_steps = sum(steps_by_oid.values())
+        queue_step_packets = command_counts.get("queue_step", 0) + command_counts.get(
+            "queue_step_hp", 0
+        )
+        passed = (
+            proc.returncode == 0
+            and not shutdown_detected
+            and len(error_lines) == 0
+            and total_steps > 0
+            and queue_step_packets > 0
+        )
+
+        return KlippyBatchResult(
+            passed=passed,
+            return_code=proc.returncode,
+            clock_freq_hz=clock_freq_hz,
+            total_packets=total_packets,
+            command_counts=command_counts,
+            steps_by_oid=steps_by_oid,
+            total_steps=total_steps,
+            queue_step_packets=queue_step_packets,
+            fan_pwm_events=fan_pwm_events,
+            tmc_sync_packets=tmc_sync_packets,
+            shutdown_detected=shutdown_detected,
+            error_lines=error_lines,
+            log_tail=log_tail,
+        )

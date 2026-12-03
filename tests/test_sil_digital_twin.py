@@ -20,8 +20,15 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 SPEC_PATH = REPO_ROOT / "docs" / "dual_ouroboros_reference_spec.yaml"
 KALICO_REPO = REPO_ROOT.parent / "kalico"
 
+def _safe_is_file(path: pathlib.Path) -> bool:
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
 _REQUIRES_KALICO = pytest.mark.skipif(
-    not (KALICO_REPO / "klippy" / "extras" / "feature_accel.py").is_file(),
+    not _safe_is_file(KALICO_REPO / "klippy" / "extras" / "feature_accel.py"),
     reason="Requires local sibling Kalico repo checkout",
 )
 

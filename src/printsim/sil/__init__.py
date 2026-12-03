@@ -24,6 +24,21 @@ from .dual_board import (
 from .heat_soak import HeatSoakConfig, HeatSoakResult, simulate_heat_soak
 from .kalico_bridge import CompiledSyncISR, KalicoBundle, load_kalico_bundle
 from .kalico_chelper import CompiledIntegrateSmoother, is_kalico_chelper_available
+from .kalico_extruder_mpc import (
+    CompiledKalicoExtruder,
+    ExtruderMpcBenchResult,
+    KalicoMpcSimResult,
+    is_kalico_extruder_available,
+    run_kalico_extruder_mpc_bench,
+    run_real_kalico_mpc_sim,
+)
+from .klippy_batch import (
+    KlippyBatchResult,
+    build_stm32h723_mcu_dict,
+    generate_dual_ouroboros_batch_cfg,
+    is_klippy_batch_available,
+    run_klippy_batch,
+)
 from .monte_carlo import MonteCarloResult, ToleranceSpec, run_monte_carlo_envelope
 from .nonlinear_belt import (
     NonlinearBeltConfig,
@@ -38,16 +53,20 @@ from .runner import BenchReport, ScenarioResult, run_virtual_bench
 __all__ = [
     "BenchReport",
     "CompiledIntegrateSmoother",
+    "CompiledKalicoExtruder",
     "CompiledSyncISR",
     "DigitalTwinConfig",
     "DigitalTwinResult",
     "DualBoardConfig",
     "DualBoardResult",
+    "ExtruderMpcBenchResult",
     "FaultConfig",
     "HeatSoakConfig",
     "HeatSoakResult",
     "JitterMatrixReport",
     "KalicoBundle",
+    "KalicoMpcSimResult",
+    "KlippyBatchResult",
     "MonteCarloResult",
     "NonlinearBeltConfig",
     "NonlinearBeltResult",
@@ -56,9 +75,16 @@ __all__ = [
     "SimResult",
     "SlackEnvelopeReport",
     "ToleranceSpec",
+    "build_stm32h723_mcu_dict",
+    "generate_dual_ouroboros_batch_cfg",
     "is_kalico_chelper_available",
+    "is_kalico_extruder_available",
+    "is_klippy_batch_available",
     "load_kalico_bundle",
+    "run_kalico_extruder_mpc_bench",
+    "run_klippy_batch",
     "run_monte_carlo_envelope",
+    "run_real_kalico_mpc_sim",
     "run_virtual_bench",
     "simulate_2d_coupled_plant",
     "simulate_digital_twin",

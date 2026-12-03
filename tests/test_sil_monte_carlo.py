@@ -25,11 +25,14 @@ _KALICO_REPO = pathlib.Path("/Users/jumpybeetroot/Projects/kalico")
 
 
 def _maybe_load_kalico_bundle():
-    if not (_KALICO_REPO / "klippy" / "extras").is_dir():
-        return None
-    from printsim.sil.kalico_bridge import load_kalico_bundle
+    try:
+        if not (_KALICO_REPO / "klippy" / "extras").is_dir():
+            return None
+        from printsim.sil.kalico_bridge import load_kalico_bundle
 
-    return load_kalico_bundle(_KALICO_REPO)
+        return load_kalico_bundle(_KALICO_REPO)
+    except OSError:
+        return None
 
 
 # ---------------------------------------------------------------------------

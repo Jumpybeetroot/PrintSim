@@ -12,13 +12,22 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 SPEC_PATH = REPO_ROOT / "docs" / "dual_ouroboros_reference_spec.yaml"
 KALICO_REPO = REPO_ROOT.parent / "kalico"
 
+def _safe_is_file(path: pathlib.Path) -> bool:
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
 _REQUIRES_KALICO = pytest.mark.skipif(
-    not (KALICO_REPO / "klippy" / "extras" / "feature_accel.py").is_file(),
+    not _safe_is_file(KALICO_REPO / "klippy" / "extras" / "feature_accel.py"),
     reason="Requires local sibling Kalico repo checkout",
 )
 _REQUIRES_KALICO_AND_GCC = pytest.mark.skipif(
-    not (KALICO_REPO / "src" / "tmc4671_sync.c").is_file() or shutil.which("gcc") is None,
-    reason="Requires local sibling Kalico repo and gcc for C-ISR compilation",
+    not _safe_is_file(KALICO_REPO / "src" / "tmc4671_sync.c")
+    or not _safe_is_file(KALICO_REPO / "klippy" / "extras" / "tmc4671_ff_table.py")
+    or shutil.which("gcc") is None,
+    reason="Requires readable local sibling Kalico repo and gcc for C-ISR compilation",
 )
 
 

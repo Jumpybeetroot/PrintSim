@@ -2728,6 +2728,11 @@ def sil_cmd(
     gcode: Optional[Path] = typer.Option(
         None, "--gcode", help="Optional real OrcaSlicer/PrusaSlicer .gcode file to replay"
     ),
+    printer_cfg: Optional[Path] = typer.Option(
+        None,
+        "--printer-cfg",
+        help="Optional custom Kalico printer.cfg to boot inside real klippy.py batch mode",
+    ),
     frame_profile: Optional[str] = typer.Option(
         None, "--frame-profile", help="Optional frame.profile override (e.g. extrusion_3030)"
     ),
@@ -2761,6 +2766,7 @@ def sil_cmd(
         gcode_path=gcode,
         frame_profile_override=frame_profile,
         report_html_path=report_html,
+        printer_cfg_path=printer_cfg,
     )
     if save_json is not None:
         save_json.parent.mkdir(parents=True, exist_ok=True)

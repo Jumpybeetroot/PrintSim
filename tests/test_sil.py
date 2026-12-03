@@ -33,12 +33,21 @@ def test_sil_plant_extraction_from_spec():
     assert p.frame_mode_damping > 0.0
 
 
+def _safe_is_file(path: pathlib.Path) -> bool:
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
 @pytest.mark.skipif(
-    not (KALICO_REPO / "src" / "tmc4671_sync.c").is_file() or shutil.which("gcc") is None,
-    reason="Requires local sibling Kalico repo and gcc for C-ISR compilation",
+    not _safe_is_file(KALICO_REPO / "src" / "tmc4671_sync.c")
+    or not _safe_is_file(KALICO_REPO / "klippy" / "extras" / "tmc4671_ff_table.py")
+    or shutil.which("gcc") is None,
+    reason="Requires readable local sibling Kalico repo and gcc for C-ISR compilation",
 )
 def test_sil_full_virtual_bench_passes_all_six_scenarios():
-    """Full 9-scenario end-to-end SIL/FIL bench passes against real Kalico code."""
+    """Full 11-scenario end-to-end SIL/FIL bench passes against real Kalico code."""
     from printsim.sil import run_virtual_bench
 
     report = run_virtual_bench(
@@ -46,6 +55,6 @@ def test_sil_full_virtual_bench_passes_all_six_scenarios():
         kalico_repo=KALICO_REPO,
         frame_profile_override="extrusion_3030",
     )
-    assert len(report.scenarios) == 9
+    assert len(report.scenarios) == 11
     failures = [f"{s.name}: {s.summary}" for s in report.scenarios if not s.passed]
     assert report.passed, f"SIL virtual bench failures:\n" + "\n".join(failures)
