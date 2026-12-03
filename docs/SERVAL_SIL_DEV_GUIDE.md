@@ -9,7 +9,7 @@ Without flashing a single MCU, PrintSim evaluates Serval's piecewise cubic polyn
 - **`mode_inverse` robustness sweep** (`df ∈ [-6%, +6%]` resonant-frequency detuning + bed-corner spatial frequency shifts)
 - **Drive-plant verification** (`open_loop_stepper` missed-step / load-angle audit vs. `foc_closed_loop` tracking plant)
 - **Follower-axis PA audit** (Direct Drive `--bowden-mm 0.0` or arbitrary Bowden tube lengths)
-- **A/B Pareto diff & HTML/SVG reports** (`dominates`, `faster_less_accurate`, `slower_more_accurate`, `dominated`)
+- **A/B Pareto diff & HTML/SVG reports** (`pareto_dominant`, `pareto_tradeoff`, `equivalent`, `pareto_dominated`, `regressed_missed_steps`)
 - **4-printer regression fleet** (`corexy_voron_style`, `voron_monolith_awd`, `vzbot_330_awd`, `dual_ouroboros_reference_spec`)
 
 This guide is designed so **any Serval developer or AI coding agent** (Antigravity, Claude Code, Cursor, Codex, Gemini CLI) can verify motion-planner edits in under 2 minutes.
@@ -48,8 +48,8 @@ uv run printsim sil-serval <spec.yaml> [OPTIONS]
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
-| `--trajectory <path>` | *(built-in $G^2$ clothoid torture square)* | Path to a Serval trajectory file: piecewise cubic `.json` / `.jsonl`, sampled `.csv`, or `.npz`. |
-| `--compare <baseline_path>` | *(none)* | Optional baseline trajectory for A/B Pareto diff (`dominates` / `faster_less_accurate` / `slower_more_accurate` / `dominated`). |
+| `--trajectory <path>` | *(built-in $G^2$ clothoid torture square)* | Path to a Serval trajectory file: piecewise cubic `.json`, sampled `.csv`, or `.npz` (for `.jsonl` streams, use Python `parse_serval_dump_stream()`). |
+| `--compare <baseline_path>` | *(none)* | Optional baseline trajectory for A/B Pareto diff (`pareto_dominant` / `pareto_tradeoff` / `equivalent` / `pareto_dominated` / `regressed_missed_steps`). |
 | `--drive <mode>` | `open_loop_stepper` | Motor drive plant: `open_loop_stepper` (missed-step / load-angle check) or `foc_closed_loop`. |
 | `--fleet` | `false` | Run across the 4-printer regression fleet (`corexy_voron_style`, `voron_monolith_awd`, `vzbot_330_awd`, `dual_ouroboros_reference_spec`). |
 | `--torture-suite` | `false` | Run the 5-feature fine-detail torture suite (`square_20mm`, `acute_45deg`, `notch_1mm`, `staircase_0_5mm`, `circle_r1_5mm`) across `unshaped_clothoid`, `mzv_clothoid`, and `mzv_kelvin_voigt`. |
@@ -185,20 +185,7 @@ pub fn write_serval_jsonl<W: Write>(
 
 ### Passing `serval-dump` Output into PrintSim
 
-```bash
-# 1. From a serval-dump binary (or cargo test writing to /tmp/serval_cand.jsonl):
-cargo run --release --bin serval-dump -- --corner-dev-um 30 > /tmp/serval_cand.jsonl
-uv run printsim sil-serval examples/voron_monolith_awd.yaml \
-  --trajectory /tmp/serval_cand.jsonl \
-  --report-html /tmp/serval_eval.html
-
-# 2. Or pipe directly via process substitution (bash/zsh):
-uv run printsim sil-serval examples/voron_monolith_awd.yaml \
-  --trajectory <(cargo run --quiet --release --bin serval-dump) \
-  --json
-```
-
-In Python, `parse_serval_dump_stream()` accepts either the `.jsonl` file path or the raw stdout string directly:
+In Python, `parse_serval_dump_stream()` accepts either a `.jsonl` file path or the raw stdout string directly, and you can pass the resulting `PlannerTrajectory` to `evaluate_serval_trajectory()` / `compare_trajectories()` (or export it to `.json`/`.csv` for `printsim sil-serval --trajectory`):
 
 ```python
 from printsim.sil import parse_serval_dump_stream
@@ -265,9 +252,9 @@ curl -s -X POST http://127.0.0.1:8000/api/sil/serval \
 | Request Field | Type | Description |
 | :--- | :--- | :--- |
 | `spec_path` / `spec_yaml` | `string` *(optional)* | Printer YAML preset path (e.g. `examples/voron_monolith_awd.yaml`) or inline YAML string. |
-| `trajectory_json` | `object \| string` *(optional)* | Inline piecewise cubic JSON object or JSONL stream string (defaults to built-in clothoid square if omitted). |
+| `trajectory_json` | `object \| string` *(optional)* | Inline piecewise cubic JSON object or JSON string (defaults to built-in clothoid square if omitted). |
 | `trajectory_csv` | `string` *(optional)* | Inline sampled CSV text (`t_s,x_mm,y_mm[,e_mm]`) as an alternative to `trajectory_json`. |
-| `baseline_json` / `baseline_csv` | `object \| string` *(optional)* | Optional baseline trajectory for A/B Pareto diff classification (`dominates`, `faster_less_accurate`, `slower_more_accurate`, `dominated`). |
+| `baseline_json` / `baseline_csv` | `object \| string` *(optional)* | Optional baseline trajectory for A/B Pareto diff classification (`pareto_dominant`, `pareto_tradeoff`, `equivalent`, `pareto_dominated`, `regressed_missed_steps`). |
 | `drive_type` | `string` | `"open_loop_stepper"` (default) or `"foc_closed_loop"`. |
 | `bowden_length_mm` | `float` | Bowden tube length in mm for follower-axis PA audit (`0.0` = Direct Drive). |
 | `fleet` | `bool` | When `true`, evaluates across all 4 regression fleet printers. |
@@ -302,7 +289,7 @@ PrintSim exposes Serval SIL verification directly over its stdio MCP server (`pr
 | MCP Tool | What It Does |
 | :--- | :--- |
 | `evaluate_serval_trajectory` | Runs the full Serval SIL v1 audit on a cubic `.json`, sampled `.csv`/`.npz`, or built-in $G^2$ clothoid torture square: $C^0/C^1/C^2$ continuity audit, `shaped_corner` claimed-vs-actual geometric error, `mode_inverse` `df ∈ [-6%, +6%]` + bed-corner stress sweep, open-loop stepper missed-step check (or closed-loop FOC), and follower-axis PA audit. |
-| `compare_serval_trajectories` | Runs an A/B Pareto diff between a candidate trajectory and a baseline trajectory, classifying the result as `dominates`, `faster_less_accurate`, `slower_more_accurate`, or `dominated`, with optional dark-themed HTML/SVG report output. |
+| `compare_serval_trajectories` | Runs an A/B Pareto diff between a candidate trajectory and a baseline trajectory, classifying the result as `pareto_dominant`, `pareto_tradeoff`, `equivalent`, `pareto_dominated`, or `regressed_missed_steps`, with optional dark-themed HTML/SVG report output. |
 
 Complementary PrintSim MCP tools (`evaluate_printer_yaml`, `belt_sim`, `calibrate_adxl_csv`) remain available in the same server when tuning physical printer specs or matching real ADXL resonance logs.
 
@@ -319,7 +306,7 @@ Whenever you modify `rust/geometry/src/shaped_corner.rs`, `mode_inverse`,
 the piecewise cubic streamer, corner blending, or follower-axis Pressure
 Advance (PA):
 
-1. Export the test trajectory as a piecewise cubic `.json` / `.jsonl` (or sampled `.csv`)
+1. Export the test trajectory as a piecewise cubic `.json` (or sampled `.csv`)
    and run PrintSim's Serval SIL v1 suite via the `evaluate_serval_trajectory`
    MCP tool OR via CLI:
    `uv --directory /path/to/printsim run printsim sil-serval examples/voron_monolith_awd.yaml --trajectory /tmp/serval_candidate.json --report-html /tmp/serval_sil_report.html`
@@ -331,7 +318,7 @@ Advance (PA):
    - Follower-axis PA extrusion audit (add `--bowden-mm <len>` when touching Bowden PA)
 3. When optimizing speed vs. accuracy, run an A/B Pareto diff against the
    pre-change baseline via `compare_serval_trajectories` (or `--compare /tmp/serval_baseline.json`)
-   and confirm the candidate is not `dominated`.
+   and confirm the candidate is not `pareto_dominated` or `regressed_missed_steps`.
 4. Before opening a PR, run the 4-printer regression fleet (`--fleet --json`)
    and confirm all 4 fleet printers pass.
 ```

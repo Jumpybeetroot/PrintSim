@@ -1238,17 +1238,33 @@ def run_serval_fleet_bench(
         resolved = _resolve_spec_path(spec_rel)
         spec = PrinterSpec.from_yaml(resolved)
         params = PlantParams.from_printer_spec(spec)
+        stepper = StepperDriveParams.from_printer_spec(spec)
+        stepper_meta = {
+            "name": stepper.name,
+            "motors_per_belt": int(stepper.motors_per_belt),
+            "v_bus_v": round(float(stepper.v_bus_v), 2),
+            "i_rms_a": round(float(stepper.i_rms_a), 3),
+            "holding_torque_nm": round(float(stepper.holding_torque_nm), 4),
+            "r_phase_ohm": round(float(stepper.r_phase_ohm), 4),
+            "l_phase_mh": round(float(stepper.l_phase_h) * 1e3, 4),
+        }
         if baseline is not None:
-            diff = compare_trajectories(baseline, traj, params, drive_type=drive_type)
+            diff = compare_trajectories(
+                baseline, traj, params, drive_type=drive_type, stepper=stepper
+            )
             entry = diff.to_dict()
             entry["spec_path"] = str(spec_rel)
+            entry["stepper"] = stepper_meta
             printers_out.append(entry)
             if not diff.candidate.passed:
                 all_passed = False
         else:
-            rep = evaluate_serval_trajectory(traj, params, drive_type=drive_type)
+            rep = evaluate_serval_trajectory(
+                traj, params, drive_type=drive_type, stepper=stepper
+            )
             entry = rep.to_dict()
             entry["spec_path"] = str(spec_rel)
+            entry["stepper"] = stepper_meta
             printers_out.append(entry)
             if not rep.passed:
                 all_passed = False
@@ -1261,6 +1277,187 @@ def run_serval_fleet_bench(
         "all_passed": all_passed,
         "printers": printers_out,
     }
+
+
+def write_serval_fleet_html(
+    fleet_payload: dict[str, Any],
+    out_path: str | pathlib.Path,
+) -> pathlib.Path:
+    """Write a self-contained dark-themed HTML/SVG report for a Serval fleet run."""
+    dest = pathlib.Path(out_path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+
+    printers: list[dict[str, Any]] = list(fleet_payload.get("printers", []))
+    traj_name = str(fleet_payload.get("trajectory_name", "trajectory"))
+    base_name = fleet_payload.get("baseline_name")
+    drive_mode = str(fleet_payload.get("drive_mode", "open_loop_stepper"))
+    all_passed = bool(fleet_payload.get("all_passed", False))
+
+    rows_html_parts: list[str] = []
+    bar_items: list[tuple[str, float, float, bool]] = []
+    passed_count = 0
+    missed_count = 0
+    worst_geom = 0.0
+    worst_mistuned = 0.0
+
+    for row in printers:
+        cand = row["candidate"] if "candidate" in row else row
+        pname = str(row.get("printer_name", cand.get("printer_name", row.get("spec_path", "?"))))
+        geom = float(cand.get("corner_audit", {}).get("worst_geom_err_um", 0.0))
+        mist = float(cand.get("mode_inverse_stress", {}).get("worst_mistuned_err_um", 0.0))
+        missed = bool(cand.get("mode_inverse_stress", {}).get("any_missed_steps", False))
+        torque = float(cand.get("nominal_sim", {}).get("peak_torque_util_pct", 0.0))
+        is_passed = bool(cand.get("passed", False))
+        verdict = str(row.get("pareto_verdict", "PASS" if is_passed else "FAIL"))
+        st = row.get("stepper", {})
+        motor_desc = (
+            f"{st.get('motors_per_belt', '?')}x/belt, {st.get('v_bus_v', '?')} V, "
+            f"{st.get('i_rms_a', '?')} A"
+            if isinstance(st, dict) and st
+            else "n/a"
+        )
+
+        if is_passed:
+            passed_count += 1
+        if missed:
+            missed_count += 1
+        worst_geom = max(worst_geom, geom)
+        worst_mistuned = max(worst_mistuned, mist)
+        bar_items.append((pname, geom, mist, missed))
+
+        rows_html_parts.append(
+            f"<tr><td>{html.escape(pname)}</td>"
+            f"<td>{html.escape(motor_desc)}</td>"
+            f"<td>{geom:.2f}</td>"
+            f"<td>{mist:.2f}</td>"
+            f"<td>{torque:.1f}%</td>"
+            f"<td>{'YES' if missed else 'no'}</td>"
+            f"<td>{html.escape(verdict)}</td></tr>"
+        )
+
+    # Inline SVG bar chart comparing nominal vs worst-mistuned geometric error per printer
+    svg_w = 920
+    row_h = 38
+    svg_h = max(140, 64 + len(bar_items) * row_h)
+    max_val = max([1.0] + [max(g, m) for _, g, m, _ in bar_items])
+    bar_x0 = 260
+    bar_w_max = svg_w - bar_x0 - 80
+    svg_elems = [
+        f'<svg viewBox="0 0 {svg_w} {svg_h}" width="100%" xmlns="http://www.w3.org/2000/svg">',
+        f'<rect x="0" y="0" width="{svg_w}" height="{svg_h}" rx="8" fill="#161b22" stroke="#30363d"/>',
+        '<text x="16" y="24" fill="#e6edf3" font-size="13" font-weight="600">'
+        "Fleet Geometric Error (um): Nominal (blue) vs Worst Mistuned (amber/red)</text>",
+    ]
+    for idx, (pname, geom, mist, missed) in enumerate(bar_items):
+        y0 = 42 + idx * row_h
+        w_geom = max(2.0, bar_w_max * (geom / max_val))
+        w_mist = max(2.0, bar_w_max * (mist / max_val))
+        mist_color = "#f85149" if missed else "#d29922"
+        label_short = pname if len(pname) <= 32 else pname[:29] + "..."
+        svg_elems.append(
+            f'<text x="16" y="{y0 + 18}" fill="#c9d1d9" font-size="12">{html.escape(label_short)}</text>'
+        )
+        svg_elems.append(
+            f'<rect x="{bar_x0}" y="{y0 + 2}" width="{w_geom:.1f}" height="12" rx="2" fill="#58a6ff"/>'
+        )
+        svg_elems.append(
+            f'<rect x="{bar_x0}" y="{y0 + 16}" width="{w_mist:.1f}" height="12" rx="2" fill="{mist_color}"/>'
+        )
+        svg_elems.append(
+            f'<text x="{bar_x0 + max(w_geom, w_mist) + 8:.1f}" y="{y0 + 20}" '
+            f'fill="#8b949e" font-size="11">{geom:.1f} / {mist:.1f} um</text>'
+        )
+    svg_elems.append("</svg>")
+    svg_chart = "\n".join(svg_elems)
+
+    badge_color = "#f85149" if missed_count > 0 else ("#3fb950" if all_passed else "#d29922")
+    badge_text = (
+        f"FAIL ({missed_count} MISSED STEPS)"
+        if missed_count > 0
+        else ("PASS" if all_passed else f"BUDGET EXCEEDED ({passed_count}/{len(printers)} PASS)")
+    )
+    subtitle = (
+        f"Trajectory: {traj_name}"
+        + (f" vs Baseline: {base_name}" if base_name else "")
+        + f" | Drive mode: {drive_mode}"
+    )
+
+    doc = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Serval SIL Fleet Report — {html.escape(traj_name)}</title>
+<style>
+  :root {{
+    --bg: #0d1117; --card: #161b22; --border: #30363d; --text: #e6edf3; --muted: #8b949e;
+  }}
+  * {{ box-sizing: border-box; }}
+  body {{
+    margin: 0; padding: 24px; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    line-height: 1.45;
+  }}
+  .wrap {{ max-width: 1120px; margin: 0 auto; }}
+  header {{
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+    gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--border); margin-bottom: 20px;
+  }}
+  h1 {{ margin: 0; font-size: 1.25rem; font-weight: 600; }}
+  .sub {{ color: var(--muted); font-size: 0.85rem; margin-top: 4px; }}
+  .badge {{
+    display: inline-block; padding: 5px 12px; border-radius: 999px;
+    font-size: 0.78rem; font-weight: 600; color: #0d1117; background: {badge_color};
+  }}
+  .kpis {{
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 12px; margin-bottom: 20px;
+  }}
+  .kpi {{ background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }}
+  .kpi-label {{ color: var(--muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; }}
+  .kpi-val {{ font-size: 1.25rem; font-weight: 600; margin-top: 4px; }}
+  .card {{ background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 14px; margin-bottom: 18px; }}
+  table {{ width: 100%; border-collapse: collapse; font-size: 0.85rem; }}
+  th, td {{ padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: right; }}
+  th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) {{ text-align: left; }}
+  th {{ color: var(--muted); font-weight: 600; }}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Serval SIL Regression Fleet Report</h1>
+      <div class="sub">{html.escape(subtitle)}</div>
+    </div>
+    <span class="badge">{html.escape(badge_text)}</span>
+  </header>
+  <section class="kpis">
+    <div class="kpi"><div class="kpi-label">Fleet Size</div><div class="kpi-val">{len(printers)}</div></div>
+    <div class="kpi"><div class="kpi-label">Passed</div><div class="kpi-val">{passed_count} / {len(printers)}</div></div>
+    <div class="kpi"><div class="kpi-label">Missed Steps</div><div class="kpi-val">{missed_count}</div></div>
+    <div class="kpi"><div class="kpi-label">Worst Geom Err</div><div class="kpi-val">{worst_geom:.1f} um</div></div>
+    <div class="kpi"><div class="kpi-label">Worst Mistuned Err</div><div class="kpi-val">{worst_mistuned:.1f} um</div></div>
+  </section>
+  <section class="card">{svg_chart}</section>
+  <section class="card">
+    <h2 style="margin:0 0 10px 0;font-size:1rem;">Per-Printer Fleet Scorecard</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Printer</th><th>Motor Config</th><th>Geom Err (um)</th>
+          <th>Mistuned Err (um)</th><th>Torque Util</th><th>Missed Step</th><th>Verdict</th>
+        </tr>
+      </thead>
+      <tbody>{"".join(rows_html_parts)}</tbody>
+    </table>
+  </section>
+</div>
+</body>
+</html>
+"""
+    dest.write_text(doc, encoding="utf-8")
+    return dest
 
 
 __all__ = [
@@ -1280,4 +1477,5 @@ __all__ = [
     "run_mode_inverse_stress_sweep",
     "run_serval_fleet_bench",
     "write_serval_diff_html",
+    "write_serval_fleet_html",
 ]

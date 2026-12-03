@@ -431,6 +431,7 @@ def load_cubic_polynomial_json(
     source: str | pathlib.Path | dict[str, Any],
     *,
     dt_sample_s: float = 1e-4,
+    allow_file_path: bool = True,
 ) -> PlannerTrajectory:
     """Load a piecewise-cubic polynomial stream from a JSON file, string, or dict.
 
@@ -454,16 +455,19 @@ def load_cubic_polynomial_json(
     if isinstance(source, dict):
         payload = source
     elif isinstance(source, pathlib.Path):
+        if not allow_file_path:
+            raise ValueError("File path loading is disabled (allow_file_path=False)")
         default_name = source.stem
-        payload = json.loads(source.read_text(encoding="utf-8"))
+        payload = json.loads(source.read_text(encoding="utf-8-sig"))
     elif isinstance(source, str):
-        stripped = source.lstrip()
-        if stripped.startswith("{"):
-            payload = json.loads(source)
+        text = source.lstrip("\ufeff")
+        stripped = text.lstrip()
+        if not allow_file_path or stripped.startswith("{"):
+            payload = json.loads(text)
         else:
             p = pathlib.Path(source)
             default_name = p.stem
-            payload = json.loads(p.read_text(encoding="utf-8"))
+            payload = json.loads(p.read_text(encoding="utf-8-sig"))
     else:
         raise TypeError(
             f"source must be str, Path, or dict, got {type(source).__name__}"
@@ -557,11 +561,27 @@ def _finite_diff(y: np.ndarray, t_s: np.ndarray) -> np.ndarray:
     return np.gradient(y, t_s, edge_order=edge_order).astype(np.float64)
 
 
+def _has_required_csv_columns(header_line: str) -> bool:
+    """Return True if a CSV line parses into headers containing t, x, and y columns."""
+    parsed = next(csv.reader([header_line]), [])
+    header_map = {
+        col.lstrip("\ufeff").strip().lower(): col
+        for col in parsed
+        if col is not None and col.strip()
+    }
+    return (
+        _find_csv_column(header_map, ("t_s", "t")) is not None
+        and _find_csv_column(header_map, ("x_mm", "x")) is not None
+        and _find_csv_column(header_map, ("y_mm", "y")) is not None
+    )
+
+
 def load_sampled_trajectory_csv(
     source: str | pathlib.Path,
     *,
     dt_resample_s: float | None = None,
     name: str | None = None,
+    allow_file_path: bool = True,
 ) -> PlannerTrajectory:
     """Load a sampled trajectory from a CSV file path or raw CSV text.
 
@@ -572,22 +592,27 @@ def load_sampled_trajectory_csv(
       ``np.gradient`` if omitted)
     - acceleration: ``ax_mm_s2`` / ``ax``, ``ay_mm_s2`` / ``ay`` (optional; computed via
       ``np.gradient`` if omitted)
+
+    Set ``allow_file_path=False`` for untrusted/HTTP string payloads so ``source``
+    is always parsed as raw CSV text and never resolved against the local filesystem.
     """
     if dt_resample_s is not None and dt_resample_s <= 0.0:
         raise ValueError(f"dt_resample_s must be > 0, got {dt_resample_s}")
 
     default_name = "sampled_csv"
     if isinstance(source, pathlib.Path):
+        if not allow_file_path:
+            raise ValueError("File path loading is disabled (allow_file_path=False)")
         default_name = source.stem
-        csv_text = source.read_text(encoding="utf-8")
+        csv_text = source.read_text(encoding="utf-8-sig")
     elif isinstance(source, str):
-        if "\n" in source or "\r" in source:
+        if not allow_file_path or "\n" in source or "\r" in source:
             csv_text = source
         else:
             p = pathlib.Path(source)
             if p.exists():
                 default_name = p.stem
-                csv_text = p.read_text(encoding="utf-8")
+                csv_text = p.read_text(encoding="utf-8-sig")
             elif "," in source:
                 csv_text = source
             else:
@@ -595,20 +620,38 @@ def load_sampled_trajectory_csv(
     else:
         raise TypeError(f"source must be str or Path, got {type(source).__name__}")
 
-    lines = [
-        line
-        for line in csv_text.splitlines()
-        if line.strip() and not line.lstrip().startswith("#")
-    ]
+    csv_text = csv_text.lstrip("\ufeff")
+
+    leading_comments: list[str] = []
+    lines: list[str] = []
+    for line in csv_text.splitlines():
+        if not line.strip():
+            continue
+        if line.lstrip().startswith("#"):
+            if not lines:
+                leading_comments.append(line)
+            continue
+        lines.append(line)
+
     if not lines:
         raise ValueError("CSV trajectory source is empty")
+
+    # Support numpy.savetxt(header="t_s,x_mm,y_mm") which writes "# t_s,x_mm,y_mm"
+    if not _has_required_csv_columns(lines[0]) and leading_comments:
+        for comment_line in reversed(leading_comments):
+            candidate_header = comment_line.lstrip().lstrip("#").strip()
+            if _has_required_csv_columns(candidate_header):
+                lines.insert(0, candidate_header)
+                break
 
     reader = csv.DictReader(io.StringIO("\n".join(lines)))
     if not reader.fieldnames:
         raise ValueError("CSV trajectory source has no header row")
 
     header_map = {
-        col.strip().lower(): col for col in reader.fieldnames if col is not None
+        col.lstrip("\ufeff").strip().lower(): col
+        for col in reader.fieldnames
+        if col is not None
     }
 
     t_col = _find_csv_column(header_map, ("t_s", "t"))

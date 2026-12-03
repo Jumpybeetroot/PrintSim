@@ -272,11 +272,19 @@ def test_bed_stiffness_sweep_center_vs_corners_and_kalico_cfg(awd_bundle) -> Non
     assert sweep.x_freq_spread_pct > 5.0
     # Strong front/rear AWD branch stiffness asymmetry at corners
     assert sweep.max_awd_weight_imbalance > 0.4
-    assert sweep.mapped_max_freq_error_pct < sweep.unmapped_max_freq_error_pct
-    # Ready-to-paste Kalico [belt_frequency_map] snippet
+    max_shift = max(max(abs(p.f_x_shift_pct), abs(p.f_y_shift_pct)) for p in sweep.points)
+    assert sweep.unmapped_max_freq_error_pct == pytest.approx(max_shift, abs=0.05)
+    assert sweep.mapped_max_freq_error_pct == pytest.approx(0.25 * sweep.unmapped_max_freq_error_pct, abs=0.05)
+    # Ready-to-paste Kalico [belt_frequency_map] snippet reflects actual swept eigenfrequencies
     assert "[belt_frequency_map]" in sweep.kalico_belt_frequency_map_cfg
     assert "freq_x:" in sweep.kalico_belt_frequency_map_cfg
     assert "freq_y:" in sweep.kalico_belt_frequency_map_cfg
+    fx_line = [ln for ln in sweep.kalico_belt_frequency_map_cfg.splitlines() if ln.strip().startswith("freq_x:")][0]
+    fy_line = [ln for ln in sweep.kalico_belt_frequency_map_cfg.splitlines() if ln.strip().startswith("freq_y:")][0]
+    cfg_fx_vals = [float(tok.strip()) for tok in fx_line.split(":", 1)[1].split(",") if tok.strip()]
+    cfg_fy_vals = [float(tok.strip()) for tok in fy_line.split(":", 1)[1].split(",") if tok.strip()]
+    assert len(cfg_fx_vals) >= 4 and len(cfg_fy_vals) >= 4
+    assert min(cfg_fy_vals) >= 0.85 * center.f_y_hz and max(cfg_fy_vals) <= 1.25 * max(p.f_y_hz for p in sweep.points)
     assert json.loads(json.dumps(sweep.to_dict()))["center_f_y_hz"] == sweep.center_f_y_hz
 
     # Dynamic probe sweep on 2 points (center + front_left)
@@ -378,13 +386,107 @@ def test_smoother_kernel_preserves_endpoints_and_reduces_peak_accel() -> None:
     assert a_sm < 0.25 * a_raw
 
 
-def test_belt_sil_bridge_stays_outside_wasm_dispatch() -> None:
-    import sys
+def test_belt_tension_override_updates_damping(awd_bundle) -> None:
+    """Overriding pretension_n in BeltSimOptions must propagate to Costello belt damping."""
+    from printsim.fea.belt_drive_sim import BeltSimOptions
 
-    import printsim.wasm_dispatch  # noqa: F401
+    _, asm, _, _ = awd_bundle
+    mdl_lo = build_belt_drive_model(asm, BeltSimOptions(pretension_n=25.0, fast_preview=True))
+    mdl_hi = build_belt_drive_model(asm, BeltSimOptions(pretension_n=90.0, fast_preview=True))
+
+    assert mdl_lo.t0_n == pytest.approx(25.0)
+    assert mdl_hi.t0_n == pytest.approx(90.0)
+    # Lower tension produces higher Costello cord damping ratio than higher tension
+    assert mdl_lo.meta["zeta_belt"] > mdl_hi.meta["zeta_belt"]
+    assert not np.allclose(mdl_lo.c_damp, mdl_hi.c_damp)
+
+
+def test_i_peak_max_override_preserves_kt_and_scales_torque_saturation(awd_bundle) -> None:
+    """Overriding i_peak_max_a must not change motor Kt, so halving i_peak_max_a halves max torque."""
+    from printsim.sil.belt_sil_bridge import _extract_motor_electrical
+
+    spec, asm, mdl, _ = awd_bundle
+    e_nom = _extract_motor_electrical(spec, BeltSilConfig(tracking_mode="foc_torque"), mdl)
+    e_half = _extract_motor_electrical(
+        spec,
+        BeltSilConfig(tracking_mode="foc_torque", i_peak_max_a=0.5 * e_nom.i_peak_max_a),
+        mdl,
+    )
+    assert e_half.kt_nm_per_a == pytest.approx(e_nom.kt_nm_per_a, rel=1e-9)
+    assert e_half.i_peak_max_a == pytest.approx(0.5 * e_nom.i_peak_max_a, rel=1e-9)
+    assert (e_half.kt_nm_per_a * e_half.i_peak_max_a) == pytest.approx(
+        0.5 * (e_nom.kt_nm_per_a * e_nom.i_peak_max_a), rel=1e-9
+    )
+
+    # Dynamic saturation check: tight current limit clips iq and increases tracking error on a hard move
+    traj = build_1d_reversal_trajectory(spec, axis="y", accel_mm_s2=60000.0, dist_mm=14.0, settle_s=0.02)
+    r_nom = run_belt_sil(
+        spec,
+        traj,
+        BeltSilConfig(tracking_mode="foc_torque", fast_preview=True, n_record=300),
+        assembly=asm,
+        model=mdl,
+    )
+    i_clip = 0.6
+    r_low = run_belt_sil(
+        spec,
+        traj,
+        BeltSilConfig(tracking_mode="foc_torque", i_peak_max_a=i_clip, fast_preview=True, n_record=300),
+        assembly=asm,
+        model=mdl,
+    )
+    assert r_nom.peak_iq_a > i_clip + 0.1
+    assert r_low.peak_iq_a <= i_clip + 1e-6
+    assert r_low.peak_nozzle_error_um > r_nom.peak_nozzle_error_um
+
+
+@pytest.mark.parametrize("tracking_mode", ["foc_torque", "position"])
+def test_nonzero_start_time_trajectory_preserves_duration_and_ringing(awd_bundle, tracking_mode: str) -> None:
+    """Shifting trajectory t_s and move_end_s by +10 s must give identical step count and post-move ringing."""
+    spec, asm, mdl, _ = awd_bundle
+    base = build_1d_reversal_trajectory(spec, axis="y", accel_mm_s2=30000.0, dist_mm=14.0, settle_s=0.025)
+    t_shift = 10.0
+    shifted = SilTrajectory(
+        t_s=base.t_s + t_shift,
+        pos_xy_mm=base.pos_m * 1e3,
+        vel_xy_mm_s=base.vel_m_s * 1e3,
+        acc_xy_mm_s2=base.acc_m_s2 * 1e3,
+        move_end_s=base.move_end_s + t_shift,
+        label="shifted_10s",
+    )
+    cfg = BeltSilConfig(tracking_mode=tracking_mode, use_belt_inverse_ff=False, fast_preview=True, n_record=300)
+    r_base = run_belt_sil(spec, base, cfg, assembly=asm, model=mdl)
+    r_shift = run_belt_sil(spec, shifted, cfg, assembly=asm, model=mdl)
+
+    assert r_shift.n_steps == r_base.n_steps
+    assert r_shift.t_s[0] == pytest.approx(r_base.t_s[0] + t_shift, abs=1e-9)
+    assert r_shift.t_s[-1] == pytest.approx(r_base.t_s[-1] + t_shift, abs=1e-9)
+    assert r_base.ringing_peak_after_move_um > 1.0
+    assert r_shift.ringing_peak_after_move_um == pytest.approx(r_base.ringing_peak_after_move_um, rel=1e-4)
+    assert r_shift.ringing_rms_after_move_um == pytest.approx(r_base.ringing_rms_after_move_um, rel=1e-4)
+    assert r_shift.peak_nozzle_error_um == pytest.approx(r_base.peak_nozzle_error_um, rel=1e-4)
+
+
+def test_belt_sil_bridge_stays_outside_wasm_dispatch() -> None:
+    import subprocess
+    import sys
 
     wasm_src = Path(__file__).resolve().parents[1] / "src" / "printsim" / "wasm_dispatch.py"
     text = wasm_src.read_text(encoding="utf-8")
     assert "printsim.sil" not in text
     assert "belt_sil_bridge" not in text
-    assert "printsim.sil.belt_sil_bridge" in sys.modules
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys, printsim.wasm_dispatch; "
+                "bad = [m for m in sys.modules if m == 'printsim.sil' or m.startswith('printsim.sil.')]; "
+                "assert not bad, f'wasm_dispatch imported sil modules: {bad}'"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr or proc.stdout

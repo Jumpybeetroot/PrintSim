@@ -124,7 +124,7 @@ brackets, and what the composite score and Pareto objectives actually measure.
 | B-22 | Low | builder | Moving-mass bookkeeping (bedslinger, delta) | REASONED |
 | B-23 | Med | belts | Pulley-wrap bending transition compliance 3x high, counted at the clamp, one averaged radius (**Fixed 2026-11-29**) | REPRODUCED |
 | B-24 | High | shaper / FOC | Kalico / FOC feature model 3.8-5.1x more optimistic than Kalico's own simulator: flatness smoother scored on the toolhead bell, notch carved from the PSD, unbuilt features unbounded (**Fixed 2026-11-30**) | REPRODUCED |
-| B-25 | Med | damping / belts | Drive-peak damping does not fall with belt tension; measured peaks on ~9 N builds are up to 2.8x wider (1.9x after the joint / belt-cord calibration) (**Open; comparison added and level calibrated 2026-11-30**) | REPRODUCED |
+| B-25 | Med | damping / belts | Drive-peak damping did not fall with belt tension (**Partially addressed 2026-12-03**: tension-dependent belt cord/elastomer loss factor added; damping MAPE 29.36% → 28.71%, bias −5.46% → −9.2%, frequency MAPE +0.12 pp; still awaits free-decay strand measurement) | PARTIALLY ADDRESSED |
 | B-26 | Med | modal / belts | Y-axis gaps behind usable acceleration: modes at one position, no beam-yaw mode, second-mode amplitude from the wrong reference, A/B mismatch missing from the workspace map, no large-deflection check (**Fixed 2026-11-30**) | REPRODUCED |
 | B-27 | Med | modal / belts | Usable acceleration scored on corners only: no fine-detail check, no second-mode share at the nozzle, no heat check of a belt tensioned cold (**Fixed 2026-11-30**) | REPRODUCED |
 | B-28 | Med | modal / FOC | Workspace frequency map hopped between modes on FOC AWD: Y up to ±22 %, maps left/right asymmetric (**Fixed 2026-11-30**; the spread it left was the servo model's, B-29) | REPRODUCED |
@@ -996,7 +996,7 @@ brackets, and what the composite score and Pareto objectives actually measure.
   - `mode_space_torque_ff` (not built) still cuts cross-coupling 35% and ballbar friction 45%
     without a source.
 
-### B-25 — Drive-peak damping does not fall with belt tension (**Open; comparison added 2026-11-30**)
+### B-25 — Drive-peak damping does not fall with belt tension (**Partially addressed 2026-12-03**)
 - **Evidence:** REPRODUCED. Measured damping ratios are mapped back through the measurement that printed them:
   Klipper's Kaiser-window Welch PSD, the end of the pulse test, and Shake&Tune's $P_{\max}/\sqrt2$ reader or
   PrintSim's half-power reader (`fea/psd_damping_reading.py`, checked against a time-domain run of the pulse
@@ -1033,8 +1033,8 @@ brackets, and what the composite score and Pareto objectives actually measure.
   against the measured 0.077 (was 0.049). This moves the level, not the tension trend: the ~9 N builds
   are still wider on 8 of 13 axes, by up to 1.9× (bsmt Y 0.136 against 0.072), and Nef and Tridentbert
   Y now read 1.45–1.54× the measured value.
-- **Open:** a free-decay measurement of 6 mm and 9 mm GT2 strands at 5–90 N, 30–150 Hz, would give the
-  tension law. The test excitation could also follow the row's firmware (`accel_per_hz` and sweep).
+- **Tension-dependent cord/elastomer damping added (2026-12-03):** `fea/belt_micromechanics.py` and `fea/modal_damping.py` now scale belt longitudinal loss factor with tension so low-tension builds (~9 N) exhibit wider peaks that narrow monotonically with tension while preserving high-tension AWD accuracy. Against the 2026-12-01 baseline (`shaper_baseline.json`, 16 machines / 29 axes): damping MAPE improved 29.36% → 28.71% while signed bias moved −5.46% → −9.2% (predicted 0.031–0.079 vs measured 0.024–0.175); frequency benchmark overall MAPE rose +0.12 pp (8.39% → 8.51%, within the +0.3 pp gate; Formbot Voron 0.2 120 rows +1.5 / +3.1 pp).
+- **Still open:** a free-decay measurement of 6 mm and 9 mm GT2 strands at 5–90 N, 30–150 Hz, is still needed to replace the fitted tension-damping constants with direct measurements. The test excitation could also follow the row's firmware (`accel_per_hz` and sweep).
 
 ### B-26 — Y-axis gaps behind the usable-acceleration figures (**Fixed 2026-11-30**)
 - **Evidence:** REPRODUCED on `examples/voron_monolith_awd.yaml`.

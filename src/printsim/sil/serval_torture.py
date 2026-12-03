@@ -237,6 +237,8 @@ class TortureFeatureScore:
     worst_mistuned_err_um: float
     ringing_tail_um: float
     missed_steps: bool
+    claimed_corner_dev_um: float = 30.0
+    budget_met: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to a JSON-safe dictionary."""
@@ -247,6 +249,8 @@ class TortureFeatureScore:
             "worst_mistuned_err_um": round(float(self.worst_mistuned_err_um), 4),
             "ringing_tail_um": round(float(self.ringing_tail_um), 4),
             "missed_steps": bool(self.missed_steps),
+            "claimed_corner_dev_um": round(float(self.claimed_corner_dev_um), 4),
+            "budget_met": bool(self.budget_met),
         }
 
 
@@ -262,6 +266,7 @@ class ServalTortureReport:
     worst_nominal_err_um: float
     worst_mistuned_err_um: float
     any_missed_steps: bool
+    passed: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to a JSON-safe dictionary."""
@@ -274,6 +279,7 @@ class ServalTortureReport:
             "worst_nominal_err_um": round(float(self.worst_nominal_err_um), 4),
             "worst_mistuned_err_um": round(float(self.worst_mistuned_err_um), 4),
             "any_missed_steps": bool(self.any_missed_steps),
+            "passed": bool(self.passed),
         }
 
     def to_markdown(self) -> str:
@@ -349,6 +355,8 @@ def run_serval_torture_suite(
                 worst_mistuned_err_um=float(stress.worst_mistuned_err_um),
                 ringing_tail_um=ringing_tail_um,
                 missed_steps=bool(stress.any_missed_steps),
+                claimed_corner_dev_um=float(corner_dev_um),
+                budget_met=bool(float(stress.nominal_err_um) <= float(corner_dev_um)),
             )
         )
 
@@ -356,6 +364,7 @@ def run_serval_torture_suite(
     worst_nom_um = float(max((s.nominal_err_um for s in scores), default=0.0))
     worst_mis_um = float(max((s.worst_mistuned_err_um for s in scores), default=0.0))
     any_missed = any(s.missed_steps for s in scores)
+    passed = (not any_missed) and all(s.budget_met for s in scores)
 
     return ServalTortureReport(
         printer_name=str(params.name),
@@ -366,6 +375,7 @@ def run_serval_torture_suite(
         worst_nominal_err_um=worst_nom_um,
         worst_mistuned_err_um=worst_mis_um,
         any_missed_steps=any_missed,
+        passed=passed,
     )
 
 
@@ -736,6 +746,8 @@ def compare_serval_torture_strategies(
         "reports": [rep.to_dict() for rep in reports],
         "best_nominal_strategy": best_nom.label,
         "best_mistuned_strategy": best_mis.label,
+        "any_missed_steps": any(rep.any_missed_steps for rep in reports),
+        "all_passed": all(rep.passed for rep in reports),
         "html_path": str(html_dest) if html_dest is not None else None,
     }
 

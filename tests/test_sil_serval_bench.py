@@ -213,17 +213,32 @@ def test_mode_inverse_sweep_and_compare_and_html(tmp_path: pathlib.Path) -> None
         base_traj, cand_traj, params, df_grid=(-0.06, 0.0, 0.06)
     )
     assert isinstance(diff, TrajectoryDiffReport)
-    assert diff.pareto_verdict in {
-        "pareto_dominant",
-        "pareto_dominated",
-        "pareto_tradeoff",
-        "equivalent",
-        "regressed_missed_steps",
-    }
+    # Candidate tightens corner_dev_um (50 -> 25 um) at the cost of slower duration,
+    # so it must not be classified as equivalent or regressed_missed_steps.
+    assert diff.delta_duration_ms > 0.0
+    assert diff.pareto_verdict in {"pareto_tradeoff", "pareto_dominated"}
     assert "Serval A/B Trajectory Diff" in diff.to_markdown()
     diff_dict = diff.to_dict()
     assert diff_dict["baseline_name"] == "baseline_50um"
     assert diff_dict["candidate_name"] == "candidate_25um"
+
+    # Comparing identical trajectories must classify as strictly equivalent
+    same_diff = compare_trajectories(
+        base_traj, base_traj, params, df_grid=(-0.06, 0.0, 0.06)
+    )
+    assert same_diff.pareto_verdict == "equivalent"
+
+    # Unit-test all 5 Pareto verdict branches directly so none can silently rot
+    from types import SimpleNamespace
+    from printsim.sil.serval_bench import _classify_pareto_verdict
+
+    ok_rep = SimpleNamespace(mode_inverse_stress=SimpleNamespace(any_missed_steps=False))
+    miss_rep = SimpleNamespace(mode_inverse_stress=SimpleNamespace(any_missed_steps=True))
+    assert _classify_pareto_verdict(ok_rep, miss_rep, -10.0, -5.0, -5.0) == "regressed_missed_steps"
+    assert _classify_pareto_verdict(ok_rep, ok_rep, -10.0, -2.0, 0.0) == "pareto_dominant"
+    assert _classify_pareto_verdict(ok_rep, ok_rep, 10.0, 2.0, 0.0) == "pareto_dominated"
+    assert _classify_pareto_verdict(ok_rep, ok_rep, -10.0, 5.0, 0.0) == "pareto_tradeoff"
+    assert _classify_pareto_verdict(ok_rep, ok_rep, 0.0, 0.0, 0.0) == "equivalent"
 
     # Self-contained HTML/SVG report for both diff and single-eval modes
     html_diff_path = write_serval_diff_html(
@@ -293,3 +308,186 @@ def test_serval_fleet_specs_exist_and_runner_works() -> None:
     assert diff_res["fleet_count"] == 1
     assert diff_res["baseline_name"] == "fleet_base"
     assert "pareto_verdict" in diff_res["printers"][0]
+
+
+def test_serval_fleet_bench_uses_per_printer_motors() -> None:
+    """Fleet runner must hydrate each printer's own stepper (2WD 24V vs AWD 48V)."""
+    verts = [(0.0, 0.0), (15.0, 0.0), (15.0, 15.0)]
+    traj = build_clothoid_corner_trajectory(
+        verts,
+        cruise_vel_mm_s=300.0,
+        accel_mm_s2=35000.0,
+        corner_dev_um=30.0,
+        dt_sample_s=4e-4,
+        name="fleet_motor_diff",
+    )
+
+    fleet_res = run_serval_fleet_bench(
+        traj,
+        fleet_specs=(
+            "examples/corexy_voron_style.yaml",
+            "examples/voron_monolith_awd.yaml",
+        ),
+    )
+    assert fleet_res["fleet_count"] == 2
+    voron_2wd, monolith_awd = fleet_res["printers"]
+
+    assert voron_2wd["stepper"]["motors_per_belt"] == 1
+    assert voron_2wd["stepper"]["v_bus_v"] == pytest.approx(24.0, abs=0.1)
+    assert monolith_awd["stepper"]["motors_per_belt"] == 2
+    assert monolith_awd["stepper"]["v_bus_v"] == pytest.approx(48.0, abs=0.1)
+    assert voron_2wd["stepper"]["holding_torque_nm"] != monolith_awd["stepper"]["holding_torque_nm"]
+
+    # 2WD 24V Voron must have significantly higher torque utilization than 48V AWD Monolith
+    voron_torque = float(voron_2wd["nominal_sim"]["peak_torque_util_pct"])
+    monolith_torque = float(monolith_awd["nominal_sim"]["peak_torque_util_pct"])
+    assert voron_torque > monolith_torque * 1.5
+
+
+def test_cli_sil_serval_fleet_writes_html_report(tmp_path: pathlib.Path) -> None:
+    """`sil-serval --fleet --report-html` writes a valid fleet HTML/SVG report."""
+    from typer.testing import CliRunner
+
+    from printsim.cli import app
+    from printsim.sil.trajectory_io import save_trajectory_npz
+
+    verts = [(140.0, 140.0), (160.0, 140.0), (160.0, 160.0), (140.0, 160.0), (140.0, 140.0)]
+    traj = build_clothoid_corner_trajectory(
+        verts,
+        cruise_vel_mm_s=250.0,
+        accel_mm_s2=6000.0,
+        corner_dev_um=60.0,
+        dt_sample_s=4e-4,
+        name="fleet_html_smoke",
+    )
+    traj_path = save_trajectory_npz(traj, tmp_path / "smoke.npz")
+    html_path = tmp_path / "fleet_report.html"
+
+    runner = CliRunner()
+    res = runner.invoke(
+        app,
+        [
+            "sil-serval",
+            "examples/voron_monolith_awd.yaml",
+            "--trajectory",
+            str(traj_path),
+            "--fleet",
+            "--strict",
+            "--report-html",
+            str(html_path),
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    assert html_path.is_file()
+    html_text = html_path.read_text(encoding="utf-8")
+    assert "<svg" in html_text
+    assert "Serval SIL Regression Fleet Report" in html_text
+    assert "24.0 V" in html_text
+    assert "48.0 V" in html_text
+
+
+def test_cli_sil_json_runs_wire_plant_and_nonlinear_belt_and_exits_nonzero(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+) -> None:
+    """`printsim sil --json` must run --wire-plant and --nonlinear-belt and exit 1 on wire-plant failure."""
+    import json
+    from types import SimpleNamespace
+
+    from typer.testing import CliRunner
+
+    import printsim.sil as sil_pkg
+    from printsim.cli import app
+
+    fake_report = SimpleNamespace(
+        passed=True,
+        printer_name="MockPrinter",
+        plant={
+            "f_y_hz": 90.0,
+            "zeta_y": 0.05,
+            "m_y_g": 650.0,
+            "f_x_hz": 120.0,
+            "zeta_x": 0.05,
+            "m_x_g": 220.0,
+            "foc_vel_bw_hz": 450.0,
+            "i_peak_max_a": 3.5,
+            "v_bus_usable_v": 44.0,
+        },
+        scenarios=[],
+        to_dict=lambda: {"printer_name": "MockPrinter", "passed": True, "scenarios": []},
+        to_json=lambda: json.dumps({"printer_name": "MockPrinter", "passed": True, "scenarios": []}),
+    )
+    fake_wp = SimpleNamespace(
+        passed=False,
+        plant_mode="foc",
+        step_timing=SimpleNamespace(total_steps=1234),
+        max_contour_err_um=95.0,
+        p95_contour_err_um=42.0,
+        peak_tracking_lag_um=60.0,
+        missed_steps=3,
+        to_dict=lambda: {"passed": False, "plant_mode": "foc", "missed_steps": 3},
+    )
+    fake_nb = SimpleNamespace(
+        regimes=[],
+        to_dict=lambda: {"regimes": [{"label": "center", "nonlinear_peak_error_um": 18.2}]},
+    )
+
+    calls: list[str] = []
+    monkeypatch.setattr(sil_pkg, "resolve_kalico_repo", lambda k: tmp_path)
+    monkeypatch.setattr(sil_pkg, "run_virtual_bench", lambda **kw: fake_report)
+    monkeypatch.setattr(
+        sil_pkg,
+        "generate_dual_ouroboros_batch_cfg",
+        lambda **kw: "[stepper_x]\n",
+    )
+
+    def _fake_wire(*args, **kwargs):
+        calls.append("wire_plant")
+        return fake_wp
+
+    def _fake_nb(*args, **kwargs):
+        calls.append("nonlinear_belt")
+        return fake_nb
+
+    monkeypatch.setattr(sil_pkg, "replay_klippy_batch_to_plant", _fake_wire)
+    monkeypatch.setattr(sil_pkg, "compare_linear_vs_nonlinear_sil", _fake_nb)
+
+    runner = CliRunner()
+    res_json = runner.invoke(
+        app,
+        [
+            "sil",
+            "examples/voron_monolith_awd.yaml",
+            "--wire-plant",
+            "--nonlinear-belt",
+            "--json",
+        ],
+    )
+    assert res_json.exit_code == 1, res_json.output
+    assert calls == ["wire_plant", "nonlinear_belt"]
+    payload = json.loads(res_json.stdout)
+    assert payload["passed"] is False
+    assert payload["wire_plant"]["missed_steps"] == 3
+    assert payload["nonlinear_belt"]["regimes"][0]["label"] == "center"
+
+    # Non-JSON mode must also exit 1 when wire-plant fails
+    calls.clear()
+    res_text = runner.invoke(
+        app,
+        [
+            "sil",
+            "examples/voron_monolith_awd.yaml",
+            "--wire-plant",
+        ],
+    )
+    assert res_text.exit_code == 1, res_text.output
+    assert calls == ["wire_plant"]
+
+
+def test_dual_ouroboros_spec_bfe_gear_ratio() -> None:
+    """Dual-Ouroboros reference spec BFE extruder gear_ratio matches 37:17 in printer.cfg."""
+    from printsim.schema.printer import PrinterSpec
+
+    repo_root = pathlib.Path(__file__).resolve().parents[1]
+    spec = PrinterSpec.from_yaml(repo_root / "docs" / "dual_ouroboros_reference_spec.yaml")
+    assert spec.toolhead.extruder.gear_ratio == pytest.approx(37.0 / 17.0, abs=1e-3)

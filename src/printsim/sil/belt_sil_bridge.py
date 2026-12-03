@@ -806,9 +806,10 @@ def _extract_motor_electrical(spec: PrinterSpec, cfg: BeltSilConfig, mdl: BeltDr
     )
     v_bus = 0.92 * v_supply
     i_rms = float(getattr(stepper, "rated_current_a", 2.5) or 2.5)
-    i_peak = float(cfg.i_peak_max_a if cfg.i_peak_max_a is not None else i_rms * math.sqrt(2.0))
+    i_rated_peak = i_rms * math.sqrt(2.0)
+    i_peak = float(cfg.i_peak_max_a if cfg.i_peak_max_a is not None else i_rated_peak)
     hold_t = float(getattr(stepper, "holding_torque_nm", 0.55) or 0.55)
-    kt = float(cfg.kt_peak_nm_per_a if cfg.kt_peak_nm_per_a is not None else hold_t / max(i_peak, 0.1))
+    kt = float(cfg.kt_peak_nm_per_a if cfg.kt_peak_nm_per_a is not None else hold_t / max(i_rated_peak, 0.1))
     r_ph = float(cfg.r_phase_ohm if cfg.r_phase_ohm is not None else getattr(stepper, "phase_resistance_ohm", 0.78) or 0.78)
     j_rot = float(getattr(stepper, "rotor_inertia_kg_m2", 6.8e-6) or 6.8e-6)
     r_p = float(mdl.rot_radius[mdl.drive_rot_idx[0]]) if mdl.drive_rot_idx.size else float(spec.gantry.belt.pitch_radius_m)
@@ -1308,12 +1309,14 @@ def _simulate_foc_torque_belt_drive(
     vc_tr = traj.vel_m_s
     ac_tr = traj.acc_m_s2
     dt_tr = float(t_tr[1] - t_tr[0])
+    t0_tr = float(t_tr[0])
     t_end = float(t_tr[-1])
+    t_dur = max(t_end - t0_tr, 0.0)
     n_tr = len(t_tr)
 
     # Precompute geometry along commanded path
-    n_g = max(int(math.ceil(t_end / cfg.geometry_step_s)) + 1, 2)
-    t_g = np.linspace(0.0, t_end, n_g)
+    n_g = max(int(math.ceil(t_dur / cfg.geometry_step_s)) + 1, 2)
+    t_g = np.linspace(t0_tr, t_end, n_g)
     qc_g = np.column_stack([np.interp(t_g, t_tr, qc_tr[:, 0]), np.interp(t_g, t_tr, qc_tr[:, 1])])
     lam_g = np.zeros((n_g, n_s), dtype=float)
     ell_g = np.zeros((n_g, n_s), dtype=float)
@@ -1479,8 +1482,8 @@ def _simulate_foc_torque_belt_drive(
     dt_belt = float(cfg.dt_s) if cfg.dt_s is not None else _estimate_dt(mdl)
     dt_foc = 0.25 / max(omega_bw, 1.0)
     dt = min(dt_belt, dt_foc)
-    n_steps = max(int(math.ceil(t_end / dt)), 1)
-    dt = t_end / n_steps
+    n_steps = max(int(math.ceil(t_dur / dt)), 1)
+    dt = t_dur / n_steps
 
     # Hoist invariants for fast RK4 integration
     mask_full = mdl.mode_mask
@@ -1551,7 +1554,7 @@ def _simulate_foc_torque_belt_drive(
     dphi_ref_tr = np.diff(phi_ref_tr, axis=0)
     dphid_ref_tr = np.diff(phid_ref_tr, axis=0)
     diq_ff_tr = np.diff(iq_ff_tr, axis=0)
-    inv_dtg = (n_g - 1) / max(t_end, 1e-12)
+    inv_dtg = (n_g - 1) / max(t_dur, 1e-12)
     inv_dtr = 1.0 / dt_tr
     g_clamp = n_g - 1.000001
     tr_clamp = n_tr - 1.000001
@@ -1768,7 +1771,7 @@ def _simulate_foc_torque_belt_drive(
         ) = _prepare_chunk(chunk_start, chunk_end)
 
         if chunk_start == 0:
-            _record(0, 0.0, y)
+            _record(0, t0_tr, y)
 
         for local_s in range(chunk_end - chunk_start):
             step = chunk_start + local_s + 1
@@ -1800,9 +1803,9 @@ def _simulate_foc_torque_belt_drive(
 
             if (step & 31) == 0 or step == n_steps:
                 if not np.all(np.isfinite(y)):
-                    raise FloatingPointError(f"FOC belt drive integration diverged at t = {step * h:.4f} s")
+                    raise FloatingPointError(f"FOC belt drive integration diverged at t = {t0_tr + step * h:.4f} s")
             if step % rec_stride == 0 or step == n_steps:
-                _record(ci1, step * h, y)
+                _record(ci1, t0_tr + step * h, y)
 
     return {
         "t_s": np.array(rec_t, dtype=float),
@@ -2301,9 +2304,11 @@ def _run_linear_plant_on_1d_traj(
     is_y = axis.lower() == "y"
     idx = 1 if is_y else 0
     dt_p = float(params.dt_plant_s)
+    t0_tr = float(traj.t_s[0])
     t_end = float(traj.t_s[-1])
-    n_p = max(int(math.ceil(t_end / dt_p)) + 1, 20)
-    t_grid = np.arange(n_p, dtype=float) * dt_p
+    t_dur = max(t_end - t0_tr, 0.0)
+    n_p = max(int(math.ceil(t_dur / dt_p)) + 1, 20)
+    t_grid = t0_tr + np.arange(n_p, dtype=float) * dt_p
 
     # Relative displacement starting from 0 so sil/plant.py runs cleanly
     p0_m = float(traj.pos_m[0, idx])

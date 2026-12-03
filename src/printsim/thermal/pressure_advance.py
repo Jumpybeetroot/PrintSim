@@ -512,8 +512,10 @@ def compute_filament_path_compliance(
     # evaluated at the thermally softened modulus along that run.
     p_cr_n = math.pi**2 * e_dd_eff_pa * i_fil_m4 / (0.5 * l_dd_m) ** 2
 
-    # Smooth Gent-Lindley (1959) radial bore confinement for nearly incompressible elastomers
-    # (nu >= 0.45) once axial force buckles them against the rigid direct-drive guide wall.
+    # Radially confined (oedometric, eps_r = eps_theta = 0) modulus for nearly incompressible
+    # elastomers (nu >= 0.45) once axial force buckles them against the rigid direct-drive bore:
+    #   E_oed = E * (1 - nu) / ((1 + nu) * (1 - 2*nu))  (11.56x at nu = 0.485),
+    # capped by the Tait solid bulk modulus K_solid, with a short unconfined gear-nip entry gap.
     d_guide_dd_m = he.heatbreak_id_mm * 1e-3
     f_est_n = 2.0 * max(mean_pressure_pa, 0.0) * a_fil_m2
     if (not is_bowden) and mech.poissons_ratio >= 0.45 and f_est_n > p_cr_n:
@@ -527,11 +529,10 @@ def compute_filament_path_compliance(
             b4m_per_k=tait.b4s_per_k,
             b5_k=tait.b5_k,
         )
-        s_nip = d_fil_m / (4.0 * max(l_nip_m, 1e-4))
-        e_nip_pa = 1.0 / (1.0 / (e_dd_eff_pa * (1.0 + 2.0 * s_nip**2)) + 1.0 / k_solid_pa)
-        clearance_dd_m = max(d_guide_dd_m - d_fil_m, 0.05e-3)
-        s_conf = d_fil_m / clearance_dd_m
-        e_conf_pa = 1.0 / (1.0 / (e_dd_eff_pa * (1.0 + 2.0 * s_conf**2)) + 1.0 / k_solid_pa)
+        nu_eff = min(mech.poissons_ratio, 0.495)
+        oed_factor = (1.0 - nu_eff) / ((1.0 + nu_eff) * (1.0 - 2.0 * nu_eff))
+        e_nip_pa = e_dd_eff_pa
+        e_conf_pa = min(e_dd_eff_pa * oed_factor, k_solid_pa)
         c_col_dd_confined = l_nip_m / (e_nip_pa * a_fil_m2) + l_guided_m / (e_conf_pa * a_fil_m2)
         c_col_dd = (1.0 - blend) * c_col_dd_unconfined + blend * c_col_dd_confined
         c_bow_dd_confined = guide_bowing_compliance_m_per_n(l_nip_m, d_guide_dd_m, d_fil_m, e_nip_pa)

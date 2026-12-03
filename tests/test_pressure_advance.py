@@ -401,7 +401,7 @@ _KLIPPER_PA_BENCHMARKS = [
         25.0,
         6.0,
         0.050,
-        0.250,
+        0.350,  # Exact oedometric confinement (11.56x at nu=0.485); straight_column_valid=False
     ),
     (
         "Bowden 300 mm PLA (Klipper/Ellis)",

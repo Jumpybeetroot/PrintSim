@@ -257,7 +257,12 @@ def _spatial_stiffness_factors(
     y_min_m: float,
     y_span_m: float,
 ) -> tuple[float, float]:
-    """CoreXY belt-span stiffness modulation across the bed (center=1.0, edges/corners -3.5%..-5.5%)."""
+    """CoreXY belt-span stiffness modulation across the bed (center=1.0, edges/corners +3.5%..+5.5%).
+
+    In a CoreXY parallel-span loop (k ~ 1/L_1 + 1/L_2), total stiffness is minimized
+    at the bed center (L_1 = L_2 = L/2) and increases toward the edges and corners
+    where one branch shortens.
+    """
     ux = (x_m - x_min_m) / x_span_m
     if ux < 0.0:
         ux = 0.0
@@ -272,8 +277,8 @@ def _spatial_stiffness_factors(
     dy = 2.0 * uy - 1.0
     dx2 = dx * dx
     dy2 = dy * dy
-    sx = 1.0 - 0.035 * dx2 - 0.015 * dy2
-    sy = 1.0 - 0.040 * dy2 - 0.015 * dx2
+    sx = 1.0 + 0.035 * dx2 + 0.015 * dy2
+    sy = 1.0 + 0.040 * dy2 + 0.015 * dx2
     return sx, sy
 
 
@@ -369,7 +374,18 @@ def simulate_2d_open_loop_stepper_plant(
     strike_t1 = (strike_t0 + flt.nozzle_strike_dur_s) if strike_t0 is not None else -1.0
     strike_force = flt.nozzle_strike_force_n
     cog_tau_extra = k_e * (flt.cogging_50x_ma * 1e-3)
-    f_bias = n_mot * (k_e * (flt.awd_rear_bias_ma * 1e-3)) * inv_rp
+    # AWD rear-bias fault: internal opposing front/rear preload on the SAME belt loop
+    # (zero net external force on the toolhead; has zero effect on 2WD where n_mot < 2).
+    # For two motors with static phase offset +/-dte_bias:
+    #   sin(te + dte_bias) + sin(te - dte_bias) = 2 * cos(dte_bias) * sin(te)
+    # so peak torque headroom scales by cos(dte_bias) and the overloaded motor's lag is |te| + dte_bias.
+    if n_mot >= 2.0 and flt.awd_rear_bias_ma != 0.0:
+        bias_ratio = min(abs(flt.awd_rear_bias_ma * 1e-3) / max(i_pk, 1e-6), 0.999)
+        dte_bias = math.asin(bias_ratio)
+        cos_dte_bias = math.cos(dte_bias)
+    else:
+        dte_bias = 0.0
+        cos_dte_bias = 1.0
 
     # Spatial stiffness bounds
     x_min_m = params.x_min_mm * 1e-3
@@ -438,11 +454,11 @@ def simulate_2d_open_loop_stepper_plant(
         w_a_cmd = float(va_cmd[i]) * inv_rp
         w_b_cmd = float(vb_cmd[i]) * inv_rp
 
-        # Electrical angle errors (rad)
+        # Electrical angle errors (rad); on AWD with rear-bias preload, the overloaded motor sees |te| + dte_bias
         te_a = p * (th_a_cmd - th_a)
         te_b = p * (th_b_cmd - th_b)
-        abs_te_a = abs(te_a)
-        abs_te_b = abs(te_b)
+        abs_te_a = abs(te_a) + dte_bias
+        abs_te_b = abs(te_b) + dte_bias
         te_max = abs_te_a if abs_te_a >= abs_te_b else abs_te_b
         if te_max > max_theta_e_rad:
             max_theta_e_rad = te_max
@@ -482,8 +498,8 @@ def simulate_2d_open_loop_stepper_plant(
         sin_a = math_sin(te_a)
         sin_b = math_sin(te_b)
 
-        util_a = 100.0 if abs_te_a >= half_pi else abs(sin_a) * 100.0
-        util_b = 100.0 if abs_te_b >= half_pi else abs(sin_b) * 100.0
+        util_a = 100.0 if abs_te_a >= half_pi else abs(math_sin(abs_te_a)) * 100.0
+        util_b = 100.0 if abs_te_b >= half_pi else abs(math_sin(abs_te_b)) * 100.0
         if util_a > peak_util:
             peak_util = util_a
         if util_b > peak_util:
@@ -495,8 +511,8 @@ def simulate_2d_open_loop_stepper_plant(
         b_a = damp_scale * (b_mech + b_bemf_base / (1.0 + wt_a * wt_a))
         b_b = damp_scale * (b_mech + b_bemf_base / (1.0 + wt_b * wt_b))
 
-        tau_a = t_avail_a * sin_a - b_a * (w_a - w_a_cmd)
-        tau_b = t_avail_b * sin_b - b_b * (w_b - w_b_cmd)
+        tau_a = t_avail_a * cos_dte_bias * sin_a - b_a * (w_a - w_a_cmd)
+        tau_b = t_avail_b * cos_dte_bias * sin_b - b_b * (w_b - w_b_cmd)
 
         if t_detent != 0.0:
             tau_a -= t_detent * math_sin(four_p * th_a)
@@ -505,8 +521,8 @@ def simulate_2d_open_loop_stepper_plant(
             tau_a -= cog_tau_extra * math_sin(p * th_a)
             tau_b -= cog_tau_extra * math_sin(p * th_b)
 
-        f_mot_a = n_mot * tau_a * inv_rp - f_bias
-        f_mot_b = n_mot * tau_b * inv_rp + f_bias
+        f_mot_a = n_mot * tau_a * inv_rp
+        f_mot_b = n_mot * tau_b * inv_rp
 
         # CoreXY drive point & Kelvin-Voigt belt springs
         xm = 0.5 * (sa + sb)
@@ -682,7 +698,9 @@ def _simulate_2d_foc_closed_loop_plant(
     strike_force = flt.nozzle_strike_force_n
     cog_a = flt.cogging_50x_ma * 1e-3
     cog_phase_scale = 2.0 * math.pi * 50.0 / rot_m
-    f_bias = force_per_amp_belt * (flt.awd_rear_bias_ma * 1e-3)
+    # AWD rear-bias fault: opposing front/rear current preload on the same belt loop
+    # (zero net force when unsaturated; zero effect on 2WD where n_mot_belt < 2).
+    i_bias_awd = (flt.awd_rear_bias_ma * 1e-3) if n_mot_belt >= 2.0 else 0.0
 
     x_min_m = params.x_min_mm * 1e-3
     x_span_m = max((params.x_max_mm - params.x_min_mm) * 1e-3, 1e-3)
@@ -745,16 +763,42 @@ def _simulate_2d_foc_closed_loop_plant(
         iq_a = float(iqa_ff[i]) + kp_v * (v_cmd_a - va) + float(noise_a_arr[i])
         iq_b = float(iqb_ff[i]) + kp_v * (v_cmd_b - vb) + float(noise_b_arr[i])
 
-        if iq_a > i_max:
-            iq_a = i_max
-        elif iq_a < -i_max:
-            iq_a = -i_max
-        if iq_b > i_max:
-            iq_b = i_max
-        elif iq_b < -i_max:
-            iq_b = -i_max
-
-        iq_abs = abs(iq_a) if abs(iq_a) >= abs(iq_b) else abs(iq_b)
+        if i_bias_awd != 0.0:
+            # AWD opposing front/rear preload on the same belt loop: zero net push when
+            # unsaturated, reduces headroom when the overloaded motor clips at +/-i_max.
+            iq_a_f = iq_a + i_bias_awd
+            iq_a_r = iq_a - i_bias_awd
+            iq_b_f = iq_b + i_bias_awd
+            iq_b_r = iq_b - i_bias_awd
+            if iq_a_f > i_max:
+                iq_a_f = i_max
+            elif iq_a_f < -i_max:
+                iq_a_f = -i_max
+            if iq_a_r > i_max:
+                iq_a_r = i_max
+            elif iq_a_r < -i_max:
+                iq_a_r = -i_max
+            if iq_b_f > i_max:
+                iq_b_f = i_max
+            elif iq_b_f < -i_max:
+                iq_b_f = -i_max
+            if iq_b_r > i_max:
+                iq_b_r = i_max
+            elif iq_b_r < -i_max:
+                iq_b_r = -i_max
+            iq_a = 0.5 * (iq_a_f + iq_a_r)
+            iq_b = 0.5 * (iq_b_f + iq_b_r)
+            iq_abs = max(abs(iq_a_f), abs(iq_a_r), abs(iq_b_f), abs(iq_b_r))
+        else:
+            if iq_a > i_max:
+                iq_a = i_max
+            elif iq_a < -i_max:
+                iq_a = -i_max
+            if iq_b > i_max:
+                iq_b = i_max
+            elif iq_b < -i_max:
+                iq_b = -i_max
+            iq_abs = abs(iq_a) if abs(iq_a) >= abs(iq_b) else abs(iq_b)
         if iq_abs > peak_iq:
             peak_iq = iq_abs
 
@@ -802,8 +846,8 @@ def _simulate_2d_foc_closed_loop_plant(
         f_cog_a = force_per_amp_belt * cog_a * math_sin(cog_phase_scale * sa) if cog_a != 0.0 else 0.0
         f_cog_b = force_per_amp_belt * cog_a * math_sin(cog_phase_scale * sb) if cog_a != 0.0 else 0.0
 
-        f_mot_a = force_per_amp_belt * iq_a - f_cog_a - f_bias
-        f_mot_b = force_per_amp_belt * iq_b - f_cog_b + f_bias
+        f_mot_a = force_per_amp_belt * iq_a - f_cog_a
+        f_mot_b = force_per_amp_belt * iq_b - f_cog_b
 
         aa = (f_mot_a - f_belt_a) * inv_m_rot_belt
         ab = (f_mot_b - f_belt_b) * inv_m_rot_belt

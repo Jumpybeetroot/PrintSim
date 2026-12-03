@@ -261,10 +261,15 @@ def test_apply_mode_inverse_and_shaper_reduces_ringing_on_corexy_plant() -> None
     assert rep_mzv.corner_audit.ringing_tail_um < 0.15 * rep_unshaped.corner_audit.ringing_tail_um
     assert rep_kv.corner_audit.ringing_tail_um < 0.15 * rep_unshaped.corner_audit.ringing_tail_um
 
-    # All supported shaper types ("none", "zv", "mzv", "ei") execute cleanly
+    # All supported shaper types ("none", "zv", "mzv", "ei") execute cleanly and shaped modes pad + damp ringing
     for stype in ("none", "zv", "mzv", "ei"):
-        tr = apply_mode_inverse_and_shaper(unshaped, shaper_type=stype, f_x_hz=175.0, f_y_hz=112.0)
-        assert tr.t_s.size >= unshaped.t_s.size
+        tr = apply_mode_inverse_and_shaper(unshaped, shaper_type=stype, f_x_hz=plant.f_x_hz, f_y_hz=plant.f_y_hz)
+        if stype == "none":
+            assert tr.t_s.size == unshaped.t_s.size
+        else:
+            assert tr.t_s.size > unshaped.t_s.size
+            rep_s = evaluate_serval_trajectory(tr, plant, df_grid=(0.0,))
+            assert rep_s.corner_audit.ringing_tail_um < 0.35 * rep_unshaped.corner_audit.ringing_tail_um
 
 
 def test_kelvin_voigt_eliminates_steady_velocity_lag_vs_ground_damped() -> None:

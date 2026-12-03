@@ -24,6 +24,8 @@ from printsim.sil.wire_to_plant import (
     WireCommand,
     WireMappingConfig,
     WirePlantConfig,
+    _compute_polyline_contour_error_um,
+    _simplify_polyline_xy,
     parse_printer_cfg_wire_mapping,
     reconstruct_wire_signals,
     replay_klippy_batch_to_plant,
@@ -665,4 +667,310 @@ def test_wire_to_plant_open_loop_stepper_mode():
     assert res.max_electrical_lag_deg >= 0.0
     assert res.extra.get("drive_mode") == "open_loop_stepper"
     assert "peak_torque_util_pct" in res.extra
+
+
+def test_long_pause_32bit_interval_wrap_places_step_accurately():
+    """Single-step `queue_step` after >2^32 ticks (~8.95 s at 480 MHz) unwraps to exact timestamp."""
+    clock_hz = 480_000_000  # 2^32 ticks = 8.947848533 s
+    t_e_first_ticks = int(12.0 * clock_hz)  # 5_760_000_000 ticks -> mod 2^32 = 1_465_032_704 (~3.052 s)
+    t_z_first_ticks = int(1.0 * clock_hz)
+    t_z_resume_ticks = int(12.0 * clock_hz)  # 11.0 s pause after t=1.0 s (> 2^32 ticks)
+
+    cmds: list[WireCommand] = [
+        WireCommand("config_stepper", {"oid": 0, "step_pin": "PA0", "step_pulse_ticks": 480}),
+        WireCommand("config_stepper", {"oid": 1, "step_pin": "PB0", "step_pulse_ticks": 480}),
+        WireCommand("config_stepper", {"oid": 2, "step_pin": "PC0", "step_pulse_ticks": 480}),
+        WireCommand("config_stepper", {"oid": 3, "step_pin": "PE0", "step_pulse_ticks": 480}),
+        WireCommand("reset_step_clock", {"oid": 0, "clock": 0}),
+        WireCommand("reset_step_clock", {"oid": 1, "clock": 0}),
+        WireCommand("set_next_step_dir", {"oid": 0, "dir": 1}),
+        WireCommand("set_next_step_dir", {"oid": 1, "dir": 1}),
+        WireCommand("set_next_step_dir", {"oid": 2, "dir": 1}),
+        WireCommand("set_next_step_dir", {"oid": 3, "dir": 1}),
+    ]
+
+    # Step XY continuously from t=0 to t=13.0 s in 0.5 s chunks (1 ms/step = 480_000 ticks)
+    # Interleave Z's initial step at 1.0 s, and E's first step + Z's post-pause step at 12.0 s.
+    step_iv = 480_000  # 1 ms
+    for half_sec in range(26):
+        cmds.append(WireCommand("queue_step", {"oid": 0, "interval": step_iv, "count": 500, "add": 0}))
+        cmds.append(WireCommand("queue_step", {"oid": 1, "interval": step_iv, "count": 500, "add": 0}))
+        if half_sec == 1:
+            # Z takes its first step at t = 1.0 s
+            cmds.append(WireCommand("queue_step", {"oid": 2, "interval": t_z_first_ticks, "count": 1, "add": 0}))
+        if half_sec == 23:
+            # At t = 12.0 s, stepcompress.c emits single-step queue_step with uint32-truncated interval
+            e_iv_wrapped = t_e_first_ticks & 0xFFFFFFFF
+            cmds.append(WireCommand("queue_step", {"oid": 3, "interval": e_iv_wrapped, "count": 1, "add": 0}))
+            cmds.append(WireCommand("queue_step", {"oid": 3, "interval": step_iv, "count": 50, "add": 0}))
+            z_iv_wrapped = (t_z_resume_ticks - t_z_first_ticks) & 0xFFFFFFFF
+            cmds.append(WireCommand("queue_step", {"oid": 2, "interval": z_iv_wrapped, "count": 1, "add": 0}))
+
+    mapping = WireMappingConfig(
+        clock_freq_hz=clock_hz,
+        kinematics="corexy",
+        steppers={
+            0: StepperOidConfig(oid=0, role="stepper_x", step_distance_mm=0.0125),
+            1: StepperOidConfig(oid=1, role="stepper_y", step_distance_mm=0.0125),
+            2: StepperOidConfig(oid=2, role="stepper_z", step_distance_mm=0.0025),
+            3: StepperOidConfig(oid=3, role="extruder", step_distance_mm=0.007),
+        },
+    )
+    bundle = reconstruct_wire_signals(cmds, mapping=mapping, dt_s=0.001, trim_idle=False)
+
+    assert bundle.step_timing.passed, bundle.step_timing.issues
+    tr_e = bundle.steppers_by_role["extruder"]
+    assert tr_e.total_steps == 51
+    # Must land at 12.0 s, NOT at 3.052 s!
+    assert tr_e.t_first_step_s == pytest.approx(12.0, abs=1e-6)
+    assert tr_e.t_last_step_s == pytest.approx(12.050, abs=1e-6)
+    assert np.all(np.diff(tr_e.step_times_s) > 0.0)
+
+    tr_z = bundle.steppers_by_role["stepper_z"]
+    assert tr_z.total_steps == 2
+    assert tr_z.step_times_s[0] == pytest.approx(1.0, abs=1e-6)
+    assert tr_z.step_times_s[1] == pytest.approx(12.0, abs=1e-6)
+
+
+def test_homing_reset_step_clock_zero_preserves_steps():
+    """Real Klipper homing sends `reset_step_clock clock=0`; replay must NOT truncate valid steps."""
+    clock_hz = 480_000_000
+    t0 = int(0.100 * clock_hz)
+    interval = 48_000  # 100 us/step -> 3000 steps = 0.300 s (ends at t=0.400 s)
+    t_post = int(0.500 * clock_hz)
+
+    cmds = [
+        # OID 0: realistic homing -> reset_step_clock clock=0 -> stepper_get_position -> nonzero reset -> retract
+        WireCommand("reset_step_clock", {"oid": 0, "clock": t0}),
+        WireCommand("stepper_stop_on_trigger", {"oid": 0, "trsync_oid": 9}),
+        WireCommand("set_next_step_dir", {"oid": 0, "dir": 0}),
+        WireCommand("queue_step", {"oid": 0, "interval": interval, "count": 3000, "add": 0}),
+        WireCommand("reset_step_clock", {"oid": 0, "clock": 0}),
+        WireCommand("stepper_get_position", {"oid": 0}),
+        WireCommand("reset_step_clock", {"oid": 0, "clock": t_post}),
+        WireCommand("set_next_step_dir", {"oid": 0, "dir": 1}),
+        WireCommand("queue_step", {"oid": 0, "interval": interval, "count": 11, "add": 0}),
+        # OID 1: homing -> reset_step_clock clock=0 -> next move directly via queue_step(count=1) from clock 0
+        WireCommand("reset_step_clock", {"oid": 1, "clock": t0}),
+        WireCommand("stepper_stop_on_trigger", {"oid": 1, "trsync_oid": 9}),
+        WireCommand("set_next_step_dir", {"oid": 1, "dir": 0}),
+        WireCommand("queue_step", {"oid": 1, "interval": interval, "count": 3000, "add": 0}),
+        WireCommand("reset_step_clock", {"oid": 1, "clock": 0}),
+        WireCommand("stepper_get_position", {"oid": 1}),
+        WireCommand("set_next_step_dir", {"oid": 1, "dir": 1}),
+        WireCommand("queue_step", {"oid": 1, "interval": t_post, "count": 1, "add": 0}),
+        WireCommand("queue_step", {"oid": 1, "interval": interval, "count": 10, "add": 0}),
+    ]
+    mapping = WireMappingConfig(
+        clock_freq_hz=clock_hz,
+        kinematics="cartesian",
+        steppers={
+            0: StepperOidConfig(oid=0, role="stepper_x", step_distance_mm=0.0125),
+            1: StepperOidConfig(oid=1, role="stepper_y", step_distance_mm=0.0125),
+        },
+    )
+    bundle = reconstruct_wire_signals(cmds, mapping=mapping, dt_s=1e-4, trim_idle=False)
+
+    assert bundle.step_timing.passed, bundle.step_timing.issues
+    for oid in (0, 1):
+        tr = bundle.steppers_by_oid[oid]
+        assert tr.total_steps == 3011
+        assert tr.homing_truncations == 0
+        assert tr.clock_reset_backward_jumps == 0
+        assert np.all(np.diff(tr.step_times_s) > 0.0)
+        assert tr.step_times_s[2999] == pytest.approx(0.400, abs=1e-6)
+        assert tr.step_times_s[3000] == pytest.approx(0.500 + (0.0001 if oid == 0 else 0.0), abs=1e-6)
+
+
+def test_multi_mcu_oid_isolation_no_collision():
+    """Two MCUs sharing `oid=0` (steppers) and `oid=1` (PWMs) stay isolated with separate clocks."""
+    cfg_text = """
+[printer]
+kinematics: cartesian
+
+[stepper_x]
+step_pin: PA0
+dir_pin: PA1
+rotation_distance: 40
+microsteps: 16
+
+[extruder]
+step_pin: toolhead:PA0
+dir_pin: toolhead:PA1
+rotation_distance: 20
+microsteps: 16
+heater_pin: toolhead:PD0
+
+[fan]
+pin: PD0
+"""
+    clock_hz = 100_000_000
+    mapping = parse_printer_cfg_wire_mapping(cfg_text, clock_freq_hz=clock_hz, pwm_max=255)
+    assert "PA0" in mapping.step_pin_bindings
+    assert "toolhead:PA0" in mapping.step_pin_bindings
+    assert "PD0" in mapping.pwm_pin_bindings
+    assert "toolhead:PD0" in mapping.pwm_pin_bindings
+
+    t0 = 10_000_000  # 0.1 s
+    # Concatenate all `mcu` commands followed by all `toolhead` commands (as replay_klippy_batch_to_plant does)
+    cmds = [
+        # Primary MCU (`mcu`): oid=0 is stepper_x (PA0), oid=1 is cpap fan (PD0)
+        WireCommand("config_stepper", {"oid": 0, "step_pin": "PA0", "step_pulse_ticks": 200}, mcu="mcu"),
+        WireCommand("reset_step_clock", {"oid": 0, "clock": t0}, mcu="mcu"),
+        WireCommand("set_next_step_dir", {"oid": 0, "dir": 1}, mcu="mcu"),
+        WireCommand("queue_step", {"oid": 0, "interval": 50_000, "count": 400, "add": 0}, mcu="mcu"),
+        WireCommand("config_pwm_out", {"oid": 1, "pin": "PD0", "cycle_ticks": 1_000_000, "value": 0}, mcu="mcu"),
+        WireCommand("queue_pwm_out", {"oid": 1, "clock": t0, "value": 51}, mcu="mcu"),  # 20% CPAP
+        # Secondary MCU (`toolhead`): ALSO uses oid=0 for extruder (PA0) and oid=1 for heater (PD0)
+        WireCommand("config_stepper", {"oid": 0, "step_pin": "PA0", "step_pulse_ticks": 200}, mcu="toolhead"),
+        WireCommand("reset_step_clock", {"oid": 0, "clock": t0}, mcu="toolhead"),
+        WireCommand("set_next_step_dir", {"oid": 0, "dir": 1}, mcu="toolhead"),
+        WireCommand("queue_step", {"oid": 0, "interval": 100_000, "count": 150, "add": 0}, mcu="toolhead"),
+        WireCommand("config_pwm_out", {"oid": 1, "pin": "PD0", "cycle_ticks": 1_000_000, "value": 0}, mcu="toolhead"),
+        WireCommand("queue_pwm_out", {"oid": 1, "clock": t0, "value": 204}, mcu="toolhead"),  # 80% heater
+    ]
+    bundle = reconstruct_wire_signals(cmds, mapping=mapping, dt_s=1e-4, trim_idle=False)
+
+    assert bundle.step_timing.passed, bundle.step_timing.issues
+    tr_x = bundle.steppers_by_role["stepper_x"]
+    tr_e = bundle.steppers_by_role["extruder"]
+    assert tr_x.mcu == "mcu" and tr_x.oid == 0 and tr_x.total_steps == 400
+    assert tr_e.mcu == "toolhead" and tr_e.oid == 0 and tr_e.total_steps == 150
+    assert bundle.steppers_by_oid[0] is tr_x
+    assert bundle.steppers_by_oid["toolhead:0"] is tr_e
+    assert tr_x.step_distance_mm == pytest.approx(40.0 / 3200.0)
+    assert tr_e.step_distance_mm == pytest.approx(20.0 / 3200.0)
+
+    cpap = bundle.pwm_by_role["cpap"]
+    heater = bundle.pwm_by_role["heater"]
+    assert cpap.mcu == "mcu" and cpap.oid == 1
+    assert heater.mcu == "toolhead" and heater.oid == 1
+    assert cpap.events[0].duty == pytest.approx(51.0 / 255.0, abs=1e-6)
+    assert heater.events[0].duty == pytest.approx(204.0 / 255.0, abs=1e-6)
+
+
+def test_inverted_pwm_pin_decodes_inverted_duty():
+    """Active-low (`!`) PWM and digital-out pins invert decoded duty (`1.0 - raw_duty`)."""
+    cfg_text = """
+[printer]
+kinematics: cartesian
+
+[stepper_x]
+step_pin: PA0
+dir_pin: PA1
+rotation_distance: 40
+microsteps: 16
+
+[extruder]
+step_pin: PE0
+dir_pin: PE1
+rotation_distance: 22.67895
+microsteps: 16
+heater_pin: !PD1
+
+[fan]
+pin: !PD0
+"""
+    clock_hz = 100_000_000
+    mapping = parse_printer_cfg_wire_mapping(cfg_text, clock_freq_hz=clock_hz, pwm_max=255)
+    assert mapping.pwm_pin_bindings["PD1"].invert is True
+    assert mapping.pwm_pin_bindings["PD0"].invert is True
+
+    t0 = 10_000_000
+    cmds = [
+        WireCommand("config_stepper", {"oid": 0, "step_pin": "PA0", "step_pulse_ticks": 200}),
+        WireCommand("reset_step_clock", {"oid": 0, "clock": t0}),
+        WireCommand("set_next_step_dir", {"oid": 0, "dir": 1}),
+        WireCommand("queue_step", {"oid": 0, "interval": 50_000, "count": 200, "add": 0}),
+        # Hardware PWM heater (active-low): default value=255 -> 0% duty; value=51 -> 80% duty
+        WireCommand("config_pwm_out", {"oid": 5, "pin": "PD1", "cycle_ticks": 1_000_000, "value": 255}),
+        WireCommand("queue_pwm_out", {"oid": 5, "clock": t0 + 1_000_000, "value": 51}),
+        # Software PWM fan (active-low): default value=1 -> 0% duty; on_ticks=250_000 -> 75% duty; schedule value=0 -> 100%
+        WireCommand("config_digital_out", {"oid": 6, "pin": "PD0", "value": 1}),
+        WireCommand("set_digital_out_pwm_cycle", {"oid": 6, "cycle_ticks": 1_000_000}),
+        WireCommand("queue_digital_out", {"oid": 6, "clock": t0 + 1_000_000, "on_ticks": 250_000}),
+        WireCommand("schedule_digital_out", {"oid": 6, "clock": t0 + 2_000_000, "value": 0}),
+    ]
+    bundle = reconstruct_wire_signals(cmds, mapping=mapping, dt_s=1e-4, trim_idle=False)
+
+    heater = bundle.pwm_by_role["heater"]
+    assert heater.default_duty == pytest.approx(0.0, abs=1e-6)
+    assert heater.events[0].duty == pytest.approx(1.0 - 51.0 / 255.0, abs=1e-6)
+
+    cpap = bundle.pwm_by_role["cpap"]
+    assert cpap.default_duty == pytest.approx(0.0, abs=1e-6)
+    assert cpap.events[0].duty == pytest.approx(0.75, abs=1e-6)
+    assert cpap.events[1].duty == pytest.approx(1.0, abs=1e-6)
+
+
+def test_parse_printer_cfg_duplicate_sections_override():
+    """Duplicate sections in `printer.cfg` are accepted (later keys override earlier ones, matching Klipper)."""
+    cfg_text = """
+[printer]
+kinematics: cartesian
+
+[stepper_x]
+step_pin: PA0
+dir_pin: PA1
+rotation_distance: 40
+microsteps: 16
+
+[extruder]
+step_pin: PE0
+dir_pin: PE1
+rotation_distance: 22.67895
+microsteps: 16
+heater_pin: PD1
+
+# Override sections at bottom of printer.cfg (common Klipper pattern)
+[printer]
+kinematics: corexy
+
+[stepper_x]
+dir_pin: !PA1
+microsteps: 32
+
+[extruder]
+heater_pin: !PD2
+"""
+    mapping = parse_printer_cfg_wire_mapping(cfg_text, clock_freq_hz=480_000_000)
+
+    assert mapping.kinematics == "corexy"
+    assert mapping.step_pin_bindings["PA0"].role == "stepper_x"
+    assert mapping.step_pin_bindings["PA0"].dir_invert is True
+    assert mapping.step_pin_bindings["PA0"].step_distance_mm == pytest.approx(40.0 / (200.0 * 32.0))
+    assert "PD2" in mapping.pwm_pin_bindings
+    assert mapping.pwm_pin_bindings["PD2"].role == "heater"
+    assert mapping.pwm_pin_bindings["PD2"].invert is True
+
+
+def test_contour_error_many_corners_no_vertex_drop():
+    """Paths with >500 sharp corners do not drop vertices or jump in contour error."""
+    n_corners = 800
+    # Dense zigzag with 800 sharp corners of 2.0 mm amplitude (dropping a corner cuts a ~2000 um chord)
+    corner_x = np.arange(n_corners, dtype=np.float64) * 0.5
+    corner_y = np.where((np.arange(n_corners) % 2) == 0, 0.0, 2.0)
+
+    # Upsample each segment so RDP actually has interior points to simplify
+    xs: list[np.ndarray] = []
+    ys: list[np.ndarray] = []
+    for i in range(n_corners - 1):
+        s = np.linspace(0.0, 1.0, 4, endpoint=(i == n_corners - 2))
+        xs.append(corner_x[i] + s * (corner_x[i + 1] - corner_x[i]))
+        ys.append(corner_y[i] + s * (corner_y[i + 1] - corner_y[i]))
+    x_cmd = np.concatenate(xs)
+    y_cmd = np.concatenate(ys)
+
+    vx, vy = _simplify_polyline_xy(x_cmd, y_cmd, tol_mm=0.001)
+    assert len(vx) == n_corners
+
+    # Exact path -> contour error must be ~0 um everywhere (previously jumped by ~800+ um)
+    err_exact = _compute_polyline_contour_error_um(x_cmd, y_cmd, x_cmd, y_cmd, tol_mm=0.001)
+    assert float(np.max(err_exact)) < 1e-6
+
+    # Uniform 5 um Y-offset -> contour error bounded by <= 5 um everywhere
+    err_offset = _compute_polyline_contour_error_um(x_cmd, y_cmd + 0.005, x_cmd, y_cmd, tol_mm=0.001)
+    assert float(np.max(err_offset)) <= 5.01
+    assert float(np.max(err_offset)) > 1.0
+
 

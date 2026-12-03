@@ -4,6 +4,11 @@ on:
   pull_request:
     paths:
       - "src/printsim/sil/**"
+      - "src/printsim/cli.py"
+      - "src/printsim/api/server.py"
+      - "src/printsim/mcp_server.py"
+      - "examples/**"
+      - "docs/dual_ouroboros_reference_spec.yaml"
       - "tests/test_sil_*"
   workflow_dispatch:
     inputs:
@@ -61,6 +66,8 @@ jobs:
           tests/test_sil_serval_mcp.py
           tests/test_sil_serval_torture.py
           tests/test_sil_serval_api.py
+          tests/test_sil_wire_to_plant.py
+          tests/test_sil_belt_bridge.py
           -q --tb=short
 
       - name: Run Serval SIL CLI smoke bench
@@ -75,9 +82,22 @@ jobs:
           if [ "${{ inputs.run_fleet }}" = "true" ]; then
             FLEET_FLAG="--fleet"
           fi
+          uv run python -c "
+          from printsim.sil.trajectory_io import build_clothoid_corner_trajectory, save_trajectory_npz
+          traj = build_clothoid_corner_trajectory(
+              [(140.0, 140.0), (160.0, 140.0), (160.0, 160.0), (140.0, 160.0), (140.0, 140.0)],
+              cruise_vel_mm_s=250.0,
+              accel_mm_s2=6000.0,
+              corner_dev_um=60.0,
+              name='ci_smoke_clothoid_60um',
+          )
+          save_trajectory_npz(traj, '/tmp/serval_smoke_traj.npz')
+          "
           uv run printsim sil-serval "$SPEC_PATH" \
+            --trajectory /tmp/serval_smoke_traj.npz \
             --drive "$DRIVE_TYPE" \
             $FLEET_FLAG \
+            --strict \
             --report-html /tmp/serval_sil_report.html
 
       - name: Upload Serval SIL HTML report

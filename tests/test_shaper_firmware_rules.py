@@ -432,13 +432,15 @@ def dderg_kalico_y_graph():
 
 @pytest.mark.parametrize("max_sm", [0.1, 0.2, 0.3])
 def test_max_smoothing_brings_kalico_smooth_zv_back_to_ddergs_peak(dderg_kalico_y_graph, max_sm) -> None:
-    """On dderg's Y PSD (peak 126 Hz, scv 50) Kalico b24155fd's own fit puts smooth_zv at 22.0 Hz with
-    no limit (it filters the whole peak away; 0.2206 %, max accel 0) and at 130.0 Hz with max_smoothing
-    0.1, 0.2 or 0.3 mm (3.3190 % vibration, max accel 38464). Kalico's pick stays smooth_mzv (124.8 Hz,
-    then 124.6 Hz). Re-run 2026-11-30 on the PSD with the unresolved upper mode and the calibrated joint /
-    belt-cord damping (on the bare peak it was 20.4 / 127.0 Hz; with the upper mode only, 22.0 / 128.6 Hz,
-    0.2136 / 2.3167 %, 37143, 125.2 / 125.0 Hz, which the same run reproduced). If the model moves this
-    row's PSD, rerun Kalico's find_best_shaper on the new one."""
+    """On dderg's Y PSD (peak 126 Hz, scv 50) Kalico's own ``find_best_shaper`` puts smooth_zv at
+    ~22 Hz with no limit (it filters the whole peak away; max accel 0) and at 128.2 Hz with
+    max_smoothing 0.1, 0.2 or 0.3 mm (max accel ~36,800). Kalico's pick stays smooth_mzv (125.0 Hz).
+    Re-verified 2026-12-03 against Kalico ``c8e177df`` ``find_best_shaper`` on the post-B-25 PSD:
+    unlimited smooth_zv 22.00 Hz / 0.2265 % / max_accel 0.0 (PrintSim: 22.2 Hz / 0.2298 %),
+    max_smoothing 0.1–0.3 smooth_zv 128.20 Hz / 2.0709 % / max_accel 36,769 (PrintSim: 128.2 Hz /
+    1.9619 % / 36,800), pick smooth_mzv 125.00 Hz in both. Prior 2026-11-30 run against Kalico
+    b24155fd had 22.0 / 130.0 Hz, 0.2206 / 3.3190 %, 38,464, pick 124.8 / 124.6 Hz. If the model
+    moves this row's PSD, rerun Kalico's find_best_shaper on the new one."""
     from printsim.fea.klipper_shaper import refit_axis_shapers
 
     g = dderg_kalico_y_graph

@@ -147,13 +147,9 @@ def test_serval_api_ab_compare_csv() -> None:
     data = resp.json()
     assert data["mode"] == "compare"
     assert "diff" in data
-    assert data["diff"]["pareto_verdict"] in {
-        "pareto_dominant",
-        "pareto_dominated",
-        "pareto_tradeoff",
-        "equivalent",
-        "regressed_missed_steps",
-    }
+    # Candidate is 70 ms faster than baseline with identical path endpoints
+    assert data["diff"]["delta_duration_ms"] < -50.0
+    assert data["diff"]["pareto_verdict"] in {"pareto_dominant", "pareto_tradeoff"}
 
     overlay = data["xy_overlay"]
     assert "reference_xy_mm" in overlay
@@ -192,3 +188,36 @@ def test_serval_api_inline_spec_yaml_and_missing_spec_path() -> None:
         json={"spec_path": "examples/does_not_exist_999.yaml"},
     )
     assert resp_missing.status_code == 400
+
+
+def test_serval_api_rejects_local_file_path_leak(tmp_path: Path) -> None:
+    """Posting a local file path as trajectory_csv, baseline_csv, or spec_path must not leak its contents."""
+    secret_file = tmp_path / ".env"
+    secret_file.write_text("SECRET_KEY=12345\n", encoding="utf-8")
+
+    # 1. trajectory_csv pointing to a local secret file
+    resp_traj = client.post(
+        "/api/sil/serval",
+        json={"trajectory_csv": str(secret_file)},
+    )
+    assert 400 <= resp_traj.status_code < 500
+    assert "SECRET_KEY" not in resp_traj.text
+    assert "12345" not in resp_traj.text
+
+    # 2. baseline_csv pointing to a local secret file
+    resp_base = client.post(
+        "/api/sil/serval",
+        json={"baseline_csv": str(secret_file)},
+    )
+    assert 400 <= resp_base.status_code < 500
+    assert "SECRET_KEY" not in resp_base.text
+    assert "12345" not in resp_base.text
+
+    # 3. spec_path pointing outside workspace to a local secret file
+    resp_spec = client.post(
+        "/api/sil/serval",
+        json={"spec_path": str(secret_file)},
+    )
+    assert 400 <= resp_spec.status_code < 500
+    assert "SECRET_KEY" not in resp_spec.text
+    assert "12345" not in resp_spec.text

@@ -243,8 +243,10 @@ def test_unified_wrapper_open_loop_and_foc_modes_and_frame_mode() -> None:
         assert float(res.y_load_mm[-1]) == pytest.approx(170.0, abs=0.25)
         payload = res.to_dict()
         encoded = json.dumps(payload)
-        assert payload["drive_mode"] == res.drive_mode
-        assert len(encoded) > 10
+        decoded = json.loads(encoded)
+        assert decoded["drive_mode"] == res.drive_mode
+        assert decoded["max_tracking_err_um"] == pytest.approx(res.max_tracking_err_um, rel=1e-3, abs=1e-2)
+        assert decoded["missed_step_detected"] is res.missed_step_detected
 
     assert res_ol.max_electrical_lag_deg > 0.0
     assert res_foc.max_electrical_lag_deg == 0.0
@@ -254,14 +256,71 @@ def test_unified_wrapper_open_loop_and_foc_modes_and_frame_mode() -> None:
         simulate_2d_trajectory_on_plant(params, t_s, x_cmd, y_cmd, drive_type="unknown_drive")
 
 
-def test_spatial_stiffness_center_stiffer_than_corner() -> None:
-    """CoreXY belt-span stiffness modulation is stiffest at bed center and ~2-6% softer at corners."""
+def test_spatial_stiffness_corner_stiffer_than_center() -> None:
+    """CoreXY belt-span stiffness modulation is softest at bed center and +3.5..+5.5% stiffer at corners."""
     sx_c, sy_c = _spatial_stiffness_factors(0.15, 0.15, 0.0, 0.30, 0.0, 0.30)
-    sx_e, sy_e = _spatial_stiffness_factors(0.0, 0.0, 0.0, 0.30, 0.0, 0.30)
+    sx_edge, sy_edge = _spatial_stiffness_factors(0.0, 0.15, 0.0, 0.30, 0.0, 0.30)
+    sx_corner, sy_corner = _spatial_stiffness_factors(0.0, 0.0, 0.0, 0.30, 0.0, 0.30)
     assert sx_c == pytest.approx(1.0)
     assert sy_c == pytest.approx(1.0)
-    assert 0.94 <= sx_e <= 0.98
-    assert 0.94 <= sy_e <= 0.98
+    assert sx_corner > sx_edge > sx_c
+    assert sy_corner > sy_edge > sy_c
+    assert 1.03 <= sx_corner <= 1.07
+    assert 1.03 <= sy_corner <= 1.07
+
+
+@pytest.mark.parametrize("drive_type", ["open_loop_stepper", "foc_closed_loop"])
+def test_awd_rear_bias_produces_zero_steady_y_push_on_2wd_and_awd(drive_type: str) -> None:
+    """AWD rear-bias fault is an internal front/rear preload: zero -Y push on toolhead, zero effect on 2WD."""
+    t_s = np.linspace(0.0, 0.15, 151)
+    x_hold = np.full_like(t_s, 150.0)
+    y_hold = np.full_like(t_s, 150.0)
+    flt_bias = FaultConfig(awd_rear_bias_ma=600.0)
+
+    # 1. On 2WD (motors_per_belt=1), awd_rear_bias_ma must have literally zero effect
+    p_2wd = PlantParams(name="2WD_Bias", motors_per_belt=1, rail_friction_n=0.0, adc_noise_rms_a=0.0)
+    st_2wd = StepperDriveParams(holding_torque_nm=0.55, motors_per_belt=1, detent_torque_nm=0.0)
+    r2_clean = simulate_2d_trajectory_on_plant(p_2wd, t_s, x_hold, y_hold, drive_type=drive_type, stepper=st_2wd)
+    r2_bias = simulate_2d_trajectory_on_plant(
+        p_2wd, t_s, x_hold, y_hold, drive_type=drive_type, stepper=st_2wd, faults=flt_bias
+    )
+    assert np.allclose(r2_bias.y_load_mm, r2_clean.y_load_mm, atol=1e-12)
+    assert np.allclose(r2_bias.x_load_mm, r2_clean.x_load_mm, atol=1e-12)
+    assert r2_bias.peak_torque_util_pct == pytest.approx(r2_clean.peak_torque_util_pct, abs=1e-12)
+
+    # 2. On AWD (motors_per_belt=2), static hold must have zero steady -Y push
+    p_awd = PlantParams(name="AWD_Bias", motors_per_belt=2, rail_friction_n=0.0, adc_noise_rms_a=0.0)
+    st_awd = StepperDriveParams(holding_torque_nm=0.55, motors_per_belt=2, detent_torque_nm=0.0)
+    ra_bias = simulate_2d_trajectory_on_plant(
+        p_awd, t_s, x_hold, y_hold, drive_type=drive_type, stepper=st_awd, faults=flt_bias
+    )
+    assert float(np.max(np.abs(ra_bias.y_load_mm - 150.0))) < 1e-4
+    assert float(np.max(np.abs(ra_bias.x_load_mm - 150.0))) < 1e-4
+
+    # 3. Under motion on AWD, rear-bias increases overloaded-motor torque utilization
+    x_mv, y_mv = _smooth_s_curve_move(t_s, t0=0.01, dur=0.10, dx_mm=20.0, dy_mm=20.0)
+    ra_mv_clean = simulate_2d_trajectory_on_plant(p_awd, t_s, x_mv, y_mv, drive_type=drive_type, stepper=st_awd)
+    ra_mv_bias = simulate_2d_trajectory_on_plant(
+        p_awd, t_s, x_mv, y_mv, drive_type=drive_type, stepper=st_awd, faults=flt_bias
+    )
+    assert ra_mv_bias.peak_torque_util_pct > ra_mv_clean.peak_torque_util_pct
+
+
+@pytest.mark.parametrize("drive_type", ["open_loop_stepper", "foc_closed_loop"])
+def test_nonzero_start_time_shift_invariance(drive_type: str) -> None:
+    """Shifting t_s by +10 s produces identical trajectories and metrics."""
+    params = PlantParams(name="ShiftBench", motors_per_belt=2, adc_noise_rms_a=0.0)
+    t_base = np.linspace(0.0, 0.20, 201)
+    x_cmd, y_cmd = _smooth_s_curve_move(t_base, t0=0.02, dur=0.10, dx_mm=25.0, dy_mm=15.0)
+
+    r_base = simulate_2d_trajectory_on_plant(params, t_base, x_cmd, y_cmd, drive_type=drive_type)
+    r_shift = simulate_2d_trajectory_on_plant(params, t_base + 10.0, x_cmd, y_cmd, drive_type=drive_type)
+
+    assert r_shift.t_s[0] == pytest.approx(10.0)
+    assert np.allclose(r_shift.x_load_mm, r_base.x_load_mm, atol=1e-9)
+    assert np.allclose(r_shift.y_load_mm, r_base.y_load_mm, atol=1e-9)
+    assert r_shift.max_tracking_err_um == pytest.approx(r_base.max_tracking_err_um, rel=1e-9)
+    assert r_shift.peak_torque_util_pct == pytest.approx(r_base.peak_torque_util_pct, rel=1e-9)
 
 
 def test_half_second_trajectory_is_fast() -> None:

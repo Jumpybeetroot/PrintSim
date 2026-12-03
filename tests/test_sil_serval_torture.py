@@ -190,3 +190,54 @@ def test_compare_serval_torture_strategies_and_html(tmp_path: pathlib.Path) -> N
         assert fid in html_text
     for strat_label in ("unshaped_clothoid", "mzv_clothoid", "mzv_kelvin_voigt"):
         assert strat_label in html_text
+
+
+def test_cli_sil_serval_torture_suite_exit_codes() -> None:
+    """`sil-serval --torture-suite` exits 1 on missed steps and enforces `--strict`."""
+    import json
+
+    from typer.testing import CliRunner
+
+    from printsim.cli import app
+
+    runner = CliRunner()
+
+    # 1. Monolith AWD has 0 missed steps -> exits 0 without --strict
+    res_ok = runner.invoke(
+        app,
+        ["sil-serval", "examples/voron_monolith_awd.yaml", "--torture-suite", "--json"],
+    )
+    assert res_ok.exit_code == 0, res_ok.output
+    payload_ok = json.loads(res_ok.stdout)
+    assert payload_ok["any_missed_steps"] is False
+
+    # 2. Monolith AWD with --strict -> exits 1 because unshaped_clothoid exceeds 30 um budget
+    res_strict = runner.invoke(
+        app,
+        [
+            "sil-serval",
+            "examples/voron_monolith_awd.yaml",
+            "--torture-suite",
+            "--strict",
+            "--json",
+        ],
+    )
+    assert res_strict.exit_code == 1, res_strict.output
+    payload_strict = json.loads(res_strict.stdout)
+    assert payload_strict["all_passed"] is False
+
+    # 3. Voron 2WD 24V misses steps on mzv_kelvin_voigt -> exits 1 even without --strict
+    res_missed = runner.invoke(
+        app,
+        ["sil-serval", "examples/corexy_voron_style.yaml", "--torture-suite", "--json"],
+    )
+    assert res_missed.exit_code == 1, res_missed.output
+    payload_missed = json.loads(res_missed.stdout)
+    assert payload_missed["any_missed_steps"] is True
+
+    # 4. Non-JSON mode also exits 1 on missed steps
+    res_missed_txt = runner.invoke(
+        app,
+        ["sil-serval", "examples/corexy_voron_style.yaml", "--torture-suite"],
+    )
+    assert res_missed_txt.exit_code == 1, res_missed_txt.output

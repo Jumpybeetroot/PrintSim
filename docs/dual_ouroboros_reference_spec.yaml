@@ -285,7 +285,7 @@ toolhead:
   extruder:
     preset_id: auto
     type: bowden
-    gear_ratio: 5.0
+    gear_ratio: 2.1765  # 37:17 BFE
     max_push_force_n: 55.0
     filament_diameter_mm: 1.75
     filament_path_length_mm: 50.0

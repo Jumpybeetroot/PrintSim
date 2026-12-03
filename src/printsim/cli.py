@@ -2790,13 +2790,69 @@ def sil_cmd(
         report_html_path=report_html,
         printer_cfg_path=printer_cfg,
     )
-    if save_json is not None:
-        save_json.parent.mkdir(parents=True, exist_ok=True)
-        save_json.write_text(report.to_json(), encoding="utf-8")
 
-    if json_out:
-        typer.echo(report.to_json())
-        raise typer.Exit(0 if report.passed else 1)
+    overall_passed = bool(report.passed)
+    wp_res = None
+    nb_cmp = None
+
+    if wire_plant:
+        from printsim.schema.printer import PrinterSpec
+        from printsim.sil import (
+            PlantParams,
+            WirePlantConfig,
+            generate_dual_ouroboros_batch_cfg,
+            replay_klippy_batch_to_plant,
+        )
+
+        spec = PrinterSpec.from_yaml(spec_file)
+        if frame_profile:
+            spec.frame.profile = frame_profile
+        params = PlantParams.from_printer_spec(spec)
+        cfg_txt = (
+            printer_cfg.read_text(encoding="utf-8", errors="ignore")
+            if printer_cfg is not None
+            else generate_dual_ouroboros_batch_cfg(f_x_hz=params.f_x_hz, f_y_hz=params.f_y_hz)
+        )
+        gcode_txt = (
+            gcode.read_text(encoding="utf-8", errors="ignore")
+            if gcode is not None
+            else None
+        )
+        wp_kwargs: dict[str, Any] = {
+            "params": params,
+            "config": WirePlantConfig(dt_plant_s=1.0 / 10_000.0),
+            "plant_mode": plant_mode,
+        }
+        if gcode_txt is not None:
+            wp_res = replay_klippy_batch_to_plant(kalico, cfg_txt, gcode_txt, **wp_kwargs)
+        else:
+            wp_res = replay_klippy_batch_to_plant(kalico, cfg_txt, **wp_kwargs)
+        if not wp_res.passed:
+            overall_passed = False
+
+    if nonlinear_belt:
+        from printsim.schema.printer import PrinterSpec
+        from printsim.sil import compare_linear_vs_nonlinear_sil
+
+        spec = PrinterSpec.from_yaml(spec_file)
+        if frame_profile:
+            spec.frame.profile = frame_profile
+        nb_cmp = compare_linear_vs_nonlinear_sil(spec)
+
+    if save_json is not None or json_out:
+        payload = report.to_dict()
+        if wp_res is not None:
+            payload["wire_plant"] = wp_res.to_dict()
+        if nb_cmp is not None:
+            payload["nonlinear_belt"] = nb_cmp.to_dict()
+        payload["passed"] = overall_passed
+        payload_json = json.dumps(payload, indent=2)
+        if save_json is not None:
+            save_json.parent.mkdir(parents=True, exist_ok=True)
+            save_json.write_text(payload_json, encoding="utf-8")
+        if json_out:
+            typer.echo(payload_json)
+            raise typer.Exit(0 if overall_passed else 1)
 
     if report_html is not None:
         console.print(f"[dim]Wrote SIL HTML/SVG visual report -> {report_html}[/dim]")
@@ -2920,38 +2976,7 @@ def sil_cmd(
             )
         console.print(wi_table)
 
-    if wire_plant:
-        from printsim.schema.printer import PrinterSpec
-        from printsim.sil import (
-            PlantParams,
-            WirePlantConfig,
-            generate_dual_ouroboros_batch_cfg,
-            replay_klippy_batch_to_plant,
-        )
-
-        spec = PrinterSpec.from_yaml(spec_file)
-        if frame_profile:
-            spec.frame.profile = frame_profile
-        params = PlantParams.from_printer_spec(spec)
-        cfg_txt = (
-            printer_cfg.read_text(encoding="utf-8", errors="ignore")
-            if printer_cfg is not None
-            else generate_dual_ouroboros_batch_cfg(f_x_hz=params.f_x_hz, f_y_hz=params.f_y_hz)
-        )
-        gcode_txt = (
-            gcode.read_text(encoding="utf-8", errors="ignore")
-            if gcode is not None
-            else None
-        )
-        wp_kwargs: dict[str, Any] = {
-            "params": params,
-            "config": WirePlantConfig(dt_plant_s=1.0 / 10_000.0),
-            "plant_mode": plant_mode,
-        }
-        if gcode_txt is not None:
-            wp_res = replay_klippy_batch_to_plant(kalico, cfg_txt, gcode_txt, **wp_kwargs)
-        else:
-            wp_res = replay_klippy_batch_to_plant(kalico, cfg_txt, **wp_kwargs)
+    if wp_res is not None:
         wp_badge = "[bold green]PASS[/bold green]" if wp_res.passed else "[bold red]FAIL[/bold red]"
         console.print(
             f"[bold]Wire-to-Plant Replay ({wp_res.plant_mode})[/bold] {wp_badge}: "
@@ -2960,14 +2985,7 @@ def sil_cmd(
             f"lag={wp_res.peak_tracking_lag_um:.1f} µm, missed_steps={wp_res.missed_steps}"
         )
 
-    if nonlinear_belt:
-        from printsim.schema.printer import PrinterSpec
-        from printsim.sil import compare_linear_vs_nonlinear_sil
-
-        spec = PrinterSpec.from_yaml(spec_file)
-        if frame_profile:
-            spec.frame.profile = frame_profile
-        nb_cmp = compare_linear_vs_nonlinear_sil(spec)
+    if nb_cmp is not None:
         nb_table = Table(title="Nonlinear Per-Span Belt + Yaw-Racking SIL vs. Linear Plant")
         nb_table.add_column("Regime", style="cyan")
         nb_table.add_column("Linear Err (µm)")
@@ -2984,7 +3002,7 @@ def sil_cmd(
             )
         console.print(nb_table)
 
-    if not report.passed:
+    if not overall_passed:
         raise typer.Exit(1)
 
 
@@ -3051,6 +3069,7 @@ def sil_serval_cmd(
         simulate_2d_trajectory_on_plant,
         write_serval_diff_html,
     )
+    from printsim.sil.serval_bench import write_serval_fleet_html
 
     if torture_suite:
         spec = PrinterSpec.from_yaml(spec_file)
@@ -3062,9 +3081,24 @@ def sil_serval_cmd(
             stepper=stepper,
             out_html=report_html,
         )
+        reports_list = torture_res.get("reports", [])
+        any_missed_torture = bool(
+            torture_res.get("any_missed_steps")
+            or any(bool(rep.get("any_missed_steps")) for rep in reports_list)
+        )
+        all_passed_torture = bool(
+            torture_res.get(
+                "all_passed",
+                all(
+                    bool(rep.get("passed", not rep.get("any_missed_steps")))
+                    for rep in reports_list
+                ),
+            )
+        )
+        torture_exit = 1 if (any_missed_torture or (strict and not all_passed_torture)) else 0
         if json_out:
             typer.echo(json.dumps(torture_res, indent=2))
-            raise typer.Exit(0)
+            raise typer.Exit(torture_exit)
         table = Table(
             title=f"Serval 5-Feature Fine-Detail Torture Bake-Off — {torture_res['printer_name']} ({drive})"
         )
@@ -3073,7 +3107,7 @@ def sil_serval_cmd(
         table.add_column("Worst Nominal (µm)", justify="right")
         table.add_column("Worst Mistuned (µm)", justify="right")
         table.add_column("Missed Steps", justify="center")
-        for rep in torture_res["reports"]:
+        for rep in reports_list:
             table.add_row(
                 str(rep["label"]),
                 f"{rep['total_duration_ms']:.1f}",
@@ -3088,7 +3122,7 @@ def sil_serval_cmd(
         )
         if report_html is not None:
             console.print(f"[dim]Wrote 5-panel SVG torture report -> {report_html}[/dim]")
-        raise typer.Exit(0)
+        raise typer.Exit(torture_exit)
 
     if trajectory is not None:
         cand_traj = load_trajectory(trajectory)
@@ -3107,6 +3141,8 @@ def sil_serval_cmd(
         fleet_payload = run_serval_fleet_bench(
             cand_traj, baseline=base_traj, drive_type=drive
         )
+        if report_html is not None:
+            write_serval_fleet_html(fleet_payload, report_html)
         any_missed_fleet = any(
             (r["candidate"] if "candidate" in r else r)["mode_inverse_stress"]["any_missed_steps"]
             for r in fleet_payload.get("printers", [])
@@ -3141,6 +3177,8 @@ def sil_serval_cmd(
                 str(verdict),
             )
         console.print(table)
+        if report_html is not None:
+            console.print(f"[dim]Wrote Serval SIL fleet HTML/SVG report -> {report_html}[/dim]")
         raise typer.Exit(fleet_exit)
 
     spec = PrinterSpec.from_yaml(spec_file)

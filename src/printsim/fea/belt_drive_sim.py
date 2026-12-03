@@ -374,7 +374,7 @@ def build_belt_drive_model(assembly: AssemblyModel, options: BeltSimOptions | No
 
     details = compute_drive_stiffness_details_n_per_m(assembly, "X")
     k_branch = dict(details.get("branch_k_by_id_n_m") or {})
-    zeta_belt = float(belt_damping_breakdown(belt, details, chamber_temp_c=t_ch).damping_ratio)
+    zeta_belt = float(belt_damping_breakdown(belt, details, chamber_temp_c=t_ch, tension_n=t0).damping_ratio)
     zeta_flap = max(0.025, 0.75 * zeta_belt)
 
     r_p = float(belt.pitch_radius_m)
@@ -803,11 +803,13 @@ def simulate_belt_drive(
     qc_tr = trajectory.pos_m - ref
     vc_tr = trajectory.vel_m_s
     dt_tr = float(t_tr[1] - t_tr[0])
+    t0_tr = float(t_tr[0])
     t_end = float(t_tr[-1])
+    t_dur = max(t_end - t0_tr, 0.0)
 
     # Geometry along the commanded path (linearised between samples; skip stationary repeats)
-    n_g = max(int(math.ceil(t_end / opt.geometry_step_s)) + 1, 2)
-    t_g = np.linspace(0.0, t_end, n_g)
+    n_g = max(int(math.ceil(t_dur / opt.geometry_step_s)) + 1, 2)
+    t_g = np.linspace(t0_tr, t_end, n_g)
     qc_g = np.column_stack([np.interp(t_g, t_tr, qc_tr[:, 0]), np.interp(t_g, t_tr, qc_tr[:, 1])])
     lam_g = np.zeros((n_g, n_s))
     ell_g = np.zeros((n_g, n_s))
@@ -869,8 +871,8 @@ def simulate_belt_drive(
 
     rot_drive = mdl.drive_rot_idx
     dt = float(opt.dt_s) if opt.dt_s else _estimate_dt(mdl)
-    n_steps = max(int(math.ceil(t_end / dt)), 1)
-    dt = t_end / n_steps
+    n_steps = max(int(math.ceil(t_dur / dt)), 1)
+    dt = t_dur / n_steps
 
     # Hoist all invariant matrices, scalars, and feature flags outside the RK4 loop.
     mask_full = mdl.mode_mask
@@ -945,7 +947,7 @@ def simulate_belt_drive(
     ddphi_g = np.diff(dphi_g, axis=0)
     dqc_tr = np.diff(qc_tr, axis=0)
     dvc_tr = np.diff(vc_tr, axis=0)
-    inv_dtg = (n_g - 1) / max(t_end, 1e-12)
+    inv_dtg = (n_g - 1) / max(t_dur, 1e-12)
     inv_dtr = 1.0 / dt_tr
     n_tr = len(t_tr)
     g_clamp = n_g - 1.000001
@@ -1193,7 +1195,7 @@ def simulate_belt_drive(
         ) = _prepare_chunk(chunk_start, chunk_end)
 
         if chunk_start == 0:
-            _record(0, 0, 0.0, y)
+            _record(0, 0, t0_tr, y)
 
         for local_s in range(chunk_end - chunk_start):
             step = chunk_start + local_s + 1
@@ -1221,9 +1223,9 @@ def simulate_belt_drive(
 
             if (step & 31) == 0 or step == n_steps:
                 if not np.all(np.isfinite(y)):
-                    raise FloatingPointError(f"belt drive integration diverged at t = {step * h:.4f} s")
+                    raise FloatingPointError(f"belt drive integration diverged at t = {t0_tr + step * h:.4f} s")
             if step % rec_stride == 0 or step % fr_stride == 0:
-                _record(step, ci1, step * h, y)
+                _record(step, ci1, t0_tr + step * h, y)
 
         if progress_cb is not None:
             progress_cb(chunk_end, n_steps, prog_label)

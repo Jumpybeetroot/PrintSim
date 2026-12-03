@@ -1712,9 +1712,22 @@ def create_app() -> FastAPI:
                 return [[round(float(x_np[i]), 4), round(float(y_np[i]), 4)] for i in idx]
 
             if req.trajectory_json is not None:
-                cand_traj = load_cubic_polynomial_json(req.trajectory_json)
+                cand_traj = load_cubic_polynomial_json(
+                    req.trajectory_json, allow_file_path=False
+                )
             elif req.trajectory_csv is not None and req.trajectory_csv.strip():
-                cand_traj = load_sampled_trajectory_csv(req.trajectory_csv)
+                try:
+                    cand_traj = load_sampled_trajectory_csv(
+                        req.trajectory_csv, allow_file_path=False
+                    )
+                except ValueError as exc:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=(
+                            "Invalid trajectory_csv: expected CSV text with "
+                            "time ('t_s'/'t'), 'x_mm'/'x', and 'y_mm'/'y' columns."
+                        ),
+                    ) from exc
             else:
                 cand_traj = build_clothoid_corner_trajectory(
                     [(140.0, 140.0), (160.0, 140.0), (160.0, 160.0), (140.0, 160.0), (140.0, 140.0)],
@@ -1725,9 +1738,22 @@ def create_app() -> FastAPI:
                 )
 
             if req.baseline_json is not None:
-                base_traj = load_cubic_polynomial_json(req.baseline_json)
+                base_traj = load_cubic_polynomial_json(
+                    req.baseline_json, allow_file_path=False
+                )
             elif req.baseline_csv is not None and req.baseline_csv.strip():
-                base_traj = load_sampled_trajectory_csv(req.baseline_csv)
+                try:
+                    base_traj = load_sampled_trajectory_csv(
+                        req.baseline_csv, allow_file_path=False
+                    )
+                except ValueError as exc:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=(
+                            "Invalid baseline_csv: expected CSV text with "
+                            "time ('t_s'/'t'), 'x_mm'/'x', and 'y_mm'/'y' columns."
+                        ),
+                    ) from exc
             else:
                 base_traj = None
 
@@ -1749,15 +1775,29 @@ def create_app() -> FastAPI:
                     ) from exc
             else:
                 candidate = Path(req.spec_path).expanduser()
-                if not candidate.is_absolute() and not candidate.is_file():
+                if not candidate.is_absolute():
                     candidate = PROJECT_ROOT / candidate
                 try:
-                    if not candidate.is_file():
+                    resolved = candidate.resolve()
+                    project_root_resolved = PROJECT_ROOT.resolve()
+                    try:
+                        resolved.relative_to(project_root_resolved)
+                    except ValueError as exc:
+                        raise HTTPException(
+                            status_code=400,
+                            detail="Printer spec path must reside inside the workspace.",
+                        ) from exc
+                    if resolved.suffix.lower() not in (".yaml", ".yml"):
+                        raise HTTPException(
+                            status_code=400,
+                            detail="Printer spec path must reference a .yaml/.yml file.",
+                        )
+                    if not resolved.is_file():
                         raise HTTPException(
                             status_code=400,
                             detail=f"Printer spec file not found: '{req.spec_path}'",
                         )
-                    spec = PrinterSpec.from_yaml(candidate.resolve())
+                    spec = PrinterSpec.from_yaml(resolved)
                 except HTTPException:
                     raise
                 except OSError as exc:

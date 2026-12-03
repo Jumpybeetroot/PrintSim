@@ -64,6 +64,7 @@ class WireCommand:
 
     name: str
     params: dict[str, Any]
+    mcu: str = "mcu"
 
 
 @dataclasses.dataclass
@@ -77,6 +78,7 @@ class StepperOidConfig:
     initial_pos_mm: float = 0.0
     step_pulse_ticks: int = 0
     step_pin: str | int | None = None
+    mcu: str = "mcu"
 
 
 @dataclasses.dataclass
@@ -89,6 +91,8 @@ class PwmOidConfig:
     cycle_ticks: int = 0
     default_duty: float = 0.0
     pin: str | int | None = None
+    invert: bool = False
+    mcu: str = "mcu"
 
 
 @dataclasses.dataclass
@@ -98,8 +102,10 @@ class WireMappingConfig:
     clock_freq_hz: int = CLOCK_HZ_DEFAULT
     kinematics: str = "corexy"  # "corexy" | "cartesian"
     pwm_max: int = PWM_MAX_DEFAULT
-    steppers: dict[int, StepperOidConfig] = dataclasses.field(default_factory=dict)
-    pwm_outputs: dict[int, PwmOidConfig] = dataclasses.field(default_factory=dict)
+    steppers: dict[int | tuple[str, int], StepperOidConfig] = dataclasses.field(default_factory=dict)
+    pwm_outputs: dict[int | tuple[str, int], PwmOidConfig] = dataclasses.field(default_factory=dict)
+    # Optional per-MCU clock frequencies (defaults to clock_freq_hz when omitted)
+    mcu_clock_freq_hz: dict[str, int] = dataclasses.field(default_factory=dict)
     # Optional pin-name -> metadata bindings (populated from printer.cfg before OIDs are known)
     step_pin_bindings: dict[str, StepperOidConfig] = dataclasses.field(default_factory=dict)
     pwm_pin_bindings: dict[str, PwmOidConfig] = dataclasses.field(default_factory=dict)
@@ -182,6 +188,7 @@ class StepperWireTrajectory:
     t_s: np.ndarray
     pos_mm: np.ndarray
     vel_mm_s: np.ndarray
+    mcu: str = "mcu"
 
     @property
     def timing_ok(self) -> bool:
@@ -195,6 +202,7 @@ class StepperWireTrajectory:
 
     def summary_dict(self) -> dict[str, Any]:
         return {
+            "mcu": self.mcu,
             "oid": self.oid,
             "role": self.role,
             "step_distance_mm": round(self.step_distance_mm, 8),
@@ -224,6 +232,7 @@ class PwmEvent:
     t_s: float
     duty: float
     source_cmd: str
+    mcu: str = "mcu"
 
 
 @dataclasses.dataclass
@@ -234,6 +243,7 @@ class PwmTimeline:
     role: str
     default_duty: float
     events: list[PwmEvent]
+    mcu: str = "mcu"
 
     def sample_zoh(self, t_s: np.ndarray) -> np.ndarray:
         """Sample duty [0, 1] on ``t_s`` using exact MCU zero-order hold."""
@@ -261,6 +271,7 @@ class TmcFfKnot:
     torque_lsb: int
     vel_mm_s: float
     iq_ff_a: float
+    mcu: str = "mcu"
 
 
 @dataclasses.dataclass
@@ -300,7 +311,7 @@ class StepTimingAudit:
     clock_reset_backward_jumps: int
     min_step_interval_us: float
     max_step_rate_hz: float
-    per_oid: dict[int, dict[str, Any]]
+    per_oid: dict[int | str, dict[str, Any]]
     issues: list[str]
 
     def to_dict(self) -> dict[str, Any]:
@@ -408,7 +419,7 @@ class DecodedWireBundle:
     clock_freq_hz: int
     t_origin_ticks: int
     t_s: np.ndarray
-    steppers_by_oid: dict[int, StepperWireTrajectory]
+    steppers_by_oid: dict[int | str, StepperWireTrajectory]
     steppers_by_role: dict[str, StepperWireTrajectory]
     x_cmd_mm: np.ndarray
     y_cmd_mm: np.ndarray
@@ -423,7 +434,7 @@ class DecodedWireBundle:
     va_cmd_mm_s: np.ndarray
     vb_cmd_mm_s: np.ndarray
     e_vel_mm_s: np.ndarray
-    pwm_by_oid: dict[int, PwmTimeline]
+    pwm_by_oid: dict[int | str, PwmTimeline]
     pwm_by_role: dict[str, PwmTimeline]
     ff_knots: list[TmcFfKnot]
     tmc_ff_summary: TmcFfSummary
@@ -553,7 +564,7 @@ def _parse_scalar_token(raw: str) -> Any:
         return s
 
 
-def parse_wire_command_line(line: str) -> WireCommand | None:
+def parse_wire_command_line(line: str, *, mcu: str = "mcu") -> WireCommand | None:
     """Parse one `msgproto.MessageParser.dump()` formatted command string."""
     parts = line.strip().split()
     if not parts:
@@ -565,7 +576,7 @@ def parse_wire_command_line(line: str) -> WireCommand | None:
             continue
         k, v = tok.split("=", 1)
         params[k] = _parse_scalar_token(v)
-    return WireCommand(name=name, params=params)
+    return WireCommand(name=name, params=params, mcu=str(mcu or "mcu"))
 
 
 def normalize_wire_commands(
@@ -581,8 +592,9 @@ def normalize_wire_commands(
             if parsed is not None:
                 out.append(parsed)
         elif isinstance(item, dict):
+            mcu = str(item.get("mcu") or item.get("#mcu") or "mcu")
             if "name" in item and isinstance(item.get("params"), dict):
-                out.append(WireCommand(str(item["name"]), dict(item["params"])))
+                out.append(WireCommand(str(item["name"]), dict(item["params"]), mcu=mcu))
             else:
                 name = str(item.get("#name") or item.get("cmd") or item.get("name") or "")
                 if not name:
@@ -590,9 +602,9 @@ def normalize_wire_commands(
                 params = {
                     k: v
                     for k, v in item.items()
-                    if k not in ("#name", "cmd", "name")
+                    if k not in ("#name", "cmd", "name", "mcu", "#mcu")
                 }
-                out.append(WireCommand(name=name, params=params))
+                out.append(WireCommand(name=name, params=params, mcu=mcu))
         else:
             raise TypeError(f"Unsupported wire command entry: {type(item).__name__}")
     return out
@@ -602,6 +614,8 @@ def decode_wire_commands_from_dump(
     kalico_repo: str | pathlib.Path,
     dict_bytes: bytes,
     dump_path: str | pathlib.Path,
+    *,
+    mcu: str = "mcu",
 ) -> list[WireCommand]:
     """Decode every command in a binary Klipper/Kalico `dump.bin` via real `msgproto`."""
     root = pathlib.Path(kalico_repo).expanduser().resolve()
@@ -618,6 +632,7 @@ def decode_wire_commands_from_dump(
     raw = pathlib.Path(dump_path).read_bytes()
     buf = bytearray(raw)
     decoded: list[WireCommand] = []
+    mcu_name = str(mcu or "mcu")
 
     while buf:
         pkt_len = mp.check_packet(buf)
@@ -629,7 +644,7 @@ def decode_wire_commands_from_dump(
         msgs = mp.dump(buf[:pkt_len])
         buf = buf[pkt_len:]
         for line in msgs[1:]:
-            cmd = parse_wire_command_line(line)
+            cmd = parse_wire_command_line(line, mcu=mcu_name)
             if cmd is not None:
                 decoded.append(cmd)
 
@@ -653,6 +668,36 @@ def _canonical_pin_name(pin_val: str | int | None) -> str | None:
     if s.isdigit():
         return _canonical_pin_name(int(s))
     return s.upper() if s else None
+
+
+def _parse_pin_spec(
+    pin_val: str | int | None,
+    *,
+    default_mcu: str = "mcu",
+) -> tuple[str, str | None, bool]:
+    """Parse a Klipper pin specifier into `(mcu_name, canonical_pin, is_inverted)`."""
+    if pin_val is None:
+        return default_mcu, None, False
+    if isinstance(pin_val, int):
+        return default_mcu, _canonical_pin_name(pin_val), False
+    s = str(pin_val).strip()
+    if not s:
+        return default_mcu, None, False
+    inverted = "!" in s
+    s_clean = s.lstrip("!^~").strip()
+    if ":" in s_clean:
+        mcu_part, pin_part = s_clean.split(":", 1)
+        mcu_name = mcu_part.strip() or default_mcu
+        canon_pin = _canonical_pin_name(pin_part)
+    else:
+        mcu_name = default_mcu
+        canon_pin = _canonical_pin_name(s_clean)
+    return mcu_name, canon_pin, inverted
+
+
+def _pin_binding_key(mcu: str, canon_pin: str) -> str:
+    """Canonical dict key for pin bindings: bare pin for default `mcu`, `mcu:PIN` for secondary MCUs."""
+    return canon_pin if mcu == "mcu" else f"{mcu}:{canon_pin}"
 
 
 def _parse_gear_ratio(raw: str | None) -> float:
@@ -679,7 +724,7 @@ def parse_printer_cfg_wire_mapping(
     pwm_max: int = PWM_MAX_DEFAULT,
 ) -> WireMappingConfig:
     """Extract stepper step_distance / dir_invert and heater/CPAP pin bindings from `printer.cfg`."""
-    parser = configparser.ConfigParser(inline_comment_prefixes=("#", ";"))
+    parser = configparser.ConfigParser(inline_comment_prefixes=("#", ";"), strict=False)
     parser.read_string(cfg_text)
 
     kin = "corexy"
@@ -715,39 +760,48 @@ def parse_printer_cfg_wire_mapping(
         gear_ratio = _parse_gear_ratio(parser.get(sec, "gear_ratio", fallback=None))
         step_dist_mm = rot_dist / max(full_steps * microsteps * gear_ratio, 1e-9)
         dir_invert = "!" in dir_pin_raw
-        canon_pin = _canonical_pin_name(step_pin_raw)
+        s_mcu, canon_pin, _ = _parse_pin_spec(step_pin_raw)
         if canon_pin is not None:
-            mapping.step_pin_bindings[canon_pin] = StepperOidConfig(
+            bind_key = _pin_binding_key(s_mcu, canon_pin)
+            mapping.step_pin_bindings[bind_key] = StepperOidConfig(
                 oid=-1,
                 role=sec,
                 step_distance_mm=step_dist_mm,
                 dir_invert=dir_invert,
                 step_pin=canon_pin,
+                mcu=s_mcu,
             )
 
     # Heater PWM pin
     if parser.has_section("extruder") and parser.has_option("extruder", "heater_pin"):
-        h_pin = _canonical_pin_name(parser.get("extruder", "heater_pin"))
+        h_mcu, h_pin, h_invert = _parse_pin_spec(parser.get("extruder", "heater_pin"))
         if h_pin is not None:
-            mapping.pwm_pin_bindings[h_pin] = PwmOidConfig(
+            bind_key = _pin_binding_key(h_mcu, h_pin)
+            mapping.pwm_pin_bindings[bind_key] = PwmOidConfig(
                 oid=-1,
                 role="heater",
                 pwm_max=pwm_max,
                 pin=h_pin,
+                invert=h_invert,
+                mcu=h_mcu,
             )
 
     # CPAP / part-cooling fan pin
     for fan_sec in ("fan", "fan_generic cpap", "fan_generic part_fan"):
         if parser.has_section(fan_sec) and parser.has_option(fan_sec, "pin"):
-            f_pin = _canonical_pin_name(parser.get(fan_sec, "pin"))
-            if f_pin is not None and f_pin not in mapping.pwm_pin_bindings:
-                mapping.pwm_pin_bindings[f_pin] = PwmOidConfig(
-                    oid=-1,
-                    role="cpap",
-                    pwm_max=pwm_max,
-                    pin=f_pin,
-                )
-                break
+            f_mcu, f_pin, f_invert = _parse_pin_spec(parser.get(fan_sec, "pin"))
+            if f_pin is not None:
+                bind_key = _pin_binding_key(f_mcu, f_pin)
+                if bind_key not in mapping.pwm_pin_bindings:
+                    mapping.pwm_pin_bindings[bind_key] = PwmOidConfig(
+                        oid=-1,
+                        role="cpap",
+                        pwm_max=pwm_max,
+                        pin=f_pin,
+                        invert=f_invert,
+                        mcu=f_mcu,
+                    )
+                    break
 
     return mapping
 
@@ -1030,31 +1084,71 @@ def reconstruct_wire_signals(
     inv_clock_s = 1.0 / clock_hz
 
     command_counts: dict[str, int] = {}
-    steppers: dict[int, _StepperAccumulator] = {}
-    pwm_cfgs: dict[int, PwmOidConfig] = {oid: dataclasses.replace(c) for oid, c in cfg_map.pwm_outputs.items()}
-    pwm_events_raw: dict[int, list[tuple[int, float, str]]] = {}
-    ff_knots_raw: list[tuple[int, int, int, int, int]] = []
+    steppers: dict[tuple[str, int], _StepperAccumulator] = {}
+    pwm_cfgs: dict[tuple[str, int], PwmOidConfig] = {}
+    pwm_events_raw: dict[tuple[str, int], list[tuple[int, float, str]]] = {}
+    ff_knots_raw: list[tuple[str, int, int, int, int, int]] = []
 
-    # Pre-seed explicitly configured stepper OIDs
-    for oid, scfg in cfg_map.steppers.items():
-        steppers[oid] = _StepperAccumulator(cfg=dataclasses.replace(scfg))
+    def _mcu_clock_hz(mcu_name: str) -> float:
+        return float(cfg_map.mcu_clock_freq_hz.get(mcu_name, cfg_map.clock_freq_hz))
 
-    # Global 64-bit MCU clock reference for 32-bit wraparound unwrapping
-    mcu_clock_ref: int | None = None
+    def _oid_output_key(mcu_name: str, oid_val: int) -> int | str:
+        return oid_val if mcu_name == "mcu" else f"{mcu_name}:{oid_val}"
 
-    def _unwrap_global(raw_clk: int) -> int:
-        nonlocal mcu_clock_ref
-        if mcu_clock_ref is None:
-            mcu_clock_ref = int(raw_clk) & 0xFFFFFFFF
-            return mcu_clock_ref
-        val = _unwrap_clock32(raw_clk, mcu_clock_ref)
-        if val > mcu_clock_ref:
-            mcu_clock_ref = val
+    # Pre-seed explicitly configured stepper and PWM OIDs (scoped by (mcu, oid))
+    for key, scfg in cfg_map.steppers.items():
+        if isinstance(key, tuple):
+            m_name, oid_val = str(key[0]), int(key[1])
+        else:
+            m_name, oid_val = str(scfg.mcu or "mcu"), int(key)
+        steppers[(m_name, oid_val)] = _StepperAccumulator(
+            cfg=dataclasses.replace(scfg, oid=oid_val, mcu=m_name)
+        )
+    for key, pcfg_in in cfg_map.pwm_outputs.items():
+        if isinstance(key, tuple):
+            m_name, oid_val = str(key[0]), int(key[1])
+        else:
+            m_name, oid_val = str(pcfg_in.mcu or "mcu"), int(key)
+        pwm_cfgs[(m_name, oid_val)] = dataclasses.replace(pcfg_in, oid=oid_val, mcu=m_name)
+
+    # Per-MCU 64-bit clock reference for 32-bit wraparound unwrapping
+    mcu_clock_refs: dict[str, int] = {}
+
+    def _unwrap_global(mcu_name: str, raw_clk: int) -> int:
+        ref = mcu_clock_refs.get(mcu_name)
+        if ref is None:
+            val = int(raw_clk) & 0xFFFFFFFF
+            mcu_clock_refs[mcu_name] = val
+            return val
+        val = _unwrap_clock32(raw_clk, ref)
+        if val > ref:
+            mcu_clock_refs[mcu_name] = val
         return val
 
-    def _get_or_create_stepper(oid: int) -> _StepperAccumulator:
-        if oid in steppers:
-            return steppers[oid]
+    def _lookup_step_pin_binding(mcu_name: str, canon_pin: str | None) -> StepperOidConfig | None:
+        if canon_pin is None:
+            return None
+        scoped_key = f"{mcu_name}:{canon_pin}"
+        if scoped_key in cfg_map.step_pin_bindings:
+            return cfg_map.step_pin_bindings[scoped_key]
+        if mcu_name == "mcu" and canon_pin in cfg_map.step_pin_bindings:
+            return cfg_map.step_pin_bindings[canon_pin]
+        return None
+
+    def _lookup_pwm_pin_binding(mcu_name: str, canon_pin: str | None) -> PwmOidConfig | None:
+        if canon_pin is None:
+            return None
+        scoped_key = f"{mcu_name}:{canon_pin}"
+        if scoped_key in cfg_map.pwm_pin_bindings:
+            return cfg_map.pwm_pin_bindings[scoped_key]
+        if mcu_name == "mcu" and canon_pin in cfg_map.pwm_pin_bindings:
+            return cfg_map.pwm_pin_bindings[canon_pin]
+        return None
+
+    def _get_or_create_stepper(mcu_name: str, oid: int) -> _StepperAccumulator:
+        skey = (mcu_name, oid)
+        if skey in steppers:
+            return steppers[skey]
         # Infer default role when OID wasn't pre-configured via config_stepper / mapping
         existing_roles = {acc.cfg.role for acc in steppers.values()}
         role_order = (
@@ -1063,7 +1157,7 @@ def reconstruct_wire_signals(
             ("stepper_z", cfg_map.default_z_step_distance_mm),
             ("extruder", cfg_map.default_e_step_distance_mm),
         )
-        chosen_role = f"oid_{oid}"
+        chosen_role = f"oid_{oid}" if mcu_name == "mcu" else f"{mcu_name}_oid_{oid}"
         chosen_dist = cfg_map.default_xy_step_distance_mm
         for r_name, r_dist in role_order:
             if r_name not in existing_roles:
@@ -1071,27 +1165,48 @@ def reconstruct_wire_signals(
                 chosen_dist = r_dist
                 break
         acc = _StepperAccumulator(
-            cfg=StepperOidConfig(oid=oid, role=chosen_role, step_distance_mm=chosen_dist)
+            cfg=StepperOidConfig(
+                oid=oid,
+                role=chosen_role,
+                step_distance_mm=chosen_dist,
+                mcu=mcu_name,
+            )
         )
-        steppers[oid] = acc
+        steppers[skey] = acc
         return acc
 
-    def _get_or_create_pwm(oid: int, pin: str | int | None = None) -> PwmOidConfig:
-        if oid in pwm_cfgs:
-            return pwm_cfgs[oid]
-        canon_pin = _canonical_pin_name(pin)
-        if canon_pin is not None and canon_pin in cfg_map.pwm_pin_bindings:
-            bound = dataclasses.replace(cfg_map.pwm_pin_bindings[canon_pin], oid=oid)
-            pwm_cfgs[oid] = bound
+    def _get_or_create_pwm(mcu_name: str, oid: int, pin: str | int | None = None) -> PwmOidConfig:
+        pkey = (mcu_name, oid)
+        if pkey in pwm_cfgs:
+            return pwm_cfgs[pkey]
+        _, canon_pin, pin_inverted = _parse_pin_spec(pin, default_mcu=mcu_name)
+        bound_tpl = _lookup_pwm_pin_binding(mcu_name, canon_pin)
+        if bound_tpl is not None:
+            bound = dataclasses.replace(
+                bound_tpl,
+                oid=oid,
+                mcu=mcu_name,
+                invert=bool(bound_tpl.invert or pin_inverted),
+            )
+            pwm_cfgs[pkey] = bound
             return bound
-        p_cfg = PwmOidConfig(oid=oid, role=f"pwm_oid_{oid}", pwm_max=cfg_map.pwm_max, pin=canon_pin)
-        pwm_cfgs[oid] = p_cfg
+        role_default = f"pwm_oid_{oid}" if mcu_name == "mcu" else f"{mcu_name}_pwm_oid_{oid}"
+        p_cfg = PwmOidConfig(
+            oid=oid,
+            role=role_default,
+            pwm_max=cfg_map.pwm_max,
+            pin=canon_pin,
+            invert=pin_inverted,
+            mcu=mcu_name,
+        )
+        pwm_cfgs[pkey] = p_cfg
         return p_cfg
 
     # Pass 1: Walk every decoded MCU command in wire order
     for cmd in cmds:
         cname = cmd.name
         p = cmd.params
+        mcu = str(cmd.mcu or "mcu")
         command_counts[cname] = command_counts.get(cname, 0) + 1
 
         if cname == "config_stepper":
@@ -1100,19 +1215,22 @@ def reconstruct_wire_signals(
                 continue
             step_pin = _canonical_pin_name(p.get("step_pin"))
             pulse_ticks = int(p.get("step_pulse_ticks", 0))
-            if oid in steppers:
-                steppers[oid].cfg.step_pulse_ticks = pulse_ticks
+            skey = (mcu, oid)
+            bound_tpl = _lookup_step_pin_binding(mcu, step_pin)
+            if skey in steppers:
+                steppers[skey].cfg.step_pulse_ticks = pulse_ticks
                 if step_pin is not None:
-                    steppers[oid].cfg.step_pin = step_pin
-            elif step_pin is not None and step_pin in cfg_map.step_pin_bindings:
+                    steppers[skey].cfg.step_pin = step_pin
+            elif bound_tpl is not None:
                 bound = dataclasses.replace(
-                    cfg_map.step_pin_bindings[step_pin],
+                    bound_tpl,
                     oid=oid,
                     step_pulse_ticks=pulse_ticks,
+                    mcu=mcu,
                 )
-                steppers[oid] = _StepperAccumulator(cfg=bound)
+                steppers[skey] = _StepperAccumulator(cfg=bound)
             else:
-                acc = _get_or_create_stepper(oid)
+                acc = _get_or_create_stepper(mcu, oid)
                 acc.cfg.step_pulse_ticks = pulse_ticks
                 acc.cfg.step_pin = step_pin
 
@@ -1120,7 +1238,7 @@ def reconstruct_wire_signals(
             oid = int(p.get("oid", -1))
             if oid < 0:
                 continue
-            acc = _get_or_create_stepper(oid)
+            acc = _get_or_create_stepper(mcu, oid)
             new_dir = 1 if int(p.get("dir", 0)) != 0 else 0
             if acc.dir_set_explicitly and new_dir != acc.next_dir_bit:
                 acc.dir_changes += 1
@@ -1130,33 +1248,43 @@ def reconstruct_wire_signals(
         elif cname == "stepper_stop_on_trigger":
             oid = int(p.get("oid", -1))
             if oid >= 0:
-                acc = _get_or_create_stepper(oid)
+                acc = _get_or_create_stepper(mcu, oid)
                 acc.armed_for_homing_stop = True
                 acc.homing_arm_ticks = (
-                    acc.cursor_ticks if acc.clock_initialized else float(mcu_clock_ref or 0)
+                    acc.cursor_ticks if acc.clock_initialized else float(mcu_clock_refs.get(mcu, 0))
                 )
 
         elif cname == "reset_step_clock":
             oid = int(p.get("oid", -1))
             if oid < 0:
                 continue
-            acc = _get_or_create_stepper(oid)
+            acc = _get_or_create_stepper(mcu, oid)
             raw_clk = int(p.get("clock", 0))
+            acc.clock_resets += 1
+            if raw_clk == 0:
+                # Real Klipper/Kalico sends `reset_step_clock oid=<oid> clock=0`
+                # to clear/idle the stepper clock after homing, probing, or
+                # stepcompress_reset(0). Disarm homing stop and reset the
+                # stepper's active clock without truncating valid steps.
+                acc.armed_for_homing_stop = False
+                acc.clock_initialized = False
+                acc.cursor_ticks = 0.0
+                continue
+            ref_mcu = mcu_clock_refs.get(mcu)
             if acc.armed_for_homing_stop:
                 # Unwrap relative to when homing was armed, avoiding 32-bit half-range
                 # ambiguity when an aborted homing move queued > 4.47 s of steps.
                 ref = int(round(acc.homing_arm_ticks))
                 clk64 = _unwrap_clock32(raw_clk, ref)
-                if mcu_clock_ref is None or clk64 > mcu_clock_ref:
-                    mcu_clock_ref = clk64
-            elif not acc.clock_initialized and mcu_clock_ref is None:
-                clk64 = _unwrap_global(raw_clk)
+                if ref_mcu is None or clk64 > ref_mcu:
+                    mcu_clock_refs[mcu] = clk64
+            elif not acc.clock_initialized and ref_mcu is None:
+                clk64 = _unwrap_global(mcu, raw_clk)
             else:
-                ref = int(round(acc.cursor_ticks)) if acc.clock_initialized else (mcu_clock_ref or 0)
+                ref = int(round(acc.cursor_ticks)) if acc.clock_initialized else (ref_mcu or 0)
                 clk64 = _unwrap_clock32(raw_clk, ref)
-                if mcu_clock_ref is None or clk64 > mcu_clock_ref:
-                    mcu_clock_ref = clk64
-            acc.clock_resets += 1
+                if ref_mcu is None or clk64 > ref_mcu:
+                    mcu_clock_refs[mcu] = clk64
             if acc.last_step_ticks is not None and float(clk64) < acc.last_step_ticks:
                 if acc.armed_for_homing_stop:
                     acc.truncate_after_clock(float(clk64))
@@ -1174,7 +1302,7 @@ def reconstruct_wire_signals(
             oid = int(p.get("oid", -1))
             if oid < 0:
                 continue
-            acc = _get_or_create_stepper(oid)
+            acc = _get_or_create_stepper(mcu, oid)
             acc.packet_count += 1
             is_hp = cname == "queue_step_hp"
             if is_hp:
@@ -1190,7 +1318,9 @@ def reconstruct_wire_signals(
                 continue
 
             if not acc.clock_initialized:
-                acc.cursor_ticks = float(mcu_clock_ref or 0)
+                # On a real MCU, stepper waketime starts at 0 after config_stepper
+                # or `reset_step_clock clock=0`, not at mcu_clock_ref.
+                acc.cursor_ticks = 0.0
                 acc.clock_initialized = True
 
             cum_ticks, dt_ticks = _expand_step_packet_ticks(
@@ -1201,6 +1331,21 @@ def reconstruct_wire_signals(
                 shift=shift,
             )
             step_ticks = acc.cursor_ticks + cum_ticks
+
+            # Klipper/Kalico `stepcompress.c` emits pauses >= 2^32 ticks (~8.95 s
+            # at 480 MHz) as a single step (count=1) with uint32-truncated
+            # `interval = (uint32_t)(step_clock - last_step_clock)`. Unwrap the
+            # 32-bit target clock forward by multiples of 2^32 using this MCU's
+            # stream clock reference so long idle pauses are placed accurately.
+            ref_mcu = mcu_clock_refs.get(mcu)
+            if count == 1 and ref_mcu is not None:
+                base_int = int(round(float(step_ticks[0])))
+                unwrapped = _unwrap_clock32(base_int, ref_mcu)
+                wrap_shift = unwrapped - base_int
+                if wrap_shift > 0:
+                    step_ticks = step_ticks + float(wrap_shift)
+                    dt_ticks = dt_ticks.copy()
+                    dt_ticks[0] = dt_ticks[0] + float(wrap_shift)
 
             # Monotonicity & underrun checks
             non_pos = int(np.count_nonzero(dt_ticks <= 0.0))
@@ -1226,8 +1371,9 @@ def reconstruct_wire_signals(
             acc.current_steps = int(step_nums[-1])
             acc.cursor_ticks = float(step_ticks[-1])
             acc.last_step_ticks = float(step_ticks[-1])
-            if mcu_clock_ref is None or int(acc.cursor_ticks) > mcu_clock_ref:
-                mcu_clock_ref = int(acc.cursor_ticks)
+            cur_ref = mcu_clock_refs.get(mcu)
+            if cur_ref is None or int(acc.cursor_ticks) > cur_ref:
+                mcu_clock_refs[mcu] = int(acc.cursor_ticks)
 
             acc.tick_chunks.append(step_ticks)
             acc.step_chunks.append(step_nums)
@@ -1237,92 +1383,116 @@ def reconstruct_wire_signals(
             oid = int(p.get("oid", -1))
             if oid < 0:
                 continue
-            pcfg = _get_or_create_pwm(oid, pin=p.get("pin"))
+            pcfg = _get_or_create_pwm(mcu, oid, pin=p.get("pin"))
             pcfg.cycle_ticks = int(p.get("cycle_ticks", pcfg.cycle_ticks))
             val = int(p.get("value", 0))
-            pcfg.default_duty = max(0.0, min(1.0, float(val) / max(float(pcfg.pwm_max), 1.0)))
+            raw_duty = max(0.0, min(1.0, float(val) / max(float(pcfg.pwm_max), 1.0)))
+            pcfg.default_duty = (1.0 - raw_duty) if pcfg.invert else raw_duty
 
         elif cname == "queue_pwm_out":
             oid = int(p.get("oid", -1))
             if oid < 0:
                 continue
-            pcfg = _get_or_create_pwm(oid)
-            clk64 = _unwrap_global(int(p.get("clock", 0)))
+            pcfg = _get_or_create_pwm(mcu, oid)
+            clk64 = _unwrap_global(mcu, int(p.get("clock", 0)))
             val = int(p.get("value", 0))
-            duty = max(0.0, min(1.0, float(val) / max(float(pcfg.pwm_max), 1.0)))
-            pwm_events_raw.setdefault(oid, []).append((clk64, duty, cname))
+            raw_duty = max(0.0, min(1.0, float(val) / max(float(pcfg.pwm_max), 1.0)))
+            duty = (1.0 - raw_duty) if pcfg.invert else raw_duty
+            pwm_events_raw.setdefault((mcu, oid), []).append((clk64, duty, cname))
 
         elif cname == "config_digital_out":
             oid = int(p.get("oid", -1))
             if oid < 0:
                 continue
-            pcfg = _get_or_create_pwm(oid, pin=p.get("pin"))
+            pcfg = _get_or_create_pwm(mcu, oid, pin=p.get("pin"))
             val = int(p.get("value", 0))
-            pcfg.default_duty = 1.0 if val else 0.0
+            raw_duty = 1.0 if val else 0.0
+            pcfg.default_duty = (1.0 - raw_duty) if pcfg.invert else raw_duty
 
         elif cname == "set_digital_out_pwm_cycle":
             oid = int(p.get("oid", -1))
             if oid >= 0:
-                pcfg = _get_or_create_pwm(oid)
+                pcfg = _get_or_create_pwm(mcu, oid)
                 pcfg.cycle_ticks = int(p.get("cycle_ticks", 0))
 
         elif cname == "queue_digital_out":
             oid = int(p.get("oid", -1))
             if oid < 0:
                 continue
-            pcfg = _get_or_create_pwm(oid)
-            clk64 = _unwrap_global(int(p.get("clock", 0)))
+            pcfg = _get_or_create_pwm(mcu, oid)
+            clk64 = _unwrap_global(mcu, int(p.get("clock", 0)))
             on_ticks = int(p.get("on_ticks", 0))
             if pcfg.cycle_ticks > 0:
-                duty = max(0.0, min(1.0, float(on_ticks) / float(pcfg.cycle_ticks)))
+                raw_duty = max(0.0, min(1.0, float(on_ticks) / float(pcfg.cycle_ticks)))
             else:
-                duty = 1.0 if on_ticks > 0 else 0.0
-            pwm_events_raw.setdefault(oid, []).append((clk64, duty, cname))
+                raw_duty = 1.0 if on_ticks > 0 else 0.0
+            duty = (1.0 - raw_duty) if pcfg.invert else raw_duty
+            pwm_events_raw.setdefault((mcu, oid), []).append((clk64, duty, cname))
+
+        elif cname == "schedule_digital_out":
+            oid = int(p.get("oid", -1))
+            if oid < 0:
+                continue
+            pcfg = _get_or_create_pwm(mcu, oid)
+            clk64 = _unwrap_global(mcu, int(p.get("clock", 0)))
+            raw_duty = 1.0 if int(p.get("value", 0)) else 0.0
+            duty = (1.0 - raw_duty) if pcfg.invert else raw_duty
+            pwm_events_raw.setdefault((mcu, oid), []).append((clk64, duty, cname))
 
         elif cname == "update_digital_out":
             oid = int(p.get("oid", -1))
             if oid < 0:
                 continue
-            pcfg = _get_or_create_pwm(oid)
-            clk64 = int(mcu_clock_ref or 0)
-            duty = 1.0 if int(p.get("value", 0)) else 0.0
-            pwm_events_raw.setdefault(oid, []).append((clk64, duty, cname))
+            pcfg = _get_or_create_pwm(mcu, oid)
+            clk64 = int(mcu_clock_refs.get(mcu, 0))
+            raw_duty = 1.0 if int(p.get("value", 0)) else 0.0
+            duty = (1.0 - raw_duty) if pcfg.invert else raw_duty
+            pwm_events_raw.setdefault((mcu, oid), []).append((clk64, duty, cname))
 
         elif cname == "tmc4671_sync_queue_ff":
             oid = int(p.get("oid", 0))
             motor = int(p.get("motor", 0))
-            clk64 = _unwrap_global(int(p.get("clock", 0)))
+            clk64 = _unwrap_global(mcu, int(p.get("clock", 0)))
             vel = int(p.get("vel", 0))
             torque = int(p.get("torque", 0))
-            ff_knots_raw.append((oid, motor, clk64, vel, torque))
+            ff_knots_raw.append((mcu, oid, motor, clk64, vel, torque))
 
-    # Determine global time origin (ticks) and time window [0, t_end_s]
-    event_tick_mins: list[float] = []
-    event_tick_maxs: list[float] = []
-    for acc in steppers.values():
+        elif cname in ("trsync_set_timeout", "endstop_home"):
+            raw_clk = int(p.get("clock", 0))
+            if raw_clk != 0:
+                _unwrap_global(mcu, raw_clk)
+
+    # Determine global time origin (ticks in primary clock) and time window [0, t_end_s]
+    event_time_mins_s: list[float] = []
+    event_time_maxs_s: list[float] = []
+    for (mcu_name, _oid), acc in steppers.items():
         if acc.tick_chunks:
-            event_tick_mins.append(float(acc.tick_chunks[0][0]))
-            event_tick_maxs.append(float(acc.tick_chunks[-1][-1]))
-    for ev_list in pwm_events_raw.values():
+            inv_m = 1.0 / _mcu_clock_hz(mcu_name)
+            event_time_mins_s.append(float(acc.tick_chunks[0][0]) * inv_m)
+            event_time_maxs_s.append(float(acc.tick_chunks[-1][-1]) * inv_m)
+    for (mcu_name, _oid), ev_list in pwm_events_raw.items():
         if ev_list:
-            ts = [float(e[0]) for e in ev_list]
-            event_tick_mins.append(min(ts))
-            event_tick_maxs.append(max(ts))
+            inv_m = 1.0 / _mcu_clock_hz(mcu_name)
+            ts = [float(e[0]) * inv_m for e in ev_list]
+            event_time_mins_s.append(min(ts))
+            event_time_maxs_s.append(max(ts))
     if ff_knots_raw:
-        ff_ts = [float(k[2]) for k in ff_knots_raw]
-        event_tick_mins.append(min(ff_ts))
-        event_tick_maxs.append(max(ff_ts))
+        ff_ts = [float(k[3]) / _mcu_clock_hz(k[0]) for k in ff_knots_raw]
+        event_time_mins_s.append(min(ff_ts))
+        event_time_maxs_s.append(max(ff_ts))
 
-    if event_tick_mins:
-        t_min_ticks = min(event_tick_mins)
-        t_max_ticks = max(event_tick_maxs)
+    if event_time_mins_s:
+        t_min_s = min(event_time_mins_s)
+        t_max_s = max(event_time_maxs_s)
         if trim_idle:
-            t_origin_ticks = int(math.floor(t_min_ticks - lead_pad_s * clock_hz))
+            t_origin_ticks = int(math.floor((t_min_s - lead_pad_s) * clock_hz))
         else:
             t_origin_ticks = 0
-        t_end_s = max(0.010, (t_max_ticks - t_origin_ticks) * inv_clock_s + tail_pad_s)
+        t_origin_s = float(t_origin_ticks) * inv_clock_s
+        t_end_s = max(0.010, (t_max_s - t_origin_s) + tail_pad_s)
     else:
         t_origin_ticks = 0
+        t_origin_s = 0.0
         t_end_s = 0.010
 
     if max_sim_duration_s is not None and t_end_s > max_sim_duration_s:
@@ -1332,7 +1502,7 @@ def reconstruct_wire_signals(
     t_grid = np.arange(n_grid, dtype=np.float64) * dt_s
 
     # Pass 2: Build per-OID StepperWireTrajectory and StepTimingAudit
-    steppers_by_oid: dict[int, StepperWireTrajectory] = {}
+    steppers_by_oid: dict[int | str, StepperWireTrajectory] = {}
     steppers_by_role: dict[str, StepperWireTrajectory] = {}
 
     total_steps = 0
@@ -1347,15 +1517,21 @@ def reconstruct_wire_signals(
     global_max_rate_hz = 0.0
     timing_issues: list[str] = []
 
-    for oid in sorted(steppers):
-        acc = steppers[oid]
+    for mcu_name, oid in sorted(steppers):
+        acc = steppers[(mcu_name, oid)]
+        m_hz = _mcu_clock_hz(mcu_name)
+        inv_m_s = 1.0 / m_hz
+        out_key = _oid_output_key(mcu_name, oid)
         if acc.tick_chunks:
             raw_ticks = np.concatenate(acc.tick_chunks)
             raw_steps = np.concatenate(acc.step_chunks)
             raw_dt_ticks = np.concatenate(acc.dt_chunks)
-            step_times_s = (raw_ticks - float(t_origin_ticks)) * inv_clock_s
+            if m_hz == clock_hz:
+                step_times_s = (raw_ticks - float(t_origin_ticks)) * inv_clock_s
+            else:
+                step_times_s = raw_ticks * inv_m_s - t_origin_s
             step_pos_mm = acc.cfg.initial_pos_mm + raw_steps.astype(np.float64) * acc.cfg.step_distance_mm
-            step_dt_s = raw_dt_ticks * inv_clock_s
+            step_dt_s = raw_dt_ticks * inv_m_s
             t_first = float(step_times_s[0])
             t_last = float(step_times_s[-1])
             n_oid_steps = int(len(raw_steps))
@@ -1377,8 +1553,8 @@ def reconstruct_wire_signals(
         )
 
         if math.isfinite(acc.min_step_interval_ticks) and acc.min_step_interval_ticks > 0.0:
-            min_dt_us = acc.min_step_interval_ticks * inv_clock_s * 1e6
-            max_rate_hz = clock_hz / acc.min_step_interval_ticks
+            min_dt_us = acc.min_step_interval_ticks * inv_m_s * 1e6
+            max_rate_hz = m_hz / acc.min_step_interval_ticks
         else:
             min_dt_us = 0.0
             max_rate_hz = 0.0
@@ -1407,8 +1583,9 @@ def reconstruct_wire_signals(
             t_s=t_grid,
             pos_mm=pos_mm,
             vel_mm_s=vel_mm_s,
+            mcu=mcu_name,
         )
-        steppers_by_oid[oid] = traj
+        steppers_by_oid[out_key] = traj
         steppers_by_role[acc.cfg.role] = traj
 
         total_steps += n_oid_steps
@@ -1425,7 +1602,7 @@ def reconstruct_wire_signals(
             global_max_rate_hz = max_rate_hz
         if not traj.timing_ok:
             timing_issues.append(
-                f"OID {oid} ({acc.cfg.role}): non_mono={acc.non_monotonic_steps}, "
+                f"OID {out_key} ({acc.cfg.role}): non_mono={acc.non_monotonic_steps}, "
                 f"non_pos_dt={acc.non_positive_interval_steps}, "
                 f"pulse_underrun={acc.pulse_underrun_steps}, "
                 f"zero_cnt={acc.zero_count_packets}, "
@@ -1555,43 +1732,64 @@ def reconstruct_wire_signals(
     e_vel = traj_e.vel_mm_s if traj_e is not None else zeros
 
     # Pass 4: Build PWM timelines (heater / CPAP / arbitrary PWM OIDs)
-    pwm_by_oid: dict[int, PwmTimeline] = {}
+    pwm_by_oid: dict[int | str, PwmTimeline] = {}
     pwm_by_role: dict[str, PwmTimeline] = {}
-    for oid, pcfg in sorted(pwm_cfgs.items()):
-        raw_evs = pwm_events_raw.get(oid, [])
+    for (mcu_name, oid), pcfg in sorted(pwm_cfgs.items()):
+        raw_evs = pwm_events_raw.get((mcu_name, oid), [])
+        m_hz = _mcu_clock_hz(mcu_name)
+        inv_m_s = 1.0 / m_hz
+        out_key = _oid_output_key(mcu_name, oid)
         ev_objs = [
             PwmEvent(
                 oid=oid,
                 clock_ticks=clk,
-                t_s=(float(clk) - float(t_origin_ticks)) * inv_clock_s,
+                t_s=(
+                    (float(clk) - float(t_origin_ticks)) * inv_clock_s
+                    if m_hz == clock_hz
+                    else float(clk) * inv_m_s - t_origin_s
+                ),
                 duty=duty,
                 source_cmd=src,
+                mcu=mcu_name,
             )
             for clk, duty, src in raw_evs
         ]
-        tl = PwmTimeline(oid=oid, role=pcfg.role, default_duty=pcfg.default_duty, events=ev_objs)
-        pwm_by_oid[oid] = tl
+        tl = PwmTimeline(
+            oid=oid,
+            role=pcfg.role,
+            default_duty=pcfg.default_duty,
+            events=ev_objs,
+            mcu=mcu_name,
+        )
+        pwm_by_oid[out_key] = tl
         pwm_by_role[pcfg.role] = tl
 
     # Pass 5: Build `tmc4671_sync_queue_ff` knot objects & monotonicity check
     ff_knots: list[TmcFfKnot] = []
-    last_clk_per_key: dict[tuple[int, int], int] = {}
+    last_clk_per_key: dict[tuple[str, int, int], int] = {}
     ff_monotonic = True
-    for oid, motor, clk64, vel_reg, trq_lsb in ff_knots_raw:
-        key = (oid, motor)
+    for mcu_name, oid, motor, clk64, vel_reg, trq_lsb in ff_knots_raw:
+        key = (mcu_name, oid, motor)
         if key in last_clk_per_key and clk64 < last_clk_per_key[key]:
             ff_monotonic = False
         last_clk_per_key[key] = clk64
+        m_hz = _mcu_clock_hz(mcu_name)
+        t_knot = (
+            (float(clk64) - float(t_origin_ticks)) * inv_clock_s
+            if m_hz == clock_hz
+            else float(clk64) / m_hz - t_origin_s
+        )
         ff_knots.append(
             TmcFfKnot(
                 oid=oid,
                 motor=motor,
                 clock_ticks=clk64,
-                t_s=(float(clk64) - float(t_origin_ticks)) * inv_clock_s,
+                t_s=t_knot,
                 vel_reg=vel_reg,
                 torque_lsb=trq_lsb,
                 vel_mm_s=float(vel_reg) / max(cfg_map.vel_per_mm_s, 1e-9),
                 iq_ff_a=(float(trq_lsb) * cfg_map.ma_per_lsb) / 1000.0,
+                mcu=mcu_name,
             )
         )
 
@@ -1642,9 +1840,14 @@ def _simplify_polyline_xy(
     x: np.ndarray,
     y: np.ndarray,
     tol_mm: float = 0.001,
-    max_vertices: int = 500,
+    max_vertices: int | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Iterative Ramer-Douglas-Peucker simplification of a 2D commanded trajectory."""
+    """Iterative Ramer-Douglas-Peucker simplification of a 2D commanded trajectory.
+
+    Retains every corner exceeding ``tol_mm`` by default (``max_vertices=None``)
+    so complex toolpaths with >500 corners never drop real vertices or cut
+    chords across sharp corners.
+    """
     n = len(x)
     if n <= 2:
         return x.copy(), y.copy()
@@ -1680,7 +1883,7 @@ def _simplify_polyline_xy(
             stack.append((split, i1))
 
     idx = np.flatnonzero(keep)
-    if len(idx) > max_vertices:
+    if max_vertices is not None and len(idx) > max_vertices:
         pick = np.linspace(0, len(idx) - 1, max_vertices, dtype=int)
         idx = idx[pick]
     return x[idx], y[idx]
@@ -1708,23 +1911,35 @@ def _compute_polyline_contour_error_um(
     dy = np.diff(vy)
     l2 = dx * dx + dy * dy
     nonzero = l2 > 1e-18
+    m_seg = len(x0)
 
     min_d2 = np.full(n, np.inf, dtype=np.float64)
-    chunk = 4096
-    for start in range(0, n, chunk):
-        end = min(n, start + chunk)
+    sample_chunk = 2048
+    seg_chunk = 512
+    for start in range(0, n, sample_chunk):
+        end = min(n, start + sample_chunk)
         xa = x_act_mm[start:end, None]
         ya = y_act_mm[start:end, None]
-        rx = xa - x0[None, :]
-        ry = ya - y0[None, :]
-        dot = rx * dx[None, :] + ry * dy[None, :]
-        t_proj = np.zeros_like(dot)
-        if np.any(nonzero):
-            t_proj[:, nonzero] = np.clip(dot[:, nonzero] / l2[None, nonzero], 0.0, 1.0)
-        px = x0[None, :] + t_proj * dx[None, :]
-        py = y0[None, :] + t_proj * dy[None, :]
-        d2 = (xa - px) ** 2 + (ya - py) ** 2
-        min_d2[start:end] = np.min(d2, axis=1)
+        chunk_min = np.full(end - start, np.inf, dtype=np.float64)
+        for s0 in range(0, m_seg, seg_chunk):
+            s1 = min(m_seg, s0 + seg_chunk)
+            x0_s = x0[s0:s1]
+            y0_s = y0[s0:s1]
+            dx_s = dx[s0:s1]
+            dy_s = dy[s0:s1]
+            l2_s = l2[s0:s1]
+            nz_s = nonzero[s0:s1]
+            rx = xa - x0_s[None, :]
+            ry = ya - y0_s[None, :]
+            dot = rx * dx_s[None, :] + ry * dy_s[None, :]
+            t_proj = np.zeros_like(dot)
+            if np.any(nz_s):
+                t_proj[:, nz_s] = np.clip(dot[:, nz_s] / l2_s[None, nz_s], 0.0, 1.0)
+            px = x0_s[None, :] + t_proj * dx_s[None, :]
+            py = y0_s[None, :] + t_proj * dy_s[None, :]
+            d2 = (xa - px) ** 2 + (ya - py) ** 2
+            np.minimum(chunk_min, np.min(d2, axis=1), out=chunk_min)
+        min_d2[start:end] = chunk_min
 
     return np.sqrt(np.maximum(min_d2, 0.0)) * 1000.0
 
@@ -2254,13 +2469,15 @@ def replay_klippy_batch_to_plant(
         ]
         shutdown_detected = any("shutdown" in ln.lower() for ln in error_lines)
 
-        dump_paths = [out_path] + [
-            tmp_dir / f"{out_path.name}-{mcu_name}" for mcu_name in normalized_extra
+        dump_entries: list[tuple[str, pathlib.Path]] = [("mcu", out_path)] + [
+            (mcu_name, tmp_dir / f"{out_path.name}-{mcu_name}") for mcu_name in normalized_extra
         ]
         all_commands: list[WireCommand] = []
-        for dp in dump_paths:
+        for mcu_name, dp in dump_entries:
             if dp.is_file() and dp.stat().st_size > 0:
-                all_commands.extend(decode_wire_commands_from_dump(root, dict_bytes, dp))
+                all_commands.extend(
+                    decode_wire_commands_from_dump(root, dict_bytes, dp, mcu=mcu_name)
+                )
 
     batch_ok = (
         proc.returncode == 0
