@@ -520,6 +520,15 @@ def _solve_coupled_drive_2dof(
     }
 
 
+_RIGID_DRIVE_K_N_M = 1e11
+
+
+def _get_isolation(assembly: AssemblyModel | None) -> Any | None:
+    if assembly is None:
+        return None
+    return getattr(getattr(assembly, "spec", None), "subsystem_isolation", None)
+
+
 def _drive_axis_stiffness_n_per_m(
     assembly: AssemblyModel, axis: str
 ) -> tuple[float, float, float, float, float]:
@@ -528,17 +537,25 @@ def _drive_axis_stiffness_n_per_m(
     Uses the exact 2-DOF `[m_rot, m_car + m_belt_eff]` coupled drive eigenproblem rather than
     the 1-DOF Rayleigh approximation, and includes Rayleigh moving-belt inertia `(1/3)*mu*L`.
     """
+    iso = _get_isolation(assembly)
+    rigid_belts = bool(getattr(iso, "rigid_belts", False))
+    rigid_motors = bool(getattr(iso, "rigid_motors", False))
+    rigid_gantry = bool(getattr(iso, "rigid_gantry", False))
+
     details = compute_drive_stiffness_details_n_per_m(assembly, axis)
-    k_belt = float(details["k_belt_subsystem_n_m"])
-    k_motor_raw = float(details["k_motor_axis_n_m"])
-    k_bracket = float(details["k_bracket_n_m"])
-    k_mult = _foc_motor_stiffness_multiplier(assembly)
-    if k_mult != 1.0:
-        k_motor_raw = k_motor_raw * k_mult
+    k_belt = _RIGID_DRIVE_K_N_M if rigid_belts else float(details["k_belt_subsystem_n_m"])
+    if rigid_motors:
+        k_motor_raw = _RIGID_DRIVE_K_N_M
+    else:
+        k_motor_raw = float(details["k_motor_axis_n_m"])
+        k_mult = _foc_motor_stiffness_multiplier(assembly)
+        if k_mult != 1.0:
+            k_motor_raw = k_motor_raw * k_mult
+    k_bracket = _RIGID_DRIVE_K_N_M if rigid_gantry else float(details["k_bracket_n_m"])
     mass_base = max(assembly.x_moving_mass_kg if axis == "X" else assembly.y_moving_mass_kg, 0.05)
-    m_belt_eff = float(details.get("belt_moving_mass_kg", 0.0))
+    m_belt_eff = 0.0 if rigid_belts else float(details.get("belt_moving_mass_kg", 0.0))
     mass = mass_base + m_belt_eff
-    m_rot = _reflected_rotor_mass_kg(assembly, axis=axis)
+    m_rot = 0.0 if rigid_motors else _reflected_rotor_mass_kg(assembly, axis=axis)
     sol = _solve_coupled_drive_2dof(k_belt, k_motor_raw, k_bracket, mass, m_rot)
     # Expose rigid-belt rotor-adjusted motor stiffness for standalone motor_freq_hz readout
     k_motor_eff = k_motor_raw * (mass / max(mass + m_rot, 1e-6))
@@ -631,18 +648,26 @@ def _recommend_shaper(
     delta_zeta_umbilical = 0.0
     delta_zeta_grub = 0.0
     grub_severity = 0.0
+    iso = _get_isolation(assembly)
+    rigid_belts = bool(getattr(iso, "rigid_belts", False))
+    rigid_motors = bool(getattr(iso, "rigid_motors", False))
+    rigid_gantry = bool(getattr(iso, "rigid_gantry", False))
+    rigid_toolhead = bool(getattr(iso, "rigid_toolhead", False))
+
     if assembly is not None:
-        whip_k = float(assembly.spec.toolhead.effective_umbilical_whip_stiffness_n_per_m)
-        if whip_k > 0.0:
-            k_belt_eff += whip_k
-        whip_z_raw = float(assembly.spec.toolhead.effective_umbilical_whip_damping_ratio)
-        if whip_z_raw > 0.0:
-            # Viscous/hysteretic cable whip damping ratio scales inversely with moving axis mass
-            delta_zeta_umbilical = whip_z_raw * min(1.0, 0.45 / max(m_eff, 0.15))
-        grub_severity = float(getattr(assembly.spec.issues, "loose_pulley_grub_screw", 0.0))
-        if grub_severity > 0.0:
-            k_belt_eff *= 1.0 / (1.0 + 0.45 * grub_severity)
-            delta_zeta_grub = 0.045 * grub_severity
+        if not rigid_toolhead:
+            whip_k = float(assembly.spec.toolhead.effective_umbilical_whip_stiffness_n_per_m)
+            if whip_k > 0.0 and not rigid_belts:
+                k_belt_eff += whip_k
+            whip_z_raw = float(assembly.spec.toolhead.effective_umbilical_whip_damping_ratio)
+            if whip_z_raw > 0.0:
+                # Viscous/hysteretic cable whip damping ratio scales inversely with moving axis mass
+                delta_zeta_umbilical = whip_z_raw * min(1.0, 0.45 / max(m_eff, 0.15))
+        if not rigid_belts:
+            grub_severity = float(getattr(assembly.spec.issues, "loose_pulley_grub_screw", 0.0))
+            if grub_severity > 0.0:
+                k_belt_eff *= 1.0 / (1.0 + 0.45 * grub_severity)
+                delta_zeta_grub = 0.045 * grub_severity
 
     zeta_frame = 0.055 if psd_damping_ratio is None else float(psd_damping_ratio)
     is_foc = (
@@ -659,8 +684,16 @@ def _recommend_shaper(
         belt_mu_kg_m = max(float(belt_cfg["linear_mass_kg_m"]), 1e-4)
 
         details = compute_drive_stiffness_details_n_per_m(assembly, axis)
-        k_motor_raw = float(details["k_motor_axis_n_m"]) * _foc_motor_stiffness_multiplier(assembly)
-        m_rot = _reflected_rotor_mass_kg(assembly, axis=axis)
+        if rigid_motors:
+            k_motor_raw = _RIGID_DRIVE_K_N_M
+            m_rot = 0.0
+        else:
+            k_motor_raw = float(details["k_motor_axis_n_m"]) * _foc_motor_stiffness_multiplier(assembly)
+            m_rot = _reflected_rotor_mass_kg(assembly, axis=axis)
+        if rigid_belts:
+            k_belt_eff = _RIGID_DRIVE_K_N_M
+        if rigid_gantry:
+            k_bracket_eff = _RIGID_DRIVE_K_N_M
         sol = _solve_coupled_drive_2dof(k_belt_eff, k_motor_raw, k_bracket_eff, m_eff, m_rot)
         c_drv = float(sol["c_drive_n_inv"])
 
@@ -687,16 +720,20 @@ def _recommend_shaper(
         f_drive_lin_hz = 1.0 / (
             2.0 * math.pi * math.sqrt(max(m_eff * (c_struct + float(sol["c_drive_n_inv"])), 1e-15))
         )
-        zeta_belt_mat = belt_damping_breakdown(
-            belt, details, chamber_temp_c=t_ch, freq_hz=f_drive_lin_hz
-        ).damping_ratio
+        zeta_belt_mat = (
+            0.0
+            if rigid_belts
+            else belt_damping_breakdown(
+                belt, details, chamber_temp_c=t_ch, freq_hz=f_drive_lin_hz
+            ).damping_ratio
+        )
         zeta_belt_lin = zeta_belt_mat
         # ASSUMED (no source): stepper/servo electromagnetic damping of the drive mode.
         zeta_motor_lin = 0.080 if is_foc else 0.050
         # Rail-carriage Coulomb friction (THK seal resistance + HIWIN mu, fea/modal_damping.py) as the
         # equivalent damping at the shaker-test resonance, closed with the mode's other linear damping.
         # It replaces the former assumed carriage damping (0.010) of the nonlinear belt solver.
-        f_rail_n, _ = axis_guideway_friction_n(assembly, axis)
+        f_rail_n = 0.0 if rigid_gantry else axis_guideway_friction_n(assembly, axis)[0]
         shares_lin, _ = _compute_compliance_shares(
             c_struct,
             k_belt_eff,
@@ -718,39 +755,41 @@ def _recommend_shaper(
         )
         zeta_friction = coulomb_friction_damping_ratio(f_rail_n, m_eff, f_drive_lin_hz, zeta_other_lin)
 
-        _belt_ea_fn = belt_tangent_ea_fn(belt, ea_override_n, t_ch)
+        nl_res = None
+        if not rigid_belts:
+            _belt_ea_fn = belt_tangent_ea_fn(belt, ea_override_n, t_ch)
 
-        nl_drive = NonlinearBeltDriveSpec(
-            m_car_eff_kg=m_eff,
-            m_rot_kg=m_rot,
-            k_motor_raw_n_m=k_motor_raw,
-            k_bracket_n_m=k_bracket_eff,
-            c_struct_m_per_n=c_struct,
-            pretension_n=t0,
-            k_belt_linear_n_m=k_belt_eff,
-            n_loops=n_loops,
-            slack_load_share=slack_share,
-            ea_fn=_belt_ea_fn,
-            longest_free_span_m=l_free,
-            belt_linear_mass_kg_m=belt_mu_kg_m,
-            belt_ei_nm2=ei_belt,
-            transverse_damping_ratio=max(0.025, 0.75 * zeta_belt_mat),
-            pulley_eccentricity_m=0.0,
-            zeta_belt_base=zeta_belt_mat,
-            zeta_motor=zeta_motor_lin,
-            zeta_car=zeta_friction,
-        )
-        nl_res = solve_nonlinear_belt_shaker_response(
-            nl_drive,
-            num_freq_bins=72 if fast_diagnostic else 108,
-        )
-        nl_zeta_delta = float(nl_res.zeta_nl_delta)
-        if nl_res.slack_duty_cycle > 0.0 or nl_res.stiffness_ratio < 0.995:
-            k_belt_eff = max(float(nl_res.k_belt_eff_n_m), 1.0)
-            sol = _solve_coupled_drive_2dof(k_belt_eff, k_motor_raw, k_bracket_eff, m_eff, m_rot)
-            c_drv = float(sol["c_drive_n_inv"])
-            belt_hz = math.sqrt(k_belt_eff / m_eff) / (2.0 * math.pi)
-            drive_hz = math.sqrt(float(sol["w1_sq"])) / (2.0 * math.pi)
+            nl_drive = NonlinearBeltDriveSpec(
+                m_car_eff_kg=m_eff,
+                m_rot_kg=m_rot,
+                k_motor_raw_n_m=k_motor_raw,
+                k_bracket_n_m=k_bracket_eff,
+                c_struct_m_per_n=c_struct,
+                pretension_n=t0,
+                k_belt_linear_n_m=k_belt_eff,
+                n_loops=n_loops,
+                slack_load_share=slack_share,
+                ea_fn=_belt_ea_fn,
+                longest_free_span_m=l_free,
+                belt_linear_mass_kg_m=belt_mu_kg_m,
+                belt_ei_nm2=ei_belt,
+                transverse_damping_ratio=max(0.025, 0.75 * zeta_belt_mat),
+                pulley_eccentricity_m=0.0,
+                zeta_belt_base=zeta_belt_mat,
+                zeta_motor=zeta_motor_lin,
+                zeta_car=zeta_friction,
+            )
+            nl_res = solve_nonlinear_belt_shaker_response(
+                nl_drive,
+                num_freq_bins=72 if fast_diagnostic else 108,
+            )
+            nl_zeta_delta = float(nl_res.zeta_nl_delta)
+            if nl_res.slack_duty_cycle > 0.0 or nl_res.stiffness_ratio < 0.995:
+                k_belt_eff = max(float(nl_res.k_belt_eff_n_m), 1.0)
+                sol = _solve_coupled_drive_2dof(k_belt_eff, k_motor_raw, k_bracket_eff, m_eff, m_rot)
+                c_drv = float(sol["c_drive_n_inv"])
+                belt_hz = math.sqrt(k_belt_eff / m_eff) / (2.0 * math.pi)
+                drive_hz = math.sqrt(float(sol["w1_sq"])) / (2.0 * math.pi)
 
         c_total = c_struct + c_drv
         f_eff = 1.0 / (2.0 * math.pi * math.sqrt(max(m_eff * c_total, 1e-15)))
@@ -775,22 +814,23 @@ def _recommend_shaper(
         drive_second_mode = (f2_hz, float(sol["mode2_accel_share"]))
 
         # Add first-principles nonlinear softening-shoulder and Beikmann-Perkins-Ulsoy whip sidebands
-        for mf_nl, part_nl in nl_res.extra_modes:
-            if part_nl > 0.0:
-                extra_belt_modes.append((float(mf_nl), float(part_nl)))
+        if nl_res is not None:
+            for mf_nl, part_nl in nl_res.extra_modes:
+                if part_nl > 0.0:
+                    extra_belt_modes.append((float(mf_nl), float(part_nl)))
 
-        # During deep intermittent slack-branch unloading (slack_duty_cycle > 0.28 with meaningful
-        # cycle-averaged stiffness loss), the belt spends duty fraction D in the unloaded branch
-        # stiffness k_belt * (1 - slack_share), radiating low-side spectral power at the exact
-        # slack-branch frequency f_slack (matching the time-domain ODE Welch PSD ZV -> MZV transition).
-        duty = float(nl_res.slack_duty_cycle)
-        s_belt_frac = shares_pct["belt"] / 100.0
-        if duty > 0.28 and nl_res.stiffness_ratio < 0.97 and s_belt_frac >= 0.20:
-            c_slack_ratio = s_belt_frac * (slack_share / max(1.0 - slack_share, 0.15))
-            f_slack = max(10.0, f_eff / math.sqrt(1.0 + c_slack_ratio))
-            # Convert duty-cycle PSD fraction into synthesize_axis_psd participation space (0.45 * p^2)
-            p_slack = min(1.15, math.sqrt((1.5 * duty) / 0.45))
-            extra_belt_modes.append((f_slack, p_slack))
+            # During deep intermittent slack-branch unloading (slack_duty_cycle > 0.28 with meaningful
+            # cycle-averaged stiffness loss), the belt spends duty fraction D in the unloaded branch
+            # stiffness k_belt * (1 - slack_share), radiating low-side spectral power at the exact
+            # slack-branch frequency f_slack (matching the time-domain ODE Welch PSD ZV -> MZV transition).
+            duty = float(nl_res.slack_duty_cycle)
+            s_belt_frac = shares_pct["belt"] / 100.0
+            if duty > 0.28 and nl_res.stiffness_ratio < 0.97 and s_belt_frac >= 0.20:
+                c_slack_ratio = s_belt_frac * (slack_share / max(1.0 - slack_share, 0.15))
+                f_slack = max(10.0, f_eff / math.sqrt(1.0 + c_slack_ratio))
+                # Convert duty-cycle PSD fraction into synthesize_axis_psd participation space (0.45 * p^2)
+                p_slack = min(1.15, math.sqrt((1.5 * duty) / 0.45))
+                extra_belt_modes.append((f_slack, p_slack))
         if grub_severity > 0.0:
             # Slipping pulley grub screw injects low-side backlash softening shoulder energy
             f_grub = max(14.0, 0.65 * f_eff)
@@ -2551,7 +2591,14 @@ def solve_modal_fea(
     ]
     has_panels = len(panel_indices) > 0 and len(non_panel_indices) > 0
 
-    feet_springs = [sp for sp in assembly.fastener_springs if sp.bay == "feet"]
+    iso = _get_isolation(assembly)
+    rigid_frame = bool(getattr(iso, "rigid_frame", False))
+    rigid_belts = bool(getattr(iso, "rigid_belts", False))
+    rigid_toolhead = bool(getattr(iso, "rigid_toolhead", False))
+
+    feet_springs = (
+        [] if rigid_frame else [sp for sp in assembly.fastener_springs if sp.bay == "feet"]
+    )
     has_feet = bool(feet_springs)
 
     k_ret = min(num_modes, n_free)
@@ -3558,7 +3605,7 @@ def solve_modal_fea(
     cross_modes_y: list[tuple[float, float]] = []
     cross_accel_x: tuple[float, float] | None = None
     cross_accel_y: tuple[float, float] | None = None
-    kappa_belt = float(belt_dynamics["coupling_kappa"])
+    kappa_belt = 0.0 if rigid_belts else float(belt_dynamics["coupling_kappa"])
     if abs(kappa_belt) > 1e-9:
         c_tot_x = c_struct_x + 1.0 / max(k_drive_x, 1.0)
         c_tot_y = c_struct_y + 1.0 / max(k_drive_y, 1.0)
@@ -3625,10 +3672,10 @@ def solve_modal_fea(
     rub_cat = UMBILICAL_RUBBING_CATALOG.get(
         assembly.spec.effective_umbilical_rubbing, UMBILICAL_RUBBING_CATALOG["none"]
     )
-    rub_floor_x = float(rub_cat["psd_floor_delta_x"])
-    rub_floor_y = float(rub_cat["psd_floor_delta_y"])
-    board_x_modes = list(board_sub["x_modes"])
-    board_y_modes = list(board_sub["y_modes"])
+    rub_floor_x = 0.0 if rigid_toolhead else float(rub_cat["psd_floor_delta_x"])
+    rub_floor_y = 0.0 if rigid_toolhead else float(rub_cat["psd_floor_delta_y"])
+    board_x_modes = [] if rigid_toolhead else list(board_sub["x_modes"])
+    board_y_modes = [] if rigid_toolhead else list(board_sub["y_modes"])
 
     if use_custom_sensor_datum:
         struct_sens_x, norm_scanned_sens_x = _receptance_structural_freq_and_psd(

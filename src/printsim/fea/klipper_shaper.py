@@ -1656,35 +1656,48 @@ _POLYNOMIAL_EI_HI_MULT: dict[str, float] = {"3HUMP_EI": 2.40}
 
 
 def _shaper_candidate_freqs(
-    name: str, center_f: float, step_hz: float = 1.25, ei_defs: str = "closed_form"
+    name: str,
+    center_f: float,
+    step_hz: float = 1.25,
+    ei_defs: str = "closed_form",
+    max_test_freq_hz: float = MAX_TEST_FREQ_HZ,
 ) -> np.ndarray:
     """Build Stage 1 coarse frequency grid sized proportionally to each shaper's search span.
 
     The span's top is ``center_f`` times the shaper's multiple (``_SHAPER_HI_MULT``; for the polynomial
-    EI-family definitions, ``_POLYNOMIAL_EI_HI_MULT`` where it differs), at most 215 Hz.
+    EI-family definitions, ``_POLYNOMIAL_EI_HI_MULT`` where it differs), at most ``max_test_freq_hz``.
     """
     key = name.strip().upper()
-    lo_f = min(max(12.0, center_f * 0.7), 210.0)
+    hi_cap = max(float(max_test_freq_hz), 215.0)
+    lo_f = min(max(12.0, center_f * 0.7), hi_cap - 5.0)
     hi_mult = _SHAPER_HI_MULT.get(key, 1.50)
     if ei_defs != "closed_form":
         hi_mult = _POLYNOMIAL_EI_HI_MULT.get(key, hi_mult)
-    hi_f = min(215.0, max(lo_f + 4.0, center_f * hi_mult))
+    hi_f = min(hi_cap, max(lo_f + 4.0, center_f * hi_mult))
     min_pts = 18 if step_hz >= 2.0 else 35
     n_coarse = max(min_pts, int(math.ceil((hi_f - lo_f) / step_hz)) + 1)
     return np.linspace(lo_f, hi_f, n_coarse, dtype=float)
 
 
-def firmware_test_freqs(name: str, step_hz: float = KALICO_TEST_FREQ_STEP_HZ) -> np.ndarray:
-    """``fit_shaper``'s test frequencies (Klipper and Kalico): ``min_freq`` up to ``MAX_TEST_FREQ_HZ``.
+def firmware_test_freqs(
+    name: str,
+    step_hz: float = KALICO_TEST_FREQ_STEP_HZ,
+    max_test_freq_hz: float = MAX_TEST_FREQ_HZ,
+) -> np.ndarray:
+    """``fit_shaper``'s test frequencies (Klipper and Kalico): ``min_freq`` up to ``max_test_freq_hz``.
 
-    ``np.arange(min_freq, MAX_TEST_FREQ_HZ, step_hz)``, ascending, as the firmware builds them; the
+    ``np.arange(min_freq, max_test_freq_hz, step_hz)``, ascending, as the firmware builds them; the
     firmware walks them from the top down.
     """
     min_freq = float(SHAPER_REGISTRY[str(name).strip().upper()]["min_freq_hz"])  # type: ignore[arg-type]
-    return np.arange(min_freq, MAX_TEST_FREQ_HZ, float(step_hz), dtype=float)
+    return np.arange(min_freq, max(float(max_test_freq_hz), MAX_TEST_FREQ_HZ), float(step_hz), dtype=float)
 
 
-def kalico_test_freqs(name: str, step_hz: float = KALICO_TEST_FREQ_STEP_HZ) -> np.ndarray:
+def kalico_test_freqs(
+    name: str,
+    step_hz: float = KALICO_TEST_FREQ_STEP_HZ,
+    max_test_freq_hz: float = MAX_TEST_FREQ_HZ,
+) -> np.ndarray:
     """Kalico ``fit_shaper``'s test frequencies (``firmware_test_freqs``), used for its smoothers.
 
     A smoother is a low-pass filter, so a low frequency that filters the whole resonance away can
@@ -1695,16 +1708,38 @@ def kalico_test_freqs(name: str, step_hz: float = KALICO_TEST_FREQ_STEP_HZ) -> n
     peak smooth_zv's fit stays on the peak up to about 92 Hz and drops to the grid floor from about
     96 Hz. Kalico's ``max_smoothing`` (``max_smoothing_mm``) stops the sweep before it gets there.
     """
-    return firmware_test_freqs(name, step_hz)
+    return firmware_test_freqs(name, step_hz, max_test_freq_hz=max_test_freq_hz)
 
 
 def _fit_freq_grid(
-    name: str, center_f: float, step_hz: float, firmware: str, fast: bool, ei_defs: str = "closed_form"
+    name: str,
+    center_f: float,
+    step_hz: float,
+    firmware: str,
+    fast: bool,
+    ei_defs: str = "closed_form",
+    max_test_freq_hz: float = MAX_TEST_FREQ_HZ,
 ) -> tuple[np.ndarray, bool]:
     """``(candidate frequencies, skip fine refinement)`` for fitting ``name`` under ``firmware``."""
     if firmware == "kalico" and str(name).strip().upper() in _KALICO_SMOOTHERS:
-        return kalico_test_freqs(name, 1.0 if fast else KALICO_TEST_FREQ_STEP_HZ), True
-    return _shaper_candidate_freqs(name, center_f, step_hz=step_hz, ei_defs=ei_defs), fast
+        return (
+            kalico_test_freqs(
+                name,
+                1.0 if fast else KALICO_TEST_FREQ_STEP_HZ,
+                max_test_freq_hz=max_test_freq_hz,
+            ),
+            True,
+        )
+    return (
+        _shaper_candidate_freqs(
+            name,
+            center_f,
+            step_hz=step_hz,
+            ei_defs=ei_defs,
+            max_test_freq_hz=max_test_freq_hz,
+        ),
+        fast,
+    )
 
 
 def _select_klipper_best_shaper(candidates: Sequence[ShaperCandidate]) -> ShaperCandidate:
@@ -2406,18 +2441,32 @@ def calibrate_axis_shapers(
             )
     psd_zeta = 0.055 if psd_damping_ratio is None else float(psd_damping_ratio)
     psd_zeta_sec = psd_zeta if psd_damping_secondary is None else float(psd_damping_secondary)
+    eff_max_freq = MAX_FREQ_HZ
+    eff_max_test_freq = MAX_TEST_FREQ_HZ
     if raw_psd is None:
+        synth_freqs_in = freqs_hz
+        if synth_freqs_in is None and float(primary_freq_hz) > (MAX_FREQ_HZ - 25.0):
+            # When subsystem isolation (or an ultra-stiff machine) pushes the primary resonance
+            # above the standard 220 Hz ADXL band, expand the synthetic PSD and shaper search
+            # ceiling so the real peak stays in-band instead of clipping the rising skirt at 220 Hz.
+            eff_max_freq = min(1500.0, math.ceil((float(primary_freq_hz) * 1.35) / 20.0) * 20.0)
+            eff_max_test_freq = eff_max_freq - 5.0
+            n_exp_bins = max(NUM_FREQ_BINS, min(600, int(round((eff_max_freq - MIN_FREQ_HZ) / 1.5)) + 1))
+            synth_freqs_in = np.linspace(MIN_FREQ_HZ, eff_max_freq, n_exp_bins, dtype=float)
         freqs, psd = synthesize_axis_psd(
             axis=axis,
             primary_freq_hz=primary_freq_hz,
             secondary_modes=secondary_modes,
             damping_primary=psd_zeta,
             damping_secondary=psd_zeta_sec,
-            freqs_hz=freqs_hz,
+            freqs_hz=synth_freqs_in,
             upper_mode_height=upper_mode_height,
             sensor_local_modes=sensor_local_modes,
             noise_floor_delta=noise_floor_delta,
         )
+        if len(freqs) > 0:
+            eff_max_freq = max(eff_max_freq, float(freqs[-1]))
+            eff_max_test_freq = max(eff_max_test_freq, eff_max_freq - 5.0)
     else:
         freqs = (
             np.linspace(MIN_FREQ_HZ, MAX_FREQ_HZ, len(raw_psd), dtype=float)
@@ -2439,9 +2488,10 @@ def calibrate_axis_shapers(
         # Measure half-power bandwidth on a fine 0.15 Hz local grid around primary_freq_hz
         # so narrow low-frequency peaks (~15-35 Hz, FWHM ~2-4 Hz) never alias on the display grid.
         f_p = max(float(primary_freq_hz), 5.0)
-        fine_lo = max(2.0, f_p * 0.5)
-        fine_hi = min(MAX_FREQ_HZ, max(f_p * 1.6, f_p + 12.0))
-        fine_freqs = np.arange(fine_lo, fine_hi + 0.05, 0.15, dtype=float)
+        fine_lo = max(2.0, min(f_p * 0.5, eff_max_freq - 10.0))
+        fine_hi = min(eff_max_freq, max(f_p * 1.6, f_p + 12.0))
+        fine_step = 0.15 if (fine_hi - fine_lo) <= 250.0 else max(0.25, (fine_hi - fine_lo) / 1000.0)
+        fine_freqs = np.arange(fine_lo, fine_hi + 0.05, fine_step, dtype=float)
         _, fine_psd = synthesize_axis_psd(
             axis=axis,
             primary_freq_hz=primary_freq_hz,
@@ -2489,7 +2539,15 @@ def calibrate_axis_shapers(
     eff_test_drs = (float(damping_ratio),) if fast_diagnostic else test_damping_ratios
 
     def _fit(name: str, freq_spread: float | None = None) -> ShaperCandidate:
-        grid, skip_fine = _fit_freq_grid(name, center_f, cand_step, firmware, fast_diagnostic, ei_defs)
+        grid, skip_fine = _fit_freq_grid(
+            name,
+            center_f,
+            cand_step,
+            firmware,
+            fast_diagnostic,
+            ei_defs,
+            max_test_freq_hz=eff_max_test_freq,
+        )
         return _fit_single_shaper(
             name=name,
             freqs_hz=freqs,

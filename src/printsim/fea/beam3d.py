@@ -434,7 +434,71 @@ class GlobalSystem:
 _SHARED_SYSTEM_ATTR = "_shared_fe_system"
 
 
+_RIGID_SUBSYSTEM_STIFFNESS_MULT = 1e4
+
+
+def _isolation_flags(assembly: AssemblyModel) -> tuple[bool, bool, bool, bool]:
+    """Return ``(rigid_frame, rigid_gantry, rigid_toolhead, rigid_bed)`` for ``assembly``."""
+    iso = getattr(getattr(assembly, "spec", None), "subsystem_isolation", None)
+    if iso is None:
+        return (False, False, False, False)
+    return (
+        bool(getattr(iso, "rigid_frame", False)),
+        bool(getattr(iso, "rigid_gantry", False)),
+        bool(getattr(iso, "rigid_toolhead", False)),
+        bool(getattr(iso, "rigid_bed", False)),
+    )
+
+
+def _member_rigid_scale(
+    member_id: str,
+    role: str,
+    flags: tuple[bool, bool, bool, bool],
+) -> float:
+    rigid_frame, rigid_gantry, rigid_toolhead, rigid_bed = flags
+    mid = member_id.strip()
+    if role == "toolhead" or mid.startswith(("toolhead_mount", "nozzle_stem")):
+        return _RIGID_SUBSYSTEM_STIFFNESS_MULT if rigid_toolhead else 1.0
+    if role in ("gantry", "rail") or mid.startswith(("x_gantry", "x_beam", "y_rail", "gantry_y", "arm_")):
+        return _RIGID_SUBSYSTEM_STIFFNESS_MULT if rigid_gantry else 1.0
+    if role == "bed" or mid.startswith(("bed_", "z_bed", "z_rod_brg_", "z_col_", "z_joint")):
+        return _RIGID_SUBSYSTEM_STIFFNESS_MULT if rigid_bed else 1.0
+    return _RIGID_SUBSYSTEM_STIFFNESS_MULT if rigid_frame else 1.0
+
+
+def _spring_rigid_scale(
+    bay: str,
+    flags: tuple[bool, bool, bool, bool],
+) -> float:
+    rigid_frame, rigid_gantry, rigid_toolhead, rigid_bed = flags
+    if bay == "rigid_tie":
+        return 1.0
+    if bay == "toolhead":
+        return _RIGID_SUBSYSTEM_STIFFNESS_MULT if rigid_toolhead else 1.0
+    if bay == "y_carriage":
+        return _RIGID_SUBSYSTEM_STIFFNESS_MULT if rigid_gantry else 1.0
+    if bay in ("bed_mount", "bed_z_drive", "z_guide", "z_joint"):
+        return _RIGID_SUBSYSTEM_STIFFNESS_MULT if rigid_bed else 1.0
+    return _RIGID_SUBSYSTEM_STIFFNESS_MULT if rigid_frame else 1.0
+
+
+def _superelement_rigid_scale(
+    se_id: str,
+    category: str,
+    flags: tuple[bool, bool, bool, bool],
+) -> float:
+    rigid_frame, rigid_gantry, rigid_toolhead, rigid_bed = flags
+    if category in ("toolheads", "hotends", "carriages") or se_id in ("toolhead_mount", "nozzle_stem"):
+        return _RIGID_SUBSYSTEM_STIFFNESS_MULT if rigid_toolhead else 1.0
+    if category == "gantry_brackets":
+        return _RIGID_SUBSYSTEM_STIFFNESS_MULT if rigid_gantry else 1.0
+    if category in ("bed_mounts", "z_drives"):
+        return _RIGID_SUBSYSTEM_STIFFNESS_MULT if rigid_bed else 1.0
+    return _RIGID_SUBSYSTEM_STIFFNESS_MULT if rigid_frame else 1.0
+
+
 def _assembly_fingerprint(assembly: AssemblyModel) -> tuple[int, ...]:
+    rf, rg, rt, rb = _isolation_flags(assembly)
     return (
         id(assembly.nodes),
         len(assembly.nodes),
@@ -443,6 +507,10 @@ def _assembly_fingerprint(assembly: AssemblyModel) -> tuple[int, ...]:
         len(assembly.shell_elements),
         len(assembly.fastener_springs),
         len(getattr(assembly, "superelements", ())),
+        int(rf),
+        int(rg),
+        int(rt),
+        int(rb),
     )
 
 
@@ -497,6 +565,8 @@ def assemble_global_system(assembly: AssemblyModel, freeze: bool = True) -> Glob
     shell_blocks: list[tuple[list[int], np.ndarray, np.ndarray]] = []
     spring_blocks: list[tuple[list[int], np.ndarray]] = []
     superelement_blocks: list[tuple[list[int], np.ndarray, np.ndarray | None]] = []
+    iso_flags = _isolation_flags(assembly)
+    has_struct_iso = any(iso_flags)
 
     # Assemble beam elements
     for member in assembly.members:
@@ -530,6 +600,10 @@ def assemble_global_system(assembly: AssemblyModel, freeze: bool = True) -> Glob
         )
 
         k_glob = t_mat.T @ k_loc @ t_mat
+        if has_struct_iso:
+            k_scale = _member_rigid_scale(member.id, member.role, iso_flags)
+            if k_scale != 1.0:
+                k_glob = k_glob * k_scale
         m_glob = t_mat.T @ m_loc @ t_mat
 
         dofs = list(range(6 * i0, 6 * i0 + 6)) + list(range(6 * i1, 6 * i1 + 6))
@@ -576,6 +650,8 @@ def assemble_global_system(assembly: AssemblyModel, freeze: bool = True) -> Glob
             e_mem_h_n_m=shell.e_mem_h_n_m,
         )
         dofs = [6 * ni + d for ni in n_indices for d in range(6)]
+        if iso_flags[0]:
+            k_sh = k_sh * _RIGID_SUBSYSTEM_STIFFNESS_MULT
         K[np.ix_(dofs, dofs)] += k_sh
         M[np.ix_(dofs, dofs)] += m_sh
         F_grav[dofs] += f_sh
@@ -598,6 +674,10 @@ def assemble_global_system(assembly: AssemblyModel, freeze: bool = True) -> Glob
                 else np.asarray(spring.offset_frame_m, dtype=float)
             ),
         )
+        if has_struct_iso:
+            sp_scale = _spring_rigid_scale(spring.bay, iso_flags)
+            if sp_scale != 1.0:
+                k_sp = k_sp * sp_scale
         dofs = list(range(6 * i_s, 6 * i_s + 6)) + list(range(6 * i_f, 6 * i_f + 6))
         K[np.ix_(dofs, dofs)] += k_sp
         spring_blocks.append((dofs, k_sp))
@@ -608,6 +688,10 @@ def assemble_global_system(assembly: AssemblyModel, freeze: bool = True) -> Glob
         se_dofs, k_se, m_se = superelement_element_matrices(
             se, assembly, node_idx, internal_dof_cursor
         )
+        if has_struct_iso:
+            se_scale = _superelement_rigid_scale(se.id, se.category, iso_flags)
+            if se_scale != 1.0:
+                k_se = k_se * se_scale
         n_m_se = max(0, int(getattr(se, "n_internal_modes", max(0, k_se.shape[0] - 12))))
         internal_dof_cursor += n_m_se
         K[np.ix_(se_dofs, se_dofs)] += k_se

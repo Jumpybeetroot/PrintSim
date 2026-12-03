@@ -411,11 +411,15 @@ def _compute_motion_limits(
                 "Includes simulated Kalico belt-stretch compensation (not hardware-verified)."
             )
 
-    achievable_a = min(shaper_a, motor_a, belt_a)
-    accel_limiting_factor = min(
-        [("shaper", shaper_a), ("motor", motor_a), ("belt", belt_a)],
-        key=lambda item: item[1],
-    )[0]
+    iso = spec.subsystem_isolation
+    idealized = iso.active_rigid_subsystems()
+    accel_candidates: list[tuple[str, float]] = [("shaper", shaper_a)]
+    if not iso.rigid_motors:
+        accel_candidates.append(("motor", motor_a))
+    if not iso.rigid_belts:
+        accel_candidates.append(("belt", belt_a))
+    achievable_a = min(val for _, val in accel_candidates)
+    accel_limiting_factor = min(accel_candidates, key=lambda item: item[1])[0]
     motor_v = float(kinematics.motor_max_velocity_mm_s)
     flow_v = float(thermal.max_linear_speed_02x04_mm_s)
     return {
@@ -434,6 +438,7 @@ def _compute_motion_limits(
         "shaper_l1_accel_factor": round(eff_l1, 3),
         "kalico_stretch_applied": kalico_stretch_applied,
         "kalico_stretch_disclaimer": kalico_stretch_disclaimer,
+        "idealized_subsystems": idealized,
     }
 
 
@@ -530,6 +535,12 @@ def _compute_scores_and_diagnostics(
     is_default_benchmark: bool = False,
 ) -> tuple[ScoreBreakdown, list[str]]:
     diag: list[str] = []
+    if spec.subsystem_isolation.is_active():
+        idealized_list = ", ".join(spec.subsystem_isolation.active_rigid_subsystems())
+        diag.append(
+            f"ISOLATION MODE: Idealized (rigid) subsystems: {idealized_list}. "
+            "Shaper and acceleration scores reflect only the remaining active subsystems."
+        )
 
     # 1. Structural score (inertial-only dynamic deflection at fixed 10k mm/s^2 reference,
     #    high fundamental freq rewarded up to 200 Hz, SF >= 4)
