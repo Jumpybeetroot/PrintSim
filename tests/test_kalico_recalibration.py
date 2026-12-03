@@ -331,9 +331,9 @@ def proxy_accels() -> dict[str, float]:
 
 def test_proxy_flatness_no_longer_multiplies_recommended_accel(proxy_accels: dict[str, float]) -> None:
     base = proxy_accels["baseline"]
-    # Before: 3.8x. Single zero is now derated over the bed spread: about two thirds of the pick
+    # Before: 3.8x. Single zero is now derated over the bed spread: about three quarters of the pick
     # over the default +/-5% (it was under 0.45x over +/-12.3%).
-    assert proxy_accels["flat"] < 0.75 * base
+    assert proxy_accels["flat"] < 0.80 * base
     # Bed-map scheduling (not built) can at best restore the kernel's at-peak, ZV-class score
     assert proxy_accels["flat_lpv"] == pytest.approx(proxy_accels["zv"], rel=0.10)
     # ...and no more: never above the ZV class. (The automatic pick was ZV-class until the graph

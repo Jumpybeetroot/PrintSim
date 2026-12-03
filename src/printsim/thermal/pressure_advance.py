@@ -1,9 +1,9 @@
 """Filament-path compliance, pressure-advance constant, and extrusion transient model.
 
-The hotend is a viscous orifice fed through a spring: push force ``F(v)`` (coupled
-Cross-WLF + Graetz nozzle model in ``hotend.py``) rises with filament speed ``v``, and the
-filament path between the drive gear and the nozzle stores ``x = C * F`` of filament as
-elastic compression. The state equation is
+The hotend is a viscous orifice fed through a compliant drive train: push force ``F(v)``
+(coupled Cross-WLF + Graetz nozzle model in ``hotend.py``) rises with filament speed ``v``,
+and the filament path between the extruder stepper rotor and the nozzle orifice stores
+``x = C * F`` of filament as elastic and geometric compliance. The state equation is
 
     dx/dt = v_in(t) - v_out(x / C)
 
@@ -11,19 +11,29 @@ where ``v_out`` is the inverse of ``F(v)``. At steady state ``x = C * F(v)``, wh
 exact (nonlinear) advance curve ``A(v)``; the equivalent linear Klipper constant at a given
 speed is ``A(v) / v`` (PrintDB ``references/dynamics/nonlinear-pressure-advance-kalico``).
 
-Compliance terms (series, all first-principles; PrintDB
-``references/dynamics/pressure-advance-extruder-flow`` and
-``references/fluid_cooling/filament-drive-buckling-bowden-friction``):
+Series compliance terms, all first-principles and referred to filament travel at the drive
+gear per unit hotend push force ``F_hotend`` (PrintDB
+``references/dynamics/pressure-advance-extruder-flow``,
+``references/dynamics/pressure-advance-compliance-benchmarks``,
+``references/fluid_cooling/filament-drive-buckling-bowden-friction``,
+``references/materials_mechanics/mahieux-reifsnider-polymer-temp``, and
+``references/thermal/thermal-properties-vs-temperature-pvt``):
 
-* solid filament column ``L / (E * A_fil)``
-* PTFE Bowden tube stretch ``L_tube / (E_ptfe * A_tube)`` (the tube carries the reaction force)
-* confined melt and above-Tg polymer ``V / (K_bulk * A_fil^2)`` with the two-domain Tait
-  melt bulk modulus (PrintDB ``references/thermal/thermal-properties-vs-temperature-pvt``)
-
-Not modelled: helical/sinusoidal buckling of the filament inside straight tube runs,
-drive-gear tooth indentation, stepper torque-angle compliance, capstan friction hysteresis,
-and softening of the filament column in a heated chamber. Each of these adds compliance, so
-predictions are a lower bound on the tuned constant.
+* thermally softened solid filament column ``integral ds / (E(T(s)) * A_fil)`` along the
+  direct-drive path (warmed by chamber + extruder stepper body), the cold solid fraction of
+  the heat break, and the Bowden run; nearly incompressible elastomers (e.g. TPU 95A)
+  buckled against a rigid direct-drive bore transition smoothly to the Gent-Lindley (1959)
+  radially confined modulus while the short gear-nip entry remains unconfined
+* PTFE Bowden tube tensile stretch ``Phi_capstan * L_tube / (E_ptfe * A_tube)``
+* confined melt and above-Tg heatbreak polymer ``(V_mz / K(T_target) + V_hb / K(T_hb)) / A_fil^2``
+  using per-polymer two-domain Tait PVT parameters hydrated from PrintDB
+* extruder drive-gear tooth indentation / bite compliance (Hertz-Mindlin line contact into
+  temperature-softened polymer + stepper magnetic torsional & gearbox compliance), amplified
+  by Bowden capstan gain ``exp(mu * theta)``
+* filament guide-clearance radial bowing compliance ``r_c^2 * L / (4 * E * I_fil)``
+  (Lubinski-Mitchell constrained-rod helical shortening) inside the PTFE/heatbreak clearance
+* curved Bowden capstan friction amplification ``G = exp(mu * theta)`` at the drive gear and
+  path-averaged force multiplier ``Phi = (exp(mu * theta) - 1) / (mu * theta)`` along the tube
 
 Strict SI internally; friendly suffixed units only in ``to_dict()``.
 """
@@ -37,15 +47,16 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from printsim.schema import PrinterSpec, get_material
+from printsim.schema.printdb_bridge import FILAMENT_PRINTDB_MAP, get_record_specs
 from printsim.thermal.filaments import FilamentSpec, get_filament
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from printsim.thermal.hotend import HotendThermalReport
 
-# Two-domain Tait melt coefficients for extruded ABS (PrintDB materials/generic-abs `tait_pvt`,
-# Kazmer et al. 2021 as tabulated by Kazmer & Peterson). No Tait set was found for any other
-# filament polymer, so the ABS melt set is used as a proxy for them (flagged in the report).
+# Universal Tait compressibility constant (PrintDB references/thermal/thermal-properties-vs-temperature-pvt).
 TAIT_UNIVERSAL_C = 0.0894
+
+# Extruded ABS two-domain Tait melt coefficients (PrintDB materials/generic-abs, Kazmer et al. 2021).
 TAIT_ABS_B3M_PA = 3.036e8
 TAIT_ABS_B4M_PER_K = 2.490e-3
 TAIT_ABS_B5_K = 376.75
@@ -64,6 +75,237 @@ _BEAD_HEIGHT_RATIO = 0.5
 _FORCE_TABLE_POINTS = 32
 _ADVANCE_CURVE_FRACTIONS: tuple[float, ...] = (0.05, 0.10, 0.20, 0.35, 0.50, 0.65, 0.80, 1.00)
 
+# 5-point Gauss-Legendre quadrature nodes/weights mapped onto [0, 1].
+_GL5_NODES: tuple[float, ...] = (
+    0.046910077030668004,
+    0.23076534494715845,
+    0.5,
+    0.7692346550528415,
+    0.9530899229693319,
+)
+_GL5_WEIGHTS: tuple[float, ...] = (
+    0.11846344252809454,
+    0.23931433524968324,
+    0.28444444444444444,
+    0.23931433524968324,
+    0.11846344252809454,
+)
+
+# Extruder drive-gear & thermal-soak defaults (hydrated from PrintDB
+# references/dynamics/pressure-advance-compliance-benchmarks when available).
+_PA_BENCHMARK_REF_ID = "references/dynamics/pressure-advance-compliance-benchmarks"
+IDLER_PRELOAD_DEFAULT_N = 25.0
+GEAR_TOOTH_TIP_RADIUS_M = 0.15e-3
+GEAR_PITCH_RADIUS_M = 3.65e-3
+STEPPER_MAGNETIC_STIFFNESS_NM_PER_RAD = 3.0
+GLASSY_TOOTH_ELASTOPLASTIC_FACTOR = 14.0
+ELASTOMER_TOOTH_ELASTOPLASTIC_FACTOR = 1.0
+DD_EXTRUDER_BODY_TEMP_RISE_K = 12.0
+BOWDEN_EXTRUDER_BODY_TEMP_RISE_K = 8.0
+_GEAR_TOOTH_WIDTH_RATIO = 0.45
+_GEAR_TOOTH_MAX_HALF_WIDTH_M = 0.35e-3
+_DD_ELASTOMER_NIP_GAP_M = 1.2e-3
+_T_REF_K = 298.15  # 25 C room-temperature catalog reference
+
+
+@dataclass(frozen=True)
+class TaitPvtParams:
+    """Two-domain Tait PVT parameters governing melt and solid bulk modulus (strict SI)."""
+
+    b3m_pa: float
+    b4m_per_k: float
+    b5_k: float
+    b3s_pa: float
+    b4s_per_k: float
+    source: str
+
+
+@dataclass(frozen=True)
+class _PolymerMechanicsParams:
+    """Solid-filament softening, Poisson, friction, and gear-bite contact parameters."""
+
+    weibull_m: float
+    rubbery_modulus_ratio: float
+    poissons_ratio: float
+    ptfe_friction_mu: float
+    tooth_elastoplastic_factor: float
+
+
+# Built-in two-domain Tait PVT catalog matching tracked PrintDB data/materials/generic-*.yaml.
+# Hydrated live from PrintDB at module import time when available; identical fallbacks for CI/Pyodide.
+TAIT_PVT_CATALOG: dict[str, TaitPvtParams] = {
+    "pla": TaitPvtParams(
+        b3m_pa=1.628e8,
+        b4m_per_k=6.220e-3,
+        b5_k=348.15,
+        b3s_pa=2.142e8,
+        b4s_per_k=6.079e-3,
+        source="tait_pla",
+    ),
+    "petg": TaitPvtParams(
+        b3m_pa=1.680e8,
+        b4m_per_k=4.450e-3,
+        b5_k=353.15,
+        b3s_pa=2.450e8,
+        b4s_per_k=4.100e-3,
+        source="tait_petg",
+    ),
+    "abs": TaitPvtParams(
+        b3m_pa=TAIT_ABS_B3M_PA,
+        b4m_per_k=TAIT_ABS_B4M_PER_K,
+        b5_k=TAIT_ABS_B5_K,
+        b3s_pa=2.41941e8,
+        b4s_per_k=4.001e-3,
+        source="tait_abs",
+    ),
+    "asa": TaitPvtParams(
+        b3m_pa=2.750e8,
+        b4m_per_k=2.850e-3,
+        b5_k=373.15,
+        b3s_pa=2.350e8,
+        b4s_per_k=4.000e-3,
+        source="tait_asa",
+    ),
+    "pa12_cf": TaitPvtParams(
+        b3m_pa=9.062e7,
+        b4m_per_k=2.876e-3,
+        b5_k=428.18,
+        b3s_pa=1.575e8,
+        b4s_per_k=1.740e-3,
+        source="tait_pa12_cf",
+    ),
+    "tpu_95a": TaitPvtParams(
+        b3m_pa=1.350e8,
+        b4m_per_k=4.100e-3,
+        b5_k=438.15,
+        b3s_pa=2.100e8,
+        b4s_per_k=3.800e-3,
+        source="tait_tpu_95a",
+    ),
+    "pc": TaitPvtParams(
+        b3m_pa=1.750e8,
+        b4m_per_k=4.000e-3,
+        b5_k=420.15,
+        b3s_pa=2.600e8,
+        b4s_per_k=3.800e-3,
+        source="tait_pc",
+    ),
+}
+
+_TAIT_PRINTDB_MAP: dict[str, str] = {
+    **FILAMENT_PRINTDB_MAP,
+    "pc": "materials/generic-pc",
+}
+
+_POLYMER_MECHANICS: dict[str, _PolymerMechanicsParams] = {
+    "pla": _PolymerMechanicsParams(20.0, 0.05, 0.36, 0.14, GLASSY_TOOTH_ELASTOPLASTIC_FACTOR),
+    "petg": _PolymerMechanicsParams(20.0, 0.05, 0.38, 0.16, GLASSY_TOOTH_ELASTOPLASTIC_FACTOR),
+    "abs": _PolymerMechanicsParams(20.0, 0.05, 0.35, 0.15, GLASSY_TOOTH_ELASTOPLASTIC_FACTOR),
+    "asa": _PolymerMechanicsParams(20.0, 0.05, 0.35, 0.15, GLASSY_TOOTH_ELASTOPLASTIC_FACTOR),
+    "pa12_cf": _PolymerMechanicsParams(16.0, 0.40, 0.36, 0.16, GLASSY_TOOTH_ELASTOPLASTIC_FACTOR),
+    "tpu_95a": _PolymerMechanicsParams(8.0, 0.35, 0.485, 0.28, ELASTOMER_TOOTH_ELASTOPLASTIC_FACTOR),
+    "pc": _PolymerMechanicsParams(20.0, 0.05, 0.37, 0.15, GLASSY_TOOTH_ELASTOPLASTIC_FACTOR),
+}
+_DEFAULT_POLYMER_MECHANICS = _PolymerMechanicsParams(
+    20.0, 0.05, 0.36, 0.15, GLASSY_TOOTH_ELASTOPLASTIC_FACTOR
+)
+
+
+def _hydrate_from_printdb() -> None:
+    """Hydrate per-polymer Tait PVT and compliance constants from PrintDB when installed."""
+    global IDLER_PRELOAD_DEFAULT_N, GEAR_TOOTH_TIP_RADIUS_M, GEAR_PITCH_RADIUS_M
+    global STEPPER_MAGNETIC_STIFFNESS_NM_PER_RAD, GLASSY_TOOTH_ELASTOPLASTIC_FACTOR
+    global ELASTOMER_TOOTH_ELASTOPLASTIC_FACTOR, DD_EXTRUDER_BODY_TEMP_RISE_K
+    global BOWDEN_EXTRUDER_BODY_TEMP_RISE_K, PTFE_TUBE_MODULUS_PA
+
+    ptfe_si = get_record_specs("materials/ptfe-gasket-sheet", si=True)
+    if ptfe_si and ptfe_si.get("tensile_modulus_pa"):
+        PTFE_TUBE_MODULUS_PA = float(ptfe_si["tensile_modulus_pa"])
+
+    ref_specs = get_record_specs(_PA_BENCHMARK_REF_ID, si=False)
+    if ref_specs:
+        if ref_specs.get("idler_preload_default_n") is not None:
+            IDLER_PRELOAD_DEFAULT_N = float(ref_specs["idler_preload_default_n"])
+        if ref_specs.get("gear_tooth_tip_radius_mm") is not None:
+            GEAR_TOOTH_TIP_RADIUS_M = float(ref_specs["gear_tooth_tip_radius_mm"]) * 1e-3
+        if ref_specs.get("gear_pitch_radius_mm") is not None:
+            GEAR_PITCH_RADIUS_M = float(ref_specs["gear_pitch_radius_mm"]) * 1e-3
+        if ref_specs.get("stepper_magnetic_stiffness_nm_per_rad") is not None:
+            STEPPER_MAGNETIC_STIFFNESS_NM_PER_RAD = float(ref_specs["stepper_magnetic_stiffness_nm_per_rad"])
+        if ref_specs.get("glassy_tooth_elastoplastic_factor_ratio") is not None:
+            GLASSY_TOOTH_ELASTOPLASTIC_FACTOR = float(ref_specs["glassy_tooth_elastoplastic_factor_ratio"])
+        if ref_specs.get("elastomer_tooth_elastoplastic_factor_ratio") is not None:
+            ELASTOMER_TOOTH_ELASTOPLASTIC_FACTOR = float(ref_specs["elastomer_tooth_elastoplastic_factor_ratio"])
+        if ref_specs.get("dd_extruder_body_temp_rise_k") is not None:
+            DD_EXTRUDER_BODY_TEMP_RISE_K = float(ref_specs["dd_extruder_body_temp_rise_k"])
+        if ref_specs.get("bowden_extruder_body_temp_rise_k") is not None:
+            BOWDEN_EXTRUDER_BODY_TEMP_RISE_K = float(ref_specs["bowden_extruder_body_temp_rise_k"])
+
+    for key, rid in _TAIT_PRINTDB_MAP.items():
+        si = get_record_specs(rid, si=True)
+        if not si:
+            continue
+        tait = si.get("tait_pvt")
+        if isinstance(tait, dict) and all(
+            tait.get(k) is not None for k in ("b3m_pa", "b4m_per_k", "b5_k")
+        ):
+            cur = TAIT_PVT_CATALOG.get(key)
+            b3s = float(tait["b3s_pa"]) if tait.get("b3s_pa") is not None else (cur.b3s_pa if cur else float(tait["b3m_pa"]))
+            b4s = float(tait["b4s_per_k"]) if tait.get("b4s_per_k") is not None else (cur.b4s_per_k if cur else float(tait["b4m_per_k"]))
+            TAIT_PVT_CATALOG[key] = TaitPvtParams(
+                b3m_pa=float(tait["b3m_pa"]),
+                b4m_per_k=float(tait["b4m_per_k"]),
+                b5_k=float(tait["b5_k"]),
+                b3s_pa=b3s,
+                b4s_per_k=b4s,
+                source=f"tait_{key}",
+            )
+        if key in _POLYMER_MECHANICS:
+            mech = _POLYMER_MECHANICS[key]
+            nu = float(si["poissons_ratio"]) if si.get("poissons_ratio") is not None else mech.poissons_ratio
+            mu_key = f"ptfe_friction_{key}_ratio"
+            mu = float(ref_specs[mu_key]) if (ref_specs and ref_specs.get(mu_key) is not None) else mech.ptfe_friction_mu
+            psi = (
+                ELASTOMER_TOOTH_ELASTOPLASTIC_FACTOR
+                if nu >= 0.45
+                else GLASSY_TOOTH_ELASTOPLASTIC_FACTOR
+            )
+            _POLYMER_MECHANICS[key] = _PolymerMechanicsParams(
+                weibull_m=mech.weibull_m,
+                rubbery_modulus_ratio=mech.rubbery_modulus_ratio,
+                poissons_ratio=nu,
+                ptfe_friction_mu=mu,
+                tooth_elastoplastic_factor=psi,
+            )
+
+
+_hydrate_from_printdb()
+
+
+def get_tait_pvt(filament_id: str) -> TaitPvtParams:
+    """Return per-polymer two-domain Tait PVT parameters, falling back to ABS proxy if unknown."""
+    key = filament_id.lower()
+    if key in TAIT_PVT_CATALOG:
+        return TAIT_PVT_CATALOG[key]
+    abs_p = TAIT_PVT_CATALOG["abs"]
+    return TaitPvtParams(
+        b3m_pa=abs_p.b3m_pa,
+        b4m_per_k=abs_p.b4m_per_k,
+        b5_k=abs_p.b5_k,
+        b3s_pa=abs_p.b3s_pa,
+        b4s_per_k=abs_p.b4s_per_k,
+        source="tait_abs_proxy",
+    )
+
+
+def _get_polymer_mechanics(fil: FilamentSpec) -> _PolymerMechanicsParams:
+    key = fil.id.lower()
+    if key in _POLYMER_MECHANICS:
+        return _POLYMER_MECHANICS[key]
+    if fil.youngs_modulus_pa < 2.0e8:
+        return _PolymerMechanicsParams(8.0, 0.35, 0.485, 0.28, ELASTOMER_TOOTH_ELASTOPLASTIC_FACTOR)
+    return _DEFAULT_POLYMER_MECHANICS
+
 
 def tait_melt_bulk_modulus_pa(
     temp_c: float,
@@ -72,15 +314,126 @@ def tait_melt_bulk_modulus_pa(
     b4m_per_k: float = TAIT_ABS_B4M_PER_K,
     b5_k: float = TAIT_ABS_B5_K,
 ) -> float:
-    """Isothermal melt bulk modulus K = 1 / beta_T from the two-domain Tait equation (Pa).
+    """Isothermal bulk modulus K = 1 / beta_T from the two-domain Tait equation (Pa).
 
-    ``B(T) = b3m * exp(-b4m * (T - b5))`` and ``v(T, p) = v0(T) * [1 - C ln(1 + p / B)]`` give
+    ``B(T) = b3 * exp(-b4 * (T - b5))`` and ``v(T, p) = v0(T) * [1 - C ln(1 + p / B)]`` give
     ``beta_T = -(1/v) dv/dp = C / ((B + p) * [1 - C ln(1 + p / B)])``.
     """
     t_k = temp_c + 273.15
     b_pa = b3m_pa * math.exp(-b4m_per_k * (t_k - b5_k))
     p_pa = max(pressure_pa, 0.0)
     return (b_pa + p_pa) * (1.0 - TAIT_UNIVERSAL_C * math.log1p(p_pa / b_pa)) / TAIT_UNIVERSAL_C
+
+
+def filament_modulus_at_temp_pa(fil: FilamentSpec, temp_c: float) -> float:
+    """Temperature-softened solid filament Young's modulus E(T) via Mahieux-Reifsnider (Pa).
+
+    Normalized so ``E(25 C) == fil.youngs_modulus_pa`` and monotonically non-increasing
+    with temperature toward the rubbery/fiber-retained plateau ``f_r * E_25``.
+    """
+    mech = _get_polymer_mechanics(fil)
+    t_k = max(temp_c + 273.15, _T_REF_K)
+    t_soft_k = max(fil.effective_heat_creep_temp_c + 273.15, 310.0)
+    f_r = mech.rubbery_modulus_ratio
+    m = mech.weibull_m
+    r_ref = f_r + (1.0 - f_r) * math.exp(-((_T_REF_K / t_soft_k) ** m))
+    r_t = f_r + (1.0 - f_r) * math.exp(-((t_k / t_soft_k) ** m))
+    return fil.youngs_modulus_pa * min(1.0, r_t / max(r_ref, 1e-12))
+
+
+def bowden_capstan_factors(mu_ptfe: float, bend_angle_deg: float) -> tuple[float, float]:
+    """Return ``(capstan_gain, path_avg_factor)`` for a curved Bowden tube.
+
+    For swept bend angle ``theta`` (rad) and friction coefficient ``mu``:
+    ``G = exp(mu * theta)`` is the extruder-to-hotend force amplification and
+    ``Phi = (exp(mu * theta) - 1) / (mu * theta)`` is the exact length-averaged axial
+    force multiplier along a uniformly curved Bowden tube.
+    """
+    theta = math.radians(max(bend_angle_deg, 0.0))
+    mu = max(mu_ptfe, 0.0)
+    x = mu * theta
+    if x < 1e-9:
+        return 1.0, 1.0
+    gain = math.exp(x)
+    return gain, (gain - 1.0) / x
+
+
+def drive_gear_bite_compliance_m_per_n(
+    fil: FilamentSpec,
+    d_fil_m: float,
+    e_gear_pa: float,
+    gear_ratio: float,
+    capstan_gain: float = 1.0,
+    dual_gear: bool | None = None,
+    idler_preload_n: float | None = None,
+) -> float:
+    """Extruder drive-gear tooth indentation and drive-train compliance (m of filament / N).
+
+    Combines Mindlin (1949) tangential line-contact compliance for ``N_t`` hobbed steel
+    teeth indenting a polymer filament of temperature-softened modulus ``e_gear_pa``
+    (with elasto-plastic notch factor ``psi_ep`` for glassy polymers, ``1.0`` for
+    elastomers) and stepper magnetic torsional compliance referred through ``gear_ratio``.
+    """
+    mech = _get_polymer_mechanics(fil)
+    nu = mech.poissons_ratio
+    e_eff = max(e_gear_pa, 1.0e5)
+    g_gear = e_eff / (2.0 * (1.0 + nu))
+    e_star = e_eff / max(1.0 - nu**2, 0.05)
+
+    is_dual = (gear_ratio >= 1.5) if dual_gear is None else dual_gear
+    n_teeth = 6 if is_dual else 3
+    f_idler = IDLER_PRELOAD_DEFAULT_N if idler_preload_n is None else max(idler_preload_n, 1.0)
+    f_n_per_tooth = f_idler / max(0.5 * n_teeth, 1.0)
+
+    w_t = _GEAR_TOOTH_WIDTH_RATIO * d_fil_m
+    b_h = min(
+        math.sqrt(4.0 * f_n_per_tooth * GEAR_TOOTH_TIP_RADIUS_M / (math.pi * w_t * e_star)),
+        _GEAR_TOOTH_MAX_HALF_WIDTH_M,
+    )
+    c_tooth = (
+        (mech.tooth_elastoplastic_factor / n_teeth)
+        * ((2.0 - nu) / (2.0 * math.pi * g_gear * w_t))
+        * math.log(max(d_fil_m / max(b_h, 1.0e-7), 1.5))
+    )
+    c_motor = (GEAR_PITCH_RADIUS_M**2) / (
+        max(gear_ratio, 0.5) ** 2 * STEPPER_MAGNETIC_STIFFNESS_NM_PER_RAD
+    )
+    return capstan_gain * (c_tooth + c_motor)
+
+
+def guide_bowing_compliance_m_per_n(
+    length_m: float,
+    guide_id_m: float,
+    d_fil_m: float,
+    e_pa: float,
+) -> float:
+    """Constrained-rod radial bowing compliance inside a cylindrical guide (m/N).
+
+    Lubinski, Althouse & Logan (1962) exact helical shortening inside radial clearance
+    ``r_c = max((guide_id_m - d_fil_m) / 2, 0)``: ``Delta_L / F = r_c^2 * L / (4 * E * I)``.
+    """
+    r_c = max(0.5 * (guide_id_m - d_fil_m), 0.0)
+    if r_c <= 0.0 or length_m <= 0.0:
+        return 0.0
+    i_fil = math.pi * d_fil_m**4 / 64.0
+    return (r_c**2 * length_m) / (4.0 * max(e_pa, 1.0e5) * i_fil)
+
+
+def _quad_column_compliance_m_per_n(
+    length_m: float,
+    t0_c: float,
+    t1_c: float,
+    fil: FilamentSpec,
+    a_fil_m2: float,
+) -> float:
+    """5-point Gauss-Legendre integral of ``ds / (E(T(s)) * A_fil)`` along a linear T ramp."""
+    if length_m <= 0.0:
+        return 0.0
+    inv_e = sum(
+        w / filament_modulus_at_temp_pa(fil, t0_c + x * (t1_c - t0_c))
+        for x, w in zip(_GL5_NODES, _GL5_WEIGHTS)
+    )
+    return length_m * inv_e / a_fil_m2
 
 
 @dataclass(frozen=True)
@@ -90,15 +443,27 @@ class FilamentPathCompliance:
     filament_column_m_per_n: float
     bowden_tube_m_per_n: float
     melt_m_per_n: float
+    gear_bite_m_per_n: float
+    guide_bowing_m_per_n: float
     bowden_slack_m: float
     compressible_volume_m3: float
     melt_bulk_modulus_pa: float
     melt_bulk_modulus_source: str
     column_buckling_load_n: float
+    bowden_capstan_gain: float = 1.0
+    bowden_capstan_mean_factor: float = 1.0
+    effective_column_modulus_pa: float = 0.0
+    column_thermal_softening_ratio: float = 1.0
 
     @property
     def total_m_per_n(self) -> float:
-        return self.filament_column_m_per_n + self.bowden_tube_m_per_n + self.melt_m_per_n
+        return (
+            self.filament_column_m_per_n
+            + self.bowden_tube_m_per_n
+            + self.melt_m_per_n
+            + self.gear_bite_m_per_n
+            + self.guide_bowing_m_per_n
+        )
 
 
 def compute_filament_path_compliance(
@@ -108,56 +473,142 @@ def compute_filament_path_compliance(
     cold_side_temp_c: float,
     mean_pressure_pa: float = 0.0,
     bowden_bend_angle_deg: float = 180.0,
+    bowden_friction_mu: float | None = None,
 ) -> FilamentPathCompliance:
-    """Filament column, Bowden tube, and confined-melt compliance (m of filament per N of push force)."""
+    """First-principles series compliance of the filament path (m of filament per N of hotend push force)."""
     he = spec.toolhead.hotend
     ext = spec.toolhead.extruder
     d_fil_m = ext.filament_diameter_mm * 1e-3
     a_fil_m2 = math.pi * (0.5 * d_fil_m) ** 2
+    i_fil_m4 = math.pi * d_fil_m**4 / 64.0
     is_bowden = ext.type == "bowden"
 
-    # 1. Solid filament column between drive-gear nip and heat break inlet
-    column_len_m = ext.filament_path_length_mm * 1e-3
-    if is_bowden:
-        column_len_m += ext.bowden_tube_length_mm * 1e-3
-    c_column = column_len_m / (fil.youngs_modulus_pa * a_fil_m2)
-    # Euler load of the guided (fixed-fixed, K = 0.5) run between drive gear and heat break.
-    # Above it the filament bows against its guide and the straight-column term no longer holds.
-    i_fil_m4 = math.pi * d_fil_m**4 / 64.0
-    p_cr_n = (
-        math.pi**2 * fil.youngs_modulus_pa * i_fil_m4 / (0.5 * ext.filament_path_length_mm * 1e-3) ** 2
-    )
+    tait = get_tait_pvt(fil.id)
+    mech = _get_polymer_mechanics(fil)
+    mu_ptfe = mech.ptfe_friction_mu if bowden_friction_mu is None else max(bowden_friction_mu, 0.0)
 
-    # 2. Bowden tube stretch (tube is in tension by the same force) and bend-clearance dead band
+    # Ambient/chamber air temperature and stepper-warmed drive-gear nip temperature
+    t_env_c = max(he.ambient_temp_c, spec.frame.chamber_temp_c)
+    t_gear_c = t_env_c + (BOWDEN_EXTRUDER_BODY_TEMP_RISE_K if is_bowden else DD_EXTRUDER_BODY_TEMP_RISE_K)
+
+    # Capstan friction amplification along a curved Bowden tube
+    if is_bowden:
+        capstan_gain, capstan_phi = bowden_capstan_factors(mu_ptfe, bowden_bend_angle_deg)
+    else:
+        capstan_gain, capstan_phi = 1.0, 1.0
+
+    # 1. Thermally softened solid filament column (direct-drive path + cold heatbreak + Bowden run)
+    l_dd_m = ext.filament_path_length_mm * 1e-3
+    span_c = max(target_temp_c - cold_side_temp_c, 1.0)
+    hot_fraction = min(1.0, max(0.0, (target_temp_c - fil.glass_transition_c) / span_c))
+    l_hb_cold_m = (1.0 - hot_fraction) * he.heatbreak_length_mm * 1e-3
+    t_hb_cold_end_c = min(target_temp_c, max(cold_side_temp_c, fil.glass_transition_c))
+
+    c_col_dd_unconfined = _quad_column_compliance_m_per_n(l_dd_m, t_gear_c, cold_side_temp_c, fil, a_fil_m2)
+    e_dd_eff_pa = l_dd_m / max(c_col_dd_unconfined * a_fil_m2, 1e-30)
+    softening_ratio = e_dd_eff_pa / max(fil.youngs_modulus_pa, 1.0)
+
+    # Euler buckling load of the fixed-fixed (K = 0.5) run between drive gear and heat break
+    # evaluated at the thermally softened modulus along that run.
+    p_cr_n = math.pi**2 * e_dd_eff_pa * i_fil_m4 / (0.5 * l_dd_m) ** 2
+
+    # Smooth Gent-Lindley (1959) radial bore confinement for nearly incompressible elastomers
+    # (nu >= 0.45) once axial force buckles them against the rigid direct-drive guide wall.
+    d_guide_dd_m = he.heatbreak_id_mm * 1e-3
+    f_est_n = 2.0 * max(mean_pressure_pa, 0.0) * a_fil_m2
+    if (not is_bowden) and mech.poissons_ratio >= 0.45 and f_est_n > p_cr_n:
+        blend = 1.0 - math.exp(-max(f_est_n / max(p_cr_n, 1e-9) - 1.0, 0.0))
+        l_nip_m = min(_DD_ELASTOMER_NIP_GAP_M, 0.15 * l_dd_m)
+        l_guided_m = max(l_dd_m - l_nip_m, 0.0)
+        k_solid_pa = tait_melt_bulk_modulus_pa(
+            cold_side_temp_c,
+            mean_pressure_pa,
+            b3m_pa=tait.b3s_pa,
+            b4m_per_k=tait.b4s_per_k,
+            b5_k=tait.b5_k,
+        )
+        s_nip = d_fil_m / (4.0 * max(l_nip_m, 1e-4))
+        e_nip_pa = 1.0 / (1.0 / (e_dd_eff_pa * (1.0 + 2.0 * s_nip**2)) + 1.0 / k_solid_pa)
+        clearance_dd_m = max(d_guide_dd_m - d_fil_m, 0.05e-3)
+        s_conf = d_fil_m / clearance_dd_m
+        e_conf_pa = 1.0 / (1.0 / (e_dd_eff_pa * (1.0 + 2.0 * s_conf**2)) + 1.0 / k_solid_pa)
+        c_col_dd_confined = l_nip_m / (e_nip_pa * a_fil_m2) + l_guided_m / (e_conf_pa * a_fil_m2)
+        c_col_dd = (1.0 - blend) * c_col_dd_unconfined + blend * c_col_dd_confined
+        c_bow_dd_confined = guide_bowing_compliance_m_per_n(l_nip_m, d_guide_dd_m, d_fil_m, e_nip_pa)
+        c_bow_dd_unconfined = guide_bowing_compliance_m_per_n(l_dd_m, d_guide_dd_m, d_fil_m, e_dd_eff_pa)
+        c_bow_dd = (1.0 - blend) * c_bow_dd_unconfined + blend * c_bow_dd_confined
+    else:
+        c_col_dd = c_col_dd_unconfined
+        c_bow_dd = guide_bowing_compliance_m_per_n(l_dd_m, d_guide_dd_m, d_fil_m, e_dd_eff_pa)
+
+    c_col_hb = _quad_column_compliance_m_per_n(l_hb_cold_m, cold_side_temp_c, t_hb_cold_end_c, fil, a_fil_m2)
+
+    # 2. Bowden column, PTFE tube stretch, guide bowing, and bend-clearance dead band
+    c_col_bw = 0.0
     c_tube = 0.0
+    c_bow_bw = 0.0
     slack_m = 0.0
     if is_bowden:
         tube_id_m = ext.bowden_tube_id_mm * 1e-3
         tube_len_m = ext.bowden_tube_length_mm * 1e-3
+        e_env_pa = filament_modulus_at_temp_pa(fil, t_env_c)
+        c_col_bw = capstan_phi * tube_len_m / (e_env_pa * a_fil_m2)
         a_tube_m2 = 0.25 * math.pi * max(BOWDEN_TUBE_OD_M**2 - tube_id_m**2, 1e-9)
-        c_tube = tube_len_m / (PTFE_TUBE_MODULUS_PA * a_tube_m2)
+        c_tube = capstan_phi * tube_len_m / (PTFE_TUBE_MODULUS_PA * a_tube_m2)
+        c_bow_bw = capstan_phi * guide_bowing_compliance_m_per_n(tube_len_m, tube_id_m, d_fil_m, e_env_pa)
         slack_m = math.radians(max(bowden_bend_angle_deg, 0.0)) * max(tube_id_m - d_fil_m, 0.0)
 
-    # 3. Confined polymer above Tg: melt zone bore plus the hot fraction of the heat break,
-    #    taken from a linear axial gradient between the cold side and the block.
+    c_column = c_col_dd + c_col_hb + c_col_bw
+    c_bow = c_bow_dd + c_bow_bw
+
+    # 3. Confined polymer above Tg: melt zone at target temp + hot fraction of heatbreak at
+    #    its linear-gradient midpoint temperature, using per-polymer two-domain Tait PVT.
     bore_area_m2 = 0.25 * math.pi * (he.heatbreak_id_mm * 1e-3) ** 2
-    span_c = max(target_temp_c - cold_side_temp_c, 1.0)
-    hot_fraction = min(1.0, max(0.0, (target_temp_c - fil.glass_transition_c) / span_c))
-    volume_m3 = bore_area_m2 * (
-        he.melt_zone_length_mm * 1e-3 + hot_fraction * he.heatbreak_length_mm * 1e-3
+    v_mz_m3 = bore_area_m2 * he.melt_zone_length_mm * 1e-3
+    v_hb_hot_m3 = bore_area_m2 * hot_fraction * he.heatbreak_length_mm * 1e-3
+    volume_m3 = v_mz_m3 + v_hb_hot_m3
+    k_bulk_pa = tait_melt_bulk_modulus_pa(
+        target_temp_c,
+        mean_pressure_pa,
+        b3m_pa=tait.b3m_pa,
+        b4m_per_k=tait.b4m_per_k,
+        b5_k=tait.b5_k,
     )
-    k_bulk_pa = tait_melt_bulk_modulus_pa(target_temp_c, mean_pressure_pa)
-    c_melt = volume_m3 / (k_bulk_pa * a_fil_m2**2)
+    t_hb_hot_mid_c = 0.5 * (max(cold_side_temp_c, fil.glass_transition_c) + target_temp_c)
+    k_hb_bulk_pa = tait_melt_bulk_modulus_pa(
+        t_hb_hot_mid_c,
+        mean_pressure_pa,
+        b3m_pa=tait.b3m_pa,
+        b4m_per_k=tait.b4m_per_k,
+        b5_k=tait.b5_k,
+    )
+    c_melt = (v_mz_m3 / k_bulk_pa + v_hb_hot_m3 / k_hb_bulk_pa) / (a_fil_m2**2)
+
+    # 4. Extruder drive-gear tooth indentation / bite + drive-train torsional compliance
+    e_gear_pa = filament_modulus_at_temp_pa(fil, t_gear_c)
+    c_gear = drive_gear_bite_compliance_m_per_n(
+        fil=fil,
+        d_fil_m=d_fil_m,
+        e_gear_pa=e_gear_pa,
+        gear_ratio=ext.gear_ratio,
+        capstan_gain=capstan_gain,
+    )
 
     return FilamentPathCompliance(
         filament_column_m_per_n=c_column,
         bowden_tube_m_per_n=c_tube,
         melt_m_per_n=c_melt,
+        gear_bite_m_per_n=c_gear,
+        guide_bowing_m_per_n=c_bow,
         bowden_slack_m=slack_m,
         compressible_volume_m3=volume_m3,
         melt_bulk_modulus_pa=k_bulk_pa,
-        melt_bulk_modulus_source="tait_abs" if fil.id == "abs" else "tait_abs_proxy",
+        melt_bulk_modulus_source=tait.source,
         column_buckling_load_n=p_cr_n,
+        bowden_capstan_gain=capstan_gain,
+        bowden_capstan_mean_factor=capstan_phi,
+        effective_column_modulus_pa=e_dd_eff_pa,
+        column_thermal_softening_ratio=softening_ratio,
     )
 
 
@@ -355,6 +806,12 @@ class PressureAdvanceReport:
     pa_extruder_velocity_spike_mm_s: float
     column_buckling_load_n: float
     straight_column_valid: bool
+    gear_bite_compliance_um_per_n: float = 0.0
+    guide_bowing_compliance_um_per_n: float = 0.0
+    bowden_capstan_gain: float = 1.0
+    extruder_push_force_n: float = 0.0
+    effective_column_modulus_mpa: float = 0.0
+    column_thermal_softening_ratio: float = 1.0
     advance_curve: list[dict[str, float]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
@@ -365,13 +822,19 @@ class PressureAdvanceReport:
             "reference_flow_mm3_s": round(self.reference_flow_mm3_s, 2),
             "reference_filament_speed_mm_s": round(self.reference_filament_speed_mm_s, 3),
             "push_force_at_reference_n": round(self.push_force_at_reference_n, 2),
+            "extruder_push_force_n": round(self.extruder_push_force_n, 2),
+            "bowden_capstan_gain": round(self.bowden_capstan_gain, 3),
             "pressure_advance_s": round(self.pressure_advance_s, 4),
             "pressure_advance_tangent_s": round(self.pressure_advance_tangent_s, 4),
             "system_compliance_um_per_n": round(self.system_compliance_um_per_n, 2),
             "filament_column_compliance_um_per_n": round(self.filament_column_compliance_um_per_n, 2),
             "bowden_tube_compliance_um_per_n": round(self.bowden_tube_compliance_um_per_n, 2),
             "melt_compliance_um_per_n": round(self.melt_compliance_um_per_n, 2),
+            "gear_bite_compliance_um_per_n": round(self.gear_bite_compliance_um_per_n, 2),
+            "guide_bowing_compliance_um_per_n": round(self.guide_bowing_compliance_um_per_n, 2),
             "system_stiffness_n_per_mm": round(self.system_stiffness_n_per_mm, 1),
+            "effective_column_modulus_mpa": round(self.effective_column_modulus_mpa, 1),
+            "column_thermal_softening_ratio": round(self.column_thermal_softening_ratio, 3),
             "melt_bulk_modulus_mpa": round(self.melt_bulk_modulus_mpa, 0),
             "melt_bulk_modulus_source": self.melt_bulk_modulus_source,
             "stored_filament_compression_mm": round(self.stored_filament_compression_mm, 4),
@@ -397,6 +860,7 @@ def simulate_pressure_advance(
     thermal: "HotendThermalReport | None" = None,
     accel_mm_s2: float | None = None,
     bowden_bend_angle_deg: float = 180.0,
+    bowden_friction_mu: float | None = None,
 ) -> PressureAdvanceReport:
     """Predict the pressure-advance constant, advance curve, ooze volume, and retraction floor.
 
@@ -437,6 +901,7 @@ def simulate_pressure_advance(
         cold_side_temp_c=thermal.cold_side_temp_c,
         mean_pressure_pa=0.5 * f_ref / a_fil_m2,
         bowden_bend_angle_deg=bowden_bend_angle_deg,
+        bowden_friction_mu=bowden_friction_mu,
     )
     c_total = comp.total_m_per_n
 
@@ -472,8 +937,8 @@ def simulate_pressure_advance(
         warnings.append(
             f"Push force at the reference flow ({f_ref:.1f} N) exceeds the Euler buckling load of the "
             f"{ext.filament_path_length_mm:.0f} mm filament run ({comp.column_buckling_load_n:.1f} N): "
-            "the filament bows against its guide, so the straight-column compliance and the predicted "
-            "pressure advance are not reliable for this filament and path length."
+            "the filament bows against its guide, so straight-column assumptions break down "
+            "(elastomer radial bore confinement is applied for direct drive; Bowden paths remain unreliable)."
         )
 
     return PressureAdvanceReport(
@@ -482,13 +947,19 @@ def simulate_pressure_advance(
         reference_flow_mm3_s=q_ref_m3_s * 1e9,
         reference_filament_speed_mm_s=v_ref * 1e3,
         push_force_at_reference_n=f_ref,
+        extruder_push_force_n=f_ref * comp.bowden_capstan_gain,
+        bowden_capstan_gain=comp.bowden_capstan_gain,
         pressure_advance_s=k_secant,
         pressure_advance_tangent_s=k_tangent,
         system_compliance_um_per_n=c_total * 1e6,
         filament_column_compliance_um_per_n=comp.filament_column_m_per_n * 1e6,
         bowden_tube_compliance_um_per_n=comp.bowden_tube_m_per_n * 1e6,
         melt_compliance_um_per_n=comp.melt_m_per_n * 1e6,
+        gear_bite_compliance_um_per_n=comp.gear_bite_m_per_n * 1e6,
+        guide_bowing_compliance_um_per_n=comp.guide_bowing_m_per_n * 1e6,
         system_stiffness_n_per_mm=1e-3 / c_total,
+        effective_column_modulus_mpa=comp.effective_column_modulus_pa * 1e-6,
+        column_thermal_softening_ratio=comp.column_thermal_softening_ratio,
         melt_bulk_modulus_mpa=comp.melt_bulk_modulus_pa * 1e-6,
         melt_bulk_modulus_source=comp.melt_bulk_modulus_source,
         stored_filament_compression_mm=x_ref * 1e3,

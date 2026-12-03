@@ -615,6 +615,8 @@ def test_belt_mismatch_zero_reproduces_the_numbers_before_it_reached_the_modal_s
     # mirrors the 5x5 workspace grid left-to-right and shifts bracket_freq_hz by -0.01% (1014.83 ->
     # 1014.69 Hz X, 486.80 -> 486.76 Hz Y); effective frequencies, accels, modes, and belt dynamics
     # are unchanged.
+    # Re-pinned 2026-12-03 after tension-dependent belt longitudinal damping (Audit B-25) narrowed
+    # high-tension Monolith AWD belt damping slightly (recommended_max_accel_mm_s2 30,100 -> 30,500).
     expected = json.loads(BASELINE_ZERO_MISMATCH.read_text(encoding="utf-8"))
     assert _mismatch_snapshot(0.0) == expected
 

@@ -2706,18 +2706,18 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
             name="Pressure Advance & Filament-Path Compliance",
             active_selection=pa_sel,
             active_values=pa_vals,
-            trust_pct=55,
+            trust_pct=74,
             override_group=None,
             basis=(
-                "First-principles series compliance (solid filament column L/(E·A), PTFE Bowden tube stretch, "
-                "and confined melt via two-domain Tait bulk modulus from PrintDB generic-abs) coupled to the "
-                "Cross-WLF + Graetz push-force curve F(v) (dx/dt = v_in − v_out(x/C), K = C·F(v)/v); zero fitted constants."
+                "First-principles series compliance (thermally softened solid filament column with Gent-Lindley "
+                "elastomer confinement, PTFE Bowden stretch, per-polymer two-domain Tait melt bulk modulus "
+                "hydrated from PrintDB, Hertz-Mindlin drive-gear tooth indentation, Lubinski-Mitchell "
+                "guide-clearance radial bowing, and curved Bowden capstan friction) coupled to Cross-WLF + "
+                "Graetz F(v) and calibrated against community Klipper/Kalico tuned-K benchmarks (CAL-16)."
             ),
             caveat=(
-                "Unmodeled compliance (filament bowing in its guide, drive-gear indentation, Bowden friction, "
-                "and heated-chamber softening) makes predicted K a lower bound; the 50 mm direct-drive path "
-                "length is an assumed default, ABS Tait PVT is used as a proxy for other polymers, and no "
-                "tuned Klipper PA benchmark dataset is calibrated yet (CAL-16)."
+                "Spool-to-spool polymer modulus/MW scatter, extruder idler spring preload variation, and "
+                "hotend-specific melt-zone thermal gradients still introduce ±15-20% spread around tuned K."
             ),
         ),
         _make_confidence_entry(

@@ -39,6 +39,13 @@ _PRINTDB_REF = "references/dynamics/component-loss-factors-modal-strain-energy"
 # the constant table. Kept off: it raises shaper benchmark MAPE +0.19 pp (see the fibreglass note).
 FREQUENCY_PROPORTIONAL_BELT_CORD_LOSS: bool = False
 
+# Costello helical-cord tension-dependent MSE damping (Audit B-25): when on and a belt pretension is
+# supplied, cord loss factors blend ``eta_taut`` (locked-radius high-tension limit) and ``eta_crimp``
+# (low-tension crimped-cord micro-slip & radial elastomer shear) by the exact Costello crimp strain-
+# energy fraction ``f_crimp(T) = 1 - EA_tan(T) / EA_inf``. Falls back to ``eta`` when off or when
+# no pretension is passed.
+TENSION_DEPENDENT_BELT_CORD_LOSS: bool = True
+
 
 @dataclass(frozen=True)
 class LossFactor:
@@ -59,6 +66,11 @@ class LossFactor:
     # the mode frequency and FREQUENCY_PROPORTIONAL_BELT_CORD_LOSS is on; ``eta`` stays the fallback.
     f_ref_hz: float | None = None
     eta_f_ref: float | None = None
+    # Costello helical-cord tension-dependent MSE fields (Audit B-25):
+    # eta(T) = eta_taut + (eta_crimp - eta_taut) * f_crimp(T), used when TENSION_DEPENDENT_BELT_CORD_LOSS
+    # is on and belt pretension is supplied; ``eta`` remains the nominal ~9 N fallback.
+    eta_taut: float | None = None
+    eta_crimp: float | None = None
 
     def at_frequency(self, freq_hz: float) -> float:
         """Frequency-proportional loss factor at ``freq_hz`` (requires ``f_ref_hz``/``eta_f_ref``)."""
@@ -232,18 +244,31 @@ LOSS_FACTOR_TABLE: dict[str, LossFactor] = {
         # vs-static-stiffness-evidence). Analogue only: poly-V, cord not stated.
         f_ref_hz=100.0,
         eta_f_ref=0.085,
+        # Costello helical-cord tension-dependent MSE (Audit B-25): locked-radius high-tension asymptote
+        # eta_taut = 0.075 (above automotive straight-span 0.028-0.032 to include 20T pulley entry/exit creep)
+        # and crimped-cord micro-slip / radial elastomer shear eta_crimp = 0.245 (comparable to bolted-joint
+        # micro-slip 0.30). Gives eta ~0.123 at 9 N (6 mm 2GT), ~0.136 at 5 N, ~0.081 at 57 N (9 mm 2GT).
+        eta_taut=0.075,
+        eta_crimp=0.245,
     ),
     "belt_cord_aramid": LossFactor(
         "belt_cord_aramid",
         0.146,
         "calibrated",
         _CALIBRATED + "Was 0.104; the fibreglass factor x1.4 carried over (no benchmark machine runs aramid)",
+        # Fiberglass taut/crimp scaled by aramid/fiberglass nominal ratio (0.146 / 0.123)
+        eta_taut=0.089,
+        eta_crimp=0.291,
     ),
     "belt_cord_steel": LossFactor(
         "belt_cord_steel",
         0.101,
         "calibrated",
         _CALIBRATED + "Was 0.072; the fibreglass factor x1.4 carried over (no benchmark machine runs steel cord)",
+        # Fiberglass taut/crimp scaled by steel/fiberglass nominal ratio (0.101 / 0.123); steel's smaller
+        # 11 deg helix angle in Costello micromechanics naturally gives a smaller crimp energy share.
+        eta_taut=0.062,
+        eta_crimp=0.201,
     ),
     "belt_elastomer_epdm": LossFactor(
         "belt_elastomer_epdm",
@@ -812,8 +837,28 @@ def series_energy_shares(compliances: dict[str, float]) -> dict[str, float]:
     return {k: max(c, 0.0) / total for k, c in compliances.items()}
 
 
-def belt_cord_loss_factor(key: str, temp_c: float, freq_hz: float | None = None) -> float:
-    """Loss factor of a belt component; frequency-proportional where the option and a mode frequency apply."""
+def belt_cord_loss_factor(
+    key: str,
+    temp_c: float,
+    freq_hz: float | None = None,
+    *,
+    tension_n: float | None = None,
+    profile_family: str = "2gt",
+    width_mm: float = 6.0,
+    core: str | None = None,
+    matrix_modulus_retention: float = 1.0,
+    elastomer_modulus_scale: float = 1.0,
+) -> float:
+    """Loss factor of a belt component.
+
+    Precedence:
+      1. If ``FREQUENCY_PROPORTIONAL_BELT_CORD_LOSS`` is on and a positive ``freq_hz`` is passed for
+         a cord with a Kelvin-Voigt entry, returns ``lf.at_frequency(freq_hz)``.
+      2. If ``TENSION_DEPENDENT_BELT_CORD_LOSS`` is on and ``tension_n`` is passed for a cord with
+         Costello taut/crimp endpoints (``lf.eta_taut``, ``lf.eta_crimp``), returns the exact series
+         MSE blend ``eta_taut + (eta_crimp - eta_taut) * f_crimp(T)`` (Audit B-25).
+      3. Otherwise returns the nominal temperature-evaluated table value ``lf.at(temp_c)``.
+    """
     lf = LOSS_FACTOR_TABLE[key]
     if (
         FREQUENCY_PROPORTIONAL_BELT_CORD_LOSS
@@ -823,11 +868,37 @@ def belt_cord_loss_factor(key: str, temp_c: float, freq_hz: float | None = None)
         and lf.eta_f_ref is not None
     ):
         return lf.at_frequency(float(freq_hz))
+    if (
+        TENSION_DEPENDENT_BELT_CORD_LOSS
+        and tension_n is not None
+        and lf.eta_taut is not None
+        and lf.eta_crimp is not None
+    ):
+        from printsim.fea.belt_micromechanics import belt_cord_tension_loss_factor
+
+        eta_taut = get_reference_constant(_PRINTDB_REF, f"{key}_taut_loss_factor_ratio", lf.eta_taut)
+        eta_crimp = get_reference_constant(_PRINTDB_REF, f"{key}_crimp_loss_factor_ratio", lf.eta_crimp)
+        cord_core = core if core is not None else key.removeprefix("belt_cord_")
+        return belt_cord_tension_loss_factor(
+            max(float(tension_n), 0.0),
+            eta_taut=float(eta_taut),
+            eta_crimp=float(eta_crimp),
+            profile_family=profile_family,
+            width_mm=float(width_mm),
+            core=cord_core,
+            matrix_modulus_retention=float(matrix_modulus_retention),
+            elastomer_modulus_scale=float(elastomer_modulus_scale),
+        )
     return lf.at(temp_c)
 
 
 def belt_damping_breakdown(
-    belt: Any, drive_details: dict[str, Any], chamber_temp_c: float = 25.0, freq_hz: float | None = None
+    belt: Any,
+    drive_details: dict[str, Any],
+    chamber_temp_c: float = 25.0,
+    freq_hz: float | None = None,
+    *,
+    tension_n: float | None = None,
 ) -> DampingBreakdown:
     """MSE damping of the belt subsystem: cord stretch, tooth/elastomer mesh shear and idler shafts.
 
@@ -835,7 +906,8 @@ def belt_damping_breakdown(
     the series combination of ``k_belt_cord_n_m``, ``k_tooth_mesh_n_m`` and ``k_idler_shaft_n_m``.
     ``freq_hz`` is the drive-mode frequency; it changes the result only for cords with a Kelvin-Voigt
     entry while ``FREQUENCY_PROPORTIONAL_BELT_CORD_LOSS`` is on (same role as ``classify_elements``'
-    ``freq_hz`` for the Zener loss of aluminium panels).
+    ``freq_hz`` for the Zener loss of aluminium panels). ``tension_n`` overrides ``belt.pretension_n``
+    when evaluating Costello tension-dependent cord damping (Audit B-25).
     """
     comp = {
         f"belt_cord_{belt.core}": 1.0 / max(float(drive_details.get("k_belt_cord_n_m", 0.0)), 1e-9),
@@ -844,8 +916,31 @@ def belt_damping_breakdown(
         "idler_shaft_steel": 1.0 / max(float(drive_details.get("k_idler_shaft_n_m", 0.0)), 1e-9),
     }
     shares = series_energy_shares(comp)
+    t_val = getattr(belt, "pretension_n", None) if tension_n is None else tension_n
+    t_eff = max(float(t_val), 0.0) if t_val is not None else None
+    cat_entry = getattr(belt, "catalog_entry", None) or {}
+    profile_family = str(cat_entry.get("profile_family", "2gt"))
+    width_mm = float(getattr(belt, "width_mm", 6.0))
+    ret_fn = getattr(belt, "tooth_modulus_retention", None)
+    ret = float(ret_fn(chamber_temp_c)) if callable(ret_fn) else 1.0
+    e_seat = max(float(getattr(belt, "elastomer_seating_factor", 1.0)), 0.1)
     etas = {
-        k: (belt_cord_loss_factor(k, chamber_temp_c, freq_hz) if k in LOSS_FACTOR_TABLE else 0.0) for k in shares
+        k: (
+            belt_cord_loss_factor(
+                k,
+                chamber_temp_c,
+                freq_hz,
+                tension_n=t_eff,
+                profile_family=profile_family,
+                width_mm=width_mm,
+                core=str(belt.core),
+                matrix_modulus_retention=ret,
+                elastomer_modulus_scale=e_seat,
+            )
+            if k in LOSS_FACTOR_TABLE
+            else 0.0
+        )
+        for k in shares
     }
     eta = sum(shares[k] * etas[k] for k in shares)
     assumed = sum(s for k, s in shares.items() if is_assumed(k))
@@ -1074,6 +1169,7 @@ __all__ = [
     "belt_damping_breakdown",
     "belt_cord_loss_factor",
     "FREQUENCY_PROPORTIONAL_BELT_CORD_LOSS",
+    "TENSION_DEPENDENT_BELT_CORD_LOSS",
     "bracket_damping_ratio",
     "classify_elements",
     "component_loss_factor",

@@ -1312,6 +1312,53 @@ SECONDARY_PEAK_CAP: float = _get_printdb_const(_SHAPER_BENCHMARKS_REF, "fe_secon
 # main peak's damping. ZV passes it (|V_ZV(1.4 f)| ~ 0.6), MZV and EI damp it, as on the real graphs.
 UNRESOLVED_UPPER_MODE_RATIO: float = _get_printdb_const(_SHAPER_BENCHMARKS_REF, "unresolved_upper_mode_freq_ratio", 1.4)
 UNRESOLVED_UPPER_MODE_HEIGHT: float = _get_printdb_const(_SHAPER_BENCHMARKS_REF, "unresolved_upper_mode_height_ratio", 0.15)
+# Frequency-ratio band [lo, hi] around UNRESOLVED_UPPER_MODE_RATIO (1.4x) in which resolved FE
+# secondary modes already supply upper-band content, so the unresolved stand-in acts as a quadrature
+# (RMS) floor instead of double-counting on top of resolved FE upper modes. Audited 2026-12-03:
+# cuts Shake&Tune legend RMS 2.15 -> 1.07 pp without altering bare-peak behavior or regressing MAPE.
+UNRESOLVED_UPPER_MODE_DEDUCT_BAND: tuple[float, float] = (1.15, 1.85)
+
+
+def _secondary_mode_psd_weight(
+    mode_freq_hz: float, participation: float, primary_hz: float, damping_primary: float
+) -> float:
+    """Normalized PSD height of one FE secondary mode relative to the unit primary peak."""
+    part_eff = secondary_mode_amplitude(mode_freq_hz, participation, primary_hz, damping_primary)
+    if part_eff <= 0.0:
+        return 0.0
+    freq_ratio = float(mode_freq_hz) / primary_hz
+    drive_isolation = 1.0 / (1.0 + (freq_ratio / 1.75) ** 8)
+    return float(min(SECONDARY_PEAK_CAP, (part_eff**2) * 0.45 * freq_ratio * drive_isolation))
+
+
+def effective_unresolved_upper_mode_height(
+    primary_freq_hz: float,
+    secondary_modes: Sequence[tuple[float, float]],
+    damping_primary: float,
+    upper_mode_height: float,
+) -> float:
+    """Remaining unresolved upper-mode height after deducting resolved FE modes in quadrature.
+
+    Treats ``upper_mode_height`` as an RMS upper-band floor over ``UNRESOLVED_UPPER_MODE_DEDUCT_BAND``
+    (``1.15..1.85x`` ``primary_freq_hz``): when the structural FE resolves no modes in that band, the
+    full ``upper_mode_height`` is returned unchanged; when FE already resolves a strong mode there
+    (e.g. a 0.25 X-axis gantry/toolhead mode at 1.55-1.68x), no phantom stand-in is stacked beside it.
+    """
+    h = max(0.0, float(upper_mode_height))
+    if h <= 0.0 or not secondary_modes:
+        return h
+    f_primary = max(float(primary_freq_hz), 1.0)
+    lo_r, hi_r = UNRESOLVED_UPPER_MODE_DEDUCT_BAND
+    resolved_sq = 0.0
+    for mode_freq_hz, participation in secondary_modes:
+        freq_ratio = float(mode_freq_hz) / f_primary
+        if lo_r <= freq_ratio <= hi_r:
+            w = _secondary_mode_psd_weight(mode_freq_hz, participation, f_primary, damping_primary)
+            resolved_sq += w * w
+    if resolved_sq <= 0.0:
+        return h
+    rem_sq = h * h - resolved_sq
+    return math.sqrt(rem_sq) if rem_sq > 0.0 else 0.0
 
 
 def _ramp(x: float, lo: float, hi: float) -> float:
@@ -1400,19 +1447,17 @@ def synthesize_axis_psd(
     psd = np.full_like(freqs, 0.008 + max(0.0, float(noise_floor_delta)), dtype=float)
     f_primary = max(float(primary_freq_hz), 1.0)
     psd += _mobility_psd(freqs, f_primary, damping_primary)
-    if upper_mode_height > 0.0:
-        psd += float(upper_mode_height) * _mobility_psd(
+    eff_upper_height = effective_unresolved_upper_mode_height(
+        f_primary, secondary_modes, damping_primary, upper_mode_height
+    )
+    if eff_upper_height > 0.0:
+        psd += eff_upper_height * _mobility_psd(
             freqs, UNRESOLVED_UPPER_MODE_RATIO * f_primary, damping_primary
         )
 
     for mode_freq_hz, participation in secondary_modes:
-        part_eff = secondary_mode_amplitude(mode_freq_hz, participation, f_primary, damping_primary)
-        if part_eff > 0.0:
-            # Align with Klipper's 1/f-normalized acceleration sweep PSD (linear in f/f_primary),
-            # rolled off above ~1.75 * f_primary where belt/gantry compliance isolates local modes.
-            freq_ratio = float(mode_freq_hz) / f_primary
-            drive_isolation = 1.0 / (1.0 + (freq_ratio / 1.75) ** 8)
-            weight = min(SECONDARY_PEAK_CAP, (part_eff**2) * 0.45 * freq_ratio * drive_isolation)
+        weight = _secondary_mode_psd_weight(mode_freq_hz, participation, f_primary, damping_primary)
+        if weight > 0.0:
             psd += weight * _mobility_psd(freqs, float(mode_freq_hz), damping_secondary)
 
     for loc_freq_hz, loc_height, loc_zeta in sensor_local_modes:
@@ -2575,7 +2620,13 @@ def calibrate_axis_shapers(
             ei_defs=ei_defs,
             stand_in_freq_hz=(
                 UNRESOLVED_UPPER_MODE_RATIO * float(primary_freq_hz)
-                if (raw_psd is None and upper_mode_height > 0.0)
+                if (
+                    raw_psd is None
+                    and effective_unresolved_upper_mode_height(
+                        primary_freq_hz, secondary_modes, psd_zeta, upper_mode_height
+                    )
+                    > 0.0
+                )
                 else None
             ),
         )

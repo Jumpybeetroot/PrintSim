@@ -464,6 +464,79 @@ def cord_crimp_factor_micromechanics(
     return float(ea_tan / ea_inf)
 
 
+def cord_crimp_energy_fraction(
+    tension_n: float,
+    *,
+    profile_family: str = "2gt",
+    width_mm: float = 6.0,
+    core: str = "fiberglass",
+    matrix_modulus_retention: float = 1.0,
+    elastomer_modulus_scale: float = 1.0,
+) -> float:
+    """Costello helical-cord crimp / radial-compaction strain-energy fraction in [0, 1).
+
+    In the Costello helical-strand model, the tangent axial compliance per unit length splits
+    into two springs in series under an incremental dynamic tension ``dT``:
+
+        1 / EA_tan(T) = (1 / EA_inf) + (beta_0 * exp(-lambda_comp * T) / EA_inf).
+
+    By Ungar & Kerwin's (1962) modal strain energy (MSE) theorem, the fraction of axial strain
+    energy stored in the helical radial-compaction / inter-filament micro-slip compliance is:
+
+        f_crimp(T) = 1 - EA_tan(T) / EA_inf = beta_0 * exp(-lambda_comp * T) / (1 + beta_0 * exp(-lambda_comp * T)).
+
+    Monotonically decreasing with pretension ``T`` (scaling with tension per cord ``T / N_cords``),
+    bounded by ``beta_0 / (1 + beta_0)`` at ``T = 0``, and approaching ``0`` as ``T -> inf``.
+    """
+    f_fil = cord_crimp_factor_micromechanics(
+        tension_n,
+        profile_family=profile_family,
+        width_mm=width_mm,
+        core=core,
+        matrix_modulus_retention=matrix_modulus_retention,
+        elastomer_modulus_scale=elastomer_modulus_scale,
+    )
+    return float(max(0.0, min(1.0, 1.0 - f_fil)))
+
+
+def belt_cord_tension_loss_factor(
+    tension_n: float,
+    *,
+    eta_taut: float,
+    eta_crimp: float,
+    profile_family: str = "2gt",
+    width_mm: float = 6.0,
+    core: str = "fiberglass",
+    matrix_modulus_retention: float = 1.0,
+    elastomer_modulus_scale: float = 1.0,
+) -> float:
+    """Tension-dependent longitudinal cord loss factor from Costello crimp-slip MSE (Audit B-25).
+
+    Blends the high-tension locked-radius cord loss factor ``eta_taut`` (intrinsic cord +
+    matrix shear + pulley entry/exit creep as ``T -> inf``) and the low-tension helical-crimp /
+    inter-filament Coulomb micro-slip loss factor ``eta_crimp`` (Fujino et al. 1955; Costello
+    1997) by their exact series strain-energy fractions:
+
+        eta_cord(T) = (1 - f_crimp(T)) * eta_taut + f_crimp(T) * eta_crimp.
+
+    Strictly monotonically decreasing with ``tension_n`` whenever ``eta_crimp > eta_taut`` and
+    helix angle ``alpha > 0``, asymptoting cleanly to ``eta_taut`` at high tension.
+    """
+    et = float(eta_taut)
+    ec = float(eta_crimp)
+    if et < 0.0 or ec < 0.0:
+        raise ValueError(f"eta_taut and eta_crimp must be non-negative, got {et}, {ec}")
+    f_crimp = cord_crimp_energy_fraction(
+        tension_n,
+        profile_family=profile_family,
+        width_mm=width_mm,
+        core=core,
+        matrix_modulus_retention=matrix_modulus_retention,
+        elastomer_modulus_scale=elastomer_modulus_scale,
+    )
+    return float(et + (ec - et) * f_crimp)
+
+
 def belt_cord_tangent_ea_n(
     profile_family: str,
     width_mm: float,
@@ -717,6 +790,8 @@ __all__ = [
     "PitchCellFEACalibration",
     "belt_back_to_cord_m",
     "belt_cord_tangent_ea_n",
+    "belt_cord_tension_loss_factor",
+    "cord_crimp_energy_fraction",
     "cord_crimp_factor_micromechanics",
     "cord_crimp_secant_ea_n",
     "cord_crimp_tangent_ea_n",
