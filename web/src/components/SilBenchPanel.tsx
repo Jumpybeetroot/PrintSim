@@ -1,0 +1,695 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  SilBenchRequest,
+  SilBenchResponse,
+  SilScenarioResult,
+  SimulationResponse,
+} from "../types";
+import { humanizeId, prettifySolverText, prettifyUnits } from "../utils/displayText";
+import {
+  getEngineMode,
+  IS_STATIC_PAGES,
+  subscribePagesEngineStatus,
+} from "../utils/pagesApiBridge";
+import { runSilBench } from "../utils/silBenchApi";
+
+interface Props {
+  sim: SimulationResponse;
+  yamlText?: string;
+  onOpenRunLocal?: () => void;
+}
+
+const LOCAL_SIL_CLI_CMD = `uv run printsim serve --port 8000
+# Or run headless from the CLI:
+uv run printsim sil-bench examples/corexy_voron_style.yaml --kalico-repo /path/to/kalico`;
+
+const FRAME_PROFILE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: "", label: "Current printer spec" },
+  { value: "extrusion_3030", label: "3030 Aluminum Extrusion" },
+  { value: "extrusion_2020", label: "2020 Aluminum Extrusion" },
+];
+
+const UNIT_SUFFIXES: ReadonlyArray<[string, string]> = [
+  ["_mm3_s", "mm³/s"],
+  ["_mm_s2", "mm/s²"],
+  ["_mm_s", "mm/s"],
+  ["_mpa", "MPa"],
+  ["_hz", "Hz"],
+  ["_um", "µm"],
+  ["_mm", "mm"],
+  ["_ms", "ms"],
+  ["_kg", "kg"],
+  ["_pct", "%"],
+  ["_db", "dB"],
+  ["_c", "°C"],
+  ["_w", "W"],
+  ["_n", "N"],
+  ["_g", "g"],
+  ["_s", "s"],
+];
+
+function formatMetricKey(key: string): { label: string; unit: string | null } {
+  const lower = key.toLowerCase();
+  for (const [suffix, unit] of UNIT_SUFFIXES) {
+    if (lower.endsWith(suffix) && key.length > suffix.length) {
+      return {
+        label: humanizeId(key.slice(0, -suffix.length)),
+        unit,
+      };
+    }
+  }
+  return { label: humanizeId(key), unit: null };
+}
+
+function formatNumber(n: number): string {
+  if (!Number.isFinite(n)) return "—";
+  const abs = Math.abs(n);
+  if (abs === 0) return "0";
+  if (abs >= 1000) return Math.round(n).toLocaleString();
+  if (abs >= 100) return n.toFixed(1);
+  if (abs >= 1) return n.toFixed(2).replace(/\.?0+$/, "");
+  if (abs >= 0.01) return n.toFixed(3).replace(/\.?0+$/, "");
+  return n.toExponential(2);
+}
+
+function formatMetricValue(val: unknown, unit: string | null): string {
+  if (val == null) return "—";
+  if (typeof val === "boolean") return val ? "Yes" : "No";
+  if (typeof val === "number") {
+    const num = formatNumber(val);
+    return unit ? `${num} ${unit}` : num;
+  }
+  if (typeof val === "string") {
+    const clean = prettifyUnits(val);
+    return unit && !clean.includes(unit) ? `${clean} ${unit}` : clean;
+  }
+  if (Array.isArray(val)) {
+    if (val.length === 0) return "None";
+    if (val.every((v) => typeof v === "number" || typeof v === "string")) {
+      const preview = val
+        .slice(0, 4)
+        .map((v) => (typeof v === "number" ? formatNumber(v) : prettifyUnits(String(v))))
+        .join(", ");
+      return val.length > 4 ? `${preview} (+${val.length - 4})` : preview;
+    }
+    return `${val.length} items`;
+  }
+  if (typeof val === "object") {
+    const keys = Object.keys(val as Record<string, unknown>);
+    return `${keys.length} fields`;
+  }
+  return String(val);
+}
+
+function renderMetricEntries(metrics: Record<string, unknown>): Array<{
+  key: string;
+  label: string;
+  value: string;
+}> {
+  const rows: Array<{ key: string; label: string; value: string }> = [];
+  for (const [k, v] of Object.entries(metrics)) {
+    if (v === undefined) continue;
+    const { label, unit } = formatMetricKey(k);
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      const nested = Object.entries(v as Record<string, unknown>);
+      if (nested.length > 0 && nested.length <= 6) {
+        for (const [nk, nv] of nested) {
+          const sub = formatMetricKey(nk);
+          rows.push({
+            key: `${k}.${nk}`,
+            label: `${label} · ${sub.label}`,
+            value: formatMetricValue(nv, sub.unit),
+          });
+        }
+        continue;
+      }
+    }
+    rows.push({
+      key: k,
+      label,
+      value: formatMetricValue(v, unit),
+    });
+  }
+  return rows;
+}
+
+function getSuiteMeta(suiteVal: unknown): {
+  passed: boolean | null;
+  summary: string | null;
+  metrics: Record<string, unknown>;
+} {
+  if (!suiteVal || typeof suiteVal !== "object" || Array.isArray(suiteVal)) {
+    return {
+      passed: null,
+      summary: suiteVal == null ? null : String(suiteVal),
+      metrics: {},
+    };
+  }
+  const obj = suiteVal as Record<string, unknown>;
+  const passed = typeof obj.passed === "boolean" ? obj.passed : null;
+  const summary =
+    typeof obj.summary === "string" && obj.summary.trim().length > 0
+      ? prettifySolverText(obj.summary)
+      : null;
+
+  const rest: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (k === "passed" || k === "summary" || k === "name") continue;
+    rest[k] = v;
+  }
+  return { passed, summary, metrics: rest };
+}
+
+export const SilBenchPanel: React.FC<Props> = ({
+  sim,
+  yamlText,
+  onOpenRunLocal,
+}) => {
+  const [isLocalEngine, setIsLocalEngine] = useState<boolean>(
+    () => !IS_STATIC_PAGES || getEngineMode() === "local"
+  );
+  const [frameProfile, setFrameProfile] = useState<string>("");
+  const [kalicoRepo, setKalicoRepo] = useState<string>("");
+  const [advanced, setAdvanced] = useState<boolean>(false);
+  const [monteCarloTrials, setMonteCarloTrials] = useState<number>(25);
+  const [printerCfgText, setPrinterCfgText] = useState<string>("");
+  const [gcodeText, setGcodeText] = useState<string>("");
+
+  const [loading, setLoading] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<SilBenchResponse | null>(null);
+  const [copiedCmd, setCopiedCmd] = useState<boolean>(false);
+
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (!IS_STATIC_PAGES) return;
+    return subscribePagesEngineStatus((status) => {
+      setIsLocalEngine(status.mode === "local");
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  const isStaticWasm = IS_STATIC_PAGES && !isLocalEngine;
+  const hasCustomOverrides =
+    printerCfgText.trim().length > 0 || gcodeText.trim().length > 0;
+
+  const scenarioStats = useMemo(() => {
+    if (!result) return null;
+    const total = result.scenarios.length;
+    const passed = result.scenarios.filter((s) => s.passed).length;
+    return { passed, total };
+  }, [result]);
+
+  const plantEntries = useMemo(() => {
+    if (!result?.plant) return [];
+    return Object.entries(result.plant).map(([key, value]) => {
+      const { label, unit } = formatMetricKey(key);
+      return {
+        key,
+        label,
+        unit,
+        formatted: formatNumber(value),
+      };
+    });
+  }, [result]);
+
+  const advancedEntries = useMemo(() => {
+    if (!result?.advanced) return [];
+    return Object.entries(result.advanced).map(([key, val]) => ({
+      key,
+      title: humanizeId(key),
+      ...getSuiteMeta(val),
+    }));
+  }, [result]);
+
+  const handleCopyCli = async () => {
+    try {
+      await navigator.clipboard.writeText(LOCAL_SIL_CLI_CMD);
+      setCopiedCmd(true);
+      window.setTimeout(() => setCopiedCmd(false), 1800);
+    } catch {
+      setError("Clipboard unavailable — select and copy the CLI command manually.");
+    }
+  };
+
+  const handleRun = async () => {
+    if (isStaticWasm || loading) return;
+
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    setLoading(true);
+    setError(null);
+
+    const activeSpecYaml = (yamlText && yamlText.trim()) || sim.yaml_text || undefined;
+    const payload: SilBenchRequest = {
+      spec_yaml: activeSpecYaml,
+      advanced,
+    };
+
+    if (frameProfile) {
+      payload.frame_profile = frameProfile;
+    }
+    if (kalicoRepo.trim()) {
+      payload.kalico_repo = kalicoRepo.trim();
+    }
+    if (printerCfgText.trim()) {
+      payload.printer_cfg_text = printerCfgText;
+    }
+    if (gcodeText.trim()) {
+      payload.gcode_text = gcodeText;
+    }
+    if (advanced && Number.isFinite(monteCarloTrials) && monteCarloTrials > 0) {
+      payload.monte_carlo_trials = Math.round(monteCarloTrials);
+    }
+
+    try {
+      const data = await runSilBench(payload, controller.signal);
+      setResult(data);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setError("SIL Virtual Bench run cancelled.");
+      } else {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCancel = () => {
+    abortRef.current?.abort();
+  };
+
+  const activeSpecProfileLabel = useMemo(() => {
+    const id = sim.spec?.frame?.profile;
+    if (!id) return "Current printer spec";
+    return `Current spec (${humanizeId(id)})`;
+  }, [sim.spec?.frame?.profile]);
+
+  return (
+    <div className="sil-bench-panel">
+      <div className="section-card">
+        <div className="section-title">
+          <span>SIL Virtual Bench</span>
+          {result ? (
+            <span className={`badge-pill ${result.passed ? "ok" : "bad"}`}>
+              {result.passed ? "PASS" : "FAIL"}
+            </span>
+          ) : (
+            <span className="badge-pill">
+              {advanced ? "11 + 5 suites" : "11 scenarios"}
+            </span>
+          )}
+        </div>
+
+        <p className="sil-subtitle">
+          Run real Kalico firmware in a closed-loop Software/Firmware-in-the-Loop (SIL/FIL)
+          virtual bench against the PrintSim multiphysics plant for{" "}
+          <strong>{sim.spec.name}</strong>.
+        </p>
+
+        {isStaticWasm && (
+          <div className="diag-item warn sil-static-banner" role="status">
+            <div className="sil-banner-head">
+              <strong className="diag-sev">Local Backend Required</strong>
+            </div>
+            <p className="sil-banner-text">
+              Browser WASM mode cannot spawn the local Kalico host process. Start the local{" "}
+              <code>printsim serve</code> backend with a local Kalico checkout, then connect
+              this tab or run headless via the CLI:
+            </p>
+            <pre className="sil-cli-cmd">{LOCAL_SIL_CLI_CMD}</pre>
+            <div className="sil-banner-actions">
+              <button
+                type="button"
+                className="btn"
+                onClick={handleCopyCli}
+                title="Copy local server and SIL CLI commands"
+              >
+                {copiedCmd ? "Copied" : "Copy CLI Command"}
+              </button>
+              {onOpenRunLocal && (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={onOpenRunLocal}
+                  title="Open local engine connection settings"
+                >
+                  Connect Local Engine…
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className="field-row">
+          <label
+            htmlFor="sil-frame-profile"
+            title="Optionally override the frame extrusion profile for this SIL bench run"
+          >
+            Frame Profile
+          </label>
+          <select
+            id="sil-frame-profile"
+            value={frameProfile}
+            onChange={(e) => setFrameProfile(e.target.value)}
+            disabled={loading}
+          >
+            {FRAME_PROFILE_OPTIONS.map((opt) => (
+              <option key={opt.value || "default"} value={opt.value}>
+                {opt.value === "" ? activeSpecProfileLabel : opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="field-row">
+          <label
+            htmlFor="sil-kalico-repo"
+            title="Optional absolute path to a local Kalico git checkout; leave blank to auto-detect"
+          >
+            Kalico Checkout Path
+          </label>
+          <input
+            id="sil-kalico-repo"
+            type="text"
+            value={kalicoRepo}
+            onChange={(e) => setKalicoRepo(e.target.value)}
+            placeholder="Auto-detect (../kalico or KALICO_REPO)"
+            disabled={loading}
+          />
+        </div>
+
+        <label
+          className="checkbox-row"
+          title="Also run the 5 advanced multiphysics suites (Monte Carlo tolerance, thermal-structural drift, corner dynamics, pressure advance, belt slack)"
+        >
+          <input
+            id="sil-advanced"
+            type="checkbox"
+            checked={advanced}
+            onChange={(e) => setAdvanced(e.target.checked)}
+            disabled={loading}
+          />
+          <span>Run 5 advanced multiphysics suites</span>
+        </label>
+
+        {advanced && (
+          <div className="field-row">
+            <label
+              htmlFor="sil-mc-trials"
+              title="Number of Monte Carlo tolerance trials for the advanced multiphysics suite"
+            >
+              Monte Carlo Trials
+            </label>
+            <input
+              id="sil-mc-trials"
+              type="number"
+              min={5}
+              max={500}
+              step={5}
+              value={monteCarloTrials}
+              onChange={(e) => setMonteCarloTrials(Number(e.target.value) || 25)}
+              disabled={loading}
+            />
+          </div>
+        )}
+
+        <details className="sub-accordion">
+          <summary>
+            <span>Config &amp; G-code Overrides</span>
+            <span className={`sub-accordion-tag ${hasCustomOverrides ? "info" : ""}`}>
+              {hasCustomOverrides ? "Custom" : "Optional"}
+            </span>
+          </summary>
+          <div className="sub-accordion-body">
+            <div className="field-row">
+              <label
+                htmlFor="sil-printer-cfg"
+                title="Optional Klipper/Kalico printer.cfg text to override the generated virtual bench config"
+              >
+                printer.cfg Override
+              </label>
+              <textarea
+                id="sil-printer-cfg"
+                className="sil-code-textarea"
+                rows={5}
+                value={printerCfgText}
+                onChange={(e) => setPrinterCfgText(e.target.value)}
+                placeholder="[printer]&#10;max_velocity: 500&#10;max_accel: 12000"
+                disabled={loading}
+              />
+            </div>
+
+            <div className="field-row">
+              <label
+                htmlFor="sil-gcode-text"
+                title="Optional custom G-code program to execute on virtual Kalico"
+              >
+                G-code Override
+              </label>
+              <textarea
+                id="sil-gcode-text"
+                className="sil-code-textarea"
+                rows={5}
+                value={gcodeText}
+                onChange={(e) => setGcodeText(e.target.value)}
+                placeholder="G28&#10;G1 X150 Y150 F18000"
+                disabled={loading}
+              />
+            </div>
+
+            {hasCustomOverrides && (
+              <button
+                type="button"
+                className="btn sil-clear-overrides-btn"
+                onClick={() => {
+                  setPrinterCfgText("");
+                  setGcodeText("");
+                }}
+                disabled={loading}
+              >
+                Clear Overrides
+              </button>
+            )}
+          </div>
+        </details>
+
+        <div className="sil-action-row">
+          <button
+            type="button"
+            className="btn primary sil-run-btn"
+            onClick={handleRun}
+            disabled={isStaticWasm || loading}
+            title={
+              isStaticWasm
+                ? "Requires local printsim serve backend with a local Kalico checkout"
+                : "Execute Kalico SIL/FIL virtual bench via POST /api/sil/run"
+            }
+          >
+            {loading ? "Running SIL Bench…" : "Run SIL Bench"}
+          </button>
+
+          {loading && (
+            <button
+              type="button"
+              className="btn"
+              onClick={handleCancel}
+              title="Abort the running SIL bench request"
+            >
+              Cancel
+            </button>
+          )}
+
+          {!loading && result && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                setResult(null);
+                setError(null);
+              }}
+              title="Clear SIL bench results"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      </div>
+
+      {error && (
+        <div className="diag-item bad" role="alert">
+          <strong className="diag-sev">Error:</strong> {error}
+        </div>
+      )}
+
+      {result && (
+        <>
+          <div className="section-card">
+            <div className="section-title">
+              <span>Bench Summary</span>
+              <span className={`badge-pill ${result.passed ? "ok" : "bad"}`}>
+                {scenarioStats
+                  ? `${scenarioStats.passed}/${scenarioStats.total} Passed`
+                  : result.passed
+                    ? "PASS"
+                    : "FAIL"}
+              </span>
+            </div>
+
+            <div className="sil-meta-rows">
+              <div className="sil-meta-row">
+                <span className="sil-meta-label">Printer</span>
+                <span className="sil-meta-val" title={result.printer_name}>
+                  {result.printer_name}
+                </span>
+              </div>
+              <div className="sil-meta-row">
+                <span className="sil-meta-label">Kalico Repo</span>
+                <span className="sil-meta-val sil-mono" title={result.kalico_repo}>
+                  {result.kalico_repo}
+                </span>
+              </div>
+            </div>
+
+            {plantEntries.length > 0 && (
+              <div className="sub-block">
+                <div className="sub-block-title">Multiphysics Plant Parameters</div>
+                <div className="kpi-grid">
+                  {plantEntries.map((item) => (
+                    <div key={item.key} className="kpi-box">
+                      <span className="kpi-label" title={item.key}>
+                        {item.label}
+                        {item.unit && (
+                          <span className="heading-unit"> ({item.unit})</span>
+                        )}
+                      </span>
+                      <span className="kpi-value">{item.formatted}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="section-card">
+            <div className="section-title">
+              <span>Core SIL Scenarios</span>
+              {scenarioStats && (
+                <span
+                  className={`badge-pill ${
+                    scenarioStats.passed === scenarioStats.total ? "ok" : "bad"
+                  }`}
+                >
+                  {scenarioStats.passed}/{scenarioStats.total}
+                </span>
+              )}
+            </div>
+
+            <div className="sil-scenario-list">
+              {result.scenarios.map((scenario: SilScenarioResult, idx: number) => {
+                const metricRows = renderMetricEntries(scenario.metrics ?? {});
+                return (
+                  <details
+                    key={`${scenario.name}-${idx}`}
+                    className="sil-scenario-item"
+                    open={!scenario.passed}
+                  >
+                    <summary className="sil-scenario-summary">
+                      <div className="sil-scenario-head">
+                        <span className="sil-scenario-name">
+                          {humanizeId(scenario.name)}
+                        </span>
+                        <span
+                          className={`badge-pill ${scenario.passed ? "ok" : "bad"}`}
+                        >
+                          {scenario.passed ? "Pass" : "Fail"}
+                        </span>
+                      </div>
+                      {scenario.summary && (
+                        <div className="sil-scenario-desc">
+                          {prettifySolverText(scenario.summary)}
+                        </div>
+                      )}
+                    </summary>
+
+                    {metricRows.length > 0 && (
+                      <div className="sil-metrics-list">
+                        {metricRows.map((row) => (
+                          <div key={row.key} className="sil-metric-row">
+                            <span className="sil-metric-label">{row.label}</span>
+                            <span className="sil-metric-val">{row.value}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </details>
+                );
+              })}
+            </div>
+          </div>
+
+          {advancedEntries.length > 0 && (
+            <div className="section-card">
+              <div className="section-title">
+                <span>Advanced Multiphysics Suites</span>
+                <span className="badge-pill">{advancedEntries.length} suites</span>
+              </div>
+
+              {advancedEntries.map((suite) => {
+                const metricRows = renderMetricEntries(suite.metrics);
+                return (
+                  <details
+                    key={suite.key}
+                    className="sub-accordion"
+                    open={suite.passed === false}
+                  >
+                    <summary>
+                      <span>{suite.title}</span>
+                      {suite.passed !== null ? (
+                        <span
+                          className={`sub-accordion-tag ${
+                            suite.passed ? "ok" : "bad"
+                          }`}
+                        >
+                          {suite.passed ? "Pass" : "Fail"}
+                        </span>
+                      ) : (
+                        <span className="sub-accordion-tag">
+                          {metricRows.length} metrics
+                        </span>
+                      )}
+                    </summary>
+                    <div className="sub-accordion-body">
+                      {suite.summary && (
+                        <p className="sil-suite-summary">{suite.summary}</p>
+                      )}
+                      {metricRows.length > 0 && (
+                        <div className="sil-metrics-list">
+                          {metricRows.map((row) => (
+                            <div key={row.key} className="sil-metric-row">
+                              <span className="sil-metric-label">{row.label}</span>
+                              <span className="sil-metric-val">{row.value}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </details>
+                );
+              })}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+};

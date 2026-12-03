@@ -21,6 +21,14 @@ from .dual_board import (
     simulate_dual_board_streaming,
     sweep_usb_jitter_matrix,
 )
+from .foci_fil import (
+    FociMcuConfig,
+    FociOuroborosSim,
+    FociTraceFrame,
+    HostTableKnot,
+    ParityComparisonResult,
+    compare_c_vs_foci_parity,
+)
 from .heat_soak import HeatSoakConfig, HeatSoakResult, simulate_heat_soak
 from .kalico_bridge import CompiledSyncISR, KalicoBundle, load_kalico_bundle
 from .kalico_chelper import CompiledIntegrateSmoother, is_kalico_chelper_available
@@ -49,6 +57,11 @@ from .nonlinear_belt import (
 )
 from .plant import FaultConfig, PlantParams, SimResult, simulate_2d_coupled_plant
 from .runner import BenchReport, ScenarioResult, run_virtual_bench
+from .tmc_wire_replay import (
+    WireReplaySuiteReport,
+    is_tmc_wire_replay_available,
+    run_tmc_wire_replay_suite,
+)
 
 __all__ = [
     "BenchReport",

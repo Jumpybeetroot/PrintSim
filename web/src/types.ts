@@ -4273,3 +4273,30 @@ export interface AdxlFitResponse {
   changes: AdxlFitChange[];
   summary: string;
 }
+
+export interface SilBenchRequest {
+  spec_yaml?: string;
+  spec_path?: string;
+  kalico_repo?: string;
+  frame_profile?: string;
+  gcode_text?: string;
+  printer_cfg_text?: string;
+  advanced?: boolean;
+  monte_carlo_trials?: number;
+}
+
+export interface SilScenarioResult {
+  name: string;
+  passed: boolean;
+  summary: string;
+  metrics: Record<string, unknown>;
+}
+
+export interface SilBenchResponse {
+  printer_name: string;
+  kalico_repo: string;
+  passed: boolean;
+  plant: Record<string, number>;
+  scenarios: SilScenarioResult[];
+  advanced?: Record<string, unknown>;
+}

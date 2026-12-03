@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any, Literal
 
@@ -854,6 +855,59 @@ TOOLS_SCHEMA = [
             "required": [],
         },
     },
+    {
+        "name": "run_kalico_sil",
+        "description": (
+            "Run PrintSim's Kalico Software/Firmware-in-the-Loop (SIL/FIL) virtual bench "
+            "coupling a PrinterSpec multiphysics plant to a local Kalico repository's real "
+            "Python host extras and compiled C-ISR. Optionally runs all 5 advanced multiphysics "
+            "suites (digital_twin, nonlinear_belt, dual_board, monte_carlo, heat_soak)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "spec_yaml": {
+                    "type": "string",
+                    "description": "Optional inline PrintSim PrinterSpec YAML (overrides spec_path when provided).",
+                },
+                "spec_path": {
+                    "type": "string",
+                    "default": "docs/dual_ouroboros_reference_spec.yaml",
+                    "description": "Path to a PrintSim printer YAML spec (relative to repo root or absolute).",
+                },
+                "kalico_repo": {
+                    "type": "string",
+                    "default": "/Users/jumpybeetroot/Projects/kalico",
+                    "description": "Path to a local Kalico repository checkout.",
+                },
+                "frame_profile": {
+                    "type": "string",
+                    "description": "Optional frame.profile override (e.g. 'extrusion_3030').",
+                },
+                "gcode_text": {
+                    "type": "string",
+                    "description": "Optional inline G-code to replay through the 2D SIL/FIL path simulator.",
+                },
+                "printer_cfg_text": {
+                    "type": "string",
+                    "description": "Optional inline Kalico printer.cfg to boot inside klippy.py batch replay.",
+                },
+                "advanced": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "If true, also run digital_twin, nonlinear_belt, dual_board, monte_carlo, and heat_soak.",
+                },
+                "monte_carlo_trials": {
+                    "type": "integer",
+                    "default": 30,
+                    "minimum": 1,
+                    "maximum": 500,
+                    "description": "Number of Monte Carlo tolerance trials when advanced=true.",
+                },
+            },
+            "required": [],
+        },
+    },
 ]
 
 
@@ -1543,6 +1597,116 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 "max_accel_mm_s2": validated_spec.kinematics.max_accel_mm_s2,
             }
         return response
+
+    if name == "run_kalico_sil":
+        spec_yaml = args.get("spec_yaml")
+        spec_path_raw = str(
+            args.get("spec_path") or "docs/dual_ouroboros_reference_spec.yaml"
+        )
+        kalico_repo_raw = str(
+            args.get("kalico_repo") or "/Users/jumpybeetroot/Projects/kalico"
+        )
+        frame_profile = args.get("frame_profile")
+        gcode_text = args.get("gcode_text")
+        printer_cfg_text = args.get("printer_cfg_text")
+        advanced = bool(args.get("advanced", False))
+        monte_carlo_trials = max(1, min(500, int(args.get("monte_carlo_trials", 30))))
+
+        try:
+            kalico_resolved = Path(kalico_repo_raw).expanduser().resolve()
+            extras_dir = kalico_resolved / "klippy" / "extras"
+            has_extras = extras_dir.is_dir()
+        except OSError as exc:
+            raise ValueError(
+                f"Kalico repository is unreadable at '{kalico_repo_raw}': {exc}"
+            ) from exc
+        if not has_extras:
+            raise FileNotFoundError(
+                f"Kalico repository is missing or unreadable at '{kalico_repo_raw}' "
+                f"(expected readable klippy/extras directory at '{extras_dir}')."
+            )
+
+        with tempfile.TemporaryDirectory(prefix="printsim_sil_mcp_") as tmpdir:
+            tmp_path = Path(tmpdir)
+
+            if spec_yaml is not None and str(spec_yaml).strip():
+                parsed_spec = yaml.safe_load(str(spec_yaml))
+                PrinterSpec.model_validate(parsed_spec)
+                resolved_spec_path = tmp_path / "spec.yaml"
+                resolved_spec_path.write_text(str(spec_yaml), encoding="utf-8")
+            else:
+                candidate = Path(spec_path_raw).expanduser()
+                if not candidate.is_absolute() and not candidate.is_file():
+                    candidate = PROJECT_ROOT / candidate
+                if not candidate.is_file():
+                    raise FileNotFoundError(
+                        f"Printer spec file not found: '{spec_path_raw}'"
+                    )
+                resolved_spec_path = candidate.resolve()
+
+            gcode_path: Path | None = None
+            if gcode_text is not None and str(gcode_text).strip():
+                gcode_path = tmp_path / "input.gcode"
+                gcode_path.write_text(str(gcode_text), encoding="utf-8")
+
+            printer_cfg_path: Path | None = None
+            if printer_cfg_text is not None and str(printer_cfg_text).strip():
+                printer_cfg_path = tmp_path / "printer.cfg"
+                printer_cfg_path.write_text(str(printer_cfg_text), encoding="utf-8")
+
+            from printsim.sil import run_virtual_bench
+
+            report = run_virtual_bench(
+                spec_path=resolved_spec_path,
+                kalico_repo=kalico_resolved,
+                gcode_path=gcode_path,
+                frame_profile_override=str(frame_profile) if frame_profile else None,
+                printer_cfg_path=printer_cfg_path,
+            )
+            payload: dict[str, Any] = report.to_dict()
+
+            if advanced:
+                from printsim.sil import (
+                    DualBoardConfig,
+                    PlantParams,
+                    load_kalico_bundle,
+                    run_monte_carlo_envelope,
+                    simulate_digital_twin,
+                    simulate_heat_soak,
+                    sweep_slack_envelope,
+                    sweep_usb_jitter_matrix,
+                )
+                from printsim.sil.gcode_2d import simulate_gcode_2d
+
+                spec = PrinterSpec.from_yaml(resolved_spec_path)
+                if frame_profile:
+                    spec.frame.profile = str(frame_profile)
+                params = PlantParams.from_printer_spec(spec)
+                bundle = load_kalico_bundle(kalico_resolved)
+                gcode_arg = (
+                    str(gcode_text)
+                    if gcode_text is not None and str(gcode_text).strip()
+                    else None
+                )
+                sim_2d = simulate_gcode_2d(bundle, params, gcode_text=gcode_arg)
+                dt_res = simulate_digital_twin(sim_2d, params)
+                belt_env = sweep_slack_envelope(params, temps_c=(25.0, 60.0))
+                usb_mat = sweep_usb_jitter_matrix(
+                    DualBoardConfig(kalico_repo=kalico_resolved)
+                )
+                mc = run_monte_carlo_envelope(
+                    params, bundle=bundle, n_trials=monte_carlo_trials
+                )
+                soak = simulate_heat_soak(spec)
+                payload["advanced"] = {
+                    "digital_twin": dt_res.summary_metrics(),
+                    "nonlinear_belt": belt_env.to_dict(),
+                    "dual_board": usb_mat.to_dict(),
+                    "monte_carlo": mc.to_dict(),
+                    "heat_soak": soak.summary_dict(),
+                }
+
+            return payload
 
     raise ValueError(f"Unknown MCP tool: {name}")
 

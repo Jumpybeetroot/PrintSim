@@ -1,0 +1,69 @@
+name: SIL / FIL Virtual Bench
+
+on:
+  workflow_dispatch:
+    inputs:
+      kalico_ref:
+        description: >-
+          Optional Kalico git ref (branch, tag, or commit SHA) to check out as a
+          sibling repo for full SIL/FIL C-ISR + host replay. Leave empty to run
+          standalone CI-safe SIL tests.
+        required: false
+        default: ""
+        type: string
+      kalico_repo:
+        description: "Kalico GitHub repository (owner/repo) when kalico_ref is set."
+        required: false
+        default: "KalicoCrew/kalico"
+        type: string
+
+concurrency:
+  group: sil-bench-${{ github.ref }}-${{ inputs.kalico_ref || 'standalone' }}
+  cancel-in-progress: true
+
+jobs:
+  sil-bench:
+    name: >-
+      SIL Bench (${{ inputs.kalico_ref != '' && format('Kalico {0}', inputs.kalico_ref) || 'standalone CI-safe' }})
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PrintSim
+        uses: actions/checkout@v4
+        with:
+          path: printsim
+
+      - name: Checkout Kalico (optional cross-repo SIL/FIL target)
+        if: ${{ inputs.kalico_ref != '' }}
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.kalico_repo }}
+          ref: ${{ inputs.kalico_ref }}
+          path: kalico
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+          working-directory: printsim
+
+      - name: Install Python dependencies
+        working-directory: printsim
+        run: uv sync --extra dev
+
+      - name: Verify C compiler availability
+        run: gcc --version
+
+      - name: Run PrintSim SIL test suite
+        working-directory: printsim
+        env:
+          OPENBLAS_NUM_THREADS: "1"
+          OMP_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: |
+          if [ -d ../kalico/klippy/extras ]; then
+            echo "Running full cross-repo SIL/FIL suite against ../kalico (${{ inputs.kalico_ref }})"
+          else
+            echo "Running standalone CI-safe SIL suite (no sibling Kalico checkout)"
+          fi
+          uv run pytest tests/test_sil*.py -q --tb=short

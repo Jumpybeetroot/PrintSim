@@ -3673,6 +3673,8 @@ export default function App() {
           onCancelBeltSim={cancelBeltSim}
           beltPlayback={beltPlayback}
           beltTabFocusNonce={beltTabFocusNonce}
+          specYaml={yamlText}
+          onOpenRunLocal={() => setRunLocalModalOpen(true)}
         />
       </main>
 

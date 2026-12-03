@@ -354,3 +354,26 @@ Running the full software stack (`KV stretch filter` + `2 kHz linear host_table`
 - **Upper theoretical coupled-FOC ceiling:** **`~60–80k Y`** (if the full KV + impedance-matched FOC + 5-point physics map holds on hardware, before extruder PA lag and part cooling dominate)
 - **Keeping stock `1,000-line` encoders** preserves full acceleration; its only costs are ~4× higher quantization current ripple (`~206 mA` @ `160 Hz` BW — tune velocity BW to `140–180 Hz` to curb audible FOC whine), ~4× more print moves (`~80–150`) needed for online $I_q$ frequency drift averaging (DC AWD differential $I_q$ is unaffected), and a `±5 µm` static pulley step (invisible on FDM extrusion).
 - **Bolt-on belt-counter hardware (smart idlers, linear axis encoders for accel, load-cell tensioners, bolt-on TMDs) is unnecessary** on this build once the frame mode is fixed and the software stack is in place.
+
+---
+
+## 12. Phase 3C Rust `FOCI.rs` (`ouroboros-fw`) FIL Parity Harness
+
+Implemented in [`src/printsim/sil/foci_fil.py`](../src/printsim/sil/foci_fil.py) (verified by [`tests/test_sil_foci_fil.py`](../tests/test_sil_foci_fil.py)) to validate the optional Phase 3C Rust/RTIC `FOCI.rs` (`ouroboros-fw`, STM32H723ZG) MCU backend against Kalico's real host-compiled C-ISR (`src/tmc4671_sync.c` via `CompiledSyncISR`, with a deterministic pure-Python fallback for CI and an optional `cargo`/native FFI hook when a local `foci` repo is present). **All parity figures below are simulated, not hardware-verified.**
+
+### 12.1 Wire Formats Locked in the Harness
+
+- **`host_table` 12-byte PWL Knot (`<HihhH`, little-endian, packed):**
+  `[dt_us: u16, pos_target: i32, vel_ff: i16, iq_ff: i16, flags: u16]` where `flags` packs control bits (`ACTIVE_MOVE`, `HOLD_SENTINEL`, `END_OF_MOVE`, `RESET_EPOCH` in bits `0..3`), a 4-bit rolling sequence counter (`bits 4..7`), and `CRC-8/SMBUS` (`bits 8..15`) over the preceding 11 bytes. Ring buffer budget: `100` knots × `12 B` × `2` motors/board = **`2,400 B` SRAM** (`0.42%` of STM32H723's `564 KB` SRAM).
+- **`foci-trace` 26-byte USB Telemetry Frame (`<HBBQhhiHHH`):**
+  `[magic=0xF0C1: u16, motor_id: u8, version=1: u8, timestamp_us: u64, iq_meas_ma: i16, iq_ff_ma: i16, pos_err_0p1um: i32, v_bus_mv: u16, fault_flags: u16, crc16_ccitt: u16]`. Adapters (`frames_to_iq_logger_samples`, `feed_frames_to_crash_guard`, `feed_frames_to_rls_drift`) feed decoded frames directly into Kalico's Phase 5 `tmc4671_iq_logger`, `tmc4671_crash_guard`, and `tmc4671_rls_drift`.
+
+### 12.2 Simulated C-ISR vs. FOCI Parity (`80,000 mm/s²` Y @ `300 mm/s`, `2 kHz` Sync)
+
+| Parity Check (`compare_c_vs_foci_parity`) | Real C Klipper (`CompiledSyncISR`) | Rust FOCI (`FociOuroborosSim`) | Delta / Verdict |
+| :--- | :---: | :---: | :---: |
+| Nominal 80k Y post-move ringing | `4.61 µm` | `4.67 µm` | `Δ = 0.05 µm`, max `Δpos = 3.46 µm` (`0.73 µm` RMS) — **PASS** |
+| Peak motor current (`Iq`) & bus (`Vq`) | `1.05 A` / `9.44 V` | `1.07 A` / `7.72 V` | `ΔIq = 0.025 A`, `0` CRC errors, `2,400 B` SRAM — **PASS** |
+| Mid-move USB underrun ramp-down | `1,033 mA → 0` in `3.00 ms` (`0` shutdowns) | `1,032 mA → 0` in `3.04 ms` (`0` shutdowns) | `Δt = 0.04 ms`, monotonic, `pos_target` held, `TRACE_FAULT_UNDERRUN` set — **PASS** |
+| Katapult rollback (`0x08020000`, STM32H723ZG) | `kalico/tmc4671_sync.c` | `foci-rs/ouroboros-fw` | Zero host config changes, identical `0x65`/`0x67`/`0x68`/`0x6B`/`0x63` map & `foc_ff_source: internal` fallback — **PASS** |
+

@@ -379,6 +379,17 @@ class StudioSnapshotRequest(BaseModel):
     frames_base64: list[str] = Field(..., min_length=1)
 
 
+class SilRunRequest(BaseModel):
+    spec_yaml: str | None = None
+    spec_path: str = "docs/dual_ouroboros_reference_spec.yaml"
+    kalico_repo: str = "/Users/jumpybeetroot/Projects/kalico"
+    frame_profile: str | None = None
+    gcode_text: str | None = None
+    printer_cfg_text: str | None = None
+    advanced: bool = False
+    monte_carlo_trials: int = Field(30, ge=1, le=500)
+
+
 def _resolve_spec(spec: PrinterSpec | None, yaml_text: str | None) -> PrinterSpec:
     if spec is not None:
         return spec
@@ -1499,6 +1510,129 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         finally:
             finish_job()
+
+    @api.post("/api/sil/run")
+    def post_sil_run(req: SilRunRequest) -> dict[str, Any]:
+        """Run PrintSim's Kalico SIL/FIL virtual bench (and optional advanced suites)."""
+        try:
+            kalico_resolved = Path(req.kalico_repo).expanduser().resolve()
+            extras_dir = kalico_resolved / "klippy" / "extras"
+            has_extras = extras_dir.is_dir()
+        except OSError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Kalico repository is unreadable at '{req.kalico_repo}': {exc}",
+            ) from exc
+
+        if not has_extras:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Kalico repository is missing or unreadable at '{req.kalico_repo}' "
+                    f"(expected readable klippy/extras directory at '{extras_dir}')."
+                ),
+            )
+
+        with tempfile.TemporaryDirectory(prefix="printsim_sil_") as tmpdir:
+            tmp_path = Path(tmpdir)
+
+            if req.spec_yaml is not None and req.spec_yaml.strip():
+                try:
+                    parsed_spec = yaml.safe_load(req.spec_yaml)
+                    PrinterSpec.model_validate(parsed_spec)
+                except Exception as exc:
+                    raise HTTPException(
+                        status_code=422, detail=f"Invalid spec_yaml: {exc}"
+                    ) from exc
+                resolved_spec_path = tmp_path / "spec.yaml"
+                resolved_spec_path.write_text(req.spec_yaml, encoding="utf-8")
+            else:
+                candidate = Path(req.spec_path).expanduser()
+                if not candidate.is_absolute() and not candidate.is_file():
+                    candidate = PROJECT_ROOT / candidate
+                try:
+                    if not candidate.is_file():
+                        raise HTTPException(
+                            status_code=400,
+                            detail=f"Printer spec file not found: '{req.spec_path}'",
+                        )
+                    resolved_spec_path = candidate.resolve()
+                except OSError as exc:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Printer spec file is unreadable at '{req.spec_path}': {exc}",
+                    ) from exc
+
+            gcode_path: Path | None = None
+            if req.gcode_text is not None and req.gcode_text.strip():
+                gcode_path = tmp_path / "input.gcode"
+                gcode_path.write_text(req.gcode_text, encoding="utf-8")
+
+            printer_cfg_path: Path | None = None
+            if req.printer_cfg_text is not None and req.printer_cfg_text.strip():
+                printer_cfg_path = tmp_path / "printer.cfg"
+                printer_cfg_path.write_text(req.printer_cfg_text, encoding="utf-8")
+
+            try:
+                from printsim.sil import run_virtual_bench
+
+                report = run_virtual_bench(
+                    spec_path=resolved_spec_path,
+                    kalico_repo=kalico_resolved,
+                    gcode_path=gcode_path,
+                    frame_profile_override=req.frame_profile or None,
+                    printer_cfg_path=printer_cfg_path,
+                )
+                payload: dict[str, Any] = report.to_dict()
+
+                if req.advanced:
+                    from printsim.sil import (
+                        DualBoardConfig,
+                        PlantParams,
+                        load_kalico_bundle,
+                        run_monte_carlo_envelope,
+                        simulate_digital_twin,
+                        simulate_heat_soak,
+                        sweep_slack_envelope,
+                        sweep_usb_jitter_matrix,
+                    )
+                    from printsim.sil.gcode_2d import simulate_gcode_2d
+
+                    spec = PrinterSpec.from_yaml(resolved_spec_path)
+                    if req.frame_profile:
+                        spec.frame.profile = req.frame_profile
+                    params = PlantParams.from_printer_spec(spec)
+                    bundle = load_kalico_bundle(kalico_resolved)
+                    gcode_arg = (
+                        req.gcode_text
+                        if req.gcode_text is not None and req.gcode_text.strip()
+                        else None
+                    )
+                    sim_2d = simulate_gcode_2d(bundle, params, gcode_text=gcode_arg)
+                    dt_res = simulate_digital_twin(sim_2d, params)
+                    belt_env = sweep_slack_envelope(params, temps_c=(25.0, 60.0))
+                    usb_mat = sweep_usb_jitter_matrix(
+                        DualBoardConfig(kalico_repo=kalico_resolved)
+                    )
+                    mc = run_monte_carlo_envelope(
+                        params, bundle=bundle, n_trials=int(req.monte_carlo_trials)
+                    )
+                    soak = simulate_heat_soak(spec)
+                    payload["advanced"] = {
+                        "digital_twin": dt_res.summary_metrics(),
+                        "nonlinear_belt": belt_env.to_dict(),
+                        "dual_board": usb_mat.to_dict(),
+                        "monte_carlo": mc.to_dict(),
+                        "heat_soak": soak.summary_dict(),
+                    }
+
+                return payload
+            except HTTPException:
+                raise
+            except (FileNotFoundError, PermissionError, OSError) as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except Exception as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @api.post("/api/studio/snapshot")
     def post_studio_snapshot(req: StudioSnapshotRequest) -> dict:

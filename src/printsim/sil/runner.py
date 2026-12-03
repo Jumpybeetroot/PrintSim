@@ -937,6 +937,67 @@ def _scenario_real_extruder_and_mpc(
     )
 
 
+def _scenario_tmc_wire_protocol_replay(
+    bundle: KalicoBundle,
+) -> ScenarioResult:
+    """Scenario 12: Full host-to-MCU binary wire-protocol replay (`msgproto` -> `tmc4671_sync.c`)."""
+    from .tmc_wire_replay import is_tmc_wire_replay_available, run_tmc_wire_replay_suite
+
+    if not is_tmc_wire_replay_available(bundle.repo_root):
+        return ScenarioResult(
+            name="12. Real tmc4671_sync Host-to-MCU Wire Replay",
+            passed=True,
+            summary="Skipped (requires Kalico msgproto, tmc4671_sync.c, and gcc)",
+            metrics={"skipped": True},
+        )
+
+    rep = run_tmc_wire_replay_suite(bundle.repo_root)
+    rt = rep.roundtrip_80k_nominal
+    rej = rep.rejection_counters
+    ud = rep.underrun_dropout
+    summary = (
+        f"80k wire round-trip={rt.passed} (frames={rt.total_frames}, mismatches={rt.mismatches}), "
+        f"ceiling={rep.roundtrip_80k_ceiling.passed}, "
+        f"rej={rej.passed}, underrun_ramp={ud.ramp_ticks} ticks"
+    )
+    return ScenarioResult(
+        name="12. Real tmc4671_sync Host-to-MCU Wire Replay",
+        passed=rep.passed,
+        summary=summary,
+        metrics={
+            "nominal_passed": rt.passed,
+            "ceiling_passed": rep.roundtrip_80k_ceiling.passed,
+            "rejection_passed": rej.passed,
+            "underrun_passed": ud.passed,
+            "total_frames": rt.total_frames,
+            "mismatches": rt.mismatches,
+            "underrun_ramp_ticks": ud.ramp_ticks,
+        },
+    )
+
+
+def _scenario_foci_fil_parity(
+    bundle: KalicoBundle,
+    params: PlantParams,
+) -> ScenarioResult:
+    """Scenario 13: Rust FOCI.rs (`ouroboros-fw`) vs C Klipper (`tmc4671_sync.c`) FIL parity."""
+    from .foci_fil import compare_c_vs_foci_parity
+
+    res = compare_c_vs_foci_parity(params, kalico_repo=bundle.repo_root)
+    return ScenarioResult(
+        name="13. Rust FOCI.rs vs C-ISR FIL Parity",
+        passed=res.passed,
+        summary=res.summary,
+        metrics={
+            "c_backend_mode": res.c_backend_mode,
+            "foci_backend_mode": res.foci_backend_mode,
+            "ring_diff_um": round(res.nominal.ring_diff_um, 3),
+            "underrun_passed": res.underrun.passed,
+            "katapult_rollback_ok": res.katapult_rollback.passed,
+        },
+    )
+
+
 def run_virtual_bench(
     spec_path: str | pathlib.Path,
     kalico_repo: str | pathlib.Path = "/Users/jumpybeetroot/Projects/kalico",
@@ -946,7 +1007,7 @@ def run_virtual_bench(
     report_html_path: str | pathlib.Path | None = None,
     printer_cfg_path: str | pathlib.Path | None = None,
 ) -> BenchReport:
-    """Run the full 11-scenario Kalico SIL/FIL virtual bench against a PrintSim YAML spec."""
+    """Run the full 13-scenario Kalico SIL/FIL virtual bench against a PrintSim YAML spec."""
     from printsim.schema.printer import PrinterSpec
 
     spec = PrinterSpec.from_yaml(pathlib.Path(spec_path))
@@ -970,6 +1031,8 @@ def run_virtual_bench(
         _scenario_2d_combined_fault_frame_mode(bundle, params, gc_path),
         _scenario_klippy_batch_replay(bundle, params, cfg_path),
         _scenario_real_extruder_and_mpc(bundle),
+        _scenario_tmc_wire_protocol_replay(bundle),
+        _scenario_foci_fil_parity(bundle, params),
     ]
     report = BenchReport(
         printer_name=params.name,

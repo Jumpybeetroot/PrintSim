@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { onTabListKeyDown } from "../utils/a11y";
 import { AdxlCalibrationPanel } from "./AdxlCalibrationPanel";
 import { BeltSimPanel } from "./BeltSimPanel";
+import { SilBenchPanel } from "./SilBenchPanel";
 import { BeltPlaybackStore } from "../viewport/beltPlayback";
 import { AdjointSensitivityContent, CncMetrologyContent } from "./CncMetrologyPanel";
 import { FlexIsolationTarget } from "../viewport/flexIsolation";
@@ -101,6 +102,10 @@ interface Props {
   beltTabFocusNonce?: number;
   /** Unified Studio detail level (Simple / Advanced / Engineer), shared with the 3D viewport. */
   detailLevel?: MotionAmpViewLevel;
+  /** Current YAML text for SIL Virtual Bench runs */
+  specYaml?: string;
+  /** Open the local engine connection modal (used from static WASM banners) */
+  onOpenRunLocal?: () => void;
 }
 
 function formatBackendLabel(backend: string): string {
@@ -2624,8 +2629,10 @@ export const MetricsPanel: React.FC<Props> = ({
   beltPlayback,
   beltTabFocusNonce = 0,
   detailLevel = "simple",
+  specYaml,
+  onOpenRunLocal,
 }) => {
-  const [rightTab, setRightTab] = useState<"overview" | "shaper" | "belts" | "deep" | "bom">("overview");
+  const [rightTab, setRightTab] = useState<"overview" | "shaper" | "belts" | "sil" | "deep" | "bom">("overview");
   const [weightCutG, setWeightCutG] = useState<number>(10);
   const [bomCategoryFilter, setBomCategoryFilter] = useState<string>("all");
   const showBeltsTab = Boolean(beltPlayback && onRunBeltSim && sim?.spec.architecture === "corexy");
@@ -3191,6 +3198,17 @@ export const MetricsPanel: React.FC<Props> = ({
             Belts
           </button>
         )}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={rightTab === "sil"}
+          tabIndex={rightTab === "sil" ? 0 : -1}
+          className={`tab-btn ${rightTab === "sil" ? "active" : ""}`}
+          onClick={() => setRightTab("sil")}
+          title="Kalico SIL/FIL Virtual Bench — 11 closed-loop firmware scenarios + optional 5 advanced multiphysics suites"
+        >
+          SIL
+        </button>
         {detailLevel === "engineer" && (
           <button
             type="button"
@@ -4001,6 +4019,14 @@ export const MetricsPanel: React.FC<Props> = ({
             playback={beltPlayback}
             viewMode={viewMode}
             onViewModeChange={onViewModeChange}
+          />
+        )}
+
+        {rightTab === "sil" && (
+          <SilBenchPanel
+            sim={sim}
+            yamlText={specYaml}
+            onOpenRunLocal={onOpenRunLocal}
           />
         )}
 

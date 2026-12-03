@@ -77,7 +77,7 @@ Add to `~/.gemini/settings.json`:
 
 ---
 
-## 2. MCP Tool Reference (18 of 25 Tools Documented)
+## 2. MCP Tool Reference (19 of 26 Tools Documented)
 
 | # | Tool Name | Key Inputs | When to Use |
 | :--- | :--- | :--- | :--- |
@@ -99,6 +99,7 @@ Add to `~/.gemini/settings.json`:
 | 16 | `calibrate_adxl_csv` | `yaml_spec`, `axis_x_csv?`, `axis_y_csv?`, `max_freq_hz?`, `fit_parameters?` | Compare measured resonances CSVs (or raw ADXL logs) with the simulated graphs: peak, damping ratio, overlay correlation, both shaper picks, `zv_readiness`, and root-cause diagnostics. With `fit_parameters=true` it also fits belt tension and the rail/corner knobs and returns `fitted_spec`. The measured side is read the way SHAPER_CALIBRATE reads it (see below). |
 | 17 | `check_kalico_fine_detail` | `yaml_text`, `speed_mm_s?` | Run Kalico's fine-detail path check (reimplemented `sim_awd_corexy.py --paths`) on a printer for the usable-acceleration figures of belt-stretch compensation instead of the interpolated tables: per axis stock, corner, whole-chain, fine-detail and expected usable acceleration (with what sets it), at PrintSim's own bed spread and Kalico's ±12.3%, with and without the map, and the second mode's share at the nozzle by bed position. About half a minute. Simulated, not hardware-verified. |
 | 18 | `belt_sim` | `yaml_text`, `scenario?` (`corner` \| `line` \| `shaker` \| `gcode`), `axis?`, `gcode_text?`, `speed_mm_s?`, `accel_mm_s2?`, `shaper?`, `shaper_freq_hz?`, `include_series?` | CoreXY only. Time-domain belt drive simulation along the exact belt path: tension of every span over the move (min / max / mean, slack %), each free span's flapping (peak, ringing frequency, frequency at rest), and nozzle error during and after the move, for the full belt and for today's lumped one-spring-per-branch belt, plus the loop-length change across the bed. Rigid frame. Same as `printsim belt-sim` and `POST /api/belt-sim`. |
+| 19 | `run_kalico_sil` | `spec_yaml?` or `spec_path?`, `kalico_repo?`, `frame_profile?`, `gcode_text?`, `printer_cfg_text?`, `advanced?`, `monte_carlo_trials?` | Run PrintSim's Kalico Software/Firmware-in-the-Loop (SIL/FIL) virtual bench coupling a printer's 25 kHz multiphysics plant to a local Kalico checkout's real Python host extras and compiled `src/tmc4671_sync.c` C-ISR. Returns `printer_name`, `kalico_repo`, `passed`, `plant`, `scenarios`, and (when `advanced=true`) all 5 advanced multiphysics suites (`digital_twin`, `nonlinear_belt`, `dual_board`, `monte_carlo`, `heat_soak`). Same contract as `POST /api/sil/run` and `printsim sil`. |
 
 ---
 
@@ -140,6 +141,7 @@ Key endpoints for programmatic agents:
 | `POST /api/fea/topology-optimize` | 3D SIMP topology optimization (`POST /api/fea/topology-optimize/stl` for binary STL) |
 | `POST /api/calibration/adxl` | Measured-vs-simulated ADXL report (`yaml_text` or `spec`, `axis_x_csv`, `axis_y_csv`, `max_freq_hz`); `POST /api/calibration/adxl/fit` adds the inverse fit |
 | `POST /api/shaper/readiness` | Firmware shaper pick and ZV readiness for one measured axis (`csv_text`, `axis`, `shaper_firmware`, `shaper_ei_defs`, `scv_mm_s`, optional `max_smoothing_mm`) |
+| `POST /api/sil/run` | Kalico SIL/FIL virtual bench (`spec_yaml` or `spec_path`, `kalico_repo`, optional `frame_profile`, `gcode_text`, `printer_cfg_text`, `advanced`, `monte_carlo_trials`). Returns `printer_name`, `kalico_repo`, `passed`, `plant`, `scenarios`, and optional `advanced` (`digital_twin`, `nonlinear_belt`, `dual_board`, `monte_carlo`, `heat_soak`); returns HTTP 400 when `kalico_repo` is missing or unreadable |
 | `POST /api/export/step` | Full printer assembly ISO-10303-21 STEP export |
 | `POST /api/export/stl` | Full printer assembly STL mesh export |
 

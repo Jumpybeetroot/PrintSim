@@ -1050,6 +1050,15 @@ export function installPagesApiBridge(): void {
         400
       );
     }
+    if (method === "POST" && cleanPath === "/api/sil/run") {
+      return jsonResponse(
+        {
+          detail:
+            "Kalico SIL/FIL Virtual Bench requires a local PrintSim backend (`uv run printsim serve`) and a local Kalico checkout.",
+        },
+        501
+      );
+    }
     if (method === "POST" && cleanPath === "/api/fea/solid-part" && bodyText) {
       try {
         const parsed = JSON.parse(bodyText);
