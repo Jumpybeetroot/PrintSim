@@ -36,6 +36,7 @@ LEGACY_BRACING_ALIASES: dict[str, str] = {
 TopBraceType = Literal[
     "none",
     "cnc_halo_ring",
+    "bent_al_top_rim",
     "rear_v_and_front_corners",
     "corner_45_bars",
 ]
@@ -43,6 +44,7 @@ FrontBraceType = Literal[
     "none",
     "cnc_portal_frame",
     "header_and_skirt",
+    "bent_al_standoff_portal",
     "corner_45_bars",
 ]
 PanelMountingType = Literal["none", "clip_enclosure", "bolted_structural"]
@@ -263,6 +265,7 @@ ExtruderPresetType = Literal[
     "vz_hextrudort_cnc",
     "lgx_lite_v2",
     "cw2_integrated",
+    "monolith_worm_integrated",
     "bowden_remote",
 ]
 UmbilicalType = Literal[
@@ -1149,15 +1152,15 @@ HOTEND_CATALOG: dict[str, dict] = {
     "monolith_50mm_hf": {
         "id": "monolith_50mm_hf",
         "preset_id": "monolith_50mm_hf",
-        "name": "Monolith 50mm+V6 HF Hotend (80W PT1000)",
-        "short_name": "Monolith 50mm HF",
+        "name": "Monolith HF3 45mm+V6 HF Hotend (Al Block, 100W PT1000)",
+        "short_name": "Monolith HF3 45mm",
         "mount_style": "rigid_4bolt_m3",
         "structural_stiffness_n_per_mm": 920.0,
         "mass_g": 52.0,
         "overall_length_mm": 68.0,
-        "melt_zone_length_mm": 50.0,
-        "heater_power_w": 80.0,
-        "block_material": "copper_c110",
+        "melt_zone_length_mm": 45.0,
+        "heater_power_w": 100.0,
+        "block_material": "aluminum_6061_t6",
         "block_mass_g": 22.0,
         "nozzle_material": "copper_c110",
         "heatbreak_material": "titanium_grade5",
@@ -1167,7 +1170,12 @@ HOTEND_CATALOG: dict[str, dict] = {
         "heatsink_thermal_resistance_k_w": 2.4,
         "max_temp_c": 350.0,
         "cost_usd": 145.0,
-        "notes": "Monolith Toolhead 50 mm + V6 cloverleaf HF meltzone with vertical-preload threadless heatbreak & PT1000; bench-tested to 83 mm³/s LDO ABS @ 300 °C / 85 °C chamber (80 W heater, ~90% PWM).",
+        "notes": (
+            "Monolith HF3 high-flow hotend (BOM V0.20 + Sep/Nov 2026 updates): 45 mm heated melt zone inside a "
+            "9 mm OD aluminum block (earlier BOM V0.20 used SLM steel), smooth 6 mm OD Creality K1-style titanium "
+            "heatbreak, 47 mm Supervolcano heater cartridge (80 W tested / 100 W+ recommended), 3 mm OD PT1000, "
+            "BN paste, custom RTV silicone sock, and V6 nozzle; measured 78–83 mm³/s @ 300 °C, ~0.1 mm / 100 °C Z expansion."
+        ),
     },
     "trianglelab_dragon_ace_volcano": {
         "id": "trianglelab_dragon_ace_volcano",
@@ -1674,8 +1682,8 @@ PROBE_MOUNT_CATALOG: dict[str, dict[str, Any]] = {
     "monolith_toolhead_cpap": {
         "toolhead_preset_id": "monolith_toolhead_cpap",
         "mount_asset_id": None,
-        "name": "Integrated SLM Monolith Eddy Probe Boss",
-        "y_offset_from_nozzle_mm": 21.0,
+        "name": "Integrated SLM Monolith Eddy Probe Boss (Beacon RevH Normal)",
+        "y_offset_from_nozzle_mm": 17.0,
         "nozzle_recess_z_mm": 2.8,
         "mount_mass_g": 0.0,
         "mount_stiffness_n_per_mm": 420.0,
@@ -3585,6 +3593,15 @@ TOP_BRACE_CATALOG: dict[str, dict[str, Any]] = {
         "description": "5.0 mm CNC-routed 5052-H32 aluminum open-center perimeter halo ring bolted to top frame rails with R20 inner fillets (full build-volume overhead access).",
         "cost_usd": 65.0,
     },
+    "bent_al_top_rim": {
+        "id": "bent_al_top_rim",
+        "label": "Bent 2.5mm Al 5052 Flanged Top Rim (Lid Collar)",
+        "short_label": "Bent Al Top Rim",
+        "kind": "bent_al",
+        "thickness_mm": 2.5,
+        "description": "Lightweight 2.5 mm press-brake bent Al 5052-H32 open-center top perimeter rim (35 mm top flange + 25 mm 90° downward outer lip wrapping all 4 top extrusions): ~half the mass of a 5 mm CNC halo, closes T-slot torsion, and doubles as a drop-in lid/top-hat collar.",
+        "cost_usd": 38.0,
+    },
     "rear_v_and_front_corners": {
         "id": "rear_v_and_front_corners",
         "label": "Rear V + Front 45° Corner Bars (25x5mm Al)",
@@ -3632,6 +3649,15 @@ FRONT_BRACE_CATALOG: dict[str, dict[str, Any]] = {
         "thickness_mm": 5.0,
         "description": "Twin 5.0 mm CNC 5052 aluminum plates: upper gantry-clearance header + 90 mm lower front electronics skirt, leaving full-width front door access.",
         "cost_usd": 46.0,
+    },
+    "bent_al_standoff_portal": {
+        "id": "bent_al_standoff_portal",
+        "label": "Bent 3mm Al 5052 10mm-Standoff Mid-Split U-Portal (Unbroken AWD)",
+        "short_label": "Bent Al U-Portal",
+        "kind": "bent_al",
+        "thickness_mm": 3.0,
+        "description": "2-piece press-brake bent 3.0 mm Al 5052-H32 U-halves spliced at mid-column (zero-moment inflection point) with 10 mm deeper side shrouds & front standoffs that clear protruding Monolith AWD motors in one unbroken flat plane — full-depth header + 45° upper/lower haunches + continuous 20 mm inward door-jamb flange.",
+        "cost_usd": 48.0,
     },
     "corner_45_bars": {
         "id": "corner_45_bars",
@@ -3804,11 +3830,11 @@ class FrameSpec(BaseModel):
     )
     top_brace: TopBraceType = Field(
         "none",
-        description="Non-blocking open-center CoreXY top frame bracing: none, cnc_halo_ring (5mm Al 5052 perimeter ring), rear_v_and_front_corners (25x5mm Al bars), or corner_45_bars (4x 25x5mm Al 45-deg corner bars)",
+        description="Non-blocking open-center CoreXY top frame bracing: none, cnc_halo_ring (5mm Al 5052 perimeter ring), bent_al_top_rim (2.5mm lightweight L-bent flanged top rim / lid collar), rear_v_and_front_corners (25x5mm Al bars), or corner_45_bars (4x 25x5mm Al 45-deg corner bars)",
     )
     front_brace: FrontBraceType = Field(
         "none",
-        description="Non-blocking open-door CoreXY front portal bracing: none, cnc_portal_frame (5mm Al 5052 full perimeter door frame), header_and_skirt (5mm Al 5052 upper header + lower skirt), or corner_45_bars (4x 25x5mm Al 45-deg corner bars)",
+        description="Non-blocking open-door CoreXY front portal bracing: none, cnc_portal_frame (5mm Al 5052 full perimeter door frame), header_and_skirt (5mm Al 5052 upper header + lower skirt), bent_al_standoff_portal (3mm 2-pc mid-split 10mm-standoff unbroken AWD U-portal), or corner_45_bars (4x 25x5mm Al 45-deg corner bars)",
     )
     extrusion_filling: ExtrusionFillingType = Field(
         "none",
@@ -5455,6 +5481,25 @@ EXTRUDER_CATALOG: dict[str, dict[str, Any]] = {
         "umbilical_tie_local_mm": [0.0, 18.0, 74.0],
         "notes": "Clockwork 2 extruder integrated into the StealthBurner toolhead body.",
     },
+    "monolith_worm_integrated": {
+        "id": "monolith_worm_integrated",
+        "name": "Monolith 37:2 Double-Start Worm (Integrated)",
+        "short_name": "Monolith 37:2 Worm",
+        "asset_id": None,
+        "printdb_id": "components/extruders/monolith-37-1-worm-extruder",
+        "motor_id": "components/motors/ldo-36sth20-1004ahg",
+        "mass_g": 96.0,
+        "gear_ratio": 18.5,
+        "max_push_force_n": 72.0,
+        "stepper_rear_face_local_mm": [0.0, -14.0, 22.0],
+        "filament_inlet_local_mm": [0.0, -28.0, 44.0],
+        "umbilical_tie_local_mm": [12.0, -16.0, 38.0],
+        "notes": (
+            "Monolith BOM V0.20 integrated 37:2 (18.5:1) double-start worm extruder with Bondtech plastic LGX/HGX "
+            "gearset, U 3×15.8×4 grooved ball-bearing idler, and 2× F3-8M thrust bearings (~96 g w/ 17 mm pancake, "
+            "~111 g w/ 20 mm integrated-worm LDO stepper; runs on 24 V)."
+        ),
+    },
     "bowden_remote": {
         "id": "bowden_remote",
         "name": "Remote Bowden Extruder (No Toolhead Motor)",
@@ -5573,9 +5618,9 @@ TOOLHEAD_EXTRUDER_MOUNT_CATALOG: dict[str, dict[str, Any]] = {
         "bowden_board_mount_from_port0_mm": [0.0, 24.9, 14.0],
     },
     "monolith_toolhead_cpap": {
-        "default_extruder_id": "sherpa_micro",
+        "default_extruder_id": "monolith_worm_integrated",
         "has_integrated_extruder_mesh": False,
-        "mount_pad_from_port0_mm": [0.0, -29.5, 22.0],
+        "mount_pad_from_port0_mm": [0.0, -28.0, 22.0],
     },
     "heavy_uhf_long": {
         "default_extruder_id": "sherpa_mini",
@@ -7489,22 +7534,24 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
     },
     "monolith_toolhead_cpap": {
         "preset_id": "monolith_toolhead_cpap",
-        "name": "Monolith Toolhead (Belt-Coplanar CPAP + 37:1 Worm)",
+        "name": "Monolith Toolhead (Belt-Coplanar CPAP + 37:2 Worm)",
         "total_mass_g": 218.0,
-        "cog_offset_mm": [0.0, -29.5, -1.5],
+        "cog_offset_mm": [0.0, -28.0, -1.5],
         "nozzle_offset_mm": [0.0, -34.0, -52.0],
         "mount_material": "slm_aluminum",
-        "body_construction": "extruder_as_chassis",
+        "body_construction": "cnc_monoblock",
         "internal_stiffness_n_per_mm": 2400.0,
         "z_probe_type": "static_eddy",
         "cpap_blower_id": "ws7040_24v",
         "cpap_hose_id_mm": 15.0,
+        "shared_heatsink_cpap_duct": True,
         "belt_plane_z_offset_mm": -1.5,
         "default_hardware_summary": (
-            "Back-solved from CloakedWayne ~750 g 300 mm build & monolith3d.xyz SLM BOM: SLM AlSi10Mg main body "
-            "w/ CPAP ducts-as-heatsink (~48 g) + exact CAD SLM Al belt clamp (6.6 g / 2.47 cm³) + SLM Ti hotend "
-            "brace (~7 g) + 37:1 worm w/ LDO-36STH17 (96 g; +15 g w/ 20 mm) + LDO MGN12H (48.3 g) + Beacon & "
-            "hardware (~12 g) = 218 g on-rail excl. hotend (270 g dressed w/ 52 g 50 mm HF hotend)."
+            "BOM V0.20 + CloakedWayne ~750 g 300 mm comparison: SLM AlSi10Mg main body w/ CPAP ducts-as-heatsink "
+            "(~45 g) + SLM airflow shield (~3 g) + SLM Ti hotend brace (~7 g) + SLM/milled Al belt clamp (6.6 g / "
+            "2.47 cm³) + 37:2 double-start worm w/ Bondtech plastic LGX/HGX gear & LDO-36STH17 (96 g; ~111 g w/ "
+            "20 mm integrated-worm stepper) + LDO MGN12H Z2 (48.3 g) + rear Beacon RevH Normal & hardware (~12 g) "
+            "= 218 g on-rail excl. hotend (270 g dressed w/ 52 g HF3 45 mm Al-block hotend)."
         ),
     },
     "microwaved_bowden": {
@@ -8225,6 +8272,77 @@ class PrintSettingsSpec(BaseModel):
         return data
 
 
+class SubsystemIsolationSpec(BaseModel):
+    """Diagnostic subsystem idealization switches for isolating shaper limiters.
+
+    When a flag is ``True``, that subsystem's elastic compliance (and any associated
+    accel/resonance limiter) is idealized (made rigid) while preserving real moving
+    masses on all active subsystems. All flags default to ``False`` (full realistic
+    machine).
+    """
+
+    rigid_frame: bool = Field(
+        default=False,
+        description="Idealize frame extrusions, corner joints, panels, bracing, and benchtop feet.",
+    )
+    rigid_gantry: bool = Field(
+        default=False,
+        description="Idealize X-beam, Y-rails, carriages, XY joints, and gantry brackets (preserves moving mass).",
+    )
+    rigid_belts: bool = Field(
+        default=False,
+        description="Idealize belt cord/tooth stretch, A/B tension mismatch, whip/slack, and belt accel cap.",
+    )
+    rigid_motors: bool = Field(
+        default=False,
+        description="Idealize motor electromagnetic stiffness, reflected rotor inertia, and motor torque cap.",
+    )
+    rigid_toolhead: bool = Field(
+        default=False,
+        description="Idealize toolhead mount, hotend clamp, nozzle stem, PCB modes, and umbilical noise (preserves mass).",
+    )
+    rigid_bed: bool = Field(
+        default=False,
+        description="Idealize bed support beams, bed mounts, and Z-drive / Z-guide compliance.",
+    )
+
+    def active_rigid_subsystems(self) -> list[str]:
+        """Return canonical short names for all idealized subsystems."""
+        out: list[str] = []
+        if self.rigid_frame:
+            out.append("frame")
+        if self.rigid_gantry:
+            out.append("gantry")
+        if self.rigid_belts:
+            out.append("belts")
+        if self.rigid_motors:
+            out.append("motors")
+        if self.rigid_toolhead:
+            out.append("toolhead")
+        if self.rigid_bed:
+            out.append("bed")
+        return out
+
+    def is_active(self) -> bool:
+        """Return True when at least one subsystem is idealized."""
+        return bool(self.active_rigid_subsystems())
+
+    def to_compact_dict(self) -> dict[str, bool]:
+        """Serialize only flags that are explicitly True."""
+        return {
+            k: True
+            for k in (
+                "rigid_frame",
+                "rigid_gantry",
+                "rigid_belts",
+                "rigid_motors",
+                "rigid_toolhead",
+                "rigid_bed",
+            )
+            if getattr(self, k)
+        }
+
+
 class PrinterSpec(BaseModel):
     """Root declarative specification for a complete 3D printer design."""
 
@@ -8246,6 +8364,10 @@ class PrinterSpec(BaseModel):
     )
     custom_meshes: list[CustomMeshSpec] = Field(default_factory=list)
     model_overrides: ModelOverridesSpec = Field(default_factory=ModelOverridesSpec)
+    subsystem_isolation: SubsystemIsolationSpec = Field(
+        default_factory=SubsystemIsolationSpec,
+        description="Optional diagnostic subsystem idealization (rigidify non-focus subsystems for shaper isolation)",
+    )
     use_cad_superelements: bool = Field(
         default=True,
         description="Use pre-baked 3D CAD Craig-Bampton superelements for toolheads/hotends when available",
@@ -8254,6 +8376,11 @@ class PrinterSpec(BaseModel):
     @field_validator("model_overrides", mode="before")
     @classmethod
     def _coerce_none_model_overrides(cls, v: Any) -> Any:
+        return {} if v is None else v
+
+    @field_validator("subsystem_isolation", mode="before")
+    @classmethod
+    def _coerce_none_subsystem_isolation(cls, v: Any) -> Any:
         return {} if v is None else v
 
     @field_validator("issues", mode="before")
@@ -8386,6 +8513,11 @@ class PrinterSpec(BaseModel):
             data["print_settings"] = compact_ps
         else:
             data.pop("print_settings", None)
+        compact_iso = self.subsystem_isolation.to_compact_dict()
+        if compact_iso:
+            data["subsystem_isolation"] = compact_iso
+        else:
+            data.pop("subsystem_isolation", None)
         return yaml.safe_dump(data, sort_keys=False)
 
     def save_yaml(self, path: str | Path) -> None:

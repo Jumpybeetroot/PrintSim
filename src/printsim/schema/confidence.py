@@ -315,17 +315,18 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
             ),
         },
         "monolith_toolhead_cpap": {
-            "trust_pct": 64,
+            "trust_pct": 66,
             "basis": (
-                "Back-solved from CloakedWayne's ~750 g 300 mm AWD moving Y-gantry benchmark on monolith3d.xyz "
-                "(750 g minus 210 g LDO CNC XY-joints w/ MGN9H, 121 g Carbonara 300 mm, and ~154 g hollow MGN12 "
-                "X-rail ≈ 265 ± 15 g dressed on-rail -> 218 g excl. 52 g hotend) + exact CAD Monolith_SLM_Belt_Clamp.step "
-                "(2.472 cm³ = 6.6 g SLM AlSi10Mg) + monolith3d.xyz 19 Jul 2025 SLM BOM (Al body + Ti brace + 48.3 g LDO "
-                "MGN12H + 37:1 worm w/ 17 mm LDO pancake); belt-coplanar CoG dz=-1.5 mm."
+                "Monolith Toolhead BOM V0.20 (#members-updates msg 1448034925713555509) + CloakedWayne ~750 g "
+                "300 mm AWD moving Y-gantry comparison (msg 1534636361850683614: 750 g minus 210 g LDO CNC "
+                "XY-joints w/ MGN9H, 121 g Carbonara 300 mm, and ~154 g hollow MGN12 X-rail ≈ 265 ± 15 g dressed "
+                "on-rail -> 218 g excl. 52 g hotend) + exact CAD Monolith_SLM_Belt_Clamp.step (2.472 cm³ = 6.6 g "
+                "SLM AlSi10Mg) + 4 SLM parts (Al body w/ ducts-as-heatsink, airflow shield, Ti brace, Al/milled "
+                "clamp) + 37:2 double-start worm w/ Bondtech plastic LGX/HGX gear + rear Beacon RevH Normal."
             ),
             "caveat": (
-                "Isolated toolhead weight, exact CoG coordinates, and full STEP CAD are not yet published on monolith3d.xyz "
-                "(±15 g mass / ±4 mm CoG uncertainty; 20 mm integrated-worm stepper adds ~15 g); awaits public STEP CMS."
+                "Isolated toolhead weight, exact CoG coordinates, and full STEP CAD are not yet public "
+                "(±15 g mass / ±4 mm CoG uncertainty; 20 mm integrated-worm LDO stepper adds ~15 g); awaits public STEP CMS."
             ),
         },
         "eva3": {
@@ -663,14 +664,16 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
             ),
         },
         "monolith_50mm_hf": {
-            "trust_pct": 66,
+            "trust_pct": 70,
             "basis": (
-                "Monolith 50 mm+V6 HF hotend specification (52 g dressed, 68 mm OAL, 50 mm melt zone, "
-                "80 W PT1000, 4-bolt M3 rigid flange) and 40,452-elem multi-material Tet4 FEA calibration "
-                "(568/630 N/mm bare, rb_max=0.0084 Hz). Live CAD CMS raises trust to 85%."
+                "Monolith Toolhead BOM V0.20 + Sep/Nov 2026 HF3 updates (45 mm heated melt zone inside 9 mm OD "
+                "aluminum block, smooth 6 mm Creality K1 Ti heatbreak, 47 mm Supervolcano 80–100 W heater, PT1000, "
+                "V6 nozzle; measured 78–83 mm³/s @ 300 °C, ~0.1 mm / 100 °C Z expansion) and 40,452-elem Tet4 FEA "
+                "calibration (568/630 N/mm bare, rb_max=0.0084 Hz). Live CAD CMS raises trust to 85%."
             ),
             "caveat": (
-                "50 mm extended melt-zone Graetz flow ceiling still awaits direct bench extrusion flow sweep."
+                "HF3 aluminum block CFD shows 287 °C outlet at 50 mm³/s ABS; direct bench flow sweep on the Al block "
+                "(vs 83 mm³/s on the earlier SLM steel block) is still pending."
             ),
         },
     },

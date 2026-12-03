@@ -44,7 +44,7 @@ kinematics:
   max_accel_mm_s2: 20000
   max_z_velocity_mm_s: 20
   max_z_accel_mm_s2: 250
-  square_corner_velocity_mm_s: 8.0
+  square_corner_velocity_mm_s: 5.0
   input_shaper: auto
   xy_stepper:
     preset_id: ldo_2804ah

@@ -98,12 +98,12 @@ def test_defaults_preserve_exact_backward_compatibility() -> None:
 
 @pytest.mark.parametrize(
     "top_brace",
-    ["cnc_halo_ring", "rear_v_and_front_corners", "corner_45_bars"],
+    ["cnc_halo_ring", "bent_al_top_rim", "rear_v_and_front_corners", "corner_45_bars"],
 )
 def test_all_top_brace_variants_stiffen_bolted_al_trident_and_preserve_open_cutout(
     top_brace: str,
 ) -> None:
-    """All 3 top_brace variants build SPD matrices, boost f1 and Kx, keep open center, and bill accurately."""
+    """All 4 top_brace variants build SPD matrices, boost f1 and Kx, keep open center, and bill accurately."""
     base_spec = _open_top_bolted_al_trident()
     asm0 = build_assembly(base_spec)
     st0 = solve_static_fea(asm0)
@@ -141,19 +141,28 @@ def test_all_top_brace_variants_stiffen_bolted_al_trident_and_preserve_open_cuto
     }
     assert tb_meta["id"] == top_brace
     assert tb_meta["active"] is True
-    assert tb_meta["thickness_mm"] == pytest.approx(5.0)
+    assert tb_meta["thickness_mm"] == pytest.approx(TOP_BRACE_CATALOG[top_brace]["thickness_mm"])
     assert tb_meta["mass_kg"] > 0.1
     assert tb_meta["cost_usd"] == pytest.approx(TOP_BRACE_CATALOG[top_brace]["cost_usd"])
 
-    if top_brace == "cnc_halo_ring":
+    if top_brace in ("cnc_halo_ring", "bent_al_top_rim"):
         top_shells = [s for s in asm.shell_elements if s.bay == "top_brace"]
-        assert len(top_shells) == 12
         nmap = asm.node_map
-        top_nodes = [n for n in asm.nodes if n.id.startswith("pan_top_brace_")]
-        assert len(top_nodes) == 24
-        assert all(n.role == "panel" for n in top_nodes)
-        used_ids = {nid for sh in top_shells for nid in sh.node_ids}
-        assert {n.id for n in top_nodes} == used_ids
+        if top_brace == "cnc_halo_ring":
+            assert len(top_shells) == 12
+            top_nodes = [n for n in asm.nodes if n.id.startswith("pan_top_brace_")]
+            assert len(top_nodes) == 24
+            assert all(n.role == "panel" for n in top_nodes)
+            used_ids = {nid for sh in top_shells for nid in sh.node_ids}
+            assert {n.id for n in top_nodes} == used_ids
+        else:
+            # 2.5 mm folded top rim: horizontal top ring + 4 downward 90° outer lips
+            assert len(top_shells) >= 20
+            normals = {tuple(round(x, 1) for x in sh.normal_vec) for sh in top_shells}
+            assert (0.0, 0.0, 1.0) in normals
+            assert (0.0, -1.0, 0.0) in normals and (0.0, 1.0, 0.0) in normals
+            assert (-1.0, 0.0, 0.0) in normals and (1.0, 0.0, 0.0) in normals
+            assert all(sh.material.id == "aluminum_5052_sheet" for sh in top_shells)
 
         w_m = spec.frame.width_mm * 1e-3
         d_m = spec.frame.depth_mm * 1e-3
@@ -183,12 +192,17 @@ def test_all_top_brace_variants_stiffen_bolted_al_trident_and_preserve_open_cuto
 
 @pytest.mark.parametrize(
     "front_brace",
-    ["cnc_portal_frame", "header_and_skirt", "corner_45_bars"],
+    [
+        "cnc_portal_frame",
+        "header_and_skirt",
+        "bent_al_standoff_portal",
+        "corner_45_bars",
+    ],
 )
 def test_all_front_brace_variants_stiffen_bolted_al_trident_and_preserve_open_door(
     front_brace: str,
 ) -> None:
-    """All 3 front_brace variants build SPD matrices, boost f1 and Kx, keep door open, and bill accurately."""
+    """All 4 front_brace variants build SPD matrices, boost f1 and Kx, keep door open, and bill accurately."""
     base_spec = _open_top_bolted_al_trident()
     asm0 = build_assembly(base_spec)
     st0 = solve_static_fea(asm0)
@@ -227,7 +241,8 @@ def test_all_front_brace_variants_stiffen_bolted_al_trident_and_preserve_open_do
     }
     assert fb_meta["id"] == front_brace
     assert fb_meta["active"] is True
-    assert fb_meta["thickness_mm"] == pytest.approx(5.0)
+    expected_t = FRONT_BRACE_CATALOG[front_brace]["thickness_mm"]
+    assert fb_meta["thickness_mm"] == pytest.approx(expected_t)
     assert fb_meta["mass_kg"] > 0.1
     assert fb_meta["cost_usd"] == pytest.approx(FRONT_BRACE_CATALOG[front_brace]["cost_usd"])
 
@@ -273,6 +288,42 @@ def test_all_front_brace_variants_stiffen_bolted_al_trident_and_preserve_open_do
             )
             assert on_outer_rail, f"Spring {sp.id} attached to floating inner edge at {p_sh}"
         assert "front_brace" in sen.panel_bay_sensitivities
+    elif front_brace.startswith("bent_al_"):
+        front_shells = [s for s in asm.shell_elements if s.bay == "front_brace"]
+        assert len(front_shells) >= 36
+        # Verify true 3D folded shell normals: front web (0,-1,0), L/R side returns (±1,0,0), and C-channel lips (0,0,±1)
+        normals = {tuple(round(x, 1) for x in sh.normal_vec) for sh in front_shells}
+        assert (0.0, -1.0, 0.0) in normals
+        assert (-1.0, 0.0, 0.0) in normals and (1.0, 0.0, 0.0) in normals
+        assert (0.0, 0.0, -1.0) in normals and (0.0, 0.0, 1.0) in normals
+        # CTE-matched Al 5052-H32 (avoids bimetallic bowing & Y-rail pinch on aluminum extrusions)
+        assert all(sh.material.id == "aluminum_5052_sheet" for sh in front_shells)
+        # Central open doorway stays clear of shells
+        dims_al = front_brace_dimensions_mm(spec, variant=front_brace)
+        hn_m = dims_al["haunch_mm"] * 1e-3
+        hdr_h_m = dims_al["header_height_mm"] * 1e-3
+        skr_h_m = dims_al["skirt_height_mm"] * 1e-3
+        x_clear0 = dims_al["flange_width_mm"] * 1e-3 + hn_m
+        x_clear1 = w_m - x_clear0
+        z_clear0 = skr_h_m + hn_m
+        z_clear1 = h_m - hdr_h_m - hn_m
+        for sh in front_shells:
+            c = np.mean([nmap[nid].position_m for nid in sh.node_ids], axis=0)
+            assert not (x_clear0 < c[0] < x_clear1 and z_clear0 < c[2] < z_clear1)
+        assert "front_brace" in sen.panel_bay_sensitivities
+
+        # Also verify Monolith AWD Full-Travel motor clearance (either notched pockets OR forward standoff/bridge)
+        awd_spec = spec.model_copy(deep=True)
+        awd_spec.gantry.drive_mode = "awd"
+        awd_spec.gantry.motor_mount_protrusion = "full_travel"
+        awd_spec.frame.gantry_top_clearance_mm = 120.0
+        _assert_spd(awd_spec)
+        awd_asm = build_assembly(awd_spec)
+        awd_nmap = awd_asm.node_map
+        awd_dims = front_brace_dimensions_mm(awd_spec, variant=front_brace)
+        # Standoff portal (10 mm) clears the 4.15 mm motor protrusion with zero pockets
+        assert awd_dims.get("motor_pocket_w_mm", 0.0) == pytest.approx(0.0)
+        assert awd_dims["standoff_mm"] == pytest.approx(10.0)
     else:
         brace_bars = [m for m in asm.members if m.id.startswith("brace_front_open_")]
         assert len(brace_bars) == 4
@@ -412,6 +463,45 @@ def test_dxf_export_and_catalog_endpoint_for_top_front_braces() -> None:
     hs_bolts = list(msp_hs.query('CIRCLE[layer=="HOLES"]'))
     assert len(hs_bolts) >= 12
     assert all(c.dxf.radius == pytest.approx(2.75, abs=0.02) for c in hs_bolts)
+
+    # 3b. bent_al_standoff_portal DXF (2-pc monolithic U-halves + BEND_LINES) & bent_al_top_rim DXF (4-pc L-strips)
+    spec_al = spec.model_copy(deep=True)
+    spec_al.frame.front_brace = "bent_al_standoff_portal"
+    spec_al.frame.top_brace = "bent_al_top_rim"
+    spec_al.gantry.drive_mode = "awd"
+    spec_al.gantry.motor_mount_protrusion = "full_travel"
+    spec_al.frame.gantry_top_clearance_mm = 120.0
+    dxf_al_bytes = export_panels_dxf_bytes(spec_al, "front_al_shroud_header")
+    doc_al = ezdxf.read(io.StringIO(dxf_al_bytes.decode("utf-8")))
+    msp_al = doc_al.modelspace()
+    assert len(list(msp_al.query('LWPOLYLINE[layer=="CUT_OUTER"]'))) == 2
+    assert len(list(msp_al.query('LINE[layer=="BEND_LINES"]'))) == 6
+    al_bolts = list(msp_al.query('CIRCLE[layer=="HOLES"]'))
+    assert len(al_bolts) >= 24
+    assert all(c.dxf.radius == pytest.approx(2.75, abs=0.02) for c in al_bolts)
+
+    dxf_rim_bytes = export_panels_dxf_bytes(spec_al, "top_al_rim")
+    doc_rim = ezdxf.read(io.StringIO(dxf_rim_bytes.decode("utf-8")))
+    msp_rim = doc_rim.modelspace()
+    assert len(list(msp_rim.query('LWPOLYLINE[layer=="CUT_OUTER"]'))) == 4
+    assert len(list(msp_rim.query('LINE[layer=="BEND_LINES"]'))) == 4
+    rim_bolts = list(msp_rim.query('CIRCLE[layer=="HOLES"]'))
+    assert len(rim_bolts) >= 16
+    assert all(c.dxf.radius == pytest.approx(2.75, abs=0.02) for c in rim_bolts)
+
+    parts_al = [p["part"] for p in list_dxf_parts(spec_al)]
+    assert "front_al_shroud_header" in parts_al
+    assert "top_al_rim" in parts_al
+
+    # Verify pure-Python DXF fallback also emits BEND_LINES cleanly
+    from printsim.geometry.dxf_export import (
+        _build_front_al_shroud_header,
+        _export_plates_dxf_bytes_pure_python,
+    )
+
+    py_dxf = _export_plates_dxf_bytes_pure_python(_build_front_al_shroud_header(spec_al))
+    assert b"BEND_LINES" in py_dxf
+    assert b"\nLINE\n" in py_dxf
 
     # 4. list_dxf_parts & all_plates include active CNC top/front braces automatically
     parts_portal = [p["part"] for p in list_dxf_parts(spec)]

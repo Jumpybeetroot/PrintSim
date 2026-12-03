@@ -13,7 +13,7 @@ frame:
   panel_mounting: bolted_structural
   panel_material: aluminum_5052_sheet
   panel_thickness_mm: 3.0
-  chamber_temp_c: 65.0
+  chamber_temp_c: 25.0
   chamber_heater_id: monolith_100w_ptc
   chamber_insulation_mm: 10.0
   rear_bottom_extrusion: true
@@ -45,7 +45,7 @@ kinematics:
   max_accel_mm_s2: 50000
   max_z_velocity_mm_s: 25
   max_z_accel_mm_s2: 350
-  square_corner_velocity_mm_s: 25.0
+  square_corner_velocity_mm_s: 5.0
   input_shaper: auto
   xy_stepper:
     preset_id: ldo_2504ah_s80
@@ -70,12 +70,12 @@ kinematics:
     motor_mass_g: 280
 toolhead:
   preset_id: monolith_toolhead_cpap
-  name: Monolith Toolhead (Belt-Coplanar CPAP + 37:1 Worm)
+  name: Monolith Toolhead (Belt-Coplanar CPAP + 37:2 Worm)
   total_mass_g: 218
-  cog_offset_mm: [0, -29.5, -1.5]
+  cog_offset_mm: [0, -28.0, -1.5]
   nozzle_offset_mm: [0, -34.0, -52.0]
   mount_material: slm_aluminum
-  body_construction: extruder_as_chassis
+  body_construction: cnc_monoblock
   internal_stiffness_n_per_mm: 2400.0
   cpap_blower_id: ws7040_24v
   cpap_hose_id_mm: 15.0
@@ -85,17 +85,17 @@ toolhead:
   envelope_mm: [52, 56, 78]
   hotend:
     preset_id: monolith_50mm_hf
-    name: Monolith 50mm+V6 HF Hotend (80W PT1000)
+    name: Monolith HF3 45mm+V6 HF Hotend (Al Block, 100W PT1000)
     mount_style: rigid_4bolt_m3
     structural_stiffness_n_per_mm: 920.0
     overall_length_mm: 68.0
     mass_g: 52.0
-    heater_power_w: 80
-    block_material: copper_c110
+    heater_power_w: 100
+    block_material: aluminum_6061_t6
     block_mass_g: 22
     nozzle_material: copper_c110
     nozzle_diameter_mm: 0.4
-    melt_zone_length_mm: 50
+    melt_zone_length_mm: 45
     heatbreak_material: titanium_grade5
     heatbreak_length_mm: 10.5
     heatbreak_wall_mm: 0.25
@@ -106,7 +106,7 @@ toolhead:
     ambient_temp_c: 25
   extruder:
     type: direct_drive
-    gear_ratio: 37.0
+    gear_ratio: 18.5
     max_push_force_n: 72
     filament_diameter_mm: 1.75
 bed:

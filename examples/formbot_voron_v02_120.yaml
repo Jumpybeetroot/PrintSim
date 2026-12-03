@@ -18,7 +18,7 @@ frame:
   panel_thickness_mm: 3.0
   bolt_panels_to_gantry: false
   feet_type: rubber_feet
-  chamber_temp_c: 45.0
+  chamber_temp_c: 25.0
 gantry:
   drive_mode: 2wd
   belt_routing: stock_corexy
@@ -48,7 +48,7 @@ kinematics:
   max_accel_mm_s2: 15000
   max_z_velocity_mm_s: 15
   max_z_accel_mm_s2: 100
-  square_corner_velocity_mm_s: 6.0
+  square_corner_velocity_mm_s: 5.0
   input_shaper: auto
   shaper_firmware: klipper
   xy_stepper:

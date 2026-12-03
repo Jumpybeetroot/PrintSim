@@ -427,6 +427,7 @@ def dderg_kalico_y_graph():
     entry = next(e for e in load_shaper_benchmarks()["machines"] if e["id"] == "dderg_vt300_awd_12mm")
     spec = build_benchmark_spec(entry)
     spec.kinematics.shaper_firmware = "kalico"  # type: ignore[assignment]
+    spec.kinematics.square_corner_velocity_mm_s = 50.0
     return evaluate_printer(spec, include_advanced_analysis=False).modal_fea.shaper_graph_y
 
 
@@ -454,8 +455,8 @@ def test_max_smoothing_brings_kalico_smooth_zv_back_to_ddergs_peak(dderg_kalico_
     by = {c.name: c for c in limited.candidates}
     zv = by["KALICO_SMOOTH_ZV"]
     assert zv.freq_hz == pytest.approx(128.2, abs=1e-6)
-    # Re-pinned 2026-12-03 after tension-dependent belt damping (Audit B-25) narrowed high-tension 12 mm AWD peak
-    assert zv.vibrations_pct == pytest.approx(1.9619, abs=0.0005)
+    # Re-pinned 2026-12-03 after Monolith toolhead BOM V0.20 CoG (-28.0 mm) & cnc_monoblock update
+    assert zv.vibrations_pct == pytest.approx(1.9788, abs=0.0005)
     assert round(zv.max_accel_mm_s2 / 100.0) * 100.0 == 36800
     assert limited.recommended_shaper == "KALICO_SMOOTH_MZV"
     assert limited.recommended_freq_hz == pytest.approx(125.0, abs=1e-6)

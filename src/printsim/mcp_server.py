@@ -494,6 +494,7 @@ TOOLS_SCHEMA = [
                         "top_halo_ring",
                         "front_portal_frame",
                         "front_header_skirt",
+                        "front_al_shroud_header",
                         "corner_gusset",
                     ],
                     "default": "all_plates",

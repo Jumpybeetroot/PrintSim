@@ -987,9 +987,13 @@ def generate_bom(
         fb_info = FRONT_BRACE_CATALOG.get(fb_id, FRONT_BRACE_CATALOG["none"])
         fb_dims = front_brace_dimensions_mm(spec)
         fb_mat = (
-            "5.0 mm Al 5052-H32 CNC plate"
-            if fb_info.get("kind") == "cnc_plate"
-            else "25x5 mm Al 6061-T6 flat bar kit"
+            "4.0 mm Al 5052-H32 bent kit (CTE-matched header + skirt + 2x L-shrouds)"
+            if fb_info.get("kind") == "bent_al"
+            else (
+                "5.0 mm Al 5052-H32 CNC plate"
+                if fb_info.get("kind") == "cnc_plate"
+                else "25x5 mm Al 6061-T6 flat bar kit"
+            )
         )
         _add_bom_item(
             items,

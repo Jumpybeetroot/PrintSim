@@ -402,7 +402,7 @@ def resolve_probe_and_board_mounts(spec: PrinterSpec) -> dict[str, Any]:
     has_integrated_ext = bool(th_ext_mount.get("has_integrated_extruder_mesh", False))
     # Only render external extruder GLB when toolhead GLB doesn't already bake the same extruder
     render_external_ext = (
-        eff_ext_id not in ("bowden_remote", "cw2_integrated")
+        eff_ext_id not in ("bowden_remote", "cw2_integrated", "monolith_worm_integrated")
         and (not has_integrated_ext or eff_ext_id != default_ext_id)
     )
     ext_asset_id = ext_cat.get("asset_id") if render_external_ext else None

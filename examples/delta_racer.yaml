@@ -31,7 +31,7 @@ kinematics:
   max_accel_mm_s2: 12000
   max_z_velocity_mm_s: 300
   max_z_accel_mm_s2: 8000
-  square_corner_velocity_mm_s: 6.0
+  square_corner_velocity_mm_s: 5.0
   input_shaper: auto
   delta_arm_length_mm: 310
   delta_radius_mm: 165

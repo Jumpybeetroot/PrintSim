@@ -23,8 +23,10 @@ VALID_DXF_PARTS: tuple[str, ...] = (
     "top_panel",
     "trident_backbone",
     "top_halo_ring",
+    "top_al_rim",
     "front_portal_frame",
     "front_header_skirt",
+    "front_al_shroud_header",
     "corner_gusset",
     "all_plates",
 )
@@ -46,6 +48,7 @@ class _Plate2D:
     holes: list[tuple[float, float, float]]  # (cx_mm, cy_mm, diameter_mm)
     description: str
     hole_contours: list[list[_ContourPt]] = field(default_factory=list)
+    bend_lines: list[tuple[tuple[float, float], tuple[float, float]]] = field(default_factory=list)
 
 
 def _safe_material_name(material_id: str) -> str:
@@ -569,6 +572,298 @@ def _build_front_header_skirt(spec: PrinterSpec) -> list[_Plate2D]:
     return [hdr_plate, skr_plate]
 
 
+_BENT_AL_FRONT_MODES = ("bent_al_standoff_portal",)
+
+
+def _build_top_al_rim(spec: PrinterSpec) -> list[_Plate2D]:
+    """4-piece press-brake bent 2.5 mm Al 5052-H32 flanged top perimeter rim (L-angle strips with BEND_LINES)."""
+    ext_w = _ext_width_mm(spec)
+    dims = top_brace_dimensions_mm(spec, variant="bent_al_top_rim")
+    w = dims["width_mm"]
+    d = dims["depth_mm"]
+    t = dims["thickness_mm"]
+    flange = dims["flange_width_mm"]
+    lip = dims["lip_depth_mm"]
+    mat_label = _safe_material_name("aluminum_5052_sheet")
+
+    bd_90 = 2.0 * (t + t) - 0.5 * math.pi * (t + 0.38 * t)
+    flat_h = max(flange + lip - bd_90, flange + 12.0)
+    bend_y = max(10.0, lip - 0.5 * bd_90)
+    inset = min(0.5 * ext_w, 0.45 * flange)
+    bolt_y = min(flat_h - 8.0, bend_y + inset)
+
+    plates: list[_Plate2D] = []
+    for label, span in (("Front", w), ("Rear", w), ("Left", d), ("Right", d)):
+        n_h = max(3, int(round((span - 2.0 * inset) / 70.0)) + 1)
+        xs = [inset + (span - 2.0 * inset) * i / (n_h - 1) for i in range(n_h)]
+        holes = [(x, bolt_y, 5.5) for x in xs]
+        plates.append(
+            _Plate2D(
+                part_id="top_al_rim",
+                title=f"Bent {t:.1f}mm Al 5052 Top Rim ({label})",
+                width_mm=span,
+                height_mm=flat_h,
+                thickness_mm=t,
+                material_label=mat_label,
+                contours=[[(0.0, 0.0), (span, 0.0), (span, flat_h), (0.0, flat_h)]],
+                holes=holes,
+                bend_lines=[((0.0, bend_y), (span, bend_y))],
+                description=(
+                    f"{t:.1f} mm Al 5052-H32 {label.lower()} L-bent top rim strip ({span:.0f}x{flange:.0f} mm "
+                    f"+ {lip:.0f} mm 90° downward lip, {len(holes)}x M5 holes, 1 bend line)"
+                ),
+            )
+        )
+    return plates
+
+
+def _build_front_al_shroud_header(spec: PrinterSpec, variant: str | None = None) -> list[_Plate2D]:
+    """2-piece press-brake bent 3.0 mm Al 5052-H32 10 mm-standoff mid-split U-portal flat patterns."""
+    mode = variant or (
+        spec.frame.front_brace
+        if spec.frame.front_brace in _BENT_AL_FRONT_MODES
+        else "bent_al_standoff_portal"
+    )
+    ext_w = _ext_width_mm(spec)
+    dims = front_brace_dimensions_mm(spec, variant=mode)
+    w = dims["width_mm"]
+    h = dims["height_mm"]
+    t = dims["thickness_mm"]
+    hdr_h = dims["header_height_mm"]
+    skr_h = dims["skirt_height_mm"]
+    shroud_front = dims["flange_width_mm"]
+    shroud_side = dims["return_flange_mm"]
+    standoff_mm = dims.get("standoff_mm", 0.0)
+    bridge_mm = dims.get("forward_bridge_mm", 0.0)
+    lip = dims["lip_depth_mm"]
+    haunch = dims["haunch_mm"]
+    pocket_w = dims.get("motor_pocket_w_mm", 0.0)
+    pocket_h = dims.get("motor_pocket_h_mm", 0.0)
+    use_pockets = pocket_w >= 15.0 and pocket_h >= 15.0
+    mat_label = _safe_material_name("aluminum_5052_sheet")
+
+    # 90-deg press-brake bend deduction for Al 5052-H32 (K=0.38, R_in=t)
+    bd_90 = 2.0 * (t + t) - 0.5 * math.pi * (t + 0.38 * t)
+    lip_flat = max(8.0, lip - 0.5 * bd_90)
+    shroud_flat_w = max(shroud_front + shroud_side - bd_90, shroud_front + 15.0)
+    bend_x = max(10.0, shroud_front - 0.5 * bd_90)
+    inset_col = min(0.5 * ext_w, 0.45 * shroud_front)
+
+    # 2-Piece Mid-Column Split Monolithic U-Portals (bent_al_standoff_portal & bent_al_mid_split_portal)
+    if mode in ("bent_al_standoff_portal", "bent_al_mid_split_portal"):
+        side_flat = max(15.0, shroud_side - 0.5 * bd_90)
+        total_w = w + 2.0 * side_flat
+        half_h = 0.5 * h
+        nx_h = max(3, int(round((w - 2.0 * inset_col) / 65.0)) + 1)
+        xs_h = [side_flat + inset_col + (w - 2.0 * inset_col) * i / (nx_h - 1) for i in range(nx_h)]
+        nz_half = max(3, int(round((half_h - 2.0 * inset_col) / 65.0)) + 1)
+        zs_half = [inset_col + (half_h - 2.0 * inset_col) * k / (nz_half - 1) for k in range(nz_half)]
+        x_bl = side_flat
+        x_br = side_flat + w
+        # Upper U-Half (monolithic header + top half of L/R wrap-around shrouds)
+        u_top_h = half_h
+        top_holes: list[tuple[float, float, float]] = [(x, u_top_h - inset_col, 5.5) for x in xs_h]
+        for z in zs_half:
+            top_holes.append((x_bl + inset_col, z, 5.5))
+            top_holes.append((x_br - inset_col, z, 5.5))
+            top_holes.append((max(8.0, x_bl - 0.5 * ext_w - standoff_mm), z, 5.5))
+            top_holes.append((min(total_w - 8.0, x_br + 0.5 * ext_w + standoff_mm), z, 5.5))
+        lip_x0 = x_bl + shroud_front + (pocket_w if use_pockets else 0.0)
+        lip_x1 = x_br - shroud_front - (pocket_w if use_pockets else 0.0)
+        z_hdr_local = max(12.0, u_top_h - hdr_h)
+        upper_u = _Plate2D(
+            part_id="front_al_shroud_header",
+            title=f"Bent {t:.1f}mm Al 5052 Upper Monolithic U-Portal Half",
+            width_mm=total_w,
+            height_mm=u_top_h,
+            thickness_mm=t,
+            material_label=mat_label,
+            contours=[[(0.0, 0.0), (total_w, 0.0), (total_w, u_top_h), (0.0, u_top_h)]],
+            holes=top_holes,
+            bend_lines=[
+                ((x_bl, 0.0), (x_bl, u_top_h)),
+                ((x_br, 0.0), (x_br, u_top_h)),
+                ((lip_x0, z_hdr_local), (lip_x1, z_hdr_local)),
+            ],
+            description=(
+                f"{t:.1f} mm Al 5052-H32 upper U-portal half ({total_w:.0f}x{u_top_h:.0f} mm, "
+                f"{'10 mm standoff unbroken AWD' if standoff_mm > 0 else 'flush mid-split'}, "
+                f"{len(top_holes)}x M5 holes, 3 bend lines)"
+            ),
+        )
+        # Lower U-Half (monolithic skirt + bottom half of L/R wrap-around shrouds)
+        bot_holes: list[tuple[float, float, float]] = [(x, inset_col, 5.5) for x in xs_h]
+        for z in zs_half:
+            bot_holes.append((x_bl + inset_col, z, 5.5))
+            bot_holes.append((x_br - inset_col, z, 5.5))
+            bot_holes.append((max(8.0, x_bl - 0.5 * ext_w - standoff_mm), z, 5.5))
+            bot_holes.append((min(total_w - 8.0, x_br + 0.5 * ext_w + standoff_mm), z, 5.5))
+        lower_u = _Plate2D(
+            part_id="front_al_shroud_header",
+            title=f"Bent {t:.1f}mm Al 5052 Lower Monolithic U-Portal Half",
+            width_mm=total_w,
+            height_mm=half_h,
+            thickness_mm=t,
+            material_label=mat_label,
+            contours=[[(0.0, 0.0), (total_w, 0.0), (total_w, half_h), (0.0, half_h)]],
+            holes=bot_holes,
+            bend_lines=[
+                ((x_bl, 0.0), (x_bl, half_h)),
+                ((x_br, 0.0), (x_br, half_h)),
+                ((x_bl + shroud_front, skr_h), (x_br - shroud_front, skr_h)),
+            ],
+            description=(
+                f"{t:.1f} mm Al 5052-H32 lower U-portal half ({total_w:.0f}x{half_h:.0f} mm, "
+                f"spliced at M=0 mid-column, {len(bot_holes)}x M5 holes, 3 bend lines)"
+            ),
+        )
+        return [upper_u, lower_u]
+
+    # 1. Upper C-Channel / Bridge / Box-Hood Header
+    top_flange_extra = (bridge_mm - 0.5 * bd_90) if bridge_mm > 0.0 else (
+        max(20.0, ext_w + 15.0 - 0.5 * bd_90) if mode == "bent_al_box_hood" else 0.0
+    )
+    hdr_total_h = hdr_h + lip_flat + max(0.0, top_flange_extra)
+    ear_drop = min(haunch, lip_flat) if (haunch > 0 and not use_pockets) else 0.0
+    if use_pockets:
+        lip_x0 = shroud_front + pocket_w
+        lip_x1 = w - lip_x0
+        y_pkt_top = lip_flat + pocket_h
+        # Notched contour: top full-width spine above motor pockets, center C-channel drop + 90-deg lip
+        hdr_contour: list[_ContourPt] = [
+            (0.0, y_pkt_top),
+            (lip_x0, y_pkt_top),
+            (lip_x0, 0.0),
+            (lip_x1, 0.0),
+            (lip_x1, y_pkt_top),
+            (w, y_pkt_top),
+            (w, hdr_total_h),
+            (0.0, hdr_total_h),
+        ]
+    else:
+        lip_x0 = shroud_front + haunch * 0.25
+        lip_x1 = w - lip_x0
+        hdr_contour = [
+            (0.0, lip_flat - ear_drop),
+            (shroud_front, lip_flat - ear_drop),
+            (lip_x0, lip_flat),
+            (lip_x0, 0.0),
+            (lip_x1, 0.0),
+            (lip_x1, lip_flat),
+            (w - shroud_front, lip_flat - ear_drop),
+            (w, lip_flat - ear_drop),
+            (w, hdr_total_h),
+            (0.0, hdr_total_h),
+        ]
+    nx_h = max(3, int(round((w - 2.0 * inset_col) / 65.0)) + 1)
+    xs_h = [inset_col + (w - 2.0 * inset_col) * i / (nx_h - 1) for i in range(nx_h)]
+    hdr_holes: list[tuple[float, float, float]] = [(x, hdr_total_h - inset_col, 5.5) for x in xs_h]
+    y_col_min = (lip_flat + pocket_h + inset_col) if use_pockets else (lip_flat + inset_col)
+    if hdr_total_h - inset_col > y_col_min + 12.0:
+        ny_h = max(2, int(round((hdr_total_h - inset_col - y_col_min) / 65.0)) + 1)
+        ys_h = [y_col_min + (hdr_total_h - inset_col - y_col_min) * j / (ny_h - 1) for j in range(ny_h)]
+        for y in ys_h[:-1]:
+            hdr_holes.append((inset_col, y, 5.5))
+            hdr_holes.append((w - inset_col, y, 5.5))
+    pocket_note = (
+        f", 2x {pocket_w:.0f}x{pocket_h:.0f} mm AWD motor relief pockets"
+        if use_pockets
+        else ""
+    )
+    hdr_bends: list[tuple[_ContourPt, _ContourPt]] = [((lip_x0, lip_flat), (lip_x1, lip_flat))]
+    if top_flange_extra > 1.0:
+        hdr_bends.append(((0.0, lip_flat + hdr_h), (w, lip_flat + hdr_h)))
+    hdr_plate = _Plate2D(
+        part_id="front_al_shroud_header",
+        title=f"Bent {t:.1f}mm Al 5052 Upper Header",
+        width_mm=w,
+        height_mm=hdr_total_h,
+        thickness_mm=t,
+        material_label=mat_label,
+        contours=[hdr_contour],
+        holes=hdr_holes,
+        bend_lines=hdr_bends,
+        description=(
+            f"{t:.1f} mm Al 5052-H32 upper header ({w:.0f}x{hdr_h:.0f} mm + {lip:.0f} mm 90° lip"
+            f"{pocket_note}, {len(hdr_holes)}x M5 holes, {len(hdr_bends)} bend line(s))"
+        ),
+    )
+
+    # 2. Flanged Lower Skirt (flat pattern: web y=0..skr_h, 90° top lip y=skr_h..skr_h+lip_flat)
+    skr_total_h = skr_h + lip_flat
+    skr_ear_drop = min(haunch, lip_flat) if haunch > 0 else 0.0
+    skr_lip_x0 = shroud_front + haunch * 0.25
+    skr_lip_x1 = w - skr_lip_x0
+    skr_contour: list[_ContourPt] = [
+        (0.0, 0.0),
+        (w, 0.0),
+        (w, skr_h + skr_ear_drop),
+        (w - shroud_front, skr_h + skr_ear_drop),
+        (skr_lip_x1, skr_h),
+        (skr_lip_x1, skr_total_h),
+        (skr_lip_x0, skr_total_h),
+        (skr_lip_x0, skr_h),
+        (shroud_front, skr_h + skr_ear_drop),
+        (0.0, skr_h + skr_ear_drop),
+    ]
+    skr_holes: list[tuple[float, float, float]] = [(x, inset_col, 5.5) for x in xs_h]
+    ny_s = max(2, int(round((skr_h - 2.0 * inset_col) / 65.0)) + 1)
+    ys_s = [inset_col + (skr_h - 2.0 * inset_col) * j / (ny_s - 1) for j in range(ny_s)]
+    for y in ys_s[1:]:
+        skr_holes.append((inset_col, y, 5.5))
+        skr_holes.append((w - inset_col, y, 5.5))
+    skr_plate = _Plate2D(
+        part_id="front_al_shroud_header",
+        title="Bent Al 5052 Flanged Lower Skirt",
+        width_mm=w,
+        height_mm=skr_total_h,
+        thickness_mm=t,
+        material_label=mat_label,
+        contours=[skr_contour],
+        holes=skr_holes,
+        bend_lines=[((skr_lip_x0, skr_h), (skr_lip_x1, skr_h))],
+        description=(
+            f"4.0 mm Al 5052-H32 flanged lower skirt ({w:.0f}x{skr_h:.0f} mm + {lip:.0f} mm 90° lip, "
+            f"{len(skr_holes)}x M5 holes, 1 bend line)"
+        ),
+    )
+
+    # 3 & 4. Left & Right Wrap-Around 90-deg L-Shroud Columns (front leg + side return leg)
+    nz_c = max(4, int(round((h - 2.0 * inset_col) / 65.0)) + 1)
+    zs_c = [inset_col + (h - 2.0 * inset_col) * k / (nz_c - 1) for k in range(nz_c)]
+    shroud_plates: list[_Plate2D] = []
+    for side_label in ("Left", "Right"):
+        col_holes: list[tuple[float, float, float]] = []
+        front_bolt_x = inset_col if side_label == "Left" else shroud_flat_w - inset_col
+        side_bolt_x = (
+            min(shroud_flat_w - 8.0, bend_x + 0.5 * ext_w)
+            if side_label == "Left"
+            else max(8.0, (shroud_flat_w - bend_x) - 0.5 * ext_w)
+        )
+        col_bend_x = bend_x if side_label == "Left" else (shroud_flat_w - bend_x)
+        for z in zs_c:
+            col_holes.append((front_bolt_x, z, 5.5))
+            col_holes.append((side_bolt_x, z, 5.5))
+        shroud_plates.append(
+            _Plate2D(
+                part_id="front_al_shroud_header",
+                title=f"Bent Al 5052 {side_label} Corner L-Shroud",
+                width_mm=shroud_flat_w,
+                height_mm=h,
+                thickness_mm=t,
+                material_label=mat_label,
+                contours=[[(0.0, 0.0), (shroud_flat_w, 0.0), (shroud_flat_w, h), (0.0, h)]],
+                holes=col_holes,
+                bend_lines=[((col_bend_x, 0.0), (col_bend_x, h))],
+                description=(
+                    f"4.0 mm Al 5052-H32 90° wrap-around L-shroud ({shroud_front:.0f}x{shroud_side:.0f} mm legs x {h:.0f} mm, "
+                    f"{len(col_holes)}x M5 holes on both faces, 1 bend line)"
+                ),
+            )
+        )
+    return [hdr_plate, skr_plate, *shroud_plates]
+
+
 def _build_corner_gusset(spec: PrinterSpec, idx: int | None = None) -> _Plate2D:
     ext_w = _ext_width_mm(spec)
     arm_mm = max(40.0, 2.0 * ext_w)
@@ -614,10 +909,14 @@ def _select_kit_plates(spec: PrinterSpec) -> list[_Plate2D]:
     if spec.architecture == "corexy":
         if spec.frame.top_brace == "cnc_halo_ring":
             plates.append(_build_top_halo_ring(spec))
+        elif spec.frame.top_brace == "bent_al_top_rim":
+            plates.extend(_build_top_al_rim(spec))
         if spec.frame.front_brace == "cnc_portal_frame":
             plates.append(_build_front_portal_frame(spec))
         elif spec.frame.front_brace == "header_and_skirt":
             plates.extend(_build_front_header_skirt(spec))
+        elif spec.frame.front_brace in _BENT_AL_FRONT_MODES:
+            plates.extend(_build_front_al_shroud_header(spec))
     if spec.frame.bracing in ("cnc_corner_gussets", "gussets_and_flat_bars") or spec.frame.corner_joint_type in (
         "gusset_plate",
         "l_bracket",
@@ -645,10 +944,14 @@ def _build_plates_for_part(spec: PrinterSpec, part: str) -> list[_Plate2D]:
         return [_build_trident_backbone(spec)]
     if key == "top_halo_ring":
         return [_build_top_halo_ring(spec)]
+    if key == "top_al_rim":
+        return _build_top_al_rim(spec)
     if key == "front_portal_frame":
         return [_build_front_portal_frame(spec)]
     if key == "front_header_skirt":
         return _build_front_header_skirt(spec)
+    if key == "front_al_shroud_header":
+        return _build_front_al_shroud_header(spec)
     if key == "corner_gusset":
         return [_build_corner_gusset(spec)]
     return _select_kit_plates(spec)
@@ -663,8 +966,12 @@ def list_dxf_exportable_parts(spec: PrinterSpec) -> list[dict[str, Any]]:
         or spec.frame.corner_joint_type in ("gusset_plate", "l_bracket")
     )
     halo_active = spec.architecture == "corexy" and spec.frame.top_brace == "cnc_halo_ring"
+    top_rim_active = spec.architecture == "corexy" and spec.frame.top_brace == "bent_al_top_rim"
     portal_active = spec.architecture == "corexy" and spec.frame.front_brace == "cnc_portal_frame"
     hdr_skr_active = spec.architecture == "corexy" and spec.frame.front_brace == "header_and_skirt"
+    al_shroud_active = (
+        spec.architecture == "corexy" and spec.frame.front_brace in _BENT_AL_FRONT_MODES
+    )
 
     side = _build_side_panel(spec)
     rear = _build_rear_panel(spec)
@@ -713,6 +1020,25 @@ def list_dxf_exportable_parts(spec: PrinterSpec) -> list[dict[str, Any]]:
                 "description": halo.description,
             }
         )
+    if top_rim_active:
+        rim_kit = _build_top_al_rim(spec)
+        catalog.append(
+            {
+                "part": "top_al_rim",
+                "label": "Bent 2.5mm Al 5052 Flanged Top Rim (4-pc Flat Pattern)",
+                "width_mm": round(sum(p.width_mm for p in rim_kit), 1),
+                "height_mm": round(max(p.height_mm for p in rim_kit), 1),
+                "thickness_mm": round(rim_kit[0].thickness_mm, 2),
+                "material": rim_kit[0].material_label,
+                "quantity": len(rim_kit),
+                "hole_count": sum(len(p.holes) for p in rim_kit),
+                "applicable": True,
+                "description": (
+                    "4-piece lightweight 2.5 mm Al 5052-H32 L-bent top rim strips with BEND_LINES layer "
+                    "(35 mm top flange + 25 mm 90° downward lip; doubles as drop-in lid/top-hat collar)"
+                ),
+            }
+        )
     if portal_active:
         portal = _build_front_portal_frame(spec)
         catalog.append(
@@ -743,6 +1069,26 @@ def list_dxf_exportable_parts(spec: PrinterSpec) -> list[dict[str, Any]]:
                 "hole_count": len(hdr.holes) + len(skr.holes),
                 "applicable": True,
                 "description": f"{hdr.description}; {skr.description}",
+            }
+        )
+    if al_shroud_active:
+        shroud_kit = _build_front_al_shroud_header(spec)
+        t_kit = shroud_kit[0].thickness_mm
+        n_pcs = len(shroud_kit)
+        catalog.append(
+            {
+                "part": "front_al_shroud_header",
+                "label": f"Bent {t_kit:g}mm Al 5052 Front Portal Kit ({n_pcs}-pc Flat Pattern)",
+                "width_mm": round(sum(p.width_mm for p in shroud_kit), 1),
+                "height_mm": round(max(p.height_mm for p in shroud_kit), 1),
+                "thickness_mm": round(t_kit, 2),
+                "material": shroud_kit[0].material_label,
+                "quantity": n_pcs,
+                "hole_count": sum(len(p.holes) for p in shroud_kit),
+                "applicable": True,
+                "description": (
+                    f"{n_pcs}-piece CTE-matched {t_kit:g} mm Al 5052-H32 press-brake flat patterns with BEND_LINES layer"
+                ),
             }
         )
 
@@ -858,6 +1204,19 @@ def _export_plates_dxf_bytes_pure_python(plates: list[_Plate2D]) -> bytes:
         entities.extend(pair(30, "0.0"))
         entities.extend(pair(40, f"{radius:.6f}"))
 
+    def emit_line(x0: float, y0: float, x1: float, y1: float, layer: str) -> None:
+        entities.extend(pair(0, "LINE"))
+        entities.extend(pair(5, alloc_handle()))
+        entities.extend(pair(100, "AcDbEntity"))
+        entities.extend(pair(8, layer))
+        entities.extend(pair(100, "AcDbLine"))
+        entities.extend(pair(10, f"{x0:.6f}"))
+        entities.extend(pair(20, f"{y0:.6f}"))
+        entities.extend(pair(30, "0.0"))
+        entities.extend(pair(11, f"{x1:.6f}"))
+        entities.extend(pair(21, f"{y1:.6f}"))
+        entities.extend(pair(31, "0.0"))
+
     def emit_text(text: str, tx: float, ty: float, height: float, layer: str) -> None:
         entities.extend(pair(0, "TEXT"))
         entities.extend(pair(5, alloc_handle()))
@@ -885,6 +1244,9 @@ def _export_plates_dxf_bytes_pure_python(plates: list[_Plate2D]) -> bytes:
         for cx, cy, diam in plate.holes:
             emit_circle(ox + cx, oy + cy, 0.5 * diam, layer="HOLES")
 
+        for (bx0, by0), (bx1, by1) in plate.bend_lines:
+            emit_line(ox + bx0, oy + by0, ox + bx1, oy + by1, layer="BEND_LINES")
+
         line1, line2, text_h, tx, ty1, ty2 = _plate_annotation_layout(plate, ox, oy)
         emit_text(line1, tx, ty1, text_h, layer="ANNOTATIONS")
         emit_text(line2, tx, ty2, text_h * 0.85, layer="ANNOTATIONS")
@@ -896,6 +1258,7 @@ def _export_plates_dxf_bytes_pure_python(plates: list[_Plate2D]) -> bytes:
         ("CUT_OUTER", 7, "11"),
         ("HOLES", 1, "12"),
         ("ANNOTATIONS", 3, "13"),
+        ("BEND_LINES", 5, "14"),
     ]
 
     lines: list[str] = []
@@ -954,6 +1317,7 @@ def export_panels_dxf_bytes(spec: PrinterSpec, part: str = "all_plates") -> byte
     doc.layers.add("CUT_OUTER", color=7)
     doc.layers.add("HOLES", color=1)
     doc.layers.add("ANNOTATIONS", color=3)
+    doc.layers.add("BEND_LINES", color=5)
     msp = doc.modelspace()
 
     x_cursor = 0.0
@@ -972,6 +1336,13 @@ def export_panels_dxf_bytes(spec: PrinterSpec, part: str = "all_plates") -> byte
                 center=(ox + cx, oy + cy),
                 radius=0.5 * diam,
                 dxfattribs={"layer": "HOLES"},
+            )
+
+        for (bx0, by0), (bx1, by1) in plate.bend_lines:
+            msp.add_line(
+                start=(ox + bx0, oy + by0),
+                end=(ox + bx1, oy + by1),
+                dxfattribs={"layer": "BEND_LINES"},
             )
 
         line1, line2, text_h, tx, ty1, ty2 = _plate_annotation_layout(plate, ox, oy)

@@ -23,7 +23,7 @@ from printsim.schema import STEPPER_CATALOG, PrinterSpec, StepperSpec
 
 EXAMPLES = example_spec_paths()
 VORON = next(p for p in EXAMPLES if p.name == "corexy_voron_style.yaml")
-HOT_CHAMBER = [p for p in EXAMPLES if PrinterSpec.from_yaml(p).frame.chamber_temp_c >= 60.0]
+HOT_CHAMBER = [p for p in EXAMPLES if PrinterSpec.from_yaml(p).frame.chamber_heater_id != "none"]
 
 
 def _with(spec: PrinterSpec, **kin: object) -> PrinterSpec:

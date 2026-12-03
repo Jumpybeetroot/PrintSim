@@ -1167,6 +1167,21 @@ def top_brace_dimensions_mm(spec: PrinterSpec, variant: str | None = None) -> di
             "fillet_radius_mm": fillet,
             "arm_length_mm": 0.0,
         }
+    if mode == "bent_al_top_rim":
+        flange = min(35.0, 0.22 * min_dim)
+        cutout_w = max(40.0, fw - 2.0 * flange)
+        cutout_d = max(40.0, fd - 2.0 * flange)
+        return {
+            "width_mm": fw,
+            "depth_mm": fd,
+            "thickness_mm": 2.5,
+            "flange_width_mm": flange,
+            "lip_depth_mm": 25.0,
+            "cutout_w_mm": cutout_w,
+            "cutout_d_mm": cutout_d,
+            "fillet_radius_mm": 0.0,
+            "arm_length_mm": 0.0,
+        }
     if mode in ("rear_v_and_front_corners", "corner_45_bars"):
         arm_mm = min(130.0, 0.28 * min_dim)
         bar_w = 25.0
@@ -1232,6 +1247,34 @@ def front_brace_dimensions_mm(spec: PrinterSpec, variant: str | None = None) -> 
             "height_mm": fh,
             "thickness_mm": 5.0,
             "flange_width_mm": ext_w,
+            "header_height_mm": header_h,
+            "skirt_height_mm": skirt_h,
+            "cutout_w_mm": cutout_w,
+            "cutout_h_mm": cutout_h,
+            "fillet_radius_mm": 0.0,
+            "arm_length_mm": 0.0,
+        }
+    if mode == "bent_al_standoff_portal":
+        top_clear_mm = min(float(spec.frame.gantry_top_clearance_mm), max(fh - 160.0, 25.0))
+        z_gantry_mm = max(80.0, fh - top_clear_mm)
+        header_h = max(40.0, fh - z_gantry_mm)
+        skirt_h = min(80.0, 0.22 * z_gantry_mm)
+        standoff_mm = 10.0
+        shroud_front = max(ext_w + 10.0, 30.0)
+        shroud_side = max(ext_w + 15.0, 35.0) + standoff_mm
+        lip_depth = 20.0
+        cutout_w = max(40.0, fw - 2.0 * shroud_front)
+        cutout_h = max(40.0, z_gantry_mm - skirt_h)
+        haunch_mm = min(65.0, 0.22 * cutout_h, 0.18 * cutout_w)
+        return {
+            "width_mm": fw,
+            "height_mm": fh,
+            "thickness_mm": 3.0,
+            "flange_width_mm": shroud_front,
+            "return_flange_mm": shroud_side,
+            "standoff_mm": standoff_mm,
+            "lip_depth_mm": lip_depth,
+            "haunch_mm": haunch_mm,
             "header_height_mm": header_h,
             "skirt_height_mm": skirt_h,
             "cutout_w_mm": cutout_w,
@@ -1491,21 +1534,27 @@ def _add_top_and_front_braces(
     areal_mass_5052 = al5052.density_kg_m3 * t_plate
     frame_prof = get_profile(spec.frame.profile)
 
-    def _plate_coupling_params(span_w_m: float, span_h_m: float) -> tuple[float, float, float, float]:
-        props = panel_mechanical_properties(al5052, t_plate, span_w_m, span_h_m, "bolted_structural")
+    def _plate_coupling_params(
+        span_w_m: float,
+        span_h_m: float,
+        mat: Any = al5052,
+        thick_m: float = t_plate,
+        bolt_pitch_m: float = 0.045,
+    ) -> tuple[float, float, float, float]:
+        props = panel_mechanical_properties(mat, thick_m, span_w_m, span_h_m, "bolted_structural")
         n_edge_w = max(3.0, round(span_w_m / 0.085) + 1.0)
         k_mount_edge = n_edge_w * (props["k_mount_n_m"] / (0.5 * n_edge_w))
         k_shear_per_m = k_mount_edge / max(span_w_m, 0.04)
         k_normal_per_m = max(1.0e6, 2.0 * k_shear_per_m)
-        # 5 mm CNC halo / portal plates bolt on dense ~45 mm CNC pitch across the full extrusion face
+        # Dense bolted pitch across the full extrusion face
         k_rot_per_m = bolted_flange_rot_stiffness_per_m(
             flexural_d_nm=props["flexural_d_nm"],
-            panel_t_m=t_plate,
+            panel_t_m=thick_m,
             frame_width_m=frame_prof.width_m,
             clamp_eff=1.0,
-            bolt_pitch_m=0.045,
+            bolt_pitch_m=bolt_pitch_m,
         )
-        e_mem_eff = 0.92 * al5052.youngs_modulus_pa * t_plate
+        e_mem_eff = 0.92 * mat.youngs_modulus_pa * thick_m
         return e_mem_eff, k_shear_per_m, k_normal_per_m, k_rot_per_m
 
     def _close_tslot_torsion(prefixes: tuple[str, ...]) -> None:
@@ -1557,6 +1606,97 @@ def _add_top_and_front_braces(
             )
             shells.extend(t_shells)
             springs.extend(t_springs)
+            top_is_shell = True
+        elif top_mode == "bent_al_top_rim":
+            # Lightweight 2.5 mm Al 5052-H32 L-bent open-center top perimeter rim (35 mm top flange +
+            # 25 mm 90-deg downward outer lip wrapping all 4 top extrusions; doubles as lid/top-hat collar).
+            _close_tslot_torsion(("top_",))
+            dims_t = top_brace_dimensions_mm(spec, variant="bent_al_top_rim")
+            t_rim = dims_t["thickness_mm"] * 1e-3
+            areal_mass_rim = al5052.density_kg_m3 * t_rim
+            e_mem_r, k_sh_r, k_n_r, k_rot_r = _plate_coupling_params(
+                w, d, mat=al5052, thick_m=t_rim, bolt_pitch_m=0.060
+            )
+            d_c_rim = 0.5 * frame_prof.height_m + 0.5 * t_rim
+            t_shells, t_springs, ring_mass_kg = _add_open_ring_shell_plate(
+                bay="top_brace",
+                node_prefix="pan_top_rim",
+                shell_prefix="shell_top_rim",
+                cbush_prefix="cbush_top_rim",
+                p00=nmap["t_fl"].position_m,
+                p10=nmap["t_fr"].position_m,
+                p01=nmap["t_rl"].position_m,
+                p11=nmap["t_rr"].position_m,
+                cutout_w_m=dims_t["cutout_w_mm"] * 1e-3,
+                cutout_h_m=dims_t["cutout_d_mm"] * 1e-3,
+                n_tup=(0.0, 0.0, 1.0),
+                d_c=d_c_rim,
+                t_plate_m=t_rim,
+                mat=al5052,
+                areal_mass=areal_mass_rim,
+                e_mem_eff=e_mem_r,
+                k_shear_per_m=k_sh_r,
+                k_normal_per_m=k_n_r,
+                k_rot_per_m=k_rot_r,
+                nodes=nodes,
+                nmap=nmap,
+                members=members,
+                allow_gantry=allow_gantry,
+                edge_subdiv=panel_mesh_n,
+            )
+            shells.extend(t_shells)
+            springs.extend(t_springs)
+
+            # Add 90-deg downward outer lip (25 mm drop) along all 4 outer perimeter edges sharing ring outer nodes
+            lip_drop_m = dims_t["lip_depth_mm"] * 1e-3
+            n_sub = max(2, int(panel_mesh_n))
+            # Collect the 4 outer perimeter edges from the horizontal top ring nodes by coordinate
+            outer_ring_nodes = [
+                n for n in nodes if n.id.startswith("pan_top_rim_")
+            ]
+            lip_area_m2 = 0.0
+            for edge_tag, axis_idx, target_val, n_out in (
+                ("front", 1, 0.0, (0.0, -1.0, 0.0)),
+                ("rear", 1, d, (0.0, 1.0, 0.0)),
+                ("left", 0, 0.0, (-1.0, 0.0, 0.0)),
+                ("right", 0, w, (1.0, 0.0, 0.0)),
+            ):
+                sort_idx = 0 if axis_idx == 1 else 1
+                edge_nodes = sorted(
+                    [n for n in outer_ring_nodes if abs(float(n.position_m[axis_idx]) - target_val) < 1e-4],
+                    key=lambda n: float(n.position_m[sort_idx]),
+                )
+                if len(edge_nodes) < 2:
+                    continue
+                bot_ids: list[str] = []
+                for idx_e, en in enumerate(edge_nodes):
+                    pos_bot = en.position_m.copy()
+                    pos_bot[2] -= lip_drop_m
+                    bn_id = f"pan_top_rim_lip_{edge_tag}_{idx_e}"
+                    bn = _b.StructuralNode(id=bn_id, position_m=pos_bot, role="panel")
+                    nodes.append(bn)
+                    nmap[bn_id] = bn
+                    bot_ids.append(bn_id)
+                for idx_e in range(len(edge_nodes) - 1):
+                    n0, n1 = edge_nodes[idx_e].id, edge_nodes[idx_e + 1].id
+                    n2, n3 = bot_ids[idx_e + 1], bot_ids[idx_e]
+                    c3 = np.array([nmap[nid].position_m for nid in (n0, n1, n2, n3)])
+                    cross = np.cross(c3[2] - c3[0], c3[3] - c3[1])
+                    lip_area_m2 += 0.5 * float(np.linalg.norm(cross))
+                    nids = (n0, n3, n2, n1) if float(np.dot(cross, np.asarray(n_out))) < 0.0 else (n0, n1, n2, n3)
+                    shells.append(
+                        _b.ShellPanelElement(
+                            id=f"shell_top_rim_lip_{edge_tag}_{idx_e}",
+                            bay="top_brace",
+                            node_ids=nids,
+                            material=al5052,
+                            thickness_m=t_rim,
+                            areal_mass_kg_m2=areal_mass_rim,
+                            e_mem_h_n_m=e_mem_r,
+                            normal_vec=n_out,
+                        )
+                    )
+            top_mass_kg = ring_mass_kg + lip_area_m2 * areal_mass_rim
             top_is_shell = True
         elif top_mode == "rear_v_and_front_corners":
             l_arm = min(0.130, 0.28 * min(w, d))
@@ -1764,6 +1904,522 @@ def _add_top_and_front_braces(
                 is_header=False,
             )
             front_mass_kg = hdr_mass + skr_mass
+            front_is_shell = True
+        elif front_mode == "bent_al_standoff_portal":
+            # 2-piece press-brake bent 3.0 mm Al 5052-H32 10 mm-standoff mid-split U-portal:
+            # monolithic upper & lower U-halves spliced at M=0 mid-column, 10 mm deeper side shrouds
+            # clearing protruding Monolith AWD front motors in one unbroken flat plane, 45° upper/lower
+            # haunches, and continuous 20 mm inward door-jamb flange.
+            _close_tslot_torsion(("top_front", "base_front", "col_fl", "col_fr"))
+            mat_bent = al5052
+            dims_f = front_brace_dimensions_mm(spec, variant="bent_al_standoff_portal")
+            t_b = dims_f["thickness_mm"] * 1e-3
+            areal_mass_b = mat_bent.density_kg_m3 * t_b
+            hdr_h_m = min(dims_f["header_height_mm"] * 1e-3, 0.45 * h)
+            skr_h_m = min(dims_f["skirt_height_mm"] * 1e-3, 0.30 * h)
+            shroud_front_m = dims_f["flange_width_mm"] * 1e-3
+            shroud_side_m = dims_f["return_flange_mm"] * 1e-3
+            standoff_m = dims_f.get("standoff_mm", 0.0) * 1e-3
+            bridge_m = 0.0
+            lip_m = dims_f["lip_depth_mm"] * 1e-3
+            haunch_m = dims_f["haunch_mm"] * 1e-3
+            pocket_w_m = 0.0
+            pocket_h_m = 0.0
+            use_motor_pockets = False
+            use_mid_splice = True
+            use_door_jamb = True
+            use_top_hood = False
+
+            e_mem_b, k_sh_b, k_n_b, k_rot_b = _plate_coupling_params(
+                w, h, mat=mat_bent, thick_m=t_b, bolt_pitch_m=0.060
+            )
+            ext_w_m = frame_prof.width_m
+            panel_t_eff = (
+                spec.frame.panel_thickness_mm * 1e-3
+                if (spec.frame.enclosed_panels and spec.frame.panel_mounting != "none")
+                else 0.0
+            )
+            d_c_front = 0.5 * ext_w_m + 0.5 * t_b
+            d_c_side = 0.5 * ext_w_m + panel_t_eff + 0.5 * t_b
+            y_front = -(d_c_front + standoff_m)
+            y_bridge = y_front - bridge_m
+            y_side_back = y_front + shroud_side_m
+            x_side_l = -d_c_side
+            x_side_r = w + d_c_side
+            x_in_l = (
+                0.5 * ext_w_m
+                if (use_motor_pockets or bridge_m > 0.0)
+                else min(0.22 * w, max(0.5 * ext_w_m, shroud_front_m - 0.5 * ext_w_m))
+            )
+            x_in_r = w - x_in_l
+
+            z_skr = min(skr_h_m, 0.32 * h)
+            z_hdr = max(h - hdr_h_m, z_skr + 0.04)
+            z_pocket_top = min(h - 0.022, z_hdr + pocket_h_m) if use_motor_pockets else z_hdr
+            door_h = z_hdr - z_skr
+            hn = min(haunch_m, 0.28 * door_h, 0.20 * (x_in_r - x_in_l))
+            use_haunch = hn >= 0.015 and door_h > 2.4 * hn + 0.02
+            use_top_haunch = use_haunch and not use_motor_pockets
+
+            z_mid = round(0.5 * (z_skr + z_hdr), 6)
+            z_pts_raw = [0.0, z_skr, z_hdr, h, z_mid]
+            if z_skr > 0.085:
+                z_pts_raw.append(0.5 * z_skr)
+            if use_motor_pockets and (z_pocket_top > z_hdr + 0.01) and (h - z_pocket_top > 0.01):
+                z_pts_raw.append(z_pocket_top)
+            elif (h - z_hdr) > 0.085:
+                z_pts_raw.append(0.5 * (z_hdr + h))
+            if use_haunch:
+                z_pts_raw.append(z_skr + hn)
+                if use_top_haunch:
+                    z_pts_raw.append(z_hdr - hn)
+            z_stations = sorted({round(z, 6) for z in z_pts_raw})
+
+            bent_area_m2 = 0.0
+
+            def _add_bent_quad(
+                qid: str,
+                n0: str,
+                n1: str,
+                n2: str,
+                n3: str,
+                n_tup: tuple[float, float, float],
+            ) -> None:
+                nonlocal bent_area_m2
+                nvec = np.asarray(n_tup, dtype=float)
+                c3 = np.array([nmap[nid].position_m for nid in (n0, n1, n2, n3)])
+                cross = np.cross(c3[2] - c3[0], c3[3] - c3[1])
+                bent_area_m2 += 0.5 * float(np.linalg.norm(cross))
+                if float(np.dot(cross, nvec)) < 0.0:
+                    nids = (n0, n3, n2, n1)
+                else:
+                    nids = (n0, n1, n2, n3)
+                shells.append(
+                    _b.ShellPanelElement(
+                        id=qid,
+                        bay="front_brace",
+                        node_ids=nids,
+                        material=mat_bent,
+                        thickness_m=t_b,
+                        areal_mass_kg_m2=areal_mass_b,
+                        e_mem_h_n_m=e_mem_b,
+                        normal_vec=n_tup,
+                    )
+                )
+
+            def _add_node(nid: str, pos: tuple[float, float, float]) -> str:
+                node = _b.StructuralNode(id=nid, position_m=np.array(pos, dtype=float), role="panel")
+                nodes.append(node)
+                nmap[nid] = node
+                return nid
+
+            def _attach_cbush(
+                cid: str,
+                sid: str,
+                p_frame: np.ndarray,
+                ds: float,
+                n_tup: tuple[float, float, float],
+            ) -> None:
+                fid = _find_or_split_frame_node(
+                    nodes, nmap, members, p_frame, allow_gantry=allow_gantry
+                )
+                actual_off = nmap[sid].position_m - nmap[fid].position_m
+                springs.append(
+                    _b.FastenerSpring(
+                        id=cid,
+                        bay="front_brace",
+                        shell_node_id=sid,
+                        frame_node_id=fid,
+                        k_shear_n_m=k_sh_b * ds,
+                        k_normal_n_m=k_n_b * ds,
+                        k_rot_nm_rad=k_rot_b * ds,
+                        normal_vec=n_tup,
+                        offset_m=(float(actual_off[0]), float(actual_off[1]), float(actual_off[2])),
+                    )
+                )
+
+            def _attach_splice(
+                cid: str, n_a: str, n_b: str, ds: float, n_tup: tuple[float, float, float]
+            ) -> None:
+                springs.append(
+                    _b.FastenerSpring(
+                        id=cid,
+                        bay="front_brace",
+                        shell_node_id=n_a,
+                        frame_node_id=n_b,
+                        k_shear_n_m=0.65 * k_sh_b * ds,
+                        k_normal_n_m=0.65 * k_n_b * ds,
+                        k_rot_nm_rad=0.45 * k_rot_b * ds,
+                        normal_vec=n_tup,
+                        offset_m=(0.0, 0.0, 0.0),
+                    )
+                )
+
+            # 1) Left & Right 90-deg folded corner L-shrouds sharing vertical bend-line nodes c_k
+            shroud_inner: dict[tuple[str, float], str] = {}
+            shroud_corner: dict[tuple[str, float], str] = {}
+            shroud_side_back: dict[tuple[str, float], str] = {}
+            for side, x_c, x_in, x_fr, side_n in (
+                ("l", x_side_l, x_in_l, 0.0, (-1.0, 0.0, 0.0)),
+                ("r", x_side_r, x_in_r, w, (1.0, 0.0, 0.0)),
+            ):
+                c_ids: list[str] = []
+                f_ids: list[str] = []
+                s_ids: list[str] = []
+                jamb_map: dict[int, str] = {}
+                for k, zk in enumerate(z_stations):
+                    cid_n = _add_node(f"pan_front_shroud_{side}_c_{k}", (x_c, y_front, zk))
+                    fid_n = _add_node(f"pan_front_shroud_{side}_f_{k}", (x_in, y_front, zk))
+                    sid_n = _add_node(f"pan_front_shroud_{side}_s_{k}", (x_c, y_side_back, zk))
+                    c_ids.append(cid_n)
+                    f_ids.append(fid_n)
+                    s_ids.append(sid_n)
+                    shroud_inner[(side, zk)] = fid_n
+                    shroud_corner[(side, zk)] = cid_n
+                    shroud_side_back[(side, zk)] = sid_n
+
+                    in_door = (zk >= round(z_skr, 6) - 1e-6) and (zk <= round(z_hdr, 6) + 1e-6)
+                    if use_door_jamb and in_door:
+                        jamb_map[k] = _add_node(
+                            f"pan_front_shroud_{side}_j_{k}", (x_in, y_front + lip_m, zk)
+                        )
+
+                    ds_z = 0.0
+                    if k > 0:
+                        ds_z += 0.5 * (z_stations[k] - z_stations[k - 1])
+                    if k < len(z_stations) - 1:
+                        ds_z += 0.5 * (z_stations[k + 1] - z_stations[k])
+                    p_col = np.array([x_fr, 0.0, zk], dtype=float)
+                    _attach_cbush(f"cbush_front_shroud_{side}_f_{k}", cid_n, p_col, ds_z, (0.0, -1.0, 0.0))
+                    _attach_cbush(f"cbush_front_shroud_{side}_s_{k}", sid_n, p_col, ds_z, side_n)
+
+                c_ids_hi = list(c_ids)
+                f_ids_hi = list(f_ids)
+                s_ids_hi = list(s_ids)
+                jamb_map_hi = dict(jamb_map)
+                mid_k = z_stations.index(z_mid) if use_mid_splice else -1
+                if mid_k > 0:
+                    c_ids_hi[mid_k] = _add_node(f"pan_front_shroud_{side}_c_midhi", (x_c, y_front, z_mid))
+                    f_ids_hi[mid_k] = _add_node(f"pan_front_shroud_{side}_f_midhi", (x_in, y_front, z_mid))
+                    s_ids_hi[mid_k] = _add_node(f"pan_front_shroud_{side}_s_midhi", (x_c, y_side_back, z_mid))
+                    _attach_splice(f"cbush_front_mid_{side}_c", c_ids[mid_k], c_ids_hi[mid_k], 0.030, (0.0, -1.0, 0.0))
+                    _attach_splice(f"cbush_front_mid_{side}_f", f_ids[mid_k], f_ids_hi[mid_k], 0.030, (0.0, -1.0, 0.0))
+                    _attach_splice(f"cbush_front_mid_{side}_s", s_ids[mid_k], s_ids_hi[mid_k], 0.030, side_n)
+                    if mid_k in jamb_map:
+                        jamb_map_hi[mid_k] = _add_node(
+                            f"pan_front_shroud_{side}_j_midhi", (x_in, y_front + lip_m, z_mid)
+                        )
+                        _attach_splice(f"cbush_front_mid_{side}_j", jamb_map[mid_k], jamb_map_hi[mid_k], 0.020, side_n)
+
+                for k in range(len(z_stations) - 1):
+                    z0, z1 = z_stations[k], z_stations[k + 1]
+                    is_mid_seg = (z0 >= round(z_skr, 6) - 1e-6) and (z1 <= round(z_hdr, 6) + 1e-6)
+                    use_hi = mid_k > 0 and (k >= mid_k)
+                    cc = c_ids_hi if use_hi else c_ids
+                    ff = f_ids_hi if use_hi else f_ids
+                    ss = s_ids_hi if use_hi else s_ids
+                    jm = jamb_map_hi if use_hi else jamb_map
+                    _add_bent_quad(
+                        f"shell_front_shroud_{side}_f_{k}",
+                        cc[k],
+                        ff[k],
+                        ff[k + 1],
+                        cc[k + 1],
+                        (0.0, -1.0, 0.0),
+                    )
+                    _add_bent_quad(
+                        f"shell_front_shroud_{side}_s_{k}",
+                        ss[k],
+                        cc[k],
+                        cc[k + 1],
+                        ss[k + 1],
+                        side_n,
+                    )
+                    if use_door_jamb and is_mid_seg and (k in jm) and ((k + 1) in jm):
+                        j_norm = (1.0, 0.0, 0.0) if side == "l" else (-1.0, 0.0, 0.0)
+                        _add_bent_quad(
+                            f"shell_front_shroud_{side}_j_{k}",
+                            ff[k],
+                            jm[k],
+                            jm[k + 1],
+                            ff[k + 1],
+                            j_norm,
+                        )
+
+            # 2) Upper Header (flat, 10mm standoff, or 22mm forward-stepped Z-bridge) & Lower Skirt
+            if use_motor_pockets:
+                x_hdr_in = [x_in_l, x_in_l + pocket_w_m, 0.5 * (x_in_l + x_in_r), x_in_r - pocket_w_m, x_in_r]
+            elif use_haunch:
+                x_hdr_in = [x_in_l, x_in_l + hn, 0.5 * (x_in_l + x_in_r), x_in_r - hn, x_in_r]
+            else:
+                x_hdr_in = [x_in_l + (x_in_r - x_in_l) * i / 4.0 for i in range(5)]
+
+            if use_haunch:
+                x_skr_in = [x_in_l, x_in_l + hn, 0.5 * (x_in_l + x_in_r), x_in_r - hn, x_in_r]
+            else:
+                x_skr_in = [x_in_l + (x_in_r - x_in_l) * i / 4.0 for i in range(5)]
+
+            z_hdr_band = [z for z in z_stations if z >= round(z_hdr, 6) - 1e-9]
+            z_skr_band = [z for z in z_stations if z <= round(z_skr, 6) + 1e-9]
+
+            # Build Upper Header
+            nx_h = len(x_hdr_in)
+            hdr_grid: list[list[str | None]] = []
+            hdr_y = y_bridge if bridge_m > 0.0 else y_front
+            skip_pkt = use_motor_pockets and len(z_hdr_band) >= 3
+            for j, zj in enumerate(z_hdr_band):
+                row_h: list[str | None] = []
+                for i, xi in enumerate(x_hdr_in):
+                    if skip_pkt and j == 0 and i in (0, nx_h - 1):
+                        row_h.append(None)
+                        continue
+                    if bridge_m > 0.0:
+                        nid = _add_node(f"pan_front_shdr_{j}_{i}", (xi, hdr_y, zj))
+                    elif i == 0:
+                        nid = shroud_inner[("l", zj)]
+                    elif i == nx_h - 1:
+                        nid = shroud_inner[("r", zj)]
+                    else:
+                        nid = _add_node(f"pan_front_shdr_{j}_{i}", (xi, hdr_y, zj))
+                        if j == len(z_hdr_band) - 1:
+                            ds_x = 0.5 * (x_hdr_in[i] - x_hdr_in[i - 1]) + 0.5 * (x_hdr_in[i + 1] - x_hdr_in[i])
+                            _attach_cbush(
+                                f"cbush_front_shdr_{i}",
+                                nid,
+                                np.array([xi, 0.0, zj], dtype=float),
+                                ds_x,
+                                (0.0, -1.0, 0.0),
+                            )
+                    row_h.append(nid)
+                hdr_grid.append(row_h)
+
+            for j in range(len(z_hdr_band) - 1):
+                for i in range(nx_h - 1):
+                    if skip_pkt and j == 0 and i in (0, nx_h - 2):
+                        continue
+                    n0, n1, n2, n3 = hdr_grid[j][i], hdr_grid[j][i + 1], hdr_grid[j + 1][i + 1], hdr_grid[j + 1][i]
+                    if n0 and n1 and n2 and n3:
+                        _add_bent_quad(f"shell_front_shdr_{j}_{i}", n0, n1, n2, n3, (0.0, -1.0, 0.0))
+
+            if bridge_m > 0.0:
+                for j in range(len(z_hdr_band) - 1):
+                    zj0, zj1 = z_hdr_band[j], z_hdr_band[j + 1]
+                    _add_bent_quad(
+                        f"shell_front_br_step_l_{j}",
+                        shroud_inner[("l", zj0)],
+                        hdr_grid[j][0],
+                        hdr_grid[j + 1][0],
+                        shroud_inner[("l", zj1)],
+                        (-1.0, 0.0, 0.0),
+                    )
+                    _add_bent_quad(
+                        f"shell_front_br_step_r_{j}",
+                        hdr_grid[j][-1],
+                        shroud_inner[("r", zj0)],
+                        shroud_inner[("r", zj1)],
+                        hdr_grid[j + 1][-1],
+                        (1.0, 0.0, 0.0),
+                    )
+                top_step_rear: list[str] = []
+                for i, xi in enumerate(x_hdr_in):
+                    if i == 0:
+                        rn = shroud_inner[("l", z_hdr_band[-1])]
+                    elif i == nx_h - 1:
+                        rn = shroud_inner[("r", z_hdr_band[-1])]
+                    else:
+                        rn = _add_node(f"pan_front_br_top_rear_{i}", (xi, y_front, h))
+                        ds_x = 0.5 * (x_hdr_in[i] - x_hdr_in[i - 1]) + 0.5 * (x_hdr_in[i + 1] - x_hdr_in[i])
+                        _attach_cbush(
+                            f"cbush_front_br_top_{i}",
+                            rn,
+                            np.array([xi, 0.0, h], dtype=float),
+                            ds_x,
+                            (0.0, -1.0, 0.0),
+                        )
+                    top_step_rear.append(rn)
+                for i in range(nx_h - 1):
+                    _add_bent_quad(
+                        f"shell_front_br_top_step_{i}",
+                        hdr_grid[-1][i],
+                        hdr_grid[-1][i + 1],
+                        top_step_rear[i + 1],
+                        top_step_rear[i],
+                        (0.0, 0.0, 1.0),
+                    )
+            else:
+                top_step_rear = [nid or "" for nid in hdr_grid[-1]]
+
+            lip_i_start = 1 if skip_pkt else 0
+            lip_i_end = (nx_h - 2) if skip_pkt else (nx_h - 1)
+            hdr_lip_nodes: dict[int, str] = {}
+            for i in range(lip_i_start, lip_i_end + 1):
+                hdr_lip_nodes[i] = _add_node(
+                    f"pan_front_shdr_lip_{i}", (x_hdr_in[i], y_front + lip_m, z_hdr_band[0])
+                )
+            for i in range(lip_i_start, lip_i_end):
+                e0, e1 = hdr_grid[0][i], hdr_grid[0][i + 1]
+                if e0 and e1:
+                    _add_bent_quad(
+                        f"shell_front_shdr_lip_{i}",
+                        e0,
+                        e1,
+                        hdr_lip_nodes[i + 1],
+                        hdr_lip_nodes[i],
+                        (0.0, 0.0, -1.0),
+                    )
+            hdr_bot_edge = [nid or "" for nid in hdr_grid[0]]
+
+            # Optional 3D Closed-Box Corner Hood (top return flange bolted to top_front + rear closing web)
+            if use_top_hood:
+                z_top_flange = h + 0.5 * ext_w_m + 0.5 * t_b
+                y_hood_back = 0.5 * ext_w_m + 0.015
+                hood_x = [x_side_l] + x_hdr_in + [x_side_r]
+                hood_front_n = [shroud_corner[("l", h)]] + top_step_rear + [shroud_corner[("r", h)]]
+                hood_back_n: list[str] = []
+                for idx, xi in enumerate(hood_x):
+                    bn = _add_node(f"pan_front_hood_back_{idx}", (xi, y_hood_back, z_top_flange))
+                    hood_back_n.append(bn)
+                    ds_x = 0.0
+                    if idx > 0:
+                        ds_x += 0.5 * (hood_x[idx] - hood_x[idx - 1])
+                    if idx < len(hood_x) - 1:
+                        ds_x += 0.5 * (hood_x[idx + 1] - hood_x[idx])
+                    x_fr_clamp = min(max(xi, 0.0), w)
+                    _attach_cbush(
+                        f"cbush_front_hood_top_{idx}",
+                        bn,
+                        np.array([x_fr_clamp, 0.0, h], dtype=float),
+                        ds_x,
+                        (0.0, 0.0, 1.0),
+                    )
+                for idx in range(len(hood_x) - 1):
+                    _add_bent_quad(
+                        f"shell_front_hood_top_{idx}",
+                        hood_front_n[idx],
+                        hood_front_n[idx + 1],
+                        hood_back_n[idx + 1],
+                        hood_back_n[idx],
+                        (0.0, 0.0, 1.0),
+                    )
+                _add_bent_quad(
+                    "shell_front_hood_side_l",
+                    shroud_side_back[("l", h)],
+                    shroud_corner[("l", h)],
+                    hood_back_n[0],
+                    _add_node("pan_front_hood_side_l_b", (x_side_l, y_side_back, z_top_flange)),
+                    (-1.0, 0.0, 0.0),
+                )
+                _add_bent_quad(
+                    "shell_front_hood_side_r",
+                    shroud_corner[("r", h)],
+                    shroud_side_back[("r", h)],
+                    _add_node("pan_front_hood_side_r_b", (x_side_r, y_side_back, z_top_flange)),
+                    hood_back_n[-1],
+                    (1.0, 0.0, 0.0),
+                )
+                if not skip_pkt:
+                    for i in range(lip_i_start, lip_i_end):
+                        _add_bent_quad(
+                            f"shell_front_box_back_{i}",
+                            hdr_lip_nodes[i],
+                            hdr_lip_nodes[i + 1],
+                            hood_back_n[i + 2],
+                            hood_back_n[i + 1],
+                            (0.0, 1.0, 0.0),
+                        )
+
+            # Build Lower Skirt
+            nx_s = len(x_skr_in)
+            skr_grid: list[list[str]] = []
+            for j, zj in enumerate(z_skr_band):
+                row_s: list[str] = []
+                for i, xi in enumerate(x_skr_in):
+                    if i == 0:
+                        nid = shroud_inner[("l", zj)]
+                    elif i == nx_s - 1:
+                        nid = shroud_inner[("r", zj)]
+                    else:
+                        nid = _add_node(f"pan_front_sskr_{j}_{i}", (xi, y_front, zj))
+                        if j == 0:
+                            ds_x = 0.5 * (x_skr_in[i] - x_skr_in[i - 1]) + 0.5 * (x_skr_in[i + 1] - x_skr_in[i])
+                            _attach_cbush(
+                                f"cbush_front_sskr_{i}",
+                                nid,
+                                np.array([xi, 0.0, zj], dtype=float),
+                                ds_x,
+                                (0.0, -1.0, 0.0),
+                            )
+                    row_s.append(nid)
+                skr_grid.append(row_s)
+
+            for j in range(len(z_skr_band) - 1):
+                for i in range(nx_s - 1):
+                    _add_bent_quad(
+                        f"shell_front_sskr_{j}_{i}",
+                        skr_grid[j][i],
+                        skr_grid[j][i + 1],
+                        skr_grid[j + 1][i + 1],
+                        skr_grid[j + 1][i],
+                        (0.0, -1.0, 0.0),
+                    )
+            skr_lip_nodes: list[str] = [
+                _add_node(f"pan_front_sskr_lip_{i}", (x_skr_in[i], y_front + lip_m, z_skr_band[-1]))
+                for i in range(nx_s)
+            ]
+            for i in range(nx_s - 1):
+                _add_bent_quad(
+                    f"shell_front_sskr_lip_{i}",
+                    skr_grid[-1][i],
+                    skr_grid[-1][i + 1],
+                    skr_lip_nodes[i + 1],
+                    skr_lip_nodes[i],
+                    (0.0, 0.0, 1.0),
+                )
+            skr_top_edge = list(skr_grid[-1])
+
+            # 3) 45-deg haunched corner gusset webs (bottom always; top when AWD motor pockets aren't active)
+            if use_haunch:
+                z_sk_hi = round(z_skr + hn, 6)
+                hbl = _add_node("pan_front_haunch_bl", (x_in_l + 0.62 * hn, y_front, z_skr + 0.62 * hn))
+                _add_bent_quad(
+                    "shell_front_haunch_bl",
+                    shroud_inner[("l", round(z_skr, 6))],
+                    skr_top_edge[1],
+                    hbl,
+                    shroud_inner[("l", z_sk_hi)],
+                    (0.0, -1.0, 0.0),
+                )
+                hbr = _add_node("pan_front_haunch_br", (x_in_r - 0.62 * hn, y_front, z_skr + 0.62 * hn))
+                _add_bent_quad(
+                    "shell_front_haunch_br",
+                    shroud_inner[("r", round(z_skr, 6))],
+                    shroud_inner[("r", z_sk_hi)],
+                    hbr,
+                    skr_top_edge[-2],
+                    (0.0, -1.0, 0.0),
+                )
+                if use_top_haunch:
+                    z_hd_lo = round(z_hdr - hn, 6)
+                    htl = _add_node("pan_front_haunch_tl", (x_in_l + 0.62 * hn, y_front, z_hdr - 0.62 * hn))
+                    _add_bent_quad(
+                        "shell_front_haunch_tl",
+                        shroud_inner[("l", round(z_hdr, 6))],
+                        shroud_inner[("l", z_hd_lo)],
+                        htl,
+                        hdr_bot_edge[1],
+                        (0.0, -1.0, 0.0),
+                    )
+                    htr = _add_node("pan_front_haunch_tr", (x_in_r - 0.62 * hn, y_front, z_hdr - 0.62 * hn))
+                    _add_bent_quad(
+                        "shell_front_haunch_tr",
+                        shroud_inner[("r", round(z_hdr, 6))],
+                        hdr_bot_edge[-2],
+                        htr,
+                        shroud_inner[("r", z_hd_lo)],
+                        (0.0, -1.0, 0.0),
+                    )
+
+            front_mass_kg = bent_area_m2 * areal_mass_b
             front_is_shell = True
         elif front_mode == "corner_45_bars":
             l_arm = min(0.120, 0.26 * min(w, h))

@@ -523,7 +523,7 @@ class AssemblyModel:
         dims = front_brace_dimensions_mm(self.spec)
         if not self.front_brace_active:
             mat_name = "None"
-        elif entry.get("kind") == "cnc_plate":
+        elif entry.get("kind") in ("cnc_plate", "bent_al"):
             mat_name = get_material("aluminum_5052_sheet").name
         else:
             mat_name = get_material("aluminum_6061_t6").name
