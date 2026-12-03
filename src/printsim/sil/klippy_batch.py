@@ -19,6 +19,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+from collections.abc import Sequence
 from typing import Any
 
 
@@ -540,8 +541,18 @@ def run_klippy_batch(
     *,
     clock_freq_hz: int = 480_000_000,
     timeout_s: float = 30.0,
+    extra_mcus: Sequence[str] = (),
 ) -> KlippyBatchResult:
-    """Boot Kalico's real `klippy` host in batch mode and decode the MCU wire dump."""
+    """Boot Kalico's real `klippy` host in batch mode and decode the MCU wire dump.
+
+    Parameters
+    ----------
+    extra_mcus:
+        Optional secondary MCU names (e.g. ``("ouroboros_b",)``) present as
+        ``[mcu <name>]`` sections in ``cfg_text``. Each extra MCU receives
+        ``-d <name>=<dict_path>`` and its ``<out_path>-<name>`` wire dump is
+        decoded and aggregated into the returned :class:`KlippyBatchResult`.
+    """
     root = pathlib.Path(kalico_repo).expanduser().resolve()
     if not is_klippy_batch_available(root):
         raise FileNotFoundError(f"Kalico klippy.py not found under {root}")
@@ -550,6 +561,12 @@ def run_klippy_batch(
     py_exe = _resolve_kalico_python(root)
     dict_obj = build_stm32h723_mcu_dict(clock_freq_hz=clock_freq_hz)
     dict_bytes = json.dumps(dict_obj, separators=(",", ":")).encode("utf-8")
+
+    normalized_extra_mcus: list[str] = []
+    for raw_name in extra_mcus:
+        name = str(raw_name).strip()
+        if name and name != "mcu" and name not in normalized_extra_mcus:
+            normalized_extra_mcus.append(name)
 
     with tempfile.TemporaryDirectory(prefix="printsim_klippy_batch_") as tmp:
         tmp_dir = pathlib.Path(tmp)
@@ -578,9 +595,11 @@ def run_klippy_batch(
             str(out_path),
             "-d",
             str(dict_path),
-            "-l",
-            str(log_path),
         ]
+        for mcu_name in normalized_extra_mcus:
+            cmd.extend(["-d", f"{mcu_name}={dict_path}"])
+        cmd.extend(["-l", str(log_path)])
+
         proc = subprocess.run(
             cmd,
             cwd=str(root),
@@ -605,28 +624,39 @@ def run_klippy_batch(
                 for tok in (
                     "Config error",
                     "Unhandled exception",
-                    "MCU 'mcu' shutdown",
                     "Transition to shutdown state",
                     "Traceback (most recent call last)",
                 )
             )
+            or ("MCU '" in ln and "shutdown" in ln)
         ]
         shutdown_detected = any("shutdown" in ln.lower() for ln in error_lines)
 
-        if out_path.is_file() and out_path.stat().st_size > 0:
-            (
-                total_packets,
-                command_counts,
-                steps_by_oid,
-                fan_pwm_events,
-                tmc_sync_packets,
-            ) = _decode_wire_dump(root, dict_bytes, out_path)
-        else:
-            total_packets = 0
-            command_counts = {}
-            steps_by_oid = {}
-            fan_pwm_events = 0
-            tmc_sync_packets = 0
+        dump_paths = [out_path] + [
+            tmp_dir / f"{out_path.name}-{mcu_name}" for mcu_name in normalized_extra_mcus
+        ]
+        total_packets = 0
+        command_counts: dict[str, int] = {}
+        steps_by_oid: dict[int, int] = {}
+        fan_pwm_events = 0
+        tmc_sync_packets = 0
+
+        for dp in dump_paths:
+            if dp.is_file() and dp.stat().st_size > 0:
+                (
+                    dp_packets,
+                    dp_cmd_counts,
+                    dp_steps_by_oid,
+                    dp_fan_pwm,
+                    dp_tmc_sync,
+                ) = _decode_wire_dump(root, dict_bytes, dp)
+                total_packets += dp_packets
+                for cmd_name, cnt in dp_cmd_counts.items():
+                    command_counts[cmd_name] = command_counts.get(cmd_name, 0) + cnt
+                for oid, cnt in dp_steps_by_oid.items():
+                    steps_by_oid[oid] = steps_by_oid.get(oid, 0) + cnt
+                fan_pwm_events += dp_fan_pwm
+                tmc_sync_packets += dp_tmc_sync
 
         total_steps = sum(steps_by_oid.values())
         queue_step_packets = command_counts.get("queue_step", 0) + command_counts.get(

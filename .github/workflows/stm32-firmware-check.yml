@@ -1,0 +1,114 @@
+name: STM32H723 ARM Firmware Build Check
+
+on:
+  workflow_dispatch:
+    inputs:
+      kalico_ref:
+        description: >-
+          Optional Kalico git ref (branch, tag, or commit SHA) to check out for
+          real ARM STM32H723 klipper.bin and tmc4671_sync.o cross-compilation.
+          Leave empty to build the default branch of kalico_repo.
+        required: false
+        default: ""
+        type: string
+      kalico_repo:
+        description: "Kalico GitHub repository (owner/repo) to cross-compile."
+        required: false
+        default: "KalicoCrew/kalico"
+        type: string
+
+concurrency:
+  group: stm32-firmware-check-${{ github.ref }}-${{ inputs.kalico_ref || 'default' }}
+  cancel-in-progress: true
+
+jobs:
+  stm32h723-firmware:
+    name: >-
+      STM32H723 ARM Build (${{ inputs.kalico_ref != '' && inputs.kalico_ref || 'default branch' }})
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PrintSim
+        uses: actions/checkout@v4
+        with:
+          path: printsim
+
+      - name: Checkout Kalico
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.kalico_repo }}
+          ref: ${{ inputs.kalico_ref }}
+          path: kalico
+
+      - name: Install ARM Cortex-M toolchain (gcc-arm-none-eabi)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            gcc-arm-none-eabi \
+            binutils-arm-none-eabi \
+            libnewlib-arm-none-eabi \
+            build-essential
+          arm-none-eabi-gcc --version
+          arm-none-eabi-size --version
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+          working-directory: printsim
+
+      - name: Install PrintSim Python dependencies
+        working-directory: printsim
+        run: uv sync --extra dev
+
+      - name: Configure and compile real STM32H723 klipper.bin & tmc4671_sync.o
+        working-directory: kalico
+        run: |
+          if [ -f test/configs/stm32h723.config ]; then
+            cp test/configs/stm32h723.config .config
+          else
+            printf 'CONFIG_MACH_STM32=y\nCONFIG_MACH_STM32H723=y\n' > .config
+          fi
+          make olddefconfig
+          grep -E 'CONFIG_MACH_STM32H7|CONFIG_CLOCK_FREQ|CONFIG_WANT_SPI' .config || true
+          make -j"$(nproc)"
+          ls -lh out/klipper.bin out/klipper.elf
+          echo "=== arm-none-eabi-size (klipper.elf) ==="
+          arm-none-eabi-size out/klipper.elf
+          if [ -f out/src/tmc4671_sync.o ]; then
+            echo "=== arm-none-eabi-size (tmc4671_sync.o) ==="
+            arm-none-eabi-size out/src/tmc4671_sync.o
+          fi
+
+      - name: Run PrintSim STM32H723 strict C99 / ARM & TIM6 25 kHz cycle budget audit
+        working-directory: printsim
+        run: |
+          if [ -f ../kalico/src/tmc4671_sync.c ]; then
+            uv run python -m printsim.sil.stm32_build_check \
+              --kalico-repo ../kalico \
+              --require-kalico \
+              --require-arm
+          else
+            echo "Note: ../kalico/src/tmc4671_sync.c not present in this ref; running analytical SRAM & TIM6 cycle budget check."
+            uv run python -m printsim.sil.stm32_build_check --kalico-repo ../kalico
+          fi
+
+      - name: Run STM32 build & budget unit tests
+        working-directory: printsim
+        run: uv run pytest tests/test_sil_stm32_build.py -q --tb=short
+
+      - name: Publish Flash / SRAM summary
+        if: always()
+        run: |
+          {
+            echo "## STM32H723 Firmware Build & Size Summary"
+            echo ""
+            if [ -f kalico/out/klipper.elf ]; then
+              echo '```text'
+              arm-none-eabi-size kalico/out/klipper.elf
+              if [ -f kalico/out/src/tmc4671_sync.o ]; then
+                arm-none-eabi-size kalico/out/src/tmc4671_sync.o
+              fi
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

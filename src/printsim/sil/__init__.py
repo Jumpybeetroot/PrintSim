@@ -56,7 +56,10 @@ from .nonlinear_belt import (
     sweep_slack_envelope,
 )
 from .plant import FaultConfig, PlantParams, SimResult, simulate_2d_coupled_plant
+from .print_soak import PrintSoakReport, run_print_soak
 from .runner import BenchReport, ScenarioResult, run_virtual_bench
+from .safety_faults import SafetyFaultMatrixReport, run_safety_fault_matrix
+from .stm32_build_check import Stm32BuildAuditReport, run_stm32_build_audit
 from .synthetic_hw import (
     DEFAULT_HARDWARE_REALITIES,
     HardwareRealityCase,
