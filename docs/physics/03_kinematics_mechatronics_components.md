@@ -35,7 +35,9 @@ The code correctly uses the $\sqrt2$ factor for motor RPM (`solvers.py:332`). Fo
 * **Static torque–angle curve:** $T = -T_h \sin(N_r\theta)$, so the electromagnetic stiffness is
   $$k_\theta = \frac{\partial T}{\partial \theta}\Big|_0 = N_r\,T_h(I)\,\eta_V(\omega).$$
   Units: dimensionless × N·m/rad = N·m/rad. Verified: at equal $T_h$, the 0.9° motor gives exactly 2× the static stiffness (25 → 50 N·m/rad). At 600 rpm the ratio falls to only 1.43× because the electrical frequency $\omega_e = N_r\,\omega_m$ is doubled. That is the physically correct trend.
-* **Linear stiffness at the belt:** $k_{em} = k_\theta / r_p^2$ (N/m), where $r_p = z\,p / 2\pi$.
+* **Linear stiffness at the belt:** $k_{em} = k_\theta / r_p^2$ (N/m) for open-loop and closed-loop microstepping steppers, where $r_p = z\,p / 2\pi$. Under `drive_type = "foc_servo"` (TMC4671 velocity/position cascade), passive open-loop magnetic stiffness $N_r T_h$ is replaced in both `kinematics/solvers.py` and `fea/mechatronics.py` by the closed-loop cascade impedance evaluated at the belt's locked-rotor natural frequency $\omega_b = \sqrt{k_{\text{belt}} / m_{\text{axis}}}$:
+  $$k_{\text{servo,1}} = \eta_V(\omega_{\text{op}}, 0.98) \cdot \frac{\omega_c}{\sqrt{\omega_b^2 + \omega_c^2}} \cdot \sqrt{(m_{\text{eff}}\omega_v\omega_p)^2 + (\omega_b\, m_{\text{eff}}\omega_v)^2},$$
+  where $m_{\text{eff}} = J_{\text{rot}}/r_p^2 + m_{\text{axis}}/n_{\text{mot}}$, $\omega_c = 2\pi \cdot 1200\text{ rad/s}$, $\omega_v = \min(2\pi f_v, 0.45\omega_c)$, and $\omega_p = 2\pi f_p$. This removes the unphysical 2× stiffness jump for 0.9° steppers under FOC while still penalizing high inductance / bus voltage saturation at speed via $\eta_V$.
 * **Voltage roll-off:**
   $$\eta_V = \left[1 + \left(\frac{IR + k_e\omega_m}{V}\right)^2 + \left(\frac{\omega_m N_r L I}{V - IR}\right)^2\right]^{-1/2}.$$
   This is a heuristic phasor-magnitude model, and every term is in volts.

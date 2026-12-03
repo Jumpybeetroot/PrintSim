@@ -357,7 +357,10 @@ export const ErrorSourcesTrailCard: React.FC<ErrorSourcesTrailCardProps> = ({
     if (motorPct >= 1) {
       driveSubs.push({
         id: "drive-motor",
-        label: "Stepper electromagnetic stiffness",
+        label:
+          sim.kinematics.drive_type === "foc_servo"
+            ? "FOC servo loop stiffness"
+            : "Stepper electromagnetic stiffness",
         value: isAdvanced && motorFreqHz ? `${motorPct}% · ${fmtHz(motorFreqHz)}` : `${motorPct}%`,
         sharePct: motorPct,
         tone: shareTone(motorPct),

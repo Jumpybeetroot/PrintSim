@@ -1598,9 +1598,10 @@ def _build_limiting_modal_summary(
         s_belt * idler_frac,
         f"k_idler = {k_idler * 1e-3:.0f} N/mm",
     )
+    _is_foc_servo = spec.kinematics.drive_type == "foc_servo"
     _add_overall_item(
         "motor_stiffness",
-        "Stepper Motor Magnetic Stiffness",
+        "FOC Servo Loop Stiffness" if _is_foc_servo else "Stepper Motor Magnetic Stiffness",
         "motor",
         "drive",
         s_motor,
@@ -1720,7 +1721,11 @@ def _build_limiting_modal_summary(
     limiting_kind = (
         "structural" if limiting.primary_bottleneck == "frame" else limiting.primary_bottleneck
     )
-    limiting_kind_label = _LIMITING_KIND_LABELS.get(limiting_kind, limiting_kind)
+    limiting_kind_label = (
+        "FOC Servo Loop Stiffness"
+        if limiting_kind == "motor" and _is_foc_servo
+        else _LIMITING_KIND_LABELS.get(limiting_kind, limiting_kind)
+    )
 
     if limiting_kind == "structural":
         headline = (
@@ -1733,9 +1738,10 @@ def _build_limiting_modal_summary(
             f"({s_belt:.0f}% belt vs {s_struct:.0f}% structural)"
         )
     elif limiting_kind == "motor":
+        _motor_kind_str = "FOC Servo Stiffness" if _is_foc_servo else "Stepper Magnetic Stiffness"
         headline = (
-            f"{ax}-Axis @ {f_eff:.1f} Hz ({accel:,.0f} mm/s²) — Limited by Stepper Magnetic "
-            f"Stiffness ({s_motor:.0f}% motor vs {s_struct:.0f}% structural)"
+            f"{ax}-Axis @ {f_eff:.1f} Hz ({accel:,.0f} mm/s²) — Limited by {_motor_kind_str} "
+            f"({s_motor:.0f}% motor vs {s_struct:.0f}% structural)"
         )
     else:
         headline = (
@@ -3944,15 +3950,26 @@ def solve_modal_fea(
     limiting = shaper_y if shaper_y.max_accel_mm_s2 <= shaper_x.max_accel_mm_s2 else shaper_x
     other = shaper_x if limiting.axis == "Y" else shaper_y
     primary_src = limiting.primary_bottleneck
+    _is_foc_servo_bn = assembly.spec.kinematics.drive_type == "foc_servo"
+    _bn_label = (
+        "FOC Servo Stiffness"
+        if primary_src == "motor" and _is_foc_servo_bn
+        else _BOTTLENECK_LABELS.get(primary_src, primary_src)
+    )
+    _bn_tip = (
+        "Main limit: FOC servo loop stiffness (velocity/position bandwidth and bus voltage/inductance headroom) relative to moving inertia."
+        if primary_src == "motor" and _is_foc_servo_bn
+        else _BOTTLENECK_TIPS.get(primary_src, "")
+    )
     accel_bottleneck = {
         "limiting_axis": limiting.axis,
         "primary_source": primary_src,
-        "primary_label": _BOTTLENECK_LABELS.get(primary_src, primary_src),
+        "primary_label": _bn_label,
         "primary_share_pct": limiting.compliance_share_pct.get(primary_src, 0.0),
         "shares_pct": limiting.compliance_share_pct,
         "x_shares_pct": shaper_x.compliance_share_pct,
         "y_shares_pct": shaper_y.compliance_share_pct,
-        "recommendation": _BOTTLENECK_TIPS.get(primary_src, ""),
+        "recommendation": _bn_tip,
     }
 
     # Per-mode exact root causes (Fox-Kapoor) & axis compliance shares

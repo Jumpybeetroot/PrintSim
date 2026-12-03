@@ -39,6 +39,7 @@ class KinematicsReport:
     belt_slip_risk: bool
     delta_workspace_valid: bool = True
     drive_mode: str = "2wd"
+    drive_type: str = "open_loop_stepper"
     xy_motor_count: int = 2
     belt_pluck_freq_150mm_hz: float = 0.0
     belt_max_working_tension_n: float = 58.0
@@ -115,6 +116,7 @@ class KinematicsReport:
             "belt_slip_risk": self.belt_slip_risk,
             "delta_workspace_valid": self.delta_workspace_valid,
             "drive_mode": self.drive_mode,
+            "drive_type": self.drive_type,
             "belt_routing": self.belt_routing,
             "xy_motor_count": self.xy_motor_count,
             "belt_pluck_freq_150mm_hz": round(self.belt_pluck_freq_150mm_hz, 2),
@@ -1161,8 +1163,6 @@ def _compute_drive_stiffness_details_n_per_m(
     motor_lin_v = (kin.max_velocity_mm_s * 1e-3) * vel_scale
     max_rpm = (motor_lin_v / (2.0 * math.pi * r_p)) * 60.0
     rpm_op = max(120.0, 0.35 * max_rpm)
-    k_theta = stepper_axis.torsional_stiffness_nm_per_rad(rpm=rpm_op)
-    k_motor_single = k_theta / (r_p**2)
 
     if spec.architecture == "corexy":
         motor_factor = 4.0 if spec.gantry.drive_mode == "awd" else 2.0
@@ -1175,6 +1175,31 @@ def _compute_drive_stiffness_details_n_per_m(
         motor_factor = j_norm
     else:
         motor_factor = 1.0
+
+    if kin.drive_type == "foc_servo":
+        # Under FOC (e.g. TMC4671 cascade), there is no passive open-loop magnetic spring
+        # (p * T_hold): effective rotor stiffness comes from the closed-loop velocity/position
+        # cascade acting through the current loop, matching fea/mechatronics.py::_stepper_em_params.
+        # Evaluated at the belt's locked-rotor natural frequency omega_b and scaled by bus voltage
+        # headroom eta_V so voltage/inductance saturation at speed still reduces servo stiffness.
+        m_ref_1 = max(float(stepper_axis.rotor_inertia_kg_m2), 0.0) / (r_p**2)
+        m_axis = max(
+            float(assembly.x_moving_mass_kg if axis.upper() == "X" else assembly.y_moving_mass_kg),
+            0.05,
+        )
+        m_eff = m_ref_1 + m_axis / max(float(motor_factor), 1.0)
+        omega_c = 2.0 * math.pi * 1200.0  # FOC_DEFAULT_CURR_BW_HZ (TMC4671 default)
+        omega_v = min(2.0 * math.pi * max(float(kin.servo_vel_bw_hz), 10.0), 0.45 * omega_c)
+        omega_p = 2.0 * math.pi * max(float(kin.servo_pos_bw_hz), 2.0)
+        b_em = m_eff * omega_v
+        k_dc = b_em * omega_p
+        omega_b = math.sqrt(max(k_belt_subsystem, 1.0) / m_axis)
+        curr_lag = omega_c / math.hypot(omega_b, omega_c)
+        eta_v_foc = stepper_axis.dynamic_voltage_efficiency(rpm=rpm_op, bus_utilization=0.98)
+        k_motor_single = eta_v_foc * curr_lag * math.hypot(k_dc, omega_b * b_em)
+    else:
+        k_theta = stepper_axis.torsional_stiffness_nm_per_rad(rpm=rpm_op)
+        k_motor_single = k_theta / (r_p**2)
 
     k_motor_axis = motor_factor * k_motor_single
     override = spec.gantry.custom_bracket_override
@@ -1648,6 +1673,7 @@ def analyze_kinematics(assembly: AssemblyModel) -> KinematicsReport:
         belt_slip_risk=belt_slip,
         delta_workspace_valid=delta_ok,
         drive_mode=drive_mode,
+        drive_type=drive_type,
         belt_routing=spec.gantry.belt_routing,
         xy_motor_count=xy_motor_count,
         belt_pluck_freq_150mm_hz=belt_pluck_150,

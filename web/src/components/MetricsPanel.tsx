@@ -4860,7 +4860,11 @@ export const MetricsPanel: React.FC<Props> = ({
                     </div>
                     {kin.motor_stiffness_n_per_mm != null && (
                       <div className="metric-kv">
-                        <span>Motor Magnetic Stiffness</span>
+                        <span>
+                          {kin.drive_type === "foc_servo"
+                            ? "FOC Servo Stiffness"
+                            : "Motor Magnetic Stiffness"}
+                        </span>
                         <span className="metric-val metric-val-with-delta">
                           {compareSim?.kinematics.motor_stiffness_n_per_mm != null && (
                             <InlineDeltaBadge

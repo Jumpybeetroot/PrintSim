@@ -3162,6 +3162,7 @@ export interface ModalFeaData {
 export interface KinematicsData {
   architecture: string;
   drive_mode?: string;
+  drive_type?: DriveType;
   xy_motor_count?: number;
   build_volume_liters: number;
   frame_volume_liters: number;

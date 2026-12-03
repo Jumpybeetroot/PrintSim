@@ -289,3 +289,63 @@ def test_every_example_foc_loop_is_stable_with_unit_dc_gain(name: str) -> None:
         assert np.max(np.linalg.eigvals(mdl.A).real) < 0.0
         dc = -mdl.C_noz @ np.linalg.solve(mdl.A, mdl.B)
         assert np.allclose(dc, np.eye(2), atol=1e-9)
+
+
+def test_foc_servo_stiffness_replaces_open_loop_magnetic_stiffness() -> None:
+    """Under foc_servo, drive stiffness comes from the FOC cascade loop, not passive p*T_hold."""
+    from printsim.kinematics.solvers import analyze_kinematics
+
+    base = PrinterSpec.from_yaml(EXAMPLES_DIR / "voron_monolith_awd.yaml")
+    base.kinematics.drive_type = "foc_servo"
+    base.kinematics.xy_stepper.steps_per_rev = 200
+    base.kinematics.xy_stepper.inductance_mh = 1.6
+    base.kinematics.xy_stepper.supply_voltage_v = 48.0
+    base.kinematics.max_velocity_mm_s = 600.0
+
+    kin_18 = analyze_kinematics(build_assembly(base))
+    assert kin_18.drive_type == "foc_servo"
+    assert kin_18.motor_stiffness_n_per_mm > 500.0
+
+    # 1. Switching 1.8 deg -> 0.9 deg under FOC must NOT double stiffness (no passive p*T_hold);
+    #    at speed, double electrical frequency actually lowers voltage headroom eta_V slightly.
+    spec_09 = base.model_copy(deep=True)
+    spec_09.kinematics.xy_stepper.steps_per_rev = 400
+    kin_09 = analyze_kinematics(build_assembly(spec_09))
+    assert kin_09.motor_stiffness_n_per_mm <= kin_18.motor_stiffness_n_per_mm
+
+    # 2. Raising velocity or position loop bandwidth monotonically increases FOC servo stiffness.
+    spec_hi_vel = base.model_copy(deep=True)
+    spec_hi_vel.kinematics.servo_vel_bw_hz = 500.0
+    spec_lo_vel = base.model_copy(deep=True)
+    spec_lo_vel.kinematics.servo_vel_bw_hz = 150.0
+    assert (
+        analyze_kinematics(build_assembly(spec_hi_vel)).motor_stiffness_n_per_mm
+        > kin_18.motor_stiffness_n_per_mm
+        > analyze_kinematics(build_assembly(spec_lo_vel)).motor_stiffness_n_per_mm
+    )
+
+    spec_hi_pos = base.model_copy(deep=True)
+    spec_hi_pos.kinematics.servo_pos_bw_hz = 100.0
+    assert (
+        analyze_kinematics(build_assembly(spec_hi_pos)).motor_stiffness_n_per_mm
+        > kin_18.motor_stiffness_n_per_mm
+    )
+
+    # 3. Lower inductance preserves more voltage headroom at speed -> higher FOC servo stiffness.
+    spec_low_l = base.model_copy(deep=True)
+    spec_low_l.kinematics.xy_stepper.inductance_mh = 0.6
+    spec_hi_l = base.model_copy(deep=True)
+    spec_hi_l.kinematics.xy_stepper.inductance_mh = 4.0
+    assert (
+        analyze_kinematics(build_assembly(spec_low_l)).motor_stiffness_n_per_mm
+        > kin_18.motor_stiffness_n_per_mm
+        > analyze_kinematics(build_assembly(spec_hi_l)).motor_stiffness_n_per_mm
+    )
+
+    # 4. Modal bottleneck/root-cause labels say FOC Servo Loop Stiffness, never Magnetic Stiffness.
+    mod = solve_modal_fea(build_assembly(base))
+    causes = (mod.limiting_modal_summary or {}).get("top_overall_causes", [])
+    motor_cause = next((c for c in causes if c.get("id") == "motor_stiffness"), None)
+    if motor_cause is not None:
+        assert "FOC Servo" in motor_cause["label"]
+        assert "Magnetic" not in motor_cause["label"]
