@@ -115,4 +115,77 @@ def test_sil_html_report_generation(tmp_path: pathlib.Path):
     assert "<script" not in content
     for s in report.scenarios:
         assert s.name in content
+    assert "Frame Mode Peak" in content
     assert "PASS" in content
+
+
+@_REQUIRES_KALICO
+def test_sil_2d_frame_mode_3030_beats_2020():
+    """Stiff extrusion_3030 frame has lower 2nd-mode peak & 2D contour error than extrusion_2020."""
+    from printsim.schema.printer import PrinterSpec
+    from printsim.sil.gcode_2d import simulate_gcode_2d
+    from printsim.sil.kalico_bridge import load_kalico_bundle
+    from printsim.sil.plant import PlantParams
+
+    bundle = load_kalico_bundle(KALICO_REPO)
+
+    spec_2020 = PrinterSpec.from_yaml(SPEC_PATH)
+    spec_2020.frame.profile = "extrusion_2020"
+    p_2020 = PlantParams.from_printer_spec(spec_2020)
+
+    spec_3030 = PrinterSpec.from_yaml(SPEC_PATH)
+    spec_3030.frame.profile = "extrusion_3030"
+    p_3030 = PlantParams.from_printer_spec(spec_3030)
+
+    assert p_3030.frame_mode_freq_hz > p_2020.frame_mode_freq_hz
+
+    sim_2020 = simulate_gcode_2d(bundle, p_2020, include_frame_mode=True)
+    sim_3030 = simulate_gcode_2d(bundle, p_3030, include_frame_mode=True)
+    sim_off = simulate_gcode_2d(bundle, p_2020, include_frame_mode=False)
+
+    assert sim_off.frame_mode_peak_um == 0.0
+    assert sim_2020.frame_mode_peak_um > 0.0
+    assert sim_3030.frame_mode_peak_um < sim_2020.frame_mode_peak_um
+    assert sim_3030.max_contour_err_um < sim_2020.max_contour_err_um
+    assert sim_3030.rms_contour_err_um < sim_2020.rms_contour_err_um
+
+
+@_REQUIRES_KALICO
+def test_sil_2d_combined_fault_torture():
+    """Combined-fault 2D torture run survives within contour & electrical/bus limits."""
+    from printsim.schema.printer import PrinterSpec
+    from printsim.sil.gcode_2d import simulate_gcode_2d
+    from printsim.sil.kalico_bridge import load_kalico_bundle
+    from printsim.sil.plant import FaultConfig, PlantParams
+
+    spec = PrinterSpec.from_yaml(SPEC_PATH)
+    spec.frame.profile = "extrusion_3030"
+    params = PlantParams.from_printer_spec(spec)
+    bundle = load_kalico_bundle(KALICO_REPO)
+
+    cog_lut = bundle.tmc4671_ff_table.CoggingHarmonicLUT.from_harmonics(
+        [(50, 0.0, 120.0)],
+        rotation_distance_mm=params.rotation_distance_mm,
+        gain=1.0,
+    )
+    sim = simulate_gcode_2d(
+        bundle,
+        params,
+        faults=FaultConfig(
+            df_frac=-0.05,
+            rail_friction_n=2.5,
+            hotspot_y_range_mm=(145.0, 155.0),
+            hotspot_extra_n=2.0,
+            cogging_50x_ma=120.0,
+            awd_rear_bias_ma=40.0,
+        ),
+        include_frame_mode=True,
+        cogging_lut_a=cog_lut,
+        cogging_lut_b=cog_lut,
+    )
+    assert math.isfinite(sim.outer_wall_max_err_um)
+    assert math.isfinite(sim.frame_mode_peak_um) and sim.frame_mode_peak_um > 0.0
+    assert sim.outer_wall_max_err_um < 55.0
+    assert sim.peak_iq_a < params.i_peak_max_a
+    assert sim.peak_vq_v < params.v_bus_usable_v
+    assert "frame_mode_peak_um" in sim.summary_metrics()

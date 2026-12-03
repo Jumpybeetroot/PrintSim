@@ -29,6 +29,8 @@ def test_sil_plant_extraction_from_spec():
     assert 0.4 < p.m_y_kg < 1.2
     assert p.motors_per_belt == 2
     assert p.v_bus_usable_v > 35.0
+    assert p.frame_mode_freq_hz > 90.0
+    assert p.frame_mode_damping > 0.0
 
 
 @pytest.mark.skipif(
@@ -36,7 +38,7 @@ def test_sil_plant_extraction_from_spec():
     reason="Requires local sibling Kalico repo and gcc for C-ISR compilation",
 )
 def test_sil_full_virtual_bench_passes_all_six_scenarios():
-    """Full 6-scenario end-to-end SIL/FIL bench passes against real Kalico code."""
+    """Full 9-scenario end-to-end SIL/FIL bench passes against real Kalico code."""
     from printsim.sil import run_virtual_bench
 
     report = run_virtual_bench(
@@ -44,6 +46,6 @@ def test_sil_full_virtual_bench_passes_all_six_scenarios():
         kalico_repo=KALICO_REPO,
         frame_profile_override="extrusion_3030",
     )
-    assert len(report.scenarios) == 8
+    assert len(report.scenarios) == 9
     failures = [f"{s.name}: {s.summary}" for s in report.scenarios if not s.passed]
     assert report.passed, f"SIL virtual bench failures:\n" + "\n".join(failures)

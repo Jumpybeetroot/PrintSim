@@ -128,7 +128,7 @@ def _apply_kalico_smoother(
     w = _eval_smoother_kernel(C, t_sm, tk + offset)
     w = w / (np.sum(w) * dt)
     x_pad = np.pad(x_raw, half_n, mode="edge")
-    x_sm = np.convolve(x_pad, w[::-1] * dt, mode="valid")
+    x_sm = np.convolve(x_pad, w * dt, mode="valid")
     return x_sm, float(t_sm)
 
 
@@ -795,6 +795,64 @@ def _scenario_rls_belt_creep_recovery(bundle: KalicoBundle, params: PlantParams)
     )
 
 
+def _scenario_2d_combined_fault_frame_mode(
+    bundle: KalicoBundle,
+    params: PlantParams,
+    gcode_path: pathlib.Path | None = None,
+) -> ScenarioResult:
+    """Scenario 9: 2D combined-fault (-5% creep, 2.5 N drag, 120 mA cogging) + 2nd frame mode torture test."""
+    ff_mod = bundle.tmc4671_ff_table
+    cog_lut = ff_mod.CoggingHarmonicLUT.from_harmonics(
+        [(50, 0.0, 120.0)],
+        rotation_distance_mm=params.rotation_distance_mm,
+        gain=1.0,
+    )
+    gcode_text = (
+        gcode_path.read_text(encoding="utf-8", errors="ignore")
+        if gcode_path is not None
+        else None
+    )
+    source = str(gcode_path) if gcode_path is not None else "builtin_2d_test_shape_torture"
+    sim = simulate_gcode_2d(
+        bundle,
+        params,
+        gcode_text=gcode_text,
+        source=source,
+        faults=FaultConfig(
+            df_frac=-0.05,
+            rail_friction_n=2.5,
+            cogging_50x_ma=120.0,
+        ),
+        include_frame_mode=True,
+        cogging_lut_a=cog_lut,
+        cogging_lut_b=cog_lut,
+    )
+    finite = (
+        math.isfinite(sim.outer_wall_max_err_um)
+        and math.isfinite(sim.max_contour_err_um)
+        and math.isfinite(sim.frame_mode_peak_um)
+        and math.isfinite(sim.peak_iq_a)
+        and math.isfinite(sim.peak_vq_v)
+    )
+    passed = (
+        finite
+        and sim.outer_wall_max_err_um < 55.0
+        and sim.peak_iq_a < params.i_peak_max_a
+        and sim.peak_vq_v < params.v_bus_usable_v
+    )
+    return ScenarioResult(
+        name="9. 2D Combined-Fault + Frame-Mode Torture Test",
+        passed=passed,
+        summary=(
+            f"outer_wall_err={sim.outer_wall_max_err_um:.2f} um (<55), "
+            f"max_err={sim.max_contour_err_um:.2f} um, "
+            f"frame_peak={sim.frame_mode_peak_um:.2f} um, "
+            f"Iq={sim.peak_iq_a:.2f} A, Vq={sim.peak_vq_v:.1f} V"
+        ),
+        metrics=sim.summary_metrics(),
+    )
+
+
 def run_virtual_bench(
     spec_path: str | pathlib.Path,
     kalico_repo: str | pathlib.Path = "/Users/jumpybeetroot/Projects/kalico",
@@ -803,7 +861,7 @@ def run_virtual_bench(
     frame_profile_override: str | None = None,
     report_html_path: str | pathlib.Path | None = None,
 ) -> BenchReport:
-    """Run the full 8-scenario Kalico SIL/FIL virtual bench against a PrintSim YAML spec."""
+    """Run the full 9-scenario Kalico SIL/FIL virtual bench against a PrintSim YAML spec."""
     from printsim.schema.printer import PrinterSpec
 
     spec = PrinterSpec.from_yaml(pathlib.Path(spec_path))
@@ -823,6 +881,7 @@ def run_virtual_bench(
         s6_result,
         _scenario_cogging_lut_cancellation(bundle, params),
         _scenario_rls_belt_creep_recovery(bundle, params),
+        _scenario_2d_combined_fault_frame_mode(bundle, params, gc_path),
     ]
     report = BenchReport(
         printer_name=params.name,
@@ -836,6 +895,10 @@ def run_virtual_bench(
             "f_y_hz": round(params.f_y_hz, 2),
             "zeta_y": round(params.zeta_y, 4),
             "m_y_g": round(params.m_y_kg * 1000.0, 1),
+            "frame_mode_freq_hz": round(params.frame_mode_freq_hz, 2),
+            "frame_mode_damping": round(params.frame_mode_damping, 4),
+            "frame_mode_share_x": round(params.frame_mode_share_x, 4),
+            "frame_mode_share_y": round(params.frame_mode_share_y, 4),
             "foc_vel_bw_hz": params.foc_vel_bw_hz,
             "i_peak_max_a": round(params.i_peak_max_a, 2),
             "v_bus_usable_v": round(params.v_bus_usable_v, 1),

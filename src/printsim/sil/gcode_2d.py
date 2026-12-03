@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from .kalico_bridge import KalicoBundle
-from .plant import PlantParams
+from .plant import FaultConfig, PlantParams
 
 if TYPE_CHECKING:
     from .runner import BenchReport
@@ -182,6 +182,7 @@ class Sim2DResult:
     smoother_x: str
     smoother_y: str
     total_time_ms: float
+    frame_mode_peak_um: float = 0.0
 
     def summary_metrics(self) -> dict[str, Any]:
         return {
@@ -193,6 +194,7 @@ class Sim2DResult:
             "max_contour_err_um": round(self.max_contour_err_um, 2),
             "outer_wall_max_err_um": round(self.outer_wall_max_err_um, 2),
             "rms_contour_err_um": round(self.rms_contour_err_um, 2),
+            "frame_mode_peak_um": round(self.frame_mode_peak_um, 2),
             "bowden_pa_corner_err_um": round(self.bowden_pa_corner_err_um, 2),
             "peak_iq_a": round(self.peak_iq_a, 3),
             "peak_vq_v": round(self.peak_vq_v, 2),
@@ -536,9 +538,18 @@ def _apply_smoother_1d(
     freq_hz: float,
     damping: float,
 ) -> tuple[np.ndarray, float]:
+    from .kalico_chelper import CompiledIntegrateSmoother, is_kalico_chelper_available
+
     sd = bundle.shaper_defs
     cfg = {s.name: s for s in sd.INPUT_SMOOTHERS}[smoother_name]
     C, t_sm = cfg.init_func(freq_hz, damping)
+    if is_kalico_chelper_available(bundle.repo_root):
+        t_grid = np.arange(len(pos_raw), dtype=np.float64) * dt
+        c_smoother = CompiledIntegrateSmoother(bundle.repo_root)
+        pos_sm = c_smoother.smooth_axis_profile(
+            t_grid, pos_raw, C, float(t_sm), normalized=True
+        )
+        return pos_sm, float(t_sm)
     offset = sd.get_smoother_offset(C, t_sm, normalized=True)
     half_n = int(math.ceil((0.5 * t_sm + abs(offset)) / dt)) + 2
     tk = np.arange(-half_n, half_n + 1) * dt
@@ -553,7 +564,7 @@ def _apply_smoother_1d(
     w[mask] = val
     w = w / (np.sum(w) * dt)
     pos_pad = np.pad(pos_raw, half_n, mode="edge")
-    pos_sm = np.convolve(pos_pad, w[::-1] * dt, mode="valid")
+    pos_sm = np.convolve(pos_pad, w * dt, mode="valid")
     return pos_sm, float(t_sm)
 
 
@@ -568,6 +579,8 @@ def _generate_corexy_ff_tables_2d(
     rail_friction_ff_n: float = 2.0,
     sync_rate_hz: int = 2000,
     ma_per_lsb: float = 1.0,
+    cogging_lut_a: Any = None,
+    cogging_lut_b: Any = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Generate real Kalico FFTableGenerator velocity & Iq tables for CoreXY Belts A & B."""
     ff_mod = bundle.tmc4671_ff_table
@@ -615,7 +628,12 @@ def _generate_corexy_ff_tables_2d(
     n_ticks = int(math.ceil(t_max / dt_table)) + 1
     t_tab = np.arange(n_ticks, dtype=float) * dt_table
 
-    def _gen_belt(sample_belt, p0_belt: float, load_signs: tuple[float, float]) -> tuple[np.ndarray, np.ndarray]:
+    def _gen_belt(
+        sample_belt,
+        p0_belt: float,
+        load_signs: tuple[float, float],
+        cogging_lut: Any = None,
+    ) -> tuple[np.ndarray, np.ndarray]:
         gen = ff_mod.FFTableGenerator(
             tick_time=dt_table,
             vel_per_mm_s=vel_per_mm_s,
@@ -634,6 +652,7 @@ def _generate_corexy_ff_tables_2d(
             rail_friction_ff_n=rail_friction_ff_n,
             rail_friction_ma_per_n=fric_g,
             rail_friction_v0_mm_s=params.rail_friction_v0_m_s * 1000.0,
+            cogging_lut=cogging_lut,
         )
         gen.start(0.0, p0_belt, p0_a, p0_b)
         entries = gen.generate(sample_belt, sample_a, sample_b, t_max)
@@ -646,8 +665,8 @@ def _generate_corexy_ff_tables_2d(
                 iq_tab[idx] = (trq_lsb * ma_per_lsb) / 1000.0
         return v_tab, iq_tab
 
-    va_tab, iqa_tab = _gen_belt(sample_a, p0_a, (1.0, 1.0))
-    vb_tab, iqb_tab = _gen_belt(sample_b, p0_b, (1.0, -1.0))
+    va_tab, iqa_tab = _gen_belt(sample_a, p0_a, (1.0, 1.0), cogging_lut=cogging_lut_a)
+    vb_tab, iqb_tab = _gen_belt(sample_b, p0_b, (1.0, -1.0), cogging_lut=cogging_lut_b)
 
     # Kelvin-Voigt belt-stretch pre-compensation on X and Y, mapped to CoreXY Belts A & B
     x_load_tab = np.interp(t_tab, t_grid, x_sm_mm)
@@ -707,9 +726,14 @@ def simulate_gcode_2d(
     smoother_damping_x: float = 0.18,
     bowden_pa_residual_s: float = 0.004,
     line_width_um: float = 450.0,
+    faults: FaultConfig | None = None,
+    include_frame_mode: bool = True,
+    cogging_lut_a: Any = None,
+    cogging_lut_b: Any = None,
     seed: int = 42,
 ) -> Sim2DResult:
     """Run coupled 2D X+Y CoreXY G-code simulation against real Kalico modules."""
+    flt = faults or FaultConfig()
     text = gcode_text if gcode_text is not None else BUILTIN_2D_TEST_GCODE
     moves, m106_events = parse_gcode_2d(text, bundle, feature_limits=feature_limits)
     if not moves:
@@ -719,7 +743,7 @@ def simulate_gcode_2d(
     dt = params.dt_plant_s
     t_grid, x_cmd, y_cmd, e_rate, feat_idx, feat_names = _sample_2d_trajectory(moves, dt)
 
-    # Apply real Kalico input smoothers independently to X and Y
+    # Apply real Kalico input smoothers independently to X and Y (nominal controller tuning)
     x_sm, _ = _apply_smoother_1d(bundle, x_cmd, dt, smoother_x, params.f_x_hz, smoother_damping_x)
     y_sm, _ = _apply_smoother_1d(bundle, y_cmd, dt, smoother_y, params.f_y_hz, smoother_damping_y)
 
@@ -732,6 +756,8 @@ def simulate_gcode_2d(
         y_sm,
         belt_inverse_mode="kelvin_voigt",
         rail_friction_ff_n=params.rail_friction_n,
+        cogging_lut_a=cogging_lut_a,
+        cogging_lut_b=cogging_lut_b,
     )
 
     # Interpolate 2 kHz tables onto 25 kHz FOC plant grid (SI units: m, m/s, A)
@@ -742,12 +768,14 @@ def simulate_gcode_2d(
     vb_ref = np.interp(t_grid, t_tab, vb_tab) * 1e-3
     iqb_ff = np.interp(t_grid, t_tab, iqb_tab)
 
-    # Coupled 25 kHz 2D X+Y Kelvin-Voigt belt + 180 Hz TMC4671 FOC + 2.0 N Coulomb friction
+    # Coupled 25 kHz 2D X+Y Kelvin-Voigt belt + 180 Hz TMC4671 FOC + Coulomb friction + faults + 2nd frame mode
     n = len(t_grid)
     rng = np.random.default_rng(seed)
 
-    wx = 2.0 * math.pi * params.f_x_hz
-    wy = 2.0 * math.pi * params.f_y_hz
+    f_x_true = params.f_x_hz * (1.0 + flt.df_frac)
+    f_y_true = params.f_y_hz * (1.0 + flt.df_frac)
+    wx = 2.0 * math.pi * f_x_true
+    wy = 2.0 * math.pi * f_y_true
     kx = params.m_x_kg * wx * wx
     cx = 2.0 * params.zeta_x * params.m_x_kg * wx
     ky = params.m_y_kg * wy * wy
@@ -759,17 +787,43 @@ def simulate_gcode_2d(
     n_mot_belt = float(params.motors_per_belt)
     m_rot_belt = n_mot_belt * m_rot_motor
     force_per_amp_motor = kt / r_p
+    force_per_amp_belt = n_mot_belt * force_per_amp_motor
 
     kp_v = m_rot_motor * (2.0 * math.pi * params.foc_vel_bw_hz) / force_per_amp_motor
     kp_p = 2.0 * math.pi * (params.foc_vel_bw_hz / 4.0)
-    enc_m = (params.rotation_distance_mm * 1e-3) / float(params.encoder_counts_per_rev)
-    f_fric_base = params.rail_friction_n
+    rot_m = params.rotation_distance_mm * 1e-3
+    enc_m = rot_m / float(params.encoder_counts_per_rev)
+    f_fric_base = params.rail_friction_n if flt.rail_friction_n is None else flt.rail_friction_n
     v0 = params.rail_friction_v0_m_s
     i_max = params.i_peak_max_a
     r_ph = params.r_phase_ohm
     mx = params.m_x_kg
     my = params.m_y_kg
     adc_sigma = params.adc_noise_rms_a
+
+    # Injectable disturbance constants
+    cog_a = flt.cogging_50x_ma * 1e-3
+    cog_phase_scale = 2.0 * math.pi * 50.0 / rot_m
+    f_bias = force_per_amp_belt * (flt.awd_rear_bias_ma * 1e-3)
+    hotspot_range = flt.hotspot_y_range_mm
+    hotspot_extra = flt.hotspot_extra_n
+    strike_t0 = flt.nozzle_strike_t_s
+    strike_t1 = (strike_t0 + flt.nozzle_strike_dur_s) if strike_t0 is not None else -1.0
+    strike_force = flt.nozzle_strike_force_n
+
+    # Optional 2nd structural/frame modal oscillator (coupled base/portal racking)
+    use_frame_mode = (
+        include_frame_mode
+        and params.frame_mode_freq_hz > 0.0
+        and (params.frame_mode_share_x > 0.0 or params.frame_mode_share_y > 0.0)
+    )
+    wf = 2.0 * math.pi * params.frame_mode_freq_hz
+    wf2 = wf * wf
+    two_zf_wf = 2.0 * params.frame_mode_damping * wf
+    share_fx = params.frame_mode_share_x
+    share_fy = params.frame_mode_share_y
+    xf = yf = vxf = vyf = 0.0
+    frame_peak_m = 0.0
 
     # Initial state at rest on starting coordinate
     sa = float(sa_ref[0])
@@ -789,10 +843,11 @@ def simulate_gcode_2d(
     noise_b_arr = rng.normal(0.0, adc_sigma, n)
 
     for i in range(n):
-        xl_hist[i] = xl * 1e3
-        yl_hist[i] = yl * 1e3
-        vxl_hist[i] = vxl * 1e3
-        vyl_hist[i] = vyl * 1e3
+        ti = float(t_grid[i])
+        xl_hist[i] = (xl + xf) * 1e3
+        yl_hist[i] = (yl + yf) * 1e3
+        vxl_hist[i] = (vxl + vxf) * 1e3
+        vyl_hist[i] = (vyl + vyf) * 1e3
 
         sa_q = round(sa / enc_m) * enc_m
         sb_q = round(sb / enc_m) * enc_m
@@ -829,13 +884,37 @@ def simulate_gcode_2d(
         f_belt_a = 0.5 * (f_belt_x + f_belt_y)
         f_belt_b = 0.5 * (f_belt_x - f_belt_y)
 
+        # Coulomb rail drag + optional localized Y rail hotspot
+        f_drag_y = f_fric_base
+        if hotspot_range is not None:
+            y_mm = yl * 1e3
+            if hotspot_range[0] <= y_mm <= hotspot_range[1]:
+                f_drag_y += hotspot_extra
         f_fric_x = f_fric_base * math.tanh(vxl / v0)
-        f_fric_y = f_fric_base * math.tanh(vyl / v0)
+        f_fric_y = f_drag_y * math.tanh(vyl / v0)
 
-        aa = (n_mot_belt * force_per_amp_motor * iq_a - f_belt_a) / m_rot_belt
-        ab = (n_mot_belt * force_per_amp_motor * iq_b - f_belt_b) / m_rot_belt
-        axl = (f_belt_x - f_fric_x) / mx
-        ayl = (f_belt_y - f_fric_y) / my
+        # Optional mid-corner nozzle strike external blocking force
+        f_strike_x = 0.0
+        f_strike_y = 0.0
+        if strike_t0 is not None and strike_t0 <= ti <= strike_t1:
+            spd = math.hypot(vxl, vyl)
+            if spd > 1e-6:
+                f_strike_x = strike_force * (vxl / spd)
+                f_strike_y = strike_force * (vyl / spd)
+            else:
+                f_strike_y = strike_force
+
+        # Optional 50x/rev motor cogging ripple + AWD rear bias
+        f_cog_a = force_per_amp_belt * cog_a * math.sin(cog_phase_scale * sa) if cog_a != 0.0 else 0.0
+        f_cog_b = force_per_amp_belt * cog_a * math.sin(cog_phase_scale * sb) if cog_a != 0.0 else 0.0
+
+        f_mot_a = force_per_amp_belt * iq_a - f_cog_a - f_bias
+        f_mot_b = force_per_amp_belt * iq_b - f_cog_b + f_bias
+
+        aa = (f_mot_a - f_belt_a) / m_rot_belt
+        ab = (f_mot_b - f_belt_b) / m_rot_belt
+        axl = (f_belt_x - f_fric_x - f_strike_x) / mx
+        ayl = (f_belt_y - f_fric_y - f_strike_y) / my
 
         va += aa * dt
         vb += ab * dt
@@ -845,6 +924,19 @@ def simulate_gcode_2d(
         sb += vb * dt
         xl += vxl * dt
         yl += vyl * dt
+
+        if use_frame_mode:
+            axf = -share_fx * axl - two_zf_wf * vxf - wf2 * xf
+            ayf = -share_fy * ayl - two_zf_wf * vyf - wf2 * yf
+            vxf += axf * dt
+            vyf += ayf * dt
+            xf += vxf * dt
+            yf += vyf * dt
+            f_mag = math.hypot(xf, yf)
+            if f_mag > frame_peak_m:
+                frame_peak_m = f_mag
+
+    frame_mode_peak_um = frame_peak_m * 1e6
 
     # 2D geometric contour error (point-to-commanded-polyline) & dynamic tracking error
     contour_err_um = _compute_polyline_contour_error_um(xl_hist, yl_hist, moves)
@@ -923,6 +1015,7 @@ def simulate_gcode_2d(
         smoother_x=smoother_x,
         smoother_y=smoother_y,
         total_time_ms=float(t_grid[-1] * 1000.0),
+        frame_mode_peak_um=frame_mode_peak_um,
     )
 
 
@@ -1245,7 +1338,13 @@ def write_sil_html_report(
         )
 
     overall_cls = "pass" if report.passed else "fail"
-    overall_txt = "ALL 6 SCENARIOS PASS" if report.passed else "BENCH FAILED"
+    n_scen = len(report.scenarios)
+    overall_txt = f"ALL {n_scen} SCENARIOS PASS" if report.passed else "BENCH FAILED"
+    frame_sub = (
+        f" &middot; Frame={p['frame_mode_freq_hz']} Hz"
+        if p.get("frame_mode_freq_hz", 0.0)
+        else ""
+    )
 
     doc = f"""<!DOCTYPE html>
 <html lang="en">
@@ -1345,7 +1444,7 @@ def write_sil_html_report(
       <h1>Kalico SIL/FIL Virtual Bench Report — {html.escape(report.printer_name)}</h1>
       <div class="sub">
         Plant: Y={p['f_y_hz']} Hz (&zeta;={p['zeta_y']}, m_y={p['m_y_g']} g) &middot;
-        X={p['f_x_hz']} Hz (&zeta;={p['zeta_x']}, m_x={p['m_x_g']} g) &middot;
+        X={p['f_x_hz']} Hz (&zeta;={p['zeta_x']}, m_x={p['m_x_g']} g){frame_sub} &middot;
         FOC={p['foc_vel_bw_hz']} Hz &middot;
         Smoothers: X={html.escape(sim_2d.smoother_x)}, Y={html.escape(sim_2d.smoother_y)} &middot;
         Source: {html.escape(sim_2d.source)}
@@ -1357,6 +1456,7 @@ def write_sil_html_report(
   <div class="kpis">
     <div class="kpi"><div class="lbl">Outer-Wall Max Err</div><div class="val">{sim_2d.outer_wall_max_err_um:.2f} &mu;m</div></div>
     <div class="kpi"><div class="lbl">Overall Max Contour Err</div><div class="val">{sim_2d.max_contour_err_um:.2f} &mu;m</div></div>
+    <div class="kpi"><div class="lbl">Frame Mode Peak</div><div class="val">{sim_2d.frame_mode_peak_um:.2f} &mu;m</div></div>
     <div class="kpi"><div class="lbl">Bowden PA Corner Err</div><div class="val">{sim_2d.bowden_pa_corner_err_um:.2f} &mu;m</div></div>
     <div class="kpi"><div class="lbl">Peak Per-Motor Iq</div><div class="val">{sim_2d.peak_iq_a:.2f} / {i_peak_max:.2f} A</div></div>
     <div class="kpi"><div class="lbl">Peak Bus Vq</div><div class="val">{sim_2d.peak_vq_v:.1f} / {v_bus_usable:.1f} V</div></div>
@@ -1381,7 +1481,7 @@ def write_sil_html_report(
   </div>
 
   <div class="card">
-    <h2>4. Complete 6-Scenario Virtual Bench Pass/Fail Scorecard</h2>
+    <h2>4. Complete {n_scen}-Scenario Virtual Bench Pass/Fail Scorecard</h2>
     <table>
       <thead>
         <tr><th>Scenario</th><th>Status</th><th>Measured Telemetry</th></tr>

@@ -46,6 +46,11 @@ class PlantParams:
     fixed_span_mm: float = 31.0
     motors_per_belt: int = 2
     dt_plant_s: float = 1.0 / 25000.0
+    # 2nd structural/frame modal oscillator (0.0 Hz disables)
+    frame_mode_freq_hz: float = 0.0
+    frame_mode_damping: float = 0.025
+    frame_mode_share_x: float = 0.0
+    frame_mode_share_y: float = 0.0
 
     @classmethod
     def from_printer_spec(cls, spec: Any) -> "PlantParams":
@@ -93,6 +98,19 @@ class PlantParams:
             if ht and i_pk > 0:
                 kt_pk = float(ht) / i_pk
 
+        # 2nd structural/frame mode (e.g. open-front portal racking on 2020 vs stiff 3030)
+        f_frame = float(getattr(res.modal_fea, "fundamental_freq_hz", 0.0) or 0.0)
+        z_frame = float(getattr(res.modal_fea, "frame_damping_ratio", 0.025) or 0.025)
+        raw_share_x = float((getattr(sx, "compliance_share_pct", None) or {}).get("frame", 0.0)) / 100.0
+        raw_share_y = float((getattr(sy, "compliance_share_pct", None) or {}).get("frame", 0.0)) / 100.0
+        # Sub-resonance modal participation: only frame modes sitting below the
+        # primary axis resonance escape the primary smoother + Kelvin-Voigt belt inverse.
+        modal_participation = 0.15
+        sep_x = max(0.0, 1.0 - (f_frame / max(f_x, 1.0)) ** 2) if f_frame > 0.0 else 0.0
+        sep_y = max(0.0, 1.0 - (f_frame / max(f_y, 1.0)) ** 2) if f_frame > 0.0 else 0.0
+        frame_share_x = raw_share_x * sep_x * modal_participation
+        frame_share_y = raw_share_y * sep_y * modal_participation
+
         bv = spec.kinematics.build_volume_mm
         return cls(
             name=spec.name,
@@ -113,6 +131,10 @@ class PlantParams:
             x_max_mm=float(bv[0]),
             y_max_mm=float(bv[1]),
             motors_per_belt=motors_per_belt,
+            frame_mode_freq_hz=f_frame,
+            frame_mode_damping=z_frame,
+            frame_mode_share_x=frame_share_x,
+            frame_mode_share_y=frame_share_y,
         )
 
 

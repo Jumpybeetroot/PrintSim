@@ -9,17 +9,20 @@ pure-Python and zero-overhead.
 """
 
 from .kalico_bridge import CompiledSyncISR, KalicoBundle, load_kalico_bundle
+from .kalico_chelper import CompiledIntegrateSmoother, is_kalico_chelper_available
 from .plant import FaultConfig, PlantParams, SimResult, simulate_2d_coupled_plant
 from .runner import BenchReport, ScenarioResult, run_virtual_bench
 
 __all__ = [
     "BenchReport",
+    "CompiledIntegrateSmoother",
     "CompiledSyncISR",
     "FaultConfig",
     "KalicoBundle",
     "PlantParams",
     "ScenarioResult",
     "SimResult",
+    "is_kalico_chelper_available",
     "load_kalico_bundle",
     "run_virtual_bench",
     "simulate_2d_coupled_plant",
