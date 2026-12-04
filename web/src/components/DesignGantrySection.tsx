@@ -52,6 +52,7 @@ import {
   getGantryKitAffectsItems,
   syncDriveModeWithHardwareKit,
 } from "../utils/kitPresets";
+import { inferAutoXBeamMaterial } from "../utils/beamMaterials";
 
 const DRIVE_TYPE_OPTIONS: Array<{ id: DriveType; label: string; shortLabel: string }> = [
   { id: "open_loop_stepper", label: "Open-Loop Stepper", shortLabel: "Open-Loop Stepper" },
@@ -516,54 +517,6 @@ const FALLBACK_GANTRY_WEIGHT_CLASSES: GantryWeightClassItem[] = [
     notes: "Heavy billet CNC 7075-T6 AWD / double-shear XY blocks & thick Y-carriages.",
   },
 ];
-
-function isCarbonTubeMaterial(matId: string): boolean {
-  return matId.startsWith("carbon_fiber_") && matId !== "carbon_fiber_plate";
-}
-
-function inferAutoXBeamMaterial(profileId: string, currentMaterial: string): string | null {
-  if (profileId.startsWith("cf_tube_20x20_carbonara")) {
-    if (
-      currentMaterial !== "carbon_fiber_torsional_45" &&
-      currentMaterial !== "carbon_fiber_m40j_hm"
-    ) {
-      return "carbon_fiber_torsional_45";
-    }
-    return null;
-  }
-  if (profileId.startsWith("cf_tube_")) {
-    return isCarbonTubeMaterial(currentMaterial) ? null : "carbon_fiber_torsional_45";
-  }
-  if (profileId.startsWith("ti_tube_")) return "titanium_grade5";
-  if (
-    profileId === "unsupported_rail" ||
-    profileId.startsWith("steel_tube_") ||
-    profileId.startsWith("steel_rod_")
-  ) {
-    return "steel_4140";
-  }
-  if (profileId === "cnc_al_monocoque_20x20") {
-    return currentMaterial === "aluminum_6061_t6" || currentMaterial === "aluminum_7075_t6"
-      ? null
-      : "aluminum_7075_t6";
-  }
-  if (profileId === "cnc_al_truss_voron24_lw" || profileId === "cnc_al_fysetc_v0_15x15") {
-    return currentMaterial === "aluminum_6061_t6" || currentMaterial === "aluminum_7075_t6"
-      ? null
-      : "aluminum_6061_t6";
-  }
-  if (
-    (profileId.startsWith("extrusion_") ||
-      profileId.startsWith("al_tube_") ||
-      profileId.startsWith("cnc_al_")) &&
-    (isCarbonTubeMaterial(currentMaterial) ||
-      currentMaterial === "titanium_grade5" ||
-      currentMaterial === "steel_4140")
-  ) {
-    return "aluminum_6063_t5";
-  }
-  return null;
-}
 
 const FALLBACK_RAIL_PRELOAD_FRACTION: Record<RailPreloadType, number> = {
   ZF: 0.002,
@@ -2277,6 +2230,21 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                 )}
               </div>
 
+              <details
+                className="sub-accordion"
+                key={advancedMode ? "dg-belt-cal-eng" : "dg-belt-cal-std"}
+                open={advancedMode || undefined}
+              >
+                <summary>
+                  <span>Belt Tension Mismatch &amp; Thermal Drift</span>
+                  <span className="sub-accordion-tag">
+                    {spec.gantry.belt.tension_mismatch_pct ?? 0}% mismatch ·{" "}
+                    {spec.gantry.belt.pretension_set_temp_c != null
+                      ? `${spec.gantry.belt.pretension_set_temp_c}°C`
+                      : "chamber"}
+                  </span>
+                </summary>
+                <div className="sub-accordion-body">
               <div className="field-grid-2">
                 {spec.architecture === "corexy" && (
                   <div className="field-row">
@@ -2331,6 +2299,8 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                   />
                 </div>
               </div>
+                </div>
+              </details>
               {beltDyn && (beltDyn.thermal_tension_delta_n !== 0 || beltDyn.coupling_kappa !== 0) && (
                 <div className="hint-line">
                   {beltDyn.thermal_tension_delta_n !== 0 &&

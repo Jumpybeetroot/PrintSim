@@ -892,6 +892,19 @@ export const DesignBedZSection: React.FC<DesignBedZSectionProps> = ({
         })()}
       </div>
 
+      <details
+        className="sub-accordion"
+        key={advancedMode ? "db-size-eng" : "db-size-std"}
+        open={advancedMode || undefined}
+      >
+        <summary>
+          <span>Base Bed Size &amp; Heater</span>
+          <span className="sub-accordion-tag">
+            {Math.round(spec.bed.size_mm[0])}×{Math.round(spec.bed.size_mm[1])} mm ·{" "}
+            {Math.round(spec.bed.heater_power_w)} W
+          </span>
+        </summary>
+        <div className="sub-accordion-body">
       <div className="field-grid-3">
         <div className="field-row">
           <label htmlFor="db-bed-w-mm-3" title="Build Plate Width (mm)">Bed W (mm)</label>
@@ -957,6 +970,8 @@ export const DesignBedZSection: React.FC<DesignBedZSectionProps> = ({
           />
         </div>
       </div>
+        </div>
+      </details>
 
       <div className="field-grid-2 wide-last">
         <div className="field-row">

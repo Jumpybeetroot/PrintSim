@@ -29,6 +29,9 @@ import {
   mapStepProblemSeverity,
   WizardGoal,
 } from "../utils/guidedDiagnostics";
+import { ModifiedChangesPopover } from "./ModifiedChangesPopover";
+import { countChangesByGuidedStep, SpecChangeItem } from "../utils/specDiff";
+import { inferAutoXBeamMaterial } from "../utils/beamMaterials";
 
 export interface GuidedWizardPanelProps {
   catalog: CatalogResponse | null;
@@ -53,6 +56,10 @@ export interface GuidedWizardPanelProps {
   onStepChange?: (step: number) => void;
   goal?: WizardGoal;
   onGoalChange?: (goal: WizardGoal) => void;
+  specChanges?: SpecChangeItem[];
+  onRevertSpecField?: (path: string, label: string) => void;
+  onResetAllToBaseline?: () => void;
+  onOpenSettingsSearch?: () => void;
 }
 
 const WIZARD_STEPS = [
@@ -152,6 +159,10 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
   onStepChange,
   goal: controlledGoal,
   onGoalChange,
+  specChanges = [],
+  onRevertSpecField,
+  onResetAllToBaseline,
+  onOpenSettingsSearch,
 }) => {
   const [localStep, setLocalStep] = useState<number>(0);
   const [localGoal, setLocalGoal] = useState<WizardGoal>("accel");
@@ -179,6 +190,11 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
   const activePresetMeta = useMemo(
     () => catalog?.presets.find((p) => p.id === selectedPreset) ?? null,
     [catalog, selectedPreset]
+  );
+
+  const stepChangeCounts = useMemo(
+    () => countChangesByGuidedStep(specChanges),
+    [specChanges]
   );
 
   if (!catalog || !spec) {
@@ -233,6 +249,7 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
   const matchedWeightClass = gantryWeightClasses.find(
     (cls) => Math.abs(cls.carriage_mass_g - spec.gantry.carriage_mass_g) <= 6
   );
+
   const toolheadPresets = catalog.toolhead_presets ?? [];
   const hotendPresets = catalog.hotend_presets ?? [];
   const xyStepper = spec.kinematics.xy_stepper;
@@ -305,9 +322,20 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
       <div className="gw-header">
         <div className="gw-header-top">
           <span className="gw-eyebrow">Guided Upgrade Mode</span>
-          <span className="badge-pill">
-            Step {step + 1} of {WIZARD_STEPS.length}
-          </span>
+          <div className="gw-header-badges">
+            {specChanges.length > 0 && onRevertSpecField && onResetAllToBaseline && (
+              <ModifiedChangesPopover
+                changes={specChanges}
+                baselineLabel={baselineLabel}
+                onRevertField={onRevertSpecField}
+                onResetAll={onResetAllToBaseline}
+                onJumpToChange={(c) => setStep(c.guidedStep)}
+              />
+            )}
+            <span className="badge-pill">
+              Step {step + 1} of {WIZARD_STEPS.length}
+            </span>
+          </div>
         </div>
         <nav className="gw-stepper" aria-label="Guided setup steps">
           {WIZARD_STEPS.map((s) => {
@@ -315,6 +343,7 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
             const isDone = s.id < step;
             const sev = stepSeverity[s.id];
             const showDot = sev === "critical" || sev === "high";
+            const modCount = stepChangeCounts[s.id] ?? 0;
             return (
               <button
                 key={s.id}
@@ -323,18 +352,22 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
                 aria-current={isCurrent ? "step" : undefined}
                 title={
                   showDot
-                    ? `${s.title} — ${sev === "critical" ? "critical issue" : "top bottleneck"} detected`
-                    : s.title
+                    ? `${s.title} — ${sev === "critical" ? "critical issue" : "top bottleneck"} detected${modCount > 0 ? ` · ${modCount} modified` : ""}`
+                    : modCount > 0
+                      ? `${s.title} · ${modCount} modified`
+                      : s.title
                 }
                 onClick={() => setStep(s.id)}
               >
                 <span>{s.short}</span>
-                {showDot && (
+                {showDot ? (
                   <span
                     className={`gw-step-dot ${sev === "critical" ? "bad" : "warn"}`}
                     aria-hidden="true"
                   />
-                )}
+                ) : modCount > 0 ? (
+                  <span className="section-mod-dot" aria-hidden="true" />
+                ) : null}
               </button>
             );
           })}
@@ -349,6 +382,11 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
             <div className="section-title">
               <span>1. Your Printer &amp; Goal</span>
             </div>
+            <p className="gw-step-intro">
+              Pick your starting printer and what you want to improve — we&apos;ll rank your
+              highest-impact upgrades live on the right. Click any part in 3D to jump straight to
+              it.
+            </p>
 
             <div className="gw-printer-box">
               <div className="gw-printer-box-info">
@@ -871,19 +909,8 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
                     const label = catalog.profiles.find((p) => p.id === val)?.name || val;
                     update((d) => {
                       d.gantry.x_beam_profile = val;
-                      if (val.includes("cf_") || val.includes("carbon")) {
-                        d.gantry.x_beam_material = "carbon_fiber";
-                      } else if (val.includes("ti_") || val.includes("titanium")) {
-                        d.gantry.x_beam_material = "titanium_grade5";
-                      } else if (val.includes("steel")) {
-                        d.gantry.x_beam_material = "steel_4140";
-                      } else if (
-                        d.gantry.x_beam_material === "carbon_fiber" ||
-                        d.gantry.x_beam_material === "titanium_grade5" ||
-                        d.gantry.x_beam_material === "steel_4140"
-                      ) {
-                        d.gantry.x_beam_material = "aluminum_6061_t6";
-                      }
+                      const autoMat = inferAutoXBeamMaterial(val, d.gantry.x_beam_material);
+                      if (autoMat) d.gantry.x_beam_material = autoMat;
                     }, `X-Beam → ${label}`);
                   }}
                 >
@@ -1608,6 +1635,16 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
                 >
                   Fine-Tune in Standard Studio →
                 </button>
+                <p className="gw-graduate-note">
+                  Want belt tension curves, Klipper input-shaper graphs, or Kalico FOC tuning?
+                  Standard Studio unlocks them while keeping your exact build.
+                  {onOpenSettingsSearch && (
+                    <>
+                      {" "}
+                      Or press <kbd className="topbar-kbd">⌘K</kbd> anytime to jump to any setting.
+                    </>
+                  )}
+                </p>
               </div>
             </div>
           </div>

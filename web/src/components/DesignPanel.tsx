@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { onTabListKeyDown } from "../utils/a11y";
 import { DesignAnchoringSection, DesignFrameSection } from "./DesignFrameSection";
 import { DesignBedZSection } from "./DesignBedZSection";
@@ -17,6 +17,8 @@ import {
   countActiveModelOverrides,
 } from "./ModelOverrideControl";
 import { ModelConfidenceModal } from "./ModelConfidenceModal";
+import { ModifiedChangesPopover } from "./ModifiedChangesPopover";
+import { countChangesBySection, SpecChangeItem } from "../utils/specDiff";
 import {
   CatalogResponse,
   GantryBracketInfo,
@@ -68,6 +70,12 @@ const DESIGN_SECTIONS = [
 interface Props {
   studioMode?: StudioMode;
   onStudioModeChange?: (mode: StudioMode) => void;
+  specChanges?: SpecChangeItem[];
+  baselineLabel?: string;
+  onRevertSpecField?: (path: string, label: string) => void;
+  onResetAllToBaseline?: () => void;
+  onJumpToChange?: (change: SpecChangeItem) => void;
+  onOpenSettingsSearch?: () => void;
   catalog: CatalogResponse | null;
   sim: SimulationResponse | null;
   selectedPreset: string;
@@ -143,6 +151,12 @@ const PART_FEA_METAL_IDS = new Set([
 export const DesignPanel: React.FC<Props> = ({
   studioMode = "engineer",
   onStudioModeChange,
+  specChanges = [],
+  baselineLabel = "Stock",
+  onRevertSpecField,
+  onResetAllToBaseline,
+  onJumpToChange,
+  onOpenSettingsSearch,
   catalog,
   sim,
   selectedPreset,
@@ -236,6 +250,11 @@ export const DesignPanel: React.FC<Props> = ({
 
   const [showHints, setShowHints] = useState<boolean>(() => loadShowHintsPreference());
   const advancedMode = studioMode === "engineer";
+  const sectionChangeCounts = useMemo(
+    () => countChangesBySection(specChanges),
+    [specChanges]
+  );
+
   const visibleDesignSections = advancedMode
     ? DESIGN_SECTIONS
     : DESIGN_SECTIONS.filter((sec) => sec.id !== "issues" && sec.id !== "sim");
@@ -548,6 +567,15 @@ export const DesignPanel: React.FC<Props> = ({
               <span className="saved-autosave-dot" />
               <span>Auto-saved</span>
             </span>
+            {specChanges.length > 0 && onRevertSpecField && onResetAllToBaseline && (
+              <ModifiedChangesPopover
+                changes={specChanges}
+                baselineLabel={baselineLabel}
+                onRevertField={onRevertSpecField}
+                onResetAll={onResetAllToBaseline}
+                onJumpToChange={onJumpToChange}
+              />
+            )}
             <div className="session-save-btns">
               <button
                 type="button"
@@ -621,6 +649,16 @@ export const DesignPanel: React.FC<Props> = ({
                     : "All Settings →"}
                 </button>
               )}
+              {onOpenSettingsSearch && (
+                <button
+                  type="button"
+                  className="hints-pill"
+                  onClick={onOpenSettingsSearch}
+                  title="Jump to any printer setting across Guided, Standard, or Engineer modes (⌘K)"
+                >
+                  Find setting…
+                </button>
+              )}
               <button
                 type="button"
                 className="mode-info-link"
@@ -679,17 +717,26 @@ export const DesignPanel: React.FC<Props> = ({
 
         {tab === "params" && (
           <nav className="section-jump" aria-label="Jump to section">
-            {visibleDesignSections.map((sec) => (
-              <button
-                key={sec.id}
-                type="button"
-                className={`chip-btn ${activeSection === sec.id ? "active" : ""}`}
-                aria-current={activeSection === sec.id ? "true" : undefined}
-                onClick={() => jumpToSection(sec.id)}
-              >
-                {sec.label}
-              </button>
-            ))}
+            {visibleDesignSections.map((sec) => {
+              const modCount = sectionChangeCounts[sec.id] ?? 0;
+              return (
+                <button
+                  key={sec.id}
+                  type="button"
+                  className={`chip-btn ${activeSection === sec.id ? "active" : ""}`}
+                  aria-current={activeSection === sec.id ? "true" : undefined}
+                  onClick={() => jumpToSection(sec.id)}
+                  title={
+                    modCount > 0
+                      ? `${sec.label} (${modCount} setting${modCount === 1 ? "" : "s"} modified from stock)`
+                      : undefined
+                  }
+                >
+                  <span>{sec.label}</span>
+                  {modCount > 0 && <span className="section-mod-dot" aria-hidden="true" />}
+                </button>
+              );
+            })}
           </nav>
         )}
 

@@ -227,6 +227,13 @@ interface Props {
   /** Unified Studio detail level (Simple / Advanced / Engineer), shared with the right sidebar. */
   detailLevel?: MotionAmpViewLevel;
   onDetailLevelChange?: (level: MotionAmpViewLevel) => void;
+  /** Jump to the corresponding left-sidebar section or Guided wizard step for a clicked 3D part. */
+  onEditPartSection?: (sectionId: string, guidedStep: number) => void;
+  leftSidebarCollapsed?: boolean;
+  rightSidebarCollapsed?: boolean;
+  onToggleLeftSidebar?: () => void;
+  onToggleRightSidebar?: () => void;
+  onToggleFocus3d?: () => void;
 }
 
 type FeaVisLayer =
@@ -299,6 +306,40 @@ function isObjectEffectivelyVisible(obj: THREE.Object3D): boolean {
 
 const _shellCol = new THREE.Color();
 
+function mapPartToEditSection(part: InspectedPartInfo): {
+  sectionId: string;
+  guidedStep: number;
+  label: string;
+} {
+  const hay = `${part.subsystem} ${part.name} ${part.role} ${part.key}`.toLowerCase();
+  if (hay.includes("hotend") || hay.includes("nozzle") || hay.includes("heater block")) {
+    return { sectionId: "hotend", guidedStep: 3, label: "Hotend" };
+  }
+  if (
+    part.subsystem === "toolhead" ||
+    hay.includes("toolhead") ||
+    hay.includes("extruder") ||
+    hay.includes("carriage")
+  ) {
+    return { sectionId: "toolhead", guidedStep: 3, label: "Toolhead" };
+  }
+  if (
+    part.subsystem === "gantry" ||
+    hay.includes("belt") ||
+    hay.includes("gantry") ||
+    hay.includes("motor") ||
+    hay.includes("pulley") ||
+    hay.includes("idler") ||
+    hay.includes("rail")
+  ) {
+    return { sectionId: "gantry", guidedStep: 2, label: "Gantry & Motion" };
+  }
+  if (part.subsystem === "bed" || hay.includes("bed") || hay.includes("leadscrew") || hay.includes("z_")) {
+    return { sectionId: "bed", guidedStep: 4, label: "Bed & Z" };
+  }
+  return { sectionId: "frame", guidedStep: 1, label: "Frame" };
+}
+
 export const PrinterViewport: React.FC<Props> = ({
   sim,
   solidFea,
@@ -335,6 +376,12 @@ export const PrinterViewport: React.FC<Props> = ({
   onOpenBeltSimTab,
   detailLevel: detailLevelProp,
   onDetailLevelChange,
+  onEditPartSection,
+  leftSidebarCollapsed = false,
+  rightSidebarCollapsed = false,
+  onToggleLeftSidebar,
+  onToggleRightSidebar,
+  onToggleFocus3d,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const beltSimRef = useRef<BeltSimRun | null>(beltSim);
@@ -934,6 +981,27 @@ export const PrinterViewport: React.FC<Props> = ({
     cameraAnimRef.current.active = true;
     requestRenderRef.current?.();
   }, []);
+
+  useEffect(() => {
+    const onViewportKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        Boolean(target?.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key.toLowerCase() === "r") {
+        e.preventDefault();
+        resetPrinterCameraView();
+      }
+    };
+    window.addEventListener("keydown", onViewportKey);
+    return () => window.removeEventListener("keydown", onViewportKey);
+  }, [resetPrinterCameraView]);
 
   const ensureIsolationTargetVisible = useCallback((target: FlexIsolationTarget) => {
     if (target.kind === "part_key") {
@@ -12680,13 +12748,25 @@ export const PrinterViewport: React.FC<Props> = ({
 
       <div className="viewport-hud-top">
         <div className="viewport-hud-top-left">
+          {onToggleLeftSidebar && (
+            <button
+              type="button"
+              className={`hud-tools-trigger hud-sidebar-toggle ${leftSidebarCollapsed ? "has-active" : ""}`}
+              onClick={onToggleLeftSidebar}
+              aria-pressed={leftSidebarCollapsed}
+              aria-label={leftSidebarCollapsed ? "Show Design sidebar" : "Hide Design sidebar"}
+              title={leftSidebarCollapsed ? "Show Design sidebar" : "Collapse Design sidebar for wider 3D view"}
+            >
+              {leftSidebarCollapsed ? "›" : "‹"}
+            </button>
+          )}
           <div className="hud-pill-group hud-view-modes" role="group" aria-label="View mode">
             {(
               (motionAmpLevel === "simple"
                 ? [
-                    ["assembly", "Assembly", "3D Printer Structural Assembly"],
-                    ["fea_stress", "FEA", "Frame Static FEA Stress & Deflection"],
-                    ["modal", "Modal", "Animated 3D Modal Vibration Shapes"],
+                    ["assembly", "3D Printer", "Interactive 3D printer assembly — click any part to inspect or edit it"],
+                    ["fea_stress", "Flex", "See where the frame and gantry bend under load"],
+                    ["modal", "Vibration", "Animated 3D vibration modes that cause ringing"],
                   ]
                 : motionAmpLevel === "advanced"
                   ? [
@@ -12720,6 +12800,45 @@ export const PrinterViewport: React.FC<Props> = ({
             ))}
           </div>
 
+          {motionAmpLevel === "simple" && (
+            <button
+              type="button"
+              className="hud-tools-trigger"
+              onClick={resetPrinterCameraView}
+              title="Reset 3D camera view (R)"
+            >
+              Reset View
+            </button>
+          )}
+
+          {onToggleFocus3d && (
+            <button
+              type="button"
+              className={`hud-tools-trigger hud-sidebar-toggle ${
+                leftSidebarCollapsed && rightSidebarCollapsed ? "has-active" : ""
+              }`}
+              onClick={onToggleFocus3d}
+              aria-pressed={leftSidebarCollapsed && rightSidebarCollapsed}
+              title="Toggle full-width 3D Focus mode (F)"
+            >
+              {leftSidebarCollapsed && rightSidebarCollapsed ? "Exit 3D Focus" : "3D Focus"}
+            </button>
+          )}
+
+          {onToggleRightSidebar && (
+            <button
+              type="button"
+              className={`hud-tools-trigger hud-sidebar-toggle ${rightSidebarCollapsed ? "has-active" : ""}`}
+              onClick={onToggleRightSidebar}
+              aria-pressed={rightSidebarCollapsed}
+              aria-label={rightSidebarCollapsed ? "Show Results sidebar" : "Hide Results sidebar"}
+              title={rightSidebarCollapsed ? "Show Results sidebar" : "Collapse Results sidebar for wider 3D view"}
+            >
+              {rightSidebarCollapsed ? "‹" : "›"}
+            </button>
+          )}
+
+          {motionAmpLevel !== "simple" && (
           <div className="hud-tools-wrap" ref={toolsMenuRef}>
             <button
               type="button"
@@ -12859,8 +12978,9 @@ export const PrinterViewport: React.FC<Props> = ({
               </div>
             )}
           </div>
+          )}
 
-          {isPrinterAssemblyView && sim && (
+          {motionAmpLevel !== "simple" && isPrinterAssemblyView && sim && (
             <div className="hud-display-wrap" ref={displayMenuRef}>
               <button
                 type="button"
@@ -12994,7 +13114,7 @@ export const PrinterViewport: React.FC<Props> = ({
             </div>
           )}
 
-          {isInteractivePrinterView && sim && rankedFlexParts.length > 0 && (
+          {motionAmpLevel !== "simple" && isInteractivePrinterView && sim && rankedFlexParts.length > 0 && (
             <div className="hud-flex-finder-wrap" ref={flexFinderRef}>
               <button
                 type="button"
@@ -13853,7 +13973,20 @@ export const PrinterViewport: React.FC<Props> = ({
               <span className="sens-fix-prefix">Main limit:</span> {pinnedPart.actionHint}
             </div>
           )}
-          {pinnedPartCadOption && (
+          {onEditPartSection && (() => {
+            const editTarget = mapPartToEditSection(pinnedPart);
+            return (
+              <button
+                type="button"
+                className="part-inspector-inspect-btn part-inspector-edit-btn"
+                onClick={() => onEditPartSection(editTarget.sectionId, editTarget.guidedStep)}
+                title={`Jump to ${editTarget.label} settings in the left sidebar`}
+              >
+                Edit {editTarget.label} Settings →
+              </button>
+            );
+          })()}
+          {pinnedPartCadOption && motionAmpLevel !== "simple" && (
             <button
               type="button"
               className="part-inspector-inspect-btn"

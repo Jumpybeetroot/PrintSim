@@ -2,11 +2,22 @@ import { getSceneState, subscribeSceneState } from "./viewport/sceneState";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TooltipLayer } from "./components/TooltipLayer";
 import { BaseMachineModal } from "./components/BaseMachineModal";
+import { SettingsSearchModal } from "./components/SettingsSearchModal";
+import {
+  jumpToSettingInDom,
+  SettingsSearchResult,
+} from "./utils/settingsSearch";
+import {
+  diffPrinterSpecs,
+  revertSpecField,
+  SpecChangeItem,
+} from "./utils/specDiff";
 import { RunLocalModal } from "./components/RunLocalModal";
 import { BaselineCompareDrawer } from "./components/BaselineCompareDrawer";
 import { DesignPanel } from "./components/DesignPanel";
 import { GuidedWizardPanel } from "./components/GuidedWizardPanel";
 import type { WizardGoal } from "./utils/guidedDiagnostics";
+import type { FixPreviewRunner } from "./utils/fixPreview";
 import { MetricsPanel } from "./components/MetricsPanel";
 import { ParetoModal } from "./components/ParetoModal";
 import { PrinterViewport } from "./components/PrinterViewport";
@@ -1038,11 +1049,116 @@ export default function App() {
   );
   const [guidedStep, setGuidedStep] = useState<number>(0);
   const [guidedGoal, setGuidedGoal] = useState<WizardGoal>("accel");
+  const [settingsSearchOpen, setSettingsSearchOpen] = useState<boolean>(false);
+  const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState<boolean>(false);
+  const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState<boolean>(false);
   const studioDetailLevel: MotionAmpViewLevel = studioModeToDetailLevel(studioMode);
   const handleStudioModeChange = useCallback((next: StudioMode) => {
     setStudioMode(next);
     saveStudioModePreference(next);
   }, []);
+
+  const handleToggleFocus3d = useCallback(() => {
+    setLeftSidebarCollapsed((l) => {
+      const bothCollapsed = l && rightSidebarCollapsed;
+      if (bothCollapsed) {
+        setRightSidebarCollapsed(false);
+        return false;
+      }
+      setRightSidebarCollapsed(true);
+      return true;
+    });
+  }, [rightSidebarCollapsed]);
+
+  const handleUndoRef = useRef<() => void>(() => {});
+  const canUndoRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    const onGlobalKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditable =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        Boolean(target?.isContentEditable);
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSettingsSearchOpen((open) => !open);
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !isEditable) {
+        if (canUndoRef.current) {
+          e.preventDefault();
+          handleUndoRef.current();
+        }
+        return;
+      }
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "f" && !isEditable) {
+        e.preventDefault();
+        handleToggleFocus3d();
+      }
+    };
+    window.addEventListener("keydown", onGlobalKeyDown);
+    return () => window.removeEventListener("keydown", onGlobalKeyDown);
+  }, [handleToggleFocus3d]);
+
+  const specChanges = useMemo(
+    () => diffPrinterSpecs(spec, baselineSpec, catalog),
+    [spec, baselineSpec, catalog]
+  );
+
+  const handleEditPartSection = useCallback(
+    (sectionId: string, stepIdx: number) => {
+      setNarrowPane("design");
+      setLeftSidebarCollapsed(false);
+      if (studioMode === "guided") {
+        setGuidedStep(stepIdx);
+      } else {
+        window.setTimeout(() => jumpToSettingInDom(sectionId), 60);
+      }
+    },
+    [studioMode]
+  );
+
+  const handleSelectSearchResult = useCallback(
+    (result: SettingsSearchResult) => {
+      setNarrowPane("design");
+      setLeftSidebarCollapsed(false);
+      if (result.requiresModeUpgrade) {
+        handleStudioModeChange(result.minMode);
+        window.setTimeout(
+          () => jumpToSettingInDom(result.sectionId, result.labelMatch),
+          120
+        );
+        return;
+      }
+      if (studioMode === "guided" && result.guidedStep != null) {
+        setGuidedStep(result.guidedStep);
+        return;
+      }
+      if (studioMode === "guided") {
+        handleStudioModeChange(result.minMode === "guided" ? "standard" : result.minMode);
+        window.setTimeout(
+          () => jumpToSettingInDom(result.sectionId, result.labelMatch),
+          120
+        );
+        return;
+      }
+      window.setTimeout(
+        () => jumpToSettingInDom(result.sectionId, result.labelMatch),
+        60
+      );
+    },
+    [handleStudioModeChange, studioMode]
+  );
+
+  const handleJumpToSpecChange = useCallback(
+    (change: SpecChangeItem) => {
+      handleEditPartSection(change.sectionId, change.guidedStep);
+    },
+    [handleEditPartSection]
+  );
   const handleDetailLevelChange = useCallback((next: MotionAmpViewLevel) => {
     const mapped = detailLevelToStudioMode(next);
     setStudioMode(mapped);
@@ -1219,6 +1335,48 @@ export default function App() {
     setDeepVerifyLoading(false);
   }, []);
 
+  // Background "what-if" runs for the Guided fix buttons. They send the same request as a real
+  // edit but never touch state or history, and every real simulate aborts them (see
+  // runSimulate) so a preview never delays the user's own change.
+  const previewAbortRef = useRef<AbortController>(new AbortController());
+  const previewSpecImpact = useCallback<FixPreviewRunner>(
+    async (candidate, signal) => {
+      const editSignal = previewAbortRef.current.signal;
+      if (signal.aborted || editSignal.aborted) return null;
+      const ctl = new AbortController();
+      const abort = () => ctl.abort();
+      signal.addEventListener("abort", abort, { once: true });
+      editSignal.addEventListener("abort", abort, { once: true });
+      try {
+        const gcode = gcodeTextRef.current;
+        const res = await fetch("/api/simulate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            spec: candidate,
+            filament_id: filamentRef.current,
+            gcode_text: gcode && gcode.trim().length > 0 ? gcode : null,
+            toolhead_rel_pos: toolheadRelPosRef.current,
+            panel_mesh_n: panelMeshNRef.current,
+          }),
+          signal: ctl.signal,
+        });
+        if (!res.ok) return null;
+        const data: SimulationResponse = await res.json();
+        if (ctl.signal.aborted) return null;
+        const bom = await fetchBomForSpec(data.spec, stockLengthRef.current);
+        if (ctl.signal.aborted) return null;
+        return { sim: data, bom };
+      } catch {
+        return null;
+      } finally {
+        signal.removeEventListener("abort", abort);
+        editSignal.removeEventListener("abort", abort);
+      }
+    },
+    [fetchBomForSpec]
+  );
+
   const runSimulate = useCallback(
     async (
       payload: { spec?: PrinterSpecData; yaml_text?: string },
@@ -1235,6 +1393,8 @@ export default function App() {
       }
     ) => {
       const reqId = ++simReqIdRef.current;
+      previewAbortRef.current.abort();
+      previewAbortRef.current = new AbortController();
       // A newer run supersedes any simulate still in flight: abort it so the browser engine can
       // drop it from its queue (and the local server connection is released) instead of making
       // the latest edit wait behind results that will be discarded anyway.
@@ -2602,6 +2762,9 @@ export default function App() {
     setBomLoading(false);
   }, [clearDeepVerify, history]);
 
+  handleUndoRef.current = handleUndo;
+  canUndoRef.current = history.length > 0;
+
   const handleResetToBaseline = useCallback(() => {
     if (!baselineSim || !baselineSpec) return;
     simReqIdRef.current += 1;
@@ -3271,6 +3434,29 @@ export default function App() {
             ))}
           </div>
 
+          <button
+            type="button"
+            className="btn topbar-search-btn"
+            onClick={() => setSettingsSearchOpen(true)}
+            title="Find any printer setting (⌘K / Ctrl+K)"
+            aria-label="Find a printer setting"
+          >
+            <span>Find</span>
+            <kbd className="topbar-kbd">⌘K</kbd>
+          </button>
+
+          {history.length > 0 && (
+            <button
+              type="button"
+              className="btn topbar-undo-btn"
+              onClick={handleUndo}
+              title="Undo last printer change (⌘Z / Ctrl+Z)"
+              aria-label="Undo last printer change"
+            >
+              <span>↶ Undo</span>
+            </button>
+          )}
+
           {/* 1. Optimize Popover Menu (Standard & Engineer) */}
           {studioMode !== "guided" && (
           <div className="topbar-menu-wrap" ref={optimizeMenuRef}>
@@ -3594,7 +3780,12 @@ export default function App() {
         ))}
       </nav>
 
-      <main className="workspace" data-pane={narrowPane}>
+      <main
+        className="workspace"
+        data-pane={narrowPane}
+        data-left-collapsed={leftSidebarCollapsed ? "true" : undefined}
+        data-right-collapsed={rightSidebarCollapsed ? "true" : undefined}
+      >
         {studioMode === "guided" ? (
           <GuidedWizardPanel
             catalog={catalog}
@@ -3621,11 +3812,33 @@ export default function App() {
             onStepChange={setGuidedStep}
             goal={guidedGoal}
             onGoalChange={setGuidedGoal}
+            specChanges={specChanges}
+            onRevertSpecField={(path, label) => {
+              if (!spec || !baselineSpec) return;
+              handleSpecChange(
+                revertSpecField(spec, baselineSpec, path),
+                `Reverted ${label}`
+              );
+            }}
+            onResetAllToBaseline={handleResetToStock}
+            onOpenSettingsSearch={() => setSettingsSearchOpen(true)}
           />
         ) : (
           <DesignPanel
             studioMode={studioMode}
             onStudioModeChange={handleStudioModeChange}
+            specChanges={specChanges}
+            baselineLabel={baselineLabel}
+            onRevertSpecField={(path, label) => {
+              if (!spec || !baselineSpec) return;
+              handleSpecChange(
+                revertSpecField(spec, baselineSpec, path),
+                `Reverted ${label}`
+              );
+            }}
+            onResetAllToBaseline={handleResetToStock}
+            onJumpToChange={handleJumpToSpecChange}
+            onOpenSettingsSearch={() => setSettingsSearchOpen(true)}
             catalog={catalog}
             sim={sim}
             selectedPreset={selectedPreset}
@@ -3700,6 +3913,12 @@ export default function App() {
           onOpenBeltSimTab={handleOpenBeltSimTab}
           detailLevel={studioDetailLevel}
           onDetailLevelChange={handleDetailLevelChange}
+          onEditPartSection={handleEditPartSection}
+          leftSidebarCollapsed={leftSidebarCollapsed}
+          rightSidebarCollapsed={rightSidebarCollapsed}
+          onToggleLeftSidebar={() => setLeftSidebarCollapsed((v) => !v)}
+          onToggleRightSidebar={() => setRightSidebarCollapsed((v) => !v)}
+          onToggleFocus3d={handleToggleFocus3d}
         />
 
         <MetricsPanel
@@ -3746,6 +3965,7 @@ export default function App() {
           toolheadPunchIn={toolheadPunchIn}
           onToggleToolheadPunchIn={handleOpenToolheadPunchIn}
           onApplyFittedSpec={handleSpecChange}
+          onPreviewSpec={previewSpecImpact}
           onInjectCustomBracket={handleInjectCustomBracket}
           flexIsolation={flexIsolation}
           onIsolateFlexTarget={handleIsolateFlexTarget}
@@ -3825,6 +4045,13 @@ export default function App() {
         onExportSettingsJson={handleExportSettingsJson}
         onImportSettingsFile={handleImportSettingsFile}
         onResetToStock={handleResetToStock}
+      />
+
+      <SettingsSearchModal
+        open={settingsSearchOpen}
+        onClose={() => setSettingsSearchOpen(false)}
+        studioMode={studioMode}
+        onSelectResult={handleSelectSearchResult}
       />
     </div>
   );

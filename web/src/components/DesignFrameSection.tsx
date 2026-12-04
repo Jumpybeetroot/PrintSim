@@ -847,6 +847,20 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
   return (
     <div className="section-card" data-design-section="frame">
       <div className="section-title">Frame &amp; Structure (FEA)</div>
+      <details
+        className="sub-accordion"
+        key={advancedMode ? "df-base-eng" : "df-base-std"}
+        open={advancedMode || undefined}
+      >
+        <summary>
+          <span>Base Machine &amp; Frame Size</span>
+          <span className="sub-accordion-tag">
+            {ARCH_LABELS[spec.architecture]} · {Math.round(spec.frame.width_mm)}×
+            {Math.round(spec.frame.depth_mm)}×{Math.round(spec.frame.height_mm)} mm ·{" "}
+            {frameProfileCode}
+          </span>
+        </summary>
+        <div className="sub-accordion-body">
       <div className="field-row">
         <label htmlFor="df-architecture-1">Architecture</label>
         <select id="df-architecture-1"
@@ -1365,6 +1379,8 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
           )}
         </div>
       )}
+        </div>
+      </details>
 
       {showHints && (
         <div className="hint-line">Cuts frame wobble &amp; ghosting dramatically for low cost</div>
