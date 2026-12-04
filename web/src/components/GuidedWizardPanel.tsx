@@ -31,6 +31,7 @@ import {
 } from "../utils/guidedDiagnostics";
 import { ModifiedChangesPopover } from "./ModifiedChangesPopover";
 import { countChangesByGuidedStep, SpecChangeItem } from "../utils/specDiff";
+import { inferAutoXBeamMaterial } from "../utils/beamMaterials";
 
 export interface GuidedWizardPanelProps {
   catalog: CatalogResponse | null;
@@ -908,19 +909,8 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
                     const label = catalog.profiles.find((p) => p.id === val)?.name || val;
                     update((d) => {
                       d.gantry.x_beam_profile = val;
-                      if (val.includes("cf_") || val.includes("carbon")) {
-                        d.gantry.x_beam_material = "carbon_fiber";
-                      } else if (val.includes("ti_") || val.includes("titanium")) {
-                        d.gantry.x_beam_material = "titanium_grade5";
-                      } else if (val.includes("steel")) {
-                        d.gantry.x_beam_material = "steel_4140";
-                      } else if (
-                        d.gantry.x_beam_material === "carbon_fiber" ||
-                        d.gantry.x_beam_material === "titanium_grade5" ||
-                        d.gantry.x_beam_material === "steel_4140"
-                      ) {
-                        d.gantry.x_beam_material = "aluminum_6061_t6";
-                      }
+                      const autoMat = inferAutoXBeamMaterial(val, d.gantry.x_beam_material);
+                      if (autoMat) d.gantry.x_beam_material = autoMat;
                     }, `X-Beam → ${label}`);
                   }}
                 >

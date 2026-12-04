@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { SpecChangeItem } from "../utils/specDiff";
 
 export interface ModifiedChangesPopoverProps {
@@ -18,6 +18,7 @@ export const ModifiedChangesPopover: React.FC<ModifiedChangesPopoverProps> = ({
 }) => {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const popRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -37,6 +38,21 @@ export const ModifiedChangesPopover: React.FC<ModifiedChangesPopoverProps> = ({
     };
   }, [open]);
 
+  // Keep the popover inside the sidebar, which clips overflow: the pill can sit mid-header, so a
+  // popover anchored at its left edge would run past the sidebar's right edge.
+  useLayoutEffect(() => {
+    const pop = popRef.current;
+    if (!open || !pop) return;
+    pop.style.removeProperty("--pop-shift");
+    const clip = (pop.closest(".sidebar") ?? document.documentElement).getBoundingClientRect();
+    const rect = pop.getBoundingClientRect();
+    const margin = 8;
+    let shift = 0;
+    if (rect.right > clip.right - margin) shift = clip.right - margin - rect.right;
+    if (rect.left + shift < clip.left + margin) shift = clip.left + margin - rect.left;
+    if (shift !== 0) pop.style.setProperty("--pop-shift", `${Math.round(shift)}px`);
+  }, [open]);
+
   useEffect(() => {
     if (changes.length === 0 && open) {
       setOpen(false);
@@ -53,7 +69,11 @@ export const ModifiedChangesPopover: React.FC<ModifiedChangesPopoverProps> = ({
         aria-expanded={open}
         aria-haspopup="dialog"
         onClick={() => setOpen((v) => !v)}
-        title={`View or revert ${changes.length} change${changes.length === 1 ? "" : "s"} vs ${baselineLabel}`}
+        title={
+          open
+            ? undefined
+            : `View or revert ${changes.length} change${changes.length === 1 ? "" : "s"} vs ${baselineLabel}`
+        }
       >
         <span className="modified-dot" aria-hidden="true" />
         <span>
@@ -63,6 +83,7 @@ export const ModifiedChangesPopover: React.FC<ModifiedChangesPopoverProps> = ({
 
       {open && (
         <div
+          ref={popRef}
           className="modified-changes-popover"
           role="dialog"
           aria-label="Modified settings compared to stock"

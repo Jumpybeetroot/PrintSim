@@ -1,0 +1,126 @@
+import { PrinterBOMResponse, PrinterSpecData, SimulationResponse } from "../types";
+import type { WizardGoal } from "./guidedDiagnostics";
+import {
+  achievableAccelMmS2,
+  buildCostUsd,
+  inertialFlexUm,
+  shaperResonanceHz,
+} from "./simMetrics";
+
+/** Result of a background "what-if" simulate for one candidate fix (never committed to history). */
+export interface FixPreviewResult {
+  sim: SimulationResponse;
+  bom: PrinterBOMResponse | null;
+}
+
+/** Runs a candidate spec through the same engine as a real edit; null if aborted or failed. */
+export type FixPreviewRunner = (
+  candidate: PrinterSpecData,
+  signal: AbortSignal
+) => Promise<FixPreviewResult | null>;
+
+export type FixDeltaTone = "good" | "bad" | "neutral";
+
+export interface FixDeltaChip {
+  key: "accel" | "freq" | "flex" | "flow" | "cost";
+  text: string;
+  tone: FixDeltaTone;
+}
+
+interface MetricDef {
+  key: FixDeltaChip["key"];
+  value: (sim: SimulationResponse, bom: PrinterBOMResponse | null) => number;
+  higherIsBetter: boolean;
+  /** Changes smaller than this are noise and are not shown. */
+  eps: number;
+  format: (delta: number) => string;
+}
+
+const signed = (d: number, digits = 0) =>
+  `${d > 0 ? "+" : d < 0 ? "−" : ""}${Math.abs(d).toLocaleString(undefined, {
+    maximumFractionDigits: digits,
+    minimumFractionDigits: digits,
+  })}`;
+
+const METRICS: Record<FixDeltaChip["key"], MetricDef> = {
+  accel: {
+    key: "accel",
+    value: (s) => achievableAccelMmS2(s),
+    higherIsBetter: true,
+    eps: 50,
+    format: (d) => `${signed(Math.round(d / 50) * 50)} mm/s² accel`,
+  },
+  freq: {
+    key: "freq",
+    value: (s) => shaperResonanceHz(s),
+    higherIsBetter: true,
+    eps: 0.5,
+    format: (d) => `${signed(d, Math.abs(d) < 10 ? 1 : 0)} Hz`,
+  },
+  flex: {
+    key: "flex",
+    value: (s) => inertialFlexUm(s),
+    higherIsBetter: false,
+    eps: 0.2,
+    format: (d) => `${signed(d, 1)} µm flex`,
+  },
+  flow: {
+    key: "flow",
+    value: (s) => s.thermal.max_volumetric_flow_mm3_s,
+    higherIsBetter: true,
+    eps: 0.2,
+    format: (d) => `${signed(d, 1)} mm³/s flow`,
+  },
+  cost: {
+    key: "cost",
+    value: (s, b) => buildCostUsd(s, b),
+    higherIsBetter: false,
+    eps: 1,
+    format: (d) => `${d > 0 ? "+" : "−"}$${Math.round(Math.abs(d)).toLocaleString()}`,
+  },
+};
+
+/** Which result leads for each goal; cost is always shown last when it changes. */
+const GOAL_ORDER: Record<WizardGoal, Array<FixDeltaChip["key"]>> = {
+  accel: ["accel", "freq", "flex", "flow"],
+  quality: ["freq", "accel", "flex", "flow"],
+  flow: ["flow", "accel", "freq", "flex"],
+  stiffness: ["flex", "freq", "accel", "flow"],
+  budget: ["accel", "freq", "flex", "flow"],
+};
+
+export interface FixPreviewSummary {
+  chips: FixDeltaChip[];
+  /** True when nothing measurable changed (no chips at all). */
+  noChange: boolean;
+}
+
+/**
+ * Turns a background preview into at most three performance chips (goal metric first) plus
+ * the cost change. Only real simulated differences are shown, never estimates.
+ */
+export function summarizeFixPreview(
+  cur: SimulationResponse,
+  curBom: PrinterBOMResponse | null,
+  preview: FixPreviewResult,
+  goal: WizardGoal
+): FixPreviewSummary {
+  const chipFor = (def: MetricDef, curB: PrinterBOMResponse | null, nextB: PrinterBOMResponse | null) => {
+    const delta = def.value(preview.sim, nextB) - def.value(cur, curB);
+    if (!Number.isFinite(delta) || Math.abs(delta) < def.eps) return null;
+    const improved = def.higherIsBetter ? delta > 0 : delta < 0;
+    const tone: FixDeltaTone = def.key === "cost" ? (improved ? "good" : "neutral") : improved ? "good" : "bad";
+    return { key: def.key, text: def.format(delta), tone } satisfies FixDeltaChip;
+  };
+
+  const perf = GOAL_ORDER[goal]
+    .map((k) => chipFor(METRICS[k], curBom, preview.bom))
+    .filter((c): c is FixDeltaChip => c != null);
+  // Keep the goal metric when it changed, then the next biggest movers, up to three.
+  const chips = perf.slice(0, 3);
+  // Cost only compares like with like: both sides need a BOM, or both fall back to the estimate.
+  const costChip =
+    (curBom == null) === (preview.bom == null) ? chipFor(METRICS.cost, curBom, preview.bom) : null;
+  if (costChip) chips.push(costChip);
+  return { chips, noChange: chips.length === 0 };
+}

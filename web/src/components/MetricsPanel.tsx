@@ -27,6 +27,13 @@ import {
   type WizardGoal,
 } from "../utils/guidedDiagnostics";
 import {
+  achievableAccelMmS2,
+  buildCostUsd,
+  inertialFlexUm,
+  shaperResonanceHz,
+} from "../utils/simMetrics";
+import type { FixPreviewRunner } from "../utils/fixPreview";
+import {
   AccelBottleneckData,
   AccelBottleneckShares,
   BedPlateFeaData,
@@ -92,6 +99,8 @@ interface Props {
   toolheadPunchIn?: boolean;
   onToggleToolheadPunchIn?: () => void;
   onApplyFittedSpec?: (fittedSpec: PrinterSpecData, changeLabel?: string) => void;
+  /** Background what-if simulate used by the Guided fix buttons to show real predicted gains. */
+  onPreviewSpec?: FixPreviewRunner;
   onInjectCustomBracket?: (override: CustomBracketOverrideData) => void;
   flexIsolation?: FlexIsolationTarget;
   onIsolateFlexTarget?: (target: FlexIsolationTarget) => void;
@@ -247,22 +256,10 @@ function buildImpactMetrics(
   curBom: PrinterBOMResponse | null,
   cmpBom: PrinterBOMResponse | null
 ): ImpactMetricRow[] {
-  const curCost =
-    curBom?.total_cost_usd ??
-    cur.bom_total_cost_usd ??
-    cur.geometry.mass_summary.estimated_material_cost_usd;
-  const cmpCost =
-    cmpBom?.total_cost_usd ??
-    cmp.bom_total_cost_usd ??
-    cmp.geometry.mass_summary.estimated_material_cost_usd;
-  const curInertialFlex = Math.max(
-    cur.static_fea.accel_deflection_x_um,
-    cur.static_fea.accel_deflection_y_um
-  );
-  const cmpInertialFlex = Math.max(
-    cmp.static_fea.accel_deflection_x_um,
-    cmp.static_fea.accel_deflection_y_um
-  );
+  const curCost = buildCostUsd(cur, curBom);
+  const cmpCost = buildCostUsd(cmp, cmpBom);
+  const curInertialFlex = inertialFlexUm(cur);
+  const cmpInertialFlex = inertialFlexUm(cmp);
 
   const defs: Array<{
     key: string;
@@ -287,8 +284,8 @@ function buildImpactMetrics(
     {
       key: "accel",
       label: "Achievable Max Accel",
-      oldVal: cmp.motion_limits?.achievable_max_accel_mm_s2 ?? cmp.modal_fea.recommended_max_accel_mm_s2,
-      newVal: cur.motion_limits?.achievable_max_accel_mm_s2 ?? cur.modal_fea.recommended_max_accel_mm_s2,
+      oldVal: achievableAccelMmS2(cmp),
+      newVal: achievableAccelMmS2(cur),
       higherIsBetter: true,
       eps: 15,
       fmt: (v) => `${Math.round(v).toLocaleString()} mm/s²`,
@@ -296,9 +293,9 @@ function buildImpactMetrics(
     },
     {
       key: "freq",
-      label: "Resonance (f₁)",
-      oldVal: cmp.modal_fea.fundamental_freq_hz,
-      newVal: cur.modal_fea.fundamental_freq_hz,
+      label: "Resonance",
+      oldVal: shaperResonanceHz(cmp),
+      newVal: shaperResonanceHz(cur),
       higherIsBetter: true,
       eps: 0.05,
       fmt: (v) => `${v.toFixed(1)} Hz`,
@@ -2633,6 +2630,7 @@ export const MetricsPanel: React.FC<Props> = ({
   toolheadPunchIn,
   onToggleToolheadPunchIn,
   onApplyFittedSpec,
+  onPreviewSpec,
   onInjectCustomBracket,
   flexIsolation,
   onIsolateFlexTarget,
@@ -3005,6 +3003,7 @@ export const MetricsPanel: React.FC<Props> = ({
     mod.limiting_modal_summary?.effective_freq_hz ??
     limShaper?.effective_freq_hz ??
     mod.fundamental_freq_hz;
+  const resonanceHz = shaperResonanceHz(sim);
   const xEffStr = mod.shaper_x ? Math.round(mod.shaper_x.effective_freq_hz).toString() : "—";
   const yEffStr = mod.shaper_y ? Math.round(mod.shaper_y.effective_freq_hz).toString() : "—";
   const ml = sim.motion_limits;
@@ -3541,8 +3540,9 @@ export const MetricsPanel: React.FC<Props> = ({
                     )}
                   </div>
                   <div className="metric-guide-item">
-                    <strong>Resonance (f₁)</strong> — Natural vibration frequency of your gantry and
-                    frame. Higher Hz allows much higher accel with sharp corners.
+                    <strong>Resonance</strong> — How fast the slower of your X and Y axes vibrates
+                    (gantry, belts and frame together). Input shaping is tuned to it, so higher Hz
+                    allows much higher accel with sharp corners.
                   </div>
                   <div className="metric-guide-item">
                     <strong>Inertial Flex</strong> — How many microns (µm) the nozzle bends during
@@ -3710,26 +3710,29 @@ export const MetricsPanel: React.FC<Props> = ({
                 <div
                   className={`kpi-box${kpiDeltaClass("freq")}`}
                   title={
-                    compareSim && impactByKey.freq?.status !== "same"
-                      ? `Fundamental resonance (f₁): ${compareSim.modal_fea.fundamental_freq_hz.toFixed(1)} Hz → ${mod.fundamental_freq_hz.toFixed(1)} Hz (X ${xEffStr} / Y ${yEffStr} Hz)`
-                      : `Fundamental resonance (f₁): ${mod.fundamental_freq_hz.toFixed(1)} Hz (X ${xEffStr} / Y ${yEffStr} Hz)`
+                    `Resonance of the limiting axis (${limAxis}), which sets input shaping and safe accel: ` +
+                    (compareSim && impactByKey.freq?.status !== "same"
+                      ? `${shaperResonanceHz(compareSim).toFixed(1)} Hz → ${resonanceHz.toFixed(1)} Hz`
+                      : `${resonanceHz.toFixed(1)} Hz`) +
+                    ` (X ${xEffStr} / Y ${yEffStr} Hz).\nWhole-structure fundamental mode f₁: ${mod.fundamental_freq_hz.toFixed(1)} Hz.`
                   }
                 >
                   <div className="kpi-head-row">
-                    <span className="kpi-label">Resonance (f₁)</span>
+                    <span className="kpi-label">Resonance</span>
                     {compareSim && (
                       <InlineDeltaBadge
-                        oldVal={compareSim.modal_fea.fundamental_freq_hz}
-                        newVal={mod.fundamental_freq_hz}
+                        oldVal={shaperResonanceHz(compareSim)}
+                        newVal={resonanceHz}
                         higherIsBetter={true}
                         eps={0.05}
                         formatDelta={(d) => `${d > 0 ? "+" : ""}${d.toFixed(1)} Hz`}
                       />
                     )}
                   </div>
-                  <span className="kpi-value">{mod.fundamental_freq_hz.toFixed(1)} Hz</span>
+                  <span className="kpi-value">{resonanceHz.toFixed(1)} Hz</span>
                   <span className="kpi-sub">
                     X {xEffStr} / Y {yEffStr} Hz
+                    {detailLevel === "engineer" && ` · f₁ ${mod.fundamental_freq_hz.toFixed(1)} Hz`}
                   </span>
                   {detailLevel !== "engineer" && (
                     <span className="kpi-plain-hint">Higher Hz = faster, sharper prints</span>
@@ -3901,7 +3904,9 @@ export const MetricsPanel: React.FC<Props> = ({
                 sim={sim}
                 catalog={catalog}
                 goal={guidedGoal}
+                bom={bomLoading ? null : bom}
                 onApplySpec={onApplyFittedSpec}
+                onPreviewSpec={onPreviewSpec}
                 onJumpToStep={onJumpToGuidedStep}
                 onInspectModalMode={onInspectModalMode}
                 onInspectBedWarp={onInspectBedWarp}

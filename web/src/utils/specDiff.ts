@@ -1,4 +1,4 @@
-import { PrinterSpecData } from "../types";
+import { CatalogResponse, PrinterSpecData } from "../types";
 import { humanizeId } from "./displayText";
 
 export interface SpecChangeItem {
@@ -111,7 +111,83 @@ function inferSectionFromPath(path: string): { sectionId: string; guidedStep: nu
   return { sectionId: "sim", guidedStep: 5 };
 }
 
-function formatValue(val: unknown, unit?: string): string {
+/** DSL unit suffixes (longest first) and the glyph shown after the value. */
+const UNIT_SUFFIXES: Array<[string, string]> = [
+  ["_mm3_s", "mm³/s"],
+  ["_mm_s2", "mm/s²"],
+  ["_mm_s", "mm/s"],
+  ["_mpa", "MPa"],
+  ["_deg", "°"],
+  ["_pct", "%"],
+  ["_hz", "Hz"],
+  ["_um", "µm"],
+  ["_mm", "mm"],
+  ["_c", "°C"],
+  ["_g", "g"],
+  ["_n", "N"],
+  ["_w", "W"],
+  ["_a", "A"],
+  ["_v", "V"],
+];
+
+/** Leaf keys too vague to stand alone ("Type" of what?): prefixed with their parent key. */
+const GENERIC_LEAVES = new Set([
+  "type",
+  "id",
+  "preset_id",
+  "size",
+  "material",
+  "mode",
+  "style",
+  "profile",
+  "model",
+  "count",
+  "enabled",
+]);
+
+function titleCase(text: string): string {
+  return text.replace(/\b([a-z])/g, (m) => m.toUpperCase());
+}
+
+/** Readable label and unit for a path that has no KNOWN_FIELDS entry. */
+function labelFromPath(path: string): { label: string; unit?: string } {
+  const parts = path.split(".");
+  let leaf = parts[parts.length - 1] ?? path;
+  let unit: string | undefined;
+  for (const [suffix, glyph] of UNIT_SUFFIXES) {
+    if (leaf.endsWith(suffix) && leaf.length > suffix.length) {
+      leaf = leaf.slice(0, -suffix.length);
+      unit = glyph;
+      break;
+    }
+  }
+  let words = leaf;
+  const parent = parts.length >= 3 ? parts[parts.length - 2] : undefined;
+  if (parent && GENERIC_LEAVES.has(words)) words = `${parent}_${words === "preset_id" ? "preset" : words}`;
+  return { label: titleCase(humanizeId(words)), unit };
+}
+
+/** Catalog id -> display name, keeping only ids whose name is the same in every list. */
+function buildCatalogNames(catalog: CatalogResponse | null | undefined): Map<string, string> {
+  const names = new Map<string, string>();
+  const clashes = new Set<string>();
+  if (!catalog) return names;
+  for (const list of Object.values(catalog as unknown as Record<string, unknown>)) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (!item || typeof item !== "object") continue;
+      const { id, name } = item as { id?: unknown; name?: unknown };
+      if (typeof id !== "string" || typeof name !== "string" || !name) continue;
+      const prev = names.get(id);
+      if (prev !== undefined && prev !== name) clashes.add(id);
+      else names.set(id, name);
+    }
+  }
+  for (const id of clashes) names.delete(id);
+  return names;
+}
+
+function formatValue(val: unknown, unit?: string, names?: Map<string, string>): string {
   if (val === null || val === undefined || val === "") return "Default";
   if (typeof val === "boolean") return val ? "On" : "Off";
   if (typeof val === "number") {
@@ -119,10 +195,10 @@ function formatValue(val: unknown, unit?: string): string {
     return unit ? `${rounded} ${unit}` : rounded;
   }
   if (typeof val === "string") {
-    return humanizeId(val);
+    return names?.get(val) ?? titleCase(humanizeId(val));
   }
   if (Array.isArray(val)) {
-    return val.map((item) => formatValue(item)).join(", ");
+    return val.map((item) => formatValue(item, undefined, names)).join(", ");
   }
   return "Custom";
 }
@@ -145,7 +221,8 @@ function walkDiff(
   cur: unknown,
   base: unknown,
   prefix: string,
-  out: SpecChangeItem[]
+  out: SpecChangeItem[],
+  names: Map<string, string>
 ): void {
   if (valuesEqual(cur, base)) return;
 
@@ -157,7 +234,7 @@ function walkDiff(
     for (const k of keys) {
       if (!prefix && IGNORED_TOP_KEYS.has(k)) continue;
       const nextPath = prefix ? `${prefix}.${k}` : k;
-      walkDiff(cur[k], base[k], nextPath, out);
+      walkDiff(cur[k], base[k], nextPath, out, names);
     }
     return;
   }
@@ -165,29 +242,32 @@ function walkDiff(
   // Leaf or object/null transition
   const meta = KNOWN_FIELDS[prefix];
   const fallback = inferSectionFromPath(prefix);
-  const leafKey = prefix.split(".").pop() ?? prefix;
-  const label = meta?.label ?? humanizeId(leafKey);
+  const derived = meta ? null : labelFromPath(prefix);
+  const label = meta?.label ?? derived!.label;
+  const unit = meta?.unit ?? derived?.unit;
 
   out.push({
     path: prefix,
     label,
     sectionId: meta?.sectionId ?? fallback.sectionId,
     guidedStep: meta?.guidedStep ?? fallback.guidedStep,
-    fromText: formatValue(base, meta?.unit),
-    toText: formatValue(cur, meta?.unit),
+    fromText: formatValue(base, unit, names),
+    toText: formatValue(cur, unit, names),
   });
 }
 
 /**
  * Returns a list of human-readable field differences between `current` and `baseline`.
+ * With a catalog, hardware ids are shown by their catalog names.
  */
 export function diffPrinterSpecs(
   current: PrinterSpecData | null,
-  baseline: PrinterSpecData | null
+  baseline: PrinterSpecData | null,
+  catalog?: CatalogResponse | null
 ): SpecChangeItem[] {
   if (!current || !baseline) return [];
   const changes: SpecChangeItem[] = [];
-  walkDiff(current, baseline, "", changes);
+  walkDiff(current, baseline, "", changes, buildCatalogNames(catalog));
   return changes;
 }
 

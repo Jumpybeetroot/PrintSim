@@ -2917,6 +2917,41 @@
   line-height: 1.35;
 }
 
+/* Simulated result of a fix (background what-if run), shown under its hint. */
+.gw-fix-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-height: 18px;
+  margin-top: 2px;
+}
+
+.gw-fix-preview-pending {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.gw-fix-delta {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--inset);
+  color: var(--text-2);
+}
+
+.gw-fix-delta.good {
+  background: rgb(var(--green-rgb) / 0.12);
+  color: var(--green-text);
+}
+
+.gw-fix-delta.bad {
+  background: rgb(var(--red-rgb) / 0.12);
+  color: var(--red-text);
+}
+
 .gw-diag-row-footer {
   display: flex;
   flex-wrap: wrap;
@@ -2985,7 +3020,8 @@
 .modified-changes-popover {
   position: absolute;
   top: calc(100% + 6px);
-  left: 0;
+  /* --pop-shift is set by ModifiedChangesPopover so the popover stays inside the sidebar. */
+  left: var(--pop-shift, 0px);
   z-index: 60;
   width: min(300px, 86vw);
   max-height: 320px;

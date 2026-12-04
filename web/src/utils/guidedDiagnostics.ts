@@ -10,6 +10,7 @@ import {
   syncDriveModeWithHardwareKit,
 } from "./kitPresets";
 import { prettifySolverText } from "./displayText";
+import { inferAutoXBeamMaterial, isCarbonTubeMaterial } from "./beamMaterials";
 
 export type WizardGoal = "accel" | "quality" | "flow" | "stiffness" | "budget";
 
@@ -329,7 +330,6 @@ export function buildGuidedProblems(
   const is2wdCoreXY = isCoreXY && spec.gantry.drive_mode !== "awd";
   if (beltShare >= 30 || (beltCause && beltCause.share_pct >= 25)) {
     const effShare = Math.max(beltShare, Math.round(beltCause?.share_pct ?? 0));
-    const hzGain = beltCause?.est_hz_gain ?? 0;
     const fixes: GuidedFixAction[] = [];
 
     if (beltIsSmall) {
@@ -338,10 +338,9 @@ export function buildGuidedProblems(
         label: isCoreXY
           ? "Upgrade Gantry + 9mm 2GT Belts"
           : "Upgrade to 9mm 2GT Belt",
+        // Real gains come from the card's background preview; the hint only says what changes.
         impactHint: isCoreXY
-          ? hzGain >= 1
-            ? `~+${Math.round(hzGain * 0.45)} Hz · wider belts require 9mm-compatible gantry & pulleys`
-            : "Switches to a 9mm-belt gantry with double-shear pulleys (+50% belt stiffness)"
+          ? "Switches to a 9mm-belt gantry kit with double-shear pulleys (+50% belt stiffness)"
           : "+50% belt stiffness for cleaner corners",
         changeLabel: isCoreXY
           ? "Quick Fix: 9mm Gantry + 9mm 2GT Belts"
@@ -611,7 +610,7 @@ export function buildGuidedProblems(
   const massGain25 = lim?.moving_mass_info?.est_hz_gain_25pct_lighter ?? 0;
   if (
     thMassG >= 360 ||
-    (xMassG >= 550 && spec.gantry.x_beam_material !== "carbon_fiber")
+    (xMassG >= 550 && !isCarbonTubeMaterial(spec.gantry.x_beam_material))
   ) {
     const fixes: GuidedFixAction[] = [];
     if (thMassG >= 300) {
@@ -632,7 +631,7 @@ export function buildGuidedProblems(
     }
     if (
       isCoreXY &&
-      spec.gantry.x_beam_material !== "carbon_fiber" &&
+      !isCarbonTubeMaterial(spec.gantry.x_beam_material) &&
       !ts?.x_beam_tg_warning
     ) {
       const cfBeam = catalog?.profiles?.find((p) => p.id.includes("cf_"));
@@ -644,7 +643,9 @@ export function buildGuidedProblems(
           changeLabel: `Quick Fix: X-Beam → ${cfBeam.name}`,
           apply: (d) => {
             d.gantry.x_beam_profile = cfBeam.id;
-            d.gantry.x_beam_material = "carbon_fiber";
+            d.gantry.x_beam_material =
+              inferAutoXBeamMaterial(cfBeam.id, d.gantry.x_beam_material) ??
+              d.gantry.x_beam_material;
           },
         });
       }

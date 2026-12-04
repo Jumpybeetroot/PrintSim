@@ -17,6 +17,7 @@ import { BaselineCompareDrawer } from "./components/BaselineCompareDrawer";
 import { DesignPanel } from "./components/DesignPanel";
 import { GuidedWizardPanel } from "./components/GuidedWizardPanel";
 import type { WizardGoal } from "./utils/guidedDiagnostics";
+import type { FixPreviewRunner } from "./utils/fixPreview";
 import { MetricsPanel } from "./components/MetricsPanel";
 import { ParetoModal } from "./components/ParetoModal";
 import { PrinterViewport } from "./components/PrinterViewport";
@@ -1103,8 +1104,8 @@ export default function App() {
   }, [handleToggleFocus3d]);
 
   const specChanges = useMemo(
-    () => diffPrinterSpecs(spec, baselineSpec),
-    [spec, baselineSpec]
+    () => diffPrinterSpecs(spec, baselineSpec, catalog),
+    [spec, baselineSpec, catalog]
   );
 
   const handleEditPartSection = useCallback(
@@ -1334,6 +1335,48 @@ export default function App() {
     setDeepVerifyLoading(false);
   }, []);
 
+  // Background "what-if" runs for the Guided fix buttons. They send the same request as a real
+  // edit but never touch state or history, and every real simulate aborts them (see
+  // runSimulate) so a preview never delays the user's own change.
+  const previewAbortRef = useRef<AbortController>(new AbortController());
+  const previewSpecImpact = useCallback<FixPreviewRunner>(
+    async (candidate, signal) => {
+      const editSignal = previewAbortRef.current.signal;
+      if (signal.aborted || editSignal.aborted) return null;
+      const ctl = new AbortController();
+      const abort = () => ctl.abort();
+      signal.addEventListener("abort", abort, { once: true });
+      editSignal.addEventListener("abort", abort, { once: true });
+      try {
+        const gcode = gcodeTextRef.current;
+        const res = await fetch("/api/simulate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            spec: candidate,
+            filament_id: filamentRef.current,
+            gcode_text: gcode && gcode.trim().length > 0 ? gcode : null,
+            toolhead_rel_pos: toolheadRelPosRef.current,
+            panel_mesh_n: panelMeshNRef.current,
+          }),
+          signal: ctl.signal,
+        });
+        if (!res.ok) return null;
+        const data: SimulationResponse = await res.json();
+        if (ctl.signal.aborted) return null;
+        const bom = await fetchBomForSpec(data.spec, stockLengthRef.current);
+        if (ctl.signal.aborted) return null;
+        return { sim: data, bom };
+      } catch {
+        return null;
+      } finally {
+        signal.removeEventListener("abort", abort);
+        editSignal.removeEventListener("abort", abort);
+      }
+    },
+    [fetchBomForSpec]
+  );
+
   const runSimulate = useCallback(
     async (
       payload: { spec?: PrinterSpecData; yaml_text?: string },
@@ -1350,6 +1393,8 @@ export default function App() {
       }
     ) => {
       const reqId = ++simReqIdRef.current;
+      previewAbortRef.current.abort();
+      previewAbortRef.current = new AbortController();
       // A newer run supersedes any simulate still in flight: abort it so the browser engine can
       // drop it from its queue (and the local server connection is released) instead of making
       // the latest edit wait behind results that will be discarded anyway.
@@ -3920,6 +3965,7 @@ export default function App() {
           toolheadPunchIn={toolheadPunchIn}
           onToggleToolheadPunchIn={handleOpenToolheadPunchIn}
           onApplyFittedSpec={handleSpecChange}
+          onPreviewSpec={previewSpecImpact}
           onInjectCustomBracket={handleInjectCustomBracket}
           flexIsolation={flexIsolation}
           onIsolateFlexTarget={handleIsolateFlexTarget}
