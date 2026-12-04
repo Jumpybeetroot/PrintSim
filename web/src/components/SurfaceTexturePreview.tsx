@@ -191,6 +191,7 @@ export const SurfaceTexturePreview: React.FC<SurfaceTexturePreviewProps> = ({
   const [lightAngleDeg, setLightAngleDeg] = useState<number>(75);
   const [rippleGain, setRippleGain] = useState<number>(15);
   const [showVfa, setShowVfa] = useState<boolean>(false);
+  const [phaseCorrection, setPhaseCorrection] = useState<boolean>(false);
   const [splitPct, setSplitPct] = useState<number>(50);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -206,9 +207,11 @@ export const SurfaceTexturePreview: React.FC<SurfaceTexturePreviewProps> = ({
     const circMm = pulleyTeeth * beltPitchMm;
     const stepWaveMm = circMm / stepsPerRev;
     const elecWaveMm = stepWaveMm * 4.0;
+    const elec2xWaveMm = elecWaveMm / 2.0;
     return {
       beltWaveMm: beltPitchMm,
       elecWaveMm,
+      elec2xWaveMm,
       stepWaveMm,
       is09Deg: stepsPerRev >= 350,
     };
@@ -259,8 +262,10 @@ export const SurfaceTexturePreview: React.FC<SurfaceTexturePreviewProps> = ({
 
     const twoPi = Math.PI * 2;
     const beltAmpUm = vfaGeometry.beltWaveMm >= 3 ? 4.2 : 3.2;
-    const elecAmpUm = vfaGeometry.is09Deg ? 2.0 : 4.6;
-    const stepAmpUm = vfaGeometry.is09Deg ? 0.7 : 1.4;
+    const pcScale = phaseCorrection ? 0.15 : 1.0;
+    const elecAmpUm = (vfaGeometry.is09Deg ? 2.0 : 4.6) * pcScale;
+    const elec2xAmpUm = (vfaGeometry.is09Deg ? 1.3 : 3.0) * pcScale;
+    const stepAmpUm = (vfaGeometry.is09Deg ? 0.7 : 1.4) * pcScale;
 
     for (let x = 0; x < pxW; x++) {
       const distMm = (x / Math.max(pxW - 1, 1)) * WALL_LENGTH_MM;
@@ -269,6 +274,7 @@ export const SurfaceTexturePreview: React.FC<SurfaceTexturePreviewProps> = ({
         vfaUm =
           beltAmpUm * Math.sin((twoPi * distMm) / vfaGeometry.beltWaveMm) +
           elecAmpUm * Math.sin((twoPi * distMm) / vfaGeometry.elecWaveMm + 0.6) +
+          elec2xAmpUm * Math.sin((twoPi * distMm) / vfaGeometry.elec2xWaveMm + 0.9) +
           stepAmpUm * Math.sin((twoPi * distMm) / vfaGeometry.stepWaveMm + 1.2);
       }
       unshapedH[x] =
@@ -425,7 +431,7 @@ export const SurfaceTexturePreview: React.FC<SurfaceTexturePreviewProps> = ({
     ctx.fillText("↔", splitCssX, handleY + 0.5);
 
     ctx.restore();
-  }, [wallProfile, finishId, lightAngleDeg, rippleGain, showVfa, splitPct, vfaGeometry]);
+  }, [wallProfile, finishId, lightAngleDeg, rippleGain, showVfa, phaseCorrection, splitPct, vfaGeometry]);
 
   if (!wallProfile) return null;
 
@@ -562,12 +568,27 @@ export const SurfaceTexturePreview: React.FC<SurfaceTexturePreviewProps> = ({
             <span>Show Belt/Motor VFA Ripples</span>
           </label>
           {showVfa && (
-            <span
-              className="wall-vfa-meta"
-              title="Belt tooth pitch wavelength and motor electrical-pole VFA wavelength (unaffected by input shaping)"
-            >
-              λ {vfaGeometry.beltWaveMm.toFixed(1)} mm belt · {vfaGeometry.elecWaveMm.toFixed(2)} mm elec
-            </span>
+            <>
+              <label
+                className="checkbox-row"
+                htmlFor="wall-vfa-pc-toggle"
+                title="Cancels ~85% of open-loop motor H1/H2/H4 electrical-cycle ripples; 2 mm belt-tooth VFA remains"
+              >
+                <input
+                  id="wall-vfa-pc-toggle"
+                  type="checkbox"
+                  checked={phaseCorrection}
+                  onChange={(e) => setPhaseCorrection(e.target.checked)}
+                />
+                <span>Phase Correction (−85% motor H1/H2/H4)</span>
+              </label>
+              <span
+                className="wall-vfa-meta"
+                title="Belt tooth pitch wavelength and motor electrical H1/H2 wavelengths (unaffected by input shaping)"
+              >
+                λ {vfaGeometry.beltWaveMm.toFixed(1)} mm belt · {vfaGeometry.elecWaveMm.toFixed(2)}/{vfaGeometry.elec2xWaveMm.toFixed(2)} mm H1/H2
+              </span>
+            </>
           )}
         </div>
       </div>

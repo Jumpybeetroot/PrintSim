@@ -802,6 +802,8 @@ def dispatch_api_request(
                 servo_pos_bw_hz=float(payload.get("servo_pos_bw_hz", 25.0)),
                 servo_curr_bw_hz=float(payload.get("servo_curr_bw_hz", 1200.0)),
                 encoder_ppr=int(payload.get("encoder_ppr", 4000)),
+                phase_correction_enabled=bool(payload.get("phase_correction_enabled", False)),
+                mslut_h4_tuned=bool(payload.get("mslut_h4_tuned", False)),
             )
             res = compute_vfa_speed_sweep(
                 asm,

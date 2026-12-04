@@ -42,7 +42,7 @@ interface GhostSnapshot {
 }
 
 interface VfaMarker {
-  id: "belt" | "elec" | "step";
+  id: "belt" | "elec" | "elec2x" | "step";
   label: string;
   freqHz: number;
   color: string;
@@ -1433,13 +1433,15 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
     const rps = vfaSpeedMmS / Math.max(circMm, 1);
     const beltHz = vfaSpeedMmS / beltPitchMm;
     const elecHz = rps * rotorTeeth;
+    const elec2xHz = 2 * elecHz;
     const stepHz = 4 * elecHz;
     const markers: VfaMarker[] = [
       { id: "belt", label: "Belt", freqHz: beltHz, color: "#fb923c" },
-      { id: "elec", label: "Elec", freqHz: elecHz, color: "#2dd4bf" },
-      { id: "step", label: "Step", freqHz: stepHz, color: "#fb7185" },
+      { id: "elec", label: "H1", freqHz: elecHz, color: "#2dd4bf" },
+      { id: "elec2x", label: "H2", freqHz: elec2xHz, color: "#38bdf8" },
+      { id: "step", label: "H4", freqHz: stepHz, color: "#fb7185" },
     ];
-    return { beltHz, elecHz, stepHz, markers };
+    return { beltHz, elecHz, elec2xHz, stepHz, markers };
   }, [spec, vfaSpeedMmS]);
 
   const effDamping =
@@ -1817,7 +1819,7 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
                 <input
                   id={`psd-vfa-speed-${singleAxisKey}`}
                   type="range"
-                  min={50}
+                  min={20}
                   max={600}
                   step={5}
                   value={vfaSpeedMmS}
@@ -1828,9 +1830,11 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
               <div className="psd-vfa-freqs">
                 <span>Belt {vfaInfo.beltHz.toFixed(0)} Hz</span>
                 <span>·</span>
-                <span>Elec {vfaInfo.elecHz.toFixed(0)} Hz</span>
+                <span>H1 {vfaInfo.elecHz.toFixed(0)} Hz</span>
                 <span>·</span>
-                <span>Step {vfaInfo.stepHz.toFixed(0)} Hz</span>
+                <span>H2 {vfaInfo.elec2xHz.toFixed(0)} Hz</span>
+                <span>·</span>
+                <span>H4 {vfaInfo.stepHz.toFixed(0)} Hz</span>
               </div>
               <div className="psd-vfa-note">
                 Continuous periodic forcing — input shapers cancel transient ringing, not steady-state VFA.

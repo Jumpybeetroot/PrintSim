@@ -260,5 +260,80 @@ def test_vfa_sweep_wasm_and_fastapi_endpoints() -> None:
 
     assert api_data["peak_vfa_um"] == pytest.approx(wasm_data["peak_vfa_um"], rel=1e-6)
     assert len(api_data["speeds_mm_s"]) == 20
+    assert len(api_data["motor_elec_2x_ripple_um"]) == 20
     assert "midband_sweep" in api_data
+
+    # Parity with phase_correction_enabled + mslut_h4_tuned flags
+    body_pc = dict(body, phase_correction_enabled=True, mslut_h4_tuned=True)
+    wasm_pc = json.loads(dispatch_api_request("POST", "/api/vfa-sweep", json.dumps(body_pc))["body_text"])
+    api_pc = client.post("/api/vfa-sweep", json=body_pc).json()
+    assert api_pc["phase_correction_enabled"] is True
+    assert api_pc["mslut_h4_tuned"] is True
+    assert api_pc["peak_vfa_um"] == pytest.approx(wasm_pc["peak_vfa_um"], rel=1e-6)
+    assert max(api_pc["motor_elec_ripple_um"]) < max(api_data["motor_elec_ripple_um"]) * 0.30
+    assert api_pc["belt_mesh_ripple_um"] == api_data["belt_mesh_ripple_um"]
+
+
+def test_vfa_h2_phase_correction_and_mslut_h4_physics() -> None:
+    """Verify H2 (2x f_elec), step-timing phase correction, and static MSLUT H4 trim physics."""
+    from printsim.fea.klipper_shaper import compute_vfa_forcing_harmonics
+
+    h = compute_vfa_forcing_harmonics(speed_mm_s=40.0, pulley_teeth=20, belt_pitch_mm=2.0, steps_per_rev=200)
+    assert h["motor_elec_hz"] == pytest.approx(50.0)
+    assert h["motor_elec_2x_hz"] == pytest.approx(100.0)
+    assert h["vfa_step_hz"] == pytest.approx(200.0)
+    assert h["motor_elec_8x_hz"] == pytest.approx(400.0)
+    assert h["motor_elec_2x_wavelength_mm"] == pytest.approx(0.4)
+
+    spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "corexy_voron_style.yaml")
+    asm = build_assembly(spec)
+    mod = solve_modal_fea(asm)
+
+    base = compute_vfa_speed_sweep(asm, mod, axis="X", speed_min_mm_s=10.0, speed_max_mm_s=260.0, n_points=50)
+    pc = compute_vfa_speed_sweep(
+        asm,
+        mod,
+        drive_cfg=DriveControlConfig(drive_type="open_loop_stepper", phase_correction_enabled=True),
+        axis="X",
+        speed_min_mm_s=10.0,
+        speed_max_mm_s=260.0,
+        n_points=50,
+    )
+    lut = compute_vfa_speed_sweep(
+        asm,
+        mod,
+        drive_cfg=DriveControlConfig(drive_type="open_loop_stepper", mslut_h4_tuned=True),
+        axis="X",
+        speed_min_mm_s=10.0,
+        speed_max_mm_s=260.0,
+        n_points=50,
+    )
+
+    # Step-timing phase correction sharply suppresses open-loop H1/H2/H4 motor harmonics
+    assert max(pc.motor_elec_ripple_um) < max(base.motor_elec_ripple_um) * 0.30
+    assert max(pc.motor_elec_2x_ripple_um) < max(base.motor_elec_2x_ripple_um) * 0.30
+    assert max(pc.motor_step_ripple_um) < max(base.motor_step_ripple_um) * 0.45
+    # Electrical-cycle phase correction CANNOT cancel 2 mm GT2 belt-tooth mesh VFA
+    assert pc.belt_mesh_ripple_um == base.belt_mesh_ripple_um
+
+    # Static MSLUT H4 trim cancels static H4 even at low speed (10 mm/s), leaving H1/H2/belt untouched
+    assert lut.motor_step_ripple_um[0] == pytest.approx(base.motor_step_ripple_um[0] * 0.45, rel=1e-6)
+    assert lut.motor_elec_ripple_um == base.motor_elec_ripple_um
+    assert lut.motor_elec_2x_ripple_um == base.motor_elec_2x_ripple_um
+    assert lut.belt_mesh_ripple_um == base.belt_mesh_ripple_um
+
+    # Closed-loop FOC is not double-attenuated by open-loop phase correction flags
+    foc_base = compute_vfa_speed_sweep(
+        asm, mod, drive_cfg=DriveControlConfig(drive_type="foc_servo"), axis="X", n_points=25
+    )
+    foc_pc = compute_vfa_speed_sweep(
+        asm,
+        mod,
+        drive_cfg=DriveControlConfig(
+            drive_type="foc_servo", phase_correction_enabled=True, mslut_h4_tuned=True
+        ),
+        axis="X",
+        n_points=25,
+    )
+    assert foc_pc.total_vfa_ripple_um == foc_base.total_vfa_ripple_um
 

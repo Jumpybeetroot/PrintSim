@@ -2356,11 +2356,14 @@ def compute_vfa_forcing_harmonics(
     belt_mesh_hz = speed / float(belt_pitch_mm)
     motor_rps_hz = speed / pulley_circ_mm
     motor_elec_hz = motor_rps_hz * rotor_teeth
+    motor_elec_2x_hz = 2.0 * motor_elec_hz
     vfa_step_hz = 4.0 * motor_elec_hz
+    motor_elec_8x_hz = 8.0 * motor_elec_hz
 
     belt_mesh_wavelength_mm = float(belt_pitch_mm)
     motor_full_step_wavelength_mm = pulley_circ_mm / float(steps_per_rev)
     motor_elec_wavelength_mm = pulley_circ_mm / rotor_teeth
+    motor_elec_2x_wavelength_mm = motor_elec_wavelength_mm / 2.0
 
     return {
         "speed_mm_s": round(speed, 2),
@@ -2371,10 +2374,13 @@ def compute_vfa_forcing_harmonics(
         "belt_mesh_hz": round(belt_mesh_hz, 3),
         "motor_rps_hz": round(motor_rps_hz, 4),
         "motor_elec_hz": round(motor_elec_hz, 3),
+        "motor_elec_2x_hz": round(motor_elec_2x_hz, 3),
         "vfa_step_hz": round(vfa_step_hz, 3),
+        "motor_elec_8x_hz": round(motor_elec_8x_hz, 3),
         "belt_mesh_wavelength_mm": round(belt_mesh_wavelength_mm, 4),
         "motor_full_step_wavelength_mm": round(motor_full_step_wavelength_mm, 4),
         "motor_elec_wavelength_mm": round(motor_elec_wavelength_mm, 4),
+        "motor_elec_2x_wavelength_mm": round(motor_elec_2x_wavelength_mm, 4),
     }
 
 

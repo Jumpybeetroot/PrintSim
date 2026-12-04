@@ -14,7 +14,7 @@ References
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
 import numpy as np
@@ -79,6 +79,8 @@ class DriveControlConfig:
     pin_rotor_ff: bool = False
     toolhead_imu_active_damping: bool = False
     mode_space_torque_ff: bool = False
+    phase_correction_enabled: bool = False
+    mslut_h4_tuned: bool = False
 
     def __init__(
         self,
@@ -97,6 +99,8 @@ class DriveControlConfig:
         mode_space_torque_ff: bool = False,
         servo_curr_bw_hz: float = FOC_DEFAULT_CURR_BW_HZ,
         encoder_ppr: int = 4000,
+        phase_correction_enabled: bool = False,
+        mslut_h4_tuned: bool = False,
     ) -> None:
         self.drive_type = drive_type
         self.servo_vel_bw_hz = float(servo_vel_bw_hz)
@@ -116,6 +120,8 @@ class DriveControlConfig:
         self.pin_rotor_ff = bool(pin_rotor_ff)
         self.toolhead_imu_active_damping = bool(toolhead_imu_active_damping)
         self.mode_space_torque_ff = bool(mode_space_torque_ff)
+        self.phase_correction_enabled = bool(phase_correction_enabled)
+        self.mslut_h4_tuned = bool(mslut_h4_tuned)
 
 
 @dataclass
@@ -1388,20 +1394,26 @@ class VFASpeedSweepResult:
     total_vfa_ripple_um: list[float]
     peak_vfa_um: float
     peak_vfa_speed_mm_s: float
-    dominant_source: Literal["belt_mesh", "motor_elec", "motor_step", "pulley_ecc"]
+    dominant_source: Literal["belt_mesh", "motor_elec", "motor_elec_2x", "motor_step", "pulley_ecc"]
     resonant_speed_bands_mm_s: list[list[float]]
     recommended_clean_speed_mm_s: float
     encoder_quantization_um: float
     midband_sweep: MidbandSweepResult
+    motor_elec_2x_ripple_um: list[float] = field(default_factory=list)
+    phase_correction_enabled: bool = False
+    mslut_h4_tuned: bool = False
 
     def to_dict(self) -> dict:
         return {
             "axis": self.axis,
             "drive_type": self.drive_type,
             "shaper_used": self.shaper_used,
+            "phase_correction_enabled": bool(self.phase_correction_enabled),
+            "mslut_h4_tuned": bool(self.mslut_h4_tuned),
             "speeds_mm_s": [round(float(v), 1) for v in self.speeds_mm_s],
             "belt_mesh_ripple_um": [round(float(x), 3) for x in self.belt_mesh_ripple_um],
             "motor_elec_ripple_um": [round(float(x), 3) for x in self.motor_elec_ripple_um],
+            "motor_elec_2x_ripple_um": [round(float(x), 3) for x in self.motor_elec_2x_ripple_um],
             "motor_step_ripple_um": [round(float(x), 3) for x in self.motor_step_ripple_um],
             "total_vfa_ripple_um": [round(float(x), 3) for x in self.total_vfa_ripple_um],
             "peak_vfa_um": round(float(self.peak_vfa_um), 3),
@@ -1504,6 +1516,7 @@ def compute_vfa_speed_sweep(
     steps_per_rev = max(int(round(4.0 * float(stepper.pole_pairs))), 40)
     f_belt = np.empty(n_pts, dtype=float)
     f_elec = np.empty(n_pts, dtype=float)
+    f_elec_2x = np.empty(n_pts, dtype=float)
     f_step = np.empty(n_pts, dtype=float)
     f_rps = np.empty(n_pts, dtype=float)
     for i, v_val in enumerate(speeds):
@@ -1515,20 +1528,23 @@ def compute_vfa_speed_sweep(
         )
         f_belt[i] = float(h_v["belt_mesh_hz"])
         f_elec[i] = float(h_v["motor_elec_hz"])
+        f_elec_2x[i] = float(h_v["motor_elec_2x_hz"])
         f_step[i] = float(h_v["vfa_step_hz"])
         f_rps[i] = float(h_v["motor_rps_hz"])
 
-    # Vectorized MIMO FRF evaluation for all 4 harmonic families in one batch
-    all_freqs = np.concatenate([f_belt, f_elec, f_step, f_rps])
+    # Vectorized MIMO FRF evaluation for all 5 harmonic families in one batch
+    all_freqs = np.concatenate([f_belt, f_elec, f_elec_2x, f_step, f_rps])
     h_all = _eval_mimo_frf(coupled.A, coupled.B, coupled.C_noz, coupled.D, all_freqs)
     mag_all = np.abs(h_all[:, ax_idx, ax_idx])
     mag_belt = mag_all[0:n_pts]
     mag_elec = mag_all[n_pts : 2 * n_pts]
-    mag_step = mag_all[2 * n_pts : 3 * n_pts]
-    mag_rps = mag_all[3 * n_pts : 4 * n_pts]
+    mag_elec_2x = mag_all[2 * n_pts : 3 * n_pts]
+    mag_step = mag_all[3 * n_pts : 4 * n_pts]
+    mag_rps = mag_all[4 * n_pts : 5 * n_pts]
 
     # Command-side shaper attenuation applies to motor-command/electrical harmonics (not belt-idler mesh)
     sh_elec = _shaper_magnitude_at_freqs(pulses, f_elec)
+    sh_elec_2x = _shaper_magnitude_at_freqs(pulses, f_elec_2x)
     sh_step = _shaper_magnitude_at_freqs(pulses, f_step)
 
     # Physical source excitation amplitudes (peak-to-peak equivalent displacement at DC, µm)
@@ -1543,18 +1559,21 @@ def compute_vfa_speed_sweep(
         # Opposed AWD phasing averages out part of single-loop belt mesh ripple
         a_belt_src_um *= 0.85
 
-    # Stepper electrical (1x f_elec) & detent/cogging (4x f_elec) source amplitudes (µm)
+    # Stepper electrical (H1 = 1x, H2 = 2x f_elec) & detent/cogging (H4 = 4x f_elec) source amplitudes (µm)
     r_p_um = belt.pitch_radius_m * 1e6
     enc_quant_um = (2.0 * math.pi * r_p_um) / max(float(cfg.encoder_ppr), 200.0)
     if cfg.drive_type == "foc_servo":
         a_elec_src_um = 0.15
+        a_elec_2x_src_um = 0.08
         a_step_src_um = 0.10 + 0.5 * enc_quant_um
     elif cfg.drive_type == "closed_loop_stepper":
         a_elec_src_um = 0.35
+        a_elec_2x_src_um = 0.20
         a_step_src_um = 0.22 + 0.5 * enc_quant_um
     else:
         step_scale = 0.50 if steps_per_rev >= 360 else 1.0  # 0.9° halves step angle & cogging ripple
         a_elec_src_um = 2.2 * step_scale
+        a_elec_2x_src_um = 1.5 * step_scale
         a_step_src_um = 1.4 * step_scale
 
     # Speed-dependent Acarnley mid-band amplification on open-loop steppers
@@ -1564,12 +1583,46 @@ def compute_vfa_speed_sweep(
     else:
         midband_amp = np.ones(n_pts, dtype=float)
 
+    # Open-loop motor harmonic mitigation:
+    # 1) Static Trinamic MSLUT H4 trim: quarter-wave symmetry cancels sine-phase H4 (~55% RMS)
+    #    at all speeds including < 20 mm/s, with zero host/MCU bandwidth cost.
+    # 2) Step-timing phase correction (e.g. klipper-phase-correction): smoothstep fade-in over
+    #    f_elec in [2.5, 12.5] Hz (2-10 mm/s on 0.8 mm period), canceling ~85% of open-loop
+    #    H1/H2/H4 motor harmonics above 20 mm/s and tapering out above ~280 mm/s (accel band).
+    #    Neither touches 2 mm GT2 belt-tooth mesh (non-integer order 0.4) or pulley eccentricity.
+    pc_scale_h12 = np.ones(n_pts, dtype=float)
+    pc_scale_h4 = np.ones(n_pts, dtype=float)
+    if cfg.drive_type == "open_loop_stepper":
+        if cfg.mslut_h4_tuned:
+            pc_scale_h4 *= 0.45
+        if cfg.phase_correction_enabled:
+            u_in = np.clip((f_elec - 2.5) / 10.0, 0.0, 1.0)
+            fade_in = u_in * u_in * (3.0 - 2.0 * u_in)
+            # Default calibration spans ~20-280 mm/s (f_elec ~25-350 Hz); taper gently above 350 Hz
+            u_out = np.clip((f_elec - 367.5) / 70.0, 0.0, 1.0)
+            fade_out = 1.0 - u_out * u_out * (3.0 - 2.0 * u_out)
+            # Below 20 mm/s (f_elec < 25 Hz), extrapolated table effectiveness is lower (~40%)
+            u_cal = np.clip((f_elec - 6.25) / 18.75, 0.0, 1.0)
+            eff = (0.40 + 0.45 * u_cal) * fade_in * fade_out
+            pc_scale_h12 *= 1.0 - eff
+            # H4 exceeds standard 3200 Hz ADXL usable band (~1200 Hz) above f_elec = 300 Hz
+            u_h4_out = np.clip((f_step - 1100.0) / 250.0, 0.0, 1.0)
+            h4_band = 1.0 - u_h4_out * u_h4_out * (3.0 - 2.0 * u_h4_out)
+            pc_scale_h4 *= 1.0 - eff * h4_band
+
     belt_ripple_um = a_belt_src_um * mag_belt
-    elec_ripple_um = a_elec_src_um * midband_amp * mag_elec * (0.35 + 0.65 * sh_elec)
-    step_ripple_um = a_step_src_um * midband_amp * mag_step * (0.35 + 0.65 * sh_step)
+    elec_ripple_um = a_elec_src_um * midband_amp * mag_elec * (0.35 + 0.65 * sh_elec) * pc_scale_h12
+    elec_2x_ripple_um = (
+        a_elec_2x_src_um * midband_amp * mag_elec_2x * (0.35 + 0.65 * sh_elec_2x) * pc_scale_h12
+    )
+    step_ripple_um = a_step_src_um * midband_amp * mag_step * (0.35 + 0.65 * sh_step) * pc_scale_h4
     ecc_ripple_um = 1.2 * mag_rps
     total_ripple_um = np.sqrt(
-        belt_ripple_um**2 + elec_ripple_um**2 + step_ripple_um**2 + ecc_ripple_um**2
+        belt_ripple_um**2
+        + elec_ripple_um**2
+        + elec_2x_ripple_um**2
+        + step_ripple_um**2
+        + ecc_ripple_um**2
     )
 
     idx_peak = int(np.argmax(total_ripple_um))
@@ -1578,10 +1631,11 @@ def compute_vfa_speed_sweep(
     comps_at_peak = {
         "belt_mesh": float(belt_ripple_um[idx_peak]),
         "motor_elec": float(elec_ripple_um[idx_peak]),
+        "motor_elec_2x": float(elec_2x_ripple_um[idx_peak]),
         "motor_step": float(step_ripple_um[idx_peak]),
         "pulley_ecc": float(ecc_ripple_um[idx_peak]),
     }
-    dominant_source: Literal["belt_mesh", "motor_elec", "motor_step", "pulley_ecc"] = max(
+    dominant_source: Literal["belt_mesh", "motor_elec", "motor_elec_2x", "motor_step", "pulley_ecc"] = max(
         comps_at_peak, key=lambda k: comps_at_peak[k]
     )  # type: ignore[assignment]
 
@@ -1623,4 +1677,7 @@ def compute_vfa_speed_sweep(
         recommended_clean_speed_mm_s=rec_clean_speed,
         encoder_quantization_um=enc_quant_um,
         midband_sweep=midband,
+        motor_elec_2x_ripple_um=[float(x) for x in elec_2x_ripple_um],
+        phase_correction_enabled=cfg.phase_correction_enabled,
+        mslut_h4_tuned=cfg.mslut_h4_tuned,
     )
