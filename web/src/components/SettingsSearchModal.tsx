@@ -37,7 +37,9 @@ export const SettingsSearchModal: React.FC<SettingsSearchModalProps> = ({
     if (open) {
       setQuery("");
       setActiveIdx(0);
-      window.setTimeout(() => inputRef.current?.focus(), 20);
+      // The input mounts with the dialog, so focus it now: a timer here drops the first
+      // characters typed right after ⌘K.
+      inputRef.current?.focus();
     }
   }, [open]);
 

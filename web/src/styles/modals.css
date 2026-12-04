@@ -1321,7 +1321,9 @@
   min-height: 26px;
 }
 
-.base-kit-backdrop {
+/* Shared full-screen backdrop for centred modals (BaseMachineModal, SettingsSearchModal).
+   Variants such as .settings-search-backdrop only override alignment and padding. */
+.modal-backdrop {
   position: fixed;
   inset: 0;
   z-index: 1250;

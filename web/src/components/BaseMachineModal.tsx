@@ -183,7 +183,7 @@ export const BaseMachineModal: React.FC<BaseMachineModalProps> = ({
 
   return (
     <div
-      className="modal-backdrop base-kit-backdrop"
+      className="modal-backdrop"
       role="presentation"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
