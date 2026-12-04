@@ -23,7 +23,6 @@ from typing import Any
 from pydantic import BaseModel
 
 from printsim import __version__ as PRINTSIM_VERSION
-from printsim.cad_assets.registry import ASSETS_ROOT
 from printsim.engine.evaluator import SimulationReport, evaluate_printer
 from printsim.schema import (
     BED_MOUNT_CATALOG,
@@ -153,7 +152,12 @@ def compute_catalog_digest() -> str:
 
 def compute_cad_assets_digest(assets_root: Path | None = None) -> str:
     """Return a deterministic SHA-256 digest of baked CAD hardware asset manifests."""
-    root = assets_root if assets_root is not None else ASSETS_ROOT
+    if assets_root is None:
+        from printsim.cad_assets.registry import ASSETS_ROOT
+
+        root = ASSETS_ROOT
+    else:
+        root = assets_root
     entries: dict[str, str] = {}
     if root.is_dir():
         for manifest_path in sorted(root.rglob("manifest.json")):
