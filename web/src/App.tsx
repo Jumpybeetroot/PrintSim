@@ -17,7 +17,7 @@ import { BaselineCompareDrawer } from "./components/BaselineCompareDrawer";
 import { DesignPanel } from "./components/DesignPanel";
 import { GuidedWizardPanel } from "./components/GuidedWizardPanel";
 import type { WizardGoal } from "./utils/guidedDiagnostics";
-import type { FixPreviewRunner } from "./utils/fixPreview";
+import type { FixPreviewResult, FixPreviewRunner } from "./utils/fixPreview";
 import { MetricsPanel } from "./components/MetricsPanel";
 import { ParetoModal } from "./components/ParetoModal";
 import { PrinterViewport } from "./components/PrinterViewport";
@@ -1297,6 +1297,9 @@ export default function App() {
         layerLimit,
         optObjective,
         gcodeText,
+        baseline: baselineSpec
+          ? { spec: baselineSpec, label: baselineLabel, filamentId: baselineFilamentId }
+          : undefined,
       }
     : null;
 
@@ -1339,6 +1342,41 @@ export default function App() {
   // edit but never touch state or history, and every real simulate aborts them (see
   // runSimulate) so a preview never delays the user's own change.
   const previewAbortRef = useRef<AbortController>(new AbortController());
+
+  /** Simulate + BOM for a spec with the session's current settings; never touches state. */
+  const fetchSimAndBom = useCallback(
+    async (
+      candidate: PrinterSpecData,
+      filament: string,
+      signal?: AbortSignal
+    ): Promise<FixPreviewResult | null> => {
+      try {
+        const gcode = gcodeTextRef.current;
+        const res = await fetch("/api/simulate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            spec: candidate,
+            filament_id: filament,
+            gcode_text: gcode && gcode.trim().length > 0 ? gcode : null,
+            toolhead_rel_pos: toolheadRelPosRef.current,
+            panel_mesh_n: panelMeshNRef.current,
+          }),
+          signal,
+        });
+        if (!res.ok) return null;
+        const data: SimulationResponse = await res.json();
+        if (signal?.aborted) return null;
+        const bom = await fetchBomForSpec(data.spec, stockLengthRef.current);
+        if (signal?.aborted) return null;
+        return { sim: data, bom };
+      } catch {
+        return null;
+      }
+    },
+    [fetchBomForSpec]
+  );
+
   const previewSpecImpact = useCallback<FixPreviewRunner>(
     async (candidate, signal) => {
       const editSignal = previewAbortRef.current.signal;
@@ -1348,33 +1386,13 @@ export default function App() {
       signal.addEventListener("abort", abort, { once: true });
       editSignal.addEventListener("abort", abort, { once: true });
       try {
-        const gcode = gcodeTextRef.current;
-        const res = await fetch("/api/simulate", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            spec: candidate,
-            filament_id: filamentRef.current,
-            gcode_text: gcode && gcode.trim().length > 0 ? gcode : null,
-            toolhead_rel_pos: toolheadRelPosRef.current,
-            panel_mesh_n: panelMeshNRef.current,
-          }),
-          signal: ctl.signal,
-        });
-        if (!res.ok) return null;
-        const data: SimulationResponse = await res.json();
-        if (ctl.signal.aborted) return null;
-        const bom = await fetchBomForSpec(data.spec, stockLengthRef.current);
-        if (ctl.signal.aborted) return null;
-        return { sim: data, bom };
-      } catch {
-        return null;
+        return await fetchSimAndBom(candidate, filamentRef.current, ctl.signal);
       } finally {
         signal.removeEventListener("abort", abort);
         editSignal.removeEventListener("abort", abort);
       }
     },
-    [fetchBomForSpec]
+    [fetchSimAndBom]
   );
 
   const runSimulate = useCallback(
@@ -1386,10 +1404,14 @@ export default function App() {
         changeLabel?: string;
         isBaselineReset?: boolean;
         baselineName?: string;
+        /** Exact baseline label; overrides the default `Stock ${baselineName}`. */
+        baselineLabel?: string;
         toolheadRelPosOverride?: [number, number, number];
         panelMeshNOverride?: number;
         historyBaseSim?: SimulationResponse | null;
         keepConduitPreview?: boolean;
+        /** Session restore: the baseline is already set, so leave it and start a fresh history. */
+        preserveBaseline?: boolean;
       }
     ) => {
       const reqId = ++simReqIdRef.current;
@@ -1435,9 +1457,14 @@ export default function App() {
         // Superseded while solving: skip state commit and follow-up BOM request entirely
         if (reqId !== simReqIdRef.current) return false;
 
-        const isFirstSim = !baseSimForHistory;
-        if (options?.isBaselineReset) {
-          const label = `Stock ${options.baselineName || data.printer_name}`;
+        const isFirstSim = !baseSimForHistory && !options?.preserveBaseline;
+        if (options?.preserveBaseline) {
+          setHistory([]);
+          setLastChangeSummary(options.changeLabel ?? null);
+          setCompareMode("baseline");
+        } else if (options?.isBaselineReset) {
+          const label =
+            options.baselineLabel || `Stock ${options.baselineName || data.printer_name}`;
           setBaselineSim(data);
           setBaselineSpec(data.spec);
           setBaselineFilamentId(activeFil);
@@ -1948,7 +1975,13 @@ export default function App() {
   const applyPersistedSettings = useCallback(
     async (
       settings: StudioPersistedSettings,
-      options?: { baselineName?: string; activeBuildId?: string | null; clearHash?: boolean }
+      options?: {
+        baselineName?: string;
+        activeBuildId?: string | null;
+        clearHash?: boolean;
+        /** Re-pin the saved baseline (browser refresh) instead of making this spec the baseline. */
+        restoreBaseline?: boolean;
+      }
     ): Promise<boolean> => {
       const safeViewMode: ViewMode =
         settings.viewMode === "topology" ? "assembly" : settings.viewMode;
@@ -1990,6 +2023,31 @@ export default function App() {
       gcodeTextRef.current = settings.gcodeText ?? "";
       specRef.current = settings.spec;
 
+      const savedBaseline = options?.restoreBaseline ? settings.baseline : undefined;
+      if (
+        savedBaseline &&
+        (savedBaseline.filamentId !== settings.filamentId ||
+          JSON.stringify(savedBaseline.spec) !== JSON.stringify(settings.spec))
+      ) {
+        // Rebuild the baseline first (with its BOM, for cost deltas), then load the edited spec
+        // on top of it, so "N modified vs stock" and Change Impact survive the refresh.
+        const base = await fetchSimAndBom(savedBaseline.spec, savedBaseline.filamentId);
+        if (base) {
+          setBaselineSim(base.sim);
+          setBaselineSpec(base.sim.spec);
+          setBaselineBom(base.bom);
+          setBaselineFilamentId(savedBaseline.filamentId);
+          setBaselineLabel(savedBaseline.label);
+          return runSimulate({ spec: settings.spec }, settings.gcodeText ?? "", settings.filamentId, {
+            preserveBaseline: true,
+            changeLabel: `Restored session vs ${savedBaseline.label}`,
+            toolheadRelPosOverride: settings.toolheadRelPos,
+            panelMeshNOverride: settings.panelMeshN,
+          });
+        }
+        // Baseline no longer simulates (e.g. catalog changed): fall back to pinning this spec.
+      }
+
       return runSimulate(
         { spec: settings.spec },
         settings.gcodeText ?? "",
@@ -1997,12 +2055,14 @@ export default function App() {
         {
           isBaselineReset: true,
           baselineName: options?.baselineName || settings.spec.name || "Saved Build",
+          // Unchanged session: keep the saved label (e.g. "Pinned: …") rather than "Stock <name>".
+          baselineLabel: savedBaseline?.label,
           toolheadRelPosOverride: settings.toolheadRelPos,
           panelMeshNOverride: settings.panelMeshN,
         }
       );
     },
-    [clearSpecHashIfPresent, runSimulate]
+    [clearSpecHashIfPresent, fetchSimAndBom, runSimulate]
   );
 
   const loadPreset = useCallback(
@@ -2064,7 +2124,7 @@ export default function App() {
                 selectedPreset: validPreset,
                 filamentId: validFilament,
               },
-              { baselineName: autoSaved.spec.name || "Restored Session" }
+              { baselineName: autoSaved.spec.name || "Restored Session", restoreBaseline: true }
             );
             if (restoredOk) {
               setLastAutoSavedAt(autoSaved.savedAt);
@@ -2146,6 +2206,9 @@ export default function App() {
     layerLimit,
     optObjective,
     gcodeText,
+    baselineSpec,
+    baselineLabel,
+    baselineFilamentId,
   ]);
 
   // Flush pending auto-save synchronously if user refreshes immediately after an edit
@@ -3820,7 +3883,7 @@ export default function App() {
                 `Reverted ${label}`
               );
             }}
-            onResetAllToBaseline={handleResetToStock}
+            onResetAllToBaseline={handleResetToBaseline}
             onOpenSettingsSearch={() => setSettingsSearchOpen(true)}
           />
         ) : (
@@ -3836,7 +3899,7 @@ export default function App() {
                 `Reverted ${label}`
               );
             }}
-            onResetAllToBaseline={handleResetToStock}
+            onResetAllToBaseline={handleResetToBaseline}
             onJumpToChange={handleJumpToSpecChange}
             onOpenSettingsSearch={() => setSettingsSearchOpen(true)}
             catalog={catalog}
