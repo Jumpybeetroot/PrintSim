@@ -172,12 +172,21 @@ def _extract_core_metrics(report: SimulationReport) -> dict[str, float]:
     mf = report.modal_fea
     sx = float(mf.shaper_x.effective_freq_hz) if mf.shaper_x else float(mf.fundamental_freq_hz)
     sy = float(mf.shaper_y.effective_freq_hz) if mf.shaper_y else float(mf.fundamental_freq_hz)
+    shaper_acc = float(mf.recommended_max_accel_mm_s2)
+    ml = report.motion_limits or {}
+    motor_acc = float(ml.get("motor_max_accel_mm_s2", report.kinematics.motor_max_accel_mm_s2))
+    belt_acc = float(ml.get("belt_max_accel_mm_s2", report.kinematics.belt_max_accel_mm_s2))
+    achievable_acc = float(ml.get("achievable_max_accel_mm_s2", min(shaper_acc, motor_acc, belt_acc)))
     return {
         "shaper_x_hz": sx,
         "shaper_y_hz": sy,
         "min_axis_hz": min(sx, sy),
         "fundamental_freq_hz": float(mf.fundamental_freq_hz),
-        "recommended_max_accel_mm_s2": float(mf.recommended_max_accel_mm_s2),
+        "recommended_max_accel_mm_s2": shaper_acc,
+        "shaper_max_accel_mm_s2": float(ml.get("shaper_max_accel_mm_s2", shaper_acc)),
+        "motor_max_accel_mm_s2": motor_acc,
+        "belt_max_accel_mm_s2": belt_acc,
+        "achievable_max_accel_mm_s2": achievable_acc,
         "combined_max_deflection_um": float(report.static_fea.combined_max_deflection_um),
     }
 
@@ -327,14 +336,17 @@ def _run_workspace_fea_sweep(
     freq_y_grid: list[list[float]] = []
     min_axis_grid: list[list[float]] = []
     safe_accel_grid: list[list[float]] = []
+    shaper_accel_grid: list[list[float]] = []
     deflection_grid: list[list[float]] = []
 
     all_points: list[dict[str, Any]] = []
+    stalled_axes_seen: set[str] = set()
+    any_point_stalled = False
     num_solves = 0
 
     def _solve(u_rel: float, v_rel: float, z_rel: float) -> dict[str, float]:
         """Solve one real position and register it as a worst-case candidate."""
-        nonlocal num_solves
+        nonlocal num_solves, any_point_stalled
         rep = evaluate_printer(
             spec,
             toolhead_rel_pos=(u_rel, v_rel, z_rel),
@@ -346,11 +358,19 @@ def _run_workspace_fea_sweep(
         )
         num_solves += 1
         m = _extract_core_metrics(rep)
+        ml = rep.motion_limits or {}
+        pt_stalled = bool(ml.get("is_stalled", m["achievable_max_accel_mm_s2"] <= 0.0))
+        if pt_stalled:
+            any_point_stalled = True
+            for ax in ml.get("stalled_axes") or ():
+                stalled_axes_seen.add(str(ax))
         all_points.append(
             {
                 "u_rel": u_rel,
                 "v_rel": v_rel,
                 "z_rel": z_rel,
+                "accel_limiting_factor": str(ml.get("accel_limiting_factor", "shaper")),
+                "is_stalled": pt_stalled,
                 **{k: round(val, 2) for k, val in m.items()},
             }
         )
@@ -371,7 +391,11 @@ def _run_workspace_fea_sweep(
             "shaper_x_hz": round(zm["shaper_x_hz"], 2),
             "shaper_y_hz": round(zm["shaper_y_hz"], 2),
             "min_axis_hz": round(zm["min_axis_hz"], 2),
-            "safe_accel_mm_s2": round(zm["recommended_max_accel_mm_s2"], 0),
+            "safe_accel_mm_s2": round(zm["achievable_max_accel_mm_s2"], 0),
+            "achievable_max_accel_mm_s2": round(zm["achievable_max_accel_mm_s2"], 0),
+            "shaper_max_accel_mm_s2": round(zm["shaper_max_accel_mm_s2"], 0),
+            "motor_max_accel_mm_s2": round(zm["motor_max_accel_mm_s2"], 0),
+            "belt_max_accel_mm_s2": round(zm["belt_max_accel_mm_s2"], 0),
             "deflection_um": round(zm["combined_max_deflection_um"], 2),
         }
 
@@ -381,6 +405,7 @@ def _run_workspace_fea_sweep(
         row_fy: list[float] = []
         row_min: list[float] = []
         row_acc: list[float] = []
+        row_shaper_acc: list[float] = []
         row_def: list[float] = []
         for u_rel in coords:
             is_center = abs(u_rel - 0.5) < 1e-6 and abs(v_rel - 0.5) < 1e-6
@@ -389,12 +414,14 @@ def _run_workspace_fea_sweep(
             row_fx.append(round(m["shaper_x_hz"], 2))
             row_fy.append(round(m["shaper_y_hz"], 2))
             row_min.append(round(m["min_axis_hz"], 2))
-            row_acc.append(round(m["recommended_max_accel_mm_s2"], 0))
+            row_acc.append(round(m["achievable_max_accel_mm_s2"], 0))
+            row_shaper_acc.append(round(m["shaper_max_accel_mm_s2"], 0))
             row_def.append(round(m["combined_max_deflection_um"], 2))
         freq_x_grid.append(row_fx)
         freq_y_grid.append(row_fy)
         min_axis_grid.append(row_min)
         safe_accel_grid.append(row_acc)
+        shaper_accel_grid.append(row_shaper_acc)
         deflection_grid.append(row_def)
 
     z_sweep: list[dict[str, Any]] = []
@@ -416,22 +443,44 @@ def _run_workspace_fea_sweep(
 
     worst_freq_pt = min(all_points, key=lambda p: p["min_axis_hz"])
     best_freq_pt = max(all_points, key=lambda p: p["min_axis_hz"])
-    worst_accel_pt = min(all_points, key=lambda p: p["recommended_max_accel_mm_s2"])
+    worst_accel_pt = min(all_points, key=lambda p: p["achievable_max_accel_mm_s2"])
+    worst_shaper_pt = min(all_points, key=lambda p: p["shaper_max_accel_mm_s2"])
+    worst_motor_pt = min(all_points, key=lambda p: p["motor_max_accel_mm_s2"])
+    worst_belt_pt = min(all_points, key=lambda p: p["belt_max_accel_mm_s2"])
     worst_def_pt = max(all_points, key=lambda p: p["combined_max_deflection_um"])
 
     center_min_hz = max(center_metrics["min_axis_hz"], 1e-6)
-    center_acc = max(center_metrics["recommended_max_accel_mm_s2"], 1e-6)
+    center_acc = float(center_metrics["achievable_max_accel_mm_s2"])
+    center_shaper_acc = float(center_metrics["shaper_max_accel_mm_s2"])
     worst_freq_drop_pct = max(
         0.0, 100.0 * (center_min_hz - worst_freq_pt["min_axis_hz"]) / center_min_hz
     )
-    worst_accel_drop_pct = max(
-        0.0,
-        100.0 * (center_acc - worst_accel_pt["recommended_max_accel_mm_s2"]) / center_acc,
+    worst_accel_drop_pct = (
+        max(
+            0.0,
+            100.0 * (center_acc - worst_accel_pt["achievable_max_accel_mm_s2"]) / center_acc,
+        )
+        if center_acc > 1e-6
+        else 0.0
+    )
+    worst_shaper_accel_drop_pct = (
+        max(
+            0.0,
+            100.0
+            * (center_shaper_acc - worst_shaper_pt["shaper_max_accel_mm_s2"])
+            / center_shaper_acc,
+        )
+        if center_shaper_acc > 1e-6
+        else 0.0
     )
     spatial_spread_pct = max(
         0.0,
         100.0 * (best_freq_pt["min_axis_hz"] - worst_freq_pt["min_axis_hz"]) / center_min_hz,
     )
+    ws_is_stalled = bool(any_point_stalled or worst_accel_pt["achievable_max_accel_mm_s2"] <= 0.0)
+    stalled_axes = [ax for ax in ("X", "Y") if ax in stalled_axes_seen]
+    if ws_is_stalled and not stalled_axes:
+        stalled_axes = ["X", "Y"]
 
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     return {
@@ -444,13 +493,24 @@ def _run_workspace_fea_sweep(
         "freq_y_grid_hz": freq_y_grid,
         "min_axis_grid_hz": min_axis_grid,
         "safe_accel_grid_mm_s2": safe_accel_grid,
+        "shaper_accel_grid_mm_s2": shaper_accel_grid,
         "deflection_grid_um": deflection_grid,
         "z_sweep": z_sweep,
         "worst_xy_z_sweep": worst_xy_z_sweep,
         "center_min_axis_hz": round(center_metrics["min_axis_hz"], 2),
-        "center_safe_accel_mm_s2": round(center_metrics["recommended_max_accel_mm_s2"], 0),
+        "center_safe_accel_mm_s2": round(center_acc, 0),
+        "center_achievable_accel_mm_s2": round(center_acc, 0),
+        "center_shaper_accel_mm_s2": round(center_shaper_acc, 0),
         "worst_case_min_axis_hz": round(worst_freq_pt["min_axis_hz"], 2),
-        "worst_case_safe_accel_mm_s2": round(worst_accel_pt["recommended_max_accel_mm_s2"], 0),
+        "worst_case_safe_accel_mm_s2": round(worst_accel_pt["achievable_max_accel_mm_s2"], 0),
+        "worst_case_achievable_accel_mm_s2": round(worst_accel_pt["achievable_max_accel_mm_s2"], 0),
+        "worst_case_shaper_accel_mm_s2": round(worst_shaper_pt["shaper_max_accel_mm_s2"], 0),
+        "worst_case_motor_accel_mm_s2": round(worst_motor_pt["motor_max_accel_mm_s2"], 0),
+        "worst_case_belt_accel_mm_s2": round(worst_belt_pt["belt_max_accel_mm_s2"], 0),
+        "accel_limiting_factor": str(worst_accel_pt["accel_limiting_factor"]),
+        "motion_feasible": not ws_is_stalled,
+        "is_stalled": ws_is_stalled,
+        "stalled_axes": stalled_axes,
         "worst_case_deflection_um": round(worst_def_pt["combined_max_deflection_um"], 2),
         "worst_freq_pos": [
             worst_freq_pt["u_rel"],
@@ -462,6 +522,11 @@ def _run_workspace_fea_sweep(
             worst_accel_pt["v_rel"],
             worst_accel_pt["z_rel"],
         ],
+        "worst_shaper_accel_pos": [
+            worst_shaper_pt["u_rel"],
+            worst_shaper_pt["v_rel"],
+            worst_shaper_pt["z_rel"],
+        ],
         "worst_deflection_pos": [
             worst_def_pt["u_rel"],
             worst_def_pt["v_rel"],
@@ -469,6 +534,7 @@ def _run_workspace_fea_sweep(
         ],
         "worst_freq_drop_pct": round(worst_freq_drop_pct, 2),
         "worst_accel_drop_pct": round(worst_accel_drop_pct, 2),
+        "worst_shaper_accel_drop_pct": round(worst_shaper_accel_drop_pct, 2),
         "spatial_spread_pct": round(spatial_spread_pct, 2),
     }
 
@@ -730,23 +796,36 @@ def _build_readiness_checks(
         }
     )
 
-    # 2. Workspace Uniformity (true 3D FEA across bed): gate on the larger of the resonance
-    # drop and the safe-accel drop, each reported at the position where it actually occurs.
+    # 2. Workspace Uniformity (true 3D FEA across bed): gate on stalled motion first, then on the
+    # larger of the resonance drop and the safe-accel drop, each reported at its actual position.
     w_drop = float(workspace_fea["worst_freq_drop_pct"])
     a_drop = float(workspace_fea["worst_accel_drop_pct"])
     f_pos = _fmt_pos(workspace_fea["worst_freq_pos"])
     a_pos = _fmt_pos(workspace_fea["worst_accel_pos"])
     w_acc = int(round(float(workspace_fea["worst_case_safe_accel_mm_s2"])))
+    ws_stalled = bool(workspace_fea.get("is_stalled", False)) or w_acc <= 0
     gate_drop = max(w_drop, a_drop)
     drops = f"resonance -{w_drop:.1f}% at {f_pos}, safe accel -{a_drop:.1f}% at {a_pos}"
-    if gate_drop <= 10.0:
+    if ws_stalled:
+        ws_status = "fail"
+        shaper_w = int(round(float(workspace_fea.get("worst_case_shaper_accel_mm_s2", 0.0))))
+        stalled_axes_txt = "/".join(workspace_fea.get("stalled_axes") or ["axis"])
+        ws_value = f"0 mm/s² achievable (shaper {shaper_w:,})"
+        ws_detail = (
+            f"Zero achievable motion ({stalled_axes_txt} stalled: 0 mm/s² achievable across workspace; "
+            f"shaper-only limit {shaper_w:,} mm/s², {drops})."
+        )
+    elif gate_drop <= 10.0:
         ws_status = "pass"
+        ws_value = f"-{w_drop:.1f}% Hz · -{a_drop:.1f}% accel"
         ws_detail = f"Uniform across the workspace ({drops})."
     elif gate_drop <= 20.0:
         ws_status = "caution"
+        ws_value = f"-{w_drop:.1f}% Hz · -{a_drop:.1f}% accel"
         ws_detail = f"Noticeable corner/Z softening ({drops}); cap safe accel near {w_acc:,} mm/s²."
     else:
         ws_status = "fail"
+        ws_value = f"-{w_drop:.1f}% Hz · -{a_drop:.1f}% accel"
         ws_detail = f"Severe workspace drop ({drops}); stiffen gantry/frame or tighten belts."
     if not bool(workspace_fea.get("xy_position_modeled", True)):
         ws_detail += " XY position is not modeled for this architecture; Z sweep only."
@@ -755,7 +834,7 @@ def _build_readiness_checks(
             "id": "workspace_uniformity",
             "title": "Full-Workspace 3D FEA Uniformity",
             "status": ws_status,
-            "value": f"-{w_drop:.1f}% Hz · -{a_drop:.1f}% accel",
+            "value": ws_value,
             "detail": ws_detail,
         }
     )
@@ -818,9 +897,15 @@ def _build_readiness_checks(
         }
     )
 
-    # 5. Bed Flatness & Mechanical Margins
+    # 5. Bed Flatness & Mechanical Margins (including drive/axis stall gate)
     bed_flat = float(deep_sum.get("bed_flatness_error_um", 0.0))
     kin = deep_sim.get("kinematics", {})
+    ml = deep_sim.get("motion_limits") or {}
+    drive_stalled = (
+        bool(ml.get("is_stalled", False))
+        or bool(workspace_fea.get("is_stalled", False))
+        or (bool(ml) and float(ml.get("achievable_max_accel_mm_s2", 1.0)) <= 0.0)
+    )
     peak_t = float(kin.get("belt_peak_tension_n", 0.0))
     max_t = float(kin.get("belt_max_working_tension_n", 0.0))
     belt_sf = (max_t / peak_t) if (peak_t > 1e-6 and max_t > 0.0) else 3.0
@@ -829,14 +914,20 @@ def _build_readiness_checks(
     overtension = bool(kin.get("belt_overtension_risk", False))
     creep_risk = bool(kin.get("bracket_creep_risk", False))
     if (
-        bed_flat <= _BED_FLAT_PASS_UM
+        not drive_stalled
+        and bed_flat <= _BED_FLAT_PASS_UM
         and belt_sf >= _BELT_SF_PASS
         and not overtension
         and not creep_risk
     ):
         mech_status = "pass"
         mech_detail = f"Fine 16×16 bed flatness {bed_flat:.1f} µm; belt tension safety factor {sf_txt}×."
-    elif bed_flat <= _BED_FLAT_FAIL_UM and belt_sf >= _BELT_SF_FAIL and not overtension:
+    elif (
+        not drive_stalled
+        and bed_flat <= _BED_FLAT_FAIL_UM
+        and belt_sf >= _BELT_SF_FAIL
+        and not overtension
+    ):
         mech_status = "caution"
         mech_detail = (
             f"Bed flatness {bed_flat:.1f} µm · belt SF {sf_txt}×"
@@ -846,6 +937,9 @@ def _build_readiness_checks(
     else:
         mech_status = "fail"
         reasons: list[str] = []
+        if drive_stalled:
+            stall_msg = ml.get("stall_reason") or "axis drive stalled (0 mm/s² achievable acceleration)"
+            reasons.append(str(stall_msg))
         if bed_flat > _BED_FLAT_FAIL_UM:
             reasons.append(f"bed flatness {bed_flat:.1f} µm exceeds {_BED_FLAT_FAIL_UM:.0f} µm")
         if belt_sf < _BELT_SF_FAIL:
@@ -856,12 +950,17 @@ def _build_readiness_checks(
         elif overtension:
             reasons.append("belt overtension risk is flagged")
         mech_detail = "Out of sign-off bounds: " + "; ".join(reasons) + "."
+    mech_val = (
+        f"STALLED · {bed_flat:.1f} µm · Belt {sf_txt}×"
+        if drive_stalled
+        else f"{bed_flat:.1f} µm · Belt {sf_txt}×"
+    )
     checks.append(
         {
             "id": "mechanical_margins",
             "title": "Bed Flatness & Belt Margin",
             "status": mech_status,
-            "value": f"{bed_flat:.1f} µm · Belt {sf_txt}×",
+            "value": mech_val,
             "detail": mech_detail,
         }
     )
@@ -959,6 +1058,37 @@ def run_signoff_verification(
         max_groups=max_uncertainty_groups,
         progress_cb=unc_cb,
     )
+    deep_ml = deep_sim.get("motion_limits") or {}
+    shaper_band = dict(uncertainty["bands"]["recommended_max_accel_mm_s2"])
+    uncertainty["bands"]["shaper_max_accel_mm_s2"] = shaper_band
+    if deep_ml:
+        ach_nom = float(deep_ml.get("achievable_max_accel_mm_s2", shaper_band["nominal"]))
+        if bool(deep_ml.get("is_stalled", False)) or ach_nom <= 0.0:
+            uncertainty["bands"]["achievable_max_accel_mm_s2"] = {
+                "nominal": 0.0,
+                "p05": 0.0,
+                "p95": 0.0,
+                "ci90_half_width": 0.0,
+                "ci90_pct": 0.0,
+            }
+        else:
+            iso = spec.subsystem_isolation
+            non_shaper_caps: list[float] = []
+            if not iso.rigid_motors:
+                non_shaper_caps.append(float(deep_ml.get("motor_max_accel_mm_s2", ach_nom)))
+            if not iso.rigid_belts:
+                non_shaper_caps.append(float(deep_ml.get("belt_max_accel_mm_s2", ach_nom)))
+            cap = min(non_shaper_caps) if non_shaper_caps else float("inf")
+            ach_p05 = min(float(shaper_band["p05"]), cap)
+            ach_p95 = min(float(shaper_band["p95"]), cap)
+            ach_hw = 0.5 * max(0.0, ach_p95 - ach_p05)
+            uncertainty["bands"]["achievable_max_accel_mm_s2"] = {
+                "nominal": round(ach_nom, 0),
+                "p05": round(ach_p05, 0),
+                "p95": round(ach_p95, 0),
+                "ci90_half_width": round(ach_hw, 0),
+                "ci90_pct": round(100.0 * ach_hw / max(ach_nom, 1e-6), 1),
+            }
 
     # Stage 4: Readiness checks & overall verdict
     verdict, checks = _build_readiness_checks(deep_verify, workspace_fea, uncertainty)
@@ -978,6 +1108,8 @@ def run_signoff_verification(
         "checks": checks,
         "total_solve_time_ms": round(total_ms, 1),
         "total_fea_solves": total_solves,
+        # Unified physically achievable motion envelope from the fine-mesh solve
+        "motion_limits": deep_sim.get("motion_limits"),
         # Fine-mesh convergence (compatible with DeepVerifyResponse fields)
         "fast_mesh_n": deep_verify["fast_mesh_n"],
         "deep_mesh_n": deep_verify["deep_mesh_n"],

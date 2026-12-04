@@ -103,7 +103,23 @@ def evaluate(
         f"f1: {mod.fundamental_freq_hz:.1f} Hz | "
         f"X: {mod.shaper_x.effective_freq_hz:.1f} Hz ({mod.shaper_x.recommended_shaper}) | "
         f"Y: {mod.shaper_y.effective_freq_hz:.1f} Hz ({mod.shaper_y.recommended_shaper}) | "
-        f"Rec Max Accel: {mod.recommended_max_accel_mm_s2:.0f} mm/s^2",
+        f"Shaper Max Accel: {mod.recommended_max_accel_mm_s2:.0f} mm/s^2",
+    )
+    ml = report.motion_limits or {}
+    ach_a = float(ml.get("achievable_max_accel_mm_s2", mod.recommended_max_accel_mm_s2))
+    shp_a = float(ml.get("shaper_max_accel_mm_s2", mod.recommended_max_accel_mm_s2))
+    mot_a = float(ml.get("motor_max_accel_mm_s2", kin.motor_max_accel_mm_s2))
+    blt_a = float(ml.get("belt_max_accel_mm_s2", kin.belt_max_accel_mm_s2))
+    lim_fac = str(ml.get("accel_limiting_factor", "shaper"))
+    stalled_txt = (
+        f" [STALLED: {'/'.join(ml.get('stalled_axes') or ['axis'])}]"
+        if ml.get("is_stalled")
+        else ""
+    )
+    table.add_row(
+        "Motion Envelope",
+        f"Achievable: {ach_a:.0f} mm/s^2 ({lim_fac}-limited){stalled_txt} | "
+        f"Shaper: {shp_a:.0f} | Drive: {mot_a:.0f} | Belt: {blt_a:.0f} mm/s^2",
     )
     kua = report.kalico_usable_accel
     if kua:
@@ -153,9 +169,15 @@ def evaluate(
             f"Ooze: {pa.ooze_volume_mm3:.2f} mm^3 | Min retract: {pa.min_retraction_mm:.2f} mm"
             + ("" if pa.straight_column_valid else " (filament buckles: unreliable)"),
         )
+    vp_time_label = "Theoretical time" if not vp.motion_feasible else "Time"
+    vp_infeasible_txt = (
+        f" [INFEASIBLE: {vp.infeasible_segments} move(s) on stalled {'/'.join(vp.infeasible_axes or ['axis'])}]"
+        if not vp.motion_feasible
+        else ""
+    )
     table.add_row(
         "Virtual Print",
-        f"Time: {vp.total_time_s:.1f}s | Quality: {vp.print_quality_score:.1f}/100 | "
+        f"{vp_time_label}: {vp.total_time_s:.1f}s | Quality: {vp.print_quality_score:.1f}/100 ({vp.quality_score_status}){vp_infeasible_txt} | "
         f"Peak flow: {vp.peak_volumetric_flow_mm3_s:.1f} mm^3/s | "
         f"Defects: {vp.underextrusion_segments} flow, {vp.ringing_segments} ringing, {vp.step_skip_segments} skip",
     )
@@ -203,7 +225,8 @@ def verify(
     tbl.add_row("Fundamental Freq (Hz)", f"{fast['fundamental_freq_hz']:.2f}", f"{deep['fundamental_freq_hz']:.2f}")
     tbl.add_row("Panel Drum Freq (Hz)", f"{fast['panel_drum_freq_hz']:.2f}", f"{deep['panel_drum_freq_hz']:.2f}")
     tbl.add_row("Combined Deflection (um)", f"{fast['combined_max_deflection_um']:.2f}", f"{deep['combined_max_deflection_um']:.2f}")
-    tbl.add_row("Safe Max Accel (mm/s^2)", f"{fast['recommended_max_accel_mm_s2']:.0f}", f"{deep['recommended_max_accel_mm_s2']:.0f}")
+    tbl.add_row("Shaper Max Accel (mm/s^2)", f"{fast['recommended_max_accel_mm_s2']:.0f}", f"{deep['recommended_max_accel_mm_s2']:.0f}")
+    tbl.add_row("Achievable Max Accel (mm/s^2)", f"{fast['achievable_max_accel_mm_s2']:.0f}", f"{deep['achievable_max_accel_mm_s2']:.0f}")
     tbl.add_row("Panel Max von Mises (MPa)", f"{fast['panel_max_von_mises_mpa']:.3f}", f"{deep['panel_max_von_mises_mpa']:.3f}")
     console.print(tbl)
 
@@ -241,6 +264,7 @@ def signoff(
     v_style = {"PASS": "bold green", "CAUTION": "bold yellow", "FAIL": "bold red"}.get(verdict, "bold")
     ws = res["workspace_fea"]
     unc = res["uncertainty"]
+    ml = res.get("motion_limits") or (res.get("deep_simulation") or {}).get("motion_limits") or {}
     b_x = unc["bands"]["shaper_x_hz"]
     b_y = unc["bands"]["shaper_y_hz"]
     b_acc = unc["bands"]["recommended_max_accel_mm_s2"]
@@ -249,18 +273,32 @@ def signoff(
     def _fmt_pos(pos: list[float]) -> str:
         return f"u={pos[0]:.2f}, v={pos[1]:.2f}, z={pos[2]:.2f}"
 
+    ach_a = float(ml.get("achievable_max_accel_mm_s2", ws["worst_case_safe_accel_mm_s2"]))
+    shp_a = float(ml.get("shaper_max_accel_mm_s2", ws.get("worst_case_shaper_accel_mm_s2", b_acc["nominal"])))
+    mot_a = float(ml.get("motor_max_accel_mm_s2", ws.get("worst_case_motor_accel_mm_s2", 0.0)))
+    blt_a = float(ml.get("belt_max_accel_mm_s2", ws.get("worst_case_belt_accel_mm_s2", 0.0)))
+    lim_fac = str(ml.get("accel_limiting_factor", ws.get("accel_limiting_factor", "shaper")))
+    stalled_note = (
+        f", STALLED: {'/'.join(ml.get('stalled_axes') or ws.get('stalled_axes') or ['axis'])}"
+        if (ml.get("is_stalled") or ws.get("is_stalled"))
+        else ""
+    )
+
     console.print(
         Panel.fit(
             f"[bold cyan]{spec.name}[/bold cyan] ({spec.architecture})\n"
             f"Verdict: [{v_style}]{verdict}[/{v_style}] | "
             f"{res['total_fea_solves']} 3D FEA solves in {res['total_solve_time_ms']:.0f} ms\n"
+            f"Motion Envelope: Achievable {ach_a:.0f} mm/s² ({lim_fac}-limited{stalled_note}) | "
+            f"Shaper {shp_a:.0f} | Drive {mot_a:.0f} | Belt {blt_a:.0f} mm/s²\n"
             f"90% parametric band: fX {b_x['nominal']:.1f} Hz [{b_x['p05']:.1f}–{b_x['p95']:.1f}] | "
             f"fY {b_y['nominal']:.1f} Hz [{b_y['p05']:.1f}–{b_y['p95']:.1f}] | "
-            f"Accel {b_acc['nominal']:.0f} [{b_acc['p05']:.0f}–{b_acc['p95']:.0f}] mm/s²\n"
+            f"Shaper Accel {b_acc['nominal']:.0f} [{b_acc['p05']:.0f}–{b_acc['p95']:.0f}] mm/s²\n"
             f"Worst-Case Workspace FEA: {ws['worst_case_min_axis_hz']:.1f} Hz "
             f"(-{ws['worst_freq_drop_pct']:.1f}% at {_fmt_pos(ws['worst_freq_pos'])}) | "
-            f"{ws['worst_case_safe_accel_mm_s2']:.0f} mm/s² "
-            f"(-{ws['worst_accel_drop_pct']:.1f}% at {_fmt_pos(ws['worst_accel_pos'])})",
+            f"Achievable {ws['worst_case_safe_accel_mm_s2']:.0f} mm/s² "
+            f"(-{ws['worst_accel_drop_pct']:.1f}% at {_fmt_pos(ws['worst_accel_pos'])}) | "
+            f"Shaper {ws.get('worst_case_shaper_accel_mm_s2', b_acc['nominal']):.0f} mm/s²",
             title="PrintSim Sign-Off Verification",
         )
     )

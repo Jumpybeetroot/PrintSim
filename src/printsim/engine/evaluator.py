@@ -378,13 +378,25 @@ def _compute_motion_limits(
     base_motor_a = float(kinematics.motor_max_accel_mm_s2)
     belt_a = float(kinematics.belt_max_accel_mm_s2)
     base_l1 = max(1.0, float(kinematics.shaper_l1_accel_factor))
-    stock_achievable_a = min(stock_shaper_a, base_motor_a, belt_a)
 
     shaper_a = stock_shaper_a
     motor_a = base_motor_a
     eff_l1 = base_l1
     kalico_stretch_applied = False
     kalico_stretch_disclaimer: str | None = None
+
+    stock_shaper_x = (
+        float(modal_fea.shaper_x.max_accel_mm_s2)
+        if modal_fea.shaper_x is not None
+        else stock_shaper_a
+    )
+    stock_shaper_y = (
+        float(modal_fea.shaper_y.max_accel_mm_s2)
+        if modal_fea.shaper_y is not None
+        else stock_shaper_a
+    )
+    shaper_x_a = stock_shaper_x
+    shaper_y_a = stock_shaper_y
 
     kalico_opted_in = bool(
         kalico_usable_accel
@@ -406,6 +418,10 @@ def _compute_motion_limits(
         ]
         if axes:
             shaper_a = min(float(ax["usable_accel_expected_mm_s2"]) for ax in axes)
+            if isinstance(kalico_usable_accel.get("x"), dict):
+                shaper_x_a = float(kalico_usable_accel["x"]["usable_accel_expected_mm_s2"])
+            if isinstance(kalico_usable_accel.get("y"), dict):
+                shaper_y_a = float(kalico_usable_accel["y"]["usable_accel_expected_mm_s2"])
             kalico_motor_factor = max(
                 1.0, *(float(ax.get("motor_accel_factor") or 1.0) for ax in axes)
             )
@@ -419,15 +435,94 @@ def _compute_motion_limits(
 
     iso = spec.subsystem_isolation
     idealized = iso.active_rigid_subsystems()
-    accel_candidates: list[tuple[str, float]] = [("shaper", shaper_a)]
-    if not iso.rigid_motors:
-        accel_candidates.append(("motor", motor_a))
-    if not iso.rigid_belts:
-        accel_candidates.append(("belt", belt_a))
-    achievable_a = min(val for _, val in accel_candidates)
-    accel_limiting_factor = min(accel_candidates, key=lambda item: item[1])[0]
     motor_v = float(kinematics.motor_max_velocity_mm_s)
     flow_v = float(thermal.max_linear_speed_02x04_mm_s)
+    motor_vel_stalled = (not iso.rigid_motors) and (motor_v <= 0.0)
+
+    eff_motor_a = 0.0 if motor_vel_stalled else motor_a
+    eff_base_motor_a = 0.0 if motor_vel_stalled else base_motor_a
+
+    accel_candidates: list[tuple[str, float]] = [("shaper", shaper_a)]
+    stock_candidates: list[float] = [stock_shaper_a]
+    if not iso.rigid_motors:
+        accel_candidates.append(("motor", eff_motor_a))
+        stock_candidates.append(eff_base_motor_a)
+    if not iso.rigid_belts:
+        accel_candidates.append(("belt", belt_a))
+        stock_candidates.append(belt_a)
+    achievable_a = min(val for _, val in accel_candidates)
+    stock_achievable_a = min(stock_candidates)
+    accel_limiting_factor = min(accel_candidates, key=lambda item: item[1])[0]
+
+    # Per-axis envelope breakdown so independent-axis stalls (e.g. hybrid linear-motor X + belted Y)
+    # propagate accurately to virtual print, workspace FEA, and diagnostics.
+    independent_axes = spec.architecture in ("box_cartesian", "cartesian_bedslinger")
+    l1_scale = (base_l1 / eff_l1) if eff_l1 > base_l1 else 1.0
+    motor_x_a = float(kinematics.motor_max_accel_x_mm_s2) * l1_scale
+    motor_y_a = float(kinematics.motor_max_accel_y_mm_s2) * l1_scale
+    x_has_belt = (not independent_axes) or (spec.gantry.x_drive_kind != "linear_motor")
+    y_has_belt = (not independent_axes) or (spec.gantry.y_drive_kind != "linear_motor")
+    belt_x_a: float | None = belt_a if x_has_belt else None
+    belt_y_a: float | None = belt_a if y_has_belt else None
+
+    vel_stalled_x = motor_vel_stalled and (
+        (not independent_axes) or kinematics.motor_velocity_limit_axis in ("X", None)
+    )
+    vel_stalled_y = motor_vel_stalled and (
+        (not independent_axes) or kinematics.motor_velocity_limit_axis in ("Y", None)
+    )
+
+    axes_envelope: dict[str, dict[str, Any]] = {}
+    stalled_axes: list[str] = []
+    for axis_key, axis_label, s_a, m_a, b_a, v_stalled in (
+        ("x", "X", shaper_x_a, motor_x_a, belt_x_a, vel_stalled_x),
+        ("y", "Y", shaper_y_a, motor_y_a, belt_y_a, vel_stalled_y),
+    ):
+        ax_cands: list[tuple[str, float]] = [("shaper", s_a)]
+        if not iso.rigid_motors:
+            ax_cands.append(("motor", 0.0 if v_stalled else m_a))
+        if not iso.rigid_belts and b_a is not None:
+            ax_cands.append(("belt", b_a))
+        ax_ach = min(val for _, val in ax_cands)
+        ax_lim = min(ax_cands, key=lambda item: item[1])[0]
+        ax_stalled = ax_ach <= 0.0 or v_stalled
+        if ax_stalled:
+            stalled_axes.append(axis_label)
+        axes_envelope[axis_key] = {
+            "shaper_max_accel_mm_s2": round(s_a, 0),
+            "motor_max_accel_mm_s2": round(m_a, 0),
+            "belt_max_accel_mm_s2": round(b_a, 0) if b_a is not None else None,
+            "achievable_max_accel_mm_s2": round(ax_ach, 0),
+            "accel_limiting_factor": ax_lim,
+            "is_stalled": ax_stalled,
+        }
+
+    is_stalled = achievable_a <= 0.0 or motor_vel_stalled
+    if is_stalled and (not independent_axes or not stalled_axes):
+        stalled_axes = ["X", "Y"]
+
+    stall_reason: str | None = None
+    if is_stalled:
+        axes_txt = "/".join(stalled_axes) if stalled_axes else "XY"
+        if accel_limiting_factor == "motor" and motor_a <= 0.0:
+            stall_reason = (
+                f"{axes_txt} drive stalled (0 mm/s² achievable; drive force cannot overcome drag)"
+            )
+        elif motor_vel_stalled:
+            stall_reason = (
+                f"{axes_txt} drive cannot sustain travel velocity against drag "
+                f"({kinematics.motor_velocity_limit_source})"
+            )
+        elif accel_limiting_factor == "belt" and belt_a <= 0.0:
+            stall_reason = (
+                f"{axes_txt} belt stalled (0 mm/s² achievable; belt cannot transmit load without slip/overtension)"
+            )
+        else:
+            stall_reason = f"{axes_txt} axis has 0 mm/s² achievable acceleration ({accel_limiting_factor}-limited)"
+
+    achievable_travel_v = 0.0 if is_stalled else motor_v
+    achievable_print_v = 0.0 if is_stalled else min(motor_v, flow_v)
+
     return {
         "shaper_max_accel_mm_s2": round(shaper_a, 0),
         "stock_shaper_max_accel_mm_s2": round(stock_shaper_a, 0),
@@ -440,9 +535,16 @@ def _compute_motion_limits(
         "motor_velocity_limit_source": kinematics.motor_velocity_limit_source,
         "motor_velocity_limit_axis": kinematics.motor_velocity_limit_axis,
         "flow_max_velocity_mm_s": round(flow_v, 0),
+        "achievable_travel_velocity_mm_s": round(achievable_travel_v, 0),
+        "achievable_print_velocity_mm_s": round(achievable_print_v, 0),
         "configured_max_velocity_mm_s": round(spec.kinematics.max_velocity_mm_s, 0),
         "configured_max_accel_mm_s2": round(spec.kinematics.max_accel_mm_s2, 0),
         "speed_limiting_factor": kinematics.motor_velocity_limit_source if motor_v < flow_v else "hotend_flow",
+        "motion_feasible": not is_stalled,
+        "is_stalled": is_stalled,
+        "stalled_axes": stalled_axes,
+        "stall_reason": stall_reason,
+        "axes": axes_envelope,
         "shaper_l1_accel_factor": round(eff_l1, 3),
         "kalico_stretch_applied": kalico_stretch_applied,
         "kalico_stretch_disclaimer": kalico_stretch_disclaimer,
@@ -1050,7 +1152,9 @@ def _compute_scores_and_diagnostics(
 
     # 4. Print quality score (directly from virtual G-code print; for default benchmark,
     #    replace small-cube layer-time artifact with speed-independent part-cooling adequacy)
-    if is_default_benchmark:
+    if not vprint.motion_feasible or vprint.quality_score_status == "infeasible_motion":
+        print_quality = 0.0
+    elif is_default_benchmark:
         cool_frac = vprint.cooling_warning_layers / max(1, vprint.layer_count)
         intrinsic_cool_pen = max(0.0, (8.0 - spec.toolhead.hotend.part_cooling_cfm) / 8.0) * 12.0
         print_quality = max(
@@ -1059,6 +1163,14 @@ def _compute_scores_and_diagnostics(
         )
     else:
         print_quality = vprint.print_quality_score
+    if not vprint.motion_feasible:
+        axes_txt = "/".join(vprint.infeasible_axes or limits.get("stalled_axes") or ["XY"])
+        diag.append(
+            f"Virtual print motion infeasible: {vprint.infeasible_segments} commanded move(s) "
+            f"({vprint.infeasible_length_mm:.1f} mm) require stalled {axes_txt} axis "
+            f"(achievable accel {limits['achievable_max_accel_mm_s2']:.0f} mm/s^2; "
+            f"shaper-only limit {limits['shaper_max_accel_mm_s2']:.0f} mm/s^2)."
+        )
     if vprint.underextrusion_segments > 0:
         diag.append(
             f"Virtual print detected {vprint.underextrusion_segments} under-extruded moves "
@@ -1665,7 +1777,14 @@ def evaluate_printer(
             travel_speed_mm_s=achievable_v,
         )
 
-    vprint = simulate_gcode(gcode_text, assembly, modal_fea, kinematics, thermal)
+    vprint = simulate_gcode(
+        gcode_text,
+        assembly,
+        modal_fea,
+        kinematics,
+        thermal,
+        motion_limits=motion_limits,
+    )
     scores, diagnostics = _compute_scores_and_diagnostics(
         spec,
         assembly,
@@ -1769,9 +1888,20 @@ def evaluate_printer(
 
 def _extract_verify_summary(report: SimulationReport, solve_time_ms: float) -> dict:
     bp = report.bed_plate_fea
+    ml = report.motion_limits or {}
+    shaper_acc = float(ml.get("shaper_max_accel_mm_s2", report.modal_fea.recommended_max_accel_mm_s2))
+    motor_acc = float(ml.get("motor_max_accel_mm_s2", report.kinematics.motor_max_accel_mm_s2))
+    belt_acc = float(ml.get("belt_max_accel_mm_s2", report.kinematics.belt_max_accel_mm_s2))
+    achievable_acc = float(ml.get("achievable_max_accel_mm_s2", min(shaper_acc, motor_acc, belt_acc)))
     return {
         "fundamental_freq_hz": round(float(report.modal_fea.fundamental_freq_hz), 2),
         "recommended_max_accel_mm_s2": round(float(report.modal_fea.recommended_max_accel_mm_s2), 0),
+        "shaper_max_accel_mm_s2": round(shaper_acc, 0),
+        "motor_max_accel_mm_s2": round(motor_acc, 0),
+        "belt_max_accel_mm_s2": round(belt_acc, 0),
+        "achievable_max_accel_mm_s2": round(achievable_acc, 0),
+        "accel_limiting_factor": str(ml.get("accel_limiting_factor", "shaper")),
+        "is_stalled": bool(ml.get("is_stalled", achievable_acc <= 0.0)),
         "combined_max_deflection_um": round(float(report.static_fea.combined_max_deflection_um), 2),
         "panel_drum_freq_hz": round(float(report.modal_fea.panel_drum_freq_hz), 2),
         "panel_max_von_mises_mpa": round(float(report.static_fea.panel_max_von_mises_mpa), 3),

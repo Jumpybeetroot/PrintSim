@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 
@@ -53,6 +54,7 @@ class ToolpathSegmentResult:
     peak_volumetric_flow_mm3_s: float = 0.0
     underextrusion_length_mm: float = 0.0
     underextrusion_duration_s: float = 0.0
+    motion_feasible: bool = True
 
 
 @dataclass
@@ -95,6 +97,12 @@ class VirtualPrintReport:
     belt_slip_length_mm: float = 0.0
     belt_slip_max_ratio: float = 0.0
     motion_fault_length_mm: float = 0.0
+    motion_feasible: bool = True
+    infeasible_segments: int = 0
+    infeasible_length_mm: float = 0.0
+    stalled_axes: list[str] = field(default_factory=list)
+    infeasible_axes: list[str] = field(default_factory=list)
+    theoretical_time_s: float = 0.0
 
     def to_dict(self, max_segments: int = 1500) -> dict:
         # Downsample very large G-code toolpaths for responsive JSON API responses
@@ -107,6 +115,12 @@ class VirtualPrintReport:
 
         return {
             "total_time_s": round(self.total_time_s, 1),
+            "theoretical_time_s": round(self.theoretical_time_s, 1),
+            "motion_feasible": self.motion_feasible,
+            "infeasible_segments": self.infeasible_segments,
+            "infeasible_length_mm": round(self.infeasible_length_mm, 2),
+            "stalled_axes": list(self.stalled_axes),
+            "infeasible_axes": list(self.infeasible_axes),
             "total_moves": self.total_moves,
             "extrusion_moves": self.extrusion_moves,
             "layer_count": self.layer_count,
@@ -160,6 +174,7 @@ class VirtualPrintReport:
                     "corner_smoothing_um": round(s.corner_smoothing_um, 2),
                     "defect": s.defect,
                     "defects": list(s.defects),
+                    "motion_feasible": s.motion_feasible,
                 }
                 for s in segs
             ],
@@ -360,6 +375,126 @@ def _resolve_axis_shaper_response(
     return f_n, zeta, v_shaper, sh_pulses
 
 
+def _resolve_gcode_drive_limits(
+    spec: object,
+    kinematics: KinematicsReport,
+    motion_limits: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Resolve effective motor/belt acceleration limits and per-axis stall flags for G-code simulation."""
+    iso = getattr(spec, "subsystem_isolation", None)
+    check_motor = not bool(getattr(iso, "rigid_motors", False))
+    check_belt = not bool(getattr(iso, "rigid_belts", False))
+    arch = str(getattr(spec, "architecture", ""))
+    independent_axes = arch in ("box_cartesian", "cartesian_bedslinger")
+    gantry = getattr(spec, "gantry", None)
+    x_has_belt = (not independent_axes) or (getattr(gantry, "x_drive_kind", "belt") != "linear_motor")
+    y_has_belt = (not independent_axes) or (getattr(gantry, "y_drive_kind", "belt") != "linear_motor")
+
+    if motion_limits is not None:
+        axes_ml = motion_limits.get("axes") or {}
+        max_motor_accel = float(
+            motion_limits.get("motor_max_accel_mm_s2", kinematics.max_safe_accel_motor_mm_s2)
+        )
+        belt_max_accel = float(
+            motion_limits.get("belt_max_accel_mm_s2", kinematics.belt_max_accel_mm_s2)
+        )
+        motor_accel_x = float((axes_ml.get("x") or {}).get("motor_max_accel_mm_s2", max_motor_accel))
+        motor_accel_y = float((axes_ml.get("y") or {}).get("motor_max_accel_mm_s2", max_motor_accel))
+        vel_stalled = check_motor and (
+            float(motion_limits.get("motor_max_velocity_mm_s", kinematics.motor_max_velocity_mm_s)) <= 0.0
+        )
+        if independent_axes:
+            motor_stalled_x = check_motor and (
+                motor_accel_x <= 0.0
+                or (vel_stalled and kinematics.motor_velocity_limit_axis in ("X", None))
+            )
+            motor_stalled_y = check_motor and (
+                motor_accel_y <= 0.0
+                or (vel_stalled and kinematics.motor_velocity_limit_axis in ("Y", None))
+            )
+            belt_x_lim = (axes_ml.get("x") or {}).get("belt_max_accel_mm_s2")
+            belt_y_lim = (axes_ml.get("y") or {}).get("belt_max_accel_mm_s2")
+            belt_stalled_x = check_belt and (belt_x_lim is not None) and float(belt_x_lim) <= 0.0
+            belt_stalled_y = check_belt and (belt_y_lim is not None) and float(belt_y_lim) <= 0.0
+        else:
+            coupled_motor_stalled = check_motor and (max_motor_accel <= 0.0 or vel_stalled)
+            motor_stalled_x = motor_stalled_y = coupled_motor_stalled
+            belt_stalled_x = belt_stalled_y = check_belt and (belt_max_accel <= 0.0)
+    else:
+        max_motor_accel = float(kinematics.max_safe_accel_motor_mm_s2)
+        belt_max_accel = float(kinematics.belt_max_accel_mm_s2)
+        # Distinguish real analyze_kinematics outputs from partial test mocks that only populate
+        # max_safe_accel_motor_mm_s2 while leaving motor_max_accel_* / motor_max_velocity_mm_s at 0.
+        is_real_kin = (
+            kinematics.motor_max_accel_mm_s2 > 0.0
+            or max_motor_accel <= 0.0
+            or kinematics.motor_velocity_limit_axis is not None
+            or kinematics.motor_velocity_limit_source == "linear_motor_thrust"
+        )
+        has_per_axis_motor = (
+            kinematics.motor_max_accel_x_mm_s2 > 0.0
+            or kinematics.motor_max_accel_y_mm_s2 > 0.0
+            or max_motor_accel <= 0.0
+        )
+        motor_accel_x = (
+            float(kinematics.motor_max_accel_x_mm_s2) if has_per_axis_motor else max_motor_accel
+        )
+        motor_accel_y = (
+            float(kinematics.motor_max_accel_y_mm_s2) if has_per_axis_motor else max_motor_accel
+        )
+        vel_stalled = check_motor and is_real_kin and float(kinematics.motor_max_velocity_mm_s) <= 0.0
+        if independent_axes:
+            motor_stalled_x = check_motor and (
+                motor_accel_x <= 0.0
+                or (vel_stalled and kinematics.motor_velocity_limit_axis in ("X", None))
+            )
+            motor_stalled_y = check_motor and (
+                motor_accel_y <= 0.0
+                or (vel_stalled and kinematics.motor_velocity_limit_axis in ("Y", None))
+            )
+            belt_stalled = (
+                check_belt
+                and belt_max_accel <= 0.0
+                and (kinematics.belt_slip_risk or kinematics.belt_overtension_risk or is_real_kin)
+            )
+            belt_stalled_x = belt_stalled and x_has_belt
+            belt_stalled_y = belt_stalled and y_has_belt
+        else:
+            coupled_motor_stalled = check_motor and (max_motor_accel <= 0.0 or vel_stalled)
+            motor_stalled_x = motor_stalled_y = coupled_motor_stalled
+            belt_stalled = (
+                check_belt
+                and belt_max_accel <= 0.0
+                and (kinematics.belt_slip_risk or kinematics.belt_overtension_risk or is_real_kin)
+            )
+            belt_stalled_x = belt_stalled_y = belt_stalled
+
+    stalled_axes = [
+        ax
+        for ax, st in (
+            ("X", motor_stalled_x or belt_stalled_x),
+            ("Y", motor_stalled_y or belt_stalled_y),
+        )
+        if st
+    ]
+    return {
+        "check_motor": check_motor,
+        "check_belt": check_belt,
+        "independent_axes": independent_axes,
+        "max_motor_accel": max_motor_accel,
+        "motor_accel_x": motor_accel_x,
+        "motor_accel_y": motor_accel_y,
+        "belt_max_accel": belt_max_accel,
+        "x_has_belt": x_has_belt,
+        "y_has_belt": y_has_belt,
+        "motor_stalled_x": motor_stalled_x,
+        "motor_stalled_y": motor_stalled_y,
+        "belt_stalled_x": belt_stalled_x,
+        "belt_stalled_y": belt_stalled_y,
+        "stalled_axes": stalled_axes,
+    }
+
+
 def simulate_gcode(
     gcode_text: str,
     assembly: AssemblyModel,
@@ -367,8 +502,10 @@ def simulate_gcode(
     kinematics: KinematicsReport,
     thermal: HotendThermalReport,
     minimum_cruise_ratio: float = 0.0,
+    motion_limits: dict[str, Any] | None = None,
 ) -> VirtualPrintReport:
     """Execute a virtual print of G-code through lookahead motion & multiphysics defect models."""
+    drive_limits = _resolve_gcode_drive_limits(assembly.spec, kinematics, motion_limits)
     moves, coverage = parse_gcode_with_coverage(gcode_text)
     if not moves:
         empty_status = (
@@ -398,6 +535,9 @@ def simulate_gcode(
             belt_slip_segments=0,
             quality_score_status=empty_status,
             gcode_coverage=coverage,
+            motion_feasible=True,
+            stalled_axes=list(drive_limits["stalled_axes"]),
+            theoretical_time_s=0.0,
         )
 
     spec = assembly.spec
@@ -489,8 +629,20 @@ def simulate_gcode(
 
     corner_smoothing_um_by_accel: dict[float, tuple[float, float]] = {}
 
-    max_motor_accel = kinematics.max_safe_accel_motor_mm_s2
-    belt_max_accel = kinematics.belt_max_accel_mm_s2
+    check_motor = bool(drive_limits["check_motor"])
+    check_belt = bool(drive_limits["check_belt"])
+    independent_axes = bool(drive_limits["independent_axes"])
+    max_motor_accel = float(drive_limits["max_motor_accel"])
+    motor_accel_x = float(drive_limits["motor_accel_x"])
+    motor_accel_y = float(drive_limits["motor_accel_y"])
+    belt_max_accel = float(drive_limits["belt_max_accel"])
+    x_has_belt = bool(drive_limits["x_has_belt"])
+    y_has_belt = bool(drive_limits["y_has_belt"])
+    motor_stalled_x = bool(drive_limits["motor_stalled_x"])
+    motor_stalled_y = bool(drive_limits["motor_stalled_y"])
+    belt_stalled_x = bool(drive_limits["belt_stalled_x"])
+    belt_stalled_y = bool(drive_limits["belt_stalled_y"])
+    stalled_axes: list[str] = list(drive_limits["stalled_axes"])
     max_flow = thermal.max_volumetric_flow_mm3_s
 
     segments: list[ToolpathSegmentResult] = []
@@ -509,6 +661,7 @@ def simulate_gcode(
     step_skip_count = 0
     belt_slip_count = 0
     motion_fault_count = 0
+    infeasible_count = 0
 
     # Physical discretization-invariant defect accumulators
     underext_length_mm = 0.0
@@ -522,6 +675,8 @@ def simulate_gcode(
     belt_slip_length_mm = 0.0
     belt_slip_max_ratio = 0.0
     motion_fault_length_mm = 0.0
+    infeasible_length_mm = 0.0
+    infeasible_axes_set: set[str] = set()
 
     # Continuous physical ringing decay envelope (amplitudes decay smoothly across
     # subdivided collinear segments so affected length/duration is discretization-invariant)
@@ -675,13 +830,49 @@ def simulate_gcode(
         # severity-ordered `defect` for heatmap coloring compatibility.
         seg_defects: list[str] = []
         defect = "travel" if not is_xy_ext else "ok"
+        seg_len = float(lengths[i])
+        accel_i = float(accels[i])
+        moves_x = abs(float(m.end_mm[0]) - float(m.start_mm[0])) > 1e-6
+        moves_y = abs(float(m.end_mm[1]) - float(m.start_mm[1])) > 1e-6
+        moves_xy = moves_x or moves_y
+
+        move_motor_stalled = (moves_x and motor_stalled_x) or (moves_y and motor_stalled_y)
+        move_belt_stalled = (moves_x and belt_stalled_x) or (moves_y and belt_stalled_y)
+        move_infeasible = move_motor_stalled or move_belt_stalled
+        seg_motion_feasible = not move_infeasible
+
+        if move_infeasible:
+            infeasible_count += 1
+            infeasible_length_mm += seg_len
+            if moves_x and (motor_stalled_x or belt_stalled_x):
+                infeasible_axes_set.add("X")
+            if moves_y and (motor_stalled_y or belt_stalled_y):
+                infeasible_axes_set.add("Y")
+
         if is_xy_ext:
-            seg_len = float(lengths[i])
-            accel_i = float(accels[i])
-            exceeds_motor = max_motor_accel > 0.0 and accel_i > max_motor_accel * 1.15
+            if not check_motor:
+                exceeds_motor = False
+            elif move_motor_stalled:
+                exceeds_motor = True
+            elif independent_axes:
+                accel_x_i = accel_i * abs(float(dirs[i, 0]))
+                accel_y_i = accel_i * abs(float(dirs[i, 1]))
+                exceeds_motor = (
+                    (moves_x and motor_accel_x > 0.0 and accel_x_i > motor_accel_x * 1.15)
+                    or (moves_y and motor_accel_y > 0.0 and accel_y_i > motor_accel_y * 1.15)
+                )
+            else:
+                exceeds_motor = moves_xy and max_motor_accel > 0.0 and accel_i > max_motor_accel * 1.15
+
+            move_uses_belt = (moves_x and x_has_belt) or (moves_y and y_has_belt)
             exceeds_belt = (
-                belt_max_accel > 0.0 or kinematics.belt_slip_risk
-            ) and accel_i > belt_max_accel
+                check_belt
+                and move_uses_belt
+                and (
+                    move_belt_stalled
+                    or ((belt_max_accel > 0.0 or kinematics.belt_slip_risk) and accel_i > belt_max_accel)
+                )
+            )
             exceeds_flow = (
                 peak_segment_flow > max_flow * 1.03
                 if max_flow > 0.0
@@ -690,9 +881,24 @@ def simulate_gcode(
             exceeds_ringing = amp_um >= RINGING_VISIBLE_AMPLITUDE_UM
             exceeds_smoothing = corner_smooth_um > CORNER_SMOOTHING_LIMIT_UM
 
-            if max_motor_accel > 1e-9:
-                step_skip_max_ratio = max(step_skip_max_ratio, accel_i / max_motor_accel)
-            if belt_max_accel > 1e-9:
+            if move_motor_stalled:
+                step_skip_max_ratio = max(step_skip_max_ratio, 10.0)
+            elif check_motor:
+                if independent_axes:
+                    if moves_x and motor_accel_x > 1e-9:
+                        step_skip_max_ratio = max(
+                            step_skip_max_ratio, (accel_i * abs(float(dirs[i, 0]))) / motor_accel_x
+                        )
+                    if moves_y and motor_accel_y > 1e-9:
+                        step_skip_max_ratio = max(
+                            step_skip_max_ratio, (accel_i * abs(float(dirs[i, 1]))) / motor_accel_y
+                        )
+                elif moves_xy and max_motor_accel > 1e-9:
+                    step_skip_max_ratio = max(step_skip_max_ratio, accel_i / max_motor_accel)
+
+            if move_belt_stalled:
+                belt_slip_max_ratio = max(belt_slip_max_ratio, 10.0)
+            elif check_belt and move_uses_belt and belt_max_accel > 1e-9:
                 belt_slip_max_ratio = max(belt_slip_max_ratio, accel_i / belt_max_accel)
             elif exceeds_belt:
                 belt_slip_max_ratio = max(belt_slip_max_ratio, 10.0)
@@ -705,6 +911,8 @@ def simulate_gcode(
                 belt_slip_count += 1
                 belt_slip_length_mm += seg_len
                 seg_defects.append("belt_slip")
+            if move_infeasible:
+                seg_defects.append("infeasible_motion")
             if exceeds_motor or exceeds_belt:
                 motion_fault_count += 1
                 motion_fault_length_mm += seg_len
@@ -746,6 +954,22 @@ def simulate_gcode(
 
             if seg_defects:
                 defect = seg_defects[0]
+        elif move_infeasible:
+            # Travel move on a stalled axis is still physically infeasible.
+            if move_motor_stalled:
+                step_skip_count += 1
+                step_skip_length_mm += seg_len
+                step_skip_max_ratio = max(step_skip_max_ratio, 10.0)
+                seg_defects.append("step_skip")
+            if move_belt_stalled:
+                belt_slip_count += 1
+                belt_slip_length_mm += seg_len
+                belt_slip_max_ratio = max(belt_slip_max_ratio, 10.0)
+                seg_defects.append("belt_slip")
+            seg_defects.append("infeasible_motion")
+            motion_fault_count += 1
+            motion_fault_length_mm += seg_len
+            defect = seg_defects[0]
 
         segments.append(
             ToolpathSegmentResult(
@@ -767,6 +991,7 @@ def simulate_gcode(
                 peak_volumetric_flow_mm3_s=peak_segment_flow,
                 underextrusion_length_mm=seg_underext_len,
                 underextrusion_duration_s=seg_underext_dur,
+                motion_feasible=seg_motion_feasible,
             )
         )
 
@@ -786,7 +1011,13 @@ def simulate_gcode(
     min_safe_layer_s = max(2.0, 12.0 - 0.75 * spec.toolhead.hotend.part_cooling_cfm)
     cooling_warn_layers = sum(1 for t in layer_times.values() if t < min_safe_layer_s)
 
-    if extrusion_move_count == 0 or ext_dist <= 1e-9:
+    motion_feasible = infeasible_count == 0
+    infeasible_axes = [ax for ax in ("X", "Y") if ax in infeasible_axes_set]
+
+    if not motion_feasible:
+        quality = 0.0
+        quality_status = "infeasible_motion"
+    elif extrusion_move_count == 0 or ext_dist <= 1e-9:
         quality = 0.0
         quality_status = "unscored_no_extrusion"
     else:
@@ -911,4 +1142,10 @@ def simulate_gcode(
         belt_slip_length_mm=belt_slip_length_mm,
         belt_slip_max_ratio=belt_slip_max_ratio,
         motion_fault_length_mm=motion_fault_length_mm,
+        motion_feasible=motion_feasible,
+        infeasible_segments=infeasible_count,
+        infeasible_length_mm=infeasible_length_mm,
+        stalled_axes=stalled_axes,
+        infeasible_axes=infeasible_axes,
+        theoretical_time_s=total_time,
     )
