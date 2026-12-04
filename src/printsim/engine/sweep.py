@@ -7,6 +7,7 @@ import copy
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 import hashlib
+import inspect
 import itertools
 import json
 import os
@@ -25,14 +26,21 @@ from printsim.engine.diagnostics import (
     apply_dot_overrides,
     extract_diagnosis_from_report,
     parse_overrides_input,
-    _run_evaluate_printer,
+)
+from printsim.engine.evaluator import evaluate_printer
+from printsim.engine.manifest import (
+    RunManifest,
+    build_run_manifest,
+    compute_cad_assets_digest,
+    compute_catalog_digest,
+    diff_manifests,
 )
 from printsim.schema import PrinterSpec
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 EXAMPLES_DIR = PROJECT_ROOT / "examples"
 
-CACHE_SCHEMA_VERSION = "1.0"
+CACHE_SCHEMA_VERSION = "2.0"
 DEFAULT_CACHE_DB = PROJECT_ROOT / ".cache" / "sweeps" / "sweep_cache.sqlite"
 DEFAULT_SWEEP_OUT_ROOT = PROJECT_ROOT / "sweeps" / "out"
 
@@ -78,15 +86,26 @@ def _canonical_json(payload: Any) -> str:
     return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
-def _printer_cache_key(spec_dict: dict[str, Any], include_gcode: bool) -> str:
-    blob = _canonical_json(
-        {
-            "spec": spec_dict,
-            "include_gcode": bool(include_gcode),
-            "schema_version": CACHE_SCHEMA_VERSION,
-        }
+def _printer_cache_key(
+    spec_dict: dict[str, Any],
+    include_gcode: bool,
+    *,
+    filament_id: str = "pla",
+    gcode_text: str | None = None,
+    catalog_digest: str | None = None,
+    cad_assets_digest: str | None = None,
+    manifest: RunManifest | None = None,
+) -> str:
+    """Return the dependency-aware SHA-256 cache key derived from ``RunManifest``."""
+    m = manifest or build_run_manifest(
+        spec_dict,
+        filament_id=filament_id,
+        gcode_text=gcode_text,
+        include_gcode=include_gcode,
+        catalog_digest=catalog_digest,
+        cad_assets_digest=cad_assets_digest,
     )
-    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+    return m.manifest_digest()
 
 
 def _xbeam_cache_key(script_sha256: str, only_args: list[str]) -> str:
@@ -127,6 +146,24 @@ def _cache_get(conn: sqlite3.Connection, cache_key: str) -> dict[str, Any] | Non
     return json.loads(row[0])
 
 
+def _cache_get_latest_manifest(
+    conn: sqlite3.Connection, mode: str, label: str
+) -> dict[str, Any] | None:
+    row = conn.execute(
+        "SELECT payload_json FROM sweep_cache WHERE mode = ? AND label = ? "
+        "ORDER BY created_at DESC LIMIT 1",
+        (mode, label),
+    ).fetchone()
+    if row is None:
+        return None
+    try:
+        payload = json.loads(row[0])
+    except (TypeError, ValueError):
+        return None
+    manifest_dict = payload.get("manifest")
+    return manifest_dict if isinstance(manifest_dict, dict) else None
+
+
 def _cache_put(
     conn: sqlite3.Connection, cache_key: str, mode: str, label: str, payload: dict[str, Any]
 ) -> None:
@@ -163,13 +200,34 @@ def _printer_metrics_from_diagnosis(diag: PrinterDiagnosis) -> dict[str, Any]:
     }
 
 
-def _eval_printer_case_worker(task: tuple[int, str, dict[str, Any], dict[str, Any], bool]) -> tuple[int, dict[str, Any]]:
+def _eval_printer_case_worker(
+    task: tuple[int, str, dict[str, Any], dict[str, Any], bool, dict[str, Any]],
+) -> tuple[int, dict[str, Any]]:
     """Top-level pickleable worker for ProcessPoolExecutor printer sweeps."""
-    idx, label, spec_dict, overrides, include_gcode = task
+    idx, label, spec_dict, overrides, include_gcode, eval_options = task
     t0 = time.perf_counter()
     try:
         spec = PrinterSpec.model_validate(spec_dict)
-        report = _run_evaluate_printer(spec, include_gcode=include_gcode)
+        eval_kwargs: dict[str, Any] = {
+            "gcode_text": eval_options.get("gcode_text"),
+            "toolhead_rel_pos": tuple(eval_options.get("toolhead_rel_pos", (0.5, 0.5, 0.5))),
+            "filament_id": str(eval_options.get("filament_id", "pla")),
+            "panel_mesh_n": int(eval_options.get("panel_mesh_n", 3)),
+            "bed_mesh_n": int(eval_options.get("bed_mesh_n", 8)),
+            "include_advanced_analysis": bool(
+                eval_options.get("include_advanced_analysis", True)
+            ),
+            "accel_override_mm_s2": eval_options.get("accel_override_mm_s2"),
+            "kalico_fine_detail": bool(eval_options.get("kalico_fine_detail", False)),
+            "fine_detail_speed_mm_s": float(eval_options.get("fine_detail_speed_mm_s", 300.0)),
+            "part_fields": bool(eval_options.get("part_fields", True)),
+        }
+        sig = inspect.signature(evaluate_printer)
+        if "minimum_cruise_ratio" in sig.parameters:
+            eval_kwargs["minimum_cruise_ratio"] = float(
+                eval_options.get("minimum_cruise_ratio", 0.0)
+            )
+        report = evaluate_printer(spec, **eval_kwargs)
         diag = extract_diagnosis_from_report(report, include_gcode=include_gcode)
         elapsed_s = round(time.perf_counter() - t0, 4)
         payload = {
@@ -207,6 +265,8 @@ class SweepCaseResult:
     metrics: dict[str, Any] = field(default_factory=dict)
     diagnosis: dict[str, Any] | None = None
     cache_key: str = ""
+    manifest: dict[str, Any] | None = None
+    cache_miss_reasons: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -294,6 +354,18 @@ class SweepReport:
                         f"- Highest shaper accel: **{best_accel.label}** ({best_accel.metrics['rec_max_accel_mm_s2']:.0f} mm/s²)",
                     ]
                 )
+            invalidated = [
+                c
+                for c in self.cases
+                if not c.cached
+                and c.cache_miss_reasons
+                and any(r not in ("uncached", "cache_disabled") for r in c.cache_miss_reasons)
+            ]
+            if invalidated:
+                lines.extend(["", "## Cache Invalidation Causes"])
+                for c in invalidated:
+                    reasons_str = "; ".join(c.cache_miss_reasons)
+                    lines.append(f"- **{c.label}**: {reasons_str}")
         else:
             lines.extend(
                 [
@@ -352,6 +424,20 @@ def _expand_printer_cases(config_data: dict[str, Any]) -> list[tuple[str, dict[s
     return expanded
 
 
+def _resolve_sweep_gcode_text(config_data: dict[str, Any], config_dir: Path) -> str | None:
+    raw_gcode = config_data.get("gcode_text")
+    if raw_gcode is not None:
+        return str(raw_gcode)
+    raw_gcode_path = config_data.get("gcode_path")
+    if raw_gcode_path:
+        p = Path(str(raw_gcode_path))
+        for cand in (config_dir / p, PROJECT_ROOT / p, p):
+            if cand.is_file():
+                return cand.read_text(encoding="utf-8")
+        raise FileNotFoundError(f"Sweep G-code file not found: {raw_gcode_path!r}")
+    return None
+
+
 def _run_printer_sweep(
     *,
     sweep_name: str,
@@ -368,25 +454,79 @@ def _run_printer_sweep(
         raise ValueError("Printer sweep config requires 'base_spec'")
     base_spec_path = _resolve_base_spec_path(str(raw_base), config_path.parent)
     base_spec = PrinterSpec.from_yaml(base_spec_path)
-    include_gcode = bool(config_data.get("include_gcode", False))
+    gcode_text = _resolve_sweep_gcode_text(config_data, config_path.parent)
+    include_gcode = bool(config_data.get("include_gcode", gcode_text is not None))
+    filament_id = str(config_data.get("filament_id") or "pla")
+    bundle_spec = bool(config_data.get("bundle_spec", False))
+    bundle_gcode = bool(config_data.get("bundle_gcode", False))
+
+    raw_rel_pos = config_data.get("toolhead_rel_pos", (0.5, 0.5, 0.5))
+    toolhead_rel_pos = (float(raw_rel_pos[0]), float(raw_rel_pos[1]), float(raw_rel_pos[2]))
+    panel_mesh_n = int(config_data.get("panel_mesh_n", 3))
+    bed_mesh_n = int(config_data.get("bed_mesh_n", 8))
+    include_advanced_analysis = bool(config_data.get("include_advanced_analysis", True))
+    raw_accel_override = config_data.get("accel_override_mm_s2")
+    accel_override_mm_s2 = float(raw_accel_override) if raw_accel_override is not None else None
+    kalico_fine_detail = bool(config_data.get("kalico_fine_detail", False))
+    fine_detail_speed_mm_s = float(config_data.get("fine_detail_speed_mm_s", 300.0))
+    part_fields = bool(config_data.get("part_fields", True))
+    minimum_cruise_ratio = float(config_data.get("minimum_cruise_ratio", 0.0))
+
+    eval_options: dict[str, Any] = {
+        "gcode_text": gcode_text,
+        "toolhead_rel_pos": toolhead_rel_pos,
+        "filament_id": filament_id,
+        "panel_mesh_n": panel_mesh_n,
+        "bed_mesh_n": bed_mesh_n,
+        "include_advanced_analysis": include_advanced_analysis,
+        "accel_override_mm_s2": accel_override_mm_s2,
+        "kalico_fine_detail": kalico_fine_detail,
+        "fine_detail_speed_mm_s": fine_detail_speed_mm_s,
+        "part_fields": part_fields,
+        "minimum_cruise_ratio": minimum_cruise_ratio,
+    }
+
+    # Compute catalog & CAD asset digests once for the entire sweep batch
+    shared_catalog_digest = compute_catalog_digest()
+    shared_cad_assets_digest = compute_cad_assets_digest()
 
     raw_cases = _expand_printer_cases(config_data)
 
-    # Pre-resolve validated specs & cache keys in main process
-    prepared: list[tuple[int, str, dict[str, Any], dict[str, Any], str]] = []
+    # Pre-resolve validated specs, RunManifests & dependency-aware cache keys in main process
+    prepared: list[tuple[int, str, dict[str, Any], dict[str, Any], str, RunManifest]] = []
     for idx, (label, overrides) in enumerate(raw_cases):
         spec = apply_dot_overrides(base_spec, overrides)
         spec_dict = spec.model_dump(mode="json")
-        ckey = _printer_cache_key(spec_dict, include_gcode)
-        prepared.append((idx, label, spec_dict, overrides, ckey))
+        manifest = build_run_manifest(
+            spec,
+            filament_id=filament_id,
+            gcode_text=gcode_text,
+            include_gcode=include_gcode,
+            toolhead_rel_pos=toolhead_rel_pos,
+            panel_mesh_n=panel_mesh_n,
+            bed_mesh_n=bed_mesh_n,
+            include_advanced_analysis=include_advanced_analysis,
+            accel_override_mm_s2=accel_override_mm_s2,
+            kalico_fine_detail=kalico_fine_detail,
+            fine_detail_speed_mm_s=fine_detail_speed_mm_s,
+            part_fields=part_fields,
+            minimum_cruise_ratio=minimum_cruise_ratio,
+            bundle_spec=bundle_spec,
+            bundle_gcode=bundle_gcode,
+            catalog_digest=shared_catalog_digest,
+            cad_assets_digest=shared_cad_assets_digest,
+        )
+        ckey = manifest.manifest_digest()
+        prepared.append((idx, label, spec_dict, overrides, ckey, manifest))
 
     results_by_idx: dict[int, SweepCaseResult] = {}
-    uncached_tasks: list[tuple[int, str, dict[str, Any], dict[str, Any], bool]] = []
+    uncached_tasks: list[tuple[int, str, dict[str, Any], dict[str, Any], bool, dict[str, Any]]] = []
+    miss_reasons_by_idx: dict[int, list[str]] = {}
     cache_hits = 0
 
     conn: sqlite3.Connection | None = _init_cache_db(cache_db) if use_cache else None
     try:
-        for idx, label, spec_dict, overrides, ckey in prepared:
+        for idx, label, spec_dict, overrides, ckey, manifest in prepared:
             cached_payload = _cache_get(conn, ckey) if conn is not None else None
             if cached_payload is not None:
                 cache_hits += 1
@@ -400,11 +540,23 @@ def _run_printer_sweep(
                     metrics=dict(cached_payload.get("metrics") or {}),
                     diagnosis=cached_payload.get("diagnosis"),
                     cache_key=ckey,
+                    manifest=cached_payload.get("manifest") or manifest.to_dict(),
+                    cache_miss_reasons=[],
                 )
             else:
-                uncached_tasks.append((idx, label, spec_dict, overrides, include_gcode))
+                if conn is not None:
+                    prev_manifest = _cache_get_latest_manifest(conn, "printer", label)
+                    if prev_manifest is not None:
+                        reasons = diff_manifests(prev_manifest, manifest)
+                        miss_reasons_by_idx[idx] = reasons or ["cache_key_changed"]
+                    else:
+                        miss_reasons_by_idx[idx] = ["uncached"]
+                else:
+                    miss_reasons_by_idx[idx] = ["cache_disabled"]
+                uncached_tasks.append((idx, label, spec_dict, overrides, include_gcode, eval_options))
 
-        key_by_idx = {idx: ckey for idx, _, _, _, ckey in prepared}
+        key_by_idx = {idx: ckey for idx, _, _, _, ckey, _ in prepared}
+        manifest_by_idx = {idx: manifest for idx, _, _, _, _, manifest in prepared}
         if uncached_tasks:
             use_parallel = workers != 1 and len(raw_cases) > 2 and len(uncached_tasks) > 1
             if use_parallel:
@@ -422,6 +574,8 @@ def _run_printer_sweep(
 
             for idx, payload in worker_outputs:
                 ckey = key_by_idx[idx]
+                manifest_dict = manifest_by_idx[idx].to_dict()
+                payload["manifest"] = manifest_dict
                 label = str(payload["label"])
                 overrides = dict(payload["overrides"])
                 if conn is not None and payload.get("status") == "ok":
@@ -436,6 +590,8 @@ def _run_printer_sweep(
                     metrics=dict(payload.get("metrics") or {}),
                     diagnosis=payload.get("diagnosis"),
                     cache_key=ckey,
+                    manifest=manifest_dict,
+                    cache_miss_reasons=miss_reasons_by_idx.get(idx, []),
                 )
             if conn is not None:
                 conn.commit()
