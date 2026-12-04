@@ -21,7 +21,11 @@ import { DEFAULT_PRINT_SETTINGS, resolvePrintSettings } from "./PrintSettingsSec
 import { prettifyDiagnostic, splitBomName } from "../utils/displayText";
 import { shaperDisplayName } from "../constants/printerLabels";
 import type { StudioMode } from "../utils/studioStorage";
-import type { WizardGoal } from "../utils/guidedDiagnostics";
+import {
+  applyGuidedFix,
+  buildGuidedProblems,
+  type WizardGoal,
+} from "../utils/guidedDiagnostics";
 import {
   AccelBottleneckData,
   AccelBottleneckShares,
@@ -2677,6 +2681,12 @@ export const MetricsPanel: React.FC<Props> = ({
     print_settings_rec: true,
   });
   const [showInfoNotes, setShowInfoNotes] = useState<boolean>(false);
+  const [metricGuideOpen, setMetricGuideOpen] = useState<boolean>(false);
+
+  const standardTopProblem = useMemo(() => {
+    if (!sim || studioMode !== "standard") return null;
+    return buildGuidedProblems(sim, sim.spec, catalog, "accel")[0] ?? null;
+  }, [sim, studioMode, catalog]);
 
   const toggleSection = (key: string) => {
     setSectionOpen((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -3408,6 +3418,54 @@ export const MetricsPanel: React.FC<Props> = ({
                   <div className="impact-summary">
                     {changedImpactMetrics.length > 0 ? impactSummaryText : "No measurable delta."}
                   </div>
+                  {(() => {
+                    const costDelta =
+                      cmpCost != null ? Math.round(curCost - cmpCost) : null;
+                    const massDeltaG = Math.round(
+                      (sim.geometry.mass_summary.total_mass_kg -
+                        compareSim.geometry.mass_summary.total_mass_kg) *
+                        1000
+                    );
+                    const yMovDeltaG = Math.round(
+                      sim.geometry.mass_summary.y_moving_mass_g -
+                        compareSim.geometry.mass_summary.y_moving_mass_g
+                    );
+                    if (
+                      (costDelta == null || costDelta === 0) &&
+                      Math.abs(massDeltaG) < 5 &&
+                      Math.abs(yMovDeltaG) < 2
+                    ) {
+                      return null;
+                    }
+                    return (
+                      <div className="impact-roi-row">
+                        {costDelta != null && costDelta !== 0 && (
+                          <span
+                            className={`badge-pill ${costDelta < 0 ? "ok" : "warn"}`}
+                            title={`Estimated build cost: $${Math.round(cmpCost!).toLocaleString()} → $${Math.round(curCost).toLocaleString()}`}
+                          >
+                            Cost {costDelta > 0 ? `+$${costDelta}` : `-$${Math.abs(costDelta)}`}
+                          </span>
+                        )}
+                        {Math.abs(massDeltaG) >= 5 && (
+                          <span
+                            className={`badge-pill ${massDeltaG < 0 ? "ok" : ""}`}
+                            title="Total printer mass change"
+                          >
+                            Printer {massDeltaG > 0 ? `+${massDeltaG} g` : `${massDeltaG} g`}
+                          </span>
+                        )}
+                        {Math.abs(yMovDeltaG) >= 2 && (
+                          <span
+                            className={`badge-pill ${yMovDeltaG < 0 ? "ok" : "warn"}`}
+                            title="Moving Y-gantry + toolhead mass change (lower = faster accel)"
+                          >
+                            Moving {yMovDeltaG > 0 ? `+${yMovDeltaG} g` : `${yMovDeltaG} g`}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               ) : (
                 <div className="welcome-tip-text">
@@ -3429,7 +3487,19 @@ export const MetricsPanel: React.FC<Props> = ({
 
               <div className="score-hero">
                 <div>
-                  <div className="score-hero-eyebrow">Composite Engineering Score</div>
+                  <div className="score-hero-eyebrow-row">
+                    <span className="score-hero-eyebrow">Composite Engineering Score</span>
+                    <button
+                      type="button"
+                      className={`metric-guide-toggle ${metricGuideOpen ? "active" : ""}`}
+                      aria-expanded={metricGuideOpen}
+                      aria-label="What do these metrics mean?"
+                      title="Plain-English guide to Accel, Resonance, Flex, and Flow"
+                      onClick={() => setMetricGuideOpen((v) => !v)}
+                    >
+                      ?
+                    </button>
+                  </div>
                   <div className="score-hero-name">{sim.printer_name}</div>
                 </div>
                 <div className="score-hero-right">
@@ -3449,6 +3519,41 @@ export const MetricsPanel: React.FC<Props> = ({
                   )}
                 </div>
               </div>
+
+              {metricGuideOpen && (
+                <div className="metric-guide-drawer" role="region" aria-label="Metric quick reference">
+                  <div className="metric-guide-item">
+                    <strong>Achievable Max Accel</strong> — Fastest cornering before ringing,
+                    skipped steps, or belt stretch.
+                    {accelLimFactor && (
+                      <span className="metric-guide-callout">
+                        {" "}
+                        Currently limited by{" "}
+                        <strong>
+                          {accelLimFactor === "shaper"
+                            ? "Input Shaper (vibration)"
+                            : accelLimFactor === "motor"
+                              ? "Motor Torque"
+                              : "Belt Stiffness"}
+                        </strong>
+                        .
+                      </span>
+                    )}
+                  </div>
+                  <div className="metric-guide-item">
+                    <strong>Resonance (f₁)</strong> — Natural vibration frequency of your gantry and
+                    frame. Higher Hz allows much higher accel with sharp corners.
+                  </div>
+                  <div className="metric-guide-item">
+                    <strong>Inertial Flex</strong> — How many microns (µm) the nozzle bends during
+                    hard acceleration. Lower means cleaner edges and better dimensional accuracy.
+                  </div>
+                  <div className="metric-guide-item">
+                    <strong>Max Speed &amp; Flow</strong> — How fast the hotend can melt plastic vs.
+                    how fast the motors can travel before losing torque.
+                  </div>
+                </div>
+              )}
 
               {detailLevel !== "simple" && (
                 <div className="subsystem-bars">
@@ -3587,14 +3692,19 @@ export const MetricsPanel: React.FC<Props> = ({
                       {limAxis}: {limShaperName} @ {Math.round(limEffHz)} Hz
                     </span>
                   )}
-                  <button
-                    type="button"
-                    className="kpi-link-btn"
-                    onClick={() => setRightTab("shaper")}
-                    title="Open Klipper Input Shaper PSD graphs, ADXL345 overlay & modal modes"
-                  >
-                    View Klipper PSD →
-                  </button>
+                  {detailLevel !== "engineer" && (
+                    <span className="kpi-plain-hint">Clean corners without ringing</span>
+                  )}
+                  {detailLevel !== "simple" && (
+                    <button
+                      type="button"
+                      className="kpi-link-btn"
+                      onClick={() => setRightTab("shaper")}
+                      title="Open Klipper Input Shaper PSD graphs, ADXL345 overlay & modal modes"
+                    >
+                      View Klipper PSD →
+                    </button>
+                  )}
                 </div>
 
                 <div
@@ -3621,6 +3731,9 @@ export const MetricsPanel: React.FC<Props> = ({
                   <span className="kpi-sub">
                     X {xEffStr} / Y {yEffStr} Hz
                   </span>
+                  {detailLevel !== "engineer" && (
+                    <span className="kpi-plain-hint">Higher Hz = faster, sharper prints</span>
+                  )}
                 </div>
 
                 <div
@@ -3643,6 +3756,9 @@ export const MetricsPanel: React.FC<Props> = ({
                   <span className="kpi-sub">
                     Sag {fea.gravity_sag_toolhead_um.toFixed(1)} µm · {fea.toolhead_stiffness_x_n_per_mm.toFixed(0)}/{fea.toolhead_stiffness_y_n_per_mm.toFixed(0)} N/mm
                   </span>
+                  {detailLevel !== "engineer" && (
+                    <span className="kpi-plain-hint">Nozzle bend under hard accel</span>
+                  )}
                 </div>
 
                 <div
@@ -3694,6 +3810,9 @@ export const MetricsPanel: React.FC<Props> = ({
                           </span>
                         )}
                       </span>
+                      {detailLevel !== "engineer" && (
+                        <span className="kpi-plain-hint">Melt limit @ 0.2 mm layer</span>
+                      )}
                     </>
                   ) : (
                     <>
@@ -3701,6 +3820,9 @@ export const MetricsPanel: React.FC<Props> = ({
                       <span className="kpi-sub">
                         {th.filament_id.toUpperCase()} · {th.max_linear_speed_02x04_mm_s.toFixed(0)} mm/s
                       </span>
+                      {detailLevel !== "engineer" && (
+                        <span className="kpi-plain-hint">Melt limit @ 0.2 mm layer</span>
+                      )}
                     </>
                   )}
                 </div>
@@ -3785,6 +3907,43 @@ export const MetricsPanel: React.FC<Props> = ({
                 onInspectBedWarp={onInspectBedWarp}
                 onToggleToolheadPunchIn={onToggleToolheadPunchIn}
               />
+            )}
+
+            {/* Compact #1 Bottleneck + 1-Click Fix Strip (Standard Mode) */}
+            {studioMode === "standard" && standardTopProblem && (
+              <div className="section-card std-top-limit-card">
+                <div className="std-top-limit-head">
+                  <span className="badge-pill warn">Top Limit</span>
+                  <span className="std-top-limit-title">{standardTopProblem.title}</span>
+                </div>
+                <p className="std-top-limit-detail">{standardTopProblem.why}</p>
+                <div className="std-top-limit-actions">
+                  {standardTopProblem.fixes[0] && onApplyFittedSpec && (
+                    <button
+                      type="button"
+                      className="btn primary std-top-fix-btn"
+                      onClick={() => {
+                        const fix = standardTopProblem.fixes[0];
+                        onApplyFittedSpec(applyGuidedFix(sim.spec, fix), fix.changeLabel);
+                      }}
+                      title={standardTopProblem.fixes[0].impactHint}
+                    >
+                      {standardTopProblem.fixes[0].label} →
+                    </button>
+                  )}
+                  {standardTopProblem.inspect?.kind === "modal_mode" &&
+                    standardTopProblem.inspect.modeIdx != null &&
+                    onInspectModalMode && (
+                      <button
+                        type="button"
+                        className="btn std-top-inspect-btn"
+                        onClick={() => onInspectModalMode(standardTopProblem.inspect!.modeIdx!)}
+                      >
+                        Inspect in 3D
+                      </button>
+                    )}
+                </div>
+              </div>
             )}
 
             {/* Connected Print Error Sources Trail (Simple & Advanced modes) */}

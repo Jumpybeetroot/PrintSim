@@ -2277,6 +2277,21 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                 )}
               </div>
 
+              <details
+                className="sub-accordion"
+                key={advancedMode ? "dg-belt-cal-eng" : "dg-belt-cal-std"}
+                open={advancedMode || undefined}
+              >
+                <summary>
+                  <span>Belt Tension Mismatch &amp; Thermal Drift</span>
+                  <span className="sub-accordion-tag">
+                    {spec.gantry.belt.tension_mismatch_pct ?? 0}% mismatch ·{" "}
+                    {spec.gantry.belt.pretension_set_temp_c != null
+                      ? `${spec.gantry.belt.pretension_set_temp_c}°C`
+                      : "chamber"}
+                  </span>
+                </summary>
+                <div className="sub-accordion-body">
               <div className="field-grid-2">
                 {spec.architecture === "corexy" && (
                   <div className="field-row">
@@ -2331,6 +2346,8 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                   />
                 </div>
               </div>
+                </div>
+              </details>
               {beltDyn && (beltDyn.thermal_tension_delta_n !== 0 || beltDyn.coupling_kappa !== 0) && (
                 <div className="hint-line">
                   {beltDyn.thermal_tension_delta_n !== 0 &&

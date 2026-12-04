@@ -1434,6 +1434,18 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                 );
               })()}
 
+              <details
+                className="sub-accordion"
+                key={advancedMode ? "dt-geom-eng" : "dt-geom-std"}
+                open={advancedMode || undefined}
+              >
+                <summary>
+                  <span>Custom Mass &amp; Nozzle Geometry</span>
+                  <span className="sub-accordion-tag">
+                    {assembledToolheadMassG} g total · {nozzleZDraft} mm drop
+                  </span>
+                </summary>
+                <div className="sub-accordion-body">
               <div className="field-row">
                 <label htmlFor="dp-toolhead-mass-excl-hotend-g-37">
                   <span>Toolhead Mass, excl. Hotend (g)</span>
@@ -1512,6 +1524,8 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                   />
                 </div>
               </div>
+                </div>
+              </details>
 
               {activeToolheadCadCms ? (
                 <div className="cad-driven-card">
