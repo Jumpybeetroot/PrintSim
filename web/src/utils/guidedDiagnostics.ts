@@ -4,6 +4,7 @@ import {
   GantryHardwareKitType,
   PrinterSpecData,
   SimulationResponse,
+  ToolheadPresetItem,
 } from "../types";
 import {
   applyGantryHardwareKit,
@@ -11,6 +12,7 @@ import {
 } from "./kitPresets";
 import { prettifySolverText } from "./displayText";
 import { inferAutoXBeamMaterial, isCarbonTubeMaterial } from "./beamMaterials";
+import { applyToolheadPreset } from "./toolheadPresets";
 
 export type WizardGoal = "accel" | "quality" | "flow" | "stiffness" | "budget";
 
@@ -149,6 +151,102 @@ function applyBeltUpgrade(
       draft.gantry.y_belt.pretension_n = draft.gantry.belt.pretension_n;
     }
   }
+}
+
+function usesCpapBlower(tp: ToolheadPresetItem): boolean {
+  return Boolean(tp.cpap_blower_id && tp.cpap_blower_id !== "none");
+}
+
+/**
+ * Picks up to `maxCount` meaningfully lighter toolhead presets from the catalog,
+ * preferring rail-mount compatibility and a diverse mix of drop-in direct-drive,
+ * CPAP direct-drive, and (when appropriate) ultra-light Bowden options.
+ */
+function pickLighterToolheadPresets(
+  spec: PrinterSpecData,
+  catalog: CatalogResponse | null,
+  goal: WizardGoal,
+  maxCount = 3
+): ToolheadPresetItem[] {
+  const presets = catalog?.toolhead_presets ?? [];
+  if (presets.length === 0) return [];
+
+  const curMassG = spec.toolhead.total_mass_g;
+  const curId = (spec.toolhead.preset_id ?? "").toLowerCase();
+  const curName = (spec.toolhead.name ?? "").toLowerCase();
+  const curRailMount = spec.gantry.dual_x_rails ? "dual_top_bottom" : spec.gantry.x_rail_mount ?? "front";
+
+  const lighter = presets.filter(
+    (tp) =>
+      tp.preset_id.toLowerCase() !== curId &&
+      tp.name.toLowerCase() !== curName &&
+      tp.total_mass_g <= curMassG - 35
+  );
+  if (lighter.length === 0) return [];
+
+  const railMatched = lighter.filter(
+    (tp) => (tp.offset_datum_rail_mount ?? "front") === curRailMount
+  );
+  const pool = railMatched.length > 0 ? railMatched : lighter;
+
+  const byMass = (a: ToolheadPresetItem, b: ToolheadPresetItem) =>
+    a.total_mass_g - b.total_mass_g;
+
+  const directOnboard = pool
+    .filter((tp) => tp.extruder_type !== "bowden" && !usesCpapBlower(tp))
+    .sort(byMass);
+  const directCpap = pool
+    .filter((tp) => tp.extruder_type !== "bowden" && usesCpapBlower(tp))
+    .sort(byMass);
+  const bowden = pool
+    .filter((tp) => tp.extruder_type === "bowden")
+    .sort(byMass);
+
+  const picked: ToolheadPresetItem[] = [];
+  const addUnique = (tp: ToolheadPresetItem | undefined) => {
+    if (!tp || picked.length >= maxCount) return;
+    if (picked.some((p) => p.preset_id === tp.preset_id)) return;
+    picked.push(tp);
+  };
+
+  if (goal === "budget") {
+    const printedOnboard = directOnboard.filter((tp) => isPrintedMaterial(tp.mount_material));
+    const printedCpap = directCpap.filter((tp) => isPrintedMaterial(tp.mount_material));
+    addUnique(printedOnboard[0] ?? directOnboard[0]);
+    addUnique(printedOnboard[1] ?? directOnboard[1]);
+    addUnique(printedCpap[0] ?? directCpap[0]);
+  } else {
+    // 1. Lightest drop-in direct-drive (no CPAP required)
+    addUnique(directOnboard[0]);
+    // 2. Lightest direct-drive CPAP option
+    addUnique(directCpap[0]);
+    // 3. Third diverse pick: ultra-light Bowden for accel, or a second direct-drive option
+    if (goal === "accel") {
+      addUnique(bowden[0] ?? directOnboard[1] ?? directCpap[1]);
+    } else {
+      addUnique(directOnboard[1] ?? directCpap[1] ?? bowden[0]);
+    }
+  }
+
+  // Fill any remaining slots from the rest of the compatible pool (avoiding near-duplicate Bowden variants if other options exist)
+  const fallbackOrder = [...directOnboard, ...directCpap, ...bowden];
+  for (const tp of fallbackOrder) {
+    if (picked.length >= maxCount) break;
+    addUnique(tp);
+  }
+
+  return picked;
+}
+
+function formatToolheadOptionHint(tp: ToolheadPresetItem, curMassG: number): string {
+  const massG = Math.round(tp.total_mass_g);
+  const savedG = Math.max(1, Math.round(curMassG - tp.total_mass_g));
+  const tags: string[] = [
+    tp.extruder_type === "bowden" ? "Bowden" : "Direct-drive",
+  ];
+  if (usesCpapBlower(tp)) tags.push("CPAP");
+  tags.push(isPrintedMaterial(tp.mount_material) ? "Printed" : "Metal");
+  return `${massG}g (−${savedG}g) · ${tags.join(" · ")}`;
 }
 
 function goalWeight(
@@ -607,27 +705,23 @@ export function buildGuidedProblems(
   // 7. Heavy toolhead / moving mass limiting X/Y resonance
   const xMassG = Math.round(sim.geometry.mass_summary.x_moving_mass_g);
   const thMassG = Math.round(spec.toolhead.total_mass_g);
-  const massGain25 = lim?.moving_mass_info?.est_hz_gain_25pct_lighter ?? 0;
   if (
     thMassG >= 360 ||
     (xMassG >= 550 && !isCarbonTubeMaterial(spec.gantry.x_beam_material))
   ) {
     const fixes: GuidedFixAction[] = [];
     if (thMassG >= 300) {
-      const targetMassG = Math.max(200, Math.round(thMassG - 100));
-      const savedG = thMassG - targetMassG;
-      fixes.push({
-        id: "fix-lighter-toolhead-weight",
-        label: `Reduce Toolhead Weight (-${savedG}g)`,
-        impactHint:
-          massGain25 >= 1
-            ? `Drops toolhead weight to ${targetMassG}g (~${Math.round((savedG / Math.max(xMassG, 1)) * 100)}% less X mass) for higher resonance`
-            : `Drops toolhead weight from ${thMassG}g to ${targetMassG}g`,
-        changeLabel: `Quick Fix: Toolhead Weight → ${targetMassG}g`,
-        apply: (d) => {
-          d.toolhead.total_mass_g = targetMassG;
-        },
-      });
+      const lighterToolheads = pickLighterToolheadPresets(spec, catalog, goal, 3);
+      for (const tp of lighterToolheads) {
+        fixes.push({
+          id: `fix-toolhead-${tp.preset_id}`,
+          label: `Switch to ${tp.name}`,
+          impactHint: formatToolheadOptionHint(tp, thMassG),
+          changeLabel: `Quick Fix: Toolhead → ${tp.name}`,
+          lowCost: isPrintedMaterial(tp.mount_material) && !usesCpapBlower(tp),
+          apply: (d) => applyToolheadPreset(d, tp, catalog),
+        });
+      }
     }
     if (
       isCoreXY &&
@@ -657,12 +751,12 @@ export function buildGuidedProblems(
         severity: thMassG >= 480 ? "high" : "moderate",
         priority: 48 + Math.min(35, (thMassG - 280) * 0.1),
         category: "toolhead",
-        title: "Toolhead Weight Limiting Resonance",
+        title: "Heavy Toolhead Limiting Resonance",
         metric: `${thMassG}g toolhead · ${xMassG}g X-axis`,
-        why: `Reducing toolhead weight raises resonant frequency across belts, motors, and frame at the same time (f ∝ 1/√m).`,
+        why: `Your ${thMassG}g toolhead adds moving mass to the gantry. Switching to a lighter toolhead raises resonant frequency across belts, motors, and frame at the same time (f ∝ 1/√m).`,
         step: 3,
-        stepLabel: "Adjust Toolhead →",
-        fixes: fixes.slice(0, 2),
+        stepLabel: "Compare Toolheads →",
+        fixes: fixes.slice(0, 4),
         inspect: {
           kind: "toolhead_punch_in",
           label: "Zoom Toolhead",
@@ -678,7 +772,20 @@ export function buildGuidedProblems(
     th.max_volumetric_flow_mm3_s < 24 ||
     (ml?.speed_limiting_factor === "hotend_flow" &&
       (goal === "flow" || th.max_volumetric_flow_mm3_s < 30));
-  if (flowIsLimiting) {
+  if (th.target_temp_reachable === false) {
+    problems.push({
+      id: "hotend_target_unreachable",
+      severity: "critical",
+      priority: 95,
+      category: "thermal",
+      title: "Heater Cannot Reach Printing Temperature",
+      metric: `${th.target_temp_c}°C target · ${spec.toolhead.hotend.heater_power_w} W heater`,
+      why: `At the target temperature the hotend loses ${th.steady_heat_loss_w.toFixed(1)} W. Choose a heater that can supply enough power for this filament.`,
+      step: 3,
+      stepLabel: "Adjust Hotend →",
+      fixes: [],
+    });
+  } else if (flowIsLimiting) {
     const fixes: GuidedFixAction[] = [];
     const curMelt = spec.toolhead.hotend.melt_zone_length_mm ?? 12;
     const curWatts = spec.toolhead.hotend.heater_power_w ?? 40;
@@ -732,64 +839,95 @@ export function buildGuidedProblems(
     }
   }
 
-  // 9. Motor voltage / torque ceiling limiting speed or accel
-  const busV = spec.kinematics.xy_stepper.supply_voltage_v ?? 24;
-  const motorSpeedLimiting =
-    ml != null &&
-    (ml.speed_limiting_factor === "motor_voltage" ||
-      ml.configured_max_velocity_mm_s > ml.motor_max_velocity_mm_s * 1.05 ||
-      ml.accel_limiting_factor === "motor" ||
-      motorShare >= 22);
-  if (motorSpeedLimiting) {
-    const fixes: GuidedFixAction[] = [];
-    if (busV < 48) {
-      fixes.push({
-        id: "fix-bus-48v",
-        label: "Upgrade Motor Bus to 48V",
-        impactHint: "Nearly doubles high-speed stepper torque ceiling",
-        changeLabel: "Quick Fix: Stepper Bus → 48V",
-        apply: (d) => {
-          d.kinematics.xy_stepper.supply_voltage_v = 48;
-        },
-      });
-    }
-    const ratedA = spec.kinematics.xy_stepper.rated_current_a || 2.0;
-    const runA = spec.kinematics.xy_stepper.run_current_a ?? 1.0;
-    if (runA < ratedA * 0.78) {
-      const nextA = Number(Math.min(ratedA * 0.85, runA + 0.4).toFixed(1));
-      fixes.push({
-        id: "fix-motor-current",
-        label: `Raise Run Current to ${nextA}A`,
-        impactHint: "Free tuning fix — adds torque headroom within motor rating",
-        changeLabel: `Quick Fix: Run Current → ${nextA}A`,
-        lowCost: true,
-        apply: (d) => {
-          d.kinematics.xy_stepper.run_current_a = nextA;
-        },
-      });
-    }
-
-    if (fixes.length > 0) {
-      const sev: GuidedProblemSeverity =
-        ml && ml.accel_limiting_factor === "motor" ? "high" : "moderate";
-      problems.push({
-        id: "motor_ceiling",
-        severity: sev,
-        priority: ml && ml.accel_limiting_factor === "motor" ? 78 : 54,
-        category: "motor",
-        title:
-          ml && ml.accel_limiting_factor === "motor"
-            ? "Motor Torque Limiting Acceleration"
-            : "Motor Voltage Speed Ceiling",
-        metric: `${busV}V · ${Math.round(ml?.motor_max_velocity_mm_s ?? 0)} mm/s max`,
-        why:
-          ml && ml.accel_limiting_factor === "motor"
-            ? `XY motors cap achievable accel at ${Math.round(ml.motor_max_accel_mm_s2).toLocaleString()} mm/s² before step skip.`
-            : `At ${busV}V, stepper back-EMF limits travel speed to ~${Math.round(ml?.motor_max_velocity_mm_s ?? 0)} mm/s.`,
-        step: 2,
-        stepLabel: "Adjust Motion →",
-        fixes: fixes.slice(0, 2),
-      });
+  // 9. Select the drive responsible for the reported limit before proposing hardware edits.
+  if (ml) {
+    const speedExceeded = ml.configured_max_velocity_mm_s > ml.motor_max_velocity_mm_s + 0.5;
+    const accelLimited = ml.accel_limiting_factor === "motor";
+    const speedLimited = speedExceeded || (!accelLimited && ml.speed_limiting_factor !== "hotend_flow");
+    if (speedLimited || accelLimited || motorShare >= 22) {
+      const kin = sim.kinematics;
+      const independent = spec.architecture === "cartesian_bedslinger" || spec.architecture === "box_cartesian";
+      const accelAxis = (kin.motor_max_accel_y_mm_s2 ?? Infinity) < (kin.motor_max_accel_x_mm_s2 ?? Infinity) ? "Y" : "X";
+      const axis = independent ? (speedLimited ? kin.motor_velocity_limit_axis : accelLimited ? accelAxis : limAxis) : null;
+      const axisLabel = axis ? `${axis}-axis` : "XY";
+      const travelSource = kin.motor_velocity_limit_source ?? ml.motor_velocity_limit_source ?? ml.speed_limiting_factor;
+      const stalled = speedLimited && travelSource === "linear_motor_thrust";
+      const linear = speedLimited
+        ? travelSource === "linear_motor_rating" || stalled
+        : independent && (axis === "Y" ? spec.gantry.y_drive_kind : spec.gantry.x_drive_kind) === "linear_motor";
+      const fixes: GuidedFixAction[] = [];
+      const ceiling = speedLimited ? ml.motor_max_velocity_mm_s : ml.motor_max_accel_mm_s2;
+      let title: string, metric: string, why: string;
+      if (linear) {
+        const unit = speedLimited ? "mm/s" : "mm/s²";
+        title = speedLimited ? "Linear Motor Travel Speed" : "Linear Motor Thrust Limit";
+        metric = `${axisLabel} · ${Math.round(ceiling).toLocaleString()} ${unit}`;
+        why = speedLimited
+          ? `The installed ${axisLabel} linear drive can sustain travel up to ${Math.round(ceiling)} mm/s.`
+          : `Available mover thrust limits ${axisLabel} acceleration to ${Math.round(ceiling).toLocaleString()} mm/s².`;
+        if (stalled) {
+          title = "Linear Motor Cannot Sustain Travel";
+          why = `The ${axisLabel} mover lacks the thrust needed to sustain motion. Check guideway drag, moving mass, and the mover's thrust ratings.`;
+        }
+        const setting = speedLimited ? "max_velocity_mm_s" : "max_accel_mm_s2";
+        const safe = Math.floor(ceiling);
+        if ((speedLimited || accelLimited) && safe > 0 && spec.kinematics[setting] > safe) {
+          const label = `Set ${speedLimited ? "travel speed" : "acceleration"} to ${safe.toLocaleString()} ${unit}`;
+          fixes.push({
+            id: `fix-linear-${setting}`, label, changeLabel: label,
+            impactHint: `Keep commanded motion within the ${axisLabel} drive limit`,
+            lowCost: true,
+            apply: (d) => { d.kinematics[setting] = safe; },
+          });
+        }
+      } else {
+        const yMotor = axis === "Y";
+        const stepper = (yMotor && spec.kinematics.y_stepper) || spec.kinematics.xy_stepper;
+        const editStepper = (d: PrinterSpecData) => {
+          if (!yMotor) return d.kinematics.xy_stepper;
+          return (d.kinematics.y_stepper ??= { ...d.kinematics.xy_stepper });
+        };
+        const busV = stepper.supply_voltage_v;
+        title = speedLimited ? "Motor Voltage Speed Ceiling" : "Motor Torque Limiting Acceleration";
+        metric = `${axisLabel} · ${busV}V`;
+        why = speedLimited
+          ? `At ${busV}V, the ${axisLabel} stepper limits travel speed to ${Math.round(ml.motor_max_velocity_mm_s)} mm/s.`
+          : `The ${axisLabel} stepper limits acceleration to ${Math.round(ml.motor_max_accel_mm_s2).toLocaleString()} mm/s².`;
+        if ((speedLimited || accelLimited) && busV < 48) {
+          fixes.push({
+            id: `fix-bus-48v-${axisLabel}`,
+            label: `Upgrade ${axisLabel} Motor Bus to 48V`,
+            impactHint: "More bus voltage supports higher stepper torque at speed",
+            changeLabel: `Quick Fix: ${axisLabel} Stepper Bus → 48V`,
+            apply: (d) => { editStepper(d).supply_voltage_v = 48; },
+          });
+        }
+        const ratedA = stepper.rated_current_a;
+        const runA = stepper.run_current_a ?? 1.0;
+        if (!speedLimited && runA < ratedA * 0.78) {
+          const nextA = Number(Math.min(ratedA * 0.85, runA + 0.4).toFixed(1));
+          fixes.push({
+            id: `fix-motor-current-${axisLabel}`,
+            label: `Raise ${axisLabel} Run Current to ${nextA}A`,
+            impactHint: "Adds torque headroom within the motor rating",
+            changeLabel: `Quick Fix: ${axisLabel} Run Current → ${nextA}A`,
+            lowCost: true,
+            apply: (d) => { editStepper(d).run_current_a = nextA; },
+          });
+        }
+      }
+      if (!speedLimited && !accelLimited) {
+        title = "Motor Compliance Limits Resonance";
+        metric = `${motorShare}% of ${limAxis}-axis compliance`;
+        why = `The motor contributes ${motorShare}% of the modeled drive compliance in the limiting mode.`;
+      }
+      if (linear || fixes.length > 0) {
+        problems.push({
+          id: "motor_ceiling", severity: stalled ? "critical" : accelLimited ? "high" : "moderate",
+          priority: stalled ? 95 : accelLimited ? 78 : 54, category: "motor",
+          title, metric, why, step: 2, stepLabel: "Adjust Motion →", fixes,
+        });
+      }
     }
   }
 

@@ -29,6 +29,7 @@ _BRIDGE_AREA_FRAC = 0.22  # Frame extrusions, acrylic front door & door-seal par
 _U_BRIDGE_W_M2K = 2.8  # Effective thermal-bridge conductance over extrusion/door perimeter (W/(m^2*K))
 _U_OPEN_TOP_W_M2K = 35.0  # Open-top chimney convective exchange coefficient (W/(m^2*K))
 _U_OPEN_FRAME_W_M2K = 45.0  # Unenclosed open-frame air exchange coefficient (W/(m^2*K))
+_H_BED_CHAMBER_W_M2K = 11.0  # Effective bed-to-chamber heat transfer per unit bed footprint.
 
 # Corrugated CPAP hose Darcy-Weisbach hydraulic model constants (SI)
 _CPAP_HOSE_LENGTH_M = 1.25  # Nominal routing length from electronics bay to toolhead (m)
@@ -330,11 +331,9 @@ def simulate_chamber_and_cpap(
     heater_nominal_w = float(heater["power_w"])
 
     a_bed_m2 = (bed.size_mm[0] * bed.size_mm[1]) * 1e-6
-    p_bed_enclosed_w = min(
-        bed.heater_power_w * 0.55,
-        11.0 * a_bed_m2 * max(bed.target_temp_c - room_temp_c, 0.0),
-    )
-    p_bed_base_w = p_bed_enclosed_w if frame.enclosed_panels else (0.15 * p_bed_enclosed_w)
+    bed_enclosure_factor = 1.0 if frame.enclosed_panels else 0.15
+    p_bed_cap_w = bed.heater_power_w * 0.55 * bed_enclosure_factor
+    h_bed_w_per_k = _H_BED_CHAMBER_W_M2K * a_bed_m2 * bed_enclosure_factor
 
     # Recirculated CPAP blower compression/motor dissipation enters enclosed chamber air
     if frame.enclosed_panels and blower_id != "none" and delivered_dm3_s > 0.0:
@@ -344,12 +343,9 @@ def simulate_chamber_and_cpap(
         p_cpap_heat_w = 0.0
 
     def _net_chamber_heat_w(temp_c: float) -> float:
-        # Respect 2nd law when chamber rises above bed target temperature (smooth taper over 15 K band)
-        if p_bed_base_w > 0.0:
-            bed_taper = max(0.0, min(1.0, (bed.target_temp_c - temp_c + 15.0) / 15.0))
-        else:
-            bed_taper = 0.0
-        p_bed_cur = p_bed_base_w * bed_taper
+        # 2nd law of thermodynamics: bed heat transfer is driven by instantaneous (T_bed - T_air)
+        # and vanishes once chamber air reaches the bed setpoint.
+        p_bed_cur = min(p_bed_cap_w, h_bed_w_per_k * max(bed.target_temp_c - temp_c, 0.0))
         p_ptc_cur = _ptc_effective_power_w(heater_nominal_w, temp_c)
         return p_bed_cur + p_ptc_cur + p_cpap_heat_w - ua_w_per_k * (temp_c - room_temp_c)
 

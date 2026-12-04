@@ -1758,11 +1758,39 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                   </div>
                   {((spec.gantry.x_drive_kind ?? "belt") === "linear_motor" ||
                     (spec.gantry.y_drive_kind ?? "belt") === "linear_motor") && (
+                    <>
+                    <div className="field-row">
+                      <label htmlFor="dp-linear-pair-price">Mover and stator price (USD per pair)</label>
+                      <input
+                        id="dp-linear-pair-price"
+                        type="number"
+                        min="0"
+                        step="any"
+                        key={spec.gantry.linear_motor?.unit_cost_usd ?? "unknown"}
+                        defaultValue={spec.gantry.linear_motor?.unit_cost_usd ?? ""}
+                        placeholder="Unknown"
+                        onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+                        onBlur={(e) => {
+                          const field = e.currentTarget;
+                          const currentPrice = spec.gantry.linear_motor?.unit_cost_usd ?? null;
+                          if (!field.validity.valid) {
+                            field.value = currentPrice == null ? "" : String(currentPrice);
+                            return;
+                          }
+                          const price = field.value === "" ? null : field.valueAsNumber;
+                          if (price !== currentPrice) update((d) => {
+                            d.gantry.linear_motor ??= {};
+                            d.gantry.linear_motor.unit_cost_usd = price;
+                          }, "Linear motor pair price");
+                        }}
+                      />
+                    </div>
                     <div className="hint-line">
                       WD DRIVE TL-7230: 34 N peak / 10 N cont per mover · 380 g mover · 1.5 kg total
                       (400 mm) · 20 kHz FOC (±5 µm) · zero belt elasticity &amp; zero cogging · max
                       70 °C ambient.
                     </div>
+                    </>
                   )}
                 </div>
               )}
@@ -2212,20 +2240,13 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                   <div className={`hint-line ${beltOvertension ? "danger" : shaftBendingRisk ? "warn" : ""}`}>
                     {beltOvertension
                       ? beltPeakTensionN != null && beltMaxWorkingN != null
-                        ? `Peak dynamic tension ${beltPeakTensionN.toFixed(1)} N (${Math.round(
-                            spec.gantry.belt.pretension_n
-                          )} N static + ${Math.max(
-                            0,
-                            beltPeakTensionN - spec.gantry.belt.pretension_n
-                          ).toFixed(1)} N accel load) exceeds ${Math.round(
-                            beltMaxWorkingN
-                          )} N working rating.`
+                        ? `Peak dynamic tension ${beltPeakTensionN.toFixed(1)} N exceeds the installed belt's ${Math.round(beltMaxWorkingN)} N working rating.`
                         : `Peak dynamic belt tension exceeds ${
                             beltMaxWorkingN != null ? `${Math.round(beltMaxWorkingN)} N ` : ""
                           }working tension rating.`
                       : shaftBendingRisk
-                        ? "High tension (>45 N) without double-shear bearings risks shaft bending."
-                        : "High tension >45 N needs 9mm+ belts & double-shear bearings."}
+                        ? "The modeled belt load risks bending a motor or idler shaft. See drive diagnostics."
+                        : "Check belt working tension and shaft deflection when increasing pretension."}
                   </div>
                 )}
               </div>

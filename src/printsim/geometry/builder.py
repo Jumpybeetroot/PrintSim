@@ -2092,7 +2092,6 @@ def _build_corexy(
     bx, by, bz = np.array(spec.kinematics.build_volume_mm) * 1e-3
     u, v, w_rel = np.clip(toolhead_rel_pos, 0.05, 0.95)
 
-    xy_motor_kg = spec.kinematics.xy_stepper.motor_mass_g * 1e-3
     z_motor_kg = spec.kinematics.z_stepper.motor_mass_g * 1e-3
     bkt_info = GANTRY_BRACKET_CATALOG.get(
         spec.gantry.bracket_material, GANTRY_BRACKET_CATALOG["abs_printed"]
@@ -2110,6 +2109,7 @@ def _build_corexy(
     if (
         bool(getattr(spec.gantry, "smart_idler_encoder", False))
         and spec.architecture == "box_cartesian"
+        and spec.gantry.x_drive_kind == "belt"
         and spec.gantry.drive_mode != "awd"
     ):
         y_sensor_kg += 0.012  # 12 g X-beam far-end idler encoder pod riding on Y
@@ -2165,21 +2165,23 @@ def _build_corexy(
         z_subframe = max(0.025, z_bed - t_bed_m - h_standoff_m - half_subframe_m)
 
     is_awd = spec.gantry.drive_mode == "awd"
-    if bkt_info.get("manufacturing_process") == "slm":
-        # Topology-optimized hollow SLM motor mounts save ~40% volume vs solid 3-axis CNC billet,
-        # scaled by alloy density relative to SLM AlSi10Mg (2670 kg/m³).
-        bkt_mat_obj = get_material(spec.gantry.bracket_material)
-        cnc_motor_mount_kg = 0.065 * (bkt_mat_obj.density_kg_m3 / 2670.0)
+    if spec.architecture == "box_cartesian" and spec.gantry.y_drive_kind == "linear_motor":
+        # Each Y stator spans its two gantry corners. Its specified mass includes its end mounts.
+        front_station_kg = rear_station_kg = 0.5e-3 * spec.gantry.linear_motor.stator_mass_g
+        front_role = "mount"
     else:
-        cnc_motor_mount_kg = 0.11 if bool(bkt_info["cnc_machined"]) else 0.0
-    y_corner_motor_kg = (
-        spec.kinematics.effective_y_stepper.motor_mass_g * 1e-3
-        if spec.architecture == "box_cartesian"
-        else xy_motor_kg
-    )
-    rear_motor_kg = y_corner_motor_kg + cnc_motor_mount_kg
-    front_motor_kg = (y_corner_motor_kg + 0.03 + cnc_motor_mount_kg) if is_awd else 0.0
-    front_role = "mount" if is_awd else "frame"
+        if bkt_info.get("manufacturing_process") == "slm":
+            # Topology-optimized SLM mounts use about 40% less volume than machined billet.
+            bkt_mat_obj = get_material(spec.gantry.bracket_material)
+            cnc_motor_mount_kg = 0.065 * (bkt_mat_obj.density_kg_m3 / 2670.0)
+        else:
+            cnc_motor_mount_kg = 0.11 if bool(bkt_info["cnc_machined"]) else 0.0
+        stepper = (spec.kinematics.effective_y_stepper
+                   if spec.architecture == "box_cartesian" else spec.kinematics.xy_stepper)
+        motor_kg = stepper.motor_mass_g * 1e-3
+        rear_station_kg = motor_kg + cnc_motor_mount_kg
+        front_station_kg = (motor_kg + 0.03 + cnc_motor_mount_kg) if is_awd else 0.0
+        front_role = "mount" if is_awd else "frame"
     bed_center = np.array([w * 0.5, bed_center_y, z_bed])
     fastener_springs: list[FastenerSpring] = []
 
@@ -2200,10 +2202,10 @@ def _build_corexy(
     gantry_superelements: list[AttachedSuperelement] = []
     corner_mount_assets = _resolve_cad_corner_mount_assets(spec)
     cad_z_joint_asset = _resolve_cad_z_joint_asset(spec) if is_flying else None
-    g_rear_l_mass = 0.0 if "rl" in corner_mount_assets else rear_motor_kg
-    g_rear_r_mass = 0.0 if "rr" in corner_mount_assets else rear_motor_kg
-    g_front_l_mass = 0.0 if "fl" in corner_mount_assets else front_motor_kg
-    g_front_r_mass = 0.0 if "fr" in corner_mount_assets else front_motor_kg
+    g_rear_l_mass = 0.0 if "rl" in corner_mount_assets else rear_station_kg
+    g_rear_r_mass = 0.0 if "rr" in corner_mount_assets else rear_station_kg
+    g_front_l_mass = 0.0 if "fl" in corner_mount_assets else front_station_kg
+    g_front_r_mass = 0.0 if "fr" in corner_mount_assets else front_station_kg
 
     if is_flying:
         # Voron 2.4 flying gantry: split vertical columns at col_g_* and couple separate
@@ -2307,10 +2309,10 @@ def _build_corexy(
     # Wire baked 3D CAD corner motor-mount & front-idler superelements (g_* -> pulley_*)
     if corner_mount_assets:
         corner_base_pos = {
-            "fl": (np.array([0.0, 0.0, z_gantry]), front_motor_kg),
-            "fr": (np.array([w, 0.0, z_gantry]), front_motor_kg),
-            "rl": (np.array([0.0, d, z_gantry]), rear_motor_kg),
-            "rr": (np.array([w, d, z_gantry]), rear_motor_kg),
+            "fl": (np.array([0.0, 0.0, z_gantry]), front_station_kg),
+            "fr": (np.array([w, 0.0, z_gantry]), front_station_kg),
+            "rl": (np.array([0.0, d, z_gantry]), rear_station_kg),
+            "rr": (np.array([w, d, z_gantry]), rear_station_kg),
         }
         for tag in ("fl", "fr", "rl", "rr"):
             asset = corner_mount_assets.get(tag)
@@ -2392,7 +2394,7 @@ def _build_corexy(
             StructuralNode(
                 "toolhead",
                 np.array([x_tool, y_gantry, z_gantry]),
-                lumped_mass_kg=toolhead_kg + x_linear_mover_kg,
+                lumped_mass_kg=toolhead_kg,
                 role="toolhead",
             ),
         ]
@@ -2857,6 +2859,10 @@ def _build_corexy(
         nodes, members, spec, base_node_id="toolhead", fastener_springs=fastener_springs
     )
 
+    if x_linear_mover_kg:
+        # The toolhead chain has redistributed its bare mass onto carriage, CoG and nozzle.
+        nmap["toolhead"].lumped_mass_kg += x_linear_mover_kg
+
     return AssemblyModel(
         spec=spec,
         nodes=nodes,
@@ -2879,7 +2885,7 @@ def _build_corexy(
         x_backer_mass_kg=x_backer_mass,
         x_beam_insert_mass_kg=x_beam_insert_mass_kg,
         y_carriage_joints_mass_kg=y_carriage_total_kg,
-        toolhead_moving_mass_kg=toolhead_kg,
+        toolhead_moving_mass_kg=toolhead_kg + x_linear_mover_kg,
         panel_mass_kg=total_panel_mass_kg,
         backbone_mass_kg=backbone_mass_kg,
         backbone_cost_usd=backbone_cost_usd,

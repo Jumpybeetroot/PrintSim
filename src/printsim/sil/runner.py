@@ -17,7 +17,7 @@ import numpy as np
 
 from .gcode_2d import Sim2DResult, simulate_gcode_2d, write_sil_html_report
 from .kalico_bridge import CompiledSyncISR, KalicoBundle, load_kalico_bundle
-from .plant import FaultConfig, PlantParams, simulate_2d_coupled_plant
+from .plant import FaultConfig, PlantParams, SimResult, simulate_2d_coupled_plant
 
 
 @dataclasses.dataclass
@@ -425,8 +425,83 @@ def _scenario_c_isr_usb_underrun(bundle: KalicoBundle, params: PlantParams) -> S
     )
 
 
-def _scenario_iq_logger_fault_recovery(bundle: KalicoBundle, params: PlantParams) -> ScenarioResult:
-    """Scenario 4: Phase 5A real `tmc4671_iq_logger` recovering planted faults."""
+def _check_iq_logger_capture(iq_mod: Any, plant: SimResult, return_command_s: float) -> dict:
+    """Poll Kalico's collector with two queued endpoints and the plant's signed current registers."""
+    from types import SimpleNamespace
+    from .tmc_wire_replay import _FakeConfig, _FakeGCode, _FakePrinter
+
+    current_scale = iq_mod.DEFAULT_CURRENT_SCALE_MA_LSB
+    # The sibling's tmc4671_sync exposes cmd_sync_status.send([oid]). The TMC4671's
+    # measured torque is the signed upper halfword. Both motors have the same FF in this run.
+    registers: dict[str, int] = {}
+    def read_registers(oids):
+        if oids != [1]:
+            raise ValueError(f"Unexpected sync object {oids}")
+        return registers
+
+    queued_position = [150.0, 40.0, 0.0, 0.0]
+    printer = _FakePrinter({
+        "gcode": _FakeGCode(),
+        "toolhead": SimpleNamespace(get_position=queued_position.copy),
+        "tmc4671_sync belt_a": SimpleNamespace(
+            sync_oid=1, equalizer_current_scale_ma_lsb=current_scale,
+            cmd_sync_status=SimpleNamespace(send=read_registers),
+        ),
+    })
+    logger = iq_mod.load_config(_FakeConfig(printer, "tmc4671_iq_logger", {"sync_objects": "tmc4671_sync belt_a"}))
+    for connect in printer.events["klippy:connect"]:
+        connect()
+    logger.start(clear=True)
+    # The first timer fires one period after start, just before submitting the first move.
+    # ToolHead.get_position exposes the last submitted endpoint while the physical plant moves.
+    period_s = 1.0 / logger.sample_rate_hz
+    eventtime = period_s
+    polls = matched_polls = cruise_samples = 0
+    previous_y = queued_position[1]
+    while eventtime <= plant.t_s[-1]:
+        i = int(round(eventtime / (plant.t_s[1] - plant.t_s[0])))
+        queued_y = 160.0 if 0.02 < eventtime < return_command_s else 40.0
+        queued_position[1] = queued_y
+        expected_vy = (queued_y - previous_y) / period_s
+        previous_y = queued_y
+        leader_ma = float(plant.iq_meas_r_a[i]) * 1000.0
+        follower_ma = float(plant.iq_meas_f_a[i]) * 1000.0
+        ff_ma = float(plant.iq_ff_r_a[i]) * 1000.0
+        registers.update(
+            last_leader_value=(round(leader_ma / current_scale) & 0xffff) << 16,
+            last_follower_value=(round(follower_ma / current_scale) & 0xffff) << 16,
+            last_torque_ff=round(ff_ma / current_scale),
+        )
+        next_time = logger._sample_timer_cb(eventtime)
+        polls += 1
+        if len(logger._buffer) == 2 * polls:
+            leader, follower = logger._buffer[-2], logger._buffer[-1]
+            cruise_samples += int(math.isclose(abs(leader.vy), 200.0))
+            correct = all(
+                s.motor_id == motor and s.t == eventtime and s.x == 150.0 and s.y == queued_y
+                and s.vx == 0.0 and math.isclose(s.vy, expected_vy, abs_tol=1e-8)
+                and abs(s.iq_meas_ma - measured_ma) <= 0.5 * current_scale + 1e-9
+                and abs(s.iq_ff_ma - ff_ma) <= 0.5 * current_scale + 1e-9
+                and math.isclose(s.iq_resid_ma, s.iq_meas_ma - s.iq_ff_ma, abs_tol=1e-9)
+                for s, motor, measured_ma in (
+                    (leader, "belt_a:leader", leader_ma), (follower, "belt_a:follower", follower_ma)
+                )
+            )
+            matched_polls += int(correct)
+        if not math.isclose(next_time - eventtime, period_s):
+            break
+        eventtime = next_time
+    logger.stop()
+    status = logger.get_status()
+    return {
+        "passed": matched_polls == polls and eventtime > plant.t_s[-1] and status["samples_dropped"] == 0,
+        "sample_rate_hz": logger.sample_rate_hz, "polls": polls, "matched_polls": matched_polls,
+        "motor_samples": status["sample_count"], "cruise_samples": cruise_samples,
+    }
+
+
+def _scenario_iq_logger_and_analyzer(bundle: KalicoBundle, params: PlantParams) -> ScenarioResult:
+    """Exercise the logger's sampling path and independently test its offline fault analyzer."""
     iq_mod = bundle.tmc4671_iq_logger
     # Build bidirectional +Y then -Y steady-cruise sweep (120 mm each way @ 200 mm/s)
     t_pos, x_pos, _ = _build_trapezoid_1d(120.0, 200.0, 20000.0, params.dt_plant_s, lead_s=0.02, pad_s=0.02)
@@ -434,6 +509,7 @@ def _scenario_iq_logger_fault_recovery(bundle: KalicoBundle, params: PlantParams
     x_neg_shifted = 120.0 + x_neg
     t_all = np.concatenate([t_pos, t_pos[-1] + params.dt_plant_s + t_neg])
     x_all = np.concatenate([x_pos, x_neg_shifted])
+    v_all = np.gradient(x_all, t_all)
 
     # Run with rail_friction_ff_n=0.0 so the logger sees the full uncompensated 2.0 N drag!
     t_tab, xm, vr, iqr, _ = _generate_kalico_ff_table(
@@ -453,14 +529,15 @@ def _scenario_iq_logger_fault_recovery(bundle: KalicoBundle, params: PlantParams
         ),
     )
 
-    # Downsample 25 kHz plant to ~1.316 kHz (stride=19, coprime to 250 Hz 50x/rev cogging
-    # at 200 mm/s so cogging never aliases into the DC friction estimate)
-    stride = 19
+    # At 25 kHz this samples at ~862 Hz, resolving the planted 250 Hz cogging ripple.
+    # This estimator fixture supplies the synchronous motion channels directly. Kalico's
+    # live logger obtains positions and estimates velocities separately at collection time.
+    stride = 29
     samples = []
     for i in range(0, len(t_all), stride):
         ti = float(t_all[i])
-        yi = 40.0 + float(r.y_load_mm[i])
-        vy = float(r.vy_load_mm_s[i])
+        yi = 40.0 + float(x_all[i])
+        vy = float(v_all[i])
         iq_r_meas = float(r.iq_meas_r_a[i]) * 1000.0
         iq_r_ff = float(r.iq_ff_r_a[i]) * 1000.0
         iq_f_meas = float(r.iq_meas_f_a[i]) * 1000.0
@@ -490,18 +567,30 @@ def _scenario_iq_logger_fault_recovery(bundle: KalicoBundle, params: PlantParams
 
     fric_ok = est_fric_y is not None and abs(est_fric_y - planted_fric_n) <= 0.55
     cog_ok = cog_verdict == "GO"
-    awd_ok = abs(awd_mean_ma) >= 60.0
-    passed = fric_ok and cog_ok and awd_ok
+    # The rear (leader) motor must draw excess current above the analyzer's alert threshold.
+    alert_ma = float(rep["awd_imbalance"]["thresholds_ma"]["alert"])
+    awd_ok = first_pair.get("status") == "IMBALANCE" and awd_mean_ma >= alert_ma
+    analyzer_passed = fric_ok and cog_ok and awd_ok
+    capture = _check_iq_logger_capture(iq_mod, r, float(t_pos[-1]))
+    friction = f"{est_fric_y:.2f} N" if est_fric_y is not None else "unavailable"
     return ScenarioResult(
-        name="4. Real tmc4671_iq_logger Planted Fault Recovery",
-        passed=passed,
+        name="4. Kalico IQ Logger Capture and Offline IQ Analyzer",
+        passed=capture["passed"] and analyzer_passed,
         summary=(
-            f"F_fric={est_fric_y:.2f} N (planted {planted_fric_n:.1f}), "
+            f"Logger: {capture['matched_polls']}/{capture['polls']} polls matched, "
+            f"{capture['cruise_samples']} observed cruise samples. "
+            f"Offline analyzer: F_fric={friction} (planted {planted_fric_n:.1f}), "
             f"cogging_4C={cog_verdict}, AWD_diff={awd_mean_ma:+.1f} mA"
         ),
         metrics={
+            "logger_capture": capture,
+            "offline_analyzer_passed": analyzer_passed,
             "estimated_fric_y_n": est_fric_y,
             "planted_fric_y_n": planted_fric_n,
+            "motion_source": "synchronized_planned_trajectory",
+            "sample_rate_hz": round(1.0 / (stride * params.dt_plant_s), 2),
+            "planted_awd_bias_ma": planted_awd_bias_ma,
+            "awd_alert_threshold_ma": alert_ma,
             "cogging_verdict": cog_verdict,
             "awd_mean_diff_ma": round(awd_mean_ma, 1),
         },
@@ -1026,7 +1115,7 @@ def run_virtual_bench(
         _scenario_smoother_kv_sweep(bundle, params),
         _scenario_awd_edge_span_weighting(bundle, params),
         _scenario_c_isr_usb_underrun(bundle, params),
-        _scenario_iq_logger_fault_recovery(bundle, params),
+        _scenario_iq_logger_and_analyzer(bundle, params),
         _scenario_crash_guard_strike(bundle, params),
         s6_result,
         _scenario_cogging_lut_cancellation(bundle, params),

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { applyToolheadPreset, applyToolheadExtruder } from "../utils/toolheadPresets";
 import { humanizeId } from "../utils/displayText";
 import {
   AccelerometerSourceType,
@@ -7,7 +8,6 @@ import {
   ConduitEntryWallType,
   CpapSupportType,
   ExtruderPresetType,
-  HotendMountStyle,
   PrinterSpecData,
   SimulationResponse,
   ToolheadBoardMountStyle,
@@ -263,6 +263,8 @@ const FALLBACK_Z_PROBE_PARAMS: Record<
 const FALLBACK_TOOLHEAD_PRESETS: ToolheadPresetItem[] = [
   {
     preset_id: "stealthburner",
+    extruder_gear_ratio: 5,
+    extruder_max_push_force_n: 60,
     name: "Voron StealthBurner + CW2",
     total_mass_g: 398,
     cog_offset_mm: [0, -42, 16],
@@ -276,6 +278,8 @@ const FALLBACK_TOOLHEAD_PRESETS: ToolheadPresetItem[] = [
   },
   {
     preset_id: "stealthburner_tap",
+    extruder_gear_ratio: 5,
+    extruder_max_push_force_n: 60,
     name: "Voron StealthBurner + Printed Tap",
     total_mass_g: 438,
     cog_offset_mm: [0, -42, 14],
@@ -289,6 +293,8 @@ const FALLBACK_TOOLHEAD_PRESETS: ToolheadPresetItem[] = [
   },
   {
     preset_id: "xol_compact",
+    extruder_gear_ratio: 5,
+    extruder_max_push_force_n: 60,
     name: "XOL 2 Compact Dual-4010",
     total_mass_g: 278,
     cog_offset_mm: [0, -36, 10],
@@ -302,6 +308,9 @@ const FALLBACK_TOOLHEAD_PRESETS: ToolheadPresetItem[] = [
   },
   {
     preset_id: "a4t_beacon",
+    extruder_gear_ratio: 5,
+    extruder_max_push_force_n: 60,
+    envelope_mm: [62, 66, 88],
     name: "A4T + WW-BMG/WWG2 + Static Beacon",
     total_mass_g: 298,
     cog_offset_mm: [0, -37, 8],
@@ -315,6 +324,8 @@ const FALLBACK_TOOLHEAD_PRESETS: ToolheadPresetItem[] = [
   },
   {
     preset_id: "dragon_burner",
+    extruder_gear_ratio: 7.5,
+    extruder_max_push_force_n: 92,
     name: "Dragon Burner V8 (Orbiter 2 + Dual-4010)",
     total_mass_g: 272,
     cog_offset_mm: [0, -37, 4.5],
@@ -328,6 +339,8 @@ const FALLBACK_TOOLHEAD_PRESETS: ToolheadPresetItem[] = [
   },
   {
     preset_id: "eva3",
+    extruder_gear_ratio: 7.5,
+    extruder_max_push_force_n: 92,
     name: "RatRig EVA 3 + Orbiter 2 + SuperPINDA",
     total_mass_g: 370,
     cog_offset_mm: [0, -7, 26],
@@ -343,6 +356,9 @@ const FALLBACK_TOOLHEAD_PRESETS: ToolheadPresetItem[] = [
   },
   {
     preset_id: "archetype_cpap",
+    extruder_gear_ratio: 5,
+    extruder_max_push_force_n: 55,
+    envelope_mm: [58, 62, 85],
     name: "Archetype Breakneck CPAP (Sherpa Micro)",
     total_mass_g: 248,
     cog_offset_mm: [0, -38.5, 12],
@@ -358,6 +374,9 @@ const FALLBACK_TOOLHEAD_PRESETS: ToolheadPresetItem[] = [
   },
   {
     preset_id: "monolith_toolhead_cpap",
+    extruder_gear_ratio: 18.5,
+    extruder_max_push_force_n: 72,
+    envelope_mm: [52, 56, 78],
     name: "Monolith Toolhead (Belt-Coplanar CPAP + 37:2 Worm)",
     total_mass_g: 218,
     cog_offset_mm: [0, -28.0, -1.5],
@@ -368,18 +387,22 @@ const FALLBACK_TOOLHEAD_PRESETS: ToolheadPresetItem[] = [
     z_probe_type: "static_eddy",
     cpap_blower_id: "ws7040_24v",
     cpap_hose_id_mm: 15,
+    shared_heatsink_cpap_duct: true,
     belt_plane_z_offset_mm: -1.5,
     default_hardware_summary:
       "BOM V0.20 + CloakedWayne ~750 g 300 mm comparison: SLM AlSi10Mg main body w/ CPAP ducts-as-heatsink (~45 g) + SLM airflow shield (~3 g) + SLM Ti hotend brace (~7 g) + SLM/milled Al belt clamp (6.6 g / 2.47 cm³) + 37:2 double-start worm w/ Bondtech plastic LGX/HGX gear & LDO-36STH17 (96 g; ~111 g w/ 20 mm integrated-worm stepper) + LDO MGN12H Z2 (48.3 g) + rear Beacon RevH Normal & hardware (~12 g) = 218 g on-rail excl. hotend (270 g dressed w/ 52 g HF3 45 mm Al-block hotend).",
   },
   {
     preset_id: "microwaved_bowden",
+    extruder_gear_ratio: 5,
+    extruder_max_push_force_n: 55,
+    cpap_blower_id: "ws7040_24v",
+    cpap_hose_id_mm: 15,
     name: "Microwaved Bowden SLM (CPAP + Beacon)",
     total_mass_g: 130,
     cog_offset_mm: [0, -23.8, -2],
     nozzle_offset_mm: [0, -32.8, -35.5],
     mount_material: "aluminum_6061_t6",
-    body_material: "titanium_grade5",
     body_construction: "cnc_monoblock",
     internal_stiffness_n_per_mm: 5340,
     z_probe_type: "static_eddy",
@@ -389,6 +412,10 @@ const FALLBACK_TOOLHEAD_PRESETS: ToolheadPresetItem[] = [
   },
   {
     preset_id: "microwaved_bowden_chube",
+    extruder_gear_ratio: 5,
+    extruder_max_push_force_n: 55,
+    cpap_blower_id: "ws7040_24v",
+    cpap_hose_id_mm: 15,
     name: "Microwaved Bowden Chube V1 SLM (CPAP + Beacon)",
     total_mass_g: 135,
     cog_offset_mm: [0, -25.8, -3],
@@ -404,6 +431,8 @@ const FALLBACK_TOOLHEAD_PRESETS: ToolheadPresetItem[] = [
   },
   {
     preset_id: "el_fuego",
+    extruder_gear_ratio: 5,
+    extruder_max_push_force_n: 55,
     name: "El Fuego SLM (CPAP + Sherpa Micro + Beacon)",
     total_mass_g: 326,
     cog_offset_mm: [0, -25.7, 2],
@@ -422,6 +451,9 @@ const FALLBACK_TOOLHEAD_PRESETS: ToolheadPresetItem[] = [
   },
   {
     preset_id: "vz_printhead_cnc",
+    extruder_gear_ratio: 6,
+    extruder_max_push_force_n: 80,
+    envelope_mm: [67, 100, 171],
     name: "VzBot Vz-Printhead CNC 6061 (HextrudORT Low + CPAP + Beacon)",
     total_mass_g: 272,
     cog_offset_mm: [1.9, -10.3, 13.4],
@@ -439,6 +471,9 @@ const FALLBACK_TOOLHEAD_PRESETS: ToolheadPresetItem[] = [
   },
   {
     preset_id: "vz_printhead_printed",
+    extruder_gear_ratio: 6,
+    extruder_max_push_force_n: 80,
+    envelope_mm: [67, 100, 171],
     name: "VzBot Vz-Printhead Printed v24 (ABS/ASA, HextrudORT Low + CPAP + Beacon)",
     total_mass_g: 276,
     cog_offset_mm: [1.9, -10.3, 13.4],
@@ -456,6 +491,7 @@ const FALLBACK_TOOLHEAD_PRESETS: ToolheadPresetItem[] = [
   },
   {
     preset_id: "trinity_1_6_dav",
+    extruder_max_push_force_n: 60,
     name: "WV-Design Trinity 1.6 (Dragon Ace Volcano + Dual-3628)",
     total_mass_g: 382,
     cog_offset_mm: [0, -28.2, 3.6],
@@ -476,6 +512,7 @@ const FALLBACK_TOOLHEAD_PRESETS: ToolheadPresetItem[] = [
   },
   {
     preset_id: "trinity_1_6_chube",
+    extruder_max_push_force_n: 60,
     name: "WV-Design Trinity 1.6 (Chube Compact + Dual-3628)",
     total_mass_g: 394,
     cog_offset_mm: [0, -28.5, 1.8],
@@ -496,6 +533,7 @@ const FALLBACK_TOOLHEAD_PRESETS: ToolheadPresetItem[] = [
   },
   {
     preset_id: "dreadnaught_cpap",
+    extruder_max_push_force_n: 60,
     name: "Dreadnaught Multicore CPAP v1 (Orbiter 2)",
     total_mass_g: 321,
     cog_offset_mm: [0, -20.6, 15.1],
@@ -516,6 +554,7 @@ const FALLBACK_TOOLHEAD_PRESETS: ToolheadPresetItem[] = [
   },
   {
     preset_id: "sphinx_tlw",
+    extruder_max_push_force_n: 55,
     name: "Sphinx tLW CPAP (Sherpa Mini, Micro Bowden)",
     total_mass_g: 369,
     cog_offset_mm: [0, -13.6, 5.4],
@@ -535,6 +574,8 @@ const FALLBACK_TOOLHEAD_PRESETS: ToolheadPresetItem[] = [
   },
   {
     preset_id: "heavy_uhf_long",
+    extruder_gear_ratio: 5,
+    extruder_max_push_force_n: 60,
     name: "Heavy Long-Nozzle UHF Toolhead",
     total_mass_g: 475,
     cog_offset_mm: [0, -44, -34],
@@ -1041,84 +1082,7 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                     }
                     const prevName = spec.toolhead.name;
                     update(
-                      (d) => {
-                        d.toolhead.preset_id = chosen.preset_id;
-                        d.toolhead.name = chosen.name;
-                        d.toolhead.total_mass_g = chosen.total_mass_g;
-                        d.toolhead.cog_offset_mm = [...chosen.cog_offset_mm];
-                        d.toolhead.nozzle_offset_mm = [...chosen.nozzle_offset_mm];
-                        d.toolhead.offset_datum_rail_mount = chosen.offset_datum_rail_mount ?? "front";
-                        const chosenBodyMat = chosen.body_material ?? chosen.mount_material;
-                        d.toolhead.mount_material = chosen.mount_material;
-                        d.toolhead.carriage_mount_material = chosenBodyMat;
-                        d.toolhead.body_material = chosenBodyMat;
-                        d.toolhead.hotend_mount_material = chosenBodyMat;
-                        if (chosen.body_construction != null) {
-                          if (d.toolhead.body_construction !== chosen.body_construction) {
-                            clearModelOverrideGroup(d, "toolhead_construction");
-                          }
-                          d.toolhead.body_construction = chosen.body_construction;
-                        }
-                        const nextProbe = chosen.z_probe_type ?? "static_eddy";
-                        if ((d.toolhead.z_probe_type ?? "static_eddy") !== nextProbe) {
-                          clearModelOverrideGroup(d, "z_probe");
-                        }
-                        d.toolhead.z_probe_type = nextProbe;
-                        if (chosen.internal_stiffness_n_per_mm != null) {
-                          d.toolhead.internal_stiffness_n_per_mm =
-                            chosen.internal_stiffness_n_per_mm;
-                        }
-                        if (d.toolhead.extruder) {
-                          d.toolhead.extruder.preset_id = "auto";
-                          d.toolhead.extruder.type = chosen.extruder_type ?? "direct_drive";
-                          if (chosen.extruder_gear_ratio != null) {
-                            d.toolhead.extruder.gear_ratio = chosen.extruder_gear_ratio;
-                          }
-                        }
-                        if (chosen.envelope_mm != null && chosen.envelope_mm.length === 3) {
-                          d.toolhead.envelope_mm = [...chosen.envelope_mm];
-                        }
-                        if (chosen.default_hotend_preset_id) {
-                          const hp = catalog.hotend_presets?.find(
-                            (h) => h.id === chosen.default_hotend_preset_id
-                          );
-                          if (hp && d.toolhead.hotend) {
-                            d.toolhead.hotend.preset_id = hp.id;
-                            d.toolhead.hotend.name = hp.name;
-                            d.toolhead.hotend.mount_style = hp.mount_style as HotendMountStyle;
-                            d.toolhead.hotend.mass_g = hp.mass_g;
-                            d.toolhead.hotend.overall_length_mm = hp.overall_length_mm;
-                            d.toolhead.hotend.heater_power_w = hp.heater_power_w;
-                            d.toolhead.hotend.block_material = hp.block_material;
-                            d.toolhead.hotend.block_mass_g = hp.block_mass_g;
-                            d.toolhead.hotend.nozzle_material = hp.nozzle_material;
-                            d.toolhead.hotend.melt_zone_length_mm = hp.melt_zone_length_mm;
-                            d.toolhead.hotend.heatbreak_material = hp.heatbreak_material;
-                            d.toolhead.hotend.heatbreak_length_mm = hp.heatbreak_length_mm;
-                            d.toolhead.hotend.heatbreak_wall_mm = hp.heatbreak_wall_mm;
-                            d.toolhead.hotend.heatbreak_id_mm = hp.heatbreak_id_mm;
-                            d.toolhead.hotend.heatsink_thermal_resistance_k_w =
-                              hp.heatsink_thermal_resistance_k_w;
-                            d.toolhead.hotend.structural_stiffness_n_per_mm =
-                              hp.structural_stiffness_n_per_mm;
-                            d.toolhead.hotend.max_temp_c = hp.max_temp_c;
-                          }
-                        }
-                        if (chosen.part_cooling_cfm != null && d.toolhead.hotend) {
-                          d.toolhead.hotend.part_cooling_cfm = chosen.part_cooling_cfm;
-                        }
-                        d.toolhead.cpap_blower_id = chosen.cpap_blower_id ?? "none";
-                        if (chosen.cpap_hose_id_mm != null) {
-                          d.toolhead.cpap_hose_id_mm = chosen.cpap_hose_id_mm;
-                        }
-                        d.toolhead.shared_heatsink_cpap_duct = Boolean(
-                          chosen.shared_heatsink_cpap_duct
-                        );
-                        if (chosen.belt_plane_z_offset_mm != null) {
-                          d.toolhead.belt_plane_z_offset_mm = chosen.belt_plane_z_offset_mm;
-                        }
-                        d.toolhead.nozzle_shield_mode = "auto";
-                      },
+                      (d) => applyToolheadPreset(d, chosen, catalog),
                       `Toolhead Preset: ${prevName} → ${chosen.name}`
                     );
                   }}
@@ -1186,26 +1150,8 @@ export const DesignToolheadSection: React.FC<DesignToolheadSectionProps> = ({
                       const catItem = (catalog?.extruders ?? []).find((x) => x.id === nextId);
                       update(
                         (d) => {
-                          if (!d.toolhead.extruder) {
-                            d.toolhead.extruder = {
-                              preset_id: nextId,
-                              type: nextId === "bowden_remote" ? "bowden" : "direct_drive",
-                              gear_ratio: catItem?.gear_ratio ?? 5.0,
-                              max_push_force_n: catItem?.max_push_force_n ?? 55.0,
-                              filament_diameter_mm: 1.75,
-                            };
-                          } else {
-                            d.toolhead.extruder.preset_id = nextId;
-                            if (nextId === "bowden_remote") {
-                              d.toolhead.extruder.type = "bowden";
-                            } else if (nextId !== "auto") {
-                              d.toolhead.extruder.type = "direct_drive";
-                              if (catItem) {
-                                d.toolhead.extruder.gear_ratio = catItem.gear_ratio;
-                                d.toolhead.extruder.max_push_force_n = catItem.max_push_force_n;
-                              }
-                            }
-                          }
+                          const preset = toolheadPresets.find((tp) => tp.preset_id === d.toolhead.preset_id);
+                          applyToolheadExtruder(d, nextId, preset, catalog);
                         },
                         `Extruder: ${catItem?.short_name ?? nextId}`
                       );

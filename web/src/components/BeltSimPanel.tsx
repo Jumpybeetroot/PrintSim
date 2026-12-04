@@ -221,7 +221,7 @@ function pointerToData(e: React.PointerEvent<SVGSVGElement>, axes: ChartAxes): {
   return { t: Math.min(Math.max(t, 0), axes.xMax), v };
 }
 
-const ChartGrid: React.FC<{ axes: ChartAxes; moveEndMs: number }> = ({ axes, moveEndMs }) => {
+const ChartGrid: React.FC<{ axes: ChartAxes; moveEndMs: number | null }> = ({ axes, moveEndMs }) => {
   const right = PAD_L + axes.plotW;
   const lastTick = axes.xTicks[axes.xTicks.length - 1];
   return (
@@ -245,7 +245,7 @@ const ChartGrid: React.FC<{ axes: ChartAxes; moveEndMs: number }> = ({ axes, mov
           </text>
         );
       })}
-      {moveEndMs > 0 && moveEndMs < axes.xMax && (
+      {moveEndMs != null && moveEndMs > 0 && moveEndMs < axes.xMax && (
         <line
           className="belt-chart-marker"
           x1={axes.toX(moveEndMs)}
@@ -770,7 +770,15 @@ function buildBeltInterpretation(
         ? ` Because this simulation runs raw unshaped motion (no Klipper Input Shaper), staying under your ${Math.round(recommendedAccelMmS2).toLocaleString()} mm/s² recommended accel with Input Shaper enabled will damp out this ringing on real prints.`
         : " Because this simulation runs raw unshaped motion (no Klipper Input Shaper), enabling Input Shaper will damp out most of the post-move ringing on real prints.";
 
-  if (moveErr > 600 || ringPeak > 250) {
+  if (ringPeak == null || ringRms == null) {
+    const tone = moveErr > 600 ? "bad" : moveErr > 350 || overRecAccel ? "warn" : "ok";
+    bump(tone);
+    items.push({
+      tone,
+      tag: "Tracking",
+      text: `Peak nozzle lag was ${fmt(moveErr, 1)} µm during motion. Post-move ringing requires samples after the toolhead stops.`,
+    });
+  } else if (moveErr > 600 || ringPeak > 250) {
     bump("bad");
     items.push({
       tone: "bad",

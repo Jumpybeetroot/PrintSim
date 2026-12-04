@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
 
 from printsim.engine.evaluator import SimulationReport, evaluate_printer
-from printsim.geometry.bom import PrinterBOM, generate_bom
+from printsim.geometry.bom import generate_bom
+from printsim.geometry.builder import build_assembly
 from printsim.kinematics import analyze_kinematics
 from printsim.schema import (
     HOTEND_CATALOG,
@@ -201,7 +202,8 @@ class ParetoPoint:
     id: str
     label: str
     changes: list[str]
-    total_cost_usd: float
+    total_cost_usd: float | None
+    known_subtotal_usd: float
     safe_max_accel_mm_s2: float
     nozzle_deflection_um: float
     fundamental_freq_hz: float
@@ -210,19 +212,24 @@ class ParetoPoint:
     composite_score: float
     spec: PrinterSpec
     primary_problem_subsystem: str | None = None
+    feasible: bool = True
+    failed_constraints: list[str] = field(default_factory=list)
 
     def to_dict(self, include_spec: bool = True) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "id": self.id,
             "label": self.label,
             "changes": list(self.changes),
-            "total_cost_usd": round(float(self.total_cost_usd), 2),
+            "total_cost_usd": round(self.total_cost_usd, 2) if self.total_cost_usd is not None else None,
+            "known_subtotal_usd": round(self.known_subtotal_usd, 2),
             "safe_max_accel_mm_s2": round(float(self.safe_max_accel_mm_s2), 1),
             "nozzle_deflection_um": round(float(self.nozzle_deflection_um), 2),
             "fundamental_freq_hz": round(float(self.fundamental_freq_hz), 1),
             "max_flow_mm3_s": round(float(self.max_flow_mm3_s), 1),
             "total_mass_kg": round(float(self.total_mass_kg), 3),
             "composite_score": round(float(self.composite_score), 1),
+            "feasible": bool(self.feasible),
+            "failed_constraints": list(self.failed_constraints),
         }
         if self.primary_problem_subsystem is not None:
             payload["primary_problem_subsystem"] = self.primary_problem_subsystem
@@ -241,6 +248,7 @@ class ParetoResult:
     generations: int
     baseline: ParetoPoint
     pareto_front: list[ParetoPoint]
+    unpriced_feasible_count: int = 0
 
     def to_dict(self, include_specs: bool = True) -> dict[str, Any]:
         return {
@@ -250,6 +258,7 @@ class ParetoResult:
             "generations": int(self.generations),
             "baseline": self.baseline.to_dict(include_spec=include_specs),
             "pareto_front": [pt.to_dict(include_spec=include_specs) for pt in self.pareto_front],
+            "unpriced_feasible_count": self.unpriced_feasible_count,
         }
 
 
@@ -258,11 +267,32 @@ class ParetoResult:
 # ---------------------------------------------------------------------------
 
 
-def _normalize_gene_vector(x: np.ndarray | list[int] | tuple[int, ...], is_corexy: bool) -> tuple[int, ...]:
+def _shared_drive_axes(spec: PrinterSpec) -> tuple[str, str]:
+    """Axes using the shared belt and stepper that the two existing drive genes can change."""
+    if spec.architecture in ("corexy", "delta"):
+        return "XY", "XY"
+    x = "X" if spec.gantry.x_drive_kind == "belt" else ""
+    y_belt_drive = spec.gantry.y_drive_kind == "belt"
+    belt_axes = x + ("Y" if y_belt_drive and spec.gantry.y_belt is None else "")
+    motor_axes = x + ("Y" if y_belt_drive and spec.kinematics.y_stepper is None else "")
+    return belt_axes, motor_axes
+
+
+def _gene_upper_bounds(spec: PrinterSpec) -> np.ndarray:
+    bounds = _XU.copy()
+    if spec.architecture != "corexy":
+        bounds[4] = 0
+    belt_axes, motor_axes = _shared_drive_axes(spec)
+    if not belt_axes:
+        bounds[5] = 0
+    if not motor_axes:
+        bounds[6] = 0
+    return bounds
+
+
+def _normalize_gene_vector(x: np.ndarray | list[int] | tuple[int, ...], bounds: np.ndarray) -> tuple[int, ...]:
     arr = np.rint(np.asarray(x, dtype=float)).astype(int)
-    arr = np.clip(arr, _XL, _XU)
-    if not is_corexy:
-        arr[4] = 0
+    arr = np.clip(arr, _XL, bounds)
     return tuple(int(v) for v in arr)
 
 
@@ -367,12 +397,13 @@ def _encode_baseline_vector(spec: PrinterSpec) -> tuple[int, ...]:
     # x[11] gantry bracket material
     x11 = _encode_structural_polymer_or_cnc(spec.gantry.bracket_material, BRACKET_OPTIONS)
 
-    return (x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11)
+    return _normalize_gene_vector((x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11), _gene_upper_bounds(spec))
 
 
 def _build_seed_vectors(baseline_spec: PrinterSpec, population_size: int, seed: int) -> np.ndarray:
     """Build initial population seeded with baseline + smart engineering anchor archetypes."""
     is_corexy = baseline_spec.architecture == "corexy"
+    bounds = _gene_upper_bounds(baseline_spec)
     rng = np.random.default_rng(seed)
 
     base_vec = _encode_baseline_vector(baseline_spec)
@@ -401,7 +432,7 @@ def _build_seed_vectors(baseline_spec: PrinterSpec, population_size: int, seed: 
     # Keep at least 2 random slots when population_size >= 6
     max_anchors = max(1, population_size - 2) if population_size >= 6 else population_size
     for vec in anchors:
-        norm = _normalize_gene_vector(vec, is_corexy)
+        norm = _normalize_gene_vector(vec, bounds)
         if norm not in seen:
             seen.add(norm)
             unique_seeds.append(norm)
@@ -413,14 +444,14 @@ def _build_seed_vectors(baseline_spec: PrinterSpec, population_size: int, seed: 
     while len(unique_seeds) < population_size and attempts < population_size * 20:
         attempts += 1
         rand_vec = tuple(int(rng.integers(_XL[i], _XU[i] + 1)) for i in range(_N_VARS))
-        norm = _normalize_gene_vector(rand_vec, is_corexy)
+        norm = _normalize_gene_vector(rand_vec, bounds)
         if norm not in seen:
             seen.add(norm)
             unique_seeds.append(norm)
 
     while len(unique_seeds) < population_size:
         rand_vec = tuple(int(rng.integers(_XL[i], _XU[i] + 1)) for i in range(_N_VARS))
-        unique_seeds.append(_normalize_gene_vector(rand_vec, is_corexy))
+        unique_seeds.append(_normalize_gene_vector(rand_vec, bounds))
 
     return np.asarray(unique_seeds, dtype=int)
 
@@ -500,13 +531,16 @@ def _decode_candidate(
             changes.append("Drive: 4-motor AWD" if drive_mode == "awd" else "Drive: 2-motor 2WD")
 
     # x[5]: Belt setup (+ automatic double-shear pulley support when tension > 45N or AWD)
-    if x[5] != base_vec[5]:
+    belt_axes, motor_axes = _shared_drive_axes(spec)
+    if belt_axes and x[5] != base_vec[5]:
         _, belt_label, b_type, b_core, b_pret = BELT_OPTIONS[x[5]]
         spec.gantry.belt.type = b_type  # type: ignore[assignment]
         spec.gantry.belt.core = b_core  # type: ignore[assignment]
         spec.gantry.belt.pretension_n = b_pret
-        use_double_shear = (b_pret > 45.0) or (
-            spec.architecture == "corexy" and spec.gantry.drive_mode == "awd"
+        use_double_shear = (
+            b_pret > 45.0 or (spec.architecture == "corexy" and spec.gantry.drive_mode == "awd")
+            or (spec.architecture in ("box_cartesian", "cartesian_bedslinger")
+                and spec.gantry.y_drive_kind == "belt" and spec.gantry.effective_y_belt.pretension_n > 45.0)
         )
         spec.gantry.double_shear_pulleys = use_double_shear
 
@@ -518,7 +552,8 @@ def _decode_candidate(
             or use_double_shear != baseline_spec.gantry.double_shear_pulleys
         ):
             ds_suffix = " (+double-shear)" if use_double_shear else ""
-            changes.append(f"Belt: {belt_label}{ds_suffix}")
+            label = "Belt" if belt_axes == "XY" else f"{belt_axes} Belt"
+            changes.append(f"{label}: {belt_label}{ds_suffix}")
     elif (
         spec.architecture == "corexy"
         and spec.gantry.drive_mode == "awd"
@@ -528,7 +563,7 @@ def _decode_candidate(
         spec.gantry.double_shear_pulleys = True
 
     # x[6]: Stepper + voltage/current
-    if x[6] != base_vec[6]:
+    if motor_axes and x[6] != base_vec[6]:
         st_id, st_v, st_i = STEPPER_SETUPS[x[6]]
         st_data = {
             **STEPPER_CATALOG[st_id],
@@ -542,7 +577,7 @@ def _decode_candidate(
             or abs(st_v - base_st.supply_voltage_v) > 1.0
             or abs(st_i - base_st.run_current_a) > 0.05
         ):
-            changes.append(f"XY Motors: {st_id} @ {st_v:.0f}V/{st_i:.1f}A")
+            changes.append(f"{motor_axes} Motors: {st_id} @ {st_v:.0f}V/{st_i:.1f}A")
 
     # x[7]: Toolhead preset (copy full preset fields including construction, probe, envelope & mount)
     if x[7] != base_vec[7]:
@@ -612,9 +647,23 @@ def _decode_candidate(
 @dataclass
 class _EvaluatedCandidate:
     point: ParetoPoint
-    f: tuple[float, float, float]  # (cost, -safe_accel, deflection)
-    g: tuple[float, float, float, float, float]  # (collision, overtension, shaft_bending, step_skip, belt_slip)
-    feasible: bool
+    g: tuple[float, ...]  # One inequality per entry in _CONSTRAINT_NAMES.
+
+    @property
+    def feasible(self) -> bool:
+        return self.point.feasible
+
+    @property
+    def f(self) -> tuple[float, float, float]:
+        # NSGA-II requires finite numbers. An unpriced design competes in a separate
+        # constraint tier, where this constant contributes no cost preference.
+        cost = self.point.total_cost_usd
+        return (cost if cost is not None else 0.0, -self.point.safe_max_accel_mm_s2, self.point.nozzle_deflection_um)
+
+
+def _selection_tier(feasible: bool, total_cost_usd: float | None) -> int:
+    """Physical constraints take priority, then a complete cost is required to compete on budget."""
+    return 2 * int(not feasible) + int(total_cost_usd is None)
 
 
 def _evaluate_spec_candidate(
@@ -631,13 +680,6 @@ def _evaluate_spec_candidate(
         include_advanced_analysis=False,
         part_fields=False,
     )
-    if report.bom_total_cost_usd is not None and report.bom_total_mass_kg is not None:
-        cost = float(report.bom_total_cost_usd)
-        bom_mass_kg = float(report.bom_total_mass_kg)
-    else:
-        bom: PrinterBOM = generate_bom(report.assembly)
-        cost = float(bom.total_cost_usd)
-        bom_mass_kg = float(bom.total_mass_kg)
 
     # Consistent 3-way 1.0x achievable acceleration ceiling: min(shaper, motor, belt)
     safe_accel = min(
@@ -673,7 +715,13 @@ def _evaluate_spec_candidate(
     g3 = 1.0 if kin_at_safe.shaft_bending_risk else -1.0
     g4 = 1.0 if kin_at_safe.step_skip_risk else -1.0
     g5 = 1.0 if kin_at_safe.belt_slip_risk else -1.0
-    feasible = (g1 <= 0.0) and (g2 <= 0.0) and (g3 <= 0.0) and (g4 <= 0.0) and (g5 <= 0.0)
+    g_tuple = (
+        g1, g2, g3, g4, g5,
+        *_capacity_constraints(safe_accel, report.thermal.max_volumetric_flow_mm3_s),
+        -1.0 if report.kinematics.motor_max_velocity_mm_s > 0.0 else 1.0,
+    )
+    failed_constraints = _failed_constraints_from_g(g_tuple)
+    feasible = len(failed_constraints) == 0
 
     primary_subsystem: str | None = None
     if report.sensitivity is not None:
@@ -693,22 +741,55 @@ def _evaluate_spec_candidate(
         id=point_id,
         label=label,
         changes=changes,
-        total_cost_usd=cost,
+        total_cost_usd=report.bom_total_cost_usd,
+        known_subtotal_usd=report.bom_known_subtotal_usd,
         safe_max_accel_mm_s2=safe_accel,
         nozzle_deflection_um=defl,
         fundamental_freq_hz=float(report.modal_fea.fundamental_freq_hz),
         max_flow_mm3_s=float(report.thermal.max_volumetric_flow_mm3_s),
-        total_mass_kg=bom_mass_kg,
+        total_mass_kg=report.bom_total_mass_kg,
         composite_score=float(report.scores.composite),
         spec=spec,
         primary_problem_subsystem=primary_subsystem,
-    )
-    return _EvaluatedCandidate(
-        point=point,
-        f=(cost, -safe_accel, defl),
-        g=(g1, g2, g3, g4, g5),
         feasible=feasible,
+        failed_constraints=failed_constraints,
     )
+    return _EvaluatedCandidate(point=point, g=g_tuple)
+
+
+_CONSTRAINT_NAMES: tuple[str, ...] = (
+    "collision",
+    "belt_overtension",
+    "shaft_bending",
+    "step_skip",
+    "belt_slip",
+    "no_safe_acceleration",
+    "no_sustainable_flow",
+    "no_sustainable_motion",
+)
+
+
+def _capacity_constraints(safe_accel: float, max_flow: float) -> tuple[float, float]:
+    return (-1.0 if safe_accel > 0.0 else 1.0, -1.0 if max_flow > 0.0 else 1.0)
+
+
+def _batch_constraints(record: dict[str, Any], spec: PrinterSpec) -> tuple[float, ...]:
+    g = tuple(float(value) for value in record["g"])
+    capacity = _capacity_constraints(float(record["safe_max_accel_mm_s2"]), float(record["max_flow_mm3_s"]))
+    if len(g) == 5:
+        g = (*g, *capacity)
+    if len(g) == 7:
+        # Older workers never serialized a velocity. Recover it from the evaluated hardware.
+        speed = analyze_kinematics(build_assembly(spec)).motor_max_velocity_mm_s
+        g = (*g, -1.0 if speed > 0.0 else 1.0)
+    if len(g) != len(_CONSTRAINT_NAMES):
+        raise ValueError(f"Expected 5, 7, or {len(_CONSTRAINT_NAMES)} Pareto constraints, got {len(g)}")
+    return (*g[:5], max(g[5], capacity[0]), max(g[6], capacity[1]), g[7])
+
+
+def _failed_constraints_from_g(g: tuple[float, ...]) -> list[str]:
+    """Return human-readable constraint names violated in vector g (g_i > 0)."""
+    return [name for name, val in zip(_CONSTRAINT_NAMES, g, strict=True) if not val <= 0.0]
 
 
 # ---------------------------------------------------------------------------
@@ -732,8 +813,7 @@ def _extract_pareto_front(
     max_points: int = MAX_PARETO_POINTS,
 ) -> list[ParetoPoint]:
     """Extract unique feasible non-dominated points, space to <= max_points, sort by cost, and label."""
-    feasible = [c for c in candidates if c.feasible]
-    pool = feasible if feasible else list(candidates)
+    pool = [c for c in candidates if c.feasible and c.point.total_cost_usd is not None]
     if not pool:
         return []
 
@@ -878,19 +958,13 @@ def _extract_pareto_front(
         if cand.point.changes != ["Baseline (unchanged)"]:
             pt_spec.name = f"{baseline_spec.name} — {label}"
         front.append(
-            ParetoPoint(
+            replace(
+                cand.point,
                 id=f"pareto_{i + 1:02d}",
                 label=label,
                 changes=list(cand.point.changes),
-                total_cost_usd=cand.point.total_cost_usd,
-                safe_max_accel_mm_s2=cand.point.safe_max_accel_mm_s2,
-                nozzle_deflection_um=cand.point.nozzle_deflection_um,
-                fundamental_freq_hz=cand.point.fundamental_freq_hz,
-                max_flow_mm3_s=cand.point.max_flow_mm3_s,
-                total_mass_kg=cand.point.total_mass_kg,
-                composite_score=cand.point.composite_score,
                 spec=pt_spec,
-                primary_problem_subsystem=cand.point.primary_problem_subsystem,
+                failed_constraints=list(cand.point.failed_constraints),
             )
         )
     return front
@@ -903,16 +977,14 @@ def _extract_pareto_front(
 
 def _fast_nondominated_sort_indices(
     objs: list[tuple[float, float, float]],
-    feasible_flags: list[bool],
+    selection_tiers: list[int],
 ) -> list[list[int]]:
-    """Deb's constrained non-dominated sorting (feasible solutions always beat infeasible)."""
+    """Constrained sorting; physical feasibility and complete pricing precede objectives."""
     n = len(objs)
 
     def _constrained_dominates(i: int, j: int) -> bool:
-        if feasible_flags[i] and not feasible_flags[j]:
-            return True
-        if not feasible_flags[i] and feasible_flags[j]:
-            return False
+        if selection_tiers[i] != selection_tiers[j]:
+            return selection_tiers[i] < selection_tiers[j]
         return _dominates(objs[i], objs[j])
 
     dom_sets: list[list[int]] = [[] for _ in range(n)]
@@ -956,11 +1028,11 @@ def _crowding_distance(
         return dist
     for m in range(3):
         ordered = sorted(front, key=lambda idx: objs[idx][m])
-        dist[ordered[0]] = float("inf")
-        dist[ordered[-1]] = float("inf")
         span = objs[ordered[-1]][m] - objs[ordered[0]][m]
         if span <= 1e-12:
             continue
+        dist[ordered[0]] = float("inf")
+        dist[ordered[-1]] = float("inf")
         for k in range(1, len(ordered) - 1):
             dist[ordered[k]] += (objs[ordered[k + 1]][m] - objs[ordered[k - 1]][m]) / span
     return dist
@@ -975,7 +1047,7 @@ def _run_numpy_nsga2(
     progress_cb: Callable[[int, int, str], None] | None = None,
 ) -> None:
     """Clean pure-NumPy NSGA-II fallback operating on the discrete 12-gene vector."""
-    is_corexy = baseline_spec.architecture == "corexy"
+    bounds = _gene_upper_bounds(baseline_spec)
     rng = np.random.default_rng(seed)
 
     pop = [tuple(int(v) for v in row) for row in _build_seed_vectors(baseline_spec, population_size, seed)]
@@ -996,7 +1068,7 @@ def _run_numpy_nsga2(
                     child[g] = p2[g]
                 if rng.random() < 0.22:
                     child[g] = int(rng.integers(_XL[g], _XU[g] + 1))
-            norm = _normalize_gene_vector(child, is_corexy)
+            norm = _normalize_gene_vector(child, bounds)
             eval_fn(norm)
             offspring.append(norm)
 
@@ -1004,9 +1076,8 @@ def _run_numpy_nsga2(
         combined = list(dict.fromkeys(pop + offspring))
         cands = [eval_fn(x) for x in combined]
         objs = [c.f for c in cands]
-        feas = [c.feasible for c in cands]
-
-        fronts = _fast_nondominated_sort_indices(objs, feas)
+        tiers = [_selection_tier(c.feasible, c.point.total_cost_usd) for c in cands]
+        fronts = _fast_nondominated_sort_indices(objs, tiers)
         next_pop: list[tuple[int, ...]] = []
         for front in fronts:
             if len(next_pop) + len(front) <= population_size:
@@ -1049,7 +1120,7 @@ def evaluate_pareto_batch(
     evaluates a slice of candidate genes independently and returns lightweight dicts to the
     coordinator for ``evolve_pareto_offspring`` and ``finalize_pareto_from_evaluations``.
     """
-    is_corexy = base_spec.architecture == "corexy"
+    bounds = _gene_upper_bounds(base_spec)
     total = len(genes_list)
     memo: dict[tuple[int, ...], dict[str, Any]] = {}
     results: list[dict[str, Any]] = []
@@ -1058,7 +1129,7 @@ def evaluate_pareto_batch(
         progress_cb(0, total, f"Evaluating Pareto batch ({total} candidates)")
 
     for idx, raw_genes in enumerate(genes_list):
-        key = _normalize_gene_vector(raw_genes, is_corexy)
+        key = _normalize_gene_vector(raw_genes, bounds)
         rec = memo.get(key)
         if rec is None:
             cand_spec, changes = _decode_candidate(base_spec, key)
@@ -1072,10 +1143,11 @@ def evaluate_pareto_batch(
             rec = {
                 "genes": list(key),
                 "changes": list(pt.changes),
-                "f": [float(v) for v in cand.f],
+                "f": [pt.total_cost_usd, -pt.safe_max_accel_mm_s2, pt.nozzle_deflection_um],
                 "g": [float(v) for v in cand.g],
                 "feasible": bool(cand.feasible),
-                "total_cost_usd": float(pt.total_cost_usd),
+                "total_cost_usd": pt.total_cost_usd,
+                "known_subtotal_usd": pt.known_subtotal_usd,
                 "safe_max_accel_mm_s2": float(pt.safe_max_accel_mm_s2),
                 "nozzle_deflection_um": float(pt.nozzle_deflection_um),
                 "fundamental_freq_hz": float(pt.fundamental_freq_hz),
@@ -1092,6 +1164,70 @@ def evaluate_pareto_batch(
     return results
 
 
+def _record_needs_bom(rec: dict[str, Any], spec: PrinterSpec) -> bool:
+    if "total_cost_usd" not in rec:
+        # The compact selection-only protocol supplies an explicit objective tuple.
+        return False
+    cost = rec["total_cost_usd"]
+    if cost is not None and not np.isfinite(float(cost)):
+        return True
+    subtotal = rec.get("known_subtotal_usd")
+    if subtotal is not None:
+        return not np.isfinite(float(subtotal))
+    # Earlier full worker results priced independent axes as rotary drives.
+    return cost is None or spec.architecture in ("box_cartesian", "cartesian_bedslinger")
+
+
+def _candidate_from_record(
+    rec: dict[str, Any], spec: PrinterSpec, point_id: str, label: str, changes: list[str]
+) -> _EvaluatedCandidate:
+    g = _batch_constraints(rec, spec)
+    failed = _failed_constraints_from_g(g)
+    if _record_needs_bom(rec, spec):
+        bom = generate_bom(spec)
+        cost, subtotal, mass = bom.total_cost_usd, bom.known_subtotal_usd, bom.total_mass_kg
+    else:
+        cost = rec["total_cost_usd"]
+        subtotal = rec.get("known_subtotal_usd")
+        if subtotal is None:
+            subtotal = cost
+        mass = rec["total_mass_kg"]
+    point = ParetoPoint(
+        id=point_id,
+        label=label,
+        changes=changes,
+        total_cost_usd=float(cost) if cost is not None else None,
+        known_subtotal_usd=float(subtotal),
+        safe_max_accel_mm_s2=float(rec["safe_max_accel_mm_s2"]),
+        nozzle_deflection_um=float(rec["nozzle_deflection_um"]),
+        fundamental_freq_hz=float(rec["fundamental_freq_hz"]),
+        max_flow_mm3_s=float(rec["max_flow_mm3_s"]),
+        total_mass_kg=float(mass),
+        composite_score=float(rec["composite_score"]),
+        spec=spec,
+        primary_problem_subsystem=rec.get("primary_problem_subsystem"),
+        feasible=bool(rec["feasible"]) and not failed,
+        failed_constraints=failed,
+    )
+    return _EvaluatedCandidate(point=point, g=g)
+
+
+def _candidates_from_records(
+    base_spec: PrinterSpec, records: list[dict[str, Any]]
+) -> dict[tuple[int, ...], _EvaluatedCandidate]:
+    candidates: dict[tuple[int, ...], _EvaluatedCandidate] = {}
+    bounds = _gene_upper_bounds(base_spec)
+    for rec in records:
+        key = _normalize_gene_vector(rec["genes"], bounds)
+        if key in candidates:
+            continue
+        spec, changes = _decode_candidate(base_spec, key)
+        if spec.architecture not in ("box_cartesian", "cartesian_bedslinger"):
+            changes = list(rec.get("changes") or changes)
+        candidates[key] = _candidate_from_record(rec, spec, f"cand_{len(candidates) + 1:03d}", "", changes)
+    return candidates
+
+
 def evolve_pareto_offspring(
     base_spec: PrinterSpec,
     evaluated_records: list[dict[str, Any]],
@@ -1100,25 +1236,41 @@ def evolve_pareto_offspring(
     generation: int = 1,
 ) -> list[list[int]]:
     """Select surviving parents via NSGA-II and generate the next batch of offspring genes."""
-    is_corexy = base_spec.architecture == "corexy"
+    bounds = _gene_upper_bounds(base_spec)
     pop_size = max(4, int(population_size))
     rng = np.random.default_rng(int(seed) + 1009 * int(generation))
 
-    by_key: dict[tuple[int, ...], dict[str, Any]] = {}
+    keys = []
+    objs = []
+    tiers = []
+    seen = set()
     for rec in evaluated_records:
-        key = _normalize_gene_vector(rec["genes"], is_corexy)
-        by_key.setdefault(key, rec)
-
-    if not by_key:
+        key = _normalize_gene_vector(rec["genes"], bounds)
+        if key in seen:
+            continue
+        seen.add(key)
+        cost, neg_accel, deflection = rec["f"]
+        cost = rec.get("total_cost_usd", cost)
+        feasible = bool(rec["feasible"])
+        g = rec.get("g")
+        has_capacity = "safe_max_accel_mm_s2" in rec and "max_flow_mm3_s" in rec
+        refresh_bom = _record_needs_bom(rec, base_spec)
+        spec = base_spec
+        if refresh_bom or (g is not None and has_capacity and len(g) in (5, 7)):
+            spec, _ = _decode_candidate(base_spec, key)
+        if refresh_bom:
+            cost = generate_bom(spec).total_cost_usd
+        elif cost is not None and not np.isfinite(float(cost)):
+            cost = None
+        if g is not None:
+            constraints = _batch_constraints(rec, spec) if has_capacity else g
+            feasible = feasible and all(float(value) <= 0 for value in constraints)
+        keys.append(key)
+        objs.append((float(cost) if cost is not None else 0.0, float(neg_accel), float(deflection)))
+        tiers.append(_selection_tier(feasible, cost))
+    if not keys:
         return generate_pareto_seed_genes(base_spec, pop_size, seed)
-
-    keys = list(by_key.keys())
-    objs = [
-        (float(by_key[k]["f"][0]), float(by_key[k]["f"][1]), float(by_key[k]["f"][2]))
-        for k in keys
-    ]
-    feas = [bool(by_key[k]["feasible"]) for k in keys]
-    fronts = _fast_nondominated_sort_indices(objs, feas)
+    fronts = _fast_nondominated_sort_indices(objs, tiers)
 
     parents: list[tuple[int, ...]] = []
     for front in fronts:
@@ -1141,7 +1293,7 @@ def evolve_pareto_offspring(
                 child[g] = p2[g]
             if rng.random() < 0.22:
                 child[g] = int(rng.integers(_XL[g], _XU[g] + 1))
-        offspring.append(list(_normalize_gene_vector(child, is_corexy)))
+        offspring.append(list(_normalize_gene_vector(child, bounds)))
     return offspring
 
 
@@ -1156,83 +1308,42 @@ def finalize_pareto_from_evaluations(
     backend: str = "numpy (parallel batch)",
 ) -> ParetoResult:
     """Assemble a ``ParetoResult`` from pre-evaluated batch records (e.g., from Web Workers)."""
-    is_corexy = base_spec.architecture == "corexy"
-
+    baseline_spec = copy.deepcopy(base_spec)
+    baseline_changes = ["Baseline (unchanged)"]
     if baseline_evaluation is not None:
-        base_pt = ParetoPoint(
-            id="baseline",
-            label="Baseline",
-            changes=["Baseline (unchanged)"],
-            total_cost_usd=float(baseline_evaluation["total_cost_usd"]),
-            safe_max_accel_mm_s2=float(baseline_evaluation["safe_max_accel_mm_s2"]),
-            nozzle_deflection_um=float(baseline_evaluation["nozzle_deflection_um"]),
-            fundamental_freq_hz=float(baseline_evaluation["fundamental_freq_hz"]),
-            max_flow_mm3_s=float(baseline_evaluation["max_flow_mm3_s"]),
-            total_mass_kg=float(baseline_evaluation["total_mass_kg"]),
-            composite_score=float(baseline_evaluation["composite_score"]),
-            spec=copy.deepcopy(base_spec),
-            primary_problem_subsystem=baseline_evaluation.get("primary_problem_subsystem"),
-        )
-        f_b = baseline_evaluation["f"]
-        g_b = baseline_evaluation["g"]
-        baseline_cand = _EvaluatedCandidate(
-            point=base_pt,
-            f=(float(f_b[0]), float(f_b[1]), float(f_b[2])),
-            g=(float(g_b[0]), float(g_b[1]), float(g_b[2]), float(g_b[3]), float(g_b[4])),
-            feasible=bool(baseline_evaluation["feasible"]),
-        )
+        baseline_cand = _candidate_from_record(baseline_evaluation, baseline_spec, "baseline", "Baseline", baseline_changes)
     else:
         baseline_cand = _evaluate_spec_candidate(
-            spec=copy.deepcopy(base_spec),
-            changes=["Baseline (unchanged)"],
-            filament_id=filament_id,
-            point_id="baseline",
-            label="Baseline",
+            spec=baseline_spec, changes=baseline_changes, filament_id=filament_id, point_id="baseline", label="Baseline"
         )
 
-    unique_cands: dict[tuple[int, ...], _EvaluatedCandidate] = {}
-    for rec in evaluations:
-        key = _normalize_gene_vector(rec["genes"], is_corexy)
-        if key in unique_cands:
-            continue
-        cand_spec, changes = _decode_candidate(base_spec, key)
-        rec_changes = list(rec.get("changes") or changes)
-        pt = ParetoPoint(
-            id=f"cand_{len(unique_cands) + 1:03d}",
-            label="",
-            changes=rec_changes,
-            total_cost_usd=float(rec["total_cost_usd"]),
-            safe_max_accel_mm_s2=float(rec["safe_max_accel_mm_s2"]),
-            nozzle_deflection_um=float(rec["nozzle_deflection_um"]),
-            fundamental_freq_hz=float(rec["fundamental_freq_hz"]),
-            max_flow_mm3_s=float(rec["max_flow_mm3_s"]),
-            total_mass_kg=float(rec["total_mass_kg"]),
-            composite_score=float(rec["composite_score"]),
-            spec=cand_spec,
-            primary_problem_subsystem=rec.get("primary_problem_subsystem"),
-        )
-        f_r = rec["f"]
-        g_r = rec["g"]
-        unique_cands[key] = _EvaluatedCandidate(
-            point=pt,
-            f=(float(f_r[0]), float(f_r[1]), float(f_r[2])),
-            g=(float(g_r[0]), float(g_r[1]), float(g_r[2]), float(g_r[3]), float(g_r[4])),
-            feasible=bool(rec["feasible"]),
-        )
+    candidates = _candidates_from_records(base_spec, evaluations)
+    return _build_pareto_result(
+        baseline_cand, candidates, backend, max(4, int(population_size)), max(1, int(generations))
+    )
 
-    all_candidates = [baseline_cand, *unique_cands.values()]
-    pareto_front = _extract_pareto_front(
-        candidates=all_candidates,
-        baseline_spec=base_spec,
-        max_points=MAX_PARETO_POINTS,
+
+def _build_pareto_result(
+    baseline: _EvaluatedCandidate,
+    candidates: dict[tuple[int, ...], _EvaluatedCandidate],
+    backend: str,
+    population_size: int,
+    generations: int,
+) -> ParetoResult:
+    baseline_key = _encode_baseline_vector(baseline.point.spec)
+    designs = [baseline]
+    designs.extend(
+        candidate for key, candidate in candidates.items()
+        if key != baseline_key or candidate.point.spec != baseline.point.spec
     )
     return ParetoResult(
         backend=backend,
-        evaluations=len(unique_cands) + 1,
-        population_size=max(4, int(population_size)),
-        generations=max(1, int(generations)),
-        baseline=baseline_cand.point,
-        pareto_front=pareto_front,
+        evaluations=len(candidates) + 1,
+        population_size=population_size,
+        generations=generations,
+        baseline=baseline.point,
+        pareto_front=_extract_pareto_front(designs, baseline.point.spec),
+        unpriced_feasible_count=sum(c.feasible and c.point.total_cost_usd is None for c in designs),
     )
 
 
@@ -1269,7 +1380,7 @@ def optimize_pareto_front(
     """
     pop_size = max(4, int(population_size))
     n_gen = max(1, int(generations))
-    is_corexy = baseline_spec.architecture == "corexy"
+    bounds = _gene_upper_bounds(baseline_spec)
 
     if progress_cb is not None:
         progress_cb(0, n_gen, "Evaluating baseline design")
@@ -1287,7 +1398,7 @@ def optimize_pareto_front(
     cache: dict[tuple[int, ...], _EvaluatedCandidate] = {}
 
     def _eval_gene(x_raw: np.ndarray | list[int] | tuple[int, ...]) -> _EvaluatedCandidate:
-        key = _normalize_gene_vector(x_raw, is_corexy)
+        key = _normalize_gene_vector(x_raw, bounds)
         hit = cache.get(key)
         if hit is not None:
             return hit
@@ -1325,16 +1436,18 @@ def optimize_pareto_front(
                 super().__init__(
                     n_var=_N_VARS,
                     n_obj=3,
-                    n_ieq_constr=5,
+                    n_ieq_constr=len(_CONSTRAINT_NAMES) + 1,
                     xl=_XL,
-                    xu=_XU,
+                    xu=bounds,
                     vtype=int,
                 )
 
             def _evaluate(self, x, out, *args, **kwargs):
                 cand = _eval_gene(x)
                 out["F"] = list(cand.f)
-                out["G"] = list(cand.g)
+                # A missing price excludes the design from cost ranking. A physical
+                # constraint violation (1.0) takes precedence over this secondary condition.
+                out["G"] = [*cand.g, 0.5 if cand.point.total_cost_usd is None else -1.0]
 
         pymoo_cb = None
         if progress_cb is not None:
@@ -1379,19 +1492,4 @@ def optimize_pareto_front(
         )
         backend = "numpy (NSGA-II fallback)"
 
-    # Combine all unique evaluated candidates + exact baseline for non-dominated extraction
-    all_candidates = [baseline_cand, *cache.values()]
-    pareto_front = _extract_pareto_front(
-        candidates=all_candidates,
-        baseline_spec=baseline_spec,
-        max_points=MAX_PARETO_POINTS,
-    )
-
-    return ParetoResult(
-        backend=backend,
-        evaluations=len(cache) + 1,
-        population_size=pop_size,
-        generations=n_gen,
-        baseline=baseline_cand.point,
-        pareto_front=pareto_front,
-    )
+    return _build_pareto_result(baseline_cand, cache, backend, pop_size, n_gen)

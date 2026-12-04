@@ -1,3 +1,4 @@
+import { buildCostUsd } from "../utils/simMetrics";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ARCH_LABELS,
@@ -34,8 +35,6 @@ interface CompareMetricRow {
   id: string;
   label: string;
   unit: string;
-  baseVal: number;
-  curVal: number;
   baseText: string;
   curText: string;
   deltaText: string;
@@ -428,17 +427,17 @@ function buildRow(
   id: string,
   label: string,
   unit: string,
-  baseVal: number,
-  curVal: number,
+  baseVal: number | null,
+  curVal: number | null,
   higherIsBetter: boolean,
   eps: number,
   formatVal: (v: number) => string,
   formatDelta: (d: number) => string
 ): CompareMetricRow {
-  const delta = curVal - baseVal;
+  const delta = curVal == null || baseVal == null ? null : curVal - baseVal;
   let deltaCls: "better" | "worse" | "same" = "same";
-  let deltaText = "0";
-  if (Math.abs(delta) >= eps) {
+  let deltaText = delta == null ? "—" : "0";
+  if (delta != null && Math.abs(delta) >= eps) {
     const better = higherIsBetter ? delta > 0 : delta < 0;
     deltaCls = better ? "better" : "worse";
     deltaText = formatDelta(delta);
@@ -447,10 +446,8 @@ function buildRow(
     id,
     label,
     unit,
-    baseVal,
-    curVal,
-    baseText: formatVal(baseVal),
-    curText: formatVal(curVal),
+    baseText: baseVal == null ? "Unknown" : formatVal(baseVal),
+    curText: curVal == null ? "Unknown" : formatVal(curVal),
     deltaText,
     deltaCls,
   };
@@ -496,14 +493,8 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
     const baseYHz = baselineSim.modal_fea.shaper_y?.effective_freq_hz ?? baselineSim.modal_fea.fundamental_freq_hz;
     const curYHz = currentSim.modal_fea.shaper_y?.effective_freq_hz ?? currentSim.modal_fea.fundamental_freq_hz;
 
-    const baseCost =
-      baselineBom?.total_cost_usd ??
-      baselineSim.bom_total_cost_usd ??
-      baselineSim.geometry.mass_summary.estimated_material_cost_usd;
-    const curCost =
-      currentBom?.total_cost_usd ??
-      currentSim.bom_total_cost_usd ??
-      currentSim.geometry.mass_summary.estimated_material_cost_usd;
+    const baseCost = buildCostUsd(baselineSim, baselineBom);
+    const curCost = buildCostUsd(currentSim, currentBom);
 
     const baseAccel =
       baselineSim.motion_limits?.achievable_max_accel_mm_s2 ??
@@ -523,8 +514,8 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
 
     const baseLimHz = Math.max(1, Math.min(baseXHz, baseYHz));
     const curLimHz = Math.max(1, Math.min(curXHz, curYHz));
-    const baseCostPerHz = baseCost / baseLimHz;
-    const curCostPerHz = curCost / curLimHz;
+    const baseCostPerHz = baseCost == null ? null : baseCost / baseLimHz;
+    const curCostPerHz = curCost == null ? null : curCost / curLimHz;
 
     const sign = (d: number) => (d > 0 ? "+" : "");
 

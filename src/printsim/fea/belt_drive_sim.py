@@ -705,8 +705,10 @@ class BeltDriveSimResult:
 
     def summary(self, mu_kg_m: float, ei_nm2: float) -> dict:
         err = np.linalg.norm(self.error_m, axis=1)
-        during = self.t_s <= self.move_end_s
         after = self.t_s > self.move_end_s
+        if self.meta.get("trajectory", {}).get("truncated"):
+            after[:] = False
+        during = ~after
         spans = []
         dt_rec = float(self.t_s[1] - self.t_s[0]) if self.t_s.size > 1 else 1.0
         for s, lbl in enumerate(self.span_labels):
@@ -748,8 +750,8 @@ class BeltDriveSimResult:
             "mode": self.mode,
             "nozzle_error_peak_um": round(float(np.max(err)) * 1e6, 3),
             "nozzle_error_peak_during_move_um": round(float(np.max(err[during])) * 1e6, 3) if during.any() else 0.0,
-            "ringing_peak_after_move_um": round(float(np.max(err[after])) * 1e6, 3) if after.any() else 0.0,
-            "ringing_rms_after_move_um": round(float(np.sqrt(np.mean(err[after] ** 2))) * 1e6, 3) if after.any() else 0.0,
+            "ringing_peak_after_move_um": round(float(np.max(err[after])) * 1e6, 3) if after.any() else None,
+            "ringing_rms_after_move_um": round(float(np.sqrt(np.mean(err[after] ** 2))) * 1e6, 3) if after.any() else None,
             "min_span_tension_n": round(float(np.min(self.tension_n)), 3),
             "max_span_tension_n": round(float(np.max(self.tension_n)), 3),
             "any_slack": bool(np.any(self.tension_n <= 1e-9)),
@@ -1425,7 +1427,7 @@ def run_belt_scenario(
         "trajectory": {
             "label": traj.label,
             "duration_ms": round(traj.duration_s * 1e3, 2),
-            "move_end_ms": round(traj.move_end_s * 1e3, 2),
+            "move_end_ms": None if traj.meta.get("truncated") else round(traj.move_end_s * 1e3, 2),
             **dict(traj.meta),
         },
         "belt": {
@@ -1480,12 +1482,14 @@ def run_belt_scenario(
                 "t_ms": _r(lump.t_s * 1e3, 3),
                 "error_xy_um": _r(lump.error_m * 1e6, 3),
             }
+        full_rms = out["full"]["ringing_rms_after_move_um"]
+        lumped_rms = out["lumped"]["ringing_rms_after_move_um"]
         out["comparison"] = {
             "nozzle_error_peak_delta_um": round(
                 out["full"]["nozzle_error_peak_um"] - out["lumped"]["nozzle_error_peak_um"], 3
             ),
-            "ringing_rms_delta_um": round(
-                out["full"]["ringing_rms_after_move_um"] - out["lumped"]["ringing_rms_after_move_um"], 3
+            "ringing_rms_delta_um": (
+                round(full_rms - lumped_rms, 3) if full_rms is not None and lumped_rms is not None else None
             ),
         }
     if progress_cb is not None:

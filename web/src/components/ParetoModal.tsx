@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { ParetoOptResponse, ParetoPointData } from "../types";
+import { humanizeId } from "../utils/displayText";
+import { formatUsd } from "../utils/simMetrics";
 
 interface Props {
   open: boolean;
@@ -41,7 +43,18 @@ function formatDeltaVal(
   return { text: formatter(delta), cls: better ? "better" : "worse" };
 }
 
-function pickDefaultPoint(front: ParetoPointData[]): ParetoPointData | null {
+type PricedPoint = ParetoPointData & { total_cost_usd: number };
+
+function hasPrice(point: ParetoPointData): point is PricedPoint {
+  return point.total_cost_usd != null && Number.isFinite(point.total_cost_usd);
+}
+
+function plotDescription(label: string, point: ParetoPointData): string {
+  const accel = Math.round(point.safe_max_accel_mm_s2).toLocaleString();
+  return `${label}: ${formatUsd(point.total_cost_usd)} • ${accel} mm/s² • ${point.nozzle_deflection_um.toFixed(1)} µm inertial flex @ 10k`;
+}
+
+function pickDefaultPoint(front: PricedPoint[]): PricedPoint | null {
   if (!front.length) return null;
   const knee = front.find((p) => {
     const low = p.label.toLowerCase();
@@ -92,7 +105,7 @@ export const ParetoModal: React.FC<Props> = ({
 
   const sortedFront = useMemo(() => {
     if (!data?.pareto_front) return [];
-    return [...data.pareto_front].sort(
+    return data.pareto_front.filter(hasPrice).filter((p) => p.feasible !== false).sort(
       (a, b) => a.total_cost_usd - b.total_cost_usd || a.safe_max_accel_mm_s2 - b.safe_max_accel_mm_s2
     );
   }, [data]);
@@ -124,7 +137,8 @@ export const ParetoModal: React.FC<Props> = ({
 
   const plotModel = useMemo(() => {
     if (!data) return null;
-    const allPts = [data.baseline, ...sortedFront];
+    const allPts = hasPrice(data.baseline) ? [data.baseline, ...sortedFront] : sortedFront;
+    if (!allPts.length) return null;
     const costs = allPts.map((p) => p.total_cost_usd);
     const accels = allPts.map((p) => p.safe_max_accel_mm_s2);
 
@@ -158,7 +172,7 @@ export const ParetoModal: React.FC<Props> = ({
       .map((p) => `${toX(p.total_cost_usd).toFixed(1)},${toY(p.safe_max_accel_mm_s2).toFixed(1)}`)
       .join(" ");
 
-    const baseX = toX(data.baseline.total_cost_usd);
+    const baseX = hasPrice(data.baseline) ? toX(data.baseline.total_cost_usd) : null;
     const baseY = toY(data.baseline.safe_max_accel_mm_s2);
 
     // Compute collision-avoided labels for standout + selected points
@@ -205,6 +219,19 @@ export const ParetoModal: React.FC<Props> = ({
   if (!open) return null;
 
   const base = data?.baseline;
+  const needsPrices = (data?.unpriced_feasible_count ?? 0) > 0 ||
+    (base && base.feasible !== false && !hasPrice(base)) ||
+    data?.pareto_front.some((p) => p.feasible !== false && !hasPrice(p));
+  const priceNote = base && !hasPrice(base) && (
+    <p className="pareto-state-sub">
+      Current build cost is unknown.{base.known_subtotal_usd != null && ` Known subtotal ${formatUsd(base.known_subtotal_usd, 2)}.`}
+    </p>
+  );
+  const failedBaseline = base?.feasible === false && (
+    <p className="pareto-state-sub">
+      The current build failed {(base.failed_constraints ?? []).map(humanizeId).join(", ") || "the feasibility checks"}.
+    </p>
+  );
 
   return (
     <div
@@ -277,7 +304,17 @@ export const ParetoModal: React.FC<Props> = ({
           </div>
         )}
 
-        {!loading && !error && data && plotModel && base && (
+        {!loading && !error && data && sortedFront.length === 0 && (
+          <div className="pareto-state-box">
+            <div className="pareto-state-title">{needsPrices ? "Prices needed for cost ranking" : "No feasible build found"}</div>
+            <div className="pareto-state-sub">{needsPrices
+              ? "Feasible designs have missing hardware prices. Enter the unit prices and run the search again."
+              : "None of the evaluated designs passed all constraints."}</div>
+            {priceNote}
+            {failedBaseline}
+          </div>
+        )}
+        {!loading && !error && data && sortedFront.length > 0 && plotModel && base && (
           <div className="pareto-body">
             {/* Left Side: Interactive SVG Scatter Plot */}
             <div className="pareto-plot-pane">
@@ -288,6 +325,9 @@ export const ParetoModal: React.FC<Props> = ({
                 </span>
               </div>
 
+              {failedBaseline}
+              {priceNote}
+              {needsPrices && <p className="pareto-state-sub">Only fully priced feasible designs appear on the frontier.</p>}
               <div className="pareto-svg-wrap">
                 <svg viewBox={`0 0 ${W} ${H}`} className="pareto-svg">
                   <defs>
@@ -392,7 +432,7 @@ export const ParetoModal: React.FC<Props> = ({
                   )}
 
                   {/* Baseline Amber Diamond Marker */}
-                  <g className="pareto-baseline-marker">
+                  {plotModel.baseX != null && base.total_cost_usd != null && <g className="pareto-baseline-marker">
                     <polygon
                       points={`${plotModel.baseX},${plotModel.baseY - 9} ${plotModel.baseX + 9},${plotModel.baseY} ${plotModel.baseX},${plotModel.baseY + 9} ${plotModel.baseX - 9},${plotModel.baseY}`}
                       fill="#f59e0b"
@@ -409,12 +449,8 @@ export const ParetoModal: React.FC<Props> = ({
                     >
                       Current Build (${Math.round(base.total_cost_usd).toLocaleString()})
                     </text>
-                    <title>
-                      Current Build (Baseline): ${Math.round(base.total_cost_usd)} •{" "}
-                      {Math.round(base.safe_max_accel_mm_s2).toLocaleString()} mm/s² •{" "}
-                      {base.nozzle_deflection_um.toFixed(1)} µm inertial flex @ 10k
-                    </title>
-                  </g>
+                    <title>{plotDescription("Current Build (Baseline)", base)}</title>
+                  </g>}
 
                   {/* Pareto Frontier Points */}
                   {sortedFront.map((pt) => {
@@ -453,12 +489,7 @@ export const ParetoModal: React.FC<Props> = ({
                           stroke={isSelected ? "#ffffff" : "#0c1017"}
                           strokeWidth={isSelected ? 2 : 1.5}
                         />
-                        <title>
-                          {pt.label}: ${Math.round(pt.total_cost_usd)} •{" "}
-                          {Math.round(pt.safe_max_accel_mm_s2).toLocaleString()} mm/s² •{" "}
-                          {pt.nozzle_deflection_um.toFixed(1)} µm inertial flex @ 10k • Score{" "}
-                          {pt.composite_score.toFixed(1)}
-                        </title>
+                        <title>{`${plotDescription(pt.label, pt)} • Score ${pt.composite_score.toFixed(1)}`}</title>
                       </g>
                     );
                   })}
@@ -490,9 +521,9 @@ export const ParetoModal: React.FC<Props> = ({
               </div>
 
               <div className="pareto-legend-bar">
-                <span className="pareto-legend-item">
+                {plotModel.baseX != null && <span className="pareto-legend-item">
                   <span className="pareto-legend-diamond" /> Current Build
-                </span>
+                </span>}
                 <span className="pareto-legend-item">
                   <span className="pareto-legend-dot" style={{ background: "#22c55e" }} /> Score ≥86
                 </span>
@@ -509,7 +540,7 @@ export const ParetoModal: React.FC<Props> = ({
             {/* Right Side: Selected Build Inspector + Scrollable Pareto List */}
             <div className="pareto-side-pane">
               {selectedPoint && (() => {
-                const costD = formatDeltaVal(
+                const costD = base.total_cost_usd == null ? null : formatDeltaVal(
                   selectedPoint.total_cost_usd,
                   base.total_cost_usd,
                   false,
@@ -583,9 +614,9 @@ export const ParetoModal: React.FC<Props> = ({
                       <div className="pareto-kpi-tile">
                         <div className="pareto-kpi-top">
                           <span>Build Cost</span>
-                          <span className={`impact-badge ${costD.cls}`}>
+                          {costD && <span className={`impact-badge ${costD.cls}`}>
                             {costD.cls === "same" ? "—" : costD.text}
-                          </span>
+                          </span>}
                         </div>
                         <div className="pareto-kpi-val">
                           ${Math.round(selectedPoint.total_cost_usd).toLocaleString()}

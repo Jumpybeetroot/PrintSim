@@ -35,7 +35,7 @@ The heater block is held at temperature by a penalty Dirichlet condition ($G_{pe
 $$C\frac{dT}{dt} = P_{in}(t) - \left(\frac{1}{R_{hb}+R_{hs}} + h A_{blk}\right)(T - T_\infty),\qquad C = m_{blk}c_{blk} + m_{noz}c_{noz} + 2.5\ \text{J/K}$$
 
 The integrator is explicit Euler with $\Delta t = 0.25$ s. For the default (Cu block, 14 g) $C\approx 9.8$ J/K and $G\approx 0.033$ W/K, so $\tau = C/G\approx 300$ s. The stability limit is $\Delta t < 2\tau$. ✅
-PLA heats up in 27.8 s on a 70 W heater, which matches a lumped estimate of $C\,\Delta T/P\approx 26$ s. ✅ After reaching temperature the controller is P-only with an 8 K band, which leaves a steady offset of about $8\,P_{loss}/P_{max}\approx 0.8$ K.
+PLA heats up in 27.8 s on a 70 W heater, close to the lumped estimate of $C\,\Delta T/P\approx 26$ s. After the block reaches the 0.5 K tolerance band, the controller supplies the estimated steady heat loss plus a proportional correction over an 8 K band. For a target above ambient, reaching it in finite time requires heater power greater than its steady loss. The report distinguishes an unreachable target from a reachable target that takes longer than the 300 s observation window. Both cases return a null heat-up time.
 
 ### 1.5 Bed heat-up ([hotend.py:L230-243](file:///Users/jumpybeetroot/Projects/printsim/src/printsim/thermal/hotend.py#L230-L243))
 
@@ -43,7 +43,7 @@ $C_{bed}\dot T = P - h A (T - T_\infty)$, with $h = 14$ W m⁻² K⁻¹ (natural
 
 ### 1.6 Heater-power-limited flow ([hotend.py:L246-250](file:///Users/jumpybeetroot/Projects/printsim/src/printsim/thermal/hotend.py#L246-L250))
 
-$$e_v = \rho\left[c_p (T_p - T_\infty) + L_f\right]\ [\text{J/mm}^3],\qquad Q_{pow} = \frac{0.88\,P_{htr} - \dot Q_{loss}}{e_v}$$
+$$e_v = 10^{-9}\rho\left[c_p \max(T_p - T_\infty,0) + L_f\right]\ [\text{J/mm}^3],\qquad Q_{pow} = \frac{\max(0.88\,P_{htr} - \dot Q_{loss},0)}{e_v}$$
 
 Units: $\text{kg/m}^3 \times 10^{-9}\ \text{m}^3/\text{mm}^3 \times \text{J/kg} = \text{J/mm}^3$. For PLA, $e_v = 0.48$ J/mm³, which matches the code comment. ✅
 
@@ -113,6 +113,8 @@ The 2020 area and bending values are confirmed. Its torsion constant, scaled fro
 $$\frac{dx}{dt} = v_{in}(t) - v_{out}\!\left(\frac{x}{C}\right),\qquad v_{out} = F^{-1}$$
 
 At steady state $x = C\,F(v) \equiv A(v)$, the exact nonlinear advance curve. Klipper's linear law $e_{cmd} = e + k_{PA}\,\dot e$ matches it at one speed with $k_{PA} = A(v)/v$ (secant); the local pressure time constant is $\tau = C\,dF/dv$ (tangent). Units: $C$ [m/N] × $F/v$ [N·s/m] = s ✅. Because $F(v)$ is shear-thinning, $k_{PA}$ falls with flow until the melt-plug term of §1.8 takes over near the flow limit.
+
+Pressure-advance estimation requires a reachable target and positive sustainable flow. A failed heat balance or zero-flow hotend produces no pressure-advance recommendation.
 
 **Compliance terms (series, referred to filament travel at the drive gear).**
 

@@ -4112,7 +4112,10 @@ class LinearMotorSpec(BaseModel):
     continuous_force_n: float = Field(10.0, gt=0.5, le=200.0, description="Continuous thrust force per mover (N)")
     mover_mass_g: float = Field(380.0, gt=20.0, le=3000.0, description="Moving coil/forcer mass per mover (g)")
     stator_mass_g: float = Field(
-        1120.0, gt=50.0, le=8000.0, description="Magnetic stator rod + rail/end-mount mass per axis (g)"
+        1120.0, gt=50.0, le=8000.0, description="Magnetic stator rod + rail/end-mount mass per mover (g)"
+    )
+    unit_cost_usd: float | None = Field(
+        None, ge=0, allow_inf_nan=False, description="Purchase price in USD for one complete mover and stator pair"
     )
     max_velocity_mm_s: float = Field(5800.0, gt=100.0, le=15000.0, description="Max rated linear speed (mm/s)")
     servo_stiffness_n_per_mm: float = Field(
@@ -7458,6 +7461,7 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
     },
     "a4t_beacon": {
         "preset_id": "a4t_beacon",
+        "envelope_mm": [62, 66, 88],
         "name": "A4T + WW-BMG/WWG2 + Static Beacon",
         "total_mass_g": 298.0,
         "cog_offset_mm": [0.0, -37.0, 8.0],
@@ -7515,6 +7519,7 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
     },
     "archetype_cpap": {
         "preset_id": "archetype_cpap",
+        "envelope_mm": [58, 62, 85],
         "name": "Archetype Breakneck CPAP (Sherpa Micro)",
         "total_mass_g": 248.0,
         "cog_offset_mm": [0.0, -38.5, 12.0],
@@ -7534,6 +7539,7 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
     },
     "monolith_toolhead_cpap": {
         "preset_id": "monolith_toolhead_cpap",
+        "envelope_mm": [52, 56, 78],
         "name": "Monolith Toolhead (Belt-Coplanar CPAP + 37:2 Worm)",
         "total_mass_g": 218.0,
         "cog_offset_mm": [0.0, -28.0, -1.5],
@@ -7556,6 +7562,8 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
     },
     "microwaved_bowden": {
         "preset_id": "microwaved_bowden",
+        "cpap_blower_id": "ws7040_24v",
+        "cpap_hose_id_mm": 15.0,
         "name": "Microwaved Bowden SLM (CPAP + Beacon)",
         "total_mass_g": 130.0,
         "cog_offset_mm": [0.0, -23.8, -2.0],
@@ -7573,6 +7581,8 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
     },
     "microwaved_bowden_chube": {
         "preset_id": "microwaved_bowden_chube",
+        "cpap_blower_id": "ws7040_24v",
+        "cpap_hose_id_mm": 15.0,
         "name": "Microwaved Bowden Chube V1 SLM (CPAP + Beacon)",
         "total_mass_g": 135.0,
         "cog_offset_mm": [0.0, -25.8, -3.0],

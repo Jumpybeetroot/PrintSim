@@ -32,6 +32,81 @@ def test_ai_optimizer_improves_baseline_bedslinger() -> None:
     assert len(res.history) == 13
 
 
+def test_missing_drive_quote_remains_unknown_in_simulation_and_budget_search() -> None:
+    import json
+
+    from printsim.wasm_dispatch import dispatch_api_request
+
+    spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "box_cartesian_renocart.yaml")
+    spec.gantry.x_drive_kind = spec.gantry.y_drive_kind = "linear_motor"
+    report = evaluate_printer(spec, include_advanced_analysis=False, part_fields=False)
+    data = report.to_dict(include_toolpath_segments=False)
+    assert data["bom_total_cost_usd"] is None and data["bom_known_subtotal_usd"] > 0
+    assert set(data["bom_unpriced_items"]) == {"MTR-LINEAR-X", "MTR-LINEAR-Y"}
+
+    request = {"spec": spec.model_dump(mode="json"), "iterations": 3, "objective": "budget"}
+    http = TestClient(create_app()).post("/api/optimize", json=request)
+    wasm = dispatch_api_request("POST", "/api/optimize", json.dumps(request))
+    assert http.status_code == wasm["status"] == 200
+    assert http.json() == json.loads(wasm["body_text"])
+    result = http.json()
+    assert result["status"] == "unpriced" and result["top_candidates"] == []
+    assert result["best_yaml"] is None and result["best_objective"] is None
+    assert "unit_cost_usd" in result["reason"]
+
+    spec.gantry.linear_motor.unit_cost_usd = 150.0
+    priced = optimize_design(spec, objective="budget", iterations=0)
+    assert priced.best_report.bom_total_cost_usd == round(data["bom_known_subtotal_usd"] + 3 * 150, 2)
+    assert priced.to_dict()["status"] == "complete"
+
+
+def test_agent_budget_ranking_keeps_unpriced_builds_out_and_preserves_physics() -> None:
+    from printsim.engine.diagnostics import compare_printers
+    from printsim.mcp_server import dispatch_tool
+
+    spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "cartesian_bedslinger.yaml")
+    spec.gantry.x_drive_kind = "linear_motor"
+    quote = {"gantry.linear_motor.unit_cost_usd": 120.0}
+    candidates = [{"name": "unknown", "overrides": {}}, {"name": "quoted", "overrides": quote}]
+    request = {"yaml_text": spec.to_yaml(), "candidates": candidates, "rank_by": "budget"}
+    ranked = dispatch_tool("mutate_and_compare_printer", request)
+    assert ranked["baseline"]["estimated_cost_usd"] is None
+    assert [row["name"] for row in ranked["ranked_candidates"]] == ["quoted"]
+    assert ranked["ranked_candidates"][0]["delta_cost_usd"] is None
+    assert [row["name"] for row in ranked["unpriced_candidates"]] == ["unknown"]
+    empty = dispatch_tool("mutate_and_compare_printer", dict(request, candidates=candidates[:1]))
+    assert empty["ranked_candidates"] == [] and empty["best_yaml"] is None
+
+    comparison = compare_printers(spec, overrides=quote)
+    cost = comparison.metrics["bom_cost_usd"]
+    assert cost["variant"] > 0 and cost["base"] is None and cost["delta"] is None
+    assert "unknown" in comparison.base.to_markdown() and "unknown" in comparison.to_markdown()
+    assert comparison.metrics["shaper_x_hz"]["delta"] == 0.0
+
+
+def test_optimizer_changes_only_an_installed_cartesian_belt() -> None:
+    import random
+
+    from printsim.engine.optimizer import _mutate_spec
+
+    spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "box_cartesian_renocart.yaml")
+    spec.gantry.x_drive_kind = "linear_motor"
+    spec.gantry.y_belt = spec.gantry.belt.model_copy(deep=True)
+    changes_to_y = 0
+    for seed in range(24):
+        child, changes = _mutate_spec(spec, random.Random(seed))
+        assert child.gantry.belt == spec.gantry.belt
+        if any(change.startswith("Y belt=") for change in changes):
+            changes_to_y += 1
+    assert changes_to_y > 0
+
+    spec.gantry.y_drive_kind = "linear_motor"
+    for seed in range(24):
+        child, changes = _mutate_spec(spec, random.Random(seed))
+        assert child.gantry.belt == spec.gantry.belt and child.gantry.y_belt == spec.gantry.y_belt
+        assert all("belt=" not in change for change in changes)
+
+
 def test_stl_export_creates_valid_binary_mesh(tmp_path: Path) -> None:
     spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "corexy_voron_style.yaml")
     asm = build_assembly(spec)
@@ -126,6 +201,13 @@ def test_studio_catalog_presets_are_grouped_by_model_status() -> None:
     th_by_id = {t["preset_id"]: t for t in payload["toolhead_presets"]}
     assert th_by_id["stealthburner"]["model_status"] == "complete"
     assert th_by_id["monolith_toolhead_cpap"]["model_status"] == "wip_specific"
+    monolith = th_by_id["monolith_toolhead_cpap"]
+    assert monolith["extruder_gear_ratio"] == 18.5
+    assert monolith["extruder_max_push_force_n"] == 72
+    assert monolith["envelope_mm"] == [52, 56, 78]
+    for pid in ("microwaved_bowden", "microwaved_bowden_chube"):
+        assert th_by_id[pid]["cpap_blower_id"] == "ws7040_24v"
+        assert th_by_id[pid]["cpap_hose_id_mm"] == 15
     assert th_by_id["heavy_uhf_long"]["model_status"] == "generic_standin"
 
     kit_by_id = {k["id"]: k for k in payload["gantry_hardware_kits"]}

@@ -18,6 +18,7 @@ import typer
 from typer.testing import CliRunner
 
 from printsim.cli import app
+from printsim.presets import annotate_toolhead_presets
 from printsim.schema.printer import TOOLHEAD_PRESETS
 
 REPO = Path(__file__).resolve().parents[1]
@@ -146,6 +147,18 @@ def test_studio_fallback_toolhead_presets_match_the_backend():
     datums = dict(re.findall(r'preset_id:\s*"([a-z0-9_]+)"(?:(?!preset_id:).)*?offset_datum_rail_mount:\s*"(front|top)"', table, flags=re.S))
     for pid in ids:
         assert datums.get(pid, "front") == TOOLHEAD_PRESETS[pid].get("offset_datum_rail_mount", "front"), pid
+    offline = dict(re.findall(r'^    preset_id: "([^"]+)",(.*?)^  \},', table, flags=re.M | re.S))
+    for preset in annotate_toolhead_presets(TOOLHEAD_PRESETS):
+        pid = preset["preset_id"]
+        for key, default in (
+            ("extruder_gear_ratio", 5),
+            ("extruder_max_push_force_n", 55),
+            ("envelope_mm", [68, 74, 95]),
+            ("cpap_blower_id", "none"),
+            ("cpap_hose_id_mm", 15),
+        ):
+            match = re.search(rf"^    {key}: (.+),$", offline[pid], flags=re.M)
+            assert (json.loads(match[1]) if match else default) == preset.get(key, default), (pid, key)
 
 
 # ---------------------------------------------------------------------------

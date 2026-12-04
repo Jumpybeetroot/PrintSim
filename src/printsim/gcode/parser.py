@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 
 import numpy as np
@@ -44,6 +45,14 @@ def parse_gcode(gcode_text: str) -> list[GCodeMove]:
         line = raw_line.split(";", 1)[0].strip()
         if not line:
             continue
+        # G28 accepts bare and numeric axis words, including packed forms like G28X0Y0.
+        if re.match(r"^G28(?=[A-Z\s(]|$)", line, re.IGNORECASE):
+            selectors = re.sub(r"\([^)]*\)", "", line[3:]).upper()
+            home_axes = set(selectors) & set("XYZ")
+            for axis, name in enumerate("XYZ"):
+                if not home_axes or name in home_axes:
+                    pos[axis] = 0.0
+            continue
         tokens = line.split()
         cmd = tokens[0].upper()
         if cmd in ("G00", "G01", "G02", "G03"):
@@ -65,8 +74,6 @@ def parse_gcode(gcode_text: str) -> list[GCodeMove]:
             abs_e = True
         elif cmd == "M83":
             abs_e = False
-        elif cmd == "G28":
-            pos[:] = 0.0
         elif cmd == "G92":
             if "X" in params:
                 pos[0] = params["X"]

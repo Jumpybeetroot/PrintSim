@@ -42,7 +42,15 @@ def _build_cartesian_bedslinger(
     # Moving Y-bed slides along base Y rails to position build coord v_rel under stationary nozzle at y_portal
     y_bed = float(np.clip(y_portal + (0.5 - v_rel) * by, 0.05, max(d - 0.05, 0.06)))
 
-    xy_motor_kg = spec.kinematics.xy_stepper.motor_mass_g * 1e-3
+    lm = spec.gantry.linear_motor
+    x_linear = spec.gantry.x_drive_kind == "linear_motor"
+    y_linear = spec.gantry.y_drive_kind == "linear_motor"
+    x_mover_kg = lm.mover_mass_g * 1e-3 if x_linear else 0.0
+    y_mover_kg = lm.mover_mass_g * 1e-3 if y_linear else 0.0
+    # The X stator is carried by the Z portal; the Y stator stays on the base.
+    x_stator_half_kg = lm.stator_mass_g * 0.5e-3 if x_linear else 0.0
+    y_stator_half_kg = lm.stator_mass_g * 0.5e-3 if y_linear else 0.0
+    x_stepper_kg = 0.0 if x_linear else spec.kinematics.effective_x_stepper.motor_mass_g * 1e-3
     z_motor_kg = spec.kinematics.z_stepper.motor_mass_g * 1e-3
     bkt_resolved = resolve_gantry_bracket(spec)
     bkt_delta_kg = float(bkt_resolved["carriage_mass_delta_g"]) * 1e-3
@@ -60,20 +68,20 @@ def _build_cartesian_bedslinger(
         _b.StructuralNode("b_rr", np.array([w, d, 0.0]), fixed=True, role="foot"),
         # Portal base junctions (not ground-fixed; transfer portal loads via base rails to feet)
         _b.StructuralNode(
-            "p_bl", np.array([0.0, y_portal, 0.0]), fixed=False, lumped_mass_kg=z_motor_kg, role="mount"
+            "p_bl", np.array([0.0, y_portal, 0.0]), fixed=False, lumped_mass_kg=z_motor_kg + y_stator_half_kg, role="mount"
         ),
         _b.StructuralNode(
-            "p_br", np.array([w, y_portal, 0.0]), fixed=False, lumped_mass_kg=z_motor_kg, role="mount"
+            "p_br", np.array([w, y_portal, 0.0]), fixed=False, lumped_mass_kg=z_motor_kg + y_stator_half_kg, role="mount"
         ),
         # Z-axis gantry height nodes on vertical uprights
         _b.StructuralNode(
             "z_l",
             np.array([0.0, y_portal, z_gantry]),
-            lumped_mass_kg=carriage_side_kg + xy_motor_kg,
+            lumped_mass_kg=carriage_side_kg + x_stepper_kg + x_stator_half_kg,
             role="gantry",
         ),
         _b.StructuralNode(
-            "z_r", np.array([w, y_portal, z_gantry]), lumped_mass_kg=carriage_side_kg, role="gantry"
+            "z_r", np.array([w, y_portal, z_gantry]), lumped_mass_kg=carriage_side_kg + x_stator_half_kg, role="gantry"
         ),
         # Portal top corners
         _b.StructuralNode("p_tl", np.array([0.0, y_portal, h]), role="frame"),
@@ -222,8 +230,8 @@ def _build_cartesian_bedslinger(
     x_rail_mass = x_rail_prof.area_m2 * w * rail_mat.density_kg_m3
     if spec.gantry.effective_dual_x_rails:
         x_rail_mass *= 2.0
-    x_moving = toolhead_kg + 0.03 + bkt_delta_kg
-    y_moving = bed_kg + y_carriage_total_kg + bkt_delta_kg
+    x_moving = toolhead_kg + x_mover_kg + 0.03 + bkt_delta_kg
+    y_moving = bed_kg + y_mover_kg + y_carriage_total_kg + bkt_delta_kg
 
     # Explicit bedslinger Y-bed node mounted to base-level Y-rails (z=0.015 m, split at y_bed)
     bed_center = np.array([w * 0.5, y_bed, orig_z])
@@ -321,8 +329,10 @@ def _build_cartesian_bedslinger(
     stage_stiffnesses = _b._attach_toolhead_cog_and_nozzle(
         nodes, members, spec, base_node_id="toolhead", fastener_springs=fastener_springs
     )
-    if bkt_delta_kg > 0.0:
-        next(n for n in nodes if n.id == "toolhead").lumped_mass_kg += bkt_delta_kg
+    # Toolhead attachment redistributes its bare mass; the mover rides at the carriage.
+    nmap["toolhead"].lumped_mass_kg += x_mover_kg + max(bkt_delta_kg, 0.0)
+    if y_linear:
+        next(n for n in nodes if n.id == "bed_frame").lumped_mass_kg += y_mover_kg
 
     return _b.AssemblyModel(
         spec=spec,
@@ -352,7 +362,7 @@ def _build_cartesian_bedslinger(
         x_beam_insert_mass_kg=x_beam_insert_mass_kg,
         y_carriage_joints_mass_kg=y_carriage_total_kg,
         y_carriage_block_delta_g=y_block_delta_g,
-        toolhead_moving_mass_kg=toolhead_kg,
+        toolhead_moving_mass_kg=toolhead_kg + x_mover_kg,
         x_rail_ei_y_boost_pct=x_rail_ei_y_boost_pct,
         x_rail_ei_z_boost_pct=x_rail_ei_z_boost_pct,
         total_rail_mass_kg=sum(m.rail_mass_kg for m in members),

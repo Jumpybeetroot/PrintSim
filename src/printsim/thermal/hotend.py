@@ -53,7 +53,7 @@ class HotendThermalReport:
     filament_name: str
     glass_transition_c: float
     target_temp_c: float
-    heatup_time_215c_s: float
+    heatup_time_215c_s: float | None
     bed_heatup_time_100c_s: float
     steady_heat_loss_w: float
     heatbreak_thermal_resistance_k_w: float
@@ -79,6 +79,8 @@ class HotendThermalReport:
     wall_shear_rate_s1: float = 0.0
     nozzle_type: str = "standard"
     push_force_curve: list[dict[str, float]] = field(default_factory=list)
+    target_temp_reachable: bool = True
+    heatup_status: str = "reached"  # "reached", "timeout", "unreachable"
 
     def to_dict(self) -> dict:
         return {
@@ -86,7 +88,11 @@ class HotendThermalReport:
             "filament_name": self.filament_name,
             "glass_transition_c": round(self.glass_transition_c, 1),
             "target_temp_c": round(self.target_temp_c, 1),
-            "heatup_time_215c_s": round(self.heatup_time_215c_s, 1),
+            "heatup_time_215c_s": (
+                round(self.heatup_time_215c_s, 1) if self.heatup_time_215c_s is not None else None
+            ),
+            "target_temp_reachable": self.target_temp_reachable,
+            "heatup_status": self.heatup_status,
             "bed_heatup_time_100c_s": round(self.bed_heatup_time_100c_s, 1),
             "steady_heat_loss_w": round(self.steady_heat_loss_w, 2),
             "heatbreak_thermal_resistance_k_w": round(self.heatbreak_thermal_resistance_k_w, 1),
@@ -815,7 +821,7 @@ def simulate_hotend_thermal(
 
     t_target = target_temp_c if target_temp_c is not None else fil.print_temp_c
     t_amb = max(he.ambient_temp_c, spec.frame.chamber_temp_c)
-    delta_t = max(t_target - t_amb, 1.0)
+    delta_t = max(t_target - t_amb, 0.0)
     chamber_rep = simulate_chamber_and_cpap(spec, hotend_target_temp_c=t_target)
 
     # 1. Heatbreak axial thermal resistance R_hb = L / (k * A)
@@ -856,26 +862,35 @@ def simulate_hotend_thermal(
     # 3. Transient thermal capacitance & heat-up simulation to target_temp_c
     #    (stored in heatup_time_215c_s for API/UI schema compatibility)
     c_block = (he.block_mass_g * 1e-3) * block_mat.specific_heat_j_kgk + 0.005 * nozzle_mat.specific_heat_j_kgk + 2.5
+    k_loss_total = 1.0 / (r_hb + r_hs) + _BLOCK_NOZZLE_LOSS_W_K
     t_cur = t_amb
     dt = 0.25
-    heatup_time = 0.0 if t_cur >= t_target - 0.5 else 300.0
-    reached = t_cur >= t_target - 0.5
+    target_reachable = t_target <= t_amb or he.heater_power_w > steady_loss_w
+    reached = target_reachable and t_cur >= t_target - 0.5
+    heatup_time: float | None = 0.0 if reached else None
     curve: list[dict[str, float]] = [{"time_s": 0.0, "temp_c": round(t_amb, 1)}]
 
-    for step in range(1, 1200):
+    for step in range(1, 1201):
         t_sec = step * dt
         err = t_target - t_cur
-        duty = max(0.0, min(1.0, err / 8.0)) if reached else 1.0
+        duty = max(0.0, min(1.0, steady_loss_w / he.heater_power_w + err / 8.0)) if reached else 1.0
         p_in = he.heater_power_w * duty
-        p_loss = (t_cur - t_amb) * (1.0 / (r_hb + r_hs) + _BLOCK_NOZZLE_LOSS_W_K)
+        p_loss = (t_cur - t_amb) * k_loss_total
         t_cur += ((p_in - p_loss) / c_block) * dt
-        if not reached and t_cur >= t_target - 0.5:
+        if target_reachable and not reached and t_cur >= t_target - 0.5:
             heatup_time = t_sec
             reached = True
-        if step % 8 == 0 and t_sec <= max(heatup_time + 15.0, 45.0):
+        if step % 8 == 0:
             curve.append({"time_s": round(t_sec, 1), "temp_c": round(t_cur, 1)})
-        if reached and t_sec > heatup_time + 15.0:
+        if reached and heatup_time is not None and t_sec > heatup_time + 15.0:
             break
+
+    if not target_reachable:
+        heatup_status = "unreachable"
+    elif reached:
+        heatup_status = "reached"
+    else:
+        heatup_status = "timeout"
 
     # 4. Bed heat-up time (ambient to filament bed_target = max(fil.bed_temp_c, 60.0))
     #    (stored in bed_heatup_time_100c_s for API/UI schema compatibility)
@@ -898,7 +913,10 @@ def simulate_hotend_thermal(
 
     # 5. Volumetric flow rate limits (strict SI internally, mm^3/s at boundary)
     enthalpy_j_per_m3 = fil.density_kg_m3 * (fil.specific_heat_j_kgk * delta_t + fil.latent_heat_j_kg)
-    avail_melt_power_w = max(he.heater_power_w * 0.88 - steady_loss_w, 1.0)
+    if not target_reachable:
+        avail_melt_power_w = 0.0
+    else:
+        avail_melt_power_w = max(he.heater_power_w * 0.88 - steady_loss_w, 0.0)
     flow_power_m3_s = avail_melt_power_w / max(enthalpy_j_per_m3, 1.0)
 
     nozzle_d_m = he.nozzle_diameter_mm * 1e-3
@@ -1049,6 +1067,8 @@ def simulate_hotend_thermal(
         glass_transition_c=fil.glass_transition_c,
         target_temp_c=t_target,
         heatup_time_215c_s=heatup_time,
+        target_temp_reachable=target_reachable,
+        heatup_status=heatup_status,
         bed_heatup_time_100c_s=bed_time,
         steady_heat_loss_w=steady_loss_w,
         heatbreak_thermal_resistance_k_w=r_hb,

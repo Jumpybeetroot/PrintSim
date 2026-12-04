@@ -96,9 +96,17 @@ def test_foc_heat_never_exceeds_open_loop_and_spec_path_matches_report(path: Pat
 
     assert 0.0 < rep_foc.motor_heat_w_each <= rep_ol.motor_heat_w_each
     assert rep_foc.motor_est_temp_c <= rep_ol.motor_est_temp_c
-    # The spec-only path (mount temperature, bracket E(T)) sees the report's value exactly.
-    assert xy_motor_heat_w(foc) == rep_foc.motor_heat_w_each
-    assert xy_motor_heat_w(base) == base.kinematics.xy_stepper.power_dissipation_w
+    # A mount uses the highest copper loss among installed motors.
+    assert xy_motor_heat_w(foc) == max(w.heat_w for w in rep_foc.rotary_windings)
+    expected_open_heat = base.kinematics.xy_stepper.power_dissipation_w
+    if base.architecture in ("box_cartesian", "cartesian_bedslinger"):
+        expected_open_heat = max(
+            motor.power_dissipation_w
+            for kind, motor in ((base.gantry.x_drive_kind, base.kinematics.effective_x_stepper),
+                                (base.gantry.y_drive_kind, base.kinematics.effective_y_stepper))
+            if kind == "belt"
+        )
+    assert xy_motor_heat_w(base) == expected_open_heat
     # Masses do not depend on motor heat, so the pre-pass and the real build agree.
     assert (asm_foc.x_moving_mass_kg, asm_foc.y_moving_mass_kg) == (
         asm_ol.x_moving_mass_kg,

@@ -32,6 +32,8 @@ import {
 import { ModifiedChangesPopover } from "./ModifiedChangesPopover";
 import { countChangesByGuidedStep, SpecChangeItem } from "../utils/specDiff";
 import { inferAutoXBeamMaterial } from "../utils/beamMaterials";
+import { buildCostUsd, formatUsd } from "../utils/simMetrics";
+import { applyToolheadPreset } from "../utils/toolheadPresets";
 
 export interface GuidedWizardPanelProps {
   catalog: CatalogResponse | null;
@@ -305,16 +307,10 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
   const baseFlow = baselineSim?.thermal.max_volumetric_flow_mm3_s ?? 0;
   const curScore = sim?.scores.composite ?? 0;
   const baseScore = baselineSim?.scores.composite ?? 0;
-  const curCost =
-    bom?.total_cost_usd ??
-    sim?.bom_total_cost_usd ??
-    sim?.geometry.mass_summary.estimated_material_cost_usd ??
-    0;
-  const baseCost =
-    baselineBom?.total_cost_usd ??
-    baselineSim?.bom_total_cost_usd ??
-    baselineSim?.geometry.mass_summary.estimated_material_cost_usd ??
-    0;
+  const curCost = buildCostUsd(sim, bom);
+  const knownSubtotal = bom?.known_subtotal_usd ?? sim?.bom_known_subtotal_usd;
+  const baseCost = buildCostUsd(baselineSim, baselineBom);
+  const costDelta = curCost != null && baseCost != null ? formatCostDelta(curCost, baseCost) : null;
 
   return (
     <aside className="sidebar gw-sidebar">
@@ -1244,81 +1240,7 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
                   const chosen = toolheadPresets.find((tp) => tp.preset_id === nextId);
                   if (!chosen) return;
                   update((d) => {
-                    d.toolhead.preset_id = chosen.preset_id;
-                    d.toolhead.name = chosen.name;
-                    d.toolhead.total_mass_g = chosen.total_mass_g;
-                    d.toolhead.cog_offset_mm = [...chosen.cog_offset_mm];
-                    d.toolhead.nozzle_offset_mm = [...chosen.nozzle_offset_mm];
-                    d.toolhead.offset_datum_rail_mount = chosen.offset_datum_rail_mount ?? "front";
-                    const bodyMat = chosen.body_material ?? chosen.mount_material;
-                    d.toolhead.mount_material = chosen.mount_material;
-                    d.toolhead.carriage_mount_material = bodyMat;
-                    d.toolhead.body_material = bodyMat;
-                    d.toolhead.hotend_mount_material = bodyMat;
-                    if (chosen.body_construction != null) {
-                      if (d.toolhead.body_construction !== chosen.body_construction) {
-                        clearModelOverrideGroup(d, "toolhead_construction");
-                      }
-                      d.toolhead.body_construction = chosen.body_construction;
-                    }
-                    const nextProbe = chosen.z_probe_type ?? "static_eddy";
-                    if ((d.toolhead.z_probe_type ?? "static_eddy") !== nextProbe) {
-                      clearModelOverrideGroup(d, "z_probe");
-                    }
-                    d.toolhead.z_probe_type = nextProbe;
-                    if (chosen.internal_stiffness_n_per_mm != null) {
-                      d.toolhead.internal_stiffness_n_per_mm = chosen.internal_stiffness_n_per_mm;
-                    }
-                    if (d.toolhead.extruder) {
-                      d.toolhead.extruder.preset_id = "auto";
-                      d.toolhead.extruder.type = chosen.extruder_type ?? "direct_drive";
-                      if (chosen.extruder_gear_ratio != null) {
-                        d.toolhead.extruder.gear_ratio = chosen.extruder_gear_ratio;
-                      }
-                    }
-                    if (chosen.envelope_mm != null && chosen.envelope_mm.length === 3) {
-                      d.toolhead.envelope_mm = [...chosen.envelope_mm];
-                    }
-                    if (chosen.default_hotend_preset_id) {
-                      const hp = catalog.hotend_presets?.find(
-                        (h) => h.id === chosen.default_hotend_preset_id
-                      );
-                      if (hp && d.toolhead.hotend) {
-                        d.toolhead.hotend.preset_id = hp.id;
-                        d.toolhead.hotend.name = hp.name;
-                        d.toolhead.hotend.mount_style = hp.mount_style as HotendMountStyle;
-                        d.toolhead.hotend.mass_g = hp.mass_g;
-                        d.toolhead.hotend.overall_length_mm = hp.overall_length_mm;
-                        d.toolhead.hotend.heater_power_w = hp.heater_power_w;
-                        d.toolhead.hotend.block_material = hp.block_material;
-                        d.toolhead.hotend.block_mass_g = hp.block_mass_g;
-                        d.toolhead.hotend.nozzle_material = hp.nozzle_material;
-                        d.toolhead.hotend.melt_zone_length_mm = hp.melt_zone_length_mm;
-                        d.toolhead.hotend.heatbreak_material = hp.heatbreak_material;
-                        d.toolhead.hotend.heatbreak_length_mm = hp.heatbreak_length_mm;
-                        d.toolhead.hotend.heatbreak_wall_mm = hp.heatbreak_wall_mm;
-                        d.toolhead.hotend.heatbreak_id_mm = hp.heatbreak_id_mm;
-                        d.toolhead.hotend.heatsink_thermal_resistance_k_w =
-                          hp.heatsink_thermal_resistance_k_w;
-                        d.toolhead.hotend.structural_stiffness_n_per_mm =
-                          hp.structural_stiffness_n_per_mm;
-                        d.toolhead.hotend.max_temp_c = hp.max_temp_c;
-                      }
-                    }
-                    if (chosen.part_cooling_cfm != null && d.toolhead.hotend) {
-                      d.toolhead.hotend.part_cooling_cfm = chosen.part_cooling_cfm;
-                    }
-                    d.toolhead.cpap_blower_id = chosen.cpap_blower_id ?? "none";
-                    if (chosen.cpap_hose_id_mm != null) {
-                      d.toolhead.cpap_hose_id_mm = chosen.cpap_hose_id_mm;
-                    }
-                    d.toolhead.shared_heatsink_cpap_duct = Boolean(
-                      chosen.shared_heatsink_cpap_duct
-                    );
-                    if (chosen.belt_plane_z_offset_mm != null) {
-                      d.toolhead.belt_plane_z_offset_mm = chosen.belt_plane_z_offset_mm;
-                    }
-                    d.toolhead.nozzle_shield_mode = "auto";
+                    applyToolheadPreset(d, chosen, catalog);
                   }, `Toolhead → ${chosen.name}`);
                 }}
               >
@@ -1560,11 +1482,10 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
                   </span>
                 </div>
                 <div className="kpi-box">
-                  <div className="kpi-label">Est. Cost Delta</div>
-                  <div className="kpi-val">${Math.round(curCost).toLocaleString()}</div>
-                  <span className={`badge-pill ${formatCostDelta(curCost, baseCost).cls}`}>
-                    {formatCostDelta(curCost, baseCost).text}
-                  </span>
+                  <div className="kpi-label">BOM Cost</div>
+                  <div className="kpi-val">{formatUsd(curCost)}</div>
+                  {curCost == null && knownSubtotal != null && <span className="kpi-sub">Known subtotal {formatUsd(knownSubtotal, 2)}</span>}
+                  {costDelta && <span className={`badge-pill ${costDelta.cls}`}>{costDelta.text}</span>}
                 </div>
               </div>
             ) : (

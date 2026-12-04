@@ -117,6 +117,8 @@ uv run printsim topo-opt --preset corner_gusset --volume-fraction 0.45 --materia
 
 # Generate manufacturable cut-list, stock bar nesting & full hardware BOM
 uv run printsim bom examples/voron_trident_300.yaml --csv trident_bom.csv
+# A linear drive quote in gantry.linear_motor.unit_cost_usd covers one mover and stator pair.
+# Without a quote, the BOM reports the known subtotal and lists the items awaiting prices.
 
 # Machine-readable JSON output for AI agents
 uv run printsim evaluate examples/corexy_voron_style.yaml --json --no-segments

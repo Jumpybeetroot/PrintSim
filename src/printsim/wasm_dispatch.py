@@ -519,9 +519,7 @@ def dispatch_api_request(
                 seed=int(payload.get("seed", 42)),
                 progress_cb=_PROGRESS_CALLBACK,
             )
-            data = res.to_dict()
-            data["best_yaml"] = res.best_spec.to_yaml()
-            return _ok_json(data)
+            return _ok_json(res.to_dict(include_yaml=True))
 
         if verb == "POST" and clean_path == "/api/optimize/pareto":
             spec = _resolve_spec_payload(payload)

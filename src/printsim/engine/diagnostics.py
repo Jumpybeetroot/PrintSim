@@ -311,7 +311,7 @@ class PrinterDiagnosis:
     total_mass_kg: float
     moving_mass_x_g: float
     moving_mass_y_g: float
-    bom_cost_usd: float
+    bom_cost_usd: float | None
     max_volumetric_flow_mm3_s: float
     fundamental_freq_hz: float
     shaper_x: dict[str, Any]
@@ -327,6 +327,7 @@ class PrinterDiagnosis:
     # Kalico belt-stretch compensation per axis (`fea.kalico_usable_accel.usable_accel_summary`):
     # simulated, not hardware-verified.
     kalico_usable_accel: dict[str, Any] | None = None
+    bom_known_subtotal_usd: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -339,13 +340,14 @@ class PrinterDiagnosis:
         stiff = self.static_stiffness_n_per_mm
         th = self.toolhead_breakdown
         cog = th.get("cog_offset_mm") or [0.0, 0.0, 0.0]
+        cost = f"${self.bom_cost_usd:.0f}" if self.bom_cost_usd is not None else "unknown"
 
         lines: list[str] = [
             f"# Diagnosis: {self.name} ({self.architecture})",
             (
                 f"Score: **{self.overall_score:.1f}/100** | "
                 f"Mass: {self.total_mass_kg:.2f} kg (X {self.moving_mass_x_g:.0f}g / Y {self.moving_mass_y_g:.0f}g) | "
-                f"BOM: ${self.bom_cost_usd:.0f} | Flow: {self.max_volumetric_flow_mm3_s:.1f} mm³/s"
+                f"BOM: {cost} | Flow: {self.max_volumetric_flow_mm3_s:.1f} mm³/s"
             ),
             (
                 f"Fundamental: **{self.fundamental_freq_hz:.2f} Hz** | "
@@ -511,11 +513,6 @@ def extract_diagnosis_from_report(
         if report.bom_total_mass_kg is not None
         else float(asm.total_mass_kg)
     )
-    bom_cost_usd = (
-        float(report.bom_total_cost_usd)
-        if report.bom_total_cost_usd is not None
-        else float(asm.estimated_material_cost_usd)
-    )
 
     vp_summary: dict[str, Any] | None = None
     if include_gcode and report.virtual_print is not None:
@@ -535,7 +532,8 @@ def extract_diagnosis_from_report(
         total_mass_kg=round(total_mass_kg, 3),
         moving_mass_x_g=round(float(asm.x_moving_mass_kg) * 1000.0, 1),
         moving_mass_y_g=round(float(asm.y_moving_mass_kg) * 1000.0, 1),
-        bom_cost_usd=round(bom_cost_usd, 2),
+        bom_cost_usd=report.bom_total_cost_usd,
+        bom_known_subtotal_usd=report.bom_known_subtotal_usd,
         max_volumetric_flow_mm3_s=round(float(report.thermal.max_volumetric_flow_mm3_s), 1),
         fundamental_freq_hz=round(float(mf.fundamental_freq_hz), 2),
         shaper_x=_shaper_summary(mf.shaper_x, mf.shaper_graph_x),
@@ -600,7 +598,7 @@ def _usable_value(diag: PrinterDiagnosis, axis: str, key: str) -> float:
     return float(ax.get(key) or 0.0)
 
 
-def _diag_compare_values(diag: PrinterDiagnosis) -> dict[str, float]:
+def _diag_compare_values(diag: PrinterDiagnosis) -> dict[str, float | None]:
     return {
         "kalico_usable_accel_x_predicted_mm_s2": _usable_value(diag, "x", "usable_accel_predicted_mm_s2"),
         "kalico_usable_accel_x_expected_mm_s2": _usable_value(diag, "x", "usable_accel_expected_mm_s2"),
@@ -619,7 +617,7 @@ def _diag_compare_values(diag: PrinterDiagnosis) -> dict[str, float]:
         "moving_mass_y_g": float(diag.moving_mass_y_g),
         "total_mass_kg": float(diag.total_mass_kg),
         "max_volumetric_flow_mm3_s": float(diag.max_volumetric_flow_mm3_s),
-        "bom_cost_usd": float(diag.bom_cost_usd),
+        "bom_cost_usd": diag.bom_cost_usd,
     }
 
 
@@ -660,14 +658,15 @@ class PrinterComparison:
         )
         for key, label, unit, decimals in _COMPARE_METRIC_DEFS:
             row = self.metrics[key]
-            va = float(row["base"] or 0.0)
-            vb = float(row["variant"] or 0.0)
-            d = float(row["delta"] or 0.0)
+            va, vb, delta = row["base"], row["variant"], row["delta"]
             pct = row["pct_delta"]
             fmt = f".{decimals}f"
+            a_str = format(va, fmt) if va is not None else "unknown"
+            b_str = format(vb, fmt) if vb is not None else "unknown"
+            delta_str = format(delta, "+" + fmt) if delta is not None else "n/a"
             pct_str = f"{pct:+.2f}%" if pct is not None else "n/a"
             lines.append(
-                f"| {label} | {unit} | {va:{fmt}} | {vb:{fmt}} | {d:+{fmt}} | {pct_str} |"
+                f"| {label} | {unit} | {a_str} | {b_str} | {delta_str} | {pct_str} |"
             )
         var_usable = self.variant.kalico_usable_accel or {}
         ladder_bits = []
@@ -727,6 +726,9 @@ def compare_printers(
     for key, _, _, decimals in _COMPARE_METRIC_DEFS:
         va = vals_a[key]
         vb = vals_b[key]
+        if va is None or vb is None:
+            metrics[key] = {"base": va, "variant": vb, "delta": None, "pct_delta": None}
+            continue
         delta = round(vb - va, max(decimals, 4))
         if abs(va) > 1e-9:
             pct_delta: float | None = round(((vb - va) / abs(va)) * 100.0, 2)

@@ -25,6 +25,7 @@ from __future__ import annotations
 import contextvars
 import hashlib
 from collections import OrderedDict
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -52,15 +53,58 @@ def xy_motor_rms_current_a(stepper: StepperSpec, drive_type: str, peak_torque_nm
     return float(min(i_req, stepper.run_current_a))
 
 
+def installed_xy_steppers(spec: PrinterSpec) -> list[tuple[str, StepperSpec]]:
+    """Group coupled rotary drives, or identify each installed independent-axis stepper."""
+    if spec.architecture not in ("box_cartesian", "cartesian_bedslinger"):
+        return [("XY", spec.kinematics.xy_stepper)]
+    axes = (
+        ("X", spec.gantry.x_drive_kind, spec.kinematics.effective_x_stepper),
+        ("Y", spec.gantry.y_drive_kind, spec.kinematics.effective_y_stepper),
+    )
+    return [(axis, motor) for axis, kind, motor in axes if kind == "belt"]
+
+
+@dataclass
+class RotaryWinding:
+    axis: str
+    stepper: StepperSpec
+    current_a: float
+    heat_w: float
+    temp_c: float
+    voltage_efficiency_pct: float
+
+    @property
+    def overcurrent(self) -> bool:
+        return self.current_a > 1.05 * self.stepper.rated_current_a
+
+    @property
+    def thermal_risk(self) -> bool:
+        return self.temp_c > self.stepper.max_winding_temp_c - 10.0
+
+
+def estimate_rotary_winding(
+    spec: PrinterSpec, axis: str, motor: StepperSpec, torque_nm: float, max_rpm: float,
+) -> RotaryWinding:
+    current = xy_motor_rms_current_a(motor, spec.kinematics.drive_type, torque_nm)
+    heat_w = motor.copper_loss_w(current)
+    return RotaryWinding(
+        axis, motor, current, heat_w,
+        motor.estimated_winding_temp_c(spec.frame.chamber_temp_c, heat_w=heat_w),
+        100.0 * motor.dynamic_voltage_efficiency(0.7 * max_rpm),
+    )
+
+
 def xy_motor_heat_w(spec: PrinterSpec) -> float:
-    """Per-motor 25°C XY copper heat (W) from a spec alone, equal to the kinematics report's value.
+    """Largest installed XY rotary winding copper loss (W at 25°C) used for mount heating.
 
     Non-FOC drives return ``power_dissipation_w`` with no build. FOC specs run one cached mass-only
-    pre-pass (``build_assembly`` + ``analyze_kinematics``) and return its ``motor_heat_w_each``.
+    pre-pass to find the load-dependent heat of each installed winding.
     """
-    stepper = spec.kinematics.xy_stepper
+    steppers = installed_xy_steppers(spec)
+    if not steppers:
+        return 0.0
     if spec.kinematics.drive_type != "foc_servo" or _IN_PREPASS.get():
-        return float(stepper.power_dissipation_w)
+        return max(motor.power_dissipation_w for _, motor in steppers)
 
     key = hashlib.sha1(spec.model_dump_json().encode("utf-8")).hexdigest()
     cached = _HEAT_CACHE.get(key)
@@ -73,7 +117,8 @@ def xy_motor_heat_w(spec: PrinterSpec) -> float:
 
     token = _IN_PREPASS.set(True)
     try:
-        heat_w = float(analyze_kinematics(build_assembly(spec)).motor_heat_w_each)
+        windings = analyze_kinematics(build_assembly(spec)).rotary_windings
+        heat_w = max(winding.heat_w for winding in windings)
     finally:
         _IN_PREPASS.reset(token)
 

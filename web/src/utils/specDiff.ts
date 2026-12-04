@@ -214,6 +214,21 @@ function valuesEqual(a: unknown, b: unknown): boolean {
   if (Array.isArray(a) && Array.isArray(b)) {
     return a.length === b.length && a.every((v, i) => valuesEqual(v, b[i]));
   }
+  if (
+    typeof a === "object" &&
+    a !== null &&
+    !Array.isArray(a) &&
+    typeof b === "object" &&
+    b !== null &&
+    !Array.isArray(b)
+  ) {
+    const recA = a as Record<string, unknown>;
+    const recB = b as Record<string, unknown>;
+    const keysA = Object.keys(recA).filter((k) => recA[k] !== undefined);
+    const keysB = Object.keys(recB).filter((k) => recB[k] !== undefined);
+    if (keysA.length !== keysB.length) return false;
+    return keysA.every((k) => Object.prototype.hasOwnProperty.call(recB, k) && valuesEqual(recA[k], recB[k]));
+  }
   return false;
 }
 

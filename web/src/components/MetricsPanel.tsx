@@ -29,6 +29,7 @@ import {
 import {
   achievableAccelMmS2,
   buildCostUsd,
+  formatUsd,
   inertialFlexUm,
   shaperResonanceHz,
 } from "../utils/simMetrics";
@@ -264,8 +265,8 @@ function buildImpactMetrics(
   const defs: Array<{
     key: string;
     label: string;
-    oldVal: number;
-    newVal: number;
+    oldVal: number | null;
+    newVal: number | null;
     higherIsBetter: boolean;
     eps: number;
     fmt: (v: number) => string;
@@ -353,7 +354,8 @@ function buildImpactMetrics(
     },
   ];
 
-  return defs.map((def) => {
+  return defs.flatMap((def) => {
+    if (def.oldVal == null || def.newVal == null) return [];
     const res = evalDelta(def.oldVal, def.newVal, def.higherIsBetter, def.eps);
     return {
       key: def.key,
@@ -445,12 +447,12 @@ function buildPlainEnglishSummary(metrics: ImpactMetricRow[]): string {
   }
 
   const cost = byKey.cost;
-  if (cost.status === "better") {
+  if (cost?.status === "better") {
     gains.push({
       weight: Math.abs(cost.pct) + 5,
       text: `saved $${Math.round(Math.abs(cost.delta)).toLocaleString()} in build cost`,
     });
-  } else if (cost.status === "worse") {
+  } else if (cost?.status === "worse") {
     tradeoffs.push({
       weight: Math.abs(cost.pct) + 7,
       text: `adding +$${Math.round(cost.delta).toLocaleString()} to build cost`,
@@ -494,7 +496,7 @@ function buildPlainEnglishSummary(metrics: ImpactMetricRow[]): string {
     return `${cap(joinAnd(topGains))}, while ${joinAnd(topTrades)}.`;
   }
   if (topGains.length > 0) {
-    return `${cap(joinAnd(topGains))} with no measurable downsides.`;
+    return `${cap(joinAnd(topGains))}${cost ? " with no measurable downsides" : ". Cost impact is unknown"}.`;
   }
   // Only tradeoffs
   const normalizedTrades = topTrades.map((t) =>
@@ -2737,9 +2739,7 @@ export const MetricsPanel: React.FC<Props> = ({
       ...CATEGORY_ORDER.filter((k) => k in costs),
       ...Object.keys(costs).filter((k) => !CATEGORY_ORDER.includes(k)),
     ];
-    return keys
-      .map((cat) => ({ cat, cost: costs[cat] || 0 }))
-      .filter((row) => row.cost > 0);
+    return keys.map((cat) => ({ cat, cost: costs[cat] }));
   }, [bom]);
 
   const filteredBomItems = useMemo(() => {
@@ -2969,21 +2969,10 @@ export const MetricsPanel: React.FC<Props> = ({
     .join(" ");
   const tgY = 62 - ((th.glass_transition_c - 20) / (maxC - 20)) * 54;
 
-  const totalCategoryCost = Math.max(
-    bom?.total_cost_usd ?? 0,
-    categoryBreakdown.reduce((acc, r) => acc + r.cost, 0),
-    1
-  );
-
-  // Tier 1 & Tier 2 derived summary helpers
-  const curCost =
-    bom?.total_cost_usd ??
-    sim.bom_total_cost_usd ??
-    sim.geometry.mass_summary.estimated_material_cost_usd;
-  const cmpCost =
-    compareBom?.total_cost_usd ??
-    compareSim?.bom_total_cost_usd ??
-    compareSim?.geometry.mass_summary.estimated_material_cost_usd;
+  const curCost = buildCostUsd(sim, bom);
+  const cmpCost = buildCostUsd(compareSim, compareBom);
+  const knownSubtotal = bom?.known_subtotal_usd ?? sim.bom_known_subtotal_usd;
+  const unpricedItems = bom?.unpriced_items ?? sim.bom_unpriced_items ?? [];
 
   const limAxis: "X" | "Y" =
     mod.limiting_modal_summary?.limiting_axis ??
@@ -3024,6 +3013,14 @@ export const MetricsPanel: React.FC<Props> = ({
   const motorSpeedExceeded = Boolean(
     ml && ml.configured_max_velocity_mm_s > ml.motor_max_velocity_mm_s + 0.5
   );
+  const travelDrive = kin.motor_velocity_limit_axis ? `${kin.motor_velocity_limit_axis}-axis drive` : "XY drive";
+  const windingMotor = kin.motor_winding_axis ? `${kin.motor_winding_axis} motor` : "Motor";
+  const windingCurrent = kin.motor_rms_current_a ?? kin.motor_run_current_a;
+  const travelLimit = kin.motor_velocity_limit_source === "linear_motor_rating"
+    ? "the installed linear mover's rated speed"
+    : kin.motor_velocity_limit_source === "linear_motor_thrust"
+      ? "insufficient linear mover thrust to sustain motion"
+      : "stepper back-EMF and bus voltage";
   const totalDefects =
     vp.underextrusion_segments +
     vp.ringing_segments +
@@ -3262,14 +3259,14 @@ export const MetricsPanel: React.FC<Props> = ({
           onClick={() => setRightTab("bom")}
           title={
             bom
-              ? `BOM & Cut-List ($${Math.round(bom.total_cost_usd).toLocaleString()})`
+              ? `BOM & Cut-List (${formatUsd(bom.total_cost_usd)})`
               : "BOM & Cut-List"
           }
         >
           BOM
           {bom && (
             <span className="tab-btn-sub">
-              ${Math.round(bom.total_cost_usd)}
+              {formatUsd(bom.total_cost_usd)}
             </span>
           )}
         </button>
@@ -3419,7 +3416,7 @@ export const MetricsPanel: React.FC<Props> = ({
                   </div>
                   {(() => {
                     const costDelta =
-                      cmpCost != null ? Math.round(curCost - cmpCost) : null;
+                      cmpCost != null && curCost != null ? Math.round(curCost - cmpCost) : null;
                     const massDeltaG = Math.round(
                       (sim.geometry.mass_summary.total_mass_kg -
                         compareSim.geometry.mass_summary.total_mass_kg) *
@@ -3441,7 +3438,7 @@ export const MetricsPanel: React.FC<Props> = ({
                         {costDelta != null && costDelta !== 0 && (
                           <span
                             className={`badge-pill ${costDelta < 0 ? "ok" : "warn"}`}
-                            title={`Estimated build cost: $${Math.round(cmpCost!).toLocaleString()} → $${Math.round(curCost).toLocaleString()}`}
+                            title={`Estimated build cost: ${formatUsd(cmpCost)} → ${formatUsd(curCost)}`}
                           >
                             Cost {costDelta > 0 ? `+$${costDelta}` : `-$${Math.abs(costDelta)}`}
                           </span>
@@ -3768,7 +3765,7 @@ export const MetricsPanel: React.FC<Props> = ({
                   className={`kpi-box${kpiDeltaClass("flow")}`}
                   title={
                     ml
-                      ? `Motor Travel Max Speed (${Math.round(ml.motor_max_velocity_mm_s)} mm/s): stepper back-EMF + ωₑ·L·i bus-voltage ceiling before torque collapse.\nPrint Flow Speed (${th.max_linear_speed_02x04_mm_s.toFixed(0)} mm/s @ 0.2×0.4 mm, ${th.max_volumetric_flow_mm3_s.toFixed(1)} mm³/s): hotend melt-zone volumetric flow limit (${th.filament_id.toUpperCase()}).${motorSpeedExceeded ? `\n⚠ Configured max_velocity (${Math.round(ml.configured_max_velocity_mm_s)} mm/s) exceeds motor/voltage ceiling!` : ""}`
+                      ? `Motor Travel Max Speed (${Math.round(ml.motor_max_velocity_mm_s)} mm/s): ${travelDrive} limited by ${travelLimit}.\nPrint Flow Speed (${th.max_linear_speed_02x04_mm_s.toFixed(0)} mm/s @ 0.2×0.4 mm, ${th.max_volumetric_flow_mm3_s.toFixed(1)} mm³/s): hotend melt-zone volumetric flow limit (${th.filament_id.toUpperCase()}).${motorSpeedExceeded ? `\n⚠ Configured max_velocity (${Math.round(ml.configured_max_velocity_mm_s)} mm/s) exceeds the ${travelDrive} ceiling.` : ""}`
                       : `Hotend melt-zone flow: ${th.max_volumetric_flow_mm3_s.toFixed(1)} mm³/s (${th.max_linear_speed_02x04_mm_s.toFixed(0)} mm/s @ 0.2×0.4 mm, ${th.filament_id.toUpperCase()})`
                   }
                 >
@@ -3862,8 +3859,8 @@ export const MetricsPanel: React.FC<Props> = ({
                   className={`kpi-box${kpiDeltaClass("mass", "cost")}`}
                   title={
                     compareSim
-                      ? `Total mass: ${compareSim.geometry.mass_summary.total_mass_kg.toFixed(2)} kg → ${sim.geometry.mass_summary.total_mass_kg.toFixed(2)} kg\nBuild cost: $${Math.round(cmpCost ?? curCost).toLocaleString()} → $${Math.round(curCost).toLocaleString()}`
-                      : `Total mass: ${sim.geometry.mass_summary.total_mass_kg.toFixed(2)} kg · Build cost: $${Math.round(curCost).toLocaleString()}`
+                      ? `Total mass: ${compareSim.geometry.mass_summary.total_mass_kg.toFixed(2)} kg → ${sim.geometry.mass_summary.total_mass_kg.toFixed(2)} kg\nBuild cost: ${formatUsd(cmpCost)} → ${formatUsd(curCost)}`
+                      : `Total mass: ${sim.geometry.mass_summary.total_mass_kg.toFixed(2)} kg · Build cost: ${formatUsd(curCost)}`
                   }
                 >
                   <div className="kpi-head-row">
@@ -3882,8 +3879,8 @@ export const MetricsPanel: React.FC<Props> = ({
                     {sim.geometry.mass_summary.total_mass_kg.toFixed(2)} kg
                   </span>
                   <span className="kpi-sub kpi-cost-row">
-                    <span>${Math.round(curCost).toLocaleString()}</span>
-                    {cmpCost != null && (
+                    <span>{curCost == null ? "Cost unknown" : formatUsd(curCost)}</span>
+                    {cmpCost != null && curCost != null && (
                       <InlineDeltaBadge
                         oldVal={cmpCost}
                         newVal={curCost}
@@ -5368,14 +5365,15 @@ export const MetricsPanel: React.FC<Props> = ({
                         )}
                         {kin.motor_overcurrent_risk && (
                           <div className="warning-pill bad">
-                            ⚠ Motor run current exceeds rated Amps — overheating &amp; demagnetization risk
+                            ⚠ {windingMotor} {kin.motor_rms_current_a != null ? "RMS" : "run"} current{windingCurrent != null && ` (${windingCurrent} A)`} exceeds
+                            {kin.motor_rated_current_a != null ? ` its ${kin.motor_rated_current_a} A rating` : " its rating"}. Overheating risk.
                           </div>
                         )}
                         {kin.motor_thermal_risk && !kin.motor_overcurrent_risk && (
                           <div className="warning-pill bad">
-                            ⚠ Motor winding temp (~{Math.round(kin.motor_est_temp_c ?? 0)}°C) approaches Class{" "}
-                            {sim.spec.kinematics.xy_stepper.insulation_class ?? "B"} (
-                            {Math.round(kin.motor_max_winding_temp_c ?? 130)}°C) limit — reduce Amps or use a Class H motor
+                            ⚠ {windingMotor} winding temperature (~{Math.round(kin.motor_est_temp_c ?? 0)}°C) approaches the
+                            {kin.motor_insulation_class && ` Class ${kin.motor_insulation_class}`} insulation limit
+                            {kin.motor_max_winding_temp_c != null && ` (${Math.round(kin.motor_max_winding_temp_c)}°C)`}. Reduce current or improve cooling.
                           </div>
                         )}
                         {kin.belt_overtension_risk && (
@@ -5388,7 +5386,7 @@ export const MetricsPanel: React.FC<Props> = ({
                         )}
                         {kin.shaft_bending_risk && (
                           <div className="warning-pill warn">
-                            ⚠ High tension (&gt;45 N) without double-shear pulleys
+                            ⚠ Belt load risks bending a motor or idler shaft. See drive diagnostics.
                           </div>
                         )}
                       </div>
@@ -5504,7 +5502,12 @@ export const MetricsPanel: React.FC<Props> = ({
               <div className="metric-kv">
                 <span>Heat-up ({th.target_temp_c}°C) / Bed</span>
                 <span className="metric-val">
-                  {th.heatup_time_215c_s.toFixed(0)}s / {th.bed_heatup_time_100c_s.toFixed(0)}s
+                  {th.heatup_time_215c_s !== null
+                    ? `${th.heatup_time_215c_s.toFixed(0)}s`
+                    : th.heatup_status === "timeout"
+                      ? ">300s"
+                      : "Unreachable"}{" "}
+                  / {th.bed_heatup_time_100c_s.toFixed(0)}s
                 </span>
               </div>
               <div className="metric-kv">
@@ -5641,7 +5644,13 @@ export const MetricsPanel: React.FC<Props> = ({
                 <rect x="0" y="0" width="260" height="66" rx="4" fill="#0d131d" />
                 <polyline fill="none" stroke="#f97316" strokeWidth="2" points={svgPoints} />
                 <text x="6" y="14" fill="#8b9bb4" fontSize="9">
-                  Hotend Heat-up ({th.target_temp_c}°C in {th.heatup_time_215c_s.toFixed(0)}s)
+                  Hotend Heat-up ({th.target_temp_c}°C{" "}
+                  {th.heatup_time_215c_s !== null
+                    ? `in ${th.heatup_time_215c_s.toFixed(0)}s`
+                    : th.heatup_status === "timeout"
+                      ? ">300s"
+                      : "unreachable"}
+                  )
                 </text>
               </svg>
 
@@ -5725,6 +5734,10 @@ export const MetricsPanel: React.FC<Props> = ({
             {!bom ? (
               <div className="section-card" style={{ color: "var(--muted)", fontSize: 12 }}>
                 {bomLoading ? "Generating Bill of Materials & cut list..." : "No BOM data available yet."}
+                {curCost == null && knownSubtotal != null && (
+                  <div>Build cost unknown. Known subtotal {formatUsd(knownSubtotal, 2)}.</div>
+                )}
+                {unpricedItems.length > 0 && <div>Missing prices: {unpricedItems.join(", ")}</div>}
               </div>
             ) : (
               <>
@@ -5732,9 +5745,15 @@ export const MetricsPanel: React.FC<Props> = ({
                   <div className="kpi-box">
                     <span className="kpi-label">Total BOM Cost</span>
                     <span className="kpi-value" style={{ color: "var(--green)" }}>
-                      ${bom.total_cost_usd.toFixed(2)}
+                      {formatUsd(bom.total_cost_usd, 2)}
                     </span>
                     <span className="kpi-sub">{bom.items.length} line items</span>
+                    {bom.total_cost_usd == null && knownSubtotal != null && (
+                      <span className="kpi-sub">Known subtotal {formatUsd(knownSubtotal, 2)}</span>
+                    )}
+                    {unpricedItems.length > 0 && (
+                      <span className="kpi-sub">Missing prices: {unpricedItems.join(", ")}</span>
+                    )}
                   </div>
                   <div className="kpi-box">
                     <span className="kpi-label">Total Mass</span>
@@ -5769,20 +5788,20 @@ export const MetricsPanel: React.FC<Props> = ({
                 <div className="section-card">
                   <div className="section-title">Category Cost Breakdown</div>
                   {categoryBreakdown.map(({ cat, cost }) => {
-                    const pct = (cost / totalCategoryCost) * 100;
+                    const pct = cost != null && bom.total_cost_usd != null && bom.total_cost_usd > 0 ? (cost / bom.total_cost_usd) * 100 : null;
                     const barColor = CATEGORY_COLORS[cat] || "var(--accent)";
                     return (
                       <div className="bar-row" key={cat}>
                         <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12 }}>
                           <span style={{ color: "var(--muted)", textTransform: "capitalize" }}>{cat}</span>
                           <span style={{ fontVariantNumeric: "tabular-nums" }}>
-                            <strong>${cost.toFixed(2)}</strong>{" "}
-                            <span style={{ color: "var(--muted)", fontSize: 11 }}>({pct.toFixed(0)}%)</span>
+                            <strong>{formatUsd(cost, 2)}</strong>{" "}
+                            {pct != null && <span style={{ color: "var(--muted)", fontSize: 11 }}>({pct.toFixed(0)}%)</span>}
                           </span>
                         </div>
-                        <div className="bar-track">
+                        {pct != null && <div className="bar-track">
                           <div className="bar-fill" style={{ width: `${Math.min(100, pct)}%`, background: barColor }} />
-                        </div>
+                        </div>}
                       </div>
                     );
                   })}
@@ -5935,7 +5954,7 @@ export const MetricsPanel: React.FC<Props> = ({
                             <td className="num">
                               {it.quantity} {it.unit}
                             </td>
-                            <td className="num">${it.total_cost_usd.toFixed(2)}</td>
+                            <td className="num">{formatUsd(it.total_cost_usd, 2)}</td>
                           </tr>
                         ))}
                       </tbody>

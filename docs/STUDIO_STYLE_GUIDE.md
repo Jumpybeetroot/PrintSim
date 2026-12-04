@@ -25,6 +25,7 @@ script cannot check, so it relies on you.
 5. **Readable by default.** Nothing below 11px. Nothing truncated that the user needs to read.
    Names, not identifiers. Real unit glyphs.
 6. **Usable without a mouse.** Every control has a name, a visible focus ring and a 24px target.
+7. **Label incomplete prices.** Show the known subtotal and the missing hardware when a BOM is incomplete. Use “Unknown” for its total. Show a cost delta only when both builds have complete prices.
 
 ---
 

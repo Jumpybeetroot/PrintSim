@@ -30,10 +30,13 @@ export function inertialFlexUm(sim: SimulationResponse): number {
   return Math.max(sim.static_fea.accel_deflection_x_um, sim.static_fea.accel_deflection_y_um);
 }
 
-export function buildCostUsd(sim: SimulationResponse, bom: PrinterBOMResponse | null): number {
-  return (
-    bom?.total_cost_usd ??
-    sim.bom_total_cost_usd ??
-    sim.geometry.mass_summary.estimated_material_cost_usd
-  );
+export function buildCostUsd(sim?: SimulationResponse | null, bom?: PrinterBOMResponse | null): number | null {
+  if (bom?.total_cost_usd !== undefined) return bom.total_cost_usd;
+  return sim?.bom_total_cost_usd ?? null;
+}
+
+export function formatUsd(cost: number | null | undefined, digits = 0): string {
+  return cost == null ? "Unknown" : `$${cost.toLocaleString(undefined, {
+    minimumFractionDigits: digits, maximumFractionDigits: digits,
+  })}`;
 }

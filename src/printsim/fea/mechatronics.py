@@ -474,11 +474,12 @@ def _stepper_em_params(
     m_ref_1: float,
     m_carriage_per_motor: float,
     drive_cfg: DriveControlConfig,
+    axis: str = "X",
 ) -> tuple[float, float, bool]:
     """Compute `(k_em_per_motor_n_m, b_em_per_motor_ns_m, midband_instability_risk)`."""
     spec = assembly.spec
-    stepper = spec.kinematics.xy_stepper
-    belt = spec.gantry.belt
+    stepper = spec.kinematics.effective_y_stepper if axis == "Y" else spec.kinematics.xy_stepper
+    belt = spec.gantry.effective_y_belt if axis == "Y" else spec.gantry.belt
     r_p = belt.pitch_radius_m
 
     # Nominal mid-band operating speed (~35% peak speed, matches kinematics/solvers.py)
@@ -717,8 +718,9 @@ def build_coupled_state_space(
         k_branches = np.array(branches, dtype=float)
         reflected_per_axis = 1.0 * m_ref_1
         k_em_x, b_em_x, risk_x = _stepper_em_params(assembly, m_ref_1, m_cx, cfg)
-        k_em_y, b_em_y, risk_y = _stepper_em_params(assembly, m_ref_1, m_cy, cfg)
-        midband_risk = risk_x or risk_y
+        y_rotor_mass = spec.kinematics.effective_y_stepper.rotor_inertia_kg_m2 / spec.gantry.effective_y_belt.pitch_radius_m**2
+        k_em_y, b_em_y, risk_y = _stepper_em_params(assembly, y_rotor_mass, m_cy, cfg, axis="Y")
+        midband_risk = (risk_x and spec.gantry.x_drive_kind == "belt") or (risk_y and spec.gantry.y_drive_kind == "belt")
         k_em_arr = np.array([k_em_x, k_em_y], dtype=float)
         b_em_arr = np.array([b_em_x, b_em_y], dtype=float)
     else:
@@ -1299,13 +1301,18 @@ def analyze_midband_resonance_sweep(
     speed_min_mm_s: float = 20.0,
     speed_max_mm_s: float | None = None,
     n_points: int = 36,
+    axis: str | None = None,
 ) -> MidbandSweepResult:
     """Sweep print speed to locate Acarnley (2002) open-loop stepper mid-band instability bands."""
     cfg = drive_cfg or DriveControlConfig()
     spec = assembly.spec
-    stepper = spec.kinematics.xy_stepper
-    belt = spec.gantry.belt
-    r_p = belt.pitch_radius_m
+    from printsim.kinematics.motor_heat import installed_xy_steppers
+
+    rotary_drives = [
+        (motor, spec.gantry.effective_y_belt.pitch_radius_m if name == "Y" else spec.gantry.belt.pitch_radius_m)
+        for name, motor in installed_xy_steppers(spec)
+        if axis is None or name == "XY" or name == axis.upper()
+    ]
 
     v_lo = max(float(speed_min_mm_s), 5.0)
     v_hi = (
@@ -1331,8 +1338,12 @@ def analyze_midband_resonance_sweep(
             chops.append(0.0)
         else:
             motor_lin_v = (float(v_mm_s) * 1e-3) * arch_speed_mult
-            rpm = (motor_lin_v / (2.0 * math.pi * r_p)) * 60.0
-            _, z_raw, c_sat = stepper_em_damping_at_rpm(stepper, rpm=rpm)
+            samples = [
+                stepper_em_damping_at_rpm(motor, rpm=motor_lin_v * 60.0 / (2.0 * math.pi * radius))
+                for motor, radius in rotary_drives
+            ]
+            # No stepper excitation on a linear axis. Keep unit gain in the legacy VFA array.
+            _, z_raw, c_sat = min(samples, key=lambda row: row[1], default=(0.0, 0.055, 0.0))
             zetas.append(z_raw)
             chops.append(c_sat)
 
@@ -1487,7 +1498,7 @@ def compute_vfa_speed_sweep(
     speeds = np.linspace(v_lo, v_hi, n_pts, dtype=float)
 
     midband = analyze_midband_resonance_sweep(
-        assembly, drive_cfg=cfg, speed_min_mm_s=v_lo, speed_max_mm_s=v_hi, n_points=n_pts
+        assembly, drive_cfg=cfg, speed_min_mm_s=v_lo, speed_max_mm_s=v_hi, n_points=n_pts, axis=ax_upper
     )
 
     steps_per_rev = max(int(round(4.0 * float(stepper.pole_pairs))), 40)

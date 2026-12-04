@@ -109,6 +109,8 @@ class SimulationReport:
     print_settings_recommendations: dict[str, Any] | None = None
     # 3D FEA substructures for toolhead boards, Carto/Beacon probes, umbilical harness, and CPAP hose.
     toolhead_accessories_fea: dict[str, Any] | None = None
+    bom_known_subtotal_usd: float | None = None
+    bom_unpriced_items: list[str] = field(default_factory=list)
 
     def to_dict(self, include_toolpath_segments: bool = True) -> dict:
         vp = self.virtual_print.to_dict(max_segments=1500 if include_toolpath_segments else 0)
@@ -116,6 +118,10 @@ class SimulationReport:
             "printer_name": self.spec.name,
             "architecture": self.spec.architecture,
             "scores": self.scores.to_dict(),
+            "bom_total_cost_usd": self.bom_total_cost_usd,
+            "bom_known_subtotal_usd": self.bom_known_subtotal_usd,
+            "bom_unpriced_items": self.bom_unpriced_items,
+            "bom_total_mass_kg": self.bom_total_mass_kg,
             "diagnostics": self.diagnostics,
             "geometry": self.assembly.to_geometry_dict(),
             "collision": self.collision.to_dict(),
@@ -431,10 +437,12 @@ def _compute_motion_limits(
         "stock_achievable_max_accel_mm_s2": round(stock_achievable_a, 0),
         "accel_limiting_factor": accel_limiting_factor,
         "motor_max_velocity_mm_s": round(motor_v, 0),
+        "motor_velocity_limit_source": kinematics.motor_velocity_limit_source,
+        "motor_velocity_limit_axis": kinematics.motor_velocity_limit_axis,
         "flow_max_velocity_mm_s": round(flow_v, 0),
         "configured_max_velocity_mm_s": round(spec.kinematics.max_velocity_mm_s, 0),
         "configured_max_accel_mm_s2": round(spec.kinematics.max_accel_mm_s2, 0),
-        "speed_limiting_factor": "motor_voltage" if motor_v < flow_v else "hotend_flow",
+        "speed_limiting_factor": kinematics.motor_velocity_limit_source if motor_v < flow_v else "hotend_flow",
         "shaper_l1_accel_factor": round(eff_l1, 3),
         "kalico_stretch_applied": kalico_stretch_applied,
         "kalico_stretch_disclaimer": kalico_stretch_disclaimer,
@@ -743,99 +751,90 @@ def _compute_scores_and_diagnostics(
     diag.extend(_shaper_close_call_diagnostics(modal_fea))
     if kinematics.step_skip_risk:
         diag.append(
-            f"Stepper torque margin is low ({kinematics.torque_safety_margin:.2f}x): "
-            f"motor pull-out torque headroom limits acceleration to <= {kinematics.max_safe_accel_motor_mm_s2:.0f} mm/s^2 at target speed/voltage."
+            f"Motor drive margin is low ({kinematics.torque_safety_margin:.2f}x). "
+            f"The installed drives support {kinematics.max_safe_accel_motor_mm_s2:.0f} mm/s^2 at target speed."
         )
-    if kinematics.motor_overcurrent_risk:
-        diag.append(
-            f"Stepper overcurrent risk (run {kinematics.motor_run_current_a:.2f} A > rated "
-            f"{spec.kinematics.xy_stepper.rated_current_a:.2f} A * 1.05, ~{kinematics.motor_heat_w_each:.1f} W/motor): "
-            "main limit is continuous coil thermal dissipation and magnet demagnetization margin."
-        )
-    elif kinematics.motor_thermal_risk:
-        diag.append(
-            f"Stepper winding thermal risk (est. {kinematics.motor_est_temp_c:.0f}°C in "
-            f"{spec.frame.chamber_temp_c:.0f}°C chamber vs Class {spec.kinematics.xy_stepper.insulation_class} "
-            f"{kinematics.motor_max_winding_temp_c:.0f}°C limit, ~{kinematics.motor_heat_w_each:.1f} W/motor): "
-            "lower run current or switch to a Class H (180°C) motor such as Excit3D Max or LDO AH."
-        )
+    for winding in kinematics.rotary_windings:
+        motor = winding.stepper
+        if winding.overcurrent:
+            diag.append(
+                f"{winding.axis} stepper overcurrent risk ({winding.current_a:.2f} A RMS exceeds "
+                f"105% of the {motor.rated_current_a:.2f} A rating, {winding.heat_w:.1f} W/motor)."
+            )
+        elif winding.thermal_risk:
+            diag.append(
+                f"{winding.axis} stepper winding thermal risk ({winding.temp_c:.0f}°C in "
+                f"{spec.frame.chamber_temp_c:.0f}°C chamber, Class {motor.insulation_class} "
+                f"{motor.max_winding_temp_c:.0f}°C limit, {winding.heat_w:.1f} W/motor)."
+            )
     if kinematics.belt_slip_risk:
         diag.append(
             f"Belt slack-side slip risk at {spec.kinematics.max_accel_mm_s2:.0f} mm/s^2: "
-            f"main limit is belt pretension ({spec.gantry.belt.pretension_n:.1f} N) relative to peak dynamic drive tension."
+            f"main limit is belt pretension ({kinematics.belt_slip_pretension_n:.1f} N) relative to peak dynamic drive tension."
         )
     if kinematics.belt_overtension_risk:
         diag.append(
             f"Belt overtension risk (peak {kinematics.belt_peak_tension_n:.1f} N > rated "
             f"{kinematics.belt_max_working_tension_n:.1f} N): peak dynamic load exceeds the "
-            f"{spec.gantry.belt.type} ({spec.gantry.belt.core}) working tension limit."
+            f"{kinematics.belt_label} working tension limit."
         )
-    if kinematics.steel_core_fatigue_risk or (
-        spec.gantry.belt.type.startswith("gt2_")
-        and spec.gantry.belt.core == "steel"
-        and spec.gantry.belt.pulley_teeth <= 24
-    ):
-        diag.append(
-            f"Steel-core belt fatigue fracture risk ({kinematics.belt_label}): steel cords experience severe "
-            f"reverse-bend fatigue on {spec.gantry.belt.pulley_teeth}T pulleys / "
-            f"{kinematics.belt_back_idler_mm:.1f} mm back-idlers "
-            f"(min {kinematics.belt_min_pulley_teeth}T, back-idler >= {kinematics.belt_min_back_idler_mm:.0f} mm)."
-        )
-    elif kinematics.belt_bend_fatigue_risk:
-        diag.append(
-            f"Belt minimum bend-radius risk ({kinematics.belt_label}): "
-            f"{spec.gantry.belt.pulley_teeth}T pulley / {kinematics.belt_back_idler_mm:.1f} mm back-idler "
-            f"is below datasheet limit ({kinematics.belt_min_pulley_teeth}T, "
-            f"back-idler >= {kinematics.belt_min_back_idler_mm:.0f} mm)."
-        )
-    if kinematics.belt_creep_risk:
-        if spec.gantry.belt.core == "aramid":
+    for installed in kinematics.installed_belts:
+        belt = installed.belt
+        if installed.steel_fatigue:
             diag.append(
-                f"Aramid belt cord viscoelastic relaxation risk ({spec.gantry.belt.pretension_n:.0f} N sustained preload): "
-                "aramid/Kevlar cords exhibit tension relaxation and reverse-bend kink fatigue under high preload."
+                f"Steel-core belt fatigue fracture risk ({installed.axis} {belt.label}): "
+                f"steel cords bend repeatedly around the {belt.pulley_teeth}T pulley."
             )
-        else:
+        elif installed.bend_fatigue:
             diag.append(
-                f"TPU belt matrix thermal softening & relaxation risk ({kinematics.belt_label} at "
-                f"{spec.frame.chamber_temp_c:.0f} C chamber, {kinematics.belt_thermal_retention_pct:.0f}% "
-                "tooth stiffness retention): 92 ShA polyurethane softens above 55 C causing tooth/clamp cold-flow."
+                f"Belt minimum bend-radius risk ({installed.axis} {belt.label}): "
+                f"{belt.pulley_teeth}T pulley / {belt.effective_back_idler_diameter_mm:.1f} mm back-idler "
+                f"against a {belt.min_pulley_teeth}T / {belt.min_back_idler_diameter_mm:.0f} mm minimum."
             )
-    if kinematics.belt_validation_tier in ("theoretical", "experimental"):
-        tier_label = (
-            "Theoretical / unproven on 3D printers"
-            if kinematics.belt_validation_tier == "theoretical"
-            else "Experimental custom-hardware belt"
-        )
-        lead_issue = (
-            f" Key real-world caveat: {kinematics.belt_practical_issues[0]}"
-            if kinematics.belt_practical_issues
-            else ""
-        )
-        diag.append(
-            f"{tier_label} ({kinematics.belt_label}): {kinematics.belt_theoretical_summary}{lead_issue}"
-        )
+        if installed.creep:
+            if belt.core == "aramid":
+                diag.append(
+                    f"Aramid belt cord viscoelastic relaxation risk ({installed.axis}, {belt.pretension_n:.0f} N "
+                    "sustained preload): aramid/Kevlar cords exhibit tension relaxation under high preload."
+                )
+            else:
+                retention = 100.0 * belt.tooth_modulus_retention(spec.frame.chamber_temp_c)
+                diag.append(
+                    f"TPU belt matrix thermal softening & relaxation risk ({installed.axis} {belt.label} at "
+                    f"{spec.frame.chamber_temp_c:.0f} C, {retention:.0f}% tooth stiffness retention)."
+                )
+        if belt.validation_tier in ("theoretical", "experimental"):
+            tier_label = (
+                "Theoretical / unproven on 3D printers" if belt.validation_tier == "theoretical"
+                else "Experimental custom-hardware belt"
+            )
+            lead_issue = f" Key real-world caveat: {belt.practical_issues[0]}" if belt.practical_issues else ""
+            diag.append(f"{tier_label} ({installed.axis} {belt.label}): {belt.theoretical_summary}{lead_issue}")
     if kinematics.bracket_creep_risk:
+        peak_preload = max(b.belt.pretension_n for b in kinematics.installed_belts)
         creep_limit_n = float(resolve_gantry_bracket(spec)["creep_tension_limit_n"])
         diag.append(
-            f"Gantry bracket creep risk ({spec.gantry.belt.pretension_n:.0f} N belt pretension > "
+            f"Gantry bracket creep risk ({peak_preload:.0f} N belt pretension > "
             f"{creep_limit_n:.0f} N sustained limit for '{spec.gantry.bracket_material}'): "
             "main limit is sustained viscoelastic creep strength of the bracket material."
         )
-    if (
-        spec.gantry.belt.pretension_n > 50.0
-        and car_mat_id == "abs_printed"
-        and not (kinematics.bracket_creep_risk and spec.gantry.bracket_material == "abs_printed")
-    ):
+    carriage_preload = max(
+        (b.belt.pretension_n for b in kinematics.installed_belts if b.axis in ("X", "XY")), default=0.0
+    )
+    if (carriage_preload > 50.0 and car_mat_id == "abs_printed"
+            and not (kinematics.bracket_creep_risk and spec.gantry.bracket_material == "abs_printed")):
         diag.append(
-            f"High-tension printed mount creep warning ({spec.gantry.belt.pretension_n:.0f} N with "
+            f"High-tension printed mount creep warning ({carriage_preload:.0f} N with "
             f"'{car_mat_id}' toolhead carriage): sustained belt preload exceeds long-term "
             "viscoelastic creep margin of unfilled polymer."
         )
     if kinematics.shaft_bending_risk:
-        diag.append(
-            f"Stepper shaft bending risk at {spec.gantry.belt.pretension_n:.0f} N belt pretension (> 45 N): "
-            "main limit is cantilevered single-shear motor shaft bending without double-shear pulley support."
+        detail = (
+            f"idler shaft deflection {kinematics.idler_shaft_deflection_um:.1f} µm exceeds 12 µm"
+            if kinematics.idler_shaft_deflection_um > 12.0 else "installed belt pretension exceeds the single-shear shaft limit"
         )
+        support = " Consider double-shear support." if not spec.gantry.double_shear_pulleys else ""
+        diag.append(f"Pulley shaft bending risk: {detail}.{support}")
     if not kinematics.delta_workspace_valid:
         diag.append(
             f"Delta arm workspace geometry limit: arm length ({spec.kinematics.delta_arm_length_mm:.0f} mm) "
@@ -849,7 +848,7 @@ def _compute_scores_and_diagnostics(
                 f"corner {workspace_frf.min_freq_hz:.1f} Hz, max X-Y cross-coupling {workspace_frf.max_cross_coupling_pct:.1f}%): "
                 "main limit is asymmetric free belt-span stiffness across the XY workspace."
             )
-        if workspace_frf.midband_instability_risk:
+        if workspace_frf.midband_instability_risk and kinematics.rotary_windings:
             diag.append(
                 "Open-loop stepper mid-band resonance risk (negative electrical L/R damping at speed): "
                 "main limit is winding inductance-to-voltage time constant limiting high-speed phase margin."
@@ -866,23 +865,50 @@ def _compute_scores_and_diagnostics(
     shaper_a = float(modal_fea.recommended_max_accel_mm_s2)
     motor_a = float(kinematics.motor_max_accel_mm_s2)
     if limits["accel_limiting_factor"] == "motor" and motor_a < shaper_a * 0.95:
-        diag.append(
-            f"Acceleration is motor-torque limited ({motor_a:.0f} mm/s^2 vs shaper {shaper_a:.0f} mm/s^2): "
-            "main levers are 48 V bus voltage, AWD / FOC Servo drive, higher run current, "
-            "20T pulleys for torque (vs 24T for top speed), and lighter moving gantry/toolhead mass."
+        limiting_drive = (
+            spec.gantry.x_drive_kind if kinematics.motor_max_accel_x_mm_s2 <= kinematics.motor_max_accel_y_mm_s2
+            else spec.gantry.y_drive_kind
         )
+        if spec.architecture in ("box_cartesian", "cartesian_bedslinger") and limiting_drive == "linear_motor":
+            diag.append(
+                f"Linear motor thrust limits acceleration to {motor_a:.0f} mm/s^2 "
+                f"(shaper {shaper_a:.0f} mm/s^2). Reduce moving mass or increase mover thrust."
+            )
+        else:
+            diag.append(
+                f"Acceleration is motor-torque limited ({motor_a:.0f} mm/s^2 vs shaper {shaper_a:.0f} mm/s^2): "
+                "main levers are 48 V bus voltage, AWD / FOC Servo drive, higher run current, "
+                "20T pulleys for torque (vs 24T for top speed), and lighter moving gantry/toolhead mass."
+            )
     if spec.kinematics.max_velocity_mm_s > kinematics.motor_max_velocity_mm_s * 1.05:
+        if kinematics.motor_velocity_limit_source == "linear_motor_thrust":
+            ceiling = f"{kinematics.motor_velocity_limit_axis} linear drive cannot sustain motion against rail drag"
+        elif kinematics.motor_velocity_limit_source == "linear_motor_rating":
+            ceiling = f"{kinematics.motor_velocity_limit_axis} linear drive speed limit"
+        else:
+            motor = (spec.kinematics.effective_y_stepper if kinematics.motor_velocity_limit_axis == "Y"
+                     else spec.kinematics.effective_x_stepper)
+            ceiling = f"motor back-EMF + w_e*L*i voltage ceiling at {motor.supply_voltage_v:.0f} V"
         diag.append(
             f"WARN: Configured max velocity ({spec.kinematics.max_velocity_mm_s:.0f} mm/s) exceeds "
-            f"motor back-EMF + w_e*L*i voltage ceiling ({kinematics.motor_max_velocity_mm_s:.0f} mm/s at "
-            f"{spec.kinematics.xy_stepper.supply_voltage_v:.0f} V)."
+            f"{ceiling} ({kinematics.motor_max_velocity_mm_s:.0f} mm/s)."
         )
 
     # 3. Thermal score (volumetric flow, heatup speed, heat creep safety)
     flow_score = min(55.0, (thermal.max_volumetric_flow_mm3_s / 35.0) * 55.0)
-    heatup_score = max(0.0, min(25.0, 25.0 * (1.0 - max(0.0, thermal.heatup_time_215c_s - 25.0) / 140.0)))
+    if thermal.heatup_time_215c_s is None:
+        heatup_score = 0.0
+    else:
+        heatup_score = max(
+            0.0, min(25.0, 25.0 * (1.0 - max(0.0, thermal.heatup_time_215c_s - 25.0) / 140.0))
+        )
     creep_score = 0.0 if thermal.heat_creep_risk else 20.0
     thermal_score = max(0.0, min(100.0, flow_score + heatup_score + creep_score))
+    if not thermal.target_temp_reachable:
+        diag.append(
+            f"WARN: Hotend cannot reach target temperature ({thermal.target_temp_c:.0f} C): "
+            f"steady heat loss ({thermal.steady_heat_loss_w:.1f} W) exceeds heater power."
+        )
     if thermal.heat_creep_risk:
         diag.append(
             f"Heat creep risk (cold-side throat {thermal.cold_side_temp_c:.1f} C > 52 C): "
@@ -951,7 +977,7 @@ def _compute_scores_and_diagnostics(
             )
             gasket_tip = (
                 " Adding 2mm PTFE stepper gaskets cuts motor-mount temperature by ~14 C."
-                if spec.gantry.stepper_thermal_gasket == "none"
+                if spec.gantry.stepper_thermal_gasket == "none" and kinematics.rotary_windings
                 else ""
             )
             diag.append(
@@ -1054,12 +1080,12 @@ def _compute_scores_and_diagnostics(
             0.0,
             min(25.0, 25.0 * (1.0 - max(0.0, bom_total_cost_usd - 550.0) / 2000.0)),
         )
+        efficiency = pkg_score + mass_score + cost_score
     else:
-        cost_score = max(
-            0.0,
-            min(25.0, 25.0 * (1.0 - max(0.0, assembly.estimated_material_cost_usd - 220.0) / 800.0)),
-        )
-    efficiency = max(0.0, min(100.0, pkg_score + mass_score + cost_score))
+        # Packaging and mass account for 75 of the 100 possible points.
+        efficiency = (pkg_score + mass_score) * 100.0 / 75.0
+        diag.append("BOM pricing is incomplete. The efficiency score uses packaging and mass only.")
+    efficiency = max(0.0, min(100.0, efficiency))
 
     # Hard collision penalty
     collision_pen = 30.0 if collision.has_collision else 0.0
@@ -1604,7 +1630,7 @@ def evaluate_printer(
         spec, modal_fea, kinematics, thermal, kalico_usable_accel=kalico_usable_accel
     )
     bom = generate_bom(assembly)
-    bom_total_cost_usd = float(bom.total_cost_usd)
+    bom_total_cost_usd = bom.total_cost_usd
     bom_total_mass_kg = float(bom.total_mass_kg)
 
     is_default_benchmark = gcode_text is None
@@ -1728,6 +1754,8 @@ def evaluate_printer(
         motion_limits=motion_limits,
         bom_total_cost_usd=bom_total_cost_usd,
         bom_total_mass_kg=bom_total_mass_kg,
+        bom_known_subtotal_usd=bom.known_subtotal_usd,
+        bom_unpriced_items=bom.unpriced_items,
         effective_model_params=effective_model_params,
         model_confidence=model_confidence,
         pressure_advance=pressure_advance,

@@ -291,6 +291,26 @@ def test_plan_moves_corner_junction_is_square_corner_velocity() -> None:
     assert np.max(np.abs(integ - samp.pos_m)) < 2e-5
 
 
+def test_cutoff_during_motion_omits_ringing_from_both_belt_models(monkeypatch) -> None:
+    from functools import partial
+    from printsim.gcode import trajectory
+
+    cap = 0.012345  # between ticks of the default 50 µs sample grid
+    monkeypatch.setattr(trajectory, "gcode_trajectory", partial(trajectory.gcode_trajectory, max_duration_s=cap))
+    spec = PrinterSpec.from_yaml(EXAMPLES / "corexy_voron_style.yaml")
+    result = run_belt_scenario(
+        spec, "gcode", gcode_text="G92 X150 Y150\nG1 X160 F6000",
+        fast_preview=True, include_series=False, include_frames=False, shaper="ZV", shaper_freq_hz=50.0,
+    )
+    assert result["trajectory"]["duration_ms"] == pytest.approx(cap * 1e3, abs=0.005)
+    assert result["trajectory"]["move_end_ms"] is None
+    for model in ("full", "lumped"):
+        assert result[model]["nozzle_error_peak_during_move_um"] > 0.0
+        assert result[model]["ringing_peak_after_move_um"] is None
+        assert result[model]["ringing_rms_after_move_um"] is None
+    assert result["comparison"]["ringing_rms_delta_um"] is None
+
+
 # ---------------------------------------------------------------------------
 # API and agent tool
 # ---------------------------------------------------------------------------

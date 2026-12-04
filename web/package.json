@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "check:style": "node scripts/check-style.mjs",
-    "build": "npm run check:style && tsc && vite build",
+    "test": "node --test scripts/spec-edits.test.mjs",
+    "build": "npm run check:style && npm test && tsc && vite build",
     "preview": "vite preview"
   },
   "dependencies": {

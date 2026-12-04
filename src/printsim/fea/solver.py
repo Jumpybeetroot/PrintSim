@@ -991,7 +991,7 @@ def solve_static_fea(
         p0 = assembly.nodes[i0].position_m
         p1 = assembly.nodes[i1].position_m
         u_elem = np.concatenate([u_comb[6 * i0 : 6 * i0 + 6], u_comb[6 * i1 : 6 * i1 + 6]])
-        res = element_internal_forces(member, p0, p1, u_elem)
+        res = element_internal_forces(member, p0, p1, u_elem, include_gravity=True)
         yield_mpa = member.material.yield_strength_pa * 1e-6
         util = res["von_mises_mpa"] / max(yield_mpa, 1e-6)
         ms = MemberStressResult(

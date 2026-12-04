@@ -149,7 +149,6 @@ def _summarize_printer(
         toolhead_rel_pos=toolhead_rel_pos,
         filament_id=filament_id,
     )
-    bom = generate_bom(report.assembly)
     real_diags = [
         d
         for d in report.diagnostics
@@ -162,8 +161,10 @@ def _summarize_printer(
         "nozzle_deflection_um": round(float(report.static_fea.combined_max_deflection_um), 2),
         "toolhead_stiffness_x_n_per_mm": round(float(report.static_fea.toolhead_stiffness_x_n_per_mm), 2),
         "toolhead_stiffness_y_n_per_mm": round(float(report.static_fea.toolhead_stiffness_y_n_per_mm), 2),
-        "total_mass_kg": round(float(bom.total_mass_kg), 3),
-        "estimated_cost_usd": round(float(bom.total_cost_usd), 2),
+        "total_mass_kg": round(report.bom_total_mass_kg, 3),
+        "estimated_cost_usd": report.bom_total_cost_usd,
+        "known_subtotal_usd": report.bom_known_subtotal_usd,
+        "unpriced_items": report.bom_unpriced_items,
         "diagnostics_count": len(real_diags),
         # Kalico belt-stretch compensation, per axis (simulated, not hardware-verified)
         "kalico_usable_accel": usable_accel_summary(report.kalico_usable_accel),
@@ -1186,6 +1187,7 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         base_dict = base_spec.model_dump(mode="json")
 
         evaluated: list[tuple[dict[str, Any], PrinterSpec]] = []
+        unpriced_candidates: list[dict[str, Any]] = []
         for cand in candidates_in:
             cname = str(cand["name"])
             overrides = cand.get("overrides") or {}
@@ -1194,6 +1196,7 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             csum = _summarize_printer(
                 cand_spec, filament_id=filament_id, toolhead_rel_pos=rel_pos
             )
+            cost, base_cost = csum["estimated_cost_usd"], baseline_summary["estimated_cost_usd"]
             entry = {
                 "name": cname,
                 "overrides": overrides,
@@ -1210,10 +1213,11 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 "delta_deflection_um": round(
                     csum["nozzle_deflection_um"] - baseline_summary["nozzle_deflection_um"], 2
                 ),
-                "delta_cost_usd": round(
-                    csum["estimated_cost_usd"] - baseline_summary["estimated_cost_usd"], 2
-                ),
+                "delta_cost_usd": round(cost - base_cost, 2) if cost is not None and base_cost is not None else None,
             }
+            if rank_by == "budget" and cost is None:
+                unpriced_candidates.append(entry)
+                continue
             evaluated.append((entry, cand_spec))
 
         def _sort_key(item: tuple[dict[str, Any], PrinterSpec]) -> tuple[float, ...]:
@@ -1232,22 +1236,23 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 )
             if rank_by == "budget":
                 return (c["estimated_cost_usd"], -c["composite_score"])
-            return (-c["composite_score"], c["nozzle_deflection_um"], c["estimated_cost_usd"])
+            cost = c["estimated_cost_usd"]
+            return (-c["composite_score"], c["nozzle_deflection_um"], cost if cost is not None else float("inf"))
 
         evaluated.sort(key=_sort_key)
         ranked_candidates: list[dict[str, Any]] = []
         for idx, (entry, _) in enumerate(evaluated, start=1):
             ranked_candidates.append({"rank": idx, **entry})
 
-        best_entry, best_spec = evaluated[0]
         return {
             "rank_by": rank_by,
             "filament_id": filament_id,
             "toolhead_rel_pos": [rel_pos[0], rel_pos[1], rel_pos[2]],
             "baseline": baseline_summary,
             "ranked_candidates": ranked_candidates,
-            "best_candidate_name": best_entry["name"],
-            "best_yaml": best_spec.to_yaml(),
+            "unpriced_candidates": unpriced_candidates,
+            "best_candidate_name": ranked_candidates[0]["name"] if ranked_candidates else None,
+            "best_yaml": evaluated[0][1].to_yaml() if evaluated else None,
         }
 
     if name == "optimize_printer_yaml":
@@ -1257,9 +1262,7 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             iterations=int(args.get("iterations", 20)),
             objective=args.get("objective", "balanced"),
         )
-        out = res.to_dict()
-        out["best_yaml"] = res.best_spec.to_yaml()
-        return out
+        return res.to_dict(include_yaml=True)
 
     if name == "run_solid_part_fea":
         force = tuple(args["force_n"]) if "force_n" in args and args["force_n"] else None

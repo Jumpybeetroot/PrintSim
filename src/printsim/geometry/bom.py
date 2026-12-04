@@ -29,7 +29,9 @@ from printsim.schema import (
     STEPPER_CATALOG,
     TOP_BRACE_CATALOG,
     Z_DRIVE_MECHANISM_CATALOG,
+    BeltSpec,
     PrinterSpec,
+    StepperSpec,
     get_material,
     get_profile,
 )
@@ -65,8 +67,8 @@ class BOMLineItem:
     specification: str
     quantity: int | float
     unit: str
-    unit_cost_usd: float
-    total_cost_usd: float
+    unit_cost_usd: float | None
+    total_cost_usd: float | None
     total_mass_g: float
 
 
@@ -93,8 +95,10 @@ class PrinterBOM:
     cut_list: list[CutListItem]
     stock_nesting: list[StockNestingSummary]
     items: list[BOMLineItem]
-    category_costs_usd: dict[str, float]
-    total_cost_usd: float
+    category_costs_usd: dict[str, float | None]
+    total_cost_usd: float | None
+    known_subtotal_usd: float
+    unpriced_items: list[str]
     total_mass_kg: float
     total_fasteners: int
     total_belt_length_m: float
@@ -106,16 +110,18 @@ class PrinterBOM:
             "printer_name": self.printer_name,
             "architecture": self.architecture,
             "summary": {
-                "total_cost_usd": round(float(self.total_cost_usd), 2),
+                "total_cost_usd": self.total_cost_usd,
+                "known_subtotal_usd": self.known_subtotal_usd,
+                "unpriced_items": list(self.unpriced_items),
                 "total_mass_kg": round(float(self.total_mass_kg), 3),
                 "total_fasteners": int(self.total_fasteners),
                 "total_belt_length_m": round(float(self.total_belt_length_m), 2),
                 "total_extrusion_length_m": round(float(self.total_extrusion_length_m), 3),
             },
-            "category_costs_usd": {
-                k: round(float(v), 2) for k, v in self.category_costs_usd.items()
-            },
-            "total_cost_usd": round(float(self.total_cost_usd), 2),
+            "category_costs_usd": dict(self.category_costs_usd),
+            "total_cost_usd": self.total_cost_usd,
+            "known_subtotal_usd": self.known_subtotal_usd,
+            "unpriced_items": list(self.unpriced_items),
             "total_mass_kg": round(float(self.total_mass_kg), 3),
             "total_fasteners": int(self.total_fasteners),
             "total_belt_length_m": round(float(self.total_belt_length_m), 2),
@@ -166,8 +172,8 @@ class PrinterBOM:
                         else round(float(item.quantity), 2)
                     ),
                     "unit": item.unit,
-                    "unit_cost_usd": round(float(item.unit_cost_usd), 2),
-                    "total_cost_usd": round(float(item.total_cost_usd), 2),
+                    "unit_cost_usd": item.unit_cost_usd,
+                    "total_cost_usd": item.total_cost_usd,
                     "total_mass_g": round(float(item.total_mass_g), 1),
                 }
                 for item in self.items
@@ -225,15 +231,24 @@ class PrinterBOM:
                     "",
                     qty_str,
                     item.unit,
-                    f"{item.unit_cost_usd:.2f}",
-                    f"{item.total_cost_usd:.2f}",
+                    "" if item.unit_cost_usd is None else f"{item.unit_cost_usd:.2f}",
+                    "" if item.total_cost_usd is None else f"{item.total_cost_usd:.2f}",
                     f"{item.total_mass_g:.1f}",
                 ]
             )
+        if self.unpriced_items:
+            writer.writerow([
+                "SUMMARY", "KNOWN-SUBTOTAL", "", "Subtotal of priced items",
+                "Missing prices for " + ", ".join(self.unpriced_items),
+                "", "", "", "", f"{self.known_subtotal_usd:.2f}", "",
+            ])
         return buf.getvalue()
 
     def to_markdown(self) -> str:
         """Render a GitHub-flavored Markdown Bill of Materials and Cut List report."""
+        def money(cost: float | None) -> str:
+            return "Unknown" if cost is None else f"${cost:,.2f}"
+
         lines: list[str] = [
             f"# Bill of Materials & Cut List — {self.printer_name}",
             "",
@@ -242,7 +257,11 @@ class PrinterBOM:
             "| Metric | Value |",
             "| :--- | ---: |",
             f"| Architecture | `{self.architecture}` |",
-            f"| Estimated Total Cost | ${self.total_cost_usd:,.2f} |",
+            f"| Estimated Total Cost | {money(self.total_cost_usd)} |",
+            *([
+                f"| Subtotal of Priced Items | {money(self.known_subtotal_usd)} |",
+                f"| Items Missing Prices | {', '.join(self.unpriced_items)} |",
+            ] if self.unpriced_items else []),
             f"| Estimated Total Mass | {self.total_mass_kg:.3f} kg |",
             f"| Total Cut-List Stock Length | {self.total_extrusion_length_m:.3f} m |",
             f"| Total Drive Belt Length | {self.total_belt_length_m:.2f} m |",
@@ -254,8 +273,8 @@ class PrinterBOM:
             "| :--- | ---: | ---: |",
         ]
         for cat, cost in self.category_costs_usd.items():
-            share = (cost / self.total_cost_usd * 100.0) if self.total_cost_usd > 0 else 0.0
-            lines.append(f"| `{cat}` | ${cost:,.2f} | {share:.1f}% |")
+            share = f"{cost / self.total_cost_usd:.1%}" if self.total_cost_usd and cost is not None else "—"
+            lines.append(f"| `{cat}` | {money(cost)} | {share} |")
 
         lines.extend(
             [
@@ -309,8 +328,8 @@ class PrinterBOM:
             )
             lines.append(
                 f"| `{item.sku}` | `{item.category}` | {item.name} | {item.specification} "
-                f"| {qty_str} | {item.unit} | ${item.unit_cost_usd:.2f} "
-                f"| ${item.total_cost_usd:.2f} | {item.total_mass_g:.1f} |"
+                f"| {qty_str} | {item.unit} | {money(item.unit_cost_usd)} "
+                f"| {money(item.total_cost_usd)} | {item.total_mass_g:.1f} |"
             )
 
         lines.append("")
@@ -824,10 +843,10 @@ def _add_bom_item(
     specification: str,
     quantity: int | float,
     unit: str,
-    unit_cost_usd: float,
+    unit_cost_usd: float | None,
     unit_mass_g: float,
 ) -> None:
-    total_cost = round(float(quantity) * float(unit_cost_usd), 2)
+    total_cost = None if unit_cost_usd is None else round(quantity * unit_cost_usd, 2)
     total_mass = round(float(quantity) * float(unit_mass_g), 1)
     items.append(
         BOMLineItem(
@@ -837,11 +856,50 @@ def _add_bom_item(
             specification=specification,
             quantity=quantity,
             unit=unit,
-            unit_cost_usd=round(float(unit_cost_usd), 2),
+            unit_cost_usd=None if unit_cost_usd is None else round(unit_cost_usd, 2),
             total_cost_usd=total_cost,
             total_mass_g=total_mass,
         )
     )
+
+
+@dataclass(frozen=True)
+class _BeltDrive:
+    axis: str
+    stepper: StepperSpec
+    belt: BeltSpec
+    motors: int
+    idlers: int
+    length_mm: float
+
+
+def _installed_xy_drives(spec: PrinterSpec) -> tuple[list[_BeltDrive], dict[str, int]]:
+    """Group coupled rotary drives and keep independently configurable axes separate."""
+    gantry, kin, frame = spec.gantry, spec.kinematics, spec.frame
+    awd = gantry.drive_mode == "awd"
+    if spec.architecture == "corexy":
+        length = 2 * (2 * (frame.width_mm + frame.depth_mm) + (500 if awd else 400))
+        return [_BeltDrive("XY", kin.xy_stepper, gantry.belt, 4 if awd else 2, 12 if awd else 8, length)], {}
+    if spec.architecture == "delta":
+        length = 3 * (2 * frame.height_mm + 120)
+        return [_BeltDrive("XY", kin.xy_stepper, gantry.belt, 3, 3, length)], {}
+
+    box = spec.architecture == "box_cartesian"
+    dual_ended = box and awd
+    belt_drives = []
+    linear_pairs = {}
+    for axis, kind, stepper, belt, span, loops in (
+        ("X", gantry.x_drive_kind, kin.effective_x_stepper, gantry.effective_x_belt, frame.width_mm, 1),
+        ("Y", gantry.y_drive_kind, kin.effective_y_stepper, gantry.effective_y_belt, frame.depth_mm, 2 if box else 1),
+    ):
+        if kind == "linear_motor":
+            linear_pairs[axis] = loops
+        else:
+            belt_drives.append(_BeltDrive(
+                axis, stepper, belt, loops * (2 if dual_ended else 1), 0 if dual_ended else loops,
+                loops * (2 * span + (120 if box else 150)),
+            ))
+    return belt_drives, linear_pairs
 
 
 def generate_bom(
@@ -889,6 +947,9 @@ def generate_bom(
     h = spec.frame.height_mm
     bx, by, bz = spec.kinematics.build_volume_mm
     arch = spec.architecture
+    belt_drives, linear_pairs = _installed_xy_drives(spec)
+    rotary_motor_qty = sum(drive.motors for drive in belt_drives)
+    idler_qty = sum(drive.idlers for drive in belt_drives)
 
     # ------------------------------------------------------------------
     # 1. FRAME (structural extrusions, tubes, braces, & cavity filling)
@@ -1017,7 +1078,7 @@ def generate_bom(
         items,
         sku=f"GNT-BKT-{bkt_sku_id}",
         category="gantry",
-        name=f"XY Gantry Bracket & Motor Mount Kit ({bkt_info['short_name']})",
+        name=f"XY Gantry Bracket Kit ({bkt_info['short_name']})",
         specification=(
             f"{bkt_info['name']}, E={bkt_info['youngs_modulus_gpa']:.1f} GPa, "
             f"HDT {bkt_info['hdt_c']:.0f} C, creep limit {bkt_info['creep_tension_limit_n']:.0f} N"
@@ -1091,8 +1152,10 @@ def generate_bom(
             unit_cost_usd=20.00,
             unit_mass_g=16.0,
         )
-    if spec.gantry.effective_idler_axial_preload == "disc_spring_m5":
-        disc_qty = 16 if (arch == "corexy" and spec.gantry.drive_mode == "awd") else 10
+    disc_qty = sum(drive.idlers for drive in belt_drives if drive.belt.idler_shaft_diameter_mm == 5.0)
+    if arch == "corexy" and disc_qty:
+        disc_qty += rotary_motor_qty  # Coupled gantry preload kit includes motor-end supports.
+    if disc_qty and spec.gantry.effective_idler_axial_preload == "disc_spring_m5":
         _add_bom_item(
             items,
             sku="GNT-DISC-SPRING-M5",
@@ -1104,13 +1167,13 @@ def generate_bom(
             unit_cost_usd=0.35,
             unit_mass_g=0.25,
         )
-    if bool(getattr(spec.gantry, "smart_idler_encoder", False)):
+    if idler_qty and spec.gantry.smart_idler_encoder:
         is_awd_foc = (
-            spec.gantry.drive_mode == "awd"
+            arch in ("corexy", "box_cartesian") and spec.gantry.drive_mode == "awd"
             and spec.kinematics.drive_type in ("foc_servo", "closed_loop_stepper")
         )
         if not is_awd_foc:
-            pod_qty = 1 if (arch == "box_cartesian" and spec.gantry.drive_mode == "awd") else 2
+            pod_qty = min(2, idler_qty)
             _add_bom_item(
                 items,
                 sku="GNT-SMART-IDLER-ENC",
@@ -1122,13 +1185,13 @@ def generate_bom(
                 unit_cost_usd=12.00,
                 unit_mass_g=12.0,
             )
-    if bool(getattr(spec.gantry, "load_cell_tensioner", False)):
+    if idler_qty and spec.gantry.load_cell_tensioner:
         _add_bom_item(
             items,
             sku="GNT-LOADCELL-TENS",
             category="gantry",
             name="Instrumented Load-Cell Belt Tensioner Kit (2x 10kg + ADS1220)",
-            specification="Strain-gauge front idler tensioners for live Newton readout, A/B balance (<=1%) & thermal drift tracking",
+            specification="Strain-gauge front idler tensioners for live tension and thermal drift tracking",
             quantity=1,
             unit="kit",
             unit_cost_usd=18.00,
@@ -1159,20 +1222,22 @@ def generate_bom(
             unit_cost_usd=8.00,
             unit_mass_g=tmd_g,
         )
-    if spec.gantry.stepper_thermal_gasket == "ptfe_2mm":
-        gasket_qty = 4 if (arch == "corexy" and spec.gantry.drive_mode == "awd") else 2
+    if rotary_motor_qty and spec.gantry.stepper_thermal_gasket == "ptfe_2mm":
+        gasket_sizes = ", ".join(f"{drive.motors} × NEMA{drive.stepper.nema_size}" for drive in belt_drives)
         _add_bom_item(
             items,
             sku="GNT-PTFE-GASKET-2MM",
             category="gantry",
-            name="2mm PTFE NEMA17 Stepper Thermal Isolation Gasket",
-            specification="Virgin PTFE spacer (k=0.25 W/m·K; drops 25W stepper mount temp ~14 C in 80 C chamber)",
-            quantity=gasket_qty,
+            name="2mm PTFE Stepper Thermal Isolation Gasket",
+            specification=f"Virgin PTFE spacers for installed XY steppers ({gasket_sizes})",
+            quantity=rotary_motor_qty,
             unit="pcs",
             unit_cost_usd=1.80,
             unit_mass_g=4.5,
         )
-    if str(spec.resolve_effective_gantry_hardware_kit()).startswith("monolith_sheet_") or bkt_id == "sheet_metal_steel":
+    if arch == "corexy" and (
+        str(spec.resolve_effective_gantry_hardware_kit()).startswith("monolith_sheet_") or bkt_id == "sheet_metal_steel"
+    ):
         _sheet_alloy = {"aluminum_5052_sheet": "5052-H32", "aluminum_6061_t6": "6061-T6",
                         "aluminum_7075_t6": "7075-T6", "sheet_metal_steel": "steel"}.get(bkt_id, bkt_id)
         _add_bom_item(
@@ -1428,93 +1493,63 @@ def generate_bom(
         if z_rail_prof_id != "none":
             _add_rail_and_carriage("TWR", "Delta Tower", z_rail_prof_id, 3, tower_rail_len, 3)
 
-    # Drive belts, pulleys, idlers (architecture-specific exact formulas)
-    belt = spec.gantry.belt
-    is_awd = arch in ("corexy", "box_cartesian") and spec.gantry.drive_mode == "awd"
-    belt_cost_m = _BELT_COST_USD_PER_M.get(
-        (belt.type, belt.core),
-        float(belt.catalog_entry.get("cost_usd_per_m", 6.0)),
-    )
-    belt_mass_g_m = _BELT_MASS_G_PER_M.get(
-        belt.type, round(belt.linear_mass_kg_m * 1000.0, 2)
-    )
-    belt_width_hw_scale = max(1.0, round(0.7 + 0.05 * belt.hardware_width_mm, 2))
+    # Each independent axis uses its installed belt profile, pulley and motor bore.
+    for drive in belt_drives:
+        belt = drive.belt
+        belt_cost_m = _BELT_COST_USD_PER_M.get(
+            (belt.type, belt.core), float(belt.catalog_entry.get("cost_usd_per_m", 6.0))
+        )
+        belt_mass_g_m = _BELT_MASS_G_PER_M.get(belt.type, belt.linear_mass_kg_m * 1000.0)
+        width_scale = max(1.0, round(0.7 + 0.05 * belt.hardware_width_mm, 2))
+        sku_suffix = "" if drive.axis == "XY" else f"-{drive.axis}"
+        profile = str(belt.catalog_entry["profile_family"]).upper()
+        layout = "AWD, " if arch in ("corexy", "box_cartesian") and spec.gantry.drive_mode == "awd" else ""
+        _add_bom_item(
+            items,
+            sku=f"MOT-BELT-{drive.axis}",
+            category="motion",
+            name=f"{drive.axis} Drive Belt ({belt.type.upper()}, {belt.core} core)",
+            specification=f"{layout}pitch {belt.pitch_mm:g} mm, pretension {belt.pretension_n:g} N",
+            quantity=round(drive.length_mm / 1000.0, 2),
+            unit="m",
+            unit_cost_usd=belt_cost_m,
+            unit_mass_g=belt_mass_g_m,
+        )
+        _add_bom_item(
+            items,
+            sku=f"MOT-PULLEY-DRV{sku_suffix}",
+            category="motion",
+            name=f"{drive.axis} {profile} {belt.pulley_teeth}T Drive Pulley",
+            specification=f"{drive.stepper.shaft_diameter_mm:g} mm bore, aluminum, matches {belt.type}",
+            quantity=drive.motors,
+            unit="pcs",
+            unit_cost_usd=4.50 * width_scale,
+            unit_mass_g=12.0 * width_scale,
+        )
+        if drive.idlers:
+            _add_bom_item(
+                items,
+                sku=f"MOT-IDLER{sku_suffix}",
+                category="motion",
+                name=f"{drive.axis} {profile} {belt.pulley_teeth}T Flange Idler Pulley",
+                specification=f"{belt.idler_shaft_diameter_mm:g} mm shaft, dual-bearing idler for {belt.type}",
+                quantity=drive.idlers,
+                unit="pcs",
+                unit_cost_usd=3.50 * width_scale,
+                unit_mass_g=10.0 * width_scale,
+            )
 
-    if arch == "corexy":
-        if is_awd:
-            # AWD CoreXY uses dual shorter loops routing around 4 corner motors & 12 idlers
-            drive_belt_m = round(2.0 * (2.0 * (w + d) + 500.0) / 1000.0, 2)
-            pulley_qty = 4
-            idler_qty = 12
-        else:
-            drive_belt_m = round(2.0 * (2.0 * (w + d) + 400.0) / 1000.0, 2)
-            pulley_qty = 2
-            idler_qty = 8
-    elif arch == "box_cartesian":
-        # Box Cartesian: 2 short straight Y side loops + 1 short straight X loop
-        drive_belt_m = round((2.0 * (2.0 * d + 120.0) + (2.0 * w + 120.0)) / 1000.0, 2)
-        pulley_qty = 6 if is_awd else 3
-        idler_qty = 0 if is_awd else 3
-    elif arch == "cartesian_bedslinger":
-        drive_belt_m = round((2.0 * w + 150.0 + 2.0 * d + 150.0) / 1000.0, 2)
-        pulley_qty = 2
-        idler_qty = 2
-    elif arch == "delta":
-        drive_belt_m = round(3.0 * (2.0 * h + 120.0) / 1000.0, 2)
-        pulley_qty = 3
-        idler_qty = 3
-    else:
-        drive_belt_m = round(2.0 * (w + d) / 1000.0, 2)
-        pulley_qty = 2
-        idler_qty = 4
-
-    belt_layout_prefix = "AWD dual-loop, " if is_awd else ""
-    _add_bom_item(
-        items,
-        sku="MOT-BELT-XY",
-        category="motion",
-        name=f"Drive Belt ({belt.type.upper()}, {belt.core} core)",
-        specification=f"{belt_layout_prefix}Pitch {belt.pitch_mm:.1f}mm, pretension {belt.pretension_n:.0f}N",
-        quantity=drive_belt_m,
-        unit="m",
-        unit_cost_usd=belt_cost_m,
-        unit_mass_g=belt_mass_g_m,
-    )
-    _add_bom_item(
-        items,
-        sku="MOT-PULLEY-DRV",
-        category="motion",
-        name=f"GT2 {belt.pulley_teeth}T Drive Pulley",
-        specification=f"5mm bore, aluminum, matches {belt.type}",
-        quantity=pulley_qty,
-        unit="pcs",
-        unit_cost_usd=4.50 * belt_width_hw_scale,
-        unit_mass_g=12.0 * belt_width_hw_scale,
-    )
-    _add_bom_item(
-        items,
-        sku="MOT-IDLER",
-        category="motion",
-        name=f"GT2 {belt.pulley_teeth}T Flange Idler Pulley",
-        specification=f"Dual-bearing idler for {belt.type}",
-        quantity=idler_qty,
-        unit="pcs",
-        unit_cost_usd=3.50 * belt_width_hw_scale,
-        unit_mass_g=10.0 * belt_width_hw_scale,
-    )
-
-    ds_qty = 0
-    if spec.gantry.double_shear_pulleys:
-        ds_qty = 4 if is_awd else (3 if arch == "delta" else 2)
+    ds_qty = rotary_motor_qty if spec.gantry.double_shear_pulleys else 0
+    if ds_qty:
+        support_sizes = ", ".join(
+            f"{drive.motors} × {drive.stepper.shaft_diameter_mm:g} mm" for drive in belt_drives
+        )
         _add_bom_item(
             items,
             sku="MOT-DBL-SHEAR",
             category="motion",
             name="Double-Shear Bearing & Shaft Support Kit",
-            specification=(
-                f"F695-2RS/625 flanged bearings, extended 5mm shaft support & "
-                f"CNC/rigid double-shear motor mount ({'AWD 4-corner' if is_awd else f'{ds_qty}-corner'})"
-            ),
+            specification=f"Flanged bearing and rigid motor shaft support ({support_sizes})",
             quantity=ds_qty,
             unit="sets",
             unit_cost_usd=14.00,
@@ -1778,36 +1813,47 @@ def generate_bom(
     # ------------------------------------------------------------------
     # 3. MOTORS (XY/Tower steppers + Z steppers + 1x Extruder stepper)
     # ------------------------------------------------------------------
-    xy_stepper = spec.kinematics.xy_stepper
+    for drive in belt_drives:
+        stepper = drive.stepper
+        catalog = STEPPER_CATALOG.get(stepper.preset_id or "", {})
+        unit_cost = float(catalog.get("unit_cost_usd", 12.0 + stepper.holding_torque_nm * 18.0))
+        label = "Tower" if arch == "delta" else drive.axis
+        encoder = ", closed-loop encoder" if stepper.has_encoder else ""
+        _add_bom_item(
+            items,
+            sku=f"MTR-{drive.axis}",
+            category="motors",
+            name=f"{label} Stepper Motor — {stepper.name}",
+            specification=(
+                f"NEMA{stepper.nema_size} {stepper.body_length_mm:.0f}mm, "
+                f"{stepper.holding_torque_nm:.2f} N·m, {stepper.rated_current_a:.1f}A, "
+                f"{stepper.phase_resistance_ohm:.2f}Ω, {stepper.inductance_mh:.2f}mH, "
+                f"Class {stepper.insulation_class}{encoder}, {stepper.supply_voltage_v:.0f}V"
+            ),
+            quantity=drive.motors,
+            unit="pcs",
+            unit_cost_usd=unit_cost,
+            unit_mass_g=stepper.motor_mass_g,
+        )
+    for axis, pairs in linear_pairs.items():
+        linear = spec.gantry.linear_motor
+        _add_bom_item(
+            items,
+            sku=f"MTR-LINEAR-{axis}",
+            category="motors",
+            name=f"{axis} Linear Motor — {linear.name}",
+            specification=(
+                f"{linear.mover_mass_g:g} g mover + {linear.stator_mass_g:g} g stator and end mounts, "
+                f"{linear.continuous_force_n:g} N continuous, {linear.peak_force_n:g} N peak per pair"
+            ),
+            quantity=pairs,
+            unit="pairs",
+            unit_cost_usd=linear.unit_cost_usd,
+            unit_mass_g=linear.mover_mass_g + linear.stator_mass_g,
+        )
+
     z_stepper = spec.kinematics.z_stepper
-    xy_motor_qty = 3 if arch == "delta" else (4 if is_awd else 2)
     z_motor_qty = _z_motor_count(arch, spec.bed.z_drive)
-
-    xy_cat = STEPPER_CATALOG.get(xy_stepper.preset_id or "")
-    xy_unit_cost = (
-        float(xy_cat["unit_cost_usd"])
-        if xy_cat is not None and "unit_cost_usd" in xy_cat
-        else 12.0 + xy_stepper.holding_torque_nm * 18.0
-    )
-    xy_motor_label = "Tower" if arch == "delta" else ("XY AWD" if is_awd else "XY")
-    xy_enc_tag = ", closed-loop encoder" if xy_stepper.has_encoder else ""
-    _add_bom_item(
-        items,
-        sku="MTR-XY",
-        category="motors",
-        name=f"{xy_motor_label} Stepper Motor — {xy_stepper.name}",
-        specification=(
-            f"NEMA{xy_stepper.nema_size} {xy_stepper.body_length_mm:.0f}mm, "
-            f"{xy_stepper.holding_torque_nm:.2f} N·m, {xy_stepper.rated_current_a:.1f}A, "
-            f"{xy_stepper.phase_resistance_ohm:.2f}Ω, {xy_stepper.inductance_mh:.2f}mH, "
-            f"Class {xy_stepper.insulation_class}{xy_enc_tag}, {xy_stepper.supply_voltage_v:.0f}V"
-        ),
-        quantity=xy_motor_qty,
-        unit="pcs",
-        unit_cost_usd=xy_unit_cost,
-        unit_mass_g=xy_stepper.motor_mass_g,
-    )
-
     if z_motor_qty > 0:
         z_unit_cost = 11.0 + z_stepper.holding_torque_nm * 16.0
         _add_bom_item(
@@ -1846,7 +1892,7 @@ def generate_bom(
         unit_mass_g=105.0 if is_direct else 280.0,
     )
 
-    total_motors = xy_motor_qty + z_motor_qty + 1
+    total_rotary_motors = rotary_motor_qty + z_motor_qty + 1
 
     # ------------------------------------------------------------------
     # 4. HOTEND & EXTRUDER & COOLING
@@ -2196,7 +2242,7 @@ def generate_bom(
     # M3 linear rail mounting screws at the populated fastener pitch of each rail (default 25 mm)
     m3_rail_screw_qty = int(math.ceil(rail_screw_slots - 1e-9)) if total_bolted_rail_mm > 0 else 0
     m3_motor_toolhead_qty = (
-        total_motors * 4
+        total_rotary_motors * 4
         + total_carriages * 4
         + ds_qty * 4  # double-shear motor mount bearing cap fasteners
         + 16  # toolhead, extruder, bed mounts
@@ -2391,20 +2437,24 @@ def generate_bom(
     # ------------------------------------------------------------------
     # Totals & Summaries
     # ------------------------------------------------------------------
-    category_totals_raw: dict[str, float] = defaultdict(float)
+    priced_by_category: dict[str, float] = defaultdict(float)
+    unpriced_items = []
+    unpriced_categories = set()
     for item in items:
-        category_totals_raw[item.category] += item.total_cost_usd
+        if item.total_cost_usd is None:
+            unpriced_items.append(item.sku)
+            unpriced_categories.add(item.category)
+        else:
+            priced_by_category[item.category] += item.total_cost_usd
 
     category_order = ["frame", "gantry", "motion", "motors", "hotend", "bed", "enclosure", "fasteners"]
-    category_costs_usd: dict[str, float] = {}
-    for cat in category_order:
-        if cat in category_totals_raw:
-            category_costs_usd[cat] = round(category_totals_raw[cat], 2)
-    for cat, val in category_totals_raw.items():
-        if cat not in category_costs_usd:
-            category_costs_usd[cat] = round(val, 2)
-
-    total_cost_usd = round(sum(category_costs_usd.values()), 2)
+    categories = dict.fromkeys(item.category for item in items)
+    category_costs_usd = {
+        cat: None if cat in unpriced_categories else round(priced_by_category[cat], 2)
+        for cat in dict.fromkeys([*category_order, *categories]) if cat in categories
+    }
+    known_subtotal_usd = round(sum(priced_by_category.values()), 2)
+    total_cost_usd = None if unpriced_items else known_subtotal_usd
     total_mass_kg = round(sum(item.total_mass_g for item in items) / 1000.0, 3)
     total_fasteners = int(
         sum(item.quantity for item in items if item.category == "fasteners")
@@ -2429,6 +2479,8 @@ def generate_bom(
         items=items,
         category_costs_usd=category_costs_usd,
         total_cost_usd=total_cost_usd,
+        known_subtotal_usd=known_subtotal_usd,
+        unpriced_items=unpriced_items,
         total_mass_kg=total_mass_kg,
         total_fasteners=total_fasteners,
         total_belt_length_m=total_belt_length_m,

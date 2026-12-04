@@ -133,10 +133,15 @@ def evaluate(
         f"Belt peak: {kin.belt_peak_tension_n:.1f} N (slip={'YES' if kin.belt_slip_risk else 'no'}) | "
         f"Packaging: {kin.packaging_efficiency_pct:.1f}%",
     )
+    heatup_str = (
+        f"{th.heatup_time_215c_s:.1f}s"
+        if th.heatup_time_215c_s is not None
+        else th.heatup_status.upper()
+    )
     table.add_row(
         "Hotend Thermal",
         f"Max flow: {th.max_volumetric_flow_mm3_s:.1f} mm^3/s ({th.flow_limiting_factor}) | "
-        f"Heatup(215C): {th.heatup_time_215c_s:.1f}s | "
+        f"Heatup({th.target_temp_c:.0f}C): {heatup_str} | "
         f"Cold throat: {th.cold_side_temp_c:.1f}C (creep={'RISK' if th.heat_creep_risk else 'ok'})",
     )
     pa = report.pressure_advance
@@ -531,11 +536,15 @@ def optimize(
     spec = PrinterSpec.from_yaml(spec_path)
     res = optimize_design(spec, iterations=iterations, objective=objective)  # type: ignore[arg-type]
 
-    if out:
+    if out and res.best_spec is not None:
         res.best_spec.save_yaml(out)
 
     if json_out:
         print(json.dumps(res.to_dict(), indent=2))
+        return
+
+    if res.reason:
+        console.print(res.reason)
         return
 
     console.print(
@@ -566,10 +575,11 @@ def pareto_cmd(
         print(json.dumps(res.to_dict(include_specs=False), indent=2))
         return
 
+    cost = f"${res.baseline.total_cost_usd:.0f}" if res.baseline.total_cost_usd is not None else "unknown cost"
     console.print(
         Panel.fit(
             f"[bold cyan]{spec.name}[/bold cyan] — {res.backend} ({res.evaluations} unique evals)\n"
-            f"Baseline: ${res.baseline.total_cost_usd:.0f} | {res.baseline.safe_max_accel_mm_s2:.0f} mm/s² | "
+            f"Baseline: {cost} | {res.baseline.safe_max_accel_mm_s2:.0f} mm/s² | "
             f"{res.baseline.nozzle_deflection_um:.1f} um flex | Score {res.baseline.composite_score:.1f}",
             title="PrintSim Multi-Goal Pareto Frontier",
         )
@@ -591,6 +601,8 @@ def pareto_cmd(
             ", ".join(p.changes[:3]) or "Stock",
         )
     console.print(tbl)
+    if res.unpriced_feasible_count:
+        console.print(f"Feasible evaluations excluded from cost ranking due to missing prices: {res.unpriced_feasible_count}")
 
 
 @app.command("export-stl")
@@ -818,10 +830,13 @@ def bom_cmd(
         print(json.dumps(bom.to_dict(), indent=2))
         return
 
+    cost = f"${bom.total_cost_usd:.2f}" if bom.total_cost_usd is not None else (
+        f"unknown (${bom.known_subtotal_usd:.2f} known, missing prices for {', '.join(bom.unpriced_items)})"
+    )
     console.print(
         Panel.fit(
             f"[bold cyan]{bom.printer_name}[/bold cyan] ({bom.architecture})\n"
-            f"Estimated Total Cost: [bold green]${bom.total_cost_usd:.2f}[/bold green] | "
+            f"Estimated Total Cost: [bold]{cost}[/bold] | "
             f"Total Mass: {bom.total_mass_kg:.2f} kg | "
             f"Extrusions: {bom.total_extrusion_length_m:.2f} m | "
             f"Belts: {bom.total_belt_length_m:.2f} m | "
@@ -2084,11 +2099,13 @@ def belt_sim_cmd(
         nz.add_row(
             label,
             f"{r['nozzle_error_peak_during_move_um']:.1f}",
-            f"{r['ringing_peak_after_move_um']:.1f}",
-            f"{r['ringing_rms_after_move_um']:.1f}",
+            f"{r['ringing_peak_after_move_um']:.1f}" if r["ringing_peak_after_move_um"] is not None else "—",
+            f"{r['ringing_rms_after_move_um']:.1f}" if r["ringing_rms_after_move_um"] is not None else "—",
             f"{r['min_span_tension_n']:.2f}",
         )
     console.print(nz)
+    if result["trajectory"].get("truncated"):
+        console.print("The G-code window ended during motion. Post-move ringing is unavailable.")
     loop = result["loop_length_across_bed_mm"]
     spread = max((v["spread_mm"] for v in loop.values()), default=0.0)
     console.print(f"Loop length change across the bed: {spread:.3f} mm · runtime {result['runtime_s']}")

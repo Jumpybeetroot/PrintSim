@@ -157,6 +157,7 @@ def _printer_metrics_from_diagnosis(diag: PrinterDiagnosis) -> dict[str, Any]:
         "total_mass_kg": diag.total_mass_kg,
         "max_volumetric_flow_mm3_s": diag.max_volumetric_flow_mm3_s,
         "bom_cost_usd": diag.bom_cost_usd,
+        "bom_known_subtotal_usd": diag.bom_known_subtotal_usd,
         "primary_bottleneck_x": diag.shaper_x["limiting_cause"],
         "primary_bottleneck_y": diag.shaper_y["limiting_cause"],
     }
@@ -274,12 +275,13 @@ class SweepReport:
                     )
                     continue
                 m = c.metrics
+                cost = f"${m['bom_cost_usd']:.0f}" if m["bom_cost_usd"] is not None else "unknown"
                 lines.append(
                     f"| {c.label} | {m['overall_score']:.1f} | {m['fundamental_freq_hz']:.2f} | "
                     f"{m['shaper_x_hz']:.1f} / {m['shaper_y_hz']:.1f} | {m['rec_max_accel_mm_s2']:.0f} | "
                     f"{m['static_stiffness_x_n_per_mm']:.1f} / {m['static_stiffness_y_n_per_mm']:.1f} | "
                     f"{m['moving_mass_x_g']:.0f} / {m['moving_mass_y_g']:.0f} | "
-                    f"{m['worst_deflection_um']:.1f} | ${m['bom_cost_usd']:.0f} | "
+                    f"{m['worst_deflection_um']:.1f} | {cost} | "
                     f"{'hit' if c.cached else 'miss'} |"
                 )
             if ok_cases:

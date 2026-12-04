@@ -52,22 +52,25 @@ class OptimizationCandidate:
 class OptimizationResult:
     objective: Objective
     iterations: int
-    baseline_objective: float
-    best_objective: float
-    improvement_delta: float
-    best_spec: PrinterSpec
-    best_report: SimulationReport
+    baseline_objective: float | None
+    best_objective: float | None
+    improvement_delta: float | None
+    best_spec: PrinterSpec | None
+    best_report: SimulationReport | None
     history: list[OptimizationCandidate] = field(default_factory=list)
+    reason: str | None = None
 
-    def to_dict(self) -> dict:
-        return {
+    def to_dict(self, *, include_yaml: bool = False) -> dict:
+        result = {
             "objective": self.objective,
             "iterations": self.iterations,
-            "baseline_objective": round(self.baseline_objective, 2),
-            "best_objective": round(self.best_objective, 2),
-            "improvement_delta": round(self.improvement_delta, 2),
-            "best_spec": self.best_spec.model_dump(mode="json"),
-            "best_report": self.best_report.to_dict(include_toolpath_segments=False),
+            "status": "unpriced" if self.best_spec is None else "complete",
+            "reason": self.reason,
+            "baseline_objective": round(self.baseline_objective, 2) if self.baseline_objective is not None else None,
+            "best_objective": round(self.best_objective, 2) if self.best_objective is not None else None,
+            "improvement_delta": round(self.improvement_delta, 2) if self.improvement_delta is not None else None,
+            "best_spec": self.best_spec.model_dump(mode="json") if self.best_spec else None,
+            "best_report": self.best_report.to_dict(include_toolpath_segments=False) if self.best_report else None,
             "top_candidates": [
                 {
                     "iteration": c.iteration,
@@ -79,6 +82,9 @@ class OptimizationResult:
                 for c in sorted(self.history, key=lambda x: x.objective_value, reverse=True)[:5]
             ],
         }
+        if include_yaml:
+            result["best_yaml"] = self.best_spec.to_yaml() if self.best_spec else None
+        return result
 
 
 def _score_objective(report: SimulationReport, objective: Objective) -> float:
@@ -133,6 +139,9 @@ def _mutate_spec(parent: PrinterSpec, rng: random.Random) -> tuple[PrinterSpec, 
     ]
     if child.architecture == "corexy":
         mutation_pool.extend(["drive_mode", "bed_z_drive"])
+    independent_axes = child.architecture in ("box_cartesian", "cartesian_bedslinger")
+    if independent_axes and child.gantry.x_drive_kind == child.gantry.y_drive_kind == "linear_motor":
+        mutation_pool.remove("belt")
     chosen = rng.sample(mutation_pool, n_mutations)
 
     for m in chosen:
@@ -208,12 +217,20 @@ def _mutate_spec(parent: PrinterSpec, rng: random.Random) -> tuple[PrinterSpec, 
                 else ([35.0, 48.0, 62.0] if btype == "gt2_9mm" else [45.0, 65.0, 80.0])
             )
             pret = rng.choice(pret_opts)
-            child.gantry.belt.type = btype  # type: ignore[assignment]
-            child.gantry.belt.core = core  # type: ignore[assignment]
-            child.gantry.belt.pretension_n = pret
+            belt = child.gantry.belt
+            label = "belt"
+            if independent_axes:
+                if child.gantry.x_drive_kind == "linear_motor":
+                    belt = child.gantry.effective_y_belt
+                    label = "Y belt"
+                elif child.gantry.y_drive_kind == "linear_motor" or child.gantry.y_belt is not None:
+                    label = "X belt"
+            belt.type = btype  # type: ignore[assignment]
+            belt.core = core  # type: ignore[assignment]
+            belt.pretension_n = pret
             if pret > 45.0:
                 child.gantry.double_shear_pulleys = True
-            changes.append(f"belt={btype}/{core}@{pret:.0f}N")
+            changes.append(f"{label}={btype}/{core}@{pret:.0f}N")
         elif m == "hotend_preset":
             hotend_ids = list(HOTEND_CATALOG.keys())
             cur_he = child.toolhead.hotend.preset_id
@@ -304,6 +321,14 @@ def optimize_design(
     base_report = evaluate_printer(
         base_spec, panel_mesh_n=2, include_advanced_analysis=False, part_fields=False
     )
+    if objective == "budget" and base_report.bom_total_cost_usd is None:
+        # The search preserves the installed linear motors and their unit price for every candidate.
+        return OptimizationResult(
+            objective=objective, iterations=0, baseline_objective=None, best_objective=None,
+            improvement_delta=None, best_spec=None, best_report=None,
+            reason="Budget ranking needs a price for " + ", ".join(base_report.bom_unpriced_items)
+            + ". Supply gantry.linear_motor.unit_cost_usd for one mover and stator pair.",
+        )
     base_obj = _score_objective(base_report, objective)
 
     best_spec = copy.deepcopy(base_spec)
@@ -322,12 +347,8 @@ def optimize_design(
                 "rec_accel": round(base_report.modal_fea.recommended_max_accel_mm_s2, 0),
                 "max_flow": round(base_report.thermal.max_volumetric_flow_mm3_s, 1),
                 "print_time_s": round(base_report.virtual_print.total_time_s, 1),
-                "cost_usd": round(
-                    base_report.bom_total_cost_usd
-                    if base_report.bom_total_cost_usd is not None
-                    else base_report.assembly.estimated_material_cost_usd,
-                    0,
-                ),
+                "cost_usd": round(base_report.bom_total_cost_usd, 0) if base_report.bom_total_cost_usd is not None else None,
+                "known_subtotal_usd": base_report.bom_known_subtotal_usd,
             },
         )
     ]
@@ -354,12 +375,8 @@ def optimize_design(
                     "rec_accel": round(rep.modal_fea.recommended_max_accel_mm_s2, 0),
                     "max_flow": round(rep.thermal.max_volumetric_flow_mm3_s, 1),
                     "print_time_s": round(rep.virtual_print.total_time_s, 1),
-                    "cost_usd": round(
-                        rep.bom_total_cost_usd
-                        if rep.bom_total_cost_usd is not None
-                        else rep.assembly.estimated_material_cost_usd,
-                        0,
-                    ),
+                    "cost_usd": round(rep.bom_total_cost_usd, 0) if rep.bom_total_cost_usd is not None else None,
+                    "known_subtotal_usd": rep.bom_known_subtotal_usd,
                 },
             )
         )

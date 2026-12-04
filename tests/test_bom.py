@@ -516,3 +516,137 @@ class TestSerializationAndConsistency:
         assert "## Structural Cut List" in md_text
         assert "## 1D Stock Bar Nesting" in md_text
         assert "## Complete Hardware BOM" in md_text
+
+
+class TestInstalledDrives:
+    @pytest.mark.parametrize("filename", ["corexy_voron_style.yaml", "delta_racer.yaml"])
+    def test_coupled_mechanisms_keep_primary_rotary_hardware(self, filename):
+        spec = _load_example(filename)
+        baseline = generate_bom(spec)
+        spec.gantry.x_drive_kind = spec.gantry.y_drive_kind = "linear_motor"
+        spec.gantry.y_belt = spec.gantry.belt.model_copy(update={"pulley_teeth": 48})
+        spec.kinematics.y_stepper = spec.kinematics.xy_stepper.model_copy(update={"motor_mass_g": 995})
+        actual = generate_bom(spec)
+        assert actual.items == baseline.items
+        assert actual.total_cost_usd == baseline.total_cost_usd
+
+    @pytest.mark.parametrize("mode, x_motors, y_motors, x_idlers, y_idlers", [
+        ("2wd", 1, 2, 1, 2),
+        ("awd", 2, 4, 0, 0),
+    ])
+    def test_box_prices_each_axis_and_uses_its_hardware(self, mode, x_motors, y_motors, x_idlers, y_idlers):
+        from printsim.schema import STEPPER_CATALOG
+
+        spec = _load_example("box_cartesian_renocart.yaml")
+        spec.gantry.drive_mode = mode
+        spec.gantry.y_belt.pulley_teeth = 32
+        spec.gantry.y_belt.idler_shaft_diameter_mm = 8
+        bom = generate_bom(spec)
+        rows = {item.sku: item for item in bom.items}
+        assert "MTR-XY" not in rows and "MOT-BELT-XY" not in rows
+        assert rows["MOT-DBL-SHEAR"].quantity == x_motors + y_motors
+        assert bom.total_cost_usd == bom.known_subtotal_usd
+        assert bom.unpriced_items == []
+        for axis, count, idlers, loops, span, belt, stepper, cost, density in (
+            ("X", x_motors, x_idlers, 1, spec.frame.width_mm, spec.gantry.belt, spec.kinematics.xy_stepper, 6.50, 18),
+            ("Y", y_motors, y_idlers, 2, spec.frame.depth_mm, spec.gantry.y_belt, spec.kinematics.y_stepper, 8.50, 24),
+        ):
+            assert rows[f"MTR-{axis}"].quantity == count
+            assert rows[f"MTR-{axis}"].total_mass_g == count * stepper.motor_mass_g
+            assert rows[f"MTR-{axis}"].unit_cost_usd == STEPPER_CATALOG[stepper.preset_id]["unit_cost_usd"]
+            belt_row = rows[f"MOT-BELT-{axis}"]
+            assert belt.type.upper() in belt_row.name
+            assert belt_row.quantity == pytest.approx(loops * (2 * span + 120) / 1000)
+            assert belt_row.unit_cost_usd == cost
+            assert belt_row.total_mass_g == pytest.approx(belt_row.quantity * density, abs=0.05)
+            pulley = rows[f"MOT-PULLEY-DRV-{axis}"]
+            assert pulley.quantity == count
+            assert f"{belt.pulley_teeth}T" in pulley.name
+            assert belt.type in pulley.specification
+            if idlers:
+                assert rows[f"MOT-IDLER-{axis}"].quantity == idlers
+                assert f"{belt.idler_shaft_diameter_mm:g} mm" in rows[f"MOT-IDLER-{axis}"].specification
+            else:
+                assert f"MOT-IDLER-{axis}" not in rows
+
+    @pytest.mark.parametrize("filename, mode, x_qty, y_qty, removed_rotary", [
+        ("box_cartesian_renocart.yaml", "awd", 1, 2, 6),
+        ("box_cartesian_renocart.yaml", "2wd", 1, 2, 3),
+        ("cartesian_bedslinger.yaml", "2wd", 1, 1, 2),
+    ])
+    def test_all_linear_hardware_and_fasteners(self, filename, mode, x_qty, y_qty, removed_rotary):
+        spec = _load_example(filename)
+        spec.gantry.drive_mode = mode
+        spec.gantry.double_shear_pulleys = True
+        spec.gantry.smart_idler_encoder = True
+        spec.gantry.load_cell_tensioner = True
+        spec.gantry.idler_axial_preload = "disc_spring_m5"
+        spec.gantry.stepper_thermal_gasket = "ptfe_2mm"
+        rotary_rows = {item.sku: item for item in generate_bom(spec).items}
+        spec.gantry.x_drive_kind = spec.gantry.y_drive_kind = "linear_motor"
+        linear = spec.gantry.linear_motor
+        linear.mover_mass_g, linear.stator_mass_g = 300, 1200
+        bom = generate_bom(spec)
+        rows = {item.sku: item for item in bom.items}
+        assert bom.unpriced_items == ["MTR-LINEAR-X", "MTR-LINEAR-Y"]
+        for axis, qty in (("X", x_qty), ("Y", y_qty)):
+            row = rows[f"MTR-LINEAR-{axis}"]
+            assert row.quantity == qty and row.unit == "pairs"
+            assert row.total_mass_g == qty * (300 + 1200)
+            assert "300 g mover" in row.specification and "1200 g stator" in row.specification
+            assert row.unit_cost_usd is None and row.total_cost_usd is None
+            assert not {f"MTR-{axis}", f"MOT-BELT-{axis}", f"MOT-PULLEY-DRV-{axis}", f"MOT-IDLER-{axis}"} & rows.keys()
+        assert not {"MOT-DBL-SHEAR", "GNT-PTFE-GASKET-2MM", "GNT-SMART-IDLER-ENC",
+                    "GNT-LOADCELL-TENS", "GNT-DISC-SPRING-M5"} & rows.keys()
+        assert rows["MTR-Z"] == rotary_rows["MTR-Z"] and rows["MTR-EXT"] == rotary_rows["MTR-EXT"]
+        assert rows["FST-M3-HW"].quantity == rotary_rows["FST-M3-HW"].quantity - 8 * removed_rotary
+
+    @pytest.mark.parametrize("axis, pairs, remaining_motors", [("X", 1, 4), ("Y", 2, 2)])
+    def test_box_hybrid_costs_and_exports(self, axis, pairs, remaining_motors):
+        spec = _load_example("box_cartesian_renocart.yaml")
+        setattr(spec.gantry, axis.lower() + "_drive_kind", "linear_motor")
+        other = "Y" if axis == "X" else "X"
+        sku = f"MTR-LINEAR-{axis}"
+        bom = generate_bom(spec)
+        rows = {item.sku: item for item in bom.items}
+        assert rows[sku].quantity == pairs
+        assert rows[f"MTR-{other}"].quantity == rows[f"MOT-PULLEY-DRV-{other}"].quantity == remaining_motors
+        assert bom.total_belt_length_m == rows[f"MOT-BELT-{other}"].quantity
+        assert f"MTR-{axis}" not in rows and f"MOT-BELT-{axis}" not in rows
+        assert rows["MOT-DBL-SHEAR"].quantity == remaining_motors
+        assert bom.unpriced_items == [sku] and bom.total_cost_usd is None
+        assert bom.category_costs_usd["motors"] is None
+        assert all(cost is not None for cat, cost in bom.category_costs_usd.items() if cat != "motors")
+        assert bom.known_subtotal_usd == pytest.approx(sum(i.total_cost_usd for i in bom.items if i.sku != sku))
+        exported = json.loads(json.dumps(bom.to_dict(), allow_nan=False))
+        for summary in (exported, exported["summary"]):
+            assert summary["total_cost_usd"] is None and summary["unpriced_items"] == [sku]
+            assert summary["known_subtotal_usd"] == bom.known_subtotal_usd
+        assert exported["category_costs_usd"]["motors"] is None
+        csv_rows = list(csv.DictReader(io.StringIO(bom.to_csv())))
+        actuator = next(i for i in csv_rows if i["code"] == sku)
+        assert actuator["unit_cost_usd"] == actuator["total_cost_usd"] == ""
+        subtotal = next(i for i in csv_rows if i["section"] == "SUMMARY")
+        assert float(subtotal["total_cost_usd"]) == bom.known_subtotal_usd
+        assert sku in subtotal["specification"]
+        markdown = bom.to_markdown()
+        assert "| Estimated Total Cost | Unknown |" in markdown and "| `motors` | Unknown | — |" in markdown
+        assert "| Items Missing Prices | " + sku in markdown
+
+        for price in (0, 135.50):
+            spec.gantry.linear_motor.unit_cost_usd = price
+            priced = generate_bom(spec)
+            pair_row = next(i for i in priced.items if i.sku == sku)
+            assert pair_row.unit_cost_usd == price and pair_row.total_cost_usd == pairs * price
+            assert priced.total_cost_usd == priced.known_subtotal_usd == pytest.approx(bom.known_subtotal_usd + pairs * price)
+            assert priced.unpriced_items == [] and priced.category_costs_usd["motors"] is not None
+            assert all(i["section"] != "SUMMARY" for i in csv.DictReader(io.StringIO(priced.to_csv())))
+            assert "Unknown" not in priced.to_markdown()
+
+    @pytest.mark.parametrize("cost", [-1, float("inf"), float("nan")])
+    def test_price_must_be_nonnegative_and_finite(self, cost):
+        from pydantic import ValidationError
+        from printsim.schema.printer import LinearMotorSpec
+
+        with pytest.raises(ValidationError):
+            LinearMotorSpec(unit_cost_usd=cost)

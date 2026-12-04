@@ -127,9 +127,8 @@ def _trapezoidal_segment_time(
 ) -> tuple[float, float]:
     """Compute exact trapezoidal/triangular segment duration and peak velocity.
 
-    Supports Klipper's ``minimum_cruise_ratio`` (0.0 = pure trapezoidal, 0.5 = Klipper default),
-    limiting peak velocity on short segments so at least ``minimum_cruise_ratio`` of the
-    acceleration-change distance is spent cruising.
+    A minimum cruise ratio reduces the peak on short moves when the planned junction
+    speeds allow it. A braking-only move reaches its peak at the entry junction.
     """
     if dist <= 1e-6 or accel <= 1e-6:
         return 0.0, v_cruise
@@ -139,7 +138,7 @@ def _trapezoidal_segment_time(
     eff_accel = accel * (1.0 - mcr) if mcr > 0.0 else accel
     v_tri_sq = 0.5 * (v_entry**2 + v_exit**2) + max(eff_accel, 1e-6) * dist
     v_peak = min(v_cruise, math.sqrt(max(v_tri_sq, 0.0)))
-    v_peak = max(v_peak, min(v_entry, v_exit))
+    v_peak = max(v_peak, v_entry, v_exit)
 
     d_acc = max(0.0, (v_peak**2 - v_entry**2) / (2.0 * accel))
     d_dec = max(0.0, (v_peak**2 - v_exit**2) / (2.0 * accel))
@@ -372,9 +371,13 @@ def simulate_gcode(
         total_time += dt
         layer_times[m.layer_index] = layer_times.get(m.layer_index, 0.0) + dt
 
-        # Volumetric flow (mm^3/s) & junction ringing / smoothing (skip zero-length E-only moves)
+        # Peak instantaneous volumetric flow (mm^3/s) for proportional linear extrusion
         is_xy_ext = m.is_extrusion and lengths[i] > 1e-6
-        vol_flow = (m.extrude_mm * fil_area) / max(dt, 1e-4) if is_xy_ext else 0.0
+        peak_segment_flow = (
+            (m.extrude_mm * fil_area / float(lengths[i])) * v_peak
+            if is_xy_ext
+            else 0.0
+        )
 
         amp_um = 0.0
         ringing_sev = 0.0
@@ -384,7 +387,7 @@ def simulate_gcode(
             ext_time += dt
             total_fil_mm += m.extrude_mm
             peak_speed = max(peak_speed, v_peak)
-            peak_flow = max(peak_flow, vol_flow)
+            peak_flow = max(peak_flow, peak_segment_flow)
 
             v_in_xy = (
                 v_peaks[i - 1] * dirs[i - 1, :2]
@@ -460,7 +463,7 @@ def simulate_gcode(
                 defect = "step_skip"
             elif exceeds_belt:
                 defect = "belt_slip"
-            elif vol_flow > max_flow * 1.03:
+            elif peak_segment_flow > max_flow * 1.03:
                 defect = "underextrusion"
                 underext_count += 1
             elif amp_um >= RINGING_VISIBLE_AMPLITUDE_UM:
@@ -479,7 +482,7 @@ def simulate_gcode(
                 is_extrusion=m.is_extrusion,
                 duration_s=dt,
                 peak_speed_mm_s=v_peak,
-                volumetric_flow_mm3_s=vol_flow,
+                volumetric_flow_mm3_s=m.extrude_mm * fil_area / dt if is_xy_ext and dt > 0.0 else 0.0,
                 ringing_severity=ringing_sev,
                 defect=defect,
                 ringing_amplitude_um=amp_um,

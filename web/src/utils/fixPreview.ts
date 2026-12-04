@@ -29,7 +29,7 @@ export interface FixDeltaChip {
 
 interface MetricDef {
   key: FixDeltaChip["key"];
-  value: (sim: SimulationResponse, bom: PrinterBOMResponse | null) => number;
+  value: (sim: SimulationResponse, bom: PrinterBOMResponse | null) => number | null;
   higherIsBetter: boolean;
   /** Changes smaller than this are noise and are not shown. */
   eps: number;
@@ -106,7 +106,10 @@ export function summarizeFixPreview(
   goal: WizardGoal
 ): FixPreviewSummary {
   const chipFor = (def: MetricDef, curB: PrinterBOMResponse | null, nextB: PrinterBOMResponse | null) => {
-    const delta = def.value(preview.sim, nextB) - def.value(cur, curB);
+    const next = def.value(preview.sim, nextB);
+    const baseline = def.value(cur, curB);
+    if (next == null || baseline == null) return null;
+    const delta = next - baseline;
     if (!Number.isFinite(delta) || Math.abs(delta) < def.eps) return null;
     const improved = def.higherIsBetter ? delta > 0 : delta < 0;
     const tone: FixDeltaTone = def.key === "cost" ? (improved ? "good" : "neutral") : improved ? "good" : "bad";
@@ -118,9 +121,10 @@ export function summarizeFixPreview(
     .filter((c): c is FixDeltaChip => c != null);
   // Keep the goal metric when it changed, then the next biggest movers, up to three.
   const chips = perf.slice(0, 3);
-  // Cost only compares like with like: both sides need a BOM, or both fall back to the estimate.
-  const costChip =
-    (curBom == null) === (preview.bom == null) ? chipFor(METRICS.cost, curBom, preview.bom) : null;
+  const costChip = chipFor(METRICS.cost, curBom, preview.bom);
   if (costChip) chips.push(costChip);
+  else if (goal === "budget" && (buildCostUsd(cur, curBom) == null || buildCostUsd(preview.sim, preview.bom) == null)) {
+    chips.push({ key: "cost", text: "Cost unknown", tone: "neutral" });
+  }
   return { chips, noChange: chips.length === 0 };
 }

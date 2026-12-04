@@ -420,6 +420,10 @@ def _reflected_rotor_mass_kg(assembly: AssemblyModel, axis: str = "X") -> float:
     """Reflected stepper rotor inertia J_rot / r_p^2 projected onto one Cartesian axis (kg)."""
     spec = assembly.spec
     use_y = axis.upper() == "Y" and spec.architecture in ("box_cartesian", "cartesian_bedslinger")
+    if spec.architecture in ("box_cartesian", "cartesian_bedslinger"):
+        drive_kind = spec.gantry.y_drive_kind if use_y else spec.gantry.x_drive_kind
+        if drive_kind == "linear_motor":
+            return 0.0  # The builder includes physical mover mass; there is no rotary rotor.
     belt_axis = spec.gantry.effective_y_belt if use_y else spec.gantry.effective_x_belt
     stepper_axis = spec.kinematics.effective_y_stepper if use_y else spec.kinematics.effective_x_stepper
     r_p = max(float(belt_axis.pitch_radius_m), 1e-6)
@@ -428,11 +432,7 @@ def _reflected_rotor_mass_kg(assembly: AssemblyModel, axis: str = "X") -> float:
         return (4.0 if spec.gantry.drive_mode == "awd" else 2.0) * m_rot_1
     if spec.architecture == "box_cartesian":
         if axis.upper() == "X":
-            if spec.gantry.x_drive_kind == "linear_motor":
-                return 0.0
             return (2.0 if spec.gantry.drive_mode == "awd" else 1.0) * m_rot_1
-        if spec.gantry.y_drive_kind == "linear_motor":
-            return 0.0
         return (4.0 if spec.gantry.drive_mode == "awd" else 2.0) * m_rot_1
     if spec.architecture == "delta":
         from printsim.kinematics.solvers import _delta_center_j_norm

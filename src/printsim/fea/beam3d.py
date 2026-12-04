@@ -612,27 +612,7 @@ def assemble_global_system(assembly: AssemblyModel, freeze: bool = True) -> Glob
         member_blocks.append((dofs, k_glob, m_glob, length))
 
         # Consistent Euler-Bernoulli nodal gravity load (-Z) including fixed-end moments.
-        # Local bending conventions: v'(x) = +th_z => M_z = +/- w_y L^2 / 12;
-        # w'(x) = -th_y => M_y = -/+ w_z L^2 / 12.
-        elem_weight = member.profile.area_m2 * length * member.material.density_kg_m3 * g_acc
-        w_loc = r_mat @ np.array([0.0, 0.0, -elem_weight], dtype=float)
-        f_grav_loc = np.array(
-            [
-                0.5 * w_loc[0],
-                0.5 * w_loc[1],
-                0.5 * w_loc[2],
-                0.0,
-                -(w_loc[2] * length) / 12.0,
-                +(w_loc[1] * length) / 12.0,
-                0.5 * w_loc[0],
-                0.5 * w_loc[1],
-                0.5 * w_loc[2],
-                0.0,
-                +(w_loc[2] * length) / 12.0,
-                -(w_loc[1] * length) / 12.0,
-            ],
-            dtype=float,
-        )
+        f_grav_loc = local_beam_gravity_load(member, r_mat, length, g_acc=g_acc)
         F_grav[dofs] += t_mat.T @ f_grav_loc
 
     # Assemble 24-DOF MITC4 shell panel elements
@@ -748,13 +728,62 @@ def assemble_global_system(assembly: AssemblyModel, freeze: bool = True) -> Glob
     )
 
 
+def local_beam_gravity_load(
+    member: StructuralMember,
+    r_mat: np.ndarray,
+    length: float,
+    g_acc: float = 9.80665,
+) -> np.ndarray:
+    """Consistent Euler-Bernoulli local 12-DOF nodal gravity load (-Z global)."""
+    # Local bending conventions: v'(x) = +th_z => M_z = +/- w_y L^2 / 12;
+    # w'(x) = -th_y => M_y = -/+ w_z L^2 / 12.
+    elem_weight = member.profile.area_m2 * length * member.material.density_kg_m3 * g_acc
+    w_loc = r_mat @ np.array([0.0, 0.0, -elem_weight], dtype=float)
+    return np.array(
+        [
+            0.5 * w_loc[0],
+            0.5 * w_loc[1],
+            0.5 * w_loc[2],
+            0.0,
+            -(w_loc[2] * length) / 12.0,
+            +(w_loc[1] * length) / 12.0,
+            0.5 * w_loc[0],
+            0.5 * w_loc[1],
+            0.5 * w_loc[2],
+            0.0,
+            +(w_loc[2] * length) / 12.0,
+            -(w_loc[1] * length) / 12.0,
+        ],
+        dtype=float,
+    )
+
+
+def _peak_span_moment(start: float, end: float, load_moment: float) -> float:
+    """Maximum |M| for M(t) = (1-t) start + t end + load_moment t(t-1), t=x/L."""
+    peak = max(abs(start), abs(end))
+    if load_moment:
+        station = 0.5 * (1.0 + (start - end) / load_moment)
+        if 0.0 < station < 1.0:
+            moment = (1.0 - station) * start + station * end + load_moment * station * (station - 1.0)
+            peak = max(peak, abs(moment))
+    return peak
+
+
 def element_internal_forces(
     member: StructuralMember,
     p0: np.ndarray,
     p1: np.ndarray,
     u_elem_global: np.ndarray,
+    *,
+    include_gravity: bool = False,
+    g_acc: float = 9.80665,
 ) -> dict[str, float]:
-    """Compute local internal forces and peak combined axial + bending stress (Pa)."""
+    """Compute local internal forces and peak combined axial + bending stress (Pa).
+
+    When ``include_gravity=True``, subtracts the consistent local gravity nodal
+    load vector ``f_grav_loc`` so recovered end shears and bending moments
+    satisfy exact equilibrium for load cases containing self-weight.
+    """
     r_mat, length = beam_rotation_matrix(p0, p1)
     t_mat = transformation_12x12(r_mat)
     bend_scale = 0.08 if member.is_truss else 1.0
@@ -773,14 +802,24 @@ def element_internal_forces(
     )
     u_loc = t_mat @ u_elem_global
     f_loc = k_loc @ u_loc
+    load_moment_y = load_moment_z = 0.0
+    if include_gravity:
+        gravity = local_beam_gravity_load(member, r_mat, length, g_acc=g_acc)
+        f_loc -= gravity
+        # The end translations each carry qL/2. Taking their moment over L
+        # gives the quadratic coefficient qL²/2 for a uniform transverse load.
+        load_moment_y = float(gravity[2]) * length
+        load_moment_z = -float(gravity[1]) * length
 
     # f_loc = [Fx1, Fy1, Fz1, Mx1, My1, Mz1, Fx2, Fy2, Fz2, Mx2, My2, Mz2]
     axial_n = max(abs(float(f_loc[0])), abs(float(f_loc[6])))
     shear_y_n = max(abs(float(f_loc[1])), abs(float(f_loc[7])))
     shear_z_n = max(abs(float(f_loc[2])), abs(float(f_loc[8])))
     torque_nm = max(abs(float(f_loc[3])), abs(float(f_loc[9])))
-    moment_y_nm = max(abs(float(f_loc[4])), abs(float(f_loc[10])))
-    moment_z_nm = max(abs(float(f_loc[5])), abs(float(f_loc[11])))
+    # Nodal actions use opposite signs on the two cut faces. Use the peak of
+    # each bending component for the conservative combined stress envelope.
+    moment_y_nm = _peak_span_moment(float(f_loc[4]), -float(f_loc[10]), load_moment_y)
+    moment_z_nm = _peak_span_moment(float(f_loc[5]), -float(f_loc[11]), load_moment_z)
 
     sigma_axial = axial_n / member.profile.area_m2
     sigma_bend_y = moment_y_nm * member.profile.max_c_z / member.profile.iy_m4
@@ -807,6 +846,8 @@ def element_internal_forces(
     return {
         "axial_force_n": axial_n,
         "max_bending_moment_nm": float(np.hypot(moment_y_nm, moment_z_nm)),
+        "start_bending_moment_nm": float(np.hypot(f_loc[4], f_loc[5])),
+        "end_bending_moment_nm": float(np.hypot(f_loc[10], f_loc[11])),
         "torque_nm": torque_nm,
         "von_mises_mpa": von_mises_pa * 1e-6,
         "safety_factor": float(member.material.yield_strength_pa / max(von_mises_pa, 1.0)),

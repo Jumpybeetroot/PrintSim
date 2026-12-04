@@ -41,6 +41,31 @@ def _safe_is_file(path: pathlib.Path) -> bool:
 
 
 @pytest.mark.skipif(
+    not _safe_is_file(KALICO_REPO / "klippy" / "extras" / "tmc4671_iq_logger.py"),
+    reason="Requires the local Kalico IQ logger",
+)
+def test_iq_logger_collects_signed_currents_and_queued_endpoints_at_its_default_rate():
+    from printsim.schema import PrinterSpec
+    from printsim.sil.kalico_bridge import load_kalico_bundle
+    from printsim.sil.plant import PlantParams
+    from printsim.sil.runner import _scenario_iq_logger_and_analyzer
+
+    spec = PrinterSpec.from_yaml(SPEC_PATH)
+    spec.frame.profile = "extrusion_3030"
+    scenario = _scenario_iq_logger_and_analyzer(load_kalico_bundle(KALICO_REPO), PlantParams.from_printer_spec(spec))
+    capture = scenario.metrics["logger_capture"]
+    assert capture["passed"]
+    assert capture["sample_rate_hz"] == 50.0
+    assert capture["matched_polls"] == capture["polls"] == 65
+    assert capture["motor_samples"] == 130
+    assert capture["cruise_samples"] == 0  # position reads see the queued endpoints of these two long moves
+    assert scenario.metrics["offline_analyzer_passed"]
+    assert scenario.metrics["motion_source"] == "synchronized_planned_trajectory"
+    assert 500.0 < scenario.metrics["sample_rate_hz"] <= 1000.0  # resolve planted 250 Hz cogging
+    assert scenario.metrics["awd_mean_diff_ma"] >= scenario.metrics["awd_alert_threshold_ma"]
+
+
+@pytest.mark.skipif(
     not _safe_is_file(KALICO_REPO / "src" / "tmc4671_sync.c")
     or not _safe_is_file(KALICO_REPO / "klippy" / "extras" / "tmc4671_ff_table.py")
     or shutil.which("gcc") is None,

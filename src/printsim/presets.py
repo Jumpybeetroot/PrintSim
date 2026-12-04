@@ -574,8 +574,11 @@ def annotate_toolhead_presets(
 ) -> list[dict[str, Any]]:
     """Return toolhead preset dicts annotated with 3-tier ``model_status`` and probe/board mount compatibility."""
     from printsim.schema.printer import (
+        EXTRUDER_CATALOG,
         PROBE_MOUNT_CATALOG,
         TOOLHEAD_BOARD_MOUNT_TYPE_CATALOG,
+        TOOLHEAD_EXTRUDER_MOUNT_CATALOG,
+        ToolheadSpec,
         Z_PROBE_CATALOG,
     )
 
@@ -583,6 +586,12 @@ def annotate_toolhead_presets(
     for pid, entry in toolhead_presets.items():
         status, wip_notes = TOOLHEAD_MODEL_STATUS.get(pid, ("complete", None))
         item = dict(entry)
+        mount = TOOLHEAD_EXTRUDER_MOUNT_CATALOG.get(pid, TOOLHEAD_EXTRUDER_MOUNT_CATALOG["default"])
+        extruder_id = "bowden_remote" if entry.get("extruder_type") == "bowden" else mount["default_extruder_id"]
+        extruder = EXTRUDER_CATALOG[extruder_id]
+        item.setdefault("extruder_gear_ratio", extruder["gear_ratio"])
+        item.setdefault("extruder_max_push_force_n", extruder["max_push_force_n"])
+        item.setdefault("envelope_mm", list(ToolheadSpec.model_fields["envelope_mm"].default))
         item["model_status"] = status
         item["model_status_label"] = MODEL_STATUS_LABELS[status]
         if wip_notes:

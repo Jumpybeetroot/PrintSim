@@ -130,9 +130,11 @@ def test_chamber_heater_progression_and_pir_insulation_effects() -> None:
 
     assert rep_500.chamber_steady_temp_c > rep_100.chamber_steady_temp_c > rep_none.chamber_steady_temp_c
     assert rep_none.chamber_heatup_time_60c_s is None
-    assert rep_100.chamber_heatup_time_60c_s is not None
+    # In this uninsulated enclosure the 100 W heater cannot offset wall
+    # losses at 60 °C, even with heat transferred from the 110 °C bed.
+    assert rep_100.chamber_steady_temp_c < 60.0
+    assert rep_100.chamber_heatup_time_60c_s is None
     assert rep_500.chamber_heatup_time_60c_s is not None
-    assert rep_500.chamber_heatup_time_60c_s < rep_100.chamber_heatup_time_60c_s
 
     # 20 mm PIR insulation vs 0 mm PIR (for both 100W and 500W heaters)
     rep_100_pir = simulate_chamber_and_cpap(
@@ -145,11 +147,11 @@ def test_chamber_heater_progression_and_pir_insulation_effects() -> None:
     assert rep_100_pir.enclosure_ua_w_per_k < rep_100.enclosure_ua_w_per_k * 0.5
     assert rep_100_pir.chamber_steady_temp_c > rep_100.chamber_steady_temp_c + 15.0
     assert rep_100_pir.chamber_heatup_time_60c_s is not None
-    assert rep_100_pir.chamber_heatup_time_60c_s < rep_100.chamber_heatup_time_60c_s
 
     assert rep_500_pir.chamber_steady_temp_c > rep_500.chamber_steady_temp_c
     assert rep_500_pir.chamber_steady_temp_c < 135.0  # Thermal bridges + PTC Curie cap prevent runaway
     assert rep_500_pir.chamber_heatup_time_60c_s is not None
+    assert rep_500_pir.chamber_heatup_time_60c_s < rep_100_pir.chamber_heatup_time_60c_s
     assert rep_500_pir.chamber_heatup_time_60c_s < rep_500.chamber_heatup_time_60c_s
 
     # Open frame without panels stays near room temperature and never reaches 60 C

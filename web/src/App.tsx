@@ -1249,6 +1249,7 @@ export default function App() {
   const deepVerifyReqIdRef = useRef<number>(0);
   const simRef = useRef<SimulationResponse | null>(null);
   const bomRef = useRef<PrinterBOMResponse | null>(null);
+  const baselineSpecRef = useRef<PrinterSpecData | null>(null);
   const specRef = useRef<PrinterSpecData | null>(null);
   const gcodeTextRef = useRef<string>("");
   const viewModeRef = useRef<ViewMode>("assembly");
@@ -1265,6 +1266,7 @@ export default function App() {
 
   simRef.current = sim;
   bomRef.current = bom;
+  baselineSpecRef.current = baselineSpec;
   specRef.current = spec;
   gcodeTextRef.current = gcodeText;
   viewModeRef.current = viewMode;
@@ -1496,6 +1498,8 @@ export default function App() {
 
         // Commit simulation immediately so 3D viewport & KPIs update without waiting on /api/bom
         setSim(data);
+        setBom(null);
+        if (options?.isBaselineReset || isFirstSim) setBaselineBom(null);
         setSpec(data.spec);
         setYamlText(data.yaml_text);
         setLayerLimit(Math.max(0, data.virtual_print.layer_count - 1));
@@ -1503,8 +1507,9 @@ export default function App() {
         simInFlightRef.current = false;
 
         // Fetch BOM asynchronously in the background without delaying the viewport
-        void fetchBomForSpec(data.spec, stockLengthRef.current).then((bomData) => {
-          if (reqId !== simReqIdRef.current) return;
+        const requestedStockLength = stockLengthRef.current;
+        void fetchBomForSpec(data.spec, requestedStockLength).then((bomData) => {
+          if (reqId !== simReqIdRef.current || requestedStockLength !== stockLengthRef.current) return;
           setBom(bomData);
           if (options?.isBaselineReset || isFirstSim) {
             setBaselineBom(bomData);
@@ -1653,16 +1658,18 @@ export default function App() {
       setStockLengthMm(lenMm);
       stockLengthRef.current = lenMm;
       if (!simRef.current) return;
+      const currentSpec = simRef.current.spec;
       setBomLoading(true);
       try {
         const [curBom, baseBom] = await Promise.all([
-          fetchBomForSpec(simRef.current.spec, lenMm),
+          fetchBomForSpec(currentSpec, lenMm),
           baselineSpec ? fetchBomForSpec(baselineSpec, lenMm) : Promise.resolve(null),
         ]);
-        if (curBom) setBom(curBom);
-        if (baseBom) setBaselineBom(baseBom);
+        if (lenMm !== stockLengthRef.current) return;
+        if (currentSpec === simRef.current?.spec) setBom(curBom);
+        if (baselineSpec === baselineSpecRef.current) setBaselineBom(baseBom);
       } finally {
-        setBomLoading(false);
+        if (lenMm === stockLengthRef.current && currentSpec === simRef.current?.spec) setBomLoading(false);
       }
     },
     [baselineSpec, fetchBomForSpec]
@@ -2906,6 +2913,10 @@ export default function App() {
         throw new Error(errBody.detail || "Optimization failed");
       }
       const data = await res.json();
+      if (data.status === "unpriced" || data.best_spec == null) {
+        setOptMessage(data.reason || "No ranked build is available.");
+        return;
+      }
       setOptMessage(
         `AI Search (${optObjective}): ${data.baseline_objective} → ${data.best_objective} (+${data.improvement_delta})`
       );

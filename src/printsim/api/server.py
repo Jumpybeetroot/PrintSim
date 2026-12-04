@@ -1102,9 +1102,7 @@ def create_app() -> FastAPI:
                 seed=req.seed,
                 progress_cb=progress_cb,
             )
-            data = res.to_dict()
-            data["best_yaml"] = res.best_spec.to_yaml()
-            return data
+            return res.to_dict(include_yaml=True)
         except _JobCancelledError as exc:
             raise HTTPException(status_code=499, detail=str(exc)) from exc
         except Exception as exc:

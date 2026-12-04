@@ -105,6 +105,8 @@ Add to `~/.gemini/settings.json`:
 
 ---
 
+For budget searches, check `total_cost_usd` in the BOM. A null value means at least one part lacks a price. `known_subtotal_usd` sums the priced lines, and `unpriced_items` lists the missing SKUs. For an independent linear axis, `gantry.linear_motor.unit_cost_usd` is the price of one mover and stator pair. A supplied zero is a known price. Cost-based Pareto results include `unpriced_feasible_count` for physically feasible designs omitted from ranking. A single-objective budget search with missing quotes returns `status="unpriced"` and a null `best_spec`.
+
 ## 3. Ready-to-Use AI Agent Workflow Prompts
 
 ### Prompt A: Discover the Stiffest Sub-\$1,200 300mm CoreXY

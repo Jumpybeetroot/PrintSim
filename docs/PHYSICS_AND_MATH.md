@@ -2,6 +2,8 @@
 
 This document is the master index for PrintSim's internal multiphysics reference and first-principles engineering audit. Every equation, coordinate/sign convention, numerical verification benchmark, and real-world 3D printer hardware comparison is documented in six self-contained chapters under [`docs/physics/`](physics/).
 
+The December 4 review records analytical checks for beam self-weight, independent drive limits and chamber equilibrium, along with the corresponding toolpath and optimizer regressions. [Review and verification](CODE_AND_MATH_REVIEW_2026-12-04.md#repair-verification)
+
 ---
 
 ## Reference Chapters

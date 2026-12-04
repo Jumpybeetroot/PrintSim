@@ -906,6 +906,7 @@ export interface ToolheadPresetItem {
   z_probe_type?: ZProbeType;
   extruder_type?: "direct_drive" | "bowden";
   extruder_gear_ratio?: number;
+  extruder_max_push_force_n?: number;
   default_hotend_preset_id?: string;
   part_cooling_cfm?: number;
   envelope_mm?: [number, number, number];
@@ -1254,8 +1255,8 @@ export interface BOMLineItem {
   specification: string;
   quantity: number;
   unit: string;
-  unit_cost_usd: number;
-  total_cost_usd: number;
+  unit_cost_usd: number | null;
+  total_cost_usd: number | null;
   total_mass_g: number;
 }
 
@@ -1276,8 +1277,10 @@ export interface PrinterBOMResponse {
   cut_list: CutListItem[];
   stock_nesting: StockNestingSummary[];
   items: BOMLineItem[];
-  category_costs_usd: Record<string, number>;
-  total_cost_usd: number;
+  category_costs_usd: Record<string, number | null>;
+  total_cost_usd: number | null;
+  known_subtotal_usd?: number;
+  unpriced_items?: string[];
   total_mass_kg: number;
   total_fasteners: number;
   total_belt_length_m: number;
@@ -1497,6 +1500,7 @@ export interface PrinterSpecData {
     x_drive_kind?: "belt" | "linear_motor";
     y_drive_kind?: "belt" | "linear_motor";
     linear_motor?: {
+      unit_cost_usd?: number | null;
       preset_id?: string;
       name?: string;
       peak_force_n?: number;
@@ -2417,13 +2421,16 @@ export interface ParetoPointData {
   id: string;
   label: string;
   changes: string[];
-  total_cost_usd: number;
+  total_cost_usd: number | null;
+  known_subtotal_usd?: number;
   safe_max_accel_mm_s2: number;
   nozzle_deflection_um: number;
   fundamental_freq_hz: number;
   max_flow_mm3_s: number;
   total_mass_kg: number;
   composite_score: number;
+  feasible?: boolean;
+  failed_constraints?: string[];
   spec?: PrinterSpecData;
 }
 
@@ -2434,6 +2441,7 @@ export interface ParetoOptResponse {
   generations: number;
   baseline: ParetoPointData;
   pareto_front: ParetoPointData[];
+  unpriced_feasible_count?: number;
 }
 
 export interface ToolpathSegment {
@@ -2960,8 +2968,8 @@ export interface BeltSimRunSummary {
   mode: "full" | "lumped";
   nozzle_error_peak_um: number;
   nozzle_error_peak_during_move_um: number;
-  ringing_peak_after_move_um: number;
-  ringing_rms_after_move_um: number;
+  ringing_peak_after_move_um: number | null;
+  ringing_rms_after_move_um: number | null;
   min_span_tension_n: number;
   max_span_tension_n: number;
   any_slack: boolean;
@@ -2973,7 +2981,7 @@ export interface BeltSimResponse {
   trajectory: {
     label: string;
     duration_ms: number;
-    move_end_ms: number;
+    move_end_ms: number | null;
     speed_mm_s?: number;
     accel_mm_s2?: number;
     leg_mm?: number;
@@ -3000,7 +3008,7 @@ export interface BeltSimResponse {
   }>;
   full: BeltSimRunSummary;
   lumped?: BeltSimRunSummary;
-  comparison?: { nozzle_error_peak_delta_um: number; ringing_rms_delta_um: number };
+  comparison?: { nozzle_error_peak_delta_um: number; ringing_rms_delta_um: number | null };
   full_series?: {
     t_ms: number[];
     cmd_xy_mm: [number, number][];
@@ -3159,6 +3167,8 @@ export interface ModalFeaData {
   modes: ModeShapeData[];
 }
 
+export type MotorVelocityLimitSource = "motor_voltage" | "linear_motor_rating" | "linear_motor_thrust";
+
 export interface KinematicsData {
   architecture: string;
   drive_mode?: string;
@@ -3182,6 +3192,10 @@ export interface KinematicsData {
   shaft_bending_risk?: boolean;
   frame_belt_preload_n?: number;
   motor_run_current_a?: number;
+  motor_rms_current_a?: number;
+  motor_winding_axis?: "X" | "Y" | "XY" | null;
+  motor_rated_current_a?: number;
+  motor_insulation_class?: string;
   motor_stiffness_n_per_mm?: number;
   belt_stiffness_n_per_mm?: number;
   bracket_material?: string;
@@ -3221,6 +3235,10 @@ export interface KinematicsData {
   motor_max_accel_mm_s2?: number;
   belt_max_accel_mm_s2?: number;
   motor_max_velocity_mm_s?: number;
+  motor_velocity_limit_axis?: "X" | "Y" | null;
+  motor_velocity_limit_source?: MotorVelocityLimitSource;
+  required_thrust_x_n?: number;
+  required_thrust_y_n?: number;
   shaper_l1_accel_factor?: number;
   rail_friction_x_n?: number;
   rail_friction_y_n?: number;
@@ -3239,7 +3257,9 @@ export interface MotionLimitsData {
   flow_max_velocity_mm_s: number;
   configured_max_velocity_mm_s: number;
   configured_max_accel_mm_s2: number;
-  speed_limiting_factor: "motor_voltage" | "hotend_flow";
+  speed_limiting_factor: MotorVelocityLimitSource | "hotend_flow";
+  motor_velocity_limit_axis?: "X" | "Y" | null;
+  motor_velocity_limit_source?: MotorVelocityLimitSource;
   shaper_l1_accel_factor: number;
   kalico_stretch_applied?: boolean;
   kalico_stretch_disclaimer?: string | null;
@@ -3536,7 +3556,9 @@ export interface SimulationResponse {
   modal_fea: ModalFeaData;
   kinematics: KinematicsData;
   motion_limits?: MotionLimitsData;
-  bom_total_cost_usd?: number;
+  bom_total_cost_usd?: number | null;
+  bom_known_subtotal_usd?: number;
+  bom_unpriced_items?: string[];
   bom_total_mass_kg?: number;
   thermal_structural?: ThermalStructuralReport;
   bed_plate_fea?: BedPlateFeaData | null;
@@ -3550,7 +3572,9 @@ export interface SimulationResponse {
     filament_name: string;
     glass_transition_c: number;
     target_temp_c: number;
-    heatup_time_215c_s: number;
+    heatup_time_215c_s: number | null;
+    target_temp_reachable?: boolean;
+    heatup_status?: "reached" | "timeout" | "unreachable";
     bed_heatup_time_100c_s: number;
     steady_heat_loss_w: number;
     heatbreak_thermal_resistance_k_w: number;
@@ -3567,7 +3591,7 @@ export interface SimulationResponse {
     chamber_cpap?: ChamberCpapReport;
   };
   virtual_print: VirtualPrintReport;
-  pressure_advance?: PressureAdvanceReport;
+  pressure_advance?: PressureAdvanceReport | null;
   effective_model_params?: EffectiveModelParamsData;
   model_confidence?: ModelConfidenceReport;
   /** Kalico belt-stretch compensation per axis; null without the advanced analysis. */

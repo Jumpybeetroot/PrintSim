@@ -862,11 +862,12 @@ def simulate_pressure_advance(
     accel_mm_s2: float | None = None,
     bowden_bend_angle_deg: float = 180.0,
     bowden_friction_mu: float | None = None,
-) -> PressureAdvanceReport:
+) -> PressureAdvanceReport | None:
     """Predict the pressure-advance constant, advance curve, ooze volume, and retraction floor.
 
     Pass the already-computed ``thermal`` report from ``evaluate_printer`` to reuse its flow
     limit, nozzle type, and cold-side temperature instead of re-solving the hotend.
+    Returns None when the target has no sustainable extrusion operating point.
     """
     fil = get_filament(filament_id)
     if thermal is None:
@@ -875,6 +876,8 @@ def simulate_pressure_advance(
         thermal = simulate_hotend_thermal(
             spec, target_temp_c=target_temp_c, filament_id=filament_id, nozzle_type=nozzle_type
         )
+    if not thermal.target_temp_reachable or thermal.max_volumetric_flow_mm3_s <= 0.0:
+        return None
     t_target = target_temp_c if target_temp_c is not None else thermal.target_temp_c
     resolved_nozzle_type = (nozzle_type or thermal.nozzle_type or "standard").lower()
     if resolved_nozzle_type not in ("standard", "cht"):
@@ -883,7 +886,7 @@ def simulate_pressure_advance(
     he = spec.toolhead.hotend
     ext = spec.toolhead.extruder
     a_fil_m2 = math.pi * (0.5 * ext.filament_diameter_mm * 1e-3) ** 2
-    q_max_m3_s = max(thermal.max_volumetric_flow_mm3_s, 0.5) * 1e-9
+    q_max_m3_s = thermal.max_volumetric_flow_mm3_s * 1e-9
     v_tab, f_tab = build_push_force_table(spec, fil, t_target, resolved_nozzle_type, q_max_m3_s)
 
     q_ref_mm3 = (

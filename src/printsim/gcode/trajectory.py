@@ -51,12 +51,16 @@ def plan_moves(moves: list, kin) -> MovePlan:
         lengths[i] = dist
         if dist > 1e-6:
             dirs[i] = d_vec / dist
-            # Clamp requested feedrate to machine max velocity (Z-only moves clamped to max_z_vel)
-            is_z_only = abs(dirs[i, 2]) > 0.9
-            v_cap = kin.max_z_velocity_mm_s if is_z_only else kin.max_velocity_mm_s
-            v_targets[i] = min(m.feedrate_mm_s, v_cap)
+            # Clamp requested feedrate & accel to machine XY and projected Z limits
+            v_cap = kin.max_velocity_mm_s
             a_base = m.accel_override_mm_s2 if m.accel_override_mm_s2 else kin.max_accel_mm_s2
-            accels[i] = min(a_base, kin.max_z_accel_mm_s2 if is_z_only else kin.max_accel_mm_s2)
+            a_cap = kin.max_accel_mm_s2
+            abs_dz = abs(float(dirs[i, 2]))
+            if abs_dz > 1e-9:
+                v_cap = min(v_cap, kin.max_z_velocity_mm_s / abs_dz)
+                a_cap = min(a_cap, kin.max_z_accel_mm_s2 / abs_dz)
+            v_targets[i] = min(m.feedrate_mm_s, v_cap)
+            accels[i] = min(a_base, a_cap)
         else:
             # Zero-length E-only move (retract / unretract) stops XY motion at both ends
             v_targets[i] = 0.0
@@ -120,7 +124,7 @@ class Trajectory:
     vel_m_s: np.ndarray  # (n, 2)
     acc_m_s2: np.ndarray  # (n, 2)
     label: str = ""
-    move_end_s: float = 0.0  # time the commanded motion stops (ringing is measured after it)
+    move_end_s: float = 0.0  # end of observed motion, or start of settling for a completed move
     meta: dict = field(default_factory=dict)
 
     @property
@@ -156,12 +160,16 @@ def sample_trajectory(
     """Sample a lookahead plan as commanded XY ``pos/vel/acc`` every ``dt_s`` (SI).
 
     Each move follows its exact trapezoid at its planned entry/exit junction speeds. ``settle_s``
-    of standstill is appended after the last move so ringing can be observed. Z and E motion are
-    ignored (XY only).
+    of standstill is appended after a completed path. When a time cap cuts the path short,
+    the last sample retains its commanded velocity and there is no settling interval.
+    Z and E motion are ignored (XY only).
     """
     # (t_start, t_acc, t_flat, t_dec, start_xy, dir_xy, v0, v_peak, accel) per XY move
     pieces: list[tuple] = []
     t_cursor = 0.0
+    end_xy = plan.starts_mm[0, :2] * 1e-3 if len(plan.starts_mm) else np.zeros(2)
+    if max_duration_s is not None and max_duration_s <= 0.0:
+        raise ValueError("max_duration_s must be positive")
     for i in range(len(plan.lengths_mm)):
         dist = float(plan.lengths_mm[i]) * 1e-3
         d_xy = plan.dirs[i, :2].copy()
@@ -172,22 +180,27 @@ def sample_trajectory(
         v1 = float(plan.junction_v_mm_s[i + 1]) * 1e-3
         vc = float(plan.v_targets_mm_s[i]) * 1e-3
         t_acc, t_flat, t_dec, v_pk = _segment_profile(dist, v0, vc, v1, a)
-        pieces.append((t_cursor, t_acc, t_flat, t_dec, plan.starts_mm[i, :2] * 1e-3, d_xy, v0, v_pk, a))
+        start_xy = plan.starts_mm[i, :2] * 1e-3
+        end_xy = start_xy + d_xy * dist
+        pieces.append((t_cursor, t_acc, t_flat, t_dec, start_xy, d_xy, v0, v_pk, a))
         t_cursor += t_acc + t_flat + t_dec
-        if max_duration_s is not None and t_cursor >= max_duration_s:
+        if max_duration_s is not None and t_cursor > max_duration_s:
             break
-    move_end = t_cursor
-    t_end = move_end + max(settle_s, 0.0)
-    n = max(int(math.ceil(t_end / dt_s)) + 1, 2)
-    t = np.arange(n) * dt_s
-    pos = np.zeros((n, 2))
+    truncated = max_duration_s is not None and t_cursor > max_duration_s
+    if truncated:
+        move_end = float(max_duration_s)
+        n = max(int(math.ceil(move_end / dt_s)) + 1, 2)
+        # The belt integrator requires uniform samples. Land exactly on the cap.
+        t = np.linspace(0.0, move_end, n)
+    else:
+        move_end = t_cursor
+        t_end = move_end + max(settle_s, 0.0)
+        n = max(int(math.ceil(t_end / dt_s)) + 1, 2)
+        t = np.arange(n) * dt_s
+    # Unfilled samples belong to the settling interval after a completed path.
+    pos = np.tile(end_xy, (n, 1))
     vel = np.zeros((n, 2))
     acc = np.zeros((n, 2))
-    if not pieces:
-        pos[:] = plan.starts_mm[0, :2] * 1e-3 if len(plan.starts_mm) else 0.0
-        return Trajectory(t, pos, vel, acc, label=label, move_end_s=0.0)
-
-    last_end = pieces[0][4]
     for t0, t_acc, t_flat, t_dec, start, d_xy, v0, v_pk, a in pieces:
         t_tot = t_acc + t_flat + t_dec
         mask = (t >= t0) & (t < t0 + t_tot)
@@ -204,10 +217,7 @@ def sample_trajectory(
         pos[mask] = start + np.outer(s, d_xy)
         vel[mask] = np.outer(v, d_xy)
         acc[mask] = np.outer(ac, d_xy)
-        s_end = s_acc + v_pk * t_flat + v_pk * t_dec - 0.5 * a * t_dec**2
-        last_end = start + d_xy * s_end
-    pos[t >= move_end] = last_end
-    return Trajectory(t, pos, vel, acc, label=label, move_end_s=move_end)
+    return Trajectory(t, pos, vel, acc, label=label, move_end_s=move_end, meta={"truncated": truncated})
 
 
 def _moves_from_points(points_mm: list[tuple[float, float]], feedrate_mm_s: float, accel_mm_s2: float | None):
@@ -336,7 +346,7 @@ def gcode_trajectory(
         raise ValueError("no moves in the G-code snippet")
     plan = plan_moves(moves, kin)
     traj = sample_trajectory(plan, dt_s, settle_s=settle_s, max_duration_s=max_duration_s, label="gcode")
-    traj.meta = {"moves": len(moves), "max_duration_s": max_duration_s}
+    traj.meta.update({"moves": len(moves), "max_duration_s": max_duration_s})
     return traj
 
 
