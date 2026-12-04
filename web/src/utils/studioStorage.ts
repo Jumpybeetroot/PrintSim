@@ -45,6 +45,18 @@ export interface StudioPersistedSettings {
   layerLimit?: number;
   optObjective: OptObjective;
   gcodeText?: string;
+  /**
+   * The comparison baseline (usually the stock printer) the session was measured against, so a
+   * refresh restores "N modified vs stock" instead of re-pinning the edited spec as stock.
+   */
+  baseline?: PersistedBaseline;
+}
+
+export interface PersistedBaseline {
+  spec: PrinterSpecData;
+  /** Exact label shown in the UI, e.g. "Stock LDO Voron Trident Rev D (300)" or "Pinned: …". */
+  label: string;
+  filamentId: string;
 }
 
 export interface SavedBuildEntry {
@@ -205,6 +217,20 @@ export function sanitizePersistedSettings(raw: unknown): StudioPersistedSettings
     layerLimit,
     optObjective,
     gcodeText,
+    baseline: sanitizeBaseline(raw.baseline),
+  };
+}
+
+function sanitizeBaseline(raw: unknown): PersistedBaseline | undefined {
+  if (!isPlainObject(raw) || !isValidPrinterSpec(raw.spec)) return undefined;
+  const label = typeof raw.label === "string" ? raw.label.trim() : "";
+  return {
+    spec: JSON.parse(JSON.stringify(raw.spec)) as PrinterSpecData,
+    label: label.length > 0 ? label.slice(0, 200) : "Stock",
+    filamentId:
+      typeof raw.filamentId === "string" && raw.filamentId.trim().length > 0
+        ? raw.filamentId
+        : "pla",
   };
 }
 
