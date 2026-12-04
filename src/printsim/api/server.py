@@ -402,6 +402,74 @@ class ServalSilRequest(BaseModel):
     fleet: bool = False
 
 
+class CompareABRequest(BaseModel):
+    baseline_spec: PrinterSpec | None = None
+    baseline_yaml_text: str | None = None
+    candidate_spec: PrinterSpec | None = None
+    candidate_yaml_text: str | None = None
+    filament_id: str = "pla"
+    n_samples: int = Field(24, ge=4, le=256)
+    seed: int = 42
+    primary_metric: str = "achievable_max_accel_mm_s2"
+    include_model_discrepancy: bool = True
+    panel_mesh_n: int = Field(2, ge=2, le=8)
+    bed_mesh_n: int = Field(8, ge=4, le=16)
+    toolhead_rel_pos: tuple[float, float, float] = (0.5, 0.5, 0.5)
+
+
+class ImportKlipperRequest(BaseModel):
+    config_text: str
+    base_preset_id: str | None = None
+    base_spec: PrinterSpec | None = None
+    base_yaml_text: str | None = None
+    resonance_summary: str | dict[str, Any] | None = None
+    resonance_axis: Literal["x", "y"] | None = None
+    weighed_fields: dict[str, Any] | None = None
+    owner_entered_fields: dict[str, Any] | None = None
+
+
+class NextMeasurementRequest(BaseModel):
+    baseline_spec: PrinterSpec | None = None
+    baseline_yaml_text: str | None = None
+    candidate_spec: PrinterSpec | None = None
+    candidate_yaml_text: str | None = None
+    candidate_specs: list[PrinterSpec] | None = None
+    candidate_yaml_texts: list[str] | None = None
+    filament_id: str = "pla"
+    primary_metric: str = "achievable_max_accel_mm_s2"
+    include_baseline: bool | None = None
+    prior_sigmas: dict[str, float] | None = None
+    already_measured: list[str] | None = None
+    include_model_discrepancy: bool = True
+    max_structural_groups: int | None = Field(4, ge=0, le=20)
+    rank_by: Literal[
+        "evoi_per_effort",
+        "evoi",
+        "decision_flip_probability",
+        "variance_share_pct",
+    ] = "evoi_per_effort"
+    n_outer_samples: int = Field(192, ge=16, le=2048)
+    n_inner_samples: int = Field(32, ge=8, le=512)
+    seed: int = 42
+    panel_mesh_n: int = Field(2, ge=2, le=8)
+    bed_mesh_n: int = Field(8, ge=4, le=16)
+    toolhead_rel_pos: tuple[float, float, float] = (0.5, 0.5, 0.5)
+
+
+class ManifestRequest(BaseModel):
+    spec: PrinterSpec | None = None
+    yaml_text: str | None = None
+    filament_id: str = "pla"
+    gcode_text: str | None = None
+    toolhead_rel_pos: tuple[float, float, float] = (0.5, 0.5, 0.5)
+    panel_mesh_n: int = Field(3, ge=2, le=10)
+    bed_mesh_n: int = Field(8, ge=4, le=16)
+    include_advanced_analysis: bool = True
+    accel_override_mm_s2: float | None = Field(None, ge=500.0, le=100000.0)
+    bundle_spec: bool = False
+    bundle_gcode: bool = False
+
+
 def _resolve_spec(spec: PrinterSpec | None, yaml_text: str | None) -> PrinterSpec:
     if spec is not None:
         return spec
@@ -1872,6 +1940,135 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @api.post("/api/compare-ab")
+    def post_compare_ab(req: CompareABRequest, request: Request) -> dict[str, Any]:
+        from printsim.engine.signoff import compare_designs_with_uncertainty
+
+        base_spec = _resolve_spec(req.baseline_spec, req.baseline_yaml_text)
+        cand_spec = _resolve_spec(req.candidate_spec, req.candidate_yaml_text)
+        progress_cb, finish_job = _start_tracked_job(request, "Paired A/B uncertainty")
+        try:
+            return compare_designs_with_uncertainty(
+                base_spec,
+                cand_spec,
+                filament_id=req.filament_id,
+                n_samples=req.n_samples,
+                seed=req.seed,
+                primary_metric=req.primary_metric,
+                include_model_discrepancy=req.include_model_discrepancy,
+                panel_mesh_n=req.panel_mesh_n,
+                bed_mesh_n=req.bed_mesh_n,
+                toolhead_rel_pos=req.toolhead_rel_pos,
+                progress_cb=progress_cb,
+            )
+        except _JobCancelledError as exc:
+            raise HTTPException(status_code=499, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            finish_job()
+
+    @api.post("/api/import-klipper")
+    def post_import_klipper(req: ImportKlipperRequest) -> dict[str, Any]:
+        from printsim.schema.klipper_import import import_klipper_config
+
+        if req.base_spec is not None or req.base_yaml_text:
+            base_spec = _resolve_spec(req.base_spec, req.base_yaml_text)
+        else:
+            preset_id = req.base_preset_id or "corexy_voron_style"
+            presets = _load_presets(include_test_builds=True)
+            if preset_id not in presets:
+                raise HTTPException(status_code=404, detail=f"Base preset '{preset_id}' not found")
+            base_spec = presets[preset_id]
+        try:
+            report = import_klipper_config(
+                req.config_text,
+                base_spec,
+                resonance_summary=req.resonance_summary,
+                resonance_axis=req.resonance_axis,
+                weighed_fields=req.weighed_fields,
+                owner_entered_fields=req.owner_entered_fields,
+            )
+            payload = report.model_dump(mode="json")
+            payload["proposed_yaml"] = report.proposed_spec.to_yaml()
+            return payload
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @api.post("/api/next-measurement")
+    def post_next_measurement(req: NextMeasurementRequest, request: Request) -> dict[str, Any]:
+        from printsim.engine.voi import rank_next_measurements
+
+        base_spec = _resolve_spec(req.baseline_spec, req.baseline_yaml_text)
+        candidates: list[PrinterSpec] = []
+        if req.candidate_spec is not None or req.candidate_yaml_text:
+            candidates.append(_resolve_spec(req.candidate_spec, req.candidate_yaml_text))
+        for cs in req.candidate_specs or []:
+            candidates.append(cs)
+        for cy in req.candidate_yaml_texts or []:
+            candidates.append(_resolve_spec(None, cy))
+        if not candidates:
+            raise HTTPException(
+                status_code=422,
+                detail="Provide at least one candidate via 'candidate_spec', 'candidate_yaml_text', 'candidate_specs', or 'candidate_yaml_texts'",
+            )
+        progress_cb, finish_job = _start_tracked_job(request, "Next-measurement VoI")
+        try:
+            report = rank_next_measurements(
+                base_spec,
+                candidates,
+                primary_metric=req.primary_metric,
+                filament_id=req.filament_id,
+                include_baseline=req.include_baseline,
+                prior_sigmas=req.prior_sigmas,
+                already_measured=req.already_measured,
+                include_model_discrepancy=req.include_model_discrepancy,
+                max_structural_groups=req.max_structural_groups,
+                rank_by=req.rank_by,
+                n_outer_samples=req.n_outer_samples,
+                n_inner_samples=req.n_inner_samples,
+                seed=req.seed,
+                panel_mesh_n=req.panel_mesh_n,
+                bed_mesh_n=req.bed_mesh_n,
+                toolhead_rel_pos=req.toolhead_rel_pos,
+                progress_cb=progress_cb,
+            )
+            return report.to_dict()
+        except _JobCancelledError as exc:
+            raise HTTPException(status_code=499, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            finish_job()
+
+    @api.post("/api/manifest")
+    def post_manifest(req: ManifestRequest) -> dict[str, Any]:
+        from printsim.engine.manifest import build_run_manifest
+
+        spec = _resolve_spec(req.spec, req.yaml_text)
+        try:
+            manifest = build_run_manifest(
+                spec,
+                filament_id=req.filament_id,
+                gcode_text=req.gcode_text,
+                toolhead_rel_pos=req.toolhead_rel_pos,
+                panel_mesh_n=req.panel_mesh_n,
+                bed_mesh_n=req.bed_mesh_n,
+                include_advanced_analysis=req.include_advanced_analysis,
+                accel_override_mm_s2=req.accel_override_mm_s2,
+                bundle_spec=req.bundle_spec,
+                bundle_gcode=req.bundle_gcode,
+            )
+            return manifest.to_dict()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @api.post("/api/studio/snapshot")
     def post_studio_snapshot(req: StudioSnapshotRequest) -> dict:

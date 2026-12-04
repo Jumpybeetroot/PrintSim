@@ -325,6 +325,18 @@ def _resolve_spec_payload(payload: dict[str, Any]) -> PrinterSpec:
     raise ValueError("Provide either 'spec' or 'yaml_text'")
 
 
+def _resolve_named_spec_payload(payload: dict[str, Any], prefix: str) -> PrinterSpec:
+    spec_key = f"{prefix}_spec"
+    yaml_key = f"{prefix}_yaml_text"
+    if payload.get(spec_key) is not None:
+        return PrinterSpec.model_validate(payload[spec_key])
+    yaml_text = payload.get(yaml_key)
+    if yaml_text:
+        parsed = yaml.safe_load(yaml_text)
+        return PrinterSpec.model_validate(parsed)
+    raise ValueError(f"Provide either '{spec_key}' or '{yaml_key}'")
+
+
 def _ok_json(data: Any, status: int = 200) -> dict[str, Any]:
     return {
         "status": status,
@@ -843,6 +855,111 @@ def dispatch_api_request(
                 progress_cb=_PROGRESS_CALLBACK,
             )
             return _ok_json(res)
+
+        if verb == "POST" and clean_path == "/api/compare-ab":
+            from printsim.engine.signoff import compare_designs_with_uncertainty
+
+            base_spec = _resolve_named_spec_payload(payload, "baseline")
+            cand_spec = _resolve_named_spec_payload(payload, "candidate")
+            pos = tuple(float(v) for v in payload.get("toolhead_rel_pos", (0.5, 0.5, 0.5)))
+            res = compare_designs_with_uncertainty(
+                base_spec,
+                cand_spec,
+                filament_id=str(payload.get("filament_id", "pla")),
+                n_samples=int(payload.get("n_samples", 24)),
+                seed=int(payload.get("seed", 42)),
+                primary_metric=str(payload.get("primary_metric", "achievable_max_accel_mm_s2")),
+                include_model_discrepancy=bool(payload.get("include_model_discrepancy", True)),
+                panel_mesh_n=int(payload.get("panel_mesh_n", 2)),
+                bed_mesh_n=int(payload.get("bed_mesh_n", 8)),
+                toolhead_rel_pos=(pos[0], pos[1], pos[2]),
+                progress_cb=_PROGRESS_CALLBACK,
+            )
+            return _ok_json(res)
+
+        if verb == "POST" and clean_path == "/api/import-klipper":
+            from printsim.schema.klipper_import import import_klipper_config
+
+            config_text = payload.get("config_text")
+            if not isinstance(config_text, str):
+                return _err_json("Provide 'config_text' string", status=422)
+            if payload.get("base_spec") is not None or payload.get("base_yaml_text"):
+                base_spec = _resolve_named_spec_payload(payload, "base")
+            else:
+                preset_id = str(payload.get("base_preset_id") or "corexy_voron_style")
+                presets = load_presets(include_test_builds=True)
+                if preset_id not in presets:
+                    return _err_json(f"Base preset '{preset_id}' not found", status=404)
+                base_spec = presets[preset_id]
+            report = import_klipper_config(
+                config_text,
+                base_spec,
+                resonance_summary=payload.get("resonance_summary"),
+                resonance_axis=payload.get("resonance_axis"),
+                weighed_fields=payload.get("weighed_fields"),
+                owner_entered_fields=payload.get("owner_entered_fields"),
+            )
+            out = report.model_dump(mode="json")
+            out["proposed_yaml"] = report.proposed_spec.to_yaml()
+            return _ok_json(out)
+
+        if verb == "POST" and clean_path == "/api/next-measurement":
+            from printsim.engine.voi import rank_next_measurements
+
+            base_spec = _resolve_named_spec_payload(payload, "baseline")
+            candidates: list[PrinterSpec] = []
+            if payload.get("candidate_spec") is not None or payload.get("candidate_yaml_text"):
+                candidates.append(_resolve_named_spec_payload(payload, "candidate"))
+            for cs in payload.get("candidate_specs") or []:
+                candidates.append(PrinterSpec.model_validate(cs))
+            for cy in payload.get("candidate_yaml_texts") or []:
+                candidates.append(PrinterSpec.model_validate(yaml.safe_load(cy)))
+            if not candidates:
+                return _err_json(
+                    "Provide at least one candidate via 'candidate_spec', 'candidate_yaml_text', 'candidate_specs', or 'candidate_yaml_texts'",
+                    status=422,
+                )
+            pos = tuple(float(v) for v in payload.get("toolhead_rel_pos", (0.5, 0.5, 0.5)))
+            max_groups = payload.get("max_structural_groups", 4)
+            report = rank_next_measurements(
+                base_spec,
+                candidates,
+                primary_metric=str(payload.get("primary_metric", "achievable_max_accel_mm_s2")),
+                filament_id=str(payload.get("filament_id", "pla")),
+                include_baseline=payload.get("include_baseline"),
+                prior_sigmas=payload.get("prior_sigmas"),
+                already_measured=payload.get("already_measured"),
+                include_model_discrepancy=bool(payload.get("include_model_discrepancy", True)),
+                max_structural_groups=int(max_groups) if max_groups is not None else None,
+                rank_by=payload.get("rank_by", "evoi_per_effort"),
+                n_outer_samples=int(payload.get("n_outer_samples", 192)),
+                n_inner_samples=int(payload.get("n_inner_samples", 32)),
+                seed=int(payload.get("seed", 42)),
+                panel_mesh_n=int(payload.get("panel_mesh_n", 2)),
+                bed_mesh_n=int(payload.get("bed_mesh_n", 8)),
+                toolhead_rel_pos=(pos[0], pos[1], pos[2]),
+                progress_cb=_PROGRESS_CALLBACK,
+            )
+            return _ok_json(report.to_dict())
+
+        if verb == "POST" and clean_path == "/api/manifest":
+            from printsim.engine.manifest import build_run_manifest
+
+            spec = _resolve_spec_payload(payload)
+            pos = tuple(float(v) for v in payload.get("toolhead_rel_pos", (0.5, 0.5, 0.5)))
+            manifest = build_run_manifest(
+                spec,
+                filament_id=str(payload.get("filament_id", "pla")),
+                gcode_text=payload.get("gcode_text"),
+                toolhead_rel_pos=(pos[0], pos[1], pos[2]),
+                panel_mesh_n=int(payload.get("panel_mesh_n", 3)),
+                bed_mesh_n=int(payload.get("bed_mesh_n", 8)),
+                include_advanced_analysis=bool(payload.get("include_advanced_analysis", True)),
+                accel_override_mm_s2=payload.get("accel_override_mm_s2"),
+                bundle_spec=bool(payload.get("bundle_spec", False)),
+                bundle_gcode=bool(payload.get("bundle_gcode", False)),
+            )
+            return _ok_json(manifest.to_dict())
 
         if verb == "POST" and clean_path == "/api/export/stl":
             spec = _resolve_spec_payload(payload)

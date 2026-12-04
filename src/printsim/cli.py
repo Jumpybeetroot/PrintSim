@@ -55,6 +55,7 @@ def evaluate(
         ),
     ),
     fine_detail_speed: float = typer.Option(300.0, "--fine-detail-speed", help="Path speed for --fine-detail (mm/s)"),
+    manifest: bool = typer.Option(False, "--manifest", help="Include deterministic RunManifest in output"),
 ) -> None:
     """Run full multiphysics evaluation (FEA, modal, kinematics, thermal, virtual print)."""
     spec = PrinterSpec.from_yaml(spec_path)
@@ -66,9 +67,23 @@ def evaluate(
         kalico_fine_detail=fine_detail,
         fine_detail_speed_mm_s=fine_detail_speed,
     )
+    run_manifest_dict = None
+    if manifest:
+        from printsim.engine.manifest import build_run_manifest
+
+        run_manifest_dict = build_run_manifest(
+            spec,
+            filament_id=filament,
+            gcode_text=gcode_text,
+            kalico_fine_detail=fine_detail,
+            fine_detail_speed_mm_s=fine_detail_speed,
+        ).to_dict()
 
     if json_out:
-        print(json.dumps(report.to_dict(include_toolpath_segments=not no_segments), indent=2))
+        out_payload = report.to_dict(include_toolpath_segments=not no_segments)
+        if run_manifest_dict is not None:
+            out_payload["run_manifest"] = run_manifest_dict
+        print(json.dumps(out_payload, indent=2))
         return
 
     s = report.scores
@@ -181,6 +196,13 @@ def evaluate(
         f"Peak flow: {vp.peak_volumetric_flow_mm3_s:.1f} mm^3/s | "
         f"Defects: {vp.underextrusion_segments} flow, {vp.ringing_segments} ringing, {vp.step_skip_segments} skip",
     )
+    if run_manifest_dict is not None:
+        table.add_row(
+            "Run Manifest",
+            f"digest: {run_manifest_dict['digest'][:16]}... | "
+            f"spec: {run_manifest_dict['spec_digest'][:12]}... | "
+            f"catalog: {run_manifest_dict['catalog_digest'][:12]}...",
+        )
     console.print(table)
 
     console.print("\n[bold]Diagnostics:[/bold]")
@@ -3294,6 +3316,291 @@ def sil_serval_cmd(
         console.print(f"[dim]Wrote Serval SIL HTML/SVG report -> {report_html}[/dim]")
     hard_fail = ev.mode_inverse_stress.any_missed_steps
     raise typer.Exit(1 if (hard_fail or (strict and not ev.passed)) else 0)
+
+
+@app.command("manifest")
+def run_manifest_cmd(
+    spec_path: Path = typer.Argument(..., exists=True, help="Path to printer YAML spec"),
+    gcode: Optional[Path] = typer.Option(None, "--gcode", "-g", exists=True, help="Optional G-code file"),
+    filament: str = typer.Option("pla", "--filament", "-f", help="Filament ID"),
+    bundle_spec: bool = typer.Option(False, "--bundle-spec", help="Include full spec payload in manifest"),
+    json_out: bool = typer.Option(False, "--json", help="Emit machine-readable JSON manifest"),
+) -> None:
+    """Build a deterministic RunManifest for reproducibility and caching."""
+    from printsim.engine.manifest import build_run_manifest
+
+    spec = PrinterSpec.from_yaml(spec_path)
+    gcode_text = gcode.read_text(encoding="utf-8") if gcode else None
+    manifest_obj = build_run_manifest(
+        spec,
+        filament_id=filament,
+        gcode_text=gcode_text,
+        bundle_spec=bundle_spec,
+    )
+    data = manifest_obj.to_dict()
+    if json_out:
+        typer.echo(json.dumps(data, indent=2))
+        return
+
+    table = Table(title=f"Run Manifest — {spec.name}", show_header=True, header_style="bold cyan")
+    table.add_column("Field")
+    table.add_column("Value")
+    for key in (
+        "digest",
+        "manifest_schema_version",
+        "printsim_version",
+        "solver_schema_version",
+        "spec_digest",
+        "catalog_digest",
+        "cad_assets_digest",
+        "filament_id",
+        "shaper_firmware",
+        "include_gcode",
+        "gcode_digest",
+    ):
+        table.add_row(key, str(data.get(key)))
+    console.print(table)
+
+
+@app.command("compare-ab")
+def compare_ab_cmd(
+    base_spec_path: Path = typer.Argument(..., exists=True, help="Baseline printer YAML spec"),
+    cand_spec_path: Path = typer.Argument(..., exists=True, help="Candidate printer YAML spec"),
+    filament: str = typer.Option("pla", "--filament", "-f", help="Filament ID"),
+    metric: str = typer.Option("achievable_max_accel_mm_s2", "--metric", "-m", help="Primary decision metric"),
+    samples: int = typer.Option(24, "--samples", "-n", min=4, max=256, help="Paired LHS sample count"),
+    seed: int = typer.Option(42, "--seed", help="Random seed"),
+    no_discrepancy: bool = typer.Option(False, "--no-discrepancy", help="Exclude calibrated model-form discrepancy"),
+    json_out: bool = typer.Option(False, "--json", help="Emit machine-readable JSON"),
+) -> None:
+    """Run a correlated paired A/B uncertainty comparison between baseline and candidate designs."""
+    from printsim.engine.signoff import compare_designs_with_uncertainty
+
+    base_spec = PrinterSpec.from_yaml(base_spec_path)
+    cand_spec = PrinterSpec.from_yaml(cand_spec_path)
+    result = compare_designs_with_uncertainty(
+        base_spec,
+        cand_spec,
+        filament_id=filament,
+        n_samples=samples,
+        seed=seed,
+        primary_metric=metric,
+        include_model_discrepancy=not no_discrepancy,
+    )
+    if json_out:
+        typer.echo(json.dumps(result, indent=2))
+        return
+
+    prim = result["metrics"][result["primary_metric"]]
+    console.print(
+        Panel.fit(
+            f"[bold cyan]{result['baseline_name']}[/bold cyan] vs [bold green]{result['candidate_name']}[/bold green]\n"
+            f"Verdict: [bold]{result['verdict']}[/bold]  |  "
+            f"90% PI: [{prim['lower']}, {prim['upper']}] {prim['unit']} (median {prim['median']:+g})  |  "
+            f"P(cand > base): {prim['prob_candidate_beats_baseline']:.1%}\n"
+            f"{result['verdict_reason']}",
+            title="Paired A/B Uncertainty Comparison",
+        )
+    )
+    table = Table(show_header=True, header_style="bold magenta")
+    table.add_column("Metric")
+    table.add_column("Baseline", justify="right")
+    table.add_column("Candidate", justify="right")
+    table.add_column("90% Paired PI", justify="right")
+    table.add_column("P(cand > base)", justify="right")
+    table.add_column("Verdict")
+    for m_key, m_info in result["metrics"].items():
+        table.add_row(
+            m_key,
+            f"{result['baseline_nominal'].get(m_key, '')}",
+            f"{result['candidate_nominal'].get(m_key, '')}",
+            f"[{m_info['lower']}, {m_info['upper']}] {m_info['unit']}",
+            f"{m_info['prob_candidate_beats_baseline']:.1%}",
+            str(m_info["verdict"]),
+        )
+    console.print(table)
+
+
+@app.command("import-klipper")
+def import_klipper_cmd(
+    config_path: Path = typer.Argument(..., exists=True, help="Path to Klipper printer.cfg"),
+    base: str = typer.Option("corexy_voron_style", "--base", "-b", help="Base preset ID or path to base YAML spec"),
+    resonance: Optional[Path] = typer.Option(None, "--resonance", "-r", exists=True, help="Optional SHAPER_CALIBRATE output or CSV"),
+    resonance_axis: Optional[str] = typer.Option(None, "--resonance-axis", help="Axis hint ('x' or 'y') for single-axis resonance export"),
+    out_yaml: Optional[Path] = typer.Option(None, "--out-yaml", "-o", help="Optional path to write proposed PrinterSpec YAML"),
+    json_out: bool = typer.Option(False, "--json", help="Emit machine-readable JSON"),
+) -> None:
+    """Import a Klipper printer.cfg onto a base preset with explicit per-field provenance."""
+    from printsim.presets import load_presets
+    from printsim.schema.klipper_import import import_klipper_config
+
+    base_path = Path(base)
+    if base_path.exists() and base_path.is_file():
+        base_spec = PrinterSpec.from_yaml(base_path)
+    else:
+        presets = load_presets(include_test_builds=True)
+        if base not in presets:
+            raise typer.BadParameter(f"Unknown base preset or file: {base!r}")
+        base_spec = presets[base]
+
+    config_text = config_path.read_text(encoding="utf-8")
+    res_text = resonance.read_text(encoding="utf-8") if resonance else None
+    axis_hint = resonance_axis.lower() if resonance_axis else None
+    if axis_hint is not None and axis_hint not in ("x", "y"):
+        raise typer.BadParameter("--resonance-axis must be 'x' or 'y'")
+
+    report = import_klipper_config(
+        config_text,
+        base_spec,
+        resonance_summary=res_text,
+        resonance_axis=axis_hint,  # type: ignore[arg-type]
+    )
+    proposed_yaml = report.proposed_spec.to_yaml()
+    if out_yaml is not None:
+        out_yaml.write_text(proposed_yaml, encoding="utf-8")
+
+    payload = report.model_dump(mode="json")
+    payload["proposed_yaml"] = proposed_yaml
+    if json_out:
+        typer.echo(json.dumps(payload, indent=2))
+        return
+
+    console.print(
+        Panel.fit(
+            f"Base: [bold cyan]{report.base_spec_name}[/bold cyan]  |  "
+            f"Parsed sections: {len(report.parsed_sections)}  |  "
+            f"Diff entries: {len(report.spec_diff)}  |  "
+            f"Omitted hardware fields: {len(report.omitted_fields)}",
+            title="Klipper Config Import",
+        )
+    )
+    if report.spec_diff:
+        table = Table(show_header=True, header_style="bold magenta")
+        table.add_column("Field")
+        table.add_column("Before")
+        table.add_column("After")
+        table.add_column("Provenance")
+        for entry in report.spec_diff:
+            table.add_row(entry.field_path, str(entry.before), str(entry.after), entry.provenance)
+        console.print(table)
+    if report.warnings:
+        console.print("[yellow]Warnings:[/yellow]")
+        for w in report.warnings:
+            console.print(f"  • {w}")
+
+
+@app.command("next-measurement")
+def next_measurement_cmd(
+    base_spec_path: Path = typer.Argument(..., exists=True, help="Baseline printer YAML spec"),
+    cand_spec_path: Path = typer.Argument(..., exists=True, help="Candidate upgrade YAML spec"),
+    extra_candidates: Optional[list[Path]] = typer.Option(None, "--candidate", "-c", exists=True, help="Additional candidate YAML specs"),
+    filament: str = typer.Option("pla", "--filament", "-f", help="Filament ID"),
+    metric: str = typer.Option("achievable_max_accel_mm_s2", "--metric", "-m", help="Primary decision metric"),
+    rank_by: str = typer.Option("evoi_per_effort", "--rank-by", help="Ranking key (evoi_per_effort, evoi, decision_flip_probability, variance_share_pct)"),
+    already_measured: Optional[list[str]] = typer.Option(None, "--measured", help="Measurement IDs already performed"),
+    max_groups: int = typer.Option(4, "--max-groups", min=0, max=20, help="Max structural stiffness groups to perturb"),
+    outer_samples: int = typer.Option(192, "--outer-samples", min=16, max=2048, help="Outer Monte Carlo samples"),
+    inner_samples: int = typer.Option(32, "--inner-samples", min=8, max=512, help="Inner Monte Carlo samples"),
+    seed: int = typer.Option(42, "--seed", help="Random seed"),
+    no_discrepancy: bool = typer.Option(False, "--no-discrepancy", help="Exclude model-form discrepancy"),
+    json_out: bool = typer.Option(False, "--json", help="Emit machine-readable JSON"),
+) -> None:
+    """Rank cheap physical measurements by Expected Value of Information (EVOI)."""
+    from printsim.engine.voi import rank_next_measurements
+
+    base_spec = PrinterSpec.from_yaml(base_spec_path)
+    candidates = [PrinterSpec.from_yaml(cand_spec_path)]
+    for p in extra_candidates or []:
+        candidates.append(PrinterSpec.from_yaml(p))
+
+    report = rank_next_measurements(
+        base_spec,
+        candidates,
+        primary_metric=metric,
+        filament_id=filament,
+        already_measured=already_measured or None,
+        include_model_discrepancy=not no_discrepancy,
+        max_structural_groups=max_groups,
+        rank_by=rank_by,  # type: ignore[arg-type]
+        n_outer_samples=outer_samples,
+        n_inner_samples=inner_samples,
+        seed=seed,
+    )
+    data = report.to_dict()
+    if json_out:
+        typer.echo(json.dumps(data, indent=2))
+        return
+
+    console.print(
+        Panel.fit(
+            f"Prior winner: [bold green]{data['prior_winner_label']}[/bold green] "
+            f"(P={data['prior_win_probability']:.1%}) vs {data['runner_up_label']}\n"
+            f"EVPI: {data['evpi']} {data['metric_unit']}  |  "
+            f"Decision uncertainty: {data['decision_uncertainty_probability']:.1%}",
+            title="Next-Measurement Value of Information (EVOI)",
+        )
+    )
+    table = Table(show_header=True, header_style="bold magenta")
+    table.add_column("#", justify="right")
+    table.add_column("Measurement")
+    table.add_column("Effort")
+    table.add_column("EVOI", justify="right")
+    table.add_column("EVOI/Effort", justify="right")
+    table.add_column("Flip Prob", justify="right")
+    table.add_column("Var Share", justify="right")
+    for rec in data["recommendations"]:
+        table.add_row(
+            str(rec["rank"]),
+            f"{rec['label']} ({rec['measurement_id']})",
+            f"{rec['effort_tier']} ({rec['estimated_minutes']}m)",
+            f"{rec['evoi']}",
+            f"{rec['evoi_per_effort']}",
+            f"{rec['decision_flip_probability']:.1%}",
+            f"{rec['variance_share_pct']:.1f}%",
+        )
+    console.print(table)
+
+
+@app.command("planner-crosscheck")
+def planner_crosscheck_cmd(
+    spec_path: Path = typer.Argument(..., exists=True, help="Path to printer YAML spec"),
+    gcode: Optional[Path] = typer.Option(None, "--gcode", "-g", exists=True, help="Optional G-code file (defaults to built-in functional bracket)"),
+    backend: str = typer.Option("auto", "--backend", help="Reference backend: auto, kalico_sil, or analytical"),
+    mcr: float = typer.Option(0.5, "--mcr", min=0.0, max=0.95, help="Klipper minimum_cruise_ratio"),
+    no_segments: bool = typer.Option(False, "--no-segments", help="Omit per-segment comparison array in JSON"),
+    json_out: bool = typer.Option(False, "--json", help="Emit machine-readable JSON"),
+) -> None:
+    """Cross-check PrintSim's fast G-code planner against Klipper/Kalico SIL reference replay."""
+    from printsim.sil.planner_crosscheck import (
+        PlannerCrossCheckConfig,
+        build_functional_bracket_gcode,
+        cross_check_planner,
+    )
+
+    spec = PrinterSpec.from_yaml(spec_path)
+    if gcode is not None:
+        gcode_text = gcode.read_text(encoding="utf-8")
+        job_name = gcode.stem
+    else:
+        gcode_text = build_functional_bracket_gcode()
+        job_name = "functional_bracket"
+
+    kin_type = "cartesian" if "cartesian" in str(spec.architecture) else "corexy"
+    cfg = PlannerCrossCheckConfig(
+        minimum_cruise_ratio=mcr,
+        kinematics_type=kin_type,
+        reference_backend=backend,
+    )
+    report = cross_check_planner(
+        gcode_text,
+        spec=spec,
+        config=cfg,
+        job_name=job_name,
+    )
+    if json_out:
+        typer.echo(json.dumps(report.to_dict(include_segments=not no_segments), indent=2))
+        return
+    console.print(report.summary_markdown())
 
 
 if __name__ == "__main__":
