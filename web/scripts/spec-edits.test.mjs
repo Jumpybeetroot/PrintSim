@@ -72,8 +72,7 @@ test("unknown BOM prices stay distinct from material estimates, known subtotals 
   assert.equal(costs.buildCostUsd(sim, { total_cost_usd: 0 }), 0);
   assert.equal(costs.formatUsd(null), "Unknown");
   assert.equal(costs.formatUsd(0), "$0");
-  const budget = fixPreview.summarizeFixPreview(sim, { total_cost_usd: 312 }, { sim, bom: partial }, "budget");
-  assert.deepEqual(budget.chips, [{ key: "cost", text: "Cost unknown", tone: "neutral" }]);
+  assert.equal(fixPreview.previewCostChange(sim, { total_cost_usd: 312 }, { sim, bom: partial }), "Cost change unknown");
 });
 
 test("Pareto excludes unpriced builds from cost comparisons and preserves physical feasibility", () => {
@@ -584,6 +583,46 @@ test("upgrade comparison keeps both projections on the current build and shows a
   assert.doesNotMatch(failed, /aria-label="Apply to build: Printed 2WD" disabled/);
 });
 
+test("hotend details lead with flow and show the acceleration tradeoff before applying or pinning", async () => {
+  const { SingleUpgradePreview } = await vite.ssrLoadModule("/src/components/ProblemUpgradeChooser.tsx");
+  const { sim } = makeTridentFixture();
+  const current = { sim, bom: { total_cost_usd: 972 } };
+  const result = { sim: structuredClone(sim), bom: { total_cost_usd: 1010 } };
+  result.sim.thermal.max_volumetric_flow_mm3_s = 24.5;
+  result.sim.motion_limits.achievable_max_accel_mm_s2 = 5500;
+  result.sim.modal_fea.limiting_modal_summary.effective_freq_hz += 2;
+  const goal = fixPreview.upgradePreviewGoal("hotend", "accel");
+  const detail = (preview, failed = false) => renderToStaticMarkup(createElement(SingleUpgradePreview, {
+    ...current, goal, preview, failed,
+  }));
+  const html = detail(result);
+  assert.match(html, /Maximum flow.*20.7 mm³\/s.*24.5 mm³\/s.*\+3.8 mm³\/s.*\+\$38 build cost/s);
+  assert.match(html, /Achievable acceleration.*5,600 mm\/s².*class="worse">5,500 mm\/s².*Limiting resonance/s);
+  assert.equal(html.match(/Maximum flow/g).length, 1);
+  assert.match(detail(null), /Maximum flow.*Calculating…/s);
+  assert.doesNotMatch(detail(null, true), /build cost|Achievable acceleration/);
+  const option = { label: "Dragon HF", result, onApply() {} };
+  const pinned = renderToStaticMarkup(createElement(UpgradeComparison, {
+    current, pinned: option, selected: null, goal, failed: false, onUnpin() {},
+  }));
+  assert.match(pinned, /Maximum flow.*24.5 mm³\/s.*Added cost.*\+\$38.*Achievable acceleration.*Current 5,600 mm\/s².*5,500 mm\/s²/s);
+});
+
+test("a gantry preview keeps the selected motion or value metric and uses acceleration for a flow goal", () => {
+  for (const goal of ["accel", "quality", "stiffness", "budget"]) {
+    assert.equal(fixPreview.upgradePreviewGoal("belt", goal), goal);
+  }
+  assert.equal(fixPreview.upgradePreviewGoal("belt", "flow"), "accel");
+  assert.equal(fixPreview.upgradePreviewGoal("thermal", "quality"), "quality");
+  const { sim } = makeTridentFixture();
+  const current = { sim, bom: null };
+  const preview = { sim: structuredClone(sim), bom: null };
+  preview.sim.motion_limits.achievable_max_accel_mm_s2 += 1500;
+  preview.sim.static_fea.accel_deflection_y_um += 1;
+  preview.sim.modal_fea.limiting_modal_summary.effective_freq_hz += 0.1;
+  assert.deepEqual(fixPreview.secondaryUpgradeReadings(current, preview, "accel").map((r) => [r.goal, r.worse]), [["stiffness", true]]);
+});
+
 test("Compare all shows each compatible hotend's flow, mount and cost against the installed build", async () => {
   const { UpgradeOptionsDialog } = await vite.ssrLoadModule("/src/components/UpgradeOptionsDialog.tsx");
   const { sim } = makeTridentFixture();
@@ -599,7 +638,7 @@ test("Compare all shows each compatible hotend's flow, mount and cost against th
     { id: "another", label: "Next hotend", note: "", status: "queued" },
   ];
   const html = renderToStaticMarkup(createElement(UpgradeOptionsDialog, {
-    title: "Compare hotends", current, goal: "accel", hotends: true, rows,
+    title: "Compare hotends", current, metricGoal: fixPreview.upgradePreviewGoal("hotend", "accel"), hotends: true, rows,
     onClose() {}, onChoose() {}, onRetry() {},
   }));
   for (const text of [

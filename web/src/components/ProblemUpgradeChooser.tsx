@@ -2,7 +2,7 @@ import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { CatalogResponse, PrinterBOMResponse, PrinterSpecData, SimulationResponse } from "../types";
 import { applyGuidedFix, type GuidedProblem, type WizardGoal } from "../utils/guidedDiagnostics";
 import {
-  guidedGoalReading, previewCostChange, summarizeFixPreview,
+  guidedGoalDelta, guidedGoalReading, previewCostChange, secondaryUpgradeReadings, upgradePreviewGoal,
   type FixPreviewResult, type FixPreviewRunner,
 } from "../utils/fixPreview";
 import { buildCostUsd, formatUsd } from "../utils/simMetrics";
@@ -59,7 +59,7 @@ interface ComparisonBatch {
   sim: SimulationResponse;
   catalog: CatalogResponse | null;
   problemId: string;
-  goal: WizardGoal;
+  metricGoal: WizardGoal;
   runner: FixPreviewRunner;
   rows: CandidateRow[];
 }
@@ -94,7 +94,7 @@ function CompareAllPreviews({ batch, bom, hotends, onClose, onChoose }: {
   const title = hotends ? "Compare hotends" : batch.spec.architecture === "corexy"
     ? "Compare gantry and belt upgrades" : "Compare belt upgrades";
   return (
-    <UpgradeOptionsDialog title={title} hotends={hotends} current={{ sim: batch.sim, bom }} goal={batch.goal}
+    <UpgradeOptionsDialog title={title} hotends={hotends} current={{ sim: batch.sim, bom }} metricGoal={batch.metricGoal}
       rows={rows} onClose={() => onClose(rows)}
       onChoose={(choiceId) => {
         const row = rows.find((item) => item.id === choiceId);
@@ -121,13 +121,15 @@ function IncompletePrice({ label, sim, bom }: { label: string } & FixPreviewResu
   );
 }
 
-function SingleUpgradePreview({ sim, bom, goal, preview, failed }: FixPreviewResult & {
+export function SingleUpgradePreview({ sim, bom, goal, preview, failed }: FixPreviewResult & {
   goal: WizardGoal;
   preview?: FixPreviewResult | null;
   failed: boolean;
 }) {
   const current = guidedGoalReading(sim, bom, goal);
   const prediction = preview ? guidedGoalReading(preview.sim, preview.bom, goal).text : failed ? "Unavailable" : "Calculating…";
+  const change = preview && guidedGoalDelta({ sim, bom }, preview, goal);
+  const secondary = preview ? secondaryUpgradeReadings({ sim, bom }, preview, goal) : [];
   return (
     <>
       <span className="gw-reading-label">{current.label}</span>
@@ -138,12 +140,17 @@ function SingleUpgradePreview({ sim, bom, goal, preview, failed }: FixPreviewRes
       </div>
       {preview && (
         <>
-          <strong className="gw-upgrade-cost">{previewCostChange(sim, bom, preview)}</strong>
-          <div className="gw-fix-preview">
-            {summarizeFixPreview(sim, bom, preview, goal).chips.filter((chip) => chip.key !== "cost").map((chip) => (
-              <span key={chip.key} className={`gw-fix-delta ${chip.tone}`}>{chip.text}</span>
-            ))}
+          <div className="gw-preview-change">
+            {change && change.text !== "Unknown" && <span className={`gw-fix-delta ${change.tone}`}>{change.text}</span>}
+            <strong className="gw-upgrade-cost">{previewCostChange(sim, bom, preview)}</strong>
           </div>
+          {secondary.length > 0 && <dl className="gw-preview-effects">
+            {secondary.map((reading) => <div key={reading.goal}>
+              <dt>{reading.label}</dt>
+              <dd>{reading.before} <span aria-hidden="true">→</span><span className="sr-only">to</span>{" "}
+                <strong className={reading.worse ? "worse" : "better"}>{reading.after}</strong></dd>
+            </div>)}
+          </dl>}
           <IncompletePrice label="Current" sim={sim} bom={bom} />
           <IncompletePrice label="Predicted" {...preview} />
         </>
@@ -162,8 +169,10 @@ export function ProblemUpgradeChooser({
   const [completed, setCompleted] = useState<CompletedPreview | null>(null);
   const [pin, setPin] = useState<CompletedPreview | null>(null);
   const [batch, setBatch] = useState<ComparisonBatch | null>(null);
+  const hotendSuggestion = problem.id === "hotend_flow_limit" || problem.id === "hotend_target_unreachable";
+  const metricGoal = upgradePreviewGoal(hotendSuggestion ? "hotend" : problem.category, goal);
   const currentBatch = inputsCurrent && batch?.spec === spec && batch.sim === sim &&
-    batch.catalog === catalog && batch.problemId === problem.id && batch.goal === goal && batch.runner === onPreviewSpec &&
+    batch.catalog === catalog && batch.problemId === problem.id && batch.metricGoal === metricGoal && batch.runner === onPreviewSpec &&
     batch.rows.length === problem.fixes.length && batch.rows.every((row, i) => row.id === problem.fixes[i].id) ? batch : null;
   const comparing = Boolean(currentBatch?.open);
   useEffect(() => {
@@ -203,7 +212,6 @@ export function ProblemUpgradeChooser({
 
   const preview = outcome?.result;
   const failed = !onPreviewSpec || (outcome !== null && !preview);
-  const hotendSuggestion = problem.id === "hotend_flow_limit" || problem.id === "hotend_target_unreachable";
   const canCompareAll = hotendSuggestion || problem.category === "belt";
   const comparisonLabel = hotendSuggestion ? "Compare all hotends" : spec.architecture === "corexy"
     ? "Compare all gantry and belt upgrades" : "Compare all belt upgrades";
@@ -221,7 +229,7 @@ export function ProblemUpgradeChooser({
         note: hotendSuggestion ? item.mountNote ?? "Mount details unavailable" : item.impactHint,
       };
     });
-    setBatch({ open: true, spec, sim, catalog, problemId: problem.id, goal, runner: onPreviewSpec, rows });
+    setBatch({ open: true, spec, sim, catalog, problemId: problem.id, metricGoal, runner: onPreviewSpec, rows });
   };
   const label = hotendSuggestion ? "Upgrade the hotend" : problem.category === "belt" && spec.architecture !== "corexy"
     ? "Tune the belt drive" : chooserLabels[problem.category];
@@ -306,7 +314,7 @@ export function ProblemUpgradeChooser({
 
       {pinned && pinnedFix && (
         <>
-          <UpgradeComparison baseline={baseline} current={{ sim, bom }} goal={goal} failed={failed}
+          <UpgradeComparison baseline={baseline} current={{ sim, bom }} goal={metricGoal} failed={failed}
             pinned={{ label: pinnedFix.label, result: pinned.result, onApply: () => apply(pinned.selection, pinnedFix.changeLabel),
               onSkip: (button) => skip(button, pinnedFix) }}
             selected={active && fix && hasChanges
@@ -324,10 +332,10 @@ export function ProblemUpgradeChooser({
       )}
       {active && fix && (
         <div className="gw-upgrade-detail">
+          {hasChanges && !pinned && <SingleUpgradePreview sim={sim} bom={bom} goal={metricGoal} preview={preview} failed={failed} />}
           <p className="gw-goal-detail">{fix.impactHint}</p>
           {hasChanges ? (
             <>
-              {!pinned && <SingleUpgradePreview sim={sim} bom={bom} goal={goal} preview={preview} failed={failed} />}
               <details>
                 <summary>{changes.length} {changes.length === 1 ? "setting" : "settings"} will change</summary>
                 <dl className="gw-upgrade-changes">

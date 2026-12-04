@@ -35,7 +35,7 @@ interface UpgradeOptionsDialogProps {
   title: string;
   hotends: boolean;
   current: FixPreviewResult;
-  goal: WizardGoal;
+  metricGoal: WizardGoal;
   rows: UpgradeOptionRow[];
   onClose: () => void;
   onChoose: (id: string) => void;
@@ -43,11 +43,10 @@ interface UpgradeOptionsDialogProps {
 }
 
 export function UpgradeOptionsDialog({
-  title, hotends, current, goal, rows, onClose, onChoose, onRetry,
+  title, hotends, current, metricGoal, rows, onClose, onChoose, onRetry,
 }: UpgradeOptionsDialogProps) {
   const [sort, setSort] = useState<OptionSort>("original");
   const [improvementsOnly, setImprovementsOnly] = useState(false);
-  const metricGoal = hotends ? "flow" : goal;
   const currentMetric = guidedGoalReading(current.sim, current.bom, metricGoal);
   const currentCost = buildCostUsd(current.sim, current.bom);
   const finished = rows.filter((row) => row.status === "ready" || row.status === "failed").length;

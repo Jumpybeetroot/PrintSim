@@ -3343,6 +3343,8 @@
   margin-bottom: 4px;
 }
 
+.gw-compare-table th[scope="row"] small { display: block; font-size: inherit; }
+
 .gw-compare-table tbody tr {
   border-top: 1px solid var(--border);
 }
@@ -3510,18 +3512,25 @@
 }
 
 /* Simulated changes for the selected upgrade. */
-.gw-fix-preview {
+.gw-preview-change {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  min-height: 18px;
-  margin-top: 2px;
+  gap: 4px 8px;
 }
 
-.gw-fix-preview:empty {
-  display: none;
+.gw-preview-effects {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
 }
+
+.gw-preview-effects > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; }
+.gw-preview-effects dd { margin: 0; font-variant-numeric: tabular-nums; }
+.gw-preview-effects .worse { color: var(--red-text); }
+.gw-preview-effects .better { color: var(--green-text); }
 
 .gw-fix-delta {
   font-size: var(--fs-xs);

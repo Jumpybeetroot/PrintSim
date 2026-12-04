@@ -1,5 +1,5 @@
 import React from "react";
-import { formatAddedCost, guidedGoalReading, type FixPreviewResult } from "../utils/fixPreview";
+import { formatAddedCost, guidedGoalReading, secondaryUpgradeReadings, type FixPreviewResult } from "../utils/fixPreview";
 import type { WizardGoal } from "../utils/guidedDiagnostics";
 import { buildCostUsd, formatUsd } from "../utils/simMetrics";
 import { diffPrinterSpecs } from "../utils/specDiff";
@@ -45,6 +45,14 @@ export function UpgradeComparison({ current, baseline, pinned, selected, failed,
     && currentCost === buildCostUsd(baseline.sim, baseline.bom)
   );
   const options = [pinned, selected];
+  const tradeoffs = new Set(options.flatMap((option) => option?.result
+    ? secondaryUpgradeReadings(current, option.result, goal).filter((reading) => reading.worse).map((reading) => reading.goal)
+    : []));
+  const projected = (option: ComparisonOption | null, metricGoal: WizardGoal) => {
+    if (!option) return "—";
+    if (!option.result) return failed ? "Unavailable" : "Calculating…";
+    return guidedGoalReading(option.result.sim, option.result.bom, metricGoal).text;
+  };
   return (
     <section className="gw-compare" aria-label="Compare upgrades">
       <div className="gw-compare-heading">
@@ -63,16 +71,21 @@ export function UpgradeComparison({ current, baseline, pinned, selected, failed,
         </thead>
         <tbody>
           <tr>
+            <th scope="row">{metric.label}</th>
+            {options.map((option, i) => <td key={i} aria-live="polite">{projected(option, goal)}</td>)}
+          </tr>
+          <tr>
             <th scope="row" title="Cost change from the current build">Added cost</th>
             {options.map((option, i) => <td key={i}>{option?.result
               ? formatAddedCost(currentCost, buildCostUsd(option.result.sim, option.result.bom)) : "—"}</td>)}
           </tr>
-          <tr>
-            <th scope="row">{metric.label}</th>
-            {options.map((option, i) => <td key={i} aria-live="polite">{option?.result
-              ? guidedGoalReading(option.result.sim, option.result.bom, goal).text
-              : option ? (failed ? "Unavailable" : "Calculating…") : "—"}</td>)}
-          </tr>
+          {Array.from(tradeoffs, (key) => {
+            const reading = guidedGoalReading(current.sim, current.bom, key);
+            return <tr key={key}>
+              <th scope="row">{reading.label}<small>Current {reading.text}</small></th>
+              {options.map((option, i) => <td key={i}>{projected(option, key)}</td>)}
+            </tr>;
+          })}
           <tr>
             <td />
             {options.map((option, i) => <td key={i}>{option && (
