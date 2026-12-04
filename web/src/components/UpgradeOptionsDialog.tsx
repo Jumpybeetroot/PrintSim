@@ -40,11 +40,10 @@ interface UpgradeOptionsDialogProps {
   onClose: () => void;
   onChoose: (id: string) => void;
   onRetry: (id: string) => void;
-  onPreviewTogether?: () => void;
 }
 
 export function UpgradeOptionsDialog({
-  title, hotends, current, goal, rows, onClose, onChoose, onRetry, onPreviewTogether,
+  title, hotends, current, goal, rows, onClose, onChoose, onRetry,
 }: UpgradeOptionsDialogProps) {
   const [sort, setSort] = useState<OptionSort>("original");
   const [improvementsOnly, setImprovementsOnly] = useState(false);
@@ -111,8 +110,6 @@ export function UpgradeOptionsDialog({
         </label>
         <label className="checkbox-row"><input type="checkbox" checked={improvementsOnly}
           onChange={(event) => setImprovementsOnly(event.target.checked)} />Only show improvements</label>
-        {onPreviewTogether && <button type="button" className="btn" aria-haspopup="dialog"
-          aria-label="Preview gantry and hotend together" onClick={onPreviewTogether}>Preview together…</button>}
       </div>
       <div className="gw-options-scroll">
         <table className="gw-options-table" aria-label={title}>

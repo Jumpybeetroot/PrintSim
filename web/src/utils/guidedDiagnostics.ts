@@ -15,7 +15,7 @@ import {
   resolveKitSettings,
 } from "./kitPresets";
 import { prettifySolverText } from "./displayText";
-import { hasUpgradeSuggestion, remainingUpgradeProblems, skippedUpgradeIds, type SkippedUpgrade } from "./skippedUpgrades";
+import { hasUpgradeSuggestion, remainingUpgradeProblems, type SkippedUpgrade } from "./skippedUpgrades";
 import { inferAutoXBeamMaterial, isCarbonTubeMaterial } from "./beamMaterials";
 import {
   achievableAccelMmS2,
@@ -111,17 +111,6 @@ function isPrintedMaterial(mat: string | undefined | null): boolean {
 
 type BeltAxis = "X" | "Y" | null;
 
-function limitingBeltAxis(spec: PrinterSpecData, sim: SimulationResponse): BeltAxis {
-  const independent = spec.architecture === "cartesian_bedslinger" || spec.architecture === "box_cartesian";
-  return independent ? sim.modal_fea.limiting_modal_summary?.limiting_axis ?? "Y" : null;
-}
-
-function isBeltDriven(spec: PrinterSpecData, axis: BeltAxis): boolean {
-  if (axis === "X") return spec.gantry.x_drive_kind !== "linear_motor";
-  if (axis === "Y") return spec.gantry.y_drive_kind !== "linear_motor";
-  return true;
-}
-
 const GUIDED_BELT_WIDTHS: Partial<Record<BeltType, number>> = {
   gt2_6mm: 6,
   gt2_9mm: 9,
@@ -154,10 +143,11 @@ function setGuidedBelt(
   }
 }
 
-function guidedBeltHardwareFixes(
+function guidedBeltFixes(
   spec: PrinterSpecData,
   axis: BeltAxis,
-  sim: SimulationResponse,
+  currentKit: GantryHardwareKitType,
+  bracketTensionLimit: number | undefined,
   catalog: CatalogResponse | null
 ): GuidedFixAction[] {
   const gantry = spec.gantry;
@@ -168,10 +158,6 @@ function guidedBeltHardwareFixes(
     !catalog?.belts?.length || catalog.belts.some((entry) => entry.id === type);
 
   if (spec.architecture === "corexy" && currentWidth) {
-    const requestedKit = gantry.hardware_kit ?? "auto";
-    const currentKit = requestedKit === "auto"
-      ? (sim.geometry?.gantry_brackets?.hardware_kit as GantryHardwareKitType | undefined) ?? "auto"
-      : requestedKit;
     const kits = catalog?.gantry_hardware_kits?.length
       ? catalog.gantry_hardware_kits
       : FALLBACK_GANTRY_HARDWARE_KITS;
@@ -234,23 +220,12 @@ function guidedBeltHardwareFixes(
     }
   }
 
-  return fixes;
-}
-
-function guidedBeltFixes(
-  spec: PrinterSpecData,
-  axis: BeltAxis,
-  sim: SimulationResponse,
-  catalog: CatalogResponse | null
-): GuidedFixAction[] {
-  const fixes = guidedBeltHardwareFixes(spec, axis, sim, catalog);
-  const belt = axis === "Y" ? spec.gantry.y_belt ?? spec.gantry.belt : spec.gantry.belt;
   const beltItem = catalog?.belts?.find((entry) => entry.id === belt.type);
   const narrow = belt.type === "gt2_6mm";
   const targetN = Math.min(
     narrow ? 24 : 50,
     beltItem?.max_working_tension_n ?? Infinity,
-    sim.geometry?.gantry_brackets?.creep_tension_limit_n ?? Infinity
+    bracketTensionLimit ?? Infinity
   );
   if (belt.pretension_n < (narrow ? 22 : 45) && targetN > belt.pretension_n) {
     const label = `Raise ${axis ? axis + "-axis belt" : "belt"} tension to ${targetN} N`;
@@ -264,61 +239,6 @@ function guidedBeltFixes(
     });
   }
   return fixes;
-}
-
-function guidedHotendFixes(
-  spec: PrinterSpecData,
-  th: SimulationResponse["thermal"],
-  catalog: CatalogResponse | null
-): GuidedFixAction[] {
-  const installed = installedHotendId(spec, catalog);
-  return compatibleHotendPresets(spec, catalog)
-    .filter((hp) => hp.id !== installed && hp.max_temp_c >= th.target_temp_c)
-    .map((hp): GuidedFixAction => {
-      const label = hp.short_name || hp.name;
-      const mountNote = hotendMountNote(spec, hp, catalog);
-      return {
-        id: `fix-hotend-${hp.id}`,
-        label,
-        mountNote,
-        impactHint: [mountNote, `Preview ${label} with ${th.filament_name} at ${th.target_temp_c}°C.`].filter(Boolean).join(" "),
-        changeLabel: `Hotend → ${label}`,
-        apply: (draft) => applyHotendPreset(draft, hp, catalog),
-      };
-    });
-}
-
-export function buildUpgradePairOptions(
-  sim: SimulationResponse,
-  spec: PrinterSpecData,
-  catalog: CatalogResponse | null,
-  skipped: SkippedUpgrade[]
-): { gantries: GuidedFixAction[]; hotends: GuidedFixAction[] } {
-  const { groups, options } = skippedUpgradeIds(skipped);
-  const available = (fix: GuidedFixAction) => !options.has(fix.id);
-  let gantries: GuidedFixAction[] = [];
-  if (!groups.has("belt_stretch")) {
-    const limitingAxis = limitingBeltAxis(spec, sim);
-    const axes: BeltAxis[] = limitingAxis ? [limitingAxis, limitingAxis === "X" ? "Y" : "X"] : [null];
-    for (const axis of axes) {
-      if (!isBeltDriven(spec, axis)) continue;
-      gantries = guidedBeltHardwareFixes(spec, axis, sim, catalog).filter(available);
-      if (gantries.length) break;
-    }
-  }
-  const skipHotends = groups.has("hotend_flow_limit") || groups.has("hotend_target_unreachable");
-  const hotends = skipHotends ? [] : guidedHotendFixes(spec, sim.thermal, catalog).filter(available);
-  return { gantries, hotends };
-}
-
-export function applyUpgradePair(
-  spec: PrinterSpecData,
-  gantry: GuidedFixAction,
-  hotend: GuidedFixAction
-): PrinterSpecData {
-  const next = applyGuidedFix(spec, gantry);
-  hotend.apply(next);
-  return next;
 }
 
 function usesCpapBlower(tp: ToolheadPresetItem): boolean {
@@ -584,11 +504,19 @@ export function buildGuidedProblems(
 
   // 4. Belt stretch limiting shaper / acceleration
   const beltCause = lim?.top_overall_causes?.find((c) => c.category === "belt");
-  const beltAxis = limitingBeltAxis(spec, sim);
-  if (isBeltDriven(spec, beltAxis) && (beltShare >= 30 || (beltCause && beltCause.share_pct >= 25))) {
+  const independentBelts = spec.architecture === "cartesian_bedslinger" || spec.architecture === "box_cartesian";
+  const beltAxis = independentBelts ? limAxis : null;
+  const limitingDrive = beltAxis === "X" ? spec.gantry.x_drive_kind : beltAxis === "Y" ? spec.gantry.y_drive_kind : "belt";
+  if (limitingDrive !== "linear_motor" && (beltShare >= 30 || (beltCause && beltCause.share_pct >= 25))) {
     const effShare = Math.max(beltShare, Math.round(beltCause?.share_pct ?? 0));
     const belt = beltAxis === "Y" ? spec.gantry.y_belt ?? spec.gantry.belt : spec.gantry.belt;
-    const fixes = guidedBeltFixes(spec, beltAxis, sim, catalog);
+    const requestedKit = spec.gantry.hardware_kit ?? "auto";
+    const currentKit = requestedKit === "auto"
+      ? (sim.geometry?.gantry_brackets?.hardware_kit as GantryHardwareKitType | undefined) ?? "auto"
+      : requestedKit;
+    const fixes = guidedBeltFixes(
+      spec, beltAxis, currentKit, sim.geometry?.gantry_brackets?.creep_tension_limit_n, catalog
+    );
     const sev: GuidedProblemSeverity = effShare >= 48 || limFreqHz < 45 ? "high" : "moderate";
     problems.push({
       id: "belt_stretch",
@@ -884,7 +812,21 @@ export function buildGuidedProblems(
     th.max_volumetric_flow_mm3_s < 24 ||
     (ml?.speed_limiting_factor === "hotend_flow" && th.max_volumetric_flow_mm3_s < 30);
   if (th.target_temp_reachable === false || flowIsLimiting) {
-    const fixes = guidedHotendFixes(spec, th, catalog);
+    const installed = installedHotendId(spec, catalog);
+    const fixes: GuidedFixAction[] = compatibleHotendPresets(spec, catalog)
+      .filter((hp) => hp.id !== installed && hp.max_temp_c >= th.target_temp_c)
+      .map((hp): GuidedFixAction => {
+        const label = hp.short_name || hp.name;
+        const mountNote = hotendMountNote(spec, hp, catalog);
+        return {
+          id: `fix-hotend-${hp.id}`,
+          label,
+          mountNote,
+          impactHint: [mountNote, `Preview ${label} with ${th.filament_name} at ${th.target_temp_c}°C.`].filter(Boolean).join(" "),
+          changeLabel: `Hotend → ${label}`,
+          apply: (draft) => applyHotendPreset(draft, hp, catalog),
+        };
+      });
     const noUpgradeReason = fixes.length
       ? undefined
       : `No compatible hotend replacement is listed for ${spec.toolhead.name} at ${th.target_temp_c}°C.`;

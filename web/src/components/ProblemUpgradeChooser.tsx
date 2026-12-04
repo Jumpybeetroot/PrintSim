@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { CatalogResponse, PrinterBOMResponse, PrinterSpecData, SimulationResponse } from "../types";
-import { applyGuidedFix, buildUpgradePairOptions, type GuidedProblem, type WizardGoal } from "../utils/guidedDiagnostics";
+import { applyGuidedFix, type GuidedProblem, type WizardGoal } from "../utils/guidedDiagnostics";
 import {
   guidedGoalReading, previewCostChange, summarizeFixPreview,
   type FixPreviewResult, type FixPreviewRunner,
@@ -9,7 +9,6 @@ import { buildCostUsd, formatUsd } from "../utils/simMetrics";
 import { diffPrinterSpecs } from "../utils/specDiff";
 import { UpgradeComparison, type ComparisonBaseline } from "./UpgradeComparison";
 import { UpgradeOptionsDialog, type UpgradeOptionRow } from "./UpgradeOptionsDialog";
-import { PairedUpgradeDialog } from "./PairedUpgradeDialog";
 import { useUpgradePreferences } from "./SkippedUpgrades";
 
 const chooserLabels: Record<GuidedProblem["category"], string> = {
@@ -65,12 +64,10 @@ interface ComparisonBatch {
   rows: CandidateRow[];
 }
 
-function CompareAllPreviews({ batch, bom, hotends, paused, onPreviewTogether, onClose, onChoose }: {
+function CompareAllPreviews({ batch, bom, hotends, onClose, onChoose }: {
   batch: ComparisonBatch;
   bom: PrinterBOMResponse | null;
   hotends: boolean;
-  paused: boolean;
-  onPreviewTogether?: () => void;
   onClose: (rows: CandidateRow[]) => void;
   onChoose: (row: CandidateRow, result: FixPreviewResult) => void;
 }) {
@@ -80,7 +77,7 @@ function CompareAllPreviews({ batch, bom, hotends, paused, onPreviewTogether, on
   const id = next?.id;
   const candidate = next?.candidate;
   useEffect(() => {
-    if (!id || !candidate || paused) return;
+    if (!id || !candidate) return;
     const controller = new AbortController();
     const update = (status: UpgradeOptionRow["status"], result?: FixPreviewResult) => {
       if (controller.signal.aborted) return;
@@ -92,13 +89,13 @@ function CompareAllPreviews({ batch, bom, hotends, paused, onPreviewTogether, on
       () => update("failed"),
     );
     return () => controller.abort();
-  }, [id, candidate, batch.runner, paused]);
+  }, [id, candidate, batch.runner]);
 
   const title = hotends ? "Compare hotends" : batch.spec.architecture === "corexy"
     ? "Compare gantry and belt upgrades" : "Compare belt upgrades";
   return (
     <UpgradeOptionsDialog title={title} hotends={hotends} current={{ sim: batch.sim, bom }} goal={batch.goal}
-      rows={rows} onClose={() => onClose(rows)} onPreviewTogether={onPreviewTogether}
+      rows={rows} onClose={() => onClose(rows)}
       onChoose={(choiceId) => {
         const row = rows.find((item) => item.id === choiceId);
         if (row?.status === "ready" && row.result) {
@@ -159,25 +156,12 @@ export function ProblemUpgradeChooser({
   problem, sim, spec, catalog, bom, baseline, goal, inputsCurrent, onPreviewSpec, onApplySpec,
 }: ChooserProps) {
   const selectId = useId();
-  const { skipped, setSkipped } = useUpgradePreferences();
+  const { setSkipped } = useUpgradePreferences();
   const selectRef = useRef<HTMLSelectElement>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [completed, setCompleted] = useState<CompletedPreview | null>(null);
   const [pin, setPin] = useState<CompletedPreview | null>(null);
   const [batch, setBatch] = useState<ComparisonBatch | null>(null);
-  const hotendSuggestion = problem.id === "hotend_flow_limit" || problem.id === "hotend_target_unreachable";
-  const canCompareAll = hotendSuggestion || problem.category === "belt";
-  const pairOptions = useMemo(() => {
-    if (!canCompareAll || !inputsCurrent || !onPreviewSpec) return null;
-    const choices = buildUpgradePairOptions(sim, spec, catalog, skipped);
-    if (!choices.gantries.length || !choices.hotends.length) return null;
-    return { ...choices, runner: onPreviewSpec, goal, problemId: problem.id };
-  }, [canCompareAll, inputsCurrent, onPreviewSpec, sim, spec, catalog, skipped, goal, problem.id]);
-  const [pair, setPair] = useState<{ source: NonNullable<typeof pairOptions>; initialId?: string } | null>(null);
-  const currentPair = pair && pair.source === pairOptions ? pair : null;
-  useEffect(() => {
-    if (pair && !currentPair) setPair(null);
-  }, [pair, currentPair]);
   const currentBatch = inputsCurrent && batch?.spec === spec && batch.sim === sim &&
     batch.catalog === catalog && batch.problemId === problem.id && batch.goal === goal && batch.runner === onPreviewSpec &&
     batch.rows.length === problem.fixes.length && batch.rows.every((row, i) => row.id === problem.fixes[i].id) ? batch : null;
@@ -208,20 +192,19 @@ export function ProblemUpgradeChooser({
   const outcome = completed && completed.selection === active && completed.runner === onPreviewSpec ? completed : null;
 
   useEffect(() => {
-    if (!active || !hasChanges || !onPreviewSpec || comparing || currentPair || outcome) return;
+    if (!active || !hasChanges || !onPreviewSpec || comparing || outcome) return;
     const controller = new AbortController();
     const finish = (result: FixPreviewResult | null) => {
       if (!controller.signal.aborted) setCompleted({ selection: active, runner: onPreviewSpec, result });
     };
     void onPreviewSpec(active.candidate, controller.signal).then(finish, () => finish(null));
     return () => controller.abort();
-  }, [active, hasChanges, onPreviewSpec, comparing, currentPair, outcome]);
+  }, [active, hasChanges, onPreviewSpec, comparing, outcome]);
 
   const preview = outcome?.result;
   const failed = !onPreviewSpec || (outcome !== null && !preview);
-  const openPair = pairOptions ? () => setPair({ source: pairOptions, initialId: fix?.id }) : undefined;
-  const canPairSelection = fix && pairOptions &&
-    (hotendSuggestion ? pairOptions.hotends : pairOptions.gantries).some((item) => item.id === fix.id);
+  const hotendSuggestion = problem.id === "hotend_flow_limit" || problem.id === "hotend_target_unreachable";
+  const canCompareAll = hotendSuggestion || problem.category === "belt";
   const comparisonLabel = hotendSuggestion ? "Compare all hotends" : spec.architecture === "corexy"
     ? "Compare all gantry and belt upgrades" : "Compare all belt upgrades";
   const openComparison = () => {
@@ -257,13 +240,11 @@ export function ProblemUpgradeChooser({
       next?.focus();
     });
   };
-  const apply = (candidate: PrinterSpecData, changeLabel: string) => {
-    onApplySpec(candidate, changeLabel);
+  const apply = (choice: Selection, changeLabel: string) => {
+    onApplySpec(choice.candidate, changeLabel);
     setSelection(null);
     setCompleted(null);
     setPin(null);
-    setPair(null);
-    setBatch(null);
   };
 
   return (
@@ -306,7 +287,6 @@ export function ProblemUpgradeChooser({
 
       {currentBatch?.open && (
         <CompareAllPreviews batch={currentBatch} bom={bom} hotends={hotendSuggestion}
-          paused={Boolean(currentPair)} onPreviewTogether={openPair}
           onClose={(rows) => {
             setBatch({ ...currentBatch, open: false, rows });
             const reviewed = rows.find((row) => row.candidate === active?.candidate && row.status === "ready");
@@ -324,19 +304,13 @@ export function ProblemUpgradeChooser({
         />
       )}
 
-      {currentPair && (
-        <PairedUpgradeDialog spec={spec} current={{ sim, bom }} goal={currentPair.source.goal}
-          gantries={currentPair.source.gantries} hotends={currentPair.source.hotends} initialId={currentPair.initialId}
-          runner={currentPair.source.runner} onClose={() => setPair(null)} onApply={apply} />
-      )}
-
       {pinned && pinnedFix && (
         <>
           <UpgradeComparison baseline={baseline} current={{ sim, bom }} goal={goal} failed={failed}
-            pinned={{ label: pinnedFix.label, result: pinned.result, onApply: () => apply(pinned.selection.candidate, pinnedFix.changeLabel),
+            pinned={{ label: pinnedFix.label, result: pinned.result, onApply: () => apply(pinned.selection, pinnedFix.changeLabel),
               onSkip: (button) => skip(button, pinnedFix) }}
             selected={active && fix && hasChanges
-              ? { label: fix.label, result: preview, onApply: () => apply(active.candidate, fix.changeLabel),
+              ? { label: fix.label, result: preview, onApply: () => apply(active, fix.changeLabel),
                 onSkip: (button) => skip(button, fix) } : null}
             onUnpin={() => {
               setPin(null);
@@ -371,7 +345,7 @@ export function ProblemUpgradeChooser({
               {!pinned && (
                 <div className="gw-upgrade-actions">
                   <button type="button" className="btn primary" disabled={!preview}
-                    aria-label={`Apply to build: ${fix.label}`} onClick={() => apply(active.candidate, fix.changeLabel)}>
+                    aria-label={`Apply to build: ${fix.label}`} onClick={() => apply(active, fix.changeLabel)}>
                     Apply to build
                   </button>
                   {problem.fixes.length > 1 && (
@@ -384,8 +358,6 @@ export function ProblemUpgradeChooser({
                         selectRef.current?.focus();
                       }}>Compare upgrades</button>
                   )}
-                  {canPairSelection && <button type="button" className="btn" aria-haspopup="dialog"
-                    aria-label="Preview gantry and hotend together" onClick={openPair}>Preview together…</button>}
                 </div>
               )}
             </>
