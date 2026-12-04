@@ -16,7 +16,12 @@ from printsim.fea.klipper_shaper import (
     resolve_shaper_ei_defs,
 )
 from printsim.fea.modal import ModalResult
-from printsim.gcode.parser import GCodeMove, parse_gcode
+from printsim.gcode.parser import (
+    GCodeCoverageReport,
+    GCodeMove,
+    parse_gcode,
+    parse_gcode_with_coverage,
+)
 from printsim.geometry.builder import AssemblyModel
 from printsim.kinematics.collision import check_trajectory_bounds
 from printsim.kinematics.solvers import KinematicsReport
@@ -42,6 +47,12 @@ class ToolpathSegmentResult:
     defect: str  # "ok", "travel", "ringing", "smoothing", "underextrusion", "step_skip", "belt_slip", "cooling"
     ringing_amplitude_um: float = 0.0
     corner_smoothing_um: float = 0.0
+    source_line: int | None = None
+    defects: list[str] = field(default_factory=list)
+    dwell_s: float = 0.0
+    peak_volumetric_flow_mm3_s: float = 0.0
+    underextrusion_length_mm: float = 0.0
+    underextrusion_duration_s: float = 0.0
 
 
 @dataclass
@@ -67,6 +78,23 @@ class VirtualPrintReport:
     max_corner_smoothing_um: float = 0.0
     smoothing_segments: int = 0
     belt_slip_segments: int = 0
+    quality_score_status: str = "scored"
+    gcode_coverage: GCodeCoverageReport | None = None
+    extruded_length_mm: float = 0.0
+    extruded_volume_mm3: float = 0.0
+    underextrusion_length_mm: float = 0.0
+    underextrusion_volume_mm3: float = 0.0
+    underextrusion_duration_s: float = 0.0
+    underextrusion_max_ratio: float = 0.0
+    underextrusion_max_excess_mm3_s: float = 0.0
+    ringing_length_mm: float = 0.0
+    ringing_duration_s: float = 0.0
+    smoothing_length_mm: float = 0.0
+    step_skip_length_mm: float = 0.0
+    step_skip_max_ratio: float = 0.0
+    belt_slip_length_mm: float = 0.0
+    belt_slip_max_ratio: float = 0.0
+    motion_fault_length_mm: float = 0.0
 
     def to_dict(self, max_segments: int = 1500) -> dict:
         # Downsample very large G-code toolpaths for responsive JSON API responses
@@ -98,10 +126,30 @@ class VirtualPrintReport:
             "cooling_warning_layers": self.cooling_warning_layers,
             "out_of_bounds_issues": self.out_of_bounds_issues,
             "print_quality_score": round(self.print_quality_score, 1),
+            "quality_score_status": self.quality_score_status,
+            "gcode_coverage": (
+                self.gcode_coverage.to_dict() if self.gcode_coverage is not None else None
+            ),
+            "extruded_length_mm": round(self.extruded_length_mm, 2),
+            "extruded_volume_mm3": round(self.extruded_volume_mm3, 2),
+            "underextrusion_length_mm": round(self.underextrusion_length_mm, 2),
+            "underextrusion_volume_mm3": round(self.underextrusion_volume_mm3, 2),
+            "underextrusion_duration_s": round(self.underextrusion_duration_s, 3),
+            "underextrusion_max_ratio": round(self.underextrusion_max_ratio, 3),
+            "underextrusion_max_excess_mm3_s": round(self.underextrusion_max_excess_mm3_s, 2),
+            "ringing_length_mm": round(self.ringing_length_mm, 2),
+            "ringing_duration_s": round(self.ringing_duration_s, 3),
+            "smoothing_length_mm": round(self.smoothing_length_mm, 2),
+            "step_skip_length_mm": round(self.step_skip_length_mm, 2),
+            "step_skip_max_ratio": round(self.step_skip_max_ratio, 3),
+            "belt_slip_length_mm": round(self.belt_slip_length_mm, 2),
+            "belt_slip_max_ratio": round(self.belt_slip_max_ratio, 3),
+            "motion_fault_length_mm": round(self.motion_fault_length_mm, 2),
             "segments": [
                 {
                     "index": s.index,
                     "layer_index": s.layer_index,
+                    "source_line": s.source_line,
                     "start_mm": [round(v, 2) for v in s.start_mm],
                     "end_mm": [round(v, 2) for v in s.end_mm],
                     "is_extrusion": s.is_extrusion,
@@ -111,10 +159,39 @@ class VirtualPrintReport:
                     "ringing_amplitude_um": round(s.ringing_amplitude_um, 2),
                     "corner_smoothing_um": round(s.corner_smoothing_um, 2),
                     "defect": s.defect,
+                    "defects": list(s.defects),
                 }
                 for s in segs
             ],
         }
+
+
+def _trapezoidal_segment_profile(
+    dist: float,
+    v_entry: float,
+    v_cruise: float,
+    v_exit: float,
+    accel: float,
+    minimum_cruise_ratio: float = 0.0,
+) -> tuple[float, float, float, float, float, float, float]:
+    """Return ``(t_acc, t_flat, t_dec, d_acc, d_flat, d_dec, v_peak)`` for a segment."""
+    if dist <= 1e-6 or accel <= 1e-6:
+        return 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, v_cruise
+
+    mcr = float(np.clip(minimum_cruise_ratio, 0.0, 0.95))
+    eff_accel = accel * (1.0 - mcr) if mcr > 0.0 else accel
+    v_tri_sq = 0.5 * (v_entry**2 + v_exit**2) + max(eff_accel, 1e-6) * dist
+    v_peak = min(v_cruise, math.sqrt(max(v_tri_sq, 0.0)))
+    v_peak = max(v_peak, v_entry, v_exit)
+
+    d_acc = max(0.0, (v_peak**2 - v_entry**2) / (2.0 * accel))
+    d_dec = max(0.0, (v_peak**2 - v_exit**2) / (2.0 * accel))
+    d_flat = max(0.0, dist - d_acc - d_dec)
+
+    t_acc = max(0.0, v_peak - v_entry) / accel
+    t_dec = max(0.0, v_peak - v_exit) / accel
+    t_flat = d_flat / max(v_peak, 1e-6)
+    return t_acc, t_flat, t_dec, d_acc, d_flat, d_dec, v_peak
 
 
 def _trapezoidal_segment_time(
@@ -130,24 +207,73 @@ def _trapezoidal_segment_time(
     A minimum cruise ratio reduces the peak on short moves when the planned junction
     speeds allow it. A braking-only move reaches its peak at the entry junction.
     """
-    if dist <= 1e-6 or accel <= 1e-6:
-        return 0.0, v_cruise
-
-    mcr = float(np.clip(minimum_cruise_ratio, 0.0, 0.95))
-    # Peak velocity achievable given entry/exit speeds and segment distance
-    eff_accel = accel * (1.0 - mcr) if mcr > 0.0 else accel
-    v_tri_sq = 0.5 * (v_entry**2 + v_exit**2) + max(eff_accel, 1e-6) * dist
-    v_peak = min(v_cruise, math.sqrt(max(v_tri_sq, 0.0)))
-    v_peak = max(v_peak, v_entry, v_exit)
-
-    d_acc = max(0.0, (v_peak**2 - v_entry**2) / (2.0 * accel))
-    d_dec = max(0.0, (v_peak**2 - v_exit**2) / (2.0 * accel))
-    d_flat = max(0.0, dist - d_acc - d_dec)
-
-    t_acc = abs(v_peak - v_entry) / accel
-    t_dec = abs(v_peak - v_exit) / accel
-    t_flat = d_flat / max(v_peak, 1e-6)
+    t_acc, t_flat, t_dec, _d_acc, _d_flat, _d_dec, v_peak = _trapezoidal_segment_profile(
+        dist, v_entry, v_cruise, v_exit, accel, minimum_cruise_ratio=minimum_cruise_ratio
+    )
     return t_acc + t_flat + t_dec, v_peak
+
+
+def _trapezoid_exceedance_above_speed(
+    v_limit: float,
+    v_entry: float,
+    v_peak: float,
+    v_exit: float,
+    accel: float,
+    dist: float,
+    t_acc: float,
+    t_flat: float,
+    t_dec: float,
+    d_flat: float,
+) -> tuple[float, float]:
+    """Exact ``(duration_s, distance_mm)`` spent with ``v(t) > v_limit`` on a trapezoid."""
+    if v_peak <= v_limit or dist <= 1e-6:
+        return 0.0, 0.0
+    if v_limit <= 0.0 or accel <= 1e-6:
+        return t_acc + t_flat + t_dec, dist
+
+    t_over = 0.0
+    d_over = 0.0
+    if v_peak > v_entry:
+        v0 = max(v_entry, v_limit)
+        if v_peak > v0:
+            t_over += (v_peak - v0) / accel
+            d_over += (v_peak**2 - v0**2) / (2.0 * accel)
+    t_over += t_flat
+    d_over += d_flat
+    if v_peak > v_exit:
+        v1 = max(v_exit, v_limit)
+        if v_peak > v1:
+            t_over += (v_peak - v1) / accel
+            d_over += (v_peak**2 - v1**2) / (2.0 * accel)
+
+    t_total = t_acc + t_flat + t_dec
+    return min(t_total, max(0.0, t_over)), min(dist, max(0.0, d_over))
+
+
+def _trapezoid_distance_at_time(
+    t_q: float,
+    v_entry: float,
+    v_peak: float,
+    accel: float,
+    t_acc: float,
+    t_flat: float,
+    t_dec: float,
+    d_acc: float,
+    d_flat: float,
+    d_dec: float,
+) -> float:
+    """Exact distance traveled during ``[0, t_q]`` along a trapezoidal segment."""
+    if t_q <= 0.0:
+        return 0.0
+    t_total = t_acc + t_flat + t_dec
+    if t_q >= t_total:
+        return d_acc + d_flat + d_dec
+    if t_q <= t_acc:
+        return v_entry * t_q + 0.5 * accel * t_q * t_q
+    if t_q <= t_acc + t_flat:
+        return d_acc + v_peak * (t_q - t_acc)
+    td = t_q - t_acc - t_flat
+    return d_acc + d_flat + v_peak * td - 0.5 * accel * td * td
 
 
 def _klipper_junction_speed_mm_s(
@@ -243,8 +369,11 @@ def simulate_gcode(
     minimum_cruise_ratio: float = 0.0,
 ) -> VirtualPrintReport:
     """Execute a virtual print of G-code through lookahead motion & multiphysics defect models."""
-    moves = parse_gcode(gcode_text)
+    moves, coverage = parse_gcode_with_coverage(gcode_text)
     if not moves:
+        empty_status = (
+            "unscored_unparsed" if coverage.unresolved_lines > 0 else "unscored_empty"
+        )
         return VirtualPrintReport(
             total_time_s=0.0,
             total_moves=0,
@@ -261,12 +390,14 @@ def simulate_gcode(
             step_skip_segments=0,
             cooling_warning_layers=0,
             out_of_bounds_issues=[],
-            print_quality_score=100.0,
+            print_quality_score=0.0,
             segments=[],
             max_ringing_amplitude_um=0.0,
             max_corner_smoothing_um=0.0,
             smoothing_segments=0,
             belt_slip_segments=0,
+            quality_score_status=empty_status,
+            gcode_coverage=coverage,
         )
 
     spec = assembly.spec
@@ -291,19 +422,26 @@ def simulate_gcode(
     junction_v = plan.junction_v_mm_s
     corner_angles_deg = plan.corner_angles_deg
 
-    # Precompute segment durations and actual peak velocities before junction impulse evaluation
+    # Precompute segment trapezoid profiles and peak velocities before junction impulse evaluation
+    t_accs = np.zeros(n, dtype=float)
+    t_flats = np.zeros(n, dtype=float)
+    t_decs = np.zeros(n, dtype=float)
+    d_accs = np.zeros(n, dtype=float)
+    d_flats = np.zeros(n, dtype=float)
+    d_decs = np.zeros(n, dtype=float)
     durations = np.zeros(n, dtype=float)
     v_peaks = np.zeros(n, dtype=float)
     for i, m in enumerate(moves):
         if lengths[i] <= 1e-6:
-            durations[i] = (
-                abs(m.extrude_mm) / max(m.feedrate_mm_s, 1e-6)
-                if abs(m.extrude_mm) > 1e-6
-                else 0.0
-            )
+            if m.dwell_s > 0.0:
+                durations[i] = float(m.dwell_s)
+            elif abs(m.extrude_mm) > 1e-6:
+                durations[i] = abs(m.extrude_mm) / max(m.feedrate_mm_s, 1e-6)
+            else:
+                durations[i] = 0.0
             v_peaks[i] = 0.0
         else:
-            durations[i], v_peaks[i] = _trapezoidal_segment_time(
+            t_a, t_f, t_d, d_a, d_f, d_d, v_p = _trapezoidal_segment_profile(
                 lengths[i],
                 junction_v[i],
                 v_targets[i],
@@ -311,6 +449,14 @@ def simulate_gcode(
                 accels[i],
                 minimum_cruise_ratio=minimum_cruise_ratio,
             )
+            t_accs[i] = t_a
+            t_flats[i] = t_f
+            t_decs[i] = t_d
+            d_accs[i] = d_a
+            d_flats[i] = d_f
+            d_decs[i] = d_d
+            durations[i] = t_a + t_f + t_d
+            v_peaks[i] = v_p
 
     # Physical modal & input-shaper response per axis for junction ringing + corner smoothing
     fallback_f = max(float(modal.fundamental_freq_hz), 5.0)
@@ -363,6 +509,25 @@ def simulate_gcode(
     step_skip_count = 0
     belt_slip_count = 0
     motion_fault_count = 0
+
+    # Physical discretization-invariant defect accumulators
+    underext_length_mm = 0.0
+    underext_volume_mm3 = 0.0
+    underext_duration_s = 0.0
+    ringing_length_mm = 0.0
+    ringing_duration_s = 0.0
+    smoothing_length_mm = 0.0
+    step_skip_length_mm = 0.0
+    step_skip_max_ratio = 0.0
+    belt_slip_length_mm = 0.0
+    belt_slip_max_ratio = 0.0
+    motion_fault_length_mm = 0.0
+
+    # Continuous physical ringing decay envelope (amplitudes decay smoothly across
+    # subdivided collinear segments so affected length/duration is discretization-invariant)
+    ring_env_amp_um = 0.0
+    ring_env_decay_rate = 2.0 * math.pi * fallback_f * fallback_zeta
+
     layer_times: dict[int, float] = {}
 
     for i, m in enumerate(moves):
@@ -373,30 +538,47 @@ def simulate_gcode(
 
         # Peak instantaneous volumetric flow (mm^3/s) for proportional linear extrusion
         is_xy_ext = m.is_extrusion and lengths[i] > 1e-6
-        peak_segment_flow = (
-            (m.extrude_mm * fil_area / float(lengths[i])) * v_peak
-            if is_xy_ext
-            else 0.0
+        linear_vol_mm3_per_mm = (
+            (m.extrude_mm * fil_area / float(lengths[i])) if is_xy_ext else 0.0
         )
+        peak_segment_flow = linear_vol_mm3_per_mm * v_peak if is_xy_ext else 0.0
 
         amp_um = 0.0
         ringing_sev = 0.0
         corner_smooth_um = 0.0
+        seg_underext_len = 0.0
+        seg_underext_dur = 0.0
+        seg_decay_rate = ring_env_decay_rate
+
         if is_xy_ext:
-            ext_dist += lengths[i]
+            ext_dist += float(lengths[i])
             ext_time += dt
             total_fil_mm += m.extrude_mm
             peak_speed = max(peak_speed, v_peak)
             peak_flow = max(peak_flow, peak_segment_flow)
 
-            v_in_xy = (
-                v_peaks[i - 1] * dirs[i - 1, :2]
-                if i > 0 and lengths[i - 1] > 1e-6
-                else np.zeros(2, dtype=float)
+            # Skip artificial interior impulses on collinear subdivisions with continuous
+            # velocity and unchanged target speed/accel (equivalent G-code representation).
+            is_collinear_continuation = (
+                i > 0
+                and lengths[i - 1] > 1e-6
+                and junction_v[i] > 1e-6
+                and corner_angles_deg[i] < 1e-3
+                and abs(float(v_targets[i]) - float(v_targets[i - 1])) <= 1e-3
+                and abs(float(accels[i]) - float(accels[i - 1])) <= 1e-3
             )
-            v_out_xy = v_peak * dirs[i, :2]
-            dv_xy = v_out_xy - v_in_xy
-            dv_mm_s = float(np.linalg.norm(dv_xy))
+            if is_collinear_continuation:
+                dv_xy = np.zeros(2, dtype=float)
+                dv_mm_s = 0.0
+            else:
+                v_in_xy = (
+                    v_peaks[i - 1] * dirs[i - 1, :2]
+                    if i > 0 and lengths[i - 1] > 1e-6
+                    else np.zeros(2, dtype=float)
+                )
+                v_out_xy = v_peak * dirs[i, :2]
+                dv_xy = v_out_xy - v_in_xy
+                dv_mm_s = float(np.linalg.norm(dv_xy))
 
             if dv_mm_s > 1e-6:
                 wx = abs(float(dv_xy[0]))
@@ -406,8 +588,10 @@ def simulate_gcode(
                     wy = abs(float(dirs[i, 1]))
                 w_sum = max(wx + wy, 1e-9)
                 f_n = (wx * f_nx + wy * f_ny) / w_sum
+                zeta_eff = (wx * zeta_x + wy * zeta_y) / w_sum
                 v_shaper = (wx * v_sh_x + wy * v_sh_y) / w_sum
                 omega_n = 2.0 * math.pi * f_n
+                seg_decay_rate = max(1e-3, zeta_eff * omega_n)
                 dv_m_s = dv_mm_s * 1e-3
                 a_m_s2 = float(accels[i]) * 1e-3
                 amp_direct_um = min(dv_m_s / omega_n, a_m_s2 / (omega_n * omega_n)) * v_shaper * 1e6
@@ -447,31 +631,121 @@ def simulate_gcode(
                     corner_smooth_um = ((wx * sm_x_um + wy * sm_y_um) / w_sum) * angle_scale
                     max_smoothing_um = max(max_smoothing_um, corner_smooth_um)
 
-        # Classify primary defect for segment heatmap
+            # Propagate physical ringing decay across this extrusion segment
+            if amp_um >= ring_env_amp_um:
+                entry_ring_amp = amp_um
+                if amp_um > 0.0:
+                    ring_env_decay_rate = seg_decay_rate
+            else:
+                entry_ring_amp = ring_env_amp_um
+
+            if entry_ring_amp >= RINGING_VISIBLE_AMPLITUDE_UM and dt > 0.0:
+                if entry_ring_amp == RINGING_VISIBLE_AMPLITUDE_UM:
+                    t_vis_seg = 0.0
+                else:
+                    t_vis_seg = min(
+                        dt,
+                        math.log(entry_ring_amp / RINGING_VISIBLE_AMPLITUDE_UM)
+                        / max(ring_env_decay_rate, 1e-6),
+                    )
+                if t_vis_seg > 0.0:
+                    d_vis_seg = _trapezoid_distance_at_time(
+                        t_vis_seg,
+                        float(junction_v[i]),
+                        v_peak,
+                        float(accels[i]),
+                        float(t_accs[i]),
+                        float(t_flats[i]),
+                        float(t_decs[i]),
+                        float(d_accs[i]),
+                        float(d_flats[i]),
+                        float(d_decs[i]),
+                    )
+                    ringing_duration_s += t_vis_seg
+                    ringing_length_mm += d_vis_seg
+            ring_env_amp_um = (
+                entry_ring_amp * math.exp(-ring_env_decay_rate * dt) if dt > 0.0 else entry_ring_amp
+            )
+        else:
+            # Non-extrusion moves (travel, retract, dwell): ringing decays with time
+            if dt > 0.0 and ring_env_amp_um > 0.0:
+                ring_env_amp_um *= math.exp(-ring_env_decay_rate * dt)
+
+        # Evaluate all defect mechanisms independently (Rank 13), while keeping primary
+        # severity-ordered `defect` for heatmap coloring compatibility.
+        seg_defects: list[str] = []
         defect = "travel" if not is_xy_ext else "ok"
         if is_xy_ext:
-            exceeds_motor = max_motor_accel > 0.0 and accels[i] > max_motor_accel * 1.15
-            exceeds_belt = (belt_max_accel > 0.0 or kinematics.belt_slip_risk) and accels[i] > belt_max_accel
-            if exceeds_motor:
-                step_skip_count += 1
-            if exceeds_belt:
-                belt_slip_count += 1
-            if exceeds_motor or exceeds_belt:
-                motion_fault_count += 1
+            seg_len = float(lengths[i])
+            accel_i = float(accels[i])
+            exceeds_motor = max_motor_accel > 0.0 and accel_i > max_motor_accel * 1.15
+            exceeds_belt = (
+                belt_max_accel > 0.0 or kinematics.belt_slip_risk
+            ) and accel_i > belt_max_accel
+            exceeds_flow = (
+                peak_segment_flow > max_flow * 1.03
+                if max_flow > 0.0
+                else peak_segment_flow > 0.0
+            )
+            exceeds_ringing = amp_um >= RINGING_VISIBLE_AMPLITUDE_UM
+            exceeds_smoothing = corner_smooth_um > CORNER_SMOOTHING_LIMIT_UM
+
+            if max_motor_accel > 1e-9:
+                step_skip_max_ratio = max(step_skip_max_ratio, accel_i / max_motor_accel)
+            if belt_max_accel > 1e-9:
+                belt_slip_max_ratio = max(belt_slip_max_ratio, accel_i / belt_max_accel)
+            elif exceeds_belt:
+                belt_slip_max_ratio = max(belt_slip_max_ratio, 10.0)
 
             if exceeds_motor:
-                defect = "step_skip"
-            elif exceeds_belt:
-                defect = "belt_slip"
-            elif peak_segment_flow > max_flow * 1.03:
-                defect = "underextrusion"
+                step_skip_count += 1
+                step_skip_length_mm += seg_len
+                seg_defects.append("step_skip")
+            if exceeds_belt:
+                belt_slip_count += 1
+                belt_slip_length_mm += seg_len
+                seg_defects.append("belt_slip")
+            if exceeds_motor or exceeds_belt:
+                motion_fault_count += 1
+                motion_fault_length_mm += seg_len
+            if exceeds_flow:
                 underext_count += 1
-            elif amp_um >= RINGING_VISIBLE_AMPLITUDE_UM:
-                defect = "ringing"
+                seg_defects.append("underextrusion")
+                v_flow_limit = (
+                    (max_flow * 1.03) / linear_vol_mm3_per_mm
+                    if (max_flow > 0.0 and linear_vol_mm3_per_mm > 1e-12)
+                    else 0.0
+                )
+                seg_underext_dur, seg_underext_len = _trapezoid_exceedance_above_speed(
+                    v_flow_limit,
+                    float(junction_v[i]),
+                    v_peak,
+                    float(junction_v[i + 1]),
+                    accel_i,
+                    seg_len,
+                    float(t_accs[i]),
+                    float(t_flats[i]),
+                    float(t_decs[i]),
+                    float(d_flats[i]),
+                )
+                underext_duration_s += seg_underext_dur
+                underext_length_mm += seg_underext_len
+                underext_volume_mm3 += seg_underext_len * linear_vol_mm3_per_mm
+            if exceeds_ringing:
                 ringing_count += 1
-            elif corner_smooth_um > CORNER_SMOOTHING_LIMIT_UM:
-                defect = "smoothing"
+                seg_defects.append("ringing")
+            if exceeds_smoothing:
                 smoothing_count += 1
+                seg_defects.append("smoothing")
+                # Geometric fillet tangent length around the smoothed corner (independent of leg length)
+                alpha_rad = math.radians(min(179.0, max(1.0, float(corner_angles_deg[i]))))
+                phi_rad = 0.5 * (math.pi - alpha_rad)
+                delta_mm = corner_smooth_um * 1e-3
+                d_tan_mm = delta_mm * math.cos(phi_rad) / max(1.0 - math.sin(phi_rad), 1e-6)
+                smoothing_length_mm += 2.0 * d_tan_mm
+
+            if seg_defects:
+                defect = seg_defects[0]
 
         segments.append(
             ToolpathSegmentResult(
@@ -487,41 +761,121 @@ def simulate_gcode(
                 defect=defect,
                 ringing_amplitude_um=amp_um,
                 corner_smoothing_um=corner_smooth_um,
+                source_line=m.source_line,
+                defects=seg_defects,
+                dwell_s=m.dwell_s,
+                peak_volumetric_flow_mm3_s=peak_segment_flow,
+                underextrusion_length_mm=seg_underext_len,
+                underextrusion_duration_s=seg_underext_dur,
             )
         )
+
+    extrusion_move_count = sum(1 for m in moves if m.is_extrusion)
+    extruded_volume_mm3 = total_fil_mm * fil_area
+    smoothing_length_mm = min(smoothing_length_mm, ext_dist)
+    ringing_length_mm = min(ringing_length_mm, ext_dist)
+
+    underext_max_ratio = (
+        peak_flow / max_flow
+        if max_flow > 1e-9
+        else (10.0 if peak_flow > 0.0 else 0.0)
+    )
+    underext_max_excess = max(0.0, peak_flow - max_flow) if peak_flow > 0.0 else 0.0
 
     # Part cooling check: min layer time threshold improves with higher cooling fan CFM
     min_safe_layer_s = max(2.0, 12.0 - 0.75 * spec.toolhead.hotend.part_cooling_cfm)
     cooling_warn_layers = sum(1 for t in layer_times.values() if t < min_safe_layer_s)
 
-    n_ext = max(1, sum(1 for m in moves if m.is_extrusion))
-    underext_frac = underext_count / n_ext
-    ringing_frac = ringing_count / n_ext
-    smooth_frac = smoothing_count / n_ext
-    motion_fault_frac = motion_fault_count / n_ext
-    cool_frac = cooling_warn_layers / max(1, len(layer_times))
+    if extrusion_move_count == 0 or ext_dist <= 1e-9:
+        quality = 0.0
+        quality_status = "unscored_no_extrusion"
+    else:
+        ext_len_denom = max(ext_dist, 1e-9)
+        ext_vol_denom = max(extruded_volume_mm3, 1e-9)
 
-    # Composite virtual print quality score (0..100)
-    penalty = (
-        65.0 * motion_fault_frac
-        + 45.0 * underext_frac
-        + 30.0 * ringing_frac
-        + 12.0 * smooth_frac
-        + 15.0 * cool_frac
-        + (25.0 if oob_issues else 0.0)
-        + (20.0 if thermal.heat_creep_risk else 0.0)
-    )
-    quality = max(0.0, min(100.0, 100.0 - penalty))
+        # Discretization-invariant physical defect penalties
+        motion_len_frac = min(1.0, motion_fault_length_mm / ext_len_denom)
+        motor_excess = (
+            max(0.0, step_skip_max_ratio / 1.15 - 1.0) if step_skip_count > 0 else 0.0
+        )
+        belt_excess = max(0.0, belt_slip_max_ratio - 1.0) if belt_slip_count > 0 else 0.0
+        motion_worst_excess = max(motor_excess, belt_excess)
+        motion_pen = (
+            50.0 * motion_len_frac + 15.0 * min(1.0, motion_worst_excess)
+            if motion_fault_length_mm > 0.0
+            else 0.0
+        )
+
+        underext_len_frac = min(1.0, underext_length_mm / ext_len_denom)
+        underext_vol_frac = min(1.0, underext_volume_mm3 / ext_vol_denom)
+        underext_extent = 0.5 * (underext_len_frac + underext_vol_frac)
+        underext_worst_excess = (
+            max(0.0, underext_max_ratio - 1.03) if underext_count > 0 else 0.0
+        )
+        underext_pen = (
+            35.0 * underext_extent + 10.0 * min(1.0, underext_worst_excess)
+            if underext_count > 0
+            else 0.0
+        )
+
+        ringing_len_frac = min(1.0, ringing_length_mm / ext_len_denom)
+        ringing_worst_excess = (
+            max(
+                0.0,
+                (max_ringing_um - RINGING_VISIBLE_AMPLITUDE_UM)
+                / max(RINGING_SEVERE_AMPLITUDE_UM - RINGING_VISIBLE_AMPLITUDE_UM, 1e-6),
+            )
+            if ringing_count > 0
+            else 0.0
+        )
+        ringing_pen = (
+            22.0 * ringing_len_frac + 8.0 * min(1.0, ringing_worst_excess)
+            if (ringing_length_mm > 0.0 or ringing_count > 0)
+            else 0.0
+        )
+
+        smooth_len_frac = min(1.0, smoothing_length_mm / ext_len_denom)
+        smooth_worst_excess = (
+            max(
+                0.0,
+                (max_smoothing_um - CORNER_SMOOTHING_LIMIT_UM)
+                / max(CORNER_SMOOTHING_LIMIT_UM, 1e-6),
+            )
+            if smoothing_count > 0
+            else 0.0
+        )
+        smooth_pen = (
+            6.0 * smooth_len_frac + 6.0 * min(1.0, smooth_worst_excess)
+            if smoothing_count > 0
+            else 0.0
+        )
+
+        cool_frac = cooling_warn_layers / max(1, len(layer_times))
+
+        # Composite virtual print quality score (0..100)
+        penalty = (
+            motion_pen
+            + underext_pen
+            + ringing_pen
+            + smooth_pen
+            + 15.0 * cool_frac
+            + (25.0 if oob_issues else 0.0)
+            + (20.0 if thermal.heat_creep_risk else 0.0)
+        )
+        quality = max(0.0, min(100.0, 100.0 - penalty))
+        quality_status = (
+            "partial_coverage" if coverage.unresolved_lines > 0 else "scored"
+        )
 
     # Filament mass using selected filament density from FILAMENT_CATALOG
     fil_spec = FILAMENT_CATALOG.get(thermal.filament_id) or get_filament("pla")
     fil_density_g_cm3 = fil_spec.density_kg_m3 * 1e-3
-    fil_g = (total_fil_mm * fil_area * 1e-3) * fil_density_g_cm3
+    fil_g = (extruded_volume_mm3 * 1e-3) * fil_density_g_cm3
 
     return VirtualPrintReport(
         total_time_s=total_time,
         total_moves=len(moves),
-        extrusion_moves=sum(1 for m in moves if m.is_extrusion),
+        extrusion_moves=extrusion_move_count,
         layer_count=len(layer_times),
         filament_used_mm=total_fil_mm,
         filament_used_g=fil_g,
@@ -540,4 +894,21 @@ def simulate_gcode(
         max_corner_smoothing_um=max_smoothing_um,
         smoothing_segments=smoothing_count,
         belt_slip_segments=belt_slip_count,
+        quality_score_status=quality_status,
+        gcode_coverage=coverage,
+        extruded_length_mm=ext_dist,
+        extruded_volume_mm3=extruded_volume_mm3,
+        underextrusion_length_mm=underext_length_mm,
+        underextrusion_volume_mm3=underext_volume_mm3,
+        underextrusion_duration_s=underext_duration_s,
+        underextrusion_max_ratio=underext_max_ratio,
+        underextrusion_max_excess_mm3_s=underext_max_excess,
+        ringing_length_mm=ringing_length_mm,
+        ringing_duration_s=ringing_duration_s,
+        smoothing_length_mm=smoothing_length_mm,
+        step_skip_length_mm=step_skip_length_mm,
+        step_skip_max_ratio=step_skip_max_ratio,
+        belt_slip_length_mm=belt_slip_length_mm,
+        belt_slip_max_ratio=belt_slip_max_ratio,
+        motion_fault_length_mm=motion_fault_length_mm,
     )

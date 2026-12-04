@@ -31,6 +31,7 @@ class MovePlan:
     accels_mm_s2: np.ndarray  # (n,)
     junction_v_mm_s: np.ndarray  # (n + 1,) entry speed of move i is junction_v[i]
     corner_angles_deg: np.ndarray  # (n,)
+    dwells_s: np.ndarray | None = None  # (n,) explicit G4 dwell durations (s)
 
 
 def plan_moves(moves: list, kin) -> MovePlan:
@@ -104,6 +105,8 @@ def plan_moves(moves: list, kin) -> MovePlan:
         v_max_exit = math.sqrt(junction_v[i] ** 2 + 2.0 * accels[i] * lengths[i])
         junction_v[i + 1] = min(junction_v[i + 1], v_max_exit)
 
+    dwells = np.array([max(0.0, float(getattr(m, "dwell_s", 0.0))) for m in moves], dtype=float)
+
     return MovePlan(
         starts_mm=starts,
         dirs=dirs,
@@ -112,6 +115,7 @@ def plan_moves(moves: list, kin) -> MovePlan:
         accels_mm_s2=accels,
         junction_v_mm_s=junction_v,
         corner_angles_deg=corner_angles_deg,
+        dwells_s=dwells,
     )
 
 
@@ -173,6 +177,15 @@ def sample_trajectory(
     for i in range(len(plan.lengths_mm)):
         dist = float(plan.lengths_mm[i]) * 1e-3
         d_xy = plan.dirs[i, :2].copy()
+        dwell_i = float(plan.dwells_s[i]) if plan.dwells_s is not None else 0.0
+        if dwell_i > 1e-9 and dist <= 1e-9:
+            start_xy = plan.starts_mm[i, :2] * 1e-3
+            end_xy = start_xy
+            pieces.append((t_cursor, 0.0, dwell_i, 0.0, start_xy, np.zeros(2), 0.0, 0.0, 1.0))
+            t_cursor += dwell_i
+            if max_duration_s is not None and t_cursor > max_duration_s:
+                break
+            continue
         if dist <= 1e-9 or float(np.linalg.norm(d_xy)) <= 1e-9:
             continue
         a = float(plan.accels_mm_s2[i]) * 1e-3
