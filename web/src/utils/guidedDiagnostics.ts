@@ -1,16 +1,18 @@
 import {
   BeltType,
   CatalogResponse,
+  GantryHardwareKitItem,
   GantryHardwareKitType,
   PrinterBOMResponse,
   PrinterSpecData,
   SimulationResponse,
   ToolheadPresetItem,
 } from "../types";
-import { shaperDisplayName } from "../constants/printerLabels";
+import { getBeltDefaults, shaperDisplayName } from "../constants/printerLabels";
 import {
   applyGantryHardwareKit,
-  syncDriveModeWithHardwareKit,
+  FALLBACK_GANTRY_HARDWARE_KITS,
+  resolveKitSettings,
 } from "./kitPresets";
 import { prettifySolverText } from "./displayText";
 import { inferAutoXBeamMaterial, isCarbonTubeMaterial } from "./beamMaterials";
@@ -103,63 +105,136 @@ function isPrintedMaterial(mat: string | undefined | null): boolean {
   );
 }
 
-function applyBeltUpgrade(
+type BeltAxis = "X" | "Y" | null;
+
+const GUIDED_BELT_WIDTHS: Partial<Record<BeltType, number>> = {
+  gt2_6mm: 6,
+  gt2_9mm: 9,
+  gt2_10mm: 10,
+};
+
+/** Independent-axis printers may inherit the X belt on Y until an axis is edited. */
+function editableBelt(draft: PrinterSpecData, axis: BeltAxis) {
+  const gantry = draft.gantry;
+  if (axis && !gantry.y_belt && (axis === "Y" || gantry.y_drive_kind !== "linear_motor")) {
+    gantry.y_belt = { ...gantry.belt };
+  }
+  return axis === "Y" && gantry.y_belt ? gantry.y_belt : gantry.belt;
+}
+
+function setGuidedBelt(
   draft: PrinterSpecData,
-  targetBelt: BeltType,
-  catalog: CatalogResponse | null,
-  upgradeGantryForWideBelt = false
-): void {
-  if (upgradeGantryForWideBelt && draft.architecture === "corexy") {
-    const curKit = draft.gantry.hardware_kit ?? "voron_stock_printed";
-    const is6mmKit =
-      curKit === "voron_stock_printed" ||
-      curKit === "ldo_voron_kit" ||
-      curKit === "siboor_cnc_2wd" ||
-      curKit === "vzbot_330_2wd" ||
-      curKit === "vzbot_330_awd";
-    if (is6mmKit) {
-      const isAwd = draft.gantry.drive_mode === "awd";
-      const isCnc = !isPrintedMaterial(draft.gantry.bracket_material);
-      const nextKit: GantryHardwareKitType = isAwd
-        ? isCnc
-          ? "monolith_ldo_cnc_awd"
-          : "monolith_printed_awd"
-        : isCnc
-          ? "monolith_ldo_cnc_2wd"
-          : "monolith_printed_2wd";
-      applyGantryHardwareKit(
-        draft,
-        nextKit,
-        catalog?.gantry_hardware_kits,
-        catalog?.gantry_xy_joints
-      );
-    } else {
-      draft.gantry.double_shear_pulleys = true;
+  axis: BeltAxis,
+  type: BeltType,
+  catalog: CatalogResponse | null
+) {
+  const belt = editableBelt(draft, axis);
+  const item = catalog?.belts?.find((entry) => entry.id === type);
+  const defaults = getBeltDefaults(type);
+  belt.type = type;
+  belt.pitch_mm = item?.pitch_mm ?? defaults.pitch_mm;
+  belt.core = item?.default_core ?? defaults.core;
+  if (item?.max_working_tension_n != null) {
+    belt.pretension_n = Math.min(belt.pretension_n, item.max_working_tension_n);
+  }
+}
+
+function guidedBeltFixes(
+  spec: PrinterSpecData,
+  axis: BeltAxis,
+  currentKit: GantryHardwareKitType,
+  bracketTensionLimit: number | undefined,
+  catalog: CatalogResponse | null
+): GuidedFixAction[] {
+  const gantry = spec.gantry;
+  const belt = axis === "Y" ? gantry.y_belt ?? gantry.belt : gantry.belt;
+  const currentWidth = GUIDED_BELT_WIDTHS[belt.type];
+  const fixes: GuidedFixAction[] = [];
+  const offersBelt = (type: BeltType) =>
+    !catalog?.belts?.length || catalog.belts.some((entry) => entry.id === type);
+
+  if (spec.architecture === "corexy" && currentWidth) {
+    const kits = catalog?.gantry_hardware_kits?.length
+      ? catalog.gantry_hardware_kits
+      : FALLBACK_GANTRY_HARDWARE_KITS;
+    // Prefer the installed drive mode and bracket material for goal ranking.
+    const preference = (kit: GantryHardwareKitItem) =>
+      Number(kit.drive_mode === gantry.drive_mode) * 2 +
+      Number(kit.default_bracket_material === (gantry.bracket_material ?? "abs_printed"));
+    for (const kit of [...kits].sort((a, b) => preference(b) - preference(a))) {
+      const kitId = kit.id as GantryHardwareKitType;
+      const settings = resolveKitSettings(kitId, kits);
+      if (!settings?.belt_type || !settings.drive_mode) continue;
+      if (gantry.drive_mode === "awd" && settings.drive_mode !== "awd") continue;
+      // VzBot's 330 gantry is platform-specific. Only suggest its own drive conversion.
+      if (currentKit.startsWith("vzbot_") !== kitId.startsWith("vzbot_")) continue;
+      const isMonolith = kitId.startsWith("monolith_");
+      const beltTypes: BeltType[] = [settings.belt_type];
+      // The modeled wide Monolith pulley stack takes both 9 and 10 mm belts.
+      if (isMonolith && settings.belt_type === "gt2_9mm") beltTypes.push("gt2_10mm");
+      for (const type of beltTypes) {
+        const width = GUIDED_BELT_WIDTHS[type];
+        if (!width || !offersBelt(type) || width < currentWidth) continue;
+        // At the existing belt width, only a drive conversion addresses the belt limiter.
+        const addsMotors = gantry.drive_mode === "2wd" && settings.drive_mode === "awd";
+        if (width === currentWidth && !addsMotors) continue;
+        const label = `${kit.short_name} + ${width} mm 2GT belts`;
+        fixes.push({
+          id: `fix-gantry-${kitId}-${type}`,
+          label,
+          changeLabel: label,
+          impactHint: kitId === currentKit && settings.drive_mode === gantry.drive_mode
+            ? `Keep the current gantry and model ${width} mm belts with matching pulleys.`
+            : `Model the ${kit.short_name} rail, pulley and ${settings.drive_mode.toUpperCase()} drive configuration.`,
+          apply: (draft) => {
+            if (kitId !== currentKit || settings.drive_mode !== draft.gantry.drive_mode) {
+              applyGantryHardwareKit(draft, kitId, kits, catalog?.gantry_xy_joints);
+            } else {
+              draft.gantry.hardware_kit = kitId;
+            }
+            if (isMonolith && width >= 9 && draft.gantry.motor_shaft_layout === "standard_shaft") {
+              draft.gantry.motor_shaft_layout = "long_shaft";
+            }
+            setGuidedBelt(draft, null, type, catalog);
+          },
+        });
+      }
+    }
+  } else if (currentWidth) {
+    for (const type of ["gt2_9mm", "gt2_10mm"] as const) {
+      const width = GUIDED_BELT_WIDTHS[type]!;
+      if (width <= currentWidth || !offersBelt(type)) continue;
+      const label = `${width} mm 2GT ${axis ? axis + "-axis belt" : "belts"}`;
+      fixes.push({
+        id: `fix-belt-${width}mm`,
+        label,
+        changeLabel: label,
+        impactHint: "Model a wider belt with matching pulley and idler clearances.",
+        lowCost: true,
+        apply: (draft) => setGuidedBelt(draft, axis, type, catalog),
+      });
     }
   }
 
-  const item = catalog?.belts?.find((b) => b.id === targetBelt);
-  draft.gantry.belt.type = targetBelt;
-  if (item) {
-    draft.gantry.belt.pitch_mm = item.pitch_mm;
-    draft.gantry.belt.core = item.default_core;
-    // Set a healthy working tension for the wider belt
-    const targetTension =
-      targetBelt === "gt2_9mm"
-        ? Math.max(draft.gantry.belt.pretension_n, 45)
-        : targetBelt === "gt2_10mm"
-          ? Math.max(draft.gantry.belt.pretension_n, 55)
-          : draft.gantry.belt.pretension_n;
-    draft.gantry.belt.pretension_n = Math.round(
-      Math.min(targetTension, item.max_working_tension_n)
-    );
-    if (draft.gantry.y_belt) {
-      draft.gantry.y_belt.type = targetBelt;
-      draft.gantry.y_belt.pitch_mm = item.pitch_mm;
-      draft.gantry.y_belt.core = item.default_core;
-      draft.gantry.y_belt.pretension_n = draft.gantry.belt.pretension_n;
-    }
+  const beltItem = catalog?.belts?.find((entry) => entry.id === belt.type);
+  const narrow = belt.type === "gt2_6mm";
+  const targetN = Math.min(
+    narrow ? 24 : 50,
+    beltItem?.max_working_tension_n ?? Infinity,
+    bracketTensionLimit ?? Infinity
+  );
+  if (belt.pretension_n < (narrow ? 22 : 45) && targetN > belt.pretension_n) {
+    const label = `Raise ${axis ? axis + "-axis belt" : "belt"} tension to ${targetN} N`;
+    fixes.push({
+      id: "fix-belt-tension",
+      label,
+      changeLabel: label,
+      impactHint: "Adjust pretension on the installed belt.",
+      lowCost: true,
+      apply: (draft) => { editableBelt(draft, axis).pretension_n = targetN; },
+    });
   }
+  return fixes;
 }
 
 function usesCpapBlower(tp: ToolheadPresetItem): boolean {
@@ -167,15 +242,14 @@ function usesCpapBlower(tp: ToolheadPresetItem): boolean {
 }
 
 /**
- * Picks up to `maxCount` meaningfully lighter toolhead presets from the catalog,
+ * Ranks meaningfully lighter toolhead presets from the catalog,
  * preferring rail-mount compatibility and a diverse mix of drop-in direct-drive,
  * CPAP direct-drive, and (when appropriate) ultra-light Bowden options.
  */
 function pickLighterToolheadPresets(
   spec: PrinterSpecData,
   catalog: CatalogResponse | null,
-  goal: WizardGoal,
-  maxCount = 3
+  goal: WizardGoal
 ): ToolheadPresetItem[] {
   const presets = catalog?.toolhead_presets ?? [];
   if (presets.length === 0) return [];
@@ -213,7 +287,7 @@ function pickLighterToolheadPresets(
 
   const picked: ToolheadPresetItem[] = [];
   const addUnique = (tp: ToolheadPresetItem | undefined) => {
-    if (!tp || picked.length >= maxCount) return;
+    if (!tp) return;
     if (picked.some((p) => p.preset_id === tp.preset_id)) return;
     picked.push(tp);
   };
@@ -237,10 +311,9 @@ function pickLighterToolheadPresets(
     }
   }
 
-  // Fill any remaining slots from the rest of the compatible pool (avoiding near-duplicate Bowden variants if other options exist)
+  // Keep the curated options first, then offer the remaining compatible presets.
   const fallbackOrder = [...directOnboard, ...directCpap, ...bowden];
   for (const tp of fallbackOrder) {
-    if (picked.length >= maxCount) break;
     addUnique(tp);
   }
 
@@ -288,7 +361,7 @@ function applyGoalPriority(
 
 /**
  * Automatically analyzes the current simulation result and printer spec to produce
- * a ranked, plain-English list of top problems and concrete 1-click fixes for Guided Mode.
+ * a ranked, plain-English list of top problems and available upgrades for Guided Mode.
  */
 export function buildGuidedProblems(
   sim: SimulationResponse | null,
@@ -379,7 +452,7 @@ export function buildGuidedProblems(
       why: `Cold-side temperature approaches ${th.filament_name} softening temperature, which can cause mid-print jams and clogs.`,
       step: 3,
       stepLabel: "Adjust Toolhead →",
-      fixes: fixes.slice(0, 2),
+      fixes,
     });
   }
 
@@ -432,88 +505,25 @@ export function buildGuidedProblems(
       why: `At ${Math.round(ts.chamber_temp_c)}°C chamber temp, polymer gantry parts lose stiffness and creep under belt tension.`,
       step: 2,
       stepLabel: "Adjust Motion →",
-      fixes: fixes.slice(0, 2),
+      fixes,
     });
   }
 
   // 4. Belt stretch limiting shaper / acceleration
   const beltCause = lim?.top_overall_causes?.find((c) => c.category === "belt");
-  const curBeltType = spec.gantry.belt.type;
-  const beltIsSmall = curBeltType === "gt2_6mm";
-  const beltIsMedium = curBeltType === "gt2_9mm";
-  const is2wdCoreXY = isCoreXY && spec.gantry.drive_mode !== "awd";
-  if (beltShare >= 30 || (beltCause && beltCause.share_pct >= 25)) {
+  const independentBelts = spec.architecture === "cartesian_bedslinger" || spec.architecture === "box_cartesian";
+  const beltAxis = independentBelts ? limAxis : null;
+  const limitingDrive = beltAxis === "X" ? spec.gantry.x_drive_kind : beltAxis === "Y" ? spec.gantry.y_drive_kind : "belt";
+  if (limitingDrive !== "linear_motor" && (beltShare >= 30 || (beltCause && beltCause.share_pct >= 25))) {
     const effShare = Math.max(beltShare, Math.round(beltCause?.share_pct ?? 0));
-    const fixes: GuidedFixAction[] = [];
-
-    if (beltIsSmall) {
-      fixes.push({
-        id: "fix-belt-9mm",
-        label: isCoreXY
-          ? "Upgrade Gantry + 9mm 2GT Belts"
-          : "Upgrade to 9mm 2GT Belt",
-        // Real gains come from the card's background preview; the hint only says what changes.
-        impactHint: isCoreXY
-          ? "Switches to a 9mm-belt gantry kit with double-shear pulleys (+50% belt stiffness)"
-          : "+50% belt stiffness for cleaner corners",
-        changeLabel: isCoreXY
-          ? "Quick Fix: 9mm Gantry + 9mm 2GT Belts"
-          : "Quick Fix: Belt → 9mm 2GT",
-        lowCost: !isCoreXY,
-        apply: (d) => applyBeltUpgrade(d, "gt2_9mm", catalog, true),
-      });
-    } else if (beltIsMedium && !is2wdCoreXY) {
-      fixes.push({
-        id: "fix-belt-10mm",
-        label: isCoreXY
-          ? "Upgrade Gantry Pulleys + 10mm 2GT Belts"
-          : "Upgrade to 10mm 2GT Belt",
-        impactHint: isCoreXY
-          ? "Requires 10mm-wide idlers & gantry clearances — adds axial belt stiffness"
-          : "Adds extra axial stiffness to the belt loop",
-        changeLabel: "Quick Fix: Gantry + 10mm 2GT Belts",
-        lowCost: true,
-        apply: (d) => applyBeltUpgrade(d, "gt2_10mm", catalog, false),
-      });
-    }
-
-    if (is2wdCoreXY) {
-      fixes.push({
-        id: "fix-drive-awd",
-        label: beltIsSmall
-          ? "Convert Gantry to AWD + 9mm Belts"
-          : "Convert Gantry to AWD (4-Motor)",
-        impactHint: beltIsSmall
-          ? "4-motor AWD gantry with wider 9mm belts halves free span & doubles drive stiffness"
-          : "Halves free belt span & doubles drive stiffness",
-        changeLabel: beltIsSmall
-          ? "Quick Fix: AWD Gantry + 9mm Belts"
-          : "Quick Fix: Drive → AWD (4-Motor)",
-        apply: (d) => {
-          d.gantry.drive_mode = "awd";
-          syncDriveModeWithHardwareKit(d, "awd", catalog?.gantry_hardware_kits);
-          if (beltIsSmall) {
-            applyBeltUpgrade(d, "gt2_9mm", catalog, true);
-          }
-        },
-      });
-    }
-
-    if (fixes.length < 2 && spec.gantry.belt.pretension_n < (beltIsSmall ? 22 : 45)) {
-      const targetN = beltIsSmall ? 24 : 50;
-      fixes.push({
-        id: "fix-belt-tension",
-        label: `Raise Belt Tension to ${targetN} N`,
-        impactHint: "Free tuning fix — reduces belt slack & resonance",
-        changeLabel: `Quick Fix: Belt Tension → ${targetN} N`,
-        lowCost: true,
-        apply: (d) => {
-          d.gantry.belt.pretension_n = targetN;
-          if (d.gantry.y_belt) d.gantry.y_belt.pretension_n = targetN;
-        },
-      });
-    }
-
+    const belt = beltAxis === "Y" ? spec.gantry.y_belt ?? spec.gantry.belt : spec.gantry.belt;
+    const requestedKit = spec.gantry.hardware_kit ?? "auto";
+    const currentKit = requestedKit === "auto"
+      ? (sim.geometry?.gantry_brackets?.hardware_kit as GantryHardwareKitType | undefined) ?? "auto"
+      : requestedKit;
+    const fixes = guidedBeltFixes(
+      spec, beltAxis, currentKit, sim.geometry?.gantry_brackets?.creep_tension_limit_n, catalog
+    );
     const sev: GuidedProblemSeverity = effShare >= 48 || limFreqHz < 45 ? "high" : "moderate";
     problems.push({
       id: "belt_stretch",
@@ -522,10 +532,10 @@ export function buildGuidedProblems(
       category: "belt",
       title: `Belt Stretch Limiting ${limAxis}-Axis`,
       metric: `${effShare}% of limit · ${limFreqHz} Hz`,
-      why: `Your ${curBeltType.replace("gt2_", "").toUpperCase()} ${spec.gantry.drive_mode.toUpperCase()} belt path drives ${effShare}% of ${limAxis}-axis compliance, capping safe accel at ${limAccel.toLocaleString()} mm/s².`,
+      why: `Your ${belt.type.replace("_", " ").toUpperCase()} belt path drives ${effShare}% of ${limAxis}-axis compliance, capping safe accel at ${limAccel.toLocaleString()} mm/s².`,
       step: 2,
       stepLabel: "Adjust Motion →",
-      fixes: fixes.slice(0, 2),
+      fixes,
       inspect:
         lim?.primary_structural_mode_number != null
           ? {
@@ -581,8 +591,7 @@ export function buildGuidedProblems(
       });
     } else if (
       isBoxFrame &&
-      spec.frame.bracing === "cnc_corner_gussets" &&
-      fixes.length < 2
+      spec.frame.bracing === "cnc_corner_gussets"
     ) {
       fixes.push({
         id: "fix-diag-braces",
@@ -596,7 +605,6 @@ export function buildGuidedProblems(
     }
 
     if (
-      fixes.length < 2 &&
       (spec.frame.feet_type ?? "rubber_feet") === "rubber_feet"
     ) {
       fixes.push({
@@ -611,7 +619,7 @@ export function buildGuidedProblems(
       });
     }
 
-    if (fixes.length < 2 && spec.frame.profile === "extrusion_2020") {
+    if (spec.frame.profile === "extrusion_2020") {
       fixes.push({
         id: "fix-frame-3030",
         label: "Upgrade Frame to 3030 Extrusion",
@@ -644,7 +652,7 @@ export function buildGuidedProblems(
           : `Structural flex accounts for ${effShare}% of your ${limAxis}-axis limit (${limFreqHz} Hz), softening corners at high acceleration.`,
       step: 1,
       stepLabel: "Adjust Frame →",
-      fixes: fixes.slice(0, 2),
+      fixes,
       inspect:
         lim?.primary_structural_mode_number != null
           ? {
@@ -685,7 +693,7 @@ export function buildGuidedProblems(
         });
       }
     }
-    if (fixes.length < 2 && isPrintedMaterial(spec.toolhead.mount_material)) {
+    if (isPrintedMaterial(spec.toolhead.mount_material)) {
       fixes.push({
         id: "fix-th-mount-cnc",
         label: "Increase Toolhead Stiffness",
@@ -709,7 +717,7 @@ export function buildGuidedProblems(
         why: `Compliant gantry brackets and toolhead mounts let pulleys and the nozzle deflect during rapid reversals, lowering input-shaper frequency.`,
         step: 2,
         stepLabel: "Adjust Motion →",
-        fixes: fixes.slice(0, 2),
+        fixes,
         inspect: {
           kind: "toolhead_punch_in",
           label: "Zoom Toolhead",
@@ -727,7 +735,7 @@ export function buildGuidedProblems(
   ) {
     const fixes: GuidedFixAction[] = [];
     if (thMassG >= 300) {
-      const lighterToolheads = pickLighterToolheadPresets(spec, catalog, goal, 3);
+      const lighterToolheads = pickLighterToolheadPresets(spec, catalog, goal);
       for (const tp of lighterToolheads) {
         fixes.push({
           id: `fix-toolhead-${tp.preset_id}`,
@@ -772,7 +780,7 @@ export function buildGuidedProblems(
         why: `Your ${thMassG}g toolhead adds moving mass to the gantry. Switching to a lighter toolhead raises resonant frequency across belts, motors, and frame at the same time (f ∝ 1/√m).`,
         step: 3,
         stepLabel: "Compare Toolheads →",
-        fixes: fixes.slice(0, 4),
+        fixes,
         inspect: {
           kind: "toolhead_punch_in",
           label: "Zoom Toolhead",
@@ -850,7 +858,7 @@ export function buildGuidedProblems(
         why: `Your current melt zone caps print speed at ${flowSpeed} mm/s (0.2×0.4mm ${th.filament_id.toUpperCase()}) even though the motors can move at ${motorSpeed} mm/s.`,
         step: 3,
         stepLabel: "Adjust Toolhead →",
-        fixes: fixes.slice(0, 2),
+        fixes,
       });
     }
   }
@@ -1005,7 +1013,7 @@ export function buildGuidedProblems(
           : `Bed flatness deviates by ${Math.round(bedFea.total_flatness_error_um)} µm across the plate, risking inconsistent first layers.`,
       step: 4,
       stepLabel: "Adjust Bed & Z →",
-      fixes: fixes.slice(0, 2),
+      fixes,
       inspect: {
         kind: "bed_warp",
         label: "View Bed Warp",
@@ -1046,17 +1054,15 @@ export interface GuidedGoalHeadline {
   limiterTone: "bad" | "warn" | "info" | "ok";
   /** Highest-priority ranked problem for this goal (if any). */
   topProblem: GuidedProblem | null;
-  /** Problem that owns `topFix` (usually `topProblem`, or first problem with an executable fix). */
+  /** Highest-ranked problem with available upgrades. */
   topFixProblem: GuidedProblem | null;
-  /** Best-supported reversible next action for this goal (if any). */
-  topFix: GuidedFixAction | null;
   /** Ranked problems already computed for this goal. */
   problems: GuidedProblem[];
 }
 
 /**
  * Builds the above-the-fold Guided Mode headline: the active limiting constraint for the
- * user's selected goal plus the single best-supported reversible next action.
+ * user's selected goal and the problem whose upgrades can be explored.
  */
 export function buildGuidedGoalHeadline(
   sim: SimulationResponse | null,
@@ -1070,7 +1076,6 @@ export function buildGuidedGoalHeadline(
   const problems = buildGuidedProblems(sim, spec, catalog, goal);
   const topProblem = problems[0] ?? null;
   const topFixProblem = problems.find((p) => p.fixes.length > 0) ?? null;
-  const topFix = topFixProblem?.fixes[0] ?? null;
 
   const mod = sim.modal_fea;
   const lim = mod.limiting_modal_summary;
@@ -1223,7 +1228,6 @@ export function buildGuidedGoalHeadline(
     limiterTone,
     topProblem,
     topFixProblem,
-    topFix,
     problems,
   };
 }

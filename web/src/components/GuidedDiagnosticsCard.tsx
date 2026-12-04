@@ -1,24 +1,15 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   CatalogResponse,
   PrinterBOMResponse,
   PrinterSpecData,
   SimulationResponse,
 } from "../types";
+import type { FixPreviewRunner } from "../utils/fixPreview";
+import { ProblemUpgradeChooser } from "./ProblemUpgradeChooser";
 import {
-  FixPreviewResult,
-  FixPreviewRunner,
-  summarizeFixPreview,
-  guidedGoalReading,
-  previewCostChange,
-} from "../utils/fixPreview";
-import { diffPrinterSpecs } from "../utils/specDiff";
-import { buildCostUsd, formatUsd } from "../utils/simMetrics";
-import {
-  applyGuidedFix,
   buildGuidedGoalHeadline,
   buildGuidedProblems,
-  GuidedFixAction,
   GuidedProblem,
   GuidedProblemSeverity,
   WIZARD_GOAL_LABELS,
@@ -34,7 +25,7 @@ export interface GuidedDiagnosticsCardProps {
   /** Problem ID already featured in GuidedGoalHero above the fold, to avoid repeating it. */
   skipProblemId?: string | null;
   onApplySpec?: (next: PrinterSpecData, changeLabel?: string) => void;
-  /** Background what-if simulate; when given, each visible fix shows its real simulated result. */
+  /** Simulate the option the user selects. */
   onPreviewSpec?: FixPreviewRunner;
   inputsCurrent?: boolean;
   onJumpToStep?: (stepIdx: number) => void;
@@ -74,221 +65,6 @@ function severityMeta(sev: GuidedProblemSeverity): {
   return { label: "Moderate", pillCls: "", rowCls: "sev-moderate" };
 }
 
-type FixPreviewState =
-  | { status: "pending" }
-  | { status: "done"; result: FixPreviewResult }
-  | { status: "unchanged" }
-  | { status: "unavailable" };
-
-/**
- * Runs every visible fix through the engine in the background, one at a time, after the live
- * simulation settles. Results belong to one live `sim`: a new sim clears them, and any real
- * edit aborts the runs in flight (App's runSimulate), so previews never delay the user.
- */
-function useFixPreviews(
-  sim: SimulationResponse,
-  fixes: GuidedFixAction[],
-  runPreview: FixPreviewRunner | undefined,
-  spec = sim.spec
-): Record<string, FixPreviewState> {
-  const [states, setStates] = useState<Record<string, FixPreviewState>>({});
-  const cacheRef = useRef<{
-    sim: SimulationResponse | null;
-    spec: PrinterSpecData | null;
-    runner?: FixPreviewRunner;
-    done: Map<string, FixPreviewState>;
-  }>({
-    sim: null,
-    spec: null,
-    done: new Map(),
-  });
-  const fixKey = fixes.map((f) => f.id).join("|");
-
-  useEffect(() => {
-    if (!runPreview) return;
-    if (cacheRef.current.sim !== sim || cacheRef.current.spec !== spec || cacheRef.current.runner !== runPreview) {
-      cacheRef.current = { sim, spec, runner: runPreview, done: new Map() };
-      setStates({});
-    }
-    const cache = cacheRef.current.done;
-    const todo = fixes.filter((f) => !cache.has(f.id));
-    if (todo.length === 0) return;
-
-    const ctl = new AbortController();
-    const timer = window.setTimeout(async () => {
-      setStates((prev) => {
-        const next = { ...prev };
-        for (const f of todo) next[f.id] = { status: "pending" };
-        return next;
-      });
-      const baseJson = JSON.stringify(spec);
-      for (const fix of todo) {
-        if (ctl.signal.aborted) return;
-        const candidate = applyGuidedFix(spec, fix);
-        let state: FixPreviewState;
-        if (JSON.stringify(candidate) === baseJson) {
-          state = { status: "unchanged" };
-        } else {
-          const result = await runPreview(candidate, ctl.signal);
-          if (ctl.signal.aborted) return;
-          state = result ? { status: "done", result } : { status: "unavailable" };
-        }
-        if (state.status !== "unavailable") cache.set(fix.id, state);
-        setStates((prev) => ({ ...prev, [fix.id]: state }));
-      }
-    }, 400);
-    return () => {
-      window.clearTimeout(timer);
-      ctl.abort();
-      // Drop "pending" marks for runs that will not finish; finished ones stay cached.
-      setStates((prev) => {
-        const next: Record<string, FixPreviewState> = {};
-        for (const [id, st] of Object.entries(prev)) if (st.status !== "pending") next[id] = st;
-        return next;
-      });
-    };
-    // Fix closures are derived from the active spec and catalog; use their IDs for list identity.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sim, spec, fixKey, runPreview]);
-
-  return cacheRef.current.sim === sim && cacheRef.current.spec === spec && cacheRef.current.runner === runPreview ? states : {};
-}
-
-const FixPreviewLine: React.FC<{
-  state: FixPreviewState | undefined;
-  sim: SimulationResponse;
-  bom: PrinterBOMResponse | null;
-  goal: WizardGoal;
-}> = ({ state, sim, bom, goal }) => {
-  if (!state) return null;
-  if (state.status === "pending" || state.status === "unavailable") {
-    return (
-      <span className="gw-fix-preview">
-        <span className="gw-fix-preview-pending">{state.status === "pending" ? "Simulating result…" : "Simulation unavailable"}</span>
-      </span>
-    );
-  }
-  if (state.status === "unchanged") {
-    return (
-      <span className="gw-fix-preview">
-        <span className="gw-fix-delta">Already applied</span>
-      </span>
-    );
-  }
-  const summary = summarizeFixPreview(sim, bom, state.result, goal);
-  return (
-    <span className="gw-fix-preview" title="Simulated result if you apply this fix">
-      {summary.noChange ? (
-        <span className="gw-fix-delta">No measurable change</span>
-      ) : (
-        summary.chips.map((c) => (
-          <span key={c.key} className={`gw-fix-delta ${c.tone}`}>
-            {c.text}
-          </span>
-        ))
-      )}
-    </span>
-  );
-};
-
-interface UpgradeChoiceProps {
-  fix: GuidedFixAction;
-  inputsCurrent: boolean;
-  sim: SimulationResponse;
-  spec: PrinterSpecData;
-  catalog: CatalogResponse | null;
-  bom: PrinterBOMResponse | null;
-  goal: WizardGoal;
-  onApplySpec: NonNullable<GuidedGoalHeroProps["onApplySpec"]>;
-}
-
-function IncompletePrice({ label, result }: { label: string; result: FixPreviewResult }) {
-  if (buildCostUsd(result.sim, result.bom) != null) return null;
-  const subtotal = result.bom?.known_subtotal_usd ?? result.sim.bom_known_subtotal_usd;
-  const unpriced = result.bom?.unpriced_items ?? result.sim.bom_unpriced_items;
-  return (
-    <p className="gw-goal-detail">
-      {label} total unknown{(subtotal != null) && ` · Known subtotal ${formatUsd(subtotal, 2)}`}
-      {unpriced && unpriced.length > 0 && ` · Missing prices for ${unpriced.join(", ")}`}
-    </p>
-  );
-}
-
-function UpgradeChoice({
-  fix, sim, spec, catalog, bom, goal, inputsCurrent, onApplySpec, state, featured = false,
-}: UpgradeChoiceProps & { state?: FixPreviewState; featured?: boolean }) {
-  const [expanded, setExpanded] = useState(false);
-  const detailId = React.useId();
-  const changes = useMemo(
-    () => expanded ? diffPrinterSpecs(applyGuidedFix(spec, fix), spec, catalog) : [],
-    [expanded, spec, fix, catalog]
-  );
-  const preview = inputsCurrent && state?.status === "done" ? state.result : null;
-  const current = guidedGoalReading(sim, bom, goal);
-  let predicted = "Unavailable";
-  if (preview) predicted = guidedGoalReading(preview.sim, preview.bom, goal).text;
-  else if (inputsCurrent && state?.status === "pending") predicted = "Calculating…";
-  else if (inputsCurrent && state?.status === "unchanged") predicted = current.text;
-  return (
-    <div className={featured ? "gw-upgrade featured" : "gw-upgrade"}>
-      <strong className="gw-upgrade-title">{fix.label}</strong>
-      {featured ? (
-        <>
-          <span className="gw-reading-label">{current.label}</span>
-          <div className="gw-projection">
-            <div><span>Current</span><strong>{current.text}</strong></div>
-            <span aria-hidden="true">→</span>
-            <div><span>Predicted</span><strong>{predicted}</strong></div>
-          </div>
-          {preview && <strong className="gw-upgrade-cost">{previewCostChange(sim, bom, preview)}</strong>}
-        </>
-      ) : (
-        inputsCurrent && <FixPreviewLine state={state} sim={sim} bom={bom} goal={goal} />
-      )}
-      <button type="button" className={featured && !expanded ? "btn primary" : "btn"}
-        aria-expanded={expanded} aria-controls={detailId} aria-label={`${expanded ? "Close preview" : "Preview upgrade"}: ${fix.label}`}
-        onClick={() => setExpanded(!expanded)}>
-        {expanded ? "Close preview" : "Preview upgrade"}
-      </button>
-      <div id={detailId} hidden={!expanded}>
-        {expanded && (
-          <div className="gw-upgrade-detail">
-            <p className="gw-goal-detail">{fix.impactHint}</p>
-            {changes.length > 0 ? (
-              <dl className="gw-upgrade-changes">
-                {changes.map(change => (
-                  <div key={change.path}>
-                    <dt>{change.label}</dt>
-                    <dd>{change.fromText} → {change.toText}</dd>
-                  </div>
-                ))}
-              </dl>
-            ) : <span>Already applied</span>}
-            {featured && inputsCurrent && <FixPreviewLine state={state} sim={sim} bom={bom} goal={goal} />}
-            <IncompletePrice label="Current" result={{ sim, bom }} />
-            {preview && <IncompletePrice label="Predicted" result={preview} />}
-            {!inputsCurrent && <p className="gw-goal-detail">Applying requires a completed simulation of the current build.</p>}
-            <button type="button" className="btn primary" disabled={!inputsCurrent || changes.length === 0}
-              aria-label={`Apply to build: ${fix.label}`}
-              onClick={() => {
-                onApplySpec(applyGuidedFix(spec, fix), fix.changeLabel);
-                setExpanded(false);
-              }}>
-              Apply to build
-            </button>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-export function FeaturedUpgrade({ onPreviewSpec, ...props }: UpgradeChoiceProps & { onPreviewSpec?: FixPreviewRunner }) {
-  const states = useFixPreviews(props.sim, [props.fix], props.inputsCurrent ? onPreviewSpec : undefined, props.spec);
-  const state = states[props.fix.id] ?? (onPreviewSpec ? { status: "pending" } : undefined);
-  return <UpgradeChoice key={props.fix.id} {...props} state={state} featured />;
-}
-
 export const GuidedGoalHero: React.FC<GuidedGoalHeroProps> = ({
   sim,
   catalog,
@@ -312,7 +88,7 @@ export const GuidedGoalHero: React.FC<GuidedGoalHeroProps> = ({
 
   if (!headline) return null;
 
-  const { topProblem, topFixProblem, topFix } = headline;
+  const { topProblem, topFixProblem } = headline;
   const inspectTarget = topFixProblem?.inspect ?? topProblem?.inspect;
   const canInspect = Boolean(
     inspectTarget &&
@@ -368,9 +144,9 @@ export const GuidedGoalHero: React.FC<GuidedGoalHeroProps> = ({
       </div>
 
       {critical && reason}
-      {topFix && onApplySpec && (
-        <FeaturedUpgrade
-          fix={topFix} sim={sim} spec={sim.spec} bom={bom} goal={goal} catalog={catalog}
+      {topFixProblem && onApplySpec && (
+        <ProblemUpgradeChooser
+          key={topFixProblem.id} problem={topFixProblem} sim={sim} spec={sim.spec} bom={bom} goal={goal} catalog={catalog}
           inputsCurrent={inputsCurrent} onApplySpec={onApplySpec} onPreviewSpec={onPreviewSpec}
         />
       )}
@@ -451,8 +227,6 @@ export const GuidedDiagnosticsCard: React.FC<GuidedDiagnosticsCardProps> = ({
   const hasCritical = problems.some((p) => p.severity === "critical");
   const hasHigh = problems.some((p) => p.severity === "high");
 
-  const fixPreviews = useFixPreviews(sim, visibleProblems.flatMap(p => p.fixes), inputsCurrent ? onPreviewSpec : undefined);
-
   if (skipProblemId && problems.length === 0) return null;
 
   const handleInspect = (problem: GuidedProblem) => {
@@ -520,13 +294,11 @@ export const GuidedDiagnosticsCard: React.FC<GuidedDiagnosticsCardProps> = ({
                   <p className="gw-diag-why">{prob.why}</p>
 
                   {prob.fixes.length > 0 && onApplySpec && (
-                    <div className="gw-diag-fixes">
-                      {prob.fixes.map(fix => (
-                        <UpgradeChoice key={fix.id} fix={fix} sim={sim} spec={sim.spec}
-                          bom={bom} goal={goal} catalog={catalog} state={fixPreviews[fix.id]}
-                          inputsCurrent={inputsCurrent} onApplySpec={onApplySpec} />
-                      ))}
-                    </div>
+                    <ProblemUpgradeChooser
+                      problem={prob} sim={sim} spec={sim.spec} bom={bom} goal={goal}
+                      catalog={catalog} inputsCurrent={inputsCurrent}
+                      onApplySpec={onApplySpec} onPreviewSpec={onPreviewSpec}
+                    />
                   )}
 
                   <div className="gw-diag-row-footer">

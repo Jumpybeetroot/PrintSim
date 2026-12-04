@@ -220,23 +220,22 @@ function makeTridentFixture() {
   return { spec, sim };
 }
 
-test("Guided goal headline & top recommendation reorder dynamically across accel, flow, and budget", () => {
+test("Guided ranks problems for the current goal and leaves the upgrade choice to the user", () => {
   const { spec, sim } = makeTridentFixture();
 
   const accelH = guidedDiagnostics.buildGuidedGoalHeadline(sim, spec, null, "accel");
   assert.match(accelH.limiterHeadline, /Y shaper limits acceleration to 5,600 mm\/s²/);
   assert.equal(accelH.topProblem.id, "belt_stretch");
-  assert.equal(accelH.topFix.id, "fix-belt-9mm");
+  assert.ok(accelH.topFixProblem.fixes.length > 1);
 
   const flowH = guidedDiagnostics.buildGuidedGoalHeadline(sim, spec, null, "flow");
   assert.match(flowH.limiterHeadline, /Hotend melt zone limits print flow to 20\.7 mm³\/s/);
   assert.equal(flowH.topProblem.id, "hotend_flow_limit");
-  assert.equal(flowH.topFix.id, "fix-hf-meltzone");
+  assert.ok(flowH.topFixProblem.fixes.some((fix) => fix.id === "fix-hf-meltzone"));
 
   const budgetH = guidedDiagnostics.buildGuidedGoalHeadline(sim, spec, null, "budget");
   assert.match(budgetH.limiterHeadline, /Best value:.*\$23\.37\/Hz/);
-  assert.equal(budgetH.topFix.lowCost, true);
-  assert.notEqual(budgetH.topFix.id, accelH.topFix.id);
+  assert.equal(budgetH.topFixProblem.fixes[0].lowCost, true);
 
   // Motor-limited machine must report motor torque as the active accel limiter
   const motorSim = structuredClone(sim);
@@ -246,17 +245,64 @@ test("Guided goal headline & top recommendation reorder dynamically across accel
   const motorH = guidedDiagnostics.buildGuidedGoalHeadline(motorSim, spec, null, "accel");
   assert.match(motorH.limiterHeadline, /motor torque limits acceleration to 3,200 mm\/s²/i);
 
-  // A collapsed preview exposes the recommendation without applying it.
   const heroHtml = renderToStaticMarkup(createElement(GuidedGoalHero, {
-    sim, catalog: null, goal: "accel",
-    onApplySpec: () => {},
-    onOpenCompareDrawer: () => {},
+    sim, catalog: null, goal: "accel", onApplySpec: () => {}, onOpenCompareDrawer: () => {},
   }));
   assert.match(heroHtml, /Y shaper limits acceleration to 5,600 mm\/s²/);
-  assert.match(heroHtml, /Upgrade Gantry \+ 9mm 2GT Belts/);
-  assert.match(heroHtml, /Preview upgrade/);
-  assert.doesNotMatch(heroHtml, />Apply to build</);
+  assert.match(heroHtml, /Upgrade gantry \+ belts/);
+  assert.match(heroHtml, /<option value="" selected="">Choose an upgrade…<\/option>/);
+  for (const fix of accelH.topFixProblem.fixes) assert.ok(heroHtml.includes(`value="${fix.id}"`));
+  assert.doesNotMatch(heroHtml, />Apply to build<|>Predicted<|>Calculating…</);
   assert.match(heroHtml, /Compare with baseline/);
+});
+
+test("gantry choices produce the named hardware, drive mode and belt width without editing the source build", () => {
+  const { spec, sim } = makeTridentFixture();
+  const original = structuredClone(spec);
+  const choices = (build, catalog = null) => guidedDiagnostics.buildGuidedProblems(sim, build, catalog, "accel")
+    .find((problem) => problem.id === "belt_stretch").fixes;
+  const fixes = choices(spec);
+  const hardware = fixes.filter((fix) => fix.id.startsWith("fix-gantry-"));
+  const builds = new Set();
+  for (const fix of hardware) {
+    const { gantry } = guidedDiagnostics.applyGuidedFix(spec, fix);
+    assert.equal(fix.id, `fix-gantry-${gantry.hardware_kit}-${gantry.belt.type}`);
+    assert.ok(fix.label.includes(gantry.drive_mode.toUpperCase()));
+    const width = Number(gantry.belt.type.match(/_(\d+)mm$/)[1]);
+    assert.ok(fix.label.includes(`${width} mm`));
+    builds.add(JSON.stringify(gantry));
+  }
+  assert.equal(builds.size, hardware.length);
+  assert.ok(hardware.some((fix) => fix.id === "fix-gantry-siboor_cnc_awd-gt2_9mm"));
+  assert.ok(hardware.some((fix) => fix.id === "fix-gantry-monolith_printed_2wd-gt2_10mm"));
+  const tune = guidedDiagnostics.applyGuidedFix(spec, fixes.find((fix) => fix.id === "fix-belt-tension"));
+  assert.deepEqual(tune.gantry, { ...spec.gantry, belt: { ...spec.gantry.belt, pretension_n: 24 } });
+  assert.deepEqual(spec, original);
+
+  // Catalog availability and installed hardware constrain the menu.
+  const stockWith9mmOnly = choices(spec, { belts: [{ id: "gt2_9mm" }] });
+  assert.ok(stockWith9mmOnly.some((fix) => fix.id.endsWith("gt2_9mm")));
+  assert.ok(stockWith9mmOnly.every((fix) => !fix.id.endsWith("gt2_10mm")));
+  spec.gantry.hardware_kit = "vzbot_330_2wd";
+  assert.deepEqual(choices(spec).map((fix) => fix.id), ["fix-gantry-vzbot_330_awd-gt2_6mm", "fix-belt-tension"]);
+});
+
+test("Cartesian belt options affect only the limiting belt-driven axis", () => {
+  const { spec, sim } = makeTridentFixture();
+  spec.architecture = "box_cartesian";
+  const beltProblem = () => guidedDiagnostics.buildGuidedProblems(sim, spec, null, "accel")
+    .find((problem) => problem.id === "belt_stretch");
+  for (const axis of ["Y", "X"]) {
+    sim.modal_fea.limiting_modal_summary.limiting_axis = axis;
+    const wider = beltProblem().fixes.find((fix) => fix.id === "fix-belt-9mm");
+    assert.ok(wider.label.includes(`${axis}-axis`));
+    const { gantry } = guidedDiagnostics.applyGuidedFix(spec, wider);
+    assert.equal(gantry.belt.type, axis === "X" ? "gt2_9mm" : "gt2_6mm");
+    assert.equal(gantry.y_belt.type, axis === "Y" ? "gt2_9mm" : "gt2_6mm");
+    assert.equal(gantry.hardware_kit, spec.gantry.hardware_kit);
+  }
+  spec.gantry.x_drive_kind = "linear_motor";
+  assert.equal(beltProblem(), undefined);
 });
 
 test("paired engineering inputs preserve the same fractional preset value and bounds", () => {
@@ -315,6 +361,8 @@ test("BaselineCompareDrawer collapses zero-delta rows when identical and leads w
   assert.match(identicalHtml, /data-compare-state="identical"/);
   assert.match(identicalHtml, /No changes from Stock LDO Voron Trident Rev D \(300\) yet/);
   assert.match(identicalHtml, /Suggested Next Edit/);
+  assert.match(identicalHtml, /<option value="" selected="">Choose an upgrade…<\/option>/);
+  assert.doesNotMatch(identicalHtml, />Apply to build</);
   assert.match(identicalHtml, /Show all \d+ identical rows/);
   assert.doesNotMatch(identicalHtml, /<tbody>/);
   assert.match(identicalHtml, /Coincident curves/);

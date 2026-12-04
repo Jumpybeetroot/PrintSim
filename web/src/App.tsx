@@ -3882,6 +3882,7 @@ export default function App() {
             onFilamentChange={handleFilamentChange}
             spec={spec}
             onSpecChange={handleSpecChange}
+            onPreviewSpec={previewSpecImpact}
             onOpenBaseMachineChooser={() => setBaseMachineModalOpen(true)}
             onOpenCompareDrawer={() => setCompareDrawerOpen(true)}
             onOpenSavedBuilds={handleOpenSavedBuilds}

@@ -13,6 +13,8 @@ import {
   ToolheadMountMaterial,
 } from "../types";
 import { GantryNumberControl } from "./GantryNumberControl";
+import { ProblemUpgradeChooser } from "./ProblemUpgradeChooser";
+import type { FixPreviewRunner } from "../utils/fixPreview";
 import { StudioMode } from "../utils/studioStorage";
 import {
   BRACING_LABELS,
@@ -25,7 +27,6 @@ import {
   syncZArchitectureDefaults,
 } from "../utils/kitPresets";
 import {
-  applyGuidedFix,
   buildGuidedProblems,
   mapStepProblemSeverity,
   WizardGoal,
@@ -48,6 +49,7 @@ export interface GuidedWizardPanelProps {
   onFilamentChange: (id: string) => void;
   spec: PrinterSpecData | null;
   onSpecChange: (next: PrinterSpecData, changeLabel?: string) => void;
+  onPreviewSpec?: FixPreviewRunner;
   onOpenBaseMachineChooser: () => void;
   onOpenCompareDrawer: () => void;
   onOpenSavedBuilds: () => void;
@@ -152,6 +154,7 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
   onFilamentChange,
   spec,
   onSpecChange,
+  onPreviewSpec,
   onOpenBaseMachineChooser,
   onOpenCompareDrawer,
   onOpenSavedBuilds,
@@ -1414,39 +1417,36 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
             {guidedProblems.length > 0 && (
               <div className="sub-block">
                 <div className="sub-block-title">Remaining Top Problems</div>
-                {guidedProblems.slice(0, 3).map((prob) => {
-                  const topFix = prob.fixes[0];
-                  return (
-                    <div key={prob.id} className="gw-bottleneck-row">
-                      <div className="gw-bottleneck-text">
-                        <strong>{prob.title}</strong>
-                        <span className="gw-bottleneck-pct">{prob.metric}</span>
-                      </div>
-                      <div className="gw-bottleneck-actions">
-                        {topFix && (
-                          <button
-                            type="button"
-                            className="chip-btn active"
-                            title={topFix.impactHint}
-                            disabled={!upgradeInputsCurrent}
-                            onClick={() =>
-                              onSpecChange(applyGuidedFix(spec, topFix), topFix.changeLabel)
-                            }
-                          >
-                            Apply to build · {topFix.label}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="chip-btn"
-                          onClick={() => setStep(prob.step)}
-                        >
-                          {prob.stepLabel}
-                        </button>
-                      </div>
+                {guidedProblems.slice(0, 3).map((prob) => (
+                  <div key={prob.id} className="gw-bottleneck-row">
+                    <div className="gw-bottleneck-text">
+                      <strong>{prob.title}</strong>
+                      <span className="gw-bottleneck-pct">{prob.metric}</span>
                     </div>
-                  );
-                })}
+                    {sim && prob.fixes.length > 0 && (
+                      <ProblemUpgradeChooser
+                        problem={prob}
+                        sim={sim}
+                        spec={spec}
+                        catalog={catalog}
+                        bom={bom}
+                        goal={goal}
+                        inputsCurrent={upgradeInputsCurrent}
+                        onPreviewSpec={onPreviewSpec}
+                        onApplySpec={onSpecChange}
+                      />
+                    )}
+                    <div className="gw-bottleneck-actions">
+                      <button
+                        type="button"
+                        className="chip-btn"
+                        onClick={() => setStep(prob.step)}
+                      >
+                        {prob.stepLabel}
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
 

@@ -3195,22 +3195,11 @@
   line-height: 1.45;
 }
 
-.gw-diag-fixes {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 2px;
-}
-
 .gw-upgrade {
   display: grid;
   gap: 6px;
   min-width: 0;
   padding: 8px 0;
-}
-
-.gw-upgrade + .gw-upgrade {
-  border-top: 1px solid var(--border);
 }
 
 .gw-upgrade-title {
@@ -3219,7 +3208,7 @@
   font-weight: 600;
 }
 
-.gw-upgrade.featured .gw-upgrade-title {
+.gw-goal-hero .gw-upgrade-title {
   font-size: var(--fs-lg);
 }
 
@@ -3268,6 +3257,13 @@
   padding-top: 8px;
 }
 
+.gw-upgrade-detail summary {
+  cursor: pointer;
+  color: var(--accent-text);
+  font-size: var(--fs-sm);
+  padding: 4px 0;
+}
+
 .gw-upgrade-changes {
   display: grid;
   gap: 6px;
@@ -3285,7 +3281,7 @@
   overflow-wrap: anywhere;
 }
 
-/* Simulated result of a fix (background what-if run), shown under its hint. */
+/* Simulated changes for the selected upgrade. */
 .gw-fix-preview {
   display: flex;
   flex-wrap: wrap;
@@ -3295,9 +3291,8 @@
   margin-top: 2px;
 }
 
-.gw-fix-preview-pending {
-  font-size: var(--fs-xs);
-  color: var(--muted);
+.gw-fix-preview:empty {
+  display: none;
 }
 
 .gw-fix-delta {
@@ -3683,7 +3678,6 @@
   gap: 6px;
 }
 
-.std-top-fix-btn,
 .std-top-inspect-btn {
   font-size: var(--fs-xs);
   padding: 4px 10px;

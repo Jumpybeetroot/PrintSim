@@ -12,6 +12,103 @@ import {
 } from "../types";
 import { PresetAffectsItem, clearModelOverrideGroup } from "../components/ModelOverrideControl";
 
+export const FALLBACK_GANTRY_HARDWARE_KITS: GantryHardwareKitItem[] = [
+  {
+    id: "auto",
+    name: "Auto (Match Preset & Drive Mode)",
+    short_name: "Auto",
+  },
+  {
+    id: "voron_stock_printed",
+    name: "Voron Stock Printed Gantry (2WD)",
+    short_name: "Voron Stock",
+    default_bracket_material: "abs_printed",
+    drive_mode: "2wd",
+  },
+  {
+    id: "ldo_voron_kit",
+    name: "LDO Voron Kit (Printed + CNC Upgrades)",
+    short_name: "LDO Kit",
+    default_bracket_material: "abs_printed",
+    drive_mode: "2wd",
+  },
+  {
+    id: "siboor_cnc_awd",
+    name: "Siboor CNC Gantry Kit (AWD)",
+    short_name: "Siboor CNC AWD",
+    default_bracket_material: "aluminum_6061_t6",
+    drive_mode: "awd",
+  },
+  {
+    id: "siboor_cnc_2wd",
+    name: "Siboor CNC Gantry Kit (2WD)",
+    short_name: "Siboor CNC 2WD",
+    default_bracket_material: "aluminum_6061_t6",
+    drive_mode: "2wd",
+  },
+  {
+    id: "monolith_ldo_cnc_awd",
+    name: "Monolith / LDO CNC Gantry (AWD)",
+    short_name: "Monolith CNC AWD",
+    default_bracket_material: "aluminum_6061_t6",
+    drive_mode: "awd",
+  },
+  {
+    id: "monolith_ldo_cnc_2wd",
+    name: "Monolith / LDO CNC Gantry (2WD)",
+    short_name: "Monolith CNC 2WD",
+    default_bracket_material: "aluminum_6061_t6",
+    drive_mode: "2wd",
+  },
+  {
+    id: "monolith_printed_awd",
+    name: "Monolith Printed Gantry (AWD)",
+    short_name: "Monolith Printed AWD",
+    default_bracket_material: "abs_printed",
+    drive_mode: "awd",
+  },
+  {
+    id: "monolith_printed_2wd",
+    name: "Monolith Printed Gantry (2WD)",
+    short_name: "Monolith Printed 2WD",
+    default_bracket_material: "abs_printed",
+    drive_mode: "2wd",
+  },
+  {
+    id: "monolith_sheet_awd",
+    name: "Monolith Sheet-Metal Gantry (AWD)",
+    short_name: "Monolith Sheet-Metal AWD",
+    default_bracket_material: "aluminum_5052_sheet",
+    drive_mode: "awd",
+  },
+  {
+    id: "monolith_sheet_2wd",
+    name: "Monolith Sheet-Metal Gantry (2WD)",
+    short_name: "Monolith Sheet-Metal 2WD",
+    default_bracket_material: "aluminum_5052_sheet",
+    drive_mode: "2wd",
+  },
+  {
+    id: "vzbot_330_awd",
+    name: "VzBot 330 Gantry (AWD · 6mm · MGN9 CF)",
+    short_name: "VzBot 330 AWD",
+    default_bracket_material: "aluminum_6061_t6",
+    drive_mode: "awd",
+  },
+  {
+    id: "vzbot_330_2wd",
+    name: "VzBot 330 Gantry (2WD · 6mm · MGN9 CF)",
+    short_name: "VzBot 330 2WD",
+    default_bracket_material: "aluminum_6061_t6",
+    drive_mode: "2wd",
+  },
+  {
+    id: "procedural",
+    name: "Procedural Simplified Geometry",
+    short_name: "Procedural",
+  },
+];
+
 /**
  * Fallback kit_settings definitions mirroring backend GANTRY_HARDWARE_KIT_CATALOG
  * so gantry kit upgrades work seamlessly even if catalog.gantry_hardware_kits is minimal.

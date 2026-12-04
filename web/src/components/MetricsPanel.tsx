@@ -17,13 +17,13 @@ import { ShakeTuneDiagnosticsCard } from "./ShakeTuneDiagnosticsCard";
 import { KalicoUsableAccelCard } from "./KalicoUsableAccelCard";
 import { ErrorSourcesTrailCard } from "./ErrorSourcesTrailCard";
 import { GuidedDiagnosticsCard, GuidedGoalHero } from "./GuidedDiagnosticsCard";
+import { ProblemUpgradeChooser } from "./ProblemUpgradeChooser";
 import { PrintSettingsRecommenderCard } from "./PrintSettingsRecommenderCard";
 import { DEFAULT_PRINT_SETTINGS, resolvePrintSettings } from "./PrintSettingsSection";
 import { prettifyDiagnostic, splitBomName } from "../utils/displayText";
 import { shaperDisplayName } from "../constants/printerLabels";
 import type { StudioMode } from "../utils/studioStorage";
 import {
-  applyGuidedFix,
   buildGuidedProblems,
   type WizardGoal,
 } from "../utils/guidedDiagnostics";
@@ -3853,7 +3853,7 @@ export const MetricsPanel: React.FC<Props> = ({
               />
             )}
 
-            {/* Compact #1 Bottleneck + 1-Click Fix Strip (Standard Mode) */}
+            {/* Highest-priority acceleration limit in Standard mode */}
             {studioMode === "standard" && standardTopProblem && (
               <div className="section-card std-top-limit-card">
                 <div className="std-top-limit-head">
@@ -3861,21 +3861,20 @@ export const MetricsPanel: React.FC<Props> = ({
                   <span className="std-top-limit-title">{standardTopProblem.title}</span>
                 </div>
                 <p className="std-top-limit-detail">{standardTopProblem.why}</p>
+                {standardTopProblem.fixes.length > 0 && onApplyFittedSpec && (
+                  <ProblemUpgradeChooser
+                    problem={standardTopProblem}
+                    sim={sim}
+                    spec={sim.spec}
+                    catalog={catalog}
+                    bom={bomLoading ? null : bom}
+                    goal="accel"
+                    inputsCurrent={upgradeInputsCurrent}
+                    onPreviewSpec={onPreviewSpec}
+                    onApplySpec={onApplyFittedSpec}
+                  />
+                )}
                 <div className="std-top-limit-actions">
-                  {standardTopProblem.fixes[0] && onApplyFittedSpec && (
-                    <button
-                      type="button"
-                      className="btn primary std-top-fix-btn"
-                      disabled={!upgradeInputsCurrent}
-                      onClick={() => {
-                        const fix = standardTopProblem.fixes[0];
-                        onApplyFittedSpec(applyGuidedFix(sim.spec, fix), fix.changeLabel);
-                      }}
-                      title={standardTopProblem.fixes[0].impactHint}
-                    >
-                      Apply to build · {standardTopProblem.fixes[0].label}
-                    </button>
-                  )}
                   {standardTopProblem.inspect?.kind === "modal_mode" &&
                     standardTopProblem.inspect.modeIdx != null &&
                     onInspectModalMode && (

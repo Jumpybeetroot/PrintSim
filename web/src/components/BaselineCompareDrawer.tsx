@@ -1,5 +1,5 @@
 import { achievableAccelMmS2, buildCostUsd, inertialFlexUm, shaperResonanceHz } from "../utils/simMetrics";
-import { FeaturedUpgrade } from "./GuidedDiagnosticsCard";
+import { ProblemUpgradeChooser } from "./ProblemUpgradeChooser";
 import type { FixPreviewRunner } from "../utils/fixPreview";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -1357,10 +1357,18 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
                 <p className="compare-next-edit-text">
                   {nextEditHeadline?.limiterHeadline ?? "Adjust a frame, motion, or hotend setting to compare builds."}
                 </p>
-                {onApplySpec && currentSpec && nextEditHeadline?.topFix && (
-                  <FeaturedUpgrade inputsCurrent={upgradeInputsCurrent} fix={nextEditHeadline.topFix} sim={currentSim} spec={currentSpec}
-                    bom={currentBom} goal={guidedGoal} catalog={catalog} onApplySpec={onApplySpec}
-                    onPreviewSpec={onPreviewSpec} />
+                {onApplySpec && currentSpec && nextEditHeadline?.topFixProblem && (
+                  <ProblemUpgradeChooser
+                    problem={nextEditHeadline.topFixProblem}
+                    sim={currentSim}
+                    spec={currentSpec}
+                    catalog={catalog}
+                    bom={currentBom}
+                    goal={guidedGoal}
+                    inputsCurrent={upgradeInputsCurrent}
+                    onPreviewSpec={onPreviewSpec}
+                    onApplySpec={onApplySpec}
+                  />
                 )}
                 <div className="compare-next-edit-actions">
                   <button type="button" className="btn" onClick={onClose}>
