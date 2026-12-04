@@ -22,6 +22,7 @@ export interface GuidedDiagnosticsCardProps {
   goal: WizardGoal;
   /** Live BOM for the current spec (null while it is being rebuilt). */
   bom?: PrinterBOMResponse | null;
+  baseline?: React.ComponentProps<typeof ProblemUpgradeChooser>["baseline"];
   /** Problem ID already featured in GuidedGoalHero above the fold, to avoid repeating it. */
   skipProblemId?: string | null;
   onApplySpec?: (next: PrinterSpecData, changeLabel?: string) => void;
@@ -39,6 +40,7 @@ export interface GuidedGoalHeroProps {
   catalog: CatalogResponse | null;
   goal: WizardGoal;
   bom?: PrinterBOMResponse | null;
+  baseline?: React.ComponentProps<typeof ProblemUpgradeChooser>["baseline"];
   canUndo?: boolean;
   onUndo?: () => void;
   onApplySpec?: (next: PrinterSpecData, changeLabel?: string) => void;
@@ -70,6 +72,7 @@ export const GuidedGoalHero: React.FC<GuidedGoalHeroProps> = ({
   catalog,
   goal,
   bom = null,
+  baseline,
   canUndo = false,
   onUndo,
   onApplySpec,
@@ -147,6 +150,7 @@ export const GuidedGoalHero: React.FC<GuidedGoalHeroProps> = ({
       {topFixProblem && onApplySpec && (
         <ProblemUpgradeChooser
           key={topFixProblem.id} problem={topFixProblem} sim={sim} spec={sim.spec} bom={bom} goal={goal} catalog={catalog}
+          baseline={baseline}
           inputsCurrent={inputsCurrent} onApplySpec={onApplySpec} onPreviewSpec={onPreviewSpec}
         />
       )}
@@ -202,6 +206,7 @@ export const GuidedDiagnosticsCard: React.FC<GuidedDiagnosticsCardProps> = ({
   catalog,
   goal,
   bom = null,
+  baseline,
   skipProblemId = null,
   onApplySpec,
   onPreviewSpec,
@@ -296,6 +301,7 @@ export const GuidedDiagnosticsCard: React.FC<GuidedDiagnosticsCardProps> = ({
                   {prob.fixes.length > 0 && onApplySpec && (
                     <ProblemUpgradeChooser
                       problem={prob} sim={sim} spec={sim.spec} bom={bom} goal={goal}
+                      baseline={baseline}
                       catalog={catalog} inputsCurrent={inputsCurrent}
                       onApplySpec={onApplySpec} onPreviewSpec={onPreviewSpec}
                     />

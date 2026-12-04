@@ -13,6 +13,7 @@ let fixPreview;
 let ParetoModal;
 let guidedDiagnostics;
 let GuidedGoalHero;
+let UpgradeComparison;
 let GantryNumberControl;
 let BaselineCompareDrawer;
 let KlipperShaperPsdCard;
@@ -38,6 +39,7 @@ before(async () => {
   ({ ParetoModal } = await vite.ssrLoadModule("/src/components/ParetoModal.tsx"));
   guidedDiagnostics = await vite.ssrLoadModule("/src/utils/guidedDiagnostics.ts");
   ({ GuidedGoalHero } = await vite.ssrLoadModule("/src/components/GuidedDiagnosticsCard.tsx"));
+  ({ UpgradeComparison } = await vite.ssrLoadModule("/src/components/UpgradeComparison.tsx"));
   ({ GantryNumberControl } = await vite.ssrLoadModule("/src/components/GantryNumberControl.tsx"));
   ({ BaselineCompareDrawer } = await vite.ssrLoadModule("/src/components/BaselineCompareDrawer.tsx"));
   ({ KlipperShaperPsdCard } = await vite.ssrLoadModule("/src/components/KlipperShaperCard.tsx"));
@@ -287,7 +289,7 @@ test("gantry choices produce the named hardware, drive mode and belt width witho
   assert.deepEqual(choices(spec).map((fix) => fix.id), ["fix-gantry-vzbot_330_awd-gt2_6mm", "fix-belt-tension"]);
 });
 
-test("bolted panel recommendations specify solid aluminum on every installed face", () => {
+test("Guided offers 3, 4 and 5 mm solid aluminum packages for the installed panel faces", () => {
   const { spec, sim } = makeTridentFixture();
   spec.frame.side_panel_material = "polycarbonate";
   spec.frame.panel_overrides = {
@@ -295,27 +297,44 @@ test("bolted panel recommendations specify solid aluminum on every installed fac
     right: { material: "carbon_fiber_plate" },
     top: { material: "acrylic_pmma", thickness_mm: 2 },
   };
-  const panelUpgrade = (build) => guidedDiagnostics.buildGuidedProblems(sim, build, null, "stiffness")
-    .find((problem) => problem.id === "frame_flex").fixes.find((fix) => fix.id === "fix-bolted-panels");
+  const choices = (build) => guidedDiagnostics.buildGuidedProblems(sim, build, null, "stiffness")
+    .find((problem) => problem.id === "frame_flex").fixes.filter((fix) => fix.id.startsWith("fix-bolted-panels-"));
   const original = structuredClone(spec);
-  const option = panelUpgrade(spec);
-  assert.match(option.label, /bolted 5052 aluminum/i);
-  assert.equal(option.changeLabel, option.label);
-  const upgraded = guidedDiagnostics.applyGuidedFix(spec, option);
-  assert.equal(upgraded.frame.enclosed_panels, true);
-  assert.equal(upgraded.frame.panel_mounting, "bolted_structural");
-  assert.equal(upgraded.frame.panel_material, "aluminum_5052_sheet");
-  assert.equal(upgraded.frame.side_panel_material, null);
-  assert.deepEqual(upgraded.frame.panel_overrides, { rear: { thickness_mm: 5 }, top: { thickness_mm: 2 } });
-  assert.equal(panelUpgrade(upgraded), undefined);
+  const options = choices(spec);
+  const sizes = [3, 4, 5];
+  assert.deepEqual(options.map((option) => option.label), sizes.map((mm) => `${mm} mm bolted 5052 aluminum panels`));
+  for (const [i, option] of options.entries()) {
+    assert.equal(option.id, `fix-bolted-panels-${sizes[i]}mm`);
+    assert.equal(option.changeLabel, `Install ${option.label}`);
+    const upgraded = guidedDiagnostics.applyGuidedFix(spec, option);
+    assert.equal(upgraded.frame.enclosed_panels, true);
+    assert.equal(upgraded.frame.panel_mounting, "bolted_structural");
+    assert.equal(upgraded.frame.panel_material, "aluminum_5052_sheet");
+    assert.equal(upgraded.frame.panel_thickness_mm, sizes[i]);
+    assert.equal(upgraded.frame.side_panel_material, null);
+    assert.deepEqual(upgraded.frame.panel_overrides, {});
+    assert.deepEqual(choices(upgraded).map((fix) => fix.id), options.filter((fix) => fix !== option).map((fix) => fix.id));
+  }
   assert.deepEqual(spec, original);
 
   spec.frame.enclosed_panels = false;
   spec.frame.panel_mounting = "bolted_structural";
   spec.frame.top_panel = false;
-  const openTop = guidedDiagnostics.applyGuidedFix(spec, panelUpgrade(spec));
+  const openTop = guidedDiagnostics.applyGuidedFix(spec, choices(spec)[1]);
   assert.equal(openTop.frame.top_panel, false);
-  assert.deepEqual(openTop.frame.panel_overrides.top, spec.frame.panel_overrides.top);
+  assert.deepEqual(openTop.frame.panel_overrides, { top: original.frame.panel_overrides.top });
+
+  // The installed thickness is determined from the fitted faces even when the base
+  // settings and the stored configuration for an open top describe different sheets.
+  openTop.frame.panel_material = "acm_dibond";
+  openTop.frame.panel_thickness_mm = 5;
+  openTop.frame.side_panel_material = "aluminum_5052_sheet";
+  openTop.frame.panel_overrides.rear = { material: "aluminum_5052_sheet", thickness_mm: 4 };
+  openTop.frame.panel_overrides.left = { thickness_mm: 4 };
+  openTop.frame.panel_overrides.right = { thickness_mm: 4 };
+  assert.deepEqual(choices(openTop).map((fix) => fix.id), [options[0].id, options[2].id]);
+  openTop.frame.panel_overrides.right.thickness_mm = 3;
+  assert.equal(choices(openTop).length, 3);
 });
 
 test("Cartesian belt options affect only the limiting belt-driven axis", () => {
@@ -375,6 +394,36 @@ test("Guided predictions show the selected goal and quote a cost change only for
   assert.equal(fixPreview.previewCostChange(sim, null, { sim: upgraded, bom: quoted }), "+$67 build cost");
   assert.equal(fixPreview.previewCostChange(sim, partial, { sim: upgraded, bom: quoted }), "Cost change unknown");
   assert.equal(fixPreview.previewCostChange(sim, null, { sim: upgraded, bom: partial }), "Cost change unknown");
+});
+
+test("upgrade comparison keeps both projections on the current build and shows a separate stock reference after edits", () => {
+  const { sim } = makeTridentFixture();
+  const current = { sim, bom: { total_cost_usd: 1000 } };
+  const baseline = { sim, bom: { total_cost_usd: 972 }, label: "Stock Trident" };
+  function option(label, accel, price) {
+    const projected = structuredClone(sim);
+    projected.motion_limits.achievable_max_accel_mm_s2 = accel;
+    return { label, result: { sim: projected, bom: { total_cost_usd: price } }, onApply() {} };
+  }
+  const pinned = option("Printed 2WD", 9500, 1067);
+  const selected = option("CNC AWD", 15900, 1327);
+  const view = (props = {}) => renderToStaticMarkup(createElement(UpgradeComparison, {
+    current, baseline, pinned, selected, goal: "accel", failed: false, onUnpin() {}, ...props,
+  }));
+  const html = view();
+  for (const text of ["Stock Trident", "Current build", "$972 total", "$1,000 total", "9,500 mm/s²", "15,900 mm/s²", "+$67", "+$327"]) {
+    assert.ok(html.includes(text), text);
+  }
+  assert.match(html, /aria-label="Apply to build: Printed 2WD"/);
+  assert.match(html, /aria-label="Apply to build: CNC AWD"/);
+  assert.doesNotMatch(view({ current: baseline }), />Current build</);
+  assert.match(view({ selected: option("Unpriced", 6000, null) }), /<td>Unknown<\/td>/);
+  const pending = { ...selected, result: null };
+  assert.match(view({ selected: pending }), /Calculating…/);
+  const failed = view({ selected: pending, failed: true });
+  assert.match(failed, /Unavailable/);
+  assert.match(failed, /aria-label="Apply to build: CNC AWD" disabled=""/);
+  assert.doesNotMatch(failed, /aria-label="Apply to build: Printed 2WD" disabled/);
 });
 
 test("BaselineCompareDrawer collapses zero-delta rows when identical and leads with goal & limiter shift when changed", () => {

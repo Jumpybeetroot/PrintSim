@@ -1362,6 +1362,7 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
                     problem={nextEditHeadline.topFixProblem}
                     sim={currentSim}
                     spec={currentSpec}
+                    baseline={{ sim: baselineSim, bom: baselineBom, label: baselineLabel }}
                     catalog={catalog}
                     bom={currentBom}
                     goal={guidedGoal}

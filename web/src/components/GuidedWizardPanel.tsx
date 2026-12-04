@@ -1428,6 +1428,7 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
                         problem={prob}
                         sim={sim}
                         spec={spec}
+                        baseline={baselineSim ? { sim: baselineSim, bom: baselineBom, label: baselineLabel } : null}
                         catalog={catalog}
                         bom={bom}
                         goal={goal}

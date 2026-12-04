@@ -111,16 +111,20 @@ export function guidedGoalReading(
   };
 }
 
+export function formatAddedCost(before: number | null, after: number | null): string {
+  if (before == null || after == null) return "Unknown";
+  const cents = Math.round(after * 100) - Math.round(before * 100);
+  if (cents === 0) return "$0";
+  const digits = Math.abs(cents) < 100 ? 2 : 0;
+  return `${cents > 0 ? "+" : "−"}${formatUsd(Math.abs(cents) / 100, digits)}`;
+}
+
 export function previewCostChange(
   sim: SimulationResponse, bom: PrinterBOMResponse | null, preview: FixPreviewResult
 ): string {
-  const before = buildCostUsd(sim, bom);
-  const after = buildCostUsd(preview.sim, preview.bom);
-  if (before == null || after == null) return "Cost change unknown";
-  const cents = Math.round(after * 100) - Math.round(before * 100);
-  if (cents === 0) return "No cost change";
-  const digits = Math.abs(cents) < 100 ? 2 : 0;
-  return `${cents > 0 ? "+" : "−"}${formatUsd(Math.abs(cents) / 100, digits)} build cost`;
+  const delta = formatAddedCost(buildCostUsd(sim, bom), buildCostUsd(preview.sim, preview.bom));
+  if (delta === "Unknown") return "Cost change unknown";
+  return delta === "$0" ? "No cost change" : `${delta} build cost`;
 }
 
 export interface FixPreviewSummary {

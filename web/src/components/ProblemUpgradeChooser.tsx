@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { CatalogResponse, PrinterBOMResponse, PrinterSpecData, SimulationResponse } from "../types";
 import { applyGuidedFix, type GuidedProblem, type WizardGoal } from "../utils/guidedDiagnostics";
 import {
@@ -7,6 +7,7 @@ import {
 } from "../utils/fixPreview";
 import { buildCostUsd, formatUsd } from "../utils/simMetrics";
 import { diffPrinterSpecs } from "../utils/specDiff";
+import { UpgradeComparison, type ComparisonBaseline } from "./UpgradeComparison";
 
 const chooserLabels: Record<GuidedProblem["category"], string> = {
   belt: "Upgrade gantry + belts",
@@ -25,6 +26,7 @@ interface ChooserProps {
   spec: PrinterSpecData;
   catalog: CatalogResponse | null;
   bom: PrinterBOMResponse | null;
+  baseline?: ComparisonBaseline | null;
   goal: WizardGoal;
   inputsCurrent: boolean;
   onPreviewSpec?: FixPreviewRunner;
@@ -33,6 +35,7 @@ interface ChooserProps {
 
 interface Selection {
   source: PrinterSpecData;
+  sourceSim: SimulationResponse;
   problemId: string;
   fixId: string;
   candidate: PrinterSpecData;
@@ -56,15 +59,53 @@ function IncompletePrice({ label, sim, bom }: { label: string } & FixPreviewResu
   );
 }
 
+function SingleUpgradePreview({ sim, bom, goal, preview, failed }: FixPreviewResult & {
+  goal: WizardGoal;
+  preview?: FixPreviewResult | null;
+  failed: boolean;
+}) {
+  const current = guidedGoalReading(sim, bom, goal);
+  const prediction = preview ? guidedGoalReading(preview.sim, preview.bom, goal).text : failed ? "Unavailable" : "Calculating…";
+  return (
+    <>
+      <span className="gw-reading-label">{current.label}</span>
+      <div className="gw-projection" aria-live="polite">
+        <div><span>Current</span><strong>{current.text}</strong></div>
+        <span aria-hidden="true">→</span>
+        <div><span>Predicted</span><strong>{prediction}</strong></div>
+      </div>
+      {preview && (
+        <>
+          <strong className="gw-upgrade-cost">{previewCostChange(sim, bom, preview)}</strong>
+          <div className="gw-fix-preview">
+            {summarizeFixPreview(sim, bom, preview, goal).chips.filter((chip) => chip.key !== "cost").map((chip) => (
+              <span key={chip.key} className={`gw-fix-delta ${chip.tone}`}>{chip.text}</span>
+            ))}
+          </div>
+          <IncompletePrice label="Current" sim={sim} bom={bom} />
+          <IncompletePrice label="Predicted" {...preview} />
+        </>
+      )}
+    </>
+  );
+}
+
 export function ProblemUpgradeChooser({
-  problem, sim, spec, catalog, bom, goal, inputsCurrent, onPreviewSpec, onApplySpec,
+  problem, sim, spec, catalog, bom, baseline, goal, inputsCurrent, onPreviewSpec, onApplySpec,
 }: ChooserProps) {
   const selectId = useId();
+  const selectRef = useRef<HTMLSelectElement>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [completed, setCompleted] = useState<CompletedPreview | null>(null);
-  const fix = problem.fixes.find((item) => item.id === selection?.fixId);
-  const active = inputsCurrent && fix && selection?.source === spec && selection.problemId === problem.id
-    ? selection : null;
+  const [pin, setPin] = useState<CompletedPreview | null>(null);
+  const currentFix = (entry?: Selection | null) => {
+    if (!inputsCurrent || entry?.source !== spec || entry.sourceSim !== sim || entry.problemId !== problem.id) return;
+    return problem.fixes.find((item) => item.id === entry.fixId);
+  };
+  const fix = currentFix(selection);
+  const active = fix ? selection : null;
+  const pinnedFix = currentFix(pin?.selection);
+  const pinned = pinnedFix && pin?.result && pin.runner === onPreviewSpec ? pin : null;
   const changes = useMemo(
     () => active ? diffPrinterSpecs(active.candidate, spec, catalog) : [],
     [active, spec, catalog]
@@ -84,54 +125,59 @@ export function ProblemUpgradeChooser({
   const outcome = completed && completed.selection === active && completed.runner === onPreviewSpec ? completed : null;
   const preview = outcome?.result;
   const failed = !onPreviewSpec || (outcome !== null && !preview);
-  const current = guidedGoalReading(sim, bom, goal);
   const label = problem.category === "belt" && spec.architecture !== "corexy"
     ? "Tune the belt drive" : chooserLabels[problem.category];
+  const apply = (choice: Selection, changeLabel: string) => {
+    onApplySpec(choice.candidate, changeLabel);
+    setSelection(null);
+    setCompleted(null);
+    setPin(null);
+  };
 
   return (
     <div className="gw-upgrade">
       <label htmlFor={selectId} className="gw-upgrade-title">{label}</label>
       <select
         id={selectId}
+        ref={selectRef}
         value={active?.fixId ?? ""}
         disabled={!inputsCurrent}
         onChange={(event) => {
           const chosen = problem.fixes.find((item) => item.id === event.target.value);
           setCompleted(null);
           setSelection(chosen ? {
-            source: spec, problemId: problem.id, fixId: chosen.id, candidate: applyGuidedFix(spec, chosen),
+            source: spec, sourceSim: sim, problemId: problem.id, fixId: chosen.id, candidate: applyGuidedFix(spec, chosen),
           } : null);
         }}
       >
-        <option value="">Choose an upgrade…</option>
-        {problem.fixes.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+        <option value="">{pinned ? "Choose another upgrade…" : "Choose an upgrade…"}</option>
+        {problem.fixes.map((item) => <option key={item.id} value={item.id} disabled={item.id === pinned?.selection.fixId}>
+          {item.label}
+        </option>)}
       </select>
 
+      {pinned && pinnedFix && (
+        <>
+          <UpgradeComparison baseline={baseline} current={{ sim, bom }} goal={goal} failed={failed}
+            pinned={{ label: pinnedFix.label, result: pinned.result, onApply: () => apply(pinned.selection, pinnedFix.changeLabel) }}
+            selected={active && fix && hasChanges
+              ? { label: fix.label, result: preview, onApply: () => apply(active, fix.changeLabel) } : null}
+            onUnpin={() => {
+              setPin(null);
+              selectRef.current?.focus();
+            }}
+          />
+          <IncompletePrice label="Current" sim={sim} bom={bom} />
+          {pinned.result && <IncompletePrice label={pinnedFix.label} {...pinned.result} />}
+          {preview && fix && <IncompletePrice label={fix.label} {...preview} />}
+        </>
+      )}
       {active && fix && (
         <div className="gw-upgrade-detail">
           <p className="gw-goal-detail">{fix.impactHint}</p>
           {hasChanges ? (
             <>
-              <span className="gw-reading-label">{current.label}</span>
-              <div className="gw-projection" aria-live="polite">
-                <div><span>Current</span><strong>{current.text}</strong></div>
-                <span aria-hidden="true">→</span>
-                <div><span>Predicted</span><strong>
-                  {preview ? guidedGoalReading(preview.sim, preview.bom, goal).text : failed ? "Unavailable" : "Calculating…"}
-                </strong></div>
-              </div>
-              {preview && (
-                <>
-                  <strong className="gw-upgrade-cost">{previewCostChange(sim, bom, preview)}</strong>
-                  <div className="gw-fix-preview">
-                    {summarizeFixPreview(sim, bom, preview, goal).chips.filter((chip) => chip.key !== "cost").map((chip) => (
-                      <span key={chip.key} className={`gw-fix-delta ${chip.tone}`}>{chip.text}</span>
-                    ))}
-                  </div>
-                  <IncompletePrice label="Current" sim={sim} bom={bom} />
-                  <IncompletePrice label="Predicted" {...preview} />
-                </>
-              )}
+              {!pinned && <SingleUpgradePreview sim={sim} bom={bom} goal={goal} preview={preview} failed={failed} />}
               <details>
                 <summary>{changes.length} {changes.length === 1 ? "setting" : "settings"} will change</summary>
                 <dl className="gw-upgrade-changes">
@@ -146,17 +192,24 @@ export function ProblemUpgradeChooser({
               {failed && onPreviewSpec && (
                 <button type="button" className="btn" onClick={() => setSelection({ ...active })}>Retry preview</button>
               )}
-              <button
-                type="button" className="btn primary" disabled={!preview}
-                aria-label={`Apply to build: ${fix.label}`}
-                onClick={() => {
-                  onApplySpec(active.candidate, fix.changeLabel);
-                  setSelection(null);
-                  setCompleted(null);
-                }}
-              >
-                Apply to build
-              </button>
+              {!pinned && (
+                <div className="gw-upgrade-actions">
+                  <button type="button" className="btn primary" disabled={!preview}
+                    aria-label={`Apply to build: ${fix.label}`} onClick={() => apply(active, fix.changeLabel)}>
+                    Apply to build
+                  </button>
+                  {problem.fixes.length > 1 && (
+                    <button type="button" className="btn" disabled={!preview}
+                      title="Pin this upgrade and choose another to compare"
+                      onClick={() => {
+                        setPin(outcome);
+                        setSelection(null);
+                        setCompleted(null);
+                        selectRef.current?.focus();
+                      }}>Compare upgrades</button>
+                  )}
+                </div>
+              )}
             </>
           ) : <p className="gw-goal-detail">Already applied</p>}
         </div>

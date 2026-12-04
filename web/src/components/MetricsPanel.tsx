@@ -2868,6 +2868,7 @@ export const MetricsPanel: React.FC<Props> = ({
       Math.abs(scores.print_quality - compareSim.scores.print_quality) >= 0.05);
 
   const baselineShortTag = baselineLabel.toLowerCase().startsWith("stock") ? "vs. Stock" : "vs. Base";
+  const upgradeBaseline = baselineSim ? { sim: baselineSim, bom: baselineBom, label: baselineLabel } : null;
 
   // Mini SVG polyline for hotend heat-up curve
   const pts = th.heatup_curve;
@@ -3269,6 +3270,7 @@ export const MetricsPanel: React.FC<Props> = ({
                 catalog={catalog}
                 goal={guidedGoal}
                 bom={bomLoading ? null : bom}
+                baseline={upgradeBaseline}
                 canUndo={canUndo}
                 onUndo={onUndo}
                 onApplySpec={onApplyFittedSpec}
@@ -3842,6 +3844,7 @@ export const MetricsPanel: React.FC<Props> = ({
                 catalog={catalog}
                 goal={guidedGoal}
                 bom={bomLoading ? null : bom}
+                baseline={upgradeBaseline}
                 skipProblemId={guidedHeroProblemId}
                 onApplySpec={onApplyFittedSpec}
                 inputsCurrent={upgradeInputsCurrent}
@@ -3866,6 +3869,7 @@ export const MetricsPanel: React.FC<Props> = ({
                     problem={standardTopProblem}
                     sim={sim}
                     spec={sim.spec}
+                    baseline={upgradeBaseline}
                     catalog={catalog}
                     bom={bomLoading ? null : bom}
                     goal="accel"
