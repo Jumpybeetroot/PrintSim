@@ -54,7 +54,7 @@ class HotendThermalReport:
     glass_transition_c: float
     target_temp_c: float
     heatup_time_215c_s: float | None
-    bed_heatup_time_100c_s: float
+    bed_heatup_time_100c_s: float | None
     steady_heat_loss_w: float
     heatbreak_thermal_resistance_k_w: float
     cold_side_temp_c: float
@@ -81,6 +81,13 @@ class HotendThermalReport:
     push_force_curve: list[dict[str, float]] = field(default_factory=list)
     target_temp_reachable: bool = True
     heatup_status: str = "reached"  # "reached", "timeout", "unreachable"
+    bed_target_temp_c: float = 60.0
+    bed_filament_target_temp_c: float = 60.0
+    bed_start_temp_c: float = 25.0
+    bed_achieved_temp_c: float = 60.0
+    bed_equilibrium_temp_c: float = 60.0
+    bed_target_temp_reachable: bool = True
+    bed_heatup_status: str = "reached"  # "reached", "timeout", "unreachable"
 
     def to_dict(self) -> dict:
         return {
@@ -93,7 +100,18 @@ class HotendThermalReport:
             ),
             "target_temp_reachable": self.target_temp_reachable,
             "heatup_status": self.heatup_status,
-            "bed_heatup_time_100c_s": round(self.bed_heatup_time_100c_s, 1),
+            "bed_heatup_time_100c_s": (
+                round(self.bed_heatup_time_100c_s, 1)
+                if self.bed_heatup_time_100c_s is not None
+                else None
+            ),
+            "bed_target_temp_c": round(self.bed_target_temp_c, 1),
+            "bed_filament_target_temp_c": round(self.bed_filament_target_temp_c, 1),
+            "bed_start_temp_c": round(self.bed_start_temp_c, 1),
+            "bed_achieved_temp_c": round(self.bed_achieved_temp_c, 1),
+            "bed_equilibrium_temp_c": round(self.bed_equilibrium_temp_c, 2),
+            "bed_target_temp_reachable": self.bed_target_temp_reachable,
+            "bed_heatup_status": self.bed_heatup_status,
             "steady_heat_loss_w": round(self.steady_heat_loss_w, 2),
             "heatbreak_thermal_resistance_k_w": round(self.heatbreak_thermal_resistance_k_w, 1),
             "cold_side_temp_c": round(self.cold_side_temp_c, 1),
@@ -802,6 +820,7 @@ def simulate_hotend_thermal(
     target_temp_c: float | None = None,
     filament_id: str = "pla",
     nozzle_type: str | None = None,
+    bed_target_temp_c: float | None = None,
 ) -> HotendThermalReport:
     """Evaluate hotend FVM thermal profile, heat-creep margin, Cross-WLF melt flow, and cooling."""
     he = spec.toolhead.hotend
@@ -892,24 +911,47 @@ def simulate_hotend_thermal(
     else:
         heatup_status = "timeout"
 
-    # 4. Bed heat-up time (ambient to filament bed_target = max(fil.bed_temp_c, 60.0))
+    # 4. Bed heat-up time & reachability contract
+    #    Honor explicit bed_target_temp_c / spec.bed.target_temp_c; otherwise use filament bed_target.
     #    (stored in bed_heatup_time_100c_s for API/UI schema compatibility)
-    bed_target = max(fil.bed_temp_c, 60.0)
+    bed_filament_target = max(fil.bed_temp_c, 60.0)
+    if bed_target_temp_c is not None:
+        bed_target = float(bed_target_temp_c)
+    elif "target_temp_c" in spec.bed.model_fields_set:
+        bed_target = float(spec.bed.target_temp_c)
+    else:
+        bed_target = bed_filament_target
+
     bed_mat = get_material(spec.bed.plate_material)
-    c_bed = (spec.bed.mass_g * 1e-3) * bed_mat.specific_heat_j_kgk
+    c_bed = max((spec.bed.mass_g * 1e-3) * bed_mat.specific_heat_j_kgk, 10.0)
     bed_area_m2 = (spec.bed.size_mm[0] * spec.bed.size_mm[1]) * 1e-6
     h_bed_loss = 14.0 * bed_area_m2
-    t_bed = t_amb
-    if t_bed >= bed_target:
-        bed_time = 0.0
-    else:
-        bed_time = 1200.0
-        for step in range(1, 2400):
-            p_loss_b = (t_bed - t_amb) * h_bed_loss
-            t_bed += ((spec.bed.heater_power_w - p_loss_b) / max(c_bed, 10.0)) * 0.5
-            if t_bed >= bed_target:
-                bed_time = step * 0.5
+    bed_start_temp = t_amb
+    p_bed_w = max(float(spec.bed.heater_power_w), 0.0)
+    bed_steady_loss_w = max(bed_target - bed_start_temp, 0.0) * h_bed_loss
+    bed_eq_temp = bed_start_temp + p_bed_w / h_bed_loss if h_bed_loss > 0.0 else bed_start_temp
+    bed_target_reachable = bed_target <= bed_start_temp or p_bed_w > bed_steady_loss_w
+
+    t_bed = bed_start_temp
+    dt_bed = 0.5
+    bed_reached = bed_target_reachable and t_bed >= bed_target
+    bed_time: float | None = 0.0 if bed_reached else None
+    if not bed_reached:
+        for step in range(1, 2401):
+            p_loss_b = (t_bed - bed_start_temp) * h_bed_loss
+            t_bed += ((p_bed_w - p_loss_b) / c_bed) * dt_bed
+            if bed_target_reachable and t_bed >= bed_target:
+                bed_time = step * dt_bed
+                bed_reached = True
                 break
+
+    if not bed_target_reachable:
+        bed_heatup_status = "unreachable"
+    elif bed_reached:
+        bed_heatup_status = "reached"
+    else:
+        bed_heatup_status = "timeout"
+    bed_achieved_temp = t_bed
 
     # 5. Volumetric flow rate limits (strict SI internally, mm^3/s at boundary)
     enthalpy_j_per_m3 = fil.density_kg_m3 * (fil.specific_heat_j_kgk * delta_t + fil.latent_heat_j_kg)
@@ -1070,6 +1112,13 @@ def simulate_hotend_thermal(
         target_temp_reachable=target_reachable,
         heatup_status=heatup_status,
         bed_heatup_time_100c_s=bed_time,
+        bed_target_temp_c=bed_target,
+        bed_filament_target_temp_c=bed_filament_target,
+        bed_start_temp_c=bed_start_temp,
+        bed_achieved_temp_c=bed_achieved_temp,
+        bed_equilibrium_temp_c=bed_eq_temp,
+        bed_target_temp_reachable=bed_target_reachable,
+        bed_heatup_status=bed_heatup_status,
         steady_heat_loss_w=steady_loss_w,
         heatbreak_thermal_resistance_k_w=r_hb,
         cold_side_temp_c=t_cold,
