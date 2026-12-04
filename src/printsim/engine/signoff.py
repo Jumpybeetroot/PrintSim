@@ -18,6 +18,7 @@ and browser Pyodide WASM.
 
 from __future__ import annotations
 
+import heapq
 import json
 import math
 from pathlib import Path
@@ -29,8 +30,14 @@ import numpy as np
 
 from printsim.engine.evaluator import (
     SimulationReport,
+    _extract_verify_summary,
     evaluate_printer,
     verify_printer_deep,
+)
+from printsim.fea.klipper_shaper import (
+    DEFAULT_SHAPER_DAMPING_RATIO,
+    estimate_shaper,
+    get_shaper_pulses,
 )
 from printsim.schema.overrides import (
     build_effective_model_params,
@@ -308,13 +315,25 @@ def _run_workspace_fea_sweep(
     include_z_extremes: bool = True,
     sweep_panel_mesh_n: int = 3,
     progress_cb: Callable[[int, int, str], None] | None = None,
+    *,
+    adaptive: bool = False,
+    max_adaptive_points: int = 12,
+    max_adaptive_depth: int = 2,
+    _point_evaluator: Callable[[float, float, float], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Run true 3D FEA assembly solves across a grid of real (u, v, z) positions.
 
     The centre point is always solved and always competes for the worst case, including on
     even grids that have no centre cell. With Z extremes enabled the centre column is swept
-    in Z, and so is the softest XY cell when that is not the centre (corner + top/bottom Z). Architectures whose builder ignores XY (delta) solve
-    the centre once, reuse it for every grid cell, and report ``xy_position_modeled = False``.
+    in Z, and so is the softest XY cell when that is not the centre (corner + top/bottom Z).
+    Architectures whose builder ignores XY (delta) solve the centre once, reuse it for every
+    grid cell, and report ``xy_position_modeled = False``.
+
+    When ``adaptive=True`` (Rank 22), tracks physical modes by shape and nozzle participation
+    across adjacent XY (and Z) samples and adaptively inserts intermediate test positions
+    where a mode crossing occurs, the limiting axis/factor flips, or residual/frequency
+    gradients are steep, reporting ``worst_region``, ``mode_crossings_detected``, and
+    ``adaptive_points_added``.
     """
     n = max(2, min(5, int(grid_n)))
     if n == 2:
@@ -333,7 +352,9 @@ def _run_workspace_fea_sweep(
     )
     n_z_extra = sum(1 for z in z_stations if abs(z - 0.5) >= 1e-6) if include_z_extremes else 0
     n_worst_xy_z = n_z_extra if (include_z_extremes and xy_modeled) else 0
-    est_total = max(1, 1 + n_xy_extra + n_z_extra + n_worst_xy_z)
+    max_adapt = max(0, int(max_adaptive_points)) if adaptive else 0
+    max_depth = max(1, min(4, int(max_adaptive_depth)))
+    est_total = max(1, 1 + n_xy_extra + n_z_extra + n_worst_xy_z + max_adapt)
 
     t0 = time.perf_counter()
     freq_x_grid: list[list[float]] = []
@@ -344,63 +365,234 @@ def _run_workspace_fea_sweep(
     deflection_grid: list[list[float]] = []
 
     all_points: list[dict[str, Any]] = []
+    point_registry: dict[tuple[float, float, float], dict[str, Any]] = {}
+    point_modes: dict[tuple[float, float, float], list[dict[str, Any]]] = {}
     stalled_axes_seen: set[str] = set()
     any_point_stalled = False
     num_solves = 0
 
-    def _solve(u_rel: float, v_rel: float, z_rel: float) -> dict[str, float]:
+    center_shaper_cfg: dict[str, Any] = {
+        "x_name": "MZV",
+        "x_freq_hz": 50.0,
+        "y_name": "MZV",
+        "y_freq_hz": 50.0,
+        "damping_ratio": DEFAULT_SHAPER_DAMPING_RATIO,
+        "pulses_x": None,
+        "pulses_y": None,
+    }
+
+    def _pos_key(u_rel: float, v_rel: float, z_rel: float) -> tuple[float, float, float]:
+        return (round(float(u_rel), 4), round(float(v_rel), 4), round(float(z_rel), 4))
+
+    def _limiting_axis_for(m: dict[str, float], accel_x: float, accel_y: float) -> str:
+        sx = float(m["shaper_x_hz"])
+        sy = float(m["shaper_y_hz"])
+        if sx < sy - 1e-4:
+            return "X"
+        if sy < sx - 1e-4:
+            return "Y"
+        if accel_x > 0.0 and accel_y > 0.0:
+            if accel_x < accel_y - 1e-3:
+                return "X"
+            if accel_y < accel_x - 1e-3:
+                return "Y"
+        return "XY"
+
+    def _eval_global_tuning_residual(
+        m: dict[str, float],
+        modes: list[dict[str, Any]],
+        explicit_residual: float | None = None,
+    ) -> tuple[float, float, float, str]:
+        """Evaluate the center-tuned global shaper's residual vibration at a workspace point."""
+        pulses_x = center_shaper_cfg["pulses_x"]
+        pulses_y = center_shaper_cfg["pulses_y"]
+        zeta = float(center_shaper_cfg["damping_ratio"])
+        f_cx = max(float(center_shaper_cfg["x_freq_hz"]), 1.0)
+        f_cy = max(float(center_shaper_cfg["y_freq_hz"]), 1.0)
+        if pulses_x is None or pulses_y is None:
+            v_x = 0.0
+            v_y = 0.0
+        else:
+            sx = max(float(m["shaper_x_hz"]), 1.0)
+            sy = max(float(m["shaper_y_hz"]), 1.0)
+            v_x = float(estimate_shaper(pulses_x, sx, zeta)[0])
+            v_y = float(estimate_shaper(pulses_y, sy, zeta)[0])
+            # Also capture secondary/crossing modes carrying significant nozzle motion.
+            for mode in modes:
+                mf_hz = float(mode.get("frequency_hz", 0.0))
+                if mf_hz <= 1.0:
+                    continue
+                noz_xy = mode.get("nozzle_participation_xy") or [0.0, 0.0]
+                cx = abs(float(noz_xy[0])) if len(noz_xy) >= 1 else 0.0
+                cy = abs(float(noz_xy[1])) if len(noz_xy) >= 2 else 0.0
+                if cx >= 0.15 and 0.55 * f_cx <= mf_hz <= 1.55 * f_cx:
+                    v_x = max(v_x, min(1.0, cx) * float(estimate_shaper(pulses_x, mf_hz, zeta)[0]))
+                if cy >= 0.15 and 0.55 * f_cy <= mf_hz <= 1.55 * f_cy:
+                    v_y = max(v_y, min(1.0, cy) * float(estimate_shaper(pulses_y, mf_hz, zeta)[0]))
+        if explicit_residual is not None:
+            v_max = max(v_x, v_y, float(explicit_residual))
+        else:
+            v_max = max(v_x, v_y)
+        res_axis = "X" if v_x >= v_y else "Y"
+        return v_x, v_y, v_max, res_axis
+
+    def _solve(
+        u_rel: float,
+        v_rel: float,
+        z_rel: float,
+        *,
+        is_center_seed: bool = False,
+        trigger_reason: str | None = None,
+        parent_edge: list[list[float]] | None = None,
+    ) -> dict[str, Any]:
         """Solve one real position and register it as a worst-case candidate."""
         nonlocal num_solves, any_point_stalled
-        rep = evaluate_printer(
-            spec,
-            toolhead_rel_pos=(u_rel, v_rel, z_rel),
-            filament_id=filament_id,
-            panel_mesh_n=sweep_panel_mesh_n,
-            bed_mesh_n=8,
-            include_advanced_analysis=False,
-            part_fields=False,
-        )
-        num_solves += 1
-        m = _extract_core_metrics(rep)
-        ml = rep.motion_limits or {}
+        key = _pos_key(u_rel, v_rel, z_rel)
+        if key in point_registry:
+            return point_registry[key]
+
+        explicit_residual: float | None = None
+        if _point_evaluator is not None:
+            raw_pt = _point_evaluator(float(u_rel), float(v_rel), float(z_rel))
+            num_solves += 1
+            sx = float(raw_pt["shaper_x_hz"])
+            sy = float(raw_pt["shaper_y_hz"])
+            shaper_acc = float(raw_pt.get("shaper_max_accel_mm_s2", raw_pt.get("recommended_max_accel_mm_s2", 5000.0)))
+            motor_acc = float(raw_pt.get("motor_max_accel_mm_s2", 20000.0))
+            belt_acc = float(raw_pt.get("belt_max_accel_mm_s2", 20000.0))
+            ach_acc = float(raw_pt.get("achievable_max_accel_mm_s2", min(shaper_acc, motor_acc, belt_acc)))
+            m = {
+                "shaper_x_hz": sx,
+                "shaper_y_hz": sy,
+                "min_axis_hz": min(sx, sy),
+                "fundamental_freq_hz": float(raw_pt.get("fundamental_freq_hz", min(sx, sy))),
+                "recommended_max_accel_mm_s2": shaper_acc,
+                "shaper_max_accel_mm_s2": shaper_acc,
+                "motor_max_accel_mm_s2": motor_acc,
+                "belt_max_accel_mm_s2": belt_acc,
+                "achievable_max_accel_mm_s2": ach_acc,
+                "combined_max_deflection_um": float(raw_pt.get("combined_max_deflection_um", 50.0)),
+            }
+            accel_x = float(raw_pt.get("accel_x_mm_s2", shaper_acc))
+            accel_y = float(raw_pt.get("accel_y_mm_s2", shaper_acc))
+            modes = _normalize_mode_descriptors(raw_pt.get("modes") or [])
+            ml = {
+                "accel_limiting_factor": str(raw_pt.get("accel_limiting_factor", "shaper")),
+                "is_stalled": bool(raw_pt.get("is_stalled", ach_acc <= 0.0)),
+                "stalled_axes": raw_pt.get("stalled_axes") or (),
+            }
+            if is_center_seed:
+                x_name = str(raw_pt.get("shaper_x_name", "MZV"))
+                y_name = str(raw_pt.get("shaper_y_name", "MZV"))
+                zeta = float(raw_pt.get("damping_ratio", DEFAULT_SHAPER_DAMPING_RATIO))
+                center_shaper_cfg.update(
+                    {
+                        "x_name": x_name,
+                        "x_freq_hz": max(sx, 1.0),
+                        "y_name": y_name,
+                        "y_freq_hz": max(sy, 1.0),
+                        "damping_ratio": max(0.005, min(0.5, zeta)),
+                        "pulses_x": get_shaper_pulses(x_name, max(sx, 1.0), damping_ratio=max(0.005, min(0.5, zeta))),
+                        "pulses_y": get_shaper_pulses(y_name, max(sy, 1.0), damping_ratio=max(0.005, min(0.5, zeta))),
+                    }
+                )
+            if raw_pt.get("global_tuning_residual_vib") is not None:
+                explicit_residual = float(raw_pt["global_tuning_residual_vib"])
+        else:
+            rep = evaluate_printer(
+                spec,
+                toolhead_rel_pos=(u_rel, v_rel, z_rel),
+                filament_id=filament_id,
+                panel_mesh_n=sweep_panel_mesh_n,
+                bed_mesh_n=8,
+                include_advanced_analysis=False,
+                part_fields=False,
+            )
+            num_solves += 1
+            m = _extract_core_metrics(rep)
+            ml = rep.motion_limits or {}
+            mf = rep.modal_fea
+            accel_x = float(mf.shaper_x.max_accel_mm_s2) if mf.shaper_x else float(m["shaper_max_accel_mm_s2"])
+            accel_y = float(mf.shaper_y.max_accel_mm_s2) if mf.shaper_y else float(m["shaper_max_accel_mm_s2"])
+            modes = _extract_mode_descriptors(mf)
+            if is_center_seed:
+                x_name = str(mf.shaper_x.recommended_shaper) if mf.shaper_x else "MZV"
+                y_name = str(mf.shaper_y.recommended_shaper) if mf.shaper_y else "MZV"
+                zeta = float(
+                    getattr(mf, "frame_damping_ratio", DEFAULT_SHAPER_DAMPING_RATIO)
+                    or DEFAULT_SHAPER_DAMPING_RATIO
+                )
+                zeta = max(0.005, min(0.5, zeta))
+                fx_c = max(float(m["shaper_x_hz"]), 1.0)
+                fy_c = max(float(m["shaper_y_hz"]), 1.0)
+                center_shaper_cfg.update(
+                    {
+                        "x_name": x_name,
+                        "x_freq_hz": fx_c,
+                        "y_name": y_name,
+                        "y_freq_hz": fy_c,
+                        "damping_ratio": zeta,
+                        "pulses_x": get_shaper_pulses(x_name, fx_c, damping_ratio=zeta),
+                        "pulses_y": get_shaper_pulses(y_name, fy_c, damping_ratio=zeta),
+                    }
+                )
+
         pt_stalled = bool(ml.get("is_stalled", m["achievable_max_accel_mm_s2"] <= 0.0))
         if pt_stalled:
             any_point_stalled = True
             for ax in ml.get("stalled_axes") or ():
                 stalled_axes_seen.add(str(ax))
-        all_points.append(
-            {
-                "u_rel": u_rel,
-                "v_rel": v_rel,
-                "z_rel": z_rel,
-                "accel_limiting_factor": str(ml.get("accel_limiting_factor", "shaper")),
-                "is_stalled": pt_stalled,
-                **{k: round(val, 2) for k, val in m.items()},
-            }
+        lim_axis = _limiting_axis_for(m, accel_x, accel_y)
+        res_x, res_y, res_max, res_axis = _eval_global_tuning_residual(
+            m, modes, explicit_residual=explicit_residual
         )
+        entry: dict[str, Any] = {
+            "u_rel": round(float(u_rel), 4),
+            "v_rel": round(float(v_rel), 4),
+            "z_rel": round(float(z_rel), 4),
+            "limiting_axis": lim_axis,
+            "accel_limiting_factor": str(ml.get("accel_limiting_factor", "shaper")),
+            "is_stalled": pt_stalled,
+            "global_residual_x": round(res_x, 4),
+            "global_residual_y": round(res_y, 4),
+            "global_tuning_residual_vib": round(res_max, 4),
+            "global_residual_axis": res_axis,
+            "is_adaptive": trigger_reason is not None,
+            **{k: round(val, 2) for k, val in m.items()},
+        }
+        if trigger_reason is not None:
+            entry["trigger_reason"] = trigger_reason
+        if parent_edge is not None:
+            entry["parent_edge"] = parent_edge
+        # Keep unrounded float metrics internally on point_registry? Storing float values in entry
+        # (already rounded to 2 decimals like existing code) is consistent with all_points.
+        all_points.append(entry)
+        point_registry[key] = entry
+        point_modes[key] = modes
         if progress_cb is not None:
             progress_cb(
                 min(num_solves, est_total),
                 est_total,
                 f"Workspace FEA ({u_rel:.2f}, {v_rel:.2f}, {z_rel:.2f})",
             )
-        return m
+        return entry
 
-    center_metrics = _solve(0.5, 0.5, 0.5)
-    grid_cells: list[tuple[float, float, dict[str, float]]] = []
+    center_pt = _solve(0.5, 0.5, 0.5, is_center_seed=True)
+    center_metrics = center_pt
+    grid_cells: list[tuple[float, float, dict[str, Any]]] = []
 
-    def _z_row(z_rel: float, zm: dict[str, float]) -> dict[str, Any]:
+    def _z_row(z_rel: float, zm: dict[str, Any]) -> dict[str, Any]:
         return {
             "z_rel": z_rel,
-            "shaper_x_hz": round(zm["shaper_x_hz"], 2),
-            "shaper_y_hz": round(zm["shaper_y_hz"], 2),
-            "min_axis_hz": round(zm["min_axis_hz"], 2),
-            "safe_accel_mm_s2": round(zm["achievable_max_accel_mm_s2"], 0),
-            "achievable_max_accel_mm_s2": round(zm["achievable_max_accel_mm_s2"], 0),
-            "shaper_max_accel_mm_s2": round(zm["shaper_max_accel_mm_s2"], 0),
-            "motor_max_accel_mm_s2": round(zm["motor_max_accel_mm_s2"], 0),
-            "belt_max_accel_mm_s2": round(zm["belt_max_accel_mm_s2"], 0),
-            "deflection_um": round(zm["combined_max_deflection_um"], 2),
+            "shaper_x_hz": round(float(zm["shaper_x_hz"]), 2),
+            "shaper_y_hz": round(float(zm["shaper_y_hz"]), 2),
+            "min_axis_hz": round(float(zm["min_axis_hz"]), 2),
+            "safe_accel_mm_s2": round(float(zm["achievable_max_accel_mm_s2"]), 0),
+            "achievable_max_accel_mm_s2": round(float(zm["achievable_max_accel_mm_s2"]), 0),
+            "shaper_max_accel_mm_s2": round(float(zm["shaper_max_accel_mm_s2"]), 0),
+            "motor_max_accel_mm_s2": round(float(zm["motor_max_accel_mm_s2"]), 0),
+            "belt_max_accel_mm_s2": round(float(zm["belt_max_accel_mm_s2"]), 0),
+            "deflection_um": round(float(zm["combined_max_deflection_um"]), 2),
         }
 
     # Row = v_rel (Y), Col = u_rel (X) at mid-Z (0.5)
@@ -415,12 +607,12 @@ def _run_workspace_fea_sweep(
             is_center = abs(u_rel - 0.5) < 1e-6 and abs(v_rel - 0.5) < 1e-6
             m = center_metrics if (is_center or not xy_modeled) else _solve(u_rel, v_rel, 0.5)
             grid_cells.append((u_rel, v_rel, m))
-            row_fx.append(round(m["shaper_x_hz"], 2))
-            row_fy.append(round(m["shaper_y_hz"], 2))
-            row_min.append(round(m["min_axis_hz"], 2))
-            row_acc.append(round(m["achievable_max_accel_mm_s2"], 0))
-            row_shaper_acc.append(round(m["shaper_max_accel_mm_s2"], 0))
-            row_def.append(round(m["combined_max_deflection_um"], 2))
+            row_fx.append(round(float(m["shaper_x_hz"]), 2))
+            row_fy.append(round(float(m["shaper_y_hz"]), 2))
+            row_min.append(round(float(m["min_axis_hz"]), 2))
+            row_acc.append(round(float(m["achievable_max_accel_mm_s2"]), 0))
+            row_shaper_acc.append(round(float(m["shaper_max_accel_mm_s2"]), 0))
+            row_def.append(round(float(m["combined_max_deflection_um"]), 2))
         freq_x_grid.append(row_fx)
         freq_y_grid.append(row_fy)
         min_axis_grid.append(row_min)
@@ -436,33 +628,242 @@ def _run_workspace_fea_sweep(
 
     # The softest XY cell at the Z extremes: the centre column alone can miss corner + top-Z.
     worst_xy_z_sweep: list[dict[str, Any]] = []
+    worst_xy_uv: tuple[float, float] | None = None
     if include_z_extremes and xy_modeled:
-        u_w, v_w, _ = min(grid_cells, key=lambda cell: cell[2]["min_axis_hz"])
+        u_w, v_w, _ = min(grid_cells, key=lambda cell: float(cell[2]["min_axis_hz"]))
         if not (abs(u_w - 0.5) < 1e-6 and abs(v_w - 0.5) < 1e-6):
+            worst_xy_uv = (u_w, v_w)
             for z_rel in z_stations:
                 if abs(z_rel - 0.5) < 1e-6:
                     continue
                 row = _z_row(z_rel, _solve(u_w, v_w, z_rel))
                 worst_xy_z_sweep.append({"u_rel": u_w, "v_rel": v_w, **row})
 
+    # ------------------------------------------------------------------
+    # Mode-tracking across edges + optional adaptive refinement (Rank 22)
+    # ------------------------------------------------------------------
+    base_edges: list[tuple[tuple[float, float, float], tuple[float, float, float]]] = []
+    if xy_modeled:
+        for r_idx in range(n):
+            for c_idx in range(n):
+                p_cur = _pos_key(coords[c_idx], coords[r_idx], 0.5)
+                if c_idx + 1 < n:
+                    base_edges.append((p_cur, _pos_key(coords[c_idx + 1], coords[r_idx], 0.5)))
+                if r_idx + 1 < n:
+                    base_edges.append((p_cur, _pos_key(coords[c_idx], coords[r_idx + 1], 0.5)))
+                if c_idx + 1 < n and r_idx + 1 < n:
+                    base_edges.append(
+                        (p_cur, _pos_key(coords[c_idx + 1], coords[r_idx + 1], 0.5))
+                    )
+                    base_edges.append(
+                        (
+                            _pos_key(coords[c_idx + 1], coords[r_idx], 0.5),
+                            _pos_key(coords[c_idx], coords[r_idx + 1], 0.5),
+                        )
+                    )
+        if not any(abs(c - 0.5) < 1e-6 for c in coords):
+            # Even grid: connect centre to its 4 surrounding cells so interior crossings are caught.
+            c_key = _pos_key(0.5, 0.5, 0.5)
+            for r_idx in range(n):
+                for c_idx in range(n):
+                    base_edges.append((c_key, _pos_key(coords[c_idx], coords[r_idx], 0.5)))
+        if include_z_extremes:
+            sorted_z = sorted(z_stations)
+            for k in range(len(sorted_z) - 1):
+                base_edges.append(
+                    (_pos_key(0.5, 0.5, sorted_z[k]), _pos_key(0.5, 0.5, sorted_z[k + 1]))
+                )
+                if worst_xy_uv is not None:
+                    base_edges.append(
+                        (
+                            _pos_key(worst_xy_uv[0], worst_xy_uv[1], sorted_z[k]),
+                            _pos_key(worst_xy_uv[0], worst_xy_uv[1], sorted_z[k + 1]),
+                        )
+                    )
+    elif include_z_extremes:
+        # Delta / XY-insensitive architectures: track modes & adaptively refine along Z.
+        sorted_z = sorted(z_stations)
+        for k in range(len(sorted_z) - 1):
+            base_edges.append(
+                (_pos_key(0.5, 0.5, sorted_z[k]), _pos_key(0.5, 0.5, sorted_z[k + 1]))
+            )
+
+    mode_crossings: list[dict[str, Any]] = []
+    axis_limit_flips: list[dict[str, Any]] = []
+    seen_edges: set[tuple[tuple[float, float, float], tuple[float, float, float]]] = set()
+    heap: list[tuple[int, float, int, tuple[float, float, float], tuple[float, float, float], str]] = []
+    heap_tiebreaker = 0
+
+    def _inspect_edge(
+        pa: tuple[float, float, float],
+        pb: tuple[float, float, float],
+        depth: int,
+    ) -> None:
+        nonlocal heap_tiebreaker
+        edge_id = (pa, pb) if pa <= pb else (pb, pa)
+        if edge_id in seen_edges:
+            return
+        seen_edges.add(edge_id)
+        if pa not in point_registry or pb not in point_registry:
+            return
+        rec_a = point_registry[pa]
+        rec_b = point_registry[pb]
+        modes_a = point_modes.get(pa) or []
+        modes_b = point_modes.get(pb) or []
+
+        mid = [
+            round(0.5 * (pa[0] + pb[0]), 4),
+            round(0.5 * (pa[1] + pb[1]), 4),
+            round(0.5 * (pa[2] + pb[2]), 4),
+        ]
+
+        # 1. Mode crossing / shape veering check
+        match_info = match_modes_across_levels(modes_a, modes_b, similarity_threshold=0.60)
+        has_crossing = bool(match_info["has_crossing"])
+        if has_crossing:
+            mode_crossings.append(
+                {
+                    "from_pos": [pa[0], pa[1], pa[2]],
+                    "to_pos": [pb[0], pb[1], pb[2]],
+                    "midpoint_pos": mid,
+                    "fundamental_crossed": bool(match_info["fundamental_crossed"]),
+                    "min_shape_similarity": float(match_info["min_shape_similarity"]),
+                    "crossings": list(match_info["crossings"]),
+                }
+            )
+
+        # 2. Limiting axis or active-constraint flip check (including coalescence X/Y -> XY)
+        ax_a = str(rec_a["limiting_axis"])
+        ax_b = str(rec_b["limiting_axis"])
+        fac_a = str(rec_a["accel_limiting_factor"])
+        fac_b = str(rec_b["accel_limiting_factor"])
+        gap_a = abs(float(rec_a["shaper_x_hz"]) - float(rec_a["shaper_y_hz"]))
+        gap_b = abs(float(rec_b["shaper_x_hz"]) - float(rec_b["shaper_y_hz"]))
+        axis_flip = (
+            (ax_a != ax_b and "XY" not in (ax_a, ax_b))
+            or (ax_a != ax_b and "XY" in (ax_a, ax_b) and max(gap_a, gap_b) >= 1.0)
+            or (fac_a != fac_b)
+        )
+        if axis_flip:
+            axis_limit_flips.append(
+                {
+                    "from_pos": [pa[0], pa[1], pa[2]],
+                    "to_pos": [pb[0], pb[1], pb[2]],
+                    "midpoint_pos": mid,
+                    "from_limiting_axis": ax_a,
+                    "to_limiting_axis": ax_b,
+                    "from_limiting_factor": fac_a,
+                    "to_limiting_factor": fac_b,
+                }
+            )
+
+        # 3. Steep frequency / residual gradient check
+        fa = float(rec_a["min_axis_hz"])
+        fb = float(rec_b["min_axis_hz"])
+        rel_df = abs(fa - fb) / max(fa, fb, 1.0)
+        res_a = float(rec_a["global_tuning_residual_vib"])
+        res_b = float(rec_b["global_tuning_residual_vib"])
+        d_res = abs(res_a - res_b)
+        acc_a = float(rec_a["achievable_max_accel_mm_s2"])
+        acc_b = float(rec_b["achievable_max_accel_mm_s2"])
+        rel_da = abs(acc_a - acc_b) / max(acc_a, acc_b, 1.0)
+
+        if not adaptive or depth >= max_depth:
+            return
+
+        grad_df_thr = 0.025 if not xy_modeled else 0.05
+        grad_res_thr = 0.02 if not xy_modeled else 0.04
+        grad_da_thr = 0.05 if not xy_modeled else 0.10
+
+        if has_crossing:
+            score = 1.0 - float(match_info["min_shape_similarity"]) + (
+                0.5 if match_info["fundamental_crossed"] else 0.0
+            )
+            heap_tiebreaker += 1
+            heapq.heappush(heap, (0, -score, heap_tiebreaker, pa, pb, "mode_crossing"))
+        elif axis_flip:
+            score = rel_df + d_res + 0.25
+            heap_tiebreaker += 1
+            heapq.heappush(heap, (1, -score, heap_tiebreaker, pa, pb, "axis_limit_flip"))
+        elif rel_df >= grad_df_thr or d_res >= grad_res_thr or rel_da >= grad_da_thr:
+            score = rel_df + d_res + 0.5 * rel_da
+            heap_tiebreaker += 1
+            heapq.heappush(heap, (2, -score, heap_tiebreaker, pa, pb, "steep_gradient"))
+
+    edge_depths: dict[tuple[tuple[float, float, float], tuple[float, float, float]], int] = {}
+    for pa, pb in base_edges:
+        edge_id = (pa, pb) if pa <= pb else (pb, pa)
+        edge_depths[edge_id] = 0
+        _inspect_edge(pa, pb, depth=0)
+
+    adaptive_points: list[dict[str, Any]] = []
+    if adaptive and max_adapt > 0:
+        while heap and len(adaptive_points) < max_adapt:
+            _prio, _neg_score, _tb, pa, pb, reason = heapq.heappop(heap)
+            edge_id = (pa, pb) if pa <= pb else (pb, pa)
+            depth = edge_depths.get(edge_id, 0)
+            if depth >= max_depth:
+                continue
+            mid_key = _pos_key(
+                0.5 * (pa[0] + pb[0]),
+                0.5 * (pa[1] + pb[1]),
+                0.5 * (pa[2] + pb[2]),
+            )
+            # Avoid duplicating an already-sampled point within 1e-3
+            too_close = any(
+                math.sqrt(
+                    (mid_key[0] - ep[0]) ** 2
+                    + (mid_key[1] - ep[1]) ** 2
+                    + (mid_key[2] - ep[2]) ** 2
+                )
+                < 1e-3
+                for ep in point_registry
+            )
+            if too_close:
+                continue
+            mid_entry = _solve(
+                mid_key[0],
+                mid_key[1],
+                mid_key[2],
+                trigger_reason=reason,
+                parent_edge=[[pa[0], pa[1], pa[2]], [pb[0], pb[1], pb[2]]],
+            )
+            adaptive_points.append(mid_entry)
+            next_depth = depth + 1
+            for sub_a, sub_b in ((pa, mid_key), (mid_key, pb)):
+                sub_id = (sub_a, sub_b) if sub_a <= sub_b else (sub_b, sub_a)
+                edge_depths[sub_id] = next_depth
+                _inspect_edge(sub_a, sub_b, depth=next_depth)
+
     worst_freq_pt = min(all_points, key=lambda p: p["min_axis_hz"])
     best_freq_pt = max(all_points, key=lambda p: p["min_axis_hz"])
-    worst_accel_pt = min(all_points, key=lambda p: p["achievable_max_accel_mm_s2"])
+    worst_accel_pt = min(
+        all_points,
+        key=lambda p: (
+            p["achievable_max_accel_mm_s2"],
+            -p["global_tuning_residual_vib"],
+            p["min_axis_hz"],
+        ),
+    )
     worst_shaper_pt = min(all_points, key=lambda p: p["shaper_max_accel_mm_s2"])
     worst_motor_pt = min(all_points, key=lambda p: p["motor_max_accel_mm_s2"])
     worst_belt_pt = min(all_points, key=lambda p: p["belt_max_accel_mm_s2"])
     worst_def_pt = max(all_points, key=lambda p: p["combined_max_deflection_um"])
+    worst_residual_pt = max(
+        all_points,
+        key=lambda p: (p["global_tuning_residual_vib"], -p["achievable_max_accel_mm_s2"]),
+    )
 
-    center_min_hz = max(center_metrics["min_axis_hz"], 1e-6)
+    center_min_hz = max(float(center_metrics["min_axis_hz"]), 1e-6)
     center_acc = float(center_metrics["achievable_max_accel_mm_s2"])
     center_shaper_acc = float(center_metrics["shaper_max_accel_mm_s2"])
     worst_freq_drop_pct = max(
-        0.0, 100.0 * (center_min_hz - worst_freq_pt["min_axis_hz"]) / center_min_hz
+        0.0, 100.0 * (center_min_hz - float(worst_freq_pt["min_axis_hz"])) / center_min_hz
     )
     worst_accel_drop_pct = (
         max(
             0.0,
-            100.0 * (center_acc - worst_accel_pt["achievable_max_accel_mm_s2"]) / center_acc,
+            100.0 * (center_acc - float(worst_accel_pt["achievable_max_accel_mm_s2"])) / center_acc,
         )
         if center_acc > 1e-6
         else 0.0
@@ -471,7 +872,7 @@ def _run_workspace_fea_sweep(
         max(
             0.0,
             100.0
-            * (center_shaper_acc - worst_shaper_pt["shaper_max_accel_mm_s2"])
+            * (center_shaper_acc - float(worst_shaper_pt["shaper_max_accel_mm_s2"]))
             / center_shaper_acc,
         )
         if center_shaper_acc > 1e-6
@@ -479,18 +880,55 @@ def _run_workspace_fea_sweep(
     )
     spatial_spread_pct = max(
         0.0,
-        100.0 * (best_freq_pt["min_axis_hz"] - worst_freq_pt["min_axis_hz"]) / center_min_hz,
+        100.0 * (float(best_freq_pt["min_axis_hz"]) - float(worst_freq_pt["min_axis_hz"])) / center_min_hz,
     )
-    ws_is_stalled = bool(any_point_stalled or worst_accel_pt["achievable_max_accel_mm_s2"] <= 0.0)
+    ws_is_stalled = bool(any_point_stalled or float(worst_accel_pt["achievable_max_accel_mm_s2"]) <= 0.0)
     stalled_axes = [ax for ax in ("X", "Y") if ax in stalled_axes_seen]
     if ws_is_stalled and not stalled_axes:
         stalled_axes = ["X", "Y"]
+
+    worst_region = _build_worst_region_summary(
+        all_points=all_points,
+        worst_accel_pt=worst_accel_pt,
+        worst_residual_pt=worst_residual_pt,
+        xy_modeled=xy_modeled,
+        mode_crossings=mode_crossings,
+        axis_limit_flips=axis_limit_flips,
+    )
+    global_tuning_residual = {
+        "center_shaper_x": {
+            "name": str(center_shaper_cfg["x_name"]),
+            "freq_hz": round(float(center_shaper_cfg["x_freq_hz"]), 2),
+        },
+        "center_shaper_y": {
+            "name": str(center_shaper_cfg["y_name"]),
+            "freq_hz": round(float(center_shaper_cfg["y_freq_hz"]), 2),
+        },
+        "center_residual_vib": float(center_pt["global_tuning_residual_vib"]),
+        "worst_residual_vib": float(worst_residual_pt["global_tuning_residual_vib"]),
+        "worst_residual_pos": [
+            worst_residual_pt["u_rel"],
+            worst_residual_pt["v_rel"],
+            worst_residual_pt["z_rel"],
+        ],
+        "worst_residual_axis": str(worst_residual_pt["global_residual_axis"]),
+        "single_tuning_fails": bool(float(worst_residual_pt["global_tuning_residual_vib"]) > 0.10),
+    }
 
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     return {
         "grid_n": n,
         "coords": coords,
         "xy_position_modeled": xy_modeled,
+        "adaptive": bool(adaptive),
+        "adaptive_points_added": len(adaptive_points),
+        "adaptive_points": adaptive_points,
+        "mode_crossings_detected": len(mode_crossings),
+        "mode_crossings": mode_crossings,
+        "axis_limit_flips_detected": len(axis_limit_flips),
+        "axis_limit_flips": axis_limit_flips,
+        "global_tuning_residual": global_tuning_residual,
+        "worst_region": worst_region,
         "num_fea_solves": num_solves,
         "solve_time_ms": round(elapsed_ms, 1),
         "freq_x_grid_hz": freq_x_grid,
@@ -501,21 +939,22 @@ def _run_workspace_fea_sweep(
         "deflection_grid_um": deflection_grid,
         "z_sweep": z_sweep,
         "worst_xy_z_sweep": worst_xy_z_sweep,
-        "center_min_axis_hz": round(center_metrics["min_axis_hz"], 2),
+        "center_min_axis_hz": round(float(center_metrics["min_axis_hz"]), 2),
         "center_safe_accel_mm_s2": round(center_acc, 0),
         "center_achievable_accel_mm_s2": round(center_acc, 0),
         "center_shaper_accel_mm_s2": round(center_shaper_acc, 0),
-        "worst_case_min_axis_hz": round(worst_freq_pt["min_axis_hz"], 2),
-        "worst_case_safe_accel_mm_s2": round(worst_accel_pt["achievable_max_accel_mm_s2"], 0),
-        "worst_case_achievable_accel_mm_s2": round(worst_accel_pt["achievable_max_accel_mm_s2"], 0),
-        "worst_case_shaper_accel_mm_s2": round(worst_shaper_pt["shaper_max_accel_mm_s2"], 0),
-        "worst_case_motor_accel_mm_s2": round(worst_motor_pt["motor_max_accel_mm_s2"], 0),
-        "worst_case_belt_accel_mm_s2": round(worst_belt_pt["belt_max_accel_mm_s2"], 0),
+        "worst_case_min_axis_hz": round(float(worst_freq_pt["min_axis_hz"]), 2),
+        "worst_case_safe_accel_mm_s2": round(float(worst_accel_pt["achievable_max_accel_mm_s2"]), 0),
+        "worst_case_achievable_accel_mm_s2": round(float(worst_accel_pt["achievable_max_accel_mm_s2"]), 0),
+        "worst_case_shaper_accel_mm_s2": round(float(worst_shaper_pt["shaper_max_accel_mm_s2"]), 0),
+        "worst_case_motor_accel_mm_s2": round(float(worst_motor_pt["motor_max_accel_mm_s2"]), 0),
+        "worst_case_belt_accel_mm_s2": round(float(worst_belt_pt["belt_max_accel_mm_s2"]), 0),
+        "worst_case_global_residual_vib": float(worst_residual_pt["global_tuning_residual_vib"]),
         "accel_limiting_factor": str(worst_accel_pt["accel_limiting_factor"]),
         "motion_feasible": not ws_is_stalled,
         "is_stalled": ws_is_stalled,
         "stalled_axes": stalled_axes,
-        "worst_case_deflection_um": round(worst_def_pt["combined_max_deflection_um"], 2),
+        "worst_case_deflection_um": round(float(worst_def_pt["combined_max_deflection_um"]), 2),
         "worst_freq_pos": [
             worst_freq_pt["u_rel"],
             worst_freq_pt["v_rel"],
@@ -541,6 +980,34 @@ def _run_workspace_fea_sweep(
         "worst_shaper_accel_drop_pct": round(worst_shaper_accel_drop_pct, 2),
         "spatial_spread_pct": round(spatial_spread_pct, 2),
     }
+
+
+def run_adaptive_workspace_scan(
+    spec: PrinterSpec,
+    filament_id: str = "pla",
+    *,
+    grid_n: int = 3,
+    include_z_extremes: bool = True,
+    sweep_panel_mesh_n: int = 3,
+    adaptive: bool = True,
+    max_adaptive_points: int = 12,
+    max_adaptive_depth: int = 2,
+    progress_cb: Callable[[int, int, str], None] | None = None,
+    _point_evaluator: Callable[[float, float, float], dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Run workspace 3D FEA scan with optional adaptive mode-crossing & axis-flip refinement."""
+    return _run_workspace_fea_sweep(
+        spec,
+        filament_id=filament_id,
+        grid_n=grid_n,
+        include_z_extremes=include_z_extremes,
+        sweep_panel_mesh_n=sweep_panel_mesh_n,
+        progress_cb=progress_cb,
+        adaptive=adaptive,
+        max_adaptive_points=max_adaptive_points,
+        max_adaptive_depth=max_adaptive_depth,
+        _point_evaluator=_point_evaluator,
+    )
 
 
 def _run_uncertainty_analysis(
@@ -781,6 +1248,7 @@ def _build_readiness_checks(
     # 1. Mesh Convergence
     f_d = float(conv["freq_diff_pct"])
     d_d = float(conv["deflection_diff_pct"])
+    three_level_status = conv.get("convergence_status")
     if f_d <= 5.0 and d_d <= 8.0:
         mesh_status = "pass"
         mesh_detail = f"Fine 8×8/16×16 shell mesh converged (f₁ Δ {f_d:.1f}%, flex Δ {d_d:.1f}%)."
@@ -790,6 +1258,18 @@ def _build_readiness_checks(
     else:
         mesh_status = "fail"
         mesh_detail = f"High mesh sensitivity (f₁ Δ {f_d:.1f}%, flex Δ {d_d:.1f}%)."
+    if three_level_status == "unresolved":
+        if mesh_status == "pass":
+            mesh_status = "caution"
+        unresolved_list = ", ".join(conv.get("unresolved_quantities") or []) or "sequence"
+        mesh_detail += (
+            f" 3-level convergence is unresolved ({unresolved_list}: non-monotonic or modal crossing)."
+        )
+    elif three_level_status == "converged":
+        gci_f = conv.get("gci_fine_pct")
+        p_obs = conv.get("observed_order_p")
+        if gci_f is not None and p_obs is not None:
+            mesh_detail += f" 3-level Richardson order p={float(p_obs):.2f}, GCI={float(gci_f):.2f}%."
     checks.append(
         {
             "id": "mesh_convergence",
@@ -989,6 +1469,12 @@ def run_signoff_verification(
     include_z_extremes: bool = True,
     max_uncertainty_groups: int | None = None,
     progress_cb: Callable[[int, int, str], None] | None = None,
+    *,
+    three_level_convergence: bool = False,
+    mesh_levels: tuple[int, int, int] | None = None,
+    bed_mesh_levels: tuple[int, int, int] | None = None,
+    adaptive_workspace: bool = False,
+    max_adaptive_points: int = 12,
 ) -> dict[str, Any]:
     """Run Sign-Off Verification: fine-mesh convergence, workspace 3D FEA, 90% parametric bands."""
     t_total = time.perf_counter()
@@ -1016,15 +1502,49 @@ def run_signoff_verification(
         ws_cb = _ws_cb
         unc_cb = _unc_cb
 
-    # Stage 1: Fine-mesh MITC4 panel + bed convergence
-    deep_verify = verify_printer_deep(
-        spec,
-        gcode_text=gcode_text,
-        filament_id=filament_id,
-        deep_mesh_n=deep_mesh_n,
-        deep_bed_mesh_n=deep_bed_mesh_n,
-        progress_cb=deep_cb,
-    )
+    # Stage 1: Fine-mesh MITC4 panel + bed convergence (2-level default or 3-level Richardson/GCI)
+    three_level_report: dict[str, Any] | None = None
+    if three_level_convergence:
+        deep_verify = run_three_level_mesh_convergence(
+            spec,
+            gcode_text=gcode_text,
+            filament_id=filament_id,
+            mesh_levels=mesh_levels,
+            bed_mesh_levels=bed_mesh_levels,
+            deep_mesh_n=deep_mesh_n,
+            deep_bed_mesh_n=deep_bed_mesh_n,
+            progress_cb=deep_cb,
+        )
+        three_level_report = {
+            k: v
+            for k, v in deep_verify.items()
+            if k
+            in (
+                "mesh_levels",
+                "bed_mesh_levels",
+                "convergence_status",
+                "quantities",
+                "matched_modes",
+                "mode_crossings_detected",
+                "mode_crossings",
+                "stabilized_quantities",
+                "unresolved_quantities",
+                "levels",
+                "num_fea_solves",
+                "solve_time_ms",
+            )
+        }
+        stage1_solves = int(deep_verify.get("num_fea_solves", 3))
+    else:
+        deep_verify = verify_printer_deep(
+            spec,
+            gcode_text=gcode_text,
+            filament_id=filament_id,
+            deep_mesh_n=deep_mesh_n,
+            deep_bed_mesh_n=deep_bed_mesh_n,
+            progress_cb=deep_cb,
+        )
+        stage1_solves = 2
 
     # Extract nominal high-accuracy metrics from the fine-mesh solve
     deep_sim = deep_verify["deep_simulation"]
@@ -1045,13 +1565,15 @@ def run_signoff_verification(
         "accel_y_mm_s2": float((mf.get("shaper_y") or {}).get("max_accel_mm_s2") or 0.0),
     }
 
-    # Stage 2: True multi-position 3D FEA workspace sweep
+    # Stage 2: True multi-position 3D FEA workspace sweep (with optional adaptive mode-crossing scan)
     workspace_fea = _run_workspace_fea_sweep(
         spec,
         filament_id=filament_id,
         grid_n=workspace_grid_n,
         include_z_extremes=include_z_extremes,
         progress_cb=ws_cb,
+        adaptive=adaptive_workspace,
+        max_adaptive_points=max_adaptive_points,
     )
 
     # Stage 3: Confidence-driven 90% CI uncertainty propagation & ranked drivers
@@ -1102,12 +1624,12 @@ def run_signoff_verification(
 
     total_ms = (time.perf_counter() - t_total) * 1000.0
     total_solves = (
-        2
+        stage1_solves
         + int(workspace_fea["num_fea_solves"])
         + int(uncertainty["num_fea_solves"])
     )
 
-    return {
+    result: dict[str, Any] = {
         "verdict": verdict,
         "checks": checks,
         "total_solve_time_ms": round(total_ms, 1),
@@ -1129,6 +1651,9 @@ def run_signoff_verification(
         # Full fine-mesh SimulationReport dict for 3D viewport inspection
         "deep_simulation": deep_sim,
     }
+    if three_level_report is not None:
+        result["three_level_convergence"] = three_level_report
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -2519,4 +3044,1024 @@ def compare_designs_with_uncertainty(
         "independent_factor_ids": indep_ids,
         "active_constraints": active_constraints,
         "metrics": metrics_out,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 3-Level Mesh Convergence, Mode Matching & Adaptive Workspace Helpers
+# (Ranks 18 & 22)
+# ---------------------------------------------------------------------------
+
+
+def _extract_key_nodal_vectors(
+    nodal_vectors: dict[str, Any] | None,
+) -> dict[str, list[float]]:
+    """Retain structural skeleton nodal vectors (excluding mesh-density-dependent shell interiors)."""
+    if not isinstance(nodal_vectors, dict):
+        return {}
+    out: dict[str, list[float]] = {}
+    for nid, vec in nodal_vectors.items():
+        s_nid = str(nid)
+        # Skip interior MITC4 shell grid nodes whose IDs vary with panel_mesh_n.
+        if "_sh_" in s_nid or s_nid.startswith(("panel_int_", "shell_")):
+            continue
+        if isinstance(vec, (list, tuple)) and len(vec) >= 3:
+            out[s_nid] = [float(vec[0]), float(vec[1]), float(vec[2])]
+    return out
+
+
+def _extract_mode_descriptors(
+    modal_fea: Any,
+    max_modes: int = 8,
+) -> list[dict[str, Any]]:
+    """Extract lightweight mode descriptors for cross-mesh and cross-position mode tracking."""
+    raw_modes = getattr(modal_fea, "modes", None)
+    if raw_modes is None and isinstance(modal_fea, dict):
+        raw_modes = modal_fea.get("modes")
+    if not raw_modes:
+        return []
+    descriptors: list[dict[str, Any]] = []
+    for idx, m in enumerate(raw_modes[: max(1, int(max_modes))]):
+        if isinstance(m, dict):
+            descriptors.append(_normalize_one_mode_descriptor(m, idx + 1))
+        else:
+            noz_part = getattr(m, "nozzle_participation_xy", None)
+            if noz_part is not None and len(noz_part) >= 2:
+                noz_xy = [float(noz_part[0]), float(noz_part[1])]
+            else:
+                noz_xy = [
+                    float(getattr(m, "x_axis_share_pct", 0.0)) / 100.0,
+                    float(getattr(m, "y_axis_share_pct", 0.0)) / 100.0,
+                ]
+            th_part = list(getattr(m, "toolhead_participation_xyz", [0.0, 0.0, 0.0]))
+            while len(th_part) < 3:
+                th_part.append(0.0)
+            sub_raw = getattr(m, "subsystem_share_pct", None) or {}
+            descriptors.append(
+                {
+                    "mode_number": int(getattr(m, "mode_number", idx + 1)),
+                    "frequency_hz": float(getattr(m, "frequency_hz", 0.0)),
+                    "dominant_axis": str(getattr(m, "dominant_axis", "XY")).upper(),
+                    "excited_axis": str(getattr(m, "excited_axis", "XY")).upper(),
+                    "toolhead_participation_xyz": [float(th_part[0]), float(th_part[1]), float(th_part[2])],
+                    "nozzle_participation_xy": noz_xy,
+                    "subsystem_share_pct": {
+                        k: float(sub_raw.get(k, 0.0)) for k in ("toolhead", "gantry", "frame", "bed")
+                    },
+                    "relative_nozzle_bed_amp": float(getattr(m, "relative_nozzle_bed_amp", 0.0)),
+                    "key_nodal_vectors": _extract_key_nodal_vectors(
+                        getattr(m, "nodal_vectors", None)
+                    ),
+                }
+            )
+    return descriptors
+
+
+def _normalize_one_mode_descriptor(raw: dict[str, Any], default_num: int) -> dict[str, Any]:
+    """Normalize a dict-like mode descriptor into the canonical format used by mode matching."""
+    th_raw = raw.get("toolhead_participation_xyz") or [0.0, 0.0, 0.0]
+    th_vec = [float(th_raw[i]) if i < len(th_raw) else 0.0 for i in range(3)]
+    noz_raw = raw.get("nozzle_participation_xy")
+    if isinstance(noz_raw, (list, tuple)) and len(noz_raw) >= 2:
+        noz_xy = [float(noz_raw[0]), float(noz_raw[1])]
+    else:
+        noz_xy = [
+            float(raw.get("x_axis_share_pct", 0.0)) / 100.0,
+            float(raw.get("y_axis_share_pct", 0.0)) / 100.0,
+        ]
+    sub_raw = raw.get("subsystem_share_pct") or {}
+    nv_raw = raw.get("key_nodal_vectors") if "key_nodal_vectors" in raw else raw.get("nodal_vectors")
+    return {
+        "mode_number": int(raw.get("mode_number", default_num)),
+        "frequency_hz": float(raw.get("frequency_hz", 0.0)),
+        "dominant_axis": str(raw.get("dominant_axis", "XY")).upper(),
+        "excited_axis": str(raw.get("excited_axis", "XY")).upper(),
+        "toolhead_participation_xyz": th_vec,
+        "nozzle_participation_xy": noz_xy,
+        "subsystem_share_pct": {
+            k: float(sub_raw.get(k, 0.0)) for k in ("toolhead", "gantry", "frame", "bed")
+        },
+        "relative_nozzle_bed_amp": float(raw.get("relative_nozzle_bed_amp", 0.0)),
+        "key_nodal_vectors": _extract_key_nodal_vectors(nv_raw),
+    }
+
+
+def _normalize_mode_descriptors(modes: list[Any]) -> list[dict[str, Any]]:
+    """Normalize a list of ModeShape objects or mode dicts."""
+    out: list[dict[str, Any]] = []
+    for idx, m in enumerate(modes):
+        if isinstance(m, dict):
+            out.append(_normalize_one_mode_descriptor(m, idx + 1))
+        else:
+            out.extend(_extract_mode_descriptors(type("_Wrap", (), {"modes": [m]})(), max_modes=1))
+    return out
+
+
+def _axis_compatibility(ax_a: str, ax_b: str) -> float:
+    """Return directional compatibility in [0, 1] between two mode dominant-axis labels."""
+    a = ax_a.strip().upper()
+    b = ax_b.strip().upper()
+    if not a or not b:
+        return 0.5
+    if a == b:
+        return 1.0
+    axes_a = {ch for ch in a if ch in ("X", "Y", "Z")}
+    axes_b = {ch for ch in b if ch in ("X", "Y", "Z")}
+    if axes_a and axes_b and (axes_a & axes_b):
+        return 0.5
+    return 0.0
+
+
+def _cosine_abs_similarity(va: list[float], vb: list[float]) -> float | None:
+    """Sign-invariant cosine similarity ``|va . vb| / (||va|| ||vb||)``."""
+    arr_a = np.asarray(va, dtype=float)
+    arr_b = np.asarray(vb, dtype=float)
+    na = float(np.linalg.norm(arr_a))
+    nb = float(np.linalg.norm(arr_b))
+    if na <= 1e-12 or nb <= 1e-12:
+        return None
+    return max(0.0, min(1.0, abs(float(np.dot(arr_a, arr_b))) / (na * nb)))
+
+
+def _shared_node_mac(
+    nv_a: dict[str, list[float]] | None,
+    nv_b: dict[str, list[float]] | None,
+) -> float | None:
+    """Modal Assurance Criterion (MAC) across shared skeleton structural nodes."""
+    if not nv_a or not nv_b:
+        return None
+    common = sorted(set(nv_a.keys()) & set(nv_b.keys()))
+    if len(common) < 3:
+        return None
+    pa = np.array([c for nid in common for c in nv_a[nid][:3]], dtype=float)
+    pb = np.array([c for nid in common for c in nv_b[nid][:3]], dtype=float)
+    denom = float(np.dot(pa, pa) * np.dot(pb, pb))
+    if denom <= 1e-24:
+        return None
+    num = float(np.dot(pa, pb))
+    return max(0.0, min(1.0, (num * num) / denom))
+
+
+def _mode_similarity(ma: dict[str, Any], mb: dict[str, Any]) -> tuple[float, float]:
+    """Compute ``(total_similarity, shape_similarity)`` in ``[0, 1]`` for two mode descriptors."""
+    part_sim = _cosine_abs_similarity(
+        ma["toolhead_participation_xyz"], mb["toolhead_participation_xyz"]
+    )
+    noz_sim = _cosine_abs_similarity(
+        ma["nozzle_participation_xy"], mb["nozzle_participation_xy"]
+    )
+    if part_sim is not None and noz_sim is not None:
+        p_sim = 0.55 * part_sim + 0.45 * noz_sim
+    elif part_sim is not None:
+        p_sim = part_sim
+    elif noz_sim is not None:
+        p_sim = noz_sim
+    else:
+        p_sim = None
+
+    sub_a = [float(ma["subsystem_share_pct"].get(k, 0.0)) for k in ("toolhead", "gantry", "frame", "bed")]
+    sub_b = [float(mb["subsystem_share_pct"].get(k, 0.0)) for k in ("toolhead", "gantry", "frame", "bed")]
+    sub_sim = _cosine_abs_similarity(sub_a, sub_b)
+    axis_sim = _axis_compatibility(ma["dominant_axis"], mb["dominant_axis"])
+    mac = _shared_node_mac(ma.get("key_nodal_vectors"), mb.get("key_nodal_vectors"))
+
+    components: list[tuple[float, float]] = []
+    if mac is not None:
+        components.append((0.40, mac))
+    if p_sim is not None:
+        components.append((0.35, p_sim))
+    components.append((0.15, axis_sim))
+    if sub_sim is not None:
+        components.append((0.10, sub_sim))
+    w_tot = sum(w for w, _ in components)
+    shape_sim = sum(w * val for w, val in components) / max(w_tot, 1e-12)
+
+    fa = float(ma["frequency_hz"])
+    fb = float(mb["frequency_hz"])
+    rel_df = abs(fa - fb) / max(abs(fa), abs(fb), 1.0)
+    freq_sim = math.exp(-((rel_df / 0.35) ** 2))
+    total_sim = 0.72 * shape_sim + 0.28 * freq_sim
+    return total_sim, shape_sim
+
+
+def match_modes_across_levels(
+    modes_a: list[Any],
+    modes_b: list[Any],
+    *,
+    similarity_threshold: float = 0.55,
+    degenerate_tol_hz: float = 0.05,
+) -> dict[str, Any]:
+    """Match physical vibration modes 1-to-1 between two solves and detect modal crossings.
+
+    Uses shared-node MAC (when available), toolhead/nozzle participation cosine similarity,
+    dominant axis compatibility, subsystem energy share, and frequency proximity via optimal
+    linear assignment. Reports rank inversions (frequency-order swaps of distinct physical modes)
+    and severe shape veering / orthogonal axis flips on low-order modes.
+    """
+    na_list = _normalize_mode_descriptors(modes_a)
+    nb_list = _normalize_mode_descriptors(modes_b)
+    if not na_list or not nb_list:
+        return {
+            "matches": [],
+            "crossings": [],
+            "has_crossing": False,
+            "fundamental_crossed": False,
+            "min_shape_similarity": 1.0,
+        }
+
+    # In-function SciPy import preserves Pyodide WASM startup hygiene.
+    from scipy.optimize import linear_sum_assignment
+
+    n_a = len(na_list)
+    n_b = len(nb_list)
+    tot_mat = np.zeros((n_a, n_b), dtype=float)
+    shp_mat = np.zeros((n_a, n_b), dtype=float)
+    for i in range(n_a):
+        for j in range(n_b):
+            tot_s, shp_s = _mode_similarity(na_list[i], nb_list[j])
+            tot_mat[i, j] = tot_s
+            shp_mat[i, j] = shp_s
+
+    row_ind, col_ind = linear_sum_assignment(-tot_mat)
+    matches: list[dict[str, Any]] = []
+    for i_raw, j_raw in zip(row_ind, col_ind):
+        i = int(i_raw)
+        j = int(j_raw)
+        ma = na_list[i]
+        mb = nb_list[j]
+        shp_s = float(shp_mat[i, j])
+        tot_s = float(tot_mat[i, j])
+        axis_compat = _axis_compatibility(ma["dominant_axis"], mb["dominant_axis"])
+        reliable = bool(shp_s >= similarity_threshold and axis_compat > 0.0)
+        matches.append(
+            {
+                "idx_a": i,
+                "idx_b": j,
+                "mode_number_a": int(ma["mode_number"]),
+                "mode_number_b": int(mb["mode_number"]),
+                "freq_a_hz": round(float(ma["frequency_hz"]), 4),
+                "freq_b_hz": round(float(mb["frequency_hz"]), 4),
+                "axis_a": str(ma["dominant_axis"]),
+                "axis_b": str(mb["dominant_axis"]),
+                "shape_similarity": round(shp_s, 4),
+                "total_similarity": round(tot_s, 4),
+                "reliable": reliable,
+            }
+        )
+    matches.sort(key=lambda m: int(m["idx_a"]))
+
+    crossings: list[dict[str, Any]] = []
+    fundamental_crossed = False
+
+    # 1. Rank-inversion crossings: two matched physical modes swapped frequency ordering.
+    for m_pos in range(len(matches)):
+        m1 = matches[m_pos]
+        for n_pos in range(m_pos + 1, len(matches)):
+            m2 = matches[n_pos]
+            if not (m1["reliable"] and m2["reliable"]):
+                continue
+            if (m1["idx_a"] - m2["idx_a"]) * (m1["idx_b"] - m2["idx_b"]) < 0:
+                # Ignore arbitrary eigensolver tie-ordering of degenerate symmetric twin modes.
+                if (
+                    abs(m1["freq_a_hz"] - m2["freq_a_hz"]) <= degenerate_tol_hz
+                    and abs(m1["freq_b_hz"] - m2["freq_b_hz"]) <= degenerate_tol_hz
+                ):
+                    continue
+                involves_fund = (0 in (m1["idx_a"], m1["idx_b"], m2["idx_a"], m2["idx_b"]))
+                if involves_fund:
+                    fundamental_crossed = True
+                crossings.append(
+                    {
+                        "kind": "rank_inversion",
+                        "involves_fundamental": involves_fund,
+                        "mode_1": {
+                            "idx_a": m1["idx_a"],
+                            "idx_b": m1["idx_b"],
+                            "freq_a_hz": m1["freq_a_hz"],
+                            "freq_b_hz": m1["freq_b_hz"],
+                            "axis_a": m1["axis_a"],
+                            "axis_b": m1["axis_b"],
+                        },
+                        "mode_2": {
+                            "idx_a": m2["idx_a"],
+                            "idx_b": m2["idx_b"],
+                            "freq_a_hz": m2["freq_a_hz"],
+                            "freq_b_hz": m2["freq_b_hz"],
+                            "axis_a": m2["axis_a"],
+                            "axis_b": m2["axis_b"],
+                        },
+                    }
+                )
+
+    # 2. Severe shape veering / orthogonal axis flip on low-order tracked modes (modes 1..4).
+    for m in matches:
+        if not m["reliable"] and (m["idx_a"] <= 3 or m["idx_b"] <= 3):
+            involves_fund = (m["idx_a"] == 0 or m["idx_b"] == 0)
+            if involves_fund:
+                fundamental_crossed = True
+            crossings.append(
+                {
+                    "kind": "shape_veering",
+                    "involves_fundamental": involves_fund,
+                    "idx_a": m["idx_a"],
+                    "idx_b": m["idx_b"],
+                    "freq_a_hz": m["freq_a_hz"],
+                    "freq_b_hz": m["freq_b_hz"],
+                    "axis_a": m["axis_a"],
+                    "axis_b": m["axis_b"],
+                    "shape_similarity": m["shape_similarity"],
+                }
+            )
+
+    min_shape_sim = min(float(m["shape_similarity"]) for m in matches) if matches else 1.0
+    return {
+        "matches": matches,
+        "crossings": crossings,
+        "has_crossing": bool(crossings),
+        "fundamental_crossed": fundamental_crossed,
+        "min_shape_similarity": round(min_shape_sim, 4),
+    }
+
+
+def _solve_observed_order_p(inv_r_err: float, r32: float, r21: float) -> float | None:
+    """Solve ``(r32^p - 1) / (1 - r21^(-p)) = inv_r_err`` for positive observed order ``p``.
+
+    For strictly refining meshes (``r32 > 1, r21 > 1``), the LHS is strictly increasing in
+    ``p > 0`` with infimum ``ln(r32) / ln(r21)`` as ``p -> 0+``. Returns ``None`` if no
+    positive root exists (non-asymptotic / divergent sequence).
+    """
+    ln32 = math.log(r32)
+    ln21 = math.log(r21)
+    min_ratio = ln32 / ln21
+    if inv_r_err <= min_ratio * (1.0 + 1e-12):
+        return None
+    if abs(r21 - r32) <= 1e-12 * max(r21, r32):
+        return math.log(inv_r_err) / ln21
+
+    target_log = math.log(inv_r_err)
+
+    def _log_phi(p: float) -> float:
+        return math.log(math.expm1(p * ln32)) - math.log(-math.expm1(-p * ln21))
+
+    lo = 1e-6
+    hi = 2.0
+    while _log_phi(hi) < target_log:
+        hi *= 2.0
+        if hi > 128.0:
+            return hi
+    for _ in range(80):
+        mid = 0.5 * (lo + hi)
+        if _log_phi(mid) < target_log:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
+
+
+def compute_richardson_gci(
+    f_coarse: float,
+    f_medium: float,
+    f_fine: float,
+    h_coarse: float,
+    h_medium: float,
+    h_fine: float,
+    *,
+    safety_factor: float = 1.25,
+    modal_crossing: bool = False,
+    min_order: float = 0.25,
+    max_order: float = 10.0,
+) -> dict[str, Any]:
+    """Compute observed convergence order ``p``, Richardson extrapolation, and Roache GCI.
+
+    Follows the NASA GRC / ASME V&V 20 three-grid verification procedure for general (uniform
+    or non-uniform) mesh refinement ratios ``r21 = h_medium / h_fine > 1`` and
+    ``r32 = h_coarse / h_medium > 1``.
+
+    Observed order ``p`` and GCI are computed ONLY on a monotone asymptotic sequence free of
+    modal crossings. On oscillatory, non-monotonic, divergent, pre-asymptotic, or modal-crossing
+    sequences, explicitly returns ``convergence_status = "unresolved"`` and ``None`` for order/GCI
+    rather than fabricating an order.
+    """
+    fc = float(f_coarse)
+    fm = float(f_medium)
+    ff = float(f_fine)
+    hc = float(h_coarse)
+    hm = float(h_medium)
+    hf = float(h_fine)
+    if not (hc > hm > hf > 0.0):
+        raise ValueError(
+            f"Grid spacings must satisfy h_coarse > h_medium > h_fine > 0, got {(hc, hm, hf)}"
+        )
+
+    r21 = hm / hf
+    r32 = hc / hm
+    eps32 = fc - fm
+    eps21 = fm - ff
+    scale = max(abs(fc), abs(fm), abs(ff), 1.0)
+    tol = 1e-12 * scale
+    approx_rel_21_pct = abs(eps21) / max(abs(ff), 1e-12) * 100.0
+    approx_rel_32_pct = abs(eps32) / max(abs(fm), 1e-12) * 100.0
+
+    def _unresolved(reason: str, *, is_monotone: bool, ratio_r: float | None) -> dict[str, Any]:
+        return {
+            "coarse": fc,
+            "medium": fm,
+            "fine": ff,
+            "r21": round(r21, 6),
+            "r32": round(r32, 6),
+            "eps32": eps32,
+            "eps21": eps21,
+            "convergence_ratio_R": round(ratio_r, 6) if ratio_r is not None else None,
+            "is_monotone": is_monotone,
+            "modal_crossing": bool(modal_crossing),
+            "is_mesh_invariant": False,
+            "convergence_status": "unresolved",
+            "status_reason": reason,
+            "observed_order_p": None,
+            "richardson_extrapolated": None,
+            "richardson_error_abs": None,
+            "extrapolated_rel_error_pct": None,
+            "approx_rel_error_21_pct": round(approx_rel_21_pct, 4),
+            "approx_rel_error_32_pct": round(approx_rel_32_pct, 4),
+            "gci_fine_pct": None,
+            "gci_medium_pct": None,
+            "asymptotic_ratio": None,
+        }
+
+    if modal_crossing:
+        ratio_r = (eps21 / eps32) if abs(eps32) > tol else None
+        is_mono = bool(ratio_r is not None and ratio_r > 0.0)
+        return _unresolved("modal_crossing", is_monotone=is_mono, ratio_r=ratio_r)
+
+    if abs(eps32) <= tol and abs(eps21) <= tol:
+        return {
+            "coarse": fc,
+            "medium": fm,
+            "fine": ff,
+            "r21": round(r21, 6),
+            "r32": round(r32, 6),
+            "eps32": 0.0,
+            "eps21": 0.0,
+            "convergence_ratio_R": 0.0,
+            "is_monotone": True,
+            "modal_crossing": False,
+            "is_mesh_invariant": True,
+            "convergence_status": "converged",
+            "status_reason": "mesh_invariant",
+            "observed_order_p": None,
+            "richardson_extrapolated": ff,
+            "richardson_error_abs": 0.0,
+            "extrapolated_rel_error_pct": 0.0,
+            "approx_rel_error_21_pct": 0.0,
+            "approx_rel_error_32_pct": 0.0,
+            "gci_fine_pct": 0.0,
+            "gci_medium_pct": 0.0,
+            "asymptotic_ratio": 1.0,
+        }
+
+    if abs(eps32) <= tol:
+        return _unresolved("non_monotonic", is_monotone=False, ratio_r=None)
+
+    ratio_r = eps21 / eps32
+    if abs(eps21) <= tol:
+        return _unresolved("zero_fine_difference", is_monotone=True, ratio_r=0.0)
+
+    if ratio_r <= 0.0:
+        return _unresolved("non_monotonic", is_monotone=False, ratio_r=ratio_r)
+
+    inv_r = eps32 / eps21
+    p = _solve_observed_order_p(inv_r, r32, r21)
+    if p is None:
+        return _unresolved("divergent_or_pre_asymptotic", is_monotone=True, ratio_r=ratio_r)
+
+    if p < min_order or p > max_order:
+        return _unresolved("order_out_of_asymptotic_range", is_monotone=True, ratio_r=ratio_r)
+
+    r21_p = r21**p
+    r32_p = r32**p
+    f_ext = ff + (ff - fm) / (r21_p - 1.0)
+    err_abs = abs(f_ext - ff)
+    ext_rel_pct = err_abs / max(abs(f_ext), 1e-12) * 100.0
+    gci_fine_pct = float(safety_factor) * approx_rel_21_pct / (r21_p - 1.0)
+    gci_medium_pct = float(safety_factor) * approx_rel_32_pct / (r32_p - 1.0)
+    asym_ratio = (gci_medium_pct / (r21_p * gci_fine_pct)) if gci_fine_pct > 1e-15 else 1.0
+
+    return {
+        "coarse": fc,
+        "medium": fm,
+        "fine": ff,
+        "r21": round(r21, 6),
+        "r32": round(r32, 6),
+        "eps32": eps32,
+        "eps21": eps21,
+        "convergence_ratio_R": round(ratio_r, 6),
+        "is_monotone": True,
+        "modal_crossing": False,
+        "is_mesh_invariant": False,
+        "convergence_status": "converged",
+        "status_reason": "monotone_asymptotic",
+        "observed_order_p": round(p, 4),
+        "richardson_extrapolated": f_ext,
+        "richardson_error_abs": err_abs,
+        "extrapolated_rel_error_pct": round(ext_rel_pct, 4),
+        "approx_rel_error_21_pct": round(approx_rel_21_pct, 4),
+        "approx_rel_error_32_pct": round(approx_rel_32_pct, 4),
+        "gci_fine_pct": round(gci_fine_pct, 4),
+        "gci_medium_pct": round(gci_medium_pct, 4),
+        "asymptotic_ratio": round(asym_ratio, 4),
+    }
+
+
+def _resolve_three_level_meshes(
+    deep_mesh_n: int,
+    deep_bed_mesh_n: int,
+    mesh_levels: tuple[int, int, int] | None = None,
+    bed_mesh_levels: tuple[int, int, int] | None = None,
+) -> tuple[tuple[int, int, int], tuple[int, int, int]]:
+    """Resolve strictly increasing (coarse, medium, fine) mesh triples for panel and bed meshes."""
+    if mesh_levels is not None:
+        m_lvls = (int(mesh_levels[0]), int(mesh_levels[1]), int(mesh_levels[2]))
+        if not (2 <= m_lvls[0] < m_lvls[1] < m_lvls[2]):
+            raise ValueError(f"mesh_levels must satisfy 2 <= coarse < medium < fine, got {m_lvls}")
+    else:
+        fine_n = max(_DEEP_MESH_N_RANGE[0], min(_DEEP_MESH_N_RANGE[1], int(deep_mesh_n)))
+        if fine_n >= 8:
+            m_lvls = (max(2, fine_n // 4), max(3, fine_n // 2), fine_n)
+        elif fine_n >= 6:
+            m_lvls = (2, 4, fine_n)
+        else:
+            m_lvls = (2, 3, fine_n)
+
+    if bed_mesh_levels is not None:
+        b_lvls = (int(bed_mesh_levels[0]), int(bed_mesh_levels[1]), int(bed_mesh_levels[2]))
+        if not (4 <= b_lvls[0] < b_lvls[1] < b_lvls[2]):
+            raise ValueError(
+                f"bed_mesh_levels must satisfy 4 <= coarse < medium < fine, got {b_lvls}"
+            )
+    else:
+        fine_bn = max(_DEEP_BED_MESH_N_RANGE[0], min(_DEEP_BED_MESH_N_RANGE[1], int(deep_bed_mesh_n)))
+        if fine_bn >= 16:
+            b_lvls = (max(4, fine_bn // 4), max(8, fine_bn // 2), fine_bn)
+        elif fine_bn >= 12:
+            b_lvls = (4, 8, fine_bn)
+        else:
+            b_lvls = (4, 6, fine_bn)
+
+    return m_lvls, b_lvls
+
+
+def evaluate_three_level_convergence_from_levels(
+    coarse: dict[str, Any],
+    medium: dict[str, Any],
+    fine: dict[str, Any],
+    *,
+    similarity_threshold: float = 0.55,
+    safety_factor: float = 1.25,
+) -> dict[str, Any]:
+    """Evaluate 3-level convergence, physical mode matching, and GCI from three solved levels.
+
+    Each level dict supplies mesh spacing (``h_panel`` or ``panel_mesh_n``; ``h_bed`` or
+    ``bed_mesh_n``), scalar outputs (``fundamental_freq_hz``, ``nozzle_deflection_um``,
+    ``bed_warp_um``, plus optional ``shaper_x_hz``, ``shaper_y_hz``, ``min_axis_hz``,
+    ``nozzle_relative_amp``, ``bed_first_mode_hz``), and optional ``modes`` descriptors.
+    """
+
+    def _spacing(lvl: dict[str, Any], h_key: str, n_key: str) -> float:
+        if h_key in lvl and lvl[h_key] is not None:
+            return float(lvl[h_key])
+        n_val = float(lvl[n_key])
+        if n_val <= 0.0:
+            raise ValueError(f"{n_key} must be positive, got {n_val}")
+        return 1.0 / n_val
+
+    h_p3 = _spacing(coarse, "h_panel", "panel_mesh_n")
+    h_p2 = _spacing(medium, "h_panel", "panel_mesh_n")
+    h_p1 = _spacing(fine, "h_panel", "panel_mesh_n")
+
+    h_b3 = _spacing(coarse, "h_bed", "bed_mesh_n")
+    h_b2 = _spacing(medium, "h_bed", "bed_mesh_n")
+    h_b1 = _spacing(fine, "h_bed", "bed_mesh_n")
+
+    modes_3 = _normalize_mode_descriptors(coarse.get("modes") or [])
+    modes_2 = _normalize_mode_descriptors(medium.get("modes") or [])
+    modes_1 = _normalize_mode_descriptors(fine.get("modes") or [])
+
+    match_32 = match_modes_across_levels(
+        modes_3, modes_2, similarity_threshold=similarity_threshold
+    )
+    match_21 = match_modes_across_levels(
+        modes_2, modes_1, similarity_threshold=similarity_threshold
+    )
+
+    all_crossings: list[dict[str, Any]] = []
+    for c in match_32["crossings"]:
+        all_crossings.append({"transition": "coarse_to_medium", **c})
+    for c in match_21["crossings"]:
+        all_crossings.append({"transition": "medium_to_fine", **c})
+
+    fundamental_crossed = bool(
+        match_32["fundamental_crossed"] or match_21["fundamental_crossed"]
+    )
+
+    # Chain matched physical modes coarse -> medium -> fine
+    map_32 = {int(m["idx_b"]): m for m in match_32["matches"]}
+    map_21 = {int(m["idx_b"]): m for m in match_21["matches"]}
+    matched_modes: list[dict[str, Any]] = []
+    crossed_axes: set[str] = set()
+    for cr in all_crossings:
+        for key in ("mode_1", "mode_2"):
+            sub = cr.get(key)
+            if isinstance(sub, dict):
+                crossed_axes.add(str(sub.get("axis_a", "")).upper())
+                crossed_axes.add(str(sub.get("axis_b", "")).upper())
+        if "axis_a" in cr:
+            crossed_axes.add(str(cr["axis_a"]).upper())
+        if "axis_b" in cr:
+            crossed_axes.add(str(cr["axis_b"]).upper())
+
+    for idx1, m1_desc in enumerate(modes_1):
+        link21 = map_21.get(idx1)
+        if link21 is None:
+            continue
+        idx2 = int(link21["idx_a"])
+        link32 = map_32.get(idx2)
+        if link32 is None:
+            continue
+        idx3 = int(link32["idx_a"])
+        rank_swapped = not (idx3 == idx2 == idx1)
+        shape_ok = bool(link32["reliable"] and link21["reliable"])
+        mode_crossed = bool(rank_swapped or not shape_ok)
+        if idx1 == 0 and mode_crossed:
+            fundamental_crossed = True
+        gci_mode = compute_richardson_gci(
+            float(modes_3[idx3]["frequency_hz"]),
+            float(modes_2[idx2]["frequency_hz"]),
+            float(m1_desc["frequency_hz"]),
+            h_p3,
+            h_p2,
+            h_p1,
+            safety_factor=safety_factor,
+            modal_crossing=mode_crossed,
+        )
+        matched_modes.append(
+            {
+                "fine_mode_number": int(m1_desc["mode_number"]),
+                "fine_idx": idx1,
+                "medium_idx": idx2,
+                "coarse_idx": idx3,
+                "dominant_axis": str(m1_desc["dominant_axis"]),
+                "frequencies_hz": [
+                    round(float(modes_3[idx3]["frequency_hz"]), 4),
+                    round(float(modes_2[idx2]["frequency_hz"]), 4),
+                    round(float(m1_desc["frequency_hz"]), 4),
+                ],
+                "min_shape_similarity": round(
+                    min(float(link32["shape_similarity"]), float(link21["shape_similarity"])), 4
+                ),
+                "rank_swapped": rank_swapped,
+                "modal_crossing": mode_crossed,
+                "convergence": gci_mode,
+            }
+        )
+
+    # Evaluate Richardson/GCI on all user-actionable quantities
+    quantities: dict[str, dict[str, Any]] = {}
+
+    def _add_qty(
+        name: str,
+        key: str,
+        spacings: tuple[float, float, float],
+        *,
+        crossed: bool = False,
+    ) -> None:
+        if key not in coarse or key not in medium or key not in fine:
+            return
+        if coarse[key] is None or medium[key] is None or fine[key] is None:
+            return
+        quantities[name] = compute_richardson_gci(
+            float(coarse[key]),
+            float(medium[key]),
+            float(fine[key]),
+            spacings[0],
+            spacings[1],
+            spacings[2],
+            safety_factor=safety_factor,
+            modal_crossing=crossed,
+        )
+
+    p_spacings = (h_p3, h_p2, h_p1)
+    b_spacings = (h_b3, h_b2, h_b1)
+
+    _add_qty("fundamental_freq_hz", "fundamental_freq_hz", p_spacings, crossed=fundamental_crossed)
+    if matched_modes and matched_modes[0]["fine_idx"] == 0:
+        quantities["matched_mode1_freq_hz"] = matched_modes[0]["convergence"]
+    _add_qty(
+        "shaper_x_hz",
+        "shaper_x_hz",
+        p_spacings,
+        crossed=("X" in crossed_axes and fundamental_crossed),
+    )
+    _add_qty(
+        "shaper_y_hz",
+        "shaper_y_hz",
+        p_spacings,
+        crossed=("Y" in crossed_axes and fundamental_crossed),
+    )
+    _add_qty("min_axis_hz", "min_axis_hz", p_spacings, crossed=fundamental_crossed)
+    _add_qty("nozzle_deflection_um", "nozzle_deflection_um", p_spacings, crossed=False)
+    _add_qty(
+        "nozzle_relative_amp",
+        "nozzle_relative_amp",
+        p_spacings,
+        crossed=fundamental_crossed,
+    )
+    _add_qty("bed_warp_um", "bed_warp_um", b_spacings, crossed=False)
+    _add_qty("bed_first_mode_hz", "bed_first_mode_hz", b_spacings, crossed=False)
+
+    stabilized = [
+        name for name, q in quantities.items() if q["convergence_status"] == "converged"
+    ]
+    unresolved = [
+        name for name, q in quantities.items() if q["convergence_status"] == "unresolved"
+    ]
+
+    core_keys = [
+        k for k in ("fundamental_freq_hz", "nozzle_deflection_um", "bed_warp_um") if k in quantities
+    ]
+    core_unresolved = [
+        k for k in core_keys if quantities[k]["convergence_status"] == "unresolved"
+    ]
+    overall_status = (
+        "unresolved" if (fundamental_crossed or bool(core_unresolved)) else "converged"
+    )
+
+    return {
+        "convergence_status": overall_status,
+        "fundamental_crossed": fundamental_crossed,
+        "mode_crossings_detected": len(all_crossings),
+        "mode_crossings": all_crossings,
+        "matched_modes": matched_modes,
+        "quantities": quantities,
+        "stabilized_quantities": stabilized,
+        "unresolved_quantities": unresolved,
+        "core_unresolved_quantities": core_unresolved,
+    }
+
+
+def run_three_level_mesh_convergence(
+    spec: PrinterSpec,
+    *,
+    gcode_text: str | None = None,
+    toolhead_rel_pos: tuple[float, float, float] = (0.5, 0.5, 0.5),
+    filament_id: str = "pla",
+    mesh_levels: tuple[int, int, int] | None = None,
+    bed_mesh_levels: tuple[int, int, int] | None = None,
+    deep_mesh_n: int = 8,
+    deep_bed_mesh_n: int = 16,
+    progress_cb: Callable[[int, int, str], None] | None = None,
+) -> dict[str, Any]:
+    """Run a 3-level (coarse / medium / fine) FEA mesh refinement study with mode matching & GCI.
+
+    Evaluates first frequency, input-shaper frequencies, nozzle static/dynamic response, and
+    MITC4 bed plate warp across three strictly refined meshes, matches physical modes across
+    levels, and computes observed convergence order ``p`` and Richardson/GCI error estimates
+    only on monotone asymptotic sequences without modal crossings.
+    """
+    m_lvls, b_lvls = _resolve_three_level_meshes(
+        deep_mesh_n=deep_mesh_n,
+        deep_bed_mesh_n=deep_bed_mesh_n,
+        mesh_levels=mesh_levels,
+        bed_mesh_levels=bed_mesh_levels,
+    )
+    level_names = ("coarse", "medium", "fine")
+    t_all = time.perf_counter()
+
+    reports: list[SimulationReport] = []
+    summaries: list[dict[str, Any]] = []
+    level_payloads: list[dict[str, Any]] = []
+    level_meta: list[dict[str, Any]] = []
+
+    for idx, (lbl, pn, bn) in enumerate(zip(level_names, m_lvls, b_lvls)):
+        if progress_cb is not None:
+            progress_cb(idx, 3, f"Solving {lbl} {pn}x{pn}/{bn}x{bn} mesh")
+        t_lvl = time.perf_counter()
+        rep = evaluate_printer(
+            spec,
+            gcode_text=gcode_text,
+            toolhead_rel_pos=toolhead_rel_pos,
+            filament_id=filament_id,
+            panel_mesh_n=pn,
+            bed_mesh_n=bn,
+            include_advanced_analysis=True,
+            part_fields=False,
+        )
+        ms = (time.perf_counter() - t_lvl) * 1000.0
+        reports.append(rep)
+        summaries.append(_extract_verify_summary(rep, ms))
+
+        mf = rep.modal_fea
+        bp = rep.bed_plate_fea
+        modes = _extract_mode_descriptors(mf)
+        sx = float(mf.shaper_x.effective_freq_hz) if mf.shaper_x else float(mf.fundamental_freq_hz)
+        sy = float(mf.shaper_y.effective_freq_hz) if mf.shaper_y else float(mf.fundamental_freq_hz)
+        noz_rel_amp = float(modes[0]["relative_nozzle_bed_amp"]) if modes else 0.0
+        payload = {
+            "level": lbl,
+            "panel_mesh_n": pn,
+            "bed_mesh_n": bn,
+            "fundamental_freq_hz": float(mf.fundamental_freq_hz),
+            "shaper_x_hz": sx,
+            "shaper_y_hz": sy,
+            "min_axis_hz": min(sx, sy),
+            "nozzle_deflection_um": float(rep.static_fea.combined_max_deflection_um),
+            "nozzle_relative_amp": noz_rel_amp,
+            "bed_warp_um": float(bp.total_flatness_error_um) if bp is not None else 0.0,
+            "bed_first_mode_hz": float(bp.plate_first_mode_hz) if bp is not None else 0.0,
+            "modes": modes,
+        }
+        level_payloads.append(payload)
+        level_meta.append(
+            {
+                "level": lbl,
+                "panel_mesh_n": pn,
+                "bed_mesh_n": bn,
+                "solve_time_ms": round(ms, 1),
+                "fundamental_freq_hz": round(payload["fundamental_freq_hz"], 4),
+                "min_axis_hz": round(payload["min_axis_hz"], 4),
+                "nozzle_deflection_um": round(payload["nozzle_deflection_um"], 4),
+                "nozzle_relative_amp": round(payload["nozzle_relative_amp"], 4),
+                "bed_warp_um": round(payload["bed_warp_um"], 4),
+                "bed_first_mode_hz": round(payload["bed_first_mode_hz"], 4),
+            }
+        )
+
+    if progress_cb is not None:
+        progress_cb(3, 3, "3-level mesh convergence complete")
+
+    analysis = evaluate_three_level_convergence_from_levels(
+        level_payloads[0], level_payloads[1], level_payloads[2]
+    )
+
+    # Compatibility fields matching verify_printer_deep so run_signoff_verification drops in cleanly
+    fast_summary = summaries[0]
+    deep_summary = summaries[2]
+    f_fast = float(fast_summary["fundamental_freq_hz"])
+    f_deep = float(deep_summary["fundamental_freq_hz"])
+    d_fast = float(fast_summary["combined_max_deflection_um"])
+    d_deep = float(deep_summary["combined_max_deflection_um"])
+    a_fast = float(fast_summary["recommended_max_accel_mm_s2"])
+    a_deep = float(deep_summary["recommended_max_accel_mm_s2"])
+
+    freq_diff_pct = round(abs(f_deep - f_fast) / max(f_deep, 1e-6) * 100.0, 2)
+    deflection_diff_pct = round(abs(d_deep - d_fast) / max(d_deep, 1e-6) * 100.0, 2)
+    accel_diff_pct = round(abs(a_deep - a_fast) / max(a_deep, 1e-6) * 100.0, 2)
+    f1_q = analysis["quantities"].get("fundamental_freq_hz", {})
+    converged_flag = bool(
+        freq_diff_pct <= 15.0
+        and deflection_diff_pct <= 15.0
+        and analysis["convergence_status"] == "converged"
+    )
+
+    elapsed_ms = (time.perf_counter() - t_all) * 1000.0
+    return {
+        "fast_mesh_n": m_lvls[0],
+        "deep_mesh_n": m_lvls[2],
+        "fast_bed_mesh_n": b_lvls[0],
+        "deep_bed_mesh_n": b_lvls[2],
+        "mesh_levels": list(m_lvls),
+        "bed_mesh_levels": list(b_lvls),
+        "num_fea_solves": 3,
+        "solve_time_ms": round(elapsed_ms, 1),
+        "levels": level_meta,
+        "fast_summary": fast_summary,
+        "deep_summary": deep_summary,
+        "convergence_status": analysis["convergence_status"],
+        "quantities": analysis["quantities"],
+        "matched_modes": analysis["matched_modes"],
+        "mode_crossings_detected": analysis["mode_crossings_detected"],
+        "mode_crossings": analysis["mode_crossings"],
+        "stabilized_quantities": analysis["stabilized_quantities"],
+        "unresolved_quantities": analysis["unresolved_quantities"],
+        "convergence": {
+            "freq_diff_pct": freq_diff_pct,
+            "deflection_diff_pct": deflection_diff_pct,
+            "accel_diff_pct": accel_diff_pct,
+            "converged": converged_flag,
+            "convergence_status": analysis["convergence_status"],
+            "observed_order_p": f1_q.get("observed_order_p"),
+            "gci_fine_pct": f1_q.get("gci_fine_pct"),
+            "mode_crossings_detected": analysis["mode_crossings_detected"],
+            "unresolved_quantities": analysis["unresolved_quantities"],
+        },
+        "deep_simulation": reports[2].to_dict(include_toolpath_segments=False),
+    }
+
+
+def _describe_workspace_region(
+    u_rel: float,
+    v_rel: float,
+    z_rel: float,
+    xy_modeled: bool,
+) -> str:
+    """Return a concise spatial label for a relative ``(u, v, z)`` workspace location."""
+    if z_rel < 0.35:
+        z_lbl = "low-Z"
+    elif z_rel > 0.65:
+        z_lbl = "high-Z"
+    else:
+        z_lbl = "mid-Z"
+    if not xy_modeled:
+        return f"center / {z_lbl}"
+
+    u_lbl = "left" if u_rel < 0.35 else ("right" if u_rel > 0.65 else "center")
+    v_lbl = "front" if v_rel < 0.35 else ("rear" if v_rel > 0.65 else "mid")
+    if u_lbl == "center" and v_lbl == "mid":
+        xy_lbl = "center"
+    elif u_lbl == "center":
+        xy_lbl = f"{v_lbl}-center"
+    elif v_lbl == "mid":
+        xy_lbl = f"mid-{u_lbl}"
+    else:
+        xy_lbl = f"{v_lbl}-{u_lbl}"
+    return f"{xy_lbl} / {z_lbl}"
+
+
+def _build_worst_region_summary(
+    *,
+    all_points: list[dict[str, Any]],
+    worst_accel_pt: dict[str, Any],
+    worst_residual_pt: dict[str, Any],
+    xy_modeled: bool,
+    mode_crossings: list[dict[str, Any]],
+    axis_limit_flips: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Summarize the workspace region where global tuning degrades most or safe accel is lowest."""
+    # Choose the anchor point: stalled/lowest achievable accel first, or highest global-tuning
+    # residual if achievable accel is uniform across the workspace.
+    max_acc = max(float(p["achievable_max_accel_mm_s2"]) for p in all_points)
+    min_acc = float(worst_accel_pt["achievable_max_accel_mm_s2"])
+    accel_varies = (max_acc - min_acc) > 1.0
+    anchor = worst_accel_pt if (worst_accel_pt.get("is_stalled") or accel_varies) else worst_residual_pt
+
+    au = float(anchor["u_rel"])
+    av = float(anchor["v_rel"])
+    az = float(anchor["z_rel"])
+    worst_res = float(worst_residual_pt["global_tuning_residual_vib"])
+
+    # Cluster nearby points exhibiting similarly degraded performance to define the region bounds.
+    cluster = [
+        p
+        for p in all_points
+        if math.sqrt(
+            (float(p["u_rel"]) - au) ** 2
+            + (float(p["v_rel"]) - av) ** 2
+            + (float(p["z_rel"]) - az) ** 2
+        )
+        <= 0.40
+        and (
+            float(p["achievable_max_accel_mm_s2"]) <= min_acc * 1.05 + 1.0
+            or (worst_res > 0.02 and float(p["global_tuning_residual_vib"]) >= 0.80 * worst_res)
+        )
+    ]
+    if not cluster:
+        cluster = [anchor]
+
+    u_vals = [float(p["u_rel"]) for p in cluster]
+    v_vals = [float(p["v_rel"]) for p in cluster]
+    z_vals = [float(p["z_rel"]) for p in cluster]
+
+    label = _describe_workspace_region(au, av, az, xy_modeled=xy_modeled)
+    reasons: list[str] = []
+    if anchor.get("is_stalled") or min_acc <= 0.0:
+        reasons.append("stalled drive (0 mm/s^2 achievable)")
+    else:
+        reasons.append(
+            f"lowest achievable accel ({min_acc:.0f} mm/s^2, {anchor['limiting_axis']}-limited)"
+        )
+    if worst_res > 0.05:
+        reasons.append(f"global-tuning residual vibration {worst_res * 100.0:.1f}%")
+    if mode_crossings:
+        reasons.append(f"{len(mode_crossings)} mode crossing(s) detected")
+    if axis_limit_flips:
+        reasons.append(f"{len(axis_limit_flips)} axis/constraint flip(s) detected")
+
+    return {
+        "label": label,
+        "center_pos": [round(au, 4), round(av, 4), round(az, 4)],
+        "u_range": [round(min(u_vals), 4), round(max(u_vals), 4)],
+        "v_range": [round(min(v_vals), 4), round(max(v_vals), 4)],
+        "z_range": [round(min(z_vals), 4), round(max(z_vals), 4)],
+        "limiting_axis": str(anchor["limiting_axis"]),
+        "accel_limiting_factor": str(anchor["accel_limiting_factor"]),
+        "worst_min_axis_hz": round(float(anchor["min_axis_hz"]), 2),
+        "worst_achievable_accel_mm_s2": round(min_acc, 0),
+        "worst_shaper_accel_mm_s2": round(float(anchor["shaper_max_accel_mm_s2"]), 0),
+        "worst_global_residual_vib": round(worst_res, 4),
+        "worst_residual_pos": [
+            round(float(worst_residual_pt["u_rel"]), 4),
+            round(float(worst_residual_pt["v_rel"]), 4),
+            round(float(worst_residual_pt["z_rel"]), 4),
+        ],
+        "points_in_region": len(cluster),
+        "reason": "; ".join(reasons),
     }
