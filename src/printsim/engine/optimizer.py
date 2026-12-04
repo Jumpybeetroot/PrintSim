@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from printsim.engine.evaluator import SimulationReport, evaluate_printer
+from printsim.engine.panel_options import PANEL_CONFIGS, installed_panel_index
 from printsim.schema import HOTEND_CATALOG, TOOLHEAD_PRESETS, PrinterSpec
 
 Objective = Literal["balanced", "speed", "rigidity", "budget"]
@@ -29,14 +30,6 @@ TOOLHEAD_MOUNT_STIFFNESS_N_PER_MM: dict[str, float] = {
     "slm_17_4ph_steel": 2350.0,
     "sheet_metal_steel": 2400.0,
 }
-
-_PANEL_CONFIG_OPTIONS: tuple[tuple[str, str, float], ...] = (
-    ("none", "acrylic_pmma", 3.0),
-    ("clip_enclosure", "acrylic_pmma", 3.0),
-    ("bolted_structural", "acm_dibond", 4.0),
-    ("bolted_structural", "aluminum_5052_sheet", 4.0),
-)
-
 
 @dataclass
 class OptimizationCandidate:
@@ -166,24 +159,13 @@ def _mutate_spec(parent: PrinterSpec, rng: random.Random) -> tuple[PrinterSpec, 
             child.frame.bracing = val  # type: ignore[assignment]
             changes.append(f"frame.bracing={val}")
         elif m == "panel_config":
-            cur_panel = (
-                child.frame.panel_mounting if child.frame.enclosed_panels else "none",
-                child.frame.panel_material,
-                round(float(child.frame.panel_thickness_mm), 1),
-            )
-            alts = [opt for opt in _PANEL_CONFIG_OPTIONS if opt != cur_panel] or list(_PANEL_CONFIG_OPTIONS)
-            mounting, p_mat, p_thick = rng.choice(alts)
-            child.frame.enclosed_panels = mounting != "none"
-            child.frame.panel_mounting = mounting  # type: ignore[assignment]
-            child.frame.panel_material = p_mat
-            child.frame.panel_thickness_mm = p_thick
-            child.frame.bolt_panels_to_gantry = (
-                mounting == "bolted_structural"
-            ) and (not child.is_flying_gantry)
+            installed = installed_panel_index(child.frame)
+            option = rng.choice([opt for i, opt in enumerate(PANEL_CONFIGS) if i != installed])
+            option.apply(child)
             changes.append(
                 "frame.panels=none"
-                if mounting == "none"
-                else f"frame.panels={mounting}/{p_mat}/{p_thick:.0f}mm"
+                if option.mounting == "none"
+                else f"frame.panels={option.mounting}/{option.material}/{option.thickness_mm:.0f}mm"
             )
         elif m == "x_beam":
             opts = [
@@ -299,9 +281,11 @@ def _mutate_spec(parent: PrinterSpec, rng: random.Random) -> tuple[PrinterSpec, 
             z_opts = ["leadscrew_triple", "belted_quad_z"]
             alts = [x for x in z_opts if x != child.bed.z_drive] or z_opts
             val = rng.choice(alts)
+            panels_attached = child.panels_bolted_to_gantry_effective
             child.bed.z_drive = val  # type: ignore[assignment]
             if child.frame.enclosed_panels and child.frame.panel_mounting == "bolted_structural":
-                child.frame.bolt_panels_to_gantry = not child.is_flying_gantry
+                # A Z-drive change alone does not install new gantry-to-panel bolts.
+                child.frame.bolt_panels_to_gantry = panels_attached and not child.is_flying_gantry
             changes.append(f"bed.z_drive={val}")
 
     return child, changes

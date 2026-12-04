@@ -62,8 +62,8 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchItem[] = [
   {
     id: "frame-panels",
     label: "Enclosure Panels & Mounting",
-    description: "Acrylic, polycarbonate, ACM/Dibond, bolted structural panels",
-    keywords: ["enclosure", "panel", "acrylic", "polycarbonate", "acm", "dibond", "bolted", "shear"],
+    description: "Panel materials, clip-in enclosures, and bolted aluminum panels",
+    keywords: ["enclosure", "panel", "acrylic", "polycarbonate", "acm", "dibond", "aluminum", "aluminium", "bolted", "shear"],
     sectionId: "frame",
     sectionLabel: "Frame",
     guidedStep: 1,

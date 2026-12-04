@@ -1966,8 +1966,7 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
 
         {showHints && (
           <div className="hint-line">
-            Bolted ACM, aluminum, or carbon panels act as shear walls that lock the frame square;
-            thicker/stiffer sheets boost resonance &amp; cut flex.
+            Bolted aluminum sheet acts as a shear wall and helps the frame stay square under load.
           </div>
         )}
 

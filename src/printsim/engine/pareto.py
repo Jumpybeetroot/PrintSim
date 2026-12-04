@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 
 from printsim.engine.evaluator import SimulationReport, evaluate_printer
+from printsim.engine.panel_options import PANEL_CONFIGS, installed_panel_index
 from printsim.geometry.bom import (
     BOMBreakEvenQuote,
     UpgradeCostPerGain,
@@ -51,15 +52,6 @@ BRACING_OPTIONS: tuple[str, ...] = (
     "rear_flat_bar_x",
     "rear_and_side_flat_bars",
     "gussets_and_flat_bars",
-)
-
-# (id, label, enclosed_panels, panel_mounting, panel_material, panel_thickness_mm)
-PANEL_CONFIGS: tuple[tuple[str, str, bool, str, str, float], ...] = (
-    ("open", "open (no panels)", False, "none", "acrylic_pmma", 3.0),
-    ("clip_3mm_acrylic", "3mm clip acrylic", True, "clip_enclosure", "acrylic_pmma", 3.0),
-    ("bolted_4mm_acm", "4mm bolted ACM", True, "bolted_structural", "acm_dibond", 4.0),
-    ("bolted_4mm_al5052", "4mm bolted Al 5052", True, "bolted_structural", "aluminum_5052_sheet", 4.0),
-    ("bolted_3mm_cf", "3mm bolted Carbon Fiber", True, "bolted_structural", "carbon_fiber_plate", 3.0),
 )
 
 # (id, label, profile, material)
@@ -161,7 +153,7 @@ _XU = np.array(
     [
         len(FRAME_PROFILES) - 1,
         len(BRACING_OPTIONS) - 1,
-        len(PANEL_CONFIGS) - 1,
+        len(PANEL_CONFIGS),  # last index preserves a custom bolted baseline
         len(X_BEAM_OPTIONS) - 1,
         len(DRIVE_MODES) - 1,
         len(BELT_OPTIONS) - 1,
@@ -319,6 +311,7 @@ def _shared_drive_axes(spec: PrinterSpec) -> tuple[str, str]:
 
 def _gene_upper_bounds(spec: PrinterSpec) -> np.ndarray:
     bounds = _XU.copy()
+    bounds[2] = max(len(PANEL_CONFIGS) - 1, installed_panel_index(spec.frame))
     if spec.architecture != "corexy":
         bounds[4] = 0
     belt_axes, motor_axes = _shared_drive_axes(spec)
@@ -353,16 +346,7 @@ def _encode_baseline_vector(spec: PrinterSpec) -> tuple[int, ...]:
     # x[1] bracing
     x1 = BRACING_OPTIONS.index(spec.frame.bracing) if spec.frame.bracing in BRACING_OPTIONS else 1
     # x[2] panels
-    if not spec.frame.enclosed_panels or spec.frame.panel_mounting == "none":
-        x2 = 0
-    elif spec.frame.panel_mounting == "clip_enclosure":
-        x2 = 1
-    elif spec.frame.panel_material == "aluminum_5052_sheet":
-        x2 = 3
-    elif spec.frame.panel_material == "carbon_fiber_plate":
-        x2 = 4
-    else:
-        x2 = 2
+    x2 = installed_panel_index(spec.frame)
     # x[3] x-beam
     x3 = 0
     for idx_xb, (_, _, xb_prof, xb_mat) in enumerate(X_BEAM_OPTIONS):
@@ -452,17 +436,17 @@ def _build_seed_vectors(baseline_spec: PrinterSpec, population_size: int, seed: 
         (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
         # Budget lightweight open + compact toolhead + PPA-CF mounts
         (0, 1, 0, 0, 0, 0, 0, 2, 0, 1, 2, 1),
-        # Balanced structural ACM + CF X-beam + 9mm FG (48N) + 48V + Archetype + Kinematic 3-pt
+        # Balanced 3mm Al panels + CF X-beam + 9mm FG (48N) + 48V + Archetype + Kinematic 3-pt
         (0, 2, 2, 1, 0, 1, 1, 2, 1, 1, 3, 1),
-        # Mid-high 3030 + rear cross + bolted ACM + high-Tg CF + 9mm FG (62N) + low-L 48V + CNC toolhead mount
+        # Mid-high 3030 + rear cross + 3mm Al panels + high-Tg CF + 9mm FG (62N) + low-L 48V + CNC toolhead mount
         (1, 2, 2, 2, 0, 2, 2, 2, 2, 2, 3, 1),
-        # Fast AWD (or fast 2WD for non-CoreXY): 3030 + full truss + ACM + Carbonara ±45/0 + AWD + 9mm FG (62N) + 0.9deg 48V
+        # Fast AWD (or fast 2WD for non-CoreXY): 3030 + full truss + 3mm Al + Carbonara ±45/0 + AWD + 9mm FG (62N) + 0.9deg 48V
         (1, 3, 2, 3, 1 if is_corexy else 0, 2, 4, 2, 2, 2, 3, 2),
         # High-stiffness AWD Al5052: 3030 + full truss + Al5052 + Wide-Y 30x20 CF + AWD + 12mm FG (80N) + Kraken 48V
         (1, 3, 3, 4, 1 if is_corexy else 0, 3, 3, 2, 2, 2, 3, 2),
         # Max-stiffness 4040 fortress + Al5052 + Wide-Y 30x20 CF + AWD + 12mm FG (80N) + 0.9deg 48V + rigid bed mount
         (2, 3, 3, 4, 1 if is_corexy else 0, 3, 4, 2, 2, 2, 4, 2),
-        # Max-stiffness 4040 + bolted CF + Carbonara M40J + AWD + 12mm FG (80N) + Kraken 48V + kinematic 3-pt
+        # Max-stiffness 4040 + 5mm bolted Al + Carbonara M40J + AWD + 12mm FG (80N) + Kraken 48V + kinematic 3-pt
         (2, 3, 4, 5, 1 if is_corexy else 0, 3, 3, 2, 2, 2, 3, 2),
     ]
 
@@ -482,14 +466,14 @@ def _build_seed_vectors(baseline_spec: PrinterSpec, population_size: int, seed: 
     attempts = 0
     while len(unique_seeds) < population_size and attempts < population_size * 20:
         attempts += 1
-        rand_vec = tuple(int(rng.integers(_XL[i], _XU[i] + 1)) for i in range(_N_VARS))
+        rand_vec = tuple(int(rng.integers(_XL[i], bounds[i] + 1)) for i in range(_N_VARS))
         norm = _normalize_gene_vector(rand_vec, bounds)
         if norm not in seen:
             seen.add(norm)
             unique_seeds.append(norm)
 
     while len(unique_seeds) < population_size:
-        rand_vec = tuple(int(rng.integers(_XL[i], _XU[i] + 1)) for i in range(_N_VARS))
+        rand_vec = tuple(int(rng.integers(_XL[i], bounds[i] + 1)) for i in range(_N_VARS))
         unique_seeds.append(_normalize_gene_vector(rand_vec, bounds))
 
     return np.asarray(unique_seeds, dtype=int)
@@ -525,31 +509,10 @@ def _decode_candidate(
 
     # x[2]: Panel config
     if x[2] != base_vec[2]:
-        panel_id, panel_label, enclosed, mounting, p_mat, p_thick = PANEL_CONFIGS[x[2]]
-        spec.frame.enclosed_panels = enclosed
-        spec.frame.panel_mounting = mounting  # type: ignore[assignment]
-        spec.frame.panel_material = p_mat
-        spec.frame.panel_thickness_mm = p_thick
-        bolt_gantry = (mounting == "bolted_structural") and (not spec.is_flying_gantry)
-        spec.frame.bolt_panels_to_gantry = bolt_gantry
-
-        base_panel_sig = (
-            baseline_spec.frame.enclosed_panels,
-            baseline_spec.frame.panel_mounting,
-            baseline_spec.frame.panel_material if baseline_spec.frame.enclosed_panels else "",
-            round(baseline_spec.frame.panel_thickness_mm, 1) if baseline_spec.frame.enclosed_panels else 0.0,
-            baseline_spec.panels_bolted_to_gantry_effective,
-        )
-        cand_panel_sig = (
-            spec.frame.enclosed_panels,
-            spec.frame.panel_mounting,
-            spec.frame.panel_material if spec.frame.enclosed_panels else "",
-            round(spec.frame.panel_thickness_mm, 1) if spec.frame.enclosed_panels else 0.0,
-            spec.panels_bolted_to_gantry_effective,
-        )
-        if cand_panel_sig != base_panel_sig:
-            suffix = " (+gantry bolts)" if spec.panels_bolted_to_gantry_effective else ""
-            changes.append(f"Panels: {panel_label}{suffix}")
+        panel_config = PANEL_CONFIGS[x[2]]
+        panel_config.apply(spec)
+        suffix = " (+gantry bolts)" if spec.panels_bolted_to_gantry_effective else ""
+        changes.append(f"Panels: {panel_config.label}{suffix}")
 
     # x[3]: X-beam
     if x[3] != base_vec[3]:
@@ -1107,7 +1070,7 @@ def _run_numpy_nsga2(
                 if rng.random() < 0.5:
                     child[g] = p2[g]
                 if rng.random() < 0.22:
-                    child[g] = int(rng.integers(_XL[g], _XU[g] + 1))
+                    child[g] = int(rng.integers(_XL[g], bounds[g] + 1))
             norm = _normalize_gene_vector(child, bounds)
             eval_fn(norm)
             offspring.append(norm)
@@ -1182,6 +1145,7 @@ def evaluate_pareto_batch(
             pt = cand.point
             rec = {
                 "genes": list(key),
+                "panel_gene_version": 2,
                 "changes": list(pt.changes),
                 "f": [pt.total_cost_usd, -pt.safe_max_accel_mm_s2, pt.nozzle_deflection_um],
                 "g": [float(v) for v in cand.g],
@@ -1203,6 +1167,33 @@ def evaluate_pareto_batch(
             progress_cb(idx + 1, total, f"Evaluated candidate {idx + 1}/{total}")
 
     return results
+
+
+def _worker_genes(rec: dict[str, Any], base_spec: PrinterSpec) -> list[int] | None:
+    """Migrate old panel genes only when their recorded metrics still describe the decoded build."""
+    genes = list(rec["genes"])
+    if rec.get("panel_gene_version", 1) >= 2 or genes[2] < 2:
+        return genes
+    frame = base_spec.frame
+    if frame.enclosed_panels and frame.panel_mounting == "bolted_structural":
+        old_baseline = {"aluminum_5052_sheet": 3, "carbon_fiber_plate": 4}.get(frame.panel_material, 2)
+        if genes[2] == old_baseline:
+            genes[2] = installed_panel_index(frame)
+            return genes
+    if genes[2] != 3:
+        # Legacy 2 and 4 upgrades evaluated ACM and carbon, respectively.
+        return None
+    if installed_panel_index(frame) == 3:
+        # An old explicit swap could change the gantry bolts even when overrides already
+        # specified aluminum on every face. The new baseline gene preserves its mounting.
+        return None
+    # Older aluminum packages retained per-face overrides. Accept their scores if every
+    # installed face was actually evaluated with the same 4 mm aluminum sheet.
+    legacy_frame = frame.model_copy(update={
+        "enclosed_panels": True, "panel_mounting": "bolted_structural",
+        "panel_material": "aluminum_5052_sheet", "panel_thickness_mm": 4.0,
+    })
+    return genes if installed_panel_index(legacy_frame) == 3 else None
 
 
 def _record_needs_bom(rec: dict[str, Any], spec: PrinterSpec) -> bool:
@@ -1262,7 +1253,10 @@ def _candidates_from_records(
     candidates: dict[tuple[int, ...], _EvaluatedCandidate] = {}
     bounds = _gene_upper_bounds(base_spec)
     for rec in records:
-        key = _normalize_gene_vector(rec["genes"], bounds)
+        genes = _worker_genes(rec, base_spec)
+        if genes is None:
+            continue
+        key = _normalize_gene_vector(genes, bounds)
         if key in candidates:
             continue
         spec, changes = _decode_candidate(base_spec, key)
@@ -1289,7 +1283,10 @@ def evolve_pareto_offspring(
     tiers = []
     seen = set()
     for rec in evaluated_records:
-        key = _normalize_gene_vector(rec["genes"], bounds)
+        genes = _worker_genes(rec, base_spec)
+        if genes is None:
+            continue
+        key = _normalize_gene_vector(genes, bounds)
         if key in seen:
             continue
         seen.add(key)
@@ -1336,7 +1333,7 @@ def evolve_pareto_offspring(
             if rng.random() < 0.5:
                 child[g] = p2[g]
             if rng.random() < 0.22:
-                child[g] = int(rng.integers(_XL[g], _XU[g] + 1))
+                child[g] = int(rng.integers(_XL[g], bounds[g] + 1))
         offspring.append(list(_normalize_gene_vector(child, bounds)))
     return offspring
 

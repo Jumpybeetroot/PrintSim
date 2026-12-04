@@ -110,7 +110,7 @@ _UNCERTAINTY_GROUP_SPECS: dict[str, tuple[str, list[tuple[str, float, float]], s
             ("k_r_inplane_nm_rad", 100.0, 1e9),
             ("k_r_torsion_nm_rad", 100.0, 1e9),
         ],
-        "Add bolted structural panels or CNC corner gussets to reduce corner-joint sensitivity.",
+        "Add bolted aluminum panels or CNC corner gussets to reduce corner-joint sensitivity.",
     ),
     "frame_feet": (
         "Benchtop Feet / Isolators",

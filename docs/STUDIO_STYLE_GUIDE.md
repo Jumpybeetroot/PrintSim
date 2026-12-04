@@ -110,6 +110,7 @@ workspace             left sidebar 330px | 3D viewport | right sidebar 360px
   - **Engineer:** Full engineering suite (`Printer`, `Parts & Topo`, `YAML`, `G-code`; `Overview`, `Shaper`, `Belts`, `SIL`, `Deep`, `BOM`; physics model overrides; Pareto / Sign-Off / DXF).
 - **Discoverability & Experimentation Safety:**
   - The printer chooser shows build volume and motion system for each preset. Selecting a row reveals hardware details. **Use this printer** applies that choice and establishes the stock baseline.
+  - Recommend solid aluminum sheet for bolted enclosure panels. Name the material in the upgrade chooser and apply it to every installed panel face. The manual frame editor supports mixed materials.
   - Belt tension, carriage mass, and drive current share slider and numeric-entry controls across workspaces. Show the exact preset value in both and commit a completed edit once.
   - **Settings Search (`⌘K` / `Ctrl+K`, `SettingsSearchModal.tsx` + `settingsSearch.ts`):** Accessible from the top bar (`Find ⌘K`) and Design sidebar (`Find setting…`); searches settings across all modes, shows a mode badge for hidden settings, switches mode if needed, expands parent `<details>`, scrolls, and highlights the target control.
   - **Global Undo (`⌘Z` / `Ctrl+Z`) & Top-Bar `↶ Undo`:** Available whenever edit history exists, regardless of active tab or mode.

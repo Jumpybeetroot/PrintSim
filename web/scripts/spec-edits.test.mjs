@@ -287,6 +287,37 @@ test("gantry choices produce the named hardware, drive mode and belt width witho
   assert.deepEqual(choices(spec).map((fix) => fix.id), ["fix-gantry-vzbot_330_awd-gt2_6mm", "fix-belt-tension"]);
 });
 
+test("bolted panel recommendations specify solid aluminum on every installed face", () => {
+  const { spec, sim } = makeTridentFixture();
+  spec.frame.side_panel_material = "polycarbonate";
+  spec.frame.panel_overrides = {
+    rear: { material: "acm_dibond", thickness_mm: 5 },
+    right: { material: "carbon_fiber_plate" },
+    top: { material: "acrylic_pmma", thickness_mm: 2 },
+  };
+  const panelUpgrade = (build) => guidedDiagnostics.buildGuidedProblems(sim, build, null, "stiffness")
+    .find((problem) => problem.id === "frame_flex").fixes.find((fix) => fix.id === "fix-bolted-panels");
+  const original = structuredClone(spec);
+  const option = panelUpgrade(spec);
+  assert.match(option.label, /bolted 5052 aluminum/i);
+  assert.equal(option.changeLabel, option.label);
+  const upgraded = guidedDiagnostics.applyGuidedFix(spec, option);
+  assert.equal(upgraded.frame.enclosed_panels, true);
+  assert.equal(upgraded.frame.panel_mounting, "bolted_structural");
+  assert.equal(upgraded.frame.panel_material, "aluminum_5052_sheet");
+  assert.equal(upgraded.frame.side_panel_material, null);
+  assert.deepEqual(upgraded.frame.panel_overrides, { rear: { thickness_mm: 5 }, top: { thickness_mm: 2 } });
+  assert.equal(panelUpgrade(upgraded), undefined);
+  assert.deepEqual(spec, original);
+
+  spec.frame.enclosed_panels = false;
+  spec.frame.panel_mounting = "bolted_structural";
+  spec.frame.top_panel = false;
+  const openTop = guidedDiagnostics.applyGuidedFix(spec, panelUpgrade(spec));
+  assert.equal(openTop.frame.top_panel, false);
+  assert.deepEqual(openTop.frame.panel_overrides.top, spec.frame.panel_overrides.top);
+});
+
 test("Cartesian belt options affect only the limiting belt-driven axis", () => {
   const { spec, sim } = makeTridentFixture();
   spec.architecture = "box_cartesian";

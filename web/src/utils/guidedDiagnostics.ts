@@ -558,17 +558,26 @@ export function buildGuidedProblems(
     const effShare = Math.max(frameShare, Math.round(structCause?.share_pct ?? 0));
     const fixes: GuidedFixAction[] = [];
 
-    if (isBoxFrame && spec.frame.panel_mounting !== "bolted_structural") {
+    const hasBoltedPanels = spec.frame.enclosed_panels && spec.frame.panel_mounting === "bolted_structural";
+    if (isBoxFrame && !hasBoltedPanels) {
       fixes.push({
         id: "fix-bolted-panels",
-        label: "Bolt Structural Panels",
-        impactHint: "Turns enclosure panels into shear walls to stop frame sway",
-        changeLabel: "Quick Fix: Panels → Bolted Structural (3mm ACM)",
-        lowCost: true,
+        label: "Install bolted 5052 aluminum panels",
+        impactHint: "Use solid aluminum sheet on the sides, rear and any fitted top to brace the frame against racking.",
+        changeLabel: "Install bolted 5052 aluminum panels",
         apply: (d) => {
           d.frame.panel_mounting = "bolted_structural";
           d.frame.enclosed_panels = true;
-          d.frame.panel_material = "acm_dibond";
+          d.frame.panel_material = "aluminum_5052_sheet";
+          if (d.frame.side_panel_material) d.frame.side_panel_material = null;
+          if (d.frame.panel_overrides) {
+            for (const face of ["rear", "left", "right", "top"] as const) {
+              const override = d.frame.panel_overrides[face];
+              if (!override?.material || (face === "top" && d.frame.top_panel === false)) continue;
+              if (override.thickness_mm != null) delete override.material;
+              else delete d.frame.panel_overrides[face];
+            }
+          }
           d.frame.panel_thickness_mm = Math.max(d.frame.panel_thickness_mm || 3, 3);
           if (d.frame.top_panel == null) d.frame.top_panel = true;
         },
@@ -647,8 +656,8 @@ export function buildGuidedProblems(
           ? `${effShare}% of limit · ${Math.round(staticFlexUm)} µm flex`
           : `${Math.round(staticFlexUm)} µm static flex`,
       why:
-        spec.frame.panel_mounting !== "bolted_structural" && isBoxFrame
-          ? `Your unbraced frame flexes ${Math.round(staticFlexUm)} µm under load; bolted panels or corner bracing dramatically raise frame resonance.`
+        isBoxFrame && !hasBoltedPanels
+          ? `The frame flexes ${Math.round(staticFlexUm)} µm under load. Bolted aluminum panels or corner bracing can reduce that flex.`
           : `Structural flex accounts for ${effShare}% of your ${limAxis}-axis limit (${limFreqHz} Hz), softening corners at high acceleration.`,
       step: 1,
       stepLabel: "Adjust Frame →",

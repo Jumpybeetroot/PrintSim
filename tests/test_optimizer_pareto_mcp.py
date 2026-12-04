@@ -13,6 +13,7 @@ from printsim.engine import optimizer as optimizer_mod
 from printsim.engine import pareto as pareto_mod
 from printsim.mcp_server import handle_jsonrpc_message
 from printsim.schema import BED_MOUNT_CATALOG, FRAME_FEET_CATALOG, PrinterSpec
+from printsim.schema.printer import PanelFaceOverride
 
 EXAMPLES_DIR = Path(__file__).resolve().parents[1] / "examples"
 
@@ -101,6 +102,78 @@ def test_optimizer_explores_new_levers_and_improves_weak_printer() -> None:
     assert "bed.mount_type=" in explored_all
     assert "gantry.bracket_material=" in explored_all
     assert "frame.panels=" in explored_all
+
+
+def test_optimizers_offer_only_aluminum_bolted_upgrades_and_preserve_custom_baselines() -> None:
+    base = _make_weak_corexy_spec()
+    frame = base.frame
+    frame.enclosed_panels = True
+    frame.panel_mounting = "bolted_structural"
+    frame.panel_material = "carbon_fiber_plate"
+    frame.side_panel_material = "polycarbonate"
+    frame.top_panel = False
+    frame.bolt_panels_to_gantry = False
+    frame.panel_overrides = {
+        "right": PanelFaceOverride(material="acm_dibond", thickness_mm=2),
+        "top": PanelFaceOverride(material="acrylic_pmma", thickness_mm=6),
+    }
+    original = base.model_copy(deep=True)
+    base_genes = list(pareto_mod._encode_baseline_vector(base))
+    assert pareto_mod._decode_candidate(base, tuple(base_genes))[0] == original
+
+    rng = random.Random(123)
+    mutations = [optimizer_mod._mutate_spec(base, rng) for _ in range(100)]
+    for spec, changes in mutations:
+        if not any(c.startswith("frame.panels=") for c in changes):
+            assert spec.frame.bolt_panels_to_gantry is False
+    bolted = [spec for spec, changes in mutations if any(c.startswith("frame.panels=bolted") for c in changes)]
+    assert bolted
+    for idx, option in enumerate(pareto_mod.PANEL_CONFIGS):
+        if option.mounting == "bolted_structural":
+            genes = base_genes.copy()
+            genes[2] = idx
+            spec, changes = pareto_mod._decode_candidate(base, tuple(genes))
+            assert f"Panels: {option.label}" in changes[0]
+            bolted.append(spec)
+    for cand in bolted:
+        for face in ("left", "right", "rear"):
+            assert cand.frame.effective_panel_spec(face) == ("aluminum_5052_sheet", cand.frame.panel_thickness_mm)
+        assert cand.frame.top_panel is False
+        assert cand.frame.panel_overrides["top"] == frame.panel_overrides["top"]
+    assert base == original
+
+
+def test_pareto_ignores_obsolete_panel_scores_and_migrates_existing_carbon_panels() -> None:
+    base = _make_weak_corexy_spec()
+    base.frame.enclosed_panels = True
+    base.frame.panel_mounting = "bolted_structural"
+    base.frame.panel_material = "carbon_fiber_plate"
+    base_genes = list(pareto_mod._encode_baseline_vector(base))
+    current, = pareto_mod.evaluate_pareto_batch(base, [base_genes])
+    legacy = dict(current)
+    del legacy["panel_gene_version"]
+    old_carbon_genes = base_genes.copy()
+    old_carbon_genes[2] = 4
+    old_acm_genes = base_genes.copy()
+    old_acm_genes[2] = 2
+    records = [dict(legacy, genes=old_carbon_genes), dict(legacy, genes=old_acm_genes)]
+    records[1].update(total_cost_usd=1.0, changes=["Panels: 4mm bolted ACM"])
+    result = pareto_mod.finalize_pareto_from_evaluations(base, records, baseline_evaluation=legacy)
+    assert result.evaluations == 2  # exact baseline plus its migrated evaluation
+    assert all(point.spec == base for point in result.pareto_front)
+    assert len(pareto_mod.evolve_pareto_offspring(base, records, population_size=4)) == 4
+
+    # Previously the default material selected the baseline gene even when every fitted face
+    # overrode it. An explicit aluminum purchase might therefore have also installed gantry bolts.
+    base.frame.top_panel = False
+    base.frame.bolt_panels_to_gantry = False
+    base.frame.panel_overrides = {
+        face: PanelFaceOverride(material="aluminum_5052_sheet", thickness_mm=4)
+        for face in ("left", "right", "rear")
+    }
+    explicit_aluminum = old_carbon_genes.copy()
+    explicit_aluminum[2] = 3
+    assert pareto_mod._worker_genes({"genes": explicit_aluminum}, base) is None
 
 
 def test_pareto_12_gene_encode_decode_and_nondominated_front() -> None:

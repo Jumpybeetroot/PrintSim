@@ -450,7 +450,7 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
               <span>2. Frame &amp; Enclosure</span>
             </div>
             <p className="gw-hint">
-              Stiffer frame profiles, bracing, and bolted structural panels reduce low-frequency
+              Stiffer frame profiles, bracing, and bolted aluminum panels reduce low-frequency
               frame sway and let input shaper run faster.
             </p>
 

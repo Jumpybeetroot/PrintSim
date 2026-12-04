@@ -263,7 +263,7 @@ def _stiffen_hint(group_id: str, role: str, spec: PrinterSpec | None = None) -> 
         if group_id == "panel_spacer":
             return (
                 "Main limit: frame-to-panel spacer/gasket shear compliance — replace soft gaskets or "
-                "standoffs with a continuous Alu/G10 strip or flush M5 bolting to restore panel diaphragm shear."
+                "standoffs with a continuous Alu/G10 strip, or bolt solid aluminum panels flush to the frame."
             )
         if role == "panel" or group_id in ("side_panels", "rear_panel", "top_panel", "enclosure_panels"):
             return "Main limit: outer frame shear-panel in-plane stiffness and panel-to-frame coupling."
@@ -340,16 +340,16 @@ def _stiffen_hint(group_id: str, role: str, spec: PrinterSpec | None = None) -> 
         if sm == "soft_gasket":
             return (
                 f"Main limit: compressed {smat_name} gasket shear compliance decouples the bolted panels "
-                "from the frame — switch to a continuous Alu/G10 strip or flush M5 bolting to recover diaphragm stiffness."
+                "from the frame — use a continuous Alu/G10 strip, or bolt solid aluminum panels flush to the frame."
             )
         if sm == "bolt_standoffs":
             return (
                 f"Main limit: discrete {smat_name} bolt standoffs flex in shear/bending across the gap — "
-                "switch to a continuous Alu/G10 strip, reduce standoff thickness, or bolt panels flush."
+                "switch to a continuous Alu/G10 strip, reduce standoff thickness, or bolt solid aluminum panels flush."
             )
         return (
             f"Main limit: continuous {smat_name} strip interface shear compliance — "
-            "stiffen strip material (Alu/steel) or bolt panels flush to the frame."
+            "stiffen strip material (Alu/steel) or bolt solid aluminum panels flush to the frame."
         )
 
     if group_id in ("side_panels", "rear_panel", "top_panel", "enclosure_panels") or role == "panel":
