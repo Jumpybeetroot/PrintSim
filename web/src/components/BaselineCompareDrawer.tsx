@@ -1,4 +1,6 @@
 import { achievableAccelMmS2, buildCostUsd, inertialFlexUm, shaperResonanceHz } from "../utils/simMetrics";
+import { FeaturedUpgrade } from "./GuidedDiagnosticsCard";
+import type { FixPreviewRunner } from "../utils/fixPreview";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ARCH_LABELS,
@@ -10,7 +12,6 @@ import {
   shaperDisplayName,
 } from "../constants/printerLabels";
 import {
-  applyGuidedFix,
   buildGuidedGoalHeadline,
   WIZARD_GOAL_LABELS,
   WizardGoal,
@@ -51,6 +52,8 @@ export interface BaselineCompareDrawerProps {
   abUncertainty?: PairedAbUncertaintyReport | null;
   breakevenQuote?: BomBreakEvenQuote | null;
   onPinCurrent?: () => void;
+  onPreviewSpec?: FixPreviewRunner;
+  upgradeInputsCurrent?: boolean;
   onApplySpec?: (next: PrinterSpecData, changeLabel?: string) => void;
 }
 
@@ -557,6 +560,8 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
   breakevenQuote,
   onPinCurrent,
   onApplySpec,
+  onPreviewSpec,
+  upgradeInputsCurrent = true,
 }) => {
   const [psdAxis, setPsdAxis] = useState<"x" | "y">("x");
   const [activePsdIdx, setActivePsdIdx] = useState<number>(0);
@@ -1306,10 +1311,11 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
               <button
                 type="button"
                 className="btn"
+                disabled={!upgradeInputsCurrent}
                 onClick={onPinCurrent}
-                title="Pin the current design as the new comparison baseline"
+                title="Replace the comparison baseline with the current build"
               >
-                Pin Current
+                Use current build as baseline
               </button>
             )}
             <button
@@ -1349,30 +1355,14 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
               <div className="compare-next-edit">
                 <div className="compare-next-edit-label">Suggested Next Edit</div>
                 <p className="compare-next-edit-text">
-                  {nextEditHeadline ? (
-                    <>
-                      <strong>{nextEditHeadline.limiterHeadline}.</strong>
-                      {nextEditHeadline.topFix
-                        ? ` Try "${nextEditHeadline.topFix.label}" to test a real delta.`
-                        : " Edit any frame, motion, or hotend setting in the left panel to compare."}
-                    </>
-                  ) : (
-                    "Edit any frame, motion, or hotend setting in the left panel to see live deltas."
-                  )}
+                  {nextEditHeadline?.limiterHeadline ?? "Adjust a frame, motion, or hotend setting to compare builds."}
                 </p>
+                {onApplySpec && currentSpec && nextEditHeadline?.topFix && (
+                  <FeaturedUpgrade inputsCurrent={upgradeInputsCurrent} fix={nextEditHeadline.topFix} sim={currentSim} spec={currentSpec}
+                    bom={currentBom} goal={guidedGoal} catalog={catalog} onApplySpec={onApplySpec}
+                    onPreviewSpec={onPreviewSpec} />
+                )}
                 <div className="compare-next-edit-actions">
-                  {onApplySpec && currentSpec && nextEditHeadline?.topFix && (
-                    <button
-                      type="button"
-                      className="btn primary"
-                      onClick={() => {
-                        const fix = nextEditHeadline.topFix!;
-                        onApplySpec(applyGuidedFix(currentSpec, fix), fix.changeLabel);
-                      }}
-                    >
-                      Test: {nextEditHeadline.topFix.label}
-                    </button>
-                  )}
                   <button type="button" className="btn" onClick={onClose}>
                     Back to Editor
                   </button>

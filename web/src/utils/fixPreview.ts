@@ -3,6 +3,7 @@ import type { WizardGoal } from "./guidedDiagnostics";
 import {
   achievableAccelMmS2,
   buildCostUsd,
+  formatUsd,
   inertialFlexUm,
   shaperResonanceHz,
 } from "./simMetrics";
@@ -88,6 +89,39 @@ const GOAL_ORDER: Record<WizardGoal, Array<FixDeltaChip["key"]>> = {
   stiffness: ["flex", "freq", "accel", "flow"],
   budget: ["accel", "freq", "flex", "flow"],
 };
+
+/** The primary reading in a Guided upgrade preview uses the same measure as Compare. */
+export function guidedGoalReading(
+  sim: SimulationResponse, bom: PrinterBOMResponse | null, goal: WizardGoal
+): { label: string; text: string } {
+  if (goal === "budget") {
+    const cost = buildCostUsd(sim, bom);
+    const hz = Math.max(1, shaperResonanceHz(sim));
+    return { label: "Cost per Hz", text: cost == null ? "Unknown" : `${formatUsd(cost / hz, 2)}/Hz` };
+  }
+  const primary = GOAL_ORDER[goal][0];
+  const value = METRICS[primary].value(sim, bom);
+  const labels = { accel: "Achievable acceleration", quality: "Limiting resonance", flow: "Maximum flow", stiffness: "Inertial nozzle flex" };
+  const units = { accel: "mm/s²", quality: "Hz", flow: "mm³/s", stiffness: "µm" };
+  const digits = goal === "accel" ? 0 : 1;
+  return {
+    label: labels[goal],
+    text: value == null || !Number.isFinite(value) ? "Unknown" :
+      `${value.toLocaleString(undefined, { maximumFractionDigits: digits, minimumFractionDigits: digits })} ${units[goal]}`,
+  };
+}
+
+export function previewCostChange(
+  sim: SimulationResponse, bom: PrinterBOMResponse | null, preview: FixPreviewResult
+): string {
+  const before = buildCostUsd(sim, bom);
+  const after = buildCostUsd(preview.sim, preview.bom);
+  if (before == null || after == null) return "Cost change unknown";
+  const cents = Math.round(after * 100) - Math.round(before * 100);
+  if (cents === 0) return "No cost change";
+  const digits = Math.abs(cents) < 100 ? 2 : 0;
+  return `${cents > 0 ? "+" : "−"}${formatUsd(Math.abs(cents) / 100, digits)} build cost`;
+}
 
 export interface FixPreviewSummary {
   chips: FixDeltaChip[];

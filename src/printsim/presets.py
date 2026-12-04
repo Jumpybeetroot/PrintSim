@@ -813,6 +813,7 @@ def build_catalog_presets_payload() -> list[dict[str, Any]]:
             "name": spec.name,
             "short_name": meta.get("short_name", spec.name),
             "architecture": arch,
+            "build_volume_mm": list(spec.kinematics.build_volume_mm),
             "base_kit": meta.get("base_kit", "generic"),
             "category": status,
             "category_label": meta.get(

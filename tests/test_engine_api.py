@@ -185,6 +185,7 @@ def test_studio_catalog_presets_are_grouped_by_model_status() -> None:
     assert by_id["ldo_voron_trident_revd_300"]["category"] == "complete"
     assert by_id["ldo_voron_trident_revd_300"]["base_kit"] == "ldo"
     assert by_id["ldo_voron_trident_revd_300"]["hardware_kit"] == "ldo_voron_kit"
+    assert by_id["ldo_voron_trident_revd_300"]["build_volume_mm"] == [300, 300, 250]
     assert by_id["voron_trident_300"]["category"] == "complete"
     assert by_id["voron_monolith_awd"]["category"] == "complete"
     assert by_id["vzbot_330_awd"]["category"] == "complete"

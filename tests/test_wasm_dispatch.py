@@ -46,6 +46,7 @@ def test_wasm_dispatch_catalog_presets_and_hardware() -> None:
     preset = json.loads(preset_env["body_text"])
     assert preset["id"] == "voron_trident_300"
     assert "spec" in preset and "yaml_text" in preset
+    assert preset_by_id[preset["id"]]["build_volume_mm"] == preset["spec"]["kinematics"]["build_volume_mm"]
 
     hw_env = dispatch_api_request("GET", "/api/assets/hardware")
     assert hw_env["status"] == 200

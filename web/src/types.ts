@@ -30,7 +30,8 @@ export interface PresetItem {
   id: string;
   name: string;
   short_name?: string;
-  architecture: string;
+  architecture: PrinterSpecData["architecture"];
+  build_volume_mm?: [number, number, number];
   base_kit?: "siboor" | "ldo" | "diy" | "generic" | string;
   category?: ModelStatus | string;
   category_label?: string;

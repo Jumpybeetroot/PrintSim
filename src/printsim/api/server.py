@@ -151,6 +151,9 @@ class SimulateRequest(BaseModel):
     filament_id: str = "pla"
     toolhead_rel_pos: tuple[float, float, float] = (0.5, 0.5, 0.5)
     include_toolpath_segments: bool = True
+    record_studio_session: bool = Field(
+        True, description="Publish this run to the live Studio session. Disable for what-if previews."
+    )
     panel_mesh_n: int = Field(3, ge=2, le=10)
     bed_mesh_n: int = Field(8, ge=4, le=16)
     accel_override_mm_s2: float | None = Field(None, ge=500.0, le=100000.0)
@@ -874,10 +877,11 @@ def create_app() -> FastAPI:
             payload = report.to_dict(include_toolpath_segments=req.include_toolpath_segments)
             payload["spec"] = spec.model_dump(mode="json")
             payload["yaml_text"] = spec.to_yaml()
-            try:
-                record_simulation(spec, payload, req.toolhead_rel_pos, req.filament_id)
-            except Exception:
-                pass
+            if req.record_studio_session:
+                try:
+                    record_simulation(spec, payload, req.toolhead_rel_pos, req.filament_id)
+                except Exception:
+                    pass
             return payload
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc

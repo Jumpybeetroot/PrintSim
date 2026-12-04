@@ -177,12 +177,3 @@ export function getBeltDefaults(
   // at3_* and htd3m_*
   return { pitch_mm: 3.0, core: "steel" };
 }
-
-export function getBeltTensionSliderMax(
-  beltType: PrinterSpecData["gantry"]["belt"]["type"]
-): number {
-  if (beltType === "gt2_6mm" || beltType === "gt2_9mm") {
-    return 120;
-  }
-  return 250;
-}

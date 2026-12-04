@@ -13,6 +13,7 @@ let fixPreview;
 let ParetoModal;
 let guidedDiagnostics;
 let GuidedGoalHero;
+let GantryNumberControl;
 let BaselineCompareDrawer;
 let KlipperShaperPsdCard;
 let WorkspaceHeatmapBlock;
@@ -37,6 +38,7 @@ before(async () => {
   ({ ParetoModal } = await vite.ssrLoadModule("/src/components/ParetoModal.tsx"));
   guidedDiagnostics = await vite.ssrLoadModule("/src/utils/guidedDiagnostics.ts");
   ({ GuidedGoalHero } = await vite.ssrLoadModule("/src/components/GuidedDiagnosticsCard.tsx"));
+  ({ GantryNumberControl } = await vite.ssrLoadModule("/src/components/GantryNumberControl.tsx"));
   ({ BaselineCompareDrawer } = await vite.ssrLoadModule("/src/components/BaselineCompareDrawer.tsx"));
   ({ KlipperShaperPsdCard } = await vite.ssrLoadModule("/src/components/KlipperShaperCard.tsx"));
   ({ WorkspaceHeatmapBlock } = await vite.ssrLoadModule("/src/components/WorkspaceHeatmapBlock.tsx"));
@@ -244,7 +246,7 @@ test("Guided goal headline & top recommendation reorder dynamically across accel
   const motorH = guidedDiagnostics.buildGuidedGoalHeadline(motorSim, spec, null, "accel");
   assert.match(motorH.limiterHeadline, /motor torque limits acceleration to 3,200 mm\/s²/i);
 
-  // GuidedGoalHero SSR renders headline, reversible cue, and evidence hook above the fold
+  // A collapsed preview exposes the recommendation without applying it.
   const heroHtml = renderToStaticMarkup(createElement(GuidedGoalHero, {
     sim, catalog: null, goal: "accel",
     onApplySpec: () => {},
@@ -252,8 +254,50 @@ test("Guided goal headline & top recommendation reorder dynamically across accel
   }));
   assert.match(heroHtml, /Y shaper limits acceleration to 5,600 mm\/s²/);
   assert.match(heroHtml, /Upgrade Gantry \+ 9mm 2GT Belts/);
-  assert.match(heroHtml, /Reversible/);
-  assert.match(heroHtml, /Compare Evidence/);
+  assert.match(heroHtml, /Preview upgrade/);
+  assert.doesNotMatch(heroHtml, />Apply to build</);
+  assert.match(heroHtml, /Compare with baseline/);
+});
+
+test("paired engineering inputs preserve the same fractional preset value and bounds", () => {
+  for (const [field, value] of [["beltTension", 9.04], ["driveCurrent", 0.625], ["carriageMass", 148.8]]) {
+    const html = renderToStaticMarkup(createElement(GantryNumberControl, {
+      id: field, field, value, numberLabel: field, onCommit: () => {},
+    }));
+    const inputs = html.match(/<input\b[^>]*>/g);
+    assert.equal(inputs.length, 2);
+    const [slider, exact] = inputs;
+    assert.match(slider, /type="range"/);
+    assert.match(exact, /type="number"/);
+    for (const name of ["min", "max", "value"]) {
+      const attribute = new RegExp(` ${name}="([^"]+)"`);
+      assert.equal(slider.match(attribute)[1], exact.match(attribute)[1]);
+    }
+    assert.ok(Number(slider.match(/ min="([^"]+)"/)[1]) <= value);
+    assert.ok(Number(slider.match(/ max="([^"]+)"/)[1]) >= value);
+    assert.ok(slider.includes(`value="${value}"`));
+    assert.match(slider, /step="any"/);
+  }
+});
+
+test("Guided predictions show the selected goal and quote a cost change only for fully priced builds", () => {
+  const { sim } = makeTridentFixture();
+  const upgraded = structuredClone(sim);
+  upgraded.motion_limits.achievable_max_accel_mm_s2 = 9500;
+  upgraded.modal_fea.limiting_modal_summary.effective_freq_hz = 52;
+  const quoted = { total_cost_usd: 1039 };
+  const partial = { total_cost_usd: null, known_subtotal_usd: 970, unpriced_items: ["gantry"] };
+  assert.equal(fixPreview.guidedGoalReading(sim, null, "accel").text, "5,600 mm/s²");
+  assert.equal(fixPreview.guidedGoalReading(upgraded, quoted, "accel").text, "9,500 mm/s²");
+  assert.equal(fixPreview.guidedGoalReading(sim, null, "quality").text, "41.6 Hz");
+  assert.equal(fixPreview.guidedGoalReading(sim, null, "stiffness").text, "10.8 µm");
+  assert.equal(fixPreview.guidedGoalReading(sim, null, "flow").text, "20.7 mm³/s");
+  assert.equal(fixPreview.guidedGoalReading(sim, null, "budget").text, "$23.37/Hz");
+  assert.equal(fixPreview.guidedGoalReading(upgraded, quoted, "budget").text, "$19.98/Hz");
+  assert.equal(fixPreview.guidedGoalReading(upgraded, partial, "budget").text, "Unknown");
+  assert.equal(fixPreview.previewCostChange(sim, null, { sim: upgraded, bom: quoted }), "+$67 build cost");
+  assert.equal(fixPreview.previewCostChange(sim, partial, { sim: upgraded, bom: quoted }), "Cost change unknown");
+  assert.equal(fixPreview.previewCostChange(sim, null, { sim: upgraded, bom: partial }), "Cost change unknown");
 });
 
 test("BaselineCompareDrawer collapses zero-delta rows when identical and leads with goal & limiter shift when changed", () => {

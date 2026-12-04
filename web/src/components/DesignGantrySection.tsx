@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
+import { GantryNumberControl } from "./GantryNumberControl";
 import {
   AWD_SYNC_LABELS,
   BELT_LABELS,
   SHAPER_FIRMWARE_LABELS,
   SHAPER_LABELS,
   getBeltDefaults,
-  getBeltTensionSliderMax,
 } from "../constants/printerLabels";
 import {
   AwdSyncMode,
@@ -780,20 +780,7 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
   profileLabel,
   materialLabel,
 }) => {
-  // Smooth local drafts for gantry sliders (avoid API spam while dragging)
-  const [tensionDraft, setTensionDraft] = useState<number>(spec.gantry.belt.pretension_n ?? 28);
   const beltDyn = sim?.modal_fea?.belt_dynamics ?? null;
-  const tensionTimerRef = useRef<number | null>(null);
-
-  const [carriageMassDraft, setCarriageMassDraft] = useState<number>(
-    Math.round(spec.gantry.carriage_mass_g ?? 140)
-  );
-  const carriageMassTimerRef = useRef<number | null>(null);
-
-  const [runCurrentDraft, setRunCurrentDraft] = useState<number>(
-    spec.kinematics.xy_stepper.run_current_a ?? 1.2
-  );
-  const currentTimerRef = useRef<number | null>(null);
 
   type MotorRecCandidate = {
     preset_id: string;
@@ -901,30 +888,6 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
   const notchQTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (spec.gantry.belt.pretension_n != null) {
-      setTensionDraft(spec.gantry.belt.pretension_n);
-    }
-  }, [spec.gantry.belt.pretension_n]);
-
-  useEffect(() => {
-    if (spec.gantry.carriage_mass_g != null) {
-      setCarriageMassDraft(Math.round(spec.gantry.carriage_mass_g));
-    }
-  }, [spec.gantry.carriage_mass_g]);
-
-  useEffect(() => {
-    const nextA =
-      spec.kinematics.xy_stepper.run_current_a ??
-      Math.min(spec.kinematics.xy_stepper.rated_current_a || 1.2, 1.2);
-    setRunCurrentDraft(Number(nextA.toFixed(1)));
-  }, [
-    spec.kinematics.xy_stepper.run_current_a,
-    spec.kinematics.xy_stepper.rated_current_a,
-    spec.kinematics.xy_stepper.preset_id,
-    spec.kinematics.xy_stepper.name,
-  ]);
-
-  useEffect(() => {
     const nf = spec.kinematics.notch_filter_hz;
     setNotchDraft(nf != null && nf > 0 ? String(Math.round(nf)) : "");
   }, [spec.kinematics.notch_filter_hz]);
@@ -943,104 +906,11 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
 
   useEffect(() => {
     return () => {
-      if (tensionTimerRef.current != null) window.clearTimeout(tensionTimerRef.current);
-      if (carriageMassTimerRef.current != null) window.clearTimeout(carriageMassTimerRef.current);
-      if (currentTimerRef.current != null) window.clearTimeout(currentTimerRef.current);
       if (awdEqBwTimerRef.current != null) window.clearTimeout(awdEqBwTimerRef.current);
       if (notchDepthTimerRef.current != null) window.clearTimeout(notchDepthTimerRef.current);
       if (notchQTimerRef.current != null) window.clearTimeout(notchQTimerRef.current);
     };
   }, []);
-
-  const beltTensionMax = spec
-    ? Math.max(
-        getBeltTensionSliderMax(spec.gantry.belt.type),
-        Math.min(250, Math.round(spec.gantry.belt.pretension_n))
-      )
-    : 120;
-
-  const commitBeltTension = (rawVal: number) => {
-    const val = Math.max(5, Math.min(beltTensionMax, Math.round(rawVal)));
-    if (tensionTimerRef.current != null) {
-      window.clearTimeout(tensionTimerRef.current);
-      tensionTimerRef.current = null;
-    }
-    if (val === spec.gantry.belt.pretension_n) return;
-    update(
-      (d) => {
-        d.gantry.belt.pretension_n = val;
-      },
-      `Belt Tension: ${spec.gantry.belt.pretension_n} N → ${val} N`
-    );
-  };
-
-  const handleTensionSliderChange = (nextVal: number) => {
-    setTensionDraft(nextVal);
-    if (tensionTimerRef.current != null) window.clearTimeout(tensionTimerRef.current);
-    tensionTimerRef.current = window.setTimeout(() => {
-      commitBeltTension(nextVal);
-    }, 220);
-  };
-
-  const commitCarriageMass = (rawVal: number) => {
-    const val = Math.max(20, Math.min(600, Math.round(rawVal)));
-    if (carriageMassTimerRef.current != null) {
-      window.clearTimeout(carriageMassTimerRef.current);
-      carriageMassTimerRef.current = null;
-    }
-    if (Math.round(spec.gantry.carriage_mass_g) === val) return;
-    update(
-      (d) => {
-        d.gantry.carriage_mass_g = val;
-      },
-      `XY-Joints & Y-Carriages Mass: ${Math.round(spec.gantry.carriage_mass_g)}g → ${val}g`
-    );
-  };
-
-  const handleCarriageMassSliderChange = (nextVal: number) => {
-    const val = Math.max(20, Math.min(600, Math.round(nextVal)));
-    setCarriageMassDraft(val);
-    if (carriageMassTimerRef.current != null) window.clearTimeout(carriageMassTimerRef.current);
-    carriageMassTimerRef.current = window.setTimeout(() => {
-      commitCarriageMass(val);
-    }, 220);
-  };
-
-  const specRunCurrentA = Number(
-    (
-      spec.kinematics.xy_stepper.run_current_a ??
-      Math.min(spec.kinematics.xy_stepper.rated_current_a || 1.2, 1.2)
-    ).toFixed(1)
-  );
-
-  const runCurrentMaxA = Math.max(
-    3.2,
-    Math.min(8.0, Math.ceil((spec.kinematics.xy_stepper.rated_current_a || 2.5) * 1.25 * 10) / 10)
-  );
-
-  const commitRunCurrent = (rawVal: number) => {
-    const val = Math.max(0.4, Math.min(runCurrentMaxA, Math.round(rawVal * 10) / 10));
-    if (currentTimerRef.current != null) {
-      window.clearTimeout(currentTimerRef.current);
-      currentTimerRef.current = null;
-    }
-    if (Math.abs(val - specRunCurrentA) < 0.01) return;
-    update(
-      (d) => {
-        d.kinematics.xy_stepper.run_current_a = val;
-      },
-      `Motor Current: ${specRunCurrentA.toFixed(1)}A → ${val.toFixed(1)}A`
-    );
-  };
-
-  const handleRunCurrentSliderChange = (nextVal: number) => {
-    const rounded = Math.round(nextVal * 10) / 10;
-    setRunCurrentDraft(rounded);
-    if (currentTimerRef.current != null) window.clearTimeout(currentTimerRef.current);
-    currentTimerRef.current = window.setTimeout(() => {
-      commitRunCurrent(rounded);
-    }, 220);
-  };
 
   const currentRailPreload: RailPreloadType = spec.gantry.rail_preload ?? "Z0";
   const currentRailQuality: RailQualityType = spec.gantry.rail_quality ?? "hiwin_genuine";
@@ -1337,8 +1207,8 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
         : selectedBracket.cnc_machined
           ? "CNC Al"
           : selectedBracket.short_name.replace(/^Printed\s+/i, "");
-  const baseCarriageMassG = Math.round(carriageMassDraft);
-  const dressedMovingXYJointsG = baseCarriageMassG + bracketDeltaG;
+  const baseCarriageMassG = spec.gantry.carriage_mass_g;
+  const dressedMovingXYJointsG = Number((baseCarriageMassG + bracketDeltaG).toFixed(2));
   const simMassSummary = sim?.geometry?.mass_summary ?? null;
 
   const xRailMounts: RailMountOption<XRailMountType>[] =
@@ -1386,20 +1256,21 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
     xyStepper.rated_current_a > 0
       ? xyStepper.rated_current_a
       : 2.0;
-  const currentPctOfRated = Math.round((runCurrentDraft / ratedCurrentA) * 100);
+  const runCurrentA = xyStepper.run_current_a ?? Math.min(ratedCurrentA, 1.2);
+  const currentPctOfRated = Math.round((runCurrentA / ratedCurrentA) * 100);
   const phaseResistanceOhm = xyStepper.phase_resistance_ohm ?? 1.2;
-  const estMotorHeatW = 2.0 * runCurrentDraft * runCurrentDraft * phaseResistanceOhm;
+  const estMotorHeatW = 2.0 * runCurrentA * runCurrentA * phaseResistanceOhm;
   const simXyStepper = sim?.spec?.kinematics?.xy_stepper;
   const simMatchesMotor = Boolean(
     simXyStepper &&
       simXyStepper.preset_id === xyStepper.preset_id &&
       Math.abs((simXyStepper.rated_current_a ?? 0) - ratedCurrentA) < 1e-3 &&
       Math.abs(
-        (sim?.kinematics.motor_run_current_a ?? simXyStepper.run_current_a ?? 0) - runCurrentDraft
+        (sim?.kinematics.motor_run_current_a ?? simXyStepper.run_current_a ?? 0) - runCurrentA
       ) < 0.05
   );
-  const motorOvercurrentDraft =
-    runCurrentDraft > ratedCurrentA * 1.05 + 1e-6 ||
+  const motorOvercurrent =
+    runCurrentA > ratedCurrentA * 1.05 + 1e-6 ||
     (simMatchesMotor && Boolean(sim?.kinematics.motor_overcurrent_risk));
 
   return (
@@ -2201,41 +2072,21 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                 <label htmlFor="dp-belt-tension-n-6">
                   <span>Belt Tension (N)</span>
                   <span className="tension-readout">
-                    <strong>{tensionDraft} N</strong>
+                    <strong>{spec.gantry.belt.pretension_n} N</strong>
                     {beltPluckHz != null && (
                       <span className="tension-hz-pill">~{Math.round(beltPluckHz)} Hz @ 150 mm</span>
                     )}
                   </span>
                 </label>
-                <div className="tension-control-row">
-                  <input id="dp-belt-tension-n-6"
-                    type="range"
-                    min={5}
-                    max={beltTensionMax}
-                    step={1}
-                    value={Math.max(5, Math.min(beltTensionMax, tensionDraft))}
-                    onChange={(e) => handleTensionSliderChange(Number(e.target.value))}
-                    onPointerUp={() => commitBeltTension(tensionDraft)}
-                    onKeyUp={() => commitBeltTension(tensionDraft)}
-                  />
-                  <input aria-label="Belt Tension (N) value"
-                    type="number"
-                    className="tension-num-input"
-                    min={5}
-                    max={beltTensionMax}
-                    step={1}
-                    value={tensionDraft}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      if (!Number.isFinite(v)) return;
-                      setTensionDraft(v);
-                      if (v >= 5 && v <= beltTensionMax) {
-                        commitBeltTension(v);
-                      }
-                    }}
-                    onBlur={() => commitBeltTension(tensionDraft)}
-                  />
-                </div>
+                <GantryNumberControl
+                  id="dp-belt-tension-n-6"
+                  field="beltTension"
+                  numberLabel="Belt Tension (N) value"
+                  value={spec.gantry.belt.pretension_n}
+                  onCommit={(value) => update((d) => {
+                    d.gantry.belt.pretension_n = value;
+                  }, `Belt Tension: ${spec.gantry.belt.pretension_n} N → ${value} N`)}
+                />
                 {(beltOvertension || shaftBendingRisk || showHints) && (
                   <div className={`hint-line ${beltOvertension ? "danger" : shaftBendingRisk ? "warn" : ""}`}>
                     {beltOvertension
@@ -2493,10 +2344,10 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                   </span>
                   <span
                     className={`sub-block-tag ${
-                      motorOvercurrentDraft ? "danger" : currentPctOfRated > 88 ? "warn" : ""
+                      motorOvercurrent ? "danger" : currentPctOfRated > 88 ? "warn" : ""
                     }`}
                   >
-                    {runCurrentDraft.toFixed(1)}A @ {xyStepper.supply_voltage_v}V
+                    {runCurrentA}A @ {xyStepper.supply_voltage_v}V
                   </span>
                 </div>
 
@@ -2515,12 +2366,6 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                       const nextId = e.target.value;
                       const chosen = stepperCatalog.find((s) => s.preset_id === nextId);
                       if (!chosen) return;
-                      if (currentTimerRef.current != null) {
-                        window.clearTimeout(currentTimerRef.current);
-                        currentTimerRef.current = null;
-                      }
-                      const nextRunA = Number(chosen.run_current_a.toFixed(1));
-                      setRunCurrentDraft(nextRunA);
                       const prevName = shortMotorName(xyStepper.name);
                       const nextName = shortMotorName(chosen.name);
                       update(
@@ -2529,7 +2374,7 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                           d.kinematics.xy_stepper.name = chosen.name;
                           d.kinematics.xy_stepper.holding_torque_nm = chosen.holding_torque_nm;
                           d.kinematics.xy_stepper.rated_current_a = chosen.rated_current_a;
-                          d.kinematics.xy_stepper.run_current_a = nextRunA;
+                          d.kinematics.xy_stepper.run_current_a = chosen.run_current_a;
                           d.kinematics.xy_stepper.phase_resistance_ohm = chosen.phase_resistance_ohm;
                           d.kinematics.xy_stepper.inductance_mh = chosen.inductance_mh;
                           d.kinematics.xy_stepper.rotor_inertia_kg_m2 = chosen.rotor_inertia_kg_m2;
@@ -2591,43 +2436,23 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                     <span className="tension-readout">
                       <span
                         className={`tension-hz-pill ${
-                          motorOvercurrentDraft ? "danger" : currentPctOfRated > 88 ? "warn" : ""
+                          motorOvercurrent ? "danger" : currentPctOfRated > 88 ? "warn" : ""
                         }`}
                       >
                         {currentPctOfRated}% rated • ~{estMotorHeatW.toFixed(1)} W/ea
                       </span>
                     </span>
                   </label>
-                  <div className="tension-control-row">
-                    <input id="dp-run-current-amps-max-a-8"
-                      type="range"
-                      min={0.4}
-                      max={runCurrentMaxA}
-                      step={0.1}
-                      value={Math.max(0.4, Math.min(runCurrentMaxA, runCurrentDraft))}
-                      onChange={(e) => handleRunCurrentSliderChange(Number(e.target.value))}
-                      onPointerUp={() => commitRunCurrent(runCurrentDraft)}
-                      onKeyUp={() => commitRunCurrent(runCurrentDraft)}
-                    />
-                    <input aria-label="Run Current (Amps) value"
-                      type="number"
-                      className="tension-num-input"
-                      min={0.4}
-                      max={runCurrentMaxA}
-                      step={0.1}
-                      value={runCurrentDraft}
-                      onChange={(e) => {
-                        const v = Number(e.target.value);
-                        if (!Number.isFinite(v)) return;
-                        setRunCurrentDraft(v);
-                        if (v >= 0.4 && v <= runCurrentMaxA) {
-                          commitRunCurrent(v);
-                        }
-                      }}
-                      onBlur={() => commitRunCurrent(runCurrentDraft)}
-                    />
-                  </div>
-                  {motorOvercurrentDraft && (
+                  <GantryNumberControl
+                    id="dp-run-current-amps-max-a-8"
+                    field="driveCurrent"
+                    numberLabel="Run Current (Amps) value"
+                    value={runCurrentA}
+                    onCommit={(value) => update((d) => {
+                      d.kinematics.xy_stepper.run_current_a = value;
+                    }, `Motor Current: ${runCurrentA} A → ${value} A`)}
+                  />
+                  {motorOvercurrent && (
                     <div className="hint-line danger">
                       Exceeds {ratedCurrentA.toFixed(1)}A motor rating — overheating &amp; torque saturation risk!
                     </div>
@@ -3446,11 +3271,6 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                         if (nextId === "__custom__") return;
                         const cls = gantryWeightClasses.find((c) => c.id === nextId);
                         if (!cls) return;
-                        if (carriageMassTimerRef.current != null) {
-                          window.clearTimeout(carriageMassTimerRef.current);
-                          carriageMassTimerRef.current = null;
-                        }
-                        setCarriageMassDraft(Math.round(cls.carriage_mass_g));
                         const nextBracketValid = gantryBrackets.some(
                           (b) => b.id === cls.suggested_bracket_material
                         );
@@ -3506,38 +3326,18 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                     <label htmlFor="dp-xy-joints-and-y-carriages-15">
                       <span>XY-Joints &amp; Y-Carriages Mass (g)</span>
                       <span className="tension-readout">
-                        <strong>{Math.round(carriageMassDraft)} g</strong>
+                        <strong>{baseCarriageMassG} g</strong>
                       </span>
                     </label>
-                    <div className="tension-control-row">
-                      <input id="dp-xy-joints-and-y-carriages-15"
-                        type="range"
-                        min={20}
-                        max={600}
-                        step={5}
-                        value={Math.max(20, Math.min(600, Math.round(carriageMassDraft)))}
-                        onChange={(e) => handleCarriageMassSliderChange(Number(e.target.value))}
-                        onPointerUp={() => commitCarriageMass(carriageMassDraft)}
-                        onKeyUp={() => commitCarriageMass(carriageMassDraft)}
-                      />
-                      <input aria-label="XY-Joints & Y-Carriages Mass (g) value"
-                        type="number"
-                        className="tension-num-input"
-                        min={20}
-                        max={600}
-                        step={5}
-                        value={carriageMassDraft}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          if (!Number.isFinite(v)) return;
-                          setCarriageMassDraft(v);
-                          if (v >= 20 && v <= 600) {
-                            commitCarriageMass(v);
-                          }
-                        }}
-                        onBlur={() => commitCarriageMass(carriageMassDraft)}
-                      />
-                    </div>
+                    <GantryNumberControl
+                      id="dp-xy-joints-and-y-carriages-15"
+                      field="carriageMass"
+                      numberLabel="XY-Joints &amp; Y-Carriages Mass (g) value"
+                      value={baseCarriageMassG}
+                      onCommit={(value) => update((d) => {
+                        d.gantry.carriage_mass_g = value;
+                      }, `XY-Joints & Y-Carriages Mass: ${baseCarriageMassG} g → ${value} g`)}
+                    />
                     <div
                       className="dressed-mass-note"
                       title="Moving XY-joint & Y-carriage total sent to FEA (bracket material mass delta is added automatically — no need to double-count it in the slider)"

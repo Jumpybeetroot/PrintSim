@@ -128,6 +128,7 @@ interface Props {
   catalog?: CatalogResponse | null;
   /** Selected Guided Mode optimization goal (Step 1). */
   guidedGoal?: WizardGoal;
+  upgradeInputsCurrent?: boolean;
   /** Jump the left-hand Guided Wizard directly to a specific step (1..4). */
   onJumpToGuidedStep?: (stepIdx: number) => void;
   /** Current YAML text for SIL Virtual Bench runs */
@@ -2555,6 +2556,7 @@ export const MetricsPanel: React.FC<Props> = ({
   studioMode,
   catalog = null,
   guidedGoal = "accel",
+  upgradeInputsCurrent = true,
   onJumpToGuidedStep,
   specYaml,
   onOpenRunLocal,
@@ -3270,6 +3272,7 @@ export const MetricsPanel: React.FC<Props> = ({
                 canUndo={canUndo}
                 onUndo={onUndo}
                 onApplySpec={onApplyFittedSpec}
+                inputsCurrent={upgradeInputsCurrent}
                 onPreviewSpec={onPreviewSpec}
                 onJumpToStep={onJumpToGuidedStep}
                 onInspectModalMode={onInspectModalMode}
@@ -3841,6 +3844,7 @@ export const MetricsPanel: React.FC<Props> = ({
                 bom={bomLoading ? null : bom}
                 skipProblemId={guidedHeroProblemId}
                 onApplySpec={onApplyFittedSpec}
+                inputsCurrent={upgradeInputsCurrent}
                 onPreviewSpec={onPreviewSpec}
                 onJumpToStep={onJumpToGuidedStep}
                 onInspectModalMode={onInspectModalMode}
@@ -3862,13 +3866,14 @@ export const MetricsPanel: React.FC<Props> = ({
                     <button
                       type="button"
                       className="btn primary std-top-fix-btn"
+                      disabled={!upgradeInputsCurrent}
                       onClick={() => {
                         const fix = standardTopProblem.fixes[0];
                         onApplyFittedSpec(applyGuidedFix(sim.spec, fix), fix.changeLabel);
                       }}
                       title={standardTopProblem.fixes[0].impactHint}
                     >
-                      {standardTopProblem.fixes[0].label} →
+                      Apply to build · {standardTopProblem.fixes[0].label}
                     </button>
                   )}
                   {standardTopProblem.inspect?.kind === "modal_mode" &&

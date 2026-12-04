@@ -1,5 +1,8 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ARCH_LABELS } from "../constants/printerLabels";
 import { ModelStatus, PresetItem } from "../types";
+import { focusDialogOnOpen, onTabListKeyDown, restoreFocusSafely, trapDialogTabKey } from "../utils/a11y";
+import { prettifyUnits } from "../utils/displayText";
 
 export interface BaseMachineModalProps {
   open: boolean;
@@ -23,48 +26,15 @@ type PrinterFamilyId =
 const PRINTER_FAMILY_TABS: Array<{
   id: PrinterFamilyId;
   label: string;
-  subtitle: string;
 }> = [
-  {
-    id: "all",
-    label: "All Printers",
-    subtitle: "Pick the printer closest to yours — the stock build is automatically pinned so every upgrade shows before/after gains.",
-  },
-  {
-    id: "voron_24",
-    label: "Voron 2.4",
-    subtitle: "Flying-gantry CoreXY kits & reinforced 2.4 builds (LDO, Siboor, DoomCube).",
-  },
-  {
-    id: "voron_trident",
-    label: "Voron Trident",
-    subtitle: "Fixed-gantry 3-point bed CoreXY builds (LDO, Siboor AWD, DIY).",
-  },
-  {
-    id: "monolith",
-    label: "Monolith",
-    subtitle: "Monolith AWD gantry, sheet-metal, and M0 builds.",
-  },
-  {
-    id: "vzbot_ratrig",
-    label: "VzBoT & RatRig",
-    subtitle: "High-speed AWD & heavy-frame CoreXY platforms.",
-  },
-  {
-    id: "compact",
-    label: "Compact (V0)",
-    subtitle: "Small-format high-acceleration CoreXY machines.",
-  },
-  {
-    id: "bedslinger_delta",
-    label: "Bedslinger & Delta",
-    subtitle: "Cartesian bedslingers, box Cartesians, and Delta racers.",
-  },
-  {
-    id: "generic",
-    label: "Generic Baselines",
-    subtitle: "Clean parametric starting points for designing a custom printer from scratch.",
-  },
+  { id: "all", label: "All Printers" },
+  { id: "voron_24", label: "Voron 2.4" },
+  { id: "voron_trident", label: "Voron Trident" },
+  { id: "monolith", label: "Monolith" },
+  { id: "vzbot_ratrig", label: "VzBoT & RatRig" },
+  { id: "compact", label: "Compact (V0)" },
+  { id: "bedslinger_delta", label: "Bedslinger & Delta" },
+  { id: "generic", label: "Generic Baselines" },
 ];
 
 const BASE_KIT_BADGE_LABELS: Record<string, string> = {
@@ -106,8 +76,74 @@ function resolvePrinterFamily(p: PresetItem): PrinterFamilyId {
   return "generic";
 }
 
-export const BaseMachineModal: React.FC<BaseMachineModalProps> = ({
-  open,
+interface PresetChoiceProps {
+  preset: PresetItem;
+  selected: boolean;
+  current: boolean;
+  onChoose: (id: string) => void;
+}
+
+function PresetChoice({ preset, selected, current, onChoose }: PresetChoiceProps) {
+  const tier = resolvePresetTier(preset);
+  const kit = preset.base_kit && BASE_KIT_BADGE_LABELS[preset.base_kit];
+  const motion = ARCH_LABELS[preset.architecture] ?? preset.architecture;
+  const highlights = preset.highlights ?? [];
+  const signature = highlights.find((tag) => tag !== motion);
+  const hardware = highlights.filter((tag) => tag !== signature && tag !== motion);
+
+  return (
+    <div className={`base-kit-option${selected ? " active" : ""}`}>
+      <label className="base-kit-row">
+        <input
+          type="radio"
+          name="base-printer"
+          value={preset.id}
+          checked={selected}
+          onChange={() => onChoose(preset.id)}
+        />
+        <span className="base-kit-identity">
+          <span className="base-kit-card-title">{preset.short_name || preset.name}</span>
+          {signature && <span className="base-kit-signature">{signature}</span>}
+          {current && <span className="badge-pill">Current preset</span>}
+        </span>
+        <span className="base-kit-measurements">
+          <span>{motion}</span>
+          {preset.build_volume_mm && (
+            <span className="base-kit-volume">{preset.build_volume_mm.join(" × ")} mm</span>
+          )}
+        </span>
+      </label>
+      {selected && (
+        <div className="base-kit-details">
+          <span className="badge-pill-row">
+            {kit && <span className="badge-pill">{kit}</span>}
+            {tier === "complete" && (
+              <span className="badge-pill ok" title="Full CAD-backed model with validated superelements">
+                Full CAD
+              </span>
+            )}
+            {tier === "wip_specific" && (
+              <span className="badge-pill warn" title="Specific machine model under active CAD refinement">
+                Work in progress
+              </span>
+            )}
+          </span>
+          {preset.description && <p>{prettifyUnits(preset.description)}</p>}
+          {hardware.length > 0 && (
+            <ul>{hardware.map((tag) => <li key={tag}>{tag}</li>)}</ul>
+          )}
+          {highlights.length === 0 && preset.summary && <p>{preset.summary}</p>}
+          {preset.wip_notes && <p>{preset.wip_notes}</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export const BaseMachineModal: React.FC<BaseMachineModalProps> = ({ open, ...props }) =>
+  open ? <PrinterChooser {...props} /> : null;
+
+const PrinterChooser: React.FC<Omit<BaseMachineModalProps, "open">> = ({
   presets,
   selectedPreset,
   onSelectPreset,
@@ -115,21 +151,16 @@ export const BaseMachineModal: React.FC<BaseMachineModalProps> = ({
   onClose,
 }) => {
   const [activeFamily, setActiveFamily] = useState<PrinterFamilyId>("all");
-  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [candidateId, setCandidateId] = useState(selectedPreset);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!open) return;
-    setSearchQuery("");
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+    const opener = document.activeElement as HTMLElement | null;
+    focusDialogOnOpen(dialogRef.current, searchRef.current);
+    return () => { restoreFocusSafely(opener); };
+  }, []);
 
   const sortedPresets = useMemo(() => {
     const tierRank: Record<ModelStatus, number> = {
@@ -169,6 +200,8 @@ export const BaseMachineModal: React.FC<BaseMachineModalProps> = ({
         p.description,
         p.summary,
         p.base_kit,
+        ARCH_LABELS[p.architecture],
+        p.build_volume_mm?.join("×"),
         ...(p.highlights || []),
       ]
         .filter(Boolean)
@@ -178,10 +211,7 @@ export const BaseMachineModal: React.FC<BaseMachineModalProps> = ({
     });
   }, [sortedPresets, activeFamily, searchQuery]);
 
-  if (!open) return null;
-
-  const currentFamilyMeta =
-    visibleFamilies.find((f) => f.id === activeFamily) ?? PRINTER_FAMILY_TABS[0];
+  const candidate = filteredPresets.find((preset) => preset.id === candidateId);
 
   return (
     <div
@@ -192,10 +222,20 @@ export const BaseMachineModal: React.FC<BaseMachineModalProps> = ({
       }}
     >
       <div
+        ref={dialogRef}
         className="modal-card base-kit-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="base-kit-modal-title"
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            onClose();
+          } else {
+            trapDialogTabKey(e.nativeEvent, dialogRef.current);
+          }
+        }}
       >
         <div className="modal-header">
           <div>
@@ -203,8 +243,7 @@ export const BaseMachineModal: React.FC<BaseMachineModalProps> = ({
               Choose Your Printer
             </h2>
             <p className="base-kit-subtitle">
-              Start from a real kit or community build to test upgrades, or pick a generic baseline
-              to design a printer from scratch.
+              Inspect a preset, then use its stock hardware as your comparison baseline.
             </p>
           </div>
           <button
@@ -219,16 +258,17 @@ export const BaseMachineModal: React.FC<BaseMachineModalProps> = ({
 
         <div className="base-kit-search-row">
           <input
+            ref={searchRef}
             type="search"
             className="base-kit-search-input"
             aria-label="Filter printers"
-            placeholder="Search printers (e.g. Voron 2.4, Trident, AWD, VzBoT, LDO, Siboor…)"
+            placeholder="Search by printer, hardware, or motion system"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
         </div>
 
-        <div className="base-kit-tabs" role="tablist" aria-label="Printer families">
+        <div className="base-kit-tabs" role="tablist" aria-label="Printer families" onKeyDown={onTabListKeyDown}>
           {visibleFamilies.map((fam) => {
             const count =
               fam.id === "all"
@@ -240,7 +280,10 @@ export const BaseMachineModal: React.FC<BaseMachineModalProps> = ({
                 key={fam.id}
                 type="button"
                 role="tab"
+                id={`base-family-${fam.id}`}
+                aria-controls="base-kit-presets"
                 aria-selected={isActive}
+                tabIndex={isActive ? 0 : -1}
                 className={`base-kit-tab${isActive ? " active" : ""}`}
                 onClick={() => setActiveFamily(fam.id)}
               >
@@ -251,91 +294,55 @@ export const BaseMachineModal: React.FC<BaseMachineModalProps> = ({
           })}
         </div>
 
-        <div className="base-kit-tab-desc">{currentFamilyMeta.subtitle}</div>
-
-        <div className="base-kit-grid" role="tabpanel">
+        <div
+          id="base-kit-presets"
+          className="base-kit-list"
+          role="tabpanel"
+          aria-labelledby={`base-family-${activeFamily}`}
+        >
           {filteredPresets.length === 0 ? (
-            <div className="base-kit-empty">
-              No printers match &ldquo;{searchQuery}&rdquo;. Try clearing the search or choosing
-              &ldquo;All Printers&rdquo;.
+            <div className="base-kit-empty" role="status">
+              No matching printers. Try clearing the search or choosing All Printers.
             </div>
           ) : (
-            filteredPresets.map((p) => {
-              const isSelected = p.id === selectedPreset;
-              const kitBadge = p.base_kit ? BASE_KIT_BADGE_LABELS[p.base_kit] : null;
-              const tier = resolvePresetTier(p);
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  className={`base-kit-card${isSelected ? " active" : ""}`}
-                  aria-pressed={isSelected}
-                  onClick={() => {
-                    onSelectPreset(p.id);
-                    onClose();
-                  }}
-                >
-                  <div className="base-kit-card-head">
-                    <span className="base-kit-card-title">{p.short_name || p.name}</span>
-                    <span className="badge-pill-row">
-                      {kitBadge && kitBadge !== "Generic" && (
-                        <span className="badge-pill">{kitBadge}</span>
-                      )}
-                      {tier === "complete" && (
-                        <span
-                          className="badge-pill ok"
-                          title="Full CAD-backed model with validated superelements"
-                        >
-                          Full CAD
-                        </span>
-                      )}
-                      {tier === "wip_specific" && (
-                        <span
-                          className="badge-pill warn"
-                          title="Specific machine model still under active CAD refinement"
-                        >
-                          WIP
-                        </span>
-                      )}
-                      {isSelected && <span className="badge-pill info">Active</span>}
-                    </span>
-                  </div>
-                  {p.description && <p className="base-kit-card-desc">{p.description}</p>}
-                  {p.highlights && p.highlights.length > 0 ? (
-                    <div className="base-kit-tags">
-                      {p.highlights.map((tag) => (
-                        <span key={tag} className="base-kit-tag">
-                          {tag}
-                        </span>
-                      ))}
-                    </div>
-                  ) : p.summary ? (
-                    <div className="base-kit-summary">{p.summary}</div>
-                  ) : null}
-                </button>
-              );
-            })
+            <div role="radiogroup" aria-label="Printer presets">
+              {filteredPresets.map((preset) => (
+                <PresetChoice
+                  key={preset.id}
+                  preset={preset}
+                  selected={preset.id === candidateId}
+                  current={preset.id === selectedPreset}
+                  onChoose={setCandidateId}
+                />
+              ))}
+            </div>
           )}
         </div>
 
         <div className="base-kit-footer">
-          <span className="base-kit-tip">
-            Selecting a printer automatically pins the stock build as your baseline so every
-            upgrade shows live before/after gains.
-          </span>
-          <div className="klipper-footer-actions">
-            {onOpenKlipperImport && (
-              <button
-                type="button"
-                className="btn"
-                onClick={onOpenKlipperImport}
-                title="Import machine limits, steppers, and configured input shaper from a Klipper printer.cfg"
-              >
-                Import printer.cfg
-              </button>
-            )}
-            <button type="button" className="btn" onClick={onClose}>
-              Keep Current Printer
+          {onOpenKlipperImport && (
+            <button
+              type="button"
+              className="btn"
+              onClick={onOpenKlipperImport}
+              title="Import machine limits, steppers, and configured input shaper from a Klipper printer.cfg"
+            >
+              Import printer.cfg
+            </button>
+          )}
+          <div className="base-kit-footer-actions">
+            <button type="button" className="btn" onClick={onClose}>Cancel</button>
+            <button
+              type="button"
+              className="btn primary"
+              disabled={!candidate}
+              onClick={() => {
+                if (!candidate) return;
+                onSelectPreset(candidate.id);
+                onClose();
+              }}
+            >
+              Use this printer
             </button>
           </div>
         </div>

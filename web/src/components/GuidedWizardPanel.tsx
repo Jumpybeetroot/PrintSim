@@ -12,6 +12,7 @@ import {
   SimulationResponse,
   ToolheadMountMaterial,
 } from "../types";
+import { GantryNumberControl } from "./GantryNumberControl";
 import { StudioMode } from "../utils/studioStorage";
 import {
   BRACING_LABELS,
@@ -50,6 +51,7 @@ export interface GuidedWizardPanelProps {
   onOpenBaseMachineChooser: () => void;
   onOpenCompareDrawer: () => void;
   onOpenSavedBuilds: () => void;
+  upgradeInputsCurrent: boolean;
   onCopyShareLink: () => void;
   shareCopied: boolean;
   onStudioModeChange: (mode: StudioMode) => void;
@@ -153,6 +155,7 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
   onOpenBaseMachineChooser,
   onOpenCompareDrawer,
   onOpenSavedBuilds,
+  upgradeInputsCurrent,
   onCopyShareLink,
   shareCopied,
   onStudioModeChange,
@@ -257,7 +260,6 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
   const xyStepper = spec.kinematics.xy_stepper;
   const ratedCurrentA = xyStepper.rated_current_a || 2.0;
   const runCurrentA = xyStepper.run_current_a ?? Math.min(ratedCurrentA, 1.2);
-  const runCurrentMaxA = Number(Math.max(ratedCurrentA * 1.25, 3.0).toFixed(1));
   const currentPctOfRated = Math.round((runCurrentA / Math.max(ratedCurrentA, 0.1)) * 100);
   const selectedStepperValue = (() => {
     if (xyStepper.preset_id && steppers.some((s) => s.preset_id === xyStepper.preset_id)) {
@@ -357,7 +359,7 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
       </div>
 
       {/* Step Body */}
-      <div className="sidebar-scroll">
+      <div className="sidebar-scroll" key={step}>
         {/* STEP 1: START */}
         {step === 0 && (
           <div className="section-card">
@@ -846,37 +848,15 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
                   </span>
                 )}
               </label>
-              <div className="slider-row">
-                <input
-                  id="gw-belt-tension"
-                  type="range"
-                  min={20}
-                  max={180}
-                  step={5}
-                  value={Math.round(spec.gantry.belt.pretension_n)}
-                  onChange={(e) => {
-                    const val = Number(e.target.value);
-                    update((d) => {
-                      d.gantry.belt.pretension_n = val;
-                    }, `Belt Tension → ${val} N`);
-                  }}
-                />
-                <input
-                  type="number"
-                  aria-label="Belt Tension in Newtons"
-                  className="tension-num-input"
-                  min={15}
-                  max={220}
-                  step={5}
-                  value={Math.round(spec.gantry.belt.pretension_n)}
-                  onChange={(e) => {
-                    const val = Math.max(15, Math.min(220, Number(e.target.value) || 40));
-                    update((d) => {
-                      d.gantry.belt.pretension_n = val;
-                    }, `Belt Tension → ${val} N`);
-                  }}
-                />
-              </div>
+              <GantryNumberControl
+                id="gw-belt-tension"
+                field="beltTension"
+                numberLabel="Belt Tension in Newtons"
+                value={spec.gantry.belt.pretension_n}
+                onCommit={(value) => update((d) => {
+                  d.gantry.belt.pretension_n = value;
+                }, `Belt Tension → ${value} N`)}
+              />
             </div>
 
             <div className="sub-block">
@@ -1023,38 +1003,15 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
 
               <div className="field-row">
                 <label htmlFor="gw-carriage-mass">XY-Joints &amp; Y-Carriages Mass (g)</label>
-                <div className="slider-row">
-                  <input
-                    id="gw-carriage-mass"
-                    type="range"
-                    min={60}
-                    max={600}
-                    step={5}
-                    value={Math.max(60, Math.min(600, Math.round(spec.gantry.carriage_mass_g)))}
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      update((d) => {
-                        d.gantry.carriage_mass_g = val;
-                      }, `XY-Joints & Y-Carriages Mass → ${val}g`);
-                    }}
-                  />
-                  <input
-                    type="number"
-                    aria-label="XY-Joints and Y-Carriages Mass in grams"
-                    className="tension-num-input"
-                    min={40}
-                    max={1000}
-                    step={5}
-                    value={Math.round(spec.gantry.carriage_mass_g)}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      if (!Number.isFinite(v) || v < 40 || v > 1000) return;
-                      update((d) => {
-                        d.gantry.carriage_mass_g = v;
-                      }, `XY-Joints & Y-Carriages Mass → ${v}g`);
-                    }}
-                  />
-                </div>
+                <GantryNumberControl
+                  id="gw-carriage-mass"
+                  field="carriageMass"
+                  numberLabel="XY-Joints and Y-Carriages Mass in grams"
+                  value={spec.gantry.carriage_mass_g}
+                  onCommit={(value) => update((d) => {
+                    d.gantry.carriage_mass_g = value;
+                  }, `XY-Joints & Y-Carriages Mass → ${value} g`)}
+                />
               </div>
             </div>
 
@@ -1070,13 +1027,12 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
                     const nextId = e.target.value;
                     const chosen = steppers.find((s) => s.preset_id === nextId);
                     if (!chosen) return;
-                    const nextRunA = Number(chosen.run_current_a.toFixed(1));
                     update((d) => {
                       d.kinematics.xy_stepper.preset_id = chosen.preset_id;
                       d.kinematics.xy_stepper.name = chosen.name;
                       d.kinematics.xy_stepper.holding_torque_nm = chosen.holding_torque_nm;
                       d.kinematics.xy_stepper.rated_current_a = chosen.rated_current_a;
-                      d.kinematics.xy_stepper.run_current_a = nextRunA;
+                      d.kinematics.xy_stepper.run_current_a = chosen.run_current_a;
                       d.kinematics.xy_stepper.phase_resistance_ohm = chosen.phase_resistance_ohm;
                       d.kinematics.xy_stepper.inductance_mh = chosen.inductance_mh;
                       d.kinematics.xy_stepper.rotor_inertia_kg_m2 = chosen.rotor_inertia_kg_m2;
@@ -1122,38 +1078,15 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
                     {currentPctOfRated}% of {ratedCurrentA.toFixed(1)}A
                   </span>
                 </label>
-                <div className="slider-row">
-                  <input
-                    id="gw-run-current"
-                    type="range"
-                    min={0.4}
-                    max={runCurrentMaxA}
-                    step={0.1}
-                    value={Math.max(0.4, Math.min(runCurrentMaxA, runCurrentA))}
-                    onChange={(e) => {
-                      const val = Number(Number(e.target.value).toFixed(1));
-                      update((d) => {
-                        d.kinematics.xy_stepper.run_current_a = val;
-                      }, `Drive Current → ${val.toFixed(1)}A`);
-                    }}
-                  />
-                  <input
-                    type="number"
-                    aria-label="Drive Current in Amps"
-                    className="tension-num-input"
-                    min={0.4}
-                    max={runCurrentMaxA}
-                    step={0.1}
-                    value={Number(runCurrentA.toFixed(1))}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      if (!Number.isFinite(v) || v < 0.4 || v > runCurrentMaxA) return;
-                      update((d) => {
-                        d.kinematics.xy_stepper.run_current_a = Number(v.toFixed(1));
-                      }, `Drive Current → ${v.toFixed(1)}A`);
-                    }}
-                  />
-                </div>
+                <GantryNumberControl
+                  id="gw-run-current"
+                  field="driveCurrent"
+                  numberLabel="Drive Current in Amps"
+                  value={runCurrentA}
+                  onCommit={(value) => update((d) => {
+                    d.kinematics.xy_stepper.run_current_a = value;
+                  }, `Drive Current → ${value} A`)}
+                />
               </div>
 
               <div className="field-row">
@@ -1440,17 +1373,17 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
               <div className="kpi-grid">
                 <div className="kpi-box">
                   <div className="kpi-label">Score</div>
-                  <div className="kpi-val">{curScore.toFixed(0)}</div>
+                  <div className="kpi-val">{curScore.toFixed(1)}</div>
                   <span
                     className={`badge-pill ${formatDeltaPct(curScore, baseScore, true).cls}`}
                   >
-                    {formatDeltaPct(curScore, baseScore, true).text} vs stock
+                    {formatDeltaPct(curScore, baseScore, true).text} vs baseline
                   </span>
                 </div>
                 <div className="kpi-box">
                   <div className="kpi-label">Safe Accel</div>
                   <div className="kpi-val">
-                    {Math.round(curAccel).toLocaleString()}
+                    {Math.round(curAccel).toLocaleString()} mm/s²
                   </div>
                   <span
                     className={`badge-pill ${formatDeltaPct(curAccel, baseAccel, true).cls}`}
@@ -1495,11 +1428,12 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
                             type="button"
                             className="chip-btn active"
                             title={topFix.impactHint}
+                            disabled={!upgradeInputsCurrent}
                             onClick={() =>
                               onSpecChange(applyGuidedFix(spec, topFix), topFix.changeLabel)
                             }
                           >
-                            {topFix.label}
+                            Apply to build · {topFix.label}
                           </button>
                         )}
                         <button
@@ -1517,30 +1451,10 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
             )}
 
             <div className="sub-block">
-              <div className="sub-block-title">Next Steps</div>
+              <div className="sub-block-title">Explore further</div>
               <div className="gw-review-actions">
-                <button
-                  type="button"
-                  className="btn primary"
-                  disabled={!baselineSim || !sim}
-                  onClick={onOpenCompareDrawer}
-                >
-                  Compare Stock vs. Upgraded
-                </button>
-                <div className="gw-review-actions-row">
-                  <button type="button" className="btn" onClick={onOpenSavedBuilds}>
-                    Save Build
-                  </button>
-                  <button type="button" className="btn" onClick={onCopyShareLink}>
-                    {shareCopied ? "Link Copied ✓" : "Share Link"}
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => onStudioModeChange("standard")}
-                >
-                  Fine-Tune in Standard Studio →
+                <button type="button" className="btn" onClick={() => onStudioModeChange("standard")}>
+                  Fine-tune in Standard Studio
                 </button>
                 <p className="gw-graduate-note">
                   Want belt tension curves, Klipper input-shaper graphs, or Kalico FOC tuning?
@@ -1552,6 +1466,9 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
                     </>
                   )}
                 </p>
+                <button type="button" className="gw-escape-link" onClick={() => setStep(0)}>
+                  Return to step 1
+                </button>
               </div>
             </div>
           </div>
@@ -1560,38 +1477,44 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
 
       {/* Sticky Wizard Footer */}
       <div className="gw-footer">
-        <button
-          type="button"
-          className="btn"
-          disabled={step === 0}
-          onClick={() => setStep((s) => Math.max(0, s - 1))}
-        >
-          ← Back
-        </button>
-        <button
-          type="button"
-          className="gw-escape-link"
-          onClick={() => onStudioModeChange("standard")}
-          title="Exit Guided Mode and open Standard Studio"
-        >
-          Standard Studio
-        </button>
-        {step < WIZARD_STEPS.length - 1 ? (
-          <button
-            type="button"
-            className="btn primary"
-            onClick={() => setStep((s) => Math.min(WIZARD_STEPS.length - 1, s + 1))}
-          >
-            Next →
-          </button>
+        {step === WIZARD_STEPS.length - 1 ? (
+          <>
+            <button type="button" className="btn primary" onClick={onOpenSavedBuilds}>
+              Save build
+            </button>
+            <button type="button" className="btn" disabled={!baselineSim || !upgradeInputsCurrent} onClick={onOpenCompareDrawer}>
+              Compare
+            </button>
+            <button type="button" className="btn" onClick={onCopyShareLink}>
+              {shareCopied ? "Copied ✓" : "Share link"}
+            </button>
+          </>
         ) : (
-          <button
-            type="button"
-            className="btn primary"
-            onClick={() => setStep(0)}
-          >
-            Start Over
-          </button>
+          <>
+            <button
+              type="button"
+              className="btn"
+              disabled={step === 0}
+              onClick={() => setStep((s) => Math.max(0, s - 1))}
+            >
+              ← Back
+            </button>
+            <button
+              type="button"
+              className="gw-escape-link"
+              onClick={() => onStudioModeChange("standard")}
+              title="Exit Guided Mode and open Standard Studio"
+            >
+              Standard Studio
+            </button>
+            <button
+              type="button"
+              className="btn primary"
+              onClick={() => setStep((s) => Math.min(WIZARD_STEPS.length - 1, s + 1))}
+            >
+              Next →
+            </button>
+          </>
         )}
       </div>
     </aside>

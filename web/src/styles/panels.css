@@ -3078,12 +3078,6 @@
   margin-top: 8px;
 }
 
-.gw-review-actions-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
 .gw-footer {
   display: flex;
   align-items: center;
@@ -3123,13 +3117,6 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-
-.gw-diag-intro {
-  margin: 0 0 8px;
-  font-size: var(--fs-xs);
-  color: var(--muted);
-  line-height: 1.45;
 }
 
 .gw-diag-clear {
@@ -3215,53 +3202,87 @@
   margin-top: 2px;
 }
 
-.gw-fix-btn {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  width: 100%;
-  min-height: 28px;
-  padding: 6px 10px;
-  border-radius: var(--radius);
-  border: 1px solid var(--border);
-  background: var(--panel-alt);
+.gw-upgrade {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 0;
+}
+
+.gw-upgrade + .gw-upgrade {
+  border-top: 1px solid var(--border);
+}
+
+.gw-upgrade-title {
   color: var(--text);
-  text-align: left;
-  cursor: pointer;
-  transition: background 0.14s, border-color 0.14s;
-}
-
-.gw-fix-btn:hover {
-  background: var(--panel-hover);
-  border-color: var(--border-strong);
-}
-
-.gw-fix-btn.is-recommended {
-  background: rgb(var(--accent-rgb) / 0.12);
-  border-color: rgb(var(--accent-rgb) / 0.4);
-}
-
-.gw-fix-btn.is-recommended:hover {
-  background: rgb(var(--accent-rgb) / 0.18);
-  border-color: rgb(var(--accent-rgb) / 0.6);
-}
-
-.gw-fix-btn-label {
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   font-weight: 600;
-  color: var(--text);
 }
 
-.gw-fix-btn.is-recommended .gw-fix-btn-label {
+.gw-upgrade.featured .gw-upgrade-title {
+  font-size: var(--fs-lg);
+}
+
+.gw-upgrade .btn {
+  justify-self: start;
+  width: fit-content;
+}
+
+.gw-reading-label,
+.gw-upgrade-cost {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+.gw-projection {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  color: var(--muted);
+}
+
+.gw-projection div {
+  display: grid;
+  gap: 2px;
+  font-size: var(--fs-xs);
+}
+
+.gw-projection strong {
+  color: var(--text);
+  font-size: var(--fs-lg);
+  line-height: 1.25;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.gw-projection div:last-child strong {
   color: var(--accent-text);
 }
 
-.gw-fix-btn-hint {
+.gw-upgrade-detail {
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+
+.gw-upgrade-changes {
+  display: grid;
+  gap: 6px;
+  margin: 0;
   font-size: var(--fs-xs);
-  font-weight: 400;
+}
+
+.gw-upgrade-changes dt {
   color: var(--muted);
-  line-height: 1.35;
+}
+
+.gw-upgrade-changes dd {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
 }
 
 /* Simulated result of a fix (background what-if run), shown under its hint. */
@@ -3334,32 +3355,11 @@
   line-height: 1.45;
 }
 
-.gw-goal-action-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+.gw-goal-reason {
+  display: grid;
+  gap: 4px;
   padding-top: 8px;
   border-top: 1px solid var(--border);
-}
-
-.gw-goal-action-eyebrow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-2);
-}
-
-.gw-goal-reversible {
-  font-size: var(--fs-xs);
-  font-weight: 400;
-  text-transform: none;
-  letter-spacing: 0;
-  color: var(--muted);
 }
 
 .gw-goal-actions {

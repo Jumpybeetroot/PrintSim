@@ -81,6 +81,20 @@ def test_simulate_populates_studio_state_and_ui_merge(
     parsed_yaml_spec = PrinterSpec.model_validate(yaml.safe_load(state["yaml_text"]))
     assert parsed_yaml_spec.name == spec.name
 
+    # A what-if run returns its own report without replacing the applied build or telemetry.
+    candidate = spec.model_copy(update={"name": "Unapplied upgrade"})
+    preview = client.post("/api/simulate", json={
+        "spec": candidate.model_dump(mode="json"),
+        "filament_id": "pla",
+        "include_toolpath_segments": False,
+        "record_studio_session": False,
+    })
+    assert preview.status_code == 200
+    assert preview.json()["spec"]["name"] == candidate.name
+    after_preview = client.get("/api/studio/state").json()
+    for key in ("spec", "yaml_text", "filament_id", "simulation_summary", "last_simulated_at"):
+        assert after_preview[key] == state[key]
+
     summary = state["simulation_summary"]
     assert summary["scores"]["composite"] > 0
     assert isinstance(summary["diagnostics"], list)

@@ -1361,6 +1361,7 @@ export default function App() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             spec: candidate,
+            record_studio_session: false,
             filament_id: filament,
             gcode_text: gcode && gcode.trim().length > 0 ? gcode : null,
             toolhead_rel_pos: toolheadRelPosRef.current,
@@ -1396,7 +1397,8 @@ export default function App() {
         editSignal.removeEventListener("abort", abort);
       }
     },
-    [fetchSimAndBom]
+    // Stock length affects the candidate BOM even when the printer simulation is unchanged.
+    [fetchSimAndBom, stockLengthMm]
   );
 
   const runSimulate = useCallback(
@@ -3030,6 +3032,10 @@ export default function App() {
         }
       : sim;
 
+  const upgradeInputsCurrent = !loading && !viewingDeepSim && Boolean(
+    sim && spec === sim.spec && sim.thermal.filament_id === filamentId
+  );
+
   // A belt run belongs to the spec it was run on; once the design changes it is kept for
   // reading but no longer drawn in 3D (its belt layout may not match the new geometry).
   const displaySpec = displaySim?.spec;
@@ -3711,11 +3717,12 @@ export default function App() {
             <button
               type="button"
               className={`btn topbar-compare-pin ${baselinePinned ? "share-copied" : ""}`}
-              disabled={!sim || !spec}
+              disabled={!upgradeInputsCurrent}
               onClick={handlePinBaseline}
-              title="Pin the current printer simulation as the trade-study comparison baseline"
+              title="Use current build as baseline for future comparisons"
+              aria-label={baselinePinned ? "Baseline updated" : "Use current build as baseline"}
             >
-              {baselinePinned ? "Pinned ✓" : "Pin"}
+              {baselinePinned ? "Baseline set ✓" : "Set baseline"}
             </button>
             {baselineSim && sim && (
               <button
@@ -3878,6 +3885,7 @@ export default function App() {
             onOpenBaseMachineChooser={() => setBaseMachineModalOpen(true)}
             onOpenCompareDrawer={() => setCompareDrawerOpen(true)}
             onOpenSavedBuilds={handleOpenSavedBuilds}
+            upgradeInputsCurrent={upgradeInputsCurrent}
             onCopyShareLink={() => {
               void handleShareLink();
             }}
@@ -4003,6 +4011,7 @@ export default function App() {
           studioMode={studioMode}
           catalog={catalog}
           guidedGoal={guidedGoal}
+          upgradeInputsCurrent={upgradeInputsCurrent}
           onJumpToGuidedStep={(stepIdx) => {
             setGuidedStep(stepIdx);
             setNarrowPane("design");
@@ -4115,7 +4124,9 @@ export default function App() {
         currentBom={bom}
         catalog={catalog}
         guidedGoal={guidedGoal}
-        onPinCurrent={handlePinBaseline}
+        onPinCurrent={upgradeInputsCurrent ? handlePinBaseline : undefined}
+        upgradeInputsCurrent={upgradeInputsCurrent}
+        onPreviewSpec={previewSpecImpact}
         onApplySpec={handleSpecChange}
       />
 
