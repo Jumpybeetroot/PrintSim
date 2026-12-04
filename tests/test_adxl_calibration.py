@@ -425,6 +425,7 @@ def test_fit_printer_to_adxl_perturbed_hardware_recovery(monkeypatch: pytest.Mon
         "fitted_spec",
         "changes",
         "summary",
+        "identifiability",
     }
     assert payload["printer_name"] == stock_spec.name
     assert payload["before_mean_abs_error_pct"] > 3.0
@@ -476,6 +477,7 @@ def test_fastapi_adxl_fit_endpoint() -> None:
         "fitted_spec",
         "changes",
         "summary",
+        "identifiability",
     }
     assert payload["after_mean_abs_error_pct"] < payload["before_mean_abs_error_pct"]
     assert payload["after_mean_abs_error_pct"] < 6.0
