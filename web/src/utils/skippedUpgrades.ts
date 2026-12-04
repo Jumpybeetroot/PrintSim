@@ -6,10 +6,15 @@ export interface SkippedUpgrade {
   label: string;
 }
 
-export function remainingUpgradeProblems(problems: GuidedProblem[], skipped: SkippedUpgrade[]) {
-  if (!skipped.length) return problems;
+export function skippedUpgradeIds(skipped: SkippedUpgrade[]) {
   const groups = new Set(skipped.filter((entry) => !entry.fixId).map((entry) => entry.problemId));
   const options = new Set(skipped.map((entry) => entry.fixId).filter(Boolean));
+  return { groups, options };
+}
+
+export function remainingUpgradeProblems(problems: GuidedProblem[], skipped: SkippedUpgrade[]) {
+  if (!skipped.length) return problems;
+  const { groups, options } = skippedUpgradeIds(skipped);
   return problems.flatMap((problem) => {
     const groupSkipped = groups.has(problem.id);
     const fixes = groupSkipped ? [] : problem.fixes.filter((fix) => !options.has(fix.id));

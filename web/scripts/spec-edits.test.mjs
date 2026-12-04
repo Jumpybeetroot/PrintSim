@@ -411,6 +411,84 @@ test("gantry choices produce the named hardware, drive mode and belt width witho
   assert.deepEqual(choices(spec).map((fix) => fix.id), ["fix-gantry-vzbot_330_awd-gt2_6mm", "fix-belt-tension"]);
 });
 
+test("paired hardware choices work without a belt or hotend diagnosis and apply both edits to one build", () => {
+  const { spec, sim } = makeTridentFixture();
+  const catalog = makeHotendCatalog();
+  sim.modal_fea.limiting_modal_summary.compliance_share_pct.belt = 0;
+  sim.thermal.max_volumetric_flow_mm3_s = 40;
+  spec.model_overrides = {
+    belt_routing: { span_factor: 1.15 },
+    hotend_clamp: { clamp_stiffness_base_n_per_mm: 240 },
+    frame_feet: { k_axial_n_per_mm: 500 },
+  };
+  const before = structuredClone(spec);
+  const problems = guidedDiagnostics.buildGuidedProblems(sim, spec, catalog, "accel");
+  assert.ok(problems.every((p) => !["belt_stretch", "hotend_flow_limit", "hotend_target_unreachable"].includes(p.id)));
+  const { gantries, hotends } = guidedDiagnostics.buildUpgradePairOptions(sim, spec, catalog, []);
+  const gantry = gantries.find((fix) => fix.id === "fix-gantry-monolith_printed_awd-gt2_10mm");
+  assert.ok(gantry);
+  assert.ok(gantries.every((fix) => fix.id !== "fix-belt-tension"));
+  assert.deepEqual(hotends.map((fix) => fix.id), ["fix-hotend-phaetus_dragon_hf"]);
+  assert.equal(hotends[0].mountNote, "Use the Dragon printhead.");
+  const candidate = guidedDiagnostics.applyUpgradePair(spec, gantry, hotends[0]);
+  assert.deepEqual(candidate.gantry, guidedDiagnostics.applyGuidedFix(spec, gantry).gantry);
+  assert.equal(candidate.gantry.hardware_kit, "monolith_printed_awd");
+  assert.equal(candidate.gantry.drive_mode, "awd");
+  assert.equal(candidate.gantry.belt.type, "gt2_10mm");
+  assert.deepEqual(candidate.toolhead, guidedDiagnostics.applyGuidedFix(spec, hotends[0]).toolhead);
+  assert.equal(candidate.toolhead.hotend.preset_id, "phaetus_dragon_hf");
+  assert.deepEqual(candidate.model_overrides, { frame_feet: before.model_overrides.frame_feet });
+  assert.deepEqual(spec, before);
+});
+
+test("paired choices respect skipped groups and options, cataloged mounts and operating temperature", () => {
+  const { spec, sim } = makeTridentFixture();
+  const catalog = makeHotendCatalog();
+  const choices = (skipped = []) => guidedDiagnostics.buildUpgradePairOptions(sim, spec, catalog, skipped);
+  const skip = (problemId, fixId) => ({ problemId, fixId, label: fixId ?? problemId });
+  const { gantries, hotends } = choices();
+  assert.ok(gantries.length > 1 && hotends.length === 1);
+  const remaining = choices([skip("belt_stretch", gantries[0].id), skip("hotend_target_unreachable", hotends[0].id)]);
+  assert.deepEqual(remaining.gantries.map((f) => f.id), gantries.slice(1).map((f) => f.id));
+  assert.deepEqual(remaining.hotends, []);
+  assert.deepEqual(choices([skip("belt_stretch")]).gantries, []);
+  for (const group of ["hotend_target_unreachable", "hotend_flow_limit"]) {
+    const eligible = choices([skip(group)]);
+    assert.equal(eligible.gantries.length, gantries.length);
+    assert.deepEqual(eligible.hotends, []);
+  }
+  sim.thermal.target_temp_c = 510;
+  assert.deepEqual(choices().hotends, []);
+  sim.thermal.target_temp_c = 215;
+  spec.toolhead.preset_id = "custom";
+  assert.deepEqual(choices().hotends, []);
+  delete spec.toolhead.preset_id;
+  catalog.toolhead_presets[0].compatible_hotend_ids = ["e3d_revo_voron", "missing-catalog-id"];
+  assert.deepEqual(choices().hotends, []);
+});
+
+test("paired Cartesian belt choices use an available belt-driven axis", () => {
+  const { spec, sim } = makeTridentFixture();
+  const catalog = makeHotendCatalog();
+  spec.architecture = "box_cartesian";
+  spec.gantry.y_drive_kind = "linear_motor";
+  const choices = () => guidedDiagnostics.buildUpgradePairOptions(sim, spec, catalog, []);
+  const { gantries, hotends } = choices();
+  assert.deepEqual(gantries.map((fix) => fix.label), ["9 mm 2GT X-axis belt", "10 mm 2GT X-axis belt"]);
+  const changed = guidedDiagnostics.applyUpgradePair(spec, gantries[0], hotends[0]);
+  assert.equal(changed.gantry.belt.type, "gt2_9mm");
+  assert.equal(changed.gantry.y_belt, undefined);
+  assert.equal(changed.gantry.y_drive_kind, "linear_motor");
+  spec.gantry.x_drive_kind = "linear_motor";
+  assert.deepEqual(choices().gantries, []);
+  spec.gantry.y_drive_kind = "belt";
+  const [yFix] = choices().gantries;
+  assert.equal(yFix.label, "9 mm 2GT Y-axis belt");
+  const yBuild = guidedDiagnostics.applyUpgradePair(spec, yFix, hotends[0]);
+  assert.deepEqual(yBuild.gantry.belt, spec.gantry.belt);
+  assert.equal(yBuild.gantry.y_belt.type, "gt2_9mm");
+});
+
 test("skipping an option or group advances suggestions and preserves the simulated diagnosis", async () => {
   const { spec, sim } = makeTridentFixture();
   const { remainingUpgradeProblems } = await vite.ssrLoadModule("/src/utils/skippedUpgrades.ts");
@@ -603,9 +681,44 @@ test("Compare all shows each compatible hotend's flow, mount and cost against th
   for (const text of [
     "Revo Voron", "20.7 mm³/s", "24.5 mm³/s", "+3.8 mm³/s", "+$38", "No change", "Unknown",
     "Use the StealthBurner Dragon printhead.", "3 of 5 checked", "Queued", "Calculating…", "Preview unavailable",
+    "Only show improvements", "Original order", "Highest performance gain", "Lowest added cost",
     'aria-label="Review Dragon HF"', 'aria-label="Retry Chube Compact"',
   ]) assert.ok(html.includes(text), text);
   assert.doesNotMatch(html, /mm\/s²|Apply to build|aria-label="Review (Chube Compact|Next hotend|Rapido 2 HF)"/);
+});
+
+test("Compare all preserves option and simulation order while sorting or filtering confirmed results", async () => {
+  const { visibleUpgradeOptions } = await vite.ssrLoadModule("/src/components/UpgradeOptionsDialog.tsx");
+  const { sim } = makeTridentFixture();
+  const current = { sim, bom: { total_cost_usd: 972 } };
+  function ready(id, flow, cost, flex) {
+    const next = structuredClone(sim);
+    next.thermal.max_volumetric_flow_mm3_s = flow;
+    next.static_fea.accel_deflection_y_um = flex;
+    return { id, status: "ready", result: { sim: next, bom: { total_cost_usd: cost } } };
+  }
+  const rows = [
+    { id: "running", status: "running" },
+    ready("higher", 24.5, 1010, 12),
+    ready("rounded-flat", 20.71, null, 10.8),
+    { id: "failed", status: "failed" },
+    ready("highest", 32, null, 9),
+    ready("lower", 19.5, 900, 10.8),
+    ready("tie", 24.51, 972, 10),
+  ];
+  const ids = (sort, filter = false, goal = "flow") =>
+    visibleUpgradeOptions(rows, current, goal, sort, filter).map((row) => row.id);
+  assert.deepEqual(ids("gain"), ["highest", "higher", "tie", "rounded-flat", "lower", "running", "failed"]);
+  assert.deepEqual(ids("cost"), ["lower", "tie", "higher", "running", "rounded-flat", "failed", "highest"]);
+  assert.deepEqual(ids("gain", true), ["highest", "higher", "tie"]);
+  assert.deepEqual(ids("cost", true), ["tie", "higher", "highest"]);
+  assert.deepEqual(ids("original", true), ["higher", "highest", "tie"]);
+  assert.deepEqual(ids("gain", true, "stiffness"), ["highest", "tie"]);
+  assert.deepEqual(ids("gain", true, "budget"), ["lower"]);
+  assert.deepEqual(ids("original"), ["running", "higher", "rounded-flat", "failed", "highest", "lower", "tie"]);
+  const unknownBaseline = { sim, bom: { total_cost_usd: null } };
+  assert.deepEqual(visibleUpgradeOptions(rows, unknownBaseline, "flow", "cost", false), rows);
+  assert.deepEqual(visibleUpgradeOptions(rows, unknownBaseline, "budget", "gain", true), []);
 });
 
 test("goal changes use displayed precision and the direction of the selected metric", () => {
@@ -1098,6 +1211,26 @@ shaper_freq_x: 55.2
   assert.match(modalHtml, /43\.8 Hz/);
   assert.match(modalHtml, /kit_default/);
   assert.match(modalHtml, /Toolhead Mass/);
+});
+
+test("Preview together carries only the explicit selection into a combined simulation", async () => {
+  const { PairedUpgradeDialog } = await vite.ssrLoadModule("/src/components/PairedUpgradeDialog.tsx");
+  const { sim, spec } = makeTridentFixture();
+  const options = guidedDiagnostics.buildUpgradePairOptions(sim, spec, makeHotendCatalog(), []);
+  const gantry = options.gantries[0];
+  const hotend = options.hotends[0];
+  const render = (initialId) => renderToStaticMarkup(createElement(PairedUpgradeDialog, {
+    ...options, initialId, spec, current: { sim, bom: null }, goal: "accel",
+    runner: () => { throw new Error("A second selection is required"); }, onClose() {}, onApply() {},
+  }));
+  const fromGantry = render(gantry.id);
+  assert.ok(fromGantry.includes(`value="${gantry.id}" selected=""`));
+  assert.match(fromGantry, /value="" selected="">Choose a hotend…/);
+  assert.match(fromGantry, /disabled="">Apply both to build/);
+  assert.doesNotMatch(fromGantry, /Combined upgrade results/);
+  const fromHotend = render(hotend.id);
+  assert.ok(fromHotend.includes(`value="${hotend.id}" selected=""`));
+  assert.match(fromHotend, /value="" selected="">Choose an upgrade…/);
 });
 
 test("Guided Review shows the applied hotend, its documented mount and the modeled change from the saved build", () => {

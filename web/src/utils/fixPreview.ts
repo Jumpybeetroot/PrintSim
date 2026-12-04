@@ -124,28 +124,46 @@ export function guidedGoalReading(
   };
 }
 
-export function guidedGoalDelta(
+function lowerGoalValueIsBetter(goal: WizardGoal) {
+  return goal === "stiffness" || goal === "budget";
+}
+
+/** Positive when the goal improves at the precision displayed in Studio. */
+export function guidedGoalGain(
   current: FixPreviewResult, preview: FixPreviewResult, goal: WizardGoal
-): {text: string; tone: FixDeltaTone} {
+): number | null {
   const before = goalValue(current.sim, current.bom, goal);
   const after = goalValue(preview.sim, preview.bom, goal);
   if (before == null || after == null || !Number.isFinite(before) || !Number.isFinite(after)) {
-    return { text: "Unknown", tone: "neutral" };
+    return null;
   }
   // Subtract at the displayed precision so the change agrees with the two readings.
   const scale = 10 ** goalPrecision(goal);
   const delta = (Math.round(after * scale) - Math.round(before * scale)) / scale;
-  if (delta === 0) return { text: "No change", tone: "neutral" };
-  const lowerIsBetter = goal === "stiffness" || goal === "budget";
+  return lowerGoalValueIsBetter(goal) ? -delta : delta;
+}
+
+export function guidedGoalDelta(
+  current: FixPreviewResult, preview: FixPreviewResult, goal: WizardGoal
+): {text: string; tone: FixDeltaTone} {
+  const gain = guidedGoalGain(current, preview, goal);
+  if (gain === null) return { text: "Unknown", tone: "neutral" };
+  if (gain === 0) return { text: "No change", tone: "neutral" };
+  const delta = lowerGoalValueIsBetter(goal) ? -gain : gain;
   return {
     text: `${delta > 0 ? "+" : "−"}${formatGoalValue(Math.abs(delta), goal)}`,
-    tone: (delta < 0) === lowerIsBetter ? "good" : "bad",
+    tone: gain > 0 ? "good" : "bad",
   };
 }
 
+export function addedCostCents(before: number | null, after: number | null): number | null {
+  if (before == null || after == null || !Number.isFinite(before) || !Number.isFinite(after)) return null;
+  return Math.round(after * 100) - Math.round(before * 100);
+}
+
 export function formatAddedCost(before: number | null, after: number | null): string {
-  if (before == null || after == null) return "Unknown";
-  const cents = Math.round(after * 100) - Math.round(before * 100);
+  const cents = addedCostCents(before, after);
+  if (cents === null) return "Unknown";
   if (cents === 0) return "$0";
   const digits = Math.abs(cents) < 100 ? 2 : 0;
   return `${cents > 0 ? "+" : "−"}${formatUsd(Math.abs(cents) / 100, digits)}`;

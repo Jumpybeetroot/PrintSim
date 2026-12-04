@@ -3395,6 +3395,18 @@
 .gw-options-summary strong { color: var(--text); }
 .gw-options-summary > div { min-width: 0; overflow-wrap: anywhere; }
 .gw-options-summary [role="status"] { flex: none; color: var(--muted); font-size: var(--fs-sm); }
+.gw-options-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--border);
+}
+.gw-options-controls label { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); }
+.gw-options-controls select { width: auto; }
+.gw-options-controls .btn { margin-inline-start: auto; }
+.gw-options-unconfirmed { background: var(--inset); color: var(--text-2); font-size: var(--fs-sm); }
 .gw-options-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .gw-options-table {
   width: 100%;
@@ -3425,7 +3437,9 @@
 
 @media (max-width: 560px) {
   .gw-options-dialog { width: calc(100% - 12px); max-height: calc(100dvh - 12px); }
-  .gw-options-header, .gw-options-summary { padding: 12px; }
+  .gw-options-header, .gw-options-summary, .gw-options-controls { padding: 12px; }
+  .gw-options-summary { flex-wrap: wrap; }
+  .gw-options-controls .btn { margin-inline-start: 0; }
   .gw-options-table { font-size: var(--fs-sm); }
   .gw-options-table :is(th, td) { padding: 8px 4px; overflow-wrap: anywhere; }
   .gw-options-table :is(th, td):first-child { padding-left: 8px; }
@@ -3438,6 +3452,32 @@
   font-size: var(--fs-sm);
   font-weight: 500;
   color: var(--text-2);
+}
+
+.gw-pair-content {
+  display: grid;
+  gap: 18px;
+  padding: 16px 20px;
+  overflow: auto;
+  min-height: 0;
+}
+
+.gw-pair-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.gw-pair-choices label { display: block; font-size: var(--fs-sm); margin-bottom: 6px; }
+.gw-pair-choices select { width: 100%; }
+.gw-pair-choices p { margin: 6px 0 0; color: var(--muted); font-size: var(--fs-sm); }
+.gw-pair-table th[scope="row"] { width: 30%; }
+.gw-pair-table .gw-option-change { margin: 0; }
+.gw-pair-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 560px) {
+  .gw-pair-choices { grid-template-columns: minmax(0, 1fr); }
+  .gw-pair-content { padding: 12px; }
 }
 
 .gw-projection {
