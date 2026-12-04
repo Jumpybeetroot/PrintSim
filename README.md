@@ -120,8 +120,18 @@ uv run printsim bom examples/voron_trident_300.yaml --csv trident_bom.csv
 # A linear drive quote in gantry.linear_motor.unit_cost_usd covers one mover and stator pair.
 # Without a quote, the BOM reports the known subtotal and lists the items awaiting prices.
 
-# Machine-readable JSON output for AI agents
-uv run printsim evaluate examples/corexy_voron_style.yaml --json --no-segments
+# Machine-readable JSON output for AI agents (add --manifest to include a reproducible RunManifest)
+uv run printsim evaluate examples/corexy_voron_style.yaml --json --no-segments --manifest
+
+# Paired A/B uncertainty comparison, next-measurement VoI, Klipper config import & planner cross-check
+uv run printsim compare-ab examples/voron_trident_300.yaml examples/voron_trident_300_awd.yaml --json
+uv run printsim next-measurement examples/voron_trident_300.yaml examples/voron_trident_300_awd.yaml --json
+uv run printsim import-klipper printer.cfg --base voron_trident_300 --json
+uv run printsim planner-crosscheck examples/voron_trident_300.yaml --json
+
+# Physical measurement campaign protocol & frozen validation coupon generator
+# See docs/PHYSICAL_MEASUREMENT_CAMPAIGN.md
+uv run python scripts/gen_validation_coupon.py --out /tmp/validation_coupon.gcode
 
 # PrintDB Integration (optional install for shared hardware datasheets & physics constants)
 uv pip install "git+https://github.com/Jumpybeetroot/PrintDB.git"

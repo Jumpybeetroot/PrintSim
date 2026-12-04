@@ -6,8 +6,8 @@
 ┌─────────────────────────────────────────────────────────────────────────┐
 │                     Human UI & AI Agent Interfaces                      │
 │  • Interactive 3D Web Studio (React + Three.js)                         │
-│  • Headless CLI (`printsim evaluate / optimize / export-stl`)           │
-│  • REST API (`/api/simulate`, `/api/optimize`, `/api/export/stl`)       │
+│  • Headless CLI (`printsim evaluate / compare-ab / import-klipper / …`) │
+│  • REST API (`/api/simulate`, `/api/compare-ab`, `/api/import-klipper`) │
 │  • Python SDK (`evaluate_printer`, `optimize_design`)                   │
 └──────────────────────────────────┬──────────────────────────────────────┘
                                    │ PrinterSpec (YAML / JSON / Python)
