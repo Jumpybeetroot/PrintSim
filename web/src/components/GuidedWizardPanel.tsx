@@ -12,6 +12,7 @@ import {
   ToolheadMountMaterial,
 } from "../types";
 import { GantryNumberControl } from "./GantryNumberControl";
+import { AppliedUpgradeParts } from "./AppliedUpgradeParts";
 import { ProblemUpgradeChooser } from "./ProblemUpgradeChooser";
 import { SkippedUpgrades, useUpgradePreferences } from "./SkippedUpgrades";
 import { hasUpgradeSuggestion, remainingUpgradeProblems } from "../utils/skippedUpgrades";
@@ -1387,6 +1388,11 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
             ) : (
               <p className="gw-hint">Waiting for simulation results…</p>
             )}
+
+            {upgradeInputsCurrent && sim && baselineSim && <AppliedUpgradeParts
+              current={{ sim, bom }} baseline={{ sim: baselineSim, bom: baselineBom }}
+              baselineLabel={baselineLabel} goal={goal} catalog={catalog}
+            />}
 
             {(reviewProblems.length > 0 || skipped.length > 0) && (
               <div className="sub-block" data-upgrade-region>

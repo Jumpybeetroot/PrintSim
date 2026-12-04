@@ -90,24 +90,56 @@ const GOAL_ORDER: Record<WizardGoal, Array<FixDeltaChip["key"]>> = {
   budget: ["accel", "freq", "flex", "flow"],
 };
 
+const GOAL_LABEL = {
+  accel: "Achievable acceleration", quality: "Limiting resonance", flow: "Maximum flow",
+  stiffness: "Inertial nozzle flex", budget: "Cost per Hz",
+};
+const GOAL_UNITS = { accel: "mm/s²", quality: "Hz", flow: "mm³/s", stiffness: "µm" };
+
+function goalValue(sim: SimulationResponse, bom: PrinterBOMResponse | null, goal: WizardGoal) {
+  if (goal !== "budget") return METRICS[GOAL_ORDER[goal][0]].value(sim, bom);
+  const cost = buildCostUsd(sim, bom);
+  return cost == null ? null : cost / Math.max(1, shaperResonanceHz(sim));
+}
+
+function goalPrecision(goal: WizardGoal) {
+  if (goal === "budget") return 2;
+  return goal === "accel" ? 0 : 1;
+}
+
+function formatGoalValue(value: number, goal: WizardGoal) {
+  if (goal === "budget") return `${formatUsd(value, 2)}/Hz`;
+  const digits = goalPrecision(goal);
+  return `${value.toLocaleString(undefined, { maximumFractionDigits: digits, minimumFractionDigits: digits })} ${GOAL_UNITS[goal]}`;
+}
+
 /** The primary reading in a Guided upgrade preview uses the same measure as Compare. */
 export function guidedGoalReading(
   sim: SimulationResponse, bom: PrinterBOMResponse | null, goal: WizardGoal
 ): { label: string; text: string } {
-  if (goal === "budget") {
-    const cost = buildCostUsd(sim, bom);
-    const hz = Math.max(1, shaperResonanceHz(sim));
-    return { label: "Cost per Hz", text: cost == null ? "Unknown" : `${formatUsd(cost / hz, 2)}/Hz` };
-  }
-  const primary = GOAL_ORDER[goal][0];
-  const value = METRICS[primary].value(sim, bom);
-  const labels = { accel: "Achievable acceleration", quality: "Limiting resonance", flow: "Maximum flow", stiffness: "Inertial nozzle flex" };
-  const units = { accel: "mm/s²", quality: "Hz", flow: "mm³/s", stiffness: "µm" };
-  const digits = goal === "accel" ? 0 : 1;
+  const value = goalValue(sim, bom, goal);
   return {
-    label: labels[goal],
-    text: value == null || !Number.isFinite(value) ? "Unknown" :
-      `${value.toLocaleString(undefined, { maximumFractionDigits: digits, minimumFractionDigits: digits })} ${units[goal]}`,
+    label: GOAL_LABEL[goal],
+    text: value == null || !Number.isFinite(value) ? "Unknown" : formatGoalValue(value, goal),
+  };
+}
+
+export function guidedGoalDelta(
+  current: FixPreviewResult, preview: FixPreviewResult, goal: WizardGoal
+): {text: string; tone: FixDeltaTone} {
+  const before = goalValue(current.sim, current.bom, goal);
+  const after = goalValue(preview.sim, preview.bom, goal);
+  if (before == null || after == null || !Number.isFinite(before) || !Number.isFinite(after)) {
+    return { text: "Unknown", tone: "neutral" };
+  }
+  // Subtract at the displayed precision so the change agrees with the two readings.
+  const scale = 10 ** goalPrecision(goal);
+  const delta = (Math.round(after * scale) - Math.round(before * scale)) / scale;
+  if (delta === 0) return { text: "No change", tone: "neutral" };
+  const lowerIsBetter = goal === "stiffness" || goal === "budget";
+  return {
+    text: `${delta > 0 ? "+" : "−"}${formatGoalValue(Math.abs(delta), goal)}`,
+    tone: (delta < 0) === lowerIsBetter ? "good" : "bad",
   };
 }
 

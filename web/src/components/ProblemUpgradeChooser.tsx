@@ -8,6 +8,7 @@ import {
 import { buildCostUsd, formatUsd } from "../utils/simMetrics";
 import { diffPrinterSpecs } from "../utils/specDiff";
 import { UpgradeComparison, type ComparisonBaseline } from "./UpgradeComparison";
+import { UpgradeOptionsDialog, type UpgradeOptionRow } from "./UpgradeOptionsDialog";
 import { useUpgradePreferences } from "./SkippedUpgrades";
 
 const chooserLabels: Record<GuidedProblem["category"], string> = {
@@ -46,6 +47,66 @@ interface CompletedPreview {
   selection: Selection;
   runner: FixPreviewRunner;
   result: FixPreviewResult | null;
+}
+
+interface CandidateRow extends UpgradeOptionRow {
+  candidate: PrinterSpecData;
+}
+
+interface ComparisonBatch {
+  open: boolean;
+  spec: PrinterSpecData;
+  sim: SimulationResponse;
+  catalog: CatalogResponse | null;
+  problemId: string;
+  goal: WizardGoal;
+  runner: FixPreviewRunner;
+  rows: CandidateRow[];
+}
+
+function CompareAllPreviews({ batch, bom, hotends, onClose, onChoose }: {
+  batch: ComparisonBatch;
+  bom: PrinterBOMResponse | null;
+  hotends: boolean;
+  onClose: (rows: CandidateRow[]) => void;
+  onChoose: (row: CandidateRow, result: FixPreviewResult) => void;
+}) {
+  const [rows, setRows] = useState(batch.rows);
+  // Finish the running option before starting another, even if an earlier row is retried.
+  const next = rows.find((row) => row.status === "running") ?? rows.find((row) => row.status === "queued");
+  const id = next?.id;
+  const candidate = next?.candidate;
+  useEffect(() => {
+    if (!id || !candidate) return;
+    const controller = new AbortController();
+    const update = (status: UpgradeOptionRow["status"], result?: FixPreviewResult) => {
+      if (controller.signal.aborted) return;
+      setRows((list) => list.map((row) => row.id === id ? { ...row, status, result } : row));
+    };
+    update("running");
+    void batch.runner(candidate, controller.signal).then(
+      (result) => result ? update("ready", result) : update("failed"),
+      () => update("failed"),
+    );
+    return () => controller.abort();
+  }, [id, candidate, batch.runner]);
+
+  const title = hotends ? "Compare hotends" : batch.spec.architecture === "corexy"
+    ? "Compare gantry and belt upgrades" : "Compare belt upgrades";
+  return (
+    <UpgradeOptionsDialog title={title} hotends={hotends} current={{ sim: batch.sim, bom }} goal={batch.goal}
+      rows={rows} onClose={() => onClose(rows)}
+      onChoose={(choiceId) => {
+        const row = rows.find((item) => item.id === choiceId);
+        if (row?.status === "ready" && row.result) {
+          onClose(rows);
+          onChoose(row, row.result);
+        }
+      }}
+      onRetry={(retryId) => setRows((list) => list.map((row) =>
+        row.id === retryId && row.status === "failed" ? { ...row, status: "queued" } : row))}
+    />
+  );
 }
 
 function IncompletePrice({ label, sim, bom }: { label: string } & FixPreviewResult) {
@@ -100,6 +161,14 @@ export function ProblemUpgradeChooser({
   const [selection, setSelection] = useState<Selection | null>(null);
   const [completed, setCompleted] = useState<CompletedPreview | null>(null);
   const [pin, setPin] = useState<CompletedPreview | null>(null);
+  const [batch, setBatch] = useState<ComparisonBatch | null>(null);
+  const currentBatch = inputsCurrent && batch?.spec === spec && batch.sim === sim &&
+    batch.catalog === catalog && batch.problemId === problem.id && batch.goal === goal && batch.runner === onPreviewSpec &&
+    batch.rows.length === problem.fixes.length && batch.rows.every((row, i) => row.id === problem.fixes[i].id) ? batch : null;
+  const comparing = Boolean(currentBatch?.open);
+  useEffect(() => {
+    if (batch && !currentBatch) setBatch(null);
+  }, [batch, currentBatch]);
   const currentFix = (entry?: Selection | null) => {
     if (!inputsCurrent || entry?.source !== spec || entry.sourceSim !== sim || entry.problemId !== problem.id) return;
     return problem.fixes.find((item) => item.id === entry.fixId);
@@ -120,21 +189,40 @@ export function ProblemUpgradeChooser({
     [active, spec, catalog]
   );
   const hasChanges = changes.length > 0;
+  const outcome = completed && completed.selection === active && completed.runner === onPreviewSpec ? completed : null;
 
   useEffect(() => {
-    if (!active || !hasChanges || !onPreviewSpec) return;
+    if (!active || !hasChanges || !onPreviewSpec || comparing || outcome) return;
     const controller = new AbortController();
     const finish = (result: FixPreviewResult | null) => {
       if (!controller.signal.aborted) setCompleted({ selection: active, runner: onPreviewSpec, result });
     };
     void onPreviewSpec(active.candidate, controller.signal).then(finish, () => finish(null));
     return () => controller.abort();
-  }, [active, hasChanges, onPreviewSpec]);
+  }, [active, hasChanges, onPreviewSpec, comparing, outcome]);
 
-  const outcome = completed && completed.selection === active && completed.runner === onPreviewSpec ? completed : null;
   const preview = outcome?.result;
   const failed = !onPreviewSpec || (outcome !== null && !preview);
   const hotendSuggestion = problem.id === "hotend_flow_limit" || problem.id === "hotend_target_unreachable";
+  const canCompareAll = hotendSuggestion || problem.category === "belt";
+  const comparisonLabel = hotendSuggestion ? "Compare all hotends" : spec.architecture === "corexy"
+    ? "Compare all gantry and belt upgrades" : "Compare all belt upgrades";
+  const openComparison = () => {
+    if (!inputsCurrent || !onPreviewSpec) return;
+    const rows = problem.fixes.map((item): CandidateRow => {
+      const previous = [outcome, pinned].find((entry) => entry?.selection.fixId === item.id && entry.result);
+      const cached = currentBatch?.rows.find((row) => row.id === item.id && row.status === "ready");
+      const candidate = previous?.selection.candidate ?? cached?.candidate ??
+        (active?.fixId === item.id ? active.candidate : applyGuidedFix(spec, item));
+      const result = previous?.result ?? cached?.result ??
+        (diffPrinterSpecs(candidate, spec, catalog).length === 0 ? { sim, bom } : undefined);
+      return {
+        id: item.id, label: item.label, candidate, result, status: result ? "ready" : "queued",
+        note: hotendSuggestion ? item.mountNote ?? "Mount details unavailable" : item.impactHint,
+      };
+    });
+    setBatch({ open: true, spec, sim, catalog, problemId: problem.id, goal, runner: onPreviewSpec, rows });
+  };
   const label = hotendSuggestion ? "Upgrade the hotend" : problem.category === "belt" && spec.architecture !== "corexy"
     ? "Tune the belt drive" : chooserLabels[problem.category];
   const skip = (button: HTMLButtonElement, option?: typeof fix) => {
@@ -167,24 +255,54 @@ export function ProblemUpgradeChooser({
         <button type="button" className="chip-btn" disabled={!inputsCurrent} aria-label={`Skip suggestion: ${label}`}
           onClick={(event) => skip(event.currentTarget)}>Skip suggestion</button>
       </div>
-      {problem.fixes.length > 0 ? <select
-        id={selectId}
-        ref={selectRef}
-        value={active?.fixId ?? ""}
-        disabled={!inputsCurrent}
-        onChange={(event) => {
-          const chosen = problem.fixes.find((item) => item.id === event.target.value);
-          setCompleted(null);
-          setSelection(chosen ? {
-            source: spec, sourceSim: sim, problemId: problem.id, fixId: chosen.id, candidate: applyGuidedFix(spec, chosen),
-          } : null);
-        }}
-      >
-        <option value="">{pinned ? "Choose another upgrade…" : "Choose an upgrade…"}</option>
-        {problem.fixes.map((item) => <option key={item.id} value={item.id} disabled={item.id === pinned?.selection.fixId}>
-          {item.label}
-        </option>)}
-      </select> : <p className="gw-goal-detail">{problem.noUpgradeReason}</p>}
+      {problem.fixes.length > 0 ? <div className="gw-upgrade-picker">
+        <select
+          id={selectId}
+          ref={selectRef}
+          value={active?.fixId ?? ""}
+          disabled={!inputsCurrent}
+          onChange={(event) => {
+            const chosen = problem.fixes.find((item) => item.id === event.target.value);
+            const cached = currentBatch?.rows.find((row) => row.id === chosen?.id && row.status === "ready");
+            const choice = chosen ? {
+              source: spec, sourceSim: sim, problemId: problem.id, fixId: chosen.id,
+              candidate: cached?.candidate ?? applyGuidedFix(spec, chosen),
+            } : null;
+            setSelection(choice);
+            setCompleted(choice && cached?.result && currentBatch ? {
+              selection: choice, runner: currentBatch.runner, result: cached.result,
+            } : null);
+          }}
+        >
+          <option value="">{pinned ? "Choose another upgrade…" : "Choose an upgrade…"}</option>
+          {problem.fixes.map((item) => <option key={item.id} value={item.id} disabled={item.id === pinned?.selection.fixId}>
+            {item.label}
+          </option>)}
+        </select>
+        {canCompareAll && (
+          <button type="button" className="btn" aria-label={comparisonLabel} aria-haspopup="dialog" disabled={!inputsCurrent || !onPreviewSpec}
+            onClick={openComparison}>Compare all</button>
+        )}
+      </div> : <p className="gw-goal-detail">{problem.noUpgradeReason}</p>}
+
+      {currentBatch?.open && (
+        <CompareAllPreviews batch={currentBatch} bom={bom} hotends={hotendSuggestion}
+          onClose={(rows) => {
+            setBatch({ ...currentBatch, open: false, rows });
+            const reviewed = rows.find((row) => row.candidate === active?.candidate && row.status === "ready");
+            if (active && reviewed?.result) {
+              setCompleted({ selection: active, runner: currentBatch.runner, result: reviewed.result });
+            }
+          }}
+          onChoose={(row, result) => {
+            const choice = { source: spec, sourceSim: sim, problemId: problem.id, fixId: row.id, candidate: row.candidate };
+            setSelection(choice);
+            setCompleted({ selection: choice, runner: currentBatch.runner, result });
+            setPin(null);
+            requestAnimationFrame(() => selectRef.current?.focus());
+          }}
+        />
+      )}
 
       {pinned && pinnedFix && (
         <>

@@ -258,6 +258,8 @@ test("Guided ranks problems for the current goal and leaves the upgrade choice t
   }));
   assert.match(heroHtml, /Y shaper limits acceleration to 5,600 mm\/s²/);
   assert.match(heroHtml, /Upgrade gantry \+ belts/);
+  assert.match(heroHtml, /aria-label="Compare all gantry and belt upgrades"/);
+  assert.doesNotMatch(heroHtml, /<dialog/);
   assert.match(heroHtml, /<option value="" selected="">Choose an upgrade…<\/option>/);
   for (const fix of accelH.topFixProblem.fixes) assert.ok(heroHtml.includes(`value="${fix.id}"`));
   assert.doesNotMatch(heroHtml, />Apply to build<|>Predicted<|>Calculating…</);
@@ -578,6 +580,45 @@ test("upgrade comparison keeps both projections on the current build and shows a
   assert.match(failed, /Unavailable/);
   assert.match(failed, /aria-label="Apply to build: CNC AWD" disabled=""/);
   assert.doesNotMatch(failed, /aria-label="Apply to build: Printed 2WD" disabled/);
+});
+
+test("Compare all shows each compatible hotend's flow, mount and cost against the installed build", async () => {
+  const { UpgradeOptionsDialog } = await vite.ssrLoadModule("/src/components/UpgradeOptionsDialog.tsx");
+  const { sim } = makeTridentFixture();
+  const current = { sim, bom: { total_cost_usd: 972 } };
+  const projected = structuredClone(sim);
+  projected.thermal.max_volumetric_flow_mm3_s = 24.5;
+  const rows = [
+    { id: "dragon", label: "Dragon HF", note: "Use the StealthBurner Dragon printhead.", status: "ready",
+      result: { sim: projected, bom: { total_cost_usd: 1010 } } },
+    { id: "v6", label: "V6", note: "", status: "ready", result: { sim, bom: { total_cost_usd: null } } },
+    { id: "chube", label: "Chube Compact", note: "", status: "failed" },
+    { id: "rapido", label: "Rapido 2 HF", note: "", status: "running" },
+    { id: "another", label: "Next hotend", note: "", status: "queued" },
+  ];
+  const html = renderToStaticMarkup(createElement(UpgradeOptionsDialog, {
+    title: "Compare hotends", current, goal: "accel", hotends: true, rows,
+    onClose() {}, onChoose() {}, onRetry() {},
+  }));
+  for (const text of [
+    "Revo Voron", "20.7 mm³/s", "24.5 mm³/s", "+3.8 mm³/s", "+$38", "No change", "Unknown",
+    "Use the StealthBurner Dragon printhead.", "3 of 5 checked", "Queued", "Calculating…", "Preview unavailable",
+    'aria-label="Review Dragon HF"', 'aria-label="Retry Chube Compact"',
+  ]) assert.ok(html.includes(text), text);
+  assert.doesNotMatch(html, /mm\/s²|Apply to build|aria-label="Review (Chube Compact|Next hotend|Rapido 2 HF)"/);
+});
+
+test("goal changes use displayed precision and the direction of the selected metric", () => {
+  const { sim } = makeTridentFixture();
+  const current = { sim, bom: { total_cost_usd: 972 } };
+  const next = { sim: structuredClone(sim), bom: { total_cost_usd: 850 } };
+  next.sim.motion_limits.achievable_max_accel_mm_s2 = 5000;
+  next.sim.static_fea.accel_deflection_y_um = 9;
+  assert.deepEqual(fixPreview.guidedGoalDelta(current, next, "accel"), { text: "−600 mm/s²", tone: "bad" });
+  assert.deepEqual(fixPreview.guidedGoalDelta(current, next, "stiffness"), { text: "−1.8 µm", tone: "good" });
+  assert.deepEqual(fixPreview.guidedGoalDelta(current, next, "budget"), { text: "−$2.94/Hz", tone: "good" });
+  next.bom.total_cost_usd = null;
+  assert.deepEqual(fixPreview.guidedGoalDelta(current, next, "budget"), { text: "Unknown", tone: "neutral" });
 });
 
 test("BaselineCompareDrawer collapses zero-delta rows when identical and leads with goal & limiter shift when changed", () => {
@@ -1057,4 +1098,68 @@ shaper_freq_x: 55.2
   assert.match(modalHtml, /43\.8 Hz/);
   assert.match(modalHtml, /kit_default/);
   assert.match(modalHtml, /Toolhead Mass/);
+});
+
+test("Guided Review shows the applied hotend, its documented mount and the modeled change from the saved build", () => {
+  const { sim: original } = makeTridentFixture();
+  const catalog = makeHotendCatalog();
+  const upgraded = structuredClone(original);
+  upgraded.spec.toolhead.hotend.preset_id = "phaetus_dragon_hf";
+  upgraded.spec.toolhead.hotend.name = "Phaetus Dragon HF";
+  upgraded.thermal.max_volumetric_flow_mm3_s = 24.5;
+  const render = (sim, baselineSim, upgradeInputsCurrent = true) =>
+    renderToStaticMarkup(createElement(GuidedWizardPanel, {
+      step: 5, spec: sim.spec, sim, baselineSim, goal: "flow", catalog, upgradeInputsCurrent,
+      baselineLabel: "Saved Trident", bom: null, baselineBom: null,
+    }));
+  const html = render(upgraded, original);
+  const section = html.match(/<section[^>]+aria-label="Parts for applied upgrades"[^>]*>(.*?)<\/section>/s)?.[1];
+  assert.ok(section);
+  assert.match(section, /Phaetus Dragon HF/);
+  assert.match(section, /Use the Dragon printhead/);
+  assert.match(section, /24\.5 mm³\/s/);
+  assert.match(section, /\+3\.8 mm³\/s/);
+  assert.match(section, /Saved Trident/);
+  assert.doesNotMatch(render(original, original), /Parts for applied upgrades/);
+  assert.doesNotMatch(render(upgraded, upgraded), /Parts for applied upgrades/);
+  assert.doesNotMatch(render(upgraded, original, false), /Parts for applied upgrades/);
+});
+
+test("applied gantry parts count additional motors, the full replacement belt and width-specific pulleys", async () => {
+  const { AppliedUpgradeParts } = await vite.ssrLoadModule("/src/components/AppliedUpgradeParts.tsx");
+  const { sim: base } = makeTridentFixture();
+  const current = structuredClone(base);
+  current.spec.gantry.hardware_kit = "monolith_printed_awd";
+  current.spec.gantry.drive_mode = "awd";
+  current.spec.gantry.belt.type = "gt2_9mm";
+  const catalog = { ...makeHotendCatalog(), gantry_hardware_kits: [{ id: "monolith_printed_awd", name: "Monolith Printed AWD" }] };
+  const item = (sku, name, specification, quantity, unit = "pcs") => ({
+    sku, category: sku.startsWith("MTR") ? "motors" : "motion", name, specification, quantity, unit,
+  });
+  const before = [
+    item("MTR-XY", "XY stepper motor", "24 V", 2),
+    item("MOT-BELT-XY", "XY Drive Belt (6 mm)", "18 N", 3.2, "m"),
+    item("MOT-PULLEY-DRV", "XY 20T pulley", "6 mm", 2),
+    item("MOT-X-CAR", "X carriage", "", 1),
+  ];
+  const after = [
+    { ...before[0], quantity: 4 },
+    item("MOT-BELT-XY", "XY Drive Belt (9 mm)", "50 N", 3.4, "m"),
+    item("MOT-PULLEY-DRV", "XY 20T pulley", "9 mm", 4),
+    before[3],
+  ];
+  function render(sim, items) {
+    return renderToStaticMarkup(createElement(AppliedUpgradeParts, {
+      current: { sim, bom: { items } }, baseline: { sim: base, bom: { items: before } },
+      baselineLabel: "Stock", goal: "accel", catalog,
+    }));
+  }
+  const html = render(current, after);
+  assert.match(html, /Monolith Printed AWD/);
+  assert.match(html, /XY stepper motor<\/span><strong>×2/);
+  assert.match(html, /XY Drive Belt \(9 mm\)<\/span><strong>3\.4 m/);
+  assert.match(html, /XY 20T pulley · 9 mm<\/span><strong>×4/);
+  assert.doesNotMatch(html, /X carriage/);
+  const tuned = before.map((part) => part.sku === "MOT-BELT-XY" ? { ...part, specification: "22 N" } : part);
+  assert.equal(render(base, tuned), "");
 });

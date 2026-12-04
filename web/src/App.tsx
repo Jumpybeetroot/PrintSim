@@ -1324,12 +1324,13 @@ export default function App() {
   const prevBom = prevSnapshot?.bom ?? null;
 
   const fetchBomForSpec = useCallback(
-    async (specData: PrinterSpecData, stockLen: number): Promise<PrinterBOMResponse | null> => {
+    async (specData: PrinterSpecData, stockLen: number, signal?: AbortSignal): Promise<PrinterBOMResponse | null> => {
       try {
         const res = await fetch("/api/bom", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ spec: specData, stock_length_mm: stockLen }),
+          signal,
         });
         if (!res.ok) return null;
         return (await res.json()) as PrinterBOMResponse;
@@ -1377,7 +1378,7 @@ export default function App() {
         if (!res.ok) return null;
         const data: SimulationResponse = await res.json();
         if (signal?.aborted) return null;
-        const bom = await fetchBomForSpec(data.spec, stockLengthRef.current);
+        const bom = await fetchBomForSpec(data.spec, stockLengthRef.current, signal);
         if (signal?.aborted) return null;
         return { sim: data, bom };
       } catch {

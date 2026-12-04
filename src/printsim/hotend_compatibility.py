@@ -9,11 +9,11 @@ from printsim.schema.printer import HOTEND_CATALOG, HotendSpec, PrinterSpec
 # is specifically the HF version. Printed Tap changes the carriage, not the printhead.
 # https://github.com/VoronDesign/Voron-Stealthburner/tree/main/STLs/Stealthburner/Printheads
 _STEALTHBURNER = {
-    "phaetus_dragon_hf": "Use the StealthBurner Dragon printhead with the groove adapter removed.",
-    "e3d_revo_voron": "Use the StealthBurner Revo Voron printhead.",
-    "e3d_v6_groove": "Use the StealthBurner V6 / Revo Six groove-mount printhead.",
-    "phaetus_rapido_2_hf": "Use the StealthBurner Rapido v2 HF printhead.",
-    "chube_compact": "Use the StealthBurner Chube Compact printhead.",
+    "phaetus_dragon_hf": "Print or source the StealthBurner Dragon printhead and remove the hotend’s groove adapter.",
+    "e3d_revo_voron": "Print or source the StealthBurner Revo Voron printhead.",
+    "e3d_v6_groove": "Print or source the StealthBurner V6 / Revo Six groove-mount printhead.",
+    "phaetus_rapido_2_hf": "Print or source the StealthBurner Rapido v2 HF printhead.",
+    "chube_compact": "Print or source the StealthBurner Chube Compact printhead.",
 }
 
 # Named mounts are required even when two hotends share a bolt pattern.

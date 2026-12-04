@@ -45,6 +45,7 @@ export interface GuidedFixAction {
   id: string;
   label: string;
   impactHint: string;
+  mountNote?: string;
   changeLabel: string;
   /** True for low-cost / free tuning or printed upgrades (boosted when goal === "budget"). */
   lowCost?: boolean;
@@ -814,16 +815,18 @@ export function buildGuidedProblems(
     const installed = installedHotendId(spec, catalog);
     const fixes: GuidedFixAction[] = compatibleHotendPresets(spec, catalog)
       .filter((hp) => hp.id !== installed && hp.max_temp_c >= th.target_temp_c)
-      .map((hp) => ({
-        id: `fix-hotend-${hp.id}`,
-        label: hp.short_name || hp.name,
-        impactHint: [
-          hotendMountNote(spec, hp, catalog),
-          `Preview ${hp.short_name || hp.name} with ${th.filament_name} at ${th.target_temp_c}°C.`,
-        ].filter(Boolean).join(" "),
-        changeLabel: `Hotend → ${hp.short_name || hp.name}`,
-        apply: (draft) => applyHotendPreset(draft, hp, catalog),
-      }));
+      .map((hp): GuidedFixAction => {
+        const label = hp.short_name || hp.name;
+        const mountNote = hotendMountNote(spec, hp, catalog);
+        return {
+          id: `fix-hotend-${hp.id}`,
+          label,
+          mountNote,
+          impactHint: [mountNote, `Preview ${label} with ${th.filament_name} at ${th.target_temp_c}°C.`].filter(Boolean).join(" "),
+          changeLabel: `Hotend → ${label}`,
+          apply: (draft) => applyHotendPreset(draft, hp, catalog),
+        };
+      });
     const noUpgradeReason = fixes.length
       ? undefined
       : `No compatible hotend replacement is listed for ${spec.toolhead.name} at ${th.target_temp_c}°C.`;
