@@ -104,6 +104,21 @@ class PrinterBOM:
     total_belt_length_m: float
     total_extrusion_length_m: float
 
+    def breakeven_quote(
+        self,
+        *,
+        target_budget_usd: float | None = None,
+        comparator_bom: PrinterBOM | None = None,
+        comparator_total_cost_usd: float | None = None,
+    ) -> BOMBreakEvenQuote:
+        """Compute break-even installed cost threshold for unpriced items in this BOM."""
+        return compute_bom_breakeven_quote(
+            self,
+            target_budget_usd=target_budget_usd,
+            comparator_bom=comparator_bom,
+            comparator_total_cost_usd=comparator_total_cost_usd,
+        )
+
     def to_dict(self) -> dict:
         """Return a cleanly rounded, JSON-serializable dictionary representation."""
         return {
@@ -2485,4 +2500,398 @@ def generate_bom(
         total_fasteners=total_fasteners,
         total_belt_length_m=total_belt_length_m,
         total_extrusion_length_m=total_extrusion_length_m,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Break-Even Quote Thresholds & Upgrade Cost-Per-Gain Analysis (Rank 37)
+# ---------------------------------------------------------------------------
+
+# metric_name -> (min_meaningful_abs_gain, unit_scale, unit_label, higher_is_better)
+DEFAULT_GAIN_NOISE_FLOORS: dict[str, tuple[float, float, str, bool]] = {
+    "safe_max_accel_mm_s2": (250.0, 1000.0, "$/(1000 mm/s²)", True),
+    "fundamental_freq_hz": (1.0, 1.0, "$/Hz", True),
+    "nozzle_deflection_um": (0.5, 1.0, "$/µm", False),
+    "max_flow_mm3_s": (1.0, 1.0, "$/(mm³/s)", True),
+    "composite_score": (1.0, 1.0, "$/pt", True),
+}
+
+
+@dataclass
+class BOMBreakEvenQuote:
+    """Break-even installed cost threshold for unpriced BOM items.
+
+    Captures the exact maximum total installed cost (``breakeven_unpriced_budget_usd``)
+    for all unpriced items at which the build still meets a target budget or beats a
+    chosen comparator's total cost. When all unpriced items share a single unit
+    (e.g. ``pairs`` for linear motors), also reports the per-unit break-even threshold
+    ``breakeven_unit_cost_usd``.
+    """
+
+    basis: str
+    target_total_cost_usd: float | None
+    known_subtotal_usd: float
+    unpriced_items: list[str]
+    unpriced_total_quantity: float
+    unpriced_unit: str | None
+    breakeven_unpriced_budget_usd: float | None
+    breakeven_unit_cost_usd: float | None
+    raw_headroom_usd: float | None
+    meets_target_if_priced: bool | None
+    decision: str
+    reason: str
+
+    def to_dict(self) -> dict:
+        return {
+            "basis": self.basis,
+            "target_total_cost_usd": self.target_total_cost_usd,
+            "known_subtotal_usd": round(float(self.known_subtotal_usd), 2),
+            "unpriced_items": list(self.unpriced_items),
+            "unpriced_total_quantity": round(float(self.unpriced_total_quantity), 4),
+            "unpriced_unit": self.unpriced_unit,
+            "breakeven_unpriced_budget_usd": self.breakeven_unpriced_budget_usd,
+            "breakeven_unit_cost_usd": self.breakeven_unit_cost_usd,
+            "raw_headroom_usd": self.raw_headroom_usd,
+            "meets_target_if_priced": self.meets_target_if_priced,
+            "decision": self.decision,
+            "reason": self.reason,
+        }
+
+
+@dataclass
+class UpgradeCostPerGain:
+    """Incremental cost per unit of selected performance gain for a package upgrade.
+
+    ``cost_per_gain_unit_usd`` is explicitly suppressed (``None``) whenever the cost
+    delta is unresolved, the performance gain is zero or negative, or the gain falls
+    below the noise/repeatability floor (``min_gain_threshold``).
+    """
+
+    metric: str
+    unit_label: str
+    unit_scale: float
+    delta_cost_usd: float | None
+    delta_gain: float | None
+    min_gain_threshold: float
+    cost_per_gain_unit_usd: float | None
+    suppressed: bool
+    suppression_reason: str | None = None
+
+    def to_dict(self) -> dict:
+        return {
+            "metric": self.metric,
+            "unit_label": self.unit_label,
+            "unit_scale": float(self.unit_scale),
+            "delta_cost_usd": (
+                round(float(self.delta_cost_usd), 2) if self.delta_cost_usd is not None else None
+            ),
+            "delta_gain": (
+                round(float(self.delta_gain), 4) if self.delta_gain is not None else None
+            ),
+            "min_gain_threshold": round(float(self.min_gain_threshold), 4),
+            "cost_per_gain_unit_usd": self.cost_per_gain_unit_usd,
+            "suppressed": bool(self.suppressed),
+            "suppression_reason": self.suppression_reason,
+        }
+
+
+def _validate_nonnegative_finite(value: float, name: str) -> float:
+    val = float(value)
+    if not math.isfinite(val) or val < 0.0:
+        raise ValueError(f"{name} must be finite and >= 0, got {value!r}")
+    return val
+
+
+def compute_bom_breakeven_quote(
+    bom: PrinterBOM,
+    *,
+    target_budget_usd: float | None = None,
+    comparator_bom: PrinterBOM | None = None,
+    comparator_total_cost_usd: float | None = None,
+) -> BOMBreakEvenQuote:
+    """Compute the exact break-even quote threshold for unpriced BOM items.
+
+    Exactly one of ``target_budget_usd``, ``comparator_bom``, or
+    ``comparator_total_cost_usd`` must be provided.
+    """
+    provided = sum(
+        x is not None for x in (target_budget_usd, comparator_bom, comparator_total_cost_usd)
+    )
+    if provided != 1:
+        raise ValueError(
+            "Provide exactly one of target_budget_usd, comparator_bom, or comparator_total_cost_usd."
+        )
+
+    known_subtotal = round(float(bom.known_subtotal_usd), 2)
+    unpriced_line_items = [item for item in bom.items if item.total_cost_usd is None]
+    unpriced_skus = list(bom.unpriced_items)
+    unpriced_qty = sum(float(item.quantity) for item in unpriced_line_items)
+    units = {item.unit for item in unpriced_line_items}
+    unpriced_unit = next(iter(units)) if len(units) == 1 else None
+
+    if target_budget_usd is not None:
+        basis = "target_budget"
+        target_val = round(_validate_nonnegative_finite(target_budget_usd, "target_budget_usd"), 2)
+    elif comparator_bom is not None:
+        basis = "comparator"
+        if comparator_bom.total_cost_usd is None:
+            return BOMBreakEvenQuote(
+                basis=basis,
+                target_total_cost_usd=None,
+                known_subtotal_usd=known_subtotal,
+                unpriced_items=unpriced_skus,
+                unpriced_total_quantity=unpriced_qty,
+                unpriced_unit=unpriced_unit,
+                breakeven_unpriced_budget_usd=None,
+                breakeven_unit_cost_usd=None,
+                raw_headroom_usd=None,
+                meets_target_if_priced=None,
+                decision="unresolved_comparator",
+                reason="Comparator BOM also has unpriced items; supply comparator prices first.",
+            )
+        target_val = round(
+            _validate_nonnegative_finite(comparator_bom.total_cost_usd, "comparator_bom.total_cost_usd"),
+            2,
+        )
+    else:
+        basis = "comparator"
+        assert comparator_total_cost_usd is not None
+        target_val = round(
+            _validate_nonnegative_finite(comparator_total_cost_usd, "comparator_total_cost_usd"),
+            2,
+        )
+
+    # Case 1: Fully priced build — evaluate direct budget/comparator decision.
+    if not unpriced_skus and bom.total_cost_usd is not None:
+        total_cost = round(float(bom.total_cost_usd), 2)
+        headroom = round(target_val - total_cost, 2)
+        if basis == "target_budget":
+            meets = headroom >= 0.0
+            decision = "within_budget" if meets else "over_budget"
+            reason = (
+                f"Fully priced build (${total_cost:,.2f}) is within the ${target_val:,.2f} budget "
+                f"by ${headroom:,.2f}."
+                if meets
+                else f"Fully priced build (${total_cost:,.2f}) exceeds the ${target_val:,.2f} budget "
+                f"by ${abs(headroom):,.2f}."
+            )
+        else:
+            if headroom > 0.0:
+                meets = True
+                decision = "beats_comparator"
+                reason = (
+                    f"Fully priced build (${total_cost:,.2f}) beats comparator (${target_val:,.2f}) "
+                    f"by ${headroom:,.2f}."
+                )
+            elif headroom == 0.0:
+                meets = False
+                decision = "ties_comparator"
+                reason = (
+                    f"Fully priced build (${total_cost:,.2f}) ties comparator (${target_val:,.2f})."
+                )
+            else:
+                meets = False
+                decision = "exceeds_comparator"
+                reason = (
+                    f"Fully priced build (${total_cost:,.2f}) exceeds comparator (${target_val:,.2f}) "
+                    f"by ${abs(headroom):,.2f}."
+                )
+        return BOMBreakEvenQuote(
+            basis=basis,
+            target_total_cost_usd=target_val,
+            known_subtotal_usd=known_subtotal,
+            unpriced_items=[],
+            unpriced_total_quantity=0.0,
+            unpriced_unit=None,
+            breakeven_unpriced_budget_usd=None,
+            breakeven_unit_cost_usd=None,
+            raw_headroom_usd=headroom,
+            meets_target_if_priced=meets,
+            decision=decision,
+            reason=reason,
+        )
+
+    # Case 2: Build has one or more unpriced items.
+    headroom = round(target_val - known_subtotal, 2)
+    if headroom < 0.0:
+        return BOMBreakEvenQuote(
+            basis=basis,
+            target_total_cost_usd=target_val,
+            known_subtotal_usd=known_subtotal,
+            unpriced_items=unpriced_skus,
+            unpriced_total_quantity=unpriced_qty,
+            unpriced_unit=unpriced_unit,
+            breakeven_unpriced_budget_usd=None,
+            breakeven_unit_cost_usd=None,
+            raw_headroom_usd=headroom,
+            meets_target_if_priced=False,
+            decision="infeasible_at_zero_quote",
+            reason=(
+                f"Known subtotal (${known_subtotal:,.2f}) already exceeds target "
+                f"(${target_val:,.2f}) by ${abs(headroom):,.2f} before quoting "
+                f"{', '.join(unpriced_skus)}."
+            ),
+        )
+
+    unit_threshold = (
+        round(headroom / unpriced_qty, 4)
+        if (unpriced_unit is not None and unpriced_qty > 0.0)
+        else None
+    )
+    target_desc = (
+        f"the ${target_val:,.2f} budget"
+        if basis == "target_budget"
+        else f"comparator (${target_val:,.2f})"
+    )
+    unit_note = (
+        f" (${unit_threshold:,.4f} per {unpriced_unit} across {unpriced_qty:g} {unpriced_unit})"
+        if unit_threshold is not None and unpriced_unit is not None
+        else ""
+    )
+    return BOMBreakEvenQuote(
+        basis=basis,
+        target_total_cost_usd=target_val,
+        known_subtotal_usd=known_subtotal,
+        unpriced_items=unpriced_skus,
+        unpriced_total_quantity=unpriced_qty,
+        unpriced_unit=unpriced_unit,
+        breakeven_unpriced_budget_usd=headroom,
+        breakeven_unit_cost_usd=unit_threshold,
+        raw_headroom_usd=headroom,
+        meets_target_if_priced=None,
+        decision="quote_required",
+        reason=(
+            f"Unpriced items ({', '.join(unpriced_skus)}) must total at most "
+            f"${headroom:,.2f}{unit_note} to stay within {target_desc}."
+        ),
+    )
+
+
+def compute_upgrade_cost_per_gain(
+    baseline_cost_usd: float | None,
+    upgrade_cost_usd: float | None,
+    baseline_metric: float | None,
+    upgrade_metric: float | None,
+    *,
+    metric: str = "safe_max_accel_mm_s2",
+    higher_is_better: bool | None = None,
+    unit_scale: float | None = None,
+    unit_label: str | None = None,
+    min_gain_abs: float | None = None,
+    min_gain_rel: float = 0.02,
+    gain_uncertainty: float | None = None,
+) -> UpgradeCostPerGain:
+    """Compute incremental cost per unit of performance gain for a package upgrade.
+
+    Explicitly suppresses the ratio (returns ``cost_per_gain_unit_usd=None`` and
+    ``suppressed=True``) whenever either cost is unresolved, either metric is
+    unresolved, the gain is zero/negative, or the gain is below the noise/repeatability
+    floor ``max(min_gain_abs, abs(baseline_metric) * min_gain_rel, gain_uncertainty)``.
+    """
+    default_abs, default_scale, default_label, default_hib = DEFAULT_GAIN_NOISE_FLOORS.get(
+        metric, (1e-6, 1.0, "$/unit", True)
+    )
+    eff_scale = float(unit_scale if unit_scale is not None else default_scale)
+    if not math.isfinite(eff_scale) or eff_scale <= 0.0:
+        raise ValueError(f"unit_scale must be finite and > 0, got {eff_scale!r}")
+    eff_label = unit_label if unit_label is not None else default_label
+    eff_hib = default_hib if higher_is_better is None else bool(higher_is_better)
+    eff_abs = float(min_gain_abs if min_gain_abs is not None else default_abs)
+    eff_rel = max(0.0, float(min_gain_rel))
+
+    unc_floor = 0.0
+    if gain_uncertainty is not None and math.isfinite(float(gain_uncertainty)):
+        unc_floor = max(0.0, float(gain_uncertainty))
+
+    # 1. Check metric availability first to compute delta_gain and threshold.
+    metric_resolved = (
+        baseline_metric is not None
+        and upgrade_metric is not None
+        and math.isfinite(float(baseline_metric))
+        and math.isfinite(float(upgrade_metric))
+    )
+    cost_resolved = (
+        baseline_cost_usd is not None
+        and upgrade_cost_usd is not None
+        and math.isfinite(float(baseline_cost_usd))
+        and math.isfinite(float(upgrade_cost_usd))
+    )
+
+    delta_cost = (
+        round(float(upgrade_cost_usd) - float(baseline_cost_usd), 2)
+        if cost_resolved
+        else None
+    )
+
+    if not metric_resolved:
+        threshold = max(eff_abs, unc_floor)
+        return UpgradeCostPerGain(
+            metric=metric,
+            unit_label=eff_label,
+            unit_scale=eff_scale,
+            delta_cost_usd=delta_cost,
+            delta_gain=None,
+            min_gain_threshold=threshold,
+            cost_per_gain_unit_usd=None,
+            suppressed=True,
+            suppression_reason="unresolved_gain",
+        )
+
+    assert baseline_metric is not None and upgrade_metric is not None
+    base_val = float(baseline_metric)
+    upg_val = float(upgrade_metric)
+    delta_gain = (upg_val - base_val) if eff_hib else (base_val - upg_val)
+    threshold = max(eff_abs, abs(base_val) * eff_rel, unc_floor)
+
+    if not cost_resolved:
+        return UpgradeCostPerGain(
+            metric=metric,
+            unit_label=eff_label,
+            unit_scale=eff_scale,
+            delta_cost_usd=None,
+            delta_gain=delta_gain,
+            min_gain_threshold=threshold,
+            cost_per_gain_unit_usd=None,
+            suppressed=True,
+            suppression_reason="unresolved_cost",
+        )
+
+    if delta_gain <= 0.0:
+        return UpgradeCostPerGain(
+            metric=metric,
+            unit_label=eff_label,
+            unit_scale=eff_scale,
+            delta_cost_usd=delta_cost,
+            delta_gain=delta_gain,
+            min_gain_threshold=threshold,
+            cost_per_gain_unit_usd=None,
+            suppressed=True,
+            suppression_reason="non_positive_gain",
+        )
+
+    if delta_gain < threshold:
+        return UpgradeCostPerGain(
+            metric=metric,
+            unit_label=eff_label,
+            unit_scale=eff_scale,
+            delta_cost_usd=delta_cost,
+            delta_gain=delta_gain,
+            min_gain_threshold=threshold,
+            cost_per_gain_unit_usd=None,
+            suppressed=True,
+            suppression_reason="negligible_gain",
+        )
+
+    assert delta_cost is not None
+    ratio = round(delta_cost / (delta_gain / eff_scale), 2)
+    return UpgradeCostPerGain(
+        metric=metric,
+        unit_label=eff_label,
+        unit_scale=eff_scale,
+        delta_cost_usd=delta_cost,
+        delta_gain=delta_gain,
+        min_gain_threshold=threshold,
+        cost_per_gain_unit_usd=ratio,
+        suppressed=False,
+        suppression_reason=None,
     )

@@ -7,6 +7,7 @@ design while preserving the user's architecture, build volume, and outer frame d
 from __future__ import annotations
 
 import copy
+import math
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -14,7 +15,13 @@ from typing import Any
 import numpy as np
 
 from printsim.engine.evaluator import SimulationReport, evaluate_printer
-from printsim.geometry.bom import generate_bom
+from printsim.geometry.bom import (
+    BOMBreakEvenQuote,
+    UpgradeCostPerGain,
+    compute_bom_breakeven_quote,
+    compute_upgrade_cost_per_gain,
+    generate_bom,
+)
 from printsim.geometry.builder import build_assembly
 from printsim.kinematics import analyze_kinematics
 from printsim.schema import (
@@ -214,6 +221,9 @@ class ParetoPoint:
     primary_problem_subsystem: str | None = None
     feasible: bool = True
     failed_constraints: list[str] = field(default_factory=list)
+    unpriced_items: list[str] = field(default_factory=list)
+    breakeven_unpriced_budget_usd: float | None = None
+    cost_per_1000_accel_usd: float | None = None
 
     def to_dict(self, include_spec: bool = True) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -230,6 +240,17 @@ class ParetoPoint:
             "composite_score": round(float(self.composite_score), 1),
             "feasible": bool(self.feasible),
             "failed_constraints": list(self.failed_constraints),
+            "unpriced_items": list(self.unpriced_items),
+            "breakeven_unpriced_budget_usd": (
+                round(float(self.breakeven_unpriced_budget_usd), 2)
+                if self.breakeven_unpriced_budget_usd is not None
+                else None
+            ),
+            "cost_per_1000_accel_usd": (
+                round(float(self.cost_per_1000_accel_usd), 2)
+                if self.cost_per_1000_accel_usd is not None
+                else None
+            ),
         }
         if self.primary_problem_subsystem is not None:
             payload["primary_problem_subsystem"] = self.primary_problem_subsystem
@@ -249,6 +270,9 @@ class ParetoResult:
     baseline: ParetoPoint
     pareto_front: list[ParetoPoint]
     unpriced_feasible_count: int = 0
+    target_budget_usd: float | None = None
+    comparator_total_cost_usd: float | None = None
+    unpriced_candidates: list[ParetoPoint] = field(default_factory=list)
 
     def to_dict(self, include_specs: bool = True) -> dict[str, Any]:
         return {
@@ -259,6 +283,19 @@ class ParetoResult:
             "baseline": self.baseline.to_dict(include_spec=include_specs),
             "pareto_front": [pt.to_dict(include_spec=include_specs) for pt in self.pareto_front],
             "unpriced_feasible_count": self.unpriced_feasible_count,
+            "target_budget_usd": (
+                round(float(self.target_budget_usd), 2)
+                if self.target_budget_usd is not None
+                else None
+            ),
+            "comparator_total_cost_usd": (
+                round(float(self.comparator_total_cost_usd), 2)
+                if self.comparator_total_cost_usd is not None
+                else None
+            ),
+            "unpriced_candidates": [
+                pt.to_dict(include_spec=include_specs) for pt in self.unpriced_candidates
+            ],
         }
 
 
@@ -753,6 +790,7 @@ def _evaluate_spec_candidate(
         primary_problem_subsystem=primary_subsystem,
         feasible=feasible,
         failed_constraints=failed_constraints,
+        unpriced_items=list(report.bom_unpriced_items),
     )
     return _EvaluatedCandidate(point=point, g=g_tuple)
 
@@ -1155,6 +1193,7 @@ def evaluate_pareto_batch(
                 "total_mass_kg": float(pt.total_mass_kg),
                 "composite_score": float(pt.composite_score),
                 "primary_problem_subsystem": pt.primary_problem_subsystem,
+                "unpriced_items": list(pt.unpriced_items),
             }
             memo[key] = rec
         results.append(dict(rec))
@@ -1186,12 +1225,14 @@ def _candidate_from_record(
     if _record_needs_bom(rec, spec):
         bom = generate_bom(spec)
         cost, subtotal, mass = bom.total_cost_usd, bom.known_subtotal_usd, bom.total_mass_kg
+        unpriced_items = list(bom.unpriced_items)
     else:
         cost = rec["total_cost_usd"]
         subtotal = rec.get("known_subtotal_usd")
         if subtotal is None:
             subtotal = cost
         mass = rec["total_mass_kg"]
+        unpriced_items = list(rec.get("unpriced_items") or [])
     point = ParetoPoint(
         id=point_id,
         label=label,
@@ -1208,6 +1249,7 @@ def _candidate_from_record(
         primary_problem_subsystem=rec.get("primary_problem_subsystem"),
         feasible=bool(rec["feasible"]) and not failed,
         failed_constraints=failed,
+        unpriced_items=unpriced_items,
     )
     return _EvaluatedCandidate(point=point, g=g)
 
@@ -1297,6 +1339,159 @@ def evolve_pareto_offspring(
     return offspring
 
 
+# ---------------------------------------------------------------------------
+# Break-Even Quote Thresholds & Upgrade Cost-Per-Gain Helpers (Rank 37)
+# ---------------------------------------------------------------------------
+
+_PARETO_METRIC_ATTRS: dict[str, str] = {
+    "safe_max_accel_mm_s2": "safe_max_accel_mm_s2",
+    "nozzle_deflection_um": "nozzle_deflection_um",
+    "fundamental_freq_hz": "fundamental_freq_hz",
+    "max_flow_mm3_s": "max_flow_mm3_s",
+    "composite_score": "composite_score",
+}
+
+
+def _validate_optional_budget(value: float | None, name: str) -> float | None:
+    if value is None:
+        return None
+    val = float(value)
+    if not math.isfinite(val) or val < 0.0:
+        raise ValueError(f"{name} must be finite and >= 0, got {value!r}")
+    return round(val, 2)
+
+
+def _breakeven_budget_for_point(point: ParetoPoint, threshold_usd: float | None) -> float | None:
+    """Return max installed cost for unpriced items to meet threshold_usd, or None."""
+    if point.total_cost_usd is not None or threshold_usd is None:
+        return None
+    headroom = round(float(threshold_usd) - float(point.known_subtotal_usd), 2)
+    return headroom if headroom >= 0.0 else None
+
+
+def evaluate_pareto_point_breakeven(
+    point: ParetoPoint,
+    *,
+    target_budget_usd: float | None = None,
+    comparator: ParetoPoint | None = None,
+    comparator_total_cost_usd: float | None = None,
+) -> BOMBreakEvenQuote:
+    """Compute break-even quote threshold for a ParetoPoint against a budget or comparator."""
+    provided = sum(
+        x is not None for x in (target_budget_usd, comparator, comparator_total_cost_usd)
+    )
+    if provided != 1:
+        raise ValueError(
+            "Provide exactly one of target_budget_usd, comparator, or comparator_total_cost_usd."
+        )
+
+    bom = generate_bom(point.spec)
+    if comparator is not None:
+        comp_bom = generate_bom(comparator.spec)
+        if comparator.total_cost_usd is None and comp_bom.total_cost_usd is None:
+            return compute_bom_breakeven_quote(bom, comparator_bom=comp_bom)
+        if comparator.total_cost_usd is None:
+            return BOMBreakEvenQuote(
+                basis="comparator",
+                target_total_cost_usd=None,
+                known_subtotal_usd=round(float(point.known_subtotal_usd), 2),
+                unpriced_items=list(point.unpriced_items or bom.unpriced_items),
+                unpriced_total_quantity=0.0,
+                unpriced_unit=None,
+                breakeven_unpriced_budget_usd=None,
+                breakeven_unit_cost_usd=None,
+                raw_headroom_usd=None,
+                meets_target_if_priced=None,
+                decision="unresolved_comparator",
+                reason="Comparator point has unpriced items; supply comparator prices first.",
+            )
+        return compute_bom_breakeven_quote(
+            bom, comparator_total_cost_usd=float(comparator.total_cost_usd)
+        )
+
+    return compute_bom_breakeven_quote(
+        bom,
+        target_budget_usd=target_budget_usd,
+        comparator_total_cost_usd=comparator_total_cost_usd,
+    )
+
+
+def evaluate_pareto_upgrade_cost_per_gain(
+    baseline: ParetoPoint,
+    candidate: ParetoPoint,
+    *,
+    metric: str = "safe_max_accel_mm_s2",
+    min_gain_abs: float | None = None,
+    min_gain_rel: float = 0.02,
+    gain_uncertainty: float | None = None,
+) -> UpgradeCostPerGain:
+    """Compute incremental cost per unit of gain from ``baseline`` to ``candidate``.
+
+    Suppresses the ratio (returns ``cost_per_gain_unit_usd=None``) when either build
+    is unpriced, the gain is non-positive, or the gain is below noise/repeatability.
+    """
+    attr = _PARETO_METRIC_ATTRS.get(metric)
+    if attr is None:
+        raise ValueError(
+            f"Unsupported Pareto metric {metric!r}; choose from {sorted(_PARETO_METRIC_ATTRS)}"
+        )
+    return compute_upgrade_cost_per_gain(
+        baseline_cost_usd=baseline.total_cost_usd,
+        upgrade_cost_usd=candidate.total_cost_usd,
+        baseline_metric=float(getattr(baseline, attr)),
+        upgrade_metric=float(getattr(candidate, attr)),
+        metric=metric,
+        min_gain_abs=min_gain_abs,
+        min_gain_rel=min_gain_rel,
+        gain_uncertainty=gain_uncertainty,
+    )
+
+
+def _extract_unpriced_candidates(
+    designs: list[_EvaluatedCandidate],
+    threshold_usd: float | None,
+    max_points: int = MAX_PARETO_POINTS,
+) -> list[ParetoPoint]:
+    """Collect deduplicated feasible unpriced candidates with break-even thresholds."""
+    pool = [c for c in designs if c.feasible and c.point.total_cost_usd is None]
+    if not pool:
+        return []
+    by_obj: dict[tuple[float, float, float], _EvaluatedCandidate] = {}
+    for cand in pool:
+        key = (
+            round(cand.point.known_subtotal_usd, 2),
+            round(cand.point.safe_max_accel_mm_s2, 1),
+            round(cand.point.nozzle_deflection_um, 2),
+        )
+        prev = by_obj.get(key)
+        if prev is None or cand.point.composite_score > prev.point.composite_score:
+            by_obj[key] = cand
+    ordered = sorted(
+        by_obj.values(),
+        key=lambda c: (
+            c.point.known_subtotal_usd,
+            -c.point.safe_max_accel_mm_s2,
+            c.point.nozzle_deflection_um,
+        ),
+    )[:max_points]
+    out: list[ParetoPoint] = []
+    for i, cand in enumerate(ordered):
+        pt = cand.point
+        out.append(
+            replace(
+                pt,
+                id=pt.id if pt.id == "baseline" else f"unpriced_{i + 1:02d}",
+                label=pt.label or f"Unpriced #{i + 1}",
+                changes=list(pt.changes),
+                failed_constraints=list(pt.failed_constraints),
+                unpriced_items=list(pt.unpriced_items),
+                breakeven_unpriced_budget_usd=_breakeven_budget_for_point(pt, threshold_usd),
+                cost_per_1000_accel_usd=None,
+            )
+        )
+    return out
+
+
 def finalize_pareto_from_evaluations(
     base_spec: PrinterSpec,
     evaluations: list[dict[str, Any]],
@@ -1306,8 +1501,15 @@ def finalize_pareto_from_evaluations(
     generations: int = 1,
     filament_id: str = "pla",
     backend: str = "numpy (parallel batch)",
+    target_budget_usd: float | None = None,
+    comparator_total_cost_usd: float | None = None,
 ) -> ParetoResult:
     """Assemble a ``ParetoResult`` from pre-evaluated batch records (e.g., from Web Workers)."""
+    if target_budget_usd is not None and comparator_total_cost_usd is not None:
+        raise ValueError("Specify at most one of target_budget_usd or comparator_total_cost_usd.")
+    budget_val = _validate_optional_budget(target_budget_usd, "target_budget_usd")
+    comp_val = _validate_optional_budget(comparator_total_cost_usd, "comparator_total_cost_usd")
+
     baseline_spec = copy.deepcopy(base_spec)
     baseline_changes = ["Baseline (unchanged)"]
     if baseline_evaluation is not None:
@@ -1319,7 +1521,13 @@ def finalize_pareto_from_evaluations(
 
     candidates = _candidates_from_records(base_spec, evaluations)
     return _build_pareto_result(
-        baseline_cand, candidates, backend, max(4, int(population_size)), max(1, int(generations))
+        baseline_cand,
+        candidates,
+        backend,
+        max(4, int(population_size)),
+        max(1, int(generations)),
+        target_budget_usd=budget_val,
+        comparator_total_cost_usd=comp_val,
     )
 
 
@@ -1329,6 +1537,9 @@ def _build_pareto_result(
     backend: str,
     population_size: int,
     generations: int,
+    *,
+    target_budget_usd: float | None = None,
+    comparator_total_cost_usd: float | None = None,
 ) -> ParetoResult:
     baseline_key = _encode_baseline_vector(baseline.point.spec)
     designs = [baseline]
@@ -1336,14 +1547,46 @@ def _build_pareto_result(
         candidate for key, candidate in candidates.items()
         if key != baseline_key or candidate.point.spec != baseline.point.spec
     )
+    raw_front = _extract_pareto_front(designs, baseline.point.spec)
+    front: list[ParetoPoint] = []
+    for pt in raw_front:
+        if pt.changes == ["Baseline (unchanged)"]:
+            cpg_val = None
+        else:
+            cpg_val = evaluate_pareto_upgrade_cost_per_gain(
+                baseline.point, pt, metric="safe_max_accel_mm_s2"
+            ).cost_per_gain_unit_usd
+        front.append(replace(pt, cost_per_1000_accel_usd=cpg_val))
+
+    if target_budget_usd is not None:
+        effective_threshold: float | None = target_budget_usd
+    elif comparator_total_cost_usd is not None:
+        effective_threshold = comparator_total_cost_usd
+    elif front and front[0].total_cost_usd is not None:
+        effective_threshold = round(float(front[0].total_cost_usd), 2)
+    else:
+        effective_threshold = None
+
+    baseline_point = replace(
+        baseline.point,
+        breakeven_unpriced_budget_usd=_breakeven_budget_for_point(
+            baseline.point, effective_threshold
+        ),
+        cost_per_1000_accel_usd=None,
+    )
+    unpriced_candidates = _extract_unpriced_candidates(designs, effective_threshold)
+
     return ParetoResult(
         backend=backend,
         evaluations=len(candidates) + 1,
         population_size=population_size,
         generations=generations,
-        baseline=baseline.point,
-        pareto_front=_extract_pareto_front(designs, baseline.point.spec),
+        baseline=baseline_point,
+        pareto_front=front,
         unpriced_feasible_count=sum(c.feasible and c.point.total_cost_usd is None for c in designs),
+        target_budget_usd=target_budget_usd,
+        comparator_total_cost_usd=comparator_total_cost_usd,
+        unpriced_candidates=unpriced_candidates,
     )
 
 
@@ -1359,6 +1602,9 @@ def optimize_pareto_front(
     seed: int = 42,
     filament_id: str = "pla",
     progress_cb: Callable[[int, int, str], None] | None = None,
+    *,
+    target_budget_usd: float | None = None,
+    comparator_total_cost_usd: float | None = None,
 ) -> ParetoResult:
     """Explore the Speed vs. Stiffness vs. Build Cost Pareto frontier using NSGA-II.
 
@@ -1377,7 +1623,18 @@ def optimize_pareto_front(
         Filament material ID passed to ``evaluate_printer`` (default ``"pla"``).
     progress_cb:
         Optional callback ``(current_gen, total_gens, message)`` invoked per generation.
+    target_budget_usd:
+        Optional user target budget (USD) used to compute ``breakeven_unpriced_budget_usd``
+        for unpriced feasible candidates. Mutually exclusive with ``comparator_total_cost_usd``.
+    comparator_total_cost_usd:
+        Optional comparator build total cost (USD) used to compute
+        ``breakeven_unpriced_budget_usd`` for unpriced feasible candidates.
     """
+    if target_budget_usd is not None and comparator_total_cost_usd is not None:
+        raise ValueError("Specify at most one of target_budget_usd or comparator_total_cost_usd.")
+    budget_val = _validate_optional_budget(target_budget_usd, "target_budget_usd")
+    comp_val = _validate_optional_budget(comparator_total_cost_usd, "comparator_total_cost_usd")
+
     pop_size = max(4, int(population_size))
     n_gen = max(1, int(generations))
     bounds = _gene_upper_bounds(baseline_spec)
@@ -1492,4 +1749,12 @@ def optimize_pareto_front(
         )
         backend = "numpy (NSGA-II fallback)"
 
-    return _build_pareto_result(baseline_cand, cache, backend, pop_size, n_gen)
+    return _build_pareto_result(
+        baseline_cand,
+        cache,
+        backend,
+        pop_size,
+        n_gen,
+        target_budget_usd=budget_val,
+        comparator_total_cost_usd=comp_val,
+    )
