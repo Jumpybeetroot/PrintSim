@@ -33,6 +33,221 @@ RINGING_VISIBLE_AMPLITUDE_UM: float = 15.0  # Physical onset of visible ghosting
 RINGING_SEVERE_AMPLITUDE_UM: float = 50.0  # Severe ringing reference scale (severity = 1.0)
 CORNER_SMOOTHING_LIMIT_UM: float = DEFAULT_TARGET_SMOOTHING * 1e3  # 120 um Klipper smoothing limit
 
+_DEFECT_SEVERITY_TIER: dict[str, int] = {
+    "infeasible_motion": 4,
+    "step_skip": 3,
+    "belt_slip": 3,
+    "underextrusion": 2,
+    "ringing": 1,
+    "smoothing": 1,
+    "cooling": 1,
+}
+
+
+def _segment_fault_names(seg: ToolpathSegmentResult) -> tuple[str, ...]:
+    """Return deduplicated active fault names on a segment, preserving order."""
+    names: list[str] = []
+    for d in seg.defects:
+        if d and d not in ("ok", "travel") and d not in names:
+            names.append(d)
+    if seg.defect and seg.defect not in ("ok", "travel") and seg.defect not in names:
+        names.append(seg.defect)
+    if not seg.motion_feasible and "infeasible_motion" not in names:
+        names.append("infeasible_motion")
+    return tuple(names)
+
+
+def _downsample_toolpath_segments(
+    segments: list[ToolpathSegmentResult],
+    max_segments: int,
+) -> list[ToolpathSegmentResult]:
+    """Fault- and extrema-preserving bucketed downsampling for large toolpaths.
+
+    Always preserves first/last segments, global & per-bucket first violation,
+    worst excursion, and local extrema (peak flow, peak ringing, peak smoothing)
+    while staying strictly within ``max_segments`` and preserving original order,
+    segment ``index``, and G-code ``source_line``.
+    """
+    if max_segments <= 0 or not segments:
+        return []
+    n = len(segments)
+    if n <= max_segments:
+        return segments
+    if max_segments == 1:
+        return [segments[0]]
+    if max_segments == 2:
+        return [segments[0], segments[-1]]
+
+    # Precompute per-segment metrics once in O(N)
+    flows: list[float] = []
+    ringings: list[float] = []
+    smoothings: list[float] = []
+    fault_names_list: list[tuple[str, ...]] = []
+    is_fault: list[bool] = []
+    exc_keys: list[tuple[int, int, float, float, float, float, float]] = []
+
+    for seg in segments:
+        flow = max(seg.peak_volumetric_flow_mm3_s, seg.volumetric_flow_mm3_s)
+        ring_um = (
+            seg.ringing_amplitude_um
+            if seg.ringing_amplitude_um > 0.0
+            else seg.ringing_severity * RINGING_SEVERE_AMPLITUDE_UM
+        )
+        smooth_um = seg.corner_smoothing_um
+        fnames = _segment_fault_names(seg)
+        fault = bool(fnames)
+        tier = max((_DEFECT_SEVERITY_TIER.get(d, 1) for d in fnames), default=0)
+
+        ring_ratio = ring_um / RINGING_VISIBLE_AMPLITUDE_UM
+        smooth_ratio = smooth_um / CORNER_SMOOTHING_LIMIT_UM
+        exc_ratio = max(ring_ratio, smooth_ratio)
+        if tier == 2:
+            primary_mag = flow
+        elif tier == 1:
+            primary_mag = exc_ratio
+        elif tier >= 3:
+            primary_mag = max(exc_ratio, seg.peak_speed_mm_s)
+        else:
+            primary_mag = max(exc_ratio, flow * 1e-3)
+
+        flows.append(flow)
+        ringings.append(ring_um)
+        smoothings.append(smooth_um)
+        fault_names_list.append(fnames)
+        is_fault.append(fault)
+        exc_keys.append(
+            (
+                tier,
+                len(fnames),
+                primary_mag,
+                seg.underextrusion_length_mm,
+                exc_ratio,
+                flow,
+                seg.peak_speed_mm_s,
+            )
+        )
+
+    # Global anchors in strict priority order
+    first_fault_idx: int | None = None
+    worst_exc_idx: int | None = None
+    peak_flow_idx: int | None = None
+    peak_ring_idx: int | None = None
+    peak_smooth_idx: int | None = None
+    defect_first: dict[str, int] = {}
+    defect_worst: dict[str, int] = {}
+
+    for i in range(n):
+        if is_fault[i]:
+            if first_fault_idx is None:
+                first_fault_idx = i
+            if worst_exc_idx is None or exc_keys[i] > exc_keys[worst_exc_idx]:
+                worst_exc_idx = i
+            for d in fault_names_list[i]:
+                if d not in defect_first:
+                    defect_first[d] = i
+                if d not in defect_worst or exc_keys[i] > exc_keys[defect_worst[d]]:
+                    defect_worst[d] = i
+        if flows[i] > 0.0 and (peak_flow_idx is None or flows[i] > flows[peak_flow_idx]):
+            peak_flow_idx = i
+        if ringings[i] > 0.0 and (peak_ring_idx is None or ringings[i] > ringings[peak_ring_idx]):
+            peak_ring_idx = i
+        if smoothings[i] > 0.0 and (
+            peak_smooth_idx is None or smoothings[i] > smoothings[peak_smooth_idx]
+        ):
+            peak_smooth_idx = i
+
+    global_priority: list[int] = [0, n - 1]
+    for idx in (first_fault_idx, worst_exc_idx, peak_flow_idx, peak_ring_idx, peak_smooth_idx):
+        if idx is not None and idx not in global_priority:
+            global_priority.append(idx)
+    for d in sorted(defect_worst, key=lambda name: _DEFECT_SEVERITY_TIER.get(name, 1), reverse=True):
+        for idx in (defect_worst[d], defect_first[d]):
+            if idx not in global_priority:
+                global_priority.append(idx)
+
+    if len(global_priority) >= max_segments:
+        return [segments[i] for i in sorted(global_priority[:max_segments])]
+
+    anchors: set[int] = set(global_priority)
+    budget_for_buckets = max_segments - len(anchors)
+    interior_len = n - 2
+
+    def _collect_buckets(num_buckets: int) -> tuple[set[int], list[int]]:
+        selected_b: set[int] = set()
+        ordered_b: list[int] = []
+        for b in range(num_buckets):
+            lo = 1 + (b * interior_len) // num_buckets
+            hi = 1 + ((b + 1) * interior_len) // num_buckets
+            if lo >= hi:
+                continue
+
+            b_first_fault: int | None = None
+            b_worst_fault: int | None = None
+            b_peak_flow: int | None = None
+            b_peak_ring: int | None = None
+            b_peak_smooth: int | None = None
+
+            for i in range(lo, hi):
+                if is_fault[i]:
+                    if b_first_fault is None:
+                        b_first_fault = i
+                    if b_worst_fault is None or exc_keys[i] > exc_keys[b_worst_fault]:
+                        b_worst_fault = i
+                if flows[i] > 0.0 and (b_peak_flow is None or flows[i] > flows[b_peak_flow]):
+                    b_peak_flow = i
+                if ringings[i] > 0.0 and (
+                    b_peak_ring is None or ringings[i] > ringings[b_peak_ring]
+                ):
+                    b_peak_ring = i
+                if smoothings[i] > 0.0 and (
+                    b_peak_smooth is None or smoothings[i] > smoothings[b_peak_smooth]
+                ):
+                    b_peak_smooth = i
+
+            candidates = [
+                idx
+                for idx in (
+                    b_first_fault,
+                    b_worst_fault,
+                    b_peak_flow,
+                    b_peak_ring,
+                    b_peak_smooth,
+                )
+                if idx is not None
+            ]
+            if not candidates:
+                candidates = [lo]
+
+            for idx in candidates:
+                if idx not in selected_b:
+                    selected_b.add(idx)
+                    ordered_b.append(idx)
+        return selected_b, ordered_b
+
+    num_buckets = min(interior_len, budget_for_buckets)
+    bucket_set, bucket_ordered = _collect_buckets(num_buckets)
+    iteration = 0
+    while len(anchors | bucket_set) > max_segments and num_buckets > 1:
+        added = len(bucket_set - anchors)
+        next_buckets = int(num_buckets * budget_for_buckets / max(added, 1))
+        next_buckets = min(num_buckets - 1, max(1, next_buckets))
+        if iteration >= 4:
+            next_buckets = min(next_buckets, max(1, (num_buckets * 4) // 5))
+        num_buckets = next_buckets
+        bucket_set, bucket_ordered = _collect_buckets(num_buckets)
+        iteration += 1
+
+    final_selected = set(anchors)
+    if len(anchors | bucket_set) <= max_segments:
+        final_selected.update(bucket_set)
+    else:
+        for idx in bucket_ordered:
+            if len(final_selected) >= max_segments:
+                break
+            final_selected.add(idx)
+
+    return [segments[i] for i in sorted(final_selected)]
+
 
 @dataclass
 class ToolpathSegmentResult:
@@ -105,13 +320,8 @@ class VirtualPrintReport:
     theoretical_time_s: float = 0.0
 
     def to_dict(self, max_segments: int = 1500) -> dict:
-        # Downsample very large G-code toolpaths for responsive JSON API responses
-        segs = self.segments
-        if max_segments <= 0:
-            segs = []
-        elif len(segs) > max_segments:
-            stride = max(1, len(segs) // max_segments)
-            segs = segs[::stride]
+        # Downsample very large G-code toolpaths while preserving faults and local extrema
+        segs = _downsample_toolpath_segments(self.segments, max_segments)
 
         return {
             "total_time_s": round(self.total_time_s, 1),
