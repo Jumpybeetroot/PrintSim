@@ -6,6 +6,7 @@ import { RunLocalModal } from "./components/RunLocalModal";
 import { BaselineCompareDrawer } from "./components/BaselineCompareDrawer";
 import { DesignPanel } from "./components/DesignPanel";
 import { GuidedWizardPanel } from "./components/GuidedWizardPanel";
+import type { WizardGoal } from "./utils/guidedDiagnostics";
 import { MetricsPanel } from "./components/MetricsPanel";
 import { ParetoModal } from "./components/ParetoModal";
 import { PrinterViewport } from "./components/PrinterViewport";
@@ -1035,6 +1036,8 @@ export default function App() {
   const [studioMode, setStudioMode] = useState<StudioMode>(() =>
     loadStudioModePreference()
   );
+  const [guidedStep, setGuidedStep] = useState<number>(0);
+  const [guidedGoal, setGuidedGoal] = useState<WizardGoal>("accel");
   const studioDetailLevel: MotionAmpViewLevel = studioModeToDetailLevel(studioMode);
   const handleStudioModeChange = useCallback((next: StudioMode) => {
     setStudioMode(next);
@@ -3614,6 +3617,10 @@ export default function App() {
             shareCopied={shareCopied}
             onStudioModeChange={handleStudioModeChange}
             loading={loading}
+            step={guidedStep}
+            onStepChange={setGuidedStep}
+            goal={guidedGoal}
+            onGoalChange={setGuidedGoal}
           />
         ) : (
           <DesignPanel
@@ -3698,6 +3705,13 @@ export default function App() {
         <MetricsPanel
           sim={displaySim}
           detailLevel={studioDetailLevel}
+          studioMode={studioMode}
+          catalog={catalog}
+          guidedGoal={guidedGoal}
+          onJumpToGuidedStep={(stepIdx) => {
+            setGuidedStep(stepIdx);
+            setNarrowPane("design");
+          }}
           deepVerifyResult={deepVerifyResult}
           viewingDeepSim={viewingDeepSim}
           onToggleViewingDeepSim={setViewingDeepSim}

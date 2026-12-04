@@ -2544,6 +2544,10 @@
 }
 
 .gw-step-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   min-height: 26px;
   padding: 2px 6px;
   border-radius: var(--radius-sm);
@@ -2557,6 +2561,21 @@
   overflow: hidden;
   text-overflow: ellipsis;
   transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+
+.gw-step-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.gw-step-dot.bad {
+  background: var(--red);
+}
+
+.gw-step-dot.warn {
+  background: var(--amber);
 }
 
 .gw-step-pill:hover {
@@ -2676,15 +2695,20 @@
 
 .gw-bottleneck-row {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  gap: 6px;
   padding: 8px 0;
   border-top: 1px solid var(--border);
 }
 
 .gw-bottleneck-row:first-of-type {
   border-top: none;
+}
+
+.gw-bottleneck-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .gw-bottleneck-text {
@@ -2738,4 +2762,170 @@
 .gw-escape-link:hover {
   color: var(--text);
   background: var(--panel-hover);
+}
+
+/* =========================================================
+   Guided Mode Automatic Top Problems & Fixes (.gw-diag-*)
+   ========================================================= */
+.gw-diag-header {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gw-diag-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gw-diag-intro {
+  margin: 0 0 8px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.gw-diag-clear {
+  padding: 10px;
+  border-radius: var(--radius);
+  border-left: 3px solid var(--green);
+  background: rgb(var(--green-rgb) / 0.12);
+  color: var(--green-text);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}
+
+.gw-diag-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gw-diag-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  border-left: 3px solid var(--border-strong);
+  background: var(--inset);
+}
+
+.gw-diag-row.sev-critical {
+  border-left-color: var(--red);
+  background: rgb(var(--red-rgb) / 0.08);
+}
+
+.gw-diag-row.sev-high {
+  border-left-color: var(--amber);
+  background: rgb(var(--amber-rgb) / 0.08);
+}
+
+.gw-diag-row.sev-moderate {
+  border-left-color: var(--accent);
+}
+
+.gw-diag-row-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.gw-diag-row-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gw-diag-row-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.gw-diag-metric {
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.gw-diag-why {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.gw-diag-fixes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.gw-fix-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  min-height: 28px;
+  padding: 6px 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--panel-alt);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s;
+}
+
+.gw-fix-btn:hover {
+  background: var(--panel-hover);
+  border-color: var(--border-strong);
+}
+
+.gw-fix-btn.is-recommended {
+  background: rgb(var(--accent-rgb) / 0.12);
+  border-color: rgb(var(--accent-rgb) / 0.4);
+}
+
+.gw-fix-btn.is-recommended:hover {
+  background: rgb(var(--accent-rgb) / 0.18);
+  border-color: rgb(var(--accent-rgb) / 0.6);
+}
+
+.gw-fix-btn-label {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.gw-fix-btn.is-recommended .gw-fix-btn-label {
+  color: var(--accent-text);
+}
+
+.gw-fix-btn-hint {
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.gw-diag-row-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.gw-diag-more-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
 }

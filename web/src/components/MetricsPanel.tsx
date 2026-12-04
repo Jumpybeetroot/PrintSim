@@ -15,16 +15,20 @@ import { ShaperIsolationCard, activeRigidItems } from "./ShaperIsolationCard";
 import { ShakeTuneDiagnosticsCard } from "./ShakeTuneDiagnosticsCard";
 import { KalicoUsableAccelCard } from "./KalicoUsableAccelCard";
 import { ErrorSourcesTrailCard } from "./ErrorSourcesTrailCard";
+import { GuidedDiagnosticsCard } from "./GuidedDiagnosticsCard";
 import { PrintSettingsRecommenderCard } from "./PrintSettingsRecommenderCard";
 import { DEFAULT_PRINT_SETTINGS, resolvePrintSettings } from "./PrintSettingsSection";
 import { prettifyDiagnostic, splitBomName } from "../utils/displayText";
 import { shaperDisplayName } from "../constants/printerLabels";
+import type { StudioMode } from "../utils/studioStorage";
+import type { WizardGoal } from "../utils/guidedDiagnostics";
 import {
   AccelBottleneckData,
   AccelBottleneckShares,
   BedPlateFeaData,
   BeltSimRun,
   BeltSimScenarioChoice,
+  CatalogResponse,
   CompareMode,
   CustomBracketOverrideData,
   DeepVerifyResponse,
@@ -103,6 +107,14 @@ interface Props {
   beltTabFocusNonce?: number;
   /** Unified Studio detail level (Simple / Advanced / Engineer), shared with the 3D viewport. */
   detailLevel?: MotionAmpViewLevel;
+  /** Active top-level Studio mode (Guided / Standard / Engineer). */
+  studioMode?: StudioMode;
+  /** Hardware catalog for automatic Guided Mode quick-fix actions. */
+  catalog?: CatalogResponse | null;
+  /** Selected Guided Mode optimization goal (Step 1). */
+  guidedGoal?: WizardGoal;
+  /** Jump the left-hand Guided Wizard directly to a specific step (1..4). */
+  onJumpToGuidedStep?: (stepIdx: number) => void;
   /** Current YAML text for SIL Virtual Bench runs */
   specYaml?: string;
   /** Open the local engine connection modal (used from static WASM banners) */
@@ -2630,6 +2642,10 @@ export const MetricsPanel: React.FC<Props> = ({
   beltPlayback,
   beltTabFocusNonce = 0,
   detailLevel = "simple",
+  studioMode,
+  catalog = null,
+  guidedGoal = "accel",
+  onJumpToGuidedStep,
   specYaml,
   onOpenRunLocal,
 }) => {
@@ -3395,7 +3411,19 @@ export const MetricsPanel: React.FC<Props> = ({
                 </div>
               ) : (
                 <div className="welcome-tip-text">
-                  Loaded <strong>{baselineLabel}</strong> — edit <strong>Design Controls</strong> to see live stiffness, ringing, flow &amp; cost impact.
+                  {studioMode === "guided" ? (
+                    <>
+                      Loaded <strong>{baselineLabel}</strong> — review{" "}
+                      <strong>Top Problems</strong> below or step through the left wizard to test
+                      upgrades live.
+                    </>
+                  ) : (
+                    <>
+                      Loaded <strong>{baselineLabel}</strong> — edit{" "}
+                      <strong>Design Controls</strong> to see live stiffness, ringing, flow &amp;
+                      cost impact.
+                    </>
+                  )}
                 </div>
               )}
 
@@ -3744,6 +3772,20 @@ export const MetricsPanel: React.FC<Props> = ({
                 </div>
               </div>
             </div>
+
+            {/* Automatic Top Problems & How to Fix (Guided Mode) */}
+            {studioMode === "guided" && (
+              <GuidedDiagnosticsCard
+                sim={sim}
+                catalog={catalog}
+                goal={guidedGoal}
+                onApplySpec={onApplyFittedSpec}
+                onJumpToStep={onJumpToGuidedStep}
+                onInspectModalMode={onInspectModalMode}
+                onInspectBedWarp={onInspectBedWarp}
+                onToggleToolheadPunchIn={onToggleToolheadPunchIn}
+              />
+            )}
 
             {/* Connected Print Error Sources Trail (Simple & Advanced modes) */}
             {detailLevel !== "engineer" && (

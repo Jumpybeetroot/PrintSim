@@ -104,7 +104,7 @@ workspace             left sidebar 330px | 3D viewport | right sidebar 360px
 ```
 
 - **Workspace modes (`.topbar-mode-switch`):** A single 3-tier mode (`Guided` | `Standard` | `Engineer`, persisted via `studioStorage.ts`) drives the whole UI:
-  - **Guided** (default for new users): 6-step upgrade wizard (`GuidedWizardPanel.tsx`) in the left sidebar alongside the live 3D viewport and `Overview` / `BOM` results. Top bar hides `Optimize`, `Export`, and `Re-Simulate`.
+  - **Guided** (default for new users): 6-step upgrade wizard (`GuidedWizardPanel.tsx`) in the left sidebar (with step-level bottleneck indicator dots) alongside the live 3D viewport and `Overview` / `BOM` results featuring an automatic, goal-ranked **Top Problems & How to Fix** card (`GuidedDiagnosticsCard.tsx` + `guidedDiagnostics.ts`) with 1-click fixes, 3D inspection links, and wizard step jumps. Top bar hides `Optimize`, `Export`, and `Re-Simulate`.
   - **Standard:** Progressive-disclosure `Printer` panel (core controls, Kalico / FOC & Belt-Counter upgrades, and collapsed hardware accordions; hides `Faults`, `Sim`, `Parts & Topo`, `YAML`, `G-code`, and physics overrides) and `Overview` / `Shaper` / `SIL` / `BOM` results.
   - **Engineer:** Full engineering suite (`Printer`, `Parts & Topo`, `YAML`, `G-code`; `Overview`, `Shaper`, `Belts`, `SIL`, `Deep`, `BOM`; physics model overrides; Pareto / Sign-Off / DXF).
 - **Top bar:** neutral `.btn` buttons and exactly one `.btn.primary` (Re-Simulate, shown in Standard & Engineer). Menus are

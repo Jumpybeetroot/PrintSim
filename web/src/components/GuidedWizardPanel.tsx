@@ -23,6 +23,12 @@ import {
   syncDriveModeWithHardwareKit,
   syncZArchitectureDefaults,
 } from "../utils/kitPresets";
+import {
+  applyGuidedFix,
+  buildGuidedProblems,
+  mapStepProblemSeverity,
+  WizardGoal,
+} from "../utils/guidedDiagnostics";
 
 export interface GuidedWizardPanelProps {
   catalog: CatalogResponse | null;
@@ -43,9 +49,11 @@ export interface GuidedWizardPanelProps {
   shareCopied: boolean;
   onStudioModeChange: (mode: StudioMode) => void;
   loading: boolean;
+  step?: number;
+  onStepChange?: (step: number) => void;
+  goal?: WizardGoal;
+  onGoalChange?: (goal: WizardGoal) => void;
 }
-
-type WizardGoal = "accel" | "quality" | "flow" | "stiffness" | "budget";
 
 const WIZARD_STEPS = [
   { id: 0, short: "1. Start", title: "Your Printer & Goal" },
@@ -121,20 +129,6 @@ function formatCostDelta(cur: number, base: number): { text: string; cls: string
   };
 }
 
-function bottleneckStep(subsystem: string): { step: number; label: string } {
-  const s = subsystem.toLowerCase();
-  if (s.includes("frame") || s.includes("panel") || s.includes("enclosure")) {
-    return { step: 1, label: "Adjust Frame →" };
-  }
-  if (s.includes("toolhead") || s.includes("hotend") || s.includes("nozzle")) {
-    return { step: 3, label: "Adjust Toolhead →" };
-  }
-  if (s.includes("bed") || s.includes("z")) {
-    return { step: 4, label: "Adjust Bed & Z →" };
-  }
-  return { step: 2, label: "Adjust Motion →" };
-}
-
 export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
   catalog,
   sim,
@@ -154,9 +148,33 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
   shareCopied,
   onStudioModeChange,
   loading,
+  step: controlledStep,
+  onStepChange,
+  goal: controlledGoal,
+  onGoalChange,
 }) => {
-  const [step, setStep] = useState<number>(0);
-  const [goal, setGoal] = useState<WizardGoal>("accel");
+  const [localStep, setLocalStep] = useState<number>(0);
+  const [localGoal, setLocalGoal] = useState<WizardGoal>("accel");
+  const step = controlledStep ?? localStep;
+  const setStep = (next: number | ((prev: number) => number)) => {
+    const resolved = typeof next === "function" ? next(step) : next;
+    if (onStepChange) onStepChange(resolved);
+    else setLocalStep(resolved);
+  };
+  const goal = controlledGoal ?? localGoal;
+  const setGoal = (next: WizardGoal) => {
+    if (onGoalChange) onGoalChange(next);
+    else setLocalGoal(next);
+  };
+
+  const guidedProblems = useMemo(
+    () => buildGuidedProblems(sim, spec, catalog, goal),
+    [sim, spec, catalog, goal]
+  );
+  const stepSeverity = useMemo(
+    () => mapStepProblemSeverity(guidedProblems),
+    [guidedProblems]
+  );
 
   const activePresetMeta = useMemo(
     () => catalog?.presets.find((p) => p.id === selectedPreset) ?? null,
@@ -281,9 +299,6 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
     baselineSim?.geometry.mass_summary.estimated_material_cost_usd ??
     0;
 
-  const topCauses =
-    sim?.modal_fea.limiting_modal_summary?.top_overall_causes?.slice(0, 3) ?? [];
-
   return (
     <aside className="sidebar gw-sidebar">
       {/* Compact Stepper Header */}
@@ -298,15 +313,28 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
           {WIZARD_STEPS.map((s) => {
             const isCurrent = s.id === step;
             const isDone = s.id < step;
+            const sev = stepSeverity[s.id];
+            const showDot = sev === "critical" || sev === "high";
             return (
               <button
                 key={s.id}
                 type="button"
                 className={`gw-step-pill${isCurrent ? " active" : ""}${isDone ? " done" : ""}`}
                 aria-current={isCurrent ? "step" : undefined}
+                title={
+                  showDot
+                    ? `${s.title} — ${sev === "critical" ? "critical issue" : "top bottleneck"} detected`
+                    : s.title
+                }
                 onClick={() => setStep(s.id)}
               >
-                {s.short}
+                <span>{s.short}</span>
+                {showDot && (
+                  <span
+                    className={`gw-step-dot ${sev === "critical" ? "bad" : "warn"}`}
+                    aria-hidden="true"
+                  />
+                )}
               </button>
             );
           })}
@@ -1516,28 +1544,38 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
               <p className="gw-hint">Waiting for simulation results…</p>
             )}
 
-            {topCauses.length > 0 && (
+            {guidedProblems.length > 0 && (
               <div className="sub-block">
-                <div className="sub-block-title">Top Limiting Bottlenecks</div>
-                {topCauses.map((cause, idx) => {
-                  const target = bottleneckStep(cause.subsystem || cause.category || cause.label);
+                <div className="sub-block-title">Remaining Top Problems</div>
+                {guidedProblems.slice(0, 3).map((prob) => {
+                  const topFix = prob.fixes[0];
                   return (
-                    <div key={`${cause.label}-${idx}`} className="gw-bottleneck-row">
+                    <div key={prob.id} className="gw-bottleneck-row">
                       <div className="gw-bottleneck-text">
-                        <strong>{cause.label}</strong>
-                        {cause.share_pct != null && (
-                          <span className="gw-bottleneck-pct">
-                            {Math.round(cause.share_pct)}% of limit
-                          </span>
-                        )}
+                        <strong>{prob.title}</strong>
+                        <span className="gw-bottleneck-pct">{prob.metric}</span>
                       </div>
-                      <button
-                        type="button"
-                        className="chip-btn"
-                        onClick={() => setStep(target.step)}
-                      >
-                        {target.label}
-                      </button>
+                      <div className="gw-bottleneck-actions">
+                        {topFix && (
+                          <button
+                            type="button"
+                            className="chip-btn active"
+                            title={topFix.impactHint}
+                            onClick={() =>
+                              onSpecChange(applyGuidedFix(spec, topFix), topFix.changeLabel)
+                            }
+                          >
+                            {topFix.label}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="chip-btn"
+                          onClick={() => setStep(prob.step)}
+                        >
+                          {prob.stepLabel}
+                        </button>
+                      </div>
                     </div>
                   );
                 })}

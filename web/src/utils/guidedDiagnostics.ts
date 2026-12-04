@@ -1,0 +1,894 @@
+import {
+  BeltType,
+  CatalogResponse,
+  GantryHardwareKitType,
+  PrinterSpecData,
+  SimulationResponse,
+} from "../types";
+import {
+  applyGantryHardwareKit,
+  syncDriveModeWithHardwareKit,
+} from "./kitPresets";
+import { prettifySolverText } from "./displayText";
+
+export type WizardGoal = "accel" | "quality" | "flow" | "stiffness" | "budget";
+
+export const WIZARD_GOAL_LABELS: Record<WizardGoal, string> = {
+  accel: "Higher Accel",
+  quality: "Less Ringing",
+  flow: "Higher Flow",
+  stiffness: "Stiffer Frame",
+  budget: "Best Value",
+};
+
+export type GuidedProblemSeverity = "critical" | "high" | "moderate";
+
+export type GuidedInspectKind = "modal_mode" | "bed_warp" | "toolhead_punch_in";
+
+export interface GuidedFixAction {
+  id: string;
+  label: string;
+  impactHint: string;
+  changeLabel: string;
+  /** True for low-cost / free tuning or printed upgrades (boosted when goal === "budget"). */
+  lowCost?: boolean;
+  apply: (draft: PrinterSpecData) => void;
+}
+
+export interface GuidedProblem {
+  id: string;
+  severity: GuidedProblemSeverity;
+  /** Priority score (higher = shown first), already weighted by the user's WizardGoal. */
+  priority: number;
+  category:
+    | "collision"
+    | "belt"
+    | "frame"
+    | "motor"
+    | "bracket"
+    | "toolhead"
+    | "thermal"
+    | "bed";
+  title: string;
+  metric: string;
+  why: string;
+  /** Guided Wizard step index (1=Frame, 2=Motion, 3=Head, 4=Bed). */
+  step: number;
+  stepLabel: string;
+  fixes: GuidedFixAction[];
+  inspect?: {
+    kind: GuidedInspectKind;
+    label: string;
+    modeIdx?: number;
+  };
+}
+
+function cloneSpec(spec: PrinterSpecData): PrinterSpecData {
+  return JSON.parse(JSON.stringify(spec)) as PrinterSpecData;
+}
+
+/** Convenience helper to produce a mutated copy of PrinterSpecData for a fix. */
+export function applyGuidedFix(
+  spec: PrinterSpecData,
+  fix: GuidedFixAction
+): PrinterSpecData {
+  const next = cloneSpec(spec);
+  fix.apply(next);
+  return next;
+}
+
+function isPrintedMaterial(mat: string | undefined | null): boolean {
+  if (!mat) return true;
+  const m = mat.toLowerCase();
+  return (
+    m.includes("printed") ||
+    m.includes("abs") ||
+    m.includes("asa") ||
+    m.includes("pet") ||
+    m.includes("pa12") ||
+    m.includes("ppa") ||
+    m.includes("pla")
+  );
+}
+
+function applyBeltUpgrade(
+  draft: PrinterSpecData,
+  targetBelt: BeltType,
+  catalog: CatalogResponse | null,
+  upgradeGantryForWideBelt = false
+): void {
+  if (upgradeGantryForWideBelt && draft.architecture === "corexy") {
+    const curKit = draft.gantry.hardware_kit ?? "voron_stock_printed";
+    const is6mmKit =
+      curKit === "voron_stock_printed" ||
+      curKit === "ldo_voron_kit" ||
+      curKit === "siboor_cnc_2wd" ||
+      curKit === "vzbot_330_2wd" ||
+      curKit === "vzbot_330_awd";
+    if (is6mmKit) {
+      const isAwd = draft.gantry.drive_mode === "awd";
+      const isCnc = !isPrintedMaterial(draft.gantry.bracket_material);
+      const nextKit: GantryHardwareKitType = isAwd
+        ? isCnc
+          ? "monolith_ldo_cnc_awd"
+          : "monolith_printed_awd"
+        : isCnc
+          ? "monolith_ldo_cnc_2wd"
+          : "monolith_printed_2wd";
+      applyGantryHardwareKit(
+        draft,
+        nextKit,
+        catalog?.gantry_hardware_kits,
+        catalog?.gantry_xy_joints
+      );
+    } else {
+      draft.gantry.double_shear_pulleys = true;
+    }
+  }
+
+  const item = catalog?.belts?.find((b) => b.id === targetBelt);
+  draft.gantry.belt.type = targetBelt;
+  if (item) {
+    draft.gantry.belt.pitch_mm = item.pitch_mm;
+    draft.gantry.belt.core = item.default_core;
+    // Set a healthy working tension for the wider belt
+    const targetTension =
+      targetBelt === "gt2_9mm"
+        ? Math.max(draft.gantry.belt.pretension_n, 45)
+        : targetBelt === "gt2_10mm"
+          ? Math.max(draft.gantry.belt.pretension_n, 55)
+          : draft.gantry.belt.pretension_n;
+    draft.gantry.belt.pretension_n = Math.round(
+      Math.min(targetTension, item.max_working_tension_n)
+    );
+    if (draft.gantry.y_belt) {
+      draft.gantry.y_belt.type = targetBelt;
+      draft.gantry.y_belt.pitch_mm = item.pitch_mm;
+      draft.gantry.y_belt.core = item.default_core;
+      draft.gantry.y_belt.pretension_n = draft.gantry.belt.pretension_n;
+    }
+  }
+}
+
+function goalWeight(
+  category: GuidedProblem["category"],
+  goal: WizardGoal,
+  hasLowCostFix: boolean
+): number {
+  let mult = 1.0;
+  if (goal === "accel") {
+    if (category === "belt" || category === "motor" || category === "toolhead") mult = 1.25;
+  } else if (goal === "quality") {
+    if (category === "frame" || category === "bracket" || category === "bed") mult = 1.25;
+  } else if (goal === "flow") {
+    if (category === "thermal") mult = 1.5;
+    if (category === "motor") mult = 1.15;
+  } else if (goal === "stiffness") {
+    if (category === "frame" || category === "bracket" || category === "belt") mult = 1.3;
+  } else if (goal === "budget") {
+    if (hasLowCostFix) mult = 1.3;
+  }
+  return mult;
+}
+
+/**
+ * Automatically analyzes the current simulation result and printer spec to produce
+ * a ranked, plain-English list of top problems and concrete 1-click fixes for Guided Mode.
+ */
+export function buildGuidedProblems(
+  sim: SimulationResponse | null,
+  spec: PrinterSpecData | null,
+  catalog: CatalogResponse | null,
+  goal: WizardGoal
+): GuidedProblem[] {
+  if (!sim || !spec) return [];
+
+  const problems: GuidedProblem[] = [];
+  const isCoreXY = spec.architecture === "corexy";
+  const isBoxFrame =
+    spec.architecture === "corexy" || spec.architecture === "box_cartesian";
+  const mod = sim.modal_fea;
+  const lim = mod.limiting_modal_summary;
+  const ml = sim.motion_limits;
+  const th = sim.thermal;
+  const ts = sim.thermal_structural;
+  const bedFea = sim.bed_plate_fea;
+
+  const limAxis = lim?.limiting_axis ?? "Y";
+  const limAccel = Math.round(
+    lim?.max_accel_mm_s2 ??
+      ml?.shaper_max_accel_mm_s2 ??
+      sim.kinematics.belt_max_accel_mm_s2 ??
+      0
+  );
+  const limFreqHz = Math.round(lim?.effective_freq_hz ?? mod.fundamental_freq_hz ?? 0);
+  const shares = lim?.compliance_share_pct ?? mod.accel_bottleneck?.shares_pct;
+  const beltShare = Math.round(shares?.belt ?? 0);
+  const frameShare = Math.round(shares?.frame ?? 0);
+  const bracketShare = Math.round(shares?.bracket ?? 0);
+  const motorShare = Math.round(shares?.motor ?? 0);
+
+  // 1. Hardware collision (always top critical)
+  if (sim.collision?.has_collision && sim.collision.issues.length > 0) {
+    problems.push({
+      id: "collision",
+      severity: "critical",
+      priority: 1000,
+      category: "collision",
+      title: "Hardware Clearance Collision",
+      metric: `${sim.collision.issues.length} issue${sim.collision.issues.length > 1 ? "s" : ""}`,
+      why: prettifySolverText(sim.collision.issues[0]),
+      step: 1,
+      stepLabel: "Adjust Frame →",
+      fixes: [],
+    });
+  }
+
+  // 2. Heat creep risk (critical thermal failure)
+  if (th.heat_creep_risk) {
+    const fixes: GuidedFixAction[] = [];
+    const curHb = spec.toolhead.hotend.heatbreak_material;
+    if (curHb !== "titanium_grade5" && curHb !== "bimetal_cu_ti") {
+      fixes.push({
+        id: "fix-heatbreak-bimetal",
+        label: "Switch to Bi-Metal Heatbreak",
+        impactHint: "Cuts heat conduction into the cold zone",
+        changeLabel: "Quick Fix: Bi-Metal Heatbreak",
+        lowCost: true,
+        apply: (d) => {
+          d.toolhead.hotend.heatbreak_material = "bimetal_cu_ti";
+        },
+      });
+    }
+    if (spec.toolhead.hotend.heatsink_thermal_resistance_k_w > 1.8) {
+      fixes.push({
+        id: "fix-hotend-heatsink",
+        label: "Improve Hotend Heatsink Cooling",
+        impactHint: "Stronger cold-end cooling lowers cold-side temperature",
+        changeLabel: "Quick Fix: Improved Hotend Heatsink Cooling",
+        lowCost: true,
+        apply: (d) => {
+          d.toolhead.hotend.heatsink_thermal_resistance_k_w = Number(
+            Math.max(1.5, d.toolhead.hotend.heatsink_thermal_resistance_k_w * 0.72).toFixed(2)
+          );
+        },
+      });
+    }
+    problems.push({
+      id: "heat_creep",
+      severity: "critical",
+      priority: 140,
+      category: "thermal",
+      title: "Heat Creep Risk",
+      metric: `Cold side ${Math.round(th.cold_side_temp_c)}°C (Tg ${Math.round(th.glass_transition_c)}°C)`,
+      why: `Cold-side temperature approaches ${th.filament_name} softening temperature, which can cause mid-print jams and clogs.`,
+      step: 3,
+      stepLabel: "Adjust Toolhead →",
+      fixes: fixes.slice(0, 2),
+    });
+  }
+
+  // 3. Printed brackets / X-beam softening in hot chamber (Tg warning)
+  if (ts?.bracket_tg_warning || ts?.x_beam_tg_warning) {
+    const fixes: GuidedFixAction[] = [];
+    if (ts.bracket_tg_warning && isPrintedMaterial(spec.gantry.bracket_material)) {
+      fixes.push({
+        id: "fix-brackets-cnc",
+        label: "Upgrade Gantry Brackets to CNC 6061",
+        impactHint: "Eliminates chamber softening & boosts gantry stiffness",
+        changeLabel: "Quick Fix: Gantry Brackets → CNC Aluminum 6061",
+        apply: (d) => {
+          d.gantry.bracket_material = "aluminum_6061_t6";
+        },
+      });
+      if (spec.gantry.bracket_material !== "ppa_cf_printed") {
+        fixes.push({
+          id: "fix-brackets-ppacf",
+          label: "Print Brackets in PPA-CF",
+          impactHint: "High-temp engineering filament resists chamber heat",
+          changeLabel: "Quick Fix: Gantry Brackets → PPA-CF",
+          lowCost: true,
+          apply: (d) => {
+            d.gantry.bracket_material = "ppa_cf_printed";
+          },
+        });
+      }
+    }
+    if (ts.x_beam_tg_warning) {
+      fixes.push({
+        id: "fix-xbeam-alu",
+        label: "Switch X-Beam to Aluminum 2020",
+        impactHint: "No glass-transition softening at high chamber temps",
+        changeLabel: "Quick Fix: X-Beam → 2020 Aluminum",
+        lowCost: true,
+        apply: (d) => {
+          d.gantry.x_beam_profile = "extrusion_2020";
+          d.gantry.x_beam_material = "aluminum_6061_t6";
+        },
+      });
+    }
+    problems.push({
+      id: "chamber_tg_softening",
+      severity: "critical",
+      priority: 130,
+      category: "bracket",
+      title: "Chamber Heat Softening Parts",
+      metric: `${Math.round(ts.chamber_temp_c)}°C chamber · ${Math.round(ts.bracket_modulus_retention_pct)}% stiffness`,
+      why: `At ${Math.round(ts.chamber_temp_c)}°C chamber temp, polymer gantry parts lose stiffness and creep under belt tension.`,
+      step: 2,
+      stepLabel: "Adjust Motion →",
+      fixes: fixes.slice(0, 2),
+    });
+  }
+
+  // 4. Belt stretch limiting shaper / acceleration
+  const beltCause = lim?.top_overall_causes?.find((c) => c.category === "belt");
+  const curBeltType = spec.gantry.belt.type;
+  const beltIsSmall = curBeltType === "gt2_6mm";
+  const beltIsMedium = curBeltType === "gt2_9mm";
+  const is2wdCoreXY = isCoreXY && spec.gantry.drive_mode !== "awd";
+  if (beltShare >= 30 || (beltCause && beltCause.share_pct >= 25)) {
+    const effShare = Math.max(beltShare, Math.round(beltCause?.share_pct ?? 0));
+    const hzGain = beltCause?.est_hz_gain ?? 0;
+    const fixes: GuidedFixAction[] = [];
+
+    if (beltIsSmall) {
+      fixes.push({
+        id: "fix-belt-9mm",
+        label: isCoreXY
+          ? "Upgrade Gantry + 9mm 2GT Belts"
+          : "Upgrade to 9mm 2GT Belt",
+        impactHint: isCoreXY
+          ? hzGain >= 1
+            ? `~+${Math.round(hzGain * 0.45)} Hz · wider belts require 9mm-compatible gantry & pulleys`
+            : "Switches to a 9mm-belt gantry with double-shear pulleys (+50% belt stiffness)"
+          : "+50% belt stiffness for cleaner corners",
+        changeLabel: isCoreXY
+          ? "Quick Fix: 9mm Gantry + 9mm 2GT Belts"
+          : "Quick Fix: Belt → 9mm 2GT",
+        lowCost: !isCoreXY,
+        apply: (d) => applyBeltUpgrade(d, "gt2_9mm", catalog, true),
+      });
+    } else if (beltIsMedium && !is2wdCoreXY) {
+      fixes.push({
+        id: "fix-belt-10mm",
+        label: isCoreXY
+          ? "Upgrade Gantry Pulleys + 10mm 2GT Belts"
+          : "Upgrade to 10mm 2GT Belt",
+        impactHint: isCoreXY
+          ? "Requires 10mm-wide idlers & gantry clearances — adds axial belt stiffness"
+          : "Adds extra axial stiffness to the belt loop",
+        changeLabel: "Quick Fix: Gantry + 10mm 2GT Belts",
+        lowCost: true,
+        apply: (d) => applyBeltUpgrade(d, "gt2_10mm", catalog, false),
+      });
+    }
+
+    if (is2wdCoreXY) {
+      fixes.push({
+        id: "fix-drive-awd",
+        label: beltIsSmall
+          ? "Convert Gantry to AWD + 9mm Belts"
+          : "Convert Gantry to AWD (4-Motor)",
+        impactHint: beltIsSmall
+          ? "4-motor AWD gantry with wider 9mm belts halves free span & doubles drive stiffness"
+          : "Halves free belt span & doubles drive stiffness",
+        changeLabel: beltIsSmall
+          ? "Quick Fix: AWD Gantry + 9mm Belts"
+          : "Quick Fix: Drive → AWD (4-Motor)",
+        apply: (d) => {
+          d.gantry.drive_mode = "awd";
+          syncDriveModeWithHardwareKit(d, "awd", catalog?.gantry_hardware_kits);
+          if (beltIsSmall) {
+            applyBeltUpgrade(d, "gt2_9mm", catalog, true);
+          }
+        },
+      });
+    }
+
+    if (fixes.length < 2 && spec.gantry.belt.pretension_n < (beltIsSmall ? 22 : 45)) {
+      const targetN = beltIsSmall ? 24 : 50;
+      fixes.push({
+        id: "fix-belt-tension",
+        label: `Raise Belt Tension to ${targetN} N`,
+        impactHint: "Free tuning fix — reduces belt slack & resonance",
+        changeLabel: `Quick Fix: Belt Tension → ${targetN} N`,
+        lowCost: true,
+        apply: (d) => {
+          d.gantry.belt.pretension_n = targetN;
+          if (d.gantry.y_belt) d.gantry.y_belt.pretension_n = targetN;
+        },
+      });
+    }
+
+    const sev: GuidedProblemSeverity = effShare >= 48 || limFreqHz < 45 ? "high" : "moderate";
+    problems.push({
+      id: "belt_stretch",
+      severity: sev,
+      priority: 65 + effShare * 0.7 + (limFreqHz < 50 ? 15 : 0),
+      category: "belt",
+      title: `Belt Stretch Limiting ${limAxis}-Axis`,
+      metric: `${effShare}% of limit · ${limFreqHz} Hz`,
+      why: `Your ${curBeltType.replace("gt2_", "").toUpperCase()} ${spec.gantry.drive_mode.toUpperCase()} belt path drives ${effShare}% of ${limAxis}-axis compliance, capping safe accel at ${limAccel.toLocaleString()} mm/s².`,
+      step: 2,
+      stepLabel: "Adjust Motion →",
+      fixes: fixes.slice(0, 2),
+      inspect:
+        lim?.primary_structural_mode_number != null
+          ? {
+              kind: "modal_mode",
+              label: "Animate Mode",
+              modeIdx: Math.max(0, lim.primary_structural_mode_number - 1),
+            }
+          : undefined,
+    });
+  }
+
+  // 5. Frame & structural resonance flex
+  const structCause = lim?.top_overall_causes?.find((c) => c.category === "structural");
+  const staticFlexUm = sim.static_fea.combined_max_deflection_um;
+  const frameIsLimiting =
+    frameShare >= 22 ||
+    (structCause && structCause.share_pct >= 20) ||
+    staticFlexUm > 85;
+  if (frameIsLimiting) {
+    const effShare = Math.max(frameShare, Math.round(structCause?.share_pct ?? 0));
+    const fixes: GuidedFixAction[] = [];
+
+    if (isBoxFrame && spec.frame.panel_mounting !== "bolted_structural") {
+      fixes.push({
+        id: "fix-bolted-panels",
+        label: "Bolt Structural Panels",
+        impactHint: "Turns enclosure panels into shear walls to stop frame sway",
+        changeLabel: "Quick Fix: Panels → Bolted Structural (3mm ACM)",
+        lowCost: true,
+        apply: (d) => {
+          d.frame.panel_mounting = "bolted_structural";
+          d.frame.enclosed_panels = true;
+          d.frame.panel_material = "acm_dibond";
+          d.frame.panel_thickness_mm = Math.max(d.frame.panel_thickness_mm || 3, 3);
+          if (d.frame.top_panel == null) d.frame.top_panel = true;
+        },
+      });
+    }
+
+    if (
+      isBoxFrame &&
+      (spec.frame.bracing === "none" || spec.frame.bracing === "cast_corner_brackets")
+    ) {
+      fixes.push({
+        id: "fix-corner-braces",
+        label: "Add CNC Corner Gussets",
+        impactHint: "Stiffens frame joints against racking under high accel",
+        changeLabel: "Quick Fix: Bracing → CNC Corner Gussets",
+        lowCost: true,
+        apply: (d) => {
+          d.frame.bracing = "cnc_corner_gussets";
+        },
+      });
+    } else if (
+      isBoxFrame &&
+      spec.frame.bracing === "cnc_corner_gussets" &&
+      fixes.length < 2
+    ) {
+      fixes.push({
+        id: "fix-diag-braces",
+        label: "Add Flat-Bar Cross Bracing",
+        impactHint: "Major boost to box-frame shear stiffness",
+        changeLabel: "Quick Fix: Bracing → Gussets & Flat Bars",
+        apply: (d) => {
+          d.frame.bracing = "gussets_and_flat_bars";
+        },
+      });
+    }
+
+    if (
+      fixes.length < 2 &&
+      (spec.frame.feet_type ?? "rubber_feet") === "rubber_feet"
+    ) {
+      fixes.push({
+        id: "fix-rigid-feet",
+        label: "Switch to Rigid / Bolted Feet",
+        impactHint: "Stops whole-printer rocking on soft rubber feet",
+        changeLabel: "Quick Fix: Feet → Rigid / Bolted",
+        lowCost: true,
+        apply: (d) => {
+          d.frame.feet_type = "rigid_bolted";
+        },
+      });
+    }
+
+    if (fixes.length < 2 && spec.frame.profile === "extrusion_2020") {
+      fixes.push({
+        id: "fix-frame-3030",
+        label: "Upgrade Frame to 3030 Extrusion",
+        impactHint: "Over 3× higher bending stiffness than 2020",
+        changeLabel: "Quick Fix: Frame Profile → 3030 Extrusion",
+        apply: (d) => {
+          d.frame.profile = "extrusion_3030";
+          if (d.frame.upright_profile === "extrusion_3030") {
+            d.frame.upright_profile = null;
+          }
+        },
+      });
+    }
+
+    const sev: GuidedProblemSeverity =
+      effShare >= 40 || staticFlexUm > 140 ? "high" : "moderate";
+    problems.push({
+      id: "frame_flex",
+      severity: sev,
+      priority: 58 + effShare * 0.75 + (staticFlexUm > 100 ? 12 : 0),
+      category: "frame",
+      title: "Frame & Structure Flexing",
+      metric:
+        effShare >= 15
+          ? `${effShare}% of limit · ${Math.round(staticFlexUm)} µm flex`
+          : `${Math.round(staticFlexUm)} µm static flex`,
+      why:
+        spec.frame.panel_mounting !== "bolted_structural" && isBoxFrame
+          ? `Your unbraced frame flexes ${Math.round(staticFlexUm)} µm under load; bolted panels or corner bracing dramatically raise frame resonance.`
+          : `Structural flex accounts for ${effShare}% of your ${limAxis}-axis limit (${limFreqHz} Hz), softening corners at high acceleration.`,
+      step: 1,
+      stepLabel: "Adjust Frame →",
+      fixes: fixes.slice(0, 2),
+      inspect:
+        lim?.primary_structural_mode_number != null
+          ? {
+              kind: "modal_mode",
+              label: "Animate Mode",
+              modeIdx: Math.max(0, lim.primary_structural_mode_number - 1),
+            }
+          : undefined,
+    });
+  }
+
+  // 6. Gantry bracket / mount compliance
+  if (
+    bracketShare >= 18 ||
+    (isPrintedMaterial(spec.gantry.bracket_material) && bracketShare >= 12)
+  ) {
+    const fixes: GuidedFixAction[] = [];
+    if (isPrintedMaterial(spec.gantry.bracket_material)) {
+      fixes.push({
+        id: "fix-bracket-cnc-6061",
+        label: "Upgrade to CNC Aluminum Mounts",
+        impactHint: "Cuts bracket flex & pulley tilt under high belt tension",
+        changeLabel: "Quick Fix: Gantry Mounts → CNC Aluminum 6061",
+        apply: (d) => {
+          d.gantry.bracket_material = "aluminum_6061_t6";
+        },
+      });
+      if (spec.gantry.bracket_material === "abs_printed") {
+        fixes.push({
+          id: "fix-bracket-petcf",
+          label: "Print Mounts in PET-CF15",
+          impactHint: "~2.5× stiffer than ABS with minimal cost",
+          changeLabel: "Quick Fix: Gantry Mounts → PET-CF15",
+          lowCost: true,
+          apply: (d) => {
+            d.gantry.bracket_material = "pet_cf_printed";
+          },
+        });
+      }
+    }
+    if (fixes.length < 2 && isPrintedMaterial(spec.toolhead.mount_material)) {
+      fixes.push({
+        id: "fix-th-mount-cnc",
+        label: "Increase Toolhead Stiffness",
+        impactHint: "Stiffer toolhead mount & body reduces nozzle whip on direction changes",
+        changeLabel: "Quick Fix: Toolhead Stiffness → CNC Aluminum Mount",
+        apply: (d) => {
+          d.toolhead.mount_material = "aluminum_6061_t6";
+          d.toolhead.carriage_mount_material = "aluminum_6061_t6";
+        },
+      });
+    }
+
+    if (fixes.length > 0) {
+      problems.push({
+        id: "bracket_compliance",
+        severity: bracketShare >= 30 ? "high" : "moderate",
+        priority: 52 + bracketShare * 0.85,
+        category: "bracket",
+        title: "Toolhead & Gantry Mount Stiffness",
+        metric: `${bracketShare}% of ${limAxis}-axis limit`,
+        why: `Compliant gantry brackets and toolhead mounts let pulleys and the nozzle deflect during rapid reversals, lowering input-shaper frequency.`,
+        step: 2,
+        stepLabel: "Adjust Motion →",
+        fixes: fixes.slice(0, 2),
+        inspect: {
+          kind: "toolhead_punch_in",
+          label: "Zoom Toolhead",
+        },
+      });
+    }
+  }
+
+  // 7. Heavy toolhead / moving mass limiting X/Y resonance
+  const xMassG = Math.round(sim.geometry.mass_summary.x_moving_mass_g);
+  const thMassG = Math.round(spec.toolhead.total_mass_g);
+  const massGain25 = lim?.moving_mass_info?.est_hz_gain_25pct_lighter ?? 0;
+  if (
+    thMassG >= 360 ||
+    (xMassG >= 550 && spec.gantry.x_beam_material !== "carbon_fiber")
+  ) {
+    const fixes: GuidedFixAction[] = [];
+    if (thMassG >= 300) {
+      const targetMassG = Math.max(200, Math.round(thMassG - 100));
+      const savedG = thMassG - targetMassG;
+      fixes.push({
+        id: "fix-lighter-toolhead-weight",
+        label: `Reduce Toolhead Weight (-${savedG}g)`,
+        impactHint:
+          massGain25 >= 1
+            ? `Drops toolhead weight to ${targetMassG}g (~${Math.round((savedG / Math.max(xMassG, 1)) * 100)}% less X mass) for higher resonance`
+            : `Drops toolhead weight from ${thMassG}g to ${targetMassG}g`,
+        changeLabel: `Quick Fix: Toolhead Weight → ${targetMassG}g`,
+        apply: (d) => {
+          d.toolhead.total_mass_g = targetMassG;
+        },
+      });
+    }
+    if (
+      isCoreXY &&
+      spec.gantry.x_beam_material !== "carbon_fiber" &&
+      !ts?.x_beam_tg_warning
+    ) {
+      const cfBeam = catalog?.profiles?.find((p) => p.id.includes("cf_"));
+      if (cfBeam) {
+        fixes.push({
+          id: `fix-cf-xbeam-${cfBeam.id}`,
+          label: "Switch to Carbon Fiber X-Beam",
+          impactHint: "Cuts Y-axis moving mass & boosts Y resonance",
+          changeLabel: `Quick Fix: X-Beam → ${cfBeam.name}`,
+          apply: (d) => {
+            d.gantry.x_beam_profile = cfBeam.id;
+            d.gantry.x_beam_material = "carbon_fiber";
+          },
+        });
+      }
+    }
+
+    if (fixes.length > 0) {
+      problems.push({
+        id: "heavy_toolhead",
+        severity: thMassG >= 480 ? "high" : "moderate",
+        priority: 48 + Math.min(35, (thMassG - 280) * 0.1),
+        category: "toolhead",
+        title: "Toolhead Weight Limiting Resonance",
+        metric: `${thMassG}g toolhead · ${xMassG}g X-axis`,
+        why: `Reducing toolhead weight raises resonant frequency across belts, motors, and frame at the same time (f ∝ 1/√m).`,
+        step: 3,
+        stepLabel: "Adjust Toolhead →",
+        fixes: fixes.slice(0, 2),
+        inspect: {
+          kind: "toolhead_punch_in",
+          label: "Zoom Toolhead",
+        },
+      });
+    }
+  }
+
+  // 8. Hotend volumetric flow limiting print speed
+  const flowSpeed = Math.round(th.max_linear_speed_02x04_mm_s);
+  const motorSpeed = Math.round(ml?.motor_max_velocity_mm_s ?? 500);
+  const flowIsLimiting =
+    th.max_volumetric_flow_mm3_s < 24 ||
+    (ml?.speed_limiting_factor === "hotend_flow" &&
+      (goal === "flow" || th.max_volumetric_flow_mm3_s < 30));
+  if (flowIsLimiting) {
+    const fixes: GuidedFixAction[] = [];
+    const curMelt = spec.toolhead.hotend.melt_zone_length_mm ?? 12;
+    const curWatts = spec.toolhead.hotend.heater_power_w ?? 40;
+    if (curMelt < 24 || curWatts < 80) {
+      const nextMelt = Math.min(28, Math.round(curMelt + 8));
+      const nextWatts = Math.max(curWatts, 80);
+      fixes.push({
+        id: "fix-hf-meltzone",
+        label: "Increase Hotend Melt Zone & Heater",
+        impactHint: `${nextMelt}mm melt zone & ${nextWatts}W heater for higher volumetric flow (or pick a hotend in Step 4)`,
+        changeLabel: `Quick Fix: High-Flow Melt Zone (${nextMelt}mm / ${nextWatts}W)`,
+        apply: (d) => {
+          d.toolhead.hotend.melt_zone_length_mm = nextMelt;
+          d.toolhead.hotend.heater_power_w = nextWatts;
+        },
+      });
+    }
+    if (spec.toolhead.hotend.nozzle_diameter_mm < 0.6) {
+      fixes.push({
+        id: "fix-nozzle-06",
+        label: "Switch to 0.6mm Nozzle",
+        impactHint: "Lowers backpressure & speeds up solid prints",
+        changeLabel: "Quick Fix: Nozzle → 0.6mm",
+        lowCost: true,
+        apply: (d) => {
+          d.toolhead.hotend.nozzle_diameter_mm = 0.6;
+        },
+      });
+    }
+
+    if (fixes.length > 0) {
+      const sev: GuidedProblemSeverity =
+        th.max_volumetric_flow_mm3_s < 16 ? "high" : "moderate";
+      problems.push({
+        id: "hotend_flow_limit",
+        severity: sev,
+        priority:
+          th.max_volumetric_flow_mm3_s < 16
+            ? 72
+            : th.max_volumetric_flow_mm3_s < 22
+              ? 56
+              : 42,
+        category: "thermal",
+        title: "Hotend Melt-Zone Flow Limit",
+        metric: `${th.max_volumetric_flow_mm3_s.toFixed(1)} mm³/s (${flowSpeed} mm/s)`,
+        why: `Your current melt zone caps print speed at ${flowSpeed} mm/s (0.2×0.4mm ${th.filament_id.toUpperCase()}) even though the motors can move at ${motorSpeed} mm/s.`,
+        step: 3,
+        stepLabel: "Adjust Toolhead →",
+        fixes: fixes.slice(0, 2),
+      });
+    }
+  }
+
+  // 9. Motor voltage / torque ceiling limiting speed or accel
+  const busV = spec.kinematics.xy_stepper.supply_voltage_v ?? 24;
+  const motorSpeedLimiting =
+    ml != null &&
+    (ml.speed_limiting_factor === "motor_voltage" ||
+      ml.configured_max_velocity_mm_s > ml.motor_max_velocity_mm_s * 1.05 ||
+      ml.accel_limiting_factor === "motor" ||
+      motorShare >= 22);
+  if (motorSpeedLimiting) {
+    const fixes: GuidedFixAction[] = [];
+    if (busV < 48) {
+      fixes.push({
+        id: "fix-bus-48v",
+        label: "Upgrade Motor Bus to 48V",
+        impactHint: "Nearly doubles high-speed stepper torque ceiling",
+        changeLabel: "Quick Fix: Stepper Bus → 48V",
+        apply: (d) => {
+          d.kinematics.xy_stepper.supply_voltage_v = 48;
+        },
+      });
+    }
+    const ratedA = spec.kinematics.xy_stepper.rated_current_a || 2.0;
+    const runA = spec.kinematics.xy_stepper.run_current_a ?? 1.0;
+    if (runA < ratedA * 0.78) {
+      const nextA = Number(Math.min(ratedA * 0.85, runA + 0.4).toFixed(1));
+      fixes.push({
+        id: "fix-motor-current",
+        label: `Raise Run Current to ${nextA}A`,
+        impactHint: "Free tuning fix — adds torque headroom within motor rating",
+        changeLabel: `Quick Fix: Run Current → ${nextA}A`,
+        lowCost: true,
+        apply: (d) => {
+          d.kinematics.xy_stepper.run_current_a = nextA;
+        },
+      });
+    }
+
+    if (fixes.length > 0) {
+      const sev: GuidedProblemSeverity =
+        ml && ml.accel_limiting_factor === "motor" ? "high" : "moderate";
+      problems.push({
+        id: "motor_ceiling",
+        severity: sev,
+        priority: ml && ml.accel_limiting_factor === "motor" ? 78 : 54,
+        category: "motor",
+        title:
+          ml && ml.accel_limiting_factor === "motor"
+            ? "Motor Torque Limiting Acceleration"
+            : "Motor Voltage Speed Ceiling",
+        metric: `${busV}V · ${Math.round(ml?.motor_max_velocity_mm_s ?? 0)} mm/s max`,
+        why:
+          ml && ml.accel_limiting_factor === "motor"
+            ? `XY motors cap achievable accel at ${Math.round(ml.motor_max_accel_mm_s2).toLocaleString()} mm/s² before step skip.`
+            : `At ${busV}V, stepper back-EMF limits travel speed to ~${Math.round(ml?.motor_max_velocity_mm_s ?? 0)} mm/s.`,
+        step: 2,
+        stepLabel: "Adjust Motion →",
+        fixes: fixes.slice(0, 2),
+      });
+    }
+  }
+
+  // 10. Bed thermal warp / first-layer risk
+  if (
+    bedFea &&
+    (bedFea.first_layer_risk === "critical" ||
+      bedFea.first_layer_risk === "high" ||
+      bedFea.total_flatness_error_um >= 120)
+  ) {
+    const fixes: GuidedFixAction[] = [];
+    if (spec.bed.plate_thickness_mm < 8) {
+      fixes.push({
+        id: "fix-bed-8mm",
+        label: "Upgrade to 8mm Cast Bed Plate",
+        impactHint: "Cuts thermal bow and gravity sag for flatter first layers",
+        changeLabel: "Quick Fix: Bed Plate → 8mm",
+        apply: (d) => {
+          d.bed.plate_thickness_mm = 8;
+        },
+      });
+    } else if (spec.bed.plate_thickness_mm < 10) {
+      fixes.push({
+        id: "fix-bed-10mm",
+        label: "Upgrade to 10mm Cast Bed Plate",
+        impactHint: "Extra thermal mass and stiffness against taco warping",
+        changeLabel: "Quick Fix: Bed Plate → 10mm",
+        apply: (d) => {
+          d.bed.plate_thickness_mm = 10;
+        },
+      });
+    }
+    if (spec.bed.mount_type === "rigid_4pt") {
+      fixes.push({
+        id: "fix-bed-kinematic",
+        label: "Switch to Kinematic Bed Mounts",
+        impactHint: "Lets bed expand freely without taco buckling",
+        changeLabel: "Quick Fix: Bed Mount → Kinematic 3-Point",
+        lowCost: true,
+        apply: (d) => {
+          d.bed.mount_type = "kinematic_3pt";
+        },
+      });
+    }
+
+    problems.push({
+      id: "bed_flatness",
+      severity:
+        bedFea.first_layer_risk === "critical" || bedFea.first_layer_risk === "high"
+          ? "high"
+          : "moderate",
+      priority: bedFea.first_layer_risk === "critical" ? 88 : 50,
+      category: "bed",
+      title: "Bed Thermal Warp & Flatness",
+      metric: `${Math.round(bedFea.total_flatness_error_um)} µm error · ${bedFea.first_layer_risk} risk`,
+      why:
+        bedFea.taco_buckling_um > 30
+          ? `Thermal expansion against rigid mounts creates ${Math.round(bedFea.taco_buckling_um)} µm of taco bowing at printing temp.`
+          : `Bed flatness deviates by ${Math.round(bedFea.total_flatness_error_um)} µm across the plate, risking inconsistent first layers.`,
+      step: 4,
+      stepLabel: "Adjust Bed & Z →",
+      fixes: fixes.slice(0, 2),
+      inspect: {
+        kind: "bed_warp",
+        label: "View Bed Warp",
+      },
+    });
+  }
+
+  // Apply goal weighting & sort (critical always stays on top)
+  return problems
+    .map((p) => {
+      const hasLowCost = p.fixes.some((f) => f.lowCost);
+      const mult = p.severity === "critical" ? 1.0 : goalWeight(p.category, goal, hasLowCost);
+      return {
+        ...p,
+        priority: p.priority * mult,
+      };
+    })
+    .sort((a, b) => b.priority - a.priority);
+}
+
+/**
+ * Returns the highest severity problem per Guided Wizard step (1..4)
+ * so the left-hand stepper pills can show a clean indicator dot.
+ */
+export function mapStepProblemSeverity(
+  problems: GuidedProblem[]
+): Record<number, GuidedProblemSeverity> {
+  const rank: Record<GuidedProblemSeverity, number> = {
+    moderate: 1,
+    high: 2,
+    critical: 3,
+  };
+  const out: Record<number, GuidedProblemSeverity> = {};
+  for (const p of problems) {
+    const prev = out[p.step];
+    if (!prev || rank[p.severity] > rank[prev]) {
+      out[p.step] = p.severity;
+    }
+  }
+  return out;
+}
