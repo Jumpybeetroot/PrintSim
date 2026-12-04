@@ -9,6 +9,8 @@ import {
   StepResponseData,
 } from "../types";
 import { shaperConfigName, shaperDisplayName, shaperFirmwareLabel } from "../constants/printerLabels";
+import { stepLinearIndex } from "../utils/a11y";
+import { extractSalientPsdPoints, type SalientPsdSummary } from "../utils/chartA11y";
 import { ZvReadinessNote } from "./ZvReadinessNote";
 
 export interface KlipperShaperPsdCardProps {
@@ -811,209 +813,360 @@ const PsdSvgChart: React.FC<{
   svgData: PsdSvgComputed;
   gradId: string;
   markerName: string;
-}> = ({ svgData, gradId, markerName }) => (
-  <svg viewBox={`0 0 ${svgData.W} ${svgData.H}`} className="psd-svg">
-    <defs>
-      <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.38" />
-        <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.03" />
-      </linearGradient>
-    </defs>
+  a11ySummary?: SalientPsdSummary;
+  compactA11y?: boolean;
+}> = ({ svgData, gradId, markerName, a11ySummary, compactA11y = false }) => {
+  const [activeIdx, setActiveIdx] = useState<number>(0);
+  const points = a11ySummary?.points ?? [];
+  const safeIdx = points.length > 0 ? Math.min(activeIdx, points.length - 1) : 0;
+  const activePoint = points[safeIdx] ?? null;
+  const readoutId = `${gradId}-a11y-readout`;
 
-    <rect
-      x="0"
-      y="0"
-      width={svgData.W}
-      height={svgData.H}
-      rx="6"
-      fill="#0b1019"
-      stroke="#223045"
-      strokeWidth="1"
-    />
+  const svgNode = (
+    <svg
+      viewBox={`0 0 ${svgData.W} ${svgData.H}`}
+      className="psd-svg"
+      role="img"
+      aria-label={a11ySummary?.summaryText ?? `PSD resonance chart (${shaperDisplayName(markerName)} @ ${svgData.markerFreq.toFixed(1)} Hz)`}
+    >
+      <defs>
+        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.38" />
+          <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.03" />
+        </linearGradient>
+      </defs>
 
-    {/* Horizontal gridlines */}
-    {[0.25, 0.5, 0.75, 1].map((frac) => {
-      const y = svgData.padT + svgData.plotH * (1 - frac);
-      return (
-        <line
-          key={`hg-${frac}`}
-          x1={svgData.padL}
-          y1={y}
-          x2={svgData.padL + svgData.plotW}
-          y2={y}
-          stroke="#172233"
-          strokeDasharray="2 2"
-        />
-      );
-    })}
+      <rect
+        x="0"
+        y="0"
+        width={svgData.W}
+        height={svgData.H}
+        rx="6"
+        fill="#0b1019"
+        stroke="#223045"
+        strokeWidth="1"
+      />
 
-    {/* Baseline */}
-    <line
-      x1={svgData.padL}
-      y1={svgData.padT + svgData.plotH}
-      x2={svgData.padL + svgData.plotW}
-      y2={svgData.padT + svgData.plotH}
-      stroke="#243248"
-    />
-
-    {/* Vertical frequency gridlines (50, 100, 150, 200 Hz) */}
-    {svgData.gridFreqs.map((f) => {
-      const x = svgData.toX(f);
-      return (
-        <g key={`fg-${f}`}>
+      {/* Horizontal gridlines */}
+      {[0.25, 0.5, 0.75, 1].map((frac) => {
+        const y = svgData.padT + svgData.plotH * (1 - frac);
+        return (
           <line
-            x1={x}
+            key={`hg-${frac}`}
+            x1={svgData.padL}
+            y1={y}
+            x2={svgData.padL + svgData.plotW}
+            y2={y}
+            stroke="#172233"
+            strokeDasharray="2 2"
+          />
+        );
+      })}
+
+      {/* Baseline */}
+      <line
+        x1={svgData.padL}
+        y1={svgData.padT + svgData.plotH}
+        x2={svgData.padL + svgData.plotW}
+        y2={svgData.padT + svgData.plotH}
+        stroke="#243248"
+      />
+
+      {/* Vertical frequency gridlines (50, 100, 150, 200 Hz) */}
+      {svgData.gridFreqs.map((f) => {
+        const x = svgData.toX(f);
+        return (
+          <g key={`fg-${f}`}>
+            <line
+              x1={x}
+              y1={svgData.padT}
+              x2={x}
+              y2={svgData.padT + svgData.plotH}
+              stroke="#1c293d"
+              strokeDasharray="2 3"
+            />
+            <text
+              x={x}
+              y={svgData.H - 5}
+              fill="#7d90ac"
+              fontSize="8.5"
+              textAnchor="middle"
+              style={{ fontVariantNumeric: "tabular-nums" }}
+            >
+              {f} Hz
+            </text>
+          </g>
+        );
+      })}
+
+      {/* Right-axis V(f) scale labels */}
+      {[1, 0.5, 0].map((v) => (
+        <text
+          key={`att-tick-${v}`}
+          x={svgData.W - 4}
+          y={svgData.toAttY(v) + 3}
+          fill="#c084fc"
+          fillOpacity="0.82"
+          fontSize="7.5"
+          textAnchor="end"
+        >
+          {v.toFixed(v === 0.5 ? 1 : 0)}
+        </text>
+      ))}
+
+      {/* Raw PSD filled area & stroke */}
+      <path d={svgData.rawArea} fill={`url(#${gradId})`} />
+      <polyline fill="none" stroke="#38bdf8" strokeWidth="1.6" points={svgData.rawLine} />
+
+      {/* Optional pinned ghost reference PSD curve */}
+      {svgData.ghostLine && (
+        <polyline
+          fill="none"
+          stroke="#94a3b8"
+          strokeWidth="1.25"
+          strokeOpacity="0.72"
+          strokeDasharray="3 2.5"
+          points={svgData.ghostLine}
+        />
+      )}
+
+      {/* Optional Carriage ADXL PSD overlay */}
+      {svgData.carriageLine && (
+        <polyline
+          fill="none"
+          stroke="#f97316"
+          strokeWidth="1.45"
+          strokeOpacity="0.9"
+          strokeDasharray="4 2.5"
+          points={svgData.carriageLine}
+        />
+      )}
+
+      {/* Shaped Residual PSD filled area & stroke */}
+      <path d={svgData.shapedArea} fill="rgba(34, 197, 94, 0.14)" />
+      <polyline fill="none" stroke="#22c55e" strokeWidth="1.8" points={svgData.shapedLine} />
+
+      {/* Selected / Recommended Shaper Attenuation V(f) curve */}
+      {svgData.attLine && (
+        <polyline
+          fill="none"
+          stroke="#c084fc"
+          strokeWidth="1.45"
+          strokeDasharray="4 2.5"
+          points={svgData.attLine}
+        />
+      )}
+
+      {/* Optional non-scored VFA harmonic vertical markers */}
+      {svgData.vfaMarkers.map((m) => (
+        <g key={`vfa-${m.id}`}>
+          <line
+            x1={m.x}
             y1={svgData.padT}
-            x2={x}
+            x2={m.x}
             y2={svgData.padT + svgData.plotH}
-            stroke="#1c293d"
-            strokeDasharray="2 3"
+            stroke={m.color}
+            strokeOpacity="0.72"
+            strokeWidth="1.15"
+            strokeDasharray="2 2"
           />
           <text
-            x={x}
-            y={svgData.H - 5}
-            fill="#7d90ac"
-            fontSize="8.5"
-            textAnchor="middle"
-            style={{ fontVariantNumeric: "tabular-nums" }}
+            x={m.anchor === "start" ? m.x + 3 : m.x - 3}
+            y={m.labelY}
+            fill={m.color}
+            fontSize="7.5"
+            fontWeight="600"
+            textAnchor={m.anchor}
           >
-            {f} Hz
+            {m.label}
           </text>
         </g>
-      );
-    })}
+      ))}
 
-    {/* Right-axis V(f) scale labels */}
-    {[1, 0.5, 0].map((v) => (
-      <text
-        key={`att-tick-${v}`}
-        x={svgData.W - 4}
-        y={svgData.toAttY(v) + 3}
-        fill="#c084fc"
-        fillOpacity="0.82"
-        fontSize="7.5"
-        textAnchor="end"
-      >
-        {v.toFixed(v === 0.5 ? 1 : 0)}
-      </text>
-    ))}
+      {/* Peak resonance dot on raw PSD when distinct from shaper marker */}
+      {svgData.showDistinctPeak && (
+        <g>
+          <line
+            x1={svgData.peakX}
+            y1={svgData.peakY}
+            x2={svgData.peakX}
+            y2={svgData.padT + svgData.plotH}
+            stroke="#38bdf8"
+            strokeOpacity="0.45"
+            strokeWidth="1"
+            strokeDasharray="2 2"
+          />
+          <circle
+            cx={svgData.peakX}
+            cy={svgData.peakY}
+            r="2.6"
+            fill="#38bdf8"
+            stroke="#0b1019"
+            strokeWidth="1"
+          />
+        </g>
+      )}
 
-    {/* Raw PSD filled area & stroke */}
-    <path d={svgData.rawArea} fill={`url(#${gradId})`} />
-    <polyline fill="none" stroke="#38bdf8" strokeWidth="1.6" points={svgData.rawLine} />
-
-    {/* Optional pinned ghost reference PSD curve */}
-    {svgData.ghostLine && (
-      <polyline
-        fill="none"
-        stroke="#94a3b8"
-        strokeWidth="1.25"
-        strokeOpacity="0.72"
+      {/* Vertical dashed marker at selected shaper frequency */}
+      <line
+        x1={svgData.markerX}
+        y1={svgData.padT - 2}
+        x2={svgData.markerX}
+        y2={svgData.padT + svgData.plotH}
+        stroke="#f59e0b"
+        strokeWidth="1.3"
         strokeDasharray="3 2.5"
-        points={svgData.ghostLine}
       />
-    )}
+      <circle cx={svgData.markerX} cy={svgData.padT} r="2.6" fill="#f59e0b" />
+      <text
+        x={svgData.markerLabelRight ? svgData.markerX + 5 : svgData.markerX - 5}
+        y={svgData.padT + 9}
+        fill="#fcd34d"
+        fontSize="8.5"
+        fontWeight="700"
+        textAnchor={svgData.markerLabelRight ? "start" : "end"}
+      >
+        {shaperDisplayName(markerName)} @ {svgData.markerFreq.toFixed(1)} Hz
+      </text>
 
-    {/* Optional Carriage ADXL PSD overlay */}
-    {svgData.carriageLine && (
-      <polyline
-        fill="none"
-        stroke="#f97316"
-        strokeWidth="1.45"
-        strokeOpacity="0.9"
-        strokeDasharray="4 2.5"
-        points={svgData.carriageLine}
-      />
-    )}
+      {/* Active keyboard-inspected salient point highlight */}
+      {activePoint && (
+        <g aria-hidden="true">
+          <line
+            x1={Math.max(svgData.padL, Math.min(svgData.padL + svgData.plotW, svgData.toX(activePoint.freqHz)))}
+            y1={svgData.padT}
+            x2={Math.max(svgData.padL, Math.min(svgData.padL + svgData.plotW, svgData.toX(activePoint.freqHz)))}
+            y2={svgData.padT + svgData.plotH}
+            stroke="#e2e8f0"
+            strokeWidth="1.3"
+            strokeDasharray="2 2"
+            strokeOpacity="0.85"
+          />
+          <circle
+            cx={Math.max(svgData.padL, Math.min(svgData.padL + svgData.plotW, svgData.toX(activePoint.freqHz)))}
+            cy={svgData.padT + 3}
+            r="3"
+            fill="#38bdf8"
+            stroke="#0b1019"
+            strokeWidth="1"
+          />
+        </g>
+      )}
+    </svg>
+  );
 
-    {/* Shaped Residual PSD filled area & stroke */}
-    <path d={svgData.shapedArea} fill="rgba(34, 197, 94, 0.14)" />
-    <polyline fill="none" stroke="#22c55e" strokeWidth="1.8" points={svgData.shapedLine} />
+  if (!a11ySummary || points.length === 0) {
+    return svgNode;
+  }
 
-    {/* Selected / Recommended Shaper Attenuation V(f) curve */}
-    {svgData.attLine && (
-      <polyline
-        fill="none"
-        stroke="#c084fc"
-        strokeWidth="1.45"
-        strokeDasharray="4 2.5"
-        points={svgData.attLine}
-      />
-    )}
+  return (
+    <div className="chart-a11y-block">
+      <div
+        className="chart-a11y-focus-frame"
+        tabIndex={0}
+        role="group"
+        aria-label={a11ySummary.summaryText}
+        aria-describedby={readoutId}
+        onKeyDown={(e) => {
+          const next = stepLinearIndex(safeIdx, e.key, points.length);
+          if (next != null) {
+            e.preventDefault();
+            setActiveIdx(next);
+          }
+        }}
+      >
+        {svgNode}
+      </div>
 
-    {/* Optional non-scored VFA harmonic vertical markers */}
-    {svgData.vfaMarkers.map((m) => (
-      <g key={`vfa-${m.id}`}>
-        <line
-          x1={m.x}
-          y1={svgData.padT}
-          x2={m.x}
-          y2={svgData.padT + svgData.plotH}
-          stroke={m.color}
-          strokeOpacity="0.72"
-          strokeWidth="1.15"
-          strokeDasharray="2 2"
-        />
-        <text
-          x={m.anchor === "start" ? m.x + 3 : m.x - 3}
-          y={m.labelY}
-          fill={m.color}
-          fontSize="7.5"
-          fontWeight="600"
-          textAnchor={m.anchor}
-        >
-          {m.label}
-        </text>
-      </g>
-    ))}
+      {activePoint && (
+        <div id={readoutId} className="chart-a11y-readout" aria-live="polite">
+          <div className="chart-a11y-readout-text">
+            <strong>
+              {safeIdx + 1}/{points.length} · {activePoint.label}
+            </strong>{" "}
+            <span>{activePoint.freqHz.toFixed(1)} Hz</span>
+            {" · "}
+            <span>
+              Raw {activePoint.rawPsdPct.toFixed(0)}% → Shaped {activePoint.shapedPsdPct.toFixed(0)}%
+              {activePoint.attenuationPct != null ? ` · V(f) ${activePoint.attenuationPct.toFixed(0)}%` : ""}
+            </span>
+            {!compactA11y && (
+              <>
+                {" · "}
+                <span className="chart-a11y-readout-note">{activePoint.limitNote}</span>
+              </>
+            )}
+          </div>
+          {points.length > 1 && (
+            <div className="chart-a11y-step-btns" role="group" aria-label={`Step ${a11ySummary.axisLabel} peaks`}>
+              <button
+                type="button"
+                className="chip-btn"
+                onClick={() => setActiveIdx(stepLinearIndex(safeIdx, "ArrowLeft", points.length) ?? 0)}
+                aria-label={`Previous ${a11ySummary.axisLabel} peak`}
+              >
+                ←
+              </button>
+              <button
+                type="button"
+                className="chip-btn"
+                onClick={() => setActiveIdx(stepLinearIndex(safeIdx, "ArrowRight", points.length) ?? 0)}
+                aria-label={`Next ${a11ySummary.axisLabel} peak`}
+              >
+                →
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
-    {/* Peak resonance dot on raw PSD when distinct from shaper marker */}
-    {svgData.showDistinctPeak && (
-      <g>
-        <line
-          x1={svgData.peakX}
-          y1={svgData.peakY}
-          x2={svgData.peakX}
-          y2={svgData.padT + svgData.plotH}
-          stroke="#38bdf8"
-          strokeOpacity="0.45"
-          strokeWidth="1"
-          strokeDasharray="2 2"
-        />
-        <circle
-          cx={svgData.peakX}
-          cy={svgData.peakY}
-          r="2.6"
-          fill="#38bdf8"
-          stroke="#0b1019"
-          strokeWidth="1"
-        />
-      </g>
-    )}
-
-    {/* Vertical dashed marker at selected shaper frequency */}
-    <line
-      x1={svgData.markerX}
-      y1={svgData.padT - 2}
-      x2={svgData.markerX}
-      y2={svgData.padT + svgData.plotH}
-      stroke="#f59e0b"
-      strokeWidth="1.3"
-      strokeDasharray="3 2.5"
-    />
-    <circle cx={svgData.markerX} cy={svgData.padT} r="2.6" fill="#f59e0b" />
-    <text
-      x={svgData.markerLabelRight ? svgData.markerX + 5 : svgData.markerX - 5}
-      y={svgData.padT + 9}
-      fill="#fcd34d"
-      fontSize="8.5"
-      fontWeight="700"
-      textAnchor={svgData.markerLabelRight ? "start" : "end"}
-    >
-      {shaperDisplayName(markerName)} @ {svgData.markerFreq.toFixed(1)} Hz
-    </text>
-  </svg>
-);
+      <details className="sub-accordion chart-a11y-details">
+        <summary>
+          <span>Salient peaks &amp; limits (table)</span>
+          <span className="sub-accordion-tag">{points.length} pts</span>
+        </summary>
+        <div className="chart-a11y-table-wrap">
+          <table className="psd-table chart-a11y-table">
+            <caption className="sr-only">{a11ySummary.summaryText}</caption>
+            <thead>
+              <tr>
+                <th scope="col">Feature</th>
+                <th scope="col" className="num">Freq (Hz)</th>
+                <th scope="col" className="num">Raw (%)</th>
+                <th scope="col" className="num">Shaped (%)</th>
+                <th scope="col">Active Limit / Note</th>
+              </tr>
+            </thead>
+            <tbody>
+              {points.map((pt, idx) => (
+                <tr
+                  key={pt.id}
+                  className={idx === safeIdx ? "chart-a11y-row-active" : undefined}
+                >
+                  <td>
+                    <button
+                      type="button"
+                      className="chart-a11y-point-btn"
+                      aria-pressed={idx === safeIdx}
+                      aria-label={pt.ariaDescription}
+                      onClick={() => setActiveIdx(idx)}
+                    >
+                      {pt.label}
+                    </button>
+                  </td>
+                  <td className="num">{pt.freqHz.toFixed(1)}</td>
+                  <td className="num">{pt.rawPsdPct.toFixed(0)}%</td>
+                  <td className="num">{pt.shapedPsdPct.toFixed(0)}%</td>
+                  <td>{pt.limitNote}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </div>
+  );
+};
 
 const StepResponseSvgChart: React.FC<{
   stepData: StepResponseComputed;
@@ -1023,7 +1176,12 @@ const StepResponseSvgChart: React.FC<{
   const yBandBot = stepData.toY(0.98);
 
   return (
-    <svg viewBox={`0 0 ${stepData.W} ${stepData.H}`} className="psd-svg">
+    <svg
+      viewBox={`0 0 ${stepData.W} ${stepData.H}`}
+      className="psd-svg"
+      role="img"
+      aria-label={`Unit-step response: unshaped overshoot ${stepData.overshootUnshapedPct.toFixed(0)}% reduced to ${stepData.overshootShapedPct.toFixed(1)}% shaped; 2% settle time ${stepData.settleUnshapedMs.toFixed(0)} ms reduced to ${stepData.settleShapedMs.toFixed(0)} ms`}
+    >
       <rect
         x="0"
         y="0"
@@ -1708,6 +1866,10 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
                 svgData={singleSvgData}
                 gradId={`psdRawGrad-${axis}-full`}
                 markerName={activeCandidate?.name ?? singleGraph.recommended_shaper}
+                a11ySummary={extractSalientPsdPoints(singleGraph, {
+                  activeCandidate,
+                  axisLabel: `${singleAxisKey.toUpperCase()} axis`,
+                })}
               />
             </div>
           )}
@@ -1836,10 +1998,18 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
                         title={`Click to preview ${shaperDisplayName(c.name)} attenuation V(f) curve on chart`}
                       >
                         <td>
-                          <span className="psd-shaper-cell">
+                          <button
+                            type="button"
+                            className="chart-a11y-point-btn psd-shaper-cell"
+                            aria-pressed={isSelected}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedShaperName(c.name);
+                            }}
+                          >
                             <strong>{breakAtUnderscores(shaperDisplayName(c.name))}</strong>
                             {isRec && <span className="psd-rec-badge">REC</span>}
-                          </span>
+                          </button>
                         </td>
                         <td className="num">{c.freq_hz.toFixed(1)} Hz</td>
                         <td className={`num ${vibClass(c.vibrations_pct)}`}>
@@ -1979,6 +2149,11 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
                 svgData={bothSvgX}
                 gradId="psdRawGrad-x-cmp"
                 markerName={recCandX?.name ?? graphs.x.recommended_shaper}
+                a11ySummary={extractSalientPsdPoints(graphs.x, {
+                  activeCandidate: recCandX,
+                  axisLabel: "X axis",
+                })}
+                compactA11y
               />
             </div>
           )}
@@ -2015,6 +2190,11 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
                 svgData={bothSvgY}
                 gradId="psdRawGrad-y-cmp"
                 markerName={recCandY?.name ?? graphs.y.recommended_shaper}
+                a11ySummary={extractSalientPsdPoints(graphs.y, {
+                  activeCandidate: recCandY,
+                  axisLabel: "Y axis",
+                })}
+                compactA11y
               />
             </div>
           )}

@@ -11,6 +11,7 @@ import {
   computeAxisWeightCutGain,
 } from "../viewport/motionAmplification";
 import { KlipperShaperPsdCard } from "./KlipperShaperCard";
+import { WorkspaceHeatmapBlock } from "./WorkspaceHeatmapBlock";
 import { ShaperIsolationCard, activeRigidItems } from "./ShaperIsolationCard";
 import { ShakeTuneDiagnosticsCard } from "./ShakeTuneDiagnosticsCard";
 import { KalicoUsableAccelCard } from "./KalicoUsableAccelCard";
@@ -1569,14 +1570,6 @@ const DeepVerifyCard: React.FC<{
   const ws = result.workspace_fea;
   const unc = result.uncertainty;
   const checks = result.checks ?? [];
-  // Relative workspace position (0–1) shown as a percentage of travel.
-  const pct = (rel: number) => `${Math.round(rel * 100)}%`;
-  // Colour a workspace cell by its resonance drop against the bed-centre solve.
-  const dropClass = (hz: number) => {
-    const centerHz = ws?.center_min_axis_hz ?? 0;
-    const drop = centerHz > 0 ? ((centerHz - hz) / centerHz) * 100 : 0;
-    return drop <= 5 ? "ok" : drop <= 12 ? "warn" : "bad";
-  };
 
   return (
     <div
@@ -1698,96 +1691,7 @@ const DeepVerifyCard: React.FC<{
         </div>
       )}
 
-      {ws && (
-        <div className="signoff-block">
-          <div className="signoff-subhead">
-            <span>
-              True 3D FEA Workspace (
-              {ws.xy_position_modeled === false ? "Z sweep" : `${ws.grid_n}×${ws.grid_n} + Z`})
-            </span>
-            <span className="signoff-submeta">
-              Worst: <strong>{ws.worst_case_min_axis_hz.toFixed(1)} Hz</strong> (-{ws.worst_freq_drop_pct.toFixed(1)}%)
-            </span>
-          </div>
-          {ws.xy_position_modeled === false ? (
-            <div className="signoff-ws-foot">
-              <span>XY position is not modeled for this architecture — Z sweep only.</span>
-            </div>
-          ) : (
-          <div
-            className="signoff-ws-grid"
-            style={{ gridTemplateColumns: `repeat(${ws.grid_n}, minmax(0, 1fr))` }}
-          >
-            {ws.min_axis_grid_hz.map((row, rIdx) =>
-              row.map((hz, cIdx) => {
-                const cellCls = dropClass(hz);
-                return (
-                  <div
-                    key={`${rIdx}-${cIdx}`}
-                    className={`signoff-ws-cell ${cellCls}`}
-                    title={`X ${pct(ws.coords[cIdx] ?? 0)}, Y ${pct(ws.coords[rIdx] ?? 0)} · X ${ws.freq_x_grid_hz[rIdx]?.[cIdx]?.toFixed(1)} Hz, Y ${ws.freq_y_grid_hz[rIdx]?.[cIdx]?.toFixed(1)} Hz · Safe accel ${Math.round(ws.safe_accel_grid_mm_s2[rIdx]?.[cIdx] ?? 0).toLocaleString()} mm/s²`}
-                  >
-                    <span className="signoff-ws-hz">{hz.toFixed(1)}</span>
-                    <span className="signoff-ws-sub">Hz</span>
-                  </div>
-                );
-              })
-            )}
-          </div>
-          )}
-          {ws.xy_position_modeled !== false && ws.coords.length > 1 && (
-            <div className="signoff-ws-foot">
-              <span>
-                Columns: X {pct(ws.coords[0])}–{pct(ws.coords[ws.coords.length - 1])} · Rows: Y{" "}
-                {pct(ws.coords[0])}–{pct(ws.coords[ws.coords.length - 1])}
-              </span>
-              <span>Mid height</span>
-            </div>
-          )}
-          {ws.z_sweep.length > 0 && (
-            <>
-              <div className="signoff-ws-foot">
-                <span>Height sweep at bed centre</span>
-              </div>
-              <div className="signoff-z-grid">
-                {ws.z_sweep.map((z) => (
-                  <div
-                    key={z.z_rel}
-                    className={`signoff-ws-cell ${dropClass(z.min_axis_hz)}`}
-                    title={`Z ${pct(z.z_rel)} · X ${z.shaper_x_hz.toFixed(1)} Hz, Y ${z.shaper_y_hz.toFixed(1)} Hz · Safe accel ${Math.round(z.safe_accel_mm_s2).toLocaleString()} mm/s²`}
-                  >
-                    <span className="signoff-ws-sub">Z {pct(z.z_rel)}</span>
-                    <span className="signoff-ws-hz">{z.min_axis_hz.toFixed(1)}</span>
-                    <span className="signoff-ws-sub">Hz</span>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-          {ws.worst_xy_z_sweep && ws.worst_xy_z_sweep.length > 0 && (
-            <div className="signoff-ws-foot">
-              <span>
-                Softest cell (X {pct(ws.worst_xy_z_sweep[0].u_rel)}, Y{" "}
-                {pct(ws.worst_xy_z_sweep[0].v_rel)}) at{" "}
-                {ws.worst_xy_z_sweep.map((z) => `Z ${pct(z.z_rel)}`).join(" / ")}
-              </span>
-              <span>
-                <strong>
-                  {ws.worst_xy_z_sweep.map((z) => z.min_axis_hz.toFixed(1)).join(" / ")} Hz
-                </strong>
-              </span>
-            </div>
-          )}
-          <div className="signoff-ws-foot">
-            <span>
-              Worst-case safe accel:{" "}
-              <strong>{Math.round(ws.worst_case_safe_accel_mm_s2).toLocaleString()} mm/s²</strong> at X{" "}
-              {pct(ws.worst_accel_pos[0])} · Y {pct(ws.worst_accel_pos[1])} · Z{" "}
-              {pct(ws.worst_accel_pos[2])}
-            </span>
-          </div>
-        </div>
-      )}
+      {ws && <WorkspaceHeatmapBlock ws={ws} />}
 
       {unc && unc.drivers.length > 0 && (
         <div className="signoff-block">

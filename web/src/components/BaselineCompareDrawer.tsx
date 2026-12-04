@@ -16,6 +16,13 @@ import {
   WizardGoal,
 } from "../utils/guidedDiagnostics";
 import {
+  focusDialogOnOpen,
+  restoreFocusSafely,
+  stepLinearIndex,
+  trapDialogTabKey,
+} from "../utils/a11y";
+import { extractComparePsdPoints } from "../utils/chartA11y";
+import {
   AxisShaperGraph,
   CatalogResponse,
   PrinterBOMResponse,
@@ -542,19 +549,44 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
   onApplySpec,
 }) => {
   const [psdAxis, setPsdAxis] = useState<"x" | "y">("x");
+  const [activePsdIdx, setActivePsdIdx] = useState<number>(0);
   const [copiedMd, setCopiedMd] = useState<boolean>(false);
   const [showUnchanged, setShowUnchanged] = useState<boolean>(false);
   const copyTimerRef = useRef<number | null>(null);
+  const drawerRef = useRef<HTMLDivElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    setActivePsdIdx(0);
+  }, [psdAxis]);
 
   useEffect(() => {
     if (!open) return;
     setShowUnchanged(false);
+    setActivePsdIdx(0);
+    previousFocusRef.current =
+      typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null;
+    focusDialogOnOpen(drawerRef.current, closeBtnRef.current);
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      trapDialogTabKey(e, drawerRef.current);
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      const prev = previousFocusRef.current;
+      previousFocusRef.current = null;
+      restoreFocusSafely(prev);
+    };
+  }, [open]);
 
   useEffect(() => {
     return () => {
@@ -763,6 +795,23 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
   const baseGraph = useMemo(() => getAxisGraph(baselineSim, psdAxis), [baselineSim, psdAxis]);
   const curGraph = useMemo(() => getAxisGraph(currentSim, psdAxis), [currentSim, psdAxis]);
 
+  const comparePsdSummary = useMemo(
+    () =>
+      extractComparePsdPoints(
+        baseGraph,
+        curGraph,
+        `${psdAxis.toUpperCase()} axis`,
+        baselineLabel,
+        currentSpec?.name || currentSim?.printer_name || "Current"
+      ),
+    [baseGraph, curGraph, psdAxis, baselineLabel, currentSpec?.name, currentSim?.printer_name]
+  );
+  const safeComparePsdIdx =
+    comparePsdSummary.points.length > 0
+      ? Math.min(activePsdIdx, comparePsdSummary.points.length - 1)
+      : 0;
+  const activeComparePoint = comparePsdSummary.points[safeComparePsdIdx] ?? null;
+
   const psdSvg = useMemo(() => {
     if (!baseGraph && !curGraph) return null;
     const W = 520;
@@ -940,121 +989,257 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
         )}
       </div>
 
-      <svg
-        viewBox={`0 0 ${psdSvg.W} ${psdSvg.H}`}
-        className="compare-psd-svg"
-        role="img"
-        aria-label={`Dual PSD overlay for ${psdAxis.toUpperCase()} axis`}
+      <div
+        className="chart-a11y-focus-frame"
+        tabIndex={0}
+        role="group"
+        aria-label={comparePsdSummary.summaryText}
+        aria-describedby="compare-psd-live-readout"
+        onKeyDown={(e) => {
+          const next = stepLinearIndex(safeComparePsdIdx, e.key, comparePsdSummary.points.length);
+          if (next != null) {
+            e.preventDefault();
+            setActivePsdIdx(next);
+          }
+        }}
       >
-        <defs>
-          <linearGradient id="curPsdFillGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#22d3ee" stopOpacity="0.28" />
-            <stop offset="100%" stopColor="#22d3ee" stopOpacity="0.02" />
-          </linearGradient>
-        </defs>
+        <svg
+          viewBox={`0 0 ${psdSvg.W} ${psdSvg.H}`}
+          className="compare-psd-svg"
+          role="img"
+          aria-label={`Dual PSD overlay for ${psdAxis.toUpperCase()} axis`}
+        >
+          <defs>
+            <linearGradient id="curPsdFillGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#22d3ee" stopOpacity="0.28" />
+              <stop offset="100%" stopColor="#22d3ee" stopOpacity="0.02" />
+            </linearGradient>
+          </defs>
 
-        {/* Horizontal grid */}
-        {[0.25, 0.5, 0.75, 1.0].map((frac) => {
-          const y = psdSvg.padT + psdSvg.plotH * (1 - frac);
-          return (
-            <line
-              key={frac}
-              x1={psdSvg.padL}
-              x2={psdSvg.W - psdSvg.padR}
-              y1={y}
-              y2={y}
-              stroke="rgba(148, 163, 184, 0.14)"
-              strokeWidth={1}
-            />
-          );
-        })}
-
-        {/* Vertical frequency grid + labels */}
-        {psdSvg.ticks.map((t) => {
-          const x = psdSvg.xOf(t);
-          return (
-            <g key={t}>
+          {/* Horizontal grid */}
+          {[0.25, 0.5, 0.75, 1.0].map((frac) => {
+            const y = psdSvg.padT + psdSvg.plotH * (1 - frac);
+            return (
               <line
-                x1={x}
-                x2={x}
-                y1={psdSvg.padT}
-                y2={psdSvg.padT + psdSvg.plotH}
-                stroke="rgba(148, 163, 184, 0.12)"
+                key={frac}
+                x1={psdSvg.padL}
+                x2={psdSvg.W - psdSvg.padR}
+                y1={y}
+                y2={y}
+                stroke="rgba(148, 163, 184, 0.14)"
                 strokeWidth={1}
               />
-              <text
-                x={x}
-                y={psdSvg.H - 6}
-                textAnchor="middle"
-                fontSize={10}
-                fill="#8b9bb4"
-              >
-                {t} Hz
-              </text>
-            </g>
-          );
-        })}
+            );
+          })}
 
-        {/* Baseline axis bottom line */}
-        <line
-          x1={psdSvg.padL}
-          x2={psdSvg.W - psdSvg.padR}
-          y1={psdSvg.padT + psdSvg.plotH}
-          y2={psdSvg.padT + psdSvg.plotH}
-          stroke="rgba(148, 163, 184, 0.35)"
-          strokeWidth={1}
-        />
+          {/* Vertical frequency grid + labels */}
+          {psdSvg.ticks.map((t) => {
+            const x = psdSvg.xOf(t);
+            return (
+              <g key={t}>
+                <line
+                  x1={x}
+                  x2={x}
+                  y1={psdSvg.padT}
+                  y2={psdSvg.padT + psdSvg.plotH}
+                  stroke="rgba(148, 163, 184, 0.12)"
+                  strokeWidth={1}
+                />
+                <text
+                  x={x}
+                  y={psdSvg.H - 6}
+                  textAnchor="middle"
+                  fontSize={10}
+                  fill="#8b9bb4"
+                >
+                  {t} Hz
+                </text>
+              </g>
+            );
+          })}
 
-        {/* Current area fill */}
-        {psdSvg.curArea && <path d={psdSvg.curArea} fill="url(#curPsdFillGrad)" />}
-
-        {/* Baseline PSD curve (dashed amber) */}
-        {psdSvg.basePath && (
-          <path
-            d={psdSvg.basePath}
-            fill="none"
-            stroke="#f59e0b"
-            strokeWidth={1.9}
-            strokeDasharray="5 3"
-            opacity={0.9}
-          />
-        )}
-
-        {/* Current PSD curve (solid cyan/emerald) */}
-        {psdSvg.curPath && (
-          <path
-            d={psdSvg.curPath}
-            fill="none"
-            stroke="#22d3ee"
-            strokeWidth={2.2}
-          />
-        )}
-
-        {/* Peak markers */}
-        {psdSvg.basePeakHz != null && (
+          {/* Baseline axis bottom line */}
           <line
-            x1={psdSvg.xOf(psdSvg.basePeakHz)}
-            x2={psdSvg.xOf(psdSvg.basePeakHz)}
-            y1={psdSvg.padT}
+            x1={psdSvg.padL}
+            x2={psdSvg.W - psdSvg.padR}
+            y1={psdSvg.padT + psdSvg.plotH}
             y2={psdSvg.padT + psdSvg.plotH}
-            stroke="#f59e0b"
+            stroke="rgba(148, 163, 184, 0.35)"
             strokeWidth={1}
-            strokeDasharray="3 3"
-            opacity={0.7}
           />
-        )}
-        {psdSvg.curPeakHz != null && (
-          <line
-            x1={psdSvg.xOf(psdSvg.curPeakHz)}
-            x2={psdSvg.xOf(psdSvg.curPeakHz)}
-            y1={psdSvg.padT}
-            y2={psdSvg.padT + psdSvg.plotH}
-            stroke="#34d399"
-            strokeWidth={1.25}
-            opacity={0.85}
-          />
-        )}
-      </svg>
+
+          {/* Current area fill */}
+          {psdSvg.curArea && <path d={psdSvg.curArea} fill="url(#curPsdFillGrad)" />}
+
+          {/* Baseline PSD curve (dashed amber) */}
+          {psdSvg.basePath && (
+            <path
+              d={psdSvg.basePath}
+              fill="none"
+              stroke="#f59e0b"
+              strokeWidth={1.9}
+              strokeDasharray="5 3"
+              opacity={0.9}
+            />
+          )}
+
+          {/* Current PSD curve (solid cyan/emerald) */}
+          {psdSvg.curPath && (
+            <path
+              d={psdSvg.curPath}
+              fill="none"
+              stroke="#22d3ee"
+              strokeWidth={2.2}
+            />
+          )}
+
+          {/* Peak markers */}
+          {psdSvg.basePeakHz != null && (
+            <line
+              x1={psdSvg.xOf(psdSvg.basePeakHz)}
+              x2={psdSvg.xOf(psdSvg.basePeakHz)}
+              y1={psdSvg.padT}
+              y2={psdSvg.padT + psdSvg.plotH}
+              stroke="#f59e0b"
+              strokeWidth={1}
+              strokeDasharray="3 3"
+              opacity={0.7}
+            />
+          )}
+          {psdSvg.curPeakHz != null && (
+            <line
+              x1={psdSvg.xOf(psdSvg.curPeakHz)}
+              x2={psdSvg.xOf(psdSvg.curPeakHz)}
+              y1={psdSvg.padT}
+              y2={psdSvg.padT + psdSvg.plotH}
+              stroke="#34d399"
+              strokeWidth={1.25}
+              opacity={0.85}
+            />
+          )}
+
+          {/* Active keyboard-inspected point highlight */}
+          {activeComparePoint && (
+            <g aria-hidden="true">
+              <line
+                x1={psdSvg.xOf(activeComparePoint.freqHz)}
+                x2={psdSvg.xOf(activeComparePoint.freqHz)}
+                y1={psdSvg.padT}
+                y2={psdSvg.padT + psdSvg.plotH}
+                stroke="#e2e8f0"
+                strokeWidth={1.5}
+                strokeDasharray="2 2"
+                opacity={0.85}
+              />
+              <circle
+                cx={psdSvg.xOf(activeComparePoint.freqHz)}
+                cy={psdSvg.padT + 4}
+                r={3.5}
+                fill="#38bdf8"
+                stroke="#0b1019"
+                strokeWidth={1.2}
+              />
+            </g>
+          )}
+        </svg>
+      </div>
+
+      {activeComparePoint && (
+        <div
+          id="compare-psd-live-readout"
+          className="chart-a11y-readout"
+          aria-live="polite"
+        >
+          <div className="chart-a11y-readout-text">
+            <strong>
+              {safeComparePsdIdx + 1}/{comparePsdSummary.points.length} · {activeComparePoint.label}
+            </strong>{" "}
+            <span>{activeComparePoint.freqHz.toFixed(1)} Hz</span>
+            {" · "}
+            <span>
+              Baseline {activeComparePoint.basePsdPct != null ? `${activeComparePoint.basePsdPct.toFixed(0)}%` : "—"} →{" "}
+              Current {activeComparePoint.curPsdPct != null ? `${activeComparePoint.curPsdPct.toFixed(0)}%` : "—"}
+            </span>
+            {" · "}
+            <span className="chart-a11y-readout-note">{activeComparePoint.limitNote}</span>
+          </div>
+          {comparePsdSummary.points.length > 1 && (
+            <div className="chart-a11y-step-btns" role="group" aria-label="Step comparison spectrum peaks">
+              <button
+                type="button"
+                className="chip-btn"
+                onClick={() =>
+                  setActivePsdIdx(
+                    stepLinearIndex(safeComparePsdIdx, "ArrowLeft", comparePsdSummary.points.length) ?? 0
+                  )
+                }
+                aria-label="Previous spectrum peak"
+              >
+                ← Prev
+              </button>
+              <button
+                type="button"
+                className="chip-btn"
+                onClick={() =>
+                  setActivePsdIdx(
+                    stepLinearIndex(safeComparePsdIdx, "ArrowRight", comparePsdSummary.points.length) ?? 0
+                  )
+                }
+                aria-label="Next spectrum peak"
+              >
+                Next →
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {comparePsdSummary.points.length > 0 && (
+        <details className="sub-accordion chart-a11y-details">
+          <summary>
+            <span>Spectrum peaks &amp; limits (table)</span>
+            <span className="sub-accordion-tag">{comparePsdSummary.points.length} pts</span>
+          </summary>
+          <div className="chart-a11y-table-wrap">
+            <table className="psd-table chart-a11y-table">
+              <caption className="sr-only">{comparePsdSummary.summaryText}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Feature</th>
+                  <th scope="col" className="num">Freq (Hz)</th>
+                  <th scope="col" className="num">Base (%)</th>
+                  <th scope="col" className="num">Cur (%)</th>
+                  <th scope="col">Active Limit / Shift</th>
+                </tr>
+              </thead>
+              <tbody>
+                {comparePsdSummary.points.map((pt, idx) => (
+                  <tr
+                    key={pt.id}
+                    className={idx === safeComparePsdIdx ? "chart-a11y-row-active" : undefined}
+                  >
+                    <td>
+                      <button
+                        type="button"
+                        className="chart-a11y-point-btn"
+                        aria-pressed={idx === safeComparePsdIdx}
+                        aria-label={pt.ariaDescription}
+                        onClick={() => setActivePsdIdx(idx)}
+                      >
+                        {pt.label}
+                      </button>
+                    </td>
+                    <td className="num">{pt.freqHz.toFixed(1)}</td>
+                    <td className="num">{pt.basePsdPct != null ? `${pt.basePsdPct.toFixed(0)}%` : "—"}</td>
+                    <td className="num">{pt.curPsdPct != null ? `${pt.curPsdPct.toFixed(0)}%` : "—"}</td>
+                    <td>{pt.limitNote}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      )}
     </div>
   ) : (
     <div className="hint-line">
@@ -1069,7 +1254,14 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="compare-drawer" role="dialog" aria-modal="true" aria-label="Baseline Trade-Study Comparison">
+      <div
+        ref={drawerRef}
+        tabIndex={-1}
+        className="compare-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Baseline Trade-Study Comparison"
+      >
         <div className="compare-drawer-header">
           <div>
             <div className="compare-drawer-title">Trade-Study Compare</div>
@@ -1098,6 +1290,7 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
               {copiedMd ? "Copied ✓" : "Copy Markdown Trade Study"}
             </button>
             <button
+              ref={closeBtnRef}
               type="button"
               className="btn"
               onClick={onClose}
@@ -1312,7 +1505,7 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
                 <span className="sub-block-tag">Coincident curves</span>
               </summary>
               <div className="compare-collapse-body">
-                <div className="compare-psd-tabs">
+                <div className="compare-psd-tabs" role="group" aria-label="Spectrum axis">
                   <button
                     type="button"
                     className={`psd-axis-btn ${psdAxis === "x" ? "active" : ""}`}
@@ -1343,7 +1536,7 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
             <div className="compare-section">
               <div className="section-title">
                 <span>Dual-PSD Resonance Overlay</span>
-                <div className="compare-psd-tabs">
+                <div className="compare-psd-tabs" role="group" aria-label="Spectrum axis">
                   <button
                     type="button"
                     className={`psd-axis-btn ${psdAxis === "x" ? "active" : ""}`}

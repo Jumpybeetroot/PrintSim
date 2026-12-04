@@ -14,6 +14,10 @@ let ParetoModal;
 let guidedDiagnostics;
 let GuidedGoalHero;
 let BaselineCompareDrawer;
+let KlipperShaperPsdCard;
+let WorkspaceHeatmapBlock;
+let a11y;
+let chartA11y;
 before(async () => {
   vite = await createServer({
     root: fileURLToPath(new URL("../", import.meta.url)),
@@ -29,6 +33,10 @@ before(async () => {
   guidedDiagnostics = await vite.ssrLoadModule("/src/utils/guidedDiagnostics.ts");
   ({ GuidedGoalHero } = await vite.ssrLoadModule("/src/components/GuidedDiagnosticsCard.tsx"));
   ({ BaselineCompareDrawer } = await vite.ssrLoadModule("/src/components/BaselineCompareDrawer.tsx"));
+  ({ KlipperShaperPsdCard } = await vite.ssrLoadModule("/src/components/KlipperShaperCard.tsx"));
+  ({ WorkspaceHeatmapBlock } = await vite.ssrLoadModule("/src/components/WorkspaceHeatmapBlock.tsx"));
+  a11y = await vite.ssrLoadModule("/src/utils/a11y.ts");
+  chartA11y = await vite.ssrLoadModule("/src/utils/chartA11y.ts");
 });
 after(async () => { await vite?.close(); });
 
@@ -290,4 +298,156 @@ test("BaselineCompareDrawer collapses zero-delta rows when identical and leads w
   // Unchanged metrics like Gravity Sag and Max Volumetric Flow should be collapsed by default
   assert.doesNotMatch(changedHtml, /Gravity Sag \(Nozzle\)/);
   assert.doesNotMatch(changedHtml, /Max Volumetric Flow/);
+});
+
+test("accessible chart helpers extract salient PSD peaks, Compare shifts, and Workspace worst region", () => {
+  const freqs = [20, 30, 40, 45, 50, 55, 60, 75, 90, 100, 110, 130];
+  const rawX = [0.05, 0.1, 0.25, 0.5, 1.0, 0.45, 0.15, 0.1, 0.12, 0.38, 0.12, 0.05];
+  const shapedX = rawX.map((v, i) => (i === 4 ? v * 0.04 : v * 0.2));
+  const graphX = {
+    axis: "X",
+    freqs_hz: freqs,
+    raw_psd: rawX,
+    shaped_psd: shapedX,
+    peak_freq_hz: 50.0,
+    damping_ratio: 0.05,
+    recommended_shaper: "mzv",
+    recommended_freq_hz: 52.5,
+    recommended_max_accel_mm_s2: 8100,
+    candidates: [
+      {
+        name: "mzv",
+        freq_hz: 52.5,
+        vibrations_pct: 1.2,
+        smoothing: 0.072,
+        max_accel_mm_s2: 8100,
+        score: 0.073,
+        attenuation_curve: freqs.map((f) => (Math.abs(f - 52.5) < 5 ? 0.05 : 0.4)),
+      },
+    ],
+  };
+
+  const psdSummary = chartA11y.extractSalientPsdPoints(graphX, { axisLabel: "X axis" });
+  assert.ok(psdSummary.points.length >= 3, "should extract primary peak, distinct shaper target, and secondary peak");
+  assert.equal(psdSummary.points[0].kind, "peak");
+  assert.equal(psdSummary.points[0].freqHz, 50);
+  assert.ok(psdSummary.points.some((p) => p.kind === "shaper" && p.freqHz === 52.5));
+  assert.ok(psdSummary.points.some((p) => p.kind === "secondary" && p.freqHz === 100));
+  assert.match(psdSummary.summaryText, /50\.0 Hz/);
+  assert.match(psdSummary.summaryText, /8,100 mm\/s²/);
+
+  // Compare PSD summary: shifted current peak vs baseline
+  const graphXImproved = {
+    ...graphX,
+    freqs_hz: freqs,
+    raw_psd: [0.04, 0.08, 0.12, 0.2, 0.25, 0.6, 1.0, 0.35, 0.1, 0.2, 0.08, 0.04],
+    peak_freq_hz: 60.0,
+    recommended_freq_hz: 60.0,
+    recommended_max_accel_mm_s2: 10600,
+  };
+  const cmpSummary = chartA11y.extractComparePsdPoints(graphX, graphXImproved, "X axis", "Stock", "Upgraded");
+  assert.equal(cmpSummary.peakDeltaHz, 10);
+  assert.match(cmpSummary.summaryText, /\+10\.0 Hz shift/);
+  assert.ok(cmpSummary.points.some((p) => p.kind === "baseline-peak" && p.freqHz === 50));
+  assert.ok(cmpSummary.points.some((p) => p.kind === "current-peak" && p.freqHz === 60));
+
+  // SSR render of KlipperShaperPsdCard includes focusable chart frame, live readout, and peak table
+  const shaperHtml = renderToStaticMarkup(createElement(KlipperShaperPsdCard, {
+    graphs: { x: graphX, y: { ...graphX, axis: "Y", peak_freq_hz: 44.0, recommended_freq_hz: 44.0 } },
+    changed: false,
+  }));
+  assert.match(shaperHtml, /chart-a11y-focus-frame/);
+  assert.match(shaperHtml, /aria-live="polite"/);
+  assert.match(shaperHtml, /Salient peaks &amp; limits \(table\)/);
+  assert.match(shaperHtml, /<table class="psd-table chart-a11y-table">/);
+
+  // SSR render of BaselineCompareDrawer with shaper_graphs includes dual-PSD keyboard table & live readout
+  const { spec, sim } = makeTridentFixture();
+  const baseWithGraphs = structuredClone(sim);
+  baseWithGraphs.modal_fea.shaper_graphs = { x: graphX, y: { ...graphX, axis: "Y" } };
+  const curWithGraphs = structuredClone(sim);
+  curWithGraphs.modal_fea.shaper_graphs = { x: graphXImproved, y: { ...graphX, axis: "Y" } };
+  const cmpHtml = renderToStaticMarkup(createElement(BaselineCompareDrawer, {
+    open: true, onClose: () => {},
+    baselineSim: baseWithGraphs, baselineSpec: spec, baselineBom: null,
+    baselineLabel: "Stock",
+    currentSim: curWithGraphs, currentSpec: spec, currentBom: null,
+    catalog: null, guidedGoal: "accel",
+  }));
+  assert.match(cmpHtml, /id="compare-psd-live-readout"/);
+  assert.match(cmpHtml, /Spectrum peaks &amp; limits \(table\)/);
+  assert.match(cmpHtml, /\+10\.0 Hz/);
+
+  // Workspace heatmap summary & SSR render
+  const ws = {
+    grid_n: 2,
+    coords: [0.1, 0.9],
+    xy_position_modeled: true,
+    num_fea_solves: 7,
+    solve_time_ms: 420,
+    freq_x_grid_hz: [[55.0, 52.0], [51.0, 48.0]],
+    freq_y_grid_hz: [[54.0, 50.0], [49.0, 45.2]],
+    min_axis_grid_hz: [[54.0, 50.0], [49.0, 45.2]],
+    safe_accel_grid_mm_s2: [[8600, 7400], [7100, 6100]],
+    deflection_grid_um: [[1.2, 1.5], [1.6, 2.1]],
+    z_sweep: [
+      { z_rel: 0.1, shaper_x_hz: 55.0, shaper_y_hz: 54.0, min_axis_hz: 54.0, safe_accel_mm_s2: 8600, deflection_um: 1.2 },
+      { z_rel: 0.9, shaper_x_hz: 51.0, shaper_y_hz: 49.0, min_axis_hz: 49.0, safe_accel_mm_s2: 7100, deflection_um: 1.7 },
+    ],
+    center_min_axis_hz: 54.0,
+    center_safe_accel_mm_s2: 8600,
+    worst_case_min_axis_hz: 45.2,
+    worst_case_safe_accel_mm_s2: 6100,
+    worst_case_deflection_um: 2.1,
+    worst_freq_pos: [0.9, 0.9, 0.5],
+    worst_accel_pos: [0.9, 0.9, 0.5],
+    worst_deflection_pos: [0.9, 0.9, 0.5],
+    worst_freq_drop_pct: 16.3,
+    worst_accel_drop_pct: 29.1,
+    spatial_spread_pct: 16.3,
+  };
+  const wsSummary = chartA11y.buildWorkspaceHeatmapSummary(ws);
+  assert.equal(wsSummary.worstCellIndex, 3);
+  assert.equal(wsSummary.cells[3].isWorst, true);
+  assert.match(wsSummary.worstRegionText, /X 90%, Y 90%, Z 50%/);
+  assert.match(wsSummary.worstRegionText, /45\.2 Hz/);
+  assert.match(wsSummary.worstRegionText, /6,100 mm\/s²/);
+
+  const wsHtml = renderToStaticMarkup(createElement(WorkspaceHeatmapBlock, { ws }));
+  assert.match(wsHtml, /role="grid"/);
+  assert.match(wsHtml, /id="signoff-ws-live-readout"/);
+  assert.match(wsHtml, /Workspace grid &amp; worst region \(table\)/);
+  assert.match(wsHtml, /X 90%, Y 90% \(Worst\)/);
+});
+
+test("keyboard navigation and dialog focus-return helpers behave deterministically", () => {
+  // 1D linear stepping (wraps cleanly)
+  assert.equal(a11y.stepLinearIndex(0, "ArrowRight", 3), 1);
+  assert.equal(a11y.stepLinearIndex(2, "ArrowRight", 3), 0);
+  assert.equal(a11y.stepLinearIndex(0, "ArrowLeft", 3), 2);
+  assert.equal(a11y.stepLinearIndex(1, "Home", 3), 0);
+  assert.equal(a11y.stepLinearIndex(1, "End", 3), 2);
+  assert.equal(a11y.stepLinearIndex(1, "Enter", 3), null);
+  assert.equal(a11y.stepLinearIndex(0, "ArrowRight", 0), null);
+
+  // 2D grid stepping (clamps at edges)
+  assert.deepEqual(a11y.stepGridIndex(0, 0, 3, 3, "ArrowLeft"), { row: 0, col: 0 });
+  assert.deepEqual(a11y.stepGridIndex(0, 0, 3, 3, "ArrowRight"), { row: 0, col: 1 });
+  assert.deepEqual(a11y.stepGridIndex(0, 1, 3, 3, "ArrowDown"), { row: 1, col: 1 });
+  assert.deepEqual(a11y.stepGridIndex(2, 2, 3, 3, "ArrowDown"), { row: 2, col: 2 });
+  assert.deepEqual(a11y.stepGridIndex(1, 2, 3, 3, "Home"), { row: 0, col: 0 });
+  assert.deepEqual(a11y.stepGridIndex(0, 0, 3, 3, "End"), { row: 2, col: 2 });
+  assert.equal(a11y.stepGridIndex(1, 1, 3, 3, "Tab"), null);
+
+  // Dialog focus move + focus return safety
+  let focused = null;
+  const opener = { isConnected: true, focus() { focused = "opener"; } };
+  const closeBtn = { isConnected: true, focus() { focused = "close"; } };
+  const detached = { isConnected: false, focus() { focused = "detached"; } };
+  assert.equal(a11y.focusDialogOnOpen(null, closeBtn), closeBtn);
+  assert.equal(focused, "close");
+  assert.equal(a11y.restoreFocusSafely(opener), true);
+  assert.equal(focused, "opener");
+  assert.equal(a11y.restoreFocusSafely(detached), false);
+  assert.equal(focused, "opener");
 });
