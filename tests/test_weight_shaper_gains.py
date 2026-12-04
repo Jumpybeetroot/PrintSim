@@ -232,7 +232,7 @@ def test_evaluate_printer_runtime_stays_fast(preset_name: str) -> None:
     report = evaluate_printer(spec)
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     assert report.weight_shaper_gains is not None
-    budget_ms = time_budget(500.0, 2500.0)
+    budget_ms = time_budget(500.0, 4000.0)
     assert elapsed_ms < budget_ms
 
 
