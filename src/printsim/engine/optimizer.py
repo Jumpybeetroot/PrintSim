@@ -10,7 +10,15 @@ from typing import Literal
 
 from printsim.engine.evaluator import SimulationReport, evaluate_printer
 from printsim.engine.panel_options import PANEL_CONFIGS, installed_panel_index
-from printsim.schema import HOTEND_CATALOG, TOOLHEAD_PRESETS, PrinterSpec
+from printsim.hotend_compatibility import (
+    TOOLHEAD_HOTEND_MOUNTS,
+    apply_hotend_preset,
+    compatible_hotend_ids,
+    compatible_hotend_ids_for_toolhead,
+    installed_hotend_id,
+    installed_toolhead_id,
+)
+from printsim.schema import TOOLHEAD_PRESETS, PrinterSpec
 
 Objective = Literal["balanced", "speed", "rigidity", "budget"]
 
@@ -130,6 +138,16 @@ def _mutate_spec(parent: PrinterSpec, rng: random.Random) -> tuple[PrinterSpec, 
         "gantry_brackets",
         "extrusion_filling",
     ]
+    installed_hotend = installed_hotend_id(parent)
+    if not any(pid != installed_hotend for pid in compatible_hotend_ids(parent)):
+        mutation_pool.remove("hotend_preset")
+    current_toolhead = installed_toolhead_id(parent)
+    toolhead_options = [
+        tid for tid in TOOLHEAD_PRESETS
+        if tid != current_toolhead and compatible_hotend_ids_for_toolhead(tid)
+    ]
+    if not toolhead_options:
+        mutation_pool.remove("toolhead_preset")
     if child.architecture == "corexy":
         mutation_pool.extend(["drive_mode", "bed_z_drive"])
     independent_axes = child.architecture in ("box_cartesian", "cartesian_bedslinger")
@@ -213,18 +231,8 @@ def _mutate_spec(parent: PrinterSpec, rng: random.Random) -> tuple[PrinterSpec, 
             if pret > 45.0:
                 child.gantry.double_shear_pulleys = True
             changes.append(f"{label}={btype}/{core}@{pret:.0f}N")
-        elif m == "hotend_preset":
-            hotend_ids = list(HOTEND_CATALOG.keys())
-            cur_he = child.toolhead.hotend.preset_id
-            alts = [hid for hid in hotend_ids if hid != cur_he] or hotend_ids
-            pid = rng.choice(alts)
-            child.toolhead.hotend.preset_id = pid  # auto-populates full catalog physics/mass/length/stiffness
-            changes.append(f"hotend.preset={pid}")
         elif m == "toolhead_preset":
-            th_ids = list(TOOLHEAD_PRESETS.keys())
-            cur_th = child.toolhead.preset_id
-            alts = [tid for tid in th_ids if tid != cur_th] or th_ids
-            tid = rng.choice(alts)
+            tid = rng.choice(toolhead_options)
             preset = TOOLHEAD_PRESETS[tid]
             child.toolhead.preset_id = preset["preset_id"]
             child.toolhead.name = preset["name"]
@@ -287,6 +295,18 @@ def _mutate_spec(parent: PrinterSpec, rng: random.Random) -> tuple[PrinterSpec, 
                 # A Z-drive change alone does not install new gantry-to-panel bolts.
                 child.frame.bolt_panels_to_gantry = panels_attached and not child.is_flying_gantry
             changes.append(f"bed.z_drive={val}")
+
+    new_toolhead = "toolhead_preset" in chosen
+    if "hotend_preset" in chosen or new_toolhead:
+        fits = compatible_hotend_ids(child)
+        alternatives = [pid for pid in fits if pid != installed_hotend]
+        hotend_id = installed_hotend
+        if alternatives and ("hotend_preset" in chosen or installed_hotend not in fits):
+            hotend_id = rng.choice(alternatives)
+            changes.append(f"hotend.preset={hotend_id}")
+        if hotend_id is not None and (new_toolhead or hotend_id != installed_hotend):
+            apply_hotend_preset(child, hotend_id, new_toolhead=new_toolhead)
+            changes.append(TOOLHEAD_HOTEND_MOUNTS[installed_toolhead_id(child)][hotend_id])
 
     return child, changes
 

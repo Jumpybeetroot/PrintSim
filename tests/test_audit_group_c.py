@@ -340,15 +340,18 @@ def test_c07_pareto_baseline_exact_fidelity_and_full_toolhead_preset() -> None:
     assert dec_th.toolhead.mount_material == preset["mount_material"]
     assert any(c.startswith("Toolhead: archetype_cpap") for c in changes_th)
 
-    # Changing hotend gene applies full HOTEND_CATALOG preset (including mass & stiffness)
+    # Changing hotend gene applies a full compatible preset (including mass & stiffness).
+    from printsim.hotend_compatibility import compatible_hotend_ids
+
     bvec_he = list(pareto_mod._encode_baseline_vector(trident))
-    bvec_he[8] = 2  # phaetus_rapido_2_uhf
+    options = [pid for pid in compatible_hotend_ids(trident) if pid != trident.toolhead.hotend.preset_id]
+    bvec_he[8] = 1 + options.index("phaetus_rapido_2_hf")
     dec_he, changes_he = pareto_mod._decode_candidate(trident, tuple(bvec_he))
-    uhf_meta = HOTEND_CATALOG[pareto_mod.HOTEND_PRESET_OPTIONS[2]]
-    assert dec_he.toolhead.hotend.preset_id == pareto_mod.HOTEND_PRESET_OPTIONS[2]
-    assert dec_he.toolhead.hotend.mass_g == pytest.approx(uhf_meta["mass_g"])
+    hf_meta = HOTEND_CATALOG["phaetus_rapido_2_hf"]
+    assert dec_he.toolhead.hotend.preset_id == "phaetus_rapido_2_hf"
+    assert dec_he.toolhead.hotend.mass_g == pytest.approx(hf_meta["mass_g"])
     assert dec_he.toolhead.hotend.structural_stiffness_n_per_mm == pytest.approx(
-        uhf_meta["structural_stiffness_n_per_mm"]
+        hf_meta["structural_stiffness_n_per_mm"]
     )
     assert any(c.startswith("Hotend:") for c in changes_he)
 

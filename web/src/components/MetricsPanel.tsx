@@ -18,6 +18,8 @@ import { KalicoUsableAccelCard } from "./KalicoUsableAccelCard";
 import { ErrorSourcesTrailCard } from "./ErrorSourcesTrailCard";
 import { GuidedDiagnosticsCard, GuidedGoalHero } from "./GuidedDiagnosticsCard";
 import { ProblemUpgradeChooser } from "./ProblemUpgradeChooser";
+import { SkippedUpgrades, useUpgradePreferences } from "./SkippedUpgrades";
+import { hasUpgradeSuggestion, remainingUpgradeProblems } from "../utils/skippedUpgrades";
 import { PrintSettingsRecommenderCard } from "./PrintSettingsRecommenderCard";
 import { DEFAULT_PRINT_SETTINGS, resolvePrintSettings } from "./PrintSettingsSection";
 import { prettifyDiagnostic, splitBomName } from "../utils/displayText";
@@ -2592,17 +2594,20 @@ export const MetricsPanel: React.FC<Props> = ({
   const [showInfoNotes, setShowInfoNotes] = useState<boolean>(false);
   const [metricGuideOpen, setMetricGuideOpen] = useState<boolean>(false);
 
-  const standardTopProblem = useMemo(() => {
-    if (!sim || studioMode !== "standard") return null;
-    return buildGuidedProblems(sim, sim.spec, catalog, "accel")[0] ?? null;
+  const { skipped } = useUpgradePreferences();
+  const standardProblems = useMemo(() => {
+    if (!sim || studioMode !== "standard") return [];
+    return buildGuidedProblems(sim, sim.spec, catalog, "accel");
   }, [sim, studioMode, catalog]);
+  const standardTopProblem = standardProblems[0];
+  const standardUpgrade = remainingUpgradeProblems(standardProblems, skipped).find(hasUpgradeSuggestion);
 
   const guidedHeroProblemId = useMemo(() => {
     if (!sim || studioMode !== "guided") return null;
     const probs = buildGuidedProblems(sim, sim.spec, catalog, guidedGoal);
-    const fixProb = probs.find((p) => p.fixes.length > 0) ?? probs[0];
+    const fixProb = remainingUpgradeProblems(probs, skipped).find(hasUpgradeSuggestion);
     return fixProb?.id ?? null;
-  }, [sim, studioMode, catalog, guidedGoal]);
+  }, [sim, studioMode, catalog, guidedGoal, skipped]);
 
   const toggleSection = (key: string) => {
     setSectionOpen((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -3858,15 +3863,16 @@ export const MetricsPanel: React.FC<Props> = ({
 
             {/* Highest-priority acceleration limit in Standard mode */}
             {studioMode === "standard" && standardTopProblem && (
-              <div className="section-card std-top-limit-card">
+              <div className="section-card std-top-limit-card" data-upgrade-region>
                 <div className="std-top-limit-head">
                   <span className="badge-pill warn">Top Limit</span>
                   <span className="std-top-limit-title">{standardTopProblem.title}</span>
                 </div>
                 <p className="std-top-limit-detail">{standardTopProblem.why}</p>
-                {standardTopProblem.fixes.length > 0 && onApplyFittedSpec && (
+                {standardUpgrade && onApplyFittedSpec && (
                   <ProblemUpgradeChooser
-                    problem={standardTopProblem}
+                    key={standardUpgrade.id}
+                    problem={standardUpgrade}
                     sim={sim}
                     spec={sim.spec}
                     baseline={upgradeBaseline}
@@ -3879,6 +3885,7 @@ export const MetricsPanel: React.FC<Props> = ({
                   />
                 )}
                 <div className="std-top-limit-actions">
+                  <SkippedUpgrades />
                   {standardTopProblem.inspect?.kind === "modal_mode" &&
                     standardTopProblem.inspect.modeIdx != null &&
                     onInspectModalMode && (
@@ -3895,6 +3902,7 @@ export const MetricsPanel: React.FC<Props> = ({
             )}
 
             {/* Connected Print Error Sources Trail (Simple & Advanced modes) */}
+            {studioMode === "standard" && !standardTopProblem && <SkippedUpgrades />}
             {detailLevel !== "engineer" && (
               <ErrorSourcesTrailCard
                 sim={sim}

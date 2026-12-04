@@ -15,6 +15,7 @@ import {
   resolveKitSettings,
 } from "./kitPresets";
 import { prettifySolverText } from "./displayText";
+import { hasUpgradeSuggestion, remainingUpgradeProblems, type SkippedUpgrade } from "./skippedUpgrades";
 import { inferAutoXBeamMaterial, isCarbonTubeMaterial } from "./beamMaterials";
 import {
   achievableAccelMmS2,
@@ -24,6 +25,7 @@ import {
   shaperResonanceHz,
 } from "./simMetrics";
 import { applyToolheadPreset } from "./toolheadPresets";
+import { applyHotendPreset, compatibleHotendPresets, hotendMountNote, installedHotendId } from "./hotendPresets";
 
 export type WizardGoal = "accel" | "quality" | "flow" | "stiffness" | "budget";
 
@@ -70,6 +72,7 @@ export interface GuidedProblem {
   step: number;
   stepLabel: string;
   fixes: GuidedFixAction[];
+  noUpgradeReason?: string;
   inspect?: {
     kind: GuidedInspectKind;
     label: string;
@@ -258,11 +261,13 @@ function pickLighterToolheadPresets(
   const curId = (spec.toolhead.preset_id ?? "").toLowerCase();
   const curName = (spec.toolhead.name ?? "").toLowerCase();
   const curRailMount = spec.gantry.dual_x_rails ? "dual_top_bottom" : spec.gantry.x_rail_mount ?? "front";
+  const catalogHotends = new Set(catalog?.hotend_presets?.map((hotend) => hotend.id));
 
   const lighter = presets.filter(
     (tp) =>
       tp.preset_id.toLowerCase() !== curId &&
       tp.name.toLowerCase() !== curName &&
+      tp.compatible_hotend_ids?.some((id) => catalogHotends.has(id)) &&
       tp.total_mass_g <= curMassG - 35
   );
   if (lighter.length === 0) return [];
@@ -415,19 +420,6 @@ export function buildGuidedProblems(
   // 2. Heat creep risk (critical thermal failure)
   if (th.heat_creep_risk) {
     const fixes: GuidedFixAction[] = [];
-    const curHb = spec.toolhead.hotend.heatbreak_material;
-    if (curHb !== "titanium_grade5" && curHb !== "bimetal_cu_ti") {
-      fixes.push({
-        id: "fix-heatbreak-bimetal",
-        label: "Switch to Bi-Metal Heatbreak",
-        impactHint: "Cuts heat conduction into the cold zone",
-        changeLabel: "Quick Fix: Bi-Metal Heatbreak",
-        lowCost: true,
-        apply: (d) => {
-          d.toolhead.hotend.heatbreak_material = "bimetal_cu_ti";
-        },
-      });
-    }
     if (spec.toolhead.hotend.heatsink_thermal_resistance_k_w > 1.8) {
       fixes.push({
         id: "fix-hotend-heatsink",
@@ -814,61 +806,45 @@ export function buildGuidedProblems(
 
   // 8. Hotend volumetric flow limiting print speed
   const flowSpeed = Math.round(th.max_linear_speed_02x04_mm_s);
-  const motorSpeed = Math.round(ml?.motor_max_velocity_mm_s ?? 500);
   const flowIsLimiting =
     goal === "flow" ||
     th.max_volumetric_flow_mm3_s < 24 ||
     (ml?.speed_limiting_factor === "hotend_flow" && th.max_volumetric_flow_mm3_s < 30);
-  if (th.target_temp_reachable === false) {
-    problems.push({
-      id: "hotend_target_unreachable",
-      severity: "critical",
-      priority: 95,
-      category: "thermal",
-      title: "Heater Cannot Reach Printing Temperature",
-      metric: `${th.target_temp_c}°C target · ${spec.toolhead.hotend.heater_power_w} W heater`,
-      why: `At the target temperature the hotend loses ${th.steady_heat_loss_w.toFixed(1)} W. Choose a heater that can supply enough power for this filament.`,
-      step: 3,
-      stepLabel: "Adjust Hotend →",
-      fixes: [],
-    });
-  } else if (flowIsLimiting) {
-    const fixes: GuidedFixAction[] = [];
-    const curMelt = spec.toolhead.hotend.melt_zone_length_mm ?? 12;
-    const curWatts = spec.toolhead.hotend.heater_power_w ?? 40;
-    if (curMelt < 24 || curWatts < 80) {
-      const nextMelt = Math.min(28, Math.round(curMelt + 8));
-      const nextWatts = Math.max(curWatts, 80);
-      fixes.push({
-        id: "fix-hf-meltzone",
-        label: "Increase Hotend Melt Zone & Heater",
-        impactHint: `${nextMelt}mm melt zone & ${nextWatts}W heater for higher volumetric flow (or pick a hotend in Step 4)`,
-        changeLabel: `Quick Fix: High-Flow Melt Zone (${nextMelt}mm / ${nextWatts}W)`,
-        apply: (d) => {
-          d.toolhead.hotend.melt_zone_length_mm = nextMelt;
-          d.toolhead.hotend.heater_power_w = nextWatts;
-        },
+  if (th.target_temp_reachable === false || flowIsLimiting) {
+    const installed = installedHotendId(spec, catalog);
+    const fixes: GuidedFixAction[] = compatibleHotendPresets(spec, catalog)
+      .filter((hp) => hp.id !== installed && hp.max_temp_c >= th.target_temp_c)
+      .map((hp) => ({
+        id: `fix-hotend-${hp.id}`,
+        label: hp.short_name || hp.name,
+        impactHint: [
+          hotendMountNote(spec, hp, catalog),
+          `Preview ${hp.short_name || hp.name} with ${th.filament_name} at ${th.target_temp_c}°C.`,
+        ].filter(Boolean).join(" "),
+        changeLabel: `Hotend → ${hp.short_name || hp.name}`,
+        apply: (draft) => applyHotendPreset(draft, hp, catalog),
+      }));
+    const noUpgradeReason = fixes.length
+      ? undefined
+      : `No compatible hotend replacement is listed for ${spec.toolhead.name} at ${th.target_temp_c}°C.`;
+    if (th.target_temp_reachable === false) {
+      problems.push({
+        id: "hotend_target_unreachable",
+        severity: "critical",
+        priority: 95,
+        category: "thermal",
+        title: "Hotend Cannot Reach Printing Temperature",
+        metric: `${th.target_temp_c}°C target · ${spec.toolhead.hotend.heater_power_w} W heater`,
+        why: `The installed hotend loses ${th.steady_heat_loss_w.toFixed(1)} W at the target temperature for ${th.filament_name}.`,
+        step: 3,
+        stepLabel: "View Hotends →",
+        fixes,
+        noUpgradeReason,
       });
-    }
-    if (spec.toolhead.hotend.nozzle_diameter_mm < 0.6) {
-      fixes.push({
-        id: "fix-nozzle-06",
-        label: "Switch to 0.6mm Nozzle",
-        impactHint: "Lowers backpressure & speeds up solid prints",
-        changeLabel: "Quick Fix: Nozzle → 0.6mm",
-        lowCost: true,
-        apply: (d) => {
-          d.toolhead.hotend.nozzle_diameter_mm = 0.6;
-        },
-      });
-    }
-
-    if (fixes.length > 0) {
-      const sev: GuidedProblemSeverity =
-        th.max_volumetric_flow_mm3_s < 16 ? "high" : "moderate";
+    } else {
       problems.push({
         id: "hotend_flow_limit",
-        severity: sev,
+        severity: th.max_volumetric_flow_mm3_s < 16 ? "high" : "moderate",
         priority:
           th.max_volumetric_flow_mm3_s < 16
             ? 72
@@ -876,12 +852,13 @@ export function buildGuidedProblems(
               ? 56
               : 42,
         category: "thermal",
-        title: "Hotend Melt-Zone Flow Limit",
+        title: "Hotend Flow Capacity",
         metric: `${th.max_volumetric_flow_mm3_s.toFixed(1)} mm³/s (${flowSpeed} mm/s)`,
-        why: `Your current melt zone caps print speed at ${flowSpeed} mm/s (0.2×0.4mm ${th.filament_id.toUpperCase()}) even though the motors can move at ${motorSpeed} mm/s.`,
+        why: `The installed hotend can extrude ${th.filament_name} at ${flowSpeed} mm/s with a 0.2 mm layer and 0.4 mm line width.`,
         step: 3,
-        stepLabel: "Adjust Toolhead →",
+        stepLabel: "View Hotends →",
         fixes,
+        noUpgradeReason,
       });
     }
   }
@@ -1077,7 +1054,7 @@ export interface GuidedGoalHeadline {
   limiterTone: "bad" | "warn" | "info" | "ok";
   /** Highest-priority ranked problem for this goal (if any). */
   topProblem: GuidedProblem | null;
-  /** Highest-ranked problem with available upgrades. */
+  /** Highest-ranked upgrade suggestion, including an explanation when no part fits. */
   topFixProblem: GuidedProblem | null;
   /** Ranked problems already computed for this goal. */
   problems: GuidedProblem[];
@@ -1092,13 +1069,14 @@ export function buildGuidedGoalHeadline(
   spec: PrinterSpecData | null,
   catalog: CatalogResponse | null,
   goal: WizardGoal,
-  bom: PrinterBOMResponse | null = null
+  bom: PrinterBOMResponse | null = null,
+  skipped: SkippedUpgrade[] = []
 ): GuidedGoalHeadline | null {
   if (!sim || !spec) return null;
 
   const problems = buildGuidedProblems(sim, spec, catalog, goal);
   const topProblem = problems[0] ?? null;
-  const topFixProblem = problems.find((p) => p.fixes.length > 0) ?? null;
+  const topFixProblem = remainingUpgradeProblems(problems, skipped).find(hasUpgradeSuggestion) ?? null;
 
   const mod = sim.modal_fea;
   const lim = mod.limiting_modal_summary;
@@ -1158,7 +1136,7 @@ export function buildGuidedGoalHeadline(
     limiterTone = "bad";
   } else if (goal === "flow") {
     if (th.target_temp_reachable === false) {
-      limiterHeadline = `Hotend heater cannot reach ${th.target_temp_c}°C target`;
+      limiterHeadline = `Installed hotend cannot reach ${th.target_temp_c}°C target`;
       limiterDetail = `Steady heat loss is ${th.steady_heat_loss_w.toFixed(1)} W with a ${spec.toolhead.hotend.heater_power_w} W heater.`;
       limiterTag = "Heater Limit";
       limiterTone = "bad";
@@ -1169,13 +1147,15 @@ export function buildGuidedGoalHeadline(
       limiterTone = "bad";
     } else {
       const flowSpeed = Math.round(th.max_linear_speed_02x04_mm_s);
-      const motorSpeed = Math.round(ml?.motor_max_velocity_mm_s ?? 500);
-      limiterHeadline = `Hotend melt zone limits print flow to ${th.max_volumetric_flow_mm3_s.toFixed(1)} mm³/s (${flowSpeed} mm/s)`;
-      limiterDetail =
-        flowSpeed < motorSpeed
-          ? `At 0.2×0.4 mm ${th.filament_id.toUpperCase()}, melt capacity caps print speed below the ${motorSpeed} mm/s motor travel ceiling.`
-          : `At 0.2×0.4 mm ${th.filament_id.toUpperCase()}, hotend flow matches or exceeds the ${motorSpeed} mm/s motor travel ceiling.`;
-      limiterTag = th.max_volumetric_flow_mm3_s < 24 ? "Melt-Zone Limited" : "Flow Check";
+      const motorSpeed = ml ? Math.round(ml.motor_max_velocity_mm_s) : null;
+      limiterHeadline = `Modeled hotend flow is ${th.max_volumetric_flow_mm3_s.toFixed(1)} mm³/s (${flowSpeed} mm/s)`;
+      limiterDetail = `At a 0.2 mm layer and 0.4 mm line width with ${th.filament_name}.`;
+      if (motorSpeed != null) {
+        limiterDetail += flowSpeed < motorSpeed
+          ? ` Hotend flow caps print speed below the ${motorSpeed} mm/s motor travel ceiling.`
+          : ` Hotend flow supports the ${motorSpeed} mm/s motor travel ceiling.`;
+      }
+      limiterTag = th.max_volumetric_flow_mm3_s < 24 ? "Hotend Flow" : "Flow Check";
       limiterTone = th.max_volumetric_flow_mm3_s < 16 ? "bad" : th.max_volumetric_flow_mm3_s < 24 ? "warn" : "ok";
     }
   } else if (goal === "stiffness") {

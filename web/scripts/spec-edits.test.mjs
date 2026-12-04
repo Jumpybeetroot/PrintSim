@@ -13,6 +13,8 @@ let fixPreview;
 let ParetoModal;
 let guidedDiagnostics;
 let GuidedGoalHero;
+let GuidedWizardPanel;
+let DesignThermalSection;
 let UpgradeComparison;
 let GantryNumberControl;
 let BaselineCompareDrawer;
@@ -39,6 +41,8 @@ before(async () => {
   ({ ParetoModal } = await vite.ssrLoadModule("/src/components/ParetoModal.tsx"));
   guidedDiagnostics = await vite.ssrLoadModule("/src/utils/guidedDiagnostics.ts");
   ({ GuidedGoalHero } = await vite.ssrLoadModule("/src/components/GuidedDiagnosticsCard.tsx"));
+  ({ GuidedWizardPanel } = await vite.ssrLoadModule("/src/components/GuidedWizardPanel.tsx"));
+  ({ DesignThermalSection } = await vite.ssrLoadModule("/src/components/DesignThermalSection.tsx"));
   ({ UpgradeComparison } = await vite.ssrLoadModule("/src/components/UpgradeComparison.tsx"));
   ({ GantryNumberControl } = await vite.ssrLoadModule("/src/components/GantryNumberControl.tsx"));
   ({ BaselineCompareDrawer } = await vite.ssrLoadModule("/src/components/BaselineCompareDrawer.tsx"));
@@ -231,9 +235,11 @@ test("Guided ranks problems for the current goal and leaves the upgrade choice t
   assert.ok(accelH.topFixProblem.fixes.length > 1);
 
   const flowH = guidedDiagnostics.buildGuidedGoalHeadline(sim, spec, null, "flow");
-  assert.match(flowH.limiterHeadline, /Hotend melt zone limits print flow to 20\.7 mm³\/s/);
+  assert.match(flowH.limiterHeadline, /Modeled hotend flow is 20\.7 mm³\/s/);
   assert.equal(flowH.topProblem.id, "hotend_flow_limit");
-  assert.ok(flowH.topFixProblem.fixes.some((fix) => fix.id === "fix-hf-meltzone"));
+  assert.equal(flowH.topFixProblem.id, flowH.topProblem.id);
+  assert.deepEqual(flowH.topProblem.fixes, []);
+  assert.match(flowH.topProblem.noUpgradeReason, /No compatible hotend replacement/);
 
   const budgetH = guidedDiagnostics.buildGuidedGoalHeadline(sim, spec, null, "budget");
   assert.match(budgetH.limiterHeadline, /Best value:.*\$23\.37\/Hz/);
@@ -256,6 +262,120 @@ test("Guided ranks problems for the current goal and leaves the upgrade choice t
   for (const fix of accelH.topFixProblem.fixes) assert.ok(heroHtml.includes(`value="${fix.id}"`));
   assert.doesNotMatch(heroHtml, />Apply to build<|>Predicted<|>Calculating…</);
   assert.match(heroHtml, /Compare with baseline/);
+});
+
+function makeHotendCatalog() {
+  const revo = {
+    id: "e3d_revo_voron", name: "E3D Revo Voron", short_name: "Revo Voron",
+    mount_style: "rigid_4bolt_m3", structural_stiffness_n_per_mm: 240, heater_power_w: 40, max_temp_c: 300,
+  };
+  const dragon = {
+    id: "phaetus_dragon_hf", name: "Phaetus Dragon HF", short_name: "Dragon HF",
+    mount_style: "dragon_4bolt_m25", mass_g: 52, overall_length_mm: 61, heater_power_w: 60,
+    block_material: "copper_c110", block_mass_g: 16, nozzle_material: "brass_c360",
+    melt_zone_length_mm: 17, heatbreak_material: "titanium_grade5", heatbreak_length_mm: 14,
+    heatbreak_wall_mm: 0.25, heatbreak_id_mm: 2, heatsink_thermal_resistance_k_w: 6.8,
+    structural_stiffness_n_per_mm: 520, max_temp_c: 500,
+  };
+  return {
+    presets: [], profiles: [],
+    toolhead_presets: [{
+      preset_id: "stealthburner", name: "StealthBurner", total_mass_g: 435,
+      compatible_hotend_ids: [revo.id, dragon.id],
+      hotend_mount_notes: { [dragon.id]: "Use the Dragon printhead." },
+    }],
+    hotend_presets: [revo, dragon, { ...dragon, id: "other_hotend", name: "Unsupported hotend", short_name: "Unsupported hotend" }],
+  };
+}
+
+test("a lighter toolhead suggestion requires a matching hotend in the active catalog", () => {
+  const { spec, sim } = makeTridentFixture();
+  const catalog = makeHotendCatalog();
+  const lighter = { ...catalog.toolhead_presets[0], preset_id: "lighter", name: "Lighter head", total_mass_g: 200 };
+  catalog.toolhead_presets.push(lighter);
+  const offered = () => guidedDiagnostics.buildGuidedProblems(sim, spec, catalog, "accel")
+    .some((problem) => problem.fixes.some((fix) => fix.id === "fix-toolhead-lighter"));
+  assert.equal(offered(), true);
+  lighter.compatible_hotend_ids = ["missing-catalog-part"];
+  assert.equal(offered(), false);
+});
+
+test("flow and unreachable temperature offer named hotends with a cataloged fit and suitable temperature rating", () => {
+  const { spec, sim } = makeTridentFixture();
+  const catalog = makeHotendCatalog();
+  const before = structuredClone(spec);
+  const problem = () => guidedDiagnostics.buildGuidedProblems(sim, spec, catalog, "flow")
+    .find((p) => p.id === (sim.thermal.target_temp_reachable ? "hotend_flow_limit" : "hotend_target_unreachable"));
+
+  for (const reachable of [true, false]) {
+    sim.thermal.target_temp_reachable = reachable;
+    const { fixes } = problem();
+    assert.deepEqual(fixes.map((fix) => fix.label), ["Dragon HF"]);
+    assert.match(fixes[0].impactHint, /Dragon printhead/);
+    const next = guidedDiagnostics.applyGuidedFix(spec, fixes[0]);
+    assert.equal(next.toolhead.hotend.preset_id, "phaetus_dragon_hf");
+    assert.equal(next.toolhead.hotend.mount_style, "dragon_4bolt_m25");
+    assert.equal(next.toolhead.hotend.heater_power_w, 60);
+    assert.equal(next.toolhead.hotend.nozzle_diameter_mm, 0.4);
+    assert.deepEqual(spec, before);
+  }
+
+  spec.toolhead.hotend.preset_id = "phaetus_dragon_hf";
+  spec.toolhead.hotend.name = "Phaetus Dragon HF";
+  assert.ok(problem().fixes.every((fix) => fix.label !== "Dragon HF"));
+
+  sim.thermal.target_temp_c = 510;
+  assert.deepEqual(problem().fixes, []);
+  assert.match(problem().noUpgradeReason, /510°C/);
+});
+
+test("Guided heat creep keeps the cooling adjustment for the installed hotend", () => {
+  const { spec, sim } = makeTridentFixture();
+  sim.thermal.heat_creep_risk = true;
+  spec.toolhead.hotend.heatbreak_material = "stainless_304";
+  spec.toolhead.hotend.heatsink_thermal_resistance_k_w = 3;
+  const { fixes } = guidedDiagnostics.buildGuidedProblems(sim, spec, makeHotendCatalog(), "flow")
+    .find((problem) => problem.id === "heat_creep");
+  assert.deepEqual(fixes.map((fix) => fix.id), ["fix-hotend-heatsink"]);
+});
+
+test("Guided Step 4 lists compatible replacements and preserves an unverified installation", () => {
+  const { spec } = makeTridentFixture();
+  const catalog = makeHotendCatalog();
+  const view = () => renderToStaticMarkup(createElement(GuidedWizardPanel, { spec, catalog, step: 3 }));
+  let html = view();
+  assert.match(html, /value="e3d_revo_voron" selected="">Revo Voron \(installed\)/);
+  assert.match(html, /value="phaetus_dragon_hf">Dragon HF · Use the Dragon printhead\./);
+  assert.doesNotMatch(html, /Unsupported hotend/);
+
+  spec.toolhead.preset_id = "custom";
+  spec.toolhead.name = "Custom toolhead";
+  html = view();
+  assert.match(html, /No compatible hotend replacement is listed for Custom toolhead/);
+  assert.match(html, /Revo Voron \(installed, fit unverified\)/);
+  assert.match(html, /id="gw-hotend-preset" disabled=""/);
+  assert.doesNotMatch(html, /Dragon HF|Unsupported hotend/);
+});
+
+test("Standard and Engineer filter hotend presets and keep manual settings available", () => {
+  const { spec } = makeTridentFixture();
+  spec.toolhead.extruder = { type: "direct_drive" };
+  const catalog = makeHotendCatalog();
+  const view = (advancedMode) => renderToStaticMarkup(createElement(DesignThermalSection, {
+    spec, catalog, advancedMode, materialLabel: (id) => id,
+  }));
+  for (const advancedMode of [false, true]) {
+    const html = view(advancedMode);
+    assert.match(html, /value="e3d_revo_voron" selected=""/);
+    assert.match(html, /value="phaetus_dragon_hf"/);
+    assert.doesNotMatch(html, /Unsupported hotend/);
+    if (advancedMode) assert.match(html, /Heater Power/);
+  }
+  spec.toolhead.preset_id = "custom";
+  const custom = view(true);
+  assert.match(custom, /Revo Voron \(installed, fit unverified\)/);
+  assert.match(custom, /id="dp-hotend-preset-45" disabled=""/);
+  assert.doesNotMatch(custom, /Dragon HF|Unsupported hotend/);
 });
 
 test("gantry choices produce the named hardware, drive mode and belt width without editing the source build", () => {
@@ -287,6 +407,38 @@ test("gantry choices produce the named hardware, drive mode and belt width witho
   assert.ok(stockWith9mmOnly.every((fix) => !fix.id.endsWith("gt2_10mm")));
   spec.gantry.hardware_kit = "vzbot_330_2wd";
   assert.deepEqual(choices(spec).map((fix) => fix.id), ["fix-gantry-vzbot_330_awd-gt2_6mm", "fix-belt-tension"]);
+});
+
+test("skipping an option or group advances suggestions and preserves the simulated diagnosis", async () => {
+  const { spec, sim } = makeTridentFixture();
+  const { remainingUpgradeProblems } = await vite.ssrLoadModule("/src/utils/skippedUpgrades.ts");
+  const { UpgradePreferencesContext } = await vite.ssrLoadModule("/src/components/SkippedUpgrades.tsx");
+  const { sanitizePersistedSettings } = await vite.ssrLoadModule("/src/utils/studioStorage.ts");
+  const original = structuredClone(spec);
+  const headline = (skipped) => guidedDiagnostics.buildGuidedGoalHeadline(sim, spec, null, "accel", null, skipped);
+  const belt = headline([]).topFixProblem;
+  const first = belt.fixes[0];
+  const option = { problemId: belt.id, fixId: first.id, label: first.label };
+  const group = { problemId: belt.id, label: "Upgrade gantry + belts" };
+  assert.deepEqual(headline([option]).topFixProblem.fixes.map((fix) => fix.id), belt.fixes.slice(1).map((fix) => fix.id));
+  assert.notEqual(headline([group]).topFixProblem.id, belt.id);
+  assert.equal(headline([group]).topProblem.id, belt.id);
+  const critical = { ...belt, severity: "critical" };
+  assert.deepEqual(remainingUpgradeProblems([critical], [group])[0].fixes, []);
+  assert.deepEqual(remainingUpgradeProblems([belt], belt.fixes.map((fix) => ({ ...option, fixId: fix.id }))), []);
+  assert.ok(headline([]).topFixProblem.fixes.some((fix) => fix.id === first.id));
+  assert.deepEqual(spec, original);
+
+  const savedSpec = { ...spec, toolhead: { ...spec.toolhead, extruder: {} } };
+  const restored = sanitizePersistedSettings({ spec: savedSpec, skippedUpgrades: [null, option, 123] });
+  assert.deepEqual(restored.skippedUpgrades, [option]);
+  assert.deepEqual(sanitizePersistedSettings({ spec: savedSpec }).skippedUpgrades, []);
+  const html = renderToStaticMarkup(createElement(UpgradePreferencesContext.Provider, {
+    value: { skipped: [option], setSkipped: () => {} },
+  }, createElement(GuidedGoalHero, { sim, catalog: null, goal: "accel", onApplySpec: () => {} })));
+  assert.ok(!html.includes(`value="${first.id}"`));
+  assert.match(html, /Skipped suggestions \(1\)/);
+  assert.match(html, /aria-label="Restore /);
 });
 
 test("Guided offers 3, 4 and 5 mm solid aluminum packages for the installed panel faces", () => {
@@ -403,7 +555,7 @@ test("upgrade comparison keeps both projections on the current build and shows a
   function option(label, accel, price) {
     const projected = structuredClone(sim);
     projected.motion_limits.achievable_max_accel_mm_s2 = accel;
-    return { label, result: { sim: projected, bom: { total_cost_usd: price } }, onApply() {} };
+    return { label, result: { sim: projected, bom: { total_cost_usd: price } }, onApply() {}, onSkip() {} };
   }
   const pinned = option("Printed 2WD", 9500, 1067);
   const selected = option("CNC AWD", 15900, 1327);
@@ -415,6 +567,8 @@ test("upgrade comparison keeps both projections on the current build and shows a
     assert.ok(html.includes(text), text);
   }
   assert.match(html, /aria-label="Apply to build: Printed 2WD"/);
+  assert.match(html, /aria-label="Skip option: Printed 2WD"/);
+  assert.match(html, /aria-label="Skip option: CNC AWD"/);
   assert.match(html, /aria-label="Apply to build: CNC AWD"/);
   assert.doesNotMatch(view({ current: baseline }), />Current build</);
   assert.match(view({ selected: option("Unpriced", 6000, null) }), /<td>Unknown<\/td>/);

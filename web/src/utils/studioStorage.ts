@@ -8,6 +8,7 @@ import {
 } from "../types";
 import type { MotionAmpViewLevel } from "../viewport/motionAmplification";
 import { isValidPrinterSpec } from "./shareSpec";
+import { readSkippedUpgrades, type SkippedUpgrade } from "./skippedUpgrades";
 
 export type OptObjective = "balanced" | "speed" | "rigidity" | "budget";
 export type StudioMode = "guided" | "standard" | "engineer";
@@ -44,6 +45,7 @@ export interface StudioPersistedSettings {
   toolheadPunchIn?: boolean;
   layerLimit?: number;
   optObjective: OptObjective;
+  skippedUpgrades?: SkippedUpgrade[];
   gcodeText?: string;
   /**
    * The comparison baseline (usually the stock printer) the session was measured against, so a
@@ -216,6 +218,7 @@ export function sanitizePersistedSettings(raw: unknown): StudioPersistedSettings
     toolheadPunchIn: Boolean(raw.toolheadPunchIn),
     layerLimit,
     optObjective,
+    skippedUpgrades: readSkippedUpgrades(raw.skippedUpgrades),
     gcodeText,
     baseline: sanitizeBaseline(raw.baseline),
   };

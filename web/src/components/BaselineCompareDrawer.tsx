@@ -1,5 +1,6 @@
 import { achievableAccelMmS2, buildCostUsd, inertialFlexUm, shaperResonanceHz } from "../utils/simMetrics";
 import { ProblemUpgradeChooser } from "./ProblemUpgradeChooser";
+import { SkippedUpgrades, useUpgradePreferences } from "./SkippedUpgrades";
 import type { FixPreviewRunner } from "../utils/fixPreview";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -785,9 +786,10 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
     [baselineSpec, currentSpec, catalog]
   );
 
+  const { skipped } = useUpgradePreferences();
   const nextEditHeadline = useMemo(
-    () => buildGuidedGoalHeadline(currentSim, currentSpec, catalog, guidedGoal, currentBom),
-    [currentSim, currentSpec, catalog, guidedGoal, currentBom]
+    () => buildGuidedGoalHeadline(currentSim, currentSpec, catalog, guidedGoal, currentBom, skipped),
+    [currentSim, currentSpec, catalog, guidedGoal, currentBom, skipped]
   );
 
   const resolvedAbUncertainty = useMemo(
@@ -1352,7 +1354,7 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
                 All {metrics.length} tracked performance &amp; cost metrics and spec parameters
                 match identically (0 nominal delta).
               </p>
-              <div className="compare-next-edit">
+              <div className="compare-next-edit" data-upgrade-region>
                 <div className="compare-next-edit-label">Suggested Next Edit</div>
                 <p className="compare-next-edit-text">
                   {nextEditHeadline?.limiterHeadline ?? "Adjust a frame, motion, or hotend setting to compare builds."}
@@ -1372,6 +1374,7 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
                   />
                 )}
                 <div className="compare-next-edit-actions">
+                  <SkippedUpgrades />
                   <button type="button" className="btn" onClick={onClose}>
                     Back to Editor
                   </button>

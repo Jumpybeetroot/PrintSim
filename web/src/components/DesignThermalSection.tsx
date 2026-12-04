@@ -2,6 +2,9 @@ import React, { useEffect, useRef, useState } from "react";
 import { CPAP_BLOWER_LABELS } from "../constants/printerLabels";
 import { humanizeId } from "../utils/displayText";
 import {
+  applyHotendPreset, compatibleHotendPresets, hotendMountNote, installedHotendId, resolveHotendToolheadPreset,
+} from "../utils/hotendPresets";
+import {
   CatalogResponse,
   ConduitEntryWallType,
   CpapSupportType,
@@ -435,28 +438,22 @@ export const DesignThermalSection: React.FC<DesignThermalSectionProps> = ({
     spec.toolhead.hotend.overall_length_mm ??
     62;
 
-  const hotendPresets: HotendPresetItem[] =
-    catalog.hotend_presets && catalog.hotend_presets.length > 0
-      ? catalog.hotend_presets
-      : FALLBACK_HOTEND_PRESETS;
-  const hotendPresetIds = new Set(hotendPresets.map((hp) => hp.id));
-  const extraBakedHotends = Object.entries(bakedAssets.hotends ?? {}).filter(
-    ([assetId]) => !hotendPresetIds.has(assetId)
+  const hotendCatalog = catalog.hotend_presets?.length
+    ? catalog
+    : { ...catalog, hotend_presets: FALLBACK_HOTEND_PRESETS };
+  const hotendPresets = compatibleHotendPresets(spec, hotendCatalog);
+  const toolhead = resolveHotendToolheadPreset(spec, catalog);
+  const extraBakedHotends = Object.entries(bakedAssets.hotends ?? {}).filter(([id]) =>
+    toolhead?.compatible_hotend_ids?.includes(id) && !hotendPresets.some((hp) => hp.id === id)
   );
   const currentHotendMountStyle: HotendMountStyle =
     spec.toolhead.hotend.mount_style ?? "rigid_4bolt_m3";
-  const matchedHotendPreset = hotendPresets.find(
-    (hp) => hp.id === spec.toolhead.hotend.preset_id
-  );
-  const matchedBakedHotendId =
-    !matchedHotendPreset &&
-    spec.toolhead.hotend.preset_id &&
-    extraBakedHotends.some(([assetId]) => assetId === spec.toolhead.hotend.preset_id)
-      ? spec.toolhead.hotend.preset_id
-      : null;
-  const selectedHotendPresetVal = matchedHotendPreset
-    ? matchedHotendPreset.id
-    : matchedBakedHotendId ?? "__custom__";
+  const installedId = installedHotendId(spec, hotendCatalog);
+  const matchedHotendPreset = hotendPresets.find((hp) => hp.id === installedId);
+  const installedBaked = extraBakedHotends.some(([id]) => id === installedId);
+  const selectedHotendPresetVal = (matchedHotendPreset || installedBaked) ? installedId : "__custom__";
+  const hasAlternative = hotendPresets.some((hp) => hp.id !== installedId)
+    || extraBakedHotends.some(([id]) => id !== installedId);
   const hotendTier = hotendStiffnessTier(effectiveHotendDisplayK);
   const currentHotendMountShortLabel =
     HOTEND_MOUNT_STYLE_OPTIONS.find((o) => o.id === currentHotendMountStyle)?.shortLabel ??
@@ -504,11 +501,13 @@ export const DesignThermalSection: React.FC<DesignThermalSectionProps> = ({
                 <label htmlFor="dp-hotend-preset-45">Hotend Preset</label>
                 <select id="dp-hotend-preset-45"
                   value={selectedHotendPresetVal}
+                  disabled={!hasAlternative}
+                  aria-describedby={!hasAlternative ? "dp-hotend-availability" : undefined}
                   onChange={(e) => {
                     const nextId = e.target.value;
                     const chosen = hotendPresets.find((hp) => hp.id === nextId);
                     if (!chosen) {
-                      const baked = bakedAssets.hotends?.[nextId];
+                      const baked = extraBakedHotends.find(([id]) => id === nextId)?.[1];
                       if (!baked) return;
                       const prevName = spec.toolhead.hotend.name;
                       const bakedName = baked.name || humanizeId(nextId);
@@ -541,42 +540,15 @@ export const DesignThermalSection: React.FC<DesignThermalSectionProps> = ({
                     const prevName = spec.toolhead.hotend.name;
                     const chosenMassG = chosen.mass_g ?? 45;
                     update(
-                      (d) => {
-                        d.toolhead.hotend.preset_id = chosen.id;
-                        d.toolhead.hotend.name = chosen.name;
-                        d.toolhead.hotend.mass_g = chosenMassG;
-                        if (d.toolhead.hotend.mount_style !== chosen.mount_style) {
-                          clearModelOverrideGroup(d, "hotend_clamp");
-                        }
-                        d.toolhead.hotend.mount_style = chosen.mount_style as HotendMountStyle;
-                        d.toolhead.hotend.structural_stiffness_n_per_mm =
-                          chosen.structural_stiffness_n_per_mm;
-                        d.toolhead.hotend.overall_length_mm = chosen.overall_length_mm;
-                        d.toolhead.hotend.heater_power_w = chosen.heater_power_w;
-                        d.toolhead.hotend.block_material = chosen.block_material;
-                        d.toolhead.hotend.block_mass_g = chosen.block_mass_g;
-                        d.toolhead.hotend.nozzle_material = chosen.nozzle_material;
-                        d.toolhead.hotend.melt_zone_length_mm = chosen.melt_zone_length_mm;
-                        d.toolhead.hotend.heatbreak_material = chosen.heatbreak_material;
-                        d.toolhead.hotend.heatbreak_length_mm = chosen.heatbreak_length_mm;
-                        d.toolhead.hotend.heatbreak_wall_mm = chosen.heatbreak_wall_mm;
-                        d.toolhead.hotend.heatbreak_id_mm = chosen.heatbreak_id_mm;
-                        d.toolhead.hotend.heatsink_thermal_resistance_k_w =
-                          chosen.heatsink_thermal_resistance_k_w;
-                        d.toolhead.hotend.max_temp_c = chosen.max_temp_c;
-                        d.toolhead.nozzle_shield_mode = "auto";
-                      },
+                      (d) => applyHotendPreset(d, chosen, hotendCatalog),
                       `Hotend: ${prevName} → ${chosen.short_name || chosen.name} (${Math.round(chosen.structural_stiffness_n_per_mm)} N/mm · ${Math.round(chosenMassG)}g)`
                     );
                   }}
                 >
                   {selectedHotendPresetVal === "__custom__" && (
-                    <optgroup label="Generic Stand-Ins">
-                      <option value="__custom__">
-                        {spec.toolhead.hotend.name || "Custom Hotend"} — {specHotendStiffness}{" "}
-                        N/mm · {specHotendMassG}g (Generic)
-                      </option>
-                    </optgroup>
+                    <option value="__custom__">
+                      {spec.toolhead.hotend.name || installedId || "Custom hotend"} (installed, fit unverified)
+                    </option>
                   )}
                   {(
                     [
@@ -592,7 +564,8 @@ export const DesignThermalSection: React.FC<DesignThermalSectionProps> = ({
                     return (
                       <optgroup key={statusKey} label={groupLabel}>
                         {groupItems.map((hp) => {
-                          const isSelectedPreset = hp.id === spec.toolhead.hotend.preset_id;
+                          const isSelectedPreset = hp.id === installedId;
+                          const mountNote = hotendMountNote(spec, hp, hotendCatalog);
                           const displayK =
                             isSelectedPreset && activeHotendCadK != null
                               ? effectiveHotendDisplayK
@@ -608,7 +581,7 @@ export const DesignThermalSection: React.FC<DesignThermalSectionProps> = ({
                             displayMassG != null ? ` · ${fmtMassG(displayMassG)}g` : "";
                           return (
                             <option key={hp.id} value={hp.id}>
-                              {hp.name} — {displayK.toLocaleString()} N/mm{wtStr} ({tierLabel})
+                              {hp.name} — {displayK.toLocaleString()} N/mm{wtStr} ({tierLabel}){mountNote ? ` · ${mountNote}` : ""}
                             </option>
                           );
                         })}
@@ -650,6 +623,11 @@ export const DesignThermalSection: React.FC<DesignThermalSectionProps> = ({
                     </optgroup>
                   )}
                 </select>
+                {!hasAlternative && (
+                  <div className="hint-line" id="dp-hotend-availability">
+                    No compatible hotend replacement is listed for {spec.toolhead.name}.
+                  </div>
+                )}
                 {activeHotendCadCms && (
                   <div
                     className="cad-driven-summary"

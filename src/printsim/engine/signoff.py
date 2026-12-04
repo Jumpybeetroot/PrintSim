@@ -81,7 +81,7 @@ _UNCERTAINTY_GROUP_SPECS: dict[str, tuple[str, list[tuple[str, float, float]], s
             ("body_stiffness_base_n_per_mm", 25.0, 50000.0),
             ("torsion_mult", 0.1, 10.0),
         ],
-        "Switch to a CAD-baked toolhead preset (e.g. Microwaved Bowden / Chube) or measure static nozzle flex.",
+        "Use the CAD-backed model for the fitted toolhead if available, or measure static nozzle flex.",
     ),
     "gantry_bracket": (
         "XY-Joint & Motor Brackets",
@@ -128,7 +128,7 @@ _UNCERTAINTY_GROUP_SPECS: dict[str, tuple[str, list[tuple[str, float, float]], s
     "hotend_clamp": (
         "Hotend Clamp & Neck",
         [("clamp_stiffness_base_n_per_mm", 50.0, 50000.0)],
-        "Use a CAD-backed 4/6-bolt rigid hotend mount (e.g. Chube / Dragon) instead of a generic clamp.",
+        "Measure deflection across the fitted hotend clamp under a known side load to calibrate its stiffness.",
     ),
     "rail_quality": (
         "Linear Rail Grade & Preload",

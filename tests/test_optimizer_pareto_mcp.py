@@ -11,8 +11,9 @@ import pytest
 from printsim.engine import optimize_design, optimize_pareto_front
 from printsim.engine import optimizer as optimizer_mod
 from printsim.engine import pareto as pareto_mod
+from printsim.hotend_compatibility import compatible_hotend_ids, installed_hotend_id
 from printsim.mcp_server import handle_jsonrpc_message
-from printsim.schema import BED_MOUNT_CATALOG, FRAME_FEET_CATALOG, PrinterSpec
+from printsim.schema import BED_MOUNT_CATALOG, FRAME_FEET_CATALOG, TOOLHEAD_PRESETS, PrinterSpec
 from printsim.schema.printer import PanelFaceOverride
 
 EXAMPLES_DIR = Path(__file__).resolve().parents[1] / "examples"
@@ -174,6 +175,76 @@ def test_pareto_ignores_obsolete_panel_scores_and_migrates_existing_carbon_panel
     explicit_aluminum = old_carbon_genes.copy()
     explicit_aluminum[2] = 3
     assert pareto_mod._worker_genes({"genes": explicit_aluminum}, base) is None
+
+
+@pytest.mark.parametrize("head", ["stealthburner", "microwaved_bowden", "my_custom_toolhead"])
+def test_optimizers_choose_hotends_for_the_resulting_toolhead(head: str) -> None:
+    base = _make_weak_corexy_spec()
+    base.toolhead.preset_id = head
+    base.toolhead.hotend.preset_id = None
+    base.toolhead.hotend.name = "Custom hotend"
+    base.toolhead.hotend.heater_power_w = 77
+    original = base.model_copy(deep=True)
+    baseline = pareto_mod._encode_baseline_vector(base)
+    assert pareto_mod._decode_candidate(base, baseline)[0] == original
+
+    def check(spec: PrinterSpec) -> None:
+        if spec.toolhead.preset_id != head or spec.toolhead.hotend != original.toolhead.hotend:
+            assert installed_hotend_id(spec) in compatible_hotend_ids(spec)
+
+    bounds = pareto_mod._gene_upper_bounds(base)
+    for h in range(1 + int(bounds[7])):
+        for i in range(1 + int(bounds[8])):
+            genes = list(baseline)
+            genes[7:9] = [h, i]
+            candidate, _ = pareto_mod._decode_candidate(base, tuple(genes))
+            check(candidate)
+            if h == baseline[7] and not compatible_hotend_ids(base):
+                assert candidate.toolhead == original.toolhead
+    rng = random.Random(21)
+    for _ in range(110):
+        candidate, _ = optimizer_mod._mutate_spec(base, rng)
+        check(candidate)
+    assert base == original
+
+
+def test_pareto_migrates_only_unchanged_v1_hotend_scores() -> None:
+    base = _make_weak_corexy_spec()
+    base.toolhead.hotend.heater_power_w = 100  # An override on the installed Dragon used legacy tier 2.
+    current = list(pareto_mod._encode_baseline_vector(base))
+    assert current[8] == 0
+    legacy = current.copy()
+    legacy[8] = 2
+    record = {"genes": legacy, "panel_gene_version": 2}
+    assert pareto_mod._worker_genes(record, base) == current
+    legacy[8] = 1
+    assert pareto_mod._worker_genes(record, base) is None
+    legacy[8] = 2
+    legacy[7] = pareto_mod.TOOLHEAD_OPTIONS.index("archetype_cpap")
+    assert pareto_mod._worker_genes(record, base) is None
+
+    baseline, = pareto_mod.evaluate_pareto_batch(base, [current])
+    stale = dict(baseline, genes=legacy, total_cost_usd=1.0)
+    del stale["hotend_gene_version"]
+    result = pareto_mod.finalize_pareto_from_evaluations(base, [stale], baseline_evaluation=stale)
+    assert result.evaluations == 1
+    assert result.baseline.total_cost_usd == pytest.approx(baseline["total_cost_usd"])
+
+
+def test_pareto_uses_the_named_legacy_head_for_the_hotend_mount() -> None:
+    base = PrinterSpec.model_validate({"toolhead": {
+        "name": TOOLHEAD_PRESETS["xol_compact"]["name"],
+        "hotend": {"preset_id": "phaetus_rapido_2_hf"},
+    }})
+    genes = list(pareto_mod._encode_baseline_vector(base))
+    assert genes[7] == pareto_mod.TOOLHEAD_OPTIONS.index("xol_compact")
+    assert pareto_mod._worker_genes({"genes": genes, "panel_gene_version": 2}, base) is None
+    options = [pid for pid in compatible_hotend_ids(base) if pid != installed_hotend_id(base)]
+    genes[8] = 1 + options.index("phaetus_rapido_2_uhf")
+    candidate, changes = pareto_mod._decode_candidate(base, tuple(genes))
+    assert installed_hotend_id(candidate) == "phaetus_rapido_2_uhf"
+    assert any("Xol" in note and "UHF" in note for note in changes)
+    assert candidate.toolhead.nozzle_offset_mm[2] < base.toolhead.nozzle_offset_mm[2]
 
 
 def test_pareto_12_gene_encode_decode_and_nondominated_front() -> None:

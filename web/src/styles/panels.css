@@ -3208,6 +3208,27 @@
   font-weight: 600;
 }
 
+.gw-upgrade-heading,
+.gw-skipped li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gw-upgrade-detail > .chip-btn { justify-self: start; }
+
+.gw-skipped {
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  margin-block: 6px;
+}
+
+.gw-skipped summary { cursor: pointer; }
+.gw-skipped ul { padding: 0; margin: 6px 0; }
+.gw-skipped li { padding-block: 3px; }
+
 .gw-goal-hero .gw-upgrade-title {
   font-size: var(--fs-lg);
 }

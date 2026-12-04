@@ -7312,10 +7312,22 @@ class ToolheadSpec(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def _coerce_adxl_source_alias(cls, v: Any) -> Any:
+    def _migrate_legacy_toolhead_fields(cls, v: Any) -> Any:
         if not isinstance(v, dict):
             return v
         out = dict(v)
+        # Name-only builds predate preset IDs. Persist their identity so catalog
+        # compatibility survives validation, export and reload.
+        if not out.get("preset_id") and isinstance(out.get("name"), str):
+            name = out["name"].strip().casefold()
+            default_name = str(cls.model_fields["name"].default).casefold()
+            if name == default_name:
+                out["preset_id"] = cls.model_fields["preset_id"].default
+            else:
+                out["preset_id"] = next((
+                    pid for pid, item in TOOLHEAD_PRESETS.items()
+                    if name in (pid.casefold(), item["name"].casefold())
+                ), "custom")
         if "adxl_source" in out:
             alias_val = out.pop("adxl_source")
             if alias_val is not None and (

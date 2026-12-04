@@ -573,6 +573,7 @@ def annotate_toolhead_presets(
     toolhead_presets: dict[str, dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """Return toolhead preset dicts annotated with 3-tier ``model_status`` and probe/board mount compatibility."""
+    from printsim.hotend_compatibility import TOOLHEAD_HOTEND_MOUNTS, nozzle_shifts_mm
     from printsim.schema.printer import (
         EXTRUDER_CATALOG,
         PROBE_MOUNT_CATALOG,
@@ -608,6 +609,10 @@ def annotate_toolhead_presets(
                 "is_integrated_chassis": pm["is_integrated_chassis"],
                 "compatible_probes": list(pm["compatible_probes"]),
             }
+        hotend_mounts = TOOLHEAD_HOTEND_MOUNTS.get(pid, {})
+        item["compatible_hotend_ids"] = list(hotend_mounts)
+        item["hotend_mount_notes"] = dict(hotend_mounts)
+        item["hotend_nozzle_shifts_mm"] = nozzle_shifts_mm(pid)
         item["compatible_probes"] = [
             zid
             for zid, zcfg in Z_PROBE_CATALOG.items()

@@ -6,7 +6,6 @@ import {
   CatalogResponse,
   FrameFeetType,
   GantryHardwareKitType,
-  HotendMountStyle,
   PrinterBOMResponse,
   PrinterSpecData,
   SimulationResponse,
@@ -14,6 +13,8 @@ import {
 } from "../types";
 import { GantryNumberControl } from "./GantryNumberControl";
 import { ProblemUpgradeChooser } from "./ProblemUpgradeChooser";
+import { SkippedUpgrades, useUpgradePreferences } from "./SkippedUpgrades";
+import { hasUpgradeSuggestion, remainingUpgradeProblems } from "../utils/skippedUpgrades";
 import type { FixPreviewRunner } from "../utils/fixPreview";
 import { StudioMode } from "../utils/studioStorage";
 import {
@@ -36,6 +37,7 @@ import { countChangesByGuidedStep, SpecChangeItem } from "../utils/specDiff";
 import { inferAutoXBeamMaterial } from "../utils/beamMaterials";
 import { achievableAccelMmS2, buildCostUsd, formatUsd } from "../utils/simMetrics";
 import { applyToolheadPreset } from "../utils/toolheadPresets";
+import { applyHotendPreset, compatibleHotendPresets, hotendMountNote, installedHotendId, resolveHotendToolheadPreset } from "../utils/hotendPresets";
 
 export interface GuidedWizardPanelProps {
   catalog: CatalogResponse | null;
@@ -80,7 +82,7 @@ const WIZARD_STEPS = [
 const GOAL_OPTIONS: Array<{ id: WizardGoal; label: string; hint: string }> = [
   { id: "accel", label: "Higher Accel", hint: "Push input-shaper safe acceleration" },
   { id: "quality", label: "Less Ringing", hint: "Cleaner corners & higher resonant frequencies" },
-  { id: "flow", label: "Higher Flow", hint: "Print faster without melt-zone limits" },
+  { id: "flow", label: "Higher Flow", hint: "Compare hotend flow for your filament" },
   { id: "stiffness", label: "Stiffer Frame", hint: "Cut gantry & frame flex under load" },
   { id: "budget", label: "Best Value", hint: "Maximize performance per dollar" },
 ];
@@ -194,6 +196,8 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
     () => mapStepProblemSeverity(guidedProblems),
     [guidedProblems]
   );
+  const { skipped } = useUpgradePreferences();
+  const reviewProblems = useMemo(() => remainingUpgradeProblems(guidedProblems, skipped), [guidedProblems, skipped]);
 
   const activePresetMeta = useMemo(
     () => catalog?.presets.find((p) => p.id === selectedPreset) ?? null,
@@ -259,7 +263,10 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
   );
 
   const toolheadPresets = catalog.toolhead_presets ?? [];
-  const hotendPresets = catalog.hotend_presets ?? [];
+  const installedHotend = installedHotendId(spec, catalog);
+  const supportedHotends = compatibleHotendPresets(spec, catalog);
+  const hotendAlternatives = supportedHotends.filter((hp) => hp.id !== installedHotend);
+  const currentHotend = supportedHotends.find((hp) => hp.id === installedHotend);
   const xyStepper = spec.kinematics.xy_stepper;
   const ratedCurrentA = xyStepper.rated_current_a || 2.0;
   const runCurrentA = xyStepper.run_current_a ?? Math.min(ratedCurrentA, 1.2);
@@ -273,24 +280,7 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
     );
     return byName ? byName.preset_id : "__custom__";
   })();
-  const selectedToolheadValue = (() => {
-    if (spec.toolhead.preset_id && toolheadPresets.some((tp) => tp.preset_id === spec.toolhead.preset_id)) {
-      return spec.toolhead.preset_id;
-    }
-    const byName = toolheadPresets.find(
-      (tp) => tp.name.toLowerCase() === (spec.toolhead.name || "").toLowerCase()
-    );
-    return byName ? byName.preset_id : spec.toolhead.preset_id || "custom";
-  })();
-  const selectedHotendValue = (() => {
-    if (spec.toolhead.hotend.preset_id && hotendPresets.some((hp) => hp.id === spec.toolhead.hotend.preset_id)) {
-      return spec.toolhead.hotend.preset_id;
-    }
-    const byName = hotendPresets.find(
-      (hp) => hp.name.toLowerCase() === (spec.toolhead.hotend.name || "").toLowerCase()
-    );
-    return byName ? byName.id : "__custom__";
-  })();
+  const selectedToolheadValue = resolveHotendToolheadPreset(spec, catalog)?.preset_id ?? spec.toolhead.preset_id ?? "custom";
 
   const curAccel = sim ? achievableAccelMmS2(sim) : 0;
   const baseAccel = baselineSim ? achievableAccelMmS2(baselineSim) : 0;
@@ -1148,8 +1138,7 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
               <span>4. Toolhead &amp; Hotend</span>
             </div>
             <p className="gw-hint">
-              A lighter, stiffer toolhead raises your X/Y resonance frequencies, while a longer
-              melt-zone hotend lifts your volumetric flow ceiling.
+              Choose a toolhead to see which hotends fit it.
             </p>
 
             <div className="field-row">
@@ -1208,48 +1197,33 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
                 <label htmlFor="gw-hotend-preset">Hotend</label>
                 <select
                   id="gw-hotend-preset"
-                  value={selectedHotendValue}
+                  value={installedHotend ?? "__installed__"}
+                  disabled={hotendAlternatives.length === 0}
+                  aria-describedby={hotendAlternatives.length === 0 ? "gw-hotend-availability" : undefined}
                   onChange={(e) => {
-                    const nextId = e.target.value;
-                    const chosen = hotendPresets.find((hp) => hp.id === nextId);
+                    const chosen = hotendAlternatives.find((hp) => hp.id === e.target.value);
                     if (!chosen) return;
-                    update((d) => {
-                      d.toolhead.hotend.preset_id = chosen.id;
-                      d.toolhead.hotend.name = chosen.name;
-                      d.toolhead.hotend.mass_g = chosen.mass_g ?? 45;
-                      if (d.toolhead.hotend.mount_style !== chosen.mount_style) {
-                        clearModelOverrideGroup(d, "hotend_clamp");
-                      }
-                      d.toolhead.hotend.mount_style = chosen.mount_style as HotendMountStyle;
-                      d.toolhead.hotend.structural_stiffness_n_per_mm =
-                        chosen.structural_stiffness_n_per_mm;
-                      d.toolhead.hotend.overall_length_mm = chosen.overall_length_mm;
-                      d.toolhead.hotend.heater_power_w = chosen.heater_power_w;
-                      d.toolhead.hotend.block_material = chosen.block_material;
-                      d.toolhead.hotend.block_mass_g = chosen.block_mass_g;
-                      d.toolhead.hotend.nozzle_material = chosen.nozzle_material;
-                      d.toolhead.hotend.melt_zone_length_mm = chosen.melt_zone_length_mm;
-                      d.toolhead.hotend.heatbreak_material = chosen.heatbreak_material;
-                      d.toolhead.hotend.heatbreak_length_mm = chosen.heatbreak_length_mm;
-                      d.toolhead.hotend.heatbreak_wall_mm = chosen.heatbreak_wall_mm;
-                      d.toolhead.hotend.heatbreak_id_mm = chosen.heatbreak_id_mm;
-                      d.toolhead.hotend.heatsink_thermal_resistance_k_w =
-                        chosen.heatsink_thermal_resistance_k_w;
-                      d.toolhead.hotend.max_temp_c = chosen.max_temp_c;
-                      d.toolhead.nozzle_shield_mode = "auto";
-                    }, `Hotend → ${chosen.short_name || chosen.name}`);
+                    update((draft) => applyHotendPreset(draft, chosen, catalog), `Hotend → ${chosen.short_name || chosen.name}`);
                   }}
                 >
-                  {selectedHotendValue === "__custom__" && (
-                    <option value="__custom__">{spec.toolhead.hotend.name || "Custom Hotend"}</option>
-                  )}
-                  {hotendPresets.map((hp) => (
-                    <option key={hp.id} value={hp.id}>
-                      {hp.short_name || hp.name} ({hp.heater_power_w}W)
-                    </option>
-                  ))}
+                  <option value={installedHotend ?? "__installed__"}>
+                    {currentHotend?.short_name || spec.toolhead.hotend.name || "Custom hotend"} (installed{currentHotend ? "" : ", fit unverified"})
+                  </option>
+                  {hotendAlternatives.map((hp) => {
+                    const note = hotendMountNote(spec, hp, catalog);
+                    return (
+                      <option key={hp.id} value={hp.id}>
+                        {hp.short_name || hp.name}{note ? ` · ${note}` : ""}
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
+              {hotendAlternatives.length === 0 && (
+                <p className="gw-hint" id="gw-hotend-availability">
+                  No compatible hotend replacement is listed for {spec.toolhead.name}.
+                </p>
+              )}
 
               <div className="field-grid-2">
                 <div className="field-row">
@@ -1414,16 +1388,16 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
               <p className="gw-hint">Waiting for simulation results…</p>
             )}
 
-            {guidedProblems.length > 0 && (
-              <div className="sub-block">
+            {(reviewProblems.length > 0 || skipped.length > 0) && (
+              <div className="sub-block" data-upgrade-region>
                 <div className="sub-block-title">Remaining Top Problems</div>
-                {guidedProblems.slice(0, 3).map((prob) => (
+                {reviewProblems.slice(0, 3).map((prob) => (
                   <div key={prob.id} className="gw-bottleneck-row">
                     <div className="gw-bottleneck-text">
                       <strong>{prob.title}</strong>
                       <span className="gw-bottleneck-pct">{prob.metric}</span>
                     </div>
-                    {sim && prob.fixes.length > 0 && (
+                    {sim && hasUpgradeSuggestion(prob) && (
                       <ProblemUpgradeChooser
                         problem={prob}
                         sim={sim}
@@ -1448,6 +1422,7 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
                     </div>
                   </div>
                 ))}
+                <SkippedUpgrades />
               </div>
             )}
 

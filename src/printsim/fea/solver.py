@@ -23,6 +23,7 @@ from printsim.fea.toolhead_parts import (
     compute_printer_part_fields,
     compute_static_toolhead_parts,
     compute_toolhead_part_fields,
+    hotend_stiffness_advice,
 )
 from printsim.geometry.builder import (
     AssemblyModel,
@@ -731,7 +732,7 @@ def solve_static_fea(
                 else str(spec_th.hotend.name)
             ),
             "action_hint": (
-                "Switch to a rigid 4/6-bolt hotend (Chube / Tricorn Short) or enable a bottom brace."
+                hotend_stiffness_advice(assembly.spec)
                 if pct_hot_r >= 15.0
                 else "Hotend & nozzle neck is stiff."
             ),

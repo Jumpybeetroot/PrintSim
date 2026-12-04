@@ -1,10 +1,10 @@
 import {
   CatalogResponse,
   ExtruderPresetType,
-  HotendMountStyle,
   PrinterSpecData,
   ToolheadPresetItem,
 } from "../types";
+import { applyHotendPreset, compatibleHotendPresets, installedHotendId } from "./hotendPresets";
 import { clearModelOverrideGroup } from "../components/ModelOverrideControl";
 
 /** Apply the same drive data the backend uses to resolve the physical extruder. */
@@ -68,32 +68,12 @@ export function applyToolheadPreset(
   applyToolheadExtruder(draft, "auto", chosen, catalog);
   draft.toolhead.envelope_mm = [...(chosen.envelope_mm ?? [68, 74, 95])];
 
-  if (chosen.default_hotend_preset_id) {
-    const hp = catalog?.hotend_presets?.find(
-      (h) => h.id === chosen.default_hotend_preset_id
-    );
-    if (hp && draft.toolhead.hotend) {
-      draft.toolhead.hotend.preset_id = hp.id;
-      draft.toolhead.hotend.name = hp.name;
-      draft.toolhead.hotend.mount_style = hp.mount_style as HotendMountStyle;
-      draft.toolhead.hotend.mass_g = hp.mass_g;
-      draft.toolhead.hotend.overall_length_mm = hp.overall_length_mm;
-      draft.toolhead.hotend.heater_power_w = hp.heater_power_w;
-      draft.toolhead.hotend.block_material = hp.block_material;
-      draft.toolhead.hotend.block_mass_g = hp.block_mass_g;
-      draft.toolhead.hotend.nozzle_material = hp.nozzle_material;
-      draft.toolhead.hotend.melt_zone_length_mm = hp.melt_zone_length_mm;
-      draft.toolhead.hotend.heatbreak_material = hp.heatbreak_material;
-      draft.toolhead.hotend.heatbreak_length_mm = hp.heatbreak_length_mm;
-      draft.toolhead.hotend.heatbreak_wall_mm = hp.heatbreak_wall_mm;
-      draft.toolhead.hotend.heatbreak_id_mm = hp.heatbreak_id_mm;
-      draft.toolhead.hotend.heatsink_thermal_resistance_k_w =
-        hp.heatsink_thermal_resistance_k_w;
-      draft.toolhead.hotend.structural_stiffness_n_per_mm =
-        hp.structural_stiffness_n_per_mm;
-      draft.toolhead.hotend.max_temp_c = hp.max_temp_c;
-    }
-  }
+  const compatible = compatibleHotendPresets(draft, catalog);
+  const installed = installedHotendId(draft, catalog);
+  const hotend = compatible.find((item) => item.id === chosen.default_hotend_preset_id)
+    ?? compatible.find((item) => item.id === installed)
+    ?? compatible[0];
+  if (hotend && draft.toolhead.hotend) applyHotendPreset(draft, hotend, catalog, true);
 
   if (chosen.part_cooling_cfm != null && draft.toolhead.hotend) {
     draft.toolhead.hotend.part_cooling_cfm = chosen.part_cooling_cfm;

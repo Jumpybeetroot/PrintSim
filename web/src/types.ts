@@ -909,6 +909,9 @@ export interface ToolheadPresetItem {
   extruder_gear_ratio?: number;
   extruder_max_push_force_n?: number;
   default_hotend_preset_id?: string;
+  compatible_hotend_ids?: string[];
+  hotend_mount_notes?: Record<string, string>;
+  hotend_nozzle_shifts_mm?: Record<string, number>;
   part_cooling_cfm?: number;
   envelope_mm?: [number, number, number];
   cpap_blower_id?: CpapBlowerType;

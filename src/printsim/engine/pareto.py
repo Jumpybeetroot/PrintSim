@@ -24,6 +24,14 @@ from printsim.geometry.bom import (
     generate_bom,
 )
 from printsim.geometry.builder import build_assembly
+from printsim.hotend_compatibility import (
+    TOOLHEAD_HOTEND_MOUNTS,
+    apply_hotend_preset,
+    compatible_hotend_ids,
+    compatible_hotend_ids_for_toolhead,
+    installed_hotend_id,
+    installed_toolhead_id,
+)
 from printsim.kinematics import analyze_kinematics
 from printsim.schema import (
     HOTEND_CATALOG,
@@ -92,7 +100,7 @@ TOOLHEAD_OPTIONS: tuple[str, ...] = (
     "archetype_cpap",
 )
 
-# Realistic catalog hotend tiers (mass, stiffness, length, melt zone, power, & cost coupled)
+# Legacy hotend tiers retained for callers inspecting version 1 genes.
 HOTEND_PRESET_OPTIONS: tuple[str, ...] = (
     "phaetus_dragon_hf",
     "phaetus_rapido_2_hf",
@@ -158,8 +166,8 @@ _XU = np.array(
         len(DRIVE_MODES) - 1,
         len(BELT_OPTIONS) - 1,
         len(STEPPER_SETUPS) - 1,
-        len(TOOLHEAD_OPTIONS) - 1,
-        len(HOTEND_TIERS) - 1,
+        len(TOOLHEAD_OPTIONS),  # last index preserves any other installed toolhead
+        len(HOTEND_CATALOG),  # 0 keeps the installed hotend when it fits
         len(TOOLHEAD_MOUNT_OPTIONS) - 1,
         len(BED_MOUNT_OPTIONS) - 1,
         len(BRACKET_OPTIONS) - 1,
@@ -312,6 +320,14 @@ def _shared_drive_axes(spec: PrinterSpec) -> tuple[str, str]:
 def _gene_upper_bounds(spec: PrinterSpec) -> np.ndarray:
     bounds = _XU.copy()
     bounds[2] = max(len(PANEL_CONFIGS) - 1, installed_panel_index(spec.frame))
+    head = installed_toolhead_id(spec)
+    if head in TOOLHEAD_OPTIONS:
+        bounds[7] = len(TOOLHEAD_OPTIONS) - 1
+    installed = installed_hotend_id(spec)
+    bounds[8] = max(
+        sum(pid != installed for pid in compatible_hotend_ids_for_toolhead(tid))
+        for tid in (*TOOLHEAD_OPTIONS, head)
+    )
     if spec.architecture != "corexy":
         bounds[4] = 0
     belt_axes, motor_axes = _shared_drive_axes(spec)
@@ -392,23 +408,10 @@ def _encode_baseline_vector(spec: PrinterSpec) -> tuple[int, ...]:
         else:
             x6 = 1
     # x[7] toolhead
-    if spec.toolhead.preset_id in TOOLHEAD_OPTIONS:
-        x7 = TOOLHEAD_OPTIONS.index(spec.toolhead.preset_id)
-    elif spec.toolhead.total_mass_g <= 255.0:
-        x7 = 2
-    elif spec.toolhead.total_mass_g <= 325.0:
-        x7 = 1
-    else:
-        x7 = 0
-    # x[8] hotend
-    mz = spec.toolhead.hotend.melt_zone_length_mm
-    pw = spec.toolhead.hotend.heater_power_w
-    if mz >= 24.0 or pw >= 90.0:
-        x8 = 2
-    elif mz >= 19.0 or pw >= 70.0:
-        x8 = 1
-    else:
-        x8 = 0
+    head = installed_toolhead_id(spec)
+    x7 = TOOLHEAD_OPTIONS.index(head) if head in TOOLHEAD_OPTIONS else len(TOOLHEAD_OPTIONS)
+    # x[8] retains the exact installed hotend (including custom thermal parameters).
+    x8 = 0
     # x[9] toolhead mount material
     x9 = _encode_structural_polymer_or_cnc(spec.toolhead.mount_material, TOOLHEAD_MOUNT_OPTIONS)
     # x[10] bed mount type
@@ -582,7 +585,10 @@ def _decode_candidate(
             changes.append(f"{motor_axes} Motors: {st_id} @ {st_v:.0f}V/{st_i:.1f}A")
 
     # x[7]: Toolhead preset (copy full preset fields including construction, probe, envelope & mount)
-    if x[7] != base_vec[7]:
+    new_toolhead = x[7] != base_vec[7] and bool(
+        compatible_hotend_ids_for_toolhead(TOOLHEAD_OPTIONS[x[7]])
+    )
+    if new_toolhead:
         th_id = TOOLHEAD_OPTIONS[x[7]]
         th_preset = TOOLHEAD_PRESETS[th_id]
         spec.toolhead.preset_id = th_preset["preset_id"]
@@ -602,21 +608,22 @@ def _decode_candidate(
         if "internal_stiffness_n_per_mm" in th_preset:
             spec.toolhead.internal_stiffness_n_per_mm = float(th_preset["internal_stiffness_n_per_mm"])
 
-        if (
-            th_id != baseline_spec.toolhead.preset_id
-            or abs(spec.toolhead.total_mass_g - baseline_spec.toolhead.total_mass_g) > 1.0
-        ):
-            changes.append(f"Toolhead: {th_id} ({spec.toolhead.total_mass_g:.0f}g)")
+        changes.append(f"Toolhead: {th_id} ({spec.toolhead.total_mass_g:.0f}g)")
 
-    # x[8]: Hotend catalog preset swap (couples melt zone, heater power, mass, stiffness, & cost)
-    if x[8] != base_vec[8]:
-        he_id = HOTEND_PRESET_OPTIONS[x[8]]
-        spec.toolhead.hotend.preset_id = he_id
-        if he_id != baseline_spec.toolhead.hotend.preset_id:
-            he_meta = HOTEND_CATALOG[he_id]
-            changes.append(
-                f"Hotend: {he_meta['short_name']} ({he_meta['melt_zone_length_mm']:.0f}mm / {he_meta['heater_power_w']:.0f}W)"
-            )
+    # x[8] indexes the replacement options for the resulting toolhead. A toolhead
+    # swap that cannot carry the installed hotend includes its first supported model.
+    if x[8] or new_toolhead:
+        fits = compatible_hotend_ids(spec)
+        installed = installed_hotend_id(baseline_spec)
+        alternatives = [pid for pid in fits if pid != installed]
+        hotend_id = installed
+        if alternatives and (x[8] or installed not in fits):
+            index = (x[8] - 1) % len(alternatives) if x[8] else 0
+            hotend_id = alternatives[index]
+            changes.append(f"Hotend: {HOTEND_CATALOG[hotend_id]['short_name']}")
+        if hotend_id is not None and (new_toolhead or hotend_id != installed):
+            apply_hotend_preset(spec, hotend_id, new_toolhead=new_toolhead)
+            changes.append(TOOLHEAD_HOTEND_MOUNTS[installed_toolhead_id(spec)][hotend_id])
 
     # x[9]: Toolhead mount material & internal carriage-to-nozzle stiffness
     if x[9] != base_vec[9]:
@@ -1146,6 +1153,7 @@ def evaluate_pareto_batch(
             rec = {
                 "genes": list(key),
                 "panel_gene_version": 2,
+                "hotend_gene_version": 2,
                 "changes": list(pt.changes),
                 "f": [pt.total_cost_usd, -pt.safe_max_accel_mm_s2, pt.nozzle_deflection_um],
                 "g": [float(v) for v in cand.g],
@@ -1170,8 +1178,28 @@ def evaluate_pareto_batch(
 
 
 def _worker_genes(rec: dict[str, Any], base_spec: PrinterSpec) -> list[int] | None:
-    """Migrate old panel genes only when their recorded metrics still describe the decoded build."""
+    """Reuse worker scores only when the migrated genes describe the evaluated hardware."""
     genes = list(rec["genes"])
+    version = rec.get("hotend_gene_version", 1)
+    if version not in (1, 2):
+        return None
+    compact = "f" in rec and "total_cost_usd" not in rec
+    if version == 1 and not compact:
+        # Older workers used StealthBurner for every name-only build and omitted
+        # the evaluated head ID from the record. Other baseline identities cannot
+        # be verified after name-only presets have been resolved on import.
+        if installed_toolhead_id(base_spec) != "stealthburner" or genes[7] != 0:
+            return None
+        hotend = base_spec.toolhead.hotend
+        old_tier = 0
+        if hotend.melt_zone_length_mm >= 24.0 or hotend.heater_power_w >= 90.0:
+            old_tier = 2
+        elif hotend.melt_zone_length_mm >= 19.0 or hotend.heater_power_w >= 70.0:
+            old_tier = 1
+        if genes[8] != old_tier:
+            # Old swaps bypassed mount compatibility and preserved the previous clamp calibration.
+            return None
+        genes[8] = 0
     if rec.get("panel_gene_version", 1) >= 2 or genes[2] < 2:
         return genes
     frame = base_spec.frame
@@ -1511,7 +1539,11 @@ def finalize_pareto_from_evaluations(
 
     baseline_spec = copy.deepcopy(base_spec)
     baseline_changes = ["Baseline (unchanged)"]
-    if baseline_evaluation is not None:
+    if baseline_evaluation is not None and (
+        baseline_evaluation.get("hotend_gene_version") == 2
+        or "genes" not in baseline_evaluation
+        or _worker_genes(baseline_evaluation, baseline_spec) is not None
+    ):
         baseline_cand = _candidate_from_record(baseline_evaluation, baseline_spec, "baseline", "Baseline", baseline_changes)
     else:
         baseline_cand = _evaluate_spec_candidate(

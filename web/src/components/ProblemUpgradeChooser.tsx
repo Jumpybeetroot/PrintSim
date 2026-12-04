@@ -8,6 +8,7 @@ import {
 import { buildCostUsd, formatUsd } from "../utils/simMetrics";
 import { diffPrinterSpecs } from "../utils/specDiff";
 import { UpgradeComparison, type ComparisonBaseline } from "./UpgradeComparison";
+import { useUpgradePreferences } from "./SkippedUpgrades";
 
 const chooserLabels: Record<GuidedProblem["category"], string> = {
   belt: "Upgrade gantry + belts",
@@ -94,6 +95,7 @@ export function ProblemUpgradeChooser({
   problem, sim, spec, catalog, bom, baseline, goal, inputsCurrent, onPreviewSpec, onApplySpec,
 }: ChooserProps) {
   const selectId = useId();
+  const { setSkipped } = useUpgradePreferences();
   const selectRef = useRef<HTMLSelectElement>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [completed, setCompleted] = useState<CompletedPreview | null>(null);
@@ -106,6 +108,13 @@ export function ProblemUpgradeChooser({
   const active = fix ? selection : null;
   const pinnedFix = currentFix(pin?.selection);
   const pinned = pinnedFix && pin?.result && pin.runner === onPreviewSpec ? pin : null;
+  useEffect(() => {
+    if (selection && !fix) {
+      setSelection(null);
+      setCompleted(null);
+    }
+    if (pin && (!pinnedFix || problem.fixes.length < 2)) setPin(null);
+  }, [selection, fix, pin, pinnedFix, problem.fixes.length]);
   const changes = useMemo(
     () => active ? diffPrinterSpecs(active.candidate, spec, catalog) : [],
     [active, spec, catalog]
@@ -125,8 +134,24 @@ export function ProblemUpgradeChooser({
   const outcome = completed && completed.selection === active && completed.runner === onPreviewSpec ? completed : null;
   const preview = outcome?.result;
   const failed = !onPreviewSpec || (outcome !== null && !preview);
-  const label = problem.category === "belt" && spec.architecture !== "corexy"
+  const hotendSuggestion = problem.id === "hotend_flow_limit" || problem.id === "hotend_target_unreachable";
+  const label = hotendSuggestion ? "Upgrade the hotend" : problem.category === "belt" && spec.architecture !== "corexy"
     ? "Tune the belt drive" : chooserLabels[problem.category];
+  const skip = (button: HTMLButtonElement, option?: typeof fix) => {
+    const region = button.closest("[data-upgrade-region]");
+    const entry = { problemId: problem.id, fixId: option?.id, label: option?.label ?? label };
+    setSkipped((list) => list.some((item) => item.problemId === entry.problemId && item.fixId === entry.fixId)
+      ? list : [...list, entry]);
+    if (!option || option.id === fix?.id) {
+      setSelection(null);
+      setCompleted(null);
+    }
+    if (!option || pinnedFix?.id === option.id) setPin(null);
+    requestAnimationFrame(() => {
+      const next = selectRef.current ?? region?.querySelector<HTMLElement>(".gw-upgrade select, .gw-skipped summary");
+      next?.focus();
+    });
+  };
   const apply = (choice: Selection, changeLabel: string) => {
     onApplySpec(choice.candidate, changeLabel);
     setSelection(null);
@@ -136,8 +161,13 @@ export function ProblemUpgradeChooser({
 
   return (
     <div className="gw-upgrade">
-      <label htmlFor={selectId} className="gw-upgrade-title">{label}</label>
-      <select
+      <div className="gw-upgrade-heading">
+        {problem.fixes.length ? <label htmlFor={selectId} className="gw-upgrade-title">{label}</label>
+          : <strong className="gw-upgrade-title">{label}</strong>}
+        <button type="button" className="chip-btn" disabled={!inputsCurrent} aria-label={`Skip suggestion: ${label}`}
+          onClick={(event) => skip(event.currentTarget)}>Skip suggestion</button>
+      </div>
+      {problem.fixes.length > 0 ? <select
         id={selectId}
         ref={selectRef}
         value={active?.fixId ?? ""}
@@ -154,14 +184,16 @@ export function ProblemUpgradeChooser({
         {problem.fixes.map((item) => <option key={item.id} value={item.id} disabled={item.id === pinned?.selection.fixId}>
           {item.label}
         </option>)}
-      </select>
+      </select> : <p className="gw-goal-detail">{problem.noUpgradeReason}</p>}
 
       {pinned && pinnedFix && (
         <>
           <UpgradeComparison baseline={baseline} current={{ sim, bom }} goal={goal} failed={failed}
-            pinned={{ label: pinnedFix.label, result: pinned.result, onApply: () => apply(pinned.selection, pinnedFix.changeLabel) }}
+            pinned={{ label: pinnedFix.label, result: pinned.result, onApply: () => apply(pinned.selection, pinnedFix.changeLabel),
+              onSkip: (button) => skip(button, pinnedFix) }}
             selected={active && fix && hasChanges
-              ? { label: fix.label, result: preview, onApply: () => apply(active, fix.changeLabel) } : null}
+              ? { label: fix.label, result: preview, onApply: () => apply(active, fix.changeLabel),
+                onSkip: (button) => skip(button, fix) } : null}
             onUnpin={() => {
               setPin(null);
               selectRef.current?.focus();
@@ -212,6 +244,10 @@ export function ProblemUpgradeChooser({
               )}
             </>
           ) : <p className="gw-goal-detail">Already applied</p>}
+          {(!pinned || !hasChanges) && (
+            <button type="button" className="chip-btn" aria-label={`Skip option: ${fix.label}`}
+              onClick={(event) => skip(event.currentTarget, fix)}>Skip this option</button>
+          )}
         </div>
       )}
     </div>

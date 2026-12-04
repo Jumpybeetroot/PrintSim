@@ -20,7 +20,20 @@ import numpy as np
 
 from printsim.geometry._builder_toolhead import resolve_toolhead_hardware_accessories
 from printsim.geometry.builder import AssemblyModel
-from printsim.schema import get_material
+from printsim.hotend_compatibility import compatible_hotend_ids, installed_hotend_id
+from printsim.schema import HOTEND_CATALOG, PrinterSpec, get_material
+
+
+def hotend_stiffness_advice(spec: PrinterSpec) -> str:
+    installed = installed_hotend_id(spec)
+    stiffness = spec.toolhead.hotend.structural_stiffness_n_per_mm
+    stiffer = [
+        HOTEND_CATALOG[pid]["short_name"] for pid in compatible_hotend_ids(spec)
+        if pid != installed and HOTEND_CATALOG[pid]["structural_stiffness_n_per_mm"] > stiffness
+    ]
+    if stiffer:
+        return "Compatible hotends with higher modeled stem stiffness include " + ", ".join(stiffer) + "."
+    return "Check the fitted hotend for play at the mount and measure nozzle deflection under a side load."
 
 
 def _get_node_dof6(u_vec: np.ndarray, node_idx: dict[str, int], nid: str) -> np.ndarray:
@@ -482,7 +495,7 @@ def compute_static_toolhead_parts(
                 else "Hotend collar clamping is rigid."
             ),
             "action_hint": (
-                "Switch from groove mount to a 4/6-bolt rigid flange or thicker metal/CF hotend mount."
+                "Check the hotend collar seating and fastener preload before changing the mount."
                 if clamp_comp_pct >= 6.0
                 else "Hotend mount clamping is already well-supported."
             ),
@@ -543,7 +556,7 @@ def compute_static_toolhead_parts(
                     "yield_mpa": round(float(sp_mat.yield_strength_pa) * 1e-6, 1),
                     "why_it_hurts": f"3D Tet4 recovery shows {sp['strain_energy_pct']:.0f}% of hotend strain energy in this region.",
                     "action_hint": (
-                        "Switch to a stiffer structural hotend (Chube / braced Tricorn) to reduce tip whip."
+                        hotend_stiffness_advice(spec)
                         if sp_comp_pct >= 8.0
                         else "Hotend structural region stiffness is well controlled."
                     ),
@@ -574,7 +587,7 @@ def compute_static_toolhead_parts(
                     else "Hotend heatbreak & heatsink stiffness is strong."
                 ),
                 "action_hint": (
-                    "Switch to a braced or large-diameter titanium-shell hotend (Chube / Tricorn Braced)."
+                    hotend_stiffness_advice(spec)
                     if he_neck_comp_pct >= 10.0
                     else "Hotend structural stem is already stiff."
                 ),
@@ -602,7 +615,7 @@ def compute_static_toolhead_parts(
             "why_it_hurts": (
                 f"Tip mass ({m_heater_noz_g:.0f} g) sits at the full {abs(float(spec_th.nozzle_offset_mm[2])):.0f} mm Z drop — drives cantilever bending in the heatbreak above it."
             ),
-            "action_hint": "Reduce nozzle drop height or use a lighter compact melt zone to cut tip inertia.",
+            "action_hint": "Check the modeled nozzle drop and heater-block mass against the fitted assembly.",
         }
     )
 

@@ -7,6 +7,8 @@ import {
 } from "../types";
 import type { FixPreviewRunner } from "../utils/fixPreview";
 import { ProblemUpgradeChooser } from "./ProblemUpgradeChooser";
+import { SkippedUpgrades, useUpgradePreferences } from "./SkippedUpgrades";
+import { hasUpgradeSuggestion, remainingUpgradeProblems } from "../utils/skippedUpgrades";
 import {
   buildGuidedGoalHeadline,
   buildGuidedProblems,
@@ -84,9 +86,10 @@ export const GuidedGoalHero: React.FC<GuidedGoalHeroProps> = ({
   onToggleToolheadPunchIn,
   onOpenCompareDrawer,
 }) => {
+  const { skipped } = useUpgradePreferences();
   const headline = useMemo(
-    () => buildGuidedGoalHeadline(sim, sim.spec, catalog, goal, bom),
-    [sim, catalog, goal, bom]
+    () => buildGuidedGoalHeadline(sim, sim.spec, catalog, goal, bom, skipped),
+    [sim, catalog, goal, bom, skipped]
   );
 
   if (!headline) return null;
@@ -126,7 +129,7 @@ export const GuidedGoalHero: React.FC<GuidedGoalHeroProps> = ({
   const critical = topProblem?.severity === "critical";
 
   return (
-    <div className="section-card gw-goal-hero" data-guided-goal={goal}>
+    <div className="section-card gw-goal-hero" data-guided-goal={goal} data-upgrade-region>
       <div className="section-title gw-diag-header">
         <span className="gw-diag-title-group">
           <span className="badge-pill info">Goal: {headline.goalLabel}</span>
@@ -155,6 +158,8 @@ export const GuidedGoalHero: React.FC<GuidedGoalHeroProps> = ({
         />
       )}
       {!critical && reason}
+      {skipped.length > 0 && !topFixProblem && <p className="gw-goal-detail">No more upgrade suggestions for this goal.</p>}
+      <SkippedUpgrades />
 
       <div className="gw-goal-actions">
         {canInspect && inspectTarget ? (
@@ -217,14 +222,15 @@ export const GuidedDiagnosticsCard: React.FC<GuidedDiagnosticsCardProps> = ({
   onToggleToolheadPunchIn,
 }) => {
   const [showAll, setShowAll] = useState(false);
+  const { skipped } = useUpgradePreferences();
 
   const allProblems = useMemo(
     () => buildGuidedProblems(sim, sim.spec, catalog, goal),
     [sim, catalog, goal]
   );
   const problems = useMemo(
-    () => (skipProblemId ? allProblems.filter((p) => p.id !== skipProblemId) : allProblems),
-    [allProblems, skipProblemId]
+    () => remainingUpgradeProblems(allProblems, skipped).filter((p) => p.id !== skipProblemId),
+    [allProblems, skipProblemId, skipped]
   );
 
   const visibleProblems = showAll ? problems : problems.slice(0, 3);
@@ -232,7 +238,7 @@ export const GuidedDiagnosticsCard: React.FC<GuidedDiagnosticsCardProps> = ({
   const hasCritical = problems.some((p) => p.severity === "critical");
   const hasHigh = problems.some((p) => p.severity === "high");
 
-  if (skipProblemId && problems.length === 0) return null;
+  if ((skipProblemId || allProblems.length) && problems.length === 0) return null;
 
   const handleInspect = (problem: GuidedProblem) => {
     const insp = problem.inspect;
@@ -247,7 +253,7 @@ export const GuidedDiagnosticsCard: React.FC<GuidedDiagnosticsCardProps> = ({
   };
 
   return (
-    <div className="section-card gw-diag-card">
+    <div className="section-card gw-diag-card" data-upgrade-region>
       <div className="section-title gw-diag-header">
         <span className="gw-diag-title-group">
           <span>{skipProblemId ? "More Bottlenecks & Fixes" : "Top Problems & How to Fix"}</span>
@@ -298,7 +304,7 @@ export const GuidedDiagnosticsCard: React.FC<GuidedDiagnosticsCardProps> = ({
 
                   <p className="gw-diag-why">{prob.why}</p>
 
-                  {prob.fixes.length > 0 && onApplySpec && (
+                  {hasUpgradeSuggestion(prob) && onApplySpec && (
                     <ProblemUpgradeChooser
                       problem={prob} sim={sim} spec={sim.spec} bom={bom} goal={goal}
                       baseline={baseline}

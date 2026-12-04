@@ -12,6 +12,7 @@ interface ComparisonOption {
   label: string;
   result?: FixPreviewResult | null;
   onApply: () => void;
+  onSkip?: (button: HTMLButtonElement) => void;
 }
 
 interface ComparisonProps {
@@ -75,8 +76,12 @@ export function UpgradeComparison({ current, baseline, pinned, selected, failed,
           <tr>
             <td />
             {options.map((option, i) => <td key={i}>{option && (
-              <button type="button" className="btn" aria-label={`Apply to build: ${option.label}`}
-                disabled={!option.result} onClick={option.onApply}>Apply</button>
+              <div className="gw-upgrade-actions">
+                <button type="button" className="btn" aria-label={`Apply to build: ${option.label}`}
+                  disabled={!option.result} onClick={option.onApply}>Apply</button>
+                {option.onSkip && <button type="button" className="chip-btn" aria-label={`Skip option: ${option.label}`}
+                  onClick={(event) => option.onSkip?.(event.currentTarget)}>Skip</button>}
+              </div>
             )}</td>)}
           </tr>
         </tbody>
