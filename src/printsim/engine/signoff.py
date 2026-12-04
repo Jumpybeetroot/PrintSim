@@ -18,10 +18,14 @@ and browser Pyodide WASM.
 
 from __future__ import annotations
 
+import json
 import math
+from pathlib import Path
 import time
 from collections.abc import Callable
 from typing import Any
+
+import numpy as np
 
 from printsim.engine.evaluator import (
     SimulationReport,
@@ -1124,4 +1128,1395 @@ def run_signoff_verification(
         "uncertainty": uncertainty,
         # Full fine-mesh SimulationReport dict for 3D viewport inspection
         "deep_simulation": deep_sim,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Correlated A/B Uncertainty & Calibrated Model-Form Discrepancy (Rank 6)
+# ---------------------------------------------------------------------------
+
+# Fallback model-form discrepancy statistics computed from data/touchstones/shaper_baseline.json
+# (50 machines / 91 axes + 22 controlled hardware/condition sweeps). Used only when the JSON
+# touchstone file is unavailable at runtime (e.g. packaged Pyodide WASM without data/touchstones/).
+_EMBEDDED_SHAPER_DISCREPANCY_CALIBRATION: dict[str, Any] = {
+    "source": "embedded_shaper_baseline_snapshot",
+    "benchmark_machines_n": 50,
+    "all_axes_n": 91,
+    "all_abs_sigma_log_freq": 0.112823,
+    "by_architecture": {
+        "corexy": {
+            "axes_n": 85,
+            "machines_n": 45,
+            "rms_log_freq": 0.092231,
+            "mean_log_freq": -0.002274,
+            "lomo_90_coverage": 72 / 85,
+            "lomo_90_coverage_se": math.sqrt((72 / 85) * (1.0 - 72 / 85) / 85),
+        },
+        "delta": {
+            "axes_n": 4,
+            "machines_n": 4,
+            "rms_log_freq": 0.233847,
+            "mean_log_freq": -0.228996,
+            "lomo_90_coverage": 0.75,
+            "lomo_90_coverage_se": math.sqrt(0.75 * 0.25 / 4),
+        },
+        "cartesian_bedslinger": {
+            "axes_n": 2,
+            "machines_n": 1,
+            "rms_log_freq": 0.329042,
+            "mean_log_freq": 0.320776,
+            "lomo_90_coverage": 0.5,
+            "lomo_90_coverage_se": math.sqrt(0.5 * 0.5 / 2),
+        },
+    },
+    "controlled_sweeps_n": 22,
+    "sweep_paired_sigma_log_freq": 0.056393,
+    "sweep_loo_90_coverage": 20 / 22,
+    "sweep_loo_90_coverage_se": math.sqrt((20 / 22) * (1.0 - 20 / 22) / 22),
+}
+
+_CACHED_DISCREPANCY_CALIBRATION: dict[str, Any] | None = None
+
+_AB_METRIC_SPECS: dict[str, tuple[str, bool, int, bool]] = {
+    # metric_key -> (unit, higher_is_better, round_digits, direct_shaper_benchmark)
+    "achievable_max_accel_mm_s2": ("mm/s^2", True, 0, True),
+    "shaper_max_accel_mm_s2": ("mm/s^2", True, 0, True),
+    "min_axis_hz": ("Hz", True, 2, True),
+    "shaper_x_hz": ("Hz", True, 2, True),
+    "shaper_y_hz": ("Hz", True, 2, True),
+    "combined_max_deflection_um": ("um", False, 2, False),
+}
+
+_DEFAULT_DISCREPANCY_SUBSAMPLES: int = 25
+
+
+def _norm_ppf(p: float) -> float:
+    """Inverse standard normal CDF via Peter Acklam's rational approximation (<1.15e-9 error).
+
+    Pure Python/math implementation avoids importing ``scipy.stats`` in Pyodide WASM.
+    """
+    p_clamped = max(1e-12, min(1.0 - 1e-12, float(p)))
+    a1 = -3.969683028665376e01
+    a2 = 2.209460984245205e02
+    a3 = -2.759285104469687e02
+    a4 = 1.383577518672690e02
+    a5 = -3.066479806614716e01
+    a6 = 2.506628277459239e00
+
+    b1 = -5.447609879822406e01
+    b2 = 1.615858368580409e02
+    b3 = -1.556989798598866e02
+    b4 = 6.680131188771972e01
+    b5 = -1.328068155288572e01
+
+    c1 = -7.784894002430293e-03
+    c2 = -3.223964580411365e-01
+    c3 = -2.400758277161838e00
+    c4 = -2.549732539343734e00
+    c5 = 4.374664141464968e00
+    c6 = 2.938163982698783e00
+
+    d1 = 7.784695709041462e-03
+    d2 = 3.224671290700398e-01
+    d3 = 2.445134137142996e00
+    d4 = 3.754408661907416e00
+
+    p_low = 0.02425
+    p_high = 1.0 - p_low
+    if p_clamped < p_low:
+        q = math.sqrt(-2.0 * math.log(p_clamped))
+        return (((((c1 * q + c2) * q + c3) * q + c4) * q + c5) * q + c6) / (
+            (((d1 * q + d2) * q + d3) * q + d4) * q + 1.0
+        )
+    if p_clamped <= p_high:
+        q = p_clamped - 0.5
+        r = q * q
+        return (
+            (((((a1 * r + a2) * r + a3) * r + a4) * r + a5) * r + a6)
+            * q
+            / (((((b1 * r + b2) * r + b3) * r + b4) * r + b5) * r + 1.0)
+        )
+    q = math.sqrt(-2.0 * math.log(1.0 - p_clamped))
+    return -(((((c1 * q + c2) * q + c3) * q + c4) * q + c5) * q + c6) / (
+        (((d1 * q + d2) * q + d3) * q + d4) * q + 1.0
+    )
+
+
+def _sample_lhs_normal(
+    rng: np.random.Generator, n_samples: int, n_dims: int
+) -> np.ndarray:
+    """Generate an ``(n_samples, n_dims)`` Latin-Hypercube standard-normal design matrix."""
+    if n_dims <= 0:
+        return np.zeros((n_samples, 0), dtype=float)
+    out = np.empty((n_samples, n_dims), dtype=float)
+    for d in range(n_dims):
+        perm = rng.permutation(n_samples)
+        u = (perm + rng.random(n_samples)) / float(n_samples)
+        out[:, d] = [_norm_ppf(float(v)) for v in u]
+    return out
+
+
+def _load_shaper_discrepancy_calibration() -> dict[str, Any]:
+    """Load held-out shaper benchmark residuals from ``data/touchstones/shaper_baseline.json``.
+
+    Falls back to the verified embedded snapshot when running in an environment where the
+    touchstone data directory is not packaged (e.g. Pyodide WASM).
+    """
+    global _CACHED_DISCREPANCY_CALIBRATION
+    if _CACHED_DISCREPANCY_CALIBRATION is not None:
+        return _CACHED_DISCREPANCY_CALIBRATION
+
+    candidate_paths = (
+        Path(__file__).resolve().parents[3] / "data" / "touchstones" / "shaper_baseline.json",
+        Path("data/touchstones/shaper_baseline.json"),
+    )
+    baseline_path = next((p for p in candidate_paths if p.is_file()), None)
+    if baseline_path is None:
+        _CACHED_DISCREPANCY_CALIBRATION = dict(_EMBEDDED_SHAPER_DISCREPANCY_CALIBRATION)
+        return _CACHED_DISCREPANCY_CALIBRATION
+
+    try:
+        raw = json.loads(baseline_path.read_text(encoding="utf-8"))
+        machines = raw.get("machines") or []
+        sweeps = raw.get("controlled_sweeps") or []
+
+        by_arch_rows: dict[str, list[tuple[str, float]]] = {}
+        all_log_errs: list[float] = []
+        for row in machines:
+            arch = str(row.get("architecture") or "unknown")
+            mid = str(row.get("id") or "")
+            for err_key in ("x_error_pct", "y_error_pct"):
+                val = row.get(err_key)
+                if val is None:
+                    continue
+                ratio = 1.0 + float(val) / 100.0
+                if ratio > 0.05:
+                    le = math.log(ratio)
+                    by_arch_rows.setdefault(arch, []).append((mid, le))
+                    all_log_errs.append(le)
+
+        by_arch: dict[str, dict[str, Any]] = {}
+        for arch, rows in by_arch_rows.items():
+            errs = [e for _, e in rows]
+            n_ax = len(errs)
+            mids = sorted({m for m, _ in rows})
+            rms = math.sqrt(sum(e * e for e in errs) / max(n_ax, 1))
+            mean_le = sum(errs) / max(n_ax, 1)
+            # Leave-one-machine-out (LOMO) empirical 90% coverage when >= 2 machines exist.
+            if len(mids) >= 2:
+                covered = 0
+                for mid in mids:
+                    train = [e for m, e in rows if m != mid]
+                    sig_loo = math.sqrt(sum(e * e for e in train) / max(len(train), 1))
+                    for m, e in rows:
+                        if m == mid and abs(e) <= _Z_90 * sig_loo:
+                            covered += 1
+                cov = covered / float(n_ax)
+            else:
+                covered = sum(1 for e in errs if abs(e) <= _Z_90 * rms)
+                cov = covered / float(max(n_ax, 1))
+            cov_se = math.sqrt(max(0.0, cov * (1.0 - cov) / max(n_ax, 1)))
+            by_arch[arch] = {
+                "axes_n": n_ax,
+                "machines_n": len(mids),
+                "rms_log_freq": rms,
+                "mean_log_freq": mean_le,
+                "lomo_90_coverage": cov,
+                "lomo_90_coverage_se": cov_se,
+            }
+
+        sweep_log_errs: list[float] = []
+        for sw in sweeps:
+            pr = sw.get("predicted_ratio")
+            mr = sw.get("measured_ratio")
+            if pr is not None and mr is not None and float(pr) > 0.0 and float(mr) > 0.0:
+                sweep_log_errs.append(math.log(float(pr) / float(mr)))
+
+        n_sw = len(sweep_log_errs)
+        if n_sw >= 2:
+            rms_sw = math.sqrt(sum(e * e for e in sweep_log_errs) / n_sw)
+            sw_covered = 0
+            for idx in range(n_sw):
+                others = [sweep_log_errs[j] for j in range(n_sw) if j != idx]
+                sig_loo = math.sqrt(sum(e * e for e in others) / len(others))
+                if abs(sweep_log_errs[idx]) <= _Z_90 * sig_loo:
+                    sw_covered += 1
+            sw_cov = sw_covered / float(n_sw)
+            sw_cov_se = math.sqrt(max(0.0, sw_cov * (1.0 - sw_cov) / n_sw))
+        else:
+            rms_sw = float(_EMBEDDED_SHAPER_DISCREPANCY_CALIBRATION["sweep_paired_sigma_log_freq"])
+            sw_cov = float(_EMBEDDED_SHAPER_DISCREPANCY_CALIBRATION["sweep_loo_90_coverage"])
+            sw_cov_se = float(_EMBEDDED_SHAPER_DISCREPANCY_CALIBRATION["sweep_loo_90_coverage_se"])
+
+        all_rms = (
+            math.sqrt(sum(e * e for e in all_log_errs) / len(all_log_errs))
+            if all_log_errs
+            else float(_EMBEDDED_SHAPER_DISCREPANCY_CALIBRATION["all_abs_sigma_log_freq"])
+        )
+        _CACHED_DISCREPANCY_CALIBRATION = {
+            "source": "data/touchstones/shaper_baseline.json",
+            "benchmark_machines_n": len(machines),
+            "all_axes_n": len(all_log_errs),
+            "all_abs_sigma_log_freq": all_rms,
+            "by_architecture": by_arch,
+            "controlled_sweeps_n": n_sw,
+            "sweep_paired_sigma_log_freq": rms_sw,
+            "sweep_loo_90_coverage": sw_cov,
+            "sweep_loo_90_coverage_se": sw_cov_se,
+        }
+    except Exception:
+        _CACHED_DISCREPANCY_CALIBRATION = dict(_EMBEDDED_SHAPER_DISCREPANCY_CALIBRATION)
+    return _CACHED_DISCREPANCY_CALIBRATION
+
+
+def estimate_model_discrepancy(
+    baseline_spec: PrinterSpec,
+    candidate_spec: PrinterSpec,
+    *,
+    is_identical: bool | None = None,
+) -> dict[str, Any]:
+    """Estimate single-build and paired model-form discrepancy from shaper benchmark residuals.
+
+    Follows the Brynjarsdottir & O'Hagan (2014) formulation where model-form discrepancy is a
+    correlated error term ``delta(x)`` in log-frequency space:
+      - Identical designs share the exact same model-form bias (``rho = 1.0``, paired discrepancy 0).
+      - Same-architecture hardware modifications inherit paired discrepancy from held-out
+        controlled hardware sweeps (22 pairs in ``shaper_baseline.json``), conservatively scaled
+        for sparse non-CoreXY architectures.
+      - Cross-architecture comparisons assume uncorrelated model-form discrepancies (``rho = 0.0``).
+    """
+    cal = _load_shaper_discrepancy_calibration()
+    by_arch = cal["by_architecture"]
+    all_abs = float(cal["all_abs_sigma_log_freq"])
+    sweep_sigma = float(cal["sweep_paired_sigma_log_freq"])
+    corexy_info = by_arch.get("corexy") or {}
+    corexy_abs = float(corexy_info.get("rms_log_freq", all_abs))
+
+    if is_identical is None:
+        is_identical = baseline_spec.model_dump(mode="json") == candidate_spec.model_dump(mode="json")
+
+    def _arch_stats(arch: str) -> tuple[float, int, float, float]:
+        info = by_arch.get(arch)
+        if info and int(info.get("axes_n", 0)) > 0:
+            return (
+                float(info["rms_log_freq"]),
+                int(info["axes_n"]),
+                float(info.get("lomo_90_coverage", 0.0)),
+                float(info.get("lomo_90_coverage_se", 0.0)),
+            )
+        return all_abs, 0, float(corexy_info.get("lomo_90_coverage", 0.85)), float(
+            corexy_info.get("lomo_90_coverage_se", 0.04)
+        )
+
+    b_arch = str(baseline_spec.architecture)
+    c_arch = str(candidate_spec.architecture)
+    sig_b, n_ax_b, cov_b, cov_se_b = _arch_stats(b_arch)
+    sig_c, n_ax_c, _cov_c, _cov_se_c = _arch_stats(c_arch)
+    naive_indep_sig = math.hypot(sig_b, sig_c)
+
+    if is_identical:
+        paired_sig = 0.0
+        rho = 1.0
+    elif b_arch == c_arch:
+        # Scale controlled-sweep paired error conservatively if architecture has higher single-build error.
+        arch_scale = max(1.0, sig_b / max(corexy_abs, 1e-6))
+        paired_sig = min(naive_indep_sig, sweep_sigma * arch_scale)
+        denom = max(2.0 * sig_b * sig_c, 1e-12)
+        rho = max(-1.0, min(1.0, (sig_b * sig_b + sig_c * sig_c - paired_sig * paired_sig) / denom))
+    else:
+        paired_sig = naive_indep_sig
+        rho = 0.0
+
+    note = (
+        "Model-form discrepancy estimated separately from parametric uncertainty using held-out "
+        "shaper benchmark residuals (machines for single-build error; controlled hardware sweeps "
+        "for paired A/B error)."
+    )
+    if b_arch != "corexy" or c_arch != "corexy":
+        note += (
+            f" Sparse benchmark coverage outside CoreXY (baseline {b_arch}: n={n_ax_b} axes, "
+            f"candidate {c_arch}: n={n_ax_c} axes); paired discrepancy is conservatively scaled."
+        )
+
+    return {
+        "source": str(cal["source"]),
+        "baseline_architecture": b_arch,
+        "candidate_architecture": c_arch,
+        "baseline_abs_sigma_log_freq": round(sig_b, 5),
+        "baseline_abs_sigma_pct": round((math.exp(sig_b) - 1.0) * 100.0, 2),
+        "candidate_abs_sigma_log_freq": round(sig_c, 5),
+        "candidate_abs_sigma_pct": round((math.exp(sig_c) - 1.0) * 100.0, 2),
+        "paired_sigma_log_freq": round(paired_sig, 5),
+        "paired_sigma_pct": round((math.exp(paired_sig) - 1.0) * 100.0, 2),
+        "naive_independent_sigma_log_freq": round(naive_indep_sig, 5),
+        "naive_independent_sigma_pct": round((math.exp(naive_indep_sig) - 1.0) * 100.0, 2),
+        "discrepancy_correlation": round(rho, 4),
+        "benchmark_machines_n": int(cal["benchmark_machines_n"]),
+        "baseline_arch_axes_n": n_ax_b,
+        "candidate_arch_axes_n": n_ax_c,
+        "controlled_sweeps_n": int(cal["controlled_sweeps_n"]),
+        "heldout_sweep_nominal_90_coverage": round(float(cal["sweep_loo_90_coverage"]), 4),
+        "heldout_sweep_coverage_se": round(float(cal["sweep_loo_90_coverage_se"]), 4),
+        "heldout_single_build_nominal_90_coverage": round(cov_b, 4),
+        "heldout_single_build_coverage_se": round(cov_se_b, 4),
+        "note": note,
+    }
+
+
+def _factor_identity_signature(spec: PrinterSpec, factor_id: str) -> Any:
+    """Return a hashable hardware/environment identity key for shared-vs-independent A/B sampling.
+
+    When baseline and candidate return the same signature for ``factor_id``, that physical
+    subsystem or operating condition is unchanged and sampled jointly across both builds.
+    """
+    f = spec.frame
+    g = spec.gantry
+    k = spec.kinematics
+    t = spec.toolhead
+    b = spec.bed
+    ov = spec.model_overrides
+
+    if factor_id == "chamber_temp":
+        return (
+            float(f.chamber_temp_c),
+            bool(f.enclosed_panels),
+            str(f.chamber_heater_id),
+            float(f.chamber_insulation_mm),
+        )
+    if factor_id == "motor_torque":
+        return (
+            str(spec.architecture),
+            str(g.drive_mode),
+            str(g.x_drive_kind),
+            str(g.y_drive_kind),
+            str(k.drive_type),
+            json.dumps(k.xy_stepper.model_dump(mode="json"), sort_keys=True),
+            json.dumps(k.y_stepper.model_dump(mode="json"), sort_keys=True)
+            if k.y_stepper is not None
+            else None,
+            json.dumps(g.linear_motor.model_dump(mode="json"), sort_keys=True)
+            if (g.x_drive_kind == "linear_motor" or g.y_drive_kind == "linear_motor")
+            else None,
+        )
+    if factor_id == "belt_pretension":
+        return (
+            str(spec.architecture),
+            str(g.drive_mode),
+            str(g.belt_routing),
+            str(g.belt.type),
+            str(g.belt.core),
+            float(g.belt.pretension_n),
+            bool(g.load_cell_tensioner),
+            str(g.y_belt.type) if g.y_belt is not None else None,
+            float(g.y_belt.pretension_n) if g.y_belt is not None else None,
+        )
+    if factor_id == "belt":
+        return (
+            str(g.belt.type),
+            str(g.belt.core),
+            float(g.belt.pitch_mm),
+            str(g.y_belt.type) if g.y_belt is not None else None,
+            str(g.y_belt.core) if g.y_belt is not None else None,
+            json.dumps(ov.belt.model_dump(mode="json"), sort_keys=True),
+        )
+    if factor_id == "belt_routing":
+        return (
+            str(spec.architecture),
+            str(g.drive_mode),
+            str(g.belt_routing),
+            bool(g.double_shear_pulleys),
+            float(g.belt.idler_shaft_diameter_mm),
+            int(g.belt.pulley_teeth),
+            str(g.effective_idler_axial_preload),
+            json.dumps(ov.belt_routing.model_dump(mode="json"), sort_keys=True),
+        )
+    if factor_id == "gantry_bracket":
+        return (
+            str(spec.architecture),
+            str(g.effective_hardware_kit(spec.architecture)),
+            str(g.effective_xy_joints(spec.architecture)),
+            str(g.drive_mode),
+            str(g.bracket_material),
+            json.dumps(g.custom_bracket_override.model_dump(mode="json"), sort_keys=True)
+            if g.custom_bracket_override is not None
+            else None,
+            json.dumps(ov.gantry_bracket.model_dump(mode="json"), sort_keys=True),
+        )
+    if factor_id == "rail_quality":
+        return (
+            str(g.rail_quality),
+            str(g.x_rail_profile),
+            str(g.y_rail_profile),
+            str(g.rail_material),
+            str(g.rail_block_type),
+            json.dumps(ov.rail_quality.model_dump(mode="json"), sort_keys=True),
+        )
+    if factor_id == "rail_preload":
+        return (
+            str(g.effective_x_rail_preload),
+            str(g.effective_y_rail_preload),
+            str(g.effective_z_rail_preload),
+            str(g.x_rail_profile),
+            str(g.y_rail_profile),
+            json.dumps(ov.rail_preload.model_dump(mode="json"), sort_keys=True),
+        )
+    if factor_id == "corner_joint":
+        return (
+            str(f.profile),
+            str(f.effective_upright_profile),
+            str(f.material),
+            str(f.corner_joint_type),
+            str(f.bracing),
+            json.dumps(ov.corner_joint.model_dump(mode="json"), sort_keys=True),
+        )
+    if factor_id == "frame_feet":
+        return (
+            str(f.feet_type),
+            str(f.suspension_line),
+            float(f.suspension_length_mm),
+            float(f.ballast_mass_kg),
+            str(f.ballast_location),
+            json.dumps(ov.frame_feet.model_dump(mode="json"), sort_keys=True),
+        )
+    if factor_id == "toolhead_construction":
+        return (
+            str(t.preset_id),
+            str(t.body_construction),
+            str(t.mount_material),
+            str(t.body_material),
+            str(t.carriage_mount_material),
+            float(t.internal_stiffness_n_per_mm),
+            json.dumps(ov.toolhead_construction.model_dump(mode="json"), sort_keys=True),
+        )
+    if factor_id == "toolhead_preset":
+        # Same toolhead/hotend/extruder preset shares baseline mass-estimation error even under
+        # minor incremental mass trims; swapping the toolhead or hotend samples independently.
+        return (
+            str(t.preset_id),
+            str(t.hotend.preset_id),
+            str(t.extruder.preset_id) if hasattr(t, "extruder") and hasattr(t.extruder, "preset_id") else None,
+            str(t.toolhead_board.preset_id),
+        )
+    if factor_id == "hotend_clamp":
+        return (
+            str(t.hotend.preset_id),
+            str(t.hotend.mount_style),
+            str(t.hotend_mount_material),
+            float(t.hotend_mount_thickness_mm),
+            json.dumps(ov.hotend_clamp.model_dump(mode="json"), sort_keys=True),
+        )
+    if factor_id == "z_probe":
+        return (
+            str(t.z_probe_type),
+            json.dumps(ov.z_probe.model_dump(mode="json"), sort_keys=True),
+        )
+    if factor_id == "bed_mount":
+        return (
+            str(b.mount_type),
+            str(b.subframe_style),
+            str(b.plate_material),
+            float(b.plate_thickness_mm),
+            json.dumps(ov.bed_mount.model_dump(mode="json"), sort_keys=True),
+        )
+    if factor_id == "z_drive_mechanism":
+        return (
+            str(b.z_drive),
+            str(b.effective_z_leadscrew_type),
+            str(b.z_rail_profile),
+            json.dumps(ov.z_drive_mechanism.model_dump(mode="json"), sort_keys=True),
+        )
+    return None
+
+
+def _spec_has_belt_drive(spec: PrinterSpec) -> bool:
+    if spec.architecture in ("box_cartesian", "cartesian_bedslinger"):
+        return (spec.gantry.x_drive_kind != "linear_motor") or (
+            spec.gantry.y_drive_kind != "linear_motor"
+        )
+    return True
+
+
+def _collect_ab_factors(
+    baseline_spec: PrinterSpec,
+    candidate_spec: PrinterSpec,
+) -> tuple[list[dict[str, Any]], dict[str, Any], dict[str, Any]]:
+    """Build the unified list of uncertain factors with shared-vs-independent pairing."""
+    conf_b = build_model_confidence_audit(baseline_spec)
+    conf_c = build_model_confidence_audit(candidate_spec)
+    eff_b = build_effective_model_params(baseline_spec)
+    eff_c = build_effective_model_params(candidate_spec)
+
+    def _index_entries(conf_audit: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+        grp: dict[str, dict[str, Any]] = {}
+        fld: dict[str, dict[str, Any]] = {}
+        for entry in conf_audit.get("entries", []):
+            eid = str(entry.get("id") or "")
+            if eid in _UNCERTAINTY_SPEC_FIELD_SPECS:
+                fld[eid] = entry
+            og = entry.get("override_group")
+            if not og or og not in _UNCERTAINTY_GROUP_SPECS:
+                continue
+            prev = grp.get(og)
+            if prev is None or float(entry.get("trust_pct", 100.0)) < float(prev.get("trust_pct", 100.0)):
+                grp[og] = entry
+        return grp, fld
+
+    grp_b, fld_b = _index_entries(conf_b)
+    grp_c, fld_c = _index_entries(conf_c)
+
+    factors: list[dict[str, Any]] = []
+
+    # 1. Lumped stiffness override groups (trust-calibrated)
+    for og, (label, field_specs, _advice) in _UNCERTAINTY_GROUP_SPECS.items():
+        eb = grp_b.get(og)
+        ec = grp_c.get(og)
+        if eb is None and ec is None:
+            continue
+
+        def _group_sigma(
+            entry: dict[str, Any] | None, eff_params: dict[str, Any]
+        ) -> tuple[float, float | None]:
+            if entry is None:
+                return 0.0, None
+            trust = float(entry.get("trust_pct", 80.0))
+            overridden = bool(entry.get("overridden", False))
+            if trust >= 94.0 and not overridden:
+                return 0.0, trust
+            eff_sub = eff_params.get(og, {}).get("effective", {})
+            if not isinstance(eff_sub, dict):
+                return 0.0, trust
+            has_pos = any(
+                isinstance(eff_sub.get(fn), (int, float)) and float(eff_sub.get(fn)) > 0.0
+                for fn, _, _ in field_specs
+            )
+            if not has_pos:
+                return 0.0, trust
+            return _trust_to_sigma_rel(trust, overridden=overridden), trust
+
+        sig_b, trust_b = _group_sigma(eb, eff_b)
+        sig_c, trust_c = _group_sigma(ec, eff_c)
+        if sig_b <= 0.0 and sig_c <= 0.0:
+            continue
+        shared = _factor_identity_signature(baseline_spec, og) == _factor_identity_signature(
+            candidate_spec, og
+        )
+        factors.append(
+            {
+                "factor_id": og,
+                "label": label,
+                "kind": "override_group",
+                "sampling_mode": "shared" if shared else "independent",
+                "baseline_sigma": round(sig_b, 5),
+                "candidate_sigma": round(sig_c, 5),
+                "sigma_unit": "rel",
+                "baseline_trust_pct": round(trust_b, 1) if trust_b is not None else None,
+                "candidate_trust_pct": round(trust_c, 1) if trust_c is not None else None,
+            }
+        )
+
+    # 2. Plain PrinterSpec uncertain fields (toolhead moving mass)
+    for eid, (label, _field_specs, _advice) in _UNCERTAINTY_SPEC_FIELD_SPECS.items():
+        eb = fld_b.get(eid)
+        ec = fld_c.get(eid)
+        if eb is None and ec is None:
+            continue
+        tb = float(eb.get("trust_pct", 80.0)) if eb is not None else None
+        tc = float(ec.get("trust_pct", 80.0)) if ec is not None else None
+        sig_b = _trust_to_sigma_rel(tb) if (tb is not None and tb < 94.0) else 0.0
+        sig_c = _trust_to_sigma_rel(tc) if (tc is not None and tc < 94.0) else 0.0
+        if sig_b <= 0.0 and sig_c <= 0.0:
+            continue
+        shared = _factor_identity_signature(baseline_spec, eid) == _factor_identity_signature(
+            candidate_spec, eid
+        )
+        factors.append(
+            {
+                "factor_id": eid,
+                "label": label,
+                "kind": "spec_field",
+                "sampling_mode": "shared" if shared else "independent",
+                "baseline_sigma": round(sig_b, 5),
+                "candidate_sigma": round(sig_c, 5),
+                "sigma_unit": "rel",
+                "baseline_trust_pct": round(tb, 1) if tb is not None else None,
+                "candidate_trust_pct": round(tc, 1) if tc is not None else None,
+            }
+        )
+
+    # 3. Operating / ambient-chamber temperature uncertainty (C)
+    sig_temp_b = 2.5 + 0.03 * max(0.0, float(baseline_spec.frame.chamber_temp_c) - 25.0)
+    sig_temp_c = 2.5 + 0.03 * max(0.0, float(candidate_spec.frame.chamber_temp_c) - 25.0)
+    temp_shared = _factor_identity_signature(
+        baseline_spec, "chamber_temp"
+    ) == _factor_identity_signature(candidate_spec, "chamber_temp")
+    factors.append(
+        {
+            "factor_id": "chamber_temp",
+            "label": "Ambient / Chamber Temperature",
+            "kind": "operating_condition",
+            "sampling_mode": "shared" if temp_shared else "independent",
+            "baseline_sigma": round(sig_temp_b, 3),
+            "candidate_sigma": round(sig_temp_c, 3),
+            "sigma_unit": "c",
+            "baseline_trust_pct": None,
+            "candidate_trust_pct": None,
+        }
+    )
+
+    # 4. Motor / linear-drive torque & current tolerance (drives active constraint switching)
+    sig_mot_b = (
+        0.0
+        if baseline_spec.subsystem_isolation.rigid_motors
+        else (0.04 if baseline_spec.kinematics.drive_type == "foc_servo" else 0.07)
+    )
+    sig_mot_c = (
+        0.0
+        if candidate_spec.subsystem_isolation.rigid_motors
+        else (0.04 if candidate_spec.kinematics.drive_type == "foc_servo" else 0.07)
+    )
+    if sig_mot_b > 0.0 or sig_mot_c > 0.0:
+        mot_shared = _factor_identity_signature(
+            baseline_spec, "motor_torque"
+        ) == _factor_identity_signature(candidate_spec, "motor_torque")
+        factors.append(
+            {
+                "factor_id": "motor_torque",
+                "label": "Motor Torque & Driver Current Tolerance",
+                "kind": "drive_tolerance",
+                "sampling_mode": "shared" if mot_shared else "independent",
+                "baseline_sigma": round(sig_mot_b, 5),
+                "candidate_sigma": round(sig_mot_c, 5),
+                "sigma_unit": "rel",
+                "baseline_trust_pct": None,
+                "candidate_trust_pct": None,
+            }
+        )
+
+    # 5. Belt pretension setting repeatability (drives both belt accel limit & frequency)
+    sig_ten_b = (
+        0.0
+        if (baseline_spec.subsystem_isolation.rigid_belts or not _spec_has_belt_drive(baseline_spec))
+        else (0.025 if baseline_spec.gantry.load_cell_tensioner else 0.08)
+    )
+    sig_ten_c = (
+        0.0
+        if (candidate_spec.subsystem_isolation.rigid_belts or not _spec_has_belt_drive(candidate_spec))
+        else (0.025 if candidate_spec.gantry.load_cell_tensioner else 0.08)
+    )
+    if sig_ten_b > 0.0 or sig_ten_c > 0.0:
+        ten_shared = _factor_identity_signature(
+            baseline_spec, "belt_pretension"
+        ) == _factor_identity_signature(candidate_spec, "belt_pretension")
+        factors.append(
+            {
+                "factor_id": "belt_pretension",
+                "label": "Belt Pretension Setting Repeatability",
+                "kind": "drive_tolerance",
+                "sampling_mode": "shared" if ten_shared else "independent",
+                "baseline_sigma": round(sig_ten_b, 5),
+                "candidate_sigma": round(sig_ten_c, 5),
+                "sigma_unit": "rel",
+                "baseline_trust_pct": None,
+                "candidate_trust_pct": None,
+            }
+        )
+
+    return factors, eff_b, eff_c
+
+
+def _apply_ab_sample(
+    spec: PrinterSpec,
+    eff_params: dict[str, Any],
+    factors: list[dict[str, Any]],
+    z_by_factor: dict[str, float],
+    side: str,
+) -> PrinterSpec:
+    """Apply one joint perturbation draw to a deep copy of ``spec``."""
+    cand = spec.model_copy(deep=True)
+    sig_key = "baseline_sigma" if side == "baseline" else "candidate_sigma"
+
+    for factor in factors:
+        sigma = float(factor[sig_key])
+        if sigma <= 0.0:
+            continue
+        fid = str(factor["factor_id"])
+        z = float(z_by_factor.get(fid, 0.0))
+        if abs(z) < 1e-12:
+            continue
+
+        kind = str(factor["kind"])
+        if kind == "override_group":
+            scale = max(0.25, min(4.0, math.exp(z * sigma)))
+            eff_sub = eff_params.get(fid, {}).get("effective", {})
+            sub_obj = getattr(cand.model_overrides, fid, None)
+            if not isinstance(eff_sub, dict) or sub_obj is None:
+                continue
+            _, field_specs, _ = _UNCERTAINTY_GROUP_SPECS[fid]
+            for fname, lo, hi in field_specs:
+                raw = eff_sub.get(fname)
+                if not isinstance(raw, (int, float)) or not math.isfinite(float(raw)):
+                    continue
+                base_val = float(raw)
+                if base_val <= 0.0:
+                    continue
+                setattr(sub_obj, fname, max(lo, min(hi, base_val * scale)))
+        elif kind == "spec_field":
+            scale = max(0.25, min(4.0, math.exp(z * sigma)))
+            _, field_specs, _ = _UNCERTAINTY_SPEC_FIELD_SPECS[fid]
+            for path, lo, hi in field_specs:
+                *parents, leaf = path.split(".")
+                obj: Any = cand
+                for name in parents:
+                    obj = getattr(obj, name, None)
+                    if obj is None:
+                        break
+                raw = getattr(obj, leaf, None) if obj is not None else None
+                if isinstance(raw, (int, float)) and math.isfinite(float(raw)) and float(raw) > 0.0:
+                    setattr(obj, leaf, max(lo, min(hi, float(raw) * scale)))
+        elif fid == "chamber_temp":
+            new_t = max(15.0, min(120.0, float(cand.frame.chamber_temp_c) + z * sigma))
+            cand.frame.chamber_temp_c = new_t
+        elif fid == "motor_torque":
+            scale = max(0.4, min(2.5, math.exp(z * sigma)))
+            cand.kinematics.xy_stepper.holding_torque_nm = max(
+                0.05, float(cand.kinematics.xy_stepper.holding_torque_nm) * scale
+            )
+            if cand.kinematics.y_stepper is not None:
+                cand.kinematics.y_stepper.holding_torque_nm = max(
+                    0.05, float(cand.kinematics.y_stepper.holding_torque_nm) * scale
+                )
+            if (
+                cand.gantry.x_drive_kind == "linear_motor"
+                or cand.gantry.y_drive_kind == "linear_motor"
+            ):
+                cand.gantry.linear_motor.peak_force_n = max(
+                    1.05, min(500.0, float(cand.gantry.linear_motor.peak_force_n) * scale)
+                )
+                cand.gantry.linear_motor.continuous_force_n = max(
+                    0.55, min(200.0, float(cand.gantry.linear_motor.continuous_force_n) * scale)
+                )
+        elif fid == "belt_pretension":
+            scale = max(0.4, min(2.5, math.exp(z * sigma)))
+            cand.gantry.belt.pretension_n = max(
+                5.0, min(400.0, float(cand.gantry.belt.pretension_n) * scale)
+            )
+            if cand.gantry.y_belt is not None:
+                cand.gantry.y_belt.pretension_n = max(
+                    5.0, min(400.0, float(cand.gantry.y_belt.pretension_n) * scale)
+                )
+
+    return cand
+
+
+def _recompute_achievable_accel(
+    shaper_a: float,
+    motor_a: float,
+    belt_a: float,
+    *,
+    rigid_motors: bool,
+    rigid_belts: bool,
+    is_stalled: bool,
+    stalled_factor: str = "motor",
+) -> tuple[float, str]:
+    """Recompute the active 3-way motion constraint (shaper vs motor vs belt) for one sample."""
+    if is_stalled:
+        return 0.0, stalled_factor
+    candidates: list[tuple[str, float]] = [("shaper", max(0.0, float(shaper_a)))]
+    if not rigid_motors:
+        candidates.append(("motor", max(0.0, float(motor_a))))
+    if not rigid_belts:
+        candidates.append(("belt", max(0.0, float(belt_a))))
+    factor, val = min(candidates, key=lambda item: item[1])
+    return float(val), str(factor)
+
+
+def _build_discrepancy_subsamples(
+    sigma_b: float,
+    sigma_c: float,
+    rho: float,
+    n_sub: int,
+    seed: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Build exact-moment, sign-symmetric bivariate normal discrepancy pairs ``(delta_b, delta_c)``.
+
+    Uses 4-fold antithetic sign symmetry ``(+/-u1, +/-u2)`` plus the origin ``(0, 0)`` so that:
+      - mean and median of ``delta_b``, ``delta_c``, and ``delta_c - delta_b`` are identically 0,
+      - ``Cov(u1, u2) == 0`` identically,
+      - marginal variances equal ``sigma_b^2`` and ``sigma_c^2`` and correlation equals ``rho``
+        exactly (so identical designs with ``rho=1`` and ``sigma_b == sigma_c`` yield
+        ``delta_c - delta_b == 0`` bit-for-bit).
+    """
+    n_quad = max(2, int(n_sub) // 4)
+    rng = np.random.default_rng(int(seed) + 10007)
+    # Stratified positive half-normal quantiles in (0.5, 1.0) mirrored across all 4 quadrants.
+    u_raw = np.empty((n_quad, 2), dtype=float)
+    for d in range(2):
+        perm = rng.permutation(n_quad)
+        p_pos = 0.5 + 0.5 * (perm + rng.random(n_quad)) / float(n_quad)
+        u_raw[:, d] = [_norm_ppf(float(v)) for v in p_pos]
+
+    q1 = u_raw[:, 0]
+    q2 = u_raw[:, 1]
+    u1 = np.concatenate([q1, q1, -q1, -q1, np.array([0.0])])
+    u2 = np.concatenate([q2, -q2, q2, -q2, np.array([0.0])])
+
+    s1 = float(np.std(u1, ddof=0))
+    if s1 > 1e-12:
+        u1 = u1 / s1
+    s2 = float(np.std(u2, ddof=0))
+    if s2 > 1e-12:
+        u2 = u2 / s2
+
+    rho_c = max(-1.0, min(1.0, float(rho)))
+    orth = math.sqrt(max(0.0, 1.0 - rho_c * rho_c))
+    delta_b = float(sigma_b) * u1
+    delta_c = float(sigma_c) * (rho_c * u1 + orth * u2)
+    return delta_b, delta_c
+
+
+def _classify_ab_verdict(
+    deltas: np.ndarray,
+    *,
+    higher_is_better: bool,
+    unit: str,
+    baseline_nominal: float,
+) -> tuple[str, float, float, float]:
+    """Classify a paired A/B difference distribution as supported_gain / supported_regression / indistinguishable."""
+    imp = deltas if higher_is_better else -deltas
+    tol_tie = 1e-9
+    p_cand = float(np.mean(imp > tol_tie))
+    p_base = float(np.mean(imp < -tol_tie))
+    p_tie = max(0.0, 1.0 - p_cand - p_base)
+
+    lo_imp, _med_imp, hi_imp = [float(x) for x in np.quantile(imp, [0.05, 0.50, 0.95])]
+    if unit == "mm/s^2":
+        eps_practical = max(25.0, 0.005 * max(abs(baseline_nominal), 1.0))
+    else:
+        eps_practical = max(0.1, 0.005 * max(abs(baseline_nominal), 1.0))
+
+    if lo_imp > eps_practical and p_cand >= 0.90:
+        verdict = "supported_gain"
+    elif hi_imp < -eps_practical and p_base >= 0.90:
+        verdict = "supported_regression"
+    else:
+        verdict = "indistinguishable"
+    return verdict, p_cand, p_base, p_tie
+
+
+def _summarize_interval_block(
+    base_arr: np.ndarray,
+    cand_arr: np.ndarray,
+    *,
+    higher_is_better: bool,
+    digits: int,
+    is_identical: bool,
+) -> dict[str, Any]:
+    """Summarize paired vs naive independent-variance 90% intervals for one array pair."""
+    deltas = cand_arr - base_arr
+    lo, med, hi = [float(x) for x in np.quantile(deltas, [0.05, 0.50, 0.95])]
+    lo_r = round(lo, digits)
+    med_r = round(med, digits)
+    hi_r = round(hi, digits)
+    width = max(0.0, hi - lo)
+    width_r = round(max(0.0, hi_r - lo_r), digits)
+    ddof = 1 if len(deltas) > 1 else 0
+    std_delta = float(np.std(deltas, ddof=ddof))
+    var_b = float(np.var(base_arr, ddof=ddof))
+    var_c = float(np.var(cand_arr, ddof=ddof))
+    naive_std = math.sqrt(max(0.0, var_b + var_c))
+    naive_width = 2.0 * _Z_90 * naive_std
+    width_red = (
+        max(0.0, 100.0 * (1.0 - width / naive_width))
+        if naive_width > 1e-12
+        else 0.0
+    )
+
+    std_b = math.sqrt(max(0.0, var_b))
+    std_c = math.sqrt(max(0.0, var_c))
+    if std_b > 1e-12 and std_c > 1e-12:
+        cov_bc = float(np.cov(base_arr, cand_arr, ddof=ddof)[0, 1]) if len(deltas) > 1 else 0.0
+        corr = max(-1.0, min(1.0, cov_bc / (std_b * std_c)))
+    else:
+        corr = 1.0 if is_identical else 0.0
+
+    imp = deltas if higher_is_better else -deltas
+    tol_tie = 1e-9
+    p_cand = float(np.mean(imp > tol_tie))
+    p_base = float(np.mean(imp < -tol_tie))
+    p_tie = max(0.0, 1.0 - p_cand - p_base)
+
+    return {
+        "lower": lo_r,
+        "median": med_r,
+        "upper": hi_r,
+        "interval_width": width_r,
+        "std": round(std_delta, digits),
+        "naive_independent_interval_width": round(naive_width, digits),
+        "width_reduction_vs_naive_pct": round(width_red, 1),
+        "sample_correlation": round(corr, 4),
+        "prob_candidate_beats_baseline": round(p_cand, 4),
+        "prob_baseline_beats_candidate": round(p_base, 4),
+        "prob_tie": round(p_tie, 4),
+    }
+
+
+def compare_designs_with_uncertainty(
+    baseline_spec: PrinterSpec,
+    candidate_spec: PrinterSpec,
+    *,
+    filament_id: str = "pla",
+    n_samples: int = 24,
+    seed: int = 42,
+    primary_metric: str = "achievable_max_accel_mm_s2",
+    include_model_discrepancy: bool = True,
+    discrepancy_subsamples: int = _DEFAULT_DISCREPANCY_SUBSAMPLES,
+    panel_mesh_n: int = 2,
+    bed_mesh_n: int = 8,
+    toolhead_rel_pos: tuple[float, float, float] = (0.5, 0.5, 0.5),
+    progress_cb: Callable[[int, int, str], None] | None = None,
+) -> dict[str, Any]:
+    """Run a correlated paired A/B uncertainty comparison between two printer designs.
+
+    Samples unchanged hardware/environment unknowns jointly (Latin Hypercube Sampling) across
+    baseline and candidate while sampling changed hardware independently, propagates a calibrated
+    model-form discrepancy term estimated from held-out shaper benchmark residuals (disclosed
+    separately from parametric uncertainty), and recomputes the active motion constraint
+    (``shaper`` vs ``motor`` vs ``belt``) on every paired sample.
+
+    Returns nominal 90% prediction intervals (lower, median, upper), interval width, comparison
+    against naive independent-variance subtraction, probability candidate beats baseline,
+    active-constraint shares, sample size ``n``, and a ``supported_gain`` /
+    ``supported_regression`` / ``indistinguishable`` verdict.
+    """
+    if primary_metric not in _AB_METRIC_SPECS:
+        valid = ", ".join(sorted(_AB_METRIC_SPECS))
+        raise ValueError(f"Unsupported primary_metric {primary_metric!r}; expected one of: {valid}")
+
+    t0 = time.perf_counter()
+    n = max(4, min(256, int(n_samples)))
+    n_sub = max(5, int(discrepancy_subsamples)) if include_model_discrepancy else 0
+    is_identical = baseline_spec.model_dump(mode="json") == candidate_spec.model_dump(mode="json")
+
+    # 1. Nominal solves for both designs
+    def _eval_one(spec: PrinterSpec) -> tuple[dict[str, float], str, bool]:
+        rep = evaluate_printer(
+            spec,
+            toolhead_rel_pos=toolhead_rel_pos,
+            filament_id=filament_id,
+            panel_mesh_n=panel_mesh_n,
+            bed_mesh_n=bed_mesh_n,
+            include_advanced_analysis=False,
+            part_fields=False,
+        )
+        m = _extract_core_metrics(rep)
+        ml = rep.motion_limits or {}
+        stalled = bool(ml.get("is_stalled", False))
+        lim = str(ml.get("accel_limiting_factor", "shaper"))
+        ach, active_lim = _recompute_achievable_accel(
+            m["shaper_max_accel_mm_s2"],
+            m["motor_max_accel_mm_s2"],
+            m["belt_max_accel_mm_s2"],
+            rigid_motors=bool(spec.subsystem_isolation.rigid_motors),
+            rigid_belts=bool(spec.subsystem_isolation.rigid_belts),
+            is_stalled=stalled,
+            stalled_factor=lim,
+        )
+        m["achievable_max_accel_mm_s2"] = ach
+        return m, active_lim, stalled
+
+    base_nom, base_nom_lim, _base_nom_stalled = _eval_one(baseline_spec)
+    num_fea_solves = 1
+    if is_identical:
+        cand_nom, cand_nom_lim, _cand_nom_stalled = dict(base_nom), base_nom_lim, _base_nom_stalled
+    else:
+        cand_nom, cand_nom_lim, _cand_nom_stalled = _eval_one(candidate_spec)
+        num_fea_solves += 1
+
+    # 2. Classify uncertain inputs into shared (joint) vs independent (changed hardware)
+    factors, eff_b, eff_c = _collect_ab_factors(baseline_spec, candidate_spec)
+    shared_ids = [f["factor_id"] for f in factors if f["sampling_mode"] == "shared"]
+    indep_ids = [f["factor_id"] for f in factors if f["sampling_mode"] == "independent"]
+
+    # Allocate LHS columns: 1 column per shared factor, 2 independent columns per changed factor
+    col_map_b: dict[str, int] = {}
+    col_map_c: dict[str, int] = {}
+    col_cursor = 0
+    for f in factors:
+        fid = str(f["factor_id"])
+        if f["sampling_mode"] == "shared":
+            col_map_b[fid] = col_cursor
+            col_map_c[fid] = col_cursor
+            col_cursor += 1
+        else:
+            col_map_b[fid] = col_cursor
+            col_map_c[fid] = col_cursor + 1
+            col_cursor += 2
+
+    rng = np.random.default_rng(int(seed))
+    z_matrix = _sample_lhs_normal(rng, n, col_cursor)
+
+    # 3. Paired Monte Carlo / LHS FEA solves with per-sample active-constraint recomputation
+    metric_keys = tuple(_AB_METRIC_SPECS.keys())
+    base_param: dict[str, list[float]] = {k: [] for k in metric_keys}
+    cand_param: dict[str, list[float]] = {k: [] for k in metric_keys}
+    base_motor_param: list[float] = []
+    base_belt_param: list[float] = []
+    base_stalled_param: list[bool] = []
+    cand_motor_param: list[float] = []
+    cand_belt_param: list[float] = []
+    cand_stalled_param: list[bool] = []
+    base_lim_param: list[str] = []
+    cand_lim_param: list[str] = []
+    per_sample_constraints: list[dict[str, Any]] = []
+
+    for i in range(n):
+        z_row = z_matrix[i]
+        zb = {fid: float(z_row[idx]) for fid, idx in col_map_b.items()}
+        zc = {fid: float(z_row[idx]) for fid, idx in col_map_c.items()}
+
+        spec_b_i = _apply_ab_sample(baseline_spec, eff_b, factors, zb, "baseline")
+        mb, lim_b, st_b = _eval_one(spec_b_i)
+        num_fea_solves += 1
+
+        if is_identical:
+            mc, lim_c, st_c = dict(mb), lim_b, st_b
+        else:
+            spec_c_i = _apply_ab_sample(candidate_spec, eff_c, factors, zc, "candidate")
+            mc, lim_c, st_c = _eval_one(spec_c_i)
+            num_fea_solves += 1
+
+        for k in metric_keys:
+            base_param[k].append(float(mb[k]))
+            cand_param[k].append(float(mc[k]))
+        base_motor_param.append(float(mb["motor_max_accel_mm_s2"]))
+        base_belt_param.append(float(mb["belt_max_accel_mm_s2"]))
+        base_stalled_param.append(st_b)
+        cand_motor_param.append(float(mc["motor_max_accel_mm_s2"]))
+        cand_belt_param.append(float(mc["belt_max_accel_mm_s2"]))
+        cand_stalled_param.append(st_c)
+        base_lim_param.append(lim_b)
+        cand_lim_param.append(lim_c)
+        per_sample_constraints.append(
+            {
+                "sample_index": i,
+                "baseline_constraint": lim_b,
+                "candidate_constraint": lim_c,
+                "baseline_achievable_accel_mm_s2": round(float(mb["achievable_max_accel_mm_s2"]), 0),
+                "candidate_achievable_accel_mm_s2": round(float(mc["achievable_max_accel_mm_s2"]), 0),
+                "delta_achievable_accel_mm_s2": round(
+                    float(mc["achievable_max_accel_mm_s2"] - mb["achievable_max_accel_mm_s2"]), 0
+                ),
+            }
+        )
+
+        if progress_cb is not None:
+            progress_cb(i + 1, n, f"Paired A/B uncertainty sample {i + 1}/{n}")
+
+    # 4. Calibrated model-form discrepancy (disclosed separately + integrated into total intervals)
+    disc_info = estimate_model_discrepancy(
+        baseline_spec, candidate_spec, is_identical=is_identical
+    )
+    sig_abs_b = float(disc_info["baseline_abs_sigma_log_freq"])
+    sig_abs_c = float(disc_info["candidate_abs_sigma_log_freq"])
+    rho_disc = float(disc_info["discrepancy_correlation"])
+
+    if include_model_discrepancy:
+        delta_b_sub, delta_c_sub = _build_discrepancy_subsamples(
+            sig_abs_b, sig_abs_c, rho_disc, n_sub, seed
+        )
+        n_sub_reported = int(len(delta_b_sub))
+        fb_scale = np.exp(delta_b_sub)
+        fc_scale = np.exp(delta_c_sub)
+        ab_scale = fb_scale * fb_scale
+        ac_scale = fc_scale * fc_scale
+        db_scale = 1.0 / np.maximum(ab_scale, 1e-6)
+        dc_scale = 1.0 / np.maximum(ac_scale, 1e-6)
+    else:
+        n_sub_reported = 0
+        fb_scale = np.ones(1, dtype=float)
+        fc_scale = np.ones(1, dtype=float)
+        ab_scale = np.ones(1, dtype=float)
+        ac_scale = np.ones(1, dtype=float)
+        db_scale = np.ones(1, dtype=float)
+        dc_scale = np.ones(1, dtype=float)
+
+    rigid_mot_b = bool(baseline_spec.subsystem_isolation.rigid_motors)
+    rigid_belt_b = bool(baseline_spec.subsystem_isolation.rigid_belts)
+    rigid_mot_c = bool(candidate_spec.subsystem_isolation.rigid_motors)
+    rigid_belt_c = bool(candidate_spec.subsystem_isolation.rigid_belts)
+
+    # Recompute active constraint (shaper vs motor vs belt) across total (parametric + discrepancy) pairs
+    base_ach_tot_list: list[float] = []
+    cand_ach_tot_list: list[float] = []
+    base_lim_tot: list[str] = []
+    cand_lim_tot: list[str] = []
+    n_sub_eff = len(ab_scale)
+    for i in range(n):
+        sh_b_i = base_param["shaper_max_accel_mm_s2"][i]
+        mot_b_i = base_motor_param[i]
+        blt_b_i = base_belt_param[i]
+        st_b_i = base_stalled_param[i]
+        sh_c_i = cand_param["shaper_max_accel_mm_s2"][i]
+        mot_c_i = cand_motor_param[i]
+        blt_c_i = cand_belt_param[i]
+        st_c_i = cand_stalled_param[i]
+        for m in range(n_sub_eff):
+            ach_b_im, lim_b_im = _recompute_achievable_accel(
+                sh_b_i * float(ab_scale[m]),
+                mot_b_i,
+                blt_b_i,
+                rigid_motors=rigid_mot_b,
+                rigid_belts=rigid_belt_b,
+                is_stalled=st_b_i,
+                stalled_factor=base_lim_param[i],
+            )
+            ach_c_im, lim_c_im = _recompute_achievable_accel(
+                sh_c_i * float(ac_scale[m]),
+                mot_c_i,
+                blt_c_i,
+                rigid_motors=rigid_mot_c,
+                rigid_belts=rigid_belt_c,
+                is_stalled=st_c_i,
+                stalled_factor=cand_lim_param[i],
+            )
+            base_ach_tot_list.append(ach_b_im)
+            cand_ach_tot_list.append(ach_c_im)
+            base_lim_tot.append(lim_b_im)
+            cand_lim_tot.append(lim_c_im)
+
+    base_total_arrays: dict[str, np.ndarray] = {
+        "achievable_max_accel_mm_s2": np.asarray(base_ach_tot_list, dtype=float),
+        "shaper_max_accel_mm_s2": (
+            np.asarray(base_param["shaper_max_accel_mm_s2"], dtype=float)[:, None] * ab_scale[None, :]
+        ).ravel(),
+        "min_axis_hz": (
+            np.asarray(base_param["min_axis_hz"], dtype=float)[:, None] * fb_scale[None, :]
+        ).ravel(),
+        "shaper_x_hz": (
+            np.asarray(base_param["shaper_x_hz"], dtype=float)[:, None] * fb_scale[None, :]
+        ).ravel(),
+        "shaper_y_hz": (
+            np.asarray(base_param["shaper_y_hz"], dtype=float)[:, None] * fb_scale[None, :]
+        ).ravel(),
+        "combined_max_deflection_um": (
+            np.asarray(base_param["combined_max_deflection_um"], dtype=float)[:, None]
+            * db_scale[None, :]
+        ).ravel(),
+    }
+    cand_total_arrays: dict[str, np.ndarray] = {
+        "achievable_max_accel_mm_s2": np.asarray(cand_ach_tot_list, dtype=float),
+        "shaper_max_accel_mm_s2": (
+            np.asarray(cand_param["shaper_max_accel_mm_s2"], dtype=float)[:, None] * ac_scale[None, :]
+        ).ravel(),
+        "min_axis_hz": (
+            np.asarray(cand_param["min_axis_hz"], dtype=float)[:, None] * fc_scale[None, :]
+        ).ravel(),
+        "shaper_x_hz": (
+            np.asarray(cand_param["shaper_x_hz"], dtype=float)[:, None] * fc_scale[None, :]
+        ).ravel(),
+        "shaper_y_hz": (
+            np.asarray(cand_param["shaper_y_hz"], dtype=float)[:, None] * fc_scale[None, :]
+        ).ravel(),
+        "combined_max_deflection_um": (
+            np.asarray(cand_param["combined_max_deflection_um"], dtype=float)[:, None]
+            * dc_scale[None, :]
+        ).ravel(),
+    }
+
+    # 5. Summarize every metric with separate parametric, model-discrepancy, and total disclosures
+    metrics_out: dict[str, dict[str, Any]] = {}
+    paired_log_sig = float(disc_info["paired_sigma_log_freq"])
+    naive_log_sig = float(disc_info["naive_independent_sigma_log_freq"])
+
+    for key, (unit, higher_is_better, digits, direct_bench) in _AB_METRIC_SPECS.items():
+        b_p = np.asarray(base_param[key], dtype=float)
+        c_p = np.asarray(cand_param[key], dtype=float)
+        b_t = base_total_arrays[key]
+        c_t = cand_total_arrays[key]
+
+        param_block = _summarize_interval_block(
+            b_p, c_p, higher_is_better=higher_is_better, digits=digits, is_identical=is_identical
+        )
+        total_block = _summarize_interval_block(
+            b_t, c_t, higher_is_better=higher_is_better, digits=digits, is_identical=is_identical
+        )
+        verdict_m, p_cand_m, p_base_m, p_tie_m = _classify_ab_verdict(
+            c_t - b_t,
+            higher_is_better=higher_is_better,
+            unit=unit,
+            baseline_nominal=float(base_nom[key]),
+        )
+
+        # Discrepancy-only 90% half-width disclosure on the nominal baseline/candidate scale
+        exp_power = 1.0 if unit == "Hz" else 2.0
+        paired_rel_sig = math.exp(exp_power * paired_log_sig) - 1.0 if include_model_discrepancy else 0.0
+        naive_rel_sig = math.exp(exp_power * naive_log_sig) - 1.0 if include_model_discrepancy else 0.0
+        if include_model_discrepancy:
+            if key == "achievable_max_accel_mm_s2":
+                # Evaluate discrepancy-only spread around nominal with active-constraint clipping
+                disc_deltas = np.array(
+                    [
+                        _recompute_achievable_accel(
+                            cand_nom["shaper_max_accel_mm_s2"] * float(ac_scale[m]),
+                            cand_nom["motor_max_accel_mm_s2"],
+                            cand_nom["belt_max_accel_mm_s2"],
+                            rigid_motors=rigid_mot_c,
+                            rigid_belts=rigid_belt_c,
+                            is_stalled=_cand_nom_stalled,
+                            stalled_factor=cand_nom_lim,
+                        )[0]
+                        - _recompute_achievable_accel(
+                            base_nom["shaper_max_accel_mm_s2"] * float(ab_scale[m]),
+                            base_nom["motor_max_accel_mm_s2"],
+                            base_nom["belt_max_accel_mm_s2"],
+                            rigid_motors=rigid_mot_b,
+                            rigid_belts=rigid_belt_b,
+                            is_stalled=_base_nom_stalled,
+                            stalled_factor=base_nom_lim,
+                        )[0]
+                        for m in range(n_sub_eff)
+                    ],
+                    dtype=float,
+                )
+            elif unit == "Hz":
+                disc_deltas = cand_nom[key] * fc_scale - base_nom[key] * fb_scale
+            elif unit == "um":
+                disc_deltas = cand_nom[key] * dc_scale - base_nom[key] * db_scale
+            else:
+                disc_deltas = cand_nom[key] * ac_scale - base_nom[key] * ab_scale
+            d_lo, d_hi = [float(x) for x in np.quantile(disc_deltas, [0.05, 0.95])]
+            disc_hw_90 = 0.5 * max(0.0, d_hi - d_lo)
+        else:
+            disc_hw_90 = 0.0
+
+        b_lo, b_med, b_hi = [round(float(x), digits) for x in np.quantile(b_t, [0.05, 0.50, 0.95])]
+        c_lo, c_med, c_hi = [round(float(x), digits) for x in np.quantile(c_t, [0.05, 0.50, 0.95])]
+
+        metrics_out[key] = {
+            "unit": unit,
+            "higher_is_better": higher_is_better,
+            "n": n,
+            "baseline_nominal": round(float(base_nom[key]), digits),
+            "candidate_nominal": round(float(cand_nom[key]), digits),
+            "nominal_delta": round(float(cand_nom[key] - base_nom[key]), digits),
+            "lower": total_block["lower"],
+            "median": total_block["median"],
+            "upper": total_block["upper"],
+            "interval_width": total_block["interval_width"],
+            "naive_independent_interval_width": total_block["naive_independent_interval_width"],
+            "width_reduction_vs_naive_pct": total_block["width_reduction_vs_naive_pct"],
+            "prob_candidate_beats_baseline": round(p_cand_m, 4),
+            "prob_baseline_beats_candidate": round(p_base_m, 4),
+            "prob_tie": round(p_tie_m, 4),
+            "verdict": verdict_m,
+            "parametric": param_block,
+            "model_discrepancy": {
+                "applied": bool(include_model_discrepancy),
+                "paired_sigma_rel_pct": round(paired_rel_sig * 100.0, 2),
+                "naive_independent_sigma_rel_pct": round(naive_rel_sig * 100.0, 2),
+                "discrepancy_only_half_width_90": round(disc_hw_90, digits),
+                "correlation": round(rho_disc, 4),
+                "direct_benchmark": direct_bench,
+            },
+            "total": total_block,
+            "baseline_marginal_90": {
+                "lower": b_lo,
+                "median": b_med,
+                "upper": b_hi,
+                "interval_width": round(max(0.0, b_hi - b_lo), digits),
+            },
+            "candidate_marginal_90": {
+                "lower": c_lo,
+                "median": c_med,
+                "upper": c_hi,
+                "interval_width": round(max(0.0, c_hi - c_lo), digits),
+            },
+        }
+
+    # 6. Active-constraint shares across samples
+    def _constraint_shares(items: list[str]) -> dict[str, float]:
+        tot = max(len(items), 1)
+        return {
+            name: round(sum(1 for x in items if x == name) / float(tot), 4)
+            for name in ("shaper", "motor", "belt")
+        }
+
+    param_switch_prob = sum(
+        1 for lb, lc in zip(base_lim_param, cand_lim_param) if lb != lc
+    ) / float(max(len(base_lim_param), 1))
+    tot_switch_prob = sum(
+        1 for lb, lc in zip(base_lim_tot, cand_lim_tot) if lb != lc
+    ) / float(max(len(base_lim_tot), 1))
+
+    active_constraints = {
+        "baseline_nominal": base_nom_lim,
+        "candidate_nominal": cand_nom_lim,
+        "baseline_shares": _constraint_shares(base_lim_tot),
+        "candidate_shares": _constraint_shares(cand_lim_tot),
+        "baseline_parametric_shares": _constraint_shares(base_lim_param),
+        "candidate_parametric_shares": _constraint_shares(cand_lim_param),
+        "constraint_switch_probability": round(tot_switch_prob, 4),
+        "parametric_constraint_switch_probability": round(param_switch_prob, 4),
+        "baseline_switches_across_samples": len(set(base_lim_tot)) > 1
+        or len(set(base_lim_param)) > 1,
+        "candidate_switches_across_samples": len(set(cand_lim_tot)) > 1
+        or len(set(cand_lim_param)) > 1,
+        "per_sample": per_sample_constraints,
+    }
+
+    prim = metrics_out[primary_metric]
+    overall_verdict = str(prim["verdict"])
+    if is_identical:
+        verdict_reason = (
+            "Baseline and candidate specifications are identical: exact zero delta with zero "
+            "parametric spread and zero paired model discrepancy."
+        )
+    elif overall_verdict == "supported_gain":
+        verdict_reason = (
+            f"Supported gain on {primary_metric}: 90% paired prediction interval "
+            f"[{prim['lower']}, {prim['upper']}] {prim['unit']} (median {prim['median']:+g}, "
+            f"P(candidate beats baseline)={prim['prob_candidate_beats_baseline']:.1%}, n={n})."
+        )
+    elif overall_verdict == "supported_regression":
+        verdict_reason = (
+            f"Supported regression on {primary_metric}: 90% paired prediction interval "
+            f"[{prim['lower']}, {prim['upper']}] {prim['unit']} (median {prim['median']:+g}, "
+            f"P(baseline beats candidate)={prim['prob_baseline_beats_candidate']:.1%}, n={n})."
+        )
+    else:
+        verdict_reason = (
+            f"Near-tie / indistinguishable on {primary_metric}: 90% paired prediction interval "
+            f"[{prim['lower']}, {prim['upper']}] {prim['unit']} overlaps practical equivalence "
+            f"(median {prim['median']:+g}, P(candidate beats baseline)="
+            f"{prim['prob_candidate_beats_baseline']:.1%}, n={n})."
+        )
+
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    return {
+        "primary_metric": primary_metric,
+        "verdict": overall_verdict,
+        "verdict_reason": verdict_reason,
+        "is_identical": is_identical,
+        "n": n,
+        "seed": int(seed),
+        "include_model_discrepancy": bool(include_model_discrepancy),
+        "discrepancy_subsamples_per_draw": n_sub_reported,
+        "num_fea_solves": num_fea_solves,
+        "solve_time_ms": round(elapsed_ms, 1),
+        "baseline_name": str(baseline_spec.name),
+        "candidate_name": str(candidate_spec.name),
+        "baseline_architecture": str(baseline_spec.architecture),
+        "candidate_architecture": str(candidate_spec.architecture),
+        "baseline_nominal": {
+            k: round(float(base_nom[k]), _AB_METRIC_SPECS[k][2]) for k in metric_keys
+        },
+        "candidate_nominal": {
+            k: round(float(cand_nom[k]), _AB_METRIC_SPECS[k][2]) for k in metric_keys
+        },
+        "model_discrepancy": disc_info,
+        "uncertainty_factors": factors,
+        "shared_factor_ids": shared_ids,
+        "independent_factor_ids": indep_ids,
+        "active_constraints": active_constraints,
+        "metrics": metrics_out,
     }
