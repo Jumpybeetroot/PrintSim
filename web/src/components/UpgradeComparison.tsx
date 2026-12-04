@@ -11,6 +11,7 @@ export interface ComparisonBaseline extends FixPreviewResult {
 interface ComparisonOption {
   label: string;
   result?: FixPreviewResult | null;
+  alreadyApplied?: boolean;
   onApply: () => void;
   onSkip?: (button: HTMLButtonElement) => void;
 }
@@ -90,8 +91,8 @@ export function UpgradeComparison({ current, baseline, pinned, selected, failed,
             <td />
             {options.map((option, i) => <td key={i}>{option && (
               <div className="gw-upgrade-actions">
-                <button type="button" className="btn" aria-label={`Apply to build: ${option.label}`}
-                  disabled={!option.result} onClick={option.onApply}>Apply</button>
+                <button type="button" className="btn" aria-label={`${option.alreadyApplied ? "Already applied" : "Apply to build"}: ${option.label}`}
+                  disabled={!option.result || option.alreadyApplied} onClick={option.onApply}>{option.alreadyApplied ? "Already applied" : "Apply"}</button>
                 {option.onSkip && <button type="button" className="chip-btn" aria-label={`Skip option: ${option.label}`}
                   onClick={(event) => option.onSkip?.(event.currentTarget)}>Skip</button>}
               </div>

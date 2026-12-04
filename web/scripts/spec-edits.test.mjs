@@ -573,6 +573,7 @@ test("upgrade comparison keeps both projections on the current build and shows a
   assert.match(html, /aria-label="Skip option: Printed 2WD"/);
   assert.match(html, /aria-label="Skip option: CNC AWD"/);
   assert.match(html, /aria-label="Apply to build: CNC AWD"/);
+  assert.match(view({ selected: { ...selected, alreadyApplied: true } }), /aria-label="Already applied: CNC AWD" disabled="">Already applied/);
   assert.doesNotMatch(view({ current: baseline }), />Current build</);
   assert.match(view({ selected: option("Unpriced", 6000, null) }), /<td>Unknown<\/td>/);
   const pending = { ...selected, result: null };
@@ -624,7 +625,7 @@ test("a gantry preview keeps the selected motion or value metric and uses accele
 });
 
 test("Compare all shows each compatible hotend's flow, mount and cost against the installed build", async () => {
-  const { UpgradeOptionsDialog } = await vite.ssrLoadModule("/src/components/UpgradeOptionsDialog.tsx");
+  const { UpgradeOptionsDialog, createUpgradeListView } = await vite.ssrLoadModule("/src/components/UpgradeOptionsDialog.tsx");
   const { sim } = makeTridentFixture();
   const current = { sim, bom: { total_cost_usd: 972 } };
   const projected = structuredClone(sim);
@@ -639,7 +640,7 @@ test("Compare all shows each compatible hotend's flow, mount and cost against th
   ];
   const html = renderToStaticMarkup(createElement(UpgradeOptionsDialog, {
     title: "Compare hotends", current, metricGoal: fixPreview.upgradePreviewGoal("hotend", "accel"), hotends: true, rows,
-    onClose() {}, onChoose() {}, onRetry() {},
+    view: createUpgradeListView(), onViewChange() {}, onClose() {}, onChoose() {}, onCompare() {}, onRetry() {},
   }));
   for (const text of [
     "Revo Voron", "20.7 mm³/s", "24.5 mm³/s", "+3.8 mm³/s", "+$38", "No change", "Unknown",
@@ -650,8 +651,48 @@ test("Compare all shows each compatible hotend's flow, mount and cost against th
   assert.doesNotMatch(html, /mm\/s²|Apply to build|aria-label="Review (Chube Compact|Next hotend|Rapido 2 HF)"/);
 });
 
+test("returning to comparison restores the filtered order and enables comparison only for two visible, ready options", async () => {
+  const { UpgradeOptionsDialog, createUpgradeListView } = await vite.ssrLoadModule("/src/components/UpgradeOptionsDialog.tsx");
+  const { sim } = makeTridentFixture();
+  const current = { sim, bom: null };
+  function ready(label, flow) {
+    const preview = structuredClone(sim);
+    preview.thermal.max_volumetric_flow_mm3_s = flow;
+    return { id: label, label, status: "ready", result: { sim: preview, bom: null } };
+  }
+  const rows = [
+    ready("Dragon HF", 24.5), ready("V6", 17.2), ready("Rapido 2 HF", 33.4),
+    { id: "running", label: "Running option", status: "running" },
+    { id: "failed", label: "Failed option", status: "failed" },
+  ];
+  const saved = { ...createUpgradeListView(), sort: "gain", improvementsOnly: true, focusId: "Dragon HF", scrollTop: 140 };
+  const render = (view) => renderToStaticMarkup(createElement(UpgradeOptionsDialog, {
+    title: "Compare hotends", hotends: true, current, metricGoal: "flow", rows, view,
+    onViewChange() {}, onClose() {}, onChoose() {}, onCompare() {}, onRetry() {},
+  }));
+  const both = render({ ...saved, comparedIds: ["Dragon HF", "Rapido 2 HF"] });
+  assert.match(both, /<option value="gain" selected="">Highest performance gain/);
+  assert.match(both, /<input[^>]*checked=""[^>]*\/>Only show improvements/);
+  assert.deepEqual(Array.from(both.matchAll(/aria-label="Review ([^"]+)"/g), (match) => match[1]), ["Rapido 2 HF", "Dragon HF"]);
+  assert.doesNotMatch(both, /aria-label="Select (?:Running option|Failed option|V6) for comparison"/);
+  for (const label of ["Dragon HF", "Rapido 2 HF"]) {
+    const checkbox = both.match(new RegExp(`<input[^>]*aria-label="Select ${label} for comparison"[^>]*>`))?.[0];
+    assert.ok(checkbox?.includes('checked=""'), label);
+    assert.ok(!checkbox.includes('disabled=""'), label);
+  }
+  assert.match(both, /<button(?![^>]*disabled)[^>]*>Compare selected \(2\/2\)<\/button>/);
+  for (const other of ["V6", "running", "failed", "missing"]) {
+    const unavailable = render({ ...saved, comparedIds: ["Dragon HF", other] });
+    assert.match(unavailable, /<button[^>]*disabled=""[^>]*>Compare selected \(1\/2\)<\/button>/, other);
+  }
+  const unfiltered = render({ ...saved, improvementsOnly: false, comparedIds: ["Dragon HF", "Rapido 2 HF"] });
+  const third = unfiltered.match(/<input[^>]*aria-label="Select V6 for comparison"[^>]*>/)?.[0];
+  assert.ok(third?.includes('disabled=""'));
+});
+
 test("Compare all preserves option and simulation order while sorting or filtering confirmed results", async () => {
-  const { visibleUpgradeOptions } = await vite.ssrLoadModule("/src/components/UpgradeOptionsDialog.tsx");
+  const { visibleUpgradeOptions, createUpgradeListView } = await vite.ssrLoadModule("/src/components/UpgradeOptionsDialog.tsx");
+  const { reviewableOptionIds } = await vite.ssrLoadModule("/src/components/ProblemUpgradeChooser.tsx");
   const { sim } = makeTridentFixture();
   const current = { sim, bom: { total_cost_usd: 972 } };
   function ready(id, flow, cost, flex) {
@@ -679,6 +720,10 @@ test("Compare all preserves option and simulation order while sorting or filteri
   assert.deepEqual(ids("gain", true, "stiffness"), ["highest", "tie"]);
   assert.deepEqual(ids("gain", true, "budget"), ["lower"]);
   assert.deepEqual(ids("original"), ["running", "higher", "rounded-flat", "failed", "highest", "lower", "tie"]);
+  const view = createUpgradeListView();
+  assert.deepEqual(reviewableOptionIds(rows, current, "flow", view), ["higher", "rounded-flat", "highest", "lower", "tie"]);
+  assert.deepEqual(reviewableOptionIds(rows, current, "flow", { ...view, sort: "gain", improvementsOnly: true }), ["highest", "higher", "tie"]);
+  assert.deepEqual(reviewableOptionIds(rows.filter((row) => row.status !== "ready"), current, "flow", view), []);
   const unknownBaseline = { sim, bom: { total_cost_usd: null } };
   assert.deepEqual(visibleUpgradeOptions(rows, unknownBaseline, "flow", "cost", false), rows);
   assert.deepEqual(visibleUpgradeOptions(rows, unknownBaseline, "budget", "gain", true), []);
