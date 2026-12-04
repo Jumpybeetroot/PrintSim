@@ -2,6 +2,7 @@ import React from "react";
 import { formatAddedCost, guidedGoalReading, secondaryUpgradeReadings, type FixPreviewResult } from "../utils/fixPreview";
 import type { WizardGoal } from "../utils/guidedDiagnostics";
 import { buildCostUsd, formatUsd } from "../utils/simMetrics";
+import { budgetFeedback, targetMargin, type UpgradeTarget } from "../utils/upgradeTargets";
 import { diffPrinterSpecs } from "../utils/specDiff";
 
 export interface ComparisonBaseline extends FixPreviewResult {
@@ -23,6 +24,8 @@ interface ComparisonProps {
   selected: ComparisonOption | null;
   failed: boolean;
   goal: WizardGoal;
+  target?: UpgradeTarget | null;
+  maxAddedCostCents?: number | null;
   onUnpin: () => void;
 }
 
@@ -36,7 +39,7 @@ function ReferenceReading({ label, sim, bom, goal }: ComparisonBaseline & { goal
   );
 }
 
-export function UpgradeComparison({ current, baseline, pinned, selected, failed, goal, onUnpin }: ComparisonProps) {
+export function UpgradeComparison({ current, baseline, pinned, selected, failed, goal, target, maxAddedCostCents, onUnpin }: ComparisonProps) {
   const currentCost = buildCostUsd(current.sim, current.bom);
   const metric = guidedGoalReading(current.sim, current.bom, goal);
   const sameAsBaseline = baseline && (
@@ -75,10 +78,23 @@ export function UpgradeComparison({ current, baseline, pinned, selected, failed,
             <th scope="row">{metric.label}</th>
             {options.map((option, i) => <td key={i} aria-live="polite">{projected(option, goal)}</td>)}
           </tr>
+          {target && <tr>
+            <th scope="row">
+              {target.goal === "flow" ? "Flow target" : "Acceleration target"} · {target.text}
+              <small>Current · {targetMargin(current.sim, target).text}</small>
+            </th>
+            {options.map((option, i) => <td key={i}>{option?.result ? targetMargin(option.result.sim, target).text : "—"}</td>)}
+          </tr>}
           <tr>
             <th scope="row" title="Cost change from the current build">Added cost</th>
-            {options.map((option, i) => <td key={i}>{option?.result
-              ? formatAddedCost(currentCost, buildCostUsd(option.result.sim, option.result.bom)) : "—"}</td>)}
+            {options.map((option, i) => {
+              if (!option?.result) return <td key={i}>—</td>;
+              const after = buildCostUsd(option.result.sim, option.result.bom);
+              const budget = maxAddedCostCents == null ? null : budgetFeedback(currentCost, after, maxAddedCostCents);
+              return <td key={i}>{budget === "Price unknown" ? budget : formatAddedCost(currentCost, after)}
+                {budget && budget !== "Price unknown" && <span className="gw-option-note">{budget}</span>}
+              </td>;
+            })}
           </tr>
           {Array.from(tradeoffs, (key) => {
             const reading = guidedGoalReading(current.sim, current.bom, key);

@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { TooltipLayer } from "./components/TooltipLayer";
 import { UpgradePreferencesContext } from "./components/SkippedUpgrades";
 import type { SkippedUpgrade } from "./utils/skippedUpgrades";
+import { createUpgradeTargets } from "./utils/upgradeTargets";
 import { BaseMachineModal } from "./components/BaseMachineModal";
 import { KlipperImportModal } from "./components/KlipperImportModal";
 import { SettingsSearchModal } from "./components/SettingsSearchModal";
@@ -989,7 +990,11 @@ export default function App() {
   const [savedBuilds, setSavedBuilds] = useState<SavedBuildEntry[]>(() => loadSavedBuilds());
   const [activeSavedBuildId, setActiveSavedBuildId] = useState<string | null>(null);
   const [skippedUpgrades, setSkippedUpgrades] = useState<SkippedUpgrade[]>([]);
-  const upgradePreferences = useMemo(() => ({ skipped: skippedUpgrades, setSkipped: setSkippedUpgrades }), [skippedUpgrades]);
+  const [upgradeTargets, setUpgradeTargets] = useState(createUpgradeTargets);
+  const upgradePreferences = useMemo(() => ({
+    skipped: skippedUpgrades, setSkipped: setSkippedUpgrades,
+    targets: upgradeTargets, setTargets: setUpgradeTargets,
+  }), [skippedUpgrades, upgradeTargets]);
   const [lastAutoSavedAt, setLastAutoSavedAt] = useState<string | null>(null);
   const [savedStatusMsg, setSavedStatusMsg] = useState<string | null>(null);
   const [savedStatusErr, setSavedStatusErr] = useState<string | null>(null);
@@ -1289,6 +1294,7 @@ export default function App() {
         savedAt: new Date().toISOString(),
         spec,
         skippedUpgrades,
+        upgradeTargets,
         selectedPreset,
         filamentId,
         toolheadRelPos,
@@ -2005,6 +2011,7 @@ export default function App() {
 
       setSelectedPreset(settings.selectedPreset);
       setSkippedUpgrades(settings.skippedUpgrades ?? []);
+      setUpgradeTargets(settings.upgradeTargets ?? createUpgradeTargets());
       setFilamentId(settings.filamentId);
       setToolheadRelPos(settings.toolheadRelPos);
       setPanelMeshN(settings.panelMeshN);
@@ -2097,6 +2104,7 @@ export default function App() {
       const data = await res.json();
       setSpec(data.spec);
       setSkippedUpgrades([]);
+      setUpgradeTargets(createUpgradeTargets());
       setYamlText(data.yaml_text);
       await runSimulate({ spec: data.spec }, gcodeTextRef.current, undefined, {
         isBaselineReset: true,
@@ -2210,6 +2218,7 @@ export default function App() {
     spec,
     selectedPreset,
     skippedUpgrades,
+    upgradeTargets,
     filamentId,
     toolheadRelPos,
     panelMeshN,
@@ -2346,6 +2355,7 @@ export default function App() {
           });
           if (ok) {
             setSkippedUpgrades([]);
+            setUpgradeTargets(createUpgradeTargets());
             setSavedDrawerOpen(false);
           } else {
             setSavedStatusErr(`Failed to parse or simulate YAML file "${file.name}".`);

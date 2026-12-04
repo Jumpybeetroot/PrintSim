@@ -119,7 +119,7 @@ export function formatAddedCost(before: number | null, after: number | null): st
   const cents = addedCostCents(before, after);
   if (cents === null) return "Unknown";
   if (cents === 0) return "$0";
-  const digits = Math.abs(cents) < 100 ? 2 : 0;
+  const digits = cents % 100 ? 2 : 0;
   return `${cents > 0 ? "+" : "−"}${formatUsd(Math.abs(cents) / 100, digits)}`;
 }
 

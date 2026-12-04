@@ -416,6 +416,7 @@ test("skipping an option or group advances suggestions and preserves the simulat
   const { spec, sim } = makeTridentFixture();
   const { remainingUpgradeProblems } = await vite.ssrLoadModule("/src/utils/skippedUpgrades.ts");
   const { UpgradePreferencesContext } = await vite.ssrLoadModule("/src/components/SkippedUpgrades.tsx");
+  const { createUpgradeTargets } = await vite.ssrLoadModule("/src/utils/upgradeTargets.ts");
   const { sanitizePersistedSettings } = await vite.ssrLoadModule("/src/utils/studioStorage.ts");
   const original = structuredClone(spec);
   const headline = (skipped) => guidedDiagnostics.buildGuidedGoalHeadline(sim, spec, null, "accel", null, skipped);
@@ -437,7 +438,7 @@ test("skipping an option or group advances suggestions and preserves the simulat
   assert.deepEqual(restored.skippedUpgrades, [option]);
   assert.deepEqual(sanitizePersistedSettings({ spec: savedSpec }).skippedUpgrades, []);
   const html = renderToStaticMarkup(createElement(UpgradePreferencesContext.Provider, {
-    value: { skipped: [option], setSkipped: () => {} },
+    value: { skipped: [option], setSkipped() {}, targets: createUpgradeTargets(), setTargets() {} },
   }, createElement(GuidedGoalHero, { sim, catalog: null, goal: "accel", onApplySpec: () => {} })));
   assert.ok(!html.includes(`value="${first.id}"`));
   assert.match(html, /Skipped suggestions \(1\)/);
@@ -643,7 +644,7 @@ test("Compare all shows each compatible hotend's flow, mount and cost against th
     view: createUpgradeListView(), onViewChange() {}, onClose() {}, onChoose() {}, onCompare() {}, onRetry() {},
   }));
   for (const text of [
-    "Revo Voron", "20.7 mm³/s", "24.5 mm³/s", "+3.8 mm³/s", "+$38", "No change", "Unknown",
+    "Revo Voron", "20.7 mm³/s", "24.5 mm³/s", "+3.8 mm³/s", "+$38", "No change", "Price unknown",
     "Use the StealthBurner Dragon printhead.", "3 of 5 checked", "Queued", "Calculating…", "Preview unavailable",
     "Only show improvements", "Original order", "Highest performance gain", "Lowest added cost",
     'aria-label="Review Dragon HF"', 'aria-label="Retry Chube Compact"',
@@ -727,6 +728,134 @@ test("Compare all preserves option and simulation order while sorting or filteri
   const unknownBaseline = { sim, bom: { total_cost_usd: null } };
   assert.deepEqual(visibleUpgradeOptions(rows, unknownBaseline, "flow", "cost", false), rows);
   assert.deepEqual(visibleUpgradeOptions(rows, unknownBaseline, "budget", "gain", true), []);
+});
+
+test("print dimensions set a flow target and report the modeled shortfall or headroom against it", async () => {
+  const { createUpgradeTargets, performanceTarget, targetMargin } = await vite.ssrLoadModule("/src/utils/upgradeTargets.ts");
+  const { sim } = makeTridentFixture();
+  const inputs = { ...createUpgradeTargets(), speed_mm_s: "300", layer_height_mm: "0.2", line_width_mm: "0.4" };
+  const target = performanceTarget(inputs, true);
+  assert.equal(target.goal, "flow");
+  assert.equal(target.value, 24);
+  assert.deepEqual(targetMargin(sim, target), { text: "3.3 mm³/s short", meets: false });
+  function margin(flow) {
+    return targetMargin({ ...sim, thermal: { ...sim.thermal, max_volumetric_flow_mm3_s: flow } }, target);
+  }
+  assert.deepEqual(margin(24.5), { text: "0.5 mm³/s headroom", meets: true });
+  assert.deepEqual(margin(24), { text: "Meets target exactly", meets: true });
+  assert.deepEqual(margin(23.99), { text: "<0.1 mm³/s short", meets: false });
+  assert.deepEqual(margin(undefined), { text: "Capacity unknown", meets: null });
+  for (const [key, value] of [["speed_mm_s", ""], ["line_width_mm", "0"], ["layer_height_mm", "-1"], ["speed_mm_s", "Infinity"]]) {
+    assert.equal(performanceTarget({ ...inputs, [key]: value }, true), null);
+  }
+});
+
+test("target preferences hydrate saved input and treat a zero spending limit as an active budget", async () => {
+  const { createUpgradeTargets, readUpgradeTargets, budgetLimitCents, performanceTarget } =
+    await vite.ssrLoadModule("/src/utils/upgradeTargets.ts");
+  const { sanitizePersistedSettings } = await vite.ssrLoadModule("/src/utils/studioStorage.ts");
+  const defaults = createUpgradeTargets();
+  assert.equal(performanceTarget(defaults, true), null);
+  assert.equal(performanceTarget(defaults, false), null);
+  assert.equal(budgetLimitCents(defaults), null);
+  for (const raw of [undefined, null, [], "old build"]) assert.deepEqual(readUpgradeTargets(raw), defaults);
+  const saved = { ...defaults, speed_mm_s: "300", line_width_mm: "0.45", acceleration_mm_s2: "9500", max_added_cost_usd: "50.01" };
+  assert.deepEqual(readUpgradeTargets(JSON.parse(JSON.stringify(saved))), saved);
+  assert.deepEqual(readUpgradeTargets({ ...saved, speed_mm_s: {}, unrelated: 1 }), { ...saved, speed_mm_s: defaults.speed_mm_s });
+  const { spec } = makeTridentFixture();
+  spec.toolhead.extruder = {};
+  assert.deepEqual(sanitizePersistedSettings({ spec, upgradeTargets: saved }).upgradeTargets, saved);
+  assert.deepEqual(sanitizePersistedSettings({ spec }).upgradeTargets, defaults);
+  assert.equal(budgetLimitCents(saved), 5001);
+  assert.equal(budgetLimitCents({ ...saved, max_added_cost_usd: "0" }), 0);
+  for (const value of ["", " ", "-1", "invalid", "Infinity"]) {
+    assert.equal(budgetLimitCents({ ...saved, max_added_cost_usd: value }), null);
+  }
+});
+
+test("the budget limits added cost by the cent and keeps unpriced, pending and failed rows accessible", async () => {
+  const { visibleUpgradeOptions, createUpgradeListView } = await vite.ssrLoadModule("/src/components/UpgradeOptionsDialog.tsx");
+  const { reviewableOptionIds } = await vite.ssrLoadModule("/src/components/ProblemUpgradeChooser.tsx");
+  const { sim } = makeTridentFixture();
+  const current = { sim, bom: { total_cost_usd: 972 } };
+  function ready(id, total) {
+    const next = structuredClone(sim);
+    next.thermal.max_volumetric_flow_mm3_s = 24.5;
+    return { id, status: "ready", result: { sim: next, bom: { total_cost_usd: total, known_subtotal_usd: 850 } } };
+  }
+  const rows = [
+    ready("exact", 1022), ready("over", 1022.01), ready("unpriced", null),
+    ready("free", 972), ready("saving", 960), { id: "queued", status: "queued" }, { id: "failed", status: "failed" },
+  ];
+  const view = createUpgradeListView();
+  const ids = (base, budget) => visibleUpgradeOptions(rows, base, "flow", "original", false, budget).map((row) => row.id);
+  assert.deepEqual(ids(current, 5000), ["exact", "unpriced", "free", "saving", "queued", "failed"]);
+  assert.deepEqual(reviewableOptionIds(rows, current, "flow", view, 5000), ["exact", "unpriced", "free", "saving"]);
+  assert.deepEqual(reviewableOptionIds(rows, current, "flow", { ...view, sort: "cost", improvementsOnly: true }, 0), ["saving", "free", "unpriced"]);
+  assert.deepEqual(ids({ ...current, bom: { total_cost_usd: null } }, 0), rows.map((row) => row.id));
+  assert.deepEqual(ids(current, null), rows.map((row) => row.id));
+});
+
+test("the hotend comparison and review carry the same target margins and budget", async () => {
+  const { createUpgradeTargets, performanceTarget, budgetLimitCents } = await vite.ssrLoadModule("/src/utils/upgradeTargets.ts");
+  const { UpgradeOptionsDialog, createUpgradeListView } = await vite.ssrLoadModule("/src/components/UpgradeOptionsDialog.tsx");
+  const { SingleUpgradePreview } = await vite.ssrLoadModule("/src/components/ProblemUpgradeChooser.tsx");
+  const { sim } = makeTridentFixture();
+  const current = { sim, bom: { total_cost_usd: 972 } };
+  const targets = { ...createUpgradeTargets(), speed_mm_s: "300", layer_height_mm: "0.2", line_width_mm: "0.4", max_added_cost_usd: "50" };
+  const target = performanceTarget(targets, true);
+  const budget = budgetLimitCents(targets);
+  const upgraded = structuredClone(sim);
+  upgraded.thermal.max_volumetric_flow_mm3_s = 24.5;
+  const dragon = { id: "dragon", label: "Dragon HF", status: "ready", result: { sim: upgraded, bom: { total_cost_usd: 1010 } } };
+  const rows = [dragon,
+    { ...dragon, id: "unpriced", label: "Unpriced hotend", result: { sim: upgraded, bom: { total_cost_usd: null } } },
+    { ...dragon, id: "over", label: "Over budget", result: { sim: upgraded, bom: { total_cost_usd: 1022.01 } } },
+    { id: "failed", label: "Retryable hotend", status: "failed" },
+  ];
+  const table = renderToStaticMarkup(createElement(UpgradeOptionsDialog, {
+    title: "Compare hotends", hotends: true, current, metricGoal: "flow", rows,
+    targets, onTargetsChange() {}, view: { ...createUpgradeListView(), comparedIds: ["dragon", "over"] },
+    onViewChange() {}, onClose() {}, onChoose() {}, onCompare() {}, onRetry() {},
+  }));
+  for (const text of ["Target and budget", "Print speed (mm/s)", "Layer height (mm)", "Line width (mm)", "Maximum added cost ($)",
+    "3.3 mm³/s short", "0.5 mm³/s headroom", "Price unknown", "+$38",
+    'aria-label="Review Dragon HF"', 'aria-label="Review Unpriced hotend"', 'aria-label="Retry Retryable hotend"']) {
+    assert.ok(table.includes(text), text);
+  }
+  assert.doesNotMatch(table, /aria-label="Review Over budget"/);
+  assert.match(table, /<button[^>]*disabled=""[^>]*>Compare selected \(1\/2\)<\/button>/);
+  const detail = (preview) => renderToStaticMarkup(createElement(SingleUpgradePreview, {
+    ...current, goal: "flow", target, maxAddedCostCents: budget, preview, failed: false,
+  }));
+  assert.match(detail(dragon.result), /3\.3 mm³\/s short.*0\.5 mm³\/s headroom.*\+\$38 build cost.*Within \$50 budget/s);
+  assert.match(detail(rows[1].result), /Price unknown/);
+  assert.match(detail(rows[2].result), /\$0\.01 over budget/);
+});
+
+test("gantry targets compare achievable acceleration while the pinned goal measures ringing", async () => {
+  const { createUpgradeTargets, performanceTarget, targetMargin } = await vite.ssrLoadModule("/src/utils/upgradeTargets.ts");
+  const { sim } = makeTridentFixture();
+  const targets = { ...createUpgradeTargets(), acceleration_mm_s2: "9000" };
+  const target = performanceTarget(targets, false);
+  assert.equal(target.goal, "accel");
+  assert.equal(target.value, 9000);
+  assert.deepEqual(targetMargin(sim, target), { text: "3,400 mm/s² short", meets: false });
+  const upgraded = structuredClone(sim);
+  upgraded.motion_limits.achievable_max_accel_mm_s2 = 9500;
+  assert.deepEqual(targetMargin(upgraded, target), { text: "500 mm/s² headroom", meets: true });
+  const fallback = { ...upgraded, motion_limits: undefined };
+  assert.equal(targetMargin(fallback, target).meets, false);
+  const current = { sim, bom: null };
+  const prediction = { sim: upgraded, bom: { total_cost_usd: 1039 } };
+  const pinned = renderToStaticMarkup(createElement(UpgradeComparison, {
+    current, goal: "quality", target, maxAddedCostCents: 10000, failed: false, onUnpin() {},
+    pinned: { label: "Monolith", result: prediction, onApply() {} },
+    selected: { label: "Other kit", result: current, onApply() {} },
+  }));
+  for (const text of ["Limiting resonance", "500 mm/s² headroom", "3,400 mm/s² short", "+$67", "Within $100 budget"]) {
+    assert.ok(pinned.includes(text), text);
+  }
 });
 
 test("goal changes use displayed precision and the direction of the selected metric", () => {

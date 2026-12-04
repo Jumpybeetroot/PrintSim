@@ -1,12 +1,18 @@
 import React, { createContext, useContext } from "react";
 import type { SkippedUpgrade } from "../utils/skippedUpgrades";
+import { createUpgradeTargets, type UpgradeTargetInputs } from "../utils/upgradeTargets";
 
 interface UpgradePreferences {
   skipped: SkippedUpgrade[];
   setSkipped: React.Dispatch<React.SetStateAction<SkippedUpgrade[]>>;
+  targets: UpgradeTargetInputs;
+  setTargets: React.Dispatch<React.SetStateAction<UpgradeTargetInputs>>;
 }
 
-export const UpgradePreferencesContext = createContext<UpgradePreferences>({ skipped: [], setSkipped: () => {} });
+export const UpgradePreferencesContext = createContext<UpgradePreferences>({
+  skipped: [], setSkipped: () => {},
+  targets: createUpgradeTargets(), setTargets: () => {},
+});
 export const useUpgradePreferences = () => useContext(UpgradePreferencesContext);
 
 export function SkippedUpgrades() {
