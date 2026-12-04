@@ -1795,3 +1795,498 @@ def analyze_kinematics(assembly: AssemblyModel) -> KinematicsReport:
         rail_friction_x_n=rail_fric_x_n,
         rail_friction_y_n=rail_fric_y_n,
     )
+
+
+@dataclass(frozen=True)
+class PathMotorMarginResult:
+    """Per-segment drive torque/force margin evaluated at actual speed, accel, and XY direction."""
+
+    available_torque_nm: float
+    required_torque_nm: float
+    torque_margin: float  # available / required (or available_force / required_force for linear motors)
+    peak_motor_rpm: float
+    limiting_motor: str  # "A", "B", "X", "Y", "tower_0".."tower_2", or "none"
+    safety_factor: float
+    step_skip: bool  # True when margin < 1.0 (required exceeds usable drive capacity at this speed/dir)
+    low_margin: bool  # True when margin < safety_factor
+    max_accel_at_speed_mm_s2: float  # Directional safe max accel at this exact speed & direction
+
+
+@dataclass(frozen=True)
+class PathDriveModel:
+    """Precomputed installed-drive parameters for fast path-aware per-segment margin checks (SI)."""
+
+    spec: PrinterSpec
+    architecture: str
+    drive_type: str
+    safety_factor: float
+    shaper_l1_factor: float
+    is_awd: bool
+    m_x_kg: float
+    m_y_kg: float
+    rail_fric_x_n: float
+    rail_fric_y_n: float
+    f_belt_drag_n: float
+    # CoreXY / Delta shared stepper & pulley
+    xy_stepper: StepperSpec
+    r_p_m: float
+    # Independent Cartesian (box_cartesian / cartesian_bedslinger) per-axis drive specs
+    x_is_linear: bool = False
+    y_is_linear: bool = False
+    x_stepper: StepperSpec | None = None
+    y_stepper: StepperSpec | None = None
+    r_px_m: float = 0.006366197723675814
+    r_py_m: float = 0.006366197723675814
+    x_motors: int = 1
+    y_motors: int = 1
+    x_loops: int = 1
+    y_loops: int = 1
+    x_drag_n: float = 0.0
+    y_drag_n: float = 0.0
+    # Delta specifics
+    delta_carriage_mass_kg: float = 0.0
+    delta_fric_per_carriage_n: float = 0.0
+    build_volume_m: tuple[float, float, float] = (0.3, 0.3, 0.3)
+
+    def evaluate_point(
+        self,
+        v_mm_s: float,
+        accel_mm_s2: float,
+        dir_xy: tuple[float, float],
+        pos_xy_mm: tuple[float, float] | None = None,
+    ) -> PathMotorMarginResult:
+        """Evaluate available vs required motor torque/force at one ``(v, a, dir_xy)`` operating point.
+
+        ``accel_mm_s2`` is signed along ``dir_xy`` (``+a`` during acceleration, ``0`` at cruise,
+        ``-a`` during deceleration). ``dir_xy`` is the XY projection ``(dx, dy)`` of the segment
+        unit direction vector.
+        """
+        dx, dy = float(dir_xy[0]), float(dir_xy[1])
+        if abs(dx) <= 1e-9 and abs(dy) <= 1e-9:
+            return PathMotorMarginResult(
+                available_torque_nm=0.0,
+                required_torque_nm=0.0,
+                torque_margin=math.inf,
+                peak_motor_rpm=0.0,
+                limiting_motor="none",
+                safety_factor=self.safety_factor,
+                step_skip=False,
+                low_margin=False,
+                max_accel_at_speed_mm_s2=math.inf,
+            )
+
+        v_m_s = max(float(v_mm_s), 0.0) * 1e-3
+        a_m_s2 = float(accel_mm_s2) * 1e-3
+        a_eff = a_m_s2 * self.shaper_l1_factor
+        sf = self.safety_factor
+
+        if self.architecture == "corexy":
+            k_loop = 2.0 if self.is_awd else 1.0
+            r_p = max(self.r_p_m, 1e-6)
+            j_rot = self.xy_stepper.rotor_inertia_kg_m2
+
+            s_a_dir = dx + dy
+            s_b_dir = dx - dy
+            v_a = v_m_s * s_a_dir
+            v_b = v_m_s * s_b_dir
+            rpm_a = abs(v_a) * 60.0 / (2.0 * math.pi * r_p)
+            rpm_b = abs(v_b) * 60.0 / (2.0 * math.pi * r_p)
+
+            t_avail_a = stepper_available_torque_nm(self.xy_stepper, rpm_a, drive_type=self.drive_type)
+            t_avail_b = stepper_available_torque_nm(self.xy_stepper, rpm_b, drive_type=self.drive_type)
+
+            sx = 1.0 if dx > 1e-9 else (-1.0 if dx < -1e-9 else 0.0)
+            sy = 1.0 if dy > 1e-9 else (-1.0 if dy < -1e-9 else 0.0)
+            sa = 1.0 if s_a_dir > 1e-9 else (-1.0 if s_a_dir < -1e-9 else 0.0)
+            sb = 1.0 if s_b_dir > 1e-9 else (-1.0 if s_b_dir < -1e-9 else 0.0)
+
+            fx = self.m_x_kg * (a_eff * dx) + sx * self.rail_fric_x_n
+            fy = self.m_y_kg * (a_eff * dy) + sy * self.rail_fric_y_n
+            fa = 0.5 * (fx + fy) + 0.5 * sa * self.f_belt_drag_n
+            fb = 0.5 * (fx - fy) + 0.5 * sb * self.f_belt_drag_n
+
+            t_req_a = abs((fa / k_loop) * r_p + j_rot * (a_eff * s_a_dir / r_p))
+            t_req_b = abs((fb / k_loop) * r_p + j_rot * (a_eff * s_b_dir / r_p))
+
+            margin_a = t_avail_a / t_req_a if t_req_a > 1e-12 else math.inf
+            margin_b = t_avail_b / t_req_b if t_req_b > 1e-12 else math.inf
+
+            # Directional safe max accel at this exact speed (positive accel direction)
+            c_a = (0.5 * (self.m_x_kg * dx + self.m_y_kg * dy) / k_loop) * r_p + j_rot * (s_a_dir / r_p)
+            c_b = (0.5 * (self.m_x_kg * dx - self.m_y_kg * dy) / k_loop) * r_p + j_rot * (s_b_dir / r_p)
+            tf_a = (
+                (0.5 * (sx * self.rail_fric_x_n + sy * self.rail_fric_y_n) + 0.5 * sa * self.f_belt_drag_n)
+                / k_loop
+            ) * r_p
+            tf_b = (
+                (0.5 * (sx * self.rail_fric_x_n - sy * self.rail_fric_y_n) + 0.5 * sb * self.f_belt_drag_n)
+                / k_loop
+            ) * r_p
+            a_max_a = (
+                max((t_avail_a / sf) - abs(tf_a), 0.0) / abs(c_a)
+                if abs(c_a) > 1e-12
+                else (0.0 if abs(tf_a) > t_avail_a / sf else math.inf)
+            )
+            a_max_b = (
+                max((t_avail_b / sf) - abs(tf_b), 0.0) / abs(c_b)
+                if abs(c_b) > 1e-12
+                else (0.0 if abs(tf_b) > t_avail_b / sf else math.inf)
+            )
+            a_max_mm_s2 = (min(a_max_a, a_max_b) / self.shaper_l1_factor) * 1000.0
+
+            if margin_a <= margin_b:
+                t_avail, t_req, margin, rpm_lim, lim_name = t_avail_a, t_req_a, margin_a, rpm_a, "A"
+            else:
+                t_avail, t_req, margin, rpm_lim, lim_name = t_avail_b, t_req_b, margin_b, rpm_b, "B"
+
+            return PathMotorMarginResult(
+                available_torque_nm=t_avail,
+                required_torque_nm=t_req,
+                torque_margin=margin,
+                peak_motor_rpm=max(rpm_a, rpm_b),
+                limiting_motor=lim_name,
+                safety_factor=sf,
+                step_skip=margin < 1.0,
+                low_margin=margin < sf,
+                max_accel_at_speed_mm_s2=a_max_mm_s2,
+            )
+
+        if self.architecture in ("box_cartesian", "cartesian_bedslinger"):
+            candidates: list[tuple[float, float, float, float, str, float]] = []
+            max_rpm = 0.0
+            for axis, d_comp, mass, rail_f, is_lin, stepper, r_p, motors, loops, drag_n in (
+                (
+                    "X",
+                    dx,
+                    self.m_x_kg,
+                    self.rail_fric_x_n,
+                    self.x_is_linear,
+                    self.x_stepper,
+                    self.r_px_m,
+                    self.x_motors,
+                    self.x_loops,
+                    self.x_drag_n,
+                ),
+                (
+                    "Y",
+                    dy,
+                    self.m_y_kg,
+                    self.rail_fric_y_n,
+                    self.y_is_linear,
+                    self.y_stepper,
+                    self.r_py_m,
+                    self.y_motors,
+                    self.y_loops,
+                    self.y_drag_n,
+                ),
+            ):
+                if abs(d_comp) <= 1e-9:
+                    continue
+                s_c = 1.0 if d_comp > 0.0 else -1.0
+                v_ax = abs(v_m_s * d_comp)
+                a_ax_eff = a_eff * d_comp
+                if is_lin:
+                    mover = self.spec.gantry.linear_motor
+                    f_req = abs(mass * a_ax_eff + s_c * rail_f) / max(loops, 1)
+                    if v_ax * 1000.0 > mover.max_velocity_mm_s + 1e-6:
+                        f_avail = 0.0
+                    elif abs(a_m_s2) <= 1e-9:
+                        f_avail = min(mover.continuous_force_n, mover.peak_force_n)
+                    else:
+                        f_avail = mover.peak_force_n
+                    margin_ax = f_avail / f_req if f_req > 1e-12 else math.inf
+                    a_max_ax = (
+                        max((loops * mover.peak_force_n / 1.15) - rail_f, 0.0)
+                        / max(mass * abs(d_comp), 1e-12)
+                        if v_ax * 1000.0 <= mover.max_velocity_mm_s + 1e-6
+                        else 0.0
+                    )
+                    candidates.append(
+                        (
+                            margin_ax,
+                            0.0,
+                            0.0,
+                            0.0,
+                            axis,
+                            (a_max_ax / self.shaper_l1_factor) * 1000.0,
+                        )
+                    )
+                else:
+                    assert stepper is not None
+                    r_p_use = max(r_p, 1e-6)
+                    rpm_ax = v_ax * 60.0 / (2.0 * math.pi * r_p_use)
+                    max_rpm = max(max_rpm, rpm_ax)
+                    t_avail_ax = stepper_available_torque_nm(stepper, rpm_ax, drive_type=self.drive_type)
+                    m_eff_ax = mass + motors * stepper.rotor_inertia_kg_m2 / (r_p_use**2)
+                    t_req_ax = abs(m_eff_ax * a_ax_eff + s_c * drag_n) * r_p_use / max(motors, 1)
+                    margin_ax = t_avail_ax / t_req_ax if t_req_ax > 1e-12 else math.inf
+                    a_max_ax = (
+                        max(motors * (t_avail_ax / sf) / r_p_use - drag_n, 0.0)
+                        / max(m_eff_ax * abs(d_comp), 1e-12)
+                    )
+                    candidates.append(
+                        (
+                            margin_ax,
+                            t_avail_ax,
+                            t_req_ax,
+                            rpm_ax,
+                            axis,
+                            (a_max_ax / self.shaper_l1_factor) * 1000.0,
+                        )
+                    )
+
+            worst = min(candidates, key=lambda c: c[0])
+            margin_w, t_avail_w, t_req_w, _rpm_w, lim_w, _a_w = worst
+            a_max_all = min(c[5] for c in candidates)
+            return PathMotorMarginResult(
+                available_torque_nm=t_avail_w,
+                required_torque_nm=t_req_w,
+                torque_margin=margin_w,
+                peak_motor_rpm=max_rpm,
+                limiting_motor=lim_w,
+                safety_factor=sf,
+                step_skip=margin_w < 1.0,
+                low_margin=margin_w < sf,
+                max_accel_at_speed_mm_s2=a_max_all,
+            )
+
+        # Delta architecture: exact position- & direction-dependent Jacobian dynamics
+        bx_m, by_m, _ = self.build_volume_m
+        if pos_xy_mm is not None:
+            cx_m = float(pos_xy_mm[0]) * 1e-3 - 0.5 * bx_m
+            cy_m = float(pos_xy_mm[1]) * 1e-3 - 0.5 * by_m
+            r_bed_m = 0.5 * min(bx_m, by_m)
+            rho = math.hypot(cx_m, cy_m)
+            if rho > r_bed_m and rho > 1e-9:
+                scale = r_bed_m / rho
+                cx_m *= scale
+                cy_m *= scale
+        else:
+            cx_m, cy_m = 0.0, 0.0
+
+        j_mat = _delta_jacobian(self.spec, cx_m, cy_m)
+        jt_inv = np.linalg.inv(j_mat.T)
+        u_vec = np.array([dx, dy, 0.0], dtype=float)
+        g_vec = np.array([0.0, 0.0, 9.80665], dtype=float)
+        j_u = j_mat @ u_vec
+        r_p = max(self.r_p_m, 1e-6)
+        j_rot = self.xy_stepper.rotor_inertia_kg_m2
+
+        f_g = jt_inv @ (self.m_x_kg * g_vec) + self.delta_carriage_mass_kg * 9.80665
+        s_belt = jt_inv @ (self.m_x_kg * u_vec) + self.delta_carriage_mass_kg * j_u
+        s_tau = r_p * s_belt + (j_rot / r_p) * j_u
+        tau_g = r_p * f_g
+        tau_fric = r_p * self.delta_fric_per_carriage_n
+
+        worst_margin = math.inf
+        worst_avail = 0.0
+        worst_req = 0.0
+        worst_tower = "tower_0"
+        max_rpm = 0.0
+        a_max_min = math.inf
+        for k in range(3):
+            rpm_k = abs(v_m_s * float(j_u[k])) * 60.0 / (2.0 * math.pi * r_p)
+            max_rpm = max(max_rpm, rpm_k)
+            t_avail_k = stepper_available_torque_nm(self.xy_stepper, rpm_k, drive_type=self.drive_type)
+            t_req_k = abs(float(tau_g[k]) + a_eff * float(s_tau[k])) + tau_fric
+            margin_k = t_avail_k / t_req_k if t_req_k > 1e-12 else math.inf
+            if margin_k < worst_margin:
+                worst_margin = margin_k
+                worst_avail = t_avail_k
+                worst_req = t_req_k
+                worst_tower = f"tower_{k}"
+            budget_k = t_avail_k / sf - tau_fric
+            slope_k = float(s_tau[k])
+            base_k = float(tau_g[k])
+            if budget_k <= abs(base_k):
+                a_k = 0.0
+            elif abs(slope_k) > 1e-12:
+                a_k = (budget_k - base_k) / slope_k if slope_k > 0.0 else (-budget_k - base_k) / slope_k
+                a_k = max(0.0, a_k)
+            else:
+                a_k = math.inf
+            a_max_min = min(a_max_min, a_k)
+
+        return PathMotorMarginResult(
+            available_torque_nm=worst_avail,
+            required_torque_nm=worst_req,
+            torque_margin=worst_margin,
+            peak_motor_rpm=max_rpm,
+            limiting_motor=worst_tower,
+            safety_factor=sf,
+            step_skip=worst_margin < 1.0,
+            low_margin=worst_margin < sf,
+            max_accel_at_speed_mm_s2=(a_max_min / self.shaper_l1_factor) * 1000.0,
+        )
+
+    def _ramp_skip_distance_mm(
+        self,
+        v_lo_mm_s: float,
+        v_hi_mm_s: float,
+        accel_signed_mm_s2: float,
+        d_ramp_mm: float,
+        dir_xy: tuple[float, float],
+        pos_xy_mm: tuple[float, float] | None,
+    ) -> float:
+        """Exact distance along a ramp ``[v_lo, v_hi]`` where ``torque_margin < 1.0``."""
+        if d_ramp_mm <= 1e-9 or abs(accel_signed_mm_s2) <= 1e-9:
+            return 0.0
+        lo_res = self.evaluate_point(v_lo_mm_s, accel_signed_mm_s2, dir_xy, pos_xy_mm)
+        if lo_res.step_skip:
+            return d_ramp_mm
+        lo, hi = v_lo_mm_s, v_hi_mm_s
+        for _ in range(16):
+            mid = 0.5 * (lo + hi)
+            if self.evaluate_point(mid, accel_signed_mm_s2, dir_xy, pos_xy_mm).step_skip:
+                hi = mid
+            else:
+                lo = mid
+        v_skip = 0.5 * (lo + hi)
+        return min(
+            d_ramp_mm,
+            max(0.0, (v_hi_mm_s * v_hi_mm_s - v_skip * v_skip) / (2.0 * abs(accel_signed_mm_s2))),
+        )
+
+    def evaluate_segment_profile(
+        self,
+        v_entry_mm_s: float,
+        v_peak_mm_s: float,
+        v_exit_mm_s: float,
+        accel_mm_s2: float,
+        dir_xy: tuple[float, float],
+        t_acc_s: float,
+        t_flat_s: float,
+        t_dec_s: float,
+        d_acc_mm: float,
+        d_flat_mm: float,
+        d_dec_mm: float,
+        pos_xy_mm: tuple[float, float] | None = None,
+    ) -> tuple[PathMotorMarginResult, float]:
+        """Evaluate worst motor margin and exact skipping distance across a trapezoidal segment."""
+        results: list[PathMotorMarginResult] = []
+        skip_len = 0.0
+
+        if t_acc_s > 1e-12:
+            res_acc = self.evaluate_point(v_peak_mm_s, +accel_mm_s2, dir_xy, pos_xy_mm)
+            results.append(res_acc)
+            if res_acc.step_skip:
+                skip_len += self._ramp_skip_distance_mm(
+                    v_entry_mm_s, v_peak_mm_s, +accel_mm_s2, d_acc_mm, dir_xy, pos_xy_mm
+                )
+        if t_flat_s > 1e-12:
+            res_flat = self.evaluate_point(v_peak_mm_s, 0.0, dir_xy, pos_xy_mm)
+            results.append(res_flat)
+            if res_flat.step_skip:
+                skip_len += d_flat_mm
+        if t_dec_s > 1e-12:
+            res_dec = self.evaluate_point(v_peak_mm_s, -accel_mm_s2, dir_xy, pos_xy_mm)
+            results.append(res_dec)
+            if res_dec.step_skip:
+                skip_len += self._ramp_skip_distance_mm(
+                    v_exit_mm_s, v_peak_mm_s, -accel_mm_s2, d_dec_mm, dir_xy, pos_xy_mm
+                )
+
+        if not results:
+            res = self.evaluate_point(v_peak_mm_s, +accel_mm_s2, dir_xy, pos_xy_mm)
+            return res, (d_acc_mm + d_flat_mm + d_dec_mm if res.step_skip else 0.0)
+
+        worst = min(results, key=lambda r: r.torque_margin)
+        return worst, skip_len
+
+
+def build_path_drive_model(assembly: AssemblyModel) -> PathDriveModel:
+    """Build a reusable ``PathDriveModel`` matching ``analyze_kinematics`` drive physics."""
+    from printsim.fea.components import operating_belt
+    from printsim.fea.klipper_shaper import INVERSE_MODEL_L1_ACCEL_FACTOR
+    from printsim.fea.modal_damping import axis_guideway_friction_n
+
+    spec = assembly.spec
+    kin = spec.kinematics
+    gantry = spec.gantry
+    drive_type = kin.drive_type
+    sf = 1.15 if drive_type == "foc_servo" else (1.20 if drive_type == "closed_loop_stepper" else 1.35)
+    shaper_l1 = INVERSE_MODEL_L1_ACCEL_FACTOR.get(kin.input_shaper.strip().upper(), 1.0)
+    is_awd = spec.architecture in ("corexy", "box_cartesian") and gantry.drive_mode == "awd"
+    belt = operating_belt(spec)
+    f_fric_base = 3.6 if is_awd else 2.5
+    f_belt_drag = 0.60 * f_fric_base * max(float(belt.rolling_drag_mult), 0.5)
+    rail_fric_x_n = float(axis_guideway_friction_n(assembly, "X")[0])
+    rail_fric_y_n = float(axis_guideway_friction_n(assembly, "Y")[0])
+    m_x = max(float(assembly.x_moving_mass_kg), 1e-9)
+    m_y = max(float(assembly.y_moving_mass_kg), 1e-9)
+    bx, by, bz = [v * 1e-3 for v in kin.build_volume_mm]
+
+    if spec.architecture in ("box_cartesian", "cartesian_bedslinger"):
+        box = spec.architecture == "box_cartesian"
+        awd_bc = box and gantry.drive_mode == "awd"
+        x_is_lin = gantry.x_drive_kind == "linear_motor"
+        y_is_lin = gantry.y_drive_kind == "linear_motor"
+        belt_x = operating_belt(spec, axis="X")
+        belt_y = operating_belt(spec, axis="Y")
+        x_loops = 1
+        y_loops = 2 if box else 1
+        x_motors = x_loops * (2 if awd_bc else 1)
+        y_motors = y_loops * (2 if awd_bc else 1)
+        x_drag = rail_fric_x_n + (
+            0.0
+            if x_is_lin
+            else 0.60
+            * (3.6 if awd_bc else 2.5)
+            * max(float(belt_x.rolling_drag_mult), 0.5)
+            * (0.65 if box else 1.0)
+        )
+        y_drag = rail_fric_y_n + (
+            0.0
+            if y_is_lin
+            else 0.60
+            * (3.6 if awd_bc else 2.5)
+            * max(float(belt_y.rolling_drag_mult), 0.5)
+            * (1.15 if box else 1.4)
+        )
+        return PathDriveModel(
+            spec=spec,
+            architecture=spec.architecture,
+            drive_type=drive_type,
+            safety_factor=sf,
+            shaper_l1_factor=shaper_l1,
+            is_awd=awd_bc,
+            m_x_kg=m_x,
+            m_y_kg=m_y,
+            rail_fric_x_n=rail_fric_x_n,
+            rail_fric_y_n=rail_fric_y_n,
+            f_belt_drag_n=f_belt_drag,
+            xy_stepper=kin.xy_stepper,
+            r_p_m=belt.pitch_radius_m,
+            x_is_linear=x_is_lin,
+            y_is_linear=y_is_lin,
+            x_stepper=kin.effective_x_stepper,
+            y_stepper=kin.effective_y_stepper,
+            r_px_m=belt_x.pitch_radius_m,
+            r_py_m=belt_y.pitch_radius_m,
+            x_motors=x_motors,
+            y_motors=y_motors,
+            x_loops=x_loops,
+            y_loops=y_loops,
+            x_drag_n=x_drag,
+            y_drag_n=y_drag,
+            build_volume_m=(bx, by, bz),
+        )
+
+    return PathDriveModel(
+        spec=spec,
+        architecture=spec.architecture,
+        drive_type=drive_type,
+        safety_factor=sf,
+        shaper_l1_factor=shaper_l1,
+        is_awd=is_awd,
+        m_x_kg=m_x,
+        m_y_kg=m_y,
+        rail_fric_x_n=rail_fric_x_n,
+        rail_fric_y_n=rail_fric_y_n,
+        f_belt_drag_n=f_belt_drag,
+        xy_stepper=kin.xy_stepper,
+        r_p_m=belt.pitch_radius_m,
+        delta_carriage_mass_kg=(gantry.carriage_mass_g / 3.0) * 1e-3,
+        delta_fric_per_carriage_n=(f_belt_drag + rail_fric_x_n) / 3.0,
+        build_volume_m=(bx, by, bz),
+    )

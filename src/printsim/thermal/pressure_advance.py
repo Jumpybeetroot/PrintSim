@@ -782,6 +782,551 @@ def simulate_extrusion_transient(
     )
 
 
+def _outflow_and_slope_from_table(
+    compression_m: float,
+    compliance_m_per_n: float,
+    speed_table_m_s: np.ndarray,
+    force_table_n: np.ndarray,
+    slopes_n_s_per_m: np.ndarray,
+) -> tuple[float, float]:
+    """Invert the monotonic push-force table at stored compression ``compression_m``."""
+    if compression_m <= 0.0:
+        return 0.0, float(slopes_n_s_per_m[0])
+    f_n = compression_m / compliance_m_per_n
+    if f_n >= float(force_table_n[-1]):
+        last_slope = float(slopes_n_s_per_m[-1])
+        return float(speed_table_m_s[-1]) + (f_n - float(force_table_n[-1])) / last_slope, last_slope
+    idx = int(np.searchsorted(force_table_n, f_n, side="right")) - 1
+    idx = min(max(idx, 0), slopes_n_s_per_m.size - 1)
+    slope = float(slopes_n_s_per_m[idx])
+    return float(speed_table_m_s[idx]) + (f_n - float(force_table_n[idx])) / slope, slope
+
+
+@dataclass(frozen=True)
+class ExtrusionPressureModel:
+    """Reusable compliance + nozzle force-speed table for toolpath pressure tracking (SI)."""
+
+    filament_id: str
+    filament_area_m2: float
+    compliance_m_per_n: float
+    speed_table_m_s: np.ndarray
+    force_table_n: np.ndarray
+    force_slopes_n_s_per_m: np.ndarray
+    reference_flow_m3_s: float
+    recommended_pressure_advance_s: float
+    tangent_pressure_advance_s: float
+    bowden_slack_m: float
+
+    def outflow_and_slope(self, compression_m: float) -> tuple[float, float]:
+        """Return ``(outflow_speed_m_s, local_dF_dv)`` at stored compression ``compression_m``."""
+        return _outflow_and_slope_from_table(
+            compression_m,
+            self.compliance_m_per_n,
+            self.speed_table_m_s,
+            self.force_table_n,
+            self.force_slopes_n_s_per_m,
+        )
+
+    def pressure_pa(self, compression_m: float) -> float:
+        """Nozzle melt pressure (Pa) corresponding to stored filament compression."""
+        if compression_m <= 0.0:
+            return 0.0
+        return compression_m / max(self.compliance_m_per_n * self.filament_area_m2, 1e-30)
+
+
+def build_extrusion_pressure_model(
+    spec: PrinterSpec,
+    thermal: "HotendThermalReport",
+    filament_id: str | None = None,
+    reference_flow_mm3_s: float | None = None,
+    bowden_bend_angle_deg: float = 180.0,
+    bowden_friction_mu: float | None = None,
+) -> ExtrusionPressureModel | None:
+    """Build a reusable transient pressure-advance model from ``spec`` and a solved ``thermal`` report."""
+    if not thermal.target_temp_reachable or thermal.max_volumetric_flow_mm3_s <= 0.0:
+        return None
+    fil_id = (filament_id or thermal.filament_id or "pla").lower()
+    fil = get_filament(fil_id)
+    t_target = float(thermal.target_temp_c)
+    resolved_nozzle_type = (thermal.nozzle_type or "standard").lower()
+    if resolved_nozzle_type not in ("standard", "cht"):
+        resolved_nozzle_type = "standard"
+
+    ext = spec.toolhead.extruder
+    a_fil_m2 = math.pi * (0.5 * ext.filament_diameter_mm * 1e-3) ** 2
+    q_max_m3_s = float(thermal.max_volumetric_flow_mm3_s) * 1e-9
+    v_tab, f_tab = build_push_force_table(spec, fil, t_target, resolved_nozzle_type, q_max_m3_s)
+    slopes = np.diff(f_tab) / np.maximum(np.diff(v_tab), 1e-18)
+
+    q_ref_mm3 = (
+        reference_flow_mm3_s
+        if reference_flow_mm3_s is not None
+        else min(DEFAULT_REFERENCE_FLOW_MM3_S, 0.9 * q_max_m3_s * 1e9)
+    )
+    q_ref_m3_s = min(max(q_ref_mm3, 1e-3) * 1e-9, q_max_m3_s)
+    v_ref = q_ref_m3_s / a_fil_m2
+    f_ref = float(np.interp(v_ref, v_tab, f_tab))
+
+    comp = compute_filament_path_compliance(
+        spec,
+        fil,
+        target_temp_c=t_target,
+        cold_side_temp_c=float(thermal.cold_side_temp_c),
+        mean_pressure_pa=0.5 * f_ref / a_fil_m2,
+        bowden_bend_angle_deg=bowden_bend_angle_deg,
+        bowden_friction_mu=bowden_friction_mu,
+    )
+    c_total = max(comp.total_m_per_n, 1e-15)
+    k_secant = (c_total * f_ref) / max(v_ref, 1e-12)
+    dv = 0.01 * v_ref
+    k_tangent = c_total * float(
+        (np.interp(v_ref + dv, v_tab, f_tab) - np.interp(v_ref - dv, v_tab, f_tab)) / max(2.0 * dv, 1e-15)
+    )
+
+    return ExtrusionPressureModel(
+        filament_id=fil.id,
+        filament_area_m2=a_fil_m2,
+        compliance_m_per_n=c_total,
+        speed_table_m_s=v_tab,
+        force_table_n=f_tab,
+        force_slopes_n_s_per_m=slopes,
+        reference_flow_m3_s=q_ref_m3_s,
+        recommended_pressure_advance_s=k_secant,
+        tangent_pressure_advance_s=k_tangent,
+        bowden_slack_m=comp.bowden_slack_m,
+    )
+
+
+@dataclass(frozen=True)
+class ExtrusionSegmentTransient:
+    """Integrated extrusion transient quantities for a single G-code segment (SI)."""
+
+    commanded_m: float
+    nominal_m: float
+    outflow_m: float
+    missing_m: float
+    excess_m: float
+    max_lag_error_m_s: float
+    end_compression_m: float
+    max_compression_m: float
+
+
+class ToolpathPressureTracker:
+    """Stateful volume-conserving transient extrusion tracker across consecutive G-code moves.
+
+    Integrates ``du/dt = v_in(t) - v_out(max(u, 0) / C)`` continuously across trapezoidal
+    extrusion segments, speed transitions, corners, retractions, primes, travels, and dwells.
+
+    Positive ``u`` is elastic + melt filament compression driving pressurized nozzle outflow;
+    negative ``u`` is unpressurized retracted filament pullback (zero outflow until re-primed
+    back to ``u = 0``). Exact volume conservation ``outflow + (u_end - u_start) == commanded``
+    holds on every substep.
+    """
+
+    def __init__(self, model: ExtrusionPressureModel, initial_compression_m: float = 0.0) -> None:
+        self.model = model
+        self.compression_m: float = float(initial_compression_m)
+        self.last_nominal_speed_m_s: float = 0.0
+        self.total_commanded_m: float = 0.0
+        self.total_nominal_m: float = 0.0
+        self.total_outflow_m: float = 0.0
+        self.total_extrusion_outflow_m: float = 0.0
+        self.total_ooze_outflow_m: float = 0.0
+        self.total_missing_m: float = 0.0
+        self.total_excess_m: float = 0.0
+        self.max_lag_error_m_s: float = 0.0
+        self.max_compression_m: float = max(float(initial_compression_m), 0.0)
+        self._tau_ref_s: float = max(
+            model.tangent_pressure_advance_s,
+            0.5 * model.recommended_pressure_advance_s,
+            0.005,
+        )
+
+    @staticmethod
+    def _accumulate_lag_error(
+        dl_err: float,
+        err_0: float,
+        err_1: float,
+        h: float,
+    ) -> tuple[float, float]:
+        """Decompose exact substep error ``dl_err = dl_out - dl_nom`` into ``(missing, excess)``."""
+        if err_0 >= 0.0 and err_1 >= 0.0:
+            return (0.0, dl_err) if dl_err >= 0.0 else (-dl_err, 0.0)
+        if err_0 <= 0.0 and err_1 <= 0.0:
+            return (-dl_err, 0.0) if dl_err <= 0.0 else (0.0, dl_err)
+        denom = abs(err_0) + abs(err_1)
+        if denom <= 1e-18:
+            return (0.0, max(dl_err, 0.0)) if dl_err >= 0.0 else (-dl_err, 0.0)
+        f0 = abs(err_0) / denom
+        f1 = 1.0 - f0
+        a0 = 0.5 * err_0 * f0 * h
+        a1 = 0.5 * err_1 * f1 * h
+        # Match exact integral dl_err while preserving both positive and negative lobes
+        pos = max(a0, 0.0) + max(a1, 0.0)
+        neg = max(-a0, 0.0) + max(-a1, 0.0)
+        residual = dl_err - (pos - neg)
+        if residual >= 0.0:
+            pos += residual
+        else:
+            neg -= residual
+        return neg, pos
+
+    def _exp_step_delta(
+        self,
+        u0: float,
+        v_in_0: float,
+        slope_in: float,
+        h: float,
+    ) -> tuple[float, float]:
+        """Return ``(u1_pred, v_out_0)`` for a pressurized exponential step from ``u0 >= 0``."""
+        v_out_0, df_dv = self.model.outflow_and_slope(u0)
+        tau = max(self.model.compliance_m_per_n * df_dv, 1e-12)
+        x = h / tau
+        e_fac = -math.expm1(-x)
+        if x < 1e-3:
+            ramp_fac = tau * (0.5 * x * x - (x**3) / 6.0 + (x**4) / 24.0)
+        else:
+            ramp_fac = tau * (h - tau * e_fac)
+        du = (v_in_0 - v_out_0) * tau * e_fac + slope_in * ramp_fac
+        return u0 + du, v_out_0
+
+    def _integrate_substep(
+        self,
+        h: float,
+        v_in_0: float,
+        slope_in: float,
+        v_nom_0: float,
+        slope_nom: float,
+        track_error: bool,
+    ) -> tuple[float, float, float, float, float, float]:
+        """Advance one substep of duration ``h`` (s); returns ``(cmd, nom, out, miss, exc, max_lag)``."""
+        if h <= 0.0:
+            return 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+
+        u0 = self.compression_m
+        dl_cmd = v_in_0 * h + 0.5 * slope_in * h * h
+        dl_nom = v_nom_0 * h + 0.5 * slope_nom * h * h
+        v_nom_1 = v_nom_0 + slope_nom * h
+
+        if u0 < 0.0:
+            # Unpressurized pullback region: check if filament reaches melt contact (u == 0) in (0, h]
+            v_in_end = v_in_0 + slope_in * h
+            u_unpress_end = u0 + dl_cmd
+            t_hit: float | None = None
+            if abs(slope_in) <= 1e-15:
+                if v_in_0 > 0.0 and u_unpress_end > 0.0:
+                    t_hit = -u0 / v_in_0
+            else:
+                # Solve 0.5*a*t^2 + b*t + c = 0 for smallest positive root in (0, h]
+                a = 0.5 * slope_in
+                b = v_in_0
+                c = u0
+                disc = b * b - 4.0 * a * c
+                if disc >= 0.0:
+                    sq = math.sqrt(disc)
+                    roots = [(-b - sq) / (2.0 * a), (-b + sq) / (2.0 * a)]
+                    valid = [r for r in roots if 0.0 < r < h]
+                    if valid:
+                        t_hit = min(valid)
+            if t_hit is None:
+                # Remains unpressurized over the entire substep: zero outflow
+                self.compression_m = u_unpress_end
+                if not track_error:
+                    return dl_cmd, dl_nom, 0.0, 0.0, 0.0, 0.0
+                miss, exc = self._accumulate_lag_error(-dl_nom, -v_nom_0, -v_nom_1, h)
+                return dl_cmd, dl_nom, 0.0, miss, exc, max(abs(v_nom_0), abs(v_nom_1))
+
+            # Split at t_hit: [0, t_hit] unpressurized to u=0, then [t_hit, h] pressurized
+            dl_cmd_1 = v_in_0 * t_hit + 0.5 * slope_in * t_hit * t_hit
+            dl_nom_1 = v_nom_0 * t_hit + 0.5 * slope_nom * t_hit * t_hit
+            v_nom_hit = v_nom_0 + slope_nom * t_hit
+            v_in_hit = v_in_0 + slope_in * t_hit
+            self.compression_m = 0.0
+            miss1 = exc1 = lag1 = 0.0
+            if track_error:
+                miss1, exc1 = self._accumulate_lag_error(-dl_nom_1, -v_nom_0, -v_nom_hit, t_hit)
+                lag1 = max(abs(v_nom_0), abs(v_nom_hit))
+            c2, n2, o2, m2, e2, l2 = self._integrate_substep(
+                h - t_hit, v_in_hit, slope_in, v_nom_hit, slope_nom, track_error
+            )
+            return dl_cmd_1 + c2, dl_nom_1 + n2, o2, miss1 + m2, exc1 + e2, max(lag1, l2)
+
+        # Pressurized region (u0 >= 0)
+        u1_pred, v_out_0 = self._exp_step_delta(u0, v_in_0, slope_in, h)
+
+        if u1_pred < 0.0:
+            if u0 <= 1e-15:
+                # Immediately enters unpressurized pullback from u0 == 0
+                self.compression_m = u0 + dl_cmd
+                if not track_error:
+                    return dl_cmd, dl_nom, 0.0, 0.0, 0.0, 0.0
+                miss, exc = self._accumulate_lag_error(-dl_nom, -v_nom_0, -v_nom_1, h)
+                return dl_cmd, dl_nom, 0.0, miss, exc, max(abs(v_nom_0), abs(v_nom_1))
+
+            # Locate zero-crossing t* in (0, h) via short bisection on u_pred(t) == 0
+            lo, hi = 0.0, h
+            for _ in range(10):
+                mid = 0.5 * (lo + hi)
+                u_mid, _ = self._exp_step_delta(u0, v_in_0, slope_in, mid)
+                if u_mid > 0.0:
+                    lo = mid
+                else:
+                    hi = mid
+            t_zero = 0.5 * (lo + hi)
+            dl_cmd_1 = v_in_0 * t_zero + 0.5 * slope_in * t_zero * t_zero
+            dl_cmd_2 = dl_cmd - dl_cmd_1
+            # On [0, t_zero], u drops from u0 to 0; outflow is exact conservation residual
+            dl_out_1 = dl_cmd_1 + u0
+            if dl_out_1 < 0.0:
+                # Numerical clamp if retraction exceeded u0 even before t_zero
+                self.compression_m = u0 + dl_cmd
+                dl_out_1 = 0.0
+            else:
+                self.compression_m = dl_cmd_2
+            if not track_error:
+                return dl_cmd, dl_nom, dl_out_1, 0.0, 0.0, 0.0
+            v_nom_z = v_nom_0 + slope_nom * t_zero
+            dl_nom_1 = v_nom_0 * t_zero + 0.5 * slope_nom * t_zero * t_zero
+            dl_nom_2 = dl_nom - dl_nom_1
+            miss1, exc1 = self._accumulate_lag_error(
+                dl_out_1 - dl_nom_1, v_out_0 - v_nom_0, -v_nom_z, t_zero
+            )
+            miss2, exc2 = self._accumulate_lag_error(-dl_nom_2, -v_nom_z, -v_nom_1, h - t_zero)
+            lag = max(abs(v_out_0 - v_nom_0), abs(v_nom_z), abs(v_nom_1))
+            return dl_cmd, dl_nom, dl_out_1, miss1 + miss2, exc1 + exc2, lag
+
+        # Standard pressurized step: u1 >= 0
+        dl_out = dl_cmd - (u1_pred - u0)
+        if dl_out < 0.0:
+            # Physically outflow cannot be negative; absorb into state
+            dl_out = 0.0
+            u1_pred = u0 + dl_cmd
+        self.compression_m = u1_pred
+        if u1_pred > self.max_compression_m:
+            self.max_compression_m = u1_pred
+        if not track_error:
+            return dl_cmd, dl_nom, dl_out, 0.0, 0.0, 0.0
+        v_out_1, _ = self.model.outflow_and_slope(u1_pred)
+        err_0 = v_out_0 - v_nom_0
+        err_1 = v_out_1 - v_nom_1
+        miss, exc = self._accumulate_lag_error(dl_out - dl_nom, err_0, err_1, h)
+        return dl_cmd, dl_nom, dl_out, miss, exc, max(abs(err_0), abs(err_1))
+
+    def _integrate_linear_phase(
+        self,
+        dt_s: float,
+        v_in_0: float,
+        slope_in: float,
+        v_nom_0: float,
+        slope_nom: float,
+        track_error: bool,
+    ) -> tuple[float, float, float, float, float, float]:
+        """Integrate a piecewise-linear velocity phase over ``[0, dt_s]`` with adaptive substeps."""
+        if dt_s <= 1e-12:
+            return 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+
+        h_base = max(0.001, min(0.004, 0.25 * self._tau_ref_s))
+        is_constant = abs(slope_in) <= 1e-15 and abs(slope_nom) <= 1e-15
+
+        cmd_tot = nom_tot = out_tot = miss_tot = exc_tot = lag_max = 0.0
+
+        if is_constant:
+            # Fast-path: unpressurized and staying unpressurized
+            if self.compression_m <= 0.0 and v_in_0 <= 0.0:
+                return self._integrate_substep(dt_s, v_in_0, 0.0, v_nom_0, 0.0, track_error)
+
+            t_cur = 0.0
+            h = min(dt_s, h_base)
+            step_idx = 0
+            while t_cur < dt_s - 1e-12:
+                h_use = min(h, dt_s - t_cur)
+                c_s, n_s, o_s, m_s, e_s, l_s = self._integrate_substep(
+                    h_use, v_in_0, 0.0, v_nom_0, 0.0, track_error
+                )
+                cmd_tot += c_s
+                nom_tot += n_s
+                out_tot += o_s
+                miss_tot += m_s
+                exc_tot += e_s
+                if l_s > lag_max:
+                    lag_max = l_s
+                t_cur += h_use
+                step_idx += 1
+
+                # Once settled close to steady state (or deep into a long dwell/cruise),
+                # grow step size smoothly so multi-second moves finish in O(10) steps.
+                if self.compression_m <= 0.0 and v_in_0 <= 0.0:
+                    h = dt_s - t_cur
+                else:
+                    v_out_cur, _ = self.model.outflow_and_slope(self.compression_m)
+                    diff = abs(v_in_0 - v_out_cur)
+                    ref = max(abs(v_in_0), 1e-5)
+                    if diff < 1e-4 * ref:
+                        h = dt_s - t_cur
+                    elif step_idx >= 10:
+                        h = min(dt_s - t_cur, h * 1.35)
+            return cmd_tot, nom_tot, out_tot, miss_tot, exc_tot, lag_max
+
+        # Ramp phase (accel or decel): uniform substeps resolving the nonlinear nozzle curve
+        n_steps = max(1, min(32, int(math.ceil(dt_s / h_base))))
+        h = dt_s / n_steps
+        for k in range(n_steps):
+            tk = k * h
+            c_s, n_s, o_s, m_s, e_s, l_s = self._integrate_substep(
+                h,
+                v_in_0 + slope_in * tk,
+                slope_in,
+                v_nom_0 + slope_nom * tk,
+                slope_nom,
+                track_error,
+            )
+            cmd_tot += c_s
+            nom_tot += n_s
+            out_tot += o_s
+            miss_tot += m_s
+            exc_tot += e_s
+            if l_s > lag_max:
+                lag_max = l_s
+        return cmd_tot, nom_tot, out_tot, miss_tot, exc_tot, lag_max
+
+    def advance_extrusion_segment(
+        self,
+        t_acc_s: float,
+        t_flat_s: float,
+        t_dec_s: float,
+        v_entry_m_s: float,
+        v_peak_m_s: float,
+        v_exit_m_s: float,
+        accel_m_s2: float,
+        extrude_ratio: float,
+        pressure_advance_s: float = 0.0,
+    ) -> ExtrusionSegmentTransient:
+        """Advance pressure state across one trapezoidal XY extrusion segment (strict SI)."""
+        k_pa = max(float(pressure_advance_s), 0.0)
+        r_e = max(float(extrude_ratio), 0.0)
+        v_nom_entry = r_e * v_entry_m_s
+        v_nom_peak = r_e * v_peak_m_s
+        v_nom_exit = r_e * v_exit_m_s
+        a_nom = r_e * accel_m_s2
+
+        seg_cmd = seg_nom = seg_out = seg_miss = seg_exc = seg_lag = 0.0
+        seg_max_u = max(self.compression_m, 0.0)
+
+        # Exact PA distributional impulse at any step discontinuity in nominal filament speed
+        if k_pa > 0.0 and abs(v_nom_entry - self.last_nominal_speed_m_s) > 1e-12:
+            du_imp = k_pa * (v_nom_entry - self.last_nominal_speed_m_s)
+            self.compression_m += du_imp
+            seg_cmd += du_imp
+            if self.compression_m > self.max_compression_m:
+                self.max_compression_m = self.compression_m
+            if self.compression_m > seg_max_u:
+                seg_max_u = self.compression_m
+
+        phases = []
+        if t_acc_s > 1e-12:
+            s_acc = (v_nom_peak - v_nom_entry) / t_acc_s if a_nom <= 0.0 else a_nom
+            phases.append((t_acc_s, v_nom_entry + k_pa * s_acc, s_acc, v_nom_entry, s_acc))
+        if t_flat_s > 1e-12:
+            phases.append((t_flat_s, v_nom_peak, 0.0, v_nom_peak, 0.0))
+        if t_dec_s > 1e-12:
+            s_dec = (v_nom_exit - v_nom_peak) / t_dec_s if a_nom <= 0.0 else -a_nom
+            phases.append((t_dec_s, v_nom_peak + k_pa * s_dec, s_dec, v_nom_peak, s_dec))
+
+        for dt_p, v_in_0, s_in, v_nom_0, s_nom in phases:
+            c_p, n_p, o_p, m_p, e_p, l_p = self._integrate_linear_phase(
+                dt_p, v_in_0, s_in, v_nom_0, s_nom, track_error=True
+            )
+            seg_cmd += c_p
+            seg_nom += n_p
+            seg_out += o_p
+            seg_miss += m_p
+            seg_exc += e_p
+            if l_p > seg_lag:
+                seg_lag = l_p
+            if self.compression_m > seg_max_u:
+                seg_max_u = self.compression_m
+
+        self.last_nominal_speed_m_s = v_nom_exit
+        self.total_commanded_m += seg_cmd
+        self.total_nominal_m += seg_nom
+        self.total_outflow_m += seg_out
+        self.total_extrusion_outflow_m += seg_out
+        self.total_missing_m += seg_miss
+        self.total_excess_m += seg_exc
+        if seg_lag > self.max_lag_error_m_s:
+            self.max_lag_error_m_s = seg_lag
+
+        return ExtrusionSegmentTransient(
+            commanded_m=seg_cmd,
+            nominal_m=seg_nom,
+            outflow_m=seg_out,
+            missing_m=seg_miss,
+            excess_m=seg_exc,
+            max_lag_error_m_s=seg_lag,
+            end_compression_m=self.compression_m,
+            max_compression_m=seg_max_u,
+        )
+
+    def advance_non_extrusion_segment(
+        self,
+        dt_s: float,
+        extrude_m: float = 0.0,
+        pressure_advance_s: float = 0.0,
+    ) -> ExtrusionSegmentTransient:
+        """Advance pressure state across travel, dwell, or pure E retract/prime move (strict SI)."""
+        k_pa = max(float(pressure_advance_s), 0.0)
+        seg_cmd = seg_out = 0.0
+        seg_max_u = max(self.compression_m, 0.0)
+
+        # Relieve any trailing PA pre-load if previous move exited with nonzero extrusion speed
+        if k_pa > 0.0 and abs(self.last_nominal_speed_m_s) > 1e-12:
+            du_imp = -k_pa * self.last_nominal_speed_m_s
+            self.compression_m += du_imp
+            seg_cmd += du_imp
+        self.last_nominal_speed_m_s = 0.0
+
+        if dt_s > 1e-12:
+            v_in = extrude_m / dt_s
+            c_p, _n_p, o_p, _m_p, _e_p, _l_p = self._integrate_linear_phase(
+                dt_s, v_in, 0.0, 0.0, 0.0, track_error=False
+            )
+            seg_cmd += c_p
+            seg_out += o_p
+            if self.compression_m > seg_max_u:
+                seg_max_u = self.compression_m
+        elif abs(extrude_m) > 1e-15:
+            self.compression_m += extrude_m
+            seg_cmd += extrude_m
+            if self.compression_m > self.max_compression_m:
+                self.max_compression_m = self.compression_m
+            if self.compression_m > seg_max_u:
+                seg_max_u = self.compression_m
+
+        self.total_commanded_m += seg_cmd
+        self.total_outflow_m += seg_out
+        self.total_ooze_outflow_m += seg_out
+
+        return ExtrusionSegmentTransient(
+            commanded_m=seg_cmd,
+            nominal_m=0.0,
+            outflow_m=seg_out,
+            missing_m=0.0,
+            excess_m=0.0,
+            max_lag_error_m_s=0.0,
+            end_compression_m=self.compression_m,
+            max_compression_m=seg_max_u,
+        )
+
+    def finish(self, pressure_advance_s: float = 0.0) -> None:
+        """Close any trailing PA velocity step so total commanded volume equals nominal G-code E."""
+        k_pa = max(float(pressure_advance_s), 0.0)
+        if k_pa > 0.0 and abs(self.last_nominal_speed_m_s) > 1e-12:
+            du_imp = -k_pa * self.last_nominal_speed_m_s
+            self.compression_m += du_imp
+            self.total_commanded_m += du_imp
+        self.last_nominal_speed_m_s = 0.0
+
+
 @dataclass
 class PressureAdvanceReport:
     filament_id: str

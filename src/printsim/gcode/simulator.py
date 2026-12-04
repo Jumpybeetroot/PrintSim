@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -25,9 +26,48 @@ from printsim.gcode.parser import (
 )
 from printsim.geometry.builder import AssemblyModel
 from printsim.kinematics.collision import check_trajectory_bounds
-from printsim.kinematics.solvers import KinematicsReport
+from printsim.kinematics.solvers import (
+    KinematicsReport,
+    PathDriveModel,
+    PathMotorMarginResult,
+    build_path_drive_model,
+)
 from printsim.thermal.filaments import FILAMENT_CATALOG, get_filament
 from printsim.thermal.hotend import HotendThermalReport
+from printsim.thermal.pressure_advance import (
+    ToolpathPressureTracker,
+    build_extrusion_pressure_model,
+)
+
+_PA_SET_RE = re.compile(
+    r"^\s*SET_PRESSURE_ADVANCE\b.*\bADVANCE\s*=\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))",
+    re.IGNORECASE,
+)
+_PA_M900_RE = re.compile(
+    r"^\s*M900\b.*\bK\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))",
+    re.IGNORECASE,
+)
+_PA_M572_RE = re.compile(
+    r"^\s*M572\b.*\bS\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))",
+    re.IGNORECASE,
+)
+_PA_PAREN_COMMENT_RE = re.compile(r"\([^)]*\)")
+
+
+def _parse_gcode_pa_schedule(gcode_text: str) -> list[tuple[int, float]]:
+    """Extract inline Klipper/Marlin/RRF pressure-advance commands as ``(source_line, K_s)``."""
+    schedule: list[tuple[int, float]] = []
+    for line_no, raw_line in enumerate(gcode_text.splitlines(), start=1):
+        line = _PA_PAREN_COMMENT_RE.sub("", raw_line.split(";", 1)[0]).strip()
+        if not line:
+            continue
+        match = _PA_SET_RE.match(line) or _PA_M900_RE.match(line) or _PA_M572_RE.match(line)
+        if match is not None:
+            try:
+                schedule.append((line_no, max(0.0, float(match.group(1)))))
+            except ValueError:
+                continue
+    return schedule
 
 RINGING_VISIBLE_AMPLITUDE_UM: float = 15.0  # Physical onset of visible ghosting (~15-20 um)
 RINGING_SEVERE_AMPLITUDE_UM: float = 50.0  # Severe ringing reference scale (severity = 1.0)
@@ -270,6 +310,16 @@ class ToolpathSegmentResult:
     underextrusion_length_mm: float = 0.0
     underextrusion_duration_s: float = 0.0
     motion_feasible: bool = True
+    pa_deposited_volume_mm3: float = 0.0
+    pa_volume_error_mm3: float = 0.0
+    pa_abs_volume_error_mm3: float = 0.0
+    pa_max_lag_error_mm3_s: float = 0.0
+    pa_pressure_end_mpa: float = 0.0
+    motor_torque_margin: float | None = None
+    motor_available_torque_nm: float = 0.0
+    motor_required_torque_nm: float = 0.0
+    motor_peak_rpm: float = 0.0
+    motor_limiting_actuator: str = "none"
 
 
 @dataclass
@@ -318,6 +368,26 @@ class VirtualPrintReport:
     stalled_axes: list[str] = field(default_factory=list)
     infeasible_axes: list[str] = field(default_factory=list)
     theoretical_time_s: float = 0.0
+    # Rank 12: transient extrusion / pressure-advance history along toolpath
+    pa_enabled: bool = False
+    pa_active_s: float = 0.0
+    pa_recommended_s: float = 0.0
+    pa_net_commanded_volume_mm3: float = 0.0
+    pa_deposited_volume_mm3: float = 0.0
+    pa_ooze_volume_mm3: float = 0.0
+    pa_residual_stored_volume_mm3: float = 0.0
+    pa_missing_volume_mm3: float = 0.0
+    pa_excess_volume_mm3: float = 0.0
+    pa_volume_error_mm3: float = 0.0
+    pa_signed_volume_error_mm3: float = 0.0
+    pa_max_lag_error_mm3_s: float = 0.0
+    pa_max_pressure_mpa: float = 0.0
+    # Rank 17: path-aware motor torque/force margin at actual speed & XY direction
+    min_motor_torque_margin: float = 0.0
+    min_extrusion_motor_torque_margin: float = 0.0
+    worst_motor_margin_speed_mm_s: float = 0.0
+    worst_motor_margin_direction_deg: float = 0.0
+    worst_motor_margin_actuator: str = "none"
 
     def to_dict(self, max_segments: int = 1500) -> dict:
         # Downsample very large G-code toolpaths while preserving faults and local extrema
@@ -369,6 +439,24 @@ class VirtualPrintReport:
             "belt_slip_length_mm": round(self.belt_slip_length_mm, 2),
             "belt_slip_max_ratio": round(self.belt_slip_max_ratio, 3),
             "motion_fault_length_mm": round(self.motion_fault_length_mm, 2),
+            "pa_enabled": self.pa_enabled,
+            "pa_active_s": round(self.pa_active_s, 4),
+            "pa_recommended_s": round(self.pa_recommended_s, 4),
+            "pa_net_commanded_volume_mm3": round(self.pa_net_commanded_volume_mm3, 4),
+            "pa_deposited_volume_mm3": round(self.pa_deposited_volume_mm3, 4),
+            "pa_ooze_volume_mm3": round(self.pa_ooze_volume_mm3, 4),
+            "pa_residual_stored_volume_mm3": round(self.pa_residual_stored_volume_mm3, 4),
+            "pa_missing_volume_mm3": round(self.pa_missing_volume_mm3, 4),
+            "pa_excess_volume_mm3": round(self.pa_excess_volume_mm3, 4),
+            "pa_volume_error_mm3": round(self.pa_volume_error_mm3, 4),
+            "pa_signed_volume_error_mm3": round(self.pa_signed_volume_error_mm3, 4),
+            "pa_max_lag_error_mm3_s": round(self.pa_max_lag_error_mm3_s, 3),
+            "pa_max_pressure_mpa": round(self.pa_max_pressure_mpa, 3),
+            "min_motor_torque_margin": round(self.min_motor_torque_margin, 3),
+            "min_extrusion_motor_torque_margin": round(self.min_extrusion_motor_torque_margin, 3),
+            "worst_motor_margin_speed_mm_s": round(self.worst_motor_margin_speed_mm_s, 1),
+            "worst_motor_margin_direction_deg": round(self.worst_motor_margin_direction_deg, 1),
+            "worst_motor_margin_actuator": self.worst_motor_margin_actuator,
             "segments": [
                 {
                     "index": s.index,
@@ -385,6 +473,18 @@ class VirtualPrintReport:
                     "defect": s.defect,
                     "defects": list(s.defects),
                     "motion_feasible": s.motion_feasible,
+                    "pa_deposited_volume_mm3": round(s.pa_deposited_volume_mm3, 4),
+                    "pa_volume_error_mm3": round(s.pa_volume_error_mm3, 4),
+                    "pa_abs_volume_error_mm3": round(s.pa_abs_volume_error_mm3, 4),
+                    "pa_max_lag_error_mm3_s": round(s.pa_max_lag_error_mm3_s, 3),
+                    "pa_pressure_end_mpa": round(s.pa_pressure_end_mpa, 3),
+                    "motor_torque_margin": (
+                        round(s.motor_torque_margin, 3) if s.motor_torque_margin is not None else None
+                    ),
+                    "motor_available_torque_nm": round(s.motor_available_torque_nm, 4),
+                    "motor_required_torque_nm": round(s.motor_required_torque_nm, 4),
+                    "motor_peak_rpm": round(s.motor_peak_rpm, 1),
+                    "motor_limiting_actuator": s.motor_limiting_actuator,
                 }
                 for s in segs
             ],
@@ -600,6 +700,12 @@ def _resolve_gcode_drive_limits(
     x_has_belt = (not independent_axes) or (getattr(gantry, "x_drive_kind", "belt") != "linear_motor")
     y_has_belt = (not independent_axes) or (getattr(gantry, "y_drive_kind", "belt") != "linear_motor")
 
+    is_real_kin = (
+        kinematics.motor_max_accel_mm_s2 > 0.0
+        or float(kinematics.max_safe_accel_motor_mm_s2) <= 0.0
+        or kinematics.motor_velocity_limit_axis is not None
+        or kinematics.motor_velocity_limit_source == "linear_motor_thrust"
+    )
     if motion_limits is not None:
         axes_ml = motion_limits.get("axes") or {}
         max_motor_accel = float(
@@ -635,12 +741,6 @@ def _resolve_gcode_drive_limits(
         belt_max_accel = float(kinematics.belt_max_accel_mm_s2)
         # Distinguish real analyze_kinematics outputs from partial test mocks that only populate
         # max_safe_accel_motor_mm_s2 while leaving motor_max_accel_* / motor_max_velocity_mm_s at 0.
-        is_real_kin = (
-            kinematics.motor_max_accel_mm_s2 > 0.0
-            or max_motor_accel <= 0.0
-            or kinematics.motor_velocity_limit_axis is not None
-            or kinematics.motor_velocity_limit_source == "linear_motor_thrust"
-        )
         has_per_axis_motor = (
             kinematics.motor_max_accel_x_mm_s2 > 0.0
             or kinematics.motor_max_accel_y_mm_s2 > 0.0
@@ -690,6 +790,7 @@ def _resolve_gcode_drive_limits(
     return {
         "check_motor": check_motor,
         "check_belt": check_belt,
+        "is_real_kin": is_real_kin,
         "independent_axes": independent_axes,
         "max_motor_accel": max_motor_accel,
         "motor_accel_x": motor_accel_x,
@@ -713,8 +814,17 @@ def simulate_gcode(
     thermal: HotendThermalReport,
     minimum_cruise_ratio: float = 0.0,
     motion_limits: dict[str, Any] | None = None,
+    pressure_advance_s: float | str | None = None,
 ) -> VirtualPrintReport:
-    """Execute a virtual print of G-code through lookahead motion & multiphysics defect models."""
+    """Execute a virtual print of G-code through lookahead motion & multiphysics defect models.
+
+    ``pressure_advance_s`` controls linear pressure advance along the toolpath:
+      - ``None`` (default): starts at ``0.0`` and honors any inline ``SET_PRESSURE_ADVANCE``,
+        ``M900``, or ``M572`` commands in ``gcode_text``.
+      - ``"auto"``: applies the physics-predicted secant PA constant for the installed extruder,
+        hotend, and active filament.
+      - ``float``: applies a constant pressure-advance value in seconds (``0.0`` = PA off).
+    """
     drive_limits = _resolve_gcode_drive_limits(assembly.spec, kinematics, motion_limits)
     moves, coverage = parse_gcode_with_coverage(gcode_text)
     if not moves:
@@ -841,6 +951,7 @@ def simulate_gcode(
 
     check_motor = bool(drive_limits["check_motor"])
     check_belt = bool(drive_limits["check_belt"])
+    is_real_kin = bool(drive_limits["is_real_kin"])
     independent_axes = bool(drive_limits["independent_axes"])
     max_motor_accel = float(drive_limits["max_motor_accel"])
     motor_accel_x = float(drive_limits["motor_accel_x"])
@@ -855,9 +966,38 @@ def simulate_gcode(
     stalled_axes: list[str] = list(drive_limits["stalled_axes"])
     max_flow = thermal.max_volumetric_flow_mm3_s
 
+    # Rank 12: transient filament-path compliance & pressure-advance history model
+    pa_model = build_extrusion_pressure_model(spec, thermal)
+    pa_tracker = ToolpathPressureTracker(pa_model) if pa_model is not None else None
+    pa_recommended_s = pa_model.recommended_pressure_advance_s if pa_model is not None else 0.0
+    pa_schedule: list[tuple[int, float]] = []
+    pa_sched_idx = 0
+    if isinstance(pressure_advance_s, str):
+        if pressure_advance_s.strip().lower() == "auto":
+            active_pa_s = pa_recommended_s
+        else:
+            active_pa_s = max(0.0, float(pressure_advance_s))
+    elif pressure_advance_s is not None:
+        active_pa_s = max(0.0, float(pressure_advance_s))
+    else:
+        active_pa_s = 0.0
+        pa_schedule = _parse_gcode_pa_schedule(gcode_text)
+    pa_enabled = active_pa_s > 0.0
+
+    # Rank 17: path-aware motor torque/force margin evaluator at actual speed & XY direction
+    path_drive_model: PathDriveModel | None = (
+        build_path_drive_model(assembly) if (check_motor and is_real_kin) else None
+    )
+    min_motor_margin_all = math.inf
+    min_motor_margin_ext = math.inf
+    worst_margin_speed_mm_s = 0.0
+    worst_margin_dir_deg = 0.0
+    worst_margin_actuator = "none"
+
     segments: list[ToolpathSegmentResult] = []
     total_time = 0.0
     total_fil_mm = 0.0
+    net_cmd_fil_mm = 0.0
     ext_dist = 0.0
     ext_time = 0.0
     peak_speed = 0.0
@@ -894,12 +1034,22 @@ def simulate_gcode(
     ring_env_decay_rate = 2.0 * math.pi * fallback_f * fallback_zeta
 
     layer_times: dict[int, float] = {}
+    fil_area_m2 = fil_area * 1e-6
 
     for i, m in enumerate(moves):
         dt = float(durations[i])
         v_peak = float(v_peaks[i])
         total_time += dt
+        net_cmd_fil_mm += float(m.extrude_mm)
         layer_times[m.layer_index] = layer_times.get(m.layer_index, 0.0) + dt
+
+        # Advance inline PA schedule when pressure_advance_s is sourced from G-code
+        if pa_schedule and m.source_line is not None:
+            while pa_sched_idx < len(pa_schedule) and pa_schedule[pa_sched_idx][0] <= m.source_line:
+                active_pa_s = pa_schedule[pa_sched_idx][1]
+                if active_pa_s > 0.0:
+                    pa_enabled = True
+                pa_sched_idx += 1
 
         # Peak instantaneous volumetric flow (mm^3/s) for proportional linear extrusion
         is_xy_ext = m.is_extrusion and lengths[i] > 1e-6
@@ -907,6 +1057,41 @@ def simulate_gcode(
             (m.extrude_mm * fil_area / float(lengths[i])) if is_xy_ext else 0.0
         )
         peak_segment_flow = linear_vol_mm3_per_mm * v_peak if is_xy_ext else 0.0
+
+        # Rank 12: propagate transient extrusion pressure state across consecutive moves
+        seg_pa_dep_mm3 = 0.0
+        seg_pa_err_mm3 = 0.0
+        seg_pa_abs_err_mm3 = 0.0
+        seg_pa_max_lag_mm3_s = 0.0
+        seg_pa_p_end_mpa = 0.0
+        if pa_tracker is not None and pa_model is not None:
+            if is_xy_ext:
+                extrude_ratio = float(m.extrude_mm) / float(lengths[i])
+                pa_seg = pa_tracker.advance_extrusion_segment(
+                    t_acc_s=float(t_accs[i]),
+                    t_flat_s=float(t_flats[i]),
+                    t_dec_s=float(t_decs[i]),
+                    v_entry_m_s=float(junction_v[i]) * 1e-3,
+                    v_peak_m_s=v_peak * 1e-3,
+                    v_exit_m_s=float(junction_v[i + 1]) * 1e-3,
+                    accel_m_s2=float(accels[i]) * 1e-3,
+                    extrude_ratio=extrude_ratio,
+                    pressure_advance_s=active_pa_s,
+                )
+                seg_pa_dep_mm3 = pa_seg.outflow_m * fil_area_m2 * 1e9
+                seg_pa_err_mm3 = (pa_seg.outflow_m - pa_seg.nominal_m) * fil_area_m2 * 1e9
+                seg_pa_abs_err_mm3 = (pa_seg.missing_m + pa_seg.excess_m) * fil_area_m2 * 1e9
+                seg_pa_max_lag_mm3_s = pa_seg.max_lag_error_m_s * fil_area_m2 * 1e9
+                seg_pa_p_end_mpa = pa_model.pressure_pa(pa_seg.end_compression_m) * 1e-6
+            else:
+                pa_seg = pa_tracker.advance_non_extrusion_segment(
+                    dt_s=dt,
+                    extrude_m=float(m.extrude_mm) * 1e-3,
+                    pressure_advance_s=active_pa_s,
+                )
+                seg_pa_dep_mm3 = pa_seg.outflow_m * fil_area_m2 * 1e9
+                seg_pa_err_mm3 = seg_pa_dep_mm3  # Non-extrusion outflow is ooze
+                seg_pa_p_end_mpa = pa_model.pressure_pa(pa_seg.end_compression_m) * 1e-6
 
         amp_um = 0.0
         ringing_sev = 0.0
@@ -1059,11 +1244,56 @@ def simulate_gcode(
             if moves_y and (motor_stalled_y or belt_stalled_y):
                 infeasible_axes_set.add("Y")
 
+        # Rank 17: evaluate per-segment motor torque/force margin at actual peak speed & XY direction
+        seg_pm: PathMotorMarginResult | None = None
+        seg_skip_len = 0.0
+        seg_motor_margin: float | None = None
+        seg_motor_avail_nm = 0.0
+        seg_motor_req_nm = 0.0
+        seg_motor_rpm = 0.0
+        seg_motor_act = "none"
+        if path_drive_model is not None and moves_xy:
+            mid_xy = (
+                0.5 * (float(m.start_mm[0]) + float(m.end_mm[0])),
+                0.5 * (float(m.start_mm[1]) + float(m.end_mm[1])),
+            )
+            seg_pm, seg_skip_len = path_drive_model.evaluate_segment_profile(
+                v_entry_mm_s=float(junction_v[i]),
+                v_peak_mm_s=v_peak,
+                v_exit_mm_s=float(junction_v[i + 1]),
+                accel_mm_s2=accel_i,
+                dir_xy=(float(dirs[i, 0]), float(dirs[i, 1])),
+                t_acc_s=float(t_accs[i]),
+                t_flat_s=float(t_flats[i]),
+                t_dec_s=float(t_decs[i]),
+                d_acc_mm=float(d_accs[i]),
+                d_flat_mm=float(d_flats[i]),
+                d_dec_mm=float(d_decs[i]),
+                pos_xy_mm=mid_xy,
+            )
+            eff_margin = 0.0 if move_motor_stalled else min(seg_pm.torque_margin, 999.0)
+            seg_motor_margin = eff_margin
+            seg_motor_avail_nm = seg_pm.available_torque_nm
+            seg_motor_req_nm = seg_pm.required_torque_nm
+            seg_motor_rpm = seg_pm.peak_motor_rpm
+            seg_motor_act = seg_pm.limiting_motor
+            if eff_margin < min_motor_margin_all:
+                min_motor_margin_all = eff_margin
+                worst_margin_speed_mm_s = v_peak
+                worst_margin_dir_deg = math.degrees(
+                    math.atan2(abs(float(dirs[i, 1])), abs(float(dirs[i, 0])))
+                )
+                worst_margin_actuator = seg_pm.limiting_motor
+            if is_xy_ext and eff_margin < min_motor_margin_ext:
+                min_motor_margin_ext = eff_margin
+
         if is_xy_ext:
             if not check_motor:
                 exceeds_motor = False
             elif move_motor_stalled:
                 exceeds_motor = True
+            elif seg_pm is not None:
+                exceeds_motor = seg_pm.step_skip
             elif independent_axes:
                 accel_x_i = accel_i * abs(float(dirs[i, 0]))
                 accel_y_i = accel_i * abs(float(dirs[i, 1]))
@@ -1094,7 +1324,14 @@ def simulate_gcode(
             if move_motor_stalled:
                 step_skip_max_ratio = max(step_skip_max_ratio, 10.0)
             elif check_motor:
-                if independent_axes:
+                if seg_pm is not None:
+                    demand_ratio = (
+                        min(10.0, 1.0 / max(seg_pm.torque_margin, 1e-6))
+                        if math.isfinite(seg_pm.torque_margin)
+                        else 0.0
+                    )
+                    step_skip_max_ratio = max(step_skip_max_ratio, demand_ratio)
+                elif independent_axes:
                     if moves_x and motor_accel_x > 1e-9:
                         step_skip_max_ratio = max(
                             step_skip_max_ratio, (accel_i * abs(float(dirs[i, 0]))) / motor_accel_x
@@ -1113,9 +1350,15 @@ def simulate_gcode(
             elif exceeds_belt:
                 belt_slip_max_ratio = max(belt_slip_max_ratio, 10.0)
 
+            seg_motor_fault_len = 0.0
             if exceeds_motor:
                 step_skip_count += 1
-                step_skip_length_mm += seg_len
+                seg_motor_fault_len = (
+                    seg_len
+                    if (move_motor_stalled or seg_pm is None)
+                    else max(seg_skip_len, 0.0)
+                )
+                step_skip_length_mm += seg_motor_fault_len
                 seg_defects.append("step_skip")
             if exceeds_belt:
                 belt_slip_count += 1
@@ -1125,7 +1368,7 @@ def simulate_gcode(
                 seg_defects.append("infeasible_motion")
             if exceeds_motor or exceeds_belt:
                 motion_fault_count += 1
-                motion_fault_length_mm += seg_len
+                motion_fault_length_mm += seg_len if exceeds_belt else seg_motor_fault_len
             if exceeds_flow:
                 underext_count += 1
                 seg_defects.append("underextrusion")
@@ -1180,6 +1423,18 @@ def simulate_gcode(
             motion_fault_count += 1
             motion_fault_length_mm += seg_len
             defect = seg_defects[0]
+        elif seg_pm is not None and seg_pm.step_skip:
+            # High-speed or worst-direction travel move exceeds motor pull-out torque
+            demand_ratio = (
+                min(10.0, 1.0 / max(seg_pm.torque_margin, 1e-6))
+                if math.isfinite(seg_pm.torque_margin)
+                else 10.0
+            )
+            step_skip_count += 1
+            step_skip_length_mm += max(seg_skip_len, 0.0)
+            step_skip_max_ratio = max(step_skip_max_ratio, demand_ratio)
+            seg_defects.append("step_skip")
+            defect = "step_skip"
 
         segments.append(
             ToolpathSegmentResult(
@@ -1202,11 +1457,52 @@ def simulate_gcode(
                 underextrusion_length_mm=seg_underext_len,
                 underextrusion_duration_s=seg_underext_dur,
                 motion_feasible=seg_motion_feasible,
+                pa_deposited_volume_mm3=seg_pa_dep_mm3,
+                pa_volume_error_mm3=seg_pa_err_mm3,
+                pa_abs_volume_error_mm3=seg_pa_abs_err_mm3,
+                pa_max_lag_error_mm3_s=seg_pa_max_lag_mm3_s,
+                pa_pressure_end_mpa=seg_pa_p_end_mpa,
+                motor_torque_margin=seg_motor_margin,
+                motor_available_torque_nm=seg_motor_avail_nm,
+                motor_required_torque_nm=seg_motor_req_nm,
+                motor_peak_rpm=seg_motor_rpm,
+                motor_limiting_actuator=seg_motor_act,
             )
         )
 
+    if pa_tracker is not None:
+        pa_tracker.finish(active_pa_s)
+
     extrusion_move_count = sum(1 for m in moves if m.is_extrusion)
     extruded_volume_mm3 = total_fil_mm * fil_area
+    pa_net_cmd_vol_mm3 = net_cmd_fil_mm * fil_area
+    if pa_tracker is not None and pa_model is not None:
+        pa_dep_vol_mm3 = pa_tracker.total_extrusion_outflow_m * fil_area_m2 * 1e9
+        pa_ooze_vol_mm3 = pa_tracker.total_ooze_outflow_m * fil_area_m2 * 1e9
+        pa_resid_vol_mm3 = pa_tracker.compression_m * fil_area_m2 * 1e9
+        pa_miss_vol_mm3 = pa_tracker.total_missing_m * fil_area_m2 * 1e9
+        pa_exc_vol_mm3 = pa_tracker.total_excess_m * fil_area_m2 * 1e9
+        pa_vol_err_mm3 = pa_miss_vol_mm3 + pa_exc_vol_mm3
+        pa_signed_err_mm3 = pa_dep_vol_mm3 - extruded_volume_mm3
+        pa_max_lag_mm3_s = pa_tracker.max_lag_error_m_s * fil_area_m2 * 1e9
+        pa_max_p_mpa = pa_model.pressure_pa(pa_tracker.max_compression_m) * 1e-6
+    else:
+        pa_dep_vol_mm3 = extruded_volume_mm3
+        pa_ooze_vol_mm3 = 0.0
+        pa_resid_vol_mm3 = 0.0
+        pa_miss_vol_mm3 = 0.0
+        pa_exc_vol_mm3 = 0.0
+        pa_vol_err_mm3 = 0.0
+        pa_signed_err_mm3 = 0.0
+        pa_max_lag_mm3_s = 0.0
+        pa_max_p_mpa = 0.0
+
+    min_motor_margin_report = (
+        min_motor_margin_all if math.isfinite(min_motor_margin_all) else 0.0
+    )
+    min_ext_margin_report = (
+        min_motor_margin_ext if math.isfinite(min_motor_margin_ext) else min_motor_margin_report
+    )
     smoothing_length_mm = min(smoothing_length_mm, ext_dist)
     ringing_length_mm = min(ringing_length_mm, ext_dist)
 
@@ -1237,7 +1533,9 @@ def simulate_gcode(
         # Discretization-invariant physical defect penalties
         motion_len_frac = min(1.0, motion_fault_length_mm / ext_len_denom)
         motor_excess = (
-            max(0.0, step_skip_max_ratio / 1.15 - 1.0) if step_skip_count > 0 else 0.0
+            max(0.0, (step_skip_max_ratio - 1.0) if path_drive_model is not None else (step_skip_max_ratio / 1.15 - 1.0))
+            if step_skip_count > 0
+            else 0.0
         )
         belt_excess = max(0.0, belt_slip_max_ratio - 1.0) if belt_slip_count > 0 else 0.0
         motion_worst_excess = max(motor_excess, belt_excess)
@@ -1358,4 +1656,22 @@ def simulate_gcode(
         stalled_axes=stalled_axes,
         infeasible_axes=infeasible_axes,
         theoretical_time_s=total_time,
+        pa_enabled=pa_enabled,
+        pa_active_s=active_pa_s,
+        pa_recommended_s=pa_recommended_s,
+        pa_net_commanded_volume_mm3=pa_net_cmd_vol_mm3,
+        pa_deposited_volume_mm3=pa_dep_vol_mm3,
+        pa_ooze_volume_mm3=pa_ooze_vol_mm3,
+        pa_residual_stored_volume_mm3=pa_resid_vol_mm3,
+        pa_missing_volume_mm3=pa_miss_vol_mm3,
+        pa_excess_volume_mm3=pa_exc_vol_mm3,
+        pa_volume_error_mm3=pa_vol_err_mm3,
+        pa_signed_volume_error_mm3=pa_signed_err_mm3,
+        pa_max_lag_error_mm3_s=pa_max_lag_mm3_s,
+        pa_max_pressure_mpa=pa_max_p_mpa,
+        min_motor_torque_margin=min_motor_margin_report,
+        min_extrusion_motor_torque_margin=min_ext_margin_report,
+        worst_motor_margin_speed_mm_s=worst_margin_speed_mm_s,
+        worst_motor_margin_direction_deg=worst_margin_dir_deg,
+        worst_motor_margin_actuator=worst_margin_actuator,
     )
