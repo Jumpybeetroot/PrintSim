@@ -15,7 +15,7 @@ import { ShaperIsolationCard, activeRigidItems } from "./ShaperIsolationCard";
 import { ShakeTuneDiagnosticsCard } from "./ShakeTuneDiagnosticsCard";
 import { KalicoUsableAccelCard } from "./KalicoUsableAccelCard";
 import { ErrorSourcesTrailCard } from "./ErrorSourcesTrailCard";
-import { GuidedDiagnosticsCard } from "./GuidedDiagnosticsCard";
+import { GuidedDiagnosticsCard, GuidedGoalHero } from "./GuidedDiagnosticsCard";
 import { PrintSettingsRecommenderCard } from "./PrintSettingsRecommenderCard";
 import { DEFAULT_PRINT_SETTINGS, resolvePrintSettings } from "./PrintSettingsSection";
 import { prettifyDiagnostic, splitBomName } from "../utils/displayText";
@@ -133,6 +133,8 @@ interface Props {
   specYaml?: string;
   /** Open the local engine connection modal (used from static WASM banners) */
   onOpenRunLocal?: () => void;
+  /** Open the Trade-Study Compare drawer from Guided mode evidence links */
+  onOpenCompareDrawer?: () => void;
 }
 
 function formatBackendLabel(backend: string): string {
@@ -2652,6 +2654,7 @@ export const MetricsPanel: React.FC<Props> = ({
   onJumpToGuidedStep,
   specYaml,
   onOpenRunLocal,
+  onOpenCompareDrawer,
 }) => {
   const [rightTab, setRightTab] = useState<"overview" | "shaper" | "belts" | "sil" | "deep" | "bom">("overview");
   const [weightCutG, setWeightCutG] = useState<number>(10);
@@ -2687,6 +2690,13 @@ export const MetricsPanel: React.FC<Props> = ({
     if (!sim || studioMode !== "standard") return null;
     return buildGuidedProblems(sim, sim.spec, catalog, "accel")[0] ?? null;
   }, [sim, studioMode, catalog]);
+
+  const guidedHeroProblemId = useMemo(() => {
+    if (!sim || studioMode !== "guided") return null;
+    const probs = buildGuidedProblems(sim, sim.spec, catalog, guidedGoal);
+    const fixProb = probs.find((p) => p.fixes.length > 0) ?? probs[0];
+    return fixProb?.id ?? null;
+  }, [sim, studioMode, catalog, guidedGoal]);
 
   const toggleSection = (key: string) => {
     setSectionOpen((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -3346,9 +3356,28 @@ export const MetricsPanel: React.FC<Props> = ({
 
         {rightTab === "overview" && (
           <>
+            {/* Guided Mode: lead above the fold with selected goal, limiting constraint & reversible next action */}
+            {studioMode === "guided" && (
+              <GuidedGoalHero
+                sim={sim}
+                catalog={catalog}
+                goal={guidedGoal}
+                bom={bomLoading ? null : bom}
+                canUndo={canUndo}
+                onUndo={onUndo}
+                onApplySpec={onApplyFittedSpec}
+                onPreviewSpec={onPreviewSpec}
+                onJumpToStep={onJumpToGuidedStep}
+                onInspectModalMode={onInspectModalMode}
+                onInspectBedWarp={onInspectBedWarp}
+                onToggleToolheadPunchIn={onToggleToolheadPunchIn}
+                onOpenCompareDrawer={onOpenCompareDrawer}
+              />
+            )}
 
             {/* Tier 1: Unified Overview & Change Impact Card (Controls + Composite Score + Subsystem Bars + 6 Headline KPIs) */}
             <div
+              id="guided-kpi-overview"
               className={`section-card overview-card ${hasComparison && compareSim ? "impact-card" : ""}`}
             >
               {hasComparison && compareSim ? (
@@ -3463,23 +3492,13 @@ export const MetricsPanel: React.FC<Props> = ({
                     );
                   })()}
                 </div>
-              ) : (
+              ) : studioMode !== "guided" ? (
                 <div className="welcome-tip-text">
-                  {studioMode === "guided" ? (
-                    <>
-                      Loaded <strong>{baselineLabel}</strong> — review{" "}
-                      <strong>Top Problems</strong> below or step through the left wizard to test
-                      upgrades live.
-                    </>
-                  ) : (
-                    <>
-                      Loaded <strong>{baselineLabel}</strong> — edit{" "}
-                      <strong>Design Controls</strong> to see live stiffness, ringing, flow &amp;
-                      cost impact.
-                    </>
-                  )}
+                  Loaded <strong>{baselineLabel}</strong> — edit{" "}
+                  <strong>Design Controls</strong> to see live stiffness, ringing, flow &amp;
+                  cost impact.
                 </div>
-              )}
+              ) : null}
 
               <div className="score-hero">
                 <div>
@@ -3849,10 +3868,24 @@ export const MetricsPanel: React.FC<Props> = ({
                   </div>
                   <span className="kpi-value">{vp.total_time_s.toFixed(1)} s</span>
                   <span
-                    className={`kpi-sub ${totalDefects === 0 ? "tag-ok" : "tag-warn"}`}
+                    className={`kpi-sub ${vp.total_moves === 0 ? "" : totalDefects === 0 ? "tag-ok" : "tag-warn"}`}
+                    title={
+                      vp.total_moves === 0
+                        ? "No motion segments were executed in the simulated G-code job."
+                        : `${totalDefects} flagged across ${vp.total_moves.toLocaleString()} simulated moves (checks flow limit, ringing, corner smoothing, step skip, and belt slip — simulated test job only, not a physical print guarantee).`
+                    }
                   >
-                    {totalDefects === 0 ? "0 defects" : `${totalDefects} defects`}
+                    {vp.total_moves === 0
+                      ? "No sim moves"
+                      : totalDefects === 0
+                        ? "0 flagged in sim job"
+                        : `${totalDefects} flagged in sim job`}
                   </span>
+                  {detailLevel !== "engineer" && (
+                    <span className="kpi-plain-hint">
+                      Simulated job (flow, ringing, steps)
+                    </span>
+                  )}
                 </div>
 
                 <div
@@ -3895,13 +3928,14 @@ export const MetricsPanel: React.FC<Props> = ({
               </div>
             </div>
 
-            {/* Automatic Top Problems & How to Fix (Guided Mode) */}
+            {/* Remaining Ranked Bottlenecks & Fixes (Guided Mode — #1 is in GuidedGoalHero above) */}
             {studioMode === "guided" && (
               <GuidedDiagnosticsCard
                 sim={sim}
                 catalog={catalog}
                 goal={guidedGoal}
                 bom={bomLoading ? null : bom}
+                skipProblemId={guidedHeroProblemId}
                 onApplySpec={onApplyFittedSpec}
                 onPreviewSpec={onPreviewSpec}
                 onJumpToStep={onJumpToGuidedStep}

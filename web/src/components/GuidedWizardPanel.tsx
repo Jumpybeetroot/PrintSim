@@ -32,7 +32,7 @@ import {
 import { ModifiedChangesPopover } from "./ModifiedChangesPopover";
 import { countChangesByGuidedStep, SpecChangeItem } from "../utils/specDiff";
 import { inferAutoXBeamMaterial } from "../utils/beamMaterials";
-import { buildCostUsd, formatUsd } from "../utils/simMetrics";
+import { achievableAccelMmS2, buildCostUsd, formatUsd } from "../utils/simMetrics";
 import { applyToolheadPreset } from "../utils/toolheadPresets";
 
 export interface GuidedWizardPanelProps {
@@ -287,22 +287,8 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
     return byName ? byName.id : "__custom__";
   })();
 
-  const curAccel = sim
-    ? Math.min(
-        sim.modal_fea.shaper_x?.max_accel_mm_s2 ?? sim.kinematics.belt_max_accel_mm_s2 ?? 0,
-        sim.modal_fea.shaper_y?.max_accel_mm_s2 ?? sim.kinematics.belt_max_accel_mm_s2 ?? 0
-      )
-    : 0;
-  const baseAccel = baselineSim
-    ? Math.min(
-        baselineSim.modal_fea.shaper_x?.max_accel_mm_s2 ??
-          baselineSim.kinematics.belt_max_accel_mm_s2 ??
-          0,
-        baselineSim.modal_fea.shaper_y?.max_accel_mm_s2 ??
-          baselineSim.kinematics.belt_max_accel_mm_s2 ??
-          0
-      )
-    : 0;
+  const curAccel = sim ? achievableAccelMmS2(sim) : 0;
+  const baseAccel = baselineSim ? achievableAccelMmS2(baselineSim) : 0;
   const curFlow = sim?.thermal.max_volumetric_flow_mm3_s ?? 0;
   const baseFlow = baselineSim?.thermal.max_volumetric_flow_mm3_s ?? 0;
   const curScore = sim?.scores.composite ?? 0;

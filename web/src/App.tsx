@@ -4054,6 +4054,7 @@ export default function App() {
           beltTabFocusNonce={beltTabFocusNonce}
           specYaml={yamlText}
           onOpenRunLocal={() => setRunLocalModalOpen(true)}
+          onOpenCompareDrawer={() => setCompareDrawerOpen(true)}
         />
       </main>
 
@@ -4099,7 +4100,9 @@ export default function App() {
         currentSpec={spec}
         currentBom={bom}
         catalog={catalog}
+        guidedGoal={guidedGoal}
         onPinCurrent={handlePinBaseline}
+        onApplySpec={handleSpecChange}
       />
 
       <SavedBuildsDrawer

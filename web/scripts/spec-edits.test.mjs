@@ -11,6 +11,9 @@ let toolheads;
 let costs;
 let fixPreview;
 let ParetoModal;
+let guidedDiagnostics;
+let GuidedGoalHero;
+let BaselineCompareDrawer;
 before(async () => {
   vite = await createServer({
     root: fileURLToPath(new URL("../", import.meta.url)),
@@ -23,6 +26,9 @@ before(async () => {
   costs = await vite.ssrLoadModule("/src/utils/simMetrics.ts");
   fixPreview = await vite.ssrLoadModule("/src/utils/fixPreview.ts");
   ({ ParetoModal } = await vite.ssrLoadModule("/src/components/ParetoModal.tsx"));
+  guidedDiagnostics = await vite.ssrLoadModule("/src/utils/guidedDiagnostics.ts");
+  ({ GuidedGoalHero } = await vite.ssrLoadModule("/src/components/GuidedDiagnosticsCard.tsx"));
+  ({ BaselineCompareDrawer } = await vite.ssrLoadModule("/src/components/BaselineCompareDrawer.tsx"));
 });
 after(async () => { await vite?.close(); });
 
@@ -111,4 +117,177 @@ test("switching between CPAP and direct-drive presets replaces the prior hardwar
   assert.deepEqual(draft.toolhead.envelope_mm, direct.envelope_mm);
   assert.equal(draft.toolhead.cpap_blower_id, "none");
   assert.equal(draft.toolhead.shared_heatsink_cpap_duct, false);
+});
+
+function makeTridentFixture() {
+  const spec = {
+    name: "LDO Voron Trident Rev D (300)",
+    architecture: "corexy",
+    frame: {
+      width_mm: 300, depth_mm: 300, height_mm: 250,
+      profile: "extrusion_2020", material: "aluminum_6061_t6",
+      bracing: "none", enclosed_panels: true, panel_mounting: "clip_enclosure",
+      panel_material: "acrylic_pmma", panel_thickness_mm: 3, feet_type: "rubber_feet",
+    },
+    gantry: {
+      drive_mode: "2wd", hardware_kit: "ldo_voron_kit",
+      x_beam_profile: "extrusion_2020", x_beam_material: "aluminum_6061_t6",
+      x_rail_profile: "mgn12h", y_rail_profile: "mgn9h",
+      belt: { type: "gt2_6mm", pitch_mm: 2, core: "fiberglass", pretension_n: 18 },
+      double_shear_pulleys: false, bracket_material: "abs_printed", carriage_mass_g: 120,
+    },
+    kinematics: {
+      xy_stepper: { name: "LDO 42STH48-2504AC", supply_voltage_v: 24, rated_current_a: 2.5, run_current_a: 1.2 },
+      max_accel_mm_s2: 10000, max_velocity_mm_s: 500, input_shaper: "mzv",
+    },
+    toolhead: {
+      name: "StealthBurner", total_mass_g: 435, mount_material: "abs_printed",
+      hotend: {
+        name: "Revo Voron", heater_power_w: 40, melt_zone_length_mm: 12,
+        nozzle_diameter_mm: 0.4, heatbreak_material: "titanium_grade5",
+        heatsink_thermal_resistance_k_w: 1.5,
+      },
+    },
+    bed: {
+      z_drive: "trident_3z", mount_type: "kinematic_3pt",
+      plate_thickness_mm: 8, plate_material: "aluminum_5083_mic6", target_temp_c: 60,
+    },
+  };
+  const sim = {
+    printer_name: spec.name,
+    architecture: "corexy",
+    spec,
+    bom_total_cost_usd: 972,
+    scores: { composite: 74.9, structural: 70, dynamics: 68, thermal: 75, print_quality: 85, efficiency: 76 },
+    static_fea: {
+      accel_deflection_x_um: 7.4, accel_deflection_y_um: 10.8,
+      gravity_sag_toolhead_um: 28.5, combined_max_deflection_um: 92.0,
+      toolhead_stiffness_x_n_per_mm: 67, toolhead_stiffness_y_n_per_mm: 48,
+    },
+    modal_fea: {
+      fundamental_freq_hz: 41.6, recommended_max_accel_mm_s2: 5600,
+      shaper_x: { effective_freq_hz: 59.5, max_accel_mm_s2: 10400, recommended_shaper: "mzv" },
+      shaper_y: { effective_freq_hz: 41.6, max_accel_mm_s2: 5600, recommended_shaper: "mzv" },
+      limiting_modal_summary: {
+        limiting_axis: "Y", effective_freq_hz: 41.6, max_accel_mm_s2: 5600,
+        recommended_shaper: "mzv", primary_structural_mode_number: 2,
+        compliance_share_pct: { belt: 54, frame: 26, bracket: 14, motor: 6 },
+      },
+    },
+    motion_limits: {
+      achievable_max_accel_mm_s2: 5600, shaper_max_accel_mm_s2: 5600,
+      motor_max_accel_mm_s2: 31000, belt_max_accel_mm_s2: 24000,
+      accel_limiting_factor: "shaper", speed_limiting_factor: "hotend_flow",
+      motor_max_velocity_mm_s: 618, configured_max_velocity_mm_s: 500,
+    },
+    kinematics: { belt_max_accel_mm_s2: 24000, drive_mode: "2wd" },
+    thermal: {
+      filament_id: "pla", filament_name: "PLA", max_volumetric_flow_mm3_s: 20.7,
+      max_linear_speed_02x04_mm_s: 259, heat_creep_risk: false,
+      cold_side_temp_c: 36, glass_transition_c: 60, target_temp_c: 215,
+      target_temp_reachable: true, steady_heat_loss_w: 14,
+    },
+    geometry: {
+      mass_summary: { x_moving_mass_g: 435, y_moving_mass_g: 974, total_mass_kg: 12.33 },
+    },
+    virtual_print: {
+      total_time_s: 194.6, total_moves: 1200, extrusion_moves: 900,
+      underextrusion_segments: 0, ringing_segments: 0, step_skip_segments: 0,
+      smoothing_segments: 0, belt_slip_segments: 0,
+    },
+    diagnostics: [],
+  };
+  return { spec, sim };
+}
+
+test("Guided goal headline & top recommendation reorder dynamically across accel, flow, and budget", () => {
+  const { spec, sim } = makeTridentFixture();
+
+  const accelH = guidedDiagnostics.buildGuidedGoalHeadline(sim, spec, null, "accel");
+  assert.match(accelH.limiterHeadline, /Y shaper limits acceleration to 5,600 mm\/s²/);
+  assert.equal(accelH.topProblem.id, "belt_stretch");
+  assert.equal(accelH.topFix.id, "fix-belt-9mm");
+
+  const flowH = guidedDiagnostics.buildGuidedGoalHeadline(sim, spec, null, "flow");
+  assert.match(flowH.limiterHeadline, /Hotend melt zone limits print flow to 20\.7 mm³\/s/);
+  assert.equal(flowH.topProblem.id, "hotend_flow_limit");
+  assert.equal(flowH.topFix.id, "fix-hf-meltzone");
+
+  const budgetH = guidedDiagnostics.buildGuidedGoalHeadline(sim, spec, null, "budget");
+  assert.match(budgetH.limiterHeadline, /Best value:.*\$23\.37\/Hz/);
+  assert.equal(budgetH.topFix.lowCost, true);
+  assert.notEqual(budgetH.topFix.id, accelH.topFix.id);
+
+  // Motor-limited machine must report motor torque as the active accel limiter
+  const motorSim = structuredClone(sim);
+  motorSim.motion_limits.accel_limiting_factor = "motor";
+  motorSim.motion_limits.achievable_max_accel_mm_s2 = 3200;
+  motorSim.motion_limits.motor_max_accel_mm_s2 = 3200;
+  const motorH = guidedDiagnostics.buildGuidedGoalHeadline(motorSim, spec, null, "accel");
+  assert.match(motorH.limiterHeadline, /motor torque limits acceleration to 3,200 mm\/s²/i);
+
+  // GuidedGoalHero SSR renders headline, reversible cue, and evidence hook above the fold
+  const heroHtml = renderToStaticMarkup(createElement(GuidedGoalHero, {
+    sim, catalog: null, goal: "accel",
+    onApplySpec: () => {},
+    onOpenCompareDrawer: () => {},
+  }));
+  assert.match(heroHtml, /Y shaper limits acceleration to 5,600 mm\/s²/);
+  assert.match(heroHtml, /Upgrade Gantry \+ 9mm 2GT Belts/);
+  assert.match(heroHtml, /Reversible/);
+  assert.match(heroHtml, /Compare Evidence/);
+});
+
+test("BaselineCompareDrawer collapses zero-delta rows when identical and leads with goal & limiter shift when changed", () => {
+  const { spec, sim } = makeTridentFixture();
+
+  // 1. Identical baseline & current: zero-delta rows collapsed by default, next-edit prompt at top
+  const identicalHtml = renderToStaticMarkup(createElement(BaselineCompareDrawer, {
+    open: true, onClose: () => {},
+    baselineSim: sim, baselineSpec: spec, baselineBom: null,
+    baselineLabel: "Stock LDO Voron Trident Rev D (300)",
+    currentSim: sim, currentSpec: spec, currentBom: null,
+    catalog: null, guidedGoal: "accel",
+    onApplySpec: () => {},
+  }));
+  assert.match(identicalHtml, /data-compare-state="identical"/);
+  assert.match(identicalHtml, /No changes from Stock LDO Voron Trident Rev D \(300\) yet/);
+  assert.match(identicalHtml, /Suggested Next Edit/);
+  assert.match(identicalHtml, /Show all \d+ identical rows/);
+  assert.doesNotMatch(identicalHtml, /<tbody>/);
+  assert.match(identicalHtml, /Coincident curves/);
+
+  // 2. Changed spec: leads with selected goal, edits causing delta, limiter shift, repeatability note & collapses unchanged rows
+  const modSpec = structuredClone(spec);
+  modSpec.gantry.belt.type = "gt2_9mm";
+  modSpec.gantry.double_shear_pulleys = true;
+  const modSim = structuredClone(sim);
+  modSim.spec = modSpec;
+  modSim.bom_total_cost_usd = 1045;
+  modSim.modal_fea.shaper_y.effective_freq_hz = 52.0;
+  modSim.modal_fea.limiting_modal_summary.effective_freq_hz = 52.0;
+  modSim.modal_fea.limiting_modal_summary.max_accel_mm_s2 = 8400;
+  modSim.motion_limits.achievable_max_accel_mm_s2 = 8000;
+  modSim.motion_limits.shaper_max_accel_mm_s2 = 8400;
+  modSim.motion_limits.motor_max_accel_mm_s2 = 8000;
+  modSim.motion_limits.accel_limiting_factor = "motor";
+
+  const changedHtml = renderToStaticMarkup(createElement(BaselineCompareDrawer, {
+    open: true, onClose: () => {},
+    baselineSim: sim, baselineSpec: spec, baselineBom: null,
+    baselineLabel: "Stock LDO Voron Trident Rev D (300)",
+    currentSim: modSim, currentSpec: modSpec, currentBom: null,
+    catalog: null, guidedGoal: "accel",
+  }));
+  assert.match(changedHtml, /data-compare-state="changed"/);
+  assert.match(changedHtml, /Goal: Higher Accel/);
+  assert.match(changedHtml, /Driven by/);
+  assert.match(changedHtml, /Belt \(.*→.*\)/);
+  assert.match(changedHtml, /Shifted/);
+  assert.match(changedHtml, /Y Shaper → <strong>Motor Torque<\/strong>/);
+  assert.match(changedHtml, /Nominal model delta:/);
+  assert.match(changedHtml, /Show \d+ unchanged row/);
+  // Unchanged metrics like Gravity Sag and Max Volumetric Flow should be collapsed by default
+  assert.doesNotMatch(changedHtml, /Gravity Sag \(Nozzle\)/);
+  assert.doesNotMatch(changedHtml, /Max Volumetric Flow/);
 });

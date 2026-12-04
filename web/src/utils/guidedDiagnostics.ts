@@ -2,16 +2,25 @@ import {
   BeltType,
   CatalogResponse,
   GantryHardwareKitType,
+  PrinterBOMResponse,
   PrinterSpecData,
   SimulationResponse,
   ToolheadPresetItem,
 } from "../types";
+import { shaperDisplayName } from "../constants/printerLabels";
 import {
   applyGantryHardwareKit,
   syncDriveModeWithHardwareKit,
 } from "./kitPresets";
 import { prettifySolverText } from "./displayText";
 import { inferAutoXBeamMaterial, isCarbonTubeMaterial } from "./beamMaterials";
+import {
+  achievableAccelMmS2,
+  buildCostUsd,
+  formatUsd,
+  inertialFlexUm,
+  shaperResonanceHz,
+} from "./simMetrics";
 import { applyToolheadPreset } from "./toolheadPresets";
 
 export type WizardGoal = "accel" | "quality" | "flow" | "stiffness" | "budget";
@@ -249,25 +258,32 @@ function formatToolheadOptionHint(tp: ToolheadPresetItem, curMassG: number): str
   return `${massG}g (−${savedG}g) · ${tags.join(" · ")}`;
 }
 
-function goalWeight(
+function applyGoalPriority(
+  basePriority: number,
   category: GuidedProblem["category"],
   goal: WizardGoal,
   hasLowCostFix: boolean
 ): number {
-  let mult = 1.0;
   if (goal === "accel") {
-    if (category === "belt" || category === "motor" || category === "toolhead") mult = 1.25;
+    if (category === "belt" || category === "motor" || category === "toolhead") {
+      return basePriority * 1.25 + 25;
+    }
   } else if (goal === "quality") {
-    if (category === "frame" || category === "bracket" || category === "bed") mult = 1.25;
+    if (category === "frame" || category === "bracket" || category === "bed") {
+      return basePriority * 1.25 + 30;
+    }
   } else if (goal === "flow") {
-    if (category === "thermal") mult = 1.5;
-    if (category === "motor") mult = 1.15;
+    if (category === "thermal") return basePriority * 1.5 + 90;
+    if (category === "motor") return basePriority * 1.15 + 10;
   } else if (goal === "stiffness") {
-    if (category === "frame" || category === "bracket" || category === "belt") mult = 1.3;
+    if (category === "frame" || category === "bracket") {
+      return basePriority * 1.3 + 60;
+    }
+    if (category === "belt") return basePriority * 1.15;
   } else if (goal === "budget") {
-    if (hasLowCostFix) mult = 1.3;
+    if (hasLowCostFix) return basePriority * 1.35 + 75;
   }
-  return mult;
+  return basePriority;
 }
 
 /**
@@ -769,9 +785,9 @@ export function buildGuidedProblems(
   const flowSpeed = Math.round(th.max_linear_speed_02x04_mm_s);
   const motorSpeed = Math.round(ml?.motor_max_velocity_mm_s ?? 500);
   const flowIsLimiting =
+    goal === "flow" ||
     th.max_volumetric_flow_mm3_s < 24 ||
-    (ml?.speed_limiting_factor === "hotend_flow" &&
-      (goal === "flow" || th.max_volumetric_flow_mm3_s < 30));
+    (ml?.speed_limiting_factor === "hotend_flow" && th.max_volumetric_flow_mm3_s < 30);
   if (th.target_temp_reachable === false) {
     problems.push({
       id: "hotend_target_unreachable",
@@ -1001,13 +1017,215 @@ export function buildGuidedProblems(
   return problems
     .map((p) => {
       const hasLowCost = p.fixes.some((f) => f.lowCost);
-      const mult = p.severity === "critical" ? 1.0 : goalWeight(p.category, goal, hasLowCost);
+      const fixes =
+        goal === "budget" && hasLowCost
+          ? [...p.fixes].sort((a, b) => Number(Boolean(b.lowCost)) - Number(Boolean(a.lowCost)))
+          : p.fixes;
+      const priority =
+        p.severity === "critical"
+          ? p.priority + 500
+          : applyGoalPriority(p.priority, p.category, goal, hasLowCost);
       return {
         ...p,
-        priority: p.priority * mult,
+        fixes,
+        priority,
       };
     })
     .sort((a, b) => b.priority - a.priority);
+}
+
+export interface GuidedGoalHeadline {
+  goal: WizardGoal;
+  goalLabel: string;
+  /** Plain-English active limiting constraint for the selected goal. */
+  limiterHeadline: string;
+  /** Concise supporting physics detail for why this constraint dominates. */
+  limiterDetail: string;
+  /** Short badge text summarizing the active limiter. */
+  limiterTag: string;
+  limiterTone: "bad" | "warn" | "info" | "ok";
+  /** Highest-priority ranked problem for this goal (if any). */
+  topProblem: GuidedProblem | null;
+  /** Problem that owns `topFix` (usually `topProblem`, or first problem with an executable fix). */
+  topFixProblem: GuidedProblem | null;
+  /** Best-supported reversible next action for this goal (if any). */
+  topFix: GuidedFixAction | null;
+  /** Ranked problems already computed for this goal. */
+  problems: GuidedProblem[];
+}
+
+/**
+ * Builds the above-the-fold Guided Mode headline: the active limiting constraint for the
+ * user's selected goal plus the single best-supported reversible next action.
+ */
+export function buildGuidedGoalHeadline(
+  sim: SimulationResponse | null,
+  spec: PrinterSpecData | null,
+  catalog: CatalogResponse | null,
+  goal: WizardGoal,
+  bom: PrinterBOMResponse | null = null
+): GuidedGoalHeadline | null {
+  if (!sim || !spec) return null;
+
+  const problems = buildGuidedProblems(sim, spec, catalog, goal);
+  const topProblem = problems[0] ?? null;
+  const topFixProblem = problems.find((p) => p.fixes.length > 0) ?? null;
+  const topFix = topFixProblem?.fixes[0] ?? null;
+
+  const mod = sim.modal_fea;
+  const lim = mod.limiting_modal_summary;
+  const ml = sim.motion_limits;
+  const th = sim.thermal;
+  const fea = sim.static_fea;
+  const kin = sim.kinematics;
+
+  const limAxis: "X" | "Y" =
+    lim?.limiting_axis ??
+    mod.accel_bottleneck?.limiting_axis ??
+    (mod.shaper_x && mod.shaper_y
+      ? mod.shaper_x.max_accel_mm_s2 <= mod.shaper_y.max_accel_mm_s2
+        ? "X"
+        : "Y"
+      : "Y");
+  const otherAxis: "X" | "Y" = limAxis === "X" ? "Y" : "X";
+  const limShaper = limAxis === "X" ? mod.shaper_x : mod.shaper_y;
+  const otherShaper = otherAxis === "X" ? mod.shaper_x : mod.shaper_y;
+  const limShaperName = shaperDisplayName(
+    lim?.recommended_shaper ?? limShaper?.recommended_shaper ?? "ZV"
+  );
+  const limEffHz = shaperResonanceHz(sim);
+  const otherEffHz = otherShaper?.effective_freq_hz ?? null;
+  const achievableAccel = achievableAccelMmS2(sim);
+  const accelLimFactor = ml?.accel_limiting_factor ?? "shaper";
+  const flexUm = inertialFlexUm(sim);
+  const curCost = buildCostUsd(sim, bom);
+
+  const shares = lim?.compliance_share_pct ?? mod.accel_bottleneck?.shares_pct;
+  const topShareEntry = shares
+    ? (
+        [
+          ["belt", Math.round(shares.belt ?? 0)],
+          ["frame", Math.round(shares.frame ?? 0)],
+          ["bracket", Math.round(shares.bracket ?? 0)],
+          ["motor", Math.round(shares.motor ?? 0)],
+        ] as Array<[string, number]>
+      ).sort((a, b) => b[1] - a[1])[0]
+    : null;
+  const sharePhrase =
+    topShareEntry && topShareEntry[1] >= 20
+      ? `${topShareEntry[1]}% ${topShareEntry[0]} compliance`
+      : null;
+
+  const goalLabel = WIZARD_GOAL_LABELS[goal];
+  let limiterHeadline = "";
+  let limiterDetail = "";
+  let limiterTag = "";
+  let limiterTone: GuidedGoalHeadline["limiterTone"] = "warn";
+
+  // Critical collision always takes precedence regardless of goal
+  if (topProblem?.id === "collision") {
+    limiterHeadline = "Hardware clearance collision blocks this build";
+    limiterDetail = topProblem.why;
+    limiterTag = "Collision";
+    limiterTone = "bad";
+  } else if (goal === "flow") {
+    if (th.target_temp_reachable === false) {
+      limiterHeadline = `Hotend heater cannot reach ${th.target_temp_c}°C target`;
+      limiterDetail = `Steady heat loss is ${th.steady_heat_loss_w.toFixed(1)} W with a ${spec.toolhead.hotend.heater_power_w} W heater.`;
+      limiterTag = "Heater Limit";
+      limiterTone = "bad";
+    } else if (th.heat_creep_risk) {
+      limiterHeadline = `Heat creep risk limits reliable flow (${Math.round(th.cold_side_temp_c)}°C cold side)`;
+      limiterDetail = `Cold-side temperature approaches ${th.filament_name} Tg (${Math.round(th.glass_transition_c)}°C).`;
+      limiterTag = "Heat Creep";
+      limiterTone = "bad";
+    } else {
+      const flowSpeed = Math.round(th.max_linear_speed_02x04_mm_s);
+      const motorSpeed = Math.round(ml?.motor_max_velocity_mm_s ?? 500);
+      limiterHeadline = `Hotend melt zone limits print flow to ${th.max_volumetric_flow_mm3_s.toFixed(1)} mm³/s (${flowSpeed} mm/s)`;
+      limiterDetail =
+        flowSpeed < motorSpeed
+          ? `At 0.2×0.4 mm ${th.filament_id.toUpperCase()}, melt capacity caps print speed below the ${motorSpeed} mm/s motor travel ceiling.`
+          : `At 0.2×0.4 mm ${th.filament_id.toUpperCase()}, hotend flow matches or exceeds the ${motorSpeed} mm/s motor travel ceiling.`;
+      limiterTag = th.max_volumetric_flow_mm3_s < 24 ? "Melt-Zone Limited" : "Flow Check";
+      limiterTone = th.max_volumetric_flow_mm3_s < 16 ? "bad" : th.max_volumetric_flow_mm3_s < 24 ? "warn" : "ok";
+    }
+  } else if (goal === "stiffness") {
+    const minStiff = Math.min(fea.toolhead_stiffness_x_n_per_mm, fea.toolhead_stiffness_y_n_per_mm);
+    const flexAxis = fea.accel_deflection_y_um >= fea.accel_deflection_x_um ? "Y" : "X";
+    limiterHeadline = `${flexAxis}-axis flex reaches ${flexUm.toFixed(1)} µm under accel (${Math.round(minStiff)} N/mm)`;
+    limiterDetail = `Static gravity sag is ${fea.gravity_sag_toolhead_um.toFixed(1)} µm${sharePhrase ? ` · ${sharePhrase} on ${limAxis}` : ""}.`;
+    limiterTag = flexUm > 20 ? "High Flex" : "Stiffness Limit";
+    limiterTone = flexUm > 25 ? "bad" : flexUm > 10 ? "warn" : "ok";
+  } else if (goal === "quality") {
+    limiterHeadline = `${limAxis} resonance at ${limEffHz.toFixed(1)} Hz sets corner ringing`;
+    limiterDetail = `${limShaperName} shaper on ${limAxis}${otherEffHz != null ? ` (vs ${otherAxis} ${otherEffHz.toFixed(1)} Hz)` : ""} · inertial nozzle flex ${flexUm.toFixed(1)} µm${sharePhrase ? ` · ${sharePhrase}` : ""}.`;
+    limiterTag = `${limAxis} ${Math.round(limEffHz)} Hz`;
+    limiterTone = limEffHz < 45 ? "warn" : "info";
+  } else if (goal === "budget") {
+    const costPerHz = curCost != null ? curCost / Math.max(1, limEffHz) : null;
+    if (costPerHz != null && curCost != null) {
+      limiterHeadline = `Best value: ${limAxis} limits build to ${Math.round(achievableAccel).toLocaleString()} mm/s² ($${costPerHz.toFixed(2)}/Hz)`;
+      limiterDetail = `Current build is ${formatUsd(curCost)} (${limAxis} ${limEffHz.toFixed(1)} Hz). Prioritizing low-cost upgrades first.`;
+      limiterTag = `${formatUsd(curCost)} · $${costPerHz.toFixed(0)}/Hz`;
+      limiterTone = "info";
+    } else {
+      limiterHeadline = `Best value: ${limAxis} limits build to ${Math.round(achievableAccel).toLocaleString()} mm/s² (cost unknown)`;
+      limiterDetail = `Some BOM items lack prices. Prioritizing low-cost tuning and printed upgrades first.`;
+      limiterTag = "Cost Unknown";
+      limiterTone = "warn";
+    }
+  } else {
+    // Default: goal === "accel"
+    const roundedAccel = Math.round(achievableAccel);
+    if (accelLimFactor === "motor") {
+      const independent =
+        spec.architecture === "cartesian_bedslinger" || spec.architecture === "box_cartesian";
+      const motorAxis = independent
+        ? (kin.motor_max_accel_y_mm_s2 ?? Infinity) < (kin.motor_max_accel_x_mm_s2 ?? Infinity)
+          ? "Y"
+          : "X"
+        : "XY";
+      if (roundedAccel <= 0) {
+        limiterHeadline = `${motorAxis} drive cannot sustain travel (0 mm/s²)`;
+        limiterDetail = `Drive force is below guideway drag, so commanded acceleration is infeasible.`;
+        limiterTag = "Drive Stalled";
+        limiterTone = "bad";
+      } else {
+        limiterHeadline = `${motorAxis} motor torque limits acceleration to ${roundedAccel.toLocaleString()} mm/s²`;
+        limiterDetail = ml
+          ? `Shaper allows ${Math.round(ml.shaper_max_accel_mm_s2).toLocaleString()} mm/s², so motor torque/thrust is the active cap.`
+          : `Motor torque caps acceleration below structural resonance.`;
+        limiterTag = "Motor-Limited";
+        limiterTone = "warn";
+      }
+    } else if (accelLimFactor === "belt") {
+      limiterHeadline = `Belt stiffness limits acceleration to ${roundedAccel.toLocaleString()} mm/s²`;
+      limiterDetail = ml
+        ? `Belt load caps accel below the ${Math.round(ml.shaper_max_accel_mm_s2).toLocaleString()} mm/s² shaper limit.`
+        : `Belt stretch is the active acceleration cap.`;
+      limiterTag = "Belt-Limited";
+      limiterTone = "bad";
+    } else {
+      limiterHeadline = `${limAxis} shaper limits acceleration to ${roundedAccel.toLocaleString()} mm/s²`;
+      limiterDetail = `${limAxis} resonates at ${limEffHz.toFixed(1)} Hz (${limShaperName})${sharePhrase ? ` with ${sharePhrase}` : ""}${ml && ml.motor_max_accel_mm_s2 > achievableAccel * 1.4 ? ` — motor torque (${Math.round(ml.motor_max_accel_mm_s2).toLocaleString()} mm/s²) has ample headroom.` : "."}`;
+      limiterTag = `${limAxis} Shaper-Limited`;
+      limiterTone = roundedAccel < 6500 ? "warn" : "info";
+    }
+  }
+
+  return {
+    goal,
+    goalLabel,
+    limiterHeadline,
+    limiterDetail,
+    limiterTag,
+    limiterTone,
+    topProblem,
+    topFixProblem,
+    topFix,
+    problems,
+  };
 }
 
 /**

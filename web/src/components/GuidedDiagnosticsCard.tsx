@@ -12,6 +12,7 @@ import {
 } from "../utils/fixPreview";
 import {
   applyGuidedFix,
+  buildGuidedGoalHeadline,
   buildGuidedProblems,
   GuidedFixAction,
   GuidedProblem,
@@ -26,6 +27,8 @@ export interface GuidedDiagnosticsCardProps {
   goal: WizardGoal;
   /** Live BOM for the current spec (null while it is being rebuilt). */
   bom?: PrinterBOMResponse | null;
+  /** Problem ID already featured in GuidedGoalHero above the fold, to avoid repeating it. */
+  skipProblemId?: string | null;
   onApplySpec?: (next: PrinterSpecData, changeLabel?: string) => void;
   /** Background what-if simulate; when given, each visible fix shows its real simulated result. */
   onPreviewSpec?: FixPreviewRunner;
@@ -33,6 +36,22 @@ export interface GuidedDiagnosticsCardProps {
   onInspectModalMode?: (modeIdx: number) => void;
   onInspectBedWarp?: () => void;
   onToggleToolheadPunchIn?: () => void;
+}
+
+export interface GuidedGoalHeroProps {
+  sim: SimulationResponse;
+  catalog: CatalogResponse | null;
+  goal: WizardGoal;
+  bom?: PrinterBOMResponse | null;
+  canUndo?: boolean;
+  onUndo?: () => void;
+  onApplySpec?: (next: PrinterSpecData, changeLabel?: string) => void;
+  onPreviewSpec?: FixPreviewRunner;
+  onJumpToStep?: (stepIdx: number) => void;
+  onInspectModalMode?: (modeIdx: number) => void;
+  onInspectBedWarp?: () => void;
+  onToggleToolheadPunchIn?: () => void;
+  onOpenCompareDrawer?: () => void;
 }
 
 function severityMeta(sev: GuidedProblemSeverity): {
@@ -164,11 +183,169 @@ const FixPreviewLine: React.FC<{
   );
 };
 
+export const GuidedGoalHero: React.FC<GuidedGoalHeroProps> = ({
+  sim,
+  catalog,
+  goal,
+  bom = null,
+  canUndo = false,
+  onUndo,
+  onApplySpec,
+  onPreviewSpec,
+  onJumpToStep,
+  onInspectModalMode,
+  onInspectBedWarp,
+  onToggleToolheadPunchIn,
+  onOpenCompareDrawer,
+}) => {
+  const headline = useMemo(
+    () => buildGuidedGoalHeadline(sim, sim.spec, catalog, goal, bom),
+    [sim, catalog, goal, bom]
+  );
+
+  const heroProblems = useMemo(
+    () => (headline?.topFixProblem && headline.topFix ? [{ ...headline.topFixProblem, fixes: [headline.topFix] }] : []),
+    [headline]
+  );
+  const fixPreviews = useFixPreviews(sim, heroProblems, onPreviewSpec);
+
+  if (!headline) return null;
+
+  const { topProblem, topFixProblem, topFix } = headline;
+  const inspectTarget = topFixProblem?.inspect ?? topProblem?.inspect;
+  const canInspect = Boolean(
+    inspectTarget &&
+      ((inspectTarget.kind === "modal_mode" && onInspectModalMode && inspectTarget.modeIdx != null) ||
+        (inspectTarget.kind === "bed_warp" && onInspectBedWarp) ||
+        (inspectTarget.kind === "toolhead_punch_in" && onToggleToolheadPunchIn))
+  );
+
+  const handleInspect = () => {
+    if (!inspectTarget) return;
+    if (inspectTarget.kind === "modal_mode" && onInspectModalMode && inspectTarget.modeIdx != null) {
+      onInspectModalMode(inspectTarget.modeIdx);
+    } else if (inspectTarget.kind === "bed_warp" && onInspectBedWarp) {
+      onInspectBedWarp();
+    } else if (inspectTarget.kind === "toolhead_punch_in" && onToggleToolheadPunchIn) {
+      onToggleToolheadPunchIn();
+    }
+  };
+
+  const handleApplyTopFix = () => {
+    if (!onApplySpec || !topFix) return;
+    onApplySpec(applyGuidedFix(sim.spec, topFix), topFix.changeLabel);
+  };
+
+  const handleScrollToMetrics = () => {
+    const el = document.getElementById("guided-kpi-overview");
+    el?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const stepTarget = topFixProblem ?? topProblem;
+
+  return (
+    <div className="section-card gw-goal-hero" data-guided-goal={goal}>
+      <div className="section-title gw-diag-header">
+        <span className="gw-diag-title-group">
+          <span className="badge-pill info">Goal: {headline.goalLabel}</span>
+          <span className={`badge-pill ${headline.limiterTone === "info" ? "" : headline.limiterTone}`}>
+            {headline.limiterTag}
+          </span>
+        </span>
+        {canUndo && onUndo && (
+          <button
+            type="button"
+            className="chip-btn"
+            onClick={onUndo}
+            title="Undo the last printer change"
+          >
+            ↶ Undo
+          </button>
+        )}
+      </div>
+
+      <h3 className="gw-goal-headline">{headline.limiterHeadline}</h3>
+      <p className="gw-goal-detail">{headline.limiterDetail}</p>
+
+      {topFix && onApplySpec ? (
+        <div className="gw-goal-action-wrap">
+          <div className="gw-goal-action-eyebrow">
+            <span>Recommended Next Action</span>
+            <span className="gw-goal-reversible">Reversible · 1-click Undo</span>
+          </div>
+          <button
+            type="button"
+            className="gw-fix-btn is-recommended"
+            title={topFix.impactHint}
+            onClick={handleApplyTopFix}
+          >
+            <span className="gw-fix-btn-label">{topFix.label}</span>
+            <span className="gw-fix-btn-hint">{topFix.impactHint}</span>
+            <FixPreviewLine
+              state={fixPreviews[topFix.id]}
+              sim={sim}
+              bom={bom}
+              goal={goal}
+            />
+          </button>
+        </div>
+      ) : (
+        <div className="gw-diag-clear">
+          No single higher-priority fix is needed for <strong>{headline.goalLabel}</strong> right now.
+        </div>
+      )}
+
+      <div className="gw-goal-actions">
+        {canInspect && inspectTarget ? (
+          <button
+            type="button"
+            className="chip-btn"
+            onClick={handleInspect}
+            title="Inspect the physical evidence for this limit in the 3D viewport"
+          >
+            Evidence: {inspectTarget.label}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="chip-btn"
+            onClick={handleScrollToMetrics}
+            title="Jump to the full metric breakdown below"
+          >
+            Evidence: Metrics ↓
+          </button>
+        )}
+        {onOpenCompareDrawer && (
+          <button
+            type="button"
+            className="chip-btn"
+            onClick={onOpenCompareDrawer}
+            title="Open the Trade-Study Compare drawer to inspect deltas and PSD spectra"
+          >
+            Compare Evidence →
+          </button>
+        )}
+        {stepTarget && onJumpToStep && (
+          <button
+            type="button"
+            className="chip-btn"
+            onClick={() => onJumpToStep(stepTarget.step)}
+            title={`Open Step ${stepTarget.step + 1} in the left wizard`}
+          >
+            {stepTarget.stepLabel}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};
+
 export const GuidedDiagnosticsCard: React.FC<GuidedDiagnosticsCardProps> = ({
   sim,
   catalog,
   goal,
   bom = null,
+  skipProblemId = null,
   onApplySpec,
   onPreviewSpec,
   onJumpToStep,
@@ -178,9 +355,13 @@ export const GuidedDiagnosticsCard: React.FC<GuidedDiagnosticsCardProps> = ({
 }) => {
   const [showAll, setShowAll] = useState(false);
 
-  const problems = useMemo(
+  const allProblems = useMemo(
     () => buildGuidedProblems(sim, sim.spec, catalog, goal),
     [sim, catalog, goal]
+  );
+  const problems = useMemo(
+    () => (skipProblemId ? allProblems.filter((p) => p.id !== skipProblemId) : allProblems),
+    [allProblems, skipProblemId]
   );
 
   const visibleProblems = showAll ? problems : problems.slice(0, 3);
@@ -189,6 +370,8 @@ export const GuidedDiagnosticsCard: React.FC<GuidedDiagnosticsCardProps> = ({
   const hasHigh = problems.some((p) => p.severity === "high");
 
   const fixPreviews = useFixPreviews(sim, visibleProblems, onPreviewSpec);
+
+  if (skipProblemId && problems.length === 0) return null;
 
   const handleApplyFix = (fix: GuidedFixAction) => {
     if (!onApplySpec) return;
@@ -212,7 +395,7 @@ export const GuidedDiagnosticsCard: React.FC<GuidedDiagnosticsCardProps> = ({
     <div className="section-card gw-diag-card">
       <div className="section-title gw-diag-header">
         <span className="gw-diag-title-group">
-          <span>Top Problems &amp; How to Fix</span>
+          <span>{skipProblemId ? "More Bottlenecks & Fixes" : "Top Problems & How to Fix"}</span>
           {problems.length > 0 && (
             <span
               className={`badge-pill ${hasCritical ? "bad" : hasHigh ? "warn" : ""}`}
