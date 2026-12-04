@@ -8,10 +8,12 @@ import {
 } from "../types";
 import { ZvReadinessNote } from "./ZvReadinessNote";
 import { shaperDisplayName } from "../constants/printerLabels";
+import { summarizeAdxlIdentifiability } from "../utils/adxlIdentifiability";
 
 interface Props {
   spec: PrinterSpecData;
   onApplyFittedSpec?: (fittedSpec: PrinterSpecData, changeLabel?: string) => void;
+  initialFitResult?: AdxlFitResponse | null;
 }
 
 function formatFitValue(val: string | number | boolean | null): string {
@@ -439,7 +441,11 @@ const AdxlAxisOverlayCard: React.FC<{ data: AdxlAxisCalibrationData }> = ({ data
   );
 };
 
-export const AdxlCalibrationPanel: React.FC<Props> = ({ spec, onApplyFittedSpec }) => {
+export const AdxlCalibrationPanel: React.FC<Props> = ({
+  spec,
+  onApplyFittedSpec,
+  initialFitResult = null,
+}) => {
   const [xCsvText, setXCsvText] = useState<string | null>(null);
   const [xFileName, setXFileName] = useState<string | null>(null);
   const [yCsvText, setYCsvText] = useState<string | null>(null);
@@ -449,7 +455,7 @@ export const AdxlCalibrationPanel: React.FC<Props> = ({ spec, onApplyFittedSpec 
   const [fitting, setFitting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<AdxlCalibrationResponse | null>(null);
-  const [fitResult, setFitResult] = useState<AdxlFitResponse | null>(null);
+  const [fitResult, setFitResult] = useState<AdxlFitResponse | null>(initialFitResult);
   const [fitApplied, setFitApplied] = useState<boolean>(false);
 
   const xInputRef = useRef<HTMLInputElement | null>(null);
@@ -568,6 +574,11 @@ export const AdxlCalibrationPanel: React.FC<Props> = ({ spec, onApplyFittedSpec 
   const calibratedAxes = (["X", "Y"] as const)
     .map((ax) => result?.axes?.[ax])
     .filter((d): d is AdxlAxisCalibrationData => Boolean(d));
+
+  const identSummary = useMemo(
+    () => summarizeAdxlIdentifiability(fitResult?.identifiability ?? null),
+    [fitResult?.identifiability]
+  );
 
   return (
     <div className="adxl-panel">
@@ -732,6 +743,136 @@ export const AdxlCalibrationPanel: React.FC<Props> = ({ spec, onApplyFittedSpec 
           ) : (
             <div className="adxl-fit-summary" style={{ color: "var(--muted)" }}>
               Model already closely matches measured peaks — no parameter updates required.
+            </div>
+          )}
+
+          {identSummary && (
+            <div className="sub-block adxl-ident-block" data-identifiability-status={identSummary.status}>
+              <div className="adxl-ident-header">
+                <span className="sub-block-title">Parameter Identifiability</span>
+                <span className="badge-pill-row">
+                  <span className={`badge-pill ${identSummary.badgeTone}`}>
+                    {identSummary.badgeLabel}
+                  </span>
+                  {identSummary.conditionNumberText && (
+                    <span className="badge-pill">{identSummary.conditionNumberText}</span>
+                  )}
+                </span>
+              </div>
+
+              {identSummary.summary && (
+                <p className="adxl-ident-summary">{identSummary.summary}</p>
+              )}
+
+              {(identSummary.identifiableLabels.length > 0 ||
+                identSummary.unidentifiableLabels.length > 0) && (
+                <div className="adxl-ident-param-groups">
+                  {identSummary.identifiableLabels.length > 0 && (
+                    <div className="adxl-ident-param-row">
+                      <span className="adxl-ident-param-label">Identifiable</span>
+                      <span className="badge-pill-row">
+                        {identSummary.identifiableLabels.map((lbl) => (
+                          <span key={lbl} className="badge-pill ok">
+                            {lbl}
+                          </span>
+                        ))}
+                      </span>
+                    </div>
+                  )}
+                  {identSummary.unidentifiableLabels.length > 0 && (
+                    <div className="adxl-ident-param-row">
+                      <span className="adxl-ident-param-label">Weak / Unconstrained</span>
+                      <span className="badge-pill-row">
+                        {identSummary.unidentifiableLabels.map((lbl) => (
+                          <span key={lbl} className="badge-pill warn">
+                            {lbl}
+                          </span>
+                        ))}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {identSummary.confoundedPairs.length > 0 && (
+                <div className="adxl-confounded-list">
+                  <div className="adxl-ident-sublabel">Confounded Parameter Pairs</div>
+                  {identSummary.confoundedPairs.map((pair) => (
+                    <div key={pair.id} className="adxl-confounded-item">
+                      <div className="adxl-confounded-head">
+                        <strong>
+                          {pair.paramALabel} ↔ {pair.paramBLabel}
+                        </strong>
+                        <span className="badge-pill warn">{pair.correlationText}</span>
+                        <span className="badge-pill">{pair.directionLabel}</span>
+                      </div>
+                      <p className="adxl-confounded-explain">{pair.explanation}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {identSummary.competingFits.length > 0 && (
+                <details
+                  className="sub-accordion adxl-competing-details"
+                  open={identSummary.status !== "identifiable"}
+                >
+                  <summary>
+                    <span>Competing Plausible Fits</span>
+                    <span className="sub-accordion-tag">
+                      {identSummary.competingFits.length} solution
+                      {identSummary.competingFits.length === 1 ? "" : "s"}
+                    </span>
+                  </summary>
+                  <div className="adxl-fit-table-wrap">
+                    <table className="adxl-fit-table adxl-competing-table">
+                      <thead>
+                        <tr>
+                          <th>#</th>
+                          <th>Belt</th>
+                          <th>Joint</th>
+                          <th>Rail</th>
+                          <th>Err / ΔLoss</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {identSummary.competingFits.map((fit) => (
+                          <tr key={fit.rank} title={fit.summary}>
+                            <td>{fit.rank}</td>
+                            <td>{fit.tensionText}</td>
+                            <td>{fit.jointLabel}</td>
+                            <td>{fit.railLabel}</td>
+                            <td className="adxl-fit-vals">
+                              {fit.errorText} ({fit.lossDeltaText})
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </details>
+              )}
+
+              {identSummary.nextMeasurement.hasAction && (
+                <div className="adxl-next-meas" data-next-measurement="present">
+                  <div className="adxl-next-meas-title">
+                    Recommended Next Measurement: {identSummary.nextMeasurement.title}
+                  </div>
+                  <p className="adxl-next-meas-action">
+                    {identSummary.nextMeasurement.suggestedAction}
+                  </p>
+                  {identSummary.nextMeasurement.rationale && (
+                    <p className="adxl-next-meas-rationale">
+                      {identSummary.nextMeasurement.rationale}
+                    </p>
+                  )}
+                  {identSummary.nextMeasurement.expectedSeparationMetric && (
+                    <div className="adxl-next-meas-metric">
+                      Separates via: {identSummary.nextMeasurement.expectedSeparationMetric}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 

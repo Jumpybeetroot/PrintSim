@@ -2,6 +2,7 @@ import { getSceneState, subscribeSceneState } from "./viewport/sceneState";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TooltipLayer } from "./components/TooltipLayer";
 import { BaseMachineModal } from "./components/BaseMachineModal";
+import { KlipperImportModal } from "./components/KlipperImportModal";
 import { SettingsSearchModal } from "./components/SettingsSearchModal";
 import {
   jumpToSettingInDom,
@@ -951,6 +952,7 @@ export default function App() {
   const [catalog, setCatalog] = useState<CatalogResponse | null>(null);
   const [selectedPreset, setSelectedPreset] = useState<string>("ldo_voron_trident_revd_300");
   const [baseMachineModalOpen, setBaseMachineModalOpen] = useState<boolean>(false);
+  const [klipperImportOpen, setKlipperImportOpen] = useState<boolean>(false);
   const [filamentId, setFilamentId] = useState<string>("pla");
   const [spec, setSpec] = useState<PrinterSpecData | null>(null);
   const [yamlText, setYamlText] = useState<string>("");
@@ -4063,10 +4065,22 @@ export default function App() {
         presets={catalog?.presets ?? []}
         selectedPreset={selectedPreset}
         onSelectPreset={loadPreset}
+        onOpenKlipperImport={() => {
+          saveBaseMachineChosenPreference(true);
+          setBaseMachineModalOpen(false);
+          setKlipperImportOpen(true);
+        }}
         onClose={() => {
           saveBaseMachineChosenPreference(true);
           setBaseMachineModalOpen(false);
         }}
+      />
+
+      <KlipperImportModal
+        open={klipperImportOpen}
+        baseSpec={spec}
+        onApplySpec={handleSpecChange}
+        onClose={() => setKlipperImportOpen(false)}
       />
 
       {IS_STATIC_PAGES && (

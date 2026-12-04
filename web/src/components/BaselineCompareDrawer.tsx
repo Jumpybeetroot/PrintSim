@@ -23,8 +23,14 @@ import {
 } from "../utils/a11y";
 import { extractComparePsdPoints } from "../utils/chartA11y";
 import {
+  formatAbUncertaintyVerdict,
+  resolveBreakEvenBomQuote,
+} from "../utils/compareInsights";
+import {
   AxisShaperGraph,
+  BomBreakEvenQuote,
   CatalogResponse,
+  PairedAbUncertaintyReport,
   PrinterBOMResponse,
   PrinterSpecData,
   SimulationResponse,
@@ -42,6 +48,8 @@ export interface BaselineCompareDrawerProps {
   currentBom: PrinterBOMResponse | null;
   catalog: CatalogResponse | null;
   guidedGoal?: WizardGoal;
+  abUncertainty?: PairedAbUncertaintyReport | null;
+  breakevenQuote?: BomBreakEvenQuote | null;
   onPinCurrent?: () => void;
   onApplySpec?: (next: PrinterSpecData, changeLabel?: string) => void;
 }
@@ -545,6 +553,8 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
   currentBom,
   catalog,
   guidedGoal = "accel",
+  abUncertainty,
+  breakevenQuote,
   onPinCurrent,
   onApplySpec,
 }) => {
@@ -773,6 +783,26 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
   const nextEditHeadline = useMemo(
     () => buildGuidedGoalHeadline(currentSim, currentSpec, catalog, guidedGoal, currentBom),
     [currentSim, currentSpec, catalog, guidedGoal, currentBom]
+  );
+
+  const resolvedAbUncertainty = useMemo(
+    () =>
+      formatAbUncertaintyVerdict(
+        abUncertainty ?? currentSim?.ab_uncertainty ?? baselineSim?.ab_uncertainty ?? null
+      ),
+    [abUncertainty, currentSim?.ab_uncertainty, baselineSim?.ab_uncertainty]
+  );
+
+  const breakEvenBom = useMemo(
+    () =>
+      resolveBreakEvenBomQuote(
+        baselineBom,
+        currentBom,
+        baselineSim,
+        currentSim,
+        breakevenQuote ?? null
+      ),
+    [baselineBom, currentBom, baselineSim, currentSim, breakevenQuote]
   );
 
   const primaryMetricId = GOAL_PRIMARY_METRIC_ID[guidedGoal];
@@ -1353,24 +1383,33 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
             <div className="compare-section compare-verdict-card" data-compare-state="changed">
               <div className="compare-verdict-head">
                 <span className="badge-pill info">Goal: {WIZARD_GOAL_LABELS[guidedGoal]}</span>
-                {goalMetric && (
+                {resolvedAbUncertainty ? (
                   <span
-                    className={`badge-pill ${
-                      goalMetric.deltaCls === "better"
-                        ? "ok"
-                        : goalMetric.deltaCls === "worse"
-                          ? "bad"
-                          : ""
-                    }`}
+                    className={`badge-pill ${resolvedAbUncertainty.tone}`}
+                    data-ab-verdict={resolvedAbUncertainty.verdict}
                   >
-                    {goalMetric.deltaCls === "better"
-                      ? isSmallGoalDelta
-                        ? "Small Nominal Gain"
-                        : "Goal Improved"
-                      : goalMetric.deltaCls === "worse"
-                        ? "Goal Regressed"
-                        : "Goal Unchanged"}
+                    {resolvedAbUncertainty.label}
                   </span>
+                ) : (
+                  goalMetric && (
+                    <span
+                      className={`badge-pill ${
+                        goalMetric.deltaCls === "better"
+                          ? "ok"
+                          : goalMetric.deltaCls === "worse"
+                            ? "bad"
+                            : ""
+                      }`}
+                    >
+                      {goalMetric.deltaCls === "better"
+                        ? isSmallGoalDelta
+                          ? "Small Nominal Gain"
+                          : "Goal Improved"
+                        : goalMetric.deltaCls === "worse"
+                          ? "Goal Regressed"
+                          : "Goal Unchanged"}
+                    </span>
+                  )
                 )}
               </div>
 
@@ -1417,13 +1456,36 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
                 </div>
               </div>
 
-              <p className="compare-repeatability-note">
-                <strong>Nominal model delta:</strong> paired prediction intervals are not yet
-                computed.
-                {isSmallGoalDelta
-                  ? " This goal delta is under 5% and may fall within typical build and ADXL repeatability."
-                  : " Treat small shifts (<5%) as within typical build and measurement repeatability."}
-              </p>
+              {resolvedAbUncertainty ? (
+                <div
+                  className={`compare-uncertainty-callout tone-${resolvedAbUncertainty.tone}`}
+                  data-ab-uncertainty="present"
+                >
+                  <div className="compare-uncertainty-head">
+                    <strong>Paired Uncertainty (90% PI):</strong>
+                    {resolvedAbUncertainty.intervalText && (
+                      <span className="compare-uncertainty-interval">
+                        {resolvedAbUncertainty.intervalText}
+                      </span>
+                    )}
+                    {resolvedAbUncertainty.winProbText && (
+                      <span className="badge-pill">{resolvedAbUncertainty.winProbText}</span>
+                    )}
+                    {resolvedAbUncertainty.sampleCount && (
+                      <span className="badge-pill">n = {resolvedAbUncertainty.sampleCount}</span>
+                    )}
+                  </div>
+                  <p className="compare-uncertainty-reason">{resolvedAbUncertainty.reason}</p>
+                </div>
+              ) : (
+                <p className="compare-repeatability-note">
+                  <strong>Nominal model delta:</strong> paired prediction intervals are not yet
+                  computed.
+                  {isSmallGoalDelta
+                    ? " This goal delta is under 5% and may fall within typical build and ADXL repeatability."
+                    : " Treat small shifts (<5%) as within typical build and measurement repeatability."}
+                </p>
+              )}
             </div>
           )}
 
@@ -1493,6 +1555,26 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
                       ? `Show all ${metrics.length} identical rows`
                       : `Show ${unchangedMetrics.length} unchanged row${unchangedMetrics.length === 1 ? "" : "s"}`}
                 </button>
+              </div>
+            )}
+
+            {breakEvenBom && (
+              <div
+                className={`compare-breakeven-callout tone-${breakEvenBom.statusTone}`}
+                data-breakeven-bom="present"
+              >
+                <div className="compare-breakeven-head">
+                  <strong>Break-Even BOM Quote</strong>
+                  <span className={`badge-pill ${breakEvenBom.statusTone}`}>
+                    {breakEvenBom.headline}
+                  </span>
+                </div>
+                <p className="compare-breakeven-detail">{breakEvenBom.detail}</p>
+                {breakEvenBom.unpricedItems.length > 0 && (
+                  <div className="compare-breakeven-items">
+                    Unpriced hardware: {breakEvenBom.unpricedItems.join(", ")}
+                  </div>
+                )}
               </div>
             )}
           </div>

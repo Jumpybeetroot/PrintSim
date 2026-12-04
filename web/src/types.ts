@@ -1271,6 +1271,21 @@ export interface StockNestingSummary {
   bar_cuts_mm: number[][];
 }
 
+export interface BomBreakEvenQuote {
+  basis?: string;
+  target_total_cost_usd?: number | null;
+  known_subtotal_usd?: number;
+  unpriced_items?: string[];
+  unpriced_total_quantity?: number;
+  unpriced_unit?: string | null;
+  breakeven_unpriced_budget_usd: number | null;
+  breakeven_unit_cost_usd?: number | null;
+  raw_headroom_usd?: number | null;
+  meets_target_if_priced?: boolean | null;
+  decision?: string;
+  reason?: string;
+}
+
 export interface PrinterBOMResponse {
   printer_name: string;
   architecture: string;
@@ -1281,6 +1296,8 @@ export interface PrinterBOMResponse {
   total_cost_usd: number | null;
   known_subtotal_usd?: number;
   unpriced_items?: string[];
+  breakeven_unpriced_budget_usd?: number | null;
+  breakeven_quote?: BomBreakEvenQuote | null;
   total_mass_kg: number;
   total_fasteners: number;
   total_belt_length_m: number;
@@ -3559,7 +3576,9 @@ export interface SimulationResponse {
   bom_total_cost_usd?: number | null;
   bom_known_subtotal_usd?: number;
   bom_unpriced_items?: string[];
+  breakeven_unpriced_budget_usd?: number | null;
   bom_total_mass_kg?: number;
+  ab_uncertainty?: PairedAbUncertaintyReport | null;
   thermal_structural?: ThermalStructuralReport;
   bed_plate_fea?: BedPlateFeaData | null;
   workspace_frf?: WorkspaceFRFData;
@@ -4302,6 +4321,97 @@ export interface AdxlFitChange {
   reason: string;
 }
 
+export type PairedAbVerdict = "supported_gain" | "supported_regression" | "indistinguishable";
+
+export interface PairedAbMetricUncertainty {
+  metric?: string;
+  unit?: string;
+  higher_is_better?: boolean;
+  nominal_delta?: number;
+  lower: number;
+  median: number;
+  upper: number;
+  interval_width?: number;
+  prob_candidate_beats_baseline: number;
+  prob_baseline_beats_candidate?: number;
+  prob_tie?: number;
+  verdict: PairedAbVerdict;
+}
+
+export interface PairedAbUncertaintyReport {
+  primary_metric: string;
+  verdict: PairedAbVerdict;
+  verdict_reason?: string;
+  is_identical?: boolean;
+  n?: number;
+  metrics?: Record<string, PairedAbMetricUncertainty>;
+}
+
+export type AdxlIdentifiabilityStatus = "identifiable" | "partially_confounded" | "confounded";
+
+export interface AdxlParameterProfile {
+  parameter: string;
+  label: string;
+  status: "identifiable" | "weakly_identifiable" | "non_identifiable" | "fixed";
+  best_value: number | string;
+  plausible_values: Array<number | string>;
+  plausible_range?: [number, number] | null;
+  normalized_span?: number;
+  local_sensitivity_pct_per_step?: number;
+}
+
+export interface AdxlConfoundedPair {
+  param_a: string;
+  param_b: string;
+  correlation: number;
+  tradeoff_direction: "compensating" | "co_varying" | "ambiguous";
+  explanation: string;
+  max_cross_span?: number;
+}
+
+export interface AdxlCompetingFit {
+  rank: number;
+  belt_tension_n: number;
+  corner_joint_type: string;
+  rail_preload: string;
+  rail_quality: string;
+  data_loss: number;
+  loss_delta: number;
+  mean_abs_error_pct: number;
+  axis_peak_hz: Record<string, number>;
+  summary: string;
+}
+
+export interface AdxlNextMeasurementRecommendation {
+  kind:
+    | "none"
+    | "second_workspace_position"
+    | "toolhead_mass_delta"
+    | "static_deflection_check"
+    | "belt_pluck_tension"
+    | "hardware_inspection";
+  title: string;
+  rationale: string;
+  target_parameters: string[];
+  expected_separation_metric: string;
+  suggested_action: string;
+}
+
+export interface AdxlIdentifiabilityReport {
+  overall_status: AdxlIdentifiabilityStatus;
+  objective_tolerance: number;
+  best_data_loss: number;
+  condition_number: number | null;
+  fixed_params?: Record<string, number | string>;
+  identifiable_parameters: string[];
+  unidentifiable_parameters: string[];
+  parameter_profiles?: Record<string, AdxlParameterProfile>;
+  confounded_pairs: AdxlConfoundedPair[];
+  competing_fits: AdxlCompetingFit[];
+  recommended_next_measurement: AdxlNextMeasurementRecommendation;
+  summary: string;
+}
+
 export interface AdxlFitResponse {
   printer_name: string;
   before_mean_abs_error_pct: number;
@@ -4311,6 +4421,7 @@ export interface AdxlFitResponse {
   fitted_spec: PrinterSpecData;
   changes: AdxlFitChange[];
   summary: string;
+  identifiability?: AdxlIdentifiabilityReport | null;
 }
 
 export interface SilBenchRequest {

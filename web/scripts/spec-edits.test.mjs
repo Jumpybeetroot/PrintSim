@@ -18,6 +18,11 @@ let KlipperShaperPsdCard;
 let WorkspaceHeatmapBlock;
 let a11y;
 let chartA11y;
+let compareInsights;
+let adxlIdentifiability;
+let klipperImport;
+let AdxlCalibrationPanel;
+let KlipperImportModal;
 before(async () => {
   vite = await createServer({
     root: fileURLToPath(new URL("../", import.meta.url)),
@@ -37,6 +42,11 @@ before(async () => {
   ({ WorkspaceHeatmapBlock } = await vite.ssrLoadModule("/src/components/WorkspaceHeatmapBlock.tsx"));
   a11y = await vite.ssrLoadModule("/src/utils/a11y.ts");
   chartA11y = await vite.ssrLoadModule("/src/utils/chartA11y.ts");
+  compareInsights = await vite.ssrLoadModule("/src/utils/compareInsights.ts");
+  adxlIdentifiability = await vite.ssrLoadModule("/src/utils/adxlIdentifiability.ts");
+  klipperImport = await vite.ssrLoadModule("/src/utils/klipperImport.ts");
+  ({ AdxlCalibrationPanel } = await vite.ssrLoadModule("/src/components/AdxlCalibrationPanel.tsx"));
+  ({ KlipperImportModal } = await vite.ssrLoadModule("/src/components/KlipperImportModal.tsx"));
 });
 after(async () => { await vite?.close(); });
 
@@ -450,4 +460,275 @@ test("keyboard navigation and dialog focus-return helpers behave deterministical
   assert.equal(focused, "opener");
   assert.equal(a11y.restoreFocusSafely(detached), false);
   assert.equal(focused, "opener");
+});
+
+test("BaselineCompareDrawer surfaces break-even BOM quote and paired A/B uncertainty badges", () => {
+  const { spec, sim } = makeTridentFixture();
+  const upgradedSpec = structuredClone(spec);
+  upgradedSpec.gantry.belt.type = "gt2_9mm";
+  const upgradedSim = structuredClone(sim);
+  upgradedSim.modal_fea.shaper_y.effective_freq_hz = 48.0;
+  upgradedSim.modal_fea.shaper_y.max_accel_mm_s2 = 7400;
+  upgradedSim.motion_limits.achievable_max_accel_mm_s2 = 7400;
+
+  const baseBom = { total_cost_usd: 972, known_subtotal_usd: 972, unpriced_items: [] };
+  const unpricedCurBom = {
+    total_cost_usd: null,
+    known_subtotal_usd: 820,
+    unpriced_items: ["Custom Linear Motor Pair"],
+    breakeven_unpriced_budget_usd: 152,
+  };
+
+  const be = compareInsights.resolveBreakEvenBomQuote(baseBom, unpricedCurBom, sim, upgradedSim);
+  assert.equal(be.breakevenUnpricedBudgetUsd, 152);
+  assert.match(be.headline, /Break-even unpriced quote ≤ \$152\.00/);
+  assert.deepEqual(be.unpricedItems, ["Custom Linear Motor Pair"]);
+
+  const gainBadge = compareInsights.formatAbUncertaintyVerdict({
+    primary_metric: "achievable_max_accel_mm_s2",
+    verdict: "supported_gain",
+    n: 24,
+    metrics: {
+      achievable_max_accel_mm_s2: {
+        unit: "mm/s^2",
+        lower: 1200,
+        median: 1800,
+        upper: 2350,
+        prob_candidate_beats_baseline: 0.96,
+        verdict: "supported_gain",
+      },
+    },
+  });
+  assert.equal(gainBadge.label, "Supported Gain");
+  assert.equal(gainBadge.tone, "ok");
+  assert.match(gainBadge.intervalText, /\[\+1,200, \+2,350\] mm\/s²/);
+
+  const tieBadge = compareInsights.formatAbUncertaintyVerdict({
+    primary_metric: "achievable_max_accel_mm_s2",
+    verdict: "indistinguishable",
+    n: 24,
+    metrics: {
+      achievable_max_accel_mm_s2: {
+        unit: "mm/s^2",
+        lower: -140,
+        median: 90,
+        upper: 310,
+        prob_candidate_beats_baseline: 0.62,
+        verdict: "indistinguishable",
+      },
+    },
+  });
+  assert.equal(tieBadge.label, "Indistinguishable");
+  assert.equal(tieBadge.tone, "warn");
+
+  const htmlGain = renderToStaticMarkup(createElement(BaselineCompareDrawer, {
+    open: true,
+    onClose: () => {},
+    baselineSim: sim,
+    baselineSpec: spec,
+    baselineBom: baseBom,
+    baselineLabel: "Stock Trident",
+    currentSim: {
+      ...upgradedSim,
+      ab_uncertainty: {
+        primary_metric: "achievable_max_accel_mm_s2",
+        verdict: "supported_gain",
+        n: 24,
+        metrics: {
+          achievable_max_accel_mm_s2: {
+            unit: "mm/s^2",
+            lower: 1200,
+            median: 1800,
+            upper: 2350,
+            prob_candidate_beats_baseline: 0.96,
+            verdict: "supported_gain",
+          },
+        },
+      },
+    },
+    currentSpec: upgradedSpec,
+    currentBom: unpricedCurBom,
+    catalog: null,
+    guidedGoal: "accel",
+  }));
+  assert.match(htmlGain, /Supported Gain/);
+  assert.match(htmlGain, /Paired Uncertainty \(90% PI\)/);
+  assert.match(htmlGain, /Break-Even BOM Quote/);
+  assert.match(htmlGain, /Break-even unpriced quote ≤ \$152\.00/);
+  assert.match(htmlGain, /Custom Linear Motor Pair/);
+
+  const htmlTie = renderToStaticMarkup(createElement(BaselineCompareDrawer, {
+    open: true,
+    onClose: () => {},
+    baselineSim: sim,
+    baselineSpec: spec,
+    baselineBom: baseBom,
+    baselineLabel: "Stock Trident",
+    currentSim: upgradedSim,
+    currentSpec: upgradedSpec,
+    currentBom: baseBom,
+    catalog: null,
+    guidedGoal: "accel",
+    abUncertainty: {
+      primary_metric: "achievable_max_accel_mm_s2",
+      verdict: "indistinguishable",
+      n: 24,
+      metrics: {
+        achievable_max_accel_mm_s2: {
+          unit: "mm/s^2",
+          lower: -120,
+          median: 80,
+          upper: 260,
+          prob_candidate_beats_baseline: 0.61,
+          verdict: "indistinguishable",
+        },
+      },
+    },
+  }));
+  assert.match(htmlTie, /Indistinguishable/);
+  assert.doesNotMatch(htmlTie, /paired prediction intervals are not yet computed/i);
+});
+
+test("AdxlCalibrationPanel surfaces Rank 11 identifiability diagnostics, confounded pairs, competing fits, and next measurement", () => {
+  const { spec } = makeTridentFixture();
+  const identReport = {
+    overall_status: "confounded",
+    objective_tolerance: 0.08,
+    best_data_loss: 0.14,
+    condition_number: 42.6,
+    identifiable_parameters: ["gantry.rail_preload"],
+    unidentifiable_parameters: ["gantry.belt.pretension_n", "frame.corner_joint_type"],
+    confounded_pairs: [
+      {
+        param_a: "gantry.belt.pretension_n",
+        param_b: "frame.corner_joint_type",
+        correlation: -0.91,
+        tradeoff_direction: "compensating",
+        explanation: "Higher belt tension compensates for softer corner joints at a single bed center sweep.",
+        max_cross_span: 0.72,
+      },
+    ],
+    competing_fits: [
+      {
+        rank: 1,
+        belt_tension_n: 22,
+        corner_joint_type: "blind_joint",
+        rail_preload: "Z1",
+        rail_quality: "hiwin_genuine",
+        data_loss: 0.14,
+        loss_delta: 0,
+        mean_abs_error_pct: 2.1,
+        axis_peak_hz: { X: 54.0, Y: 46.0 },
+        summary: "Best fit",
+      },
+      {
+        rank: 2,
+        belt_tension_n: 30,
+        corner_joint_type: "l_bracket",
+        rail_preload: "Z1",
+        rail_quality: "hiwin_genuine",
+        data_loss: 0.17,
+        loss_delta: 0.03,
+        mean_abs_error_pct: 2.6,
+        axis_peak_hz: { X: 53.7, Y: 46.2 },
+        summary: "Competing high-tension / soft-joint fit",
+      },
+    ],
+    recommended_next_measurement: {
+      kind: "belt_pluck_tension",
+      title: "Measure belt pluck frequency",
+      rationale: "Directly pins belt pretension so corner joint stiffness becomes identifiable.",
+      target_parameters: ["gantry.belt.pretension_n", "frame.corner_joint_type"],
+      expected_separation_metric: "Belt pluck Hz (±10 N separates competing fits)",
+      suggested_action: "Pluck the 150 mm free belt span and record its fundamental frequency.",
+    },
+    summary: "Belt tension and corner joint stiffness are confounded on this single-position sweep.",
+  };
+
+  const formatted = adxlIdentifiability.summarizeAdxlIdentifiability(identReport);
+  assert.equal(formatted.badgeLabel, "Confounded");
+  assert.equal(formatted.badgeTone, "bad");
+  assert.deepEqual(formatted.identifiableLabels, ["Rail Preload"]);
+  assert.deepEqual(formatted.unidentifiableLabels, ["Belt Tension", "Corner Joint Stiffness"]);
+  assert.equal(formatted.confoundedPairs[0].paramALabel, "Belt Tension");
+  assert.equal(formatted.confoundedPairs[0].paramBLabel, "Corner Joint Stiffness");
+  assert.equal(formatted.competingFits.length, 2);
+  assert.equal(formatted.nextMeasurement.hasAction, true);
+
+  const html = renderToStaticMarkup(createElement(AdxlCalibrationPanel, {
+    spec,
+    initialFitResult: {
+      printer_name: spec.name,
+      before_mean_abs_error_pct: 12.4,
+      after_mean_abs_error_pct: 2.1,
+      before_axes: {},
+      after_axes: {},
+      fitted_spec: spec,
+      changes: [
+        { field: "gantry.belt.pretension_n", label: "Belt Tension", before: 18, after: 22, reason: "Matched Y peak" },
+      ],
+      summary: "Reduced mean peak error from 12.4% to 2.1%.",
+      identifiability: identReport,
+    },
+  }));
+  assert.match(html, /Parameter Identifiability/);
+  assert.match(html, /Confounded/);
+  assert.match(html, /Belt Tension ↔ Corner Joint Stiffness/);
+  assert.match(html, /Competing Plausible Fits/);
+  assert.match(html, /Measure belt pluck frequency/);
+  assert.match(html, /Pluck the 150 mm free belt span/);
+});
+
+test("Klipper printer.cfg import tags provenance, separates configured vs measured shaper, and lists omitted fields", () => {
+  const { spec } = makeTridentFixture();
+  const cfg = `
+[printer]
+kinematics: corexy
+max_velocity: 480
+max_accel: 14000
+
+[stepper_x]
+rotation_distance: 40
+position_max: 300
+
+[tmc2209 stepper_x]
+run_current: 1.5
+
+[input_shaper]
+shaper_type_x: mzv
+shaper_freq_x: 55.2
+
+#*# <---------------------- SAVE_CONFIG ---------------------->
+#*# [input_shaper]
+#*# shaper_type_y = ei
+#*# shaper_freq_y = 43.8
+`;
+  const preview = klipperImport.buildKlipperImportPreview(cfg, spec, "");
+  assert.equal(preview.proposedSpec.kinematics.max_velocity_mm_s, 480);
+  assert.equal(preview.proposedSpec.kinematics.max_accel_mm_s2, 14000);
+  assert.equal(preview.proposedSpec.kinematics.xy_stepper.run_current_a, 1.5);
+  assert.equal(preview.proposedSpec.gantry.belt.pulley_teeth, 20);
+  assert.equal(preview.configuredShaper.present, true);
+  assert.equal(preview.configuredShaper.isMeasured, false);
+  assert.equal(preview.configuredShaper.provenance, "config_imported");
+  assert.equal(preview.configuredShaper.y.shaperFreqHz, 43.8);
+  assert.equal(preview.measuredResonance.present, false);
+  assert.ok(preview.extractedFields.every((f) => f.provenance === "config_imported"));
+  assert.ok(preview.omittedFields.some((o) => o.fieldPath === "toolhead.total_mass_g" && o.fallbackProvenance === "kit_default"));
+  assert.ok(preview.omittedFields.some((o) => o.fieldPath === "gantry.belt.pretension_n" && o.fallbackProvenance === "kit_default"));
+
+  const modalHtml = renderToStaticMarkup(createElement(KlipperImportModal, {
+    open: true,
+    baseSpec: spec,
+    onApplySpec: () => {},
+    onClose: () => {},
+    initialConfigText: cfg,
+  }));
+  assert.match(modalHtml, /Import Klipper printer\.cfg/);
+  assert.match(modalHtml, /Configured vs\. Measured Shaper Frequency/);
+  assert.match(modalHtml, /config_imported/);
+  assert.match(modalHtml, /Not Measured/);
+  assert.match(modalHtml, /43\.8 Hz/);
+  assert.match(modalHtml, /kit_default/);
+  assert.match(modalHtml, /Toolhead Mass/);
 });

@@ -1672,3 +1672,164 @@
   font-size: var(--fs-xs);
   color: var(--muted);
 }
+
+/* Klipper printer.cfg Import Modal */
+.klipper-import-modal {
+  width: min(820px, 94vw);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.klipper-import-modal .modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.klipper-import-modal .modal-title {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.klipper-import-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  padding-right: 2px;
+  min-height: 0;
+}
+
+.klipper-import-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.klipper-import-toolbar-left,
+.klipper-footer-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.klipper-cfg-textarea {
+  width: 100%;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.klipper-measured-row {
+  margin-top: 8px;
+}
+
+.klipper-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.klipper-shaper-split {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.klipper-shaper-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .klipper-shaper-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.klipper-shaper-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-radius: var(--radius);
+  background: var(--inset);
+}
+
+.klipper-shaper-col-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  color: var(--text);
+}
+
+.klipper-shaper-vals {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.klipper-shaper-empty,
+.klipper-shaper-note {
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.klipper-omitted-list {
+  display: flex;
+  flex-direction: column;
+  margin-top: 6px;
+}
+
+.klipper-omitted-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+}
+
+.klipper-omitted-row:first-child {
+  border-top: none;
+}
+
+.klipper-omitted-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-xs);
+  color: var(--text);
+}
+
+.klipper-omitted-reason {
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  color: var(--muted);
+}

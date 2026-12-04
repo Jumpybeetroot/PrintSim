@@ -6,6 +6,7 @@ export interface BaseMachineModalProps {
   presets: PresetItem[];
   selectedPreset: string;
   onSelectPreset: (presetId: string) => void;
+  onOpenKlipperImport?: () => void;
   onClose: () => void;
 }
 
@@ -110,6 +111,7 @@ export const BaseMachineModal: React.FC<BaseMachineModalProps> = ({
   presets,
   selectedPreset,
   onSelectPreset,
+  onOpenKlipperImport,
   onClose,
 }) => {
   const [activeFamily, setActiveFamily] = useState<PrinterFamilyId>("all");
@@ -321,9 +323,21 @@ export const BaseMachineModal: React.FC<BaseMachineModalProps> = ({
             Selecting a printer automatically pins the stock build as your baseline so every
             upgrade shows live before/after gains.
           </span>
-          <button type="button" className="btn" onClick={onClose}>
-            Keep Current Printer
-          </button>
+          <div className="klipper-footer-actions">
+            {onOpenKlipperImport && (
+              <button
+                type="button"
+                className="btn"
+                onClick={onOpenKlipperImport}
+                title="Import machine limits, steppers, and configured input shaper from a Klipper printer.cfg"
+              >
+                Import printer.cfg
+              </button>
+            )}
+            <button type="button" className="btn" onClick={onClose}>
+              Keep Current Printer
+            </button>
+          </div>
         </div>
       </div>
     </div>
