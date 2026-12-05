@@ -40,6 +40,7 @@ import {
   ZRailProfileType,
 } from "../types";
 import { GantryNumberControl } from "./GantryNumberControl";
+import { BedTargetControl } from "./BedTargetControl";
 import { AppliedUpgradeParts } from "./AppliedUpgradeParts";
 import { ProblemUpgradeChooser } from "./ProblemUpgradeChooser";
 import { SkippedUpgrades, useUpgradePreferences } from "./SkippedUpgrades";
@@ -2960,23 +2961,10 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
               </div>
 
               <div className="field-grid-2">
-                <div className="field-row">
-                  <label htmlFor="gw-bed-temp">Bed Temp (°C)</label>
-                  <input
-                    id="gw-bed-temp"
-                    type="number"
-                    min={25}
-                    max={130}
-                    step={5}
-                    value={Math.round(spec.bed.target_temp_c ?? 60)}
-                    onChange={(e) => {
-                      const v = Math.max(25, Math.min(130, Number(e.target.value) || 60));
-                      update((d) => {
-                        d.bed.target_temp_c = v;
-                      }, `Bed Temp → ${v}°C`);
-                    }}
-                  />
-                </div>
+                <BedTargetControl
+                  id="gw-bed-temp" targetC={spec.bed.target_temp_c}
+                  filamentDefaultC={sim?.thermal.bed_filament_target_temp_c} update={update}
+                />
                 <div className="field-row">
                   <label htmlFor="gw-bed-heater">Bed Heater (W)</label>
                   <input

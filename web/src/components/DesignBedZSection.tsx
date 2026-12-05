@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
+import { BedTargetControl } from "./BedTargetControl";
 import {
   BedMountType,
   CatalogResponse,
@@ -501,11 +502,6 @@ export const DesignBedZSection: React.FC<DesignBedZSectionProps> = ({
   updatePositiveNum,
   materialLabel,
 }) => {
-  const [bedTempDraft, setBedTempDraft] = useState<number>(
-    Math.round(spec.bed.target_temp_c ?? 60)
-  );
-  const bedTempTimerRef = useRef<number | null>(null);
-
   const [bedWidthDraft, setBedWidthDraft] = useState<string>(
     String(Math.round(spec.bed.size_mm[0]))
   );
@@ -515,10 +511,6 @@ export const DesignBedZSection: React.FC<DesignBedZSectionProps> = ({
   const [bedHeaterDraft, setBedHeaterDraft] = useState<string>(
     String(Math.round(spec.bed.heater_power_w))
   );
-
-  useEffect(() => {
-    setBedTempDraft(Math.round(spec.bed.target_temp_c ?? 60));
-  }, [spec.bed.target_temp_c]);
 
   useEffect(() => {
     setBedWidthDraft(String(Math.round(spec.bed.size_mm[0])));
@@ -531,12 +523,6 @@ export const DesignBedZSection: React.FC<DesignBedZSectionProps> = ({
   useEffect(() => {
     setBedHeaterDraft(String(Math.round(spec.bed.heater_power_w)));
   }, [spec.bed.heater_power_w]);
-
-  useEffect(() => {
-    return () => {
-      if (bedTempTimerRef.current != null) window.clearTimeout(bedTempTimerRef.current);
-    };
-  }, []);
 
   const commitBedSizeAxis = (axis: 0 | 1, raw: string) => {
     const current = Math.round(spec.bed.size_mm[axis]);
@@ -576,28 +562,6 @@ export const DesignBedZSection: React.FC<DesignBedZSectionProps> = ({
       },
       `Bed Heater: ${current}W → ${clamped}W`
     );
-  };
-
-  const specBedTempC = Math.round(spec.bed.target_temp_c ?? 60);
-  const commitBedTemp = (rawVal: number) => {
-    const val = Math.max(25, Math.min(130, Math.round(rawVal)));
-    if (bedTempTimerRef.current != null) {
-      window.clearTimeout(bedTempTimerRef.current);
-      bedTempTimerRef.current = null;
-    }
-    if (val === specBedTempC) return;
-    update(
-      (d) => {
-        d.bed.target_temp_c = val;
-      },
-      `Bed Temp: ${specBedTempC}°C → ${val}°C`
-    );
-  };
-
-  const handleBedTempSliderChange = (nextVal: number) => {
-    setBedTempDraft(nextVal);
-    if (bedTempTimerRef.current != null) window.clearTimeout(bedTempTimerRef.current);
-    bedTempTimerRef.current = window.setTimeout(() => commitBedTemp(nextVal), 220);
   };
 
   const currentBedMount: BedMountType = spec.bed.mount_type ?? "kinematic_3pt";
@@ -684,46 +648,12 @@ export const DesignBedZSection: React.FC<DesignBedZSectionProps> = ({
     <div className="section-card" data-design-section="bed">
       <div className="section-title">
         <span>Build Plate &amp; Bed Mount</span>
-        <span className="sub-block-tag">{bedTempDraft}°C</span>
       </div>
 
-      <div className="slider-row">
-        <label htmlFor="db-bed-temp-c-1">
-          <span>Bed Temp (°C)</span>
-          <span className="tension-readout">
-            <strong style={{ color: bedTempDraft >= 100 ? "var(--amber)" : "var(--text)" }}>
-              {bedTempDraft} °C
-            </strong>
-          </span>
-        </label>
-        <div className="tension-control-row">
-          <input id="db-bed-temp-c-1"
-            type="range"
-            min={25}
-            max={130}
-            step={5}
-            value={Math.max(25, Math.min(130, bedTempDraft))}
-            onChange={(e) => handleBedTempSliderChange(Number(e.target.value))}
-            onPointerUp={() => commitBedTemp(bedTempDraft)}
-            onKeyUp={() => commitBedTemp(bedTempDraft)}
-          />
-          <input aria-label="Bed Temp (°C) value"
-            type="number"
-            className="tension-num-input"
-            min={25}
-            max={130}
-            step={5}
-            value={bedTempDraft}
-            onChange={(e) => {
-              const v = Number(e.target.value);
-              if (!Number.isFinite(v)) return;
-              setBedTempDraft(v);
-              if (v >= 25 && v <= 130) commitBedTemp(v);
-            }}
-            onBlur={() => commitBedTemp(bedTempDraft)}
-          />
-        </div>
-      </div>
+      <BedTargetControl
+        id="db-bed-temp-c-1" targetC={spec.bed.target_temp_c}
+        filamentDefaultC={sim?.thermal.bed_filament_target_temp_c} update={update} showSlider
+      />
 
       <div className="field-row">
         <label htmlFor="db-bed-mount-2">

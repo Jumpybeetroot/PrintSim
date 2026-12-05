@@ -811,7 +811,7 @@ export function buildGuidedProblems(
     goal === "flow" ||
     th.max_volumetric_flow_mm3_s < 24 ||
     (ml?.speed_limiting_factor === "hotend_flow" && th.max_volumetric_flow_mm3_s < 30);
-  if (th.target_temp_reachable === false || flowIsLimiting) {
+  if (th.target_exceeds_hotend_rating || th.target_temp_reachable === false || flowIsLimiting) {
     const installed = installedHotendId(spec, catalog);
     const fixes: GuidedFixAction[] = compatibleHotendPresets(spec, catalog)
       .filter((hp) => hp.id !== installed && hp.max_temp_c >= th.target_temp_c)
@@ -830,7 +830,21 @@ export function buildGuidedProblems(
     const noUpgradeReason = fixes.length
       ? undefined
       : `No compatible hotend replacement is listed for ${spec.toolhead.name} at ${th.target_temp_c}°C.`;
-    if (th.target_temp_reachable === false) {
+    if (th.target_exceeds_hotend_rating) {
+      problems.push({
+        id: "hotend_temperature_rating",
+        severity: "critical",
+        priority: 95,
+        category: "thermal",
+        title: "Hotend Temperature Rating Exceeded",
+        metric: `${th.target_temp_c}°C target · ${th.hotend_max_temp_c}°C rating`,
+        why: `Printing ${th.filament_name} at the requested temperature exceeds the installed hotend's rating. Select a filament with a lower printing temperature or a hotend rated for this target.`,
+        step: 3,
+        stepLabel: "View Hotends →",
+        fixes,
+        noUpgradeReason,
+      });
+    } else if (th.target_temp_reachable === false) {
       problems.push({
         id: "hotend_target_unreachable",
         severity: "critical",
@@ -1138,7 +1152,12 @@ export function buildGuidedGoalHeadline(
     limiterTag = "Collision";
     limiterTone = "bad";
   } else if (goal === "flow") {
-    if (th.target_temp_reachable === false) {
+    if (th.target_exceeds_hotend_rating) {
+      limiterHeadline = `${th.target_temp_c}°C target exceeds the hotend's ${th.hotend_max_temp_c}°C rating`;
+      limiterDetail = `The requested ${th.filament_name} operating point has no usable flow.`;
+      limiterTag = "Hotend Rating";
+      limiterTone = "bad";
+    } else if (th.target_temp_reachable === false) {
       limiterHeadline = `Installed hotend cannot reach ${th.target_temp_c}°C target`;
       limiterDetail = `Steady heat loss is ${th.steady_heat_loss_w.toFixed(1)} W with a ${spec.toolhead.hotend.heater_power_w} W heater.`;
       limiterTag = "Heater Limit";

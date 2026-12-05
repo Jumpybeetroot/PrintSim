@@ -12,6 +12,7 @@ import {
 } from "../viewport/motionAmplification";
 import { KlipperShaperPsdCard } from "./KlipperShaperCard";
 import { WorkspaceHeatmapBlock } from "./WorkspaceHeatmapBlock";
+import { heatupText, ThermalOperatingMetrics } from "./ThermalOperatingMetrics";
 import { ShaperIsolationCard, activeRigidItems } from "./ShaperIsolationCard";
 import { ShakeTuneDiagnosticsCard } from "./ShakeTuneDiagnosticsCard";
 import { KalicoUsableAccelCard } from "./KalicoUsableAccelCard";
@@ -71,6 +72,8 @@ import {
 interface Props {
   sim: SimulationResponse | null;
   deepVerifyResult: DeepVerifyResponse | null;
+  deepVerifyLoading?: boolean;
+  onRunPceSensitivity?: () => void;
   viewingDeepSim: boolean;
   onToggleViewingDeepSim: (useDeep: boolean) => void;
   onInspectDeepFea: () => void;
@@ -118,7 +121,7 @@ interface Props {
   onRunBeltSim?: (
     choice: BeltSimScenarioChoice,
     spec: PrinterSpecData,
-    options?: { fastPreview?: boolean }
+    options?: { fastPreview?: boolean; enableYaw?: boolean }
   ) => void;
   onCancelBeltSim?: () => void;
   beltPlayback?: BeltPlaybackStore;
@@ -1526,12 +1529,16 @@ const WeightShaperPotentialCard: React.FC<{
 
 const DeepVerifyCard: React.FC<{
   result: DeepVerifyResponse;
+  loading?: boolean;
+  onRunPceSensitivity?: () => void;
   viewingDeepSim: boolean;
   onToggleViewingDeepSim: (useDeep: boolean) => void;
   onInspectDeepFea: () => void;
   onDismiss: () => void;
 }> = ({
   result,
+  loading,
+  onRunPceSensitivity,
   viewingDeepSim,
   onToggleViewingDeepSim,
   onInspectDeepFea,
@@ -1701,7 +1708,23 @@ const DeepVerifyCard: React.FC<{
         <div className="signoff-block">
           <div className="signoff-subhead">
             <span>Top Uncertainty Drivers</span>
-            <span className="signoff-submeta">Share of resonance / flex variance</span>
+            <span className="signoff-submeta">
+              Share of resonance / flex variance
+              {!result.pce_sensitivity && onRunPceSensitivity && (
+                <>
+                  {" · "}
+                  <button
+                    type="button"
+                    className="btn small"
+                    disabled={Boolean(loading)}
+                    onClick={onRunPceSensitivity}
+                    title="Run sparse Legendre PCE global sensitivity (Sobol S_i / S_Ti / pairwise interactions)"
+                  >
+                    {loading ? "Running PCE…" : "Run PCE Sobol"}
+                  </button>
+                </>
+              )}
+            </span>
           </div>
           <div className="signoff-drivers">
             {unc.drivers.slice(0, 4).map((d) => (
@@ -1723,6 +1746,47 @@ const DeepVerifyCard: React.FC<{
           </div>
         </div>
       )}
+
+      {result.pce_sensitivity?.status === "ok" &&
+        result.pce_sensitivity.metrics?.min_axis_hz && (
+          <div className="signoff-block">
+            <div className="signoff-subhead">
+              <span>Sparse PCE Sobol Sensitivity (min f)</span>
+              <span className="signoff-submeta">
+                N={result.pce_sensitivity.n_samples} · Q²_LOO{" "}
+                {result.pce_sensitivity.metrics.min_axis_hz.q2_loo.toFixed(3)} · Interaction{" "}
+                {(
+                  100 * result.pce_sensitivity.metrics.min_axis_hz.total_interaction_share
+                ).toFixed(1)}
+                %
+              </span>
+            </div>
+            <table className="deep-verify-table">
+              <thead>
+                <tr>
+                  <th>Parameter</th>
+                  <th className="num">S_i (Main)</th>
+                  <th className="num">S_Ti (Total)</th>
+                  <th className="num">Interaction</th>
+                </tr>
+              </thead>
+              <tbody>
+                {result.pce_sensitivity.metrics.min_axis_hz.ranked_sobol
+                  .slice(0, 5)
+                  .map((row) => (
+                    <tr key={row.group_id}>
+                      <td>{row.label}</td>
+                      <td className="num">{(100 * row.sobol_first).toFixed(1)}%</td>
+                      <td className="num">
+                        <strong>{(100 * row.sobol_total).toFixed(1)}%</strong>
+                      </td>
+                      <td className="num">{(100 * row.sobol_interaction).toFixed(1)}%</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
+        )}
 
       {checks.length > 0 && (
         <div className="signoff-checks">
@@ -2509,6 +2573,8 @@ const ModalVibrationModesCard: React.FC<{
 export const MetricsPanel: React.FC<Props> = ({
   sim,
   deepVerifyResult,
+  deepVerifyLoading,
+  onRunPceSensitivity,
   viewingDeepSim,
   onToggleViewingDeepSim,
   onInspectDeepFea,
@@ -3240,6 +3306,8 @@ export const MetricsPanel: React.FC<Props> = ({
         {deepVerifyResult && (
           <DeepVerifyCard
             result={deepVerifyResult}
+            loading={deepVerifyLoading}
+            onRunPceSensitivity={onRunPceSensitivity}
             viewingDeepSim={viewingDeepSim}
             onToggleViewingDeepSim={onToggleViewingDeepSim}
             onInspectDeepFea={onInspectDeepFea}
@@ -5189,12 +5257,74 @@ export const MetricsPanel: React.FC<Props> = ({
                       <span>Belt Peak Tension</span>
                       <span
                         className={`metric-val ${
-                          kin.belt_slip_risk || kin.belt_overtension_risk ? "tag-bad" : "tag-ok"
+                          kin.belt_slip_risk ||
+                          kin.belt_overtension_risk ||
+                          kin.belt_span_unloading_risk ||
+                          kin.belt_tooth_jump_risk
+                            ? "tag-bad"
+                            : "tag-ok"
                         }`}
                       >
-                        {kin.belt_peak_tension_n.toFixed(1)} N {kin.belt_slip_risk ? "(SLIP)" : ""}
+                        {kin.belt_peak_tension_n.toFixed(1)} N{" "}
+                        {kin.belt_span_unloading_risk
+                          ? "(UNLOAD)"
+                          : kin.belt_tooth_jump_risk
+                          ? "(TOOTH JUMP)"
+                          : kin.belt_slip_risk
+                          ? "(SLIP)"
+                          : ""}
                       </span>
                     </div>
+                    {kin.belt_min_slack_tension_n != null && kin.belt_worst_slack_load_share != null && (
+                      <div
+                        className="metric-kv"
+                        title="Worst-corner slack-span tension after asymmetric span-length load sharing (unloads at <= 0 N; tooth-jump warning below 20% of loop pull or < 6 teeth in mesh)"
+                      >
+                        <span>Corner Slack Tension</span>
+                        <span
+                          className={`metric-val ${
+                            kin.belt_span_unloading_risk
+                              ? "tag-bad"
+                              : kin.belt_tooth_jump_risk
+                              ? "tag-warn"
+                              : "tag-ok"
+                          }`}
+                        >
+                          {kin.belt_min_slack_tension_n.toFixed(1)} N ·{" "}
+                          {Math.round(kin.belt_worst_slack_load_share * 100)}% split
+                        </span>
+                      </div>
+                    )}
+                    {sim.workspace_frf?.foc_min_phase_margin_deg != null && (
+                      <div
+                        className="metric-kv"
+                        title="Minimum MIMO open-loop FOC phase & gain margin across the workspace and belt anti-resonance (targets: >= 35 deg PM, >= 8 dB GM)"
+                      >
+                        <span>FOC Stability Margin</span>
+                        <span
+                          className={`metric-val ${
+                            sim.workspace_frf.foc_stability_risk ? "tag-bad" : "tag-ok"
+                          }`}
+                        >
+                          {sim.workspace_frf.foc_min_phase_margin_deg.toFixed(1)}° PM
+                          {sim.workspace_frf.foc_min_gain_margin_db != null
+                            ? ` · ${sim.workspace_frf.foc_min_gain_margin_db.toFixed(1)} dB GM`
+                            : ""}
+                        </span>
+                      </div>
+                    )}
+                    {kin.foc_uncompensated_vel_lag_um != null && (
+                      <div
+                        className="metric-kv"
+                        title="Steady-state FOC following error in step/dir position mode without velocity FF (v / omega_p) vs with velocity FF enabled (a / (omega_v * omega_p))"
+                      >
+                        <span>FOC Lag (No-FF / Vel-FF)</span>
+                        <span className="metric-val">
+                          {Math.round(kin.foc_uncompensated_vel_lag_um)} /{" "}
+                          {(kin.foc_vel_ff_accel_lag_um ?? 0).toFixed(1)} µm
+                        </span>
+                      </div>
+                    )}
                     {kin.frame_belt_preload_n != null && (
                       <div className="metric-kv">
                         <span>Frame Belt Preload</span>
@@ -5256,12 +5386,42 @@ export const MetricsPanel: React.FC<Props> = ({
                     {(kin.motor_overcurrent_risk ||
                       kin.motor_thermal_risk ||
                       kin.belt_overtension_risk ||
+                      kin.belt_span_unloading_risk ||
+                      kin.belt_tooth_jump_risk ||
+                      sim.workspace_frf?.foc_stability_risk ||
                       kin.shaft_bending_risk ||
                       kin.bracket_creep_risk ||
                       kin.steel_core_fatigue_risk ||
                       kin.belt_bend_fatigue_risk ||
                       kin.belt_creep_risk) && (
                       <div className="warning-pill-stack">
+                        {kin.belt_span_unloading_risk && (
+                          <div className="warning-pill bad">
+                            ⚠ Corner belt span unloads (min slack{" "}
+                            {(kin.belt_min_slack_tension_n ?? 0).toFixed(1)} N ≤ 0 N) — raise
+                            pretension or lower accel
+                          </div>
+                        )}
+                        {kin.belt_tooth_jump_risk && !kin.belt_span_unloading_risk && (
+                          <div className="warning-pill warn">
+                            ⚠ Belt tooth-jump risk
+                            {kin.belt_teeth_in_mesh != null && kin.belt_teeth_in_mesh < 6
+                              ? ` (${kin.belt_teeth_in_mesh.toFixed(1)} teeth in mesh < 6)`
+                              : ` (corner slack ${(kin.belt_min_slack_tension_n ?? 0).toFixed(1)} N below 20% seating margin)`}
+                          </div>
+                        )}
+                        {sim.workspace_frf?.foc_stability_risk && (
+                          <div className="warning-pill bad">
+                            ⚠ FOC closed-loop stability margin low (
+                            {sim.workspace_frf.foc_min_phase_margin_deg != null
+                              ? `${sim.workspace_frf.foc_min_phase_margin_deg.toFixed(1)}° PM`
+                              : "unstable"}
+                            {sim.workspace_frf.foc_min_gain_margin_db != null
+                              ? `, ${sim.workspace_frf.foc_min_gain_margin_db.toFixed(1)} dB GM`
+                              : ""}
+                            ; targets ≥35° PM, ≥8 dB GM)
+                          </div>
+                        )}
                         {kin.steel_core_fatigue_risk && (
                           <div
                             className="warning-pill warn"
@@ -5441,25 +5601,7 @@ export const MetricsPanel: React.FC<Props> = ({
               <div className="section-title">
                 <span>Hotend FVM Thermal &amp; Cooling ({th.filament_id.toUpperCase()})</span>
               </div>
-              <div className="metric-kv">
-                <span>Flow Bottleneck</span>
-                <span className="metric-val">{th.flow_limiting_factor.replace(/_/g, " ")}</span>
-              </div>
-              <div className="metric-kv">
-                <span>Eq. Speed (0.2×0.42mm)</span>
-                <span className="metric-val">{th.max_linear_speed_02x04_mm_s.toFixed(0)} mm/s</span>
-              </div>
-              <div className="metric-kv">
-                <span>Heat-up ({th.target_temp_c}°C) / Bed</span>
-                <span className="metric-val">
-                  {th.heatup_time_215c_s !== null
-                    ? `${th.heatup_time_215c_s.toFixed(0)}s`
-                    : th.heatup_status === "timeout"
-                      ? ">300s"
-                      : "Unreachable"}{" "}
-                  / {th.bed_heatup_time_100c_s.toFixed(0)}s
-                </span>
-              </div>
+              <ThermalOperatingMetrics thermal={th} />
               <div className="metric-kv">
                 <span>Cold Throat / Tg Limit</span>
                 <span className={`metric-val ${th.heat_creep_risk ? "tag-bad" : "tag-ok"}`}>
@@ -5594,13 +5736,7 @@ export const MetricsPanel: React.FC<Props> = ({
                 <rect x="0" y="0" width="260" height="66" rx="4" fill="#0d131d" />
                 <polyline fill="none" stroke="#f97316" strokeWidth="2" points={svgPoints} />
                 <text x="6" y="14" fill="#8b9bb4" fontSize="9">
-                  Hotend Heat-up ({th.target_temp_c}°C{" "}
-                  {th.heatup_time_215c_s !== null
-                    ? `in ${th.heatup_time_215c_s.toFixed(0)}s`
-                    : th.heatup_status === "timeout"
-                      ? ">300s"
-                      : "unreachable"}
-                  )
+                  Hotend heat-up ({th.target_temp_c} °C · {heatupText(th.heatup_time_215c_s, th.heatup_status)})
                 </text>
               </svg>
 

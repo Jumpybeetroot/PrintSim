@@ -857,6 +857,7 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
 
   const currentServoVelBw: number = spec.kinematics.servo_vel_bw_hz ?? 450;
   const currentServoPosBw: number = spec.kinematics.servo_pos_bw_hz ?? 25;
+  const currentServoVelIntegrator: boolean = Boolean(spec.kinematics.servo_vel_integrator ?? false);
 
   const commitNotchFilter = (raw: string) => {
     const trimmed = raw.trim();
@@ -4454,6 +4455,34 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                             />
                           </div>
                         </div>
+                        {currentDriveType === "foc_servo" && (
+                          <label
+                            className={`beta-toggle-row ${currentServoVelIntegrator ? "active" : ""}`}
+                            title="Opt-in TMC4671 SIMC velocity-loop integrator (PID_VELOCITY_I, corner omega_v / 4). Off by default to match Kalico FIL and AWD Follower position_equalizer sync; enabling models Type-3 lower gain margin and corner anti-resonance phase-margin erosion."
+                          >
+                            <input
+                              type="checkbox"
+                              checked={currentServoVelIntegrator}
+                              onChange={(e) => {
+                                const on = e.target.checked;
+                                update(
+                                  (d) => {
+                                    d.kinematics.servo_vel_integrator = on;
+                                  },
+                                  `FOC Velocity Integrator: ${currentServoVelIntegrator ? "On" : "Off"} → ${on ? "On" : "Off"}`
+                                );
+                              }}
+                            />
+                            <span className="beta-toggle-body">
+                              <span className="beta-toggle-title">
+                                SIMC Velocity Integrator (PID_VELOCITY_I)
+                              </span>
+                              <span className="beta-toggle-desc">
+                                Models TMC4671 velocity integral lag (off for AWD Follower sync)
+                              </span>
+                            </span>
+                          </label>
+                        )}
                         {showHints && (
                           <div className="hint-line">
                             Position-loop bandwidth dominates FOC usable accel; measure on the

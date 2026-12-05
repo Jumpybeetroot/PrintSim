@@ -20,6 +20,10 @@ export function prettifyUnits(text: string): string {
   return text.replace(/\^2\b/g, "²").replace(/\^3\b/g, "³");
 }
 
+export function bedTargetLabel(targetC: number | undefined): string {
+  return targetC == null ? "Filament default" : `${targetC} °C`;
+}
+
 /** Solver diagnostic -> readable sentence: proper unit glyphs, no quoted snake_case ids. */
 export function prettifyDiagnostic(text: string): string {
   return prettifyUnits(text).replace(/'([a-z0-9]+(?:_[a-z0-9]+)+)'/g, (_, id: string) => humanizeId(id));

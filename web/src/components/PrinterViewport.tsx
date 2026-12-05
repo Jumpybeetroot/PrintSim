@@ -1637,6 +1637,9 @@ export const PrinterViewport: React.FC<Props> = ({
     const tmpIsoRigidDisp = new THREE.Vector3();
     const tmpCurTh = new THREE.Vector3();
     const tmpBeamRotVec = new THREE.Vector3();
+    const tmpNodeRotVec = new THREE.Vector3();
+    const tmpNodeRotQuat = new THREE.Quaternion();
+    const tmpNodeOffRot = new THREE.Vector3();
     const tmpRelCogRotVec = new THREE.Vector3();
     const tmpBeamQuat = new THREE.Quaternion();
     const tmpRailBearQuat = new THREE.Quaternion();
@@ -1972,11 +1975,28 @@ export const PrinterViewport: React.FC<Props> = ({
           }
         };
 
+        const beamPhaseMeters = phase * 0.1;
         for (const beam of modalContinuousBeams) {
+          if (!beam.controlTwists || beam.controlTwists.length !== beam.nodeIds.length) {
+            beam.controlTwists = beam.nodeIds.map(() => 0);
+          }
           for (let i = 0; i < beam.nodeIds.length; i++) {
-            getPosInto(beam.nodeIds[i], beam.controlPts[i]);
-            if (beam.nodeOffset) {
-              beam.controlPts[i].add(beam.nodeOffset);
+            const nid = beam.nodeIds[i];
+            getPosInto(nid, beam.controlPts[i]);
+            const rawNodeRot = isIsoToolhead ? undefined : modalRotations[nid];
+            if (rawNodeRot && rawNodeRot.lengthSq() > 1e-8) {
+              tmpNodeRotVec.copy(rawNodeRot).multiplyScalar(beamPhaseMeters);
+              setQuatFromClampedRotVec(tmpNodeRotVec, maxStageAngle, tmpNodeRotQuat);
+              beam.controlTwists[i] = tmpNodeRotVec.dot(beam.undeformedAxis);
+              if (beam.nodeOffset) {
+                tmpNodeOffRot.copy(beam.nodeOffset).applyQuaternion(tmpNodeRotQuat);
+                beam.controlPts[i].add(tmpNodeOffRot);
+              }
+            } else {
+              beam.controlTwists[i] = 0;
+              if (beam.nodeOffset) {
+                beam.controlPts[i].add(beam.nodeOffset);
+              }
             }
           }
           if (beam.controlPts.length >= 2) {
@@ -2003,13 +2023,27 @@ export const PrinterViewport: React.FC<Props> = ({
             beam.undeformedAxis,
             beam.fixedStart,
             beam.fixedEnd,
-            false
+            false,
+            undefined,
+            beam.controlTwists
           );
         }
 
         for (const cadBeam of modalCadBeams) {
+          if (!cadBeam.controlTwists || cadBeam.controlTwists.length !== cadBeam.nodeIds.length) {
+            cadBeam.controlTwists = cadBeam.nodeIds.map(() => 0);
+          }
           for (let i = 0; i < cadBeam.nodeIds.length; i++) {
-            getPosInto(cadBeam.nodeIds[i], cadBeam.controlPts[i]);
+            const nid = cadBeam.nodeIds[i];
+            getPosInto(nid, cadBeam.controlPts[i]);
+            const rawNodeRot = isIsoToolhead ? undefined : modalRotations[nid];
+            if (rawNodeRot && rawNodeRot.lengthSq() > 1e-8) {
+              tmpNodeRotVec.copy(rawNodeRot).multiplyScalar(beamPhaseMeters);
+              setQuatFromClampedRotVec(tmpNodeRotVec, maxStageAngle, tmpNodeRotQuat);
+              cadBeam.controlTwists[i] = tmpNodeRotVec.dot(cadBeam.undeformedAxis);
+            } else {
+              cadBeam.controlTwists[i] = 0;
+            }
           }
           if (cadBeam.endExtension && cadBeam.controlPts.length >= 2) {
             cadBeam.controlPts[0].addScaledVector(cadBeam.undeformedAxis, -cadBeam.endExtension);
@@ -4302,6 +4336,16 @@ export const PrinterViewport: React.FC<Props> = ({
               basePts[0].addScaledVector(undeformedAxis, -xBeamEndExt);
               basePts[basePts.length - 1].addScaledVector(undeformedAxis, xBeamEndExt);
             }
+            const staticCadTwists =
+              isStaticDeformedView && activeNodalRotations
+                ? chain.nodeIds.map((nid) => {
+                    const rv = staticRotationToThree(activeNodalRotations[nid], feaScale);
+                    if (!rv || rv.lengthSq() <= 1e-10) return 0;
+                    const mag = rv.length();
+                    const scale = mag > 0.34 ? 0.34 / mag : 1;
+                    return rv.dot(undeformedAxis) * scale;
+                  })
+                : undefined;
             const { wrapper, cadBeam } = prepareCadBeamDeformation({
               beamClone,
               cadMToThree: CAD_M_TO_THREE,
@@ -4318,6 +4362,7 @@ export const PrinterViewport: React.FC<Props> = ({
               isModal: isAnimatedDeform,
               rollAboutXRad: xBeamRollX,
               fringeCycles: activeFringeCycles,
+              controlTwists: staticCadTwists,
             });
             if (xBeamEndExt > 0) {
               cadBeam.endExtension = xBeamEndExt;
@@ -4350,6 +4395,16 @@ export const PrinterViewport: React.FC<Props> = ({
           tagInspectable(mesh, chainInspectInfo);
           addLayered(mesh, chainVisLayer, chainInspectInfo.key);
         } else {
+          const staticBeamTwists =
+            isStaticDeformedView && activeNodalRotations
+              ? chainNodeIds.map((nid) => {
+                  const rv = staticRotationToThree(activeNodalRotations[nid], feaScale);
+                  if (!rv || rv.lengthSq() <= 1e-10) return 0;
+                  const mag = rv.length();
+                  const scale = mag > 0.34 ? 0.34 / mag : 1;
+                  return rv.dot(undeformedAxis) * scale;
+                })
+              : undefined;
           const geo = createContinuousBeamGeometry(
             controlPts,
             controlValues,
@@ -4360,7 +4415,8 @@ export const PrinterViewport: React.FC<Props> = ({
             undeformedAxis,
             fixedStart,
             fixedEnd,
-            activeFringeCycles
+            activeFringeCycles,
+            staticBeamTwists
           );
           const mesh = new THREE.Mesh(geo, mat);
           if (isAnimatedDeform) {
@@ -4379,6 +4435,7 @@ export const PrinterViewport: React.FC<Props> = ({
               startExtension: startExt !== 0 || endExt !== 0 ? startExt : undefined,
               endExtension: startExt !== 0 || endExt !== 0 ? endExt : undefined,
               nodeOffset: rearBarOffsetThree ?? undefined,
+              controlTwists: chainNodeIds.map(() => 0),
             });
           }
           tagInspectable(mesh, chainInspectInfo);
@@ -5912,6 +5969,8 @@ export const PrinterViewport: React.FC<Props> = ({
         getModalNodeScalar,
         globalNodalStress,
         partFields: activePrinterPartFields,
+        activeNodalRotations,
+        feaScale,
       });
       if (isAnimatedDeform) {
         stateRef.current.modalCadGantryItems = hwRes.modalItems;
@@ -7560,8 +7619,14 @@ export const PrinterViewport: React.FC<Props> = ({
           roughness: 0.52,
         });
         const m3BossGeo = new THREE.CylinderGeometry(0.019, 0.019, 0.012, 10);
+        // Full-length bending+twisting X-rail is already rendered by proceduralHardware in FEA/Modal/Sensitivity
+        // whenever x_gantry_l & x_gantry_r exist; only draw the fallback local rail shoe if no bending X-rail exists.
+        const hasBendingXRail =
+          viewMode !== "assembly" &&
+          Boolean(geom.members.find((m) => m.id === "x_gantry_l")) &&
+          Boolean(geom.members.find((m) => m.id === "x_gantry_r"));
         const railPadMat =
-          viewMode !== "assembly"
+          viewMode !== "assembly" && !hasBendingXRail
             ? new THREE.MeshStandardMaterial({
                 color: isHeatMode ? mgnBlockColorObj : 0x64748b,
                 metalness: 0.72,
@@ -11510,8 +11575,10 @@ export const PrinterViewport: React.FC<Props> = ({
             const dx = Math.abs(x - bodyRootLocal.x);
             const dy = Math.abs(y - bodyRootLocal.y);
             const dz = z - bodyRootLocal.z; // +Z projects forward away from MGN carriage face
-            const padHalfX = Math.max(boltSpanX * 0.68, 0.135);
-            const padHalfY = Math.max(boltSpanW * 0.68, 0.135);
+            // Clamp the entire footprint seated against the MGN carriage block face (length carLenX × width carWidth)
+            // so wide belt-clamp flanges bolted flat onto the carriage never lift or bend off the block corners.
+            const padHalfX = Math.max(carLenX * 0.52, boltSpanX * 0.68, 0.135);
+            const padHalfY = Math.max(carWidth * 0.52, boltSpanW * 0.68, 0.135);
             const padDepthZ = 0.038; // 3.8 mm clamped mounting flange under the 4x M3 screws
             if (dx <= padHalfX && dy <= padHalfY && dz <= padDepthZ) {
               return 0;
@@ -11693,6 +11760,23 @@ export const PrinterViewport: React.FC<Props> = ({
           if (!liveThGeos.has(g)) g.dispose();
         });
 
+        // Drive modal carriage-roll, body-flex, and relative hotend-bend from the rail-height
+        // toolhead_chassis junction (matching static FEA, Pitfall 4C-3) whenever its rotations
+        // are present, falling back to toolhead_cog only for older saved sessions without it.
+        const rawJuncNodeId = geom.toolhead_junction_node_id || cogNodeId;
+        const rawActiveRots =
+          viewMode === "fea_stress" ? activeNodalRotations : activeMode?.nodal_rotations;
+        const modalJuncNodeId =
+          rawJuncNodeId &&
+          basePos[rawJuncNodeId] &&
+          (!rawActiveRots ||
+            Object.keys(rawActiveRots).length === 0 ||
+            Boolean(rawActiveRots[rawJuncNodeId]))
+            ? rawJuncNodeId
+            : cogNodeId;
+        const modalStage2Offset = stage2RestPos
+          .clone()
+          .sub(basePos[modalJuncNodeId] ?? baseCog);
         stateRef.current.modalToolhead = thGroup;
         stateRef.current.modalRailShoe =
           railShoeGroup.children.length > 0 ? railShoeGroup : undefined;
@@ -11700,12 +11784,12 @@ export const PrinterViewport: React.FC<Props> = ({
         stateRef.current.modalBackplateGroup = backplateGroup;
         stateRef.current.modalCogMarker = cogGroup;
         stateRef.current.modalBodyAnchor = bodyPinAnchor;
-        stateRef.current.modalCogNodeId = cogNodeId;
+        stateRef.current.modalCogNodeId = modalJuncNodeId;
         stateRef.current.modalCogParentNodeId = thNodeId;
-        stateRef.current.modalCogOffset.copy(stage2Offset);
+        stateRef.current.modalCogOffset.copy(modalStage2Offset);
         stateRef.current.modalNozzleMarker = nozzleGroup;
         stateRef.current.modalNozzleNodeId = nozNodeId;
-        stateRef.current.modalNozzleRefNodeId = cogNodeId;
+        stateRef.current.modalNozzleRefNodeId = modalJuncNodeId;
         stateRef.current.modalNozzleOffset.copy(stage3Offset);
         stateRef.current.modalNozzleBaseDir.copy(baseHotendRefDir);
         stateRef.current.modalHotendLen = hotendLen;

@@ -352,6 +352,51 @@ test("Guided heat creep keeps the cooling adjustment for the installed hotend", 
   assert.deepEqual(fixes.map((fix) => fix.id), ["fix-hotend-heatsink"]);
 });
 
+test("thermal metrics render bed heat-up, timeout, and unreachable statuses independently of the hotend", async () => {
+  const { ThermalOperatingMetrics } = await vite.ssrLoadModule("/src/components/ThermalOperatingMetrics.tsx");
+  const thermal = {
+    ...makeTridentFixture().sim.thermal, flow_limiting_factor: "heater_power",
+    heatup_status: "reached", heatup_time_215c_s: 32, bed_target_temp_c: 160,
+  };
+  for (const [status, time, text] of [["reached", 0, "0 s"], ["timeout", null, "Timed out"], ["unreachable", null, "Unreachable"]]) {
+    const html = renderToStaticMarkup(createElement(ThermalOperatingMetrics, {
+      thermal: { ...thermal, bed_heatup_status: status, bed_heatup_time_100c_s: time },
+    }));
+    assert.match(html, /Hotend heat-up.*32 s/);
+    assert.match(html, new RegExp(`Bed heat-up.*160 °C.*${text}`));
+  }
+});
+
+test("hotend rating limits are visible even when the heater reaches the target", async () => {
+  const { ThermalOperatingMetrics } = await vite.ssrLoadModule("/src/components/ThermalOperatingMetrics.tsx");
+  const { spec, sim } = makeTridentFixture();
+  Object.assign(sim.thermal, {
+    target_temp_c: 320, target_exceeds_hotend_rating: true, hotend_max_temp_c: 285,
+    heatup_status: "reached", heatup_time_215c_s: 60, bed_heatup_time_100c_s: 140,
+    flow_limiting_factor: "hotend_temperature_rating", max_volumetric_flow_mm3_s: 0, max_linear_speed_02x04_mm_s: 0,
+  });
+  const html = renderToStaticMarkup(createElement(ThermalOperatingMetrics, { thermal: sim.thermal }));
+  assert.match(html, /285 °C/);
+  assert.match(html, /Hotend heat-up.*320 °C.*60 s/);
+  const headline = guidedDiagnostics.buildGuidedGoalHeadline(sim, spec, makeHotendCatalog(), "flow");
+  assert.match(headline.limiterHeadline, /rating/i);
+  const problem = headline.problems.find(p => p.id === "hotend_temperature_rating");
+  assert.equal(problem.severity, "critical");
+  assert.deepEqual(problem.fixes.map(fix => fix.label), ["Dragon HF"]);
+});
+
+test("the bed temperature editor distinguishes a filament-default target from an explicit 60 °C", () => {
+  const { spec, sim } = makeTridentFixture();
+  const catalog = makeHotendCatalog();
+  sim.thermal.bed_filament_target_temp_c = 105;
+  const view = () => renderToStaticMarkup(createElement(GuidedWizardPanel, { spec, sim, catalog, step: 4 }));
+  delete spec.bed.target_temp_c;
+  assert.match(view(), /id="gw-bed-temp"[^>]+placeholder="Filament default \(105 °C\)"[^>]+value=""/);
+  spec.bed.target_temp_c = 60;
+  assert.match(view(), /id="gw-bed-temp"[^>]+value="60"/);
+  assert.match(view(), /Use filament default/);
+});
+
 test("Guided Step 4 lists compatible replacements and preserves an unverified installation", () => {
   const { spec } = makeTridentFixture();
   const catalog = makeHotendCatalog();

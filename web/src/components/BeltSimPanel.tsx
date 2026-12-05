@@ -891,7 +891,7 @@ interface Props {
   onRun: (
     choice: BeltSimScenarioChoice,
     spec: SimulationResponse["spec"],
-    options?: { fastPreview?: boolean }
+    options?: { fastPreview?: boolean; enableYaw?: boolean }
   ) => void;
   onCancel?: () => void;
   playback: BeltPlaybackStore;
@@ -919,6 +919,7 @@ export const BeltSimPanel: React.FC<Props> = ({
   const [fastPreview, setFastPreview] = useState<boolean>(
     () => IS_STATIC_PAGES && getEngineMode() !== "local"
   );
+  const [enableYaw, setEnableYaw] = useState<boolean>(false);
   const [progress, setProgress] = useState<PagesJobProgress | null>(null);
   const result = run?.result ?? null;
   useEffect(() => setSelectedSpan(null), [result]);
@@ -1047,13 +1048,38 @@ export const BeltSimPanel: React.FC<Props> = ({
           </button>
         </div>
       </div>
+      <div className="belt-sim-row">
+        <label id="bs-yaw-label">Beam Yaw</label>
+        <div className="bottleneck-axis-tabs" role="group" aria-labelledby="bs-yaw-label">
+          <button
+            type="button"
+            className={`bottleneck-axis-btn ${!enableYaw ? "active" : ""}`}
+            aria-pressed={!enableYaw}
+            disabled={Boolean(unavailable) || loading}
+            title="Standard rigid-beam X/Y belt drive simulation"
+            onClick={() => setEnableYaw(false)}
+          >
+            Off
+          </button>
+          <button
+            type="button"
+            className={`bottleneck-axis-btn ${enableYaw ? "active" : ""}`}
+            aria-pressed={enableYaw}
+            disabled={Boolean(unavailable) || loading}
+            title="Enable beam-yaw DOF (θz) for off-center dynamic racking and A/B tension mismatch parallelogram skew"
+            onClick={() => setEnableYaw(true)}
+          >
+            On (θz + Skew)
+          </button>
+        </div>
+      </div>
       <div className="belt-sim-actions">
         <button
           type="button"
           className="btn primary"
           disabled={Boolean(unavailable) || loading}
           aria-busy={loading}
-          onClick={() => onRun(choice, sim.spec, { fastPreview })}
+          onClick={() => onRun(choice, sim.spec, { fastPreview, enableYaw })}
           title={
             isLocalEngine
               ? "Runs on the local PrintSim server (~2–8 s)"
@@ -1161,6 +1187,24 @@ export const BeltSimPanel: React.FC<Props> = ({
               <span className="kpi-value">{loopSpread ? `${fmt(loopSpread.max, 3)} mm` : "–"}</span>
               {loopSpread && <span className="kpi-sub">{loopSpread.parts}</span>}
             </div>
+            {(full.yaw_peak_mrad !== undefined || result.static_skew) && (
+              <div
+                className="kpi-box"
+                title="Peak dynamic gantry beam yaw (θz) and predicted 100 mm square diagonal skew from A/B belt tension mismatch"
+              >
+                <span className="kpi-label">Beam Yaw / 100 mm Skew</span>
+                <span className="kpi-value">
+                  {full.yaw_peak_mrad !== undefined ? `${fmt(full.yaw_peak_mrad, 3)} mrad` : "–"}
+                </span>
+                <span className="kpi-sub">
+                  {result.static_skew
+                    ? `Static skew ${fmt(result.static_skew.diagonal_skew_mm, 3)} mm`
+                    : full.predicted_100mm_diag_skew_mm !== undefined
+                      ? `Skew ${fmt(full.predicted_100mm_diag_skew_mm, 3)} mm`
+                      : "Matched A/B belts"}
+                </span>
+              </div>
+            )}
           </div>
 
           <PlaybackControls

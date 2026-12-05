@@ -1,4 +1,5 @@
 import { getSceneState, subscribeSceneState } from "./viewport/sceneState";
+import { bedTargetLabel } from "./utils/displayText";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TooltipLayer } from "./components/TooltipLayer";
 import { UpgradePreferencesContext } from "./components/SkippedUpgrades";
@@ -458,9 +459,9 @@ function describeSpecDiff(
       `Chamber Temp: ${Math.round(prev.frame.chamber_temp_c ?? 25)}°C → ${Math.round(next.frame.chamber_temp_c ?? 25)}°C`
     );
   }
-  if (Math.round(prev.bed.target_temp_c ?? 60) !== Math.round(next.bed.target_temp_c ?? 60)) {
+  if (prev.bed.target_temp_c !== next.bed.target_temp_c) {
     diffs.push(
-      `Bed Temp: ${Math.round(prev.bed.target_temp_c ?? 60)}°C → ${Math.round(next.bed.target_temp_c ?? 60)}°C`
+      `Bed Temp: ${bedTargetLabel(prev.bed.target_temp_c)} → ${bedTargetLabel(next.bed.target_temp_c)}`
     );
   }
   const prevBedMount = prev.bed.mount_type ?? "kinematic_3pt";
@@ -759,6 +760,11 @@ function describeSpecDiff(
   const nextPosBw = next.kinematics.servo_pos_bw_hz ?? 25;
   if (nextDriveType !== "open_loop_stepper" && Math.round(prevPosBw) !== Math.round(nextPosBw)) {
     diffs.push(`Servo Pos BW: ${Math.round(prevPosBw)} Hz → ${Math.round(nextPosBw)} Hz`);
+  }
+  const prevVelInt = Boolean(prev.kinematics.servo_vel_integrator ?? false);
+  const nextVelInt = Boolean(next.kinematics.servo_vel_integrator ?? false);
+  if (nextDriveType === "foc_servo" && prevVelInt !== nextVelInt) {
+    diffs.push(`FOC Velocity Integrator: ${prevVelInt ? "On" : "Off"} → ${nextVelInt ? "On" : "Off"}`);
   }
   const prevLpv = Boolean(prev.kinematics.lpv_workspace_scheduling ?? false);
   const nextLpv = Boolean(next.kinematics.lpv_workspace_scheduling ?? false);
@@ -1896,7 +1902,7 @@ export default function App() {
     async (
       choice: BeltSimScenarioChoice,
       runSpec: PrinterSpecData,
-      options?: { fastPreview?: boolean }
+      options?: { fastPreview?: boolean; enableYaw?: boolean }
     ) => {
       const scenario = BELT_SIM_SCENARIOS.find((s) => s.id === choice) ?? BELT_SIM_SCENARIOS[0];
       const reqId = ++beltSimReqIdRef.current;
@@ -1918,6 +1924,7 @@ export default function App() {
             include_series: true,
             include_frames: true,
             fast_preview: Boolean(options?.fastPreview),
+            enable_yaw: Boolean(options?.enableYaw),
           }),
           signal: abortCtl.signal,
         });
@@ -3019,7 +3026,7 @@ export default function App() {
     handleSpecChange(point.spec, `Applied Pareto Build: ${point.label}`);
   };
 
-  const runDeepVerify = useCallback(async () => {
+  const runDeepVerify = useCallback(async (options?: { includePceSensitivity?: boolean; pceSamples?: number }) => {
     if (!spec) return;
     const reqId = ++deepVerifyReqIdRef.current;
     setDeepVerifyLoading(true);
@@ -3031,6 +3038,8 @@ export default function App() {
         body: JSON.stringify({
           spec,
           filament_id: filamentRef.current,
+          include_pce_sensitivity: Boolean(options?.includePceSensitivity),
+          ...(options?.pceSamples ? { pce_samples: options.pceSamples } : {}),
         }),
       });
       if (!res.ok) {
@@ -4075,6 +4084,8 @@ export default function App() {
             setNarrowPane("design");
           }}
           deepVerifyResult={deepVerifyResult}
+          deepVerifyLoading={deepVerifyLoading}
+          onRunPceSensitivity={() => void runDeepVerify({ includePceSensitivity: true, pceSamples: 32 })}
           viewingDeepSim={viewingDeepSim}
           onToggleViewingDeepSim={setViewingDeepSim}
           onInspectDeepFea={handleInspectDeepFea}

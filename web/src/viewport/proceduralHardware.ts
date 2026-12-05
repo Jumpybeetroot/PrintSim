@@ -18,6 +18,7 @@ import {
 } from "./cadGlbCache";
 import { sensitivityColorInto, stressColorInto } from "./colormaps";
 import { ModalContinuousBeam, createContinuousBeamGeometry } from "./continuousBeams";
+import { staticRotationToThree } from "./staticToolheadPose";
 import { InspectedPartInfo, orientBeamMesh, toThree } from "./geometryHelpers";
 import { classifyPartGroup, getLensScore } from "./partClassifier";
 import {
@@ -947,6 +948,8 @@ export interface BuildAssemblyHardwareParams {
   getModalNodeScalar?: (nodeId: string) => number;
   globalNodalStress?: Record<string, number>;
   partFields?: Record<string, IntraPartField>;
+  activeNodalRotations?: Record<string, [number, number, number]>;
+  feaScale?: number;
 }
 
 export interface ModalLeadscrewItem {
@@ -990,6 +993,8 @@ export function buildAssemblyHardwareMeshes({
   getModalNodeScalar,
   globalNodalStress,
   partFields,
+  activeNodalRotations,
+  feaScale = 1,
 }: BuildAssemblyHardwareParams): BuildAssemblyHardwareResult {
   const geom = sim.geometry;
   const isHeatMode = viewMode !== "assembly";
@@ -1192,17 +1197,32 @@ export function buildAssemblyHardwareMeshes({
     const validIds = nodeIds.filter((id) => Boolean(basePos[id]));
     if (validIds.length < 2) return;
     const useVCol = viewMode === "fea_stress" || viewMode === "modal";
-    const controlPts = validIds.map((nid) =>
-      (viewMode === "fea_stress" && deformedPos?.[nid] ? deformedPos[nid] : basePos[nid])
-        .clone()
-        .add(faceOffset)
-    );
-    const controlValues = validIds.map((nid) => getNodeHeatScalar(nid));
     const undeformedAxis = basePos[validIds[validIds.length - 1]]
       .clone()
       .sub(basePos[validIds[0]]);
     if (undeformedAxis.lengthSq() > 1e-10) undeformedAxis.normalize();
     else undeformedAxis.set(1, 0, 0);
+    const staticTwists: number[] | undefined =
+      viewMode === "fea_stress" && activeNodalRotations ? [] : undefined;
+    const controlPts = validIds.map((nid) => {
+      const baseNodePos = (
+        viewMode === "fea_stress" && deformedPos?.[nid] ? deformedPos[nid] : basePos[nid]
+      ).clone();
+      if (staticTwists && activeNodalRotations) {
+        const rotVec = staticRotationToThree(activeNodalRotations[nid], feaScale);
+        if (rotVec && rotVec.lengthSq() > 1e-10) {
+          const ang = Math.min(rotVec.length(), 0.34);
+          const axis = rotVec.clone().normalize();
+          const clampedRot = axis.clone().multiplyScalar(ang);
+          const qNode = new THREE.Quaternion().setFromAxisAngle(axis, ang);
+          staticTwists.push(clampedRot.dot(undeformedAxis));
+          return baseNodePos.add(faceOffset.clone().applyQuaternion(qNode));
+        }
+        staticTwists.push(0);
+      }
+      return baseNodePos.add(faceOffset);
+    });
+    const controlValues = validIds.map((nid) => getNodeHeatScalar(nid));
     const segmentsPerSpan = validIds.length >= 3 ? 8 : 6;
     const geo = createContinuousBeamGeometry(
       controlPts,
@@ -1213,7 +1233,9 @@ export function buildAssemblyHardwareMeshes({
       useVCol,
       undeformedAxis,
       false,
-      false
+      false,
+      undefined,
+      staticTwists
     );
     const effOpacity = viewMode === "sensitivity" ? Math.min(opacity, 0.72) : opacity;
     const mat = new THREE.MeshStandardMaterial({
@@ -1240,6 +1262,7 @@ export function buildAssemblyHardwareMeshes({
         fixedStart: false,
         fixedEnd: false,
         nodeOffset: faceOffset.clone(),
+        controlTwists: validIds.map(() => 0),
       });
     }
     addToLayer(mesh, layer);

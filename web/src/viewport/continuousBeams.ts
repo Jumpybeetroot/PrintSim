@@ -25,6 +25,8 @@ export interface ModalContinuousBeam {
   endExtension?: number;
   /** Optional world-space offset added to each node position (e.g. linear rail bolted to beam face) */
   nodeOffset?: THREE.Vector3;
+  /** Optional per-node axial twist angles (rad, right-handed about +undeformedAxis) */
+  controlTwists?: number[];
 }
 
 export interface CadBeamDeformSubmesh {
@@ -47,6 +49,8 @@ export interface ModalCadBeam {
   fixedStart: boolean;
   fixedEnd: boolean;
   endExtension?: number;
+  /** Optional per-node axial twist angles (rad, right-handed about +undeformedAxis) */
+  controlTwists?: number[];
 }
 
 /**
@@ -317,7 +321,8 @@ export function updateContinuousBeamGeometry(
   fixedStart = false,
   fixedEnd = false,
   updateColors = true,
-  fringeCycles?: number
+  fringeCycles?: number,
+  controlTwists?: number[]
 ): void {
   const numPts = controlPts.length;
   if (numPts < 2) return;
@@ -497,13 +502,38 @@ export function updateContinuousBeamGeometry(
     _beamV.crossVectors(_beamU, _beamT).normalize();
     _beamPrevT.copy(_beamT);
 
+    // Optional Saint-Venant axial twist about +_beamT (keep _beamU/_beamV untwisted for Bishop transport).
+    // Since _beamV = _beamU x _beamT, T x U = -V and T x V = +U, so right-handed +tw gives:
+    //   U' = U cos(tw) - V sin(tw),  V' = V cos(tw) + U sin(tw)
+    let uDrawX = _beamU.x;
+    let uDrawY = _beamU.y;
+    let uDrawZ = _beamU.z;
+    let vDrawX = _beamV.x;
+    let vDrawY = _beamV.y;
+    let vDrawZ = _beamV.z;
+    if (controlTwists && controlTwists.length === numPts) {
+      const tw0 = controlTwists[spanIdx] ?? 0;
+      const tw1 = controlTwists[spanIdx + 1] ?? tw0;
+      const tw = tw0 + (tw1 - tw0) * u;
+      if (Math.abs(tw) > 1e-6) {
+        const cosTw = Math.cos(tw);
+        const sinTw = Math.sin(tw);
+        uDrawX = _beamU.x * cosTw - _beamV.x * sinTw;
+        uDrawY = _beamU.y * cosTw - _beamV.y * sinTw;
+        uDrawZ = _beamU.z * cosTw - _beamV.z * sinTw;
+        vDrawX = _beamV.x * cosTw + _beamU.x * sinTw;
+        vDrawY = _beamV.y * cosTw + _beamU.y * sinTw;
+        vDrawZ = _beamV.z * cosTw + _beamU.z * sinTw;
+      }
+    }
+
     // 4 cross-section corners around _beamP
-    const ux = _beamU.x * hw;
-    const uy = _beamU.y * hw;
-    const uz = _beamU.z * hw;
-    const vx = _beamV.x * hh;
-    const vy = _beamV.y * hh;
-    const vz = _beamV.z * hh;
+    const ux = uDrawX * hw;
+    const uy = uDrawY * hw;
+    const uz = uDrawZ * hw;
+    const vx = vDrawX * hh;
+    const vy = vDrawY * hh;
+    const vz = vDrawZ * hh;
 
     _beamC0.set(_beamP.x - ux - vx, _beamP.y - uy - vy, _beamP.z - uz - vz);
     _beamC1.set(_beamP.x + ux - vx, _beamP.y + uy - vy, _beamP.z + uz - vz);
@@ -523,23 +553,23 @@ export function updateContinuousBeamGeometry(
 
     // Side 0: -V face (c0, c1)
     const s0Base = (0 * ringCount + ring) * 2;
-    writeRingVertex(posArr, normArr, colArr, s0Base, _beamC0, -_beamV.x, -_beamV.y, -_beamV.z, ringColor);
-    writeRingVertex(posArr, normArr, colArr, s0Base + 1, _beamC1, -_beamV.x, -_beamV.y, -_beamV.z, ringColor);
+    writeRingVertex(posArr, normArr, colArr, s0Base, _beamC0, -vDrawX, -vDrawY, -vDrawZ, ringColor);
+    writeRingVertex(posArr, normArr, colArr, s0Base + 1, _beamC1, -vDrawX, -vDrawY, -vDrawZ, ringColor);
 
     // Side 1: +U face (c1, c2)
     const s1Base = (1 * ringCount + ring) * 2;
-    writeRingVertex(posArr, normArr, colArr, s1Base, _beamC1, _beamU.x, _beamU.y, _beamU.z, ringColor);
-    writeRingVertex(posArr, normArr, colArr, s1Base + 1, _beamC2, _beamU.x, _beamU.y, _beamU.z, ringColor);
+    writeRingVertex(posArr, normArr, colArr, s1Base, _beamC1, uDrawX, uDrawY, uDrawZ, ringColor);
+    writeRingVertex(posArr, normArr, colArr, s1Base + 1, _beamC2, uDrawX, uDrawY, uDrawZ, ringColor);
 
     // Side 2: +V face (c2, c3)
     const s2Base = (2 * ringCount + ring) * 2;
-    writeRingVertex(posArr, normArr, colArr, s2Base, _beamC2, _beamV.x, _beamV.y, _beamV.z, ringColor);
-    writeRingVertex(posArr, normArr, colArr, s2Base + 1, _beamC3, _beamV.x, _beamV.y, _beamV.z, ringColor);
+    writeRingVertex(posArr, normArr, colArr, s2Base, _beamC2, vDrawX, vDrawY, vDrawZ, ringColor);
+    writeRingVertex(posArr, normArr, colArr, s2Base + 1, _beamC3, vDrawX, vDrawY, vDrawZ, ringColor);
 
     // Side 3: -U face (c3, c0)
     const s3Base = (3 * ringCount + ring) * 2;
-    writeRingVertex(posArr, normArr, colArr, s3Base, _beamC3, -_beamU.x, -_beamU.y, -_beamU.z, ringColor);
-    writeRingVertex(posArr, normArr, colArr, s3Base + 1, _beamC0, -_beamU.x, -_beamU.y, -_beamU.z, ringColor);
+    writeRingVertex(posArr, normArr, colArr, s3Base, _beamC3, -uDrawX, -uDrawY, -uDrawZ, ringColor);
+    writeRingVertex(posArr, normArr, colArr, s3Base + 1, _beamC0, -uDrawX, -uDrawY, -uDrawZ, ringColor);
 
     // Closed end caps with crisp flat face normals
     if (ring === 0) {
@@ -573,7 +603,8 @@ export function createContinuousBeamGeometry(
   undeformedAxis?: THREE.Vector3,
   fixedStart = false,
   fixedEnd = false,
-  fringeCycles?: number
+  fringeCycles?: number,
+  controlTwists?: number[]
 ): THREE.BufferGeometry {
   const numSpans = Math.max(1, controlPts.length - 1);
   const segs = Math.max(1, Math.floor(segmentsPerSpan));
@@ -645,7 +676,8 @@ export function createContinuousBeamGeometry(
     fixedStart,
     fixedEnd,
     true,
-    fringeCycles
+    fringeCycles,
+    controlTwists
   );
   geo.computeBoundingSphere();
   return geo;
@@ -711,7 +743,7 @@ const _cadSpanOut = { spanIdx: 0, u: 0 };
  * with Bishop parallel-transport cross-section frames (zero per-frame heap allocations).
  */
 export function updateCadBeamDeformation(cadBeam: ModalCadBeam): void {
-  const { controlPts, spanFracs, undeformedAxis, fixedStart, fixedEnd, meshes } = cadBeam;
+  const { controlPts, spanFracs, undeformedAxis, fixedStart, fixedEnd, meshes, controlTwists } = cadBeam;
   const numPts = controlPts.length;
   if (numPts < 2 || meshes.length === 0) return;
   const numSpans = numPts - 1;
@@ -862,6 +894,28 @@ export function updateCadBeamDeformation(cadBeam: ModalCadBeam): void {
     _beamV.crossVectors(_beamU, _beamT).normalize();
     _beamPrevT.copy(_beamT);
 
+    let uDrawX = _beamU.x;
+    let uDrawY = _beamU.y;
+    let uDrawZ = _beamU.z;
+    let vDrawX = _beamV.x;
+    let vDrawY = _beamV.y;
+    let vDrawZ = _beamV.z;
+    if (controlTwists && controlTwists.length === numPts) {
+      const tw0 = controlTwists[spanIdx] ?? 0;
+      const tw1 = controlTwists[spanIdx + 1] ?? tw0;
+      const tw = tw0 + (tw1 - tw0) * u;
+      if (Math.abs(tw) > 1e-6) {
+        const cosTw = Math.cos(tw);
+        const sinTw = Math.sin(tw);
+        uDrawX = _beamU.x * cosTw - _beamV.x * sinTw;
+        uDrawY = _beamU.y * cosTw - _beamV.y * sinTw;
+        uDrawZ = _beamU.z * cosTw - _beamV.z * sinTw;
+        vDrawX = _beamV.x * cosTw + _beamU.x * sinTw;
+        vDrawY = _beamV.y * cosTw + _beamU.y * sinTw;
+        vDrawZ = _beamV.z * cosTw + _beamU.z * sinTw;
+      }
+    }
+
     const o = s * 3;
     _cadLutP[o] = _beamP.x;
     _cadLutP[o + 1] = _beamP.y;
@@ -869,12 +923,12 @@ export function updateCadBeamDeformation(cadBeam: ModalCadBeam): void {
     _cadLutT[o] = _beamT.x;
     _cadLutT[o + 1] = _beamT.y;
     _cadLutT[o + 2] = _beamT.z;
-    _cadLutU[o] = _beamU.x;
-    _cadLutU[o + 1] = _beamU.y;
-    _cadLutU[o + 2] = _beamU.z;
-    _cadLutV[o] = _beamV.x;
-    _cadLutV[o + 1] = _beamV.y;
-    _cadLutV[o + 2] = _beamV.z;
+    _cadLutU[o] = uDrawX;
+    _cadLutU[o + 1] = uDrawY;
+    _cadLutU[o + 2] = uDrawZ;
+    _cadLutV[o] = vDrawX;
+    _cadLutV[o + 1] = vDrawY;
+    _cadLutV[o + 2] = vDrawZ;
   }
 
   for (let mi = 0; mi < meshes.length; mi++) {
@@ -949,6 +1003,8 @@ export interface PrepareCadBeamParams {
   rollAboutXRad?: number;
   /** Optional interferometry contour-fringe cycles across [0, 1] normalized scalar. */
   fringeCycles?: number;
+  /** Optional per-node axial twist angles (rad, right-handed about +undeformedAxis). */
+  controlTwists?: number[];
 }
 
 const CAD_BEAM_AXIAL_SLICES = 28;
@@ -1178,6 +1234,7 @@ export function prepareCadBeamDeformation(params: PrepareCadBeamParams): {
     isModal,
     rollAboutXRad = 0,
     fringeCycles,
+    controlTwists,
   } = params;
 
   // Ensure the beam is parameterized left-to-right (+X) so asymmetric front/rear flanges stay oriented
@@ -1188,6 +1245,12 @@ export function prepareCadBeamDeformation(params: PrepareCadBeamParams): {
     ? controlPts.map((p) => p.clone()).reverse()
     : controlPts.map((p) => p.clone());
   const orderedValues = flipChain ? [...controlValues].reverse() : controlValues;
+  const orderedTwists =
+    controlTwists && controlTwists.length === nodeIds.length
+      ? flipChain
+        ? controlTwists.map((tw) => -tw).reverse()
+        : [...controlTwists]
+      : orderedNodeIds.map(() => 0);
   const orderedAxis = flipChain ? undeformedAxis.clone().negate() : undeformedAxis.clone();
   const orderedFixedStart = flipChain ? fixedEnd : fixedStart;
   const orderedFixedEnd = flipChain ? fixedStart : fixedEnd;
@@ -1340,6 +1403,7 @@ export function prepareCadBeamDeformation(params: PrepareCadBeamParams): {
     undeformedAxis: orderedAxis,
     fixedStart: orderedFixedStart,
     fixedEnd: orderedFixedEnd,
+    controlTwists: orderedTwists,
   };
 
   updateCadBeamDeformation(cadBeam);

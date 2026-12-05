@@ -186,7 +186,7 @@ export function ProblemUpgradeChooser({
   const [completed, setCompleted] = useState<CompletedPreview | null>(null);
   const [pin, setPin] = useState<CompletedPreview | null>(null);
   const [batch, setBatch] = useState<ComparisonBatch | null>(null);
-  const hotendSuggestion = problem.id === "hotend_flow_limit" || problem.id === "hotend_target_unreachable";
+  const hotendSuggestion = ["hotend_flow_limit", "hotend_target_unreachable", "hotend_temperature_rating"].includes(problem.id);
   const canCompareAll = hotendSuggestion || problem.category === "belt";
   const target = canCompareAll ? performanceTarget(targets, hotendSuggestion) : null;
   const maxAddedCostCents = canCompareAll ? budgetLimitCents(targets) : null;

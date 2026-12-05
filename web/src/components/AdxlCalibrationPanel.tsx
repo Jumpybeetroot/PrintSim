@@ -416,9 +416,14 @@ const AdxlAxisOverlayCard: React.FC<{ data: AdxlAxisCalibrationData }> = ({ data
           </span>
         </div>
         <div className="metric-kv">
-          <span>Spectral Correlation (r)</span>
+          <span>Spectral Match (r / FRAC)</span>
           <span className={`metric-val ${correlationClass(data.spectral_correlation)}`}>
             r = {data.spectral_correlation.toFixed(2)}
+            {typeof data.spectral_frac === "number" && (
+              <span style={{ marginLeft: 6 }}>
+                · FRAC {data.spectral_frac.toFixed(2)}
+              </span>
+            )}
             <span style={{ color: "var(--muted)", fontWeight: 400, marginLeft: 5 }}>
               ({data.sample_count.toLocaleString()} pts)
             </span>

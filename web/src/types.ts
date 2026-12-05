@@ -1677,6 +1677,7 @@ export interface PrinterSpecData {
     drive_type?: DriveType;
     servo_vel_bw_hz?: number;
     servo_pos_bw_hz?: number;
+    servo_vel_integrator?: boolean;
     notch_filter_hz?: number | null;
     lpv_workspace_scheduling?: boolean;
     awd_sync_mode?: AwdSyncMode;
@@ -1961,6 +1962,7 @@ export interface ShellPanelStressData {
   bay: string;
   node_ids: [string, string, string, string];
   von_mises_mpa: number;
+  governing_accel_xy?: [number, number] | null;
 }
 
 export interface PanelSpacerElementData {
@@ -2118,6 +2120,29 @@ export interface DeepVerifyResponse {
   total_fea_solves?: number;
   workspace_fea?: SignoffWorkspaceFea;
   uncertainty?: SignoffUncertaintyReport;
+  pce_sensitivity?: {
+    status: string;
+    method?: string;
+    max_degree?: number;
+    n_samples: number;
+    num_fea_solves: number;
+    solve_time_ms: number;
+    metrics: Record<
+      string,
+      {
+        q2_loo: number;
+        total_interaction_share: number;
+        ranked_sobol: Array<{
+          group_id: string;
+          label: string;
+          sobol_first: number;
+          sobol_total: number;
+          sobol_interaction: number;
+        }>;
+        sobol_pairwise?: Array<{ pair: [string, string]; sobol_ij: number }>;
+      }
+    >;
+  };
 }
 
 export interface ModeCauseItem {
@@ -3119,6 +3144,9 @@ export interface BeltSimRunSummary {
   max_span_tension_n: number;
   any_slack: boolean;
   spans: BeltSimSpanSummary[];
+  yaw_peak_mrad?: number;
+  yaw_steady_mrad?: number;
+  predicted_100mm_diag_skew_mm?: number;
 }
 
 export interface BeltSimResponse {
@@ -3154,6 +3182,16 @@ export interface BeltSimResponse {
   full: BeltSimRunSummary;
   lumped?: BeltSimRunSummary;
   comparison?: { nozzle_error_peak_delta_um: number; ringing_rms_delta_um: number | null };
+  yaw_enabled?: boolean;
+  static_skew?: {
+    tension_mismatch_pct: number;
+    racking_torque_nm: number;
+    k_yaw_mechanical_nm_rad: number;
+    k_yaw_with_belts_nm_rad: number;
+    skew_angle_mrad: number;
+    square_size_mm: number;
+    diagonal_skew_mm: number;
+  };
   full_series?: {
     t_ms: number[];
     cmd_xy_mm: [number, number][];
@@ -3163,6 +3201,7 @@ export interface BeltSimResponse {
     tension_n: number[][];
     /** [S][n] */
     flap_mid_um: number[][];
+    yaw_mrad?: number[];
   };
   lumped_series?: { t_ms: number[]; error_xy_um: [number, number][] };
   frames?: {
@@ -3265,6 +3304,7 @@ export interface StaticFeaData {
     yield_mpa: number;
     safety_factor: number;
     utilization: number;
+    governing_accel_xy?: [number, number] | null;
   }>;
   belt_span_tensions?: BeltSpanTensionsData | null;
 }
@@ -3334,6 +3374,14 @@ export interface KinematicsData {
   step_skip_risk: boolean;
   belt_peak_tension_n: number;
   belt_slip_risk: boolean;
+  belt_center_slack_load_share?: number;
+  belt_worst_slack_load_share?: number;
+  belt_min_slack_tension_n?: number;
+  belt_teeth_in_mesh?: number;
+  belt_span_unloading_risk?: boolean;
+  belt_tooth_jump_risk?: boolean;
+  foc_uncompensated_vel_lag_um?: number | null;
+  foc_vel_ff_accel_lag_um?: number | null;
   belt_pluck_freq_150mm_hz?: number;
   belt_max_working_tension_n?: number;
   belt_overtension_risk?: boolean;
@@ -3382,6 +3430,8 @@ export interface KinematicsData {
   motor_max_accel_y_mm_s2?: number;
   motor_max_accel_mm_s2?: number;
   belt_max_accel_mm_s2?: number;
+  belt_max_accel_x_mm_s2?: number | null;
+  belt_max_accel_y_mm_s2?: number | null;
   motor_max_velocity_mm_s?: number;
   motor_velocity_limit_axis?: "X" | "Y" | null;
   motor_velocity_limit_source?: MotorVelocityLimitSource;
@@ -3482,6 +3532,9 @@ export interface WorkspaceFRFData {
   reflected_rotor_mass_g: number;
   drive_type: string;
   midband_instability_risk: boolean;
+  foc_stability_risk?: boolean;
+  foc_min_phase_margin_deg?: number | null;
+  foc_min_gain_margin_db?: number | null;
 }
 
 export interface ZigzagTraceData {
@@ -3722,10 +3775,15 @@ export interface SimulationResponse {
     filament_name: string;
     glass_transition_c: number;
     target_temp_c: number;
+    hotend_max_temp_c?: number;
+    target_exceeds_hotend_rating?: boolean;
     heatup_time_215c_s: number | null;
     target_temp_reachable?: boolean;
     heatup_status?: "reached" | "timeout" | "unreachable";
-    bed_heatup_time_100c_s: number;
+    bed_heatup_time_100c_s: number | null;
+    bed_heatup_status?: "reached" | "timeout" | "unreachable";
+    bed_target_temp_c?: number;
+    bed_filament_target_temp_c?: number;
     steady_heat_loss_w: number;
     heatbreak_thermal_resistance_k_w: number;
     cold_side_temp_c: number;
@@ -4467,6 +4525,9 @@ export interface AdxlAxisCalibrationData {
   simulated_shaper_freq_hz: number;
   simulated_max_accel_mm_s2: number;
   spectral_correlation: number;
+  spectral_frac?: number;
+  spectral_band_nrmse?: number;
+  frac_band_hz?: [number, number];
   sample_count: number;
   diagnostics: string[];
   /** ZV readiness of the measured graph, read from the CSV the way SHAPER_CALIBRATE reads it. */

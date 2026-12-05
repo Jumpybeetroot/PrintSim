@@ -24,6 +24,7 @@ import {
   trapDialogTabKey,
 } from "../utils/a11y";
 import { extractComparePsdPoints } from "../utils/chartA11y";
+import { bedTargetLabel } from "../utils/displayText";
 import {
   formatAbUncertaintyVerdict,
   resolveBreakEvenBomQuote,
@@ -107,6 +108,7 @@ export function describeLimitingSubsystem(
       : "Y");
 
   if (goal === "flow") {
+    if (th.target_exceeds_hotend_rating) return "Hotend Temperature Rating";
     if (th.target_temp_reachable === false) return "Hotend Heater Power";
     if (th.heat_creep_risk) return "Hotend Heat Creep";
     if (ml?.speed_limiting_factor === "motor_voltage" || ml?.speed_limiting_factor === "linear_motor_rating") {
@@ -502,8 +504,8 @@ function collectSpecDiffs(
       shortCatalogName(cur.bed.plate_material, catalog?.materials)
     );
   }
-  if (Math.round(base.bed.target_temp_c ?? 60) !== Math.round(cur.bed.target_temp_c ?? 60)) {
-    push("Bed Temp", `${Math.round(base.bed.target_temp_c ?? 60)}°C`, `${Math.round(cur.bed.target_temp_c ?? 60)}°C`);
+  if (base.bed.target_temp_c !== cur.bed.target_temp_c) {
+    push("Bed Temp", bedTargetLabel(base.bed.target_temp_c), bedTargetLabel(cur.bed.target_temp_c));
   }
 
   return diffs;

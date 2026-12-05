@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useMemo, useState } from "react";
+import { bedTargetLabel } from "../utils/displayText";
 import type {
   ApplyPrinterSpec,
   BedMountType,
@@ -112,7 +113,7 @@ const VOLTAGE_PILLS = [24, 36, 48, 60];
 const PULLEY_PILLS = [16, 20, 24];
 const NOZZLE_PILLS = [0.25, 0.4, 0.5, 0.6, 0.8];
 const BED_THICKNESS_PILLS = [6, 8, 10];
-const BED_TEMP_PILLS = [60, 80, 100, 110];
+const BED_TEMP_PILLS = [undefined, 60, 80, 100, 110];
 const CHAMBER_TEMP_PILLS = [25, 45, 55, 65, 75];
 
 const PROBE_CARDS: Array<{ id: ZProbeType; label: string; tag: string; hint: string }> = [
@@ -1721,17 +1722,18 @@ export const GuidedWalkthroughModal: React.FC<GuidedWalkthroughModalProps> = ({
                 <div className="gw-wt-pills" role="group" aria-label="Bed temperature">
                   {BED_TEMP_PILLS.map((t) => (
                     <button
-                      key={t}
+                      key={t ?? "auto"}
                       type="button"
-                      className={`chip-btn${Math.abs((spec.bed.target_temp_c ?? 60) - t) <= 4 ? " active" : ""}`}
-                      aria-pressed={Math.abs((spec.bed.target_temp_c ?? 60) - t) <= 4}
+                      className={`chip-btn${spec.bed.target_temp_c === t ? " active" : ""}`}
+                      aria-pressed={spec.bed.target_temp_c === t}
                       onClick={() =>
                         update((d) => {
-                          d.bed.target_temp_c = t;
-                        }, `Bed Temp → ${t}°C`)
+                          if (t === undefined) delete d.bed.target_temp_c;
+                          else d.bed.target_temp_c = t;
+                        }, `Bed Temp → ${bedTargetLabel(t)}`)
                       }
                     >
-                      {t}°C
+                      {bedTargetLabel(t)}
                     </button>
                   ))}
                 </div>
