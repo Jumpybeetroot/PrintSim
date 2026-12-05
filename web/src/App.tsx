@@ -2893,13 +2893,17 @@ export default function App() {
     setBomLoading(false);
   }, [baselineBom, baselineFilamentId, baselineSim, baselineSpec, clearDeepVerify]);
 
-  const handleSetBaseline = useCallback(() => {
+  const handleSetBaseline = useCallback((customLabel?: string) => {
     if (!sim || !spec) return;
+    const label =
+      typeof customLabel === "string" && customLabel.trim()
+        ? customLabel
+        : `Pinned: ${spec.name}`;
     setBaselineSim(sim);
     setBaselineBom(bom);
     setBaselineSpec(spec);
     setBaselineFilamentId(filamentId);
-    setBaselineLabel(`Pinned: ${spec.name}`);
+    setBaselineLabel(label);
     setHistory([]);
     setLastChangeSummary(null);
     setCompareMode("last");
@@ -3925,12 +3929,15 @@ export default function App() {
             baselineBom={baselineBom}
             baselineLabel={baselineLabel}
             selectedPreset={selectedPreset}
+            onSelectPreset={loadPreset}
             filamentId={filamentId}
             onFilamentChange={handleFilamentChange}
             spec={spec}
             onSpecChange={handleSpecChange}
             onPreviewSpec={previewSpecImpact}
             onOpenBaseMachineChooser={() => setBaseMachineModalOpen(true)}
+            onOpenKlipperImport={() => setKlipperImportOpen(true)}
+            onPinCurrentAsBaseline={handleSetBaseline}
             onOpenCompareDrawer={() => setCompareDrawerOpen(true)}
             onOpenSavedBuilds={handleOpenSavedBuilds}
             upgradeInputsCurrent={upgradeInputsCurrent}
@@ -4080,7 +4087,7 @@ export default function App() {
           canUndo={history.length > 0}
           onUndo={() => handleUndo()}
           onResetToBaseline={handleResetToBaseline}
-          onSetBaseline={handleSetBaseline}
+          onSetBaseline={() => handleSetBaseline()}
           solidFea={solidFea}
           tetFea={tetFea}
           activeSolidEngine={activeSolidEngine}

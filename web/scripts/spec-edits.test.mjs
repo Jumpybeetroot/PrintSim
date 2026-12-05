@@ -1542,3 +1542,234 @@ test("print results resolve equal visible savings by price and scope the verdict
   assert.match(travel, /toolpath requests no deposition flow/);
   assert.doesNotMatch(travel, /covers this print/);
 });
+
+test("Guided Frame walkthrough reveals conditional top panel and gasket questions only when applicable", () => {
+  const { spec } = makeTridentFixture();
+  const catalog = {
+    ...makeHotendCatalog(),
+    profiles: [
+      { id: "extrusion_2020", name: "2020 Aluminum Extrusion", shape: "extrusion", width_m: 0.02, height_m: 0.02 },
+      { id: "extrusion_3030", name: "3030 Aluminum Extrusion", shape: "extrusion", width_m: 0.03, height_m: 0.03 },
+    ],
+  };
+
+  // Open frame hides panel follow-up questions
+  spec.frame.enclosed_panels = false;
+  spec.frame.panel_mounting = "none";
+  const openHtml = renderToStaticMarkup(createElement(GuidedWizardPanel, { spec, catalog, step: 1 }));
+  assert.match(openHtml, /Do you have enclosure panels\?/);
+  assert.doesNotMatch(openHtml, /Does that include a top panel\?/);
+  assert.doesNotMatch(openHtml, /Mounted flush or on gaskets/);
+
+  // Clip-in enclosure asks about top panel, but not bolted gasket/spacer options
+  spec.frame.enclosed_panels = true;
+  spec.frame.panel_mounting = "clip_enclosure";
+  spec.frame.top_panel = true;
+  const clipHtml = renderToStaticMarkup(createElement(GuidedWizardPanel, { spec, catalog, step: 1 }));
+  assert.match(clipHtml, /Does that include a top panel\?/);
+  assert.doesNotMatch(clipHtml, /Mounted flush or on gaskets/);
+
+  // Bolted structural panels ask about top panel, gantry bolting, and gaskets/spacers
+  spec.frame.panel_mounting = "bolted_structural";
+  spec.frame.panel_spacer_mode = "soft_gasket";
+  const boltedHtml = renderToStaticMarkup(createElement(GuidedWizardPanel, { spec, catalog, step: 1 }));
+  assert.match(boltedHtml, /Does that include a top panel\?/);
+  assert.match(boltedHtml, /Mounted flush or on gaskets/);
+  assert.match(boltedHtml, /Gasket Material/);
+  assert.match(boltedHtml, /How does your printer sit on the bench\?/);
+});
+
+test("Guided walkthrough exposes expanded Motion, Toolhead, and Bed hardware settings without experimental FOC/Kalico options", async () => {
+  const guidedComparisons = await vite.ssrLoadModule("/src/utils/guidedComparisons.ts");
+  const { spec } = makeTridentFixture();
+  const catalog = {
+    ...makeHotendCatalog(),
+    profiles: [
+      { id: "extrusion_2020", name: "2020 Extrusion", shape: "extrusion", width_m: 0.02, height_m: 0.02 },
+      { id: "mgn12_rail", name: "MGN12H", shape: "rail", width_m: 0.012, height_m: 0.008 },
+    ],
+    steppers: [
+      { preset_id: "isik_ouroboros", name: "Isik's Tech Ouroboros (1000 PPR Encoder)", holding_torque_nm: 0.55, rated_current_a: 2.5, run_current_a: 2.0, phase_resistance_ohm: 1.2, inductance_mh: 1.6, rotor_inertia_kg_m2: 8.2e-6, motor_mass_g: 360, steps_per_rev: 200, has_encoder: true },
+      { preset_id: "wd_drive_stp_42_47_60", name: "WD DRIVE STP-42-47-60 (20kHz FOC)", holding_torque_nm: 0.6, rated_current_a: 3.0, run_current_a: 2.0, phase_resistance_ohm: 0.9, inductance_mh: 1.2, rotor_inertia_kg_m2: 7e-6, motor_mass_g: 370, steps_per_rev: 200, has_encoder: true },
+      { preset_id: "delta_ecma_100w_ac_servo", name: "Delta 100W AC Servo", holding_torque_nm: 0.96, rated_current_a: 2.5, run_current_a: 2.0, phase_resistance_ohm: 0.8, inductance_mh: 1.0, rotor_inertia_kg_m2: 3.7e-6, motor_mass_g: 500, steps_per_rev: 200, motor_phases: 3, has_encoder: true },
+      { preset_id: "ldo_2804ah", name: "LDO 42STH48-2804AH (Super Power)", holding_torque_nm: 0.6, rated_current_a: 2.8, run_current_a: 1.8, phase_resistance_ohm: 0.8, inductance_mh: 0.6, rotor_inertia_kg_m2: 6.8e-6, motor_mass_g: 360, steps_per_rev: 200, has_encoder: false },
+    ],
+    extruders: [{ id: "orbiter_v2", name: "LDO Orbiter v2.0", short_name: "Orbiter 2", mass_g: 135, gear_ratio: 7.5, max_push_force_n: 92 }],
+  };
+
+  const motionHtml = renderToStaticMarkup(createElement(GuidedWizardPanel, { spec, catalog, step: 2 }));
+  assert.match(motionHtml, /id="gw-belt-core"/);
+  assert.match(motionHtml, /id="gw-pulley-teeth"/);
+  assert.match(motionHtml, /id="gw-rail-quality"/);
+  assert.match(motionHtml, /id="gw-input-shaper"/);
+  assert.match(motionHtml, /LDO 42STH48-2804AH/);
+  assert.doesNotMatch(motionHtml, /id="gw-drive-type"|id="gw-awd-sync"|id="gw-shaper-fw"|FOC|Ouroboros|Kalico|SMOOTH_FLATNESS|AC Servo/i);
+
+  const motorOpts = guidedComparisons.buildGuidedCompareOptions("motors_power", spec, catalog);
+  assert.ok(motorOpts.some((o) => o.id === "cmp-motor-ldo_2804ah"));
+  assert.ok(motorOpts.every((o) => !/foc|ouroboros|kalico|servo|closed-loop/i.test(`${o.id} ${o.label} ${o.note}`)));
+
+  const headHtml = renderToStaticMarkup(createElement(GuidedWizardPanel, { spec, catalog, step: 3 }));
+  assert.match(headHtml, /id="gw-extruder-preset"/);
+  assert.match(headHtml, /id="gw-z-probe"/);
+  assert.match(headHtml, /id="gw-nozzle-mat"/);
+  assert.match(headHtml, /Remote CPAP Blower/);
+
+  const bedHtml = renderToStaticMarkup(createElement(GuidedWizardPanel, { spec, catalog, step: 4 }));
+  assert.match(bedHtml, /id="gw-z-leadscrew"/);
+  assert.match(bedHtml, /id="gw-z-rail"/);
+  assert.match(bedHtml, /id="gw-bed-material"/);
+  assert.match(bedHtml, /id="gw-bed-mount"/);
+});
+
+test("Guided comparisons generate non-noop candidates for toolheads, panels (including top panel toggle), and all categories", async () => {
+  const guidedComparisons = await vite.ssrLoadModule("/src/utils/guidedComparisons.ts");
+  const { GuidedCompareModal } = await vite.ssrLoadModule("/src/components/GuidedCompareModal.tsx");
+  const { spec, sim } = makeTridentFixture();
+  const catalog = {
+    ...makeHotendCatalog(),
+    profiles: [
+      { id: "extrusion_2020", name: "2020 Extrusion", shape: "extrusion", width_m: 0.02, height_m: 0.02 },
+      { id: "extrusion_3030", name: "3030 Extrusion", shape: "extrusion", width_m: 0.03, height_m: 0.03 },
+      { id: "cf_tube_20x20x2", name: "CF 20×20×2 mm", shape: "tube", width_m: 0.02, height_m: 0.02 },
+    ],
+    toolhead_presets: [
+      { preset_id: "stealthburner", name: "StealthBurner", total_mass_g: 435, cog_offset_mm: [0, -42, 16], nozzle_offset_mm: [0, -52, -51], mount_material: "abs_printed" },
+      { preset_id: "xol_compact", name: "XOL 2 Compact", total_mass_g: 278, cog_offset_mm: [0, -36, 10], nozzle_offset_mm: [0, -47, -49.5], mount_material: "pa12_cf_printed" },
+      { preset_id: "a4t_beacon", name: "A4T + Beacon", total_mass_g: 298, cog_offset_mm: [0, -37, 8], nozzle_offset_mm: [0, -47, -50], mount_material: "ppa_cf_printed" },
+    ],
+  };
+
+  const categories = guidedComparisons.listGuidedCompareCategories(spec, catalog, "accel");
+  const ids = categories.map((c) => c.id);
+  assert.ok(ids.includes("toolheads"));
+  assert.ok(ids.includes("panels"));
+  assert.ok(ids.includes("hotends"));
+  assert.ok(ids.includes("gantry_belts"));
+  assert.ok(ids.includes("frame_bracing"));
+
+  // Panel candidates include removing the top panel and bolted aluminum options, with zero no-ops
+  const panelOpts = guidedComparisons.buildGuidedCompareOptions("panels", spec, catalog);
+  assert.ok(panelOpts.some((o) => o.id === "cmp-panel-remove-top" && o.candidate.frame.top_panel === false));
+  assert.ok(panelOpts.some((o) => o.id === "cmp-panel-bolted-al-4" && o.candidate.frame.panel_material === "aluminum_5052_sheet"));
+  assert.ok(panelOpts.some((o) => o.id === "cmp-panel-open" && o.candidate.frame.enclosed_panels === false));
+  for (const opt of panelOpts) {
+    assert.ok(specDiff.diffPrinterSpecs(opt.candidate, spec, catalog).length > 0, `panel option ${opt.id} should differ from current spec`);
+  }
+
+  // Toolhead candidates exclude current toolhead and offer lighter alternatives
+  const thOpts = guidedComparisons.buildGuidedCompareOptions("toolheads", spec, catalog);
+  assert.deepEqual(thOpts.map((o) => o.option?.id ?? o.id), ["cmp-th-xol_compact", "cmp-th-a4t_beacon"]);
+
+  // Step 6 Simulate hub renders "What Do You Want to Simulate?" and category cards
+  const step6Html = renderToStaticMarkup(createElement(GuidedWizardPanel, {
+    step: 5, spec, sim, baselineSim: sim, catalog, goal: "accel",
+    upgradeInputsCurrent: true, baselineLabel: "My Current Machine",
+    bom: null, baselineBom: null, onPreviewSpec: async () => null,
+  }));
+  assert.match(step6Html, /What Do You Want to Simulate\?/);
+  assert.match(step6Html, /Compare Toolheads/);
+  assert.match(step6Html, /Compare Panels &amp; Enclosure/);
+  assert.match(step6Html, /Simulate &amp; Time on a Real Print/);
+
+  // GuidedCompareModal renders cleanly for panels
+  const panelCat = categories.find((c) => c.id === "panels");
+  const modalHtml = renderToStaticMarkup(createElement(GuidedCompareModal, {
+    category: panelCat, spec, sim, bom: null, baseline: null, catalog, goal: "stiffness",
+    onPreviewSpec: async () => null, onApplySpec: () => {}, onClose: () => {},
+  }));
+  assert.match(modalHtml, /Compare Panels &amp; Enclosure/);
+  assert.match(modalHtml, /Keep Current Panels, Remove Top Panel/);
+  assert.match(modalHtml, /4 mm Bolted Aluminum 5052 \(With Top\)/);
+  assert.match(modalHtml, /Compare on a print/);
+});
+
+test("Guided branching question walkthrough skips irrelevant branches and narrows choices dynamically", async () => {
+  const wt = await vite.ssrLoadModule("/src/utils/guidedWalkthrough.ts");
+  const { GuidedWalkthroughModal } = await vite.ssrLoadModule("/src/components/GuidedWalkthroughModal.tsx");
+  const { spec, sim } = makeTridentFixture();
+
+  // 1. Open frame skips panels_details and panels_bolted_mount
+  spec.frame.enclosed_panels = false;
+  spec.frame.panel_mounting = "none";
+  const openIds = wt.computeWalkthroughQuestions(spec).map((q) => q.id);
+  assert.ok(openIds.includes("panels_presence"));
+  assert.ok(!openIds.includes("panels_details"));
+  assert.ok(!openIds.includes("panels_bolted_mount"));
+
+  // 2. Clip-in panels asks panels_details (top panel + material) but skips panels_bolted_mount
+  spec.frame.enclosed_panels = true;
+  spec.frame.panel_mounting = "clip_enclosure";
+  const clipIds = wt.computeWalkthroughQuestions(spec).map((q) => q.id);
+  assert.ok(clipIds.includes("panels_details"));
+  assert.ok(!clipIds.includes("panels_bolted_mount"));
+
+  // 3. Bolted structural panels includes panels_bolted_mount
+  spec.frame.panel_mounting = "bolted_structural";
+  const boltedIds = wt.computeWalkthroughQuestions(spec).map((q) => q.id);
+  assert.ok(boltedIds.includes("panels_details"));
+  assert.ok(boltedIds.includes("panels_bolted_mount"));
+
+  // 4. Bedslinger skips enclosure panels AND CoreXY 2WD/AWD gantry_drive completely
+  const slinger = structuredClone(spec);
+  slinger.architecture = "cartesian_bedslinger";
+  const slingerIds = wt.computeWalkthroughQuestions(slinger).map((q) => q.id);
+  assert.ok(!slingerIds.includes("panels_presence"));
+  assert.ok(!slingerIds.includes("gantry_drive"));
+
+  // 5. Gantry kit narrowing filters strictly to chosen 2WD vs AWD drive mode
+  const kits = [
+    { id: "auto", name: "Auto", short_name: "Auto" },
+    { id: "monolith_printed_2wd", name: "Monolith Printed 2WD", short_name: "Monolith 2WD", drive_mode: "2wd" },
+    { id: "monolith_printed_awd", name: "Monolith Printed AWD", short_name: "Monolith AWD", drive_mode: "awd" },
+  ];
+  assert.deepEqual(wt.narrowGantryKitsForDrive(kits, "awd").map((k) => k.id), ["auto", "monolith_printed_awd"]);
+  assert.deepEqual(wt.narrowGantryKitsForDrive(kits, "2wd").map((k) => k.id), ["auto", "monolith_printed_2wd"]);
+
+  // 6. Toolhead cooling & extruder filters narrow toolhead choices
+  const thPool = [
+    { preset_id: "xol", name: "XOL 2", total_mass_g: 278, extruder_type: "direct_drive", cpap_blower_id: "none" },
+    { preset_id: "archetype", name: "Archetype CPAP", total_mass_g: 248, extruder_type: "direct_drive", cpap_blower_id: "ws7040_24v" },
+    { preset_id: "bowden", name: "Microwaved Bowden", total_mass_g: 130, extruder_type: "bowden", cpap_blower_id: "ws7040_24v" },
+  ];
+  assert.deepEqual(wt.narrowToolheadPresets(thPool, "onboard", "all").map((t) => t.preset_id), ["xol"]);
+  assert.deepEqual(wt.narrowToolheadPresets(thPool, "cpap", "direct_drive").map((t) => t.preset_id), ["archetype"]);
+  assert.deepEqual(wt.narrowToolheadPresets(thPool, "cpap", "bowden").map((t) => t.preset_id), ["bowden"]);
+
+  // 7. Tap probe orders Tap-rated bed mounts first and flags non-Tap-rated ones
+  const tapMounts = wt.narrowBedMountsForProbe("cnc_tap");
+  assert.equal(tapMounts[0].tapRated, true);
+  assert.equal(tapMounts[0].incompatibleWithTap, false);
+  assert.equal(tapMounts[tapMounts.length - 1].incompatibleWithTap, true);
+
+  // 8. Popup modal renders clean branching questions & final "What Do You Want to Simulate?" screen without FOC/Kalico
+  const catalog = {
+    ...makeHotendCatalog(),
+    presets: [
+      { id: "voron_trident_300", name: "Voron Trident 300", short_name: "Trident 300", architecture: "corexy", build_volume_mm: [300, 300, 250] },
+      { id: "voron_24_350", name: "Voron 2.4 350", short_name: "Voron 2.4 350", architecture: "corexy", build_volume_mm: [350, 350, 350] },
+    ],
+    profiles: [{ id: "extrusion_2020", name: "2020 Extrusion", shape: "extrusion", width_m: 0.02, height_m: 0.02 }],
+    filaments: [{ id: "pla", name: "PLA", print_temp_c: 215, bed_temp_c: 60, glass_transition_c: 60 }],
+  };
+  const q1Html = renderToStaticMarkup(createElement(GuidedWalkthroughModal, {
+    catalog, spec, sim, selectedPreset: "voron_trident_300", filamentId: "pla",
+    goal: "accel", baselineLabel: "Stock", hasEditsFromBaseline: false, loading: false,
+    initialQuestionId: "panels_details",
+    onOpenBaseMachineChooser: () => {}, onFilamentChange: () => {}, onSpecChange: () => {},
+    onLaunchCompare: () => {}, onClose: () => {},
+  }));
+  assert.match(q1Html, /Does that include a top panel/);
+  assert.match(q1Html, /Yes — Includes Top Panel/);
+  assert.doesNotMatch(q1Html, /FOC|Ouroboros|Kalico|SMOOTH_FLATNESS/i);
+
+  const simHtml = renderToStaticMarkup(createElement(GuidedWalkthroughModal, {
+    catalog, spec, sim, selectedPreset: "voron_trident_300", filamentId: "pla",
+    goal: "accel", baselineLabel: "My Current Machine", hasEditsFromBaseline: false, loading: false,
+    initialQuestionId: "simulate_next",
+    onOpenBaseMachineChooser: () => {}, onFilamentChange: () => {}, onSpecChange: () => {},
+    onLaunchCompare: () => {}, onClose: () => {},
+  }));
+  assert.match(simHtml, /Your machine is set — what do you want to simulate\?/);
+  assert.match(simHtml, /Compare Panels &amp; Enclosure/);
+});
