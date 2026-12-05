@@ -5,7 +5,7 @@
   "name": "Dragon Burner V8 + Orbiter 2 Mount (PA12-CF / ABS)",
   "source_cad": "dragon_burner_v8.step",
   "source_url": "https://github.com/chirpy2605/voron/tree/main/V0/Dragon_Burner",
-  "baked_at": "2026-11-29T16:48:19Z",
+  "baked_at": "2026-12-04T21:15:59Z",
   "reference_material_id": "pa12_cf_printed",
   "reference_youngs_modulus_pa": 3311200000.0,
   "reference_density_kg_m3": 1180.0,
@@ -17,7 +17,7 @@
   "num_dofs": 25158,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.001344,
+  "rigid_body_max_freq_hz": 0.001343,
   "mass_kg": 0.039028,
   "com_mm": [
     -0.3322,
@@ -53,8 +53,8 @@
     1985.27
   ],
   "visual_glb": "visual.glb",
-  "visual_triangles": 27993,
-  "visual_bytes": 981856,
+  "visual_triangles": 27997,
+  "visual_bytes": 1021288,
   "cad_trust_pct": 83,
   "subparts": [
     {
@@ -182,5 +182,82 @@
         ]
       }
     ]
-  }
+  },
+  "fans": [
+    {
+      "id": "part_cooling_left",
+      "name": "4010 Radial Part Cooling Blower (Left)",
+      "role": "part_cooling",
+      "form_factor": "4010_blower",
+      "printdb_id": "components/fans/gdstime-gdb4010-24v-9500rpm",
+      "mass_g": 12.0,
+      "size_mm": 40.0,
+      "pos_mm": [
+        -22.0,
+        -23.0,
+        -17.05
+      ],
+      "mount_base_mm": [
+        -16.5,
+        -23.0,
+        -17.05
+      ],
+      "mount_stiffness_n_per_mm": 115.0,
+      "is_polymer_mount": true,
+      "mesh_names": [
+        "db_fan_4010_left",
+        "db_fan_4010_left_blades"
+      ]
+    },
+    {
+      "id": "part_cooling_right",
+      "name": "4010 Radial Part Cooling Blower (Right)",
+      "role": "part_cooling",
+      "form_factor": "4010_blower",
+      "printdb_id": "components/fans/gdstime-gdb4010-24v-9500rpm",
+      "mass_g": 12.0,
+      "size_mm": 40.0,
+      "pos_mm": [
+        22.0,
+        -23.0,
+        -17.05
+      ],
+      "mount_base_mm": [
+        16.5,
+        -23.0,
+        -17.05
+      ],
+      "mount_stiffness_n_per_mm": 115.0,
+      "is_polymer_mount": true,
+      "mesh_names": [
+        "db_fan_4010_right",
+        "db_fan_4010_right_blades"
+      ]
+    },
+    {
+      "id": "heatsink_3010",
+      "name": "3010 Axial Hotend Heatsink Fan",
+      "role": "heatsink",
+      "form_factor": "3010_axial",
+      "printdb_id": "components/fans/gdstime-gda3010-24v-dual-ball",
+      "mass_g": 8.0,
+      "size_mm": 30.0,
+      "pos_mm": [
+        0.0,
+        -37.4,
+        -14.45
+      ],
+      "mount_base_mm": [
+        0.0,
+        -30.0,
+        -14.45
+      ],
+      "mount_stiffness_n_per_mm": 110.0,
+      "is_polymer_mount": true,
+      "mesh_names": [
+        "db_fan_3010_hef",
+        "db_fan_3010_hef_blades"
+      ]
+    }
+  ]
 }

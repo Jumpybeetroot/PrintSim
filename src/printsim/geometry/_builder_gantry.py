@@ -1848,6 +1848,14 @@ class BeltBranch3D:
     # at the drive pulley, none at the carriage clamp); ``n_pulley_tangents`` is their count.
     wrap_transition_radii_m: tuple[float, ...] = ()
 
+    @property
+    def sag_geometry_m3(self) -> float:
+        """Sum of L³ times the squared transverse gravity fraction over supported spans."""
+        return sum(
+            seg.length_m**3 * (seg.direction_unit[0]**2 + seg.direction_unit[1]**2)
+            for seg in self.segments
+        )
+
     def to_dict(self) -> dict[str, object]:
         return {
             "branch_id": self.branch_id,

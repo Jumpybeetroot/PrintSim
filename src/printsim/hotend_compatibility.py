@@ -85,6 +85,20 @@ TOOLHEAD_HOTEND_MOUNTS: dict[str, dict[str, str]] = {
         "tricorn_long": "Use the Sphinx Tricorn main body.",
         "trianglelab_dragon_ace_volcano": "Use the Sphinx Dragon Ace Volcano main body.",
     },
+    # Kizime123/Takeoff-Toolhead v2.2 WC SLM mainbody (Chube Conduction).
+    "takeoff_wc": {
+        "chube_conduction": "Use the Takeoff v2.2 WC SLM Chube Conduction mainbody.",
+    },
+    # Nicorn Sheethead_VZDuct v1.step (Printables 1748827, Goliath Air default).
+    "sheethead": {
+        "mellow_goliath_air": "Use the Sheethead Goliath Air clamp plates.",
+        "trianglelab_chc_xl": "Use the Sheethead Goliath / CHC XL clamp plates.",
+    },
+    # Smolboi UAP V6 (Printables 1353685, FDM X-carriage + Monolith SLM belt clamp).
+    "uap_v6": {
+        "trianglelab_chc_xl": "Use the UAP V6 Goliath / CHC XL hotend mount.",
+        "mellow_goliath_air": "Use the UAP V6 Goliath / CHC XL hotend mount.",
+    },
 }
 
 # Most interchangeable mounts place the tip at one datum. These two longer

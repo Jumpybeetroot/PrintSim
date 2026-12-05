@@ -872,9 +872,16 @@ def build_explicit_assembly(
         axis = (tip - head) / max(length, 1e-9)
         runs = bodies_along_bolt(bolt, surfaces)
         tip_port = _port_for_point(ports, tip, margin_mm=tip_port_margin_mm)
+        head_port = _port_for_point(ports, head, margin_mm=tip_port_margin_mm)
         if not runs:
             joint_report.append({"bolt": bolt.name, "skipped": "passes through no printed body"})
             continue
+        # A screw whose head sits inside a rigid port before entering the first meshed body
+        # (e.g. a countersunk brace screw passing through a rigid hotend brace into a chassis)
+        # clamps that port against stack[0]; ignore heads that merely graze the same port as tip
+        # or already sit inside stack[0].
+        if head_port == tip_port or runs[0][1] <= 0.25:
+            head_port = None
 
         preload = joint.preload_n(bolt.d_mm)
         stack: list[tuple[str, float, float]] = list(runs)
@@ -882,8 +889,10 @@ def build_explicit_assembly(
         if joint.torque_nm_by_d_mm:
             entry["nominal_d_mm"] = joint.nominal_d_mm(bolt.d_mm)
 
-        # 1. contact patches between consecutive clamped bodies, and against the port if it threads into one
+        # 1. contact patches between consecutive clamped bodies, and against any rigid port at head or tip
         interfaces: list[tuple[str, str, float]] = []
+        if head_port is not None:
+            interfaces.append((stack[0][0], head_port, max(stack[0][1] - 0.25, 0.0)))
         for (a, _, a_out), (b, b_in, _) in zip(stack[:-1], stack[1:]):
             if a != b and b_in - a_out <= 2.0 * voxel_mm:
                 interfaces.append((a, b, 0.5 * (a_out + b_in)))
@@ -922,8 +931,8 @@ def build_explicit_assembly(
             entry["contacts"].append({"between": [a, b], "s_mm": round(s_c, 1), "cone_radius_mm": round(r_cone, 2), "k_normal_n_per_mm": round(float(k_local[2, 2]) * 1e-3, 0)})
 
         # 2. the steel shank, from the bearing face under the head to the thread engagement
-        head_owner = stack[0][0]
-        x_head = head + stack[0][1] * axis
+        head_owner = head_port if head_port is not None else stack[0][0]
+        x_head = head if head_port is not None else head + stack[0][1] * axis
         thread_owner = tip_port if tip_port is not None else stack[-1][0]
         x_thread = tip if tip_port is not None else head + stack[-1][2] * axis
         free_len = float(np.linalg.norm(x_thread - x_head))
@@ -1352,6 +1361,7 @@ def write_explicit_bundle(
     asset_dir: Path,
     base_manifest: dict[str, Any],
     visual_glb: Path | None = None,
+    braced_result: ExplicitAssemblyResult | None = None,
 ) -> dict[str, Any]:
     """Write ``manifest.json`` + ``superelement.npz`` (+ ``visual.glb``) for an explicit-joint asset."""
     import shutil
@@ -1362,8 +1372,17 @@ def write_explicit_bundle(
     rigid_max_hz, K_bb, port_k, port_kr = _verify_and_extract_tip_stiffness(result.K_cb, result.M_cb)
     manifest = dict(base_manifest)
     # The registry rescales K by E(material) / reference_youngs_modulus_pa, so the reference must be the
-    # modulus this bake used, not the one copied from an earlier manifest (a material edit would
-    # otherwise soften or stiffen the new superelement a second time).
+    # material this bake actually used, not a stale one copied from an earlier manifest (a material edit
+    # would otherwise leave reference_material_id / E / rho out of sync with the newly baked superelement).
+    body_mats = [
+        str(sp["material_id"])
+        for sp in result.manifest_subparts
+        if sp.get("id") != "bolted_joints" and sp.get("material_id")
+    ]
+    unique_body_mats = sorted(set(body_mats))
+    if len(unique_body_mats) == 1:
+        manifest["reference_material_id"] = unique_body_mats[0]
+        manifest["is_multi_material"] = False
     ref_id = manifest.get("reference_material_id")
     if ref_id:
         ref_mat = get_material(str(ref_id))
@@ -1392,6 +1411,35 @@ def write_explicit_bundle(
             "explicit_joint_report": result.report,
         }
     )
+    extra_npz: dict[str, Any] = {}
+    if braced_result is not None:
+        br_rigid_hz, br_K_bb, br_port_k, br_port_kr = _verify_and_extract_tip_stiffness(
+            braced_result.K_cb, braced_result.M_cb
+        )
+        manifest.update(
+            {
+                "has_braced_port1_variant": True,
+                "braced_rigid_body_max_freq_hz": round(float(br_rigid_hz), 6),
+                "braced_port_stiffness_n_per_mm": br_port_k,
+                "braced_port_rot_stiffness_nm_per_rad": br_port_kr,
+                "braced_fixed_interface_freqs_hz": [
+                    round(float(f), 2) for f in braced_result.fixed_interface_freqs_hz
+                ],
+                "braced_explicit_joint_report": braced_result.report,
+            }
+        )
+        extra_npz.update(
+            {
+                "braced_K_cb": braced_result.K_cb,
+                "braced_M_cb": braced_result.M_cb,
+                "braced_K_bb": np.asarray(br_K_bb, dtype=np.float64),
+                "braced_fixed_interface_freqs_hz": np.asarray(
+                    braced_result.fixed_interface_freqs_hz, dtype=np.float64
+                ),
+            }
+        )
+        for k, v in braced_result.subpart_npz.items():
+            extra_npz[f"braced_{k}"] = v
     (asset_dir / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     np.savez(
         asset_dir / "superelement.npz",
@@ -1403,6 +1451,7 @@ def write_explicit_bundle(
         com_m=result.com_m,
         inertia_kg_m2=result.inertia_kg_m2,
         **result.subpart_npz,
+        **extra_npz,
     )
     target_glb = asset_dir / "visual.glb"
     if visual_glb is not None and Path(visual_glb).is_file() and Path(visual_glb).resolve() != target_glb.resolve():

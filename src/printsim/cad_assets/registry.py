@@ -208,6 +208,18 @@ class LoadedHardwareAsset:
     stiffness_scale_applied: float = 1.0
     mass_scale_applied: float = 1.0
     subpart_recovery: SubpartRecoveryData | None = None
+    braced_port_active: bool = False
+
+
+@dataclass(frozen=True)
+class _RawCachedVariant:
+    """Alternate boundary-condition superelement variant stored in the same ``superelement.npz``."""
+
+    K_cb: np.ndarray
+    M_cb: np.ndarray
+    K_bb: np.ndarray
+    fixed_interface_freqs_hz: tuple[float, ...]
+    subpart_recovery: SubpartRecoveryData | None = None
 
 
 @dataclass(frozen=True)
@@ -224,6 +236,7 @@ class _RawCachedAsset:
     inertia_kg_m2: np.ndarray
     visual_glb_path: Path | None
     subpart_recovery: SubpartRecoveryData | None = None
+    braced_variant: _RawCachedVariant | None = None
 
 
 _ASSET_CACHE: dict[tuple[str, str], _RawCachedAsset] = {}
@@ -595,6 +608,66 @@ def _read_raw_bundle(category: str, asset_id: str) -> _RawCachedAsset | None:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     _MANIFEST_CACHE[key] = manifest
     subpart_recovery: SubpartRecoveryData | None = None
+    braced_variant: _RawCachedVariant | None = None
+
+    def _parse_subpart_recovery(data_obj: Any, prefix: str = "") -> SubpartRecoveryData | None:
+        k_key = f"{prefix}subpart_K_bb"
+        n_key = f"{prefix}subpart_names"
+        if k_key not in data_obj.files or n_key not in data_obj.files:
+            return None
+        sp_names = tuple(str(x) for x in np.asarray(data_obj[n_key]).ravel())
+        m_key = f"{prefix}subpart_materials"
+        sp_mats = (
+            tuple(str(x) for x in np.asarray(data_obj[m_key]).ravel())
+            if m_key in data_obj.files
+            else tuple(str(manifest.get("reference_material_id") or "") for _ in sp_names)
+        )
+        sp_mass = np.array(data_obj[f"{prefix}subpart_mass_kg"], dtype=np.float64).reshape(-1)
+        sp_com = np.array(data_obj[f"{prefix}subpart_com_m"], dtype=np.float64).reshape(-1, 3)
+        sp_K = np.array(data_obj[k_key], dtype=np.float64).reshape(-1, 12, 12)
+        sp_M = np.array(data_obj[f"{prefix}subpart_M_bb"], dtype=np.float64).reshape(-1, 12, 12)
+        sp_disp = np.array(data_obj[f"{prefix}subpart_disp_op"], dtype=np.float64).reshape(-1, 3, 12)
+        sp_stress = np.array(data_obj[f"{prefix}subpart_stress_op"], dtype=np.float64).reshape(-1, 6, 12)
+        for arr in (sp_mass, sp_com, sp_K, sp_M, sp_disp, sp_stress):
+            arr.setflags(write=False)
+        field_pts: np.ndarray | None = None
+        field_disp: np.ndarray | None = None
+        field_stress: np.ndarray | None = None
+        field_sp_idx: np.ndarray | None = None
+        fp_key = f"{prefix}field_points_m"
+        fd_key = f"{prefix}field_disp_op"
+        fs_key = f"{prefix}field_stress_op"
+        fi_key = f"{prefix}field_subpart_idx"
+        if fp_key in data_obj.files and fd_key in data_obj.files and fs_key in data_obj.files:
+            field_pts = np.array(data_obj[fp_key], dtype=np.float32).reshape(-1, 3)
+            field_disp = np.array(data_obj[fd_key], dtype=np.float32).reshape(-1, 3, 12)
+            field_stress = np.array(data_obj[fs_key], dtype=np.float32).reshape(-1, 6, 12)
+            field_sp_idx = (
+                np.array(data_obj[fi_key], dtype=np.int16).reshape(-1)
+                if fi_key in data_obj.files
+                else None
+            )
+            for arr in (field_pts, field_disp, field_stress):
+                arr.setflags(write=False)
+            if field_sp_idx is not None:
+                field_sp_idx.setflags(write=False)
+        if len(sp_names) > 0 and sp_K.shape[0] == len(sp_names):
+            return SubpartRecoveryData(
+                names=sp_names,
+                materials=sp_mats,
+                mass_kg=sp_mass,
+                com_m=sp_com,
+                K_bb=sp_K,
+                M_bb=sp_M,
+                disp_op=sp_disp,
+                stress_op=sp_stress,
+                field_points_m=field_pts,
+                field_disp_op=field_disp,
+                field_stress_op=field_stress,
+                field_subpart_idx=field_sp_idx,
+            )
+        return None
+
     with np.load(npz_path, allow_pickle=False) as data:
         K_cb = np.array(data["K_cb"], dtype=np.float64)
         M_cb = np.array(data["M_cb"], dtype=np.float64)
@@ -603,57 +676,29 @@ def _read_raw_bundle(category: str, asset_id: str) -> _RawCachedAsset | None:
         freqs = tuple(float(x) for x in np.asarray(data["fixed_interface_freqs_hz"], dtype=np.float64).ravel())
         com_m = np.array(data["com_m"], dtype=np.float64).reshape(3)
         inertia_kg_m2 = np.array(data["inertia_kg_m2"], dtype=np.float64).reshape(3, 3)
-        if "subpart_K_bb" in data.files and "subpart_names" in data.files:
-            sp_names = tuple(str(x) for x in np.asarray(data["subpart_names"]).ravel())
-            sp_mats = (
-                tuple(str(x) for x in np.asarray(data["subpart_materials"]).ravel())
-                if "subpart_materials" in data.files
-                else tuple(str(manifest.get("reference_material_id") or "") for _ in sp_names)
-            )
-            sp_mass = np.array(data["subpart_mass_kg"], dtype=np.float64).reshape(-1)
-            sp_com = np.array(data["subpart_com_m"], dtype=np.float64).reshape(-1, 3)
-            sp_K = np.array(data["subpart_K_bb"], dtype=np.float64).reshape(-1, 12, 12)
-            sp_M = np.array(data["subpart_M_bb"], dtype=np.float64).reshape(-1, 12, 12)
-            sp_disp = np.array(data["subpart_disp_op"], dtype=np.float64).reshape(-1, 3, 12)
-            sp_stress = np.array(data["subpart_stress_op"], dtype=np.float64).reshape(-1, 6, 12)
-            for arr in (sp_mass, sp_com, sp_K, sp_M, sp_disp, sp_stress):
+        subpart_recovery = _parse_subpart_recovery(data, prefix="")
+        if "braced_K_cb" in data.files and "braced_M_cb" in data.files and "braced_K_bb" in data.files:
+            br_K_cb = np.array(data["braced_K_cb"], dtype=np.float64)
+            br_M_cb = np.array(data["braced_M_cb"], dtype=np.float64)
+            br_K_bb = np.array(data["braced_K_bb"], dtype=np.float64)
+            for arr in (br_K_cb, br_M_cb, br_K_bb):
                 arr.setflags(write=False)
-            field_pts: np.ndarray | None = None
-            field_disp: np.ndarray | None = None
-            field_stress: np.ndarray | None = None
-            field_sp_idx: np.ndarray | None = None
-            if (
-                "field_points_m" in data.files
-                and "field_disp_op" in data.files
-                and "field_stress_op" in data.files
-            ):
-                field_pts = np.array(data["field_points_m"], dtype=np.float32).reshape(-1, 3)
-                field_disp = np.array(data["field_disp_op"], dtype=np.float32).reshape(-1, 3, 12)
-                field_stress = np.array(data["field_stress_op"], dtype=np.float32).reshape(-1, 6, 12)
-                field_sp_idx = (
-                    np.array(data["field_subpart_idx"], dtype=np.int16).reshape(-1)
-                    if "field_subpart_idx" in data.files
-                    else None
-                )
-                for arr in (field_pts, field_disp, field_stress):
-                    arr.setflags(write=False)
-                if field_sp_idx is not None:
-                    field_sp_idx.setflags(write=False)
-            if len(sp_names) > 0 and sp_K.shape[0] == len(sp_names):
-                subpart_recovery = SubpartRecoveryData(
-                    names=sp_names,
-                    materials=sp_mats,
-                    mass_kg=sp_mass,
-                    com_m=sp_com,
-                    K_bb=sp_K,
-                    M_bb=sp_M,
-                    disp_op=sp_disp,
-                    stress_op=sp_stress,
-                    field_points_m=field_pts,
-                    field_disp_op=field_disp,
-                    field_stress_op=field_stress,
-                    field_subpart_idx=field_sp_idx,
-                )
+            br_freqs = tuple(
+                float(x)
+                for x in np.asarray(
+                    data["braced_fixed_interface_freqs_hz"]
+                    if "braced_fixed_interface_freqs_hz" in data.files
+                    else data["fixed_interface_freqs_hz"],
+                    dtype=np.float64,
+                ).ravel()
+            )
+            braced_variant = _RawCachedVariant(
+                K_cb=br_K_cb,
+                M_cb=br_M_cb,
+                K_bb=br_K_bb,
+                fixed_interface_freqs_hz=br_freqs,
+                subpart_recovery=_parse_subpart_recovery(data, prefix="braced_"),
+            )
 
     K_cb.setflags(write=False)
     M_cb.setflags(write=False)
@@ -677,6 +722,7 @@ def _read_raw_bundle(category: str, asset_id: str) -> _RawCachedAsset | None:
         inertia_kg_m2=inertia_kg_m2,
         visual_glb_path=visual_path,
         subpart_recovery=subpart_recovery,
+        braced_variant=braced_variant,
     )
     _ASSET_CACHE[key] = raw
     return raw
@@ -794,6 +840,7 @@ def load_superelement(
     print_settings: Any | None = None,
     characteristic_thickness_m: float | None = None,
     subpart_print_settings: dict[str, Any] | None = None,
+    use_braced_port: bool = False,
 ) -> LoadedHardwareAsset | None:
     """Load a baked CAD superelement with optional material/temperature/stiffness/print-settings scaling.
 
@@ -803,12 +850,32 @@ def load_superelement(
     ``fixed_interface_freqs_hz`` by ``sqrt(scale_k / scale_m)``.
     For multi-material assets, only ``stiffness_mult`` (and printed-subpart ``print_settings``
     scaling when provided) is applied to ``K_cb`` and ``K_bb``.
+    When ``use_braced_port=True`` and the asset stores a braced-port superelement variant
+    (e.g. ``microwaved_bowden`` with its two lower Ti bottom-brace screws active on Port 1),
+    that variant's boundary stiffness, mass, and subpart recovery operators are returned.
     """
     raw = _read_raw_bundle(category, asset_id)
     if raw is None:
         return None
 
+    braced_active = bool(use_braced_port and raw.braced_variant is not None)
+    raw_K_cb = raw.braced_variant.K_cb if braced_active else raw.K_cb
+    raw_M_cb = raw.braced_variant.M_cb if braced_active else raw.M_cb
+    raw_K_bb = raw.braced_variant.K_bb if braced_active else raw.K_bb
+    raw_freqs = raw.braced_variant.fixed_interface_freqs_hz if braced_active else raw.fixed_interface_freqs_hz
+    raw_subpart_rec = (
+        raw.braced_variant.subpart_recovery
+        if braced_active and raw.braced_variant.subpart_recovery is not None
+        else raw.subpart_recovery
+    )
+
     manifest = _manifest_with_visual_url(raw.manifest, category, asset_id, has_superelement=True)
+    if braced_active:
+        if isinstance(manifest.get("braced_port_stiffness_n_per_mm"), dict):
+            manifest["port_stiffness_n_per_mm"] = dict(manifest["braced_port_stiffness_n_per_mm"])
+        if isinstance(manifest.get("braced_port_rot_stiffness_nm_per_rad"), dict):
+            manifest["port_rot_stiffness_nm_per_rad"] = dict(manifest["braced_port_rot_stiffness_nm_per_rad"])
+        manifest["braced_port_active"] = True
     scale_k = float(stiffness_mult)
     scale_m = 1.0
 
@@ -848,15 +915,15 @@ def load_superelement(
         eff_mat_id = material_id or str(manifest.get("reference_material_id") or "")
         sp_map = subpart_print_settings or {}
 
-        if raw.subpart_recovery is not None and len(raw.subpart_recovery.names) > 0:
-            n_sp = len(raw.subpart_recovery.names)
+        if raw_subpart_rec is not None and len(raw_subpart_rec.names) > 0:
+            n_sp = len(raw_subpart_rec.names)
             sp_sk = np.full(n_sp, scale_k, dtype=np.float64)
             sp_sm = np.full(n_sp, scale_m, dtype=np.float64)
             ps_k_vec = np.ones(n_sp, dtype=np.float64)
             ps_m_vec = np.ones(n_sp, dtype=np.float64)
             any_printed = False
             for i, (sp_name, sp_mat) in enumerate(
-                zip(raw.subpart_recovery.names, raw.subpart_recovery.materials)
+                zip(raw_subpart_rec.names, raw_subpart_rec.materials)
             ):
                 mat_check = eff_mat_id if (not is_multi and eff_mat_id) else (sp_mat or eff_mat_id)
                 if not _is_printed_material_id(mat_check):
@@ -872,10 +939,10 @@ def load_superelement(
                 sp_sm[i] *= pm
 
             if any_printed:
-                masses = np.maximum(raw.subpart_recovery.mass_kg, 0.0)
+                masses = np.maximum(raw_subpart_rec.mass_kg, 0.0)
                 m_tot = float(np.sum(masses))
                 k_traces = np.array(
-                    [max(0.0, float(np.trace(raw.subpart_recovery.K_bb[i, 6:9, 6:9]))) for i in range(n_sp)],
+                    [max(0.0, float(np.trace(raw_subpart_rec.K_bb[i, 6:9, 6:9]))) for i in range(n_sp)],
                     dtype=np.float64,
                 )
                 k_tot = float(np.sum(k_traces))
@@ -911,21 +978,21 @@ def load_superelement(
                 "scale_m": round(ps_m, 5),
             }
 
-    K_cb = raw.K_cb * scale_k
-    K_bb = raw.K_bb * scale_k
-    M_cb = raw.M_cb * scale_m
+    K_cb = raw_K_cb * scale_k
+    K_bb = raw_K_bb * scale_k
+    M_cb = raw_M_cb * scale_m
     inertia = raw.inertia_kg_m2 * scale_m
     freq_scale = math.sqrt(max(scale_k, 0.0) / max(scale_m, 1e-18))
-    freqs = [f * freq_scale for f in raw.fixed_interface_freqs_hz]
+    freqs = [f * freq_scale for f in raw_freqs]
 
-    if raw.subpart_recovery is None:
+    if raw_subpart_rec is None:
         subpart_rec = None
     elif subpart_scale_k_arr is not None and subpart_scale_m_arr is not None:
-        subpart_rec = raw.subpart_recovery.scaled_per_subpart(
+        subpart_rec = raw_subpart_rec.scaled_per_subpart(
             subpart_scale_k_arr, subpart_scale_m_arr
         )
     else:
-        subpart_rec = raw.subpart_recovery.scaled(scale_k, scale_m)
+        subpart_rec = raw_subpart_rec.scaled(scale_k, scale_m)
 
     return LoadedHardwareAsset(
         category=category,
@@ -942,6 +1009,7 @@ def load_superelement(
         stiffness_scale_applied=scale_k,
         mass_scale_applied=scale_m,
         subpart_recovery=subpart_rec,
+        braced_port_active=braced_active,
     )
 
 

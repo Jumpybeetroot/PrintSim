@@ -3,8 +3,8 @@
 
 Covers both editions (one metal chassis each):
 
-    microwaved_bowden        mbt_tricorn_v2.step   MBTCFD chassis, Ti-6Al-4V, Tricorn 4-screw crown
-    microwaved_bowden_chube  mbt_chube_v1.step     Main_Body chassis, Al 6061-T6, Chube 6-screw flange
+    microwaved_bowden        mbt_tricorn_v2.step   MBTCFD chassis, SLM AlSi10Mg, Tricorn 4-screw crown (+ SLM Ti brace/shield)
+    microwaved_bowden_chube  mbt_chube_v1.step     Main_Body chassis, SLM AlSi10Mg, Chube 6-screw flange
 
 ``scripts/bake_phase1_assets.py`` calls :func:`bake` after it has written each visual mesh. Run this
 file on its own to re-do only the structural part, or with a scratch folder to try other inputs
@@ -17,8 +17,11 @@ What is modelled (``printsim.cad_assets.explicit_assembly``): the chassis as one
 isotropic metal body (it is laser-sintered or machined, so there is no skin, infill or layer
 direction); a contact patch and a steel shank for every screw in the STEP that ties it to the
 MGN12H block or to the top of the hotend; those two as rigid metal bodies. There are no
-printed-to-printed joints and no knockdown factor. The Tricorn's bottom hotend brace and its three
-screws are not part of this asset: the builder models that brace on the hotend side.
+printed-to-printed joints and no knockdown factor. For the Tricorn edition, a second braced-port
+superelement variant is also baked into the same ``superelement.npz`` with the two lower Ti
+``Hotend_Brace`` mounting pads (``M3x0_5_FHCS`` at ``X = +-11, Z = -17.5 mm``) included on Port 1,
+so when ``use_hotend_bottom_brace`` is enabled the chassis carries the physical 2-station crown +
+bottom-brace force couple rather than cantilevering the entire 66 mm nozzle moment off the top ring.
 
 Inputs that are ASSUMED because the designer publishes none (no alloy grade, surface finish or
 tightening torque at https://github.com/micreathonn/Microwaved-Bowden-Toolhead, read 2026-11-28):
@@ -67,15 +70,21 @@ VARIANTS = {
     "microwaved_bowden": {
         "step": "mbt_tricorn_v2.step",
         "chassis": "MBTCFD",
-        "material_id": "titanium_grade5",
+        "material_id": "slm_aluminum",
         "port1_mm": (0.0, -9.76, 30.50),
         "hotend_half_width_mm": 10.5,  # Tricorn heatsink, 21 mm across
         "skip": ("Tricorn_Hotends/", "Hotend_Brace"),
+        # Two outer M3x0_5_FHCS pads where the SLM Ti Hotend_Brace bolts into MBTCFD at Y = 0.0 mm
+        # (X = +-11.0 mm, Z = -17.5 mm; screw heads sit in Hotend_Brace at Y = +2.75 mm).
+        "braced_port1_extra_boxes_mm": (
+            ((-14.0, -7.5), (-0.1, 3.0), (-20.5, -14.5)),
+            ((7.5, 14.0), (-0.1, 3.0), (-20.5, -14.5)),
+        ),
     },
     "microwaved_bowden_chube": {
         "step": "mbt_chube_v1.step",
         "chassis": "Main_Body",
-        "material_id": "aluminum_6061_t6",
+        "material_id": "slm_aluminum",
         "port1_mm": (0.0, -12.76, 27.50),
         "hotend_half_width_mm": 13.0,  # Chube conduction boss, 18 mm screw circle
         "skip": ("CHUBE_INTEGRATION",),
@@ -146,10 +155,28 @@ def bake(
     root = Path(out_root) if out_root is not None else ASSETS_ROOT
     bodies, bolts, ports = collect(asset_id, body_roughness_m)
     res = build_explicit_assembly(bodies, bolts, ports, mesh_size_mm=mesh_size_mm, joint=joint, n_modes=8, name=asset_id)
+    braced_res = None
+    braced_boxes = VARIANTS[asset_id].get("braced_port1_extra_boxes_mm")
+    if braced_boxes:
+        p1 = ports[1]
+        p1_braced = RigidPort(p1.name, p1.vp_mm, p1.box_mm, extra_boxes_mm=braced_boxes)
+        braced_res = build_explicit_assembly(
+            bodies, bolts, [ports[0], p1_braced], mesh_size_mm=mesh_size_mm, joint=joint, n_modes=8, name=f"{asset_id}_braced"
+        )
     tracked = ASSETS_ROOT / "toolheads" / asset_id
     base = json.loads((tracked / "manifest.json").read_text(encoding="utf-8"))
-    manifest = write_explicit_bundle(res, root / "toolheads" / asset_id, base, tracked / "visual.glb")
+    base["reference_material_id"] = VARIANTS[asset_id]["material_id"]
+    if asset_id == "microwaved_bowden":
+        base["name"] = "Microwaved Bowden Toolhead (SLM AlSi10Mg)"
+    elif asset_id == "microwaved_bowden_chube":
+        base["name"] = "Microwaved Bowden Chube V1 (SLM AlSi10Mg)"
+    manifest = write_explicit_bundle(res, root / "toolheads" / asset_id, base, tracked / "visual.glb", braced_result=braced_res)
     _print_report(res.report, manifest, time.perf_counter() - t0)
+    if braced_res is not None:
+        print(
+            f"  braced port1: k={manifest['braced_port_stiffness_n_per_mm']} "
+            f"kr={manifest['braced_port_rot_stiffness_nm_per_rad']}"
+        )
     return manifest
 
 

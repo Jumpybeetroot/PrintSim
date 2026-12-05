@@ -7,7 +7,7 @@
   "regions": [
     {
       "label": "mbt_chube_slm_chassis",
-      "material_id": "aluminum_6061_t6",
+      "material_id": "slm_aluminum",
       "fdm_anisotropic": false
     }
   ],

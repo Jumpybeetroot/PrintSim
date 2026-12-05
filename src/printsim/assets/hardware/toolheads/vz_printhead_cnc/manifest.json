@@ -55,8 +55,8 @@
     6697.34
   ],
   "visual_glb": "visual.glb",
-  "visual_triangles": 23971,
-  "visual_bytes": 1199896,
+  "visual_triangles": 31962,
+  "visual_bytes": 1266348,
   "cad_trust_pct": 62,
   "subparts": [
     {
@@ -100,5 +100,32 @@
   "multi_piece_bolted": true,
   "x_rail_mount": "top",
   "datum": "Port 0 = MGN9H block top face center; Port 1 = Goliath top mounting face",
-  "construction_note": "4 CNC plates + adapter bolted at 8 corners (Mellow kit)"
+  "construction_note": "4 CNC plates + adapter bolted at 8 corners (Mellow kit)",
+  "fans": [
+    {
+      "id": "heatsink_2510",
+      "name": "2510 Axial Hotend Heatsink Fan",
+      "role": "heatsink",
+      "form_factor": "2510_axial",
+      "printdb_id": "components/fans/gdstime-gda2510-24v-16000rpm",
+      "mass_g": 6.4,
+      "size_mm": 25.0,
+      "pos_mm": [
+        0.0,
+        -45.3,
+        -12.9
+      ],
+      "mount_base_mm": [
+        0.0,
+        -35.0,
+        -12.9
+      ],
+      "mount_stiffness_n_per_mm": 210.0,
+      "is_polymer_mount": false,
+      "mesh_names": [
+        "body__1___1_",
+        "blades__1_"
+      ]
+    }
+  ]
 }

@@ -147,6 +147,8 @@ def hydrate_stepper_catalog(catalog: dict[str, dict[str, Any]]) -> None:
             entry["holding_torque_nm"] = float(si["holding_torque_nm"])
         if si.get("rated_current_a") is not None:
             entry["rated_current_a"] = float(si["rated_current_a"])
+        if si.get("torque_saturation_current_a") is not None:
+            entry["torque_saturation_current_a"] = float(si["torque_saturation_current_a"])
         if si.get("phase_resistance_ohm") is not None:
             entry["phase_resistance_ohm"] = float(si["phase_resistance_ohm"])
         if raw.get("phase_inductance_mh") is not None:
@@ -214,6 +216,7 @@ def hydrate_hotend_catalog(catalog: dict[str, dict[str, Any]]) -> None:
         "tricorn_long": "components/hotends/tricorn-long",
         "monolith_50mm_hf": "components/hotends/monolith-50mm-hf-hotend",
         "trianglelab_dragon_ace_volcano": "components/hotends/trianglelab-dragon-ace-volcano",
+        "trianglelab_chc_xl": "components/hotends/trianglelab-chc-xl",
     }
     for key, rid in mapping.items():
         if key not in catalog:

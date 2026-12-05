@@ -850,7 +850,7 @@ def test_item_confidence_registry_completeness_all_14_catalogs() -> None:
             assert isinstance(meta["basis"], str) and len(meta["basis"].strip()) > 10
             assert isinstance(meta["caveat"], str) and len(meta["caveat"].strip()) > 10
             total_options += 1
-    assert total_options == 129
+    assert total_options == 133
 
 
 def test_per_item_confidence_differentiation_and_options_breakdown() -> None:
@@ -881,10 +881,10 @@ def test_per_item_confidence_differentiation_and_options_breakdown() -> None:
         "belt": 15,
         "belt_routing": 2,
         "gantry_bracket": 15,
-        "toolhead_preset": 18,
+        "toolhead_preset": 21,
         "toolhead_construction": 6,
         "z_probe": 9,
-        "hotend_clamp": 14,
+        "hotend_clamp": 15,
         "bed_mount": 14,
         "z_drive_mechanism": 12,
     }
@@ -978,7 +978,7 @@ def test_per_item_confidence_differentiation_and_options_breakdown() -> None:
     e_mb_tc = _by_id(s_mb_cad)["toolhead_construction"]
     assert e_mb_tc["cad_superelement_active"] is True
     assert e_mb_tc["trust_pct"] == 85
-    assert e_mb_tc["active_selection"] == "CAD Superelement (Microwaved Bowden Toolhead (SLM Ti-6Al-4V))"
+    assert e_mb_tc["active_selection"] == "CAD Superelement (Microwaved Bowden Toolhead (SLM AlSi10Mg))"
     from printsim.cad_assets.registry import get_hardware_asset_manifest
 
     mbt_elems = int(get_hardware_asset_manifest("toolheads", "microwaved_bowden")["num_elements"])
@@ -1028,7 +1028,7 @@ def test_per_item_confidence_differentiation_and_options_breakdown() -> None:
         s.toolhead.hotend.preset_id = hid
         e = _by_id(s)["hotend_clamp"]
         he_scores[hid] = e["trust_pct"]
-        assert len(e["options_breakdown"]) == 14
+        assert len(e["options_breakdown"]) == 15
         assert [x["id"] for x in e["options_breakdown"] if x["active"]] == [hid]
     assert he_scores == {
         "tricorn_long": 88,       # elevated from 78 -> 88 by baked 116k-elem Tet4 CAD CMS superelement

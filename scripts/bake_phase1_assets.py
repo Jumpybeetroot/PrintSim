@@ -6,8 +6,8 @@ Phase 1 Hardware Assets:
 3. ``hotends/chube_conduction``    (Luke's Lab Chube Conduction — 66.0 mm OAL, Ø25.4 mm solid-top Ti shell)
 4. ``hotends/tricorn_short``       (Okano Tricorn Short — 54.0 mm OAL, multi-body CAD STEP)
 5. ``hotends/tricorn_long``        (Okano Tricorn Long — 66.0 mm OAL, multi-body CAD STEP)
-6. ``toolheads/microwaved_bowden`` (Microwaved Bowden Toolhead — SLM Ti-6Al-4V MBTCFD chassis)
-7. ``assemblies/microwaved_bowden__tricorn_long`` (Coupled Tricorn Long + Microwaved Ti-6Al-4V bottom brace)
+6. ``toolheads/microwaved_bowden`` (Microwaved Bowden Toolhead — SLM AlSi10Mg MBTCFD chassis + SLM Ti-6Al-4V brace/shield)
+7. ``assemblies/microwaved_bowden__tricorn_long`` (Coupled Tricorn Long + Microwaved SLM Ti-6Al-4V bottom brace)
 """
 
 from __future__ import annotations
@@ -1029,10 +1029,10 @@ def bake_microwaved_bowden(
     spec = BakedAssetSpec(
         category="toolheads",
         asset_id="microwaved_bowden",
-        name="Microwaved Bowden Toolhead (SLM Ti-6Al-4V)",
+        name="Microwaved Bowden Toolhead (SLM AlSi10Mg)",
         source_cad="mbt_tricorn_v2.step",
         source_url="https://github.com/micreathonn/Microwaved-Bowden-Toolhead",
-        reference_material_id="titanium_grade5",
+        reference_material_id="slm_aluminum",
         cad_trust_pct=85,
         port0=PortDefinition((0.0, 0.0, 0.0), port0_sel),
         port1=PortDefinition((0.0, -9.76, 30.50), port1_sel),

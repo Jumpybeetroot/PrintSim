@@ -18,10 +18,14 @@ from typing import Any
 
 import numpy as np
 
-from printsim.geometry._builder_toolhead import resolve_toolhead_hardware_accessories
+from printsim.geometry._builder_gantry import x_carriage_block_mass_delta_g
+from printsim.geometry._builder_toolhead import (
+    resolve_probe_and_board_mounts,
+    resolve_toolhead_hardware_accessories,
+)
 from printsim.geometry.builder import AssemblyModel
 from printsim.hotend_compatibility import compatible_hotend_ids, installed_hotend_id
-from printsim.schema import HOTEND_CATALOG, PrinterSpec, get_material
+from printsim.schema import HOTEND_CATALOG, Z_PROBE_CATALOG, PrinterSpec, get_material
 
 
 def hotend_stiffness_advice(spec: PrinterSpec) -> str:
@@ -110,6 +114,63 @@ def _multi_piece_chassis_labels(spec_th: Any) -> tuple[tuple[str, str, str], tup
     )
 
 
+def _is_heater_nozzle_subpart(name_lower: str) -> bool:
+    return (
+        any(
+            tok in name_lower
+            for tok in ("nozzle", "hotblock", "melt_core", "heater", "copper_core", "cu_core", "block")
+        )
+        and "heatsink" not in name_lower
+    )
+
+
+def _superelement_local_qb(
+    se: Any,
+    assembly: AssemblyModel,
+    node_idx: dict[str, int],
+    u_vec: np.ndarray,
+    fallback_ids: tuple[str, str],
+) -> np.ndarray:
+    """Build rigid-body-invariant 12-DOF ``q_b`` in CAD coordinates for a 2-port superelement."""
+    port_ids = getattr(se, "port_node_ids", None) or ()
+    if len(port_ids) == 2 and str(port_ids[0]) in node_idx and str(port_ids[1]) in node_idx:
+        p0_id, p1_id = str(port_ids[0]), str(port_ids[1])
+    else:
+        p0_id, p1_id = fallback_ids
+    p0_asm = _node_pos(assembly, node_idx, p0_id)
+    p1_asm = _node_pos(assembly, node_idx, p1_id)
+    u0 = _get_node_dof6(u_vec, node_idx, p0_id)
+    u1 = _get_node_dof6(u_vec, node_idx, p1_id)
+    r_mat = _superelement_rotation_cad_to_asm(se)
+
+    dp_cad_m: np.ndarray | None = None
+    port_coords_cad_m = getattr(se, "port_coords_cad_m", None)
+    if port_coords_cad_m is not None and len(port_coords_cad_m) >= 2:
+        pc = np.asarray(port_coords_cad_m, dtype=np.float64)
+        dp_cad_m = pc[1] - pc[0]
+    else:
+        man = getattr(se, "manifest", None) or {}
+        p0_mm = man.get("port0_mm")
+        p1_mm = man.get("port1_mm")
+        if (
+            isinstance(p0_mm, (list, tuple))
+            and isinstance(p1_mm, (list, tuple))
+            and len(p0_mm) == 3
+            and len(p1_mm) == 3
+        ):
+            dp_cad_m = (np.asarray(p1_mm, dtype=np.float64) - np.asarray(p0_mm, dtype=np.float64)) * 1e-3
+
+    return _build_local_qb(
+        p0_asm,
+        p1_asm,
+        u0,
+        u1,
+        r_mat,
+        dp_cad_m=dp_cad_m,
+        apply_port1_shift=(dp_cad_m is not None),
+    )
+
+
 def _pretty_subpart_label(raw_name: str, fallback_prefix: str = "") -> str:
     known = {
         "carriage_mount_zone": "Carriage Mount Zone (CAD 3D)",
@@ -167,7 +228,9 @@ def compute_static_toolhead_parts(
     stage_stiff = getattr(assembly, "toolhead_stage_stiffnesses_n_per_mm", {}) or {}
     k_rail = float(stage_stiff.get("rail_carriage_n_per_mm", stage_stiff.get("carriage_mount_n_per_mm", 0.0)))
     k_bp = float(stage_stiff.get("backplate_only_n_per_mm", 0.0))
-    k_body = float(stage_stiff.get("body_n_per_mm", 0.0))
+    k_tap = float(stage_stiff.get("tap_mechanism_n_per_mm", 0.0))
+    k_body_raw = float(stage_stiff.get("body_n_per_mm", 0.0))
+    k_body = float(stage_stiff.get("body_without_tap_n_per_mm", k_body_raw)) if k_tap > 1e-9 else k_body_raw
     k_clamp = float(stage_stiff.get("hotend_clamp_n_per_mm", 0.0))
     k_hotend_tot = float(stage_stiff.get("hotend_total_n_per_mm", spec_th.hotend.structural_stiffness_n_per_mm))
 
@@ -180,12 +243,14 @@ def compute_static_toolhead_parts(
 
     c_rail = (1.0 / k_rail) if k_rail > 1e-9 else 0.0
     c_bp = (1.0 / k_bp) if k_bp > 1e-9 else 0.0
+    c_tap = (1.0 / k_tap) if k_tap > 1e-9 else 0.0
     c_body = (1.0 / k_body) if k_body > 1e-9 else 0.0
-    c_12_sum = max(c_rail + c_bp + c_body, 1e-15)
+    c_12_sum = max(c_rail + c_bp + c_tap + c_body, 1e-15)
 
     frac_rail = c_rail / c_12_sum if c_rail > 0 else 0.0
     frac_bp = c_bp / c_12_sum if c_bp > 0 else 0.0
-    frac_body = max(0.0, 1.0 - frac_rail - frac_bp)
+    frac_tap = c_tap / c_12_sum if c_tap > 0 else 0.0
+    frac_body = max(0.0, 1.0 - frac_rail - frac_bp - frac_tap)
 
     c_3_sum = max(c_clamp_eff + c_he_only, 1e-15)
     frac_clamp = c_clamp_eff / c_3_sum if c_clamp_eff > 0 else 0.0
@@ -196,21 +261,46 @@ def compute_static_toolhead_parts(
     pct_th_total = max(pct_car_body + pct_hotend, 1e-6)
 
     acc = resolve_toolhead_hardware_accessories(spec)
-    total_body_g = float(acc["effective_body_mass_g"])
+    block_total_g, block_delta_g = (0.0, 0.0) if is_delta else x_carriage_block_mass_delta_g(spec)
+    total_body_g = max(float(acc["effective_body_mass_g"]) + block_delta_g, 5.0)
     total_hotend_g = float(acc["effective_hotend_mass_g"])
     is_braced = bool(acc.get("use_hotend_bottom_brace", False))
 
     # Realistic sub-mass budget breakdown (sums cleanly to assembled toolhead mass)
-    m_rail_car_g = 0.0 if is_delta else (26.0 if "mgn9" in spec_gan.x_rail_profile else 54.0)
+    m_rail_car_g = 0.0 if is_delta else float(block_total_g)
     m_rail_car_g = min(m_rail_car_g, total_body_g * 0.45)
-    rem_body_g = max(total_body_g - m_rail_car_g, 5.0)
+    m_tap_g = (
+        round(
+            float((Z_PROBE_CATALOG.get(str(spec_th.z_probe_type), {}) or {}).get("added_mass_g", 40.0)),
+            1,
+        )
+        if k_tap > 1e-9
+        else 0.0
+    )
+    rem_body_g = max(total_body_g - m_rail_car_g - m_tap_g, 5.0)
     m_bp_g = round(rem_body_g * 0.16, 1) if k_bp > 1e-9 else 0.0
     ext_type = str(getattr(spec_th.extruder, "type", "direct_drive") or "direct_drive")
     ext_name = str(getattr(spec_th.extruder, "name", "Direct Drive") or "Direct Drive")
     is_direct_drive = ext_type == "direct_drive"
-    m_ext_g = round(max(rem_body_g - m_bp_g - 15.0, 0.0) * 0.48, 1) if is_direct_drive else 0.0
-    m_shroud_g = round(max(rem_body_g - m_bp_g - m_ext_g, 0.0) * 0.25, 1)
-    m_chassis_g = round(max(rem_body_g - m_bp_g - m_ext_g - m_shroud_g, 5.0), 1)
+    pb_mounts = resolve_probe_and_board_mounts(spec)
+    ext_mount_info = pb_mounts.get("extruder") or {}
+    ext_cat_mass_g = float(ext_mount_info.get("mass_g", 0.0) or 0.0)
+    has_integrated_ext = bool(ext_mount_info.get("has_integrated_extruder_mesh", False))
+    if not is_direct_drive:
+        m_ext_g = 0.0
+    elif has_integrated_ext:
+        # Integrated extruder housing is already inside the CAD chassis mass; count NEMA14 motor + gears
+        m_ext_g = round(min(max(ext_cat_mass_g * 0.65, 85.0), max(rem_body_g - m_bp_g - 15.0, 20.0)), 1)
+    elif ext_cat_mass_g > 0.0:
+        m_ext_g = round(min(ext_cat_mass_g, max(rem_body_g - m_bp_g - 10.0, 20.0)), 1)
+    else:
+        m_ext_g = round(max(rem_body_g - m_bp_g - 15.0, 0.0) * 0.48, 1)
+    th_fans = getattr(assembly, "toolhead_fans", None) or {}
+    m_fans_g = round(float(th_fans.get("total_mass_g", 0.0) or 0.0), 1) if th_fans.get("active") else 0.0
+    m_fans_g = min(m_fans_g, max(rem_body_g - m_bp_g - m_ext_g - 5.0, 0.0))
+    rem_non_fan_g = max(rem_body_g - m_bp_g - m_ext_g - m_fans_g, 0.0)
+    m_shroud_g = round(rem_non_fan_g * 0.25, 1)
+    m_chassis_g = round(max(rem_non_fan_g - m_shroud_g, 5.0), 1)
     m_heater_noz_g = round(
         min(max(float(getattr(spec_th.hotend, "block_mass_g", 14.0)) + 2.5, 6.0), total_hotend_g * 0.65),
         1,
@@ -304,17 +394,62 @@ def compute_static_toolhead_parts(
             }
         )
 
+    # 2b. Voron Tap Sliding Rail & Seat (when active in series at Port 0)
+    if k_tap > 1e-9:
+        tap_comp_pct = round(pct_car_body * frac_tap, 2)
+        parts.append(
+            {
+                "id": "tap_mechanism",
+                "name": "Voron Tap Rail & Seat",
+                "stage": "tap_mechanism",
+                "is_structural": True,
+                "source": "stage_fea",
+                "material": "MGN9 Linear Rail / Printed Seat",
+                "mass_g": m_tap_g,
+                "stiffness_n_per_mm": round(k_tap, 1),
+                "compliance_share_pct": tap_comp_pct,
+                "toolhead_share_pct": round(tap_comp_pct / pct_th_total * 100.0, 1),
+                "local_flex_um": round(flex_12_m * frac_tap * 1e6, 3),
+                "total_disp_um": round(disp_th_um + flex_12_m * (frac_rail + frac_bp + frac_tap) * 1e6, 2),
+                "twist_mrad": round(twist_12_rad * frac_tap * 1e3, 3),
+                "stress_mpa": round(float(mount_ms.von_mises_mpa) * 0.6, 2) if mount_ms else None,
+                "yield_mpa": round(float(car_mat.yield_strength_pa) * 1e-6, 1),
+                "why_it_hurts": (
+                    "The vertical Tap MGN9 rail + magnetic seat add series pitch compliance and +8.5 mm forward Y overhang."
+                    if tap_comp_pct >= 8.0
+                    else "Tap sliding rail & seat compliance is modest compared to the rest of the loop."
+                ),
+                "action_hint": (
+                    "Switch to a rigid CNC Tap (ChaoticLab V2) or fixed eddy probe (Beacon / Cartographer) to remove the sliding stage."
+                    if tap_comp_pct >= 8.0
+                    else "Current Tap mechanism stiffness is well balanced."
+                ),
+            }
+        )
+
     # 3. Toolhead Chassis / Body — Option 2 (3D CAD CB Sub-Part Recovery) or Option 1 (Stage FEA)
     se_th = _find_superelement(assembly, "toolhead_mount")
     se_th_rec = getattr(se_th, "subpart_recovery", None) if se_th is not None else None
     body_comp_pct = round(pct_car_body * frac_body, 2)
+    cad_th_mass_g = 0.0
     if se_th_rec is not None:
-        q_b_th = np.concatenate([u_th, u_junc])
+        q_b_th = _superelement_local_qb(se_th, assembly, node_idx, u_peak_vec, (th_id, junc_id))
         recovered_th = se_th_rec.recover(q_b_th)
+        cad_th_mass_g = sum(float(sp["mass_g"]) for sp in recovered_th)
+        th_manifest = (getattr(se_th, "manifest", {}) or {}) if se_th is not None else {}
+        th_is_multi = bool(th_manifest.get("is_multi_material", False))
+        car_subparts = {str(n) for n in (th_manifest.get("carriage_mount_subparts") or [])}
         for sp in recovered_th:
             sp_share_body = float(sp["strain_energy_pct"]) / 100.0
             sp_comp_pct = round(body_comp_pct * sp_share_body, 2)
-            sp_mat = get_material(sp["material_id"]) if sp["material_id"] else body_mat
+            if sp["name"] == "bolted_joints":
+                sp_mat = get_material(sp["material_id"]) if sp["material_id"] else body_mat
+            elif sp["name"] in car_subparts:
+                sp_mat = car_mat
+            elif not th_is_multi:
+                sp_mat = body_mat
+            else:
+                sp_mat = get_material(sp["material_id"]) if sp["material_id"] else body_mat
             sp_id = f"cad_th_{sp['name']}"
             parts.append(
                 {
@@ -470,48 +605,62 @@ def compute_static_toolhead_parts(
             }
         )
 
-    # 5. Hotend Mount Collar / Clamp
-    clamp_comp_pct = round(pct_hotend * frac_clamp, 2)
-    parts.append(
-        {
-            "id": "hotend_clamp",
-            "name": "Hotend Mount Collar",
-            "stage": "hotend_clamp",
-            "is_structural": True,
-            "source": "stage_fea",
-            "material": hm_mat.name,
-            "mass_g": 8.0,
-            "stiffness_n_per_mm": round(k_clamp, 1) if k_clamp > 1e-9 else None,
-            "compliance_share_pct": clamp_comp_pct,
-            "toolhead_share_pct": round(clamp_comp_pct / pct_th_total * 100.0, 1),
-            "local_flex_um": round(flex_3_m * frac_clamp * 1e6, 3),
-            "total_disp_um": round(disp_junc_um + flex_3_m * frac_clamp * 1e6, 2),
-            "twist_mrad": round(twist_3_rad * frac_clamp * 1e3, 3),
-            "stress_mpa": round(float(noz_ms.von_mises_mpa) * 0.75, 2) if noz_ms else None,
-            "yield_mpa": round(float(hm_mat.yield_strength_pa) * 1e-6, 1),
-            "why_it_hurts": (
-                "Hotend collar seating compliance tilts the entire hotend stem under XY acceleration."
-                if clamp_comp_pct >= 6.0
-                else "Hotend collar clamping is rigid."
-            ),
-            "action_hint": (
-                "Check the hotend collar seating and fastener preload before changing the mount."
-                if clamp_comp_pct >= 6.0
-                else "Hotend mount clamping is already well-supported."
-            ),
-        }
+    se_he = _find_superelement(assembly, "nozzle_stem")
+    se_he_rec = getattr(se_he, "subpart_recovery", None) if se_he is not None else None
+    he_rec_names = [n.lower() for n in se_he_rec.names] if se_he_rec is not None else []
+    cad_has_brace = any("brace" in n for n in he_rec_names)
+    cad_has_heater_noz = any("nozzle" in n for n in he_rec_names) and any(
+        _is_heater_nozzle_subpart(n) and ("nozzle" not in n or "core" in n) for n in he_rec_names
+    )
+    is_trinity_unibody = bool(
+        (se_th is not None and str(getattr(se_th, "asset_id", "") or "").startswith("trinity_"))
+        or (se_he is not None and str(getattr(se_he, "asset_id", "") or "").startswith("trinity_"))
     )
 
-    # 6. Optional Ti Bottom Brace (when enabled on braced CAD toolheads)
-    if is_braced:
+    # 5. Hotend Mount Collar / Clamp (omitted when explicit-joint chassis models the hotend screws)
+    if k_clamp > 1e-9:
+        clamp_comp_pct = round(pct_hotend * frac_clamp, 2)
+        parts.append(
+            {
+                "id": "hotend_clamp",
+                "name": "Hotend Mount Collar",
+                "stage": "hotend_clamp",
+                "is_structural": True,
+                "source": "stage_fea",
+                "material": hm_mat.name,
+                "mass_g": 8.0,
+                "stiffness_n_per_mm": round(k_clamp, 1),
+                "compliance_share_pct": clamp_comp_pct,
+                "toolhead_share_pct": round(clamp_comp_pct / pct_th_total * 100.0, 1),
+                "local_flex_um": round(flex_3_m * frac_clamp * 1e6, 3),
+                "total_disp_um": round(disp_junc_um + flex_3_m * frac_clamp * 1e6, 2),
+                "twist_mrad": round(twist_3_rad * frac_clamp * 1e3, 3),
+                "stress_mpa": round(float(noz_ms.von_mises_mpa) * 0.75, 2) if noz_ms else None,
+                "yield_mpa": round(float(hm_mat.yield_strength_pa) * 1e-6, 1),
+                "why_it_hurts": (
+                    "Hotend collar seating compliance tilts the entire hotend stem under XY acceleration."
+                    if clamp_comp_pct >= 6.0
+                    else "Hotend collar clamping is rigid."
+                ),
+                "action_hint": (
+                    "Check the hotend collar seating and fastener preload before changing the mount."
+                    if clamp_comp_pct >= 6.0
+                    else "Hotend mount clamping is already well-supported."
+                ),
+            }
+        )
+
+    # 6. Optional Ti Bottom Brace (only when not already represented as a 3D CAD hotend subpart)
+    synth_brace = is_braced and not cad_has_brace and not is_trinity_unibody
+    if synth_brace:
         parts.append(
             {
                 "id": "hotend_brace",
-                "name": "Hotend Bottom Brace (Ti)",
+                "name": "Hotend Bottom Brace (SLM Ti)",
                 "stage": "hotend_brace",
                 "is_structural": True,
                 "source": "stage_fea",
-                "material": "Titanium Grade 5 (Ti-6Al-4V)",
+                "material": "SLM 3D-Printed Titanium (Ti-6Al-4V Gr.5/23)",
                 "mass_g": round(float(acc.get("hotend_brace_mass_g", 2.0)), 1),
                 "stiffness_n_per_mm": round(k_hotend_tot * 0.65, 1) if k_hotend_tot > 1e-9 else None,
                 "compliance_share_pct": round(pct_hotend * frac_he_only * 0.2, 2),
@@ -520,28 +669,32 @@ def compute_static_toolhead_parts(
                 "total_disp_um": round(disp_junc_um + flex_3_m * 0.55 * 1e6, 2),
                 "twist_mrad": round(twist_3_rad * 0.2 * 1e3, 3),
                 "stress_mpa": round(float(noz_ms.von_mises_mpa) * 0.6, 2) if noz_ms else None,
-                "yield_mpa": 880.0,
+                "yield_mpa": 960.0,
                 "why_it_hurts": "Doubly supports the lower hotend heatsink to eliminate cantilever neck whip.",
                 "action_hint": "Keep enabled — disabling this brace increases hotend cantilever flex dramatically.",
             }
         )
 
     # 7. Hotend Heatbreak & Heatsink — Option 2 (3D CAD Recovery) or Option 1 (Stage FEA)
-    se_he = _find_superelement(assembly, "nozzle_stem")
-    se_he_rec = getattr(se_he, "subpart_recovery", None) if se_he is not None else None
-    he_neck_comp_pct = round(pct_hotend * frac_he_only * (0.8 if is_braced else 1.0), 2)
+    he_neck_comp_pct = round(pct_hotend * frac_he_only * (0.8 if synth_brace else 1.0), 2)
     if se_he_rec is not None:
-        q_b_he = np.concatenate([u_junc, u_noz])
+        q_b_he = _superelement_local_qb(se_he, assembly, node_idx, u_peak_vec, (junc_id, noz_id))
         recovered_he = se_he_rec.recover(q_b_he)
         for sp in recovered_he:
             sp_share_he = float(sp["strain_energy_pct"]) / 100.0
             sp_comp_pct = round(he_neck_comp_pct * sp_share_he, 2)
             sp_mat = get_material(sp["material_id"]) if sp["material_id"] else hb_mat
+            sp_low = sp["name"].lower()
+            sp_stage = (
+                "heater_nozzle"
+                if (cad_has_heater_noz and _is_heater_nozzle_subpart(sp_low))
+                else "hotend_neck"
+            )
             parts.append(
                 {
                     "id": f"cad_he_{sp['name']}",
                     "name": _pretty_subpart_label(sp["name"], fallback_prefix="Hotend "),
-                    "stage": "hotend_neck",
+                    "stage": sp_stage,
                     "is_structural": True,
                     "source": "cad_3d_recovery",
                     "material": sp_mat.name,
@@ -594,42 +747,127 @@ def compute_static_toolhead_parts(
             }
         )
 
-    # 8. Heater Block & Nozzle Tip (rigid tip mass rider)
-    parts.append(
-        {
-            "id": "heater_nozzle",
-            "name": f"Heater Block & {spec_th.hotend.nozzle_diameter_mm}mm Nozzle",
-            "stage": "heater_nozzle",
-            "is_structural": False,
-            "source": "stage_fea",
-            "material": "Copper Alloy / Hardened Steel",
-            "mass_g": m_heater_noz_g,
-            "stiffness_n_per_mm": None,
-            "compliance_share_pct": 0.0,
-            "toolhead_share_pct": 0.0,
-            "local_flex_um": 0.0,
-            "total_disp_um": round(disp_noz_um, 2),
-            "twist_mrad": round(float(np.linalg.norm(u_noz[3:6])) * 1e3, 3),
-            "stress_mpa": None,
-            "yield_mpa": None,
-            "why_it_hurts": (
-                f"Tip mass ({m_heater_noz_g:.0f} g) sits at the full {abs(float(spec_th.nozzle_offset_mm[2])):.0f} mm Z drop — drives cantilever bending in the heatbreak above it."
-            ),
-            "action_hint": "Check the modeled nozzle drop and heater-block mass against the fitted assembly.",
-        }
-    )
+    # 8. Heater Block & Nozzle Tip (rigid tip mass rider when not already recovered as CAD subparts)
+    if not cad_has_heater_noz:
+        parts.append(
+            {
+                "id": "heater_nozzle",
+                "name": f"Heater Block & {spec_th.hotend.nozzle_diameter_mm}mm Nozzle",
+                "stage": "heater_nozzle",
+                "is_structural": False,
+                "source": "stage_fea",
+                "material": "Copper Alloy / Hardened Steel",
+                "mass_g": m_heater_noz_g,
+                "stiffness_n_per_mm": None,
+                "compliance_share_pct": 0.0,
+                "toolhead_share_pct": 0.0,
+                "local_flex_um": 0.0,
+                "total_disp_um": round(disp_noz_um, 2),
+                "twist_mrad": round(float(np.linalg.norm(u_noz[3:6])) * 1e3, 3),
+                "stress_mpa": None,
+                "yield_mpa": None,
+                "why_it_hurts": (
+                    f"Tip mass ({m_heater_noz_g:.0f} g) sits at the full {abs(float(spec_th.nozzle_offset_mm[2])):.0f} mm Z drop — drives cantilever bending in the heatbreak above it."
+                ),
+                "action_hint": "Check the modeled nozzle drop and heater-block mass against the fitted assembly.",
+            }
+        )
 
-    # 9. Cooling Shroud, Ducts & Accessories (non-structural rider)
-    if m_shroud_g >= 2.0:
+    # 9. Onboard Cooling Fans (part-cooling blowers + hotend heatsink fan)
+    if m_fans_g > 0.0 and th_fans.get("items"):
+        fan_items = list(th_fans["items"])
+        n_part = sum(1 for f in fan_items if f.get("role") == "part_cooling")
+        n_he = sum(1 for f in fan_items if f.get("role") == "heatsink")
+        fan_desc_parts: list[str] = []
+        if n_part > 0:
+            ff_p = next((str(f.get("form_factor", "")).split("_")[0] for f in fan_items if f.get("role") == "part_cooling"), "")
+            fan_desc_parts.append(f"{n_part}×{ff_p}" if ff_p else f"{n_part}× Part")
+        if n_he > 0:
+            ff_h = next((str(f.get("form_factor", "")).split("_")[0] for f in fan_items if f.get("role") == "heatsink"), "")
+            fan_desc_parts.append(f"{n_he}×{ff_h} HEF" if ff_h else f"{n_he}× HEF")
+        fan_summary = " + ".join(fan_desc_parts) if fan_desc_parts else f"{len(fan_items)} fans"
+        # Compute peak fan inertial force & static mount flex under peak printer acceleration
+        accel_m_s2 = max(float(spec.kinematics.max_accel_mm_s2) * 1e-3, 1.0)
+        poly_ret_f = body_mat.modulus_retention_at_temp(spec.frame.chamber_temp_c)
+        k_fan_min_n_mm = min(
+            float(f.get("mount_stiffness_n_per_mm", 125.0)) * (poly_ret_f if f.get("is_polymer_mount", True) else 1.0)
+            for f in fan_items
+        )
+        max_fan_flex_um = max(
+            (
+                (float(f.get("mass_g", 0.0)) * 1e-3 * accel_m_s2)
+                / max(
+                    float(f.get("mount_stiffness_n_per_mm", 125.0))
+                    * (poly_ret_f if f.get("is_polymer_mount", True) else 1.0)
+                    * 1e3,
+                    1e3,
+                )
+            )
+            * 1e6
+            for f in fan_items
+        )
+        i_cm2 = th_fans.get("inertia_about_cog_kg_cm2") or [0.0, 0.0, 0.0]
+        parts.append(
+            {
+                "id": "cooling_fans",
+                "name": f"Cooling Fans ({fan_summary})",
+                "stage": "cooling_fans",
+                "is_structural": False,
+                "source": "stage_fea",
+                "material": "PBT-GF Fan Housings (Non-Structural Mass)",
+                "mass_g": m_fans_g,
+                "stiffness_n_per_mm": round(k_fan_min_n_mm, 1),
+                "compliance_share_pct": 0.0,
+                "toolhead_share_pct": 0.0,
+                "local_flex_um": round(max_fan_flex_um, 3),
+                "total_disp_um": round(disp_junc_um + max_fan_flex_um, 2),
+                "twist_mrad": round(float(np.linalg.norm(u_junc[3:6])) * 1e3, 3),
+                "stress_mpa": 0.0,
+                "yield_mpa": round(float(body_mat.yield_strength_pa) * 1e-6, 1),
+                "why_it_hurts": (
+                    f"{m_fans_g:.1f} g of outboard fan mass adds ΔI = ({i_cm2[0]:.2f}, {i_cm2[1]:.2f}, {i_cm2[2]:.2f}) kg·cm² "
+                    f"pitch/roll/yaw rotary inertia about toolhead CoG."
+                ),
+                "action_hint": (
+                    "Move part cooling off-toolhead via remote CPAP blower to shed outboard mass and roll inertia."
+                    if n_part > 0
+                    else "Heatsink fan mass is minimal; shared CPAP heatsink bleed removes the remaining 2510 fan."
+                ),
+            }
+        )
+
+    # 10. Cooling Shroud, Ducts & Accessories (non-structural rider; reconciled with CAD body mass)
+    if se_th_rec is not None:
+        m_bp_used = (
+            20.2
+            if (
+                k_bp > 1e-9
+                and spec.architecture in ("corexy", "box_cartesian", "cartesian")
+                and spec.gantry.effective_x_rail_mount == "front"
+                and not bool(car_mat.is_printed_polymer)
+            )
+            else m_bp_g
+        )
+        m_clamp_used = 8.0 if k_clamp > 1e-9 else 0.0
+        m_shroud_eff = round(
+            max(total_body_g - m_rail_car_g - m_tap_g - m_bp_used - cad_th_mass_g - m_ext_g - m_fans_g - m_clamp_used, 0.0),
+            1,
+        )
+        shroud_label = "Fasteners, PCB & Hardware"
+    else:
+        m_shroud_eff = m_shroud_g
+        shroud_label = "Shroud, Ducts, PCB & Bolts" if m_fans_g > 0.0 else "Shroud, Fans, PCB & Bolts"
+
+    if m_shroud_eff >= 2.0:
         parts.append(
             {
                 "id": "cooling_shroud",
-                "name": "Shroud, Fans, PCB & Bolts",
+                "name": shroud_label,
                 "stage": "cooling_shroud",
                 "is_structural": False,
                 "source": "stage_fea",
                 "material": f"{body_mat.name} (Non-Structural Rider)",
-                "mass_g": m_shroud_g,
+                "mass_g": m_shroud_eff,
                 "stiffness_n_per_mm": None,
                 "compliance_share_pct": 0.0,
                 "toolhead_share_pct": 0.0,
@@ -689,17 +927,21 @@ def compute_modal_toolhead_parts(
     stage_stiff = getattr(assembly, "toolhead_stage_stiffnesses_n_per_mm", {}) or {}
     k_rail = float(stage_stiff.get("rail_carriage_n_per_mm", stage_stiff.get("carriage_mount_n_per_mm", 0.0)))
     k_bp = float(stage_stiff.get("backplate_only_n_per_mm", 0.0))
-    k_body = float(stage_stiff.get("body_n_per_mm", 0.0))
+    k_tap = float(stage_stiff.get("tap_mechanism_n_per_mm", 0.0))
+    k_body_raw = float(stage_stiff.get("body_n_per_mm", 0.0))
+    k_body = float(stage_stiff.get("body_without_tap_n_per_mm", k_body_raw)) if k_tap > 1e-9 else k_body_raw
     k_clamp = float(stage_stiff.get("hotend_clamp_n_per_mm", 0.0))
     k_hotend_tot = float(stage_stiff.get("hotend_total_n_per_mm", spec_th.hotend.structural_stiffness_n_per_mm))
 
     c_rail = (1.0 / k_rail) if k_rail > 1e-9 else 0.0
     c_bp = (1.0 / k_bp) if k_bp > 1e-9 else 0.0
+    c_tap = (1.0 / k_tap) if k_tap > 1e-9 else 0.0
     c_body = (1.0 / k_body) if k_body > 1e-9 else 0.0
-    c_12_sum = max(c_rail + c_bp + c_body, 1e-15)
+    c_12_sum = max(c_rail + c_bp + c_tap + c_body, 1e-15)
     frac_rail = c_rail / c_12_sum if c_rail > 0 else 0.0
     frac_bp = c_bp / c_12_sum if c_bp > 0 else 0.0
-    frac_body = max(0.0, 1.0 - frac_rail - frac_bp)
+    frac_tap = c_tap / c_12_sum if c_tap > 0 else 0.0
+    frac_body = max(0.0, 1.0 - frac_rail - frac_bp - frac_tap)
 
     c_he_tot = (1.0 / k_hotend_tot) if k_hotend_tot > 1e-9 else 0.0
     c_clamp = (1.0 / k_clamp) if k_clamp > 1e-9 else 0.0
@@ -755,10 +997,26 @@ def compute_modal_toolhead_parts(
             }
         )
 
+    if k_tap > 1e-9:
+        raw_items.append(
+            {
+                "id": "tap_mechanism",
+                "name": "Voron Tap Rail & Seat",
+                "stage": "tap_mechanism",
+                "is_structural": True,
+                "source": "stage_fea",
+                "strain_u": u_12_tot * frac_tap,
+                "rel_flex_norm": (flex_12 * frac_tap) / norm,
+                "disp_norm": disp_th_n + (flex_12 * (frac_rail + frac_bp + frac_tap)) / norm,
+                "twist_norm": twist_12 * frac_tap / norm,
+                "kinetic_w": 0.08 * (disp_junc_n**2),
+            }
+        )
+
     se_th = _find_superelement(assembly, "toolhead_mount")
     se_th_rec = getattr(se_th, "subpart_recovery", None) if se_th is not None else None
     if se_th_rec is not None:
-        q_b_th = np.concatenate([u_th, u_junc])
+        q_b_th = _superelement_local_qb(se_th, assembly, node_idx, phi_vec, (th_id, junc_id))
         rec_th = se_th_rec.recover(q_b_th)
         for sp in rec_th:
             sp_frac = float(sp["strain_energy_pct"]) / 100.0
@@ -835,22 +1093,36 @@ def compute_modal_toolhead_parts(
             }
         )
 
-    raw_items.append(
-        {
-            "id": "hotend_clamp",
-            "name": f"Hotend Mount Collar ({_pretty_hotend_mount_style(getattr(spec_th.hotend, 'mount_style', 'rigid_flange'))})",
-            "stage": "hotend_clamp",
-            "is_structural": True,
-            "source": "stage_fea",
-            "strain_u": u_3_tot * frac_clamp,
-            "rel_flex_norm": (flex_3 * frac_clamp) / norm,
-            "disp_norm": disp_junc_n + (flex_3 * frac_clamp) / norm,
-            "twist_norm": twist_3 * frac_clamp / norm,
-            "kinetic_w": 0.04 * (disp_junc_n**2),
-        }
+    se_he = _find_superelement(assembly, "nozzle_stem")
+    se_he_rec = getattr(se_he, "subpart_recovery", None) if se_he is not None else None
+    he_rec_names = [n.lower() for n in se_he_rec.names] if se_he_rec is not None else []
+    cad_has_brace = any("brace" in n for n in he_rec_names)
+    cad_has_heater_noz = any("nozzle" in n for n in he_rec_names) and any(
+        _is_heater_nozzle_subpart(n) and ("nozzle" not in n or "core" in n) for n in he_rec_names
+    )
+    is_trinity_unibody_m = bool(
+        (se_th is not None and str(getattr(se_th, "asset_id", "") or "").startswith("trinity_"))
+        or (se_he is not None and str(getattr(se_he, "asset_id", "") or "").startswith("trinity_"))
     )
 
-    if is_braced:
+    if k_clamp > 1e-9:
+        raw_items.append(
+            {
+                "id": "hotend_clamp",
+                "name": f"Hotend Mount Collar ({_pretty_hotend_mount_style(getattr(spec_th.hotend, 'mount_style', 'rigid_flange'))})",
+                "stage": "hotend_clamp",
+                "is_structural": True,
+                "source": "stage_fea",
+                "strain_u": u_3_tot * frac_clamp,
+                "rel_flex_norm": (flex_3 * frac_clamp) / norm,
+                "disp_norm": disp_junc_n + (flex_3 * frac_clamp) / norm,
+                "twist_norm": twist_3 * frac_clamp / norm,
+                "kinetic_w": 0.04 * (disp_junc_n**2),
+            }
+        )
+
+    synth_brace = is_braced and not cad_has_brace and not is_trinity_unibody_m
+    if synth_brace:
         raw_items.append(
             {
                 "id": "hotend_brace",
@@ -866,19 +1138,23 @@ def compute_modal_toolhead_parts(
             }
         )
 
-    se_he = _find_superelement(assembly, "nozzle_stem")
-    se_he_rec = getattr(se_he, "subpart_recovery", None) if se_he is not None else None
-    he_scale = 0.8 if is_braced else 1.0
+    he_scale = 0.8 if synth_brace else 1.0
     if se_he_rec is not None:
-        q_b_he = np.concatenate([u_junc, u_noz])
+        q_b_he = _superelement_local_qb(se_he, assembly, node_idx, phi_vec, (junc_id, noz_id))
         rec_he = se_he_rec.recover(q_b_he)
         for sp in rec_he:
             sp_frac = float(sp["strain_energy_pct"]) / 100.0
+            sp_low = sp["name"].lower()
+            sp_stage = (
+                "heater_nozzle"
+                if (cad_has_heater_noz and _is_heater_nozzle_subpart(sp_low))
+                else "hotend_neck"
+            )
             raw_items.append(
                 {
                     "id": f"cad_he_{sp['name']}",
                     "name": _pretty_subpart_label(sp["name"], fallback_prefix="Hotend "),
-                    "stage": "hotend_neck",
+                    "stage": sp_stage,
                     "is_structural": True,
                     "source": "cad_3d_recovery",
                     "strain_u": u_3_tot * frac_he_only * he_scale * sp_frac,
@@ -905,25 +1181,55 @@ def compute_modal_toolhead_parts(
             }
         )
 
-    raw_items.append(
-        {
-            "id": "heater_nozzle",
-            "name": f"Heater Block & {spec_th.hotend.nozzle_diameter_mm} mm Nozzle",
-            "stage": "heater_nozzle",
-            "is_structural": False,
-            "source": "stage_fea",
-            "strain_u": 0.0,
-            "rel_flex_norm": 0.0,
-            "disp_norm": disp_noz_n,
-            "twist_norm": float(np.linalg.norm(u_noz[3:6])) / norm,
-            "kinetic_w": 0.08 * (disp_noz_n**2),
-        }
-    )
+    if not cad_has_heater_noz:
+        raw_items.append(
+            {
+                "id": "heater_nozzle",
+                "name": f"Heater Block & {spec_th.hotend.nozzle_diameter_mm} mm Nozzle",
+                "stage": "heater_nozzle",
+                "is_structural": False,
+                "source": "stage_fea",
+                "strain_u": 0.0,
+                "rel_flex_norm": 0.0,
+                "disp_norm": disp_noz_n,
+                "twist_norm": float(np.linalg.norm(u_noz[3:6])) / norm,
+                "kinetic_w": 0.08 * (disp_noz_n**2),
+            }
+        )
+
+    th_fans_m = getattr(assembly, "toolhead_fans", None) or {}
+    fan_items_m = list(th_fans_m.get("items") or []) if th_fans_m.get("active") else []
+    if fan_items_m:
+        total_th_g = max(float(acc.get("effective_total_mass_g", 300.0)), 30.0)
+        fan_ke_w = 0.0
+        fan_disp_max_n = disp_junc_n
+        for f_it in fan_items_m:
+            m_frac = float(f_it.get("mass_g", 0.0)) / total_th_g
+            # Rigid-body lever-arm displacement at the fan's 3D offset relative to toolhead_chassis/cog
+            r_fan_m = np.asarray(f_it.get("cog_rel_mm", [0.0, 0.0, 0.0]), dtype=float) * 1e-3
+            u_fan_3 = u_junc[:3] + np.cross(u_junc[3:6], r_fan_m)
+            d_fan_n = float(np.linalg.norm(u_fan_3)) / norm
+            fan_disp_max_n = max(fan_disp_max_n, d_fan_n)
+            fan_ke_w += m_frac * (d_fan_n**2)
+        raw_items.append(
+            {
+                "id": "cooling_fans",
+                "name": f"Cooling Fans ({len(fan_items_m)}×, {float(th_fans_m.get('total_mass_g', 0.0)):.0f} g)",
+                "stage": "cooling_fans",
+                "is_structural": False,
+                "source": "stage_fea",
+                "strain_u": 0.0,
+                "rel_flex_norm": 0.0,
+                "disp_norm": fan_disp_max_n,
+                "twist_norm": float(np.linalg.norm(u_junc[3:6])) / norm,
+                "kinetic_w": max(fan_ke_w, 0.01 * (disp_junc_n**2)),
+            }
+        )
 
     raw_items.append(
         {
             "id": "cooling_shroud",
-            "name": "Cooling Shroud, Fans & Probe",
+            "name": "Cooling Shroud, Ducts & Probe" if fan_items_m else "Cooling Shroud, Fans & Probe",
             "stage": "cooling_shroud",
             "is_structural": False,
             "source": "stage_fea",
@@ -931,7 +1237,7 @@ def compute_modal_toolhead_parts(
             "rel_flex_norm": 0.0,
             "disp_norm": disp_junc_n,
             "twist_norm": float(np.linalg.norm(u_junc[3:6])) / norm,
-            "kinetic_w": 0.10 * (disp_junc_n**2),
+            "kinetic_w": (0.06 if fan_items_m else 0.10) * (disp_junc_n**2),
         }
     )
 
@@ -1297,6 +1603,7 @@ def compute_printer_part_fields(
         se_id = str(se.id)
         apply_shift = (
             se_id == "toolhead_mount"
+            or se_id == "nozzle_stem"
             or se_id.startswith("corner_mount_")
             or getattr(se, "port_coords_cad_m", None) is not None
         )

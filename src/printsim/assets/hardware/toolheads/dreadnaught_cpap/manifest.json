@@ -782,5 +782,32 @@
       ],
       "num_elements": 0
     }
+  ],
+  "fans": [
+    {
+      "id": "heatsink_2510",
+      "name": "Delta 2510 Axial Hotend Heatsink Fan",
+      "role": "heatsink",
+      "form_factor": "2510_axial",
+      "printdb_id": "components/fans/delta-asb02505sha-ay6b",
+      "mass_g": 6.4,
+      "size_mm": 25.0,
+      "pos_mm": [
+        0.1,
+        22.1,
+        -33.8
+      ],
+      "mount_base_mm": [
+        0.1,
+        14.0,
+        -33.8
+      ],
+      "mount_stiffness_n_per_mm": 165.0,
+      "is_polymer_mount": true,
+      "mesh_names": [
+        "hotend_fan_1",
+        "hotend_fan_2"
+      ]
+    }
   ]
 }

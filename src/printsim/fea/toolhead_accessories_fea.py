@@ -1088,11 +1088,81 @@ def solve_toolhead_accessories_fea(
     else:
         probe_fea = {"active": False}
 
+    # 5. Onboard Toolhead Cooling Fans (Part Cooling & Hotend Heatsink) 3D Base-Excited FEA & Modal
+    th_fans = getattr(assembly, "toolhead_fans", None) or {}
+    fan_items_src = list(th_fans.get("items") or []) if th_fans.get("active") else []
+    fan_results: list[dict[str, Any]] = []
+    for fan in fan_items_src:
+        m_fan_g = max(float(fan.get("mass_g", 0.0) or 0.0), 0.0)
+        if m_fan_g <= 0.0:
+            continue
+        is_poly_f = bool(fan.get("is_polymer_mount", True))
+        k_fan_n_mm = float(fan.get("mount_stiffness_n_per_mm", 125.0))
+        k_fan_n_m = k_fan_n_mm * (poly_ret if is_poly_f else 1.0) * 1e3
+        fan_yield = poly_yield_mpa if is_poly_f else 240.0
+
+        f_mount_world = th_world_mm + np.asarray(
+            fan.get("mount_base_beam_offset_mm", fan.get("beam_offset_mm", [0.0, -30.0, -10.0])),
+            dtype=np.float64,
+        )
+        f_body_world = th_world_mm + np.asarray(
+            fan.get("beam_offset_mm", [0.0, -36.0, -10.0]),
+            dtype=np.float64,
+        )
+
+        f_res = solve_cantilever_accessory_fea(
+            label=str(fan.get("name", "Cooling Fan")),
+            base_pos_mm=base_pos_mm,
+            mount_pos_mm=f_mount_world,
+            body_pos_mm=f_body_world,
+            tip_pos_mm=f_body_world,
+            mount_mass_kg=max(0.15 * m_fan_g * 1e-3, 0.001),
+            body_mass_kg=max(0.85 * m_fan_g * 1e-3, 0.002),
+            k_mount_n_m=k_fan_n_m,
+            is_polymer=is_poly_f,
+            damping_ratio=0.038 if is_poly_f else 0.022,
+            yield_stress_mpa=fan_yield,
+            accel_m_s2=accel_m_s2,
+            base_u_x=base_u_x,
+            base_u_y=base_u_y,
+            global_mode_freqs_hz=g_freqs,
+            global_mode_base_u=g_base_u,
+            external_force_n=0.0,
+        )
+        f_res["id"] = str(fan.get("id", f"fan_{len(fan_results)}"))
+        f_res["name"] = str(fan.get("name", "Cooling Fan"))
+        f_res["role"] = str(fan.get("role", "part_cooling"))
+        f_res["form_factor"] = str(fan.get("form_factor", "4010_blower"))
+        f_res["printdb_id"] = fan.get("printdb_id")
+        f_res["mass_g"] = round(m_fan_g, 2)
+        f_res["pos_asset_mm"] = list(fan.get("pos_asset_mm") or [0.0, 0.0, 0.0])
+        f_res["beam_offset_mm"] = list(fan.get("beam_offset_mm") or [0.0, 0.0, 0.0])
+        f_res["inertia_about_cog_kg_cm2"] = list(fan.get("inertia_about_cog_kg_cm2") or [0.0, 0.0, 0.0])
+        f_res["mesh_names"] = list(fan.get("mesh_names") or [])
+        fan_results.append(f_res)
+
+    if fan_results:
+        cooling_fans_fea: dict[str, Any] = {
+            "active": True,
+            "count": len(fan_results),
+            "total_mass_g": round(sum(float(f["mass_g"]) for f in fan_results), 2),
+            "lowest_freq_hz": round(min(float(f["fundamental_freq_hz"]) for f in fan_results), 1),
+            "max_static_rel_um": round(max(float(f["static_rel_body_um"]) for f in fan_results), 2),
+            "peak_stress_mpa": round(max(float(f["peak_stress_mpa"]) for f in fan_results), 3),
+            "min_safety_factor": round(min(float(f["safety_factor"]) for f in fan_results), 2),
+            "max_transmissibility": round(max(float(f["peak_transmissibility"]) for f in fan_results), 2),
+            "inertia_about_cog_kg_cm2": list(th_fans.get("inertia_about_cog_kg_cm2") or [0.0, 0.0, 0.0]),
+            "items": fan_results,
+        }
+    else:
+        cooling_fans_fea = {"active": False, "count": 0, "total_mass_g": 0.0, "items": []}
+
     return {
         "toolhead_board": board_fea,
         "eddy_probe": probe_fea,
         "umbilical": umb_fea,
         "cpap_hose": cpap_fea,
+        "cooling_fans": cooling_fans_fea,
     }
 
 

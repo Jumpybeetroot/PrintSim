@@ -162,6 +162,24 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "screws at 0.6 N.m."
             ),
         },
+        "takeoff_wc": {
+            "trust_pct": 86,
+            "basis": (
+                "Official STEP CAD (Kizime123/Takeoff-Toolhead Takeoff v2.2 Assembly.step, mainbody redrawn "
+                "by TurtleCrawler) exact geometry & 77.2k-elem Tet4 explicit-bolt superelement of the SLM "
+                "AlSi10Mg Watercooled Mainbody (~55.5 g CAD / 57.3 g meshed) held by its CAD screws (4x M3x6 "
+                "into the MGN12H block, 6x M3x12 on Ø18 mm PCD into the Chube Conduction boss at Port 1 "
+                "[0, -19.0, -2.0] mm from the carriage face) through roughness-limited contact patches and "
+                "steel shanks (46,719 X / 146,200 Y N/mm translational, 5,219 Rx / 10,996 Ry N.m/rad "
+                "rotational; 1,588 N/mm harmonic projected at the 66 mm Chube nozzle tip)."
+            ),
+            "caveat": (
+                "Preset mass (420 g on-rail excl. hotend) is a CAD/datasheet parts sum (SLM mainbody + Top "
+                "Plate A + SLM ducts + belt clamps + 2x Delta 3628 + Bondtech LGX Lite Pro + LDO MGN12H + "
+                "Beacon + fittings/coolant) rather than a single scale reading; coolant-hose dynamic stiffness "
+                "and as-built SLM surface finish (assumed 12.5 um rms, 0.6 N.m M3) are unmeasured."
+            ),
+        },
         "vz_printhead_cnc": {
             "trust_pct": 66,
             "basis": (
@@ -230,6 +248,22 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "shanks alone."
             ),
         },
+        "uap_v6": {
+            "trust_pct": 80,
+            "basis": (
+                "Official Smolboi UAP-V6.step (Printables 1353685, UAP_V6_FDM_X sub-assembly): exact solid "
+                "volume rollup (95.37 cm³ printed = 101 g annealed PET-CF across 7 printed parts), Monolith SLM "
+                "belt clamp (2.47 cm³ = 6.6 g), integrated Sherpa fixed-idler 5:1 extruder + LDO-36STH20-1004, "
+                "2510 heatsink fan, eddy probe mount, and MGN12H carriage = 312 g on-rail excl. hotend "
+                "(360 g w/ 48 g CHC XL). Tet4 Craig-Bampton CMS with per-part print structure (4 walls, 5 top/bottom, "
+                "40% infill, PET-CF), anchored against Sayomi's Trident 250 Monolith AWD Shake&Tune benchmark."
+            ),
+            "caveat": (
+                "Single-piece fused print-structure CMS (bolted interfaces between carriage plate, duct body, and "
+                "probe brace are modelled via print-structure continuity rather than explicit contact screws). "
+                "Total dressed mass is a bottom-up CAD/datasheet rollup rather than a scale measurement."
+            ),
+        },
         "dreadnaught_cpap": {
             "trust_pct": 80,
             "basis": (
@@ -254,6 +288,22 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "bottom-up 321 g sits about 5-8 % above what the 309 g beta photo implies. Extruder CoM is estimated (no Orbiter CAD in "
                 "the STEP), and no shaper measurement of a printed v1.02 on a documented machine is in the "
                 "benchmark set."
+            ),
+        },
+        "sheethead": {
+            "trust_pct": 88,
+            "basis": (
+                "Official Nicorn Sheethead_VZDuct v1.step (Printables 1748827): 8-body Tet10 explicit bolted "
+                "Craig-Bampton CMS of the 6 laser-cut Al 5052 plates (4 mm Top/Bottom/Carrier/2x Clamp + 2 mm Shim) "
+                "and 4x M3x5x27 standoffs (62.9 g structural CAD metal mass) joined by all 18 STEP screws "
+                "(4x M3x8 carriage bolts, 8x standoff screws, 2x clamp screws, 4x M2.5 hotend screws) with "
+                "roughness-limited contact patches and steel shanks; validated against Braslav Robotics HM350 "
+                "120 Hz / 190 Hz Kalico Shake&Tune A/B runs."
+            ),
+            "caveat": (
+                "Carrier_4mm tab-and-slot interlocks with Top_plate_4mm and Bottom_plate_4_mm are modeled as "
+                "bonded metal continuity (clamped in compression by the 4 vertical standoffs). Dressed total "
+                "mass (295 g excl. hotend) is bottom-up from CAD metal + PrintDB Orbiter 2.5 + MGN12H."
             ),
         },
         "sphinx_tlw": {
@@ -653,6 +703,19 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "Extended UHF nut-extender thread seating and 3-screw upper standoff preload add ±10–12% variance."
             ),
         },
+        "trianglelab_chc_xl": {
+            "trust_pct": 72,
+            "basis": (
+                "Trianglelab CHC XL datasheet (48 g complete assembly, 128 W 24V MCH ceramic heater, 330 °C max, "
+                "up to 130 mm³/s w/ MZE) and CAD geometry from Printables 1545102 (Triangle_Lab_CHC_XL_MZE_v1: "
+                "68.8 mm OAL, 46.0 mm ceramic heater core, Goliath 4-bolt flange). Baked Tet4 CAD CMS captures "
+                "the cantilevered bi-metal/Ti heatbreak compliance."
+            ),
+            "caveat": (
+                "Unbraced 68.8 mm cantilevered melt zone relies on the central heatbreak and single anti-rotation "
+                "pin; high lateral crash loads can bend the heatbreak."
+            ),
+        },
         "mellow_goliath_air": {
             "trust_pct": 58,
             "basis": (
@@ -727,7 +790,7 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "3D Tet10 pitch-cell FEA tooth-mesh shear & seating (k_t=32,934 N/(m·mm), s0=0.76, q_s=5.85 N/mm) "
                 "and composite ABD bending (EI=0.001917 N·m²/m), Ling et al. (2020) EPDM DMA (tan δ≈0.06–0.08, "
                 "56% E' @ 120 °C), and first-principles nonlinear coupled shaker dynamics (solve_nonlinear_belt_shaker_response), "
-                "validated on Voron Trident/2.4 ADXL logs (jeff.k 6.2→9.8 N ratio within +2.7% X / -0.8% Y)."
+                "compared with Voron Trident/2.4 ADXL logs. The hot/cold Trident comparison depends on effective frame temperature and a below-range cold gauge reading."
             ),
             "caveat": (
                 "Actual belt peak shifts with tension gauge accuracy, pulley runout, and dynamic cord stiffening ratio (1.6–2.0× supported range)."

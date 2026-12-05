@@ -194,6 +194,8 @@ def test_build_wasm_zip_excludes_npz_and_includes_all_monolith_manifests(tmp_pat
         names = zf.namelist()
         npz_entries = [n for n in names if n.endswith(".npz")]
         assert npz_entries == [], f"Found unexpected .npz entries in wasm zip: {npz_entries[:5]}"
+        assert not any(n.endswith("/part_recipe.json") for n in names)
+        assert "printsim/schema/retail_prices.json" in names
 
         monolith_manifests = [
             n

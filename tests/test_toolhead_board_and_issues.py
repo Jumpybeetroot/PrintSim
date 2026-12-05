@@ -27,6 +27,26 @@ from printsim.wasm_dispatch import build_catalog_payload
 EXAMPLES_DIR = Path(__file__).resolve().parents[1] / "examples"
 
 
+def test_nozzle_residual_matches_two_impulse_solution() -> None:
+    import math
+    import numpy as np
+    from printsim.fea.diagnostics_sim import _evaluate_shaper_on_psd
+
+    # A damped ZV filter has pulses [1, k] at t = 0 and half a design period.
+    # Compare their freely decaying complex amplitudes on a different oscillator.
+    freq, design_freq, design_zeta, plant_zeta = 30.0, 60.0, 0.15, 0.04
+    spacing = 0.5 / (design_freq * math.sqrt(1 - design_zeta**2))
+    k = math.exp(-2 * math.pi * design_freq * design_zeta * spacing)
+    decay = math.exp(-2 * math.pi * freq * plant_zeta * spacing)
+    phase = 2 * math.pi * freq * math.sqrt(1 - plant_zeta**2) * spacing
+    amplitude = math.sqrt(decay**2 + k**2 + 2 * decay * k * math.cos(phase)) / (1 + k)
+    expected = 100 * (amplitude - 0.05) / 0.95
+    for scale in (1.0, 1e-14):
+        value = _evaluate_shaper_on_psd("ZV", design_freq, np.array([freq]), np.array([scale]),
+                                        design_damping=design_zeta, nozzle_damping=plant_zeta)
+        assert value == pytest.approx(expected, abs=0.005)
+
+
 def _load_voron_350_tap_raynard() -> PrinterSpec:
     spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "corexy_voron_style.yaml")
     spec.name = "Raynard Voron 2.4r2 350 LDO Rev D + Tap + Nitehawk-SB"
@@ -452,12 +472,18 @@ def test_carto_and_beacon_probes_mounts_and_adxl_source_selection() -> None:
 
     spec_beacon_adxl = spec_board_adxl.model_copy(deep=True)
     spec_beacon_adxl.toolhead.accelerometer_source = "probe_beacon"
-    rep_beacon = evaluate_printer(spec_beacon_adxl, include_advanced_analysis=False, part_fields=False)
+    rep_beacon = evaluate_printer(spec_beacon_adxl, include_advanced_analysis=True, part_fields=False)
     st_b = rep_beacon.shaketune_diagnostics
     assert st_b["sensor_vs_nozzle"]["accelerometer_source"] == "probe_beacon"
     assert st_b["sensor_vs_nozzle"]["pcb_artifact_detected"] is False
     assert st_b["sensor_vs_nozzle"]["sensor_resonance_hz"] > 300.0
     assert rep_beacon.modal_fea.shaper_graph_x.recommended_shaper == "MZV"
+    # A remote sensor also gets a clean nozzle spectrum when the PCB peak is absent.
+    nozzle = rep_beacon.modal_fea.adxl_vs_nozzle_diagnostic["x"]
+    assert len(nozzle["nozzle_raw_psd"]) == len(rep_beacon.modal_fea.shaper_graph_x.freqs_hz)
+    assert nozzle["nozzle_damping_ratio"] > 0
+    assert st_b["sensor_vs_nozzle"]["x"]["residual_spectrum_source"] == "nozzle"
+    assert rep_board.shaketune_diagnostics["sensor_vs_nozzle"]["x"]["residual_spectrum_source"] == "sensor_proxy"
     assert st_b["axes_map"]["stationary_noise_xyz_mm_s2"][0] < rep_board.shaketune_diagnostics["axes_map"]["stationary_noise_xyz_mm_s2"][0]
 
     # Validate adxl_source YAML/dict alias + x_carriage & bed accelerometer sources

@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "category": "toolheads",
+  "asset_id": "uap_v6",
+  "source_cad": "uap-v6.step",
+  "source_url": "https://www.printables.com/model/1353685-uap-v6",
+  "regions": [
+    {
+      "label": "uap_v6_body",
+      "material_id": "pet_cf_printed",
+      "fdm_anisotropic": true,
+      "print_parts": [
+        "probe_brace_1",
+        "carriage_plate_1",
+        "wireguide_1",
+        "main_duct_body_1",
+        "extruder_front_1",
+        "fan_mount_2510_1"
+      ]
+    }
+  ],
+  "origin": "MGN12H front carriage bolt-face centre (0,0,0)",
+  "hotend_port_mm": [
+    0.0,
+    -18.34,
+    -0.81
+  ],
+  "x_rail_mount": "front",
+  "multi_piece_bolted": true,
+  "printed_volume_cm3": 89.35,
+  "print_settings_source": "Voron structural defaults (4 walls, 5 top/bottom, 40% infill, PET-CF)"
+}

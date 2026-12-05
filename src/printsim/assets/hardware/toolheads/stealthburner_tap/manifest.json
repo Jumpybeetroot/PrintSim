@@ -5,7 +5,7 @@
   "name": "Voron StealthBurner + CW2.5 + Voron Tap R8 (ABS/ASA Sliding Rail)",
   "source_cad": "Stealthburner_CW2.5_Assembly.step + Voron Tap R8 MGN9H carriage (build123d)",
   "source_url": "https://github.com/VoronDesign/Voron-Tap",
-  "baked_at": "2026-11-28T04:02:24Z",
+  "baked_at": "2026-12-04T21:40:47Z",
   "reference_material_id": "abs_printed",
   "reference_youngs_modulus_pa": 2100000000.0,
   "reference_density_kg_m3": 1040.0,
@@ -17,7 +17,7 @@
   "num_dofs": 42588,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.001337,
+  "rigid_body_max_freq_hz": 0.001343,
   "mass_kg": 0.133615,
   "com_mm": [
     -0.478,
@@ -35,26 +35,26 @@
     -1.9
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 1866.405,
-    "ky": 13499.352,
-    "kz": 2417.456
+    "kx": 1917.045,
+    "ky": 14160.909,
+    "kz": 2662.731
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 776.532,
-    "kry": 1028.473,
-    "krz": 1273.18
+    "krx": 876.534,
+    "kry": 1170.66,
+    "krz": 1315.42
   },
   "fixed_interface_freqs_hz": [
-    370.66,
-    555.97,
-    937.58,
-    1216.47,
-    1492.98,
-    1597.95
+    401.28,
+    598.86,
+    1006.93,
+    1301.02,
+    1607.22,
+    1710.71
   ],
   "visual_glb": "visual.glb",
-  "visual_triangles": 32020,
-  "visual_bytes": 1583868,
+  "visual_triangles": 32001,
+  "visual_bytes": 1538072,
   "cad_trust_pct": 85,
   "subparts": [
     {
@@ -111,6 +111,57 @@
     "nozzle_datum_z_mm": -51.0,
     "port1_z_max_mm": 10.6
   },
+  "fans": [
+    {
+      "id": "part_cooling_5015",
+      "name": "5015 Radial Part Cooling Blower",
+      "role": "part_cooling",
+      "form_factor": "5015_blower",
+      "printdb_id": "components/fans/gdstime-gdb5015-24v-dual-ball",
+      "mass_g": 27.0,
+      "size_mm": 50.0,
+      "pos_mm": [
+        0.0,
+        -57.0,
+        47.0
+      ],
+      "mount_base_mm": [
+        0.0,
+        -48.0,
+        47.0
+      ],
+      "mount_stiffness_n_per_mm": 95.0,
+      "is_polymer_mount": true,
+      "mesh_names": [
+        "sb_fan_5015",
+        "sb_fan_5015_46"
+      ]
+    },
+    {
+      "id": "heatsink_4010",
+      "name": "4010 Axial Hotend Heatsink Fan",
+      "role": "heatsink",
+      "form_factor": "4010_axial",
+      "printdb_id": "components/fans/sunon-mf40102v1-1000u-a99",
+      "mass_g": 15.6,
+      "size_mm": 40.0,
+      "pos_mm": [
+        0.1,
+        -70.7,
+        -7.7
+      ],
+      "mount_base_mm": [
+        0.1,
+        -61.0,
+        -7.7
+      ],
+      "mount_stiffness_n_per_mm": 110.0,
+      "is_polymer_mount": true,
+      "mesh_names": [
+        "sb_fan_4010"
+      ]
+    }
+  ],
   "structural_asset_id": "stealthburner",
   "structural_stand_in_note": "No CAD of the Tap's printed centre and front parts is available. The builder takes the structure from toolheads/stealthburner (its printed bodies and CAD screws, with the stock X-carriage frames standing in for the two Tap parts) and adds the Tap's MGN9H rail and magnet seat as a series stage. superelement.npz in this folder is the earlier fused reconstruction and is no longer used by the builder."
 }

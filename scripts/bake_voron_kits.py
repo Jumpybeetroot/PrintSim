@@ -457,8 +457,11 @@ def bake_stealthburner() -> None:
             continue
         tm = _transform_mesh(tm, translate_mm=shift)
 
-        # Classify PBR styling & structural membership (hardware/fasteners BEFORE folder checks!)
-        if any(
+        # Classify PBR styling & structural membership (fans & fasteners BEFORE folder checks!)
+        if "stealthburner_fans" in lo or any(k in leaf for k in ("5015_fan", "4010_axial_fan", "turbine__1_", "bottom__1_")):
+            fan_lbl = "sb_fan_4010" if "4010" in lo else "sb_fan_5015"
+            visual_parts.append(VisualPart(tm, fan_lbl, COL_MOTOR_BODY, metallic=0.18, roughness=0.52))
+        elif any(
             k in lo
             for k in (
                 "hardware",

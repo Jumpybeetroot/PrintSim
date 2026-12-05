@@ -2,13 +2,13 @@
   "schema_version": 1,
   "category": "toolheads",
   "asset_id": "microwaved_bowden_chube",
-  "name": "Microwaved Bowden Chube V1 (SLM AlSi10Mg / Ti)",
+  "name": "Microwaved Bowden Chube V1 (SLM AlSi10Mg)",
   "source_cad": "MBT_Chube_V1.STEP",
   "source_url": "https://github.com/micreathonn/Microwaved-Bowden-Toolhead",
-  "baked_at": "2026-11-29T04:33:04Z",
-  "reference_material_id": "aluminum_6061_t6",
-  "reference_youngs_modulus_pa": 68900000000.0,
-  "reference_density_kg_m3": 2700.0,
+  "baked_at": "2026-12-04T23:14:40Z",
+  "reference_material_id": "slm_aluminum",
+  "reference_youngs_modulus_pa": 68000000000.0,
+  "reference_density_kg_m3": 2670.0,
   "is_multi_material": false,
   "is_fdm_anisotropic": false,
   "element_type": "Tet4",
@@ -17,8 +17,8 @@
   "num_dofs": 75399,
   "n_boundary_dofs": 12,
   "n_internal_modes": 8,
-  "rigid_body_max_freq_hz": 0.011644,
-  "mass_kg": 0.0566,
+  "rigid_body_max_freq_hz": 0.008893,
+  "mass_kg": 0.055971,
   "com_mm": [
     -0.0195,
     -3.4352,
@@ -35,24 +35,24 @@
     27.5
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 7229.014,
-    "ky": 3707.538,
-    "kz": 14539.609
+    "kx": 7151.824,
+    "ky": 3663.741,
+    "kz": 14378.092
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 2078.928,
-    "kry": 8662.525,
-    "krz": 2640.383
+    "krx": 2054.786,
+    "kry": 8576.427,
+    "krz": 2609.898
   },
   "fixed_interface_freqs_hz": [
-    3398.42,
-    3757.64,
-    5441.5,
-    6883.0,
-    7984.61,
-    8607.8,
-    9260.31,
-    10649.49
+    3396.56,
+    3756.06,
+    5444.65,
+    6879.42,
+    7980.47,
+    8604.63,
+    9258.63,
+    10657.62
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 23997,
@@ -62,8 +62,8 @@
     {
       "id": "chassis",
       "name": "Chassis",
-      "material_id": "aluminum_6061_t6",
-      "mass_g": 56.6,
+      "material_id": "slm_aluminum",
+      "mass_g": 55.97,
       "com_mm": [
         -0.02,
         -3.44,
@@ -92,8 +92,8 @@
         "nodes": 25133,
         "elements": 75410,
         "skin_volume_fraction": 1.0,
-        "printed_mass_g": 56.6,
-        "solid_mass_g": 56.4,
+        "printed_mass_g": 55.97,
+        "solid_mass_g": 55.77,
         "surface_roughness_um": 12.5
       }
     },
@@ -370,5 +370,6 @@
       "metal_roughness_um": 1.6,
       "rough_contact_gamma": 0.4
     }
-  }
+  },
+  "fans": []
 }

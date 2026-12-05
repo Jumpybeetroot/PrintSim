@@ -53,8 +53,8 @@
     1647.64
   ],
   "visual_glb": "visual.glb",
-  "visual_triangles": 31992,
-  "visual_bytes": 1246940,
+  "visual_triangles": 31986,
+  "visual_bytes": 1251280,
   "cad_trust_pct": 88,
   "subparts": [
     {
@@ -488,5 +488,82 @@
       "metal_roughness_um": 1.6,
       "rough_contact_gamma": 0.4
     }
-  }
+  },
+  "fans": [
+    {
+      "id": "part_cooling_left",
+      "name": "Delta 3628 12V PWM Axial Fan (Left)",
+      "role": "part_cooling",
+      "form_factor": "3628_axial",
+      "printdb_id": "components/fans/delta-ffb03612ehnycl",
+      "mass_g": 32.2,
+      "size_mm": 36.0,
+      "pos_mm": [
+        -36.4,
+        -7.2,
+        -47.6
+      ],
+      "mount_base_mm": [
+        -24.0,
+        -7.2,
+        -32.0
+      ],
+      "mount_stiffness_n_per_mm": 185.0,
+      "is_polymer_mount": true,
+      "mesh_names": [
+        "delta_3628_75",
+        "delta_3628_76"
+      ]
+    },
+    {
+      "id": "part_cooling_right",
+      "name": "Delta 3628 12V PWM Axial Fan (Right)",
+      "role": "part_cooling",
+      "form_factor": "3628_axial",
+      "printdb_id": "components/fans/delta-ffb03612ehnycl",
+      "mass_g": 32.2,
+      "size_mm": 36.0,
+      "pos_mm": [
+        36.4,
+        -7.3,
+        -47.6
+      ],
+      "mount_base_mm": [
+        24.0,
+        -7.3,
+        -32.0
+      ],
+      "mount_stiffness_n_per_mm": 185.0,
+      "is_polymer_mount": true,
+      "mesh_names": [
+        "delta_3628_42",
+        "delta_3628_43"
+      ]
+    },
+    {
+      "id": "heatsink_2510",
+      "name": "Delta 2510 Axial Hotend Heatsink Fan",
+      "role": "heatsink",
+      "form_factor": "2510_axial",
+      "printdb_id": "components/fans/delta-asb02505sha-ay6b",
+      "mass_g": 6.4,
+      "size_mm": 25.0,
+      "pos_mm": [
+        0.1,
+        6.1,
+        -46.1
+      ],
+      "mount_base_mm": [
+        0.1,
+        -2.0,
+        -46.1
+      ],
+      "mount_stiffness_n_per_mm": 175.0,
+      "is_polymer_mount": true,
+      "mesh_names": [
+        "delta_2510_hef_73",
+        "delta_2510_hef_74"
+      ]
+    }
+  ]
 }

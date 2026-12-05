@@ -13,9 +13,11 @@ from printsim.schema import (
     HOTEND_CATALOG,
     PROFILE_CATALOG,
     TOOLHEAD_CONSTRUCTION_CATALOG,
+    TOOLHEAD_EXTRUDER_MOUNT_CATALOG,
     TOOLHEAD_PRESETS,
     PrinterSpec,
     ProfileSpec,
+    ToolheadSpec,
     get_material,
     get_profile,
     resolve_hotend_clamp,
@@ -238,6 +240,212 @@ def _safe_asset_manifest(category: str, asset_id: str | None) -> dict[str, Any] 
         return None
 
 
+def resolve_toolhead_fans(spec: PrinterSpec) -> dict[str, Any]:
+    """Resolve onboard toolhead cooling fans (part cooling & heatsink) from manifest metadata.
+
+    Reads the ``"fans"`` array from the resolved toolhead's ``manifest.json`` (with a Pyodide-safe
+    procedural fallback for unbaked toolheads), converts each fan's Port-0 CAD coordinates into
+    X-beam centerline offsets (mm), filters out onboard fans when remote CPAP / shared heatsink
+    CPAP bleed is active, and computes each fan's parallel-axis rotational inertia contribution
+    about ``toolhead_cog``.
+    """
+    th = spec.toolhead
+    th_pid = (th.preset_id or "").lower().strip()
+    asset_id = resolve_toolhead_cad_asset_id(th_pid, z_probe_type=getattr(th, "z_probe_type", None))
+    manifest = _safe_asset_manifest("toolheads", asset_id) if asset_id else None
+
+    cpap_active = str(getattr(th, "cpap_blower_id", "none") or "none").lower().strip() != "none"
+    shared_he_cpap = bool(getattr(th, "shared_heatsink_cpap_duct", False)) and cpap_active
+
+    _, bolt_face_m = x_carriage_mount_points_m(spec)
+    bolt_face_mm = bolt_face_m * 1e3
+    cog_m, _ = toolhead_offsets_on_actual_mount_m(spec)
+    cog_mm = cog_m * 1e3
+
+    raw_fans: list[dict[str, Any]]
+    source = "manifest"
+    if manifest is not None and isinstance(manifest.get("fans"), list):
+        raw_fans = [dict(f) for f in manifest["fans"] if isinstance(f, dict)]
+    else:
+        source = "procedural"
+        raw_fans = []
+        # Procedural fallback relative to carriage bolt face
+        cog_rel_face = cog_mm - bolt_face_mm
+        if not cpap_active and float(getattr(th.hotend, "part_cooling_cfm", 0.0) or 0.0) > 0.0:
+            if spec.architecture == "delta":
+                # Axisymmetric 3-blower delta effector ring preserves exact C3 / X-Y isotropy (Ixx == Iyy)
+                r_ring = 26.0
+                for k in range(3):
+                    ang = math.radians(k * 120.0)
+                    cx, cy = r_ring * math.cos(ang), r_ring * math.sin(ang)
+                    raw_fans.append(
+                        {
+                            "id": f"part_cooling_ring_{k + 1}",
+                            "name": f"4010 Delta Effector Blower #{k + 1}",
+                            "role": "part_cooling",
+                            "form_factor": "4010_blower",
+                            "printdb_id": "components/fans/gdstime-gda4010-24v-dual-ball",
+                            "mass_g": 12.0,
+                            "size_mm": 40.0,
+                            "pos_mm": [float(cog_rel_face[0]) + cx, float(cog_rel_face[1]) + cy, float(cog_rel_face[2]) - 8.0],
+                            "mount_base_mm": [float(cog_rel_face[0]) + 0.65 * cx, float(cog_rel_face[1]) + 0.65 * cy, float(cog_rel_face[2]) - 8.0],
+                            "mount_stiffness_n_per_mm": 115.0,
+                            "is_polymer_mount": True,
+                            "mesh_names": [],
+                        }
+                    )
+            else:
+                n_blowers = 2 if float(th.hotend.part_cooling_cfm) >= 10.0 else 1
+                if n_blowers == 2:
+                    for side_lbl, sx in (("left", -1.0), ("right", 1.0)):
+                        raw_fans.append(
+                            {
+                                "id": f"part_cooling_{side_lbl}",
+                                "name": f"5015 Radial Blower ({side_lbl.title()})",
+                                "role": "part_cooling",
+                                "form_factor": "5015_blower",
+                                "printdb_id": None,
+                                "mass_g": 27.0,
+                                "size_mm": 50.0,
+                                "pos_mm": [sx * 28.0, float(cog_rel_face[1]) - 6.0, float(cog_rel_face[2]) - 10.0],
+                                "mount_base_mm": [sx * 20.0, float(cog_rel_face[1]) - 6.0, float(cog_rel_face[2]) - 10.0],
+                                "mount_stiffness_n_per_mm": 100.0,
+                                "is_polymer_mount": True,
+                                "mesh_names": [],
+                            }
+                        )
+                else:
+                    raw_fans.append(
+                        {
+                            "id": "part_cooling_5015",
+                            "name": "5015 Radial Part Cooling Blower",
+                            "role": "part_cooling",
+                            "form_factor": "5015_blower",
+                            "printdb_id": None,
+                            "mass_g": 27.0,
+                            "size_mm": 50.0,
+                            "pos_mm": [0.0, float(cog_rel_face[1]) - 12.0, float(cog_rel_face[2]) + 15.0],
+                            "mount_base_mm": [0.0, float(cog_rel_face[1]) - 4.0, float(cog_rel_face[2]) + 15.0],
+                            "mount_stiffness_n_per_mm": 100.0,
+                            "is_polymer_mount": True,
+                            "mesh_names": [],
+                        }
+                    )
+        if not shared_he_cpap:
+            he_y_off = 0.0 if spec.architecture == "delta" else -16.0
+            he_base_y_off = 0.0 if spec.architecture == "delta" else -8.0
+            raw_fans.append(
+                {
+                    "id": "heatsink_fan",
+                    "name": "2510 Axial Hotend Heatsink Fan" if cpap_active else "4010 Axial Hotend Heatsink Fan",
+                    "role": "heatsink",
+                    "form_factor": "2510_axial" if cpap_active else "4010_axial",
+                    "printdb_id": (
+                        "components/fans/delta-asb02505sha-ay6b"
+                        if cpap_active
+                        else "components/fans/sunon-mf40102v1-1000u-a99"
+                    ),
+                    "mass_g": 6.4 if cpap_active else 15.0,
+                    "size_mm": 25.0 if cpap_active else 40.0,
+                    "pos_mm": [float(cog_rel_face[0]), float(cog_rel_face[1]) + he_y_off, float(cog_rel_face[2]) - 12.0],
+                    "mount_base_mm": [float(cog_rel_face[0]), float(cog_rel_face[1]) + he_base_y_off, float(cog_rel_face[2]) - 12.0],
+                    "mount_stiffness_n_per_mm": 130.0,
+                    "is_polymer_mount": True,
+                    "mesh_names": [],
+                }
+            )
+
+    # Apply runtime CPAP overrides (e.g., if user switches an onboard-fan toolhead to CPAP)
+    items: list[dict[str, Any]] = []
+    ixx_fans = 0.0
+    iyy_fans = 0.0
+    izz_fans = 0.0
+    for f in raw_fans:
+        role = str(f.get("role", "part_cooling")).lower().strip()
+        if cpap_active and role == "part_cooling":
+            continue
+        if shared_he_cpap and role == "heatsink":
+            continue
+        mass_g = max(float(f.get("mass_g", 0.0) or 0.0), 0.0)
+        if mass_g <= 0.0:
+            continue
+        size_mm = max(float(f.get("size_mm", 30.0) or 30.0), 15.0)
+        pos_asset = np.asarray(f.get("pos_mm", [0.0, -30.0, -10.0]), dtype=float)
+        base_asset = np.asarray(f.get("mount_base_mm", pos_asset), dtype=float)
+        beam_pos = bolt_face_mm + pos_asset
+        beam_base = bolt_face_mm + base_asset
+
+        # Parallel-axis (Steiner) rotational inertia about toolhead_cog [kg*m^2]
+        m_kg = mass_g * 1e-3
+        r_loc_m = (size_mm * 1e-3) / math.sqrt(12.0)
+        i_loc = m_kg * (r_loc_m**2)
+        d_m = (beam_pos - cog_mm) * 1e-3
+        dx, dy, dz = float(d_m[0]), float(d_m[1]), float(d_m[2])
+        ixx_i = i_loc + m_kg * (dy * dy + dz * dz)
+        iyy_i = i_loc + m_kg * (dx * dx + dz * dz)
+        izz_i = i_loc + m_kg * (dx * dx + dy * dy)
+        ixx_fans += ixx_i
+        iyy_fans += iyy_i
+        izz_fans += izz_i
+
+        items.append(
+            {
+                "id": str(f.get("id", f"fan_{len(items)}")),
+                "name": str(f.get("name", "Cooling Fan")),
+                "role": role,
+                "form_factor": str(f.get("form_factor", "4010_blower")),
+                "printdb_id": f.get("printdb_id"),
+                "mass_g": round(mass_g, 2),
+                "size_mm": round(size_mm, 1),
+                "pos_asset_mm": [round(float(v), 2) for v in pos_asset],
+                "mount_base_asset_mm": [round(float(v), 2) for v in base_asset],
+                "beam_offset_mm": [round(float(v), 2) for v in beam_pos],
+                "mount_base_beam_offset_mm": [round(float(v), 2) for v in beam_base],
+                "cog_rel_mm": [round(float(v), 2) for v in (beam_pos - cog_mm)],
+                "mount_stiffness_n_per_mm": round(float(f.get("mount_stiffness_n_per_mm", 125.0)), 1),
+                "is_polymer_mount": bool(f.get("is_polymer_mount", True)),
+                "mesh_names": [str(n) for n in (f.get("mesh_names") or [])],
+                "inertia_about_cog_kg_cm2": [
+                    round(ixx_i * 1e4, 4),
+                    round(iyy_i * 1e4, 4),
+                    round(izz_i * 1e4, 4),
+                ],
+            }
+        )
+
+    total_mass_g = round(sum(it["mass_g"] for it in items), 2)
+    part_mass_g = round(sum(it["mass_g"] for it in items if it["role"] == "part_cooling"), 2)
+    he_mass_g = round(sum(it["mass_g"] for it in items if it["role"] == "heatsink"), 2)
+    return {
+        "active": len(items) > 0,
+        "source": source,
+        "asset_id": asset_id,
+        "count": len(items),
+        "total_mass_g": total_mass_g,
+        "part_cooling_mass_g": part_mass_g,
+        "heatsink_mass_g": he_mass_g,
+        "inertia_about_cog_kg_m2": [ixx_fans, iyy_fans, izz_fans],
+        "inertia_about_cog_kg_cm2": [
+            round(ixx_fans * 1e4, 4),
+            round(iyy_fans * 1e4, 4),
+            round(izz_fans * 1e4, 4),
+        ],
+        "items": items,
+    }
+
+
+def effective_extruder_id(toolhead: ToolheadSpec) -> str:
+    """Resolve the installed extruder from the explicit selection or toolhead default."""
+    if toolhead.extruder.preset_id not in ("auto", "", None):
+        return toolhead.extruder.preset_id
+    if toolhead.extruder.type == "bowden":
+        return "bowden_remote"
+    mount = TOOLHEAD_EXTRUDER_MOUNT_CATALOG.get(
+        (toolhead.preset_id or "").lower().strip(), TOOLHEAD_EXTRUDER_MOUNT_CATALOG["default"]
+    )
+    return str(mount["default_extruder_id"])
+
+
 def resolve_probe_and_board_mounts(spec: PrinterSpec) -> dict[str, Any]:
     """Resolve physical eddy-current probe & toolhead board mount datums, masses, and compatibility.
 
@@ -251,14 +459,14 @@ def resolve_probe_and_board_mounts(spec: PrinterSpec) -> dict[str, Any]:
         PROBE_MOUNT_CATALOG,
         TOOLHEAD_BOARD_CATALOG,
         TOOLHEAD_BOARD_MOUNT_TYPE_CATALOG,
-        TOOLHEAD_EXTRUDER_MOUNT_CATALOG,
         Z_PROBE_CATALOG,
     )
 
     th = spec.toolhead
     th_pid = (th.preset_id or "").lower().strip()
-    noz_mm = np.array(th.nozzle_offset_mm, dtype=float)
-    cog_mm = np.array(th.cog_offset_mm, dtype=float)
+    probe_dy_mm = float(resolve_z_probe(spec)["cog_y_shift_mm"])
+    noz_mm = np.array(th.nozzle_offset_mm, dtype=float) + np.array([0.0, probe_dy_mm, 0.0], dtype=float)
+    cog_mm = np.array(th.cog_offset_mm, dtype=float) + np.array([0.0, probe_dy_mm, 0.0], dtype=float)
 
     # --- 1. Eddy-current probe & per-toolhead probe mount ---
     probe_id = str(th.z_probe_type)
@@ -391,12 +599,7 @@ def resolve_probe_and_board_mounts(spec: PrinterSpec) -> dict[str, Any]:
         th_pid, TOOLHEAD_EXTRUDER_MOUNT_CATALOG["default"]
     )
     default_ext_id = str(th_ext_mount["default_extruder_id"])
-    if ext_cfg_id != "auto":
-        eff_ext_id = ext_cfg_id
-    elif str(getattr(th.extruder, "type", "direct_drive")) == "bowden":
-        eff_ext_id = "bowden_remote"
-    else:
-        eff_ext_id = default_ext_id
+    eff_ext_id = effective_extruder_id(th)
 
     ext_cat = EXTRUDER_CATALOG.get(eff_ext_id, EXTRUDER_CATALOG["sherpa_mini"])
     has_integrated_ext = bool(th_ext_mount.get("has_integrated_extruder_mesh", False))
@@ -1307,6 +1510,7 @@ def _load_cad_superelement(
     print_settings=None,
     characteristic_thickness_m: float | None = None,
     subpart_print_settings: dict | None = None,
+    use_braced_port: bool = False,
 ):
     if not asset_id:
         return None
@@ -1321,14 +1525,29 @@ def _load_cad_superelement(
         extra_kw["characteristic_thickness_m"] = characteristic_thickness_m
     if subpart_print_settings is not None:
         extra_kw["subpart_print_settings"] = subpart_print_settings
-    return load_superelement(
-        category,
-        asset_id,
-        material_id=material_id,
-        chamber_temp_c=chamber_temp_c,
-        stiffness_mult=stiffness_mult,
-        **extra_kw,
-    )
+    if use_braced_port:
+        extra_kw["use_braced_port"] = True
+    try:
+        return load_superelement(
+            category,
+            asset_id,
+            material_id=material_id,
+            chamber_temp_c=chamber_temp_c,
+            stiffness_mult=stiffness_mult,
+            **extra_kw,
+        )
+    except TypeError:
+        if "use_braced_port" in extra_kw:
+            extra_kw.pop("use_braced_port")
+            return load_superelement(
+                category,
+                asset_id,
+                material_id=material_id,
+                chamber_temp_c=chamber_temp_c,
+                stiffness_mult=stiffness_mult,
+                **extra_kw,
+            )
+        raise
 
 
 def _invert_6x6_spd(mat: np.ndarray) -> np.ndarray:
@@ -1595,6 +1814,7 @@ def _inject_cad_toolhead_superelements(model: AssemblyModel) -> None:
                 stiffness_mult=th_stiff_mult,
                 print_settings=th_ps,
                 subpart_print_settings=th_sp_ps,
+                use_braced_port=will_use_braced_combo,
             )
         if asset_th is not None:
             # Multi-piece FDM-printed toolhead assemblies (e.g. Voron StealthBurner + CW2.5)
@@ -1741,8 +1961,10 @@ def _inject_cad_toolhead_superelements(model: AssemblyModel) -> None:
                         1.0 / max(float(tap_stiff["k_rz_nm_rad"]), 1.0),
                     ]
                 )
-                C_root_1 = C_rail_1 + (T_01_th @ C_tap_0 @ T_01_th.T)
+                C_tap_1 = T_01_th @ C_tap_0 @ T_01_th.T
+                C_root_1 = C_rail_1 + C_tap_1
             else:
+                C_tap_1 = None
                 C_root_1 = C_rail_1
 
             c_scale = (
@@ -1813,6 +2035,18 @@ def _inject_cad_toolhead_superelements(model: AssemblyModel) -> None:
                         bp_cad_k_n_mm = 2.0 / (1.0 / kx_c + 1.0 / ky_c)
             model.toolhead_stage_stiffnesses_n_per_mm["backplate_only_n_per_mm"] = bp_cad_k_n_mm
             model.toolhead_stage_stiffnesses_n_per_mm["body_n_per_mm"] = k_body_n_m * 1e-3
+            if C_tap_1 is not None:
+                C_tap_noz = P_noz @ (0.5 * (C_tap_1 + C_tap_1.T)) @ P_noz.T
+                k_tap_x = 1.0 / max(float(C_tap_noz[0, 0]), 1e-12)
+                k_tap_y = 1.0 / max(float(C_tap_noz[1, 1]), 1e-12)
+                k_tap_n_m = 2.0 / (1.0 / k_tap_x + 1.0 / k_tap_y)
+                C_body_no_tap = 0.5 * ((C_eff_th - C_root_1) + (C_eff_th - C_root_1).T)
+                C_body_no_tap_noz = P_noz @ C_body_no_tap @ P_noz.T
+                k_bnt_x = 1.0 / max(float(C_body_no_tap_noz[0, 0]), 1e-12)
+                k_bnt_y = 1.0 / max(float(C_body_no_tap_noz[1, 1]), 1e-12)
+                k_bnt_n_m = 2.0 / (1.0 / k_bnt_x + 1.0 / k_bnt_y)
+                model.toolhead_stage_stiffnesses_n_per_mm["tap_mechanism_n_per_mm"] = k_tap_n_m * 1e-3
+                model.toolhead_stage_stiffnesses_n_per_mm["body_without_tap_n_per_mm"] = k_bnt_n_m * 1e-3
             updated_stage = True
 
             model.members = [m for m in model.members if m.id != "toolhead_mount"]
@@ -1974,16 +2208,17 @@ def _inject_cad_toolhead_superelements(model: AssemblyModel) -> None:
                 ]
             )
             # An explicit-joint toolhead asset (cad_assets.explicit_assembly) ends at a rigid hotend
-            # body and already contains the hotend screws, their contact patches and the printed seat
-            # under them. The lumped clamp above stands for that same joint, so adding it in series
-            # would count the joint twice: it is left out and the stage reads 0 (no separate stage,
-            # like backplate_only_n_per_mm). A braced toolhead + hotend combo keeps it: the explicit
-            # asset models the top screws only, not the lower brace the combo's clamp value includes.
+            # body and already contains the hotend screws, their contact patches and the seat under
+            # them. Adding the lumped clamp in series would count those joints twice, so omit it when
+            # the toolhead SE already models every active hotend screw (unbraced top screws, or braced
+            # variant that also includes the lower brace screws). A braced combo whose toolhead asset
+            # does NOT have a braced-port variant keeps the lumped brace clamp contribution.
             th_has_explicit_joints = (
                 asset_th is not None
                 and str(asset_th.manifest.get("joint_model") or "") == "explicit"
             )
-            if th_has_explicit_joints and not is_braced_combo:
+            th_braced_port_active = bool(getattr(asset_th, "braced_port_active", False))
+            if th_has_explicit_joints and (not is_braced_combo or th_braced_port_active):
                 C_clamp = np.zeros((6, 6), dtype=float)
                 model.toolhead_stage_stiffnesses_n_per_mm["hotend_clamp_n_per_mm"] = 0.0
             K_12_eff_he, _, C_eff_he = _series_combine_superelement_kbb(

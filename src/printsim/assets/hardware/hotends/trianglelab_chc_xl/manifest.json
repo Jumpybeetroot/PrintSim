@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "category": "hotends",
+  "asset_id": "trianglelab_chc_xl",
+  "name": "Trianglelab CHC XL (128W Ceramic High-Flow, Multi-Material CAD CMS)",
+  "source_cad": "uap_chc_xl_assembly.step",
+  "source_url": "https://www.printables.com/model/1545102-uap-v6-chc-xl-goliath-ecas",
+  "baked_at": "2026-12-05T01:06:18Z",
+  "reference_material_id": "titanium_grade5",
+  "reference_youngs_modulus_pa": 113800000000.0,
+  "reference_density_kg_m3": 4430.0,
+  "is_multi_material": true,
+  "is_fdm_anisotropic": false,
+  "element_type": "Tet4",
+  "num_vertices": 7280,
+  "num_elements": 23770,
+  "num_dofs": 21840,
+  "n_boundary_dofs": 12,
+  "n_internal_modes": 6,
+  "rigid_body_max_freq_hz": 0.008841,
+  "mass_kg": 0.043219,
+  "com_mm": [
+    -0.0154,
+    0.0658,
+    -32.8958
+  ],
+  "port0_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "port1_mm": [
+    0.0,
+    0.0,
+    -68.8
+  ],
+  "port_stiffness_n_per_mm": {
+    "kx": 69.503,
+    "ky": 69.56,
+    "kz": 83306.911
+  },
+  "port_rot_stiffness_nm_per_rad": {
+    "krx": 168.376,
+    "kry": 168.456,
+    "krz": 145.52
+  },
+  "fixed_interface_freqs_hz": [
+    6012.8,
+    6210.32,
+    10559.73,
+    13321.29,
+    13448.56,
+    22133.73
+  ],
+  "visual_glb": "visual.glb",
+  "visual_triangles": 15996,
+  "visual_bytes": 549244,
+  "cad_trust_pct": 84,
+  "subparts": [
+    {
+      "id": "chc_xl_heatsink",
+      "name": "Chc Xl Heatsink",
+      "material_id": "aluminum_6061_t6",
+      "mass_g": 6.86,
+      "com_mm": [
+        -0.0,
+        -0.0,
+        -5.46
+      ],
+      "num_elements": 9140
+    },
+    {
+      "id": "chc_xl_copper_core_nozzle",
+      "name": "Chc Xl Copper Core Nozzle",
+      "material_id": "copper_c110",
+      "mass_g": 36.36,
+      "com_mm": [
+        -0.02,
+        0.08,
+        -38.07
+      ],
+      "num_elements": 14630
+    }
+  ],
+  "source_hash": "ecb3d1104c2410785a17c25d1def2aafc085e6cdd8353031a9fee8771aa366a7",
+  "interface_mode": "rbe2"
+}

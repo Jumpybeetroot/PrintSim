@@ -7,11 +7,12 @@
   "regions": [
     {
       "label": "mbt_slm_chassis",
-      "material_id": "titanium_grade5",
+      "material_id": "slm_aluminum",
       "fdm_anisotropic": false
     }
   ],
-  "chassis_part": "MBTCFD",
+  "chassis_part": "MBTCFD (SLM AlSi10Mg)",
+  "ti_accessory_parts": "Hotend_Brace & MBTShield nozzle shield (SLM Ti-6Al-4V)",
   "carriage_bolt_pattern": "4x M3 (20x20 mm MGN12H)",
   "hotend_mount_interface": "Tricorn / Dragon 4-bolt crown",
   "port1_offset_mm": [

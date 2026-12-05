@@ -242,6 +242,7 @@ class AssemblyModel:
     panel_rep_props: dict[str, float] | None = None
     panel_spacer_summary: dict[str, Any] | None = None
     toolhead_stage_stiffnesses_n_per_mm: dict[str, float] = field(default_factory=dict)
+    toolhead_fans: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.nodes:
@@ -1245,6 +1246,7 @@ class AssemblyModel:
                 # Datums the Studio draws the CAD toolhead and hotend from, plus the gap between the
                 # drawn nozzle and the solved nozzle node (None when the layout is procedural)
                 "visual_placement": toolhead_visual_placement(self.spec),
+                "cooling_fans": self.toolhead_fans,
             },
             "frame_bracing": {
                 "type": self.spec.frame.bracing,
@@ -2925,6 +2927,10 @@ from printsim.geometry._builder_delta import _build_delta  # noqa: E402
 
 
 def _finalize_mass_and_cost(model: AssemblyModel) -> None:
+    from printsim.geometry._builder_toolhead import resolve_toolhead_fans
+
+    if not model.toolhead_fans:
+        model.toolhead_fans = resolve_toolhead_fans(model.spec)
     nmap = model.node_map
     frame_mass = 0.0
     cost = 0.0

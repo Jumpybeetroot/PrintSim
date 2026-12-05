@@ -107,6 +107,10 @@ Add to `~/.gemini/settings.json`:
 
 For budget searches, check `total_cost_usd` in the BOM. A null value means at least one part lacks a price. `known_subtotal_usd` sums the priced lines, and `unpriced_items` lists the missing SKUs. For an independent linear axis, `gantry.linear_motor.unit_cost_usd` is the price of one mover and stator pair. A supplied zero is a known price. Cost-based Pareto results include `unpriced_feasible_count` for physically feasible designs omitted from ranking. A single-objective budget search with missing quotes returns `status="unpriced"` and a null `best_spec`.
 
+PrintSim's [retail price catalog](../src/printsim/schema/retail_prices.json) is an offline USD snapshot of vendor listings. BOM JSON and CSV report each line's `price_basis`. A retail line uses a matched listing, an estimate uses a budget allowance, and a specified line uses a price from the printer spec. An included line is priced as part of another BOM line. Some listings cover only part of an assembly. The BOM shows the listing as a reference and uses at least that amount in its estimate. Per-piece and per-meter prices prorate packs and cut lengths. Totals exclude shipping, duties, sales tax, and checkout pack rounding.
+
+To refresh a listing, match the exact hardware variant and record its vendor URL, USD price, quantity in BOM units, and checked date. For instance, a 100 mm belt listing has a quantity of `0.1` because the BOM prices belts by the meter. Refresh verification with `uv run pytest tests/test_bom.py tests/test_bom_breakeven.py tests/test_run_manifest.py tests/test_wasm_dispatch.py -q`.
+
 ## 3. Ready-to-Use AI Agent Workflow Prompts
 
 ### Prompt A: Discover the Stiffest Sub-\$1,200 300mm CoreXY

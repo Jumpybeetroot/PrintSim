@@ -1,0 +1,260 @@
+{
+  "belt/gt2_6mm/fiberglass": {
+    "vendor": "West3D",
+    "url": "https://west3d.com/products/gates-gt2-open-belt-ll-2gt-6-6mm-wide-voron-v0-v1-v2-switchwire",
+    "checked_on": "2026-12-04",
+    "product": "Gates LL-2GT-6 RF",
+    "listing_price_usd": 0.49,
+    "listing_quantity": 0.1
+  },
+  "belt/gt2_9mm/fiberglass": {
+    "vendor": "West3D",
+    "url": "https://west3d.com/products/gates-gt2-open-belt-ll-2gt-9-9mm-wide-voron-v0-v1-v2-switchwire",
+    "checked_on": "2026-12-04",
+    "product": "Gates LL-2GT-9 RF",
+    "listing_price_usd": 0.65,
+    "listing_quantity": 0.1
+  },
+  "belt/gt2_12mm/fiberglass": {
+    "vendor": "West3D",
+    "url": "https://west3d.com/products/gates-gt2-open-belt-ll-2gt-12-12mm-wide",
+    "checked_on": "2026-12-04",
+    "product": "Gates LL-2GT-12",
+    "listing_price_usd": 1.09,
+    "listing_quantity": 0.1
+  },
+  "belt/gt2_15mm/fiberglass": {
+    "vendor": "West3D",
+    "url": "https://west3d.com/products/gates-gt2-open-belt-ll-2gt-15-15mm-wide",
+    "checked_on": "2026-12-04",
+    "product": "Gates LL-2GT-15",
+    "listing_price_usd": 1.29,
+    "listing_quantity": 0.1
+  },
+  "extruder/lgx_lite_v2": {
+    "vendor": "KB3D",
+    "url": "https://kb-3d.com/store/lgx-lgx-upgrade-kits/1039-bondtech-lgx-lite-large-gears-extruder-v2-7350011410033.html",
+    "checked_on": "2026-12-04",
+    "product": "Bondtech LGX Lite V2",
+    "listing_price_usd": 69.9,
+    "includes_motor": true,
+    "notes": "Includes the stepper motor."
+  },
+  "fan/4010_24v_ball_bearing": {
+    "vendor": "KB3D",
+    "url": "https://kb-3d.com/store/fans/181-4010-ball-bearing-cooling-fan-24v.html",
+    "checked_on": "2026-12-04",
+    "product": "GDSTime 4010BB-24",
+    "listing_price_usd": 6.99
+  },
+  "fan/5015_24v_ball_bearing": {
+    "vendor": "KB3D",
+    "url": "https://kb-3d.com/store/fans/310-5015-ball-bearing-blower-fan-24v.html",
+    "checked_on": "2026-12-04",
+    "product": "GDSTime 5015BB-24BL",
+    "listing_price_usd": 6.29
+  },
+  "gantry/monolith_ldo_cnc_belt_clamp": {
+    "vendor": "West3D",
+    "url": "https://west3d.com/products/monolith-cnc-belt-clamp-by-ldo-motors",
+    "checked_on": "2026-12-04",
+    "product": "LDO Monolith CNC aluminum belt clamp",
+    "listing_price_usd": 16.99
+  },
+  "hotend/chube_air": {
+    "vendor": "Luke’s Laboratory",
+    "url": "https://www.lukeslabonline.com/collections/chube",
+    "checked_on": "2026-12-04",
+    "product": "Chube Air",
+    "listing_price_usd": 260,
+    "complete": false,
+    "notes": "Budget for the listed hotend. Check included heater, sensor and nozzle for the selected configuration."
+  },
+  "hotend/chube_compact": {
+    "vendor": "Luke’s Laboratory",
+    "url": "https://www.lukeslabonline.com/products/chube-compact",
+    "checked_on": "2026-12-04",
+    "product": "Chube Compact",
+    "listing_price_usd": 170,
+    "notes": "Includes an 80 W heater and PT1000. Check whether the selected V6 nozzle is included."
+  },
+  "hotend/chube_conduction": {
+    "vendor": "Luke’s Laboratory",
+    "url": "https://www.lukeslabonline.com/products/chube-conduction",
+    "checked_on": "2026-12-04",
+    "product": "Chube Conduction",
+    "listing_price_usd": 320,
+    "complete": false,
+    "notes": "Budget for the listed hotend. Check included heater, sensor and nozzle for the selected configuration."
+  },
+  "hotend/e3d_revo_voron": {
+    "vendor": "KB3D",
+    "url": "https://kb-3d.com/store/voron/454-e3d-rapid-change-revo-hotend-voron-24v-1640229946834.html",
+    "checked_on": "2026-12-04",
+    "product": "E3D Revo Voron 24 V 40 W with 0.4 mm nozzle",
+    "listing_price_usd": 79.99
+  },
+  "hotend/e3d_v6_groove": {
+    "vendor": "Printed Solid",
+    "url": "https://www.printedsolid.com/products/e3d-hot-end-kit-v6?variant=22124184600661",
+    "checked_on": "2026-12-04",
+    "product": "E3D V6 1.75 mm Direct Drive 24 V hotend kit",
+    "listing_price_usd": 54.8
+  },
+  "hotend/phaetus_dragon_hf": {
+    "vendor": "Phaetus",
+    "url": "https://www.phaetus.com/en-us/products/dragon-hotend-hf",
+    "checked_on": "2026-12-04",
+    "product": "Phaetus Dragon HF 1.75 mm hotend kit",
+    "listing_price_usd": 59.5,
+    "complete": false,
+    "notes": "Listed hardware kit. Heater, thermistor and nozzle costs depend on the build. Listing showed out of stock."
+  },
+  "hotend/phaetus_dragon_uhf": {
+    "vendor": "West3D",
+    "url": "https://west3d.com/products/phaetus-dragon-uhf-hot-end?variant=44335789572308",
+    "checked_on": "2026-12-04",
+    "product": "Phaetus Dragon UHF",
+    "listing_price_usd": 94.99,
+    "complete": false,
+    "notes": "Regular listed price. Heater, thermistor and nozzle costs depend on the build."
+  },
+  "hotend/phaetus_rapido_2_hf": {
+    "vendor": "West3D",
+    "url": "https://west3d.com/products/rapido-hot-end-high-flow-tl-phaetus?variant=42862057717972",
+    "checked_on": "2026-12-04",
+    "product": "Phaetus Rapido 2 HF Standard 104NT, blue",
+    "listing_price_usd": 99.99,
+    "notes": "Regular listed price."
+  },
+  "hotend/phaetus_rapido_2_uhf": {
+    "vendor": "West3D",
+    "url": "https://west3d.com/products/rapido-hot-end-high-flow-tl-phaetus?variant=43817479143636",
+    "checked_on": "2026-12-04",
+    "product": "Phaetus Rapido 2 UHF Standard 104NT",
+    "listing_price_usd": 109.99,
+    "notes": "Regular listed price."
+  },
+  "motor/isik_ouroboros": {
+    "vendor": "Isik’s Tech",
+    "url": "https://store.isiks.tech/products/ouroboros-stepper",
+    "checked_on": "2026-12-04",
+    "product": "Ouroboros NEMA 17 encoder stepper, 45 mm shaft",
+    "listing_price_usd": 49.99,
+    "notes": "Motor with encoder. Controller sold separately."
+  },
+  "motor/ldo_2504ac": {
+    "vendor": "KB3D",
+    "url": "https://kb-3d.com/store/stepper-motors-servos/371-ldo-stepper-motor-nema-17-42sth48-2504ac-speedy-power-1651971790651.html",
+    "checked_on": "2026-12-04",
+    "product": "LDO 42STH48-2504AC",
+    "listing_price_usd": 24.95
+  },
+  "motor/ldo_2504ah": {
+    "vendor": "West3D",
+    "url": "https://west3d.com/products/ldo-motors-42sth48-2504ah-nema-17-stepper-motor",
+    "checked_on": "2026-12-04",
+    "product": "LDO 42STH48-2504AH",
+    "listing_price_usd": 27.99
+  },
+  "motor/ldo_2504ah_s45r": {
+    "vendor": "DKSupply",
+    "url": "https://diodekingsupply.com/products/ldo-42sth48-2504ah-s45r-monolith-version",
+    "checked_on": "2026-12-04",
+    "product": "LDO 42STH48-2504AH S45R",
+    "listing_price_usd": 28.99,
+    "notes": "Regular listed price."
+  },
+  "motor/ldo_2504ah_s80": {
+    "vendor": "KB3D",
+    "url": "https://kb-3d.com/store/stepper-motors-servos/2605-ldo-stepper-motor-high-temp-nema-17-42sth48-2504ah-s80-speedy-power-1651971790610.html",
+    "checked_on": "2026-12-04",
+    "product": "LDO 42STH48-2504AH S80",
+    "listing_price_usd": 29.99
+  },
+  "motor/ldo_2804ac": {
+    "vendor": "LDO Motion",
+    "url": "https://store.ldomotion.com/products/ldo-42sth48-2804ac-r-nema-17-round-shaft-motor",
+    "checked_on": "2026-12-04",
+    "product": "LDO 42STH48-2804AC-R",
+    "listing_price_usd": 34.99,
+    "notes": "Regular listed price."
+  },
+  "motor/ldo_2804ah": {
+    "vendor": "KB3D",
+    "url": "https://kb-3d.com/store/stepper-motors-servos/1017-ldo-stepper-motor-high-temp-nema-17-42sth48-2804ah-super-power-1651971780559.html",
+    "checked_on": "2026-12-04",
+    "product": "LDO 42STH48-2804AH",
+    "listing_price_usd": 26.99
+  },
+  "motor/ldo_40_1684ac": {
+    "vendor": "KB3D",
+    "url": "https://kb-3d.com/store/stepper-motors-servos/1046-ldo-stepper-motor-nema-17-42sth40-1684ac-1639621659575.html",
+    "checked_on": "2026-12-04",
+    "product": "LDO 42STH40-1684AC",
+    "listing_price_usd": 16.99
+  },
+  "motor/leadshine_42cm06": {
+    "vendor": "Fabreeko",
+    "url": "https://www.fabreeko.com/products/leadshine-42cm06-nema-17-stepper-motor?variant=46086361809151",
+    "checked_on": "2026-12-04",
+    "product": "Leadshine 42CM06",
+    "listing_price_usd": 26.99
+  },
+  "motor/stepperonline_09deg_2004": {
+    "vendor": "StepperOnline",
+    "url": "https://www.omc-stepperonline.com/nema-17-bipolar-0-9deg-46ncm-65-1oz-in-2a-2-9v-42x42x48mm-4-wires-17hm19-2004s",
+    "checked_on": "2026-12-04",
+    "product": "17HM19-2004S",
+    "listing_price_usd": 11.41,
+    "notes": "Single-motor USD listing. Warehouse surcharge may apply."
+  },
+  "motor/stepperonline_17hs08_1004s": {
+    "vendor": "StepperOnline",
+    "url": "https://www.omc-stepperonline.com/nema-17-bipolar-1-8deg-16ncm-22-6oz-in-1a-3-7v-42x42x20mm-4-wires-17hs08-1004s",
+    "checked_on": "2026-12-04",
+    "product": "17HS08-1004S",
+    "listing_price_usd": 7.99,
+    "notes": "Single-motor USD listing. Warehouse surcharge may apply."
+  },
+  "motor/stepperonline_2004": {
+    "vendor": "StepperOnline",
+    "url": "https://www.omc-stepperonline.com/nema-17-bipolar-59ncm-84oz-in-2a-42x48mm-4-wires-w-1m-cable-connector-17hs19-2004s1",
+    "checked_on": "2026-12-04",
+    "product": "17HS19-2004S1",
+    "listing_price_usd": 9.62,
+    "notes": "Single-motor USD listing. Warehouse surcharge may apply."
+  },
+  "motor/stepperonline_23hs22_2804": {
+    "vendor": "StepperOnline",
+    "url": "https://www.omc-stepperonline.com/nema-23-bipolar-1-8deg-1-26nm-178-4oz-in-2-8a-2-5v-57x57x56mm-4-wires-23hs22-2804s",
+    "checked_on": "2026-12-04",
+    "product": "23HS22-2804S",
+    "listing_price_usd": 13.37,
+    "notes": "Single-motor USD listing. Warehouse surcharge may apply."
+  },
+  "motor/stepperonline_23hs30_2804s": {
+    "vendor": "StepperOnline",
+    "url": "https://www.omc-stepperonline.com/nema-23-bipolar-3nm-425oz-in-4-2a-57x57x114mm-4-wires-stepper-motor-cnc-23hs45-4204s",
+    "checked_on": "2026-12-04",
+    "product": "23HS30-2804S",
+    "listing_price_usd": 18.26,
+    "notes": "Single-motor USD price in the vendor’s Same series table. Warehouse surcharge may apply."
+  },
+  "motor/stepperonline_23hs45_4204s": {
+    "vendor": "StepperOnline",
+    "url": "https://www.omc-stepperonline.com/nema-23-bipolar-3nm-425oz-in-4-2a-57x57x114mm-4-wires-stepper-motor-cnc-23hs45-4204s",
+    "checked_on": "2026-12-04",
+    "product": "23HS45-4204S",
+    "listing_price_usd": 28.7,
+    "notes": "Single-motor USD listing. Warehouse surcharge may apply."
+  },
+  "motor/stepperonline_2504s": {
+    "vendor": "StepperOnline",
+    "url": "https://www.omc-stepperonline.com/nema-17-bipolar-1-8deg-60ncm-84-97oz-in-2-5a-42x42x48mm-4-wires-17hs19-2504s",
+    "checked_on": "2026-12-04",
+    "product": "17HS19-2504S",
+    "listing_price_usd": 9.95,
+    "notes": "Single-motor USD listing. Warehouse surcharge may apply."
+  }
+}

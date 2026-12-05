@@ -202,3 +202,36 @@ def test_baked_3d_intra_part_field_recovery_and_rigid_invariance() -> None:
     assert "toolhead_mount" in m0.toolhead_mode_fields
     assert "nozzle_stem" in m0.toolhead_mode_fields
     assert len(m0.toolhead_mode_fields["toolhead_mount"]["strain_norm"]) >= 32
+
+
+def test_toolhead_parts_material_override_and_no_braced_cad_duplicates() -> None:
+    """Single-material CAD chassis shows overridden body_material & braced CAD hotend avoids duplicate rows."""
+    from printsim.schema import HOTEND_CATALOG, TOOLHEAD_PRESETS
+
+    spec = _load_voron_spec()
+    th_p = TOOLHEAD_PRESETS["microwaved_bowden"]
+    he_p = HOTEND_CATALOG["tricorn_long"]
+    spec.use_cad_superelements = True
+    spec.toolhead.preset_id = "microwaved_bowden"
+    spec.toolhead.total_mass_g = float(th_p["total_mass_g"])
+    spec.toolhead.cog_offset_mm = tuple(float(v) for v in th_p["cog_offset_mm"])
+    spec.toolhead.nozzle_offset_mm = tuple(float(v) for v in th_p["nozzle_offset_mm"])
+    spec.toolhead.mount_material = "aluminum_6061_t6"
+    spec.toolhead.body_material = "aluminum_6061_t6"
+    spec.toolhead.use_hotend_bottom_brace = True
+    spec.toolhead.hotend.preset_id = "tricorn_long"
+    spec.toolhead.hotend.mass_g = float(he_p["mass_g"])
+    spec.toolhead.hotend.structural_stiffness_n_per_mm = float(he_p["structural_stiffness_n_per_mm"])
+
+    report = evaluate_printer(spec)
+    parts = {p["id"]: p for p in report.static_fea.toolhead_parts}
+    assert "cad_th_chassis" in parts
+    assert "Aluminum 6061-T6" in parts["cad_th_chassis"]["material"]
+    assert parts["cad_th_chassis"]["yield_mpa"] < 350.0  # Al 6061-T6 (~276 MPa), not baked Ti (880 MPa)
+    # Braced CAD hotend subparts already include brace, hotblock, and nozzle; explicit-joint chassis models screws
+    assert "hotend_clamp" not in parts
+    assert "hotend_brace" not in parts
+    assert "heater_nozzle" not in parts
+    assert "heater_nozzle" in {p["stage"] for p in report.static_fea.toolhead_parts}
+    th_share_sum = sum(p["toolhead_share_pct"] for p in report.static_fea.toolhead_parts if p["is_structural"])
+    assert 98.0 <= th_share_sum <= 102.0

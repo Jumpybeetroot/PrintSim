@@ -90,6 +90,7 @@ def _apply_dot_overrides(base_data: dict[str, Any], overrides: dict[str, Any]) -
             if value not in STEPPER_CATALOG:
                 raise ValueError(f"Unknown stepper preset '{value}'.")
             cur_st = dict(out.get("kinematics", {}).get("xy_stepper", {}))
+            cur_st.pop("torque_saturation_current_a", None)
             cur_st.update(STEPPER_CATALOG[value])
             out.setdefault("kinematics", {})["xy_stepper"] = cur_st
             continue

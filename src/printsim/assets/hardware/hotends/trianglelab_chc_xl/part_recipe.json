@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "category": "hotends",
+  "asset_id": "trianglelab_chc_xl",
+  "source_cad": "uap_chc_xl_assembly.step",
+  "source_url": "https://www.printables.com/model/1545102-uap-v6-chc-xl-goliath-ecas",
+  "regions": [
+    {
+      "label": "chc_xl_heatsink",
+      "material_id": "aluminum_6061_t6",
+      "fdm_anisotropic": null
+    },
+    {
+      "label": "chc_xl_ti_heatbreak",
+      "material_id": "titanium_grade5",
+      "fdm_anisotropic": null
+    },
+    {
+      "label": "chc_xl_copper_core_nozzle",
+      "material_id": "copper_c110",
+      "fdm_anisotropic": null
+    }
+  ],
+  "origin": "Top Goliath 4-bolt mounting flange centre (0,0,0)",
+  "nozzle_tip_mm": [
+    0.0,
+    0.0,
+    -68.8
+  ],
+  "overall_length_mm": 68.8,
+  "melt_zone_length_mm": 46.0,
+  "mount_style": "dragon_4bolt_m25"
+}

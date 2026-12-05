@@ -131,7 +131,49 @@ def _shape_to_trimesh(shape: Any, deflection: float = 0.25) -> trimesh.Trimesh:
                 return trimesh.Trimesh(vertices=v, faces=f, process=True)
         except Exception:
             continue
-    return trimesh.Trimesh()
+    # Per-face OCCT BRepMesh fallback for solids with a single degenerate STEP face (e.g. Chube ducts)
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh
+    from OCP.TopAbs import TopAbs_FACE, TopAbs_REVERSED
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopLoc import TopLoc_Location
+    from OCP.TopoDS import TopoDS
+
+    wrapped = shape.wrapped if hasattr(shape, "wrapped") else shape
+    BRepMesh_IncrementalMesh(wrapped, float(deflection), False, 0.5, True)
+    all_verts: list[np.ndarray] = []
+    all_faces: list[np.ndarray] = []
+    v_offset = 0
+    exp = TopExp_Explorer(wrapped, TopAbs_FACE)
+    while exp.More():
+        face = TopoDS.Face(exp.Current())
+        loc = TopLoc_Location()
+        poly = BRep_Tool.Triangulation_s(face, loc)
+        if poly is not None and poly.NbNodes() >= 3 and poly.NbTriangles() >= 1:
+            trsf = loc.Transformation()
+            nb_n = poly.NbNodes()
+            fv = np.empty((nb_n, 3), dtype=np.float64)
+            for i in range(1, nb_n + 1):
+                pt = poly.Node(i).Transformed(trsf)
+                fv[i - 1, 0] = pt.X()
+                fv[i - 1, 1] = pt.Y()
+                fv[i - 1, 2] = pt.Z()
+            nb_t = poly.NbTriangles()
+            ff = np.empty((nb_t, 3), dtype=np.int64)
+            is_rev = face.Orientation() == TopAbs_REVERSED
+            for j in range(1, nb_t + 1):
+                n1, n2, n3 = poly.Triangle(j).Get()
+                if is_rev:
+                    ff[j - 1] = (v_offset + n1 - 1, v_offset + n3 - 1, v_offset + n2 - 1)
+                else:
+                    ff[j - 1] = (v_offset + n1 - 1, v_offset + n2 - 1, v_offset + n3 - 1)
+            all_verts.append(fv)
+            all_faces.append(ff)
+            v_offset += nb_n
+        exp.Next()
+    if not all_verts:
+        return trimesh.Trimesh()
+    return trimesh.Trimesh(vertices=np.vstack(all_verts), faces=np.vstack(all_faces), process=True)
 
 
 def _extract_dav_parts(dav_step_path: Path) -> tuple[list[MaterialRegion], list[VisualPart]]:
@@ -597,8 +639,10 @@ def _bake_trinity_toolhead_variant(
             continue
 
         s = _step_to_printsim_shape(ws, origin_mgn)
-        tm = _shape_to_trimesh(s, deflection=0.35)
+        tm = _shape_to_trimesh(s, deflection=0.25)
         if len(tm.faces) == 0:
+            if "trinity_body" in leaf or "ducts" in leaf:
+                raise RuntimeError(f"Tessellation produced 0 faces for critical solid '{path}' in {step_path.name}")
             continue
 
         if "trinity_body" in leaf:
@@ -642,6 +686,12 @@ def _bake_trinity_toolhead_variant(
     if visuals_only:
         glb_path = assets_root / "toolheads" / asset_id / "visual.glb"
         tris, nbytes = build_visual_glb(visual_parts, glb_path, max_total_triangles=32000)
+        man_path = assets_root / "toolheads" / asset_id / "manifest.json"
+        if man_path.is_file():
+            man = json.loads(man_path.read_text(encoding="utf-8"))
+            man["visual_triangles"] = int(tris)
+            man["visual_bytes"] = int(nbytes)
+            man_path.write_text(json.dumps(man, indent=2), encoding="utf-8")
         print(f"  Refreshed visual.glb: {tris} tris, {nbytes} bytes")
         return None  # type: ignore[return-value]
 

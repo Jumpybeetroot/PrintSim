@@ -30,7 +30,7 @@ STATIC_HARDWARE_DIR = WEB_PUBLIC / "api" / "assets" / "hardware"
 
 # Directories/files inside src/printsim excluded from the lean browser WASM zip
 _ZIP_EXCLUDED_PARTS = frozenset({"__pycache__", "api", "kb"})
-_ZIP_EXCLUDED_FILES = frozenset({"cli.py", "mcp_server.py", "visual.glb"})
+_ZIP_EXCLUDED_FILES = frozenset({"cli.py", "mcp_server.py", "visual.glb", "part_recipe.json"})
 _ZIP_EXCLUDED_SUFFIXES = frozenset(
     {".pyc", ".pyo", ".stl", ".step", ".stp", ".vtu", ".msh", ".png", ".npz"}
 )

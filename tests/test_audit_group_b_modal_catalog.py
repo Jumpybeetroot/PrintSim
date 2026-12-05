@@ -85,6 +85,8 @@ def test_d01_through_d05_datasheet_catalog_values() -> None:
 def test_b01_coupled_series_compliance_and_consistent_shares() -> None:
     """Verify f_eff and compliance_share_pct use c_struct + 1/k_drive on moving mass (not 1/f_s^2 + 1/f_d^2)."""
     spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "corexy_voron_style.yaml")
+    # Keep the shaker in its linear tension range for this small-signal identity.
+    spec.gantry.belt.pretension_n = 55.0
     asm = build_assembly(spec)
     mo = solve_modal_fea(asm)
     assert mo.shaper_x is not None and mo.shaper_y is not None

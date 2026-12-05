@@ -1,0 +1,757 @@
+{
+  "schema_version": 1,
+  "category": "toolheads",
+  "asset_id": "sheethead",
+  "name": "Sheethead Sheet-Metal CPAP Toolhead (Nicorn, MGN12H)",
+  "source_cad": "sheethead_vzduct-v1.step",
+  "source_url": "https://www.printables.com/model/1748827-sheethead-voron-sheet-metal-printhead-for-monolith",
+  "reference_material_id": "aluminum_5052_sheet",
+  "is_multi_material": true,
+  "is_fdm_anisotropic": false,
+  "visual_glb": "visual.glb",
+  "visual_triangles": 27965,
+  "visual_bytes": 1149196,
+  "cad_trust_pct": 88,
+  "port0_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "port1_mm": [
+    0.0,
+    -21.61,
+    13.5
+  ],
+  "source_hash": "68ff31144dc7b416e2a4de6988cb71dbb5435d0aff115331928a6256de7fb093",
+  "x_rail_mount": "front",
+  "datum": "Port 0 = MGN12H carriage bolt face (Shim_2mm rear); Port 1 = Top_plate_4mm underside hotend seat",
+  "construction_note": "6 laser-cut Al 5052 sheet-metal plates (4 mm Top/Bottom/Carrier/2x Clamp + 2 mm Shim) + 4x M3x5x27 standoffs, bolted with 14x M3 + 4x M2.5 screws (Tet10 explicit assembly)",
+  "reference_youngs_modulus_pa": 70300000000.0,
+  "reference_density_kg_m3": 2680.0,
+  "subparts": [
+    {
+      "id": "Sheethead_Frame",
+      "name": "Sheethead Frame",
+      "material_id": "aluminum_5052_sheet",
+      "mass_g": 53.62,
+      "com_mm": [
+        -0.13,
+        3.42,
+        3.88
+      ],
+      "num_elements": 267400
+    },
+    {
+      "id": "Standoff_1",
+      "name": "Standoff 1",
+      "material_id": "aluminum_6061_t6",
+      "mass_g": 0.89,
+      "com_mm": [
+        -17.2,
+        37.0,
+        0.0
+      ],
+      "num_elements": 10592
+    },
+    {
+      "id": "Standoff_2",
+      "name": "Standoff 2",
+      "material_id": "aluminum_6061_t6",
+      "mass_g": 0.89,
+      "com_mm": [
+        10.7,
+        -10.5,
+        0.0
+      ],
+      "num_elements": 10560
+    },
+    {
+      "id": "Standoff_3",
+      "name": "Standoff 3",
+      "material_id": "aluminum_6061_t6",
+      "mass_g": 0.89,
+      "com_mm": [
+        -10.7,
+        -10.5,
+        0.0
+      ],
+      "num_elements": 10560
+    },
+    {
+      "id": "Standoff_4",
+      "name": "Standoff 4",
+      "material_id": "aluminum_6061_t6",
+      "mass_g": 0.89,
+      "com_mm": [
+        17.2,
+        37.0,
+        0.0
+      ],
+      "num_elements": 10560
+    },
+    {
+      "id": "Shim_2mm",
+      "name": "Shim 2Mm",
+      "material_id": "aluminum_5052_sheet",
+      "mass_g": 2.26,
+      "com_mm": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "num_elements": 14872
+    },
+    {
+      "id": "Clamp_4mm",
+      "name": "Clamp 4Mm",
+      "material_id": "aluminum_5052_sheet",
+      "mass_g": 1.71,
+      "com_mm": [
+        18.15,
+        -8.0,
+        0.0
+      ],
+      "num_elements": 14680
+    },
+    {
+      "id": "Clamp_4mm_2",
+      "name": "Clamp 4Mm 2",
+      "material_id": "aluminum_5052_sheet",
+      "mass_g": 1.71,
+      "com_mm": [
+        -18.15,
+        -8.0,
+        -0.0
+      ],
+      "num_elements": 14688
+    },
+    {
+      "id": "bolted_joints",
+      "name": "Bolted Joints",
+      "material_id": "steel_4140",
+      "mass_g": 0.0,
+      "com_mm": [
+        0.0,
+        0.09,
+        3.35
+      ],
+      "num_elements": 0
+    }
+  ],
+  "baked_at": "2026-12-05T00:03:08Z",
+  "joint_model": "explicit",
+  "element_type": "Tet10",
+  "num_elements": 44239,
+  "num_vertices": 89796,
+  "num_dofs": 269388,
+  "n_boundary_dofs": 12,
+  "n_internal_modes": 6,
+  "rigid_body_max_freq_hz": 0.00454,
+  "mass_kg": 0.062874,
+  "com_mm": [
+    -0.1072,
+    3.1972,
+    3.3054
+  ],
+  "port_stiffness_n_per_mm": {
+    "kx": 74838.794,
+    "ky": 146722.924,
+    "kz": 8961.767
+  },
+  "port_rot_stiffness_nm_per_rad": {
+    "krx": 1326.029,
+    "kry": 5547.524,
+    "krz": 29259.528
+  },
+  "fixed_interface_freqs_hz": [
+    1851.52,
+    4392.03,
+    5628.04,
+    6923.01,
+    7746.52,
+    9273.7
+  ],
+  "explicit_joint_report": {
+    "bodies": {
+      "Sheethead_Frame": {
+        "nodes": 67276,
+        "elements": 33425,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 53.62,
+        "solid_mass_g": 53.41,
+        "surface_roughness_um": 1.6
+      },
+      "Standoff_1": {
+        "nodes": 2686,
+        "elements": 1324,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 0.89,
+        "solid_mass_g": 0.92,
+        "surface_roughness_um": 1.6
+      },
+      "Standoff_2": {
+        "nodes": 2676,
+        "elements": 1320,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 0.89,
+        "solid_mass_g": 0.92,
+        "surface_roughness_um": 1.6
+      },
+      "Standoff_3": {
+        "nodes": 2676,
+        "elements": 1320,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 0.89,
+        "solid_mass_g": 0.92,
+        "surface_roughness_um": 1.6
+      },
+      "Standoff_4": {
+        "nodes": 2679,
+        "elements": 1320,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 0.89,
+        "solid_mass_g": 0.92,
+        "surface_roughness_um": 1.6
+      },
+      "Shim_2mm": {
+        "nodes": 3956,
+        "elements": 1859,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 2.26,
+        "solid_mass_g": 2.25,
+        "surface_roughness_um": 1.6
+      },
+      "Clamp_4mm": {
+        "nodes": 3923,
+        "elements": 1835,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 1.71,
+        "solid_mass_g": 1.71,
+        "surface_roughness_um": 1.6
+      },
+      "Clamp_4mm_2": {
+        "nodes": 3924,
+        "elements": 1836,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 1.71,
+        "solid_mass_g": 1.71,
+        "surface_roughness_um": 1.6
+      }
+    },
+    "floating_bodies_excluded_from_stiffness": [],
+    "joints": [
+      {
+        "bolt": "M3x10_BHCS@[17, 37, -17]",
+        "d_mm": 3.0,
+        "preload_n": 1500.0,
+        "stack": [
+          "Sheethead_Frame",
+          "Standoff_4"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Sheethead_Frame",
+              "Standoff_4"
+            ],
+            "s_mm": 4.0,
+            "cone_radius_mm": 5.16,
+            "k_normal_n_per_mm": 1657282.0
+          }
+        ],
+        "shank": {
+          "from": "Sheethead_Frame",
+          "to": "Standoff_4",
+          "length_mm": 9.5
+        }
+      },
+      {
+        "bolt": "M3x8_BHCS_@[10, -6, 10]",
+        "d_mm": 3.0,
+        "preload_n": 1500.0,
+        "stack": [
+          "Sheethead_Frame",
+          "Shim_2mm"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Sheethead_Frame",
+              "Shim_2mm"
+            ],
+            "s_mm": 4.0,
+            "cone_radius_mm": 5.16,
+            "k_normal_n_per_mm": 1657282.0
+          },
+          {
+            "between": [
+              "Shim_2mm",
+              "port0"
+            ],
+            "s_mm": 6.5,
+            "cone_radius_mm": 6.6,
+            "k_normal_n_per_mm": 1657282.0
+          }
+        ],
+        "shank": {
+          "from": "Sheethead_Frame",
+          "to": "port0",
+          "length_mm": 7.7
+        }
+      },
+      {
+        "bolt": "M3x12_FHCS@[11, -10, 15]",
+        "d_mm": 3.0,
+        "preload_n": 1500.0,
+        "stack": [
+          "Sheethead_Frame",
+          "Standoff_2"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Sheethead_Frame",
+              "Standoff_2"
+            ],
+            "s_mm": 3.0,
+            "cone_radius_mm": 4.74,
+            "k_normal_n_per_mm": 1657282.0
+          }
+        ],
+        "shank": {
+          "from": "Sheethead_Frame",
+          "to": "Standoff_2",
+          "length_mm": 10.5
+        }
+      },
+      {
+        "bolt": "M3x16_BHCS@[17, 37, 22]",
+        "d_mm": 3.0,
+        "preload_n": 1500.0,
+        "stack": [
+          "Sheethead_Frame",
+          "Standoff_4"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Sheethead_Frame",
+              "Standoff_4"
+            ],
+            "s_mm": 9.0,
+            "cone_radius_mm": 8.05,
+            "k_normal_n_per_mm": 1657282.0
+          }
+        ],
+        "shank": {
+          "from": "Sheethead_Frame",
+          "to": "Standoff_4",
+          "length_mm": 11.0
+        }
+      },
+      {
+        "bolt": "M3x8_BHCS_@[-10, -6, 10]",
+        "d_mm": 3.0,
+        "preload_n": 1500.0,
+        "stack": [
+          "Sheethead_Frame",
+          "Shim_2mm"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Sheethead_Frame",
+              "Shim_2mm"
+            ],
+            "s_mm": 4.0,
+            "cone_radius_mm": 5.16,
+            "k_normal_n_per_mm": 1657282.0
+          },
+          {
+            "between": [
+              "Shim_2mm",
+              "port0"
+            ],
+            "s_mm": 6.5,
+            "cone_radius_mm": 6.6,
+            "k_normal_n_per_mm": 1657282.0
+          }
+        ],
+        "shank": {
+          "from": "Sheethead_Frame",
+          "to": "port0",
+          "length_mm": 7.7
+        }
+      },
+      {
+        "bolt": "M3x8_BHCS_@[-10, -6, -10]",
+        "d_mm": 3.0,
+        "preload_n": 1500.0,
+        "stack": [
+          "Sheethead_Frame",
+          "Shim_2mm"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Sheethead_Frame",
+              "Shim_2mm"
+            ],
+            "s_mm": 4.0,
+            "cone_radius_mm": 5.16,
+            "k_normal_n_per_mm": 1657282.0
+          },
+          {
+            "between": [
+              "Shim_2mm",
+              "port0"
+            ],
+            "s_mm": 6.5,
+            "cone_radius_mm": 6.6,
+            "k_normal_n_per_mm": 1657282.0
+          }
+        ],
+        "shank": {
+          "from": "Sheethead_Frame",
+          "to": "port0",
+          "length_mm": 7.7
+        }
+      },
+      {
+        "bolt": "M3x8_BHCS_@[10, -6, -10]",
+        "d_mm": 3.0,
+        "preload_n": 1500.0,
+        "stack": [
+          "Sheethead_Frame",
+          "Shim_2mm"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Sheethead_Frame",
+              "Shim_2mm"
+            ],
+            "s_mm": 4.0,
+            "cone_radius_mm": 5.16,
+            "k_normal_n_per_mm": 1657282.0
+          },
+          {
+            "between": [
+              "Shim_2mm",
+              "port0"
+            ],
+            "s_mm": 6.5,
+            "cone_radius_mm": 6.6,
+            "k_normal_n_per_mm": 1657282.0
+          }
+        ],
+        "shank": {
+          "from": "Sheethead_Frame",
+          "to": "port0",
+          "length_mm": 7.7
+        }
+      },
+      {
+        "bolt": "M3x12_FHCS@[-11, -10, 15]",
+        "d_mm": 3.0,
+        "preload_n": 1500.0,
+        "stack": [
+          "Sheethead_Frame",
+          "Standoff_3"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Sheethead_Frame",
+              "Standoff_3"
+            ],
+            "s_mm": 3.0,
+            "cone_radius_mm": 4.74,
+            "k_normal_n_per_mm": 1657282.0
+          }
+        ],
+        "shank": {
+          "from": "Sheethead_Frame",
+          "to": "Standoff_3",
+          "length_mm": 10.5
+        }
+      },
+      {
+        "bolt": "M3x10_BHCS@[-17, 37, -17]",
+        "d_mm": 3.0,
+        "preload_n": 1500.0,
+        "stack": [
+          "Sheethead_Frame",
+          "Standoff_1"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Sheethead_Frame",
+              "Standoff_1"
+            ],
+            "s_mm": 4.0,
+            "cone_radius_mm": 5.16,
+            "k_normal_n_per_mm": 1657282.0
+          }
+        ],
+        "shank": {
+          "from": "Sheethead_Frame",
+          "to": "Standoff_1",
+          "length_mm": 9.5
+        }
+      },
+      {
+        "bolt": "M3x16_BHCS@[-17, 37, 22]",
+        "d_mm": 3.0,
+        "preload_n": 1500.0,
+        "stack": [
+          "Sheethead_Frame",
+          "Standoff_1"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Sheethead_Frame",
+              "Standoff_1"
+            ],
+            "s_mm": 9.0,
+            "cone_radius_mm": 8.05,
+            "k_normal_n_per_mm": 1657282.0
+          }
+        ],
+        "shank": {
+          "from": "Sheethead_Frame",
+          "to": "Standoff_1",
+          "length_mm": 11.0
+        }
+      },
+      {
+        "bolt": "M3x10_BHCS@[-11, -10, -17]",
+        "d_mm": 3.0,
+        "preload_n": 1500.0,
+        "stack": [
+          "Sheethead_Frame",
+          "Standoff_3"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Sheethead_Frame",
+              "Standoff_3"
+            ],
+            "s_mm": 4.0,
+            "cone_radius_mm": 5.16,
+            "k_normal_n_per_mm": 1657282.0
+          }
+        ],
+        "shank": {
+          "from": "Sheethead_Frame",
+          "to": "Standoff_3",
+          "length_mm": 9.5
+        }
+      },
+      {
+        "bolt": "M3x10_BHCS@[11, -10, -17]",
+        "d_mm": 3.0,
+        "preload_n": 1500.0,
+        "stack": [
+          "Sheethead_Frame",
+          "Standoff_2"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Sheethead_Frame",
+              "Standoff_2"
+            ],
+            "s_mm": 4.0,
+            "cone_radius_mm": 5.16,
+            "k_normal_n_per_mm": 1657282.0
+          }
+        ],
+        "shank": {
+          "from": "Sheethead_Frame",
+          "to": "Standoff_2",
+          "length_mm": 9.5
+        }
+      },
+      {
+        "bolt": "M3x10_BHCS@[19, -10, 0]",
+        "d_mm": 3.0,
+        "preload_n": 1500.0,
+        "stack": [
+          "Clamp_4mm",
+          "Sheethead_Frame"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Clamp_4mm",
+              "Sheethead_Frame"
+            ],
+            "s_mm": 4.0,
+            "cone_radius_mm": 5.16,
+            "k_normal_n_per_mm": 1657282.0
+          },
+          {
+            "between": [
+              "Sheethead_Frame",
+              "port0"
+            ],
+            "s_mm": 8.5,
+            "cone_radius_mm": 7.76,
+            "k_normal_n_per_mm": 1657282.0
+          }
+        ],
+        "shank": {
+          "from": "Clamp_4mm",
+          "to": "port0",
+          "length_mm": 9.7
+        }
+      },
+      {
+        "bolt": "M3x10_BHCS@[-19, -10, 0]",
+        "d_mm": 3.0,
+        "preload_n": 1500.0,
+        "stack": [
+          "Clamp_4mm_2",
+          "Sheethead_Frame"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Clamp_4mm_2",
+              "Sheethead_Frame"
+            ],
+            "s_mm": 4.0,
+            "cone_radius_mm": 5.16,
+            "k_normal_n_per_mm": 1657282.0
+          },
+          {
+            "between": [
+              "Sheethead_Frame",
+              "port0"
+            ],
+            "s_mm": 8.5,
+            "cone_radius_mm": 7.76,
+            "k_normal_n_per_mm": 1657282.0
+          }
+        ],
+        "shank": {
+          "from": "Clamp_4mm_2",
+          "to": "port0",
+          "length_mm": 9.7
+        }
+      },
+      {
+        "bolt": "hotend_Flat_Head_Screw_@[-6, -16, 16]",
+        "d_mm": 2.5,
+        "preload_n": 1042.0,
+        "stack": [
+          "Sheethead_Frame"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Sheethead_Frame",
+              "port1"
+            ],
+            "s_mm": 4.5,
+            "cone_radius_mm": 4.95,
+            "k_normal_n_per_mm": 1150890.0
+          }
+        ],
+        "shank": {
+          "from": "Sheethead_Frame",
+          "to": "port1",
+          "length_mm": 4.6
+        }
+      },
+      {
+        "bolt": "hotend_Flat_Head_Screw_@[-6, -27, 16]",
+        "d_mm": 2.5,
+        "preload_n": 1042.0,
+        "stack": [
+          "Sheethead_Frame"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Sheethead_Frame",
+              "port1"
+            ],
+            "s_mm": 4.0,
+            "cone_radius_mm": 4.66,
+            "k_normal_n_per_mm": 1150890.0
+          }
+        ],
+        "shank": {
+          "from": "Sheethead_Frame",
+          "to": "port1",
+          "length_mm": 4.1
+        }
+      },
+      {
+        "bolt": "hotend_Flat_Head_Screw_@[6, -27, 16]",
+        "d_mm": 2.5,
+        "preload_n": 1042.0,
+        "stack": [
+          "Sheethead_Frame"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Sheethead_Frame",
+              "port1"
+            ],
+            "s_mm": 4.5,
+            "cone_radius_mm": 4.95,
+            "k_normal_n_per_mm": 1150890.0
+          }
+        ],
+        "shank": {
+          "from": "Sheethead_Frame",
+          "to": "port1",
+          "length_mm": 4.6
+        }
+      },
+      {
+        "bolt": "hotend_Flat_Head_Screw_@[6, -16, 16]",
+        "d_mm": 2.5,
+        "preload_n": 1042.0,
+        "stack": [
+          "Sheethead_Frame"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "Sheethead_Frame",
+              "port1"
+            ],
+            "s_mm": 4.0,
+            "cone_radius_mm": 4.66,
+            "k_normal_n_per_mm": 1150890.0
+          }
+        ],
+        "shank": {
+          "from": "Sheethead_Frame",
+          "to": "port1",
+          "length_mm": 4.1
+        }
+      }
+    ],
+    "inputs": {
+      "mesh_size_mm": 3.0,
+      "element": "Tet10",
+      "mesher": "gmsh_conformal",
+      "anchor_nodes": "mid",
+      "m3_torque_nm": 0.9,
+      "m3_preload_n": 1500.0,
+      "printed_roughness_um": 15.0,
+      "metal_roughness_um": 1.6,
+      "rough_contact_gamma": 0.4
+    }
+  },
+  "fans": []
+}

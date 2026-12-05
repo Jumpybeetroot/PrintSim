@@ -6,11 +6,13 @@ import csv
 import io
 import math
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from typing import Literal
 
 import numpy as np
 
 from printsim.fea.components import _RAIL_BLOCK_MASS_G
+from printsim.geometry._builder_toolhead import effective_extruder_id, x_carriage_bom_part
 from printsim.geometry.builder import (
     AssemblyModel,
     build_assembly,
@@ -23,6 +25,7 @@ from printsim.schema import (
     CHAMBER_HEATER_CATALOG,
     CPAP_BLOWER_CATALOG,
     EXTRUSION_FILLINGS,
+    EXTRUDER_CATALOG,
     FRAME_BRACING_CATALOG,
     FRONT_BRACE_CATALOG,
     GANTRY_BRACKET_CATALOG,
@@ -35,6 +38,9 @@ from printsim.schema import (
     get_material,
     get_profile,
 )
+from printsim.schema.retail_pricing import RetailPrice, retail_price_catalog
+
+PriceBasis = Literal["estimate", "retail", "included", "specified", "unpriced"]
 
 
 @dataclass
@@ -70,6 +76,8 @@ class BOMLineItem:
     unit_cost_usd: float | None
     total_cost_usd: float | None
     total_mass_g: float
+    price_basis: PriceBasis = "estimate"
+    retail_price: RetailPrice | None = None
 
 
 @dataclass
@@ -190,6 +198,8 @@ class PrinterBOM:
                     "unit_cost_usd": item.unit_cost_usd,
                     "total_cost_usd": item.total_cost_usd,
                     "total_mass_g": round(float(item.total_mass_g), 1),
+                    "price_basis": item.price_basis,
+                    "retail_price": asdict(item.retail_price) if item.retail_price else None,
                 }
                 for item in self.items
             ],
@@ -212,6 +222,13 @@ class PrinterBOM:
                 "unit_cost_usd",
                 "total_cost_usd",
                 "total_mass_g",
+                "price_basis",
+                "price_vendor",
+                "price_url",
+                "price_checked_on",
+                "listing_price_usd",
+                "listing_quantity",
+                "price_notes",
             ]
         )
         for c in self.cut_list:
@@ -228,9 +245,12 @@ class PrinterBOM:
                     f"{c.unit_cost_usd:.2f}",
                     f"{c.total_cost_usd:.2f}",
                     f"{c.total_mass_g:.1f}",
+                    "estimate",
+                    "", "", "", "", "", "",
                 ]
             )
         for item in self.items:
+            retail = item.retail_price
             qty_str = (
                 str(item.quantity)
                 if isinstance(item.quantity, int)
@@ -249,6 +269,13 @@ class PrinterBOM:
                     "" if item.unit_cost_usd is None else f"{item.unit_cost_usd:.2f}",
                     "" if item.total_cost_usd is None else f"{item.total_cost_usd:.2f}",
                     f"{item.total_mass_g:.1f}",
+                    item.price_basis,
+                    retail.vendor if retail else "",
+                    retail.url if retail else "",
+                    retail.checked_on if retail else "",
+                    f"{retail.listing_price_usd:.2f}" if retail else "",
+                    retail.listing_quantity if retail else "",
+                    retail.notes if retail else "",
                 ]
             )
         if self.unpriced_items:
@@ -256,6 +283,7 @@ class PrinterBOM:
                 "SUMMARY", "KNOWN-SUBTOTAL", "", "Subtotal of priced items",
                 "Missing prices for " + ", ".join(self.unpriced_items),
                 "", "", "", "", f"{self.known_subtotal_usd:.2f}", "",
+                "", "", "", "", "", "", "",
             ])
         return buf.getvalue()
 
@@ -331,8 +359,8 @@ class PrinterBOM:
                 "",
                 "## Complete Hardware BOM",
                 "",
-                "| SKU | Category | Item | Specification | Qty | Unit | Unit ($) | Total ($) | Mass (g) |",
-                "| :--- | :--- | :--- | :--- | ---: | :--- | ---: | ---: | ---: |",
+                "| SKU | Category | Item | Specification | Qty | Unit | Unit ($) | Total ($) | Mass (g) | Price basis |",
+                "| :--- | :--- | :--- | :--- | ---: | :--- | ---: | ---: | ---: | :--- |",
             ]
         )
         for item in self.items:
@@ -341,10 +369,18 @@ class PrinterBOM:
                 if isinstance(item.quantity, int)
                 else f"{item.quantity:.2f}"
             )
+            basis = item.price_basis.capitalize()
+            if retail := item.retail_price:
+                source = f"[{retail.vendor}]({retail.url}) ({retail.checked_on})"
+                basis = (
+                    source
+                    if retail.complete
+                    else f"{basis}, {source} listing at {money(retail.listing_price_usd)}"
+                )
             lines.append(
                 f"| `{item.sku}` | `{item.category}` | {item.name} | {item.specification} "
                 f"| {qty_str} | {item.unit} | {money(item.unit_cost_usd)} "
-                f"| {money(item.total_cost_usd)} | {item.total_mass_g:.1f} |"
+                f"| {money(item.total_cost_usd)} | {item.total_mass_g:.1f} | {basis} |"
             )
 
         lines.append("")
@@ -850,6 +886,21 @@ def _rail_hw_info(profile_id: str, block_type: str = "H") -> tuple[str, float, f
     return (f"{prof.name} Carriage", 35.0, 15.0, 60.0)
 
 
+def _motor_preset_for_pricing(stepper: StepperSpec) -> str:
+    preset_id = stepper.preset_id
+    default_id = StepperSpec.model_fields["preset_id"].default
+    if preset_id == default_id:
+        # Older specs for custom motors (including integrated-screw Z motors)
+        # can inherit the default preset ID even with a different motor rating.
+        nominal = STEPPER_CATALOG[preset_id]
+        if (
+            stepper.rated_current_a != nominal["rated_current_a"]
+            or stepper.nema_size != nominal["nema_size"]
+        ):
+            return ""
+    return preset_id
+
+
 def _add_bom_item(
     items: list[BOMLineItem],
     sku: str,
@@ -860,7 +911,18 @@ def _add_bom_item(
     unit: str,
     unit_cost_usd: float | None,
     unit_mass_g: float,
+    *,
+    price_key: str = "",
+    price_basis: PriceBasis = "estimate",
 ) -> None:
+    retail = retail_price_catalog().get(price_key) if price_key else None
+    if retail is not None:
+        if retail.complete:
+            unit_cost_usd = retail.unit_cost_usd
+            price_basis = "retail"
+        elif unit_cost_usd is not None:
+            # A kit listing that omits required parts sets a floor on the estimate.
+            unit_cost_usd = max(unit_cost_usd, retail.unit_cost_usd)
     total_cost = None if unit_cost_usd is None else round(quantity * unit_cost_usd, 2)
     total_mass = round(float(quantity) * float(unit_mass_g), 1)
     items.append(
@@ -874,6 +936,8 @@ def _add_bom_item(
             unit_cost_usd=None if unit_cost_usd is None else round(unit_cost_usd, 2),
             total_cost_usd=total_cost,
             total_mass_g=total_mass,
+            price_basis="unpriced" if unit_cost_usd is None else price_basis,
+            retail_price=retail,
         )
     )
 
@@ -1156,6 +1220,7 @@ def generate_bom(
 
     # Monolith hardware parity items (belt clamp, M5 Belleville disc springs, 2mm PTFE motor gaskets, sheet-metal DXF plates, V2 Z-joints)
     if arch == "corexy" and spec.gantry.belt_routing == "monolith_short":
+        gantry_kit = spec.gantry.effective_hardware_kit(arch)
         _add_bom_item(
             items,
             sku="GNT-MONOLITH-CLAMP",
@@ -1166,6 +1231,10 @@ def generate_bom(
             unit="pcs",
             unit_cost_usd=20.00,
             unit_mass_g=16.0,
+            price_key=(
+                "gantry/monolith_ldo_cnc_belt_clamp"
+                if gantry_kit in ("monolith_ldo_cnc_awd", "monolith_ldo_cnc_2wd") else ""
+            ),
         )
     disc_qty = sum(drive.idlers for drive in belt_drives if drive.belt.idler_shaft_diameter_mm == 5.0)
     if arch == "corexy" and disc_qty:
@@ -1529,6 +1598,10 @@ def generate_bom(
             unit="m",
             unit_cost_usd=belt_cost_m,
             unit_mass_g=belt_mass_g_m,
+            price_key=(
+                f"belt/{belt.type}/{belt.core}"
+                if belt.pitch_mm == belt.catalog_entry["pitch_mm"] else ""
+            ),
         )
         _add_bom_item(
             items,
@@ -1625,6 +1698,7 @@ def generate_bom(
                 unit="m",
                 unit_cost_usd=belt_cost_usd,
                 unit_mass_g=belt_mass_g,
+                price_key=f"belt/gt2_{belt_w_mm}mm/fiberglass",
             )
             if z_mech_id == "gt2_9mm_planetary_z":
                 gear_name = "5:1 Planetary Z-Drive Gearbox & 9mm Pulley Kit"
@@ -1830,7 +1904,8 @@ def generate_bom(
     # ------------------------------------------------------------------
     for drive in belt_drives:
         stepper = drive.stepper
-        catalog = STEPPER_CATALOG.get(stepper.preset_id or "", {})
+        preset_id = _motor_preset_for_pricing(stepper)
+        catalog = STEPPER_CATALOG.get(preset_id, {})
         unit_cost = float(catalog.get("unit_cost_usd", 12.0 + stepper.holding_torque_nm * 18.0))
         label = "Tower" if arch == "delta" else drive.axis
         encoder = ", closed-loop encoder" if stepper.has_encoder else ""
@@ -1849,6 +1924,7 @@ def generate_bom(
             unit="pcs",
             unit_cost_usd=unit_cost,
             unit_mass_g=stepper.motor_mass_g,
+            price_key=f"motor/{preset_id}",
         )
     for axis, pairs in linear_pairs.items():
         linear = spec.gantry.linear_motor
@@ -1865,6 +1941,7 @@ def generate_bom(
             unit="pairs",
             unit_cost_usd=linear.unit_cost_usd,
             unit_mass_g=linear.mover_mass_g + linear.stator_mass_g,
+            price_basis="specified",
         )
 
     z_stepper = spec.kinematics.z_stepper
@@ -1884,9 +1961,19 @@ def generate_bom(
             unit="pcs",
             unit_cost_usd=z_unit_cost,
             unit_mass_g=z_stepper.motor_mass_g,
+            price_key=f"motor/{_motor_preset_for_pricing(z_stepper)}",
         )
 
     is_direct = spec.toolhead.extruder.type == "direct_drive"
+    extruder_id = effective_extruder_id(spec.toolhead)
+    extruder_price_key = f"extruder/{extruder_id}" if is_direct else ""
+    extruder_price = retail_price_catalog().get(extruder_price_key)
+    motor_is_included = bool(extruder_price and extruder_price.complete and extruder_price.includes_motor)
+    motor_spec = "36mm round pancake, 1.0A, 10T gear" if is_direct else "42x40mm, 0.45 N·m, 1.5A"
+    extruder_name = "Bowden Dual-Gear Extruder & PTFE Tube Assembly"
+    if is_direct:
+        extruder_meta = EXTRUDER_CATALOG.get(extruder_id, {})
+        extruder_name = str(extruder_meta.get("name", "Direct-Drive Dual-Gear Extruder Assembly"))
     _add_bom_item(
         items,
         sku="MTR-EXT",
@@ -1896,15 +1983,12 @@ def generate_bom(
             if is_direct
             else "NEMA17 Extruder Stepper (40mm)"
         ),
-        specification=(
-            "36mm round pancake, 1.0A, 10T gear"
-            if is_direct
-            else "42x40mm, 0.45 N·m, 1.5A"
-        ),
+        specification="Included with the extruder on HOT-EXT" if motor_is_included else motor_spec,
         quantity=1,
         unit="pcs",
-        unit_cost_usd=16.50 if is_direct else 14.00,
+        unit_cost_usd=0 if motor_is_included else (16.50 if is_direct else 14.00),
         unit_mass_g=105.0 if is_direct else 280.0,
+        price_basis="included" if motor_is_included else "estimate",
     )
 
     total_rotary_motors = rotary_motor_qty + z_motor_qty + 1
@@ -1946,17 +2030,14 @@ def generate_bom(
         unit="pcs",
         unit_cost_usd=hotend_cost,
         unit_mass_g=float(hotend.mass_g),
+        price_key=f"hotend/{hotend.preset_id}",
     )
 
     _add_bom_item(
         items,
         sku="HOT-EXT",
         category="hotend",
-        name=(
-            "Direct-Drive Dual-Gear Extruder Assembly"
-            if is_direct
-            else "Bowden Dual-Gear Extruder & PTFE Tube Assembly"
-        ),
+        name=extruder_name,
         specification=(
             f"{extruder.type}, {extruder.gear_ratio:.1f}:1 ratio, "
             f"{extruder.filament_diameter_mm:.2f}mm filament, "
@@ -1966,11 +2047,10 @@ def generate_bom(
         unit="pcs",
         unit_cost_usd=44.00 if is_direct else 32.00,
         unit_mass_g=130.0 if is_direct else 110.0,
+        price_key=extruder_price_key,
     )
 
     # X-carriage: the toolhead's own printed one, or the CNC one a metal carriage mount swaps in
-    from printsim.geometry._builder_toolhead import x_carriage_bom_part
-
     x_carriage = x_carriage_bom_part(spec)
     if x_carriage is not None:
         _add_bom_item(
@@ -2015,6 +2095,7 @@ def generate_bom(
                 unit="pcs",
                 unit_cost_usd=8.50,
                 unit_mass_g=28.0,
+                price_key="fan/5015_24v_ball_bearing",
             )
     _add_bom_item(
         items,
@@ -2026,6 +2107,7 @@ def generate_bom(
         unit="pcs",
         unit_cost_usd=6.50,
         unit_mass_g=18.0,
+        price_key="fan/4010_24v_ball_bearing",
     )
 
     # ------------------------------------------------------------------

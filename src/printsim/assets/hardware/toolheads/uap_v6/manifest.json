@@ -1,0 +1,266 @@
+{
+  "schema_version": 1,
+  "category": "toolheads",
+  "asset_id": "uap_v6",
+  "name": "UAP V6 CPAP Toolhead (Smolboi, PET-CF + Monolith SLM Clamp)",
+  "source_cad": "uap-v6.step",
+  "source_url": "https://www.printables.com/model/1353685-uap-v6",
+  "baked_at": "2026-12-05T01:09:00Z",
+  "reference_material_id": "pet_cf_printed",
+  "reference_youngs_modulus_pa": 5200000000.0,
+  "reference_density_kg_m3": 1290.0,
+  "is_multi_material": false,
+  "is_fdm_anisotropic": true,
+  "element_type": "Tet4",
+  "num_vertices": 19859,
+  "num_elements": 56970,
+  "num_dofs": 59577,
+  "n_boundary_dofs": 12,
+  "n_internal_modes": 6,
+  "rigid_body_max_freq_hz": 0.001678,
+  "mass_kg": 0.095378,
+  "com_mm": [
+    0.1031,
+    -5.6923,
+    -8.4836
+  ],
+  "port0_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "port1_mm": [
+    0.0,
+    -18.34,
+    -0.81
+  ],
+  "port_stiffness_n_per_mm": {
+    "kx": 26939.428,
+    "ky": 82677.492,
+    "kz": 16363.684
+  },
+  "port_rot_stiffness_nm_per_rad": {
+    "krx": 2400.047,
+    "kry": 6700.99,
+    "krz": 8830.786
+  },
+  "fixed_interface_freqs_hz": [
+    717.27,
+    826.0,
+    1016.92,
+    1240.13,
+    1612.02,
+    1652.41
+  ],
+  "visual_glb": "visual.glb",
+  "visual_triangles": 29947,
+  "visual_bytes": 1395236,
+  "cad_trust_pct": 84,
+  "subparts": [
+    {
+      "id": "probe_brace_1",
+      "name": "Probe Brace 1",
+      "material_id": "pet_cf_printed",
+      "mass_g": 14.36,
+      "com_mm": [
+        -0.34,
+        7.17,
+        -43.47
+      ],
+      "num_elements": 9660
+    },
+    {
+      "id": "carriage_plate_1",
+      "name": "Carriage Plate 1",
+      "material_id": "pet_cf_printed",
+      "mass_g": 19.07,
+      "com_mm": [
+        0.13,
+        -5.63,
+        6.55
+      ],
+      "num_elements": 12712
+    },
+    {
+      "id": "wireguide_1",
+      "name": "Wireguide 1",
+      "material_id": "pet_cf_printed",
+      "mass_g": 11.53,
+      "com_mm": [
+        1.43,
+        29.25,
+        -17.6
+      ],
+      "num_elements": 6920
+    },
+    {
+      "id": "main_duct_body_1",
+      "name": "Main Duct Body 1",
+      "material_id": "pet_cf_printed",
+      "mass_g": 45.82,
+      "com_mm": [
+        -0.21,
+        -16.17,
+        -2.61
+      ],
+      "num_elements": 25187
+    },
+    {
+      "id": "extruder_front_1",
+      "name": "Extruder Front 1",
+      "material_id": "pet_cf_printed",
+      "mass_g": 1.96,
+      "com_mm": [
+        2.04,
+        -29.08,
+        17.37
+      ],
+      "num_elements": 1082
+    },
+    {
+      "id": "fan_mount_2510_1",
+      "name": "Fan Mount 2510 1",
+      "material_id": "pet_cf_printed",
+      "mass_g": 2.63,
+      "com_mm": [
+        0.45,
+        -29.54,
+        -8.28
+      ],
+      "num_elements": 1409
+    }
+  ],
+  "source_hash": "4669f97179013768f62ad216d47518cf6505542b5e85e374a08f3157a4912de7",
+  "interface_mode": "rbe2",
+  "print_structure": {
+    "model": "skin_infill",
+    "infill_law": {
+      "coefficient": 0.8,
+      "exponent": 1.7
+    },
+    "regions": [
+      {
+        "label": "uap_v6_body",
+        "material_id": "pet_cf_printed",
+        "walls": 4,
+        "top_bottom_layers": 5,
+        "infill_fraction": 0.4,
+        "line_width_mm": 0.4,
+        "layer_height_mm": 0.2,
+        "parts": [
+          {
+            "name": "probe_brace_1",
+            "build_dir": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "num_elements": 9660,
+            "skin_fraction": 0.5624,
+            "meshed_volume_cm3": 15.091,
+            "cad_volume_cm3": 16.498,
+            "printed_mass_g": 14.36,
+            "solid_mass_g": 19.47
+          },
+          {
+            "name": "carriage_plate_1",
+            "build_dir": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "num_elements": 12712,
+            "skin_fraction": 0.5742,
+            "meshed_volume_cm3": 19.86,
+            "cad_volume_cm3": 18.627,
+            "printed_mass_g": 19.07,
+            "solid_mass_g": 25.62
+          },
+          {
+            "name": "wireguide_1",
+            "build_dir": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "num_elements": 6920,
+            "skin_fraction": 0.7109,
+            "meshed_volume_cm3": 10.815,
+            "cad_volume_cm3": 10.602,
+            "printed_mass_g": 11.53,
+            "solid_mass_g": 13.95
+          },
+          {
+            "name": "main_duct_body_1",
+            "build_dir": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "num_elements": 25187,
+            "skin_fraction": 0.8386,
+            "meshed_volume_cm3": 39.33,
+            "cad_volume_cm3": 39.074,
+            "printed_mass_g": 45.82,
+            "solid_mass_g": 50.74
+          },
+          {
+            "name": "extruder_front_1",
+            "build_dir": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "num_elements": 1082,
+            "skin_fraction": 0.8366,
+            "meshed_volume_cm3": 1.687,
+            "cad_volume_cm3": 1.856,
+            "printed_mass_g": 1.96,
+            "solid_mass_g": 2.18
+          },
+          {
+            "name": "fan_mount_2510_1",
+            "build_dir": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "num_elements": 1409,
+            "skin_fraction": 0.8804,
+            "meshed_volume_cm3": 2.2,
+            "cad_volume_cm3": 2.605,
+            "printed_mass_g": 2.63,
+            "solid_mass_g": 2.84
+          }
+        ]
+      }
+    ]
+  },
+  "fans": [
+    {
+      "id": "heatsink_2510",
+      "name": "2510 Axial Hotend Heatsink Fan",
+      "role": "heatsink",
+      "form_factor": "2510_axial",
+      "printdb_id": "components/fans/delta-asb02505sha-ay6b",
+      "mass_g": 6.4,
+      "size_mm": 25.0,
+      "pos_mm": [
+        0.0,
+        -42.3,
+        -12.2
+      ],
+      "mount_base_mm": [
+        0.0,
+        -30.6,
+        -10.4
+      ],
+      "mount_stiffness_n_per_mm": 155.0,
+      "is_polymer_mount": true,
+      "mesh_names": [
+        "fan_2510_1",
+        "fan_2510_2"
+      ]
+    }
+  ]
+}

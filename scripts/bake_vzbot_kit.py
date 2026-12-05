@@ -729,9 +729,7 @@ def _shape_mesh(shape: Any, origin: np.ndarray) -> trimesh.Trimesh:
 
 def _dressing_parts(parts: list[dict[str, Any]], include_carriage: bool) -> list[dict[str, Any]]:
     keep = (
-        "hardware__7_/Heat_insert",
         "hardware__7_/M3_8mm",
-        "hardware__7_/M3_10mm",
         "Duct/",
         "cable_holder_Vz",
         "Rear_sliding_mount_CPAP_15mm",
@@ -739,13 +737,19 @@ def _dressing_parts(parts: list[dict[str, Any]], include_carriage: bool) -> list
         "X-enstop",
         "Hotends/Goliath_Mockup_AIR_v1/goliath_heatsink_fan_duct",
     )
-    carriage = ("carriage/", "Hotend_universal_adapter_plate", "hardware__7_/M3__30mm_round_standoffs")
+    carriage = (
+        "carriage/",
+        "Hotend_universal_adapter_plate",
+        "hardware__7_/M3__30mm_round_standoffs",
+        "hardware__7_/Heat_insert",
+        "hardware__7_/M3_10mm",
+    )
     out = []
     for p in parts:
         if not p["path"].startswith(PRINTHEAD):
             continue
         rel = p["path"][len(PRINTHEAD):]
-        if "Top_plate_MGN9C" in rel:
+        if "Top_plate_MGN9C" in rel or "cpap_tube" in rel:
             continue
         if rel.startswith(keep) or (include_carriage and rel.startswith(carriage)):
             out.append(p)
@@ -779,83 +783,129 @@ def _mark_multi_piece(category: str, asset_id: str, note: str) -> None:
     man_path.write_text(json.dumps(man, indent=2), encoding="utf-8")
 
 
-def bake_toolhead_structural(parts: list[dict[str, Any]]) -> None:
+def bake_toolhead_structural(parts: list[dict[str, Any]], only: str | None = None) -> None:
     origin = MGN9H_TOP_FACE_CAD_MM
     port0, port1 = _toolhead_ports()
 
-    # ---- Printed Vz-Printhead (exact official v24 MGN9 printed cage) ----
-    struct_keys = (
-        "carriage/Top_plate_MGN9H",
-        "carriage/back_plate",
-        "carriage/bottom_plate",
-        "carriage/Front",
-        "Hotend_universal_adapter_plate/SOLID",
-        "hardware__7_/M3__30mm_round_standoffs",
-    )
-    printed_struct, printed_vis = [], []
-    for idx, part in enumerate(_dressing_parts(parts, include_carriage=True)):
-        m = _mesh(part, origin)
-        if len(m.faces) == 0:
-            continue
-        rel = part["path"][len(PRINTHEAD):]
-        col, met, rough = _printhead_style(part["path"], m.extents)
-        if rel.startswith(("carriage/", "Hotend_universal_adapter_plate/SOLID")):
-            col, met, rough = COL_PRINTED_BLACK, 0.08, 0.62
-        printed_vis.append(VisualPart(m, (_leaf(part["path"])[:24] or f"part_{idx}"), col, metallic=met, roughness=rough))
-        if rel.startswith(struct_keys):
-            printed_struct.append(m)
-    _bake_toolhead_asset(
-        "vz_printhead_printed",
-        "VzBot Vz-Printhead Printed v24 (ABS/ASA, MGN9H top carriage)",
-        material="abs_printed",
-        fdm=True,
-        region=trimesh.util.concatenate(printed_struct),
-        visual=printed_vis,
-        port0=port0,
-        port1=port1,
-        mesh_size_mm=1.1,
-        trust=80,
-        recipe={"structural": list(struct_keys), "cage": "official printed v24 MGN9 cage (exact CAD)"},
-    )
-    _mark_multi_piece("toolheads", "vz_printhead_printed", "4 printed plates + adapter bolted at 8 corners with 4x M3 standoffs")
+    # ---- Printed Vz-Printhead (exact official v24 MGN9 printed cage + 4x M3x30mm Al standoffs) ----
+    if only in (None, "vz_printhead_printed"):
+        plate_keys = (
+            "carriage/Top_plate_MGN9H",
+            "carriage/back_plate",
+            "carriage/bottom_plate",
+            "carriage/Front",
+            "Hotend_universal_adapter_plate/SOLID",
+        )
+        standoff_key = "hardware__7_/M3__30mm_round_standoffs"
+        printed_plates, al_standoffs, printed_vis = [], [], []
+        for idx, part in enumerate(_dressing_parts(parts, include_carriage=True)):
+            m = _mesh(part, origin)
+            if len(m.faces) == 0:
+                continue
+            rel = part["path"][len(PRINTHEAD):]
+            col, met, rough = _printhead_style(part["path"], m.extents)
+            if rel.startswith(("carriage/", "Hotend_universal_adapter_plate/SOLID")):
+                col, met, rough = COL_PRINTED_BLACK, 0.08, 0.62
+            printed_vis.append(VisualPart(m, (_leaf(part["path"])[:24] or f"part_{idx}"), col, metallic=met, roughness=rough))
+            if rel.startswith(plate_keys):
+                printed_plates.append(m)
+            elif rel.startswith(standoff_key):
+                al_standoffs.append(m)
+        printed_regions = [
+            MaterialRegion(
+                solid=trimesh.util.concatenate(printed_plates),
+                material_id="abs_printed",
+                label="printed_cage_plates",
+                fdm_anisotropic=True,
+            ),
+            MaterialRegion(
+                solid=trimesh.util.concatenate(al_standoffs),
+                material_id="aluminum_6061_t6",
+                label="aluminum_standoffs",
+                fdm_anisotropic=False,
+            ),
+        ]
+        _bake_toolhead_asset(
+            "vz_printhead_printed",
+            "VzBot Vz-Printhead Printed v24 (ABS/ASA, MGN9H top carriage)",
+            material="abs_printed",
+            fdm=True,
+            region=None,
+            regions=printed_regions,
+            visual=printed_vis,
+            port0=port0,
+            port1=port1,
+            mesh_size_mm=1.1,
+            trust=80,
+            recipe={
+                "structural_plates": list(plate_keys),
+                "structural_standoffs": standoff_key,
+                "cage": "official printed v24 MGN9 cage (ABS plates + 4x M3x30mm 6061 Al standoffs)",
+            },
+        )
+        _mark_multi_piece("toolheads", "vz_printhead_printed", "4 printed ABS plates + adapter bolted at 8 corners with 4x M3x30mm 6061 Al standoffs")
 
     # ---- CNC Vz-Printhead (official cage layout, plates fitted to Mellow 27 g / 22 g) ----
-    import build123d as b3d
+    if only in (None, "vz_printhead_cnc"):
+        import build123d as b3d
 
-    cage = build_cnc_cage_cad_mm()
-    fused = None
-    for solid in cage.values():
-        fused = solid if fused is None else fused.fuse(solid)
-    fused_local = fused.moved(b3d.Location((-origin[0], -origin[1], -origin[2])))
-    cnc_vis = []
-    for name, solid in cage.items():
-        cnc_vis.append(VisualPart(_shape_mesh(solid, origin), f"cnc_{name}", COL_STEEL if name != "hotend_adapter" else COL_CNC_DARK, metallic=0.88, roughness=0.3))
-    for idx, part in enumerate(_dressing_parts(parts, include_carriage=False)):
-        m = _mesh(part, origin)
-        if len(m.faces) == 0:
-            continue
-        col, met, rough = _printhead_style(part["path"], m.extents)
-        cnc_vis.append(VisualPart(m, (_leaf(part["path"])[:24] or f"part_{idx}"), col, metallic=met, roughness=rough))
-    vol_cm3 = {k: round(float(v.volume) / 1000.0, 3) for k, v in cage.items()}
-    _bake_toolhead_asset(
-        "vz_printhead_cnc",
-        "VzBot Vz-Printhead CNC 6061 (Mellow, MGN9H top carriage)",
-        material="aluminum_6061_t6",
-        fdm=False,
-        region=fused_local,
-        visual=cnc_vis,
-        port0=port0,
-        port1=port1,
-        mesh_size_mm=1.0,
-        trust=62,
-        recipe={
-            "cage": "official v24 cage layout & datums; CNC plate thickness/windows fitted to Mellow 27 g (6061) & 22 g (CF hybrid)",
-            "top_bottom_t_mm": CNC_TOP_BOTTOM_T_MM,
-            "side_t_mm": CNC_SIDE_T_MM,
-            "part_volumes_cm3": vol_cm3,
-        },
-    )
-    _mark_multi_piece("toolheads", "vz_printhead_cnc", "4 CNC plates + adapter bolted at 8 corners (Mellow kit)")
+        cage = build_cnc_cage_cad_mm()
+        fused = None
+        for solid in cage.values():
+            fused = solid if fused is None else fused.fuse(solid)
+        fused_local = fused.moved(b3d.Location((-origin[0], -origin[1], -origin[2])))
+        cnc_vis = []
+        for name, solid in cage.items():
+            cnc_vis.append(VisualPart(_shape_mesh(solid, origin), f"cnc_{name}", COL_STEEL if name != "hotend_adapter" else COL_CNC_DARK, metallic=0.88, roughness=0.3))
+        # Visual-only rear CNC spacer bridging 3 mm cnc_back_piece (Y=17.65) to rear CPAP sliding mount (Y=25.15)
+        rear_spacer = _b3d_box(-15.0, 15.0, 75.91, 83.41, 33.0, 95.0)
+        cnc_vis.append(VisualPart(_shape_mesh(rear_spacer, origin), "cnc_rear_cpap_spacer", COL_CNC_DARK, metallic=0.85, roughness=0.35))
+        for idx, part in enumerate(_dressing_parts(parts, include_carriage=False)):
+            m = _mesh(part, origin)
+            if len(m.faces) == 0:
+                continue
+            rel = part["path"][len(PRINTHEAD):]
+            if rel.startswith("Extruders/"):
+                # Seat HextrudORT flush onto 3.0 mm cnc_top_plate (printed top plate was 5.0 mm)
+                m.apply_translation([0.0, 0.0, -2.0])
+            elif rel.startswith("hardware__7_/M3_8mm") and float(m.bounds[:, 2].mean()) > 2.5:
+                # Seat front adapter M3_8mm heads flush onto 3.0 mm cnc_top_plate
+                m.apply_translation([0.0, 0.0, -2.0])
+            elif rel.startswith("Duct/Goliath_long_duct/Spacers"):
+                # Extend lower duct spacers up to cnc_bottom_plate underside (Z=-35.0 vs printed -39.0)
+                verts = m.vertices.copy()
+                verts[verts[:, 2] > -42.0, 2] += 4.0
+                m = trimesh.Trimesh(vertices=verts, faces=m.faces.copy(), process=False)
+            elif rel.startswith("cable_holder_Vz"):
+                # Seat upper cable/hose clip flush onto cnc_back_piece rear pillar (Y=17.65 vs printed 25.15)
+                m.apply_translation([0.0, -7.5, 0.0])
+            elif rel.startswith("Rear_sliding_mount_CPAP_15mm/hardware__1___5_/M3_Nut") or (
+                rel.startswith("Rear_sliding_mount_CPAP_15mm/hardware__1___5_/M3_10mm")
+            ):
+                # Seat rear CPAP mount upper bolts & nuts flush into cnc_back_piece (Y=17.65)
+                m.apply_translation([0.0, -2.5, 0.0])
+            col, met, rough = _printhead_style(part["path"], m.extents)
+            cnc_vis.append(VisualPart(m, (_leaf(part["path"])[:24] or f"part_{idx}"), col, metallic=met, roughness=rough))
+        vol_cm3 = {k: round(float(v.volume) / 1000.0, 3) for k, v in cage.items()}
+        _bake_toolhead_asset(
+            "vz_printhead_cnc",
+            "VzBot Vz-Printhead CNC 6061 (Mellow, MGN9H top carriage)",
+            material="aluminum_6061_t6",
+            fdm=False,
+            region=fused_local,
+            visual=cnc_vis,
+            port0=port0,
+            port1=port1,
+            mesh_size_mm=1.0,
+            trust=62,
+            recipe={
+                "cage": "official v24 cage layout & datums; CNC plate thickness/windows fitted to Mellow 27 g (6061) & 22 g (CF hybrid)",
+                "top_bottom_t_mm": CNC_TOP_BOTTOM_T_MM,
+                "side_t_mm": CNC_SIDE_T_MM,
+                "part_volumes_cm3": vol_cm3,
+            },
+        )
+        _mark_multi_piece("toolheads", "vz_printhead_cnc", "4 CNC plates + adapter bolted at 8 corners (Mellow kit)")
 
 
 def _bake_toolhead_asset(
@@ -871,16 +921,19 @@ def _bake_toolhead_asset(
     mesh_size_mm: float,
     trust: int,
     recipe: dict[str, Any],
+    regions: list[MaterialRegion] | None = None,
 ) -> None:
+    import json
     import shutil
 
     bundle = ASSETS_ROOT / "toolheads" / asset_id
+    man_path = bundle / "manifest.json"
+    saved_fans = None
+    if man_path.is_file():
+        saved_fans = json.loads(man_path.read_text(encoding="utf-8")).get("fans")
     complete = all((bundle / f).is_file() for f in ("manifest.json", "superelement.npz", "visual.glb"))
     if complete and VISUALS_ONLY and not FORCE_REBAKE:
-        import json
-
-        tris, nbytes = build_visual_glb(visual, bundle / "visual.glb", max_total_triangles=24000)
-        man_path = bundle / "manifest.json"
+        tris, nbytes = build_visual_glb(visual, bundle / "visual.glb", max_total_triangles=32000)
         man = json.loads(man_path.read_text(encoding="utf-8"))
         man["visual_triangles"] = int(tris)
         man["visual_bytes"] = int(nbytes)
@@ -892,6 +945,7 @@ def _bake_toolhead_asset(
         return
     if bundle.is_dir() and not (bundle / "superelement.npz").is_file():
         shutil.rmtree(bundle)  # replace an earlier visual-only bundle
+    eff_regions = regions if regions is not None else [MaterialRegion(solid=region, material_id=material, label=asset_id, fdm_anisotropic=fdm)]
     spec = BakedAssetSpec(
         category="toolheads",
         asset_id=asset_id,
@@ -904,7 +958,7 @@ def _bake_toolhead_asset(
         port1=port1,
         n_internal_modes=8,
         mesh_size_mm=mesh_size_mm,
-        is_multi_material=False,
+        is_multi_material=(len(eff_regions) > 1),
         is_fdm_anisotropic=fdm,
         part_recipe=recipe,
         visual_max_triangles=24000,
@@ -913,9 +967,13 @@ def _bake_toolhead_asset(
     t0 = time.perf_counter()
     res = bake_solid_superelement(
         spec,
-        regions=[MaterialRegion(solid=region, material_id=material, label=asset_id, fdm_anisotropic=fdm)],
+        regions=eff_regions,
         visual_parts=visual,
     )
+    if saved_fans is not None:
+        man = json.loads(man_path.read_text(encoding="utf-8"))
+        man["fans"] = saved_fans
+        man_path.write_text(json.dumps(man, indent=2), encoding="utf-8")
     ps = res.manifest["port_stiffness_n_per_mm"]
     print(
         f"  [CMS] toolheads/{asset_id}: {res.manifest['num_elements']} tets, mass={res.manifest['mass_kg'] * 1e3:.1f} g "
@@ -931,6 +989,7 @@ def main() -> None:
     ap.add_argument("--group", choices=["all", "rear", "front_awd", "front_2wd", "xy", "toolhead", "toolhead_structural"], default="all")
     ap.add_argument("--force", action="store_true", help="Re-bake stations that already have a complete bundle")
     ap.add_argument("--visuals-only", action="store_true", help="Rebuild visual.glb of complete bundles without re-meshing")
+    ap.add_argument("--only", type=str, default=None, help="Limit toolhead_structural to one asset (vz_printhead_printed|vz_printhead_cnc)")
     args = ap.parse_args()
     global FORCE_REBAKE, VISUALS_ONLY
     FORCE_REBAKE = bool(args.force)
@@ -948,7 +1007,7 @@ def main() -> None:
     if args.group in ("all", "toolhead"):
         bake_toolhead_visuals(parts)  # Goliath hotend visual (toolheads are structural below)
     if args.group in ("all", "toolhead_structural"):
-        bake_toolhead_structural(parts)
+        bake_toolhead_structural(parts, only=args.only)
     clear_asset_cache()
 
 

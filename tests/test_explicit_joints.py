@@ -339,6 +339,77 @@ def test_baked_bolted_assets_tie_both_metal_bodies_through_their_cad_screws(
     assert share["bolted_joints"] > min_share * sum(share.values())
 
 
+def test_microwaved_bowden_braced_port1_variant_connects_bottom_brace_screws() -> None:
+    """Braced-port variant ties both top crown (4x M3) and bottom Ti brace (2x M3 FHCS) to port1."""
+    from printsim.cad_assets.registry import get_hardware_asset_manifest, load_superelement
+
+    manifest = get_hardware_asset_manifest("toolheads", "microwaved_bowden")
+    assert manifest is not None
+    assert manifest.get("has_braced_port1_variant") is True
+    assert float(manifest["braced_rigid_body_max_freq_hz"]) < 0.05
+    br_joints = [j for j in manifest["braced_explicit_joint_report"]["joints"] if "skipped" not in j]
+    p0_count = sum(1 for j in br_joints if (j.get("shank") or {}).get("to") == "port0")
+    p1_count = sum(
+        1
+        for j in br_joints
+        if (j.get("shank") or {}).get("to") == "port1" or (j.get("shank") or {}).get("from") == "port1"
+    )
+    assert p0_count == 4 and p1_count == 6
+
+    se_unbraced = load_superelement("toolheads", "microwaved_bowden", material_id="aluminum_6061_t6")
+    se_braced = load_superelement(
+        "toolheads", "microwaved_bowden", material_id="aluminum_6061_t6", use_braced_port=True
+    )
+    assert se_unbraced is not None and se_braced is not None
+    assert se_braced.braced_port_active is True
+    assert se_unbraced.braced_port_active is False
+    # Shifted -66 mm down to nozzle tip, braced chassis Y stiffness must exceed unbraced by >5x
+    dz = -0.066
+    T = np.eye(6)
+    T[0, 4], T[1, 3] = dz, -dz
+    C_un = T @ np.linalg.inv(se_unbraced.K_bb[6:12, 6:12]) @ T.T
+    C_br = T @ np.linalg.inv(se_braced.K_bb[6:12, 6:12]) @ T.T
+    assert (1.0 / C_br[1, 1]) > 5.0 * (1.0 / C_un[1, 1])
+
+
+def test_head_port_bolt_connects_port_through_head_to_body() -> None:
+    """A screw whose head sits in a RigidPort and threads into a PrintedBody forms a contact + shank."""
+    import trimesh
+
+    from printsim.cad_assets.explicit_assembly import (
+        BoltSpec,
+        PrintedBody,
+        RigidPort,
+        build_explicit_assembly,
+    )
+    from printsim.fea.print_structure import PrintSettings
+
+    solid_metal = PrintSettings(walls=100, top_bottom_layers=100, infill_fraction=1.0)
+    # Single watertight annular sleeve (3.2 mm bore along Y, Y in [-12, 0])
+    mesh = trimesh.creation.annulus(r_min=1.6, r_max=9.0, height=12.0, sections=24)
+    mesh.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2.0, [1.0, 0.0, 0.0]))
+    mesh.apply_translation((0.0, -6.0, 0.0))
+    body = PrintedBody("chassis", mesh, "aluminum_6061_t6", (0.0, 0.0, 1.0), solid_metal, surface_roughness_m=1.6e-6)
+    p0 = RigidPort("port0", (0.0, -12.0, 0.0), ((-10.0, 10.0), (-17.0, -11.9), (-10.0, 10.0)))
+    p1 = RigidPort("port1", (0.0, 0.0, 0.0), ((-10.0, 10.0), (-0.1, 4.0), (-10.0, 10.0)))
+    bolts = [
+        # Standard tip-in-port bolt: head in chassis (Y=-6.0), threads into port0 (Y=-15.0)
+        BoltSpec("b0_tip_in_port", (0.0, -6.0, 0.0), (0.0, -15.0, 0.0), d_mm=3.0),
+        # Head-in-port bolt: head in port1 (Y=+2.5), threads into chassis (Y=-5.5)
+        BoltSpec("b1_head_in_port", (0.0, 2.5, 0.0), (0.0, -5.5, 0.0), d_mm=3.0),
+    ]
+    res = build_explicit_assembly(
+        [body], bolts, [p0, p1], mesh_size_mm=2.0, n_modes=4, name="head_port_test", port_touch_tol_mm=1.2
+    )
+    by_name = {j["bolt"]: j for j in res.report["joints"]}
+    assert by_name["b0_tip_in_port"]["shank"]["from"] == "chassis"
+    assert by_name["b0_tip_in_port"]["shank"]["to"] == "port0"
+    assert by_name["b1_head_in_port"]["shank"]["from"] == "port1"
+    assert by_name["b1_head_in_port"]["shank"]["to"] == "chassis"
+    assert any(c["between"] == ["chassis", "port1"] for c in by_name["b1_head_in_port"]["contacts"])
+    assert np.all(np.diag(res.K_cb[6:9, 6:9]) > 1e6)
+
+
 def test_boundary_node_areas_sum_to_the_surface_area_and_vanish_inside() -> None:
     from printsim.cad_assets.explicit_assembly import boundary_node_areas
 

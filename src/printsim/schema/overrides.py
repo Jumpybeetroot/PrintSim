@@ -350,9 +350,9 @@ def resolve_frame_feet(spec: PrinterSpec) -> dict[str, Any]:
     }
 
 
-def resolve_belt(spec: PrinterSpec) -> dict[str, Any]:
+def resolve_belt(spec: PrinterSpec, axis: str = "X") -> dict[str, Any]:
     """Resolve XY drive belt EA (N), tooth shear modulus, linear mass (kg/m), and tension rating."""
-    belt = spec.gantry.belt
+    belt = spec.belt_for_axis(axis)
     base_ea = float(belt.stiffness_ea_n)
     base_tooth_k = float(belt.tooth_shear_k_n_per_m_mm)
     base_mu_kg_m = float(belt.linear_mass_kg_m)
@@ -1848,6 +1848,14 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
         float(bl["max_working_tension_n"]),
     )
     belt_conf = get_item_confidence("belts", belt.type)
+    belt_caveat = belt_conf["caveat"]
+    if belt.core == "fiberglass" and belt.catalog_entry["profile_family"] == "2gt":
+        belt_caveat += (
+            " The 1.85 installed-drive factor gives 7.84% frequency error on 68 CoreXY axes "
+            "outside the calibration owner. Cord, clamp and mount contributions remain correlated. "
+            "On a Trident retensioned at 27 °C, measured X/Y MZV rose 14.8%/20.3%. The nominal "
+            "model gives 7.8%/8.5% using the inferred starting force. The initial gauge reading was below range."
+        )
     belt_breakdown = [
         _make_option_breakdown_item(
             opt_id=bid,
@@ -2548,7 +2556,7 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
             trust_pct=belt_conf["trust_pct"],
             override_group="belt",
             basis=belt_conf["basis"],
-            caveat=belt_conf["caveat"],
+            caveat=belt_caveat,
             options_breakdown=belt_breakdown,
         ),
         _make_confidence_entry(
@@ -2606,11 +2614,15 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
                 "Copper heat 2*I^2*R at run current (open/closed-loop drivers) or, for FOC, at the current the "
                 "worst-direction peak torque needs (capped at run current). Available torque checked against 30 "
                 "manufacturer torque-speed curves to 7000 rpm: torque per amp within ~10%, FOC median 1.00x "
-                "measured below the corner speed."
+                "measured below the corner speed. The detailed open-loop voltage-limited torque envelope "
+                "has 7.47% mean absolute error across 32 points on three sine-drive-compatible curves. "
+                "A motor-specific tanh current curve fitted to two static measurements predicts three held-out "
+                "points on Hojati et al.'s motor to 1.43% mean error. Jolliffe's Fig. 5.11 shows about 38% "
+                "error in the sinusoidal finite-angle stiffness at 7 A on another motor."
             ),
             caveat=(
                 "Driver microstepping, PWM chopper current ripple, and mid-band resonance damping vary ~15%. "
-                "Near the corner speed the model reads up to ~1.2x measured torque. Above it the model drops "
+                "Near the corner speed the kinematic limit reads up to ~1.2x measured torque. Above it the limit drops "
                 "to zero while dyno curves keep 30-45% of holding torque (natural field weakening), left out "
                 "on purpose as the practical open-loop ceiling. "
                 "FOC heat is copper loss only (no iron, driver or PSU loss) and assumes peak-accel torque all "

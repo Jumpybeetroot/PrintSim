@@ -18,12 +18,53 @@ from printsim.geometry import (
     generate_bom,
 )
 from printsim.schema import PrinterSpec
+from printsim.schema.retail_pricing import retail_price_catalog
 
 EXAMPLES_DIR = Path(__file__).resolve().parent.parent / "examples"
 
 
 def _load_example(filename: str) -> PrinterSpec:
     return PrinterSpec.from_yaml(EXAMPLES_DIR / filename)
+
+
+def test_retail_prices_flow_through_bom_and_exports() -> None:
+    spec = _load_example("voron_trident_300.yaml")
+    spec.gantry.belt.type = "gt2_6mm"
+    spec.gantry.belt.core = "fiberglass"
+    spec.toolhead.extruder.preset_id = "lgx_lite_v2"
+    bom = generate_bom(spec)
+    items = {item["sku"]: item for item in bom.to_dict()["items"]}
+    catalog = retail_price_catalog()
+
+    belt = items["MOT-BELT-XY"]
+    belt_price = catalog["belt/gt2_6mm/fiberglass"]
+    assert belt["price_basis"] == "retail"
+    assert belt["unit"] == "m"
+    assert belt["unit_cost_usd"] == round(belt_price.listing_price_usd / 0.1, 2)
+    assert belt["total_cost_usd"] == round(belt["quantity"] * belt_price.unit_cost_usd, 2)
+    assert belt["retail_price"]["checked_on"] == belt_price.checked_on
+
+    motor = items["MTR-XY"]
+    assert motor["unit_cost_usd"] == catalog["motor/ldo_2504ac"].unit_cost_usd
+    assert motor["price_basis"] == "retail"
+    assert items["MTR-Z"]["price_basis"] == "estimate"
+    assert items["MTR-Z"]["retail_price"] is None
+    assert items["MTR-EXT"]["price_basis"] == "included"
+    assert items["MTR-EXT"]["total_cost_usd"] == 0
+    assert items["HOT-EXT"]["total_cost_usd"] == catalog["extruder/lgx_lite_v2"].unit_cost_usd
+    assert items["HOT-ASM"]["price_basis"] == "estimate"
+    assert items["HOT-ASM"]["retail_price"]["complete"] is False
+    assert items["HOT-ASM"]["total_cost_usd"] >= items["HOT-ASM"]["retail_price"]["listing_price_usd"]
+
+    csv_rows = {row["code"]: row for row in csv.DictReader(io.StringIO(bom.to_csv()))}
+    assert csv_rows["MOT-BELT-XY"]["price_url"] == belt_price.url
+    assert csv_rows["MOT-BELT-XY"]["listing_quantity"] == "0.1"
+    assert belt_price.url in bom.to_markdown()
+
+    spec.gantry.belt.core = "aramid"
+    aramid_belt = next(item for item in generate_bom(spec).items if item.sku == "MOT-BELT-XY")
+    assert aramid_belt.price_basis == "estimate"
+    assert aramid_belt.retail_price is None
 
 
 class TestCoreXYBOM:
@@ -547,9 +588,9 @@ class TestInstalledDrives:
         assert rows["MOT-DBL-SHEAR"].quantity == x_motors + y_motors
         assert bom.total_cost_usd == bom.known_subtotal_usd
         assert bom.unpriced_items == []
-        for axis, count, idlers, loops, span, belt, stepper, cost, density in (
-            ("X", x_motors, x_idlers, 1, spec.frame.width_mm, spec.gantry.belt, spec.kinematics.xy_stepper, 6.50, 18),
-            ("Y", y_motors, y_idlers, 2, spec.frame.depth_mm, spec.gantry.y_belt, spec.kinematics.y_stepper, 8.50, 24),
+        for axis, count, idlers, loops, span, belt, stepper, density in (
+            ("X", x_motors, x_idlers, 1, spec.frame.width_mm, spec.gantry.belt, spec.kinematics.xy_stepper, 18),
+            ("Y", y_motors, y_idlers, 2, spec.frame.depth_mm, spec.gantry.y_belt, spec.kinematics.y_stepper, 24),
         ):
             assert rows[f"MTR-{axis}"].quantity == count
             assert rows[f"MTR-{axis}"].total_mass_g == count * stepper.motor_mass_g
@@ -557,7 +598,9 @@ class TestInstalledDrives:
             belt_row = rows[f"MOT-BELT-{axis}"]
             assert belt.type.upper() in belt_row.name
             assert belt_row.quantity == pytest.approx(loops * (2 * span + 120) / 1000)
-            assert belt_row.unit_cost_usd == cost
+            price = retail_price_catalog()[f"belt/{belt.type}/{belt.core}"]
+            assert belt_row.unit_cost_usd == round(price.unit_cost_usd, 2)
+            assert belt_row.retail_price == price
             assert belt_row.total_mass_g == pytest.approx(belt_row.quantity * density, abs=0.05)
             pulley = rows[f"MOT-PULLEY-DRV-{axis}"]
             assert pulley.quantity == count

@@ -13,6 +13,7 @@ from .overrides import (
     GantryBracketOverride,
     ModelOverridesSpec,
 )
+from .retail_pricing import retail_price_catalog
 
 Architecture = Literal["corexy", "box_cartesian", "cartesian_bedslinger", "delta"]
 BracingType = Literal[
@@ -1034,6 +1035,29 @@ HOTEND_CATALOG: dict[str, dict] = {
         "cost_usd": 145.0,
         "notes": "Heavy 96g high-flow VzBot hotend with 50 mm copper melt zone and wide Ti structural posts",
     },
+    "trianglelab_chc_xl": {
+        "id": "trianglelab_chc_xl",
+        "preset_id": "trianglelab_chc_xl",
+        "name": "Trianglelab CHC XL (128W Ceramic High-Flow)",
+        "short_name": "CHC XL",
+        "mount_style": "dragon_4bolt_m25",
+        "structural_stiffness_n_per_mm": 70.0,
+        "mass_g": 48.0,
+        "overall_length_mm": 68.8,
+        "melt_zone_length_mm": 46.0,
+        "heater_power_w": 128.0,
+        "block_material": "copper_c110",
+        "block_mass_g": 21.8,
+        "nozzle_material": "brass_c360",
+        "heatbreak_material": "titanium_grade5",
+        "heatbreak_wall_mm": 0.25,
+        "heatbreak_length_mm": 14.0,
+        "heatbreak_id_mm": 2.0,
+        "heatsink_thermal_resistance_k_w": 3.0,
+        "max_temp_c": 330.0,
+        "cost_usd": 65.0,
+        "notes": "48 g 128 W 24V MCH ceramic-ring high-flow hotend (68.8 mm OAL, 46 mm melt zone, Goliath 4-bolt flange, V6 nozzle).",
+    },
     "chube_compact": {
         "id": "chube_compact",
         "preset_id": "chube_compact",
@@ -1526,11 +1550,14 @@ _EDDY_PROBE_COMPATIBLE_TOOLHEADS: list[str] = [
     "microwaved_bowden",
     "microwaved_bowden_chube",
     "el_fuego",
+    "takeoff_wc",
     "vz_printhead_cnc",
     "vz_printhead_printed",
     "trinity_1_6_dav",
     "trinity_1_6_chube",
     "dreadnaught_cpap",
+    "uap_v6",
+    "sheethead",
     "sphinx_tlw",
     "eva3",
     "heavy_uhf_long",
@@ -1751,6 +1778,23 @@ PROBE_MOUNT_CATALOG: dict[str, dict[str, Any]] = {
             "beacon_low_profile",
         ],
     },
+    "takeoff_wc": {
+        "toolhead_preset_id": "takeoff_wc",
+        "mount_asset_id": None,
+        "name": "Integrated SLM Takeoff Duct Beacon RevH Boss",
+        "y_offset_from_nozzle_mm": 0.0,
+        "nozzle_recess_z_mm": 2.8,
+        "mount_mass_g": 0.0,
+        "mount_stiffness_n_per_mm": 420.0,
+        "is_integrated_chassis": True,
+        "is_polymer": False,
+        "compatible_probes": [
+            "beacon_revh",
+            "beacon_low_profile",
+            "cartographer_v3",
+            "cartographer_low_profile",
+        ],
+    },
     "vz_printhead_cnc": {
         "toolhead_preset_id": "vz_printhead_cnc",
         "mount_asset_id": None,
@@ -1823,6 +1867,24 @@ PROBE_MOUNT_CATALOG: dict[str, dict[str, Any]] = {
             "beacon_low_profile",
         ],
     },
+    "uap_v6": {
+        "toolhead_preset_id": "uap_v6",
+        "mount_asset_id": None,
+        "name": "Integrated UAP V6 Rear Eddy Brace",
+        "y_offset_from_nozzle_mm": 35.5,
+        "nozzle_recess_z_mm": 2.5,
+        "mount_mass_g": 0.0,
+        "mount_stiffness_n_per_mm": 240.0,
+        "is_integrated_chassis": True,
+        "is_polymer": True,
+        "compatible_probes": [
+            "cartographer_v3",
+            "cartographer_flat",
+            "cartographer_low_profile",
+            "beacon_revh",
+            "beacon_revd",
+        ],
+    },
     "dreadnaught_cpap": {
         "toolhead_preset_id": "dreadnaught_cpap",
         "mount_asset_id": None,
@@ -1833,6 +1895,24 @@ PROBE_MOUNT_CATALOG: dict[str, dict[str, Any]] = {
         "mount_stiffness_n_per_mm": 220.0,
         "is_integrated_chassis": True,
         "is_polymer": True,
+        "compatible_probes": [
+            "cartographer_v3",
+            "cartographer_flat",
+            "cartographer_low_profile",
+            "beacon_revh",
+            "beacon_low_profile",
+        ],
+    },
+    "sheethead": {
+        "toolhead_preset_id": "sheethead",
+        "mount_asset_id": None,
+        "name": "Sheethead Rear-Duct / Bottom-Plate Eddy Mount",
+        "y_offset_from_nozzle_mm": 21.6,
+        "nozzle_recess_z_mm": 2.8,
+        "mount_mass_g": 0.0,
+        "mount_stiffness_n_per_mm": 350.0,
+        "is_integrated_chassis": True,
+        "is_polymer": False,
         "compatible_probes": [
             "cartographer_v3",
             "cartographer_flat",
@@ -4426,6 +4506,11 @@ class StepperSpec(BaseModel):
     name: str = "NEMA17-48mm (LDO 42STH48-2504AC)"
     holding_torque_nm: float = Field(0.55, gt=0)
     rated_current_a: float = Field(2.5, gt=0, description="Motor datasheet rated RMS current per phase (A)")
+    torque_saturation_current_a: float | None = Field(
+        None, gt=0, allow_inf_nan=False,
+        description="Motor-specific RMS phase-current scale for a tanh fit to static holding torque. "
+        "Requires torque at two or more currents under the same excitation.",
+    )
     run_current_a: float = Field(
         1.2, gt=0.1, le=8.0, description="Configured driver RMS run current per phase (A)"
     )
@@ -4443,6 +4528,14 @@ class StepperSpec(BaseModel):
     has_encoder: bool = Field(
         False, description="Whether motor includes an integrated optical/magnetic shaft encoder"
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _apply_motor_preset(cls, data: Any) -> Any:
+        if isinstance(data, dict) and isinstance(data.get("preset_id"), str) and data["preset_id"] in STEPPER_CATALOG:
+            preset = STEPPER_CATALOG[data["preset_id"]]
+            return {**{k: v for k, v in preset.items() if k in cls.model_fields}, **data}
+        return data
 
     @property
     def pole_pairs(self) -> float:
@@ -4471,9 +4564,14 @@ class StepperSpec(BaseModel):
         return 4.6 * ((area_ref_mm2 / max(area_mm2, 1000.0)) ** 0.85)
 
     def torque_at_rms_current_nm(self, i_rms_a: float) -> float:
-        """Static electromagnetic torque at RMS phase current: linear below rated, soft tanh saturation above."""
+        """Static torque at RMS phase current, anchored to the rated holding torque."""
         import math
 
+        if self.torque_saturation_current_a is not None:
+            scale = self.torque_saturation_current_a
+            return self.holding_torque_nm * (
+                math.tanh(max(i_rms_a, 0.0) / scale) / math.tanh(self.rated_current_a / scale)
+            )
         ratio = max(i_rms_a, 0.0) / max(self.rated_current_a, 0.1)
         if ratio <= 1.0:
             return self.holding_torque_nm * ratio
@@ -4482,7 +4580,7 @@ class StepperSpec(BaseModel):
 
     @property
     def effective_holding_torque_nm(self) -> float:
-        """Current-scaled static holding torque: linear below rated current, soft saturation above."""
+        """Static holding torque at the configured run current."""
         return self.torque_at_rms_current_nm(self.run_current_a)
 
     def _phase_constants(self) -> tuple[float, float]:
@@ -4542,12 +4640,18 @@ class StepperSpec(BaseModel):
     def rms_current_for_torque_a(self, torque_nm: float) -> float:
         """RMS phase current (A) that makes ``torque_nm``: the inverse of ``torque_at_rms_current_nm``.
 
-        Linear below the holding torque; inverts the tanh saturation above it. Torque beyond the
-        saturation asymptote T_hold * (1 + 1/1.8) cannot be reached and returns +inf.
+        The default law is linear below rated current and saturates above it. With a measured
+        saturation scale, invert the normalized tanh across the full range. Unreachable torque returns +inf.
         """
         import math
 
         t = max(float(torque_nm), 0.0)
+        if self.torque_saturation_current_a is not None:
+            if t == self.holding_torque_nm:
+                return self.rated_current_a
+            scale = self.torque_saturation_current_a
+            fraction = (t / self.holding_torque_nm) * math.tanh(self.rated_current_a / scale)
+            return scale * math.atanh(fraction) if fraction < 1.0 else math.inf
         i_rated = max(self.rated_current_a, 0.1)
         if t <= self.holding_torque_nm:
             return i_rated * t / self.holding_torque_nm
@@ -5154,6 +5258,10 @@ STEPPER_CATALOG: dict[str, dict] = {
     },
 }
 _hydrate_stepper_catalog(STEPPER_CATALOG)
+for _motor_id, _motor_entry in STEPPER_CATALOG.items():
+    _motor_price = retail_price_catalog().get(f"motor/{_motor_id}")
+    if _motor_price is not None and _motor_price.complete:
+        _motor_entry["unit_cost_usd"] = _motor_price.unit_cost_usd
 _hydrate_z_drive_catalog(Z_DRIVE_MECHANISM_CATALOG)
 _hydrate_bed_mount_catalog(BED_MOUNT_CATALOG)
 
@@ -5169,6 +5277,26 @@ class KinematicsSpec(BaseModel):
     square_corner_velocity_mm_s: float = Field(5.0, gt=0)
     input_shaper: InputShaperType = "auto"
     shaper_firmware: ShaperFirmwareType = "klipper"
+    shaketune_test_max_freq_hz: float | None = Field(
+        None, gt=5.0, le=200.0, allow_inf_nan=False,
+        description="Enable a Shake&Tune replay with this excitation end frequency (Hz). "
+        "Fit the shaper using the damping read from the axis spectrum. Synthetic acquisition covers up to 200 Hz.",
+    )
+    shaper_accel_per_hz_mm_s2: float | None = Field(
+        None, gt=0.0, allow_inf_nan=False,
+        description="Configured resonance-test acceleration amplitude per Hz (mm/s²/Hz). "
+        "The belt response uses the fundamental of the alternating acceleration pulses. "
+        "Omit for the nominal shaker used with unknown test settings.",
+    )
+    shaper_pulse_only: bool = Field(
+        False, description="The resonance test had no slow sweeping motion (Klipper sweeping_period = 0). "
+        "With a known acceleration per Hz, this determines the command RMS speed.",
+    )
+    shaper_axis_rms_velocity_mm_s: float | None = Field(
+        None, ge=0.0, allow_inf_nan=False,
+        description="RMS Cartesian speed of the pure-axis resonance command, including slow sweep if present. "
+        "Defaults to the pulse-only triangular velocity RMS when available, otherwise the nominal print-speed estimate.",
+    )
     # [resonance_tester] max_smoothing (Klipper and Kalico; SHAPER_CALIBRATE MAX_SMOOTHING=), mm.
     # None: no limit, the firmware default. Set: each shaper's fit stops at the first frequency (walking
     # down from the top) whose smoothing exceeds it and takes the least-vibration one above it.
@@ -5525,22 +5653,37 @@ TOOLHEAD_EXTRUDER_MOUNT_CATALOG: dict[str, dict[str, Any]] = {
     "a4t_beacon": {
         "default_extruder_id": "sherpa_mini",
         "has_integrated_extruder_mesh": False,
-        "mount_pad_from_port0_mm": [0.0, -24.35, 25.9],
+        "mount_pad_from_port0_mm": [0.0, -24.35, 16.9],
     },
     "dragon_burner": {
         "default_extruder_id": "orbiter_v2",
         "has_integrated_extruder_mesh": False,
         "mount_pad_from_port0_mm": [0.0, -20.0, 19.9],
     },
-    "dreadnaught_cpap": {
+    "uap_v6": {
         "default_extruder_id": "sherpa_mini",
+        "has_integrated_extruder_mesh": True,
+        "mount_pad_from_port0_mm": [0.0, -18.34, 20.0],
+    },
+    "dreadnaught_cpap": {
+        "default_extruder_id": "orbiter_v2",
         "has_integrated_extruder_mesh": False,
-        "mount_pad_from_port0_mm": [0.0, -2.05, 39.7],
+        "mount_pad_from_port0_mm": [0.0, -2.05, 26.7],
+    },
+    "sheethead": {
+        "default_extruder_id": "orbiter_v2",
+        "has_integrated_extruder_mesh": True,
+        "mount_pad_from_port0_mm": [0.0, -21.61, 17.5],
     },
     "el_fuego": {
         "default_extruder_id": "sherpa_micro",
         "has_integrated_extruder_mesh": False,
         "mount_pad_from_port0_mm": [-0.32, -19.93, 12.9],
+    },
+    "takeoff_wc": {
+        "default_extruder_id": "lgx_lite_v2",
+        "has_integrated_extruder_mesh": False,
+        "mount_pad_from_port0_mm": [0.0, -19.0, 18.8],
     },
     "vz_printhead_cnc": {
         "default_extruder_id": "vz_hextrudort_cnc",
@@ -5557,19 +5700,19 @@ TOOLHEAD_EXTRUDER_MOUNT_CATALOG: dict[str, dict[str, Any]] = {
         "integrated_umbilical_tie_from_port0_mm": [10.0, 37.1, 64.0],
     },
     "sphinx_tlw": {
-        "default_extruder_id": "sherpa_micro",
+        "default_extruder_id": "sherpa_mini",
         "has_integrated_extruder_mesh": False,
-        "mount_pad_from_port0_mm": [0.0, 8.4, 58.6],
+        "mount_pad_from_port0_mm": [0.0, 8.4, 31.6],
     },
     "trinity_1_6_dav": {
         "default_extruder_id": "sherpa_mini",
         "has_integrated_extruder_mesh": False,
-        "mount_pad_from_port0_mm": [0.0, -9.74, 41.2],
+        "mount_pad_from_port0_mm": [0.0, -9.74, 32.1],
     },
     "trinity_1_6_chube": {
         "default_extruder_id": "sherpa_mini",
         "has_integrated_extruder_mesh": False,
-        "mount_pad_from_port0_mm": [0.0, -9.74, 41.2],
+        "mount_pad_from_port0_mm": [0.0, -9.74, 32.1],
     },
     "xol_compact": {
         "default_extruder_id": "sherpa_mini",
@@ -5749,11 +5892,14 @@ _NEMA14_TOOLHEADS: list[str] = [
     "anthead",
     "eva3",
     "el_fuego",
+    "takeoff_wc",
     "vz_printhead_cnc",
     "vz_printhead_printed",
     "trinity_1_6_dav",
     "trinity_1_6_chube",
     "dreadnaught_cpap",
+    "uap_v6",
+    "sheethead",
     "sphinx_tlw",
     "monolith_toolhead_cpap",
 ]
@@ -6674,6 +6820,16 @@ TOOLHEAD_UMBILICAL_CONNECTION_CATALOG: dict[str, dict[str, Any]] = {
         "strain_relief_stiffness_n_per_mm": 26.0,
         "notes": "El Fuego SLM rear-top harness routed alongside the 19 mm CPAP air hose.",
     },
+    "takeoff_wc": {
+        "connection_style": "rear_top_tie",
+        "connection_label": "Takeoff WC Rear-Top Umbilical + Coolant Lines",
+        "exit_offset_mm": [14.0, -18.0, 42.0],
+        "strain_relief_offset_mm": [16.0, -12.0, 60.0],
+        "launch_elevation_deg": 55.0,
+        "coroute_with_cpap": False,
+        "strain_relief_stiffness_n_per_mm": 28.0,
+        "notes": "Takeoff Water-Cooled SLM rear-top harness with dual 3628 fan leads and water-cooling tubes.",
+    },
     "vz_printhead_cnc": {
         "connection_style": "cpap_corouted_clip",
         "connection_label": "VzBoT CNC Rear-Top CPAP Tie",
@@ -6694,6 +6850,16 @@ TOOLHEAD_UMBILICAL_CONNECTION_CATALOG: dict[str, dict[str, Any]] = {
         "strain_relief_stiffness_n_per_mm": 22.0,
         "notes": "VzBoT printed HextrudORT umbilical bundled alongside the 15 mm CPAP hose.",
     },
+    "uap_v6": {
+        "connection_style": "cpap_corouted_clip",
+        "connection_label": "UAP V6 Top-Rear Strain Relief",
+        "exit_offset_mm": [0.0, 22.0, 50.0],
+        "strain_relief_offset_mm": [0.0, 28.0, 62.0],
+        "launch_elevation_deg": 56.0,
+        "coroute_with_cpap": True,
+        "strain_relief_stiffness_n_per_mm": 24.0,
+        "notes": "UAP V6 top-rear strain relief co-routed with 15 mm CPAP hose.",
+    },
     "dreadnaught_cpap": {
         "connection_style": "cpap_corouted_clip",
         "connection_label": "Dreadnaught CPAP Co-Routed Tie",
@@ -6703,6 +6869,16 @@ TOOLHEAD_UMBILICAL_CONNECTION_CATALOG: dict[str, dict[str, Any]] = {
         "coroute_with_cpap": True,
         "strain_relief_stiffness_n_per_mm": 24.0,
         "notes": "Dreadnaught CPAP top-rear umbilical co-routed with 16 mm hose.",
+    },
+    "sheethead": {
+        "connection_style": "cpap_corouted_clip",
+        "connection_label": "Sheethead Rear-Duct CPAP Co-Routed Tie",
+        "exit_offset_mm": [12.0, 14.0, 46.0],
+        "strain_relief_offset_mm": [14.0, 22.0, 64.0],
+        "launch_elevation_deg": 58.0,
+        "coroute_with_cpap": True,
+        "strain_relief_stiffness_n_per_mm": 26.0,
+        "notes": "Sheethead umbilical co-routed up the rear VZDuct CPAP hose.",
     },
     "sphinx_tlw": {
         "connection_style": "cpap_corouted_clip",
@@ -6812,9 +6988,9 @@ TOOLHEAD_CPAP_INLET_CATALOG: dict[str, dict[str, Any]] = {
     "vz_printhead_cnc": {
         "collar_style": "top_rear_swept_45",
         "collar_label": "VzBoT CNC Top-Rear 15 mm Coupler",
-        "inlet_from_port0_mm": [-10.0, 26.4, 61.5],
-        "inlet_offset_mm": [-10.0, 3.4, 61.5],
-        "launch_dir": [0.0, 0.30, 0.95],
+        "inlet_from_port0_mm": [0.0, 39.7, -9.2],
+        "inlet_offset_mm": [0.0, 39.7, 10.8],
+        "launch_dir": [0.0, 0.20, 0.98],
         "default_hose_id_mm": 15.0,
         "collar_stiffness_n_per_mm": 45.0,
         "is_native_cpap": True,
@@ -6822,11 +6998,21 @@ TOOLHEAD_CPAP_INLET_CATALOG: dict[str, dict[str, Any]] = {
     "vz_printhead_printed": {
         "collar_style": "top_rear_swept_45",
         "collar_label": "VzBoT Printed Top-Rear 15 mm Coupler",
-        "inlet_from_port0_mm": [-10.0, 26.4, 61.5],
-        "inlet_offset_mm": [-10.0, 3.4, 61.5],
-        "launch_dir": [0.0, 0.30, 0.95],
+        "inlet_from_port0_mm": [0.0, 39.7, -9.2],
+        "inlet_offset_mm": [0.0, 39.7, 10.8],
+        "launch_dir": [0.0, 0.20, 0.98],
         "default_hose_id_mm": 15.0,
         "collar_stiffness_n_per_mm": 32.0,
+        "is_native_cpap": True,
+    },
+    "uap_v6": {
+        "collar_style": "top_vertical_coupler",
+        "collar_label": "UAP V6 Top 15 mm CPAP Inlet",
+        "inlet_from_port0_mm": [0.0, -24.0, 76.7],
+        "inlet_offset_mm": [0.0, -47.0, 76.7],
+        "launch_dir": [0.0, 0.15, 0.99],
+        "default_hose_id_mm": 15.0,
+        "collar_stiffness_n_per_mm": 36.0,
         "is_native_cpap": True,
     },
     "dreadnaught_cpap": {
@@ -6837,6 +7023,16 @@ TOOLHEAD_CPAP_INLET_CATALOG: dict[str, dict[str, Any]] = {
         "launch_dir": [0.0, 0.12, 0.99],
         "default_hose_id_mm": 16.0,
         "collar_stiffness_n_per_mm": 36.0,
+        "is_native_cpap": True,
+    },
+    "sheethead": {
+        "collar_style": "top_rear_swept_45",
+        "collar_label": "Sheethead Rear VZDuct 15 mm CPAP Inlet",
+        "inlet_from_port0_mm": [0.0, 46.0, 57.5],
+        "inlet_offset_mm": [0.0, 23.0, 57.5],
+        "launch_dir": [0.0, 0.08, 0.99],
+        "default_hose_id_mm": 15.0,
+        "collar_stiffness_n_per_mm": 34.0,
         "is_native_cpap": True,
     },
     "sphinx_tlw": {
@@ -6854,7 +7050,7 @@ TOOLHEAD_CPAP_INLET_CATALOG: dict[str, dict[str, Any]] = {
         "collar_label": "Microwaved SLM Top 15 mm CPAP Port",
         "inlet_from_port0_mm": [0.0, 16.0, 52.6],
         "inlet_offset_mm": [0.0, -7.0, 52.6],
-        "launch_dir": [0.0, 0.25, 0.97],
+        "launch_dir": [0.0, 0.65, 0.76],
         "default_hose_id_mm": 15.0,
         "collar_stiffness_n_per_mm": 54.0,
         "is_native_cpap": True,
@@ -6924,7 +7120,7 @@ TOOLHEAD_CPAP_INLET_CATALOG: dict[str, dict[str, Any]] = {
         "collar_style": "top_rear_swept_45",
         "collar_label": "EVA 3 Rear CPAP Duct Adapter",
         "inlet_from_port0_mm": [0.0, 52.0, 31.1],
-        "inlet_offset_mm": [0.0, 29.0, 31.1],
+        "inlet_offset_mm": [0.0, 52.0, 51.1],
         "launch_dir": [0.0, 0.35, 0.94],
         "default_hose_id_mm": 15.0,
         "collar_stiffness_n_per_mm": 35.0,
@@ -6958,6 +7154,16 @@ TOOLHEAD_CPAP_INLET_CATALOG: dict[str, dict[str, Any]] = {
         "launch_dir": [0.0, 0.28, 0.96],
         "default_hose_id_mm": 15.0,
         "collar_stiffness_n_per_mm": 35.0,
+        "is_native_cpap": False,
+    },
+    "takeoff_wc": {
+        "collar_style": "top_rear_swept_45",
+        "collar_label": "Takeoff WC Aftermarket Rear CPAP Adapter",
+        "inlet_from_port0_mm": [0.0, -24.0, 42.0],
+        "inlet_offset_mm": [0.0, -47.0, 42.0],
+        "launch_dir": [0.0, 0.25, 0.97],
+        "default_hose_id_mm": 15.0,
+        "collar_stiffness_n_per_mm": 40.0,
         "is_native_cpap": False,
     },
     "default": {
@@ -7473,11 +7679,11 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
     },
     "a4t_beacon": {
         "preset_id": "a4t_beacon",
-        "envelope_mm": [62, 66, 88],
+        "envelope_mm": [70.0, 70.0, 73.0],
         "name": "A4T + WW-BMG/WWG2 + Static Beacon",
         "total_mass_g": 298.0,
         "cog_offset_mm": [0.0, -37.0, 8.0],
-        "nozzle_offset_mm": [0.0, -46.0, -50.0],
+        "nozzle_offset_mm": [0.0, -47.35, -50.0],
         "mount_material": "ppa_cf_printed",
         "body_construction": "compact_cage",
         "internal_stiffness_n_per_mm": 1150.0,
@@ -7507,7 +7713,7 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
     "eva3": {
         "preset_id": "eva3",
         "name": "RatRig EVA 3 + Orbiter 2 + SuperPINDA",
-        "total_mass_g": 370.0,
+        "total_mass_g": 340.0,
         # CoG is a CAD ESTIMATE, good to about +-8 mm, not a measurement: part centroids from the
         # EVA 3 STEP weighted by the masses in the summary below (extruder 135 g centred 57 mm
         # above the beam axis, printed core 95.5 g at +8, hotend 50 g at -20, carriage 34 g at +14).
@@ -7522,16 +7728,17 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
         "body_construction": "compact_cage",
         "internal_stiffness_n_per_mm": 550.0,
         "z_probe_type": "klicky_inductive",
-        "envelope_mm": [70.0, 74.0, 92.0],
+        "envelope_mm": [67.7, 140.2, 145.6],
         "default_hardware_summary": (
             "Official EVA 3 Onshape CAD (113.7 cm³ printed core = 95.5 g ASA/PET-CF) + "
             "Orbiter 2.0 (135 g) + 5015 blower (27 g) + HIWIN MGN12C top carriage (34 g) + "
-            "fasteners & probe (28.5 g) = 320 g excl. hotend (370 g dressed w/ Rapido 2 HF)."
+            "fasteners & probe (28.5 g) = 320 g on-rail w/ MGN12C (340 g in the 54 g MGN12H convention) "
+            "excl. hotend (370 g dressed w/ Rapido 2 HF)."
         ),
     },
     "archetype_cpap": {
         "preset_id": "archetype_cpap",
-        "envelope_mm": [58, 62, 85],
+        "envelope_mm": [59.7, 93.9, 134.1],
         "name": "Archetype Breakneck CPAP (Sherpa Micro)",
         "total_mass_g": 248.0,
         "cog_offset_mm": [0.0, -38.5, 12.0],
@@ -7580,15 +7787,15 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
         "total_mass_g": 130.0,
         "cog_offset_mm": [0.0, -23.8, -2.0],
         "nozzle_offset_mm": [0.0, -32.8, -35.5],
-        "mount_material": "aluminum_6061_t6",
+        "mount_material": "slm_aluminum",
         "body_construction": "cnc_monoblock",
         "internal_stiffness_n_per_mm": 5340.0,
         "z_probe_type": "static_eddy",
         "extruder_type": "bowden",
         "default_hardware_summary": (
-            "Remote Bowden extruder (no onboard motor) — 130 g on-rail includes SLM Al body (43.4 g), "
-            "Ti bottom brace & shield (2.9 g), LDO MGN12H carriage (48.3 g), Monolith SLM belt clamp (6.6 g Al / "
-            "19.7 g 316L SS), Beacon RevH & ECAS/fasteners (hotend added separately)."
+            "Remote Bowden extruder (no onboard motor) — 130 g on-rail includes SLM 3D-printed AlSi10Mg body "
+            "(43.4 g), SLM Ti-6Al-4V bottom brace & nozzle shield (2.9 g), LDO MGN12H carriage (48.3 g), "
+            "Monolith SLM belt clamp (6.6 g Al / 19.7 g 316L SS), Beacon RevH & ECAS/fasteners (hotend added separately)."
         ),
     },
     "microwaved_bowden_chube": {
@@ -7599,15 +7806,15 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
         "total_mass_g": 135.0,
         "cog_offset_mm": [0.0, -25.8, -3.0],
         "nozzle_offset_mm": [0.0, -35.8, -38.5],
-        "mount_material": "aluminum_6061_t6",
+        "mount_material": "slm_aluminum",
         "body_construction": "cnc_monoblock",
         "internal_stiffness_n_per_mm": 2990.0,
         "z_probe_type": "static_eddy",
         "extruder_type": "bowden",
         "default_hardware_summary": (
-            "Remote Bowden extruder (no onboard motor) — 135 g on-rail includes SLM Al Chube V1 body (~56.5 g), "
-            "LDO MGN12H carriage (48.3 g), Monolith SLM belt clamp (6.6 g Al / 19.7 g 316L SS), Beacon RevH & "
-            "ECAS/fasteners (hotend added separately)."
+            "Remote Bowden extruder (no onboard motor) — 135 g on-rail includes SLM 3D-printed AlSi10Mg Chube V1 "
+            "body (~55.9 g), LDO MGN12H carriage (48.3 g), Monolith SLM belt clamp (6.6 g Al / 19.7 g 316L SS), "
+            "Beacon RevH & ECAS/fasteners (hotend added separately)."
         ),
     },
     "el_fuego": {
@@ -7638,6 +7845,31 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
             "chassis only."
         ),
     },
+    "takeoff_wc": {
+        "preset_id": "takeoff_wc",
+        "name": "Takeoff v2.2 WC SLM (Dual 3628 + LGX Lite Pro + Beacon)",
+        # CAD parts sum on-rail excl. Chube Conduction (~90 g added separately):
+        # 55.5 g SLM AlSi10Mg WC mainbody + 11.4 g Top Plate A + 24.0 g SLM ducts + 2.4 g belt clamps
+        # + 64.4 g 2x Delta FFB03612EHNYCL 3628 + 187.0 g Bondtech LGX Lite Pro + 48.3 g LDO MGN12H
+        # + 8.0 g Beacon RevH + ~19.0 g screws/90-deg water fittings/coolant = 420.0 g.
+        "total_mass_g": 420.0,
+        "cog_offset_mm": [0.0, -38.7, 7.9],
+        "nozzle_offset_mm": [0.0, -42.0, -68.0],
+        "mount_material": "slm_aluminum",
+        "body_construction": "cnc_monoblock",
+        "internal_stiffness_n_per_mm": 1588.0,
+        "z_probe_type": "static_eddy",
+        "extruder_type": "direct_drive",
+        "extruder_gear_ratio": 13.5,
+        "extruder_max_push_force_n": 68.6,
+        "default_hardware_summary": (
+            "Open-source SLM AlSi10Mg Takeoff v2.2 Water-Cooled toolhead (Kizime123/Takeoff-Toolhead, "
+            "mainbody by TurtleCrawler): 55.5 g WC mainbody + 11.4 g Top Plate A + 24.0 g SLM ducts + "
+            "2.4 g belt clamps + 2x Delta 3628 fans (64.4 g) + Bondtech LGX Lite Pro (187 g) + LDO MGN12H "
+            "carriage (48.3 g) + Beacon RevH (8 g) + fasteners/water fittings (~19 g) = 420 g on-rail excl. "
+            "hotend (Chube Conduction ~90 g added separately; Port 1 at [0, -19, -2] mm from MGN12H face)."
+        ),
+    },
     "vz_printhead_cnc": {
         "preset_id": "vz_printhead_cnc",
         "name": "VzBot Vz-Printhead CNC 6061 (HextrudORT Low + CPAP + Beacon)",
@@ -7653,15 +7885,15 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
         "z_probe_type": "static_eddy",
         "cpap_blower_id": "ws7040_24v",
         "cpap_hose_id_mm": 15.0,
-        "envelope_mm": [67.0, 100.0, 171.0],
+        "envelope_mm": [71.6, 102.3, 128.2],
         "default_hardware_summary": (
             "Mellow CNC Vz-Printhead: official v24 cage layout (top plate on the MGN9H, front/back pieces "
-            "around the 20x20 CF tube, bottom plate, rear belt/cable pillar) with 1.5 mm top/bottom and "
-            "2.5 mm side 6061 plates fitted to the published 27 g (and 22 g CF-hybrid) masses = 27.4 g + "
-            "6 g CNC hotend adapter + ~5 g fasteners; Vz-HextrudORT Low CNC (47 g) w/ Moons NEMA14 (85 g), "
-            "CPAP duct & 15 mm sliding mount (~26 g), Goliath 2510 shroud & fan (9 g), Beacon (7 g), endstop, "
-            "cable holder & belt clips = 244 g on-rail w/ the real 26 g MGN9H (272 g in the 54 g MGN12H "
-            "convention) excl. hotend; 340 g dressed w/ Goliath Air. Tet4 CMS of the bolted cage (0.58x seams)."
+            "around the 20x20 CF tube, bottom plate, rear belt/cable pillar) modelled with 3.0 mm 6061-T6 "
+            "CNC plates (40.8 g structural CAD cage) + CNC hotend adapter + ~5 g fasteners; Vz-HextrudORT Low "
+            "CNC (47 g) w/ Moons NEMA14 (85 g), CPAP duct & 15 mm sliding mount (~26 g), Goliath 2510 shroud "
+            "& fan (9 g), Beacon (7 g), endstop, cable holder & belt clips = 244 g on-rail w/ the real 26 g "
+            "MGN9H (272 g in the 54 g MGN12H convention) excl. hotend; 340 g dressed w/ Goliath Air. Tet4 CMS "
+            "of the bolted cage (0.58x seams)."
         ),
     },
     "vz_printhead_printed": {
@@ -7677,7 +7909,7 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
         "z_probe_type": "static_eddy",
         "cpap_blower_id": "ws7040_24v",
         "cpap_hose_id_mm": 15.0,
-        "envelope_mm": [67.0, 100.0, 171.0],
+        "envelope_mm": [71.6, 102.3, 128.2],
         "default_hardware_summary": (
             "Official VzBoT Vz-330_v1.2 printed v24 MGN9 cage, exact CAD: top plate 10.26 + back 8.69 + "
             "bottom 8.22 + front 3.25 + hotend adapter 2.23 cm^3 = 27.4 g ABS/ASA at VzBoT's 4-wall / "
@@ -7741,6 +7973,31 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
             "Unibody wraps upper 25.7 mm of Chube Compact Ti shell below its cooling cutouts (Tet4 CMS of the printed unibody and ducts held by their CAD screws, no knockdown factor)."
         ),
     },
+    "uap_v6": {
+        "preset_id": "uap_v6",
+        "name": "UAP V6 CPAP (Smolboi, Sherpa 5:1 + SLM Clamp)",
+        "total_mass_g": 312.0,
+        "cog_offset_mm": [0.0, -28.0, 5.0],
+        "nozzle_offset_mm": [0.0, -41.34, -69.61],
+        "mount_material": "pet_cf_printed",
+        "body_construction": "compact_cage",
+        "internal_stiffness_n_per_mm": 1100.0,
+        "z_probe_type": "static_eddy",
+        "belt_plane_z_offset_mm": 0.0,
+        "cpap_blower_id": "ws7040_24v",
+        "cpap_hose_id_mm": 15.0,
+        "extruder_type": "direct_drive",
+        "extruder_gear_ratio": 5.0,
+        "default_hotend_preset_id": "trianglelab_chc_xl",
+        "envelope_mm": [55.6, 102.5, 147.3],
+        "default_hardware_summary": (
+            "Official Smolboi UAP-V6.step (Printables 1353685, UAP_V6_FDM_X): 95.37 cm³ printed PET-CF "
+            "(~95-101 g across 7 parts) + Monolith SLM universal belt clamp (6.6 g Al, up to 10 mm belts) + "
+            "integrated Sherpa fixed-idler 5:1 extruder w/ rear-mounted LDO-36STH20-1004 (105 g) + "
+            "2510 heatsink fan (6.4 g) + Beacon/Cartographer (3.5 g) + fasteners (~40 g) + MGN12H (54 g) = "
+            "312 g on-rail excl. hotend (360 g w/ 48 g Trianglelab CHC XL; 408 g w/ 96 g Goliath Air)."
+        ),
+    },
     "dreadnaught_cpap": {
         "preset_id": "dreadnaught_cpap",
         "name": "Dreadnaught Multicore CPAP v1 (Orbiter 2)",
@@ -7773,6 +8030,32 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
             "hose boss with a 13.8 mm bore."
         ),
     },
+    "sheethead": {
+        "preset_id": "sheethead",
+        "name": "Sheethead Sheet-Metal CPAP (Nicorn, Orbiter 2 + MGN12H)",
+        "total_mass_g": 295.0,
+        "cog_offset_mm": [0.0, -30.5, 17.0],
+        "nozzle_offset_mm": [0.0, -44.61, -55.7],
+        "mount_material": "aluminum_5052_sheet",
+        "body_construction": "plate_sandwich_cf",
+        "internal_stiffness_n_per_mm": 2200.0,
+        "z_probe_type": "static_eddy",
+        "belt_plane_z_offset_mm": 0.0,
+        "cpap_blower_id": "ws7040_24v",
+        "cpap_hose_id_mm": 15.0,
+        "extruder_type": "direct_drive",
+        "extruder_gear_ratio": 7.5,
+        "default_hotend_preset_id": "mellow_goliath_air",
+        "envelope_mm": [64.1, 94.5, 112.8],
+        "default_hardware_summary": (
+            "Official Nicorn Sheethead_VZDuct v1.step (Printables 1748827): 6 laser-cut Al 5052 plates "
+            "(4 mm Top/Bottom/Carrier/2x Clamp + 2 mm Shim = 59.5 g) + 4x M3x5x27 standoffs (3.6 g) = "
+            "62.9 g Tet10 bolted structural chassis + ~10 g M3/M2.5 fasteners + 26 g printed VZDuct CPAP "
+            "duct + 135 g Orbiter 2/2.5 + ~7 g probe/ADXL + 54 g MGN12H = 295 g on-rail excl. hotend "
+            "(~350-360 g w/ Rapido UHF, Contender UHF, or Goliath Air). Port 1 hotend seat on Top_plate "
+            "underside at (0, -21.61, +13.5) mm from MGN12H bolt face."
+        ),
+    },
     "sphinx_tlw": {
         "preset_id": "sphinx_tlw",
         "name": "Sphinx tLW CPAP (Sherpa Mini, Micro Bowden)",
@@ -7785,6 +8068,7 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
         "z_probe_type": "static_eddy",
         "cpap_blower_id": "ws7040_24v",
         "cpap_hose_id_mm": 15.0,
+        "shared_heatsink_cpap_duct": True,
         "extruder_type": "direct_drive",
         "extruder_gear_ratio": 5.0,
         "default_hotend_preset_id": "mellow_goliath_air",
@@ -8436,6 +8720,17 @@ class PrinterSpec(BaseModel):
         if self.issues.umbilical_rubbing != "none":
             return self.issues.umbilical_rubbing
         return self.toolhead.umbilical_rubbing
+
+    def uses_linear_motor(self, axis: str) -> bool:
+        if self.architecture not in ("cartesian_bedslinger", "box_cartesian"):
+            return False
+        return (self.gantry.y_drive_kind if axis.upper() == "Y" else self.gantry.x_drive_kind) == "linear_motor"
+
+    def belt_for_axis(self, axis: str) -> BeltSpec:
+        """Independent Cartesian Y belt, or the shared XY belt on a coupled drive."""
+        if axis.upper() == "Y" and self.architecture in ("cartesian_bedslinger", "box_cartesian"):
+            return self.gantry.effective_y_belt
+        return self.gantry.belt
 
     @property
     def is_box_frame(self) -> bool:

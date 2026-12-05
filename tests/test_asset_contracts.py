@@ -418,7 +418,13 @@ def test_rebake_keeps_placement_rules_added_to_a_manifest():
     seat = {"nozzle_datum_z_mm": -51.0, "port1_z_max_mm": 10.6}
     yaw = {"tricorn_": 180.0}
     previous = {"asset_id": "x", "mass_kg": 0.1, "hotend_seat": seat, "standalone_hotend_yaw_deg": yaw}
-    assert set(MANIFEST_PLACEMENT_KEYS) == {"hotend_seat", "standalone_hotend_yaw_deg"}
+    assert set(MANIFEST_PLACEMENT_KEYS) == {
+        "hotend_seat",
+        "standalone_hotend_yaw_deg",
+        "fans",
+        "structural_asset_id",
+        "structural_stand_in_note",
+    }
     # carried over from the manifest already on disk
     assert placement_rules_for_manifest({"origin": "face"}, previous) == {
         "hotend_seat": seat,

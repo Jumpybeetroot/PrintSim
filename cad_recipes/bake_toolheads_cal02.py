@@ -485,6 +485,52 @@ def bake_a4t_beacon(xol_items: list[tuple[str, Any]] | None = None) -> tuple[Any
         VisualPart(_shape_to_trimesh(beacon_pcb, deflection=0.5), "a4t_beacon_pcb", COL_PCB_DARK, metallic=0.35, roughness=0.40)
     )
 
+    # 5. Cooling fans seated in official A4T pockets (visual only; non-structural rider mass):
+    #    - 1x 2510 axial HEF flush against a4t_he_duct front face (Y = -42.6 mm, Z_center = -6.12 mm)
+    #    - 2x 4010 radial part-cooling blowers seated inside left/right cowling cheek pockets (12 deg cheek cant)
+    from _fan_geometry import build_axial_fan_meshes, build_radial_blower_4010_meshes, transform_mesh_mm
+
+    hef_frame, hef_imp = build_axial_fan_meshes(25.0, 10.0)
+    visual_parts.append(
+        VisualPart(
+            transform_mesh_mm(hef_frame, translate_mm=(0.0, -47.60, -6.12)),
+            "a4t_fan_2510_hef",
+            COL_FAN_BODY,
+            metallic=0.18,
+            roughness=0.52,
+        )
+    )
+    visual_parts.append(
+        VisualPart(
+            transform_mesh_mm(hef_imp, translate_mm=(0.0, -47.60, -6.12)),
+            "a4t_fan_2510_hef_blades",
+            COL_FAN_BODY,
+            metallic=0.22,
+            roughness=0.45,
+        )
+    )
+    for side_lbl, sx, rz in (("left", -1.0, 12.0), ("right", 1.0, -12.0)):
+        bl_frame, bl_imp = build_radial_blower_4010_meshes(intake_sign_x=sx, discharge_y_sign=-1.0)
+        pos = (sx * 24.8, -32.5, -12.0)
+        visual_parts.append(
+            VisualPart(
+                transform_mesh_mm(bl_frame, rz_deg=rz, translate_mm=pos),
+                f"a4t_fan_4010_{side_lbl}",
+                COL_FAN_BODY,
+                metallic=0.18,
+                roughness=0.52,
+            )
+        )
+        visual_parts.append(
+            VisualPart(
+                transform_mesh_mm(bl_imp, rz_deg=rz, translate_mm=pos),
+                f"a4t_fan_4010_{side_lbl}_blades",
+                COL_FAN_BODY,
+                metallic=0.22,
+                roughness=0.45,
+            )
+        )
+
     struct_combined = _combine_meshes(structural_meshes)
     bmin, bmax = struct_combined.bounds
     print(f"  A4T structural bounds (mm): min={np.round(bmin, 2)} max={np.round(bmax, 2)} ({len(structural_meshes)} solids)")
@@ -697,6 +743,53 @@ def bake_dragon_burner() -> Any:
     structural_meshes.insert(0, tm_car)
     print_parts.insert(0, PrintedPart("db_mgn12h_carriage", tm_car, DB_BUILD_DIRS["db_mgn12h_carriage"]))
     visual_parts.insert(0, VisualPart(tm_car, "db_mgn12h_carriage", COL_CHARCOAL, metallic=0.14, roughness=0.48))
+
+    # Cooling fans seated in Dragon Burner v8 pockets (visual only; non-structural rider mass):
+    #   - 1x 3010 axial HEF recessed behind the front cowl bore (center X=0, Y=-37.4, Z=-14.45 mm)
+    #   - 2x 4010 radial blowers seated in left/right cowl bays (X=+-22.0, Y=-23.0, Z=-17.05 mm;
+    #     bottom 4 mm snout slips into db_duct_left / db_duct_right top at Z=-33.05 mm, top clears cowl overhang at Z=+3.0 mm)
+    from _fan_geometry import build_axial_fan_meshes, build_radial_blower_4010_meshes, transform_mesh_mm
+
+    db_hef_frame, db_hef_imp = build_axial_fan_meshes(30.0, 10.0)
+    visual_parts.append(
+        VisualPart(
+            transform_mesh_mm(db_hef_frame, translate_mm=(0.0, -37.40, -14.45)),
+            "db_fan_3010_hef",
+            COL_FAN_BODY,
+            metallic=0.18,
+            roughness=0.52,
+        )
+    )
+    visual_parts.append(
+        VisualPart(
+            transform_mesh_mm(db_hef_imp, translate_mm=(0.0, -37.40, -14.45)),
+            "db_fan_3010_hef_blades",
+            COL_FAN_BODY,
+            metallic=0.22,
+            roughness=0.45,
+        )
+    )
+    for side_lbl, sx in (("left", -1.0), ("right", 1.0)):
+        bl_frame, bl_imp = build_radial_blower_4010_meshes(intake_sign_x=sx, discharge_y_sign=-1.0)
+        pos = (sx * 22.0, -23.0, -17.05)
+        visual_parts.append(
+            VisualPart(
+                transform_mesh_mm(bl_frame, translate_mm=pos),
+                f"db_fan_4010_{side_lbl}",
+                COL_FAN_BODY,
+                metallic=0.18,
+                roughness=0.52,
+            )
+        )
+        visual_parts.append(
+            VisualPart(
+                transform_mesh_mm(bl_imp, translate_mm=pos),
+                f"db_fan_4010_{side_lbl}_blades",
+                COL_FAN_BODY,
+                metallic=0.22,
+                roughness=0.45,
+            )
+        )
 
     struct_combined = _combine_meshes(structural_meshes)
     bmin, bmax = struct_combined.bounds

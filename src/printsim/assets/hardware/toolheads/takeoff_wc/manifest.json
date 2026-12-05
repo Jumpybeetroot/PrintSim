@@ -1,0 +1,352 @@
+{
+  "schema_version": 1,
+  "category": "toolheads",
+  "asset_id": "takeoff_wc",
+  "name": "Takeoff v2.2 Water-Cooled SLM (AlSi10Mg, Chube Conduction)",
+  "source_cad": "Takeoff v2.2 Assembly.step",
+  "source_url": "https://github.com/Kizime123/Takeoff-Toolhead",
+  "baked_at": "2026-12-05T00:16:27Z",
+  "reference_material_id": "slm_aluminum",
+  "port0_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "port1_mm": [
+    0.0,
+    -19.0,
+    -2.0
+  ],
+  "visual_glb": "visual.glb",
+  "visual_triangles": 23998,
+  "visual_bytes": 744992,
+  "cad_trust_pct": 88,
+  "source_hash": "c65c8865338bc9804f0b8e2a81c3c43e93612c7336fcbb51db47fe71e6a78993",
+  "is_multi_material": false,
+  "reference_youngs_modulus_pa": 68000000000.0,
+  "reference_density_kg_m3": 2670.0,
+  "subparts": [
+    {
+      "id": "chassis",
+      "name": "Chassis",
+      "material_id": "slm_aluminum",
+      "mass_g": 57.27,
+      "com_mm": [
+        -0.0,
+        -15.14,
+        -8.28
+      ],
+      "num_elements": 77155
+    },
+    {
+      "id": "bolted_joints",
+      "name": "Bolted Joints",
+      "material_id": "steel_4140",
+      "mass_g": 0.0,
+      "com_mm": [
+        -0.0,
+        -11.48,
+        -2.52
+      ],
+      "num_elements": 0
+    }
+  ],
+  "joint_model": "explicit",
+  "element_type": "Tet4",
+  "num_elements": 77155,
+  "num_vertices": 25718,
+  "num_dofs": 77154,
+  "n_boundary_dofs": 12,
+  "n_internal_modes": 8,
+  "rigid_body_max_freq_hz": 0.006127,
+  "mass_kg": 0.057266,
+  "com_mm": [
+    -0.0002,
+    -15.1351,
+    -8.2778
+  ],
+  "port_stiffness_n_per_mm": {
+    "kx": 46719.036,
+    "ky": 146199.823,
+    "kz": 36738.612
+  },
+  "port_rot_stiffness_nm_per_rad": {
+    "krx": 5218.637,
+    "kry": 10996.35,
+    "krz": 17280.942
+  },
+  "fixed_interface_freqs_hz": [
+    1765.21,
+    2041.86,
+    2704.39,
+    3773.2,
+    3999.66,
+    4412.25,
+    5299.26,
+    5527.95
+  ],
+  "explicit_joint_report": {
+    "bodies": {
+      "chassis": {
+        "nodes": 25718,
+        "elements": 77155,
+        "skin_volume_fraction": 1.0,
+        "printed_mass_g": 57.27,
+        "solid_mass_g": 55.53,
+        "surface_roughness_um": 12.5
+      }
+    },
+    "floating_bodies_excluded_from_stiffness": [],
+    "joints": [
+      {
+        "bolt": "mgn12h_m3x6@[-10, -3, 10]",
+        "d_mm": 2.78,
+        "preload_n": 859.0,
+        "stack": [
+          "chassis"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "chassis",
+              "port0"
+            ],
+            "s_mm": 4.0,
+            "cone_radius_mm": 5.07,
+            "k_normal_n_per_mm": 170352.0
+          }
+        ],
+        "shank": {
+          "from": "chassis",
+          "to": "port0",
+          "length_mm": 5.7
+        }
+      },
+      {
+        "bolt": "mgn12h_m3x6@[10, -3, 10]",
+        "d_mm": 2.78,
+        "preload_n": 859.0,
+        "stack": [
+          "chassis"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "chassis",
+              "port0"
+            ],
+            "s_mm": 3.5,
+            "cone_radius_mm": 4.78,
+            "k_normal_n_per_mm": 170352.0
+          }
+        ],
+        "shank": {
+          "from": "chassis",
+          "to": "port0",
+          "length_mm": 5.7
+        }
+      },
+      {
+        "bolt": "mgn12h_m3x6@[10, -3, -10]",
+        "d_mm": 2.78,
+        "preload_n": 859.0,
+        "stack": [
+          "chassis"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "chassis",
+              "port0"
+            ],
+            "s_mm": 4.0,
+            "cone_radius_mm": 5.07,
+            "k_normal_n_per_mm": 170352.0
+          }
+        ],
+        "shank": {
+          "from": "chassis",
+          "to": "port0",
+          "length_mm": 5.7
+        }
+      },
+      {
+        "bolt": "mgn12h_m3x6@[-10, -3, -10]",
+        "d_mm": 2.78,
+        "preload_n": 859.0,
+        "stack": [
+          "chassis"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "chassis",
+              "port0"
+            ],
+            "s_mm": 3.5,
+            "cone_radius_mm": 4.78,
+            "k_normal_n_per_mm": 170352.0
+          }
+        ],
+        "shank": {
+          "from": "chassis",
+          "to": "port0",
+          "length_mm": 5.7
+        }
+      },
+      {
+        "bolt": "chube_m3x12@[0, -28, 0]",
+        "d_mm": 2.78,
+        "preload_n": 859.0,
+        "stack": [
+          "chassis"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "chassis",
+              "port1"
+            ],
+            "s_mm": 4.5,
+            "cone_radius_mm": 5.36,
+            "k_normal_n_per_mm": 170352.0
+          }
+        ],
+        "shank": {
+          "from": "chassis",
+          "to": "port1",
+          "length_mm": 11.7
+        }
+      },
+      {
+        "bolt": "chube_m3x12@[-8, -24, 0]",
+        "d_mm": 2.78,
+        "preload_n": 859.0,
+        "stack": [
+          "chassis"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "chassis",
+              "port1"
+            ],
+            "s_mm": 4.5,
+            "cone_radius_mm": 5.36,
+            "k_normal_n_per_mm": 170352.0
+          }
+        ],
+        "shank": {
+          "from": "chassis",
+          "to": "port1",
+          "length_mm": 11.7
+        }
+      },
+      {
+        "bolt": "chube_m3x12@[-8, -15, 0]",
+        "d_mm": 2.78,
+        "preload_n": 859.0,
+        "stack": [
+          "chassis"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "chassis",
+              "port1"
+            ],
+            "s_mm": 4.5,
+            "cone_radius_mm": 5.36,
+            "k_normal_n_per_mm": 170352.0
+          }
+        ],
+        "shank": {
+          "from": "chassis",
+          "to": "port1",
+          "length_mm": 11.7
+        }
+      },
+      {
+        "bolt": "chube_m3x12@[0, -10, 0]",
+        "d_mm": 2.78,
+        "preload_n": 859.0,
+        "stack": [
+          "chassis"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "chassis",
+              "port1"
+            ],
+            "s_mm": 4.5,
+            "cone_radius_mm": 5.36,
+            "k_normal_n_per_mm": 170352.0
+          }
+        ],
+        "shank": {
+          "from": "chassis",
+          "to": "port1",
+          "length_mm": 11.7
+        }
+      },
+      {
+        "bolt": "chube_m3x12@[8, -15, 0]",
+        "d_mm": 2.78,
+        "preload_n": 859.0,
+        "stack": [
+          "chassis"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "chassis",
+              "port1"
+            ],
+            "s_mm": 4.5,
+            "cone_radius_mm": 5.36,
+            "k_normal_n_per_mm": 170352.0
+          }
+        ],
+        "shank": {
+          "from": "chassis",
+          "to": "port1",
+          "length_mm": 11.7
+        }
+      },
+      {
+        "bolt": "chube_m3x12@[8, -24, 0]",
+        "d_mm": 2.78,
+        "preload_n": 859.0,
+        "stack": [
+          "chassis"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "chassis",
+              "port1"
+            ],
+            "s_mm": 4.5,
+            "cone_radius_mm": 5.36,
+            "k_normal_n_per_mm": 170352.0
+          }
+        ],
+        "shank": {
+          "from": "chassis",
+          "to": "port1",
+          "length_mm": 11.7
+        }
+      }
+    ],
+    "inputs": {
+      "mesh_size_mm": 1.8,
+      "m3_torque_nm": 0.6,
+      "m3_preload_n": 1000.0,
+      "printed_roughness_um": 15.0,
+      "metal_roughness_um": 1.6,
+      "rough_contact_gamma": 0.4
+    }
+  },
+  "fans": []
+}

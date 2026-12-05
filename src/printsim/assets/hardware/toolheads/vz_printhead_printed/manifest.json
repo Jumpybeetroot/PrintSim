@@ -5,11 +5,11 @@
   "name": "VzBot Vz-Printhead Printed v24 (ABS/ASA, MGN9H top carriage)",
   "source_cad": "Vz-330_v1.2.zip / Vz-330_WEB v2.step",
   "source_url": "https://github.com/VzBoT3D/VzBoT-Vz330/tree/master/CAD/Full%20Printer",
-  "baked_at": "2026-11-27T15:16:57Z",
+  "baked_at": "2026-12-04T22:40:04Z",
   "reference_material_id": "abs_printed",
   "reference_youngs_modulus_pa": 2100000000.0,
   "reference_density_kg_m3": 1040.0,
-  "is_multi_material": false,
+  "is_multi_material": true,
   "is_fdm_anisotropic": true,
   "element_type": "Tet4",
   "num_vertices": 102368,
@@ -17,12 +17,12 @@
   "num_dofs": 307104,
   "n_boundary_dofs": 12,
   "n_internal_modes": 8,
-  "rigid_body_max_freq_hz": 0.005355,
-  "mass_kg": 0.035265,
+  "rigid_body_max_freq_hz": 0.01021,
+  "mass_kg": 0.039075,
   "com_mm": [
-    0.124,
-    1.0222,
-    -10.7041
+    0.1119,
+    1.0462,
+    -11.3179
   ],
   "port0_mm": [
     0.0,
@@ -35,70 +35,85 @@
     -5.0
   ],
   "port_stiffness_n_per_mm": {
-    "kx": 2849.968,
-    "ky": 1373.299,
-    "kz": 428.849
+    "kx": 3201.956,
+    "ky": 1796.659,
+    "kz": 577.986
   },
   "port_rot_stiffness_nm_per_rad": {
-    "krx": 70.813,
-    "kry": 205.271,
-    "krz": 882.589
+    "krx": 93.937,
+    "kry": 274.736,
+    "krz": 961.036
   },
   "fixed_interface_freqs_hz": [
-    359.43,
-    510.51,
-    536.98,
-    772.76,
-    1005.32,
-    1119.31,
-    1741.56,
-    1999.9
+    412.92,
+    587.79,
+    663.31,
+    864.81,
+    1193.82,
+    1244.51,
+    2144.13,
+    2166.96
   ],
   "visual_glb": "visual.glb",
-  "visual_triangles": 23973,
-  "visual_bytes": 1217368,
+  "visual_triangles": 31956,
+  "visual_bytes": 1502204,
   "cad_trust_pct": 80,
   "subparts": [
     {
-      "id": "carriage_mount_zone",
-      "name": "Carriage Mount Zone",
+      "id": "printed_cage_plates",
+      "name": "Printed Cage Plates",
       "material_id": "abs_printed",
-      "mass_g": 19.3,
+      "mass_g": 32.88,
       "com_mm": [
-        0.06,
-        16.34,
-        -9.96
+        0.13,
+        1.0,
+        -10.25
       ],
-      "num_elements": 219905
+      "num_elements": 374680
     },
     {
-      "id": "main_chassis",
-      "name": "Main Chassis",
-      "material_id": "abs_printed",
-      "mass_g": 5.28,
+      "id": "aluminum_standoffs",
+      "name": "Aluminum Standoffs",
+      "material_id": "aluminum_6061_t6",
+      "mass_g": 6.2,
       "com_mm": [
-        0.4,
-        -9.87,
-        -11.79
+        -0.0,
+        1.27,
+        -17.0
       ],
-      "num_elements": 60153
-    },
-    {
-      "id": "hotend_mount_zone",
-      "name": "Hotend Mount Zone",
-      "material_id": "abs_printed",
-      "mass_g": 10.69,
-      "com_mm": [
-        0.1,
-        -21.25,
-        -11.51
-      ],
-      "num_elements": 121822
+      "num_elements": 27200
     }
   ],
-  "source_hash": "d8edf64ace1ad70e6f08ebff231fe94f6e36e12f41a742ffd7796488f7bfc78b",
+  "source_hash": "1b6d2dc8e52a946a564447cd9c4aee6eeac4b3bf2df7e8ee6eafec1d3a4a9ba9",
+  "fans": [
+    {
+      "id": "heatsink_2510",
+      "name": "2510 Axial Hotend Heatsink Fan",
+      "role": "heatsink",
+      "form_factor": "2510_axial",
+      "printdb_id": "components/fans/gdstime-gda2510-24v-16000rpm",
+      "mass_g": 6.4,
+      "size_mm": 25.0,
+      "pos_mm": [
+        0.0,
+        -45.3,
+        -12.9
+      ],
+      "mount_base_mm": [
+        0.0,
+        -35.0,
+        -12.9
+      ],
+      "mount_stiffness_n_per_mm": 125.0,
+      "is_polymer_mount": true,
+      "mesh_names": [
+        "body__1___1_",
+        "blades__1_"
+      ]
+    }
+  ],
   "multi_piece_bolted": true,
   "x_rail_mount": "top",
   "datum": "Port 0 = MGN9H block top face center; Port 1 = Goliath top mounting face",
-  "construction_note": "4 printed plates + adapter bolted at 8 corners with 4x M3 standoffs"
+  "construction_note": "4 printed ABS plates + adapter bolted at 8 corners with 4x M3x30mm 6061 Al standoffs"
 }

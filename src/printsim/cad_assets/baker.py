@@ -699,6 +699,167 @@ def _fill_surface_holes_numpy(tm: trimesh.Trimesh) -> trimesh.Trimesh:
     return out
 
 
+def _rasterize_trimesh_voxels(
+    tm: trimesh.Trimesh,
+    xs: np.ndarray,
+    ys: np.ndarray,
+    zs: np.ndarray,
+) -> np.ndarray:
+    """Classify voxel centers inside ``tm`` via exact Z-column triangle parity rasterization."""
+    nx, ny, nz = len(xs) - 1, len(ys) - 1, len(zs) - 1
+    xc = 0.5 * (xs[:-1] + xs[1:])
+    yc = 0.5 * (ys[:-1] + ys[1:])
+    zc = 0.5 * (zs[:-1] + zs[1:])
+
+    tris = np.asarray(tm.triangles, dtype=np.float64)
+    if len(tris) == 0:
+        return np.zeros((nx, ny, nz), dtype=bool)
+    x0, y0, z0 = tris[:, 0, 0], tris[:, 0, 1], tris[:, 0, 2]
+    x1, y1, z1 = tris[:, 1, 0], tris[:, 1, 1], tris[:, 1, 2]
+    x2, y2, z2 = tris[:, 2, 0], tris[:, 2, 1], tris[:, 2, 2]
+    det = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
+    valid = np.abs(det) > 1e-10
+    tris, det = tris[valid], det[valid]
+    if len(tris) == 0:
+        return np.zeros((nx, ny, nz), dtype=bool)
+    x0, y0, z0 = tris[:, 0, 0], tris[:, 0, 1], tris[:, 0, 2]
+    x1, y1, z1 = tris[:, 1, 0], tris[:, 1, 1], tris[:, 1, 2]
+    x2, y2, z2 = tris[:, 2, 0], tris[:, 2, 1], tris[:, 2, 2]
+
+    # Tiny irrational jitter guarantees rays never graze exact mesh edges
+    xcp = xc + 1.37e-5
+    ycp = yc + 2.71e-5
+    ix_lo = np.clip(np.searchsorted(xcp, np.minimum(np.minimum(x0, x1), x2)), 0, nx)
+    ix_hi = np.clip(np.searchsorted(xcp, np.maximum(np.maximum(x0, x1), x2)), 0, nx)
+    iy_lo = np.clip(np.searchsorted(ycp, np.minimum(np.minimum(y0, y1), y2)), 0, ny)
+    iy_hi = np.clip(np.searchsorted(ycp, np.maximum(np.maximum(y0, y1), y2)), 0, ny)
+
+    diff_z = np.zeros((nx, ny, nz + 1), dtype=np.int16)
+    active = np.where((ix_hi > ix_lo) & (iy_hi > iy_lo))[0]
+    for fi in active:
+        a0, b0, c0 = float(x0[fi]), float(y0[fi]), float(z0[fi])
+        e1x, e1y, e1z = float(x1[fi]) - a0, float(y1[fi]) - b0, float(z1[fi]) - c0
+        e2x, e2y, e2z = float(x2[fi]) - a0, float(y2[fi]) - b0, float(z2[fi]) - c0
+        inv_d = 1.0 / float(det[fi])
+        for ix in range(int(ix_lo[fi]), int(ix_hi[fi])):
+            px = float(xcp[ix]) - a0
+            for iy in range(int(iy_lo[fi]), int(iy_hi[fi])):
+                py = float(ycp[iy]) - b0
+                u = (px * e2y - py * e2x) * inv_d
+                if u < 0.0 or u > 1.0:
+                    continue
+                v = (e1x * py - e1y * px) * inv_d
+                if v < 0.0 or (u + v) > 1.0:
+                    continue
+                zh = c0 + u * e1z + v * e2z
+                iz = int(np.searchsorted(zc, zh))
+                if iz < nz:
+                    diff_z[ix, iy, iz] ^= 1
+
+    return (np.cumsum(diff_z[:, :, :nz], axis=2) & 1).astype(bool)
+
+
+def _mesh_multi_trimesh_voxel_tet4(
+    region_meshes: list[trimesh.Trimesh],
+    mesh_size_mm: float,
+    snap_coords_mm: tuple[tuple[float, float, float], ...] = (),
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Conforming multi-region 5-tet-per-voxel mesh over a list of Trimesh regions (later wins)."""
+    from scipy.sparse import csr_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    bmin = np.min([m.bounds[0] for m in region_meshes], axis=0)
+    bmax = np.max([m.bounds[1] for m in region_meshes], axis=0)
+    h = float(np.clip(mesh_size_mm * 0.62, 0.75, 3.20))
+
+    axes_grids: list[np.ndarray] = []
+    for ax in range(3):
+        anchor = 0.0
+        if snap_coords_mm:
+            if ax == 2 and len(snap_coords_mm) >= 2 and abs(float(snap_coords_mm[1][ax])) > 1e-6:
+                anchor = float(snap_coords_mm[1][ax])
+            else:
+                anchor = float(snap_coords_mm[0][ax])
+        shift = anchor - math.floor(anchor / h) * h
+        lo = math.floor((float(bmin[ax]) - shift) / h) * h + shift - h
+        hi = math.ceil((float(bmax[ax]) - shift) / h) * h + shift + 1.5 * h
+        axes_grids.append(np.arange(lo, hi, h, dtype=np.float64))
+
+    xs, ys, zs = axes_grids
+    nx, ny, nz = len(xs) - 1, len(ys) - 1, len(zs) - 1
+    reg_grid = np.full((nx, ny, nz), -1, dtype=np.int32)
+    for r_idx, tm in enumerate(region_meshes):
+        occ_r = _rasterize_trimesh_voxels(tm, xs, ys, zs)
+        reg_grid[occ_r] = int(r_idx)
+
+    occ_idx = np.argwhere(reg_grid >= 0)
+    if len(occ_idx) == 0:
+        raise RuntimeError("Multi-region voxel Tet4 classified 0 interior voxels")
+
+    lin = (occ_idx[:, 0] * ny + occ_idx[:, 1]) * nz + occ_idx[:, 2]
+    idx_map = np.full(nx * ny * nz, -1, dtype=np.int32)
+    idx_map[lin] = np.arange(len(occ_idx), dtype=np.int32)
+    r_blocks: list[np.ndarray] = []
+    c_blocks: list[np.ndarray] = []
+    for axis, step in ((0, ny * nz), (1, nz), (2, 1)):
+        mask = occ_idx[:, axis] + 1 < (nx, ny, nz)[axis]
+        a = np.where(mask)[0]
+        b = idx_map[lin[a] + step]
+        ok = b >= 0
+        if np.any(ok):
+            r_blocks.append(a[ok])
+            c_blocks.append(b[ok])
+    if r_blocks:
+        rr = np.concatenate(r_blocks)
+        cc = np.concatenate(c_blocks)
+        adj = csr_matrix(
+            (np.ones(len(rr) * 2, dtype=np.int8), (np.concatenate([rr, cc]), np.concatenate([cc, rr]))),
+            shape=(len(occ_idx), len(occ_idx)),
+        )
+        _, labels = connected_components(adj, directed=False)
+        main_lbl = int(np.argmax(np.bincount(labels)))
+        occ_idx = occ_idx[labels == main_lbl]
+
+    nx1, ny1, nz1 = nx + 1, ny + 1, nz + 1
+    ci, cj, ck = occ_idx[:, 0], occ_idx[:, 1], occ_idx[:, 2]
+    vox_regs = reg_grid[ci, cj, ck]
+    corners = np.stack(
+        [
+            ((ci + dx) * ny1 + (cj + dy)) * nz1 + (ck + dz)
+            for dz in (0, 1)
+            for dy in (0, 1)
+            for dx in (0, 1)
+        ],
+        axis=1,
+    )
+    u_nodes, inv = np.unique(corners.ravel(), return_inverse=True)
+    c_local = inv.reshape(-1, 8).astype(np.int32)
+    ui = u_nodes // (ny1 * nz1)
+    rem = u_nodes % (ny1 * nz1)
+    uj = rem // nz1
+    uk = rem % nz1
+    points_mm = np.column_stack([xs[ui], ys[uj], zs[uk]]).astype(np.float64)
+
+    even_pat = np.array(
+        [[0, 3, 5, 6], [0, 1, 3, 5], [0, 2, 3, 6], [0, 4, 5, 6], [3, 5, 6, 7]], dtype=np.int32
+    )
+    odd_pat = np.array(
+        [[1, 2, 4, 7], [0, 1, 2, 4], [1, 2, 3, 7], [1, 4, 5, 7], [2, 4, 6, 7]], dtype=np.int32
+    )
+    parity = ((ci + cj + ck) & 1).astype(bool)
+    tet_blocks: list[np.ndarray] = []
+    reg_blocks: list[np.ndarray] = []
+    if np.any(~parity):
+        tet_blocks.append(c_local[~parity][:, even_pat].reshape(-1, 4))
+        reg_blocks.append(np.repeat(vox_regs[~parity], 5))
+    if np.any(parity):
+        tet_blocks.append(c_local[parity][:, odd_pat].reshape(-1, 4))
+        reg_blocks.append(np.repeat(vox_regs[parity], 5))
+    tets = np.ascontiguousarray(np.vstack(tet_blocks), dtype=np.int32)
+    reg_ids = np.ascontiguousarray(np.concatenate(reg_blocks), dtype=np.int32)
+    return np.ascontiguousarray(points_mm, dtype=np.float64), tets, reg_ids
+
+
 def _mesh_solid_voxel_tet4(
     shape: Any,
     mesh_size_mm: float,
@@ -999,7 +1160,15 @@ def _mesh_regions_tet4(
             )
             return pts_mm, tets, np.zeros(len(tets), dtype=np.int32)
 
-        # Multi-region conformal meshing via occ.fragment in isolated child process
+        # Multi-region conformal meshing: pure-NumPy voxel Tet4 for multi-Trimesh assemblies,
+        # or occ.fragment in isolated child process for B-Rep assemblies.
+        if all(isinstance(r.solid, trimesh.Trimesh) for r in regions):
+            return _mesh_multi_trimesh_voxel_tet4(
+                [r.solid for r in regions],
+                mesh_size_mm=mesh_size_mm,
+                snap_coords_mm=snap_coords_mm,
+            )
+
         region_files: list[str] = []
         for idx, reg in enumerate(regions):
             gp = _export_shape_for_gmsh(reg.solid, tmp / f"region_{idx}", prefer_brep=True)
@@ -2109,7 +2278,13 @@ def _verify_and_extract_tip_stiffness(
 # Placement rules that live in the manifest but do not come out of the mesh: the fixed nozzle datum
 # of a toolhead (`hotend_seat`) and per-hotend yaw (`standalone_hotend_yaw_deg`). The builder, the
 # Studio and `printsim check` all read them, so a re-bake must not drop them.
-MANIFEST_PLACEMENT_KEYS = ("hotend_seat", "standalone_hotend_yaw_deg")
+MANIFEST_PLACEMENT_KEYS = (
+    "hotend_seat",
+    "standalone_hotend_yaw_deg",
+    "fans",
+    "structural_asset_id",
+    "structural_stand_in_note",
+)
 
 
 def placement_rules_for_manifest(

@@ -325,20 +325,20 @@ def test_phase1_baked_assets_load_verify_order_and_scale() -> None:
     assert k_tshort["kx"] > k_tlong["kx"]
     assert k_tshort["ky"] > k_tlong["ky"]
 
-    # Material scaling check on mono-material toolheads (Ti-6Al-4V <-> Al 6061-T6)
+    # Material scaling check on mono-material toolheads (SLM AlSi10Mg <-> Ti-6Al-4V)
     ti_mat = get_material("titanium_grade5")
-    al_mat = get_material("aluminum_6061_t6")
-    mbt_ti = load_superelement("toolheads", "microwaved_bowden")
-    mbt_al = load_superelement("toolheads", "microwaved_bowden", material_id="aluminum_6061_t6")
+    al_mat = get_material("slm_aluminum")
+    mbt_al = load_superelement("toolheads", "microwaved_bowden")
+    mbt_ti = load_superelement("toolheads", "microwaved_bowden", material_id="titanium_grade5")
     assert mbt_ti is not None and mbt_al is not None
-    expected_ek = al_mat.youngs_modulus_pa / ti_mat.youngs_modulus_pa
-    expected_em = al_mat.density_kg_m3 / ti_mat.density_kg_m3
-    np.testing.assert_allclose(mbt_al.K_cb, mbt_ti.K_cb * expected_ek, rtol=1e-12)
-    np.testing.assert_allclose(mbt_al.K_bb, mbt_ti.K_bb * expected_ek, rtol=1e-12)
-    np.testing.assert_allclose(mbt_al.M_cb, mbt_ti.M_cb * expected_em, rtol=1e-12)
+    expected_ek = ti_mat.youngs_modulus_pa / al_mat.youngs_modulus_pa
+    expected_em = ti_mat.density_kg_m3 / al_mat.density_kg_m3
+    np.testing.assert_allclose(mbt_ti.K_cb, mbt_al.K_cb * expected_ek, rtol=1e-12)
+    np.testing.assert_allclose(mbt_ti.K_bb, mbt_al.K_bb * expected_ek, rtol=1e-12)
+    np.testing.assert_allclose(mbt_ti.M_cb, mbt_al.M_cb * expected_em, rtol=1e-12)
     np.testing.assert_allclose(
-        mbt_al.fixed_interface_freqs_hz,
-        np.asarray(mbt_ti.fixed_interface_freqs_hz) * math.sqrt(expected_ek / expected_em),
+        mbt_ti.fixed_interface_freqs_hz,
+        np.asarray(mbt_al.fixed_interface_freqs_hz) * math.sqrt(expected_ek / expected_em),
         rtol=1e-12,
     )
 

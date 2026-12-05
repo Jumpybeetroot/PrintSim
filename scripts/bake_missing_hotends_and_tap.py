@@ -651,8 +651,8 @@ def bake_stealthburner_tap(assets_root: Path = ASSETS_ROOT) -> BakedAssetResult:
             )
         ):
             continue
-        if "sb_r2_revovoron/hardware" in lo or "x_carriage_frame_" in leaf:
-            # Voron Tap R8 replaces stock X-carriage left/right halves completely
+        if "sb_r2_revovoron/hardware" in lo or "x_carriage_v1" in lo or "x_carriage_frame_" in leaf:
+            # Voron Tap R8 replaces the entire stock X-carriage assembly (frames, probe bracket, hardware)
             continue
 
         tm = _shape_to_trimesh(solid, deflection=0.65)
@@ -660,7 +660,10 @@ def bake_stealthburner_tap(assets_root: Path = ASSETS_ROOT) -> BakedAssetResult:
             continue
         tm = _transform_mesh(tm, translate_mm=sb_shift)
 
-        if any(
+        if "stealthburner_fans" in lo or any(k in leaf for k in ("5015_fan", "4010_axial_fan", "turbine__1_", "bottom__1_")):
+            fan_lbl = "sb_fan_4010" if "4010" in lo else "sb_fan_5015"
+            visual_parts.append(VisualPart(tm, fan_lbl, COL_MOTOR_BODY, metallic=0.18, roughness=0.52))
+        elif any(
             k in lo
             for k in ("hardware", "screw", "insert", "m3x", "m3_", "magnet", "nut", "washer")
         ):

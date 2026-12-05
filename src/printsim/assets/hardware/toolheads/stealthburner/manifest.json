@@ -5,7 +5,7 @@
   "name": "Voron StealthBurner + Clockwork 2.5 (ABS/ASA)",
   "source_cad": "Stealthburner_CW2.5_Assembly.step",
   "source_url": "https://github.com/VoronDesign/Voron-Stealthburner",
-  "baked_at": "2026-11-29T06:12:17Z",
+  "baked_at": "2026-12-04T21:18:59Z",
   "reference_material_id": "abs_printed",
   "reference_youngs_modulus_pa": 2100000000.0,
   "reference_density_kg_m3": 1040.0,
@@ -17,7 +17,7 @@
   "num_dofs": 133116,
   "n_boundary_dofs": 12,
   "n_internal_modes": 6,
-  "rigid_body_max_freq_hz": 0.000773,
+  "rigid_body_max_freq_hz": 0.00075,
   "mass_kg": 0.140777,
   "com_mm": [
     -0.056,
@@ -54,7 +54,7 @@
   ],
   "visual_glb": "visual.glb",
   "visual_triangles": 31985,
-  "visual_bytes": 1598776,
+  "visual_bytes": 1599192,
   "cad_trust_pct": 86,
   "subparts": [
     {
@@ -963,5 +963,56 @@
       "metal_roughness_um": 1.6,
       "rough_contact_gamma": 0.4
     }
-  }
+  },
+  "fans": [
+    {
+      "id": "part_cooling_5015",
+      "name": "5015 Radial Part Cooling Blower",
+      "role": "part_cooling",
+      "form_factor": "5015_blower",
+      "printdb_id": "components/fans/gdstime-gdb5015-24v-dual-ball",
+      "mass_g": 27.0,
+      "size_mm": 50.0,
+      "pos_mm": [
+        0.0,
+        -48.5,
+        47.0
+      ],
+      "mount_base_mm": [
+        0.0,
+        -39.5,
+        47.0
+      ],
+      "mount_stiffness_n_per_mm": 95.0,
+      "is_polymer_mount": true,
+      "mesh_names": [
+        "sb_fan_5015",
+        "sb_fan_5015_46"
+      ]
+    },
+    {
+      "id": "heatsink_4010",
+      "name": "4010 Axial Hotend Heatsink Fan",
+      "role": "heatsink",
+      "form_factor": "4010_axial",
+      "printdb_id": "components/fans/sunon-mf40102v1-1000u-a99",
+      "mass_g": 15.6,
+      "size_mm": 40.0,
+      "pos_mm": [
+        0.1,
+        -62.2,
+        -7.7
+      ],
+      "mount_base_mm": [
+        0.1,
+        -52.5,
+        -7.7
+      ],
+      "mount_stiffness_n_per_mm": 110.0,
+      "is_polymer_mount": true,
+      "mesh_names": [
+        "sb_fan_4010"
+      ]
+    }
+  ]
 }

@@ -707,5 +707,81 @@
       "metal_roughness_um": 1.6,
       "rough_contact_gamma": 0.4
     }
-  }
+  },
+  "fans": [
+    {
+      "id": "part_cooling_left",
+      "name": "4010 Radial Part Cooling Blower (Left)",
+      "role": "part_cooling",
+      "form_factor": "4010_blower",
+      "printdb_id": "components/fans/gdstime-gdb4010-24v-9500rpm",
+      "mass_g": 12.0,
+      "size_mm": 40.0,
+      "pos_mm": [
+        -26.0,
+        -35.5,
+        -13.9
+      ],
+      "mount_base_mm": [
+        -19.0,
+        -35.5,
+        -13.9
+      ],
+      "mount_stiffness_n_per_mm": 135.0,
+      "is_polymer_mount": true,
+      "mesh_names": [
+        "xol_fan_37",
+        "xol_fan_48"
+      ]
+    },
+    {
+      "id": "part_cooling_right",
+      "name": "4010 Radial Part Cooling Blower (Right)",
+      "role": "part_cooling",
+      "form_factor": "4010_blower",
+      "printdb_id": "components/fans/gdstime-gdb4010-24v-9500rpm",
+      "mass_g": 12.0,
+      "size_mm": 40.0,
+      "pos_mm": [
+        25.4,
+        -36.6,
+        -13.9
+      ],
+      "mount_base_mm": [
+        19.0,
+        -36.6,
+        -13.9
+      ],
+      "mount_stiffness_n_per_mm": 135.0,
+      "is_polymer_mount": true,
+      "mesh_names": [
+        "xol_fan",
+        "xol_fan_38"
+      ]
+    },
+    {
+      "id": "heatsink_2510",
+      "name": "2510 Axial Hotend Heatsink Fan",
+      "role": "heatsink",
+      "form_factor": "2510_axial",
+      "printdb_id": "components/fans/delta-asb02505sha-ay6b",
+      "mass_g": 6.4,
+      "size_mm": 25.0,
+      "pos_mm": [
+        -0.1,
+        -49.4,
+        -13.8
+      ],
+      "mount_base_mm": [
+        -0.1,
+        -42.0,
+        -13.8
+      ],
+      "mount_stiffness_n_per_mm": 140.0,
+      "is_polymer_mount": true,
+      "mesh_names": [
+        "xol_fan_46"
+      ]
+    }
+  ]
 }
