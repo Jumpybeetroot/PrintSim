@@ -1,99 +1,61 @@
 {
-  "belt_dynamics": {
-    "coupling_kappa": 0.0,
-    "installed_pretension_n": 65.0,
-    "operating_pretension_n": 65.0,
-    "pluck_hz_150mm_installed": 240.9,
-    "pluck_hz_150mm_operating": 240.9,
-    "pretension_set_temp_c": null,
-    "tension_mismatch_pct": 0.0,
-    "thermal_tension_delta_n": 0.0
-  },
-  "max_cross_coupling_pct": 21.03,
-  "mode_freqs_hz": [
-    121.97,
-    126.22,
-    201.63,
-    210.12,
-    230.32,
-    247.52
-  ],
-  "recommended_max_accel_mm_s2": 30500.0,
   "shaper_x": {
     "axis": "X",
-    "belt_freq_hz": 186.02,
-    "bracket_freq_hz": 685.53,
-    "compliance_share_pct": {
-      "belt": 44.4,
-      "bracket": 3.3,
-      "frame": 34.0,
-      "motor": 18.3
-    },
-    "drive_freq_hz": 158.8,
     "effective_freq_hz": 129.04,
-    "estimated_ringing_ratio": 0.445,
-    "max_accel_mm_s2": 53900.0,
+    "structural_freq_hz": 176.48,
+    "belt_freq_hz": 186.02,
     "motor_freq_hz": 241.26,
-    "primary_bottleneck": "belt",
+    "bracket_freq_hz": 685.53,
+    "drive_freq_hz": 158.8,
     "recommended_shaper": "MZV",
-    "structural_freq_hz": 176.71
+    "max_accel_mm_s2": 53900.0,
+    "estimated_ringing_ratio": 0.445,
+    "primary_bottleneck": "belt",
+    "compliance_share_pct": {
+      "frame": 34.0,
+      "belt": 44.4,
+      "motor": 18.3,
+      "bracket": 3.3
+    }
   },
   "shaper_y": {
     "axis": "Y",
-    "belt_freq_hz": 118.03,
-    "bracket_freq_hz": 490.45,
-    "compliance_share_pct": {
-      "belt": 66.3,
-      "bracket": 3.8,
-      "frame": 11.6,
-      "motor": 18.3
-    },
-    "drive_freq_hz": 103.41,
     "effective_freq_hz": 97.2,
-    "estimated_ringing_ratio": 0.787,
-    "max_accel_mm_s2": 30500.0,
+    "structural_freq_hz": 190.14,
+    "belt_freq_hz": 118.03,
     "motor_freq_hz": 194.44,
-    "primary_bottleneck": "belt",
+    "bracket_freq_hz": 490.45,
+    "drive_freq_hz": 103.41,
     "recommended_shaper": "MZV",
-    "structural_freq_hz": 189.89
+    "max_accel_mm_s2": 30500.0,
+    "estimated_ringing_ratio": 0.787,
+    "primary_bottleneck": "belt",
+    "compliance_share_pct": {
+      "frame": 11.6,
+      "belt": 66.3,
+      "motor": 18.3,
+      "bracket": 3.8
+    }
   },
-  "workspace_cross_coupling": [
-    [
-      20.9,
-      18.21,
-      0.0,
-      18.21,
-      20.91
-    ],
-    [
-      19.51,
-      8.96,
-      0.0,
-      8.96,
-      19.51
-    ],
-    [
-      0.0,
-      0.0,
-      0.0,
-      0.0,
-      0.0
-    ],
-    [
-      19.78,
-      8.98,
-      0.0,
-      8.98,
-      19.77
-    ],
-    [
-      21.03,
-      18.3,
-      0.0,
-      18.29,
-      21.02
-    ]
+  "recommended_max_accel_mm_s2": 30500.0,
+  "mode_freqs_hz": [
+    121.97,
+    126.24,
+    202.45,
+    210.13,
+    230.37,
+    247.61
   ],
+  "belt_dynamics": {
+    "installed_pretension_n": 65.0,
+    "operating_pretension_n": 65.0,
+    "thermal_tension_delta_n": 0.0,
+    "pretension_set_temp_c": null,
+    "pluck_hz_150mm_installed": 240.9,
+    "pluck_hz_150mm_operating": 240.9,
+    "tension_mismatch_pct": 0.0,
+    "coupling_kappa": 0.0
+  },
   "workspace_freq_x": [
     [
       134.14,
@@ -133,7 +95,7 @@
   ],
   "workspace_freq_y": [
     [
-      100.61,
+      100.62,
       100.52,
       99.92,
       100.52,
@@ -150,7 +112,7 @@
       101.55,
       97.88,
       96.73,
-      97.87,
+      97.88,
       101.54
     ],
     [
@@ -167,5 +129,43 @@
       102.01,
       102.15
     ]
-  ]
+  ],
+  "workspace_cross_coupling": [
+    [
+      20.9,
+      18.21,
+      0.0,
+      18.21,
+      20.91
+    ],
+    [
+      19.51,
+      8.96,
+      0.0,
+      8.96,
+      19.51
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      19.78,
+      8.98,
+      0.0,
+      8.98,
+      19.77
+    ],
+    [
+      21.03,
+      18.3,
+      0.0,
+      18.3,
+      21.02
+    ]
+  ],
+  "max_cross_coupling_pct": 21.03
 }

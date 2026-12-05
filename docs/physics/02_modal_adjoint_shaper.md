@@ -981,6 +981,8 @@ The test that settles it is a free decay of a mass hung on a 6 mm and a 9 mm GT2
 
 ## 5. Structured Audit Findings Table
 
+The shaper regression gate scores paired measurements. It uses machine ID, axis, measured frequency and named shaper to identify the comparable cohort and lists added, removed and changed targets. The all-machine summary describes the current corpus. [Paired benchmark verification](../CODE_AND_MATH_REVIEW_2026-12-05.md#repair-verification)
+
 | Severity | File : Line | Finding & Quantitative Evidence | Concrete Recommended Fix |
 | :--- | :--- | :--- | :--- |
 | **RESOLVED** | `src/printsim/fea/rcsa.py:439` | **Carriage rotational damping & material-derived RCSA loss factors:** Dimensional $1/\omega_0$ bug previously suppressed carriage rotational damping by $1/\omega_0$; fixed to `* w`, and hardcoded metal (`0.025`) / bolted-joint (`0.04`) damping ratios replaced by `LOSS_FACTOR_TABLE`-backed `rcsa_substructure_damping_ratio` and `rcsa_bolted_joint_damping_ratio` (2026-12-05). | Resolved (`tests/test_per_mode_and_uncertainty_damping.py`). |

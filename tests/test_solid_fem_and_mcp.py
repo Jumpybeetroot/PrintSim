@@ -75,6 +75,19 @@ def test_stl_upload_solid_fea_endpoint() -> None:
     assert len(body["voxels"]) == body["num_elements"]
 
 
+def test_solid_stl_endpoint_reports_an_unsupported_load() -> None:
+    box = trimesh.creation.box(extents=[5.0, 5.0, 5.0])
+    separate = box.copy()
+    separate.apply_translation([15.0, 0.0, 0.0])
+    stl = trimesh.util.concatenate([box, separate]).export(file_type="stl")
+    response = TestClient(create_app()).post(
+        "/api/fea/solid-stl",
+        json={"stl_base64": base64.b64encode(stl).decode(), "fixed_face": "min_x", "load_face": "max_x"},
+    )
+    assert response.status_code == 400
+    assert "fixed face" in response.json()["detail"]
+
+
 def test_hotend_fvm_axial_profile_and_filament_rheology() -> None:
     """Verify FVM axial temperature drops monotonically from block to heatsink and TPU flows slower than PLA."""
     spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "corexy_voron_style.yaml")

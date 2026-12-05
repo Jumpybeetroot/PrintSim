@@ -189,9 +189,14 @@ def test_benchmark_regression_gate_exits_nonzero(tmp_path):
     assert same.exit_code == 0, same.output
     assert "No regression" in same.output
 
-    # Pretend the tracked baseline was 2 points more accurate than the model is now
+    # A perfect baseline on the very same measured axes must detect the real model's error.
     data = json.loads(baseline.read_text())
-    data["summary"]["all"]["overall_mape_pct"] = float(data["summary"]["all"]["overall_mape_pct"]) - 2.0
+    for row in data["machines"]:
+        for axis in ("x", "y"):
+            if row[f"{axis}_error_pct"] is not None:
+                row[f"predicted_{axis}_hz"] = row[f"measured_{axis}_hz"]
+                row[f"{axis}_error_pct"] = 0.0
+    data["summary"]["all"]["overall_mape_pct"] = 0.0
     baseline.write_text(json.dumps(data))
     worse = runner.invoke(app, [*args, "--compare", str(baseline), "--max-regression-pp", "0.3"])
     assert worse.exit_code == 1 and "REGRESSION" in worse.output

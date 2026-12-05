@@ -428,3 +428,69 @@ def test_umbilical_type_and_mass_override_affect_xy_moving_mass_and_shaper() -> 
     assert mo_can.shaper_y is not None and mo_cpap18.shaper_y is not None
     assert mo_can.shaper_x.effective_freq_hz > mo_cpap18.shaper_x.effective_freq_hz
     assert mo_can.shaper_y.effective_freq_hz > mo_cpap18.shaper_y.effective_freq_hz
+
+
+def test_toolhead_mount_upper_scales_with_vertical_arm_and_modal_exports_chassis_rotations() -> None:
+    """Upper extruder arm must not collapse when horizontal CoG offset shrinks, and modal exports toolhead_chassis rotations."""
+    from pathlib import Path
+
+    examples_dir = Path(__file__).resolve().parents[1] / "examples"
+    base = PrinterSpec.from_yaml(examples_dir / "voron_trident_300.yaml")
+    base.use_cad_superelements = False
+
+    def _upper_eiy_and_krot(spec: PrinterSpec) -> tuple[float, float]:
+        asm = build_assembly(spec)
+        m_up = next(m for m in asm.members if m.id == "toolhead_mount_upper")
+        l_up = float(
+            np.linalg.norm(
+                asm.node_map["toolhead_cog"].position_m
+                - asm.node_map["toolhead_chassis"].position_m
+            )
+        )
+        eiy = m_up.material.youngs_modulus_pa * m_up.profile.iy_m4
+        return eiy, eiy / l_up
+
+    # 1. Invariance to horizontal CoG Y offset (l_mount_m = 24 mm -> 2 mm -> 0.5 mm)
+    s_far = base.model_copy(deep=True)
+    s_far.toolhead.cog_offset_mm = [0.0, -42.0, 10.0]
+    s_near = base.model_copy(deep=True)
+    s_near.toolhead.cog_offset_mm = [0.0, -20.0, 10.0]
+    s_tiny = base.model_copy(deep=True)
+    s_tiny.toolhead.cog_offset_mm = [0.0, -18.5, 10.0]
+
+    eiy_far, krot_far = _upper_eiy_and_krot(s_far)
+    eiy_near, krot_near = _upper_eiy_and_krot(s_near)
+    eiy_tiny, krot_tiny = _upper_eiy_and_krot(s_tiny)
+    assert eiy_near == pytest.approx(eiy_far, rel=1e-9)
+    assert eiy_tiny == pytest.approx(eiy_far, rel=1e-9)
+    assert krot_tiny == pytest.approx(krot_far, rel=1e-9)
+
+    # 2. Invariance to Stage-1 carriage/rail compliance (Tap probe sits below toolhead_chassis)
+    s_tap = s_near.model_copy(deep=True)
+    s_tap.toolhead.z_probe_type = "printed_tap"
+    eiy_tap, krot_tap = _upper_eiy_and_krot(s_tap)
+    assert eiy_tap == pytest.approx(eiy_near, rel=1e-9)
+    assert krot_tap == pytest.approx(krot_near, rel=1e-9)
+
+    # 3. Monotonic with Stage-2 body material and vertical height l_upper_m
+    s_stiff = s_near.model_copy(deep=True)
+    s_stiff.toolhead.body_material = "ppa_cf_printed"
+    _, krot_stiff = _upper_eiy_and_krot(s_stiff)
+    assert krot_stiff > krot_near * 1.4
+
+    s_tall = s_near.model_copy(deep=True)
+    s_tall.toolhead.cog_offset_mm = [0.0, -20.0, 20.0]
+    _, krot_tall = _upper_eiy_and_krot(s_tall)
+    assert krot_tall < krot_near
+
+    # 4. Modal FEA exports toolhead_chassis rotations in ModeShape and to_dict()
+    asm_modal = build_assembly(s_near)
+    assert asm_modal.toolhead_junction_node_id == "toolhead_chassis"
+    mo = solve_modal_fea(asm_modal, num_modes=6)
+    mo_dict = mo.to_dict()
+    assert len(mo.modes) >= 1
+    for m, md in zip(mo.modes, mo_dict["modes"], strict=True):
+        assert "toolhead_chassis" in m.nodal_rotations
+        assert "toolhead_chassis" in md["nodal_rotations"]
+        assert len(m.nodal_rotations["toolhead_chassis"]) == 3
+        assert all(np.isfinite(m.nodal_rotations["toolhead_chassis"]))

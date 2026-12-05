@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -11,6 +12,151 @@ from scipy.linalg import eigh, solve
 from printsim.fea import assemble_global_matrices, solve_modal_fea, solve_static_fea
 from printsim.geometry import AssemblyModel, StructuralMember, StructuralNode, build_assembly
 from printsim.schema import PrinterSpec, get_material, get_profile
+
+
+_EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+
+
+def test_solid_requires_a_face_connected_path_to_the_fixture() -> None:
+    from printsim.fea.solid_fem import solve_solid_voxel_fea
+
+    grid = np.ones((3, 2, 2), dtype=bool)
+    grid[1] = False
+    with pytest.raises(ValueError, match="fixed face"):
+        solve_solid_voxel_fea(grid, 5, force_n=(50, 0, 0))
+
+    # Joining two blocks at a single edge cannot carry a bending couple.
+    hinged = np.zeros((2, 2, 1), dtype=bool)
+    hinged[0, 0] = hinged[1, 1] = True
+    with pytest.raises(ValueError, match="fixed face"):
+        solve_solid_voxel_fea(hinged, 5, force_n=(0, 0, 50))
+
+    # Two fully clamped parallel bars each carry half the end load.
+    bars = np.ones((3, 3, 1), dtype=bool)
+    bars[:, 1] = False
+    pair = solve_solid_voxel_fea(bars, 5, force_n=(50, 0, 0))
+    single = solve_solid_voxel_fea(bars[:, :1], 5, force_n=(25, 0, 0))
+    assert pair.max_displacement_um == pytest.approx(single.max_displacement_um)
+    assert pair.stiffness_n_per_mm == pytest.approx(2 * single.stiffness_n_per_mm)
+
+    # Unloaded, isolated material can contribute mass without changing the loaded bar's response.
+    island = np.zeros((3, 4, 1), dtype=bool)
+    island[:, 0] = True
+    island[1, 3] = True
+    with_island = solve_solid_voxel_fea(island, 5, force_n=(25, 0, 0))
+    assert with_island.mass_g > single.mass_g
+    assert with_island.stiffness_n_per_mm == pytest.approx(single.stiffness_n_per_mm)
+
+
+def test_stock_bedslinger_strength_envelopes_all_acceleration_directions() -> None:
+    from printsim.fea.beam3d import assemble_global_system, element_internal_forces
+    from printsim.fea.solver import build_inertial_load_vectors, shared_factorized_solver
+
+    spec = PrinterSpec.from_yaml(_EXAMPLES / "cartesian_bedslinger.yaml")
+    assembly = build_assembly(spec)
+    system = assemble_global_system(assembly)
+    fea = solve_static_fea(assembly, system=system, part_fields=False)
+    fx, fy, _, _ = build_inertial_load_vectors(
+        assembly, system.node_idx, len(system.F_grav), spec.kinematics.max_accel_mm_s2 * 1e-3
+    )
+    solve_rhs = shared_factorized_solver(system)
+    member, (dofs, *_) = next(
+        (m, block) for m, block in zip(assembly.members, system.member_blocks) if m.id == "x_gantry_r"
+    )
+    expected = {}
+    for angle in range(0, 360, 45):
+        x, y = np.cos(np.deg2rad(angle)), np.sin(np.deg2rad(angle))
+        u = solve_rhs(system.F_grav + fx * x + fy * y)
+        expected[angle] = element_internal_forces(
+            member, assembly.node_map[member.start_id].position_m, assembly.node_map[member.end_id].position_m,
+            u[dofs], include_gravity=True,
+        )
+    worst_angle = max(expected, key=lambda a: expected[a]["von_mises_mpa"])
+    worst = expected[worst_angle]
+    reported = next(m for m in fea.member_stresses if m.member_id == member.id)
+    assert reported.von_mises_mpa == pytest.approx(worst["von_mises_mpa"], rel=1e-7)
+    assert fea.min_safety_factor <= worst["safety_factor"] * (1.0 + 1e-7)
+    assert reported.governing_accel_xy == pytest.approx(
+        (math.cos(math.radians(worst_angle)), math.sin(math.radians(worst_angle))), abs=1e-12
+    )
+
+
+def test_panel_strength_reports_each_shells_governing_direction() -> None:
+    from printsim.fea.shell_mitc4 import mitc4_shell_von_mises_mpa
+
+    assembly = build_assembly(PrinterSpec.from_yaml(_EXAMPLES / "corexy_fixed_gantry_300.yaml"))
+    report = solve_static_fea(assembly, part_fields=False)
+    preload = solve_static_fea(assembly, accel_mm_s2=0, part_fields=False)
+    directions = [(math.cos(math.radians(a)), math.sin(math.radians(a))) for a in range(0, 360, 45)]
+    for shell, recovered in zip(assembly.shell_elements, report.shell_panel_stresses, strict=True):
+        # Evaluate the public, single-case shell operator on the reported six-DOF fields.
+        def element_field(displacements, rotations):
+            return 1e-3 * np.concatenate([displacements[n] + rotations[n] for n in shell.node_ids])
+
+        base = element_field(preload.nodal_displacements_mm, preload.nodal_rotations_mrad)
+        ux = element_field(report.nodal_displacements_x_mm, report.nodal_rotations_x_mrad)
+        uy = element_field(report.nodal_displacements_y_mm, report.nodal_rotations_y_mrad)
+        field = np.array([assembly.node_map[n].position_m for n in shell.node_ids])
+        stress = [
+            mitc4_shell_von_mises_mpa(
+                field, base + sx * ux + sy * uy, shell.material.youngs_modulus_pa,
+                shell.material.poisson_ratio, shell.thickness_m, shell.d_bend_nm,
+                shell.e_mem_h_n_m, shell.surface_modulus_pa,
+            )
+            for sx, sy in directions
+        ]
+        chosen = int(np.argmin(np.linalg.norm(np.array(directions) - recovered.governing_accel_xy, axis=1)))
+        # Each public field is rounded to 1e-9 m or rad.
+        assert recovered.von_mises_mpa == pytest.approx(max(stress), abs=1e-4)
+        assert stress[chosen] == pytest.approx(max(stress), abs=1e-4)
+
+
+@pytest.mark.parametrize("rel_pos", [(0.5, 0.5, 0.5), (0.0, 0.0, 0.95)])
+def test_bench_nozzle_stiffness_equals_work_conjugate_compliance(rel_pos) -> None:
+    from printsim.fea.beam3d import assemble_global_system
+    from printsim.fea.solver import shared_factorized_solver
+
+    spec = PrinterSpec.from_yaml(_EXAMPLES / "cartesian_bedslinger.yaml")
+    spec.frame.bench_surface = "wood_desk"
+    asm = build_assembly(spec, toolhead_rel_pos=rel_pos)
+    system = assemble_global_system(asm)
+    fea = solve_static_fea(asm, system=system, part_fields=False)
+    solve_rhs = shared_factorized_solver(system)
+    bed = system.node_idx[asm.bed_node_id] * 6
+    nozzle = system.node_idx[asm.nozzle_node_id] * 6
+    arm = asm.node_map[asm.nozzle_node_id].position_m - asm.node_map[asm.bed_node_id].position_m
+    for axis, direction in enumerate(np.eye(3)):
+        load = np.zeros(len(system.F_grav))
+        load[nozzle + axis] = 1.0
+        load[bed + axis] = -1.0
+        load[bed + 3 : bed + 6] = -np.cross(arm, direction)
+        result = getattr(fea, f"toolhead_stiffness_{'xyz'[axis]}_n_per_mm")
+        assert result == pytest.approx(1e-3 / (load @ solve_rhs(load)), rel=1e-8)
+
+
+def test_bench_connections_and_mass_pass_the_assembly_invariants() -> None:
+    from printsim.engine.invariants import check_structure_invariants
+
+    spec = PrinterSpec.from_yaml(_EXAMPLES / "corexy_fixed_gantry_300.yaml")
+    spec.frame.bench_surface = "wood_desk"
+    asm = build_assembly(spec)
+    checks = {c.check: c for c in check_structure_invariants(spec, "desk", assembly=asm)}
+    for name in ("elements_rigid_body_invariant", "mass_isotropic_and_conserved"):
+        assert checks[name].status == "pass", checks[name].measured
+    assert checks["mass_isotropic_and_conserved"].measured["mass_x_y_z_kg"] == pytest.approx(
+        [asm.total_mass_kg + 18.0] * 3
+    )
+
+
+def test_only_bolted_faces_report_spacer_stresses() -> None:
+    from printsim.schema.printer import PanelFaceOverride
+
+    spec = PrinterSpec.from_yaml(_EXAMPLES / "corexy_fixed_gantry_300.yaml")
+    spec.frame.panel_mounting = "clip_enclosure"
+    spec.frame.panel_spacer_mode = "bolt_standoffs"
+    spec.frame.panel_overrides = {"rear": PanelFaceOverride(mounting="bolted_structural")}
+    report = solve_static_fea(build_assembly(spec), part_fields=False)
+    assert {s.bay for s in report.panel_spacer_stresses} == {"rear_low", "rear_top"}
 
 
 def _cantilever_assembly(n_elems: int = 8, length_m: float = 0.5) -> AssemblyModel:

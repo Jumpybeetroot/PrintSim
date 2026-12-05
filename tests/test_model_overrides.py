@@ -851,7 +851,7 @@ def test_item_confidence_registry_completeness_all_14_catalogs() -> None:
             assert isinstance(meta["basis"], str) and len(meta["basis"].strip()) > 10
             assert isinstance(meta["caveat"], str) and len(meta["caveat"].strip()) > 10
             total_options += 1
-    assert total_options == 141
+    assert total_options == 142
 
 
 def test_per_item_confidence_differentiation_and_options_breakdown() -> None:
@@ -882,7 +882,7 @@ def test_per_item_confidence_differentiation_and_options_breakdown() -> None:
         "belt": 18,
         "belt_routing": 2,
         "gantry_bracket": 16,
-        "toolhead_preset": 22,
+        "toolhead_preset": 23,
         "toolhead_construction": 6,
         "z_probe": 9,
         "hotend_clamp": 16,

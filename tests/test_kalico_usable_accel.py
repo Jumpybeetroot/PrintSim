@@ -658,6 +658,10 @@ def test_belt_mismatch_zero_reproduces_the_numbers_before_it_reached_the_modal_s
     # + M5/T-slot lip normal stiffness cap on 4 mm Al panels): shaper_x effective_freq_hz shifts
     # +0.02 Hz (129.02 -> 129.04 Hz), shaper_y effective_freq_hz (97.20 Hz) and both max_accel
     # limits (53,900 / 30,500 mm/s2) stay unchanged.
+    # Re-pinned 2026-12-05 after sizing toolhead_mount_upper against its own vertical span l_upper_m
+    # and Stage-2 body stiffness (Pitfall 4C-4): mode_freqs_hz[1,2,4,5] nudge +0.02..+0.82 Hz and
+    # structural_freq_hz shifts ±0.25 Hz; effective shaper frequencies, max_accel, belt_dynamics,
+    # and workspace FRF grids stay unchanged.
     expected = json.loads(BASELINE_ZERO_MISMATCH.read_text(encoding="utf-8"))
     _assert_snapshot_matches_baseline(_mismatch_snapshot(0.0), expected)
 

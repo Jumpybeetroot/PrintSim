@@ -33,6 +33,7 @@ def test_all_baked_toolhead_manifests_declare_valid_fans() -> None:
         "dreadnaught_cpap",
         "trinity_1_6_dav",
         "trinity_1_6_chube",
+        "p4t",
         "vz_printhead_cnc",
         "vz_printhead_printed",
     }
@@ -98,6 +99,7 @@ def test_toolhead_fan_steiner_inertia_closed_form_and_mass_conservation() -> Non
         ("a4t_beacon", 3),
         ("dragon_burner", 3),
         ("trinity_1_6_dav", 3),
+        ("p4t", 3),
     ],
 )
 def test_cooling_fans_fea_modal_substructures_and_part_breakdown(

@@ -221,6 +221,9 @@ def test_calibrate_printer_against_adxl_contract_and_diagnostics() -> None:
         "simulated_shaper_freq_hz",
         "simulated_max_accel_mm_s2",
         "spectral_correlation",
+        "spectral_frac",
+        "spectral_band_nrmse",
+        "frac_band_hz",
         "sample_count",
         "diagnostics",
         "zv_readiness",
@@ -237,6 +240,8 @@ def test_calibrate_printer_against_adxl_contract_and_diagnostics() -> None:
     assert max(ax_x["simulated_psd_norm"]) == pytest.approx(1.0, abs=1e-4)
     assert min(ax_x["measured_psd_norm"]) >= 0.0
     assert ax_x["spectral_correlation"] > 0.85
+    assert ax_x["spectral_frac"] > 0.85
+    assert 0.0 <= ax_x["spectral_band_nrmse"] < 0.35
     assert abs(ax_x["peak_error_pct"]) < 2.0
 
     # Case 2: Softer real frame/belts (-30% peak) + higher damping (+0.04 zeta)

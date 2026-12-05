@@ -12,6 +12,37 @@ from printsim.thermal import (
 )
 
 
+def test_top_mounting_override_removes_lid_conductance_and_heat_capacity():
+    from printsim.schema.printer import PanelFaceOverride
+
+    spec = _enclosed_abs_spec(heater_id="monolith_500w_ptc", insulation_mm=10.0)
+    fitted = simulate_chamber_and_cpap(spec)
+    spec.frame.panel_overrides["top"] = PanelFaceOverride(mounting="none")
+    removed = simulate_chamber_and_cpap(spec)
+    spec.frame.panel_overrides.clear()
+    spec.frame.top_panel = False
+    open_top = simulate_chamber_and_cpap(spec)
+    assert removed.enclosure_ua_w_per_k > fitted.enclosure_ua_w_per_k
+    assert removed.enclosure_ua_w_per_k == pytest.approx(open_top.enclosure_ua_w_per_k)
+    assert removed.chamber_steady_temp_c == pytest.approx(open_top.chamber_steady_temp_c)
+    assert open_top.chamber_heatup_time_60c_s is not None
+    assert removed.chamber_heatup_time_60c_s == pytest.approx(open_top.chamber_heatup_time_60c_s)
+
+
+def test_mixed_mounting_standoff_gap_only_counts_the_bolted_face():
+    from printsim.schema.printer import PanelFaceOverride
+
+    spec = _enclosed_abs_spec()
+    spec.frame.panel_mounting = "clip_enclosure"
+    spec.frame.panel_overrides["rear"] = PanelFaceOverride(mounting="bolted_structural")
+    closed = simulate_chamber_and_cpap(spec)
+    spec.frame.panel_spacer_mode = "bolt_standoffs"
+    with_gap = simulate_chamber_and_cpap(spec)
+    rear_perimeter_m = 2.0e-3 * (spec.frame.width_mm + spec.frame.height_mm)
+    gap_area_m2 = rear_perimeter_m * spec.frame.panel_spacer_thickness_mm * 1e-3
+    assert with_gap.enclosure_ua_w_per_k - closed.enclosure_ua_w_per_k == pytest.approx(45.0 * gap_area_m2)
+
+
 def _enclosed_abs_spec(
     heater_id: str = "none",
     insulation_mm: float = 0.0,

@@ -302,6 +302,7 @@ EXPLICIT_TOOLHEADS = [
     ("trinity_1_6_dav", "unibody", 4, 4),
     ("trinity_1_6_chube", "unibody", 4, 4),
     ("stealthburner", "printhead_front", 4, 4),
+    ("p4t", "unibody", 4, 4),
 ]
 
 
@@ -560,7 +561,7 @@ def test_explicit_assets_respond_to_a_separate_x_carriage_material() -> None:
 
     # Explicit assets with no separate carriage bodies bolt straight to the rail block: the setting
     # is not offered and has no effect.
-    for toolhead_id in ("trinity_1_6_dav", "dreadnaught_cpap", "microwaved_bowden"):
+    for toolhead_id in ("trinity_1_6_dav", "dreadnaught_cpap", "microwaved_bowden", "p4t"):
         manifest = get_hardware_asset_manifest("toolheads", toolhead_id)
         assert manifest.get("joint_model") == "explicit" and not manifest.get("carriage_mount_subparts")
         k_ref, split = body_stage(toolhead_id)

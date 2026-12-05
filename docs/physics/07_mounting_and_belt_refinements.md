@@ -564,6 +564,17 @@ stiffness of 2–3× static that rises with mean load and falls with amplitude (
 guidance); that comes from the polymer's amorphous phase, which glass lacks, so it is an analogy
 only. The belt's dynamic ratio therefore rests on the controlled measurements in section 5.2.
 
+## 5.4 Static Gantry Parallelogram Skew, Opt-In Time-Domain Yaw & Verification Extensions (2026-12-05)
+
+1. **Static Parallelogram Skew (`fea/gantry_racking.py` → `compute_static_gantry_skew`)**:
+   Under unequal CoreXY belt tensions $T_A \neq T_B$ (mismatch percentage $p$, $\Delta T = T_A - T_B = T_0\,p/100$), opposing diagonal belt spans exert a net static racking couple $\tau = -W_g\,\Delta T$ across the XY-joint separation $W_g = x_r - x_l$. Against the series mechanical yaw stiffness $k_{\theta,\text{mech}} = (1/k_{\text{car,yaw}} + c_{\text{struct}})^{-1}$ (from Y-carriage yaw stiffness and FE-condensed beam/XY-joint compliance), the gantry settles to skew angle $\theta_{z,0} = \tau / k_{\theta,\text{mech}}$, yielding printed square diagonal discrepancy $e_{\text{diag}} = \sqrt{2}\,L_{\text{sq}}\,|\sqrt{1+\sin|\theta_{z,0}|}-\sqrt{1-\sin|\theta_{z,0}|}| \approx \sqrt{2}\,L_{\text{sq}}\,|\theta_{z,0}|$.
+2. **Opt-In Beam-Yaw DOF in Time-Domain Belt Simulator (`fea/belt_drive_sim.py` → `BeltSimOptions(enable_yaw=True)`)**:
+   Adds the gantry yaw coordinate $\theta_z$ coupled to the exact geometric per-span yaw lever $j_{\theta,s} = \partial\Lambda_s/\partial\theta_z$, off-center toolhead inertia $m_{\text{th}} d(x)$ with exact energy-conserving Coriolis/centrifugal terms, $k_{\theta,\text{mech}} / c_{\theta,\text{mech}}$, and A/B pretension split, recording `yaw_rad` and `yaw_peak_mrad` / `yaw_steady_mrad` / `predicted_100mm_diag_skew_mm` in `BeltDriveSimResult.summary()`.
+3. **Broadband Spectral FRAC, Per-DOF MAF & Sparse Legendre PCE Sobol (`fea/adxl_calibration.py`, `engine/signoff.py`, `engine/pce_sensitivity.py`)**:
+   - `compute_spectral_frac()` evaluates amplitude-spectrum FRAC over the active resonance band (`25–120 Hz`) plus peak-normalized band NRMSE on every `AxisCalibrationResult`.
+   - `compute_shared_node_maf()` pairs shared-node MAC with per-DOF Modal Assurance Fit residuals (`maf_max_dof_residual`, `maf_worst_dof`, `maf_top_node_residuals`, satisfying $\|\mathbf{r}\|_2^2 = 1 - \text{MAC}$) inside `match_modes_across_levels()`.
+   - `engine/pce_sensitivity.py` (`printsim signoff --pce-sensitivity`) fits a pure-NumPy Blatman–Sudret (2011) hyperbolic sparse Legendre PCE via OMP + analytical QR hat-matrix LOO cross-validation ($Q^2_{\text{LOO}}$) over variance-matched LHS draws (`scale = 1 + sqrt(3) * sigma_rel * u`) to extract closed-form first-order ($S_i$), total-effect ($S_{Ti}$), and pairwise interaction ($S_{ij}$) Sobol indices.
+
 ## 6. References
 
 - Wickert, J. A. & Mote, C. D. (1990), "Classical Vibration Analysis of Axially Moving Continua," *ASME J. Appl. Mech.*, 57(3), 738–744 (moving-string natural frequencies).

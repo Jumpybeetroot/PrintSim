@@ -211,10 +211,12 @@ def test_b05_motor_max_velocity_solves_torque_balance_beyond_corner_speed() -> N
     # B-05: real torque-balance max velocity strictly exceeds the corner speed (no hard cutoff at corner)
     assert kin.motor_max_velocity_mm_s > corner_vel_corexy_mm_s + 100.0
 
-    # At the reported motor_max_velocity_mm_s, CoreXY diagonal RPM gives T_avail / sf == T_req_reserve
+    # At the reported motor_max_velocity_mm_s, CoreXY diagonal RPM gives T_avail(T_w) / sf == T_req_reserve
     v_sol_m_s = kin.motor_max_velocity_mm_s * 1e-3
     rpm_sol = (v_sol_m_s * math.sqrt(2.0) / (2.0 * math.pi * r_p)) * 60.0
-    t_avail_sol = stepper_available_torque_nm(st, rpm_sol, drive_type=spec.kinematics.drive_type)
+    t_avail_sol = stepper_available_torque_nm(
+        st, rpm_sol, drive_type=spec.kinematics.drive_type, winding_temp_c=kin.motor_est_temp_c
+    )
     m_x_mot = asm.x_moving_mass_kg + 2.0 * st.rotor_inertia_kg_m2 / (r_p**2)
     m_y_mot = asm.y_moving_mass_kg + 2.0 * st.rotor_inertia_kg_m2 / (r_p**2)
     f_belt_drag = 0.60 * 2.5 * max(float(spec.gantry.belt.rolling_drag_mult), 0.5)
@@ -358,7 +360,8 @@ def test_group_e_hotend_loss_bed_target_and_02x04_linear_speed() -> None:
         th_pla.max_volumetric_flow_mm3_s / (0.20 * 0.40), rel=1e-9
     )
 
-    # 2. Steady heat loss matches R_hb+R_hs conduction + exact 0.050 W/K FVM block+nozzle loss
+    # 2. Heatbreak and parasitic block-to-sink paths are in parallel, in series
+    # with the heatsink resistance. The block and nozzle also lose heat directly.
     he = spec.toolhead.hotend
     r_in = (he.heatbreak_id_mm * 1e-3) * 0.5
     r_out = r_in + he.heatbreak_wall_mm * 1e-3
@@ -366,7 +369,8 @@ def test_group_e_hotend_loss_bed_target_and_02x04_linear_speed() -> None:
     r_hb = th_pla.heatbreak_thermal_resistance_k_w
     assert area_hb > 0.0
     dt_pla = th_pla.target_temp_c - max(he.ambient_temp_c, spec.frame.chamber_temp_c)
-    expected_loss = dt_pla / (r_hb + he.heatsink_thermal_resistance_k_w) + 0.050 * dt_pla
+    r_block_sink = 1.0 / (1.0 / r_hb + 0.016)
+    expected_loss = dt_pla / (r_block_sink + he.heatsink_thermal_resistance_k_w) + 0.050 * dt_pla
     assert th_pla.steady_heat_loss_w == pytest.approx(expected_loss, rel=1e-9)
 
     # 3. Bed heatup time actually uses filament bed_target (PLA 60C < PETG 80C < ABS 105C)

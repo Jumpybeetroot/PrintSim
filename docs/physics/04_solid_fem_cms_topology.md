@@ -5,6 +5,10 @@
 
 ---
 
+## Hex8 support and equilibrium checks (December 2026)
+
+The voxel solver requires a finite-area material path from each loaded component to the fixed face. A point or edge contact on its own cannot represent a bonded continuum joint. Multiple disjoint components can be independently clamped at the fixed face. A fully isolated, unloaded component contributes to part mass and has zero strain. The solver checks that the summed fixture reaction balances the applied force before recovering stress and assigning a safety factor. A missing load path produces a diagnostic through the solid-part API. [Hex8 solver](../../src/printsim/fea/solid_fem.py) · [Solid STL endpoint regression](../../tests/test_solid_fem_and_mcp.py)
+
 ## 1. Tensor Conventions & 3D Constitutive Models (`solid_fem.py`, `tet_fem.py`)
 
 ### 1.1 Engineering Voigt Notation
@@ -129,7 +133,7 @@ By virtual work $\delta W = \mathbf{f}_p^T \delta \mathbf{u}_p$, the equivalent 
 - **RBE2 (`interface_mode="rbe2"`)**: Enforces $\mathbf{w}_{\text{warp}} \equiv \mathbf{0}$ ($\mathbf{u}_p = \mathbf{R}_u \mathbf{q}_{\text{vp}}$), rigidly locking the mounting face. By Rayleigh's monotonicity theorem, $\mathbf{K}_{\text{RBE2}} \succeq \mathbf{K}_{\text{RBE3}}$.
 
 ### 3.2.1 Explicit Bolted Assemblies of Printed Bodies (`cad_assets/explicit_assembly.py`, `fea/print_structure.py`, `fea/bolted_joint.py`)
-Used for eight toolheads (`manifest["joint_model"] == "explicit"`): `dreadnaught_cpap`, `archetype_cpap`, `xol_compact`, `stealthburner` (also the structure of `stealthburner_tap`, by `structural_asset_id`), `trinity_1_6_dav`, `trinity_1_6_chube`, and the metal `microwaved_bowden` and `microwaved_bowden_chube` (one fully dense isotropic body each, held by its screws). It replaces three lumped choices (the `0.55×` printed factor, the `0.58×` bolted-seam factor, RBE2 vs RBE3 port patches) with the parts, screws and contact faces themselves. No constant is fitted to a printer measurement.
+Used for nine toolheads (`manifest["joint_model"] == "explicit"`): `dreadnaught_cpap`, `archetype_cpap`, `xol_compact`, `stealthburner` (also the structure of `stealthburner_tap`, by `structural_asset_id`), `trinity_1_6_dav`, `trinity_1_6_chube`, `p4t`, and the metal `microwaved_bowden` and `microwaved_bowden_chube` (one fully dense isotropic body each, held by its screws). It replaces three lumped choices (the `0.55×` printed factor, the `0.58×` bolted-seam factor, RBE2 vs RBE3 port patches) with the parts, screws and contact faces themselves. No constant is fitted to a printer measurement.
 
 - **Print structure per element.** With $\mathbf{b}$ the build direction and $\mathbf{n}$ the direction from an element's centroid to the nearest surface point, the solid shell thickness along $\mathbf{n}$ is
   $$t(\mathbf{n}) = \left[\frac{1-(\mathbf{n}\cdot\mathbf{b})^2}{t_w^2} + \frac{(\mathbf{n}\cdot\mathbf{b})^2}{t_{tb}^2}\right]^{-1/2}, \qquad t_w = N_{\text{walls}}\,w_{\text{line}}, \quad t_{tb} = N_{\text{layers}}\,h_{\text{layer}}$$

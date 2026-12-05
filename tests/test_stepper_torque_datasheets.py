@@ -14,6 +14,9 @@ Sources:
   (PrintDB components/motors/ldo-42sth48-2804ah).
 - Leadshine 42CM06 product-page speed-torque chart, 24 V / 2.5 A RMS
   (PrintDB components/motors/leadshine-42cm06).
+- STEPPERONLINE 17HS19-2004S1 (24 V / 2.0 A half-step, 1.8 deg), 17HM19-2004S
+  (24 V / 2.0 A full-step, 0.9 deg), and MOONS' MS17HD6P4200 (12/24/36 V / 2.0 A RMS, 1.8 deg)
+  official digitized torque-speed curves (PrintDB data/curves/motors/).
 """
 
 from __future__ import annotations
@@ -26,7 +29,15 @@ from printsim.kinematics.solvers import stepper_available_torque_nm
 from printsim.schema import StepperSpec
 
 
-def _motor(t_hold: float, i_rated: float, r_ohm: float, l_mh: float, v_bus: float, i_run: float) -> StepperSpec:
+def _motor(
+    t_hold: float,
+    i_rated: float,
+    r_ohm: float,
+    l_mh: float,
+    v_bus: float,
+    i_run: float,
+    steps_per_rev: int = 200,
+) -> StepperSpec:
     return StepperSpec(
         holding_torque_nm=t_hold,
         rated_current_a=i_rated,
@@ -34,7 +45,7 @@ def _motor(t_hold: float, i_rated: float, r_ohm: float, l_mh: float, v_bus: floa
         phase_resistance_ohm=r_ohm,
         inductance_mh=l_mh,
         supply_voltage_v=v_bus,
-        steps_per_rev=200,
+        steps_per_rev=steps_per_rev,
     )
 
 
@@ -54,13 +65,37 @@ LEADSHINE_42CM06_24V = _motor(0.60, 2.5, 0.9, 1.6, 24.0, 2.5), [
     (200, 0.621), (400, 0.608), (600, 0.569), (800, 0.502), (1000, 0.434), (1200, 0.369),
     (1600, 0.277), (2000, 0.216), (2400, 0.199),
 ]
+STEPPERONLINE_17HS19_2004S1_24V_HALF_STEP = _motor(0.59, 2.0, 1.4, 3.0, 24.0, 2.0), [
+    (120, 0.43), (150, 0.42), (180, 0.42), (300, 0.42), (375, 0.40), (450, 0.39),
+    (600, 0.33), (750, 0.23),
+]
+STEPPERONLINE_17HM19_2004S_24V_FULL_STEP_09DEG = _motor(0.46, 2.0, 1.45, 4.0, 24.0, 2.0, steps_per_rev=400), [
+    (150, 0.324), (225, 0.334), (300, 0.363), (375, 0.353), (450, 0.343),
+    (525, 0.338), (600, 0.275), (675, 0.216), (750, 0.128),
+]
+MOONS_MS17HD6P4200_12V = _motor(0.63, 2.0, 1.3, 2.9, 12.0, 2.0), [
+    (100, 0.461), (150, 0.439), (250, 0.352), (350, 0.264), (500, 0.189), (750, 0.131), (1100, 0.093),
+]
+MOONS_MS17HD6P4200_24V = _motor(0.63, 2.0, 1.3, 2.9, 24.0, 2.0), [
+    (200, 0.464), (300, 0.445), (400, 0.415), (500, 0.375), (600, 0.328),
+    (900, 0.230), (1200, 0.176), (1700, 0.126),
+]
+MOONS_MS17HD6P4200_36V = _motor(0.63, 2.0, 1.3, 2.9, 36.0, 2.0), [
+    (300.6, 0.465), (420.3, 0.452), (636.5, 0.411), (898.2, 0.337),
+    (1200.5, 0.263), (1494.0, 0.215), (1798.7, 0.182),
+]
 #: name -> (curve, sine_drive). Sine-drive curves read about T_h at rated current at low speed and are
-#: compared with the FOC model too; full-step chopper curves only with the open-loop model.
+#: compared with the FOC model too; full-/half-step chopper curves only with the open-loop model.
 ALL_CURVES = {
     "nanotec_st4118l3004_48v": (NANOTEC_ST4118L3004_48V, True),
     "nanotec_sc4118l1804_48v": (NANOTEC_SC4118L1804_48V, True),
     "ldo_2804ah_24v_full_step": (LDO_2804AH_24V_FULL_STEP, False),
     "leadshine_42cm06_24v": (LEADSHINE_42CM06_24V, True),
+    "stepperonline_17hs19_2004s1_24v": (STEPPERONLINE_17HS19_2004S1_24V_HALF_STEP, False),
+    "stepperonline_17hm19_2004s_24v_09deg": (STEPPERONLINE_17HM19_2004S_24V_FULL_STEP_09DEG, False),
+    "moons_ms17hd6p4200_12v": (MOONS_MS17HD6P4200_12V, False),
+    "moons_ms17hd6p4200_24v": (MOONS_MS17HD6P4200_24V, False),
+    "moons_ms17hd6p4200_36v": (MOONS_MS17HD6P4200_36V, False),
 }
 
 
@@ -210,3 +245,85 @@ def test_voltage_limited_torque_uses_saturation_below_rated_current():
     assert 0 < alpha < 1
     torque = motor.effective_holding_torque_nm * phasor.torque_scale(math.pi / 2, 1.0, omega, omega)
     assert torque == pytest.approx(motor.torque_at_rms_current_nm(alpha * motor.run_current_a))
+
+
+def test_torsional_stiffness_collapses_consistently_with_pullout_torque() -> None:
+    """Stiffness must match p*T_h*eta_V below pull-out collapse and reach 0 past back-EMF collapse."""
+    st = StepperSpec(preset_id="ldo_2504ac", run_current_a=1.45, supply_voltage_v=24.0)
+    # Normal operating speed: pullout_torque_efficiency == 1.0 >= dynamic_voltage_efficiency
+    k_334 = st.torsional_stiffness_nm_per_rad(rpm=334.0)
+    assert k_334 == pytest.approx(
+        st.pole_pairs * st.effective_holding_torque_nm * st.dynamic_voltage_efficiency(334.0),
+        rel=1e-9,
+    )
+    # Above back-EMF collapse (1500 rpm @ 24 V): pull-out torque is 0, so stiffness must also be 0.
+    assert st.pullout_torque_efficiency(1500.0) == 0.0
+    assert st.torsional_stiffness_nm_per_rad(rpm=1500.0) == 0.0
+
+
+def test_ndfeb_magnet_flux_thermal_derating_and_hot_stiffness() -> None:
+    """Reversible NdFeB flux loss (-0.12%/K from 25 C) derates static torque, K_e, and stiffness."""
+    st = StepperSpec(preset_id="ldo_2504ac", run_current_a=2.5, supply_voltage_v=24.0)
+    assert st.magnet_flux_retention(None) == 1.0
+    assert st.magnet_flux_retention(25.0) == pytest.approx(1.0)
+    assert st.magnet_flux_retention(120.0) == pytest.approx(1.0 - 0.0012 * 95.0, rel=1e-9)
+
+    t_cold = st.torque_at_rms_current_nm(2.5)
+    t_hot = st.torque_at_rms_current_nm(2.5, magnet_temp_c=120.0)
+    assert t_hot / t_cold == pytest.approx(0.886, rel=1e-6)
+
+    k_cold = st.torsional_stiffness_nm_per_rad(rpm=250.0)
+    k_hot = st.torsional_stiffness_nm_per_rad(rpm=250.0, winding_temp_c=120.0, magnet_temp_c=120.0)
+    assert k_hot < k_cold
+    # Copper TCR referenced to 25 C is 0.003854/K (+36.61% at 120 C, not the 20 C 0.00393 value)
+    assert st.resistance_at_temp_ohm(120.0) / st.phase_resistance_ohm == pytest.approx(
+        1.0 + 0.003854 * 95.0, rel=1e-6
+    )
+
+
+def test_foc_belt_drive_model_saturates_torque_at_current_and_voltage_limits() -> None:
+    """FOC drive in BeltDriveModel stays linear at small angle error and clips at motor torque ceiling."""
+    from pathlib import Path
+    import numpy as np
+    from printsim.fea.belt_drive_sim import build_belt_drive_model
+    from printsim.geometry import build_assembly
+    from printsim.schema import PrinterSpec
+
+    spec = PrinterSpec.from_yaml(Path(__file__).resolve().parents[1] / "examples" / "voron_trident_300.yaml")
+    spec.kinematics.drive_type = "foc_servo"
+    asm = build_assembly(spec)
+    mdl = build_belt_drive_model(asm)
+    assert mdl.magnetic_pole_pairs == 0.0
+    assert mdl.servo_peak_torque_nm is not None and mdl.voltage_limit is not None
+
+    # Small error stays exact linear spring
+    tiny_err = np.full(len(mdl.drive_rot_idx), 1e-4)
+    tau_small = mdl.drive_restoring_torque_nm(tiny_err, 0.0, 0.0)
+    assert np.allclose(tau_small, mdl.rot_k_theta[mdl.drive_rot_idx] * tiny_err, rtol=1e-9)
+
+    # Huge error clips to static peak torque at rest, and drops further at high motoring speed
+    huge_err = np.full(len(mdl.drive_rot_idx), 1.0)
+    tau_rest = mdl.drive_restoring_torque_nm(huge_err, 0.0, 0.0)
+    assert np.allclose(tau_rest, mdl.servo_peak_torque_nm, rtol=1e-9)
+    omega_hi = 1100.0 * 2.0 * math.pi / 60.0  # above 24 V corner speed for LDO 2504AC
+    tau_fast_motor = mdl.drive_restoring_torque_nm(huge_err, omega_hi, omega_hi)
+    tau_fast_brake = mdl.drive_restoring_torque_nm(-huge_err, omega_hi, omega_hi)
+    assert np.all(tau_fast_motor < tau_rest)
+    assert np.all(np.abs(tau_fast_brake) == pytest.approx(mdl.servo_peak_torque_nm, rel=1e-9))
+
+
+def test_sil_plant_params_hydrates_xy_stepper_fields() -> None:
+    """PlantParams.from_printer_spec reads xy_stepper (R, L, J, V_bus, I_peak, Kt) instead of falling back."""
+    from pathlib import Path
+    from printsim.schema import PrinterSpec
+    from printsim.sil.plant import PlantParams
+
+    spec = PrinterSpec.from_yaml(Path(__file__).resolve().parents[1] / "examples" / "voron_trident_300.yaml")
+    p = PlantParams.from_printer_spec(spec)
+    st = spec.kinematics.xy_stepper
+    assert p.r_phase_ohm == pytest.approx(st.phase_resistance_ohm)
+    assert p.l_phase_h == pytest.approx(st.inductance_mh * 1e-3)
+    assert p.rotor_inertia_kg_m2 == pytest.approx(st.rotor_inertia_kg_m2)
+    assert p.v_bus_usable_v == pytest.approx(0.92 * st.supply_voltage_v)
+    assert p.i_peak_max_a == pytest.approx(st.run_current_a * math.sqrt(2.0))
+    assert p.kt_peak_nm_per_a == pytest.approx(st.holding_torque_nm / (st.rated_current_a * math.sqrt(2.0)))

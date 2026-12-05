@@ -89,6 +89,11 @@ Separate magnitude-only PSDs cannot recover relative nozzle-to-bed motion becaus
 
 ### Multi-Architecture Plans (Rank 9)
 - **CoreXY:** Run Section 3 (center + edge + `+50 g` toolhead mass). Document 2WD vs. AWD, belt width, and gantry beam/rail spec.
+- **CoreXY Controlled Belt-Detuning & 5-Point / 2-Z Spatial Coupling Test (Out-of-Sample Racking Validation):**
+  1. Start from a balanced CoreXY baseline (A and B belt pluck matched within `<= 3 Hz`, ideally `+/- 1 Hz`, on a standardized 150 mm span) after `10-20 h` of belt break-in, fans disabled, `sweeping_period=0`, and `MEASURE_AXES_NOISE < 100`.
+  2. Run `TEST_RESONANCES` along `AXIS=X`, `AXIS=Y`, and both belt-isolation diagonals (`AXIS=1,1` and `AXIS=1,-1`) at **5 workspace positions** (Center + all 4 corners: FL, FR, BL, BR) and **2 Z elevations** (e.g., `Z = 20 mm` and `Z = 220 mm` on flying-gantry builds) to separate belt-length drift from frame-height bending.
+  3. **Controlled ~10 Hz Belt-Detuning Perturbation:** Hold Belt A fixed and detune Belt B by ~10 Hz (typically ~15–20% tension drop). Repeat the 5-point sweep to test out-of-sample quadrant asymmetry (FL/BR geometric amplification of cross-axis modal tilt vs. FR/BL partial cancellation) and print a **100 mm calibration square** (measuring diagonals `|AC - BD|` with calibrated calipers/micrometer) to validate `gantry_racking.compute_static_gantry_skew()` and `belt_drive_sim.py` (`enable_yaw=True`) against a `+/- 0.05 mm` skew gate.
+  4. Restore matched A/B belt tension (`A -> B -> A'`) and verify return to baseline.
 - **Bedslinger:** Weigh the complete moving Y-bed assembly (carriage, plate, magnet, build sheet). Run 3× sweeps on X and Y at **two bed loads**:
   1. Empty bed (`+0 g`)
   2. Loaded bed (`+250 g` or `+500 g` rigid mass clamped at bed center)
@@ -122,14 +127,29 @@ The coupon fits inside a `70 × 60 mm` footprint (default origin `(40, 40)` mm) 
 - Filament material, brand, color, and spool/lot ID; nozzle & bed temperatures (°C)
 - **Elapsed motion time** (s, excluding heat-up/homing)
 - **Weighed part mass** (g, ±0.01 g)
-- **Ringing wall:** measured wavelength (mm) and peak-to-valley amplitude (µm) at 5 mm, 15 mm, and 30 mm past the 90° corner (state instrument & resolution)
+- **Ringing wall:** measured wavelength (mm) and peak-to-valley amplitude (µm) at 5 mm, 15 mm, and 30 mm past the 90° corner (state instrument & resolution).
+  - **ISO 21920 / ISO 25178 Artifact Separation (Optical Profilometry / Laser Triangulation):** Where non-contact profilometry or laser triangulation is available, decompose the ringing-wall profile via Gaussian/robust-Gaussian cutoffs into **form** (frame skew / bow), **mid-band waviness** ($W_q$ / $S_q$, decaying post-corner mechanical ringing at $\lambda = V / f_n$), and **short-wavelength roughness** (layer lines and persistent non-decaying 2 mm GT2 tooth-pitch VFAs or speed-dependent stepper MRR ripples). Print one PA-off baseline coupon before PA-on verification so extruder-retraction transients do not pollute mechanical ringing residuals.
 - **Speed-step wall:** measured wall thickness/bead width (mm) in slow-1, fast, and slow-2 zones, plus corner bulge width (mm)
 - **First-layer patch:** thickness (µm) at center and 4 corners + visual/tactile adhesion & warp note
 - **Repeatability:** print ≥2 coupons per setting and report mean ± half-range.
 
 ---
 
-## 8. Data Packaging & Verification Commands
+## 8. Quantitative Correlation & Acceptance Gates (ASME V&V 10 Aligned)
+
+Alongside peak-frequency MAPE and shaper-recommendation match, score ADXL and modal validation runs with:
+
+| Metric | Implementation | Proposed Campaign Target |
+| :--- | :--- | :--- |
+| **Peak frequency error** | `adxl_calibration.py` (`peak_error_pct`) | `<= 3%` at center; `<= 5%` at corners & detuned-belt state |
+| **Broadband Spectral FRAC** | `adxl_calibration.compute_spectral_frac()` (`spectral_frac`, `spectral_band_nrmse`) | `FRAC >= 0.85` over active resonance band (25–120 Hz) on amplitude spectrum $\sqrt{\text{PSD}}$ |
+| **Modal Collinearity & Per-DOF Fit (MAC + MAF)** | `signoff.compute_shared_node_maf()` (`mac`, `maf_max_dof_residual`, `maf_worst_dof`) | Diagonal `MAC >= 0.90`, off-diagonal `< 0.20`, low localized `maf_max_dof_residual` |
+| **Global Interaction Sensitivity (PCE Sobol)** | `pce_sensitivity.run_pce_global_sensitivity()` (`printsim signoff --pce-sensitivity`) | `Q^2_LOO >= 0.90` on sparse Legendre PCE; freeze inputs with $S_{Ti} < 0.02$ before inverse fitting |
+| **Static Skew & Belt Pluck** | `gantry_racking.compute_static_gantry_skew()` & `belt_drive_sim.py` (`enable_yaw=True`) | Plucked frequency within `+/- 2 Hz`; 100 mm diagonal skew `|AC - BD|` within `+/- 0.05 mm` |
+
+---
+
+## 9. Data Packaging & Verification Commands
 
 Store local raw CSVs under `data/touchstones/adxl_csvs/<machine_id>/` using:
 `<YYYY-MM-DD>_<condition>_<pos>_<axis>_run<1..3>.csv`
@@ -137,6 +157,13 @@ Store local raw CSVs under `data/touchstones/adxl_csvs/<machine_id>/` using:
 ```bash
 # Parse firmware console output or CSV into benchmark YAML
 uv run printsim parse-shaper-output pasted.txt
+
+# Separate pure dynamic belt EA_dyn, tan(delta), and clamp compliance from two-length rig CSVs (Test 2)
+uv run printsim belt-rig-fit belt_rig_runs.csv --ea-static-n 16900
+
+# Invert true modal stiffness k_eff & mass m_eff from a +50 g bolted test mass shift (Test 3; 4.0 s Welch -> df=0.25 Hz)
+uv run printsim mass-delta-stiffness 56.0 53.5 50.0 --df-hz 0.25
+uv run printsim mass-delta-stiffness --base-csv raw_base.csv --added-csv raw_plus50g.csv --delta-mass-g 50.0 --window-sec 4.0
 
 # Audit gold checklist compliance
 uv run printsim shaper-benchmark --gold-audit

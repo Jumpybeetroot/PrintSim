@@ -15,6 +15,29 @@ EXAMPLES_DIR = Path(__file__).resolve().parent.parent / "examples"
 BEDSLINGER_YAML = EXAMPLES_DIR / "cartesian_bedslinger.yaml"
 
 
+def test_bundled_and_direct_runs_preserve_automatic_and_explicit_bed_targets():
+    from printsim.engine.evaluator import evaluate_printer
+    from printsim.engine.manifest import build_run_manifest, replay_from_manifest
+
+    digests = []
+    for explicit_target, expected in [(None, 105.0), (60.0, 60.0)]:
+        spec = PrinterSpec.from_yaml(BEDSLINGER_YAML)
+        if explicit_target is not None:
+            spec.bed.target_temp_c = explicit_target
+        options = dict(filament_id="abs", include_advanced_analysis=False, part_fields=False)
+        manifest = build_run_manifest(spec, bundle_spec=True, **options)
+        digests.append(manifest.spec_digest)
+        direct = evaluate_printer(spec, **options)
+        replay = replay_from_manifest(manifest)
+        for report in (direct, replay):
+            assert report.thermal.bed_target_temp_c == report.thermal_structural.bed_target_temp_c == expected
+            assert report.assembly.spec.bed.target_temp_c == expected
+        assert replay.thermal.bed_heatup_time_100c_s == direct.thermal.bed_heatup_time_100c_s
+        assert ("target_temp_c" in manifest.bundled_spec["bed"]) == (explicit_target is not None)
+        assert ("target_temp_c" in direct.spec.model_dump()["bed"]) == (explicit_target is not None)
+    assert digests[0] != digests[1]
+
+
 def test_underpowered_bed_reports_unreachable_and_exposes_contract():
     """Rank 14 repro: 300x300 mm, 60 W bed targeting 100 C with ABS cannot reach target."""
     spec = PrinterSpec.from_yaml(BEDSLINGER_YAML)

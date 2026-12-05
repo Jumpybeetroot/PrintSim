@@ -9,6 +9,12 @@
 
 ---
 
+## Static load cases and compliant supports (December 2026)
+
+For each of the eight axial and diagonal XY acceleration directions, static analysis superposes gravity, belt preload and the directional inertial load. Each beam and shell records its largest recovered von Mises stress and the corresponding unit direction `governing_accel_xy`. The global safety factor is the minimum across physical members and shells. The deformed-shape display uses the direction of maximum nozzle-to-bed displacement. Spacer stress recovery uses the connections on faces with bolted structural mounting. [Static solver](../../src/printsim/fea/solver.py)
+
+For a compliant support the bed work point follows the bed reference node by translation plus rotation through the arm **r** from the node to the work point. A unit stiffness probe in direction **e** applies **+e** at the nozzle, **−e** at the bed node and **−r × e** about that node. This makes the measured displacement equal to the work of the applied unit load. The printer-to-bench spring acts at the benchtop contact point. The translational mass check includes the effective bench mass whenever the model includes a compliant bench. Shipping mass covers the printer. [Analytical and assembly regressions](../../tests/test_fea.py)
+
 ## Executive Summary
 
 The core finite element kernels (`beam3d.py` 12×12 stiffness/mass matrices, `shell_mitc4.py` Bathe-Dvorkin covariant shear tying & Mindlin-Reissner bending operators, and `fastener_spring_matrices` eccentric CBUSH transformation) are mathematically sound and match closed-form analytical solutions (Euler-Bernoulli beam theory, distorted-quad membrane/bending patch tests, Timoshenko/Leissa plate theory) to machine precision or discretization accuracy.

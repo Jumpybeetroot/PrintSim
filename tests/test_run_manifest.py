@@ -52,6 +52,20 @@ def _load_example_spec() -> PrinterSpec:
     return PrinterSpec.from_yaml(EXAMPLE_SPEC_PATH)
 
 
+def test_version_one_manifest_keeps_its_recorded_bed_target_with_external_yaml():
+    # An old manifest with omitted bed target always hashed and bundled 60 C.
+    spec = PrinterSpec.from_yaml(PROJECT_ROOT / "examples" / "cartesian_bedslinger.yaml")
+    options = dict(filament_id="abs", include_advanced_analysis=False, part_fields=False)
+    old = build_run_manifest(spec, **options, bundle_spec=True, solver_schema_version="1.0")
+    assert old.bundled_spec["bed"]["target_temp_c"] == 60.0
+    assert old.manifest_digest() != build_run_manifest(spec, **options).manifest_digest()
+    assert replay_from_manifest(old).thermal.bed_target_temp_c == 60.0
+    assert replay_from_manifest(old, spec=spec).thermal.bed_target_temp_c == 60.0
+    spec.bed.target_temp_c = 65.0
+    with pytest.raises(ValueError, match="Spec digest mismatch"):
+        replay_from_manifest(old, spec=spec)
+
+
 def test_manifest_roundtrip_determinism_and_replay_reproducibility() -> None:
     spec = _load_example_spec()
     manifest = build_run_manifest(
@@ -165,7 +179,7 @@ def test_manifest_dependency_mutations_and_diff_causes() -> None:
         solver_schema_version="2.0",
     )
     diffs_cat = diff_manifests(base, m_cat)
-    assert "solver_schema_version: '1.0' -> '2.0'" in diffs_cat
+    assert f"solver_schema_version: {SOLVER_SCHEMA_VERSION!r} -> '2.0'" in diffs_cat
     assert any(d.startswith("catalog_digest: ") for d in diffs_cat)
 
 

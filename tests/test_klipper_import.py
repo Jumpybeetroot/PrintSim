@@ -324,6 +324,49 @@ run_current: 1.25
     assert report.proposed_spec.kinematics.y_stepper.run_current_a == 1.25
 
 
+def test_tmc4671_peak_run_current_converts_to_rms_and_sets_foc_drive() -> None:
+    """Klipper/Kalico [tmc4671] run_current is peak phase current; import divides by sqrt(2)."""
+    import math
+
+    base = PrinterSpec(name="Test CoreXY", architecture="corexy")
+    cfg = """
+[printer]
+kinematics: corexy
+max_velocity: 600
+max_accel: 25000
+
+[tmc4671 stepper_x]
+run_current: 3.5
+
+[tmc4671 stepper_y]
+run_current: 3.5
+
+[tmc2209 stepper_z]
+run_current: 0.9
+"""
+    report = import_klipper_config(cfg, base)
+    spec = report.proposed_spec
+    assert spec.kinematics.drive_type == "foc_servo"
+    assert math.isclose(spec.kinematics.xy_stepper.run_current_a, 3.5 / math.sqrt(2.0), rel_tol=1e-9)
+    # Standard RMS TMC driver on Z stays unscaled.
+    assert math.isclose(spec.kinematics.z_stepper.run_current_a, 0.9, rel_tol=1e-9)
+    prov = report.field_provenance["kinematics.xy_stepper.run_current_a"]
+    assert prov.provenance == "config_imported"
+    assert "peak" in prov.note.lower() and "sqrt(2)" in prov.note
+
+    # High peak currents up to ~11.3 A peak (8.0 A RMS) are valid for tmc4671,
+    # whereas out-of-range low peak current (< 0.141 A peak = 0.1 A RMS) is rejected.
+    cfg_hi = "[tmc4671 stepper_x]\nrun_current: 10.0\n"
+    rep_hi = import_klipper_config(cfg_hi, base)
+    assert math.isclose(
+        rep_hi.proposed_spec.kinematics.xy_stepper.run_current_a, 10.0 / math.sqrt(2.0), rel_tol=1e-9
+    )
+    cfg_lo = "[tmc4671 stepper_x]\nrun_current: 0.12\n"
+    rep_lo = import_klipper_config(cfg_lo, base)
+    assert any("Ignoring out-of-range" in w for w in rep_lo.warnings)
+    assert rep_lo.proposed_spec.kinematics.xy_stepper.run_current_a == base.kinematics.xy_stepper.run_current_a
+
+
 def test_klipper_import_is_pyodide_wasm_safe() -> None:
     """Verify klipper_import runs without optional native/web or heavy scientific packages."""
     probe = (
