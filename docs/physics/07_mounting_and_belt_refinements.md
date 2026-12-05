@@ -351,6 +351,15 @@ Custom pulley layouts are the next step, built on `belt_path.py`.
 | Linear mass | Gates sonic-meter constant `1.4 g/m` per mm → `8.4 g/m` (6 mm), `12.6 g/m` (9 mm); catalog agrees (`8.3 / 12.45 g/m`) |
 | 3GT / AT3 real CoreXY ADXL data | 3D Tet10 pitch-cell FEA & Costello cord models now anchor `k_t`, `EI_b`, and crimp, but zero real CoreXY ADXL sweeps exist for 3GT or AT3 |
 
+### 4.8 Monolithic 301 stainless-steel band drives (2026-12-05)
+
+`BELT_CATALOG` includes two Belt Technologies 301 Full-Hard stainless-steel strip drives (`steel_band_10mm`: 10 × 0.051 mm, $EA = 98.43\text{ kN}$, $\mu = 4.03\text{ g/m}$, $T_{\max} = 100\text{ N}$, $D_{\min} = 25.5\text{ mm}$; `steel_band_12mm`: 12 × 0.076 mm, $EA = 176.0\text{ kN}$, $\mu = 7.20\text{ g/m}$, $T_{\max} = 180\text{ N}$, $D_{\min} = 38.0\text{ mm}$), using `body_material="steel_band"`:
+
+- **Linear Hookean axial stiffness & zero crimp:** `belt_crimp_factor` returns `1.0` and `belt_tangent_ea_fn` returns constant $EA = E w t$ ($E = 193\text{ GPa}$) with no elastomer thermal softening (`tooth_modulus_retention = 1.0`).
+- **Strip flexural rigidity & neutral axis:** $EI = E w t^3 / 12$ (`belt_flexural_rigidity_nm2`) and half-thickness neutral-axis offset $t/2 \approx 0.03\text{ mm}$ (`belt_back_to_cord_m`).
+- **Rigid capstan coupling & low steel damping:** `gerbert_tooth_mesh_stiffness_n_m` returns $10^9\text{ N/m}$ (eliminating rubber tooth shear compliance) and `LOSS_FACTOR_TABLE["belt_cord_steel_band"] = 0.012` ($\eta_{\text{elastomer}} = 0.002$) reflects low intrinsic steel hysteresis.
+- **Fatigue-life pulley diameter gate ($D/t \ge 500$):** `_installed_belt()` flags any steel-band pulley with pitch diameter below `min_back_idler_diameter_mm` ($D_{\min} = 500 t$) as a bend-fatigue violation (`pulley_teeth` supports up to `80` so 42T–60T crowned capstan drums clear the gate).
+
 ## 5. Identifying belt stiffness from what an owner can measure
 
 The catalog's dynamic `EA` is a fitted number. It cannot be read from a datasheet: Gates quotes

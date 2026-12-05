@@ -49,9 +49,7 @@ def test_all_catalog_motors_evaluate_cleanly_across_physics_and_bom() -> None:
 
     base = PrinterSpec.from_yaml(EXAMPLES_DIR / "voron_trident_300.yaml")
     for pid, entry in STEPPER_CATALOG.items():
-        # 220 VAC AC servo has high K_t (~1.04 N*m/A) and hits back-EMF ceiling at 48 V DC (~204 mm/s);
-        # test it at the schema's 96 V max with a compatible speed target while keeping 48 V for DC steppers.
-        v_bus = 96.0 if pid == "delta_ecma_400w_ac_servo" else 48.0
+        v_bus = float(entry.get("default_supply_voltage_v") or 48.0)
         stepper = StepperSpec(**{**entry, "supply_voltage_v": v_bus})
         assert stepper.preset_id == pid
         assert stepper.holding_torque_nm > 0.0
@@ -67,8 +65,6 @@ def test_all_catalog_motors_evaluate_cleanly_across_physics_and_bom() -> None:
 
         spec = base.model_copy(deep=True)
         spec.kinematics.xy_stepper = stepper
-        if pid == "delta_ecma_400w_ac_servo":
-            spec.kinematics.max_velocity_mm_s = 300.0
         spec.kinematics.drive_type = "foc_servo" if stepper.has_encoder else "open_loop_stepper"
         rep = evaluate_printer(spec)
 
@@ -309,3 +305,73 @@ def test_nema23_rotor_inertia_pulley_tradeoff_shaft_limit_and_unclipped_velocity
         t_req_reserve=0.05,
     )
     assert v_max_fast > 5000.0
+
+
+def test_low_pole_pair_3phase_servo_physics() -> None:
+    """Verify 3-phase SVPWM back-EMF, 5-pole-pair high-speed torque retention, and low-inertia accel advantage."""
+    # Delta ECMA-C20604RS (400W): published K_E = 17.4 mV/rpm per-phase RMS -> power-conservation check
+    ecma400 = StepperSpec(preset_id="delta_ecma_400w_ac_servo")
+    assert ecma400.pole_pairs == pytest.approx(5.0)
+    assert ecma400.motor_phases == 3
+    assert ecma400.supply_voltage_v == pytest.approx(310.0)
+    k_e_ph_pk, _ = ecma400._phase_constants()
+    k_e_ph_rms_mv_per_rpm = (k_e_ph_pk / math.sqrt(2.0)) * (2.0 * math.pi / 60.0) * 1000.0
+    assert k_e_ph_rms_mv_per_rpm == pytest.approx(17.1, abs=0.5)
+    assert ecma400.copper_loss_w(2.6) == pytest.approx(3.0 * (2.6**2) * 0.775, rel=1e-9)
+
+    # Delta ECMA-C20401RS (100W 40mm): 37 g*cm^2 inertia (< half NEMA 17 stepper) & full peak torque past 3000 RPM
+    ecma100 = StepperSpec(preset_id="delta_ecma_100w_ac_servo")
+    assert ecma100.pole_pairs == pytest.approx(5.0)
+    assert ecma100.rotor_inertia_kg_m2 == pytest.approx(3.7e-6)
+    assert ecma100.pullout_torque_efficiency(rpm=3000.0, bus_utilization=0.98) == pytest.approx(1.0)
+    assert stepper_available_torque_nm(ecma100, 3000.0, drive_type="foc_servo") > 0.85
+
+    # Leadshine ELVM4010V48FH (100W 40mm 48V): 5 pole pairs beats 50-pole NEMA 17 stepper by >2x at 3000 RPM on 48V
+    lead48 = StepperSpec(preset_id="leadshine_elvm4010_48v_servo")
+    ldo48 = StepperSpec(**{**STEPPER_CATALOG["ldo_2504ah_s45r"], "supply_voltage_v": 48.0, "run_current_a": 2.2})
+    assert lead48.pole_pairs == pytest.approx(5.0)
+    assert lead48.supply_voltage_v == pytest.approx(48.0)
+    assert stepper_available_torque_nm(lead48, 3000.0, drive_type="foc_servo") > 3.0 * stepper_available_torque_nm(
+        ldo48, 3000.0, drive_type="foc_servo"
+    )
+
+
+def test_steel_band_drive_physics_and_fatigue_gate() -> None:
+    """Verify 301 SS steel band Euler-Bernoulli EI, zero elastomer softening/crimp, higher shaper Hz, and D/t fatigue."""
+    from printsim.fea.components import (
+        belt_crimp_factor,
+        belt_damping_ratio,
+        belt_flexural_rigidity_nm2,
+        gerbert_tooth_mesh_stiffness_n_m,
+    )
+    from printsim.schema import BeltSpec
+
+    band = BeltSpec(type="steel_band_10mm", pulley_teeth=42, pretension_n=90.0)
+    assert band.body_material == "steel_band"
+    assert band.core == "steel"
+    assert band.tooth_modulus_retention(110.0) == pytest.approx(1.0)
+    assert belt_crimp_factor(band, 40.0, chamber_temp_c=80.0) == pytest.approx(1.0)
+    expected_ei = 193.0e9 * 0.010 * (0.000051**3) / 12.0
+    assert belt_flexural_rigidity_nm2(band, 80.0) == pytest.approx(expected_ei, rel=1e-6)
+    assert gerbert_tooth_mesh_stiffness_n_m(band, band.stiffness_ea_n, 80.0) >= 1.0e9
+    assert belt_damping_ratio(band, 80.0) < 0.02
+
+    base = PrinterSpec.from_yaml(EXAMPLES_DIR / "cw_fixed_gantry_300.yaml")
+    base.kinematics.drive_type = "foc_servo"
+    base.kinematics.xy_stepper = StepperSpec(preset_id="delta_ecma_100w_ac_servo")
+
+    # Small 20T pulley violates D/t >= 500 bending fatigue on 0.051 mm 301 SS band
+    small_pulley = base.model_copy(deep=True)
+    small_pulley.gantry.belt = BeltSpec(type="steel_band_10mm", pulley_teeth=20, pretension_n=90.0)
+    k_small = analyze_kinematics(build_assembly(small_pulley))
+    assert k_small.belt_bend_fatigue_risk is True
+    assert k_small.steel_core_fatigue_risk is True
+
+    # Properly sized 42T (~26.7 mm OD) drum clears bending fatigue and raises drive stiffness & Y shaper Hz vs 2GT 10mm
+    band_ok = base.model_copy(deep=True)
+    band_ok.gantry.belt = BeltSpec(type="steel_band_10mm", pulley_teeth=42, pretension_n=90.0)
+    rep_gt2 = evaluate_printer(base)
+    rep_band = evaluate_printer(band_ok)
+    assert rep_band.kinematics.belt_bend_fatigue_risk is False
+    assert rep_band.kinematics.belt_stiffness_n_per_mm > rep_gt2.kinematics.belt_stiffness_n_per_mm * 1.4
+    assert rep_band.modal_fea.shaper_y.effective_freq_hz > rep_gt2.modal_fea.shaper_y.effective_freq_hz

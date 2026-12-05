@@ -340,6 +340,32 @@ STUDIO_DEFAULT_PRESET_META: tuple[dict[str, Any], ...] = (
         ],
     },
     {
+        "id": "monolith_awd_servo_48v_300",
+        "short_name": "Monolith AWD 300 (48V BLDC Servo)",
+        "base_kit": "generic",
+        "category": "generic_standin",
+        "category_label": "Generic Stand-Ins",
+        "summary": "300 mm · 4× 48V 100W 5pp BLDC Servos · 12 mm 2GT · M40J Carbonara · Kalico FOC",
+        "highlights": [
+            "4× Leadshine 48V 100W 40mm Servos",
+            "24T Pulleys · 12 mm 2GT @ 115 N",
+            "Kalico FOC + ±2% Flatness Map (~10 g)",
+        ],
+    },
+    {
+        "id": "monolith_awd_steel_band_300",
+        "short_name": "Monolith AWD 300 (AC Servo + 301 SS Band)",
+        "base_kit": "generic",
+        "category": "generic_standin",
+        "category_label": "Generic Stand-Ins",
+        "summary": "300 mm · 4× 100W 310V AC Servos · 301 SS Steel Band · Chube Conduction (80+ mm³/s)",
+        "highlights": [
+            "4× Delta 100W 40mm AC Servos (37 g·cm²)",
+            "301 SS 10×0.051 mm Band · 42T Drums",
+            "Chube Conduction 120W · ~12 g Usable",
+        ],
+    },
+    {
         "id": "cartesian_bedslinger",
         "short_name": "Generic Bedslinger 220",
         "base_kit": "generic",

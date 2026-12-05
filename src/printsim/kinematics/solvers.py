@@ -35,8 +35,15 @@ class InstalledBelt:
 def _installed_belt(axis: str, belt: BeltSpec, chamber_c: float, reverse_bend: bool) -> InstalledBelt:
     small_pulley = belt.pulley_teeth < belt.min_pulley_teeth
     small_idler = reverse_bend and belt.effective_back_idler_diameter_mm + 0.25 < belt.min_back_idler_diameter_mm
+    small_band_drum = (
+        belt.body_material == "steel_band"
+        and belt.pitch_diameter_mm + 0.25 < belt.min_back_idler_diameter_mm
+    )
     steel_fatigue = belt.core == "steel" and (
-        (belt.type.startswith("gt2_") and belt.pulley_teeth <= 24) or small_pulley or small_idler
+        (belt.type.startswith("gt2_") and belt.pulley_teeth <= 24)
+        or small_pulley
+        or small_idler
+        or small_band_drum
     )
     creep = (belt.core == "aramid" and belt.pretension_n > 25.0) or (
         belt.body_material == "tpu" and chamber_c > 55.0 and belt.pretension_n > 30.0
@@ -466,7 +473,7 @@ class StepperVoltageLimit:
             resistive_v=i_peak * stepper.phase_resistance_ohm,
             inductive_v_per_rad_s=i_peak * stepper.inductance_mh * 1e-3 * stepper.pole_pairs,
             emf_v_per_rad_s=ke,
-            bus_v=bus_util * stepper.supply_voltage_v,
+            bus_v=stepper._effective_phase_bus_v(bus_util),
         )
 
     def torque_scale(

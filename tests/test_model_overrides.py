@@ -850,7 +850,7 @@ def test_item_confidence_registry_completeness_all_14_catalogs() -> None:
             assert isinstance(meta["basis"], str) and len(meta["basis"].strip()) > 10
             assert isinstance(meta["caveat"], str) and len(meta["caveat"].strip()) > 10
             total_options += 1
-    assert total_options == 133
+    assert total_options == 135
 
 
 def test_per_item_confidence_differentiation_and_options_breakdown() -> None:
@@ -878,7 +878,7 @@ def test_per_item_confidence_differentiation_and_options_breakdown() -> None:
         "extrusion_filling": 6,
         "frame_feet": 5,
         "rail_quality": 4,
-        "belt": 15,
+        "belt": 17,
         "belt_routing": 2,
         "gantry_bracket": 15,
         "toolhead_preset": 21,

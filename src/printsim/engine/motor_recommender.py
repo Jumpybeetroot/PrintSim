@@ -15,10 +15,18 @@ MotorAxisTarget = Literal["xy", "x", "y"]
 DEFAULT_PULLEY_TEETH: tuple[int, ...] = (16, 20, 24, 30, 32, 36)
 
 
-def _stepper_from_catalog(meta: dict[str, Any], supply_voltage_v: float) -> StepperSpec:
-    """Build a StepperSpec from a STEPPER_CATALOG entry at the printer's bus voltage."""
+def _stepper_from_catalog(
+    meta: dict[str, Any], supply_voltage_v: float, *, explicit_voltage: bool = True
+) -> StepperSpec:
+    """Build a StepperSpec from a STEPPER_CATALOG entry at the printer's or motor's bus voltage."""
     rated_a = float(meta["rated_current_a"])
     run_a = min(float(meta.get("run_current_a", rated_a * 0.8)), rated_a)
+    default_v = meta.get("default_supply_voltage_v")
+    bus_v = (
+        float(supply_voltage_v)
+        if explicit_voltage or default_v is None
+        else float(default_v)
+    )
     return StepperSpec(
         preset_id=str(meta["preset_id"]),
         name=str(meta["name"]),
@@ -27,10 +35,15 @@ def _stepper_from_catalog(meta: dict[str, Any], supply_voltage_v: float) -> Step
         run_current_a=round(max(0.2, run_a), 2),
         phase_resistance_ohm=float(meta["phase_resistance_ohm"]),
         inductance_mh=float(meta["inductance_mh"]),
-        supply_voltage_v=float(supply_voltage_v),
+        supply_voltage_v=bus_v,
         rotor_inertia_kg_m2=float(meta["rotor_inertia_kg_m2"]),
         motor_mass_g=float(meta["motor_mass_g"]),
         steps_per_rev=int(meta.get("steps_per_rev", 200)),
+        pole_pairs_override=(
+            int(meta["pole_pairs_override"]) if meta.get("pole_pairs_override") is not None else None
+        ),
+        motor_phases=int(meta.get("motor_phases", 2)),
+        default_supply_voltage_v=float(default_v) if default_v is not None else None,
         nema_size=int(meta.get("nema_size", 17)),
         body_length_mm=float(meta.get("body_length_mm", 48.0)),
         insulation_class=meta.get("insulation_class", "B"),
@@ -87,14 +100,6 @@ def recommend_best_motors(
     if not (do_x_mot or do_y_mot or do_x_pul or do_y_pul):
         do_x_mot = True
 
-    teeth_list = sorted(
-        {
-            int(t)
-            for t in (pulley_teeth_options if pulley_teeth_options else DEFAULT_PULLEY_TEETH)
-            if 12 <= int(t) <= 60
-        }
-    ) or list(DEFAULT_PULLEY_TEETH)
-
     cur_x_stepper = spec.kinematics.effective_x_stepper
     cur_y_stepper = spec.kinematics.effective_y_stepper
     cur_x_belt = spec.gantry.effective_x_belt
@@ -102,8 +107,20 @@ def recommend_best_motors(
     cur_x_teeth = int(cur_x_belt.pulley_teeth)
     cur_y_teeth = int(cur_y_belt.pulley_teeth)
 
-    v_bus_x = float(supply_voltage_v if supply_voltage_v is not None else cur_x_stepper.supply_voltage_v)
-    v_bus_y = float(supply_voltage_v if supply_voltage_v is not None else cur_y_stepper.supply_voltage_v)
+    default_teeth = list(DEFAULT_PULLEY_TEETH)
+    if max(cur_x_belt.min_pulley_teeth, cur_y_belt.min_pulley_teeth, cur_x_teeth, cur_y_teeth) > 36:
+        default_teeth.extend([40, 48, 60])
+    teeth_list = sorted(
+        {
+            int(t)
+            for t in (pulley_teeth_options if pulley_teeth_options else default_teeth)
+            if 12 <= int(t) <= 80
+        }
+    ) or list(DEFAULT_PULLEY_TEETH)
+
+    explicit_v = supply_voltage_v is not None
+    v_bus_x = float(supply_voltage_v if explicit_v else cur_x_stepper.supply_voltage_v)
+    v_bus_y = float(supply_voltage_v if explicit_v else cur_y_stepper.supply_voltage_v)
 
     asm_base = build_assembly(spec)
     modal_base = solve_modal_fea(asm_base)
@@ -128,11 +145,19 @@ def recommend_best_motors(
     target_v_mm_s = float(spec.kinematics.max_velocity_mm_s)
 
     catalog_x_steppers: list[tuple[str, StepperSpec, float]] = [
-        (pid, _stepper_from_catalog(meta, v_bus_x), float(meta.get("unit_cost_usd", 25.0)))
+        (
+            pid,
+            _stepper_from_catalog(meta, v_bus_x, explicit_voltage=explicit_v),
+            float(meta.get("unit_cost_usd", 25.0)),
+        )
         for pid, meta in STEPPER_CATALOG.items()
     ]
     catalog_y_steppers: list[tuple[str, StepperSpec, float]] = [
-        (pid, _stepper_from_catalog(meta, v_bus_y), float(meta.get("unit_cost_usd", 25.0)))
+        (
+            pid,
+            _stepper_from_catalog(meta, v_bus_y, explicit_voltage=explicit_v),
+            float(meta.get("unit_cost_usd", 25.0)),
+        )
         for pid, meta in STEPPER_CATALOG.items()
     ]
     cur_x_cost = float(STEPPER_CATALOG.get(cur_x_stepper.preset_id or "", {}).get("unit_cost_usd", 25.0))
@@ -208,8 +233,12 @@ def recommend_best_motors(
             motor_lim = float(kin_rep.max_safe_accel_motor_mm_s2)
 
         usable_accel = min(shaper_lim, motor_lim, float(kin_rep.belt_max_accel_mm_s2))
-        est_temp_x = x_mot.estimated_winding_temp_c(spec.frame.chamber_temp_c)
-        est_temp_y = y_mot.estimated_winding_temp_c(spec.frame.chamber_temp_c)
+        from printsim.kinematics.motor_heat import xy_motor_rms_current_a
+
+        i_x_heat = xy_motor_rms_current_a(x_mot, spec.kinematics.drive_type, float(kin_rep.required_torque_peak_nm))
+        i_y_heat = xy_motor_rms_current_a(y_mot, spec.kinematics.drive_type, float(kin_rep.required_torque_peak_nm))
+        est_temp_x = x_mot.estimated_winding_temp_c(spec.frame.chamber_temp_c, heat_w=x_mot.copper_loss_w(i_x_heat))
+        est_temp_y = y_mot.estimated_winding_temp_c(spec.frame.chamber_temp_c, heat_w=y_mot.copper_loss_w(i_y_heat))
         thermal_risk_x = est_temp_x > (x_mot.max_winding_temp_c - 10.0)
         thermal_risk_y = est_temp_y > (y_mot.max_winding_temp_c - 10.0)
         if focus_axis == "y":

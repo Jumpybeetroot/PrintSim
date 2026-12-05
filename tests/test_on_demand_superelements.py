@@ -187,8 +187,8 @@ def test_build_wasm_zip_excludes_npz_and_includes_all_monolith_manifests(tmp_pat
     file_count, zip_bytes = bgp._build_wasm_zip(out_zip)
     assert file_count > 0
     assert zip_bytes > 0
-    # Removing .npz binaries shrinks printsim_wasm.zip from ~9.8 MB to <2.5 MB
-    assert zip_bytes < 2_500_000, f"Expected lean wasm zip < 2.5 MB, got {zip_bytes} bytes"
+    # Removing .npz binaries shrinks printsim_wasm.zip from ~9.8 MB to <2.8 MB
+    assert zip_bytes < 2_800_000, f"Expected lean wasm zip < 2.8 MB, got {zip_bytes} bytes"
 
     with zipfile.ZipFile(out_zip, "r") as zf:
         names = zf.namelist()

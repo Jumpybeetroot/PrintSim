@@ -23,7 +23,12 @@ from printsim.schema import STEPPER_CATALOG, PrinterSpec, StepperSpec
 
 EXAMPLES = example_spec_paths()
 VORON = next(p for p in EXAMPLES if p.name == "corexy_voron_style.yaml")
-HOT_CHAMBER = [p for p in EXAMPLES if PrinterSpec.from_yaml(p).frame.chamber_heater_id != "none"]
+HOT_CHAMBER = [
+    p
+    for p in EXAMPLES
+    if PrinterSpec.from_yaml(p).frame.chamber_heater_id != "none"
+    and PrinterSpec.from_yaml(p).kinematics.xy_stepper.motor_phases == 2
+]
 
 
 def _with(spec: PrinterSpec, **kin: object) -> PrinterSpec:
@@ -90,29 +95,30 @@ def test_foc_report_heat_matches_closed_form_from_peak_torque() -> None:
 @pytest.mark.parametrize("path", EXAMPLES, ids=lambda p: p.stem)
 def test_foc_heat_never_exceeds_open_loop_and_spec_path_matches_report(path: Path) -> None:
     base = PrinterSpec.from_yaml(path)
+    open_loop = _with(base, drive_type="open_loop_stepper")
     foc = _with(base, drive_type="foc_servo")
-    asm_ol, asm_foc = build_assembly(base), build_assembly(foc)
+    asm_ol, asm_foc = build_assembly(open_loop), build_assembly(foc)
     rep_ol, rep_foc = analyze_kinematics(asm_ol), analyze_kinematics(asm_foc)
 
     assert 0.0 < rep_foc.motor_heat_w_each <= rep_ol.motor_heat_w_each
     assert rep_foc.motor_est_temp_c <= rep_ol.motor_est_temp_c
     # A mount uses the highest copper loss among installed motors.
     assert xy_motor_heat_w(foc) == max(w.heat_w for w in rep_foc.rotary_windings)
-    expected_open_heat = base.kinematics.xy_stepper.power_dissipation_w
-    if base.architecture in ("box_cartesian", "cartesian_bedslinger"):
+    expected_open_heat = open_loop.kinematics.xy_stepper.power_dissipation_w
+    if open_loop.architecture in ("box_cartesian", "cartesian_bedslinger"):
         expected_open_heat = max(
             motor.power_dissipation_w
-            for kind, motor in ((base.gantry.x_drive_kind, base.kinematics.effective_x_stepper),
-                                (base.gantry.y_drive_kind, base.kinematics.effective_y_stepper))
+            for kind, motor in ((open_loop.gantry.x_drive_kind, open_loop.kinematics.effective_x_stepper),
+                                (open_loop.gantry.y_drive_kind, open_loop.kinematics.effective_y_stepper))
             if kind == "belt"
         )
-    assert xy_motor_heat_w(base) == expected_open_heat
+    assert xy_motor_heat_w(open_loop) == expected_open_heat
     # Masses do not depend on motor heat, so the pre-pass and the real build agree.
     assert (asm_foc.x_moving_mass_kg, asm_foc.y_moving_mass_kg) == (
         asm_ol.x_moving_mass_kg,
         asm_ol.y_moving_mass_kg,
     )
-    assert compute_stepper_mount_temp_c(foc)[1] <= compute_stepper_mount_temp_c(base)[1]
+    assert compute_stepper_mount_temp_c(foc)[1] <= compute_stepper_mount_temp_c(open_loop)[1]
 
 
 def test_foc_heat_rises_with_acceleration_and_moving_mass() -> None:

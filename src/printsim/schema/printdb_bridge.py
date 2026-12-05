@@ -131,6 +131,8 @@ def hydrate_stepper_catalog(catalog: dict[str, dict[str, Any]]) -> None:
         "moons_ms14hs5p4150": "components/motors/moons-ms14hs5p4150",
         "ldo_35sth52_1504ah": "components/motors/ldo-35sth52-1504ah",
         "jmc_ihsv57_180w": "components/motors/jmc-ihsv57-30-18-36",
+        "leadshine_elvm4010_48v_servo": "components/motors/leadshine-elvm4010v48",
+        "delta_ecma_100w_ac_servo": "components/motors/delta-ecma-c20401rs",
         "delta_ecma_400w_ac_servo": "components/motors/delta-ecma-c20604rs",
         "stepperonline_23hs30_2804s": "components/motors/stepperonline-23hs30-2804s",
         "stepperonline_23hs45_4204s": "components/motors/stepperonline-23hs45-4204s",
@@ -182,6 +184,8 @@ def hydrate_belt_catalog(catalog: dict[str, dict[str, Any]]) -> None:
         "at3_gen3_16mm": "components/belts/contitech-at3-gen3-16mm",
         "htd3m_15mm": "components/belts/elatech-htd3m-15mm",
         "at5_16mm": "components/belts/elatech-at5-16mm",
+        "steel_band_10mm": "components/belts/belt-tech-301ss-10mm",
+        "steel_band_12mm": "components/belts/belt-tech-301ss-12mm",
     }
     for key, rid in mapping.items():
         if key not in catalog:

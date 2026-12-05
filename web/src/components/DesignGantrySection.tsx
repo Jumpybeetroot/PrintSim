@@ -448,7 +448,7 @@ const FALLBACK_BELT_ROUTING_PARAMS: Record<
 };
 
 
-const BUS_VOLTAGE_PRESETS = [24, 36, 48, 60];
+const BUS_VOLTAGE_PRESETS = [24, 36, 48, 60, 310];
 
 const LINEAR_RAIL_PROFILES: Array<{ id: string; label: string; shortLabel: string }> = [
   { id: "mgn9_rail", label: "MGN9H (9×6.5mm)", shortLabel: "MGN9H" },
@@ -1165,7 +1165,8 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
   const runCurrentA = xyStepper.run_current_a ?? Math.min(ratedCurrentA, 1.2);
   const currentPctOfRated = Math.round((runCurrentA / ratedCurrentA) * 100);
   const phaseResistanceOhm = xyStepper.phase_resistance_ohm ?? 1.2;
-  const estMotorHeatW = 2.0 * runCurrentA * runCurrentA * phaseResistanceOhm;
+  const motorPhases = xyStepper.motor_phases ?? 2;
+  const estMotorHeatW = motorPhases * runCurrentA * runCurrentA * phaseResistanceOhm;
   const simXyStepper = sim?.spec?.kinematics?.xy_stepper;
   const simMatchesMotor = Boolean(
     simXyStepper &&
@@ -1845,6 +1846,10 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                       <option value="htd3m_15mm">{BELT_LABELS.htd3m_15mm} [Theoretical]</option>
                       <option value="at5_16mm">{BELT_LABELS.at5_16mm} [Theoretical]</option>
                     </optgroup>
+                    <optgroup label="301 Stainless Steel Band / Capstan — Theoretical">
+                      <option value="steel_band_10mm">{BELT_LABELS.steel_band_10mm} [Theoretical]</option>
+                      <option value="steel_band_12mm">{BELT_LABELS.steel_band_12mm} [Theoretical]</option>
+                    </optgroup>
                   </select>
                 </div>
                 <div className="field-row">
@@ -2174,6 +2179,8 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                               <option value="at3_16mm">{BELT_LABELS.at3_16mm}</option>
                               <option value="htd3m_15mm">{BELT_LABELS.htd3m_15mm}</option>
                               <option value="at5_16mm">{BELT_LABELS.at5_16mm}</option>
+                              <option value="steel_band_10mm">{BELT_LABELS.steel_band_10mm}</option>
+                              <option value="steel_band_12mm">{BELT_LABELS.steel_band_12mm}</option>
                             </optgroup>
                           </select>
                         </div>
@@ -2202,13 +2209,13 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                           <input
                             id="dp-y-belt-teeth"
                             type="number"
-                            min={16}
-                            max={40}
+                            min={12}
+                            max={80}
                             step={2}
                             value={spec.gantry.y_belt.pulley_teeth}
                             onChange={(e) => {
                               const v = Number(e.target.value);
-                              if (!Number.isFinite(v) || v < 12 || v > 60) return;
+                              if (!Number.isFinite(v) || v < 12 || v > 80) return;
                               update((d) => {
                                 if (!d.gantry.y_belt) return;
                                 d.gantry.y_belt.pulley_teeth = Math.round(v);
@@ -2287,6 +2294,13 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                           d.kinematics.xy_stepper.rotor_inertia_kg_m2 = chosen.rotor_inertia_kg_m2;
                           d.kinematics.xy_stepper.motor_mass_g = chosen.motor_mass_g;
                           d.kinematics.xy_stepper.steps_per_rev = chosen.steps_per_rev;
+                          d.kinematics.xy_stepper.pole_pairs_override = chosen.pole_pairs_override ?? null;
+                          d.kinematics.xy_stepper.motor_phases = chosen.motor_phases ?? 2;
+                          d.kinematics.xy_stepper.default_supply_voltage_v =
+                            chosen.default_supply_voltage_v ?? null;
+                          if (chosen.default_supply_voltage_v != null) {
+                            d.kinematics.xy_stepper.supply_voltage_v = chosen.default_supply_voltage_v;
+                          }
                           d.kinematics.xy_stepper.nema_size = chosen.nema_size ?? 17;
                           d.kinematics.xy_stepper.body_length_mm = chosen.body_length_mm ?? 48;
                           d.kinematics.xy_stepper.insulation_class = chosen.insulation_class ?? "B";
@@ -2320,7 +2334,13 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                     <span>•</span>
                     <span>{Math.round((xyStepper.rotor_inertia_kg_m2 ?? 8.2e-6) * 1e7)} g·cm²</span>
                     <span>•</span>
-                    <span>{xyStepper.steps_per_rev === 400 ? "0.9°" : "1.8°"}</span>
+                    <span>
+                      {xyStepper.pole_pairs_override != null
+                        ? `${xyStepper.pole_pairs_override}pp ${xyStepper.motor_phases ?? 3}-ph`
+                        : xyStepper.steps_per_rev === 400
+                          ? "0.9°"
+                          : "1.8°"}
+                    </span>
                     <span>•</span>
                     <span>Class {xyStepper.insulation_class ?? "B"}</span>
                     {xyStepper.has_encoder && (
@@ -2431,7 +2451,7 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                       type="number"
                       className="tension-num-input"
                       min={12}
-                      max={96}
+                      max={400}
                       step={1}
                       value={xyStepper.supply_voltage_v}
                       onChange={(e) =>
@@ -2527,6 +2547,13 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                                 chosen.rotor_inertia_kg_m2;
                               d.kinematics.y_stepper.motor_mass_g = chosen.motor_mass_g;
                               d.kinematics.y_stepper.steps_per_rev = chosen.steps_per_rev;
+                              d.kinematics.y_stepper.pole_pairs_override = chosen.pole_pairs_override ?? null;
+                              d.kinematics.y_stepper.motor_phases = chosen.motor_phases ?? 2;
+                              d.kinematics.y_stepper.default_supply_voltage_v =
+                                chosen.default_supply_voltage_v ?? null;
+                              if (chosen.default_supply_voltage_v != null) {
+                                d.kinematics.y_stepper.supply_voltage_v = chosen.default_supply_voltage_v;
+                              }
                               d.kinematics.y_stepper.nema_size = chosen.nema_size ?? 17;
                               d.kinematics.y_stepper.body_length_mm = chosen.body_length_mm ?? 48;
                               d.kinematics.y_stepper.insulation_class =
@@ -2556,12 +2583,12 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                             id="dp-y-stepper-current"
                             type="number"
                             min={0.2}
-                            max={8.0}
+                            max={25.0}
                             step={0.1}
                             value={spec.kinematics.y_stepper.run_current_a ?? 1.2}
                             onChange={(e) => {
                               const v = Number(e.target.value);
-                              if (!Number.isFinite(v) || v < 0.2 || v > 8.0) return;
+                              if (!Number.isFinite(v) || v < 0.2 || v > 25.0) return;
                               update((d) => {
                                 if (!d.kinematics.y_stepper) return;
                                 d.kinematics.y_stepper.run_current_a = v;
@@ -2575,12 +2602,12 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                             id="dp-y-stepper-voltage"
                             type="number"
                             min={12}
-                            max={72}
+                            max={400}
                             step={12}
                             value={spec.kinematics.y_stepper.supply_voltage_v}
                             onChange={(e) => {
                               const v = Number(e.target.value);
-                              if (!Number.isFinite(v) || v < 12 || v > 96) return;
+                              if (!Number.isFinite(v) || v < 12 || v > 400) return;
                               update((d) => {
                                 if (!d.kinematics.y_stepper) return;
                                 d.kinematics.y_stepper.supply_voltage_v = v;
@@ -2753,6 +2780,12 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                                           dst.rotor_inertia_kg_m2 = src.rotor_inertia_kg_m2;
                                           dst.motor_mass_g = src.motor_mass_g;
                                           dst.steps_per_rev = src.steps_per_rev;
+                                          dst.pole_pairs_override = src.pole_pairs_override ?? null;
+                                          dst.motor_phases = src.motor_phases ?? 2;
+                                          dst.default_supply_voltage_v = src.default_supply_voltage_v ?? null;
+                                          if (src.default_supply_voltage_v != null) {
+                                            dst.supply_voltage_v = src.default_supply_voltage_v;
+                                          }
                                           dst.nema_size = src.nema_size ?? 17;
                                           dst.body_length_mm = src.body_length_mm ?? 48;
                                           dst.insulation_class = src.insulation_class ?? "B";

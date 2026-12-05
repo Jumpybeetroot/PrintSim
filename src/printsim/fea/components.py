@@ -1195,7 +1195,14 @@ def belt_flexural_rigidity_nm2(
     Uses the 2x2 ABD static-condensation 3D continuum FEA calibration
     (``data/touchstones/belt_pitch_cell_fea.json``) capturing backing + tooth-root shear-lag
     + embedded stranded-cord bending and thermal matrix elastomer retention.
+    For monolithic 301 stainless steel bands (``body_material == 'steel_band'``), uses exact
+    Euler-Bernoulli strip bending rigidity ``EI = E * w * t^3 / 12``.
     """
+    if belt.body_material == "steel_band":
+        e_pa = float(belt.catalog_entry.get("youngs_modulus_pa", 193.0e9))
+        w_m = max(float(belt.width_mm), 1.0) * 1e-3
+        t_m = max(float(belt.band_thickness_mm or 0.051), 0.01) * 1e-3
+        return float(e_pa * w_m * (t_m**3) / 12.0)
     profile_family = str(belt.catalog_entry.get("profile_family", "2gt"))
     ret = belt.tooth_modulus_retention(chamber_temp_c)
     return pitch_cell_flexural_rigidity_nm2(
@@ -1222,6 +1229,14 @@ def belt_damping_ratio(
     """
     t0 = max(float(belt.pretension_n), 0.25)
     q0 = t0 / max(float(belt.width_mm), 1.0)
+    if belt.body_material == "steel_band":
+        z_base = 0.012
+        z_low_t = 0.008 * math.exp(-q0 / 1.7)
+        z_slack = 0.0
+        if slack_margin_ratio < 0.45:
+            u_slack = max(0.0, min(1.0, (0.45 - float(slack_margin_ratio)) / 0.85))
+            z_slack = 0.030 * u_slack
+        return float(min(0.18, z_base + z_low_t + z_slack))
     # Calibrated to Ling et al. (2020) DMA (tan delta ~0.06-0.08) & CoreXY ADXL damping
     if belt.core == "aramid":
         z_base = 0.052
@@ -1260,6 +1275,8 @@ def belt_crimp_factor(
     helical-strand radial compaction against fiber-core and elastomeric matrix confinement
     (``printsim.fea.belt_micromechanics.cord_crimp_factor_micromechanics``).
     """
+    if belt.body_material == "steel_band":
+        return 1.0
     profile_family = str(belt.catalog_entry.get("profile_family", "2gt"))
     ret = belt.tooth_modulus_retention(chamber_temp_c)
     e_seat = max(float(belt.elastomer_seating_factor), 0.1)
@@ -1342,6 +1359,9 @@ def belt_tangent_ea_fn(
     the nonlinear shaker solver (``fea/modal.py``) and the belt drive simulator
     (``fea/belt_drive_sim.py``).
     """
+    if belt.body_material == "steel_band":
+        ea_const = max(float(ea_override_n), 100.0)
+        return lambda _tension_n: ea_const
     ret_t = belt.tooth_modulus_retention(float(chamber_temp_c))
     profile_family = str(belt.catalog_entry.get("profile_family", "2gt"))
     width_mm = float(belt.width_mm)
@@ -1450,6 +1470,13 @@ def gerbert_tooth_mesh_stiffness_n_m(
     (``EPDM_DYNAMIC_TOOTH_MODULUS_FACTOR = 1.45`` at 40-150 Hz vs quasi-static Shore 75A), and
     thermal elastomer modulus retention, while honoring explicit user ``tooth_shear_override``.
     """
+    if belt.body_material == "steel_band":
+        # Direct pinned/clamped stainless steel capstan drive: zero elastomer tooth shear.
+        base_rigid = 1.0e9
+        if tooth_shear_override is not None:
+            base_k = max(float(belt.tooth_shear_k_n_per_m_mm), 1.0)
+            return float(base_rigid * (max(float(tooth_shear_override), 1.0) / base_k))
+        return base_rigid
     profile_family = str(belt.catalog_entry.get("profile_family", "2gt"))
     ret = belt.tooth_modulus_retention(chamber_temp_c)
     dyn_tooth_factor = EPDM_DYNAMIC_TOOTH_MODULUS_FACTOR if belt.body_material != "tpu" else 1.0

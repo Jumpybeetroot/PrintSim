@@ -942,6 +942,26 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "Purely theoretical industrial upper-bound; ≥60 mm back-idler minimum and 5 mm pitch are incompatible with Voron/VzBot-scale gantries."
             ),
         },
+        "steel_band_10mm": {
+            "trust_pct": 45,
+            "basis": (
+                "Belt Technologies 301 Full-Hard stainless steel strip mechanics (10 mm × 0.051 mm, E = 193 GPa -> EA = 98.43 kN Hookean, "
+                "exact Euler-Bernoulli EI = E*w*t^3/12, zero elastomer tooth shear, and D/t >= 500 bending-fatigue rule)."
+            ),
+            "caveat": (
+                "Theoretical upper-bound capstan/band model with zero CoreXY ADXL validation; requires >=25.5 mm crowned pulleys, rigid alignment, and closed-loop servo damping."
+            ),
+        },
+        "steel_band_12mm": {
+            "trust_pct": 44,
+            "basis": (
+                "Belt Technologies 301 Full-Hard stainless steel strip mechanics (12 mm × 0.076 mm, E = 193 GPa -> EA = 176.0 kN Hookean, "
+                "exact Euler-Bernoulli EI = E*w*t^3/12, zero elastomer tooth shear, and D/t >= 500 bending-fatigue rule)."
+            ),
+            "caveat": (
+                "Theoretical upper-bound capstan/band model with zero CoreXY ADXL validation; requires >=38 mm crowned pulleys and high-RPM servo drives."
+            ),
+        },
     },
     "belt_routings": {
         "stock_corexy": {

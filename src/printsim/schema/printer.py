@@ -325,8 +325,10 @@ BeltType = Literal[
     "at3_gen3_16mm",
     "htd3m_15mm",
     "at5_16mm",
+    "steel_band_10mm",
+    "steel_band_12mm",
 ]
-BeltBodyMaterialType = Literal["epdm", "tpu"]
+BeltBodyMaterialType = Literal["epdm", "tpu", "steel_band"]
 BeltValidationTierType = Literal["proven", "experimental", "theoretical"]
 
 # Commercial open-ended & linear synchronous timing belt catalog
@@ -753,6 +755,66 @@ BELT_CATALOG: dict[str, dict[str, Any]] = {
             "5 mm pitch @ 20T gives 100 mm/rev (2.5× coarser than 20T 2GT), destroying step resolution and stepper torque advantage without planetary gearboxes.",
             "Severe 5 mm tooth-pitch chordal/VFA artifacts and heavy 54.4 g/m belt mass + stiffness drag.",
             "92 ShA TPU body softens above 55 °C enclosed chamber temperatures.",
+        ],
+    },
+    "steel_band_10mm": {
+        "id": "steel_band_10mm",
+        "label": "301 SS Steel Band 10mm × 0.051mm",
+        "profile_family": "steel_band",
+        "pitch_mm": 2.0,
+        "width_mm": 10.0,
+        "hardware_width_mm": 10.0,
+        "thickness_mm": 0.051,
+        "youngs_modulus_pa": 193.0e9,
+        "default_core": "steel",
+        "body_material": "steel_band",
+        "ea_static_n": 98430.0,  # 301 Full-Hard SS: E = 193 GPa * (10 mm * 0.051 mm) = 98.43 kN (Hookean)
+        "dynamic_stiffening_factor": 1.0,
+        "ea_default_core_n": 98430.0,
+        "linear_mass_kg_m": 0.00403,  # 7900 kg/m^3 * 0.51 mm^2 = 4.03 g/m
+        "max_working_tension_n": 100.0,
+        "tooth_shear_k_n_per_m_mm": 1_000_000.0,  # Direct clamped/pinned capstan: zero elastomer tooth shear
+        "rolling_drag_mult": 0.72,
+        "min_pulley_teeth": 40,  # 25.5 mm pitch diameter -> D/t = 500 (Belt Technologies high-cycle rule)
+        "min_back_idler_mm": 25.5,
+        "max_temp_c": 300.0,
+        "cost_usd_per_m": 28.00,
+        "validation_tier": "theoretical",
+        "theoretical_summary": "Theoretical (Belt Technologies 301 Full-Hard SS 0.002 in × 10 mm strip: EA = 98.4 kN, zero tooth shear, zero thermal softening, 4.03 g/m).",
+        "practical_issues": [
+            "Requires ≥25.5 mm OD crowned/pinned pulleys and smooth idlers (D/t ≥ 500; ≥32 mm for >10^6 cycles) to stay below 301 SS bending-fatigue stress (sigma_b = E*t/D).",
+            "Needs precision-crowned pulleys, rigid alignment, and pinned/clamped drum terminations — cannot run on standard 20T toothed GT2 pulleys.",
+            "Very low intrinsic metal damping (~0.012 vs ~0.044 for EPDM) demands closed-loop servo velocity damping or well-tuned input smoothing.",
+        ],
+    },
+    "steel_band_12mm": {
+        "id": "steel_band_12mm",
+        "label": "301 SS Steel Band 12mm × 0.076mm",
+        "profile_family": "steel_band",
+        "pitch_mm": 2.0,
+        "width_mm": 12.0,
+        "hardware_width_mm": 12.0,
+        "thickness_mm": 0.076,
+        "youngs_modulus_pa": 193.0e9,
+        "default_core": "steel",
+        "body_material": "steel_band",
+        "ea_static_n": 176000.0,  # 301 Full-Hard SS: E = 193 GPa * (12 mm * 0.076 mm) = 176.0 kN (Hookean)
+        "dynamic_stiffening_factor": 1.0,
+        "ea_default_core_n": 176000.0,
+        "linear_mass_kg_m": 0.00720,  # 7900 kg/m^3 * 0.912 mm^2 = 7.20 g/m
+        "max_working_tension_n": 180.0,
+        "tooth_shear_k_n_per_m_mm": 1_000_000.0,  # Direct clamped/pinned capstan: zero elastomer tooth shear
+        "rolling_drag_mult": 0.72,
+        "min_pulley_teeth": 60,  # 38.2 mm pitch diameter -> D/t = 502 (Belt Technologies high-cycle rule)
+        "min_back_idler_mm": 38.0,
+        "max_temp_c": 300.0,
+        "cost_usd_per_m": 38.00,
+        "validation_tier": "theoretical",
+        "theoretical_summary": "Theoretical (Belt Technologies 301 Full-Hard SS 0.003 in × 12 mm strip: EA = 176 kN, zero tooth shear, zero thermal softening, 7.20 g/m).",
+        "practical_issues": [
+            "Requires ≥38 mm OD crowned/pinned pulleys and idlers (D/t ≥ 500; ≥48 mm for >10^6 cycles) — requires oversized custom XY-joint drums and servo drives.",
+            "Large ~38–48 mm drive drums demand high-RPM low-inertia BLDC/AC servos rather than NEMA 17 steppers.",
+            "Very low intrinsic metal damping (~0.012) requires closed-loop servo damping or input smoothing.",
         ],
     },
 }
@@ -3987,7 +4049,7 @@ class BeltSpec(BaseModel):
 
     type: BeltType = "gt2_6mm"
     core: Literal["fiberglass", "steel", "aramid"] = "fiberglass"
-    pulley_teeth: int = Field(20, ge=12, le=48)
+    pulley_teeth: int = Field(20, ge=12, le=80)
     pitch_mm: float = Field(2.0, gt=0)
     pretension_n: float = Field(25.0, gt=0, le=400.0)
     pretension_set_temp_c: float | None = Field(
@@ -4097,8 +4159,11 @@ class BeltSpec(BaseModel):
         chambers and declines above 80 C toward ~56% storage-modulus retention at 120 C
         (Ling et al. 2020 DMA: EPDM/CSM timing-belt compound E' 24.8 -> 13.8 MPa at 120 C,
         tan delta ~0.06-0.08 across 20-130 C). 92 ShA TPU (Breco/Elatech/ContiTech linear
-        belts) softens significantly above 45-55 C.
+        belts) softens significantly above 45-55 C. Monolithic 301 stainless steel bands
+        retain full elastic modulus across all printer chamber temperatures.
         """
+        if self.body_material == "steel_band":
+            return 1.0
         t = float(chamber_temp_c)
         if self.body_material == "tpu":
             if t <= 45.0:
@@ -4109,6 +4174,12 @@ class BeltSpec(BaseModel):
         if t <= 80.0:
             return 1.0
         return max(0.55, 1.0 - 0.011 * (t - 80.0))
+
+    @property
+    def band_thickness_mm(self) -> float | None:
+        """Monolithic metal band thickness (mm) for steel_band drives, else None."""
+        t = self.catalog_entry.get("thickness_mm")
+        return float(t) if t is not None else None
 
     @property
     def static_stiffness_ea_n(self) -> float:
@@ -4512,16 +4583,32 @@ class StepperSpec(BaseModel):
         "Requires torque at two or more currents under the same excitation.",
     )
     run_current_a: float = Field(
-        1.2, gt=0.1, le=8.0, description="Configured driver RMS run current per phase (A)"
+        1.2, gt=0.1, le=25.0, description="Configured driver RMS run/peak current per phase (A)"
     )
     phase_resistance_ohm: float = Field(1.2, gt=0.05, description="Winding phase resistance R at 25C (Ohms)")
     inductance_mh: float = Field(1.5, gt=0, description="Winding phase inductance L (mH)")
-    supply_voltage_v: float = Field(24.0, gt=0, le=96.0, description="Stepper driver bus voltage (V)")
+    supply_voltage_v: float = Field(24.0, gt=0, le=400.0, description="Motor driver DC bus voltage (V)")
     rotor_inertia_kg_m2: float = Field(6.8e-6, gt=0)
     motor_mass_g: float = Field(340.0, gt=0)
     steps_per_rev: int = Field(200, ge=100, description="200 for 1.8 deg, 400 for 0.9 deg")
+    pole_pairs_override: int | None = Field(
+        None,
+        ge=1,
+        le=200,
+        description="Explicit electromagnetic pole-pair count (e.g. 4 or 5 for 8/10-pole BLDC/AC servos; None uses steps_per_rev/4)",
+    )
+    motor_phases: Literal[2, 3] = Field(
+        2,
+        description="Winding phase count: 2 for hybrid steppers, 3 for Y-connected BLDC/AC PMSM servos",
+    )
+    default_supply_voltage_v: float | None = Field(
+        None,
+        gt=0,
+        le=400.0,
+        description="Nominal DC bus voltage for this motor preset (e.g. 310 V for 220 VAC industrial AC servo drives)",
+    )
     nema_size: int = Field(17, ge=14, le=34, description="NEMA faceplate frame size (14, 17, 23)")
-    body_length_mm: float = Field(48.0, gt=10.0, le=150.0, description="Motor stack body length (mm)")
+    body_length_mm: float = Field(48.0, gt=10.0, le=180.0, description="Motor stack body length (mm)")
     insulation_class: Literal["B", "F", "H"] = Field(
         "B", description="Winding thermal insulation class: B=130C, F=155C, H=180C"
     )
@@ -4534,12 +4621,17 @@ class StepperSpec(BaseModel):
     def _apply_motor_preset(cls, data: Any) -> Any:
         if isinstance(data, dict) and isinstance(data.get("preset_id"), str) and data["preset_id"] in STEPPER_CATALOG:
             preset = STEPPER_CATALOG[data["preset_id"]]
-            return {**{k: v for k, v in preset.items() if k in cls.model_fields}, **data}
+            merged = {**{k: v for k, v in preset.items() if k in cls.model_fields}, **data}
+            if "supply_voltage_v" not in data and preset.get("default_supply_voltage_v") is not None:
+                merged["supply_voltage_v"] = float(preset["default_supply_voltage_v"])
+            return merged
         return data
 
     @property
     def pole_pairs(self) -> float:
-        """Electrical pole pairs p = steps_per_rev / 4 (50 for 1.8°, 100 for 0.9°)."""
+        """Electrical pole pairs (explicit override for BLDC/AC servos; steps_per_rev / 4 for steppers)."""
+        if self.pole_pairs_override is not None:
+            return float(self.pole_pairs_override)
         return self.steps_per_rev / 4.0
 
     @property
@@ -4584,13 +4676,29 @@ class StepperSpec(BaseModel):
         return self.torque_at_rms_current_nm(self.run_current_a)
 
     def _phase_constants(self) -> tuple[float, float]:
-        """Return consistent per-phase peak back-EMF constant Kt_phase (V_pk/(rad/s)) and peak current I_pk (A)."""
+        """Return consistent per-phase peak back-EMF constant Ke_ph_pk (V_pk/(rad/s)) and peak current I_pk (A).
+
+        - 2-phase hybrid stepper: T_hold = sqrt(2) * Ke_ph_pk * I_rated_rms -> Ke_ph_pk = T / (sqrt(2) * I).
+        - 3-phase Y-connected sinusoidal PMSM/BLDC servo: P = T * w = (3/2) * E_ph_pk * I_ph_pk
+          with I_ph_pk = sqrt(2) * I_rms -> Ke_ph_pk = (sqrt(2) / 3) * (T / I_rms).
+        """
         import math
 
-        # Two-phases-on holding torque: T_hold = sqrt(2) * Kt_phase * I_rated (RMS)
-        k_t_phase = self.holding_torque_nm / (math.sqrt(2.0) * max(self.rated_current_a, 0.1))
+        i_rated = max(self.rated_current_a, 0.1)
+        if self.motor_phases == 3:
+            k_e_phase = (math.sqrt(2.0) / 3.0) * (self.holding_torque_nm / i_rated)
+        else:
+            k_e_phase = self.holding_torque_nm / (math.sqrt(2.0) * i_rated)
         i_pk = math.sqrt(2.0) * self.run_current_a
-        return k_t_phase, i_pk
+        return k_e_phase, i_pk
+
+    def _effective_phase_bus_v(self, bus_utilization: float = 0.90) -> float:
+        """Maximum peak phase voltage (V_pk) from DC bus (dual H-bridge for 2-ph; SVPWM Vdc/sqrt(3) for 3-ph)."""
+        import math
+
+        if self.motor_phases == 3:
+            return max((bus_utilization * self.supply_voltage_v) / math.sqrt(3.0), 1.0)
+        return max(bus_utilization * self.supply_voltage_v, 1.0)
 
     def dynamic_voltage_efficiency(self, rpm: float = 250.0, bus_utilization: float = 0.90) -> float:
         """Smooth back-EMF + inductive current-tracking efficiency eta_V in (0, 1] for EM stiffness & damping."""
@@ -4602,14 +4710,14 @@ class StepperSpec(BaseModel):
         v_bemf = k_e * omega_mech
         v_inductive = omega_mech * self.pole_pairs * l_h * i_pk
         v_res = i_pk * self.phase_resistance_ohm
-        v_bus_eff = max(bus_utilization * self.supply_voltage_v, 1.0)
+        v_bus_eff = self._effective_phase_bus_v(bus_utilization)
         v_headroom = max(v_bus_eff - v_res, 1.0)
         return 1.0 / math.sqrt(
             1.0 + ((v_res + v_bemf) / v_bus_eff) ** 2 + (v_inductive / v_headroom) ** 2
         )
 
     def pullout_torque_efficiency(self, rpm: float = 250.0, bus_utilization: float = 0.90) -> float:
-        """Piecewise two-phase phasor voltage-limited pull-out torque ratio in [0, 1].
+        """Piecewise phasor voltage-limited pull-out torque ratio in [0, 1].
 
         Constant torque (1.0) up to corner speed where |(R + j*w_e*L)*I_pk + E| <= V_bus_eff;
         above corner speed solves (R*I_q + E)^2 + (w_e*L*I_q)^2 = V_bus_eff^2 for I_q / I_pk.
@@ -4621,7 +4729,7 @@ class StepperSpec(BaseModel):
         v_bemf = k_e * omega_mech
         x_l = self.pole_pairs * omega_mech * (self.inductance_mh * 1e-3)
         r_ohm = self.phase_resistance_ohm
-        v_bus_eff = max(bus_utilization * self.supply_voltage_v, 1.0)
+        v_bus_eff = self._effective_phase_bus_v(bus_utilization)
 
         if math.hypot(r_ohm * i_pk + v_bemf, x_l * i_pk) <= v_bus_eff:
             return 1.0
@@ -4662,8 +4770,8 @@ class StepperSpec(BaseModel):
         return i_rated * (1.0 + math.atanh(x) / sat)
 
     def copper_loss_w(self, i_rms_a: float) -> float:
-        """Two-phase 25°C copper loss P = 2 * I_rms^2 * R (W) at RMS phase current ``i_rms_a``."""
-        return 2.0 * (max(float(i_rms_a), 0.0) ** 2) * self.phase_resistance_ohm
+        """25°C copper loss P = m * I_rms^2 * R (W; m=2 for hybrid steppers, m=3 for Y-connected 3-phase servos)."""
+        return float(self.motor_phases) * (max(float(i_rms_a), 0.0) ** 2) * self.phase_resistance_ohm
 
     @property
     def power_dissipation_w(self) -> float:
@@ -5194,28 +5302,74 @@ STEPPER_CATALOG: dict[str, dict] = {
         "holding_torque_nm": 1.71,
         "rated_current_a": 7.5,
         "run_current_a": 5.5,
-        "phase_resistance_ohm": 0.35,
-        "inductance_mh": 0.8,
+        "phase_resistance_ohm": 0.265,
+        "inductance_mh": 0.29,
         "rotor_inertia_kg_m2": 30.0e-6,
         "motor_mass_g": 1600.0,
         "steps_per_rev": 200,
+        "pole_pairs_override": 4,
+        "motor_phases": 3,
+        "default_supply_voltage_v": 48.0,
         "nema_size": 23,
         "body_length_mm": 116.0,
         "insulation_class": "B",
         "has_encoder": True,
         "unit_cost_usd": 115.0,
     },
+    "leadshine_elvm4010_48v_servo": {
+        "preset_id": "leadshine_elvm4010_48v_servo",
+        "name": "Leadshine ELVM4010V48FH (100W 40mm 48V BLDC Servo, 0.96 N·m peak, 62 g·cm²)",
+        "holding_torque_nm": 0.96,
+        "rated_current_a": 15.2,
+        "run_current_a": 12.0,
+        "phase_resistance_ohm": 0.275,
+        "inductance_mh": 0.165,
+        "rotor_inertia_kg_m2": 6.2e-6,
+        "motor_mass_g": 460.0,
+        "steps_per_rev": 200,
+        "pole_pairs_override": 5,
+        "motor_phases": 3,
+        "default_supply_voltage_v": 48.0,
+        "nema_size": 17,
+        "body_length_mm": 99.0,
+        "insulation_class": "F",
+        "has_encoder": True,
+        "unit_cost_usd": 145.0,
+    },
+    "delta_ecma_100w_ac_servo": {
+        "preset_id": "delta_ecma_100w_ac_servo",
+        "name": "Delta ECMA-C20401RS (100W 40mm AC Servo, 0.96 N·m peak, 37 g·cm², 5000 RPM)",
+        "holding_torque_nm": 0.96,
+        "rated_current_a": 2.7,
+        "run_current_a": 2.7,
+        "phase_resistance_ohm": 4.65,
+        "inductance_mh": 12.0,
+        "rotor_inertia_kg_m2": 3.7e-6,
+        "motor_mass_g": 500.0,
+        "steps_per_rev": 200,
+        "pole_pairs_override": 5,
+        "motor_phases": 3,
+        "default_supply_voltage_v": 310.0,
+        "nema_size": 17,
+        "body_length_mm": 101.0,
+        "insulation_class": "F",
+        "has_encoder": True,
+        "unit_cost_usd": 185.0,
+    },
     "delta_ecma_400w_ac_servo": {
         "preset_id": "delta_ecma_400w_ac_servo",
         "name": "Delta ECMA-C20604RS (400W 60mm AC Servo, 3.82 N·m peak, 5000 RPM)",
         "holding_torque_nm": 3.82,
-        "rated_current_a": 2.6,
-        "run_current_a": 2.6,
-        "phase_resistance_ohm": 0.4,
-        "inductance_mh": 0.6,
+        "rated_current_a": 7.8,
+        "run_current_a": 7.8,
+        "phase_resistance_ohm": 0.775,
+        "inductance_mh": 3.355,
         "rotor_inertia_kg_m2": 27.7e-6,
         "motor_mass_g": 1600.0,
         "steps_per_rev": 200,
+        "pole_pairs_override": 5,
+        "motor_phases": 3,
+        "default_supply_voltage_v": 310.0,
         "nema_size": 24,
         "body_length_mm": 130.6,
         "insulation_class": "F",

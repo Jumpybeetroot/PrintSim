@@ -4,7 +4,7 @@ import React, { useEffect, useState } from "react";
 const limits = {
   beltTension: { min: 0, max: 400, exclusiveMin: true, increment: 0.1 },
   carriageMass: { min: 20, max: 1200, exclusiveMin: false, increment: 1 },
-  driveCurrent: { min: 0.1, max: 8, exclusiveMin: true, increment: 0.01 },
+  driveCurrent: { min: 0.1, max: 25, exclusiveMin: true, increment: 0.01 },
 } as const;
 
 interface GantryNumberControlProps {

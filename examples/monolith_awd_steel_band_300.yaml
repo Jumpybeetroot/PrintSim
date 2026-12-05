@@ -1,0 +1,132 @@
+name: Monolith AWD 300 — AC Servo + 301 SS Band
+description: >-
+  Theoretical upper-bound Option-1 AWD CoreXY built on the fixed-gantry Monolith 300 chassis:
+  4x Delta ECMA-C20401RS 100W 40mm ultra-low-inertia 5-pole-pair AC servos (37 g*cm^2 inertia,
+  0.96 N*m peak, 5000 RPM, 310 VDC bus) driving 10mm x 0.051mm 301 Full-Hard stainless steel
+  bands @ 70 N over 42T (~26.7 mm OD, D/t > 520) crowned capstan drums, M40J Carbonara CF X-beam
+  + hollow MGN12H front rail, MGN9H milled Ti/SLM XY-joints, Archetype Breakneck SLM CPAP toolhead
+  with Luke's Lab Chube Conduction 120W hotend (80+ mm^3/s direct drive) + WM7575 CPAP blower,
+  and Kalico FOC host-table feedforward + smooth_flatness +/-2% bed map + position_equalizer AWD sync.
+architecture: corexy
+frame:
+  width_mm: 460
+  depth_mm: 460
+  height_mm: 500
+  profile: extrusion_2020
+  upright_profile: extrusion_4040
+  material: aluminum_6063_t5
+  bracing: rear_cross
+  corner_joint_type: corner_cube
+  enclosed_panels: true
+  top_panel: true
+  panel_mounting: bolted_structural
+  panel_material: aluminum_5052_sheet
+  panel_thickness_mm: 4.0
+  bolt_panels_to_gantry: true
+  gantry_top_clearance_mm: 110.0
+  feet_type: rigid_bolted
+  chamber_temp_c: 25.0
+  chamber_heater_id: monolith_500w_ptc
+  chamber_insulation_mm: 20.0
+  rear_bottom_extrusion: true
+gantry:
+  drive_mode: awd
+  belt_routing: monolith_short
+  double_shear_pulleys: true
+  bracket_material: slm_aluminum
+  x_beam_profile: cf_tube_20x20_carbonara
+  x_beam_material: carbon_fiber_m40j_hm
+  cf_rail_mounting: two_wall_clamped_inserts
+  x_rail_profile: mgn12_hollow_rail
+  y_rail_profile: mgn9_rail
+  rail_material: steel_4140
+  x_rail_mount: front
+  y_rail_mount: inner
+  carriage_mass_g: 175.0
+  stepper_thermal_gasket: ptfe_2mm
+  idler_axial_preload: disc_spring_m5
+  belt:
+    type: steel_band_10mm
+    core: steel
+    pulley_teeth: 42
+    pitch_mm: 2.0
+    pretension_n: 70.0
+kinematics:
+  build_volume_mm: [300, 300, 250]
+  max_velocity_mm_s: 2000
+  max_accel_mm_s2: 102000
+  max_z_velocity_mm_s: 25
+  max_z_accel_mm_s2: 300
+  square_corner_velocity_mm_s: 15.0
+  input_shaper: auto
+  shaper_firmware: kalico
+  drive_type: foc_servo
+  servo_vel_bw_hz: 500.0
+  servo_pos_bw_hz: 100.0
+  awd_sync_mode: position_equalizer
+  foc_ff_source: host_table
+  belt_freq_map: true
+  belt_freq_map_residual_spread_pct: 2.0
+  xy_stepper:
+    preset_id: delta_ecma_100w_ac_servo
+    supply_voltage_v: 310.0
+  z_stepper:
+    name: NEMA17-48mm Cra-Z Leadscrew Z
+    holding_torque_nm: 0.55
+    rated_current_a: 2.0
+    inductance_mh: 2.7
+    supply_voltage_v: 24.0
+    rotor_inertia_kg_m2: 8.2e-6
+    motor_mass_g: 360
+toolhead:
+  preset_id: archetype_cpap
+  name: Archetype Breakneck SLM CPAP (Chube Conduction)
+  total_mass_g: 248
+  cog_offset_mm: [0, -38.5, 12.0]
+  nozzle_offset_mm: [0, -45.0, -57.5]
+  mount_material: slm_aluminum
+  body_construction: compact_cage
+  internal_stiffness_n_per_mm: 950.0
+  z_probe_type: static_eddy
+  cpap_blower_id: wm7575_220vac
+  cpap_hose_id_mm: 15.0
+  cpap_pwm_pct: 65.0
+  shared_heatsink_cpap_duct: false
+  envelope_mm: [58, 62, 85]
+  hotend:
+    preset_id: chube_conduction
+    mount_style: chube_6bolt_m3_18pcd
+    structural_stiffness_n_per_mm: 815.0
+    overall_length_mm: 66.0
+    mass_g: 90.0
+    name: Luke's Lab Chube Conduction
+    heater_power_w: 120
+    block_material: copper_c110
+    block_mass_g: 34
+    nozzle_material: copper_c110
+    nozzle_diameter_mm: 0.4
+    melt_zone_length_mm: 52
+    heatbreak_material: titanium_grade5
+    heatbreak_length_mm: 10
+    heatbreak_wall_mm: 0.25
+    heatbreak_id_mm: 2.0
+    heatsink_thermal_resistance_k_w: 2.2
+    part_cooling_cfm: 24.0
+    max_temp_c: 500
+    ambient_temp_c: 25
+  extruder:
+    type: direct_drive
+    gear_ratio: 6.25
+    max_push_force_n: 110
+    filament_diameter_mm: 1.75
+bed:
+  size_mm: [300, 300]
+  plate_material: atp5_aluminum
+  plate_thickness_mm: 8.0
+  heater_power_w: 750
+  mass_g: 2650
+  z_drive: leadscrew_triple
+  z_rail_profile: mgn12_rail
+  z_leadscrew_type: tr8x4_pom
+  target_temp_c: 100.0
+  mount_type: craz_kinematic_ge5c

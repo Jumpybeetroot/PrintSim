@@ -81,6 +81,8 @@ export const BELT_LABELS: Record<PrinterSpecData["gantry"]["belt"]["type"], stri
   at3_gen3_16mm: "AT3 Gen III 16mm",
   htd3m_15mm: "HTD 3M 15mm Steel/TPU",
   at5_16mm: "AT5 16mm Heavy Steel",
+  steel_band_10mm: "301 SS Steel Band 10×0.051mm",
+  steel_band_12mm: "301 SS Steel Band 12×0.076mm",
 };
 
 export const CHAMBER_HEATER_LABELS: Record<string, string> = {
@@ -170,6 +172,9 @@ export function getBeltDefaults(
   }
   if (beltType.startsWith("3gt_")) {
     return { pitch_mm: 3.0, core: "fiberglass" };
+  }
+  if (beltType.startsWith("steel_band_")) {
+    return { pitch_mm: 2.0, core: "steel" };
   }
   if (beltType.startsWith("at5_")) {
     return { pitch_mm: 5.0, core: "steel" };

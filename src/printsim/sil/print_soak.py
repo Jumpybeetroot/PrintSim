@@ -110,6 +110,8 @@ class SoakMotorParams:
     rotor_inertia_kg_m2: float = 8.2e-6
     motor_mass_g: float = 375.0
     steps_per_rev: int = 200
+    pole_pairs_override: int | None = None
+    motor_phases: int = 2
     insulation_class: str = "B"
     supply_voltage_v: float = 48.0
     drive_type: str = "foc_servo"
@@ -137,6 +139,8 @@ class SoakMotorParams:
 
     @property
     def pole_pairs(self) -> float:
+        if self.pole_pairs_override is not None:
+            return float(self.pole_pairs_override)
         return float(self.steps_per_rev) / 4.0
 
     @property

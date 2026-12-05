@@ -69,6 +69,9 @@ export interface StepperCatalogItem {
   rotor_inertia_kg_m2: number;
   motor_mass_g: number;
   steps_per_rev: number;
+  pole_pairs_override?: number | null;
+  motor_phases?: 2 | 3;
+  default_supply_voltage_v?: number | null;
   nema_size?: number;
   body_length_mm?: number;
   insulation_class?: "B" | "F" | "H";
@@ -411,7 +414,9 @@ export type BeltType =
   | "at3_16mm"
   | "at3_gen3_16mm"
   | "htd3m_15mm"
-  | "at5_16mm";
+  | "at5_16mm"
+  | "steel_band_10mm"
+  | "steel_band_12mm";
 
 export type BeltValidationTier = "proven" | "experimental" | "theoretical";
 
@@ -423,7 +428,7 @@ export interface BeltCatalogItem {
   width_mm: number;
   hardware_width_mm: number;
   default_core: "fiberglass" | "steel" | "aramid";
-  body_material: "epdm" | "tpu";
+  body_material: "epdm" | "tpu" | "steel_band";
   ea_default_core_n: number;
   linear_mass_kg_m: number;
   max_working_tension_n: number;
@@ -1640,6 +1645,9 @@ export interface PrinterSpecData {
       rotor_inertia_kg_m2: number;
       motor_mass_g: number;
       steps_per_rev: number;
+      pole_pairs_override?: number | null;
+      motor_phases?: 2 | 3;
+      default_supply_voltage_v?: number | null;
       nema_size?: number;
       body_length_mm?: number;
       insulation_class?: "B" | "F" | "H";
@@ -1658,6 +1666,9 @@ export interface PrinterSpecData {
       rotor_inertia_kg_m2: number;
       motor_mass_g: number;
       steps_per_rev?: number;
+      pole_pairs_override?: number | null;
+      motor_phases?: 2 | 3;
+      default_supply_voltage_v?: number | null;
       nema_size?: number;
       body_length_mm?: number;
       insulation_class?: "B" | "F" | "H";

@@ -1991,10 +1991,15 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
         spec.kinematics.drive_type, _humanize_label(spec.kinematics.drive_type)
     )
     mot_sel = f"{_humanize_label(mot.name)} · {drive_label}"
+    mot_phase_note = (
+        f", 3-phase SVPWM, p = {int(round(mot.pole_pairs))}"
+        if getattr(mot, "motor_phases", 2) == 3
+        else ""
+    )
     mot_vals = (
         f"T_hold = {mot.holding_torque_nm:.2f} N·m (eff. {mot.effective_holding_torque_nm:.2f} N·m), "
         f"R = {mot.phase_resistance_ohm:.2f} Ω, L = {mot.inductance_mh:.2f} mH, "
-        f"V = {mot.supply_voltage_v:.0f} V, I_run = {mot.run_current_a:.2f} A, "
+        f"V = {mot.supply_voltage_v:.0f} V, I_run = {mot.run_current_a:.2f} A{mot_phase_note}, "
         f"k_EM = {mot.torsional_stiffness_nm_per_rad():.1f} N·m/rad, "
         f"Class {mot.insulation_class} ({mot.max_winding_temp_c:.0f}°C)"
     )
@@ -2610,15 +2615,21 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
             trust_pct=88,
             override_group=None,
             basis=(
-                "Datasheet two-phase winding L/R pull-out curve & pole-pair electromagnetic torsional spring. "
-                "Copper heat 2*I^2*R at run current (open/closed-loop drivers) or, for FOC, at the current the "
-                "worst-direction peak torque needs (capped at run current). Available torque checked against 30 "
-                "manufacturer torque-speed curves to 7000 rpm: torque per amp within ~10%, FOC median 1.00x "
-                "measured below the corner speed. The detailed open-loop voltage-limited torque envelope "
-                "has 7.47% mean absolute error across 32 points on three sine-drive-compatible curves. "
-                "A motor-specific tanh current curve fitted to two static measurements predicts three held-out "
-                "points on Hojati et al.'s motor to 1.43% mean error. Jolliffe's Fig. 5.11 shows about 38% "
-                "error in the sinusoidal finite-angle stiffness at 7 A on another motor."
+                (
+                    "Datasheet three-phase PMSM/BLDC winding L/R pull-out model with explicit pole pairs, "
+                    "SVPWM phase voltage ceiling V_dc/sqrt(3), power-conserving K_e = (sqrt(2)/3)*T/I_rms, "
+                    "and 3*I_rms^2*R_ph copper heat at load-demanded FOC current."
+                    if getattr(mot, "motor_phases", 2) == 3
+                    else "Datasheet two-phase winding L/R pull-out curve & pole-pair electromagnetic torsional spring. "
+                    "Copper heat 2*I^2*R at run current (open/closed-loop drivers) or, for FOC, at the current the "
+                    "worst-direction peak torque needs (capped at run current). Available torque checked against 30 "
+                    "manufacturer torque-speed curves to 7000 rpm: torque per amp within ~10%, FOC median 1.00x "
+                    "measured below the corner speed. The detailed open-loop voltage-limited torque envelope "
+                    "has 7.47% mean absolute error across 32 points on three sine-drive-compatible curves. "
+                    "A motor-specific tanh current curve fitted to two static measurements predicts three held-out "
+                    "points on Hojati et al.'s motor to 1.43% mean error. Jolliffe's Fig. 5.11 shows about 38% "
+                    "error in the sinusoidal finite-angle stiffness at 7 A on another motor."
+                )
             ),
             caveat=(
                 "Driver microstepping, PWM chopper current ripple, and mid-band resonance damping vary ~15%. "

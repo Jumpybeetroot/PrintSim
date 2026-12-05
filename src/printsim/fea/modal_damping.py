@@ -287,6 +287,18 @@ LOSS_FACTOR_TABLE: dict[str, LossFactor] = {
         _CALIBRATED
         + "Was 0.072 (no openable TPU source); the cord factor x1.4 carried over (no benchmark machine runs TPU)",
     ),
+    "belt_cord_steel_band": LossFactor(
+        "belt_cord_steel_band",
+        0.012,
+        "assumed",
+        "Monolithic 301 stainless steel band strip + crowned-pulley wrap micro-slip (no stranded-cord/elastomer hysteresis)",
+    ),
+    "belt_elastomer_steel_band": LossFactor(
+        "belt_elastomer_steel_band",
+        2.0e-3,
+        "assumed",
+        "Solid 301 stainless steel clamped/pinned capstan coupling (no elastomer tooth shear)",
+    ),
     "idler_shaft_steel": LossFactor("idler_shaft_steel", 2.0e-4, "cited", "steel, see 'steel'"),
 }
 
@@ -909,8 +921,9 @@ def belt_damping_breakdown(
     ``freq_hz`` for the Zener loss of aluminium panels). ``tension_n`` overrides ``belt.pretension_n``
     when evaluating Costello tension-dependent cord damping (Audit B-25).
     """
+    cord_key = "belt_cord_steel_band" if belt.body_material == "steel_band" else f"belt_cord_{belt.core}"
     comp = {
-        f"belt_cord_{belt.core}": 1.0 / max(float(drive_details.get("k_belt_cord_n_m", 0.0)), 1e-9),
+        cord_key: 1.0 / max(float(drive_details.get("k_belt_cord_n_m", 0.0)), 1e-9),
         f"belt_elastomer_{belt.body_material}": 1.0
         / max(float(drive_details.get("k_tooth_mesh_n_m", 0.0)), 1e-9),
         "idler_shaft_steel": 1.0 / max(float(drive_details.get("k_idler_shaft_n_m", 0.0)), 1e-9),

@@ -740,8 +740,10 @@ def belt_back_to_cord_m(profile_family: str, core: str | None = None) -> float:
     ``total height - tooth height - PLD`` from the pitch-cell profile table: 0.376 mm for 2GT,
     0.889 mm for 3GT, 0.50 mm for AT3 (HTD 3M and AT5 use the AT3 entry). On a smooth back-side
     idler of radius ``r`` the cords run on radius ``r + belt_back_to_cord_m``; on a toothed pulley
-    they run on its pitch radius.
+    they run on its pitch radius. Monolithic steel bands have neutral axis at half-thickness (~0.03 mm).
     """
+    if str(profile_family).strip().lower() == "steel_band":
+        return 0.00003
     key = _resolve_profile_key(profile_family, core=core)
     cal = _EMBEDDED_PITCH_CELL_CALIBRATION[key]
     return float(max(cal.total_height_mm - cal.tooth_height_mm - PITCH_LINE_DIFFERENTIAL_MM[key], 0.0) * 1e-3)
