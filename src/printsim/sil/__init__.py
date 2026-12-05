@@ -55,8 +55,10 @@ from .kalico_extruder_mpc import (
     CompiledKalicoExtruder,
     ExtruderMpcBenchResult,
     KalicoMpcSimResult,
+    MpcLookaheadABResult,
     is_kalico_extruder_available,
     run_kalico_extruder_mpc_bench,
+    run_mpc_lookahead_ab_bench,
     run_real_kalico_mpc_sim,
 )
 from .klippy_batch import (
@@ -73,6 +75,19 @@ from .nonlinear_belt import (
     SlackEnvelopeReport,
     simulate_nonlinear_belt,
     sweep_slack_envelope,
+)
+from .planner_ab_bench import (
+    BeltDiagonalStressCase,
+    FleetPrinterStressResult,
+    JobABComparison,
+    PlannerABBenchReport,
+    SingleRunMetrics,
+    TortureJob,
+    build_planner_torture_corpus,
+    run_box_diagonal_belt_stress,
+    run_planner_ab_bench,
+    run_planner_fleet_stress,
+    write_planner_ab_html,
 )
 from .plant import FaultConfig, PlantParams, SimResult, simulate_2d_coupled_plant
 from .print_soak import PrintSoakReport, run_print_soak
@@ -182,6 +197,19 @@ __all__ = [
     "KalicoMpcSimResult",
     "KlippyBatchResult",
     "MonteCarloResult",
+    "MpcLookaheadABResult",
+    "BeltDiagonalStressCase",
+    "FleetPrinterStressResult",
+    "JobABComparison",
+    "PlannerABBenchReport",
+    "SingleRunMetrics",
+    "TortureJob",
+    "build_planner_torture_corpus",
+    "run_box_diagonal_belt_stress",
+    "run_mpc_lookahead_ab_bench",
+    "run_planner_ab_bench",
+    "run_planner_fleet_stress",
+    "write_planner_ab_html",
     "NonlinearBeltConfig",
     "NonlinearBeltResult",
     "PlantParams",

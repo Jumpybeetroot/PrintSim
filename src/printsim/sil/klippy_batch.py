@@ -68,6 +68,7 @@ _CORE_COMMANDS: list[str] = [
     "config_tmc4671_sync oid=%c leader_spi_oid=%c follower_spi_oid=%c traj_decim=%c sync_mode=%c eq_gain_q16=%u eq_deadband=%hu max_trim=%i slosh_gain_q8=%hu",
     "tmc4671_sync_config_eq oid=%c eq_gain_q16=%u eq_deadband=%hu max_trim=%i lpf_alpha_q16=%hu freeze_vel=%u freeze_accel=%u zoh_lead=%c",
     "tmc4671_sync_config_ff oid=%c vel_gain_q16=%u accel_gain_q16=%u accel_lpf_alpha_q16=%hu max_vel=%i max_torque_lsb=%hu",
+    "tmc4671_sync_config_fw oid=%c vel_knee=%u slope_q16=%u max_flux_lsb=%hu",
     "tmc4671_sync_config_guard oid=%c div_thresh_lsb=%hu div_ticks=%hu",
     "tmc4671_sync_config_ff_table oid=%c enable=%c max_gap_ticks=%c polarity=%c guard_ticks=%c min_delta=%hu",
     "tmc4671_sync_queue_ff oid=%c motor=%c clock=%u vel=%i torque=%hi",
@@ -216,7 +217,8 @@ def _ensure_kalico_c_helper_compiled(kalico_repo: pathlib.Path) -> None:
     chelper_dir = kalico_repo / "klippy" / "chelper"
     dest_lib = chelper_dir / "c_helper.so"
     src_paths = [chelper_dir / s for s in _CHELPER_ALL_SOURCES if (chelper_dir / s).is_file()]
-    check_paths = list(src_paths) + [chelper_dir / "__init__.py"]
+    header_paths = sorted(chelper_dir.glob("*.h"))
+    check_paths = list(src_paths) + header_paths + [chelper_dir / "__init__.py"]
     if dest_lib.is_file():
         dest_mtime = dest_lib.stat().st_mtime
         if all(p.stat().st_mtime <= dest_mtime for p in check_paths if p.is_file()):
@@ -287,6 +289,30 @@ def generate_dual_ouroboros_batch_cfg(
     enable_feature_accel: bool = True,
     enable_cpap_lookahead: bool = True,
     enable_belt_map: bool = True,
+    # Workstreams 1-3 opt-in planner, shaper-crossfade, thermal & extruder controls
+    accel_envelope: str = "diamond",
+    scale_xy_accel: bool = True,
+    max_motor_x_accel_mm_s2: float | None = None,
+    max_motor_y_accel_mm_s2: float | None = None,
+    max_motor_velocity_mm_s: float | None = None,
+    preserve_xy_scv: bool | None = None,
+    square_corner_velocity_mm_s: float = 5.0,
+    minimum_cruise_ratio: float | None = None,
+    curve_junction_deviation_mm: float = 0.0,
+    curve_accel_ratio: float = 0.5,
+    curve_max_angle_deg: float = 45.0,
+    enable_gcode_arcs: bool = False,
+    arc_resolution_mm: float = 1.0,
+    arc_tolerance_mm: float = 0.0,
+    arc_min_segment_length_mm: float = 0.1,
+    input_shaper_blend_time_s: float = 0.0,
+    feature_shaper_blend_time_s: float = 0.0,
+    feature_overrides: dict[str, Any] | None = None,
+    filament_lookahead_time_s: float = 0.0,
+    instantaneous_corner_velocity_mm_s: float | None = None,
+    instantaneous_width_change_velocity_mm_s: float | None = None,
+    max_extrude_flow_mm3_s: float = 0.0,
+    enable_force_move: bool = False,
 ) -> str:
     """Generate a realistic Dual-Ouroboros Kalico `printer.cfg` for batch-mode SIL."""
     lines = [
@@ -300,10 +326,28 @@ def generate_dual_ouroboros_batch_cfg(
         f"max_accel: {max(max_x_accel_mm_s2, max_y_accel_mm_s2):.1f}",
         f"max_x_accel: {max_x_accel_mm_s2:.1f}",
         f"max_y_accel: {max_y_accel_mm_s2:.1f}",
-        "scale_xy_accel: true",
+        f"scale_xy_accel: {'true' if scale_xy_accel else 'false'}",
         "max_z_velocity: 30",
         "max_z_accel: 500",
-        "square_corner_velocity: 5.0",
+        f"square_corner_velocity: {square_corner_velocity_mm_s:.3f}",
+    ]
+    if accel_envelope != "diamond":
+        lines.append(f"accel_envelope: {accel_envelope}")
+    if max_motor_x_accel_mm_s2 is not None:
+        lines.append(f"max_motor_x_accel: {float(max_motor_x_accel_mm_s2):.1f}")
+    if max_motor_y_accel_mm_s2 is not None:
+        lines.append(f"max_motor_y_accel: {float(max_motor_y_accel_mm_s2):.1f}")
+    if max_motor_velocity_mm_s is not None:
+        lines.append(f"max_motor_velocity: {float(max_motor_velocity_mm_s):.1f}")
+    if preserve_xy_scv is not None:
+        lines.append(f"preserve_xy_scv: {'true' if preserve_xy_scv else 'false'}")
+    if minimum_cruise_ratio is not None:
+        lines.append(f"minimum_cruise_ratio: {float(minimum_cruise_ratio):.4f}")
+    if curve_junction_deviation_mm > 0.0:
+        lines.append(f"curve_junction_deviation: {float(curve_junction_deviation_mm):.5f}")
+        lines.append(f"curve_accel_ratio: {float(curve_accel_ratio):.4f}")
+        lines.append(f"curve_max_angle: {float(curve_max_angle_deg):.2f}")
+    lines.extend([
         "",
         "[stepper_x]",
         "step_pin: PA0",
@@ -365,7 +409,7 @@ def generate_dual_ouroboros_batch_cfg(
         f"fan_ambient_transfer: {ambient_transfer_w_k:.4f}, {ambient_transfer_w_k * 1.28:.4f}, {ambient_transfer_w_k * 1.60:.4f}",
         f"pressure_advance_model: {pa_model}",
         f"linear_advance: {linear_advance:.4f}" if pa_model != "linear" else f"pressure_advance: {linear_advance:.4f}",
-    ]
+    ])
     if pa_model != "linear":
         lines.extend([
             f"nonlinear_offset: {nonlinear_offset:.4f}",
@@ -376,14 +420,40 @@ def generate_dual_ouroboros_batch_cfg(
         "min_temp: 0",
         "max_temp: 320",
         "min_extrude_temp: 0",
+    ])
+    if filament_lookahead_time_s > 0.0:
+        lines.append(f"filament_lookahead_time: {float(filament_lookahead_time_s):.4f}")
+    if instantaneous_corner_velocity_mm_s is not None:
+        lines.append(
+            f"instantaneous_corner_velocity: {float(instantaneous_corner_velocity_mm_s):.4f}"
+        )
+    if instantaneous_width_change_velocity_mm_s is not None:
+        lines.append(
+            f"instantaneous_width_change_velocity: {float(instantaneous_width_change_velocity_mm_s):.4f}"
+        )
+    if max_extrude_flow_mm3_s > 0.0:
+        lines.append(f"max_extrude_flow: {float(max_extrude_flow_mm3_s):.3f}")
+    lines.extend([
         "",
         "[input_shaper]",
         f"shaper_type_x: {shaper_type_x}",
         f"smoother_freq_x: {f_x_hz:.2f}",
         f"shaper_type_y: {shaper_type_y}",
         f"smoother_freq_y: {f_y_hz:.2f}",
-        "",
     ])
+    if input_shaper_blend_time_s > 0.0:
+        lines.append(f"blend_time: {float(input_shaper_blend_time_s):.4f}")
+    lines.append("")
+
+    if enable_gcode_arcs or arc_tolerance_mm > 0.0:
+        lines.extend([
+            "[gcode_arcs]",
+            f"resolution: {float(arc_resolution_mm):.4f}",
+        ])
+        if arc_tolerance_mm > 0.0:
+            lines.append(f"arc_tolerance: {float(arc_tolerance_mm):.5f}")
+            lines.append(f"min_segment_length: {float(arc_min_segment_length_mm):.4f}")
+        lines.append("")
 
     if enable_feature_accel:
         lines.extend([
@@ -393,8 +463,13 @@ def generate_dual_ouroboros_batch_cfg(
             "inner_wall_accel: 50000.0",
             f"sparse_infill_accel: {max_y_accel_mm_s2:.1f}",
             f"travel_accel: {max_y_accel_mm_s2:.1f}",
-            "",
         ])
+        if feature_shaper_blend_time_s > 0.0:
+            lines.append(f"shaper_blend_time: {float(feature_shaper_blend_time_s):.4f}")
+        if feature_overrides:
+            for k, v in feature_overrides.items():
+                lines.append(f"{k}: {v}")
+        lines.append("")
 
     if enable_cpap_lookahead:
         lines.extend([
@@ -419,6 +494,13 @@ def generate_dual_ouroboros_batch_cfg(
                 f"{f_y_hz * s:.2f}"
                 for s in (1.03, 1.03, 1.03, 1.00, 1.00, 1.00, 0.96, 0.96, 0.96)
             ),
+            "",
+        ])
+
+    if enable_force_move:
+        lines.extend([
+            "[force_move]",
+            "enable_force_move: true",
             "",
         ])
 

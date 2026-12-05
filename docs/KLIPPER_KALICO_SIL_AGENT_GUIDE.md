@@ -39,7 +39,14 @@ cd ../printsim
 ### Verify Everything Works (One Command)
 
 ```bash
-# Run the full 13-scenario SIL/FIL virtual bench + 5 advanced suites + 3-case hardware what-if matrix:
+# Run the full 13-scenario SIL/FIL virtual bench + Motion-Planner A/B Pareto Gate + 4-printer fleet:
+uv run printsim sil docs/dual_ouroboros_reference_spec.yaml \
+  --kalico /absolute/path/to/kalico \
+  --planner-ab \
+  --planner-fleet \
+  --planner-ab-html /tmp/planner_ab_report.html
+
+# Or include the 5 advanced multiphysics suites + 3-case hardware what-if matrix:
 uv run printsim sil docs/dual_ouroboros_reference_spec.yaml \
   --kalico /absolute/path/to/kalico \
   --advanced \
@@ -139,6 +146,7 @@ extruder PA (`kin_extruder.c`), MPC (`control_mpc.py`), `feature_accel.py`,
 | Area You Edited in Klipper / Kalico | Exact Command / Python API | What Gets Verified |
 | :--- | :--- | :--- |
 | **Smoothers / Shapers / `chelper`** (`shaper_defs.py`, `integrate.c`, `trapq.c`, `kin_shaper.c`) | `uv run pytest tests/test_sil_chelper.py tests/test_sil.py -q` | Exact C-level smoother convolution, `df ∈ [-5%, +5%]` ringing, 2D contour error, and 2nd frame-mode torture test. |
+| **Motion-Planner A/B, Curve JD, Box Envelope, Zero-Stop Crossfade & Lagged MPC** | `uv run pytest tests/test_sil_planner_ab.py -q` or `printsim sil ... --planner-ab --planner-fleet` | Boots real `klippy.py` A/B on a 4-job slicer torture corpus (mixed curves/arcs/diagonals, Arachne thin-wall + `max_extrude_flow`, bed-mesh Z-slope, 22-switch `shaper_blend_time` crossfade), audits real `stepcompress` wire packets, XY-E phase lag, nonlinear per-span belt slack + yaw racking, 4-printer open-loop stepper/FOC fleet under `±5%` mistuning, Gauss-Legendre planner quadrature, and lagged-hotend `ControlMPC` `filament_lookahead_time`. |
 | **`printer.cfg`, `limited_corexy`, planner, multi-MCU** | `uv run pytest tests/test_sil_klippy_batch.py tests/test_sil_production_cfg.py tests/test_sil_wire_to_plant.py -q` | Boots real `klippy.py` in batch mode, validates every config option, decodes binary `queue_step` / `queue_step_hp` / `queue_pwm_out` / `tmc4671_sync_queue_ff` wire packets, and replays them directly into the FOC or open-loop stepper physical plant (`printsim sil ... --wire-plant --plant-mode foc\|open_loop_stepper`). |
 | **Nonlinear Per-Span Belt & `[belt_frequency_map]` SIL** | `uv run pytest tests/test_sil_belt_bridge.py -q` | Couples SIL trajectories to `fea/belt_drive_sim.py` & `fea/gantry_racking.py` (per-span slack, flapping, yaw racking, corner-vs-center stiffness sweep; `printsim sil ... --nonlinear-belt`). |
 | **Extruder PA (`kin_extruder.c`) & `ControlMPC`** | `uv run pytest tests/test_sil_extruder_mpc.py -q` | Compiles real `kin_extruder.c` (`linear`/`tanh`/`recipr`) and steps real `ControlMPC` closed-loop against a physical hotend ODE. |

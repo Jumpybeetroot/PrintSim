@@ -441,13 +441,25 @@ class _MockToolhead:
         return self._extruder
 
 
+class _MockMotionQueuing:
+    def __init__(self) -> None:
+        self.last_step_gen_time = 0.0
+
+
 class _MockPrinter:
-    def __init__(self, toolhead: _MockToolhead) -> None:
+    def __init__(
+        self,
+        toolhead: _MockToolhead,
+        motion_queuing: _MockMotionQueuing | None = None,
+    ) -> None:
         self._toolhead = toolhead
+        self._motion_queuing = motion_queuing
 
     def lookup_object(self, name: str, default: Any = None) -> Any:
         if name == "toolhead":
             return self._toolhead
+        if name == "motion_queuing" and self._motion_queuing is not None:
+            return self._motion_queuing
         return default
 
 
@@ -489,6 +501,13 @@ class KalicoMpcSimResult:
     pid_temp_c: list[float]
     mpc_duty: list[float]
     flow_mm3_s: list[float]
+    mpc_peak_overshoot_c: float = 0.0
+    pid_peak_overshoot_c: float = 0.0
+    mpc_max_viscosity_surge_pct: float = 0.0
+    pid_max_viscosity_surge_pct: float = 0.0
+    mpc_steady_state_bias_c: float = 0.0
+    filament_lookahead_time_s: float = 0.0
+    heater_lag_s: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -496,10 +515,17 @@ class KalicoMpcSimResult:
             "peak_flow_mm3_s": round(self.peak_flow_mm3_s, 2),
             "mpc_peak_droop_c": round(self.mpc_peak_droop_c, 3),
             "pid_peak_droop_c": round(self.pid_peak_droop_c, 3),
+            "mpc_peak_overshoot_c": round(self.mpc_peak_overshoot_c, 3),
+            "pid_peak_overshoot_c": round(self.pid_peak_overshoot_c, 3),
             "mpc_rms_err_c": round(self.mpc_rms_err_c, 3),
             "pid_rms_err_c": round(self.pid_rms_err_c, 3),
             "mpc_peak_power_w": round(self.mpc_peak_power_w, 2),
             "droop_reduction_ratio": round(self.droop_reduction_ratio, 2),
+            "mpc_max_viscosity_surge_pct": round(self.mpc_max_viscosity_surge_pct, 2),
+            "pid_max_viscosity_surge_pct": round(self.pid_max_viscosity_surge_pct, 2),
+            "mpc_steady_state_bias_c": round(self.mpc_steady_state_bias_c, 4),
+            "filament_lookahead_time_s": round(self.filament_lookahead_time_s, 4),
+            "heater_lag_s": round(self.heater_lag_s, 4),
         }
 
 
@@ -520,6 +546,10 @@ def run_real_kalico_mpc_sim(
     filament_density_g_cm3: float = 1.24,
     filament_heat_capacity_j_g_k: float = 1.80,
     dt_control_s: float = 0.10,
+    filament_lookahead_time_s: float = 0.0,
+    heater_lag_s: float = 0.0,
+    lookahead_horizon_s: float | Any = None,
+    viscosity_temp_coeff_per_c: float = 0.04,
 ) -> KalicoMpcSimResult:
     """Run Kalico's real `ControlMPC` closed-loop against a physical hotend thermal ODE."""
     root = pathlib.Path(kalico_repo).expanduser().resolve()
@@ -545,7 +575,8 @@ def run_real_kalico_mpc_sim(
     heater = _MockHeater(reactor, max_power=1.0)
     extruder = _MockExtruder(heater, t_arr, e_arr)
     toolhead = _MockToolhead(extruder)
-    printer = _MockPrinter(toolhead)
+    motion_queuing = _MockMotionQueuing() if lookahead_horizon_s is not None else None
+    printer = _MockPrinter(toolhead, motion_queuing=motion_queuing)
     heater.printer = printer
     mock_fan = _MockFan(t_arr, fan_arr)
 
@@ -561,6 +592,7 @@ def run_real_kalico_mpc_sim(
         "filament_diameter": filament_diameter_mm,
         "filament_density": filament_density_g_cm3,
         "filament_heat_capacity": filament_heat_capacity_j_g_k,
+        "filament_lookahead_time": float(max(0.0, filament_lookahead_time_s)),
         "maximum_retract": 2.0,
         "filament_temp_src": (mpc_mod.FILAMENT_TEMP_SRC_AMBIENT,),
         "ambient_temp_sensor": None,
@@ -580,9 +612,11 @@ def run_real_kalico_mpc_sim(
     # Physical thermal plant state (two independent copies: MPC vs reactive PID)
     t_block_mpc = target_temp_c
     t_sens_mpc = target_temp_c
+    p_eff_mpc = ss_power
 
     t_block_pid = target_temp_c
     t_sens_pid = target_temp_c
+    p_eff_pid = ss_power
     # Well-tuned reactive PID for Tricorn Long (Kp=22, Ki=1.8, Kd=65 in Klipper scale / 255)
     pid_kp = 22.0 / 255.0
     pid_ki = 1.8 / 255.0
@@ -615,6 +649,13 @@ def run_real_kalico_mpc_sim(
 
     for k, tk in enumerate(sim_t):
         reactor.now = float(tk)
+        if motion_queuing is not None:
+            h_val = (
+                float(lookahead_horizon_s(float(tk)))
+                if callable(lookahead_horizon_s)
+                else float(lookahead_horizon_s)
+            )
+            motion_queuing.last_step_gen_time = float(tk) + max(0.0, h_val)
         heater.current_temp = t_sens_mpc
         mpc.temperature_update(float(tk), t_sens_mpc, target_temp_c)
         duty_mpc = heater.last_duty
@@ -641,27 +682,42 @@ def run_real_kalico_mpc_sim(
         p_mpc = duty_mpc * heater_power_w
         p_pid = duty_pid * heater_power_w
 
+        lag_s = max(0.0, float(heater_lag_s))
+        alpha_lag = (1.0 - math.exp(-dt_sub / lag_s)) if lag_s > 1e-6 else 1.0
+
         for _ in range(substeps):
+            # Optional 1st-order heater-element-to-block thermal transport lag
+            p_eff_mpc += (p_mpc - p_eff_mpc) * alpha_lag
+            p_eff_pid += (p_pid - p_eff_pid) * alpha_lag
+
             # MPC physical plant
             q_amb_m = (t_block_mpc - ambient_temp_c) * h_amb
             q_fil_m = (t_block_mpc - ambient_temp_c) * e_vel_mm_s * fil_c_per_mm
-            t_block_mpc += ((p_mpc - q_amb_m - q_fil_m) / block_heat_capacity_j_k) * dt_sub
+            t_block_mpc += ((p_eff_mpc - q_amb_m - q_fil_m) / block_heat_capacity_j_k) * dt_sub
             t_sens_mpc += (t_block_mpc - t_sens_mpc) * sensor_responsiveness * dt_sub
 
             # PID physical plant
             q_amb_p = (t_block_pid - ambient_temp_c) * h_amb
             q_fil_p = (t_block_pid - ambient_temp_c) * e_vel_mm_s * fil_c_per_mm
-            t_block_pid += ((p_pid - q_amb_p - q_fil_p) / block_heat_capacity_j_k) * dt_sub
+            t_block_pid += ((p_eff_pid - q_amb_p - q_fil_p) / block_heat_capacity_j_k) * dt_sub
             t_sens_pid += (t_block_pid - t_sens_pid) * sensor_responsiveness * dt_sub
 
     mpc_err = target_temp_c - np.asarray(mpc_temps)
     pid_err = target_temp_c - np.asarray(pid_temps)
     mpc_peak_droop = float(np.max(np.maximum(0.0, mpc_err)))
     pid_peak_droop = float(np.max(np.maximum(0.0, pid_err)))
+    mpc_peak_over = float(np.max(np.maximum(0.0, -mpc_err)))
+    pid_peak_over = float(np.max(np.maximum(0.0, -pid_err)))
     mpc_rms = float(np.sqrt(np.mean(mpc_err**2)))
     pid_rms = float(np.sqrt(np.mean(pid_err**2)))
     peak_power_w = float(np.max(mpc_duties) * heater_power_w)
     ratio = pid_peak_droop / max(mpc_peak_droop, 1e-4)
+    beta = max(0.0, float(viscosity_temp_coeff_per_c))
+    mpc_visc_surge = (math.exp(beta * mpc_peak_droop) - 1.0) * 100.0
+    pid_visc_surge = (math.exp(beta * pid_peak_droop) - 1.0) * 100.0
+    # Steady-state bias measured over the final 10% of the trace
+    tail_n = max(2, len(mpc_err) // 10)
+    mpc_ss_bias = float(np.mean(mpc_err[-tail_n:]))
 
     return KalicoMpcSimResult(
         target_temp_c=target_temp_c,
@@ -677,6 +733,13 @@ def run_real_kalico_mpc_sim(
         pid_temp_c=pid_temps,
         mpc_duty=mpc_duties,
         flow_mm3_s=flows,
+        mpc_peak_overshoot_c=mpc_peak_over,
+        pid_peak_overshoot_c=pid_peak_over,
+        mpc_max_viscosity_surge_pct=mpc_visc_surge,
+        pid_max_viscosity_surge_pct=pid_visc_surge,
+        mpc_steady_state_bias_c=mpc_ss_bias,
+        filament_lookahead_time_s=float(max(0.0, filament_lookahead_time_s)),
+        heater_lag_s=float(max(0.0, heater_lag_s)),
     )
 
 
@@ -820,4 +883,135 @@ def run_kalico_extruder_mpc_bench(
         recipr_pa_peak_e_acc_mm_s2=rec_pk_a,
         recipr_vs_linear_acc_reduction_pct=acc_red_pct,
         mpc_result=mpc_res,
+    )
+
+
+@dataclasses.dataclass
+class MpcLookaheadABResult:
+    """Closed-loop A/B comparison of `ControlMPC` with & without `filament_lookahead_time` on a lagged hotend."""
+
+    passed: bool
+    heater_lag_s: float
+    lookahead_time_s: float
+    peak_flow_mm3_s: float
+    baseline_droop_c: float
+    lookahead_droop_c: float
+    droop_reduction_pct: float
+    baseline_overshoot_c: float
+    lookahead_overshoot_c: float
+    overshoot_reduction_pct: float
+    baseline_rms_err_c: float
+    lookahead_rms_err_c: float
+    baseline_viscosity_surge_pct: float
+    lookahead_viscosity_surge_pct: float
+    lookahead_steady_state_bias_c: float
+    pid_droop_c: float
+    baseline: KalicoMpcSimResult = dataclasses.field(repr=False)
+    lookahead: KalicoMpcSimResult = dataclasses.field(repr=False)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "passed": bool(self.passed),
+            "heater_lag_s": round(self.heater_lag_s, 4),
+            "lookahead_time_s": round(self.lookahead_time_s, 4),
+            "peak_flow_mm3_s": round(self.peak_flow_mm3_s, 2),
+            "baseline_droop_c": round(self.baseline_droop_c, 3),
+            "lookahead_droop_c": round(self.lookahead_droop_c, 3),
+            "droop_reduction_pct": round(self.droop_reduction_pct, 2),
+            "baseline_overshoot_c": round(self.baseline_overshoot_c, 3),
+            "lookahead_overshoot_c": round(self.lookahead_overshoot_c, 3),
+            "overshoot_reduction_pct": round(self.overshoot_reduction_pct, 2),
+            "baseline_rms_err_c": round(self.baseline_rms_err_c, 3),
+            "lookahead_rms_err_c": round(self.lookahead_rms_err_c, 3),
+            "baseline_viscosity_surge_pct": round(self.baseline_viscosity_surge_pct, 2),
+            "lookahead_viscosity_surge_pct": round(self.lookahead_viscosity_surge_pct, 2),
+            "lookahead_steady_state_bias_c": round(self.lookahead_steady_state_bias_c, 4),
+            "pid_droop_c": round(self.pid_droop_c, 3),
+        }
+
+
+def run_mpc_lookahead_ab_bench(
+    kalico_repo: str | pathlib.Path,
+    *,
+    peak_flow_mm3_s: float = 65.0,
+    heater_lag_s: float = 0.35,
+    lookahead_time_s: float = 0.30,
+    nominal_horizon_s: float = 0.65,
+    starvation_horizon_s: float = 0.14,
+    filament_diameter_mm: float = 1.75,
+) -> MpcLookaheadABResult:
+    """Compare real Kalico `ControlMPC` (`lookahead=0` vs `lookahead>0`) on a lagged hotend with finite lookahead horizon."""
+    dt_grid = 0.005
+    t_grid = np.arange(0.0, 12.0 + 0.5 * dt_grid, dt_grid, dtype=np.float64)
+    fil_area = math.pi * (filament_diameter_mm * 0.5) ** 2
+    e_vel_peak = peak_flow_mm3_s / fil_area
+
+    # Two-phase extrusion waveform:
+    # Phase 1 (1.0..3.2 s burst -> 3.2..6.5 s settle): nominal 0.65 s lookahead horizon,
+    #   constant fan -> cleanly isolates filament_lookahead_time droop & overshoot reduction.
+    # Phase 2 (6.8..7.8 s burst -> 7.8..12.0 s settle): temporary lookahead starvation dip
+    #   (horizon drops to 0.14 s) to verify safe lead clamping & zero steady-state bias.
+    e_vel = np.zeros_like(t_grid)
+    burst1 = (t_grid >= 1.0) & (t_grid < 3.2)
+    burst2 = (t_grid >= 6.8) & (t_grid < 7.8)
+    e_vel[burst1] = e_vel_peak
+    e_vel[burst2] = 0.5 * e_vel_peak
+    e_pos = np.cumsum(e_vel) * dt_grid
+    fan_arr = np.zeros_like(t_grid)
+
+    def _horizon_schedule(t_now: float) -> float:
+        if 6.5 <= t_now <= 7.5:
+            return float(starvation_horizon_s)
+        return float(nominal_horizon_s)
+
+    base = run_real_kalico_mpc_sim(
+        kalico_repo,
+        t_grid,
+        e_pos,
+        fan_speed=fan_arr,
+        filament_diameter_mm=filament_diameter_mm,
+        filament_lookahead_time_s=0.0,
+        heater_lag_s=heater_lag_s,
+        lookahead_horizon_s=_horizon_schedule,
+    )
+    la = run_real_kalico_mpc_sim(
+        kalico_repo,
+        t_grid,
+        e_pos,
+        fan_speed=fan_arr,
+        filament_diameter_mm=filament_diameter_mm,
+        filament_lookahead_time_s=lookahead_time_s,
+        heater_lag_s=heater_lag_s,
+        lookahead_horizon_s=_horizon_schedule,
+    )
+
+    droop_red = (1.0 - la.mpc_peak_droop_c / max(base.mpc_peak_droop_c, 1e-6)) * 100.0
+    over_red = (1.0 - la.mpc_peak_overshoot_c / max(base.mpc_peak_overshoot_c, 1e-6)) * 100.0
+    passed = (
+        math.isfinite(la.mpc_peak_droop_c)
+        and math.isfinite(la.mpc_peak_overshoot_c)
+        and la.mpc_peak_droop_c < base.mpc_peak_droop_c * 0.65
+        and la.mpc_peak_overshoot_c < base.mpc_peak_overshoot_c * 0.75
+        and abs(la.mpc_steady_state_bias_c) < 0.15
+    )
+
+    return MpcLookaheadABResult(
+        passed=passed,
+        heater_lag_s=heater_lag_s,
+        lookahead_time_s=lookahead_time_s,
+        peak_flow_mm3_s=la.peak_flow_mm3_s,
+        baseline_droop_c=base.mpc_peak_droop_c,
+        lookahead_droop_c=la.mpc_peak_droop_c,
+        droop_reduction_pct=droop_red,
+        baseline_overshoot_c=base.mpc_peak_overshoot_c,
+        lookahead_overshoot_c=la.mpc_peak_overshoot_c,
+        overshoot_reduction_pct=over_red,
+        baseline_rms_err_c=base.mpc_rms_err_c,
+        lookahead_rms_err_c=la.mpc_rms_err_c,
+        baseline_viscosity_surge_pct=base.mpc_max_viscosity_surge_pct,
+        lookahead_viscosity_surge_pct=la.mpc_max_viscosity_surge_pct,
+        lookahead_steady_state_bias_c=la.mpc_steady_state_bias_c,
+        pid_droop_c=base.pid_peak_droop_c,
+        baseline=base,
+        lookahead=la,
     )

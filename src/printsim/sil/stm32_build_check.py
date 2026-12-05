@@ -634,6 +634,7 @@ def estimate_sync_struct_footprint_arm32(
         (4, 4),  # prev_target
         (4, 4),  # last_vel
         (2, 2),  # last_torque
+        (2, 2),  # last_flux (fills existing 2-byte pad)
         (4, 4),  # underrun_start_vel
         (2, 2),  # underrun_start_torque
         (4, 4),  # applied
@@ -698,6 +699,11 @@ def estimate_sync_struct_footprint_arm32(
         (1, 1),  # ff_table_polarity_cfg
         (1, 1),  # ff_table_guard_ticks
         (2, 2),  # ff_table_min_delta
+        (1, 1),  # dual_table_seen
+        (4, 4),  # fw_vel_knee
+        (4, 4),  # fw_slope_q16
+        (2, 2),  # fw_max_flux_lsb
+        (2, 2),  # last_flux_ff
     ]
 
     # Compute offset of `ft` before tail padding

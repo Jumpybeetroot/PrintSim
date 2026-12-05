@@ -441,6 +441,7 @@ class DecodedWireBundle:
     step_timing: StepTimingAudit
     corexy_sync: CoreXYSyncReport
     command_counts: dict[str, int]
+    e_pos_mm: np.ndarray | None = None
 
 
 @dataclasses.dataclass
@@ -520,6 +521,10 @@ class WireToPlantResult:
     cpap_effective_duty: np.ndarray
     klippy_batch_passed: bool | None = None
     extra: dict[str, Any] = dataclasses.field(default_factory=dict)
+    vx_cmd_mm_s: np.ndarray | None = None
+    vy_cmd_mm_s: np.ndarray | None = None
+    e_cmd_mm: np.ndarray | None = None
+    e_vel_mm_s: np.ndarray | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -1729,6 +1734,7 @@ def reconstruct_wire_signals(
     )
 
     traj_e = steppers_by_role.get("extruder")
+    e_pos = traj_e.pos_mm if traj_e is not None else zeros
     e_vel = traj_e.vel_mm_s if traj_e is not None else zeros
 
     # Pass 4: Build PWM timelines (heater / CPAP / arbitrary PWM OIDs)
@@ -1821,6 +1827,7 @@ def reconstruct_wire_signals(
         va_cmd_mm_s=a_vel,
         vb_cmd_mm_s=b_vel,
         e_vel_mm_s=e_vel,
+        e_pos_mm=e_pos,
         pwm_by_oid=pwm_by_oid,
         pwm_by_role=pwm_by_role,
         ff_knots=ff_knots,
@@ -2366,6 +2373,10 @@ def replay_wire_commands_to_plant(
         cpap_effective_duty=c_eff,
         klippy_batch_passed=None,
         extra=extra,
+        vx_cmd_mm_s=bundle.vx_cmd_mm_s,
+        vy_cmd_mm_s=bundle.vy_cmd_mm_s,
+        e_cmd_mm=bundle.e_pos_mm,
+        e_vel_mm_s=bundle.e_vel_mm_s,
     )
 
 

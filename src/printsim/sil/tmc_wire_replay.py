@@ -286,6 +286,7 @@ static uint32_t reg_l_mode = 3, reg_f_mode = 3;
 static int32_t reg_l_lag = 0, reg_f_lag = 0;
 static int32_t wr_vel_l = 0, wr_vel_f = 0;
 static int16_t wr_trq_l = 0, wr_trq_f = 0;
+static int16_t wr_flux_l = 0, wr_flux_f = 0;
 static int ff_writes = 0;
 static uint32_t spi_writes_vel[2] = { 0, 0 };
 static uint32_t spi_writes_trq[2] = { 0, 0 };
@@ -319,7 +320,9 @@ void spidev_transfer(struct spidev_s *spi, uint8_t rx, uint8_t len, uint8_t *d) 
         ff_writes++;
     } else if (reg == 0x65) {
         int16_t tq = (int16_t)(v >> 16);
-        if (foll) wr_trq_f = tq; else wr_trq_l = tq;
+        int16_t fl = (int16_t)(v & 0xFFFFu);
+        if (foll) { wr_trq_f = tq; wr_flux_f = fl; }
+        else { wr_trq_l = tq; wr_flux_l = fl; }
         spi_writes_trq[foll ? 1 : 0]++;
         ff_writes++;
     }
@@ -383,6 +386,7 @@ void sil_clear_all(void) {
     reg_l_lag = 0; reg_f_lag = 0;
     wr_vel_l = 0; wr_vel_f = 0;
     wr_trq_l = 0; wr_trq_f = 0;
+    wr_flux_l = 0; wr_flux_f = 0;
     ff_writes = 0;
     spi_writes_vel[0] = spi_writes_vel[1] = 0;
     spi_writes_trq[0] = spi_writes_trq[1] = 0;
@@ -433,6 +437,8 @@ int32_t sil_get_vel_l(void) { return wr_vel_l; }
 int32_t sil_get_vel_f(void) { return wr_vel_f; }
 int32_t sil_get_trq_l(void) { return (int32_t)wr_trq_l; }
 int32_t sil_get_trq_f(void) { return (int32_t)wr_trq_f; }
+int32_t sil_get_flux_l(void) { return (int32_t)wr_flux_l; }
+int32_t sil_get_flux_f(void) { return (int32_t)wr_flux_f; }
 int32_t sil_get_ff_writes(void) { return ff_writes; }
 int32_t sil_get_shutdowns(void) { return shutdown_calls; }
 
@@ -576,6 +582,8 @@ class CompiledWireSyncISR(CompiledSyncISR):
             "sil_get_vel_f",
             "sil_get_trq_l",
             "sil_get_trq_f",
+            "sil_get_flux_l",
+            "sil_get_flux_f",
             "sil_get_ff_writes",
             "sil_get_shutdowns",
             "sil_get_max_vel",
@@ -652,6 +660,8 @@ class CompiledWireSyncISR(CompiledSyncISR):
             "vel_f": int(self._lib.sil_get_vel_f()),
             "trq_l": int(self._lib.sil_get_trq_l()),
             "trq_f": int(self._lib.sil_get_trq_f()),
+            "flux_l": int(self._lib.sil_get_flux_l()),
+            "flux_f": int(self._lib.sil_get_flux_f()),
             "ff_writes": int(self._lib.sil_get_ff_writes()),
             "shutdowns": int(self._lib.sil_get_shutdowns()),
             "underruns_l": int(self._lib.sil_get_underruns(0)),
@@ -719,6 +729,10 @@ _COMMAND_ARG_SPECS: dict[str, tuple[str, tuple[str, ...]]] = {
             "max_vel",
             "max_torque_lsb",
         ),
+    ),
+    "tmc4671_sync_config_fw": (
+        "command_tmc4671_sync_config_fw",
+        ("oid", "vel_knee", "slope_q16", "max_flux_lsb"),
     ),
     "tmc4671_sync_config_guard": (
         "command_tmc4671_sync_config_guard",

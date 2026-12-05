@@ -1,0 +1,1275 @@
+"""End-to-end Kalico Motion-Planner A/B SIL Bench, Torture Corpus, Belt & Fleet Stress.
+
+Closes the full verification loop for Kalico's curvature-aware junction planner,
+CoreXY ``box`` acceleration envelope, adaptive ``arc_tolerance``, zero-stop
+:math:`C^2` quintic input-smoother crossfading (``blend_time`` / ``shaper_blend_time``),
+Arachne ``instantaneous_width_change_velocity``, ``max_extrude_flow``, and
+``ControlMPC`` ``filament_lookahead_time`` by:
+
+1. Booting **real** ``klippy.py`` twice on identical multi-physics torture G-code
+   jobs (**Baseline: stock Kalico** vs. **Tuned: opt-in planner/crossfade stack**),
+   decoding the real binary ``msgproto`` MCU wire stream (``queue_step``,
+   ``queue_step_hp``, ``queue_pwm_out``), and replaying both into PrintSim's
+   25 kHz coupled FOC physical plant (:mod:`printsim.sil.wire_to_plant`).
+2. Auditing exact ground-truth geometric contour error (``stray_um``, ``missed_um``,
+   ``ringing_tail_um``), follower-axis extrusion/PA bead-width error & corner blob
+   volume, volumetric flow cap compliance, and real step-timing monotonicity /
+   CoreXY A-B sync across live :math:`C^2` shaper crossfades.
+3. Stress-testing ``accel_envelope: box`` diagonal accelerations on PrintSim's
+   nonlinear per-span belt + Galerkin flapping + gantry yaw-racking bridge
+   (:mod:`printsim.sil.belt_sil_bridge`) at both bed center and off-center corner.
+4. Stress-testing real decoded trajectories across PrintSim's 4-printer CoreXY
+   regression fleet (both open-loop steppers with missed-step detection and
+   closed-loop FOC drives) under ``df in [-5%, +5%]`` belt mistuning.
+5. Running the lagged-hotend ``ControlMPC`` ``filament_lookahead_time`` A/B bench
+   (:func:`printsim.sil.kalico_extruder_mpc.run_mpc_lookahead_ab_bench`).
+
+Kept strictly outside ``wasm_dispatch.py``.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import html
+import math
+import pathlib
+from collections.abc import Sequence
+from typing import Any
+
+import numpy as np
+
+from .belt_sil_bridge import BeltSilConfig, SilTrajectory, run_belt_sil
+from .kalico_extruder_mpc import MpcLookaheadABResult, run_mpc_lookahead_ab_bench
+from .klippy_batch import generate_dual_ouroboros_batch_cfg, is_klippy_batch_available
+from .plant import PlantParams
+from .serval_bench import (
+    SERVAL_FLEET_SPECS,
+    CornerDeviationAudit,
+    FollowerPAAudit,
+    audit_corner_deviation,
+    audit_follower_pa,
+)
+from .stepper_plant import StepperDriveParams, simulate_2d_trajectory_on_plant
+from .trajectory_io import PlannerTrajectory
+from .wire_to_plant import WirePlantConfig, WireToPlantResult, replay_klippy_batch_to_plant
+
+FILAMENT_AREA_175_MM2 = math.pi * (1.75 * 0.5) ** 2
+
+
+# ---------------------------------------------------------------------------
+# Realistic Slicer G-Code Torture Corpus
+# ---------------------------------------------------------------------------
+
+
+@dataclasses.dataclass(frozen=True)
+class TortureJob:
+    """Single canonical slicer-pattern G-code job with exact geometric reference."""
+
+    job_id: str
+    title: str
+    focus_area: str
+    start_xy_mm: tuple[float, float]
+    gcode_text: str
+    reference_xy_mm: np.ndarray
+    max_expected_flow_mm3_s: float | None = None
+    has_feature_shaper_switches: bool = False
+
+
+def _sample_arc_points(
+    cx: float,
+    cy: float,
+    radius: float,
+    theta_start: float,
+    theta_end: float,
+    n_pts: int = 96,
+) -> list[tuple[float, float]]:
+    thetas = np.linspace(theta_start, theta_end, max(4, n_pts))
+    return [(cx + radius * math.cos(th), cy + radius * math.sin(th)) for th in thetas]
+
+
+def _build_mixed_geometry_shell_job() -> TortureJob:
+    """Straight -> 90° corner -> R=10 mm G3 fillet -> R=2.5 mm G2 hole -> 45° diagonal."""
+    x0, y0 = 120.0, 120.0
+    e_per_mm = 0.033  # ~0.4 mm x 0.2 mm bead on 1.75 mm filament
+    lines = [
+        f"SET_KINEMATIC_POSITION X={x0:.3f} Y={y0:.3f} Z=0.200",
+        "G90",
+        "M83",
+        "G4 P20",
+        "SET_PRINT_FEATURE FEATURE=outer_wall",
+        # 1. Straight X leg (30 mm) -> sharp 90° corner at (150, 120)
+        f"G1 X150.000 Y120.000 E{30.0 * e_per_mm:.5f} F24000",
+        # 2. Straight Y leg (20 mm) into R=10 mm CCW fillet (center 140, 140)
+        f"G1 X150.000 Y140.000 E{20.0 * e_per_mm:.5f} F24000",
+        # 3. R=10 mm CCW quarter-circle arc (150,140) -> (140,150), center (140,140) => I-10 J0
+        f"G3 X140.000 Y150.000 I-10.000 J0.000 E{(0.5 * math.pi * 10.0) * e_per_mm:.5f} F24000",
+        # 4. Short straight into R=2.5 mm CW hole (two 180° G2 arcs, center 135, 147.5)
+        f"G1 X135.000 Y150.000 E{5.0 * e_per_mm:.5f} F24000",
+        f"G2 X135.000 Y145.000 I0.000 J-2.500 E{(math.pi * 2.5) * e_per_mm:.5f} F24000",
+        f"G2 X135.000 Y150.000 I0.000 J2.500 E{(math.pi * 2.5) * e_per_mm:.5f} F24000",
+        # 5. Switch to sparse_infill for 45° diagonal stress leg (box vs diamond!)
+        "SET_PRINT_FEATURE FEATURE=sparse_infill",
+        f"G1 X120.000 Y135.000 E{(15.0 * math.sqrt(2.0)) * e_per_mm:.5f} F30000",
+        f"G1 X135.000 Y120.000 E{(15.0 * math.sqrt(2.0)) * e_per_mm:.5f} F30000",
+        f"G1 X{x0:.3f} Y{y0:.3f} E{15.0 * e_per_mm:.5f} F30000",
+        "M400",
+    ]
+    ref_pts: list[tuple[float, float]] = [
+        (120.0, 120.0),
+        (150.0, 120.0),
+        (150.0, 140.0),
+    ]
+    ref_pts.extend(_sample_arc_points(140.0, 140.0, 10.0, 0.0, 0.5 * math.pi, n_pts=48)[1:])
+    ref_pts.append((135.0, 150.0))
+    ref_pts.extend(
+        _sample_arc_points(135.0, 147.5, 2.5, 0.5 * math.pi, -0.5 * math.pi, n_pts=48)[1:]
+    )
+    ref_pts.extend(
+        _sample_arc_points(135.0, 147.5, 2.5, -0.5 * math.pi, -1.5 * math.pi, n_pts=48)[1:]
+    )
+    ref_pts.extend([(120.0, 135.0), (135.0, 120.0), (120.0, 120.0)])
+    return TortureJob(
+        job_id="mixed_geometry_shell",
+        title="Mixed Shell (90° Corner + R10/R2.5 Arcs + 45° Diagonal)",
+        focus_area="curve_jd + box_envelope + arc_tolerance",
+        start_xy_mm=(x0, y0),
+        gcode_text="\n".join(lines) + "\n",
+        reference_xy_mm=np.asarray(ref_pts, dtype=float),
+    )
+
+
+def _build_arachne_thin_wall_job() -> TortureJob:
+    """Arachne variable-width thin wall (rapid E/mm jumps) + high-flow burst for max_extrude_flow."""
+    x0, y0 = 100.0, 130.0
+    lines = [
+        f"SET_KINEMATIC_POSITION X={x0:.3f} Y={y0:.3f} Z=0.200",
+        "G90",
+        "M83",
+        "G4 P20",
+        "SET_PRINT_FEATURE FEATURE=inner_wall",
+    ]
+    ref_pts: list[tuple[float, float]] = [(x0, y0)]
+    # 24 consecutive 2.0 mm segments along +X with oscillating Arachne widths (0.24..0.84 mm)
+    cur_x = x0
+    widths_mm = [0.24, 0.78, 0.28, 0.84, 0.30, 0.72, 0.25, 0.80]
+    layer_h = 0.20
+    for i in range(24):
+        seg_len = 2.0
+        cur_x += seg_len
+        w = widths_mm[i % len(widths_mm)]
+        e_mm = (w * layer_h * seg_len) / FILAMENT_AREA_175_MM2
+        lines.append(f"G1 X{cur_x:.3f} Y{y0:.3f} E{e_mm:.5f} F21000")
+        ref_pts.append((cur_x, y0))
+
+    # High-flow straight burst: 0.65 mm wide x 0.25 mm tall at 550 mm/s => ~89 mm^3/s uncapped!
+    # Tuned config sets max_extrude_flow: 50.0 mm^3/s -> must cap cruise speed cleanly.
+    lines.append("SET_PRINT_FEATURE FEATURE=sparse_infill")
+    burst_len = 60.0
+    cur_y = y0 + burst_len
+    e_burst = (0.65 * 0.25 * burst_len) / FILAMENT_AREA_175_MM2
+    lines.append(f"G1 X{cur_x:.3f} Y{cur_y:.3f} E{e_burst:.5f} F33000")
+    ref_pts.append((cur_x, cur_y))
+    lines.append("M400")
+
+    return TortureJob(
+        job_id="arachne_thin_wall",
+        title="Arachne Variable-Width Wall + High-Flow Cap Burst",
+        focus_area="instantaneous_width_change_velocity + max_extrude_flow",
+        start_xy_mm=(x0, y0),
+        gcode_text="\n".join(lines) + "\n",
+        reference_xy_mm=np.asarray(ref_pts, dtype=float),
+        max_expected_flow_mm3_s=50.0,
+    )
+
+
+def _build_bed_mesh_zhop_layer_job() -> TortureJob:
+    """Sloped curves straddling |axes_r[2]| = 0.05 bed-mesh threshold + Z-hop retract cycle."""
+    x0, y0 = 110.0, 110.0
+    e_per_mm = 0.033
+    lines = [
+        f"SET_KINEMATIC_POSITION X={x0:.3f} Y={y0:.3f} Z=0.200",
+        "G90",
+        "M83",
+        "G4 P20",
+        "SET_PRINT_FEATURE FEATURE=outer_wall",
+    ]
+    ref_pts: list[tuple[float, float]] = [(x0, y0)]
+
+    # Segment 1: R=12 mm quarter-circle with gentle bed-mesh slope (|dZ/ds| = 0.015 < 0.05)
+    cx, cy, r = x0, y0 + 12.0, 12.0
+    n_arc = 18
+    cur_z = 0.200
+    prev_x, prev_y = x0, y0
+    for k in range(1, n_arc + 1):
+        th = -0.5 * math.pi + (0.5 * math.pi) * (k / n_arc)
+        nx = cx + r * math.cos(th)
+        ny = cy + r * math.sin(th)
+        ds = math.hypot(nx - prev_x, ny - prev_y)
+        cur_z += 0.015 * ds
+        lines.append(f"G1 X{nx:.3f} Y{ny:.3f} Z{cur_z:.4f} E{ds * e_per_mm:.5f} F21000")
+        ref_pts.append((nx, ny))
+        prev_x, prev_y = nx, ny
+
+    # Segment 2: R=12 mm quarter-circle straddling steep slope (|dZ/ds| = 0.080 > 0.05 -> must disable curve boost)
+    cx2, cy2 = prev_x - 12.0, prev_y
+    for k in range(1, n_arc + 1):
+        th = 0.0 + (0.5 * math.pi) * (k / n_arc)
+        nx = cx2 + r * math.cos(th)
+        ny = cy2 + r * math.sin(th)
+        ds = math.hypot(nx - prev_x, ny - prev_y)
+        cur_z += 0.080 * ds
+        lines.append(f"G1 X{nx:.3f} Y{ny:.3f} Z{cur_z:.4f} E{ds * e_per_mm:.5f} F18000")
+        ref_pts.append((nx, ny))
+        prev_x, prev_y = nx, ny
+
+    # Segment 3: Retract + Z-hop + travel + Z-down + unretract + short perimeter
+    lines.extend([
+        "G1 E-0.800 F3600",
+        f"G0 Z{cur_z + 0.600:.4f} F1800",
+        f"G0 X{x0:.3f} Y{y0:.3f} F30000",
+        f"G0 Z{cur_z:.4f} F1800",
+        "G1 E0.800 F3600",
+        f"G1 X{x0 + 25.0:.3f} Y{y0:.3f} E{25.0 * e_per_mm:.5f} F18000",
+        "M400",
+    ])
+    ref_pts.extend([(x0, y0), (x0 + 25.0, y0)])
+
+    return TortureJob(
+        job_id="bed_mesh_zhop_layer",
+        title="Bed-Mesh Z-Slope Threshold + Z-Hop Retract Layer",
+        focus_area="z_slope_gating + z_safety",
+        start_xy_mm=(x0, y0),
+        gcode_text="\n".join(lines) + "\n",
+        reference_xy_mm=np.asarray(ref_pts, dtype=float),
+    )
+
+
+def _build_multi_feature_crossfade_layer_job() -> TortureJob:
+    """20+ rapid SET_PRINT_FEATURE shaper transitions (sub-40 ms chatter + dwell + bridge)."""
+    x0, y0 = 110.0, 110.0
+    e_per_mm = 0.033
+    lines = [
+        f"SET_KINEMATIC_POSITION X={x0:.3f} Y={y0:.3f} Z=0.200",
+        "G90",
+        "M83",
+        "G4 P20",
+    ]
+    ref_pts: list[tuple[float, float]] = [(x0, y0)]
+    cur_x, cur_y = x0, y0
+
+    def _move(nx: float, ny: float, feed: int, extrude: bool = True) -> None:
+        nonlocal cur_x, cur_y
+        ds = math.hypot(nx - cur_x, ny - cur_y)
+        if extrude and ds > 1e-6:
+            lines.append(f"G1 X{nx:.3f} Y{ny:.3f} E{ds * e_per_mm:.5f} F{feed}")
+        else:
+            lines.append(f"G0 X{nx:.3f} Y{ny:.3f} F{feed}")
+        ref_pts.append((nx, ny))
+        cur_x, cur_y = nx, ny
+
+    # 3 rapid multi-feature cycles (~21 SET_PRINT_FEATURE transitions, including short <40 ms legs)
+    for cyc in range(3):
+        oy = y0 + cyc * 14.0
+        lines.append("SET_PRINT_FEATURE FEATURE=outer_wall")
+        _move(x0 + 24.0, oy, 18000, True)
+        lines.append("SET_PRINT_FEATURE FEATURE=inner_wall")
+        _move(x0 + 24.0, oy + 6.0, 24000, True)
+        # Rapid sub-40 ms overhang/gap-fill chatter (6 mm legs @ 300 mm/s = ~20 ms each!)
+        lines.append("SET_PRINT_FEATURE FEATURE=overhang")
+        _move(x0 + 18.0, oy + 6.0, 18000, True)
+        lines.append("SET_PRINT_FEATURE FEATURE=sparse_infill")
+        _move(x0 + 12.0, oy + 12.0, 30000, True)
+        lines.append("SET_PRINT_FEATURE FEATURE=outer_wall")
+        _move(x0 + 6.0, oy + 12.0, 18000, True)
+        lines.append("SET_PRINT_FEATURE FEATURE=bridge")
+        lines.append("M106 S255")
+        _move(x0, oy + 12.0, 21000, True)
+        lines.append("M106 S0")
+        if cyc == 1:
+            # Explicit dwell mid-schedule to verify causal clamp & transition recovery
+            lines.append("G4 P10")
+        lines.append("SET_PRINT_FEATURE FEATURE=travel")
+        _move(x0, oy + 14.0, 30000, False)
+
+    lines.append("SET_PRINT_FEATURE FEATURE=outer_wall")
+    _move(x0 + 20.0, cur_y, 18000, True)
+    lines.append("M400")
+
+    return TortureJob(
+        job_id="multi_feature_crossfade_layer",
+        title="Multi-Feature Layer (22 Rapid Shaper Switches + Sub-40ms Chatter)",
+        focus_area="zero_stop_c2_crossfade + xy_e_sync + stepcompress",
+        start_xy_mm=(x0, y0),
+        gcode_text="\n".join(lines) + "\n",
+        reference_xy_mm=np.asarray(ref_pts, dtype=float),
+        has_feature_shaper_switches=True,
+    )
+
+
+def build_planner_torture_corpus() -> list[TortureJob]:
+    """Return the 4 canonical real-slicer G-code torture jobs."""
+    return [
+        _build_mixed_geometry_shell_job(),
+        _build_arachne_thin_wall_job(),
+        _build_bed_mesh_zhop_layer_job(),
+        _build_multi_feature_crossfade_layer_job(),
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Result Dataclasses
+# ---------------------------------------------------------------------------
+
+
+@dataclasses.dataclass
+class SingleRunMetrics:
+    """Audited wire-to-plant metrics for one Kalico configuration on one job."""
+
+    passed: bool
+    job_duration_s: float
+    total_steps: int
+    step_timing_ok: bool
+    corexy_sync_ok: bool
+    ab_max_skew_ms: float
+    min_step_interval_us: float
+    stray_um: float
+    missed_um: float
+    worst_geom_err_um: float
+    ringing_tail_um: float
+    peak_iq_a: float
+    peak_vq_v: float
+    missed_steps: int
+    peak_flow_mm3_s: float
+    steady_flow_mm3_s: float
+    follower_pa: FollowerPAAudit
+    xy_e_phase_lag_ms: float
+    t_s: np.ndarray = dataclasses.field(repr=False)
+    x_cmd_mm: np.ndarray = dataclasses.field(repr=False)
+    y_cmd_mm: np.ndarray = dataclasses.field(repr=False)
+    x_act_mm: np.ndarray = dataclasses.field(repr=False)
+    y_act_mm: np.ndarray = dataclasses.field(repr=False)
+    v_xy_mm_s: np.ndarray = dataclasses.field(repr=False)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "passed": bool(self.passed),
+            "job_duration_s": round(self.job_duration_s, 5),
+            "total_steps": int(self.total_steps),
+            "step_timing_ok": bool(self.step_timing_ok),
+            "corexy_sync_ok": bool(self.corexy_sync_ok),
+            "ab_max_skew_ms": round(self.ab_max_skew_ms, 4),
+            "min_step_interval_us": round(self.min_step_interval_us, 3),
+            "stray_um": round(self.stray_um, 3),
+            "missed_um": round(self.missed_um, 3),
+            "worst_geom_err_um": round(self.worst_geom_err_um, 3),
+            "ringing_tail_um": round(self.ringing_tail_um, 3),
+            "peak_iq_a": round(self.peak_iq_a, 3),
+            "peak_vq_v": round(self.peak_vq_v, 2),
+            "missed_steps": int(self.missed_steps),
+            "peak_flow_mm3_s": round(self.peak_flow_mm3_s, 2),
+            "steady_flow_mm3_s": round(self.steady_flow_mm3_s, 2),
+            "follower_pa": self.follower_pa.to_dict(),
+            "xy_e_phase_lag_ms": round(self.xy_e_phase_lag_ms, 3),
+        }
+
+
+@dataclasses.dataclass
+class JobABComparison:
+    """Side-by-side Baseline vs Tuned comparison for one torture job."""
+
+    job_id: str
+    title: str
+    focus_area: str
+    passed: bool
+    time_saved_pct: float
+    speedup_x: float
+    geom_err_delta_um: float
+    ringing_delta_um: float
+    flow_cap_respected: bool
+    baseline: SingleRunMetrics
+    tuned: SingleRunMetrics
+    notes: list[str] = dataclasses.field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "job_id": self.job_id,
+            "title": self.title,
+            "focus_area": self.focus_area,
+            "passed": bool(self.passed),
+            "time_saved_pct": round(self.time_saved_pct, 2),
+            "speedup_x": round(self.speedup_x, 3),
+            "geom_err_delta_um": round(self.geom_err_delta_um, 3),
+            "ringing_delta_um": round(self.ringing_delta_um, 3),
+            "flow_cap_respected": bool(self.flow_cap_respected),
+            "notes": list(self.notes),
+            "baseline": self.baseline.to_dict(),
+            "tuned": self.tuned.to_dict(),
+        }
+
+
+@dataclasses.dataclass
+class BeltDiagonalStressCase:
+    """Nonlinear per-span belt + yaw-racking stress result for one envelope/position."""
+
+    label: str
+    envelope: str
+    bed_region: str
+    min_span_tension_n: float
+    max_span_tension_n: float
+    any_slack: bool
+    any_tooth_jump: bool
+    peak_flap_um: float
+    peak_yaw_error_um: float
+    peak_nozzle_error_with_yaw_um: float
+    peak_iq_a: float
+    peak_vq_v: float
+    passed: bool
+
+    def to_dict(self) -> dict[str, Any]:
+        return dataclasses.asdict(self)
+
+
+@dataclasses.dataclass
+class FleetPrinterStressResult:
+    """Baseline vs Tuned stress verdict on one printer in the 4-printer regression fleet."""
+
+    printer_name: str
+    spec_path: str
+    drive_type: str
+    passed: bool
+    baseline_duration_s: float
+    tuned_duration_s: float
+    time_saved_pct: float
+    baseline_worst_err_um: float
+    tuned_worst_err_um: float
+    tuned_mistuned_worst_err_um: float
+    tuned_peak_torque_util_pct: float
+    missed_steps_detected: bool
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "printer_name": self.printer_name,
+            "spec_path": self.spec_path,
+            "drive_type": self.drive_type,
+            "passed": bool(self.passed),
+            "baseline_duration_s": round(self.baseline_duration_s, 5),
+            "tuned_duration_s": round(self.tuned_duration_s, 5),
+            "time_saved_pct": round(self.time_saved_pct, 2),
+            "baseline_worst_err_um": round(self.baseline_worst_err_um, 3),
+            "tuned_worst_err_um": round(self.tuned_worst_err_um, 3),
+            "tuned_mistuned_worst_err_um": round(self.tuned_mistuned_worst_err_um, 3),
+            "tuned_peak_torque_util_pct": round(self.tuned_peak_torque_util_pct, 2),
+            "missed_steps_detected": bool(self.missed_steps_detected),
+        }
+
+
+@dataclasses.dataclass
+class PlannerABBenchReport:
+    """Complete end-to-end A/B Motion-Planner, Belt, Fleet & Lagged-MPC SIL Report."""
+
+    printer_name: str
+    kalico_repo: str
+    passed: bool
+    jobs: list[JobABComparison]
+    belt_stress: list[BeltDiagonalStressCase]
+    fleet_stress: list[FleetPrinterStressResult]
+    mpc_lookahead: MpcLookaheadABResult | None
+    total_baseline_s: float
+    total_tuned_s: float
+    aggregate_time_saved_pct: float
+    aggregate_speedup_x: float
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "printer_name": self.printer_name,
+            "kalico_repo": self.kalico_repo,
+            "passed": bool(self.passed),
+            "total_baseline_s": round(self.total_baseline_s, 5),
+            "total_tuned_s": round(self.total_tuned_s, 5),
+            "aggregate_time_saved_pct": round(self.aggregate_time_saved_pct, 2),
+            "aggregate_speedup_x": round(self.aggregate_speedup_x, 3),
+            "jobs": [j.to_dict() for j in self.jobs],
+            "belt_stress": [b.to_dict() for b in self.belt_stress],
+            "fleet_stress": [f.to_dict() for f in self.fleet_stress],
+            "mpc_lookahead": (
+                self.mpc_lookahead.to_dict() if self.mpc_lookahead is not None else None
+            ),
+        }
+
+
+# ---------------------------------------------------------------------------
+# Internal Signal Extraction & Auditing Helpers
+# ---------------------------------------------------------------------------
+
+
+def _slice_active_job_window(
+    wp: WireToPlantResult,
+    start_xy_mm: tuple[float, float],
+) -> tuple[slice, float, float]:
+    """Locate active job indices and return ``(slice, x_offset_mm, y_offset_mm)``."""
+    t = np.asarray(wp.t_s, dtype=float)
+    x = np.asarray(wp.x_cmd_mm, dtype=float)
+    y = np.asarray(wp.y_cmd_mm, dtype=float)
+    n = len(t)
+    if n < 10:
+        return slice(0, n), float(start_xy_mm[0]), float(start_xy_mm[1])
+
+    vx = np.asarray(wp.vx_cmd_mm_s, dtype=float) if wp.vx_cmd_mm_s is not None else np.gradient(x, t)
+    vy = np.asarray(wp.vy_cmd_mm_s, dtype=float) if wp.vy_cmd_mm_s is not None else np.gradient(y, t)
+    v_xy = np.hypot(vx, vy)
+
+    dist_start = np.hypot(x - float(start_xy_mm[0]), y - float(start_xy_mm[1]))
+    at_start = np.where((dist_start < 0.25) & (v_xy < 2.0))[0]
+    if len(at_start) > 0:
+        first_settled = int(at_start[0])
+        moving_after = np.where((np.arange(n) > first_settled) & (v_xy > 2.0))[0]
+        i0 = max(first_settled, int(moving_after[0]) - 2) if len(moving_after) > 0 else first_settled
+        off_x = 0.0
+        off_y = 0.0
+    else:
+        moving = np.where(v_xy > 2.0)[0]
+        i0 = max(0, int(moving[0]) - 2) if len(moving) > 0 else 0
+        off_x = float(start_xy_mm[0]) - float(x[i0])
+        off_y = float(start_xy_mm[1]) - float(y[i0])
+
+    all_moving = np.where(v_xy > 1.0)[0]
+    if len(all_moving) > 0:
+        t_last_move = float(t[int(all_moving[-1])])
+        end_candidates = np.where(t <= t_last_move + 0.025)[0]
+        i1 = int(end_candidates[-1]) + 1 if len(end_candidates) > 0 else n
+    else:
+        i1 = n
+    return slice(i0, max(i0 + 4, i1)), off_x, off_y
+
+
+def _estimate_xy_e_phase_lag_ms(
+    t_s: np.ndarray,
+    v_xy_mm_s: np.ndarray,
+    e_vel_mm_s: np.ndarray | None,
+) -> float:
+    """Cross-correlation lag (ms) between XY speed envelope and extruder velocity."""
+    if e_vel_mm_s is None or len(t_s) < 32:
+        return 0.0
+    dt = float(np.median(np.diff(t_s)))
+    if dt <= 1e-9:
+        return 0.0
+    a = np.asarray(v_xy_mm_s, dtype=float)
+    b = np.maximum(np.asarray(e_vel_mm_s, dtype=float), 0.0)
+    if float(np.std(a)) < 1e-3 or float(np.std(b)) < 1e-3:
+        return 0.0
+    a_z = (a - float(np.mean(a))) / float(np.std(a))
+    b_z = (b - float(np.mean(b))) / float(np.std(b))
+    max_shift = min(len(a_z) // 4, max(1, int(round(0.050 / dt))))
+    best_lag = 0
+    best_corr = -1e18
+    for lag in range(-max_shift, max_shift + 1):
+        if lag >= 0:
+            corr = float(np.dot(a_z[: len(a_z) - lag], b_z[lag:]))
+        else:
+            corr = float(np.dot(a_z[-lag:], b_z[: len(b_z) + lag]))
+        if corr > best_corr:
+            best_corr = corr
+            best_lag = lag
+    return abs(float(best_lag) * dt * 1000.0)
+
+
+def _evaluate_wire_run(
+    wp: WireToPlantResult,
+    job: TortureJob,
+) -> SingleRunMetrics:
+    """Slice active window from wire-to-plant result and run geometric + PA + sync audits."""
+    sl, off_x, off_y = _slice_active_job_window(wp, job.start_xy_mm)
+    t_full = np.asarray(wp.t_s, dtype=float)[sl]
+    t = t_full - float(t_full[0]) if len(t_full) > 0 else t_full
+    x_cmd = np.asarray(wp.x_cmd_mm, dtype=float)[sl] + off_x
+    y_cmd = np.asarray(wp.y_cmd_mm, dtype=float)[sl] + off_y
+    x_act = np.asarray(wp.x_act_mm, dtype=float)[sl] + off_x
+    y_act = np.asarray(wp.y_act_mm, dtype=float)[sl] + off_y
+    vx = (
+        np.asarray(wp.vx_cmd_mm_s, dtype=float)[sl]
+        if wp.vx_cmd_mm_s is not None
+        else np.gradient(x_cmd, t)
+    )
+    vy = (
+        np.asarray(wp.vy_cmd_mm_s, dtype=float)[sl]
+        if wp.vy_cmd_mm_s is not None
+        else np.gradient(y_cmd, t)
+    )
+    v_xy = np.hypot(vx, vy)
+    e_cmd = np.asarray(wp.e_cmd_mm, dtype=float)[sl] if wp.e_cmd_mm is not None else None
+    e_vel = np.asarray(wp.e_vel_mm_s, dtype=float)[sl] if wp.e_vel_mm_s is not None else None
+
+    # Active move duration (excluding trailing 25 ms settle tail)
+    active_idx = np.where(v_xy > 1.0)[0]
+    if len(active_idx) >= 2:
+        job_dur = float(t[int(active_idx[-1])] - t[int(active_idx[0])])
+    else:
+        job_dur = float(t[-1] - t[0]) if len(t) >= 2 else 0.0
+
+    geom: CornerDeviationAudit = audit_corner_deviation(
+        x_act,
+        y_act,
+        job.reference_xy_mm,
+        t_s=t,
+    )
+    ax_cmd = np.gradient(vx, t) if len(t) >= 3 else np.zeros_like(vx)
+    ay_cmd = np.gradient(vy, t) if len(t) >= 3 else np.zeros_like(vy)
+    traj = PlannerTrajectory(
+        name=job.job_id,
+        t_s=t,
+        x_mm=x_cmd,
+        y_mm=y_cmd,
+        e_mm=e_cmd,
+        vx_mm_s=vx,
+        vy_mm_s=vy,
+        ax_mm_s2=ax_cmd,
+        ay_mm_s2=ay_cmd,
+        reference_xy_mm=job.reference_xy_mm,
+    )
+    fpa = audit_follower_pa(traj, e_vmax_mm_s=150.0, e_amax_mm_s2=10_000.0)
+
+    # Transient (25 ms) peak flow and true steady-cruise flow (excluding PA accel spikes where |a_e| is high)
+    if e_vel is not None and len(e_vel) >= 5:
+        dt_med = max(float(np.median(np.diff(t))), 1e-6)
+        e_pos_vel = np.maximum(e_vel, 0.0)
+        win_pk = max(1, int(round(0.025 / dt_med)))
+        if win_pk > 1 and len(e_pos_vel) > win_pk:
+            e_vel_pk = np.convolve(e_pos_vel, np.ones(win_pk, dtype=float) / float(win_pk), mode="valid")
+        else:
+            e_vel_pk = e_pos_vel
+        peak_flow = float(np.max(e_vel_pk)) * FILAMENT_AREA_175_MM2
+
+        # Smooth e_vel slightly (10 ms) and measure steady flow on constant-velocity cruise samples
+        win_sm = max(1, int(round(0.010 / dt_med)))
+        if win_sm > 1 and len(e_pos_vel) > win_sm:
+            e_sm = np.convolve(e_pos_vel, np.ones(win_sm, dtype=float) / float(win_sm), mode="same")
+        else:
+            e_sm = e_pos_vel
+        e_acc_abs = np.abs(np.gradient(e_sm, t)) if len(t) >= 3 else np.zeros_like(e_sm)
+        v_xy_acc_abs = np.abs(np.gradient(v_xy, t)) if len(t) >= 3 else np.zeros_like(v_xy)
+        cruise_mask = (e_sm > 0.5) & (e_acc_abs < 80.0) & (v_xy_acc_abs < 2000.0)
+        if int(np.sum(cruise_mask)) >= 10:
+            steady_flow = float(np.percentile(e_sm[cruise_mask], 95)) * FILAMENT_AREA_175_MM2
+        else:
+            steady_flow = peak_flow
+    else:
+        peak_flow = float(wp.thermal_cpap.peak_extrusion_flow_mm3_s)
+        steady_flow = peak_flow
+
+    phase_lag_ms = _estimate_xy_e_phase_lag_ms(t, v_xy, e_vel)
+
+    return SingleRunMetrics(
+        passed=bool(wp.passed and wp.step_timing.passed and wp.corexy_sync.sync_ok and wp.missed_steps == 0),
+        job_duration_s=job_dur,
+        total_steps=int(wp.step_timing.total_steps),
+        step_timing_ok=bool(wp.step_timing.passed),
+        corexy_sync_ok=bool(wp.corexy_sync.sync_ok),
+        ab_max_skew_ms=float(wp.corexy_sync.ab_max_time_skew_ms),
+        min_step_interval_us=float(wp.step_timing.min_step_interval_us),
+        stray_um=float(geom.stray_um),
+        missed_um=float(geom.missed_um),
+        worst_geom_err_um=float(geom.worst_geom_err_um),
+        ringing_tail_um=float(geom.ringing_tail_um),
+        peak_iq_a=float(wp.peak_iq_a),
+        peak_vq_v=float(wp.peak_vq_v),
+        missed_steps=int(wp.missed_steps),
+        peak_flow_mm3_s=peak_flow,
+        steady_flow_mm3_s=steady_flow,
+        follower_pa=fpa,
+        xy_e_phase_lag_ms=phase_lag_ms,
+        t_s=t,
+        x_cmd_mm=x_cmd,
+        y_cmd_mm=y_cmd,
+        x_act_mm=x_act,
+        y_act_mm=y_act,
+        v_xy_mm_s=v_xy,
+    )
+
+
+def _build_ab_cfg_pair(
+    params: PlantParams,
+    *,
+    max_x_accel: float = 50_000.0,
+    max_y_accel: float = 35_000.0,
+    max_motor_x_accel: float = 85_000.0,
+    max_motor_y_accel: float = 85_000.0,
+    max_extrude_flow: float = 50.0,
+) -> tuple[str, str]:
+    """Generate matched (Baseline Stock Kalico, Tuned Workstreams 1-3) batch configs."""
+    common_feature_shapers = {
+        "outer_wall_shaper_type_x": "smooth_flatness",
+        "outer_wall_shaper_type_y": "smooth_flatness",
+        "overhang_shaper_type_x": "smooth_flatness",
+        "overhang_shaper_type_y": "smooth_flatness",
+        "inner_wall_shaper_type_x": "smooth_mzv",
+        "inner_wall_shaper_type_y": "smooth_mzv",
+        "sparse_infill_shaper_type_x": "smooth_mzv",
+        "sparse_infill_shaper_type_y": "smooth_mzv",
+        "travel_shaper_type_x": "smooth_zv",
+        "travel_shaper_type_y": "smooth_zv",
+    }
+    base_cfg = generate_dual_ouroboros_batch_cfg(
+        f_x_hz=params.f_x_hz,
+        f_y_hz=params.f_y_hz,
+        max_x_accel_mm_s2=max_x_accel,
+        max_y_accel_mm_s2=max_y_accel,
+        max_velocity_mm_s=600.0,
+        shaper_type_x="smooth_mzv",
+        shaper_type_y="smooth_mzv",
+        pa_model="linear",
+        linear_advance=0.025,
+        pa_smooth_time_s=0.020,
+        enable_feature_accel=True,
+        enable_cpap_lookahead=True,
+        enable_belt_map=False,
+        enable_gcode_arcs=True,
+        arc_resolution_mm=1.0,
+        arc_tolerance_mm=0.0,
+        accel_envelope="diamond",
+        scale_xy_accel=True,
+        minimum_cruise_ratio=0.5,
+        square_corner_velocity_mm_s=5.0,
+        curve_junction_deviation_mm=0.0,
+        input_shaper_blend_time_s=0.0,
+        feature_shaper_blend_time_s=0.0,
+        feature_overrides=common_feature_shapers,
+        instantaneous_corner_velocity_mm_s=1.0,
+        instantaneous_width_change_velocity_mm_s=None,
+        max_extrude_flow_mm3_s=0.0,
+        filament_lookahead_time_s=0.0,
+        enable_force_move=True,
+    )
+
+    tuned_overrides = dict(common_feature_shapers)
+    tuned_overrides["outer_wall_curve_junction_deviation"] = "0.015"
+    tuned_overrides["outer_wall_curve_accel_ratio"] = "0.45"
+
+    tuned_cfg = generate_dual_ouroboros_batch_cfg(
+        f_x_hz=params.f_x_hz,
+        f_y_hz=params.f_y_hz,
+        max_x_accel_mm_s2=max_x_accel,
+        max_y_accel_mm_s2=max_y_accel,
+        max_velocity_mm_s=600.0,
+        shaper_type_x="smooth_mzv",
+        shaper_type_y="smooth_mzv",
+        pa_model="linear",
+        linear_advance=0.025,
+        pa_smooth_time_s=0.020,
+        enable_feature_accel=True,
+        enable_cpap_lookahead=True,
+        enable_belt_map=False,
+        enable_gcode_arcs=True,
+        arc_resolution_mm=1.0,
+        arc_tolerance_mm=0.010,
+        arc_min_segment_length_mm=0.20,
+        accel_envelope="box",
+        scale_xy_accel=True,
+        max_motor_x_accel_mm_s2=max_motor_x_accel,
+        max_motor_y_accel_mm_s2=max_motor_y_accel,
+        preserve_xy_scv=True,
+        minimum_cruise_ratio=0.15,
+        square_corner_velocity_mm_s=5.0,
+        curve_junction_deviation_mm=0.025,
+        curve_accel_ratio=0.45,
+        curve_max_angle_deg=45.0,
+        input_shaper_blend_time_s=0.040,
+        feature_shaper_blend_time_s=0.040,
+        feature_overrides=tuned_overrides,
+        instantaneous_corner_velocity_mm_s=1.0,
+        instantaneous_width_change_velocity_mm_s=4.0,
+        max_extrude_flow_mm3_s=max_extrude_flow,
+        filament_lookahead_time_s=0.25,
+        enable_force_move=True,
+    )
+    return base_cfg, tuned_cfg
+
+
+# ---------------------------------------------------------------------------
+# Nonlinear Per-Span Belt + Yaw-Racking Diagonal Stress Bridge
+# ---------------------------------------------------------------------------
+
+
+def _wire_to_sil_trajectory(
+    metrics: SingleRunMetrics,
+    *,
+    label: str,
+    shift_xy_mm: tuple[float, float] = (0.0, 0.0),
+    dt_s: float = 1.0e-4,
+    max_duration_s: float = 0.60,
+) -> SilTrajectory:
+    """Convert decoded real-wire XY command trajectory into a uniform ``SilTrajectory``."""
+    t_src = np.asarray(metrics.t_s, dtype=float)
+    x_src = np.asarray(metrics.x_cmd_mm, dtype=float) + float(shift_xy_mm[0])
+    y_src = np.asarray(metrics.y_cmd_mm, dtype=float) + float(shift_xy_mm[1])
+    t_end = min(float(t_src[-1]), float(max_duration_s)) if len(t_src) > 1 else 0.05
+    n_pts = max(8, int(round(t_end / dt_s)) + 1)
+    t_u = np.linspace(0.0, t_end, n_pts)
+    x_u = np.interp(t_u, t_src, x_src)
+    y_u = np.interp(t_u, t_src, y_src)
+    vx_u = np.gradient(x_u, dt_s)
+    vy_u = np.gradient(y_u, dt_s)
+    ax_u = np.gradient(vx_u, dt_s)
+    ay_u = np.gradient(vy_u, dt_s)
+    return SilTrajectory(
+        t_s=t_u,
+        pos_xy_mm=np.column_stack([x_u, y_u]),
+        vel_xy_mm_s=np.column_stack([vx_u, vy_u]),
+        acc_xy_mm_s2=np.column_stack([ax_u, ay_u]),
+        move_end_s=max(0.01, t_end - 0.025),
+        label=label,
+    )
+
+
+def run_box_diagonal_belt_stress(
+    spec: Any,
+    baseline_metrics: SingleRunMetrics,
+    tuned_metrics: SingleRunMetrics,
+) -> list[BeltDiagonalStressCase]:
+    """Feed real klippy.py diamond vs box wire trajectories into nonlinear per-span belt + yaw-racking physics."""
+    cases: list[BeltDiagonalStressCase] = []
+    cfg = BeltSilConfig(
+        tracking_mode="foc_torque",
+        awd_torque_sharing="span_weighted",
+        use_belt_inverse_ff=True,
+        use_kalico_smoother=False,  # trajectory is already shaped by real Kalico kin_shaper.c!
+        dt_s=1.0e-4,
+    )
+    configs = [
+        ("diamond_center", "diamond", "bed_center", baseline_metrics, (0.0, 0.0)),
+        ("box_center", "box", "bed_center", tuned_metrics, (0.0, 0.0)),
+        ("box_corner_FL", "box", "off_center_FL", tuned_metrics, (-75.0, -75.0)),
+    ]
+    for label, env, region, metrics, shift in configs:
+        sil_traj = _wire_to_sil_trajectory(
+            metrics,
+            label=label,
+            shift_xy_mm=shift,
+            dt_s=1.0e-4,
+            max_duration_s=0.60,
+        )
+        res = run_belt_sil(spec, sil_traj, config=cfg)
+        case_ok = (
+            not res.any_slack
+            and not res.any_tooth_jump
+            and res.min_span_tension_n > 1.0
+            and math.isfinite(res.peak_nozzle_error_with_yaw_um)
+        )
+        cases.append(
+            BeltDiagonalStressCase(
+                label=label,
+                envelope=env,
+                bed_region=region,
+                min_span_tension_n=float(res.min_span_tension_n),
+                max_span_tension_n=float(res.max_span_tension_n),
+                any_slack=bool(res.any_slack),
+                any_tooth_jump=bool(res.any_tooth_jump),
+                peak_flap_um=float(res.peak_flap_um),
+                peak_yaw_error_um=float(res.yaw_racking.peak_nozzle_yaw_error_um),
+                peak_nozzle_error_with_yaw_um=float(res.peak_nozzle_error_with_yaw_um),
+                peak_iq_a=float(res.peak_iq_a),
+                peak_vq_v=float(res.peak_vq_v),
+                passed=case_ok,
+            )
+        )
+    return cases
+
+
+# ---------------------------------------------------------------------------
+# 4-Printer CoreXY Fleet Stress (Open-Loop Steppers + Closed-Loop FOC + ±5% Mistuning)
+# ---------------------------------------------------------------------------
+
+
+def run_planner_fleet_stress(
+    kalico_repo: str | pathlib.Path,
+    *,
+    printsim_root: str | pathlib.Path | None = None,
+    spec_paths: Sequence[str | pathlib.Path] | None = None,
+) -> list[FleetPrinterStressResult]:
+    """Run real klippy.py Baseline vs Tuned ``mixed_geometry_shell`` across the 4-printer CoreXY fleet."""
+    from printsim.schema.printer import PrinterSpec
+
+    repo_root = (
+        pathlib.Path(printsim_root)
+        if printsim_root is not None
+        else pathlib.Path(__file__).resolve().parents[3]
+    )
+    specs_to_run = list(spec_paths) if spec_paths is not None else [repo_root / s for s in SERVAL_FLEET_SPECS]
+    job = _build_mixed_geometry_shell_job()
+    results: list[FleetPrinterStressResult] = []
+
+    for sp in specs_to_run:
+        sp_path = pathlib.Path(sp)
+        if not sp_path.is_file():
+            continue
+        spec = PrinterSpec.from_yaml(sp_path)
+        params = PlantParams.from_printer_spec(spec)
+        stepper = StepperDriveParams.from_printer_spec(spec)
+        is_foc = "ouroboros" in sp_path.name.lower() or "monolith" in sp_path.name.lower()
+        drive_type = "foc_closed_loop" if is_foc else "open_loop_stepper"
+
+        # Choose realistic per-printer accelerations so open-loop machines are tested at
+        # real printable limits (not Ouroboros 80k limits!) while exercising box + curve_jd.
+        if drive_type == "foc_closed_loop":
+            ax_lim, ay_lim = 45_000.0, 32_000.0
+            mot_lim = 75_000.0
+        else:
+            # Conservative open-loop stepper envelope (~12k-20k mm/s^2 scaled by AWD vs 2WD)
+            awd_scale = 1.6 if stepper.motors_per_belt >= 2 else 1.0
+            ax_lim = 14_000.0 * awd_scale
+            ay_lim = 10_000.0 * awd_scale
+            mot_lim = 24_000.0 * awd_scale
+
+        base_cfg, tuned_cfg = _build_ab_cfg_pair(
+            params,
+            max_x_accel=ax_lim,
+            max_y_accel=ay_lim,
+            max_motor_x_accel=mot_lim,
+            max_motor_y_accel=mot_lim,
+        )
+        wp_cfg = WirePlantConfig(dt_plant_s=1.0 / 5_000.0)
+        wp_base = replay_klippy_batch_to_plant(
+            kalico_repo, base_cfg, job.gcode_text, params=params, config=wp_cfg, plant_mode="foc"
+        )
+        wp_tuned = replay_klippy_batch_to_plant(
+            kalico_repo, tuned_cfg, job.gcode_text, params=params, config=wp_cfg, plant_mode="foc"
+        )
+        m_base = _evaluate_wire_run(wp_base, job)
+        m_tuned = _evaluate_wire_run(wp_tuned, job)
+
+        # Replay the real decoded wire trajectories into the printer's own drive plant
+        # (open_loop_stepper or foc_closed_loop) at nominal AND ±5% belt mistuning!
+        sim_b = simulate_2d_trajectory_on_plant(
+            params,
+            m_base.t_s,
+            m_base.x_cmd_mm,
+            m_base.y_cmd_mm,
+            drive_type=drive_type,
+            stepper=stepper,
+            spatial_stiffness=True,
+        )
+        sim_t = simulate_2d_trajectory_on_plant(
+            params,
+            m_tuned.t_s,
+            m_tuned.x_cmd_mm,
+            m_tuned.y_cmd_mm,
+            drive_type=drive_type,
+            stepper=stepper,
+            spatial_stiffness=True,
+        )
+        aud_b = audit_corner_deviation(sim_b.x_load_mm, sim_b.y_load_mm, job.reference_xy_mm, t_s=sim_b.t_s)
+        aud_t = audit_corner_deviation(sim_t.x_load_mm, sim_t.y_load_mm, job.reference_xy_mm, t_s=sim_t.t_s)
+
+        worst_mistuned = aud_t.worst_geom_err_um
+        any_missed = bool(sim_t.missed_step_detected)
+        peak_trq = float(sim_t.peak_torque_util_pct)
+        for df in (-0.05, 0.05):
+            sim_m = simulate_2d_trajectory_on_plant(
+                params,
+                m_tuned.t_s,
+                m_tuned.x_cmd_mm,
+                m_tuned.y_cmd_mm,
+                drive_type=drive_type,
+                stepper=stepper,
+                df_x_frac=df,
+                df_y_frac=df,
+                spatial_stiffness=True,
+            )
+            aud_m = audit_corner_deviation(
+                sim_m.x_load_mm, sim_m.y_load_mm, job.reference_xy_mm, t_s=sim_m.t_s
+            )
+            worst_mistuned = max(worst_mistuned, aud_m.worst_geom_err_um)
+            any_missed = any_missed or bool(sim_m.missed_step_detected)
+            peak_trq = max(peak_trq, float(sim_m.peak_torque_util_pct))
+
+        t_saved = (1.0 - m_tuned.job_duration_s / max(m_base.job_duration_s, 1e-6)) * 100.0
+        printer_ok = (
+            m_base.passed
+            and m_tuned.passed
+            and not any_missed
+            and t_saved > 0.0
+            and math.isfinite(worst_mistuned)
+        )
+        results.append(
+            FleetPrinterStressResult(
+                printer_name=params.name,
+                spec_path=str(sp_path.name),
+                drive_type=drive_type,
+                passed=printer_ok,
+                baseline_duration_s=m_base.job_duration_s,
+                tuned_duration_s=m_tuned.job_duration_s,
+                time_saved_pct=t_saved,
+                baseline_worst_err_um=aud_b.worst_geom_err_um,
+                tuned_worst_err_um=aud_t.worst_geom_err_um,
+                tuned_mistuned_worst_err_um=worst_mistuned,
+                tuned_peak_torque_util_pct=peak_trq,
+                missed_steps_detected=any_missed,
+            )
+        )
+    return results
+
+
+# ---------------------------------------------------------------------------
+# Main A/B Bench Runner & Visual HTML/SVG Report
+# ---------------------------------------------------------------------------
+
+
+def run_planner_ab_bench(
+    spec_or_path: Any,
+    kalico_repo: str | pathlib.Path,
+    *,
+    include_belt_stress: bool = True,
+    include_fleet_stress: bool = False,
+    include_mpc_lookahead: bool = True,
+    dt_plant_s: float = 1.0 / 10_000.0,
+    report_html_path: str | pathlib.Path | None = None,
+) -> PlannerABBenchReport:
+    """Run the complete end-to-end real-klippy A/B Motion-Planner, Belt, Fleet & MPC SIL Bench."""
+    from printsim.schema.printer import PrinterSpec
+
+    root = pathlib.Path(kalico_repo).expanduser().resolve()
+    if not is_klippy_batch_available(root):
+        raise FileNotFoundError(f"Kalico klippy.py not found under {root}")
+
+    spec = (
+        spec_or_path
+        if isinstance(spec_or_path, PrinterSpec)
+        else PrinterSpec.from_yaml(pathlib.Path(spec_or_path))
+    )
+    params = PlantParams.from_printer_spec(spec)
+    base_cfg, tuned_cfg = _build_ab_cfg_pair(params)
+    corpus = build_planner_torture_corpus()
+    wp_cfg = WirePlantConfig(dt_plant_s=dt_plant_s)
+
+    job_results: list[JobABComparison] = []
+    mixed_pair: tuple[SingleRunMetrics, SingleRunMetrics] | None = None
+
+    for job in corpus:
+        wp_base = replay_klippy_batch_to_plant(
+            root, base_cfg, job.gcode_text, params=params, config=wp_cfg, plant_mode="foc"
+        )
+        wp_tuned = replay_klippy_batch_to_plant(
+            root, tuned_cfg, job.gcode_text, params=params, config=wp_cfg, plant_mode="foc"
+        )
+        m_base = _evaluate_wire_run(wp_base, job)
+        m_tuned = _evaluate_wire_run(wp_tuned, job)
+        if job.job_id == "mixed_geometry_shell":
+            mixed_pair = (m_base, m_tuned)
+
+        t_saved = (1.0 - m_tuned.job_duration_s / max(m_base.job_duration_s, 1e-6)) * 100.0
+        speedup = m_base.job_duration_s / max(m_tuned.job_duration_s, 1e-6)
+        geom_delta = m_tuned.worst_geom_err_um - m_base.worst_geom_err_um
+        ring_delta = m_tuned.ringing_tail_um - m_base.ringing_tail_um
+
+        flow_ok = True
+        notes: list[str] = []
+        if job.max_expected_flow_mm3_s is not None:
+            # Verify steady-cruise volumetric flow respects max_extrude_flow cap
+            # (within 8% tolerance for finite-window PA edge overlap)
+            flow_ok = m_tuned.steady_flow_mm3_s <= job.max_expected_flow_mm3_s * 1.08
+            if not flow_ok:
+                notes.append(
+                    f"Tuned steady flow {m_tuned.steady_flow_mm3_s:.1f} exceeded cap {job.max_expected_flow_mm3_s:.1f} mm^3/s"
+                )
+        if m_tuned.xy_e_phase_lag_ms > 20.0:
+            notes.append(f"Elevated XY-E phase lag: {m_tuned.xy_e_phase_lag_ms:.1f} ms")
+
+        job_ok = (
+            m_base.passed
+            and m_tuned.passed
+            and flow_ok
+            and math.isfinite(m_tuned.worst_geom_err_um)
+        )
+        job_results.append(
+            JobABComparison(
+                job_id=job.job_id,
+                title=job.title,
+                focus_area=job.focus_area,
+                passed=job_ok,
+                time_saved_pct=t_saved,
+                speedup_x=speedup,
+                geom_err_delta_um=geom_delta,
+                ringing_delta_um=ring_delta,
+                flow_cap_respected=flow_ok,
+                baseline=m_base,
+                tuned=m_tuned,
+                notes=notes,
+            )
+        )
+
+    belt_stress: list[BeltDiagonalStressCase] = []
+    if include_belt_stress and mixed_pair is not None:
+        belt_stress = run_box_diagonal_belt_stress(spec, mixed_pair[0], mixed_pair[1])
+
+    fleet_stress: list[FleetPrinterStressResult] = []
+    if include_fleet_stress:
+        fleet_stress = run_planner_fleet_stress(root)
+
+    mpc_la: MpcLookaheadABResult | None = None
+    if include_mpc_lookahead:
+        mpc_la = run_mpc_lookahead_ab_bench(root)
+
+    tot_base = sum(j.baseline.job_duration_s for j in job_results)
+    tot_tuned = sum(j.tuned.job_duration_s for j in job_results)
+    agg_saved = (1.0 - tot_tuned / max(tot_base, 1e-6)) * 100.0
+    agg_speedup = tot_base / max(tot_tuned, 1e-6)
+
+    overall_ok = (
+        all(j.passed for j in job_results)
+        and all(b.passed for b in belt_stress)
+        and all(f.passed for f in fleet_stress)
+        and (mpc_la is None or mpc_la.passed)
+    )
+    report = PlannerABBenchReport(
+        printer_name=params.name,
+        kalico_repo=str(root),
+        passed=overall_ok,
+        jobs=job_results,
+        belt_stress=belt_stress,
+        fleet_stress=fleet_stress,
+        mpc_lookahead=mpc_la,
+        total_baseline_s=tot_base,
+        total_tuned_s=tot_tuned,
+        aggregate_time_saved_pct=agg_saved,
+        aggregate_speedup_x=agg_speedup,
+    )
+    if report_html_path is not None:
+        write_planner_ab_html(report, report_html_path)
+    return report
+
+
+def _svg_polyline_xy(
+    x_b: np.ndarray,
+    y_b: np.ndarray,
+    x_t: np.ndarray,
+    y_t: np.ndarray,
+    *,
+    width: int = 420,
+    height: int = 240,
+) -> str:
+    all_x = np.concatenate([x_b, x_t])
+    all_y = np.concatenate([y_b, y_t])
+    xmin, xmax = float(np.min(all_x)), float(np.max(all_x))
+    ymin, ymax = float(np.min(all_y)), float(np.max(all_y))
+    span = max(xmax - xmin, ymax - ymin, 1.0)
+    pad = 18.0
+    scale = min((width - 2 * pad) / span, (height - 2 * pad) / span)
+
+    def _pts(xa: np.ndarray, ya: np.ndarray) -> str:
+        stride = max(1, len(xa) // 500)
+        xs = xa[::stride]
+        ys = ya[::stride]
+        return " ".join(
+            f"{pad + (px - xmin) * scale:.1f},{height - pad - (py - ymin) * scale:.1f}"
+            for px, py in zip(xs, ys)
+        )
+
+    return (
+        f'<svg viewBox="0 0 {width} {height}" width="{width}" height="{height}" '
+        f'style="background:#0f172a;border:1px solid #334155;border-radius:8px">'
+        f'<polyline fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="4,3" '
+        f'points="{_pts(x_b, y_b)}" />'
+        f'<polyline fill="none" stroke="#38bdf8" stroke-width="1.8" '
+        f'points="{_pts(x_t, y_t)}" />'
+        f"</svg>"
+    )
+
+
+def write_planner_ab_html(
+    report: PlannerABBenchReport,
+    out_path: str | pathlib.Path,
+) -> pathlib.Path:
+    """Write a self-contained dark-themed HTML/SVG Pareto diff report."""
+    dest = pathlib.Path(out_path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+
+    badge = (
+        '<span style="color:#4ade80;font-weight:700">PASS</span>'
+        if report.passed
+        else '<span style="color:#f87171;font-weight:700">FAIL</span>'
+    )
+    job_rows = []
+    svg_cards = []
+    for j in report.jobs:
+        st = "PASS" if j.passed else "FAIL"
+        col = "#4ade80" if j.passed else "#f87171"
+        job_rows.append(
+            f"<tr><td>{html.escape(j.title)}</td>"
+            f"<td style='color:{col};font-weight:700'>{st}</td>"
+            f"<td>{j.baseline.job_duration_s:.3f}s → {j.tuned.job_duration_s:.3f}s "
+            f"(<b>{j.time_saved_pct:+.1f}%</b>)</td>"
+            f"<td>{j.baseline.worst_geom_err_um:.1f} → {j.tuned.worst_geom_err_um:.1f} µm</td>"
+            f"<td>{j.baseline.ringing_tail_um:.1f} → {j.tuned.ringing_tail_um:.1f} µm</td>"
+            f"<td>{j.tuned.peak_flow_mm3_s:.1f} mm³/s</td>"
+            f"<td>{j.tuned.xy_e_phase_lag_ms:.1f} ms</td>"
+            f"<td>{j.tuned.peak_iq_a:.2f} A / {j.tuned.peak_vq_v:.1f} V</td></tr>"
+        )
+        svg = _svg_polyline_xy(
+            j.baseline.x_act_mm, j.baseline.y_act_mm, j.tuned.x_act_mm, j.tuned.y_act_mm
+        )
+        svg_cards.append(
+            f"<div style='background:#1e293b;padding:12px;border-radius:10px'>"
+            f"<div style='font-size:13px;font-weight:600;margin-bottom:6px'>{html.escape(j.title)}</div>"
+            f"{svg}</div>"
+        )
+
+    belt_rows = "".join(
+        f"<tr><td>{html.escape(b.label)}</td><td>{b.envelope}</td><td>{b.bed_region}</td>"
+        f"<td>{b.min_span_tension_n:.1f} N</td><td>{b.any_slack}</td>"
+        f"<td>{b.any_tooth_jump}</td><td>{b.peak_yaw_error_um:.1f} µm</td>"
+        f"<td>{b.peak_nozzle_error_with_yaw_um:.1f} µm</td>"
+        f"<td>{b.peak_iq_a:.2f} A / {b.peak_vq_v:.1f} V</td></tr>"
+        for b in report.belt_stress
+    )
+
+    fleet_rows = "".join(
+        f"<tr><td>{html.escape(f.printer_name)}</td><td>{f.drive_type}</td>"
+        f"<td>{f.time_saved_pct:+.1f}%</td>"
+        f"<td>{f.baseline_worst_err_um:.1f} → {f.tuned_worst_err_um:.1f} µm</td>"
+        f"<td>{f.tuned_mistuned_worst_err_um:.1f} µm</td>"
+        f"<td>{f.tuned_peak_torque_util_pct:.1f}%</td>"
+        f"<td>{f.missed_steps_detected}</td></tr>"
+        for f in report.fleet_stress
+    )
+
+    mpc_html = ""
+    if report.mpc_lookahead is not None:
+        m = report.mpc_lookahead
+        mpc_html = (
+            f"<h2>Lagged-Hotend ControlMPC Lookahead A/B (heater_lag={m.heater_lag_s:.2f}s, "
+            f"lookahead={m.lookahead_time_s:.2f}s)</h2>"
+            f"<p>Peak Droop: <b>{m.baseline_droop_c:.3f} → {m.lookahead_droop_c:.3f} °C</b> "
+            f"({m.droop_reduction_pct:+.1f}%) | Peak Overshoot: "
+            f"<b>{m.baseline_overshoot_c:.3f} → {m.lookahead_overshoot_c:.3f} °C</b> "
+            f"({m.overshoot_reduction_pct:+.1f}%) | Viscosity Surge: "
+            f"{m.baseline_viscosity_surge_pct:.1f}% → {m.lookahead_viscosity_surge_pct:.1f}% | "
+            f"Steady-State Bias: {m.lookahead_steady_state_bias_c:+.4f} °C</p>"
+        )
+
+    doc = f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>PrintSim Kalico Planner A/B SIL Report</title>
+<style>
+body{{background:#0b1120;color:#e2e8f0;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;margin:24px}}
+table{{width:100%;border-collapse:collapse;margin:14px 0;font-size:13px}}
+th,td{{border:1px solid #334155;padding:8px 10px;text-align:left}}
+th{{background:#1e293b;color:#93c5fd}}
+.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(430px,1fr));gap:14px;margin:16px 0}}
+</style></head><body>
+<h1>Kalico Motion-Planner A/B SIL Bench — {html.escape(report.printer_name)} ({badge})</h1>
+<p>Aggregate Print Time: <b>{report.total_baseline_s:.3f}s → {report.total_tuned_s:.3f}s</b>
+(<b>{report.aggregate_time_saved_pct:+.1f}%</b> saved, {report.aggregate_speedup_x:.2f}× speedup).
+Dashed gray = Stock Baseline; Solid cyan = Tuned Stack.</p>
+<h2>1. Real klippy.py Wire-to-Plant Torture Corpus</h2>
+<table><tr><th>Job</th><th>Status</th><th>Duration</th><th>Worst Geom Err</th>
+<th>Ringing Tail</th><th>Peak Flow</th><th>XY-E Lag</th><th>Peak FOC</th></tr>
+{"".join(job_rows)}</table>
+<div class="grid">{"".join(svg_cards)}</div>
+<h2>2. Nonlinear Per-Span Belt + Yaw-Racking Diagonal Stress</h2>
+<table><tr><th>Case</th><th>Envelope</th><th>Region</th><th>Min T</th><th>Slack</th>
+<th>Tooth Jump</th><th>Peak Yaw Err</th><th>Nozzle+Yaw Err</th><th>Peak FOC</th></tr>
+{belt_rows}</table>
+{"<h2>3. 4-Printer CoreXY Fleet Stress (Open-Loop Stepper &amp; FOC, ±5% Mistuning)</h2><table><tr><th>Printer</th><th>Drive</th><th>Time Saved</th><th>Contour Err</th><th>±5% Mistuned</th><th>Torque Util</th><th>Missed Steps</th></tr>" + fleet_rows + "</table>" if fleet_rows else ""}
+{mpc_html}
+</body></html>"""
+    dest.write_text(doc, encoding="utf-8")
+    return dest

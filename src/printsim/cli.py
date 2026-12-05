@@ -2853,6 +2853,21 @@ def sil_cmd(
         "--nonlinear-belt",
         help="Run the nonlinear per-span belt + flapping + yaw-racking SIL bridge against the linear plant",
     ),
+    planner_ab: bool = typer.Option(
+        False,
+        "--planner-ab",
+        help="Run the real-klippy Motion-Planner A/B Torture Corpus + Nonlinear Belt + Lagged MPC Pareto Gate",
+    ),
+    planner_fleet: bool = typer.Option(
+        False,
+        "--planner-fleet",
+        help="Include 4-printer open-loop stepper & FOC fleet stress inside --planner-ab",
+    ),
+    planner_ab_html: Optional[Path] = typer.Option(
+        None,
+        "--planner-ab-html",
+        help="Write dark-themed HTML/SVG Pareto diff report for --planner-ab",
+    ),
 ) -> None:
     """Run the Kalico Software/Firmware-in-the-Loop (SIL/FIL) virtual bench."""
     from printsim.sil import resolve_kalico_repo, run_virtual_bench
@@ -2871,6 +2886,7 @@ def sil_cmd(
     overall_passed = bool(report.passed)
     wp_res = None
     nb_cmp = None
+    pab_res = None
 
     if wire_plant:
         from printsim.schema.printer import PrinterSpec
@@ -2916,12 +2932,32 @@ def sil_cmd(
             spec.frame.profile = frame_profile
         nb_cmp = compare_linear_vs_nonlinear_sil(spec)
 
+    if planner_ab or planner_fleet or planner_ab_html is not None:
+        from printsim.schema.printer import PrinterSpec
+        from printsim.sil import run_planner_ab_bench
+
+        spec = PrinterSpec.from_yaml(spec_file)
+        if frame_profile:
+            spec.frame.profile = frame_profile
+        pab_res = run_planner_ab_bench(
+            spec,
+            kalico,
+            include_belt_stress=True,
+            include_fleet_stress=bool(planner_fleet),
+            include_mpc_lookahead=True,
+            report_html_path=planner_ab_html,
+        )
+        if not pab_res.passed:
+            overall_passed = False
+
     if save_json is not None or json_out:
         payload = report.to_dict()
         if wp_res is not None:
             payload["wire_plant"] = wp_res.to_dict()
         if nb_cmp is not None:
             payload["nonlinear_belt"] = nb_cmp.to_dict()
+        if pab_res is not None:
+            payload["planner_ab"] = pab_res.to_dict()
         payload["passed"] = overall_passed
         payload_json = json.dumps(payload, indent=2)
         if save_json is not None:
@@ -3078,6 +3114,77 @@ def sil_cmd(
                 f"{reg.nonlinear_peak_yaw_error_um:.1f}",
             )
         console.print(nb_table)
+
+    if pab_res is not None:
+        pab_badge = "[bold green]PASS[/bold green]" if pab_res.passed else "[bold red]FAIL[/bold red]"
+        pab_table = Table(
+            title=(
+                f"Motion-Planner A/B SIL Pareto Gate ({pab_res.printer_name}) — "
+                f"{pab_res.aggregate_time_saved_pct:+.1f}% Time Saved ({pab_res.aggregate_speedup_x:.2f}x)"
+            )
+        )
+        pab_table.add_column("Torture Job", style="cyan")
+        pab_table.add_column("Status", justify="center")
+        pab_table.add_column("Time (Base→Tuned)")
+        pab_table.add_column("Geom Err (µm)")
+        pab_table.add_column("Ringing (µm)")
+        pab_table.add_column("Flow / XY-E Lag")
+        for j in pab_res.jobs:
+            jb = "[green]PASS[/green]" if j.passed else "[red]FAIL[/red]"
+            pab_table.add_row(
+                j.job_id,
+                jb,
+                f"{j.baseline.job_duration_s:.3f}→{j.tuned.job_duration_s:.3f}s ({j.time_saved_pct:+.1f}%)",
+                f"{j.baseline.worst_geom_err_um:.1f}→{j.tuned.worst_geom_err_um:.1f}",
+                f"{j.baseline.ringing_tail_um:.1f}→{j.tuned.ringing_tail_um:.1f}",
+                f"{j.tuned.steady_flow_mm3_s:.1f} mm³/s | {j.tuned.xy_e_phase_lag_ms:.1f} ms",
+            )
+        console.print(pab_table)
+        if pab_res.belt_stress:
+            bs_table = Table(title="Nonlinear Per-Span Belt + Yaw-Racking Diagonal Stress")
+            bs_table.add_column("Case", style="magenta")
+            bs_table.add_column("Min T (N)")
+            bs_table.add_column("Slack / Jump")
+            bs_table.add_column("Yaw / Total Err (µm)")
+            bs_table.add_column("Peak FOC")
+            for b in pab_res.belt_stress:
+                bs_table.add_row(
+                    b.label,
+                    f"{b.min_span_tension_n:.1f}",
+                    f"{b.any_slack} / {b.any_tooth_jump}",
+                    f"{b.peak_yaw_error_um:.1f} / {b.peak_nozzle_error_with_yaw_um:.1f}",
+                    f"{b.peak_iq_a:.2f} A / {b.peak_vq_v:.1f} V",
+                )
+            console.print(bs_table)
+        if pab_res.fleet_stress:
+            fl_table = Table(title="4-Printer CoreXY Fleet Stress (Open-Loop Stepper & FOC, ±5% Mistuned)")
+            fl_table.add_column("Printer", style="cyan")
+            fl_table.add_column("Drive")
+            fl_table.add_column("Time Saved")
+            fl_table.add_column("Err Nom / ±5% (µm)")
+            fl_table.add_column("Torque % / Missed")
+            for f in pab_res.fleet_stress:
+                fl_table.add_row(
+                    f.printer_name,
+                    f.drive_type,
+                    f"{f.time_saved_pct:+.1f}%",
+                    f"{f.tuned_worst_err_um:.1f} / {f.tuned_mistuned_worst_err_um:.1f}",
+                    f"{f.tuned_peak_torque_util_pct:.1f}% / {f.missed_steps_detected}",
+                )
+            console.print(fl_table)
+        if pab_res.mpc_lookahead is not None:
+            m = pab_res.mpc_lookahead
+            mpc_badge = "[bold green]PASS[/bold green]" if m.passed else "[bold red]FAIL[/bold red]"
+            console.print(
+                f"[bold]Lagged-Hotend ControlMPC Lookahead[/bold] ({mpc_badge}): "
+                f"droop {m.baseline_droop_c:.3f}→{m.lookahead_droop_c:.3f} °C ({m.droop_reduction_pct:+.1f}%), "
+                f"overshoot {m.baseline_overshoot_c:.3f}→{m.lookahead_overshoot_c:.3f} °C ({m.overshoot_reduction_pct:+.1f}%), "
+                f"visc surge {m.baseline_viscosity_surge_pct:.1f}→{m.lookahead_viscosity_surge_pct:.1f}%, "
+                f"SS bias={m.lookahead_steady_state_bias_c:+.4f} °C"
+            )
+        console.print(f"[bold]Planner A/B Pareto Gate:[/bold] {pab_badge}")
+        if planner_ab_html is not None:
+            console.print(f"[dim]Wrote Planner A/B HTML/SVG report -> {planner_ab_html}[/dim]")
 
     if not overall_passed:
         raise typer.Exit(1)

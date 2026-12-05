@@ -315,3 +315,95 @@ def test_full_tmc_wire_replay_suite() -> None:
     assert report.roundtrip_80k_ceiling.passed
     assert report.rejection_counters.passed
     assert report.underrun_dropout.passed
+
+
+@_REQUIRES_WIRE_REPLAY
+def test_dual_table_position_equalizer_and_field_weakening_wire_replay() -> None:
+    """Real Klipper binary wire frames drive dual-table position_equalizer (mode 1)
+    and zero-extra-SPI velocity-scheduled field weakening (0x65[15:0]) in C-ISR."""
+    msgproto, parser = create_stm32h723_message_parser(KALICO_REPO, clock_freq_hz=CLOCK_HZ_DEFAULT)
+    wire_isr = CompiledWireSyncISR(KALICO_REPO / "src" / "tmc4671_sync.c")
+    wire_isr.clear_all()
+
+    sync_rate_hz = 1000
+    rest_ticks = CLOCK_HZ_DEFAULT // sync_rate_hz
+    half_rest = rest_ticks // 2
+    seq = 0
+
+    def _send(cmd: str, params: dict[str, int]) -> None:
+        nonlocal seq
+        frame = encode_command_frame(msgproto, parser, cmd, params, seq=seq)
+        seq = (seq + 1) & msgproto.MESSAGE_SEQ_MASK
+        dispatch_wire_frame(msgproto, parser, wire_isr, frame)
+
+    _send(
+        "config_tmc4671_sync",
+        {
+            "oid": 1,
+            "leader_spi_oid": 1,
+            "follower_spi_oid": 2,
+            "traj_decim": 10,
+            "sync_mode": 1,  # TMC_SYNC_MODE_POSITION_EQUALIZER
+            "eq_gain_q16": 0,
+            "eq_deadband": 0,
+            "max_trim": 500,
+            "slosh_gain_q8": 0,
+        },
+    )
+    _send(
+        "tmc4671_sync_config_ff",
+        {
+            "oid": 1,
+            "vel_gain_q16": 0,
+            "accel_gain_q16": 0,
+            "accel_lpf_alpha_q16": 0,
+            "max_vel": 200_000,
+            "max_torque_lsb": 2000,
+        },
+    )
+    _send(
+        "tmc4671_sync_config_fw",
+        {"oid": 1, "vel_knee": 600, "slope_q16": 65536, "max_flux_lsb": 800},
+    )
+    _send("tmc4671_sync_start", {"oid": 1, "clock": 0, "rest_ticks": rest_ticks, "pos_offset": 0})
+    _send(
+        "tmc4671_sync_config_ff_table",
+        {"oid": 1, "enable": 1, "max_gap_ticks": 16, "polarity": 1, "guard_ticks": 8, "min_delta": 16},
+    )
+
+    # Open mode gate (2 ticks in MODE_MOTION=3)
+    wire_isr.step_clock(0, pos_l=0, pos_f=0, mode_l=3, mode_f=3)
+    wire_isr.step_clock(rest_ticks, pos_l=0, pos_f=0, mode_l=3, mode_f=3)
+
+    t0 = 10 * rest_ticks
+    # Queue asymmetric AWD span-weighted torques: motor 0 (rear)=420, motor 1 (front)=1180
+    for k in range(4):
+        clk = t0 + k * rest_ticks + half_rest
+        _send("tmc4671_sync_queue_ff", {"oid": 1, "motor": 0, "clock": clk, "vel": 40_000, "torque": 420})
+        _send("tmc4671_sync_queue_ff", {"oid": 1, "motor": 1, "clock": clk, "vel": 40_000, "torque": 1180})
+
+    assert wire_isr.ff_table_status(0)["rejected"] == 0
+    assert wire_isr.ff_table_status(1)["rejected"] == 0
+    assert wire_isr.ff_table_status(1)["queued"] == 4
+
+    # Tick 0 (slow, delta=300 < knee=600): asymmetric torques play, flux stays 0
+    st0 = wire_isr.step_clock(t0, pos_l=300, pos_f=300, mode_l=3, mode_f=3)
+    assert st0["trq_l"] == 420 and st0["trq_f"] == 1180
+    assert st0["flux_l"] == 0 and st0["flux_f"] == 0
+
+    # Tick 1 (fast, delta=+1050 -> excess 450 -> flux=-450) packed in same 0x65 word
+    st1 = wire_isr.step_clock(t0 + rest_ticks, pos_l=1350, pos_f=1350, mode_l=3, mode_f=3)
+    assert st1["trq_l"] == 420 and st1["trq_f"] == 1180
+    assert st1["flux_l"] == -450 and st1["flux_f"] == -450
+
+    # Tick 2 (reverse fast, delta=-1800 -> excess 1200 -> clamped -800, STILL NEGATIVE!)
+    st2 = wire_isr.step_clock(t0 + 2 * rest_ticks, pos_l=1350 - 1800, pos_f=1350 - 1800, mode_l=3, mode_f=3)
+    assert st2["trq_l"] == 420 and st2["trq_f"] == 1180
+    assert st2["flux_l"] == -800 and st2["flux_f"] == -800
+
+    # Stop zeroes both motors' torque & flux offsets cleanly
+    _send("tmc4671_sync_stop", {"oid": 1})
+    st_stop = wire_isr.sync_state()
+    assert st_stop["trq_l"] == 0 and st_stop["trq_f"] == 0
+    assert st_stop["flux_l"] == 0 and st_stop["flux_f"] == 0
+    assert st_stop["shutdowns"] == 0
