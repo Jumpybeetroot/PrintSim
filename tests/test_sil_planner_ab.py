@@ -13,7 +13,10 @@ from printsim.sil.kalico_extruder_mpc import (
     run_mpc_lookahead_ab_bench,
 )
 from printsim.sil.klippy_batch import generate_dual_ouroboros_batch_cfg, is_klippy_batch_available
+from printsim.sil.plant import PlantParams
 from printsim.sil.planner_ab_bench import (
+    _build_4b_cfg_triplet,
+    _build_4d_cfg_triplet,
     build_planner_torture_corpus,
     run_planner_ab_bench,
     run_planner_fleet_stress,
@@ -41,7 +44,7 @@ _REQUIRES_KALICO_EXT = pytest.mark.skipif(
 
 
 def test_torture_corpus_and_extended_batch_cfg_generation():
-    """Torture corpus builds all 4 jobs and batch cfg emits all Workstreams 1-3 options cleanly."""
+    """Torture corpus builds all 6 jobs (Workstreams 1-4D) and batch cfgs emit all options cleanly."""
     corpus = build_planner_torture_corpus()
     ids = [j.job_id for j in corpus]
     assert ids == [
@@ -49,11 +52,42 @@ def test_torture_corpus_and_extended_batch_cfg_generation():
         "arachne_thin_wall",
         "bed_mesh_zhop_layer",
         "multi_feature_crossfade_layer",
+        "blended_retract_ramp_seams",
+        "high_speed_taper_asymmetric_brake",
     ]
+    by_id = {j.job_id: j for j in corpus}
     for job in corpus:
         assert len(job.reference_xy_mm) >= 3
         assert "SET_KINEMATIC_POSITION" in job.gcode_text
         assert "M400" in job.gcode_text
+    assert "G10" in by_id["blended_retract_ramp_seams"].gcode_text
+    assert "G11" in by_id["blended_retract_ramp_seams"].gcode_text
+    assert "F57000" in by_id["high_speed_taper_asymmetric_brake"].gcode_text
+
+    # Workstream 4B triplet: strict 0.4mm nozzle (no max_extrude_cross_section override) + ramp/spiral
+    params = PlantParams.from_printer_spec(PrinterSpec.from_yaml(SPEC_PATH))
+    cfg_4b_lin, cfg_4b_ramp, cfg_4b_spiral = _build_4b_cfg_triplet(params)
+    for cfg_4b in (cfg_4b_lin, cfg_4b_ramp, cfg_4b_spiral):
+        assert "max_extrude_cross_section:" not in cfg_4b
+        assert "nozzle_diameter: 0.400" in cfg_4b
+        assert "max_extrude_flow: 50.000" in cfg_4b
+        assert "[firmware_retraction]" in cfg_4b
+    assert "z_hop_type: linear" in cfg_4b_lin
+    assert "z_hop_type: ramp" in cfg_4b_ramp
+    assert "retract_blend_dist: 2.00" in cfg_4b_ramp
+    assert "z_hop_type: spiral" in cfg_4b_spiral
+    assert "z_hop_spiral_radius: 0.4" in cfg_4b_spiral
+
+    # Workstream 4D triplet: flat high, 4D taper + asymmetric brake, flat throttled
+    cfg_4d_high, cfg_4d_taper, cfg_4d_low = _build_4d_cfg_triplet(params)
+    assert "max_velocity: 950.0" in cfg_4d_high
+    assert "decel_accel_ratio: 1.35" in cfg_4d_taper
+    assert "max_decel: 95000.0" in cfg_4d_taper
+    assert "accel_taper_start_velocity: 350.0" in cfg_4d_taper
+    assert "accel_taper_end_velocity: 950.0" in cfg_4d_taper
+    assert "accel_taper_min_ratio: 0.45" in cfg_4d_taper
+    assert "accel_taper_segments: 6" in cfg_4d_taper
+    assert "max_x_accel: 35000.0" in cfg_4d_low
 
     cfg = generate_dual_ouroboros_batch_cfg(
         accel_envelope="box",
@@ -113,7 +147,9 @@ def test_planner_ab_bench_wire_to_plant_belt_stress_and_html(tmp_path):
         report_html_path=html_out,
     )
     assert html_out.is_file()
-    assert "Kalico Motion-Planner A/B SIL Bench" in html_out.read_text(encoding="utf-8")
+    html_text = html_out.read_text(encoding="utf-8")
+    assert "Kalico Motion-Planner A/B SIL Bench" in html_text
+    assert "Workstream 4B &amp; 4D Pareto Verification" in html_text
 
     # Verify every torture job passed step-timing, sync, flow cap, and finite geometry
     by_id = {j.job_id: j for j in report.jobs}
@@ -122,6 +158,8 @@ def test_planner_ab_bench_wire_to_plant_belt_stress_and_html(tmp_path):
         "arachne_thin_wall",
         "bed_mesh_zhop_layer",
         "multi_feature_crossfade_layer",
+        "blended_retract_ramp_seams",
+        "high_speed_taper_asymmetric_brake",
     }
     for j in report.jobs:
         assert j.passed, f"Job {j.job_id} failed: {j.to_dict()}"
@@ -135,6 +173,23 @@ def test_planner_ab_bench_wire_to_plant_belt_stress_and_html(tmp_path):
     # Arachne high-flow burst must respect max_extrude_flow cap!
     assert by_id["arachne_thin_wall"].flow_cap_respected
     assert by_id["arachne_thin_wall"].tuned.peak_flow_mm3_s < by_id["arachne_thin_wall"].baseline.peak_flow_mm3_s
+
+    # Workstream 4B: blended retract + ramp Z-hop cuts duration >= 5%, no contour regression, spiral passes
+    j_4b = by_id["blended_retract_ramp_seams"]
+    assert j_4b.time_saved_pct >= 5.0
+    assert j_4b.geom_err_delta_um <= 15.0
+    assert j_4b.flow_cap_respected
+    assert j_4b.extra_checks["strict_nozzle_cross_section_enforced"] is True
+    assert j_4b.extra_checks["spiral_passed"] is True
+    assert j_4b.extra_checks["spiral_missed_steps"] == 0
+
+    # Workstream 4D: 950 mm/s taper + asymmetric braking cuts peak Vq vs flat high, faster than throttled
+    j_4d = by_id["high_speed_taper_asymmetric_brake"]
+    ec_4d = j_4d.extra_checks
+    assert ec_4d["taper_4d_vq_v"] < ec_4d["flat_high_vq_v"]
+    assert j_4d.tuned.job_duration_s < ec_4d["flat_throttled_duration_s"]
+    assert ec_4d["open_loop_stepper_passed"] is True
+    assert ec_4d["open_loop_stepper_missed_steps"] is False
 
     # Nonlinear per-span belt + yaw-racking checks: zero slack & zero tooth jump
     assert len(report.belt_stress) == 3

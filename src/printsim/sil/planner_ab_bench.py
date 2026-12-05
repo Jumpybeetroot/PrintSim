@@ -3,8 +3,12 @@
 Closes the full verification loop for Kalico's curvature-aware junction planner,
 CoreXY ``box`` acceleration envelope, adaptive ``arc_tolerance``, zero-stop
 :math:`C^2` quintic input-smoother crossfading (``blend_time`` / ``shaper_blend_time``),
-Arachne ``instantaneous_width_change_velocity``, ``max_extrude_flow``, and
-``ControlMPC`` ``filament_lookahead_time`` by:
+Arachne ``instantaneous_width_change_velocity``, ``max_extrude_flow``,
+``ControlMPC`` ``filament_lookahead_time``, Workstream 4B blended firmware
+retraction + sloped ``ramp`` / bed-bounds-safe ``spiral`` Z-hop
+(``retract_blend_dist`` / ``unretract_blend_dist`` / ``z_hop_type``), and
+Workstream 4D asymmetric braking + piecewise velocity-tapered acceleration
+(``decel_accel_ratio`` / ``max_decel`` / ``accel_taper_*``) by:
 
 1. Booting **real** ``klippy.py`` twice on identical multi-physics torture G-code
    jobs (**Baseline: stock Kalico** vs. **Tuned: opt-in planner/crossfade stack**),
@@ -306,13 +310,126 @@ def _build_multi_feature_crossfade_layer_job() -> TortureJob:
     )
 
 
+def _build_blended_retract_ramp_seams_job() -> TortureJob:
+    """8-island G10/G0/G11 retraction + Z-hop torture job (Workstream 4B).
+
+    Includes an island at ``X=0.25 mm`` (< 0.4 mm spiral radius) so bed-bounds-safe
+    ``spiral`` Z-hop clamping is exercised alongside ``ramp`` + ``retract_blend_dist``
+    under a strict 0.4 mm nozzle cross-section cap and ``max_extrude_flow``.
+    """
+    e_per_mm = 0.033  # 0.4 mm x 0.2 mm bead on 1.75 mm filament (strictly < 0.64 mm^2)
+    islands: list[tuple[float, float]] = [
+        (60.0, 60.0),
+        (80.0, 60.0),
+        (100.0, 60.0),
+        (120.0, 60.0),
+        (120.0, 80.0),
+        (100.0, 80.0),
+        (80.0, 80.0),
+        (0.25, 80.0),  # Near X=0 bed boundary to verify spiral Z-hop bounds clamping
+    ]
+    x0, y0 = islands[0]
+    lines = [
+        f"SET_KINEMATIC_POSITION X={x0:.3f} Y={y0:.3f} Z=0.400",
+        "G90",
+        "M83",
+        "G4 P20",
+        "SET_PRINT_FEATURE FEATURE=outer_wall",
+    ]
+    ref_pts: list[tuple[float, float]] = [(x0, y0)]
+    sz = 5.0
+    for idx, (ix, iy) in enumerate(islands):
+        if idx > 0:
+            lines.append("G10")
+            lines.append(f"G0 X{ix:.3f} Y{iy:.3f} F30000")
+            lines.append("G11")
+            ref_pts.append((ix, iy))
+        px, py = ix, iy
+        for nx, ny in (
+            (ix + sz, iy),
+            (ix + sz, iy + sz),
+            (ix, iy + sz),
+            (ix, iy),
+        ):
+            ds = math.hypot(nx - px, ny - py)
+            lines.append(f"G1 X{nx:.3f} Y{ny:.3f} E{ds * e_per_mm:.5f} F18000")
+            ref_pts.append((nx, ny))
+            px, py = nx, ny
+    # Final 8th G10/G0/G11 hop back to island 0
+    lines.extend([
+        "G10",
+        f"G0 X{x0:.3f} Y{y0:.3f} F30000",
+        "G11",
+        "M400",
+    ])
+    ref_pts.append((x0, y0))
+
+    return TortureJob(
+        job_id="blended_retract_ramp_seams",
+        title="Blended Retract + Ramp/Spiral Z-Hop (8 Islands, Strict 0.4mm)",
+        focus_area="retract_blend_dist + ramp/spiral_zhop + strict_cross_section",
+        start_xy_mm=(x0, y0),
+        gcode_text="\n".join(lines) + "\n",
+        reference_xy_mm=np.asarray(ref_pts, dtype=float),
+        max_expected_flow_mm3_s=50.0,
+    )
+
+
+def _build_high_speed_taper_asymmetric_brake_job() -> TortureJob:
+    """950 mm/s mixed X/Y/45° diagonal + extruding corners (Workstream 4D).
+
+    Exercises high-speed back-EMF voltage headroom on 48 V FOC and open-loop stepper
+    drives under velocity-tapered acceleration + asymmetric braking.
+    """
+    x0, y0 = 40.0, 40.0
+    e_per_mm = 0.020
+    lines = [
+        f"SET_KINEMATIC_POSITION X={x0:.3f} Y={y0:.3f} Z=0.200",
+        "G90",
+        "M83",
+        "G4 P20",
+    ]
+    ref_pts: list[tuple[float, float]] = [(x0, y0)]
+    waypoints: list[tuple[float, float, bool, int]] = [
+        (240.0, 40.0, True, 57000),   # 200 mm +X @ 950 mm/s
+        (240.0, 220.0, True, 57000),  # 180 mm +Y @ 950 mm/s (90° corner)
+        (60.0, 40.0, False, 57000),   # 45° diagonal travel @ 950 mm/s
+        (240.0, 220.0, True, 57000),  # 45° diagonal extrude @ 950 mm/s
+        (40.0, 220.0, True, 57000),   # 200 mm -X @ 950 mm/s
+        (40.0, 40.0, True, 57000),    # 180 mm -Y @ 950 mm/s
+        (220.0, 220.0, False, 57000), # 45° diagonal travel @ 950 mm/s
+        (40.0, 40.0, False, 57000),   # 45° diagonal return @ 950 mm/s
+    ]
+    px, py = x0, y0
+    for nx, ny, extrude, feed in waypoints:
+        ds = math.hypot(nx - px, ny - py)
+        if extrude:
+            lines.append(f"G1 X{nx:.3f} Y{ny:.3f} E{ds * e_per_mm:.5f} F{feed}")
+        else:
+            lines.append(f"G0 X{nx:.3f} Y{ny:.3f} F{feed}")
+        ref_pts.append((nx, ny))
+        px, py = nx, ny
+    lines.append("M400")
+
+    return TortureJob(
+        job_id="high_speed_taper_asymmetric_brake",
+        title="High-Speed 950 mm/s Taper + Asymmetric Braking (X/Y/45°)",
+        focus_area="accel_taper_* + decel_accel_ratio/max_decel + peak_Vq",
+        start_xy_mm=(x0, y0),
+        gcode_text="\n".join(lines) + "\n",
+        reference_xy_mm=np.asarray(ref_pts, dtype=float),
+    )
+
+
 def build_planner_torture_corpus() -> list[TortureJob]:
-    """Return the 4 canonical real-slicer G-code torture jobs."""
+    """Return the 6 canonical real-slicer G-code torture jobs (Workstreams 1-4D)."""
     return [
         _build_mixed_geometry_shell_job(),
         _build_arachne_thin_wall_job(),
         _build_bed_mesh_zhop_layer_job(),
         _build_multi_feature_crossfade_layer_job(),
+        _build_blended_retract_ramp_seams_job(),
+        _build_high_speed_taper_asymmetric_brake_job(),
     ]
 
 
@@ -389,9 +506,10 @@ class JobABComparison:
     baseline: SingleRunMetrics
     tuned: SingleRunMetrics
     notes: list[str] = dataclasses.field(default_factory=list)
+    extra_checks: dict[str, Any] = dataclasses.field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "job_id": self.job_id,
             "title": self.title,
             "focus_area": self.focus_area,
@@ -405,6 +523,9 @@ class JobABComparison:
             "baseline": self.baseline.to_dict(),
             "tuned": self.tuned.to_dict(),
         }
+        if self.extra_checks:
+            payload["extra_checks"] = dict(self.extra_checks)
+        return payload
 
 
 @dataclasses.dataclass
@@ -784,6 +905,139 @@ def _build_ab_cfg_pair(
     return base_cfg, tuned_cfg
 
 
+def _strip_config_key(cfg_text: str, key: str) -> str:
+    """Remove any line starting with ``<key>:`` from a generated printer.cfg."""
+    prefix = f"{key}:"
+    return "\n".join(
+        ln for ln in cfg_text.splitlines() if not ln.lstrip().startswith(prefix)
+    ) + "\n"
+
+
+def _inject_printer_section_lines(cfg_text: str, extra_lines: Sequence[str]) -> str:
+    """Insert additional ``[printer]`` config lines right after ``kinematics:``."""
+    if not extra_lines:
+        return cfg_text
+    out: list[str] = []
+    injected = False
+    for ln in cfg_text.splitlines():
+        out.append(ln)
+        if not injected and ln.strip().startswith("kinematics:"):
+            out.extend(extra_lines)
+            injected = True
+    return "\n".join(out) + "\n"
+
+
+def _build_4b_cfg_triplet(
+    params: PlantParams,
+    *,
+    max_x_accel: float = 50_000.0,
+    max_y_accel: float = 35_000.0,
+    max_extrude_flow: float = 50.0,
+) -> tuple[str, str, str]:
+    """Generate (linear baseline, blended ramp, bed-bounds spiral) 4B configs.
+
+    All three enforce strict 0.4 mm nozzle cross-section checking (omitting the
+    permissive ``max_extrude_cross_section: 50.0`` override so Kalico's default
+    ``4 * nozzle_diameter^2 = 0.64 mm^2`` cap applies) and ``max_extrude_flow``.
+    """
+    common = generate_dual_ouroboros_batch_cfg(
+        f_x_hz=params.f_x_hz,
+        f_y_hz=params.f_y_hz,
+        max_x_accel_mm_s2=max_x_accel,
+        max_y_accel_mm_s2=max_y_accel,
+        max_velocity_mm_s=600.0,
+        shaper_type_x="smooth_mzv",
+        shaper_type_y="smooth_mzv",
+        pa_model="linear",
+        linear_advance=0.025,
+        pa_smooth_time_s=0.020,
+        enable_feature_accel=True,
+        enable_cpap_lookahead=False,
+        enable_belt_map=False,
+        max_extrude_flow_mm3_s=max_extrude_flow,
+        enable_force_move=True,
+    )
+    strict_base = _strip_config_key(common, "max_extrude_cross_section")
+
+    def _with_fw_ret(z_hop_type: str, blend_dist: float) -> str:
+        fw = [
+            "",
+            "[firmware_retraction]",
+            "retract_length: 1.0",
+            "retract_speed: 35.0",
+            "unretract_speed: 20.0",
+            "z_hop_height: 0.4",
+            f"z_hop_type: {z_hop_type}",
+            f"retract_blend_dist: {blend_dist:.2f}",
+            f"unretract_blend_dist: {blend_dist:.2f}",
+        ]
+        if z_hop_type == "ramp":
+            fw.append("z_hop_ramp_slope: 0.25")
+        elif z_hop_type == "spiral":
+            fw.extend([
+                "z_hop_spiral_radius: 0.4",
+                "z_hop_spiral_angle: 360.0",
+                "z_hop_spiral_segments: 8",
+            ])
+        return strict_base + "\n".join(fw) + "\n"
+
+    return (
+        _with_fw_ret("linear", 0.0),
+        _with_fw_ret("ramp", 2.0),
+        _with_fw_ret("spiral", 2.0),
+    )
+
+
+def _build_4d_cfg_triplet(
+    params: PlantParams,
+    *,
+    high_accel: float = 70_000.0,
+    high_motor_accel: float = 100_000.0,
+    throttled_accel: float = 35_000.0,
+    throttled_motor_accel: float = 50_000.0,
+    max_velocity: float = 950.0,
+) -> tuple[str, str, str]:
+    """Generate (flat high accel, 4D taper + asymmetric brake, flat throttled) configs."""
+    def _make(accel_xy: float, max_mot: float, extra_lines: Sequence[str]) -> str:
+        cfg = generate_dual_ouroboros_batch_cfg(
+            f_x_hz=params.f_x_hz,
+            f_y_hz=params.f_y_hz,
+            max_x_accel_mm_s2=accel_xy,
+            max_y_accel_mm_s2=accel_xy,
+            max_velocity_mm_s=max_velocity,
+            shaper_type_x="smooth_mzv",
+            shaper_type_y="smooth_mzv",
+            pa_model="linear",
+            linear_advance=0.020,
+            pa_smooth_time_s=0.020,
+            enable_feature_accel=False,
+            enable_cpap_lookahead=False,
+            enable_belt_map=False,
+            accel_envelope="box",
+            max_motor_x_accel_mm_s2=max_mot,
+            max_motor_y_accel_mm_s2=max_mot,
+            minimum_cruise_ratio=0.15,
+            enable_force_move=True,
+        )
+        return _inject_printer_section_lines(cfg, extra_lines)
+
+    flat_high = _make(high_accel, high_motor_accel, ())
+    taper_asym_4d = _make(
+        high_accel,
+        high_motor_accel,
+        (
+            "decel_accel_ratio: 1.35",
+            "max_decel: 95000.0",
+            "accel_taper_start_velocity: 350.0",
+            f"accel_taper_end_velocity: {max_velocity:.1f}",
+            "accel_taper_min_ratio: 0.45",
+            "accel_taper_segments: 6",
+        ),
+    )
+    flat_throttled = _make(throttled_accel, throttled_motor_accel, ())
+    return flat_high, taper_asym_4d, flat_throttled
+
+
 # ---------------------------------------------------------------------------
 # Nonlinear Per-Span Belt + Yaw-Racking Diagonal Stress Bridge
 # ---------------------------------------------------------------------------
@@ -1036,7 +1290,10 @@ def run_planner_ab_bench(
         else PrinterSpec.from_yaml(pathlib.Path(spec_or_path))
     )
     params = PlantParams.from_printer_spec(spec)
+    stepper_params = StepperDriveParams.from_printer_spec(spec)
     base_cfg, tuned_cfg = _build_ab_cfg_pair(params)
+    cfg_4b_linear, cfg_4b_ramp, cfg_4b_spiral = _build_4b_cfg_triplet(params)
+    cfg_4d_high, cfg_4d_taper, cfg_4d_throttled = _build_4d_cfg_triplet(params)
     corpus = build_planner_torture_corpus()
     wp_cfg = WirePlantConfig(dt_plant_s=dt_plant_s)
 
@@ -1044,16 +1301,47 @@ def run_planner_ab_bench(
     mixed_pair: tuple[SingleRunMetrics, SingleRunMetrics] | None = None
 
     for job in corpus:
-        wp_base = replay_klippy_batch_to_plant(
-            root, base_cfg, job.gcode_text, params=params, config=wp_cfg, plant_mode="foc"
-        )
-        wp_tuned = replay_klippy_batch_to_plant(
-            root, tuned_cfg, job.gcode_text, params=params, config=wp_cfg, plant_mode="foc"
-        )
-        m_base = _evaluate_wire_run(wp_base, job)
-        m_tuned = _evaluate_wire_run(wp_tuned, job)
-        if job.job_id == "mixed_geometry_shell":
-            mixed_pair = (m_base, m_tuned)
+        extra_checks: dict[str, Any] = {}
+        extra_ok = True
+        notes: list[str] = []
+
+        if job.job_id == "blended_retract_ramp_seams":
+            wp_base = replay_klippy_batch_to_plant(
+                root, cfg_4b_linear, job.gcode_text, params=params, config=wp_cfg, plant_mode="foc"
+            )
+            wp_tuned = replay_klippy_batch_to_plant(
+                root, cfg_4b_ramp, job.gcode_text, params=params, config=wp_cfg, plant_mode="foc"
+            )
+            wp_spiral = replay_klippy_batch_to_plant(
+                root, cfg_4b_spiral, job.gcode_text, params=params, config=wp_cfg, plant_mode="foc"
+            )
+            m_base = _evaluate_wire_run(wp_base, job)
+            m_tuned = _evaluate_wire_run(wp_tuned, job)
+            m_spiral = _evaluate_wire_run(wp_spiral, job)
+        elif job.job_id == "high_speed_taper_asymmetric_brake":
+            wp_base = replay_klippy_batch_to_plant(
+                root, cfg_4d_high, job.gcode_text, params=params, config=wp_cfg, plant_mode="foc"
+            )
+            wp_tuned = replay_klippy_batch_to_plant(
+                root, cfg_4d_taper, job.gcode_text, params=params, config=wp_cfg, plant_mode="foc"
+            )
+            wp_throttled = replay_klippy_batch_to_plant(
+                root, cfg_4d_throttled, job.gcode_text, params=params, config=wp_cfg, plant_mode="foc"
+            )
+            m_base = _evaluate_wire_run(wp_base, job)
+            m_tuned = _evaluate_wire_run(wp_tuned, job)
+            m_throttled = _evaluate_wire_run(wp_throttled, job)
+        else:
+            wp_base = replay_klippy_batch_to_plant(
+                root, base_cfg, job.gcode_text, params=params, config=wp_cfg, plant_mode="foc"
+            )
+            wp_tuned = replay_klippy_batch_to_plant(
+                root, tuned_cfg, job.gcode_text, params=params, config=wp_cfg, plant_mode="foc"
+            )
+            m_base = _evaluate_wire_run(wp_base, job)
+            m_tuned = _evaluate_wire_run(wp_tuned, job)
+            if job.job_id == "mixed_geometry_shell":
+                mixed_pair = (m_base, m_tuned)
 
         t_saved = (1.0 - m_tuned.job_duration_s / max(m_base.job_duration_s, 1e-6)) * 100.0
         speedup = m_base.job_duration_s / max(m_tuned.job_duration_s, 1e-6)
@@ -1061,7 +1349,6 @@ def run_planner_ab_bench(
         ring_delta = m_tuned.ringing_tail_um - m_base.ringing_tail_um
 
         flow_ok = True
-        notes: list[str] = []
         if job.max_expected_flow_mm3_s is not None:
             # Verify steady-cruise volumetric flow respects max_extrude_flow cap
             # (within 8% tolerance for finite-window PA edge overlap)
@@ -1073,10 +1360,83 @@ def run_planner_ab_bench(
         if m_tuned.xy_e_phase_lag_ms > 20.0:
             notes.append(f"Elevated XY-E phase lag: {m_tuned.xy_e_phase_lag_ms:.1f} ms")
 
+        if job.job_id == "blended_retract_ramp_seams":
+            # Workstream 4B Pareto assertions:
+            # 1) ramp + retract_blend_dist cuts duration >= 5%
+            # 2) no contour regression vs linear Z-hop (<= 15 um tolerance)
+            # 3) bed-bounds-safe spiral Z-hop passes with zero extruder/bounds errors
+            ramp_fast_ok = t_saved >= 5.0
+            contour_ok = geom_delta <= 15.0
+            spiral_ok = bool(m_spiral.passed and m_spiral.missed_steps == 0)
+            if not ramp_fast_ok:
+                notes.append(f"4B ramp time savings {t_saved:.2f}% < 5.0% floor")
+            if not contour_ok:
+                notes.append(f"4B ramp contour regression {geom_delta:+.1f} um > 15.0 um")
+            if not spiral_ok:
+                notes.append("4B bed-bounds spiral Z-hop replay failed")
+            extra_ok = ramp_fast_ok and contour_ok and spiral_ok
+            extra_checks = {
+                "strict_nozzle_cross_section_enforced": True,
+                "min_time_saved_pct_required": 5.0,
+                "contour_delta_um": round(geom_delta, 3),
+                "spiral_passed": spiral_ok,
+                "spiral_duration_s": round(m_spiral.job_duration_s, 5),
+                "spiral_total_steps": int(m_spiral.total_steps),
+                "spiral_missed_steps": int(m_spiral.missed_steps),
+            }
+        elif job.job_id == "high_speed_taper_asymmetric_brake":
+            # Workstream 4D Pareto assertions:
+            # 1) 4D reduces peak motor voltage Vq vs flat high accel
+            # 2) 4D runs strictly faster than flat throttled accel
+            # 3) Open-loop stepper plant replay completes with zero missed steps
+            sim_stepper = simulate_2d_trajectory_on_plant(
+                params,
+                m_tuned.t_s,
+                m_tuned.x_cmd_mm,
+                m_tuned.y_cmd_mm,
+                drive_type="open_loop_stepper",
+                stepper=stepper_params,
+                spatial_stiffness=True,
+            )
+            vq_reduced_ok = m_tuned.peak_vq_v < m_base.peak_vq_v
+            faster_than_throttled_ok = m_tuned.job_duration_s < m_throttled.job_duration_s
+            stepper_ok = not bool(sim_stepper.missed_step_detected)
+            throttled_ok = bool(m_throttled.passed)
+            if not vq_reduced_ok:
+                notes.append(
+                    f"4D peak Vq {m_tuned.peak_vq_v:.2f} V did not improve over flat high {m_base.peak_vq_v:.2f} V"
+                )
+            if not faster_than_throttled_ok:
+                notes.append(
+                    f"4D duration {m_tuned.job_duration_s:.4f} s not faster than flat throttled {m_throttled.job_duration_s:.4f} s"
+                )
+            if not stepper_ok:
+                notes.append("4D open-loop stepper replay detected missed steps")
+            if not throttled_ok:
+                notes.append("4D flat throttled reference replay failed")
+            extra_ok = vq_reduced_ok and faster_than_throttled_ok and stepper_ok and throttled_ok
+            saved_vs_throttled = (
+                (1.0 - m_tuned.job_duration_s / max(m_throttled.job_duration_s, 1e-6)) * 100.0
+            )
+            extra_checks = {
+                "flat_high_vq_v": round(m_base.peak_vq_v, 3),
+                "taper_4d_vq_v": round(m_tuned.peak_vq_v, 3),
+                "vq_reduction_v": round(m_base.peak_vq_v - m_tuned.peak_vq_v, 3),
+                "flat_throttled_duration_s": round(m_throttled.job_duration_s, 5),
+                "flat_throttled_vq_v": round(m_throttled.peak_vq_v, 3),
+                "time_saved_vs_throttled_pct": round(saved_vs_throttled, 2),
+                "open_loop_stepper_passed": stepper_ok,
+                "open_loop_stepper_missed_steps": bool(sim_stepper.missed_step_detected),
+                "open_loop_stepper_peak_torque_util_pct": round(
+                    float(sim_stepper.peak_torque_util_pct), 2
+                ),
+            }
+
         job_ok = (
             m_base.passed
             and m_tuned.passed
             and flow_ok
+            and extra_ok
             and math.isfinite(m_tuned.worst_geom_err_um)
         )
         job_results.append(
@@ -1093,6 +1453,7 @@ def run_planner_ab_bench(
                 baseline=m_base,
                 tuned=m_tuned,
                 notes=notes,
+                extra_checks=extra_checks,
             )
         )
 
@@ -1212,6 +1573,43 @@ def write_planner_ab_html(
             f"{svg}</div>"
         )
 
+    ws4_items: list[str] = []
+    for j in report.jobs:
+        ec = j.extra_checks
+        if j.job_id == "blended_retract_ramp_seams" and ec:
+            sp_badge = "PASS" if ec.get("spiral_passed") else "FAIL"
+            sp_col = "#4ade80" if ec.get("spiral_passed") else "#f87171"
+            ws4_items.append(
+                f"<tr><td><b>Workstream 4B</b> (Blended Retract + Ramp/Spiral Z-Hop)</td>"
+                f"<td>Linear → Ramp: <b>{j.baseline.job_duration_s:.3f}s → {j.tuned.job_duration_s:.3f}s</b> "
+                f"(<b>{j.time_saved_pct:+.1f}%</b>) | Contour Δ: {ec.get('contour_delta_um', 0.0):+.1f} µm | "
+                f"Strict 0.4 mm nozzle cap: ON | Bed-bounds Spiral Z-Hop: "
+                f"<span style='color:{sp_col};font-weight:700'>{sp_badge}</span> "
+                f"({ec.get('spiral_duration_s', 0.0):.3f}s, {ec.get('spiral_missed_steps', 0)} missed)</td></tr>"
+            )
+        elif j.job_id == "high_speed_taper_asymmetric_brake" and ec:
+            st_badge = "PASS" if ec.get("open_loop_stepper_passed") else "FAIL"
+            st_col = "#4ade80" if ec.get("open_loop_stepper_passed") else "#f87171"
+            ws4_items.append(
+                f"<tr><td><b>Workstream 4D</b> (950 mm/s Taper + Asymmetric Braking)</td>"
+                f"<td>Peak Vq: <b>{ec.get('flat_high_vq_v', 0.0):.2f} V → {ec.get('taper_4d_vq_v', 0.0):.2f} V</b> "
+                f"({-float(ec.get('vq_reduction_v', 0.0)):+.2f} V) | Duration: "
+                f"<b>{j.tuned.job_duration_s:.4f}s</b> vs Flat High {j.baseline.job_duration_s:.4f}s &amp; "
+                f"Flat Throttled {ec.get('flat_throttled_duration_s', 0.0):.4f}s "
+                f"(<b>{ec.get('time_saved_vs_throttled_pct', 0.0):+.1f}%</b> faster) | Open-Loop Stepper: "
+                f"<span style='color:{st_col};font-weight:700'>{st_badge}</span> "
+                f"({ec.get('open_loop_stepper_peak_torque_util_pct', 0.0):.1f}% peak torque, "
+                f"missed={ec.get('open_loop_stepper_missed_steps', False)})</td></tr>"
+            )
+    ws4_html = (
+        "<h2>Workstream 4B &amp; 4D Pareto Verification</h2>"
+        "<table><tr><th>Workstream</th><th>Pareto &amp; Safety Audit</th></tr>"
+        + "".join(ws4_items)
+        + "</table>"
+        if ws4_items
+        else ""
+    )
+
     belt_rows = "".join(
         f"<tr><td>{html.escape(b.label)}</td><td>{b.envelope}</td><td>{b.bed_region}</td>"
         f"<td>{b.min_span_tension_n:.1f} N</td><td>{b.any_slack}</td>"
@@ -1264,6 +1662,7 @@ Dashed gray = Stock Baseline; Solid cyan = Tuned Stack.</p>
 <th>Ringing Tail</th><th>Peak Flow</th><th>XY-E Lag</th><th>Peak FOC</th></tr>
 {"".join(job_rows)}</table>
 <div class="grid">{"".join(svg_cards)}</div>
+{ws4_html}
 <h2>2. Nonlinear Per-Span Belt + Yaw-Racking Diagonal Stress</h2>
 <table><tr><th>Case</th><th>Envelope</th><th>Region</th><th>Min T</th><th>Slack</th>
 <th>Tooth Jump</th><th>Peak Yaw Err</th><th>Nozzle+Yaw Err</th><th>Peak FOC</th></tr>
