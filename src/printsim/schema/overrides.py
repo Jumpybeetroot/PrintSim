@@ -2847,7 +2847,8 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
                 "7-parameter Cross-WLF melt viscosity (zero-shear Newtonian plateau + Weissenberg-Rabinowitsch wall "
                 "stress + 8-pt Gauss-Legendre convergent cone + Osswald unmelted-core plug resistance + 3-channel "
                 "CHT splitter) calibrated across 22 CNC Kitchen, Serdeczny (2020), E3D, Bondtech, Phaetus, "
-                "VzBot Goliath & Luke's Lab Chube benchmarks (5.1% MAE)."
+                "VzBot Goliath & Luke's Lab Chube benchmarks (5.1% MAE). The heater budget includes "
+                "the block-to-heatsink heat path. Usable flow is zero above the installed temperature rating."
             ),
             caveat=(
                 "Real filament brand/pigment MW variance, moisture content (especially PA12-CF), and "
@@ -2925,7 +2926,8 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
             basis=(
                 "Exact generalized matrix eigensolver (K·φ = ω²·M·φ), coupled nonlinear belt-drive harmonic-balance "
                 "shaker dynamics (unilateral tension-only branches + Beikmann–Perkins–Ulsoy transverse whip), & "
-                "upstream Klipper shaper_defs.py convolution math."
+                "upstream Klipper shaper_defs.py convolution math. The regression gate pairs the same "
+                "machine, axis, shaper and measured frequency across benchmark revisions."
             ),
             caveat=(
                 "Solver & shaper math are exact for the assembled model; real print ringing inherits upstream "

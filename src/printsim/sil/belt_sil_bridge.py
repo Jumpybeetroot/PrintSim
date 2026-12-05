@@ -57,7 +57,7 @@ from printsim.gcode.trajectory import Trajectory, corner_trajectory
 from printsim.geometry.belt_path import chain_reference_angles, evaluate_chain
 from printsim.geometry.builder import AssemblyModel, build_assembly
 
-from .plant import FaultConfig, PlantParams, simulate_2d_coupled_plant
+from .plant import FaultConfig, PlantParams, SIL_FOC_DEFAULT_VEL_BW_HZ, simulate_2d_coupled_plant
 
 if TYPE_CHECKING:  # pragma: no cover
     from printsim.schema import PrinterSpec
@@ -87,8 +87,11 @@ class BeltSilConfig:
     use_kalico_smoother: bool = False
     smoother_name: str = "smooth_mzv"  # "smooth_zv" | "smooth_mzv" | "smooth_convex_kv"
 
-    # FOC motor cascade & electrical limits (used in foc_torque & foc_equivalent modes)
-    foc_vel_bw_hz: float = 180.0
+    # FOC motor cascade & electrical limits (used in foc_torque & foc_equivalent modes).
+    # Shares SIL_FOC_DEFAULT_VEL_BW_HZ (180 Hz, 4:1 rotor-only cascade) with PlantParams;
+    # set foc_pos_bw_hz explicitly to decouple the position loop (e.g. 450 Hz vel / 25 Hz pos).
+    foc_vel_bw_hz: float = SIL_FOC_DEFAULT_VEL_BW_HZ
+    foc_pos_bw_hz: float | None = None
     encoder_counts_per_rev: int = 4000  # 0 disables encoder quantization
     enforce_motor_limits: bool = True
     supply_voltage_v: float | None = None
@@ -797,6 +800,13 @@ class _MotorElectrical:
     pulley_radius_m: float
 
 
+def _resolve_foc_cascade_bw_hz(cfg: BeltSilConfig) -> tuple[float, float]:
+    """Resolve `(foc_vel_bw_hz, foc_pos_bw_hz)` for the rotor-only SIL FOC cascade."""
+    vel_bw = max(float(cfg.foc_vel_bw_hz), 10.0)
+    pos_bw = max(float(cfg.foc_pos_bw_hz), 2.0) if cfg.foc_pos_bw_hz is not None else (vel_bw / 4.0)
+    return vel_bw, pos_bw
+
+
 def _extract_motor_electrical(spec: PrinterSpec, cfg: BeltSilConfig, mdl: BeltDriveModel) -> _MotorElectrical:
     stepper = spec.kinematics.xy_stepper
     v_supply = float(
@@ -1341,8 +1351,9 @@ def _simulate_foc_torque_belt_drive(
     # the motor follows phi_ref tightly and belt stretch is governed by the locked-motor belt stiffness.
     dx_mid = float(np.mean(qc_tr[:, 0]))
     dy_mid = float(np.mean(qc_tr[:, 1]))
-    omega_bw = 2.0 * math.pi * max(float(cfg.foc_vel_bw_hz), 10.0)
-    kp_p = omega_bw / 4.0
+    vel_bw_hz, pos_bw_hz = _resolve_foc_cascade_bw_hz(cfg)
+    omega_bw = 2.0 * math.pi * vel_bw_hz
+    kp_p = 2.0 * math.pi * pos_bw_hz
     kp_v_nm = elec.rotor_inertia_kg_m2 * omega_bw  # N*m / (rad/s)
     _, _, kx_lock, ky_lock, branch_k_mid, _ = _coupled_axis_eigenfrequencies_at_offset(
         mdl, refs, dx_mid, dy_mid
@@ -1903,9 +1914,10 @@ def run_belt_sil(
         # Optionally swap motor spring-damper to FOC-equivalent gains on a shallow copy
         mdl_run = mdl
         if cfg.position_motor_model.lower() == "foc_equivalent":
-            omega_bw = 2.0 * math.pi * max(float(cfg.foc_vel_bw_hz), 10.0)
+            vel_bw_hz, pos_bw_hz = _resolve_foc_cascade_bw_hz(cfg)
+            omega_bw = 2.0 * math.pi * vel_bw_hz
             b_foc = elec.rotor_inertia_kg_m2 * omega_bw
-            k_foc = b_foc * (omega_bw / 4.0)
+            k_foc = b_foc * (2.0 * math.pi * pos_bw_hz)
             rk = mdl.rot_k_theta.copy()
             rb = mdl.rot_b_theta.copy()
             rk[mdl.drive_rot_idx] = k_foc

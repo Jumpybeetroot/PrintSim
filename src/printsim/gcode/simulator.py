@@ -719,8 +719,8 @@ def _resolve_gcode_drive_limits(
         or kinematics.motor_velocity_limit_axis is not None
         or kinematics.motor_velocity_limit_source == "linear_motor_thrust"
     )
+    axes_ml = (motion_limits or {}).get("axes") or {}
     if motion_limits is not None:
-        axes_ml = motion_limits.get("axes") or {}
         max_motor_accel = float(
             motion_limits.get("motor_max_accel_mm_s2", kinematics.max_safe_accel_motor_mm_s2)
         )
@@ -741,14 +741,9 @@ def _resolve_gcode_drive_limits(
                 motor_accel_y <= 0.0
                 or (vel_stalled and kinematics.motor_velocity_limit_axis in ("Y", None))
             )
-            belt_x_lim = (axes_ml.get("x") or {}).get("belt_max_accel_mm_s2")
-            belt_y_lim = (axes_ml.get("y") or {}).get("belt_max_accel_mm_s2")
-            belt_stalled_x = check_belt and (belt_x_lim is not None) and float(belt_x_lim) <= 0.0
-            belt_stalled_y = check_belt and (belt_y_lim is not None) and float(belt_y_lim) <= 0.0
         else:
             coupled_motor_stalled = check_motor and (max_motor_accel <= 0.0 or vel_stalled)
             motor_stalled_x = motor_stalled_y = coupled_motor_stalled
-            belt_stalled_x = belt_stalled_y = check_belt and (belt_max_accel <= 0.0)
     else:
         max_motor_accel = float(kinematics.max_safe_accel_motor_mm_s2)
         belt_max_accel = float(kinematics.belt_max_accel_mm_s2)
@@ -775,22 +770,24 @@ def _resolve_gcode_drive_limits(
                 motor_accel_y <= 0.0
                 or (vel_stalled and kinematics.motor_velocity_limit_axis in ("Y", None))
             )
-            belt_stalled = (
-                check_belt
-                and belt_max_accel <= 0.0
-                and (kinematics.belt_slip_risk or kinematics.belt_overtension_risk or is_real_kin)
-            )
-            belt_stalled_x = belt_stalled and x_has_belt
-            belt_stalled_y = belt_stalled and y_has_belt
         else:
             coupled_motor_stalled = check_motor and (max_motor_accel <= 0.0 or vel_stalled)
             motor_stalled_x = motor_stalled_y = coupled_motor_stalled
-            belt_stalled = (
-                check_belt
-                and belt_max_accel <= 0.0
-                and (kinematics.belt_slip_risk or kinematics.belt_overtension_risk or is_real_kin)
-            )
-            belt_stalled_x = belt_stalled_y = belt_stalled
+
+    def belt_limit(axis: str, installed: bool) -> float | None:
+        if not installed:
+            return None
+        limit = getattr(kinematics, f"belt_max_accel_{axis}_mm_s2", None)
+        limit = (axes_ml.get(axis) or {}).get("belt_max_accel_mm_s2", limit)
+        return float(limit) if limit is not None else belt_max_accel
+
+    belt_x_lim = belt_limit("x", x_has_belt)
+    belt_y_lim = belt_limit("y", y_has_belt)
+    has_belt_data = (
+        motion_limits is not None or is_real_kin or kinematics.belt_slip_risk or kinematics.belt_overtension_risk
+    )
+    belt_stalled_x = check_belt and has_belt_data and belt_x_lim is not None and belt_x_lim <= 0.0
+    belt_stalled_y = check_belt and has_belt_data and belt_y_lim is not None and belt_y_lim <= 0.0
 
     stalled_axes = [
         ax
@@ -809,8 +806,8 @@ def _resolve_gcode_drive_limits(
         "motor_accel_x": motor_accel_x,
         "motor_accel_y": motor_accel_y,
         "belt_max_accel": belt_max_accel,
-        "x_has_belt": x_has_belt,
-        "y_has_belt": y_has_belt,
+        "belt_accel_x": belt_x_lim,
+        "belt_accel_y": belt_y_lim,
         "motor_stalled_x": motor_stalled_x,
         "motor_stalled_y": motor_stalled_y,
         "belt_stalled_x": belt_stalled_x,
@@ -906,12 +903,7 @@ def simulate_gcode(
     v_peaks = np.zeros(n, dtype=float)
     for i, m in enumerate(moves):
         if lengths[i] <= 1e-6:
-            if m.dwell_s > 0.0:
-                durations[i] = float(m.dwell_s)
-            elif abs(m.extrude_mm) > 1e-6:
-                durations[i] = abs(m.extrude_mm) / max(m.feedrate_mm_s, 1e-6)
-            else:
-                durations[i] = 0.0
+            durations[i] = plan.dwells_s[i]
             v_peaks[i] = 0.0
         else:
             t_a, t_f, t_d, d_a, d_f, d_d, v_p = _trapezoidal_segment_profile(
@@ -970,8 +962,8 @@ def simulate_gcode(
     motor_accel_x = float(drive_limits["motor_accel_x"])
     motor_accel_y = float(drive_limits["motor_accel_y"])
     belt_max_accel = float(drive_limits["belt_max_accel"])
-    x_has_belt = bool(drive_limits["x_has_belt"])
-    y_has_belt = bool(drive_limits["y_has_belt"])
+    belt_accel_x = drive_limits["belt_accel_x"]
+    belt_accel_y = drive_limits["belt_accel_y"]
     motor_stalled_x = bool(drive_limits["motor_stalled_x"])
     motor_stalled_y = bool(drive_limits["motor_stalled_y"])
     belt_stalled_x = bool(drive_limits["belt_stalled_x"])
@@ -1317,15 +1309,21 @@ def simulate_gcode(
             else:
                 exceeds_motor = moves_xy and max_motor_accel > 0.0 and accel_i > max_motor_accel * 1.15
 
-            move_uses_belt = (moves_x and x_has_belt) or (moves_y and y_has_belt)
-            exceeds_belt = (
+            belt_ratio = 0.0
+            if check_belt and independent_axes:
+                if moves_x and belt_accel_x is not None and belt_accel_x > 0.0:
+                    belt_ratio = accel_i * abs(float(dirs[i, 0])) / belt_accel_x
+                if moves_y and belt_accel_y is not None and belt_accel_y > 0.0:
+                    belt_ratio = max(belt_ratio, accel_i * abs(float(dirs[i, 1])) / belt_accel_y)
+            elif check_belt and moves_xy and belt_max_accel > 0.0:
+                belt_ratio = accel_i / belt_max_accel
+            path_belt_risk = (
                 check_belt
-                and move_uses_belt
-                and (
-                    move_belt_stalled
-                    or ((belt_max_accel > 0.0 or kinematics.belt_slip_risk) and accel_i > belt_max_accel)
-                )
+                and seg_pm is not None
+                and seg_pm.belt_slack_tension_n is not None
+                and (seg_pm.belt_unloading or seg_pm.belt_tooth_jump_risk)
             )
+            exceeds_belt = move_belt_stalled or belt_ratio > 1.0 or path_belt_risk
             exceeds_flow = (
                 peak_segment_flow > max_flow * 1.03
                 if max_flow > 0.0
@@ -1358,10 +1356,8 @@ def simulate_gcode(
 
             if move_belt_stalled:
                 belt_slip_max_ratio = max(belt_slip_max_ratio, 10.0)
-            elif check_belt and move_uses_belt and belt_max_accel > 1e-9:
-                belt_slip_max_ratio = max(belt_slip_max_ratio, accel_i / belt_max_accel)
-            elif exceeds_belt:
-                belt_slip_max_ratio = max(belt_slip_max_ratio, 10.0)
+            else:
+                belt_slip_max_ratio = max(belt_slip_max_ratio, belt_ratio)
 
             seg_motor_fault_len = 0.0
             if exceeds_motor:

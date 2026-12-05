@@ -507,6 +507,9 @@ def dispatch_api_request(
                 workspace_grid_n=int(payload.get("workspace_grid_n", 3)),
                 include_z_extremes=bool(payload.get("include_z_extremes", True)),
                 max_uncertainty_groups=int(max_groups) if max_groups is not None else None,
+                include_pce_sensitivity=bool(payload.get("include_pce_sensitivity", False)),
+                pce_samples=int(payload.get("pce_samples", 48)),
+                pce_degree=int(payload.get("pce_degree", 2)),
                 progress_cb=_PROGRESS_CALLBACK,
             )
             deep_sim = res.get("deep_simulation")
@@ -820,6 +823,9 @@ def dispatch_api_request(
                 servo_vel_bw_hz=float(payload.get("servo_vel_bw_hz", 450.0)),
                 servo_pos_bw_hz=float(payload.get("servo_pos_bw_hz", 25.0)),
                 servo_curr_bw_hz=float(payload.get("servo_curr_bw_hz", 1200.0)),
+                servo_vel_integrator=bool(
+                    payload.get("servo_vel_integrator", spec.kinematics.servo_vel_integrator)
+                ),
                 encoder_ppr=int(payload.get("encoder_ppr", 4000)),
                 phase_correction_enabled=bool(payload.get("phase_correction_enabled", False)),
                 mslut_h4_tuned=bool(payload.get("mslut_h4_tuned", False)),
@@ -872,6 +878,7 @@ def dispatch_api_request(
                 fast_preview=bool(payload.get("fast_preview", False)),
                 max_flap_modes=_opt_int("max_flap_modes"),
                 flap_cutoff_hz=_opt_float("flap_cutoff_hz"),
+                enable_yaw=bool(payload.get("enable_yaw", False)),
                 toolhead_rel_pos=rel_pos,
                 progress_cb=_PROGRESS_CALLBACK,
             )

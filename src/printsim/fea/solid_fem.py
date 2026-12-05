@@ -663,7 +663,6 @@ def solve_solid_voxel_fea(
     fixed_dofs = np.concatenate([3 * fixed_nodes, 3 * fixed_nodes + 1, 3 * fixed_nodes + 2])
     free_mask = np.ones(n_dof, dtype=bool)
     free_mask[fixed_dofs] = False
-    free_dofs = np.where(free_mask)[0]
 
     # Distribute applied force using exact face-element area weighting (consistent with uniform surface traction)
     F = np.zeros(n_dof, dtype=float)
@@ -697,15 +696,41 @@ def solve_solid_voxel_fea(
         F[3 * loaded_nodes + 1] = f_vec[1] * fracs
         F[3 * loaded_nodes + 2] = f_vec[2] * fracs
 
-    # Solve K_ff u_f = F_f
+    # A shared edge acts as a hinge, and a single corner acts as a ball joint.
+    # Only face-to-face contact constitutes a finite-area material load path.
+    from scipy.ndimage import label
+
+    components, num_components = label(grid)
+    if num_components > 1:
+        axis = "xyz".index(fixed_face[-1])
+        fixed_layer = occ[:, axis].min() if fixed_face.startswith("min") else occ[:, axis].max()
+        supported_labels = np.unique(np.take(components, fixed_layer, axis=axis))
+        supported_elems = np.isin(components[tuple(occ.T)], supported_labels)
+        unsupported_nodes = np.unique(elem_nodes[~supported_elems])
+        if unsupported_nodes.size:
+            shared_nodes = np.intersect1d(unsupported_nodes, elem_nodes[supported_elems])
+            if shared_nodes.size or np.any(F.reshape(n_nodes, 3)[unsupported_nodes]):
+                raise ValueError(
+                    f"Voxel component has no face-connected load path to the fixed face {fixed_face}. "
+                    "Check the fixture, mesh connectivity and resolution."
+                )
+            # A separate, unloaded island contributes mass but no strain or
+            # stiffness. Choose zero rigid displacement for its isolated DOFs.
+            free_mask.reshape(n_nodes, 3)[unsupported_nodes] = False
+
+    # Solve K_ff u_f = F_f without adding artificial supports.
+    free_dofs = np.flatnonzero(free_mask)
     K_ff = K[free_dofs, :][:, free_dofs]
-    # Add microscopic diagonal stabilization only for disconnected floating voxels if any
-    diag_floor = float(np.max(ke_classes[:, 0, 0])) * 1e-10
-    K_ff = K_ff + sparse.diags(np.full(len(free_dofs), diag_floor), format="csr")
     with guard_large_solve(len(free_dofs), "solid voxel FEA solve"):
         u_f = spsolve(K_ff, F[free_dofs])
     u = np.zeros(n_dof, dtype=float)
     u[free_dofs] = u_f
+    # Only the fixture may react the load. Verify force balance before using
+    # this displacement solution to issue a strength verdict.
+    reaction_n = (K @ u - F).reshape(n_nodes, 3)[fixed_nodes].sum(axis=0)
+    balance_error_n = np.linalg.norm(reaction_n + f_vec)
+    if not np.isfinite(balance_error_n) or balance_error_n > 1e-6 * max(np.linalg.norm(f_vec), 1e-12):
+        raise ValueError(f"Reactions at the fixed face {fixed_face} do not balance the applied force.")
 
     # Nodal-averaged corner stress recovery including incompatible-mode displacement a_e = C_a @ u_e
     u_elem = u[elem_dofs]  # (n_elem, 24)

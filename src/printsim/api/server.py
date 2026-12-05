@@ -195,6 +195,9 @@ class SignoffVerifyRequest(BaseModel):
     include_z_extremes: bool = True
     # None perturbs every uncertain group; a cap keeps only the lowest-trust ones.
     max_uncertainty_groups: int | None = Field(None, ge=1, le=12)
+    include_pce_sensitivity: bool = False
+    pce_samples: int = Field(48, ge=16, le=256)
+    pce_degree: int = Field(2, ge=1, le=4)
 
 
 class AdxlCalibrationRequest(BaseModel):
@@ -958,6 +961,9 @@ def create_app() -> FastAPI:
                 workspace_grid_n=req.workspace_grid_n,
                 include_z_extremes=req.include_z_extremes,
                 max_uncertainty_groups=req.max_uncertainty_groups,
+                include_pce_sensitivity=req.include_pce_sensitivity,
+                pce_samples=req.pce_samples,
+                pce_degree=req.pce_degree,
                 progress_cb=progress_cb,
             )
             deep_sim = result.get("deep_simulation")
@@ -1531,6 +1537,9 @@ def create_app() -> FastAPI:
                 servo_vel_bw_hz=float(payload.get("servo_vel_bw_hz", 450.0)),
                 servo_pos_bw_hz=float(payload.get("servo_pos_bw_hz", 25.0)),
                 servo_curr_bw_hz=float(payload.get("servo_curr_bw_hz", 1200.0)),
+                servo_vel_integrator=bool(
+                    payload.get("servo_vel_integrator", spec.kinematics.servo_vel_integrator)
+                ),
                 encoder_ppr=int(payload.get("encoder_ppr", 4000)),
                 phase_correction_enabled=bool(payload.get("phase_correction_enabled", False)),
                 mslut_h4_tuned=bool(payload.get("mslut_h4_tuned", False)),
@@ -1590,6 +1599,7 @@ def create_app() -> FastAPI:
                 fast_preview=bool(payload.get("fast_preview", False)),
                 max_flap_modes=_int("max_flap_modes"),
                 flap_cutoff_hz=_num("flap_cutoff_hz"),
+                enable_yaw=bool(payload.get("enable_yaw", False)),
                 toolhead_rel_pos=(
                     tuple(float(v) for v in payload["toolhead_rel_pos"])[:3]  # type: ignore[arg-type]
                     if isinstance(payload.get("toolhead_rel_pos"), (list, tuple))

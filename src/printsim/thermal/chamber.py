@@ -140,11 +140,14 @@ def simulate_chamber_and_cpap(
     spec: PrinterSpec,
     hotend_target_temp_c: float = 250.0,
     room_temp_c: float = 22.0,
+    *,
+    bed_target_temp_c: float | None = None,
 ) -> ChamberAndCpapReport:
     """Evaluate enclosed chamber thermal equilibrium, 60 C heat-up transient, and CPAP fluid-thermal behavior."""
     frame = spec.frame
     th = spec.toolhead
     bed = spec.bed
+    bed_target = bed.target_temp_c if bed_target_temp_c is None else bed_target_temp_c
     notes: list[str] = []
 
     # ------------------------------------------------------------------
@@ -215,12 +218,10 @@ def simulate_chamber_and_cpap(
     d_m = frame.depth_mm * 1e-3
     h_m = frame.height_mm * 1e-3
     a_enc_m2 = 2.0 * (w_m * d_m + w_m * h_m + d_m * h_m)
-    a_top_m2 = w_m * d_m
     vol_enc_m3 = w_m * d_m * h_m
 
     insulation_mm = max(0.0, float(frame.chamber_insulation_mm))
     t_pir_m = insulation_mm * 1e-3
-    t_panel_m = frame.panel_thickness_mm * 1e-3
 
     def _panel_r_and_areal_mass(mat_id: str, thick_m: float) -> tuple[float, float, float]:
         """Return (conduction resistance m2K/W, areal mass kg/m2, cp J/kgK) of one sheet."""
@@ -238,59 +239,46 @@ def simulate_chamber_and_cpap(
             mat.specific_heat_j_kgk,
         )
 
-    r_panel, areal_mass_panel, cp_panel = _panel_r_and_areal_mass(frame.panel_material, t_panel_m)
-
-    def _wall_u(mat_id: str, thick_mm: float) -> float:
-        r_w = (
-            (1.0 / _H_IN_W_M2K)
-            + _panel_r_and_areal_mass(mat_id, thick_mm * 1e-3)[0]
-            + (t_pir_m / _K_PIR_W_MK)
-            + (1.0 / _H_OUT_W_M2K)
-        )
-        return 1.0 / r_w
-
-    u_wall = _wall_u(frame.panel_material, frame.panel_thickness_mm)
-    r_wall = 1.0 / u_wall
-
+    a_paneled_m2 = 0.0
+    c_panels_j_k = 0.0
     if frame.enclosed_panels:
-        if frame.has_mixed_panels:
-            face_areas = [
-                ("rear", w_m * h_m),
-                ("left", d_m * h_m),
-                ("right", d_m * h_m),
-                ("front_bot", w_m * h_m + w_m * d_m),
-            ]
-            if frame.top_panel:
-                face_areas.append(("top", a_top_m2))
-            ua_paneled = 0.0
-            a_paneled_m2 = 0.0
-            for f_name, f_area in face_areas:
-                if f_name == "front_bot":
-                    u_f = u_wall
-                else:
-                    f_mat_id, f_thick_mm = frame.effective_panel_spec(f_name)
-                    u_f = _wall_u(f_mat_id, f_thick_mm)
-                u_eff_f = (1.0 - _BRIDGE_AREA_FRAC) * u_f + _BRIDGE_AREA_FRAC * _U_BRIDGE_W_M2K
-                ua_paneled += f_area * u_eff_f
-                a_paneled_m2 += f_area
-            ua_w_per_k = ua_paneled if frame.top_panel else (ua_paneled + a_top_m2 * _U_OPEN_TOP_W_M2K)
-        else:
-            u_eff_paneled = (1.0 - _BRIDGE_AREA_FRAC) * u_wall + _BRIDGE_AREA_FRAC * _U_BRIDGE_W_M2K
-            if frame.top_panel:
-                ua_w_per_k = a_enc_m2 * u_eff_paneled
-                a_paneled_m2 = a_enc_m2
+        ua_w_per_k = 0.0
+        bolted_perimeter_m = 0.0
+        # Front door and floor use the enclosure's base sheet. The four configurable
+        # faces share the same material and mounting resolution as the structural model.
+        faces = (
+            ("rear", w_m, h_m), ("left", d_m, h_m), ("right", d_m, h_m),
+            ("top", w_m, d_m), ("front", w_m, h_m), ("floor", w_m, d_m),
+        )
+        for face, width_m, height_m in faces:
+            area_m2 = width_m * height_m
+            if face in ("front", "floor"):
+                mounting = "clip_enclosure"
+                material, thickness_mm = frame.panel_material, frame.panel_thickness_mm
             else:
-                a_paneled_m2 = max(a_enc_m2 - a_top_m2, 0.0)
-                ua_w_per_k = a_paneled_m2 * u_eff_paneled + a_top_m2 * _U_OPEN_TOP_W_M2K
+                mounting = frame.effective_panel_mounting(face)
+                material, thickness_mm = frame.effective_panel_spec(face)
+            if mounting == "none" or (face == "top" and not frame.top_panel):
+                open_u = _U_OPEN_TOP_W_M2K if face == "top" else _U_OPEN_FRAME_W_M2K
+                ua_w_per_k += area_m2 * open_u
+                continue
 
-        # Frame-to-panel spacer / gasket thermal effects (keep "none" 100% unchanged)
+            r_panel, areal_mass, cp = _panel_r_and_areal_mass(material, thickness_mm * 1e-3)
+            r_wall = 1.0 / _H_IN_W_M2K + r_panel + t_pir_m / _K_PIR_W_MK + 1.0 / _H_OUT_W_M2K
+            u_face = (1.0 - _BRIDGE_AREA_FRAC) / r_wall + _BRIDGE_AREA_FRAC * _U_BRIDGE_W_M2K
+            ua_w_per_k += area_m2 * u_face
+            a_paneled_m2 += area_m2
+            # Coupled sheet heat capacity uses the installed face's mid-plane temperature fraction.
+            sheet_fraction = (1.0 / _H_OUT_W_M2K + 0.5 * r_panel) / r_wall
+            c_panels_j_k += 0.65 * sheet_fraction * area_m2 * areal_mass * cp
+            if mounting == "bolted_structural":
+                bolted_perimeter_m += 2.0 * (width_m + height_m)
+
         spacer_mode = frame.effective_panel_spacer_mode
         if spacer_mode == "bolt_standoffs":
-            # Discrete M5 standoffs leave an open perimeter air gap around each bolted panel
-            perim_gap_m = 2.0 * (w_m + h_m) + 4.0 * (d_m + h_m) + (2.0 * (w_m + d_m) if frame.top_panel else 0.0)
             gap_h_m = max(float(frame.panel_spacer_thickness_mm) * 1e-3, 5e-4)
             # Natural-convection perimeter gap infiltration (~45 W/(m^2*K) across open slot area)
-            ua_gap_w_k = 45.0 * perim_gap_m * gap_h_m
+            ua_gap_w_k = 45.0 * bolted_perimeter_m * gap_h_m
             ua_w_per_k += ua_gap_w_k
             notes.append(
                 f"Discrete {frame.panel_spacer_thickness_mm:.1f} mm bolt standoffs leave an open "
@@ -315,7 +303,6 @@ def simulate_chamber_and_cpap(
                     f"(k = {sp_k:.2f} W/m·K) acts as a rigid frame-to-panel thermal break."
                 )
     else:
-        a_paneled_m2 = 0.0
         ua_w_per_k = a_enc_m2 * _U_OPEN_FRAME_W_M2K
         if insulation_mm > 0.0:
             notes.append(
@@ -345,7 +332,7 @@ def simulate_chamber_and_cpap(
     def _net_chamber_heat_w(temp_c: float) -> float:
         # 2nd law of thermodynamics: bed heat transfer is driven by instantaneous (T_bed - T_air)
         # and vanishes once chamber air reaches the bed setpoint.
-        p_bed_cur = min(p_bed_cap_w, h_bed_w_per_k * max(bed.target_temp_c - temp_c, 0.0))
+        p_bed_cur = min(p_bed_cap_w, h_bed_w_per_k * max(bed_target - temp_c, 0.0))
         p_ptc_cur = _ptc_effective_power_w(heater_nominal_w, temp_c)
         return p_bed_cur + p_ptc_cur + p_cpap_heat_w - ua_w_per_k * (temp_c - room_temp_c)
 
@@ -390,16 +377,8 @@ def simulate_chamber_and_cpap(
     m_frame_kg = rho_frame * (4.0 * (w_m + d_m) * area_horiz + 4.0 * h_m * area_upright)
     c_frame_coupled_j_k = 0.25 * m_frame_kg * cp_frame
 
-    if frame.enclosed_panels and a_paneled_m2 > 0.0:
-        # Internal PIR decouples outer panel thermal mass via exact steady mid-plane temperature fraction
-        panel_temp_frac = ((1.0 / _H_OUT_W_M2K) + 0.5 * r_panel) / r_wall
-        m_panels_kg = a_paneled_m2 * areal_mass_panel
-        c_panels_j_k = 0.65 * panel_temp_frac * m_panels_kg * cp_panel
-        m_pir_kg = (1.0 - _BRIDGE_AREA_FRAC) * a_paneled_m2 * t_pir_m * _RHO_PIR_KG_M3
-        c_pir_j_k = 0.50 * m_pir_kg * _CP_PIR_J_KGK
-    else:
-        c_panels_j_k = 0.0
-        c_pir_j_k = 0.0
+    m_pir_kg = (1.0 - _BRIDGE_AREA_FRAC) * a_paneled_m2 * t_pir_m * _RHO_PIR_KG_M3
+    c_pir_j_k = 0.50 * m_pir_kg * _CP_PIR_J_KGK
 
     # Internal rails/gantry/mounts coupled to chamber air (~900 J/K on 300 mm CoreXY, scaled by area)
     c_internal_j_k = 900.0 * ((max(vol_enc_m3, 1e-3) / 0.1058) ** (2.0 / 3.0))

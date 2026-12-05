@@ -105,6 +105,11 @@ TOOLHEAD_HOTEND_MOUNTS: dict[str, dict[str, str]] = {
         "peopoly_lancer_long": "Use the Fiberstream Lancer Long adapter mount.",
         "trianglelab_chc_xl": "Use the Fiberstream Goliath / CHC XL hotend mount.",
     },
+    # MonkeyBonkey22/P4T v1.4 (one-piece dual-4010 unibody; DAV and Chube Compact share Z = -76.0 mm nozzle datum).
+    "p4t": {
+        "trianglelab_dragon_ace_volcano": "Use the P4T Dragon Ace Volcano unibody with 4x M2.5x40 SHCS and M2.5 washers.",
+        "chube_compact": "Use the P4T Chube Compact unibody with 4x M3x50 SHCS and M3 washers.",
+    },
 }
 
 # Most interchangeable mounts place the tip at one datum. These two longer

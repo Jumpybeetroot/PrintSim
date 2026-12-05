@@ -1758,7 +1758,7 @@ def _apply_feet_grounding(model: AssemblyModel) -> None:
                     k_normal_n_m=f_k_ax,
                     k_rot_nm_rad=f_k_rot,
                     normal_vec=(0.0, 0.0, 1.0),
-                    offset_m=(0.0, 0.0, 0.0),
+                    offset_m=tuple(bench_pos - node.position_m),
                     loss_factor_override=f_eta,
                 )
             )

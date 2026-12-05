@@ -631,3 +631,93 @@ def scan_axis_modes_by_position(
         "racking_notes": notes,
         "belt_ab_stiffness_scale": [round(float(s_a), 4), round(float(s_b), 4)],
     }
+
+
+def compute_static_gantry_skew(
+    assembly: AssemblyModel,
+    *,
+    square_size_mm: float = 100.0,
+    tension_mismatch_pct: float | None = None,
+) -> dict[str, Any] | None:
+    """Predict static CoreXY gantry parallelogram skew from A/B belt tension mismatch.
+
+    When Belt A and Belt B are tensioned to unequal static preloads ``T_A != T_B`` while motors
+    equalize each loop, the opposing diagonal belt spans exert a net static racking couple
+    ``tau = W_g * (T_B - T_A)`` across the XY-joint rail separation ``W_g = x_r - x_l``.
+    This couple deflects the gantry against the series combination of Y-carriage rotational yaw
+    stiffness (``_carriage_yaw_stiffness_nm_rad``) and FE-condensed beam/XY-joint yaw compliance
+    (``structural_yaw_compliance_rad_per_nm``), producing a printed square diagonal discrepancy
+    ``e_diag = sqrt(2) * L_sq * |sqrt(1 + sin(theta)) - sqrt(1 - sin(theta))| ~= sqrt(2) * L_sq * |theta|``.
+
+    Returns ``None`` for non-CoreXY architectures.
+    """
+    spec = assembly.spec
+    if spec.architecture != "corexy":
+        return None
+    from printsim.fea.components import operating_belt
+
+    p_pct = (
+        float(tension_mismatch_pct)
+        if tension_mismatch_pct is not None
+        else float(spec.effective_belt_tension_mismatch_pct)
+    )
+    belt_nom = operating_belt(spec, 1.0)
+    t0 = float(belt_nom.pretension_n)
+    t_a = max(0.0, t0 * (1.0 + p_pct / 200.0))
+    t_b = max(0.0, t0 * (1.0 - p_pct / 200.0))
+    delta_t = t_a - t_b  # positive when Belt A is tighter than Belt B
+
+    x_l, x_r = xy_joint_x_m(assembly)
+    w_g = max(abs(x_r - x_l), 1e-3)
+    k_car_yaw = max(_carriage_yaw_stiffness_nm_rad(assembly), 1.0)
+    c_struct = max(structural_yaw_compliance_rad_per_nm(assembly), 0.0)
+    k_mech_yaw = 1.0 / (1.0 / k_car_yaw + c_struct)
+
+    # Energized-motor belt + mechanical incremental yaw stiffness at bed centre
+    from printsim.kinematics.solvers import compute_drive_stiffness_details_n_per_m
+
+    det = compute_drive_stiffness_details_n_per_m(assembly, "X", u_rel=0.5, v_rel=0.5)
+    k_branch = dict(det.get("branch_k_by_id_n_m") or {})
+    k_struct_bkt = max(float(det.get("k_bracket_n_m", 1e9)), 1.0)
+    a = 0.5 * w_g
+    k_belt_yaw = 0.0
+    if set(k_branch) == {"A1", "A2", "B1", "B2"}:
+        k_belt_yaw = sum(
+            (1.0 / (1.0 / max(float(k), 1.0) + 4.0 / k_struct_bkt)) * (a * a)
+            for k in k_branch.values()
+        )
+    k_total_yaw = k_mech_yaw + k_belt_yaw
+
+    # Static racking torque (N*m) and settled skew angle (rad)
+    torque_nm = -w_g * delta_t
+    theta_rad = torque_nm / max(k_mech_yaw, 1e-6)
+    sin_th = max(-0.999, min(0.999, math.sin(abs(theta_rad))))
+    l_sq = max(float(square_size_mm), 1.0)
+    diag_skew_mm = math.sqrt(2.0) * l_sq * abs(math.sqrt(1.0 + sin_th) - math.sqrt(1.0 - sin_th))
+
+    # Acoustic pluck frequency delta on a 150 mm reference span
+    mu = max(float(belt_nom.linear_mass_kg_m), 1e-6)
+    span_ref_m = 0.150
+    f_pluck_a_hz = math.sqrt(max(t_a, 0.0) / mu) / (2.0 * span_ref_m)
+    f_pluck_b_hz = math.sqrt(max(t_b, 0.0) / mu) / (2.0 * span_ref_m)
+
+    return {
+        "tension_mismatch_pct": round(p_pct, 2),
+        "pretension_mean_n": round(t0, 2),
+        "tension_a_n": round(t_a, 2),
+        "tension_b_n": round(t_b, 2),
+        "tension_delta_n": round(delta_t, 2),
+        "pluck_150mm_a_hz": round(f_pluck_a_hz, 1),
+        "pluck_150mm_b_hz": round(f_pluck_b_hz, 1),
+        "pluck_150mm_delta_hz": round(f_pluck_a_hz - f_pluck_b_hz, 1),
+        "rail_span_mm": round(w_g * 1e3, 1),
+        "racking_torque_nm": round(torque_nm, 4),
+        "k_yaw_carriage_nm_rad": round(k_car_yaw, 1),
+        "k_yaw_mechanical_nm_rad": round(k_mech_yaw, 1),
+        "k_yaw_with_belts_nm_rad": round(k_total_yaw, 1),
+        "skew_angle_rad": float(theta_rad),
+        "skew_angle_mrad": round(theta_rad * 1e3, 4),
+        "skew_angle_deg": round(math.degrees(theta_rad), 4),
+        "square_size_mm": round(l_sq, 1),
+        "diagonal_skew_mm": round(diag_skew_mm, 4),
+    }

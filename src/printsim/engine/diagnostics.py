@@ -328,6 +328,7 @@ class PrinterDiagnosis:
     # simulated, not hardware-verified.
     kalico_usable_accel: dict[str, Any] | None = None
     bom_known_subtotal_usd: float | None = None
+    drive_safety: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -374,6 +375,28 @@ class PrinterDiagnosis:
                 f"(dom: {th.get('dominant_flex_source', 'n/a')})"
             ),
         ]
+        ds = self.drive_safety
+        if ds is not None:
+            belt_flag = (
+                "UNLOAD"
+                if ds.get("belt_span_unloading_risk")
+                else ("TOOTH_JUMP" if ds.get("belt_tooth_jump_risk") else "ok")
+            )
+            ds_parts = [
+                f"corner T_slack={ds['belt_min_slack_tension_n']:.1f} N "
+                f"(share {ds['belt_worst_slack_load_share']:.2f}, Z_mesh={ds['belt_teeth_in_mesh']:.1f}, {belt_flag})"
+            ]
+            if ds.get("foc_min_phase_margin_deg") is not None:
+                gm = ds.get("foc_min_gain_margin_db")
+                gm_s = f", GM={gm:.1f} dB" if gm is not None else ""
+                foc_flag = "RISK" if ds.get("foc_stability_risk") else "ok"
+                ds_parts.append(f"FOC PM={ds['foc_min_phase_margin_deg']:.1f}°{gm_s} ({foc_flag})")
+            if ds.get("foc_uncompensated_vel_lag_um") is not None:
+                ds_parts.append(
+                    f"FOC lag(no-FF/vel-FF)={ds['foc_uncompensated_vel_lag_um']:.0f}/"
+                    f"{(ds.get('foc_vel_ff_accel_lag_um') or 0.0):.1f} µm"
+                )
+            lines.append("- Drive Safety: " + " | ".join(ds_parts))
         usable = self.kalico_usable_accel or {}
         usable_parts = []
         guidance_parts = []
@@ -525,6 +548,39 @@ def extract_diagnosis_from_report(
             "max_ringing_amplitude_um": round(float(vp.max_ringing_amplitude_um), 2),
         }
 
+    kin = report.kinematics
+    wfrf = report.workspace_frf
+    gm_val = wfrf.foc_min_gain_margin_db if wfrf is not None else None
+    drive_safety = {
+        "belt_min_slack_tension_n": round(float(kin.belt_min_slack_tension_n), 2),
+        "belt_center_slack_load_share": round(float(kin.belt_center_slack_load_share), 4),
+        "belt_worst_slack_load_share": round(float(kin.belt_worst_slack_load_share), 4),
+        "belt_teeth_in_mesh": round(float(kin.belt_teeth_in_mesh), 2),
+        "belt_span_unloading_risk": bool(kin.belt_span_unloading_risk),
+        "belt_tooth_jump_risk": bool(kin.belt_tooth_jump_risk),
+        "foc_min_phase_margin_deg": (
+            round(float(wfrf.foc_min_phase_margin_deg), 2)
+            if (wfrf is not None and wfrf.foc_min_phase_margin_deg is not None)
+            else None
+        ),
+        "foc_min_gain_margin_db": (
+            round(float(gm_val), 2)
+            if (gm_val is not None and gm_val == gm_val and abs(gm_val) < 1e9)
+            else None
+        ),
+        "foc_stability_risk": bool(wfrf.foc_stability_risk) if wfrf is not None else False,
+        "foc_uncompensated_vel_lag_um": (
+            round(float(kin.foc_uncompensated_vel_lag_um), 1)
+            if kin.foc_uncompensated_vel_lag_um is not None
+            else None
+        ),
+        "foc_vel_ff_accel_lag_um": (
+            round(float(kin.foc_vel_ff_accel_lag_um), 2)
+            if kin.foc_vel_ff_accel_lag_um is not None
+            else None
+        ),
+    }
+
     return PrinterDiagnosis(
         name=str(spec.name),
         architecture=str(spec.architecture),
@@ -556,6 +612,7 @@ def extract_diagnosis_from_report(
         diagnostics=list(report.diagnostics),
         virtual_print=vp_summary,
         kalico_usable_accel=usable_accel_summary(getattr(report, "kalico_usable_accel", None)),
+        drive_safety=drive_safety,
     )
 
 

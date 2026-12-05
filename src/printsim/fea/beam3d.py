@@ -778,14 +778,13 @@ def local_beam_gravity_load(
     )
 
 
-def _peak_span_moment(start: float, end: float, load_moment: float) -> float:
-    """Maximum |M| for M(t) = (1-t) start + t end + load_moment t(t-1), t=x/L."""
-    peak = max(abs(start), abs(end))
+def _peak_span_moment(start: np.ndarray, end: np.ndarray, load_moment: float) -> np.ndarray:
+    """Maximum |M| on the beam for each column of load cases."""
+    peak = np.maximum(abs(start), abs(end))
     if load_moment:
-        station = 0.5 * (1.0 + (start - end) / load_moment)
-        if 0.0 < station < 1.0:
-            moment = (1.0 - station) * start + station * end + load_moment * station * (station - 1.0)
-            peak = max(peak, abs(moment))
+        station = np.clip(0.5 * (1.0 + (start - end) / load_moment), 0.0, 1.0)
+        moment = (1.0 - station) * start + station * end + load_moment * station * (station - 1.0)
+        peak = np.maximum(peak, abs(moment))
     return peak
 
 
@@ -798,11 +797,26 @@ def element_internal_forces(
     include_gravity: bool = False,
     g_acc: float = 9.80665,
 ) -> dict[str, float]:
-    """Compute local internal forces and peak combined axial + bending stress (Pa).
+    """Recover end actions and peak combined stress for a single displacement field."""
+    _, forces = element_internal_force_envelope(
+        member, p0, p1, np.asarray(u_elem_global)[:, None], include_gravity=include_gravity, g_acc=g_acc
+    )
+    return forces
 
-    When ``include_gravity=True``, subtracts the consistent local gravity nodal
-    load vector ``f_grav_loc`` so recovered end shears and bending moments
-    satisfy exact equilibrium for load cases containing self-weight.
+
+def element_internal_force_envelope(
+    member: StructuralMember,
+    p0: np.ndarray,
+    p1: np.ndarray,
+    displacement_cases: np.ndarray,
+    *,
+    include_gravity: bool = False,
+    g_acc: float = 9.80665,
+) -> tuple[int, dict[str, float]]:
+    """Return the governing column and its stress and forces for a (12, cases) displacement array.
+
+    A common geometry and constitutive operator acts on all cases. Subtract the
+    consistent self-weight nodal loads when the fields include gravity.
     """
     r_mat, length = beam_rotation_matrix(p0, p1)
     t_mat = transformation_12x12(r_mat)
@@ -820,26 +834,23 @@ def element_internal_forces(
         kappa_shear_y=kappa_y,
         kappa_shear_z=kappa_z,
     )
-    u_loc = t_mat @ u_elem_global
+    u_loc = t_mat @ displacement_cases
     f_loc = k_loc @ u_loc
     load_moment_y = load_moment_z = 0.0
     if include_gravity:
         gravity = local_beam_gravity_load(member, r_mat, length, g_acc=g_acc)
-        f_loc -= gravity
+        f_loc -= gravity[:, None]
         # The end translations each carry qL/2. Taking their moment over L
         # gives the quadratic coefficient qL²/2 for a uniform transverse load.
         load_moment_y = float(gravity[2]) * length
         load_moment_z = -float(gravity[1]) * length
 
     # f_loc = [Fx1, Fy1, Fz1, Mx1, My1, Mz1, Fx2, Fy2, Fz2, Mx2, My2, Mz2]
-    axial_n = max(abs(float(f_loc[0])), abs(float(f_loc[6])))
-    shear_y_n = max(abs(float(f_loc[1])), abs(float(f_loc[7])))
-    shear_z_n = max(abs(float(f_loc[2])), abs(float(f_loc[8])))
-    torque_nm = max(abs(float(f_loc[3])), abs(float(f_loc[9])))
+    axial_n, shear_y_n, shear_z_n, torque_nm = np.maximum(np.abs(f_loc[:4]), np.abs(f_loc[6:10]))
     # Nodal actions use opposite signs on the two cut faces. Use the peak of
     # each bending component for the conservative combined stress envelope.
-    moment_y_nm = _peak_span_moment(float(f_loc[4]), -float(f_loc[10]), load_moment_y)
-    moment_z_nm = _peak_span_moment(float(f_loc[5]), -float(f_loc[11]), load_moment_z)
+    moment_y_nm = _peak_span_moment(f_loc[4], -f_loc[10], load_moment_y)
+    moment_z_nm = _peak_span_moment(f_loc[5], -f_loc[11], load_moment_z)
 
     sigma_axial = axial_n / member.profile.area_m2
     sigma_bend_y = moment_y_nm * member.profile.max_c_z / member.profile.iy_m4
@@ -862,15 +873,17 @@ def element_internal_forces(
         tau_torsion = torque_nm * r_eff / prof.j_m4
     tau_total = tau_shear + tau_torsion
 
-    von_mises_pa = float(np.sqrt(sigma_normal**2 + 3.0 * tau_total**2))
-    return {
-        "axial_force_n": axial_n,
-        "max_bending_moment_nm": float(np.hypot(moment_y_nm, moment_z_nm)),
-        "start_bending_moment_nm": float(np.hypot(f_loc[4], f_loc[5])),
-        "end_bending_moment_nm": float(np.hypot(f_loc[10], f_loc[11])),
-        "torque_nm": torque_nm,
-        "von_mises_mpa": von_mises_pa * 1e-6,
-        "safety_factor": float(member.material.yield_strength_pa / max(von_mises_pa, 1.0)),
+    stresses_pa = np.sqrt(sigma_normal**2 + 3.0 * tau_total**2)
+    case = int(np.argmax(stresses_pa))
+    peak_pa = float(stresses_pa[case])
+    return case, {
+        "axial_force_n": float(axial_n[case]),
+        "max_bending_moment_nm": math.hypot(moment_y_nm[case], moment_z_nm[case]),
+        "start_bending_moment_nm": math.hypot(f_loc[4, case], f_loc[5, case]),
+        "end_bending_moment_nm": math.hypot(f_loc[10, case], f_loc[11, case]),
+        "torque_nm": float(torque_nm[case]),
+        "von_mises_mpa": peak_pa * 1e-6,
+        "safety_factor": member.material.yield_strength_pa / max(peak_pa, 1.0),
     }
 
 

@@ -60,7 +60,7 @@ import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -111,6 +111,8 @@ class BeltSimOptions:
     initial_carriage_offset_m: tuple[float, float] = (0.0, 0.0)
     geometry_step_s: float = 1.0e-3
     fast_preview: bool = False
+    enable_yaw: bool = False  # Opt-in 3rd gantry DOF (beam yaw theta_z) for racking & skew
+    initial_yaw_rad: float = 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -297,18 +299,40 @@ class BeltDriveModel:
     dn_body_y: np.ndarray
     ref_bed_xy_m: tuple[float, float]
     meta: dict = field(default_factory=dict)
-    magnetic_pole_pairs: float = 0.0  # zero selects the closed-loop linear servo spring
+    magnetic_pole_pairs: float = 0.0  # zero selects the closed-loop servo spring
     voltage_limit: StepperVoltageLimit | None = None
+    servo_peak_torque_nm: float | None = None  # closed-loop FOC/stepper peak torque ceiling (N*m)
+    # Opt-in beam-yaw (gantry racking) model parameters (populated when options.enable_yaw=True)
+    yaw_enabled: bool = False
+    yaw_inertia_kg_m2: float = 0.0  # bare gantry I_g about beam center (excl. m_th * d^2)
+    yaw_toolhead_mass_kg: float = 0.0  # m_th contributing eccentric inertia m_th * d(x)
+    yaw_beam_center_x_m: float = 0.0  # beam center offset in layout reference coordinates (dx_c)
+    yaw_k_mech_nm_rad: float = 0.0  # series carriage + structural beam yaw stiffness
+    yaw_c_mech_nms_rad: float = 0.0  # mechanical yaw viscous damping (0 when damping=False)
+    yaw_span_j_theta: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=float))
+    yaw_hold_torque_nm: float = 0.0  # cancels symmetric-pretension geometry offset at theta=0
+    span_t0_n: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=float))
 
     def drive_restoring_torque_nm(
         self, angle_error_rad: float | np.ndarray, command_rad_s: float | np.ndarray = 0.0,
         rotor_rad_s: float | np.ndarray = 0.0,
     ) -> np.ndarray:
-        """Magnetic or servo restoring torque at this load angle and signed motor speeds."""
+        """Magnetic or voltage/current-limited servo restoring torque at this load angle and speeds."""
         spring = self.rot_k_theta[self.drive_rot_idx]
         p = self.magnetic_pole_pairs
         if not p:
-            return spring * angle_error_rad
+            raw = spring * angle_error_rad
+            if self.servo_peak_torque_nm is None:
+                return raw
+            cap = float(self.servo_peak_torque_nm)
+            if self.voltage_limit is not None:
+                abs_w = np.abs(rotor_rad_s)
+                scale_q = self.voltage_limit.torque_scale(0.5 * math.pi, 1.0, abs_w, abs_w)
+                # Bus voltage limits motoring torque (same sign as velocity); braking stays current-limited.
+                motoring = (raw * rotor_rad_s) >= 0.0
+                cap_arr = cap * np.where(motoring, scale_q, 1.0)
+                return np.clip(raw, -cap_arr, cap_arr)
+            return np.clip(raw, -cap, cap)
         delta = p * angle_error_rad
         sine = np.sin(delta)
         scale = self.voltage_limit.torque_scale(delta, sine, command_rad_s, rotor_rad_s) if self.voltage_limit else 1.0
@@ -368,6 +392,7 @@ def build_belt_drive_model(assembly: AssemblyModel, options: BeltSimOptions | No
     from printsim.fea.modal import _foc_motor_stiffness_multiplier
     from printsim.fea.modal_damping import axis_guideway_friction_n, belt_damping_breakdown
     from printsim.kinematics.solvers import (
+        DRIVE_UTILIZATION,
         StepperVoltageLimit,
         compute_branch_idler_stiffness_n_m,
         compute_drive_stiffness_details_n_per_m,
@@ -407,14 +432,19 @@ def build_belt_drive_model(assembly: AssemblyModel, options: BeltSimOptions | No
     ) * _foc_motor_stiffness_multiplier(assembly)
     kin = spec.kinematics
     voltage_limit = None
+    servo_peak_torque_nm = None
     reported_k_theta = k_theta
     rpm_op = float(details["motor_rpm"])
     stiffness_reference_rpm = rpm_op
     if kin.drive_type == "open_loop_stepper":
-        voltage_limit = StepperVoltageLimit.from_stepper(kin.xy_stepper)
+        voltage_limit = StepperVoltageLimit.from_stepper(kin.xy_stepper, drive_type="open_loop_stepper")
         k_theta = kin.xy_stepper.pole_pairs * kin.xy_stepper.effective_holding_torque_nm
         stiffness_reference_rpm = 0.0
         reported_k_theta = k_theta * float(voltage_limit.torque_scale(0.0, 0.0, 0.0, 0.0))
+    else:
+        voltage_limit = StepperVoltageLimit.from_stepper(kin.xy_stepper, drive_type=kin.drive_type)
+        torque_util, _ = DRIVE_UTILIZATION.get(kin.drive_type, DRIVE_UTILIZATION["foc_servo"])
+        servo_peak_torque_nm = kin.xy_stepper.effective_holding_torque_nm * torque_util
     b_theta, _, _ = stepper_em_damping_at_rpm(kin.xy_stepper, rpm_op, k_theta)
     j_rotor = max(float(kin.xy_stepper.rotor_inertia_kg_m2), 1e-9)
     idler_w = (float(belt.hardware_width_mm) + 1.5) * 1e-3
@@ -543,7 +573,19 @@ def build_belt_drive_model(assembly: AssemblyModel, options: BeltSimOptions | No
         else:
             w = contacts[idx] / max(float(np.sum(contacts[idx])), 1e-12)
         c_ser[idx] = c_b * w
-    m0 = (lam0 - c_ser * t0) / (1.0 + law.g_of(t0))
+    # Per-span operating pretension (splits A/B when enable_yaw=True and mismatch > 0)
+    mismatch_pct = float(spec.effective_belt_tension_mismatch_pct) if opt.enable_yaw else 0.0
+    span_t0 = np.full(n_s, t0, dtype=float)
+    if opt.enable_yaw and abs(mismatch_pct) > 1e-9:
+        for s, d in enumerate(span_defs):
+            if d.branch_id.startswith("A"):
+                span_t0[s] = max(0.1, t0 * (1.0 + mismatch_pct / 200.0))
+            elif d.branch_id.startswith("B"):
+                span_t0[s] = max(0.1, t0 * (1.0 - mismatch_pct / 200.0))
+    m0 = np.array(
+        [(lam0[s] - c_ser[s] * span_t0[s]) / (1.0 + law.g_of(span_t0[s])) for s in range(n_s)],
+        dtype=float,
+    )
     k_lin = 1.0 / (m0 / ea0 + c_ser)
 
     # --- rotating inertia with half the adjacent belt mass -----------------------------------
@@ -571,7 +613,54 @@ def build_belt_drive_model(assembly: AssemblyModel, options: BeltSimOptions | No
     if opt.rail_friction:
         fr[0] = float(axis_guideway_friction_n(assembly, "X")[0])
         fr[1] = float(axis_guideway_friction_n(assembly, "Y")[0])
-    hold = np.sum(t0 * j0, axis=0)  # cancels the net pretension pull so the run starts at rest
+    hold = np.sum(span_t0[:, None] * j0, axis=0)  # cancels the net pretension pull so the run starts at rest
+
+    # --- optional gantry beam yaw (racking) coordinate ----------------------------------------
+    yaw_enabled = bool(opt.enable_yaw)
+    yaw_ig = 0.0
+    yaw_m_th = 0.0
+    yaw_x_c_rel = 0.0
+    yaw_k_mech = 0.0
+    yaw_c_mech = 0.0
+    yaw_j_theta = np.zeros(n_s, dtype=float)
+    yaw_hold = 0.0
+    if yaw_enabled:
+        from printsim.fea.gantry_racking import (
+            _carriage_yaw_stiffness_nm_rad,
+            gantry_yaw_inertia_kg_m2,
+            structural_yaw_compliance_rad_per_nm,
+            xy_joint_x_m,
+        )
+
+        x_l, x_r = xy_joint_x_m(assembly)
+        x_c_world = 0.5 * (x_l + x_r)
+        yaw_x_c_rel = x_c_world - float(layout.ref_toolhead_xy_m[0])
+        yaw_ig, _, yaw_m_th = gantry_yaw_inertia_kg_m2(assembly)
+        yaw_m_th = min(float(yaw_m_th), 0.95 * float(mass[1, 1]))
+        k_car_yaw = max(_carriage_yaw_stiffness_nm_rad(assembly), 1.0)
+        c_str_yaw = max(structural_yaw_compliance_rad_per_nm(assembly), 0.0)
+        yaw_k_mech = 1.0 / (1.0 / k_car_yaw + c_str_yaw)
+        yaw_c_mech = (
+            2.0 * zeta_belt * math.sqrt(max(yaw_k_mech * yaw_ig, 1e-12))
+            if opt.damping
+            else 0.0
+        )
+        # Exact geometric yaw lever dLambda_s / dtheta_z summed across member segments of each span
+        for s, d in enumerate(span_defs):
+            ch = layout.chains[d.chain_idx]
+            g = geo0[d.chain_idx]
+            jt = 0.0
+            for m_idx in d.members:
+                u_vec = g.span_dir[m_idx]
+                p_u = ch.pulleys[m_idx]
+                p_v = ch.pulleys[m_idx + 1]
+                if p_u.body in (BODY_GANTRY, BODY_TOOLHEAD):
+                    jt -= float(u_vec[1]) * (float(p_u.center_m[0]) - x_c_world)
+                if p_v.body in (BODY_GANTRY, BODY_TOOLHEAD):
+                    jt += float(u_vec[1]) * (float(p_v.center_m[0]) - x_c_world)
+            yaw_j_theta[s] = jt
+        # Cancel only balanced-tension geometry offset; unequal A/B tensions apply real racking torque
+        yaw_hold = float(np.sum(t0 * yaw_j_theta))
 
     # --- damping: Kelvin-Voigt at the axis drive frequency -------------------------------------
     k_ax = sum(k_lin[s] * j0[s, 0] ** 2 for s in range(n_s))
@@ -614,6 +703,7 @@ def build_belt_drive_model(assembly: AssemblyModel, options: BeltSimOptions | No
         rot_inertia=rot_j_eff,
         rot_k_theta=np.array(rot_k, dtype=float),
         voltage_limit=voltage_limit,
+        servo_peak_torque_nm=servo_peak_torque_nm,
         magnetic_pole_pairs=kin.xy_stepper.pole_pairs if kin.drive_type == "open_loop_stepper" else 0.0,
         rot_b_theta=np.array(rot_b, dtype=float),
         rot_drag_nm=np.array(rot_drag, dtype=float),
@@ -642,6 +732,15 @@ def build_belt_drive_model(assembly: AssemblyModel, options: BeltSimOptions | No
         dn_body_x=dn_bx,
         dn_body_y=dn_by,
         ref_bed_xy_m=ref_bed,
+        yaw_enabled=yaw_enabled,
+        yaw_inertia_kg_m2=yaw_ig,
+        yaw_toolhead_mass_kg=yaw_m_th,
+        yaw_beam_center_x_m=yaw_x_c_rel,
+        yaw_k_mech_nm_rad=yaw_k_mech,
+        yaw_c_mech_nms_rad=yaw_c_mech,
+        yaw_span_j_theta=yaw_j_theta,
+        yaw_hold_torque_nm=yaw_hold,
+        span_t0_n=span_t0,
         meta={
             "ea0_n": ea0,
             "zeta_belt": zeta_belt,
@@ -731,6 +830,7 @@ class BeltDriveSimResult:
     n_steps: int
     runtime_s: float
     meta: dict = field(default_factory=dict)
+    yaw_rad: np.ndarray | None = None  # (n,) beam yaw angle when enable_yaw=True
 
     @property
     def error_m(self) -> np.ndarray:
@@ -779,7 +879,7 @@ class BeltDriveSimResult:
                     "flap_f1_at_rest_hz": None if f1 is None else round(f1, 1),
                 }
             )
-        return {
+        out_summary: dict[str, Any] = {
             "mode": self.mode,
             "nozzle_error_peak_um": round(float(np.max(err)) * 1e6, 3),
             "nozzle_error_peak_during_move_um": round(float(np.max(err[during])) * 1e6, 3) if during.any() else 0.0,
@@ -790,6 +890,16 @@ class BeltDriveSimResult:
             "any_slack": bool(np.any(self.tension_n <= 1e-9)),
             "spans": spans,
         }
+        if self.yaw_rad is not None and self.yaw_rad.size > 0:
+            th_peak = float(np.max(np.abs(self.yaw_rad)))
+            tail_n = max(1, self.yaw_rad.size // 5)
+            th_steady = float(np.mean(self.yaw_rad[-tail_n:]))
+            sin_st = max(-0.999, min(0.999, math.sin(abs(th_steady))))
+            skew_100 = math.sqrt(2.0) * 100.0 * abs(math.sqrt(1.0 + sin_st) - math.sqrt(1.0 - sin_st))
+            out_summary["yaw_peak_mrad"] = round(th_peak * 1e3, 4)
+            out_summary["yaw_steady_mrad"] = round(th_steady * 1e3, 4)
+            out_summary["predicted_100mm_diag_skew_mm"] = round(skew_100, 4)
+        return out_summary
 
 
 # ---------------------------------------------------------------------------
@@ -811,6 +921,9 @@ def _estimate_dt(model: BeltDriveModel) -> float:
     w2 += list(k_rot / np.maximum(model.rot_inertia, 1e-12))
     k_q = np.einsum("s,si,sj->ij", model.k_lin, model.meta["j0"], model.meta["j0"])
     w2 += list(np.linalg.eigvalsh(model.mass_inv @ k_q).real)
+    if model.yaw_enabled and model.yaw_inertia_kg_m2 > 0.0:
+        k_yaw_tot = model.yaw_k_mech_nm_rad + float(np.sum(model.k_lin * (model.yaw_span_j_theta ** 2)))
+        w2.append(k_yaw_tot / max(model.yaw_inertia_kg_m2, 1e-9))
     w_max = math.sqrt(max(max(w2), 1.0))
     if model.options.fast_preview:
         return float(min(1.0e-4, max(4.0e-6, 1.1 / w_max)))
@@ -902,7 +1015,8 @@ def simulate_belt_drive(
         else:
             phi0 = np.linalg.lstsq(mdl.b_mat, dm0, rcond=None)[0]
     # Net pretension pull at the start position, held so the run starts at rest.
-    hold_start = mdl.t0_n * np.sum(jac_g[0], axis=0)
+    span_t0_arr = mdl.span_t0_n if mdl.span_t0_n.size == n_s else np.full(n_s, mdl.t0_n, dtype=float)
+    hold_start = np.sum(span_t0_arr[:, None] * jac_g[0], axis=0)
 
     rot_drive = mdl.drive_rot_idx
     dt = float(opt.dt_s) if opt.dt_s else _estimate_dt(mdl)
@@ -912,10 +1026,21 @@ def simulate_belt_drive(
     # Hoist all invariant matrices, scalars, and feature flags outside the RK4 loop.
     mask_full = mdl.mode_mask
     has_flap = bool(kmax and mask_full.any())
+    has_yaw = bool(mdl.yaw_enabled and mdl.yaw_inertia_kg_m2 > 0.0)
     k_eff = int(np.max(np.sum(mask_full, axis=1))) if has_flap else 0
     o_flap = 4 + 2 * n_r
     n_sk = n_s * k_eff
-    state_size = o_flap + (2 * n_sk if has_flap else 0)
+    o_yaw = o_flap + (2 * n_sk if has_flap else 0)
+    state_size = o_yaw + (2 if has_yaw else 0)
+    yaw_ig = float(mdl.yaw_inertia_kg_m2)
+    yaw_m_th = float(mdl.yaw_toolhead_mass_kg)
+    yaw_xc_rel = float(mdl.yaw_beam_center_x_m)
+    yaw_k_mech = float(mdl.yaw_k_mech_nm_rad)
+    yaw_c_mech = float(mdl.yaw_c_mech_nms_rad)
+    yaw_jt = np.ascontiguousarray(mdl.yaw_span_j_theta) if has_yaw else np.zeros(0, dtype=float)
+    yaw_hold = float(mdl.yaw_hold_torque_nm)
+    m_x_scalar = float(mdl.mass_matrix[0, 0])
+    m_y_scalar = float(mdl.mass_matrix[1, 1])
 
     mm_eff = np.arange(1, k_eff + 1, dtype=float) if has_flap else np.zeros(0, dtype=float)
     mm2_eff = mm_eff * mm_eff
@@ -1055,6 +1180,9 @@ def simulate_belt_drive(
         seed = np.zeros((n_s, k_eff), dtype=float)
         seed[:, 0] = float(opt.transverse_seed_m) * mask_eff[:, 0]
         y[o_flap : o_flap + n_sk] = seed.ravel()
+    if has_yaw:
+        y[o_yaw] = float(opt.initial_yaw_rad)
+        y[o_yaw + 1] = 0.0
 
     # Preallocated RK4 scratch arrays and warm-start tension buffer
     k1 = np.empty(state_size, dtype=float)
@@ -1062,13 +1190,13 @@ def simulate_belt_drive(
     k3 = np.empty(state_size, dtype=float)
     k4 = np.empty(state_size, dtype=float)
     y_tmp = np.empty(state_size, dtype=float)
-    t_warm = np.full(n_s, mdl.t0_n, dtype=float)
+    t_warm = span_t0_arr.copy()
 
     # Uniform strides, so the recorded series have one fixed time step (needed by the FFTs).
     rec_stride = max(1, int(math.ceil(n_steps / max(int(opt.n_record) - 1, 1))))
     fr_stride = max(1, int(math.ceil(n_steps / max(int(opt.n_frames) - 1, 1))))
 
-    rec_t, rec_qc, rec_q, rec_t_n, rec_w, rec_phi = [], [], [], [], [], []
+    rec_t, rec_qc, rec_q, rec_t_n, rec_w, rec_phi, rec_yaw = [], [], [], [], [], [], []
     fr_t, fr_q, fr_modes, fr_tn = [], [], [], []
     zero_flap_mid = np.zeros(n_s, dtype=float)
     zero_modes_full = np.zeros((n_s, kmax), dtype=float)
@@ -1096,14 +1224,18 @@ def simulate_belt_drive(
         jac = jac_c[ci]
         m_s = m0 + bmat @ phi
         delta = lam_eff_c[ci] + jac @ q - m_s
+        if has_yaw:
+            delta = delta + yaw_jt * float(yv[o_yaw])
         if has_flap:
             wq = yv[o_flap : o_flap + n_sk].reshape(n_s, k_eff)
-            wd = yv[o_flap + n_sk :].reshape(n_s, k_eff)
+            wd = yv[o_flap + n_sk : o_yaw].reshape(n_s, k_eff)
             delta += pi2_4_c[ci] * ((wq * wq) @ mm2_eff)
         t_el = law_solve(delta, m_s, c_ser, t_warm)
         t_warm[:] = t_el
         if has_damp:
             ddot = jac @ qd - bmat @ phid
+            if has_yaw:
+                ddot = ddot + yaw_jt * float(yv[o_yaw + 1])
             if has_flap:
                 ddot += pi2_2_c[ci] * ((wq * wd) @ mm2_eff)
             tens = t_el + c_damp * ddot
@@ -1121,14 +1253,20 @@ def simulate_belt_drive(
         jac = jac_c[ci]
         m_s = m0 + bmat @ phi
         delta = lam_eff_c[ci] + jac @ q - m_s
+        if has_yaw:
+            th = float(yv[o_yaw])
+            thd = float(yv[o_yaw + 1])
+            delta = delta + yaw_jt * th
         if has_flap:
             wq = yv[o_flap : o_flap + n_sk].reshape(n_s, k_eff)
-            wd = yv[o_flap + n_sk :].reshape(n_s, k_eff)
+            wd = yv[o_flap + n_sk : o_yaw].reshape(n_s, k_eff)
             delta += pi2_4_c[ci] * ((wq * wq) @ mm2_eff)
         t_el = law_solve(delta, m_s, c_ser, t_warm)
         t_warm[:] = t_el
         if has_damp:
             ddot = jac @ qd - bmat @ phid
+            if has_yaw:
+                ddot = ddot + yaw_jt * thd
             if has_flap:
                 ddot += pi2_2_c[ci] * ((wq * wd) @ mm2_eff)
             tens = t_el + c_damp * ddot
@@ -1144,8 +1282,28 @@ def simulate_belt_drive(
         if has_rail_fr:
             fq0 -= fr0 * math.tanh(float(qd[0]) * inv_fr_v_eps)
             fq1 -= fr1 * math.tanh(float(qd[1]) * inv_fr_v_eps)
-        qdd0 = m00 * fq0 + m01 * fq1
-        qdd1 = m10 * fq0 + m11 * fq1
+
+        if has_yaw:
+            # Coupled [x, y, theta_z] dynamics with exact off-center toolhead inertia m_th * d(x)
+            # and Coriolis/centrifugal terms preserving T + V energy conservation.
+            d_arm = float(q[0]) - yaw_xc_rel
+            xd = float(qd[0])
+            yd = float(qd[1])
+            tau_yaw = yaw_hold - float(np.dot(tens, yaw_jt)) - yaw_k_mech * th - yaw_c_mech * thd
+            fx_eff = fq0 + yaw_m_th * yd * thd + yaw_m_th * d_arm * thd * thd
+            fy_eff = fq1 - yaw_m_th * xd * thd
+            ft_eff = tau_yaw - yaw_m_th * xd * yd - 2.0 * yaw_m_th * d_arm * xd * thd
+            qdd0 = fx_eff / m_x_scalar
+            m_yt = yaw_m_th * d_arm
+            m_tt = yaw_ig + yaw_m_th * d_arm * d_arm
+            det_yt = m_y_scalar * m_tt - m_yt * m_yt
+            qdd1 = (m_tt * fy_eff - m_yt * ft_eff) / det_yt
+            thdd = (-m_yt * fy_eff + m_y_scalar * ft_eff) / det_yt
+            out[o_yaw] = thd
+            out[o_yaw + 1] = thdd
+        else:
+            qdd0 = m00 * fq0 + m01 * fq1
+            qdd1 = m10 * fq0 + m11 * fq1
 
         out[0] = qd[0]
         out[1] = qd[1]
@@ -1169,7 +1327,7 @@ def simulate_belt_drive(
         out[4 + n_r : o_flap] = phidd
 
         if has_flap:
-            out[o_flap : o_flap + n_sk] = yv[o_flap + n_sk :]
+            out[o_flap : o_flap + n_sk] = yv[o_flap + n_sk : o_yaw]
             v = cmat @ phid
             vdot = cmat @ phidd
             c2 = tens * inv_mu - v * v
@@ -1184,7 +1342,7 @@ def simulate_belt_drive(
             wdd += qdd0 * nrm_fx_c[ci] + qdd1 * nrm_fy_c[ci]
             if not all_modes_active:
                 wdd *= mask_eff
-            out[o_flap + n_sk :] = wdd.ravel()
+            out[o_flap + n_sk : o_yaw] = wdd.ravel()
 
     def _record(step: int, ci: int, t: float, yv: np.ndarray) -> None:
         tens = _compute_tension(ci, yv)
@@ -1192,7 +1350,13 @@ def simulate_belt_drive(
         if step % rec_stride == 0:
             rec_t.append(t)
             rec_qc.append(qc_c[ci] + ref)
-            rec_q.append(q + ref)
+            if has_yaw:
+                th_rec = float(yv[o_yaw])
+                d_arm_rec = float(q[0]) - yaw_xc_rel
+                rec_q.append(np.array([float(q[0]) + ref[0], float(q[1]) + d_arm_rec * th_rec + ref[1]]))
+                rec_yaw.append(th_rec)
+            else:
+                rec_q.append(q + ref)
             rec_t_n.append(tens.copy())
             if has_flap:
                 wq = yv[o_flap : o_flap + n_sk].reshape(n_s, k_eff)
@@ -1313,6 +1477,7 @@ def simulate_belt_drive(
         n_steps=n_steps,
         runtime_s=time.perf_counter() - t_start,
         meta={"trajectory": dict(trajectory.meta)},
+        yaw_rad=np.array(rec_yaw, dtype=float) if has_yaw else None,
     )
 
 
@@ -1329,7 +1494,7 @@ def _r(a: np.ndarray, nd: int) -> list:
 
 def result_series_dict(res: BeltDriveSimResult) -> dict:
     """Decimated time series in display units (ms, mm, um, N)."""
-    return {
+    out: dict[str, Any] = {
         "t_ms": _r(res.t_s * 1e3, 3),
         "cmd_xy_mm": _r(res.cmd_xy_m * 1e3, 4),
         "xy_mm": _r(res.xy_m * 1e3, 4),
@@ -1337,6 +1502,9 @@ def result_series_dict(res: BeltDriveSimResult) -> dict:
         "tension_n": _r(res.tension_n.T, 3),
         "flap_mid_um": _r(res.flap_mid_m.T * 1e6, 3),
     }
+    if res.yaw_rad is not None:
+        out["yaw_mrad"] = _r(res.yaw_rad * 1e3, 4)
+    return out
 
 
 def result_frames_dict(res: BeltDriveSimResult) -> dict:
@@ -1372,6 +1540,7 @@ def run_belt_scenario(
     fast_preview: bool = False,
     max_flap_modes: int | None = None,
     flap_cutoff_hz: float | None = None,
+    enable_yaw: bool | None = None,
     progress_cb: Callable[[int, int, str], None] | None = None,
 ) -> dict:
     """Build the assembly, run one scenario with the full belt (and lumped), return a JSON dict.
@@ -1408,6 +1577,8 @@ def run_belt_scenario(
         opt_kwargs["max_flap_modes"] = max(1, int(max_flap_modes))
     if flap_cutoff_hz is not None:
         opt_kwargs["flap_cutoff_hz"] = float(flap_cutoff_hz)
+    if enable_yaw is not None:
+        opt_kwargs["enable_yaw"] = bool(enable_yaw)
     opt = BeltSimOptions(**opt_kwargs)
 
     if progress_cb is not None:
@@ -1480,7 +1651,11 @@ def run_belt_scenario(
             "damping_nms_rad": float(model_full.meta["b_theta_nms_rad"]),
             "stiffness_reference_rpm": float(model_full.meta["stiffness_reference_rpm"]),
             "damping_reference_rpm": float(model_full.meta["rpm_op"]),
-            "torque_model": "voltage_limited_sine" if model_full.voltage_limit else "linear_position_gain",
+            "torque_model": (
+                "voltage_limited_sine"
+                if model_full.magnetic_pole_pairs > 0.0 and model_full.voltage_limit
+                else ("voltage_limited_servo" if model_full.servo_peak_torque_nm is not None else "linear_position_gain")
+            ),
         },
         "layout": belt_paths_to_dict(model_full.layout),
         "loop_length_across_bed_mm": loop_length_variation_mm(asm, model_full.layout),
@@ -1498,7 +1673,14 @@ def run_belt_scenario(
         "full": full.summary(model_full.mu_kg_m, model_full.ei_nm2),
         "runtime_s": {"full": round(full.runtime_s, 3)},
         "dt_us": round(full.dt_s * 1e6, 3),
+        "yaw_enabled": bool(opt.enable_yaw),
     }
+    if opt.enable_yaw:
+        from printsim.fea.gantry_racking import compute_static_gantry_skew
+
+        static_skew = compute_static_gantry_skew(asm, square_size_mm=100.0)
+        if static_skew is not None:
+            out["static_skew"] = static_skew
     if include_series:
         out["full_series"] = result_series_dict(full)
     if include_frames:

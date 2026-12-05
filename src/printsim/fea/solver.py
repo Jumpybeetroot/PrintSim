@@ -16,7 +16,7 @@ from printsim.fea.beam3d import (
     apply_inertia_relief,
     register_shared_global_system,
     shared_global_system,
-    element_internal_forces,
+    element_internal_force_envelope,
 )
 from printsim.fea.shell_mitc4 import mitc4_shell_von_mises_mpa
 from printsim.fea.toolhead_parts import (
@@ -144,6 +144,7 @@ class MemberStressResult:
     yield_mpa: float
     safety_factor: float
     utilization: float  # von_mises / yield
+    governing_accel_xy: tuple[float, float] | None = None
 
 
 @dataclass
@@ -152,6 +153,7 @@ class ShellStressResult:
     bay: str
     node_ids: tuple[str, str, str, str]
     von_mises_mpa: float
+    governing_accel_xy: tuple[float, float] | None = None
 
 
 @dataclass
@@ -271,6 +273,7 @@ class StaticFEAResult:
                     "yield_mpa": round(ms.yield_mpa, 1),
                     "safety_factor": round(min(ms.safety_factor, 999.0), 2),
                     "utilization": round(ms.utilization, 4),
+                    "governing_accel_xy": list(ms.governing_accel_xy) if ms.governing_accel_xy else None,
                 }
                 for ms in self.member_stresses
             ],
@@ -280,6 +283,7 @@ class StaticFEAResult:
                     "bay": s.bay,
                     "node_ids": list(s.node_ids),
                     "von_mises_mpa": round(s.von_mises_mpa, 3),
+                    "governing_accel_xy": list(s.governing_accel_xy) if s.governing_accel_xy else None,
                 }
                 for s in self.shell_panel_stresses
             ],
@@ -595,6 +599,10 @@ def solve_static_fea(
         f_unit[noz_dof + axis] = 1.0
         if has_bed:
             f_unit[bed_dof + axis] = -1.0
+            if has_feet:
+                # _bed_wp_disp reads translation at the nozzle work point. A unit
+                # reaction there exerts both force and moment at the bed node.
+                f_unit[bed_dof + 3 : bed_dof + 6] = np.cross(dr_noz_bed, f_unit[bed_dof : bed_dof + 3])
         u_unit = solve_rhs(f_unit)
         u_wp_noz = _bed_wp_disp(u_unit, dr_noz_bed)
         u_th = u_unit[th_dof : th_dof + 3]
@@ -934,9 +942,11 @@ def solve_static_fea(
     best_peak = -1.0
     u_xy_comb = u_x.copy()
     best_xy_peak = -1.0
-    for sx, sy in accel_dirs:
+    combined_cases = np.empty((n_dof, len(accel_dirs)))
+    for case, (sx, sy) in enumerate(accel_dirs):
         cand_xy = sx * u_x + sy * u_y
         cand = u_base + cand_xy
+        combined_cases[:, case] = cand
         peak = float(np.linalg.norm(_rel_disp_vec(cand)))
         if peak > best_peak:
             best_peak = peak
@@ -1015,13 +1025,14 @@ def solve_static_fea(
     real_member_stresses: list[MemberStressResult] = []
     max_vm = 0.0
     min_sf = float("inf")
-    for member in assembly.members:
+    for member, (dofs, *_) in zip(assembly.members, system.member_blocks):
         i0 = node_idx[member.start_id]
         i1 = node_idx[member.end_id]
         p0 = assembly.nodes[i0].position_m
         p1 = assembly.nodes[i1].position_m
-        u_elem = np.concatenate([u_comb[6 * i0 : 6 * i0 + 6], u_comb[6 * i1 : 6 * i1 + 6]])
-        res = element_internal_forces(member, p0, p1, u_elem, include_gravity=True)
+        case, res = element_internal_force_envelope(
+            member, p0, p1, combined_cases[dofs], include_gravity=True
+        )
         yield_mpa = member.material.yield_strength_pa * 1e-6
         util = res["von_mises_mpa"] / max(yield_mpa, 1e-6)
         ms = MemberStressResult(
@@ -1033,6 +1044,7 @@ def solve_static_fea(
             yield_mpa=yield_mpa,
             safety_factor=res["safety_factor"],
             utilization=util,
+            governing_accel_xy=accel_dirs[case],
         )
         member_stresses.append(ms)
         if not _is_pseudo_profile_member(member):
@@ -1043,13 +1055,12 @@ def solve_static_fea(
     # 2D MITC4 Shell panel stress recovery
     shell_panel_stresses: list[ShellStressResult] = []
     panel_max_vm = 0.0
-    for shell in assembly.shell_elements:
+    for shell, (dofs, *_) in zip(assembly.shell_elements, system.shell_blocks):
         n_indices = [node_idx[nid] for nid in shell.node_ids]
         coords = np.array([assembly.nodes[ni].position_m for ni in n_indices], dtype=float)
-        u_shell = np.concatenate([u_comb[6 * ni : 6 * ni + 6] for ni in n_indices])
-        vm_mpa = mitc4_shell_von_mises_mpa(
+        stresses_mpa = mitc4_shell_von_mises_mpa(
             coords_3d=coords,
-            u_elem_global=u_shell,
+            u_elem_global=combined_cases[dofs],
             e_pa=shell.material.youngs_modulus_pa,
             nu=shell.material.poisson_ratio,
             thickness_m=shell.thickness_m,
@@ -1057,6 +1068,8 @@ def solve_static_fea(
             e_mem_h_n_m=shell.e_mem_h_n_m,
             surface_modulus_pa=getattr(shell, "surface_modulus_pa", None),
         )
+        case = int(np.argmax(stresses_mpa))
+        vm_mpa = float(stresses_mpa[case])
         panel_max_vm = max(panel_max_vm, vm_mpa)
         yield_mpa = shell.material.yield_strength_pa * 1e-6
         max_vm = max(max_vm, vm_mpa)
@@ -1068,6 +1081,7 @@ def solve_static_fea(
                 bay=shell.bay,
                 node_ids=shell.node_ids,
                 von_mises_mpa=vm_mpa,
+                governing_accel_xy=accel_dirs[case],
             )
         )
 
@@ -1095,7 +1109,10 @@ def solve_static_fea(
 
         spacer_spring_indices: list[int] = []
         for sp_i, sp in enumerate(assembly.fastener_springs):
-            if not (sp.id.startswith("cbush_") and sp.k_shear_n_m > 0.0 and sp.bay in _PANEL_SPACER_BAYS):
+            if not (
+                sp.id.startswith("cbush_") and sp.k_shear_n_m > 0.0 and sp.bay in _PANEL_SPACER_BAYS
+                and assembly.spec.frame.effective_panel_mounting(sp.bay) == "bolted_structural"
+            ):
                 continue
             spacer_spring_indices.append(sp_i)
             i_s = node_idx[sp.shell_node_id]

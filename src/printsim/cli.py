@@ -158,12 +158,39 @@ def evaluate(
                 "Kalico Stretch (sim)",
                 " | ".join(kua_parts) + " mm/s^2 [simulated, not hardware-verified]",
             )
+    belt_status = (
+        "UNLOAD"
+        if kin.belt_span_unloading_risk
+        else ("TOOTH_JUMP" if kin.belt_tooth_jump_risk else ("SLIP" if kin.belt_slip_risk else "ok"))
+    )
     table.add_row(
         "Kinematics",
         f"Torque margin: {kin.torque_safety_margin:.2f}x | "
-        f"Belt peak: {kin.belt_peak_tension_n:.1f} N (slip={'YES' if kin.belt_slip_risk else 'no'}) | "
+        f"Belt peak/slack: {kin.belt_peak_tension_n:.1f} / {kin.belt_min_slack_tension_n:.1f} N "
+        f"(corner share {kin.belt_worst_slack_load_share:.2f}, {belt_status}) | "
         f"Packaging: {kin.packaging_efficiency_pct:.1f}%",
     )
+    wfrf = report.workspace_frf
+    if kin.foc_uncompensated_vel_lag_um is not None or (
+        wfrf is not None and wfrf.foc_min_phase_margin_deg is not None
+    ):
+        foc_bits: list[str] = []
+        if wfrf is not None and wfrf.foc_min_phase_margin_deg is not None:
+            gm_txt = (
+                f", GM {wfrf.foc_min_gain_margin_db:.1f} dB"
+                if (wfrf.foc_min_gain_margin_db is not None and abs(wfrf.foc_min_gain_margin_db) < 1e9)
+                else ""
+            )
+            foc_bits.append(
+                f"PM {wfrf.foc_min_phase_margin_deg:.1f} deg{gm_txt} "
+                f"({'RISK' if wfrf.foc_stability_risk else 'ok'})"
+            )
+        if kin.foc_uncompensated_vel_lag_um is not None:
+            foc_bits.append(
+                f"Lag (no-FF / vel-FF): {kin.foc_uncompensated_vel_lag_um:.0f} / "
+                f"{(kin.foc_vel_ff_accel_lag_um or 0.0):.1f} um"
+            )
+        table.add_row("FOC Servo", " | ".join(foc_bits))
     heatup_str = (
         f"{th.heatup_time_215c_s:.1f}s"
         if th.heatup_time_215c_s is not None
@@ -261,6 +288,8 @@ def signoff(
     bed_mesh_n: int = typer.Option(16, "--bed-mesh-n", min=8, max=20, help="Fine 2D MITC4 bed plate grid"),
     workspace_grid_n: int = typer.Option(3, "--grid-n", "-g", min=2, max=5, help="True 3D FEA XY workspace grid (n x n)"),
     z_extremes: bool = typer.Option(True, "--z-extremes/--no-z-extremes", help="Also sweep bottom/top Z at the centre and the softest XY cell"),
+    pce_sensitivity: bool = typer.Option(False, "--pce-sensitivity", help="Also run sparse Legendre PCE global sensitivity (Sobol S_i / S_Ti / pairwise interactions)"),
+    pce_samples: int = typer.Option(48, "--pce-samples", min=16, max=256, help="LHS samples for sparse Legendre PCE sensitivity"),
     json_out: bool = typer.Option(False, "--json", help="Emit JSON sign-off verification report (without the full fine-mesh simulation)"),
     full_json: bool = typer.Option(False, "--full-json", help="Emit JSON including the full fine-mesh deep_simulation report (~0.7 MB)"),
 ) -> None:
@@ -273,6 +302,8 @@ def signoff(
         deep_bed_mesh_n=bed_mesh_n,
         workspace_grid_n=workspace_grid_n,
         include_z_extremes=z_extremes,
+        include_pce_sensitivity=pce_sensitivity,
+        pce_samples=pce_samples,
     )
 
     if full_json:
@@ -354,6 +385,33 @@ def signoff(
                 f"±{int(d['delta_accel_mm_s2'])}",
             )
         console.print(drv_tbl)
+
+    pce = res.get("pce_sensitivity")
+    if isinstance(pce, dict) and pce.get("status") == "ok":
+        min_m = (pce.get("metrics") or {}).get("min_axis_hz") or {}
+        ranked = min_m.get("ranked_sobol") or []
+        if ranked:
+            pce_tbl = Table(
+                title=(
+                    f"Sparse PCE Global Sensitivity — min_axis_hz "
+                    f"(N={pce['n_samples']}, Q²_LOO={min_m.get('q2_loo', 0.0):.3f}, "
+                    f"Interaction={100.0 * float(min_m.get('total_interaction_share', 0.0)):.1f}%)"
+                ),
+                show_header=True,
+                header_style="bold green",
+            )
+            pce_tbl.add_column("Parameter")
+            pce_tbl.add_column("S_i (Main)", justify="right")
+            pce_tbl.add_column("S_Ti (Total)", justify="right")
+            pce_tbl.add_column("S_Ti - S_i", justify="right")
+            for row in ranked[:6]:
+                pce_tbl.add_row(
+                    str(row["label"]),
+                    f"{100.0 * float(row['sobol_first']):.1f}%",
+                    f"{100.0 * float(row['sobol_total']):.1f}%",
+                    f"{100.0 * float(row['sobol_interaction']):.1f}%",
+                )
+            console.print(pce_tbl)
 
 
 @app.command("calibrate-adxl")
@@ -2261,6 +2319,122 @@ def belt_identify_cmd(
         console.print(f"[yellow]{note}[/yellow]")
 
 
+@app.command("belt-rig-fit")
+def belt_rig_fit_cmd(
+    csv_path: Path = typer.Argument(..., exists=True, help="Two-length belt rig CSV (gauge_len_m,force_n,disp_m[,phase_rad,...])"),
+    ea_static_n: Optional[float] = typer.Option(
+        None, "--ea-static-n", help="Gates quasi-static EA reference (N), e.g. 16900 for 6mm or 25350 for 9mm 2GT"
+    ),
+    json_out: bool = typer.Option(False, "--json", help="Emit JSON"),
+) -> None:
+    """Separate pure dynamic belt EA_dyn, loss factor tan(delta), and clamp compliance from Test 2 CSVs."""
+    from printsim.fea.belt_identification import identify_belt_rig_from_csv
+
+    try:
+        results = identify_belt_rig_from_csv(csv_path.read_text(encoding="utf-8"), ea_static_ref_n=ea_static_n)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    if json_out:
+        print(json.dumps([r.to_dict() for r in results], indent=2))
+        return
+    tbl = Table(title=f"Two-Length Belt Rig Fit ({csv_path.name})")
+    for col in ("Clamp", "Preload (N)", "Freq (Hz)", "EA_dyn (kN)", "EA/Static", "C_clamp (um/N)", "tan(d)", "R^2", "Outcome"):
+        tbl.add_column(col, justify="right" if col not in ("Clamp", "Outcome") else "left")
+    for r in results:
+        tbl.add_row(
+            r.clamp_type or "-",
+            f"{r.preload_n:.1f}" if r.preload_n is not None else "-",
+            f"{r.freq_hz:.1f}" if r.freq_hz is not None else "-",
+            f"{r.ea_dyn_n * 1e-3:.2f}",
+            f"{r.ea_over_static:.2f}x" if r.ea_over_static is not None else "-",
+            f"{r.clamp_compliance_m_per_n * 1e6:.2f}",
+            f"{r.loss_factor_tan_delta:.4f}",
+            f"{r.r_squared:.4f}",
+            r.outcome_class,
+        )
+    console.print(tbl)
+
+
+@app.command("mass-delta-stiffness")
+def mass_delta_stiffness_cmd(
+    f_base_hz: Optional[float] = typer.Argument(None, help="Baseline resonance frequency (Hz), or omit when using --base-csv"),
+    f_added_hz: Optional[float] = typer.Argument(None, help="Resonance frequency with bolted test mass (Hz), or omit when using --added-csv"),
+    delta_mass_g: Optional[float] = typer.Argument(None, help="Weighed added test mass (g), e.g. 50.0"),
+    delta_mass_opt_g: Optional[float] = typer.Option(None, "--delta-mass-g", "-m", help="Weighed added test mass (g) when passing CSVs"),
+    base_csv: Optional[Path] = typer.Option(None, "--base-csv", exists=True, help="Raw Klipper ADXL CSV for baseline sweep"),
+    added_csv: Optional[Path] = typer.Option(None, "--added-csv", exists=True, help="Raw Klipper ADXL CSV with bolted test mass"),
+    axis: str = typer.Option("auto", "--axis", help="Accelerometer axis for CSV mode: auto, x, y, z, or rss"),
+    window_sec: float = typer.Option(4.0, "--window-sec", help="Offline Welch window length in seconds (4.0 s -> df = 0.25 Hz)"),
+    f_min_hz: float = typer.Option(10.0, "--f-min-hz", help="Lower search band bound for CSV Welch peak (Hz)"),
+    f_max_hz: float = typer.Option(200.0, "--f-max-hz", help="Upper search band bound for CSV Welch peak (Hz)"),
+    df_hz: float = typer.Option(0.25, "--df-hz", help="Frequency uncertainty (Hz; used in scalar mode; 0.25 for 4s Welch, 1.5625 for Klipper 0.5s)"),
+    json_out: bool = typer.Option(False, "--json", help="Emit JSON"),
+) -> None:
+    """Invert true modal stiffness k_eff and effective mass m_eff from a bolted +mass shift (scalar Hz or raw Klipper ADXL CSVs)."""
+    from printsim.fea.belt_identification import (
+        identify_modal_stiffness_from_adxl_csvs,
+        identify_modal_stiffness_from_mass_delta,
+    )
+
+    dm_g = delta_mass_opt_g if delta_mass_opt_g is not None else delta_mass_g
+    wp_base = None
+    wp_added = None
+    sel_axis = None
+
+    if base_csv is not None or added_csv is not None:
+        if base_csv is None or added_csv is None:
+            raise typer.BadParameter("Provide both --base-csv and --added-csv for CSV mode.")
+        if dm_g is None:
+            raise typer.BadParameter("Provide --delta-mass-g (e.g. --delta-mass-g 50.0) in CSV mode.")
+        try:
+            res, wp_base, wp_added, sel_axis = identify_modal_stiffness_from_adxl_csvs(
+                base_csv.read_text(encoding="utf-8"),
+                added_csv.read_text(encoding="utf-8"),
+                dm_g * 1e-3,
+                axis=axis,
+                window_sec=window_sec,
+                f_min_hz=f_min_hz,
+                f_max_hz=f_max_hz,
+            )
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+    else:
+        if f_base_hz is None or f_added_hz is None or dm_g is None:
+            raise typer.BadParameter(
+                "Provide either positional (f_base_hz f_added_hz delta_mass_g) or "
+                "(--base-csv ... --added-csv ... --delta-mass-g ...)."
+            )
+        try:
+            res = identify_modal_stiffness_from_mass_delta(
+                f_base_hz, f_added_hz, dm_g * 1e-3, freq_uncertainty_hz=df_hz
+            )
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+
+    if json_out:
+        out = res.to_dict()
+        if wp_base is not None and wp_added is not None:
+            out["axis"] = sel_axis
+            out["base_welch"] = wp_base.to_dict()
+            out["added_welch"] = wp_added.to_dict()
+        print(json.dumps(out, indent=2))
+        return
+
+    tbl = Table(title="Mass-Delta Modal Stiffness Inversion")
+    tbl.add_column("Quantity")
+    tbl.add_column("Value", justify="right")
+    if wp_base is not None and wp_added is not None:
+        zb = f", zeta={wp_base.half_power_damping_ratio:.3f}" if wp_base.half_power_damping_ratio is not None else ""
+        za = f", zeta={wp_added.half_power_damping_ratio:.3f}" if wp_added.half_power_damping_ratio is not None else ""
+        tbl.add_row(f"Baseline Welch peak ({sel_axis}, {wp_base.window_sec:.1f}s)", f"{wp_base.peak_freq_hz:.2f} Hz{zb}")
+        tbl.add_row(f"+Mass Welch peak ({sel_axis}, {wp_added.window_sec:.1f}s)", f"{wp_added.peak_freq_hz:.2f} Hz{za}")
+    tbl.add_row("Frequency shift (Hz)", f"{res.freq_shift_hz:.3f} (df={res.freq_uncertainty_hz:.4f})")
+    tbl.add_row("Effective stiffness k_eff (N/mm)", f"{res.k_eff_n_per_m * 1e-3:.2f} (+/-{res.k_eff_rel_unc_pct:.1f}%)")
+    tbl.add_row("Effective modal mass m_eff (g)", f"{res.m_eff_kg * 1e3:.1f} (+/-{res.m_eff_rel_unc_pct:.1f}%)")
+    tbl.add_row("Resolvable (>= 3*df)", "YES" if res.resolvable_with_window else "NO (use 4s Welch)")
+    console.print(tbl)
+
+
 @app.command("compare")
 def compare_cmd(
     base_spec: Path = typer.Argument(..., exists=True, help="Baseline printer YAML spec"),
@@ -2417,31 +2591,25 @@ def shaper_benchmark_cmd(
         if compare is None:
             console.print("[red]--max-regression-pp needs --compare <baseline.json>[/red]")
             raise typer.Exit(code=2)
-        base_mape = float(baseline["summary"]["all"]["overall_mape_pct"])
-        now_mape = float(rep["summary"]["all"]["overall_mape_pct"])
-        if now_mape - base_mape > max_regression_pp:
-            regression.append(
-                f"overall MAPE {base_mape:.2f} % -> {now_mape:.2f} % (+{now_mape - base_mape:.2f} pp, "
-                f"limit +{max_regression_pp:g} pp)"
-            )
-        base_dir = int(baseline["summary"].get("sweeps_direction_match", 0))
-        now_dir = int(rep["summary"].get("sweeps_direction_match", 0))
-        if now_dir < base_dir and int(rep["summary"].get("sweeps_evaluated", 0)) >= int(
-            baseline["summary"].get("sweeps_evaluated", 0)
-        ):
-            regression.append(f"controlled sweeps matching direction fell from {base_dir} to {now_dir}")
-        # Gold rows are gated on their own: a handful of trusted machines must not get worse just
-        # because the much larger set of less certain rows got better.
-        base_gold = baseline["summary"].get("gold") or {}
-        now_gold = rep["summary"].get("gold") or {}
-        for key, label in (("overall_mape_pct", "gold MAPE"), ("fit_mape_pct", "gold all-fit MAPE")):
-            b, n = base_gold.get(key), now_gold.get(key)
-            same_set = base_gold.get("machines_evaluated") == now_gold.get("machines_evaluated")
-            if b is not None and n is not None and same_set and float(n) - float(b) > max_regression_pp:
+        for key, label in (("axes", "axis MAPE"), ("gold_axes", "gold MAPE"), ("gold_fits", "gold all-fit MAPE")):
+            cohort = diff_rep[f"paired_{key}"]
+            if cohort["removed"]:
+                regression.append(f"{label} lost coverage of {', '.join(cohort['removed'])}")
+            if not cohort["matched"]:
+                if key == "axes" or cohort["changed"]:
+                    regression.append(f"{label} has no comparable baseline measurements")
+                continue
+            old, new = cohort["baseline_mean"], cohort["current_mean"]
+            if new - old > max_regression_pp + 1e-12:
                 regression.append(
-                    f"{label} {float(b):.2f} % -> {float(n):.2f} % (+{float(n) - float(b):.2f} pp, "
-                    f"limit +{max_regression_pp:g} pp)"
+                    f"paired {label} {old:.2f} % -> {new:.2f} % "
+                    f"(+{new - old:.2f} pp over {cohort['matched']} measurements, limit +{max_regression_pp:g} pp)"
                 )
+        sweeps = diff_rep["paired_sweeps"]
+        if sweeps["removed"]:
+            regression.append(f"controlled sweeps lost coverage of {', '.join(sweeps['removed'])}")
+        if sweeps["matched"] and sweeps["current_mean"] < sweeps["baseline_mean"]:
+            regression.append("fewer matched controlled sweeps agree with the measured direction")
         rep["regression"] = {"failed": bool(regression), "reasons": regression}
 
     if json_out:
@@ -2625,14 +2793,16 @@ def shaper_benchmark_cmd(
         console.print(stbl)
 
     if diff_rep is not None:
+        paired = diff_rep["paired_axes"]
+        delta = "no comparable axes"
+        if paired["matched"]:
+            delta = f"paired MAPE {paired['baseline_mean']:.2f}% → {paired['current_mean']:.2f}%"
+        console.print(
+            f"{paired['matched']} matched axes, {len(paired['added'])} added, "
+            f"{len(paired['removed'])} removed, {len(paired['changed'])} changed targets"
+        )
         dtbl = Table(
-            title=(
-                f"Diff vs Baseline ({compare.name}) — "
-                f"Overall MAPE {diff_rep['overall_mape_delta_pct']:+.2f}% | "
-                f"Improved: {diff_rep['improved_axes']} | "
-                f"Regressed: {diff_rep['regressed_axes']} | "
-                f"Unchanged: {diff_rep['unchanged_axes']}"
-            ),
+            title=f"Diff vs Baseline ({compare.name}) — {delta}",
             show_header=True,
             header_style="bold yellow",
         )
@@ -2646,12 +2816,12 @@ def shaper_benchmark_cmd(
                 continue
             x_str = (
                 f"{d['baseline_x_err_pct']:+.1f}% -> {d['current_x_err_pct']:+.1f}%"
-                if d["current_x_err_pct"] is not None
+                if d["baseline_x_err_pct"] is not None and d["current_x_err_pct"] is not None
                 else "-"
             )
             y_str = (
                 f"{d['baseline_y_err_pct']:+.1f}% -> {d['current_y_err_pct']:+.1f}%"
-                if d["current_y_err_pct"] is not None
+                if d["baseline_y_err_pct"] is not None and d["current_y_err_pct"] is not None
                 else "-"
             )
             dtbl.add_row(

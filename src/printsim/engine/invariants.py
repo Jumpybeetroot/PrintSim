@@ -92,6 +92,7 @@ def check_structure_invariants(spec, target: str, assembly=None) -> list[Contrac
     from printsim.fea.beam3d import assemble_global_system
     from printsim.fea.solver import build_inertial_load_vectors, shared_factorized_solver
     from printsim.geometry import build_assembly
+    from printsim.schema.overrides import resolve_frame_feet
 
     out: list[ContractCheck] = []
     asm = assembly if assembly is not None else build_assembly(spec)
@@ -169,12 +170,16 @@ def check_structure_invariants(spec, target: str, assembly=None) -> list[Contrac
 
     # --- mass
     m_xyz = [float(modes[:, k] @ M @ modes[:, k]) for k in range(3)]
-    total = float(asm.total_mass_kg)
+    support = resolve_frame_feet(spec)
+    bench_kg = float(support["bench_mass_kg"]) if support["bench_is_compliant"] else 0.0
+    printer_kg = float(asm.total_mass_kg)
+    total = printer_kg + bench_kg
     iso = max(m_xyz) - min(m_xyz) <= MASS_TOL * max(max(m_xyz), 1e-12)
     _rec(out, target, "mass_isotropic_and_conserved",
          iso and min(m_xyz) > 0.0 and abs(m_xyz[0] - total) <= MASS_TOL * max(total, 1e-12),
-         {"mass_x_y_z_kg": [round(v, 6) for v in m_xyz], "assembly_total_mass_kg": round(total, 6)},
-         "translating the model in X, Y or Z mobilises the same mass, equal to the assembly's total mass",
+         {"mass_x_y_z_kg": [round(v, 6) for v in m_xyz], "assembly_total_mass_kg": round(printer_kg, 6),
+          "support_mass_kg": round(bench_kg, 6), "dynamic_total_mass_kg": round(total, 6)},
+         "translating the model in X, Y or Z mobilises the mass of the printer and its modeled support",
          "Mass missing from one direction, or a part counted in the report but absent from the mass matrix.")
     th_ids = {asm.toolhead_mount_base_node_id, asm.toolhead_cog_node_id, asm.nozzle_node_id}
     th_sum = float(sum(nmap[i].lumped_mass_kg for i in th_ids if i in nmap))

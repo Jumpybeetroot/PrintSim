@@ -1446,6 +1446,11 @@ def compute_toolhead_link_props(
         "g_mount": g_mount,
         "k_int_n_m": k_body_n_m,
         "k_rot_th": k_body_rot_y,
+        "k_body_rot_y": k_body_rot_y,
+        "k_body_rot_z": k_body_rot_z,
+        "ei_y_raw": ei_y_raw,
+        "ei_z_raw": ei_z_raw,
+        "gj_raw": gj_raw,
         "k_t_spring": k_t_spring,
         "k_r_spring": k_r_spring,
         "area_mount": area_mount,
@@ -2743,7 +2748,23 @@ def _attach_toolhead_cog_and_nozzle(
         )
 
     if use_t_branch:
+        # Upper extruder arm (toolhead_chassis -> toolhead_cog) sits above the carriage mount:
+        # size its section against its own vertical span l_upper_m and Stage-2 body housing
+        # stiffness (never horizontal l_mount_m, which shrinks toward zero on wrap-around
+        # toolheads like P4T/Dreadnaught, and never double-counting Stage-1 rail/Tap/backplate).
+        l_upper_m = max(float(np.linalg.norm(cog_pos - junc_pos)), 1e-4)
         upper_stiff_mult = 4.0
+        k_up_rot_y = upper_stiff_mult * float(props["k_body_rot_y"])
+        k_up_rot_z = upper_stiff_mult * float(props["k_body_rot_z"])
+        ei_y_raw_u = upper_stiff_mult * float(props["ei_y_raw"])
+        ei_z_raw_u = upper_stiff_mult * float(props["ei_z_raw"])
+        gj_raw_u = upper_stiff_mult * float(props["gj_raw"])
+        ei_y_up = ei_y_raw_u * k_up_rot_y / max(k_up_rot_y + ei_y_raw_u / l_upper_m, 1e-9)
+        ei_z_up = ei_z_raw_u * k_up_rot_z / max(k_up_rot_z + ei_z_raw_u / l_upper_m, 1e-9)
+        gj_up = gj_raw_u * k_up_rot_z / max(k_up_rot_z + gj_raw_u / l_upper_m, 1e-9)
+        e_up = max(float(props["e_mount_eff"]), 1e5)
+        g_up = max(float(props["g_mount"]), 1e5)
+        area_up = min(2.2e-4, 5.0e8 * l_upper_m / max(e_up, 1e6))
         upper_prof = ProfileSpec.model_construct(
             id="toolhead_mount_profile",
             name=(
@@ -2752,10 +2773,10 @@ def _attach_toolhead_cog_and_nozzle(
             shape="solid_bar",
             width_m=0.026,
             height_m=0.018,
-            area_m2=props["area_mount"],
-            iy_m4=props["iy_mount"] * upper_stiff_mult,
-            iz_m4=props["iz_mount"] * upper_stiff_mult,
-            j_m4=props["j_mount"] * upper_stiff_mult,
+            area_m2=area_up,
+            iy_m4=ei_y_up / e_up,
+            iz_m4=ei_z_up / e_up,
+            j_m4=gj_up / g_up,
         )
         members.append(
             _b.StructuralMember(

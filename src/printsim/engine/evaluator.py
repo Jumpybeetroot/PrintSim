@@ -460,10 +460,8 @@ def _compute_motion_limits(
     l1_scale = (base_l1 / eff_l1) if eff_l1 > base_l1 else 1.0
     motor_x_a = float(kinematics.motor_max_accel_x_mm_s2) * l1_scale
     motor_y_a = float(kinematics.motor_max_accel_y_mm_s2) * l1_scale
-    x_has_belt = (not independent_axes) or (spec.gantry.x_drive_kind != "linear_motor")
-    y_has_belt = (not independent_axes) or (spec.gantry.y_drive_kind != "linear_motor")
-    belt_x_a: float | None = belt_a if x_has_belt else None
-    belt_y_a: float | None = belt_a if y_has_belt else None
+    belt_x_a = kinematics.belt_max_accel_x_mm_s2
+    belt_y_a = kinematics.belt_max_accel_y_mm_s2
 
     vel_stalled_x = motor_vel_stalled and (
         (not independent_axes) or kinematics.motor_velocity_limit_axis in ("X", None)
@@ -953,11 +951,25 @@ def _compute_scores_and_diagnostics(
                 f"{spec.frame.chamber_temp_c:.0f}°C chamber, Class {motor.insulation_class} "
                 f"{motor.max_winding_temp_c:.0f}°C limit, {winding.heat_w:.1f} W/motor)."
             )
-    if kinematics.belt_slip_risk:
+    if kinematics.belt_span_unloading_risk:
         diag.append(
-            f"Belt slack-side slip risk at {spec.kinematics.max_accel_mm_s2:.0f} mm/s^2: "
-            f"main limit is belt pretension ({kinematics.belt_slip_pretension_n:.1f} N) relative to peak dynamic drive tension."
+            f"Belt slack-span unloading risk at {spec.kinematics.max_accel_mm_s2:.0f} mm/s^2: "
+            f"worst-corner slack tension drops to {kinematics.belt_min_slack_tension_n:.1f} N <= 0 N "
+            f"(share {kinematics.belt_worst_slack_load_share:.2f} vs center {kinematics.belt_center_slack_load_share:.2f}; "
+            f"pretension {kinematics.belt_slip_pretension_n:.1f} N)."
         )
+    elif kinematics.belt_slip_risk or kinematics.belt_tooth_jump_risk:
+        if kinematics.belt_teeth_in_mesh < 6.0:
+            diag.append(
+                f"Belt pulley tooth-jump risk: only {kinematics.belt_teeth_in_mesh:.1f} teeth in mesh "
+                f"(below 6-tooth synchronous belt rating threshold)."
+            )
+        else:
+            diag.append(
+                f"Belt slack-side slip / tooth-jump risk at {spec.kinematics.max_accel_mm_s2:.0f} mm/s^2: "
+                f"worst-corner slack tension {kinematics.belt_min_slack_tension_n:.1f} N "
+                f"(share {kinematics.belt_worst_slack_load_share:.2f}, pretension {kinematics.belt_slip_pretension_n:.1f} N)."
+            )
     if kinematics.belt_overtension_risk:
         diag.append(
             f"Belt overtension risk (peak {kinematics.belt_peak_tension_n:.1f} N > rated "
@@ -1039,6 +1051,22 @@ def _compute_scores_and_diagnostics(
                 "Open-loop stepper mid-band resonance risk (negative electrical L/R damping at speed): "
                 "main limit is winding inductance-to-voltage time constant limiting high-speed phase margin."
             )
+        if workspace_frf.foc_stability_risk:
+            pm_txt = (
+                f"{workspace_frf.foc_min_phase_margin_deg:.1f}° PM"
+                if workspace_frf.foc_min_phase_margin_deg is not None
+                else "low PM"
+            )
+            gm_txt = (
+                f", {workspace_frf.foc_min_gain_margin_db:.1f} dB GM"
+                if workspace_frf.foc_min_gain_margin_db is not None
+                and math.isfinite(workspace_frf.foc_min_gain_margin_db)
+                else ""
+            )
+            diag.append(
+                f"FOC closed-loop stability margin warning ({pm_txt}{gm_txt}; targets >= 35° PM, >= 8 dB GM): "
+                "lower velocity/position loop bandwidth or widen/detune the BIQUAD_T notch across belt anti-resonance."
+            )
     if rcsa is not None and rcsa.whip_risk:
         diag.append(
             f"Nozzle-to-sensor whip risk ({rcsa.nozzle_to_sensor_amp_ratio:.2f}x > 1.35x at "
@@ -1090,6 +1118,11 @@ def _compute_scores_and_diagnostics(
         )
     creep_score = 0.0 if thermal.heat_creep_risk else 20.0
     thermal_score = max(0.0, min(100.0, flow_score + heatup_score + creep_score))
+    if thermal.target_exceeds_hotend_rating:
+        diag.append(
+            f"WARN: Requested {thermal.target_temp_c:.0f} C exceeds the installed hotend's "
+            f"{thermal.hotend_max_temp_c:.0f} C rating. Usable extrusion flow is zero at this setpoint."
+        )
     if not thermal.target_temp_reachable:
         diag.append(
             f"WARN: Hotend cannot reach target temperature ({thermal.target_temp_c:.0f} C): "
@@ -1739,6 +1772,7 @@ def evaluate_printer(
     kalico_fine_detail: bool = False,
     fine_detail_speed_mm_s: float = 300.0,
     part_fields: bool = True,
+    minimum_cruise_ratio: float = 0.0,
 ) -> SimulationReport:
     """Run the full multiphysics simulation suite on a PrinterSpec.
 
@@ -1749,6 +1783,11 @@ def evaluate_printer(
     ``kalico_fine_detail`` runs Kalico's fine-detail path check on this machine for the
     usable-acceleration figures (tens of seconds) instead of interpolating Kalico's tables.
     """
+    input_spec = spec
+    thermal = simulate_hotend_thermal(spec, filament_id=filament_id)
+    if spec.bed.target_temp_c != thermal.bed_target_temp_c:
+        bed = spec.bed.model_copy(update={"target_temp_c": thermal.bed_target_temp_c})
+        spec = spec.model_copy(update={"bed": bed})
     assembly = build_assembly(
         spec,
         toolhead_rel_pos=toolhead_rel_pos,
@@ -1768,7 +1807,6 @@ def evaluate_printer(
         part_fields=part_fields,
     )
     kinematics = analyze_kinematics(assembly)
-    thermal = simulate_hotend_thermal(spec, filament_id=filament_id)
     pressure_advance = simulate_pressure_advance(spec, filament_id=filament_id, thermal=thermal)
     thermal_structural = compute_thermal_structural_report(assembly)
 
@@ -1784,6 +1822,7 @@ def evaluate_printer(
             drive_type=spec.kinematics.drive_type,
             servo_vel_bw_hz=spec.kinematics.servo_vel_bw_hz,
             servo_pos_bw_hz=spec.kinematics.servo_pos_bw_hz,
+            servo_vel_integrator=spec.kinematics.servo_vel_integrator,
             notch_filter_hz=spec.kinematics.notch_filter_hz,
             notch_depth_db=spec.kinematics.notch_depth_db,
             notch_q=spec.kinematics.notch_q,
@@ -1868,6 +1907,7 @@ def evaluate_printer(
         kinematics,
         thermal,
         motion_limits=motion_limits,
+        minimum_cruise_ratio=minimum_cruise_ratio,
     )
     scores, diagnostics = _compute_scores_and_diagnostics(
         spec,
@@ -1937,7 +1977,7 @@ def evaluate_printer(
     )
 
     return SimulationReport(
-        spec=spec,
+        spec=input_spec,
         assembly=assembly,
         collision=collision,
         static_fea=static_fea,

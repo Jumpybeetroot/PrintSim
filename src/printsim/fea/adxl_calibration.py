@@ -112,6 +112,11 @@ class AxisCalibrationResult:
     # raw half-power reading lies outside the invertible range.
     measured_damping_ratio_true: float | None = None
     simulated_damping_ratio_true: float | None = None
+    # Frequency Response Assurance Criterion (FRAC in [0, 1]) over the active resonance band
+    # evaluated on amplitude spectra sqrt(PSD), plus normalized RMS amplitude error in that band.
+    spectral_frac: float = 0.0
+    spectral_band_nrmse: float = 0.0
+    frac_band_hz: tuple[float, float] = (25.0, 120.0)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -143,6 +148,9 @@ class AxisCalibrationResult:
             "simulated_shaper_freq_hz": round(float(self.simulated_shaper_freq_hz), 2),
             "simulated_max_accel_mm_s2": round(float(self.simulated_max_accel_mm_s2), 0),
             "spectral_correlation": round(float(self.spectral_correlation), 4),
+            "spectral_frac": round(float(self.spectral_frac), 4),
+            "spectral_band_nrmse": round(float(self.spectral_band_nrmse), 4),
+            "frac_band_hz": [round(float(self.frac_band_hz[0]), 1), round(float(self.frac_band_hz[1]), 1)],
             "sample_count": int(self.sample_count),
             "diagnostics": list(self.diagnostics),
             "zv_readiness": self.zv_readiness,
@@ -986,6 +994,61 @@ def _pearson_correlation(a: np.ndarray, b: np.ndarray) -> float:
     return max(-1.0, min(1.0, r))
 
 
+def compute_spectral_frac(
+    freqs_hz: np.ndarray,
+    measured_psd: np.ndarray,
+    simulated_psd: np.ndarray,
+    *,
+    band_hz: tuple[float, float] = (25.0, 120.0),
+) -> tuple[float, float, tuple[float, float]]:
+    """Compute Frequency Response Assurance Criterion (FRAC) and amplitude NRMSE over a frequency band.
+
+    Evaluates FRAC on amplitude spectra ``H(f) = sqrt(max(PSD(f), 0))`` so off-peak flanks and
+    secondary resonances carry physical amplitude weight rather than squared-power suppression:
+
+    .. math::
+
+        \\mathrm{FRAC} = \\frac{(H_{\\text{exp}} \\cdot H_{\\text{sim}})^2}
+                              {\\|H_{\\text{exp}}\\|_2^2 \\, \\|H_{\\text{sim}}\\|_2^2} \\in [0, 1]
+
+    Also returns the peak-normalized amplitude NRMSE over the same band so bandwidth and peak
+    broadening discrepancies are exposed directly alongside FRAC.
+    """
+    f = np.asarray(freqs_hz, dtype=float)
+    pm = np.asarray(measured_psd, dtype=float)
+    ps = np.asarray(simulated_psd, dtype=float)
+    if f.size < 2 or pm.size != f.size or ps.size != f.size:
+        return 0.0, 1.0, (float(band_hz[0]), float(band_hz[1]))
+
+    lo_req, hi_req = float(band_hz[0]), float(band_hz[1])
+    if hi_req <= lo_req:
+        lo_req, hi_req = float(np.min(f)), float(np.max(f))
+    mask = (f >= lo_req - 1e-9) & (f <= hi_req + 1e-9)
+    if int(np.sum(mask)) < 3:
+        mask = np.ones_like(f, dtype=bool)
+    f_band = f[mask]
+    eff_band = (float(np.min(f_band)), float(np.max(f_band)))
+
+    hm = np.sqrt(np.maximum(pm[mask], 0.0))
+    hs = np.sqrt(np.maximum(ps[mask], 0.0))
+    nm2 = float(np.dot(hm, hm))
+    ns2 = float(np.dot(hs, hs))
+    if nm2 <= 1e-24 or ns2 <= 1e-24:
+        return 0.0, 1.0, eff_band
+
+    dot = float(np.dot(hm, hs))
+    frac = max(0.0, min(1.0, (dot * dot) / (nm2 * ns2)))
+
+    hm_norm = hm / max(float(np.max(hm)), 1e-12)
+    hs_norm = hs / max(float(np.max(hs)), 1e-12)
+    nrmse = float(np.sqrt(np.mean((hm_norm - hs_norm) ** 2)))
+    if not math.isfinite(frac):
+        frac = 0.0
+    if not math.isfinite(nrmse):
+        nrmse = 1.0
+    return frac, nrmse, eff_band
+
+
 def _build_axis_diagnostics(
     spec: PrinterSpec,
     axis: str,
@@ -998,6 +1061,8 @@ def _build_axis_diagnostics(
     measured_graph: AxisShaperGraph,
     simulated_graph: AxisShaperGraph,
     spectral_correlation: float,
+    spectral_frac: float = 1.0,
+    frac_band_hz: tuple[float, float] = (25.0, 120.0),
 ) -> tuple[list[str], list[str]]:
     """Generate physical root-cause diagnostics and actionable PrintSim/hardware adjustments."""
     diags: list[str] = []
@@ -1123,7 +1188,8 @@ def _build_axis_diagnostics(
     if spectral_correlation < 0.70:
         if abs(peak_error_pct) <= 10.0:
             diags.append(
-                f"{axis}-axis spectral curve correlation is low (r={spectral_correlation:.2f}): secondary peaks or "
+                f"{axis}-axis spectral curve correlation is low (r={spectral_correlation:.2f}, FRAC={spectral_frac:.2f} "
+                f"over {frac_band_hz[0]:.0f}-{frac_band_hz[1]:.0f} Hz): secondary peaks or "
                 f"broad/split modal energy detected (e.g. panel drum vibration, umbilical slap, or belt-span asymmetry)."
             )
             adjustments.append(
@@ -1132,9 +1198,15 @@ def _build_axis_diagnostics(
             )
         else:
             diags.append(
-                f"{axis}-axis spectral curve correlation is low (r={spectral_correlation:.2f}), primarily driven by "
-                f"the {peak_delta_hz:+.1f} Hz primary resonance shift (and any secondary structural/panel modes)."
+                f"{axis}-axis spectral curve correlation is low (r={spectral_correlation:.2f}, FRAC={spectral_frac:.2f}), "
+                f"primarily driven by the {peak_delta_hz:+.1f} Hz primary resonance shift (and any secondary structural/panel modes)."
             )
+    elif spectral_frac < 0.85:
+        diags.append(
+            f"{axis}-axis broadband resonance-band FRAC is below the 0.85 fidelity gate "
+            f"(FRAC={spectral_frac:.2f} over {frac_band_hz[0]:.0f}-{frac_band_hz[1]:.0f} Hz despite r={spectral_correlation:.2f}): "
+            "off-peak bandwidth, damping skirt, or secondary modal energy differs from the digital twin."
+        )
 
     if (
         measured_graph.recommended_shaper != simulated_graph.recommended_shaper
@@ -1246,6 +1318,13 @@ def _build_axis_result_from_context(
     peak_delta_hz = measured_peak_hz - simulated_peak_hz
     peak_error_pct = (peak_delta_hz / max(simulated_peak_hz, 1e-6)) * 100.0
     spectral_corr = _pearson_correlation(meas_norm, sim_norm)
+    frac_hi = max(100.0, min(120.0, float(max_freq_hz)))
+    spectral_frac, spectral_band_nrmse, frac_band_hz = compute_spectral_frac(
+        grid_freqs,
+        meas_norm,
+        sim_norm,
+        band_hz=(25.0, frac_hi),
+    )
 
     st_max = getattr(spec.kinematics, "shaketune_test_max_freq_hz", None)
     test_max_freq_hz = (
@@ -1282,6 +1361,8 @@ def _build_axis_result_from_context(
         measured_graph=ctx.meas_graph,
         simulated_graph=sim_graph,
         spectral_correlation=spectral_corr,
+        spectral_frac=spectral_frac,
+        frac_band_hz=frac_band_hz,
     )
 
     result = AxisCalibrationResult(
@@ -1310,6 +1391,9 @@ def _build_axis_result_from_context(
         measured_psd_divided_by_frequency=ctx.fit_psd.divided_by_frequency,
         measured_damping_ratio_true=measured_damping_true,
         simulated_damping_ratio_true=simulated_damping_true,
+        spectral_frac=spectral_frac,
+        spectral_band_nrmse=spectral_band_nrmse,
+        frac_band_hz=frac_band_hz,
     )
     return result, adjustments
 

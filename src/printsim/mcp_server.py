@@ -590,6 +590,13 @@ TOOLS_SCHEMA = [
                 "deep_bed_mesh_n": {"type": "integer", "default": 16, "minimum": 8, "maximum": 20},
                 "workspace_grid_n": {"type": "integer", "default": 3, "minimum": 2, "maximum": 5},
                 "include_z_extremes": {"type": "boolean", "default": True},
+                "include_pce_sensitivity": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Also run sparse Legendre PCE global sensitivity (Sobol S_i, S_Ti, pairwise S_ij)",
+                },
+                "pce_samples": {"type": "integer", "default": 48, "minimum": 16, "maximum": 256},
+                "pce_degree": {"type": "integer", "default": 2, "minimum": 1, "maximum": 4},
             },
             "required": ["yaml_text"],
         },
@@ -752,6 +759,11 @@ TOOLS_SCHEMA = [
                 "shaper": {"type": "string", "description": "Optional Klipper shaper name, e.g. mzv"},
                 "shaper_freq_hz": {"type": "number", "description": "Shaper frequency (Hz) when shaper is set"},
                 "include_series": {"type": "boolean", "default": False, "description": "Return the decimated time series"},
+                "enable_yaw": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Enable gantry beam-yaw DOF (theta_z) for dynamic racking & static A/B mismatch skew",
+                },
             },
             "required": ["yaml_text"],
         },
@@ -1423,6 +1435,9 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             deep_bed_mesh_n=int(args.get("deep_bed_mesh_n", 16)),
             workspace_grid_n=int(args.get("workspace_grid_n", 3)),
             include_z_extremes=bool(args.get("include_z_extremes", True)),
+            include_pce_sensitivity=bool(args.get("include_pce_sensitivity", False)),
+            pce_samples=int(args.get("pce_samples", 48)),
+            pce_degree=int(args.get("pce_degree", 2)),
         )
         # Keep MCP response compact by omitting full deep_simulation blob
         return {k: v for k, v in res.items() if k != "deep_simulation"}
@@ -1581,6 +1596,7 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             shaper_freq_hz=args.get("shaper_freq_hz"),
             include_series=bool(args.get("include_series", False)),
             include_frames=False,
+            enable_yaw=bool(args.get("enable_yaw", False)),
         )
         out.pop("layout", None)
         return out

@@ -953,25 +953,53 @@ def import_klipper_config(
                 )
 
     # ------------------------------------------------------------------
-    # 3. [tmc2209/tmc5160 stepper_*]
+    # 3. [tmc2209/tmc5160/tmc4671 stepper_*]
     # ------------------------------------------------------------------
-    tmc_currents: dict[str, tuple[float, str]] = {}
+    # Standard Klipper TMC stepper drivers specify run_current in RMS amperes per phase.
+    # Klipper/Kalico [tmc4671] FOC drivers specify run_current in PEAK phase amperes
+    # (I_rms = I_peak / sqrt(2); see kalico klippy/extras/tmc4671.py & foc_motor.py).
+    tmc_currents: dict[str, tuple[float, str, str]] = {}
+    tmc4671_xy_sections: list[str] = []
     for sec_name, sec_items in sections.items():
         m = _TMC_SECTION_RE.match(sec_name)
         if not m:
             continue
         parsed_sections.append(sec_name)
+        driver_kind = m.group(1).lower()
         stepper_target = m.group(2).lower()
+        is_peak_driver = driver_kind == "tmc4671"
+        if is_peak_driver and stepper_target.startswith(("stepper_x", "stepper_y")):
+            tmc4671_xy_sections.append(f"[{sec_name}]")
         if "run_current" in sec_items:
             raw_i, sec_label = sec_items["run_current"]
             i_val = _parse_float(raw_i, f"[{sec_name}].run_current", warnings)
             if i_val is not None:
-                if 0.1 < i_val <= 8.0:
-                    tmc_currents[stepper_target] = (i_val, sec_label)
-                else:
-                    warnings.append(
-                        f"Ignoring out-of-range [{sec_name}].run_current={i_val} A (expected (0.1, 8.0])."
+                i_rms = (i_val / math.sqrt(2.0)) if is_peak_driver else i_val
+                if 0.1 < i_rms <= 8.0:
+                    conv_note = (
+                        f"Converted [tmc4671] peak run_current ({i_val:g} A peak) "
+                        f"to RMS ({i_rms:.3f} A RMS = I_peak / sqrt(2))."
+                        if is_peak_driver
+                        else ""
                     )
+                    tmc_currents[stepper_target] = (i_rms, sec_label, conv_note)
+                else:
+                    max_allowed = "11.3 A peak (~8.0 A RMS)" if is_peak_driver else "8.0 A RMS"
+                    warnings.append(
+                        f"Ignoring out-of-range [{sec_name}].run_current={i_val} A "
+                        f"(expected > 0.1 A RMS and <= {max_allowed})."
+                    )
+
+    if tmc4671_xy_sections:
+        _record_spec_update(
+            "kinematics.drive_type",
+            "foc_servo",
+            unit=None,
+            provenance="config_imported",
+            source_section=", ".join(tmc4671_xy_sections),
+            source_key="section",
+            note="Detected [tmc4671] closed-loop FOC driver on XY stepper(s).",
+        )
 
     x_cur = tmc_currents.get("stepper_x")
     y_cur = tmc_currents.get("stepper_y")
@@ -987,6 +1015,7 @@ def import_klipper_config(
                     provenance="config_imported",
                     source_section=x_cur[1],
                     source_key="run_current",
+                    note=x_cur[2],
                 )
                 if proposed.kinematics.y_stepper is None:
                     proposed.kinematics.y_stepper = StepperSpec.model_validate(
@@ -999,11 +1028,12 @@ def import_klipper_config(
                     provenance="config_imported",
                     source_section=y_cur[1],
                     source_key="run_current",
+                    note=y_cur[2],
                 )
             else:
                 warnings.append(
-                    f"CoreXY stepper_x run_current ({x_cur[0]} A) differs from stepper_y ({y_cur[0]} A); "
-                    f"using stepper_x current for kinematics.xy_stepper.run_current_a."
+                    f"CoreXY stepper_x run_current ({x_cur[0]:.3f} A RMS) differs from stepper_y "
+                    f"({y_cur[0]:.3f} A RMS); using stepper_x current for kinematics.xy_stepper.run_current_a."
                 )
                 _record_spec_update(
                     "kinematics.xy_stepper.run_current_a",
@@ -1012,6 +1042,7 @@ def import_klipper_config(
                     provenance="config_imported",
                     source_section=x_cur[1],
                     source_key="run_current",
+                    note=x_cur[2],
                 )
         else:
             chosen = x_cur if x_cur is not None else y_cur
@@ -1028,6 +1059,7 @@ def import_klipper_config(
                 provenance="config_imported",
                 source_section=src_label,
                 source_key="run_current",
+                note=chosen[2],
             )
     else:
         omitted_fields.append(
@@ -1049,6 +1081,7 @@ def import_klipper_config(
             provenance="config_imported",
             source_section=z_cur[1],
             source_key="run_current",
+            note=z_cur[2],
         )
     else:
         omitted_fields.append(

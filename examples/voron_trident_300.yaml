@@ -53,8 +53,8 @@ kinematics:
     inductance_mh: 1.5
     steps_per_rev: 200
     supply_voltage_v: 24.0
-    rotor_inertia_kg_m2: 6.8e-6
-    motor_mass_g: 340
+    rotor_inertia_kg_m2: 8.45e-6
+    motor_mass_g: 350
   z_stepper:
     name: NEMA17-42mm Integrated TR8x4
     holding_torque_nm: 0.45

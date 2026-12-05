@@ -843,7 +843,11 @@ def build_extrusion_pressure_model(
     bowden_friction_mu: float | None = None,
 ) -> ExtrusionPressureModel | None:
     """Build a reusable transient pressure-advance model from ``spec`` and a solved ``thermal`` report."""
-    if not thermal.target_temp_reachable or thermal.max_volumetric_flow_mm3_s <= 0.0:
+    if (
+        not thermal.target_temp_reachable
+        or thermal.max_volumetric_flow_mm3_s <= 0.0
+        or thermal.target_temp_c > spec.toolhead.hotend.max_temp_c
+    ):
         return None
     fil_id = (filament_id or thermal.filament_id or "pla").lower()
     fil = get_filament(fil_id)
@@ -1421,9 +1425,13 @@ def simulate_pressure_advance(
         thermal = simulate_hotend_thermal(
             spec, target_temp_c=target_temp_c, filament_id=filament_id, nozzle_type=nozzle_type
         )
-    if not thermal.target_temp_reachable or thermal.max_volumetric_flow_mm3_s <= 0.0:
-        return None
     t_target = target_temp_c if target_temp_c is not None else thermal.target_temp_c
+    if (
+        not thermal.target_temp_reachable
+        or thermal.max_volumetric_flow_mm3_s <= 0.0
+        or t_target > spec.toolhead.hotend.max_temp_c
+    ):
+        return None
     resolved_nozzle_type = (nozzle_type or thermal.nozzle_type or "standard").lower()
     if resolved_nozzle_type not in ("standard", "cht"):
         resolved_nozzle_type = "standard"

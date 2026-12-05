@@ -6,7 +6,9 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel, Field, SerializerFunctionWrapHandler, field_validator, model_serializer, model_validator,
+)
 
 from .overrides import (
     BeltRoutingOverride,
@@ -1688,6 +1690,7 @@ _EDDY_PROBE_COMPATIBLE_TOOLHEADS: list[str] = [
     "vz_printhead_printed",
     "trinity_1_6_dav",
     "trinity_1_6_chube",
+    "p4t",
     "dreadnaught_cpap",
     "uap_v6",
     "fiberstream_cpap",
@@ -1991,6 +1994,24 @@ PROBE_MOUNT_CATALOG: dict[str, dict[str, Any]] = {
         "nozzle_recess_z_mm": 2.8,
         "mount_mass_g": 0.0,
         "mount_stiffness_n_per_mm": 240.0,
+        "is_integrated_chassis": True,
+        "is_polymer": True,
+        "compatible_probes": [
+            "cartographer_v3",
+            "cartographer_flat",
+            "cartographer_low_profile",
+            "beacon_revh",
+            "beacon_low_profile",
+        ],
+    },
+    "p4t": {
+        "toolhead_preset_id": "p4t",
+        "mount_asset_id": None,
+        "name": "Integrated P4T v1.4 Rear Eddy Boss",
+        "y_offset_from_nozzle_mm": 26.0,
+        "nozzle_recess_z_mm": 2.6,
+        "mount_mass_g": 0.0,
+        "mount_stiffness_n_per_mm": 230.0,
         "is_integrated_chassis": True,
         "is_polymer": True,
         "compatible_probes": [
@@ -4849,13 +4870,19 @@ class StepperSpec(BaseModel):
         "Requires torque at two or more currents under the same excitation.",
     )
     run_current_a: float = Field(
-        1.2, gt=0.1, le=25.0, description="Configured driver RMS run/peak current per phase (A)"
+        1.2,
+        gt=0.1,
+        le=25.0,
+        description=(
+            "Configured driver RMS phase current (A). Standard Klipper TMC drivers "
+            "(TMC2209/5160) specify RMS; for [tmc4671] FOC configs (peak A), divide by sqrt(2)."
+        ),
     )
     phase_resistance_ohm: float = Field(1.2, gt=0.05, description="Winding phase resistance R at 25C (Ohms)")
     inductance_mh: float = Field(1.5, gt=0, description="Winding phase inductance L (mH)")
     supply_voltage_v: float = Field(24.0, gt=0, le=400.0, description="Motor driver DC bus voltage (V)")
-    rotor_inertia_kg_m2: float = Field(6.8e-6, gt=0)
-    motor_mass_g: float = Field(340.0, gt=0)
+    rotor_inertia_kg_m2: float = Field(8.45e-6, gt=0)
+    motor_mass_g: float = Field(350.0, gt=0)
     steps_per_rev: int = Field(200, ge=100, description="200 for 1.8 deg, 400 for 0.9 deg")
     pole_pairs_override: int | None = Field(
         None,
@@ -4921,20 +4948,36 @@ class StepperSpec(BaseModel):
         area_ref_mm2 = 4.0 * 42.3 * 48.0 + 2.0 * (42.3**2)  # 11,700 mm^2 (NEMA 17 48 mm)
         return 4.6 * ((area_ref_mm2 / max(area_mm2, 1000.0)) ** 0.85)
 
-    def torque_at_rms_current_nm(self, i_rms_a: float) -> float:
+    def magnet_flux_retention(self, magnet_temp_c: float | None = None) -> float:
+        """Reversible NdFeB magnet remanence retention factor relative to 25°C (-0.12%/K).
+
+        When ``magnet_temp_c`` is ``None``, returns ``1.0`` (25°C reference flux).
+        """
+        if magnet_temp_c is None:
+            return 1.0
+        alpha_br = -0.0012  # Sintered NdFeB reversible remanence TCR (K^-1)
+        t_mag = max(-40.0, min(float(magnet_temp_c), 250.0))
+        return max(0.5, min(1.15, 1.0 + alpha_br * (t_mag - 25.0)))
+
+    def torque_at_rms_current_nm(
+        self, i_rms_a: float, magnet_temp_c: float | None = None
+    ) -> float:
         """Static torque at RMS phase current, anchored to the rated holding torque."""
         import math
 
+        flux_scale = self.magnet_flux_retention(magnet_temp_c)
         if self.torque_saturation_current_a is not None:
             scale = self.torque_saturation_current_a
-            return self.holding_torque_nm * (
-                math.tanh(max(i_rms_a, 0.0) / scale) / math.tanh(self.rated_current_a / scale)
+            return (
+                self.holding_torque_nm
+                * flux_scale
+                * (math.tanh(max(i_rms_a, 0.0) / scale) / math.tanh(self.rated_current_a / scale))
             )
         ratio = max(i_rms_a, 0.0) / max(self.rated_current_a, 0.1)
         if ratio <= 1.0:
-            return self.holding_torque_nm * ratio
+            return self.holding_torque_nm * flux_scale * ratio
         sat = 1.8
-        return self.holding_torque_nm * (1.0 + math.tanh(sat * (ratio - 1.0)) / sat)
+        return self.holding_torque_nm * flux_scale * (1.0 + math.tanh(sat * (ratio - 1.0)) / sat)
 
     @property
     def effective_holding_torque_nm(self) -> float:
@@ -4966,35 +5009,62 @@ class StepperSpec(BaseModel):
             return max((bus_utilization * self.supply_voltage_v) / math.sqrt(3.0), 1.0)
         return max(bus_utilization * self.supply_voltage_v, 1.0)
 
-    def dynamic_voltage_efficiency(self, rpm: float = 250.0, bus_utilization: float = 0.90) -> float:
+    def resistance_at_temp_ohm(self, winding_temp_c: float | None = None) -> float:
+        """Phase winding resistance R(T_w) in Ohms including copper TCR (+0.3854%/K from 25°C).
+
+        When ``winding_temp_c`` is ``None``, returns the 25°C datasheet ``phase_resistance_ohm``.
+        """
+        r_25 = float(self.phase_resistance_ohm)
+        if winding_temp_c is None:
+            return r_25
+        alpha_cu = 0.003854  # Copper TCR referenced to 25°C (0.00393 / (1 + 5*0.00393))
+        t_w = max(-40.0, min(float(winding_temp_c), 300.0))
+        return max(r_25 * (1.0 + alpha_cu * (t_w - 25.0)), 0.01)
+
+    def dynamic_voltage_efficiency(
+        self,
+        rpm: float = 250.0,
+        bus_utilization: float = 0.90,
+        winding_temp_c: float | None = None,
+        magnet_temp_c: float | None = None,
+    ) -> float:
         """Smooth back-EMF + inductive current-tracking efficiency eta_V in (0, 1] for EM stiffness & damping."""
         import math
 
         l_h = self.inductance_mh * 1e-3
         omega_mech = max(rpm, 10.0) * (2.0 * math.pi / 60.0)
         k_e, i_pk = self._phase_constants()
+        k_e *= self.magnet_flux_retention(magnet_temp_c)
+        r_ohm = self.resistance_at_temp_ohm(winding_temp_c)
         v_bemf = k_e * omega_mech
         v_inductive = omega_mech * self.pole_pairs * l_h * i_pk
-        v_res = i_pk * self.phase_resistance_ohm
+        v_res = i_pk * r_ohm
         v_bus_eff = self._effective_phase_bus_v(bus_utilization)
         v_headroom = max(v_bus_eff - v_res, 1.0)
         return 1.0 / math.sqrt(
             1.0 + ((v_res + v_bemf) / v_bus_eff) ** 2 + (v_inductive / v_headroom) ** 2
         )
 
-    def pullout_torque_efficiency(self, rpm: float = 250.0, bus_utilization: float = 0.90) -> float:
+    def pullout_torque_efficiency(
+        self,
+        rpm: float = 250.0,
+        bus_utilization: float = 0.90,
+        winding_temp_c: float | None = None,
+        magnet_temp_c: float | None = None,
+    ) -> float:
         """Piecewise phasor voltage-limited pull-out torque ratio in [0, 1].
 
-        Constant torque (1.0) up to corner speed where |(R + j*w_e*L)*I_pk + E| <= V_bus_eff;
-        above corner speed solves (R*I_q + E)^2 + (w_e*L*I_q)^2 = V_bus_eff^2 for I_q / I_pk.
+        Constant torque (1.0) up to corner speed where |(R(T_w) + j*w_e*L)*I_pk + E| <= V_bus_eff;
+        above corner speed solves (R(T_w)*I_q + E)^2 + (w_e*L*I_q)^2 = V_bus_eff^2 for I_q / I_pk.
         """
         import math
 
         k_e, i_pk = self._phase_constants()
+        k_e *= self.magnet_flux_retention(magnet_temp_c)
         omega_mech = max(rpm, 0.0) * (2.0 * math.pi / 60.0)
         v_bemf = k_e * omega_mech
         x_l = self.pole_pairs * omega_mech * (self.inductance_mh * 1e-3)
-        r_ohm = self.phase_resistance_ohm
+        r_ohm = self.resistance_at_temp_ohm(winding_temp_c)
         v_bus_eff = self._effective_phase_bus_v(bus_utilization)
 
         if math.hypot(r_ohm * i_pk + v_bemf, x_l * i_pk) <= v_bus_eff:
@@ -5007,9 +5077,28 @@ class StepperSpec(BaseModel):
         i_q = (-r_ohm * v_bemf + math.sqrt(max(0.0, disc))) / max(z2, 1e-12)
         return max(0.0, min(1.0, i_q / max(i_pk, 1e-9)))
 
-    def torsional_stiffness_nm_per_rad(self, rpm: float = 250.0) -> float:
-        """Electromagnetic torsional stiffness k_theta = p * T_hold(I) * eta_V (N·m/rad)."""
-        return self.pole_pairs * self.effective_holding_torque_nm * self.dynamic_voltage_efficiency(rpm)
+    def torsional_stiffness_nm_per_rad(
+        self,
+        rpm: float = 250.0,
+        winding_temp_c: float | None = None,
+        magnet_temp_c: float | None = None,
+    ) -> float:
+        """Electromagnetic torsional stiffness k_theta = p * T_hold(I, T_mag) * min(eta_V, eta_pullout) (N·m/rad).
+
+        Bounding by ``pullout_torque_efficiency`` keeps low/mid-speed stiffness unchanged while
+        ensuring stiffness drops cleanly to zero past back-EMF voltage collapse.
+        """
+        eta_v = self.dynamic_voltage_efficiency(
+            rpm, winding_temp_c=winding_temp_c, magnet_temp_c=magnet_temp_c
+        )
+        eta_pullout = self.pullout_torque_efficiency(
+            rpm, winding_temp_c=winding_temp_c, magnet_temp_c=magnet_temp_c
+        )
+        return (
+            self.pole_pairs
+            * self.torque_at_rms_current_nm(self.run_current_a, magnet_temp_c=magnet_temp_c)
+            * min(eta_v, eta_pullout)
+        )
 
     def rms_current_for_torque_a(self, torque_nm: float) -> float:
         """RMS phase current (A) that makes ``torque_nm``: the inverse of ``torque_at_rms_current_nm``.
@@ -5730,6 +5819,13 @@ class KinematicsSpec(BaseModel):
     # (the driver's own default is 100 Hz). See `fea/mechatronics.py` FOC_DEFAULT_*.
     servo_vel_bw_hz: float = Field(450.0, ge=20.0, le=500.0)
     servo_pos_bw_hz: float = Field(25.0, ge=5.0, le=150.0)
+    servo_vel_integrator: bool = Field(
+        False,
+        description=(
+            "Include TMC4671 SIMC velocity-loop integrator (omega_i = omega_v / 4) in coupled FOC "
+            "state-space & Bode margin checks (default False matches AWD Follower / Kalico FIL)."
+        ),
+    )
     notch_filter_hz: float | None = Field(None, ge=15.0, le=300.0)
     lpv_workspace_scheduling: bool = False
     awd_sync_mode: AwdSyncMode = "none"
@@ -6139,6 +6235,13 @@ TOOLHEAD_EXTRUDER_MOUNT_CATALOG: dict[str, dict[str, Any]] = {
         "has_integrated_extruder_mesh": False,
         "mount_pad_from_port0_mm": [0.0, -9.74, 32.1],
     },
+    "p4t": {
+        "default_extruder_id": "orbiter_v2",
+        "has_integrated_extruder_mesh": True,
+        "mount_pad_from_port0_mm": [0.0, -9.64, 24.5],
+        "integrated_stepper_rear_from_port0_mm": [-6.31, 32.85, 37.67],
+        "integrated_umbilical_tie_from_port0_mm": [-6.31, 34.0, 56.0],
+    },
     "xol_compact": {
         "default_extruder_id": "sherpa_mini",
         "has_integrated_extruder_mesh": True,
@@ -6322,6 +6425,7 @@ _NEMA14_TOOLHEADS: list[str] = [
     "vz_printhead_printed",
     "trinity_1_6_dav",
     "trinity_1_6_chube",
+    "p4t",
     "dreadnaught_cpap",
     "uap_v6",
     "fiberstream_cpap",
@@ -7366,6 +7470,16 @@ TOOLHEAD_UMBILICAL_CONNECTION_CATALOG: dict[str, dict[str, Any]] = {
         "strain_relief_stiffness_n_per_mm": 24.0,
         "notes": "Trinity 1.6 Chube rear-top umbilical strain relief.",
     },
+    "p4t": {
+        "connection_style": "nema14_pug_rear",
+        "connection_label": "P4T Rear-Top PUG Relief",
+        "exit_offset_mm": [-6.3, 10.0, 42.0],
+        "strain_relief_offset_mm": [-6.3, 16.0, 60.0],
+        "launch_elevation_deg": 52.0,
+        "coroute_with_cpap": False,
+        "strain_relief_stiffness_n_per_mm": 24.0,
+        "notes": "P4T v1.4 rear-top umbilical strain relief behind the 10-deg-tilted Orbiter 2 motor.",
+    },
     "heavy_uhf_long": {
         "connection_style": "cw2_pg7_rear",
         "connection_label": "Heavy UHF Rear-Top PG7 Gland",
@@ -7590,6 +7704,16 @@ TOOLHEAD_CPAP_INLET_CATALOG: dict[str, dict[str, Any]] = {
         "launch_dir": [0.0, 0.20, 0.98],
         "default_hose_id_mm": 15.0,
         "collar_stiffness_n_per_mm": 36.0,
+        "is_native_cpap": False,
+    },
+    "p4t": {
+        "collar_style": "top_vertical_coupler",
+        "collar_label": "P4T Aftermarket Front CPAP Adapter",
+        "inlet_from_port0_mm": [0.0, -24.0, 27.5],
+        "inlet_offset_mm": [0.0, -47.0, 27.5],
+        "launch_dir": [0.0, 0.20, 0.98],
+        "default_hose_id_mm": 15.0,
+        "collar_stiffness_n_per_mm": 35.0,
         "is_native_cpap": False,
     },
     "heavy_uhf_long": {
@@ -8419,6 +8543,36 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
             "Unibody wraps upper 25.7 mm of Chube Compact Ti shell below its cooling cutouts (Tet4 CMS of the printed unibody and ducts held by their CAD screws, no knockdown factor)."
         ),
     },
+    "p4t": {
+        "preset_id": "p4t",
+        "name": "P4T v1.4 Unibody (Dual-4010, Orbiter 2, PET-CF)",
+        "total_mass_g": 369.0,
+        "cog_offset_mm": [0.0, -21.4, 6.4],
+        "nozzle_offset_mm": [0.0, -32.64, -76.0],
+        "mount_material": "pet_cf_printed",
+        "body_construction": "compact_cage",
+        "internal_stiffness_n_per_mm": 1070.0,
+        "z_probe_type": "static_eddy",
+        "belt_plane_z_offset_mm": 0.0,
+        "cpap_blower_id": "none",
+        "extruder_type": "direct_drive",
+        "extruder_gear_ratio": 7.5,
+        "extruder_max_push_force_n": 92.0,
+        "default_hotend_preset_id": "trianglelab_dragon_ace_volcano",
+        "envelope_mm": [71.6, 69.3, 147.1],
+        "default_hardware_summary": (
+            "Official MonkeyBonkey22/P4T v1.4 STEP (P4T CAD V1.4.step): single-piece PET-CF unibody "
+            "(87.20 cm³ = 96.6 g printed @ 6 walls / 6 top-bottom / 40% infill) + Orbiter 2 left/right braces "
+            "(4.82 cm³ = 5.8 g) + 2x A4T backflow fan inserts (0.92 cm³ = 1.1 g) + Monolith Type 1 SLM Al "
+            "belt clamp (6.6 g, up to 12 mm belts) + 10°-rear-tilted LDO Orbiter v2.0 (135 g, 7.5:1) + "
+            "dual 4010 radial blowers (24 g) + rear 2510 axial HEF (6.4 g) + Beacon/Cartographer eddy probe "
+            "(3.5 g, 26.0 mm behind nozzle) + stainless fasteners/inserts (35.7 g) + HIWIN MGN12H (54 g) = "
+            "369 g on-rail excl. hotend (414 g dressed w/ 45 g Dragon Ace Volcano, CoG Y -22.6 mm / Z +0.4 mm "
+            "inside the MGN12H block; 432 g w/ 63 g Chube Compact on shared Z -76.0 mm nozzle datum; designer "
+            "solid-CAD total ~443 g / ~450 g IRL). Explicit bolted-assembly Tet4 CMS (4x M3x30 carriage + "
+            "4x M2.5x40 hotend w/ 6 mm washers + brace screws, no knockdown factor)."
+        ),
+    },
     "uap_v6": {
         "preset_id": "uap_v6",
         "name": "UAP V6 CPAP (Smolboi, Sherpa 5:1 + SLM Clamp)",
@@ -8708,7 +8862,10 @@ class BedSpec(BaseModel):
         "auto",
         description="Z-axis drive screw/belt mechanism (auto resolves from z_drive)",
     )
-    target_temp_c: float = Field(60.0, ge=20.0, le=160.0, description="Heated bed target temperature (C)")
+    target_temp_c: float = Field(
+        60.0, ge=20.0, le=160.0,
+        description="Heated bed target temperature (C). Omit to use the selected filament's bed temperature.",
+    )
     mount_type: BedMountType = Field(
         "kinematic_3pt",
         description=(
@@ -8726,6 +8883,15 @@ class BedSpec(BaseModel):
             "ratrig_vcore_3pt, vzbot_4rod_carrier, craz_wishbone, or generic_twin_rail"
         ),
     )
+
+    @model_serializer(mode="wrap")
+    def _serialize_bed(self, handler: SerializerFunctionWrapHandler):
+        # An omitted setpoint selects the filament profile, even when the explicit
+        # setpoint equals the 60 °C fallback used by standalone solvers.
+        data = handler(self)
+        if "target_temp_c" not in self.model_fields_set:
+            data.pop("target_temp_c", None)
+        return data
 
     @property
     def effective_z_leadscrew_type(self) -> str:

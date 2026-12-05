@@ -665,6 +665,7 @@ def _axis_detail(
         f"predicted_{ax}_recommended": pred_rec,
         f"{ax}_type_match": (rec == pred_rec) if (rec and pred_rec) else None,
         f"{ax}_fit_errors_pct": fit_errors or None,
+        f"measured_{ax}_fits_hz": {name: float(fits[name]["freq_hz"]) for name in fit_errors},
         f"{ax}_capped_fits": capped or None,
         f"measured_{ax}_peak_hz": float(peak) if peak is not None else None,
         f"predicted_{ax}_peak_hz": round(pred_peak, 2) if pred_peak is not None else None,
@@ -1069,6 +1070,41 @@ def save_benchmark_report(report: dict[str, Any], out_path: Path) -> Path:
     return out
 
 
+def _measurement_cohorts(report: dict[str, Any]) -> dict[str, dict]:
+    axes, gold_axes, gold_fits, sweeps = {}, {}, {}, {}
+    for row in report.get("machines", []):
+        for axis in ("x", "y"):
+            key = f"{row['id']}:{axis.upper()}"
+            hz = row.get(f"measured_{axis}_hz")
+            error = row.get(f"{axis}_error_pct")
+            if hz is not None and error is not None:
+                target = (hz, row.get(f"{axis}_shaper"))
+                axes[key] = (target, abs(error))
+                if row.get("gold"):
+                    gold_axes[key] = axes[key]
+            if row.get("gold"):
+                targets = row.get(f"measured_{axis}_fits_hz") or {}
+                for name, fit_error in (row.get(f"{axis}_fit_errors_pct") or {}).items():
+                    gold_fits[f"{key}:{name}"] = (targets.get(name), abs(fit_error))
+    for row in report.get("controlled_sweeps", []):
+        target = (row["baseline_machine"], row["variant_machine"], row["axis"], row["measured_ratio"])
+        sweeps[row["id"]] = (target, int(row["direction_match"]))
+    return {"axes": axes, "gold_axes": gold_axes, "gold_fits": gold_fits, "sweeps": sweeps}
+
+
+def _pair_measurements(old: dict, new: dict) -> dict:
+    shared = old.keys() & new.keys()
+    matched = sorted(k for k in shared if old[k][0] is not None and old[k][0] == new[k][0])
+    return {
+        "matched": len(matched),
+        "baseline_mean": sum(old[k][1] for k in matched) / len(matched) if matched else None,
+        "current_mean": sum(new[k][1] for k in matched) / len(matched) if matched else None,
+        "added": sorted(new.keys() - old.keys()),
+        "removed": sorted(old.keys() - new.keys()),
+        "changed": sorted(shared.difference(matched)),
+    }
+
+
 def compare_benchmark_reports(
     baseline: dict[str, Any],
     current: dict[str, Any],
@@ -1077,6 +1113,13 @@ def compare_benchmark_reports(
     """Diff a current shaper benchmark report against a saved baseline snapshot."""
     base_map = {m["id"]: m for m in baseline.get("machines", [])}
     curr_map = {m["id"]: m for m in current.get("machines", [])}
+    old_cohorts = _measurement_cohorts(baseline)
+    new_cohorts = _measurement_cohorts(current)
+    paired = {
+        f"paired_{key}": _pair_measurements(old, new_cohorts[key])
+        for key, old in old_cohorts.items()
+    }
+    changed = set(paired["paired_axes"]["changed"])
 
     machine_diffs: list[dict[str, Any]] = []
     improved_axes = 0
@@ -1105,7 +1148,10 @@ def compare_benchmark_reports(
             )
             row[f"baseline_{ax}_err_pct"] = b_err
             row[f"current_{ax}_err_pct"] = c_err
-            if b_err is not None and c_err is not None:
+            if f"{mid}:{ax.upper()}" in changed:
+                row[f"delta_{ax}_abs_err_pct"] = None
+                row[f"{ax}_status"] = "changed target"
+            elif b_err is not None and c_err is not None:
                 delta_abs = round(abs(c_err) - abs(b_err), 2)
                 row[f"delta_{ax}_abs_err_pct"] = delta_abs
                 if delta_abs < -eps_pct:
@@ -1135,6 +1181,7 @@ def compare_benchmark_reports(
         return round(c - b, 2)
 
     return {
+        **paired,
         "baseline_generated_at": baseline.get("generated_at"),
         "current_generated_at": current.get("generated_at"),
         "overall_mape_delta_pct": _diff_opt(

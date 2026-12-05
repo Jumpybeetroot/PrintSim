@@ -280,6 +280,26 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "are continuous rather than explicit bolt contacts); dressed mass is a bottom-up CAD/datasheet rollup."
             ),
         },
+        "p4t": {
+            "trust_pct": 86,
+            "basis": (
+                "Official MonkeyBonkey22/P4T v1.4 STEP (P4T CAD V1.4.step): exact solid volume rollup "
+                "(87.20 cm³ unibody + 4.82 cm³ Orbiter 2 braces = 102.3 g printed PET-CF at the designer's "
+                "Monolith settings: 6 walls, 6 top/bottom layers, 40% gyroid infill; plus 1.1 g A4T fan inserts, "
+                "6.6 g Monolith SLM Al belt clamp, 135 g Orbiter v2.0, 24 g dual 4010 blowers, 6.4 g 2510 HEF, "
+                "3.5 g Beacon, 35.7 g stainless fasteners/inserts, 54 g MGN12H = 369 g on-rail excl. hotend; "
+                "414 g dressed w/ 45 g Dragon Ace Volcano). 95.7k-elem explicit bolted-assembly Tet4 CMS of "
+                "the unibody and braces held by their CAD screws (4x M3x30 through the Monolith SLM clamp into "
+                "MGN12H, 4x M2.5x40 w/ 6 mm washers into the DAV heatsink, 4x M3x16 into the Orbiter braces) "
+                "through roughness-limited contact patches and steel shanks with no knockdown factor. Dressed CoG "
+                "(Y -22.6 mm, Z +0.4 mm) matches the designer's COM P4TV1_4.png render (-22.44 mm, -1.19 mm)."
+            ),
+            "caveat": (
+                "Dressed mass is a bottom-up CAD/datasheet rollup (author quotes ~443 g solid-CAD / ~450 g IRL; "
+                "no published scale weighing yet). The Chube Compact variant shares the Z = -76.0 mm nozzle datum "
+                "via manifest hotend_seat while reusing the V1.4 DAV unibody superelement."
+            ),
+        },
         "dreadnaught_cpap": {
             "trust_pct": 80,
             "basis": (

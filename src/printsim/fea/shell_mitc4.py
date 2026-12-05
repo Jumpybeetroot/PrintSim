@@ -330,13 +330,14 @@ def mitc4_shell_von_mises_mpa(
     d_bend_nm: float | None = None,
     e_mem_h_n_m: float | None = None,
     surface_modulus_pa: float | None = None,
-) -> float:
+) -> float | np.ndarray:
     """Recover peak top/bottom surface von Mises stress (MPa) at element center (0, 0).
 
     Layered recovery from the resultants: ``sigma = N * E_s / (E h)_mem +- M * E_s / (1 - nu^2)
     * (t / 2) / D``, i.e. the outer-fibre stress of a section whose surface layer has modulus
     ``E_s`` (``surface_modulus_pa``, e.g. a sandwich skin). With ``E_s`` left ``None`` it uses
     ``e_pa`` and reduces to the homogeneous ``N / t +- 6 M / t^2`` exactly.
+    Each column of a (24, cases) displacement array yields one peak stress.
     """
     r_mat, xy, _ = mitc4_local_frame(coords_3d)
     x = xy[:, 0]
@@ -393,12 +394,13 @@ def mitc4_shell_von_mises_mpa(
         sig_mem = n_res * (e_s / max(e_mem_h, 1e-9))
         sig_bend = m_res * (e_s / (1.0 - nu**2)) * (0.5 * t) / max(d_bend, 1e-12)
 
-    def _vm(sig: np.ndarray) -> float:
-        sx, sy, txy = float(sig[0]), float(sig[1]), float(sig[2])
-        return math.sqrt(max(sx * sx - sx * sy + sy * sy + 3.0 * txy * txy, 0.0))
+    def _vm_squared(sig: np.ndarray) -> np.ndarray:
+        sx, sy, txy = sig
+        return sx * sx - sx * sy + sy * sy + 3.0 * txy * txy
 
-    vm_pa = max(_vm(sig_mem + sig_bend), _vm(sig_mem - sig_bend))
-    return vm_pa * 1e-6
+    peak_squared = np.maximum(_vm_squared(sig_mem + sig_bend), _vm_squared(sig_mem - sig_bend))
+    vm_mpa = np.sqrt(np.maximum(peak_squared, 0.0)) * 1e-6
+    return float(vm_mpa) if vm_mpa.ndim == 0 else vm_mpa
 
 
 def _skew(vec: np.ndarray) -> np.ndarray:

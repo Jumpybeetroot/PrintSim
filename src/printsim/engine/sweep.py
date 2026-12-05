@@ -7,7 +7,6 @@ import copy
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 import hashlib
-import inspect
 import itertools
 import json
 import os
@@ -221,12 +220,8 @@ def _eval_printer_case_worker(
             "kalico_fine_detail": bool(eval_options.get("kalico_fine_detail", False)),
             "fine_detail_speed_mm_s": float(eval_options.get("fine_detail_speed_mm_s", 300.0)),
             "part_fields": bool(eval_options.get("part_fields", True)),
+            "minimum_cruise_ratio": float(eval_options.get("minimum_cruise_ratio", 0.0)),
         }
-        sig = inspect.signature(evaluate_printer)
-        if "minimum_cruise_ratio" in sig.parameters:
-            eval_kwargs["minimum_cruise_ratio"] = float(
-                eval_options.get("minimum_cruise_ratio", 0.0)
-            )
         report = evaluate_printer(spec, **eval_kwargs)
         diag = extract_diagnosis_from_report(report, include_gcode=include_gcode)
         elapsed_s = round(time.perf_counter() - t0, 4)

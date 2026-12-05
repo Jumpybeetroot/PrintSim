@@ -43,9 +43,11 @@ if TYPE_CHECKING:
 _DT_S: float = 0.0005
 
 
-def _belt_tooth_backlash_um(spec: PrinterSpec) -> float:
-    """Estimate belt tooth-flank reversal backlash (µm) by tooth profile, pretension, and AWD."""
-    belt = spec.gantry.belt
+def _axis_reversal_play_um(spec: PrinterSpec, axis: str) -> tuple[float, float]:
+    """Installed idler radial play and belt tooth-flank backlash, in µm."""
+    if spec.uses_linear_motor(axis):
+        return 0.0, 0.0
+    belt = spec.belt_for_axis(axis)
     btype = str(belt.type).lower()
     if "htd" in btype:
         base_um = 18.0  # Semicircular HTD profile exhibits high tooth-flank clearance
@@ -58,7 +60,16 @@ def _belt_tooth_backlash_um(spec: PrinterSpec) -> float:
     t0 = max(float(belt.pretension_n), 1.0)
     tension_scale = 1.0 / (1.0 + t0 / 35.0)
     awd_scale = 0.55 if (spec.architecture == "corexy" and spec.gantry.drive_mode == "awd") else 1.0
-    return float(base_um * tension_scale * awd_scale)
+    bkt_mat = get_material(spec.gantry.bracket_material)
+    chamber_c = spec.frame.chamber_temp_c
+    cte_play_um, _ = compute_bearing_cte_clearance_um(spec, chamber_c)
+    idler = idler_shaft_and_bearing_stiffness(
+        belt, double_shear=spec.gantry.double_shear_pulleys,
+        bracket_e_pa=bkt_mat.effective_modulus_pa(chamber_c),
+        radial_play_um_override=spec.model_overrides.bearing_clearance.radial_play_um,
+        thermal_clearance_um=cte_play_um,
+    )
+    return float(idler["bearing_play_um"]), base_um * tension_scale * awd_scale
 
 
 @dataclass
@@ -658,27 +669,17 @@ def simulate_time_domain_metrology(
     v_str = 0.008
     v_eps = 0.0015
 
-    bkt_mat = get_material(spec.gantry.bracket_material)
-    e_bkt_eff = bkt_mat.effective_modulus_pa(spec.frame.chamber_temp_c)
-    cte_play_um, _ = compute_bearing_cte_clearance_um(spec, spec.frame.chamber_temp_c)
-    idler_info = idler_shaft_and_bearing_stiffness(
-        spec.gantry.belt,
-        double_shear=spec.gantry.double_shear_pulleys,
-        bracket_e_pa=e_bkt_eff,
-        radial_play_um_override=spec.model_overrides.bearing_clearance.radial_play_um,
-        thermal_clearance_um=cte_play_um,
-    )
-    bearing_play_um = float(idler_info["bearing_play_um"])
-    tooth_backlash_um = _belt_tooth_backlash_um(spec)
-    reversal_backlash_um = bearing_play_um + tooth_backlash_um
-    half_play_xy_m = 0.5 * bearing_play_um * 1e-6
-    half_play_ab_m = (
-        0.5 * (0.35 * bearing_play_um + tooth_backlash_um) * 1e-6
-        if spec.architecture == "corexy"
-        else 0.0
-    )
-    if spec.architecture != "corexy":
-        half_play_xy_m += 0.5 * tooth_backlash_um * 1e-6
+    bearing_x, tooth_x = _axis_reversal_play_um(spec, "X")
+    if spec.architecture == "corexy":
+        reversal_backlash_um = bearing_x + tooth_x
+        half_play_x_m = half_play_y_m = 0.5e-6 * bearing_x
+        half_play_ab_m = 0.5e-6 * (0.35 * bearing_x + tooth_x)
+    else:
+        bearing_y, tooth_y = _axis_reversal_play_um(spec, "Y")
+        reversal_backlash_um = max(bearing_x + tooth_x, bearing_y + tooth_y)
+        half_play_x_m = 0.5e-6 * (bearing_x + tooth_x)
+        half_play_y_m = 0.5e-6 * (bearing_y + tooth_y)
+        half_play_ab_m = 0.0
 
     if is_foc and cfg.mode_space_torque_ff:
         # Mode-space torque FF + AWD direction_split compensates quadrant reversal stiction & play
@@ -686,7 +687,8 @@ def simulate_time_domain_metrology(
         f_break_x *= 0.55
         f_coulomb_y *= 0.55
         f_break_y *= 0.55
-        half_play_xy_m *= 0.70
+        half_play_x_m *= 0.70
+        half_play_y_m *= 0.70
         half_play_ab_m *= 0.70
 
     # Initialize state cleanly at phi = -pi/2: pos=(0, +R), vel=(+v_ball, 0)
@@ -714,7 +716,7 @@ def simulate_time_domain_metrology(
     u_trk_x = float(u_start[0])
     u_trk_y = float(u_start[1])
     bx_play = u_trk_x
-    by_play = u_trk_y - half_play_xy_m
+    by_play = u_trk_y - half_play_y_m
     ba_play = bx_play + by_play
     bb_play = bx_play - by_play
 
@@ -739,14 +741,14 @@ def simulate_time_domain_metrology(
         cur_sh_y = float(u_sh_y[k])
         u_trk_x = one_m_alpha * u_trk_x + alpha_trk * cur_sh_x
         u_trk_y = one_m_alpha * u_trk_y + alpha_trk * cur_sh_y
-        if u_trk_x - bx_play > half_play_xy_m:
-            bx_play = u_trk_x - half_play_xy_m
-        elif bx_play - u_trk_x > half_play_xy_m:
-            bx_play = u_trk_x + half_play_xy_m
-        if u_trk_y - by_play > half_play_xy_m:
-            by_play = u_trk_y - half_play_xy_m
-        elif by_play - u_trk_y > half_play_xy_m:
-            by_play = u_trk_y + half_play_xy_m
+        if u_trk_x - bx_play > half_play_x_m:
+            bx_play = u_trk_x - half_play_x_m
+        elif bx_play - u_trk_x > half_play_x_m:
+            bx_play = u_trk_x + half_play_x_m
+        if u_trk_y - by_play > half_play_y_m:
+            by_play = u_trk_y - half_play_y_m
+        elif by_play - u_trk_y > half_play_y_m:
+            by_play = u_trk_y + half_play_y_m
         if use_ab_play:
             # CoreXY A/B belt-loop reversal play (reverses at 45°/135°/225°/315°)
             ua_in = bx_play + by_play

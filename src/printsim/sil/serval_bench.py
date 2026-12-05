@@ -180,24 +180,43 @@ def _max_distance_to_polyline_fast(query_pts: np.ndarray, target_poly: np.ndarra
 
     try:
         from scipy.spatial import cKDTree  # in-function to avoid boot-time import overhead
-
-        # Densify sparse legs only for candidate lookup, then compute exact distance
-        # to the nearest incident segments of the original polyline.
-        m = len(target_poly)
-        seg_mids = 0.5 * (target_poly[:-1] + target_poly[1:])
-        tree = cKDTree(seg_mids)
-        k_nbr = min(4, len(seg_mids))
-        _, idxs = tree.query(query_pts, k=k_nbr)
-        if k_nbr == 1:
-            idxs = idxs[:, None]
-        best = np.full(len(query_pts), np.inf, dtype=float)
-        for col in range(idxs.shape[1]):
-            si = idxs[:, col]
-            d = _point_to_segment_dist_vectorized(query_pts, target_poly[si], target_poly[si + 1])
-            best = np.minimum(best, d)
-        return float(np.max(best))
     except ImportError:  # pragma: no cover - scipy is a core dependency
         return float(np.max(_point_to_polyline_distances(query_pts, target_poly)))
+
+    # Split long legs at collinear points so the search radius stays local even
+    # when sampling density varies sharply. This creates at most 2N segments.
+    legs = np.diff(target_poly, axis=0)
+    lengths = np.linalg.norm(legs, axis=1)
+    mean_length = float(np.mean(lengths))
+    if mean_length == 0.0:
+        return float(np.max(np.linalg.norm(query_pts - target_poly[0], axis=1)))
+    counts = np.maximum(1, np.ceil(lengths / mean_length).astype(int))
+    parent = np.repeat(np.arange(len(legs)), counts)
+    first = np.cumsum(counts) - counts
+    fraction = (np.arange(len(parent)) - first[parent]) / counts[parent]
+    starts = target_poly[parent] + fraction[:, None] * legs[parent]
+    ends = np.vstack((starts[1:], target_poly[-1]))
+    tree = cKDTree(0.5 * (starts + ends))
+    max_radius = 0.5 * np.max(np.linalg.norm(ends - starts, axis=1))
+
+    # A segment closer than the current upper bound has its midpoint within
+    # upper_bound + half_length. Check every such candidate in bounded batches.
+    worst = 0.0
+    for offset in range(0, len(query_pts), 128):
+        q = query_pts[offset : offset + 128]
+        _, nearest = tree.query(q)
+        best = _point_to_segment_dist_vectorized(q, starts[nearest], ends[nearest])
+        active = best > worst
+        if not np.any(active):
+            continue
+        q, best = q[active], best[active]
+        candidates = tree.query_ball_point(q, np.nextafter(best + max_radius, np.inf))
+        owners = np.repeat(np.arange(len(q)), [len(group) for group in candidates])
+        indices = np.concatenate(candidates).astype(int)
+        distances = _point_to_segment_dist_vectorized(q[owners], starts[indices], ends[indices])
+        np.minimum.at(best, owners, distances)
+        worst = max(worst, float(np.max(best)))
+    return worst
 
 
 def audit_corner_deviation(
@@ -252,7 +271,7 @@ def audit_corner_deviation(
     # point-to-segment distance from dense ideal reference points to the toolhead path.
     keep = np.ones(n, dtype=bool)
     if n > 2:
-        keep[1:-1] = np.hypot(np.diff(th_full[:-1, 0]), np.diff(th_full[:-1, 1])) > 1e-6
+        keep[1:-1] = np.any(th_full[1:-1] != th_full[:-2], axis=1)
     th_compact = th_full[keep]
     ideal_dense = _densify_polyline(ref, step_mm=_POLYLINE_STEP_MM)
     missed_mm = _max_distance_to_polyline_fast(ideal_dense, th_compact)

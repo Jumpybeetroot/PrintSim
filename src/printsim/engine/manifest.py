@@ -15,7 +15,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, is_dataclass
 import hashlib
-import inspect
 import json
 from pathlib import Path
 from typing import Any
@@ -44,7 +43,7 @@ from printsim.schema.retail_pricing import retail_price_catalog
 from printsim.thermal import FILAMENT_CATALOG
 
 MANIFEST_SCHEMA_VERSION = "1.0"
-SOLVER_SCHEMA_VERSION = "1.0"
+SOLVER_SCHEMA_VERSION = "1.1"
 
 _DEFAULT_TOOLHEAD_REL_POS: tuple[float, float, float] = (0.5, 0.5, 0.5)
 _DEFAULT_PANEL_MESH_N: int = 3
@@ -107,13 +106,20 @@ def _sha256_canonical(payload: Any) -> str:
     return _sha256_text(canonical_json(payload))
 
 
-def _normalize_spec_dict(spec: PrinterSpec | Mapping[str, Any]) -> tuple[PrinterSpec, dict[str, Any]]:
+def _normalize_spec_dict(
+    spec: PrinterSpec | Mapping[str, Any], *, solver_schema_version: str = SOLVER_SCHEMA_VERSION
+) -> tuple[PrinterSpec, dict[str, Any]]:
     if isinstance(spec, PrinterSpec):
         model = spec
     elif isinstance(spec, Mapping):
         model = PrinterSpec.model_validate(dict(spec))
     else:
         raise TypeError(f"Expected PrinterSpec or mapping, got {type(spec).__name__}")
+    # Version 1.0 recorded a numeric bed target even for omitted inputs. Use
+    # that recorded interpretation for a bundle and an externally supplied YAML alike.
+    if solver_schema_version == "1.0" and "target_temp_c" not in model.bed.model_fields_set:
+        bed = model.bed.model_copy(update={"target_temp_c": model.bed.target_temp_c})
+        model = model.model_copy(update={"bed": bed})
     return model, model.model_dump(mode="json")
 
 
@@ -328,7 +334,7 @@ def build_run_manifest(
 
     Private G-code text is **never** bundled unless ``bundle_gcode=True`` is explicitly passed.
     """
-    spec_model, spec_dict = _normalize_spec_dict(spec)
+    spec_model, spec_dict = _normalize_spec_dict(spec, solver_schema_version=solver_schema_version)
     eff_include_gcode = bool(gcode_text is not None) if include_gcode is None else bool(include_gcode)
     gcode_sha = compute_gcode_digest(gcode_text)
     numerical = _normalize_numerical_settings(
@@ -429,7 +435,7 @@ def replay_from_manifest(
             "Cannot replay RunManifest without a PrinterSpec: pass spec=... or build the manifest "
             "with bundle_spec=True."
         )
-    spec_model, spec_dict = _normalize_spec_dict(spec_source)
+    spec_model, spec_dict = _normalize_spec_dict(spec_source, solver_schema_version=m.solver_schema_version)
     if verify_digests:
         actual_spec_digest = _sha256_canonical(spec_dict)
         if actual_spec_digest != m.spec_digest:
@@ -475,12 +481,8 @@ def replay_from_manifest(
             ns.get("fine_detail_speed_mm_s", _DEFAULT_FINE_DETAIL_SPEED_MM_S)
         ),
         "part_fields": bool(ns.get("part_fields", _DEFAULT_PART_FIELDS)),
+        "minimum_cruise_ratio": float(ns.get("minimum_cruise_ratio", _DEFAULT_MINIMUM_CRUISE_RATIO)),
     }
-    sig = inspect.signature(evaluate_printer)
-    if "minimum_cruise_ratio" in sig.parameters:
-        eval_kwargs["minimum_cruise_ratio"] = float(
-            ns.get("minimum_cruise_ratio", _DEFAULT_MINIMUM_CRUISE_RATIO)
-        )
     return evaluate_printer(spec_model, **eval_kwargs)
 
 

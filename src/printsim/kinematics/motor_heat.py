@@ -87,10 +87,14 @@ def estimate_rotary_winding(
 ) -> RotaryWinding:
     current = xy_motor_rms_current_a(motor, spec.kinematics.drive_type, torque_nm)
     heat_w = motor.copper_loss_w(current)
+    temp_c = motor.estimated_winding_temp_c(spec.frame.chamber_temp_c, heat_w=heat_w)
     return RotaryWinding(
-        axis, motor, current, heat_w,
-        motor.estimated_winding_temp_c(spec.frame.chamber_temp_c, heat_w=heat_w),
-        100.0 * motor.dynamic_voltage_efficiency(0.7 * max_rpm),
+        axis,
+        motor,
+        current,
+        heat_w,
+        temp_c,
+        100.0 * motor.dynamic_voltage_efficiency(0.7 * max_rpm, winding_temp_c=temp_c),
     )
 
 

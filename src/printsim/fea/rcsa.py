@@ -353,7 +353,6 @@ def analyze_toolhead_rcsa(
         f_grid = np.linspace(10.0, 450.0, 441)
     else:
         f_grid = np.asarray(freqs_hz, dtype=float)
-    w = 2.0 * math.pi * np.maximum(f_grid, 1e-3)
     nf = len(f_grid)
 
     spec = assembly.spec
@@ -376,9 +375,6 @@ def analyze_toolhead_rcsa(
     m_mount = max(float(acc["effective_body_mass_g"]) * 1e-3 - 0.05, 0.05)
     rho_mount = m_mount / (A_mount * L_mount)
     zeta_mount = rcsa_substructure_damping_ratio(mmat, chamber_c)
-    Y_mount = beam_tip_receptance_4x4(
-        L_mount, e_mount, I_mount, g_mount, A_mount, rho_mount, f_grid, zeta=zeta_mount
-    )
 
     hb_mat = get_material(he.heatbreak_material)
     ri = 0.5 * he.heatbreak_id_mm * 1e-3
@@ -402,16 +398,6 @@ def analyze_toolhead_rcsa(
     L_hb = max(he.heatbreak_length_mm * 1e-3, 0.004)
     m_hb = A_hb * L_hb * hb_mat.density_kg_m3
     zeta_hb = rcsa_substructure_damping_ratio(hb_mat, chamber_c)
-    Y_hb = beam_tip_receptance_4x4(
-        L_hb,
-        hb_mat.youngs_modulus_pa,
-        I_hb,
-        hb_mat.effective_shear_modulus_pa,
-        A_hb,
-        hb_mat.density_kg_m3,
-        f_grid,
-        zeta=zeta_hb,
-    )
 
     blk_mat = get_material(he.block_material)
     L_noz_drop = abs(float(th.nozzle_offset_mm[2])) * 1e-3
@@ -422,16 +408,6 @@ def analyze_toolhead_rcsa(
     m_blk = max((float(he.block_mass_g) + float(acc["hotend_delta_g"])) * 1e-3 + 0.008, 0.010)
     rho_blk = m_blk / (A_blk * L_blk)
     zeta_blk = rcsa_substructure_damping_ratio(blk_mat, chamber_c)
-    Y_blk = beam_tip_receptance_4x4(
-        L_blk,
-        blk_mat.youngs_modulus_pa,
-        I_blk,
-        blk_mat.effective_shear_modulus_pa,
-        A_blk,
-        rho_blk,
-        f_grid,
-        zeta=zeta_blk,
-    )
 
     # 2. Extract bare carriage/gantry interface receptance from modal_result (avoid double-counting local toolhead whip)
     m_attached = m_mount + m_hb + m_blk
@@ -492,14 +468,6 @@ def analyze_toolhead_rcsa(
         k_rot_car = 2500.0
     j_car = 0.5 * (0.022**2) * m_bare
 
-    Y_car = np.zeros((nf, 2, 2), dtype=complex)
-    Y_car[:, 0, 0] = 1.0 / (k_modal - (w**2) * m_bare + 2j * z_f * w0 * w * m_modal)
-    Y_car[:, 1, 1] = 1.0 / (
-        k_rot_car
-        - (w**2) * j_car
-        + 1j * (2.0 * z_f * math.sqrt(k_rot_car * j_car)) * w
-    )
-
     # 3. Bolted joint impedances Z_j = K_j + i*w*C_j (Carriage-Mount J1 & Mount-Hotend J2)
     e_ratio = e_mount / 2.1e9
     k_u1 = 6.0e6 * e_ratio / (1.0 + 0.08 * e_ratio)
@@ -527,12 +495,6 @@ def analyze_toolhead_rcsa(
     c_u2 = 2.0 * zeta_j2 * math.sqrt(k_u2 * m_blk)
     c_t2 = 2.0 * zeta_j2 * math.sqrt(k_t2 * m_blk * ((L_hb + L_blk) ** 2))
 
-    Y_joint = np.zeros((nf, 6, 6), dtype=complex)
-    Y_joint[:, 0, 0] = 1.0 / (k_u1 + 1j * w * c_u1)
-    Y_joint[:, 1, 1] = 1.0 / (k_t1 + 1j * w * c_t1)
-    Y_joint[:, 2, 2] = 1.0 / (k_u2 + 1j * w * c_u2)
-    Y_joint[:, 3, 3] = 1.0 / (k_t2 + 1j * w * c_t2)
-
     # Compatibility matrix B (6 constraints on 14 DOFs: car[0:2], mount[2:6], hb[6:10], blk[10:14])
     B = np.zeros((6, 14), dtype=float)
     B[0, 0], B[0, 2] = 1.0, -1.0
@@ -542,10 +504,56 @@ def analyze_toolhead_rcsa(
     B[4, 8], B[4, 10] = 1.0, -1.0
     B[5, 9], B[5, 11] = 1.0, -1.0
 
-    Y_coupled = lm_fbs_couple([Y_car, Y_mount, Y_hb, Y_blk], B, Y_joint=Y_joint)
-
-    sensor_frf_mag = np.abs(Y_coupled[:, 0, 0])
-    nozzle_frf_mag = np.abs(Y_coupled[:, 12, 0])
+    def _eval_coupled_mags(f_arr: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        w_arr = 2.0 * math.pi * np.maximum(f_arr, 1e-3)
+        nf_loc = len(f_arr)
+        y_m = beam_tip_receptance_4x4(
+            L_mount, e_mount, I_mount, g_mount, A_mount, rho_mount, f_arr, zeta=zeta_mount
+        )
+        y_h = beam_tip_receptance_4x4(
+            L_hb,
+            hb_mat.youngs_modulus_pa,
+            I_hb,
+            hb_mat.effective_shear_modulus_pa,
+            A_hb,
+            hb_mat.density_kg_m3,
+            f_arr,
+            zeta=zeta_hb,
+        )
+        y_b = beam_tip_receptance_4x4(
+            L_blk,
+            blk_mat.youngs_modulus_pa,
+            I_blk,
+            blk_mat.effective_shear_modulus_pa,
+            A_blk,
+            rho_blk,
+            f_arr,
+            zeta=zeta_blk,
+        )
+        y_c = np.zeros((nf_loc, 2, 2), dtype=complex)
+        y_c[:, 0, 0] = 1.0 / (k_modal - (w_arr**2) * m_bare + 2j * z_f * w0 * w_arr * m_modal)
+        y_c[:, 1, 1] = 1.0 / (
+            k_rot_car
+            - (w_arr**2) * j_car
+            + 1j * (2.0 * z_f * math.sqrt(k_rot_car * j_car)) * w_arr
+        )
+        y_j = np.zeros((nf_loc, 6, 6), dtype=complex)
+        y_j[:, 0, 0] = 1.0 / (k_u1 + 1j * w_arr * c_u1)
+        y_j[:, 1, 1] = 1.0 / (k_t1 + 1j * w_arr * c_t1)
+        y_j[:, 2, 2] = 1.0 / (k_u2 + 1j * w_arr * c_u2)
+        y_j[:, 3, 3] = 1.0 / (k_t2 + 1j * w_arr * c_t2)
+        y_cpl = lm_fbs_couple([y_c, y_m, y_h, y_b], B, Y_joint=y_j)
+        s_mag = np.abs(y_cpl[:, 0, 0])
+        n_mag = np.abs(y_cpl[:, 12, 0])
+        if board_sub.get("active") and board_res_hz is not None and float(board_res_hz) > 10.0:
+            r_b = f_arr / float(board_res_hz)
+            z_b = max(float(board_sub.get("board_damping_ratio", 0.04)), 0.015)
+            trans_pcb = np.sqrt(
+                (1.0 + (2.0 * z_b * r_b) ** 2)
+                / np.maximum((1.0 - r_b**2) ** 2 + (2.0 * z_b * r_b) ** 2, 1e-12)
+            )
+            s_mag = s_mag * trans_pcb
+        return s_mag, n_mag
 
     # Couple toolhead PCB / ADXL mount substructure transmissibility into the sensor channel
     # while leaving the true nozzle-tip receptance unaffected (exact no-op when board is 'none').
@@ -554,22 +562,49 @@ def analyze_toolhead_rcsa(
     board_sub = compute_toolhead_board_substructure(spec)
     board_res_hz = board_sub.get("board_resonance_hz")
     pcb_artifact = bool(board_sub.get("pcb_artifact_detected", False))
-    if board_sub.get("active") and board_res_hz is not None and float(board_res_hz) > 10.0:
-        r_b = f_grid / float(board_res_hz)
-        z_b = max(float(board_sub.get("board_damping_ratio", 0.04)), 0.015)
-        trans_pcb = np.sqrt(
-            (1.0 + (2.0 * z_b * r_b) ** 2)
-            / np.maximum((1.0 - r_b**2) ** 2 + (2.0 * z_b * r_b) ** 2, 1e-12)
-        )
-        sensor_frf_mag = sensor_frf_mag * trans_pcb
+
+    sensor_frf_mag, nozzle_frf_mag = _eval_coupled_mags(f_grid)
 
     i_sen = int(np.argmax(sensor_frf_mag))
     i_noz = int(np.argmax(nozzle_frf_mag))
     sensor_peak_freq_hz = float(f_grid[i_sen])
     nozzle_tip_peak_freq_hz = float(f_grid[i_noz])
-
     peak_sen = max(float(sensor_frf_mag[i_sen]), 1e-18)
     peak_noz = float(nozzle_frf_mag[i_noz])
+
+    # Local sub-bin LM-FBS peak refinement eliminates coarse 1 Hz grid clipping and spurious
+    # peak-ratio jumps when a lightly damped mode crosses a half-Hz bin midpoint.
+    if nf >= 3:
+        df_grid = float(f_grid[1] - f_grid[0])
+        if df_grid > 0.15:
+            f_lo_all, f_hi_all = float(f_grid[0]), float(f_grid[-1])
+            ref_sen_grid = np.linspace(
+                max(f_lo_all, sensor_peak_freq_hz - df_grid),
+                min(f_hi_all, sensor_peak_freq_hz + df_grid),
+                41,
+            )
+            s_ref, n_ref_at_s = _eval_coupled_mags(ref_sen_grid)
+            j_sen = int(np.argmax(s_ref))
+            if float(s_ref[j_sen]) >= peak_sen:
+                sensor_peak_freq_hz = float(ref_sen_grid[j_sen])
+                peak_sen = max(float(s_ref[j_sen]), 1e-18)
+            if i_noz == i_sen:
+                j_noz = int(np.argmax(n_ref_at_s))
+                if float(n_ref_at_s[j_noz]) >= peak_noz:
+                    nozzle_tip_peak_freq_hz = float(ref_sen_grid[j_noz])
+                    peak_noz = float(n_ref_at_s[j_noz])
+            else:
+                ref_noz_grid = np.linspace(
+                    max(f_lo_all, nozzle_tip_peak_freq_hz - df_grid),
+                    min(f_hi_all, nozzle_tip_peak_freq_hz + df_grid),
+                    41,
+                )
+                _, n_ref = _eval_coupled_mags(ref_noz_grid)
+                j_noz = int(np.argmax(n_ref))
+                if float(n_ref[j_noz]) >= peak_noz:
+                    nozzle_tip_peak_freq_hz = float(ref_noz_grid[j_noz])
+                    peak_noz = float(n_ref[j_noz])
+
     whip_ratio = max(1.0, peak_noz / peak_sen)
 
     # 4. Quasi-static cantilever bending stiffness of [J1 + mount + J2 + heatbreak + block]

@@ -19,6 +19,7 @@ _R_GAS_J_MOLK = 8.3144626
 _NOZZLE_AMB_LOSS_W_K = 0.020
 _BLOCK_AMB_LOSS_W_K = 0.030
 _BLOCK_NOZZLE_LOSS_W_K = _NOZZLE_AMB_LOSS_W_K + _BLOCK_AMB_LOSS_W_K
+_PARASITIC_BLOCK_SINK_W_K = 0.016
 
 # 8-point Gauss-Legendre quadrature nodes and weights on [-1, 1] for Cross-WLF cone integration
 _GL8_NODES: tuple[float, ...] = (
@@ -60,7 +61,7 @@ class HotendThermalReport:
     cold_side_temp_c: float
     heat_creep_risk: bool
     max_volumetric_flow_mm3_s: float
-    flow_limiting_factor: str  # "heater_power", "melt_zone_conduction", "extruder_pressure"
+    flow_limiting_factor: str  # heater_power, melt_zone_conduction, extruder_pressure, hotend_temperature_rating
     max_linear_speed_02x04_mm_s: float
     extruder_pressure_margin: float
     max_overhang_deg: float
@@ -88,6 +89,8 @@ class HotendThermalReport:
     bed_equilibrium_temp_c: float = 60.0
     bed_target_temp_reachable: bool = True
     bed_heatup_status: str = "reached"  # "reached", "timeout", "unreachable"
+    hotend_max_temp_c: float = 300.0
+    target_exceeds_hotend_rating: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -95,6 +98,8 @@ class HotendThermalReport:
             "filament_name": self.filament_name,
             "glass_transition_c": round(self.glass_transition_c, 1),
             "target_temp_c": round(self.target_temp_c, 1),
+            "hotend_max_temp_c": round(self.hotend_max_temp_c, 1),
+            "target_exceeds_hotend_rating": self.target_exceeds_hotend_rating,
             "heatup_time_215c_s": (
                 round(self.heatup_time_215c_s, 1) if self.heatup_time_215c_s is not None else None
             ),
@@ -148,6 +153,7 @@ def solve_1d_fvm_conduction(
     right_dirichlet_temp_c: float | None = None,
     penalty_nodes: dict[int, tuple[float, float]] | None = None,
     sources_w: np.ndarray | None = None,
+    thermal_links_w_k: tuple[tuple[int, int, float], ...] = (),
 ) -> np.ndarray:
     """Solve steady 1D finite-volume conduction with Patankar harmonic face conductance.
 
@@ -168,6 +174,12 @@ def solve_1d_fvm_conduction(
         A[i, i + 1] -= g_face
         A[i + 1, i + 1] += g_face
         A[i + 1, i] -= g_face
+
+    for i, j, conductance in thermal_links_w_k:
+        A[i, i] += conductance
+        A[j, j] += conductance
+        A[i, j] -= conductance
+        A[j, i] -= conductance
 
     if g_amb_w_k is not None:
         for i in range(n):
@@ -280,20 +292,16 @@ def _solve_axial_hotend_fvm(
     heater_g = 1e4
     penalty_nodes = {b_idx: (heater_g, target_temp_c) for b_idx in block_indices}
 
-    sources_w = np.zeros(n, dtype=float)
-    if hs_indices:
-        q_rad = 0.016 * max(target_temp_c - t_amb, 0.0)
-        sources_w[hs_indices[0]] += q_rad * 0.65
-        if len(hs_indices) > 1:
-            sources_w[hs_indices[1]] += q_rad * 0.35
-
     temps = solve_1d_fvm_conduction(
         cell_lengths_m=dz_m,
         cell_kA=kA,
         g_amb_w_k=g_amb,
         t_amb_c=t_amb,
         penalty_nodes=penalty_nodes,
-        sources_w=sources_w,
+        thermal_links_w_k=(
+            (block_indices[-1], hs_indices[0], 0.65 * _PARASITIC_BLOCK_SINK_W_K),
+            (block_indices[-1], hs_indices[1], 0.35 * _PARASITIC_BLOCK_SINK_W_K),
+        ),
     )
     return [
         {"z_mm": round(float(z_mm[i]), 2), "temp_c": round(float(temps[i]), 1), "zone": zones[i]}
@@ -841,7 +849,13 @@ def simulate_hotend_thermal(
     t_target = target_temp_c if target_temp_c is not None else fil.print_temp_c
     t_amb = max(he.ambient_temp_c, spec.frame.chamber_temp_c)
     delta_t = max(t_target - t_amb, 0.0)
-    chamber_rep = simulate_chamber_and_cpap(spec, hotend_target_temp_c=t_target)
+    bed_filament_target = max(fil.bed_temp_c, 60.0)
+    bed_target = bed_target_temp_c
+    if bed_target is None:
+        bed_target = spec.bed.target_temp_c if "target_temp_c" in spec.bed.model_fields_set else bed_filament_target
+    chamber_rep = simulate_chamber_and_cpap(
+        spec, hotend_target_temp_c=t_target, bed_target_temp_c=bed_target
+    )
 
     # 1. Heatbreak axial thermal resistance R_hb = L / (k * A)
     r_in = (he.heatbreak_id_mm * 1e-3) * 0.5
@@ -856,9 +870,9 @@ def simulate_hotend_thermal(
             # High-static-pressure CPAP bleed air through shared heatsink duct slightly lowers R_hs
             hs_boost = 1.0 + 0.18 * min(1.0, chamber_rep.cpap_delivered_cfm / 10.0)
             r_hs = r_hs / hs_boost
-    q_hb_w = delta_t / (r_hb + r_hs)
-    q_parasitic_w = 0.016 * delta_t
-    t_cold = t_amb + (q_hb_w + q_parasitic_w) * r_hs
+    g_block_sink = 1.0 / r_hb + _PARASITIC_BLOCK_SINK_W_K
+    g_through_sink = 1.0 / (1.0 / g_block_sink + r_hs)
+    t_cold = t_amb + delta_t * g_through_sink * r_hs
     heat_creep_risk = t_cold > (fil.effective_heat_creep_temp_c - 6.0)
 
     # Solve 1D axial FVM temperature profile using Patankar harmonic conductances & filament k
@@ -874,14 +888,13 @@ def simulate_hotend_thermal(
         fil_diameter_m=ext.filament_diameter_mm * 1e-3,
     )
 
-    # Block + nozzle external convective & radiative loss (reconciled with 0.050 W/K FVM conductance)
-    q_conv_w = _BLOCK_NOZZLE_LOSS_W_K * delta_t
-    steady_loss_w = q_hb_w + q_conv_w
+    # Both the sink path and the direct nozzle/block losses draw on heater power.
+    k_loss_total = g_through_sink + _BLOCK_NOZZLE_LOSS_W_K
+    steady_loss_w = k_loss_total * delta_t
 
     # 3. Transient thermal capacitance & heat-up simulation to target_temp_c
     #    (stored in heatup_time_215c_s for API/UI schema compatibility)
     c_block = (he.block_mass_g * 1e-3) * block_mat.specific_heat_j_kgk + 0.005 * nozzle_mat.specific_heat_j_kgk + 2.5
-    k_loss_total = 1.0 / (r_hb + r_hs) + _BLOCK_NOZZLE_LOSS_W_K
     t_cur = t_amb
     dt = 0.25
     target_reachable = t_target <= t_amb or he.heater_power_w > steady_loss_w
@@ -914,14 +927,6 @@ def simulate_hotend_thermal(
     # 4. Bed heat-up time & reachability contract
     #    Honor explicit bed_target_temp_c / spec.bed.target_temp_c; otherwise use filament bed_target.
     #    (stored in bed_heatup_time_100c_s for API/UI schema compatibility)
-    bed_filament_target = max(fil.bed_temp_c, 60.0)
-    if bed_target_temp_c is not None:
-        bed_target = float(bed_target_temp_c)
-    elif "target_temp_c" in spec.bed.model_fields_set:
-        bed_target = float(spec.bed.target_temp_c)
-    else:
-        bed_target = bed_filament_target
-
     bed_mat = get_material(spec.bed.plate_material)
     c_bed = max((spec.bed.mass_g * 1e-3) * bed_mat.specific_heat_j_kgk, 10.0)
     bed_area_m2 = (spec.bed.size_mm[0] * spec.bed.size_mm[1]) * 1e-6
@@ -1031,7 +1036,11 @@ def simulate_hotend_thermal(
         nozzle_type=resolved_nozzle_type,
     )
 
-    if flow_power <= flow_coupled:
+    exceeds_rating = t_target > he.max_temp_c
+    if exceeds_rating:
+        max_flow = 0.0
+        limiting_factor = "hotend_temperature_rating"
+    elif flow_power <= flow_coupled:
         max_flow = flow_power
         limiting_factor = "heater_power"
     else:
@@ -1109,6 +1118,8 @@ def simulate_hotend_thermal(
         glass_transition_c=fil.glass_transition_c,
         target_temp_c=t_target,
         heatup_time_215c_s=heatup_time,
+        hotend_max_temp_c=he.max_temp_c,
+        target_exceeds_hotend_rating=exceeds_rating,
         target_temp_reachable=target_reachable,
         heatup_status=heatup_status,
         bed_heatup_time_100c_s=bed_time,

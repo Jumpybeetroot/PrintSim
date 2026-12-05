@@ -31,7 +31,7 @@ class MovePlan:
     accels_mm_s2: np.ndarray  # (n,)
     junction_v_mm_s: np.ndarray  # (n + 1,) entry speed of move i is junction_v[i]
     corner_angles_deg: np.ndarray  # (n,)
-    dwells_s: np.ndarray | None = None  # (n,) explicit G4 dwell durations (s)
+    dwells_s: np.ndarray | None = None  # (n,) time at fixed XYZ, including G4 and E-only moves
 
 
 def plan_moves(moves: list, kin) -> MovePlan:
@@ -44,6 +44,7 @@ def plan_moves(moves: list, kin) -> MovePlan:
     v_targets = np.zeros(n, dtype=float)
     accels = np.zeros(n, dtype=float)
     starts = np.zeros((n, 3), dtype=float)
+    dwells = np.zeros(n, dtype=float)
 
     for i, m in enumerate(moves):
         starts[i] = np.array(m.start_mm, dtype=float)
@@ -66,6 +67,9 @@ def plan_moves(moves: list, kin) -> MovePlan:
             # Zero-length E-only move (retract / unretract) stops XY motion at both ends
             v_targets[i] = 0.0
             accels[i] = kin.max_accel_mm_s2
+            dwells[i] = max(0.0, float(getattr(m, "dwell_s", 0.0)))
+            if dwells[i] == 0.0 and abs(m.extrude_mm) > 1e-6:
+                dwells[i] = abs(m.extrude_mm) / max(m.feedrate_mm_s, 1e-6)
 
     # Junction speed calculation between consecutive moves
     scv = kin.square_corner_velocity_mm_s
@@ -104,8 +108,6 @@ def plan_moves(moves: list, kin) -> MovePlan:
             continue
         v_max_exit = math.sqrt(junction_v[i] ** 2 + 2.0 * accels[i] * lengths[i])
         junction_v[i + 1] = min(junction_v[i + 1], v_max_exit)
-
-    dwells = np.array([max(0.0, float(getattr(m, "dwell_s", 0.0))) for m in moves], dtype=float)
 
     return MovePlan(
         starts_mm=starts,
@@ -166,7 +168,7 @@ def sample_trajectory(
     Each move follows its exact trapezoid at its planned entry/exit junction speeds. ``settle_s``
     of standstill is appended after a completed path. When a time cap cuts the path short,
     the last sample retains its commanded velocity and there is no settling interval.
-    Z and E motion are ignored (XY only).
+    Pure Z and E motion consume time with XY held at its current position.
     """
     # (t_start, t_acc, t_flat, t_dec, start_xy, dir_xy, v0, v_peak, accel) per XY move
     pieces: list[tuple] = []
@@ -186,7 +188,7 @@ def sample_trajectory(
             if max_duration_s is not None and t_cursor > max_duration_s:
                 break
             continue
-        if dist <= 1e-9 or float(np.linalg.norm(d_xy)) <= 1e-9:
+        if dist <= 1e-9:
             continue
         a = float(plan.accels_mm_s2[i]) * 1e-3
         v0 = float(plan.junction_v_mm_s[i]) * 1e-3

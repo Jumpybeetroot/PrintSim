@@ -1774,6 +1774,10 @@ def run_signoff_verification(
     bed_mesh_levels: tuple[int, int, int] | None = None,
     adaptive_workspace: bool = False,
     max_adaptive_points: int = 12,
+    include_pce_sensitivity: bool = False,
+    pce_samples: int = 48,
+    pce_degree: int = 2,
+    pce_max_groups: int = 6,
 ) -> dict[str, Any]:
     """Run Sign-Off Verification: fine-mesh convergence, workspace 3D FEA, 90% parametric bands."""
     t_total = time.perf_counter()
@@ -1918,6 +1922,23 @@ def run_signoff_verification(
     # Stage 3b: Damping uncertainty propagation (ringing decay distance band & ZV boundary sensitivity)
     damping_uncertainty = _compute_damping_uncertainty(spec, mf)
 
+    # Stage 3c (opt-in): Sparse Legendre PCE global sensitivity (Sobol S_i, S_Ti, pairwise S_ij)
+    pce_sensitivity: dict[str, Any] | None = None
+    pce_solves = 0
+    if include_pce_sensitivity:
+        from printsim.engine.pce_sensitivity import run_pce_global_sensitivity
+
+        preferred_ids = [str(d["group_id"]) for d in uncertainty.get("drivers", []) if d.get("group_id")]
+        pce_sensitivity = run_pce_global_sensitivity(
+            spec,
+            filament_id=filament_id,
+            n_samples=pce_samples,
+            max_degree=pce_degree,
+            max_groups=pce_max_groups,
+            preferred_group_ids=preferred_ids or None,
+        )
+        pce_solves = int(pce_sensitivity.get("num_fea_solves", 0))
+
     # Stage 4: Readiness checks & overall verdict
     verdict, checks = _build_readiness_checks(deep_verify, workspace_fea, uncertainty)
 
@@ -1929,6 +1950,7 @@ def run_signoff_verification(
         stage1_solves
         + int(workspace_fea["num_fea_solves"])
         + int(uncertainty["num_fea_solves"])
+        + pce_solves
     )
 
     result: dict[str, Any] = {
@@ -1957,6 +1979,8 @@ def run_signoff_verification(
     }
     if three_level_report is not None:
         result["three_level_convergence"] = three_level_report
+    if pce_sensitivity is not None:
+        result["pce_sensitivity"] = pce_sensitivity
     return result
 
 
@@ -3520,6 +3544,62 @@ def _shared_node_mac(
     return max(0.0, min(1.0, (num * num) / denom))
 
 
+def compute_shared_node_maf(
+    nv_a: dict[str, list[float]] | None,
+    nv_b: dict[str, list[float]] | None,
+    *,
+    top_n: int = 5,
+) -> dict[str, Any] | None:
+    """Modal Assurance Fit (MAF): per-DOF residual diagnostics across shared structural nodes.
+
+    MAC measures global eigenvector collinearity and can stay above 0.90 even when a single
+    localized DOF (e.g., carriage pitch or gantry corner) diverges sharply. MAF projects ``nv_b``
+    onto ``nv_a`` with optimal scalar alignment ``alpha = (a . b) / (b . b)`` and reports the
+    normalized residual vector ``r = (a - alpha * b) / ||a||_2`` along every node and axis.
+    Note that ``||r||_2^2 = 1 - MAC`` identically.
+    """
+    if not nv_a or not nv_b:
+        return None
+    common = sorted(set(nv_a.keys()) & set(nv_b.keys()))
+    if len(common) < 3:
+        return None
+    pa = np.array([c for nid in common for c in nv_a[nid][:3]], dtype=float)
+    pb = np.array([c for nid in common for c in nv_b[nid][:3]], dtype=float)
+    na2 = float(np.dot(pa, pa))
+    nb2 = float(np.dot(pb, pb))
+    if na2 <= 1e-24 or nb2 <= 1e-24:
+        return None
+    na = math.sqrt(na2)
+    alpha = float(np.dot(pa, pb)) / nb2
+    resid = (pa - alpha * pb) / na
+    abs_resid = np.abs(resid)
+    mac = max(0.0, min(1.0, (float(np.dot(pa, pb)) ** 2) / (na2 * nb2)))
+    l2_norm = float(np.linalg.norm(resid))
+    rms = l2_norm / math.sqrt(float(resid.size))
+    worst_dof_idx = int(np.argmax(abs_resid))
+    worst_dof_node = common[worst_dof_idx // 3]
+    worst_dof_axis = ("X", "Y", "Z")[worst_dof_idx % 3]
+    node_norms = np.linalg.norm(resid.reshape(len(common), 3), axis=1)
+    order = np.argsort(-node_norms)
+    worst_node = common[int(order[0])]
+    top_nodes = {
+        common[int(idx)]: round(float(node_norms[int(idx)]), 4)
+        for idx in order[: max(1, int(top_n))]
+    }
+    return {
+        "mac": round(mac, 4),
+        "maf_l2_residual": round(l2_norm, 4),
+        "maf_rms_dof_residual": round(rms, 4),
+        "maf_max_dof_residual": round(float(abs_resid[worst_dof_idx]), 4),
+        "maf_worst_dof_node": worst_dof_node,
+        "maf_worst_dof_axis": worst_dof_axis,
+        "maf_worst_node": worst_node,
+        "maf_worst_node_residual": round(float(node_norms[int(order[0])]), 4),
+        "maf_top_node_residuals": top_nodes,
+        "shared_node_count": len(common),
+    }
+
+
 def _mode_similarity(ma: dict[str, Any], mb: dict[str, Any]) -> tuple[float, float]:
     """Compute ``(total_similarity, shape_similarity)`` in ``[0, 1]`` for two mode descriptors."""
     part_sim = _cosine_abs_similarity(
@@ -3611,21 +3691,30 @@ def match_modes_across_levels(
         tot_s = float(tot_mat[i, j])
         axis_compat = _axis_compatibility(ma["dominant_axis"], mb["dominant_axis"])
         reliable = bool(shp_s >= similarity_threshold and axis_compat > 0.0)
-        matches.append(
-            {
-                "idx_a": i,
-                "idx_b": j,
-                "mode_number_a": int(ma["mode_number"]),
-                "mode_number_b": int(mb["mode_number"]),
-                "freq_a_hz": round(float(ma["frequency_hz"]), 4),
-                "freq_b_hz": round(float(mb["frequency_hz"]), 4),
-                "axis_a": str(ma["dominant_axis"]),
-                "axis_b": str(mb["dominant_axis"]),
-                "shape_similarity": round(shp_s, 4),
-                "total_similarity": round(tot_s, 4),
-                "reliable": reliable,
-            }
+        maf_info = compute_shared_node_maf(
+            ma.get("key_nodal_vectors"), mb.get("key_nodal_vectors")
         )
+        match_entry: dict[str, Any] = {
+            "idx_a": i,
+            "idx_b": j,
+            "mode_number_a": int(ma["mode_number"]),
+            "mode_number_b": int(mb["mode_number"]),
+            "freq_a_hz": round(float(ma["frequency_hz"]), 4),
+            "freq_b_hz": round(float(mb["frequency_hz"]), 4),
+            "axis_a": str(ma["dominant_axis"]),
+            "axis_b": str(mb["dominant_axis"]),
+            "shape_similarity": round(shp_s, 4),
+            "total_similarity": round(tot_s, 4),
+            "reliable": reliable,
+        }
+        if maf_info is not None:
+            match_entry["mac"] = maf_info["mac"]
+            match_entry["maf_max_dof_residual"] = maf_info["maf_max_dof_residual"]
+            match_entry["maf_worst_dof"] = (
+                f"{maf_info['maf_worst_dof_node']}.{maf_info['maf_worst_dof_axis']}"
+            )
+            match_entry["maf"] = maf_info
+        matches.append(match_entry)
     matches.sort(key=lambda m: int(m["idx_a"]))
 
     crossings: list[dict[str, Any]] = []

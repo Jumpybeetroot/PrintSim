@@ -15,6 +15,15 @@ from typing import Any
 import numpy as np
 
 
+#: Default rotor-only 4:1 FOC velocity-loop bandwidth (Hz) for the 25 kHz SIL plant.
+#: Unlike `mechatronics.py`'s decoupled 18:1 TMC4671 cascade (`servo_vel_bw_hz=450 Hz`,
+#: `servo_pos_bw_hz=25 Hz` on total rotor+carriage inertia), the SIL plant uses a rotor-only
+#: velocity gain (`m_rot * omega_v`) with `kp_p = omega_p` (default `omega_v / 4 = 45 Hz`) so
+#: the position pole stays below the ~125 Hz belt mode and 1000-line encoder quantization noise
+#: stays realistic. Set `foc_pos_bw_hz` explicitly to decouple the position loop.
+SIL_FOC_DEFAULT_VEL_BW_HZ: float = 180.0
+
+
 @dataclasses.dataclass
 class PlantParams:
     """Physical plant parameters in strict SI (with explicit friendly-unit labels)."""
@@ -35,7 +44,8 @@ class PlantParams:
     i_peak_max_a: float = 3.54
     v_bus_usable_v: float = 44.2
     encoder_counts_per_rev: int = 4000  # 1,000-line x 4 quadrature = 10 um/cnt
-    foc_vel_bw_hz: float = 180.0
+    foc_vel_bw_hz: float = SIL_FOC_DEFAULT_VEL_BW_HZ
+    foc_pos_bw_hz: float | None = None  # None -> foc_vel_bw_hz / 4.0 (4:1 cascade)
     adc_noise_rms_a: float = 0.015
     rail_friction_n: float = 2.0
     rail_friction_v0_m_s: float = 0.005
@@ -73,30 +83,50 @@ class PlantParams:
         drive_mode = str(spec.gantry.drive_mode).lower()
         motors_per_belt = 2 if drive_mode == "awd" else 1
 
-        # Motor electrical/mechanical specs from spec.kinematics.stepper if available
-        stepper = getattr(spec.kinematics, "stepper", None)
-        v_bus = float(getattr(spec.kinematics, "supply_voltage_v", 48.0) or 48.0) * 0.92
-        j_r = 8.2e-6
-        r_ph = 0.78
-        l_ph = 1.6e-3
-        i_pk = 3.54
-        kt_pk = 0.1556
+        # Motor electrical/mechanical specs from spec.kinematics.xy_stepper (with legacy .stepper fallback)
+        stepper = getattr(spec.kinematics, "xy_stepper", None)
+        if stepper is None:
+            stepper = getattr(spec.kinematics, "stepper", None)
+        v_bus_raw = getattr(stepper, "supply_voltage_v", None) if stepper is not None else None
+        if v_bus_raw is None:
+            v_bus_raw = getattr(spec.kinematics, "supply_voltage_v", 48.0)
+        v_bus = float(v_bus_raw or 48.0) * 0.92
+        j_r = cls.rotor_inertia_kg_m2
+        r_ph = cls.r_phase_ohm
+        l_ph = cls.l_phase_h
+        i_pk = cls.i_peak_max_a
+        kt_pk = cls.kt_peak_nm_per_a
         if stepper is not None:
+            j_si = getattr(stepper, "rotor_inertia_kg_m2", None)
             j_gcm2 = getattr(stepper, "rotor_inertia_g_cm2", None)
-            if j_gcm2:
+            if j_si:
+                j_r = float(j_si)
+            elif j_gcm2:
                 j_r = float(j_gcm2) * 1e-7
             r_val = getattr(stepper, "phase_resistance_ohm", None)
             if r_val:
                 r_ph = float(r_val)
-            l_val = getattr(stepper, "phase_inductance_mh", None)
+            l_val = getattr(stepper, "inductance_mh", None)
+            if l_val is None:
+                l_val = getattr(stepper, "phase_inductance_mh", None)
             if l_val:
                 l_ph = float(l_val) * 1e-3
-            i_rms = getattr(stepper, "rated_current_a", None)
-            if i_rms:
-                i_pk = float(i_rms) * math.sqrt(2.0)
+            i_rated = getattr(stepper, "rated_current_a", None)
+            i_run = getattr(stepper, "run_current_a", None)
+            i_rated_pk = float(i_rated) * math.sqrt(2.0) if i_rated else None
+            if i_run:
+                i_pk = float(i_run) * math.sqrt(2.0)
+            elif i_rated_pk:
+                i_pk = i_rated_pk
             ht = getattr(stepper, "holding_torque_nm", None)
-            if ht and i_pk > 0:
-                kt_pk = float(ht) / i_pk
+            kt_denom = i_rated_pk or i_pk
+            if ht and kt_denom > 0:
+                kt_pk = float(ht) / kt_denom
+        # Keep the 25 kHz rotor-only 4:1 SIL cascade bandwidth at SIL_FOC_DEFAULT_VEL_BW_HZ
+        # unless the caller overrides `PlantParams.foc_vel_bw_hz` / `foc_pos_bw_hz` directly;
+        # `spec.kinematics.servo_vel_bw_hz` (450 Hz) is sized for `mechatronics.py`'s decoupled
+        # 18:1 cascade (`servo_pos_bw_hz=25 Hz`) with a 1200 Hz current loop.
+        foc_vel_bw = cls.foc_vel_bw_hz
 
         # 2nd structural/frame mode (e.g. open-front portal racking on 2020 vs stiff 3030)
         f_frame = float(getattr(res.modal_fea, "fundamental_freq_hz", 0.0) or 0.0)
@@ -128,6 +158,7 @@ class PlantParams:
             l_phase_h=l_ph,
             i_peak_max_a=i_pk,
             v_bus_usable_v=v_bus,
+            foc_vel_bw_hz=foc_vel_bw,
             x_max_mm=float(bv[0]),
             y_max_mm=float(bv[1]),
             motors_per_belt=motors_per_belt,
@@ -223,7 +254,12 @@ def simulate_2d_coupled_plant(
 
     # Impedance-matched TMC4671 velocity/position cascade per motor
     kp_v = m_rot_motor * (2.0 * math.pi * params.foc_vel_bw_hz) / force_per_amp_motor
-    kp_p = 2.0 * math.pi * (params.foc_vel_bw_hz / 4.0)
+    pos_bw_hz = (
+        float(params.foc_pos_bw_hz)
+        if params.foc_pos_bw_hz is not None
+        else (params.foc_vel_bw_hz / 4.0)
+    )
+    kp_p = 2.0 * math.pi * pos_bw_hz
 
     # Linear interpolation of host_table onto 25 kHz FOC grid
     xr_ref = np.interp(t_grid, t_tab, x_mot_r_mm) * 1e-3

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+import itertools
 from typing import TYPE_CHECKING, Literal
 
 import numpy as np
@@ -61,6 +62,8 @@ _UNSET_CFG = object()
 FOC_DEFAULT_VEL_BW_HZ = 450.0
 FOC_DEFAULT_POS_BW_HZ = 25.0
 FOC_DEFAULT_CURR_BW_HZ = 1200.0
+FOC_MIN_PHASE_MARGIN_DEG = 35.0
+FOC_MIN_GAIN_MARGIN_DB = 8.0
 
 
 @dataclass(init=False)
@@ -84,6 +87,8 @@ class DriveControlConfig:
     mode_space_torque_ff: bool = False
     phase_correction_enabled: bool = False
     mslut_h4_tuned: bool = False
+    servo_vel_integrator: bool = False
+    servo_vel_i_alpha: float = 0.0
 
     def __init__(
         self,
@@ -104,6 +109,8 @@ class DriveControlConfig:
         encoder_ppr: int = 4000,
         phase_correction_enabled: bool = False,
         mslut_h4_tuned: bool = False,
+        servo_vel_integrator: bool = False,
+        servo_vel_i_alpha: float = 0.0,
     ) -> None:
         self.drive_type = drive_type
         self.servo_vel_bw_hz = float(servo_vel_bw_hz)
@@ -125,6 +132,8 @@ class DriveControlConfig:
         self.mode_space_torque_ff = bool(mode_space_torque_ff)
         self.phase_correction_enabled = bool(phase_correction_enabled)
         self.mslut_h4_tuned = bool(mslut_h4_tuned)
+        self.servo_vel_integrator = bool(servo_vel_integrator)
+        self.servo_vel_i_alpha = min(max(float(servo_vel_i_alpha), 0.0), 0.99)
 
 
 @dataclass
@@ -160,6 +169,11 @@ class CoupledMechatronicsModel:
     T_cart: np.ndarray | None = None
     k_em_per_motor_arr: np.ndarray | None = None
     b_em_per_motor_arr: np.ndarray | None = None
+    foc_phase_margin_deg: float | None = None
+    foc_gain_margin_db: float | None = None
+    foc_vector_margin: float | None = None
+    foc_gain_crossover_hz: float | None = None
+    foc_stability_risk: bool = False
 
     @property
     def state_dim(self) -> int:
@@ -190,6 +204,27 @@ class CoupledMechatronicsModel:
             "mode_freqs_hz": [round(float(f), 2) for f in self.mode_freqs_hz],
             "xy_cross_coupling_pct": round(float(self.xy_cross_coupling_pct), 2),
             "midband_instability_risk": bool(self.midband_instability_risk),
+            "foc_stability_risk": bool(self.foc_stability_risk),
+            "foc_phase_margin_deg": (
+                round(float(self.foc_phase_margin_deg), 2)
+                if self.foc_phase_margin_deg is not None and math.isfinite(self.foc_phase_margin_deg)
+                else None
+            ),
+            "foc_gain_margin_db": (
+                round(float(self.foc_gain_margin_db), 2)
+                if self.foc_gain_margin_db is not None and math.isfinite(self.foc_gain_margin_db)
+                else None
+            ),
+            "foc_vector_margin": (
+                round(float(self.foc_vector_margin), 4)
+                if self.foc_vector_margin is not None and math.isfinite(self.foc_vector_margin)
+                else None
+            ),
+            "foc_gain_crossover_hz": (
+                round(float(self.foc_gain_crossover_hz), 1)
+                if self.foc_gain_crossover_hz is not None and math.isfinite(self.foc_gain_crossover_hz)
+                else None
+            ),
         }
 
 
@@ -213,6 +248,9 @@ class WorkspaceFRFMap:
     drive_type: str
     midband_instability_risk: bool
     is_spatial_spread_pct: float = 0.0
+    foc_min_phase_margin_deg: float | None = None
+    foc_min_gain_margin_db: float | None = None
+    foc_stability_risk: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -236,6 +274,17 @@ class WorkspaceFRFMap:
             "reflected_rotor_mass_g": round(float(self.reflected_rotor_mass_g), 2),
             "drive_type": self.drive_type,
             "midband_instability_risk": bool(self.midband_instability_risk),
+            "foc_stability_risk": bool(self.foc_stability_risk),
+            "foc_min_phase_margin_deg": (
+                round(float(self.foc_min_phase_margin_deg), 2)
+                if self.foc_min_phase_margin_deg is not None and math.isfinite(self.foc_min_phase_margin_deg)
+                else None
+            ),
+            "foc_min_gain_margin_db": (
+                round(float(self.foc_min_gain_margin_db), 2)
+                if self.foc_min_gain_margin_db is not None and math.isfinite(self.foc_min_gain_margin_db)
+                else None
+            ),
         }
 
 
@@ -620,29 +669,35 @@ def close_foc_servo_loop(
     t_ref: np.ndarray,
     omega_c: float,
     notch: tuple[float, float, float] | None = None,
+    vel_integrator_rad_s: float = 0.0,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Close a P-position / P-velocity FOC cascade around each motor of an open mechanical model.
+    """Close a P-position / P(I)-velocity FOC cascade around each motor of an open mechanical model.
 
     `a_mech` is the `2 n_dof` mechanical state matrix `[q, q']` with no servo spring or damper on the
     motor DOFs. Each motor `i` (DOF `motor_dofs[i]`, mass `motor_mass_kg[i]`, all in belt
     coordinates) gets the torque command
 
-        tau_i = k_i (r_i - q_i) - b_i q_i',   r = t_ref @ u,
+        tau_i = k_i (r_i - q_i) - b_i q_i' [+ x_{I,i}],   r = t_ref @ u,
 
     the TMC4671 cascade with the position loop's output as the velocity target (`k_i = b_i omega_p`).
+    When ``vel_integrator_rad_s > 0`` (opt-in SIMC ``PID_VELOCITY_I`` with corner frequency
+    ``omega_i = (1 - alpha) * omega_v / 4``, matching standalone/Leader TMC4671 auto-tune; zero by
+    default to match Kalico's FIL simulator and AWD Follower during ``position_equalizer`` sync),
+    each motor adds an integrator state ``x_{I,i}' = omega_i * (k_i (r_i - q_i) - b_i q_i')`` so
+    ``tau_i(s) = (1 + omega_i / s) * (k_i (r_i - q_i) - s b_i q_i)``.
     `tau_i` passes the `BIQUAD_T` torque-target filter when `notch = (omega_n, zeta_zero, zeta_pole)`
     is given, `H(s) = (s^2 + 2 zeta_zero omega_n s + omega_n^2) / (s^2 + 2 zeta_pole omega_n s +
     omega_n^2)`, then the current loop, a first-order lag `omega_c / (s + omega_c)`, whose output is the
-    force on the rotor. There is no integrator, as in Kalico's firmware-in-the-loop simulator and on the
-    Follower during AWD sync (its `PID_VELOCITY_I` is zeroed).
+    force on the rotor.
 
-    Returns `(A, B)`: states `[q, q', z]`, with 3 controller states per motor with a notch (2 filter, 1
-    current) and 1 without. At DC every filter has unit gain, so the static model, and the DC gain from
-    `u` to any mechanical DOF, are those of the fixed spring `k_i` the old model put on the rotor.
+    Returns `(A, B)`: states `[q, q', z]`, with ``1 + (2 if notch) + (1 if vel_integrator)``
+    controller states per motor.
     """
     n_mot = len(motor_dofs)
     n_in = int(t_ref.shape[1])
-    n_z = 3 if notch is not None else 1
+    omega_i = max(float(vel_integrator_rad_s), 0.0)
+    use_vi = omega_i > 0.0
+    n_z = 1 + (2 if notch is not None else 0) + (1 if use_vi else 0)
     n_mech = 2 * n_dof
     n = n_mech + n_z * n_mot
     a_cl = np.zeros((n, n), dtype=float)
@@ -652,16 +707,29 @@ def close_foc_servo_loop(
         dof = int(dof)
         k_i = float(k_servo_n_m[i])
         b_i = float(b_servo_ns_m[i])
-        # Torque command as a row over the states, plus its reference input row
-        tau_row = np.zeros(n, dtype=float)
-        tau_row[dof] = -k_i
-        tau_row[n_dof + dof] = -b_i
-        tau_in = k_i * t_ref[i, :]
+        # Proportional velocity-error torque command as a row over states, plus reference input row
+        prop_row = np.zeros(n, dtype=float)
+        prop_row[dof] = -k_i
+        prop_row[n_dof + dof] = -b_i
+        prop_in = k_i * t_ref[i, :]
         base = n_mech + n_z * i
-        i_cur = base + n_z - 1
+        cursor = base
+        if use_vi:
+            # Velocity-loop integrator state in force units: x_I' = omega_i * (k_i(r-q) - b_i q')
+            i_int = cursor
+            cursor += 1
+            a_cl[i_int, :] += omega_i * prop_row
+            b_cl[i_int, :] += omega_i * prop_in
+            tau_row = prop_row.copy()
+            tau_row[i_int] += 1.0
+            tau_in = prop_in
+        else:
+            tau_row, tau_in = prop_row, prop_in
+
         if notch is not None:
             omega_n, zeta_zero, zeta_pole = (float(v) for v in notch)
-            w1, w2 = base, base + 1
+            w1, w2 = cursor, cursor + 1
+            cursor += 2
             # w1' = w2, w2' = -omega_n^2 w1 - 2 zeta_pole omega_n w2 + tau
             a_cl[w1, w2] = 1.0
             a_cl[w2, w1] = -(omega_n**2)
@@ -674,12 +742,183 @@ def close_foc_servo_loop(
             y_in = tau_in
         else:
             y_row, y_in = tau_row, tau_in
+        i_cur = cursor
         # Current loop: i' = omega_c (y - i); the rotor feels F = i
         a_cl[i_cur, :] += float(omega_c) * y_row
         a_cl[i_cur, i_cur] -= float(omega_c)
         b_cl[i_cur, :] += float(omega_c) * y_in
         a_cl[n_dof + dof, i_cur] += 1.0 / float(motor_mass_kg[i])
     return a_cl, b_cl
+
+
+def compute_foc_loop_stability_margins(
+    a_mech: np.ndarray,
+    n_dof: int,
+    motor_dofs: list[int] | np.ndarray,
+    motor_mass_kg: np.ndarray,
+    k_servo_n_m: np.ndarray,
+    b_servo_ns_m: np.ndarray,
+    omega_c: float,
+    notch: tuple[float, float, float] | None = None,
+    closed_loop_eigvals: np.ndarray | None = None,
+    vel_integrator_rad_s: float = 0.0,
+) -> dict[str, float | bool | None]:
+    """Compute exact MIMO open-loop characteristic-loci gain/phase/vector margins for a FOC cascade.
+
+    Breaks the loop at the motor force inputs of ``close_foc_servo_loop`` and evaluates the
+    return-ratio matrix ``L(jw) = H_c(jw) * (diag(k_s) G_q(jw) + diag(b_s) G_v(jw))`` across the
+    belt anti-resonance and current-loop crossover band. Characteristic loci ``lambda_k(jw)``
+    satisfy ``det(I + L(s)) = prod_k (1 + lambda_k(s)) = 0``, capturing both symmetric (X/Y)
+    and antisymmetric (AWD motor-differential) stability margins identically.
+    """
+    m_dofs = [int(d) for d in motor_dofs]
+    n_mot = len(m_dofs)
+    if n_mot == 0:
+        return {
+            "phase_margin_deg": None,
+            "gain_margin_db": None,
+            "vector_margin": None,
+            "gain_crossover_hz": None,
+            "stability_risk": False,
+        }
+
+    f_curr_hz = max(float(omega_c) / (2.0 * math.pi), 50.0)
+    f_hi = max(3.5 * f_curr_hz, 4000.0)
+    freqs = np.geomspace(1.0, f_hi, 160, dtype=float)
+    if notch is not None:
+        f_n = max(float(notch[0]) / (2.0 * math.pi), 2.0)
+        extra = np.linspace(max(1.0, 0.7 * f_n), min(f_hi, 1.35 * f_n), 28, dtype=float)
+        freqs = np.unique(np.concatenate([freqs, extra]))
+
+    omega = 2.0 * math.pi * freqs
+    s_vec = 1j * omega
+    n_state = a_mech.shape[0]
+    b_m = np.zeros((n_state, n_mot), dtype=float)
+    for i, dof in enumerate(m_dofs):
+        b_m[n_dof + dof, i] = 1.0 / max(float(motor_mass_kg[i]), 1e-12)
+
+    eye_s = np.eye(n_state, dtype=complex)
+    mats = s_vec[:, None, None] * eye_s[None, :, :] - a_mech[None, :, :]
+    rhs = np.broadcast_to(b_m[None, :, :].astype(complex), (len(freqs), n_state, n_mot))
+    x_sol = np.linalg.solve(mats, rhs)
+
+    k_s = np.asarray(k_servo_n_m, dtype=float)
+    b_s = np.asarray(b_servo_ns_m, dtype=float)
+    g_q = x_sol[:, m_dofs, :]
+    g_v = x_sol[:, [n_dof + d for d in m_dofs], :]
+    g_fb = k_s[None, :, None] * g_q + b_s[None, :, None] * g_v
+
+    h_c = float(omega_c) / (s_vec + float(omega_c))
+    omega_i = max(float(vel_integrator_rad_s), 0.0)
+    if omega_i > 0.0:
+        h_c = h_c * (1.0 + omega_i / s_vec)
+    if notch is not None:
+        w_n, zeta_z, zeta_p = (float(v) for v in notch)
+        h_c = h_c * (
+            (s_vec * s_vec + 2.0 * zeta_z * w_n * s_vec + w_n * w_n)
+            / (s_vec * s_vec + 2.0 * zeta_p * w_n * s_vec + w_n * w_n)
+        )
+
+    l_all = h_c[:, None, None] * g_fb
+    raw_loci = np.linalg.eigvals(l_all)  # (n_f, n_mot)
+    vector_margin = float(np.min(np.abs(1.0 + raw_loci)))
+
+    # Track continuous characteristic-locus branches across frequency via exact assignment (n_mot <= 4).
+    tracked = np.empty_like(raw_loci)
+    order0 = np.argsort(-np.abs(raw_loci[0]))
+    tracked[0] = raw_loci[0, order0]
+    if n_mot == 1:
+        tracked[:, 0] = raw_loci[:, 0]
+    elif n_mot <= 5:
+        perms = list(itertools.permutations(range(n_mot)))
+        for idx in range(1, len(freqs)):
+            prev = tracked[idx - 1]
+            cur = raw_loci[idx]
+            best_p = min(
+                perms,
+                key=lambda p: sum(abs(cur[p[k]] - prev[k]) for k in range(n_mot)),
+            )
+            tracked[idx] = cur[list(best_p)]
+    else:
+        for idx in range(1, len(freqs)):
+            prev = tracked[idx - 1]
+            cur = raw_loci[idx]
+            remaining = list(range(n_mot))
+            for k in range(n_mot):
+                pick = min(remaining, key=lambda j: abs(cur[j] - prev[k]))
+                tracked[idx, k] = cur[pick]
+                remaining.remove(pick)
+
+    pm_min: float | None = None
+    gm_min: float | None = None
+    f_gc_min: float | None = None
+    for k in range(n_mot):
+        branch = tracked[:, k]
+        mag = np.abs(branch)
+        ang = np.angle(branch)
+        # Anchor low-frequency phase below 0 rad: free-rotor double integrator sits near -pi
+        # (and near -3*pi/2 when velocity PI integration is active).
+        if omega_i > 0.0:
+            if ang[0] > 0.0:
+                ang[0] -= 2.0 * math.pi
+        elif ang[0] > 0.5 * math.pi:
+            ang[0] -= 2.0 * math.pi
+        phase_deg = np.degrees(np.unwrap(ang))
+
+        # Gain crossovers: |lambda_k(jw)| == 1
+        d_mag = mag - 1.0
+        for j in range(len(freqs) - 1):
+            if d_mag[j] == 0.0:
+                t = 0.0
+            elif d_mag[j] * d_mag[j + 1] < 0.0:
+                t = -d_mag[j] / (d_mag[j + 1] - d_mag[j])
+            else:
+                continue
+            phi_gc = float(phase_deg[j] + t * (phase_deg[j + 1] - phase_deg[j]))
+            pm = 180.0 + phi_gc
+            f_gc = float(freqs[j] + t * (freqs[j + 1] - freqs[j]))
+            if pm_min is None or pm < pm_min:
+                pm_min = pm
+                f_gc_min = f_gc
+
+        # Phase crossovers: phase crosses -180 deg (or odd multiples <= -180 deg).
+        # Falling phase (dphi/dw < 0) gives upper GM = -20*log10(|L|); rising phase
+        # (dphi/dw > 0, conditionally stable Type-3 PI loop) gives lower GM = +20*log10(|L|).
+        for target_deg in (-180.0, -540.0):
+            d_ph = phase_deg - target_deg
+            for j in range(len(freqs) - 1):
+                if d_ph[j] == 0.0:
+                    t = 0.0
+                elif d_ph[j] * d_ph[j + 1] < 0.0:
+                    t = -d_ph[j] / (d_ph[j + 1] - d_ph[j])
+                else:
+                    continue
+                mag_pc = float(mag[j] + t * (mag[j + 1] - mag[j]))
+                if mag_pc > 1e-12:
+                    rising = (phase_deg[j + 1] - phase_deg[j]) > 0.0
+                    gm_db = (20.0 if rising else -20.0) * math.log10(mag_pc)
+                    if gm_min is None or gm_db < gm_min:
+                        gm_min = gm_db
+
+    unstable = (
+        closed_loop_eigvals is not None
+        and len(closed_loop_eigvals) > 0
+        and bool(np.max(closed_loop_eigvals.real) >= 0.0)
+    )
+    if gm_min is None and not unstable:
+        gm_min = math.inf
+    stability_risk = (
+        unstable
+        or (pm_min is not None and pm_min < FOC_MIN_PHASE_MARGIN_DEG)
+        or (gm_min is not None and gm_min < FOC_MIN_GAIN_MARGIN_DB)
+    )
+    return {
+        "phase_margin_deg": pm_min,
+        "gain_margin_db": gm_min,
+        "vector_margin": vector_margin,
+        "gain_crossover_hz": f_gc_min,
+        "stability_risk": bool(stability_risk),
+    }
 
 
 def _eval_mimo_frf(
@@ -1173,28 +1412,37 @@ def build_coupled_state_space(
     A_mech[n_dof:, :n_dof] = -M_inv @ K
     A_mech[n_dof:, n_dof:] = -M_inv @ C
 
+    foc_dyn_dofs: list[int] | None = None
+    foc_omega_c: float | None = None
+    foc_notch: tuple[float, float, float] | None = None
+    foc_omega_i: float = 0.0
     if dynamic_servo.any():
         # TMC4671 cascade closed around each rotor. The BIQUAD_T notch (`cfg.notch_filter_hz`) sits
         # on the torque target inside the velocity loop, so it moves the closed-loop poles: in
         # Kalico's firmware-in-the-loop simulator it roughly halved the belt-mode damping (0.13 to
         # 0.07) and lowered the coupled mode about 7%. It is no prefilter on the position command.
         zetas = foc_notch_zetas(cfg)
-        notch = (
+        foc_notch = (
             None
             if zetas is None
             else (2.0 * math.pi * float(cfg.notch_filter_hz), zetas[0], zetas[1])  # type: ignore[arg-type]
         )
-        omega_c = 2.0 * math.pi * max(float(cfg.servo_curr_bw_hz), 50.0)
+        foc_omega_c = 2.0 * math.pi * max(float(cfg.servo_curr_bw_hz), 50.0)
+        if cfg.servo_vel_integrator:
+            omega_v_eff = min(2.0 * math.pi * max(float(cfg.servo_vel_bw_hz), 10.0), 0.45 * foc_omega_c)
+            foc_omega_i = (1.0 - float(cfg.servo_vel_i_alpha)) * omega_v_eff / 4.0
+        foc_dyn_dofs = (2 + np.flatnonzero(dynamic_servo)).tolist()
         A, B = close_foc_servo_loop(
             A_mech,
             n_dof,
-            (2 + np.flatnonzero(dynamic_servo)).tolist(),
+            foc_dyn_dofs,
             motor_masses[dynamic_servo],
             k_em_arr[dynamic_servo],
             b_em_arr[dynamic_servo],
             T_cart[dynamic_servo],
-            omega_c,
-            notch=notch,
+            foc_omega_c,
+            notch=foc_notch,
+            vel_integrator_rad_s=foc_omega_i,
         )
     else:
         A = A_mech
@@ -1210,6 +1458,30 @@ def build_coupled_state_space(
     # Extract eigenvalues & identify dominant X and Y modes by nozzle receptance residue
     eigvals, eigvecs = np.linalg.eig(A)
     osc_modes = [item[1:] for item in _oscillatory_mode_weights(eigvals, eigvecs, B, C_noz)]
+
+    foc_pm: float | None = None
+    foc_gm: float | None = None
+    foc_vm: float | None = None
+    foc_fgc: float | None = None
+    foc_stab_risk = False
+    if foc_dyn_dofs is not None and foc_omega_c is not None:
+        margins = compute_foc_loop_stability_margins(
+            A_mech,
+            n_dof,
+            foc_dyn_dofs,
+            motor_masses[dynamic_servo],
+            k_em_arr[dynamic_servo],
+            b_em_arr[dynamic_servo],
+            foc_omega_c,
+            notch=foc_notch,
+            closed_loop_eigvals=eigvals,
+            vel_integrator_rad_s=foc_omega_i,
+        )
+        foc_pm = margins["phase_margin_deg"]  # type: ignore[assignment]
+        foc_gm = margins["gain_margin_db"]  # type: ignore[assignment]
+        foc_vm = margins["vector_margin"]  # type: ignore[assignment]
+        foc_fgc = margins["gain_crossover_hz"]  # type: ignore[assignment]
+        foc_stab_risk = bool(margins["stability_risk"])
 
     osc_modes.sort(key=lambda item: item[0])
     mode_freqs = [item[0] for item in osc_modes]
@@ -1263,6 +1535,11 @@ def build_coupled_state_space(
         T_cart=T_cart,
         k_em_per_motor_arr=k_em_arr,
         b_em_per_motor_arr=b_em_arr,
+        foc_phase_margin_deg=foc_pm,
+        foc_gain_margin_db=foc_gm,
+        foc_vector_margin=foc_vm,
+        foc_gain_crossover_hz=foc_fgc,
+        foc_stability_risk=foc_stab_risk,
     )
 
 
@@ -1510,6 +1787,21 @@ def compute_workspace_frf_map(
     models = [[_model_at(float(u_val), float(v_val)) for u_val in coords] for v_val in coords]
     reflected_g = models[-1][-1].reflected_rotor_mass_g
     midband_any = any(mdl.midband_instability_risk for row in models for mdl in row)
+    foc_pms = [
+        mdl.foc_phase_margin_deg
+        for row in models
+        for mdl in row
+        if mdl.foc_phase_margin_deg is not None
+    ]
+    foc_gms = [
+        mdl.foc_gain_margin_db
+        for row in models
+        for mdl in row
+        if mdl.foc_gain_margin_db is not None
+    ]
+    foc_min_pm = min(foc_pms) if foc_pms else None
+    foc_min_gm = min(foc_gms) if foc_gms else None
+    foc_stab_any = any(mdl.foc_stability_risk for row in models for mdl in row)
 
     # Follow the bed-centre X and Y modes to every grid point (`_track_workspace_modes`) instead of
     # re-picking the largest-weight mode at each point independently: where two modes share an
@@ -1551,6 +1843,9 @@ def compute_workspace_frf_map(
         drive_type=cfg.drive_type,
         midband_instability_risk=midband_any,
         is_spatial_spread_pct=is_spatial_spread_pct,
+        foc_min_phase_margin_deg=foc_min_pm,
+        foc_min_gain_margin_db=foc_min_gm,
+        foc_stability_risk=foc_stab_any,
     )
 
 
