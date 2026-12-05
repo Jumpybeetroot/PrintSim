@@ -1,0 +1,123 @@
+{
+  "schema_version": 1,
+  "category": "hotends",
+  "asset_id": "peopoly_lancer_long",
+  "name": "Peopoly Lancer Long (120W 45mm Melt Zone, Multi-Material CAD CMS)",
+  "source_cad": "Lancer-ToolHead.STEP (Long cluster datums + watertight multi-material B-Rep)",
+  "source_url": "https://wiki.peopoly.net/en/magneto/magneto-x/magneto-x-design-files",
+  "baked_at": "2026-12-05T17:11:51Z",
+  "reference_material_id": "titanium_grade5",
+  "reference_youngs_modulus_pa": 113800000000.0,
+  "reference_density_kg_m3": 4430.0,
+  "is_multi_material": true,
+  "is_fdm_anisotropic": false,
+  "element_type": "Tet4",
+  "num_vertices": 11087,
+  "num_elements": 44770,
+  "num_dofs": 33261,
+  "n_boundary_dofs": 12,
+  "n_internal_modes": 6,
+  "rigid_body_max_freq_hz": 0.003987,
+  "mass_kg": 0.048739,
+  "com_mm": [
+    0.0005,
+    -0.0,
+    -34.3208
+  ],
+  "port0_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "port1_mm": [
+    0.0,
+    0.0,
+    -75.0
+  ],
+  "port_stiffness_n_per_mm": {
+    "kx": 494.652,
+    "ky": 494.239,
+    "kz": 121928.012
+  },
+  "port_rot_stiffness_nm_per_rad": {
+    "krx": 829.005,
+    "kry": 829.294,
+    "krz": 645.505
+  },
+  "fixed_interface_freqs_hz": [
+    5557.11,
+    5565.41,
+    8846.18,
+    14622.27,
+    14630.12,
+    22420.05
+  ],
+  "visual_glb": "visual.glb",
+  "visual_triangles": 15993,
+  "visual_bytes": 592180,
+  "cad_trust_pct": 86,
+  "subparts": [
+    {
+      "id": "lancer_volcano_nozzle",
+      "name": "Lancer Volcano Nozzle",
+      "material_id": "hardened_steel",
+      "mass_g": 4.02,
+      "com_mm": [
+        0.0,
+        0.0,
+        -64.21
+      ],
+      "num_elements": 5248
+    },
+    {
+      "id": "lancer_ti_heatbreak",
+      "name": "Lancer Ti Heatbreak",
+      "material_id": "titanium_grade5",
+      "mass_g": 3.82,
+      "com_mm": [
+        0.0,
+        -0.0,
+        -29.02
+      ],
+      "num_elements": 9197
+    },
+    {
+      "id": "lancer_copper_melt_core",
+      "name": "Lancer Copper Melt Core",
+      "material_id": "copper_c110",
+      "mass_g": 14.28,
+      "com_mm": [
+        0.0,
+        -0.0,
+        -50.5
+      ],
+      "num_elements": 8022
+    },
+    {
+      "id": "lancer_steel_flanges",
+      "name": "Lancer Steel Flanges",
+      "material_id": "stainless_304",
+      "mass_g": 12.54,
+      "com_mm": [
+        -0.0,
+        0.0,
+        -31.97
+      ],
+      "num_elements": 7238
+    },
+    {
+      "id": "lancer_heatsink",
+      "name": "Lancer Heatsink",
+      "material_id": "aluminum_6061_t6",
+      "mass_g": 14.09,
+      "com_mm": [
+        0.0,
+        0.0,
+        -12.93
+      ],
+      "num_elements": 15065
+    }
+  ],
+  "source_hash": "b1515716429fc4d7670078770e13d19f02fb9f5c8384adb8d31de0123331d351",
+  "interface_mode": "rbe2"
+}

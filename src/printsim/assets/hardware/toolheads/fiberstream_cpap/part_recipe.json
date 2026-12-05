@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "category": "toolheads",
+  "asset_id": "fiberstream_cpap",
+  "source_cad": "FIbre_Steam_RIDGA_Goliath_Mgn12_Cpap18.stp",
+  "source_url": "https://github.com/Shamoon78/Angry_Tool_Head",
+  "regions": [
+    {
+      "label": "fiberstream_body",
+      "material_id": "abs_gf_printed",
+      "fdm_anisotropic": true,
+      "print_parts": [
+        "main_duct_body",
+        "belt_clamp_left",
+        "belt_clamp_right",
+        "carriage_backplate",
+        "rear_board_bracket",
+        "probe_lower_brace"
+      ]
+    }
+  ],
+  "origin": "MGN12H front carriage bolt-face centre (0,0,0)",
+  "hotend_port_mm": [
+    0.0,
+    -18.39,
+    -0.64
+  ],
+  "x_rail_mount": "front",
+  "multi_piece_bolted": true,
+  "fans": [],
+  "printed_volume_cm3": 94.78,
+  "print_settings_source": "Voron structural defaults (4 walls, 5 top/bottom, 40% infill, Qidi ABS-GF25); build dirs from Printing_Layout.stp"
+}

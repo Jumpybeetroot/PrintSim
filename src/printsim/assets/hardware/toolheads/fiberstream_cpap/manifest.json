@@ -1,0 +1,241 @@
+{
+  "schema_version": 1,
+  "category": "toolheads",
+  "asset_id": "fiberstream_cpap",
+  "name": "Fiberstream (Fibre Steam) CPAP Toolhead (RIDGA/BMG, ABS-GF25)",
+  "source_cad": "FIbre_Steam_RIDGA_Goliath_Mgn12_Cpap18.stp",
+  "source_url": "https://github.com/Shamoon78/Angry_Tool_Head",
+  "baked_at": "2026-12-05T18:06:51Z",
+  "reference_material_id": "abs_gf_printed",
+  "reference_youngs_modulus_pa": 3752130000.0,
+  "reference_density_kg_m3": 1150.0,
+  "is_multi_material": false,
+  "is_fdm_anisotropic": true,
+  "element_type": "Tet4",
+  "num_vertices": 20194,
+  "num_elements": 60790,
+  "num_dofs": 60582,
+  "n_boundary_dofs": 12,
+  "n_internal_modes": 6,
+  "rigid_body_max_freq_hz": 0.001128,
+  "mass_kg": 0.087692,
+  "com_mm": [
+    0.047,
+    -7.8255,
+    -2.8454
+  ],
+  "port0_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "port1_mm": [
+    0.0,
+    -18.39,
+    -0.64
+  ],
+  "port_stiffness_n_per_mm": {
+    "kx": 18070.948,
+    "ky": 41542.51,
+    "kz": 14202.025
+  },
+  "port_rot_stiffness_nm_per_rad": {
+    "krx": 1908.301,
+    "kry": 3887.005,
+    "krz": 4580.91
+  },
+  "fixed_interface_freqs_hz": [
+    697.03,
+    709.11,
+    762.26,
+    812.72,
+    1075.41,
+    1384.12
+  ],
+  "visual_glb": "visual.glb",
+  "visual_triangles": 29986,
+  "visual_bytes": 1187844,
+  "cad_trust_pct": 84,
+  "subparts": [
+    {
+      "id": "main_duct_body",
+      "name": "Main Duct Body",
+      "material_id": "abs_gf_printed",
+      "mass_g": 47.27,
+      "com_mm": [
+        0.09,
+        -23.18,
+        5.44
+      ],
+      "num_elements": 32759
+    },
+    {
+      "id": "belt_clamp_left",
+      "name": "Belt Clamp Left",
+      "material_id": "abs_gf_printed",
+      "mass_g": 0.62,
+      "com_mm": [
+        -25.69,
+        -1.57,
+        0.28
+      ],
+      "num_elements": 356
+    },
+    {
+      "id": "belt_clamp_right",
+      "name": "Belt Clamp Right",
+      "material_id": "abs_gf_printed",
+      "mass_g": 0.62,
+      "com_mm": [
+        25.7,
+        -1.59,
+        0.41
+      ],
+      "num_elements": 360
+    },
+    {
+      "id": "carriage_backplate",
+      "name": "Carriage Backplate",
+      "material_id": "abs_gf_printed",
+      "mass_g": 16.23,
+      "com_mm": [
+        0.19,
+        -5.55,
+        8.65
+      ],
+      "num_elements": 11729
+    },
+    {
+      "id": "rear_board_bracket",
+      "name": "Rear Board Bracket",
+      "material_id": "abs_gf_printed",
+      "mass_g": 13.57,
+      "com_mm": [
+        -0.1,
+        33.03,
+        -20.44
+      ],
+      "num_elements": 9125
+    },
+    {
+      "id": "probe_lower_brace",
+      "name": "Probe Lower Brace",
+      "material_id": "abs_gf_printed",
+      "mass_g": 9.38,
+      "com_mm": [
+        -0.19,
+        5.69,
+        -39.45
+      ],
+      "num_elements": 6461
+    }
+  ],
+  "source_hash": "316b53b77ad7443ee4b976aa678666c5a13cb95b6a944ce862d9a6493b6e19dd",
+  "interface_mode": "rbe2",
+  "print_structure": {
+    "model": "skin_infill",
+    "infill_law": {
+      "coefficient": 0.8,
+      "exponent": 1.7
+    },
+    "regions": [
+      {
+        "label": "fiberstream_body",
+        "material_id": "abs_gf_printed",
+        "walls": 4,
+        "top_bottom_layers": 5,
+        "infill_fraction": 0.4,
+        "line_width_mm": 0.4,
+        "layer_height_mm": 0.2,
+        "parts": [
+          {
+            "name": "main_duct_body",
+            "build_dir": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "num_elements": 32759,
+            "skin_fraction": 0.6726,
+            "meshed_volume_cm3": 51.154,
+            "cad_volume_cm3": 51.205,
+            "printed_mass_g": 47.27,
+            "solid_mass_g": 58.83
+          },
+          {
+            "name": "belt_clamp_left",
+            "build_dir": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "num_elements": 356,
+            "skin_fraction": 0.9622,
+            "meshed_volume_cm3": 0.551,
+            "cad_volume_cm3": 0.735,
+            "printed_mass_g": 0.62,
+            "solid_mass_g": 0.63
+          },
+          {
+            "name": "belt_clamp_right",
+            "build_dir": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "num_elements": 360,
+            "skin_fraction": 0.9532,
+            "meshed_volume_cm3": 0.556,
+            "cad_volume_cm3": 0.735,
+            "printed_mass_g": 0.62,
+            "solid_mass_g": 0.64
+          },
+          {
+            "name": "carriage_backplate",
+            "build_dir": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "num_elements": 11729,
+            "skin_fraction": 0.6157,
+            "meshed_volume_cm3": 18.339,
+            "cad_volume_cm3": 17.42,
+            "printed_mass_g": 16.23,
+            "solid_mass_g": 21.09
+          },
+          {
+            "name": "rear_board_bracket",
+            "build_dir": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "num_elements": 9125,
+            "skin_fraction": 0.7153,
+            "meshed_volume_cm3": 14.234,
+            "cad_volume_cm3": 13.349,
+            "printed_mass_g": 13.57,
+            "solid_mass_g": 16.37
+          },
+          {
+            "name": "probe_lower_brace",
+            "build_dir": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "num_elements": 6461,
+            "skin_fraction": 0.6775,
+            "meshed_volume_cm3": 10.115,
+            "cad_volume_cm3": 11.388,
+            "printed_mass_g": 9.38,
+            "solid_mass_g": 11.63
+          }
+        ]
+      }
+    ]
+  },
+  "fans": [],
+  "multi_piece_bolted": true
+}

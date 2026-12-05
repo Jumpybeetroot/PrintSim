@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "category": "hotends",
+  "asset_id": "peopoly_lancer_long",
+  "source_cad": "Lancer-ToolHead.STEP (Long cluster datums + watertight multi-material B-Rep)",
+  "source_url": "https://wiki.peopoly.net/en/magneto/magneto-x/magneto-x-design-files",
+  "regions": [
+    {
+      "label": "lancer_volcano_nozzle",
+      "material_id": "hardened_steel",
+      "fdm_anisotropic": false
+    },
+    {
+      "label": "lancer_ti_heatbreak",
+      "material_id": "titanium_grade5",
+      "fdm_anisotropic": false
+    },
+    {
+      "label": "lancer_copper_melt_core",
+      "material_id": "copper_c110",
+      "fdm_anisotropic": false
+    },
+    {
+      "label": "lancer_steel_flanges",
+      "material_id": "stainless_304",
+      "fdm_anisotropic": false
+    },
+    {
+      "label": "lancer_heatsink",
+      "material_id": "aluminum_6061_t6",
+      "fdm_anisotropic": false
+    }
+  ],
+  "origin": "Top heatsink mounting face centre (0,0,0)",
+  "nozzle_tip_mm": [
+    0.0,
+    0.0,
+    -75.0
+  ],
+  "overall_length_mm": 75.0,
+  "melt_zone_length_mm": 45.0,
+  "mount_style": "dragon_4bolt_m25",
+  "standoffs": "3x SS304 M2+\u00d83.0/2.2 mm hollow standoffs on R=9.0 mm bolt circle (30/150/-90 deg)",
+  "heatbreak": "Ti-6Al-4V \u00d82.50/2.00 mm (0.25 mm wall) + lower mounting flange"
+}
