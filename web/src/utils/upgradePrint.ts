@@ -1,4 +1,4 @@
-import type { UpgradePrintBuild, UpgradePrintResult } from "../components/UpgradePrintComparison";
+import type { UpgradePrintBuild, UpgradePrintResult } from "./upgradePrintRun";
 import { addedCostCents, type FixPreviewResult } from "./fixPreview";
 import { achievableAccelMmS2, buildCostUsd } from "./simMetrics";
 

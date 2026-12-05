@@ -219,7 +219,7 @@ export function UpgradeOptionsDialog({
           {overBudget > 0 && ` · ${overBudget} over budget`}
         </span>
       </div>
-      <UpgradePrintComparison builds={printBuilds} comparePrint={compareUpgradePrint} session={printSession}
+      <UpgradePrintComparison builds={printBuilds} comparePrint={compareUpgradePrint} session={printSession} hotends={hotends}
         pendingCount={rows.length - finished} unavailableCount={unavailableCount} />
       <details className="gw-options-targets">
         <summary aria-label="Target and budget" aria-describedby={target || budget !== null ? settingsSummaryId : undefined}>Target and budget

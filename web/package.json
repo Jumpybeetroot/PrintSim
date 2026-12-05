@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "check:style": "node scripts/check-style.mjs",
-    "test": "node --test scripts/spec-edits.test.mjs",
+    "test": "node --test scripts/*.test.mjs",
     "build": "npm run check:style && npm test && tsc && vite build",
     "preview": "vite preview"
   },

@@ -9,7 +9,8 @@ import { buildCostUsd, formatUsd } from "../utils/simMetrics";
 import { budgetFeedback, budgetLimitCents, performanceTarget, targetMargin, type UpgradeTarget } from "../utils/upgradeTargets";
 import { diffPrinterSpecs } from "../utils/specDiff";
 import { UpgradeComparison, type ComparisonBaseline } from "./UpgradeComparison";
-import { createUpgradePrintSession, type UpgradePrintSession } from "./UpgradePrintComparison";
+import { createUpgradePrintSession, startUpgradePrintSession, type UpgradePrintSession } from "./UpgradePrintComparison";
+import { useUpgradePrintSource, type UpgradePrintSource } from "./UpgradePrintSource";
 import {
   createUpgradeListView, UpgradeOptionsDialog, visibleUpgradeOptions, type UpgradeListView, type UpgradeOptionRow,
 } from "./UpgradeOptionsDialog";
@@ -97,7 +98,7 @@ function useComparisonQueue(batch: ComparisonBatch | null, setBatch: React.Dispa
       } : prev);
     };
     update("running");
-    void runner(candidate, controller.signal).then(
+    void runner(candidate, controller.signal, "hardware").then(
       (result) => result ? update("ready", result) : update("failed"),
       () => update("failed"),
     );
@@ -172,6 +173,8 @@ export function ProblemUpgradeChooser({
 }: ChooserProps) {
   const selectId = useId();
   const { setSkipped, targets, setTargets } = useUpgradePreferences();
+  const { source, studioSource, selectSource } = useUpgradePrintSource();
+  const activePrint = source.kind === "file" && source.file ? source : studioSource;
   const selectRef = useRef<HTMLSelectElement>(null);
   const previousRef = useRef<HTMLButtonElement>(null);
   const nextRef = useRef<HTMLButtonElement>(null);
@@ -230,7 +233,7 @@ export function ProblemUpgradeChooser({
   const failed = !onPreviewSpec || (outcome !== null && !preview);
   const comparisonLabel = hotendSuggestion ? "Compare all hotends" : spec.architecture === "corexy"
     ? "Compare all gantry and belt upgrades" : "Compare all belt upgrades";
-  const openComparison = () => {
+  const openComparison = (print?: UpgradePrintSource) => {
     if (!inputsCurrent || !onPreviewSpec) return;
     const rows = problem.fixes.map((item): CandidateRow => {
       const previous = [outcome, pinned].find((entry) => entry?.selection.fixId === item.id && entry.result);
@@ -246,10 +249,16 @@ export function ProblemUpgradeChooser({
       };
     });
     const view = currentBatch?.view ?? createUpgradeListView();
+    const reviewing = !print && Boolean(currentBatch?.reviewing);
+    const printSession = currentBatch?.printSession ?? createUpgradePrintSession();
+    if (print) {
+      if (source !== print) selectSource(print);
+      startUpgradePrintSession(printSession, print);
+    }
     setBatch({
-      open: true, reviewing: currentBatch?.reviewing ?? false,
-      printSession: currentBatch?.printSession ?? createUpgradePrintSession(),
-      view: currentBatch?.reviewing ? { ...view, focusId: active?.fixId ?? pinned?.selection.fixId ?? view.focusId } : view,
+      open: true, reviewing,
+      printSession,
+      view: { ...view, focusId: reviewing ? active?.fixId ?? pinned?.selection.fixId ?? view.focusId : null },
       spec, sim, catalog, problemId: problem.id, metricGoal, runner: onPreviewSpec, rows,
     });
   };
@@ -354,7 +363,12 @@ export function ProblemUpgradeChooser({
         </select>
         {canCompareAll && (
           <button type="button" className="btn" aria-label={currentBatch?.reviewing ? "Back to comparison" : comparisonLabel} aria-haspopup="dialog" disabled={!inputsCurrent || !onPreviewSpec}
-            onClick={openComparison}>{currentBatch?.reviewing ? "Back to comparison" : "Compare all"}</button>
+            onClick={() => openComparison()}>{currentBatch?.reviewing ? "Back to comparison" : "Compare all"}</button>
+        )}
+        {canCompareAll && activePrint && (
+          <button type="button" className="btn" aria-haspopup="dialog" disabled={!inputsCurrent || !onPreviewSpec}
+            aria-label={`Compare on this print: ${label}`}
+            onClick={() => openComparison(activePrint)}>Compare on this print</button>
         )}
       </div> : <p className="gw-goal-detail">{problem.noUpgradeReason}</p>}
 

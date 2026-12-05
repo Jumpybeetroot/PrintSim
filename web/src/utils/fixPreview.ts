@@ -17,7 +17,8 @@ export interface FixPreviewResult {
 /** Runs a candidate spec through the same engine as a real edit; null if aborted or failed. */
 export type FixPreviewRunner = (
   candidate: PrinterSpecData,
-  signal: AbortSignal
+  signal: AbortSignal,
+  scope?: "hardware"
 ) => Promise<FixPreviewResult | null>;
 
 export type FixDeltaTone = "good" | "bad" | "neutral";

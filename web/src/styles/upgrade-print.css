@@ -27,10 +27,11 @@
 .gw-print-status:not(:empty) { margin-top: 8px; }
 .gw-print-status span { display: block; }
 .gw-print-results { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.gw-print-results .gw-print-payoff { margin: 0 0 8px; color: var(--text); font-size: var(--fs-md); font-weight: 600; overflow-wrap: anywhere; }
 .gw-print-caption { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; overflow-wrap: anywhere; }
 .gw-print-caption strong { color: var(--text); font-size: var(--fs-md); }
 .gw-print-caption span, .gw-print-method { color: var(--muted); }
-.gw-print-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.gw-print-table { width: 100%; margin-top: 8px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .gw-print-table :is(th, td) { padding: 8px; text-align: start; vertical-align: top; overflow-wrap: anywhere; }
 .gw-print-table thead th { background: var(--inset); font-weight: 500; }
 .gw-print-table tbody tr { border-bottom: 1px solid var(--border); }

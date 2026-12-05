@@ -265,6 +265,17 @@ test("Guided ranks problems for the current goal and leaves the upgrade choice t
   assert.match(heroHtml, /Compare with baseline/);
 });
 
+test("the current Studio print opens each eligible upgrade category directly", async () => {
+  const { UpgradePrintSourceProvider } = await vite.ssrLoadModule("/src/components/UpgradePrintSource.tsx");
+  const { sim } = makeTridentFixture();
+  const render = (goal, gcodeText) => renderToStaticMarkup(createElement(UpgradePrintSourceProvider, { gcodeText },
+    createElement(GuidedGoalHero, { sim, catalog: makeHotendCatalog(), goal, onPreviewSpec: async () => null,
+      onApplySpec() {}, onOpenCompareDrawer() {} })));
+  assert.match(render("accel", "G1 X10 F600"), /aria-label="Compare on this print: Upgrade gantry \+ belts"/);
+  assert.match(render("flow", "G1 X10 F600"), /aria-label="Compare on this print: Upgrade the hotend"/);
+  assert.doesNotMatch(render("accel", "  \n"), /Compare on this print/);
+});
+
 function makeHotendCatalog() {
   const revo = {
     id: "e3d_revo_voron", name: "E3D Revo Voron", short_name: "Revo Voron",
@@ -1434,9 +1445,8 @@ test("applied gantry parts count additional motors, the full replacement belt an
   assert.equal(render(base, tuned), "");
 });
 
-test("print comparison keeps the current file's flow, time and cost baseline visible", async () => {
-  const { UpgradePrintResults, UpgradePrintComparison, createUpgradePrintSession } =
-    await vite.ssrLoadModule("/src/components/UpgradePrintComparison.tsx");
+test("print results lead with the biggest time saving and keep baseline, flow and price visible", async () => {
+  const { UpgradePrintResults } = await vite.ssrLoadModule("/src/components/UpgradePrintResults.tsx");
   const base = { id: "current", label: "Current build", addedCostUsd: 0, max_flow_mm3_s: 20.7, max_speed_mm_s: 400, max_accel_mm_s2: 2500 };
   const builds = [
     base,
@@ -1452,6 +1462,10 @@ test("print comparison keeps the current file's flow, time and cost baseline vis
       { ...move, id: "slower", time_s: 613, accel_limited: false, file_accel_limited: true },
     ] };
   const output = renderToStaticMarkup(createElement(UpgradePrintResults, { builds, result, name: "part.gcode" }));
+  assert.match(output, /gw-print-payoff">Faster motion saves 2 min 8 s\. Its added cost is unknown\./);
+  assert.deepEqual([...output.matchAll(/scope="row">([^<]+)/g)].map((match) => match[1]), [
+    "Current build", "Faster motion", "Dragon HF", "Slower motion",
+  ]);
   assert.match(output, /Peak requested flow is <strong>18 mm³\/s<\/strong>/);
   assert.match(output, /current hotend covers this print’s flow demand at 20.7 mm³\/s/);
   assert.match(output, /Dragon HF.*?Same time<\/td><td>\+\$38/);
@@ -1468,13 +1482,41 @@ test("print comparison keeps the current file's flow, time and cost baseline vis
   }));
   assert.match(atLimit, /right at the current hotend’s modeled flow limit/);
 
-  const session = { ...createUpgradePrintSession(), open: true, source: "file", file: { name: "original.gcode" },
-    completed: { key: "prior hardware", result } };
-  const pending = renderToStaticMarkup(createElement(UpgradePrintComparison, { builds, session, pendingCount: 1,
-    comparePrint: () => { throw new Error("File comparison should only run on request"); },
+  const onlyBaseline = renderToStaticMarkup(createElement(UpgradePrintResults, {
+    builds, result: { ...result, results: [move] }, name: "part.gcode", pendingCount: 3,
   }));
-  assert.match(pending, /original\.gcode/);
-  assert.match(pending, /disabled="">Compare print/);
-  assert.match(pending, /Waiting for upgrade previews/);
-  assert.doesNotMatch(pending, /current hotend covers/);
+  assert.match(onlyBaseline, /Your current build takes an estimated 10 min on this print/);
+  assert.doesNotMatch(onlyBaseline, /saves 0 seconds|matches or beats/);
+});
+
+test("print results resolve equal visible savings by price and scope the verdict to checked upgrades", async () => {
+  const { UpgradePrintResults } = await vite.ssrLoadModule("/src/components/UpgradePrintResults.tsx");
+  const builds = [
+    { id: "current", label: "Revo", addedCostUsd: 0, max_flow_mm3_s: 20.7 },
+    { id: "unknown", label: "Unpriced", addedCostUsd: null },
+    { id: "expensive", label: "Expensive", addedCostUsd: 64 },
+    { id: "dragon", label: "Dragon HF", addedCostUsd: 38 },
+    { id: "tied", label: "Second at $38", addedCostUsd: 38 },
+  ];
+  const result = { source: "file", move_count: 2, peak_requested_flow_mm3_s: 18,
+    results: builds.map(({ id }, i) => ({ id, time_s: 10 - i * 0.005 })) };
+  const show = (inputs) => renderToStaticMarkup(createElement(UpgradePrintResults, {
+    builds, result, name: "part.gcode", hotends: true, ...inputs,
+  }));
+  const partial = show({ pendingCount: 2 });
+  assert.match(partial, /Revo covers this print’s flow demand\. Dragon HF saves 0 seconds for an added \$38\./);
+  assert.match(partial, /matches or beats the 4 upgrades with time estimates/);
+  assert.doesNotMatch(partial, /all 4 compared upgrades/);
+  assert.deepEqual([...partial.matchAll(/scope="row">([^<]+)/g)].map((match) => match[1]), [
+    "Revo", "Dragon HF", "Second at $38", "Expensive", "Unpriced",
+  ]);
+  assert.match(show({}), /matches or beats all 4 compared upgrades/);
+  assert.doesNotMatch(show({ unavailableCount: 1 }), /all 4 compared upgrades/);
+
+  const travel = show({ builds: [builds[0], { ...builds[3], addedCostUsd: -3.5 }],
+    result: { ...result, peak_requested_flow_mm3_s: 0, results: [result.results[0], { id: "dragon", time_s: 12 }] },
+  });
+  assert.match(travel, /Dragon HF takes 2 s longer and lowers build cost by \$3.50/);
+  assert.match(travel, /toolpath requests no deposition flow/);
+  assert.doesNotMatch(travel, /covers this print/);
 });

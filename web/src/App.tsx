@@ -2,6 +2,7 @@ import { getSceneState, subscribeSceneState } from "./viewport/sceneState";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TooltipLayer } from "./components/TooltipLayer";
 import { UpgradePreferencesContext } from "./components/SkippedUpgrades";
+import { UpgradePrintSourceProvider } from "./components/UpgradePrintSource";
 import type { SkippedUpgrade } from "./utils/skippedUpgrades";
 import { createUpgradeTargets } from "./utils/upgradeTargets";
 import { BaseMachineModal } from "./components/BaseMachineModal";
@@ -1354,26 +1355,27 @@ export default function App() {
     setDeepVerifyLoading(false);
   }, []);
 
-  // Background "what-if" runs for the Guided fix buttons. They send the same request as a real
-  // edit but never touch state or history, and every real simulate aborts them (see
-  // runSimulate) so a preview never delays the user's own change.
+  // A build edit cancels background upgrade previews so it can use the simulation worker.
   const previewAbortRef = useRef<AbortController>(new AbortController());
 
-  /** Simulate + BOM for a spec with the session's current settings; never touches state. */
+  /** Simulate and price a preview without replacing the active build. */
   const fetchSimAndBom = useCallback(
     async (
       candidate: PrinterSpecData,
       filament: string,
-      signal?: AbortSignal
+      signal?: AbortSignal,
+      scope?: "hardware"
     ): Promise<FixPreviewResult | null> => {
       try {
-        const gcode = gcodeTextRef.current;
+        // The upgrade table needs hardware limits. Its print comparison times the selected file separately.
+        const gcode = scope === "hardware" ? "" : gcodeTextRef.current;
         const res = await fetch("/api/simulate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             spec: candidate,
             record_studio_session: false,
+            include_toolpath_segments: scope !== "hardware",
             filament_id: filament,
             gcode_text: gcode && gcode.trim().length > 0 ? gcode : null,
             toolhead_rel_pos: toolheadRelPosRef.current,
@@ -1395,7 +1397,7 @@ export default function App() {
   );
 
   const previewSpecImpact = useCallback<FixPreviewRunner>(
-    async (candidate, signal) => {
+    async (candidate, signal, scope) => {
       const editSignal = previewAbortRef.current.signal;
       if (signal.aborted || editSignal.aborted) return null;
       const ctl = new AbortController();
@@ -1403,7 +1405,7 @@ export default function App() {
       signal.addEventListener("abort", abort, { once: true });
       editSignal.addEventListener("abort", abort, { once: true });
       try {
-        return await fetchSimAndBom(candidate, filamentRef.current, ctl.signal);
+        return await fetchSimAndBom(candidate, filamentRef.current, ctl.signal, scope);
       } finally {
         signal.removeEventListener("abort", abort);
         editSignal.removeEventListener("abort", abort);
@@ -3228,6 +3230,7 @@ export default function App() {
         : "Export ▾";
 
   return (
+    <UpgradePrintSourceProvider gcodeText={gcodeText}>
     <UpgradePreferencesContext.Provider value={upgradePreferences}>
     <div className="app-shell">
       <TooltipLayer />
@@ -4179,5 +4182,6 @@ export default function App() {
       />
     </div>
     </UpgradePreferencesContext.Provider>
+    </UpgradePrintSourceProvider>
   );
 }
