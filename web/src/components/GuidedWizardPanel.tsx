@@ -8,6 +8,7 @@ import {
   GantryHardwareKitType,
   PrinterBOMResponse,
   PrinterSpecData,
+  ApplyPrinterSpec,
   SimulationResponse,
   ToolheadMountMaterial,
 } from "../types";
@@ -51,7 +52,7 @@ export interface GuidedWizardPanelProps {
   filamentId: string;
   onFilamentChange: (id: string) => void;
   spec: PrinterSpecData | null;
-  onSpecChange: (next: PrinterSpecData, changeLabel?: string) => void;
+  onSpecChange: ApplyPrinterSpec;
   onPreviewSpec?: FixPreviewRunner;
   onOpenBaseMachineChooser: () => void;
   onOpenCompareDrawer: () => void;

@@ -37,6 +37,8 @@
 .gw-print-table tbody tr { border-bottom: 1px solid var(--border); }
 .gw-print-table th[scope="row"] { width: 44%; color: var(--text); font-weight: 500; }
 .gw-print-table small { display: block; margin-top: 4px; color: var(--text-2); font-size: var(--fs-sm); font-weight: 400; }
+.gw-print-row-actions { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; margin-top: 6px; }
+.gw-print-row-actions button { min-height: 32px; }
 .gw-print-warning { color: var(--amber-text); overflow-wrap: anywhere; }
 
 @media (max-width: 620px) {

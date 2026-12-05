@@ -23,6 +23,7 @@ export interface UpgradeListView {
   comparedIds: string[];
   scrollTop: number;
   focusId: string | null;
+  printReviewIds?: string[];
 }
 
 export function createUpgradeListView(): UpgradeListView {
@@ -62,11 +63,12 @@ interface UpgradeOptionsDialogProps {
   onCompare: (firstId: string, secondId: string) => void;
   onClose: () => void;
   onChoose: (id: string) => void;
+  onSkip: (id: string, button: HTMLButtonElement) => void;
   onRetry: (id: string) => void;
 }
 
 export function UpgradeOptionsDialog({
-  title, hotends, current, metricGoal, rows, view, onViewChange, onCompare, onClose, onChoose, onRetry, targets, onTargetsChange, printSession,
+  title, hotends, current, metricGoal, rows, view, onViewChange, onCompare, onClose, onChoose, onSkip, onRetry, targets, onTargetsChange, printSession,
 }: UpgradeOptionsDialogProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const reviewRef = useRef<HTMLButtonElement>(null);
@@ -83,6 +85,14 @@ export function UpgradeOptionsDialog({
     const scroll = scrollRef.current;
     if (!scroll) return;
     scroll.scrollTop = openingView.current.scrollTop;
+    const { focusId, printReviewIds } = openingView.current;
+    if (focusId && printReviewIds) {
+      const printReview = scroll.closest("dialog")?.querySelector<HTMLButtonElement>(`[data-print-review="${CSS.escape(focusId)}"]`);
+      if (printReview) {
+        printReview.focus();
+        return;
+      }
+    }
     const button = reviewRef.current;
     if (!button) return;
     button.focus({ preventScroll: true });
@@ -197,7 +207,7 @@ export function UpgradeOptionsDialog({
         <td className="gw-option-action">
           {result && <button type="button" className="btn" aria-label={`Review ${row.label}`}
             ref={row.id === openingView.current.focusId ? reviewRef : undefined}
-            onClick={() => { saveView({ focusId: row.id }); onChoose(row.id); }}>Review</button>}
+            onClick={() => { saveView({ focusId: row.id, printReviewIds: undefined }); onChoose(row.id); }}>Review</button>}
           {row.status === "failed" && <button type="button" className="btn" aria-label={`Retry ${row.label}`}
             onClick={() => onRetry(row.id)}>Retry</button>}
         </td>
@@ -220,6 +230,7 @@ export function UpgradeOptionsDialog({
         </span>
       </div>
       <UpgradePrintComparison builds={printBuilds} comparePrint={compareUpgradePrint} session={printSession} hotends={hotends}
+        actions={{ review: (id, printReviewIds) => { saveView({ focusId: id, printReviewIds }); onChoose(id); }, skip: onSkip }}
         pendingCount={rows.length - finished} unavailableCount={unavailableCount} />
       <details className="gw-options-targets">
         <summary aria-label="Target and budget" aria-describedby={target || budget !== null ? settingsSummaryId : undefined}>Target and budget
@@ -253,7 +264,7 @@ export function UpgradeOptionsDialog({
         <label className="checkbox-row"><input type="checkbox" checked={improvementsOnly}
           onChange={(event) => setFilter(event.target.checked)} />Only show improvements</label>
         {canPickTwo && <button type="button" className="btn gw-options-compare" disabled={comparedIds.length !== 2}
-          onClick={() => { saveView({ focusId: comparedIds[1] }); onCompare(comparedIds[0], comparedIds[1]); }}>
+          onClick={() => { saveView({ focusId: comparedIds[1], printReviewIds: undefined }); onCompare(comparedIds[0], comparedIds[1]); }}>
           Compare selected ({comparedIds.length}/2)
         </button>}
       </div>

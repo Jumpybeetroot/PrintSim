@@ -3,6 +3,8 @@ import { after, before, test } from "node:test";
 import { setImmediate as flush } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 
 let vite;
 let UpgradePrintRun, createUpgradePrintSession, startUpgradePrintSession;
@@ -50,6 +52,49 @@ function times(run, builds) {
   const rows = run.snapshot(builds).result?.results ?? [];
   return Object.fromEntries(rows.map((row) => [row.id, row.time_s]));
 }
+
+test("the applied payoff uses the exact print, current build and reviewed option", async () => {
+  const { printUpgradePayoff } = await vite.ssrLoadModule("/src/utils/upgradePrint.ts");
+  const { PrintUpgradePayoffCard } = await vite.ssrLoadModule("/src/components/PrintUpgradePayoffCard.tsx");
+  const source = { kind: "file", file: { name: "part.gcode", size: 12, text: async () => "G1 X100 E2" } };
+  const run = new UpgradePrintRun(source);
+  const { calls, compare } = delayedComparisons();
+  run.sync([current, dragon, rapido], compare, changed);
+  await flush();
+  calls[0].finish({ current: 610 });
+  await flush();
+  assert.equal(printUpgradePayoff(run, source, current, dragon), undefined);
+  calls[1].finish({ dragon: 590, rapido: 575 });
+  await flush();
+  assert.equal(printUpgradePayoff(run, { kind: "studio", text: "G1 X9" }, current, dragon), undefined);
+  assert.equal(printUpgradePayoff(run, source, { ...current, max_speed_mm_s: 1 }, dragon), undefined);
+  assert.equal(printUpgradePayoff(run, source, current, { ...dragon, max_accel_mm_s2: 3000 }), undefined);
+  const payoff = printUpgradePayoff(run, source, current, dragon);
+  assert.deepEqual(payoff, {
+    printName: "part.gcode", upgradeLabel: "Dragon HF", before_time_s: 610, after_time_s: 590, added_cost_usd: 38,
+  });
+  assert.equal(printUpgradePayoff(run, source, current, { ...rapido, addedCostUsd: null }).added_cost_usd, null);
+  const applied = renderToStaticMarkup(createElement(PrintUpgradePayoffCard, { payoff, onUndo() {} }));
+  assert.match(applied, /Applied Dragon HF/);
+  assert.match(applied, /part\.gcode/);
+  assert.match(applied, /Modeled before<\/dt><dd>10 min 10 s/);
+  assert.match(applied, /Modeled after<\/dt><dd>9 min 50 s/);
+  assert.match(applied, /Time saved<\/dt><dd>20 s/);
+  assert.match(applied, /Added cost<\/dt><dd>\+\$38/);
+  assert.match(applied, /aria-label="Undo Dragon HF upgrade"/);
+  const preview = renderToStaticMarkup(createElement(PrintUpgradePayoffCard, { payoff }));
+  assert.doesNotMatch(preview, /Undo|Applied Dragon/);
+});
+
+test("time saved agrees with the displayed estimates on short and long prints", async () => {
+  const { printTimeSaved, formatPrintDuration } = await vite.ssrLoadModule("/src/utils/upgradePrint.ts");
+  assert.equal(formatPrintDuration(13.352), "13.4 s");
+  assert.equal(formatPrintDuration(11.541), "11.5 s");
+  assert.equal(printTimeSaved(13.352, 11.541), 1.9);
+  assert.equal(printTimeSaved(11.541, 13.352), -1.9);
+  assert.equal(formatPrintDuration(3599.8), "59 min 59.8 s");
+  assert.equal(formatPrintDuration(3599.98), "1 h");
+});
 
 test("the baseline appears first, while options arriving mid-request share the next comparison", async () => {
   const file = { kind: "studio", text: "G1 X12 E0.4" };

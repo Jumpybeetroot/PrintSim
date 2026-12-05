@@ -1,6 +1,44 @@
-import type { UpgradePrintBuild, UpgradePrintResult } from "./upgradePrintRun";
+import type { PrintUpgradePayoff } from "../types";
+import type { UpgradePrintSource } from "../components/UpgradePrintSource";
+import type { UpgradePrintBuild, UpgradePrintResult, UpgradePrintRun } from "./upgradePrintRun";
 import { addedCostCents, type FixPreviewResult } from "./fixPreview";
 import { achievableAccelMmS2, buildCostUsd } from "./simMetrics";
+
+export function printSourceName(source: UpgradePrintSource) {
+  if (source.kind === "studio") return "Current Studio G-code";
+  if (source.kind === "file") return source.file?.name ?? "G-code file";
+  return "Built-in benchmark";
+}
+
+// Use the displayed before and after times so the saving agrees with both the table and the receipt.
+export function printTimeSaved(before: number, after: number) {
+  return (Math.round(before * 10) - Math.round(after * 10)) / 10;
+}
+
+export function formatPrintDuration(seconds: number) {
+  const tenths = Math.round(seconds * 10);
+  if (tenths < 600) return `${tenths / 10} s`;
+  const hours = Math.floor(tenths / 36000);
+  const minutes = Math.floor(tenths / 600) % 60;
+  const rest = (tenths % 600) / 10;
+  return [hours && `${hours} h`, minutes && `${minutes} min`, rest && `${rest} s`].filter(Boolean).join(" ");
+}
+
+export function printUpgradePayoff(
+  run: UpgradePrintRun | null, source: UpgradePrintSource, current: UpgradePrintBuild | null,
+  upgrade: UpgradePrintBuild | null,
+): PrintUpgradePayoff | undefined {
+  if (!run || run.source !== source || !current || !upgrade) return;
+  // snapshot matches each build's exact motion limits as well as its option ID.
+  const estimates = run.snapshot([current, upgrade]).result?.results;
+  const before = estimates?.find((row) => row.id === current.id);
+  const after = estimates?.find((row) => row.id === upgrade.id);
+  if (!before || !after) return;
+  return {
+    upgradeLabel: upgrade.label, printName: printSourceName(source),
+    before_time_s: before.time_s, after_time_s: after.time_s, added_cost_usd: upgrade.addedCostUsd,
+  };
+}
 
 export function upgradePrintBuild(
   id: string, label: string, preview: FixPreviewResult, currentCost: number | null,

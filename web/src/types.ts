@@ -4273,12 +4273,24 @@ export interface StudioSnapshotPayload {
   frames_base64: string[];
 }
 
+export interface PrintUpgradePayoff {
+  upgradeLabel: string;
+  printName: string;
+  before_time_s: number;
+  after_time_s: number;
+  added_cost_usd: number | null;
+}
+
+export type ApplyPrinterSpec = (spec: PrinterSpecData, changeLabel?: string, printPayoff?: PrintUpgradePayoff) => void;
+
 export interface HistorySnapshot {
   sim: SimulationResponse;
   bom: PrinterBOMResponse | null;
   spec: PrinterSpecData;
   filamentId: string;
   label: string | null;
+  /** Estimate for the upgrade that advanced the build from this snapshot. */
+  printPayoff?: PrintUpgradePayoff;
 }
 
 export interface AdxlAxisCalibrationData {

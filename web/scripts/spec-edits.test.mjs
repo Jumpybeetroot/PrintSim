@@ -754,6 +754,8 @@ test("Compare all preserves option and simulation order while sorting or filteri
   assert.deepEqual(ids("original"), ["running", "higher", "rounded-flat", "failed", "highest", "lower", "tie"]);
   const view = createUpgradeListView();
   assert.deepEqual(reviewableOptionIds(rows, current, "flow", view), ["higher", "rounded-flat", "highest", "lower", "tie"]);
+  assert.deepEqual(reviewableOptionIds(rows, current, "flow", view, null, ["tie", "skipped", "higher", "running", "lower"]),
+    ["tie", "higher", "lower"]);
   assert.deepEqual(reviewableOptionIds(rows, current, "flow", { ...view, sort: "gain", improvementsOnly: true }), ["highest", "higher", "tie"]);
   assert.deepEqual(reviewableOptionIds(rows.filter((row) => row.status !== "ready"), current, "flow", view), []);
   const unknownBaseline = { sim, bom: { total_cost_usd: null } };
@@ -1462,14 +1464,14 @@ test("print results lead with the biggest time saving and keep baseline, flow an
       { ...move, id: "slower", time_s: 613, accel_limited: false, file_accel_limited: true },
     ] };
   const output = renderToStaticMarkup(createElement(UpgradePrintResults, { builds, result, name: "part.gcode" }));
-  assert.match(output, /gw-print-payoff">Faster motion saves 2 min 8 s\. Its added cost is unknown\./);
+  assert.match(output, /gw-print-payoff">Faster motion saves 2 min 7\.5 s\. Its added cost is unknown\./);
   assert.deepEqual([...output.matchAll(/scope="row">([^<]+)/g)].map((match) => match[1]), [
     "Current build", "Faster motion", "Dragon HF", "Slower motion",
   ]);
   assert.match(output, /Peak requested flow is <strong>18 mm³\/s<\/strong>/);
   assert.match(output, /current hotend covers this print’s flow demand at 20.7 mm³\/s/);
   assert.match(output, /Dragon HF.*?Same time<\/td><td>\+\$38/);
-  assert.match(output, /Faster motion.*?Hotend flow limits some moves.*?2 min 8 s<\/td><td>Unknown/);
+  assert.match(output, /Faster motion.*?Hotend flow limits some moves.*?2 min 7\.5 s<\/td><td>Unknown/);
   assert.match(output, /Slower motion.*?G-code acceleration setting.*?13 s longer<\/td><td>−\$5.50/);
   assert.match(output, /Skipped or approximated commands · M109/);
 
@@ -1487,6 +1489,26 @@ test("print results lead with the biggest time saving and keep baseline, flow an
   }));
   assert.match(onlyBaseline, /Your current build takes an estimated 10 min on this print/);
   assert.doesNotMatch(onlyBaseline, /saves 0 seconds|matches or beats/);
+});
+
+test("only completed upgrade print rows offer Review and Skip in their displayed order", async () => {
+  const { UpgradePrintResults } = await vite.ssrLoadModule("/src/components/UpgradePrintResults.tsx");
+  const builds = [
+    { id: "current", label: "Revo", addedCostUsd: 0, max_flow_mm3_s: 20.7 },
+    { id: "dragon", label: "Dragon HF", addedCostUsd: 38 },
+    { id: "pending", label: "Pending hotend", addedCostUsd: null },
+    { id: "rapido", label: "Rapido HF", addedCostUsd: 56 },
+  ];
+  const result = { source: "file", move_count: 4, peak_requested_flow_mm3_s: 36,
+    results: [{ id: "current", time_s: 60 }, { id: "dragon", time_s: 56 }, { id: "rapido", time_s: 53 }] };
+  const html = renderToStaticMarkup(createElement(UpgradePrintResults, {
+    builds, result, name: "wall.gcode", actions: { review() {}, skip() {} },
+  }));
+  assert.deepEqual([...html.matchAll(/aria-label="(Review|Skip) ([^"]+)"/g)].map(([_, verb, target]) => [verb, target]), [
+    ["Review", "Rapido HF for this print"], ["Skip", "Rapido HF upgrade"],
+    ["Review", "Dragon HF for this print"], ["Skip", "Dragon HF upgrade"],
+  ]);
+  assert.deepEqual([...html.matchAll(/data-print-review="([^"]+)"/g)].map((match) => match[1]), ["rapido", "dragon"]);
 });
 
 test("print results resolve equal visible savings by price and scope the verdict to checked upgrades", async () => {

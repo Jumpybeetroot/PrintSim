@@ -3,21 +3,7 @@ import { addedCostCents, formatAddedCost } from "../utils/fixPreview";
 import { formatUsd } from "../utils/simMetrics";
 import type { PrintEstimate, UpgradePrintBuild, UpgradePrintResult } from "../utils/upgradePrintRun";
 
-// Rank options at the same precision the builder sees in the time-saved column.
-function displaySeconds(seconds: number) {
-  const absolute = Math.abs(seconds);
-  const rounded = absolute < 60 ? Math.round(absolute * 10) / 10 : Math.round(absolute);
-  return Math.sign(seconds) * rounded;
-}
-
-function duration(seconds: number) {
-  const rounded = displaySeconds(seconds);
-  if (rounded < 60) return `${rounded} s`;
-  const hours = Math.floor(rounded / 3600);
-  const minutes = Math.floor(rounded / 60) % 60;
-  const rest = rounded % 60;
-  return [hours && `${hours} h`, minutes && `${minutes} min`, rest && `${rest} s`].filter(Boolean).join(" ");
-}
+import { formatPrintDuration as duration, printTimeSaved } from "../utils/upgradePrint";
 
 function pace(estimate: PrintEstimate) {
   const reasons = [];
@@ -38,11 +24,17 @@ function payoff(label: string, saved: number, costCents: number | null) {
     : `${label} ${time} and lowers build cost by ${cost}.`;
 }
 
-export function UpgradePrintResults({ builds, result, name, hotends, pendingCount = 0, unavailableCount = 0 }: {
+export interface PrintResultActions {
+  review: (id: string, rankedIds: string[]) => void;
+  skip: (id: string, button: HTMLButtonElement) => void;
+}
+
+export function UpgradePrintResults({ builds, result, name, hotends, actions, pendingCount = 0, unavailableCount = 0 }: {
   builds: UpgradePrintBuild[];
   result: UpgradePrintResult;
   name: string;
   hotends?: boolean;
+  actions?: PrintResultActions;
   pendingCount?: number;
   unavailableCount?: number;
 }) {
@@ -53,7 +45,7 @@ export function UpgradePrintResults({ builds, result, name, hotends, pendingCoun
   const upgrades = builds.slice(1).flatMap((build) => {
     const estimate = estimates.get(build.id);
     if (!estimate) return [];
-    return [{ build, estimate, saved: displaySeconds(baseline.time_s - estimate.time_s), cost: addedCostCents(0, build.addedCostUsd) }];
+    return [{ build, estimate, saved: printTimeSaved(baseline.time_s, estimate.time_s), cost: addedCostCents(0, build.addedCostUsd) }];
   }).sort((a, b) => b.saved - a.saved || (a.cost === b.cost ? 0 : (a.cost ?? Infinity) - (b.cost ?? Infinity)));
   const best = upgrades[0];
   const rows = [{ build: current, estimate: baseline, saved: 0 }, ...upgrades];
@@ -87,7 +79,23 @@ export function UpgradePrintResults({ builds, result, name, hotends, pendingCoun
         <thead><tr><th scope="col">Build</th><th scope="col">Time saved</th><th scope="col">Added cost</th><th scope="col">Est. time</th></tr></thead>
         <tbody>{rows.map(({ build, estimate, saved }) => (
           <tr key={build.id}>
-            <th scope="row">{build.label}<small>{pace(estimate)}</small></th>
+            <th scope="row">{build.label}<small>{pace(estimate)}</small>
+              {actions && build !== current && <div className="gw-print-row-actions">
+                <button type="button" className="btn" data-print-review={build.id} aria-label={`Review ${build.label} for this print`}
+                  onClick={() => actions.review(build.id, upgrades.map(({ build }) => build.id))}>Review</button>
+                <button type="button" className="chip-btn" aria-label={`Skip ${build.label} upgrade`}
+                  title="Restore this option in Skipped suggestions"
+                  onClick={(event) => {
+                    const button = event.currentTarget;
+                    // Move focus before removing the row, following the displayed savings order.
+                    const row = button.closest("tr");
+                    const adjacent = row?.nextElementSibling ?? row?.previousElementSibling;
+                    const next = adjacent?.querySelector<HTMLButtonElement>("[data-print-review]") ?? button.closest("details")?.querySelector("summary");
+                    next?.focus();
+                    actions.skip(build.id, button);
+                  }}>Skip</button>
+              </div>}
+            </th>
             <td>{build === current ? "Baseline" : saved === 0 ? "Same time" : saved > 0 ? duration(saved) : `${duration(-saved)} longer`}</td>
             <td>{build === current ? "$0" : formatAddedCost(0, build.addedCostUsd)}</td>
             <td>{duration(estimate.time_s)}</td>

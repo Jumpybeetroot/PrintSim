@@ -1,5 +1,7 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
-import type { CatalogResponse, PrinterBOMResponse, PrinterSpecData, SimulationResponse } from "../types";
+import type { ApplyPrinterSpec, CatalogResponse, PrinterBOMResponse, PrinterSpecData, SimulationResponse } from "../types";
+import { printUpgradePayoff, upgradePrintBuild } from "../utils/upgradePrint";
+import { PrintUpgradePayoffCard } from "./PrintUpgradePayoffCard";
 import { applyGuidedFix, type GuidedProblem, type WizardGoal } from "../utils/guidedDiagnostics";
 import {
   guidedGoalDelta, guidedGoalReading, previewCostChange, secondaryUpgradeReadings, upgradePreviewGoal,
@@ -37,7 +39,7 @@ interface ChooserProps {
   goal: WizardGoal;
   inputsCurrent: boolean;
   onPreviewSpec?: FixPreviewRunner;
-  onApplySpec: (next: PrinterSpecData, label: string) => void;
+  onApplySpec: ApplyPrinterSpec;
 }
 
 interface Selection {
@@ -74,11 +76,13 @@ interface ComparisonBatch {
 }
 
 export function reviewableOptionIds(
-  rows: UpgradeOptionRow[], current: FixPreviewResult, goal: WizardGoal, view: UpgradeListView, maxAddedCostCents: number | null = null
+  rows: UpgradeOptionRow[], current: FixPreviewResult, goal: WizardGoal, view: UpgradeListView,
+  maxAddedCostCents: number | null = null, rankedIds?: string[]
 ) {
-  return visibleUpgradeOptions(rows, current, goal, view.sort, view.improvementsOnly, maxAddedCostCents)
+  const ready = visibleUpgradeOptions(rows, current, goal, view.sort, view.improvementsOnly, maxAddedCostCents)
     .filter((row) => row.status === "ready" && row.result)
     .map((row) => row.id);
+  return rankedIds ? rankedIds.filter((id) => ready.includes(id)) : ready;
 }
 
 function useComparisonQueue(batch: ComparisonBatch | null, setBatch: React.Dispatch<React.SetStateAction<ComparisonBatch | null>>) {
@@ -262,7 +266,8 @@ export function ProblemUpgradeChooser({
       spec, sim, catalog, problemId: problem.id, metricGoal, runner: onPreviewSpec, rows,
     });
   };
-  const reviewIds = currentBatch ? reviewableOptionIds(currentBatch.rows, { sim, bom }, metricGoal, currentBatch.view, maxAddedCostCents) : [];
+  const reviewIds = currentBatch ? reviewableOptionIds(currentBatch.rows, { sim, bom }, metricGoal, currentBatch.view,
+    maxAddedCostCents, currentBatch.reviewing && !currentBatch.open ? currentBatch.view.printReviewIds : undefined) : [];
   const reviewIndex = currentBatch?.reviewing && !pinned && active ? reviewIds.indexOf(active.fixId) : -1;
   const reviewOption = (id: string, pinnedId?: string) => {
     if (!currentBatch || !reviewIds.includes(id) || (pinnedId && (pinnedId === id || !reviewIds.includes(pinnedId)))) return;
@@ -296,6 +301,8 @@ export function ProblemUpgradeChooser({
     ? "Tune the belt drive" : chooserLabels[problem.category];
   const skip = (button: HTMLButtonElement, option?: typeof fix) => {
     const region = button.closest("[data-upgrade-region]");
+    const pane = region?.closest("aside, [role='dialog']");
+    const lastPrintOption = option && currentBatch?.open && currentBatch.rows.length === 1;
     const entry = { problemId: problem.id, fixId: option?.id, label: option?.label ?? label };
     setSkipped((list) => list.some((item) => item.problemId === entry.problemId && item.fixId === entry.fixId)
       ? list : [...list, entry]);
@@ -305,23 +312,36 @@ export function ProblemUpgradeChooser({
     }
     if (!option || pinnedFix?.id === option.id) setPin(null);
     if (option && currentBatch && currentBatch.rows.length > 1) {
-      const remaining = currentBatch.rows.filter((row) => row.id !== option.id);
       const neighbors = reviewIds.filter((id) => id !== option.id);
       const index = Math.max(0, Math.min(reviewIds.indexOf(option.id), neighbors.length - 1));
-      setBatch({
-        ...currentBatch, rows: remaining, open: currentBatch.reviewing, reviewing: false,
-        view: { ...currentBatch.view, focusId: neighbors[index] ?? null,
-          comparedIds: currentBatch.view.comparedIds.filter((id) => id !== option.id) },
-      });
-      if (currentBatch.reviewing) return;
+      setBatch((prev) => prev && prev.printSession === currentBatch.printSession ? {
+        ...prev, rows: prev.rows.filter((row) => row.id !== option.id), open: prev.open || prev.reviewing, reviewing: false,
+        view: { ...prev.view, focusId: neighbors[index] ?? null,
+          comparedIds: prev.view.comparedIds.filter((id) => id !== option.id) },
+      } : prev);
+      if (currentBatch.open || currentBatch.reviewing) return;
     }
     requestAnimationFrame(() => {
-      const next = selectRef.current ?? region?.querySelector<HTMLElement>(".gw-upgrade select, .gw-skipped summary");
+      // The section itself can disappear when its final option is skipped.
+      const localRegion = region?.isConnected ? region : null;
+      const restore = lastPrintOption ? localRegion?.querySelector<HTMLElement>(".gw-skipped summary")
+        ?? pane?.querySelector<HTMLElement>(".gw-skipped summary") : null;
+      const next = restore ?? selectRef.current ?? localRegion?.querySelector<HTMLElement>(".gw-upgrade select, .gw-skipped summary");
       next?.focus();
     });
   };
+  function payoffFor(choice: Selection) {
+    const run = currentBatch?.printSession.run;
+    if (!run || run.source !== source) return;
+    const row = currentBatch.rows.find((item) => item.id === choice.fixId && item.candidate === choice.candidate);
+    if (!row?.result) return;
+    const cost = buildCostUsd(sim, bom);
+    return printUpgradePayoff(run, source, upgradePrintBuild("current", "Current build", { sim, bom }, cost),
+      upgradePrintBuild(row.id, row.label, row.result, cost));
+  }
+  const selectedPayoff = active && payoffFor(active);
   const apply = (choice: Selection, changeLabel: string) => {
-    onApplySpec(choice.candidate, changeLabel);
+    onApplySpec(choice.candidate, changeLabel, payoffFor(choice));
     setBatch(null);
     setSelection(null);
     setCompleted(null);
@@ -385,6 +405,10 @@ export function ProblemUpgradeChooser({
             if (active && row?.result) setCompleted({ selection: active, runner: currentBatch.runner, result: row.result });
           }}
           onChoose={(id) => reviewOption(id)}
+          onSkip={(id, button) => {
+            const option = problem.fixes.find((item) => item.id === id);
+            if (option) skip(button, option);
+          }}
           onCompare={(first, second) => reviewOption(second, first)}
           onRetry={(id) => setBatch((prev) => prev && { ...prev, rows: prev.rows.map((row) =>
             row.id === id && row.status === "failed" ? { ...row, status: "queued" } : row) })}
@@ -425,6 +449,7 @@ export function ProblemUpgradeChooser({
       )}
       {active && fix && (
         <div className="gw-upgrade-detail">
+          {!pinned && selectedPayoff && <PrintUpgradePayoffCard payoff={selectedPayoff} />}
           {hasChanges && !pinned && <SingleUpgradePreview sim={sim} bom={bom} goal={metricGoal} preview={preview}
             failed={failed} target={target} maxAddedCostCents={maxAddedCostCents} />}
           <p className="gw-goal-detail">{fix.impactHint}</p>

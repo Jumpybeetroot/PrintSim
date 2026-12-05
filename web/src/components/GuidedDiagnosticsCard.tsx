@@ -2,7 +2,7 @@ import React, { useMemo, useState } from "react";
 import {
   CatalogResponse,
   PrinterBOMResponse,
-  PrinterSpecData,
+  ApplyPrinterSpec,
   SimulationResponse,
 } from "../types";
 import type { FixPreviewRunner } from "../utils/fixPreview";
@@ -27,7 +27,7 @@ export interface GuidedDiagnosticsCardProps {
   baseline?: React.ComponentProps<typeof ProblemUpgradeChooser>["baseline"];
   /** Problem ID already featured in GuidedGoalHero above the fold, to avoid repeating it. */
   skipProblemId?: string | null;
-  onApplySpec?: (next: PrinterSpecData, changeLabel?: string) => void;
+  onApplySpec?: ApplyPrinterSpec;
   /** Simulate the option the user selects. */
   onPreviewSpec?: FixPreviewRunner;
   inputsCurrent?: boolean;
@@ -45,7 +45,7 @@ export interface GuidedGoalHeroProps {
   baseline?: React.ComponentProps<typeof ProblemUpgradeChooser>["baseline"];
   canUndo?: boolean;
   onUndo?: () => void;
-  onApplySpec?: (next: PrinterSpecData, changeLabel?: string) => void;
+  onApplySpec?: ApplyPrinterSpec;
   onPreviewSpec?: FixPreviewRunner;
   inputsCurrent?: boolean;
   onJumpToStep?: (stepIdx: number) => void;

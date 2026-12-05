@@ -53,6 +53,7 @@ import {
   PartPrintOverrideSpec,
   PrinterBOMResponse,
   PrinterSpecData,
+  ApplyPrinterSpec,
   ShaperData,
   SimulationResponse,
   SolidFeaEngine,
@@ -102,7 +103,7 @@ interface Props {
   onInspectBedWarp?: () => void;
   toolheadPunchIn?: boolean;
   onToggleToolheadPunchIn?: () => void;
-  onApplyFittedSpec?: (fittedSpec: PrinterSpecData, changeLabel?: string) => void;
+  onApplyFittedSpec?: ApplyPrinterSpec;
   /** Background what-if simulate used by the Guided fix buttons to show real predicted gains. */
   onPreviewSpec?: FixPreviewRunner;
   onInjectCustomBracket?: (override: CustomBracketOverrideData) => void;

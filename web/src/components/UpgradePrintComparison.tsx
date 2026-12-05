@@ -1,7 +1,8 @@
 import React, { useEffect, useReducer, useState } from "react";
 import { UpgradePrintRun, type ComparePrint, type UpgradePrintBuild } from "../utils/upgradePrintRun";
-import { UpgradePrintResults } from "./UpgradePrintResults";
+import { UpgradePrintResults, type PrintResultActions } from "./UpgradePrintResults";
 import { useUpgradePrintSource, type UpgradePrintSource } from "./UpgradePrintSource";
+import { printSourceName } from "../utils/upgradePrint";
 import "../styles/upgrade-print.css";
 
 export type { UpgradePrintBuild, UpgradePrintResult } from "../utils/upgradePrintRun";
@@ -25,11 +26,12 @@ export function startUpgradePrintSession(session: UpgradePrintSession, source: U
   return session;
 }
 
-export function UpgradePrintComparison({ builds, comparePrint, session, hotends, pendingCount = 0, unavailableCount = 0 }: {
+export function UpgradePrintComparison({ builds, comparePrint, session, hotends, actions, pendingCount = 0, unavailableCount = 0 }: {
   builds: UpgradePrintBuild[];
   comparePrint: ComparePrint;
   session?: UpgradePrintSession;
   hotends?: boolean;
+  actions?: PrintResultActions;
   pendingCount?: number;
   unavailableCount?: number;
 }) {
@@ -49,8 +51,7 @@ export function UpgradePrintComparison({ builds, comparePrint, session, hotends,
   const result = state?.result;
   const remaining = pendingCount + (state?.pendingCount ?? 0);
   const unavailable = unavailableCount + (state?.failedCount ?? 0);
-  const name = source.kind === "studio" ? "Current Studio G-code"
-    : source.kind === "file" ? source.file?.name ?? "G-code file" : "Built-in benchmark";
+  const name = printSourceName(source);
 
   function changeSource(next: UpgradePrintSource) {
     view.run?.pause();
@@ -105,7 +106,7 @@ export function UpgradePrintComparison({ builds, comparePrint, session, hotends,
         {result && <span className="sr-only">{result.results.length} {result.results.length === 1 ? "build estimated" : "builds estimated"}.</span>}
       </div>
       {state?.error && <p role="alert" className="gw-print-warning">{state.error}</p>}
-      {result && <UpgradePrintResults builds={builds} result={result} name={name} hotends={hotends}
+      {result && <UpgradePrintResults builds={builds} result={result} name={name} hotends={hotends} actions={actions}
         pendingCount={remaining} unavailableCount={unavailable} />}
     </details>
   );

@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { TooltipLayer } from "./components/TooltipLayer";
 import { UpgradePreferencesContext } from "./components/SkippedUpgrades";
 import { UpgradePrintSourceProvider } from "./components/UpgradePrintSource";
+import { PrintUpgradePayoffCard } from "./components/PrintUpgradePayoffCard";
 import type { SkippedUpgrade } from "./utils/skippedUpgrades";
 import { createUpgradeTargets } from "./utils/upgradeTargets";
 import { BaseMachineModal } from "./components/BaseMachineModal";
@@ -105,6 +106,7 @@ import {
   ModalScaleMode,
   ParetoOptResponse,
   ParetoPointData,
+  PrintUpgradePayoff,
   PrinterBOMResponse,
   PrinterSpecData,
   SimulationResponse,
@@ -1082,7 +1084,7 @@ export default function App() {
     });
   }, [rightSidebarCollapsed]);
 
-  const handleUndoRef = useRef<() => void>(() => {});
+  const handleUndoRef = useRef<(expected?: HistorySnapshot) => void>(() => {});
   const canUndoRef = useRef<boolean>(false);
 
   useEffect(() => {
@@ -1422,6 +1424,7 @@ export default function App() {
       filOverride?: string,
       options?: {
         changeLabel?: string;
+        printPayoff?: PrintUpgradePayoff;
         isBaselineReset?: boolean;
         baselineName?: string;
         /** Exact baseline label; overrides the default `Stock ${baselineName}`. */
@@ -1499,6 +1502,7 @@ export default function App() {
             spec: baseSimForHistory.spec,
             filamentId: filamentRef.current,
             label: lastChangeRef.current,
+            printPayoff: options?.printPayoff,
           };
           setHistory((prev) => [...prev.slice(-19), snap]);
           const resolvedLabel =
@@ -2678,12 +2682,17 @@ export default function App() {
   }, [pagesEngineStatus.mode]);
 
   const handleSpecChange = useCallback(
-    (next: PrinterSpecData, changeLabel?: string) => {
+    (next: PrinterSpecData, changeLabel?: string, printPayoff?: PrintUpgradePayoff) => {
       const label = changeLabel || describeSpecDiff(spec, next, catalog);
       const currentSim = simRef.current;
       clearDeepVerify();
-      setSpec(next);
       setOptMessage(null);
+      if (printPayoff) {
+        // Install the reviewed build and record its payoff together after the solve succeeds.
+        void runSimulate({ spec: next }, gcodeText, undefined, { changeLabel: label, printPayoff });
+        return;
+      }
+      setSpec(next);
 
       // Classify whether this edit only touches umbilical/CPAP conduit parameters:
       // - "conduit_only": pure routing/geometry fields (slack, entry wall/offset, suspension offset,
@@ -2838,11 +2847,15 @@ export default function App() {
     }
   };
 
-  const handleUndo = useCallback(() => {
+  const handleUndo = useCallback((expected?: HistorySnapshot) => {
     if (history.length === 0) return;
-    simReqIdRef.current += 1; // cancel any in-flight request
-    clearDeepVerify();
     const last = history[history.length - 1];
+    if (expected && (last !== expected || simInFlightRef.current || specRef.current !== simRef.current?.spec)) return;
+    simReqIdRef.current += 1; // cancel any in-flight request
+    simAbortRef.current?.abort();
+    conduitAbortRef.current?.abort();
+    simInFlightRef.current = false;
+    clearDeepVerify();
     const nextHistory = history.slice(0, -1);
     setHistory(nextHistory);
     setSim(last.sim);
@@ -3057,6 +3070,9 @@ export default function App() {
   const upgradeInputsCurrent = !loading && !viewingDeepSim && Boolean(
     sim && spec === sim.spec && sim.thermal.filament_id === filamentId
   );
+  const appliedPrintNotice = upgradeInputsCurrent && prevSnapshot?.printPayoff
+    ? <PrintUpgradePayoffCard payoff={prevSnapshot.printPayoff} onUndo={() => handleUndoRef.current(prevSnapshot)} />
+    : null;
 
   // A belt run belongs to the spec it was run on; once the design changes it is kept for
   // reading but no longer drawn in 3D (its belt layout may not match the new geometry).
@@ -3555,7 +3571,7 @@ export default function App() {
             <button
               type="button"
               className="btn topbar-undo-btn"
-              onClick={handleUndo}
+              onClick={() => handleUndo()}
               title="Undo last printer change (⌘Z / Ctrl+Z)"
               aria-label="Undo last printer change"
             >
@@ -3867,6 +3883,7 @@ export default function App() {
         </div>
       )}
 
+      {!compareDrawerOpen && appliedPrintNotice}
       <nav className="pane-switch" aria-label="Workspace pane">
         {(
           [
@@ -3890,6 +3907,12 @@ export default function App() {
       <main
         className="workspace"
         data-pane={narrowPane}
+        onClickCapture={(event) => {
+          // Keep an open upgrade dialog and its review in the visible pane when the window narrows.
+          const chooser = event.target instanceof Element && event.target.closest(".gw-upgrade");
+          const sidebar = chooser && chooser.closest("aside.sidebar");
+          if (sidebar) setNarrowPane(sidebar.classList.contains("right") ? "results" : "design");
+        }}
         data-left-collapsed={leftSidebarCollapsed ? "true" : undefined}
         data-right-collapsed={rightSidebarCollapsed ? "true" : undefined}
       >
@@ -4055,7 +4078,7 @@ export default function App() {
           compareMode={compareMode}
           onCompareModeChange={setCompareMode}
           canUndo={history.length > 0}
-          onUndo={handleUndo}
+          onUndo={() => handleUndo()}
           onResetToBaseline={handleResetToBaseline}
           onSetBaseline={handleSetBaseline}
           solidFea={solidFea}
@@ -4139,6 +4162,7 @@ export default function App() {
 
       <BaselineCompareDrawer
         open={compareDrawerOpen}
+        appliedPrintNotice={appliedPrintNotice}
         onClose={() => setCompareDrawerOpen(false)}
         baselineSim={baselineSim}
         baselineSpec={baselineSpec}

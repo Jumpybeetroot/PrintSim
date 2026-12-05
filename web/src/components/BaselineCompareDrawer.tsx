@@ -35,11 +35,13 @@ import {
   PairedAbUncertaintyReport,
   PrinterBOMResponse,
   PrinterSpecData,
+  ApplyPrinterSpec,
   SimulationResponse,
 } from "../types";
 
 export interface BaselineCompareDrawerProps {
   open: boolean;
+  appliedPrintNotice?: React.ReactNode;
   onClose: () => void;
   baselineSim: SimulationResponse | null;
   baselineSpec: PrinterSpecData | null;
@@ -55,7 +57,7 @@ export interface BaselineCompareDrawerProps {
   onPinCurrent?: () => void;
   onPreviewSpec?: FixPreviewRunner;
   upgradeInputsCurrent?: boolean;
-  onApplySpec?: (next: PrinterSpecData, changeLabel?: string) => void;
+  onApplySpec?: ApplyPrinterSpec;
 }
 
 interface CompareMetricRow {
@@ -547,6 +549,7 @@ function buildRow(
 
 export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
   open,
+  appliedPrintNotice,
   onClose,
   baselineSim,
   baselineSpec,
@@ -1339,6 +1342,7 @@ export const BaselineCompareDrawer: React.FC<BaselineCompareDrawerProps> = ({
           </div>
         </div>
 
+        {appliedPrintNotice}
         <div className="compare-drawer-body">
           {/* Top Decision Verdict: Identical-state prompt OR goal-first delta summary */}
           {isIdentical ? (
