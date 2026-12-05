@@ -734,6 +734,10 @@ _COMMAND_ARG_SPECS: dict[str, tuple[str, tuple[str, ...]]] = {
         "command_tmc4671_sync_config_fw",
         ("oid", "vel_knee", "slope_q16", "max_flux_lsb"),
     ),
+    "tmc4671_sync_config_recoil": (
+        "command_tmc4671_sync_config_recoil",
+        ("oid", "w2_q16", "damp_q16", "gain_q16"),
+    ),
     "tmc4671_sync_config_guard": (
         "command_tmc4671_sync_config_guard",
         ("oid", "div_thresh_lsb", "div_ticks"),

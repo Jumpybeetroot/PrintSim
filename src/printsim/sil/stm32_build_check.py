@@ -704,6 +704,11 @@ def estimate_sync_struct_footprint_arm32(
         (4, 4),  # fw_slope_q16
         (2, 2),  # fw_max_flux_lsb
         (2, 2),  # last_flux_ff
+        (4, 4),  # ff_recoil_w2_q16
+        (4, 4),  # ff_recoil_damp_q16
+        (4, 4),  # ff_recoil_gain_q16
+        (8, 8),  # ff_recoil_defl_q16
+        (8, 8),  # ff_recoil_rate_q16
     ]
 
     # Compute offset of `ft` before tail padding

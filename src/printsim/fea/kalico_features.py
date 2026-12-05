@@ -64,13 +64,14 @@ def tmd_den_hartog_delta_zeta(
     mu = min(0.25, m_kg / max(float(host_mass_kg), 0.05))
     return float(min(0.14, 0.5 * math.sqrt(mu / (2.0 + mu)) * float(tune_efficiency)))
 
-# Rotor recoil cancellation (`pin_rotor_ff`, not built): a planned-trajectory torque that holds the
-# rotor against the belt's reaction, so the commanded path sees less of the motor's compliance. It
-# can at best remove the motor's compliance share (about 19% of Y compliance on a Monolith-class
-# CoreXY: at most about +11% frequency, +23% acceleration), and any finite multiplier stays inside
-# that bound. In Kalico's simulator it lowered corner error at bed centre and with a softer belt,
-# raised it with a stiffer belt and did not shorten settling, so half the motor compliance is
-# credited (x2.0; this was x3.5 until 2026-11-30).
+# Rotor recoil cancellation (`pin_rotor_ff`, built in Kalico via `host_table` `ff_table_recoil_gain`
+# and zero-extra-SPI in-ISR `tmc4671_sync_config_recoil` for `ff_source: internal`; closed-loop DOB
+# rejected on 1,000-line encoders due to idle quantization buzz): a planned-trajectory torque that
+# holds the rotor against the belt's reaction, so the commanded path sees less of the motor's
+# compliance. It can at best remove the motor's compliance share (about 19% of Y compliance on a
+# Monolith-class CoreXY: at most about +11% frequency, +23% acceleration), and any finite multiplier
+# stays inside that bound. Half the motor compliance is credited (x2.0; simulation only, not
+# hardware-verified).
 PIN_ROTOR_MOTOR_STIFFNESS_MULT: float = 2.0
 
 # Toolhead IMU active damping (`toolhead_imu_active_damping`, not built, no printer precedent; it
@@ -205,16 +206,26 @@ KALICO_FEATURE_STATUS: dict[str, dict[str, object]] = {
     },
     "pin_rotor_ff": {
         "label": "Rotor recoil cancellation (pin-rotor feedforward)",
-        "built": False,
+        "built": True,
         "note": (
-            "Bounded by removing the motor's compliance share (at most about +11% frequency, "
-            "+23% acceleration); half of it is credited."
+            "Planned two-mass belt-reaction rotor pinning in host_table (ff_table_recoil_gain, "
+            "default 1.0) plus opt-in zero-extra-SPI in-ISR 2-mass oscillator for ff_source: "
+            "internal (tmc4671_sync_config_recoil; closed-loop DOB rejected on 1,000-line encoders "
+            "due to idle quantization buzz). Bounded by removing the motor's compliance share "
+            "(at most about +11% frequency, +23% acceleration); half is credited. Simulation only, "
+            "not hardware-verified."
         ),
     },
     "mode_space_torque_ff": {
         "label": "Mode-space torque feedforward",
-        "built": False,
-        "note": "Affects cross-coupling and ballbar figures only, not recommended acceleration.",
+        "built": True,
+        "note": (
+            "CoreXY off-diagonal belt-branch decoupling across step generation "
+            "([belt_frequency_map] corexy_cross_coupling_gain + kin_shaper.c "
+            "input_shaper_set_cross_map) and host FF tables ([tmc4671_sync] mode_space_ff). "
+            "Affects corner cross-coupling and ballbar figures only, not recommended acceleration. "
+            "Simulation only, not hardware-verified."
+        ),
     },
     "toolhead_imu_active_damping": {
         "label": "Toolhead IMU active damping",

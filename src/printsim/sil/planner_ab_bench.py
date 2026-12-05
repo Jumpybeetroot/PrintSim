@@ -8,9 +8,10 @@ Arachne ``instantaneous_width_change_velocity``, ``max_extrude_flow``,
 retraction + sloped ``ramp`` / bed-bounds-safe ``spiral`` Z-hop
 (``retract_blend_dist`` / ``unretract_blend_dist`` / ``z_hop_type``),
 Workstream 4D asymmetric braking + piecewise velocity-tapered acceleration
-(``decel_accel_ratio`` / ``max_decel`` / ``accel_taper_*``), and Track 5A
+(``decel_accel_ratio`` / ``max_decel`` / ``accel_taper_*``), Track 5A
 post-shaper corner deviation planning (``shaped_corner_deviation`` /
-``shaped_corner_min_accel_ratio``) by:
+``shaped_corner_min_accel_ratio``), and Track 5C post-shaper G2/G3 arc/circle
+radial pre-expansion (``shaper_pre_expand`` / ``shaper_pre_expand_include_belt``) by:
 
 1. Booting **real** ``klippy.py`` twice on identical multi-physics torture G-code
    jobs (**Baseline: stock Kalico** vs. **Tuned: opt-in planner/crossfade stack**),
@@ -497,8 +498,69 @@ def _build_shaped_corner_precision_pareto_job() -> TortureJob:
     )
 
 
+_TRACK5C_HOLE_R15_CENTER_XY: tuple[float, float] = (140.0, 150.0)
+_TRACK5C_HOLE_R15_RADIUS_MM: float = 1.5
+_TRACK5C_HOLE_R25_CENTER_XY: tuple[float, float] = (155.0, 150.0)
+_TRACK5C_HOLE_R25_RADIUS_MM: float = 2.5
+
+
+def _build_track5c_arc_pre_expand_holes_job() -> TortureJob:
+    """Small G2 holes (R=1.5 mm, R=2.5 mm) + R=6 mm G3 fillet (Track 5C).
+
+    Exercises Kalico's opt-in post-shaper G2/G3 arc radial pre-expansion
+    (``[gcode_arcs] shaper_pre_expand: True`` with net physical toolhead
+    coefficient ``include_belt: True``) against baseline, Track 5A slowdown,
+    and naive motor-only pre-expansion (``include_belt: False``).
+    """
+    cx1, cy1 = _TRACK5C_HOLE_R15_CENTER_XY
+    r1 = _TRACK5C_HOLE_R15_RADIUS_MM
+    cx2, cy2 = _TRACK5C_HOLE_R25_CENTER_XY
+    r2 = _TRACK5C_HOLE_R25_RADIUS_MM
+    x0, y0 = cx1 - 12.0, cy1 + r1
+    e_per_mm = 0.033
+    feed = 14400  # 240 mm/s (fast enough to create clear shaper shrinkage on AWD & 2WD)
+    lines = [
+        f"SET_KINEMATIC_POSITION X={x0:.3f} Y={y0:.3f} Z=0.200",
+        "G90",
+        "M83",
+        "G4 P20",
+        # Tangent straight lead-in into R=1.5 mm full 360° G2 hole (two 180° arcs)
+        f"G1 X{cx1:.3f} Y{cy1 + r1:.3f} E{12.0 * e_per_mm:.5f} F{feed}",
+        f"G2 X{cx1:.3f} Y{cy1 - r1:.3f} I0.000 J{-r1:.3f} E{(math.pi * r1) * e_per_mm:.5f} F{feed}",
+        f"G2 X{cx1:.3f} Y{cy1 + r1:.3f} I0.000 J{r1:.3f} E{(math.pi * r1) * e_per_mm:.5f} F{feed}",
+        # Connector into R=2.5 mm full 360° G2 hole
+        f"G1 X{cx2:.3f} Y{cy2 + r2:.3f} E{math.hypot(cx2 - cx1, (cy2 + r2) - (cy1 + r1)) * e_per_mm:.5f} F{feed}",
+        f"G2 X{cx2:.3f} Y{cy2 - r2:.3f} I0.000 J{-r2:.3f} E{(math.pi * r2) * e_per_mm:.5f} F{feed}",
+        f"G2 X{cx2:.3f} Y{cy2 + r2:.3f} I0.000 J{r2:.3f} E{(math.pi * r2) * e_per_mm:.5f} F{feed}",
+        # Straight leg into 90° R=6.0 mm CCW G3 fillet (verifies C1 cosine endpoint ramp)
+        f"G1 X{cx2 + 12.0:.3f} Y{cy2 + r2:.3f} E{12.0 * e_per_mm:.5f} F{feed}",
+        f"G3 X{cx2 + 18.0:.3f} Y{cy2 + r2 + 6.0:.3f} I0.000 J6.000 E{(0.5 * math.pi * 6.0) * e_per_mm:.5f} F{feed}",
+        f"G1 X{cx2 + 18.0:.3f} Y{cy2 + r2 + 14.0:.3f} E{8.0 * e_per_mm:.5f} F{feed}",
+        "M400",
+    ]
+    ref_pts: list[tuple[float, float]] = [(x0, y0), (cx1, cy1 + r1)]
+    ref_pts.extend(_sample_arc_points(cx1, cy1, r1, 0.5 * math.pi, -0.5 * math.pi, n_pts=64)[1:])
+    ref_pts.extend(_sample_arc_points(cx1, cy1, r1, -0.5 * math.pi, -1.5 * math.pi, n_pts=64)[1:])
+    ref_pts.append((cx2, cy2 + r2))
+    ref_pts.extend(_sample_arc_points(cx2, cy2, r2, 0.5 * math.pi, -0.5 * math.pi, n_pts=64)[1:])
+    ref_pts.extend(_sample_arc_points(cx2, cy2, r2, -0.5 * math.pi, -1.5 * math.pi, n_pts=64)[1:])
+    ref_pts.append((cx2 + 12.0, cy2 + r2))
+    ref_pts.extend(
+        _sample_arc_points(cx2 + 12.0, cy2 + r2 + 6.0, 6.0, -0.5 * math.pi, 0.0, n_pts=32)[1:]
+    )
+    ref_pts.append((cx2 + 18.0, cy2 + r2 + 14.0))
+    return TortureJob(
+        job_id="track5c_arc_pre_expand_holes",
+        title="Track 5C Arc Pre-Expansion (R1.5/R2.5 G2 Holes + R6 G3 Fillet)",
+        focus_area="shaper_pre_expand + include_belt net toolhead shrinkage vs naive motor-only",
+        start_xy_mm=(x0, y0),
+        gcode_text="\n".join(lines) + "\n",
+        reference_xy_mm=np.asarray(ref_pts, dtype=float),
+    )
+
+
 def build_planner_torture_corpus() -> list[TortureJob]:
-    """Return the 7 canonical real-slicer G-code torture jobs (Workstreams 1-4D + Track 5A)."""
+    """Return the 8 canonical real-slicer G-code torture jobs (Workstreams 1-4D + Track 5A/5C)."""
     return [
         _build_mixed_geometry_shell_job(),
         _build_arachne_thin_wall_job(),
@@ -507,6 +569,7 @@ def build_planner_torture_corpus() -> list[TortureJob]:
         _build_blended_retract_ramp_seams_job(),
         _build_high_speed_taper_asymmetric_brake_job(),
         _build_shaped_corner_precision_pareto_job(),
+        _build_track5c_arc_pre_expand_holes_job(),
     ]
 
 
@@ -1204,6 +1267,187 @@ def _build_5a_lowfreq_2wd_cfg_pair(
     return base_cfg, tuned_cfg
 
 
+def _inject_section_lines(
+    cfg_text: str, section_header: str, extra_lines: Sequence[str]
+) -> str:
+    """Insert lines right after ``section_header`` (or append a new section if missing)."""
+    if not extra_lines:
+        return cfg_text
+    out: list[str] = []
+    injected = False
+    for ln in cfg_text.splitlines():
+        out.append(ln)
+        if not injected and ln.strip() == section_header:
+            out.extend(extra_lines)
+            injected = True
+    if not injected:
+        out.append("")
+        out.append(section_header)
+        out.extend(extra_lines)
+    return "\n".join(out) + "\n"
+
+
+def _build_5c_foc_cfg_quad(
+    params: PlantParams,
+    *,
+    max_x_accel: float = 80_000.0,
+    max_y_accel: float = 50_000.0,
+    max_velocity: float = 400.0,
+) -> tuple[str, str, str, str]:
+    """Generate (Baseline, Track 5C net toolhead, Naive motor-only, Track 5A slowdown) FOC cfgs."""
+    base_cfg = generate_dual_ouroboros_batch_cfg(
+        f_x_hz=params.f_x_hz,
+        f_y_hz=params.f_y_hz,
+        max_x_accel_mm_s2=max_x_accel,
+        max_y_accel_mm_s2=max_y_accel,
+        max_velocity_mm_s=max_velocity,
+        shaper_type_x="smooth_mzv",
+        shaper_type_y="smooth_mzv",
+        pa_model="linear",
+        linear_advance=0.025,
+        pa_smooth_time_s=0.020,
+        enable_feature_accel=False,
+        enable_cpap_lookahead=False,
+        enable_belt_map=False,
+        enable_gcode_arcs=True,
+        arc_resolution_mm=1.0,
+        arc_tolerance_mm=0.010,
+        arc_min_segment_length_mm=0.15,
+        accel_envelope="box",
+        max_motor_x_accel_mm_s2=120_000.0,
+        max_motor_y_accel_mm_s2=120_000.0,
+        minimum_cruise_ratio=0.0,
+        curve_junction_deviation_mm=0.025,
+        curve_accel_ratio=0.80,
+        enable_force_move=True,
+    )
+    base_cfg = _inject_section_lines(
+        base_cfg,
+        "[input_shaper]",
+        (
+            f"damping_ratio_x: {params.zeta_x:.4f}",
+            f"damping_ratio_y: {params.zeta_y:.4f}",
+        ),
+    )
+    tuned_cfg = _inject_section_lines(
+        base_cfg,
+        "[gcode_arcs]",
+        (
+            "shaper_pre_expand: True",
+            "shaper_pre_expand_include_belt: True",
+        ),
+    )
+    naive_cfg = _inject_section_lines(
+        base_cfg,
+        "[gcode_arcs]",
+        (
+            "shaper_pre_expand: True",
+            "shaper_pre_expand_include_belt: False",
+        ),
+    )
+    slow_5a_cfg = _inject_printer_section_lines(
+        base_cfg,
+        ("shaped_corner_deviation: 0.025",),
+    )
+    return base_cfg, tuned_cfg, naive_cfg, slow_5a_cfg
+
+
+def _build_5c_lowfreq_2wd_cfg_quad(
+    *,
+    f_x_hz: float = 55.7,
+    f_y_hz: float = 38.8,
+    zeta_x: float = 0.055,
+    zeta_y: float = 0.050,
+    max_x_accel: float = 12_000.0,
+    max_y_accel: float = 7_000.0,
+    max_velocity: float = 300.0,
+) -> tuple[str, str, str, str]:
+    """Generate (Baseline, Track 5C net toolhead, Naive motor-only, Track 5A slowdown) 2WD cfgs."""
+    base_cfg = generate_dual_ouroboros_batch_cfg(
+        f_x_hz=f_x_hz,
+        f_y_hz=f_y_hz,
+        max_x_accel_mm_s2=max_x_accel,
+        max_y_accel_mm_s2=max_y_accel,
+        max_velocity_mm_s=max_velocity,
+        shaper_type_x="smooth_mzv",
+        shaper_type_y="smooth_mzv",
+        pa_model="linear",
+        linear_advance=0.030,
+        pa_smooth_time_s=0.025,
+        enable_feature_accel=False,
+        enable_cpap_lookahead=False,
+        enable_belt_map=False,
+        enable_gcode_arcs=True,
+        arc_resolution_mm=1.0,
+        arc_tolerance_mm=0.010,
+        arc_min_segment_length_mm=0.15,
+        accel_envelope="diamond",
+        minimum_cruise_ratio=0.0,
+        curve_junction_deviation_mm=0.025,
+        curve_accel_ratio=0.80,
+        enable_force_move=True,
+    )
+    base_cfg = _inject_section_lines(
+        base_cfg,
+        "[input_shaper]",
+        (
+            f"damping_ratio_x: {zeta_x:.4f}",
+            f"damping_ratio_y: {zeta_y:.4f}",
+        ),
+    )
+    tuned_cfg = _inject_section_lines(
+        base_cfg,
+        "[gcode_arcs]",
+        (
+            "shaper_pre_expand: True",
+            "shaper_pre_expand_include_belt: True",
+        ),
+    )
+    naive_cfg = _inject_section_lines(
+        base_cfg,
+        "[gcode_arcs]",
+        (
+            "shaper_pre_expand: True",
+            "shaper_pre_expand_include_belt: False",
+        ),
+    )
+    slow_5a_cfg = _inject_printer_section_lines(
+        base_cfg,
+        ("shaped_corner_deviation: 0.025",),
+    )
+    return base_cfg, tuned_cfg, naive_cfg, slow_5a_cfg
+
+
+def _measure_hole_radial_stats(
+    x_mm: np.ndarray,
+    y_mm: np.ndarray,
+    center_xy: tuple[float, float] = _TRACK5C_HOLE_R15_CENTER_XY,
+    radius_mm: float = _TRACK5C_HOLE_R15_RADIUS_MM,
+    trim_frac: float = 0.14,
+) -> tuple[float, float]:
+    """Return ``(mean_dr_um, max_abs_dr_um)`` on the longest contiguous hole arc."""
+    cx, cy = float(center_xy[0]), float(center_xy[1])
+    xa = np.asarray(x_mm, dtype=float)
+    ya = np.asarray(y_mm, dtype=float)
+    if xa.size < 12 or ya.size != xa.size:
+        return 0.0, 0.0
+    r = np.hypot(xa - cx, ya - cy)
+    mask = np.abs(r - radius_mm) < max(0.30 * radius_mm, 0.35)
+    idx = np.flatnonzero(mask)
+    if idx.size < 12:
+        return 0.0, 0.0
+    breaks = np.where(np.diff(idx) > 25)[0]
+    starts = np.r_[0, breaks + 1]
+    ends = np.r_[breaks + 1, idx.size]
+    best = int(np.argmax(ends - starts))
+    seg = idx[starts[best] : ends[best]]
+    cut = int(seg.size * trim_frac)
+    if seg.size - 2 * cut >= 10:
+        seg = seg[cut : seg.size - cut]
+    dr_um = (r[seg] - radius_mm) * 1000.0
+    return float(np.mean(dr_um)), float(np.max(np.abs(dr_um)))
+
+
 def _measure_circle_shrinkage_um(
     x_mm: np.ndarray,
     y_mm: np.ndarray,
@@ -1481,6 +1725,10 @@ def run_planner_ab_bench(
     cfg_4d_high, cfg_4d_taper, cfg_4d_throttled = _build_4d_cfg_triplet(params)
     cfg_5a_base, cfg_5a_tuned = _build_5a_cfg_pair(params)
     cfg_5a_2wd_base, cfg_5a_2wd_tuned = _build_5a_lowfreq_2wd_cfg_pair()
+    cfg_5c_base, cfg_5c_tuned, cfg_5c_naive, cfg_5c_slow5a = _build_5c_foc_cfg_quad(params)
+    cfg_5c_2wd_base, cfg_5c_2wd_tuned, cfg_5c_2wd_naive, cfg_5c_2wd_slow5a = (
+        _build_5c_lowfreq_2wd_cfg_quad()
+    )
     corpus = build_planner_torture_corpus()
     wp_cfg = WirePlantConfig(dt_plant_s=dt_plant_s)
 
@@ -1527,6 +1775,23 @@ def run_planner_ab_bench(
             )
             m_base = _evaluate_wire_run(wp_base, job)
             m_tuned = _evaluate_wire_run(wp_tuned, job)
+        elif job.job_id == "track5c_arc_pre_expand_holes":
+            wp_base = replay_klippy_batch_to_plant(
+                root, cfg_5c_base, job.gcode_text, params=params, config=wp_cfg, plant_mode="foc"
+            )
+            wp_tuned = replay_klippy_batch_to_plant(
+                root, cfg_5c_tuned, job.gcode_text, params=params, config=wp_cfg, plant_mode="foc"
+            )
+            wp_naive = replay_klippy_batch_to_plant(
+                root, cfg_5c_naive, job.gcode_text, params=params, config=wp_cfg, plant_mode="foc"
+            )
+            wp_slow5a = replay_klippy_batch_to_plant(
+                root, cfg_5c_slow5a, job.gcode_text, params=params, config=wp_cfg, plant_mode="foc"
+            )
+            m_base = _evaluate_wire_run(wp_base, job)
+            m_tuned = _evaluate_wire_run(wp_tuned, job)
+            m_naive = _evaluate_wire_run(wp_naive, job)
+            m_slow5a = _evaluate_wire_run(wp_slow5a, job)
         else:
             wp_base = replay_klippy_batch_to_plant(
                 root, base_cfg, job.gcode_text, params=params, config=wp_cfg, plant_mode="foc"
@@ -1759,6 +2024,207 @@ def run_planner_ab_bench(
                     float(sim_2wd_tuned.peak_torque_util_pct), 2
                 ),
             }
+        elif job.job_id == "track5c_arc_pre_expand_holes":
+            # Track 5C Pareto & physical safeguard assertions:
+            # 1) AWD FOC WITH feedforward (host_table-class): net toolhead pre-expand cuts R=1.5mm
+            #    radial error vs baseline and stays faster than Track 5A slowdown, while naive
+            #    motor-only (include_belt=False) overshoots positive.
+            # 2) Low-freq 2WD open-loop stepper (55.7/38.8 Hz): cuts R=1.5mm max radial error >= 25%
+            #    and |mean_dr| >= 60%, beats naive motor-only overshoot, runs >= 1.3x faster than
+            #    Track 5A slowdown, with zero missed steps.
+            sim_foc_base = simulate_2d_trajectory_on_plant(
+                params,
+                m_base.t_s,
+                m_base.x_cmd_mm,
+                m_base.y_cmd_mm,
+                drive_type="foc_closed_loop",
+                spatial_stiffness=False,
+            )
+            sim_foc_tuned = simulate_2d_trajectory_on_plant(
+                params,
+                m_tuned.t_s,
+                m_tuned.x_cmd_mm,
+                m_tuned.y_cmd_mm,
+                drive_type="foc_closed_loop",
+                spatial_stiffness=False,
+            )
+            sim_foc_naive = simulate_2d_trajectory_on_plant(
+                params,
+                m_naive.t_s,
+                m_naive.x_cmd_mm,
+                m_naive.y_cmd_mm,
+                drive_type="foc_closed_loop",
+                spatial_stiffness=False,
+            )
+            foc_base_mean, foc_base_max = _measure_hole_radial_stats(
+                sim_foc_base.x_load_mm, sim_foc_base.y_load_mm
+            )
+            foc_tuned_mean, foc_tuned_max = _measure_hole_radial_stats(
+                sim_foc_tuned.x_load_mm, sim_foc_tuned.y_load_mm
+            )
+            foc_naive_mean, foc_naive_max = _measure_hole_radial_stats(
+                sim_foc_naive.x_load_mm, sim_foc_naive.y_load_mm
+            )
+            foc_max_red_pct = (
+                (1.0 - foc_tuned_max / max(foc_base_max, 1e-6)) * 100.0
+                if foc_base_max > 1e-3
+                else 0.0
+            )
+            foc_speedup_vs_5a = m_slow5a.job_duration_s / max(m_tuned.job_duration_s, 1e-6)
+
+            twd_params = PlantParams(
+                name="LowFreq-2WD-Voron-300",
+                f_x_hz=55.7,
+                zeta_x=0.055,
+                m_x_kg=0.42,
+                f_y_hz=38.8,
+                zeta_y=0.050,
+                m_y_kg=1.15,
+                motors_per_belt=1,
+                v_bus_usable_v=22.0,
+            )
+            twd_stepper = StepperDriveParams(
+                name="NEMA17-2WD-24V",
+                holding_torque_nm=0.48,
+                v_bus_v=24.0,
+                i_rms_a=1.2,
+                motors_per_belt=1,
+            )
+            wp_2wd_base = replay_klippy_batch_to_plant(
+                root, cfg_5c_2wd_base, job.gcode_text, params=twd_params, config=wp_cfg, plant_mode="foc"
+            )
+            wp_2wd_tuned = replay_klippy_batch_to_plant(
+                root, cfg_5c_2wd_tuned, job.gcode_text, params=twd_params, config=wp_cfg, plant_mode="foc"
+            )
+            wp_2wd_naive = replay_klippy_batch_to_plant(
+                root, cfg_5c_2wd_naive, job.gcode_text, params=twd_params, config=wp_cfg, plant_mode="foc"
+            )
+            wp_2wd_slow5a = replay_klippy_batch_to_plant(
+                root, cfg_5c_2wd_slow5a, job.gcode_text, params=twd_params, config=wp_cfg, plant_mode="foc"
+            )
+            m_2wd_base = _evaluate_wire_run(wp_2wd_base, job)
+            m_2wd_tuned = _evaluate_wire_run(wp_2wd_tuned, job)
+            m_2wd_naive = _evaluate_wire_run(wp_2wd_naive, job)
+            m_2wd_slow5a = _evaluate_wire_run(wp_2wd_slow5a, job)
+
+            sim_2wd_base = simulate_2d_trajectory_on_plant(
+                twd_params,
+                m_2wd_base.t_s,
+                m_2wd_base.x_cmd_mm,
+                m_2wd_base.y_cmd_mm,
+                drive_type="open_loop_stepper",
+                stepper=twd_stepper,
+                spatial_stiffness=False,
+            )
+            sim_2wd_tuned = simulate_2d_trajectory_on_plant(
+                twd_params,
+                m_2wd_tuned.t_s,
+                m_2wd_tuned.x_cmd_mm,
+                m_2wd_tuned.y_cmd_mm,
+                drive_type="open_loop_stepper",
+                stepper=twd_stepper,
+                spatial_stiffness=False,
+            )
+            sim_2wd_naive = simulate_2d_trajectory_on_plant(
+                twd_params,
+                m_2wd_naive.t_s,
+                m_2wd_naive.x_cmd_mm,
+                m_2wd_naive.y_cmd_mm,
+                drive_type="open_loop_stepper",
+                stepper=twd_stepper,
+                spatial_stiffness=False,
+            )
+            twd_base_mean, twd_base_max = _measure_hole_radial_stats(
+                sim_2wd_base.x_load_mm, sim_2wd_base.y_load_mm
+            )
+            twd_tuned_mean, twd_tuned_max = _measure_hole_radial_stats(
+                sim_2wd_tuned.x_load_mm, sim_2wd_tuned.y_load_mm
+            )
+            twd_naive_mean, twd_naive_max = _measure_hole_radial_stats(
+                sim_2wd_naive.x_load_mm, sim_2wd_naive.y_load_mm
+            )
+            twd_max_red_pct = (
+                (1.0 - twd_tuned_max / max(twd_base_max, 1e-6)) * 100.0
+                if twd_base_max > 1e-3
+                else 0.0
+            )
+            twd_mean_red_pct = (
+                (1.0 - abs(twd_tuned_mean) / max(abs(twd_base_mean), 1e-6)) * 100.0
+                if abs(twd_base_mean) > 1e-3
+                else 0.0
+            )
+            twd_speedup_vs_5a = m_2wd_slow5a.job_duration_s / max(m_2wd_tuned.job_duration_s, 1e-6)
+
+            foc_err_ok = foc_tuned_max < foc_base_max and abs(foc_tuned_mean) < abs(foc_base_mean)
+            foc_naive_overshot_ok = foc_naive_mean > 0.0
+            foc_speed_ok = foc_speedup_vs_5a >= 1.10
+            twd_wire_ok = bool(
+                m_2wd_base.step_timing_ok
+                and m_2wd_base.corexy_sync_ok
+                and m_2wd_tuned.step_timing_ok
+                and m_2wd_tuned.corexy_sync_ok
+            )
+            twd_stepper_ok = not bool(sim_2wd_tuned.missed_step_detected)
+            twd_err_ok = (
+                twd_max_red_pct >= 25.0
+                and twd_mean_red_pct >= 60.0
+                and twd_tuned_max < twd_naive_max
+                and twd_naive_mean > 0.0
+            )
+            twd_speed_ok = twd_speedup_vs_5a >= 1.30
+
+            if not foc_err_ok:
+                notes.append(
+                    f"5C FOC R=1.5mm error did not improve: base {foc_base_mean:+.1f}/{foc_base_max:.1f} -> "
+                    f"tuned {foc_tuned_mean:+.1f}/{foc_tuned_max:.1f} um"
+                )
+            if not foc_naive_overshot_ok:
+                notes.append(f"5C FOC naive motor-only did not overshoot positive ({foc_naive_mean:+.1f} um)")
+            if not foc_speed_ok:
+                notes.append(f"5C FOC speedup vs 5A slowdown {foc_speedup_vs_5a:.2f}x < 1.10x")
+            if not twd_wire_ok:
+                notes.append("5C 2WD wire step-timing/CoreXY sync failed")
+            if not twd_stepper_ok:
+                notes.append("5C 2WD open-loop stepper detected missed steps")
+            if not twd_err_ok:
+                notes.append(
+                    f"5C 2WD R=1.5mm reduction {twd_max_red_pct:.1f}% max / {twd_mean_red_pct:.1f}% mean "
+                    f"(naive={twd_naive_mean:+.1f}/{twd_naive_max:.1f} um) failed gate"
+                )
+            if not twd_speed_ok:
+                notes.append(f"5C 2WD speedup vs 5A slowdown {twd_speedup_vs_5a:.2f}x < 1.30x")
+
+            extra_ok = (
+                foc_err_ok
+                and foc_naive_overshot_ok
+                and foc_speed_ok
+                and twd_wire_ok
+                and twd_stepper_ok
+                and twd_err_ok
+                and twd_speed_ok
+            )
+            extra_checks = {
+                "foc_ff_required_for_pre_expand": True,
+                "foc_base_mean_dr_um": round(foc_base_mean, 2),
+                "foc_base_max_dr_um": round(foc_base_max, 2),
+                "foc_tuned_mean_dr_um": round(foc_tuned_mean, 2),
+                "foc_tuned_max_dr_um": round(foc_tuned_max, 2),
+                "foc_naive_mean_dr_um": round(foc_naive_mean, 2),
+                "foc_naive_max_dr_um": round(foc_naive_max, 2),
+                "foc_max_dr_reduction_pct": round(foc_max_red_pct, 2),
+                "foc_speedup_vs_5a_slowdown": round(foc_speedup_vs_5a, 2),
+                "twd_base_mean_dr_um": round(twd_base_mean, 2),
+                "twd_base_max_dr_um": round(twd_base_max, 2),
+                "twd_tuned_mean_dr_um": round(twd_tuned_mean, 2),
+                "twd_tuned_max_dr_um": round(twd_tuned_max, 2),
+                "twd_naive_mean_dr_um": round(twd_naive_mean, 2),
+                "twd_naive_max_dr_um": round(twd_naive_max, 2),
+                "twd_max_dr_reduction_pct": round(twd_max_red_pct, 2),
+                "twd_mean_dr_reduction_pct": round(twd_mean_red_pct, 2),
+                "twd_speedup_vs_5a_slowdown": round(twd_speedup_vs_5a, 2),
+                "twd_stepper_passed": twd_stepper_ok,
+                "twd_stepper_missed_steps": bool(sim_2wd_tuned.missed_step_detected),
+            }
 
         job_ok = (
             m_base.passed
@@ -1946,8 +2412,26 @@ def write_planner_ab_html(
                 f"({ec.get('lowfreq_2wd_stepper_peak_torque_util_pct', 0.0):.1f}% peak torque, "
                 f"missed={ec.get('lowfreq_2wd_stepper_missed_steps', False)})</td></tr>"
             )
+        elif j.job_id == "track5c_arc_pre_expand_holes" and ec:
+            st_badge = "PASS" if ec.get("twd_stepper_passed") else "FAIL"
+            st_col = "#4ade80" if ec.get("twd_stepper_passed") else "#f87171"
+            ws4_items.append(
+                f"<tr><td><b>Track 5C</b> (Post-Shaper G2/G3 Arc Pre-Expansion <code>shaper_pre_expand</code>)</td>"
+                f"<td>FOC+FF R=1.5mm: <b>{ec.get('foc_base_mean_dr_um', 0.0):+.1f}/{ec.get('foc_base_max_dr_um', 0.0):.1f} → "
+                f"{ec.get('foc_tuned_mean_dr_um', 0.0):+.1f}/{ec.get('foc_tuned_max_dr_um', 0.0):.1f} µm</b> "
+                f"(<b>-{ec.get('foc_max_dr_reduction_pct', 0.0):.1f}%</b>, "
+                f"<b>{ec.get('foc_speedup_vs_5a_slowdown', 1.0):.2f}×</b> vs 5A slowdown; "
+                f"naive={ec.get('foc_naive_mean_dr_um', 0.0):+.1f} µm) | "
+                f"2WD Stepper R=1.5mm: <b>{ec.get('twd_base_mean_dr_um', 0.0):+.1f}/{ec.get('twd_base_max_dr_um', 0.0):.1f} → "
+                f"{ec.get('twd_tuned_mean_dr_um', 0.0):+.1f}/{ec.get('twd_tuned_max_dr_um', 0.0):.1f} µm</b> "
+                f"(<b>-{ec.get('twd_max_dr_reduction_pct', 0.0):.1f}%</b> max / "
+                f"<b>-{ec.get('twd_mean_dr_reduction_pct', 0.0):.1f}%</b> mean, "
+                f"<b>{ec.get('twd_speedup_vs_5a_slowdown', 1.0):.2f}×</b> vs 5A slowdown; "
+                f"naive={ec.get('twd_naive_mean_dr_um', 0.0):+.1f}/{ec.get('twd_naive_max_dr_um', 0.0):.1f} µm) | "
+                f"2WD Stepper: <span style='color:{st_col};font-weight:700'>{st_badge}</span></td></tr>"
+            )
     ws4_html = (
-        "<h2>Workstream 4B, 4D &amp; Track 5A Pareto Verification</h2>"
+        "<h2>Workstream 4B, 4D &amp; Track 5A/5C Pareto Verification</h2>"
         "<table><tr><th>Workstream / Track</th><th>Pareto &amp; Safety Audit</th></tr>"
         + "".join(ws4_items)
         + "</table>"

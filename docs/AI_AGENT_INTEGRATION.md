@@ -346,8 +346,8 @@ about 1.5-1.9x.
 | `kinematics.notch_filter_hz`, `notch_depth_db`, `notch_q` | Hz or null; 3-30 dB; 0.5-8 | TMC4671 `BIQUAD_T` notch. Built. A loop-stability device: no effect on recommended acceleration or the nozzle response; only its phase lag is checked |
 | `kinematics.awd_sync_mode`, `awd_equalizer_bw_hz` | `none`, `torque_mirror`, `position_equalizer`; 0.5-15 Hz | Built, four-motor builds only |
 | `kinematics.lpv_workspace_scheduling` | `true` / `false` | **Not built.** Shrinks the belt-frequency spread to 15%: restores single-zero `smooth_flatness` to about ZV level, about +25% on the robust kernels (still below MZV) |
-| `kinematics.pin_rotor_ff` | `true` / `false` | **Not built.** Rotor recoil cancellation: motor stiffness ×2.0, about +10% acceleration, bounded by removing the motor's compliance share (at most about +11% frequency, +23% acceleration) |
-| `kinematics.mode_space_torque_ff` | `true` / `false` | **Not built.** Cross-coupling and ballbar figures only |
+| `kinematics.pin_rotor_ff` | `true` / `false` | Built (simulation only, not hardware-verified: `host_table` `ff_table_recoil_gain` + zero-SPI in-ISR `tmc4671_sync_config_recoil`). Rotor recoil cancellation: motor stiffness ×2.0, about +10% acceleration, bounded by removing the motor's compliance share (at most about +11% frequency, +23% acceleration) |
+| `kinematics.mode_space_torque_ff` | `true` / `false` | Built (simulation only, not hardware-verified: `[belt_frequency_map]` `corexy_cross_coupling_gain` + `kin_shaper.c` `input_shaper_set_cross_map` + `[tmc4671_sync]` `mode_space_ff`). Cross-coupling and ballbar figures only |
 | `kinematics.toolhead_imu_active_damping` | `true` / `false` | **Not built.** +0.07 damping ratio on the PSD graph and ballbar; no effect on recommended acceleration |
 
 ### Frame Topology & Panel Fields (VzBot-style builds)

@@ -19,6 +19,8 @@ from printsim.sil.planner_ab_bench import (
     _build_4d_cfg_triplet,
     _build_5a_cfg_pair,
     _build_5a_lowfreq_2wd_cfg_pair,
+    _build_5c_foc_cfg_quad,
+    _build_5c_lowfreq_2wd_cfg_quad,
     build_planner_torture_corpus,
     run_planner_ab_bench,
     run_planner_fleet_stress,
@@ -46,7 +48,7 @@ _REQUIRES_KALICO_EXT = pytest.mark.skipif(
 
 
 def test_torture_corpus_and_extended_batch_cfg_generation():
-    """Torture corpus builds all 7 jobs (Workstreams 1-4D + Track 5A) and batch cfgs emit all options cleanly."""
+    """Torture corpus builds all 8 jobs (Workstreams 1-4D + Track 5A/5C) and batch cfgs emit all options cleanly."""
     corpus = build_planner_torture_corpus()
     ids = [j.job_id for j in corpus]
     assert ids == [
@@ -57,6 +59,7 @@ def test_torture_corpus_and_extended_batch_cfg_generation():
         "blended_retract_ramp_seams",
         "high_speed_taper_asymmetric_brake",
         "shaped_corner_precision_pareto",
+        "track5c_arc_pre_expand_holes",
     ]
     by_id = {j.job_id: j for j in corpus}
     for job in corpus:
@@ -104,6 +107,22 @@ def test_torture_corpus_and_extended_batch_cfg_generation():
     assert "shaped_corner_deviation: 0.0350" in cfg_5a_2wd_tuned
     assert "shaped_corner_min_accel_ratio: 0.500" in cfg_5a_2wd_tuned
     assert "shaper_type_y: ei" in cfg_5a_2wd_tuned
+
+    # Track 5C quads: FOC and low-freq 2WD open-loop stepper
+    cfg_5c_base, cfg_5c_tuned, cfg_5c_naive, cfg_5c_slow5a = _build_5c_foc_cfg_quad(params)
+    assert "shaper_pre_expand:" not in cfg_5c_base
+    assert "shaper_pre_expand: True" in cfg_5c_tuned
+    assert "shaper_pre_expand_include_belt: True" in cfg_5c_tuned
+    assert "shaper_pre_expand_include_belt: False" in cfg_5c_naive
+    assert "shaped_corner_deviation: 0.025" in cfg_5c_slow5a
+
+    cfg_5c_2wd_base, cfg_5c_2wd_tuned, cfg_5c_2wd_naive, cfg_5c_2wd_slow5a = (
+        _build_5c_lowfreq_2wd_cfg_quad()
+    )
+    assert "shaper_pre_expand:" not in cfg_5c_2wd_base
+    assert "shaper_pre_expand_include_belt: True" in cfg_5c_2wd_tuned
+    assert "shaper_pre_expand_include_belt: False" in cfg_5c_2wd_naive
+    assert "shaped_corner_deviation: 0.025" in cfg_5c_2wd_slow5a
 
     cfg = generate_dual_ouroboros_batch_cfg(
         accel_envelope="box",
@@ -165,8 +184,9 @@ def test_planner_ab_bench_wire_to_plant_belt_stress_and_html(tmp_path):
     assert html_out.is_file()
     html_text = html_out.read_text(encoding="utf-8")
     assert "Kalico Motion-Planner A/B SIL Bench" in html_text
-    assert "Workstream 4B, 4D &amp; Track 5A Pareto Verification" in html_text
+    assert "Workstream 4B, 4D &amp; Track 5A/5C Pareto Verification" in html_text
     assert "Track 5A" in html_text
+    assert "Track 5C" in html_text
 
     # Verify every torture job passed step-timing, sync, flow cap, and finite geometry
     by_id = {j.job_id: j for j in report.jobs}
@@ -178,6 +198,7 @@ def test_planner_ab_bench_wire_to_plant_belt_stress_and_html(tmp_path):
         "blended_retract_ramp_seams",
         "high_speed_taper_asymmetric_brake",
         "shaped_corner_precision_pareto",
+        "track5c_arc_pre_expand_holes",
     }
     for j in report.jobs:
         assert j.passed, f"Job {j.job_id} failed: {j.to_dict()}"
@@ -220,6 +241,20 @@ def test_planner_ab_bench_wire_to_plant_belt_stress_and_html(tmp_path):
     assert ec_5a["lowfreq_2wd_circle_shrinkage_reduction_pct"] >= 20.0
     assert ec_5a["lowfreq_2wd_stepper_passed"] is True
     assert ec_5a["lowfreq_2wd_stepper_missed_steps"] is False
+
+    # Track 5C: shaper_pre_expand (net toolhead) cuts R=1.5mm hole error on FOC+FF and 2WD stepper
+    # while beating Track 5A slowdown speed and rejecting naive motor-only overshoot
+    j_5c = by_id["track5c_arc_pre_expand_holes"]
+    ec_5c = j_5c.extra_checks
+    assert ec_5c["foc_tuned_max_dr_um"] < ec_5c["foc_base_max_dr_um"]
+    assert ec_5c["foc_naive_mean_dr_um"] > 0.0
+    assert ec_5c["foc_speedup_vs_5a_slowdown"] >= 1.10
+    assert ec_5c["twd_max_dr_reduction_pct"] >= 25.0
+    assert ec_5c["twd_mean_dr_reduction_pct"] >= 60.0
+    assert ec_5c["twd_naive_mean_dr_um"] > 0.0
+    assert ec_5c["twd_speedup_vs_5a_slowdown"] >= 1.30
+    assert ec_5c["twd_stepper_passed"] is True
+    assert ec_5c["twd_stepper_missed_steps"] is False
 
     # Nonlinear per-span belt + yaw-racking checks: zero slack & zero tooth jump
     assert len(report.belt_stress) == 3

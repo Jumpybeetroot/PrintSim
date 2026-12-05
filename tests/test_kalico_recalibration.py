@@ -460,30 +460,31 @@ def test_feature_status_labels_and_diagnostics() -> None:
         "notch_filter_hz",
         "awd_sync_mode",
         "symmetric_feedforward",
-        # Belt-stretch compensation inputs (fea/kalico_usable_accel.py), built but not run on a board
+        # Belt-stretch compensation inputs & Track 3 FOC FF features, built but not run on a board
         "foc_ff_source",
         "belt_freq_map",
         "smoother_window_belt_periods",
+        "pin_rotor_ff",
+        "mode_space_torque_ff",
     } == built
     assert set(UNBUILT_KALICO_FEATURES) == {
         "lpv_workspace_scheduling",
-        "pin_rotor_ff",
-        "mode_space_torque_ff",
         "toolhead_imu_active_damping",
     }
     payload = kalico_feature_status_payload()
     assert {item["id"] for item in payload} == set(KALICO_FEATURE_STATUS)
     assert all(set(item) == {"id", "label", "built", "note"} for item in payload)
 
-    # Unbuilt features are named as such
+    # Unbuilt features are named as such; built Track 3 features (pin_rotor_ff, mode_space_torque_ff) are not
     rep = evaluate_printer(
         _proxy_2wd_foc(pin_rotor_ff=True, toolhead_imu_active_damping=True, lpv_workspace_scheduling=True),
         panel_mesh_n=2,
     )
     unbuilt_lines = [d for d in rep.diagnostics if d.startswith("Not built in the Kalico firmware")]
     assert len(unbuilt_lines) == 1
-    for label in ("Rotor recoil cancellation", "Toolhead IMU active damping", "Bed-map (LPV)"):
+    for label in ("Toolhead IMU active damping", "Bed-map (LPV)"):
         assert label in unbuilt_lines[0]
+    assert "Rotor recoil cancellation" not in unbuilt_lines[0]
     assert "Mode-space" not in unbuilt_lines[0]
 
     # FOC results say they depend on the position-loop bandwidth, and that on 2WD only the host
@@ -674,9 +675,11 @@ def test_catalogs_and_confidence_audit_reflect_feature_status() -> None:
     assert foc["trust_pct"] == 70 and "servo_pos_bw_hz" in foc["caveat"]
     zvd = solver_entry(_proxy_2wd_foc(input_shaper="smooth_flatness_zvd"))
     assert zvd["trust_pct"] == 60 and "simulation only" in zvd["caveat"]
-    unbuilt = solver_entry(_proxy_2wd_foc(input_shaper="smooth_flatness_zvd", pin_rotor_ff=True))
+    unbuilt = solver_entry(
+        _proxy_2wd_foc(input_shaper="smooth_flatness_zvd", toolhead_imu_active_damping=True)
+    )
     assert unbuilt["trust_pct"] == 40 and "Not built in the Kalico firmware" in unbuilt["caveat"]
     # An unbuilt switch left on an open-loop build does nothing and costs no trust
     open_loop = stock.model_copy(deep=True)
-    open_loop.kinematics.pin_rotor_ff = True
+    open_loop.kinematics.toolhead_imu_active_damping = True
     assert solver_entry(open_loop)["trust_pct"] == 96

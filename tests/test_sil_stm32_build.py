@@ -123,15 +123,15 @@ def test_analytical_sync_struct_sram_footprint_under_4kb() -> None:
     assert arm32.ff_table_bytes == 432
     assert arm32.ff_queue_slots == 32
     assert arm32.ff_tables_count == 2
-    assert arm32.sync_s_bytes == 1048
+    assert arm32.sync_s_bytes == 1072
     assert arm32.sync_s_bytes < MAX_SYNC_STRUCT_SRAM_BYTES
     assert arm32.dtcm_utilization_pct < 1.0
     assert arm32.within_budget is True
 
     assert lp64.ff_entry_bytes == 12
     assert lp64.ff_table_bytes == 432
-    assert lp64.sync_s_bytes == 1064
-    assert lp64.offset_ft_bytes == 196
+    assert lp64.sync_s_bytes == 1088
+    assert lp64.offset_ft_bytes == 224
     assert lp64.sync_s_bytes < MAX_SYNC_STRUCT_SRAM_BYTES
     assert lp64.within_budget is True
 

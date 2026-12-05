@@ -69,6 +69,7 @@ _CORE_COMMANDS: list[str] = [
     "tmc4671_sync_config_eq oid=%c eq_gain_q16=%u eq_deadband=%hu max_trim=%i lpf_alpha_q16=%hu freeze_vel=%u freeze_accel=%u zoh_lead=%c",
     "tmc4671_sync_config_ff oid=%c vel_gain_q16=%u accel_gain_q16=%u accel_lpf_alpha_q16=%hu max_vel=%i max_torque_lsb=%hu",
     "tmc4671_sync_config_fw oid=%c vel_knee=%u slope_q16=%u max_flux_lsb=%hu",
+    "tmc4671_sync_config_recoil oid=%c w2_q16=%u damp_q16=%u gain_q16=%u",
     "tmc4671_sync_config_guard oid=%c div_thresh_lsb=%hu div_ticks=%hu",
     "tmc4671_sync_config_ff_table oid=%c enable=%c max_gap_ticks=%c polarity=%c guard_ticks=%c min_delta=%hu",
     "tmc4671_sync_queue_ff oid=%c motor=%c clock=%u vel=%i torque=%hi",
