@@ -9,6 +9,7 @@ import { buildCostUsd, formatUsd } from "../utils/simMetrics";
 import { budgetFeedback, budgetLimitCents, performanceTarget, targetMargin, type UpgradeTarget } from "../utils/upgradeTargets";
 import { diffPrinterSpecs } from "../utils/specDiff";
 import { UpgradeComparison, type ComparisonBaseline } from "./UpgradeComparison";
+import { createUpgradePrintSession, type UpgradePrintSession } from "./UpgradePrintComparison";
 import {
   createUpgradeListView, UpgradeOptionsDialog, visibleUpgradeOptions, type UpgradeListView, type UpgradeOptionRow,
 } from "./UpgradeOptionsDialog";
@@ -60,6 +61,7 @@ interface CandidateRow extends UpgradeOptionRow {
 interface ComparisonBatch {
   open: boolean;
   reviewing: boolean;
+  printSession: UpgradePrintSession;
   view: UpgradeListView;
   spec: PrinterSpecData;
   sim: SimulationResponse;
@@ -246,6 +248,7 @@ export function ProblemUpgradeChooser({
     const view = currentBatch?.view ?? createUpgradeListView();
     setBatch({
       open: true, reviewing: currentBatch?.reviewing ?? false,
+      printSession: currentBatch?.printSession ?? createUpgradePrintSession(),
       view: currentBatch?.reviewing ? { ...view, focusId: active?.fixId ?? pinned?.selection.fixId ?? view.focusId } : view,
       spec, sim, catalog, problemId: problem.id, metricGoal, runner: onPreviewSpec, rows,
     });
@@ -360,6 +363,7 @@ export function ProblemUpgradeChooser({
           title={hotendSuggestion ? "Compare hotends" : spec.architecture === "corexy" ? "Compare gantry and belt upgrades" : "Compare belt upgrades"}
           hotends={hotendSuggestion} current={{ sim, bom }} metricGoal={metricGoal} rows={currentBatch.rows} view={currentBatch.view}
           targets={targets} onTargetsChange={setTargets}
+          printSession={currentBatch.printSession}
           onViewChange={(view) => setBatch((prev) => prev && { ...prev, view })}
           onClose={() => {
             setBatch((prev) => prev && { ...prev, open: false });

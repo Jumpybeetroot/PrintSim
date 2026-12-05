@@ -304,6 +304,7 @@ const CACHEABLE_POST_PATHS = new Set<string>([
 
 /** Long-running endpoints routed to Worker #2 (heavy) so interactive edits stay responsive. */
 const HEAVY_POST_PATHS = new Set<string>([
+  "/api/upgrades/compare-print",
   "/api/verify/deep",
   "/api/verify/signoff",
   "/api/optimize",
@@ -316,6 +317,8 @@ const HEAVY_POST_PATHS = new Set<string>([
 
 function defaultJobLabel(cleanPath: string): string {
   switch (cleanPath) {
+    case "/api/upgrades/compare-print":
+      return "Comparing builds on this print…";
     case "/api/belt-sim":
       return "Running belt drive simulation…";
     case "/api/verify/deep":

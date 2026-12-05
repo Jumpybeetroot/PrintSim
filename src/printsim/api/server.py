@@ -122,6 +122,7 @@ from printsim.schema import (
     CustomBracketOverride,
     PrinterSpec,
 )
+from printsim.schema.upgrade_print import CompareUpgradePrintRequest
 from printsim.thermal import FILAMENT_CATALOG
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -884,6 +885,13 @@ def create_app() -> FastAPI:
                     pass
             return payload
         except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @api.post("/api/upgrades/compare-print")
+    def compare_print_upgrades(req: CompareUpgradePrintRequest) -> dict:
+        try:
+            return req.compare()
+        except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @api.post("/api/conduits")

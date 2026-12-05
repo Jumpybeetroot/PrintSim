@@ -183,12 +183,15 @@ def _extract_params(rest: str) -> tuple[dict[str, float], bool]:
     return params, has_junk
 
 
-def parse_gcode_with_coverage(gcode_text: str) -> tuple[list[GCodeMove], GCodeCoverageReport]:
+def parse_gcode_with_coverage(
+    gcode_text: str, *, max_moves: int | None = None,
+) -> tuple[list[GCodeMove], GCodeCoverageReport]:
     """Parse standard G-code text into linear 3D moves plus a structured coverage report."""
     moves: list[GCodeMove] = []
     pos = np.array([0.0, 0.0, 0.0], dtype=float)
     e_pos = 0.0
     feedrate = 60.0  # mm/s raw modal commanded feedrate
+    velocity_limit_mm_s = math.inf  # Klipper SET_VELOCITY_LIMIT VELOCITY
     speed_factor = 1.0  # M220 S<pct> multiplier
     extrude_factor = 1.0  # M221 S<pct> multiplier
     abs_xyz = True
@@ -199,6 +202,10 @@ def parse_gcode_with_coverage(gcode_text: str) -> tuple[list[GCodeMove], GCodeCo
     layer_idx = 0
 
     coverage = GCodeCoverageReport()
+
+    def _check_move_budget(additional: int = 1) -> None:
+        if max_moves is not None and len(moves) + additional > max_moves:
+            raise ValueError(f"This file exceeds the limit of {max_moves:,} expanded moves.")
 
     def _record_modeled(cmd_name: str) -> None:
         coverage.modeled_lines += 1
@@ -270,8 +277,12 @@ def parse_gcode_with_coverage(gcode_text: str) -> tuple[list[GCodeMove], GCodeCo
             elif cmd == "G91":
                 abs_xyz = False
                 _record_modeled("G91")
-            elif cmd == "G21":
-                _record_modeled("G21")
+            elif cmd in ("G17", "G21"):
+                _record_modeled(cmd)  # Default XY arc plane and millimeter axes.
+            elif cmd == "M200" and not has_junk and (
+                params.get("S") == 0.0 or ("S" not in params and params.get("D") == 0.0)
+            ):
+                _record_modeled(cmd)  # Explicitly disable volumetric mode: E is linear filament.
             elif cmd == "M82":
                 abs_e = True
                 _record_modeled("M82")
@@ -327,6 +338,7 @@ def parse_gcode_with_coverage(gcode_text: str) -> tuple[list[GCodeMove], GCodeCo
                 if "P" in params:
                     dwell_s += max(0.0, float(params["P"]) / 1000.0)
                 if dwell_s > 0.0:
+                    _check_move_budget()
                     moves.append(
                         GCodeMove(
                             index=len(moves),
@@ -372,6 +384,7 @@ def parse_gcode_with_coverage(gcode_text: str) -> tuple[list[GCodeMove], GCodeCo
                     has_e = abs(seg_de) > 1e-6
                     if not has_xyz and not has_e:
                         return
+                    _check_move_budget()
                     is_ext = has_xyz and seg_de > 1e-6
                     if is_ext and p1[2] > last_ext_z + 0.02:
                         if last_ext_z >= 0:
@@ -392,7 +405,9 @@ def parse_gcode_with_coverage(gcode_text: str) -> tuple[list[GCodeMove], GCodeCo
                             start_mm=(float(p0[0]), float(p0[1]), float(p0[2])),
                             end_mm=(float(p1[0]), float(p1[1]), float(p1[2])),
                             extrude_mm=float(seg_de),
-                            feedrate_mm_s=float(eff_feedrate),
+                            feedrate_mm_s=(
+                                min(eff_feedrate, velocity_limit_mm_s) if has_xyz else eff_feedrate
+                            ),
                             is_extrusion=is_ext,
                             layer_index=layer_idx,
                             accel_override_mm_s2=seg_accel,
@@ -462,6 +477,7 @@ def parse_gcode_with_coverage(gcode_text: str) -> tuple[list[GCodeMove], GCodeCo
                                 math.ceil(arc_len / 1.0),
                                 math.ceil(abs(d_theta) / math.radians(5.0)),
                             )
+                            _check_move_budget(n_seg)
                             pts = [pos.copy()]
                             for k in range(1, n_seg):
                                 t = k / n_seg
@@ -505,24 +521,28 @@ def parse_gcode_with_coverage(gcode_text: str) -> tuple[list[GCodeMove], GCodeCo
             cmd = ext_match.group(1).upper()
             rest_str = ext_match.group(2) or ""
             if cmd == "SET_VELOCITY_LIMIT":
-                applied_accel = False
+                applied_limit = False
                 has_unmodeled_key = False
                 for tok in rest_str.split():
                     if "=" in tok:
                         key, val_str = tok.split("=", 1)
                         key_u = key.upper()
-                        if key_u == "ACCEL":
+                        if key_u in ("ACCEL", "VELOCITY"):
                             try:
-                                accel_val = float(val_str)
-                                if accel_val > 0.0:
-                                    print_accel_override = accel_val
-                                    travel_accel_override = accel_val
-                                    applied_accel = True
+                                value = float(val_str)
+                                if value > 0.0 and math.isfinite(value):
+                                    if key_u == "VELOCITY":
+                                        velocity_limit_mm_s = value
+                                    else:
+                                        print_accel_override = travel_accel_override = value
+                                    applied_limit = True
+                                else:
+                                    has_unmodeled_key = True
                             except ValueError:
                                 has_unmodeled_key = True
                         else:
                             has_unmodeled_key = True
-                if applied_accel and not has_unmodeled_key:
+                if applied_limit and not has_unmodeled_key:
                     _record_modeled("SET_VELOCITY_LIMIT")
                 else:
                     _record_approximated("SET_VELOCITY_LIMIT")

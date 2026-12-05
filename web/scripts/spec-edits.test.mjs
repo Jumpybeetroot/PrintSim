@@ -625,6 +625,26 @@ test("a gantry preview keeps the selected motion or value metric and uses accele
   assert.deepEqual(fixPreview.secondaryUpgradeReadings(current, preview, "accel").map((r) => [r.goal, r.worse]), [["stiffness", true]]);
 });
 
+test("print comparisons honor configured and achievable motion limits and use the price difference", async () => {
+  const { upgradePrintBuild } = await vite.ssrLoadModule("/src/utils/upgradePrint.ts");
+  const { sim } = makeTridentFixture();
+  const preview = { sim, bom: { total_cost_usd: 1010 } };
+  const build = () => upgradePrintBuild("dragon", "Dragon HF", preview, 972);
+  assert.equal(build().max_flow_mm3_s, 20.7);
+  assert.equal(build().max_speed_mm_s, 500);
+  assert.equal(build().max_accel_mm_s2, 5600);
+  assert.equal(build().addedCostUsd, 38);
+  sim.spec.kinematics.max_accel_mm_s2 = 1200;
+  sim.motion_limits.motor_max_velocity_mm_s = 90;
+  assert.equal(build().max_accel_mm_s2, 1200);
+  assert.equal(build().max_speed_mm_s, 90);
+  assert.equal(upgradePrintBuild("test", "Unknown price", preview, null).addedCostUsd, null);
+  sim.motion_limits.motor_max_velocity_mm_s = 0;
+  assert.equal(build(), null);
+  delete sim.motion_limits;
+  assert.equal(build(), null);
+});
+
 test("Compare all shows each compatible hotend's flow, mount and cost against the installed build", async () => {
   const { UpgradeOptionsDialog, createUpgradeListView } = await vite.ssrLoadModule("/src/components/UpgradeOptionsDialog.tsx");
   const { sim } = makeTridentFixture();
@@ -646,7 +666,7 @@ test("Compare all shows each compatible hotend's flow, mount and cost against th
   for (const text of [
     "Revo Voron", "20.7 mm³/s", "24.5 mm³/s", "+3.8 mm³/s", "+$38", "No change", "Price unknown",
     "Use the StealthBurner Dragon printhead.", "3 of 5 checked", "Queued", "Calculating…", "Preview unavailable",
-    "Only show improvements", "Original order", "Highest performance gain", "Lowest added cost",
+    "Compare on a print", "Only show improvements", "Original order", "Highest performance gain", "Lowest added cost",
     'aria-label="Review Dragon HF"', 'aria-label="Retry Chube Compact"',
   ]) assert.ok(html.includes(text), text);
   assert.doesNotMatch(html, /mm\/s²|Apply to build|aria-label="Review (Chube Compact|Next hotend|Rapido 2 HF)"/);
@@ -1412,4 +1432,49 @@ test("applied gantry parts count additional motors, the full replacement belt an
   assert.doesNotMatch(html, /X carriage/);
   const tuned = before.map((part) => part.sku === "MOT-BELT-XY" ? { ...part, specification: "22 N" } : part);
   assert.equal(render(base, tuned), "");
+});
+
+test("print comparison keeps the current file's flow, time and cost baseline visible", async () => {
+  const { UpgradePrintResults, UpgradePrintComparison, createUpgradePrintSession } =
+    await vite.ssrLoadModule("/src/components/UpgradePrintComparison.tsx");
+  const base = { id: "current", label: "Current build", addedCostUsd: 0, max_flow_mm3_s: 20.7, max_speed_mm_s: 400, max_accel_mm_s2: 2500 };
+  const builds = [
+    base,
+    { ...base, id: "hf", label: "Dragon HF", addedCostUsd: 38, max_flow_mm3_s: 38 },
+    { ...base, id: "faster", label: "Faster motion", addedCostUsd: null },
+    { ...base, id: "slower", label: "Slower motion", addedCostUsd: -5.5 },
+  ];
+  const move = { id: "current", time_s: 600, flow_limited: false, speed_limited: false, accel_limited: true };
+  const result = { source: "file", move_count: 10, peak_requested_flow_mm3_s: 18, unmodeled_commands: ["M109"],
+    results: [
+      move, { ...move, id: "hf" },
+      { ...move, id: "faster", time_s: 472.5, accel_limited: false, flow_limited: true },
+      { ...move, id: "slower", time_s: 613, accel_limited: false, file_accel_limited: true },
+    ] };
+  const output = renderToStaticMarkup(createElement(UpgradePrintResults, { builds, result, name: "part.gcode" }));
+  assert.match(output, /Peak requested flow is <strong>18 mm³\/s<\/strong>/);
+  assert.match(output, /current hotend covers this print’s flow demand at 20.7 mm³\/s/);
+  assert.match(output, /Dragon HF.*?Same time<\/td><td>\+\$38/);
+  assert.match(output, /Faster motion.*?Hotend flow limits some moves.*?2 min 8 s<\/td><td>Unknown/);
+  assert.match(output, /Slower motion.*?G-code acceleration setting.*?13 s longer<\/td><td>−\$5.50/);
+  assert.match(output, /Skipped or approximated commands · M109/);
+
+  const shortMoves = renderToStaticMarkup(createElement(UpgradePrintResults, {
+    builds, result: { ...result, peak_requested_flow_mm3_s: 35 }, name: "short-moves.gcode",
+  }));
+  assert.match(shortMoves, /every move stays within the current hotend’s 20.7 mm³\/s/);
+  const atLimit = renderToStaticMarkup(createElement(UpgradePrintResults, {
+    builds, result: { ...result, peak_requested_flow_mm3_s: 20.70001 }, name: "at-limit.gcode",
+  }));
+  assert.match(atLimit, /right at the current hotend’s modeled flow limit/);
+
+  const session = { ...createUpgradePrintSession(), open: true, source: "file", file: { name: "original.gcode" },
+    completed: { key: "prior hardware", result } };
+  const pending = renderToStaticMarkup(createElement(UpgradePrintComparison, { builds, session, pendingCount: 1,
+    comparePrint: () => { throw new Error("File comparison should only run on request"); },
+  }));
+  assert.match(pending, /original\.gcode/);
+  assert.match(pending, /disabled="">Compare print/);
+  assert.match(pending, /Waiting for upgrade previews/);
+  assert.doesNotMatch(pending, /current hotend covers/);
 });

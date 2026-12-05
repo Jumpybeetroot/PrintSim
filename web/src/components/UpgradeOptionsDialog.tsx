@@ -1,5 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { UpgradeDialog } from "./UpgradeDialog";
+import { UpgradePrintComparison, type UpgradePrintSession } from "./UpgradePrintComparison";
+import { compareUpgradePrint, upgradePrintBuild } from "../utils/upgradePrint";
 import { addedCostCents, formatAddedCost, guidedGoalDelta, guidedGoalGain, guidedGoalReading, type FixPreviewResult } from "../utils/fixPreview";
 import type { WizardGoal } from "../utils/guidedDiagnostics";
 import { buildCostUsd, formatUsd } from "../utils/simMetrics";
@@ -53,6 +55,7 @@ interface UpgradeOptionsDialogProps {
   metricGoal: WizardGoal;
   rows: UpgradeOptionRow[];
   view: UpgradeListView;
+  printSession?: UpgradePrintSession;
   targets?: UpgradeTargetInputs;
   onTargetsChange?: (inputs: UpgradeTargetInputs) => void;
   onViewChange: (view: UpgradeListView) => void;
@@ -63,7 +66,7 @@ interface UpgradeOptionsDialogProps {
 }
 
 export function UpgradeOptionsDialog({
-  title, hotends, current, metricGoal, rows, view, onViewChange, onCompare, onClose, onChoose, onRetry, targets, onTargetsChange,
+  title, hotends, current, metricGoal, rows, view, onViewChange, onCompare, onClose, onChoose, onRetry, targets, onTargetsChange, printSession,
 }: UpgradeOptionsDialogProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const reviewRef = useRef<HTMLButtonElement>(null);
@@ -93,6 +96,15 @@ export function UpgradeOptionsDialog({
   const currentCost = buildCostUsd(current.sim, current.bom);
   const finished = rows.filter((row) => row.status === "ready" || row.status === "failed").length;
   const visible = visibleUpgradeOptions(rows, current, metricGoal, sort, improvementsOnly, budget);
+  const currentBuild = upgradePrintBuild("current", hotends ? current.sim.spec.toolhead.hotend.name : "Current build", current, currentCost);
+  const printBuilds = currentBuild ? [currentBuild] : [];
+  let unavailableCount = 0;
+  for (const row of visible) {
+    if (row.status === "queued" || row.status === "running") continue;
+    const build = row.status === "ready" && row.result && upgradePrintBuild(row.id, row.label, row.result, currentCost);
+    if (currentBuild && build) printBuilds.push(build);
+    else unavailableCount++;
+  }
   const overBudget = budget === null ? 0 : rows.filter(({ status, result }) => {
     if (status !== "ready" || !result) return false;
     const added = addedCostCents(currentCost, buildCostUsd(result.sim, result.bom));
@@ -207,6 +219,8 @@ export function UpgradeOptionsDialog({
           {overBudget > 0 && ` · ${overBudget} over budget`}
         </span>
       </div>
+      <UpgradePrintComparison builds={printBuilds} comparePrint={compareUpgradePrint} session={printSession}
+        pendingCount={rows.length - finished} unavailableCount={unavailableCount} />
       <details className="gw-options-targets">
         <summary aria-label="Target and budget" aria-describedby={target || budget !== null ? settingsSummaryId : undefined}>Target and budget
           <span id={settingsSummaryId}>

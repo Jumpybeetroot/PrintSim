@@ -439,6 +439,23 @@ def dispatch_api_request(
             out["yaml_text"] = spec.to_yaml()
             return _ok_json(out)
 
+        if verb == "POST" and clean_path == "/api/upgrades/compare-print":
+            from pydantic import ValidationError
+
+            from printsim.schema.upgrade_print import CompareUpgradePrintRequest
+
+            try:
+                request = CompareUpgradePrintRequest.model_validate(
+                    parsed if body_json else None, from_attributes=True
+                )
+            except ValidationError as exc:
+                errors = [
+                    {**error, "loc": ["body", *error["loc"]]}
+                    for error in exc.errors(include_url=False)
+                ]
+                return _ok_json({"detail": errors}, status=422)
+            return _ok_json(request.compare())
+
         if verb == "POST" and clean_path == "/api/conduits":
             from printsim.fea.toolhead_accessories_fea import recompute_conduits_fast
 

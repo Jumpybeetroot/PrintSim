@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -10,8 +11,40 @@ from printsim.api.server import create_app
 from printsim.engine import evaluate_printer, optimize_design
 from printsim.geometry import build_assembly, export_assembly_stl
 from printsim.schema import PrinterSpec
+from printsim.wasm_dispatch import dispatch_api_request
 
 EXAMPLES_DIR = Path(__file__).resolve().parents[1] / "examples"
+
+
+def test_compare_upgrade_print_http_and_wasm_share_benchmark_file_and_errors() -> None:
+    path = "/api/upgrades/compare-print"
+    client = TestClient(create_app())
+    current = dict(id="current", max_flow_mm3_s=20, max_speed_mm_s=250, max_accel_mm_s2=5000)
+    upgrade = dict(current, id="upgrade", max_flow_mm3_s=40, square_corner_velocity_mm_s=0)
+    for source, expected in [(None, "benchmark"), ("G90\nM83\nG1 X100 E4 F3000", "file")]:
+        body = {"gcode_text": source, "builds": [current, upgrade]}
+        http = client.post(path, json=body)
+        wasm = dispatch_api_request("POST", path, json.dumps(body))
+        assert http.status_code == wasm["status"] == 200
+        assert http.json() == json.loads(wasm["body_text"])
+        report = http.json()
+        assert report["source"] == expected
+        assert report["move_count"] > 0
+        assert [row["id"] for row in report["results"]] == ["current", "upgrade"]
+        assert all(row["time_s"] > 0 for row in report["results"])
+
+    for body, status in [
+        ({"builds": []}, 422),
+        ({"builds": [dict(current, max_speed_mm_s=False)]}, 422),
+        ({"builds": [dict(current, filament_diameter_mm=0)]}, 422),
+        ({"builds": [current, current]}, 400),
+        ({"builds": [current], "gcode_text": "; No moves in this file"}, 400),
+    ]:
+        http = client.post(path, json=body)
+        wasm = dispatch_api_request("POST", path, json.dumps(body))
+        assert http.status_code == wasm["status"] == status
+        assert http.json() == json.loads(wasm["body_text"])
+        assert http.json()["detail"]
 
 
 def test_all_example_presets_evaluate_cleanly() -> None:
@@ -33,10 +66,6 @@ def test_ai_optimizer_improves_baseline_bedslinger() -> None:
 
 
 def test_missing_drive_quote_remains_unknown_in_simulation_and_budget_search() -> None:
-    import json
-
-    from printsim.wasm_dispatch import dispatch_api_request
-
     spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "box_cartesian_renocart.yaml")
     spec.gantry.x_drive_kind = spec.gantry.y_drive_kind = "linear_motor"
     report = evaluate_printer(spec, include_advanced_analysis=False, part_fields=False)
