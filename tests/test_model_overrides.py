@@ -168,6 +168,7 @@ def test_setting_overrides_equal_to_baseline_preserves_physics() -> None:
             "frame_feet": {
                 "k_axial_n_per_mm": ff["baseline_k_axial_n_per_mm"],
                 "k_lateral_n_per_mm": ff["baseline_k_lateral_n_per_mm"],
+                "loss_factor": ff["baseline_loss_factor"],
                 "damping_delta": ff["baseline_damping_delta"],
                 "base_mass_kg": ff["baseline_base_mass_kg"],
             },
@@ -850,7 +851,7 @@ def test_item_confidence_registry_completeness_all_14_catalogs() -> None:
             assert isinstance(meta["basis"], str) and len(meta["basis"].strip()) > 10
             assert isinstance(meta["caveat"], str) and len(meta["caveat"].strip()) > 10
             total_options += 1
-    assert total_options == 135
+    assert total_options == 141
 
 
 def test_per_item_confidence_differentiation_and_options_breakdown() -> None:
@@ -876,15 +877,15 @@ def test_per_item_confidence_differentiation_and_options_breakdown() -> None:
     expected_breakdown_counts = {
         "corner_joint": 5,
         "extrusion_filling": 6,
-        "frame_feet": 5,
+        "frame_feet": 7,
         "rail_quality": 4,
-        "belt": 17,
+        "belt": 18,
         "belt_routing": 2,
-        "gantry_bracket": 15,
-        "toolhead_preset": 21,
+        "gantry_bracket": 16,
+        "toolhead_preset": 22,
         "toolhead_construction": 6,
         "z_probe": 9,
-        "hotend_clamp": 15,
+        "hotend_clamp": 16,
         "bed_mount": 14,
         "z_drive_mechanism": 12,
     }
@@ -1028,7 +1029,7 @@ def test_per_item_confidence_differentiation_and_options_breakdown() -> None:
         s.toolhead.hotend.preset_id = hid
         e = _by_id(s)["hotend_clamp"]
         he_scores[hid] = e["trust_pct"]
-        assert len(e["options_breakdown"]) == 15
+        assert len(e["options_breakdown"]) == 16
         assert [x["id"] for x in e["options_breakdown"] if x["active"]] == [hid]
     assert he_scores == {
         "tricorn_long": 88,       # elevated from 78 -> 88 by baked 116k-elem Tet4 CAD CMS superelement

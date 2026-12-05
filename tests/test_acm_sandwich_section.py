@@ -79,8 +79,12 @@ def test_equivalent_moduli_of_default_3mm_panel() -> None:
     # Bending-equivalent modulus falls with thickness (sheet: 51.8 / 38.4 / 30.4 / 21.3 GPa)
     e_b = [sec.equivalent_flexural_modulus_pa(tm * 1e-3) for tm in (2.0, 3.0, 4.0, 6.0)]
     assert e_b == sorted(e_b, reverse=True)
-    # Allen core shear S = G_c d^2 / t_c
-    assert sec.transverse_shear_stiffness_n_m(t) == pytest.approx(0.17e9 * 0.0027**2 / 0.0024, rel=1e-12)
+    # Allen core shear S = G_c d^2 / t_c (0.92 g/cm^3 LDPE: G_c = 70 MPa at 25 C)
+    assert sec.transverse_shear_stiffness_n_m(t) == pytest.approx(0.070e9 * 0.0027**2 / 0.0024, rel=1e-12)
+    # LDPE core softens across Dibond's -30..+80 C service range while aluminum skins stay constant
+    assert sec.core_modulus_retention_at_temp(25.0) == pytest.approx(1.0, rel=1e-12)
+    assert 0.50 < sec.core_modulus_retention_at_temp(60.0) < 0.75
+    assert sec.transverse_shear_stiffness_n_m(t, 60.0) < sec.transverse_shear_stiffness_n_m(t, 25.0)
 
 
 def test_catalog_homogenised_values_describe_the_reference_panel() -> None:

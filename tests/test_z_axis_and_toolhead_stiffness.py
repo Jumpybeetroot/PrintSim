@@ -50,6 +50,7 @@ def test_hotend_catalog_presets_and_monotonic_stiffness_spectrum() -> None:
         "phaetus_rapido_2_uhf",
         "phaetus_dragon_uhf",
         "tricorn_short",
+        "peopoly_lancer_long",
         "phaetus_rapido_2_hf",
         "phaetus_dragon_hf",
         "chube_air",
@@ -491,12 +492,12 @@ def test_api_and_mcp_expose_new_catalogs_and_hotend_overrides() -> None:
     resp = client.get("/api/catalog")
     assert resp.status_code == 200
     payload = resp.json()
-    assert len(payload["hotend_presets"]) == 15
+    assert len(payload["hotend_presets"]) == 16
     assert len(payload["z_drive_mechanisms"]) == 12
     assert len(payload["z_rail_profiles"]) == 7
 
     mcp_cat = dispatch_tool("list_catalog", {})
-    assert len(mcp_cat["hotend_presets"]) == 15
+    assert len(mcp_cat["hotend_presets"]) == 16
     assert len(mcp_cat["z_drive_mechanisms"]) == 12
     assert len(mcp_cat["z_rail_profiles"]) == 7
 
@@ -1355,6 +1356,7 @@ def test_hotend_mass_g_presets_nozzle_cantilever_resonance_and_mass_conservation
         "monolith_50mm_hf": 52.0,
         "trianglelab_dragon_ace_volcano": 45.0,
         "trianglelab_chc_xl": 48.0,
+        "peopoly_lancer_long": 50.0,
     }
     assert set(HOTEND_CATALOG.keys()) == set(expected_masses_g.keys())
     assert HotendSpec().mass_g == pytest.approx(45.0, abs=1e-9)

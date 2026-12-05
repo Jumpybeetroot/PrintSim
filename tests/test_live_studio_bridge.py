@@ -362,6 +362,11 @@ def test_mcp_live_studio_tools(
     assert polled[0]["payload"]["view_mode"] == "modal"
     assert polled[0]["payload"]["selected_mode_idx"] == 1
     assert polled[0]["payload"]["toolhead_rel_pos"] == [0.25, 0.75, 0.5]
+    # Top-level mirrors consumed directly by web/src/App.tsx StudioCommand handler
+    assert polled[0]["spec"]["gantry"]["x_beam_profile"] == "extrusion_3030"
+    assert polled[0]["view_mode"] == "modal"
+    assert polled[0]["selected_mode_idx"] == 1
+    assert polled[0]["toolhead_rel_pos"] == [0.25, 0.75, 0.5]
 
     # 4. capture_studio_viewport with background thread simulating browser poll + snapshot POST
     stop_event = threading.Event()

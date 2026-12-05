@@ -32,8 +32,12 @@ drawn as its own peak. For a rigid frame of mass `M_f`, `A = 1/(M_f + m)` and th
 textbook two-body value `f = f_fixed √(1 + m/M_f)`. For bottom-mounted feet, only genuine positive
 mount-rocking residues (`0 < R_k ≤ c_static`) are stripped, and hybridized cantilevered-bed modes
 (`u_feet_share < 0.50` with `bed_ke_share > 0.35`, e.g., Voron 0.2 single-leadscrew bed sway at
-31–38 Hz) are excluded from `mount_modes` so an unpaired negative/oversized bed-tilt residue cannot
-inflate or collapse `c_dyn`. For top-hung `suspended_lines`, pure rigid-body pendulum modes
+37–44 Hz) are kept as elastic modes (`is_mount_mode = False`, `R_k = 0`) so an unpaired
+negative/oversized bed-tilt residue cannot inflate or collapse `c_dyn`, while bed-sway hybrids
+(`u_feet_share ≥ 0.15`, `ke_bed_raw < 0.80`, non-bed foot energy share `≥ 0.50`) still pass their
+exact modal inertance `A_k` (`recoil_only = True`) into `solve_mount_coupled_axis` and
+`compute_mount_coupled_damping` so whole-printer recoil stays continuous by Parseval's theorem as
+frame mass shifts across the bed frequency. For top-hung `suspended_lines`, pure rigid-body pendulum modes
 (`u_feet_share ≥ 0.85`) legitimately have `R_k < 0` because the bottom bed swings farther than the
 top-hung nozzle; subtracting those negative residues restores the true free-free elastic compliance
 `c_dyn` matching soft bottom isolators (`anti_vib_pads`).
@@ -52,19 +56,65 @@ Consequences (Voron Trident 300 preset, values move with the preset):
 | :--- | :--- | :--- | :--- |
 | `rigid_bolted` | none | 0 | reference |
 | `rubber_feet` | 23–65 Hz | 5% / 10% | +5% |
-| `anti_vib_pads` | 11–32 Hz | 6% / 11% | +6% |
+| `hula_feet` (F8-22M + TPU) | 10–35 Hz | 6% / 11% | +6% |
+| `sorbothane_50d` (1.5" hemi) | 8–26 Hz | 6% / 11% | +6% |
+| `anti_vib_pads` (generic) | 11–32 Hz | 6% / 11% | +6% |
 | `paver_on_foam` (18 kg) | 15–28 Hz | 4% / 8% | +4% |
 | `suspended_lines` (paracord, 600 mm) | 0.64–7.3 Hz | 6% / 11% | +6% |
 
 A heavier frame recoils less, so the result converges on the bolted case as mass is added.
-`ModalResult.mounting_dynamics` reports the modes, the recoil ratio per axis, and the peak a
-toolhead accelerometer reads for each mode, `m A_k ζ_main / ζ_mount`. That peak is absolute
-motion: nozzle and bed move together in it, which is why soft mounts can make accelerometer
-graphs look worse without changing prints.
+`ModalResult.mounting_dynamics` reports the modes (each with its per-mode MSE `damping_ratio`),
+the recoil ratio and coupled mount damping per axis, and the peak a toolhead accelerometer reads
+for each mode, `m A_k ζ_main / ζ_mount_k` (using the actual drive-mode damping `ζ_main = shaper.damping_ratio`
+and the mode's MSE `ζ_mount_k`). That peak is absolute motion: nozzle and bed move together in it,
+which is why soft mounts can make accelerometer graphs look worse without changing prints (included
+on carriage ADXL diagnostics and physical toolhead `accelerometer_source` graphs, excluded from the
+default nozzle-to-bed relative response).
 
-Limits: mount stiffness and damping values are estimates (no load-deflection data exists for
-common printer feet); elastomer dynamic-to-static stiffness ratio (1.3–1.7 for rubber, up to 4 for
-soft Sorbothane) and load stiffening are not modelled; the bench itself is rigid.
+### 1.1 Viscoelastic mount damping & inertia-relieved structural MSE (2026-12-05)
+
+Every `feet` CBUSH spring carries its viscoelastic loss factor $\eta_f = \tan\delta = 2\zeta_{\text{mount}}$
+via `FastenerSpring.loss_factor_override` (`0.12` rubber, `0.56` Sorbothane/HULA, `0.28` paver-on-foam,
+`0.015–0.15` suspension lines, overridable via `model_overrides.frame_feet.loss_factor`):
+
+1. **Per-mode MSE (`_candidate_mode_zeta`, `exclude=()`)**: Hybrid elastic/rocking modes (5–49%
+   foot strain energy) and rigid-body mount modes include isolator strain-energy dissipation
+   directly, rather than discarding `"isolator"` energy.
+2. **Inertia-relieved structural MSE (`structural_damping_by_load`)**: Each axis load blends
+   `(1 − d̄_a) F_a + d̄_a F_{ir,a}` using the inertance-weighted mount decoupling `d̄_a` from
+   `solve_mount_coupled_axis`, eliminating both static base-flex damping spikes on stiff frames
+   with soft pads and top-line load-bypass collapse on `suspended_lines`, while converging smoothly
+   to `rigid_bolted` as foot stiffness increases.
+3. **Two-body coupled drive-mode damping (`compute_mount_coupled_damping`)**: Replaces the legacy
+   flat catalog `feet_dd` additive offset (which leaked into `frame_damping_ratio` / `rcsa.py`
+   while leaving drive-mode shaper damping unchanged) with the closed-form complex-stiffness
+   two-body strain-energy shift:
+
+   $$\mu_k = \frac{m A_k}{1 - m A_{\text{dyn}}}, \qquad \alpha_k = \frac{\mu_k r_k^2}{(r_k^2 - 1)^2 + (2(\zeta_{m,k} - \zeta_0))^2 + \mu_k r_k^2}, \qquad \Delta\zeta_{\text{mount}} = \sum_{k \in \text{mount}} \frac{\alpha_k}{1 + \sum_j \alpha_j}(\zeta_{m,k} - \zeta_0)$$
+
+   Decoupled soft pads ($r_k \gg 1$) and stiff mounts ($r_k \ll 1$) vanish smoothly; heavy pavers
+   reduce coupled damping relative to bare pads via lower recoil and higher $r_k$; coincident
+   mount modes ($r_k \approx 1$) act as bounded damped absorbers without singularity.
+4. **Mechatronics & ballbar parity (`fea/mechatronics.py`)**: `build_coupled_state_space` injects
+   per-axis `coupled_damping_delta` (scaled by the elastic frame+belt+bracket share) onto the
+   zero-steady-state-drag frame and belt damping matrices (`C_frame`, `C_belt`), keeping MIMO FRFs
+   and time-domain ballbar corner ringing aligned with `modal.py` without introducing viscous drag
+   to ground (`mean_radial_lag_um` unaffected).
+
+### 1.2 Dedicated HULA vs Sorbothane 50D, frequency-dependent tan δ(f) & bench impedance
+
+- **Hardware-specific isolators (`FRAME_FEET_CATALOG`, PrintDB `references/dynamics/benchtop-isolator-feet-stiffness`)**:
+  `hula_feet` (`85 / 24 N/mm`, $\eta = 0.44$ @ 15 Hz, F8-22M steel thrust bearing resists tilt while 95A TPU decouples lateral sway) and `sorbothane_50d` (`45 / 18 N/mm`, Sorbothane Data Sheet 101 $\tan\delta(f) = 0.57 / 0.62 / 0.64 / 0.65$ at `5 / 15 / 30 / 50 Hz`) are split out from the generic `anti_vib_pads` preset.
+- **Frequency-dependent viscoelastic loss & stiffening (`fea/components.py`)**:
+  `isolator_loss_factor_at_freq(feet_cfg, freq_hz)` evaluates piecewise-linear $\tan\delta(f)$ at every FE eigenmode in `classify_elements(..., freq_hz=...)` (unless the user overrides `model_overrides.frame_feet.loss_factor`), and `isolator_dynamic_stiffness_scale(feet_cfg, freq_hz)` applies Sorbothane/Mason UK power-law stiffening $(f/f_{\text{ref}})^\alpha$ in transmissibility evaluations.
+- **Workbench / table impedance, 2-DOF bench mass DOF & structure-borne noise transmissibility (`frame.bench_surface`, PrintDB `references/dynamics/bench-surface-impedance-and-transmissibility`)**:
+  Optional `frame.bench_surface` (`rigid` default, `concrete_granite`, `heavy_workbench`, `wood_desk`, `light_table`) builds an explicit 2-DOF mount+tabletop FE stack (`printer corner -> feet spring -> bench corner (M_bench/n) -> bench spring -> ground`, with strain-free rigid-arm `bench_tie` springs uniting the tabletop corners and `role="bench"` excluded from printer BOM mass/cost; `suspended_lines` bypasses the table). This produces distinct bench-sway (`source="bench"`) and printer-on-bench (`source="feet"`/`"coupled"`) eigenmodes in `mounting_dynamics.rigid_body_modes`. `compute_mount_transmissibility` solves the 2-DOF viscoelastic complex-stiffness printer+bench system across the IEC 61672 A-weighted 80–600 Hz lateral+axial acoustic band, matching CNC Kitchen's Prusa MK2 benchmark (`67.7 -> 59.6 -> 57.5 -> 55.9 dB(A)`) and Monolith Discord zero-IS-shift / lower-table-noise reports (`@lembnau`, `@Sayomi`).
+- **Static preload window, bottom-out stiffening, foot-slip ('walking') & tipping margins (`compute_foot_preload_state`, `compute_mount_stability_margins`)**:
+  Evaluates per-foot static load against PrintDB load windows (e.g., Sorbothane 50D 1.5" hemisphere `31.1–62.3 N/foot`), applying hyperelastic bottom-out stiffening & reduced hysteresis when overloaded plus modest under-base thermal softening on Sorbothane; checks impulse-limited peak lateral shear vs static friction (`slip_safety_factor` / `walking_risk`), HULA ±2.5 mm lateral glide stroke, and dynamic overturning moment vs restoring gravity moment (`tipping_safety_factor` / `tipping_risk`).
+
+Limits: no controlled same-machine ADXL frequency+damping A/B sweep across feet types exists yet
+(tracked as an open protocol in `docs/PHYSICAL_MEASUREMENT_CAMPAIGN.md`); asymmetric corner-load
+distribution from off-center CG is not yet split across individual feet.
 
 ## 2. Frame ballast
 
@@ -166,7 +216,7 @@ All four legacy empirical belt sub-models (`0.52 / 2.3` exponential crimp fit, `
 | **Tooth-mesh shear & seating** (`gerbert_tooth_mesh_stiffness_n_m`) | 3D Tet10 active-set unilateral pulley-groove seating FEA (`scripts/calibrate_belt_pitch_cell_fea.py`, `data/touchstones/belt_pitch_cell_fea.json`) + Gerbert discrete spring chain with wrap pressure ratio `20 / Z_pulley` & Ling et al. (2020) DMA filled-EPDM small-strain dynamic factor (`EPDM_DYNAMIC_TOOTH_MODULUS_FACTOR = 1.45` at 40–150 Hz; `1.0` for TPU) | Static Tet10: `2GT`: `k_t_full = 32,934 N/(m·mm)`, `s_0 = 0.76`, `q_s = 5.85 N/mm`; `3GT`: `41,378`, `0.32`, `1.50`; `AT3`: `108,743`, `0.05`, `2.40` (mesh convergence `≤ 2.1%`). Dynamic 2GT EPDM: `47,755 N/(m·mm)`. |
 | **Composite bending `EI_b` & wrap transitions** (`belt_flexural_rigidity_nm2`, `belt_effective_ea_n`, `wrap_transition_compliance_m_per_n`) | Exact 3D Tet10 2×2 ABD static-condensation bending FEA partitioned into cord-dominated & thermally softening matrix fractions; each belt-pulley transition adds `EI^1.5 / (8 R_i² T^2.5)` at that pulley's cord-line radius `R_i` (section 4.5; replaced the 2026-11-27 `3/8` coefficient and single averaged `R_eff`) | `2GT`: `0.001917 N·m²/m` (`70.6%` cord / `29.4%` elastomer); `3GT` (`2.41 mm`): `0.01289`; `AT3` (`1.90 mm`): `0.006225` (proving thick `3GT > AT3 > 2GT` in bending). |
 | **Elastomer DMA thermal retention & damping** (`BeltSpec.tooth_modulus_retention`; shaper and `mechatronics.py` belt damping both use `fea/modal_damping.py::belt_damping_breakdown`, §1.2 of `02_modal_adjoint_shaper.md`) | Ling et al. (2020) DMA on EPDM/CSM timing-belt compound (`tan δ ≈ 0.06–0.08` → `ζ ≈ 0.03–0.04` base; `E'` drops `44%` from `25 → 120 °C`) | EPDM rated plateau `≤ 80 °C` (`1.0`), linear DMA decline to `0.56` at `120 °C` (floor `0.55`); TPU softens `> 45 °C` (`0.72` @ 65 °C, floor `0.35`). |
-| **Coupled nonlinear shaker dynamics** (`solve_nonlinear_belt_shaker_response` in `modal.py`, updated 2026-12-05) | Vectorized harmonic-balance / describing-function solver (`~2 ms/axis`, Pyodide-WASM safe) on 2-DOF `[m_rot, m_car]` + unilateral tension-only Costello `EA(T)` branches + Beikmann–Perkins–Ulsoy (1996) 1:1 sag/runout & 2:1 parametric Mathieu–Duffing transverse whip. `_solve_hb_curve` detects genuine multi-valued fold overhangs (`has_overhang`, `overhang_span_hz`) so `zeta_backbone` only engages on real jump-phenomenon overhang or slack (`slack_duty_peak > 0.02`), eliminating phantom broadening on smooth Costello softening; `NonlinearBeltDriveSpec.zeta_series_eff` supplies the compliance-weighted `(belt, bracket, frame)` series damping. | Cross-validated against full time-domain swept-sine ODE (`simulate_swept_sine_time_domain`; Braslav 120 Hz Y matches ODE within 6%: `+0.0142` vs `+0.0134`, eliminating prior 18×/2.2× smooth-softening broadening). Eliminates double-damping by feeding pure DMA viscoelastic `zeta_belt_mat` + `zeta_series_eff` into the nonlinear solver and mapping intermittent slack duty cycle `D > 0.28` onto the exact unloaded-branch frequency `f_slack`. |
+| **Coupled nonlinear shaker dynamics** (`solve_nonlinear_belt_shaker_response` in `modal.py`, updated 2026-12-05) | Vectorized harmonic-balance / describing-function solver (`~2–3 ms/axis`, Pyodide-WASM safe) on 2-DOF `[m_rot, m_car]` + unilateral tension-only Costello `EA(T)` branches + Beikmann–Perkins–Ulsoy (1996) 1:1 sag/runout & 2:1 parametric Mathieu–Duffing transverse whip + opt-in open-loop stepper sinusoidal magnetic spring $T = -h\sin(N_r\theta)$ (`NonlinearBeltDriveSpec.motor_elec_rad_length_m`, default `0.0` in `modal.py` to preserve tangent `k_motor_raw` per Jolliffe/CloakedWayne linear current sweeps; pure-NumPy describing function $2 J_1(\Phi)/\Phi$ with $C^1$-smooth pull-out saturation at $\Phi^* = 1.8412\text{ rad}$, inverted monotonically from exact 2-DOF air-gap load force $|F_{\text{mot}}(\omega, A)|$). `_solve_hb_curve` detects genuine multi-valued fold overhangs (`has_overhang`, `overhang_span_hz`) so `zeta_backbone` only engages on real jump-phenomenon overhang or slack (`slack_duty_peak > 0.02`), eliminating phantom broadening on smooth Costello softening; `NonlinearBeltDriveSpec.zeta_series_eff` supplies the compliance-weighted `(belt, bracket, frame)` series damping. | Cross-validated against full time-domain swept-sine ODE (`simulate_swept_sine_time_domain`; smooth Costello softening within 6%, opt-in sinusoidal stepper softening within 0.3–3% frequency & 0.0002–0.003 damping across 50–160 mm/s²/Hz at Klipper 1 Hz/s sweep rate, matching PrintDB `references/dynamics/stepper-electromagnetic-spring-midband-resonance` `-3.83%` @ 45° / `-15.05%` @ 90°). Eliminates double-damping by feeding pure DMA viscoelastic `zeta_belt_mat` + `zeta_series_eff` into the nonlinear solver and mapping intermittent slack duty cycle `D > 0.28` onto the exact unloaded-branch frequency `f_slack`. |
 
 **Calibrated empirical benchmark summary (`printsim shaper-benchmark`, baselines refreshed):**
 - **37 CoreXY machines (65 axes):** Overall MAPE improved **`9.88% → 9.73%`** (`-0.15%`; X `10.00%`, Y `9.50%`; `≤10%`: `39/65`, `≤15%`: `48/65`, `≤20%`: `58/65`).

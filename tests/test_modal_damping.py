@@ -546,3 +546,83 @@ def test_panel_bolted_flush_vs_clip_enclosure_classification() -> None:
     cls_b = classify_elements(asm_b, assemble_global_system(asm_b))
     panel_b = [e for sp, e in zip(asm_b.fastener_springs, cls_b.spring) if sp.bay in ("rear", "left", "right")]
     assert panel_b and all(k == "panel_bolted_flush" and eta == pytest.approx(0.13) for k, eta, *_ in panel_b)
+
+    # Mixed per-face mounting: bolted left/right sides get panel_bolted_flush, clipped rear keeps panel_fastener
+    spec_mixed = PrinterSpec.model_validate(
+        {
+            "name": "Mixed Panel Mounting",
+            "architecture": "corexy",
+            "frame": {
+                "enclosed_panels": True,
+                "panel_mounting": "clip_enclosure",
+                "panel_material": "g10_fr4",
+                "panel_thickness_mm": 4.0,
+                "panel_overrides": {
+                    "left": {"material": "aluminum_5052_sheet", "thickness_mm": 3.175, "mounting": "bolted_structural"},
+                    "right": {"material": "aluminum_5052_sheet", "thickness_mm": 3.175, "mounting": "bolted_structural"},
+                },
+            },
+        }
+    )
+    asm_m = build_assembly(spec_mixed)
+    cls_m = classify_elements(asm_m, assemble_global_system(asm_m))
+    side_m = [e for sp, e in zip(asm_m.fastener_springs, cls_m.spring) if sp.bay in ("left", "right")]
+    rear_m = [e for sp, e in zip(asm_m.fastener_springs, cls_m.spring) if sp.bay == "rear"]
+    assert side_m and all(k == "panel_bolted_flush" and eta == pytest.approx(0.13) for k, eta, *_ in side_m)
+    assert rear_m and all(k == "panel_fastener" and eta == pytest.approx(0.30) for k, eta, *_ in rear_m)
+
+
+def test_receptance_secondary_mode_residue_conservation_and_damping_attenuation() -> None:
+    """Splitting a secondary residue across N panel-hybridized modes conserves sum(amp^2) and attenuates high-loss modes as 1/zeta."""
+    from printsim.fea.modal import _receptance_structural_freq_and_psd
+    import math
+
+    # Primary structural mode at 100 Hz (r=1.0, zeta=0.04) + secondary mode at 165 Hz (r=0.40, zeta=0.04)
+    _, sec_single = _receptance_structural_freq_and_psd(
+        [(100.0, 1.0), (165.0, 0.40)],
+        fallback_hz=100.0,
+        damping_ratio=0.04,
+        cand_indices=[0, 1],
+        mode_damping_fn=lambda i: 0.04,
+    )
+    assert len(sec_single) == 1
+    amp_single = sec_single[0][1]
+
+    # Split the exact same secondary residue 0.40 across N=4 closely hybridized panel modes
+    n_split = 4
+    rmodes_split = [(100.0, 1.0)] + [(165.0, 0.40 / n_split)] * n_split
+    _, sec_split = _receptance_structural_freq_and_psd(
+        rmodes_split,
+        fallback_hz=100.0,
+        damping_ratio=0.04,
+        cand_indices=list(range(1 + n_split)),
+        mode_damping_fn=lambda i: 0.04,
+    )
+    assert len(sec_split) == n_split
+    # Parseval energy conservation: sum(amp_k^2) == amp_single^2 (no N-fold inflation)
+    energy_split = sum(m[1] ** 2 for m in sec_split)
+    assert energy_split == pytest.approx(amp_single**2, rel=1e-6)
+    for m in sec_split:
+        assert m[1] == pytest.approx(amp_single / math.sqrt(n_split), rel=1e-6)
+
+    # High-damping attenuation: mode_zeta = 0.12 (3x zeta_ref=0.04) attenuates amplitude by exact zeta_ref / mode_zeta = 1/3
+    _, sec_damped = _receptance_structural_freq_and_psd(
+        [(100.0, 1.0), (165.0, 0.40)],
+        fallback_hz=100.0,
+        damping_ratio=0.04,
+        cand_indices=[0, 1],
+        mode_damping_fn=lambda i: 0.04 if i == 0 else 0.12,
+    )
+    assert len(sec_damped) == 1
+    assert sec_damped[0][1] == pytest.approx(amp_single * (0.04 / 0.12), rel=1e-6)
+
+    # Lightly damped secondary (mode_zeta < zeta_ref) is not inflated above unity
+    _, sec_light = _receptance_structural_freq_and_psd(
+        [(100.0, 1.0), (165.0, 0.40)],
+        fallback_hz=100.0,
+        damping_ratio=0.04,
+        cand_indices=[0, 1],
+        mode_damping_fn=lambda i: 0.04 if i == 0 else 0.02,
+    )
+    assert len(sec_light) == 1
+    assert sec_light[0][1] == pytest.approx(amp_single, rel=1e-6)

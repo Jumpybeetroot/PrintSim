@@ -312,7 +312,9 @@ def test_vfa_h2_phase_correction_and_mslut_h4_physics() -> None:
     # Step-timing phase correction sharply suppresses open-loop H1/H2/H4 motor harmonics
     assert max(pc.motor_elec_ripple_um) < max(base.motor_elec_ripple_um) * 0.30
     assert max(pc.motor_elec_2x_ripple_um) < max(base.motor_elec_2x_ripple_um) * 0.30
-    assert max(pc.motor_step_ripple_um) < max(base.motor_step_ripple_um) * 0.45
+    assert max(pc.motor_step_ripple_um) <= max(base.motor_step_ripple_um) * 0.45 + 1e-12
+    # In the calibrated speed band (>= 20 mm/s, idx >= 2), phase correction suppresses H4 by > 75 %
+    assert max(pc.motor_step_ripple_um[2:]) < max(base.motor_step_ripple_um[2:]) * 0.25
     # Electrical-cycle phase correction CANNOT cancel 2 mm GT2 belt-tooth mesh VFA
     assert pc.belt_mesh_ripple_um == base.belt_mesh_ripple_um
 

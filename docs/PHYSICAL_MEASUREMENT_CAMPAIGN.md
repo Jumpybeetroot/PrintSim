@@ -95,6 +95,10 @@ Separate magnitude-only PSDs cannot recover relative nozzle-to-bed motion becaus
 - **Delta:** Document effector mass, arm length, rod mass, and tower radius. Run 3× sweeps at **two XY positions** at a fixed, documented Z height:
   1. Bed center `(0, 0)`
   2. Off-center edge (`r = 0.75 * R_bed`, both toward a tower and between two towers)
+- **Feet / Bench Isolation A/B Swap (Currently Unmeasured Gap):** No controlled same-machine ADXL frequency + damping-ratio sweep across feet (`rigid_bolted` vs `rubber_feet` vs `hula_feet` / `sorbothane_50d` vs `paver_on_foam` vs `suspended_lines`) exists yet in public datasets or the Monolith/Voron Discord archive (current evidence consists of CNC Kitchen's Prusa MK2 SPL-only noise series and qualitative zero-IS-shift reports on heavy CoreXY Tridents). To calibrate coupled mount-mode damping directly:
+  1. Keep machine hardware, belt tension, bed position, and supporting bench surface identical; record bench construction and total printer mass.
+  2. Run 3× X and 3× Y raw `TEST_RESONANCES` CSV sweeps (down to `5 Hz`) in `A -> B -> A'` order: e.g. `rubber_feet` → `hula_feet` / `sorbothane_50d` → `paver_on_foam` → `rigid_bolted` (clamped to bench) → `rubber_feet`.
+  3. Prefer both a light bedslinger (`f_drive ~ 40–50 Hz`, where coupled mount damping `Δζ` is largest) and a stiff CoreXY (`f_drive ~ 80–120 Hz`, where mount modes should stay decoupled while ADXL mount peaks remain visible below 25 Hz).
 
 ---
 

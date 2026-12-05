@@ -61,6 +61,7 @@ def test_all_seven_bracket_materials_stiffness_order_and_series_formula() -> Non
     ordered_materials = [
         "abs_printed",
         "pa12_cf_printed",
+        "abs_gf_printed",
         "pet_cf_printed",
         "pc_pbt_gf_printed",
         "pps_cf_printed",
@@ -510,7 +511,7 @@ def test_api_catalog_and_simulate_expose_fillings_and_brackets() -> None:
     assert r_cat.status_code == 200
     cat = r_cat.json()
     assert len(cat["extrusion_fillings"]) == 6
-    assert len(cat["gantry_brackets"]) == 15
+    assert len(cat["gantry_brackets"]) == 16
 
     spec = PrinterSpec.from_yaml(EXAMPLES_DIR / "voron_monolith_awd.yaml")
     spec.frame.extrusion_filling = "uhpc_grout"

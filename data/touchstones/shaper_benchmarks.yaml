@@ -2862,6 +2862,834 @@ machines:
       CHC XL hotend + Cartographer ADXL (external EBB36 gen1 on frame), Ender 3 S1 bed. Y graph shows
       a minor 79.3 Hz secondary mode alongside the 108.3 Hz primary peak.
 
+  # -------------------------------------------------------------------------
+  # Ingstronmentalist / Smolboi "Greg" (VT.1762) — 2-Year Longitudinal Evolution
+  # Monolith Discord thread 1313726459948568577 ("Siboor 9mm AWD Printed", Dec 2024 – Nov 2026)
+  # Full evidence archive: data/touchstones/discord_captures/20261205_ingstronmentalist_greg_trident300_evolution.json
+  # -------------------------------------------------------------------------
+  - id: greg_trident_300_siboor_cnc_awd
+    name: "Greg Trident 300 E1: Siboor CNC AWD 9mm + Fiberstream/Lancer (HULA)"
+    tier: 1
+    evidence: shaketune_graph  # inputshaper_20241203_200711_X.png & _Y.png, msg 1313726939135217697
+    firmware:
+      name: klipper
+      run_date: 2024-12-03
+      pick_rule: pre_2025_10
+      max_shaper_freq_hz: 150
+      test_max_freq_hz: 133.3
+      tool: shaketune
+    architecture: corexy
+    base_preset: siboor_voron_trident_awd_300.yaml
+    overrides:
+      frame:
+        feet_type: hula_feet
+        enclosed_panels: true
+        panel_mounting: clip_enclosure
+        panel_material: polycarbonate
+        panel_thickness_mm: 3.0
+        panel_overrides:
+          rear: {material: g10_fr4, thickness_mm: 4.0}
+      gantry:
+        hardware_kit: siboor_cnc_awd
+        drive_mode: awd
+        belt_routing: stock_corexy
+        double_shear_pulleys: true
+        bracket_material: aluminum_6061_t6
+        x_beam_profile: extrusion_2020
+        x_beam_material: aluminum_6063_t5
+        x_rail_profile: mgn12_rail
+        y_rail_profile: mgn9_rail
+        x_rail_mount: front
+        y_rail_mount: bottom
+        carriage_mass_g: 210.0
+        belt:
+          type: gt2_9mm
+          core: fiberglass
+          pretension_n: 45.0  # ASSUMED stock Siboor 9 mm AWD tension (~200 Hz pluck; exact Hz not posted in Epoch 1)
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 150.0
+        shaper_pulse_only: true
+        square_corner_velocity_mm_s: 10.0
+        xy_stepper:
+          preset_id: stepperonline_2504s
+          run_current_a: 2.0
+          supply_voltage_v: 48.0
+      toolhead:
+        preset_id: fiberstream_cpap
+        total_mass_g: 328.0  # 298 g Fiberstream CAD rollup + 30 g rear-mounted EBB36 CAN board & bracket
+        board_preset_id: ebb36
+        accelerometer_source: toolhead_board
+        hotend:
+          preset_id: peopoly_lancer_long
+          mass_g: 50.0
+          structural_stiffness_n_per_mm: 494.4
+          overall_length_mm: 75.0
+          melt_zone_length_mm: 45.0
+    measured:  # Shake&Tune v4.1.0-1-g66f5e32, ApH=150, SCV=10, max_freq=133.3 Hz
+      x_freq_hz: 107.2
+      x_shaper: MZV
+      x_max_accel_mm_s2: 33700
+      x_recommended: MZV
+      x_fits:
+        ZV: {freq_hz: 110.4, vibrations_pct: 5.0, smoothing: 0.03, max_accel_mm_s2: 47200}
+        MZV: {freq_hz: 107.2, vibrations_pct: 0.2, smoothing: 0.03, max_accel_mm_s2: 33700}
+        EI: {freq_hz: 129.8, vibrations_pct: 0.0, smoothing: 0.03, max_accel_mm_s2: 31100}
+        2HUMP_EI: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.04, max_accel_mm_s2: 24500}
+        3HUMP_EI: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.06, max_accel_mm_s2: 16400}
+      x_peak_hz: 108.1
+      # x_damping_ratio: 0.074 omitted from single-peak damping check (merged split double peak: 103.0 Hz + 108.1 Hz above P_max/sqrt(2))
+      y_freq_hz: 78.6
+      y_shaper: MZV
+      y_max_accel_mm_s2: 18100
+      y_recommended: MZV
+      y_fits:
+        ZV: {freq_hz: 89.4, vibrations_pct: 11.6, smoothing: 0.03, max_accel_mm_s2: 30800}
+        MZV: {freq_hz: 78.6, vibrations_pct: 0.6, smoothing: 0.04, max_accel_mm_s2: 18100}
+        EI: {freq_hz: 96.6, vibrations_pct: 0.1, smoothing: 0.05, max_accel_mm_s2: 17100}
+        2HUMP_EI: {freq_hz: 122.8, vibrations_pct: 0.0, smoothing: 0.05, max_accel_mm_s2: 16400}
+        3HUMP_EI: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.06, max_accel_mm_s2: 16400}
+      y_peak_hz: 79.8
+      y_damping_ratio: 0.052
+    source: "Monolith Discord Siboor 9mm AWD Printed (Ingstronmentalist / Smolboi, 2024-12-03, msg 1313726939135217697); 20261205_ingstronmentalist_greg_trident300_evolution.json"
+    notes: >-
+      Epoch 1 baseline of Greg (VT.1762): Siboor Voron Trident 300 2020 frame with clipped 3 mm PC
+      sides, 4 mm Bakelite rear, fridge door, HULA feet, Siboor CNC 6061 AWD 9 mm gantry, 2020 Al
+      X-beam, 4x OMC 17HS19-2504S-H @ 48 V / 2.0 A, Fiberstream CPAP (Qidi ABS-GF25) + Peopoly
+      Lancer Long hotend + rear EBB36 CAN ADXL. Also tested at ApH 200 (X MZV 100.4 / Y 73.8) and
+      ApH 160 to 200 Hz (X MZV 102.2 / Y 74.6) the next day.
+
+  - id: greg_trident_300_printed_mono_r0
+    name: "Greg Trident 300 E2: Printed Monolith 9mm ABS-GF + CarbonTime CF + GT3 9mm"
+    tier: 1
+    evidence: shaketune_graph  # inputshaper_20241213_031339_X.png & _Y.png, msg 1317058842089230346
+    firmware:
+      name: klipper
+      run_date: 2024-12-13
+      pick_rule: pre_2025_10
+      max_shaper_freq_hz: 150
+      test_max_freq_hz: 200
+      tool: shaketune
+    architecture: corexy
+    base_preset: siboor_voron_trident_awd_300.yaml
+    overrides:
+      frame:
+        feet_type: hula_feet
+        enclosed_panels: true
+        panel_mounting: clip_enclosure
+        panel_material: polycarbonate
+        panel_thickness_mm: 3.0
+        panel_overrides:
+          rear: {material: g10_fr4, thickness_mm: 4.0}
+      gantry:
+        hardware_kit: monolith_printed_awd
+        drive_mode: awd
+        belt_routing: monolith_short
+        double_shear_pulleys: true
+        bracket_material: abs_gf_printed
+        x_beam_profile: cf_tube_20x20x1_5  # CarbonTime 1.5mm CF X-beam, scale-weighed 102 g (IMG_4861.jpg)
+        x_beam_material: carbon_fiber_tube
+        x_rail_profile: mgn12_rail
+        y_rail_profile: mgn9_rail
+        x_rail_mount: front
+        y_rail_mount: inner
+        carriage_mass_g: 254.5
+        belt:
+          type: gt3_9mm  # Gates PowerGrip GT3 LL-2MGT 9 mm visually verified on 20241213_011910.jpg & IMG_3525.jpg
+          core: fiberglass
+          pretension_n: 60.0  # ASSUMED moderate GT3 9 mm tension (~222 Hz pluck on 150 mm span)
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 160.0
+        shaper_pulse_only: true
+        square_corner_velocity_mm_s: 10.0
+        xy_stepper:
+          preset_id: stepperonline_2504s
+          run_current_a: 2.0
+          supply_voltage_v: 48.0
+      toolhead:
+        preset_id: fiberstream_cpap
+        total_mass_g: 328.0
+        board_preset_id: ebb36
+        accelerometer_source: toolhead_board
+        hotend:
+          preset_id: peopoly_lancer_long
+          mass_g: 50.0
+          structural_stiffness_n_per_mm: 494.4
+          overall_length_mm: 75.0
+          melt_zone_length_mm: 45.0
+    measured:  # Shake&Tune v4.1.0, ApH=160, SCV=10, max_freq=200 Hz
+      x_freq_hz: 127.2
+      x_shaper: MZV
+      x_max_accel_mm_s2: 47300
+      x_recommended: EI
+      x_fits:
+        ZV: {freq_hz: 130.2, vibrations_pct: 5.9, smoothing: 0.02, max_accel_mm_s2: 65300}
+        MZV: {freq_hz: 127.2, vibrations_pct: 1.0, smoothing: 0.02, max_accel_mm_s2: 47300}
+        EI: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 41400}
+        2HUMP_EI: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.04, max_accel_mm_s2: 24500}
+        3HUMP_EI: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.06, max_accel_mm_s2: 16400}
+      x_peak_hz: 125.9
+      x_damping_ratio: 0.048
+      y_freq_hz: 89.2
+      y_shaper: MZV
+      y_max_accel_mm_s2: 23200
+      y_recommended: MZV
+      y_fits:
+        ZV: {freq_hz: 91.8, vibrations_pct: 5.9, smoothing: 0.03, max_accel_mm_s2: 32500}
+        MZV: {freq_hz: 89.2, vibrations_pct: 0.8, smoothing: 0.04, max_accel_mm_s2: 23200}
+        EI: {freq_hz: 107.2, vibrations_pct: 0.0, smoothing: 0.04, max_accel_mm_s2: 21100}
+        2HUMP_EI: {freq_hz: 139.2, vibrations_pct: 0.0, smoothing: 0.04, max_accel_mm_s2: 21100}
+        3HUMP_EI: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.06, max_accel_mm_s2: 16400}
+      y_peak_hz: 88.1
+      y_damping_ratio: 0.048
+    source: "Monolith Discord Siboor 9mm AWD Printed (Ingstronmentalist / Smolboi, 2024-12-13, msg 1317058842089230346); 20261205_ingstronmentalist_greg_trident300_evolution.json"
+    notes: >-
+      Epoch 2 of Greg: swapped Siboor CNC AWD + 2020 Al X-beam for Printed Monolith 9 mm AWD R0
+      (Qidi ABS-GF25), CarbonTime 20x20x1.5 mm CF X-beam (scale-weighed 102 g w/ inserts in IMG_4861.jpg),
+      and Gates GT3 LL-2MGT 9 mm belts (marking verified in 20241213_011910.jpg). Same stock 2020
+      frame, HULA feet, Fiberstream CPAP + Peopoly Lancer Long + rear EBB36, 4x OMC 2504H @ 48 V / 2.0 A.
+
+  - id: greg_trident_300_printed_mono_goliath_15a
+    name: "Greg Trident 300 E3: Printed Monolith ABS-GF + Goliath Air + 1.5A (HULA)"
+    tier: 1
+    evidence: shaketune_graph  # inputshaper_20250219_122536_axis_X.png & 122923_axis_Y.png, msg 1341840967417724990
+    firmware:
+      name: klipper
+      run_date: 2025-02-19
+      pick_rule: pre_2025_10
+      max_shaper_freq_hz: 150
+      test_max_freq_hz: 200
+      tool: shaketune
+    architecture: corexy
+    base_preset: siboor_voron_trident_awd_300.yaml
+    overrides:
+      frame:
+        feet_type: hula_feet
+        enclosed_panels: true
+        panel_mounting: clip_enclosure
+        panel_material: polycarbonate
+        panel_thickness_mm: 3.0
+        panel_overrides:
+          rear: {material: g10_fr4, thickness_mm: 4.0}
+      gantry:
+        hardware_kit: monolith_printed_awd
+        drive_mode: awd
+        belt_routing: monolith_short
+        double_shear_pulleys: true
+        bracket_material: abs_gf_printed
+        x_beam_profile: cf_tube_20x20x1_5
+        x_beam_material: carbon_fiber_tube
+        x_rail_profile: mgn12_rail
+        y_rail_profile: mgn9_rail
+        x_rail_mount: front
+        y_rail_mount: inner
+        carriage_mass_g: 254.5
+        belt:
+          type: gt3_9mm
+          core: fiberglass
+          pretension_n: 60.0
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 160.0
+        shaper_pulse_only: true
+        square_corner_velocity_mm_s: 25.0
+        xy_stepper:
+          preset_id: stepperonline_2504s
+          run_current_a: 1.5  # Reduced from 2.0 A -> 1.5 A for printed mount thermals (msg 1329028306506354748)
+          supply_voltage_v: 48.0
+      toolhead:
+        preset_id: fiberstream_cpap
+        total_mass_g: 338.0  # 298 g Fiberstream + 30 g EBB36 + ~10 g sheetmetal sandwich X-carriage plate
+        carriage_mount_material: aluminum_5052_sheet
+        board_preset_id: ebb36
+        accelerometer_source: toolhead_board
+        hotend:
+          preset_id: mellow_goliath_air
+          mass_g: 96.0
+          structural_stiffness_n_per_mm: 750.0
+          overall_length_mm: 69.2
+          melt_zone_length_mm: 50.0
+    measured:  # Shake&Tune v5.0.0-4-g0818224 PULSE-ONLY, ApH=160, SCV=25, max_freq=200 Hz
+      x_freq_hz: 124.2
+      x_shaper: MZV
+      x_max_accel_mm_s2: 44990
+      x_recommended: MZV
+      x_fits:
+        ZV: {freq_hz: 129.0, vibrations_pct: 5.6, smoothing: 0.041, max_accel_mm_s2: 59460}
+        MZV: {freq_hz: 124.2, vibrations_pct: 0.6, smoothing: 0.043, max_accel_mm_s2: 44990}
+        EI: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.043, max_accel_mm_s2: 41000}
+        2HUMP_EI: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.064, max_accel_mm_s2: 24500}
+        3HUMP_EI: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.088, max_accel_mm_s2: 16400}
+      x_peak_hz: 124.0
+      x_damping_ratio: 0.060
+      y_freq_hz: 82.8
+      y_shaper: MZV
+      y_max_accel_mm_s2: 16270
+      y_recommended: MZV
+      y_fits:
+        ZV: {freq_hz: 87.2, vibrations_pct: 5.9, smoothing: 0.066, max_accel_mm_s2: 22100}
+        MZV: {freq_hz: 82.8, vibrations_pct: 0.5, smoothing: 0.071, max_accel_mm_s2: 16270}
+        EI: {freq_hz: 101.0, vibrations_pct: 0.0, smoothing: 0.072, max_accel_mm_s2: 15340}
+        2HUMP_EI: {freq_hz: 129.0, vibrations_pct: 0.0, smoothing: 0.080, max_accel_mm_s2: 13110}
+        3HUMP_EI: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.088, max_accel_mm_s2: 16400}
+      y_peak_hz: 83.1
+      y_damping_ratio: 0.057
+    source: "Monolith Discord Siboor 9mm AWD Printed (Ingstronmentalist / Smolboi, 2025-02-19, msg 1341840967417724990); 20261205_ingstronmentalist_greg_trident300_evolution.json"
+    notes: >-
+      Epoch 3 of Greg: swapped Peopoly Lancer Long (50 g) to Mellow Goliath Air (96 g), added
+      sheetmetal sandwich X-carriage plate, and lowered OMC 2504H current from 2.0 A -> 1.5 A for
+      printed ABS-GF mount thermals. Still HULA feet, GT3 9 mm, CarbonTime 1.5 mm CF, EBB36 on rear.
+
+  - id: greg_trident_300_sheet_mono_uap_2020
+    name: "Greg Trident 300 E6: Sheetmetal Monolith 9mm + GT2 RF 9mm + UAP v4 + 2.5A (2020 stock)"
+    tier: 1
+    evidence: shaketune_graph  # inputshaper_20250606_073530_axis_Y.png & 073943_axis_X.png, msg 1380528678110363728
+    firmware:
+      name: klipper
+      run_date: 2025-06-06
+      pick_rule: pre_2025_10
+      max_shaper_freq_hz: 150
+      test_max_freq_hz: 200
+      tool: shaketune
+    architecture: corexy
+    base_preset: siboor_voron_trident_awd_300.yaml
+    overrides:
+      frame:
+        feet_type: rubber_feet  # HULA feet removed 2025-03-21 (msg 1352705955988504699)
+        enclosed_panels: true
+        panel_mounting: clip_enclosure
+        panel_material: polycarbonate
+        panel_thickness_mm: 3.0
+        panel_overrides:
+          rear: {material: g10_fr4, thickness_mm: 4.0}
+      gantry:
+        hardware_kit: monolith_sheet_awd
+        drive_mode: awd
+        belt_routing: monolith_short
+        double_shear_pulleys: true
+        bracket_material: aluminum_5052_sheet
+        x_beam_profile: cf_tube_20x20x1_5
+        x_beam_material: carbon_fiber_tube
+        x_rail_profile: mgn12_rail
+        y_rail_profile: mgn9_rail
+        x_rail_mount: front
+        y_rail_mount: inner
+        carriage_mass_g: 228.0
+        idler_axial_preload: disc_spring_m5  # Provok live-shaft idlers (msg 1365046954400284723)
+        belt:
+          type: gt2_9mm  # Gates PowerGrip GT LL-2GT RF 9 mm closed-loop (verified in IMG_4057.jpg)
+          core: fiberglass
+          pretension_n: 65.0
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 140.0
+        shaper_pulse_only: true
+        square_corner_velocity_mm_s: 5.0
+        xy_stepper:
+          preset_id: stepperonline_2504s
+          run_current_a: 2.5  # Raised to 2.5 A on metal sheet gantry (msg 1376750009751568405)
+          supply_voltage_v: 48.0
+      toolhead:
+        preset_id: uap_v6
+        total_mass_g: 312.0  # UAP v4 (EBB36 moved off toolhead 2025-04-16)
+        board_preset_id: "none"
+        accelerometer_source: probe_beacon
+        z_probe_type: beacon_revh
+        hotend:
+          preset_id: mellow_goliath_air
+          mass_g: 96.0
+          structural_stiffness_n_per_mm: 750.0
+          overall_length_mm: 69.2
+          melt_zone_length_mm: 50.0
+    measured:  # Shake&Tune v5.1.1-2-gc8ef451 PULSE-ONLY, ApH=140, SCV=5, max_freq=200 Hz
+      x_freq_hz: 131.0
+      x_shaper: MZV
+      x_max_accel_mm_s2: 50140
+      x_recommended: MZV
+      x_fits:
+        ZV: {freq_hz: 137.6, vibrations_pct: 6.3, smoothing: 0.013, max_accel_mm_s2: 72980}
+        MZV: {freq_hz: 131.0, vibrations_pct: 0.7, smoothing: 0.015, max_accel_mm_s2: 50140}
+        EI: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.020, max_accel_mm_s2: 41400}
+        2HUMP_EI: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.040, max_accel_mm_s2: 24500}
+        3HUMP_EI: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.060, max_accel_mm_s2: 16400}
+      x_peak_hz: 130.5
+      x_damping_ratio: 0.051
+      y_freq_hz: 93.6
+      y_shaper: MZV
+      y_max_accel_mm_s2: 25550
+      y_recommended: EI
+      y_fits:
+        ZV: {freq_hz: 96.2, vibrations_pct: 6.3, smoothing: 0.022, max_accel_mm_s2: 35590}
+        MZV: {freq_hz: 93.6, vibrations_pct: 1.4, smoothing: 0.025, max_accel_mm_s2: 25550}
+        EI: {freq_hz: 106.4, vibrations_pct: 0.0, smoothing: 0.030, max_accel_mm_s2: 20740}
+        2HUMP_EI: {freq_hz: 141.8, vibrations_pct: 0.0, smoothing: 0.030, max_accel_mm_s2: 21770}
+        3HUMP_EI: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.060, max_accel_mm_s2: 16400}
+      y_peak_hz: 91.9
+      y_damping_ratio: 0.031
+    source: "Monolith Discord Siboor 9mm AWD Printed (Ingstronmentalist / Smolboi, 2025-06-06, msg 1380528678110363728); 20261205_ingstronmentalist_greg_trident300_evolution.json"
+    notes: >-
+      Epoch 6 of Greg: Sheetmetal Monolith 9 mm AWD (5052 Al + Provok live-shaft idlers), closed-loop
+      Gates GT2 LL-2GT RF 9 mm belts, UAP v4 + Goliath Air + Beacon (external EBB36), OMC 2504H @
+      2.5 A / 48 V, HULA removed; still stock 2020 frame + clipped PC sides + CarbonTime 1.5 mm CF.
+      Note: Epoch 4 (2025-04-22, 270 Hz GT3 9 mm on printed gantry) posted a one-off 105.8 Hz Y run
+      on the day the Cartographer failed that the owner noted he could not reproduce even here (msg
+      1380529127232114849); it is preserved in the capture JSON.
+
+  - id: greg_trident_300_2020_al_sides_slm_kalico
+    name: "Greg Trident 300 E7: 2020 + 3.175mm Al Sides + Carbonara + Mono SLM (Kalico)"
+    tier: 1
+    evidence: shaketune_graph  # inputshaper_20251101_003359_axis_Y.png & 010057_axis_X.png, msgs 1434059892259426315 & 1434061358680379494
+    firmware:
+      name: kalico
+      run_date: 2025-11-01
+      pick_rule: kalico
+      max_shaper_freq_hz: 200
+      test_max_freq_hz: 200
+      tool: shaketune
+    architecture: corexy
+    base_preset: siboor_voron_trident_awd_300.yaml
+    overrides:
+      frame:
+        feet_type: rubber_feet
+        enclosed_panels: true
+        top_panel: false  # 1/4" glass top rests loosely, not bolted structural
+        panel_mounting: clip_enclosure  # Removable 4 mm Bakelite rear panel
+        panel_spacer_mode: soft_gasket  # RTV silicone gasket under 3.175 mm Al side panels (msg 1402835351504158862)
+        panel_spacer_material: silicone_gasket
+        panel_spacer_thickness_mm: 1.5
+        panel_material: g10_fr4
+        panel_thickness_mm: 4.0
+        panel_overrides:
+          left: {material: aluminum_5052_sheet, thickness_mm: 3.175, mounting: bolted_structural}
+          right: {material: aluminum_5052_sheet, thickness_mm: 3.175, mounting: bolted_structural}
+      gantry:
+        hardware_kit: monolith_sheet_awd
+        drive_mode: awd
+        belt_routing: monolith_short
+        double_shear_pulleys: true
+        bracket_material: aluminum_5052_sheet
+        x_beam_profile: cf_tube_20x20_carbonara  # Carbonara 2mm CF X-beam, scale-weighed 128 g (IMG_4862.jpg)
+        x_beam_material: carbon_fiber_tube
+        x_rail_profile: mgn12_rail  # AirTAC LRM12L1X380B12.5BH (IMG_4865.jpg)
+        y_rail_profile: mgn9_rail
+        x_rail_mount: front
+        y_rail_mount: inner
+        carriage_mass_g: 228.0
+        idler_axial_preload: disc_spring_m5
+        belt:
+          type: gt2_10mm  # 10 mm EPDM belts (msgs 1403120846091849829, 1423921145425559583)
+          core: fiberglass
+          pretension_n: 80.0
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 110.0
+        square_corner_velocity_mm_s: 20.0
+        xy_stepper:
+          preset_id: stepperonline_2504s
+          run_current_a: 2.5
+          supply_voltage_v: 48.0
+      toolhead:
+        preset_id: monolith_toolhead_cpap  # Monolith SLM AlSi10Mg toolhead + worm extruder (msg 1408224211289374742)
+        board_preset_id: "none"
+        accelerometer_source: probe_beacon
+        z_probe_type: beacon_revh
+        hotend:
+          preset_id: monolith_50mm_hf
+          mass_g: 52.0
+          structural_stiffness_n_per_mm: 920.0
+          overall_length_mm: 65.0
+          melt_zone_length_mm: 50.0
+    measured:  # Shake&Tune v5.2.1 on Kalico, sweeping ApH=100/120, SCV=20, max_freq=200 Hz
+      x_freq_hz: 157.0
+      x_shaper: MZV
+      x_max_accel_mm_s2: 72070
+      x_recommended: SMOOTH_ZV
+      x_fits:
+        SMOOTH_ZV: {freq_hz: 157.2, vibrations_pct: 0.1, smoothing: 0.027, max_accel_mm_s2: 88610}
+        SMOOTH_MZV: {freq_hz: 161.8, vibrations_pct: 0.0, smoothing: 0.027, max_accel_mm_s2: 74570}
+        SMOOTH_EI: {freq_hz: 166.4, vibrations_pct: 0.0, smoothing: 0.027, max_accel_mm_s2: 71000}
+        SMOOTH_2HUMP_EI: {freq_hz: 167.5, vibrations_pct: 0.0, smoothing: 0.027, max_accel_mm_s2: 70000}
+        SMOOTH_ZVD_EI: {freq_hz: 193.4, vibrations_pct: 0.0, smoothing: 0.027, max_accel_mm_s2: 67000}
+        SMOOTH_SI: {freq_hz: 167.7, vibrations_pct: 0.0, smoothing: 0.027, max_accel_mm_s2: 70000}
+        MZV: {freq_hz: 157.0, vibrations_pct: 0.0, smoothing: 0.027, max_accel_mm_s2: 72070}
+        EI: {freq_hz: 193.8, vibrations_pct: 0.0, smoothing: 0.027, max_accel_mm_s2: 68000}
+        2HUMP_EI: {freq_hz: 199.8, vibrations_pct: 0.0, smoothing: 0.027, max_accel_mm_s2: 43000}
+      x_peak_hz: 149.0
+      # x_damping_ratio: 0.057 omitted from single-peak damping check (merged double peak 149.0 Hz + 169.8 Hz in SWEEPING mode)
+      y_freq_hz: 104.6
+      y_shaper: MZV
+      y_max_accel_mm_s2: 31910
+      y_recommended: SMOOTH_2HUMP_EI
+      y_fits:
+        SMOOTH_ZV: {freq_hz: 18.0, vibrations_pct: 0.3, smoothing: 0.50, max_accel_mm_s2: 1000}
+        SMOOTH_MZV: {freq_hz: 100.6, vibrations_pct: 0.7, smoothing: 0.049, max_accel_mm_s2: 28830}
+        SMOOTH_EI: {freq_hz: 70.6, vibrations_pct: 0.0, smoothing: 0.060, max_accel_mm_s2: 13000}
+        SMOOTH_2HUMP_EI: {freq_hz: 101.3, vibrations_pct: 0.0, smoothing: 0.054, max_accel_mm_s2: 24260}
+        SMOOTH_ZVD_EI: {freq_hz: 113.6, vibrations_pct: 0.0, smoothing: 0.056, max_accel_mm_s2: 23000}
+        SMOOTH_SI: {freq_hz: 100.7, vibrations_pct: 0.0, smoothing: 0.054, max_accel_mm_s2: 24000}
+        MZV: {freq_hz: 104.6, vibrations_pct: 4.9, smoothing: 0.044, max_accel_mm_s2: 31910}
+        EI: {freq_hz: 140.4, vibrations_pct: 8.3, smoothing: 0.044, max_accel_mm_s2: 35000}
+        2HUMP_EI: {freq_hz: 152.6, vibrations_pct: 1.2, smoothing: 0.049, max_accel_mm_s2: 25000}
+      y_peak_hz: 99.4
+      y_damping_ratio: 0.032
+    source: "Monolith Discord Siboor 9mm AWD Printed (Ingstronmentalist / Smolboi, 2025-11-01, msgs 1434059892259426315 & 1434061358680379494); 20261205_ingstronmentalist_greg_trident300_evolution.json"
+    notes: >-
+      Epoch 7 of Greg: bolted 3.175 mm (1/8") SendCutSend 5052 Al structural side panels w/ RTV
+      gasket (rear remains removable 4 mm Bakelite, top 1/4" glass), Carbonara 2 mm CF X-beam
+      (scale-weighed 128 g in IMG_4862.jpg), AirTAC MGN12H, 10 mm EPDM belts, Monolith SLM toolhead
+      + worm extruder + Monolith 50mm HF hotend + Beacon, belted Z, Kalico bleeding-edge smoothers.
+
+  - id: greg_trident_300_2020_al_sides_slm_klipper
+    name: "Greg Trident 300 E8: 2020 + 3.175mm Al Sides + Carbonara + Mono SLM (250 Hz)"
+    tier: 1
+    evidence: klipper_graph  # Figure_2.png (X) & 250hz-y-toolhead.png (Y), msg 1472767437865881663
+    firmware:
+      name: klipper
+      run_date: 2026-02-15
+      pick_rule: post_2025_10
+      shaper_ei_defs: polynomial_missing_comma  # Ratios EI/MZV=1.226, 2HUMP/MZV=1.574, 3HUMP/MZV=1.935 match polynomial_missing_comma
+      max_shaper_freq_hz: 250
+      test_max_freq_hz: 250
+    architecture: corexy
+    base_preset: siboor_voron_trident_awd_300.yaml
+    overrides:
+      frame:
+        feet_type: rubber_feet
+        enclosed_panels: true
+        top_panel: false
+        panel_mounting: clip_enclosure
+        panel_spacer_mode: soft_gasket
+        panel_spacer_material: silicone_gasket
+        panel_spacer_thickness_mm: 1.5
+        panel_material: g10_fr4
+        panel_thickness_mm: 4.0
+        panel_overrides:
+          left: {material: aluminum_5052_sheet, thickness_mm: 3.175, mounting: bolted_structural}
+          right: {material: aluminum_5052_sheet, thickness_mm: 3.175, mounting: bolted_structural}
+      gantry:
+        hardware_kit: monolith_sheet_awd
+        drive_mode: awd
+        belt_routing: monolith_short
+        double_shear_pulleys: true
+        bracket_material: aluminum_5052_sheet
+        x_beam_profile: cf_tube_20x20_carbonara
+        x_beam_material: carbon_fiber_tube
+        x_rail_profile: mgn12_rail
+        y_rail_profile: mgn9_rail
+        x_rail_mount: front
+        y_rail_mount: inner
+        carriage_mass_g: 228.0
+        idler_axial_preload: disc_spring_m5
+        belt:
+          type: gt2_10mm
+          core: fiberglass
+          pretension_n: 80.0
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 140.0
+        xy_stepper:
+          preset_id: stepperonline_2504s
+          run_current_a: 2.5
+          supply_voltage_v: 48.0
+      toolhead:
+        preset_id: monolith_toolhead_cpap
+        board_preset_id: "none"
+        accelerometer_source: probe_beacon
+        z_probe_type: beacon_revh
+        hotend:
+          preset_id: monolith_50mm_hf
+          mass_g: 52.0
+          structural_stiffness_n_per_mm: 920.0
+          overall_length_mm: 65.0
+          melt_zone_length_mm: 50.0
+    measured:  # Offline Klipper calibrate_shaper.py up to 250 Hz (2026-02-15)
+      x_freq_hz: 158.8
+      x_shaper: MZV
+      x_max_accel_mm_s2: 74300
+      x_recommended: ZV
+      x_fits:
+        ZV: {freq_hz: 153.8, vibrations_pct: 0.5, smoothing: 0.02, max_accel_mm_s2: 92200}
+        MZV: {freq_hz: 158.8, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 74300}
+        EI: {freq_hz: 195.2, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 69400}
+        2HUMP_EI: {freq_hz: 249.8, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 66000}
+        3HUMP_EI: {freq_hz: 249.8, vibrations_pct: 0.0, smoothing: 0.03, max_accel_mm_s2: 45000}
+      x_peak_hz: 152.0
+      y_freq_hz: 104.6
+      y_shaper: MZV
+      y_max_accel_mm_s2: 32200
+      y_recommended: MZV
+      y_fits:
+        ZV: {freq_hz: 104.8, vibrations_pct: 10.2, smoothing: 0.03, max_accel_mm_s2: 42800}
+        MZV: {freq_hz: 104.6, vibrations_pct: 0.0, smoothing: 0.03, max_accel_mm_s2: 32200}
+        EI: {freq_hz: 128.2, vibrations_pct: 0.0, smoothing: 0.03, max_accel_mm_s2: 29900}
+        2HUMP_EI: {freq_hz: 164.6, vibrations_pct: 0.0, smoothing: 0.03, max_accel_mm_s2: 28700}
+        3HUMP_EI: {freq_hz: 202.4, vibrations_pct: 0.0, smoothing: 0.03, max_accel_mm_s2: 27700}
+      y_peak_hz: 100.0
+    source: "Monolith Discord Siboor 9mm AWD Printed (Ingstronmentalist / Smolboi, 2026-02-15, msg 1472767437865881663); 20261205_ingstronmentalist_greg_trident300_evolution.json"
+    notes: >-
+      Epoch 8 of Greg: final clean 2020-frame baseline immediately prior to the 4040/2040 frame
+      rebuild. Same hardware as Epoch 7, analyzed to 250 Hz with Klipper post-c339bb0c
+      calibrate_shaper.py (exact pre-rebuild A/B partner for Epoch 9a/9b).
+
+  - id: greg_trident_300_4040_2040_al_sides_klipper_x
+    name: "Greg Trident 300 E9a: 4040/2040 Frame Rebuild + 3.175mm Al Sides (X-axis)"
+    tier: 1
+    evidence: klipper_graph  # Figure_1.png (X), msg 1505189647922233555
+    firmware:
+      name: klipper
+      run_date: 2026-05-15
+      pick_rule: post_2025_10
+      shaper_ei_defs: polynomial
+      max_shaper_freq_hz: 250
+      test_max_freq_hz: 200
+    architecture: corexy
+    base_preset: siboor_voron_trident_awd_300.yaml
+    overrides:
+      frame:
+        width_mm: 480  # Preserves the exact 420 mm inner gantry/X-beam cavity reused from the 2020 Trident (msg 1511593607566721065)
+        depth_mm: 480
+        height_mm: 520
+        profile: extrusion_2040  # 2040 horizontal perimeter & Y-gantry extrusions (IMG_5667.jpg, msg 1529671219551535104)
+        upright_profile: extrusion_4040  # 4x 4040 vertical corner uprights (msg 1482389206901723276)
+        feet_type: rubber_feet
+        enclosed_panels: true
+        top_panel: false  # Double-layered glass top (not bolted structural)
+        panel_mounting: clip_enclosure  # Removable 4 mm Bakelite rear panel (msg 1499923918784565389)
+        panel_spacer_mode: soft_gasket
+        panel_spacer_material: silicone_gasket
+        panel_spacer_thickness_mm: 1.5
+        panel_material: g10_fr4
+        panel_thickness_mm: 4.0
+        panel_overrides:
+          left: {material: aluminum_5052_sheet, thickness_mm: 3.175, mounting: bolted_structural}
+          right: {material: aluminum_5052_sheet, thickness_mm: 3.175, mounting: bolted_structural}
+      gantry:
+        hardware_kit: monolith_sheet_awd
+        drive_mode: awd
+        belt_routing: monolith_short
+        double_shear_pulleys: true
+        bracket_material: aluminum_5052_sheet
+        x_beam_profile: cf_tube_20x20_carbonara
+        x_beam_material: carbon_fiber_tube
+        x_rail_profile: mgn12_rail
+        y_rail_profile: mgn9_rail
+        x_rail_mount: front
+        y_rail_mount: inner
+        carriage_mass_g: 228.0
+        idler_axial_preload: disc_spring_m5
+        belt:
+          type: gt2_10mm
+          core: fiberglass
+          pretension_n: 80.0
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 140.0
+        xy_stepper:
+          preset_id: stepperonline_2504s
+          run_current_a: 2.5
+          supply_voltage_v: 48.0
+      toolhead:
+        preset_id: monolith_toolhead_cpap
+        board_preset_id: "none"
+        accelerometer_source: probe_beacon
+        z_probe_type: beacon_revh
+        hotend:
+          preset_id: monolith_50mm_hf
+          mass_g: 52.0
+          structural_stiffness_n_per_mm: 920.0
+          overall_length_mm: 65.0
+          melt_zone_length_mm: 50.0
+    measured:  # Offline Klipper calibrate_shaper.py (2026-05-15); 2HUMP_EI (160.6) / 3HUMP_EI (52.2) omitted due to minor 52 Hz belt-rub noise noted in caption
+      x_freq_hz: 175.4
+      x_shaper: MZV
+      x_max_accel_mm_s2: 90600
+      x_recommended: MZV
+      x_fits:
+        ZV: {freq_hz: 172.8, vibrations_pct: 1.8, smoothing: 0.01, max_accel_mm_s2: 116400}
+        MZV: {freq_hz: 175.4, vibrations_pct: 0.3, smoothing: 0.01, max_accel_mm_s2: 90600}
+        EI: {freq_hz: 215.0, vibrations_pct: 0.3, smoothing: 0.02, max_accel_mm_s2: 84200}
+      x_peak_hz: 169.0
+    source: "Monolith Discord Siboor 9mm AWD Printed (Ingstronmentalist / Smolboi, 2026-05-15, msg 1505189647922233555); 20261205_ingstronmentalist_greg_trident300_evolution.json"
+    notes: >-
+      Epoch 9a of Greg: frame rebuilt from 2020 to 4x 4040 vertical corner uprights + 2040 horizontal
+      extrusions with the same 3.175 mm bolted Al 5052 side panels, removable Bakelite rear, double
+      glass top, sheetmetal Monolith AWD, Carbonara CF X-beam, 10 mm EPDM, and Monolith SLM toolhead.
+      Direct frame-rebuild A/B partner for Epoch 8 (+10.5% X MZV: 158.8 -> 175.4 Hz).
+
+  - id: greg_trident_300_4040_2040_al_sides_kalico_y
+    name: "Greg Trident 300 E9b: 4040/2040 Frame Rebuild (Y tuned, Kalico BE v2)"
+    tier: 1
+    evidence: klipper_graph  # shaper_calibrate_y-dr_0.0571-v20260517_1824.png, msg 1505714346343399494
+    firmware:
+      name: kalico
+      run_date: 2026-05-17
+      pick_rule: kalico
+      max_shaper_freq_hz: 200
+      test_max_freq_hz: 200
+    architecture: corexy
+    base_preset: siboor_voron_trident_awd_300.yaml
+    overrides:
+      frame:
+        width_mm: 480
+        depth_mm: 480
+        height_mm: 520
+        profile: extrusion_2040
+        upright_profile: extrusion_4040
+        feet_type: rubber_feet
+        enclosed_panels: true
+        top_panel: false
+        panel_mounting: clip_enclosure
+        panel_spacer_mode: soft_gasket
+        panel_spacer_material: silicone_gasket
+        panel_spacer_thickness_mm: 1.5
+        panel_material: g10_fr4
+        panel_thickness_mm: 4.0
+        panel_overrides:
+          left: {material: aluminum_5052_sheet, thickness_mm: 3.175, mounting: bolted_structural}
+          right: {material: aluminum_5052_sheet, thickness_mm: 3.175, mounting: bolted_structural}
+      gantry:
+        hardware_kit: monolith_sheet_awd
+        drive_mode: awd
+        belt_routing: monolith_short
+        double_shear_pulleys: true
+        bracket_material: aluminum_5052_sheet
+        x_beam_profile: cf_tube_20x20_carbonara
+        x_beam_material: carbon_fiber_tube
+        x_rail_profile: mgn12_rail
+        y_rail_profile: mgn9_rail
+        x_rail_mount: front
+        y_rail_mount: inner
+        carriage_mass_g: 228.0
+        idler_axial_preload: disc_spring_m5
+        belt:
+          type: gt2_10mm
+          core: fiberglass
+          pretension_n: 85.0
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 150.0
+        xy_stepper:
+          preset_id: stepperonline_2504s
+          run_current_a: 2.5
+          supply_voltage_v: 48.0
+      toolhead:
+        preset_id: monolith_toolhead_cpap
+        board_preset_id: "none"
+        accelerometer_source: probe_beacon
+        z_probe_type: beacon_revh
+        hotend:
+          preset_id: monolith_50mm_hf
+          mass_g: 52.0
+          structural_stiffness_n_per_mm: 920.0
+          overall_length_mm: 65.0
+          melt_zone_length_mm: 50.0
+    measured:  # Kalico BE v2 shaper_calibrate_y (2026-05-17, dr=0.0571)
+      y_freq_hz: 113.0
+      y_shaper: MZV
+      y_max_accel_mm_s2: 37600
+      y_recommended: SMOOTH_ZV
+      y_fits:
+        SMOOTH_ZV: {freq_hz: 108.8, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 42400}
+        SMOOTH_MZV: {freq_hz: 113.6, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 36800}
+        SMOOTH_EI: {freq_hz: 117.4, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 34700}
+        SMOOTH_2HUMP_EI: {freq_hz: 118.3, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 34100}
+        SMOOTH_ZVD_EI: {freq_hz: 137.8, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 33500}
+        SMOOTH_SI: {freq_hz: 118.3, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 34100}
+        MZV: {freq_hz: 113.0, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 37600}
+        EI: {freq_hz: 139.6, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 35500}
+        2HUMP_EI: {freq_hz: 179.4, vibrations_pct: 0.0, smoothing: 0.02, max_accel_mm_s2: 34100}
+      y_peak_hz: 102.0
+      # y_damping_ratio: 0.0571 from filename dr_0.0571 omitted (Kalico calibrate_shaper filename tag, not verified raw half-power width; peak has 106 Hz right shoulder)
+    source: "Monolith Discord Siboor 9mm AWD Printed (Ingstronmentalist / Smolboi, 2026-05-17, msg 1505714346343399494); 20261205_ingstronmentalist_greg_trident300_evolution.json"
+    notes: >-
+      Epoch 9b of Greg: same 4040/2040 rebuild after clearing Y belt rub; clean single-peak Kalico
+      bleeding-edge-v2 Y shaper graph (SMOOTH_ZV 108.8 / SMOOTH_MZV 113.6 / MZV 113.0 Hz, dr=0.0571).
+
+  - id: greg_trident_300_4040_2040_rebuilt_slm_x
+    name: "Greg Trident 300 E10: 4040/2040 + Rebuilt SLM TH (loose belts, Kalico X)"
+    tier: 1
+    evidence: shaketune_graph  # image.png (Shake&Tune v6.0.0 X), msg 1545212668405616790
+    firmware:
+      name: kalico
+      run_date: 2026-09-03
+      pick_rule: kalico
+      max_shaper_freq_hz: 250
+      test_max_freq_hz: 200
+      tool: shaketune
+    architecture: corexy
+    base_preset: siboor_voron_trident_awd_300.yaml
+    overrides:
+      frame:
+        width_mm: 480
+        depth_mm: 480
+        height_mm: 520
+        profile: extrusion_2040
+        upright_profile: extrusion_4040
+        feet_type: rubber_feet
+        enclosed_panels: true
+        top_panel: false
+        panel_mounting: clip_enclosure
+        panel_spacer_mode: soft_gasket
+        panel_spacer_material: silicone_gasket
+        panel_spacer_thickness_mm: 1.5
+        panel_material: g10_fr4
+        panel_thickness_mm: 4.0
+        panel_overrides:
+          left: {material: aluminum_5052_sheet, thickness_mm: 3.175, mounting: bolted_structural}
+          right: {material: aluminum_5052_sheet, thickness_mm: 3.175, mounting: bolted_structural}
+      gantry:
+        hardware_kit: monolith_sheet_awd
+        drive_mode: awd
+        belt_routing: monolith_short
+        double_shear_pulleys: true
+        bracket_material: aluminum_5052_sheet
+        x_beam_profile: cf_tube_20x20_carbonara
+        x_beam_material: carbon_fiber_tube
+        x_rail_profile: mgn12_rail
+        y_rail_profile: mgn9_rail
+        x_rail_mount: front
+        y_rail_mount: inner
+        carriage_mass_g: 228.0
+        idler_axial_preload: disc_spring_m5
+        belt:
+          type: gt2_10mm
+          core: fiberglass
+          pretension_n: 55.0  # Owner noted "my belts are on the loose end" (msg 1545213046497091704)
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 125.0
+        shaper_pulse_only: true
+        square_corner_velocity_mm_s: 5.0
+        xy_stepper:
+          preset_id: stepperonline_2504s
+          run_current_a: 2.5
+          supply_voltage_v: 48.0
+      toolhead:
+        preset_id: monolith_toolhead_cpap
+        board_preset_id: "none"
+        accelerometer_source: probe_beacon
+        z_probe_type: beacon_revh
+        hotend:
+          preset_id: monolith_50mm_hf
+          mass_g: 52.0
+          structural_stiffness_n_per_mm: 920.0
+          overall_length_mm: 65.0
+          melt_zone_length_mm: 50.0
+    measured:  # Shake&Tune v6.0.0 on Kalico BE v2 PULSE-ONLY, ApH=125, SCV=5, max_freq=250 Hz
+      x_freq_hz: 149.8
+      x_shaper: MZV
+      x_max_accel_mm_s2: 65440
+      x_recommended: SMOOTH_ZV
+      x_fits:
+        SMOOTH_ZV: {freq_hz: 157.4, vibrations_pct: 0.0, smoothing: 0.010, max_accel_mm_s2: 88830}
+        SMOOTH_MZV: {freq_hz: 163.0, vibrations_pct: 0.0, smoothing: 0.011, max_accel_mm_s2: 75680}
+        SMOOTH_EI: {freq_hz: 167.2, vibrations_pct: 0.0, smoothing: 0.011, max_accel_mm_s2: 71640}
+        SMOOTH_2HUMP_EI: {freq_hz: 168.3, vibrations_pct: 0.0, smoothing: 0.011, max_accel_mm_s2: 70710}
+        SMOOTH_ZVD_EI: {freq_hz: 193.4, vibrations_pct: 0.0, smoothing: 0.012, max_accel_mm_s2: 67740}
+        SMOOTH_SI: {freq_hz: 168.5, vibrations_pct: 0.0, smoothing: 0.011, max_accel_mm_s2: 70540}
+        MZV: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.012, max_accel_mm_s2: 65440}
+        EI: {freq_hz: 188.6, vibrations_pct: 0.0, smoothing: 0.012, max_accel_mm_s2: 64830}
+        2HUMP_EI: {freq_hz: 240.4, vibrations_pct: 0.0, smoothing: 0.013, max_accel_mm_s2: 61930}
+      x_peak_hz: 149.9
+      x_damping_ratio: 0.029
+    source: "Monolith Discord Siboor 9mm AWD Printed (Ingstronmentalist / Smolboi, 2026-09-03, msg 1545212668405616790); 20261205_ingstronmentalist_greg_trident300_evolution.json"
+    notes: >-
+      Epoch 10 of Greg: rebuilt SLM Monolith toolhead (fixed warped Beacon mount & X-carriage binding,
+      msg 1543680452034957452) on the 4040/2040 frame with loose 10 mm EPDM belts (msg
+      1545213046497091704). Very clean low-damping X peak (w0=149.9 Hz, zeta=0.029).
+
 # ===========================================================================
 # CONTROLLED SAME-MACHINE A/B SWEEPS (Physics Trend & Sensitivity Checks)
 # ===========================================================================
@@ -3075,3 +3903,75 @@ controlled_sweeps:
     axis: Y
     measured_ratio: 1.170  # 57.8 / 49.4 SMOOTH_MZV (MZV: 57.4 / 49.4 = 1.162; w0: 57.8 / 49.9 = 1.158), 1 day apart
     source: "Monolith Discord Braslav Robotics HM350 thread (Stas_Robotmaker, 2025-05-09 -> 2025-05-10, msgs 1370479853127602267 & 1370691862041591818)"
+
+  - id: greg_siboor_to_printed_mono_cf_x
+    name: "Greg Trident 300: Siboor CNC AWD + 2020 Al -> Printed Monolith ABS-GF + CarbonTime CF (X-axis)"
+    baseline_machine: greg_trident_300_siboor_cnc_awd
+    variant_machine: greg_trident_300_printed_mono_r0
+    axis: X
+    measured_ratio: 1.187  # 127.2 / 107.2 MZV (10 days apart, Dec 2024)
+    source: "Monolith Discord Siboor 9mm AWD Printed (Ingstronmentalist, 2024-12-03 -> 2024-12-13)"
+
+  - id: greg_siboor_to_printed_mono_cf_y
+    name: "Greg Trident 300: Siboor CNC AWD + 2020 Al -> Printed Monolith ABS-GF + CarbonTime CF (Y-axis)"
+    baseline_machine: greg_trident_300_siboor_cnc_awd
+    variant_machine: greg_trident_300_printed_mono_r0
+    axis: Y
+    measured_ratio: 1.135  # 89.2 / 78.6 MZV (10 days apart, Dec 2024)
+    source: "Monolith Discord Siboor 9mm AWD Printed (Ingstronmentalist, 2024-12-03 -> 2024-12-13)"
+
+  - id: greg_lancer_2a_to_goliath_15a_x
+    name: "Greg Trident 300: Lancer Long 2.0A -> Goliath Air 1.5A on Printed Monolith (X-axis)"
+    baseline_machine: greg_trident_300_printed_mono_r0
+    variant_machine: greg_trident_300_printed_mono_goliath_15a
+    axis: X
+    measured_ratio: 0.976  # 124.2 / 127.2 MZV
+    source: "Monolith Discord Siboor 9mm AWD Printed (Ingstronmentalist, 2024-12-13 -> 2025-02-19)"
+
+  - id: greg_lancer_2a_to_goliath_15a_y
+    name: "Greg Trident 300: Lancer Long 2.0A -> Goliath Air 1.5A on Printed Monolith (Y-axis)"
+    baseline_machine: greg_trident_300_printed_mono_r0
+    variant_machine: greg_trident_300_printed_mono_goliath_15a
+    axis: Y
+    measured_ratio: 0.928  # 82.8 / 89.2 MZV
+    source: "Monolith Discord Siboor 9mm AWD Printed (Ingstronmentalist, 2024-12-13 -> 2025-02-19)"
+
+  - id: greg_printed_to_sheetmetal_25a_x
+    name: "Greg Trident 300: Printed Monolith 1.5A + HULA -> Sheetmetal Monolith 2.5A + GT2 RF + UAP (X-axis)"
+    baseline_machine: greg_trident_300_printed_mono_goliath_15a
+    variant_machine: greg_trident_300_sheet_mono_uap_2020
+    axis: X
+    measured_ratio: 1.055  # 131.0 / 124.2 MZV
+    source: "Monolith Discord Siboor 9mm AWD Printed (Ingstronmentalist, 2025-02-19 -> 2025-06-06)"
+
+  - id: greg_printed_to_sheetmetal_25a_y
+    name: "Greg Trident 300: Printed Monolith 1.5A + HULA -> Sheetmetal Monolith 2.5A + GT2 RF + UAP (Y-axis)"
+    baseline_machine: greg_trident_300_printed_mono_goliath_15a
+    variant_machine: greg_trident_300_sheet_mono_uap_2020
+    axis: Y
+    measured_ratio: 1.130  # 93.6 / 82.8 MZV
+    source: "Monolith Discord Siboor 9mm AWD Printed (Ingstronmentalist, 2025-02-19 -> 2025-06-06)"
+
+  - id: greg_2020_stock_to_al_sides_slm_x
+    name: "Greg Trident 300: 2020 Stock PC + UAP -> 3.175mm Al Sides + Carbonara + Mono SLM + 10mm (X-axis)"
+    baseline_machine: greg_trident_300_sheet_mono_uap_2020
+    variant_machine: greg_trident_300_2020_al_sides_slm_klipper
+    axis: X
+    measured_ratio: 1.212  # 158.8 / 131.0 MZV
+    source: "Monolith Discord Siboor 9mm AWD Printed (Ingstronmentalist, 2025-06-06 -> 2026-02-15)"
+
+  - id: greg_2020_stock_to_al_sides_slm_y
+    name: "Greg Trident 300: 2020 Stock PC + UAP -> 3.175mm Al Sides + Carbonara + Mono SLM + 10mm (Y-axis)"
+    baseline_machine: greg_trident_300_sheet_mono_uap_2020
+    variant_machine: greg_trident_300_2020_al_sides_slm_klipper
+    axis: Y
+    measured_ratio: 1.118  # 104.6 / 93.6 MZV
+    source: "Monolith Discord Siboor 9mm AWD Printed (Ingstronmentalist, 2025-06-06 -> 2026-02-15)"
+
+  - id: greg_2020_to_4040_2040_frame_x
+    name: "Greg Trident 300: 2020 Frame + Al Sides -> 4040/2040 Frame + Al Sides (X-axis)"
+    baseline_machine: greg_trident_300_2020_al_sides_slm_klipper
+    variant_machine: greg_trident_300_4040_2040_al_sides_klipper_x
+    axis: X
+    measured_ratio: 1.105  # 175.4 / 158.8 MZV (exact same gantry, panels, Carbonara, Mono SLM TH)
+    source: "Monolith Discord Siboor 9mm AWD Printed (Ingstronmentalist, 2026-02-15 -> 2026-05-15)"

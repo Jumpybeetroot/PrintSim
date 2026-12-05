@@ -63,9 +63,9 @@ def test_twin_mode_amplitude_is_continuous_across_the_merge_window() -> None:
     # With the resolution ramp the twin barely changes across the window ...
     assert twin_amplitude(2.99, 0.045) == 0.0
     assert twin_amplitude(3.01, 0.045) < 0.001
-    # ... where the plain cut switches it on at sqrt(0.36) = 0.6
+    # ... where the plain cut switches it on at sqrt(r / sum(r)) = sqrt(0.72 / (2.0 + 0.72 + 0.32))
     assert twin_amplitude(2.99, None) == 0.0
-    assert twin_amplitude(3.01, None) == pytest.approx(0.6)
+    assert twin_amplitude(3.01, None) == pytest.approx((0.72 / (2.0 + 0.72 + 0.32)) ** 0.5)
     # A well separated mode is untouched by the ramp
     far = [(180.5, 2.0e-6), (122.4, 0.32e-6)]
     assert _receptance_structural_freq_and_psd(far, 100.0, damping_ratio=0.045)[1] == (
@@ -174,7 +174,8 @@ def test_receptance_modes_near_the_weighted_average_are_kept() -> None:
         return next((p for f, p in sec if f == 150.0), 0.0)
 
     assert small_mode_amplitude(0.0099) == 0.0
-    assert small_mode_amplitude(0.0101) == pytest.approx((0.0101 * 2.25) ** 0.5)
+    r_frac = 0.0101 * 2.25
+    assert small_mode_amplitude(0.0101) == pytest.approx((r_frac / (1.0 + r_frac)) ** 0.5)
 
 
 def test_shaper_choice_does_not_flip_flop_across_a_small_mass_sweep() -> None:

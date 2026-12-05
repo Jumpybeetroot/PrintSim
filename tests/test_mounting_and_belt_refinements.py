@@ -16,6 +16,7 @@ from printsim.fea.components import (
     operating_belt,
 )
 from printsim.fea.modal import (
+    compute_mount_coupled_damping,
     mount_decoupling_factor,
     solve_corexy_cross_axis_coupling,
     solve_mount_coupled_axis,
@@ -416,7 +417,7 @@ def test_hot_chamber_tension_rise_raises_drive_frequency() -> None:
 # ---------------------------------------------------------------------------
 
 _GATES_FIBERGLASS = (
-    "gt2_6mm", "gt2_9mm", "gt2_10mm", "gt3_10mm", "gt2_12mm", "gt2_15mm", "gt2_dual_9mm",
+    "gt2_6mm", "gt2_9mm", "gt3_9mm", "gt2_10mm", "gt3_10mm", "gt2_12mm", "gt2_15mm", "gt2_dual_9mm",
     "3gt_9mm", "3gt_12mm", "3gt_15mm",
 )
 
@@ -435,8 +436,9 @@ def test_gates_static_ea_follows_datasheet_with_one_measured_dynamic_ratio() -> 
 
     # One dynamic/static ratio for the 2GT / 3GT neoprene-fiberglass family (GT3 2MGT 3 % softer)
     ratios = {k: BeltSpec(type=k).dynamic_stiffening_factor for k in _GATES_FIBERGLASS}
-    family = {v for k, v in ratios.items() if k != "gt3_10mm"}
+    family = {v for k, v in ratios.items() if k not in ("gt3_9mm", "gt3_10mm")}
     assert family == {1.85}
+    assert ratios["gt3_9mm"] == pytest.approx(1.85 * 0.97, rel=1e-4)
     assert ratios["gt3_10mm"] == pytest.approx(1.85 * 0.97, rel=1e-4)
     for k in _GATES_FIBERGLASS:
         b = BeltSpec(type=k)
@@ -463,3 +465,502 @@ def test_gates_static_ea_matches_printdb_records() -> None:
         assert BELT_CATALOG[key]["ea_static_n"] == pytest.approx(
             float(raw["tensile_stiffness_n_per_strain"]), rel=1e-9
         ), key
+
+
+# ---------------------------------------------------------------------------
+# Feet / isolator viscoelastic damping: complex 2-DOF, hybrid MSE, inertia relief & ADXL
+# ---------------------------------------------------------------------------
+
+
+def test_compute_mount_coupled_damping_matches_exact_2dof_complex_eigenvalue() -> None:
+    """Closed-form two-body mount damping matches exact K*(1 + i eta) complex eigenvalues."""
+    import cmath
+
+    mu = 0.10
+    z0 = 0.05
+    m = mu
+    m_f = 1.0
+    a_fe = 1.0 / (m + m_f)
+
+    for zm in (0.01, 0.06, 0.28):
+        for r in (0.5, 1.5, 2.0, 3.0, 5.0, 10.0):
+            # Exact 2-DOF complex stiffness eigenproblem with f_fe = 1/(2pi)
+            kf = (m + m_f) * complex(1.0, 2.0 * zm)
+            kd = (m * (r**2) / (1.0 + mu * (r**4 / (1.0 + r**4)))) * complex(1.0, 2.0 * z0)
+            a_q = m * m_f
+            b_q = -(m * (kf + kd) + m_f * kd)
+            c_q = kd * kf
+            disc = cmath.sqrt(b_q * b_q - 4.0 * a_q * c_q)
+            roots = []
+            for lam in ((-b_q + disc) / (2.0 * a_q), (-b_q - disc) / (2.0 * a_q)):
+                z_hyst = lam.imag / (2.0 * max(lam.real, 1e-12))
+                q_ratio = abs(m * lam / (kd - m * lam))
+                roots.append((z_hyst, q_ratio))
+            roots.sort(key=lambda item: -item[1])
+            dz_exact = roots[0][0] - z0
+
+            f_mount = 10.0
+            mm = [{"freq_hz": f_mount, "a_x": a_fe, "mode_zeta": zm}]
+            out = compute_mount_coupled_damping(
+                mm, "X", r * f_mount, m, z0, mass_ratio_total=m * a_fe
+            )
+            # Perturbation agrees tightly across the full off-resonant range (both signs of zm - z0)
+            tol = 0.003 if r <= 1.5 else 0.0006
+            assert out["delta_zeta"] == pytest.approx(dz_exact, abs=tol)
+
+    # Coincident limit (r = 1): strictly bounded convex combination, zero blow-up even for small zm
+    for zm in (0.001, 0.06, 0.28):
+        mm = [{"freq_hz": 40.0, "a_x": a_fe, "mode_zeta": zm}]
+        out = compute_mount_coupled_damping(mm, "X", 40.0, m, z0, mass_ratio_total=m * a_fe)
+        z_eff = z0 + out["delta_zeta"]
+        assert min(z0, zm) - 1e-9 <= z_eff <= max(z0, zm) + 1e-9
+        assert 0.0 < out["mount_energy_share"] <= 0.5001
+
+    # Rigid-mount limit (r -> 0) and deep-isolation limit (r -> inf) both vanish smoothly
+    mm = [{"freq_hz": 20.0, "a_x": a_fe, "mode_zeta": 0.28}]
+    assert abs(compute_mount_coupled_damping(mm, "X", 0.5, m, z0, m * a_fe)["delta_zeta"]) < 1e-4
+    assert abs(compute_mount_coupled_damping(mm, "X", 400.0, m, z0, m * a_fe)["delta_zeta"]) < 1e-4
+
+
+def test_isolator_loss_factor_enters_elastic_hybrid_modes_and_override() -> None:
+    """Feet springs carry catalog loss_factor_override into modal MSE and respond to loss_factor overrides."""
+    s_rub = _spec("voron_trident_300.yaml")
+    s_rub.frame.feet_type = "rubber_feet"
+    s_pad = _spec("voron_trident_300.yaml")
+    s_pad.frame.feet_type = "anti_vib_pads"
+    s_pad_hi = s_pad.model_copy(deep=True)
+    s_pad_hi.model_overrides.frame_feet.loss_factor = 0.90
+    s_pad_lo = s_pad.model_copy(deep=True)
+    s_pad_lo.model_overrides.frame_feet.loss_factor = 0.10
+
+    asm_rub = build_assembly(s_rub)
+    asm_pad = build_assembly(s_pad)
+    assert all(sp.loss_factor_override == pytest.approx(0.12) for sp in asm_rub.fastener_springs if sp.bay == "feet")
+    assert all(sp.loss_factor_override == pytest.approx(0.56) for sp in asm_pad.fastener_springs if sp.bay == "feet")
+
+    mo_pad = solve_modal_fea(asm_pad)
+    mo_hi = solve_modal_fea(build_assembly(s_pad_hi))
+    mo_lo = solve_modal_fea(build_assembly(s_pad_lo))
+
+    # Hybrid elastic fundamental mode (~75 Hz, ~11% foot strain energy) tracks isolator loss_factor
+    assert mo_hi.modes[0].damping_ratio > mo_pad.modes[0].damping_ratio > mo_lo.modes[0].damping_ratio
+    assert mo_pad.modes[0].damping_ratio > 0.065  # was 0.0537 when isolator energy was discarded
+
+    # Rigid-body mount modes report their per-mode MSE damping_ratio ~ u_feet * (loss_factor / 2) + (1 - u_feet) * z_frame
+    rb0_hi = mo_hi.mounting_dynamics["rigid_body_modes"][0]
+    rb0_lo = mo_lo.mounting_dynamics["rigid_body_modes"][0]
+    u_hi = float(rb0_hi["mount_strain_share_pct"]) / 100.0
+    u_lo = float(rb0_lo["mount_strain_share_pct"]) / 100.0
+    assert float(rb0_hi["damping_ratio"]) == pytest.approx(u_hi * 0.45, rel=0.05)
+    assert float(rb0_lo["damping_ratio"]) == pytest.approx(u_lo * 0.05, rel=0.10)
+    assert float(rb0_hi["damping_ratio"]) > float(rb0_lo["damping_ratio"]) * 6.0
+
+
+def test_inertia_relieved_structural_damping_eliminates_static_mount_artifacts() -> None:
+    """Inertia-relieved structural MSE makes soft pads & top-hung lines consistent and removes static base spikes."""
+    # 1. Voron Trident: suspended lines (top-hung) and anti-vib pads (bottom-mounted) are both
+    #    free bodies at 43-61 Hz and must produce nearly identical elastic structural damping.
+    s_pad = _spec("voron_trident_300.yaml")
+    s_pad.frame.feet_type = "anti_vib_pads"
+    s_susp = _suspended("voron_trident_300.yaml", "paracord_550", 600.0)
+    s_paver = _spec("voron_trident_300.yaml")
+    s_paver.frame.feet_type = "paver_on_foam"
+    s_rigid = _spec("voron_trident_300.yaml")
+
+    mo_pad = solve_modal_fea(build_assembly(s_pad))
+    mo_susp = solve_modal_fea(build_assembly(s_susp))
+    mo_paver = solve_modal_fea(build_assembly(s_paver))
+    mo_rigid = solve_modal_fea(build_assembly(s_rigid))
+
+    assert mo_susp.structural_damping_x_ratio == pytest.approx(mo_pad.structural_damping_x_ratio, rel=0.03)
+    assert mo_susp.structural_damping_y_ratio == pytest.approx(mo_pad.structural_damping_y_ratio, rel=0.03)
+    # 18 kg base paver sits strictly between lightweight free-body frame and rigidly bolted base
+    assert mo_pad.structural_damping_y_ratio < mo_paver.structural_damping_y_ratio < mo_rigid.structural_damping_y_ratio
+
+    # 2. Monolith AWD (stiff 4040/panel frame, 140-190 Hz): soft pads must NOT cause a 4x static
+    #    base-flex damping jump or leak a flat +0.022 paver offset onto frame_damping_ratio.
+    m_rigid = _spec("monolith_awd_servo_48v_300.yaml")
+    m_pad = m_rigid.model_copy(deep=True)
+    m_pad.frame.feet_type = "anti_vib_pads"
+    m_paver = m_rigid.model_copy(deep=True)
+    m_paver.frame.feet_type = "paver_on_foam"
+    mo_m_rig = solve_modal_fea(build_assembly(m_rigid))
+    mo_m_pad = solve_modal_fea(build_assembly(m_pad))
+    mo_m_pav = solve_modal_fea(build_assembly(m_paver))
+
+    assert mo_m_pad.structural_damping_x_ratio < 0.015  # was 0.0317 before inertia relief
+    assert mo_m_pav.frame_damping_ratio < 0.022  # was 0.0511 with flat +0.022 paver leak
+    assert abs(mo_m_pad.mounting_dynamics["x"]["coupled_damping_delta"]) < 5e-4
+    assert abs(mo_m_pad.mounting_dynamics["y"]["coupled_damping_delta"]) < 5e-4
+
+    # 3. Very stiff custom feet smoothly converge to rigid_bolted structural damping
+    s_stiff = s_rigid.model_copy(deep=True)
+    s_stiff.model_overrides.frame_feet.k_axial_n_per_mm = 1e5
+    s_stiff.model_overrides.frame_feet.k_lateral_n_per_mm = 1e5
+    mo_stiff = solve_modal_fea(build_assembly(s_stiff))
+    assert mo_stiff.structural_damping_x_ratio == pytest.approx(mo_rigid.structural_damping_x_ratio, rel=0.05)
+    assert mo_stiff.structural_damping_y_ratio == pytest.approx(mo_rigid.structural_damping_y_ratio, rel=0.05)
+
+
+def test_mount_coupled_damping_paver_ordering_and_adxl_peak_scaling() -> None:
+    """Heavy paver reduces coupled drive damping vs bare pads; ADXL mount peaks scale by actual drive zeta."""
+    s_pad = _spec("voron_trident_300.yaml")
+    s_pad.frame.feet_type = "anti_vib_pads"
+    s_pav = _spec("voron_trident_300.yaml")
+    s_pav.frame.feet_type = "paver_on_foam"
+
+    mo_pad = solve_modal_fea(build_assembly(s_pad))
+    mo_pav = solve_modal_fea(build_assembly(s_pav))
+
+    # Paver lowers both loss factor and frame recoil, so coupled drive-mode mount damping is smaller
+    assert mo_pad.mounting_dynamics["y"]["coupled_damping_delta"] > mo_pav.mounting_dynamics["y"]["coupled_damping_delta"] > 0.0
+    assert mo_pad.damping_breakdown["y"]["components"]["mount"] == pytest.approx(
+        mo_pad.mounting_dynamics["y"]["coupled_damping_delta"], abs=1e-5
+    )
+
+    # Mount ADXL peak ratios use actual drive-mode zeta_main (shaper_*.damping_ratio), not structural-only psd_zeta
+    s_bed = _spec("cartesian_bedslinger.yaml")
+    s_bed.frame.feet_type = "rubber_feet"
+    mo_bed = solve_modal_fea(build_assembly(s_bed))
+    sway_y = next(m for m in mo_bed.mounting_dynamics["rigid_body_modes"] if m["kind"] == "sway_y")
+    # On bedslinger Y, structural psd_zeta is ~0.002 while actual shaper_y.damping_ratio is ~0.072 (~36x larger)
+    assert sway_y["adxl_peak_ratio_y"] > 0.10
+
+    # A physical toolhead accelerometer (x_carriage) sees mount peaks in its primary PSD while default nozzle datum does not
+    s_car = _spec("cartesian_bedslinger.yaml")
+    s_car.frame.feet_type = "rubber_feet"
+    s_car.toolhead.accelerometer_source = "x_carriage"
+    mo_car = solve_modal_fea(build_assembly(s_car))
+    # Both share the same coupled drive damping breakdown
+    assert mo_car.shaper_y.damping_ratio == pytest.approx(mo_bed.shaper_y.damping_ratio, rel=0.05)
+
+
+def test_hula_vs_sorbothane_50d_and_frequency_dependent_tan_delta() -> None:
+    """Dedicated hula_feet and sorbothane_50d differentiate rocking, tan_delta(f), and dynamic stiffening."""
+    from printsim.fea.components import (
+        isolator_dynamic_stiffness_scale,
+        isolator_loss_factor_at_freq,
+    )
+    from printsim.schema import FRAME_FEET_CATALOG, resolve_frame_feet
+
+    # 1. Exact PrintDB-hydrated datasheet constants
+    assert FRAME_FEET_CATALOG["hula_feet"]["k_axial_n_per_mm"] == pytest.approx(85.0)
+    assert FRAME_FEET_CATALOG["hula_feet"]["k_lateral_n_per_mm"] == pytest.approx(24.0)
+    assert FRAME_FEET_CATALOG["hula_feet"]["loss_factor"] == pytest.approx(0.44)
+    assert FRAME_FEET_CATALOG["sorbothane_50d"]["k_axial_n_per_mm"] == pytest.approx(45.0)
+    assert FRAME_FEET_CATALOG["sorbothane_50d"]["k_lateral_n_per_mm"] == pytest.approx(18.0)
+    assert FRAME_FEET_CATALOG["sorbothane_50d"]["loss_factor"] == pytest.approx(0.62)
+
+    # 2. Sorbothane Data Sheet 101 tan_delta(f) monotonic dispersion (0.57/0.62/0.64/0.65 @ 5/15/30/50 Hz)
+    s_sorb = _spec("voron_trident_300.yaml")
+    s_sorb.frame.feet_type = "sorbothane_50d"
+    fc_sorb = resolve_frame_feet(s_sorb)
+    assert isolator_loss_factor_at_freq(fc_sorb, 5.0) == pytest.approx(0.57, abs=1e-3)
+    assert isolator_loss_factor_at_freq(fc_sorb, 15.0) == pytest.approx(0.62, abs=1e-3)
+    assert isolator_loss_factor_at_freq(fc_sorb, 30.0) == pytest.approx(0.64, abs=1e-3)
+    assert isolator_loss_factor_at_freq(fc_sorb, 50.0) == pytest.approx(0.65, abs=1e-3)
+    assert isolator_dynamic_stiffness_scale(fc_sorb, 50.0) > isolator_dynamic_stiffness_scale(fc_sorb, 15.0) == pytest.approx(1.0)
+    assert isolator_dynamic_stiffness_scale(fc_sorb, 5.0) < 1.0
+
+    # User loss_factor override cleanly supersedes the frequency curve
+    s_sorb_ov = s_sorb.model_copy(deep=True)
+    s_sorb_ov.model_overrides.frame_feet.loss_factor = 0.25
+    fc_ov = resolve_frame_feet(s_sorb_ov)
+    assert isolator_loss_factor_at_freq(fc_ov, 5.0) == pytest.approx(0.25)
+    assert isolator_loss_factor_at_freq(fc_ov, 50.0) == pytest.approx(0.25)
+
+    # 3. On Voron Trident 300: HULA's steel thrust bearing gives higher bounce/rocking frequency than Sorbothane,
+    #    while Sorbothane gives higher mount damping ratio & deeper structure-borne isolation.
+    s_hula = _spec("voron_trident_300.yaml")
+    s_hula.frame.feet_type = "hula_feet"
+    s_rub = _spec("voron_trident_300.yaml")
+    s_rub.frame.feet_type = "rubber_feet"
+
+    mo_hula = solve_modal_fea(build_assembly(s_hula))
+    mo_sorb = solve_modal_fea(build_assembly(s_sorb))
+    mo_rub = solve_modal_fea(build_assembly(s_rub))
+
+    md_hula = mo_hula.mounting_dynamics
+    md_sorb = mo_sorb.mounting_dynamics
+    assert md_hula is not None and md_sorb is not None
+
+    bounce_hula = next(m for m in md_hula["rigid_body_modes"] if m["kind"] == "bounce_z")
+    bounce_sorb = next(m for m in md_sorb["rigid_body_modes"] if m["kind"] == "bounce_z")
+    assert bounce_hula["frequency_hz"] > bounce_sorb["frequency_hz"] * 1.2
+    assert bounce_sorb["damping_ratio"] > bounce_hula["damping_ratio"] > 0.18
+    assert md_sorb["structure_borne_isolation_db"] < md_hula["structure_borne_isolation_db"] < -15.0
+
+    # 4. Heavy CoreXY IS-neutrality (matches Monolith Discord @lembnau/@Sayomi zero IS shift with HULA):
+    #    switching rubber_feet -> hula_feet leaves drive damping nearly unchanged (<0.004) while cutting
+    #    structure-borne vibration by >15 dB.
+    assert abs(mo_hula.shaper_x.damping_ratio - mo_rub.shaper_x.damping_ratio) < 0.004
+    assert abs(mo_hula.shaper_y.damping_ratio - mo_rub.shaper_y.damping_ratio) < 0.004
+
+
+def test_bench_surface_impedance_and_cnc_kitchen_transmissibility() -> None:
+    """Workbench impedance couples cleanly into FEA and matches CNC Kitchen's noise-isolation ordering."""
+    from printsim.fea.components import compute_mount_transmissibility
+    from printsim.schema import resolve_frame_feet
+
+    # 1. Default bench_surface="rigid" is bit-identical to rigid ground (no mounting_dynamics on rigid_bolted)
+    s_def = _spec("voron_trident_300.yaml")
+    assert s_def.frame.bench_surface == "rigid"
+    mo_def = solve_modal_fea(build_assembly(s_def))
+    assert mo_def.mounting_dynamics is None
+
+    # 2. Rigid-bolted printer on compliant benches exhibits monotonic sway frequency and tabletop room noise
+    bench_results = {}
+    for bench in ("concrete_granite", "heavy_workbench", "wood_desk", "light_table"):
+        sp = _spec("voron_trident_300.yaml")
+        sp.frame.feet_type = "rigid_bolted"
+        sp.frame.bench_surface = bench  # type: ignore[assignment]
+        mo = solve_modal_fea(build_assembly(sp))
+        assert mo.mounting_dynamics is not None
+        assert mo.mounting_dynamics["bench_surface"] == bench
+        bench_results[bench] = mo.mounting_dynamics
+
+    assert (
+        bench_results["heavy_workbench"]["lowest_sway_hz"]
+        > bench_results["wood_desk"]["lowest_sway_hz"]
+        > bench_results["light_table"]["lowest_sway_hz"]
+    )
+    assert (
+        bench_results["concrete_granite"]["estimated_table_noise_delta_db"]
+        < bench_results["heavy_workbench"]["estimated_table_noise_delta_db"]
+        < bench_results["wood_desk"]["estimated_table_noise_delta_db"]
+        < bench_results["light_table"]["estimated_table_noise_delta_db"]
+    )
+    assert bench_results["wood_desk"]["estimated_table_noise_delta_db"] == pytest.approx(0.0, abs=0.05)
+    assert bench_results["light_table"]["estimated_table_noise_delta_db"] > 3.5
+
+    # 3. CNC Kitchen Prusa MK2 benchmark on wood_desk (67.7 -> 59.6 -> 57.5 -> 55.9 dB(A)):
+    #    isolated feet cut structure-borne transmission sharply and achieve >= 10 dB room noise reduction
+    cnc = {}
+    for feet in ("rigid_bolted", "rubber_feet", "hula_feet", "paver_on_foam", "sorbothane_50d"):
+        sp = _spec("cartesian_bedslinger.yaml")
+        sp.frame.feet_type = feet  # type: ignore[assignment]
+        sp.frame.bench_surface = "wood_desk"
+        mo = solve_modal_fea(build_assembly(sp))
+        cnc[feet] = mo.mounting_dynamics
+    assert cnc["rigid_bolted"]["estimated_table_noise_delta_db"] == pytest.approx(0.0, abs=0.05)
+    assert cnc["rubber_feet"]["estimated_table_noise_delta_db"] < -1.0
+    assert cnc["paver_on_foam"]["estimated_table_noise_delta_db"] <= -10.0
+    assert cnc["sorbothane_50d"]["estimated_table_noise_delta_db"] <= -10.0
+    assert cnc["paver_on_foam"]["structure_borne_isolation_db"] < cnc["rubber_feet"]["structure_borne_isolation_db"]
+
+    # 4. Suspended lines have zero bench contact regardless of bench_surface
+    s_susp = _suspended("voron_trident_300.yaml", "paracord_550", 600.0)
+    s_susp.frame.bench_surface = "light_table"
+    fc_susp = resolve_frame_feet(s_susp)
+    assert not fc_susp["bench_is_compliant"]
+    tr_susp = compute_mount_transmissibility(fc_susp, total_mass_kg=18.0, n_feet=4, freq_x_hz=60.0, freq_y_hz=60.0)
+    assert tr_susp["force_transmissibility_x"] == 0.0
+    assert tr_susp["structure_borne_isolation_db"] == -40.0
+
+    # 5. Exact closed-form rigid-ground limit of 2-DOF transmissibility
+    s_rub = _spec("voron_trident_300.yaml")
+    s_rub.frame.feet_type = "sorbothane_50d"
+    fc_rig = resolve_frame_feet(s_rub)
+    tr_rig = compute_mount_transmissibility(fc_rig, total_mass_kg=20.0, n_feet=4, freq_x_hz=50.0, freq_y_hz=50.0)
+    from printsim.fea.components import isolator_dynamic_stiffness_scale, isolator_foot_loss_factor_at_freq
+
+    kf_50 = 4.0 * fc_rig["foot_k_lateral_n_m"] * isolator_dynamic_stiffness_scale(fc_rig, 50.0)
+    eta_50 = isolator_foot_loss_factor_at_freq(fc_rig, 50.0)
+    kf_c = complex(kf_50, kf_50 * eta_50)
+    w2 = (2.0 * math.pi * 50.0) ** 2
+    expected_tf = abs(kf_c / (kf_c - w2 * 20.0))
+    assert tr_rig["force_transmissibility_x"] == pytest.approx(expected_tf, rel=1e-3)
+
+
+def test_foot_preload_window_bottom_out_and_thermal_softening() -> None:
+    """Sorbothane 50D load window flags under/overload, stiffens on bottom-out, and softens slightly when warm."""
+    from printsim.fea.components import compute_foot_preload_state
+    from printsim.schema import resolve_frame_feet
+
+    # 1. Underloaded light printer (Voron V0.2 ~3.4 kg < 12.7 kg min)
+    s_v0 = _spec("formbot_voron_v02_120.yaml")
+    s_v0.frame.feet_type = "sorbothane_50d"
+    mo_v0 = solve_modal_fea(build_assembly(s_v0))
+    st_v0 = mo_v0.mounting_dynamics["stability"]
+    assert st_v0["load_window_status"] == "underloaded"
+    assert st_v0["per_foot_load_n"] < st_v0["load_min_n"]
+
+    # 2. Optimal load window (Trident + 5 kg ballast ~17.5 kg -> ~43 N/foot in 31.1-62.3 N)
+    s_opt = _spec("voron_trident_300.yaml")
+    s_opt.frame.feet_type = "sorbothane_50d"
+    s_opt.frame.ballast_mass_kg = 5.0
+    mo_opt = solve_modal_fea(build_assembly(s_opt))
+    st_opt = mo_opt.mounting_dynamics["stability"]
+    assert st_opt["load_window_status"] == "optimal"
+    assert st_opt["preload_stiffness_scale"] == pytest.approx(1.0)
+    assert st_opt["preload_loss_scale"] == pytest.approx(1.0)
+
+    # 3. Overloaded heavy build (+35 kg ballast -> ~116 N/foot > 62.3 N max) bottoms out & stiffens
+    s_ov = _spec("voron_trident_300.yaml")
+    s_ov.frame.feet_type = "sorbothane_50d"
+    s_ov.frame.ballast_mass_kg = 35.0
+    asm_ov = build_assembly(s_ov)
+    mo_ov = solve_modal_fea(asm_ov)
+    st_ov = mo_ov.mounting_dynamics["stability"]
+    assert st_ov["load_window_status"] == "overloaded"
+    assert st_ov["preload_stiffness_scale"] > 2.0
+    assert st_ov["preload_loss_scale"] < 0.75
+    assert asm_ov.foot_preload_stiffness_scale > 2.0
+    # Bottom-out stiffening raises sway frequency above optimal despite nearly 3x higher mass
+    assert mo_ov.mounting_dynamics["lowest_sway_hz"] > mo_opt.mounting_dynamics["lowest_sway_hz"]
+    assert any("overloaded" in n.lower() for n in mo_ov.mounting_dynamics["notes"])
+
+    # 4. Warm chamber modestly softens Sorbothane under-base elastomer
+    fc_opt = resolve_frame_feet(s_opt)
+    p_cold = compute_foot_preload_state(fc_opt, total_mass_kg=18.0, n_feet=4, chamber_temp_c=25.0)
+    p_hot = compute_foot_preload_state(fc_opt, total_mass_kg=18.0, n_feet=4, chamber_temp_c=70.0)
+    assert p_hot["temp_stiffness_scale"] < p_cold["temp_stiffness_scale"] == pytest.approx(1.0)
+
+    # 5. Explicit user stiffness override bypasses automatic preload stiffening
+    s_man = s_ov.model_copy(deep=True)
+    s_man.model_overrides.frame_feet.k_lateral_n_per_mm = 20.0
+    asm_man = build_assembly(s_man)
+    assert asm_man.foot_preload_stiffness_scale == pytest.approx(1.0)
+
+
+def test_mount_walking_slip_hula_stroke_and_tipping_margins() -> None:
+    """Slip ('walking'), HULA lateral glide stroke, and dynamic tipping margins respond physically."""
+    s_awd = _spec("voron_monolith_awd.yaml")
+    s_awd.kinematics.max_accel_mm_s2 = 80000.0
+    s_awd.kinematics.max_velocity_mm_s = 700.0
+
+    s_rub = s_awd.model_copy(deep=True)
+    s_rub.frame.feet_type = "rubber_feet"
+    s_hula = s_awd.model_copy(deep=True)
+    s_hula.frame.feet_type = "hula_feet"
+    s_pav = s_awd.model_copy(deep=True)
+    s_pav.frame.feet_type = "paver_on_foam"
+
+    st_rub = solve_modal_fea(build_assembly(s_rub)).mounting_dynamics["stability"]
+    st_hula = solve_modal_fea(build_assembly(s_hula)).mounting_dynamics["stability"]
+    st_pav = solve_modal_fea(build_assembly(s_pav)).mounting_dynamics["stability"]
+
+    # HULA's low sway frequency impulse-limits lateral shear below rigid inertial peak and reports ±2.5 mm travel
+    assert st_hula["peak_foot_shear_n"] < st_rub["peak_inertial_force_n"]
+    assert st_hula["max_lateral_stroke_mm"] == pytest.approx(2.5)
+    assert st_hula["peak_recoil_stroke_mm"] > st_rub["peak_recoil_stroke_mm"]
+
+    # 18 kg concrete paver substantially raises both slip grip and dynamic tipping safety factor
+    assert st_pav["tipping_safety_factor"] > st_rub["tipping_safety_factor"] * 1.5
+    assert st_pav["static_friction_limit_n"] > st_rub["static_friction_limit_n"] * 1.5
+
+    # Extreme acceleration on a lightweight tall frame triggers walking and tipping risk flags
+    s_v0_ext = _spec("formbot_voron_v02_120.yaml")
+    s_v0_ext.frame.feet_type = "rubber_feet"
+    s_v0_ext.kinematics.max_accel_mm_s2 = 60000.0
+    st_ext = solve_modal_fea(build_assembly(s_v0_ext)).mounting_dynamics["stability"]
+    assert st_ext["walking_risk"] is True
+    assert st_ext["tipping_risk"] is True
+
+    # Suspended lines have no bench slip/tipping contact
+    s_susp = _suspended("voron_trident_300.yaml", "paracord_550", 600.0)
+    st_susp = solve_modal_fea(build_assembly(s_susp)).mounting_dynamics["stability"]
+    assert st_susp["slip_safety_factor"] is None
+    assert st_susp["tipping_safety_factor"] is None
+    assert st_susp["walking_risk"] is False
+
+
+def test_two_dof_bench_mass_modes_and_feet_bom_pricing() -> None:
+    """True 2-DOF bench mass generates distinct bench & foot modes without polluting printer BOM mass or cost."""
+    from printsim.geometry.bom import generate_bom
+
+    s_rig = _spec("voron_trident_300.yaml")
+    s_rig.frame.feet_type = "rubber_feet"
+    s_rig.frame.bench_surface = "rigid"
+
+    s_desk = s_rig.model_copy(deep=True)
+    s_desk.frame.bench_surface = "wood_desk"
+
+    asm_rig = build_assembly(s_rig)
+    asm_desk = build_assembly(s_desk)
+    # Bench mass (18 kg wood_desk) MUST NOT pollute printer total_mass_kg
+    assert asm_desk.total_mass_kg == pytest.approx(asm_rig.total_mass_kg, rel=1e-6)
+    assert any(n.role == "bench" for n in asm_desk.nodes)
+    assert any(sp.bay == "bench" for sp in asm_desk.fastener_springs)
+    assert any(sp.bay == "bench_tie" for sp in asm_desk.fastener_springs)
+
+    mo_desk = solve_modal_fea(asm_desk)
+    md_desk = mo_desk.mounting_dynamics
+    assert md_desk is not None
+    assert md_desk["total_mass_kg"] == pytest.approx(asm_rig.total_mass_kg, rel=1e-3)
+    sources = {m["source"] for m in md_desk["rigid_body_modes"]}
+    # Both bench-dominated low-Hz sway modes and higher-Hz printer-on-bench modes appear distinctly
+    assert "bench" in sources
+    assert ("feet" in sources) or ("coupled" in sources)
+    bench_modes = [m for m in md_desk["rigid_body_modes"] if m["source"] == "bench"]
+    foot_modes = [m for m in md_desk["rigid_body_modes"] if m["source"] in ("feet", "coupled")]
+    assert min(m["frequency_hz"] for m in bench_modes) < min(m["frequency_hz"] for m in foot_modes)
+
+    # BOM pricing includes FRM-FEET-* hardware kit and ignores bench_surface mass/cost
+    bom_rig = generate_bom(s_rig)
+    bom_desk = generate_bom(s_desk)
+    assert bom_desk.total_cost_usd == pytest.approx(bom_rig.total_cost_usd, abs=0.01)
+
+    s_hula = s_rig.model_copy(deep=True)
+    s_hula.frame.feet_type = "hula_feet"
+    s_sorb = s_rig.model_copy(deep=True)
+    s_sorb.frame.feet_type = "sorbothane_50d"
+    bom_hula = generate_bom(s_hula)
+    bom_sorb = generate_bom(s_sorb)
+    skus_hula = {i.sku: i for i in bom_hula.items}
+    skus_sorb = {i.sku: i for i in bom_sorb.items}
+    assert skus_hula["FRM-FEET-HULA-FEET"].total_cost_usd == pytest.approx(25.0)
+    assert skus_sorb["FRM-FEET-SORBOTHANE-50D"].total_cost_usd == pytest.approx(32.0)
+    assert bom_sorb.total_cost_usd > bom_hula.total_cost_usd > bom_rig.total_cost_usd
+
+
+def test_adxl_calibration_flags_sub_25hz_mount_and_table_peaks() -> None:
+    """ADXL calibration distinguishes 5-25 Hz desk/foot sway peaks from structural frame racking."""
+    from printsim.fea.adxl_calibration import _build_axis_diagnostics
+    from printsim.fea.klipper_shaper import AxisShaperGraph
+
+    spec = _spec("voron_trident_300.yaml")
+    spec.frame.feet_type = "rigid_bolted"
+    spec.frame.bench_surface = "rigid"
+    freqs = np.linspace(5.0, 150.0, 291)
+
+    def _lorentz(f0: float, z: float, amp: float) -> np.ndarray:
+        r = freqs / f0
+        return amp / ((1.0 - r * r) ** 2 + (2.0 * z * r) ** 2)
+
+    def _graph(psd: np.ndarray, peak_hz: float) -> AxisShaperGraph:
+        return AxisShaperGraph(
+            axis="X",
+            freqs_hz=freqs,
+            raw_psd=psd,
+            shaped_psd=psd * 0.1,
+            peak_freq_hz=peak_hz,
+            damping_ratio=0.05,
+            recommended_shaper="MZV",
+            recommended_freq_hz=peak_hz,
+            recommended_max_accel_mm_s2=12000.0,
+            candidates=[],
+        )
+
+    clean_psd = _lorentz(65.0, 0.05, 1.0)
+    sim_g = _graph(clean_psd, 65.0)
+
+    # 1. Clean 65 Hz structural peak -> NO mount/table sway false positive
+    d_clean, a_clean = _build_axis_diagnostics(spec, "X", 65.0, 65.0, 0.0, 0.0, 0.05, 0.05, sim_g, sim_g, 0.99)
+    assert not any("5-25 Hz" in m or "foot/table rocking" in m for m in d_clean)
+
+    # 2. Secondary 12 Hz desk/foot peak (35% of main 65 Hz peak) -> flags mount peak + suggests feet/bench
+    sec_psd = clean_psd + _lorentz(12.0, 0.08, 0.35 * float(np.max(clean_psd)) * (2.0 * 0.08) ** 2)
+    d_sec, a_sec = _build_axis_diagnostics(
+        spec, "X", 65.0, 65.0, 0.0, 0.0, 0.05, 0.05, _graph(sec_psd, 65.0), sim_g, 0.85
+    )
+    assert any("12.0 Hz" in m and "foot/table rocking" in m for m in d_sec)
+    assert any("bench_surface" in m for m in a_sec)
+
+    # 3. Dominant 14 Hz Lack-table wobble peak -> warns not to mistake mount sway for soft frame
+    dom_psd = _lorentz(14.0, 0.06, 2.0) + 0.1 * clean_psd
+    d_dom, a_dom = _build_axis_diagnostics(
+        spec, "X", 14.0, 65.0, -51.0, -78.5, 0.06, 0.05, _graph(dom_psd, 14.0), sim_g, 0.25
+    )
+    assert any("5-25 Hz" in m and "desk/foot wobble" in m for m in d_dom)
+    assert any("hula_feet" in m and "bench_surface" in m for m in a_dom)

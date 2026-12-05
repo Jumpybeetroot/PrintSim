@@ -341,3 +341,36 @@ def test_ballbar_resolve_shaper_damping_and_ringing_sensitivity() -> None:
     # With shaper=NONE, open-loop stepper ballbar radial lag stays tiny (no phantom viscous drag to ground!)
     assert abs(res_taut.mean_radial_lag_um) < 3.0
     assert abs(res_slack.mean_radial_lag_um) < 3.0
+
+
+def test_mechatronics_and_ballbar_coupled_mount_damping_parity() -> None:
+    """Coupled mount-mode damping flows into mechatronics state-space & ballbar with zero steady-state drag."""
+    spec_base = PrinterSpec.from_yaml(EXAMPLES_DIR / "cartesian_bedslinger.yaml")
+    results = {}
+    for feet in ("rigid_bolted", "rubber_feet", "anti_vib_pads"):
+        sp = spec_base.model_copy(deep=True)
+        sp.frame.feet_type = feet  # type: ignore[assignment]
+        asm = build_assembly(sp)
+        mod = solve_modal_fea(asm)
+        mdl = build_coupled_state_space(asm, mod)
+        bb = simulate_time_domain_metrology(asm, mod, shaper_name="NONE", ballbar_speed_mm_s=100.0)
+        dz_y = float(((mod.mounting_dynamics or {}).get("y") or {}).get("coupled_damping_delta", 0.0))
+        results[feet] = (mod, mdl, bb, dz_y)
+
+    # Rigid bolted has zero mount damping delta; rubber_feet and anti_vib_pads add monotonic coupled damping
+    assert results["rigid_bolted"][3] == 0.0
+    assert results["anti_vib_pads"][3] > results["rubber_feet"][3] > 0.0
+    assert (
+        results["anti_vib_pads"][1].coupled_damping_y
+        > results["rubber_feet"][1].coupled_damping_y
+        > results["rigid_bolted"][1].coupled_damping_y
+    )
+    # Mechatronics delta tracks modal coupled_damping_delta cleanly (within elastic-share scaling)
+    dz_mech_pad = results["anti_vib_pads"][1].coupled_damping_y - results["rigid_bolted"][1].coupled_damping_y
+    assert dz_mech_pad == pytest.approx(results["anti_vib_pads"][3], rel=0.25)
+
+    # Zero phantom viscous drag to ground on circular ballbar for every mount type
+    for feet, (_, _, bb, _) in results.items():
+        assert abs(bb.mean_radial_lag_um) < 3.0, f"{feet}: radial lag {bb.mean_radial_lag_um}"
+    # Damped pads reduce unshaped corner overshoot vs rigidly bolted frame
+    assert results["anti_vib_pads"][2].corner_overshoot_um < results["rigid_bolted"][2].corner_overshoot_um

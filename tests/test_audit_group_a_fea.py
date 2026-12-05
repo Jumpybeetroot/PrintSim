@@ -44,9 +44,9 @@ def test_a01_y_inertial_load_includes_hotend_mass() -> None:
         # the stiffer toolhead pitches less, so less of the gantry's Y lag is cancelled at the nozzle
         # 11.49 on stock unbraced Voron 2.4 (was 10.00 with 16 exterior CNC corner gussets)
         ("corexy_voron_style.yaml", 11.49, False),  # CAD StealthBurner CW2 + 3D CAD Voron Stock ABS XY-joint CMS + Huth/VDI bolted seams + HIWIN Table 3.77 MGN carriage bearings + hotend mass
-        # 22.83 after re-baking vz_printhead_cnc with official 3.0 mm CNC plates (was 39.40 with the
-        # overly-thin 1.5 mm top-plate proxy; 35.66 before bare thin-wall CF clamp vs inserts)
-        ("vzbot_330_awd.yaml", 22.83, True),  # Official VzBot: CAD CNC Vz-Printhead CMS (+13.4 mm CoG T-branch, -54.2 mm nozzle) on top MGN9H / 20x20x1 CF tube + CAD VzBot CNC XY-joint & corner-mount CMS + raceway-pivot inner MGN12H Y carriages + 6 mm belts at 20k accel
+        # 21.66 after fixing bolted polycarbonate side-panel clearance-hole stiffness & removing
+        # the blanket corner-joint compliance bypass (was 22.83 with over-stiff PC bolted joints)
+        ("vzbot_330_awd.yaml", 21.66, True),  # Official VzBot: CAD CNC Vz-Printhead CMS (+13.4 mm CoG T-branch, -54.2 mm nozzle) on top MGN9H / 20x20x1 CF tube + CAD VzBot CNC XY-joint & corner-mount CMS + raceway-pivot inner MGN12H Y carriages + 6 mm belts at 20k accel
     ):
         spec = PrinterSpec.from_yaml(EXAMPLES_DIR / yaml_name)
         asm = build_assembly(spec)

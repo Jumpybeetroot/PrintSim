@@ -11,10 +11,13 @@ import numpy as np
 import pytest
 
 from printsim.fea.belt_nonlinear import (
+    _SIN_DF_PHI_STAR,
+    _SIN_DF_S_STAR,
     BeltBranchSpec,
     NonlinearBeltDriveSpec,
     _CompiledBeltDrive,
     _build_describing_function_table,
+    _sinusoidal_spring_df_ratio,
     simulate_swept_sine_time_domain,
     solve_linear_coupled_drive_2dof,
     solve_nonlinear_belt_shaker_response,
@@ -541,3 +544,88 @@ def test_zeta_series_eff_default_bit_identical_and_compliance_consistent() -> No
     assert r_ser.zeta_linear == pytest.approx(expected_z_lin, rel=1e-12)
     assert r_ser.zeta_nl == pytest.approx(expected_z_lin, rel=0.03)
     assert r_ser.zeta_nl < r_def.zeta_nl
+
+
+def test_sinusoidal_stepper_spring_df_and_hb_ode_parity() -> None:
+    """Sinusoidal stepper magnetic spring matches PrintDB elliptic ratios and HB-vs-ODE dynamics."""
+    # 1. Closed-form first-harmonic describing function 2*J1(phi)/phi vs PrintDB elliptic values
+    # (references/dynamics/stepper-electromagnetic-spring-midband-resonance: -3.83% @ 45 deg, -15.05% @ 90 deg)
+    r0 = float(_sinusoidal_spring_df_ratio(np.array([0.0]))[0])
+    r45 = float(_sinusoidal_spring_df_ratio(np.array([math.radians(45.0)]))[0])
+    r90 = float(_sinusoidal_spring_df_ratio(np.array([math.radians(90.0)]))[0])
+    assert r0 == pytest.approx(1.0, abs=1e-12)
+    assert r45 == pytest.approx(0.924850, rel=1e-4)
+    assert r90 == pytest.approx(0.721703, rel=1e-4)
+    assert math.sqrt(r45) - 1.0 == pytest.approx(-0.03831, abs=1e-4)
+    assert math.sqrt(r90) - 1.0 == pytest.approx(-0.15047, abs=1e-4)
+
+    # C1 continuity of restoring force S(phi) = phi * df(phi) across the pull-out extremum PHI_STAR
+    eps = 1e-4
+    s_lo = (_SIN_DF_PHI_STAR - eps) * float(_sinusoidal_spring_df_ratio(np.array([_SIN_DF_PHI_STAR - eps]))[0])
+    s_at = _SIN_DF_PHI_STAR * float(_sinusoidal_spring_df_ratio(np.array([_SIN_DF_PHI_STAR]))[0])
+    s_hi = (_SIN_DF_PHI_STAR + eps) * float(_sinusoidal_spring_df_ratio(np.array([_SIN_DF_PHI_STAR + eps]))[0])
+    assert s_at == pytest.approx(_SIN_DF_S_STAR, rel=1e-9)
+    assert abs(s_at - s_lo) < 1e-6
+    assert abs(s_hi - s_at) < 1e-9
+
+    # 2. Taut-belt open-loop stepper: zero shift when u_elec == 0, monotonic softening & damping rise with ApH
+    u_elec = (20.0 * 0.002 / (2.0 * math.pi)) / 50.0  # 20T 2GT pulley, 1.8 deg (50 pole-pair) stepper
+    base_kw = dict(
+        m_car_eff_kg=0.35,
+        m_rot_kg=0.22,
+        k_motor_raw_n_m=220_000.0,
+        k_bracket_n_m=900_000.0,
+        pretension_n=120.0,
+        k_belt_linear_n_m=200_000.0,
+        n_loops=2.0,
+        slack_load_share=0.5,
+        longest_free_span_m=0.35,
+        belt_linear_mass_kg_m=0.0095,
+        belt_ei_nm2=9.0e-6,
+        zeta_belt_base=0.035,
+        zeta_motor=0.050,
+        zeta_car=0.010,
+        include_transverse_coupling=False,
+    )
+    hb_lin = solve_nonlinear_belt_shaker_response(
+        NonlinearBeltDriveSpec(**base_kw, accel_per_hz_mm_s2=160.0, motor_elec_rad_length_m=0.0)
+    )
+    assert hb_lin.motor_stiffness_ratio == pytest.approx(1.0, abs=1e-12)
+    assert hb_lin.peak_motor_elec_angle_rad == 0.0
+
+    hb_50 = solve_nonlinear_belt_shaker_response(
+        NonlinearBeltDriveSpec(**base_kw, accel_per_hz_mm_s2=50.0, motor_elec_rad_length_m=u_elec)
+    )
+    hb_125 = solve_nonlinear_belt_shaker_response(
+        NonlinearBeltDriveSpec(**base_kw, accel_per_hz_mm_s2=125.0, motor_elec_rad_length_m=u_elec)
+    )
+    hb_160 = solve_nonlinear_belt_shaker_response(
+        NonlinearBeltDriveSpec(**base_kw, accel_per_hz_mm_s2=160.0, motor_elec_rad_length_m=u_elec)
+    )
+    assert hb_50.effective_freq_hz < hb_lin.effective_freq_hz
+    assert hb_125.effective_freq_hz < hb_50.effective_freq_hz
+    assert hb_50.motor_stiffness_ratio < 0.98
+    assert hb_125.motor_stiffness_ratio < hb_50.motor_stiffness_ratio
+    assert hb_lin.zeta_nl < hb_50.zeta_nl < hb_125.zeta_nl < hb_160.zeta_nl
+
+    # 3. Cross-check against full slow-sweep time-domain ODE (Klipper 1 Hz/s sweep rate)
+    td_50 = simulate_swept_sine_time_domain(
+        NonlinearBeltDriveSpec(**base_kw, accel_per_hz_mm_s2=50.0, motor_elec_rad_length_m=u_elec),
+        f_start_hz=50.0,
+        f_end_hz=100.0,
+        sweep_rate_hz_per_s=1.0,
+        sample_rate_hz=2000.0,
+    )
+    td_125 = simulate_swept_sine_time_domain(
+        NonlinearBeltDriveSpec(**base_kw, accel_per_hz_mm_s2=125.0, motor_elec_rad_length_m=u_elec),
+        f_start_hz=50.0,
+        f_end_hz=100.0,
+        sweep_rate_hz_per_s=1.0,
+        sample_rate_hz=2000.0,
+    )
+    assert abs(hb_50.effective_freq_hz - td_50.peak_freq_hz) / td_50.peak_freq_hz < 0.015
+    assert abs(hb_50.zeta_nl - td_50.apparent_damping_ratio) < 0.010
+    assert abs(hb_125.effective_freq_hz - td_125.peak_freq_hz) / td_125.peak_freq_hz < 0.04
+    assert abs(hb_125.zeta_nl - td_125.apparent_damping_ratio) < 0.015
+    assert td_125.peak_freq_hz < td_50.peak_freq_hz
+    assert td_125.apparent_damping_ratio > td_50.apparent_damping_ratio

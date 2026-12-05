@@ -71,7 +71,7 @@ def test_corexy_voron_style_modal_and_four_lens_sensitivity_clarity() -> None:
     spec_stiff = spec.model_copy(deep=True)
     spec_stiff.frame.enclosed_panels = True
     spec_stiff.frame.panel_mounting = "bolted_structural"
-    spec_stiff.frame.panel_material = "acm_dibond"
+    spec_stiff.frame.panel_material = "aluminum_5052_sheet"
     spec_stiff.frame.panel_thickness_mm = 4.0
     asm_stiff = build_assembly(spec_stiff)
     sens_stiff = compute_structural_sensitivities(asm_stiff).to_dict()

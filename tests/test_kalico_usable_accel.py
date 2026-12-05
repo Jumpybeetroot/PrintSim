@@ -627,6 +627,10 @@ def test_belt_mismatch_zero_reproduces_the_numbers_before_it_reached_the_modal_s
     # frequencies with shaper_{x,y}.effective_freq_hz (X 140.75 -> 128.55 Hz vs 129.02 Hz;
     # Y 95.51 -> 96.73 Hz vs 97.20 Hz; max_cross_coupling_pct 21.16 -> 21.03 %), and per-mode MSE
     # + CoreXY belt-path damping nudges shaper_x max_accel 53,700 -> 53,900 mm/s2 (+0.4 %).
+    # Re-pinned 2026-12-05 after the bolted-panel mechanics audit (psi_buckle n_xy_ref 40 -> 18 kN/m
+    # + M5/T-slot lip normal stiffness cap on 4 mm Al panels): shaper_x effective_freq_hz shifts
+    # +0.02 Hz (129.02 -> 129.04 Hz), shaper_y effective_freq_hz (97.20 Hz) and both max_accel
+    # limits (53,900 / 30,500 mm/s2) stay unchanged.
     expected = json.loads(BASELINE_ZERO_MISMATCH.read_text(encoding="utf-8"))
     assert _mismatch_snapshot(0.0) == expected
 

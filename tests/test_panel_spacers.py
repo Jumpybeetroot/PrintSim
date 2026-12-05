@@ -178,6 +178,32 @@ def test_unit_mechanics_stiffness_ordering_and_monotonicity() -> None:
     assert g_epdm["k_shear_per_m"] > g_pu["k_shear_per_m"]
     assert g_pu["k_shear_per_m"] > clip["k_shear_per_m"]
 
+    # Adding any spacer or soft gasket must NEVER stiffen edge rotation above flush bolted contact
+    for sp_res in (c_alu, c_g10, so_alu, so_g10, g_cork, g_sil, g_epdm, g_pu):
+        assert 0.0 < sp_res["k_rot_per_m"] <= flush["k_rot_per_m"] + 1e-9
+
+    # Verify soft_gasket rotational stiffness never exceeds flush on low-preload ACM / PMMA either
+    acm = get_material("acm_dibond")
+    acm_props = panel_mechanical_properties(acm, 0.003, 0.46, 0.50, "bolted_structural", bolted_to_gantry=True)
+    acm_k_sh = (n_edge * (acm_props["k_mount_n_m"] / (0.5 * n_edge * 1.35))) / 0.46
+    acm_k_rot = bolted_flange_rot_stiffness_per_m(acm_props["flexural_d_nm"], 0.003, 0.020, 0.20)
+    for gmat in PANEL_SPACER_GASKET_MATERIAL_IDS:
+        g_acm = bolted_panel_spacer_mechanics(
+            spacer_mode="soft_gasket",
+            spacer_mat=get_material(gmat),
+            spacer_thickness_m=0.003,
+            gasket_compression=0.50,
+            frame_width_m=0.020,
+            panel_t_m=0.003,
+            panel_flexural_d_nm=acm_props["flexural_d_nm"],
+            panel_clamp_eff=0.20,
+            k_shear_flush_per_m=acm_k_sh,
+            k_normal_flush_per_m=2.0 * acm_k_sh,
+            k_rot_flush_per_m=acm_k_rot,
+            chamber_temp_c=25.0,
+        )
+        assert 0.0 < g_acm["k_rot_per_m"] < acm_k_rot
+
     # Viscoelastic loss factors match spec; rigid spacers stay strictly below soft gaskets
     assert g_pu["loss_factor_override"] == pytest.approx(0.34)
     assert g_epdm["loss_factor_override"] == pytest.approx(0.30)
@@ -200,10 +226,10 @@ def test_unit_mechanics_stiffness_ordering_and_monotonicity() -> None:
     assert epdm_hi["k_shear_per_m"] > epdm_lo["k_shear_per_m"]
     assert epdm_hi["mass_per_m_kg"] == pytest.approx(epdm_lo["mass_per_m_kg"])
 
-    # Thickness monotonicity on standoffs (end-rocking + 1/t^3 bending) and gaskets
+    # Thickness monotonicity on standoffs (symmetric clamped-guided end-rocking + 1/t^3 bending) and gaskets
     so_2 = _run("bolt_standoffs", "aluminum_6061_t6", t_mm=2.0)
     so_6 = _run("bolt_standoffs", "aluminum_6061_t6", t_mm=6.0)
-    assert so_6["k_shear_per_m"] < 0.60 * so_2["k_shear_per_m"]
+    assert so_6["k_shear_per_m"] < 0.65 * so_2["k_shear_per_m"]
 
     epdm_2 = _run("soft_gasket", "epdm_foam_gasket", t_mm=2.0, comp=0.50)
     epdm_6 = _run("soft_gasket", "epdm_foam_gasket", t_mm=6.0, comp=0.50)
@@ -621,3 +647,86 @@ def test_panel_fastener_damping_monotonicity_no_gasket_inversion() -> None:
     assert fem_zetas["flush"] < fem_zetas["silicone"]
     assert fem_zetas["flush"] < fem_zetas["cork"]
     assert fem_zetas["flush"] < fem_zetas["epdm"] < fem_zetas["pu"]
+
+
+def test_mixed_mounting_soft_gasket_and_per_wall_gantry_split() -> None:
+    """Mixed mounting (clipped rear/top + bolted side panels) must preserve soft_gasket and split only bolted walls."""
+    from printsim.fea.beam3d import assemble_global_system
+    from printsim.fea.modal_damping import LOSS_FACTOR_TABLE
+    from printsim.schema.printer import PanelFaceOverride
+
+    spec = _base_corexy_spec(
+        mounting="clip_enclosure",
+        spacer_mode="soft_gasket",
+        spacer_material="silicone_gasket",
+        spacer_thickness_mm=1.5,
+        gasket_compression=0.40,
+    )
+    spec.bed.z_drive = "leadscrew_triple"
+    spec.frame.bolt_panels_to_gantry = True
+    spec.frame.panel_overrides = {
+        "left": PanelFaceOverride(
+            material_id="aluminum_6061_t6",
+            thickness_mm=3.175,
+            mounting="bolted_structural",
+        ),
+        "right": PanelFaceOverride(
+            material_id="aluminum_6061_t6",
+            thickness_mm=3.175,
+            mounting="bolted_structural",
+        ),
+        "rear": PanelFaceOverride(
+            material_id="g10_fr4",
+            thickness_mm=3.0,
+            mounting="clip_enclosure",
+        ),
+    }
+
+    asm = build_assembly(spec)
+    assert asm.panel_spacer_summary is not None
+    assert asm.panel_spacer_summary["spacer_mode"] == "soft_gasket"
+    assert asm.panel_spacer_summary["spacer_material_id"] == "silicone_gasket"
+
+    # Bolted left/right walls are split across the gantry rail; clipped rear stays a single un-split panel
+    shell_bays = {s.bay for s in asm.shell_elements}
+    assert {"left_low", "left_top", "right_low", "right_top"}.issubset(shell_bays)
+    assert "rear" in shell_bays
+    assert "rear_low" not in shell_bays
+    assert "rear_top" not in shell_bays
+
+    # Bolted sides carry silicone_gasket loss factor (0.22); clipped rear stays on clip-in panel_fastener (0.30)
+    sys_obj = assemble_global_system(asm)
+    classes = classify_elements(asm, sys_obj)
+    side_entries = [
+        entry
+        for sp, entry in zip(asm.fastener_springs, classes.spring)
+        if sp.bay.startswith(("left", "right"))
+    ]
+    rear_entries = [
+        entry
+        for sp, entry in zip(asm.fastener_springs, classes.spring)
+        if sp.bay.startswith("rear")
+    ]
+    assert side_entries and rear_entries
+    assert all(cls_name == "panel_fastener" for cls_name, _ in side_entries)
+    assert float(np.mean([eta for _, eta in side_entries])) == pytest.approx(0.22)
+    assert all(cls_name == "panel_fastener" for cls_name, _ in rear_entries)
+    assert float(np.mean([eta for _, eta in rear_entries])) == pytest.approx(0.30)
+
+    # Flush bolted sides (no gasket) switch bolted sides to panel_bolted_flush and are stiffer laterally
+    spec_flush = spec.model_copy(deep=True)
+    spec_flush.frame.panel_spacer_mode = "none"
+    asm_flush = build_assembly(spec_flush)
+    cls_flush = classify_elements(asm_flush, assemble_global_system(asm_flush))
+    side_flush_entries = [
+        entry
+        for sp, entry in zip(asm_flush.fastener_springs, cls_flush.spring)
+        if sp.bay.startswith(("left", "right"))
+    ]
+    assert all(cls_name == "panel_bolted_flush" for cls_name, _ in side_flush_entries)
+    assert float(np.mean([eta for _, eta in side_flush_entries])) == pytest.approx(
+        LOSS_FACTOR_TABLE["panel_bolted_flush"].eta
+    )
+    res_gasket = evaluate_printer(spec)
+    res_flush = evaluate_printer(spec_flush)
+    assert res_gasket.static_fea.toolhead_stiffness_x_n_per_mm < res_flush.static_fea.toolhead_stiffness_x_n_per_mm

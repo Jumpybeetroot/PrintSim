@@ -71,6 +71,8 @@ def test_schema_catalogs_and_defaults_backward_compatible() -> None:
         "rigid_bolted",
         "rubber_feet",
         "anti_vib_pads",
+        "hula_feet",
+        "sorbothane_50d",
         "paver_on_foam",
         "suspended_lines",
     }
@@ -361,11 +363,12 @@ def test_all_five_bed_mounts_monotonic_stiffness_and_thermal_taco_buckling() -> 
     assert ky_vals[0] > ky_vals[2] > ky_vals[3] > ky_vals[4]
     assert ky_vals[1] > ky_vals[2]
 
-    # With structural bolted panels bracing the columns, full-loop kx is also strictly monotonic across all 5 mounts
+    # With structural bolted aluminum panels bracing the columns, full-loop kx is also strictly monotonic across all 5 mounts
     kx_paneled = []
     for mt in mounts_ordered:
         s_p = base.model_copy(deep=True)
         s_p.frame.panel_mounting = "bolted_structural"
+        s_p.frame.panel_material = "aluminum_5052_sheet"
         s_p.bed.mount_type = mt  # type: ignore[assignment]
         kx_paneled.append(solve_static_fea(build_assembly(s_p)).toolhead_stiffness_x_n_per_mm)
     for i in range(len(mounts_ordered) - 1):

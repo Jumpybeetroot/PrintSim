@@ -11,18 +11,18 @@
   },
   "max_cross_coupling_pct": 21.03,
   "mode_freqs_hz": [
-    121.68,
+    121.97,
     126.22,
-    201.62,
-    209.61,
-    229.96,
-    247.57
+    201.63,
+    210.12,
+    230.32,
+    247.52
   ],
   "recommended_max_accel_mm_s2": 30500.0,
   "shaper_x": {
     "axis": "X",
     "belt_freq_hz": 186.02,
-    "bracket_freq_hz": 685.36,
+    "bracket_freq_hz": 685.53,
     "compliance_share_pct": {
       "belt": 44.4,
       "bracket": 3.3,
@@ -30,18 +30,18 @@
       "motor": 18.3
     },
     "drive_freq_hz": 158.8,
-    "effective_freq_hz": 129.02,
+    "effective_freq_hz": 129.04,
     "estimated_ringing_ratio": 0.445,
     "max_accel_mm_s2": 53900.0,
     "motor_freq_hz": 241.26,
     "primary_bottleneck": "belt",
     "recommended_shaper": "MZV",
-    "structural_freq_hz": 175.65
+    "structural_freq_hz": 176.71
   },
   "shaper_y": {
     "axis": "Y",
     "belt_freq_hz": 118.03,
-    "bracket_freq_hz": 490.39,
+    "bracket_freq_hz": 490.45,
     "compliance_share_pct": {
       "belt": 66.3,
       "bracket": 3.8,
@@ -55,14 +55,14 @@
     "motor_freq_hz": 194.44,
     "primary_bottleneck": "belt",
     "recommended_shaper": "MZV",
-    "structural_freq_hz": 189.85
+    "structural_freq_hz": 189.89
   },
   "workspace_cross_coupling": [
     [
-      20.91,
-      18.22,
+      20.9,
+      18.21,
       0.0,
-      18.22,
+      18.21,
       20.91
     ],
     [
@@ -90,45 +90,45 @@
       21.03,
       18.3,
       0.0,
-      18.3,
+      18.29,
       21.02
     ]
   ],
   "workspace_freq_x": [
     [
-      134.13,
-      134.57,
-      133.33,
-      134.57,
-      134.13
+      134.14,
+      134.58,
+      133.34,
+      134.58,
+      134.14
     ],
     [
-      132.95,
-      130.24,
-      129.37,
-      130.24,
-      132.95
+      132.96,
+      130.25,
+      129.38,
+      130.25,
+      132.96
     ],
     [
-      131.77,
-      129.34,
-      128.55,
-      129.34,
-      131.77
+      131.78,
+      129.35,
+      128.56,
+      129.35,
+      131.78
     ],
     [
-      134.96,
+      134.97,
+      131.75,
+      130.74,
       131.74,
-      130.73,
-      131.73,
-      134.94
+      134.95
     ],
     [
-      137.57,
-      138.0,
-      136.35,
-      137.98,
-      137.54
+      137.58,
+      138.01,
+      136.36,
+      137.99,
+      137.55
     ]
   ],
   "workspace_freq_y": [
@@ -137,13 +137,13 @@
       100.52,
       99.92,
       100.52,
-      100.61
+      100.62
     ],
     [
       101.46,
       98.38,
       97.37,
-      98.37,
+      98.38,
       101.46
     ],
     [
@@ -164,7 +164,7 @@
       102.17,
       102.02,
       101.07,
-      102.0,
+      102.01,
       102.15
     ]
   ]
