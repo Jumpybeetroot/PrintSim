@@ -20,6 +20,12 @@ from scipy.linalg import block_diag, expm
 
 from printsim.fea.components import hertzian_rail_carriage_stiffness
 from printsim.fea.modal import ModalResult
+from printsim.fea.modal_damping import (
+    LOSS_FACTOR_TABLE,
+    component_loss_factor,
+    material_component,
+    series_energy_shares,
+)
 from printsim.geometry.builder import (
     AssemblyModel,
     compute_toolhead_link_props,
@@ -27,6 +33,58 @@ from printsim.geometry.builder import (
 )
 from printsim.schema import get_material
 from printsim.schema.overrides import resolve_rail_quality
+
+# Realistic threaded/clamped metal-assembly floor so free-free metal hotend beams stay well-conditioned
+# while remaining much lighter-damped than printed polymer mounts.
+_RCSA_METAL_ASSEMBLY_ZETA_FLOOR = 0.005
+# Metallic bolted-joint microslip damping baseline (CNC metal-to-metal flange/washer microslip).
+_RCSA_METAL_BOLTED_JOINT_ZETA = 0.018
+_RCSA_BOLTED_JOINT_ZETA_MIN = 0.015
+_RCSA_BOLTED_JOINT_ZETA_MAX = 0.065
+
+
+def rcsa_material_loss_factor(material: Any, temp_c: float = 23.0) -> float:
+    """Material hysteretic loss factor ``eta`` from ``modal_damping.LOSS_FACTOR_TABLE``."""
+    key = material_component(material)
+    if key in LOSS_FACTOR_TABLE:
+        return float(component_loss_factor(key, temp_c))
+    return 2.0 * float(getattr(material, "damping_ratio", 0.01))
+
+
+def rcsa_substructure_damping_ratio(
+    material: Any,
+    temp_c: float = 23.0,
+    *,
+    assembly_floor: float = _RCSA_METAL_ASSEMBLY_ZETA_FLOOR,
+) -> float:
+    """Equivalent viscous damping ratio ``zeta = max(0.5 * eta, assembly_floor)`` for an RCSA beam."""
+    eta = rcsa_material_loss_factor(material, temp_c)
+    return float(max(0.5 * eta, float(assembly_floor)))
+
+
+def rcsa_bolted_joint_damping_ratio(
+    mat_a: Any,
+    mat_b: Any,
+    temp_c: float = 23.0,
+) -> float:
+    """Interface-aware bolted-joint damping ratio for two mating substructure materials.
+
+    Combines metallic bolted-joint microslip baseline (``_RCSA_METAL_BOLTED_JOINT_ZETA``) with the
+    series-compliance energy-weighted viscoelastic loss of the two mating faces so rigid CNC
+    metal-to-metal joints sit near ~0.018-0.022 while printed polymer mounts carry ~0.045-0.050,
+    strictly monotonic with interface material loss factor.
+    """
+    e_a_fn = getattr(mat_a, "effective_modulus_pa", None)
+    e_b_fn = getattr(mat_b, "effective_modulus_pa", None)
+    e_a = float(e_a_fn(temp_c)) if callable(e_a_fn) else float(getattr(mat_a, "youngs_modulus_pa", 1.0))
+    e_b = float(e_b_fn(temp_c)) if callable(e_b_fn) else float(getattr(mat_b, "youngs_modulus_pa", 1.0))
+    shares = series_energy_shares({"a": 1.0 / max(e_a, 1.0), "b": 1.0 / max(e_b, 1.0)})
+    eta_iface = (
+        shares["a"] * rcsa_material_loss_factor(mat_a, temp_c)
+        + shares["b"] * rcsa_material_loss_factor(mat_b, temp_c)
+    )
+    zeta_j = _RCSA_METAL_BOLTED_JOINT_ZETA + 0.5 * eta_iface
+    return float(max(_RCSA_BOLTED_JOINT_ZETA_MIN, min(_RCSA_BOLTED_JOINT_ZETA_MAX, zeta_j)))
 
 
 @dataclass
@@ -317,8 +375,9 @@ def analyze_toolhead_rcsa(
     # effective_body_mass_g excludes hotend/block mass; subtract only ~50 g linear carriage on X-rail
     m_mount = max(float(acc["effective_body_mass_g"]) * 1e-3 - 0.05, 0.05)
     rho_mount = m_mount / (A_mount * L_mount)
+    zeta_mount = rcsa_substructure_damping_ratio(mmat, chamber_c)
     Y_mount = beam_tip_receptance_4x4(
-        L_mount, e_mount, I_mount, g_mount, A_mount, rho_mount, f_grid, zeta=mmat.damping_ratio
+        L_mount, e_mount, I_mount, g_mount, A_mount, rho_mount, f_grid, zeta=zeta_mount
     )
 
     hb_mat = get_material(he.heatbreak_material)
@@ -342,6 +401,7 @@ def analyze_toolhead_rcsa(
     I_hb = (I_hb_bare + 8.0e-11 * min(e_mount / 2.1e9, 15.0)) * braced_he_gain
     L_hb = max(he.heatbreak_length_mm * 1e-3, 0.004)
     m_hb = A_hb * L_hb * hb_mat.density_kg_m3
+    zeta_hb = rcsa_substructure_damping_ratio(hb_mat, chamber_c)
     Y_hb = beam_tip_receptance_4x4(
         L_hb,
         hb_mat.youngs_modulus_pa,
@@ -350,7 +410,7 @@ def analyze_toolhead_rcsa(
         A_hb,
         hb_mat.density_kg_m3,
         f_grid,
-        zeta=0.025,
+        zeta=zeta_hb,
     )
 
     blk_mat = get_material(he.block_material)
@@ -361,6 +421,7 @@ def analyze_toolhead_rcsa(
     I_blk = 0.25 * math.pi * (0.5 * d_blk) ** 4
     m_blk = max((float(he.block_mass_g) + float(acc["hotend_delta_g"])) * 1e-3 + 0.008, 0.010)
     rho_blk = m_blk / (A_blk * L_blk)
+    zeta_blk = rcsa_substructure_damping_ratio(blk_mat, chamber_c)
     Y_blk = beam_tip_receptance_4x4(
         L_blk,
         blk_mat.youngs_modulus_pa,
@@ -369,7 +430,7 @@ def analyze_toolhead_rcsa(
         A_blk,
         rho_blk,
         f_grid,
-        zeta=0.025,
+        zeta=zeta_blk,
     )
 
     # 2. Extract bare carriage/gantry interface receptance from modal_result (avoid double-counting local toolhead whip)
@@ -458,11 +519,13 @@ def analyze_toolhead_rcsa(
     k_u1 = (k_u1 * k_int_u) / max(k_u1 + k_int_u, 1e-9)
     k_t1 = (k_t1 * k_int_rot) / max(k_t1 + k_int_rot, 1e-9)
 
-    zeta_j = 0.04
-    c_u1 = 2.0 * zeta_j * math.sqrt(k_u1 * m_mount)
-    c_t1 = 2.0 * zeta_j * math.sqrt(k_t1 * m_mount * (L_mount**2))
-    c_u2 = 2.0 * zeta_j * math.sqrt(k_u2 * m_blk)
-    c_t2 = 2.0 * zeta_j * math.sqrt(k_t2 * m_blk * ((L_hb + L_blk) ** 2))
+    car_mat = get_material("hardened_steel")
+    zeta_j1 = rcsa_bolted_joint_damping_ratio(mmat, car_mat, chamber_c)
+    zeta_j2 = rcsa_bolted_joint_damping_ratio(mmat, hb_mat, chamber_c)
+    c_u1 = 2.0 * zeta_j1 * math.sqrt(k_u1 * m_mount)
+    c_t1 = 2.0 * zeta_j1 * math.sqrt(k_t1 * m_mount * (L_mount**2))
+    c_u2 = 2.0 * zeta_j2 * math.sqrt(k_u2 * m_blk)
+    c_t2 = 2.0 * zeta_j2 * math.sqrt(k_t2 * m_blk * ((L_hb + L_blk) ** 2))
 
     Y_joint = np.zeros((nf, 6, 6), dtype=complex)
     Y_joint[:, 0, 0] = 1.0 / (k_u1 + 1j * w * c_u1)

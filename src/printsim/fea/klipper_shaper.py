@@ -1336,9 +1336,19 @@ def _secondary_mode_psd_weight(
     return float(min(SECONDARY_PEAK_CAP, (part_eff**2) * 0.45 * freq_ratio * drive_isolation))
 
 
+def _unpack_secondary_mode(
+    entry: tuple[float, float] | tuple[float, float, float],
+    default_zeta: float,
+) -> tuple[float, float, float]:
+    """Unpack ``(freq_hz, participation)`` or ``(freq_hz, participation, damping_ratio)``."""
+    if len(entry) >= 3 and entry[2] is not None and float(entry[2]) > 0.0:
+        return float(entry[0]), float(entry[1]), float(entry[2])
+    return float(entry[0]), float(entry[1]), float(default_zeta)
+
+
 def effective_unresolved_upper_mode_height(
     primary_freq_hz: float,
-    secondary_modes: Sequence[tuple[float, float]],
+    secondary_modes: Sequence[tuple[float, float] | tuple[float, float, float]],
     damping_primary: float,
     upper_mode_height: float,
 ) -> float:
@@ -1355,7 +1365,8 @@ def effective_unresolved_upper_mode_height(
     f_primary = max(float(primary_freq_hz), 1.0)
     lo_r, hi_r = UNRESOLVED_UPPER_MODE_DEDUCT_BAND
     resolved_sq = 0.0
-    for mode_freq_hz, participation in secondary_modes:
+    for entry in secondary_modes:
+        mode_freq_hz, participation, _ = _unpack_secondary_mode(entry, damping_primary)
         freq_ratio = float(mode_freq_hz) / f_primary
         if lo_r <= freq_ratio <= hi_r:
             w = _secondary_mode_psd_weight(mode_freq_hz, participation, f_primary, damping_primary)
@@ -1421,7 +1432,7 @@ def secondary_mode_amplitude(
 def synthesize_axis_psd(
     axis: str,
     primary_freq_hz: float,
-    secondary_modes: Sequence[tuple[float, float]] = (),
+    secondary_modes: Sequence[tuple[float, float] | tuple[float, float, float]] = (),
     damping_primary: float = 0.055,
     damping_secondary: float = 0.055,
     freqs_hz: np.ndarray | None = None,
@@ -1465,10 +1476,11 @@ def synthesize_axis_psd(
             freqs, UNRESOLVED_UPPER_MODE_RATIO * f_primary, damping_primary
         )
 
-    for mode_freq_hz, participation in secondary_modes:
+    for entry in secondary_modes:
+        mode_freq_hz, participation, mode_zeta = _unpack_secondary_mode(entry, damping_secondary)
         weight = _secondary_mode_psd_weight(mode_freq_hz, participation, f_primary, damping_primary)
         if weight > 0.0:
-            psd += weight * _mobility_psd(freqs, float(mode_freq_hz), damping_secondary)
+            psd += weight * _mobility_psd(freqs, float(mode_freq_hz), max(float(mode_zeta), 1e-3))
 
     for loc_freq_hz, loc_height, loc_zeta in sensor_local_modes:
         if loc_height > 0.0 and MIN_FREQ_HZ <= loc_freq_hz <= MAX_FREQ_HZ:
@@ -2399,7 +2411,7 @@ def compute_vfa_forcing_harmonics(
 def calibrate_axis_shapers(
     axis: str,
     primary_freq_hz: float,
-    secondary_modes: Sequence[tuple[float, float]] = (),
+    secondary_modes: Sequence[tuple[float, float] | tuple[float, float, float]] = (),
     scv: float = 5.0,
     shaper_choice: str = "auto",
     damping_ratio: float = DEFAULT_SHAPER_DAMPING_RATIO,

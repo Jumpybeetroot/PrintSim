@@ -352,12 +352,28 @@ SPRING_ID_COMPONENT: dict[str, str] = {
     "toolhead_cog_spring": "@toolhead_body",
     "nozzle_stem_spring": "hotend_metal",
 }
-# Panel fasteners are bolted joints; the hotend stack is aluminium heatsink/block + steel/Ti heatbreak.
+# Panel fasteners split by physical contact: clip_enclosure uses closed-cell EPDM foam tape + ABS
+# twist-clips (matches _SOFT_GASKET_PARAMS["epdm_foam_gasket"] = 0.30), while flush bolted_structural
+# panels and bolted structural plates (backbone, CNC top/front braces) have preloaded M5 bolted flange
+# microslip with no elastomeric foam (eta = 0.13, strictly below silicone_gasket = 0.22 and cork = 0.26).
+# The hotend stack is aluminium heatsink/block + steel/Ti heatbreak.
 LOSS_FACTOR_TABLE["panel_fastener"] = LossFactor(
     "panel_fastener",
     0.30,
     "calibrated",
-    _CALIBRATED + "Was 0.078 (the old frame base zeta 0.039), the same as bolted joints." + _JOINT_WHY,
+    _CALIBRATED
+    + "Clip-in enclosure mount (closed-cell EPDM foam tape + ABS twist-clips, matching EPDM gasket 0.30; "
+    "was 0.078, the old frame base zeta 0.039)."
+    + _JOINT_WHY,
+)
+LOSS_FACTOR_TABLE["panel_bolted_flush"] = LossFactor(
+    "panel_bolted_flush",
+    0.13,
+    "calibrated",
+    "CALIBRATED: flush preloaded M5 bolted structural panel-to-extrusion flange microslip (solid face "
+    "contact without elastomeric foam tape; strictly below silicone gasket 0.22 and cork gasket 0.26, "
+    "consistent with preloaded bolted-flange microslip)."
+    + _JOINT_WHY,
 )
 LOSS_FACTOR_TABLE["hotend_metal"] = LossFactor(
     "hotend_metal", 2.0e-4, "cited", "metal hotend stack: steel/aluminium intrinsic loss factors (see 'steel')"
@@ -526,6 +542,12 @@ def classify_elements(assembly: Any, system: Any, freq_hz: float | None = None) 
                 continue
             shells.append((key, _eta_or_fallback(key, sh.material, t_ch)))
         springs = []
+        panel_mounting = str(getattr(spec.frame, "panel_mounting", ""))
+        is_bolted_panels = panel_mounting == "bolted_structural"
+        is_soft_gasket = (
+            is_bolted_panels
+            and str(getattr(spec.frame, "effective_panel_spacer_mode", "none")) == "soft_gasket"
+        )
         for sp in assembly.fastener_springs:
             key = SPRING_ID_COMPONENT.get(sp.id) or SPRING_BAY_COMPONENT.get(sp.bay, "panel_fastener")
             if key == "@toolhead_body":
@@ -535,6 +557,11 @@ def classify_elements(assembly: Any, system: Any, freq_hz: float | None = None) 
                 key = material_component(mat)
                 springs.append((key, _eta_or_fallback(key, mat, t_ch)))
                 continue
+            if key == "panel_fastener" and (
+                sp.bay in ("backbone", "top_brace", "front_brace")
+                or (is_bolted_panels and not is_soft_gasket)
+            ):
+                key = "panel_bolted_flush"
             if getattr(sp, "loss_factor_override", None) is not None:
                 springs.append((key, float(sp.loss_factor_override)))
                 continue
@@ -556,6 +583,11 @@ def classify_elements(assembly: Any, system: Any, freq_hz: float | None = None) 
             mat = get_material(mid)
             key = material_component(mat)
             eta_se = _eta_or_fallback(key, mat, t_ch)
+            if str(se.category) == "gantry_brackets" and not mat.is_printed_polymer:
+                # Metal CAD gantry brackets bolt to extrusions via M3/M5 T-nuts & idler shafts;
+                # fused superelements omit bolted-flange microslip (~10% CNC, more for rough SLM).
+                f_j = min(0.25, 0.10 + max(0.0, 1.0 - float(mat.bolted_joint_stiffness_factor)))
+                eta_se = 2.0 * bracket_assembly_damping_ratio(mat, t_ch, joint_compliance_share=f_j)
             if bracket_eta != 0.0 and str(se.category) == "gantry_brackets":
                 eta_new = max(0.0, eta_se + bracket_eta)
                 ses.append((f"{key}+bracket_override", eta_new, eta_new if is_assumed(key) else max(eta_new - eta_se, 0.0)))
@@ -969,6 +1001,28 @@ def bracket_damping_ratio(material: Any, chamber_temp_c: float = 25.0) -> float:
     return 0.5 * _eta_or_fallback(key, material, chamber_temp_c)
 
 
+def bracket_assembly_damping_ratio(
+    material: Any,
+    chamber_temp_c: float = 25.0,
+    joint_compliance_share: float = 0.0,
+) -> float:
+    """MSE damping ratio of a bolted gantry-bracket assembly (bulk material + bolted interface in series).
+
+    ``joint_compliance_share`` (clamped to ``[0, 1]``) is the strain-energy share stored in the
+    bolted bracket-to-frame / idler-mount contact interfaces (loss factor from
+    ``LOSS_FACTOR_TABLE["bolted_joint"]``); the remaining ``1 - f_j`` is carried by the bracket
+    body material. Reduces identically to :func:`bracket_damping_ratio` when
+    ``joint_compliance_share == 0.0``.
+    """
+    f_j = min(max(float(joint_compliance_share), 0.0), 1.0)
+    key = material_component(material)
+    eta_mat = _eta_or_fallback(key, material, chamber_temp_c)
+    if f_j <= 0.0:
+        return 0.5 * eta_mat
+    eta_joint = component_loss_factor("bolted_joint", chamber_temp_c)
+    return 0.5 * ((1.0 - f_j) * eta_mat + f_j * eta_joint)
+
+
 # --------------------------------------------------------------------------------------------------
 # Rail-carriage Coulomb friction as equivalent damping of the drive mode
 # --------------------------------------------------------------------------------------------------
@@ -1111,6 +1165,7 @@ def coulomb_friction_damping_ratio(
     accel_per_hz_mm_s2: float = KLIPPER_ACCEL_PER_HZ_MM_S2,
     sweep_peak_velocity_mm_s: float = 0.0,
     beta_max: float = 0.9,
+    width_mode: str = "peak",
 ) -> float:
     """Equivalent viscous damping ratio of Coulomb friction at the resonance of a forced axis.
 
@@ -1119,7 +1174,25 @@ def coulomb_friction_damping_ratio(
     fundamental ``a1 = (4/pi) accel_per_hz f`` the amplitude is ``X = a1 / (2 zeta omega^2)`` with
     ``zeta = zeta_other + zeta_f``, which closes to
 
-        zeta_f = zeta_other * beta / (1 - beta),   beta = 4 F / (pi m a1).
+        zeta_f_peak = zeta_other * beta / (1 - beta),   beta = 4 F / (pi m a1).
+
+    ``width_mode`` selects which equivalent viscous metric is returned:
+      - ``"peak"`` (default, bit-identical to peak-amplitude energy balance): matches peak resonant
+        amplitude ``X_pk = X_st / (2 (zeta_other + zeta_f))``.
+      - ``"half_power"``: exact Den Hartog harmonic-balance -3 dB half-power bandwidth of the forced
+        viscous + Coulomb oscillator
+        ``[(1 - r^2)^2 + (2 zeta_0 r)^2] X^2 + 2(2 zeta_0 r) F_c X + F_c^2 = F_ext^2``.
+        For the mobility FRF ``v(r) = r X(r)`` (exact for all ``zeta_0 > 0``, and exact to
+        ``O(zeta_0^2)`` for displacement ``X(r)``), the peak sits at ``r = 1`` and the exact -3 dB
+        half-power damping ratio is
+
+            zeta_total_hp = zeta_other * sqrt(2 - (1 + (sqrt(2) - 1) * beta)^2) / (1 - beta)
+                          = zeta_other * sqrt(1 + (4 - 2 sqrt(2)) * beta / (1 - beta)),
+
+        so the incremental friction broadening ``zeta_f_hp = zeta_total_hp - zeta_other`` is
+        smaller than ``zeta_f_peak`` because Coulomb dissipation grows as ``1/X`` off-resonance,
+        pinching the resonance skirts (``zeta_total_hp / zeta_total_peak ~ 0.96`` at ``beta = 0.1``,
+        ``0.88`` at ``0.25``, ``0.80`` at ``0.40``, ``0.74`` at ``0.50``, ``0.66`` at ``0.60``).
 
     ``beta >= 1`` means friction alone dissipates more than the test can feed in (no resonant
     build-up); it is capped at ``beta_max`` and that case is the model's limit, not a number.
@@ -1128,6 +1201,8 @@ def coulomb_friction_damping_ratio(
     ``sqrt(1 - (v_b/V)^2)`` at bias ``v_b`` (zero for ``v_b >= V``), averaged over the triangular
     sweep (``v_b`` uniform on ``[0, v_s]``) by fixed-point iteration on ``V``.
     """
+    if width_mode not in ("peak", "half_power"):
+        raise ValueError(f"Unknown width_mode: {width_mode!r} (expected 'peak' or 'half_power')")
     m = max(float(moving_mass_kg), 1e-6)
     f = max(float(freq_hz), 1.0)
     a1 = (4.0 / math.pi) * float(accel_per_hz_mm_s2) * 1e-3 * f
@@ -1136,6 +1211,7 @@ def coulomb_friction_damping_ratio(
     v_s = max(float(sweep_peak_velocity_mm_s), 0.0) * 1e-3
     omega = 2.0 * math.pi * f
     phi = 1.0
+    beta = 0.0
     zeta_f = 0.0
     for _ in range(60):
         beta = min(beta0 * phi, beta_max)
@@ -1150,7 +1226,40 @@ def coulomb_friction_damping_ratio(
             phi = phi_new
             break
         phi = 0.5 * (phi + phi_new)
-    return float(zeta_f)
+    if width_mode == "peak":
+        return float(zeta_f)
+    if beta <= 0.0:
+        return 0.0
+    # Exact rationalized form of z0 * (sqrt(2 - (1 + (sqrt(2) - 1) * beta)^2) / (1 - beta) - 1):
+    # avoids catastrophic cancellation as beta -> 0 while remaining exact for all beta in [0, 1).
+    c_dh = 4.0 - 2.0 * math.sqrt(2.0)
+    term = c_dh * beta / (1.0 - beta)
+    return float(z0 * term / (math.sqrt(1.0 + term) + 1.0))
+
+
+def coulomb_half_power_damping_ratio(
+    friction_n: float,
+    moving_mass_kg: float,
+    freq_hz: float,
+    zeta_other: float,
+    accel_per_hz_mm_s2: float = KLIPPER_ACCEL_PER_HZ_MM_S2,
+    sweep_peak_velocity_mm_s: float = 0.0,
+    beta_max: float = 0.9,
+) -> float:
+    """Exact Den Hartog harmonic-balance -3 dB half-power Coulomb damping ratio increment.
+
+    Shorthand for ``coulomb_friction_damping_ratio(..., width_mode="half_power")``.
+    """
+    return coulomb_friction_damping_ratio(
+        friction_n=friction_n,
+        moving_mass_kg=moving_mass_kg,
+        freq_hz=freq_hz,
+        zeta_other=zeta_other,
+        accel_per_hz_mm_s2=accel_per_hz_mm_s2,
+        sweep_peak_velocity_mm_s=sweep_peak_velocity_mm_s,
+        beta_max=beta_max,
+        width_mode="half_power",
+    )
 
 
 def loss_factor_audit() -> list[dict[str, Any]]:
@@ -1183,10 +1292,12 @@ __all__ = [
     "belt_cord_loss_factor",
     "FREQUENCY_PROPORTIONAL_BELT_CORD_LOSS",
     "TENSION_DEPENDENT_BELT_CORD_LOSS",
+    "bracket_assembly_damping_ratio",
     "bracket_damping_ratio",
     "classify_elements",
     "component_loss_factor",
     "coulomb_friction_damping_ratio",
+    "coulomb_half_power_damping_ratio",
     "element_strain_energies",
     "guideway_block_friction_n",
     "is_extrapolated",

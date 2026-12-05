@@ -20,7 +20,13 @@ from printsim.fea.components import (
     hertzian_rail_carriage_stiffness,
     idler_shaft_and_bearing_stiffness,
 )
-from printsim.fea.klipper_shaper import apply_shaper_to_trajectory, get_shaper_pulses, resolve_shaper_ei_defs
+from printsim.fea.klipper_shaper import (
+    DEFAULT_SHAPER_DAMPING_RATIO,
+    INVERSE_MODEL_SHAPER_NAMES,
+    apply_shaper_to_trajectory,
+    get_shaper_pulses,
+    resolve_shaper_ei_defs,
+)
 from printsim.fea.mechatronics import (
     DriveControlConfig,
     build_coupled_state_space,
@@ -299,13 +305,26 @@ def _resolve_shaper(
 
     fx = float(shaper_freq_hz) if shaper_freq_hz is not None else max(coupled_fx, 8.0)
     fy = float(shaper_freq_hz) if shaper_freq_hz is not None else max(coupled_fy, 8.0)
-    zx = float(np.clip(coupled_zx, 0.02, 0.25))
-    zy = float(np.clip(coupled_zy, 0.02, 0.25))
 
     if chosen == "NONE":
         sh_x = get_shaper_pulses("NONE", fx)
         sh_y = get_shaper_pulses("NONE", fy)
         return "NONE", sh_x, sh_y, 0.0
+
+    # Standard Klipper shapers run at the firmware design damping (default 0.10, or
+    # shaper_graph.shaper_damping_ratio when calibrated with AWD/TMD), matching gcode/simulator.py
+    # and modal.py; inverse-model smoothers (SMOOTH_FLATNESS*) cancel the plant's own coupled
+    # damping ratio directly.
+    if chosen in INVERSE_MODEL_SHAPER_NAMES:
+        zx = float(np.clip(coupled_zx, 0.02, 0.25))
+        zy = float(np.clip(coupled_zy, 0.02, 0.25))
+    else:
+        gx = getattr(modal_result, "shaper_graph_x", None)
+        gy = getattr(modal_result, "shaper_graph_y", None)
+        zx_raw = getattr(gx, "shaper_damping_ratio", None) if gx is not None else None
+        zy_raw = getattr(gy, "shaper_damping_ratio", None) if gy is not None else None
+        zx = float(np.clip(zx_raw if zx_raw is not None and float(zx_raw) > 0.0 else DEFAULT_SHAPER_DAMPING_RATIO, 0.02, 0.25))
+        zy = float(np.clip(zy_raw if zy_raw is not None and float(zy_raw) > 0.0 else DEFAULT_SHAPER_DAMPING_RATIO, 0.02, 0.25))
 
     # EI / 2HUMP_EI / 3HUMP_EI as the machine's firmware defines them (kinematics.shaper_ei_defs).
     ei_defs = resolve_shaper_ei_defs(spec.kinematics.shaper_ei_defs, spec.kinematics.shaper_firmware)

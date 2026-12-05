@@ -385,31 +385,90 @@ def second_mode_verdict(modes: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _mode_damping_ratio(mode: Any, fallback_zeta: float) -> float:
+    """Return a mode's own positive damping ratio if present, else ``fallback_zeta``."""
+    raw = mode.get("damping_ratio") if isinstance(mode, dict) else getattr(mode, "damping_ratio", None)
+    if raw is not None:
+        try:
+            val = float(raw)
+        except (TypeError, ValueError):
+            val = 0.0
+        if math.isfinite(val) and val > 0.0:
+            return max(val, 1e-3)
+    return max(float(fallback_zeta), 1e-3)
+
+
+def _structural_axis_mode_rows(
+    fe_modes: Any,
+    rec: Any,
+    fe_zeta: float,
+    axis: str,
+    f_axis_hz: float,
+    window: float = MODE_WINDOW,
+) -> list[dict[str, Any]]:
+    """Structural mode shares relative to the axis mode, honoring per-mode ``damping_ratio``."""
+    if rec is None or rec.effective_freq_hz <= 0.0 or rec.moving_mass_kg <= 0.0:
+        return []
+    f_axis = float(f_axis_hz) if f_axis_hz else float(rec.effective_freq_hz)
+    zeta_axis = max(float(rec.damping_ratio), 1e-3)
+    idx = 0 if axis.upper() == "X" else 1
+    out: list[dict[str, Any]] = []
+    for m in fe_modes:
+        freq_hz = float(m["frequency_hz"]) if isinstance(m, dict) else float(m.frequency_hz)
+        if freq_hz <= 0.0 or abs(freq_hz - f_axis) > window * f_axis:
+            continue
+        zeta_k = _mode_damping_ratio(m, fe_zeta)
+        scale = float(rec.moving_mass_kg) * zeta_axis / zeta_k
+        acc_th = m.get("accelerance_toolhead_xy", (0.0, 0.0)) if isinstance(m, dict) else m.accelerance_toolhead_xy
+        acc_noz = m.get("accelerance_nozzle_xy", (0.0, 0.0)) if isinstance(m, dict) else m.accelerance_nozzle_xy
+        label = str(m.get("mode_label", "")) if isinstance(m, dict) else m.mode_label
+        out.append(
+            {
+                "freq_hz": round(freq_hz, 2),
+                "freq_ratio": freq_hz / f_axis,
+                "label": label,
+                "source": "structure",
+                "damping_ratio": round(zeta_k, 5),
+                "toolhead_share": round(scale * float(acc_th[idx]), 4),
+                "nozzle_share": round(scale * float(acc_noz[idx]), 4),
+            }
+        )
+    return out
+
+
 def _nozzle_second_mode(
     axis: str, f_axis: float, rec: Any, fe_modes: Any, fe_zeta: float, racking: dict[str, Any] | None
 ) -> dict[str, Any]:
     """Kalico's two-mode share at the nozzle for one axis at one position (`kalico_second_mode`).
 
     Candidates: every FE mode up to 2.2x the axis mode with its participation in the nozzle's motion
-    (the FE's own damping ratio), and on CoreXY the gantry-racking mode of the belt model (the belt
-    mode's damping ratio).
+    (each mode's own MSE ``damping_ratio`` when positive, falling back to ``fe_zeta``), and on CoreXY
+    the gantry-racking mode of the belt model (the belt mode's damping ratio).
     """
     from printsim.fea.kalico_second_mode import SECOND_MODE_MAX_RATIO, nozzle_second_mode, share_from_residue_ratio
 
     idx = 0 if axis == "x" else 1
     zeta_axis = max(float(rec.damping_ratio), 1e-3)
     zeta_fe = max(float(fe_zeta), 1e-3)
-    candidates: list[dict[str, Any]] = [
-        {
-            "freq_hz": float(m.frequency_hz),
-            "zeta": zeta_fe,
-            "share": float(m.nozzle_participation_xy[idx]),
-            "label": m.mode_label,
-            "source": "structure",
-        }
-        for m in fe_modes
-        if float(m.frequency_hz) > 0.0
-    ]
+    candidates: list[dict[str, Any]] = []
+    top = 0.0
+    for m in fe_modes:
+        freq_hz = float(m["frequency_hz"]) if isinstance(m, dict) else float(m.frequency_hz)
+        if freq_hz > top:
+            top = freq_hz
+        if freq_hz <= 0.0:
+            continue
+        noz_xy = m.get("nozzle_participation_xy", (0.0, 0.0)) if isinstance(m, dict) else m.nozzle_participation_xy
+        label = str(m.get("mode_label", "")) if isinstance(m, dict) else m.mode_label
+        candidates.append(
+            {
+                "freq_hz": freq_hz,
+                "zeta": _mode_damping_ratio(m, zeta_fe),
+                "share": float(noz_xy[idx]),
+                "label": label,
+                "source": "structure",
+            }
+        )
     if racking is not None and racking.get("freq_ratio", 0.0) > 1.0:
         candidates.append(
             {
@@ -421,7 +480,6 @@ def _nozzle_second_mode(
             }
         )
     out = nozzle_second_mode(f_axis, zeta_axis, candidates)
-    top = max((float(m.frequency_hz) for m in fe_modes), default=0.0)
     out["fe_modes_up_to_hz"] = round(top, 1)
     out["searched_to_hz"] = round(SECOND_MODE_MAX_RATIO * f_axis, 1)
     out["covers_window"] = bool(top >= SECOND_MODE_MAX_RATIO * f_axis)
@@ -457,12 +515,14 @@ def scan_axis_modes_by_position(
     positions: list[dict[str, Any]] = []
     for name, u, v in SCAN_POSITIONS:
         if name == "centre":
-            fe_modes, fe_zeta = modal_fea.modes, float(modal_fea.structural_psd_damping_ratio)
+            fe_modes = modal_fea.modes
+            fe_zeta = float(modal_fea.structural_psd_damping_ratio or modal_fea.frame_damping_ratio)
         else:
             # Same panel mesh as the main solve: a coarser one relabels frame modes between positions
             asm_p = build_assembly(spec, toolhead_rel_pos=(u, v, 0.5), panel_mesh_n=panel_mesh_n)
             mo = solve_modal_fea(asm_p, include_adxl_diagnostic=False, modes_only=True)
-            fe_modes, fe_zeta = mo.modes, float(mo.structural_psd_damping_ratio)
+            fe_modes = mo.modes
+            fe_zeta = float(mo.structural_psd_damping_ratio or mo.frame_damping_ratio)
         lumped = corexy_gantry_modes(assembly, u, v, inertia=inertia, yaw_compliance=yaw_c, joint_x=joint_x) if is_corexy else None
         entry: dict[str, Any] = {"position": name, "u_rel": u, "v_rel": v}
         for axis in ("x", "y"):
@@ -471,10 +531,9 @@ def scan_axis_modes_by_position(
                 entry[axis] = None
                 continue
             f_axis = _grid_freq(workspace_frf, axis, u, v) or float(rec.effective_freq_hz)
-            rows = [
-                dict(m, freq_ratio=float(m["freq_hz"]) / f_axis)
-                for m in axis_mode_amplitudes(fe_modes, rec, fe_zeta, axis.upper(), f_axis_hz=f_axis)
-            ]
+            rows = _structural_axis_mode_rows(fe_modes, rec, fe_zeta, axis.upper(), f_axis)
+            for m in axis_mode_amplitudes([], rec, fe_zeta, axis.upper(), f_axis_hz=f_axis):
+                rows.append(dict(m, freq_ratio=float(m["freq_hz"]) / f_axis))
             racking = None
             if lumped is not None:
                 for m in lumped[axis]["modes"]:

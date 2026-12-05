@@ -212,6 +212,8 @@ def test_calibrate_printer_against_adxl_contract_and_diagnostics() -> None:
         "peak_error_pct",
         "measured_damping_ratio",
         "simulated_damping_ratio",
+        "measured_damping_ratio_true",
+        "simulated_damping_ratio_true",
         "measured_shaper",
         "measured_shaper_freq_hz",
         "measured_max_accel_mm_s2",

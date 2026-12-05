@@ -388,6 +388,12 @@ class VirtualPrintReport:
     worst_motor_margin_speed_mm_s: float = 0.0
     worst_motor_margin_direction_deg: float = 0.0
     worst_motor_margin_actuator: str = "none"
+    # Axis resonant damping ratios and 90%-amplitude ringing decay distances at mean extrusion speed:
+    # d_90 = avg_print_speed_mm_s * ln(10) / (2 * pi * f_n * zeta)
+    x_damping_ratio: float = 0.0
+    y_damping_ratio: float = 0.0
+    x_ring_decay_90_mm: float = 0.0
+    y_ring_decay_90_mm: float = 0.0
 
     def to_dict(self, max_segments: int = 1500) -> dict:
         # Downsample very large G-code toolpaths while preserving faults and local extrema
@@ -457,6 +463,10 @@ class VirtualPrintReport:
             "worst_motor_margin_speed_mm_s": round(self.worst_motor_margin_speed_mm_s, 1),
             "worst_motor_margin_direction_deg": round(self.worst_motor_margin_direction_deg, 1),
             "worst_motor_margin_actuator": self.worst_motor_margin_actuator,
+            "x_damping_ratio": round(self.x_damping_ratio, 4),
+            "y_damping_ratio": round(self.y_damping_ratio, 4),
+            "x_ring_decay_90_mm": round(self.x_ring_decay_90_mm, 2),
+            "y_ring_decay_90_mm": round(self.y_ring_decay_90_mm, 2),
             "segments": [
                 {
                     "index": s.index,
@@ -1614,6 +1624,19 @@ def simulate_gcode(
     fil_density_g_cm3 = fil_spec.density_kg_m3 * 1e-3
     fil_g = (extruded_volume_mm3 * 1e-3) * fil_density_g_cm3
 
+    avg_print_speed = ext_dist / max(ext_time, 1e-6) if ext_dist > 1e-9 else 0.0
+    ln10 = math.log(10.0)
+    x_ring_decay_90_mm = (
+        avg_print_speed * ln10 / (2.0 * math.pi * max(f_nx, 1.0) * max(zeta_x, 1e-4))
+        if avg_print_speed > 0.0
+        else 0.0
+    )
+    y_ring_decay_90_mm = (
+        avg_print_speed * ln10 / (2.0 * math.pi * max(f_ny, 1.0) * max(zeta_y, 1e-4))
+        if avg_print_speed > 0.0
+        else 0.0
+    )
+
     return VirtualPrintReport(
         total_time_s=total_time,
         total_moves=len(moves),
@@ -1621,7 +1644,7 @@ def simulate_gcode(
         layer_count=len(layer_times),
         filament_used_mm=total_fil_mm,
         filament_used_g=fil_g,
-        avg_print_speed_mm_s=ext_dist / max(ext_time, 1e-6),
+        avg_print_speed_mm_s=avg_print_speed,
         peak_print_speed_mm_s=peak_speed,
         peak_volumetric_flow_mm3_s=peak_flow,
         max_ringing_severity=max_ringing,
@@ -1677,4 +1700,8 @@ def simulate_gcode(
         worst_motor_margin_speed_mm_s=worst_margin_speed_mm_s,
         worst_motor_margin_direction_deg=worst_margin_dir_deg,
         worst_motor_margin_actuator=worst_margin_actuator,
+        x_damping_ratio=zeta_x,
+        y_damping_ratio=zeta_y,
+        x_ring_decay_90_mm=x_ring_decay_90_mm,
+        y_ring_decay_90_mm=y_ring_decay_90_mm,
     )

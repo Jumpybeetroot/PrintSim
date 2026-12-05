@@ -180,6 +180,11 @@ The realization $(a, b, c, d)$ at `mechatronics.py:489-492` reproduces $H(s)$ ex
     * unchanged maps where one mode owns each axis.
   * Cost per 5×5 map: +2–3 ms where nothing hops (`corexy_voron_style` 21.9 → 24.1 ms), +6 ms on `corexy_awd_300` with FOC, and +24 ms on the Monolith with FOC, whose steps are subdivided near the exceptional point (28.9 → 52.8 ms).
 
+**Unified belt & structural damping parity (`mechatronics.py`, 2026-12-05):**
+* **Belt damping source:** Replaced legacy `components.belt_damping_ratio()` with `modal_damping.belt_damping_breakdown()` (costello tension-dependent cord + elastomer + idler shaft MSE).
+* **Zero-drag SPD belt damping matrix:** Replaced the single axis-averaged `omega_drive_ref` with exact per-axis coupled belt mode frequencies (`_coupled_belt_mode_omega`) and an energy-normalized polar factor $Q = K_b^{1/2} T_{\text{cart}} K_{\text{cart}}^{-1/2}$, yielding $C_{\text{belt}} = E_{\text{belt}}^T D_{\text{belt}} E_{\text{belt}} \succeq 0$ acting strictly on relative belt elongation (guaranteeing zero steady-state viscous drag during constant-velocity circular ballbar moves).
+* **Frame stiffness & per-axis structural damping:** Reads `modal_result.structural_damping_{x,y}_ratio` directly (structure-only, excluding `feet_dd`), unifies the 1-DOF frame spring stiffness with `modal.py`'s FE quasi-static structural stiffness, and weights oscillatory modes by the finite-wall ringing energy integral — eliminating the previous 2×–6× damping and bed-center frequency divergence between `mechatronics.py` and `modal.py` (`tests/test_mechatronics_damping_parity.py`).
+
 ---
 
 ## 4. Time-domain metrology (`gcode/ballbar.py`)
@@ -194,6 +199,7 @@ The realization $(a, b, c, d)$ at `mechatronics.py:489-492` reproduces $H(s)$ ex
   1. Stribeck friction, $F = -[F_c + (F_s - F_c)e^{-(v/v_s)^2}]\tanh(v/\varepsilon)$;
   2. a backlash operator of width equal to the ISO 5753 bearing radial clearance;
   3. LPV $\Delta K(\theta)$ applied as a disturbance force.
+* **Firmware shaper design damping (`ballbar.py:_resolve_shaper`, 2026-12-05):** Standard Klipper shapers (`ZV`, `MZV`, `EI`, `2HUMP_EI`, `3HUMP_EI`, `ZVDD`) now synthesize their impulse trains using firmware design damping (`shaper_graph.shaper_damping_ratio` / `DEFAULT_SHAPER_DAMPING_RATIO = 0.10`) rather than the plant's coupled damping ratio, matching firmware execution; inverse-model smoothers (`SMOOTH_FLATNESS*`) retain `coupled_damping_{x,y}`.
 
 ---
 

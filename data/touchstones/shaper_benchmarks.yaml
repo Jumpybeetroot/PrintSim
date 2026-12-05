@@ -795,16 +795,24 @@ machines:
       gantry:
         drive_mode: 2wd  # printer.cfg has one [stepper_x] and one [stepper_y]
       kinematics:
+        square_corner_velocity_mm_s: 15.0  # printer.cfg L44: square_corner_velocity: 15
         xy_stepper:
-          run_current_a: 1.1  # [stepper_x] / [stepper_y] run_current: 1.100
+          preset_id: stepperonline_2004  # printer.cfg L47-67: [autotune_tmc stepper_x/y] motor: omc-17hs19-2004s1
+          holding_torque_nm: 0.59
+          rated_current_a: 2.0
+          run_current_a: 1.1  # [tmc5160 stepper_x/y] run_current: 1.100
+          supply_voltage_v: 48.0  # [autotune_tmc stepper_x/y] voltage: 48
+      toolhead:
+        z_probe_type: klicky_inductive  # printer.cfg L12: [include klicky-probe.cfg]
     measured:
       x_freq_hz: 83.8
       x_shaper: ZV  # [input_shaper] shaper_type_x: zv, shaper_freq_x: 83.8 (hand-written, outside SAVE_CONFIG)
       y_freq_hz: 67.8
       y_shaper: ZV  # shaper_type_y: zv, shaper_freq_y: 67.8
-    source: "GitHub FlashSavage/VZbot-config printer_data/config/printer.cfg L30-34 (commit 2ac139e8, 2025-03-02; docs/community_touchstones.md)"
+    source: "GitHub FlashSavage/VZbot-config printer_data/config/printer.cfg L12, L30-34, L44-67, L87-123 (commit 2ac139e8, 2025-03-02; docs/community_touchstones.md)"
     notes: >-
-      VzBoT 330 (printer.cfg header), 2WD, Klicky probe, ADXL345 on the Pi, max_accel 17900. The values are
+      VzBoT 330 (printer.cfg header), 2WD, OMC 17HS19-2004S1 steppers on TMC5160 @ 1.1 A / 48 V
+      ([autotune_tmc stepper_x/y]), Klicky probe, ADXL345 on the Pi, max_accel 17900, SCV 15. The values are
       hand-written in [input_shaper], so ZV is the owner's choice, not a recorded recommendation; commit
       2ac139e8 replaced 2HUMP_EI 111.2 / MZV 68.6 Hz with them. Belts, X beam and toolhead are not stated
       in the config and follow the VzBot 330 preset.
@@ -1040,15 +1048,25 @@ machines:
       gantry:
         belt:
           pretension_n: 13.90  # PF Makes 2.2, EPDM 13.34 N, neoprene 14.455 N
+      kinematics:
+        xy_stepper:
+          holding_torque_nm: 0.67  # Formbot V2.4 Moons' MS17HD6P420I-04 (PrintDB components/motors/moons-ms17hd6p420i-04)
+          rated_current_a: 2.0
+          run_current_a: 0.8  # explicitly stated Moons XY motors @ 0.8 A in thread 1564719998914789386
       toolhead:
         preset_id: a4t_beacon
         name: A4T + WW-BMG + CNC XOL Carriage + Beacon RevH
-        total_mass_g: 270.0
+        total_mass_g: 250.0  # A4T + WW-BMG + CNC XOL excl. Nitehawk-36, Beacon RevH & TZ-V6 (added by builder)
         cog_offset_mm: [0.0, -37.0, 8.0]
-        nozzle_offset_mm: [0.0, -46.0, -58.0]
+        nozzle_offset_mm: [0.0, -47.35, -50.0]  # a4t_beacon CAD datum
         mount_material: aluminum_6061_t6
         umbilical_type: can_umbilical
-        z_probe_type: static_eddy
+        z_probe_type: beacon_revh  # Beacon RevH explicitly stated in Discord post
+        accelerometer_source: probe_beacon
+        toolhead_board:
+          preset_id: nitehawk_36  # Nitehawk-36 explicitly stated in Discord post
+        hotend:
+          preset_id: tz_v6  # TZ-V6 2.0 explicitly stated in Discord post
     measured:
       x_freq_hz: 101.0
       x_shaper: EI
@@ -1076,10 +1094,11 @@ machines:
       y_max_accel_mm_s2: 5260
     source: "VORONDesign Discord #voron_resonance_basic_help thread 'V2.4 300: want faster accels...' (yami_sam, 2026-10-27, msgs 1564719998914789386 / 1564720443859144745 / 1564720500217872434; 20261126_adxl_benchmarks.json)"
     notes: >-
-      Formbot V2.4 300 flying gantry, 2WD 6 mm Gates @ 2.2 PFMakes, CNC XOL carriage + A4T + Beacon, Moons XY
-      motors @ 0.8 A (not modelled here). Until 2026-11-30 this row used the printer.cfg values in the
-      opening post (EI, X 102.2 Hz / Y 54.4 Hz), which differ from the same day's Shake&Tune v6 graphs
-      posted a minute later; it now uses the graphs (X EI 101.0, Y EI 53.8 Hz).
+      Formbot V2.4 300 flying gantry, 2WD 6 mm Gates @ 2.2 PFMakes, CNC XOL carriage + A4T + WW-BMG +
+      TZ-V6 2.0 + Nitehawk-36 + Beacon RevH, Formbot Moons' MS17HD6P420I-04 XY motors @ 0.8 A. Until
+      2026-11-30 this row used the printer.cfg values in the opening post (EI, X 102.2 Hz / Y 54.4 Hz),
+      which differ from the same day's Shake&Tune v6 graphs posted a minute later; it now uses the graphs
+      (X EI 101.0, Y EI 53.8 Hz).
 
   - id: voron_24_300_tap_turtdev
     name: Voron 2.4 300 Flying Gantry + Tap (TurtDev V2-2891)
@@ -1132,6 +1151,7 @@ machines:
         height_mm: 430
       kinematics:
         build_volume_mm: [250, 250, 210]
+        shaper_accel_per_hz_mm_s2: 75.0  # fly_sht36_v3.cfg accel_per_hz: 75 & printed on both Shake&Tune v4.1.0 graphs
         xy_stepper:
           holding_torque_nm: 0.59  # OMC 17HS19-2004S1
           rated_current_a: 2.0
@@ -1139,11 +1159,13 @@ machines:
       toolhead:
         preset_id: xol_compact
         body_construction: compact_cage
-        total_mass_g: 350.0  # XOL (~285 g) + Voron Tap (~65 g) + Fly SHT36v3
-        cog_offset_mm: [0.0, -42.0, 4.0]
+        total_mass_g: 338.0  # XOL (~273 g) + Voron Tap (~65 g), excl. Fly SHT36v3 board (~12 g added by builder)
+        cog_offset_mm: [0.0, -42.0, 4.0]  # XOL + Voron Tap composite CoG (Tap rail/magnets lower Z from +10 to +4 mm)
         nozzle_offset_mm: [0.0, -49.0, -52.0]
         umbilical_type: can_umbilical
         z_probe_type: printed_tap
+        toolhead_board:
+          preset_id: fly_sht36_v3  # fly_sht36_v3.cfg: [lis2dw] on sht36v3 (rear of Sherpa Mini NEMA14)
       bed:
         size_mm: [250, 250]
         mass_g: 2100
@@ -1174,12 +1196,13 @@ machines:
     notes: "Voron 2.4 250 flying gantry (v2.1906), OMC 17HS19-2004S1 @ 1.1 A, XOL toolhead + Voron Tap + Fly SHT36v3 CAN bus umbilical + Rama idlers + GE5C."
 
   - id: voron_24_350_derholgi
-    name: Voron 2.4 350 Flying Gantry + Cartographer (DerHolgi)
+    name: Voron 2.4 350 Flying Gantry + Tap + EBB36 (DerHolgi)
     tier: 1
-    evidence: printer_cfg
+    evidence: shaketune_graph
     firmware:
       name: klipper  # 2024 klippy.log tracks Klipper3d/klipper
-      run_date: 2025-09-10  # da7bd546: commit that saved these values; the run is on or before it
+      run_date: 2024-04-13  # K-ShakeTune_results/inputshaper/resonances_20240413_204923_X.png & 205146_Y.png
+      tool: shaketune  # v2.6.1-1-gbf7a98d (printed on graph corner; 'performance'/'best' line is Klipper's pick)
     architecture: corexy
     base_preset: corexy_voron_style.yaml
     overrides:
@@ -1192,18 +1215,45 @@ machines:
         xy_stepper:
           run_current_a: 1.2  # stepper.cfg: run_current: 1.2
       toolhead:
-        z_probe_type: static_eddy
-        umbilical_type: cable_chain
+        total_mass_g: 455.0  # StealthBurner + CW2 + Voron Tap (z-probe.cfg @ fe532c9c: '# Define a probe (TAP)')
+        z_probe_type: printed_tap
+        umbilical_type: can_umbilical  # printer.cfg @ fe532c9c: [mcu EBBCan]
+        toolhead_board:
+          preset_id: ebb36  # printer.cfg: [adxl345] on EBBCan
       bed:
         size_mm: [350, 350]
         mass_g: 3600
     measured:
-      x_freq_hz: 44.2
+      x_freq_hz: 49.6
       x_shaper: MZV
-      y_freq_hz: 29.8
+      x_fits:  # graph legend, K-ShakeTune_results/inputshaper/resonances_20240413_204923_X.png
+        ZV: {freq_hz: 51.6, vibrations_pct: 4.7, smoothing: 0.06, max_accel_mm_s2: 10300}
+        MZV: {freq_hz: 49.6, vibrations_pct: 0.1, smoothing: 0.08, max_accel_mm_s2: 7200}
+        EI: {freq_hz: 60.8, vibrations_pct: 0.0, smoothing: 0.09, max_accel_mm_s2: 6800}
+        2HUMP_EI: {freq_hz: 76.4, vibrations_pct: 0.0, smoothing: 0.09, max_accel_mm_s2: 6400}
+        3HUMP_EI: {freq_hz: 93.4, vibrations_pct: 0.0, smoothing: 0.10, max_accel_mm_s2: 6300}
+      x_recommended: MZV  # 'Recommended performance shaper: MZV @ 49.6 Hz' (S&T v2.6.1)
+      x_peak_hz: 49.0  # Shake&Tune w0
+      x_damping_ratio: 0.076
+      x_max_accel_mm_s2: 7200
+      y_freq_hz: 36.2
       y_shaper: MZV
-    source: "GitHub DerHolgi/Voron24-Klipper-Backup (printer_data/config/printer.cfg.rori + stepper.cfg)"
-    notes: "Voron 2.4 350 flying gantry, StealthBurner + cable chains + Cartographer eddy probe, 2WD 6 mm belts @ 1.2 A."
+      y_fits:  # graph legend, K-ShakeTune_results/inputshaper/resonances_20240413_205146_Y.png
+        ZV: {freq_hz: 38.8, vibrations_pct: 6.6, smoothing: 0.10, max_accel_mm_s2: 5800}
+        MZV: {freq_hz: 36.2, vibrations_pct: 0.7, smoothing: 0.16, max_accel_mm_s2: 3800}
+        EI: {freq_hz: 43.4, vibrations_pct: 0.0, smoothing: 0.17, max_accel_mm_s2: 3500}
+        2HUMP_EI: {freq_hz: 55.8, vibrations_pct: 0.0, smoothing: 0.18, max_accel_mm_s2: 3400}
+        3HUMP_EI: {freq_hz: 68.8, vibrations_pct: 0.0, smoothing: 0.18, max_accel_mm_s2: 3300}
+      y_recommended: MZV  # 'Recommended best shaper: MZV @ 36.2 Hz'
+      y_peak_hz: 35.7  # Shake&Tune w0
+      y_damping_ratio: 0.051
+      y_max_accel_mm_s2: 3800
+      damping_estimator: shaketune
+    source: "GitHub DerHolgi/Voron24-Klipper-Backup (K-ShakeTune_results/inputshaper/resonances_20240413_{204923_X,205146_Y}.png + printer.cfg/z-probe.cfg @ fe532c9c + stepper.cfg)"
+    notes: >-
+      Voron 2.4 350 flying gantry, StealthBurner + CW2 + Voron Tap + EBB36 CAN ([mcu EBBCan] + [adxl345]),
+      2WD 6 mm belts @ 1.2 A. Upgraded from later ungraphed hand-written printer.cfg.rori values (44.2 / 29.8 Hz,
+      commit da7bd546) to the repo's committed Shake&Tune v2.6.1 graphs (2024-04-13) matching fe532c9c.
 
   - id: voron_24_350_cnctap_sb_bsmt
     name: Voron 2.4 350 + Vitalii CNC Tap + StealthBurner (bsmt)
@@ -1392,12 +1442,12 @@ machines:
     notes: "Same Voron 2.4 350 + Vitalii CNC Tap + untouched 108 Hz belts, swapped StealthBurner + drag chains -> XOL + rear umbilical; Shake&Tune X w0=55.3 Hz (MZV 55.4 Hz, Peak 2 @ 131 Hz Tap mode), Y w0=37.9 Hz (MZV 38.0 Hz)."
 
   - id: voron_24_350_squiidz
-    name: Voron 2.4 350 Flying Gantry 0.9deg (squiidz)
+    name: Voron 2.4 350 Flying Gantry 0.9deg + EBB CAN (squiidz)
     tier: 1
     evidence: printer_cfg
     firmware:
       name: klipper
-      run_date: 2022-09-27  # e845a2ae: commit that saved these values; the run is on or before it
+      run_date: 2023-05-24  # f6655c46: live printer.cfg SAVE_CONFIG block
     architecture: corexy
     base_preset: corexy_voron_style.yaml
     overrides:
@@ -1408,21 +1458,27 @@ machines:
       kinematics:
         build_volume_mm: [350, 350, 330]
         xy_stepper:
-          steps_per_rev: 400
-          run_current_a: 0.8
+          preset_id: ldo_09deg_2004mah  # Voron 2.4 0.9 deg 2.0 A stepper (full_steps_per_rotation: 400)
+          run_current_a: 1.0  # live printer.cfg L72/L100: run_current: 1.0
+      toolhead:
+        umbilical_type: can_umbilical  # live printer.cfg L17: [include can.cfg] ([mcu EBBCan])
+        toolhead_board:
+          preset_id: ebb36  # can.cfg: [adxl345] on EBBCan
       bed:
         size_mm: [350, 350]
         mass_g: 3600
     measured:
-      x_freq_hz: 62.2
+      x_freq_hz: 60.8
       x_shaper: MZV
-      y_freq_hz: 45.0
+      x_recommended: MZV  # SAVE_CONFIG block (live printer.cfg L465-469)
+      y_freq_hz: 45.4
       y_shaper: MZV
-    source: "GitHub squiidz/voron_conf (printer.cfg.00)"
+      y_recommended: MZV  # SAVE_CONFIG block
+    source: "GitHub squiidz/voron_conf (live printer.cfg SAVE_CONFIG @ f6655c46 + can.cfg)"
     notes: >-
-      Voron 2.4 350 flying gantry, 0.9 deg steppers @ 0.8 A, Klicky/inductive probe, 2WD 6 mm belts. The
-      cited printer.cfg.00 is a 2023-04-27 copy of hand-written values; the live printer.cfg (commit
-      f6655c46, 2023-05-24) has a SAVE_CONFIG block with MZV 60.8 / MZV 45.4 Hz.
+      Voron 2.4 350 flying gantry, 0.9 deg steppers @ 1.0 A, EBB CAN umbilical + ADXL345 on EBBCan,
+      2WD 6 mm belts. Upgraded from older hand-written printer.cfg.00 (0.8 A, 62.2 / 45.0 Hz) to live
+      printer.cfg SAVE_CONFIG block (MZV 60.8 / MZV 45.4 Hz).
 
   - id: voron_trident_350_alex3dlabs
     name: Voron Trident 350 + Beacon + EBB36 CAN (Alex3DLabs)
@@ -1445,6 +1501,8 @@ machines:
       toolhead:
         z_probe_type: static_eddy
         umbilical_type: can_umbilical
+        toolhead_board:
+          preset_id: ebb36  # printer.cfg L36, L57-64: [mcu EBBCan], [adxl345] on EBBCan (Beacon RevD has no ADXL)
       bed:
         size_mm: [350, 350]
         mass_g: 3600
@@ -2410,7 +2468,18 @@ machines:
     evidence: community_consensus
     architecture: cartesian_bedslinger
     base_preset: cartesian_bedslinger.yaml
-    overrides: {}
+    overrides:
+      gantry:
+        belt:
+          pretension_n: 9.0  # stock thumb-tensioned 6 mm GT2 (cartesian_bedslinger.yaml default 22 N is linear-rail class)
+      kinematics:
+        xy_stepper:
+          holding_torque_nm: 0.40  # stock Creality 42-34 (JK42HS34-0844YA)
+          rated_current_a: 0.84
+          run_current_a: 0.58  # Klipper printer-creality-ender3-v2-2020.cfg stock 4.2.2 TMC2208 current
+      bed:
+        mass_g: 1350.0  # stock 235x235x4 mm Carborundum glass (~550 g) + Al heater (~450 g) + steel Y-carriage/springs (~350 g)
+        z_drive: leadscrew_single  # stock Ender 3 V2 single Z leadscrew
     measured:
       x_freq_hz: 56.0
       x_shaper: MZV
@@ -2419,7 +2488,7 @@ machines:
       y_shaper: EI
       y_max_accel_mm_s2: 3400
     source: "Klipper Discourse SHAPER_CALIBRATE threads (docs/community_touchstones.md)"
-    notes: "2020/4020 V-Slot bedslinger, 6 mm GT2, moving glass/PEI Y bed."
+    notes: "Stock 2020/4020 V-Slot Ender 3 V2 bedslinger: 6 mm GT2 @ ~9 N, Creality 42-34 @ 0.58 A, single Z, 1350 g moving glass/Al Y bed."
 
   - id: flsun_v400_delta
     name: FLSUN V400 Klipper Delta (Community Reference)
@@ -2444,7 +2513,29 @@ machines:
     evidence: community_consensus
     architecture: delta
     base_preset: delta_racer.yaml
-    overrides: {}
+    overrides:
+      frame:
+        width_mm: 275.0  # rogerlz/Doron-Velta BOM.md: 6x HFSB5-2040-235 top/bottom triangle beams
+        depth_mm: 275.0
+        height_mm: 500.0  # BOM.md: 3x HFSB5-2020-500-TPW towers (delta_racer.yaml was 780 mm)
+        profile: extrusion_2040
+        upright_profile: extrusion_2020
+        enclosed_panels: true  # BOM.md: ACM/acrylic side, inner, top & bottom panels
+        panel_mounting: clip_enclosure
+        panel_material: acrylic_pmma
+        panel_thickness_mm: 3.0
+      gantry:
+        x_rail_profile: mgn9_rail  # BOM.md: 3x MGN9H 350 mm
+        y_rail_profile: mgn9_rail
+      kinematics:
+        build_volume_mm: [200, 200, 165]  # printer-rogerlz-skrpico.cfg: print_radius 100, position_endstop ~165
+        delta_arm_length_mm: 215.0  # printer-rogerlz-skrpico.cfg: arm_length: 215 (210 mm FLSUN Q5 rods)
+        delta_radius_mm: 101.0  # printer-rogerlz-skrpico.cfg: delta_radius: 100.92
+      bed:
+        size_mm: [200, 200]  # BOM.md: 200 mm dia x 5 mm cast Al bed
+        plate_thickness_mm: 5.0
+        mass_g: 650.0
+        z_rail_profile: mgn9_rail
     measured:
       x_freq_hz: 88.0
       x_shaper: MZV
@@ -2452,8 +2543,8 @@ machines:
       y_freq_hz: 86.0
       y_shaper: MZV
       y_max_accel_mm_s2: 21800
-    source: "Doron Velta open-source delta benchmarks (docs/community_touchstones.md)"
-    notes: "2020 3-tower lightweight delta with compact effector."
+    source: "Doron Velta open-source delta benchmarks (docs/community_touchstones.md; GitHub rogerlz/Doron-Velta BOM.md + Firmware/printer-rogerlz-skrpico.cfg)"
+    notes: "Official Doron Velta BOM geometry: 500 mm 2020 towers, 235 mm 2040 horizontals, MGN9H rails, 215 mm carbon arms, 101 mm delta radius, 200 mm bed."
 
   - id: formbot_v02_120_grim_reaper_nozzle
     name: Formbot Voron 0.2 120 (Grim Reaper, Dragon Burner + Sherpa Mini + TZ V6, Nozzle S2DW)
@@ -2611,7 +2702,7 @@ machines:
         cf_rail_mounting: two_wall_clamped_inserts
         x_rail_profile: mgn12_rail
         y_rail_profile: mgn9_rail
-        carriage_mass_g: 256.0  # LDO CNC + MGN9H dressed pair
+        carriage_mass_g: 224.0  # LDO CNC + MGN9H dressed pair = 210 g real (224 + 42 Al delta - 56 MGN9H delta = 210 g; 256 g was MGN12H weight)
         z_joint_type: double  # dual-carriage / double SLM Z-joints on flying gantry (msgs 1512107059330551979 & 1512117844526108834)
         z_joint_material: slm
         belt:
@@ -2631,7 +2722,8 @@ machines:
         preset_id: takeoff_wc  # Water-Cooled Takeoff v2.2 SLM + LGX Lite Pro + dual 3628 + Beacon (msgs 1475290990393819369, 1524054017414795284, 1543030621654483034)
         mount_material: slm_aluminum
         total_mass_g: 435.0  # 420 g takeoff_wc CAD/datasheet sum + ~15 g custom Magneto filament-cutter top-plate hardware (msg 1386463449562742784)
-        accelerometer_source: probe_beacon  # Beacon RevH (msgs 1407107357669986487 & 1530325272312811680)
+        z_probe_type: beacon_revh  # Beacon RevH (msgs 1407107357669986487 & 1530325272312811680)
+        accelerometer_source: probe_beacon
         hotend:
           preset_id: chube_conduction  # Chube Conduction + 0.5 mm TC Undertaker (msgs 1475290990393819369 & 1526690717190328443)
       bed:

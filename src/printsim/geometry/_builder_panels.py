@@ -573,6 +573,13 @@ def _add_corexy_shell_panels(
         e_mem_eff = e_mem_base * props["psi_buckle"]
         t_eff_m = 0.0
         spacer_mass_per_m_kg = 0.0
+        # Loss-factor routing:
+        # - clip_enclosure leaves loss_factor_override=None -> modal_damping classifies as
+        #   "panel_fastener" (closed-cell EPDM foam tape + ABS twist-clips, eta = 0.30).
+        # - bolted_structural flush (spacer_mode="none") leaves loss_factor_override=None ->
+        #   modal_damping classifies as "panel_bolted_flush" (preloaded M5 flange microslip, eta = 0.13).
+        # - bolted_structural with spacers/gaskets carries sp_mech["loss_factor_override"]
+        #   (series-blended rigid spacer/interface < 0.22, or viscoelastic soft gasket 0.22-0.34).
         loss_factor_override: float | None = None
         if mounting == "clip_enclosure":
             from printsim.fea.shell_mitc4 import clip_gasket_stiffness_per_m
@@ -764,6 +771,7 @@ def _add_corexy_shell_panels(
                                 float(actual_off[1]),
                                 float(actual_off[2]),
                             ),
+                            loss_factor_override=loss_factor_override,
                         )
                     )
 

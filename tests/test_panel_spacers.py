@@ -178,13 +178,16 @@ def test_unit_mechanics_stiffness_ordering_and_monotonicity() -> None:
     assert g_epdm["k_shear_per_m"] > g_pu["k_shear_per_m"]
     assert g_pu["k_shear_per_m"] > clip["k_shear_per_m"]
 
-    # Viscoelastic loss factors match spec
+    # Viscoelastic loss factors match spec; rigid spacers stay strictly below soft gaskets
     assert g_pu["loss_factor_override"] == pytest.approx(0.34)
     assert g_epdm["loss_factor_override"] == pytest.approx(0.30)
     assert g_cork["loss_factor_override"] == pytest.approx(0.26)
     assert g_sil["loss_factor_override"] == pytest.approx(0.22)
-    assert c_alu["loss_factor_override"] is None
-    assert so_alu["loss_factor_override"] is None
+    assert flush["loss_factor_override"] is None  # classified as panel_bolted_flush (0.13)
+    for rigid_res in (c_alu, c_g10, so_alu, so_g10):
+        eta_r = rigid_res["loss_factor_override"]
+        assert eta_r is not None
+        assert 0.05 < float(eta_r) < float(g_sil["loss_factor_override"])
     assert so_alu["has_perimeter_air_gap"] is True
     assert c_g10["has_perimeter_air_gap"] is False
 
@@ -559,3 +562,62 @@ def test_sensitivity_panel_spacer_hotspot_tracking() -> None:
         > sens_so_alu.part_group_sensitivities["panel_spacer"]["compliance_share_pct"]
         > sens_c_alu.part_group_sensitivities["panel_spacer"]["compliance_share_pct"]
     )
+
+
+def test_panel_fastener_damping_monotonicity_no_gasket_inversion() -> None:
+    """Flush bolted metal < silicone (0.22) < cork (0.26) < EPDM (0.30) < PU foam (0.34) at spring & FEM level."""
+    from printsim.fea.beam3d import assemble_global_system
+    from printsim.fea.modal_damping import LOSS_FACTOR_TABLE
+
+    ordered_specs = [
+        ("flush", _base_corexy_spec(spacer_mode="none")),
+        ("silicone", _base_corexy_spec(spacer_mode="soft_gasket", spacer_material="silicone_gasket")),
+        ("cork", _base_corexy_spec(spacer_mode="soft_gasket", spacer_material="rubberized_cork_gasket")),
+        ("epdm", _base_corexy_spec(spacer_mode="soft_gasket", spacer_material="epdm_foam_gasket")),
+        ("pu", _base_corexy_spec(spacer_mode="soft_gasket", spacer_material="pu_foam_gasket")),
+    ]
+    spring_etas: dict[str, float] = {}
+    fem_zetas: dict[str, float] = {}
+    for name, sp in ordered_specs:
+        asm = build_assembly(sp)
+        sys_obj = assemble_global_system(asm)
+        classes = classify_elements(asm, sys_obj)
+        perim_etas = [
+            float(entry[1])
+            for spring, entry in zip(asm.fastener_springs, classes.spring)
+            if spring.bay.startswith(("rear", "left", "right", "top"))
+        ]
+        assert perim_etas
+        spring_etas[name] = float(np.mean(perim_etas))
+
+        f = np.zeros(sys_obj.K.shape[0], dtype=float)
+        idx = sys_obj.node_idx[asm.toolhead_node_id]
+        f[6 * idx + 0] = 100.0
+        free = sys_obj.free_dofs
+        u_free = np.linalg.solve(sys_obj.K[np.ix_(free, free)], f[free])
+        fem_zetas[name] = strain_energy_damping(sys_obj, classes, [u_free]).damping_ratio
+
+    # Strict spring loss-factor hierarchy: flush metal < silicone < cork < EPDM < PU
+    assert spring_etas["flush"] == pytest.approx(LOSS_FACTOR_TABLE["panel_bolted_flush"].eta)
+    assert (
+        spring_etas["flush"]
+        < spring_etas["silicone"]
+        < spring_etas["cork"]
+        < spring_etas["epdm"]
+        < spring_etas["pu"]
+    )
+    # Clip-in enclosure matches EPDM foam tape (0.30) and sits above flush bolted metal
+    asm_clip = build_assembly(_base_corexy_spec(mounting="clip_enclosure"))
+    cls_clip = classify_elements(asm_clip, assemble_global_system(asm_clip))
+    clip_etas = [
+        float(entry[1])
+        for spring, entry in zip(asm_clip.fastener_springs, cls_clip.spring)
+        if spring.bay.startswith(("rear", "left", "right", "top"))
+    ]
+    assert np.mean(clip_etas) == pytest.approx(0.30)
+    assert spring_etas["flush"] < float(np.mean(clip_etas))
+
+    # Full-FEM lateral frame damping increases monotonically from flush bolted metal to soft gaskets
+    assert fem_zetas["flush"] < fem_zetas["silicone"]
+    assert fem_zetas["flush"] < fem_zetas["cork"]
+    assert fem_zetas["flush"] < fem_zetas["epdm"] < fem_zetas["pu"]

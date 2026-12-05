@@ -149,6 +149,10 @@ class NonlinearBeltDriveSpec:
     # Klipper swept-sine shaker excitation
     accel_per_hz_mm_s2: float = KLIPPER_DEFAULT_ACCEL_PER_HZ_MM_S2
 
+    # Optional compliance-weighted damping ratio of the entire series link k_bb_lin
+    # (belt + bracket + frame). When None, falls back to zeta_belt_base (bit-identical).
+    zeta_series_eff: float | None = None
+
 
 @dataclass
 class SweptSineTimeDomainResult:
@@ -201,6 +205,8 @@ class NonlinearBeltShakerResult:
     psd_norm: np.ndarray
     extra_modes: list[tuple[float, float]] = field(default_factory=list)
     runtime_ms: float = 0.0
+    has_overhang: bool = False
+    overhang_span_hz: float = 0.0
 
 
 def solve_linear_coupled_drive_2dof(
@@ -525,8 +531,16 @@ class _CompiledBeltDrive:
         self.f2_lin_hz = float(self.lin2dof["f2_hz"])
         self.k_bb_lin = float(self.lin2dof["k_bb_n_m"])
 
-        # Modal-consistent linear viscous damping coefficients (shared identically by ODE & HB)
-        self.c_belt = 2.0 * max(float(spec.zeta_belt_base), 1e-4) * self.k_bb_lin / max(self.w1_lin, 1.0)
+        # Modal-consistent linear viscous damping coefficients (shared identically by ODE & HB).
+        # When ``zeta_series_eff`` is supplied, it represents the compliance-weighted damping ratio
+        # of the combined series link ``k_bb_lin`` (belt + bracket + frame) instead of stamping
+        # belt-only damping across bracket/frame compliance.
+        zeta_bb = (
+            float(spec.zeta_belt_base)
+            if spec.zeta_series_eff is None
+            else max(float(spec.zeta_series_eff), 0.0)
+        )
+        self.c_belt = 2.0 * max(zeta_bb, 1e-4) * self.k_bb_lin / max(self.w1_lin, 1.0)
         self.c_motor = 2.0 * max(float(spec.zeta_motor), 1e-4) * self.k_motor / max(self.w1_lin, 1.0)
         self.c_car = 2.0 * max(float(spec.zeta_car), 0.0) * self.m_car * self.w1_lin
 
@@ -536,7 +550,7 @@ class _CompiledBeltDrive:
         m_gen_1 = float(self.lin2dof["m_gen_1"])
         self.zeta_linear = (
             float(spec.zeta_motor) * u_m
-            + float(spec.zeta_belt_base) * u_bb
+            + zeta_bb * u_bb
             + float(spec.zeta_car) * (self.m_car / max(m_gen_1, 1e-9))
         )
 
@@ -883,6 +897,7 @@ def simulate_swept_sine_time_domain(
                 zeta_motor=drive.zeta_motor,
                 zeta_car=drive.zeta_car,
                 accel_per_hz_mm_s2=drive.accel_per_hz_mm_s2,
+                zeta_series_eff=drive.zeta_series_eff,
             )
         )
         solve_db = series_drive.solve_delta_b_scalar
@@ -1263,8 +1278,12 @@ def _solve_hb_curve(
     table: dict[str, np.ndarray],
     freqs_hz: np.ndarray,
     a_per_hz: float,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Solve ``A = |Delta_pred(A, w)|`` across ``freqs_hz`` via upward-sweep continuation."""
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Solve ``A = |Delta_pred(A, w)|`` across ``freqs_hz`` via upward-sweep continuation.
+
+    Also returns a boolean ``overhang_mask`` identifying frequencies where multiple dynamically
+    stable amplitude branches coexist (genuine softening-overhang jump fold).
+    """
     omega = 2.0 * math.pi * freqs_hz
     n_f = int(freqs_hz.size)
 
@@ -1282,17 +1301,23 @@ def _solve_hb_curve(
     # Upward-sweep continuation selecting the physical branch closest to previous frequency's amplitude
     lo_arr = np.empty(n_f, dtype=float)
     hi_arr = np.empty(n_f, dtype=float)
+    overhang_mask = np.zeros(n_f, dtype=bool)
     prev_a = 0.0
+    last_j = a_scan.size - 2
     for i in range(n_f):
         gi = g_grid[i]
-        # Find all sign-change brackets [j, j+1] where gi[j] <= 0 and gi[j+1] >= 0 (stable branches!)
+        # Find all sign-change brackets [j, j+1] where gi[j] <= 0 and gi[j+1] > 0 (stable branches!).
         # Note: on a softening overhang, roots alternate stable (dg/dA > 0), unstable (dg/dA < 0),
-        # stable (dg/dA > 0). Only dg/dA > 0 roots (gi[j] <= 0 < gi[j+1]) are dynamically stable!
+        # stable (dg/dA > 0). Only dg/dA > 0 roots are dynamically stable.
         brackets: list[tuple[float, float, float]] = []
         for j in range(a_scan.size - 1):
-            if gi[j] <= 0.0 and gi[j + 1] >= 0.0:
+            if gi[j] <= 0.0 and (gi[j + 1] > 0.0 or (j == last_j and gi[j + 1] >= 0.0)):
                 denom = gi[j + 1] - gi[j]
-                a_est = float(a_scan[j] + (-gi[j] / denom) * (a_scan[j + 1] - a_scan[j])) if denom > 1e-18 else float(a_scan[j])
+                a_est = (
+                    float(a_scan[j] + (-gi[j] / denom) * (a_scan[j + 1] - a_scan[j]))
+                    if denom > 1e-18
+                    else float(a_scan[j])
+                )
                 brackets.append((float(a_scan[j]), float(a_scan[j + 1]), a_est))
         if not brackets:
             # Fallback if amplitude exceeded a_max
@@ -1302,6 +1327,7 @@ def _solve_hb_curve(
         elif len(brackets) == 1:
             lo_arr[i], hi_arr[i], prev_a = brackets[0]
         else:
+            overhang_mask[i] = True
             # Follow upward-sweep branch continuously (nearest stable root to previous frequency)
             best = min(brackets, key=lambda b: abs(b[2] - prev_a))
             lo_arr[i], hi_arr[i], prev_a = best
@@ -1330,7 +1356,7 @@ def _solve_hb_curve(
 
     amp_sol = 0.5 * (lo + hi)
     _, accel_car, q_1to1, q_2to1, k_bb_eq = _eval_hb_transfer(model, table, omega, amp_sol, a_per_hz)
-    return amp_sol, accel_car, q_1to1, q_2to1, k_bb_eq
+    return amp_sol, accel_car, q_1to1, q_2to1, k_bb_eq, overhang_mask
 
 
 def solve_nonlinear_belt_shaker_response(
@@ -1368,7 +1394,9 @@ def solve_nonlinear_belt_shaker_response(
     table = _build_describing_function_table(model, a_max=a_max, n_amp=44, n_theta=48)
 
     # Stage 1: full-band upward-sweep harmonic balance
-    amp_sol, accel_car, q_1to1, q_2to1, k_bb_eq = _solve_hb_curve(model, table, freqs, a_per_hz)
+    amp_sol, accel_car, q_1to1, q_2to1, k_bb_eq, coarse_ov_mask = _solve_hb_curve(
+        model, table, freqs, a_per_hz
+    )
     psd_raw = accel_car * accel_car
     peak_raw = float(np.max(psd_raw)) if psd_raw.size > 0 else 1.0
     psd_norm = psd_raw * (100.0 / peak_raw) if peak_raw > 0.0 else np.zeros_like(psd_raw)
@@ -1380,7 +1408,9 @@ def solve_nonlinear_belt_shaker_response(
     f_ref_lo = max(float(freqs[0]), f_center - max(4.0 * df_coarse, 0.12 * model.f1_lin_hz))
     f_ref_hi = min(float(freqs[-1]), f_center + max(4.0 * df_coarse, 0.12 * model.f1_lin_hz))
     fine_freqs = np.linspace(f_ref_lo, f_ref_hi, 33, dtype=float)
-    fine_amp, fine_accel, fine_q1, fine_q2, fine_kbb = _solve_hb_curve(model, table, fine_freqs, a_per_hz)
+    fine_amp, fine_accel, fine_q1, fine_q2, fine_kbb, fine_ov_mask = _solve_hb_curve(
+        model, table, fine_freqs, a_per_hz
+    )
     fine_psd = fine_accel * fine_accel
     fine_pk_raw = float(np.max(fine_psd))
     fine_psd_norm = fine_psd * (100.0 / max(fine_pk_raw, 1e-30))
@@ -1388,6 +1418,22 @@ def solve_nonlinear_belt_shaker_response(
 
     eff_freq_hz, zeta_fine, _, _ = _estimate_peak_and_damping(fine_freqs, fine_psd_norm)
     _, zeta_coarse, _, _ = _estimate_peak_and_damping(freqs, psd_norm)
+
+    # Measure genuine multi-valued softening overhang around the primary resonance peak
+    def _overhang_span(f_arr: np.ndarray, mask: np.ndarray) -> tuple[bool, float]:
+        ov_idx = np.flatnonzero(mask)
+        if ov_idx.size == 0:
+            return False, 0.0
+        df_loc = float(f_arr[1] - f_arr[0]) if f_arr.size >= 2 else 0.0
+        if ov_idx.size == 1:
+            return True, df_loc
+        return True, float(f_arr[ov_idx[-1]] - f_arr[ov_idx[0]]) + df_loc
+
+    coarse_peak_band = (freqs >= 0.5 * eff_freq_hz) & (freqs <= 1.3 * model.f1_lin_hz)
+    coarse_has_ov, coarse_ov_span_hz = _overhang_span(freqs, coarse_ov_mask & coarse_peak_band)
+    fine_has_ov, fine_ov_span_hz = _overhang_span(fine_freqs, fine_ov_mask)
+    has_overhang = bool(fine_has_ov or coarse_has_ov)
+    overhang_span_hz = float(fine_ov_span_hz if fine_has_ov else coarse_ov_span_hz)
 
     # Use fine half-power bandwidth when both -3 dB crossings lie inside the fine window; else coarse
     fine_contains_hp = (fine_psd_norm[0] <= 50.0) and (fine_psd_norm[-1] <= 50.0)
@@ -1406,16 +1452,47 @@ def solve_nonlinear_belt_shaker_response(
     thd_peak = float(np.interp(a_peak, table["a_grid"], table["thd"]))
     slack_margin_ratio = (model.span_t0 - dt_span_peak) / max(model.span_t0, 1e-6)
 
-    # Effective nonlinear damping: combines direct PSD half-power width with the exact
-    # swept-sine softening-backbone envelope spanning [f_eff - zeta_visc*f_eff, f_lin + zeta_lin*f_lin]
-    # (which prevents the single-branch upward-sweep overhang cliff from underestimating
-    # the true Welch-PSD peak broadening seen in the time-domain ODE).
+    # Direct MSE energy-sink damping from active transverse whip at the resonance peak:
+    # energy dissipated per radian in the transverse string is 0.5 * Im(dZ_trans) * A_b^2
+    # against peak belt strain energy 0.5 * k_belt_eff * A_b^2, weighted by u_belt_frac.
+    # This preserves physical parametric 2:1 Mathieu-Duffing dissipation even when the
+    # frequency-selective notch above 2*f_w narrows the high-side half-power flank.
+    delta_zeta_whip = 0.0
+    if drive.include_transverse_coupling and model.n_whip > 0.0:
+        w_pk = np.array([2.0 * math.pi * float(fine_freqs[fine_pk_idx])], dtype=float)
+        ratio_b_pk = max(0.05, min(1.0, 1.0 - k_bb_peak / model.k_series))
+        a_b_pk = np.array([a_peak * ratio_b_pk], dtype=float)
+        dt_span_pk_arr = np.array([dt_span_peak], dtype=float)
+        dz_pk, _, _, _ = _transverse_impedance_and_amp(model, w_pk, a_b_pk, dt_span_pk_arr)
+        im_dz_pk = max(0.0, float(np.imag(dz_pk[0])))
+        if im_dz_pk > 0.0:
+            u_belt = float(model.lin2dof["u_belt_frac"])
+            delta_zeta_whip = 0.5 * u_belt * im_dz_pk / max(k_belt_eff, 1.0)
+
+    # Effective nonlinear damping: on smooth, single-valued, non-slack softening (e.g. Costello
+    # EA(T) + pulley-wrap curvature with no fold and no branch unloading), direct HB half-power
+    # width ``zeta_psd`` already captures the physical tilting and whip impedance. Engage the
+    # overhang-cliff softening-backbone envelope ONLY when genuine multi-valued overhang
+    # (``has_overhang``) or genuine intermittent slackening (``slack_duty_peak > 0.02``) occurs,
+    # scaled smoothly by overhang/slack engagement so single-valued curves get zero phantom width.
     softening_shift_hz = max(0.0, model.f1_lin_hz - eff_freq_hz)
     zeta_visc = model.zeta_linear * (model.f1_lin_hz / max(eff_freq_hz, 1.0))
     zeta_backbone = (
         zeta_visc * eff_freq_hz + model.zeta_linear * model.f1_lin_hz + softening_shift_hz
     ) / (2.0 * max(eff_freq_hz, 1.0))
-    zeta_nl = max(model.zeta_linear, zeta_psd, zeta_backbone)
+    w_ov = (
+        min(1.0, overhang_span_hz / max(0.25 * model.zeta_linear * model.f1_lin_hz, 0.25))
+        if has_overhang
+        else 0.0
+    )
+    w_slack = (
+        min(1.0, (slack_duty_peak - 0.02) / 0.30)
+        if slack_duty_peak > 0.02
+        else 0.0
+    )
+    backbone_weight = max(w_ov, w_slack)
+    zeta_backbone_eff = model.zeta_linear + backbone_weight * max(0.0, zeta_backbone - model.zeta_linear)
+    zeta_nl = max(model.zeta_linear + delta_zeta_whip, zeta_psd, zeta_backbone_eff)
     zeta_nl_delta = max(0.0, zeta_nl - model.zeta_linear)
 
     # Bilinear softening shoulder derived purely from nonlinear softening shift & THD
@@ -1508,4 +1585,6 @@ def solve_nonlinear_belt_shaker_response(
         psd_norm=psd_norm,
         extra_modes=extra_modes,
         runtime_ms=elapsed_ms,
+        has_overhang=has_overhang,
+        overhang_span_hz=overhang_span_hz,
     )

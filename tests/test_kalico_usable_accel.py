@@ -622,6 +622,11 @@ def test_belt_mismatch_zero_reproduces_the_numbers_before_it_reached_the_modal_s
     # (max_cross_coupling_pct 21.09 -> 21.15 %, shaper_y structural_freq_hz shifted <0.1 %).
     # Supported-span sag and the local tooth spring move the maximum workspace coupling
     # from 21.15 to 21.16 percent. The two center effective frequencies retain their rounded values.
+    # Re-pinned 2026-12-05 after the damping architecture overhaul: unifying mechatronics.py frame
+    # stiffness and SPD zero-drag belt damping with modal.py aligns workspace_frf bed-center
+    # frequencies with shaper_{x,y}.effective_freq_hz (X 140.75 -> 128.55 Hz vs 129.02 Hz;
+    # Y 95.51 -> 96.73 Hz vs 97.20 Hz; max_cross_coupling_pct 21.16 -> 21.03 %), and per-mode MSE
+    # + CoreXY belt-path damping nudges shaper_x max_accel 53,700 -> 53,900 mm/s2 (+0.4 %).
     expected = json.loads(BASELINE_ZERO_MISMATCH.read_text(encoding="utf-8"))
     assert _mismatch_snapshot(0.0) == expected
 

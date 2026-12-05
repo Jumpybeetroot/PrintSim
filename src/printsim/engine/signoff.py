@@ -6,9 +6,11 @@ Combines four complementary verification layers on top of the core multiphysics 
    (u, v, z) point across the build envelope rather than using a 1-point heuristic).
 3. Confidence-driven parametric uncertainty (central-difference 3D FEA perturbations of the
    lumped stiffness groups and the toolhead moving mass, each scaled to its Model Confidence
-   trust score -> 90% parametric bands & ranked uncertainty drivers). Damping, panel fastener
-   compliance, and model-form error are not propagated, so the bands are a lower bound on
-   total prediction error.
+   trust score -> 90% parametric bands & ranked uncertainty drivers), paired with a dedicated
+   damping uncertainty propagation layer (``damping_uncertainty``: material loss-factor spreads
+   plus a conservative ±25% floor on calibrated/assumed shares -> 90%-ringing-decay distance bands
+   and ZV-readiness boundary sensitivity). Panel fastener compliance and model-form error are not
+   propagated in the parametric frequency band, so it remains a lower bound on total error.
 4. Engineering sign-off readiness checks (mesh, workspace uniformity, uncertainty,
    structural safety, and belt/bed margins).
 
@@ -172,9 +174,12 @@ _UNCERTAINTY_SPEC_FIELD_SPECS: dict[str, tuple[str, list[tuple[str, float, float
 }
 
 UNCERTAINTY_COVERAGE_NOTE: str = (
-    "Parametric band: propagates lumped stiffness and toolhead-mass uncertainty only. Damping, "
-    "panel fastener compliance, and model-form error are not included, so treat it as a lower "
-    "bound and confirm critical builds with an ADXL345 measurement."
+    "Parametric frequency/accel/deflection bands propagate lumped stiffness and toolhead-mass "
+    "uncertainty; damping-ratio, 90%-ringing-decay, and ZV-boundary sensitivity are reported "
+    "separately under damping_uncertainty (from material loss-factor spreads plus a ±25% floor "
+    "on calibrated/assumed shares). Panel fastener compliance and model-form error are not "
+    "included in the parametric frequency band, so treat it as a lower bound and confirm critical "
+    "builds with an ADXL345 measurement."
 )
 
 
@@ -418,11 +423,28 @@ def _run_workspace_fea_sweep(
             # Also capture secondary/crossing modes carrying significant nozzle motion.
             center_plant = filt["plant_freq_hz"]
             for mode in modes:
-                mf_hz = float(mode.get("frequency_hz", 0.0))
-                noz_xy = mode.get("nozzle_participation_xy") or [0.0, 0.0]
+                if isinstance(mode, dict):
+                    mf_hz = float(mode.get("frequency_hz", 0.0))
+                    noz_xy = mode.get("nozzle_participation_xy") or [0.0, 0.0]
+                    raw_mode_zeta = mode.get("damping_ratio")
+                elif isinstance(mode, (tuple, list)) and len(mode) >= 2:
+                    mf_hz = float(mode[0])
+                    noz_xy = mode[1] if isinstance(mode[1], (list, tuple)) else [float(mode[1]), float(mode[1])]
+                    raw_mode_zeta = mode[2] if len(mode) >= 3 else None
+                else:
+                    mf_hz = float(getattr(mode, "frequency_hz", 0.0))
+                    noz_xy = getattr(mode, "nozzle_participation_xy", None) or [0.0, 0.0]
+                    raw_mode_zeta = getattr(mode, "damping_ratio", None)
                 c = abs(float(noz_xy[index])) if len(noz_xy) > index else 0.0
                 if c >= 0.15 and mf_hz > 1.0 and 0.55 * center_plant <= mf_hz <= 1.55 * center_plant:
-                    residual = max(residual, min(1.0, c) * float(estimate_shaper(pulses, mf_hz, frame_damping)[0]))
+                    mode_zeta = (
+                        max(0.001, min(0.5, float(raw_mode_zeta)))
+                        if isinstance(raw_mode_zeta, (int, float))
+                        and math.isfinite(float(raw_mode_zeta))
+                        and float(raw_mode_zeta) > 0.0
+                        else frame_damping
+                    )
+                    residual = max(residual, min(1.0, c) * float(estimate_shaper(pulses, mf_hz, mode_zeta)[0]))
             residuals.append(residual)
         v_x, v_y = residuals
         if explicit_residual is not None:
@@ -502,7 +524,12 @@ def _run_workspace_fea_sweep(
             accel_x = float(mf.shaper_x.max_accel_mm_s2) if mf.shaper_x else float(m["shaper_max_accel_mm_s2"])
             accel_y = float(mf.shaper_y.max_accel_mm_s2) if mf.shaper_y else float(m["shaper_max_accel_mm_s2"])
             modes = _extract_mode_descriptors(mf)
-            frame_damping = mf.frame_damping_ratio or DEFAULT_SHAPER_DAMPING_RATIO
+            struct_psd_zeta = float(getattr(mf, "structural_psd_damping_ratio", 0.0) or 0.0)
+            frame_damping = (
+                struct_psd_zeta
+                if struct_psd_zeta > 0.0
+                else (mf.frame_damping_ratio or DEFAULT_SHAPER_DAMPING_RATIO)
+            )
             axis_damping = {}
             for axis, rec, graph in (("x", mf.shaper_x, mf.shaper_graph_x), ("y", mf.shaper_y, mf.shaper_graph_y)):
                 axis_damping[axis] = rec.damping_ratio if rec and rec.damping_ratio > 0.0 else frame_damping
@@ -1200,6 +1227,293 @@ def _run_uncertainty_analysis(
     }
 
 
+def _get_field(obj: Any, key: str, default: Any = None) -> Any:
+    """Read ``key`` from a dict or object attribute defensively."""
+    if obj is None:
+        return default
+    if isinstance(obj, dict):
+        return obj.get(key, default)
+    return getattr(obj, key, default)
+
+
+def _axis_inertial_load_vectors(assembly: Any, system: Any) -> tuple[np.ndarray, np.ndarray]:
+    """Unit X and Y inertial excitation vectors matching ``modal.py`` for MSE damping."""
+    node_idx = system.node_idx
+    n_dof = system.K.shape[0]
+    cog_id = getattr(assembly, "toolhead_cog_node_id", None) or assembly.toolhead_node_id
+    noz_id = getattr(assembly, "nozzle_node_id", None) or cog_id
+    bed_id = getattr(assembly, "bed_node_id", None)
+
+    cog_idx = node_idx.get(cog_id, node_idx.get(assembly.toolhead_node_id, 0))
+    noz_idx = node_idx.get(noz_id, cog_idx)
+    bed_idx = node_idx.get(bed_id) if bed_id else None
+
+    m_cog = max(float(assembly.nodes[cog_idx].lumped_mass_kg), 0.0)
+    m_noz = max(float(assembly.nodes[noz_idx].lumped_mass_kg), 0.0) if noz_idx != cog_idx else 0.0
+    if m_cog + m_noz > 1e-9 and noz_idx != cog_idx:
+        noz_frac = m_noz / (m_cog + m_noz)
+        cog_frac = 1.0 - noz_frac
+    else:
+        noz_frac = 0.0
+        cog_frac = 1.0
+
+    fx = np.zeros(n_dof, dtype=float)
+    fx[6 * cog_idx + 0] = cog_frac
+    if noz_frac > 0.0:
+        fx[6 * noz_idx + 0] += noz_frac
+
+    fy = np.zeros(n_dof, dtype=float)
+    arch = getattr(assembly.spec, "architecture", "")
+    if arch == "cartesian_bedslinger" and bed_idx is not None:
+        fy[6 * bed_idx + 1] = -1.0
+    elif arch == "delta":
+        fy[6 * cog_idx + 1] = cog_frac
+        if noz_frac > 0.0:
+            fy[6 * noz_idx + 1] += noz_frac
+    else:
+        th_share = min(
+            1.0,
+            max(0.0, float(assembly.toolhead_moving_mass_kg) / max(float(assembly.y_moving_mass_kg), 1e-6)),
+        )
+        other_gantry = [
+            gid
+            for gid in getattr(assembly, "gantry_node_ids", ())
+            if gid != assembly.toolhead_node_id and gid in node_idx
+        ]
+        if other_gantry:
+            fy[6 * cog_idx + 1] = th_share * cog_frac
+            if noz_frac > 0.0:
+                fy[6 * noz_idx + 1] += th_share * noz_frac
+            rem = (1.0 - th_share) / len(other_gantry)
+            for gid in other_gantry:
+                fy[6 * node_idx[gid] + 1] += rem
+        else:
+            fy[6 * cog_idx + 1] = cog_frac
+            if noz_frac > 0.0:
+                fy[6 * noz_idx + 1] += noz_frac
+    return fx, fy
+
+
+def _compute_damping_uncertainty(
+    spec: PrinterSpec,
+    modal_result: Any = None,
+) -> dict[str, Any]:
+    """Propagate per-axis damping uncertainty to 90%-ringing-decay distance and ZV-boundary sensitivity.
+
+    Sources ``[zeta_low, zeta_nom, zeta_high]`` from ``modal_result.damping_breakdown`` when available
+    (Phase 2 MSE breakdown), otherwise derives directly from ``modal_damping.structural_damping_by_load``
+    and ``LOSS_FACTOR_TABLE`` source spreads (``eta_low``/``eta_high``) plus a conservative ±25% floor
+    on ``calibrated_share + assumed_share``.
+    """
+    from printsim.fea.modal_damping import (
+        LOSS_FACTOR_TABLE,
+        is_assumed,
+        is_calibrated,
+        material_component,
+        structural_damping_by_load,
+    )
+    from printsim.fea.shaper_readiness import zv_damping_limit
+    from printsim.schema import get_material
+
+    ln10 = math.log(10.0)
+    ungrounded_rel_floor = 0.25
+    v_ref_mm_s = min(150.0, max(float(spec.kinematics.max_velocity_mm_s), 1.0))
+
+    fund_f = float(_get_field(modal_result, "fundamental_freq_hz", 0.0) or 0.0)
+
+    def _axis_freq(ax: str) -> float:
+        rec = _get_field(modal_result, f"shaper_{ax}", None)
+        f_eff = float(_get_field(rec, "effective_freq_hz", 0.0) or 0.0)
+        if f_eff > 0.0:
+            return f_eff
+        if fund_f > 0.0:
+            return fund_f
+        return 50.0
+
+    def _axis_graph(ax: str) -> Any:
+        direct = _get_field(modal_result, f"shaper_graph_{ax}", None)
+        if direct is not None:
+            return direct
+        graphs = _get_field(modal_result, "shaper_graphs", None)
+        return _get_field(graphs, ax, None)
+
+    freqs_xy = {"x": _axis_freq("x"), "y": _axis_freq("y")}
+    breakdown = _get_field(modal_result, "damping_breakdown", None)
+    has_breakdown = (
+        isinstance(breakdown, dict)
+        and all(
+            isinstance(_get_field(breakdown.get(ax), "damping_ratio", None), (int, float))
+            and float(_get_field(breakdown.get(ax), "damping_ratio", 0.0)) > 0.0
+            for ax in ("x", "y")
+        )
+    )
+
+    axes_out: dict[str, dict[str, Any]] = {}
+    if has_breakdown:
+        source = "damping_breakdown"
+        for ax in ("x", "y"):
+            entry = breakdown[ax]
+            f_n = freqs_xy[ax]
+            z_nom = max(0.005, float(_get_field(entry, "damping_ratio", DEFAULT_SHAPER_DAMPING_RATIO)))
+            raw_lo = _get_field(entry, "damping_ratio_low", None)
+            raw_hi = _get_field(entry, "damping_ratio_high", None)
+            rng = _get_field(entry, "damping_ratio_range", None)
+            if (raw_lo is None or raw_hi is None) and isinstance(rng, (list, tuple)) and len(rng) >= 2:
+                if raw_lo is None:
+                    raw_lo = rng[0]
+                if raw_hi is None:
+                    raw_hi = rng[1]
+            z_lo_raw = float(raw_lo) if isinstance(raw_lo, (int, float)) and float(raw_lo) > 0.0 else z_nom
+            z_hi_raw = float(raw_hi) if isinstance(raw_hi, (int, float)) and float(raw_hi) > 0.0 else z_nom
+
+            cal_raw = _get_field(entry, "calibrated_share", None)
+            if cal_raw is None:
+                cal_pct = _get_field(entry, "calibrated_energy_share_pct", None)
+                cal_share = float(cal_pct) / 100.0 if isinstance(cal_pct, (int, float)) else 0.0
+            else:
+                cal_share = float(cal_raw)
+            ass_raw = _get_field(entry, "assumed_share", None)
+            if ass_raw is None:
+                ass_pct = _get_field(entry, "assumed_energy_share_pct", None)
+                ass_share = float(ass_pct) / 100.0 if isinstance(ass_pct, (int, float)) else 0.0
+            else:
+                ass_share = float(ass_raw)
+
+            ungrounded = min(1.0, max(0.0, cal_share + ass_share))
+            floor_delta = ungrounded_rel_floor * ungrounded * z_nom
+            d_lo = max(max(0.0, z_nom - z_lo_raw), floor_delta)
+            d_hi = max(max(0.0, z_hi_raw - z_nom), floor_delta)
+            z_lo = max(0.005, z_nom - d_lo)
+            z_hi = min(0.35, z_nom + d_hi)
+
+            d90_min = v_ref_mm_s * ln10 / (2.0 * math.pi * max(f_n, 1.0) * z_hi)
+            d90_nom = v_ref_mm_s * ln10 / (2.0 * math.pi * max(f_n, 1.0) * z_nom)
+            d90_max = v_ref_mm_s * ln10 / (2.0 * math.pi * max(f_n, 1.0) * z_lo)
+            zv_lim = float(zv_damping_limit(f_n))
+            axes_out[ax] = {
+                "freq_hz": round(f_n, 2),
+                "damping_ratio_nominal": round(z_nom, 5),
+                "damping_ratio_low": round(z_lo, 5),
+                "damping_ratio_high": round(z_hi, 5),
+                "ring_decay_90_mm": [round(d90_min, 2), round(d90_nom, 2), round(d90_max, 2)],
+                "zv_damping_limit": round(zv_lim, 4),
+                "zv_boundary_crossed": bool(z_lo <= zv_lim <= z_hi),
+                "calibrated_share": round(cal_share, 4),
+                "assumed_share": round(ass_share, 4),
+            }
+    else:
+        from printsim.fea.beam3d import shared_global_system
+        from printsim.geometry.builder import build_assembly
+
+        source = "modal_damping_mse"
+        asm = build_assembly(spec, panel_mesh_n=2)
+        system = shared_global_system(asm)
+        fx_exc, fy_exc = _axis_inertial_load_vectors(asm, system)
+        f_ref = min(freqs_xy["x"], freqs_xy["y"])
+        _, struct_xy = structural_damping_by_load(
+            asm, system, (fx_exc, fy_exc), exclude=("isolator",), freq_hz=f_ref
+        )
+
+        bkt_mat = get_material(spec.gantry.bracket_material)
+        bkt_key = material_component(bkt_mat)
+        bkt_lf = LOSS_FACTOR_TABLE.get(bkt_key)
+        d_lo_bkt = (
+            0.5 * max(0.0, bkt_lf.eta - bkt_lf.eta_low)
+            if (bkt_lf is not None and bkt_lf.eta_low is not None)
+            else 0.0
+        )
+        d_hi_bkt = (
+            0.5 * max(0.0, bkt_lf.eta_high - bkt_lf.eta)
+            if (bkt_lf is not None and bkt_lf.eta_high is not None)
+            else 0.0
+        )
+        bkt_cal = 1.0 if is_calibrated(bkt_key) else 0.0
+        bkt_ass = 1.0 if is_assumed(bkt_key) else 0.0
+
+        cord_key = f"belt_cord_{spec.gantry.belt.core}"
+        belt_cal = 1.0 if is_calibrated(cord_key) else 0.0
+        belt_ass = 1.0 if is_assumed(cord_key) else 0.0
+
+        fallback_struct = float(
+            _get_field(modal_result, "structural_psd_damping_ratio", 0.0)
+            or _get_field(modal_result, "frame_damping_ratio", 0.0)
+            or 0.0
+        )
+
+        for ax_idx, ax in ((0, "x"), (1, "y")):
+            bd_s = struct_xy[ax_idx]
+            f_n = freqs_xy[ax]
+            rec = _get_field(modal_result, f"shaper_{ax}", None)
+            graph = _axis_graph(ax)
+
+            rec_zeta = float(_get_field(rec, "damping_ratio", 0.0) or 0.0)
+            graph_zeta = float(_get_field(graph, "damping_ratio", 0.0) or 0.0)
+            if rec_zeta > 0.0:
+                z_nom = rec_zeta
+            elif graph_zeta > 0.0:
+                z_nom = graph_zeta
+            elif bd_s.damping_ratio > 0.0:
+                z_nom = float(bd_s.damping_ratio)
+            elif fallback_struct > 0.0:
+                z_nom = fallback_struct
+            else:
+                z_nom = float(DEFAULT_SHAPER_DAMPING_RATIO)
+            z_nom = max(0.005, z_nom)
+
+            c_share = _get_field(rec, "compliance_share_pct", None)
+            if isinstance(c_share, dict) and sum(max(float(v), 0.0) for v in c_share.values()) > 0.0:
+                w_frame = max(float(c_share.get("frame", 0.0)), 0.0)
+                w_belt = max(float(c_share.get("belt", 0.0)), 0.0)
+                w_motor = max(float(c_share.get("motor", 0.0)), 0.0)
+                w_bkt = max(float(c_share.get("bracket", 0.0)), 0.0)
+                w_tot = max(w_frame + w_belt + w_motor + w_bkt, 1e-9)
+                w_frame /= w_tot
+                w_belt /= w_tot
+                w_motor /= w_tot
+                w_bkt /= w_tot
+            else:
+                w_frame, w_belt, w_motor, w_bkt = 1.0, 0.0, 0.0, 0.0
+
+            d_lo_frame = max(0.0, float(bd_s.damping_ratio) - float(bd_s.damping_ratio_low))
+            d_hi_frame = max(0.0, float(bd_s.damping_ratio_high) - float(bd_s.damping_ratio))
+            d_lo_src = w_frame * d_lo_frame + w_bkt * d_lo_bkt
+            d_hi_src = w_frame * d_hi_frame + w_bkt * d_hi_bkt
+
+            cal_share = w_frame * float(bd_s.calibrated_share) + w_belt * belt_cal + w_bkt * bkt_cal
+            ass_share = w_frame * float(bd_s.assumed_share) + w_belt * belt_ass + w_motor * 1.0 + w_bkt * bkt_ass
+            ungrounded = min(1.0, max(0.0, cal_share + ass_share))
+            floor_delta = ungrounded_rel_floor * ungrounded * z_nom
+
+            z_lo = max(0.005, z_nom - (d_lo_src + floor_delta))
+            z_hi = min(0.35, z_nom + (d_hi_src + floor_delta))
+
+            d90_min = v_ref_mm_s * ln10 / (2.0 * math.pi * max(f_n, 1.0) * z_hi)
+            d90_nom = v_ref_mm_s * ln10 / (2.0 * math.pi * max(f_n, 1.0) * z_nom)
+            d90_max = v_ref_mm_s * ln10 / (2.0 * math.pi * max(f_n, 1.0) * z_lo)
+            zv_lim = float(zv_damping_limit(f_n))
+            axes_out[ax] = {
+                "freq_hz": round(f_n, 2),
+                "damping_ratio_nominal": round(z_nom, 5),
+                "damping_ratio_low": round(z_lo, 5),
+                "damping_ratio_high": round(z_hi, 5),
+                "ring_decay_90_mm": [round(d90_min, 2), round(d90_nom, 2), round(d90_max, 2)],
+                "zv_damping_limit": round(zv_lim, 4),
+                "zv_boundary_crossed": bool(z_lo <= zv_lim <= z_hi),
+                "calibrated_share": round(cal_share, 4),
+                "assumed_share": round(ass_share, 4),
+            }
+
+    return {
+        "reference_speed_mm_s": round(v_ref_mm_s, 1),
+        "source": source,
+        "any_zv_boundary_crossed": bool(
+            axes_out["x"]["zv_boundary_crossed"] or axes_out["y"]["zv_boundary_crossed"]
+        ),
+        "x": axes_out["x"],
+        "y": axes_out["y"],
+    }
+
+
 def _fmt_pos(pos: Any) -> str:
     """Format a relative (u, v, z) workspace position without rounding 0.15 or 0.367 away."""
     return f"(u={float(pos[0]):.2f}, v={float(pos[1]):.2f}, z={float(pos[2]):.2f})"
@@ -1588,6 +1902,9 @@ def run_signoff_verification(
                 "ci90_pct": round(100.0 * ach_hw / max(ach_nom, 1e-6), 1),
             }
 
+    # Stage 3b: Damping uncertainty propagation (ringing decay distance band & ZV boundary sensitivity)
+    damping_uncertainty = _compute_damping_uncertainty(spec, mf)
+
     # Stage 4: Readiness checks & overall verdict
     verdict, checks = _build_readiness_checks(deep_verify, workspace_fea, uncertainty)
 
@@ -1620,6 +1937,8 @@ def run_signoff_verification(
         "workspace_fea": workspace_fea,
         # Confidence-driven 90% CI & ranked uncertainty drivers
         "uncertainty": uncertainty,
+        # Damping uncertainty propagation (90% ringing decay band & ZV boundary sensitivity)
+        "damping_uncertainty": damping_uncertainty,
         # Full fine-mesh SimulationReport dict for 3D viewport inspection
         "deep_simulation": deep_sim,
     }
@@ -3069,6 +3388,12 @@ def _extract_mode_descriptors(
             while len(th_part) < 3:
                 th_part.append(0.0)
             sub_raw = getattr(m, "subsystem_share_pct", None) or {}
+            raw_zeta = getattr(m, "damping_ratio", None)
+            mode_zeta = (
+                float(raw_zeta)
+                if isinstance(raw_zeta, (int, float)) and math.isfinite(float(raw_zeta)) and float(raw_zeta) > 0.0
+                else 0.0
+            )
             descriptors.append(
                 {
                     "mode_number": int(getattr(m, "mode_number", idx + 1)),
@@ -3077,6 +3402,7 @@ def _extract_mode_descriptors(
                     "excited_axis": str(getattr(m, "excited_axis", "XY")).upper(),
                     "toolhead_participation_xyz": [float(th_part[0]), float(th_part[1]), float(th_part[2])],
                     "nozzle_participation_xy": noz_xy,
+                    "damping_ratio": mode_zeta,
                     "subsystem_share_pct": {
                         k: float(sub_raw.get(k, 0.0)) for k in ("toolhead", "gantry", "frame", "bed")
                     },
@@ -3103,6 +3429,12 @@ def _normalize_one_mode_descriptor(raw: dict[str, Any], default_num: int) -> dic
         ]
     sub_raw = raw.get("subsystem_share_pct") or {}
     nv_raw = raw.get("key_nodal_vectors") if "key_nodal_vectors" in raw else raw.get("nodal_vectors")
+    raw_zeta = raw.get("damping_ratio")
+    mode_zeta = (
+        float(raw_zeta)
+        if isinstance(raw_zeta, (int, float)) and math.isfinite(float(raw_zeta)) and float(raw_zeta) > 0.0
+        else 0.0
+    )
     return {
         "mode_number": int(raw.get("mode_number", default_num)),
         "frequency_hz": float(raw.get("frequency_hz", 0.0)),
@@ -3110,6 +3442,7 @@ def _normalize_one_mode_descriptor(raw: dict[str, Any], default_num: int) -> dic
         "excited_axis": str(raw.get("excited_axis", "XY")).upper(),
         "toolhead_participation_xyz": th_vec,
         "nozzle_participation_xy": noz_xy,
+        "damping_ratio": mode_zeta,
         "subsystem_share_pct": {
             k: float(sub_raw.get(k, 0.0)) for k in ("toolhead", "gantry", "frame", "bed")
         },

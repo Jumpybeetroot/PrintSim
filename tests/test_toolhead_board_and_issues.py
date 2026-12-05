@@ -1397,3 +1397,24 @@ def test_simple_conduit_mode_drag_mass_without_3d_routing() -> None:
     assert fast_simple["cpap_hose"]["active"] is False
     assert fast_simple["umbilical_fea"]["active"] is False
     assert fast_simple["cpap_hose_fea"]["active"] is False
+
+
+def test_toolhead_board_uses_3d_board_adxl_datum_on_tap() -> None:
+    """Selecting toolhead_board evaluates modal compliance at the board's 3D adxl_offset_mm datum,
+    not down at the nozzle tip (verified on XOL + Voron Tap + Fly SHT36v3)."""
+    from printsim.kb.shaper_benchmarks import build_benchmark_spec, load_shaper_benchmarks
+
+    rows = {e["id"]: e for e in load_shaper_benchmarks()["machines"]}
+    spec_board = build_benchmark_spec(rows["voron_24_250_tap_richardjm"])
+    assert spec_board.toolhead.resolved_accelerometer_source == "toolhead_board"
+
+    spec_nozzle = spec_board.model_copy(deep=True)
+    spec_nozzle.toolhead.accelerometer_source = "nozzle"
+
+    rep_board = evaluate_printer(spec_board, include_advanced_analysis=True, part_fields=False)
+    rep_nozzle = evaluate_printer(spec_nozzle, include_advanced_analysis=False, part_fields=False)
+
+    # Rear Fly SHT36v3 sits near Y=0 above the X-beam, avoiding Tap's cantilevered nozzle roll-whip
+    assert rep_board.modal_fea.shaper_x.effective_freq_hz > rep_nozzle.modal_fea.shaper_x.effective_freq_hz + 3.0
+    assert rep_board.modal_fea.adxl_vs_nozzle_diagnostic is not None
+    assert "x" in rep_board.modal_fea.adxl_vs_nozzle_diagnostic

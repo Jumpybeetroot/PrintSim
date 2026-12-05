@@ -20,18 +20,21 @@ from typing import TYPE_CHECKING, Literal
 import numpy as np
 
 from printsim.fea.components import (
-    belt_damping_ratio,
     belt_effective_ea_n,
     gerbert_tooth_mesh_stiffness_n_m,
     idler_shaft_and_bearing_stiffness,
+    operating_belt,
 )
 from printsim.fea.kalico_features import IMU_ACTIVE_DAMPING_DELTA_ZETA, PIN_ROTOR_MOTOR_STIFFNESS_MULT
 from printsim.fea.klipper_shaper import (
+    DEFAULT_SHAPER_DAMPING_RATIO,
+    INVERSE_MODEL_SHAPER_NAMES,
     biquad_notch_params_from_db_q,
     compute_vfa_forcing_harmonics,
     get_shaper_pulses,
     resolve_shaper_ei_defs,
 )
+from printsim.fea.modal_damping import belt_damping_breakdown
 from printsim.kinematics.solvers import (
     compute_bracket_stiffness_n_per_m,
     compute_drive_stiffness_details_n_per_m,
@@ -306,6 +309,8 @@ def _corexy_branch_details(
                 "k_A": k_a,
                 "k_B": k_b,
                 "branches": (k_a1, k_a2, k_b1, k_b2),
+                "details_x": det_x,
+                "details_y": det_x,
             }
 
         k_a_belt = float(det_x["k_A_n_m"])
@@ -321,6 +326,8 @@ def _corexy_branch_details(
             "k_A": k_a,
             "k_B": k_b,
             "branches": (k_a, k_b),
+            "details_x": det_x,
+            "details_y": det_x,
         }
 
     if spec.architecture in ("cartesian_bedslinger", "box_cartesian"):
@@ -334,6 +341,8 @@ def _corexy_branch_details(
             "k_A": k_x,
             "k_B": k_y,
             "branches": (k_x, k_y),
+            "details_x": det_x,
+            "details_y": det_y,
         }
 
     # Delta: 3 vertical tower belts acting through effector Jacobian
@@ -353,6 +362,8 @@ def _corexy_branch_details(
         "k_A": k_diag,
         "k_B": k_diag,
         "branches": (k_diag, k_diag, k_diag),
+        "details_x": det_x,
+        "details_y": det_x,
     }
 
 
@@ -372,26 +383,50 @@ def _estimate_structural_modal_params(
     modal_result: ModalResult,
     omega_x_override_hz: float | None = None,
     omega_y_override_hz: float | None = None,
-) -> tuple[float, float, float, float, float, float, float]:
-    """Return `(f_sx_hz, f_sy_hz, zeta_frame, m_fx_kg, m_fy_kg, m_cx_kg, m_cy_kg)`."""
+) -> tuple[float, float, float, float, float, float, float, float]:
+    """Return `(f_sx_hz, f_sy_hz, zeta_sx, zeta_sy, m_fx_kg, m_fy_kg, m_cx_kg, m_cy_kg)`."""
     m_cx = max(float(assembly.x_moving_mass_kg), 0.05)
     m_cy = max(float(assembly.y_moving_mass_kg), 0.05)
 
-    f_sx = float(omega_x_override_hz) if omega_x_override_hz is not None else (
+    base_fx = (
         float(modal_result.shaper_x.structural_freq_hz)
         if modal_result.shaper_x and modal_result.shaper_x.structural_freq_hz > 0.0
         else max(float(modal_result.fundamental_freq_hz), 15.0)
     )
-    f_sy = float(omega_y_override_hz) if omega_y_override_hz is not None else (
+    base_fy = (
         float(modal_result.shaper_y.structural_freq_hz)
         if modal_result.shaper_y and modal_result.shaper_y.structural_freq_hz > 0.0
         else max(float(modal_result.fundamental_freq_hz), 15.0)
     )
-    zeta_frame = float(
-        getattr(modal_result, "frame_damping_ratio", assembly.frame_damping_ratio)
-        or assembly.frame_damping_ratio
+    f_sx = float(omega_x_override_hz) if omega_x_override_hz is not None else base_fx
+    f_sy = float(omega_y_override_hz) if omega_y_override_hz is not None else base_fy
+
+    # Per-axis structural MSE damping (structure-only, excluding mount/feet increment):
+    # prefer explicit per-axis ModalResult fields, then shaper-graph secondary damping (which
+    # carries struct_zeta_x/y), then structural_psd_damping_ratio, then frame_damping_ratio.
+    z_psd = float(getattr(modal_result, "structural_psd_damping_ratio", 0.0) or 0.0)
+    z_fallback = (
+        z_psd
+        if z_psd > 0.0
+        else float(
+            getattr(modal_result, "frame_damping_ratio", assembly.frame_damping_ratio)
+            or assembly.frame_damping_ratio
+        )
     )
-    zeta_frame = float(np.clip(zeta_frame, 0.005, 0.25))
+
+    def _resolve_axis_struct_zeta(attr_name: str, graph_attr: str) -> float:
+        direct = getattr(modal_result, attr_name, None)
+        if direct is not None and float(direct) > 0.0:
+            val = float(direct)
+        else:
+            graph = getattr(modal_result, graph_attr, None)
+            fit_inputs = getattr(graph, "fit_inputs", None) if graph is not None else None
+            sec_z = fit_inputs.get("psd_damping_secondary") if isinstance(fit_inputs, dict) else None
+            val = float(sec_z) if (sec_z is not None and float(sec_z) > 0.0) else z_fallback
+        return float(np.clip(val, 0.002, 0.25))
+
+    zeta_sx = _resolve_axis_struct_zeta("structural_damping_x_ratio", "shaper_graph_x")
+    zeta_sy = _resolve_axis_struct_zeta("structural_damping_y_ratio", "shaper_graph_y")
 
     # Effective frame-only participating mass m_f (excluding moving carriage mass m_c)
     frame_mass = max(float(assembly.frame_mass_kg), 0.5)
@@ -407,7 +442,7 @@ def _estimate_structural_modal_params(
             assembly.nozzle_node_id,
         }
         noz_id = assembly.nozzle_node_id if assembly.nozzle_node_id in nmap else assembly.toolhead_node_id
-        for axis_tag, target_f, set_x in (("X", f_sx, True), ("Y", f_sy, False)):
+        for axis_tag, target_f, set_x in (("X", base_fx, True), ("Y", base_fy, False)):
             best_mode = max(
                 modal_result.modes,
                 key=lambda md: (
@@ -432,7 +467,33 @@ def _estimate_structural_modal_params(
                 else:
                     m_fy = m_est
 
-    return f_sx, f_sy, zeta_frame, m_fx, m_fy, m_cx, m_cy
+    # Match the FE quasi-static structural stiffness k_fe = m_mov * (2*pi*f_eff)^2 / s_frame
+    # seen in series with the drive train (consistent with modal.py / modal_damping.py).
+    # Using the lowest whole-frame rocking eigenfrequency directly with an underestimated lumped
+    # nodal mass previously made k_s 2-3x too soft on unbraced frames/deltas (splitting the drive
+    # mode into a spurious lightly damped frame mode) and 4-10x too stiff on braced frames.
+    for sh, mc, f_base, override_f, is_x in (
+        (modal_result.shaper_x, m_cx, base_fx, omega_x_override_hz, True),
+        (modal_result.shaper_y, m_cy, base_fy, omega_y_override_hz, False),
+    ):
+        if sh is None or sh.effective_freq_hz <= 0.0:
+            continue
+        s_frame = float((sh.compliance_share_pct or {}).get("frame", 0.0)) / 100.0
+        if s_frame <= 0.005:
+            continue
+        m_mov = float(getattr(sh, "moving_mass_kg", mc) or mc)
+        k_fe = (m_mov * ((2.0 * math.pi * float(sh.effective_freq_hz)) ** 2)) / s_frame
+        m_f_loc = max(0.20 * mc, 0.05)
+        f_s_eff = math.sqrt(k_fe / max(m_f_loc + mc, 1e-6)) / (2.0 * math.pi)
+        if override_f is not None and f_base > 0.0:
+            # Preserve workspace span-modulation ratio f_sx_uv / base_fx from compute_workspace_frf_map
+            f_s_eff *= float(override_f) / float(f_base)
+        if is_x:
+            f_sx, m_fx = f_s_eff, m_f_loc
+        else:
+            f_sy, m_fy = f_s_eff, m_f_loc
+
+    return f_sx, f_sy, zeta_sx, zeta_sy, m_fx, m_fy, m_cx, m_cy
 
 
 def stepper_em_damping_at_rpm(
@@ -640,6 +701,10 @@ def _eval_mimo_frf(
     return np.einsum("ij,fjk->fik", C.astype(complex), sol) + D[None, :, :]
 
 
+# Corner-wall integration window (s) for ringing displacement energy (~15 mm wall at 250 mm/s).
+_CORNER_RINGING_WALL_S = 0.06
+
+
 def _oscillatory_mode_weights(
     eigvals: np.ndarray,
     eigvecs: np.ndarray,
@@ -648,8 +713,15 @@ def _oscillatory_mode_weights(
 ) -> list[tuple[int, float, float, float, float]]:
     """`(eig_index, freq_hz, zeta, x_weight, y_weight)` of every underdamped mode (Im(lambda) > 1 rad/s).
 
-    The weight is the mode's corner-ringing displacement energy for a velocity-step turn at the
-    nozzle, `|R| / (zeta * wn^3)` with `R` the modal residue of the X (or Y) receptance.
+    The weight is the mode's corner-ringing displacement energy along a finite printed wall
+    `T_wall` after a velocity-step turn at the nozzle:
+
+        integral_0^{T_wall} (|R| / wn^2 * exp(-zeta * wn * t))^2 dt
+        = (|R| / wn^2)^2 * (1 - exp(-2 * zeta * wn * T_wall)) / (2 * zeta * wn),
+
+    with `R` the modal residue of the X (or Y) receptance. For well-damped modes this reduces to
+    `|R|^2 / (2 * zeta * wn^5)` while naturally bounding ultra-lightly-damped structural modes
+    (e.g. bare aluminum delta towers at `zeta ~ 0.005`) over a physical printed wall.
     """
     v_inv_b = np.linalg.solve(eigvecs, B)
     c_v = C @ eigvecs
@@ -660,11 +732,114 @@ def _oscillatory_mode_weights(
         wn = abs(lam)
         freq_hz = wn / (2.0 * math.pi)
         zeta = max(0.0, min(0.999, -float(lam.real) / max(wn, 1e-12)))
-        denom_w = max(zeta, 0.005) * (max(wn, 1.0) ** 3)
-        res_xx = abs(c_v[0, k_idx] * v_inv_b[k_idx, 0]) / denom_w
-        res_yy = abs(c_v[1, k_idx] * v_inv_b[k_idx, 1]) / denom_w
+        sigma = max(zeta * wn, 1e-6)
+        decay_int = -math.expm1(-2.0 * sigma * _CORNER_RINGING_WALL_S) / (2.0 * sigma)
+        inv_wn2 = 1.0 / (max(wn, 1.0) ** 2)
+        res_xx = ((abs(c_v[0, k_idx] * v_inv_b[k_idx, 0]) * inv_wn2) ** 2) * decay_int
+        res_yy = ((abs(c_v[1, k_idx] * v_inv_b[k_idx, 1]) * inv_wn2) ** 2) * decay_int
         modes.append((k_idx, freq_hz, zeta, res_xx, res_yy))
     return modes
+
+
+def _coupled_belt_mode_omega(
+    k_s: float,
+    m_f: float,
+    k_belt: float,
+    k_em: float,
+    m_c: float,
+    m_rot: float,
+    is_foc_servo: bool,
+) -> float:
+    """Undamped angular frequency (rad/s) of the belt-energy-dominant mode on one axis.
+
+    Solves the 2-DOF `(rotor, carriage)` drive stiffness (or locked-rotor `k_belt` under high-BW
+    FOC velocity control) in series with the 2-DOF `(frame, carriage)` system, returning whichever
+    of the two coupled eigenvalues carries the larger belt strain-energy fraction.
+    """
+    k_b = max(float(k_belt), 1.0)
+    m_car = max(float(m_c), 1e-3)
+    if is_foc_servo or k_em <= 0.0:
+        k_d = k_b
+    elif m_rot > 1e-6:
+        # Exact lower 2-DOF eigenvalue of rotor (m_rot, k_em) + carriage (m_car, k_b)
+        a_r = (k_em + k_b) / m_rot
+        b_r = k_b / m_car
+        c_r = (k_b * k_b) / (m_rot * m_car)
+        disc_r = math.sqrt(max((a_r - b_r) * (a_r - b_r) + 4.0 * c_r, 0.0))
+        w2_d = max(0.5 * (a_r + b_r - disc_r), 100.0)
+        k_d = m_car * w2_d
+    else:
+        k_d = 1.0 / (1.0 / k_b + 1.0 / k_em)
+
+    m_fr = max(float(m_f), 1e-3)
+    k_fr = max(float(k_s), 1.0)
+    a = (k_fr + k_d) / m_fr
+    b = k_d / m_car
+    c = (k_d * k_d) / (m_fr * m_car)
+    disc = math.sqrt(max((a - b) * (a - b) + 4.0 * c, 0.0))
+    w2_lo = max(0.5 * (a + b - disc), 100.0)
+    w2_hi = max(0.5 * (a + b + disc), 100.0)
+
+    def _belt_energy_share(w2: float) -> float:
+        # From (k_d - m_car * w2) * q_c = k_d * q_f => q_f / q_c = 1 - w2 / b
+        qf = 1.0 - w2 / max(b, 1e-9)
+        eb = k_d * (1.0 - qf) ** 2
+        ef = k_fr * qf * qf
+        return eb / max(eb + ef, 1e-18)
+
+    w2_belt = w2_lo if _belt_energy_share(w2_lo) >= _belt_energy_share(w2_hi) else w2_hi
+    return max(math.sqrt(w2_belt), 10.0)
+
+
+def _build_belt_damping_matrix(
+    E_belt: np.ndarray,
+    T_cart: np.ndarray,
+    k_branches: np.ndarray,
+    beta_x: float,
+    beta_y: float,
+    arch_kind: str,
+    linear_motors: np.ndarray,
+) -> np.ndarray:
+    """Build SPD belt damping `C_belt = E_belt^T D_belt E_belt` with exact per-axis modal scaling.
+
+    Acts strictly on relative elastic belt extension `E_belt @ q_dot` (identically zero under
+    rigid-body constant-velocity motion, preventing phantom steady-state drag in ISO 230-4 ballbar
+    simulations). For coupled kinematics (CoreXY 2WD/AWD, Delta), uses the energy-normalized polar
+    factor `Q = K_b^{1/2} T_cart K_cart^{-1/2}` (`Q^T Q = I_2`) so pure X and Y belt stretch modes
+    receive exact `beta_x = 2*zeta_bx/omega_eff_x` and `beta_y = 2*zeta_by/omega_eff_y` while
+    remaining strictly symmetric positive semi-definite even for asymmetric `k_A != k_B` or AWD
+    branch lengths `k_A1 != k_A2`.
+    """
+    n_mot = len(k_branches)
+    if arch_kind == "cartesian":
+        beta_branch = np.zeros(n_mot, dtype=float)
+        for i in range(n_mot):
+            if linear_motors[i]:
+                beta_branch[i] = 0.0
+            elif abs(float(T_cart[i, 0])) >= abs(float(T_cart[i, 1])):
+                beta_branch[i] = max(float(beta_x), 0.0)
+            else:
+                beta_branch[i] = max(float(beta_y), 0.0)
+        return E_belt.T @ np.diag(beta_branch * k_branches) @ E_belt
+
+    bx = max(float(beta_x), 0.0)
+    by = max(float(beta_y), 0.0)
+    k_active = np.where(linear_motors, 0.0, np.maximum(k_branches, 0.0))
+    if not np.any(k_active > 0.0):
+        return np.zeros((E_belt.shape[1], E_belt.shape[1]), dtype=float)
+
+    kb_sqrt = np.sqrt(k_active)
+    V = kb_sqrt[:, None] * T_cart  # (n_mot, 2); V^T V = K_cart
+    k_cart_eff = V.T @ V
+    w_kc, U_kc = np.linalg.eigh(k_cart_eff)
+    kc_inv_sqrt = U_kc @ np.diag(1.0 / np.sqrt(np.maximum(w_kc, 1e-18))) @ U_kc.T
+    Q = V @ kc_inv_sqrt  # (n_mot, 2) with Q^T Q = I_2
+    beta_perp = 0.5 * (bx + by)
+    d_tilde = Q @ np.diag([bx, by]) @ Q.T + beta_perp * (np.eye(n_mot, dtype=float) - Q @ Q.T)
+    d_belt = (kb_sqrt[:, None] * d_tilde) * kb_sqrt[None, :]
+    d_belt = 0.5 * (d_belt + d_belt.T)
+    c_belt = E_belt.T @ d_belt @ E_belt
+    return 0.5 * (c_belt + c_belt.T)
 
 
 def build_coupled_state_space(
@@ -684,7 +859,7 @@ def build_coupled_state_space(
     r_p = belt.pitch_radius_m
 
     m_ref_1 = stepper.rotor_inertia_kg_m2 / (r_p**2)
-    f_sx, f_sy, zeta_frame, m_fx, m_fy, m_cx, m_cy = _estimate_structural_modal_params(
+    f_sx, f_sy, zeta_sx, zeta_sy, m_fx, m_fy, m_cx, m_cy = _estimate_structural_modal_params(
         assembly,
         modal_result,
         omega_x_override_hz=omega_x_override_hz,
@@ -836,28 +1011,25 @@ def build_coupled_state_space(
     C = np.zeros((n_dof, n_dof), dtype=float)
 
     # Include Rayleigh moving-belt inertia on carriage DOFs (consistent with modal.py)
+    det_x = branch_info["details_x"]
+    det_y = branch_info["details_y"]
     if arch_kind == "cartesian":
         belt_masses = np.asarray(branch_info["belt_masses"])
     else:
-        det_c = compute_drive_stiffness_details_n_per_m(assembly, axis="X", u_rel=u_rel, v_rel=v_rel)
-        belt_masses = float(det_c.get("belt_moving_mass_kg", 0.0))
+        belt_masses = float(det_x.get("belt_moving_mass_kg", 0.0))  # type: ignore[union-attr]
     # The assembly already carries the linear movers. Assign those masses to
     # their actuator coordinates exactly once, leaving the payload on the carriage.
     carriage_masses = np.array([m_cx, m_cy]) + belt_masses - T_cart.T @ (motor_masses * linear_motors)
     carriage_masses = np.maximum(carriage_masses, 0.05)  # same physical payload floor as the modal estimate
     np.fill_diagonal(M, np.r_[m_fx, m_fy, motor_masses, carriage_masses])
 
-    # Structural frame stiffness & Rayleigh/modal damping: k_struct = (m_f + m_c) * omega_struct^2
+    # Structural frame stiffness: k_struct = (m_f + m_c) * omega_struct^2
     omega_sx = 2.0 * math.pi * max(f_sx, 5.0)
     omega_sy = 2.0 * math.pi * max(f_sy, 5.0)
     k_sx = (m_fx + m_cx) * (omega_sx**2)
     k_sy = (m_fy + m_cy) * (omega_sy**2)
-    c_sx = 2.0 * zeta_frame * math.sqrt(k_sx * (m_fx + m_cx))
-    c_sy = 2.0 * zeta_frame * math.sqrt(k_sy * (m_fy + m_cy))
     K[0, 0] += k_sx
     K[1, 1] += k_sy
-    C[0, 0] += c_sx
-    C[1, 1] += c_sy
 
     # A rotor coordinate is its angular displacement times pitch radius. A
     # linear mover translates in absolute coordinates and pushes against its stator
@@ -885,21 +1057,77 @@ def build_coupled_state_space(
     K_belt_full = E_belt.T @ np.diag(k_branches_eff) @ E_belt
     K += K_belt_full
 
-    # Elastomer belt hysteresis damping proportional to K_belt (material/temp/tension dependent + AWD sync delta)
-    k_drive_ref = max(float(np.mean(np.diag(k_cart))), 1e3)
-    m_avg = 0.5 * (m_cx + m_cy)
-    omega_drive_ref = math.sqrt(k_drive_ref / max(m_avg, 0.05))
+    # Coupled belt-mode angular frequencies per axis (frame + belt/bracket + motor in series)
+    t_ch = float(spec.frame.chamber_temp_c)
+    k_em_axis_x, k_em_axis_y = np.maximum((T_cart**2).T @ k_em_arr, 1.0)
+    m_rot_axis_x, m_rot_axis_y = (T_cart**2).T @ (motor_masses * (~linear_motors))
+    omega_belt_x = _coupled_belt_mode_omega(
+        k_sx,
+        m_fx,
+        float(k_cart[0, 0]),
+        float(k_em_axis_x),
+        float(carriage_masses[0]),
+        float(m_rot_axis_x),
+        is_foc_servo=(cfg.drive_type == "foc_servo"),
+    )
+    omega_belt_y = _coupled_belt_mode_omega(
+        k_sy,
+        m_fy,
+        float(k_cart[1, 1]),
+        float(k_em_axis_y),
+        float(carriage_masses[1]),
+        float(m_rot_axis_y),
+        is_foc_servo=(cfg.drive_type == "foc_servo"),
+    )
+
+    # Hysteretic structural frame damping evaluated at each axis's coupled drive-mode frequency
+    # (capped so the local frame pole omega_f = sqrt(k_s / m_f) stays cleanly underdamped <= 0.70,
+    # e.g. in rigid-frame synthetic limit tests where f_sx = 20 kHz).
+    omega_f_loc_x = math.sqrt(k_sx / max(m_fx, 1e-6))
+    omega_f_loc_y = math.sqrt(k_sy / max(m_fy, 1e-6))
+    omega_frame_ref_x = max(min(omega_belt_x, omega_sx), (zeta_sx / 0.70) * omega_f_loc_x, 10.0)
+    omega_frame_ref_y = max(min(omega_belt_y, omega_sy), (zeta_sy / 0.70) * omega_f_loc_y, 10.0)
+    C[0, 0] += (2.0 * zeta_sx / omega_frame_ref_x) * k_sx
+    C[1, 1] += (2.0 * zeta_sy / omega_frame_ref_y) * k_sy
+
+    # Elastomer belt MSE hysteresis damping (unified with modal_damping.belt_damping_breakdown),
+    # scaled to each axis's actual coupled belt-mode frequency via SPD relative-extension projection
+    # C_belt = E_belt^T D_belt E_belt (strictly zero steady-state drag at constant velocity).
     if arch_kind == "cartesian":
-        # Each belt dissipates energy only on its own axis. Direct movers have no belt.
-        losses = [
-            0.0 if direct else belt_damping_ratio(spec.belt_for_axis(axis), chamber_temp_c=spec.frame.chamber_temp_c)
-            for axis, direct in zip(("X", "Y"), linear_axes)
-        ]
-        beta = 2.0 * np.repeat(losses, counts) / max(omega_drive_ref, 10.0)
-        C += E_belt.T @ np.diag(beta * k_branches_eff) @ E_belt
+        zeta_bx = (
+            0.0
+            if linear_axes[0]
+            else belt_damping_breakdown(
+                operating_belt(spec, axis="X"), det_x, chamber_temp_c=t_ch  # type: ignore[arg-type]
+            ).damping_ratio
+        )
+        zeta_by = (
+            0.0
+            if linear_axes[1]
+            else belt_damping_breakdown(
+                operating_belt(spec, axis="Y"), det_y, chamber_temp_c=t_ch  # type: ignore[arg-type]
+            ).damping_ratio
+        )
     else:
-        zeta_belt = belt_damping_ratio(belt, chamber_temp_c=spec.frame.chamber_temp_c) + delta_zeta_belt
-        C += (2.0 * zeta_belt / max(omega_drive_ref, 10.0)) * K_belt_full
+        zeta_b_base = (
+            belt_damping_breakdown(
+                operating_belt(spec, axis="X"), det_x, chamber_temp_c=t_ch  # type: ignore[arg-type]
+            ).damping_ratio
+            + delta_zeta_belt
+        )
+        zeta_bx = zeta_b_base
+        zeta_by = zeta_b_base
+    beta_x = 2.0 * zeta_bx / max(omega_belt_x, 10.0)
+    beta_y = 2.0 * zeta_by / max(omega_belt_y, 10.0)
+    C += _build_belt_damping_matrix(
+        E_belt,
+        T_cart,
+        k_branches_eff,
+        beta_x,
+        beta_y,
+        arch_kind,
+        linear_motors,
+    )
 
     # Toolhead IMU skyhook velocity feedback damping on carriage/nozzle DOFs (idx_c)
     if is_foc and cfg.toolhead_imu_active_damping:
@@ -969,8 +1197,8 @@ def build_coupled_state_space(
         freq_x, zeta_x = best_x[0], best_x[1]
         freq_y, zeta_y = best_y[0], best_y[1]
     else:
-        freq_x, zeta_x = f_sx, zeta_frame
-        freq_y, zeta_y = f_sy, zeta_frame
+        freq_x, zeta_x = f_sx, zeta_sx
+        freq_y, zeta_y = f_sy, zeta_sy
 
     # Evaluate MIMO FRF over [5, 300] Hz to measure X-Y cross coupling
     f_lo = max(5.0, 0.4 * min(freq_x, freq_y))
@@ -1518,7 +1746,12 @@ def compute_vfa_speed_sweep(
         if (sh_rec is not None and sh_rec.effective_freq_hz > 0.0)
         else (coupled.coupled_freq_y_hz if ax_upper == "Y" else coupled.coupled_freq_x_hz)
     )
-    z_sh = coupled.coupled_damping_y if ax_upper == "Y" else coupled.coupled_damping_x
+    if sh_used in INVERSE_MODEL_SHAPER_NAMES:
+        z_sh = coupled.coupled_damping_y if ax_upper == "Y" else coupled.coupled_damping_x
+    else:
+        sh_graph = modal_result.shaper_graph_y if ax_upper == "Y" else modal_result.shaper_graph_x
+        z_raw = getattr(sh_graph, "shaper_damping_ratio", None) if sh_graph is not None else None
+        z_sh = float(z_raw) if (z_raw is not None and float(z_raw) > 0.0) else DEFAULT_SHAPER_DAMPING_RATIO
     pulses = (
         get_shaper_pulses("NONE", max(f_sh, 8.0))
         if sh_used == "NONE"

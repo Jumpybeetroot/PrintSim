@@ -399,3 +399,150 @@ def test_damping_range_brackets_nominal_and_extrapolated_share() -> None:
     assert out.damping_ratio_low <= out.damping_ratio <= out.damping_ratio_high
     assert out.damping_ratio_low < out.damping_ratio  # ABS has a 5x lower second source
     assert 0.0 < out.extrapolated_share < 1.0  # rail carriage contacts (size-25 guide data)
+
+
+def test_coulomb_half_power_damping_ratio_exact_closed_form_and_frf() -> None:
+    """Exact Den Hartog harmonic-balance -3 dB half-power width matches full FRF solve & closed form."""
+    import math
+
+    from printsim.fea.modal_damping import (
+        coulomb_friction_damping_ratio,
+        coulomb_half_power_damping_ratio,
+    )
+
+    m, f_n, z0, accel_per_hz = 0.6, 50.0, 0.03, 75.0
+    a1 = (4.0 / math.pi) * accel_per_hz * 1e-3 * f_n
+    r_grid = np.linspace(0.05, 2.5, 40_000)
+
+    # Default width_mode="peak" stays bit-identical to explicit width_mode="peak"
+    f_sample = 0.5
+    assert coulomb_friction_damping_ratio(f_sample, m, f_n, z0, accel_per_hz) == (
+        coulomb_friction_damping_ratio(f_sample, m, f_n, z0, accel_per_hz, width_mode="peak")
+    )
+    with pytest.raises(ValueError, match="Unknown width_mode"):
+        coulomb_friction_damping_ratio(f_sample, m, f_n, z0, accel_per_hz, width_mode="invalid")
+
+    # Verify across beta values against both closed form and exact numerical FRF solution
+    expected_ratios = (
+        (0.10, 0.9568),
+        (0.25, 0.8844),
+        (0.40, 0.8007),
+        (0.50, 0.7368),
+        (0.60, 0.6642),
+    )
+    prev_zf_hp = 0.0
+    for beta, exp_ratio in expected_ratios:
+        f_fric = beta * (math.pi * m * a1) / 4.0
+        zf_pk = coulomb_friction_damping_ratio(f_fric, m, f_n, z0, accel_per_hz, width_mode="peak")
+        zf_hp = coulomb_friction_damping_ratio(f_fric, m, f_n, z0, accel_per_hz, width_mode="half_power")
+        assert zf_hp == coulomb_half_power_damping_ratio(f_fric, m, f_n, z0, accel_per_hz)
+
+        z_tot_pk = z0 + zf_pk
+        z_tot_hp = z0 + zf_hp
+        # Exact closed-form ratio: sqrt(2 - (1 + (sqrt(2) - 1) * beta)^2)
+        closed_ratio = math.sqrt(2.0 - (1.0 + (math.sqrt(2.0) - 1.0) * beta) ** 2)
+        assert z_tot_hp / z_tot_pk == pytest.approx(closed_ratio, rel=1e-12)
+        assert z_tot_hp / z_tot_pk == pytest.approx(exp_ratio, abs=1e-3)
+        assert 0.0 < zf_hp < zf_pk
+        assert zf_hp > prev_zf_hp
+        prev_zf_hp = zf_hp
+
+        # Exact numerical FRF verification from [(1-r^2)^2 + (2 z0 r)^2] u^2 + 2(2 z0 r) beta u + beta^2 = 1
+        d = (1.0 - r_grid * r_grid) ** 2
+        v = 2.0 * z0 * r_grid
+        u = (np.sqrt(v * v + d * (1.0 - beta * beta)) - v * beta) / (d + v * v)
+        # Mobility FRF v_mob = r * u has exact peak at r=1 and exact half-power width = z_tot_hp
+        mob = r_grid * u
+        pk_i = int(np.argmax(mob))
+        mob_hp = float(mob[pk_i]) / math.sqrt(2.0)
+        lo_i = int(np.where((r_grid < r_grid[pk_i]) & (mob <= mob_hp))[0][-1])
+        hi_i = int(np.where((r_grid > r_grid[pk_i]) & (mob <= mob_hp))[0][0])
+        z_mob_num = float(r_grid[hi_i] - r_grid[lo_i]) / (2.0 * float(r_grid[pk_i]))
+        assert z_tot_hp == pytest.approx(z_mob_num, rel=3e-3)
+
+        # Displacement FRF u(r) agrees to O(z0^2) (< 1.5% at z0=0.03)
+        pk_u = int(np.argmax(u))
+        u_hp = float(u[pk_u]) / math.sqrt(2.0)
+        lo_u = int(np.where((r_grid < r_grid[pk_u]) & (u <= u_hp))[0][-1])
+        hi_u = int(np.where((r_grid > r_grid[pk_u]) & (u <= u_hp))[0][0])
+        z_disp_num = float(r_grid[hi_u] - r_grid[lo_u]) / (2.0 * float(r_grid[pk_u]))
+        assert z_tot_hp == pytest.approx(z_disp_num, rel=0.015)
+
+    # Smooth beta -> 0 limit: zf_hp / (z0 * beta) -> 2 - sqrt(2) and zero friction -> 0.0
+    assert coulomb_half_power_damping_ratio(0.0, m, f_n, z0, accel_per_hz) == 0.0
+    beta_tiny = 1e-6
+    f_tiny = beta_tiny * (math.pi * m * a1) / 4.0
+    zf_tiny = coulomb_half_power_damping_ratio(f_tiny, m, f_n, z0, accel_per_hz)
+    assert zf_tiny / (z0 * beta_tiny) == pytest.approx(2.0 - math.sqrt(2.0), rel=1e-5)
+
+    # Fast bias sweep suppresses Coulomb damping in half_power mode as well
+    zf_hp_0 = coulomb_half_power_damping_ratio(0.5, m, f_n, z0, accel_per_hz)
+    zf_hp_fast = coulomb_half_power_damping_ratio(
+        0.5, m, f_n, z0, accel_per_hz, sweep_peak_velocity_mm_s=1e6
+    )
+    assert zf_hp_fast < 1e-3 * zf_hp_0
+
+
+def test_bracket_assembly_damping_ratio_series_blend_and_clamping() -> None:
+    """bracket_assembly_damping_ratio blends bulk material and bolted_joint by compliance share."""
+    from printsim.fea.modal_damping import (
+        bracket_assembly_damping_ratio,
+        bracket_damping_ratio,
+        component_loss_factor,
+    )
+    from printsim.schema import get_material
+
+    eta_joint = component_loss_factor("bolted_joint", 25.0)
+    for mat_id in ("aluminum_6061_t6", "abs_printed", "pa12_cf_printed"):
+        mat = get_material(mat_id)
+        z_bulk = bracket_damping_ratio(mat, 25.0)
+        assert bracket_assembly_damping_ratio(mat, 25.0, 0.0) == pytest.approx(z_bulk, rel=1e-12)
+        assert bracket_assembly_damping_ratio(mat, 25.0, -0.5) == pytest.approx(z_bulk, rel=1e-12)
+        assert bracket_assembly_damping_ratio(mat, 25.0, 1.0) == pytest.approx(0.5 * eta_joint, rel=1e-12)
+        assert bracket_assembly_damping_ratio(mat, 25.0, 2.0) == pytest.approx(0.5 * eta_joint, rel=1e-12)
+        z_25 = bracket_assembly_damping_ratio(mat, 25.0, 0.25)
+        z_50 = bracket_assembly_damping_ratio(mat, 25.0, 0.50)
+        assert z_25 == pytest.approx(0.75 * z_bulk + 0.25 * 0.5 * eta_joint, rel=1e-12)
+        assert z_50 == pytest.approx(0.50 * z_bulk + 0.50 * 0.5 * eta_joint, rel=1e-12)
+        assert z_bulk < z_25 < z_50 < 0.5 * eta_joint
+
+
+def test_panel_bolted_flush_vs_clip_enclosure_classification() -> None:
+    """clip_enclosure keeps EPDM foam tape (0.30); flush bolted_structural uses panel_bolted_flush (0.13)."""
+    assert LOSS_FACTOR_TABLE["panel_bolted_flush"].eta == pytest.approx(0.13)
+    assert LOSS_FACTOR_TABLE["panel_bolted_flush"].eta < 0.22  # strictly below silicone_gasket
+    assert LOSS_FACTOR_TABLE["panel_fastener"].eta == pytest.approx(0.30)
+
+    spec_clip = PrinterSpec.model_validate(
+        {
+            "name": "Clip Enclosure",
+            "architecture": "corexy",
+            "frame": {
+                "enclosed_panels": True,
+                "panel_mounting": "clip_enclosure",
+                "panel_material": "acrylic_pmma",
+                "panel_thickness_mm": 3.0,
+            },
+        }
+    )
+    spec_bolted = PrinterSpec.model_validate(
+        {
+            "name": "Bolted Structural",
+            "architecture": "corexy",
+            "frame": {
+                "enclosed_panels": True,
+                "panel_mounting": "bolted_structural",
+                "panel_material": "aluminum_5052_sheet",
+                "panel_thickness_mm": 3.0,
+            },
+        }
+    )
+    asm_c = build_assembly(spec_clip)
+    cls_c = classify_elements(asm_c, assemble_global_system(asm_c))
+    panel_c = [e for sp, e in zip(asm_c.fastener_springs, cls_c.spring) if sp.bay in ("rear", "left", "right")]
+    assert panel_c and all(k == "panel_fastener" and eta == pytest.approx(0.30) for k, eta, *_ in panel_c)
+
+    asm_b = build_assembly(spec_bolted)
+    cls_b = classify_elements(asm_b, assemble_global_system(asm_b))
+    panel_b = [e for sp, e in zip(asm_b.fastener_springs, cls_b.spring) if sp.bay in ("rear", "left", "right")]
+    assert panel_b and all(k == "panel_bolted_flush" and eta == pytest.approx(0.13) for k, eta, *_ in panel_b)

@@ -417,3 +417,127 @@ def test_fast_solver_runtime_budget_and_pyodide_lean_imports() -> None:
     )
     proc = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, f"Pyodide lean-import probe failed:\n{proc.stderr}"
+
+
+def test_smooth_non_slack_costello_softening_no_phantom_backbone_broadening() -> None:
+    """Smooth single-valued Costello + wrap softening without slack/overhang must not inject phantom zeta_backbone."""
+    from printsim.fea.belt_micromechanics import (
+        cord_crimp_factor_micromechanics,
+        wrap_transition_compliance_m_per_n,
+    )
+
+    t0 = 16.0
+    ei_10mm = 1.6e-5
+    radii = (0.00637, 0.00637, 0.00637, 0.00637)
+
+    def ea_10mm_with_wrap(tension_n: float) -> float:
+        t = max(float(tension_n), 0.1)
+        ea_cord = 73_300.0 * cord_crimp_factor_micromechanics(
+            t, profile_family="2gt", width_mm=10.0, core="fiberglass"
+        )
+        l_ref = 0.85
+        wrap = sum(wrap_transition_compliance_m_per_n(ei_10mm, t, r) for r in radii)
+        return l_ref / (l_ref / ea_cord + wrap)
+
+    branches = (
+        BeltBranchSpec(length_m=0.75, pretension_n=t0, ea_n=ea_10mm_with_wrap(t0), sign=1.0, multiplicity=2.0, ea_fn=ea_10mm_with_wrap),
+        BeltBranchSpec(length_m=0.95, pretension_n=t0, ea_n=ea_10mm_with_wrap(t0), sign=-1.0, multiplicity=2.0, ea_fn=ea_10mm_with_wrap),
+    )
+    drive = NonlinearBeltDriveSpec(
+        m_car_eff_kg=0.45,
+        m_rot_kg=0.14,
+        k_motor_raw_n_m=520_000.0,
+        k_bracket_n_m=1_600_000.0,
+        c_struct_m_per_n=1.0 / 600_000.0,
+        pretension_n=t0,
+        branches=branches,
+        zeta_belt_base=0.055,
+        zeta_motor=0.050,
+        zeta_car=0.006,
+        accel_per_hz_mm_s2=(4.0 / math.pi) * 200.0,
+        include_transverse_coupling=False,
+    )
+    hb = solve_nonlinear_belt_shaker_response(drive)
+    assert hb.slack_duty_cycle == 0.0
+    assert hb.min_branch_tension_n > 1.0
+    assert hb.has_overhang is False
+    assert hb.overhang_span_hz == 0.0
+    assert hb.bilinear_softening_shift_hz > 1.5
+    # Must NOT inject the old unconditional zeta_backbone broadening when single-valued & non-slack
+    old_zeta_backbone = (
+        2.0 * hb.zeta_linear * hb.linear_freq_hz + hb.bilinear_softening_shift_hz
+    ) / (2.0 * hb.effective_freq_hz)
+    old_phantom_delta = old_zeta_backbone - hb.zeta_linear
+    assert old_phantom_delta > 0.010
+    assert hb.zeta_nl_delta < 0.50 * old_phantom_delta
+    assert hb.zeta_nl_delta < 0.006
+
+    # Cross-check against slow-sweep time-domain ODE (nonlinear minus linearized baseline)
+    f_lo, f_hi = max(15.0, 0.65 * hb.linear_freq_hz), min(150.0, 1.45 * hb.linear_freq_hz)
+    td_nl = simulate_swept_sine_time_domain(
+        drive, f_start_hz=f_lo, f_end_hz=f_hi, sweep_rate_hz_per_s=3.0, sample_rate_hz=2000.0
+    )
+    lin_drive = NonlinearBeltDriveSpec(
+        m_car_eff_kg=drive.m_car_eff_kg,
+        m_rot_kg=drive.m_rot_kg,
+        k_motor_raw_n_m=drive.k_motor_raw_n_m,
+        k_bracket_n_m=drive.k_bracket_n_m,
+        c_struct_m_per_n=drive.c_struct_m_per_n,
+        pretension_n=500.0,
+        k_belt_linear_n_m=hb.k_belt_linear_n_m,
+        n_loops=2.0,
+        zeta_belt_base=drive.zeta_belt_base,
+        zeta_motor=drive.zeta_motor,
+        zeta_car=drive.zeta_car,
+        accel_per_hz_mm_s2=drive.accel_per_hz_mm_s2,
+        include_transverse_coupling=False,
+    )
+    td_lin = simulate_swept_sine_time_domain(
+        lin_drive, f_start_hz=f_lo, f_end_hz=f_hi, sweep_rate_hz_per_s=3.0, sample_rate_hz=2000.0
+    )
+    ode_delta = max(0.0, td_nl.apparent_damping_ratio - td_lin.apparent_damping_ratio)
+    assert abs(hb.zeta_nl_delta - ode_delta) < 0.008
+
+
+def test_zeta_series_eff_default_bit_identical_and_compliance_consistent() -> None:
+    """Optional zeta_series_eff leaves default bit-identical and weights k_bb_lin damping consistently."""
+    base_kwargs = dict(
+        m_car_eff_kg=0.55,
+        m_rot_kg=0.20,
+        k_motor_raw_n_m=260_000.0,
+        k_bracket_n_m=400_000.0,
+        c_struct_m_per_n=1.0 / 250_000.0,
+        pretension_n=180.0,
+        k_belt_linear_n_m=120_000.0,
+        n_loops=2.0,
+        zeta_belt_base=0.060,
+        zeta_motor=0.050,
+        zeta_car=0.008,
+        include_transverse_coupling=False,
+    )
+    d_default = NonlinearBeltDriveSpec(**base_kwargs)
+    d_none = NonlinearBeltDriveSpec(zeta_series_eff=None, **base_kwargs)
+    r_def = solve_nonlinear_belt_shaker_response(d_default)
+    r_none = solve_nonlinear_belt_shaker_response(d_none)
+    assert r_def.zeta_linear == r_none.zeta_linear
+    assert r_def.zeta_nl == r_none.zeta_nl
+    assert r_def.effective_freq_hz == r_none.effective_freq_hz
+
+    # Compliance-weighted damping of belt (0.060) + bracket (0.015) + frame (0.025) in k_bb_lin
+    c_belt = 1.0 / 120_000.0
+    c_bkt = 1.0 / 400_000.0
+    c_str = 1.0 / 250_000.0
+    z_ser = (c_belt * 0.060 + c_bkt * 0.015 + c_str * 0.025) / (c_belt + c_bkt + c_str)
+    d_ser = NonlinearBeltDriveSpec(zeta_series_eff=z_ser, **base_kwargs)
+    m_ser = _CompiledBeltDrive(d_ser)
+    assert m_ser.c_belt == pytest.approx(2.0 * z_ser * m_ser.k_bb_lin / m_ser.w1_lin, rel=1e-12)
+    u_m = m_ser.lin2dof["u_motor_frac"]
+    u_bb = m_ser.lin2dof["u_belt_frac"] + m_ser.lin2dof["u_bracket_frac"]
+    expected_z_lin = 0.050 * u_m + z_ser * u_bb + 0.008 * (m_ser.m_car / m_ser.lin2dof["m_gen_1"])
+    assert m_ser.zeta_linear == pytest.approx(expected_z_lin, rel=1e-12)
+    assert m_ser.zeta_linear < r_def.zeta_linear
+
+    r_ser = solve_nonlinear_belt_shaker_response(d_ser)
+    assert r_ser.zeta_linear == pytest.approx(expected_z_lin, rel=1e-12)
+    assert r_ser.zeta_nl == pytest.approx(expected_z_lin, rel=0.03)
+    assert r_ser.zeta_nl < r_def.zeta_nl

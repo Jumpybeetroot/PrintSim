@@ -58,10 +58,18 @@ from printsim.fea.klipper_shaper import (
     synthesize_axis_psd,
 )
 from printsim.fea.modal_damping import (
+    LOSS_FACTOR_TABLE,
+    DampingBreakdown,
     axis_guideway_friction_n,
     belt_damping_breakdown,
+    bracket_assembly_damping_ratio,
     bracket_damping_ratio,
+    classify_elements,
     coulomb_friction_damping_ratio,
+    is_assumed,
+    is_calibrated,
+    material_component,
+    strain_energy_damping,
     structural_damping_by_load,
 )
 from printsim.fea.shell_mitc4 import fastener_spring_matrices, mitc4_shell_matrices
@@ -144,6 +152,8 @@ class ModeShape:
     # the toolhead in X / Y: c_k = phi_k(nozzle - bed) * phi_k^T M r / m_gen, the two-mode share of
     # Kalico's G1 * ((1 - c) + c * G2) (`kalico_second_mode`). Not serialized.
     nozzle_participation_xy: tuple[float, float] = (0.0, 0.0)
+    # Per-mode modal strain energy (MSE) damping ratio from `fea/modal_damping.py` (0.0 when unset).
+    damping_ratio: float = 0.0
 
 
 @dataclass
@@ -166,6 +176,7 @@ class InputShaperRecommendation:
     moving_mass_kg: float = 0.0
     damping_ratio: float = 0.0
     drive_second_mode: tuple[float, float] | None = None
+    damping_breakdown: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -198,12 +209,17 @@ class ModalResult:
     belt_span_modes: dict | None = None
     # Damping ratio of the structural modes in the shaper PSD (structure only, no feet increment).
     structural_psd_damping_ratio: float = 0.0
+    # Axis-specific structural MSE damping ratios (X and Y inertial loads, structure only).
+    structural_damping_x_ratio: float = 0.0
+    structural_damping_y_ratio: float = 0.0
+    # Per-axis drive-mode damping breakdown with uncertainty bounds and provenance shares.
+    damping_breakdown: dict[str, Any] = field(default_factory=dict)
     # Per axis ("x" / "y"): the other modes the toolhead sees when that axis rings, each with its
     # peak acceleration at the toolhead relative to the axis mode's (`axis_mode_amplitudes`).
     axis_mode_amplitudes: dict[str, list[dict[str, Any]]] | None = None
 
     def to_dict(self) -> dict:
-        return {
+        out = {
             "axis_mode_amplitudes": self.axis_mode_amplitudes,
             "fundamental_freq_hz": round(self.fundamental_freq_hz, 2),
             "nozzle_pitch_twist_freq_hz": round(self.nozzle_pitch_twist_freq_hz, 2),
@@ -227,6 +243,7 @@ class ModalResult:
                 {
                     "mode_number": m.mode_number,
                     "frequency_hz": round(m.frequency_hz, 2),
+                    "damping_ratio": round(m.damping_ratio, 5),
                     "dominant_axis": m.dominant_axis,
                     "excited_axis": m.excited_axis,
                     "toolhead_participation_xyz": [round(v, 3) for v in m.toolhead_participation_xyz],
@@ -257,6 +274,9 @@ class ModalResult:
                 for m in self.modes
             ],
         }
+        if self.damping_breakdown:
+            out["damping_breakdown"] = self.damping_breakdown
+        return out
 
 
 def _shaper_dict(s: InputShaperRecommendation) -> dict:
@@ -339,7 +359,7 @@ def _show_active_damping_on_graph(
     graph: AxisShaperGraph,
     axis: str,
     f_eff: float,
-    secondary_modes: list[tuple[float, float]],
+    secondary_modes: list[tuple[float, float] | tuple[float, float, float]],
     zeta_fit: float,
     zeta_eff: float,
     zeta_secondary: float,
@@ -642,6 +662,127 @@ def _compute_compliance_shares(
     return rounded, primary
 
 
+def _drive_structure_damping_breakdown(
+    assembly: AssemblyModel,
+    axis: str,
+    details: dict[str, Any],
+    *,
+    system: GlobalSystem | None = None,
+    lu_solver: Any = None,
+    freq_hz: float | None = None,
+) -> DampingBreakdown:
+    """MSE damping breakdown of the drive's structural/bracket compliance term (`k_bracket_n_m`).
+
+    On CoreXY builds whose `k_bracket_n_m` comes from the FE belt-path solve
+    (`corexy_belt_path_stiffness_n_m`), evaluates exact strain-energy damping on the
+    self-equilibrated belt-path static deflection `u_bp` (combining frame extrusions, corner
+    joints, panel fasteners, linear guides, gantry beam, inserts, and CAD bracket superelements).
+    For lumped or hybrid (`fe_belt_path+material_bracket`) paths, blends by exact series compliance
+    share with :func:`bracket_assembly_damping_ratio`.
+    """
+    spec = assembly.spec
+    t_ch = float(spec.frame.chamber_temp_c)
+    bkt_mat = get_material(spec.gantry.bracket_material)
+    mat_key = material_component(bkt_mat)
+    f_joint = (
+        0.0
+        if bkt_mat.is_printed_polymer
+        else min(0.25, 0.10 + max(0.0, 1.0 - float(bkt_mat.bolted_joint_stiffness_factor)))
+    )
+    z_mat = bracket_assembly_damping_ratio(bkt_mat, t_ch, joint_compliance_share=f_joint)
+    lf_mat = LOSS_FACTOR_TABLE.get(mat_key)
+    d_lo_mat = (
+        0.5 * (1.0 - f_joint) * max(0.0, lf_mat.eta - lf_mat.eta_low)
+        if (lf_mat is not None and lf_mat.eta_low is not None)
+        else 0.0
+    )
+    d_hi_mat = (
+        0.5 * (1.0 - f_joint) * max(0.0, lf_mat.eta_high - lf_mat.eta)
+        if (lf_mat is not None and lf_mat.eta_high is not None)
+        else 0.0
+    )
+    cal_mat = (1.0 - f_joint) * (1.0 if is_calibrated(mat_key) else 0.0) + f_joint * (
+        1.0 if is_calibrated("bolted_joint") else 0.0
+    )
+    ass_mat = (1.0 - f_joint) * (1.0 if is_assumed(mat_key) else 0.0) + f_joint * (
+        1.0 if is_assumed("bolted_joint") else 0.0
+    )
+    bd_mat = DampingBreakdown(
+        loss_factor=2.0 * z_mat,
+        damping_ratio=z_mat,
+        energy_share={mat_key: 1.0 - f_joint, **({"bolted_joint": f_joint} if f_joint > 0.0 else {})},
+        assumed_share=ass_mat,
+        calibrated_share=cal_mat,
+        damping_ratio_low=max(0.0, z_mat - d_lo_mat),
+        damping_ratio_high=z_mat + d_hi_mat,
+    )
+
+    k_detail = details.get("k_structure_detail")
+    src = str(details.get("k_structure_source", "material_bracket"))
+    if (
+        system is None
+        or not isinstance(k_detail, dict)
+        or not k_detail.get("branch_tension_per_n")
+        or src == "material_bracket"
+    ):
+        return bd_mat
+
+    f_key = None if not freq_hz else round(float(freq_hz), 1)
+    cache_key = ("modal_damping", "belt_path", axis.upper(), f_key)
+
+    def _compute_fe_bd() -> DampingBreakdown:
+        from printsim.fea.drive_frame_path import (
+            assembly_belt_graph,
+            corexy_belt_path_load_vector,
+        )
+
+        fe_graph = system.cached(("belt_path", "graph"), lambda: assembly_belt_graph(assembly))
+        f_bp = corexy_belt_path_load_vector(assembly, system, fe_graph, k_detail["branch_tension_per_n"])
+        free = system.free_dofs
+        rhs = np.asarray(f_bp, dtype=float)[free]
+        solver = lu_solver
+        if solver is None:
+            try:
+                solver = system.reduced_stiffness_lu()
+            except RuntimeError:
+                solver = None
+        if solver is not None:
+            u_bp = solver.solve(rhs)
+        else:
+            u_bp = np.linalg.lstsq(system.reduced_stiffness(), rhs, rcond=None)[0]
+        classes = classify_elements(assembly, system, freq_hz=freq_hz)
+        return strain_energy_damping(system, classes, (u_bp,), exclude=("isolator",))
+
+    try:
+        bd_fe = system.cached(cache_key, _compute_fe_bd)
+    except (KeyError, ValueError, RuntimeError, np.linalg.LinAlgError):
+        return bd_mat
+
+    if bd_fe.total_energy_j <= 0.0:
+        return bd_mat
+
+    k_fe = float(k_detail.get("k_fe_belt_path_n_m", 0.0))
+    k_mat = float(k_detail.get("k_material_bracket_n_m", 0.0))
+    if k_fe > 0.0 and k_mat > 0.0:
+        c_fe = 1.0 / k_fe
+        c_mat = 1.0 / k_mat
+        c_tot = c_fe + c_mat
+        w_fe = c_fe / c_tot
+        w_mat = c_mat / c_tot
+        z_mix = w_fe * bd_fe.damping_ratio + w_mat * bd_mat.damping_ratio
+        z_lo = w_fe * bd_fe.damping_ratio_low + w_mat * bd_mat.damping_ratio_low
+        z_hi = w_fe * bd_fe.damping_ratio_high + w_mat * bd_mat.damping_ratio_high
+        return DampingBreakdown(
+            loss_factor=2.0 * z_mix,
+            damping_ratio=z_mix,
+            assumed_share=w_fe * bd_fe.assumed_share + w_mat * bd_mat.assumed_share,
+            calibrated_share=w_fe * bd_fe.calibrated_share + w_mat * bd_mat.calibrated_share,
+            damping_ratio_low=z_lo,
+            damping_ratio_high=z_hi,
+        )
+    return bd_fe
+
+
 def _recommend_shaper(
     axis: str,
     structural_hz: float,
@@ -658,12 +799,15 @@ def _recommend_shaper(
     configured_accel: float,
     shaper_choice: str,
     scv_mm_s: float = 5.0,
-    scanned_modes: list[tuple[float, float]] | None = None,
+    scanned_modes: list[tuple[float, float] | tuple[float, float, float]] | None = None,
     psd_damping_ratio: float | None = None,
     assembly: AssemblyModel | None = None,
     fast_diagnostic: bool = False,
     sensor_local_modes: list[tuple[float, float, float]] | None = None,
     noise_floor_delta: float = 0.0,
+    system: GlobalSystem | None = None,
+    lu_solver: Any = None,
+    struct_breakdown: DampingBreakdown | None = None,
 ) -> tuple[InputShaperRecommendation, AxisShaperGraph]:
     # Exact 2-DOF drive coupling + first-principles nonlinear belt shaker dynamics + strain-energy damping
     c_struct = max(c_struct_m_per_n, 0.0)
@@ -749,16 +893,30 @@ def _recommend_shaper(
         f_drive_lin_hz = 1.0 / (
             2.0 * math.pi * math.sqrt(max(m_eff * (c_struct + float(sol["c_drive_n_inv"])), 1e-15))
         )
-        zeta_belt_mat = (
-            0.0
+        belt_bd = (
+            DampingBreakdown(0.0, 0.0)
             if rigid_belts or linear_motor
             else belt_damping_breakdown(
                 belt, details, chamber_temp_c=t_ch, freq_hz=f_drive_lin_hz
-            ).damping_ratio
+            )
         )
+        zeta_belt_mat = belt_bd.damping_ratio
         zeta_belt_lin = zeta_belt_mat
         # ASSUMED (no source): stepper/servo electromagnetic damping of the drive mode.
         zeta_motor_lin = 0.080 if is_foc or linear_motor else 0.050
+        bkt_bd = (
+            DampingBreakdown(0.0, 0.0)
+            if rigid_gantry
+            else _drive_structure_damping_breakdown(
+                assembly,
+                axis,
+                details,
+                system=system,
+                lu_solver=lu_solver,
+                freq_hz=f_drive_lin_hz,
+            )
+        )
+        zeta_bracket = bkt_bd.damping_ratio
         # Rail-carriage Coulomb friction (THK seal resistance + HIWIN mu, fea/modal_damping.py) as the
         # equivalent damping at the shaker-test resonance, closed with the mode's other linear damping.
         # It replaces the former assumed carriage damping (0.010) of the nonlinear belt solver.
@@ -779,15 +937,23 @@ def _recommend_shaper(
             (shares_lin["frame"] / 100.0) * zeta_frame
             + (shares_lin["belt"] / 100.0) * zeta_belt_lin
             + (shares_lin["motor"] / 100.0) * zeta_motor_lin
-            + (shares_lin["bracket"] / 100.0)
-            * bracket_damping_ratio(get_material(spec.gantry.bracket_material), t_ch)
+            + (shares_lin["bracket"] / 100.0) * zeta_bracket
         )
         pulse_accel = spec.kinematics.shaper_accel_per_hz_mm_s2
         nominal_accel = KLIPPER_DEFAULT_ACCEL_PER_HZ_MM_S2
+        # Peak-amplitude describing-function equivalence (default `width_mode="peak"`) matches both
+        # resonant carriage stroke in NonlinearBeltDriveSpec (`zeta_car`) and the LOSS_FACTOR_TABLE
+        # calibration; exact Den Hartog -3 dB width is exposed via `coulomb_half_power_damping_ratio`.
         zeta_friction = coulomb_friction_damping_ratio(
             f_rail_n, m_eff, f_drive_lin_hz, zeta_other_lin,
             accel_per_hz_mm_s2=nominal_accel if pulse_accel is None else pulse_accel,
         )
+        c_b_lin = 1.0 / max(k_belt_eff, 1.0)
+        c_bkt_lin = 1.0 / max(k_bracket_eff, 1.0)
+        c_bb_lin = c_b_lin + c_bkt_lin + c_struct
+        zeta_series_eff = (
+            c_b_lin * zeta_belt_lin + c_bkt_lin * zeta_bracket + c_struct * zeta_frame
+        ) / max(c_bb_lin, 1e-18)
 
         nl_res = None
         if not rigid_belts and not linear_motor:
@@ -824,6 +990,7 @@ def _recommend_shaper(
                 zeta_belt_base=zeta_belt_mat,
                 zeta_motor=zeta_motor_lin,
                 zeta_car=zeta_friction,
+                zeta_series_eff=zeta_series_eff,
             )
             nl_res = solve_nonlinear_belt_shaker_response(
                 nl_drive,
@@ -890,18 +1057,15 @@ def _recommend_shaper(
 
     # No cuts here: synthesize_axis_psd gates each mode continuously on sensor band, participation
     # and separation from the primary peak (klipper_shaper.secondary_mode_amplitude).
-    secondary_modes = [
-        (mf, part_val)
-        for mf, part_val in list(scanned_modes or []) + extra_belt_modes
-        if part_val > 0.0
+    secondary_modes: list[tuple[float, float] | tuple[float, float, float]] = [
+        entry
+        for entry in list(scanned_modes or []) + extra_belt_modes
+        if float(entry[1]) > 0.0
     ]
 
     if assembly is not None:
         # Ross-Ungar-Kerwin modal strain-energy weighted linear damping + first-principles nonlinear broadening
         # (series springs share one force, so the compliance shares are the strain-energy shares).
-        # Bracket: half the loss factor of its body material (bolted-joint slip inside is not split out).
-        bkt_mat = get_material(assembly.spec.gantry.bracket_material)
-        zeta_bracket = bracket_damping_ratio(bkt_mat, float(assembly.spec.frame.chamber_temp_c))
         zeta_lin = (
             (shares_pct["frame"] / 100.0) * zeta_frame
             + (shares_pct["belt"] / 100.0) * zeta_belt_lin
@@ -997,6 +1161,65 @@ def _recommend_shaper(
 
     # Estimate residual ringing risk (0 = crisp, >1 = visible ghosting)
     ringing_ratio = configured_accel / max(max_accel, 100.0)
+    damping_breakdown: dict[str, Any] = {}
+    if assembly is not None:
+        w_fr = shares_pct["frame"] / 100.0
+        w_bl = shares_pct["belt"] / 100.0
+        w_mt = shares_pct["motor"] / 100.0
+        w_bk = shares_pct["bracket"] / 100.0
+        d_lo_fr = (
+            max(0.0, struct_breakdown.damping_ratio - struct_breakdown.damping_ratio_low)
+            if struct_breakdown is not None and struct_breakdown.damping_ratio_low > 0.0
+            else 0.0
+        )
+        d_hi_fr = (
+            max(0.0, struct_breakdown.damping_ratio_high - struct_breakdown.damping_ratio)
+            if struct_breakdown is not None and struct_breakdown.damping_ratio_high > 0.0
+            else 0.0
+        )
+        cal_fr = float(struct_breakdown.calibrated_share) if struct_breakdown is not None else 0.0
+        ass_fr = float(struct_breakdown.assumed_share) if struct_breakdown is not None else 0.0
+        d_lo_bk = (
+            max(0.0, bkt_bd.damping_ratio - bkt_bd.damping_ratio_low)
+            if bkt_bd.damping_ratio_low > 0.0
+            else 0.0
+        )
+        d_hi_bk = (
+            max(0.0, bkt_bd.damping_ratio_high - bkt_bd.damping_ratio)
+            if bkt_bd.damping_ratio_high > 0.0
+            else 0.0
+        )
+        d_lo_tot = w_fr * d_lo_fr + w_bk * d_lo_bk
+        d_hi_tot = w_fr * d_hi_fr + w_bk * d_hi_bk
+        cal_share = w_fr * cal_fr + w_bl * belt_bd.calibrated_share + w_bk * bkt_bd.calibrated_share
+        ass_share = w_fr * ass_fr + w_bl * belt_bd.assumed_share + w_mt + w_bk * bkt_bd.assumed_share
+        damping_breakdown = {
+            "damping_ratio": round(zeta_fit, 5),
+            "damping_ratio_low": round(max(1e-3, zeta_fit - d_lo_tot), 5),
+            "damping_ratio_high": round(min(0.35, zeta_fit + d_hi_tot), 5),
+            "calibrated_share": round(min(1.0, max(0.0, cal_share)), 4),
+            "assumed_share": round(min(1.0, max(0.0, ass_share)), 4),
+            "components": {
+                "frame": round(w_fr * zeta_frame, 5),
+                "belt": round(w_bl * zeta_belt_lin, 5),
+                "motor": round(w_mt * zeta_motor_lin, 5),
+                "bracket": round(w_bk * zeta_bracket, 5),
+                "friction": round(zeta_friction, 5),
+                "nonlinear_delta": round(nl_zeta_delta, 5),
+                "umbilical": round(delta_zeta_umbilical, 5),
+                "grub_screw": round(delta_zeta_grub, 5),
+                "awd_sync": round(delta_zeta_awd, 5),
+                "tmd": round(delta_zeta_tmd, 5),
+                "active_imu": round(delta_zeta_active, 5),
+            },
+            "component_zeta": {
+                "frame": round(zeta_frame, 5),
+                "belt": round(zeta_belt_lin, 5),
+                "motor": round(zeta_motor_lin, 5),
+                "bracket": round(zeta_bracket, 5),
+            },
+            "bracket_source": str(details.get("k_structure_source", "material_bracket")),
+        }
     rec = InputShaperRecommendation(
         axis=axis,
         effective_freq_hz=f_eff,
@@ -1013,6 +1236,7 @@ def _recommend_shaper(
         moving_mass_kg=m_eff,
         damping_ratio=zeta_fit,
         drive_second_mode=drive_second_mode,
+        damping_breakdown=damping_breakdown,
     )
     return rec, graph
 
@@ -1935,7 +2159,10 @@ def _receptance_structural_freq_and_psd(
     rmodes: list[tuple[float, float]],
     fallback_hz: float,
     damping_ratio: float | None = None,
-) -> tuple[float, list[tuple[float, float]]]:
+    *,
+    cand_indices: list[int] | None = None,
+    mode_damping_fn: Any = None,
+) -> tuple[float, list[tuple[float, float] | tuple[float, float, float]]]:
     """Compute acceleration-weighted structural frequency & secondary PSD modes (B-02).
 
     Under Klipper input shaping, the max acceleration penalty of a resonant mode at
@@ -1945,10 +2172,11 @@ def _receptance_structural_freq_and_psd(
     cannot saturate internal structural modes to 1.0.
 
     Each secondary amplitude is scaled by how well the mode resolves from the dominant one
-    (``resolved_peak_fraction`` with ``damping_ratio``, the PSD damping of secondary modes), so a
-    neighbour fades in with separation instead of switching on. The dominant mode itself is left
-    out because the primary peak already carries it. The weighted frequency returned is an
-    average, not a resonance, so modes near it are not excluded.
+    (``resolved_peak_fraction`` with the mode's own MSE ``damping_ratio`` when supplied, else the
+    axis structural ``damping_ratio``), so a neighbour fades in with separation instead of
+    switching on. The dominant mode itself is left out because the primary peak already carries it.
+    The weighted frequency returned is an average, not a resonance, so modes near it are not
+    excluded.
 
     The 1 % weight cut is deliberately still a hard cut. A fade was tried (0.5-1 %, 0.75-1.25 %,
     0.5-2 % of the top weight) and made things worse: on machines whose top weight is a
@@ -1956,26 +2184,42 @@ def _receptance_structural_freq_and_psd(
     and passing those through intermediate strengths walked the shaper choice through more types
     (mass sweep: 3 jumps, worst 27 % with the cut; 5 jumps, worst 45 % with the fade).
     """
-    weighted = [(f, abs(r), abs(r) / (f * f)) for f, r in rmodes if f >= 5.0 and abs(r) > 1e-24]
+    use_per_mode = cand_indices is not None and mode_damping_fn is not None and len(cand_indices) == len(rmodes)
+    weighted = [
+        (f, abs(r), abs(r) / (f * f), cand_indices[i] if use_per_mode else -1)
+        for i, (f, r) in enumerate(rmodes)
+        if f >= 5.0 and abs(r) > 1e-24
+    ]
     if not weighted:
         return fallback_hz, []
-    wmax = max(w for _, _, w in weighted)
+    wmax = max(w for _, _, w, _ in weighted)
     if wmax <= 1e-24:
         return fallback_hz, []
-    sig = [(f, r, w) for f, r, w in weighted if w >= 0.01 * wmax]
+    sig = [(f, r, w, ci) for f, r, w, ci in weighted if w >= 0.01 * wmax]
     if not sig:
         return fallback_hz, []
-    w_tot = sum(w for _, _, w in sig)
-    inv_f2 = sum(w / (f * f) for f, _, w in sig) / max(w_tot, 1e-24)
+    w_tot = sum(w for _, _, w, _ in sig)
+    inv_f2 = sum(w / (f * f) for f, _, w, _ in sig) / max(w_tot, 1e-24)
     eff_hz = 1.0 / math.sqrt(max(inv_f2, 1e-12))
 
-    dom_f, _, _ = max(sig, key=lambda item: item[2])
-    r_max = max(r for _, r, _ in sig)
-    sec_modes = []
-    for f, r, _ in sig:
-        resolved = resolved_peak_fraction(f - dom_f, dom_f, damping_ratio)
+    dom_f, _, _, dom_ci = max(sig, key=lambda item: item[2])
+    dom_zeta = float(mode_damping_fn(dom_ci)) if (use_per_mode and dom_ci >= 0) else None
+    zeta_ref = (
+        max(float(damping_ratio), dom_zeta)
+        if (dom_zeta is not None and dom_zeta > 0.0 and damping_ratio is not None)
+        else (dom_zeta if (dom_zeta is not None and dom_zeta > 0.0) else damping_ratio)
+    )
+    r_max = max(r for _, r, _, _ in sig)
+    sec_modes: list[tuple[float, float] | tuple[float, float, float]] = []
+    for f, r, _, ci in sig:
+        mode_zeta = float(mode_damping_fn(ci)) if (use_per_mode and ci >= 0) else None
+        resolved = resolved_peak_fraction(f - dom_f, dom_f, zeta_ref)
         if resolved > 0.0:
-            sec_modes.append((f, resolved * min(1.0, math.sqrt(r / max(r_max, 1e-18)))))
+            amp = resolved * min(1.0, math.sqrt(r / max(r_max, 1e-18)))
+            if mode_zeta is not None and mode_zeta > 0.0:
+                sec_modes.append((f, amp, mode_zeta))
+            else:
+                sec_modes.append((f, amp))
     return eff_hz, sec_modes
 
 
@@ -2477,17 +2721,28 @@ def _belt_tension_state(assembly: AssemblyModel) -> dict:
 
 
 def _merge_psd_modes(
-    base: list[tuple[float, float]], extra: list[tuple[float, float]]
-) -> list[tuple[float, float]]:
-    """Merge extra ``(freq_hz, relative_peak)`` PSD modes, keeping the taller of peaks within 3 Hz."""
+    base: list[tuple[float, float] | tuple[float, float, float]],
+    extra: list[tuple[float, float] | tuple[float, float, float]],
+) -> list[tuple[float, float] | tuple[float, float, float]]:
+    """Merge extra ``(freq_hz, relative_peak[, damping_ratio])`` PSD modes, keeping the taller of peaks within 3 Hz."""
     merged = list(base)
-    for f_e, p_e in extra:
-        for i, (f_b, p_b) in enumerate(merged):
+    for entry in extra:
+        f_e, p_e = float(entry[0]), float(entry[1])
+        z_e = float(entry[2]) if len(entry) >= 3 else None
+        for i, existing in enumerate(merged):
+            f_b, p_b = float(existing[0]), float(existing[1])
+            z_b = float(existing[2]) if len(existing) >= 3 else None
             if abs(f_b - f_e) < 3.0:
-                merged[i] = (f_b, max(p_b, p_e))
+                if p_e > p_b:
+                    if z_e is not None:
+                        merged[i] = (f_b, p_e, z_e)
+                    elif z_b is not None:
+                        merged[i] = (f_b, p_e, z_b)
+                    else:
+                        merged[i] = (f_b, p_e)
                 break
         else:
-            merged.append((f_e, p_e))
+            merged.append(entry)
     return merged
 
 
@@ -2856,19 +3111,20 @@ def solve_modal_fea(
         cy_car_rel[6 * bed_idx + 5] -= float(dr_th[0])
         cy_car_rel[6 * bed_idx + 3] += float(dr_th[2])
 
-    # Selected accelerometer datum extraction rows (probe_carto, probe_beacon, x_carriage, bed)
+    # Selected accelerometer datum extraction rows (probe_carto, probe_beacon, toolhead_board, x_carriage, bed)
     adxl_src = str(assembly.spec.toolhead.resolved_accelerometer_source)
-    use_custom_sensor_datum = adxl_src in ("probe_carto", "probe_beacon", "x_carriage", "bed")
+    use_custom_sensor_datum = adxl_src in ("probe_carto", "probe_beacon", "toolhead_board", "x_carriage", "bed")
     cx_sensor_rel = cx_rel
     cy_sensor_rel = cy_rel
-    if adxl_src in ("probe_carto", "probe_beacon"):
+    if adxl_src in ("probe_carto", "probe_beacon", "toolhead_board"):
         from printsim.geometry._builder_toolhead import resolve_probe_and_board_mounts
 
-        pb_info = resolve_probe_and_board_mounts(assembly.spec)["probe"]
-        probe_adxl_m = np.array(pb_info["adxl_offset_mm"], dtype=float) * 1e-3
-        p_probe_m = assembly.nodes[th_idx].position_m + probe_adxl_m
+        pb_all = resolve_probe_and_board_mounts(assembly.spec)
+        pb_info = pb_all["board_mount"] if adxl_src == "toolhead_board" else pb_all["probe"]
+        sensor_adxl_m = np.array(pb_info["adxl_offset_mm"], dtype=float) * 1e-3
+        p_sensor_m = assembly.nodes[th_idx].position_m + sensor_adxl_m
         junc_idx = node_idx.get(assembly.toolhead_junction_node_id, noz_idx)
-        dr_jp = p_probe_m - assembly.nodes[junc_idx].position_m
+        dr_jp = p_sensor_m - assembly.nodes[junc_idx].position_m
         cx_sensor_rel = np.zeros(n_dof, dtype=float)
         cy_sensor_rel = np.zeros(n_dof, dtype=float)
         cx_sensor_rel[6 * junc_idx + 0] = 1.0
@@ -2878,7 +3134,7 @@ def solve_modal_fea(
         cy_sensor_rel[6 * junc_idx + 5] = float(dr_jp[0])
         cy_sensor_rel[6 * junc_idx + 3] = -float(dr_jp[2])
         if bed_idx is not None:
-            dr_pb = p_probe_m - assembly.nodes[bed_idx].position_m
+            dr_pb = p_sensor_m - assembly.nodes[bed_idx].position_m
             cx_sensor_rel[6 * bed_idx + 0] -= 1.0
             cx_sensor_rel[6 * bed_idx + 4] -= float(dr_pb[2])
             cx_sensor_rel[6 * bed_idx + 5] += float(dr_pb[1])
@@ -2939,7 +3195,7 @@ def solve_modal_fea(
         if use_custom_sensor_datum:
             c_sens_x_raw = float(cx_sensor_rel[free_dofs] @ u_x_stat)
             c_sens_y_raw = float(cy_sensor_rel[free_dofs] @ u_y_stat)
-            if adxl_src in ("probe_carto", "probe_beacon"):
+            if adxl_src in ("probe_carto", "probe_beacon", "toolhead_board"):
                 flip_s_x = c_sens_x_raw < c_car_x_raw
                 flip_s_y = c_sens_y_raw < c_car_y_raw
                 c_struct_fe_sens_x = max(
@@ -2992,10 +3248,13 @@ def solve_modal_fea(
     ]
     receptance_x: list[tuple[float, float]] = []
     receptance_y: list[tuple[float, float]] = []
+    receptance_cand_idx: list[int] = []
     carriage_rec_x: list[tuple[float, float]] = []
     carriage_rec_y: list[tuple[float, float]] = []
+    carriage_rec_cand_idx: list[int] = []
     sensor_rec_x: list[tuple[float, float]] = []
     sensor_rec_y: list[tuple[float, float]] = []
+    sensor_rec_cand_idx: list[int] = []
 
     for idx in range(len(eigvals)):
         lam = max(float(eigvals[idx]), 0.0)
@@ -3207,18 +3466,22 @@ def solve_modal_fea(
                 is_local_paver_mode = ke_foot > 0.12
 
             if not is_isolated_panel_drum and not is_local_paver_mode and not is_mount_mode:
+                cand_i_cur = len(candidates)
                 receptance_x.append((freq_hz, comp_x_noz))
                 receptance_y.append((freq_hz, comp_y_noz))
+                receptance_cand_idx.append(cand_i_cur)
                 if noz_idx != th_idx:
                     rel_car_x_raw = float(cx_car_rel @ full_vec)
                     rel_car_y_raw = float(cy_car_rel @ full_vec)
                     carriage_rec_x.append((freq_hz, (rel_car_x_raw * pf_x) / (m_gen * lam)))
                     carriage_rec_y.append((freq_hz, (rel_car_y_raw * pf_y) / (m_gen * lam)))
+                    carriage_rec_cand_idx.append(cand_i_cur)
                 if use_custom_sensor_datum:
                     rel_sens_x_raw = float(cx_sensor_rel @ full_vec)
                     rel_sens_y_raw = float(cy_sensor_rel @ full_vec)
                     sensor_rec_x.append((freq_hz, (rel_sens_x_raw * pf_x) / (m_gen * lam)))
                     sensor_rec_y.append((freq_hz, (rel_sens_y_raw * pf_y) / (m_gen * lam)))
+                    sensor_rec_cand_idx.append(cand_i_cur)
 
         candidates.append(
             {
@@ -3356,8 +3619,27 @@ def solve_modal_fea(
         if nid and nid in node_idx and nid not in rot_node_ids:
             rot_node_ids.append(nid)
 
+    _cand_zeta_cache: dict[int, float] = {}
+
+    def _candidate_mode_zeta(cand_i: int) -> float:
+        cached = _cand_zeta_cache.get(cand_i)
+        if cached is not None:
+            return cached
+        c_item = candidates[cand_i]
+        f_k = float(c_item["freq_hz"])
+        # Round frequency to 1 Hz for Zener panel loss caching while staying accurate to <0.5%
+        f_q = round(f_k, 1) if f_k > 0.0 else None
+        mode_classes = classify_elements(assembly, system, freq_hz=f_q)
+        mode_bd = strain_energy_damping(
+            system, mode_classes, (c_item["full_vec"][free_dofs],), exclude=("isolator",)
+        )
+        z_k = float(min(0.20, max(1e-4, mode_bd.damping_ratio))) if mode_bd.total_energy_j > 0.0 else float(struct_zeta)
+        _cand_zeta_cache[cand_i] = z_k
+        return z_k
+
     def _build_mode_shape(
         c: dict,
+        cand_idx: int,
         mode_num: int,
         dom_axis: str,
         excited_axis: str,
@@ -3478,6 +3760,7 @@ def solve_modal_fea(
         }
 
         c_k = (float(c["rec_x"]) + float(c["rec_y"])) / max(freq_hz**2, 1.0)
+        mode_zeta = _candidate_mode_zeta(cand_idx)
         ms = ModeShape(
             mode_number=mode_num,
             frequency_hz=freq_hz,
@@ -3501,6 +3784,7 @@ def solve_modal_fea(
             accelerance_toolhead_xy=(float(c["acc_th"][0]), float(c["acc_th"][1])),
             accelerance_nozzle_xy=(float(c["acc_noz"][0]), float(c["acc_noz"][1])),
             nozzle_participation_xy=(float(c["noz_part"][0]), float(c["noz_part"][1])),
+            damping_ratio=mode_zeta,
         )
         return ms, c_k
 
@@ -3551,14 +3835,14 @@ def solve_modal_fea(
         if not c["is_isolated_panel_drum"] and not is_pure_vertical_z and not is_extra_feet_mode:
             if len(modes) < k_ret:
                 ms, c_k = _build_mode_shape(
-                    c, len(modes) + 1, dom_axis, excited_axis, noz_norm, th_norm, part
+                    c, cand_i, len(modes) + 1, dom_axis, excited_axis, noz_norm, th_norm, part
                 )
                 modes.append(ms)
                 mode_cks.append(c_k)
                 selected_candidates.append(c)
         elif len(fallback_modes) < k_ret:
             ms, c_k = _build_mode_shape(
-                c, len(fallback_modes) + 1, dom_axis, excited_axis, noz_norm, th_norm, part
+                c, cand_i, len(fallback_modes) + 1, dom_axis, excited_axis, noz_norm, th_norm, part
             )
             fallback_modes.append(ms)
             fallback_cks.append(c_k)
@@ -3611,13 +3895,23 @@ def solve_modal_fea(
             frame_damping_ratio=modal_frame_zeta,
             worst_print_mode_number=worst_print_mode_number,
             structural_psd_damping_ratio=psd_zeta,
+            structural_damping_x_ratio=struct_zeta_x,
+            structural_damping_y_ratio=struct_zeta_y,
         )
 
     struct_x, norm_scanned_x = _receptance_structural_freq_and_psd(
-        receptance_x, fundamental, damping_ratio=psd_zeta
+        receptance_x,
+        fundamental,
+        damping_ratio=struct_zeta_x,
+        cand_indices=receptance_cand_idx,
+        mode_damping_fn=_candidate_mode_zeta,
     )
     struct_y, norm_scanned_y = _receptance_structural_freq_and_psd(
-        receptance_y, fundamental, damping_ratio=psd_zeta
+        receptance_y,
+        fundamental,
+        damping_ratio=struct_zeta_y,
+        cand_indices=receptance_cand_idx,
+        mode_damping_fn=_candidate_mode_zeta,
     )
 
     # Labels read from the eigen-solution by energy and inertia shares, never by first match
@@ -3718,14 +4012,14 @@ def solve_modal_fea(
     # modes. Peak height relative to the axis' main resonance (acceleration response to the same
     # swept force): (A_k / (2 zeta_mount)) / ((1 / m) / (2 zeta_main)) = m A_k zeta_main / zeta_mount.
     mount_zeta = max(float(feet_cfg.get("mount_damping_ratio", 0.05)), 0.005) if has_feet else 0.05
-    mount_adxl_x: list[tuple[float, float]] = []
-    mount_adxl_y: list[tuple[float, float]] = []
+    mount_adxl_x: list[tuple[float, float] | tuple[float, float, float]] = []
+    mount_adxl_y: list[tuple[float, float] | tuple[float, float, float]] = []
     for mm in mount_modes:
         mm["adxl_x"] = min(1.0, m_x_eff * float(mm["a_x"]) * psd_zeta / mount_zeta)
         mm["adxl_y"] = min(1.0, m_y_eff * float(mm["a_y"]) * psd_zeta / mount_zeta)
         if float(mm["freq_hz"]) >= MOUNT_MODE_BAND_FLOOR_HZ:
-            mount_adxl_x.append((float(mm["freq_hz"]), float(mm["adxl_x"])))
-            mount_adxl_y.append((float(mm["freq_hz"]), float(mm["adxl_y"])))
+            mount_adxl_x.append((float(mm["freq_hz"]), float(mm["adxl_x"]), mount_zeta))
+            mount_adxl_y.append((float(mm["freq_hz"]), float(mm["adxl_y"]), mount_zeta))
     mounting_dynamics: dict | None = None
     if has_feet:
         mounting_dynamics = _build_mounting_dynamics(
@@ -3759,10 +4053,18 @@ def solve_modal_fea(
 
     if use_custom_sensor_datum:
         struct_sens_x, norm_scanned_sens_x = _receptance_structural_freq_and_psd(
-            sensor_rec_x, fundamental, damping_ratio=psd_zeta
+            sensor_rec_x,
+            fundamental,
+            damping_ratio=struct_zeta_x,
+            cand_indices=sensor_rec_cand_idx,
+            mode_damping_fn=_candidate_mode_zeta,
         )
         struct_sens_y, norm_scanned_sens_y = _receptance_structural_freq_and_psd(
-            sensor_rec_y, fundamental, damping_ratio=psd_zeta
+            sensor_rec_y,
+            fundamental,
+            damping_ratio=struct_zeta_y,
+            cand_indices=sensor_rec_cand_idx,
+            mode_damping_fn=_candidate_mode_zeta,
         )
         r_key_x = "r_car_x" if adxl_src == "x_carriage" else "r_x"
         r_key_y = "r_car_y" if adxl_src == "x_carriage" else "r_y"
@@ -3805,6 +4107,9 @@ def solve_modal_fea(
         assembly=assembly,
         sensor_local_modes=board_x_modes,
         noise_floor_delta=rub_floor_x,
+        system=system,
+        lu_solver=lu_solver,
+        struct_breakdown=struct_damping_xy[0],
     )
     shaper_y, shaper_graph_y = _recommend_shaper(
         "Y",
@@ -3827,6 +4132,9 @@ def solve_modal_fea(
         assembly=assembly,
         sensor_local_modes=board_y_modes,
         noise_floor_delta=rub_floor_y,
+        system=system,
+        lu_solver=lu_solver,
+        struct_breakdown=struct_damping_xy[1],
     )
 
     adxl_vs_nozzle_diagnostic: dict | None = None
@@ -3854,6 +4162,9 @@ def solve_modal_fea(
                 psd_damping_ratio=struct_zeta_x,
                 assembly=assembly,
                 fast_diagnostic=True,
+                system=system,
+                lu_solver=lu_solver,
+                struct_breakdown=struct_damping_xy[0],
             )
         else:
             noz_clean_shaper_x, noz_clean_graph_x = shaper_x, shaper_graph_x
@@ -3879,15 +4190,26 @@ def solve_modal_fea(
                 psd_damping_ratio=struct_zeta_y,
                 assembly=assembly,
                 fast_diagnostic=True,
+                system=system,
+                lu_solver=lu_solver,
+                struct_breakdown=struct_damping_xy[1],
             )
         else:
             noz_clean_shaper_y, noz_clean_graph_y = shaper_y, shaper_graph_y
 
         struct_car_x, norm_scanned_car_x = _receptance_structural_freq_and_psd(
-            carriage_rec_x, fundamental, damping_ratio=psd_zeta
+            carriage_rec_x,
+            fundamental,
+            damping_ratio=struct_zeta_x,
+            cand_indices=carriage_rec_cand_idx,
+            mode_damping_fn=_candidate_mode_zeta,
         )
         struct_car_y, norm_scanned_car_y = _receptance_structural_freq_and_psd(
-            carriage_rec_y, fundamental, damping_ratio=psd_zeta
+            carriage_rec_y,
+            fundamental,
+            damping_ratio=struct_zeta_y,
+            cand_indices=carriage_rec_cand_idx,
+            mode_damping_fn=_candidate_mode_zeta,
         )
         c_struct_carriage_x = float(
             solve_mount_coupled_axis(
@@ -3924,6 +4246,9 @@ def solve_modal_fea(
             fast_diagnostic=True,
             sensor_local_modes=board_x_modes,
             noise_floor_delta=rub_floor_x,
+            system=system,
+            lu_solver=lu_solver,
+            struct_breakdown=struct_damping_xy[0],
         )
         car_shaper_y, car_graph_y = _recommend_shaper(
             "Y",
@@ -3947,6 +4272,9 @@ def solve_modal_fea(
             fast_diagnostic=True,
             sensor_local_modes=board_y_modes,
             noise_floor_delta=rub_floor_y,
+            system=system,
+            lu_solver=lu_solver,
+            struct_breakdown=struct_damping_xy[1],
         )
 
         def _build_adxl_diag_axis(
@@ -4190,9 +4518,15 @@ def solve_modal_fea(
         belt_dynamics=belt_dynamics,
         belt_span_modes=belt_span_modes,
         structural_psd_damping_ratio=psd_zeta,
+        structural_damping_x_ratio=struct_zeta_x,
+        structural_damping_y_ratio=struct_zeta_y,
+        damping_breakdown={
+            "x": shaper_x.damping_breakdown,
+            "y": shaper_y.damping_breakdown,
+        },
         axis_mode_amplitudes={
-            "x": axis_mode_amplitudes(modes, shaper_x, psd_zeta, "X", cross_accel_x),
-            "y": axis_mode_amplitudes(modes, shaper_y, psd_zeta, "Y", cross_accel_y),
+            "x": axis_mode_amplitudes(modes, shaper_x, struct_zeta_x, "X", cross_accel_x),
+            "y": axis_mode_amplitudes(modes, shaper_y, struct_zeta_y, "Y", cross_accel_y),
         },
     )
 
@@ -4208,31 +4542,35 @@ def axis_mode_amplitudes(
 ) -> list[dict[str, Any]]:
     """Other modes the toolhead sees when ``axis`` rings, within ``window`` of the axis mode.
 
-    Each is ``{freq_hz, label, source, toolhead_share, nozzle_share}``: the mode's peak acceleration
-    at the toolhead (carriage ADXL row) and at the nozzle, in the axis direction, relative to the
-    axis mode's, for the axis' inertial load. A structural mode's accelerance residue ``A_k`` against
-    the axis mode's ``1 / m_eff`` gives ``m_eff A_k zeta_axis / zeta_k`` (the peak of a resonance is
-    ``A / (2 zeta)``). The drive's rotor-belt mode and the A/B belt-mismatch cross mode come from
-    their own lumped models on the same basis. Not the compliance share: a mode can hold a large
-    share of the static compliance and still ring little at the toolhead, or the reverse.
-    ``f_axis_hz`` centres the window on the axis mode at another bed position.
+    Each is ``{freq_hz, label, source, toolhead_share, nozzle_share[, damping_ratio]}``: the mode's
+    peak acceleration at the toolhead (carriage ADXL row) and at the nozzle, in the axis direction,
+    relative to the axis mode's, for the axis' inertial load. A structural mode's accelerance
+    residue ``A_k`` against the axis mode's ``1 / m_eff`` gives ``m_eff A_k zeta_axis / zeta_k``
+    (the peak of a resonance is ``A / (2 zeta)``), using the mode's own MSE ``damping_ratio`` when
+    populated (> 0) and falling back to ``structural_zeta`` otherwise. The drive's rotor-belt mode
+    and the A/B belt-mismatch cross mode come from their own lumped models on the same basis. Not
+    the compliance share: a mode can hold a large share of the static compliance and still ring
+    little at the toolhead, or the reverse. ``f_axis_hz`` centres the window on the axis mode at
+    another bed position.
     """
     if rec is None or rec.effective_freq_hz <= 0.0 or rec.moving_mass_kg <= 0.0:
         return []
     f_axis = float(f_axis_hz) if f_axis_hz else float(rec.effective_freq_hz)
     zeta_axis = max(float(rec.damping_ratio), 1e-3)
-    zeta_k = max(float(structural_zeta), 1e-3)
+    zeta_default = max(float(structural_zeta), 1e-3)
     idx = 0 if axis.upper() == "X" else 1
     out: list[dict[str, Any]] = []
     for m in modes:
         if abs(m.frequency_hz - f_axis) > window * f_axis:
             continue
+        zeta_k = max(float(m.damping_ratio), 1e-3) if float(m.damping_ratio) > 0.0 else zeta_default
         scale = rec.moving_mass_kg * zeta_axis / zeta_k
         out.append(
             {
                 "freq_hz": round(float(m.frequency_hz), 2),
                 "label": m.mode_label,
                 "source": "structure",
+                "damping_ratio": round(zeta_k, 5),
                 "toolhead_share": round(scale * float(m.accelerance_toolhead_xy[idx]), 4),
                 "nozzle_share": round(scale * float(m.accelerance_nozzle_xy[idx]), 4),
             }

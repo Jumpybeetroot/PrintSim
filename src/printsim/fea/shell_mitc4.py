@@ -729,6 +729,17 @@ def bolted_panel_spacer_mechanics(
         }
 
     # Rigid spacer material properties (continuous_strip & bolt_standoffs)
+    from printsim.fea.modal_damping import LOSS_FACTOR_TABLE, component_loss_factor, material_component
+
+    eta_if = component_loss_factor("panel_bolted_flush", chamber_temp_c)
+    eta_bolt = component_loss_factor("steel", chamber_temp_c)
+    mat_key = material_component(spacer_mat)
+    eta_mat = (
+        component_loss_factor(mat_key, chamber_temp_c)
+        if mat_key in LOSS_FACTOR_TABLE
+        else 2.0 * float(getattr(spacer_mat, "damping_ratio", 0.01))
+    )
+
     e_eff_fn = getattr(spacer_mat, "effective_modulus_pa", None)
     e_inplane = (
         float(e_eff_fn(chamber_temp_c))
@@ -758,12 +769,14 @@ def bolted_panel_spacer_mechanics(
         k_if2 = 2.0 * max(k_sh_flush, 2.5e8) * clamp_sp
         c_bolt_grip = (t_eff**3) / (12.0 * e_bolt * i_bolt) + t_eff / (kappa_bolt * g_bolt * a_bolt)
         grip_share = 0.04 + 0.20 * (1.0 - clamp_sp)
-        k_shear_per_m = 1.0 / (
-            1.0 / max(k_if1, 1e3)
-            + 1.0 / max(k_if2, 1e3)
-            + 1.0 / max(k_sp_sh_per_m, 1e3)
-            + grip_share * pitch * c_bolt_grip
-        )
+        c_if1 = 1.0 / max(k_if1, 1e3)
+        c_if2 = 1.0 / max(k_if2, 1e3)
+        c_sp = 1.0 / max(k_sp_sh_per_m, 1e3)
+        c_bolt = grip_share * pitch * c_bolt_grip
+        c_tot = c_if1 + c_if2 + c_sp + c_bolt
+        k_shear_per_m = 1.0 / c_tot
+        # Compliance-weighted series MSE loss factor: bolted faying microslip + bulk strip + steel bolt
+        eta_strip = ((c_if1 + c_if2) * eta_if + c_sp * eta_mat + c_bolt * eta_bolt) / max(c_tot, 1e-18)
         k_normal_per_m = 1.0 / (1.0 / max(k_sp_n_per_m, 1e4) + 1.0 / k_n_flush)
 
         # Rotational stiffness: full strip width support + widened VDI 2230 cone
@@ -787,7 +800,7 @@ def bolted_panel_spacer_mechanics(
             "t_eff_m": float(t_eff),
             "comp_eff": 0.0,
             "mass_per_m_kg": float(mass_per_m_kg),
-            "loss_factor_override": None,
+            "loss_factor_override": float(eta_strip),
             "thermal_r_m2k_w": float(t_eff / k_mat),
             "has_perimeter_air_gap": False,
         }
@@ -815,13 +828,20 @@ def bolted_panel_spacer_mechanics(
         k_so_sh = 1.0 / max(c_so_sh, 1e-12)
         c_bolt_sh = (t_eff**3) / (12.0 * e_bolt * i_bolt) + t_eff / (kappa_bolt * g_bolt * a_bolt)
         k_bolt_sh = 1.0 / max(c_bolt_sh, 1e-12)
-        k_col_par = 1.0 / (1.0 / max(k_so_sh + k_bolt_sh, 1e3) + c_rock)
+        k_col_body = max(k_so_sh + k_bolt_sh, 1e3)
+        c_col_body = 1.0 / k_col_body
+        k_col_par = 1.0 / (c_col_body + c_rock)
 
         # Two discrete contact interfaces (panel<->standoff + standoff<->frame) in series;
         # concentrated 10 mm OD annulus contact is softer than a full-width continuous strip
         k_two_if = 0.40 * k_bolt_base * clamp_sp
-        k_shear_bolt = 1.0 / (1.0 / max(k_col_par, 1e3) + 1.0 / max(k_two_if, 1e3))
+        c_two_if = 1.0 / max(k_two_if, 1e3)
+        c_bolt_tot = (c_col_body + c_rock) + c_two_if
+        k_shear_bolt = 1.0 / c_bolt_tot
         k_shear_per_m = k_shear_bolt / pitch
+        # Parallel column body MSE (energy ~ stiffness) + series interface/rocking MSE (energy ~ compliance)
+        eta_col_body = (k_so_sh * eta_mat + k_bolt_sh * eta_bolt) / max(k_so_sh + k_bolt_sh, 1e-9)
+        eta_standoff = (c_col_body * eta_col_body + (c_rock + c_two_if) * eta_if) / max(c_bolt_tot, 1e-18)
 
         # Rotational stiffness: narrow lever arm (0.35 * d_od) & discrete cone fraction
         rot_eff = max(p_clamp * clamp_sp, 0.0) ** 2
@@ -841,7 +861,7 @@ def bolted_panel_spacer_mechanics(
             "t_eff_m": float(t_eff),
             "comp_eff": 0.0,
             "mass_per_m_kg": float(mass_per_m_kg),
-            "loss_factor_override": None,
+            "loss_factor_override": float(eta_standoff),
             "thermal_r_m2k_w": 0.0,
             "has_perimeter_air_gap": True,
         }

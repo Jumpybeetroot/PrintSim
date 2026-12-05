@@ -107,6 +107,11 @@ class AxisCalibrationResult:
     # whether it was divided by frequency here (False: the CSV already was).
     measured_psd_column: str = ""
     measured_psd_divided_by_frequency: bool = False
+    # De-windowed (true underlying resonance) damping ratios inverted through Klipper's Welch window
+    # and test_max_freq_hz cutoff (``psd_damping_reading.damping_ratio_from_reading``); None if the
+    # raw half-power reading lies outside the invertible range.
+    measured_damping_ratio_true: float | None = None
+    simulated_damping_ratio_true: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -121,6 +126,16 @@ class AxisCalibrationResult:
             "peak_error_pct": round(float(self.peak_error_pct), 2),
             "measured_damping_ratio": round(float(self.measured_damping_ratio), 4),
             "simulated_damping_ratio": round(float(self.simulated_damping_ratio), 4),
+            "measured_damping_ratio_true": (
+                round(float(self.measured_damping_ratio_true), 4)
+                if self.measured_damping_ratio_true is not None
+                else None
+            ),
+            "simulated_damping_ratio_true": (
+                round(float(self.simulated_damping_ratio_true), 4)
+                if self.simulated_damping_ratio_true is not None
+                else None
+            ),
             "measured_shaper": self.measured_shaper,
             "measured_shaper_freq_hz": round(float(self.measured_shaper_freq_hz), 2),
             "measured_max_accel_mm_s2": round(float(self.measured_max_accel_mm_s2), 0),
@@ -1162,7 +1177,14 @@ def _build_axis_result_from_context(
     ctx: _MeasuredAxisContext,
     sim_graph: AxisShaperGraph,
     max_freq_hz: float,
+    *,
+    sim_rec: Any = None,
 ) -> tuple[AxisCalibrationResult, list[str]]:
+    from printsim.fea.psd_damping_reading import (
+        KLIPPER_TEST_MAX_FREQ_HZ,
+        damping_ratio_from_reading,
+    )
+
     simulated_peak_hz, grid_freqs, sim_psd_grid = _sim_peak_within_band(sim_graph, max_freq_hz)
 
     meas_psd_interp = np.interp(grid_freqs, ctx.meas_freqs_band, ctx.meas_psd_band, left=0.0, right=0.0)
@@ -1175,6 +1197,29 @@ def _build_axis_result_from_context(
     peak_delta_hz = measured_peak_hz - simulated_peak_hz
     peak_error_pct = (peak_delta_hz / max(simulated_peak_hz, 1e-6)) * 100.0
     spectral_corr = _pearson_correlation(meas_norm, sim_norm)
+
+    st_max = getattr(spec.kinematics, "shaketune_test_max_freq_hz", None)
+    test_max_freq_hz = (
+        float(st_max)
+        if st_max is not None and float(st_max) > 0.0
+        else KLIPPER_TEST_MAX_FREQ_HZ
+    )
+    measured_damping_true = damping_ratio_from_reading(
+        ctx.measured_damping,
+        measured_peak_hz,
+        "half_power",
+        test_max_freq_hz=test_max_freq_hz,
+    )
+    rec_zeta = float(getattr(sim_rec, "damping_ratio", 0.0) or 0.0) if sim_rec is not None else 0.0
+    if rec_zeta > 0.0:
+        simulated_damping_true: float | None = rec_zeta
+    else:
+        simulated_damping_true = damping_ratio_from_reading(
+            float(sim_graph.damping_ratio),
+            simulated_peak_hz,
+            "half_power",
+            test_max_freq_hz=test_max_freq_hz,
+        )
 
     diags, adjustments = _build_axis_diagnostics(
         spec=spec,
@@ -1214,6 +1259,8 @@ def _build_axis_result_from_context(
         zv_readiness=ctx.zv_readiness,
         measured_psd_column=ctx.fit_psd.column,
         measured_psd_divided_by_frequency=ctx.fit_psd.divided_by_frequency,
+        measured_damping_ratio_true=measured_damping_true,
+        simulated_damping_ratio_true=simulated_damping_true,
     )
     return result, adjustments
 
@@ -1229,9 +1276,12 @@ def _build_report_from_contexts(
 
     for ax_key, ctx in contexts.items():
         sim_graph = modal_res.shaper_graph_x if ax_key == "X" else modal_res.shaper_graph_y
+        sim_rec = modal_res.shaper_x if ax_key == "X" else modal_res.shaper_y
         if sim_graph is None:
             raise RuntimeError(f"Modal FEA did not produce shaper_graph_{ax_key.lower()}.")
-        res_ax, adj_ax = _build_axis_result_from_context(spec, ctx, sim_graph, max_freq_hz)
+        res_ax, adj_ax = _build_axis_result_from_context(
+            spec, ctx, sim_graph, max_freq_hz, sim_rec=sim_rec
+        )
         axes_out[ax_key] = res_ax
         all_adjustments.extend(adj_ax)
 
