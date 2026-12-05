@@ -194,7 +194,10 @@ def test_per_mode_top_causes_and_energy_conservation_across_presets(preset_name:
         elem_blocks,
         lumped_blocks,
     )
-    assert u_total == pytest.approx(float(phi0 @ K_ff @ phi0), rel=1e-10)
+    # Element-sum vs global quadratic form is algebraically exact (max|K_ff - sum K_e| == 0),
+    # but float64 cancellation on stiff penalty springs scales as ||phi||^2 * ||K|| * eps / lam0
+    # (~1e-10 on Linux OpenBLAS vs ~1e-11 on Apple Accelerate for cartesian_bedslinger).
+    assert u_total == pytest.approx(float(phi0 @ K_ff @ phi0), rel=1e-8)
     assert u_total == pytest.approx(lam0, rel=1e-8)
     assert sum(float(g["energy"]) for g in u_groups.values()) == pytest.approx(u_total, rel=1e-9)
     assert t_total == pytest.approx(1.0, rel=1e-6)

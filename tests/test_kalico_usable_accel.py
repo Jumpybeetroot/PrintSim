@@ -601,6 +601,33 @@ def _mismatch_snapshot(mismatch_pct: float) -> dict:
     }
 
 
+def _assert_snapshot_matches_baseline(actual: object, expected: object, path: str = "") -> None:
+    """Compare rounded snapshot dicts allowing a 1-ULP rounding flip at .xx5 boundaries across BLAS backends."""
+    if isinstance(expected, dict):
+        assert isinstance(actual, dict), f"{path}: expected dict, got {type(actual).__name__}"
+        assert set(actual.keys()) == set(expected.keys()), f"{path}: key mismatch"
+        for k in expected:
+            _assert_snapshot_matches_baseline(actual[k], expected[k], f"{path}.{k}" if path else k)
+    elif isinstance(expected, list):
+        assert isinstance(actual, list) and len(actual) == len(expected), f"{path}: list shape mismatch"
+        for i, (a, e) in enumerate(zip(actual, expected)):
+            _assert_snapshot_matches_baseline(a, e, f"{path}[{i}]")
+    elif isinstance(expected, float):
+        assert isinstance(actual, (int, float)) and not isinstance(actual, bool), f"{path}: expected float"
+        if expected == 0.0 or path.endswith("max_accel_mm_s2"):
+            assert actual == expected, f"{path}: {actual} != {expected}"
+        elif path.endswith("_ratio"):
+            assert abs(actual - expected) <= 0.001 + 1e-12, f"{path}: {actual} != {expected} (±0.001)"
+        elif "compliance_share_pct" in path or "pluck_hz_" in path:
+            assert abs(actual - expected) <= 0.1 + 1e-12, f"{path}: {actual} != {expected} (±0.1)"
+        else:
+            # 2-decimal rounded frequencies / percentages (e.g. 100.614997 Hz sits 3e-6 Hz from
+            # the 100.615 half-step and rounds to 100.61 on Accelerate vs 100.62 on OpenBLAS).
+            assert abs(actual - expected) <= 0.01 + 1e-12, f"{path}: {actual} != {expected} (±0.01)"
+    else:
+        assert actual == expected, f"{path}: {actual!r} != {expected!r}"
+
+
 def test_belt_mismatch_zero_reproduces_the_numbers_before_it_reached_the_modal_solve() -> None:
     # Pinned to main's own output (re-pinned at 540b1df after PR #45 moved the stock numbers): main
     # has no belt A/B mismatch in the workspace map or the gantry model, so at 0% this branch must
@@ -632,7 +659,7 @@ def test_belt_mismatch_zero_reproduces_the_numbers_before_it_reached_the_modal_s
     # +0.02 Hz (129.02 -> 129.04 Hz), shaper_y effective_freq_hz (97.20 Hz) and both max_accel
     # limits (53,900 / 30,500 mm/s2) stay unchanged.
     expected = json.loads(BASELINE_ZERO_MISMATCH.read_text(encoding="utf-8"))
-    assert _mismatch_snapshot(0.0) == expected
+    _assert_snapshot_matches_baseline(_mismatch_snapshot(0.0), expected)
 
 
 def test_belt_mismatch_couples_x_and_y() -> None:
