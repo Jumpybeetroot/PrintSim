@@ -238,6 +238,8 @@ class AssemblyModel:
     # Toolhead position in the build volume as fractions of X / Y / Z travel (belt branch lengths)
     toolhead_rel_pos: tuple[float, float, float] = (0.5, 0.5, 0.5)
     suspension_line_tension_n: float = 0.0
+    foot_preload_stiffness_scale: float = 1.0
+    foot_preload_loss_scale: float = 1.0
     estimated_material_cost_usd: float = 0.0
     panel_rep_props: dict[str, float] | None = None
     panel_spacer_summary: dict[str, Any] | None = None
@@ -579,9 +581,7 @@ class AssemblyModel:
         bkt_id = self.spec.gantry.bracket_material
         bkt_info = GANTRY_BRACKET_CATALOG.get(bkt_id, GANTRY_BRACKET_CATALOG["abs_printed"])
         bkt_resolved = resolve_gantry_bracket(self.spec)
-        panels_active = bool(
-            self.spec.frame.enclosed_panels and self.spec.frame.panel_mounting != "none"
-        )
+        panels_active = bool(self.spec.frame.has_any_active_panel)
         rep_props = self.panel_rep_props
         if panels_active and rep_props is None:
             rep_h_m = (
@@ -600,6 +600,7 @@ class AssemblyModel:
                 rep_h_m,
                 self.spec.frame.panel_mounting,
                 bolted_to_gantry=self.spec.panels_bolted_to_gantry_effective,
+                chamber_temp_c=float(self.spec.frame.chamber_temp_c),
             )
         mount_pts = self._compute_bed_mount_points_mm()
         n_mount_pts = int(resolve_bed_mount(self.spec)["mount_points"])
@@ -911,6 +912,7 @@ class AssemblyModel:
                         "material_id": f_mat_id,
                         "material_name": f_mat.name,
                         "thickness_mm": f_thick_mm,
+                        "mounting": self.spec.frame.effective_panel_mounting(face),
                         "color_hex": f_mat.color_hex,
                     }
                     for face in ("rear", "left", "right", "top")
@@ -1044,6 +1046,7 @@ class AssemblyModel:
             "z_leadscrew_type": self.spec.bed.z_leadscrew_type,
             "effective_z_leadscrew_type": self.spec.bed.effective_z_leadscrew_type,
             "feet_type": self.spec.frame.feet_type,
+            "bench_surface": self.spec.frame.bench_surface,
             "suspension": (
                 {
                     "line": self.spec.frame.suspension_line,
@@ -1436,17 +1439,44 @@ def _apply_corner_joint_compliance(
     spec: PrinterSpec,
     col_length_m: float,
 ) -> None:
-    """Apply semi-rigid corner joint end-fixity knockdown to unpaneled vertical frame columns."""
+    """Apply semi-rigid corner joint end-fixity knockdown to vertical frame columns.
+
+    When all three vertical enclosure walls are flush-bolted slip-critical metal/CF plates
+    (or rigid metal continuous-strip spacers) without an explicit user ``corner_joint``
+    override, the full-height bolted plates act as integrated corner gussets bridging the
+    extrusion corners, so smearing unpaneled end-fixity across the entire column span is
+    skipped. Unpotted ACM, acrylic/PC, mixed polymer walls, soft gaskets, bolt standoffs,
+    and non-metal spacers do NOT rigidly lock extrusion corners and retain full corner-joint
+    compliance.
+    """
     jtype = spec.frame.corner_joint_type
-    bolted_panels = spec.frame.enclosed_panels and spec.frame.panel_mounting == "bolted_structural"
-    if bolted_panels and spec.frame.effective_panel_spacer_mode != "soft_gasket":
-        return
     ov_cj = spec.model_overrides.corner_joint
     has_cj_override = (
         ov_cj.k_t_n_per_mm is not None
         or ov_cj.k_r_inplane_nm_rad is not None
         or ov_cj.k_r_torsion_nm_rad is not None
     )
+    bolted_panels = spec.frame.enclosed_panels and all(
+        spec.frame.effective_panel_mounting(face) == "bolted_structural"
+        for face in ("rear", "left", "right")
+    )
+    if bolted_panels and not has_cj_override:
+        spacer_mode = spec.frame.effective_panel_spacer_mode
+        spacer_rigid_metal = spacer_mode == "none"
+        if spacer_mode == "continuous_strip":
+            from printsim.fea.shell_mitc4 import _rigid_spacer_clamp_eff
+
+            spacer_rigid_metal = _rigid_spacer_clamp_eff(get_material(spec.frame.panel_spacer_material)) >= 0.80
+        if spacer_rigid_metal:
+            from printsim.geometry._builder_panels import panel_bolt_clamp_factors
+
+            t_ch = float(spec.frame.chamber_temp_c)
+            wall_shear_effs = [
+                panel_bolt_clamp_factors(get_material(spec.frame.effective_panel_spec(face)[0]), t_ch)[1]
+                for face in ("rear", "left", "right")
+            ]
+            if min(wall_shear_effs) >= 0.50:
+                return
     if jtype == "rigid" and not has_cj_override:
         return
 
@@ -1661,48 +1691,152 @@ def _apply_frame_ballast(model: AssemblyModel) -> None:
 
 
 def _apply_feet_grounding(model: AssemblyModel) -> None:
-    """Replace rigid fixed feet with compliant benchtop isolator springs or overhead suspension lines."""
+    """Replace rigid fixed feet with compliant benchtop isolator springs, 2-DOF bench mass, or overhead suspension lines."""
     f_cfg = resolve_frame_feet(model.spec)
     if not f_cfg["is_compliant"]:
         return
 
     is_suspended = bool(f_cfg.get("is_suspended", False))
-    k_normal_n_m = float(f_cfg["k_axial_n_m"])
-    k_shear_n_m = float(f_cfg["k_lateral_n_m"])
-    if k_normal_n_m <= 0.0:
-        k_normal_n_m = 1.0e8
-    if k_shear_n_m <= 0.0:
-        k_shear_n_m = 1.0e8
-    # A rope or line carries no moment; elastomer feet resist tilt over their ~40 mm contact patch.
-    k_rot_nm_rad = 0.0 if is_suspended else max(k_normal_n_m * (0.020**2), 40.0)
+    foot_is_compliant = bool(f_cfg.get("foot_is_compliant", False))
+    bench_is_compliant = bool(f_cfg.get("bench_is_compliant", False))
     line_length_m = float(f_cfg.get("line_length_m", 0.0))
 
+    base_nodes = _mount_base_nodes(model)
+    n_feet = max(len(base_nodes), 1)
     grounded_any = False
     foot_nodes: list[StructuralNode] = []
-    for node in _mount_base_nodes(model):
-        node.fixed = False
-        foot_nodes.append(node)
-        # Suspension lines pick the frame up at the corner directly above each foot (top frame
-        # corners on a CoreXY cube / delta towers); frames with no upright there hang by the base.
-        attach = _node_above(model, node) if is_suspended else node
-        gnd_pos = attach.position_m.copy()
-        gnd_pos[2] += line_length_m if is_suspended else -0.015
-        gnd_id = f"gnd_{node.id}"
-        model.nodes.append(StructuralNode(gnd_id, gnd_pos, fixed=True, role="ground"))
-        model.fastener_springs.append(
-            FastenerSpring(
-                id=f"feet_spring_{node.id}",
-                bay="feet",
-                shell_node_id=gnd_id,
-                frame_node_id=attach.id,
-                k_shear_n_m=k_shear_n_m,
-                k_normal_n_m=k_normal_n_m,
-                k_rot_nm_rad=k_rot_nm_rad,
-                normal_vec=(0.0, 0.0, 1.0),
-                offset_m=(0.0, 0.0, 0.0),
+    bench_nodes: list[StructuralNode] = []
+
+    if bench_is_compliant:
+        # True 2-DOF mount + benchtop stack:
+        #   printer corner -> [feet spring] -> bench corner (carrying M_bench/n) -> [bench spring] -> fixed ground
+        #   bench corners linked via strain-free rigid-arm bench_tie springs so tabletop moves as one rigid slab.
+        bench_mass_kg = max(float(f_cfg.get("bench_mass_kg", 0.0)), 0.1)
+        bench_k_ax = max(float(f_cfg.get("bench_k_axial_n_m", 0.0)), 1.0e5)
+        bench_k_lat = max(float(f_cfg.get("bench_k_lateral_n_m", 0.0)), 1.0e4)
+        bench_k_rot = max(bench_k_ax * (0.040**2), 100.0)
+        bench_eta = float(f_cfg.get("bench_loss_factor", 0.08))
+
+        if foot_is_compliant:
+            f_k_ax = max(float(f_cfg.get("foot_k_axial_n_m", 0.0)), 1.0)
+            f_k_lat = max(float(f_cfg.get("foot_k_lateral_n_m", 0.0)), 1.0)
+            f_k_rot = max(f_k_ax * (0.020**2), 40.0)
+            f_eta = float(f_cfg.get("foot_loss_factor", 0.12))
+        else:
+            # Printer bolted solidly to the compliant benchtop
+            f_k_ax = 5.0e8
+            f_k_lat = 5.0e8
+            f_k_rot = 1.0e6
+            f_eta = 0.0
+
+        per_bench_kg = bench_mass_kg / n_feet
+        for node in base_nodes:
+            node.fixed = False
+            foot_nodes.append(node)
+            bench_pos = node.position_m.copy()
+            bench_pos[2] -= 0.015
+            bench_id = f"bench_{node.id}"
+            b_node = StructuralNode(
+                bench_id, bench_pos, fixed=False, lumped_mass_kg=per_bench_kg, role="bench"
             )
-        )
-        grounded_any = True
+            model.nodes.append(b_node)
+            bench_nodes.append(b_node)
+
+            gnd_pos = bench_pos.copy()
+            gnd_pos[2] -= 0.020
+            gnd_id = f"gnd_{node.id}"
+            model.nodes.append(StructuralNode(gnd_id, gnd_pos, fixed=True, role="ground"))
+
+            # Layer 1: printer corner <-> benchtop corner
+            model.fastener_springs.append(
+                FastenerSpring(
+                    id=f"feet_spring_{node.id}",
+                    bay="feet",
+                    shell_node_id=bench_id,
+                    frame_node_id=node.id,
+                    k_shear_n_m=f_k_lat,
+                    k_normal_n_m=f_k_ax,
+                    k_rot_nm_rad=f_k_rot,
+                    normal_vec=(0.0, 0.0, 1.0),
+                    offset_m=(0.0, 0.0, 0.0),
+                    loss_factor_override=f_eta,
+                )
+            )
+            # Layer 2: benchtop corner <-> fixed floor
+            model.fastener_springs.append(
+                FastenerSpring(
+                    id=f"bench_spring_{node.id}",
+                    bay="bench",
+                    shell_node_id=gnd_id,
+                    frame_node_id=bench_id,
+                    k_shear_n_m=bench_k_lat,
+                    k_normal_n_m=bench_k_ax,
+                    k_rot_nm_rad=bench_k_rot,
+                    normal_vec=(0.0, 0.0, 1.0),
+                    offset_m=(0.0, 0.0, 0.0),
+                    loss_factor_override=bench_eta,
+                )
+            )
+            grounded_any = True
+
+        # Star of strain-free rigid-arm CBUSH ties uniting the tabletop corners into one rigid slab
+        if len(bench_nodes) >= 2:
+            b0 = bench_nodes[0]
+            k6_rigid = (5.0e8, 5.0e8, 5.0e8, 1.0e6, 1.0e6, 1.0e6)
+            for bj in bench_nodes[1:]:
+                half_vec = 0.5 * (bj.position_m - b0.position_m)
+                model.fastener_springs.append(
+                    FastenerSpring(
+                        id=f"bench_tie_{b0.id}_{bj.id}",
+                        bay="bench_tie",
+                        shell_node_id=b0.id,
+                        frame_node_id=bj.id,
+                        k_shear_n_m=5.0e8,
+                        k_normal_n_m=5.0e8,
+                        k_rot_nm_rad=1.0e6,
+                        normal_vec=(0.0, 0.0, 1.0),
+                        offset_m=(float(half_vec[0]), float(half_vec[1]), float(half_vec[2])),
+                        k_diag_6dof=k6_rigid,
+                        offset_frame_m=(float(-half_vec[0]), float(-half_vec[1]), float(-half_vec[2])),
+                        loss_factor_override=0.0,
+                    )
+                )
+    else:
+        k_normal_n_m = float(f_cfg["k_axial_n_m"])
+        k_shear_n_m = float(f_cfg["k_lateral_n_m"])
+        if k_normal_n_m <= 0.0:
+            k_normal_n_m = 1.0e8
+        if k_shear_n_m <= 0.0:
+            k_shear_n_m = 1.0e8
+        # A rope or line carries no moment; elastomer feet resist tilt over their ~40 mm contact patch.
+        k_rot_nm_rad = 0.0 if is_suspended else max(k_normal_n_m * (0.020**2), 40.0)
+        foot_loss_factor = float(f_cfg.get("loss_factor", 0.12))
+
+        for node in base_nodes:
+            node.fixed = False
+            foot_nodes.append(node)
+            # Suspension lines pick the frame up at the corner directly above each foot (top frame
+            # corners on a CoreXY cube / delta towers); frames with no upright there hang by the base.
+            attach = _node_above(model, node) if is_suspended else node
+            gnd_pos = attach.position_m.copy()
+            gnd_pos[2] += line_length_m if is_suspended else -0.015
+            gnd_id = f"gnd_{node.id}"
+            model.nodes.append(StructuralNode(gnd_id, gnd_pos, fixed=True, role="ground"))
+            model.fastener_springs.append(
+                FastenerSpring(
+                    id=f"feet_spring_{node.id}",
+                    bay="feet",
+                    shell_node_id=gnd_id,
+                    frame_node_id=attach.id,
+                    k_shear_n_m=k_shear_n_m,
+                    k_normal_n_m=k_normal_n_m,
+                    k_rot_nm_rad=k_rot_nm_rad,
+                    normal_vec=(0.0, 0.0, 1.0),
+                    offset_m=(0.0, 0.0, 0.0),
+                    loss_factor_override=foot_loss_factor,
+                )
+            )
+            grounded_any = True
 
     base_mass_kg = float(f_cfg.get("base_mass_kg", 0.0))
     if base_mass_kg > 0.0 and foot_nodes:
@@ -1714,6 +1848,44 @@ def _apply_feet_grounding(model: AssemblyModel) -> None:
         for node in model.nodes:
             if node.fixed and node.role == "mount":
                 node.fixed = False
+
+
+def _finalize_feet_preload_mechanics(model: AssemblyModel) -> None:
+    """Apply static-preload hyperelastic bottom-out stiffening & thermal softening to elastomer feet.
+
+    Runs after `_finalize_mass_and_cost` because per-foot static load ``M_total g / n_feet``
+    requires the full printer (+ paver/ballast) weight. No-op inside the optimal load window,
+    on suspended lines, or when the user manually overrides foot stiffness.
+    """
+    from printsim.fea.components import compute_foot_preload_state
+
+    f_cfg = resolve_frame_feet(model.spec)
+    if not f_cfg.get("foot_is_compliant", False) or f_cfg.get("is_suspended", False):
+        return
+    feet_springs = [sp for sp in model.fastener_springs if sp.bay == "feet"]
+    if not feet_springs:
+        return
+    preload = compute_foot_preload_state(
+        f_cfg,
+        total_mass_kg=float(model.total_mass_kg),
+        n_feet=len(feet_springs),
+        chamber_temp_c=float(model.spec.frame.chamber_temp_c),
+    )
+    k_scale = float(preload["stiffness_scale"])
+    l_scale = float(preload["loss_scale"])
+    if not bool(f_cfg.get("stiffness_overridden", False)):
+        model.foot_preload_stiffness_scale = k_scale
+        if abs(k_scale - 1.0) > 1e-6:
+            for sp in feet_springs:
+                sp.k_shear_n_m *= k_scale
+                sp.k_normal_n_m *= k_scale
+                sp.k_rot_nm_rad *= k_scale
+    if not bool(f_cfg.get("loss_factor_overridden", False)):
+        model.foot_preload_loss_scale = l_scale
+        if abs(l_scale - 1.0) > 1e-6:
+            for sp in feet_springs:
+                if sp.loss_factor_override is not None:
+                    sp.loss_factor_override = float(sp.loss_factor_override) * l_scale
 
 
 def _finalize_suspension_tension(model: AssemblyModel) -> None:
@@ -1822,6 +1994,7 @@ def build_assembly(
     _apply_mount_and_feet_damping(model)
     _finalize_mass_and_cost(model)
     _finalize_suspension_tension(model)
+    _finalize_feet_preload_mechanics(model)
     return model
 
 
@@ -1874,6 +2047,7 @@ def _build_custom_assembly(spec: PrinterSpec) -> AssemblyModel:
     _apply_mount_and_feet_damping(model)
     _finalize_mass_and_cost(model)
     _finalize_suspension_tension(model)
+    _finalize_feet_preload_mechanics(model)
     return model
 
 
@@ -2967,7 +3141,8 @@ def _finalize_mass_and_cost(model: AssemblyModel) -> None:
     cost += float(bkt_info["kit_cost_usd"])
 
     has_bed_node = bool(model.bed_node_id and model.bed_node_id in nmap)
-    lumped_mass = sum(n.lumped_mass_kg for n in model.nodes)
+    # Exclude supporting benchtop mass nodes (role="bench") from the printer's own BOM/shipping weight
+    lumped_mass = sum(n.lumped_mass_kg for n in model.nodes if n.role != "bench")
     bed_mass = model.spec.bed.mass_g * 1e-3
     bed_frame_mass = nmap["bed_frame"].lumped_mass_kg if "bed_frame" in nmap else 0.0
     bed_node_mass = (nmap[model.bed_node_id].lumped_mass_kg if has_bed_node else 0.0) + bed_frame_mass

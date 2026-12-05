@@ -2717,13 +2717,8 @@ export const MetricsPanel: React.FC<Props> = ({
   }
 
   const { scores, static_fea: fea, modal_fea: mod, kinematics: kin, thermal: th, virtual_print: vp } = sim;
-  const curInertialFlex = Math.max(fea.accel_deflection_x_um, fea.accel_deflection_y_um);
-  const cmpInertialFlex = compareSim
-    ? Math.max(
-        compareSim.static_fea.accel_deflection_x_um,
-        compareSim.static_fea.accel_deflection_y_um
-      )
-    : undefined;
+  const curInertialFlex = inertialFlexUm(sim);
+  const cmpInertialFlex = compareSim ? inertialFlexUm(compareSim) : undefined;
 
   // Determine which detail cards moved vs comparison
   const structuralChanged =

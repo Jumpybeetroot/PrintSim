@@ -27,7 +27,14 @@ export function achievableAccelMmS2(sim: SimulationResponse): number {
 }
 
 export function inertialFlexUm(sim: SimulationResponse): number {
-  return Math.max(sim.static_fea.accel_deflection_x_um, sim.static_fea.accel_deflection_y_um);
+  const fea = sim.static_fea;
+  const fx = fea.structural_flex_x_um != null && fea.structural_flex_x_um > 0
+    ? fea.structural_flex_x_um
+    : fea.accel_deflection_x_um;
+  const fy = fea.structural_flex_y_um != null && fea.structural_flex_y_um > 0
+    ? fea.structural_flex_y_um
+    : fea.accel_deflection_y_um;
+  return Math.max(fx, fy);
 }
 
 export function buildCostUsd(sim?: SimulationResponse | null, bom?: PrinterBOMResponse | null): number | null {

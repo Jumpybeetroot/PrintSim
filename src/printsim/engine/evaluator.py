@@ -652,12 +652,19 @@ def _compute_scores_and_diagnostics(
             "Shaper and acceleration scores reflect only the remaining active subsystems."
         )
 
-    # 1. Structural score (inertial-only dynamic deflection at fixed 10k mm/s^2 reference,
+    # 1. Structural score (non-cancelling dynamic flex at fixed 10k mm/s^2 reference,
     #    high fundamental freq rewarded up to 200 Hz, SF >= 4)
-    inertial_defl_um = max(
-        float(static_fea.accel_deflection_x_um),
-        float(static_fea.accel_deflection_y_um),
+    sf_x = (
+        float(static_fea.structural_flex_x_um)
+        if getattr(static_fea, "structural_flex_x_um", 0.0) > 0.0
+        else float(static_fea.accel_deflection_x_um)
     )
+    sf_y = (
+        float(static_fea.structural_flex_y_um)
+        if getattr(static_fea, "structural_flex_y_um", 0.0) > 0.0
+        else float(static_fea.accel_deflection_y_um)
+    )
+    inertial_defl_um = max(sf_x, sf_y)
     eval_accel_for_static = max(
         float(
             accel_override_mm_s2
@@ -688,6 +695,12 @@ def _compute_scores_and_diagnostics(
                 mount_pen += 10.0
             if float(susp_info["static_stretch_mm"]) > 0.5 * float(susp_info["line_length_mm"]):
                 mount_pen += 8.0
+        stab_info = mount_dyn.get("stability")
+        if stab_info:
+            if stab_info.get("load_window_status") == "overloaded":
+                mount_pen += 3.0
+            if stab_info.get("tipping_risk"):
+                mount_pen += 4.0
     structural = max(0.0, min(100.0, 52.0 + freq_bonus - defl_pen - sf_pen - mount_pen))
 
     if modal_fea.fundamental_freq_hz < 40.0:
@@ -727,6 +740,24 @@ def _compute_scores_and_diagnostics(
                 f"Suspension line overstretched ({suspension['static_stretch_mm']:.0f} mm static stretch on a "
                 f"{suspension['line_length_mm']:.0f} mm line): elastic cord this soft bottoms out; "
                 "use a stiffer line or more strands."
+            )
+    mount_stab = mount_dyn.get("stability")
+    if mount_stab:
+        if mount_stab.get("load_window_status") == "overloaded":
+            diag.append(
+                f"Isolator feet are overloaded ({mount_stab['per_foot_load_n']:.1f} N/foot vs "
+                f"{mount_stab['load_max_n']:.1f} N max rated; {mount_stab['preload_stiffness_scale']:.1f}x bottom-out stiffening)."
+            )
+        if mount_stab.get("walking_risk"):
+            diag.append(
+                f"Printer walking / foot-slip risk at {mount_stab['eval_accel_mm_s2']:.0f} mm/s² "
+                f"(peak lateral shear {mount_stab['peak_foot_shear_n']:.1f} N vs "
+                f"{mount_stab['static_friction_limit_n']:.1f} N friction, SF={mount_stab['slip_safety_factor']:.2f})."
+            )
+        if mount_stab.get("tipping_risk"):
+            diag.append(
+                f"Dynamic corner lift-off / rocking margin is low (tipping SF={mount_stab['tipping_safety_factor']:.2f} "
+                f"at {mount_stab['eval_accel_mm_s2']:.0f} mm/s²); bolt the frame or add base ballast/paver."
             )
     if inertial_defl_um > 35.0:
         diag.append(
@@ -786,6 +817,59 @@ def _compute_scores_and_diagnostics(
             "Flying-gantry CoreXY (belted_quad_z): structural panels bolt only to the outer frame perimeter "
             "and cannot couple into the moving Z gantry beams (main limit: unbraced gantry Y-rail load path)."
         )
+    if spec.frame.enclosed_panels and spec.frame.panel_mounting != "none":
+        ch_t = float(spec.frame.chamber_temp_c)
+        if ch_t >= 50.0:
+            active_faces = ("rear", "left", "right") + (("top",) if spec.frame.top_panel else ())
+            seen_panel_mats: set[str] = set()
+            frame_mat = get_material(spec.frame.material)
+            panel_span_mm = max(
+                float(spec.frame.width_mm),
+                float(spec.frame.depth_mm),
+                float(spec.frame.height_mm),
+            )
+            for face in active_faces:
+                mat_id, _ = spec.frame.effective_panel_spec(face)
+                if mat_id in seen_panel_mats:
+                    continue
+                seen_panel_mats.add(mat_id)
+                pmat = get_material(mat_id)
+                if (
+                    pmat.sandwich is not None
+                    and pmat.sandwich.core_softening_temp_c is not None
+                    and ch_t >= 60.0
+                ):
+                    core_ret_pct = pmat.sandwich.core_modulus_retention_at_temp(ch_t) * 100.0
+                    g_core_mpa = pmat.sandwich.core_shear_modulus_at_temp_pa(ch_t) * 1e-6
+                    if ch_t >= 80.0:
+                        diag.append(
+                            f"ACM panel LDPE core exceeds 80 C rated ceiling at {ch_t:.0f} C chamber "
+                            f"('{pmat.id}' retains {core_ret_pct:.0f}% core shear modulus, G_core = {g_core_mpa:.0f} MPa): "
+                            "severe bolt preload relaxation and core creep/delamination risk; switch to solid aluminum sheet."
+                        )
+                    else:
+                        diag.append(
+                            f"ACM panel LDPE core softening in heated chamber ({ch_t:.0f} C, approaching 80 C ceiling; "
+                            f"'{pmat.id}' retains {core_ret_pct:.0f}% core shear modulus, G_core = {g_core_mpa:.0f} MPa): "
+                            "unpotted M5 bolt preload creeps under heat; use solid aluminum sheet for structural hot chambers."
+                        )
+                elif (
+                    spec.frame.panel_mounting == "bolted_structural"
+                    and pmat.sandwich is None
+                    and pmat.youngs_modulus_pa < 10.0e9
+                    and pmat.thermal_expansion_1_k > 45.0e-6
+                ):
+                    delta_cte = max(0.0, float(pmat.thermal_expansion_1_k) - float(frame_mat.thermal_expansion_1_k))
+                    dl_mm = delta_cte * max(ch_t - 25.0, 0.0) * panel_span_mm
+                    near_tg = pmat.tg_c is not None and ch_t >= float(pmat.tg_c) - 20.0
+                    if dl_mm >= 0.40 or near_tg:
+                        e_ret_pct = pmat.modulus_retention_at_temp(ch_t) * 100.0
+                        diag.append(
+                            f"Bolted polymer panel CTE mismatch in heated chamber ({pmat.name} at {ch_t:.0f} C: "
+                            f"~{dl_mm:.2f} mm differential expansion across {panel_span_mm:.0f} mm vs {frame_mat.name}, "
+                            f"{e_ret_pct:.0f}% modulus retained): rigid perimeter M5 bolting risks bowing or hole crazing "
+                            "(slotting holes removes shear coupling); use clip_enclosure or solid aluminum sheet."
+                        )
 
     limits = (
         motion_limits

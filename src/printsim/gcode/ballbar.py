@@ -393,17 +393,61 @@ def simulate_time_domain_metrology(
     v_scv = min(v_c, max(float(spec.kinematics.square_corner_velocity_mm_s) * 1e-3, 0.001))
 
     leg_len = 0.040
-    leg1 = _trapezoid_params(leg_len, 0.0, v_c, v_scv, a_c)
     leg2 = _trapezoid_params(leg_len, v_scv, v_c, 0.0, a_c)
-    t_corner = float(leg1[-1])
     t_tot_2 = float(leg2[-1])
     t_shaper_tail = max(float(shaper_x[1][-1]), float(shaper_y[1][-1]))
     t_dwell = max(0.06, t_shaper_tail + 0.04)
 
-    t_a = np.arange(0.0, t_corner + t_tot_2 + t_dwell + 0.5 * dt, dt, dtype=float)
-    x_ideal_a = _eval_trapezoid(t_a, leg1) - leg_len
-    y_ideal_a = _eval_trapezoid(t_a - t_corner, leg2)
-    r_ideal_a = np.column_stack([x_ideal_a, y_ideal_a])
+    # Sweep 4 quarter-period entry speeds around v_c (spanning 0.75 / f_dom_x of deceleration
+    # ramp duration T_dec) and select the worst-case constructive phase so natural frequencies
+    # cannot accidentally land in a single-pulse sin(pi * f * T_dec) = 0 cancellation notch.
+    f_dom_x = max(15.0, float(coupled.coupled_freq_x_hz))
+    dv_per = a_c / f_dom_x
+    v_max_leg1 = min(
+        v_c * 1.35,
+        math.sqrt(max(0.5 * v_scv * v_scv + a_c * leg_len, 1e-6)) * 0.95,
+    )
+    v_min_leg1 = max(v_scv + 0.03, min(v_c * 0.55, v_c - 0.5 * dv_per))
+    dv_span = min(dv_per, max(0.0, v_max_leg1 - v_min_leg1))
+    if dv_span > 1e-3:
+        v_lo = max(v_min_leg1, v_c - 0.5 * dv_span)
+        v_hi = min(v_max_leg1, v_lo + 0.75 * dv_span)
+        if v_hi < v_lo + 0.5 * dv_span:
+            v_lo = max(v_min_leg1, v_hi - 0.75 * dv_span)
+        v_phase_grid = [float(v) for v in np.linspace(v_lo, v_hi, 4)] if v_hi > v_lo + 1e-3 else [v_c]
+    else:
+        v_phase_grid = [v_c]
+
+    best_un_ptp = -1.0
+    t_a = np.empty(0, dtype=float)
+    t_corner = 0.0
+    x_ideal_a = np.empty(0, dtype=float)
+    y_ideal_a = np.empty(0, dtype=float)
+    r_ideal_a = np.empty((0, 2), dtype=float)
+    y_unshaped = np.empty((0, 2), dtype=float)
+
+    for v_leg1 in v_phase_grid:
+        leg1_k = _trapezoid_params(leg_len, 0.0, v_leg1, v_scv, a_c)
+        t_corner_k = float(leg1_k[-1])
+        t_a_k = np.arange(0.0, t_corner_k + t_tot_2 + t_dwell + 0.5 * dt, dt, dtype=float)
+        x_id_k = _eval_trapezoid(t_a_k, leg1_k) - leg_len
+        y_id_k = _eval_trapezoid(t_a_k - t_corner_k, leg2)
+        r_id_k = np.column_stack([x_id_k, y_id_k])
+        y_un_k = _run_zoh_lti(A_d, B_d, coupled.C_noz, coupled.D, r_id_k)
+        mask_un_k = (t_a_k >= t_corner_k) & (y_un_k[:, 1] <= 0.036)
+        un_ptp_k = (
+            float(np.max(y_un_k[mask_un_k, 0]) - np.min(y_un_k[mask_un_k, 0])) * 1e6
+            if np.any(mask_un_k)
+            else 0.0
+        )
+        if un_ptp_k > best_un_ptp:
+            best_un_ptp = un_ptp_k
+            t_a = t_a_k
+            t_corner = t_corner_k
+            x_ideal_a = x_id_k
+            y_ideal_a = y_id_k
+            r_ideal_a = r_id_k
+            y_unshaped = y_un_k
 
     if sh_used == "NONE":
         r_shaped_a = r_ideal_a
@@ -415,7 +459,6 @@ def simulate_time_domain_metrology(
             ]
         )
 
-    y_unshaped = _run_zoh_lti(A_d, B_d, coupled.C_noz, coupled.D, r_ideal_a)
     y_shaped = y_unshaped if sh_used == "NONE" else _run_zoh_lti(A_d, B_d, coupled.C_noz, coupled.D, r_shaped_a)
 
     x_sh, y_sh = y_shaped[:, 0], y_shaped[:, 1]

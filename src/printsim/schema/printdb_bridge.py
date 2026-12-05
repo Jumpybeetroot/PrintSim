@@ -171,6 +171,7 @@ def hydrate_belt_catalog(catalog: dict[str, dict[str, Any]]) -> None:
     mapping: dict[str, str] = {
         "gt2_6mm": "components/belts/gates-2gt-6mm-ll",
         "gt2_9mm": "components/belts/gates-2gt-9mm-ll",
+        "gt3_9mm": "components/belts/gates-gt3-2mgt-9mm",
         "gt2_10mm": "components/belts/gates-2gt-10mm-ll",
         "gt3_10mm": "components/belts/gates-gt3-2mgt-10mm",
         "gt2_12mm": "components/belts/gates-2gt-12mm-ll",
@@ -221,6 +222,7 @@ def hydrate_hotend_catalog(catalog: dict[str, dict[str, Any]]) -> None:
         "monolith_50mm_hf": "components/hotends/monolith-50mm-hf-hotend",
         "trianglelab_dragon_ace_volcano": "components/hotends/trianglelab-dragon-ace-volcano",
         "trianglelab_chc_xl": "components/hotends/trianglelab-chc-xl",
+        "peopoly_lancer_long": "components/hotends/peopoly-lancer-long",
     }
     for key, rid in mapping.items():
         if key not in catalog:
@@ -350,6 +352,7 @@ MATERIAL_PRINTDB_MAP: dict[str, str] = {
     "copper_c110": "materials/copper-c110",
     "hardened_steel": "materials/hardened-tool-steel",
     "abs_printed": "materials/generic-abs",
+    "abs_gf_printed": "materials/qidi-abs-gf25",
     "pa12_cf_printed": "materials/generic-pa12-cf15",
     "pet_cf_printed": "materials/generic-pet-cf15-annealed",
     "ppa_cf_printed": "materials/generic-ppa-cf-annealed",
@@ -644,3 +647,88 @@ def hydrate_z_probe_catalog(catalog: dict[str, dict[str, Any]]) -> None:
         if raw.get("interface"):
             entry["interface"] = str(raw["interface"])
         entry["printdb_id"] = rid
+
+
+def hydrate_frame_feet_catalog(catalog: dict[str, dict[str, Any]]) -> None:
+    """Hydrate benchtop isolator stiffnesses, tan(delta)(f) curves, and stiffening from PrintDB."""
+    feet_ref_id = "references/dynamics/benchtop-isolator-feet-stiffness"
+    bench_ref_id = "references/dynamics/bench-surface-impedance-and-transmissibility"
+    feet_consts = get_record_specs(feet_ref_id, si=False) or {}
+    bench_consts = get_record_specs(bench_ref_id, si=False) or {}
+    if not feet_consts and not bench_consts:
+        return
+
+    def _f(consts: dict[str, Any], key: str, fallback: float) -> float:
+        val = consts.get(key)
+        return float(val) if val is not None else float(fallback)
+
+    if "rubber_feet" in catalog:
+        e = catalog["rubber_feet"]
+        e["k_axial_n_per_mm"] = _f(feet_consts, "rubber_65a_k_axial_n_per_mm", e["k_axial_n_per_mm"])
+        e["k_lateral_n_per_mm"] = _f(feet_consts, "rubber_65a_k_lateral_n_per_mm", e["k_lateral_n_per_mm"])
+        e["mount_damping_ratio"] = _f(feet_consts, "rubber_65a_mount_damping_ratio", e["mount_damping_ratio"])
+        e["loss_factor"] = _f(feet_consts, "rubber_65a_tan_delta_ratio", e["loss_factor"])
+        e["dyn_stiffening_exp"] = _f(bench_consts, "rubber_65a_dyn_stiffening_exponent", e.get("dyn_stiffening_exp", 0.05))
+        e["printdb_id"] = feet_ref_id
+    if "anti_vib_pads" in catalog:
+        e = catalog["anti_vib_pads"]
+        e["k_axial_n_per_mm"] = _f(feet_consts, "anti_vib_pads_k_axial_n_per_mm", e["k_axial_n_per_mm"])
+        e["k_lateral_n_per_mm"] = _f(feet_consts, "anti_vib_pads_k_lateral_n_per_mm", e["k_lateral_n_per_mm"])
+        e["mount_damping_ratio"] = _f(feet_consts, "anti_vib_pads_mount_damping_ratio", e["mount_damping_ratio"])
+        e["loss_factor"] = 2.0 * float(e["mount_damping_ratio"])
+        e["printdb_id"] = feet_ref_id
+    if "hula_feet" in catalog:
+        e = catalog["hula_feet"]
+        e["k_axial_n_per_mm"] = _f(feet_consts, "hula_f8_22m_tpu95a_k_axial_n_per_mm", e["k_axial_n_per_mm"])
+        e["k_lateral_n_per_mm"] = _f(feet_consts, "hula_f8_22m_tpu95a_k_lateral_n_per_mm", e["k_lateral_n_per_mm"])
+        e["mount_damping_ratio"] = _f(feet_consts, "hula_f8_22m_tpu95a_mount_damping_ratio", e["mount_damping_ratio"])
+        e["loss_factor"] = 2.0 * float(e["mount_damping_ratio"])
+        e["dyn_stiffening_exp"] = _f(bench_consts, "hula_tpu95a_dyn_stiffening_exponent", e.get("dyn_stiffening_exp", 0.04))
+        e["printdb_id"] = feet_ref_id
+    if "sorbothane_50d" in catalog:
+        e = catalog["sorbothane_50d"]
+        e["k_axial_n_per_mm"] = _f(feet_consts, "sorbothane_50d_1p5in_k_axial_dyn_n_per_mm", e["k_axial_n_per_mm"])
+        e["k_lateral_n_per_mm"] = _f(feet_consts, "sorbothane_50d_1p5in_k_lateral_dyn_n_per_mm", e["k_lateral_n_per_mm"])
+        e["load_min_n"] = _f(feet_consts, "sorbothane_50d_1p5in_load_min_n", e.get("load_min_n", 31.1))
+        e["load_max_n"] = _f(feet_consts, "sorbothane_50d_1p5in_load_max_n", e.get("load_max_n", 62.3))
+        td5 = _f(feet_consts, "sorbothane_50d_tan_delta_5hz_ratio", 0.57)
+        td15 = _f(bench_consts, "sorbothane_50d_tan_delta_15hz_ratio", 0.62)
+        td30 = _f(feet_consts, "sorbothane_50d_tan_delta_30hz_ratio", 0.64)
+        td50 = _f(feet_consts, "sorbothane_50d_tan_delta_50hz_ratio", 0.65)
+        e["loss_factor"] = td15
+        e["mount_damping_ratio"] = 0.5 * td15
+        e["tan_delta_curve_hz"] = [(5.0, td5), (15.0, td15), (30.0, td30), (50.0, td50)]
+        e["dyn_stiffening_exp"] = _f(bench_consts, "sorbothane_50d_dyn_stiffening_exponent", e.get("dyn_stiffening_exp", 0.12))
+        e["printdb_id"] = feet_ref_id
+    if "paver_on_foam" in catalog:
+        e = catalog["paver_on_foam"]
+        e["k_axial_n_per_mm"] = _f(feet_consts, "paver_on_foam_k_axial_n_per_mm", e["k_axial_n_per_mm"])
+        e["k_lateral_n_per_mm"] = _f(feet_consts, "paver_on_foam_k_lateral_n_per_mm", e["k_lateral_n_per_mm"])
+        e["mount_damping_ratio"] = _f(feet_consts, "paver_on_foam_mount_damping_ratio", e["mount_damping_ratio"])
+        e["loss_factor"] = 2.0 * float(e["mount_damping_ratio"])
+        e["base_mass_kg"] = _f(feet_consts, "paver_on_foam_mass_kg", e["base_mass_kg"])
+        e["printdb_id"] = feet_ref_id
+
+
+def hydrate_bench_surface_catalog(catalog: dict[str, dict[str, Any]]) -> None:
+    """Hydrate bench/table support impedance and acoustic radiation gains from PrintDB."""
+    bench_ref_id = "references/dynamics/bench-surface-impedance-and-transmissibility"
+    consts = get_record_specs(bench_ref_id, si=False)
+    if not consts:
+        return
+
+    for key in ("concrete_granite", "heavy_workbench", "wood_desk", "light_table"):
+        if key not in catalog:
+            continue
+        e = catalog[key]
+        if consts.get(f"{key}_k_axial_n_per_mm") is not None:
+            e["k_axial_n_per_mm"] = float(consts[f"{key}_k_axial_n_per_mm"])
+        if consts.get(f"{key}_k_lateral_n_per_mm") is not None:
+            e["k_lateral_n_per_mm"] = float(consts[f"{key}_k_lateral_n_per_mm"])
+        if consts.get(f"{key}_mass_kg") is not None:
+            e["effective_mass_kg"] = float(consts[f"{key}_mass_kg"])
+        if consts.get(f"{key}_loss_factor_ratio") is not None:
+            e["loss_factor"] = float(consts[f"{key}_loss_factor_ratio"])
+        if consts.get(f"{key}_radiation_gain_db") is not None:
+            e["radiation_gain_db"] = float(consts[f"{key}_radiation_gain_db"])
+        e["printdb_id"] = bench_ref_id

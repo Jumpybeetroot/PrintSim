@@ -26,6 +26,40 @@ if TYPE_CHECKING:
     )
 
 
+def panel_bolt_clamp_factors(
+    pmat: MaterialSpec,
+    chamber_temp_c: float = 25.0,
+) -> tuple[float, float]:
+    """Return ``(preload_eff, shear_eff)`` for an M5 bolted panel-to-extrusion interface.
+
+    - ``preload_eff``: sustained axial clamping efficiency (governs out-of-plane VDI 2230 flange
+      rotation and spacer contact): 1.0 for solid metal-on-metal friction lock (3-5 N·m M5 torque),
+      0.80 for rigid thermoset CF plates, 0.20 * core_ret(T) for unpotted ACM / Dibond (soft LDPE
+      core crushes above ~0.6 N·m and relaxes preload in heated chambers), and 0.22 * E_ret(T) for
+      thermoplastic sheets (PMMA / PC torqued lightly to avoid crazing and thermal buckling).
+    - ``shear_eff``: effective in-plane Huth shear transfer factor combining preload loss with
+      clearance-hole micro-slip and unpotted sandwich skin-to-skin core shear lag (1.0 for
+      slip-critical solid metal, 0.80 for CF, 0.028 * core_ret(T) for unpotted ACM, and
+      0.044 * E_ret(T) for PMMA/PC in oversized thermal-expansion clearance holes).
+    """
+    sec = pmat.sandwich
+    if sec is not None:
+        core_ret = sec.core_modulus_retention_at_temp(chamber_temp_c)
+        preload_eff = 0.20 * core_ret
+        shear_eff = preload_eff * 0.14
+        return preload_eff, shear_eff
+    if pmat.youngs_modulus_pa < 10.0e9:
+        mod_ret = pmat.modulus_retention_at_temp(chamber_temp_c)
+        preload_eff = 0.22 * mod_ret
+        shear_eff = preload_eff * 0.20
+        return preload_eff, shear_eff
+    if pmat.id == "carbon_fiber_plate":
+        mod_ret = pmat.modulus_retention_at_temp(chamber_temp_c)
+        eff = 0.80 * mod_ret
+        return eff, eff
+    return 1.0, 1.0
+
+
 def panel_mechanical_properties(
     pmat: MaterialSpec,
     thickness_m: float,
@@ -33,19 +67,21 @@ def panel_mechanical_properties(
     bay_h_m: float,
     mounting: str,
     bolted_to_gantry: bool = False,
+    chamber_temp_c: float = 25.0,
 ) -> dict[str, float]:
     """Compute panel shear, flexural, Timoshenko buckling, Huth joint, and areal mass properties (SI).
 
     - Sandwich sheets (``pmat.sandwich`` set, e.g. ACM / Dibond: 0.3 mm Al skins on an LDPE
       core, 3A Composites DIBOND data sheet) take in-plane shear, plate rigidity, Allen core
-      shear and areal mass from ``SandwichPanelSection`` at the actual sheet thickness, with a
-      Timoshenko core-shear knockdown on flexural rigidity.
-    - Homogeneous solid sheets use isotropic thin-plate theory (``D = E t^3 / (12 (1-nu^2))``).
+      shear ``S = G_c(T) d^2 / t_c`` and areal mass from ``SandwichPanelSection`` at the actual
+      sheet thickness, with a Timoshenko core-shear knockdown on flexural rigidity.
+    - Homogeneous solid sheets use isotropic thin-plate theory with temperature-dependent
+      ``E(T)`` / ``G(T)`` (``D = E(T) t^3 / (12 (1-nu^2))``).
     - Applies Timoshenko shear-buckling / oil-canning knockdown ``psi_buckle in [0.22, 1.0]``.
     - Models perimeter bolted fastener shear stiffness via the Huth-Schwarmann (1986) single-shear
       bolted joint formula (M5 fasteners on ~85 mm pitch into 2020/3030 T-slot flange) with
-      material-specific bearing thickness and clamping preload efficiency (solid metal friction-lock
-      vs unpotted ACM soft LDPE core crush vs polymer thermal-clearance holes).
+      material-specific bearing thickness, preload clamping efficiency, and clearance-hole /
+      core-shear-lag knockdown via :func:`panel_bolt_clamp_factors`.
     """
     t = max(float(thickness_m), 1e-4)
     sec = pmat.sandwich
@@ -59,7 +95,11 @@ def panel_mechanical_properties(
     if sec is not None:
         gt_0 = sec.in_plane_shear_stiffness_n_m(t)
         d_bend = sec.bending_rigidity_nm(t)
-        s_core = sec.transverse_shear_stiffness_n_m(t) if sec.core_thickness_m(t) > 1e-6 else 1e12
+        s_core = (
+            sec.transverse_shear_stiffness_n_m(t, chamber_temp_c)
+            if sec.core_thickness_m(t) > 1e-6
+            else 1e12
+        )
         # Sandwich Timoshenko flexural rigidity including soft core shear deformation
         flexural_d = 1.0 / (
             1.0 / max(d_bend, 1e-9) + ((math.pi / b_min) ** 2) / max(s_core, 1e-9)
@@ -69,18 +109,19 @@ def panel_mechanical_properties(
         t_bear = sec.skin_t_m(t)
         e_bear = sec.skin_modulus_pa
     else:
-        gt_0 = pmat.effective_shear_modulus_pa * t
-        flexural_d = (pmat.youngs_modulus_pa * (t**3)) / (
-            12.0 * (1.0 - pmat.poisson_ratio**2)
-        )
+        e_eff = pmat.effective_modulus_pa(chamber_temp_c)
+        g_eff = pmat.effective_shear_modulus_at_temp_pa(chamber_temp_c)
+        gt_0 = g_eff * t
+        flexural_d = (e_eff * (t**3)) / (12.0 * (1.0 - pmat.poisson_ratio**2))
         areal_mass = pmat.density_kg_m3 * t
         t_bear = t
-        e_bear = pmat.youngs_modulus_pa
+        e_bear = e_eff
 
     k_s = 5.34 + 4.0 * ((b_min / b_max) ** 2)
     n_xy_cr = k_s * (math.pi**2) * flexural_d / (b_min**2)
-    # Critical shear-buckling & thin-plate oil-canning transition (~40 kN/m -> 3-4 mm Al plate)
-    n_xy_ref = 40_000.0
+    # Thin-plate initial-imperfection & oil-canning knockdown (~18 kN/m transition: preserves
+    # thin 1.5-2 mm sheet oil-canning without heavily penalizing rigid 3-5 mm Al plates)
+    n_xy_ref = 18_000.0
     psi_buckle = 0.22 + 0.78 * (n_xy_cr / (n_xy_cr + n_xy_ref))
 
     h_eff = max(float(bay_h_m), 0.04)
@@ -114,21 +155,14 @@ def panel_mechanical_properties(
         )
         k_bolt = 1.0 / max(c_bolt, 1e-12)
 
-        # Clamping / preload efficiency (metal-on-metal friction lock vs soft LDPE core crush vs polymer)
-        if is_acm:
-            clamp_eff = 0.22
-        elif is_polymer:
-            clamp_eff = 0.30
-        elif is_composite:
-            clamp_eff = 0.80
-        else:
-            clamp_eff = 1.0
+        # Clamping preload & in-plane clearance-hole / core-shear-lag transfer efficiency
+        preload_eff, shear_eff = panel_bolt_clamp_factors(pmat, chamber_temp_c)
 
         # M5 bolts at ~85 mm pitch along loaded edge; top & bottom rows act in series (N_edge / 2)
         n_edge = max(3.0, round(w_eff / 0.085) + 1.0)
         n_eff = (n_edge * 0.5) * (1.35 if bolted_to_gantry else 1.0)
-        k_mount = n_eff * k_bolt * clamp_eff
-        eta_comp = 0.55 * clamp_eff * psi_buckle
+        k_mount = n_eff * k_bolt * shear_eff
+        eta_comp = 0.55 * preload_eff * psi_buckle
     else:
         k_mount = 0.0
         eta_comp = 0.0
@@ -202,8 +236,10 @@ def _panel_shear_params(spec: PrinterSpec) -> tuple[bool, str, MaterialSpec, flo
     pmat = get_material(spec.frame.panel_material)
     mounting = spec.frame.panel_mounting
     thickness_m = spec.frame.panel_thickness_mm * 1e-3
-    if not spec.frame.enclosed_panels or mounting == "none":
+    if not spec.frame.has_any_active_panel:
         return False, "none", pmat, thickness_m
+    if mounting == "none" and spec.frame.has_any_bolted_panel:
+        mounting = "bolted_structural"
     return True, mounting, pmat, thickness_m
 
 
@@ -225,6 +261,7 @@ def _add_shear_panel_bay(
     mounting: str,
     bolted_to_gantry: bool = False,
     wall_height_m: float | None = None,
+    chamber_temp_c: float = 25.0,
 ) -> tuple[float, float, dict[str, float]]:
     """Model a rectangular shear panel via massless equivalent X-pair diagonal truss struts.
 
@@ -245,6 +282,7 @@ def _add_shear_panel_bay(
             max(h, 0.04),
             mounting,
             bolted_to_gantry=bolted_to_gantry,
+            chamber_temp_c=chamber_temp_c,
         )
         return 0.0, 0.0, props
 
@@ -256,6 +294,7 @@ def _add_shear_panel_bay(
         prop_h,
         mounting,
         bolted_to_gantry=bolted_to_gantry,
+        chamber_temp_c=chamber_temp_c,
     )
     virtual_mat = _make_panel_virtual_material(pmat)
     diag_len = math.hypot(b, h)
@@ -464,58 +503,63 @@ def _add_corexy_shell_panels(
 
     h = float(np.linalg.norm(nmap["t_fl"].position_m - nmap["b_fl"].position_m))
     frame_prof = get_profile(spec.frame.profile)
-    spacer_mode = spec.frame.effective_panel_spacer_mode if mounting == "bolted_structural" else "none"
+    spacer_mode = spec.frame.effective_panel_spacer_mode
     spacer_mat = get_material(spec.frame.panel_spacer_material) if spacer_mode != "none" else None
     total_spacer_mass_kg = 0.0
     rep_spacer_res: dict[str, Any] | None = None
+
+    chamber_temp_c = float(spec.frame.chamber_temp_c)
 
     def _panel_material_terms(
         mat: MaterialSpec,
         t_m: float,
     ) -> tuple[float, float | None, float | None, MaterialSpec, float, float | None]:
-        """Return (e_mem_base, d_bend_base, g_trans_base, shell_material, clamp_eff, surface_e) for one sheet."""
+        """Return (e_mem_base, d_bend_base, g_trans_base, shell_material, preload_eff, surface_e) for one sheet."""
+        preload_eff, _ = panel_bolt_clamp_factors(mat, chamber_temp_c)
         sec = mat.sandwich
         if sec is not None:
             return (
                 sec.membrane_stiffness_n_m(t_m),
                 sec.bending_rigidity_nm(t_m),
-                max(sec.transverse_shear_stiffness_n_m(t_m), 1e3),
+                max(sec.transverse_shear_stiffness_n_m(t_m, chamber_temp_c), 1e3),
                 mat.model_copy(
                     update={
                         "poisson_ratio": sec.skin_poisson_ratio,
                         "yield_strength_pa": sec.skin_yield_strength_pa,
                     }
                 ),
-                0.22,
+                preload_eff,
                 # Stresses are recovered in the skins (the core carries no in-plane stress)
                 sec.skin_modulus_pa,
             )
-        clamp = (
-            0.30
-            if mat.youngs_modulus_pa < 10.0e9
-            else (0.80 if mat.id == "carbon_fiber_plate" else 1.0)
-        )
-        return mat.youngs_modulus_pa * t_m, None, None, mat, clamp, None
+        e_eff = mat.effective_modulus_pa(chamber_temp_c)
+        if abs(e_eff - mat.youngs_modulus_pa) > 1e-3 * mat.youngs_modulus_pa:
+            g_eff = mat.effective_shear_modulus_at_temp_pa(chamber_temp_c)
+            shell_mat = mat.model_copy(
+                update={
+                    "youngs_modulus_pa": e_eff,
+                    "shear_modulus_pa": g_eff,
+                }
+            )
+        else:
+            shell_mat = mat
+        return e_eff * t_m, None, None, shell_mat, preload_eff, None
 
     mat_terms_cache: dict[
         tuple[str, float], tuple[float, float | None, float | None, MaterialSpec, float, float | None]
     ] = {}
 
-    if bolted_to_gantry:
-        bay_list: list[tuple[str, str, str, str, str, tuple[float, float, float], float | None]] = [
-            ("rear_low", "b_rl", "b_rr", "g_rl", "g_rr", (0.0, 1.0, 0.0), h),
-            ("rear_top", "g_rl", "g_rr", "t_rl", "t_rr", (0.0, 1.0, 0.0), h),
-            ("left_low", "b_fl", "b_rl", "g_fl", "g_rl", (-1.0, 0.0, 0.0), h),
-            ("left_top", "g_fl", "g_rl", "t_fl", "t_rl", (-1.0, 0.0, 0.0), h),
-            ("right_low", "b_fr", "b_rr", "g_fr", "g_rr", (1.0, 0.0, 0.0), h),
-            ("right_top", "g_fr", "g_rr", "t_fr", "t_rr", (1.0, 0.0, 0.0), h),
-        ]
-    else:
-        bay_list = [
-            ("rear", "b_rl", "b_rr", "t_rl", "t_rr", (0.0, 1.0, 0.0), None),
-            ("left", "b_fl", "b_rl", "t_fl", "t_rl", (-1.0, 0.0, 0.0), None),
-            ("right", "b_fr", "b_rr", "t_fr", "t_rr", (1.0, 0.0, 0.0), None),
-        ]
+    bay_list: list[tuple[str, str, str, str, str, tuple[float, float, float], float | None]] = []
+    for wall, b0, b1, g0, g1, t0, t1, n_tup in (
+        ("rear", "b_rl", "b_rr", "g_rl", "g_rr", "t_rl", "t_rr", (0.0, 1.0, 0.0)),
+        ("left", "b_fl", "b_rl", "g_fl", "g_rl", "t_fl", "t_rl", (-1.0, 0.0, 0.0)),
+        ("right", "b_fr", "b_rr", "g_fr", "g_rr", "t_fr", "t_rr", (1.0, 0.0, 0.0)),
+    ):
+        if bolted_to_gantry and spec.frame.effective_panel_mounting(wall) == "bolted_structural":
+            bay_list.append((f"{wall}_low", b0, b1, g0, g1, n_tup, h))
+            bay_list.append((f"{wall}_top", g0, g1, t0, t1, n_tup, h))
+        else:
+            bay_list.append((wall, b0, b1, t0, t1, n_tup, None))
     if spec.frame.top_panel:
         bay_list.append(("top", "t_fl", "t_fr", "t_rl", "t_rr", (0.0, 0.0, 1.0), None))
     bays = tuple(bay_list)
@@ -544,6 +588,9 @@ def _add_corexy_shell_panels(
             continue
 
         is_split_wall = wall_h is not None
+        bay_mounting = spec.frame.effective_panel_mounting(bay)
+        if bay_mounting == "none":
+            continue
         bay_mat_id, bay_thick_mm = spec.frame.effective_panel_spec(bay)
         bay_pmat = get_material(bay_mat_id)
         bay_t_m = bay_thick_mm * 1e-3
@@ -563,8 +610,9 @@ def _add_corexy_shell_panels(
             bay_t_m,
             bw,
             prop_h,
-            mounting,
+            bay_mounting,
             bolted_to_gantry=is_split_wall,
+            chamber_temp_c=chamber_temp_c,
         )
         total_panel_mass_kg += bw * bh * props["areal_mass_kg_m2"]
         if rep_panel_props is None and bay in ("rear_low", "rear"):
@@ -581,7 +629,7 @@ def _add_corexy_shell_panels(
         # - bolted_structural with spacers/gaskets carries sp_mech["loss_factor_override"]
         #   (series-blended rigid spacer/interface < 0.22, or viscoelastic soft gasket 0.22-0.34).
         loss_factor_override: float | None = None
-        if mounting == "clip_enclosure":
+        if bay_mounting == "clip_enclosure":
             from printsim.fea.shell_mitc4 import clip_gasket_stiffness_per_m
 
             gasket = clip_gasket_stiffness_per_m(
@@ -596,7 +644,9 @@ def _add_corexy_shell_panels(
             gantry_mult = 1.35 if is_split_wall else 1.0
             k_mount_edge = n_edge_w * (props["k_mount_n_m"] / (0.5 * n_edge_w * gantry_mult))
             k_shear_per_m = k_mount_edge / max(bw, 0.04)
-            k_normal_per_m = max(1.0e6, 2.0 * k_shear_per_m)
+            # Series cap by M5 bolt + 2020/3030 T-slot lip axial stiffness (35 MN/m per bolt / 85 mm pitch)
+            k_n_bolt_lip_per_m = 3.5e7 / 0.085
+            k_normal_per_m = 1.0 / (1.0 / max(1.0e6, 2.0 * k_shear_per_m) + 1.0 / k_n_bolt_lip_per_m)
             k_rot_per_m = bolted_flange_rot_stiffness_per_m(
                 flexural_d_nm=props["flexural_d_nm"],
                 panel_t_m=bay_t_m,
@@ -635,7 +685,7 @@ def _add_corexy_shell_panels(
                     rep_spacer_res = sp_mech
 
         has_rear_z_col = (
-            mounting != "clip_enclosure"
+            bay_mounting != "clip_enclosure"
             and bay in ("rear", "rear_low", "rear_top")
             and spec.bed.z_drive in ("leadscrew_triple", "leadscrew_single")
             and "b_rear_mid" in nmap
@@ -803,7 +853,7 @@ def _add_corexy_shell_panels(
                 )
 
         if (
-            mounting == "bolted_structural"
+            bay_mounting == "bolted_structural"
             and spacer_mode == "continuous_strip"
             and spacer_mat is not None
             and spacer_mat.youngs_modulus_pa >= 2.0e9

@@ -471,10 +471,14 @@ def get_live_session() -> dict[str, Any]:
 def enqueue_command(cmd_type: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
     """Append a command with UUID and timestamp to studio_commands.json."""
     session_dir = get_session_dir()
+    payload_dict = dict(payload or {})
+    # Mirror payload fields at top level so Studio frontend (`StudioCommand`) reads
+    # `cmd.spec`, `cmd.view_mode`, `cmd.frames`, etc. directly while preserving `cmd.payload`.
     cmd = {
+        **payload_dict,
         "id": str(uuid.uuid4()),
         "type": cmd_type,
-        "payload": dict(payload or {}),
+        "payload": payload_dict,
         "created_at": _now_iso(),
     }
     with _session_lock(session_dir):

@@ -266,6 +266,7 @@ def get_superelement_fetcher() -> Callable[[str, str, Path], bool] | None:
 # ``materials/bambu-pps-cf``) with WASM-safe built-in fallbacks.
 _POLYMER_PRINTDB_IDS: dict[str, str] = {
     "abs_printed": "materials/generic-abs",
+    "abs_gf_printed": "materials/qidi-abs-gf25",
     "pet_cf_printed": "materials/bambu-pet-cf",
     "pa12_cf_printed": "materials/generic-pa12-cf15",
     "pc_pbt_gf_printed": "materials/treed-pc-pbt-gf",
@@ -278,6 +279,13 @@ _POLYMER_CREEP_FALLBACKS: dict[str, dict[str, float]] = {
         "hdt_c": 95.0,
         "tg_c": 105.0,
         "creep_limit_n": 45.0,
+        "water_absorption_pct": 0.25,
+        "infill_shell_factor": 0.78,
+    },
+    "abs_gf_printed": {
+        "hdt_c": 81.0,
+        "tg_c": 103.0,
+        "creep_limit_n": 62.0,
         "water_absorption_pct": 0.25,
         "infill_shell_factor": 0.78,
     },

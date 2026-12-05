@@ -1,6 +1,7 @@
 import type {
   BedMountType,
   BeltRoutingType,
+  BenchSurfaceType,
   BracketMaterialType,
   CornerJointType,
   ExtrusionFillingType,
@@ -120,9 +121,19 @@ export const GUIDED_BALLAST_LOCATIONS: Array<{ id: FrameBallastLocationType; lab
 export const GUIDED_FEET_OPTIONS: Array<{ id: FrameFeetType; label: string }> = [
   { id: "rubber_feet", label: "Rubber / TPU Feet (Stock)" },
   { id: "rigid_bolted", label: "Rigid / Bolted to Bench" },
-  { id: "anti_vib_pads", label: "Anti-Vibration Pads / HULA" },
+  { id: "hula_feet", label: "HULA Omnidirectional Feet (F8-22M + TPU)" },
+  { id: "sorbothane_50d", label: "Sorbothane 50D Hemispheres (High-Loss)" },
+  { id: "anti_vib_pads", label: "Soft Anti-Vibration Pads (Generic)" },
   { id: "paver_on_foam", label: "Concrete Paver on Foam (18 kg)" },
   { id: "suspended_lines", label: "Suspended From Overhead Lines" },
+];
+
+export const GUIDED_BENCH_SURFACES: Array<{ id: BenchSurfaceType; label: string }> = [
+  { id: "rigid", label: "Idealized Rigid Ground" },
+  { id: "concrete_granite", label: "Concrete Floor / Granite Slab" },
+  { id: "heavy_workbench", label: "Heavy Shop Workbench (Timber / Steel)" },
+  { id: "wood_desk", label: "Standard Wood Desk (IKEA Karlby / Office)" },
+  { id: "light_table", label: "Lightweight Hollow Table (IKEA Lack / Folding)" },
 ];
 
 export const GUIDED_SUSPENSION_LINES: Array<{ id: SuspensionLineType; label: string }> = [
@@ -135,6 +146,7 @@ export const GUIDED_SUSPENSION_LINES: Array<{ id: SuspensionLineType; label: str
 
 export const GUIDED_MOUNT_MATERIALS: Array<{ id: BracketMaterialType; label: string }> = [
   { id: "abs_printed", label: "Printed ABS / ASA" },
+  { id: "abs_gf_printed", label: "Printed ABS-GF25" },
   { id: "pet_cf_printed", label: "Printed PET-CF15" },
   { id: "pa12_cf_printed", label: "Printed PA12-CF" },
   { id: "pc_pbt_gf_printed", label: "Printed PC-PBT-GF" },

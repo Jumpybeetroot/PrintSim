@@ -68,6 +68,7 @@ export const Z_DRIVE_LABELS: Record<string, string> = {
 export const BELT_LABELS: Record<PrinterSpecData["gantry"]["belt"]["type"], string> = {
   gt2_6mm: "GT2 6mm",
   gt2_9mm: "GT2 9mm",
+  gt3_9mm: "GT3 (2MGT) 9mm",
   gt2_10mm: "GT2 10mm (Monolith)",
   gt3_10mm: "GT3 (2MGT) 10mm",
   gt2_12mm: "GT2 12mm",

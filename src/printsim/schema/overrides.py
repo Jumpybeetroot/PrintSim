@@ -41,10 +41,11 @@ class ExtrusionFillingOverride(BaseModel):
 
 
 class FrameFeetOverride(BaseModel):
-    """Explicit overrides for benchtop frame feet stiffness, damping, and paver base mass."""
+    """Explicit overrides for benchtop frame feet stiffness, loss factor, damping, and paver base mass."""
 
     k_axial_n_per_mm: float | None = Field(None, ge=0.01, le=1e6)
     k_lateral_n_per_mm: float | None = Field(None, ge=0.01, le=1e6)
+    loss_factor: float | None = Field(None, ge=0.0, le=1.5)
     damping_delta: float | None = Field(None, ge=0.0, le=0.08)
     base_mass_kg: float | None = Field(None, ge=0.0, le=200.0)
 
@@ -297,6 +298,12 @@ def resolve_frame_feet(spec: PrinterSpec) -> dict[str, Any]:
     line_loss_factor = 0.0
     line_design_factor = 5.0
     mount_damping_ratio = float(base_entry.get("mount_damping_ratio", 0.05))
+    base_loss_factor = float(
+        base_entry.get(
+            "loss_factor",
+            0.0 if feet_type == "rigid_bolted" else 2.0 * mount_damping_ratio,
+        )
+    )
     if is_suspended:
         line_id = str(spec.frame.suspension_line)
         line_entry = _p.SUSPENSION_LINE_CATALOG.get(
@@ -306,6 +313,7 @@ def resolve_frame_feet(spec: PrinterSpec) -> dict[str, Any]:
         line_break_n = float(line_entry["break_strength_n"])
         line_loss_factor = float(line_entry["loss_factor"])
         line_design_factor = float(line_entry.get("design_factor", 5.0))
+        base_loss_factor = line_loss_factor
         # Hysteretic loss factor eta -> equivalent viscous damping ratio eta / 2 at resonance
         mount_damping_ratio = max(0.5 * line_loss_factor, 0.005)
         line_length_m = max(float(spec.frame.suspension_length_mm), 50.0) * 1e-3
@@ -322,16 +330,109 @@ def resolve_frame_feet(spec: PrinterSpec) -> dict[str, Any]:
     damping_delta = float(ov.damping_delta) if ov.damping_delta is not None else base_damping
     mass_kg = float(ov.base_mass_kg) if ov.base_mass_kg is not None else base_mass_kg
 
-    is_compliant = (
+    foot_is_compliant = (
         (feet_type != "rigid_bolted")
         or (ov.k_axial_n_per_mm is not None and ov.k_axial_n_per_mm > 0.0)
         or (ov.k_lateral_n_per_mm is not None and ov.k_lateral_n_per_mm > 0.0)
     )
+    loss_factor_overridden = ov.loss_factor is not None
+    if loss_factor_overridden:
+        foot_loss_factor = float(ov.loss_factor)
+    elif feet_type == "rigid_bolted" and foot_is_compliant:
+        # User turned rigid_bolted into compliant custom feet via stiffness overrides: default to 65A rubber loss
+        foot_loss_factor = 0.12
+    else:
+        foot_loss_factor = base_loss_factor
+
+    foot_k_axial_n_m = k_axial_n_mm * 1e3
+    foot_k_lat_n_m = k_lat_n_mm * 1e3
+    tan_delta_curve_hz = [
+        (float(f_pt), float(eta_pt))
+        for f_pt, eta_pt in (base_entry.get("tan_delta_curve_hz") or [])
+    ]
+    dyn_stiffening_ref_hz = float(base_entry.get("dyn_stiffening_ref_hz", 15.0))
+    dyn_stiffening_exp = float(base_entry.get("dyn_stiffening_exp", 0.0))
+
+    # Supporting bench / table impedance (default "rigid" is an exact infinite-impedance no-op).
+    # Suspended printers hang from overhead lines and do not contact the bench surface.
+    bench_surface = str(getattr(spec.frame, "bench_surface", "rigid") or "rigid")
+    bench_entry = _p.BENCH_SURFACE_CATALOG.get(bench_surface, _p.BENCH_SURFACE_CATALOG["rigid"])
+    bench_k_axial_n_m = float(bench_entry.get("k_axial_n_per_mm", 0.0)) * 1e3
+    bench_k_lat_n_m = float(bench_entry.get("k_lateral_n_per_mm", 0.0)) * 1e3
+    bench_mass_kg = float(bench_entry.get("effective_mass_kg", 0.0))
+    bench_loss_factor = float(bench_entry.get("loss_factor", 0.0))
+    bench_radiation_gain_db = float(bench_entry.get("radiation_gain_db", 0.0))
+    bench_is_compliant = (
+        (not is_suspended)
+        and bench_surface != "rigid"
+        and (bench_k_axial_n_m > 0.0 or bench_k_lat_n_m > 0.0)
+    )
+
+    is_compliant = foot_is_compliant or bench_is_compliant
+    if bench_is_compliant and foot_is_compliant:
+        # Series stiffness 1/k_eff = 1/k_foot + 1/k_bench and compliance-weighted series loss factor
+        k_eff_axial_n_m = (
+            1.0 / (1.0 / foot_k_axial_n_m + 1.0 / bench_k_axial_n_m)
+            if (foot_k_axial_n_m > 0.0 and bench_k_axial_n_m > 0.0)
+            else (foot_k_axial_n_m or bench_k_axial_n_m)
+        )
+        k_eff_lat_n_m = (
+            1.0 / (1.0 / foot_k_lat_n_m + 1.0 / bench_k_lat_n_m)
+            if (foot_k_lat_n_m > 0.0 and bench_k_lat_n_m > 0.0)
+            else (foot_k_lat_n_m or bench_k_lat_n_m)
+        )
+        c_f = (1.0 / foot_k_lat_n_m) if foot_k_lat_n_m > 0.0 else 0.0
+        c_b = (1.0 / bench_k_lat_n_m) if bench_k_lat_n_m > 0.0 else 0.0
+        loss_factor = (
+            (c_f * foot_loss_factor + c_b * bench_loss_factor) / (c_f + c_b)
+            if (c_f + c_b) > 0.0
+            else foot_loss_factor
+        )
+    elif bench_is_compliant:
+        k_eff_axial_n_m = bench_k_axial_n_m
+        k_eff_lat_n_m = bench_k_lat_n_m
+        loss_factor = bench_loss_factor
+    else:
+        k_eff_axial_n_m = foot_k_axial_n_m
+        k_eff_lat_n_m = foot_k_lat_n_m
+        loss_factor = foot_loss_factor
+
+    if is_compliant:
+        mount_damping_ratio = max(0.5 * loss_factor, 0.005)
 
     return {
-        "k_axial_n_m": k_axial_n_mm * 1e3,
-        "k_lateral_n_m": k_lat_n_mm * 1e3,
+        "k_axial_n_m": k_eff_axial_n_m,
+        "k_lateral_n_m": k_eff_lat_n_m,
+        "loss_factor": loss_factor,
+        "loss_factor_overridden": loss_factor_overridden,
+        "stiffness_overridden": (
+            ov.k_axial_n_per_mm is not None or ov.k_lateral_n_per_mm is not None
+        ),
+        "foot_k_axial_n_m": foot_k_axial_n_m,
+        "foot_k_lateral_n_m": foot_k_lat_n_m,
+        "foot_loss_factor": foot_loss_factor,
+        "foot_is_compliant": foot_is_compliant,
+        "tan_delta_curve_hz": tan_delta_curve_hz,
+        "dyn_stiffening_ref_hz": dyn_stiffening_ref_hz,
+        "dyn_stiffening_exp": dyn_stiffening_exp,
+        "load_min_n": base_entry.get("load_min_n"),
+        "load_max_n": base_entry.get("load_max_n"),
+        "max_lateral_stroke_mm": base_entry.get("max_lateral_stroke_mm"),
+        "friction_mu": base_entry.get("friction_mu"),
+        "temp_soften_ref_c": float(base_entry.get("temp_soften_ref_c", 22.0)),
+        "temp_soften_per_c": float(base_entry.get("temp_soften_per_c", 0.0)),
+        "cost_usd": float(base_entry.get("cost_usd", 0.0)),
+        "kit_mass_g": float(base_entry.get("kit_mass_g", 0.0)),
+        "bench_surface": bench_surface,
+        "bench_surface_name": str(bench_entry.get("name", bench_surface)),
+        "bench_is_compliant": bench_is_compliant,
+        "bench_k_axial_n_m": bench_k_axial_n_m,
+        "bench_k_lateral_n_m": bench_k_lat_n_m,
+        "bench_mass_kg": bench_mass_kg,
+        "bench_loss_factor": bench_loss_factor,
+        "bench_radiation_gain_db": bench_radiation_gain_db,
         "damping_delta": damping_delta,
+        "damping_delta_overridden": ov.damping_delta is not None,
         "base_mass_kg": mass_kg,
         "is_compliant": is_compliant,
         "is_suspended": is_suspended,
@@ -345,6 +446,7 @@ def resolve_frame_feet(spec: PrinterSpec) -> dict[str, Any]:
         "mount_damping_ratio": mount_damping_ratio,
         "baseline_k_axial_n_per_mm": base_k_axial_n_mm,
         "baseline_k_lateral_n_per_mm": base_k_lat_n_mm,
+        "baseline_loss_factor": base_loss_factor,
         "baseline_damping_delta": base_damping,
         "baseline_base_mass_kg": base_mass_kg,
     }
@@ -927,12 +1029,14 @@ def build_effective_model_params(spec: PrinterSpec) -> dict[str, dict[str, Any]]
             "baseline": {
                 "k_axial_n_per_mm": round(float(ff["baseline_k_axial_n_per_mm"]), 2),
                 "k_lateral_n_per_mm": round(float(ff["baseline_k_lateral_n_per_mm"]), 2),
+                "loss_factor": round(float(ff["baseline_loss_factor"]), 4),
                 "damping_delta": round(float(ff["baseline_damping_delta"]), 6),
                 "base_mass_kg": round(float(ff["baseline_base_mass_kg"]), 3),
             },
             "effective": {
-                "k_axial_n_per_mm": round(float(ff["k_axial_n_m"]) * 1e-3, 2),
-                "k_lateral_n_per_mm": round(float(ff["k_lateral_n_m"]) * 1e-3, 2),
+                "k_axial_n_per_mm": round(float(ff["foot_k_axial_n_m"]) * 1e-3, 2),
+                "k_lateral_n_per_mm": round(float(ff["foot_k_lateral_n_m"]) * 1e-3, 2),
+                "loss_factor": round(float(ff["foot_loss_factor"]), 4),
                 "damping_delta": round(float(ff["damping_delta"]), 6),
                 "base_mass_kg": round(float(ff["base_mass_kg"]), 3),
             },
@@ -1366,18 +1470,19 @@ def _fmt_frame_feet_values(
     is_rigid: bool,
     k_axial_n_mm: float,
     k_lat_n_mm: float,
+    loss_factor: float,
     damping_delta: float,
     base_mass_kg: float,
 ) -> str:
     if is_rigid:
         return (
             f"k_axial = Fixed BC, k_lat = Fixed BC, "
-            f"Δζ = {damping_delta:.3f}, Base = {base_mass_kg:.1f} kg"
+            f"η = {loss_factor:.2f}, Base = {base_mass_kg:.1f} kg"
         )
     return (
         f"k_axial = {_fmt_num_compact(k_axial_n_mm)} N/mm, "
         f"k_lat = {_fmt_num_compact(k_lat_n_mm)} N/mm, "
-        f"Δζ = {damping_delta:.3f}, Base = {base_mass_kg:.1f} kg"
+        f"η = {loss_factor:.2f}, Base = {base_mass_kg:.1f} kg"
     )
 
 
@@ -1578,7 +1683,7 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
         )
 
     # 4. Enclosure Panels & Fasteners
-    if not spec.frame.enclosed_panels or spec.frame.panel_mounting == "none":
+    if not spec.frame.has_any_active_panel:
         panel_sel = "Open Frame (No Structural Panels)"
         panel_vals = "0 panels · t = 0.0 mm (unenclosed frame)"
         panel_trust = 95
@@ -1592,27 +1697,43 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
         p_t_m = spec.frame.panel_thickness_mm * 1e-3
         if p_sec is not None:
             # Sandwich sheet: membrane and bending stiffness differ, so quote both at this thickness
+            g_core_mpa = p_sec.core_shear_modulus_at_temp_pa(chamber_c) * 1e-6
+            core_ret_pct = p_sec.core_modulus_retention_at_temp(chamber_c) * 100.0
+            core_temp_note = (
+                f", G_core({chamber_c:.0f}°C) = {g_core_mpa:.0f} MPa ({core_ret_pct:.0f}%)"
+                if abs(chamber_c - 25.0) > 1.0 and p_sec.core_softening_temp_c is not None
+                else f", G_core = {g_core_mpa:.0f} MPa"
+            )
             p_stiff = (
                 f"{p_sec.skin_thickness_m * 1e3:.1f} mm skins, "
                 f"E_membrane = {p_sec.membrane_stiffness_n_m(p_t_m) / p_t_m * 1e-9:.1f} GPa, "
                 f"E_bending = {p_sec.equivalent_flexural_modulus_pa(p_t_m) * 1e-9:.1f} GPa, "
                 f"G = {p_sec.in_plane_shear_stiffness_n_m(p_t_m) / p_t_m * 1e-9:.2f} GPa"
+                f"{core_temp_note}"
             )
             p_rho = f"{p_sec.areal_mass_kg_m2(p_t_m):.2f} kg/m²"
             p_sec_basis = (
                 " Skin/core sandwich section reproduces the manufacturer's E·I, weight and thermal "
-                "resistance within 1 % at 2-6 mm."
+                "resistance within 1 % at 2-6 mm, with LDPE core thermal softening G_c(T)."
             )
         else:
             p_stiff = f"E = {p_e_gpa:.1f} GPa, G = {p_g_gpa:.2f} GPa"
             p_rho = f"ρ = {p_mat.density_kg_m3:,.0f} kg/m³"
             p_sec_basis = ""
-        if spec.frame.panel_mounting == "bolted_structural":
+        if spec.frame.has_any_bolted_panel:
+            from printsim.geometry._builder_panels import panel_bolt_clamp_factors
+
+            preload_eff, shear_eff = panel_bolt_clamp_factors(p_mat, chamber_c)
             panel_sel = f"Bolted Structural · {p_mat.name}"
             gantry_note = (
                 "gantry-coupled"
                 if spec.panels_bolted_to_gantry_effective
                 else "outer-frame only"
+            )
+            clamp_note = (
+                f", unpotted bolt shear {shear_eff * 100.0:.1f}% / preload {preload_eff * 100.0:.0f}%"
+                if shear_eff < 0.95
+                else ""
             )
             sp_mode = spec.frame.effective_panel_spacer_mode
             if sp_mode != "none":
@@ -1631,21 +1752,23 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
                 sp_tag = ""
             panel_vals = (
                 f"t = {spec.frame.panel_thickness_mm:.1f} mm, "
-                f"{p_stiff} ({gantry_note}){sp_tag}"
+                f"{p_stiff} ({gantry_note}{clamp_note}){sp_tag}"
             )
             panel_trust = 86 if sp_mode == "none" else 82
             panel_basis = (
-                "MITC4 Mindlin-Reissner shell plate FEM coupled via Huth-Schwarmann M3 bolt-bearing compliance."
+                "MITC4 Mindlin-Reissner shell plate FEM coupled via Huth-Schwarmann M5 bolt-bearing compliance "
+                "(unpotted ACM/polymer preload & clearance-hole shear reduction + gated corner-joint lock-up)."
                 + p_sec_basis
                 + (
                     " Frame-to-panel spacer/gasket interface modeled with Gent-Lindley / Timoshenko "
-                    "bolt-shank + eccentric Steiner offset mechanics."
+                    "bolt-shank + eccentric Steiner offset mechanics (series-bounded by flush bolting)."
                     if sp_mode != "none"
                     else ""
                 )
             )
             panel_caveat = (
-                "Huth fastener compliance (~70–85% certainty) varies with bolt spacing, washer clamping, and hole clearance."
+                "Fixed 85 mm bolt pitch; unpotted ACM assumes no crush sleeves/potted bushings, and same-printer "
+                "bolted ACM-vs-Al ADXL A/B sweeps (cold/hot) are still pending."
             )
         else:
             panel_sel = f"Clip-In Enclosure · {p_mat.name}"
@@ -1718,9 +1841,12 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
         is_rigid=ff_rigid,
         k_axial_n_mm=float(ff["k_axial_n_m"]) * 1e-3,
         k_lat_n_mm=float(ff["k_lateral_n_m"]) * 1e-3,
+        loss_factor=float(ff["loss_factor"]),
         damping_delta=float(ff["damping_delta"]),
         base_mass_kg=float(ff["base_mass_kg"]),
     )
+    if ff.get("bench_is_compliant"):
+        ff_vals = f"{ff_vals} ({ff['bench_surface_name']})"
     if ff_key == "rigid_bolted" and not ff_rigid:
         ff_trust = 58
         ff_basis = "User-overridden benchtop foot spring-damper impedance and base paver mass."
@@ -1740,6 +1866,12 @@ def build_model_confidence_audit(spec: PrinterSpec) -> dict[str, Any]:
                 is_rigid=(fid == "rigid_bolted"),
                 k_axial_n_mm=float(fentry["k_axial_n_per_mm"]),
                 k_lat_n_mm=float(fentry["k_lateral_n_per_mm"]),
+                loss_factor=float(
+                    fentry.get(
+                        "loss_factor",
+                        0.0 if fid == "rigid_bolted" else 2.0 * float(fentry.get("mount_damping_ratio", 0.05)),
+                    )
+                ),
                 damping_delta=float(fentry["damping_delta"]),
                 base_mass_kg=float(fentry.get("base_mass_kg", 0.0)),
             ),

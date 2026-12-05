@@ -127,6 +127,7 @@ const MOUNT_MATERIAL_OPTIONS: Array<{
   shortLabel: string;
 }> = [
   { id: "abs_printed", label: "Printed ABS (2.1 GPa)", shortLabel: "Printed ABS" },
+  { id: "abs_gf_printed", label: "Printed ABS-GF25 (3.75 GPa)", shortLabel: "Printed ABS-GF25" },
   { id: "pet_cf_printed", label: "Printed PET-CF15 (5.2 GPa)", shortLabel: "Printed PET-CF15" },
   { id: "pa12_cf_printed", label: "Printed PA12-CF (3.3 GPa)", shortLabel: "Printed PA12-CF" },
   { id: "pc_pbt_gf_printed", label: "Printed PC-PBT-GF (6.1 GPa)", shortLabel: "Printed PC-PBT-GF" },
@@ -148,6 +149,7 @@ const TOOLHEAD_PART_MATERIAL_OPTIONS: Array<{
   shortLabel: string;
 }> = [
   { id: "abs_printed", label: "Printed ABS (2.1 GPa)", shortLabel: "ABS" },
+  { id: "abs_gf_printed", label: "Printed ABS-GF25 (3.75 GPa)", shortLabel: "ABS-GF25" },
   { id: "pet_cf_printed", label: "Printed PET-CF15 (5.2 GPa)", shortLabel: "PET-CF" },
   { id: "pa12_cf_printed", label: "Printed PA12-CF (3.3 GPa)", shortLabel: "PA12-CF" },
   { id: "pc_pbt_gf_printed", label: "Printed PC-PBT-GF (6.1 GPa)", shortLabel: "PC-PBT-GF" },
@@ -568,6 +570,27 @@ const FALLBACK_TOOLHEAD_PRESETS: ToolheadPresetItem[] = [
     envelope_mm: [55.6, 102.5, 147.3],
     default_hardware_summary:
       "Official Smolboi UAP-V6.step (Printables 1353685, UAP_V6_FDM_X): 95.37 cm³ printed PET-CF (~95-101 g across 7 parts) + Monolith SLM universal belt clamp (6.6 g Al, up to 10 mm belts) + integrated Sherpa fixed-idler 5:1 extruder w/ rear-mounted LDO-36STH20-1004 (105 g) + 2510 heatsink fan (6.4 g) + Beacon/Cartographer (3.5 g) + fasteners (~40 g) + MGN12H (54 g) = 312 g on-rail excl. hotend (360 g w/ 48 g Trianglelab CHC XL; 408 g w/ 96 g Goliath Air).",
+  },
+  {
+    preset_id: "fiberstream_cpap",
+    extruder_max_push_force_n: 60,
+    name: "Fiberstream CPAP (RIDGA/BMG, ABS-GF25)",
+    total_mass_g: 298,
+    cog_offset_mm: [0, -25.0, 4.0],
+    nozzle_offset_mm: [0, -41.39, -69.84],
+    mount_material: "abs_gf_printed",
+    body_construction: "compact_cage",
+    internal_stiffness_n_per_mm: 920,
+    z_probe_type: "static_eddy",
+    belt_plane_z_offset_mm: 0,
+    cpap_blower_id: "ws7040_24v",
+    cpap_hose_id_mm: 18,
+    extruder_type: "direct_drive",
+    extruder_gear_ratio: 5.0,
+    default_hotend_preset_id: "mellow_goliath_air",
+    envelope_mm: [63.1, 90.9, 125.9],
+    default_hardware_summary:
+      "Official Dr. Rafi (Shamoon78) FIbre_Steam_RIDGA_Goliath_Mgn12_Cpap18.stp (remixed by Smolboi / Printables 1219174): 94.78 cm³ printed Qidi ABS-GF25 (87.2 g across 6 parts) + integrated RIDGA/BMG 5:1 extruder w/ rear-mounted LDO-36STH20-1004 (115 g) + 2510 heatsink fan (6.4 g) + Beacon/Cartographer (3.5 g) + fasteners/standoffs (31.9 g) + MGN12H (54 g) = 298 g on-rail excl. hotend (348 g w/ 50 g Peopoly Lancer Long; 394 g w/ 96 g Mellow Goliath Air).",
   },
   {
     preset_id: "dreadnaught_cpap",

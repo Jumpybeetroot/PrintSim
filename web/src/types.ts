@@ -89,6 +89,7 @@ export type ExtrusionFillingType =
 
 export type BracketMaterialType =
   | "abs_printed"
+  | "abs_gf_printed"
   | "pet_cf_printed"
   | "pa12_cf_printed"
   | "pc_pbt_gf_printed"
@@ -266,8 +267,29 @@ export type FrameFeetType =
   | "rigid_bolted"
   | "rubber_feet"
   | "anti_vib_pads"
+  | "hula_feet"
+  | "sorbothane_50d"
   | "paver_on_foam"
   | "suspended_lines";
+
+export type BenchSurfaceType =
+  | "rigid"
+  | "concrete_granite"
+  | "heavy_workbench"
+  | "wood_desk"
+  | "light_table";
+
+export interface BenchSurfaceCatalogItem {
+  id: BenchSurfaceType;
+  name: string;
+  short_name: string;
+  k_axial_n_per_mm: number;
+  k_lateral_n_per_mm: number;
+  effective_mass_kg: number;
+  loss_factor: number;
+  radiation_gain_db: number;
+  notes?: string;
+}
 
 export type SuspensionLineType =
   | "paracord_550"
@@ -292,11 +314,34 @@ export interface SuspensionLineCatalogItem {
 export interface MountRigidBodyMode {
   frequency_hz: number;
   kind: string;
+  source?: "feet" | "bench" | "coupled" | string;
   label: string;
   mount_strain_share_pct: number;
+  damping_ratio?: number;
   in_shaper_band: boolean;
   adxl_peak_ratio_x: number;
   adxl_peak_ratio_y: number;
+}
+
+export interface MountStabilityMargins {
+  per_foot_load_n: number;
+  load_min_n: number | null;
+  load_max_n: number | null;
+  load_window_status: "optimal" | "underloaded" | "overloaded" | "unbounded" | string;
+  preload_stiffness_scale: number;
+  preload_loss_scale: number;
+  foot_temp_c: number;
+  eval_accel_mm_s2: number;
+  peak_inertial_force_n: number;
+  peak_foot_shear_n: number;
+  static_friction_limit_n: number | null;
+  slip_safety_factor: number | null;
+  walking_risk: boolean;
+  peak_recoil_stroke_mm: number;
+  max_lateral_stroke_mm: number | null;
+  stroke_limit_risk: boolean;
+  tipping_safety_factor: number | null;
+  tipping_risk: boolean;
 }
 
 export interface MountAxisDynamics {
@@ -306,16 +351,28 @@ export interface MountAxisDynamics {
   frame_recoil_um_per_mm: number;
   recoil_freq_gain_pct: number;
   retained_mount_compliance_um_per_n: number;
+  coupled_damping_delta?: number;
+  mount_energy_share_pct?: number;
 }
 
 export interface MountingDynamics {
   feet_type: FrameFeetType;
+  bench_surface?: BenchSurfaceType;
+  bench_surface_name?: string;
   mount_damping_ratio: number;
+  mount_loss_factor?: number;
+  isolator_loss_factor_at_drive_hz?: number;
+  force_transmissibility_x?: number;
+  force_transmissibility_y?: number;
+  band_transmissibility_rms?: number;
+  structure_borne_isolation_db?: number;
+  estimated_table_noise_delta_db?: number;
   total_mass_kg: number;
   ballast_mass_kg: number;
   ballast_location: FrameBallastLocationType;
   rigid_body_modes: MountRigidBodyMode[];
   lowest_sway_hz: number | null;
+  stability?: MountStabilityMargins;
   x: MountAxisDynamics;
   y: MountAxisDynamics;
   notes: string[];
@@ -402,6 +459,7 @@ export type BeltRoutingType = "stock_corexy" | "monolith_short";
 export type BeltType =
   | "gt2_6mm"
   | "gt2_9mm"
+  | "gt3_9mm"
   | "gt2_10mm"
   | "gt3_10mm"
   | "gt2_12mm"
@@ -787,6 +845,8 @@ export interface FrameFeetCatalogItem {
   short_name: string;
   k_axial_n_per_mm?: number;
   k_lateral_n_per_mm?: number;
+  loss_factor?: number;
+  mount_damping_ratio?: number;
   damping_delta?: number;
   base_mass_kg?: number;
   notes?: string;
@@ -1055,6 +1115,7 @@ export interface CatalogResponse {
   y_rail_mounts?: RailMountOption<YRailMountType>[];
   bed_mounts?: BedMountCatalogItem[];
   frame_feet?: FrameFeetCatalogItem[];
+  bench_surfaces?: BenchSurfaceCatalogItem[];
   suspension_lines?: SuspensionLineCatalogItem[];
   z_probes?: ZProbeCatalogItem[];
   belts?: BeltCatalogItem[];
@@ -1348,6 +1409,7 @@ export interface ModelOverridesData {
   frame_feet?: {
     k_axial_n_per_mm?: number | null;
     k_lateral_n_per_mm?: number | null;
+    loss_factor?: number | null;
     damping_delta?: number | null;
     base_mass_kg?: number | null;
   } | null;
@@ -1497,7 +1559,11 @@ export interface PrinterSpecData {
     panel_overrides?: Partial<
       Record<
         "rear" | "left" | "right" | "top",
-        { material?: string | null; thickness_mm?: number | null }
+        {
+          material?: string | null;
+          thickness_mm?: number | null;
+          mounting?: "none" | "clip_enclosure" | "bolted_structural" | null;
+        }
       >
     >;
     trident_backbone?: boolean;
@@ -1506,6 +1572,7 @@ export interface PrinterSpecData {
     extrusion_filling?: ExtrusionFillingType;
     corner_joint_type?: CornerJointType;
     feet_type?: FrameFeetType;
+    bench_surface?: BenchSurfaceType;
     suspension_line?: SuspensionLineType;
     suspension_length_mm?: number;
     ballast_mass_kg?: number;
@@ -2869,6 +2936,7 @@ export interface GeometryData {
   bed_z_drive?: string;
   bed_subframe_style?: string;
   feet_type?: FrameFeetType;
+  bench_surface?: BenchSurfaceType;
   suspension?: {
     line: string;
     length_mm: number;
@@ -3151,6 +3219,8 @@ export interface StaticFeaData {
   gravity_sag_toolhead_um: number;
   accel_deflection_x_um: number;
   accel_deflection_y_um: number;
+  structural_flex_x_um?: number;
+  structural_flex_y_um?: number;
   combined_max_deflection_um: number;
   nozzle_absolute_deflection_um?: number;
   bed_deflection_um?: number;

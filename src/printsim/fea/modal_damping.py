@@ -214,7 +214,12 @@ LOSS_FACTOR_TABLE: dict[str, LossFactor] = {
     ),
     "rigid_tie": LossFactor("rigid_tie", 0.0, "cited", "numerical rigid tie (penalty spring, no physical part)"),
     "isolator": LossFactor(
-        "isolator", 0.12, "assumed", "feet: excluded from the structural sum; mount modes use the feet catalog loss factor"
+        "isolator",
+        0.12,
+        "assumed",
+        "benchtop isolator feet / suspension lines: fallback 65A rubber tan delta = 0.12; actual feet "
+        "springs carry per-catalog / line / override loss_factor_override (0.12 rubber, 0.56 Sorbothane/HULA, "
+        "0.28 paver-on-foam, 0.015-0.15 suspension lines) in modal MSE",
     ),
     # ---- timing belt ----
     "belt_cord_fiberglass": LossFactor(
@@ -338,6 +343,8 @@ MATERIAL_COMPONENT: dict[str, str] = {
 # Fastener-spring bays / ids -> component key
 SPRING_BAY_COMPONENT: dict[str, str] = {
     "feet": "isolator",
+    "bench": "isolator",
+    "bench_tie": "rigid_tie",
     "y_carriage": "linear_guide",
     "z_guide": "rod_bearing",
     "rigid_tie": "rigid_tie",
@@ -542,10 +549,8 @@ def classify_elements(assembly: Any, system: Any, freq_hz: float | None = None) 
                 continue
             shells.append((key, _eta_or_fallback(key, sh.material, t_ch)))
         springs = []
-        panel_mounting = str(getattr(spec.frame, "panel_mounting", ""))
-        is_bolted_panels = panel_mounting == "bolted_structural"
         is_soft_gasket = (
-            is_bolted_panels
+            bool(getattr(spec.frame, "has_any_bolted_panel", False))
             and str(getattr(spec.frame, "effective_panel_spacer_mode", "none")) == "soft_gasket"
         )
         for sp in assembly.fastener_springs:
@@ -557,11 +562,49 @@ def classify_elements(assembly: Any, system: Any, freq_hz: float | None = None) 
                 key = material_component(mat)
                 springs.append((key, _eta_or_fallback(key, mat, t_ch)))
                 continue
+            bay_is_bolted = (
+                spec.frame.enclosed_panels
+                and spec.frame.effective_panel_mounting(sp.bay) == "bolted_structural"
+            )
             if key == "panel_fastener" and (
                 sp.bay in ("backbone", "top_brace", "front_brace")
-                or (is_bolted_panels and not is_soft_gasket)
+                or (bay_is_bolted and not is_soft_gasket)
             ):
                 key = "panel_bolted_flush"
+            if sp.bay == "feet":
+                from printsim.fea.components import (
+                    isolator_foot_loss_factor_at_freq,
+                    isolator_loss_factor_at_freq,
+                )
+                from printsim.schema.overrides import resolve_frame_feet
+
+                feet_cfg = resolve_frame_feet(spec)
+                sp_ov = getattr(sp, "loss_factor_override", None)
+                preload_l = float(getattr(assembly, "foot_preload_loss_scale", 1.0))
+                if feet_cfg.get("bench_is_compliant", False):
+                    # Explicit 2-layer FE bench model: feet springs carry foot-only loss;
+                    # bench springs carry bench_loss_factor separately via sp.bay == "bench".
+                    nom_eta = float(feet_cfg.get("foot_loss_factor", 0.0)) * preload_l
+                    manual_spring_override = (
+                        sp_ov is not None and abs(float(sp_ov) - nom_eta) > 1e-9
+                    )
+                    if not feet_cfg.get("foot_is_compliant", False):
+                        eta_sp = 0.0
+                    elif feet_cfg.get("loss_factor_overridden", False) or manual_spring_override:
+                        eta_sp = float(sp_ov) if sp_ov is not None else nom_eta
+                    else:
+                        eta_sp = float(isolator_foot_loss_factor_at_freq(feet_cfg, freq_hz)) * preload_l
+                else:
+                    nom_eta = float(feet_cfg.get("loss_factor", 0.0)) * preload_l
+                    manual_spring_override = (
+                        sp_ov is not None and abs(float(sp_ov) - nom_eta) > 1e-9
+                    )
+                    if feet_cfg.get("loss_factor_overridden", False) or manual_spring_override:
+                        eta_sp = float(sp_ov) if sp_ov is not None else nom_eta
+                    else:
+                        eta_sp = float(isolator_loss_factor_at_freq(feet_cfg, freq_hz)) * preload_l
+                springs.append((key, eta_sp))
+                continue
             if getattr(sp, "loss_factor_override", None) is not None:
                 springs.append((key, float(sp.loss_factor_override)))
                 continue
@@ -815,14 +858,24 @@ def structural_damping_from_parts(
     lu_solver: Any = None,
     exclude: Sequence[str] = ("isolator",),
     freq_hz: float | None = None,
+    inertia_relief_weights: Sequence[float] | None = None,
 ) -> DampingBreakdown:
     """MSE damping of the static deflection under the axis inertial load patterns.
 
-    ``load_vectors_full`` are full-DOF force vectors (the modal receptance excitation patterns). Feet
-    and isolators are excluded by default: the whole-printer mount modes carry their own damping.
+    ``load_vectors_full`` are full-DOF force vectors (the modal receptance excitation patterns).
+    When ``inertia_relief_weights`` is supplied (per-load mount decoupling fraction ``d_bar in [0, 1]``),
+    each load blends ``(1 - d_bar) F + d_bar F_ir`` using exact d'Alembert inertia relief so loads
+    well above soft-mount or overhead-line isolation frequencies are reacted by distributed frame
+    inertia rather than statically exiting through the mount springs.
     """
     return structural_damping_by_load(
-        assembly, system, load_vectors_full, lu_solver=lu_solver, exclude=exclude, freq_hz=freq_hz
+        assembly,
+        system,
+        load_vectors_full,
+        lu_solver=lu_solver,
+        exclude=exclude,
+        freq_hz=freq_hz,
+        inertia_relief_weights=inertia_relief_weights,
     )[0]
 
 
@@ -833,6 +886,7 @@ def structural_damping_by_load(
     lu_solver: Any = None,
     exclude: Sequence[str] = ("isolator",),
     freq_hz: float | None = None,
+    inertia_relief_weights: Sequence[float] | None = None,
 ) -> tuple[DampingBreakdown, list[DampingBreakdown]]:
     """``structural_damping_from_parts`` over all loads, plus one breakdown per load.
 
@@ -841,22 +895,45 @@ def structural_damping_by_load(
     far more than the X load does. One classification and one static solve per load serve both.
     """
     classes = classify_elements(assembly, system, freq_hz=freq_hz)
-    shapes = _static_shapes(system, load_vectors_full, lu_solver)
+    shapes = _static_shapes(
+        assembly,
+        system,
+        load_vectors_full,
+        lu_solver,
+        inertia_relief_weights=inertia_relief_weights,
+    )
     combined = strain_energy_damping(system, classes, shapes, exclude=exclude)
     per_load = [strain_energy_damping(system, classes, (u,), exclude=exclude) for u in shapes]
     return combined, per_load
 
 
-def _static_shapes(system: Any, load_vectors_full: Sequence[np.ndarray], lu_solver: Any) -> list[np.ndarray]:
+def _static_shapes(
+    assembly: Any,
+    system: Any,
+    load_vectors_full: Sequence[np.ndarray],
+    lu_solver: Any,
+    inertia_relief_weights: Sequence[float] | None = None,
+) -> list[np.ndarray]:
     free = system.free_dofs
     if lu_solver is None:
         try:
             lu_solver = system.reduced_stiffness_lu()
         except RuntimeError:
             lu_solver = None
+    weights = (
+        [min(max(float(w), 0.0), 1.0) for w in inertia_relief_weights]
+        if inertia_relief_weights is not None
+        else [0.0] * len(load_vectors_full)
+    )
     shapes = []
-    for f in load_vectors_full:
+    for idx, f in enumerate(load_vectors_full):
         rhs = np.asarray(f, dtype=float)[free]
+        w_ir = weights[idx] if idx < len(weights) else 0.0
+        if w_ir > 0.0:
+            from printsim.fea.beam3d import apply_inertia_relief
+
+            f_ir = apply_inertia_relief(assembly, system, rhs)
+            rhs = f_ir if w_ir >= 1.0 else (1.0 - w_ir) * rhs + w_ir * f_ir
         if lu_solver is not None:
             shapes.append(lu_solver.solve(rhs))
             continue

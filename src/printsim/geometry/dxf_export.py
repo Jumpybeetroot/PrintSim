@@ -139,11 +139,22 @@ def _panel_mounting_geometry(
     width_mm: float,
     height_mm: float,
     ext_w_mm: float,
+    face_key: str | None = None,
 ) -> tuple[list[tuple[float, float]], list[tuple[float, float, float]]]:
     inset_mm = max(5.0, min(0.5 * ext_w_mm - 3.0, 0.45 * ext_w_mm))
-    is_bolted = spec.frame.panel_mounting == "bolted_structural"
+    mounting = (
+        spec.frame.effective_panel_mounting(face_key)
+        if face_key is not None
+        else spec.frame.panel_mounting
+    )
+    thick_mm = (
+        spec.frame.effective_panel_spec(face_key)[1]
+        if face_key is not None
+        else spec.frame.panel_thickness_mm
+    )
+    is_bolted = mounting == "bolted_structural"
     if is_bolted:
-        bolt_d = 5.5 if spec.frame.panel_thickness_mm >= 3.5 else 3.4
+        bolt_d = 5.5 if thick_mm >= 3.5 else 3.4
         contour = _panel_outer_contour(width_mm, height_mm, clip_notches=False, notch_mm=0.0)
         holes = _perimeter_holes(width_mm, height_mm, inset_mm, bolt_d, target_pitch_mm=75.0)
         return contour, holes
@@ -158,9 +169,10 @@ def _build_side_panel(spec: PrinterSpec, title: str = "Side Enclosure Panel") ->
     lip_total = min(12.0, max(6.0, 0.30 * ext_w))
     w = max(80.0, float(spec.frame.depth_mm) - lip_total)
     h = max(80.0, float(spec.frame.height_mm) - lip_total)
-    contour, holes = _panel_mounting_geometry(spec, w, h, ext_w)
     face_key = "right" if "right" in title.lower() else "left"
+    contour, holes = _panel_mounting_geometry(spec, w, h, ext_w, face_key=face_key)
     mat_id, thick_mm = spec.frame.effective_panel_spec(face_key)
+    face_mount = spec.frame.effective_panel_mounting(face_key)
     return _Plate2D(
         part_id="side_panel",
         title=title,
@@ -171,7 +183,7 @@ def _build_side_panel(spec: PrinterSpec, title: str = "Side Enclosure Panel") ->
         contours=[contour],
         holes=holes,
         description=(
-            f"Left/Right enclosure panel ({spec.frame.panel_mounting}), "
+            f"Left/Right enclosure panel ({face_mount}), "
             f"{len(holes)} mounting holes"
         ),
     )
@@ -182,7 +194,7 @@ def _build_rear_panel(spec: PrinterSpec) -> _Plate2D:
     lip_total = min(12.0, max(6.0, 0.30 * ext_w))
     w = max(80.0, float(spec.frame.width_mm) - lip_total)
     h = max(80.0, float(spec.frame.height_mm) - lip_total)
-    contour, holes = _panel_mounting_geometry(spec, w, h, ext_w)
+    contour, holes = _panel_mounting_geometry(spec, w, h, ext_w, face_key="rear")
     inset_mm = max(5.0, min(0.5 * ext_w - 3.0, 0.45 * ext_w))
 
     # Lower cable & electronics pass-through cutout
@@ -226,8 +238,9 @@ def _build_top_panel(spec: PrinterSpec) -> _Plate2D:
     lip_total = min(12.0, max(6.0, 0.30 * ext_w))
     w = max(80.0, float(spec.frame.width_mm) - lip_total)
     d = max(80.0, float(spec.frame.depth_mm) - lip_total)
-    contour, holes = _panel_mounting_geometry(spec, w, d, ext_w)
+    contour, holes = _panel_mounting_geometry(spec, w, d, ext_w, face_key="top")
     top_mat_id, top_thick_mm = spec.frame.effective_panel_spec("top")
+    top_mount = spec.frame.effective_panel_mounting("top")
     return _Plate2D(
         part_id="top_panel",
         title="Top Enclosure Panel",
@@ -237,7 +250,7 @@ def _build_top_panel(spec: PrinterSpec) -> _Plate2D:
         material_label=_safe_material_name(top_mat_id),
         contours=[contour],
         holes=holes,
-        description=f"Top enclosure panel ({spec.frame.panel_mounting}), {len(holes)} holes",
+        description=f"Top enclosure panel ({top_mount}), {len(holes)} holes",
     )
 
 
@@ -898,11 +911,14 @@ def _build_corner_gusset(spec: PrinterSpec, idx: int | None = None) -> _Plate2D:
 def _select_kit_plates(spec: PrinterSpec) -> list[_Plate2D]:
     """Select all applicable CNC/laser plates for a complete printer kit."""
     plates: list[_Plate2D] = []
-    if spec.frame.enclosed_panels and spec.frame.panel_mounting != "none":
-        plates.append(_build_side_panel(spec, title="Left Side Panel"))
-        plates.append(_build_side_panel(spec, title="Right Side Panel"))
-        plates.append(_build_rear_panel(spec))
-        if spec.frame.top_panel:
+    if spec.frame.has_any_active_panel:
+        if spec.frame.effective_panel_mounting("left") != "none":
+            plates.append(_build_side_panel(spec, title="Left Side Panel"))
+        if spec.frame.effective_panel_mounting("right") != "none":
+            plates.append(_build_side_panel(spec, title="Right Side Panel"))
+        if spec.frame.effective_panel_mounting("rear") != "none":
+            plates.append(_build_rear_panel(spec))
+        if spec.frame.top_panel and spec.frame.effective_panel_mounting("top") != "none":
             plates.append(_build_top_panel(spec))
     if spec.frame.trident_backbone and not spec.is_flying_gantry:
         plates.append(_build_trident_backbone(spec))
@@ -959,7 +975,7 @@ def _build_plates_for_part(spec: PrinterSpec, part: str) -> list[_Plate2D]:
 
 def list_dxf_exportable_parts(spec: PrinterSpec) -> list[dict[str, Any]]:
     """Return metadata describing all CNC/laser DXF parts available for ``spec``."""
-    panels_active = bool(spec.frame.enclosed_panels and spec.frame.panel_mounting != "none")
+    panels_active = bool(spec.frame.has_any_active_panel)
     bb_active = bool(spec.frame.trident_backbone and not spec.is_flying_gantry)
     gussets_active = bool(
         spec.frame.bracing in ("cnc_corner_gussets", "gussets_and_flat_bars")

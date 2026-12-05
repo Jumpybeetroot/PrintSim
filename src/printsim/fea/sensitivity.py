@@ -82,7 +82,7 @@ def _classify_sensitivity_group(
 ) -> tuple[str, str]:
     """Local grouping helper extending ``classify_part_group`` with feet and Z gantry joints."""
     mid = member_id.strip()
-    if mid.startswith("feet_") or role == "foot" or bay == "feet":
+    if mid.startswith(("feet_", "bench_")) or role in ("foot", "bench") or bay in ("feet", "bench", "bench_tie"):
         return "frame_feet", "Machine Feet & Benchtop Pads"
     if bay == "z_joint" or mid.startswith("z_joint"):
         return "z_gantry_joints", "Z-Axis Gantry Joints"
@@ -280,7 +280,7 @@ def _stiffen_hint(group_id: str, role: str, spec: PrinterSpec | None = None) -> 
         "frame_perimeter_beams",
     ):
         if spec.architecture == "corexy":
-            if not spec.frame.enclosed_panels or spec.frame.panel_mounting != "bolted_structural":
+            if not spec.frame.has_any_bolted_panel:
                 return (
                     "Main limit: outer frame shear & racking stiffness "
                     "(non-structural or open panels leave frame columns uncoupled in shear)."
@@ -353,7 +353,7 @@ def _stiffen_hint(group_id: str, role: str, spec: PrinterSpec | None = None) -> 
         )
 
     if group_id in ("side_panels", "rear_panel", "top_panel", "enclosure_panels") or role == "panel":
-        if not spec.frame.enclosed_panels or spec.frame.panel_mounting != "bolted_structural":
+        if not spec.frame.has_any_bolted_panel:
             return "Main limit: outer frame shear-panel coupling (panels are unbolted and carry no frame shear load)."
         if (
             spec.frame.panel_material not in ("aluminum_5052_sheet", "carbon_fiber_plate")
@@ -521,10 +521,22 @@ def _band_zeta(assembly: AssemblyModel, system: GlobalSystem, modal_res: ModalRe
         f = np.zeros(system.K.shape[0], dtype=float)
         f[6 * th + d] = 1.0
         loads.append(f)
-    zeta = structural_damping_from_parts(assembly, system, loads).damping_ratio
-    if any(sp.bay == "feet" for sp in assembly.fastener_springs):
-        zeta += float(resolve_frame_feet(assembly.spec).get("damping_delta", 0.0))
-    return min(0.14, zeta)
+    has_feet = any(sp.bay == "feet" for sp in assembly.fastener_springs)
+    ir_weights = (
+        (1.0, 1.0)
+        if has_feet
+        and assembly.spec.frame.feet_type
+        in ("anti_vib_pads", "hula_feet", "sorbothane_50d", "paver_on_foam", "suspended_lines")
+        else ((0.8, 0.8) if has_feet else None)
+    )
+    zeta = structural_damping_from_parts(
+        assembly, system, loads, inertia_relief_weights=ir_weights
+    ).damping_ratio
+    ov_ff = assembly.spec.model_overrides.frame_feet
+    if has_feet and ov_ff.damping_delta is not None:
+        feet_cfg = resolve_frame_feet(assembly.spec)
+        zeta += float(ov_ff.damping_delta) - float(feet_cfg.get("baseline_damping_delta", 0.0))
+    return min(0.14, max(1e-4, zeta))
 
 
 def compute_structural_sensitivities(

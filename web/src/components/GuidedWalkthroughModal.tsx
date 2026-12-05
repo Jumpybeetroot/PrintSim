@@ -3,6 +3,7 @@ import type {
   ApplyPrinterSpec,
   BedMountType,
   BeltType,
+  BenchSurfaceType,
   BracketMaterialType,
   BracingType,
   CatalogResponse,
@@ -29,6 +30,7 @@ import {
 } from "../constants/printerLabels";
 import {
   GUIDED_BEDSLINGER_SIZE_PRESETS,
+  GUIDED_BENCH_SURFACES,
   GUIDED_CORNER_JOINTS,
   GUIDED_FEET_OPTIONS,
   GUIDED_GASKET_MATERIALS,
@@ -164,6 +166,7 @@ export const GuidedWalkthroughModal: React.FC<GuidedWalkthroughModalProps> = ({
   const spacerMatSelectId = useId();
   const spacerThickId = useId();
   const suspLineId = useId();
+  const benchSurfId = useId();
   const suspLenId = useId();
 
   const questions = useMemo(() => computeWalkthroughQuestions(spec), [spec]);
@@ -977,6 +980,28 @@ export const GuidedWalkthroughModal: React.FC<GuidedWalkthroughModalProps> = ({
                 );
               })}
             </div>
+
+            {spec.frame.feet_type !== "suspended_lines" && (
+              <div className="field-row">
+                <label htmlFor={benchSurfId}>Workbench / Table Surface</label>
+                <select
+                  id={benchSurfId}
+                  value={spec.frame.bench_surface ?? "rigid"}
+                  onChange={(e) => {
+                    const val = e.target.value as BenchSurfaceType;
+                    update((d) => {
+                      d.frame.bench_surface = val;
+                    }, `Bench Surface → ${val.replace(/_/g, " ")}`);
+                  }}
+                >
+                  {GUIDED_BENCH_SURFACES.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {spec.frame.feet_type === "suspended_lines" && (
               <div className="gw-wt-inline-grid">

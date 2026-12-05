@@ -1067,9 +1067,58 @@ def _build_axis_diagnostics(
             f"rigid bench mounting, bare unsealed panels/extrusions, or lightly-lubricated rail seals."
         )
         adjustments.append(
-            f"[{axis}] Sharp resonance peak: consider anti_vib_pads/paver_on_foam feet, panel foam tape, or "
-            f"MZV/EI shaper for wider frequency robustness; or set frame.feet_type='rigid_bolted' in PrintSim."
+            f"[{axis}] Sharp resonance peak: consider panel foam tape or MZV/EI shaper for wider frequency "
+            f"robustness (or hula_feet/sorbothane_50d/paver_on_foam when mount modes couple near the axis peak); "
+            f"or set frame.feet_type='rigid_bolted' in PrintSim."
         )
+
+    # Flag sub-25 Hz whole-printer mount/table sway peaks on toolhead ADXL CSVs so users don't
+    # mistake desk/foot motion (where nozzle and bed move together) for a soft structural frame.
+    freqs_arr = np.asarray(measured_graph.freqs_hz, dtype=float)
+    psd_arr = np.asarray(measured_graph.raw_psd, dtype=float)
+    if freqs_arr.size >= 5 and psd_arr.size == freqs_arr.size:
+        max_psd = float(np.max(psd_arr))
+        if max_psd > 0.0:
+            if 5.0 <= measured_peak_hz <= 25.0:
+                diags.append(
+                    f"{axis}-axis dominant peak at {measured_peak_hz:.1f} Hz sits in the whole-printer "
+                    "mount/table sway band (5-25 Hz): a toolhead accelerometer reads absolute chassis "
+                    "motion even when nozzle and bed move together — do not mistake desk/foot wobble for a soft frame."
+                )
+                adjustments.append(
+                    f"[{axis}] Set frame.feet_type ('hula_feet', 'sorbothane_50d', 'paver_on_foam', or "
+                    "'rubber_feet') and frame.bench_surface ('wood_desk', 'light_table') in PrintSim rather "
+                    "than softening frame/belt stiffness to chase a sub-25 Hz mount peak."
+                )
+            elif measured_peak_hz > 25.0:
+                low_mask = (freqs_arr >= 5.0) & (freqs_arr <= 25.0)
+                if np.any(low_mask):
+                    low_indices = np.flatnonzero(low_mask)
+                    low_rel_idx = int(np.argmax(psd_arr[low_indices]))
+                    low_i = int(low_indices[low_rel_idx])
+                    low_psd = float(psd_arr[low_i])
+                    low_hz = float(freqs_arr[low_i])
+                    ratio = low_psd / max_psd
+                    main_i = int(np.argmax(psd_arr))
+                    valley_ok = False
+                    if low_i < main_i and (main_i - low_i) >= 2:
+                        valley = float(np.min(psd_arr[low_i : main_i + 1]))
+                        valley_ok = valley <= 0.70 * low_psd
+                    if ratio >= 0.15 and valley_ok:
+                        diags.append(
+                            f"{axis}-axis CSV shows a secondary low-frequency peak at {low_hz:.1f} Hz "
+                            f"({100.0 * ratio:.0f}% of the main {measured_peak_hz:.1f} Hz peak) — typical of "
+                            "whole-printer foot/table rocking on a toolhead accelerometer (nozzle and bed move "
+                            "together, causing minimal print ringing)."
+                        )
+                        if (
+                            spec.frame.feet_type == "rigid_bolted"
+                            and getattr(spec.frame, "bench_surface", "rigid") == "rigid"
+                        ):
+                            adjustments.append(
+                                f"[{axis}] Set frame.feet_type and frame.bench_surface in PrintSim to match "
+                                f"your feet/table so the digital twin predicts this {low_hz:.1f} Hz mount mode."
+                            )
 
     if spectral_correlation < 0.70:
         if abs(peak_error_pct) <= 10.0:

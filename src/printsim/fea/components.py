@@ -1053,16 +1053,384 @@ def iwan_joint_damping_delta(
     return _IWAN_DAMPING_DELTA.get(joint_type.lower().strip(), 0.003)
 
 
+def isolator_dynamic_stiffness_scale(
+    feet_cfg: dict[str, Any],
+    freq_hz: float | None,
+) -> float:
+    """Frequency-dependent elastomer dynamic modulus stiffening factor ``k_dyn(f) / k_ref``.
+
+    Calibrated to Sorbothane Data Sheet 101 & Mason UK AB104 viscoelastic modulus dispersion
+    ``(f / f_ref)^alpha`` clamped to ``[0.85, 1.40]``. Returns ``1.0`` when no frequency is
+    supplied, for suspended lines, or when ``dyn_stiffening_exp <= 0``.
+    """
+    if freq_hz is None or freq_hz <= 0.0 or bool(feet_cfg.get("is_suspended", False)):
+        return 1.0
+    exp = float(feet_cfg.get("dyn_stiffening_exp", 0.0))
+    if exp <= 0.0:
+        return 1.0
+    f_ref = max(float(feet_cfg.get("dyn_stiffening_ref_hz", 15.0)), 1.0)
+    scale = (float(freq_hz) / f_ref) ** exp
+    return float(min(1.40, max(0.85, scale)))
+
+
+def isolator_foot_loss_factor_at_freq(
+    feet_cfg: dict[str, Any],
+    freq_hz: float | None,
+) -> float:
+    """Foot-only viscoelastic loss factor ``tan delta(f)`` at frequency ``freq_hz``."""
+    base_eta = float(feet_cfg.get("foot_loss_factor", feet_cfg.get("loss_factor", 0.0)))
+    if (
+        freq_hz is None
+        or freq_hz <= 0.0
+        or bool(feet_cfg.get("loss_factor_overridden", False))
+        or bool(feet_cfg.get("is_suspended", False))
+    ):
+        return base_eta
+    curve = feet_cfg.get("tan_delta_curve_hz")
+    if not curve:
+        return base_eta
+    pts = sorted((float(f), float(e)) for f, e in curve)
+    f_val = float(freq_hz)
+    if f_val <= pts[0][0]:
+        return pts[0][1]
+    if f_val >= pts[-1][0]:
+        return pts[-1][1]
+    for (f0, e0), (f1, e1) in zip(pts[:-1], pts[1:]):
+        if f0 <= f_val <= f1:
+            t = (f_val - f0) / max(f1 - f0, 1e-9)
+            return e0 + t * (e1 - e0)
+    return base_eta
+
+
+def isolator_loss_factor_at_freq(
+    feet_cfg: dict[str, Any],
+    freq_hz: float | None,
+) -> float:
+    """Effective combined foot + bench support loss factor ``eta_eff(f)`` for FEA MSE."""
+    if not bool(feet_cfg.get("bench_is_compliant", False)):
+        return isolator_foot_loss_factor_at_freq(feet_cfg, freq_hz)
+    bench_eta = float(feet_cfg.get("bench_loss_factor", 0.0))
+    if not bool(feet_cfg.get("foot_is_compliant", False)):
+        return bench_eta
+    foot_eta = isolator_foot_loss_factor_at_freq(feet_cfg, freq_hz)
+    k_scale = isolator_dynamic_stiffness_scale(feet_cfg, freq_hz)
+    k_f = float(feet_cfg.get("foot_k_lateral_n_m", 0.0)) * k_scale
+    k_b = float(feet_cfg.get("bench_k_lateral_n_m", 0.0))
+    c_f = (1.0 / k_f) if k_f > 0.0 else 0.0
+    c_b = (1.0 / k_b) if k_b > 0.0 else 0.0
+    if (c_f + c_b) <= 0.0:
+        return foot_eta
+    return (c_f * foot_eta + c_b * bench_eta) / (c_f + c_b)
+
+
+def compute_foot_preload_state(
+    feet_cfg: dict[str, Any],
+    total_mass_kg: float,
+    n_feet: int = 4,
+    chamber_temp_c: float = 25.0,
+) -> dict[str, Any]:
+    """Evaluate static per-foot preload window, hyperelastic bottom-out stiffening, and thermal softening.
+
+    Uses rated load windows from PrintDB (e.g., Sorbothane 50D 1.5" hemisphere 31.1-62.3 N/foot =
+    12.7-25.4 kg for 4 feet). When overloaded beyond ``load_max_n``, elastomers exceed ~25% strain
+    and stiffen hyperelastically while losing shear hysteresis. Temperature-sensitive viscoelastic
+    polymers (Sorbothane) soften modestly with under-base heat conduction from warm enclosures.
+    """
+    nf = max(int(n_feet), 1)
+    m_tot = max(float(total_mass_kg), 0.1)
+    per_foot_n = m_tot * 9.80665 / nf
+    load_min = feet_cfg.get("load_min_n")
+    load_max = feet_cfg.get("load_max_n")
+    is_suspended = bool(feet_cfg.get("is_suspended", False))
+    foot_is_compliant = bool(feet_cfg.get("foot_is_compliant", False))
+
+    stiff_scale = 1.0
+    loss_scale = 1.0
+    status = "unbounded"
+    load_ratio = 0.0
+    if not is_suspended and foot_is_compliant and load_min is not None and load_max is not None:
+        lmin = float(load_min)
+        lmax = max(float(load_max), lmin + 1e-6)
+        load_ratio = per_foot_n / lmax
+        if per_foot_n < lmin:
+            status = "underloaded"
+        elif per_foot_n > lmax:
+            status = "overloaded"
+            excess = (per_foot_n - lmax) / lmax
+            # Hyperelastic bottom-out compression stiffening (2.2x * excess^1.35, capped at 6x)
+            stiff_scale = min(6.0, 1.0 + 2.2 * (excess**1.35))
+            # Compressed polymer loses shear hysteresis as it locks up against its stop
+            loss_scale = max(0.30, 1.0 / (1.0 + 0.65 * excess))
+        else:
+            status = "optimal"
+
+    # Under-frame feet sit outside the heated chamber (~25% of chamber rise above 25 C reaches base)
+    temp_per_c = float(feet_cfg.get("temp_soften_per_c", 0.0))
+    temp_ref_c = float(feet_cfg.get("temp_soften_ref_c", 22.0))
+    foot_temp_c = 22.0 + 0.25 * max(float(chamber_temp_c) - 25.0, 0.0)
+    temp_scale = (
+        min(1.25, max(0.65, 1.0 - temp_per_c * (foot_temp_c - temp_ref_c)))
+        if (not is_suspended and foot_is_compliant and temp_per_c > 0.0)
+        else 1.0
+    )
+    eff_stiff_scale = stiff_scale * temp_scale
+    return {
+        "per_foot_load_n": round(per_foot_n, 2),
+        "load_min_n": float(load_min) if load_min is not None else None,
+        "load_max_n": float(load_max) if load_max is not None else None,
+        "load_ratio": round(load_ratio, 3),
+        "status": status,
+        "stiffness_scale": round(eff_stiff_scale, 4),
+        "bottom_out_stiffness_scale": round(stiff_scale, 4),
+        "temp_stiffness_scale": round(temp_scale, 4),
+        "loss_scale": round(loss_scale, 4),
+        "foot_temp_c": round(foot_temp_c, 1),
+    }
+
+
+def compute_mount_stability_margins(
+    feet_cfg: dict[str, Any],
+    total_mass_kg: float,
+    m_x_kg: float,
+    m_y_kg: float,
+    max_accel_mm_s2: float,
+    max_velocity_mm_s: float,
+    base_span_x_m: float,
+    base_span_y_m: float,
+    z_moving_x_m: float,
+    z_moving_y_m: float,
+    lowest_sway_hz: float | None = None,
+    n_feet: int = 4,
+    chamber_temp_c: float = 25.0,
+) -> dict[str, Any]:
+    """Compute foot load-window status, lateral slip ('walking'), HULA stroke, and dynamic tipping margins."""
+    preload = compute_foot_preload_state(
+        feet_cfg, total_mass_kg=total_mass_kg, n_feet=n_feet, chamber_temp_c=chamber_temp_c
+    )
+    is_suspended = bool(feet_cfg.get("is_suspended", False))
+    foot_is_compliant = bool(feet_cfg.get("foot_is_compliant", False))
+    m_tot = max(float(total_mass_kg), 0.5)
+    weight_n = m_tot * 9.80665
+    a_eval = max(float(max_accel_mm_s2), 500.0) * 1e-3
+    v_eval = max(float(max_velocity_mm_s), 50.0) * 1e-3
+    f_inertial_x = max(float(m_x_kg), 0.01) * a_eval
+    f_inertial_y = max(float(m_y_kg), 0.01) * a_eval
+    f_inertial_peak = max(f_inertial_x, f_inertial_y)
+
+    # Impulse-limited lateral shear transmitted into the feet during a rapid velocity reversal:
+    # on soft isolators (low sway frequency w_s), chassis recoil velocity v_f = (m/M) v_max bounds
+    # peak elastic foot shear to min(m * a, m * v_max * w_s).
+    if is_suspended:
+        f_foot_x = 0.0
+        f_foot_y = 0.0
+    elif lowest_sway_hz is not None and lowest_sway_hz > 0.0 and foot_is_compliant:
+        w_s = 2.0 * math.pi * float(lowest_sway_hz)
+        f_foot_x = min(f_inertial_x, max(float(m_x_kg), 0.01) * v_eval * w_s)
+        f_foot_y = min(f_inertial_y, max(float(m_y_kg), 0.01) * v_eval * w_s)
+    else:
+        f_foot_x = f_inertial_x
+        f_foot_y = f_inertial_y
+    f_foot_peak = max(f_foot_x, f_foot_y)
+
+    # Static friction ("walking") safety factor
+    mu = feet_cfg.get("friction_mu")
+    if is_suspended or mu is None:
+        friction_limit_n = None
+        slip_sf = None
+        walking_risk = False
+    else:
+        friction_limit_n = round(float(mu) * weight_n, 2)
+        slip_sf = round(friction_limit_n / max(f_foot_peak, 1e-6), 2)
+        walking_risk = bool(slip_sf < 1.25)
+
+    # Lateral elastic stroke vs isolator travel limit (e.g., HULA ±2.5 mm thrust-bearing glide stop)
+    nf = max(int(n_feet), 1)
+    k_lat_tot = (
+        nf
+        * float(feet_cfg.get("foot_k_lateral_n_m", 0.0))
+        * float(preload["stiffness_scale"])
+    )
+    peak_stroke_mm = (
+        round(1e3 * f_foot_peak / k_lat_tot, 3)
+        if (foot_is_compliant and not is_suspended and k_lat_tot > 0.0)
+        else 0.0
+    )
+    max_stroke_mm = feet_cfg.get("max_lateral_stroke_mm")
+    stroke_risk = bool(
+        max_stroke_mm is not None and peak_stroke_mm > 0.85 * float(max_stroke_mm)
+    )
+
+    # Dynamic tipping / corner lift-off safety factor: restoring moment M g (L/2) vs overturning m a z
+    if is_suspended:
+        tipping_sf = None
+        tipping_risk = False
+    else:
+        half_x = max(0.5 * float(base_span_x_m), 0.05)
+        half_y = max(0.5 * float(base_span_y_m), 0.05)
+        zx = max(float(z_moving_x_m), 0.05)
+        zy = max(float(z_moving_y_m), 0.05)
+        m_ov_x = f_inertial_x * zx
+        m_ov_y = f_inertial_y * zy
+        sf_x = (weight_n * half_x) / max(m_ov_x, 1e-9)
+        sf_y = (weight_n * half_y) / max(m_ov_y, 1e-9)
+        tipping_sf = round(min(sf_x, sf_y), 2)
+        tipping_risk = bool(tipping_sf < 1.5)
+
+    return {
+        "per_foot_load_n": preload["per_foot_load_n"],
+        "load_min_n": preload["load_min_n"],
+        "load_max_n": preload["load_max_n"],
+        "load_window_status": preload["status"],
+        "preload_stiffness_scale": preload["stiffness_scale"],
+        "preload_loss_scale": preload["loss_scale"],
+        "foot_temp_c": preload["foot_temp_c"],
+        "eval_accel_mm_s2": round(float(max_accel_mm_s2), 0),
+        "peak_inertial_force_n": round(f_inertial_peak, 2),
+        "peak_foot_shear_n": round(f_foot_peak, 2),
+        "static_friction_limit_n": friction_limit_n,
+        "slip_safety_factor": slip_sf,
+        "walking_risk": walking_risk,
+        "peak_recoil_stroke_mm": peak_stroke_mm,
+        "max_lateral_stroke_mm": float(max_stroke_mm) if max_stroke_mm is not None else None,
+        "stroke_limit_risk": stroke_risk,
+        "tipping_safety_factor": tipping_sf,
+        "tipping_risk": tipping_risk,
+    }
+
+
+def compute_mount_transmissibility(
+    feet_cfg: dict[str, Any],
+    total_mass_kg: float,
+    n_feet: int = 4,
+    freq_x_hz: float = 60.0,
+    freq_y_hz: float = 60.0,
+    preload_stiffness_scale: float = 1.0,
+    preload_loss_scale: float = 1.0,
+) -> dict[str, float]:
+    """2-DOF viscoelastic force transmissibility and structure-borne table noise attenuation.
+
+    Solves the coupled complex-stiffness printer-chassis + benchtop equations of motion
+    (Snowdon 1968; Sorbothane DS 101):
+      - Rigid ground: ``T_F(w) = |k_f*(w) / (k_f*(w) - w^2 M_p)|``
+      - Finite bench ``(M_b, k_b*)``: ``T_bench(w) = |k_f*(w) (k_b* - w^2 (M_bare + M_b)) / Delta(w)|``
+        where ``Delta(w) = (k_f* - w^2 M_p)(k_f* + k_b* - w^2 M_b) - (k_f*)^2`` and
+        ``M_bare = M_p - base_mass_kg`` (so concrete pavers reduce both resonance and chassis recoil).
+      - Room noise delta vs bare wooden desk combines bench radiation gain, 40-160 Hz acoustic-band
+        structure-borne attenuation, and CNC Kitchen's Prusa MK2 airborne floor (~55.0 vs 67.7 dB(A)).
+    """
+    from printsim.schema.printdb_bridge import get_reference_constant
+
+    ref_id = "references/dynamics/bench-surface-impedance-and-transmissibility"
+    l_air_dba = get_reference_constant(ref_id, "cnc_kitchen_mk2_airborne_floor_spl_dba", 55.0)
+    l_bare_dba = get_reference_constant(ref_id, "cnc_kitchen_mk2_bare_table_spl_dba", 67.7)
+    # Bare wooden desk structure-borne sound power alone: 10^(67.7/10) - 10^(55.0/10)
+    p_air = 10.0 ** (l_air_dba / 10.0)
+    p_bare_tot = 10.0 ** (l_bare_dba / 10.0)
+    p_bare_sb = max(p_bare_tot - p_air, 1.0)
+
+    is_suspended = bool(feet_cfg.get("is_suspended", False))
+    foot_is_compliant = bool(feet_cfg.get("foot_is_compliant", False))
+    bench_is_compliant = bool(feet_cfg.get("bench_is_compliant", False))
+    rad_gain_db = float(feet_cfg.get("bench_radiation_gain_db", 0.0))
+
+    if is_suspended:
+        delta_noise = l_air_dba - l_bare_dba
+        return {
+            "force_transmissibility_x": 0.0,
+            "force_transmissibility_y": 0.0,
+            "band_transmissibility_rms": 0.0,
+            "structure_borne_isolation_db": -40.0,
+            "estimated_table_noise_delta_db": round(float(delta_noise), 2),
+        }
+
+    nf = max(int(n_feet), 1)
+    m_p = max(float(total_mass_kg), 1.0)
+    base_mass_kg = max(float(feet_cfg.get("base_mass_kg", 0.0)), 0.0)
+    m_bare = max(m_p - base_mass_kg, 0.5)
+    k_f_lat = float(feet_cfg.get("foot_k_lateral_n_m", 0.0)) * float(preload_stiffness_scale)
+    k_f_ax = float(feet_cfg.get("foot_k_axial_n_m", 0.0)) * float(preload_stiffness_scale)
+    k_b_lat = float(feet_cfg.get("bench_k_lateral_n_m", 0.0))
+    k_b_ax = float(feet_cfg.get("bench_k_axial_n_m", 0.0))
+    m_b = max(float(feet_cfg.get("bench_mass_kg", 0.0)), 0.0)
+    eta_b = float(feet_cfg.get("bench_loss_factor", 0.0))
+
+    def _eval_axis_at_freq(f_hz: float, kf0: float, kb0: float) -> tuple[float, float]:
+        """Return (force_transmissibility_T_F, bench_motion_ratio_T_bench) on one support axis."""
+        if not foot_is_compliant or kf0 <= 0.0:
+            return 1.0, 1.0
+        w2 = (2.0 * math.pi * max(float(f_hz), 0.1)) ** 2
+        s_k = isolator_dynamic_stiffness_scale(feet_cfg, f_hz)
+        eta_f = isolator_foot_loss_factor_at_freq(feet_cfg, f_hz) * float(preload_loss_scale)
+        kf_c = complex(nf * kf0 * s_k, nf * kf0 * s_k * eta_f)
+        if bench_is_compliant and kb0 > 0.0 and m_b > 0.0:
+            kb_c = complex(nf * kb0, nf * kb0 * eta_b)
+            delta = (kf_c - w2 * m_p) * (kf_c + kb_c - w2 * m_b) - (kf_c * kf_c)
+            if abs(delta) < 1e-18:
+                return 1.0, 1.0
+            t_force = abs((kf_c * kb_c) / delta)
+            t_bench = abs((kf_c * (kb_c - w2 * (m_bare + m_b))) / delta)
+            return float(t_force), float(t_bench)
+        denom = kf_c - w2 * m_p
+        if abs(denom) < 1e-18:
+            return 1.0, 1.0
+        t_force = abs(kf_c / denom)
+        # On rigid ground, paver mass lowers chassis acceleration by m_bare / m_p for the same
+        # internal force, reducing dynamic force into the floor/table proportionally.
+        t_bench = t_force * (m_bare / m_p) if base_mass_kg > 0.0 else t_force
+        return float(t_force), float(t_bench)
+
+    def _iec61672_a_weight_power(f_hz: float) -> float:
+        """Exact IEC 61672-1 A-weighting acoustic power factor ``10^(A(f)/10)``."""
+        f2 = f_hz * f_hz
+        ra = (12194.0**2 * f2 * f2) / (
+            (f2 + 20.6**2)
+            * math.sqrt((f2 + 107.7**2) * (f2 + 737.9**2))
+            * (f2 + 12194.0**2)
+        )
+        a_db = 20.0 * math.log10(max(ra, 1e-12)) + 2.0
+        return 10.0 ** (a_db / 10.0)
+
+    t_fx, _ = _eval_axis_at_freq(max(float(freq_x_hz), 5.0), k_f_lat, k_b_lat)
+    t_fy, _ = _eval_axis_at_freq(max(float(freq_y_hz), 5.0), k_f_lat, k_b_lat)
+
+    # Audible stepper & drive structure-borne band: 25 log-spaced points from 80 to 600 Hz,
+    # weighted by IEC 61672 A-weighting * 1/f pink mechanical spectrum across lateral + axial paths.
+    band_freqs = [80.0 * ((600.0 / 80.0) ** (i / 24.0)) for i in range(25)]
+    w_sum = 0.0
+    p_sum = 0.0
+    for f_hz in band_freqs:
+        w = _iec61672_a_weight_power(f_hz) / f_hz
+        _, tb_lat = _eval_axis_at_freq(f_hz, k_f_lat, k_b_lat)
+        _, tb_ax = _eval_axis_at_freq(f_hz, k_f_ax, k_b_ax)
+        p_sum += w * 0.5 * (tb_lat * tb_lat + tb_ax * tb_ax)
+        w_sum += w
+    t_rms = math.sqrt(p_sum / max(w_sum, 1e-18))
+
+    iso_db = max(-40.0, min(20.0, 20.0 * math.log10(max(t_rms, 1e-4))))
+    p_sb = p_bare_sb * (10.0 ** ((rad_gain_db + iso_db) / 10.0))
+    l_tot_dba = 10.0 * math.log10(p_air + p_sb)
+    delta_noise_db = l_tot_dba - l_bare_dba
+
+    return {
+        "force_transmissibility_x": round(float(t_fx), 4),
+        "force_transmissibility_y": round(float(t_fy), 4),
+        "band_transmissibility_rms": round(float(t_rms), 4),
+        "structure_borne_isolation_db": round(float(iso_db), 2),
+        "estimated_table_noise_delta_db": round(float(delta_noise_db), 2),
+    }
+
+
 def frame_feet_isolator_mechanics(
     feet_type: str,
     printer_mass_kg: float = 20.0,
     n_feet: int = 4,
+    freq_hz: float | None = None,
 ) -> dict[str, float]:
     """Compute calibrated benchtop isolator stiffness, loss factor, and whole-printer mount frequencies (SI).
 
     Calibrated against:
       - Gent (1958) & Lindley (1974) elastomer shape-factor compression/shear (65A rubber/TPU feet)
-      - Sorbothane Data Sheet 101 (50 Duro tan(delta) = 0.57-0.65, 1.5 in hemisphere 6-12 Hz isolation)
+      - Sorbothane Data Sheet 101 (50 Duro tan(delta) = 0.57-0.65 over 5-50 Hz, 1.5 in hemisphere)
       - HULA Omnidirectional Feet (thrutheframe/VoxelPLA: F8-22M thrust bearing + 95A TPU flex ring)
       - CNC Kitchen 18 kg concrete paver (400x400x50 mm) on 25 mm closed-cell EVA/acoustic foam
     """
@@ -1070,11 +1438,12 @@ def frame_feet_isolator_mechanics(
 
     key = str(feet_type).lower().strip()
     cfg = FRAME_FEET_CATALOG.get(key, FRAME_FEET_CATALOG["rigid_bolted"])
-    k_ax_n_m = float(cfg.get("k_axial_n_per_mm", 0.0)) * 1e3
-    k_lat_n_m = float(cfg.get("k_lateral_n_per_mm", 0.0)) * 1e3
+    k_scale = isolator_dynamic_stiffness_scale(cfg, freq_hz)
+    k_ax_n_m = float(cfg.get("k_axial_n_per_mm", 0.0)) * 1e3 * k_scale
+    k_lat_n_m = float(cfg.get("k_lateral_n_per_mm", 0.0)) * 1e3 * k_scale
     base_mass_kg = float(cfg.get("base_mass_kg", 0.0))
-    zeta_m = float(cfg.get("mount_damping_ratio", 0.05))
-    loss_factor = float(cfg.get("loss_factor", 2.0 * zeta_m))
+    loss_factor = isolator_foot_loss_factor_at_freq(cfg, freq_hz)
+    zeta_m = max(0.5 * loss_factor, 0.0) if k_ax_n_m > 0.0 else float(cfg.get("mount_damping_ratio", 0.0))
     damping_delta = float(cfg.get("damping_delta", 0.0))
 
     m_tot = max(float(printer_mass_kg) + base_mass_kg, 1.0)

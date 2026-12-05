@@ -4,6 +4,7 @@ import {
   BedMountType,
   BeltRoutingType,
   BeltType,
+  BenchSurfaceType,
   BracketMaterialType,
   BracingType,
   CatalogResponse,
@@ -62,6 +63,7 @@ import {
   GUIDED_BED_PLATE_MATERIALS,
   GUIDED_BEDSLINGER_SIZE_PRESETS,
   GUIDED_BELT_ROUTINGS,
+  GUIDED_BENCH_SURFACES,
   GUIDED_CORNER_JOINTS,
   GUIDED_EXTRUSION_FILLINGS,
   GUIDED_FEET_OPTIONS,
@@ -1627,6 +1629,28 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
                   ))}
                 </select>
               </div>
+
+              {spec.frame.feet_type !== "suspended_lines" && (
+                <div className="gw-followup field-row">
+                  <label htmlFor="gw-bench-surface">Workbench / Table Surface</label>
+                  <select
+                    id="gw-bench-surface"
+                    value={spec.frame.bench_surface ?? "rigid"}
+                    onChange={(e) => {
+                      const val = e.target.value as BenchSurfaceType;
+                      update((d) => {
+                        d.frame.bench_surface = val;
+                      }, `Bench Surface → ${val.replace(/_/g, " ")}`);
+                    }}
+                  >
+                    {GUIDED_BENCH_SURFACES.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {spec.frame.feet_type === "suspended_lines" && (
                 <div className="gw-followup field-grid-2 wide-first">

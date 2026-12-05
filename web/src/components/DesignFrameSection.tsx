@@ -9,6 +9,7 @@ import {
   normalizeBracingType,
 } from "../constants/printerLabels";
 import {
+  BenchSurfaceType,
   CatalogResponse,
   ChamberHeaterType,
   CornerJointType,
@@ -304,14 +305,54 @@ const FALLBACK_CORNER_JOINT_PARAMS: Record<
 
 const FALLBACK_FRAME_FEET_PARAMS: Record<
   FrameFeetType,
-  { k_axial_n_per_mm: number; k_lateral_n_per_mm: number; damping_delta: number; base_mass_kg: number }
+  { k_axial_n_per_mm: number; k_lateral_n_per_mm: number; loss_factor: number; damping_delta: number; base_mass_kg: number }
 > = {
-  rigid_bolted: { k_axial_n_per_mm: 0, k_lateral_n_per_mm: 0, damping_delta: 0, base_mass_kg: 0 },
-  rubber_feet: { k_axial_n_per_mm: 360, k_lateral_n_per_mm: 140, damping_delta: 0.006, base_mass_kg: 0 },
-  anti_vib_pads: { k_axial_n_per_mm: 85, k_lateral_n_per_mm: 32, damping_delta: 0.015, base_mass_kg: 0 },
-  paver_on_foam: { k_axial_n_per_mm: 240, k_lateral_n_per_mm: 95, damping_delta: 0.022, base_mass_kg: 18 },
-  suspended_lines: { k_axial_n_per_mm: 6.67, k_lateral_n_per_mm: 0.061, damping_delta: 0, base_mass_kg: 0 },
+  rigid_bolted: { k_axial_n_per_mm: 0, k_lateral_n_per_mm: 0, loss_factor: 0, damping_delta: 0, base_mass_kg: 0 },
+  rubber_feet: { k_axial_n_per_mm: 380, k_lateral_n_per_mm: 148, loss_factor: 0.12, damping_delta: 0.006, base_mass_kg: 0 },
+  anti_vib_pads: { k_axial_n_per_mm: 65, k_lateral_n_per_mm: 22, loss_factor: 0.56, damping_delta: 0.014, base_mass_kg: 0 },
+  hula_feet: { k_axial_n_per_mm: 85, k_lateral_n_per_mm: 24, loss_factor: 0.44, damping_delta: 0.012, base_mass_kg: 0 },
+  sorbothane_50d: { k_axial_n_per_mm: 45, k_lateral_n_per_mm: 18, loss_factor: 0.62, damping_delta: 0.016, base_mass_kg: 0 },
+  paver_on_foam: { k_axial_n_per_mm: 215, k_lateral_n_per_mm: 78, loss_factor: 0.28, damping_delta: 0.022, base_mass_kg: 18 },
+  suspended_lines: { k_axial_n_per_mm: 6.67, k_lateral_n_per_mm: 0.061, loss_factor: 0.1, damping_delta: 0, base_mass_kg: 0 },
 };
+
+const BENCH_SURFACE_OPTIONS: Array<{
+  id: BenchSurfaceType;
+  label: string;
+  shortLabel: string;
+  hint: string;
+}> = [
+  {
+    id: "rigid",
+    label: "Idealized Rigid Ground",
+    shortLabel: "Rigid Ground",
+    hint: "Infinite-impedance rigid reference ground (zero bench compliance or wobble).",
+  },
+  {
+    id: "concrete_granite",
+    label: "Concrete Floor / Granite Surface Plate",
+    shortLabel: "Concrete / Granite",
+    hint: "Massive masonry or granite slab (>100 Hz support stiffness, minimal acoustic radiation).",
+  },
+  {
+    id: "heavy_workbench",
+    label: "Heavy Shop Workbench (Butcher Block / Steel)",
+    shortLabel: "Heavy Workbench",
+    hint: "Solid timber or welded steel shop bench (~20–25 Hz sway, 45 kg participating mass).",
+  },
+  {
+    id: "wood_desk",
+    label: "Standard Wood Desk (IKEA Karlby / Office)",
+    shortLabel: "Wood Desk",
+    hint: "Typical residential wooden desk (CNC Kitchen 67.7 dB(A) bare-table baseline, ~14–18 Hz desk sway).",
+  },
+  {
+    id: "light_table",
+    label: "Lightweight Hollow Table (IKEA Lack / Folding)",
+    shortLabel: "Light Table (Lack)",
+    hint: "Hollow honeycomb or folding table (~10–14 Hz wobble, +4.5 dB sounding-board radiation).",
+  },
+];
 
 const FALLBACK_SUSPENSION_LINES: Array<{ id: SuspensionLineType; name: string }> = [
   { id: "paracord_550", name: "550 Paracord (Nylon, 4 mm)" },
@@ -346,10 +387,22 @@ const FRAME_FEET_OPTIONS: Array<{
     hint: "Compliant benchtop feet allow low-Hz whole-frame rocking (low nozzle-to-bed error!) while isolating bench vibrations.",
   },
   {
+    id: "hula_feet",
+    label: "HULA Omnidirectional Feet (F8-22M + 95A TPU)",
+    shortLabel: "HULA Feet",
+    hint: "F8-22M steel thrust bearing resists vertical tilt/rocking (85 N/mm) while 95A TPU decouples lateral sway (24 N/mm, η=0.44).",
+  },
+  {
+    id: "sorbothane_50d",
+    label: "Sorbothane 50D Hemispheres (1.5\")",
+    shortLabel: "Sorbothane 50D",
+    hint: "Ultra-high-loss viscoelastic polymer (tan δ = 0.57–0.65 over 5–50 Hz, 45/18 N/mm) for maximum mount damping and desk isolation.",
+  },
+  {
     id: "anti_vib_pads",
-    label: "Anti-Vib Pads / HULA",
+    label: "Soft Anti-Vibration Pads (Generic)",
     shortLabel: "Anti-Vib Pads",
-    hint: "Ultra-soft omnidirectional isolation (HULA/sorbothane) lets the whole chassis float together with minimal nozzle-to-bed print error.",
+    hint: "Generic blended soft anti-vibration pad preset (~8–12 Hz lateral isolation, η=0.56).",
   },
   {
     id: "paver_on_foam",
@@ -1835,15 +1888,26 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
                   tooltip: "Per-foot horizontal shear stiffness",
                 },
                 {
+                  key: "loss_factor",
+                  label: "Loss Factor η",
+                  unit: "tan δ",
+                  min: 0,
+                  max: 1.5,
+                  step: 0.02,
+                  decimals: 2,
+                  fallbackBaseline: frameFeetCatalogEntry?.loss_factor ?? fb.loss_factor,
+                  tooltip: "Viscoelastic elastomer / suspension-line loss factor tan(δ) = 2·ζ_mount",
+                },
+                {
                   key: "damping_delta",
-                  label: "Foot Damping",
+                  label: "Extra Δζ",
                   unit: "ζ",
                   min: 0,
-                  max: 0.15,
+                  max: 0.08,
                   step: 0.002,
                   decimals: 3,
                   fallbackBaseline: frameFeetCatalogEntry?.damping_delta ?? fb.damping_delta,
-                  tooltip: "Added modal damping ratio from elastomer feet or foam pad",
+                  tooltip: "Optional additive damping ratio override relative to catalog baseline",
                 },
                 {
                   key: "base_mass_kg",
@@ -1861,6 +1925,46 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
           );
         })()}
       </div>
+
+      {currentFeetType !== "suspended_lines" && (
+        <div className="field-row stack">
+          <label htmlFor="df-bench-surface-60">Workbench / Table Surface</label>
+          <select
+            id="df-bench-surface-60"
+            value={spec.frame.bench_surface ?? "rigid"}
+            onChange={(e) => {
+              const nextVal = e.target.value as BenchSurfaceType;
+              const prevVal = spec.frame.bench_surface ?? "rigid";
+              const prevLbl =
+                BENCH_SURFACE_OPTIONS.find((o) => o.id === prevVal)?.shortLabel ?? prevVal;
+              const nextLbl =
+                BENCH_SURFACE_OPTIONS.find((o) => o.id === nextVal)?.shortLabel ?? nextVal;
+              update((d) => {
+                d.frame.bench_surface = nextVal;
+              }, `Bench Surface: ${prevLbl} → ${nextLbl}`);
+            }}
+          >
+            {BENCH_SURFACE_OPTIONS.map((opt) => {
+              const catItem = catalog.bench_surfaces?.find((b) => b.id === opt.id);
+              return (
+                <option key={opt.id} value={opt.id}>
+                  {catItem?.name ?? opt.label}
+                </option>
+              );
+            })}
+          </select>
+          {showHints && (
+            <div className="hint-line">
+              {catalog.bench_surfaces?.find(
+                (b) => b.id === (spec.frame.bench_surface ?? "rigid")
+              )?.notes ||
+                BENCH_SURFACE_OPTIONS.find(
+                  (o) => o.id === (spec.frame.bench_surface ?? "rigid")
+                )?.hint}
+            </div>
+          )}
+        </div>
+      )}
 
       {currentFeetType === "suspended_lines" && (
         <div className="field-grid-2 stack">
@@ -1970,18 +2074,71 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
           </div>
           <div className="hint-line">
             {mountDyn.rigid_body_modes
-              .map(
-                (m) =>
-                  `${m.label} ${
-                    m.frequency_hz < 10 ? m.frequency_hz.toFixed(2) : m.frequency_hz.toFixed(0)
-                  } Hz`
-              )
+              .map((m) => {
+                const hz = m.frequency_hz < 10 ? m.frequency_hz.toFixed(2) : m.frequency_hz.toFixed(0);
+                const zTag = m.damping_ratio != null ? ` (ζ=${m.damping_ratio.toFixed(2)})` : "";
+                return `${m.label} ${hz} Hz${zTag}`;
+              })
               .join(" · ")}
           </div>
           <div className="hint-line">
             Frame recoil per mm of travel: X {mountDyn.x.frame_recoil_um_per_mm.toFixed(0)} µm, Y{" "}
             {mountDyn.y.frame_recoil_um_per_mm.toFixed(0)} µm
           </div>
+          {(mountDyn.x.coupled_damping_delta != null || mountDyn.y.coupled_damping_delta != null) && (
+            <div className="hint-line">
+              Coupled mount damping Δζ: X{" "}
+              {(mountDyn.x.coupled_damping_delta ?? 0) >= 0 ? "+" : ""}
+              {(mountDyn.x.coupled_damping_delta ?? 0).toFixed(4)}
+              {mountDyn.x.mount_energy_share_pct != null && mountDyn.x.mount_energy_share_pct > 0.05
+                ? ` (${mountDyn.x.mount_energy_share_pct.toFixed(1)}% share)`
+                : ""}
+              , Y {(mountDyn.y.coupled_damping_delta ?? 0) >= 0 ? "+" : ""}
+              {(mountDyn.y.coupled_damping_delta ?? 0).toFixed(4)}
+              {mountDyn.y.mount_energy_share_pct != null && mountDyn.y.mount_energy_share_pct > 0.05
+                ? ` (${mountDyn.y.mount_energy_share_pct.toFixed(1)}% share)`
+                : ""}
+              {mountDyn.isolator_loss_factor_at_drive_hz != null
+                ? ` · η_drv=${mountDyn.isolator_loss_factor_at_drive_hz.toFixed(2)}`
+                : ""}
+            </div>
+          )}
+          {mountDyn.structure_borne_isolation_db != null && (
+            <div className="hint-line">
+              Structure-borne isolation:{" "}
+              {mountDyn.structure_borne_isolation_db > 0 ? "+" : ""}
+              {mountDyn.structure_borne_isolation_db.toFixed(1)} dB
+              {mountDyn.estimated_table_noise_delta_db != null
+                ? ` (est. ${mountDyn.estimated_table_noise_delta_db > 0 ? "+" : ""}${mountDyn.estimated_table_noise_delta_db.toFixed(1)} dB room noise vs bare wood desk)`
+                : ""}
+            </div>
+          )}
+          {mountDyn.stability && (
+            <div
+              className={
+                mountDyn.stability.load_window_status === "overloaded" ||
+                mountDyn.stability.walking_risk ||
+                mountDyn.stability.tipping_risk ||
+                mountDyn.stability.stroke_limit_risk
+                  ? "hint-line danger"
+                  : "hint-line"
+              }
+            >
+              Load: {mountDyn.stability.per_foot_load_n.toFixed(1)} N/foot
+              {mountDyn.stability.load_min_n != null && mountDyn.stability.load_max_n != null
+                ? ` (${mountDyn.stability.load_window_status}, rated ${mountDyn.stability.load_min_n.toFixed(0)}–${mountDyn.stability.load_max_n.toFixed(0)} N)`
+                : ""}
+              {mountDyn.stability.slip_safety_factor != null
+                ? ` · Slip SF ${mountDyn.stability.slip_safety_factor.toFixed(1)}`
+                : ""}
+              {mountDyn.stability.tipping_safety_factor != null
+                ? ` · Tip SF ${mountDyn.stability.tipping_safety_factor.toFixed(1)}`
+                : ""}
+              {mountDyn.stability.max_lateral_stroke_mm != null
+                ? ` · Glide ${mountDyn.stability.peak_recoil_stroke_mm.toFixed(2)}/${mountDyn.stability.max_lateral_stroke_mm.toFixed(1)} mm`
+                : ""}
+            </div>
+          )}
           {mountDyn.suspension && (
             <div
               className={

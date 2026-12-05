@@ -115,6 +115,7 @@ const PANEL_MAT_SHORT: Record<string, string> = {
 
 const BRACKET_SHORT: Partial<Record<BracketMaterialType, string>> = {
   abs_printed: "Printed ABS/ASA",
+  abs_gf_printed: "Printed ABS-GF25",
   pet_cf_printed: "Printed PET-CF15",
   pa12_cf_printed: "Printed PA12-CF",
   pc_pbt_gf_printed: "Printed PC-PBT-GF",
@@ -161,6 +162,8 @@ const FEET_SHORT: Record<FrameFeetType, string> = {
   rigid_bolted: "Rigid Bolted",
   rubber_feet: "Rubber Feet",
   anti_vib_pads: "Anti-Vib Pads",
+  hula_feet: "HULA Feet",
+  sorbothane_50d: "Sorbothane 50D",
   paver_on_foam: "Paver on Foam",
   suspended_lines: "Suspended Lines",
 };
@@ -879,8 +882,9 @@ function buildFrameBracingOptions(
   const feetList: Array<{ id: FrameFeetType; label: string; note: string; rec: boolean }> = [
     { id: "rigid_bolted", label: "Feet: Rigid / Bolted to Bench", note: "Suppresses whole-frame rocking on the workbench", rec: true },
     { id: "rubber_feet", label: "Feet: Rubber / TPU Feet", note: "Standard compliant feet isolate bench noise", rec: false },
-    { id: "anti_vib_pads", label: "Feet: Anti-Vib Pads (HULA)", note: "Soft lateral isolation lets chassis float smoothly", rec: true },
-    { id: "paver_on_foam", label: "Feet: Concrete Paver on Foam", note: "Adds 18 kg inert base mass to resist rocking", rec: true },
+    { id: "hula_feet", label: "Feet: HULA Omnidirectional (F8-22M + TPU)", note: "High vertical stiffness resists tilt while decoupling lateral sway", rec: true },
+    { id: "sorbothane_50d", label: "Feet: Sorbothane 50D Hemispheres", note: "Maximum viscoelastic loss (tan δ 0.57–0.65) and desk isolation", rec: true },
+    { id: "paver_on_foam", label: "Feet: Concrete Paver on Foam", note: "Adds 18 kg inert base mass to resist rocking and desk noise", rec: true },
     { id: "suspended_lines", label: "Feet: Suspended From Overhead Lines", note: "Free-body pendulum recoil below shaper band", rec: false },
   ];
   for (const ft of feetList) {

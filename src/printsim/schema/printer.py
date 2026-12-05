@@ -54,7 +54,7 @@ PanelFaceName = Literal["rear", "left", "right", "top"]
 
 
 class PanelFaceOverride(BaseModel):
-    """Per-face panel material and sheet thickness override for mixed-material enclosures."""
+    """Per-face panel material, sheet thickness, and mounting override for mixed-material enclosures."""
 
     material: str | None = Field(
         None,
@@ -66,6 +66,10 @@ class PanelFaceOverride(BaseModel):
         le=12.0,
         description="Optional panel sheet thickness override (mm) for this panel face",
     )
+    mounting: PanelMountingType | None = Field(
+        None,
+        description="Optional mounting style override for this panel face (none, clip_enclosure, bolted_structural)",
+    )
 ExtrusionFillingType = Literal[
     "none",
     "pu_foam",
@@ -76,6 +80,7 @@ ExtrusionFillingType = Literal[
 ]
 BracketMaterialType = Literal[
     "abs_printed",
+    "abs_gf_printed",
     "pet_cf_printed",
     "pa12_cf_printed",
     "pc_pbt_gf_printed",
@@ -200,7 +205,20 @@ BedSubframeStyleType = Literal[
     "generic_twin_rail",
 ]
 FrameFeetType = Literal[
-    "rigid_bolted", "rubber_feet", "anti_vib_pads", "paver_on_foam", "suspended_lines"
+    "rigid_bolted",
+    "rubber_feet",
+    "anti_vib_pads",
+    "hula_feet",
+    "sorbothane_50d",
+    "paver_on_foam",
+    "suspended_lines",
+]
+BenchSurfaceType = Literal[
+    "rigid",
+    "concrete_granite",
+    "heavy_workbench",
+    "wood_desk",
+    "light_table",
 ]
 SuspensionLineType = Literal[
     "paracord_550",
@@ -312,6 +330,7 @@ BeltRoutingType = Literal["stock_corexy", "monolith_short"]
 BeltType = Literal[
     "gt2_6mm",
     "gt2_9mm",
+    "gt3_9mm",
     "gt2_10mm",
     "gt3_10mm",
     "gt2_12mm",
@@ -436,6 +455,33 @@ BELT_CATALOG: dict[str, dict[str, Any]] = {
         "validation_tier": "proven",
         "theoretical_summary": "Gates PowerGrip 2GT 10mm EPDM fiberglass (scale-weighed 12.36 g/m; Monolith Road-to-50k baseline: 113.8 Hz ZV @ 283 Hz / ~89 N).",
         "practical_issues": [],
+    },
+    "gt3_9mm": {
+        "id": "gt3_9mm",
+        "label": "Gates GT3 (2MGT) 9mm",
+        "profile_family": "2mgt",
+        "pitch_mm": 2.0,
+        "width_mm": 9.0,
+        "hardware_width_mm": 9.0,
+        "default_core": "fiberglass",
+        "body_material": "epdm",
+        "ea_static_n": 25500.0,  # 9/10 width-scaled from Monolith GT3 10mm (same 2MGT fiberglass cords as 2GT 9mm)
+        "dynamic_stiffening_factor": GT3_2MGT_DYNAMIC_STIFFENING,
+        "ea_default_core_n": 25500.0 * GT3_2MGT_DYNAMIC_STIFFENING,
+        "linear_mass_kg_m": 0.01349,  # 9/10 width-scaled from scale-weighed Monolith GT3 10mm (14.99 g/m)
+        "max_working_tension_n": 94.5,
+        "tooth_shear_k_n_per_m_mm": 32934.4,
+        "elastomer_seating_factor": 0.90,
+        "rolling_drag_mult": 1.18,
+        "min_pulley_teeth": 16,
+        "min_back_idler_mm": 12.0,
+        "max_temp_c": 110.0,
+        "cost_usd_per_m": 7.50,
+        "validation_tier": "proven",
+        "theoretical_summary": "Gates PowerGrip GT3 (2MGT) 9mm fiberglass (13.49 g/m; softer GT3 elastomer compound with 0.90x seating factor & 1.18x rolling drag, width-scaled from Monolith 10mm GT3 shootout).",
+        "practical_issues": [
+            "Softer base elastomer requires higher tension/elongation to reach cord stiffness and increases pulley rolling resistance.",
+        ],
     },
     "gt3_10mm": {
         "id": "gt3_10mm",
@@ -821,6 +867,8 @@ BELT_CATALOG: dict[str, dict[str, Any]] = {
 from printsim.schema.printdb_bridge import (
     hydrate_bed_mount_catalog as _hydrate_bed_mount_catalog,
     hydrate_belt_catalog as _hydrate_belt_catalog,
+    hydrate_bench_surface_catalog as _hydrate_bench_surface_catalog,
+    hydrate_frame_feet_catalog as _hydrate_frame_feet_catalog,
     hydrate_hotend_catalog as _hydrate_hotend_catalog,
     hydrate_stepper_catalog as _hydrate_stepper_catalog,
     hydrate_toolhead_board_catalog as _hydrate_toolhead_board_catalog,
@@ -1119,6 +1167,29 @@ HOTEND_CATALOG: dict[str, dict] = {
         "max_temp_c": 330.0,
         "cost_usd": 65.0,
         "notes": "48 g 128 W 24V MCH ceramic-ring high-flow hotend (68.8 mm OAL, 46 mm melt zone, Goliath 4-bolt flange, V6 nozzle).",
+    },
+    "peopoly_lancer_long": {
+        "id": "peopoly_lancer_long",
+        "preset_id": "peopoly_lancer_long",
+        "name": "Peopoly Lancer Long (120W 45mm Melt Zone)",
+        "short_name": "Lancer Long",
+        "mount_style": "dragon_4bolt_m25",
+        "structural_stiffness_n_per_mm": 494.4,
+        "mass_g": 50.0,
+        "overall_length_mm": 75.0,
+        "melt_zone_length_mm": 45.0,
+        "heater_power_w": 120.0,
+        "block_material": "copper_c110",
+        "block_mass_g": 18.3,
+        "nozzle_material": "hardened_steel",
+        "heatbreak_material": "titanium_grade5",
+        "heatbreak_wall_mm": 0.25,
+        "heatbreak_length_mm": 11.0,
+        "heatbreak_id_mm": 2.0,
+        "heatsink_thermal_resistance_k_w": 2.9,
+        "max_temp_c": 300.0,
+        "cost_usd": 79.0,
+        "notes": "50 g 120 W dual ceramic-ring ultra-high-flow hotend (75.0 mm OAL, 45 mm melt zone, 3x SS304 M2+Ø3 mm anti-rotation standoffs on 18 mm BC, Volcano nozzle).",
     },
     "chube_compact": {
         "id": "chube_compact",
@@ -1619,6 +1690,7 @@ _EDDY_PROBE_COMPATIBLE_TOOLHEADS: list[str] = [
     "trinity_1_6_chube",
     "dreadnaught_cpap",
     "uap_v6",
+    "fiberstream_cpap",
     "sheethead",
     "sphinx_tlw",
     "eva3",
@@ -1937,6 +2009,24 @@ PROBE_MOUNT_CATALOG: dict[str, dict[str, Any]] = {
         "nozzle_recess_z_mm": 2.5,
         "mount_mass_g": 0.0,
         "mount_stiffness_n_per_mm": 240.0,
+        "is_integrated_chassis": True,
+        "is_polymer": True,
+        "compatible_probes": [
+            "cartographer_v3",
+            "cartographer_flat",
+            "cartographer_low_profile",
+            "beacon_revh",
+            "beacon_revd",
+        ],
+    },
+    "fiberstream_cpap": {
+        "toolhead_preset_id": "fiberstream_cpap",
+        "mount_asset_id": None,
+        "name": "Integrated Fiberstream Rear Eddy Brace",
+        "y_offset_from_nozzle_mm": 36.3,
+        "nozzle_recess_z_mm": 2.5,
+        "mount_mass_g": 0.0,
+        "mount_stiffness_n_per_mm": 220.0,
         "is_integrated_chassis": True,
         "is_polymer": True,
         "compatible_probes": [
@@ -2520,6 +2610,9 @@ FRAME_FEET_CATALOG: dict[str, dict] = {
         "k_lateral_n_per_mm": 0.0,
         "damping_delta": 0.0,
         "loss_factor": 0.0,
+        "friction_mu": None,
+        "cost_usd": 4.0,
+        "kit_mass_g": 45.0,
         "notes": "Idealized rigidly anchored frame feet",
     },
     "rubber_feet": {
@@ -2531,18 +2624,75 @@ FRAME_FEET_CATALOG: dict[str, dict] = {
         "damping_delta": 0.006,
         "mount_damping_ratio": 0.06,
         "loss_factor": 0.12,
-        "notes": "Typical Voron 65-70A neoprene/EPDM rubber or 95A TPU feet (SF=0.50, tan(delta)=0.12)",
+        "tan_delta_curve_hz": [(5.0, 0.11), (15.0, 0.12), (50.0, 0.13), (100.0, 0.14)],
+        "dyn_stiffening_ref_hz": 15.0,
+        "dyn_stiffening_exp": 0.05,
+        "load_min_n": 10.0,
+        "load_max_n": 250.0,
+        "friction_mu": 0.70,
+        "cost_usd": 6.0,
+        "kit_mass_g": 60.0,
+        "notes": "Typical Voron 65-70A neoprene/EPDM rubber or 95A TPU feet (SF=0.50, tan(delta)=0.12 @ 15 Hz)",
     },
     "anti_vib_pads": {
         "id": "anti_vib_pads",
-        "name": "Soft Anti-Vibration Pads (HULA / Sorbothane)",
+        "name": "Soft Anti-Vibration Pads (Generic)",
         "short_name": "Anti-Vib Pads",
         "k_axial_n_per_mm": 65.0,
         "k_lateral_n_per_mm": 22.0,
         "damping_delta": 0.014,
         "mount_damping_ratio": 0.28,
         "loss_factor": 0.56,
-        "notes": "Calibrated to HULA (F8-22M thrust bearing + 95A TPU) & Sorbothane 50D 1.5 in hemispheres (~8-12 Hz lateral isolation, tan(delta)~0.56)",
+        "tan_delta_curve_hz": [(5.0, 0.52), (15.0, 0.56), (30.0, 0.58), (50.0, 0.59)],
+        "dyn_stiffening_ref_hz": 15.0,
+        "dyn_stiffening_exp": 0.08,
+        "load_min_n": 18.0,
+        "load_max_n": 95.0,
+        "friction_mu": 0.75,
+        "cost_usd": 24.0,
+        "kit_mass_g": 110.0,
+        "notes": "Generic blended soft anti-vibration pad preset (~8-12 Hz lateral isolation, tan(delta)~0.56); pick HULA or Sorbothane 50D for hardware-specific dynamics",
+    },
+    "hula_feet": {
+        "id": "hula_feet",
+        "name": "HULA Omnidirectional Feet (F8-22M + 95A TPU)",
+        "short_name": "HULA Feet",
+        "k_axial_n_per_mm": 85.0,
+        "k_lateral_n_per_mm": 24.0,
+        "damping_delta": 0.012,
+        "mount_damping_ratio": 0.22,
+        "loss_factor": 0.44,
+        "tan_delta_curve_hz": [(5.0, 0.41), (15.0, 0.44), (30.0, 0.46), (50.0, 0.47)],
+        "dyn_stiffening_ref_hz": 15.0,
+        "dyn_stiffening_exp": 0.04,
+        "load_min_n": 15.0,
+        "load_max_n": 120.0,
+        "max_lateral_stroke_mm": 2.5,
+        "friction_mu": 0.55,
+        "cost_usd": 25.0,
+        "kit_mass_g": 160.0,
+        "notes": "F8-22M steel thrust bearing + 95A TPU centering ring (85 N/mm vertical resists tilt/rocking; 24 N/mm omnidirectional XY glide, ±2.5 mm travel, tan(delta)=0.44)",
+    },
+    "sorbothane_50d": {
+        "id": "sorbothane_50d",
+        "name": "Sorbothane 50D Hemispheres (1.5\")",
+        "short_name": "Sorbothane 50D",
+        "k_axial_n_per_mm": 45.0,
+        "k_lateral_n_per_mm": 18.0,
+        "damping_delta": 0.016,
+        "mount_damping_ratio": 0.31,
+        "loss_factor": 0.62,
+        "tan_delta_curve_hz": [(5.0, 0.57), (15.0, 0.62), (30.0, 0.64), (50.0, 0.65)],
+        "dyn_stiffening_ref_hz": 15.0,
+        "dyn_stiffening_exp": 0.12,
+        "load_min_n": 31.1,
+        "load_max_n": 62.3,
+        "temp_soften_ref_c": 22.0,
+        "temp_soften_per_c": 0.012,
+        "friction_mu": 0.90,
+        "cost_usd": 32.0,
+        "kit_mass_g": 140.0,
+        "notes": "Sorbothane Data Sheet 101 50 Duro 1.5\" hemispheres (45/18 N/mm, rated 31-62 N/foot = 13-25 kg printer, tan(delta)=0.57-0.65 over 5-50 Hz)",
     },
     "paver_on_foam": {
         "id": "paver_on_foam",
@@ -2553,6 +2703,14 @@ FRAME_FEET_CATALOG: dict[str, dict] = {
         "damping_delta": 0.022,
         "mount_damping_ratio": 0.14,
         "loss_factor": 0.28,
+        "tan_delta_curve_hz": [(5.0, 0.25), (15.0, 0.28), (30.0, 0.29), (50.0, 0.30)],
+        "dyn_stiffening_ref_hz": 15.0,
+        "dyn_stiffening_exp": 0.06,
+        "load_min_n": 40.0,
+        "load_max_n": 300.0,
+        "friction_mu": 0.65,
+        "cost_usd": 15.0,
+        "kit_mass_g": 18200.0,
         "base_mass_kg": 18.0,
         "notes": "400x400x50 mm (18 kg) concrete paver on 25 mm EVA/acoustic foam (~10-15 Hz sway isolation, tan(delta)~0.28, lowers CoG & frame recoil)",
     },
@@ -2567,9 +2725,77 @@ FRAME_FEET_CATALOG: dict[str, dict] = {
         "k_lateral_n_per_mm": 0.061,
         "damping_delta": 0.0,
         "mount_damping_ratio": 0.05,
+        "friction_mu": None,
+        "cost_usd": 12.0,
+        "kit_mass_g": 95.0,
         "notes": "Whole printer hangs from 4 overhead lines at the top frame corners: sub-1 Hz pendulum sway far below the shaper band, frame reacts as a free body (reduced-mass recoil), near-total structure-borne noise isolation",
     },
 }
+
+_hydrate_frame_feet_catalog(FRAME_FEET_CATALOG)
+
+# Supporting bench / table surface impedance catalog (per-corner support stiffness, effective
+# participating tabletop mass, structural/radiation loss factor, and tabletop sounding-board gain).
+# Default "rigid" preserves idealized infinite-impedance ground for backward compatibility.
+BENCH_SURFACE_CATALOG: dict[str, dict] = {
+    "rigid": {
+        "id": "rigid",
+        "name": "Idealized Rigid Ground",
+        "short_name": "Rigid Ground",
+        "k_axial_n_per_mm": 0.0,
+        "k_lateral_n_per_mm": 0.0,
+        "effective_mass_kg": 0.0,
+        "loss_factor": 0.0,
+        "radiation_gain_db": 0.0,
+        "notes": "Infinite-impedance rigid reference ground (zero bench compliance or wobble)",
+    },
+    "concrete_granite": {
+        "id": "concrete_granite",
+        "name": "Concrete Floor / Granite Surface Plate",
+        "short_name": "Concrete / Granite",
+        "k_axial_n_per_mm": 5000.0,
+        "k_lateral_n_per_mm": 2500.0,
+        "effective_mass_kg": 150.0,
+        "loss_factor": 0.04,
+        "radiation_gain_db": -12.0,
+        "notes": "Massive masonry/granite support (>100 Hz support stiffness, minimal acoustic radiation)",
+    },
+    "heavy_workbench": {
+        "id": "heavy_workbench",
+        "name": "Heavy Shop Workbench (Butcher Block / Steel)",
+        "short_name": "Heavy Workbench",
+        "k_axial_n_per_mm": 800.0,
+        "k_lateral_n_per_mm": 280.0,
+        "effective_mass_kg": 45.0,
+        "loss_factor": 0.08,
+        "radiation_gain_db": -4.0,
+        "notes": "Solid 45 mm timber/steel shop bench (~20-25 Hz sway, 45 kg effective mass, -4 dB vs hollow desk)",
+    },
+    "wood_desk": {
+        "id": "wood_desk",
+        "name": "Standard Wood Desk (IKEA Karlby / Office)",
+        "short_name": "Wood Desk",
+        "k_axial_n_per_mm": 280.0,
+        "k_lateral_n_per_mm": 85.0,
+        "effective_mass_kg": 18.0,
+        "loss_factor": 0.10,
+        "radiation_gain_db": 0.0,
+        "notes": "Typical residential wooden desk (0 dB reference matching CNC Kitchen bare-table 67.7 dB(A) benchmark, ~14-18 Hz desk sway)",
+    },
+    "light_table": {
+        "id": "light_table",
+        "name": "Lightweight Hollow Table (IKEA Lack / Folding)",
+        "short_name": "Light Table (Lack)",
+        "k_axial_n_per_mm": 95.0,
+        "k_lateral_n_per_mm": 24.0,
+        "effective_mass_kg": 5.0,
+        "loss_factor": 0.09,
+        "radiation_gain_db": 4.5,
+        "notes": "Hollow honeycomb / lightweight folding table (~10-14 Hz wobble, +4.5 dB sounding-board radiation)",
+    },
+}
+
+_hydrate_bench_surface_catalog(BENCH_SURFACE_CATALOG)
 
 # Suspension line catalog for `frame.feet_type = "suspended_lines"` (per single line; SI-friendly explicit units).
 # `stiffness_ea_n` is the working-load secant axial stiffness EA [N] (force per unit strain) in the
@@ -2763,6 +2989,18 @@ GANTRY_BRACKET_CATALOG: dict[str, dict] = {
         "kit_cost_usd": 72.0,
         "carriage_mass_delta_g": 6.0,
         "color_hex": "#333840",
+    },
+    "abs_gf_printed": {
+        "id": "abs_gf_printed",
+        "name": "3D-Printed ABS-GF25 (3.75 GPa, 81°C HDT)",
+        "short_name": "Printed ABS-GF25",
+        "youngs_modulus_gpa": 3.75,
+        "hdt_c": 81.0,
+        "creep_tension_limit_n": 62.0,
+        "cnc_machined": False,
+        "kit_cost_usd": 52.0,
+        "carriage_mass_delta_g": 4.0,
+        "color_hex": "#3b4252",
     },
     "pc_pbt_gf_printed": {
         "id": "pc_pbt_gf_printed",
@@ -3899,8 +4137,8 @@ class FrameSpec(BaseModel):
 
     @property
     def effective_panel_spacer_mode(self) -> PanelSpacerModeType:
-        """Return active spacer mode (only applies when bolted_structural panels are enabled)."""
-        if self.enclosed_panels and self.panel_mounting == "bolted_structural":
+        """Return active spacer mode (only applies when at least one bolted_structural panel face is active)."""
+        if self.enclosed_panels and self.has_any_bolted_panel:
             return self.panel_spacer_mode
         return "none"
     panel_material: str = Field(
@@ -3939,13 +4177,37 @@ class FrameSpec(BaseModel):
         )
         return mat_id, float(thick_mm)
 
+    def effective_panel_mounting(self, bay: str) -> PanelMountingType:
+        """Return resolved mounting mode (none / clip_enclosure / bolted_structural) for a panel face or sub-bay."""
+        face = bay[:-4] if bay.endswith(("_low", "_top")) else bay
+        ov = self.panel_overrides.get(face) if face in ("rear", "left", "right", "top") else None
+        if ov is not None and ov.mounting is not None:
+            return ov.mounting
+        return self.panel_mounting
+
+    @property
+    def has_any_active_panel(self) -> bool:
+        """True if enclosed_panels is enabled and at least one panel face has mounting != none."""
+        if not self.enclosed_panels:
+            return False
+        faces = ("rear", "left", "right", "top") if self.top_panel else ("rear", "left", "right")
+        return any(self.effective_panel_mounting(f) != "none" for f in faces)
+
+    @property
+    def has_any_bolted_panel(self) -> bool:
+        """True if enclosed_panels is enabled and at least one panel face uses bolted_structural mounting."""
+        if not self.enclosed_panels:
+            return False
+        faces = ("rear", "left", "right", "top") if self.top_panel else ("rear", "left", "right")
+        return any(self.effective_panel_mounting(f) == "bolted_structural" for f in faces)
+
     @property
     def has_mixed_panels(self) -> bool:
-        """True if any panel face overrides the base panel material or thickness."""
+        """True if any panel face overrides the base panel material, thickness, or mounting."""
         if self.side_panel_material:
             return True
         return any(
-            ov.material is not None or ov.thickness_mm is not None
+            ov.material is not None or ov.thickness_mm is not None or ov.mounting is not None
             for ov in self.panel_overrides.values()
         )
     bolt_panels_to_gantry: bool = Field(
@@ -3988,7 +4250,11 @@ class FrameSpec(BaseModel):
     )
     feet_type: FrameFeetType = Field(
         "rigid_bolted",
-        description="Benchtop foot mounting compliance: rigid_bolted, rubber_feet, anti_vib_pads, paver_on_foam, or suspended_lines (hanging from overhead rope / high-test line)",
+        description="Benchtop foot mounting compliance: rigid_bolted, rubber_feet, anti_vib_pads, hula_feet, sorbothane_50d, paver_on_foam, or suspended_lines (hanging from overhead rope / high-test line)",
+    )
+    bench_surface: BenchSurfaceType = Field(
+        "rigid",
+        description="Supporting bench/table surface impedance: rigid (idealized infinite-impedance ground), concrete_granite, heavy_workbench, wood_desk, or light_table (IKEA Lack / hollow folding table)",
     )
     suspension_line: SuspensionLineType = Field(
         "paracord_550",
@@ -5819,6 +6085,11 @@ TOOLHEAD_EXTRUDER_MOUNT_CATALOG: dict[str, dict[str, Any]] = {
         "has_integrated_extruder_mesh": True,
         "mount_pad_from_port0_mm": [0.0, -18.34, 20.0],
     },
+    "fiberstream_cpap": {
+        "default_extruder_id": "sherpa_mini",
+        "has_integrated_extruder_mesh": True,
+        "mount_pad_from_port0_mm": [0.0, -18.39, 20.0],
+    },
     "dreadnaught_cpap": {
         "default_extruder_id": "orbiter_v2",
         "has_integrated_extruder_mesh": False,
@@ -6053,6 +6324,7 @@ _NEMA14_TOOLHEADS: list[str] = [
     "trinity_1_6_chube",
     "dreadnaught_cpap",
     "uap_v6",
+    "fiberstream_cpap",
     "sheethead",
     "sphinx_tlw",
     "monolith_toolhead_cpap",
@@ -7014,6 +7286,16 @@ TOOLHEAD_UMBILICAL_CONNECTION_CATALOG: dict[str, dict[str, Any]] = {
         "strain_relief_stiffness_n_per_mm": 24.0,
         "notes": "UAP V6 top-rear strain relief co-routed with 15 mm CPAP hose.",
     },
+    "fiberstream_cpap": {
+        "connection_style": "cpap_corouted_clip",
+        "connection_label": "Fiberstream Rear Wrap-Around Bracket",
+        "exit_offset_mm": [0.0, 32.0, -8.0],
+        "strain_relief_offset_mm": [0.0, 44.0, 12.0],
+        "launch_elevation_deg": 54.0,
+        "coroute_with_cpap": True,
+        "strain_relief_stiffness_n_per_mm": 22.0,
+        "notes": "Fiberstream rear wrap-around EBB36/umbilical bracket co-routed with 18 mm CPAP hose.",
+    },
     "dreadnaught_cpap": {
         "connection_style": "cpap_corouted_clip",
         "connection_label": "Dreadnaught CPAP Co-Routed Tie",
@@ -7167,6 +7449,16 @@ TOOLHEAD_CPAP_INLET_CATALOG: dict[str, dict[str, Any]] = {
         "launch_dir": [0.0, 0.15, 0.99],
         "default_hose_id_mm": 15.0,
         "collar_stiffness_n_per_mm": 36.0,
+        "is_native_cpap": True,
+    },
+    "fiberstream_cpap": {
+        "collar_style": "top_vertical_coupler",
+        "collar_label": "Fiberstream Top 18 mm CPAP Inlet",
+        "inlet_from_port0_mm": [0.0, -22.0, 55.7],
+        "inlet_offset_mm": [0.0, -45.0, 55.7],
+        "launch_dir": [0.0, 0.15, 0.99],
+        "default_hose_id_mm": 18.0,
+        "collar_stiffness_n_per_mm": 34.0,
         "is_native_cpap": True,
     },
     "dreadnaught_cpap": {
@@ -8152,6 +8444,31 @@ TOOLHEAD_PRESETS: dict[str, dict] = {
             "312 g on-rail excl. hotend (360 g w/ 48 g Trianglelab CHC XL; 408 g w/ 96 g Goliath Air)."
         ),
     },
+    "fiberstream_cpap": {
+        "preset_id": "fiberstream_cpap",
+        "name": "Fiberstream CPAP (RIDGA/BMG, ABS-GF25)",
+        "total_mass_g": 298.0,
+        "cog_offset_mm": [0.0, -25.0, 4.0],
+        "nozzle_offset_mm": [0.0, -41.39, -69.84],
+        "mount_material": "abs_gf_printed",
+        "body_construction": "compact_cage",
+        "internal_stiffness_n_per_mm": 920.0,
+        "z_probe_type": "static_eddy",
+        "belt_plane_z_offset_mm": 0.0,
+        "cpap_blower_id": "ws7040_24v",
+        "cpap_hose_id_mm": 18.0,
+        "extruder_type": "direct_drive",
+        "extruder_gear_ratio": 5.0,
+        "default_hotend_preset_id": "mellow_goliath_air",
+        "envelope_mm": [63.1, 90.9, 125.9],
+        "default_hardware_summary": (
+            "Official Dr. Rafi (Shamoon78) FIbre_Steam_RIDGA_Goliath_Mgn12_Cpap18.stp (remixed by Smolboi / "
+            "Printables 1219174): 94.78 cm³ printed Qidi ABS-GF25 (87.2 g across 6 parts) + integrated "
+            "RIDGA/BMG 5:1 extruder w/ rear-mounted LDO-36STH20-1004 (115 g) + 2510 heatsink fan (6.4 g) + "
+            "Beacon/Cartographer (3.5 g) + fasteners/standoffs (31.9 g) + MGN12H (54 g) = 298 g on-rail excl. "
+            "hotend (348 g w/ 50 g Peopoly Lancer Long; 394 g w/ 96 g Mellow Goliath Air; +~30 g w/ rear EBB36)."
+        ),
+    },
     "dreadnaught_cpap": {
         "preset_id": "dreadnaught_cpap",
         "name": "Dreadnaught Multicore CPAP v1 (Orbiter 2)",
@@ -8922,8 +9239,7 @@ class PrinterSpec(BaseModel):
         """True when bolted structural panels can and do tie directly into fixed gantry beams."""
         return (
             self.is_box_frame
-            and self.frame.enclosed_panels
-            and self.frame.panel_mounting == "bolted_structural"
+            and self.frame.has_any_bolted_panel
             and self.frame.bolt_panels_to_gantry
             and not self.is_flying_gantry
         )

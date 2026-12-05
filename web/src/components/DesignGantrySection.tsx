@@ -189,6 +189,18 @@ export const FALLBACK_GANTRY_BRACKETS: GantryBracketInfo[] = [
     color_hex: "#333840",
   },
   {
+    id: "abs_gf_printed",
+    name: "3D-Printed ABS-GF25 (3.75 GPa, 81°C HDT)",
+    short_name: "Printed ABS-GF25",
+    youngs_modulus_gpa: 3.75,
+    hdt_c: 81,
+    creep_tension_limit_n: 62,
+    cnc_machined: false,
+    kit_cost_usd: 52,
+    carriage_mass_delta_g: 4,
+    color_hex: "#3b4252",
+  },
+  {
     id: "pc_pbt_gf_printed",
     name: "3D-Printed PC-PBT-GF (6.1 GPa, 120°C HDT)",
     short_name: "Printed PC-PBT-GF",
@@ -1826,6 +1838,7 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                     <optgroup label="2GT — Proven on 3D Printers (2 mm pitch)">
                       <option value="gt2_6mm">{BELT_LABELS.gt2_6mm}</option>
                       <option value="gt2_9mm">{BELT_LABELS.gt2_9mm}</option>
+                      <option value="gt3_9mm">{BELT_LABELS.gt3_9mm}</option>
                       <option value="gt2_10mm">{BELT_LABELS.gt2_10mm}</option>
                       <option value="gt3_10mm">{BELT_LABELS.gt3_10mm}</option>
                       <option value="gt2_12mm">{BELT_LABELS.gt2_12mm}</option>
@@ -2166,6 +2179,7 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                             <optgroup label="2GT (2 mm pitch)">
                               <option value="gt2_6mm">{BELT_LABELS.gt2_6mm}</option>
                               <option value="gt2_9mm">{BELT_LABELS.gt2_9mm}</option>
+                              <option value="gt3_9mm">{BELT_LABELS.gt3_9mm}</option>
                               <option value="gt2_10mm">{BELT_LABELS.gt2_10mm}</option>
                               <option value="gt3_10mm">{BELT_LABELS.gt3_10mm}</option>
                               <option value="gt2_12mm">{BELT_LABELS.gt2_12mm}</option>

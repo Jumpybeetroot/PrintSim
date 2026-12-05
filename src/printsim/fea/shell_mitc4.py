@@ -587,7 +587,7 @@ def _rigid_spacer_clamp_eff(spacer_mat: object) -> float:
         return 0.90
     if mid in ("pa12_cf_printed", "pet_cf_printed", "ppa_cf_printed", "pps_cf_printed"):
         return 0.65
-    if mid in ("acetal_pom", "abs_printed", "pc_pbt_gf_printed"):
+    if mid in ("acetal_pom", "abs_printed", "abs_gf_printed", "pc_pbt_gf_printed"):
         return 0.50
     e_pa = float(getattr(spacer_mat, "youngs_modulus_pa", 10.0e9))
     if e_pa >= 50.0e9:
@@ -659,6 +659,7 @@ def bolted_panel_spacer_mechanics(
     k_mat = max(float(getattr(spacer_mat, "thermal_conductivity_w_mk", 0.1)), 1e-3)
     k_sh_flush = max(float(k_shear_flush_per_m), 1e4)
     k_n_flush = max(float(k_normal_flush_per_m), 1e4)
+    k_rot_flush = max(float(k_rot_flush_per_m), 1e-3)
     k_bolt_base = k_sh_flush * pitch
 
     if spacer_mode == "soft_gasket":
@@ -709,10 +710,10 @@ def bolted_panel_spacer_mechanics(
         )
         k_normal_per_m = 1.0 / (1.0 / max(k_n_gasket + k_n_bolt_eff, 1e3) + 1.0 / k_n_flush)
 
-        # Rotational edge stiffness: confined gasket strip bending in series with plate bending
-        k_rot_gasket = e_conf * (w_strip**3) / (12.0 * t_eff)
-        k_rot_plate = 1.5 * d_flex / pitch
-        k_rot_per_m = 1.0 / (1.0 / max(k_rot_gasket, 1e-3) + 1.0 / max(k_rot_plate, 1e-3))
+        # Rotational edge stiffness: clamped gasket strip bending in series with flush bolted flange
+        # (adding a compressible elastomer gasket can never stiffen edge rotation above flush contact)
+        k_rot_gasket = alpha_clamp * e_conf * (w_strip**3) / (12.0 * t_eff)
+        k_rot_per_m = 1.0 / (1.0 / max(k_rot_gasket, 1e-3) + 1.0 / k_rot_flush)
 
         # Mass is conserved under bolt compression (uses nominal uncompressed thickness)
         mass_per_m_kg = rho * w_strip * t_nom
@@ -759,7 +760,8 @@ def bolted_panel_spacer_mechanics(
     t_eff = t_nom
 
     if spacer_mode == "continuous_strip":
-        w_strip = max(0.010, min(fw, 0.030))
+        # Match rendered/Newmark effective T-slot land width (15 mm on 2020, 20 mm on 3030)
+        w_strip = max(0.008, min(0.75 * fw, 0.020))
         k_sp_sh_per_m = g_sp * w_strip / t_eff
         k_sp_n_per_m = e_z * w_strip / t_eff
 
@@ -779,18 +781,14 @@ def bolted_panel_spacer_mechanics(
         eta_strip = ((c_if1 + c_if2) * eta_if + c_sp * eta_mat + c_bolt * eta_bolt) / max(c_tot, 1e-18)
         k_normal_per_m = 1.0 / (1.0 / max(k_sp_n_per_m, 1e4) + 1.0 / k_n_flush)
 
-        # Rotational stiffness: full strip width support + widened VDI 2230 cone
-        rot_eff = max(p_clamp * clamp_sp, 0.0) ** 2
-        if rot_eff <= 1e-6:
+        # Rotational stiffness: strip through-thickness bending in series with clamped flush flange
+        # (second faying interface with clamp_sp <= 1.0 cannot stiffen edge rotation above flush)
+        k_rot_strip_body = e_z * (w_strip**3) / (12.0 * t_eff)
+        k_rot_if = k_rot_flush * (max(clamp_sp, 0.0) ** 2)
+        if k_rot_if <= 1e-6:
             k_rot_per_m = 0.2
         else:
-            d_cone = 0.010 + tp + 0.5 * t_eff
-            cone_frac = min(1.0, d_cone / pitch)
-            e_eff = 0.35 * fw
-            k_n_bolt_eff = 1.0 / (1.0 / 3.5e7 + 1.0 / max(k_sp_n_per_m * pitch, 1e4))
-            k_rot_bolt = rot_eff * (k_n_bolt_eff / pitch) * (e_eff * e_eff)
-            k_rot_plate = rot_eff * cone_frac * (1.5 * d_flex / pitch)
-            k_rot_per_m = 1.0 / (1.0 / max(k_rot_bolt, 1e-6) + 1.0 / max(k_rot_plate, 1e-6))
+            k_rot_per_m = 1.0 / (1.0 / max(k_rot_strip_body, 1e-6) + 1.0 / k_rot_if)
 
         mass_per_m_kg = rho * w_strip * t_eff
         return {
@@ -819,11 +817,12 @@ def bolted_panel_spacer_mechanics(
         k_normal_per_m = 1.0 / (1.0 / max(k_n_bolt_eff / pitch, 1e4) + 1.0 / k_n_flush)
 
         # Timoshenko clamped-guided stub column in parallel with M5 bolt shank,
-        # in series with end-face rocking compliance of the standoff+bolt assembly
-        # against the finite-stiffness bolted flange (moment M = V * t_eff on k_rot_end).
+        # in series with symmetric end-face rocking compliance of the standoff+bolt assembly
+        # against the finite-stiffness bolted flanges (M = V * t_eff / 2 at each end ->
+        # delta_rock = V * t_eff^2 / (2 * k_rot_end)).
         e_so = 0.35 * d_od
         k_rot_end = max(k_n_bolt_eff * (e_so * e_so) * max(p_clamp * clamp_sp, 0.15), 1.0)
-        c_rock = (t_eff * t_eff) / k_rot_end
+        c_rock = 0.5 * (t_eff * t_eff) / k_rot_end
         c_so_sh = (t_eff**3) / (12.0 * e_z * i_so) + t_eff / (kappa_ann * g_sp * a_so)
         k_so_sh = 1.0 / max(c_so_sh, 1e-12)
         c_bolt_sh = (t_eff**3) / (12.0 * e_bolt * i_bolt) + t_eff / (kappa_bolt * g_bolt * a_bolt)
@@ -851,7 +850,8 @@ def bolted_panel_spacer_mechanics(
             cone_frac = min(1.0, (d_od + tp) / pitch)
             k_rot_bolt = rot_eff * (k_n_bolt_eff / pitch) * (e_so * e_so)
             k_rot_plate = rot_eff * cone_frac * (1.5 * d_flex / pitch)
-            k_rot_per_m = 1.0 / (1.0 / max(k_rot_bolt, 1e-6) + 1.0 / max(k_rot_plate, 1e-6))
+            k_rot_so = 1.0 / (1.0 / max(k_rot_bolt, 1e-6) + 1.0 / max(k_rot_plate, 1e-6))
+            k_rot_per_m = min(k_rot_so, k_rot_flush)
 
         mass_per_m_kg = rho * a_so * t_eff / pitch
         return {

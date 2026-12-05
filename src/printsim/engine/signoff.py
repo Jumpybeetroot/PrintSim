@@ -1410,8 +1410,21 @@ def _compute_damping_uncertainty(
         system = shared_global_system(asm)
         fx_exc, fy_exc = _axis_inertial_load_vectors(asm, system)
         f_ref = min(freqs_xy["x"], freqs_xy["y"])
+        has_feet = any(sp.bay == "feet" for sp in asm.fastener_springs)
+        ir_weights = (
+            (1.0, 1.0)
+            if has_feet
+            and spec.frame.feet_type
+            in ("anti_vib_pads", "hula_feet", "sorbothane_50d", "paver_on_foam", "suspended_lines")
+            else ((0.8, 0.8) if has_feet else None)
+        )
         _, struct_xy = structural_damping_by_load(
-            asm, system, (fx_exc, fy_exc), exclude=("isolator",), freq_hz=f_ref
+            asm,
+            system,
+            (fx_exc, fy_exc),
+            exclude=("isolator",),
+            freq_hz=f_ref,
+            inertia_relief_weights=ir_weights,
         )
 
         bkt_mat = get_material(spec.gantry.bracket_material)

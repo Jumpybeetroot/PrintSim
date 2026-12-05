@@ -40,6 +40,7 @@ const KNOWN_FIELDS: Record<string, FieldMeta> = {
   "frame.front_brace": { label: "Front Frame Brace", sectionId: "frame", guidedStep: 1 },
   "frame.corner_joint_type": { label: "Corner Joints", sectionId: "frame", guidedStep: 1 },
   "frame.feet_type": { label: "Frame Feet", sectionId: "frame", guidedStep: 1 },
+  "frame.bench_surface": { label: "Bench / Table Surface", sectionId: "frame", guidedStep: 1 },
   "frame.suspension_line": { label: "Suspension Line", sectionId: "frame", guidedStep: 1 },
   "frame.suspension_length_mm": {
     label: "Suspension Line Length",

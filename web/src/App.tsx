@@ -164,6 +164,7 @@ const PANEL_MOUNTING_LABELS: Record<string, string> = {
 
 const MOUNT_MATERIAL_LABELS: Record<string, string> = {
   abs_printed: "Printed ABS",
+  abs_gf_printed: "Printed ABS-GF25",
   pet_cf_printed: "Printed PET-CF15",
   pa12_cf_printed: "Printed PA12-CF",
   pc_pbt_gf_printed: "Printed PC-PBT-GF",
@@ -275,7 +276,9 @@ const BED_MOUNT_LABELS: Record<string, string> = {
 const FRAME_FEET_LABELS: Record<string, string> = {
   rigid_bolted: "Rigid Bolted",
   rubber_feet: "Rubber / TPU Feet",
-  anti_vib_pads: "Anti-Vib Pads / HULA",
+  anti_vib_pads: "Anti-Vib Pads (Generic)",
+  hula_feet: "HULA Feet (F8-22M + TPU)",
+  sorbothane_50d: "Sorbothane 50D Hemispheres",
   paver_on_foam: "Concrete Paver on Foam",
   suspended_lines: "Suspended From Lines",
 };

@@ -1080,15 +1080,31 @@ def build_coupled_state_space(
         is_foc_servo=(cfg.drive_type == "foc_servo"),
     )
 
+    # Coupled mount-mode hysteretic damping shift from modal_result.mounting_dynamics (zero on
+    # rigid_bolted or decoupled high-frequency frames). Distributed across frame + belt elastic
+    # coordinates (both strictly zero-drag at constant velocity) so MIMO FRFs and ballbar time-domain
+    # corner ringing match modal.py without perturbing motor electromagnetic / FOC loop poles.
+    mount_dyn = getattr(modal_result, "mounting_dynamics", None) or {}
+    dz_mount_x = float(((mount_dyn.get("x") or {}).get("coupled_damping_delta", 0.0)) or 0.0)
+    dz_mount_y = float(((mount_dyn.get("y") or {}).get("coupled_damping_delta", 0.0)) or 0.0)
+    sh_x_shares = (getattr(modal_result.shaper_x, "compliance_share_pct", None) or {}) if modal_result.shaper_x else {}
+    sh_y_shares = (getattr(modal_result.shaper_y, "compliance_share_pct", None) or {}) if modal_result.shaper_y else {}
+    sb_sf_x = max(0.35, min(1.0, (float(sh_x_shares.get("frame", 0.0)) + float(sh_x_shares.get("belt", 0.0)) + float(sh_x_shares.get("bracket", 0.0))) / 100.0)) if sh_x_shares else 1.0
+    sb_sf_y = max(0.35, min(1.0, (float(sh_y_shares.get("frame", 0.0)) + float(sh_y_shares.get("belt", 0.0)) + float(sh_y_shares.get("bracket", 0.0))) / 100.0)) if sh_y_shares else 1.0
+    dz_elast_x = float(np.clip(dz_mount_x / sb_sf_x, -0.02, 0.20))
+    dz_elast_y = float(np.clip(dz_mount_y / sb_sf_y, -0.02, 0.20))
+
     # Hysteretic structural frame damping evaluated at each axis's coupled drive-mode frequency
     # (capped so the local frame pole omega_f = sqrt(k_s / m_f) stays cleanly underdamped <= 0.70,
     # e.g. in rigid-frame synthetic limit tests where f_sx = 20 kHz).
+    zeta_sx_eff = float(np.clip(zeta_sx + dz_elast_x, 0.002, 0.35))
+    zeta_sy_eff = float(np.clip(zeta_sy + dz_elast_y, 0.002, 0.35))
     omega_f_loc_x = math.sqrt(k_sx / max(m_fx, 1e-6))
     omega_f_loc_y = math.sqrt(k_sy / max(m_fy, 1e-6))
-    omega_frame_ref_x = max(min(omega_belt_x, omega_sx), (zeta_sx / 0.70) * omega_f_loc_x, 10.0)
-    omega_frame_ref_y = max(min(omega_belt_y, omega_sy), (zeta_sy / 0.70) * omega_f_loc_y, 10.0)
-    C[0, 0] += (2.0 * zeta_sx / omega_frame_ref_x) * k_sx
-    C[1, 1] += (2.0 * zeta_sy / omega_frame_ref_y) * k_sy
+    omega_frame_ref_x = max(min(omega_belt_x, omega_sx), (zeta_sx_eff / 0.70) * omega_f_loc_x, 10.0)
+    omega_frame_ref_y = max(min(omega_belt_y, omega_sy), (zeta_sy_eff / 0.70) * omega_f_loc_y, 10.0)
+    C[0, 0] += (2.0 * zeta_sx_eff / omega_frame_ref_x) * k_sx
+    C[1, 1] += (2.0 * zeta_sy_eff / omega_frame_ref_y) * k_sy
 
     # Elastomer belt MSE hysteresis damping (unified with modal_damping.belt_damping_breakdown),
     # scaled to each axis's actual coupled belt-mode frequency via SPD relative-extension projection
@@ -1097,16 +1113,24 @@ def build_coupled_state_space(
         zeta_bx = (
             0.0
             if linear_axes[0]
-            else belt_damping_breakdown(
-                operating_belt(spec, axis="X"), det_x, chamber_temp_c=t_ch  # type: ignore[arg-type]
-            ).damping_ratio
+            else max(
+                1e-4,
+                belt_damping_breakdown(
+                    operating_belt(spec, axis="X"), det_x, chamber_temp_c=t_ch  # type: ignore[arg-type]
+                ).damping_ratio
+                + dz_elast_x,
+            )
         )
         zeta_by = (
             0.0
             if linear_axes[1]
-            else belt_damping_breakdown(
-                operating_belt(spec, axis="Y"), det_y, chamber_temp_c=t_ch  # type: ignore[arg-type]
-            ).damping_ratio
+            else max(
+                1e-4,
+                belt_damping_breakdown(
+                    operating_belt(spec, axis="Y"), det_y, chamber_temp_c=t_ch  # type: ignore[arg-type]
+                ).damping_ratio
+                + dz_elast_y,
+            )
         )
     else:
         zeta_b_base = (
@@ -1115,8 +1139,8 @@ def build_coupled_state_space(
             ).damping_ratio
             + delta_zeta_belt
         )
-        zeta_bx = zeta_b_base
-        zeta_by = zeta_b_base
+        zeta_bx = max(1e-4, zeta_b_base + dz_elast_x)
+        zeta_by = max(1e-4, zeta_b_base + dz_elast_y)
     beta_x = 2.0 * zeta_bx / max(omega_belt_x, 10.0)
     beta_y = 2.0 * zeta_by / max(omega_belt_y, 10.0)
     C += _build_belt_damping_matrix(

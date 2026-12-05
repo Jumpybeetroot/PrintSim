@@ -24,6 +24,7 @@ Objective = Literal["balanced", "speed", "rigidity", "budget"]
 
 TOOLHEAD_MOUNT_STIFFNESS_N_PER_MM: dict[str, float] = {
     "abs_printed": 380.0,
+    "abs_gf_printed": 510.0,
     "pc_pbt_gf_printed": 580.0,
     "pet_cf_printed": 650.0,
     "pa12_cf_printed": 800.0,

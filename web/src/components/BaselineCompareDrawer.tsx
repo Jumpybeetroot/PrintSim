@@ -276,6 +276,13 @@ function collectSpecDiffs(
       cur.frame.feet_type ?? "rigid_bolted"
     );
   }
+  if ((base.frame.bench_surface ?? "rigid") !== (cur.frame.bench_surface ?? "rigid")) {
+    push(
+      "Bench / Table Surface",
+      base.frame.bench_surface ?? "rigid",
+      cur.frame.bench_surface ?? "rigid"
+    );
+  }
   if (
     base.frame.enclosed_panels !== cur.frame.enclosed_panels ||
     base.frame.panel_mounting !== cur.frame.panel_mounting ||

@@ -4446,13 +4446,16 @@ export const PrinterViewport: React.FC<Props> = ({
       ghostLineMat.dispose();
     }
 
-    // Foot anchor markers & benchtop isolator pads (exclude bed and MITC4 shell panel nodes)
+    // Foot anchor markers, paver slab & benchtop surface (exclude bed, shell panels, and internal bench DOFs)
     const feetType: FrameFeetType = geom.feet_type ?? sim.spec.frame.feet_type ?? "rigid_bolted";
+    const benchSurface = geom.bench_surface ?? sim.spec.frame.bench_surface ?? "rigid";
     const footCandidates = geom.nodes.filter(
       (n) =>
-        (n.fixed || n.id.startsWith("foot_") || n.id.startsWith("ground_")) &&
+        (n.role === "foot" || n.fixed || n.id.startsWith("foot_") || n.id.startsWith("ground_")) &&
         n.role !== "bed" &&
         n.role !== "panel" &&
+        n.role !== "bench" &&
+        !n.id.startsWith("gnd_") &&
         Boolean(basePos[n.id])
     );
     const footSeen = new Set<string>();
@@ -4521,7 +4524,7 @@ export const PrinterViewport: React.FC<Props> = ({
           footGrp.position.copy(p);
           addLayered(footGrp, "frame", feetInspectInfo.key);
         }
-      } else if (feetType === "anti_vib_pads") {
+      } else if (feetType === "anti_vib_pads" || feetType === "hula_feet") {
         const plateGeo = new THREE.CylinderGeometry(0.19, 0.19, 0.035, 16);
         const plateMat = new THREE.MeshStandardMaterial({
           color: 0x334155,
@@ -4530,8 +4533,8 @@ export const PrinterViewport: React.FC<Props> = ({
         });
         const isoCoreGeo = new THREE.CylinderGeometry(0.165, 0.165, 0.09, 16);
         const isoCoreMat = new THREE.MeshStandardMaterial({
-          color: 0x06b6d4,
-          emissive: 0x0891b2,
+          color: feetType === "hula_feet" ? 0x10b981 : 0x06b6d4,
+          emissive: feetType === "hula_feet" ? 0x059669 : 0x0891b2,
           emissiveIntensity: 0.25,
           roughness: 0.65,
           metalness: 0.1,
@@ -4551,6 +4554,26 @@ export const PrinterViewport: React.FC<Props> = ({
           hulaGrp.add(botPlate);
           hulaGrp.position.copy(p);
           addLayered(hulaGrp, "frame", feetInspectInfo.key);
+        }
+      } else if (feetType === "sorbothane_50d") {
+        const hemiGeo = new THREE.SphereGeometry(0.18, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.5);
+        const hemiMat = new THREE.MeshStandardMaterial({
+          color: 0x1f2937,
+          emissive: 0x4c1d95,
+          emissiveIntensity: 0.2,
+          roughness: 0.45,
+          metalness: 0.05,
+        });
+        for (const n of footNodes) {
+          const p = basePos[n.id];
+          const sorbGrp = new THREE.Group();
+          const dome = new THREE.Mesh(hemiGeo, hemiMat);
+          dome.rotation.x = Math.PI;
+          dome.position.y = 0.0;
+          tagInspectable(dome, feetInspectInfo);
+          sorbGrp.add(dome);
+          sorbGrp.position.copy(p);
+          addLayered(sorbGrp, "frame", feetInspectInfo.key);
         }
       } else if (feetType === "suspended_lines") {
         // Overhead anchors and the lines the frame hangs from (anchor node -> top frame corner)
@@ -4598,6 +4621,35 @@ export const PrinterViewport: React.FC<Props> = ({
             });
           }
         }
+      } else if (feetType === "paver_on_foam") {
+        // 400x400x50 mm concrete paver slab sitting atop a 25 mm closed-cell EVA/acoustic foam pad
+        let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, minY = Infinity;
+        for (const n of footNodes) {
+          const p = basePos[n.id];
+          if (p.x < minX) minX = p.x;
+          if (p.x > maxX) maxX = p.x;
+          if (p.z < minZ) minZ = p.z;
+          if (p.z > maxZ) maxZ = p.z;
+          if (p.y < minY) minY = p.y;
+        }
+        const padW = Math.max(maxX - minX + 0.55, 3.6);
+        const padD = Math.max(maxZ - minZ + 0.55, 3.6);
+        const cxP = 0.5 * (minX + maxX);
+        const czP = 0.5 * (minZ + maxZ);
+        const paverMesh = new THREE.Mesh(
+          new THREE.BoxGeometry(padW, 0.45, padD),
+          new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.92, metalness: 0.04 })
+        );
+        paverMesh.position.set(cxP, minY - 0.25, czP);
+        tagInspectable(paverMesh, feetInspectInfo);
+        addLayered(paverMesh, "frame", feetInspectInfo.key);
+        const foamMesh = new THREE.Mesh(
+          new THREE.BoxGeometry(padW + 0.12, 0.22, padD + 0.12),
+          new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.96, metalness: 0.0 })
+        );
+        foamMesh.position.set(cxP, minY - 0.585, czP);
+        tagInspectable(foamMesh, feetInspectInfo);
+        addLayered(foamMesh, "frame", feetInspectInfo.key);
       } else {
         const boltPadGeo = new THREE.CylinderGeometry(0.14, 0.17, 0.08, 12);
         const boltPadMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.5 });
@@ -4607,6 +4659,41 @@ export const PrinterViewport: React.FC<Props> = ({
           tagInspectable(pad, feetInspectInfo);
           addLayered(pad, "frame", feetInspectInfo.key);
         }
+      }
+
+      // Render supporting workbench / table surface slab when non-rigid bench impedance is selected
+      if (benchSurface !== "rigid" && feetType !== "suspended_lines") {
+        let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, minY = Infinity;
+        for (const n of footNodes) {
+          const p = basePos[n.id];
+          if (p.x < minX) minX = p.x;
+          if (p.x > maxX) maxX = p.x;
+          if (p.z < minZ) minZ = p.z;
+          if (p.z > maxZ) maxZ = p.z;
+          if (p.y < minY) minY = p.y;
+        }
+        const benchStyles: Record<string, { color: number; h: number; roughness: number; opacity: number }> = {
+          concrete_granite: { color: 0x475569, h: 0.55, roughness: 0.72, opacity: 0.88 },
+          heavy_workbench: { color: 0x92400e, h: 0.42, roughness: 0.78, opacity: 0.85 },
+          wood_desk: { color: 0xb45309, h: 0.28, roughness: 0.82, opacity: 0.78 },
+          light_table: { color: 0x64748b, h: 0.48, roughness: 0.65, opacity: 0.72 },
+        };
+        const st = benchStyles[benchSurface] ?? benchStyles.wood_desk;
+        const footDrop = feetType === "paver_on_foam" ? 0.70 : feetType === "rigid_bolted" ? 0.05 : 0.16;
+        const benchW = Math.max(maxX - minX + 1.8, 5.2);
+        const benchD = Math.max(maxZ - minZ + 1.8, 5.2);
+        const benchMesh = new THREE.Mesh(
+          new THREE.BoxGeometry(benchW, st.h, benchD),
+          new THREE.MeshStandardMaterial({
+            color: st.color,
+            roughness: st.roughness,
+            metalness: 0.05,
+            transparent: true,
+            opacity: st.opacity,
+          })
+        );
+        benchMesh.position.set(0.5 * (minX + maxX), minY - footDrop - st.h * 0.5, 0.5 * (minZ + maxZ));
+        addLayered(benchMesh, "frame", feetInspectInfo.key);
       }
     }
 

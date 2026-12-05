@@ -202,6 +202,7 @@ def _build_delta(
                 pmat,
                 panel_t_m,
                 panel_mounting,
+                chamber_temp_c=float(spec.frame.chamber_temp_c),
             )
             total_panel_mass_kg += bay_mass
             if rep_panel_props is None:

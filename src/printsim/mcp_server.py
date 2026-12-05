@@ -46,6 +46,7 @@ from printsim.presets import (
 )
 from printsim.schema import (
     BED_MOUNT_CATALOG,
+    BENCH_SURFACE_CATALOG,
     EXTRUSION_FILLINGS,
     FRAME_FEET_CATALOG,
     SUSPENSION_LINE_CATALOG,
@@ -1036,6 +1037,7 @@ def dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             ],
             "bed_mounts": list(BED_MOUNT_CATALOG.values()),
             "frame_feet": list(FRAME_FEET_CATALOG.values()),
+            "bench_surfaces": list(BENCH_SURFACE_CATALOG.values()),
             "suspension_lines": list(SUSPENSION_LINE_CATALOG.values()),
             "hotend_presets": list(HOTEND_CATALOG.values()),
             "z_drive_mechanisms": list(Z_DRIVE_MECHANISM_CATALOG.values()),

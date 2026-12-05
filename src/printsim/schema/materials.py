@@ -23,6 +23,15 @@ class SandwichPanelSection(BaseModel):
     core_shear_modulus_pa: float = Field(..., gt=0, description="Core transverse shear modulus (Pa)")
     core_density_kg_m3: float = Field(..., gt=0, description="Core density (kg/m^3)")
     core_thermal_conductivity_w_mk: float = Field(..., gt=0, description="Core conductivity (W/m·K)")
+    core_softening_temp_c: float | None = Field(
+        None, description="Core thermal softening reference temperature for Mahieux-Reifsnider retention (C)"
+    )
+    core_rubbery_ratio: float = Field(
+        0.10, gt=0, le=1.0, description="High-temperature core shear modulus plateau ratio"
+    )
+    core_mahieux_m: float = Field(
+        8.0, gt=1.0, le=40.0, description="Weibull transition exponent m for core thermal softening"
+    )
     reference_thickness_m: float = Field(
         0.003, gt=0, description="Panel thickness the homogenised MaterialSpec values describe (m)"
     )
@@ -58,11 +67,30 @@ class SandwichPanelSection(BaseModel):
             0.5 * ts * d * d + ts**3 / 6.0
         )
 
-    def transverse_shear_stiffness_n_m(self, thickness_m: float) -> float:
-        """Allen core shear stiffness S = G_c d^2 / t_c (N/m)."""
+    def core_modulus_retention_at_temp(self, temp_c: float = 25.0) -> float:
+        """Mahieux-Reifsnider thermal shear-modulus retention of the polymer core, normalized to 1.0 at 25 C."""
+        if self.core_softening_temp_c is None:
+            return 1.0
+        t_ref_k = max(self.core_softening_temp_c + 273.15, 200.0)
+        e_r = self.core_rubbery_ratio
+        m = self.core_mahieux_m
+
+        def _weibull(tc: float) -> float:
+            t_k = max(tc + 273.15, 100.0)
+            return (1.0 - e_r) * math.exp(-((t_k / t_ref_k) ** m)) + e_r
+
+        ref_25 = max(_weibull(25.0), 1e-6)
+        return _weibull(float(temp_c)) / ref_25
+
+    def core_shear_modulus_at_temp_pa(self, temp_c: float = 25.0) -> float:
+        """Temperature-dependent core transverse shear modulus G_c(T) (Pa)."""
+        return self.core_shear_modulus_pa * self.core_modulus_retention_at_temp(temp_c)
+
+    def transverse_shear_stiffness_n_m(self, thickness_m: float, temp_c: float = 25.0) -> float:
+        """Allen core shear stiffness S = G_c(T) d^2 / t_c (N/m)."""
         t_c = self.core_thickness_m(thickness_m)
         d = self.face_distance_m(thickness_m)
-        return self.core_shear_modulus_pa * d * d / max(t_c, 1e-5)
+        return self.core_shear_modulus_at_temp_pa(temp_c) * d * d / max(t_c, 1e-5)
 
     def areal_mass_kg_m2(self, thickness_m: float) -> float:
         return (
@@ -581,6 +609,28 @@ MATERIAL_CATALOG: dict[str, MaterialSpec] = {
         mahieux_m=15.0,
         is_printed_polymer=True,
     ),
+    # Qidi Tech ABS-GF25 glass-fiber reinforced ABS filament (Qidi TDS v5.0, synced with PrintDB)
+    "abs_gf_printed": MaterialSpec(
+        id="abs_gf_printed",
+        name="3D-Printed ABS-GF25 (3.75 GPa, 81°C HDT)",
+        youngs_modulus_pa=3.752e9,
+        poisson_ratio=0.36,
+        density_kg_m3=1150.0,
+        yield_strength_pa=48.5e6,
+        thermal_conductivity_w_mk=0.22,
+        specific_heat_j_kgk=1350.0,
+        thermal_expansion_1_k=45e-6,
+        damping_ratio=0.042,
+        cost_per_kg_usd=40.0,
+        color_hex="#64748b",
+        e2_ratio=0.80,
+        e3_ratio=0.758,
+        tg_c=103.0,
+        hdt_c=81.0,
+        e_rubbery_ratio=0.20,
+        mahieux_m=15.0,
+        is_printed_polymer=True,
+    ),
     # TreeD PC-PBT-GF high-HDT structural filament (TreeD PCPBT GF Data Sheet rev. 1.0, synced with PrintDB)
     "pc_pbt_gf_printed": MaterialSpec(
         id="pc_pbt_gf_printed",
@@ -766,6 +816,10 @@ MATERIAL_CATALOG: dict[str, MaterialSpec] = {
         damping_ratio=0.040,
         cost_per_kg_usd=14.0,
         color_hex="#93c5fd",
+        tg_c=105.0,
+        hdt_c=95.0,
+        e_rubbery_ratio=0.05,
+        mahieux_m=14.0,
     ),
     "polycarbonate": MaterialSpec(
         id="polycarbonate",
@@ -781,6 +835,10 @@ MATERIAL_CATALOG: dict[str, MaterialSpec] = {
         damping_ratio=0.045,
         cost_per_kg_usd=19.0,
         color_hex="#7dd3fc",
+        tg_c=147.0,
+        hdt_c=132.0,
+        e_rubbery_ratio=0.05,
+        mahieux_m=14.0,
     ),
     # 3A Composites DIBOND product guide (EN), Technical Data Sheet, printed p. 7 (PrintDB
     # materials/acm-dibond-panel). The panel solvers use the sandwich section at the real sheet
@@ -809,13 +867,16 @@ MATERIAL_CATALOG: dict[str, MaterialSpec] = {
             skin_poisson_ratio=0.33,
             skin_density_kg_m3=2700.0,
             skin_yield_strength_pa=110e6,
-            # LDPE core shear modulus: not on the data sheet (assumed; it only sets the small
-            # Timoshenko core-shear knockdown, < 1 % on D for 0.4 m bays).
-            core_shear_modulus_pa=0.17e9,
+            # 0.92 g/cm^3 LDPE core shear modulus: E ~ 200 MPa, nu ~ 0.43 -> G_c = E / (2*(1+nu)) ~ 70 MPa
+            # at 25 C, softening across the 3A Composites -30..+80 C service range (T_ref = 62 C).
+            core_shear_modulus_pa=0.070e9,
             # Best fit to the sheet's 2.9 / 3.8 / 4.7 / 6.6 kg/m2 is 916 kg/m3 (sheet: LDPE 0.9 g/cm3).
             core_density_kg_m3=920.0,
             # t_c / R gives 0.298 / 0.300 / 0.301 / 0.300 W/mK at 2 / 3 / 4 / 6 mm.
             core_thermal_conductivity_w_mk=0.30,
+            core_softening_temp_c=62.0,
+            core_rubbery_ratio=0.10,
+            core_mahieux_m=8.0,
             reference_thickness_m=0.003,
         ),
     ),

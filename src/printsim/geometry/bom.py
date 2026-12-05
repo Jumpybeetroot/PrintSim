@@ -27,6 +27,7 @@ from printsim.schema import (
     EXTRUSION_FILLINGS,
     EXTRUDER_CATALOG,
     FRAME_BRACING_CATALOG,
+    FRAME_FEET_CATALOG,
     FRONT_BRACE_CATALOG,
     GANTRY_BRACKET_CATALOG,
     STEPPER_CATALOG,
@@ -444,6 +445,9 @@ _BELT_COST_USD_PER_M: dict[tuple[str, str], float] = {
     ("gt2_9mm", "fiberglass"): 6.50,
     ("gt2_9mm", "aramid"): 9.00,
     ("gt2_9mm", "steel"): 8.50,
+    ("gt3_9mm", "fiberglass"): 7.50,
+    ("gt3_9mm", "aramid"): 9.80,
+    ("gt3_9mm", "steel"): 9.40,
     ("gt2_10mm", "fiberglass"): 7.20,
     ("gt2_10mm", "aramid"): 9.80,
     ("gt2_10mm", "steel"): 9.20,
@@ -458,6 +462,7 @@ _BELT_COST_USD_PER_M: dict[tuple[str, str], float] = {
 _BELT_MASS_G_PER_M: dict[str, float] = {
     "gt2_6mm": 12.0,
     "gt2_9mm": 18.0,
+    "gt3_9mm": 13.49,
     "gt2_10mm": 12.36,
     "gt3_10mm": 14.99,
     "gt2_12mm": 24.0,
@@ -511,7 +516,7 @@ def _merge_collinear_members(assembly: AssemblyModel) -> list[_MergedSegment]:
     for m in assembly.members:
         # Skip virtual enclosure shear diaphragm elements, auxiliary FEA rail duplicates, and toolhead/bed sub-beams
         if (
-            m.role in ("toolhead", "bed")
+            m.role in ("toolhead", "bed", "bench")
             or m.id.startswith("panel_shear_")
             or m.id.startswith("x_rail_aux_")
             or m.id.startswith(("toolhead_", "nozzle_"))
@@ -1070,6 +1075,23 @@ def generate_bom(
             unit="kg",
             unit_cost_usd=fill_cost_per_kg,
             unit_mass_g=1000.0,
+        )
+
+    feet_id = spec.frame.feet_type
+    feet_spec = FRAME_FEET_CATALOG.get(feet_id, FRAME_FEET_CATALOG["rigid_bolted"])
+    feet_cost = float(feet_spec.get("cost_usd", 0.0))
+    feet_mass_g = float(feet_spec.get("kit_mass_g", 0.0))
+    if feet_cost > 0.0 or feet_mass_g > 0.0:
+        _add_bom_item(
+            items,
+            sku=f"FRM-FEET-{feet_id.upper().replace('_', '-')}",
+            category="frame",
+            name=f"Frame Benchtop Mount — {feet_spec['name']}",
+            specification=str(feet_spec.get("notes", "")),
+            quantity=1,
+            unit="set",
+            unit_cost_usd=feet_cost,
+            unit_mass_g=feet_mass_g,
         )
 
     if spec.frame.bracing != "none" and (
@@ -2233,13 +2255,13 @@ def generate_bom(
             unit_cost_usd=round(14.0 + enc_area_m2 * 18.0, 2),
             unit_mass_g=round(pir_mass_g, 1),
         )
-    has_panels = spec.frame.enclosed_panels and spec.frame.panel_mounting != "none"
+    has_panels = spec.frame.has_any_active_panel
     if has_panels:
         pt = spec.frame.panel_thickness_mm
         pmat = get_material(spec.frame.panel_material)
-        is_structural_panels = spec.frame.panel_mounting == "bolted_structural"
-        mount_label = "Bolted Structural" if is_structural_panels else "Clip-In Enclosure"
-        wall_suffix = "Structural Panel" if is_structural_panels else "Enclosure Panel"
+        is_structural_panels = spec.frame.has_any_bolted_panel
+        mount_label = "Bolted Structural" if spec.frame.panel_mounting == "bolted_structural" else "Clip-In Enclosure"
+        wall_suffix = "Structural Panel" if spec.frame.panel_mounting == "bolted_structural" else "Enclosure Panel"
 
         # Opaque structural walls pair with a clear polycarbonate hinged front viewing door
         is_transparent_panel = pmat.id in ("acrylic_pmma", "polycarbonate")
@@ -2274,19 +2296,31 @@ def generate_bom(
             if is_door:
                 active_mat = door_mat
                 active_pt = pt
+                face_mounting = spec.frame.panel_mounting
+                item_name = pname
             elif sku in sku_to_face:
-                face_mat_id, active_pt = spec.frame.effective_panel_spec(sku_to_face[sku])
+                face_key = sku_to_face[sku]
+                face_mounting = spec.frame.effective_panel_mounting(face_key)
+                if face_mounting == "none":
+                    continue
+                face_mat_id, active_pt = spec.frame.effective_panel_spec(face_key)
                 active_mat = get_material(face_mat_id)
+                face_suffix = (
+                    "Structural Panel" if face_mounting == "bolted_structural" else "Enclosure Panel"
+                )
+                item_name = pname.replace(wall_suffix, face_suffix)
             else:
                 active_mat = pmat
                 active_pt = pt
+                face_mounting = spec.frame.panel_mounting
+                item_name = pname
             area_m2 = (dim_a * 1e-3) * (dim_b * 1e-3) * area_factor
             panel_props = panel_mechanical_properties(
                 active_mat,
                 active_pt * 1e-3,
                 dim_a * 1e-3,
                 dim_b * 1e-3,
-                spec.frame.panel_mounting,
+                face_mounting,
             )
             mass_kg = area_m2 * panel_props["areal_mass_kg_m2"]
             mass_g = mass_kg * 1000.0
@@ -2304,15 +2338,20 @@ def generate_bom(
                     f"{dim_a:.0f}x{dim_b:.0f} mm"
                 )
             else:
+                face_mount_label = (
+                    "Bolted Structural"
+                    if face_mounting == "bolted_structural"
+                    else "Clip-In Enclosure"
+                )
                 panel_spec = (
-                    f"{active_mat.name}, {active_pt:.1f} mm, {mount_label}, "
+                    f"{active_mat.name}, {active_pt:.1f} mm, {face_mount_label}, "
                     f"{dim_a:.0f}x{dim_b:.0f} mm"
                 )
             _add_bom_item(
                 items,
                 sku=sku,
                 category="enclosure",
-                name=pname,
+                name=item_name,
                 specification=panel_spec,
                 quantity=1,
                 unit="pcs",
@@ -2408,17 +2447,23 @@ def generate_bom(
         unit_mass_g=1.8,
     )
     if has_panels:
-        if spec.frame.panel_mounting == "bolted_structural":
+        bolted_faces = [
+            f
+            for f in (("left", "right", "rear", "top") if spec.frame.top_panel else ("left", "right", "rear"))
+            if spec.frame.effective_panel_mounting(f) == "bolted_structural"
+        ]
+        if bolted_faces:
+            n_walls = len(bolted_faces)
             _add_bom_item(
                 items,
                 sku="FST-PANEL-STRUCT",
                 category="fasteners",
                 name="Structural Panel Perimeter Bolts & Roll-In T-Nuts (M5/M3)",
                 specification=(
-                    f"12x perimeter BHCS bolts + roll-in T-nuts per structural wall (4 walls) "
+                    f"12x perimeter BHCS bolts + roll-in T-nuts per structural wall ({n_walls} walls) "
                     f"for {spec.frame.profile} shear diaphragm"
                 ),
-                quantity=48,
+                quantity=12 * n_walls,
                 unit="sets",
                 unit_cost_usd=0.35,
                 unit_mass_g=6.5,

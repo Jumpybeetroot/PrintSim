@@ -169,7 +169,10 @@ export const ErrorSourcesTrailCard: React.FC<ErrorSourcesTrailCardProps> = ({
 
   const nozzleFlexUm =
     fea.nozzle_absolute_deflection_um ??
-    Math.max(fea.accel_deflection_x_um ?? 0, fea.accel_deflection_y_um ?? 0);
+    Math.max(
+      fea.structural_flex_x_um ?? fea.accel_deflection_x_um ?? 0,
+      fea.structural_flex_y_um ?? fea.accel_deflection_y_um ?? 0
+    );
   const bedStructUm = fea.bed_deflection_um ?? 0;
   const bedFlatnessUm = bedFea
     ? (bedFea.plate_flatness_um ?? bedFea.total_flatness_error_um)
@@ -507,13 +510,39 @@ export const ErrorSourcesTrailCard: React.FC<ErrorSourcesTrailCardProps> = ({
       });
     }
     if (mountDyn?.rigid_body_modes?.length) {
-      const lowestFootHz = Math.min(...mountDyn.rigid_body_modes.map((m) => m.frequency_hz));
+      const lowestMode = mountDyn.rigid_body_modes.reduce((a, b) =>
+        b.frequency_hz < a.frequency_hz ? b : a
+      );
+      const lowestFootHz = lowestMode.frequency_hz;
+      const mountAxis = nozzleAxis === "X" ? mountDyn.x : mountDyn.y;
+      const dzMount = mountAxis?.coupled_damping_delta ?? 0;
+      const zModeTag =
+        lowestMode.damping_ratio != null ? ` · ζ=${lowestMode.damping_ratio.toFixed(2)}` : "";
+      const isoTag =
+        mountDyn.structure_borne_isolation_db != null &&
+        Math.abs(mountDyn.structure_borne_isolation_db) >= 0.5
+          ? ` · ${mountDyn.structure_borne_isolation_db > 0 ? "+" : ""}${mountDyn.structure_borne_isolation_db.toFixed(1)} dB iso`
+          : "";
+      const dzNote =
+        Math.abs(dzMount) >= 0.001
+          ? `Coupled mount damping on ${nozzleAxis}: ${dzMount >= 0 ? "+" : ""}${dzMount.toFixed(4)} (${(mountAxis.mount_energy_share_pct ?? 0).toFixed(1)}% mount share).`
+          : "";
+      const stab = mountDyn.stability;
+      const hasMountAlert = Boolean(
+        stab &&
+          (stab.load_window_status === "overloaded" ||
+            stab.walking_risk ||
+            stab.tipping_risk ||
+            stab.stroke_limit_risk)
+      );
+      const rawNote = mountDyn.notes?.[0] ? prettifySolverText(mountDyn.notes[0]) : "";
+      const combinedNote = [dzNote, rawNote].filter(Boolean).join(" ") || undefined;
       frameSubs.push({
         id: "frame-feet",
         label: "Frame feet / rocking mode",
-        value: fmtHz(lowestFootHz),
-        tone: lowestFootHz < 12 ? "warn" : "ok",
-        note: mountDyn.notes?.[0] ? prettifySolverText(mountDyn.notes[0]) : undefined,
+        value: `${fmtHz(lowestFootHz)}${zModeTag}${isoTag}`,
+        tone: hasMountAlert ? "bad" : lowestFootHz < 12 ? "warn" : "ok",
+        note: combinedNote,
       });
     }
     steps.push({

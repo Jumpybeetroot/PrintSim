@@ -153,6 +153,13 @@ class NonlinearBeltDriveSpec:
     # (belt + bracket + frame). When None, falls back to zeta_belt_base (bit-identical).
     zeta_series_eff: float | None = None
 
+    # Optional linear belt displacement per electrical radian for an open-loop hybrid stepper
+    # (u_0 = r_p / N_r, e.g. 6.366 mm / 50 = 127.3 um on a 20T 2GT 1.8 deg drive). When > 0,
+    # both the ODE solver and the HB describing function model the sinusoidal torque-angle law
+    # F_m(u) = k_m * u_0 * sin(u / u_0) (exact 2*J1(phi)/phi softening; PrintDB
+    # references/dynamics/stepper-electromagnetic-spring-midband-resonance). 0.0 = linear motor.
+    motor_elec_rad_length_m: float = 0.0
+
 
 @dataclass
 class SweptSineTimeDomainResult:
@@ -207,6 +214,9 @@ class NonlinearBeltShakerResult:
     runtime_ms: float = 0.0
     has_overhang: bool = False
     overhang_span_hz: float = 0.0
+    k_motor_eff_n_m: float = 0.0
+    motor_stiffness_ratio: float = 1.0
+    peak_motor_elec_angle_rad: float = 0.0
 
 
 def solve_linear_coupled_drive_2dof(
@@ -463,6 +473,7 @@ class _CompiledBeltDrive:
         self.m_car = max(float(spec.m_car_eff_kg), 0.02)
         self.m_rot = max(float(spec.m_rot_kg), 0.0)
         self.k_motor = max(float(spec.k_motor_raw_n_m), 1.0)
+        self.u_elec = max(float(spec.motor_elec_rad_length_m), 0.0)
         self.k_bracket = max(float(spec.k_bracket_n_m), 1.0)
         self.c_struct = max(float(spec.c_struct_m_per_n), 0.0)
         self.k_series = 1.0 / (1.0 / self.k_bracket + self.c_struct)
@@ -926,6 +937,8 @@ def simulate_swept_sine_time_domain(
         return x_cmd, v_cmd
 
     if use_rotor:
+        u_elec = model.u_elec
+
         def _rhs(t: float, y: np.ndarray) -> list[float]:
             xr = float(y[0])
             vr = float(y[1])
@@ -941,7 +954,13 @@ def simulate_swept_sine_time_domain(
 
             f_damp_b = c_b_eff * (vc - vr)
             f_link = f_bb + f_damp_b
-            f_mot = k_m * (x_cmd - xr) + c_m * (v_cmd - vr)
+            du_m = x_cmd - xr
+            f_mot_spring = (
+                k_m * u_elec * math.sin(du_m / u_elec)
+                if u_elec > 0.0
+                else k_m * du_m
+            )
+            f_mot = f_mot_spring + c_m * (v_cmd - vr)
 
             ar = (f_mot + f_link) * inv_mr
             ac = (-f_link - c_c * vc) * inv_mc
@@ -1223,16 +1242,76 @@ def _transverse_impedance_and_amp(
     return dz_1to1 + dz_2to1, q_1to1, q_2to1, dz_1to1
 
 
+_SIN_DF_PHI_STAR = 1.8411837813406593  # First positive root of J1'(phi) = 0 (105.49 deg elec)
+_SIN_DF_S_STAR = 1.1637304485635058  # 2 * J1(PHI_STAR), exact peak first-harmonic torque ratio
+
+
+def _sinusoidal_spring_df_exact_below_star(phi: np.ndarray) -> np.ndarray:
+    """Pure-NumPy Taylor series for ``2 * J1(phi) / phi`` accurate to ``< 1e-13`` on ``[0, PHI_STAR]``."""
+    x2 = 0.25 * phi * phi
+    s = np.ones_like(phi, dtype=float)
+    term = np.ones_like(phi, dtype=float)
+    for k in range(1, 9):
+        term = -term * x2 / float(k * (k + 1))
+        s = s + term
+    return s
+
+
+def _sinusoidal_spring_df_ratio(phi: np.ndarray) -> np.ndarray:
+    """Exact first-harmonic describing function ``2 * J1(phi) / phi`` of ``sin(phi)``.
+
+    Uses the pure-NumPy Taylor series across the pre-pull-out branch ``[0, PHI_STAR]``
+    (matching PrintDB ``references/dynamics/stepper-electromagnetic-spring-midband-resonance``:
+    ``0.9249`` at 45 deg and ``0.7217`` at 90 deg), and continues ``C1``-smoothly onto the
+    constant-peak-torque saturation envelope ``S_STAR / phi`` (floored at ``0.20``) past the
+    first-harmonic pull-out extremum ``PHI_STAR = 1.8412 rad``.
+    """
+    p = np.abs(phi)
+    r_lo = _sinusoidal_spring_df_exact_below_star(np.minimum(p, _SIN_DF_PHI_STAR))
+    r_hi = np.maximum(_SIN_DF_S_STAR / np.maximum(p, _SIN_DF_PHI_STAR), 0.20)
+    return np.where(p <= _SIN_DF_PHI_STAR, r_lo, r_hi)
+
+
+def _invert_motor_elec_angle(
+    f_over_u: np.ndarray,
+    k_m0: float,
+    wc_m: np.ndarray,
+) -> np.ndarray:
+    """Invert monotone air-gap force envelope ``sqrt((k_m0 * S(phi))^2 + (wc_m * phi)^2) = f_over_u``.
+
+    Because ``S(phi) = phi * df(phi) = 2 * J1(phi)`` is strictly increasing on ``[0, PHI_STAR]``
+    with zero derivative at ``PHI_STAR`` and equals constant ``S_STAR`` for ``phi > PHI_STAR``,
+    the mapping ``phi -> |F_mot|/u_elec`` is globally ``C1``-smooth and strictly monotonic,
+    yielding a unique root with zero branch-jumping ambiguity inside ``_eval_hb_transfer``.
+    """
+    f_star = np.sqrt((k_m0 * _SIN_DF_S_STAR) ** 2 + (wc_m * _SIN_DF_PHI_STAR) ** 2)
+    lo = np.zeros_like(f_over_u, dtype=float)
+    hi = np.full_like(f_over_u, _SIN_DF_PHI_STAR, dtype=float)
+    for _ in range(12):
+        mid = 0.5 * (lo + hi)
+        fm = np.sqrt(
+            (k_m0 * mid * _sinusoidal_spring_df_exact_below_star(mid)) ** 2 + (wc_m * mid) ** 2
+        )
+        go_right = fm < f_over_u
+        lo = np.where(go_right, mid, lo)
+        hi = np.where(go_right, hi, mid)
+    phi_lo = 0.5 * (lo + hi)
+    wc_safe = np.maximum(wc_m, 1e-6 * k_m0)
+    rad = np.maximum(f_over_u * f_over_u - (k_m0 * _SIN_DF_S_STAR) ** 2, 0.0)
+    phi_hi = np.maximum(_SIN_DF_PHI_STAR, np.sqrt(rad) / wc_safe)
+    return np.where(f_over_u <= f_star, phi_lo, phi_hi)
+
+
 def _eval_hb_transfer(
     model: _CompiledBeltDrive,
     table: dict[str, np.ndarray],
     omega: np.ndarray,
     amp_delta: np.ndarray,
     a_per_hz: float,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Evaluate 2-DOF complex harmonic-balance amplitudes at ``(omega, amp_delta)``.
 
-    Returns ``(|Delta_pred|, |A_car_pred|, q_1to1, q_2to1, k_bb_eq)``.
+    Returns ``(|Delta_pred|, |A_car_pred|, q_1to1, q_2to1, k_bb_eq, k_motor_eq, phi_elec)``.
     """
     a_grid = table["a_grid"]
     k_bb_eq = np.interp(amp_delta, a_grid, table["k_bb_eq"])
@@ -1252,16 +1331,35 @@ def _eval_hb_transfer(
     freq_hz = omega / (2.0 * math.pi)
     x_cmd = a_per_hz * freq_hz / np.maximum(omega**2, 1.0)
 
+    # Exact coupled motor air-gap force from carriage+rotor balance:
+    # F_mot = (Z_bb - m_rot * w^2 * (Z_bb + Z_c) / Z_c) * Delta
+    # Inverting the monotone sinusoidal describing function maps (omega, amp_delta) uniquely
+    # to phi_elec and k_m(phi_elec), so both belt slackening and motor magnetic softening
+    # share the exact same smooth continuation curve g(A) = A - |Delta_pred(A)| = 0.
+    if model.u_elec > 0.0:
+        if model.m_rot > 1e-12:
+            z_c_safe = np.where(np.abs(z_c) > 1e-15, z_c, 1e-15)
+            f_mot_amp = np.abs(z_bb - model.m_rot * (omega**2) * (z_bb + z_c) / z_c_safe) * amp_delta
+        else:
+            f_mot_amp = np.abs(z_bb) * amp_delta
+        phi_e = _invert_motor_elec_angle(
+            f_mot_amp / model.u_elec, model.k_motor, omega * model.c_motor
+        )
+        k_m = model.k_motor * _sinusoidal_spring_df_ratio(phi_e)
+    else:
+        phi_e = np.zeros_like(amp_delta, dtype=float)
+        k_m = np.full_like(amp_delta, model.k_motor, dtype=float)
+
     if model.m_rot > 1e-12:
-        z_m = (model.k_motor - model.m_rot * (omega**2)) + 1j * (omega * model.c_motor)
-        f_cmd = (model.k_motor + 1j * (omega * model.c_motor)) * x_cmd
+        z_m = (k_m - model.m_rot * (omega**2)) + 1j * (omega * model.c_motor)
+        f_cmd = (k_m + 1j * (omega * model.c_motor)) * x_cmd
         det = z_m * z_c + z_bb * (z_m + z_c)
         det_safe = np.where(np.abs(det) > 1e-15, det, 1e-15)
         x_car = z_bb * f_cmd / det_safe
         delta_pred = -z_c * f_cmd / det_safe
     else:
         # Massless rotor: motor stiffness/damping act directly in series with belt+bracket
-        z_m = model.k_motor + 1j * (omega * model.c_motor)
+        z_m = k_m + 1j * (omega * model.c_motor)
         z_tot = (z_bb * z_m) / (z_bb + z_m)
         denom = z_c + z_tot
         denom_safe = np.where(np.abs(denom) > 1e-15, denom, 1e-15)
@@ -1270,7 +1368,7 @@ def _eval_hb_transfer(
         delta_pred = (z_tot / np.where(np.abs(z_bb) > 1e-15, z_bb, 1e-15)) * (x_car - x_cmd)
 
     accel_car = (omega**2) * np.abs(x_car)
-    return np.abs(delta_pred), accel_car, q_1to1, q_2to1, k_bb_eq
+    return np.abs(delta_pred), accel_car, q_1to1, q_2to1, k_bb_eq, k_m, phi_e
 
 
 def _solve_hb_curve(
@@ -1278,7 +1376,9 @@ def _solve_hb_curve(
     table: dict[str, np.ndarray],
     freqs_hz: np.ndarray,
     a_per_hz: float,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[
+    np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray
+]:
     """Solve ``A = |Delta_pred(A, w)|`` across ``freqs_hz`` via upward-sweep continuation.
 
     Also returns a boolean ``overhang_mask`` identifying frequencies where multiple dynamically
@@ -1287,13 +1387,13 @@ def _solve_hb_curve(
     omega = 2.0 * math.pi * freqs_hz
     n_f = int(freqs_hz.size)
 
-    # Coarse vectorized bracket scan across 24 amplitudes simultaneously (n_f, 24)
+    # Coarse vectorized bracket scan across 32 amplitudes simultaneously (n_f, 32)
     a_max = float(table["a_grid"][-1])
-    s_scan = np.linspace(0.0, 1.0, 24, dtype=float)
+    s_scan = np.linspace(0.0, 1.0, 32, dtype=float)
     a_scan = a_max * (s_scan**2.2)
     a_scan[0] = 0.0
 
-    pred_grid, _, _, _, _ = _eval_hb_transfer(
+    pred_grid, _, _, _, _, _, _ = _eval_hb_transfer(
         model, table, omega[:, None], a_scan[None, :], a_per_hz
     )
     g_grid = a_scan[None, :] - pred_grid  # g(0) <= 0, g(a_max) > 0
@@ -1355,8 +1455,10 @@ def _solve_hb_curve(
         g_hi = np.where(go_right, g_hi, g_mid)
 
     amp_sol = 0.5 * (lo + hi)
-    _, accel_car, q_1to1, q_2to1, k_bb_eq = _eval_hb_transfer(model, table, omega, amp_sol, a_per_hz)
-    return amp_sol, accel_car, q_1to1, q_2to1, k_bb_eq, overhang_mask
+    _, accel_car, q_1to1, q_2to1, k_bb_eq, k_motor_eq, phi_elec = _eval_hb_transfer(
+        model, table, omega, amp_sol, a_per_hz
+    )
+    return amp_sol, accel_car, q_1to1, q_2to1, k_bb_eq, overhang_mask, k_motor_eq, phi_elec
 
 
 def solve_nonlinear_belt_shaker_response(
@@ -1394,7 +1496,7 @@ def solve_nonlinear_belt_shaker_response(
     table = _build_describing_function_table(model, a_max=a_max, n_amp=44, n_theta=48)
 
     # Stage 1: full-band upward-sweep harmonic balance
-    amp_sol, accel_car, q_1to1, q_2to1, k_bb_eq, coarse_ov_mask = _solve_hb_curve(
+    amp_sol, accel_car, q_1to1, q_2to1, k_bb_eq, coarse_ov_mask, _, _ = _solve_hb_curve(
         model, table, freqs, a_per_hz
     )
     psd_raw = accel_car * accel_car
@@ -1408,7 +1510,7 @@ def solve_nonlinear_belt_shaker_response(
     f_ref_lo = max(float(freqs[0]), f_center - max(4.0 * df_coarse, 0.12 * model.f1_lin_hz))
     f_ref_hi = min(float(freqs[-1]), f_center + max(4.0 * df_coarse, 0.12 * model.f1_lin_hz))
     fine_freqs = np.linspace(f_ref_lo, f_ref_hi, 33, dtype=float)
-    fine_amp, fine_accel, fine_q1, fine_q2, fine_kbb, fine_ov_mask = _solve_hb_curve(
+    fine_amp, fine_accel, fine_q1, fine_q2, fine_kbb, fine_ov_mask, fine_kmot, fine_phi = _solve_hb_curve(
         model, table, fine_freqs, a_per_hz
     )
     fine_psd = fine_accel * fine_accel
@@ -1442,6 +1544,9 @@ def solve_nonlinear_belt_shaker_response(
     # Extract cycle-averaged physical metrics at peak resonance amplitude
     a_peak = float(fine_amp[fine_pk_idx])
     k_bb_peak = float(fine_kbb[fine_pk_idx])
+    k_motor_eff = float(fine_kmot[fine_pk_idx]) if model.u_elec > 0.0 else model.k_motor
+    motor_stiffness_ratio = k_motor_eff / max(model.k_motor, 1.0)
+    peak_phi_elec = float(fine_phi[fine_pk_idx]) if model.u_elec > 0.0 else 0.0
     inv_k_belt_eff = max(1.0 / max(k_bb_peak, 1.0) - 1.0 / model.k_series, 1.0 / (2.0 * model.k_belt_linear))
     k_belt_eff = min(model.k_belt_linear, 1.0 / inv_k_belt_eff)
     stiffness_ratio = k_belt_eff / max(model.k_belt_linear, 1.0)
@@ -1587,4 +1692,7 @@ def solve_nonlinear_belt_shaker_response(
         runtime_ms=elapsed_ms,
         has_overhang=has_overhang,
         overhang_span_hz=overhang_span_hz,
+        k_motor_eff_n_m=k_motor_eff,
+        motor_stiffness_ratio=motor_stiffness_ratio,
+        peak_motor_elec_angle_rad=peak_phi_elec,
     )

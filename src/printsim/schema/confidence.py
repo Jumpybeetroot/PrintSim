@@ -264,6 +264,22 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "Total dressed mass is a bottom-up CAD/datasheet rollup rather than a scale measurement."
             ),
         },
+        "fiberstream_cpap": {
+            "trust_pct": 80,
+            "basis": (
+                "Official Dr. Rafi (Shamoon78) FIbre_Steam_RIDGA_Goliath_Mgn12_Cpap18.stp (remixed by Smolboi / "
+                "Printables 1219174): 94.78 cm³ printed body (87.2 g in Qidi ABS-GF25 across 6 parts, print build "
+                "directions verified against Printing_Layout.stp), integrated RIDGA/BMG 5:1 extruder + "
+                "LDO-36STH20-1004, 2510 heatsink fan, eddy probe, and MGN12H carriage = 298 g on-rail excl. "
+                "hotend (348 g w/ 50 g Lancer Long; 394 g w/ 96 g Goliath Air). Tet4 Craig-Bampton CMS with "
+                "per-part print structure (4 walls, 5 top/bottom, 40% gyroid infill), anchored against "
+                "Ingstronmentalist's Greg Trident 300 AWD longitudinal Shake&Tune benchmarks."
+            ),
+            "caveat": (
+                "Fused multi-part print-structure CMS (bolted seams between backplate, duct body, and probe brace "
+                "are continuous rather than explicit bolt contacts); dressed mass is a bottom-up CAD/datasheet rollup."
+            ),
+        },
         "dreadnaught_cpap": {
             "trust_pct": 80,
             "basis": (
@@ -716,6 +732,17 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "pin; high lateral crash loads can bend the heatbreak."
             ),
         },
+        "peopoly_lancer_long": {
+            "trust_pct": 78,
+            "basis": (
+                "Official Peopoly Magneto X Lancer-ToolHead.STEP (Long cluster: 75.0 mm OAL, 45 mm melt zone, "
+                "120 W dual ceramic rings, Volcano nozzle, 3x SS304 M2+Ø3 mm anti-rotation standoffs on 18 mm BC) "
+                "and 44,770-elem multi-material Tet4 CAD CMS (48.74 g bare / 50 g dressed, 494.4 N/mm tip stiffness)."
+            ),
+            "caveat": (
+                "3x M2 standoff preload and printed Lancer-to-Goliath mounting adapter compliance add ±10% lateral variance."
+            ),
+        },
         "mellow_goliath_air": {
             "trust_pct": 58,
             "basis": (
@@ -817,6 +844,17 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
             ),
             "caveat": (
                 "Assumes 10 mm double-shear live-shaft idlers and balanced tension across A/B loops."
+            ),
+        },
+        "gt3_9mm": {
+            "trust_pct": 82,
+            "basis": (
+                "Gates PowerGrip GT3 (2MGT) 9 mm fiberglass (13.49 g/m, 25.5 kN static EA, width-scaled 9/10 from "
+                "Monolith 10 mm GT3 scale/shootout data with 0.90x softer-compound seating factor & 1.18x rolling drag), "
+                "cross-checked on Ingstronmentalist's Greg Trident 300 AWD (Epochs 2–4, including 270 Hz tension sweep)."
+            ),
+            "caveat": (
+                "Width-scaled from measured 10 mm GT3 EPDM; elastomer seating stiffness varies with tension and chamber soak."
             ),
         },
         "gt3_10mm": {
@@ -1085,6 +1123,17 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
                 "No PA12-CF15 sheet gives printed X-Y and Z moduli, so a 10 % CF grade stands in; Bambu PAHT-CF "
                 "(3.86 GPa) and Filalab PA12 CF15 (3.65 GPa as printed) are up to 17 % stiffer. Ambient humidity "
                 "equilibration and nylon moisture uptake vary ±12–15% under sustained AWD belt tension."
+            ),
+        },
+        "abs_gf_printed": {
+            "trust_pct": 82,
+            "basis": (
+                "PrintDB-hydrated Qidi ABS-GF25 TDS v5.0 (materials/qidi-abs-gf25: 3.752 GPa XY, 2.844 GPa Z, "
+                "Z/XY=0.758, 1.15 g/cm³, 103 °C Tg, 81 °C HDT @ 1.8 MPa) with FDM orthotropic, thermal HDT, "
+                "and bolted-seat creep knockdown, cross-checked on Ingstronmentalist's printed Monolith 9 mm AWD."
+            ),
+            "caveat": (
+                "Glass-fiber orientation along print beads and bearing-seat creep above 65 °C chamber soak add ±10–12% variance."
             ),
         },
         "pc_pbt_gf_printed": {
@@ -1377,11 +1426,31 @@ ITEM_CONFIDENCE_REGISTRY: dict[str, dict[str, dict[str, Any]]] = {
         "anti_vib_pads": {
             "trust_pct": 78,
             "basis": (
-                "Sorbothane Data Sheet 101 (50 Duro tan δ=0.56, 1.5\" hemisphere 0510130-50-10) + HULA F8-22M "
-                "thrust-bearing/95A TPU isolation calibration (65 N/mm axial, 22 N/mm lateral, Δζ=0.014; ~10.5 Hz sway) persisted to PrintDB."
+                "Blended Sorbothane Data Sheet 101 (50 Duro) + HULA F8-22M thrust-bearing/95A TPU isolation "
+                "calibration (65 N/mm axial, 22 N/mm lateral, η=0.56, Δζ=0.014; ~10.5 Hz sway) persisted to PrintDB."
             ),
             "caveat": (
-                "Nonlinear hyperelastic shear stiffness, temperature sensitivity, and desk impedance add ±12–15% rocking spread."
+                "Generic blended pad preset; select HULA Feet or Sorbothane 50D for hardware-specific axial/lateral ratio and tan δ(f) dispersion."
+            ),
+        },
+        "hula_feet": {
+            "trust_pct": 79,
+            "basis": (
+                "thrutheframe / VoxelPLA HULA omnidirectional isolator calibration (F8-22M steel thrust bearing "
+                "85 N/mm vertical + 95A TPU centering ring 24 N/mm lateral, η=0.44 @ 15 Hz) persisted to PrintDB."
+            ),
+            "caveat": (
+                "TPU print infill/wall count and thrust-bearing preload friction shift lateral stiffness and damping by ±12–15%."
+            ),
+        },
+        "sorbothane_50d": {
+            "trust_pct": 80,
+            "basis": (
+                "Sorbothane Engineering Design Guide (Data Sheet 101) 50 Duro 1.5\" hemisphere calibration "
+                "(45 N/mm axial, 18 N/mm lateral, frequency-dependent tan δ(f) = 0.57/0.62/0.64/0.65 at 5/15/30/50 Hz) persisted to PrintDB."
+            ),
+            "caveat": (
+                "Viscoelastic stiffness varies with static compression ratio (10–25%) and ambient temperature (±10–15%)."
             ),
         },
     },

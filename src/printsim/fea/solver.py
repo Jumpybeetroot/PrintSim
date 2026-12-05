@@ -186,6 +186,8 @@ class StaticFEAResult:
     min_safety_factor: float
     peak_inertial_force_x_n: float
     peak_inertial_force_y_n: float
+    structural_flex_x_um: float = 0.0
+    structural_flex_y_um: float = 0.0
     beam_center_deflection_um: float = 0.0
     nozzle_twist_amplification_pct: float = 0.0
     nozzle_twist_angle_mrad: float = 0.0
@@ -223,6 +225,14 @@ class StaticFEAResult:
             "gravity_sag_toolhead_um": round(self.gravity_sag_toolhead_um, 2),
             "accel_deflection_x_um": round(self.accel_deflection_x_um, 2),
             "accel_deflection_y_um": round(self.accel_deflection_y_um, 2),
+            "structural_flex_x_um": round(
+                self.structural_flex_x_um if self.structural_flex_x_um > 0.0 else self.accel_deflection_x_um,
+                2,
+            ),
+            "structural_flex_y_um": round(
+                self.structural_flex_y_um if self.structural_flex_y_um > 0.0 else self.accel_deflection_y_um,
+                2,
+            ),
             "combined_max_deflection_um": round(self.combined_max_deflection_um, 2),
             "nozzle_absolute_deflection_um": round(self.nozzle_absolute_deflection_um, 2),
             "bed_deflection_um": round(self.bed_deflection_um, 2),
@@ -552,6 +562,23 @@ def solve_static_fea(
             return u_noz - _bed_wp_disp(u_vec, dr_noz_bed)
         return u_noz
 
+    def _non_cancelling_flex_um(u_vec: np.ndarray) -> float:
+        """Stage-decomposed inertial flex (um) preventing static frame-vs-toolhead sign cancellation.
+
+        Equals ``||_rel_disp_vec(u_vec)|| * 1e6`` identically whenever frame/carriage sway and
+        nozzle-overhang pitch act in the same direction, while preventing top-heavy toolheads
+        (e.g. StealthBurner/EVA3 pitching opposite to +Y frame sway) from rewarding a flexier frame.
+        """
+        if noz_dof == th_dof:
+            return float(np.linalg.norm(_rel_disp_vec(u_vec))) * 1e6
+        u_th = u_vec[th_dof : th_dof + 3]
+        u_noz = u_vec[noz_dof : noz_dof + 3]
+        d_fg = u_th - _bed_wp_disp(u_vec, dr_th_bed)
+        d_th = u_noz - u_th
+        if has_bed and has_feet:
+            d_th = d_th - np.cross(u_vec[bed_dof + 3 : bed_dof + 6], r_noz - r_th)
+        return float(np.linalg.norm(np.abs(d_fg) + np.abs(d_th))) * 1e6
+
     accel_m_s2 = (
         accel_mm_s2 if accel_mm_s2 is not None else assembly.spec.kinematics.max_accel_mm_s2
     ) * 1e-3
@@ -798,8 +825,10 @@ def solve_static_fea(
         F_y_solve = F_y
     u_x = solve_rhs(F_x_solve)
     defl_x_um = float(np.linalg.norm(_rel_disp_vec(u_x))) * 1e6
+    struct_flex_x_um = _non_cancelling_flex_um(u_x)
     u_y = solve_rhs(F_y_solve)
     defl_y_um = float(np.linalg.norm(_rel_disp_vec(u_y))) * 1e6
+    struct_flex_y_um = _non_cancelling_flex_um(u_y)
 
     # 4. Belt-induced frame preload (true CoreXY belt routing: self-equilibrating, sum F = 0, sum M = 0)
     # Neither 2WD nor AWD CoreXY runs a belt across the open front door (g_fl <-> g_fr).
@@ -1272,6 +1301,8 @@ def solve_static_fea(
         gravity_sag_toolhead_um=grav_sag_um,
         accel_deflection_x_um=defl_x_um,
         accel_deflection_y_um=defl_y_um,
+        structural_flex_x_um=struct_flex_x_um,
+        structural_flex_y_um=struct_flex_y_um,
         combined_max_deflection_um=combined_nozzle_um,
         beam_center_deflection_um=beam_center_um,
         nozzle_twist_amplification_pct=nozzle_twist_amp_pct,

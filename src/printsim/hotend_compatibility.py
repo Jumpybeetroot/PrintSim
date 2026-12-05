@@ -99,6 +99,12 @@ TOOLHEAD_HOTEND_MOUNTS: dict[str, dict[str, str]] = {
         "trianglelab_chc_xl": "Use the UAP V6 Goliath / CHC XL hotend mount.",
         "mellow_goliath_air": "Use the UAP V6 Goliath / CHC XL hotend mount.",
     },
+    # Dr. Rafi (Shamoon78) / Smolboi Fiberstream CPAP (RIDGA/BMG, Goliath/Lancer duct).
+    "fiberstream_cpap": {
+        "mellow_goliath_air": "Use the Fiberstream Goliath Air hotend mount.",
+        "peopoly_lancer_long": "Use the Fiberstream Lancer Long adapter mount.",
+        "trianglelab_chc_xl": "Use the Fiberstream Goliath / CHC XL hotend mount.",
+    },
 }
 
 # Most interchangeable mounts place the tip at one datum. These two longer
