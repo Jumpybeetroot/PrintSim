@@ -2369,6 +2369,7 @@
   font-size: var(--fs-sm);
   font-weight: 600;
   cursor: pointer;
+  pointer-events: auto;
   white-space: nowrap;
   transition: background 0.15s, border-color 0.15s, color 0.15s;
 }

@@ -24,6 +24,10 @@ interface FieldMeta {
 }
 
 const KNOWN_FIELDS: Record<string, FieldMeta> = {
+  "kinematics.shaketune_test_max_freq_hz": { label: "Shake&Tune sweep end", sectionId: "gantry", guidedStep: 2, unit: "Hz" },
+  "kinematics.shaper_accel_per_hz_mm_s2": { label: "Resonance-test acceleration per Hz", sectionId: "gantry", guidedStep: 2, unit: "mm/s²/Hz" },
+  "kinematics.shaper_pulse_only": { label: "Pulse-only resonance test", sectionId: "gantry", guidedStep: 2 },
+  "kinematics.shaper_axis_rms_velocity_mm_s": { label: "Resonance-test RMS speed", sectionId: "gantry", guidedStep: 2, unit: "mm/s" },
   // Frame
   "frame.width_mm": { label: "Frame Width", sectionId: "frame", guidedStep: 1, unit: "mm" },
   "frame.depth_mm": { label: "Frame Depth", sectionId: "frame", guidedStep: 1, unit: "mm" },
@@ -35,7 +39,16 @@ const KNOWN_FIELDS: Record<string, FieldMeta> = {
   "frame.top_brace": { label: "Top Frame Brace", sectionId: "frame", guidedStep: 1 },
   "frame.front_brace": { label: "Front Frame Brace", sectionId: "frame", guidedStep: 1 },
   "frame.corner_joint_type": { label: "Corner Joints", sectionId: "frame", guidedStep: 1 },
-  "frame.feet_type": { label: "Frame Feet", sectionId: "frame", guidedStep: 1 },
+  "frame.feet_type": { label: "Frame Feet", sectionId: "frame", guidedStep: 4 },
+  "frame.suspension_line": { label: "Suspension Line", sectionId: "frame", guidedStep: 4 },
+  "frame.suspension_length_mm": {
+    label: "Suspension Line Length",
+    sectionId: "frame",
+    guidedStep: 4,
+    unit: "mm",
+  },
+  "frame.ballast_mass_kg": { label: "Frame Ballast", sectionId: "frame", guidedStep: 1, unit: "kg" },
+  "frame.ballast_location": { label: "Ballast Location", sectionId: "frame", guidedStep: 1 },
   "frame.enclosed_panels": { label: "Enclosure Panels", sectionId: "frame", guidedStep: 1 },
   "frame.panel_mounting": { label: "Panel Mounting", sectionId: "frame", guidedStep: 1 },
   "frame.panel_material": { label: "Panel Material", sectionId: "frame", guidedStep: 1 },

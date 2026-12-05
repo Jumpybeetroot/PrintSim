@@ -5909,7 +5909,31 @@ export const MetricsPanel: React.FC<Props> = ({
                             <td className="num">
                               {it.quantity} {it.unit}
                             </td>
-                            <td className="num">{formatUsd(it.total_cost_usd, 2)}</td>
+                            <td className="num">
+                              {formatUsd(it.total_cost_usd, 2)}
+                              {it.retail_price && (
+                                <div className="bom-item-sub">
+                                  <a
+                                    href={it.retail_price.url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    title={[it.retail_price.product, it.retail_price.checked_on, it.retail_price.notes].filter(Boolean).join(" · ")}
+                                  >
+                                    {it.retail_price.vendor}
+                                  </a>
+                                  {it.price_basis === "estimate" && (
+                                    <> {formatUsd(it.retail_price.listing_price_usd, 2)} listing</>
+                                  )}
+                                </div>
+                              )}
+                              {it.price_basis && it.price_basis !== "retail" && (
+                                <div className="bom-item-sub">
+                                  {it.price_basis === "specified" ? "Your quote" :
+                                    it.price_basis === "included" ? "Included" :
+                                    it.price_basis === "estimate" ? "Estimate" : "Unpriced"}
+                                </div>
+                              )}
+                            </td>
                           </tr>
                         ))}
                       </tbody>

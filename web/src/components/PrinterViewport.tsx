@@ -8061,6 +8061,14 @@ export const PrinterViewport: React.FC<Props> = ({
           cadPort0Mm: [0, 0, 0],
           cadPort1Mm: cadToolheadPort1Mm ?? [0, -22, 0],
         };
+        const fanFeaItems = sim.toolhead_accessories_fea?.cooling_fans?.items ?? [];
+        const fanFeaByMesh = new Map<string, (typeof fanFeaItems)[number]>();
+        for (const fItem of fanFeaItems) {
+          for (const mn of fItem.mesh_names ?? []) {
+            fanFeaByMesh.set(mn, fItem);
+            fanFeaByMesh.set(mn.toLowerCase(), fItem);
+          }
+        }
         const cadToolhead = cloneCachedCadGlb(cachedToolheadGlb, {
           isHeatMode,
           heatColor: isToolheadPerPartHeat ? resolvedChassisVis.heatColor : bodyColorObj,
@@ -8071,7 +8079,11 @@ export const PrinterViewport: React.FC<Props> = ({
           inspectInfo: thInspectWithCad,
           tagInspectable,
           resolveSubmesh: (meshName, centerCadMm) => {
-            const stage = classifyToolheadSubmeshStage(meshName, "chassis");
+            const matchedFanFea =
+              fanFeaByMesh.get(meshName) ?? fanFeaByMesh.get((meshName || "").toLowerCase()) ?? null;
+            const stage = matchedFanFea
+              ? "cooling_fans"
+              : classifyToolheadSubmeshStage(meshName, "chassis");
             const rv = resolveToolheadPartVisual({
               stage,
               meshName,
@@ -8082,6 +8094,7 @@ export const PrinterViewport: React.FC<Props> = ({
               isModalMode: viewMode === "modal",
               isHeatMode: isToolheadPerPartHeat,
               fallbackInspect: cogInspectInfo,
+              matchedFanFea,
             });
             const subInspect: InspectedPartInfo = {
               ...rv.inspectInfo,

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type {
   CadIntraPartFieldData,
+  CoolingFanFEAData,
   ToolheadPartModalData,
   ToolheadPartStaticData,
 } from "../types";
@@ -19,6 +20,7 @@ export type ToolheadPartStage =
   | "hotend_brace"
   | "hotend_neck"
   | "heater_nozzle"
+  | "cooling_fans"
   | "cooling_shroud";
 
 export interface ToolheadSubmeshDescriptor {
@@ -235,17 +237,30 @@ export function describeToolheadSubmesh(
     };
   }
   if (nm.includes("fan") || nm.includes("delta_") || nm.includes("blades")) {
+    const isHeatsink =
+      nm.includes("2510") ||
+      nm.includes("3010") ||
+      nm.includes("hef") ||
+      nm.includes("hotend_fan") ||
+      nm.includes("sb_fan_4010") ||
+      nm.includes("eva3_fan_82");
+    const isPartCooling =
+      nm.includes("3628") ||
+      nm.includes("5015") ||
+      nm.includes("4010_left") ||
+      nm.includes("4010_right") ||
+      nm.includes("eva3_fan_31");
     return {
       familyId: fam || "cooling_fan",
-      label: nm.includes("2510") || nm.includes("hef")
+      label: isHeatsink
         ? "Hotend Heatsink Fan"
-        : nm.includes("3628")
+        : isPartCooling
           ? "Part Cooling Blower Fan"
           : humanizeMeshName(fam || "cooling_fan"),
-      stage: "cooling_shroud",
+      stage: "cooling_fans",
       isStructural: false,
-      heatWeight: 0.12,
-      roleNote: "Cooling fan assembly (non-structural moving mass).",
+      heatWeight: 0.35,
+      roleNote: "Cooling fan assembly (outboard moving mass & rotary inertia accounted in FEA/modal).",
       explodeCadM: [0, -0.046, 0.008],
       explodeRadialM: 0.016,
     };
@@ -623,6 +638,7 @@ export function resolveToolheadPartVisual(params: {
   isModalMode: boolean;
   isHeatMode: boolean;
   fallbackInspect: InspectedPartInfo;
+  matchedFanFea?: CoolingFanFEAData | null;
 }): ResolvedToolheadPartVisual {
   const {
     stage,
@@ -634,10 +650,11 @@ export function resolveToolheadPartVisual(params: {
     isModalMode,
     isHeatMode,
     fallbackInspect,
+    matchedFanFea,
   } = params;
 
   const subDesc = meshName ? describeToolheadSubmesh(meshName, defaultStage, centerCadMm) : null;
-  const effStage: ToolheadPartStage = subDesc?.stage ?? stage;
+  const effStage: ToolheadPartStage = matchedFanFea ? "cooling_fans" : (subDesc?.stage ?? stage);
   const nmLow = (meshName || "").toLowerCase();
 
   // Prefer exact CAD 3D recovery sub-part match if available, then stage match
@@ -665,12 +682,29 @@ export function resolveToolheadPartVisual(params: {
     (effStage === "chassis" ? modalParts?.find((m) => m.stage === "chassis_carrier") : undefined) ??
     (effStage === "backplate" ? modalParts?.find((m) => m.stage === "chassis" || m.stage === "chassis_carrier") : undefined);
 
-  const isPartStructural = subDesc ? subDesc.isStructural : (matchStatic?.is_structural ?? true);
+  const isPartStructural = matchedFanFea
+    ? false
+    : (subDesc ? subDesc.isStructural : (matchStatic?.is_structural ?? true));
   const heatW = subDesc ? subDesc.heatWeight : 1.0;
 
   // Compute normalized heat intensity [0..1] for differential per-part coloring
   let heat01 = 0.08;
-  if (!isPartStructural) {
+  if (matchedFanFea && matchedFanFea.active) {
+    if (isModalMode) {
+      const keScore = ((matchModal?.kinetic_share_pct ?? 6) / 30) * 0.55;
+      const trScore = Math.max(0, ((matchedFanFea.peak_transmissibility ?? 1.0) - 1.0) * 0.45);
+      heat01 = Math.min(0.85, Math.max(0.18, keScore + trScore));
+    } else {
+      const stressRatio =
+        matchedFanFea.peak_stress_mpa != null &&
+        matchedFanFea.yield_stress_mpa &&
+        matchedFanFea.yield_stress_mpa > 0
+          ? (matchedFanFea.peak_stress_mpa / matchedFanFea.yield_stress_mpa) * 4.0
+          : 0.0;
+      const flexScore = Math.min(0.55, (matchedFanFea.static_rel_body_um ?? 0) / 8.0);
+      heat01 = Math.min(0.75, Math.max(0.14, Math.max(stressRatio, flexScore)));
+    }
+  } else if (!isPartStructural) {
     // Non-structural riders (shroud, fans, PCBs, fasteners, silicone sock, heater block)
     // stay cool slate-blue in FEA Stress mode, or show mild kinetic shake tint in Modal mode
     heat01 = isModalMode
@@ -689,15 +723,52 @@ export function resolveToolheadPartVisual(params: {
   }
 
   const heatColor =
-    !isPartStructural && !isModalMode ? new THREE.Color(0x334155) : stressColor(heat01);
+    !isPartStructural && !isModalMode && !matchedFanFea ? new THREE.Color(0x334155) : stressColor(heat01);
   const heatEmissive = isHeatMode ? heatColor.clone().multiplyScalar(0.35) : new THREE.Color(0x000000);
   const heatEmissiveIntensity = isHeatMode ? 0.14 + heat01 * 0.42 : 0;
 
   const partId = matchStatic?.id ?? `toolhead_${effStage}`;
-  const uniqueKey = subDesc ? `th_sub_${subDesc.familyId}` : `th_part_${partId}`;
-  const displayName = subDesc ? subDesc.label : (matchStatic?.name ?? fallbackInspect.name);
+  const uniqueKey = matchedFanFea
+    ? `th_fan_${matchedFanFea.id}`
+    : (subDesc ? `th_sub_${subDesc.familyId}` : `th_part_${partId}`);
+  const displayName = matchedFanFea
+    ? matchedFanFea.name
+    : (subDesc ? subDesc.label : (matchStatic?.name ?? fallbackInspect.name));
 
-  const inspectInfo: InspectedPartInfo = matchStatic
+  const fanInertiaNote = matchedFanFea?.inertia_about_cog_kg_cm2
+    ? `ΔI = (${matchedFanFea.inertia_about_cog_kg_cm2.map((v) => v.toFixed(2)).join(", ")}) kg·cm²`
+    : "";
+  const fanSummaryNote = matchedFanFea
+    ? `${matchedFanFea.mass_g.toFixed(1)} g · f_nat = ${matchedFanFea.fundamental_freq_hz?.toFixed(0) ?? "—"} Hz · ` +
+      `Tr = ${matchedFanFea.peak_transmissibility?.toFixed(2) ?? "1.00"}×` +
+      (fanInertiaNote ? ` · ${fanInertiaNote}` : "")
+    : "";
+
+  const inspectInfo: InspectedPartInfo = matchedFanFea
+    ? {
+        key: uniqueKey,
+        name: displayName,
+        subsystem: "toolhead",
+        partGroupId: "toolhead_mount",
+        role: "toolhead",
+        material: "PBT-GF Fan Housing (Dynamic Mass + Mount FEA)",
+        profile: fanSummaryNote || "Cooling Fan Substructure FEA",
+        localFlexUm: matchedFanFea.static_rel_body_um ?? 0,
+        nodeDispUm: matchStatic?.total_disp_um,
+        partStiffnessNPerMm: matchedFanFea.mount_stiffness_n_per_mm,
+        unitMassG: matchedFanFea.mass_g,
+        stressMpa: matchedFanFea.peak_stress_mpa,
+        yieldMpa: matchedFanFea.yield_stress_mpa,
+        safetyFactor: matchedFanFea.safety_factor,
+        kineticSharePct: matchModal?.kinetic_share_pct,
+        partSource: "stage_fea",
+        isStructural: false,
+        toolheadPartKey: `th_part_${partId}`,
+        whyItHurts:
+          `${matchedFanFea.name} (${fanSummaryNote}) adds outboard mass & rotary inertia to toolhead pitch/roll modes.`,
+        actionHint: matchStatic?.action_hint,
+      }
+    : matchStatic
     ? {
         key: uniqueKey,
         name: displayName,

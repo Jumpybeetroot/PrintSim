@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ShakeTuneDiagnosticsData } from "../types";
+import type { ShakeTuneAxisSensorVsNozzle, ShakeTuneDiagnosticsData } from "../types";
 import { humanizeId } from "../utils/displayText";
 
 export interface ShakeTuneDiagnosticsCardProps {
@@ -48,6 +48,12 @@ function severityLabel(sev: string): string {
   if (sev === "critical") return "Critical";
   if (sev === "warning") return "Warning";
   return "Note";
+}
+
+function residualLabel(axis: ShakeTuneAxisSensorVsNozzle): string {
+  if (axis.residual_spectrum_source === "unavailable") return "Residual unavailable";
+  const label = axis.residual_spectrum_source === "sensor_proxy" ? "Sensor-estimated residual" : "Nozzle residual";
+  return `${label} ${axis.nozzle_ringing_with_sensor_shaper_pct.toFixed(1)}%`;
 }
 
 export const ShakeTuneDiagnosticsCard: React.FC<ShakeTuneDiagnosticsCardProps> = ({
@@ -319,7 +325,7 @@ export const ShakeTuneDiagnosticsCard: React.FC<ShakeTuneDiagnosticsCardProps> =
               </div>
               <div className="kpi-sub">
                 {svn.x.sensor_shaper_freq_hz.toFixed(1)} → {svn.x.nozzle_shaper_freq_hz.toFixed(1)}{" "}
-                Hz · Ring {svn.x.nozzle_ringing_with_sensor_shaper_pct.toFixed(1)}%
+                Hz · {residualLabel(svn.x)}
               </div>
             </div>
             <div className="kpi-box">
@@ -329,7 +335,7 @@ export const ShakeTuneDiagnosticsCard: React.FC<ShakeTuneDiagnosticsCardProps> =
               </div>
               <div className="kpi-sub">
                 {svn.y.sensor_shaper_freq_hz.toFixed(1)} → {svn.y.nozzle_shaper_freq_hz.toFixed(1)}{" "}
-                Hz · Ring {svn.y.nozzle_ringing_with_sensor_shaper_pct.toFixed(1)}%
+                Hz · {residualLabel(svn.y)}
               </div>
             </div>
           </div>

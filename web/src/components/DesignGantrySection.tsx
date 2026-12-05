@@ -2280,6 +2280,7 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                           d.kinematics.xy_stepper.name = chosen.name;
                           d.kinematics.xy_stepper.holding_torque_nm = chosen.holding_torque_nm;
                           d.kinematics.xy_stepper.rated_current_a = chosen.rated_current_a;
+                          d.kinematics.xy_stepper.torque_saturation_current_a = chosen.torque_saturation_current_a;
                           d.kinematics.xy_stepper.run_current_a = chosen.run_current_a;
                           d.kinematics.xy_stepper.phase_resistance_ohm = chosen.phase_resistance_ohm;
                           d.kinematics.xy_stepper.inductance_mh = chosen.inductance_mh;
@@ -2331,6 +2332,37 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                   </div>
                 </div>
 
+                <details className="sub-accordion">
+                  <summary>Measured motor torque curve</summary>
+                  {(["xy_stepper", "y_stepper"] as const).map((axis) => {
+                    const motor = spec.kinematics[axis];
+                    if (!motor || (axis === "y_stepper" && !isDecoupledDrive)) return null;
+                    const label = axis === "y_stepper" ? "Y" : isDecoupledDrive ? "X" : "XY";
+                    const scale = motor.torque_saturation_current_a ?? null;
+                    return (
+                      <div key={axis} className="field-row">
+                        <label htmlFor={`dp-saturation-${axis}`} title="Current scale fitted to holding torque at multiple currents for this motor.">
+                          {label} saturation scale (A RMS)
+                        </label>
+                        <input type="number" id={`dp-saturation-${axis}`} min={0} step="any" placeholder="Catalog current law"
+                          key={`${motor.preset_id}-${scale}`} defaultValue={scale ?? ""}
+                          onBlur={(e) => {
+                            const value = e.target.value === "" ? null : e.target.valueAsNumber;
+                            if (value !== null && (!Number.isFinite(value) || value <= 0)) {
+                              e.target.value = String(scale ?? "");
+                              return;
+                            }
+                            if (value === scale) return;
+                            update((d) => {
+                              const target = d.kinematics[axis];
+                              if (target) target.torque_saturation_current_a = value;
+                            }, `Set ${label} motor saturation scale to ${value ?? "catalog"}`);
+                          }}
+                        />
+                      </div>
+                    );
+                  })}
+                </details>
                 <div className="slider-row">
                   <label htmlFor="dp-run-current-amps-max-a-8">
                     <span>
@@ -2484,6 +2516,7 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                               d.kinematics.y_stepper.name = chosen.name;
                               d.kinematics.y_stepper.holding_torque_nm = chosen.holding_torque_nm;
                               d.kinematics.y_stepper.rated_current_a = chosen.rated_current_a;
+                              d.kinematics.y_stepper.torque_saturation_current_a = chosen.torque_saturation_current_a;
                               d.kinematics.y_stepper.run_current_a = Number(
                                 chosen.run_current_a.toFixed(1)
                               );
@@ -2711,6 +2744,7 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                                           dst.name = src.name;
                                           dst.holding_torque_nm = src.holding_torque_nm;
                                           dst.rated_current_a = src.rated_current_a;
+                                          dst.torque_saturation_current_a = src.torque_saturation_current_a;
                                           dst.run_current_a = Number(
                                             src.run_current_a.toFixed(1)
                                           );
@@ -2936,6 +2970,64 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                 </select>
               </div>
 
+              <details className="sub-accordion">
+                <summary>
+                  <span>Resonance test settings</span>
+                </summary>
+                <div className="field-row">
+                  <label htmlFor="dp-shaketune-end" title="Enter the Shake&Tune sweep end to fit each axis using its simulated accelerometer spectrum and damping.">
+                    Shake&amp;Tune sweep end (Hz)
+                  </label>
+                  <input id="dp-shaketune-end" type="number" min={5} max={200} step="any" placeholder="Firmware default fit"
+                    key={spec.kinematics.shaketune_test_max_freq_hz ?? "firmware"}
+                    defaultValue={spec.kinematics.shaketune_test_max_freq_hz ?? ""}
+                    onBlur={(e) => {
+                      const value = e.target.value === "" ? null : e.target.valueAsNumber;
+                      if (value !== null && (!Number.isFinite(value) || value <= 5 || value > 200)) {
+                        e.target.value = String(spec.kinematics.shaketune_test_max_freq_hz ?? "");
+                        return;
+                      }
+                      if (value === (spec.kinematics.shaketune_test_max_freq_hz ?? null)) return;
+                      update((d) => { d.kinematics.shaketune_test_max_freq_hz = value; },
+                        `Set shaper calibration to ${value === null ? "firmware" : `Shake&Tune at ${value} Hz`}`);
+                    }}
+                  />
+                </div>
+                <div className="field-row">
+                  <label htmlFor="dp-shaker-accel">Acceleration per Hz (mm/s²/Hz)</label>
+                  <input id="dp-shaker-accel" type="number" min={0} step="any" placeholder="Unknown"
+                    value={spec.kinematics.shaper_accel_per_hz_mm_s2 ?? ""}
+                    onChange={(e) => {
+                      const value = e.target.value === "" ? null : e.target.valueAsNumber;
+                      if (value !== null && (!Number.isFinite(value) || value <= 0)) return;
+                      update((d) => { d.kinematics.shaper_accel_per_hz_mm_s2 = value; },
+                        `Set resonance-test acceleration per Hz to ${value ?? "unknown"}`);
+                    }}
+                  />
+                </div>
+                <div className="field-row">
+                  <label htmlFor="dp-shaker-pulse">Pulse only (sweeping period = 0)</label>
+                  <input id="dp-shaker-pulse" type="checkbox" checked={spec.kinematics.shaper_pulse_only ?? false}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      update((d) => { d.kinematics.shaper_pulse_only = checked; },
+                        `Set pulse-only resonance test ${checked ? "on" : "off"}`);
+                    }}
+                  />
+                </div>
+                <div className="field-row">
+                  <label htmlFor="dp-shaker-rms">Command RMS speed (mm/s)</label>
+                  <input id="dp-shaker-rms" type="number" min={0} step="any" placeholder="Automatic"
+                    value={spec.kinematics.shaper_axis_rms_velocity_mm_s ?? ""}
+                    onChange={(e) => {
+                      const value = e.target.value === "" ? null : e.target.valueAsNumber;
+                      if (value !== null && (!Number.isFinite(value) || value < 0)) return;
+                      update((d) => { d.kinematics.shaper_axis_rms_velocity_mm_s = value; },
+                        `Set resonance-test RMS speed to ${value ?? "automatic"}`);
+                    }}
+                  />
+                </div>
+              </details>
               <details className="sub-accordion">
                 <summary>
                   <span>Gantry Hardware &amp; Brackets</span>

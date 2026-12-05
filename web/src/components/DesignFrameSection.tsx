@@ -443,6 +443,13 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
     String(Math.round(spec.kinematics.build_volume_mm[2]))
   );
 
+  const [suspensionLengthDraft, setSuspensionLengthDraft] = useState<string>(
+    String(Math.round(spec.frame.suspension_length_mm ?? 600))
+  );
+  const [ballastMassDraft, setBallastMassDraft] = useState<string>(
+    String(spec.frame.ballast_mass_kg ?? 0)
+  );
+
   useEffect(() => {
     setChamberTempDraft(Math.round(spec.frame.chamber_temp_c ?? 25));
   }, [spec.frame.chamber_temp_c]);
@@ -484,6 +491,58 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
   useEffect(() => {
     setBuildZDraft(String(Math.round(spec.kinematics.build_volume_mm[2])));
   }, [spec.kinematics.build_volume_mm[2]]);
+
+  useEffect(() => {
+    setSuspensionLengthDraft(String(Math.round(spec.frame.suspension_length_mm ?? 600)));
+  }, [spec.frame.suspension_length_mm]);
+
+  useEffect(() => {
+    setBallastMassDraft(String(spec.frame.ballast_mass_kg ?? 0));
+  }, [spec.frame.ballast_mass_kg]);
+
+  const commitSuspensionLength = (raw: string) => {
+    const parsed = Number(raw);
+    const prev = spec.frame.suspension_length_mm ?? 600;
+    if (!Number.isFinite(parsed)) {
+      setSuspensionLengthDraft(String(Math.round(prev)));
+      return;
+    }
+    const val = Math.max(50, Math.min(5000, Math.round(parsed)));
+    setSuspensionLengthDraft(String(val));
+    if (val === prev) return;
+    update((d) => {
+      d.frame.suspension_length_mm = val;
+    }, `Suspension Line Length: ${Math.round(prev)} mm → ${val} mm`);
+  };
+
+  const commitBallastMass = (raw: string) => {
+    const parsed = Number(raw);
+    const prev = spec.frame.ballast_mass_kg ?? 0;
+    if (!Number.isFinite(parsed)) {
+      setBallastMassDraft(String(prev));
+      return;
+    }
+    const val = Math.max(0, Math.min(200, Math.round(parsed * 10) / 10));
+    setBallastMassDraft(String(val));
+    if (val === prev) return;
+    update((d) => {
+      d.frame.ballast_mass_kg = val;
+    }, `Frame Ballast: ${prev} kg → ${val} kg`);
+  };
+
+  const currentFeetType: FrameFeetType = spec.frame.feet_type ?? "rigid_bolted";
+  const suspensionLineOptions: Array<{ id: string; name: string }> =
+    catalog.suspension_lines && catalog.suspension_lines.length > 0
+      ? catalog.suspension_lines
+      : FALLBACK_SUSPENSION_LINES;
+  const suspensionLineName = (id: string) =>
+    suspensionLineOptions.find((o) => o.id === id)?.name ?? id;
+  const ballastLocationLabel = (id: string) =>
+    BALLAST_LOCATION_OPTIONS.find((o) => o.id === id)?.label ?? id;
+  const mountDyn = sim?.modal_fea?.mounting_dynamics ?? null;
+  const frameFeetCatalogEntry = catalog.frame_feet?.find((f) => f.id === currentFeetType);
+  const frameFeetOptionMeta =
+    FRAME_FEET_OPTIONS.find((o) => o.id === currentFeetType) ?? FRAME_FEET_OPTIONS[0];
 
   useEffect(() => {
     return () => {
@@ -1687,6 +1746,265 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
         </>
       )}
 
+      <div className="field-row">
+        <label htmlFor="df-benchtop-feet-23">
+          <span>Benchtop Feet</span>
+          <span
+            style={{
+              color: currentFeetType === "rigid_bolted" ? "var(--muted)" : "var(--accent)",
+              fontWeight: 500,
+            }}
+          >
+            {frameFeetOptionMeta.shortLabel}
+          </span>
+        </label>
+        <select
+          id="df-benchtop-feet-23"
+          value={currentFeetType}
+          onChange={(e) => {
+            const nextVal = e.target.value as FrameFeetType;
+            const prevLbl =
+              FRAME_FEET_OPTIONS.find((o) => o.id === currentFeetType)?.shortLabel ??
+              currentFeetType;
+            const nextLbl =
+              FRAME_FEET_OPTIONS.find((o) => o.id === nextVal)?.shortLabel ?? nextVal;
+            const hadOv = Boolean(
+              spec.model_overrides?.frame_feet &&
+                Object.values(spec.model_overrides.frame_feet).some((v) => v != null)
+            );
+            update(
+              (d) => {
+                d.frame.feet_type = nextVal;
+                clearModelOverrideGroup(d, "frame_feet");
+              },
+              `Benchtop Feet: ${prevLbl} → ${nextLbl}${hadOv ? " (override reset)" : ""}`
+            );
+          }}
+        >
+          {FRAME_FEET_OPTIONS.map((opt) => {
+            const catItem = catalog.frame_feet?.find((f) => f.id === opt.id);
+            return (
+              <option key={opt.id} value={opt.id}>
+                {catItem?.name ?? opt.label}
+              </option>
+            );
+          })}
+        </select>
+        {showHints && (
+          <div className="hint-line">
+            {frameFeetCatalogEntry?.notes || frameFeetOptionMeta.hint}
+          </div>
+        )}
+        {(() => {
+          const fb = FALLBACK_FRAME_FEET_PARAMS[currentFeetType];
+          return (
+            <ModelOverrideControl
+              visible={advancedMode}
+              idPrefix="ov-frame-feet"
+              title="Benchtop Feet"
+              group="frame_feet"
+              spec={spec}
+              sim={sim}
+              update={update}
+              note={
+                currentFeetType === "rigid_bolted"
+                  ? "0 N/mm = rigidly anchored to benchtop; enter positive stiffness to model compliant feet."
+                  : undefined
+              }
+              fields={[
+                {
+                  key: "k_axial_n_per_mm",
+                  label: "Vertical k_z",
+                  unit: "N/mm",
+                  min: 0,
+                  max: 100000,
+                  step: 10,
+                  decimals: 0,
+                  fallbackBaseline: frameFeetCatalogEntry?.k_axial_n_per_mm ?? fb.k_axial_n_per_mm,
+                  tooltip: "Per-foot vertical compression stiffness",
+                },
+                {
+                  key: "k_lateral_n_per_mm",
+                  label: "Lateral k_xy",
+                  unit: "N/mm",
+                  min: 0,
+                  max: 100000,
+                  step: 5,
+                  decimals: 0,
+                  fallbackBaseline: frameFeetCatalogEntry?.k_lateral_n_per_mm ?? fb.k_lateral_n_per_mm,
+                  tooltip: "Per-foot horizontal shear stiffness",
+                },
+                {
+                  key: "damping_delta",
+                  label: "Foot Damping",
+                  unit: "ζ",
+                  min: 0,
+                  max: 0.15,
+                  step: 0.002,
+                  decimals: 3,
+                  fallbackBaseline: frameFeetCatalogEntry?.damping_delta ?? fb.damping_delta,
+                  tooltip: "Added modal damping ratio from elastomer feet or foam pad",
+                },
+                {
+                  key: "base_mass_kg",
+                  label: "Base Mass",
+                  unit: "kg",
+                  min: 0,
+                  max: 200,
+                  step: 1,
+                  decimals: 1,
+                  fallbackBaseline: frameFeetCatalogEntry?.base_mass_kg ?? fb.base_mass_kg,
+                  tooltip: "Inertial base mass rigidly coupled to bottom frame (e.g. concrete paver)",
+                },
+              ]}
+            />
+          );
+        })()}
+      </div>
+
+      {currentFeetType === "suspended_lines" && (
+        <div className="field-grid-2 stack">
+          <div className="field-row">
+            <label htmlFor="df-suspension-line-61">Suspension Line</label>
+            <select
+              id="df-suspension-line-61"
+              value={spec.frame.suspension_line ?? "paracord_550"}
+              title="Line material sets vertical bounce and tilt stiffness; pendulum sway depends only on length"
+              onChange={(e) => {
+                const nextVal = e.target.value as SuspensionLineType;
+                const prevVal = spec.frame.suspension_line ?? "paracord_550";
+                update((d) => {
+                  d.frame.suspension_line = nextVal;
+                }, `Suspension Line: ${suspensionLineName(prevVal)} → ${suspensionLineName(nextVal)}`);
+              }}
+            >
+              {suspensionLineOptions.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field-row">
+            <label htmlFor="df-suspension-length-62">Line Length (mm)</label>
+            <input
+              id="df-suspension-length-62"
+              type="number"
+              min={50}
+              max={5000}
+              step={50}
+              value={suspensionLengthDraft}
+              title="Free length from the overhead anchor to each top frame corner"
+              onChange={(e) => setSuspensionLengthDraft(e.target.value)}
+              onBlur={() => commitSuspensionLength(suspensionLengthDraft)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  commitSuspensionLength(suspensionLengthDraft);
+                  e.currentTarget.blur();
+                }
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {advancedMode && (
+        <>
+          <div className="field-grid-2 wide-last">
+            <div className="field-row">
+              <label htmlFor="df-ballast-mass-63">Frame Ballast (kg)</label>
+              <input
+                id="df-ballast-mass-63"
+                type="number"
+                min={0}
+                max={200}
+                step={0.5}
+                value={ballastMassDraft}
+                title="Extra dead weight fastened to the frame: steel plate, spool on top, sandbags"
+                onChange={(e) => setBallastMassDraft(e.target.value)}
+                onBlur={() => commitBallastMass(ballastMassDraft)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    commitBallastMass(ballastMassDraft);
+                    e.currentTarget.blur();
+                  }
+                }}
+              />
+            </div>
+            <div className="field-row">
+              <label htmlFor="df-ballast-location-64">Ballast Location</label>
+              <select
+                id="df-ballast-location-64"
+                value={spec.frame.ballast_location ?? "base"}
+                onChange={(e) => {
+                  const nextVal = e.target.value as FrameBallastLocationType;
+                  const prevVal = spec.frame.ballast_location ?? "base";
+                  update((d) => {
+                    d.frame.ballast_location = nextVal;
+                  }, `Ballast Location: ${ballastLocationLabel(prevVal)} → ${ballastLocationLabel(nextVal)}`);
+                }}
+              >
+                {BALLAST_LOCATION_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          {showHints && (spec.frame.ballast_mass_kg ?? 0) > 0 && currentFeetType === "rigid_bolted" && (
+            <div className="hint-line">
+              {(spec.frame.ballast_location ?? "base") === "base"
+                ? "Base ballast on a rigidly bolted frame does not change its dynamics."
+                : "Ballast above the base lowers the frame's racking modes."}
+            </div>
+          )}
+        </>
+      )}
+
+      {mountDyn && (
+        <div className="sub-block">
+          <div className="sub-block-title">
+            <span>Mount Dynamics</span>
+            <span className="sub-block-tag">{mountDyn.total_mass_kg.toFixed(1)} kg</span>
+          </div>
+          <div className="hint-line">
+            {mountDyn.rigid_body_modes
+              .map(
+                (m) =>
+                  `${m.label} ${
+                    m.frequency_hz < 10 ? m.frequency_hz.toFixed(2) : m.frequency_hz.toFixed(0)
+                  } Hz`
+              )
+              .join(" · ")}
+          </div>
+          <div className="hint-line">
+            Frame recoil per mm of travel: X {mountDyn.x.frame_recoil_um_per_mm.toFixed(0)} µm, Y{" "}
+            {mountDyn.y.frame_recoil_um_per_mm.toFixed(0)} µm
+          </div>
+          {mountDyn.suspension && (
+            <div
+              className={
+                mountDyn.suspension.safety_factor < mountDyn.suspension.design_factor
+                  ? "hint-line danger"
+                  : "hint-line"
+              }
+            >
+              Line tension {mountDyn.suspension.line_tension_n.toFixed(0)} N each, safety factor{" "}
+              {mountDyn.suspension.safety_factor.toFixed(1)} (needs{" "}
+              {mountDyn.suspension.design_factor.toFixed(0)}), static stretch{" "}
+              {mountDyn.suspension.static_stretch_mm.toFixed(1)} mm
+            </div>
+          )}
+          {showHints &&
+            mountDyn.notes.map((note) => (
+              <div key={note} className="hint-line">
+                {note}
+              </div>
+            ))}
+        </div>
+      )}
+
       {advancedMode && (
       <details className="sub-accordion">
         <summary>
@@ -2622,29 +2940,19 @@ export const DesignFrameSection: React.FC<DesignFrameSectionProps> = ({
 };
 
 export interface DesignAnchoringSectionProps {
-  spec: PrinterSpecData;
-  catalog: CatalogResponse;
-  sim: SimulationResponse | null;
   showHints: boolean;
-  advancedMode: boolean;
   toolheadRelPos: [number, number, number];
   onToolheadRelPosChange: (pos: [number, number, number], changeLabel?: string) => void;
   panelMeshN: number;
   onPanelMeshNChange: (n: number) => void;
-  update: (mutator: (draft: PrinterSpecData) => void, changeLabel?: string) => void;
 }
 
 export const DesignAnchoringSection: React.FC<DesignAnchoringSectionProps> = ({
-  spec,
-  catalog,
-  sim,
   showHints,
-  advancedMode,
   toolheadRelPos,
   onToolheadRelPosChange,
   panelMeshN,
   onPanelMeshNChange,
-  update,
 }) => {
   const [posDraft, setPosDraft] = useState<[number, number, number]>(toolheadRelPos);
   const posTimerRef = useRef<number | null>(null);
@@ -2658,63 +2966,6 @@ export const DesignAnchoringSection: React.FC<DesignAnchoringSectionProps> = ({
       if (posTimerRef.current != null) window.clearTimeout(posTimerRef.current);
     };
   }, []);
-
-  const [suspensionLengthDraft, setSuspensionLengthDraft] = useState<string>(
-    String(Math.round(spec.frame.suspension_length_mm ?? 600))
-  );
-  const [ballastMassDraft, setBallastMassDraft] = useState<string>(
-    String(spec.frame.ballast_mass_kg ?? 0)
-  );
-  useEffect(() => {
-    setSuspensionLengthDraft(String(Math.round(spec.frame.suspension_length_mm ?? 600)));
-  }, [spec.frame.suspension_length_mm]);
-  useEffect(() => {
-    setBallastMassDraft(String(spec.frame.ballast_mass_kg ?? 0));
-  }, [spec.frame.ballast_mass_kg]);
-
-  const commitSuspensionLength = (raw: string) => {
-    const parsed = Number(raw);
-    const prev = spec.frame.suspension_length_mm ?? 600;
-    if (!Number.isFinite(parsed)) {
-      setSuspensionLengthDraft(String(Math.round(prev)));
-      return;
-    }
-    const val = Math.max(50, Math.min(5000, Math.round(parsed)));
-    setSuspensionLengthDraft(String(val));
-    if (val === prev) return;
-    update((d) => {
-      d.frame.suspension_length_mm = val;
-    }, `Suspension Line Length: ${Math.round(prev)} mm → ${val} mm`);
-  };
-
-  const commitBallastMass = (raw: string) => {
-    const parsed = Number(raw);
-    const prev = spec.frame.ballast_mass_kg ?? 0;
-    if (!Number.isFinite(parsed)) {
-      setBallastMassDraft(String(prev));
-      return;
-    }
-    const val = Math.max(0, Math.min(200, Math.round(parsed * 10) / 10));
-    setBallastMassDraft(String(val));
-    if (val === prev) return;
-    update((d) => {
-      d.frame.ballast_mass_kg = val;
-    }, `Frame Ballast: ${prev} kg → ${val} kg`);
-  };
-
-  const currentFeetType: FrameFeetType = spec.frame.feet_type ?? "rigid_bolted";
-  const suspensionLineOptions: Array<{ id: string; name: string }> =
-    catalog.suspension_lines && catalog.suspension_lines.length > 0
-      ? catalog.suspension_lines
-      : FALLBACK_SUSPENSION_LINES;
-  const suspensionLineName = (id: string) =>
-    suspensionLineOptions.find((o) => o.id === id)?.name ?? id;
-  const ballastLocationLabel = (id: string) =>
-    BALLAST_LOCATION_OPTIONS.find((o) => o.id === id)?.label ?? id;
-  const mountDyn = sim?.modal_fea?.mounting_dynamics ?? null;
-  const frameFeetCatalogEntry = catalog.frame_feet?.find((f) => f.id === currentFeetType);
-  const frameFeetOptionMeta =
-    FRAME_FEET_OPTIONS.find((o) => o.id === currentFeetType) ?? FRAME_FEET_OPTIONS[0];
 
   const commitToolheadRelPos = (nextPos: [number, number, number], label?: string) => {
     if (posTimerRef.current != null) {
@@ -2744,266 +2995,13 @@ export const DesignAnchoringSection: React.FC<DesignAnchoringSectionProps> = ({
     <div className="section-card" data-design-section="sim">
       <details className="sub-accordion">
         <summary>
-          <span>Simulation &amp; Anchoring</span>
+          <span>Simulation &amp; Mesh</span>
           <span className="sub-accordion-tag">
-            {frameFeetOptionMeta.shortLabel} · {panelMeshN}×{panelMeshN}
+            {Math.round(posDraft[0] * 100)}/{Math.round(posDraft[1] * 100)}/
+            {Math.round(posDraft[2] * 100)}% · {panelMeshN}×{panelMeshN}
           </span>
         </summary>
         <div className="sub-accordion-body">
-          <div className="field-row">
-            <label htmlFor="df-benchtop-feet-23">
-              <span>Benchtop Feet</span>
-              <span
-                style={{
-                  color: currentFeetType === "rigid_bolted" ? "var(--muted)" : "var(--accent)",
-                  fontWeight: 500,
-                }}
-              >
-                {frameFeetOptionMeta.shortLabel}
-              </span>
-            </label>
-            <select id="df-benchtop-feet-23"
-              value={currentFeetType}
-              onChange={(e) => {
-                const nextVal = e.target.value as FrameFeetType;
-                const prevLbl =
-                  FRAME_FEET_OPTIONS.find((o) => o.id === currentFeetType)?.shortLabel ??
-                  currentFeetType;
-                const nextLbl =
-                  FRAME_FEET_OPTIONS.find((o) => o.id === nextVal)?.shortLabel ?? nextVal;
-                const hadOv = Boolean(
-                  spec.model_overrides?.frame_feet &&
-                    Object.values(spec.model_overrides.frame_feet).some((v) => v != null)
-                );
-                update(
-                  (d) => {
-                    d.frame.feet_type = nextVal;
-                    clearModelOverrideGroup(d, "frame_feet");
-                  },
-                  `Benchtop Feet: ${prevLbl} → ${nextLbl}${hadOv ? " (override reset)" : ""}`
-                );
-              }}
-            >
-              {FRAME_FEET_OPTIONS.map((opt) => {
-                const catItem = catalog.frame_feet?.find((f) => f.id === opt.id);
-                return (
-                  <option key={opt.id} value={opt.id}>
-                    {catItem?.name ?? opt.label}
-                  </option>
-                );
-              })}
-            </select>
-            {showHints && (
-              <div className="hint-line">
-                {frameFeetCatalogEntry?.notes || frameFeetOptionMeta.hint}
-              </div>
-            )}
-            {(() => {
-              const fb = FALLBACK_FRAME_FEET_PARAMS[currentFeetType];
-              return (
-                <ModelOverrideControl
-                  visible={advancedMode}
-                  idPrefix="ov-frame-feet"
-                  title="Benchtop Feet"
-                  group="frame_feet"
-                  spec={spec}
-                  sim={sim}
-                  update={update}
-                  note={
-                    currentFeetType === "rigid_bolted"
-                      ? "0 N/mm = rigidly anchored to benchtop; enter positive stiffness to model compliant feet."
-                      : undefined
-                  }
-                  fields={[
-                    {
-                      key: "k_axial_n_per_mm",
-                      label: "Vertical k_z",
-                      unit: "N/mm",
-                      min: 0,
-                      max: 100000,
-                      step: 10,
-                      decimals: 0,
-                      fallbackBaseline: frameFeetCatalogEntry?.k_axial_n_per_mm ?? fb.k_axial_n_per_mm,
-                      tooltip: "Per-foot vertical compression stiffness",
-                    },
-                    {
-                      key: "k_lateral_n_per_mm",
-                      label: "Lateral k_xy",
-                      unit: "N/mm",
-                      min: 0,
-                      max: 100000,
-                      step: 5,
-                      decimals: 0,
-                      fallbackBaseline: frameFeetCatalogEntry?.k_lateral_n_per_mm ?? fb.k_lateral_n_per_mm,
-                      tooltip: "Per-foot horizontal shear stiffness",
-                    },
-                    {
-                      key: "damping_delta",
-                      label: "Foot Damping",
-                      unit: "ζ",
-                      min: 0,
-                      max: 0.15,
-                      step: 0.002,
-                      decimals: 3,
-                      fallbackBaseline: frameFeetCatalogEntry?.damping_delta ?? fb.damping_delta,
-                      tooltip: "Added modal damping ratio from elastomer feet or foam pad",
-                    },
-                    {
-                      key: "base_mass_kg",
-                      label: "Base Mass",
-                      unit: "kg",
-                      min: 0,
-                      max: 200,
-                      step: 1,
-                      decimals: 1,
-                      fallbackBaseline: frameFeetCatalogEntry?.base_mass_kg ?? fb.base_mass_kg,
-                      tooltip: "Inertial base mass rigidly coupled to bottom frame (e.g. concrete paver)",
-                    },
-                  ]}
-                />
-              );
-            })()}
-          </div>
-
-          {currentFeetType === "suspended_lines" && (
-            <div className="field-grid-2 stack">
-              <div className="field-row">
-                <label htmlFor="df-suspension-line-61">Suspension Line</label>
-                <select
-                  id="df-suspension-line-61"
-                  value={spec.frame.suspension_line ?? "paracord_550"}
-                  title="Line material sets vertical bounce and tilt stiffness; pendulum sway depends only on length"
-                  onChange={(e) => {
-                    const nextVal = e.target.value as SuspensionLineType;
-                    const prevVal = spec.frame.suspension_line ?? "paracord_550";
-                    update((d) => {
-                      d.frame.suspension_line = nextVal;
-                    }, `Suspension Line: ${suspensionLineName(prevVal)} → ${suspensionLineName(nextVal)}`);
-                  }}
-                >
-                  {suspensionLineOptions.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field-row">
-                <label htmlFor="df-suspension-length-62">Line Length (mm)</label>
-                <input
-                  id="df-suspension-length-62"
-                  type="number"
-                  min={50}
-                  max={5000}
-                  step={50}
-                  value={suspensionLengthDraft}
-                  title="Free length from the overhead anchor to each top frame corner"
-                  onChange={(e) => setSuspensionLengthDraft(e.target.value)}
-                  onBlur={() => commitSuspensionLength(suspensionLengthDraft)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      commitSuspensionLength(suspensionLengthDraft);
-                      e.currentTarget.blur();
-                    }
-                  }}
-                />
-              </div>
-            </div>
-          )}
-
-          <div className="field-grid-2 wide-last">
-            <div className="field-row">
-              <label htmlFor="df-ballast-mass-63">Frame Ballast (kg)</label>
-              <input
-                id="df-ballast-mass-63"
-                type="number"
-                min={0}
-                max={200}
-                step={0.5}
-                value={ballastMassDraft}
-                title="Extra dead weight fastened to the frame: steel plate, spool on top, sandbags"
-                onChange={(e) => setBallastMassDraft(e.target.value)}
-                onBlur={() => commitBallastMass(ballastMassDraft)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    commitBallastMass(ballastMassDraft);
-                    e.currentTarget.blur();
-                  }
-                }}
-              />
-            </div>
-            <div className="field-row">
-              <label htmlFor="df-ballast-location-64">Ballast Location</label>
-              <select
-                id="df-ballast-location-64"
-                value={spec.frame.ballast_location ?? "base"}
-                onChange={(e) => {
-                  const nextVal = e.target.value as FrameBallastLocationType;
-                  const prevVal = spec.frame.ballast_location ?? "base";
-                  update((d) => {
-                    d.frame.ballast_location = nextVal;
-                  }, `Ballast Location: ${ballastLocationLabel(prevVal)} → ${ballastLocationLabel(nextVal)}`);
-                }}
-              >
-                {BALLAST_LOCATION_OPTIONS.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-          {showHints && (spec.frame.ballast_mass_kg ?? 0) > 0 && currentFeetType === "rigid_bolted" && (
-            <div className="hint-line">
-              {(spec.frame.ballast_location ?? "base") === "base"
-                ? "Base ballast on a rigidly bolted frame does not change its dynamics."
-                : "Ballast above the base lowers the frame's racking modes."}
-            </div>
-          )}
-
-          {mountDyn && (
-            <div className="sub-block">
-              <div className="sub-block-title">
-                <span>Mount Dynamics</span>
-                <span className="sub-block-tag">{mountDyn.total_mass_kg.toFixed(1)} kg</span>
-              </div>
-              <div className="hint-line">
-                {mountDyn.rigid_body_modes
-                  .map(
-                    (m) =>
-                      `${m.label} ${
-                        m.frequency_hz < 10 ? m.frequency_hz.toFixed(2) : m.frequency_hz.toFixed(0)
-                      } Hz`
-                  )
-                  .join(" · ")}
-              </div>
-              <div className="hint-line">
-                Frame recoil per mm of travel: X {mountDyn.x.frame_recoil_um_per_mm.toFixed(0)} µm, Y{" "}
-                {mountDyn.y.frame_recoil_um_per_mm.toFixed(0)} µm
-              </div>
-              {mountDyn.suspension && (
-                <div
-                  className={
-                    mountDyn.suspension.safety_factor < mountDyn.suspension.design_factor
-                      ? "hint-line danger"
-                      : "hint-line"
-                  }
-                >
-                  Line tension {mountDyn.suspension.line_tension_n.toFixed(0)} N each, safety factor{" "}
-                  {mountDyn.suspension.safety_factor.toFixed(1)} (needs{" "}
-                  {mountDyn.suspension.design_factor.toFixed(0)}), static stretch{" "}
-                  {mountDyn.suspension.static_stretch_mm.toFixed(1)} mm
-                </div>
-              )}
-              {showHints &&
-                mountDyn.notes.map((note) => (
-                  <div key={note} className="hint-line">
-                    {note}
-                  </div>
-                ))}
-            </div>
-          )}
-
           <div className="sub-block">
             <div className="sub-block-title">
               <span>Test Position (X, Y, Z)</span>

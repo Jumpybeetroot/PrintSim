@@ -1027,6 +1027,7 @@ export const GuidedWizardPanel: React.FC<GuidedWizardPanelProps> = ({
                       d.kinematics.xy_stepper.name = chosen.name;
                       d.kinematics.xy_stepper.holding_torque_nm = chosen.holding_torque_nm;
                       d.kinematics.xy_stepper.rated_current_a = chosen.rated_current_a;
+                      d.kinematics.xy_stepper.torque_saturation_current_a = chosen.torque_saturation_current_a;
                       d.kinematics.xy_stepper.run_current_a = chosen.run_current_a;
                       d.kinematics.xy_stepper.phase_resistance_ohm = chosen.phase_resistance_ohm;
                       d.kinematics.xy_stepper.inductance_mh = chosen.inductance_mh;

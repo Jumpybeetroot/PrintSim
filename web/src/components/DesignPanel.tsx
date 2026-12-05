@@ -816,16 +816,11 @@ export const DesignPanel: React.FC<Props> = ({
                 />
 
                 <DesignAnchoringSection
-                  spec={spec}
-                  catalog={catalog}
-                  sim={sim}
                   showHints={showHints}
-                  advancedMode={advancedMode}
                   toolheadRelPos={toolheadRelPos}
                   onToolheadRelPosChange={onToolheadRelPosChange}
                   panelMeshN={panelMeshN}
                   onPanelMeshNChange={onPanelMeshNChange}
-                  update={update}
                 />
               </>
             )}

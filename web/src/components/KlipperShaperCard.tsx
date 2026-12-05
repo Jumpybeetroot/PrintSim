@@ -305,7 +305,7 @@ function computeStepSvgData(
   const plantFreq = Math.max(8, graph.peak_freq_hz || graph.recommended_freq_hz || 45);
   const shaperName = activeCandidate?.name ?? graph.recommended_shaper ?? "MZV";
   const shaperFreq = activeCandidate?.freq_hz ?? graph.recommended_freq_hz ?? plantFreq;
-  const pulses = getKlipperShaperPulses(shaperName, shaperFreq, DEFAULT_SHAPER_DAMPING);
+  const pulses = getKlipperShaperPulses(shaperName, shaperFreq, graph.shaper_damping_ratio ?? DEFAULT_SHAPER_DAMPING);
 
   const backendStep: StepResponseData | undefined = graph.step_response;
   let timeMs: number[];
@@ -1790,7 +1790,7 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
                       onClick={() => setShowCarriageAdxl((v) => !v)}
                       title={
                         hasNozzleCleanOverlay
-                          ? "Overlay true Nozzle-Tip PSD against the ADXL Sensor PSD (strips PCB standoff artifact)"
+                          ? "Compare the modeled nozzle-tip spectrum with the accelerometer spectrum"
                           : "Overlay dashed Carriage ADXL345 PSD against true Nozzle-Tip PSD"
                       }
                     >
@@ -1971,6 +1971,7 @@ export const KlipperShaperPsdCard: React.FC<KlipperShaperPsdCardProps> = ({
                   </span>
                   <span className="kpi-sub">
                     fₙ {singleGraph.peak_freq_hz.toFixed(1)} Hz · ζ {effDamping.toFixed(3)}
+                    {singleGraph.shaper_damping_ratio != null && ` · filter ζ ${singleGraph.shaper_damping_ratio.toFixed(3)}`}
                   </span>
                 </div>
               </div>

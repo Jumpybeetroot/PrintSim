@@ -62,6 +62,7 @@ export interface StepperCatalogItem {
   name: string;
   holding_torque_nm: number;
   rated_current_a: number;
+  torque_saturation_current_a?: number | null;
   run_current_a: number;
   phase_resistance_ohm: number;
   inductance_mh: number;
@@ -1262,6 +1263,17 @@ export interface BOMLineItem {
   unit_cost_usd: number | null;
   total_cost_usd: number | null;
   total_mass_g: number;
+  price_basis?: "estimate" | "retail" | "included" | "specified" | "unpriced";
+  retail_price?: {
+    vendor: string;
+    url: string;
+    checked_on: string;
+    product: string;
+    listing_price_usd: number;
+    listing_quantity: number;
+    complete: boolean;
+    notes: string;
+  } | null;
 }
 
 export interface StockNestingSummary {
@@ -1586,6 +1598,10 @@ export interface PrinterSpecData {
     square_corner_velocity_mm_s: number;
     input_shaper: InputShaperType;
     shaper_firmware?: ShaperFirmwareType;
+    shaper_accel_per_hz_mm_s2?: number | null;
+    shaketune_test_max_freq_hz?: number | null;
+    shaper_pulse_only?: boolean;
+    shaper_axis_rms_velocity_mm_s?: number | null;
     drive_type?: DriveType;
     servo_vel_bw_hz?: number;
     servo_pos_bw_hz?: number;
@@ -1616,6 +1632,7 @@ export interface PrinterSpecData {
       name: string;
       holding_torque_nm: number;
       rated_current_a: number;
+      torque_saturation_current_a?: number | null;
       run_current_a?: number;
       phase_resistance_ohm?: number;
       inductance_mh: number;
@@ -1633,6 +1650,7 @@ export interface PrinterSpecData {
       name: string;
       holding_torque_nm: number;
       rated_current_a: number;
+      torque_saturation_current_a?: number | null;
       run_current_a?: number;
       phase_resistance_ohm?: number;
       inductance_mh: number;
@@ -2346,6 +2364,7 @@ export interface AxisShaperGraph {
   shaped_psd: number[];
   peak_freq_hz: number;
   damping_ratio: number;
+  shaper_damping_ratio?: number;
   recommended_shaper: string;
   recommended_freq_hz: number;
   recommended_max_accel_mm_s2: number;
@@ -2673,6 +2692,32 @@ export interface ToolheadStructureGeometryData {
     drawn_nozzle_from_xbeam_axis_mm: [number, number, number];
     solved_nozzle_from_xbeam_axis_mm: [number, number, number];
     drawn_minus_solved_nozzle_mm: [number, number, number];
+  } | null;
+  /** Onboard cooling fan layout & Steiner inertia summary from the toolhead manifest. */
+  cooling_fans?: {
+    active: boolean;
+    source?: string;
+    asset_id?: string | null;
+    count: number;
+    total_mass_g: number;
+    part_cooling_mass_g?: number;
+    heatsink_mass_g?: number;
+    inertia_about_cog_kg_cm2?: [number, number, number];
+    items: Array<{
+      id: string;
+      name: string;
+      role: string;
+      form_factor: string;
+      printdb_id?: string | null;
+      mass_g: number;
+      size_mm?: number;
+      pos_asset_mm: [number, number, number];
+      beam_offset_mm: [number, number, number];
+      mount_stiffness_n_per_mm: number;
+      is_polymer_mount: boolean;
+      mesh_names: string[];
+      inertia_about_cog_kg_cm2?: [number, number, number];
+    }>;
   } | null;
 }
 
@@ -3156,6 +3201,7 @@ export interface AdxlNozzleAxisDiagnostic {
   nozzle_recommended_freq_hz: number;
   nozzle_max_accel_mm_s2: number;
   carriage_raw_psd: number[];
+  nozzle_damping_ratio?: number;
   nozzle_raw_psd?: number[];
   sensor_secondary_peak_hz?: number | null;
   has_significant_divergence: boolean;
@@ -4018,11 +4064,38 @@ export interface CantileverAccessoryFEAData {
   modal_body_rot?: [number, number, number][];
 }
 
+export interface CoolingFanFEAData extends CantileverAccessoryFEAData {
+  id: string;
+  name: string;
+  role: string;
+  form_factor: string;
+  printdb_id?: string | null;
+  mass_g: number;
+  pos_asset_mm?: [number, number, number];
+  beam_offset_mm?: [number, number, number];
+  inertia_about_cog_kg_cm2?: [number, number, number];
+  mesh_names?: string[];
+}
+
+export interface CoolingFansFEASummary {
+  active: boolean;
+  count: number;
+  total_mass_g: number;
+  lowest_freq_hz?: number | null;
+  max_static_rel_um?: number;
+  peak_stress_mpa?: number;
+  min_safety_factor?: number;
+  max_transmissibility?: number;
+  inertia_about_cog_kg_cm2?: [number, number, number];
+  items: CoolingFanFEAData[];
+}
+
 export interface ToolheadAccessoriesFEAData {
   toolhead_board?: CantileverAccessoryFEAData;
   eddy_probe?: CantileverAccessoryFEAData;
   umbilical?: FlexibleConduitFEAData;
   cpap_hose?: FlexibleConduitFEAData;
+  cooling_fans?: CoolingFansFEASummary;
 }
 
 export interface ToolheadBoardMountStyleItem {
@@ -4132,6 +4205,7 @@ export interface ShakeTuneAxisSensorVsNozzle {
   nozzle_shaper_freq_hz: number;
   nozzle_max_accel_mm_s2: number;
   nozzle_ringing_with_sensor_shaper_pct: number;
+  residual_spectrum_source?: "nozzle" | "sensor_proxy" | "unavailable";
   shaper_pulled_by_pcb_peak: boolean;
 }
 
