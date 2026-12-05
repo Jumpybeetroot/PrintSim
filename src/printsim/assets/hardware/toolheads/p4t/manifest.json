@@ -1,0 +1,648 @@
+{
+  "schema_version": 1,
+  "category": "toolheads",
+  "asset_id": "p4t",
+  "name": "P4T v1.4 Unibody (Dual-4010, Orbiter 2, PET-CF)",
+  "source_cad": "P4T CAD V1.4.step",
+  "source_url": "https://github.com/MonkeyBonkey22/P4T",
+  "baked_at": "2026-12-05T22:03:09Z",
+  "reference_material_id": "pet_cf_printed",
+  "reference_youngs_modulus_pa": 5200000000.0,
+  "reference_density_kg_m3": 1290.0,
+  "is_multi_material": false,
+  "is_fdm_anisotropic": true,
+  "element_type": "Tet4",
+  "num_vertices": 28288,
+  "num_elements": 95720,
+  "num_dofs": 84864,
+  "n_boundary_dofs": 12,
+  "n_internal_modes": 6,
+  "rigid_body_max_freq_hz": 0.002261,
+  "mass_kg": 0.102319,
+  "com_mm": [
+    0.1251,
+    -11.9539,
+    -14.8005
+  ],
+  "port0_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "port1_mm": [
+    0.0,
+    -9.64,
+    -16.6
+  ],
+  "port_stiffness_n_per_mm": {
+    "kx": 31055.006,
+    "ky": 40134.096,
+    "kz": 58676.474
+  },
+  "port_rot_stiffness_nm_per_rad": {
+    "krx": 3720.625,
+    "kry": 4682.008,
+    "krz": 4672.438
+  },
+  "fixed_interface_freqs_hz": [
+    986.99,
+    1140.25,
+    1174.95,
+    1195.96,
+    1289.79,
+    2011.51
+  ],
+  "visual_glb": "visual.glb",
+  "visual_triangles": 31988,
+  "visual_bytes": 1289064,
+  "cad_trust_pct": 86,
+  "subparts": [
+    {
+      "id": "unibody",
+      "name": "Unibody",
+      "material_id": "pet_cf_printed",
+      "mass_g": 96.56,
+      "com_mm": [
+        -0.02,
+        -12.6,
+        -17.68
+      ],
+      "num_elements": 83175
+    },
+    {
+      "id": "orb2_brace_left",
+      "name": "Orb2 Brace Left",
+      "material_id": "pet_cf_printed",
+      "mass_g": 2.17,
+      "com_mm": [
+        -22.99,
+        -10.47,
+        32.21
+      ],
+      "num_elements": 4685
+    },
+    {
+      "id": "orb2_brace_right",
+      "name": "Orb2 Brace Right",
+      "material_id": "pet_cf_printed",
+      "mass_g": 3.6,
+      "com_mm": [
+        18.07,
+        4.55,
+        34.15
+      ],
+      "num_elements": 7860
+    },
+    {
+      "id": "bolted_joints",
+      "name": "Bolted Joints",
+      "material_id": "steel_4140",
+      "mass_g": 0.0,
+      "com_mm": [
+        -0.53,
+        -4.32,
+        -13.25
+      ],
+      "num_elements": 0
+    }
+  ],
+  "source_hash": "406e44ed254c790b1812ec935ed5aef81aed49a8865db2be105c91c0a5cab676",
+  "hotend_seat": {
+    "nozzle_datum_z_mm": -76.0,
+    "port1_z_max_mm": -16.6
+  },
+  "fans": [
+    {
+      "id": "part_cooling_left",
+      "name": "4010 Radial Part Cooling Blower (Left)",
+      "role": "part_cooling",
+      "form_factor": "4010_blower",
+      "printdb_id": "components/fans/gdstime-gdb4010-24v-9500rpm",
+      "mass_g": 12.0,
+      "size_mm": 40.0,
+      "pos_mm": [
+        -25.5,
+        -13.18,
+        -37.94
+      ],
+      "mount_base_mm": [
+        -18.5,
+        -13.18,
+        -37.94
+      ],
+      "mount_stiffness_n_per_mm": 155.0,
+      "is_polymer_mount": true,
+      "mesh_names": [
+        "fan_4010_left",
+        "fan_4010_insert_left"
+      ]
+    },
+    {
+      "id": "part_cooling_right",
+      "name": "4010 Radial Part Cooling Blower (Right)",
+      "role": "part_cooling",
+      "form_factor": "4010_blower",
+      "printdb_id": "components/fans/gdstime-gdb4010-24v-9500rpm",
+      "mass_g": 12.0,
+      "size_mm": 40.0,
+      "pos_mm": [
+        25.5,
+        -11.3,
+        -37.94
+      ],
+      "mount_base_mm": [
+        18.5,
+        -11.3,
+        -37.94
+      ],
+      "mount_stiffness_n_per_mm": 155.0,
+      "is_polymer_mount": true,
+      "mesh_names": [
+        "fan_4010_right",
+        "fan_4010_insert_right"
+      ]
+    },
+    {
+      "id": "heatsink_2510",
+      "name": "2510 Axial Hotend Heatsink Fan",
+      "role": "heatsink",
+      "form_factor": "2510_axial",
+      "printdb_id": "components/fans/delta-asb02505sha-ay6b",
+      "mass_g": 6.4,
+      "size_mm": 25.0,
+      "pos_mm": [
+        0.06,
+        16.38,
+        -28.18
+      ],
+      "mount_base_mm": [
+        0.06,
+        11.36,
+        -28.18
+      ],
+      "mount_stiffness_n_per_mm": 165.0,
+      "is_polymer_mount": true,
+      "mesh_names": [
+        "fan_2510_hef"
+      ]
+    }
+  ],
+  "source_author": "MonkeyBonkey (MonkeyBonkey22)",
+  "joint_model": "explicit",
+  "explicit_joint_report": {
+    "bodies": {
+      "unibody": {
+        "nodes": 24253,
+        "elements": 83175,
+        "skin_volume_fraction": 0.767,
+        "printed_mass_g": 96.56,
+        "solid_mass_g": 112.45
+      },
+      "orb2_brace_left": {
+        "nodes": 1577,
+        "elements": 4685,
+        "skin_volume_fraction": 0.9,
+        "printed_mass_g": 2.17,
+        "solid_mass_g": 2.32
+      },
+      "orb2_brace_right": {
+        "nodes": 2458,
+        "elements": 7860,
+        "skin_volume_fraction": 0.884,
+        "printed_mass_g": 3.6,
+        "solid_mass_g": 3.89
+      }
+    },
+    "floating_bodies_excluded_from_stiffness": [],
+    "joints": [
+      {
+        "bolt": "M3x6_FHCS_v1@[-16, 20, -73]",
+        "d_mm": 3.0,
+        "preload_n": 1000.0,
+        "stack": [
+          "unibody"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "M2x8_SHCS_v1@[19, 5, -56]",
+        "d_mm": 2.0,
+        "preload_n": 444.0,
+        "stack": [
+          "unibody"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "M2x8_SHCS_v1@[19, -30, -56]",
+        "d_mm": 2.0,
+        "preload_n": 444.0,
+        "stack": [
+          "unibody"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "M2x8_SHCS_v1@[28, 5, -22]",
+        "d_mm": 2.0,
+        "preload_n": 444.0,
+        "stack": [
+          "unibody"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "M3x6_FHCS_v1@[16, 20, -73]",
+        "d_mm": 3.0,
+        "preload_n": 1000.0,
+        "stack": [
+          "unibody"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "M2x8_SHCS_v1_Mirror_@[-19, -30, -56]",
+        "d_mm": 2.0,
+        "preload_n": 444.0,
+        "stack": [
+          "unibody"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "M2x8_SHCS_v1_Mirror_@[-28, 5, -22]",
+        "d_mm": 2.0,
+        "preload_n": 444.0,
+        "stack": [
+          "unibody"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "M2x8_SHCS_v1_Mirror_@[-19, 5, -56]",
+        "d_mm": 2.0,
+        "preload_n": 444.0,
+        "stack": [
+          "unibody"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "M2x8_SHCS_v1_Mirror_@[-28, -30, -22]",
+        "d_mm": 2.0,
+        "preload_n": 444.0,
+        "stack": [
+          "unibody"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "M2x8_SHCS_v1@[28, -30, -22]",
+        "d_mm": 2.0,
+        "preload_n": 444.0,
+        "stack": [
+          "unibody"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "M2.5x16_SHCS@[10, 22, -18]",
+        "d_mm": 2.5,
+        "preload_n": 694.0,
+        "stack": [
+          "unibody"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "M2.5x16_SHCS@[-10, 22, -18]",
+        "d_mm": 2.5,
+        "preload_n": 694.0,
+        "stack": [
+          "unibody"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "M3x30_SHCS@[10, -26, 10]",
+        "d_mm": 3.0,
+        "preload_n": 1000.0,
+        "stack": [
+          "unibody"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "unibody",
+              "port0"
+            ],
+            "s_mm": 25.5,
+            "cone_radius_mm": 11.08,
+            "k_normal_n_per_mm": 165727.0
+          }
+        ],
+        "shank": {
+          "from": "unibody",
+          "to": "port0",
+          "length_mm": 29.7
+        }
+      },
+      {
+        "bolt": "M3x30_SHCS@[-10, -26, 10]",
+        "d_mm": 3.0,
+        "preload_n": 1000.0,
+        "stack": [
+          "unibody"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "unibody",
+              "port0"
+            ],
+            "s_mm": 25.5,
+            "cone_radius_mm": 11.08,
+            "k_normal_n_per_mm": 165727.0
+          }
+        ],
+        "shank": {
+          "from": "unibody",
+          "to": "port0",
+          "length_mm": 29.7
+        }
+      },
+      {
+        "bolt": "M3x30_SHCS@[-10, -26, -10]",
+        "d_mm": 3.0,
+        "preload_n": 1000.0,
+        "stack": [
+          "unibody"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "unibody",
+              "port0"
+            ],
+            "s_mm": 25.5,
+            "cone_radius_mm": 11.08,
+            "k_normal_n_per_mm": 165727.0
+          }
+        ],
+        "shank": {
+          "from": "unibody",
+          "to": "port0",
+          "length_mm": 29.7
+        }
+      },
+      {
+        "bolt": "M3x30_SHCS@[10, -26, -10]",
+        "d_mm": 3.0,
+        "preload_n": 1000.0,
+        "stack": [
+          "unibody"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "unibody",
+              "port0"
+            ],
+            "s_mm": 25.5,
+            "cone_radius_mm": 11.08,
+            "k_normal_n_per_mm": 165727.0
+          }
+        ],
+        "shank": {
+          "from": "unibody",
+          "to": "port0",
+          "length_mm": 29.7
+        }
+      },
+      {
+        "bolt": "M2.5x16_SHCS@[-10, 22, -38]",
+        "d_mm": 2.5,
+        "preload_n": 694.0,
+        "stack": [
+          "unibody"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "M2.5x16_SHCS@[10, 22, -38]",
+        "d_mm": 2.5,
+        "preload_n": 694.0,
+        "stack": [
+          "unibody"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "M2.5x40_SHCS@[6, -4, 17]",
+        "d_mm": 2.5,
+        "preload_n": 694.0,
+        "stack": [
+          "unibody",
+          "unibody"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "unibody",
+              "port1"
+            ],
+            "s_mm": 37.0,
+            "cone_radius_mm": 12.0,
+            "k_normal_n_per_mm": 115088.0
+          }
+        ],
+        "shank": {
+          "from": "unibody",
+          "to": "port1",
+          "length_mm": 39.7
+        }
+      },
+      {
+        "bolt": "M2.5x40_SHCS@[6, -15, 17]",
+        "d_mm": 2.5,
+        "preload_n": 694.0,
+        "stack": [
+          "unibody",
+          "unibody"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "unibody",
+              "port1"
+            ],
+            "s_mm": 37.0,
+            "cone_radius_mm": 12.0,
+            "k_normal_n_per_mm": 115088.0
+          }
+        ],
+        "shank": {
+          "from": "unibody",
+          "to": "port1",
+          "length_mm": 39.7
+        }
+      },
+      {
+        "bolt": "M2.5x40_SHCS@[-6, -4, 17]",
+        "d_mm": 2.5,
+        "preload_n": 694.0,
+        "stack": [
+          "unibody",
+          "unibody"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "unibody",
+              "port1"
+            ],
+            "s_mm": 37.0,
+            "cone_radius_mm": 12.0,
+            "k_normal_n_per_mm": 115088.0
+          }
+        ],
+        "shank": {
+          "from": "unibody",
+          "to": "port1",
+          "length_mm": 39.7
+        }
+      },
+      {
+        "bolt": "M2.5x40_SHCS@[-6, -15, 17]",
+        "d_mm": 2.5,
+        "preload_n": 694.0,
+        "stack": [
+          "unibody",
+          "unibody"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "unibody",
+              "port1"
+            ],
+            "s_mm": 37.0,
+            "cone_radius_mm": 12.0,
+            "k_normal_n_per_mm": 115088.0
+          }
+        ],
+        "shank": {
+          "from": "unibody",
+          "to": "port1",
+          "length_mm": 39.7
+        }
+      },
+      {
+        "bolt": "M3x16_SHCS@[-19, -4, 34]",
+        "d_mm": 3.0,
+        "preload_n": 1000.0,
+        "stack": [
+          "orb2_brace_left",
+          "unibody"
+        ],
+        "contacts": [],
+        "shank": {
+          "from": "orb2_brace_left",
+          "to": "unibody",
+          "length_mm": 14.0
+        }
+      },
+      {
+        "bolt": "M3x35_SHCS@[-25, -18, 35]",
+        "d_mm": 3.0,
+        "preload_n": 1000.0,
+        "stack": [
+          "orb2_brace_left"
+        ],
+        "contacts": []
+      },
+      {
+        "bolt": "M3x16_SHCS@[18, -4, 34]",
+        "d_mm": 3.0,
+        "preload_n": 1000.0,
+        "stack": [
+          "orb2_brace_right",
+          "unibody"
+        ],
+        "contacts": [],
+        "shank": {
+          "from": "orb2_brace_right",
+          "to": "unibody",
+          "length_mm": 14.0
+        }
+      },
+      {
+        "bolt": "M3x16_SHCS@[18, -13, 35]",
+        "d_mm": 3.0,
+        "preload_n": 1000.0,
+        "stack": [
+          "orb2_brace_right",
+          "unibody"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "orb2_brace_right",
+              "unibody"
+            ],
+            "s_mm": 8.2,
+            "cone_radius_mm": 7.53,
+            "k_normal_n_per_mm": 117851.0
+          }
+        ],
+        "shank": {
+          "from": "orb2_brace_right",
+          "to": "unibody",
+          "length_mm": 13.5
+        }
+      },
+      {
+        "bolt": "M3x16_SHCS@[-18, -16, 34]",
+        "d_mm": 3.0,
+        "preload_n": 1000.0,
+        "stack": [
+          "orb2_brace_left",
+          "unibody"
+        ],
+        "contacts": [
+          {
+            "between": [
+              "orb2_brace_left",
+              "unibody"
+            ],
+            "s_mm": 8.2,
+            "cone_radius_mm": 7.85,
+            "k_normal_n_per_mm": 117851.0
+          }
+        ],
+        "shank": {
+          "from": "orb2_brace_left",
+          "to": "unibody",
+          "length_mm": 13.5
+        }
+      },
+      {
+        "bolt": "M3x20_SHCS@[13, 22, 51]",
+        "d_mm": 3.0,
+        "preload_n": 1000.0,
+        "stack": [
+          "orb2_brace_right"
+        ],
+        "contacts": []
+      }
+    ],
+    "inputs": {
+      "mesh_size_mm": 2.8,
+      "m3_torque_nm": 0.6,
+      "m3_preload_n": 1000.0,
+      "printed_roughness_um": 15.0,
+      "metal_roughness_um": 1.6,
+      "rough_contact_gamma": 0.4
+    }
+  }
+}

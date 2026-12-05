@@ -1,0 +1,105 @@
+{
+  "schema_version": 1,
+  "category": "toolheads",
+  "asset_id": "p4t",
+  "source_cad": "P4T CAD V1.4.step",
+  "source_url": "https://github.com/MonkeyBonkey22/P4T",
+  "regions": [
+    {
+      "label": "p4t_unibody",
+      "material_id": "pet_cf_printed",
+      "fdm_anisotropic": true
+    }
+  ],
+  "origin": "MGN12H front carriage bolt-face centre (0,0,0)",
+  "hotend_port_mm": [
+    0.0,
+    -9.64,
+    -16.6
+  ],
+  "hotend_seat": {
+    "nozzle_datum_z_mm": -76.0,
+    "port1_z_max_mm": -16.6
+  },
+  "x_rail_mount": "front",
+  "source_author": "MonkeyBonkey (MonkeyBonkey22)",
+  "printed_volume_cm3": 92.02,
+  "fastener_volume_cm3": 4.51,
+  "print_settings_source": "MonkeyBonkey P4T README: Monolith standard print settings (6 walls, 6 top/bottom layers, 40-60% infill; 40% lower bound used, PET-CF)",
+  "fans": [
+    {
+      "id": "part_cooling_left",
+      "name": "4010 Radial Part Cooling Blower (Left)",
+      "role": "part_cooling",
+      "form_factor": "4010_blower",
+      "printdb_id": "components/fans/gdstime-gdb4010-24v-9500rpm",
+      "mass_g": 12.0,
+      "size_mm": 40.0,
+      "pos_mm": [
+        -25.5,
+        -13.18,
+        -37.94
+      ],
+      "mount_base_mm": [
+        -18.5,
+        -13.18,
+        -37.94
+      ],
+      "mount_stiffness_n_per_mm": 155.0,
+      "is_polymer_mount": true,
+      "mesh_names": [
+        "fan_4010_left",
+        "fan_4010_insert_left"
+      ]
+    },
+    {
+      "id": "part_cooling_right",
+      "name": "4010 Radial Part Cooling Blower (Right)",
+      "role": "part_cooling",
+      "form_factor": "4010_blower",
+      "printdb_id": "components/fans/gdstime-gdb4010-24v-9500rpm",
+      "mass_g": 12.0,
+      "size_mm": 40.0,
+      "pos_mm": [
+        25.5,
+        -11.3,
+        -37.94
+      ],
+      "mount_base_mm": [
+        18.5,
+        -11.3,
+        -37.94
+      ],
+      "mount_stiffness_n_per_mm": 155.0,
+      "is_polymer_mount": true,
+      "mesh_names": [
+        "fan_4010_right",
+        "fan_4010_insert_right"
+      ]
+    },
+    {
+      "id": "heatsink_2510",
+      "name": "2510 Axial Hotend Heatsink Fan",
+      "role": "heatsink",
+      "form_factor": "2510_axial",
+      "printdb_id": "components/fans/delta-asb02505sha-ay6b",
+      "mass_g": 6.4,
+      "size_mm": 25.0,
+      "pos_mm": [
+        0.06,
+        16.38,
+        -28.18
+      ],
+      "mount_base_mm": [
+        0.06,
+        11.36,
+        -28.18
+      ],
+      "mount_stiffness_n_per_mm": 165.0,
+      "is_polymer_mount": true,
+      "mesh_names": [
+        "fan_2510_hef"
+      ]
+    }
+  ]
+}
