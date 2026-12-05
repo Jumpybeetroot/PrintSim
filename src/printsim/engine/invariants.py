@@ -12,7 +12,7 @@ or in the reported numbers, never a matter of calibration:
   is never stiffer than its own toolhead chain, results inside wide plausibility bands.
 * **Perturbation** (re-solves the model): more toolhead mass never raises a frequency, more belt
   tension never lowers one, deflection is linear in acceleration, a mirrored toolhead position
-  gives the same response.
+  gives the same response on a symmetric load path.
 
 What these do NOT catch is a wrong-but-plausible constant; only the measured-machine benchmark
 (``printsim shaper-benchmark``) does.
@@ -393,19 +393,42 @@ def check_perturbation_invariants(spec, target: str) -> list[ContractCheck]:
          {"deflection_ratio_at_2x_accel": {k: round(v, 8) for k, v in ratio.items()}, "gravity_sag_change_um": float(f"{sag:.2e}")},
          "doubling acceleration doubles the X and Y inertial deflection and leaves gravity sag unchanged")
 
-    _, st_l, mo_l = _solve(spec, toolhead_rel_pos=(0.3, 0.5, 0.5))
-    _, st_r, mo_r = _solve(spec, toolhead_rel_pos=(0.7, 0.5, 0.5))
+    asm_l, st_l, mo_l = _solve(spec, toolhead_rel_pos=(0.3, 0.5, 0.5))
+    asm_r, st_r, mo_r = _solve(spec, toolhead_rel_pos=(0.7, 0.5, 0.5))
     pairs = {
         "toolhead_stiffness_x": (st_l.toolhead_stiffness_x_n_per_mm, st_r.toolhead_stiffness_x_n_per_mm),
         "toolhead_stiffness_y": (st_l.toolhead_stiffness_y_n_per_mm, st_r.toolhead_stiffness_y_n_per_mm),
         "shaper_x_hz": (mo_l.shaper_x.effective_freq_hz, mo_r.shaper_x.effective_freq_hz),
         "shaper_y_hz": (mo_l.shaper_y.effective_freq_hz, mo_r.shaper_y.effective_freq_hz),
     }
+    single_x_drive = spec.gantry.x_drive_kind == "belt" and (
+        spec.architecture == "cartesian_bedslinger"
+        or (spec.architecture == "box_cartesian" and spec.gantry.drive_mode != "awd")
+    )
+    if single_x_drive:
+        from printsim.kinematics.solvers import compute_drive_stiffness_details_n_per_m
+
+        # The frame is symmetric. The belt is clamped to a motor at only one end.
+        del pairs["shaper_x_hz"]
+        pairs["structural_x_hz"] = (mo_l.shaper_x.structural_freq_hz, mo_r.shaper_x.structural_freq_hz)
+        geometry = []
+        expected_geometry = []
+        for position, assembly in ((0.3, asm_l), (0.7, asm_r)):
+            drive = compute_drive_stiffness_details_n_per_m(assembly, "X")
+            distance = drive["longest_free_span_m"]
+            # Include the solver's minimum spans when an explicit routing scale
+            # puts a sample inside the pulley clearance.
+            near = max(position * distance, 0.05)
+            far = max((2.0 - position) * distance, 0.10)
+            geometry.append(drive["cord_geometry_factor_m"])
+            expected_geometry.append(near * far / (near + far))
+        _rec(out, target, "single_drive_return_path_matches_position", np.allclose(geometry, expected_geometry, atol=1e-12, rtol=1e-9),
+             {"geometry_factors_m": geometry}, f"free-idler geometry factors at 30 % and 70 % of X travel {expected_geometry} m")
     diff = {k: round(100.0 * abs(float(l) - float(r)) / max(abs(float(l)), 1e-30), 3) for k, (l, r) in pairs.items()}
     worst = {k: v for k, v in diff.items() if v > 100.0 * MIRROR_TOL}
     _rec(out, target, "mirrored_toolhead_position_gives_same_response", not worst,
          {"difference_pct": worst} if worst else {"max_difference_pct": max(diff.values())},
-         f"toolhead at 30 % and 70 % of X travel: stiffness and shaper frequencies within {100.0 * MIRROR_TOL:g} %",
+         f"mirroring the toolhead between 30 % and 70 % of X travel preserves symmetric responses within {100.0 * MIRROR_TOL:g} %",
          "The frame is left-right symmetric, so a large difference points at a one-sided attachment or load.")
     return out
 

@@ -875,6 +875,7 @@ def measured_shaper_graph(
     scv: float = 5.0,
     shaper_ei_defs: str | None = None,
     max_smoothing_mm: float | None = None,
+    shaketune_test_max_freq_hz: float | None = None,
 ) -> AxisShaperGraph:
     """The firmware's automatic shaper pick (with ZV readiness) on a PSD read by ``load_shaper_fit_psd``.
 
@@ -895,6 +896,7 @@ def measured_shaper_graph(
         include_step_response=False,
         shaper_ei_defs=shaper_ei_defs,
         max_smoothing_mm=max_smoothing_mm,
+        shaketune_test_max_freq_hz=shaketune_test_max_freq_hz,
     )
 
 
@@ -1103,6 +1105,7 @@ def _prepare_measured_axis(
         scv=spec.kinematics.square_corner_velocity_mm_s,
         shaper_ei_defs=spec.kinematics.shaper_ei_defs,
         max_smoothing_mm=spec.kinematics.shaper_max_smoothing_mm,
+        shaketune_test_max_freq_hz=spec.kinematics.shaketune_test_max_freq_hz,
     )
     return _MeasuredAxisContext(
         axis=axis,
@@ -2375,6 +2378,13 @@ def fit_printer_to_adxl(
                 refine_iters=3,
                 err_skip_pct=0.35,
             )
+    if extra_conditions and tension_free and best_record.corner_joint != cur_cj:
+        # The first bounded tension search was on a different frame. Re-profile
+        # the winning frame before attributing the remaining error to rail preload.
+        _optimize_log_tension(
+            t_lo, t_hi, best_record.rail_quality, best_record.rail_preload,
+            best_record.corner_joint, maxiter=8,
+        )
     anchor_rec = best_record
     if rp_free:
         for cand_rp in _FIT_RAIL_PRELOADS:

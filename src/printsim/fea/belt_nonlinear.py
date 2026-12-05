@@ -71,6 +71,45 @@ class BeltBranchSpec:
         return 1.0 / max(c_tot, 1e-18)
 
 
+def routed_shaker_branches(
+    details: dict, axis: str, tension_n: float, cord_ea: Callable[[float], float], ei_nm2: float,
+) -> tuple[tuple[BeltBranchSpec, ...], int, float, float]:
+    """Reduce the four active CoreXY paths at the modeled carriage position.
+
+    Return the branches, the branch carrying the retained transverse mode, that
+    span's length in metres, and the fraction of gravity transverse to it.
+    """
+    from printsim.fea.belt_micromechanics import wrap_transition_compliance_m_per_n
+
+    graph = details["belt_graph_3d"]
+
+    def path_ea(length: float, radii: tuple[float, ...]) -> Callable[[float], float]:
+        def tangent(t: float) -> float:
+            wrap = sum(wrap_transition_compliance_m_per_n(ei_nm2, t, r) for r in radii)
+            return length / (length / cord_ea(t) + wrap)
+
+        return tangent
+
+    branches = []
+    longest_segments = []
+    for name, branch in graph.branches.items():
+        length = details["branch_lengths_m"][name]
+        tangent = path_ea(length, branch.wrap_transition_radii_m)
+        ea0 = tangent(tension_n)
+        stiffness = details["branch_k_by_id_n_m"][name]
+        support_compliance = max(0.0, 1.0 / stiffness - length / ea0)
+        # The clamp-to-XY segment changes length on X. On Y both ends of that
+        # segment translate, and the XY-to-frame segment changes length.
+        i = 0 if axis.upper() == "X" else 1
+        sign = -math.copysign(1.0, branch.segments[i].direction_unit[i])
+        branches.append(BeltBranchSpec(length, tension_n, ea0, support_compliance, sign, ea_fn=tangent))
+        longest_segments.append(max(branch.segments, key=lambda seg: seg.length_m))
+    index = max(range(len(branches)), key=lambda i: longest_segments[i].length_m)
+    segment = longest_segments[index]
+    scale = details["longest_free_span_m"] / graph.longest_free_span_m
+    return tuple(branches), index, segment.length_m * scale, math.hypot(*segment.direction_unit[:2])
+
+
 @dataclass(frozen=True)
 class NonlinearBeltDriveSpec:
     """Complete physical specification for a coupled 1-axis nonlinear belt drive (SI)."""
@@ -791,7 +830,7 @@ def simulate_swept_sine_time_domain(
 
     t_sweep = (f1 - f0) / rate
     t_ramp = min(0.08, 0.15 * t_sweep)
-    a_per_hz = max(float(drive.accel_per_hz_mm_s2), 1.0) * 1e-3  # m/s^2 / Hz
+    a_per_hz = max(float(drive.accel_per_hz_mm_s2), 0.0) * 1e-3  # m/s^2 / Hz
     inv_4pi2 = 1.0 / (4.0 * math.pi * math.pi)
     two_pi = 2.0 * math.pi
 
@@ -1311,7 +1350,7 @@ def solve_nonlinear_belt_shaker_response(
     """
     t0_wall = time.perf_counter()
     model = _CompiledBeltDrive(drive)
-    a_per_hz = max(float(drive.accel_per_hz_mm_s2), 1.0) * 1e-3  # m/s^2 / Hz
+    a_per_hz = max(float(drive.accel_per_hz_mm_s2), 0.0) * 1e-3  # m/s^2 / Hz
 
     if freqs_hz is None:
         f_hi = max(float(f_max_hz), min(320.0, model.f1_lin_hz * 1.65))

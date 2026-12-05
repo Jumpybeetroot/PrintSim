@@ -13,9 +13,12 @@ These touchstones complement `docs/monolith_discord_benchmarks.md` by filling ba
 >
 > | Machine | Belt tension | X | Y |
 > | :--- | :--- | :--- | :--- |
-> | Voron Trident 300, LDO 2004MAH (`jeff.k`), hot chamber | 2.2 lb (PF Makes meter), about 9.8 N | MZV 61.4–64.0 Hz | MZV 40.8–42.2 Hz |
-> | Same machine, cold 26 °C | 1.4 lb, about 6.2 N | MZV 55.4 Hz | MZV 34.4 Hz |
-> | Formbot Trident R2 + Tap (`AchillesUltimate`), raw CSVs in `data/touchstones/adxl_csvs/` | not stated | peak 50.3 Hz | peak 36.1–37.7 Hz |
+> | Voron Trident 300, LDO 2004MAH (`jeff.k`), hot chamber | PF Makes dial 2.2, 13.34–14.46 N across compounds | MZV 61.4–64.0 Hz | MZV 40.8–42.2 Hz |
+> | Same machine, cold 26 °C, TMC5160 / TMC2209 | PF Makes dial 1.4, below the published 8.90 N minimum | MZV 54.8 / 55.4 Hz | MZV 34.2 / 34.4 Hz |
+> | Same machine, retensioned the same morning at 27 °C | PF Makes dial 2.0 on a 150 mm span, 10.01–11.12 N across compounds | MZV 63.6 Hz | MZV 41.4 Hz |
+> | Formbot Trident R2 + Tap (`AchillesUltimate`), raw CSVs in `data/touchstones/adxl_csvs/` | not stated | peak 50.3 Hz | 37.7 Hz shaper-fit peak (36.1 Hz on the Y sensor channel) |
+>
+> The hot/cold pair changes both temperature and tension. The September 11 07:23 and 08:41 plots give a separate belt adjustment at nearly constant temperature. The low-tension gauge check used a different carriage position. [Before adjustment](https://discord.com/channels/460117602945990666/1547740267950514189/1547986917558329534) · [After adjustment](https://discord.com/channels/460117602945990666/1547740267950514189/1548005379265531925) · [PF Makes manual, p. 5](https://github.com/Diyshift/3D-Printer/blob/main/GT2%20Belt%20Tension%20Meter/Manual/GT2_Tensiometer_Manual.pdf) · [Review](BELT_AND_MOTOR_STIFFNESS_REVIEW_2026-12-04.md)
 >
 > Use the measured rows for calibration. The stock Voron presets (`voron_trident_300`,
 > `corexy_voron_style`, `ldo_voron_trident_revd_300`, `ldo_voron_24_revd_300`) ship the

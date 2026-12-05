@@ -233,6 +233,9 @@ class AxisShaperGraph:
     # The firmware's ``max_smoothing`` the fits were limited to (mm); None when there was no limit.
     max_smoothing_mm: float | None = None
 
+    # Damping used to construct the filter pulses, independently of the plant bandwidth.
+    shaper_damping_ratio: float = DEFAULT_SHAPER_DAMPING_RATIO
+
     def to_dict(self) -> dict:
         data = {
             "axis": self.axis,
@@ -254,6 +257,8 @@ class AxisShaperGraph:
             data["step_response"] = self.step_response
         if self.max_smoothing_mm is not None:
             data["max_smoothing_mm"] = round(float(self.max_smoothing_mm), 4)
+        if (self.fit_inputs or {}).get("shaketune_test_max_freq_hz") is not None:
+            data["shaper_damping_ratio"] = round(float(self.shaper_damping_ratio), 4)
         return data
 
 
@@ -1423,6 +1428,7 @@ def synthesize_axis_psd(
     upper_mode_height: float = 0.0,
     sensor_local_modes: Sequence[tuple[float, float, float]] = (),
     noise_floor_delta: float = 0.0,
+    shaketune_test_max_freq_hz: float | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Synthesize a multi-mode ADXL345-style receptance/mobility PSD normalized to max=100.0.
 
@@ -1438,6 +1444,10 @@ def synthesize_axis_psd(
     results are bit-identical.
     """
     _ = axis  # reserved for future axis-specific sensor noise profiles
+    if shaketune_test_max_freq_hz is not None:
+        from printsim.fea.psd_damping_reading import fine_psd_grid_hz, klipper_measured_psd
+
+        freqs_hz = fine_psd_grid_hz()
     freqs = (
         np.linspace(MIN_FREQ_HZ, MAX_FREQ_HZ, NUM_FREQ_BINS, dtype=float)
         if freqs_hz is None
@@ -1466,6 +1476,8 @@ def synthesize_axis_psd(
                 freqs, float(loc_freq_hz), max(float(loc_zeta), 0.01)
             )
 
+    if shaketune_test_max_freq_hz is not None:
+        freqs, psd = klipper_measured_psd(freqs, psd, test_max_freq_hz=shaketune_test_max_freq_hz)
     peak = float(np.max(psd))
     if peak > 0.0:
         psd *= 100.0 / peak
@@ -2412,6 +2424,7 @@ def calibrate_axis_shapers(
     max_smoothing_mm: float | None = None,
     sensor_local_modes: Sequence[tuple[float, float, float]] = (),
     noise_floor_delta: float = 0.0,
+    shaketune_test_max_freq_hz: float | None = None,
 ) -> AxisShaperGraph:
     """Run full Klipper `shaper_calibrate` optimization over `[5, 220] Hz` for one axis.
 
@@ -2436,6 +2449,8 @@ def calibrate_axis_shapers(
     ``kalico`` an explicit list is also Kalico's whole pool, like ``SHAPER_CALIBRATE SHAPERS=...``.
     """
     call_args = dict(locals())  # the arguments only: kept on the graph for refit_axis_shapers
+    if shaketune_test_max_freq_hz is not None and not 5.0 < shaketune_test_max_freq_hz <= 200.0:
+        raise ValueError("Shake&Tune synthetic acquisition supports excitation ends above 5 Hz and up to 200 Hz.")
     firmware = normalize_shaper_firmware(shaper_firmware)
     ei_defs = resolve_shaper_ei_defs(shaper_ei_defs, firmware)
     if max_smoothing_mm is not None:
@@ -2447,6 +2462,12 @@ def calibrate_axis_shapers(
             )
     psd_zeta = 0.055 if psd_damping_ratio is None else float(psd_damping_ratio)
     psd_zeta_sec = psd_zeta if psd_damping_secondary is None else float(psd_damping_secondary)
+    if shaketune_test_max_freq_hz is not None and raw_psd is None:
+        freqs_hz, raw_psd = synthesize_axis_psd(
+            axis, primary_freq_hz, secondary_modes, psd_zeta, psd_zeta_sec,
+            upper_mode_height=upper_mode_height, sensor_local_modes=sensor_local_modes,
+            noise_floor_delta=noise_floor_delta, shaketune_test_max_freq_hz=shaketune_test_max_freq_hz,
+        )
     eff_max_freq = MAX_FREQ_HZ
     eff_max_test_freq = MAX_TEST_FREQ_HZ
     if raw_psd is None:
@@ -2487,6 +2508,11 @@ def calibrate_axis_shapers(
             if peak > 0.0:
                 psd *= 100.0 / peak
 
+    if shaketune_test_max_freq_hz is not None:
+        # Shake&Tune crafts pulses from the width of the recorded PSD. Klipper still
+        # scores those pulses over its firmware-defined range of test damping ratios.
+        reading = estimate_shaketune_damping_ratio(freqs, psd)
+        damping_ratio = DEFAULT_SHAPER_DAMPING_RATIO if reading is None else reading
     peak_freq = float(freqs[int(np.argmax(psd))]) if float(np.max(psd)) > 0.0 else float(primary_freq_hz)
     if measured_damping_override is not None:
         measured_zeta = float(max(0.02, min(0.25, measured_damping_override)))
@@ -2664,6 +2690,7 @@ def calibrate_axis_shapers(
         shaper_ei_defs=ei_defs,
         fit_inputs=call_args,
         max_smoothing_mm=max_smoothing_mm,
+        shaper_damping_ratio=damping_ratio,
     )
     if include_zv_readiness and not fast_diagnostic:
         from printsim.fea.shaper_readiness import zv_readiness

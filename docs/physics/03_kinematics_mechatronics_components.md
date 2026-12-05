@@ -5,6 +5,8 @@
 
 **Verification script:** `brain/…/scratch/verify_mech.py`, run with `uv run python`. Its key outputs are quoted in §6.
 
+The shaker can replay a recorded Klipper acceleration per Hz. For a pulse-only command the motor speed follows the triangular velocity waveform, and the nonlinear belt solve uses the fundamental of the square acceleration. Static magnetic stiffness has also been checked against published torque–angle plots at two current settings. [Equations, measurements and limitations](../BELT_AND_MOTOR_STIFFNESS_REVIEW_2026-12-04.md)
+
 ---
 
 ## 1. Kinematics (`kinematics/solvers.py`)
@@ -32,12 +34,10 @@ The code correctly uses the $\sqrt2$ factor for motor RPM (`solvers.py:332`). Fo
 ### 1.3 Stepper electromechanics (`schema/printer.py:595-648`)
 
 * **Rotor teeth / "pole pairs":** $N_r = \text{steps\_per\_rev}/4$. That gives 50 for a 1.8° motor and 100 for a 0.9° motor. This is correct for 2-phase hybrid steppers (Acarnley 2002, §2.2).
-* **Static torque–angle curve:** $T = -T_h \sin(N_r\theta)$, so the electromagnetic stiffness is
-  $$k_\theta = \frac{\partial T}{\partial \theta}\Big|_0 = N_r\,T_h(I)\,\eta_V(\omega).$$
+* **Static torque–angle curve:** $T = -T_h \sin(N_r\theta)$, so the positive restoring stiffness at fixed current is
+  $$k_\theta = -\frac{\partial T}{\partial \theta}\Big|_0 = N_r\,T_h(I)\,\eta_V(\omega).$$
   Units: dimensionless × N·m/rad = N·m/rad. Verified: at equal $T_h$, the 0.9° motor gives exactly 2× the static stiffness (25 → 50 N·m/rad). At 600 rpm the ratio falls to only 1.43× because the electrical frequency $\omega_e = N_r\,\omega_m$ is doubled. That is the physically correct trend.
-* **Linear stiffness at the belt:** $k_{em} = k_\theta / r_p^2$ (N/m) for open-loop and closed-loop microstepping steppers, where $r_p = z\,p / 2\pi$. Under `drive_type = "foc_servo"` (TMC4671 velocity/position cascade), passive open-loop magnetic stiffness $N_r T_h$ is replaced in both `kinematics/solvers.py` and `fea/mechatronics.py` by the closed-loop cascade impedance evaluated at the belt's locked-rotor natural frequency $\omega_b = \sqrt{k_{\text{belt}} / m_{\text{axis}}}$:
-  $$k_{\text{servo,1}} = \eta_V(\omega_{\text{op}}, 0.98) \cdot \frac{\omega_c}{\sqrt{\omega_b^2 + \omega_c^2}} \cdot \sqrt{(m_{\text{eff}}\omega_v\omega_p)^2 + (\omega_b\, m_{\text{eff}}\omega_v)^2},$$
-  where $m_{\text{eff}} = J_{\text{rot}}/r_p^2 + m_{\text{axis}}/n_{\text{mot}}$, $\omega_c = 2\pi \cdot 1200\text{ rad/s}$, $\omega_v = \min(2\pi f_v, 0.45\omega_c)$, and $\omega_p = 2\pi f_p$. This removes the unphysical 2× stiffness jump for 0.9° steppers under FOC while still penalizing high inductance / bus voltage saturation at speed via $\eta_V$.
+* **Elastic gain at the belt.** Open-loop magnetic stiffness reflects through the pulley as $k_\theta/r_p^2$, where $r_p=zp/(2\pi)$. A field-oriented position servo at rest has gain $k_0=m_{eff}\omega_v\omega_p$ per motor, with $m_{eff}=J/r_p^2 + m_{axis}/n$, $\omega_v=\min(2\pi f_v,0.45\omega_c)$, $\omega_p=2\pi f_p$ and $\omega_c=2\pi(1200\ \mathrm{Hz})$. Kinematics scales this elastic gain at operating speed by $\eta_V(\mathrm{rpm},0.98)/\eta_V(0,0.98)$. The scalar shaper approximates the magnitude of the dynamic servo impedance at the locked-belt frequency $\omega_b=\sqrt{k_{belt}/m_{axis}}$. It uses $\eta_V\,|k_0+j\omega_b m_{eff}\omega_v|/|1+j\omega_b/\omega_c|$. The coupled state-space solver represents velocity feedback and current-loop phase explicitly. [Servo tests](../../tests/test_foc_servo_loop.py)
 * **Voltage roll-off:**
   $$\eta_V = \left[1 + \left(\frac{IR + k_e\omega_m}{V}\right)^2 + \left(\frac{\omega_m N_r L I}{V - IR}\right)^2\right]^{-1/2}.$$
   This is a heuristic phasor-magnitude model, and every term is in volts.
@@ -48,10 +48,21 @@ The code correctly uses the $\sqrt2$ factor for motor RPM (`solvers.py:332`). Fo
 * **Available torque vs measured curves (2026-11-29, `tests/test_stepper_torque_datasheets.py`):** `stepper_available_torque_nm` was compared with 30 manufacturer torque-speed curves of 16 windings. They are the 10 PrintDB `torque_speed` CSVs (LDO, Kraken, Leadshine, MOONS', StepperOnline; 12–60 V) plus Nanotec ST4118/SC4118 tables at 24/48 V to 7000 rpm (PrintDB `nanotec-st4118l3004-a`, `nanotec-st4118l1804-a`, `nanotec-sc4118l1804-eno05k`; write-up in PrintDB `references/electromechanical/stepper-torque-bemf` §5).
   - *Torque per amp:* sine-drive curves read $1.00 \pm 0.03\,T_h$ at rated current at low speed. Full-step chopper pull-out reads 0.66–0.85 $T_h$, the full-step limit $T_h\cos 45^\circ = 0.707\,T_h$. So $K_t = T_h/(\sqrt2 I_{rated})$ holds to about ±10 %, and the open-loop 0.72 factor is that full-step pull-out factor.
   - *Model ÷ measured:* below the in-phase corner, FOC has a median of 1.00 (p10–p90 0.92–1.11) and open-loop 0.75–0.94. In the knee just past the corner, FOC has a median of 1.05 and a maximum of 1.19.
-  - *Above the corner:* the in-phase limit reaches zero at $k_e\omega = V$. Measured dyno curves instead keep 30–45 % of $T_h$, falling as $\approx K_t V/(N_r\,\omega\,L)$, because a chopper drive field-weakens on its own. That tail is deliberately not modelled. Applying it would put open-loop top speed 2–5× above today's value and above FOC (Trident at 24 V: 1905 vs 656 mm/s). FOC users (APEX, Ouroboros) report the reverse on the same motor and voltage: printers lose sync near the dyno limit. So the cut-off stays as the practical open-loop ceiling.
+  - *Above the corner:* the in-phase limit reaches zero at $k_e\omega = V$. Measured dyno curves instead keep 30–45 % of $T_h$, falling as $\approx K_t V/(N_r\,\omega\,L)$, because a chopper drive field-weakens on its own. The kinematic velocity-limit calculation omits that tail. The detailed CoreXY simulation can sustain torque there when the load angle permits voltage-limited field weakening. Applying it would put open-loop top speed 2–5× above today's value and above FOC (Trident at 24 V: 1905 vs 656 mm/s). FOC users (APEX, Ouroboros) report the reverse on the same motor and voltage: printers lose sync near the dyno limit. So the cut-off stays as the practical open-loop ceiling.
   - *Iron/eddy drag:* fitting a Sato-shaped drag $k N^{0.44}$ (Oriental Motor, 2009) to every curve that reaches 3000+ rpm gives −0.04 to +0.003 N·m at 2550 rpm. That is negligible against 0.3–0.5 N·m, so no drag term is added.
 
+**Detailed open-loop CoreXY motion.** For electrical load angle $\delta=p(\theta_{cmd}-\theta_{rot})$ the magnetic torque is $T_h(I)\sin\delta$. At fixed current the tangent is $pT_h(I)\cos\delta$. At 80% of the available torque it falls to 60% of the unloaded tangent on the stable branch. The simulator selects the largest feasible fraction $\alpha\in[0,1]$ of the peak current command from
+
+$$\left\|\alpha I_{pk}(R,\,p\omega_{cmd}L) + K_e\omega_{rot}(\sin\delta,\,\cos\delta)\right\|\leq 0.90 V_{bus}.$$
+
+The winding drop follows command speed and the back EMF follows rotor speed. Both speeds are signed. Current magnitude is quasi-steady and the torque law retains the motor's current saturation above rating. The detailed simulation keeps viscous damping separate. In the scalar shaper, `kinematics.shaper_axis_rms_velocity_mm_s` selects an explicit pure-axis operating speed when known. Omitted values retain the nominal operating-speed proxy used in the benchmarks. The Delta reduction projects each tower's stiffness at its own speed onto the driven axis. [Microchip winding equations](https://ww1.microchip.com/downloads/en/AppNotes/00002520A.pdf#page=8) · [Analog Devices on electrical load angle](https://www.analog.com/en/resources/app-notes/an-002.html)
+
 ### 1.4 Belt drive train (series springs)
+
+A single-drive Cartesian carriage transmits force along two paths to the drive pulley. At distance x along a pulley spacing D, the near path spans x and the far path spans 2D − x, including the free idler and its return. In the cord-only limit the axis spring is EA[1/x + 1/(2D − x)]. At midtravel this gives 8EA/(3D). An opposing driven pulley terminates the far path at D − x. Each independent Cartesian axis uses its own material, mass per length and operating tension in the shaker. A CoreXY time-domain tension override changes the cord law, tooth engagement, idler supports and return path together at the specified operating tension. [Gates sizing guide, step 10](https://www.gates.com/content/dam/documents-library/installation-guides/BeltSizingGuide.pdf#page=7)
+
+
+Sag adds $(\mu g)^2\sum_i L_i^3(1-u_{zi}^2)/(12T^3)$ m/N over the free spans supported between pulleys, where $u_{zi}$ is the unit tangent's vertical component. The tooth mesh receives the local tangent $EA(T)$ over one pitch. The nonlinear CoreXY shaker integrates axial cord and pulley-departure compliance on each of four signed active branches. Mesh, sag and supports supply the residual series compliance at preload. The longest active free span supplies the transverse mode with the corresponding transverse gravity component. Special cases with parallel whip springs or fault-reduced stiffness use the existing condensed shaker. [Geometry tests and finite differences](../../tests/test_drive_stiffness_models.py) · [Published curves and recorded sweeps](../BELT_AND_MOTOR_STIFFNESS_REVIEW_2026-12-04.md)
 
 $$\frac1{k_{drive}} = \frac1{k_{cord}} + \frac1{k_{mesh}} + \frac1{k_{idler}} + \frac1{n\,k_\theta/r_p^2} + \frac1{k_{struct}}$$
 
@@ -109,6 +120,8 @@ $$M\ddot q + C\dot q + Kq = F_{cmd}\,u,\qquad K = K_f + K_{em} + E^T\operatornam
 **Cartesian belt stiffness:**
 $$K_{cart} = \begin{bmatrix}k_A + k_B & k_A - k_B\\ k_A - k_B & k_A + k_B\end{bmatrix}.$$
 The off-diagonal term $k_A - k_B$ is the physical source of the CoreXY X–Y cross-coupling when the carriage is off-centre. ✓
+
+For an independent Cartesian axis, each installed actuator contributes one row to T along its axis direction. A rotary actuator contributes J/r² of inertia and kθ/r² of stiffness. A direct linear mover contributes its translating mass and specified closed-loop stiffness. The servo acts on the displacement between mover and stator, with equal and opposite forces on the mover and frame. The assembly already includes mover mass, so the solver partitions it between actuator and payload coordinates exactly once. The reduced axis model divides the belt and mounting stiffness equally among parallel actuators. Individual off-center motor loads and a linear mover’s controller damping require additional data. A mixed drive applies rotary current-loop dynamics only to the rotary coordinates. [Analytical regression cases](../../tests/test_drive_stiffness_models.py)
 
 **State space:**
 $$A = \begin{bmatrix}0 & I\\ -M^{-1}K & -M^{-1}C\end{bmatrix}\ [\text{s}^{-2}, \text{s}^{-1}],\qquad B = \begin{bmatrix}0\\ M^{-1}k_{em}T\end{bmatrix}\ [\text{s}^{-2}],\qquad C = \text{carriage position selector},\qquad D = 0.$$
@@ -276,3 +289,7 @@ Junction speed (SCV = 5): turn 30° code 8.46 / Klipper 17.13 ; 90° 3.22 / 5.00
 * Mahieux, C. & Reifsnider, K. (2001), *Polymer* 42.
 * Klipper `klippy/toolhead.py` (junction deviation), `klippy/extras/shaper_defs.py`.
 * ISO 230-4:2005, *Circular tests for NC machine tools*; ISO 5753-1 (radial internal clearance).
+
+### Motor-specific holding torque versus current
+
+For a motor with two or more torque measurements under the same excitation, `StepperSpec.torque_saturation_current_a` enables $T(I)=T_r\tanh(I/I_s)/\tanh(I_r/I_s)$. Kinematics uses the resulting holding torque for the magnetic spring and evaluates the same curve at voltage-limited current. The inverse current calculation uses the corresponding inverse hyperbolic tangent for motor heat. The default current law applies when the field is empty. The separate winding EMF estimate continues to use the rated motor data. [Current-series check and scope](../BELT_AND_MOTOR_STIFFNESS_REVIEW_2026-12-04.md)

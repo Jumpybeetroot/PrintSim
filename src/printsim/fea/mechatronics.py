@@ -326,9 +326,10 @@ def _corexy_branch_details(
     if spec.architecture in ("cartesian_bedslinger", "box_cartesian"):
         det_y = compute_drive_stiffness_details_n_per_m(assembly, axis="Y", u_rel=u_rel, v_rel=v_rel)
         k_x = 1.0 / (1.0 / max(float(det_x["k_belt_subsystem_n_m"]), 1e-9) + 1.0 / max(k_bkt_total, 1e-9))
-        k_y = 1.0 / (1.0 / max(float(det_y["k_belt_subsystem_n_m"]), 1e-9) + 1.0 / max(k_bkt_total, 1e-9))
+        k_y = 1.0 / (1.0 / max(float(det_y["k_belt_subsystem_n_m"]), 1e-9) + 1.0 / max(float(det_y["k_bracket_n_m"]), 1e-9))
         return {
             "arch": "cartesian",
+            "belt_masses": (det_x["belt_moving_mass_kg"], det_y["belt_moving_mass_kg"]),
             "k_cart": np.diag([k_x, k_y]),
             "k_A": k_x,
             "k_B": k_y,
@@ -719,16 +720,41 @@ def build_coupled_state_space(
         k_em_arr = np.full(n_mot, k_em_1, dtype=float)
         b_em_arr = np.full(n_mot, b_em_1, dtype=float)
     elif arch_kind == "cartesian":
-        n_mot = 2
-        T_cart = np.eye(2, dtype=float)
-        k_branches = np.array(branches, dtype=float)
-        reflected_per_axis = 1.0 * m_ref_1
-        k_em_x, b_em_x, risk_x = _stepper_em_params(assembly, m_ref_1, m_cx, cfg)
-        y_rotor_mass = spec.kinematics.effective_y_stepper.rotor_inertia_kg_m2 / spec.gantry.effective_y_belt.pitch_radius_m**2
-        k_em_y, b_em_y, risk_y = _stepper_em_params(assembly, y_rotor_mass, m_cy, cfg, axis="Y")
-        midband_risk = (risk_x and spec.gantry.x_drive_kind == "belt") or (risk_y and spec.gantry.y_drive_kind == "belt")
-        k_em_arr = np.array([k_em_x, k_em_y], dtype=float)
-        b_em_arr = np.array([b_em_x, b_em_y], dtype=float)
+        # Parallel actuators share a branch and its translating load. Keep each
+        # actuator coordinate so its own spring, inertia and controller are observable.
+        box = spec.architecture == "box_cartesian"
+        loops = np.array([1, 2 if box else 1])
+        linear_axes = np.array([spec.uses_linear_motor(axis) for axis in ("X", "Y")])
+        opposed = box and spec.gantry.drive_mode == "awd"
+        counts = loops * np.where(linear_axes, 1, 2 if opposed else 1)
+        T_cart = np.repeat(np.eye(2), counts, axis=0)
+        n_mot = int(counts.sum())
+        k_branches = np.repeat(np.asarray(branches) / counts, counts)
+        masses = []
+        springs = []
+        dampers = []
+        midband_risk = False
+        for i, (axis, carriage_mass) in enumerate((("X", m_cx), ("Y", m_cy))):
+            if linear_axes[i]:
+                mover = spec.gantry.linear_motor
+                mass = mover.mover_mass_g * 1e-3
+                spring = mover.servo_stiffness_n_per_mm * 1e3
+                damper = 0.0  # No measured mover velocity gain in the linear motor spec.
+            else:
+                motor = spec.kinematics.effective_x_stepper if i == 0 else spec.kinematics.effective_y_stepper
+                mass = motor.rotor_inertia_kg_m2 / spec.belt_for_axis(axis).pitch_radius_m**2
+                spring, damper, risk = _stepper_em_params(assembly, mass, carriage_mass / counts[i], cfg, axis)
+                midband_risk |= risk
+            masses.append(mass)
+            springs.append(spring)
+            dampers.append(damper)
+        motor_masses = np.repeat(masses, counts)
+        linear_motors = np.repeat(linear_axes, counts)
+        k_em_arr = np.repeat(springs, counts)
+        b_em_arr = np.repeat(dampers, counts)
+        reflected = np.where(linear_axes, 0.0, masses)
+        reflected_per_axis = float(np.mean(counts * reflected))
+        m_ref_1 = float(np.average(reflected, weights=counts))
     else:
         n_mot = 3
         # Delta tower Jacobian J_delta (3x2) evaluated within circular build disk (r <= 0.45 * min(bx, by))
@@ -773,6 +799,10 @@ def build_coupled_state_space(
         k_em_arr = np.full(n_mot, k_em_1, dtype=float)
         b_em_arr = np.full(n_mot, b_em_1, dtype=float)
 
+    if arch_kind != "cartesian":
+        motor_masses = np.full(n_mot, m_ref_1)
+        linear_motors = np.zeros(n_mot, dtype=bool)
+
     # Closed-loop / FOC beta control laws (gracefully no-op on open_loop_stepper)
     is_foc = cfg.drive_type in ("foc_servo", "closed_loop_stepper")
     delta_zeta_belt = 0.0
@@ -790,8 +820,8 @@ def build_coupled_state_space(
             elif sync_mode == "torque_mirror":
                 k_em_mult *= 1.06
                 delta_zeta_belt = 0.008
-        k_em_arr *= k_em_mult
-        b_em_arr *= k_em_mult
+        k_em_arr[~linear_motors] *= k_em_mult
+        b_em_arr[~linear_motors] *= k_em_mult
 
     # Mechanical coordinates q = [q_fx, q_fy, q_m(0..N_mot-1), q_cx, q_cy]
     # Total mechanical DOFs = n_mot + m_struct (m_struct = 4: 2 frame modal + 2 carriage XY)
@@ -806,14 +836,16 @@ def build_coupled_state_space(
     C = np.zeros((n_dof, n_dof), dtype=float)
 
     # Include Rayleigh moving-belt inertia on carriage DOFs (consistent with modal.py)
-    det_c = compute_drive_stiffness_details_n_per_m(assembly, axis="X", u_rel=u_rel, v_rel=v_rel)
-    m_belt_eff = float(det_c.get("belt_moving_mass_kg", 0.0))
-    M[0, 0] = m_fx
-    M[1, 1] = m_fy
-    for i in range(n_mot):
-        M[2 + i, 2 + i] = m_ref_1
-    M[2 + n_mot, 2 + n_mot] = m_cx + m_belt_eff
-    M[3 + n_mot, 3 + n_mot] = m_cy + m_belt_eff
+    if arch_kind == "cartesian":
+        belt_masses = np.asarray(branch_info["belt_masses"])
+    else:
+        det_c = compute_drive_stiffness_details_n_per_m(assembly, axis="X", u_rel=u_rel, v_rel=v_rel)
+        belt_masses = float(det_c.get("belt_moving_mass_kg", 0.0))
+    # The assembly already carries the linear movers. Assign those masses to
+    # their actuator coordinates exactly once, leaving the payload on the carriage.
+    carriage_masses = np.array([m_cx, m_cy]) + belt_masses - T_cart.T @ (motor_masses * linear_motors)
+    carriage_masses = np.maximum(carriage_masses, 0.05)  # same physical payload floor as the modal estimate
+    np.fill_diagonal(M, np.r_[m_fx, m_fy, motor_masses, carriage_masses])
 
     # Structural frame stiffness & Rayleigh/modal damping: k_struct = (m_f + m_c) * omega_struct^2
     omega_sx = 2.0 * math.pi * max(f_sx, 5.0)
@@ -827,14 +859,16 @@ def build_coupled_state_space(
     C[0, 0] += c_sx
     C[1, 1] += c_sy
 
-    # Motor electromagnetic stiffness & damping relative to motor housing on frame. A FOC servo's
-    # spring and damper are its cascade gains: they act through the current loop (and the notch),
-    # closed around the rotor below (`close_foc_servo_loop`), not as a fixed impedance.
-    servo_loop = cfg.drive_type == "foc_servo"
-    if not servo_loop:
-        for i in range(n_mot):
-            K[2 + i, 2 + i] += k_em_arr[i]
-            C[2 + i, 2 + i] += b_em_arr[i]
+    # A rotor coordinate is its angular displacement times pitch radius. A
+    # linear mover translates in absolute coordinates and pushes against its stator
+    # on the frame. Project its force onto both bodies by virtual work.
+    dynamic_servo = (cfg.drive_type == "foc_servo") & ~linear_motors
+    fixed = ~dynamic_servo
+    em_extension = np.zeros((int(fixed.sum()), n_dof))
+    em_extension[:, idx_m] = np.eye(n_mot)[fixed]
+    em_extension[:, idx_f] = -T_cart[fixed] * linear_motors[fixed, None]
+    K += em_extension.T @ (k_em_arr[fixed, None] * em_extension)
+    C += em_extension.T @ (b_em_arr[fixed, None] * em_extension)
 
     # Mode-space torque FF compensates CoreXY branch pulling/pushing asymmetry (~35% cross-coupling reduction)
     k_branches_eff = k_branches.copy()
@@ -844,7 +878,8 @@ def build_coupled_state_space(
 
     # Assemble K_belt = E^T diag(k_branches) E where E = [-T_cart, -I_nmot, +T_cart]
     E_belt = np.zeros((n_mot, n_dof), dtype=float)
-    E_belt[:, idx_f] = -T_cart
+    # For a direct drive this branch is the mover-to-payload mounting spring.
+    E_belt[:, idx_f] = -T_cart * (~linear_motors[:, None])
     E_belt[:, idx_m] = -np.eye(n_mot, dtype=float)
     E_belt[:, idx_c] = T_cart
     K_belt_full = E_belt.T @ np.diag(k_branches_eff) @ E_belt
@@ -854,23 +889,21 @@ def build_coupled_state_space(
     k_drive_ref = max(float(np.mean(np.diag(k_cart))), 1e3)
     m_avg = 0.5 * (m_cx + m_cy)
     omega_drive_ref = math.sqrt(k_drive_ref / max(m_avg, 0.05))
-    zeta_belt = belt_damping_ratio(belt, chamber_temp_c=spec.frame.chamber_temp_c) + delta_zeta_belt
-    beta_belt = (2.0 * zeta_belt) / max(omega_drive_ref, 10.0)
-    C += beta_belt * K_belt_full
+    if arch_kind == "cartesian":
+        # Each belt dissipates energy only on its own axis. Direct movers have no belt.
+        losses = [
+            0.0 if direct else belt_damping_ratio(spec.belt_for_axis(axis), chamber_temp_c=spec.frame.chamber_temp_c)
+            for axis, direct in zip(("X", "Y"), linear_axes)
+        ]
+        beta = 2.0 * np.repeat(losses, counts) / max(omega_drive_ref, 10.0)
+        C += E_belt.T @ np.diag(beta * k_branches_eff) @ E_belt
+    else:
+        zeta_belt = belt_damping_ratio(belt, chamber_temp_c=spec.frame.chamber_temp_c) + delta_zeta_belt
+        C += (2.0 * zeta_belt / max(omega_drive_ref, 10.0)) * K_belt_full
 
     # Toolhead IMU skyhook velocity feedback damping on carriage/nozzle DOFs (idx_c)
     if is_foc and cfg.toolhead_imu_active_damping:
-        if arch_kind == "cartesian":
-            k_em_axis_x = max(float(k_em_arr[0]), 1.0)
-            k_em_axis_y = max(float(k_em_arr[1]), 1.0)
-        else:
-            n_mot_axis = (
-                4.0
-                if arch_kind == "corexy_awd"
-                else (2.0 if arch_kind == "corexy_2wd" else (j_norm if arch_kind == "delta" else 1.0))
-            )
-            k_em_axis_x = max(n_mot_axis * float(k_em_arr[0]), 1.0)
-            k_em_axis_y = k_em_axis_x
+        k_em_axis_x, k_em_axis_y = np.maximum((T_cart**2).T @ k_em_arr, 1.0)
         k_drv_x = 1.0 / (1.0 / max(float(k_cart[0, 0]), 1.0) + 1.0 / k_em_axis_x)
         k_drv_y = 1.0 / (1.0 / max(float(k_cart[1, 1]), 1.0) + 1.0 / k_em_axis_y)
         omega_dx = math.sqrt(k_drv_x / max(m_cx, 0.05))
@@ -879,8 +912,8 @@ def build_coupled_state_space(
         omega_eff_y = 1.0 / math.sqrt(1.0 / (omega_sy**2) + 1.0 / (omega_dy**2))
         omega_sky_x = max(omega_eff_x, 0.95 * omega_dx)
         omega_sky_y = max(omega_eff_y, 0.95 * omega_dy)
-        C[2 + n_mot, 2 + n_mot] += 2.0 * IMU_ACTIVE_DAMPING_DELTA_ZETA * (m_cx + m_belt_eff) * omega_sky_x
-        C[3 + n_mot, 3 + n_mot] += 2.0 * IMU_ACTIVE_DAMPING_DELTA_ZETA * (m_cy + m_belt_eff) * omega_sky_y
+        C[2 + n_mot, 2 + n_mot] += 2.0 * IMU_ACTIVE_DAMPING_DELTA_ZETA * carriage_masses[0] * omega_sky_x
+        C[3 + n_mot, 3 + n_mot] += 2.0 * IMU_ACTIVE_DAMPING_DELTA_ZETA * carriage_masses[1] * omega_sky_y
 
     M_inv = np.diag(1.0 / np.diag(M))
     A_mech = np.zeros((2 * n_dof, 2 * n_dof), dtype=float)
@@ -888,7 +921,7 @@ def build_coupled_state_space(
     A_mech[n_dof:, :n_dof] = -M_inv @ K
     A_mech[n_dof:, n_dof:] = -M_inv @ C
 
-    if servo_loop:
+    if dynamic_servo.any():
         # TMC4671 cascade closed around each rotor. The BIQUAD_T notch (`cfg.notch_filter_hz`) sits
         # on the torque target inside the velocity loop, so it moves the closed-loop poles: in
         # Kalico's firmware-in-the-loop simulator it roughly halved the belt-mode damping (0.13 to
@@ -903,21 +936,19 @@ def build_coupled_state_space(
         A, B = close_foc_servo_loop(
             A_mech,
             n_dof,
-            list(range(2, 2 + n_mot)),
-            np.full(n_mot, m_ref_1, dtype=float),
-            k_em_arr,
-            b_em_arr,
-            T_cart,
+            (2 + np.flatnonzero(dynamic_servo)).tolist(),
+            motor_masses[dynamic_servo],
+            k_em_arr[dynamic_servo],
+            b_em_arr[dynamic_servo],
+            T_cart[dynamic_servo],
             omega_c,
             notch=notch,
         )
     else:
-        # Input matrix F_cmd (n_dof x 2): motor command u_cart = [u_x, u_y] -> T_cart @ u_cart
-        F_cmd = np.zeros((n_dof, 2), dtype=float)
-        F_cmd[idx_m, :] = k_em_arr[:, None] * T_cart
         A = A_mech
         B = np.zeros((2 * n_dof, 2), dtype=float)
-        B[n_dof:, :] = M_inv @ F_cmd
+    command_force = em_extension.T @ (k_em_arr[fixed, None] * T_cart[fixed])
+    B[n_dof:2 * n_dof, :] += M_inv @ command_force
 
     C_noz = np.zeros((2, A.shape[0]), dtype=float)
     C_noz[0, 2 + n_mot] = 1.0

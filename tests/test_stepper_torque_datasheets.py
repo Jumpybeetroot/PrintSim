@@ -129,3 +129,84 @@ def test_apex_bed_test_demand_is_inside_model_capability() -> None:
     assert 0.15 <= demand <= 0.20
     assert available == pytest.approx(0.345, abs=0.005)
     assert available > 1.5 * demand
+
+
+@pytest.mark.parametrize("name", [name for name, (_, sine) in ALL_CURVES.items() if sine])
+def test_large_angle_voltage_limited_torque_against_sinusoidal_drive_curves(name: str) -> None:
+    """Compare the peak feasible torque at each recorded speed with the same motor's dyno curve."""
+    import numpy as np
+    from printsim.kinematics.solvers import StepperVoltageLimit
+
+    (st, points), _ = ALL_CURVES[name]
+    voltage = StepperVoltageLimit.from_stepper(st)
+    # Include negative direct-axis current after 90 electrical degrees. At high
+    # speed the torque maximum can shift as field-weakening restores headroom.
+    delta = np.linspace(0, np.pi, 3601)
+    sine = np.sin(delta)
+    errors = []
+    for rpm, measured in points:
+        omega = rpm * np.pi / 30
+        curve = st.effective_holding_torque_nm * sine * voltage.torque_scale(delta, sine, omega, omega)
+        errors.append(abs(float(max(curve)) / measured - 1.0))
+    assert np.mean(errors) < 0.10, (name, errors)
+    assert max(errors) < 0.26, (name, errors)
+
+
+def test_magnetic_tangent_includes_current_change_at_voltage_limit() -> None:
+    """At quadrature the change in voltage-limited current supplies the entire slope."""
+    from printsim.kinematics.solvers import StepperVoltageLimit
+
+    motor, _ = NANOTEC_SC4118L1804_48V
+    voltage = StepperVoltageLimit.from_stepper(motor)
+    omega = 1500 * math.pi / 30
+    angle = math.pi / 2
+    alpha = float(voltage.torque_scale(angle, 1.0, omega, omega))
+    assert 0 < alpha < 1
+    # Differentiate the voltage-circle constraint at delta=pi/2.
+    current = math.sqrt(2) * motor.run_current_a
+    r = motor.phase_resistance_ohm * current
+    x = omega * motor.pole_pairs * motor.inductance_mh * 1e-3 * current
+    emf = omega * motor.holding_torque_nm / (math.sqrt(2) * motor.rated_current_a)
+    dalpha = alpha * emf * x / (alpha * (r**2 + x**2) + emf * r)
+    expected = motor.pole_pairs * motor.effective_holding_torque_nm * dalpha
+
+    def torque(delta: float) -> float:
+        sine = math.sin(delta)
+        scale = float(voltage.torque_scale(delta, sine, omega, omega))
+        return motor.effective_holding_torque_nm * scale * sine
+
+    h = 1e-5   # electrical radians
+    slope = motor.pole_pairs * (torque(angle + h) - torque(angle - h)) / (2 * h)
+    assert slope == pytest.approx(expected, rel=1e-8)
+    assert slope > 0.0
+
+
+def test_motor_specific_saturation_predicts_held_out_current_points():
+    """Hojati et al., Table 2. Anchor at 2.73 A and fit the scale with the 1.05 A row only."""
+    from scipy.optimize import brentq
+
+    current, torque = 2.73, 0.2862
+    scale = brentq(
+        lambda s: torque * math.tanh(1.05 / s) / math.tanh(current / s) - 0.1308, 0.1, 100.0
+    )
+    motor = StepperSpec(holding_torque_nm=torque, rated_current_a=current, torque_saturation_current_a=scale)
+    assert motor.torque_at_rms_current_nm(0.0) == 0.0
+    assert motor.torque_at_rms_current_nm(current) == pytest.approx(torque)
+    for amps, measured in ((1.53, 0.1782), (1.96, 0.2238), (2.35, 0.2598)):
+        predicted = motor.torque_at_rms_current_nm(amps)
+        assert predicted == pytest.approx(measured, rel=0.032)
+        assert motor.rms_current_for_torque_a(predicted) == pytest.approx(amps)
+    assert math.isinf(motor.rms_current_for_torque_a(1.01 * torque / math.tanh(current / scale)))
+
+
+def test_voltage_limited_torque_uses_saturation_below_rated_current():
+    from printsim.kinematics.solvers import StepperVoltageLimit
+
+    motor = _motor(0.5, 2.5, 1.2, 2.0, 24.0, 1.8)
+    motor.torque_saturation_current_a = 2.0
+    omega = 750.0 * 2 * math.pi / 60.0
+    phasor = StepperVoltageLimit.from_stepper(motor)
+    alpha = motor.pullout_torque_efficiency(750, bus_utilization=phasor.bus_v / motor.supply_voltage_v)
+    assert 0 < alpha < 1
+    torque = motor.effective_holding_torque_nm * phasor.torque_scale(math.pi / 2, 1.0, omega, omega)
+    assert torque == pytest.approx(motor.torque_at_rms_current_nm(alpha * motor.run_current_a))

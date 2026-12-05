@@ -51,6 +51,26 @@ def node_rotational_inertia_xyz(
 
     r_gyr = 0.007 if node.role == "nozzle" else 0.025
     rot_i = m * (r_gyr**2)
+
+    cog_id = getattr(assembly, "toolhead_cog_node_id", "") or "toolhead_cog"
+    if node.id == cog_id:
+        th_fans = getattr(assembly, "toolhead_fans", None) or {}
+        if th_fans.get("active") and th_fans.get("items"):
+            m_fans_raw = float(th_fans.get("total_mass_g", 0.0) or 0.0) * 1e-3
+            if m_fans_raw > 1e-6:
+                # Conserve total lumped mass m = m_core + m_fans (no double counting):
+                # core toolhead keeps its 25 mm gyration radius; each onboard cooling fan adds
+                # its local inertia + exact Steiner parallel-axis inertia about toolhead_cog.
+                scale = min(1.0, (0.45 * m) / m_fans_raw)
+                m_core = max(m - m_fans_raw * scale, 0.55 * m)
+                i_core = m_core * (r_gyr**2)
+                i_fans = th_fans.get("inertia_about_cog_kg_m2") or [0.0, 0.0, 0.0]
+                return (
+                    i_core + float(i_fans[0]) * scale,
+                    i_core + float(i_fans[1]) * scale,
+                    i_core + float(i_fans[2]) * scale,
+                )
+
     return (rot_i, rot_i, rot_i)
 
 

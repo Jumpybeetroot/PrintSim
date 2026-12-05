@@ -617,6 +617,11 @@ def test_belt_mismatch_zero_reproduces_the_numbers_before_it_reached_the_modal_s
     # are unchanged.
     # Re-pinned 2026-12-03 after tension-dependent belt longitudinal damping (Audit B-25) narrowed
     # high-tension Monolith AWD belt damping slightly (recommended_max_accel_mm_s2 30,100 -> 30,500).
+    # Re-pinned 2026-12-04 after manifest-driven toolhead cooling fan Steiner rotary inertia
+    # (Archetype 2510 HEF, 6.4 g at Y=-45.3 mm) entered node_rotational_inertia_xyz
+    # (max_cross_coupling_pct 21.09 -> 21.15 %, shaper_y structural_freq_hz shifted <0.1 %).
+    # Supported-span sag and the local tooth spring move the maximum workspace coupling
+    # from 21.15 to 21.16 percent. The two center effective frequencies retain their rounded values.
     expected = json.loads(BASELINE_ZERO_MISMATCH.read_text(encoding="utf-8"))
     assert _mismatch_snapshot(0.0) == expected
 

@@ -38,7 +38,7 @@ Moving parts
     Carriage X (toolhead, ``x_moving_mass_kg``) and gantry Y (``y_moving_mass_kg``) with rail
     friction (``axis_guideway_friction_n``) as smoothed Coulomb friction; each motor rotor
     (``rotor_inertia_kg_m2``) on its magnetic spring to the commanded angle
-    (``k_motor_axis_n_m``) with the Acarnley / Leenhouts stepper damping
+    (open-loop torque = k_theta sin(p error) / p, linear gain for a servo) with the Acarnley / Leenhouts damping
     (``stepper_em_damping_at_rpm``); each idler as a spinning disc whose inertia comes from its
     size (ASSUMED until real idlers are weighed) with a small bearing drag (ASSUMED). Half of each
     span's belt mass moves with each end. The frame is rigid.
@@ -77,6 +77,7 @@ from printsim.geometry.belt_path import (
 if TYPE_CHECKING:  # pragma: no cover
     from printsim.geometry.builder import AssemblyModel
     from printsim.gcode.trajectory import Trajectory
+    from printsim.kinematics.solvers import StepperVoltageLimit
 
 # ASSUMED (no source): GT2 idler as a spinning ring of aluminium pulley body and steel bearing
 # outer races, 5 mm bore. Gives 3-5 g and ~9e-8 kg m^2 for a 20T idler.
@@ -99,7 +100,7 @@ class BeltSimOptions:
     dt_s: float | None = None
     n_frames: int = 240
     n_record: int = 2000
-    pretension_n: float | None = None
+    pretension_n: float | None = None  # operating tension, after any thermal rise
     linear_ea: bool = False
     damping: bool = True
     rail_friction: bool = True
@@ -296,6 +297,22 @@ class BeltDriveModel:
     dn_body_y: np.ndarray
     ref_bed_xy_m: tuple[float, float]
     meta: dict = field(default_factory=dict)
+    magnetic_pole_pairs: float = 0.0  # zero selects the closed-loop linear servo spring
+    voltage_limit: StepperVoltageLimit | None = None
+
+    def drive_restoring_torque_nm(
+        self, angle_error_rad: float | np.ndarray, command_rad_s: float | np.ndarray = 0.0,
+        rotor_rad_s: float | np.ndarray = 0.0,
+    ) -> np.ndarray:
+        """Magnetic or servo restoring torque at this load angle and signed motor speeds."""
+        spring = self.rot_k_theta[self.drive_rot_idx]
+        p = self.magnetic_pole_pairs
+        if not p:
+            return spring * angle_error_rad
+        delta = p * angle_error_rad
+        sine = np.sin(delta)
+        scale = self.voltage_limit.torque_scale(delta, sine, command_rad_s, rotor_rad_s) if self.voltage_limit else 1.0
+        return (spring / p) * sine * scale
 
     @property
     def n_spans(self) -> int:
@@ -351,6 +368,7 @@ def build_belt_drive_model(assembly: AssemblyModel, options: BeltSimOptions | No
     from printsim.fea.modal import _foc_motor_stiffness_multiplier
     from printsim.fea.modal_damping import axis_guideway_friction_n, belt_damping_breakdown
     from printsim.kinematics.solvers import (
+        StepperVoltageLimit,
         compute_branch_idler_stiffness_n_m,
         compute_drive_stiffness_details_n_per_m,
     )
@@ -365,14 +383,18 @@ def build_belt_drive_model(assembly: AssemblyModel, options: BeltSimOptions | No
     belt = operating_belt(spec)
     belt_cfg = resolve_belt(spec)
     t_ch = float(spec.frame.chamber_temp_c)
-    t0 = float(opt.pretension_n if opt.pretension_n is not None else belt.pretension_n)
+    if opt.pretension_n is not None:
+        if not math.isfinite(opt.pretension_n) or opt.pretension_n < 0.0:
+            raise ValueError("operating pretension must be nonnegative and finite")
+        belt = belt.model_copy(update={"pretension_n": float(opt.pretension_n)})
+    t0 = float(belt.pretension_n)
     mu = max(float(belt_cfg["linear_mass_kg_m"]), 1e-4)
     ei = float(belt_flexural_rigidity_nm2(belt, chamber_temp_c=t_ch))
     ea_fn = belt_tangent_ea_fn(belt, float(belt_cfg["stiffness_ea_n"]), t_ch)
     law = _TensionLaw(ea_fn, t0, linear=opt.linear_ea)
     ea0 = law.ea0
 
-    details = compute_drive_stiffness_details_n_per_m(assembly, "X")
+    details = compute_drive_stiffness_details_n_per_m(assembly, "X", belt_override=belt)
     k_branch = dict(details.get("branch_k_by_id_n_m") or {})
     zeta_belt = float(belt_damping_breakdown(belt, details, chamber_temp_c=t_ch, tension_n=t0).damping_ratio)
     zeta_flap = max(0.025, 0.75 * zeta_belt)
@@ -384,8 +406,15 @@ def build_belt_drive_model(assembly: AssemblyModel, options: BeltSimOptions | No
         float(details["k_motor_axis_n_m"]) / motor_factor * r_p * r_p
     ) * _foc_motor_stiffness_multiplier(assembly)
     kin = spec.kinematics
-    max_rpm = (kin.max_velocity_mm_s * 1e-3 * 1.4142) / (2.0 * math.pi * r_p) * 60.0
-    rpm_op = max(120.0, 0.35 * max_rpm)
+    voltage_limit = None
+    reported_k_theta = k_theta
+    rpm_op = float(details["motor_rpm"])
+    stiffness_reference_rpm = rpm_op
+    if kin.drive_type == "open_loop_stepper":
+        voltage_limit = StepperVoltageLimit.from_stepper(kin.xy_stepper)
+        k_theta = kin.xy_stepper.pole_pairs * kin.xy_stepper.effective_holding_torque_nm
+        stiffness_reference_rpm = 0.0
+        reported_k_theta = k_theta * float(voltage_limit.torque_scale(0.0, 0.0, 0.0, 0.0))
     b_theta, _, _ = stepper_em_damping_at_rpm(kin.xy_stepper, rpm_op, k_theta)
     j_rotor = max(float(kin.xy_stepper.rotor_inertia_kg_m2), 1e-9)
     idler_w = (float(belt.hardware_width_mm) + 1.5) * 1e-3
@@ -490,6 +519,7 @@ def build_belt_drive_model(assembly: AssemblyModel, options: BeltSimOptions | No
                 n_pulley_tangents=rbr.n_pulley_tangents,
                 chamber_temp_c=t_ch,
                 wrap_transition_radii_m=rbr.wrap_transition_radii_m,
+                sag_geometry_m3=rbr.sag_geometry_m3,
             )
             id_ret = compute_branch_idler_stiffness_n_m(
                 rbr,
@@ -583,6 +613,8 @@ def build_belt_drive_model(assembly: AssemblyModel, options: BeltSimOptions | No
         rot_radius=np.array(rot_r, dtype=float),
         rot_inertia=rot_j_eff,
         rot_k_theta=np.array(rot_k, dtype=float),
+        voltage_limit=voltage_limit,
+        magnetic_pole_pairs=kin.xy_stepper.pole_pairs if kin.drive_type == "open_loop_stepper" else 0.0,
         rot_b_theta=np.array(rot_b, dtype=float),
         rot_drag_nm=np.array(rot_drag, dtype=float),
         rot_back_tension=np.array(rot_back, dtype=float),
@@ -613,7 +645,8 @@ def build_belt_drive_model(assembly: AssemblyModel, options: BeltSimOptions | No
         meta={
             "ea0_n": ea0,
             "zeta_belt": zeta_belt,
-            "k_theta_nm_rad": k_theta,
+            "k_theta_nm_rad": reported_k_theta,
+            "stiffness_reference_rpm": stiffness_reference_rpm,
             "b_theta_nms_rad": float(b_theta),
             "rpm_op": rpm_op,
             "branch_k_n_m": k_branch,
@@ -907,10 +940,8 @@ def simulate_belt_drive(
     bmat_T = np.ascontiguousarray(mdl.b_mat.T)
     cmat = np.ascontiguousarray(mdl.c_mat)
     inv_j_rot = 1.0 / mdl.rot_inertia
-    k_th, b_th = mdl.rot_k_theta, mdl.rot_b_theta
-    has_k_th = bool(np.any(k_th != 0.0))
+    b_th = mdl.rot_b_theta
     has_b_th = bool(np.any(b_th != 0.0))
-    k_th_drive = k_th[rot_drive] if n_d else np.zeros(0)
     b_th_drive = b_th[rot_drive] if n_d else np.zeros(0)
     drag = mdl.rot_drag_nm
     has_drag = bool(np.any(drag > 0.0))
@@ -977,11 +1008,12 @@ def simulate_belt_drive(
         vc_c = vc_tr[ktr] + wtr1 * dvc_tr[ktr]
 
         rot_cmd_c = np.broadcast_to(rot_r_back_t, (n_half, n_r)).copy()
+        ph_c = phd_c = np.empty((n_half, 0))
         if n_d:
             dph_c = dphi_g[kg] + wg2 * ddphi_g[kg]
             ph_c = phi_g[kg] + wg1 * dphi_g_val[kg] + np.einsum("mij,mj->mi", dph_c, qc_c - qcg_c)
             phd_c = np.einsum("mij,mj->mi", dph_c, vc_c)
-            rot_cmd_c[:, rot_drive] += k_th_drive[None, :] * ph_c + b_th_drive[None, :] * phd_c
+            rot_cmd_c[:, rot_drive] += b_th_drive[None, :] * phd_c
 
         if has_flap:
             ell_c = ell_g[kg] + wg1 * dell_g[kg]
@@ -1002,6 +1034,8 @@ def simulate_belt_drive(
             lam_eff_c,
             jac_c,
             rot_cmd_c,
+            ph_c,
+            phd_c,
             qc_c,
             inv_ell2_c,
             pi2_4_c,
@@ -1050,7 +1084,7 @@ def simulate_belt_drive(
         progress_cb(0, n_steps, prog_label)
 
     # Chunk-local state references updated on every chunk boundary
-    lam_eff_c = jac_c = rot_cmd_c = qc_c = None
+    lam_eff_c = jac_c = rot_cmd_c = ph_c = phd_c = qc_c = None
     inv_ell2_c = pi2_4_c = pi2_2_c = four_inv_ell_c = two_inv_ell_c = None
     ei_mu_kk4_c = nrm_fx_c = nrm_fy_c = None
 
@@ -1119,8 +1153,10 @@ def simulate_belt_drive(
         out[3] = qdd1
 
         torque = bmat_T @ tens + rot_cmd_c[ci]
-        if has_k_th:
-            torque -= k_th * phi
+        if n_d and not lock:
+            torque[rot_drive] += mdl.drive_restoring_torque_nm(
+                ph_c[ci] - phi[rot_drive], phd_c[ci], phid[rot_drive]
+            )
         if has_b_th:
             torque -= b_th * phid
         if has_drag:
@@ -1185,6 +1221,8 @@ def simulate_belt_drive(
             lam_eff_c,
             jac_c,
             rot_cmd_c,
+            ph_c,
+            phd_c,
             qc_c,
             inv_ell2_c,
             pi2_4_c,
@@ -1440,6 +1478,9 @@ def run_belt_scenario(
         "motor": {
             "stiffness_nm_rad": round(float(model_full.meta["k_theta_nm_rad"]), 4),
             "damping_nms_rad": float(model_full.meta["b_theta_nms_rad"]),
+            "stiffness_reference_rpm": float(model_full.meta["stiffness_reference_rpm"]),
+            "damping_reference_rpm": float(model_full.meta["rpm_op"]),
+            "torque_model": "voltage_limited_sine" if model_full.voltage_limit else "linear_position_gain",
         },
         "layout": belt_paths_to_dict(model_full.layout),
         "loop_length_across_bed_mm": loop_length_variation_mm(asm, model_full.layout),

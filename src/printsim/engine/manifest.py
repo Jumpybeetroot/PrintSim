@@ -40,6 +40,7 @@ from printsim.schema import (
     Z_DRIVE_MECHANISM_CATALOG,
     PrinterSpec,
 )
+from printsim.schema.retail_pricing import retail_price_catalog
 from printsim.thermal import FILAMENT_CATALOG
 
 MANIFEST_SCHEMA_VERSION = "1.0"
@@ -146,6 +147,7 @@ def compute_catalog_digest() -> str:
         "bed_mounts": BED_MOUNT_CATALOG,
         "frame_bracing": FRAME_BRACING_CATALOG,
         "rail_quality": RAIL_QUALITY_CATALOG,
+        "retail_prices": retail_price_catalog(),
     }
     return _sha256_canonical(snapshot)
 

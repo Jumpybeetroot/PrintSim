@@ -447,6 +447,58 @@ DRIVE_UTILIZATION: dict[str, tuple[float, float]] = {
 }
 
 
+@dataclass(frozen=True)
+class StepperVoltageLimit:
+    """Quasi-steady voltage needed to maintain the commanded two-phase current vector."""
+
+    stepper: StepperSpec
+    resistive_v: float
+    inductive_v_per_rad_s: float
+    emf_v_per_rad_s: float
+    bus_v: float
+
+    @classmethod
+    def from_stepper(cls, stepper: StepperSpec) -> StepperVoltageLimit:
+        ke, i_peak = stepper._phase_constants()
+        _, bus_util = DRIVE_UTILIZATION["open_loop_stepper"]
+        return cls(
+            stepper=stepper.model_copy(),
+            resistive_v=i_peak * stepper.phase_resistance_ohm,
+            inductive_v_per_rad_s=i_peak * stepper.inductance_mh * 1e-3 * stepper.pole_pairs,
+            emf_v_per_rad_s=ke,
+            bus_v=bus_util * stepper.supply_voltage_v,
+        )
+
+    def torque_scale(
+        self, delta: float | np.ndarray, sin_delta: float | np.ndarray,
+        command_rad_s: float | np.ndarray, rotor_rad_s: float | np.ndarray,
+    ) -> float | np.ndarray:
+        # In the frame of the current command, winding voltage is (RI, w_cmd p LI).
+        # Rotor back EMF projects onto those axes at the electrical load angle delta.
+        emf = self.emf_v_per_rad_s * rotor_rad_s
+        x = self.inductive_v_per_rad_s * command_rad_s
+        r = self.resistive_v
+        z2 = r**2 + x**2
+        dot = emf * (r * sin_delta + x * np.cos(delta))
+        budget = self.bus_v**2 - emf**2
+        if np.all(z2 + 2.0 * dot <= budget):
+            return 1.0
+        # Solve ||alpha V_winding + E|| <= Vbus along the requested current direction.
+        disc = dot**2 + z2 * budget
+        upper = (-dot + np.sqrt(np.maximum(disc, 0.0))) / np.maximum(z2, 1e-30)
+        alpha = np.where(disc >= 0.0, np.clip(upper, 0.0, 1.0), 0.0)
+        # If even the requested current is below the feasible interval (regeneration),
+        # the current controller cannot regulate this vector. No synchronous torque credit.
+        feasible = z2 * alpha**2 + 2.0 * dot * alpha <= budget + 1e-10 * self.bus_v**2
+        alpha = np.where(feasible, alpha, 0.0)
+        st = self.stepper
+        if st.torque_saturation_current_a is None and st.run_current_a <= st.rated_current_a:
+            return alpha
+        flat = np.asarray(alpha).ravel()
+        torque = [st.torque_at_rms_current_nm(float(v) * st.run_current_a) for v in flat]
+        return np.asarray(torque).reshape(np.shape(alpha)) / st.effective_holding_torque_nm
+
+
 def stepper_available_torque_nm(
     stepper: StepperSpec,
     rpm: float,
@@ -757,23 +809,36 @@ def compute_drive_stiffness_details_n_per_m(
     u_rel: float | None = None,
     v_rel: float | None = None,
     belt_override: BeltSpec | None = None,
+    motor_rpm: float | None = None,
+    *,
+    servo_impedance_at_belt_mode: bool = False,
 ) -> dict[str, object]:
     """`_compute_drive_stiffness_details_n_per_m`, memoised inside a `drive_details_memo` block.
 
-    The result depends only on the assembly, the axis, the position and the belt state; inside a memo
-    block each is computed once and a shallow copy returned.
+    The cache distinguishes axis, position, belt state, motor speed and servo response.
+    Each result is computed once per block and a shallow copy is returned.
     """
+    if motor_rpm is not None and not math.isfinite(motor_rpm):
+        raise ValueError("motor_rpm must be finite")
     cache = getattr(assembly, _DRIVE_DETAILS_CACHE_ATTR, None)
     if cache is None:
-        return _compute_drive_stiffness_details_n_per_m(assembly, axis, u_rel, v_rel, belt_override)
+        return _compute_drive_stiffness_details_n_per_m(
+            assembly, axis, u_rel, v_rel, belt_override, motor_rpm,
+            servo_impedance_at_belt_mode=servo_impedance_at_belt_mode,
+        )
     key = (
         axis.upper(),
+        motor_rpm,
+        servo_impedance_at_belt_mode,
         None if u_rel is None else float(u_rel),
         None if v_rel is None else float(v_rel),
         None if belt_override is None else belt_override.model_dump_json(),
     )
     if key not in cache:
-        cache[key] = _compute_drive_stiffness_details_n_per_m(assembly, axis, u_rel, v_rel, belt_override)
+        cache[key] = _compute_drive_stiffness_details_n_per_m(
+            assembly, axis, u_rel, v_rel, belt_override, motor_rpm,
+            servo_impedance_at_belt_mode=servo_impedance_at_belt_mode,
+        )
     return dict(cache[key])
 
 
@@ -783,6 +848,9 @@ def _compute_drive_stiffness_details_n_per_m(
     u_rel: float | None = None,
     v_rel: float | None = None,
     belt_override: BeltSpec | None = None,
+    motor_rpm: float | None = None,
+    *,
+    servo_impedance_at_belt_mode: bool = False,
 ) -> dict[str, object]:
     """Compute detailed series drive-train stiffness components using exact 3D pulley-to-pulley free spans.
 
@@ -791,11 +859,14 @@ def _compute_drive_stiffness_details_n_per_m(
     stations when present, and per-idler Euler-Bernoulli bolt cantilever vs live-shaft
     compliance. ``belt_override`` evaluates the same drive with a different belt state (e.g.
     the A or B loop of a CoreXY with mismatched tension); ``u_rel`` / ``v_rel`` default to
-    the toolhead position the assembly was built at.
+    the toolhead position the assembly was built at. A supplied motor_rpm selects an explicit
+    operating speed, including zero for a stationary drive. Scalar shaper estimates can
+    request the FOC impedance magnitude at the belt mode. Other callers get elastic gain.
     """
     from printsim.fea.components import (
         operating_belt,
         belt_effective_ea_n,
+        belt_tangent_ea_fn,
         compute_bearing_cte_clearance_um,
         compute_stepper_mount_temp_c,
         gerbert_tooth_mesh_stiffness_n_m,
@@ -805,11 +876,7 @@ def _compute_drive_stiffness_details_n_per_m(
 
     spec = assembly.spec
     use_y_axis = axis.upper() == "Y" and spec.architecture in ("box_cartesian", "cartesian_bedslinger")
-    is_linear_axis = spec.architecture in ("box_cartesian", "cartesian_bedslinger") and (
-        (axis.upper() == "X" and spec.gantry.x_drive_kind == "linear_motor")
-        or (axis.upper() == "Y" and spec.gantry.y_drive_kind == "linear_motor")
-    )
-    if is_linear_axis:
+    if spec.uses_linear_motor(axis):
         lm = spec.gantry.linear_motor
         n_movers = 2.0 if (spec.architecture == "box_cartesian" and axis.upper() == "Y") else 1.0
         k_servo_n_m = n_movers * float(lm.servo_stiffness_n_per_mm) * 1e3
@@ -823,6 +890,7 @@ def _compute_drive_stiffness_details_n_per_m(
             "k_idler_shaft_n_m": k_belt_rigid,
             "k_belt_subsystem_n_m": k_belt_rigid,
             "k_motor_axis_n_m": k_servo_n_m,
+            "motor_rpm": None,
             "k_bracket_n_m": k_bracket,
             "k_structure_source": k_struct["source"],
             "k_structure_detail": k_struct,
@@ -862,12 +930,7 @@ def _compute_drive_stiffness_details_n_per_m(
     e_bkt_eff = bkt_mat.effective_modulus_pa(motor_mount_temp_c)
     e_bkt_ch = bkt_mat.effective_modulus_pa(t_ch)
 
-    if use_y_axis and spec.gantry.y_belt is not None:
-        belt_cfg = resolve_belt(
-            spec.model_copy(update={"gantry": spec.gantry.model_copy(update={"belt": spec.gantry.y_belt})})
-        )
-    else:
-        belt_cfg = resolve_belt(spec)
+    belt_cfg = resolve_belt(spec, axis)
     belt_ea_n = float(belt_cfg["stiffness_ea_n"])
     belt_tooth_k = float(belt_cfg["tooth_shear_k_n_per_m_mm"])
     belt_mu_kg_m = float(belt_cfg["linear_mass_kg_m"])
@@ -892,6 +955,12 @@ def _compute_drive_stiffness_details_n_per_m(
     )
     k_idler_single = float(idler_info["k_idler_n_m"])
 
+    # The Gerbert chain loads the cord over one tooth pitch. Remote sag and wrap are
+    # already represented in the free-span compliance and cannot soften this local spring.
+    ea_at_mesh = belt_tangent_ea_fn(belt, belt_ea_n, t_ch)(max(belt.pretension_n, 0.25))
+    mesh_per_drive = gerbert_tooth_mesh_stiffness_n_m(
+        belt, ea_at_mesh, t_ch, tooth_shear_override=belt_tooth_k
+    )
     belt_graph_3d = None
     branch_k_by_id: dict[str, float] = {}
     idler_arch_summary = "live_shaft" if spec.gantry.belt_routing == "monolith_short" else (
@@ -921,43 +990,34 @@ def _compute_drive_stiffness_details_n_per_m(
             belt, l_a1, ea_override_n=belt_ea_n, linear_mass_override_kg_m=belt_mu_kg_m,
             n_pulley_tangents=br_a1.n_pulley_tangents, chamber_temp_c=t_ch,
             wrap_transition_radii_m=br_a1.wrap_transition_radii_m,
+            sag_geometry_m3=br_a1.sag_geometry_m3 * ov_span_scale**3,
         )
         ea_a2 = belt_effective_ea_n(
             belt, l_a2, ea_override_n=belt_ea_n, linear_mass_override_kg_m=belt_mu_kg_m,
             n_pulley_tangents=br_a2.n_pulley_tangents, chamber_temp_c=t_ch,
             wrap_transition_radii_m=br_a2.wrap_transition_radii_m,
+            sag_geometry_m3=br_a2.sag_geometry_m3 * ov_span_scale**3,
         )
         ea_b1 = belt_effective_ea_n(
             belt, l_b1, ea_override_n=belt_ea_n, linear_mass_override_kg_m=belt_mu_kg_m,
             n_pulley_tangents=br_b1.n_pulley_tangents, chamber_temp_c=t_ch,
             wrap_transition_radii_m=br_b1.wrap_transition_radii_m,
+            sag_geometry_m3=br_b1.sag_geometry_m3 * ov_span_scale**3,
         )
         ea_b2 = belt_effective_ea_n(
             belt, l_b2, ea_override_n=belt_ea_n, linear_mass_override_kg_m=belt_mu_kg_m,
             n_pulley_tangents=br_b2.n_pulley_tangents, chamber_temp_c=t_ch,
             wrap_transition_radii_m=br_b2.wrap_transition_radii_m,
+            sag_geometry_m3=br_b2.sag_geometry_m3 * ov_span_scale**3,
         )
         kc_a1, kc_a2 = ea_a1 / l_a1, ea_a2 / l_a2
         kc_b1, kc_b2 = ea_b1 / l_b1, ea_b2 / l_b2
         k_belt_cord = (kc_a1 + kc_a2) + (kc_b1 + kc_b2)
         inv_len_sum = 1.0 / l_a1 + 1.0 / l_a2 + 1.0 / l_b1 + 1.0 / l_b2
-        ea_eff = 0.25 * (ea_a1 + ea_a2 + ea_b1 + ea_b2)
 
         axial_preload = spec.gantry.effective_idler_axial_preload == "disc_spring_m5"
         if spec.gantry.drive_mode == "awd":
             drive_branches = 4.0
-            k_mesh_a1 = gerbert_tooth_mesh_stiffness_n_m(
-                belt, ea_a1, t_ch, tooth_shear_override=belt_tooth_k
-            )
-            k_mesh_a2 = gerbert_tooth_mesh_stiffness_n_m(
-                belt, ea_a2, t_ch, tooth_shear_override=belt_tooth_k
-            )
-            k_mesh_b1 = gerbert_tooth_mesh_stiffness_n_m(
-                belt, ea_b1, t_ch, tooth_shear_override=belt_tooth_k
-            )
-            k_mesh_b2 = gerbert_tooth_mesh_stiffness_n_m(
-                belt, ea_b2, t_ch, tooth_shear_override=belt_tooth_k
-            )
             id_a1 = compute_branch_idler_stiffness_n_m(
                 br_a1, belt_graph_3d.pulleys, belt, e_bkt_eff, e_bkt_ch, cte_clearance_um, True, axial_preload
             )
@@ -974,15 +1034,15 @@ def _compute_drive_stiffness_details_n_per_m(
             ki_a2 = id_a2["k_branch_idler_n_m"] * ov_idler_scale
             ki_b1 = id_b1["k_branch_idler_n_m"] * ov_idler_scale
             ki_b2 = id_b2["k_branch_idler_n_m"] * ov_idler_scale
-            kb_a1 = 1.0 / (1.0 / kc_a1 + 1.0 / k_mesh_a1 + 1.0 / ki_a1)
-            kb_a2 = 1.0 / (1.0 / kc_a2 + 1.0 / k_mesh_a2 + 1.0 / ki_a2)
-            kb_b1 = 1.0 / (1.0 / kc_b1 + 1.0 / k_mesh_b1 + 1.0 / ki_b1)
-            kb_b2 = 1.0 / (1.0 / kc_b2 + 1.0 / k_mesh_b2 + 1.0 / ki_b2)
+            kb_a1 = 1.0 / (1.0 / kc_a1 + 1.0 / mesh_per_drive + 1.0 / ki_a1)
+            kb_a2 = 1.0 / (1.0 / kc_a2 + 1.0 / mesh_per_drive + 1.0 / ki_a2)
+            kb_b1 = 1.0 / (1.0 / kc_b1 + 1.0 / mesh_per_drive + 1.0 / ki_b1)
+            kb_b2 = 1.0 / (1.0 / kc_b2 + 1.0 / mesh_per_drive + 1.0 / ki_b2)
             k_a_loop = kb_a1 + kb_a2
             k_b_loop = kb_b1 + kb_b2
             branch_stiffnesses = (kb_a1, kb_a2, kb_b1, kb_b2)
             branch_k_by_id = {"A1": kb_a1, "A2": kb_a2, "B1": kb_b1, "B2": kb_b2}
-            k_tooth_mesh = k_mesh_a1 + k_mesh_a2 + k_mesh_b1 + k_mesh_b2
+            k_tooth_mesh = drive_branches * mesh_per_drive
             k_idler_shaft = ki_a1 + ki_a2 + ki_b1 + ki_b2
             worst_defl_um = max(
                 id_a1["max_shaft_deflection_um"],
@@ -992,12 +1052,6 @@ def _compute_drive_stiffness_details_n_per_m(
             ) / max(ov_idler_scale, 1e-6)
         else:
             drive_branches = 2.0
-            k_mesh_a = gerbert_tooth_mesh_stiffness_n_m(
-                belt, 0.5 * (ea_a1 + ea_a2), t_ch, tooth_shear_override=belt_tooth_k
-            )
-            k_mesh_b = gerbert_tooth_mesh_stiffness_n_m(
-                belt, 0.5 * (ea_b1 + ea_b2), t_ch, tooth_shear_override=belt_tooth_k
-            )
             # In 2WD, each loop's two branches act in parallel between toolhead and shared rear motor:
             # per-branch idler compliance is in series with each branch cord, while the shared motor
             # shaft + tooth mesh sit in series with the parallel sum of the two branches.
@@ -1032,8 +1086,8 @@ def _compute_drive_stiffness_details_n_per_m(
 
             ka_br_par = (1.0 / (1.0 / kc_a1 + 1.0 / ki_a1)) + (1.0 / (1.0 / kc_a2 + 1.0 / ki_a2))
             kb_br_par = (1.0 / (1.0 / kc_b1 + 1.0 / ki_b1)) + (1.0 / (1.0 / kc_b2 + 1.0 / ki_b2))
-            k_a_loop = 1.0 / (1.0 / max(ka_br_par, 1e-9) + 1.0 / k_mesh_a + 1.0 / k_drv_a)
-            k_b_loop = 1.0 / (1.0 / max(kb_br_par, 1e-9) + 1.0 / k_mesh_b + 1.0 / k_drv_b)
+            k_a_loop = 1.0 / (1.0 / max(ka_br_par, 1e-9) + 1.0 / mesh_per_drive + 1.0 / k_drv_a)
+            k_b_loop = 1.0 / (1.0 / max(kb_br_par, 1e-9) + 1.0 / mesh_per_drive + 1.0 / k_drv_b)
             branch_stiffnesses = (k_a_loop, k_b_loop)
             # Per-branch share of each loop (the branches are in parallel up to the shared drive):
             # branch cord + idler stiffness, scaled so each loop's branches sum to the loop stiffness.
@@ -1047,7 +1101,7 @@ def _compute_drive_stiffness_details_n_per_m(
                 b: kbr[b] * (k_a_loop if b[0] == "A" else k_b_loop) / max(ka_br_par if b[0] == "A" else kb_br_par, 1e-9)
                 for b in kbr
             }
-            k_tooth_mesh = k_mesh_a + k_mesh_b
+            k_tooth_mesh = drive_branches * mesh_per_drive
             ki_a_eff = 1.0 / (1.0 / max(ki_a1 + ki_a2, 1e-9) + 1.0 / max(k_drv_a, 1e-9))
             ki_b_eff = 1.0 / (1.0 / max(ki_b1 + ki_b2, 1e-9) + 1.0 / max(k_drv_b, 1e-9))
             k_idler_shaft = ki_a_eff + ki_b_eff
@@ -1083,16 +1137,15 @@ def _compute_drive_stiffness_details_n_per_m(
         # long strand wraps the top idler (in and out) and enters the motor pulley.
         ea_short = belt_effective_ea_n(
             belt, span_short, ea_override_n=belt_ea_n, linear_mass_override_kg_m=belt_mu_kg_m,
-            n_pulley_tangents=1.0, chamber_temp_c=t_ch,
+            n_pulley_tangents=1.0, chamber_temp_c=t_ch, sag_geometry_m3=0.0,
         )
         ea_long = belt_effective_ea_n(
             belt, span_long, ea_override_n=belt_ea_n, linear_mass_override_kg_m=belt_mu_kg_m,
-            n_pulley_tangents=3.0, chamber_temp_c=t_ch,
+            n_pulley_tangents=3.0, chamber_temp_c=t_ch, sag_geometry_m3=0.0,
         )
         kc_s, kc_l = ea_short / span_short, ea_long / span_long
         k_belt_cord = j_norm * (kc_s + kc_l)
         inv_len_sum = j_norm * (1.0 / span_short + 1.0 / span_long)
-        ea_eff = 0.5 * (ea_short + ea_long)
         drive_branches = j_norm
         k_a_loop = 0.0
         k_b_loop = 0.0
@@ -1100,89 +1153,45 @@ def _compute_drive_stiffness_details_n_per_m(
         belt_moving_mass_kg = j_norm * (1.0 / 3.0) * belt_mu_kg_m * (span_short + span_long)
         longest_free_span_m = span_len
         slack_load_share = max(kc_s, kc_l) / max(kc_s + kc_l, 1e-9)
-    elif spec.architecture == "box_cartesian":
-        # Box Cartesian: decoupled short straight belt loops with zero 90-deg reverse bends.
-        # - X axis: single straight loop along the X beam (1 motor + 1 idler in standard;
-        #   2 opposing end motors with zero idlers in AWD, e.g. CT-300 / RenoCart).
-        # - Y axis: two parallel straight side loops (left & right), each spanning frame depth
-        #   (2 rear motors + 2 front idlers in standard; 4 corner motors with zero idlers in AWD).
-        is_awd_bc = spec.gantry.drive_mode == "awd"
-        axis_u = axis.upper()
-        if axis_u == "X":
-            span_total = max(wp, 0.22) * ov_span_scale
-            n_parallel_loops = 1.0
-            if is_awd_bc:
-                l1 = max(u * span_total, 0.05)
-                l2 = max((1.0 - u) * span_total, 0.05)
-                n_tan_1, n_tan_2 = 1.0, 1.0
-                drive_branches = 2.0
-            else:
-                l1 = max(u * span_total, 0.05)
-                l2 = max((2.0 - u) * span_total, 0.10)
-                n_tan_1, n_tan_2 = 1.0, 3.0
-                drive_branches = 1.0
+    else:
+        # A freely turning far idler transmits tension through the whole return run.
+        # Opposing driven pulleys instead terminate both paths at their respective ends.
+        box = spec.architecture == "box_cartesian"
+        opposed_drives = box and spec.gantry.drive_mode == "awd"
+        is_x = axis.upper() == "X"
+        span_total = max(wp if is_x else dp, 0.22) * ov_span_scale
+        drive_fraction = u if is_x else (1.0 - v if box else v)
+        n_parallel_loops = 2.0 if box and not is_x else 1.0
+        l1 = max(drive_fraction * span_total, 0.05)
+        if opposed_drives:
+            l2 = max((1.0 - drive_fraction) * span_total, 0.05)
+            n_tan_2 = 1.0
         else:
-            span_total = max(dp, 0.22) * ov_span_scale
-            n_parallel_loops = 2.0
-            if is_awd_bc:
-                l1 = max(v * span_total, 0.05)
-                l2 = max((1.0 - v) * span_total, 0.05)
-                n_tan_1, n_tan_2 = 1.0, 1.0
-                drive_branches = 4.0
-            else:
-                l1 = max((1.0 - v) * span_total, 0.05)
-                l2 = max((1.0 + v) * span_total, 0.10)
-                n_tan_1, n_tan_2 = 1.0, 3.0
-                drive_branches = 2.0
+            l2 = max((2.0 - drive_fraction) * span_total, 0.10)
+            n_tan_2 = 3.0
+        drive_branches = n_parallel_loops * (2.0 if opposed_drives else 1.0)
 
         ea1 = belt_effective_ea_n(
             belt, l1, ea_override_n=belt_ea_n, linear_mass_override_kg_m=belt_mu_kg_m,
-            n_pulley_tangents=n_tan_1, chamber_temp_c=t_ch,
+            n_pulley_tangents=1.0, chamber_temp_c=t_ch,
         )
         ea2 = belt_effective_ea_n(
             belt, l2, ea_override_n=belt_ea_n, linear_mass_override_kg_m=belt_mu_kg_m,
             n_pulley_tangents=n_tan_2, chamber_temp_c=t_ch,
+            sag_geometry_m3=l2**3 if opposed_drives else span_total**3 + ((1.0 - drive_fraction) * span_total)**3,
         )
         kc1, kc2 = ea1 / l1, ea2 / l2
         k_belt_cord = n_parallel_loops * (kc1 + kc2)
         inv_len_sum = n_parallel_loops * (1.0 / l1 + 1.0 / l2)
-        ea_eff = 0.5 * (ea1 + ea2)
         k_a_loop = 0.0
         k_b_loop = 0.0
         branch_stiffnesses = ()
         belt_moving_mass_kg = n_parallel_loops * (1.0 / 3.0) * belt_mu_kg_m * (l1 + l2)
         longest_free_span_m = span_total
         slack_load_share = max(kc1, kc2) / max(kc1 + kc2, 1e-9)
-    else:
-        pos_rel = u if axis.upper() == "X" else v
-        span_total = max(wp if axis.upper() == "X" else dp, 0.22)
-        l1 = max(pos_rel * span_total, 0.05)
-        l2 = max((1.0 - pos_rel) * span_total, 0.05)
-        # Each modelled strand runs from the carriage clamp (no transition) onto one pulley.
-        ea1 = belt_effective_ea_n(
-            belt, l1, ea_override_n=belt_ea_n, linear_mass_override_kg_m=belt_mu_kg_m,
-            n_pulley_tangents=1.0, chamber_temp_c=t_ch,
-        )
-        ea2 = belt_effective_ea_n(
-            belt, l2, ea_override_n=belt_ea_n, linear_mass_override_kg_m=belt_mu_kg_m,
-            n_pulley_tangents=1.0, chamber_temp_c=t_ch,
-        )
-        kc1, kc2 = ea1 / l1, ea2 / l2
-        k_belt_cord = kc1 + kc2
-        inv_len_sum = 1.0 / l1 + 1.0 / l2
-        ea_eff = 0.5 * (ea1 + ea2)
-        drive_branches = 1.0
-        k_a_loop = 0.0
-        k_b_loop = 0.0
-        branch_stiffnesses = ()
-        belt_moving_mass_kg = (1.0 / 3.0) * belt_mu_kg_m * (l1 + l2)
-        longest_free_span_m = span_total
-        slack_load_share = max(kc1, kc2) / max(kc1 + kc2, 1e-9)
 
     if spec.architecture != "corexy":
-        k_tooth_mesh = drive_branches * gerbert_tooth_mesh_stiffness_n_m(
-            belt, ea_eff, t_ch, tooth_shear_override=belt_tooth_k
-        )
+        k_tooth_mesh = drive_branches * mesh_per_drive
         k_idler_shaft = drive_branches * k_idler_single
 
         k_belt_subsystem = 1.0 / (
@@ -1206,7 +1215,7 @@ def _compute_drive_stiffness_details_n_per_m(
         vel_scale = 1.0
     motor_lin_v = (kin.max_velocity_mm_s * 1e-3) * vel_scale
     max_rpm = (motor_lin_v / (2.0 * math.pi * r_p)) * 60.0
-    rpm_op = max(120.0, 0.35 * max_rpm)
+    rpm_op = max(120.0, 0.35 * max_rpm) if motor_rpm is None else abs(float(motor_rpm))
 
     if spec.architecture == "corexy":
         motor_factor = 4.0 if spec.gantry.drive_mode == "awd" else 2.0
@@ -1224,8 +1233,8 @@ def _compute_drive_stiffness_details_n_per_m(
         # Under FOC (e.g. TMC4671 cascade), there is no passive open-loop magnetic spring
         # (p * T_hold): effective rotor stiffness comes from the closed-loop velocity/position
         # cascade acting through the current loop, matching fea/mechatronics.py::_stepper_em_params.
-        # Evaluated at the belt's locked-rotor natural frequency omega_b and scaled by bus voltage
-        # headroom eta_V so voltage/inductance saturation at speed still reduces servo stiffness.
+        # The elastic term is the position gain. Velocity feedback exerts a quadrature
+        # force and the state-space solver carries the current-loop dynamics explicitly.
         m_ref_1 = max(float(stepper_axis.rotor_inertia_kg_m2), 0.0) / (r_p**2)
         m_axis = max(
             float(assembly.x_moving_mass_kg if axis.upper() == "X" else assembly.y_moving_mass_kg),
@@ -1237,10 +1246,21 @@ def _compute_drive_stiffness_details_n_per_m(
         omega_p = 2.0 * math.pi * max(float(kin.servo_pos_bw_hz), 2.0)
         b_em = m_eff * omega_v
         k_dc = b_em * omega_p
-        omega_b = math.sqrt(max(k_belt_subsystem, 1.0) / m_axis)
-        curr_lag = omega_c / math.hypot(omega_b, omega_c)
         eta_v_foc = stepper_axis.dynamic_voltage_efficiency(rpm=rpm_op, bus_utilization=0.98)
-        k_motor_single = eta_v_foc * curr_lag * math.hypot(k_dc, omega_b * b_em)
+        if servo_impedance_at_belt_mode:
+            # Single-frequency response approximation used by the scalar shaper.
+            omega_b = math.sqrt(k_belt_subsystem / m_axis)
+            curr_lag = omega_c / math.hypot(omega_b, omega_c)
+            k_motor_single = eta_v_foc * curr_lag * math.hypot(k_dc, omega_b * b_em)
+        else:
+            static_efficiency = stepper_axis.dynamic_voltage_efficiency(rpm=0.0, bus_utilization=0.98)
+            k_motor_single = k_dc * eta_v_foc / static_efficiency
+    elif motor_rpm is not None and kin.drive_type == "open_loop_stepper":
+        # Tangent at zero electrical load angle and the specified synchronous speed.
+        omega = rpm_op * (2.0 * math.pi / 60.0)
+        voltage = StepperVoltageLimit.from_stepper(stepper_axis)
+        available = stepper_axis.effective_holding_torque_nm * float(voltage.torque_scale(0.0, 0.0, omega, omega))
+        k_motor_single = stepper_axis.pole_pairs * available / r_p**2
     else:
         k_theta = stepper_axis.torsional_stiffness_nm_per_rad(rpm=rpm_op)
         k_motor_single = k_theta / (r_p**2)
@@ -1272,6 +1292,7 @@ def _compute_drive_stiffness_details_n_per_m(
         "k_idler_shaft_n_m": k_idler_shaft,
         "k_belt_subsystem_n_m": k_belt_subsystem,
         "k_motor_axis_n_m": k_motor_axis,
+        "motor_rpm": rpm_op,
         # Structure between the belt pulleys (k_struct["source"]): the FE belt-path stiffness for
         # CoreXY (brackets, frame, XY joints; fea/drive_frame_path.py), the lumped bracket term for
         # bedslinger and delta, or the user's bracket override. Kept under the bracket key.
@@ -1293,6 +1314,7 @@ def _compute_drive_stiffness_details_n_per_m(
         "cord_geometry_factor_m": 1.0 / max(inv_len_sum, 1e-12),
     }
     if belt_graph_3d is not None:
+        out["branch_lengths_m"] = {"A1": l_a1, "A2": l_a2, "B1": l_b1, "B2": l_b2}
         out.update(
             {
                 "belt_graph_3d": belt_graph_3d,

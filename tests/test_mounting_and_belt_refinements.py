@@ -345,6 +345,30 @@ def test_belt_tension_mismatch_couples_axes_monotonically() -> None:
     assert all(b > a for a, b in zip(peaks, peaks[1:]))
 
 
+def test_thermal_tension_preserves_finite_strain_and_reverses_on_cooling() -> None:
+    from scipy.integrate import quad
+
+    from printsim.fea.components import BELT_CORD_CTE_1_K, belt_crimp_factor
+    from printsim.schema import get_material
+
+    spec = _spec()
+    belt = spec.gantry.belt
+    belt.pretension_n = 6.0
+    belt.pretension_set_temp_c = 22.0
+    spec.frame.chamber_temp_c = 70.0
+    hot = belt_operating_pretension_n(spec)
+
+    def strain(tension, temp):
+        return quad(lambda n: 1 / belt_crimp_factor(belt, n, temp), 0, tension)[0] / belt.static_stiffness_ea_n
+
+    free_strain = (get_material(spec.frame.material).thermal_expansion_1_k - BELT_CORD_CTE_1_K[belt.core]) * 48
+    assert strain(hot, 70) - strain(6, 22) == pytest.approx(free_strain, rel=1e-8)
+    belt.pretension_n, belt.pretension_set_temp_c, spec.frame.chamber_temp_c = hot, 70.0, 22.0
+    assert belt_operating_pretension_n(spec) == pytest.approx(6.0, abs=1e-8)
+    belt.pretension_n = 0.5
+    assert belt_thermal_tension_delta_n(spec) == pytest.approx(-0.5)
+
+
 def test_cold_tensioned_belt_tightens_in_hot_chamber_like_voron_measurement() -> None:
     """6 mm 2GT on aluminium: ~7.6 N at 21 C plucks ~100 Hz and reaches ~145 Hz above 50 C."""
     s = _spec()

@@ -302,9 +302,18 @@ def test_foc_servo_stiffness_replaces_open_loop_magnetic_stiffness() -> None:
     base.kinematics.xy_stepper.supply_voltage_v = 48.0
     base.kinematics.max_velocity_mm_s = 600.0
 
-    kin_18 = analyze_kinematics(build_assembly(base))
+    assembly = build_assembly(base)
+    kin_18 = analyze_kinematics(assembly)
     assert kin_18.drive_type == "foc_servo"
-    assert kin_18.motor_stiffness_n_per_mm > 500.0
+    # Elastic gain of the four installed drive motors, with voltage headroom at the
+    # nominal operating speed. The velocity feedback is a separate damper.
+    motor = base.kinematics.xy_stepper
+    radius = base.gantry.belt.pitch_radius_m
+    rpm = 0.35 * (0.6 * 1.4142) * 60.0 / (TWO_PI * radius)
+    m_eff = motor.rotor_inertia_kg_m2 / radius**2 + assembly.x_moving_mass_kg / 4.0
+    expected = 4 * m_eff * (TWO_PI * base.kinematics.servo_vel_bw_hz) * (TWO_PI * base.kinematics.servo_pos_bw_hz)
+    headroom = motor.dynamic_voltage_efficiency(rpm, 0.98) / motor.dynamic_voltage_efficiency(0, 0.98)
+    assert kin_18.motor_stiffness_n_per_mm == pytest.approx(expected * headroom / 1000)
 
     # 1. Switching 1.8 deg -> 0.9 deg under FOC must NOT double stiffness (no passive p*T_hold);
     #    at speed, double electrical frequency actually lowers voltage headroom eta_V slightly.

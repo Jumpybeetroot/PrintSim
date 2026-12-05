@@ -23,7 +23,9 @@ from printsim.fea.beam3d import (
     transformation_12x12,
 )
 from printsim.fea.belt_nonlinear import (
+    KLIPPER_DEFAULT_ACCEL_PER_HZ_MM_S2,
     NonlinearBeltDriveSpec,
+    routed_shaker_branches,
     solve_nonlinear_belt_shaker_response,
 )
 from printsim.fea.components import (
@@ -348,32 +350,23 @@ def _show_active_damping_on_graph(
     The peak is scaled by `(zeta_fit / zeta_eff)^2` (resonant amplitude goes as `1 / zeta`), so it
     reads against the same 0-100 scale as the loop-off sweep.
     """
+    fit = graph.fit_inputs or {}
+    end_hz = fit.get("shaketune_test_max_freq_hz")
+    inputs = dict(
+        axis=axis, primary_freq_hz=f_eff, secondary_modes=secondary_modes,
+        damping_primary=zeta_eff, damping_secondary=zeta_secondary,
+        upper_mode_height=UNRESOLVED_UPPER_MODE_HEIGHT,
+        sensor_local_modes=fit.get("sensor_local_modes") or (), noise_floor_delta=fit.get("noise_floor_delta", 0.0),
+    )
     attenuation = graph.shaped_psd / np.maximum(graph.raw_psd, 1e-12)
-    _, psd_damped = synthesize_axis_psd(
-        axis=axis,
-        primary_freq_hz=f_eff,
-        secondary_modes=secondary_modes,
-        damping_primary=zeta_eff,
-        damping_secondary=zeta_secondary,
-        freqs_hz=graph.freqs_hz,
-        upper_mode_height=UNRESOLVED_UPPER_MODE_HEIGHT,
-    )
-    psd_damped = psd_damped * (zeta_fit / zeta_eff) ** 2
-    graph.raw_psd = psd_damped
-    graph.shaped_psd = psd_damped * attenuation
-
-    f_p = max(float(f_eff), 5.0)
-    fine_freqs = np.arange(max(2.0, f_p * 0.5), min(MAX_FREQ_HZ, max(f_p * 1.6, f_p + 12.0)) + 0.05, 0.15)
-    _, fine_psd = synthesize_axis_psd(
-        axis=axis,
-        primary_freq_hz=f_eff,
-        secondary_modes=secondary_modes,
-        damping_primary=zeta_eff,
-        damping_secondary=zeta_secondary,
-        freqs_hz=fine_freqs,
-        upper_mode_height=UNRESOLVED_UPPER_MODE_HEIGHT,
-    )
-    graph.damping_ratio = estimate_psd_damping_ratio(fine_freqs, fine_psd)
+    bins, psd = synthesize_axis_psd(**inputs, freqs_hz=graph.freqs_hz, shaketune_test_max_freq_hz=end_hz)
+    graph.raw_psd = psd * (zeta_fit / zeta_eff) ** 2
+    graph.shaped_psd = graph.raw_psd * attenuation
+    if end_hz is None:
+        f_p = max(float(f_eff), 5.0)
+        fine = np.arange(max(2.0, f_p * 0.5), min(MAX_FREQ_HZ, max(f_p * 1.6, f_p + 12.0)) + 0.05, 0.15)
+        bins, psd = synthesize_axis_psd(**inputs, freqs_hz=fine)
+    graph.damping_ratio = estimate_psd_damping_ratio(bins, psd)
     if graph.step_response is not None:
         graph.step_response = compute_step_response(
             freq_hz=graph.peak_freq_hz,
@@ -385,11 +378,11 @@ def _show_active_damping_on_graph(
         )
 
 
-def _foc_motor_stiffness_multiplier(assembly: AssemblyModel) -> float:
+def _foc_motor_stiffness_multiplier(assembly: AssemblyModel, axis: str = "X") -> float:
     """Closed-loop FOC motor-loop stiffness multiplier from pin_rotor_ff and AWD sync."""
     spec = assembly.spec
     kin = spec.kinematics
-    if kin.drive_type not in ("foc_servo", "closed_loop_stepper"):
+    if spec.uses_linear_motor(axis) or kin.drive_type not in ("foc_servo", "closed_loop_stepper"):
         return 1.0
     mult = PIN_ROTOR_MOTOR_STIFFNESS_MULT if kin.pin_rotor_ff else 1.0
     if spec.architecture == "corexy" and spec.gantry.drive_mode == "awd":
@@ -420,11 +413,9 @@ def _reflected_rotor_mass_kg(assembly: AssemblyModel, axis: str = "X") -> float:
     """Reflected stepper rotor inertia J_rot / r_p^2 projected onto one Cartesian axis (kg)."""
     spec = assembly.spec
     use_y = axis.upper() == "Y" and spec.architecture in ("box_cartesian", "cartesian_bedslinger")
-    if spec.architecture in ("box_cartesian", "cartesian_bedslinger"):
-        drive_kind = spec.gantry.y_drive_kind if use_y else spec.gantry.x_drive_kind
-        if drive_kind == "linear_motor":
-            return 0.0  # The builder includes physical mover mass; there is no rotary rotor.
-    belt_axis = spec.gantry.effective_y_belt if use_y else spec.gantry.effective_x_belt
+    if spec.uses_linear_motor(axis):
+        return 0.0  # The builder already includes the translating mover.
+    belt_axis = spec.belt_for_axis(axis)
     stepper_axis = spec.kinematics.effective_y_stepper if use_y else spec.kinematics.effective_x_stepper
     r_p = max(float(belt_axis.pitch_radius_m), 1e-6)
     m_rot_1 = max(float(stepper_axis.rotor_inertia_kg_m2), 0.0) / (r_p**2)
@@ -529,6 +520,43 @@ def _get_isolation(assembly: AssemblyModel | None) -> Any | None:
     return getattr(getattr(assembly, "spec", None), "subsystem_isolation", None)
 
 
+def _shaker_drive_details(assembly: AssemblyModel, axis: str) -> dict[str, object]:
+    """Use the supplied pure-axis command speed when the resonance waveform is known."""
+    spec = assembly.spec
+    velocity = spec.kinematics.shaper_axis_rms_velocity_mm_s
+    if velocity is None and spec.kinematics.shaper_pulse_only and spec.kinematics.shaper_accel_per_hz_mm_s2 is not None:
+        # The acceleration magnitude A*f acts for 1/(4*f) from zero to peak
+        # speed, so the triangular velocity has peak A/4 and RMS A/(4 sqrt(3)).
+        velocity = spec.kinematics.shaper_accel_per_hz_mm_s2 / (4.0 * math.sqrt(3))
+    if velocity is None or spec.uses_linear_motor(axis):
+        return compute_drive_stiffness_details_n_per_m(assembly, axis, servo_impedance_at_belt_mode=True)
+    rpm = 60.0 * velocity * 1e-3 / (2.0 * math.pi * spec.belt_for_axis(axis).pitch_radius_m)
+    if spec.architecture != "delta":
+        return compute_drive_stiffness_details_n_per_m(assembly, axis, motor_rpm=rpm, servo_impedance_at_belt_mode=True)
+
+    # Tower velocities differ on a Delta. The axis energy is the sum of the
+    # tower energies, each weighted by squared leverage at its own speed.
+    from printsim.kinematics.solvers import _delta_jacobian
+
+    jac = _delta_jacobian(spec, 0.0, 0.0)[:, 0 if axis.upper() == "X" else 1]
+    weights = jac**2 / np.dot(jac, jac)
+    tower_details = [
+        compute_drive_stiffness_details_n_per_m(
+            assembly, axis, motor_rpm=abs(j) * rpm, servo_impedance_at_belt_mode=True
+        )
+        for j in jac
+    ]
+    details = dict(tower_details[0])
+    k_motor = sum(w * float(d["k_motor_axis_n_m"]) for w, d in zip(weights, tower_details))
+    details["k_motor_axis_n_m"] = k_motor
+    details["k_drive_n_m"] = 1.0 / (
+        1.0 / float(details["k_belt_subsystem_n_m"]) + 1.0 / float(details["k_bracket_n_m"]) + 1.0 / max(k_motor, 1e-9)
+    )
+    details["motor_rpm"] = None
+    details["tower_motor_rpm"] = tuple(abs(j) * rpm for j in jac)
+    return details
+
+
 def _drive_axis_stiffness_n_per_m(
     assembly: AssemblyModel, axis: str
 ) -> tuple[float, float, float, float, float]:
@@ -542,13 +570,13 @@ def _drive_axis_stiffness_n_per_m(
     rigid_motors = bool(getattr(iso, "rigid_motors", False))
     rigid_gantry = bool(getattr(iso, "rigid_gantry", False))
 
-    details = compute_drive_stiffness_details_n_per_m(assembly, axis)
+    details = _shaker_drive_details(assembly, axis)
     k_belt = _RIGID_DRIVE_K_N_M if rigid_belts else float(details["k_belt_subsystem_n_m"])
     if rigid_motors:
         k_motor_raw = _RIGID_DRIVE_K_N_M
     else:
         k_motor_raw = float(details["k_motor_axis_n_m"])
-        k_mult = _foc_motor_stiffness_multiplier(assembly)
+        k_mult = _foc_motor_stiffness_multiplier(assembly, axis)
         if k_mult != 1.0:
             k_motor_raw = k_motor_raw * k_mult
     k_bracket = _RIGID_DRIVE_K_N_M if rigid_gantry else float(details["k_bracket_n_m"])
@@ -654,6 +682,7 @@ def _recommend_shaper(
     rigid_gantry = bool(getattr(iso, "rigid_gantry", False))
     rigid_toolhead = bool(getattr(iso, "rigid_toolhead", False))
 
+    linear_motor = assembly is not None and assembly.spec.uses_linear_motor(axis)
     if assembly is not None:
         if not rigid_toolhead:
             whip_k = float(assembly.spec.toolhead.effective_umbilical_whip_stiffness_n_per_m)
@@ -663,7 +692,7 @@ def _recommend_shaper(
             if whip_z_raw > 0.0:
                 # Viscous/hysteretic cable whip damping ratio scales inversely with moving axis mass
                 delta_zeta_umbilical = whip_z_raw * min(1.0, 0.45 / max(m_eff, 0.15))
-        if not rigid_belts:
+        if not rigid_belts and not linear_motor:
             grub_severity = float(getattr(assembly.spec.issues, "loose_pulley_grub_screw", 0.0))
             if grub_severity > 0.0:
                 k_belt_eff *= 1.0 / (1.0 + 0.45 * grub_severity)
@@ -677,18 +706,18 @@ def _recommend_shaper(
 
     if assembly is not None:
         spec = assembly.spec
-        belt = operating_belt(spec)
+        belt = operating_belt(spec, axis=axis)
         t_ch = float(spec.frame.chamber_temp_c)
-        belt_cfg = resolve_belt(spec)
+        belt_cfg = resolve_belt(spec, axis)
         ea_override_n = float(belt_cfg["stiffness_ea_n"])
         belt_mu_kg_m = max(float(belt_cfg["linear_mass_kg_m"]), 1e-4)
 
-        details = compute_drive_stiffness_details_n_per_m(assembly, axis)
+        details = _shaker_drive_details(assembly, axis)
         if rigid_motors:
             k_motor_raw = _RIGID_DRIVE_K_N_M
             m_rot = 0.0
         else:
-            k_motor_raw = float(details["k_motor_axis_n_m"]) * _foc_motor_stiffness_multiplier(assembly)
+            k_motor_raw = float(details["k_motor_axis_n_m"]) * _foc_motor_stiffness_multiplier(assembly, axis)
             m_rot = _reflected_rotor_mass_kg(assembly, axis=axis)
         if rigid_belts:
             k_belt_eff = _RIGID_DRIVE_K_N_M
@@ -722,14 +751,14 @@ def _recommend_shaper(
         )
         zeta_belt_mat = (
             0.0
-            if rigid_belts
+            if rigid_belts or linear_motor
             else belt_damping_breakdown(
                 belt, details, chamber_temp_c=t_ch, freq_hz=f_drive_lin_hz
             ).damping_ratio
         )
         zeta_belt_lin = zeta_belt_mat
         # ASSUMED (no source): stepper/servo electromagnetic damping of the drive mode.
-        zeta_motor_lin = 0.080 if is_foc else 0.050
+        zeta_motor_lin = 0.080 if is_foc or linear_motor else 0.050
         # Rail-carriage Coulomb friction (THK seal resistance + HIWIN mu, fea/modal_damping.py) as the
         # equivalent damping at the shaker-test resonance, closed with the mode's other linear damping.
         # It replaces the former assumed carriage damping (0.010) of the nonlinear belt solver.
@@ -753,14 +782,31 @@ def _recommend_shaper(
             + (shares_lin["bracket"] / 100.0)
             * bracket_damping_ratio(get_material(spec.gantry.bracket_material), t_ch)
         )
-        zeta_friction = coulomb_friction_damping_ratio(f_rail_n, m_eff, f_drive_lin_hz, zeta_other_lin)
+        pulse_accel = spec.kinematics.shaper_accel_per_hz_mm_s2
+        nominal_accel = KLIPPER_DEFAULT_ACCEL_PER_HZ_MM_S2
+        zeta_friction = coulomb_friction_damping_ratio(
+            f_rail_n, m_eff, f_drive_lin_hz, zeta_other_lin,
+            accel_per_hz_mm_s2=nominal_accel if pulse_accel is None else pulse_accel,
+        )
 
         nl_res = None
-        if not rigid_belts:
+        if not rigid_belts and not linear_motor:
             _belt_ea_fn = belt_tangent_ea_fn(belt, ea_override_n, t_ch)
+            branches, span_index = None, 0
+            gravity_fraction = 0.0 if spec.architecture == "delta" else 1.0
+            if details.get("belt_graph_3d") and math.isclose(k_belt_eff, details["k_belt_subsystem_n_m"]):
+                branches, span_index, l_free, gravity_fraction = routed_shaker_branches(
+                    details, axis, t0, _belt_ea_fn, ei_belt
+                )
 
             nl_drive = NonlinearBeltDriveSpec(
                 m_car_eff_kg=m_eff,
+                # With a recorded command, match the first Fourier coefficient of
+                # Klipper's square acceleration to the solver's sinusoidal drive.
+                accel_per_hz_mm_s2=nominal_accel if pulse_accel is None else (4.0 / math.pi) * pulse_accel,
+                branches=branches,
+                transverse_span_branch_index=span_index,
+                gravity_m_s2=_G_ACC * gravity_fraction,
                 m_rot_kg=m_rot,
                 k_motor_raw_n_m=k_motor_raw,
                 k_bracket_n_m=k_bracket_eff,
@@ -931,7 +977,9 @@ def _recommend_shaper(
         shaper_ei_defs=assembly.spec.kinematics.shaper_ei_defs if assembly is not None else None,
         sensor_local_modes=sensor_local_modes or (),
         noise_floor_delta=noise_floor_delta,
+        shaketune_test_max_freq_hz=assembly.spec.kinematics.shaketune_test_max_freq_hz if assembly is not None else None,
     )
+    shaper_damping = graph.shaper_damping_ratio
 
     shaper = graph.recommended_shaper
     max_accel = graph.recommended_max_accel_mm_s2
@@ -1489,12 +1537,12 @@ def _build_limiting_modal_summary(
     belt_hz = float(limiting.belt_freq_hz)
     accel = float(limiting.max_accel_mm_s2)
 
-    details = compute_drive_stiffness_details_n_per_m(assembly, ax)
+    details = _shaker_drive_details(assembly, ax)
     k_cord = float(details["k_belt_cord_n_m"])  # type: ignore[arg-type]
     k_mesh = float(details["k_tooth_mesh_n_m"])  # type: ignore[arg-type]
     k_idler = float(details["k_idler_shaft_n_m"])  # type: ignore[arg-type]
     k_sub = float(details["k_belt_subsystem_n_m"])  # type: ignore[arg-type]
-    k_motor_axis = float(details["k_motor_axis_n_m"]) * _foc_motor_stiffness_multiplier(assembly)  # type: ignore[operator]
+    k_motor_axis = float(details["k_motor_axis_n_m"]) * _foc_motor_stiffness_multiplier(assembly, ax)  # type: ignore[operator]
     k_bracket = float(details["k_bracket_n_m"])  # type: ignore[arg-type]
 
     inv_cord = 1.0 / max(k_cord, 1e-9)
@@ -2097,6 +2145,7 @@ def _toolhead_tilt_frequency_hz(
     toolhead_node_indices: list[int],
     damping_ratio: float,
     mount_mode_mask: np.ndarray | None = None,
+    solve_k_ff: Any = None,
 ) -> float | None:
     """Frequency [Hz] of the resonance that dominates the toolhead's tilt response.
 
@@ -2162,15 +2211,35 @@ def _toolhead_tilt_frequency_hz(
             eligible &= ~mount_mode_mask
         residue = np.where(eligible, g / np.maximum(lam, 1e-30), 0.0)
         peak = int(np.argmax(residue))
-        if residue[peak] <= 0.0:
-            continue
-        band = _unresolved_mode_band(freqs, peak, damping_ratio)
-        band = band[eligible[band]]
-        g_band = g[band]
+        res_band = 0.0
+        f_band: float | None = None
+        if residue[peak] > 0.0:
+            band = _unresolved_mode_band(freqs, peak, damping_ratio)
+            band = band[eligible[band]]
+            g_band = g[band]
+            res_band = float(np.sum(residue[band]))
+            f_band = math.sqrt(float(g_band @ lam[band]) / float(np.sum(g_band))) / (2.0 * math.pi)
         unscanned_bound = max(0.0, 1.0 - float(np.sum(g))) / max(float(lam[-1]), 1e-30)
-        if float(np.sum(residue[band])) < unscanned_bound:
+        if f_band is not None and res_band >= unscanned_bound:
+            f_axis = f_band
+        elif solve_k_ff is not None and float(lam[0]) > 1.0:
+            try:
+                u_r = np.asarray(solve_k_ff(m_r), dtype=float)
+            except (np.linalg.LinAlgError, RuntimeError):
+                continue
+            total_res = float(m_r @ u_r) / inertia
+            scanned_res_all = float(np.sum(g / np.maximum(lam, 1e-30)))
+            res_unscanned = max(0.0, total_res - scanned_res_all)
+            g_unscanned = max(0.0, 1.0 - float(np.sum(g)))
+            if f_band is not None and float(np.sum(g_band)) >= 0.05 and res_band >= res_unscanned:
+                f_axis = f_band
+            elif res_unscanned > 0.0 and g_unscanned > 1e-4:
+                lam_eff = max(g_unscanned / res_unscanned, float(lam[-1]))
+                f_axis = math.sqrt(lam_eff) / (2.0 * math.pi)
+            else:
+                continue
+        else:
             continue
-        f_axis = math.sqrt(float(g_band @ lam[band]) / float(np.sum(g_band))) / (2.0 * math.pi)
         best = f_axis if best is None else min(best, f_axis)
     return best
 
@@ -3580,6 +3649,11 @@ def solve_modal_fea(
             mount_mode_mask=np.array(
                 [float(c["u_feet_share"]) >= MOUNT_MODE_STRAIN_SHARE for c in candidates], dtype=bool
             ),
+            solve_k_ff=(
+                lu_solver.solve
+                if lu_solver is not None
+                else (lambda rhs: np.linalg.solve(K_ff, rhs))
+            ),
         )
         if has_nozzle
         else None
@@ -3876,6 +3950,7 @@ def solve_modal_fea(
         )
 
         def _build_adxl_diag_axis(
+            sensor_gr: AxisShaperGraph,
             car_sh: InputShaperRecommendation,
             car_gr: AxisShaperGraph,
             noz_sh: InputShaperRecommendation,
@@ -3885,10 +3960,11 @@ def solve_modal_fea(
             axis_board_modes: list[tuple[float, float, float]],
             axis_rub_floor: float,
         ) -> dict:
-            if np.array_equal(car_gr.freqs_hz, noz_gr.freqs_hz):
-                car_psd_aligned = car_gr.raw_psd
-            else:
-                car_psd_aligned = np.interp(noz_gr.freqs_hz, car_gr.freqs_hz, car_gr.raw_psd)
+            def on_sensor_bins(graph: AxisShaperGraph) -> np.ndarray:
+                psd = graph.raw_psd
+                if not np.array_equal(graph.freqs_hz, sensor_gr.freqs_hz):
+                    psd = np.interp(sensor_gr.freqs_hz, graph.freqs_hz, psd, left=0.0, right=0.0)
+                return psd
             car_peak = float(car_sh.effective_freq_hz)
             noz_peak = float(noz_sh.effective_freq_hz)
             ratio = float(c_noz_fe / max(c_car_fe, 1e-12))
@@ -3901,6 +3977,7 @@ def solve_modal_fea(
             out_ax: dict[str, Any] = {
                 "carriage_peak_hz": round(car_peak, 1),
                 "nozzle_peak_hz": round(noz_peak, 1),
+                "nozzle_damping_ratio": noz_sh.damping_ratio,
                 "nozzle_to_carriage_ratio": round(ratio, 3),
                 "carriage_recommended_shaper": car_gr.recommended_shaper,
                 "carriage_recommended_freq_hz": round(float(car_gr.recommended_freq_hz), 1),
@@ -3908,11 +3985,12 @@ def solve_modal_fea(
                 "nozzle_recommended_shaper": noz_gr.recommended_shaper,
                 "nozzle_recommended_freq_hz": round(float(noz_gr.recommended_freq_hz), 1),
                 "nozzle_max_accel_mm_s2": round(float(noz_sh.max_accel_mm_s2), 0),
-                "carriage_raw_psd": [round(float(v), 3) for v in car_psd_aligned],
+                "carriage_raw_psd": np.round(on_sensor_bins(car_gr), 3).tolist(),
                 "has_significant_divergence": has_div,
             }
+            if noz_gr is not sensor_gr:
+                out_ax["nozzle_raw_psd"] = on_sensor_bins(noz_gr).tolist()
             if axis_board_modes or axis_rub_floor > 0.0:
-                out_ax["nozzle_raw_psd"] = [round(float(v), 3) for v in noz_gr.raw_psd]
                 out_ax["sensor_secondary_peak_hz"] = (
                     round(float(axis_board_modes[0][0]), 1) if axis_board_modes else None
                 )
@@ -3920,6 +3998,7 @@ def solve_modal_fea(
 
         adxl_vs_nozzle_diagnostic = {
             "x": _build_adxl_diag_axis(
+                shaper_graph_x,
                 car_shaper_x,
                 car_graph_x,
                 noz_clean_shaper_x,
@@ -3930,6 +4009,7 @@ def solve_modal_fea(
                 rub_floor_x,
             ),
             "y": _build_adxl_diag_axis(
+                shaper_graph_y,
                 car_shaper_y,
                 car_graph_y,
                 noz_clean_shaper_y,

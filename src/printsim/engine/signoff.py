@@ -371,15 +371,18 @@ def _run_workspace_fea_sweep(
     any_point_stalled = False
     num_solves = 0
 
-    center_shaper_cfg: dict[str, Any] = {
-        "x_name": "MZV",
-        "x_freq_hz": 50.0,
-        "y_name": "MZV",
-        "y_freq_hz": 50.0,
-        "damping_ratio": DEFAULT_SHAPER_DAMPING_RATIO,
-        "pulses_x": None,
-        "pulses_y": None,
-    }
+    center_shaper_cfg: dict[str, dict[str, Any]] = {}
+
+    def _set_center_filter(axis: str, name: str, freq_hz: float, damping_ratio: float,
+                           ei_defs: str, plant_freq_hz: float) -> None:
+        center_shaper_cfg[axis] = {
+            "name": name,
+            "freq_hz": round(freq_hz, 2),
+            "damping_ratio": round(damping_ratio, 4),
+            "ei_defs": ei_defs,
+            "plant_freq_hz": plant_freq_hz,
+            "pulses": get_shaper_pulses(name, max(freq_hz, 1.0), damping_ratio, ei_defs),
+        }
 
     def _pos_key(u_rel: float, v_rel: float, z_rel: float) -> tuple[float, float, float]:
         return (round(float(u_rel), 4), round(float(v_rel), 4), round(float(z_rel), 4))
@@ -401,34 +404,27 @@ def _run_workspace_fea_sweep(
     def _eval_global_tuning_residual(
         m: dict[str, float],
         modes: list[dict[str, Any]],
+        axis_damping: dict[str, float],
+        frame_damping: float,
         explicit_residual: float | None = None,
     ) -> tuple[float, float, float, str]:
         """Evaluate the center-tuned global shaper's residual vibration at a workspace point."""
-        pulses_x = center_shaper_cfg["pulses_x"]
-        pulses_y = center_shaper_cfg["pulses_y"]
-        zeta = float(center_shaper_cfg["damping_ratio"])
-        f_cx = max(float(center_shaper_cfg["x_freq_hz"]), 1.0)
-        f_cy = max(float(center_shaper_cfg["y_freq_hz"]), 1.0)
-        if pulses_x is None or pulses_y is None:
-            v_x = 0.0
-            v_y = 0.0
-        else:
-            sx = max(float(m["shaper_x_hz"]), 1.0)
-            sy = max(float(m["shaper_y_hz"]), 1.0)
-            v_x = float(estimate_shaper(pulses_x, sx, zeta)[0])
-            v_y = float(estimate_shaper(pulses_y, sy, zeta)[0])
+        residuals = []
+        for index, axis in enumerate(("x", "y")):
+            filt = center_shaper_cfg[axis]
+            pulses = filt["pulses"]
+            plant_freq = max(m[f"shaper_{axis}_hz"], 1.0)
+            residual = float(estimate_shaper(pulses, plant_freq, axis_damping[axis])[0])
             # Also capture secondary/crossing modes carrying significant nozzle motion.
+            center_plant = filt["plant_freq_hz"]
             for mode in modes:
                 mf_hz = float(mode.get("frequency_hz", 0.0))
-                if mf_hz <= 1.0:
-                    continue
                 noz_xy = mode.get("nozzle_participation_xy") or [0.0, 0.0]
-                cx = abs(float(noz_xy[0])) if len(noz_xy) >= 1 else 0.0
-                cy = abs(float(noz_xy[1])) if len(noz_xy) >= 2 else 0.0
-                if cx >= 0.15 and 0.55 * f_cx <= mf_hz <= 1.55 * f_cx:
-                    v_x = max(v_x, min(1.0, cx) * float(estimate_shaper(pulses_x, mf_hz, zeta)[0]))
-                if cy >= 0.15 and 0.55 * f_cy <= mf_hz <= 1.55 * f_cy:
-                    v_y = max(v_y, min(1.0, cy) * float(estimate_shaper(pulses_y, mf_hz, zeta)[0]))
+                c = abs(float(noz_xy[index])) if len(noz_xy) > index else 0.0
+                if c >= 0.15 and mf_hz > 1.0 and 0.55 * center_plant <= mf_hz <= 1.55 * center_plant:
+                    residual = max(residual, min(1.0, c) * float(estimate_shaper(pulses, mf_hz, frame_damping)[0]))
+            residuals.append(residual)
+        v_x, v_y = residuals
         if explicit_residual is not None:
             v_max = max(v_x, v_y, float(explicit_residual))
         else:
@@ -481,21 +477,12 @@ def _run_workspace_fea_sweep(
                 "is_stalled": bool(raw_pt.get("is_stalled", ach_acc <= 0.0)),
                 "stalled_axes": raw_pt.get("stalled_axes") or (),
             }
+            frame_damping = max(0.005, min(0.5, float(raw_pt.get("damping_ratio", DEFAULT_SHAPER_DAMPING_RATIO))))
+            axis_damping = {"x": frame_damping, "y": frame_damping}
             if is_center_seed:
-                x_name = str(raw_pt.get("shaper_x_name", "MZV"))
-                y_name = str(raw_pt.get("shaper_y_name", "MZV"))
-                zeta = float(raw_pt.get("damping_ratio", DEFAULT_SHAPER_DAMPING_RATIO))
-                center_shaper_cfg.update(
-                    {
-                        "x_name": x_name,
-                        "x_freq_hz": max(sx, 1.0),
-                        "y_name": y_name,
-                        "y_freq_hz": max(sy, 1.0),
-                        "damping_ratio": max(0.005, min(0.5, zeta)),
-                        "pulses_x": get_shaper_pulses(x_name, max(sx, 1.0), damping_ratio=max(0.005, min(0.5, zeta))),
-                        "pulses_y": get_shaper_pulses(y_name, max(sy, 1.0), damping_ratio=max(0.005, min(0.5, zeta))),
-                    }
-                )
+                for axis, freq in (("x", sx), ("y", sy)):
+                    _set_center_filter(axis, str(raw_pt.get(f"shaper_{axis}_name", "MZV")),
+                                       max(freq, 1.0), frame_damping, "closed_form", freq)
             if raw_pt.get("global_tuning_residual_vib") is not None:
                 explicit_residual = float(raw_pt["global_tuning_residual_vib"])
         else:
@@ -515,27 +502,18 @@ def _run_workspace_fea_sweep(
             accel_x = float(mf.shaper_x.max_accel_mm_s2) if mf.shaper_x else float(m["shaper_max_accel_mm_s2"])
             accel_y = float(mf.shaper_y.max_accel_mm_s2) if mf.shaper_y else float(m["shaper_max_accel_mm_s2"])
             modes = _extract_mode_descriptors(mf)
-            if is_center_seed:
-                x_name = str(mf.shaper_x.recommended_shaper) if mf.shaper_x else "MZV"
-                y_name = str(mf.shaper_y.recommended_shaper) if mf.shaper_y else "MZV"
-                zeta = float(
-                    getattr(mf, "frame_damping_ratio", DEFAULT_SHAPER_DAMPING_RATIO)
-                    or DEFAULT_SHAPER_DAMPING_RATIO
-                )
-                zeta = max(0.005, min(0.5, zeta))
-                fx_c = max(float(m["shaper_x_hz"]), 1.0)
-                fy_c = max(float(m["shaper_y_hz"]), 1.0)
-                center_shaper_cfg.update(
-                    {
-                        "x_name": x_name,
-                        "x_freq_hz": fx_c,
-                        "y_name": y_name,
-                        "y_freq_hz": fy_c,
-                        "damping_ratio": zeta,
-                        "pulses_x": get_shaper_pulses(x_name, fx_c, damping_ratio=zeta),
-                        "pulses_y": get_shaper_pulses(y_name, fy_c, damping_ratio=zeta),
-                    }
-                )
+            frame_damping = mf.frame_damping_ratio or DEFAULT_SHAPER_DAMPING_RATIO
+            axis_damping = {}
+            for axis, rec, graph in (("x", mf.shaper_x, mf.shaper_graph_x), ("y", mf.shaper_y, mf.shaper_graph_y)):
+                axis_damping[axis] = rec.damping_ratio if rec and rec.damping_ratio > 0.0 else frame_damping
+                if is_center_seed:
+                    plant_freq = m[f"shaper_{axis}_hz"]
+                    _set_center_filter(
+                        axis, graph.recommended_shaper if graph else (rec.recommended_shaper if rec else "MZV"),
+                        graph.recommended_freq_hz if graph else plant_freq,
+                        graph.shaper_damping_ratio if graph else DEFAULT_SHAPER_DAMPING_RATIO,
+                        graph.shaper_ei_defs if graph else "closed_form", plant_freq,
+                    )
 
         pt_stalled = bool(ml.get("is_stalled", m["achievable_max_accel_mm_s2"] <= 0.0))
         if pt_stalled:
@@ -544,7 +522,7 @@ def _run_workspace_fea_sweep(
                 stalled_axes_seen.add(str(ax))
         lim_axis = _limiting_axis_for(m, accel_x, accel_y)
         res_x, res_y, res_max, res_axis = _eval_global_tuning_residual(
-            m, modes, explicit_residual=explicit_residual
+            m, modes, axis_damping, frame_damping, explicit_residual=explicit_residual
         )
         entry: dict[str, Any] = {
             "u_rel": round(float(u_rel), 4),
@@ -896,14 +874,8 @@ def _run_workspace_fea_sweep(
         axis_limit_flips=axis_limit_flips,
     )
     global_tuning_residual = {
-        "center_shaper_x": {
-            "name": str(center_shaper_cfg["x_name"]),
-            "freq_hz": round(float(center_shaper_cfg["x_freq_hz"]), 2),
-        },
-        "center_shaper_y": {
-            "name": str(center_shaper_cfg["y_name"]),
-            "freq_hz": round(float(center_shaper_cfg["y_freq_hz"]), 2),
-        },
+        **{f"center_shaper_{axis}": {k: cfg[k] for k in ("name", "freq_hz", "damping_ratio", "ei_defs")}
+           for axis, cfg in center_shaper_cfg.items()},
         "center_residual_vib": float(center_pt["global_tuning_residual_vib"]),
         "worst_residual_vib": float(worst_residual_pt["global_tuning_residual_vib"]),
         "worst_residual_pos": [

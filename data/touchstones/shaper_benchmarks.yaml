@@ -20,9 +20,15 @@
 #   `x_shaper` / `y_shaper` records the exact Klipper shaper reported by the
 #   measurement (`ZV`, `MZV`, `EI`, `2HUMP_EI`, `3HUMP_EI`, or `RAW` for raw
 #   PSD peak). The runner compares against PrintSim's fitted candidate frequency
-#   for that same shaper (or `effective_freq_hz` for `RAW`).
+#   for that same shaper (or the peak of its shaper-fit PSD for `RAW`).
 #   One accelerometer run gives a different frequency for every shaper (CloakedWayne's EPDM belt
 #   run: Y ZV 113.8, MZV 118.4, EI 141.2 Hz), so a number without its shaper is not comparable.
+#
+# PF Makes meter readings use the designer’s GT2 Tensiometer manual, p. 5 (6 and 9 mm).
+# https://github.com/Diyshift/3D-Printer/blob/main/GT2%20Belt%20Tension%20Meter/Manual/GT2_Tensiometer_Manual.pdf
+# An unknown belt compound uses the midpoint of the two columns, interpolated linearly.
+# Outside the table, retain the one-sided limit. Use an independent operating-point
+# estimate when available, otherwise show the nearest table endpoint as a scenario.
 #
 # Evidence (required on every row): where the measured numbers came from.
 #   raw_csv | klipper_graph | klipper_console | shaketune_graph   the firmware's own output
@@ -109,11 +115,10 @@ machines:
         chamber_temp_c: 55.0
       gantry:
         belt:
-          pretension_n: 9.8  # 2.2 lb on PFMakes meter
+          pretension_n: 13.90  # PF Makes dial 2.2, EPDM 13.34 N, neoprene 14.455 N
       kinematics:
         xy_stepper:
-          holding_torque_nm: 0.45  # LDO 2004MAH
-          rated_current_a: 2.0
+          preset_id: ldo_09deg_2004mah  # LDO 42STH48-2004MAH(VRN), 400 full steps/rev
           run_current_a: 1.0
     measured:
       x_freq_hz: 62.7
@@ -125,15 +130,17 @@ machines:
       y_range_hz: [40.8, 42.2]
       y_max_accel_mm_s2: 4975
     source: "VORONDesign Discord #resonance (jeff.k, 2026-10-20; 20261126_adxl_benchmarks.json)"
-    notes: "Stock 300 Trident, LDO 2004MAH, EBB36 Gen2 LIS2DW, hot chamber @ 2.2 lb PFMakes (~9.8 N)."
+    notes: "Stock 300 Trident, LDO 2004MAH, EBB36 Gen2 LIS2DW, hot chamber @ PF Makes dial 2.2 (compound unknown, 13.34–14.46 N)."
 
   - id: voron_trident_300_jeffk_cold
-    name: Voron Trident 300 (jeff.k, Cold 26 C)
+    name: Voron Trident 300 (jeff.k, cold 26 C, TMC5160)
+    toolhead_rel_pos: [0.51666667, 0.51666667, 0.08]  # Probe (155,155,20) mm on a 300 × 300 × 250 workspace.
     tier: 1
-    evidence: discord_report
+    evidence: shaketune_graph
     firmware:
       name: klipper  # stays on tagged releases (msg 1573388956840497290, 2026-11-20)
       run_date: 2026-09-11  # AXES_SHAPER_CALIBRATION post, msg 1547986648057516052
+      test_max_freq_hz: 135  # Complete resonance_tester block uses the tagged v0.13 default.
       pick_rule: pre_2025_10  # latest tag before 2026-11-20 is v0.13.0 (2025-04-12); v0.14.0 is the first with c339bb0c
       tool: shaketune
     architecture: corexy
@@ -143,26 +150,96 @@ machines:
         chamber_temp_c: 26.0
       gantry:
         belt:
-          pretension_n: 6.2  # 1.4 lb on PFMakes meter
+          # Cold dial 1.4 lies below both calibration columns (<8.90 N). Anchor to the same
+          # belt's in-range hot reading, then use reversible thermal compatibility to cool it.
+          pretension_n: 13.90  # Hot dial 2.2, midpoint of the two compound calibrations
+          pretension_set_temp_c: 55.0  # Effective frame/cord temperature is an assumption
       kinematics:
+        shaper_accel_per_hz_mm_s2: 100.0  # Owner config in 1547986648057516052, pulse only (sweeping_period: 0).
+        shaper_pulse_only: true
         xy_stepper:
-          holding_torque_nm: 0.45
-          rated_current_a: 2.0
+          preset_id: ldo_09deg_2004mah
           run_current_a: 1.0
     measured:
-      x_freq_hz: 55.4
+      x_freq_hz: 54.8
       x_shaper: MZV
-      x_max_accel_mm_s2: 9000
-      y_freq_hz: 34.4
+      x_max_accel_mm_s2: 8800
+      y_freq_hz: 34.2
       y_shaper: MZV
-      y_max_accel_mm_s2: 3470
-      # damping_ratio_x / _y the owner typed into printer.cfg in msg 1547986648057516052, next to
-      # the Shake&Tune graphs of this run (inputshaper_20260911_064005_axis_X/Y.png); the graph
-      # legend itself was not read, and that cfg's MZV values are 54.8 / 34.2 Hz.
-      x_damping_ratio: 0.068
-      y_damping_ratio: 0.175
-    source: "VORONDesign Discord #resonance (jeff.k, 2026-10-20; 20261126_adxl_benchmarks.json)"
-    notes: "Same machine as jeffk_hot at 26 C cold chamber, 1.4 lb PFMakes (~6.2 N)."
+      y_max_accel_mm_s2: 3430
+      x_peak_hz: 56.3
+      y_peak_hz: 34.4
+      x_damping_ratio: 0.069
+      y_damping_ratio: 0.076
+      x_recommended: MZV
+      y_recommended: MZV
+      x_fits:
+        ZV: {freq_hz: 58.2, vibrations_pct: 5.9, smoothing: 0.051, max_accel_mm_s2: 13100}
+        MZV: {freq_hz: 54.8, vibrations_pct: 0.4, smoothing: 0.068, max_accel_mm_s2: 8800}
+        EI: {freq_hz: 66.4, vibrations_pct: 0.0, smoothing: 0.074, max_accel_mm_s2: 8130}
+        2HUMP_EI: {freq_hz: 84.0, vibrations_pct: 0.0, smoothing: 0.078, max_accel_mm_s2: 7730}
+        3HUMP_EI: {freq_hz: 103.0, vibrations_pct: 0.0, smoothing: 0.079, max_accel_mm_s2: 7580}
+      y_fits:
+        ZV: {freq_hz: 38.0, vibrations_pct: 8.0, smoothing: 0.108, max_accel_mm_s2: 5590}
+        MZV: {freq_hz: 34.2, vibrations_pct: 0.2, smoothing: 0.175, max_accel_mm_s2: 3430}
+        EI: {freq_hz: 41.4, vibrations_pct: 0.0, smoothing: 0.189, max_accel_mm_s2: 3170}
+        2HUMP_EI: {freq_hz: 52.2, vibrations_pct: 0.0, smoothing: 0.201, max_accel_mm_s2: 2990}
+        3HUMP_EI: {freq_hz: 63.6, vibrations_pct: 0.0, smoothing: 0.207, max_accel_mm_s2: 2900}
+    source: "Shake&Tune v6.0.0 inputshaper_20260911_064005_axis_X/Y.png, https://discord.com/channels/460117602945990666/1547740267950514189/1547986648057516052"
+    notes: "PF Makes dial 1.4 is below 8.90 N. Simulation assumes a uniform 55 C hot reference and 1 A. Owner confirms the 2004MAH in msg 1547788284082786404. The later TMC2209 graphs (msg 1547986917558329534) have the same 56.3/34.4 Hz peaks, MZV 55.4/34.4 Hz, damping 0.077/0.080. Both cfg diffs copied the MZV smoothing column into damping_ratio. Axis calibration reads x,-z,y with Z extrapolated, consistent with the sensor Z channel dominating machine Y."
+
+  - id: voron_trident_300_jeffk_retensioned
+    name: Voron Trident 300 (jeff.k, belts retensioned at 27 C)
+    tier: 1
+    evidence: shaketune_graph
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    toolhead_rel_pos: [0.51666667, 0.51666667, 0.08]
+    firmware:
+      name: klipper
+      pick_rule: pre_2025_10
+      tool: shaketune
+      run_date: 2026-09-11
+      test_max_freq_hz: 135  # Same morning's resonance_tester config and tagged firmware.
+    overrides:
+      frame:
+        chamber_temp_c: 27.0
+      gantry:
+        belt:
+          pretension_n: 10.565  # PF Makes dial 2.0, mean of EPDM (10.01 N) and neoprene (11.12 N).
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 100.0
+        shaper_pulse_only: true
+        xy_stepper:
+          preset_id: ldo_09deg_2004mah
+          run_current_a: 1.0
+    measured:
+      x_freq_hz: 63.6
+      y_freq_hz: 41.4
+      x_shaper: MZV
+      y_shaper: MZV
+      x_max_accel_mm_s2: 11840
+      y_max_accel_mm_s2: 5020
+      x_peak_hz: 62.6
+      y_peak_hz: 40.7
+      x_damping_ratio: 0.065
+      y_damping_ratio: 0.068
+      x_recommended: MZV
+      y_recommended: MZV
+      x_fits:
+        ZV: {freq_hz: 65.2, vibrations_pct: 5.2, smoothing: 0.042, max_accel_mm_s2: 16420}
+        MZV: {freq_hz: 63.6, vibrations_pct: 0.5, smoothing: 0.051, max_accel_mm_s2: 11840}
+        EI: {freq_hz: 77.2, vibrations_pct: 0.0, smoothing: 0.055, max_accel_mm_s2: 10980}
+        2HUMP_EI: {freq_hz: 97.8, vibrations_pct: 0.0, smoothing: 0.058, max_accel_mm_s2: 10450}
+        3HUMP_EI: {freq_hz: 120.2, vibrations_pct: 0.0, smoothing: 0.058, max_accel_mm_s2: 10290}
+      y_fits:
+        ZV: {freq_hz: 45.0, vibrations_pct: 6.3, smoothing: 0.079, max_accel_mm_s2: 7830}
+        MZV: {freq_hz: 41.4, vibrations_pct: 0.3, smoothing: 0.120, max_accel_mm_s2: 5020}
+        EI: {freq_hz: 50.6, vibrations_pct: 0.0, smoothing: 0.127, max_accel_mm_s2: 4720}
+        2HUMP_EI: {freq_hz: 64.0, vibrations_pct: 0.0, smoothing: 0.134, max_accel_mm_s2: 4480}
+        3HUMP_EI: {freq_hz: 78.6, vibrations_pct: 0.0, smoothing: 0.136, max_accel_mm_s2: 4410}
+    source: "Shake&Tune v6.0.0 inputshaper_20260911_084127_axis_X/Y.png, https://discord.com/channels/460117602945990666/1547740267950514189/1548005379265531925"
+    notes: "After the 07:23 TMC2209 repeat, the owner adjusted both belts to dial 2.0 on a ~150 mm gauge span at Y=115. The earlier 1.4 was checked at (155,300,10) and is below the published calibration. Probe config retained from 06:40. Run current assumed. Same machine and morning as the cold entry."
 
   - id: voron_trident_r2_tap_achilles
     name: Formbot Voron Trident R2 300 + Voron Tap (AchillesUltimate)
@@ -177,7 +254,7 @@ machines:
     measured:
       x_freq_hz: 50.3
       x_shaper: RAW
-      y_freq_hz: 36.9
+      y_freq_hz: 37.7  # Dominant bin of the same summed, normalized PSD used below.
       y_shaper: RAW
       y_range_hz: [36.1, 37.7]
       # Peak and half-power damping of the shaper-fit PSD of the same CSVs (psd_xyz / f, 1.6 Hz
@@ -207,7 +284,7 @@ machines:
         x_beam_profile: cnc_al_truss_voron24_lw
         carriage_mass_g: 165.0
         belt:
-          pretension_n: 9.3  # 2.1 PFMakes
+          pretension_n: 12.23  # PF Makes 2.1, EPDM 11.12 N, neoprene 13.34 N
       kinematics:
         build_volume_mm: [250, 250, 230]
         xy_stepper:
@@ -346,6 +423,86 @@ machines:
       y_max_accel_mm_s2: 22480
     source: "Monolith Discord thread \"Nef's 250 Trident Monolith Rebuild\" (zyglotop, 2026-08-17; 20261129_nef_trident250_awd_sphinx_shaper.json)"
     notes: "Shake&Tune pulse-only, ADXL on Beacon. X w0 127.2 Hz, Y w0 85.3 Hz with a 2nd Y peak at 125.5 Hz. Run current 3.0 A stated 2026-09-08. The 2026-07-27 graphs (belts ~205 Hz, lower current) read X MZV 127.0 / Y MZV 85.8. The graphs are stamped 07/30/26 00:51, but the printer clock runs about 17 days behind (a graph stamped 07/29 23:41 was posted 2026-08-15, msg 1538311993587662858), so run_date is the post date."
+
+  - id: voron_trident_300_doom_awd_10mm_hydrorubi
+    name: HydroCarbon Doom Trident 300 AWD 10mm + Carbonara + Trinity (HydroRubi16)
+    tier: 1
+    evidence: shaketune_graph
+    firmware:
+      name: kalico  # confirmed Kalico (msg 1512156421301469344, 2026-06-04)
+      run_date: 2026-04-02
+      tool: shaketune  # v6.0.0 on X (2026-04-02), v5.1.1 on Y (2026-03-31)
+      test_max_freq_hz: 200
+      max_shaper_freq_hz: 200
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    overrides:
+      frame:
+        width_mm: 500
+        depth_mm: 500
+        height_mm: 550
+        profile: extrusion_2040
+        upright_profile: extrusion_4040
+        bracing: cast_corner_brackets
+        enclosed_panels: true
+        panel_mounting: bolted_structural
+        panel_material: aluminum_6061_t6
+        panel_thickness_mm: 4.7
+      gantry:
+        drive_mode: awd
+        belt_routing: monolith_short
+        hardware_kit: monolith_printed_awd  # Printed Monolith AWD 10 mm in 3DXTech ezPC+CF
+        double_shear_pulleys: true
+        x_beam_profile: cf_tube_20x20_carbonara
+        x_rail_profile: mgn12_rail  # Airtac X rail
+        y_rail_profile: mgn9_rail  # Hiwin Y rails
+        y_rail_mount: inner
+        carriage_mass_g: 228.0  # Monolith sheet-metal 9/10 mm XY joints + MGN9H pair (PrintDB assemblies/gantries/monolith-sheet-metal-xy-joints-9mm-mgn9h-pair)
+        belt:
+          type: gt2_10mm
+          core: fiberglass
+          pretension_n: 47.1  # 200 Hz cold pluck on 150 mm span (reg factor 2.0; scales from 253.3 Hz = 17.0 lbf / 75.6 N hot-chamber calc, msg 1489625143541235772)
+      kinematics:
+        build_volume_mm: [300, 300, 238]
+        xy_stepper:
+          preset_id: ldo_2504ah_s45r
+          name: LDO 42STH48-2504AH-S45R (48 V)
+          holding_torque_nm: 0.55
+          rated_current_a: 2.5
+          run_current_a: 2.2
+          phase_resistance_ohm: 1.2
+          inductance_mh: 1.5
+          rotor_inertia_kg_m2: 8.45e-6
+          motor_mass_g: 372
+          supply_voltage_v: 48.0
+      toolhead:
+        preset_id: trinity_1_6_chube
+    measured:
+      x_freq_hz: 132.0
+      x_shaper: MZV
+      x_recommended: MZV  # S&T v6.0.0 'For low vibrations: MZV @ 132.0 Hz' (2026-04-02, ApH=125), msg 1489266917679304854
+      x_fits:  # S&T v6.0.0 table on IMG_1367.png, msg 1489266917679304854
+        ZV: {freq_hz: 136.8, vibrations_pct: 4.4, smoothing: 0.013, max_accel_mm_s2: 72630}
+        MZV: {freq_hz: 132.0, vibrations_pct: 0.1, smoothing: 0.015, max_accel_mm_s2: 51170}
+        EI: {freq_hz: 158.0, vibrations_pct: 0.0, smoothing: 0.016, max_accel_mm_s2: 46260}
+        2HUMP_EI: {freq_hz: 197.8, vibrations_pct: 0.0, smoothing: 0.018, max_accel_mm_s2: 43140}
+        3HUMP_EI: {freq_hz: 199.8, vibrations_pct: 0.0, smoothing: 0.024, max_accel_mm_s2: 28850}
+      x_peak_hz: 132.3  # Shake&Tune w0 (split 125/135 Hz peak from 3.8 mm 10 mm belt-clamp misalignment; S&T printed zeta=0.085 spans both peaks, omitted from single-mode damping)
+      x_max_accel_mm_s2: 51170
+      y_freq_hz: 92.0
+      y_shaper: MZV
+      y_recommended: EI  # S&T v5.1.1 'For low vibrations: EI @ 106.0 Hz' (performance: MZV @ 92.0 Hz), msg 1488705998104559728
+      y_fits:  # S&T v5.1.1 table on IMG_1355.png (2026-03-31, ApH=125), msg 1488705998104559728
+        ZV: {freq_hz: 96.8, vibrations_pct: 7.0, smoothing: 0.021, max_accel_mm_s2: 36030}
+        MZV: {freq_hz: 92.0, vibrations_pct: 1.4, smoothing: 0.026, max_accel_mm_s2: 24690}
+        EI: {freq_hz: 106.0, vibrations_pct: 0.0, smoothing: 0.030, max_accel_mm_s2: 20580}
+        2HUMP_EI: {freq_hz: 141.0, vibrations_pct: 0.0, smoothing: 0.031, max_accel_mm_s2: 21530}
+        3HUMP_EI: {freq_hz: 149.8, vibrations_pct: 0.0, smoothing: 0.039, max_accel_mm_s2: 15750}
+      y_peak_hz: 91.3  # Shake&Tune w0
+      y_damping_ratio: 0.032
+      y_max_accel_mm_s2: 24690
+    source: "Monolith Discord thread \"Hydrorubi's Doom Trident\" (hydrorubi, 2026-04-02; 20261204_hydrocarbon_doom_trident_awd_10mm.json; https://github.com/HydroRubi16/HydroCarbon)"
+    notes: "HydroCarbon: LDO 300-cube Doom corners (550 mm), 4040 bottom sides/back, 2040 Y/top/front, 4.7 mm Al structural panels + 6.3 mm Al bottom plate + 3.5 mm CF interior. Printed Monolith AWD 10 mm (3DXTech ezPC+CF) + sheet-metal XY joints + Carbonara CF X-beam + 10 mm EPDM belts + Trinity (modded 10 mm) + Chube Compact + CNC Sherpa Mini V3. Y graph (2026-03-31) was at 1.3 reg factor cold; X graph (2026-04-02) was at 200 Hz cold (reg factor 2.0), with Relative Belts 99.4% similarity (alpha ~90 Hz, beta ~112 Hz, gamma ~132-137 Hz). Later on 2026-09-14 after fixing the 10 mm Trinity belt clamp spacing (3.8 mm -> 2.7-3.2 mm), Kalico calibrate_shaper X rose to MZV 141.6 Hz (0.0% vibr, accel<=59,100 mm/s^2; ZV 149.4 Hz, EI 169.0 Hz, msg 1549124305449787485)."
 
   - id: cw_monolith_300_awd_20250710
     name: CloakedWayne Monolith 300 Testbed AWD (LDO CNC MGN9H, 2.5A)
@@ -882,7 +1039,7 @@ machines:
     overrides:
       gantry:
         belt:
-          pretension_n: 9.8  # 2.2 PFMakes
+          pretension_n: 13.90  # PF Makes 2.2, EPDM 13.34 N, neoprene 14.455 N
       toolhead:
         preset_id: a4t_beacon
         name: A4T + WW-BMG + CNC XOL Carriage + Beacon RevH
@@ -1124,7 +1281,7 @@ machines:
         double_shear_pulleys: true
         y_rail_mount: bottom
         belt:
-          pretension_n: 9.3  # PFMakes v3 = 2.1 on 150 mm 6 mm GT2 span (~9.3 N)
+          pretension_n: 12.23  # PF Makes v3 dial 2.1 on 6 mm GT2, compound unknown
       kinematics:
         build_volume_mm: [350, 350, 330]
         square_corner_velocity_mm_s: 7.0
@@ -1174,7 +1331,7 @@ machines:
       y_damping_ratio: 0.094
       y_max_accel_mm_s2: 3500
     source: "VORONDesign Discord #voron_resonance_basic_help (raynard, 2026-12-01, thread 1577130716343304192)"
-    notes: "Voron 2.4r2 350 LDO Rev D (Leviathan + Nitehawk-SB USB umbilical + PUG + Nitinol wire rubbing on X-beam), StealthBurner + CW2 + Revo Voron + Printed Tap, SBFI/BZI/pin mod/GE5C/double shear, 6 mm XY belts (PFMakes 2.1 ~9.3 N), 9 mm Z belts. X Peak 2 @ 126.1 Hz pulls S&T to 3HUMP_EI @ 94.8 Hz; Belts 95.8% similarity; AXES_MAP motion noise 883 mm/s^2 (stationary 18.9/19.4/37.6 mm/s^2)."
+    notes: "Voron 2.4r2 350 LDO Rev D (Leviathan + Nitehawk-SB USB umbilical + PUG + Nitinol wire rubbing on X-beam), StealthBurner + CW2 + Revo Voron + Printed Tap, SBFI/BZI/pin mod/GE5C/double shear, 6 mm XY belts (PF Makes 2.1, 11.12–13.34 N), 9 mm Z belts. X Peak 2 @ 126.1 Hz pulls S&T to 3HUMP_EI @ 94.8 Hz; Belts 95.8% similarity; AXES_MAP motion noise 883 mm/s^2 (stationary 18.9/19.4/37.6 mm/s^2)."
 
   - id: voron_24_350_cnctap_xol_bsmt
     name: Voron 2.4 350 + Vitalii CNC Tap + XOL Umbilical (bsmt)
@@ -1703,8 +1860,9 @@ machines:
         carriage_mass_g: 214.0  # LDO Monolith CNC kit default
         belt:
           type: gt2_9mm
-          pretension_n: 17.8  # "a ~4 on the pf makes belt tension meter" (msg 1559234399495782591), read as lbf like the other PF Makes rows
+          pretension_n: 29.40  # PF Makes ~4 (msg 1559234399495782591), above both columns. Lower-bound scenario.
       kinematics:
+        shaper_accel_per_hz_mm_s2: 75.0  # Shake&Tune graph for this run
         xy_stepper:
           preset_id: stepperonline_2504s
           name: STEPPERONLINE 17HS19-2504S-H-V1
@@ -1804,8 +1962,9 @@ machines:
         carriage_mass_g: 214.0
         belt:
           type: gt2_9mm
-          pretension_n: 17.8  # last reading (2026-10-11); he planned on 10-12 to lower it a little, not confirmed
+          pretension_n: 29.40  # Prior run’s lower-bound scenario carried forward; the later operating tension is unknown.
       kinematics:
+        shaper_accel_per_hz_mm_s2: 75.0  # Shake&Tune graph for this run
         xy_stepper:
           preset_id: ldo_2504ah_s45r
           name: Monolith LDO 42STH48-2504AH-S45R
@@ -1908,6 +2067,8 @@ machines:
           type: gt2_10mm
           pretension_n: 58.0  # ~2RF on 10 mm belts (dderg: 12 mm @ 2RF ~ 70 N -> 10 mm @ 2RF ~ 58 N)
       kinematics:
+        shaper_accel_per_hz_mm_s2: 90.0  # Shake&Tune graph for this run
+        shaper_pulse_only: true
         build_volume_mm: [350, 350, 330]
         square_corner_velocity_mm_s: 5.0  # printed on both Shake&Tune graphs
         xy_stepper:
@@ -1987,6 +2148,209 @@ machines:
       Z joints gave minimal change); Y clean single peak 88.5 Hz (zeta 0.034). Unsourced / estimated: dressed
       toolhead mass (not weighed; modeled as 301 g excl. Chube Air + 12.5 g rear breakout PCB), accelerometer
       location (nozzle ADXL assumed), and test chamber temperature (25 C assumed).
+
+  - id: braslav_hm350_2wd_120hz_stas
+    name: Braslav Robotics HM350 3030 Monolith 2WD 10mm (Stas_Robotmaker, 120 Hz)
+    tier: 1
+    evidence: shaketune_graph  # inputshaper_20250509_194756_axis_X/Y.png, msg 1370479853127602267
+    firmware:
+      name: kalico  # Kalico bleeding-edge-v2 (9 shapers: SMOOTH_ZV..SMOOTH_SI + MZV/EI/2HUMP_EI)
+      run_date: 2025-05-09
+      pick_rule: kalico
+      shaper_ei_defs: closed_form  # EI/MZV ratios 1.172 (X) and 1.146 (Y)
+      tool: shaketune  # v5.1.1-2-gc8ef451
+      test_max_freq_hz: 150
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    overrides:
+      frame:
+        width_mm: 530
+        depth_mm: 530
+        height_mm: 580
+        profile: extrusion_3030
+        upright_profile: extrusion_3030
+        enclosed_panels: true
+        panel_mounting: bolted_structural
+        panel_material: polycarbonate
+        panel_thickness_mm: 5.0
+        chamber_temp_c: 25.0
+      gantry:
+        drive_mode: 2wd
+        belt_routing: monolith_short
+        hardware_kit: monolith_sheet_2wd
+        bracket_material: aluminum_5052_sheet
+        double_shear_pulleys: true
+        x_beam_profile: al_tube_20x20x2  # 430 mm long 2 mm Al SHS (msg 1419057264626634923, 1425006917754949665)
+        x_beam_material: aluminum_6063_t5
+        x_rail_profile: mgn12_rail  # standard solid MGN12H X rail (msg 1419057264626634923)
+        y_rail_profile: mgn9_rail
+        x_rail_mount: front
+        y_rail_mount: inner
+        carriage_mass_g: 228.0  # laser-cut sheet-metal Monolith XY joints + MGN9H pair
+        belt:
+          type: gt2_10mm  # 10 mm non-EPDM GT2 fiberglass (msg 1370479853127602267, 1377948899930538114)
+          core: fiberglass
+          pretension_n: 16.02  # 120 Hz pluck on 150 mm span: 4 * 0.01236 * 0.15^2 * 120^2
+      kinematics:
+        build_volume_mm: [350, 350, 350]
+        shaper_accel_per_hz_mm_s2: 200.0  # printed on both Shake&Tune graphs (ApH: 200.0)
+        shaper_pulse_only: true
+        square_corner_velocity_mm_s: 20.0  # printed on both Shake&Tune graphs
+        xy_stepper:
+          preset_id: ldo_2504ac  # swapped from knocking 2804s on 2025-05-06 (msg 1369259940635476068), 48 V on BTT Kraken (msg 1382672654598803477)
+          run_current_a: 2.0  # ESTIMATE: not printed in thread
+          supply_voltage_v: 48.0
+      toolhead:
+        preset_id: sheethead  # Official Nicorn Sheethead_VZDuct v1.step Tet10 bolted assembly (msg 1370794455287861328)
+        total_mass_g: 310.0  # 295 g Sheethead + Orbiter 2 + MGN12H + ~15 g stepper-driven CPAP flap on toolhead (excl. hotend)
+        hotend:
+          preset_id: mellow_goliath_air  # Contender UHF stand-in (shorter Goliath-style UHF, Rapido UHF length/mount)
+      bed:
+        size_mm: [350, 350]
+        mass_g: 3600
+    measured:
+      x_freq_hz: 82.8
+      x_shaper: SMOOTH_EI
+      x_recommended: SMOOTH_EI  # "For low vibrations: SMOOTH_EI @ 82.8 Hz"; perf line: MZV @ 82.6 Hz
+      x_fits:
+        SMOOTH_ZV: {freq_hz: 18.0, vibrations_pct: 0.7, smoothing: 0.558, max_accel_mm_s2: 0}
+        SMOOTH_MZV: {freq_hz: 82.8, vibrations_pct: 0.5, smoothing: 0.064, max_accel_mm_s2: 17960}
+        SMOOTH_EI: {freq_hz: 82.8, vibrations_pct: 0.0, smoothing: 0.068, max_accel_mm_s2: 15530}
+        SMOOTH_2HUMP_EI: {freq_hz: 83.5, vibrations_pct: 0.0, smoothing: 0.070, max_accel_mm_s2: 14940}
+        SMOOTH_ZVD_EI: {freq_hz: 95.2, vibrations_pct: 0.0, smoothing: 0.075, max_accel_mm_s2: 12810}
+        SMOOTH_SI: {freq_hz: 83.7, vibrations_pct: 0.0, smoothing: 0.070, max_accel_mm_s2: 14860}
+        MZV: {freq_hz: 82.6, vibrations_pct: 2.2, smoothing: 0.061, max_accel_mm_s2: 18960}
+        EI: {freq_hz: 96.8, vibrations_pct: 0.4, smoothing: 0.066, max_accel_mm_s2: 15820}
+        2HUMP_EI: {freq_hz: 119.2, vibrations_pct: 0.2, smoothing: 0.077, max_accel_mm_s2: 12760}
+      x_peak_hz: 84.3
+      x_damping_ratio: 0.049
+      x_max_accel_mm_s2: 15530
+      y_freq_hz: 49.4
+      y_shaper: SMOOTH_MZV
+      y_recommended: SMOOTH_MZV  # "For low vibrations: SMOOTH_MZV @ 49.4 Hz"; perf line: SMOOTH_ZV @ 52.0 Hz
+      y_fits:
+        SMOOTH_ZV: {freq_hz: 52.0, vibrations_pct: 1.8, smoothing: 0.110, max_accel_mm_s2: 6150}
+        SMOOTH_MZV: {freq_hz: 49.4, vibrations_pct: 0.0, smoothing: 0.131, max_accel_mm_s2: 4080}
+        SMOOTH_EI: {freq_hz: 50.6, vibrations_pct: 0.0, smoothing: 0.137, max_accel_mm_s2: 3690}
+        SMOOTH_2HUMP_EI: {freq_hz: 50.7, vibrations_pct: 0.0, smoothing: 0.142, max_accel_mm_s2: 3410}
+        SMOOTH_ZVD_EI: {freq_hz: 57.0, vibrations_pct: 0.0, smoothing: 0.158, max_accel_mm_s2: 2630}
+        SMOOTH_SI: {freq_hz: 50.5, vibrations_pct: 0.0, smoothing: 0.144, max_accel_mm_s2: 3300}
+        MZV: {freq_hz: 49.4, vibrations_pct: 1.2, smoothing: 0.125, max_accel_mm_s2: 4600}
+        EI: {freq_hz: 56.6, vibrations_pct: 0.3, smoothing: 0.142, max_accel_mm_s2: 3460}
+        2HUMP_EI: {freq_hz: 71.0, vibrations_pct: 0.2, smoothing: 0.160, max_accel_mm_s2: 2440}
+      y_peak_hz: 49.9
+      y_damping_ratio: 0.040
+      y_max_accel_mm_s2: 4080
+    source: "Monolith Discord thread 'Braslav Robotics HM350 - a 3030 frame Monolith-based CoreXY printer' (Stas_Robotmaker, 2025-05-09, https://discord.com/channels/1227971059764953230/1319916859276918824/1370479853127602267; 20261204_braslav_hm350_monolith_3030.json)"
+    notes: >-
+      Controlled same-machine belt-tension A/B pair with braslav_hm350_2wd_190hz_stas (1 day apart,
+      identical hardware). Full 3030 frame (5 mm PC panels, 3 mm Al bottom), custom 3030 laser-cut
+      sheet-metal Monolith 2WD, 430 mm 20x20x2 mm Al SHS X-beam, standard MGN12H X rail, 10 mm
+      non-EPDM GT2 fiberglass belts tensioned to 120 Hz @ 150 mm (~16.0 N), LDO 2504 @ 48 V on BTT
+      Kraken with shaft couplers, Sheethead Al-plate CPAP toolhead + Orbiter + Contender UHF +
+      Cartographer. Unsourced/estimated: dressed Sheethead mass (~340 g), XY run current (~2.0 A).
+
+  - id: braslav_hm350_2wd_190hz_stas
+    name: Braslav Robotics HM350 3030 Monolith 2WD 10mm (Stas_Robotmaker, 190 Hz)
+    tier: 1
+    evidence: shaketune_graph  # inputshaper_20250510_100049_axis_X/Y.png, msg 1370691862041591818
+    firmware:
+      name: kalico  # Kalico bleeding-edge-v2 (9 shapers: SMOOTH_ZV..SMOOTH_SI + MZV/EI/2HUMP_EI)
+      run_date: 2025-05-10
+      pick_rule: kalico
+      shaper_ei_defs: closed_form  # EI/MZV ratios 1.150 (X) and 1.146 (Y)
+      tool: shaketune  # v5.1.1-2-gc8ef451
+      test_max_freq_hz: 150
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    overrides:
+      frame:
+        width_mm: 530
+        depth_mm: 530
+        height_mm: 580
+        profile: extrusion_3030
+        upright_profile: extrusion_3030
+        enclosed_panels: true
+        panel_mounting: bolted_structural
+        panel_material: polycarbonate
+        panel_thickness_mm: 5.0
+        chamber_temp_c: 25.0
+      gantry:
+        drive_mode: 2wd
+        belt_routing: monolith_short
+        hardware_kit: monolith_sheet_2wd
+        bracket_material: aluminum_5052_sheet
+        double_shear_pulleys: true
+        x_beam_profile: al_tube_20x20x2
+        x_beam_material: aluminum_6063_t5
+        x_rail_profile: mgn12_rail
+        y_rail_profile: mgn9_rail
+        x_rail_mount: front
+        y_rail_mount: inner
+        carriage_mass_g: 228.0
+        belt:
+          type: gt2_10mm
+          core: fiberglass
+          pretension_n: 40.16  # 190 Hz pluck on 150 mm span: 4 * 0.01236 * 0.15^2 * 190^2
+      kinematics:
+        build_volume_mm: [350, 350, 350]
+        shaper_accel_per_hz_mm_s2: 200.0
+        shaper_pulse_only: true
+        square_corner_velocity_mm_s: 20.0
+        xy_stepper:
+          preset_id: ldo_2504ac
+          run_current_a: 2.0
+          supply_voltage_v: 48.0
+      toolhead:
+        preset_id: sheethead
+        total_mass_g: 310.0
+        hotend:
+          preset_id: mellow_goliath_air
+      bed:
+        size_mm: [350, 350]
+        mass_g: 3600
+    measured:
+      x_freq_hz: 96.4
+      x_shaper: SMOOTH_EI
+      x_recommended: SMOOTH_EI  # "For low vibrations: SMOOTH_EI @ 96.4 Hz"; perf line: MZV @ 96.0 Hz
+      x_fits:
+        SMOOTH_ZV: {freq_hz: 18.0, vibrations_pct: 0.5, smoothing: 0.558, max_accel_mm_s2: 0}
+        SMOOTH_MZV: {freq_hz: 96.2, vibrations_pct: 0.3, smoothing: 0.052, max_accel_mm_s2: 26050}
+        SMOOTH_EI: {freq_hz: 96.4, vibrations_pct: 0.0, smoothing: 0.056, max_accel_mm_s2: 22740}
+        SMOOTH_2HUMP_EI: {freq_hz: 96.7, vibrations_pct: 0.0, smoothing: 0.057, max_accel_mm_s2: 21640}
+        SMOOTH_ZVD_EI: {freq_hz: 108.8, vibrations_pct: 0.0, smoothing: 0.063, max_accel_mm_s2: 18060}
+        SMOOTH_SI: {freq_hz: 96.5, vibrations_pct: 0.0, smoothing: 0.058, max_accel_mm_s2: 21300}
+        MZV: {freq_hz: 96.0, vibrations_pct: 1.9, smoothing: 0.050, max_accel_mm_s2: 26970}
+        EI: {freq_hz: 110.4, vibrations_pct: 0.4, smoothing: 0.056, max_accel_mm_s2: 21710}
+        2HUMP_EI: {freq_hz: 100.8, vibrations_pct: 0.0, smoothing: 0.096, max_accel_mm_s2: 8010}
+      x_peak_hz: 95.4
+      x_damping_ratio: 0.064
+      x_max_accel_mm_s2: 22740
+      y_freq_hz: 57.8
+      y_shaper: SMOOTH_MZV
+      y_recommended: SMOOTH_MZV  # "For low vibrations: SMOOTH_MZV @ 57.8 Hz"; perf line: SMOOTH_ZV @ 59.4 Hz
+      y_fits:
+        SMOOTH_ZV: {freq_hz: 59.4, vibrations_pct: 1.8, smoothing: 0.091, max_accel_mm_s2: 9240}
+        SMOOTH_MZV: {freq_hz: 57.8, vibrations_pct: 0.0, smoothing: 0.105, max_accel_mm_s2: 6730}
+        SMOOTH_EI: {freq_hz: 59.2, vibrations_pct: 0.0, smoothing: 0.109, max_accel_mm_s2: 6130}
+        SMOOTH_2HUMP_EI: {freq_hz: 59.3, vibrations_pct: 0.0, smoothing: 0.113, max_accel_mm_s2: 5720}
+        SMOOTH_ZVD_EI: {freq_hz: 66.8, vibrations_pct: 0.0, smoothing: 0.125, max_accel_mm_s2: 4600}
+        SMOOTH_SI: {freq_hz: 59.1, vibrations_pct: 0.0, smoothing: 0.114, max_accel_mm_s2: 5580}
+        MZV: {freq_hz: 57.4, vibrations_pct: 1.9, smoothing: 0.100, max_accel_mm_s2: 7230}
+        EI: {freq_hz: 65.8, vibrations_pct: 0.5, smoothing: 0.114, max_accel_mm_s2: 5560}
+        2HUMP_EI: {freq_hz: 61.0, vibrations_pct: 0.0, smoothing: 0.202, max_accel_mm_s2: 1170}
+      y_peak_hz: 57.8
+      y_damping_ratio: 0.043
+      y_max_accel_mm_s2: 6730
+    source: "Monolith Discord thread 'Braslav Robotics HM350 - a 3030 frame Monolith-based CoreXY printer' (Stas_Robotmaker, 2025-05-10, https://discord.com/channels/1227971059764953230/1319916859276918824/1370691862041591818; 20261204_braslav_hm350_monolith_3030.json)"
+    notes: >-
+      Exact same machine as braslav_hm350_2wd_120hz_stas re-tensioned from 120 Hz to 190 Hz @ 150 mm
+      (~40.2 N): X rose +13.2% (w0 84.3 -> 95.4 Hz, MZV 82.6 -> 96.0 Hz) and Y rose +15.8% (w0 49.9
+      -> 57.8 Hz, MZV 49.4 -> 57.4 Hz). Follow-up runs on the same printer after 5 months of use and
+      adding hotend + extruder water-cooling blocks (unknown belt tension / added mass): 2025-10-13
+      Shake&Tune v5.2.1 (msg 1427357982630608937) gave X w0=91.0 Hz (MZV 90.0, SMOOTH_EI 91.6) / Y
+      w0=55.4 Hz (MZV 55.0, SMOOTH_MZV 55.0); 2026-05-06 ResHelper at SCV=5 (msg 1501642248474071130)
+      gave X MZV 89.6 Hz / SMOOTH_EI 89.2 Hz (dr 0.0645) and Y MZV 55.2 Hz / SMOOTH_MZV 54.8 Hz (dr 0.0421).
 
   # =========================================================================
   # TIER 2: Community Multi-Build Consensus References
@@ -2115,6 +2479,8 @@ machines:
         belt:
           pretension_n: 9.04  # 110.0 Hz on 150 mm span
       kinematics:
+        shaper_accel_per_hz_mm_s2: 100.0  # Shake&Tune graph for this run
+        shaper_pulse_only: true
         xy_stepper:
           run_current_a: 0.636
       toolhead:
@@ -2173,6 +2539,8 @@ machines:
         belt:
           pretension_n: 9.04
       kinematics:
+        shaper_accel_per_hz_mm_s2: 100.0  # Shake&Tune graph for this run
+        shaper_pulse_only: true
         xy_stepper:
           run_current_a: 0.636
       toolhead:
@@ -2213,6 +2581,195 @@ machines:
     source: "VORONDesign Discord #First V0.2 Build and VFAs correction (Grim Reaper, 2026-11-12, msg 1570506957947801610)"
     notes: "48 minutes before nozzle run on identical hardware. Front printed cowl mount amplifies 68.6 Hz roll/cowl mode, inverting X < Y (67.4 vs 90.2 Hz MZV)."
 
+  - id: hero_v24_300_4040_awd_takeoff_wc
+    name: Hero 4040/4020 V2.4 300 Monolith AWD + Carbonara + Takeoff WC (Hero_Gamer_2119)
+    tier: 1
+    evidence: shaketune_graph  # inputshaper_20260707_193003_axis_X.png & inputshaper_20260707_184455_axis_Y.png, msg 1524131794025451640
+    firmware:
+      name: kalico  # Shake&Tune v6.0.0 fits Kalico's 9 shapers (SMOOTH_ZV..SMOOTH_SI + MZV/EI/2HUMP_EI)
+      run_date: 2026-07-07
+      tool: shaketune
+      test_max_freq_hz: 200
+      max_shaper_freq_hz: 200
+    architecture: corexy
+    base_preset: voron_monolith_awd.yaml
+    overrides:
+      frame:
+        width_mm: 500
+        depth_mm: 500
+        height_mm: 500
+        profile: extrusion_2040  # DoomCube 4040/4020 frame (msg 1366900310030946325)
+        upright_profile: extrusion_4040
+        panel_material: stainless_304  # 5 mm 306 stainless panels + 5 mm spacer plates (~10 kg each, msgs 1372581428268630096 & 1387363754689433624)
+        panel_thickness_mm: 5.0
+        chamber_insulation_mm: 10.0  # 10 mm PIR/foam + aluminized fiberglass (msg 1500465663343595601)
+        chamber_temp_c: 25.0  # test temperature not stated; room temp assumed (chamber heater test followed IS run)
+      gantry:
+        hardware_kit: monolith_ldo_cnc_awd  # LDO CNC Monolith 9 mm AWD (upgraded from sheet metal by 2026-06-04, msg 1512170091998085383)
+        drive_mode: awd
+        x_beam_profile: cf_tube_20x20_carbonara  # Carbonara CF X-beam (msg 1512170091998085383)
+        cf_rail_mounting: two_wall_clamped_inserts
+        x_rail_profile: mgn12_rail
+        y_rail_profile: mgn9_rail
+        carriage_mass_g: 256.0  # LDO CNC + MGN9H dressed pair
+        z_joint_type: double  # dual-carriage / double SLM Z-joints on flying gantry (msgs 1512107059330551979 & 1512117844526108834)
+        z_joint_material: slm
+        belt:
+          type: gt2_9mm  # 9 mm belts (msgs 1394399261164310728 & 1536766204499198055)
+          pulley_teeth: 20  # rotation_distance: 40 (msg 1530335658441183364)
+          pretension_n: 65.0  # ASSUMED high 9 mm AWD tension (far exceeds 6-7 lbf Voron tension, msg 1474773990768640152; exact value unstated)
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 75.0  # printed on both Shake&Tune v6.0.0 graphs
+        shaper_pulse_only: true  # Mode: PULSE-ONLY -- ApH: 75.0
+        build_volume_mm: [300, 300, 300]  # position_max: 300 (msg 1530335658441183364)
+        square_corner_velocity_mm_s: 25.0  # printed on both Shake&Tune v6.0.0 graphs
+        xy_stepper:
+          preset_id: kraken_motor_v2  # LDO Kraken V2 5 mm shaft water-cooled steppers (msgs 1393755235025162430, 1524108382343004211, 1529900896949895329)
+          run_current_a: 2.75  # [tmc5160 stepper_x] run_current: 2.75, sense_resistor: 0.033 (msg 1530335658441183364)
+          supply_voltage_v: 48.0  # 48 V conversion (msg 1272660234430840902)
+      toolhead:
+        preset_id: takeoff_wc  # Water-Cooled Takeoff v2.2 SLM + LGX Lite Pro + dual 3628 + Beacon (msgs 1475290990393819369, 1524054017414795284, 1543030621654483034)
+        mount_material: slm_aluminum
+        total_mass_g: 435.0  # 420 g takeoff_wc CAD/datasheet sum + ~15 g custom Magneto filament-cutter top-plate hardware (msg 1386463449562742784)
+        accelerometer_source: probe_beacon  # Beacon RevH (msgs 1407107357669986487 & 1530325272312811680)
+        hotend:
+          preset_id: chube_conduction  # Chube Conduction + 0.5 mm TC Undertaker (msgs 1475290990393819369 & 1526690717190328443)
+      bed:
+        size_mm: [300, 300]
+        z_drive: belted_quad_z
+    measured:  # Kalico Shake&Tune v6.0.0 PULSE-ONLY, ApH=75.0, SCV=25.0 mm/s, 2026-07-07 (msg 1524131794025451640)
+      x_freq_hz: 123.2
+      x_shaper: SMOOTH_MZV
+      x_max_accel_mm_s2: 43170
+      x_recommended: SMOOTH_MZV
+      x_fits:
+        SMOOTH_ZV: {freq_hz: 19.0, vibrations_pct: 0.1, smoothing: 0.555, max_accel_mm_s2: 0}
+        SMOOTH_MZV: {freq_hz: 123.2, vibrations_pct: 0.1, smoothing: 0.045, max_accel_mm_s2: 43170}
+        SMOOTH_EI: {freq_hz: 125.6, vibrations_pct: 0.0, smoothing: 0.047, max_accel_mm_s2: 39320}
+        SMOOTH_2HUMP_EI: {freq_hz: 126.3, vibrations_pct: 0.0, smoothing: 0.048, max_accel_mm_s2: 37660}
+        SMOOTH_ZVD_EI: {freq_hz: 142.2, vibrations_pct: 0.0, smoothing: 0.052, max_accel_mm_s2: 31540}
+        SMOOTH_SI: {freq_hz: 125.9, vibrations_pct: 0.0, smoothing: 0.048, max_accel_mm_s2: 36980}
+        MZV: {freq_hz: 120.4, vibrations_pct: 3.6, smoothing: 0.043, max_accel_mm_s2: 42310}
+        EI: {freq_hz: 139.2, vibrations_pct: 1.0, smoothing: 0.048, max_accel_mm_s2: 35140}
+        2HUMP_EI: {freq_hz: 126.4, vibrations_pct: 0.0, smoothing: 0.082, max_accel_mm_s2: 12610}
+      x_peak_hz: 123.7
+      x_damping_ratio: 0.041
+      y_freq_hz: 105.4
+      y_shaper: MZV
+      y_max_accel_mm_s2: 31010
+      y_recommended: MZV  # Shake&Tune: "For performance: MZV @ 105.4 Hz", "For low vibrations: SMOOTH_2HUMP_EI @ 63.1 Hz"
+      y_fits:
+        SMOOTH_ZV: {freq_hz: 18.8, vibrations_pct: 0.4, smoothing: 0.565, max_accel_mm_s2: 0}
+        SMOOTH_MZV: {freq_hz: 20.0, vibrations_pct: 1.3, smoothing: 0.589, max_accel_mm_s2: 0}
+        SMOOTH_EI: {freq_hz: 81.8, vibrations_pct: 1.2, smoothing: 0.080, max_accel_mm_s2: 12850}
+        SMOOTH_2HUMP_EI: {freq_hz: 63.1, vibrations_pct: 0.3, smoothing: 0.118, max_accel_mm_s2: 5240}
+        SMOOTH_ZVD_EI: {freq_hz: 68.2, vibrations_pct: 0.2, smoothing: 0.137, max_accel_mm_s2: 3460}
+        SMOOTH_SI: {freq_hz: 62.1, vibrations_pct: 0.2, smoothing: 0.121, max_accel_mm_s2: 4860}
+        MZV: {freq_hz: 105.4, vibrations_pct: 4.3, smoothing: 0.052, max_accel_mm_s2: 31010}
+        EI: {freq_hz: 117.4, vibrations_pct: 2.2, smoothing: 0.061, max_accel_mm_s2: 22480}
+        2HUMP_EI: {freq_hz: 114.8, vibrations_pct: 0.8, smoothing: 0.093, max_accel_mm_s2: 9500}
+      y_peak_hz: 109.3
+      y_damping_ratio: 0.073
+    source: "Monolith Discord thread Hero's 4040/4020 AWD Build (Hero_Gamer_2119, 2026-07-07, msg 1524131794025451640); 20261204_hero_4040_4020_awd_build.json"
+    notes: >-
+      Voron 2.4 300 flying gantry in DoomCube 4040/4020 frame with 5 mm 306 stainless structural panels
+      (~10 kg each + 5 mm spacers + 10 mm PIR/foam + aluminized fiberglass), borosilicate double doors,
+      double SLM Z-joints, LDO CNC Monolith 9 mm AWD gantry (upgraded from sheet metal by 2026-06-04),
+      Carbonara CF X-beam, 20T pulleys, water-cooled LDO Kraken V2 steppers (5 mm shaft) on TMC5160
+      @ 2.75 A / 48 V, Water-Cooled Takeoff SLM toolhead + Chube Conduction + Bondtech LGX Lite Pro +
+      dual Delta 3628 fans + custom Magneto cutter top plate + Beacon RevH. Y graph shows a secondary
+      62.7 Hz mode alongside the 109.3 Hz primary Y peak (and 173.5 Hz tertiary peak). Belt tension
+      is ASSUMED (65 N; exact Hz/lbf not stated).
+
+  - id: sayomi_trident_250_monolith_awd
+    name: Sayomi Trident 250 Monolith AWD (naked 2020, 10mm, UAP V6 + CHC XL)
+    tier: 1
+    evidence: shaketune_graph  # inputshaper_20260323_191349_axis_X.png & inputshaper_20260323_191349_axis_Y.png, msg 1485705615190921418
+    firmware:
+      name: klipper  # Shake&Tune v6.0.0 standard 5-shaper table (ZV/MZV/EI/2HUMP_EI/3HUMP_EI) on Kalico/Klipper
+      run_date: 2026-03-23
+      tool: shaketune
+      test_max_freq_hz: 200
+      max_shaper_freq_hz: 200
+    architecture: corexy
+    base_preset: voron_trident_300.yaml
+    overrides:
+      frame:
+        width_mm: 410
+        depth_mm: 410
+        height_mm: 450
+        profile: extrusion_2020
+        enclosed_panels: false  # naked 2020 frame ("it's nude now", msg 1467900205054689483; "naked 2020 frame", msg 1485705615190921418)
+        panel_mounting: none
+      gantry:
+        hardware_kit: monolith_printed_awd  # annealed PET-CF printed Monolith 9mm AWD gantry (msgs 1467900205054689483, 1487813835027910778)
+        bracket_material: pet_cf_printed  # "Printed PET-CF Monolith (Annealed)" (msg 1467900205054689483)
+        double_shear_pulleys: true
+        drive_mode: awd
+        belt_routing: monolith_short
+        x_beam_profile: extrusion_2020  # 2020 Al X-beam (msgs 1467900205054689483, 1510359685226823822)
+        x_beam_material: aluminum_6063_t5
+        x_rail_profile: mgn12_rail
+        y_rail_profile: mgn9_rail
+        y_rail_mount: inner
+        carriage_mass_g: 254.5  # printed Monolith AWD XY joints from CAD (scripts/monolith_xy_pair_mass.py)
+        belt:
+          type: gt2_10mm  # 10 mm open-loop 2GT belts (msg 1467900205054689483)
+          pulley_teeth: 20
+          pretension_n: 38.07  # 185 Hz pluck on 150 mm span: 4 * 0.01236 * 0.15^2 * 185^2 (msg 1485365196724896024; 195 Hz on 2026-03-15)
+      kinematics:
+        shaper_accel_per_hz_mm_s2: 150.0  # printed on both Shake&Tune v6.0.0 graphs (Mode: PULSE-ONLY -- ApH: 150.0)
+        shaper_pulse_only: true
+        build_volume_mm: [250, 250, 250]
+        square_corner_velocity_mm_s: 15.0  # printed on both Shake&Tune v6.0.0 graphs
+        xy_stepper:
+          preset_id: ldo_2504ah_s45r  # Monolith-labelled LDO 2504 steppers (msg 1467900205054689483)
+          run_current_a: 2.0  # external Mellow TMC5160 on 24V in March 2026 (48V not tested until May 2026)
+          supply_voltage_v: 24.0
+      toolhead:
+        preset_id: uap_v6  # UAP V6 CPAP toolhead w/ Monolith SLM belt clamp + CPAP 7040 + external EBB36 (msg 1467900205054689483)
+        mount_material: pet_cf_printed
+        total_mass_g: 312.0  # UAP V6 CAD rollup excl. hotend (EBB36 mounted externally on frame)
+        accelerometer_source: probe_beacon  # Cartographer onboard ADXL345 (msgs 1467900205054689483, 1501611988340445354)
+        hotend:
+          preset_id: trianglelab_chc_xl  # Trianglelab CHC XL 48g 68.8mm (msg 1467900205054689483)
+      bed:
+        size_mm: [235, 235]  # Ender 3 S1 bed on Trident 250 (msg 1467900205054689483)
+        z_drive: leadscrew_triple
+    measured:  # Klippain Shake&Tune v6.0.0 PULSE-ONLY, ApH=150.0, SCV=15.0 mm/s, 2026-03-23 (msg 1485705615190921418)
+      x_freq_hz: 154.2
+      x_shaper: MZV
+      x_max_accel_mm_s2: 69520
+      x_recommended: MZV
+      x_fits:
+        ZV: {freq_hz: 156.4, vibrations_pct: 5.9, smoothing: 0.022, max_accel_mm_s2: 94380}
+        MZV: {freq_hz: 154.2, vibrations_pct: 0.8, smoothing: 0.022, max_accel_mm_s2: 69520}
+        EI: {freq_hz: 186.8, vibrations_pct: 0.0, smoothing: 0.023, max_accel_mm_s2: 64190}
+        2HUMP_EI: {freq_hz: 199.8, vibrations_pct: 0.0, smoothing: 0.032, max_accel_mm_s2: 43510}
+        3HUMP_EI: {freq_hz: 199.8, vibrations_pct: 0.0, smoothing: 0.042, max_accel_mm_s2: 28320}
+      x_peak_hz: 152.5
+      x_damping_ratio: 0.057
+      y_freq_hz: 114.2
+      y_shaper: MZV
+      y_max_accel_mm_s2: 38500
+      y_recommended: MZV
+      y_fits:
+        ZV: {freq_hz: 121.6, vibrations_pct: 7.0, smoothing: 0.030, max_accel_mm_s2: 57440}
+        MZV: {freq_hz: 114.2, vibrations_pct: 0.7, smoothing: 0.034, max_accel_mm_s2: 38500}
+        EI: {freq_hz: 132.0, vibrations_pct: 0.0, smoothing: 0.037, max_accel_mm_s2: 32560}
+        2HUMP_EI: {freq_hz: 164.0, vibrations_pct: 0.0, smoothing: 0.040, max_accel_mm_s2: 30060}
+        3HUMP_EI: {freq_hz: 195.6, vibrations_pct: 0.0, smoothing: 0.043, max_accel_mm_s2: 28250}
+      y_peak_hz: 108.3
+      # y_damping_ratio: 0.109 omitted from single-peak damping check (merged double-peak Y shoulder: 79.3 Hz + 108.3 Hz + ~120 Hz)
+    source: "Monolith Discord thread Sayos Trident250 AWD with a healthy amount of jank (Sayomi, 2026-03-23, msg 1485705615190921418); 20261204_sayomi_trident250_monolith_awd.json"
+    notes: >-
+      Voron Trident 250 naked 2020 aluminum extrusion frame (no panels) with 2020 Al X-beam, annealed
+      PET-CF printed Monolith 9 mm AWD gantry, 10 mm open-loop 2GT belts tensioned to 185 Hz (195 Hz
+      on 2026-03-15 gave identical w0=152.4 / 108.3 Hz), 4x Monolith LDO 2504 steppers on external
+      Mellow TMC5160 @ 24V, UAP V6 CPAP toolhead w/ Monolith SLM belt clamp + 7040 CPAP + Trianglelab
+      CHC XL hotend + Cartographer ADXL (external EBB36 gen1 on frame), Ender 3 S1 bed. Y graph shows
+      a minor 79.3 Hz secondary mode alongside the 108.3 Hz primary peak.
+
 # ===========================================================================
 # CONTROLLED SAME-MACHINE A/B SWEEPS (Physics Trend & Sensitivity Checks)
 # ===========================================================================
@@ -2242,20 +2799,38 @@ controlled_sweeps:
     source: "CloakedWayne 2025-08-12 stepper run-current sweep"
 
   - id: jeffk_hot_vs_cold_x
-    name: "jeff.k Trident 300: Cold (6.2 N) -> Hot (9.8 N) (X-axis)"
+    name: "jeff.k Trident 300: Cold (dial 1.4) -> Hot (dial 2.2) (X-axis)"
     baseline_machine: voron_trident_300_jeffk_cold
     variant_machine: voron_trident_300_jeffk_hot
     axis: X
-    measured_ratio: 1.132  # 62.7 / 55.4 MZV
+    measured_ratio: 1.144  # hot aggregate 62.7 / cold config 54.8 MZV
     source: "jeff.k 2026-10-20 hot vs cold Trident 300"
 
   - id: jeffk_hot_vs_cold_y
-    name: "jeff.k Trident 300: Cold (6.2 N) -> Hot (9.8 N) (Y-axis)"
+    name: "jeff.k Trident 300: Cold (dial 1.4) -> Hot (dial 2.2) (Y-axis)"
     baseline_machine: voron_trident_300_jeffk_cold
     variant_machine: voron_trident_300_jeffk_hot
     axis: Y
-    measured_ratio: 1.206  # 41.5 / 34.4 MZV
+    measured_ratio: 1.213  # hot aggregate 41.5 / cold config 34.2 MZV
     source: "jeff.k 2026-10-20 hot vs cold Trident 300"
+
+  # The baseline simulation represents both 06:40 and 07:23. Use the later observation
+  # for the paired ratios, without counting it twice in the absolute-frequency score.
+  - id: jeffk_cold_retension_x
+    name: "jeff.k Trident 300: cold belt adjustment, PF Makes dial 1.4 to 2.0 (X-axis)"
+    baseline_machine: voron_trident_300_jeffk_cold
+    variant_machine: voron_trident_300_jeffk_retensioned
+    axis: X
+    measured_ratio: 1.1480  # 63.6 / 55.4 MZV
+    source: "JeffK 2026-09-11 07:23 and 08:41 graphs, messages 1547986917558329534 and 1548005379265531925"
+
+  - id: jeffk_cold_retension_y
+    name: "jeff.k Trident 300: cold belt adjustment, PF Makes dial 1.4 to 2.0 (Y-axis)"
+    baseline_machine: voron_trident_300_jeffk_cold
+    variant_machine: voron_trident_300_jeffk_retensioned
+    axis: Y
+    measured_ratio: 1.2035  # 41.4 / 34.4 MZV
+    source: "JeffK 2026-09-11 07:23 and 08:41 graphs, messages 1547986917558329534 and 1548005379265531925"
 
   - id: hvf_2020_to_carbonara_x
     name: "HVFDesigns Siboor: 2020 Al -> Carbonara CF X-beam (X-axis)"
@@ -2392,3 +2967,19 @@ controlled_sweeps:
     axis: X
     measured_ratio: 1.190  # 80.2 / 67.4 MZV, same machine 48 min apart (2026-11-12 19:27 -> 20:15)
     source: "VORONDesign Discord #First V0.2 Build and VFAs correction (Grim Reaper, 2026-11-12, msgs 1570506957947801610 & 1570518922866851842)"
+
+  - id: braslav_hm350_belt_tension_120_to_190_x
+    name: "Braslav HM350 2WD 10mm: Belt Tension 120 Hz -> 190 Hz @ 150 mm (X-axis)"
+    baseline_machine: braslav_hm350_2wd_120hz_stas
+    variant_machine: braslav_hm350_2wd_190hz_stas
+    axis: X
+    measured_ratio: 1.164  # 96.4 / 82.8 SMOOTH_EI (MZV: 96.0 / 82.6 = 1.162; w0: 95.4 / 84.3 = 1.132), 1 day apart
+    source: "Monolith Discord Braslav Robotics HM350 thread (Stas_Robotmaker, 2025-05-09 -> 2025-05-10, msgs 1370479853127602267 & 1370691862041591818)"
+
+  - id: braslav_hm350_belt_tension_120_to_190_y
+    name: "Braslav HM350 2WD 10mm: Belt Tension 120 Hz -> 190 Hz @ 150 mm (Y-axis)"
+    baseline_machine: braslav_hm350_2wd_120hz_stas
+    variant_machine: braslav_hm350_2wd_190hz_stas
+    axis: Y
+    measured_ratio: 1.170  # 57.8 / 49.4 SMOOTH_MZV (MZV: 57.4 / 49.4 = 1.162; w0: 57.8 / 49.9 = 1.158), 1 day apart
+    source: "Monolith Discord Braslav Robotics HM350 thread (Stas_Robotmaker, 2025-05-09 -> 2025-05-10, msgs 1370479853127602267 & 1370691862041591818)"

@@ -386,6 +386,45 @@ def test_adaptive_workspace_scan_real_corexy_and_delta_z() -> None:
     assert "high-Z" in d_adapt["worst_region"]["label"]
 
 
+def test_workspace_residual_uses_center_filter_against_each_local_plant(monkeypatch) -> None:
+    from printsim.engine import signoff
+    from printsim.fea.klipper_shaper import estimate_shaper, get_shaper_pulses
+
+    spec = PrinterSpec.from_yaml("examples/corexy_voron_style.yaml")
+    spec.kinematics.input_shaper = "3hump_ei"
+    spec.kinematics.shaketune_test_max_freq_hz = 135.0
+    solve = signoff.evaluate_printer
+    reports = []
+
+    def record(*args, **kwargs):
+        report = solve(*args, **kwargs)
+        reports.append(report.modal_fea)
+        return report
+
+    monkeypatch.setattr(signoff, "evaluate_printer", record)
+    # Isolate the primary drive modes to test the fixed filter on the local oscillators.
+    monkeypatch.setattr(signoff, "_extract_mode_descriptors", lambda mf: [])
+    result = run_adaptive_workspace_scan(spec, grid_n=2, include_z_extremes=False, adaptive=False)
+    tuning = result["global_tuning_residual"]
+    all_residuals = []
+    center_residuals = []
+    for axis in ("x", "y"):
+        graph = getattr(reports[0], f"shaper_graph_{axis}")
+        center_plant = getattr(reports[0], f"shaper_{axis}")
+        assert graph.recommended_freq_hz > 1.25 * center_plant.effective_freq_hz
+        assert tuning[f"center_shaper_{axis}"]["freq_hz"] == round(graph.recommended_freq_hz, 2)
+        pulses = get_shaper_pulses(graph.recommended_shaper, graph.recommended_freq_hz,
+                                   graph.shaper_damping_ratio, graph.shaper_ei_defs)
+        for i, mf in enumerate(reports):
+            plant = getattr(mf, f"shaper_{axis}")
+            residual = estimate_shaper(pulses, plant.effective_freq_hz, plant.damping_ratio)[0]
+            all_residuals.append(residual)
+            if i == 0:
+                center_residuals.append(residual)
+    assert tuning["center_residual_vib"] == pytest.approx(max(center_residuals), abs=0.000051)
+    assert tuning["worst_residual_vib"] == pytest.approx(max(all_residuals), abs=0.000051)
+
+
 def test_match_modes_across_levels_ignores_degenerate_twin_tie_order() -> None:
     """Degenerate symmetric twin modes (same frequency, orthogonal axes) do not trigger false crossings."""
     modes_a = [

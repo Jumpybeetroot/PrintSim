@@ -326,8 +326,20 @@ def analyze_toolhead_rcsa(
     ro = ri + he.heatbreak_wall_mm * 1e-3
     A_hb = math.pi * max(ro**2 - ri**2, 1e-8)
     I_hb_bare = 0.25 * math.pi * max(ro**4 - ri**4, 1e-14)
-    # Parallel heatsink collar/standoff stiffening scaled by mount modulus
-    I_hb = I_hb_bare + 8.0e-11 * min(e_mount / 2.1e9, 15.0)
+    # Parallel heatsink collar/standoff stiffening scaled by mount modulus; when a braced CAD
+    # hotend assembly (e.g. Tricorn + Ti bottom brace) is active on nozzle_stem, reflect its
+    # measured brace gain in the 1D heatbreak & hotend-joint stiffness while keeping mount scaling monotonic.
+    braced_he_gain = 1.0
+    if any(se.id == "nozzle_stem" and se.category == "assemblies" for se in assembly.superelements):
+        k_he_cad = float(
+            (getattr(assembly, "toolhead_stage_stiffnesses_n_per_mm", {}) or {}).get(
+                "hotend_total_n_per_mm", 0.0
+            )
+        )
+        k_he_unbraced = max(float(he.structural_stiffness_n_per_mm), 50.0)
+        if k_he_cad > k_he_unbraced:
+            braced_he_gain = float(np.clip(k_he_cad / k_he_unbraced, 1.0, 12.0))
+    I_hb = (I_hb_bare + 8.0e-11 * min(e_mount / 2.1e9, 15.0)) * braced_he_gain
     L_hb = max(he.heatbreak_length_mm * 1e-3, 0.004)
     m_hb = A_hb * L_hb * hb_mat.density_kg_m3
     Y_hb = beam_tip_receptance_4x4(
@@ -431,8 +443,8 @@ def analyze_toolhead_rcsa(
     e_ratio = e_mount / 2.1e9
     k_u1 = 6.0e6 * e_ratio / (1.0 + 0.08 * e_ratio)
     k_t1 = 150.0 * e_ratio / (1.0 + 0.04 * e_ratio)
-    k_u2 = 8.0e6 * e_ratio / (1.0 + 0.08 * e_ratio)
-    k_t2 = 170.0 * e_ratio / (1.0 + 0.04 * e_ratio)
+    k_u2 = 8.0e6 * e_ratio / (1.0 + 0.08 * e_ratio) * braced_he_gain
+    k_t2 = 170.0 * e_ratio / (1.0 + 0.04 * e_ratio) * braced_he_gain
 
     # Wire user's internal_stiffness_n_per_mm (N/m, T-modulated) in series with J1 carriage-mount joint
     k_int_n_m = (

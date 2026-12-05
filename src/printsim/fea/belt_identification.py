@@ -169,7 +169,7 @@ def identify_belt_from_position_sweep(
     if c0 < 0.0:
         notes.append("Fitted non-belt compliance is negative; check the moving mass and positions.")
     belt_c = float(np.mean(g)) * inv_ea
-    static = float(assembly.spec.gantry.belt.static_stiffness_ea_n)
+    static = float(assembly.spec.belt_for_axis(axis).static_stiffness_ea_n)
     return BeltIdentification(
         method="position_sweep",
         axis=axis.upper(),
@@ -219,7 +219,7 @@ def identify_belt_from_swap(
     g = cord_geometry_factor_m(assembly, axis, u_rel, v_rel)
     belt_c = max(share, 1e-9) * c_tot
     ea = g / belt_c
-    static = float(assembly.spec.gantry.belt.static_stiffness_ea_n)
+    static = float(assembly.spec.belt_for_axis(axis).static_stiffness_ea_n)
     return BeltIdentification(
         method="belt_swap",
         axis=axis.upper(),

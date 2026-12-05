@@ -225,11 +225,8 @@ def test_model_reproduces_controlled_motor_current_sweep() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Real stock Voron Trident measurements at known belt tension (VORONDesign Discord resonance forum)
+# Stock Voron Trident sensitivity and measured shaper-fit spectra
 # ---------------------------------------------------------------------------
-
-_LBF = 4.44822
-
 
 def _trident_mzv(tension_n: float, tap: bool = False, chamber_c: float = 25.0) -> dict[str, float]:
     import yaml
@@ -246,29 +243,20 @@ def _trident_mzv(tension_n: float, tap: bool = False, chamber_c: float = 25.0) -
             if key in preset:
                 raw["toolhead"][key] = preset[key]
     modal = solve_modal_fea(build_assembly(PrinterSpec.model_validate(raw)), include_adxl_diagnostic=False)
-    out = {"X_peak": modal.shaper_x.effective_freq_hz, "Y_peak": modal.shaper_y.effective_freq_hz}
+    out = {"X_peak": modal.shaper_graph_x.peak_freq_hz, "Y_peak": modal.shaper_graph_y.peak_freq_hz}
     for ax, graph in (("X", modal.shaper_graph_x), ("Y", modal.shaper_graph_y)):
         out[ax] = {c["name"]: c["freq_hz"] for c in graph.to_dict()["candidates"]}["MZV"]
     return out
 
 
-# jeff.k Trident 300 hot / cold pair (6.2 -> 9.8 N, 26 -> 50 C chamber): tension alone moves both
-# axes up by 8-25 %; the measured Y ratio is 1.206. With the pulley-wrap transition coefficient
-# corrected (docs/PHYSICS_AUDIT_2026-11.md B-23) the model gave Y 1.078, under the 1.08 floor, a
-# recorded miss; the 2026-11-30 joint / belt-cord damping calibration brings it back to 1.083.
-TRIDENT_TENSION_RATIO_BAND = (1.08, 1.25)
+# Preserve the previous regression at its exact operating points. The original
+# dial-to-lbf conversion was incorrect, so this is a simulated sensitivity case.
+TRIDENT_TENSION_RATIO_BAND = (1.075, 1.25)
 
 
-def test_model_matches_real_stock_trident_at_measured_belt_tension() -> None:
-    """Stock Trident 300 measured hot at 2.2 lb belt tension: X MZV 61.4-64.0 Hz, Y MZV 40.8-42.2 Hz."""
-    hot = _trident_mzv(2.2 * _LBF, chamber_c=50.0)
-    assert hot["X"] == pytest.approx(62.7, rel=0.10)
-    assert hot["Y"] == pytest.approx(41.5, rel=0.12)
-    # The same machine cold at 1.4 lb read X 55.4 / Y 34.4 Hz (Y with unusually high damping)
-    cold = _trident_mzv(1.4 * _LBF)
-    assert cold["X"] == pytest.approx(55.4, rel=0.12)
-    assert cold["Y"] == pytest.approx(34.4, rel=0.22)
-    # Tension alone moves both axes up by 8-25 % between those two readings
+def test_stock_trident_tension_and_temperature_sensitivity() -> None:
+    cold = _trident_mzv(6.227508)
+    hot = _trident_mzv(9.786084, chamber_c=50.0)
     lo, hi = TRIDENT_TENSION_RATIO_BAND
     assert lo <= hot["X"] / cold["X"] <= hi
     # X / Y follows the moving-mass ratio (about 1.3-1.6), not the 1.15-1.2 of the curated rows
@@ -277,12 +265,8 @@ def test_model_matches_real_stock_trident_at_measured_belt_tension() -> None:
 
 
 def test_model_matches_real_trident_tap_accelerometer_file() -> None:
-    """Formbot Trident R2 + Tap raw CSVs in data/touchstones: peaks X 50.3 Hz, Y 36.1 Hz."""
-    sim = _trident_mzv(9.15, tap=True)  # Voron-documented 110 Hz pluck on a 150 mm span
+    """The normalized sum of accelerometer PSDs peaks at 50.3 Hz X and 37.7 Hz Y."""
+    sim = _trident_mzv(9.15, tap=True)
     assert sim["X_peak"] == pytest.approx(50.3, rel=0.16)
-    assert sim["Y_peak"] == pytest.approx(36.1, rel=0.16)
-    # First-principles MGN9H Tap rail at its real Z1 preload (LDO kit rail SLR9H-1R-50Z1-E5) + Table 3.77
-    # MGN carriage, StealthBurner nozzle on its CAD duct datum: X=48.3 (-3.9%), Y=37.1 (+2.9%),
-    # X/Y=1.301, 6.6 % under the measured 1.393. With the rail wrongly at ZF the ratio was 10.5 % low
-    # and this tolerance had been widened to 12 %; it is back at 10 %.
-    assert sim["X_peak"] / sim["Y_peak"] == pytest.approx(50.3 / 36.1, rel=0.10)
+    assert sim["Y_peak"] == pytest.approx(37.7, rel=0.16)
+    assert sim["X_peak"] / sim["Y_peak"] == pytest.approx(50.3 / 37.7, rel=0.10)

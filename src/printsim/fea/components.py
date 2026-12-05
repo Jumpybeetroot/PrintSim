@@ -1251,8 +1251,10 @@ def belt_crimp_factor(
     belt: BeltSpec,
     tension_n: float,
     chamber_temp_c: float = 25.0,
+    *,
+    secant: bool = False,
 ) -> float:
-    """Costello helical-cord crimp-straightening ratio EA_tan(T) / EA_inf in (0, 1].
+    """Costello helical-cord rigidity correction, tangent by default or secant for finite strain.
 
     Replaces empirical ``1 - a * exp(-q0 / q_crimp)`` fits with first-principles Costello
     helical-strand radial compaction against fiber-core and elastomeric matrix confinement
@@ -1268,6 +1270,7 @@ def belt_crimp_factor(
         core=belt.core,
         matrix_modulus_retention=ret,
         elastomer_modulus_scale=e_seat,
+        secant=secant,
     )
 
 
@@ -1276,17 +1279,16 @@ def belt_crimp_factor(
 BELT_CORD_CTE_1_K: dict[str, float] = {"fiberglass": 5.0e-6, "aramid": -2.0e-6, "steel": 11.5e-6}
 
 
-def belt_thermal_tension_delta_n(spec: PrinterSpec) -> float:
+def belt_thermal_tension_delta_n(spec: PrinterSpec, axis: str = "X") -> float:
     """Belt tension change (N) between the tension-setting temperature and the hot chamber.
 
     A belt loop tensioned on a cold frame is stretched further when the frame grows more than
-    the cord: ``dT = EA_static * crimp(T0) * (alpha_frame - alpha_cord) * (T_chamber - T_set)``,
-    with the whole belt path assumed to ride on the frame material at chamber temperature.
-    Voron 2.4 owners measure ~100 Hz -> ~145 Hz pluck (7.6 N -> 15.9 N on a 150 mm span of 6 mm
-    2GT) from 21 C to a >50 C chamber; this expression gives +8 N for the same case.
+    the cord. Equate the hot elastic strain to the installed elastic strain plus the frame/cord
+    differential free thermal strain. Each elastic strain uses its own temperature and the
+    integrated cord compliance. The frame and cord each follow the specified chamber temperature.
     Returns 0 when ``belt.pretension_set_temp_c`` is None.
     """
-    belt = spec.gantry.belt
+    belt = spec.belt_for_axis(axis)
     t_set = belt.pretension_set_temp_c
     if t_set is None:
         return 0.0
@@ -1295,28 +1297,34 @@ def belt_thermal_tension_delta_n(spec: PrinterSpec) -> float:
         return 0.0
     alpha_frame = float(get_material(spec.frame.material).thermal_expansion_1_k)
     alpha_cord = BELT_CORD_CTE_1_K.get(belt.core, 5.0e-6)
-    t0 = max(float(belt.pretension_n), 0.25)
-    t_mid = 0.5 * (float(spec.frame.chamber_temp_c) + float(t_set))
-    ea_static = float(belt.static_stiffness_ea_n) * belt_crimp_factor(belt, t0, chamber_temp_c=t_mid)
-    return ea_static * (alpha_frame - alpha_cord) * d_temp
+    t0 = float(belt.pretension_n)
+    cold_factor = belt_crimp_factor(belt, t0, t_set, secant=True)
+    # Work in strain multiplied by static EA. Since the secant factor is <= 1,
+    # target is also an upper bound on the solution in newtons.
+    target = t0 / cold_factor + belt.static_stiffness_ea_n * (alpha_frame - alpha_cord) * d_temp
+    if target <= 0.0:
+        return -t0  # The belt cannot support compression.
+
+    lower, upper = 0.0, target
+    for _ in range(40):
+        tension = 0.5 * (lower + upper)
+        factor = belt_crimp_factor(belt, tension, spec.frame.chamber_temp_c, secant=True)
+        if tension / factor < target:
+            lower = tension
+        else:
+            upper = tension
+    return 0.5 * (lower + upper) - t0
 
 
 def belt_operating_pretension_n(spec: PrinterSpec, axis: str = "X") -> float:
     """Belt pretension (N) at chamber temperature: installed tension + CTE-mismatch rise."""
-    use_y = axis.upper() == "Y" and spec.architecture in ("box_cartesian", "cartesian_bedslinger") and spec.gantry.y_belt is not None
-    belt = spec.gantry.effective_y_belt if use_y else spec.gantry.belt
-    spec_for_delta = (
-        spec.model_copy(update={"gantry": spec.gantry.model_copy(update={"belt": belt})})
-        if use_y
-        else spec
-    )
-    return float(min(400.0, max(0.25, float(belt.pretension_n) + belt_thermal_tension_delta_n(spec_for_delta))))
+    belt = spec.belt_for_axis(axis)
+    return float(min(400.0, max(0.25, belt.pretension_n + belt_thermal_tension_delta_n(spec, axis))))
 
 
 def operating_belt(spec: PrinterSpec, pretension_scale: float = 1.0, axis: str = "X") -> BeltSpec:
     """`spec.gantry.belt` (or `y_belt` for axis='Y' on decoupled Cartesian) at its operating pretension."""
-    use_y = axis.upper() == "Y" and spec.architecture in ("box_cartesian", "cartesian_bedslinger") and spec.gantry.y_belt is not None
-    belt = spec.gantry.effective_y_belt if use_y else spec.gantry.belt
+    belt = spec.belt_for_axis(axis)
     t_op = belt_operating_pretension_n(spec, axis=axis) * float(pretension_scale)
     t_op = float(min(400.0, max(0.25, t_op)))
     if abs(t_op - float(belt.pretension_n)) < 1e-12:
@@ -1369,6 +1377,7 @@ def belt_effective_ea_n(
     n_pulley_tangents: float = 4.0,
     chamber_temp_c: float = 25.0,
     wrap_transition_radii_m: Sequence[float] | None = None,
+    sag_geometry_m3: float | None = None,
 ) -> float:
     """Effective belt tensile modulus EA (N) vs pretension, width, pulley wrap bending, & sag.
 
@@ -1382,7 +1391,8 @@ def belt_effective_ea_n(
          (the CoreXY belt graph gives them per branch: two per wrapped idler, one at the drive,
          none at the straight carriage clamp). Without it, ``n_pulley_tangents`` transitions at
          the belt's own pulley pitch radius (teeth on a toothed pulley) are used.
-      3. Ernst (1965) gravity catenary sag axial compliance: ``EA_cat = 12 * T0^3 / ((mu * g * L)^2)``.
+      3. Small-sag compliance summed over independently supported spans.
+         ``sag_geometry_m3`` is Σ L_i³ (1 − u_zi²), or L³ for one horizontal span.
     """
     t0 = max(float(belt.pretension_n), 0.25)
     mu = max(
@@ -1421,11 +1431,9 @@ def belt_effective_ea_n(
     else:
         inv_ea_wrap = 0.0
 
-    # 3. Ernst (1965) catenary sag axial stiffness: EA_cat = 12*T0^3 / ((mu*g*L)^2)
-    ea_cat = 12.0 * (t0**3) / (((mu * _G_ACC) ** 2) * (span**2))
-    inv_ea_cat = 1.0 / max(ea_cat, 1e-9)
-
-    return 1.0 / max((1.0 / ea_cord) + inv_ea_wrap + inv_ea_cat, 1e-18)
+    geometry = span**3 if sag_geometry_m3 is None else sag_geometry_m3
+    c_sag = (mu * _G_ACC)**2 * geometry / (12.0 * t0**3)
+    return 1.0 / ((1.0 / ea_cord) + inv_ea_wrap + c_sag / span)
 
 
 def gerbert_tooth_mesh_stiffness_n_m(

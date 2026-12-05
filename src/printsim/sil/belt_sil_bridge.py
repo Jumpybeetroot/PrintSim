@@ -1910,7 +1910,7 @@ def run_belt_sil(
             rb = mdl.rot_b_theta.copy()
             rk[mdl.drive_rot_idx] = k_foc
             rb[mdl.drive_rot_idx] = b_foc
-            mdl_run = dataclasses.replace(mdl, rot_k_theta=rk, rot_b_theta=rb)
+            mdl_run = dataclasses.replace(mdl, rot_k_theta=rk, rot_b_theta=rb, magnetic_pole_pairs=0.0)
 
         # If KV belt-inverse FF is requested in position mode, pre-stretch the commanded carriage path
         traj_cmd = traj

@@ -212,11 +212,23 @@ def build_benchmark_spec(
         )
     base_spec = PrinterSpec.from_yaml(base_file)
     overrides = entry.get("overrides") or {}
-    if not overrides:
-        return base_spec
     base = base_spec.model_dump(mode="python")
     _apply_switched_toolhead_preset(base, overrides, str(entry["id"]))
+    # A motor swap changes the hardware, while the printer supplies the bus and driver settings.
+    # Drop the old hardware before merging so StepperSpec can resolve the new catalog preset.
+    from printsim.schema.printer import STEPPER_CATALOG
+
+    for axis in ("xy_stepper", "y_stepper", "z_stepper"):
+        new_motor = (overrides.get("kinematics") or {}).get(axis) or {}
+        old_motor = base["kinematics"].get(axis) or {}
+        if new_motor.get("preset_id") in STEPPER_CATALOG and new_motor["preset_id"] != old_motor.get("preset_id"):
+            base["kinematics"][axis] = {k: old_motor[k] for k in ("supply_voltage_v", "run_current_a") if k in old_motor}
     merged = _deep_merge(base, overrides)
+    # Apply the finite excitation band only where the run supplies it. Several
+    # other machines have peaks above the stock firmware end frequency.
+    fw = entry.get("firmware") or {}
+    if measurement_tool(entry) == "shaketune" and fw.get("test_max_freq_hz") is not None:
+        merged["kinematics"]["shaketune_test_max_freq_hz"] = fw["test_max_freq_hz"]
     return PrinterSpec.model_validate(merged)
 
 
@@ -251,16 +263,19 @@ def _match_shaper_freq_hz(
 ) -> tuple[float, str]:
     """Return PrintSim's predicted frequency matching the measured Klipper shaper type.
 
-    When ``shaper_type`` is ``"RAW"`` or ``None``, returns ``axis_shaper.effective_freq_hz``.
+    Match an explicit RAW observation to the peak of the predicted shaper-fit PSD.
+    An unspecified observable or missing graph uses the effective modal frequency.
     Otherwise looks up the matching fitted candidate (e.g. ``MZV``, ``ZV``, ``EI``) in
     ``axis_graph.candidates`` (its own fit, before any hand-over by current Klipper's selection),
     falling back to ``effective_freq_hz`` if unavailable.
     """
     eff_hz = float(axis_shaper.effective_freq_hz)
-    if not shaper_type or shaper_type.upper() == "RAW" or axis_graph is None:
+    if not shaper_type or axis_graph is None:
         return eff_hz, "RAW"
 
     target = shaper_type.strip().upper()
+    if target == "RAW":
+        return float(axis_graph.peak_freq_hz), "RAW"
     freqs = _candidate_freqs_hz(axis_graph, reported=reported)
     if target not in freqs and target.startswith("SMOOTH_"):
         # A Kalico smoother on a graph that did not fit it (not run under ``kalico``): the classic
@@ -305,6 +320,8 @@ def shaper_pick_rule(entry: dict[str, Any]) -> str:
     name = str(fw.get("name") or "").strip().lower()
     explicit = str(fw.get("pick_rule") or "").strip().lower()
     if name == "kalico":
+        if explicit in ("kalico", "post_2026_11"):
+            return "kalico"
         run = _as_date(fw.get("run_date"))
         if explicit == "pre_2026_11" or (run is not None and run < KALICO_PICK_RULE_CHANGED):
             return "kalico_pre_2026_11"
@@ -431,6 +448,8 @@ def predicted_damping_as_measured(
             damping_secondary=zeta_sec,
             freqs_hz=fine_psd_grid_hz(),
             upper_mode_height=float(fit.get("upper_mode_height") or 0.0),
+            sensor_local_modes=fit.get("sensor_local_modes") or (),
+            noise_floor_delta=float(fit.get("noise_floor_delta") or 0.0),
         )
         return read_psd_damping_ratio(freqs, psd, estimator, test_max_freq_hz=test_max_freq_hz)  # type: ignore[arg-type]
     if estimator == "half_power":
@@ -642,6 +661,7 @@ def _axis_detail(
     fit = (getattr(axis_graph, "fit_inputs", None) or {}) if axis_graph is not None else {}
     return {
         f"{ax}_recommended": rec,
+        f"predicted_{ax}_filter_damping_ratio": getattr(axis_graph, "shaper_damping_ratio", None),
         f"predicted_{ax}_recommended": pred_rec,
         f"{ax}_type_match": (rec == pred_rec) if (rec and pred_rec) else None,
         f"{ax}_fit_errors_pct": fit_errors or None,
@@ -888,7 +908,10 @@ def run_shaper_benchmarks(
         if spec.kinematics.shaper_ei_defs == "auto":
             spec.kinematics.shaper_ei_defs = shaper_ei_defs(entry)  # type: ignore[assignment]
         reported = pick_rule == "klipper_post_2025_10"
-        report = evaluate_printer(spec, include_advanced_analysis=False, part_fields=False)
+        probe = tuple(entry.get("toolhead_rel_pos", (0.5, 0.5, 0.5)))
+        if len(probe) != 3 or not all(isinstance(p, (int, float)) and 0 <= p <= 1 for p in probe):
+            raise ValueError(f"Benchmark '{entry['id']}' needs three toolhead_rel_pos fractions between 0 and 1")
+        report = evaluate_printer(spec, toolhead_rel_pos=probe, include_advanced_analysis=False, part_fields=False)
         modal = report.modal_fea
         meas = entry.get("measured") or {}
 

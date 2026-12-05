@@ -435,6 +435,11 @@ def test_shaper_pick_rule_follows_firmware_and_run_date() -> None:
     assert shaper_pick_rule(klipper_late) == "klipper_unknown"
     assert shaper_pick_rule(klipper_new) == "klipper_post_2025_10"
     assert shaper_pick_rule({"firmware": {"name": "kalico"}}) == "kalico"
+    assert shaper_pick_rule({"firmware": {"name": "kalico", "run_date": "2025-05-10"}}) == "kalico_pre_2026_11"
+    assert (
+        shaper_pick_rule({"firmware": {"name": "kalico", "run_date": "2025-05-10", "pick_rule": "kalico"}})
+        == "kalico"
+    )
     assert shaper_pick_rule({}) == "unknown"
     # Shake&Tune prints the installed firmware's own pick, so its rows follow their firmware.
     from printsim.kb.shaper_benchmarks import measurement_tool
@@ -878,3 +883,71 @@ def test_predicted_damping_is_measured_through_klippers_window_and_test_end() ->
     # Stopping the test at 135 Hz cuts the upper half of a 132 Hz peak: it reads narrower.
     for est in ("shaketune", "half_power"):
         assert predicted_damping_as_measured(hi, est, 135.0) < 0.8 * predicted_damping_as_measured(hi, est, 200.0)
+
+
+def test_explicit_raw_shaper_uses_spectral_peak_and_unknown_uses_modal_fallback():
+    from types import SimpleNamespace
+
+    from printsim.kb.shaper_benchmarks import _match_shaper_freq_hz
+
+    axis = SimpleNamespace(effective_freq_hz=42.5)
+    graph = SimpleNamespace(peak_freq_hz=37.0, candidates=())
+    assert _match_shaper_freq_hz(axis, graph, "RAW") == (37.0, "RAW")
+    assert _match_shaper_freq_hz(axis, graph, None) == (42.5, "RAW")
+    assert _match_shaper_freq_hz(axis, None, "RAW") == (42.5, "RAW")
+
+
+def test_stock_trident_replay_at_documented_gauge_bounds():
+    from printsim.fea.components import belt_operating_pretension_n
+
+    machines = {e["id"]: e for e in load_shaper_benchmarks()["machines"]}
+    hot_id, cold_id = ("voron_trident_300_jeffk_" + state for state in ("hot", "cold"))
+    cold, hot = (build_benchmark_spec(machines[mid]) for mid in (cold_id, hot_id))
+    graph_y = machines[cold_id]["measured"]
+    assert graph_y["y_damping_ratio"] == 0.076
+    assert graph_y["y_fits"]["MZV"]["smoothing"] == 0.175
+    assert cold.gantry.belt.pretension_n == hot.gantry.belt.pretension_n
+    assert cold.gantry.belt.pretension_set_temp_c == hot.frame.chamber_temp_c
+    assert 0 < belt_operating_pretension_n(cold) < 8.90  # independently bounded by the cold dial
+    assert hot.gantry.belt.pretension_n == pytest.approx((13.34 + (13.34 + 15.57) / 2) / 2, abs=0.005)
+    assert cold.kinematics.shaper_pulse_only and cold.kinematics.shaper_accel_per_hz_mm_s2 == 100.0
+    results = run_shaper_benchmarks(machine_ids=[cold_id, hot_id])["machines"]
+    rows = {r["id"]: r for r in results}
+    for mid, limits in ((hot_id, (0.10, 0.12)), (cold_id, (0.12, 0.22))):
+        for axis, limit in zip(("x", "y"), limits):
+            assert rows[mid][f"predicted_{axis}_hz"] == pytest.approx(rows[mid][f"measured_{axis}_hz"], rel=limit)
+    assert rows[hot_id]["predicted_y_hz"] > rows[cold_id]["predicted_y_hz"]
+
+
+def test_shaketune_replays_the_same_spectrum_for_reading_and_filter_design():
+    import numpy as np
+    from printsim.fea.klipper_shaper import calibrate_axis_shapers, estimate_shaketune_damping_ratio, refit_axis_shapers
+    from printsim.fea.psd_damping_reading import klipper_bin_hz
+
+    args = dict(axis="Y", primary_freq_hz=38.0, psd_damping_ratio=0.08, shaper_names=["MZV"],
+                shaper_firmware="klipper_legacy", include_step_response=False, include_zv_readiness=False)
+    g = calibrate_axis_shapers(**args, shaketune_test_max_freq_hz=135.0)
+    assert np.diff(g.freqs_hz) == pytest.approx(klipper_bin_hz())
+    expected = estimate_shaketune_damping_ratio(g.freqs_hz, g.raw_psd)
+    assert 0.04 < expected < 0.08 and g.shaper_damping_ratio == pytest.approx(expected)
+    native = calibrate_axis_shapers(**args, freqs_hz=g.freqs_hz, raw_psd=g.raw_psd, damping_ratio=expected)
+    replay = calibrate_axis_shapers(**args, freqs_hz=g.freqs_hz, raw_psd=g.raw_psd, shaketune_test_max_freq_hz=135.0)
+    for fitted in (native, replay, refit_axis_shapers(g, "klipper_legacy")):
+        assert fitted.recommended_freq_hz == pytest.approx(g.recommended_freq_hz)
+        assert fitted.raw_psd == pytest.approx(g.raw_psd)
+    flat = calibrate_axis_shapers(**args, freqs_hz=g.freqs_hz, raw_psd=np.ones_like(g.raw_psd),
+                                  shaketune_test_max_freq_hz=135.0)
+    assert flat.shaper_damping_ratio == 0.1
+
+
+def test_motor_preset_replaces_base_hardware_and_preserves_driver_settings():
+    from printsim.schema import StepperSpec
+    motor = StepperSpec(preset_id="ldo_09deg_2004mah")
+    assert motor.steps_per_rev == 400 and motor.holding_torque_nm == pytest.approx(0.4)
+    machines = {e["id"]: e for e in load_shaper_benchmarks()["machines"]}
+    for state in ("cold", "hot"):
+        replay = build_benchmark_spec(machines[f"voron_trident_300_jeffk_{state}"])
+        actual = replay.kinematics.xy_stepper
+        assert actual.run_current_a == 1 and actual.supply_voltage_v == 24
+        assert actual.rotor_inertia_kg_m2 == pytest.approx(7.1e-6)
+        assert actual.pole_pairs * actual.effective_holding_torque_nm == pytest.approx(20.0)

@@ -108,15 +108,16 @@ No accelerometer data from a hung printer was found to calibrate against. Publis
 
 ### 4.1 Hot-chamber tension rise
 
-A belt tensioned on a cold frame is stretched further when the frame expands more than the cord:
+For a constrained belt, the cord's elastic strain at operating temperature equals its installed elastic strain plus the differential free expansion of the frame and cord. PrintSim evaluates both strains using the integrated force–extension law and solves for operating tension.
 
-`ΔT = EA_static · crimp(T₀) · (α_frame − α_cord) · (T_chamber − T_set)`
+$$
+\varepsilon(T_1,\Theta_1)-\varepsilon(T_0,\Theta_0)
+= (\alpha_{frame}-\alpha_{cord})(\Theta_1-\Theta_0),
+\qquad
+\varepsilon(T,\Theta)=\int_0^T\frac{dF}{EA_{tan}(F,\Theta)}.
+$$
 
-with `α_cord` = 5.0 (E-glass), −2.0 (aramid), 11.5 (steel) ppm/K. Opt-in through
-`gantry.belt.pretension_set_temp_c`; when it is unset, `pretension_n` is taken as the operating
-tension, so existing presets are unchanged. Check: Voron 2.4 owners measure about 100 Hz → 145 Hz
-on a 150 mm span of 6 mm 2GT from 21 °C to a >50 °C chamber (7.6 N → 15.9 N); the model gives
-14.6 N with the datasheet static `EA` of 16.9 kN (15.4 N with the earlier 18.9 kN).
+The catalog static rigidity scales the cord law. The cord CTEs are 5.0, −2.0 and 11.5 ppm/K for glass, aramid and steel. The calculation assumes a uniform frame and cord temperature and a fixed belt path. The compatibility equation reaches zero tension on loss of preload. Downstream vibration calculations keep their 0.25 N numerical floor. Set `gantry.belt.pretension_set_temp_c` to the temperature of the known tension measurement. Omitting it treats the specified tension as the operating value. Tests independently integrate the tangent compliance and reverse the temperature change. The 6 mm fiberglass example reaches 15.13 N from 7.6 N when heated from 21 to 53 °C, compared with approximately 15.9 N inferred from a published Voron pluck observation. [Analytical check](../../tests/test_mounting_and_belt_refinements.py)
 
 ### 4.2 CoreXY A/B tension mismatch
 
@@ -171,7 +172,7 @@ All four legacy empirical belt sub-models (`0.52 / 2.3` exponential crimp fit, `
 - **37 CoreXY machines (65 axes):** Overall MAPE improved **`9.88% → 9.73%`** (`-0.15%`; X `10.00%`, Y `9.50%`; `≤10%`: `39/65`, `≤15%`: `48/65`, `≤20%`: `58/65`).
 - **All 40 machines (71 axes):** Overall MAPE improved **`10.69% → 10.61%`** (`-0.08%`).
 - **17 controlled same-machine A/B sweeps:** **`17/17` direction match**, Ratio MAPE improved **`3.95% → 3.65%`** (`-0.30%`):
-  - `jeff.k` Trident `6.2 → 9.8 N` tension sweep: X **`+0.8%`** err (`1.141×` vs `1.132×`, was `+6.1%`), Y `-6.1%` err (`1.132×` vs `1.206×`).
+  - `jeff.k` Trident hot/cold sweep (historical 6.2 and 9.8 N model inputs): X **`+0.8%`** err (`1.141×` vs `1.132×`, was `+6.1%`), Y `-6.1%` err (`1.132×` vs `1.206×`).
   - CloakedWayne Monolith AWD `1.0 → 2.8 A` current sweep: **`+0.7%`** err (`1.178×` vs `1.170×`).
   - CloakedWayne `10 mm` GT3 vs GT2 EPDM swap: **`-1.1%`** err (`0.961×` vs `0.972×`); Aramid vs Fiberglass `+3.6%`.
   - LH 3-point tension sweep (`13.3 → 19.2 → 25.0 N`; measured `66.4 → 67.6 → 68.2 Hz` MZV): reproduces strictly concave diminishing frequency rise (`+4.5%` then `+2.2%`) and PSD sharpening.
@@ -220,7 +221,7 @@ Effect on the 43-machine shaper benchmark (held out, nothing fitted, ×1.85 belt
 - **The ×1.85 factor barely depends on the term.** It was fitted to the Monolith testbed at 89 N,
   where this term is under 0.5 % of belt compliance.
 - **The slack-belt under-prediction mostly came from the old coefficient.**
-- **jeff.k Trident 6.2 → 9.8 N fits worse:** 1.144 / 1.150 → 1.077 / 1.087, against 1.132 / 1.206
+- **Historical jeff.k Trident inputs of 6.2 and 9.8 N fit worse:** 1.144 / 1.150 → 1.077 / 1.087, against 1.132 / 1.206
   measured. The old `3/8` coefficient was what made the model's tension sensitivity at 6–10 N match
   that pair. The Y ratio now sits under its test floor of 1.08, and the uncited Monolith tension-drop
   targets (12 / 40 Hz) are missed (11.3 / 37.2 Hz; 11.35 / 34.6 Hz since the 2026-11-30 damping
@@ -451,21 +452,21 @@ datasheet, and 63 kN in the earlier model.
 
 Remaining gap: the modelled AWD / 2WD ratio is still 3–6% under the measurement.
 
-### 5.3 Stock Voron check at measured belt tension
+### 5.3 Historical stock Voron check
 
 The stock Voron presets looked unbalanced against the curated touchstone rows (X high, Y low).
 That was not a model error. Those rows are typical values rather than measurements, with X / Y
 ratios of 1.14–1.21 that a stock Voron's moving-mass ratio (about 2.1) cannot produce, and the
 presets ran 28 N of belt tension where Voron documents a 110 Hz pluck (9–10 N). Against
-individually measured stock Tridents at their measured tension:
+the historical Trident comparison below used a gauge-to-force conversion corrected on December 4. The owner reported dial readings of 1.4 cold and 2.2 hot. [Corrected calibration and replay](../BELT_AND_MOTOR_STIFFNESS_REVIEW_2026-12-04.md)
 
 | Measurement | Measured | Model, lumped bracket estimate | Model, CAD kit brackets (current tree) |
 | :--- | :--- | :--- | :--- |
-| Trident 300 hot, 2.2 lb (9.8 N), MZV | X 61.4–64.0, Y 40.8–42.2 Hz | 58.1, 41.1 | 64.3, 45.3 |
-| Same machine cold, 1.4 lb (6.2 N), MZV | X 55.4, Y 34.4 Hz | 49.6, 37.0 | 54.5, 41.1 |
+| Trident 300 hot, dial 2.2, modeled here at 9.8 N | X 61.4–64.0, Y 40.8–42.2 Hz | 58.1, 41.1 | 64.3, 45.3 |
+| Same machine cold, dial 1.4, modeled here at 6.2 N | X 55.4, Y 34.4 Hz | 49.6, 37.0 | 54.5, 41.1 |
 | Trident R2 + Tap, peaks, 110 Hz pluck assumed | X 50.3, Y 36.1 Hz | 52.6, 37.4 | 57.5, 41.0 |
 
-X / Y is 1.39–1.61 measured and 1.34–1.42 modelled. Tightening from 1.4 to 2.2 lb raised that
+X / Y is 1.39–1.61 measured and 1.34–1.42 modelled. The change from cold dial 1.4 to hot dial 2.2 raised that
 machine 11–23%; the model gives 10–18%. The gantry-bracket model changed while this was being
 checked (a lumped printed-bracket estimate of about 3.4 µm/N was replaced by CAD kit brackets
 at about 0.5 µm/N); the stiffer brackets fit X slightly better and Y worse, and the Tap machine
@@ -484,7 +485,7 @@ reads about 14% high with them.
 | `corexy_flying_gantry_300` (generic starter) | 57.7 / 39.9 | 60.2 / 41.4 | 6400 |
 | `corexy_fixed_gantry_300` (generic starter, Studio default) | 59.1 / 40.7 | 61.6 / 42.4 | 5300 |
 
-The measured Trident (2.2 lb, hot) is MZV 61.4–64.0 / 40.8–42.2 Hz. The two generic 6 mm 2WD
+The measured Trident (PF Makes dial 2.2, hot) is MZV 61.4–64.0 / 40.8–42.2 Hz. The two generic 6 mm 2WD
 starters were at 28 N as well (X 63.9 / Y 44.3 and X 65.8 / Y 45.4 Hz, 6700 mm/s² each) and
 take the same 9.0 N. The tuned builds keep their own tensions.
 

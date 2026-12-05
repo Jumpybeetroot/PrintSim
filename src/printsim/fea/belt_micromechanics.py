@@ -431,7 +431,7 @@ def cord_crimp_secant_ea_n(
     if x < 1e-9:
         phi = 1.0 - 0.5 * x + (x * x) / 6.0
     else:
-        phi = (1.0 - math.exp(-min(x, 700.0))) / x
+        phi = -math.expm1(-x) / x
     return float(ea_inf / (1.0 + beta_0 * phi))
 
 
@@ -443,12 +443,14 @@ def cord_crimp_factor_micromechanics(
     core: str = "fiberglass",
     matrix_modulus_retention: float = 1.0,
     elastomer_modulus_scale: float = 1.0,
+    secant: bool = False,
 ) -> float:
-    """Dimensionless Costello tangent crimp-straightening ratio EA_tan(T) / EA_inf in (0, 1]."""
+    """Dimensionless tangent or integrated secant rigidity relative to the locked cord."""
     cspec = get_cord_micromechanics_spec(profile_family, core=core)
     n_c = cspec.n_cords_for_width(width_mm)
     e_m = cspec.e_matrix_25c_pa * max(float(matrix_modulus_retention), 0.05) * max(float(elastomer_modulus_scale), 0.1)
-    ea_tan = cord_crimp_tangent_ea_n(
+    rigidity = cord_crimp_secant_ea_n if secant else cord_crimp_tangent_ea_n
+    ea = rigidity(
         tension_n,
         n_cords=n_c,
         filament_modulus_pa=cspec.filament_modulus_pa,
@@ -461,7 +463,7 @@ def cord_crimp_factor_micromechanics(
         radial_compaction_clearance_m=cspec.radial_compaction_clearance_m,
     )
     ea_inf = n_c * cspec.filament_modulus_pa * cspec.filament_area_m2 * (math.cos(cspec.helix_angle_rad) ** 3)
-    return float(ea_tan / ea_inf)
+    return float(ea / ea_inf)
 
 
 def cord_crimp_energy_fraction(

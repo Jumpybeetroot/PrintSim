@@ -135,16 +135,18 @@ def recommend_best_motors(
         (pid, _stepper_from_catalog(meta, v_bus_y), float(meta.get("unit_cost_usd", 25.0)))
         for pid, meta in STEPPER_CATALOG.items()
     ]
+    cur_x_cost = float(STEPPER_CATALOG.get(cur_x_stepper.preset_id or "", {}).get("unit_cost_usd", 25.0))
+    cur_y_cost = float(STEPPER_CATALOG.get(cur_y_stepper.preset_id or "", {}).get("unit_cost_usd", 25.0))
 
     x_motor_pool = (
         catalog_x_steppers
         if do_x_mot
-        else [(cur_x_stepper.preset_id, cur_x_stepper, 25.0)]
+        else [(cur_x_stepper.preset_id, cur_x_stepper, cur_x_cost)]
     )
     y_motor_pool = (
         catalog_y_steppers
         if do_y_mot
-        else [(cur_y_stepper.preset_id, cur_y_stepper, 25.0)]
+        else [(cur_y_stepper.preset_id, cur_y_stepper, cur_y_cost)]
     )
     x_teeth_pool = teeth_list if do_x_pul else [cur_x_teeth]
     y_teeth_pool = teeth_list if do_y_pul else [cur_y_teeth]
@@ -347,7 +349,7 @@ def recommend_best_motors(
         for x_pid, x_mot, x_cost in x_motor_pool:
             for xt in x_teeth_pool:
                 r = _eval_combo(
-                    x_pid, x_mot, x_cost, cur_y_stepper.preset_id, cur_y_stepper, 25.0, xt, cur_y_teeth, "x"
+                    x_pid, x_mot, x_cost, cur_y_stepper.preset_id, cur_y_stepper, cur_y_cost, xt, cur_y_teeth, "x"
                 )
                 x_stage.append((r["usable_accel_mm_s2"] - (5000.0 if r["thermal_risk"] else 0.0), x_pid, x_mot, x_cost, xt))
         x_stage.sort(key=lambda t: t[0], reverse=True)
@@ -357,7 +359,7 @@ def recommend_best_motors(
         for y_pid, y_mot, y_cost in y_motor_pool:
             for yt in y_teeth_pool:
                 r = _eval_combo(
-                    cur_x_stepper.preset_id, cur_x_stepper, 25.0, y_pid, y_mot, y_cost, cur_x_teeth, yt, "y"
+                    cur_x_stepper.preset_id, cur_x_stepper, cur_x_cost, y_pid, y_mot, y_cost, cur_x_teeth, yt, "y"
                 )
                 y_stage.append((r["usable_accel_mm_s2"] - (5000.0 if r["thermal_risk"] else 0.0), y_pid, y_mot, y_cost, yt))
         y_stage.sort(key=lambda t: t[0], reverse=True)

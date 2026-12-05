@@ -30,6 +30,7 @@ TOOLHEAD_MOUNT_STIFFNESS_N_PER_MM: dict[str, float] = {
     "pps_cf_printed": 1050.0,
     "ppa_cf_printed": 1150.0,
     "slm_aluminum": 1740.0,
+    "aluminum_5052_sheet": 1820.0,
     "aluminum_6061_t6": 1850.0,
     "aluminum_7075_t6": 1950.0,
     "slm_ti6al4v": 2150.0,

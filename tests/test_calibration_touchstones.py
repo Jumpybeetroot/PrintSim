@@ -181,7 +181,7 @@ def test_real_world_preset_touchstone_bands_and_catalog_parity() -> None:
     # - Voron Trident 300: X ~60.6 / Y ~42.6 Hz, MZV recommendation ~62.8 / ~44.2 Hz
     # - Voron 2.4 300: X ~59.1 / Y ~41.6 Hz, MZV recommendation ~61.7 / ~43.2 Hz
     # The presets ship the Voron-documented belt tension (9 N, 110 Hz pluck on a 150 mm span).
-    # Reference is an individually measured stock Trident 300 at 2.2 lb (about 9.8 N), hot
+    # Reference is an individually measured stock Trident 300 at PF Makes dial 2.2 (13.34–14.46 N), hot
     # chamber: X MZV 61.4-64.0 Hz, Y MZV 40.8-42.2 Hz (docs/community_touchstones.md). The
     # curated "stock" touchstone rows (Y 46-48 Hz) are typical values, not measurements.
     _, tri = results["voron_trident_300"]

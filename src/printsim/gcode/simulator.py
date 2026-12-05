@@ -658,6 +658,8 @@ def _resolve_axis_shaper_response(
     f_n = float(eff_f) if eff_f and eff_f > 0.0 else max(float(fallback_freq_hz), 5.0)
 
     graph_zeta = getattr(axis_graph, "damping_ratio", 0.0) if axis_graph is not None else 0.0
+    if (getattr(axis_graph, "fit_inputs", None) or {}).get("shaketune_test_max_freq_hz") is not None:
+        graph_zeta = getattr(axis_rec, "damping_ratio", graph_zeta)
     zeta_raw = float(graph_zeta) if graph_zeta and graph_zeta > 0.0 else float(fallback_zeta)
     zeta = min(0.25, max(0.02, zeta_raw))
 
@@ -677,7 +679,8 @@ def _resolve_axis_shaper_response(
 
     rec_freq = getattr(axis_graph, "recommended_freq_hz", 0.0) if axis_graph is not None else 0.0
     sh_freq = float(rec_freq) if rec_freq and rec_freq > 0.0 else f_n
-    sh_pulses = get_shaper_pulses(sh_name, sh_freq, damping_ratio=DEFAULT_SHAPER_DAMPING_RATIO, ei_defs=ei_defs)
+    design_zeta = getattr(axis_graph, "shaper_damping_ratio", DEFAULT_SHAPER_DAMPING_RATIO)
+    sh_pulses = get_shaper_pulses(sh_name, sh_freq, damping_ratio=design_zeta, ei_defs=ei_defs)
     v_shaper = float(estimate_shaper(sh_pulses, [f_n], test_damping_ratio=zeta)[0])
     # Corner smoothing is taken from the kernel sent to the motor for every shaper, the
     # inverse-model smoothers included: the belt narrows what the toolhead does by the same amount

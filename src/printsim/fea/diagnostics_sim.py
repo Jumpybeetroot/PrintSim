@@ -38,10 +38,10 @@ from printsim.fea.klipper_shaper import (
     MAX_FREQ_HZ,
     MIN_FREQ_HZ,
     NUM_FREQ_BINS,
+    SHAPER_VIBRATION_REDUCTION,
     _mobility_psd,
     estimate_shaper,
     get_shaper_pulses,
-    resolve_shaper_ei_defs,
 )
 from printsim.schema.materials import get_material
 from printsim.schema.printer import (
@@ -823,26 +823,21 @@ def _evaluate_shaper_on_psd(
     freqs_hz: np.ndarray,
     raw_psd: np.ndarray,
     ei_defs: str = "closed_form",
+    *,
+    design_damping: float = DEFAULT_SHAPER_DAMPING_RATIO,
+    nozzle_damping: float = DEFAULT_SHAPER_DAMPING_RATIO,
 ) -> float:
-    """Compute Klipper remaining-vibration percentage of a given shaper against a target PSD."""
+    """Klipper's thresholded residual at the modeled nozzle damping for the installed filter."""
     if raw_psd.size == 0 or float(np.max(raw_psd)) <= 0.0:
         return 0.0
     name = shaper_name.strip().upper()
     if name == "NONE" or shaper_freq_hz <= 0.0:
         return 100.0
-    try:
-        pulses = get_shaper_pulses(
-            name,
-            float(shaper_freq_hz),
-            damping_ratio=DEFAULT_SHAPER_DAMPING_RATIO,
-            ei_defs=ei_defs,
-        )
-    except Exception:
-        return 0.0
-    vals = estimate_shaper(pulses, freqs_hz, test_damping_ratio=DEFAULT_SHAPER_DAMPING_RATIO)
-    thr = float(np.max(raw_psd)) / 20.0
-    all_vib = max(float(np.sum(np.maximum(raw_psd - thr, 0.0))), 1e-12)
-    shaped = raw_psd * (vals**2)
+    pulses = get_shaper_pulses(name, shaper_freq_hz, damping_ratio=design_damping, ei_defs=ei_defs)
+    vals = estimate_shaper(pulses, freqs_hz, test_damping_ratio=nozzle_damping)
+    thr = float(np.max(raw_psd)) / SHAPER_VIBRATION_REDUCTION
+    all_vib = float(np.sum(np.maximum(raw_psd - thr, 0.0)))
+    shaped = raw_psd * vals
     rem_vib = float(np.sum(np.maximum(shaped - thr, 0.0)))
     return round(100.0 * rem_vib / all_vib, 2)
 
@@ -858,7 +853,6 @@ def build_shaketune_diagnostics(
     compare_belts = simulate_compare_belts(assembly, modal_result, board_sub=board_sub)
     axes_map = simulate_axes_map_noise(spec, board_sub=board_sub)
 
-    ei_defs = resolve_shaper_ei_defs(spec.kinematics.shaper_ei_defs, spec.kinematics.shaper_firmware)
     adxl_diag = modal_result.adxl_vs_nozzle_diagnostic or {}
 
     def _axis_sensor_vs_nozzle(ax: str) -> dict[str, Any]:
@@ -888,15 +882,22 @@ def build_shaketune_diagnostics(
             nozzle_psd_list = None
 
         nozzle_ringing_pct = 0.0
+        residual_spectrum_source = "unavailable"
         if graph is not None:
             freqs = np.asarray(graph.freqs_hz, dtype=float)
+            # In fast evaluation the independent nozzle solve may be omitted.
+            source = board_sub.get("accelerometer_source", spec.toolhead.resolved_accelerometer_source)
+            residual_spectrum_source = "nozzle" if adx is not None or source == "nozzle" else "sensor_proxy"
             noz_psd = (
                 np.asarray(nozzle_psd_list, dtype=float)
                 if nozzle_psd_list is not None and len(nozzle_psd_list) == len(freqs)
                 else np.asarray(graph.raw_psd, dtype=float)
             )
+            plant_damping = rec.damping_ratio if rec and rec.damping_ratio > 0.0 else modal_result.frame_damping_ratio
             nozzle_ringing_pct = _evaluate_shaper_on_psd(
-                sensor_shaper, sensor_freq, freqs, noz_psd, ei_defs=ei_defs
+                sensor_shaper, sensor_freq, freqs, noz_psd, ei_defs=graph.shaper_ei_defs,
+                design_damping=graph.shaper_damping_ratio,
+                nozzle_damping=(adx or {}).get("nozzle_damping_ratio", plant_damping),
             )
 
         return {
@@ -910,6 +911,7 @@ def build_shaketune_diagnostics(
             "nozzle_shaper_freq_hz": round(nozzle_freq, 1),
             "nozzle_max_accel_mm_s2": round(nozzle_accel, 0),
             "nozzle_ringing_with_sensor_shaper_pct": nozzle_ringing_pct,
+            "residual_spectrum_source": residual_spectrum_source,
             "shaper_pulled_by_pcb_peak": bool(
                 sec_peak is not None and sensor_shaper != nozzle_shaper
             ),
