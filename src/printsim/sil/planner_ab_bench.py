@@ -6,9 +6,11 @@ CoreXY ``box`` acceleration envelope, adaptive ``arc_tolerance``, zero-stop
 Arachne ``instantaneous_width_change_velocity``, ``max_extrude_flow``,
 ``ControlMPC`` ``filament_lookahead_time``, Workstream 4B blended firmware
 retraction + sloped ``ramp`` / bed-bounds-safe ``spiral`` Z-hop
-(``retract_blend_dist`` / ``unretract_blend_dist`` / ``z_hop_type``), and
+(``retract_blend_dist`` / ``unretract_blend_dist`` / ``z_hop_type``),
 Workstream 4D asymmetric braking + piecewise velocity-tapered acceleration
-(``decel_accel_ratio`` / ``max_decel`` / ``accel_taper_*``) by:
+(``decel_accel_ratio`` / ``max_decel`` / ``accel_taper_*``), and Track 5A
+post-shaper corner deviation planning (``shaped_corner_deviation`` /
+``shaped_corner_min_accel_ratio``) by:
 
 1. Booting **real** ``klippy.py`` twice on identical multi-physics torture G-code
    jobs (**Baseline: stock Kalico** vs. **Tuned: opt-in planner/crossfade stack**),
@@ -421,8 +423,82 @@ def _build_high_speed_taper_asymmetric_brake_job() -> TortureJob:
     )
 
 
+_SHAPED_CORNER_CIRCLE_CENTER_XY: tuple[float, float] = (115.0, 136.0)
+_SHAPED_CORNER_CIRCLE_RADIUS_MM: float = 1.5
+
+
+def _build_shaped_corner_precision_pareto_job() -> TortureJob:
+    """Mixed 90°/45° corners + 1 mm notch + R=1.5 mm small circle (Track 5A).
+
+    Exercises Kalico's post-shaper corner deviation planning
+    (``shaped_corner_deviation`` + ``shaped_corner_min_accel_ratio``) across
+    sharp 90°/45° corners, a 1×1 mm square notch, and a 24-segment polygonal
+    ``R = 1.5 mm`` hole where shaper-blind SCV suffers severe radial shrinkage.
+    """
+    x0, y0 = 100.0, 100.0
+    e_per_mm = 0.033
+    feed = 18000  # 300 mm/s
+    lines = [
+        f"SET_KINEMATIC_POSITION X={x0:.3f} Y={y0:.3f} Z=0.200",
+        "G90",
+        "M83",
+        "G4 P20",
+    ]
+    ref_pts: list[tuple[float, float]] = [(x0, y0)]
+    px, py = x0, y0
+
+    def _emit_to(nx: float, ny: float) -> None:
+        nonlocal px, py
+        ds = math.hypot(nx - px, ny - py)
+        if ds > 1e-6:
+            lines.append(f"G1 X{nx:.3f} Y{ny:.3f} E{ds * e_per_mm:.5f} F{feed}")
+            ref_pts.append((nx, ny))
+            px, py = nx, ny
+
+    # 1. Sharp 90° corner + 45° chevron corners
+    for nx, ny in (
+        (120.0, 100.0),  # 20 mm +X leg -> 90° corner at (120, 100)
+        (120.0, 115.0),  # 15 mm +Y leg -> 45° corner at (120, 115)
+        (110.0, 125.0),  # 45° diagonal -> 45° corner at (110, 125)
+        (100.0, 125.0),  # straight -X -> 90° corner at (100, 125)
+    ):
+        _emit_to(nx, ny)
+
+    # 2. 1 mm × 1 mm square notch along X=100 (four consecutive 90° corners)
+    for nx, ny in (
+        (100.0, 130.0),
+        (101.0, 130.0),
+        (101.0, 131.0),
+        (100.0, 131.0),
+        (100.0, 136.0),
+    ):
+        _emit_to(nx, ny)
+
+    # 3. Lead-in to isolated R = 1.5 mm polygonal circle (24 segments)
+    cx, cy = _SHAPED_CORNER_CIRCLE_CENTER_XY
+    rad = _SHAPED_CORNER_CIRCLE_RADIUS_MM
+    _emit_to(cx - rad, cy)
+    n_seg = 24
+    for k in range(1, n_seg + 1):
+        th = math.pi + (2.0 * math.pi * k) / float(n_seg)
+        _emit_to(cx + rad * math.cos(th), cy + rad * math.sin(th))
+
+    # 4. Exit leg to settle cleanly
+    _emit_to(cx - rad, cy - 8.0)
+    lines.append("M400")
+
+    return TortureJob(
+        job_id="shaped_corner_precision_pareto",
+        title="Shaped Corner Precision Pareto (90°/45° + R1.5 Circle + 1mm Notch)",
+        focus_area="shaped_corner_deviation + shaped_corner_min_accel_ratio + 2WD circle shrinkage",
+        start_xy_mm=(x0, y0),
+        gcode_text="\n".join(lines) + "\n",
+        reference_xy_mm=np.asarray(ref_pts, dtype=float),
+    )
+
+
 def build_planner_torture_corpus() -> list[TortureJob]:
-    """Return the 6 canonical real-slicer G-code torture jobs (Workstreams 1-4D)."""
+    """Return the 7 canonical real-slicer G-code torture jobs (Workstreams 1-4D + Track 5A)."""
     return [
         _build_mixed_geometry_shell_job(),
         _build_arachne_thin_wall_job(),
@@ -430,6 +506,7 @@ def build_planner_torture_corpus() -> list[TortureJob]:
         _build_multi_feature_crossfade_layer_job(),
         _build_blended_retract_ramp_seams_job(),
         _build_high_speed_taper_asymmetric_brake_job(),
+        _build_shaped_corner_precision_pareto_job(),
     ]
 
 
@@ -1038,6 +1115,114 @@ def _build_4d_cfg_triplet(
     return flat_high, taper_asym_4d, flat_throttled
 
 
+def _build_5a_cfg_pair(
+    params: PlantParams,
+    *,
+    max_x_accel: float = 50_000.0,
+    max_y_accel: float = 35_000.0,
+    max_motor_x_accel: float = 85_000.0,
+    max_motor_y_accel: float = 85_000.0,
+    max_velocity: float = 600.0,
+    square_corner_velocity: float = 12.0,
+    shaped_corner_deviation_mm: float = 0.030,
+    shaped_corner_min_accel_ratio: float = 0.40,
+    shaped_corner_motor_accel_ratio: float = 0.60,
+) -> tuple[str, str]:
+    """Generate (Stock Baseline, Track 5A shaped_corner) batch configs for FOC."""
+    base_cfg = generate_dual_ouroboros_batch_cfg(
+        f_x_hz=params.f_x_hz,
+        f_y_hz=params.f_y_hz,
+        max_x_accel_mm_s2=max_x_accel,
+        max_y_accel_mm_s2=max_y_accel,
+        max_velocity_mm_s=max_velocity,
+        shaper_type_x="smooth_mzv",
+        shaper_type_y="smooth_mzv",
+        pa_model="linear",
+        linear_advance=0.025,
+        pa_smooth_time_s=0.020,
+        enable_feature_accel=False,
+        enable_cpap_lookahead=False,
+        enable_belt_map=False,
+        accel_envelope="box",
+        max_motor_x_accel_mm_s2=max_motor_x_accel,
+        max_motor_y_accel_mm_s2=max_motor_y_accel,
+        minimum_cruise_ratio=0.15,
+        square_corner_velocity_mm_s=square_corner_velocity,
+        enable_force_move=True,
+    )
+    tuned_cfg = _inject_printer_section_lines(
+        base_cfg,
+        (
+            f"shaped_corner_deviation: {shaped_corner_deviation_mm:.4f}",
+            f"shaped_corner_min_accel_ratio: {shaped_corner_min_accel_ratio:.3f}",
+            f"shaped_corner_motor_accel_ratio: {shaped_corner_motor_accel_ratio:.3f}",
+        ),
+    )
+    return base_cfg, tuned_cfg
+
+
+def _build_5a_lowfreq_2wd_cfg_pair(
+    *,
+    f_x_hz: float = 48.0,
+    f_y_hz: float = 38.0,
+    max_x_accel: float = 10_000.0,
+    max_y_accel: float = 6_000.0,
+    max_velocity: float = 350.0,
+    square_corner_velocity: float = 10.0,
+    shaped_corner_deviation_mm: float = 0.035,
+    shaped_corner_min_accel_ratio: float = 0.50,
+    shaped_corner_motor_accel_ratio: float = 0.60,
+) -> tuple[str, str]:
+    """Generate (Baseline, Track 5A) batch configs for a low-freq 2WD CoreXY stepper printer."""
+    base_cfg = generate_dual_ouroboros_batch_cfg(
+        f_x_hz=f_x_hz,
+        f_y_hz=f_y_hz,
+        max_x_accel_mm_s2=max_x_accel,
+        max_y_accel_mm_s2=max_y_accel,
+        max_velocity_mm_s=max_velocity,
+        shaper_type_x="mzv",
+        shaper_type_y="ei",
+        pa_model="linear",
+        linear_advance=0.030,
+        pa_smooth_time_s=0.025,
+        enable_feature_accel=False,
+        enable_cpap_lookahead=False,
+        enable_belt_map=False,
+        accel_envelope="diamond",
+        minimum_cruise_ratio=0.25,
+        square_corner_velocity_mm_s=square_corner_velocity,
+        enable_force_move=True,
+    )
+    tuned_cfg = _inject_printer_section_lines(
+        base_cfg,
+        (
+            f"shaped_corner_deviation: {shaped_corner_deviation_mm:.4f}",
+            f"shaped_corner_min_accel_ratio: {shaped_corner_min_accel_ratio:.3f}",
+            f"shaped_corner_motor_accel_ratio: {shaped_corner_motor_accel_ratio:.3f}",
+        ),
+    )
+    return base_cfg, tuned_cfg
+
+
+def _measure_circle_shrinkage_um(
+    x_mm: np.ndarray,
+    y_mm: np.ndarray,
+    center_xy: tuple[float, float] = _SHAPED_CORNER_CIRCLE_CENTER_XY,
+    radius_mm: float = _SHAPED_CORNER_CIRCLE_RADIUS_MM,
+) -> float:
+    """Measure median radial shrinkage (µm) on the isolated R=1.5 mm circle arc."""
+    cx, cy = float(center_xy[0]), float(center_xy[1])
+    xa = np.asarray(x_mm, dtype=float)
+    ya = np.asarray(y_mm, dtype=float)
+    r = np.hypot(xa - cx, ya - cy)
+    # Exclude the entry/exit seam on the left (x <= cx - 0.85 * R)
+    mask = (xa > cx - 0.85 * radius_mm) & (r >= 0.45 * radius_mm) & (r <= 1.55 * radius_mm)
+    if int(np.sum(mask)) < 8:
+        return 0.0
+    r_med = float(np.median(r[mask]))
+    return max(0.0, (radius_mm - r_med) * 1000.0)
+
+
 # ---------------------------------------------------------------------------
 # Nonlinear Per-Span Belt + Yaw-Racking Diagonal Stress Bridge
 # ---------------------------------------------------------------------------
@@ -1294,6 +1479,8 @@ def run_planner_ab_bench(
     base_cfg, tuned_cfg = _build_ab_cfg_pair(params)
     cfg_4b_linear, cfg_4b_ramp, cfg_4b_spiral = _build_4b_cfg_triplet(params)
     cfg_4d_high, cfg_4d_taper, cfg_4d_throttled = _build_4d_cfg_triplet(params)
+    cfg_5a_base, cfg_5a_tuned = _build_5a_cfg_pair(params)
+    cfg_5a_2wd_base, cfg_5a_2wd_tuned = _build_5a_lowfreq_2wd_cfg_pair()
     corpus = build_planner_torture_corpus()
     wp_cfg = WirePlantConfig(dt_plant_s=dt_plant_s)
 
@@ -1331,6 +1518,15 @@ def run_planner_ab_bench(
             m_base = _evaluate_wire_run(wp_base, job)
             m_tuned = _evaluate_wire_run(wp_tuned, job)
             m_throttled = _evaluate_wire_run(wp_throttled, job)
+        elif job.job_id == "shaped_corner_precision_pareto":
+            wp_base = replay_klippy_batch_to_plant(
+                root, cfg_5a_base, job.gcode_text, params=params, config=wp_cfg, plant_mode="foc"
+            )
+            wp_tuned = replay_klippy_batch_to_plant(
+                root, cfg_5a_tuned, job.gcode_text, params=params, config=wp_cfg, plant_mode="foc"
+            )
+            m_base = _evaluate_wire_run(wp_base, job)
+            m_tuned = _evaluate_wire_run(wp_tuned, job)
         else:
             wp_base = replay_klippy_batch_to_plant(
                 root, base_cfg, job.gcode_text, params=params, config=wp_cfg, plant_mode="foc"
@@ -1429,6 +1625,138 @@ def run_planner_ab_bench(
                 "open_loop_stepper_missed_steps": bool(sim_stepper.missed_step_detected),
                 "open_loop_stepper_peak_torque_util_pct": round(
                     float(sim_stepper.peak_torque_util_pct), 2
+                ),
+            }
+        elif job.job_id == "shaped_corner_precision_pareto":
+            # Track 5A Pareto assertions:
+            # 1) FOC: lower stray_um and missed_um at comparable or better ringing tail
+            # 2) Low-freq 2WD open-loop stepper: significant R=1.5 mm circle-shrinkage
+            #    reduction with zero missed steps
+            lowfreq_params = PlantParams(
+                name="LowFreq-2WD-CoreXY-350",
+                f_x_hz=48.0,
+                zeta_x=0.055,
+                m_x_kg=0.45,
+                f_y_hz=38.0,
+                zeta_y=0.050,
+                m_y_kg=1.20,
+                motors_per_belt=1,
+                v_bus_usable_v=22.0,
+            )
+            lowfreq_stepper = StepperDriveParams(
+                name="NEMA17-2WD-24V",
+                holding_torque_nm=0.48,
+                v_bus_v=24.0,
+                i_rms_a=1.2,
+                motors_per_belt=1,
+            )
+            wp_2wd_base = replay_klippy_batch_to_plant(
+                root,
+                cfg_5a_2wd_base,
+                job.gcode_text,
+                params=lowfreq_params,
+                config=wp_cfg,
+                plant_mode="foc",
+            )
+            wp_2wd_tuned = replay_klippy_batch_to_plant(
+                root,
+                cfg_5a_2wd_tuned,
+                job.gcode_text,
+                params=lowfreq_params,
+                config=wp_cfg,
+                plant_mode="foc",
+            )
+            m_2wd_base = _evaluate_wire_run(wp_2wd_base, job)
+            m_2wd_tuned = _evaluate_wire_run(wp_2wd_tuned, job)
+
+            sim_2wd_base = simulate_2d_trajectory_on_plant(
+                lowfreq_params,
+                m_2wd_base.t_s,
+                m_2wd_base.x_cmd_mm,
+                m_2wd_base.y_cmd_mm,
+                drive_type="open_loop_stepper",
+                stepper=lowfreq_stepper,
+                spatial_stiffness=True,
+            )
+            sim_2wd_tuned = simulate_2d_trajectory_on_plant(
+                lowfreq_params,
+                m_2wd_tuned.t_s,
+                m_2wd_tuned.x_cmd_mm,
+                m_2wd_tuned.y_cmd_mm,
+                drive_type="open_loop_stepper",
+                stepper=lowfreq_stepper,
+                spatial_stiffness=True,
+            )
+
+            foc_base_shrink_um = _measure_circle_shrinkage_um(m_base.x_act_mm, m_base.y_act_mm)
+            foc_tuned_shrink_um = _measure_circle_shrinkage_um(m_tuned.x_act_mm, m_tuned.y_act_mm)
+            twd_base_shrink_um = _measure_circle_shrinkage_um(
+                sim_2wd_base.x_load_mm, sim_2wd_base.y_load_mm
+            )
+            twd_tuned_shrink_um = _measure_circle_shrinkage_um(
+                sim_2wd_tuned.x_load_mm, sim_2wd_tuned.y_load_mm
+            )
+            twd_shrink_red_pct = (
+                (1.0 - twd_tuned_shrink_um / max(twd_base_shrink_um, 1e-6)) * 100.0
+                if twd_base_shrink_um > 1e-3
+                else 0.0
+            )
+
+            foc_stray_ok = m_tuned.stray_um < m_base.stray_um
+            foc_missed_ok = m_tuned.missed_um < m_base.missed_um
+            foc_ring_ok = m_tuned.ringing_tail_um <= m_base.ringing_tail_um + 5.0
+            twd_wire_ok = bool(
+                m_2wd_base.step_timing_ok
+                and m_2wd_base.corexy_sync_ok
+                and m_2wd_tuned.step_timing_ok
+                and m_2wd_tuned.corexy_sync_ok
+            )
+            twd_stepper_ok = not bool(sim_2wd_tuned.missed_step_detected)
+            twd_shrink_ok = twd_tuned_shrink_um < twd_base_shrink_um and twd_shrink_red_pct >= 20.0
+
+            if not foc_stray_ok:
+                notes.append(
+                    f"5A FOC stray {m_tuned.stray_um:.1f} um did not beat baseline {m_base.stray_um:.1f} um"
+                )
+            if not foc_missed_ok:
+                notes.append(
+                    f"5A FOC missed {m_tuned.missed_um:.1f} um did not beat baseline {m_base.missed_um:.1f} um"
+                )
+            if not foc_ring_ok:
+                notes.append(
+                    f"5A FOC ringing tail regressed: {m_base.ringing_tail_um:.1f} -> {m_tuned.ringing_tail_um:.1f} um"
+                )
+            if not twd_wire_ok:
+                notes.append("5A low-freq 2WD wire step-timing/CoreXY sync check failed")
+            if not twd_stepper_ok:
+                notes.append("5A low-freq 2WD open-loop stepper detected missed steps")
+            if not twd_shrink_ok:
+                notes.append(
+                    f"5A low-freq 2WD R=1.5mm circle shrinkage reduction {twd_shrink_red_pct:.1f}% "
+                    f"({twd_base_shrink_um:.1f} -> {twd_tuned_shrink_um:.1f} um) < 20% target"
+                )
+            extra_ok = (
+                foc_stray_ok
+                and foc_missed_ok
+                and foc_ring_ok
+                and twd_wire_ok
+                and twd_stepper_ok
+                and twd_shrink_ok
+            )
+            extra_checks = {
+                "foc_baseline_stray_um": round(m_base.stray_um, 3),
+                "foc_tuned_stray_um": round(m_tuned.stray_um, 3),
+                "foc_baseline_missed_um": round(m_base.missed_um, 3),
+                "foc_tuned_missed_um": round(m_tuned.missed_um, 3),
+                "foc_baseline_circle_shrinkage_um": round(foc_base_shrink_um, 2),
+                "foc_tuned_circle_shrinkage_um": round(foc_tuned_shrink_um, 2),
+                "lowfreq_2wd_baseline_circle_shrinkage_um": round(twd_base_shrink_um, 2),
+                "lowfreq_2wd_tuned_circle_shrinkage_um": round(twd_tuned_shrink_um, 2),
+                "lowfreq_2wd_circle_shrinkage_reduction_pct": round(twd_shrink_red_pct, 2),
+                "lowfreq_2wd_stepper_passed": twd_stepper_ok,
+                "lowfreq_2wd_stepper_missed_steps": bool(sim_2wd_tuned.missed_step_detected),
+                "lowfreq_2wd_stepper_peak_torque_util_pct": round(
+                    float(sim_2wd_tuned.peak_torque_util_pct), 2
                 ),
             }
 
@@ -1601,9 +1929,26 @@ def write_planner_ab_html(
                 f"({ec.get('open_loop_stepper_peak_torque_util_pct', 0.0):.1f}% peak torque, "
                 f"missed={ec.get('open_loop_stepper_missed_steps', False)})</td></tr>"
             )
+        elif j.job_id == "shaped_corner_precision_pareto" and ec:
+            st_badge = "PASS" if ec.get("lowfreq_2wd_stepper_passed") else "FAIL"
+            st_col = "#4ade80" if ec.get("lowfreq_2wd_stepper_passed") else "#f87171"
+            ws4_items.append(
+                f"<tr><td><b>Track 5A</b> (Post-Shaper Corner Deviation <code>shaped_corner</code>)</td>"
+                f"<td>FOC Stray: <b>{ec.get('foc_baseline_stray_um', 0.0):.1f} → "
+                f"{ec.get('foc_tuned_stray_um', 0.0):.1f} µm</b> | FOC Missed: "
+                f"<b>{ec.get('foc_baseline_missed_um', 0.0):.1f} → "
+                f"{ec.get('foc_tuned_missed_um', 0.0):.1f} µm</b> | "
+                f"Low-Freq 2WD R=1.5mm Circle Shrinkage: "
+                f"<b>{ec.get('lowfreq_2wd_baseline_circle_shrinkage_um', 0.0):.1f} → "
+                f"{ec.get('lowfreq_2wd_tuned_circle_shrinkage_um', 0.0):.1f} µm</b> "
+                f"(<b>-{ec.get('lowfreq_2wd_circle_shrinkage_reduction_pct', 0.0):.1f}%</b>) | "
+                f"2WD Stepper: <span style='color:{st_col};font-weight:700'>{st_badge}</span> "
+                f"({ec.get('lowfreq_2wd_stepper_peak_torque_util_pct', 0.0):.1f}% peak torque, "
+                f"missed={ec.get('lowfreq_2wd_stepper_missed_steps', False)})</td></tr>"
+            )
     ws4_html = (
-        "<h2>Workstream 4B &amp; 4D Pareto Verification</h2>"
-        "<table><tr><th>Workstream</th><th>Pareto &amp; Safety Audit</th></tr>"
+        "<h2>Workstream 4B, 4D &amp; Track 5A Pareto Verification</h2>"
+        "<table><tr><th>Workstream / Track</th><th>Pareto &amp; Safety Audit</th></tr>"
         + "".join(ws4_items)
         + "</table>"
         if ws4_items

@@ -17,6 +17,8 @@ from printsim.sil.plant import PlantParams
 from printsim.sil.planner_ab_bench import (
     _build_4b_cfg_triplet,
     _build_4d_cfg_triplet,
+    _build_5a_cfg_pair,
+    _build_5a_lowfreq_2wd_cfg_pair,
     build_planner_torture_corpus,
     run_planner_ab_bench,
     run_planner_fleet_stress,
@@ -44,7 +46,7 @@ _REQUIRES_KALICO_EXT = pytest.mark.skipif(
 
 
 def test_torture_corpus_and_extended_batch_cfg_generation():
-    """Torture corpus builds all 6 jobs (Workstreams 1-4D) and batch cfgs emit all options cleanly."""
+    """Torture corpus builds all 7 jobs (Workstreams 1-4D + Track 5A) and batch cfgs emit all options cleanly."""
     corpus = build_planner_torture_corpus()
     ids = [j.job_id for j in corpus]
     assert ids == [
@@ -54,6 +56,7 @@ def test_torture_corpus_and_extended_batch_cfg_generation():
         "multi_feature_crossfade_layer",
         "blended_retract_ramp_seams",
         "high_speed_taper_asymmetric_brake",
+        "shaped_corner_precision_pareto",
     ]
     by_id = {j.job_id: j for j in corpus}
     for job in corpus:
@@ -88,6 +91,19 @@ def test_torture_corpus_and_extended_batch_cfg_generation():
     assert "accel_taper_min_ratio: 0.45" in cfg_4d_taper
     assert "accel_taper_segments: 6" in cfg_4d_taper
     assert "max_x_accel: 35000.0" in cfg_4d_low
+
+    # Track 5A pairs: FOC and low-freq 2WD open-loop stepper
+    cfg_5a_base, cfg_5a_tuned = _build_5a_cfg_pair(params)
+    assert "shaped_corner_deviation:" not in cfg_5a_base
+    assert "shaped_corner_deviation: 0.0300" in cfg_5a_tuned
+    assert "shaped_corner_min_accel_ratio: 0.400" in cfg_5a_tuned
+    assert "shaped_corner_motor_accel_ratio: 0.600" in cfg_5a_tuned
+
+    cfg_5a_2wd_base, cfg_5a_2wd_tuned = _build_5a_lowfreq_2wd_cfg_pair()
+    assert "shaped_corner_deviation:" not in cfg_5a_2wd_base
+    assert "shaped_corner_deviation: 0.0350" in cfg_5a_2wd_tuned
+    assert "shaped_corner_min_accel_ratio: 0.500" in cfg_5a_2wd_tuned
+    assert "shaper_type_y: ei" in cfg_5a_2wd_tuned
 
     cfg = generate_dual_ouroboros_batch_cfg(
         accel_envelope="box",
@@ -149,7 +165,8 @@ def test_planner_ab_bench_wire_to_plant_belt_stress_and_html(tmp_path):
     assert html_out.is_file()
     html_text = html_out.read_text(encoding="utf-8")
     assert "Kalico Motion-Planner A/B SIL Bench" in html_text
-    assert "Workstream 4B &amp; 4D Pareto Verification" in html_text
+    assert "Workstream 4B, 4D &amp; Track 5A Pareto Verification" in html_text
+    assert "Track 5A" in html_text
 
     # Verify every torture job passed step-timing, sync, flow cap, and finite geometry
     by_id = {j.job_id: j for j in report.jobs}
@@ -160,6 +177,7 @@ def test_planner_ab_bench_wire_to_plant_belt_stress_and_html(tmp_path):
         "multi_feature_crossfade_layer",
         "blended_retract_ramp_seams",
         "high_speed_taper_asymmetric_brake",
+        "shaped_corner_precision_pareto",
     }
     for j in report.jobs:
         assert j.passed, f"Job {j.job_id} failed: {j.to_dict()}"
@@ -190,6 +208,18 @@ def test_planner_ab_bench_wire_to_plant_belt_stress_and_html(tmp_path):
     assert j_4d.tuned.job_duration_s < ec_4d["flat_throttled_duration_s"]
     assert ec_4d["open_loop_stepper_passed"] is True
     assert ec_4d["open_loop_stepper_missed_steps"] is False
+
+    # Track 5A: shaped_corner reduces FOC stray/missed without ringing regression
+    # and cuts low-freq 2WD R=1.5 mm circle shrinkage with zero missed steps
+    j_5a = by_id["shaped_corner_precision_pareto"]
+    ec_5a = j_5a.extra_checks
+    assert ec_5a["foc_tuned_stray_um"] < ec_5a["foc_baseline_stray_um"]
+    assert ec_5a["foc_tuned_missed_um"] < ec_5a["foc_baseline_missed_um"]
+    assert j_5a.tuned.ringing_tail_um <= j_5a.baseline.ringing_tail_um + 5.0
+    assert ec_5a["lowfreq_2wd_tuned_circle_shrinkage_um"] < ec_5a["lowfreq_2wd_baseline_circle_shrinkage_um"]
+    assert ec_5a["lowfreq_2wd_circle_shrinkage_reduction_pct"] >= 20.0
+    assert ec_5a["lowfreq_2wd_stepper_passed"] is True
+    assert ec_5a["lowfreq_2wd_stepper_missed_steps"] is False
 
     # Nonlinear per-span belt + yaw-racking checks: zero slack & zero tooth jump
     assert len(report.belt_stress) == 3
