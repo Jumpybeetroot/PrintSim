@@ -6,12 +6,17 @@ import {
   SHAPER_FIRMWARE_LABELS,
   SHAPER_LABELS,
   getBeltDefaults,
+  isCapstanBeltType,
 } from "../constants/printerLabels";
 import {
   AwdSyncMode,
   BearingClearanceClass,
   BeltRoutingType,
+  BeltType,
   BracketMaterialType,
+  CapstanDrumMaterialType,
+  CapstanGrooveStyleType,
+  CapstanTerminationType,
   CFRailMountingType,
   CatalogResponse,
   DriveType,
@@ -1864,6 +1869,18 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                       <option value="steel_band_10mm">{BELT_LABELS.steel_band_10mm} [Theoretical]</option>
                       <option value="steel_band_12mm">{BELT_LABELS.steel_band_12mm} [Theoretical]</option>
                     </optgroup>
+                    <optgroup label="Wire Rope Capstan (Tungsten / 304 SS) — Theoretical">
+                      <option value="capstan_tungsten_0_6mm">{BELT_LABELS.capstan_tungsten_0_6mm} [Theoretical]</option>
+                      <option value="capstan_tungsten_0_9mm">{BELT_LABELS.capstan_tungsten_0_9mm} [Theoretical]</option>
+                      <option value="capstan_tungsten_1_2mm">{BELT_LABELS.capstan_tungsten_1_2mm} [Theoretical]</option>
+                      <option value="capstan_ss_7x19_0_8mm">{BELT_LABELS.capstan_ss_7x19_0_8mm} [Theoretical]</option>
+                      <option value="capstan_ss_7x19_1_2mm">{BELT_LABELS.capstan_ss_7x19_1_2mm} [Theoretical]</option>
+                    </optgroup>
+                    <optgroup label="Braided Fiber Capstan (Dyneema / Vectran) — Theoretical">
+                      <option value="capstan_dyneema_sk99_1_0mm">{BELT_LABELS.capstan_dyneema_sk99_1_0mm} [Theoretical]</option>
+                      <option value="capstan_dyneema_dm20_1_2mm">{BELT_LABELS.capstan_dyneema_dm20_1_2mm} [Theoretical]</option>
+                      <option value="capstan_vectran_1_0mm">{BELT_LABELS.capstan_vectran_1_0mm} [Theoretical]</option>
+                    </optgroup>
                   </select>
                 </div>
                 <div className="field-row">
@@ -1888,6 +1905,9 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                     <option value="fiberglass">Fiberglass</option>
                     <option value="aramid">Aramid</option>
                     <option value="steel">Steel</option>
+                    <option value="tungsten">Tungsten Wire Rope</option>
+                    <option value="uhmwpe">UHMWPE / Dyneema</option>
+                    <option value="vectran">Vectran LCP</option>
                   </select>
                 </div>
               </div>
@@ -2026,6 +2046,349 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                   </div>
                 )}
               </div>
+
+              {(() => {
+                const cap = spec.gantry.capstan ?? {};
+                const isCapMedia = isCapstanBeltType(spec.gantry.belt.type);
+                const redOn = Boolean(cap.reducer_enabled);
+                const dIn = cap.input_pinion_diameter_mm ?? 16;
+                const dOut = cap.output_drum_diameter_mm ?? 56;
+                const estRatio = (dOut + 0.61) / Math.max(dIn + 0.61, 1);
+                return (
+                  <details
+                    className="sub-accordion"
+                    key={isCapMedia || redOn ? "dg-capstan-open" : "dg-capstan-closed"}
+                    open={isCapMedia || redOn || undefined}
+                  >
+                    <summary>
+                      <span>Capstan Drum &amp; 2-Stage Reducer</span>
+                      <span className="sub-accordion-tag">
+                        {redOn
+                          ? `${estRatio.toFixed(2)}:1 reducer`
+                          : isCapMedia
+                            ? `Ø${cap.drum_diameter_mm ?? Math.round((spec.gantry.belt.pulley_teeth * spec.gantry.belt.pitch_mm) / Math.PI)} mm drum`
+                            : "Direct belt"}
+                      </span>
+                    </summary>
+                    <div className="sub-accordion-body">
+                      {isCapMedia && (
+                        <>
+                          <div className="field-grid-2">
+                            <div className="field-row">
+                              <label htmlFor="dp-cap-drum-d">Capstan Drum Ø (mm)</label>
+                              <input
+                                id="dp-cap-drum-d"
+                                type="number"
+                                min={6}
+                                max={100}
+                                step={0.5}
+                                placeholder="Auto"
+                                value={cap.drum_diameter_mm ?? ""}
+                                onChange={(e) => {
+                                  const raw = e.target.value.trim();
+                                  const v = raw === "" ? null : Number(raw);
+                                  if (v !== null && (!Number.isFinite(v) || v < 6 || v > 100)) return;
+                                  update((d) => {
+                                    d.gantry.capstan ??= {};
+                                    d.gantry.capstan.drum_diameter_mm = v;
+                                  }, `Capstan Drum Ø: ${v ?? "Auto"} mm`);
+                                }}
+                              />
+                            </div>
+                            <div className="field-row">
+                              <label htmlFor="dp-cap-wraps">Drum Wrap Turns</label>
+                              <input
+                                id="dp-cap-wraps"
+                                type="number"
+                                min={0.5}
+                                max={12}
+                                step={0.5}
+                                value={cap.wrap_turns ?? 3.5}
+                                onChange={(e) => {
+                                  const v = Number(e.target.value);
+                                  if (!Number.isFinite(v) || v < 0.5 || v > 12) return;
+                                  update((d) => {
+                                    d.gantry.capstan ??= {};
+                                    d.gantry.capstan.wrap_turns = v;
+                                  }, `Capstan Wraps: ${v} turns`);
+                                }}
+                              />
+                            </div>
+                          </div>
+                          <div className="field-grid-2">
+                            <div className="field-row">
+                              <label htmlFor="dp-cap-term">Termination</label>
+                              <select
+                                id="dp-cap-term"
+                                value={cap.termination ?? "clamped_pinned"}
+                                onChange={(e) => {
+                                  const v = e.target.value as CapstanTerminationType;
+                                  update((d) => {
+                                    d.gantry.capstan ??= {};
+                                    d.gantry.capstan.termination = v;
+                                  }, `Capstan Termination: ${v}`);
+                                }}
+                              >
+                                <option value="clamped_pinned">Clamped / Pinned</option>
+                                <option value="friction_wrap">Friction Wrap (Euler)</option>
+                              </select>
+                            </div>
+                            <div className="field-row">
+                              <label htmlFor="dp-cap-groove">Groove Profile</label>
+                              <select
+                                id="dp-cap-groove"
+                                value={cap.groove_style ?? "helical_grooved"}
+                                onChange={(e) => {
+                                  const v = e.target.value as CapstanGrooveStyleType;
+                                  update((d) => {
+                                    d.gantry.capstan ??= {};
+                                    d.gantry.capstan.groove_style = v;
+                                  }, `Capstan Groove: ${v}`);
+                                }}
+                              >
+                                <option value="helical_grooved">Helical Grooved (≤2° fleet)</option>
+                                <option value="smooth_crowned">Smooth / Crowned (≤1.5°)</option>
+                                <option value="v_groove">V-Groove Wedge (2× μ)</option>
+                              </select>
+                            </div>
+                          </div>
+                          <div className="field-grid-2">
+                            <div className="field-row">
+                              <label htmlFor="dp-cap-mat">Drum Material</label>
+                              <select
+                                id="dp-cap-mat"
+                                value={cap.drum_material ?? "aluminum_7075"}
+                                onChange={(e) => {
+                                  const v = e.target.value as CapstanDrumMaterialType;
+                                  update((d) => {
+                                    d.gantry.capstan ??= {};
+                                    d.gantry.capstan.drum_material = v;
+                                  }, `Capstan Drum Material: ${v}`);
+                                }}
+                              >
+                                <option value="aluminum_7075">7075-T6 Aluminum</option>
+                                <option value="aluminum_6061">6061-T6 Aluminum</option>
+                                <option value="steel_4140">4140 Hardened Steel</option>
+                                <option value="pet_cf_printed">PET-CF Printed</option>
+                              </select>
+                            </div>
+                            <div className="field-row">
+                              <label htmlFor="dp-cap-lead">Fairlead Distance (mm)</label>
+                              <input
+                                id="dp-cap-lead"
+                                type="number"
+                                min={25}
+                                max={1500}
+                                step={5}
+                                placeholder="Auto"
+                                value={cap.lead_distance_mm ?? ""}
+                                onChange={(e) => {
+                                  const raw = e.target.value.trim();
+                                  const v = raw === "" ? null : Number(raw);
+                                  if (v !== null && (!Number.isFinite(v) || v < 25 || v > 1500)) return;
+                                  update((d) => {
+                                    d.gantry.capstan ??= {};
+                                    d.gantry.capstan.lead_distance_mm = v;
+                                  }, `Capstan Lead Distance: ${v ?? "Auto"} mm`);
+                                }}
+                              />
+                            </div>
+                          </div>
+                          <div className="field-row">
+                            <div role="group" aria-label="Translating Drum" className="engine-toggle">
+                              <button
+                                type="button"
+                                className={`engine-toggle-btn ${!cap.translating_drum ? "active" : ""}`}
+                                aria-pressed={!cap.translating_drum}
+                                onClick={() =>
+                                  update((d) => {
+                                    d.gantry.capstan ??= {};
+                                    d.gantry.capstan.translating_drum = false;
+                                  }, "Capstan Drum: Fixed Helical")
+                                }
+                              >
+                                Fixed Helical Drum
+                              </button>
+                              <button
+                                type="button"
+                                className={`engine-toggle-btn ${cap.translating_drum ? "active" : ""}`}
+                                aria-pressed={Boolean(cap.translating_drum)}
+                                onClick={() =>
+                                  update((d) => {
+                                    d.gantry.capstan ??= {};
+                                    d.gantry.capstan.translating_drum = true;
+                                  }, "Capstan Drum: Translating (0° Fleet)")
+                                }
+                              >
+                                Translating Drum (0° Fleet)
+                              </button>
+                            </div>
+                          </div>
+                        </>
+                      )}
+
+                      <div className="field-row">
+                        <div role="group" aria-label="Two-Stage Capstan Reducer" className="engine-toggle">
+                          <button
+                            type="button"
+                            className={`engine-toggle-btn ${!redOn ? "active" : ""}`}
+                            aria-pressed={!redOn}
+                            onClick={() => {
+                              if (!redOn) return;
+                              update((d) => {
+                                d.gantry.capstan ??= {};
+                                d.gantry.capstan.reducer_enabled = false;
+                              }, "2-Stage Capstan Reducer: Off");
+                            }}
+                          >
+                            Direct Shaft (1:1)
+                          </button>
+                          <button
+                            type="button"
+                            className={`engine-toggle-btn ${redOn ? "active" : ""}`}
+                            aria-pressed={redOn}
+                            onClick={() => {
+                              if (redOn) return;
+                              update((d) => {
+                                d.gantry.capstan ??= {};
+                                d.gantry.capstan.reducer_enabled = true;
+                              }, "2-Stage Capstan Reducer: Enabled");
+                            }}
+                          >
+                            2-Stage Capstan Reducer
+                          </button>
+                        </div>
+                      </div>
+
+                      {redOn && (
+                        <>
+                          <div className="field-grid-2">
+                            <div className="field-row">
+                              <label htmlFor="dp-cap-pinion">Stage-1 Pinion Ø (mm)</label>
+                              <input
+                                id="dp-cap-pinion"
+                                type="number"
+                                min={5}
+                                max={40}
+                                step={0.5}
+                                value={dIn}
+                                onChange={(e) => {
+                                  const v = Number(e.target.value);
+                                  if (!Number.isFinite(v) || v < 5 || v > 40) return;
+                                  update((d) => {
+                                    d.gantry.capstan ??= {};
+                                    d.gantry.capstan.input_pinion_diameter_mm = v;
+                                  }, `Reducer Pinion Ø: ${v} mm`);
+                                }}
+                              />
+                            </div>
+                            <div className="field-row">
+                              <label htmlFor="dp-cap-outdrum">Stage-1 Drum Ø (mm)</label>
+                              <input
+                                id="dp-cap-outdrum"
+                                type="number"
+                                min={12}
+                                max={160}
+                                step={1}
+                                value={dOut}
+                                onChange={(e) => {
+                                  const v = Number(e.target.value);
+                                  if (!Number.isFinite(v) || v < 12 || v > 160) return;
+                                  update((d) => {
+                                    d.gantry.capstan ??= {};
+                                    d.gantry.capstan.output_drum_diameter_mm = v;
+                                  }, `Reducer Output Drum Ø: ${v} mm`);
+                                }}
+                              />
+                            </div>
+                          </div>
+                          <div className="field-grid-2">
+                            <div className="field-row">
+                              <label htmlFor="dp-cap-s1cable">Stage-1 Cable</label>
+                              <select
+                                id="dp-cap-s1cable"
+                                value={cap.stage1_cable_type ?? "capstan_tungsten_0_6mm"}
+                                onChange={(e) => {
+                                  const v = e.target.value as BeltType;
+                                  update((d) => {
+                                    d.gantry.capstan ??= {};
+                                    d.gantry.capstan.stage1_cable_type = v;
+                                  }, `Reducer Stage-1 Cable: ${BELT_LABELS[v] ?? v}`);
+                                }}
+                              >
+                                <option value="capstan_tungsten_0_6mm">{BELT_LABELS.capstan_tungsten_0_6mm}</option>
+                                <option value="capstan_tungsten_0_9mm">{BELT_LABELS.capstan_tungsten_0_9mm}</option>
+                                <option value="capstan_tungsten_1_2mm">{BELT_LABELS.capstan_tungsten_1_2mm}</option>
+                                <option value="capstan_ss_7x19_0_8mm">{BELT_LABELS.capstan_ss_7x19_0_8mm}</option>
+                                <option value="capstan_dyneema_dm20_1_2mm">{BELT_LABELS.capstan_dyneema_dm20_1_2mm}</option>
+                                <option value="capstan_vectran_1_0mm">{BELT_LABELS.capstan_vectran_1_0mm}</option>
+                                <option value="steel_band_10mm">{BELT_LABELS.steel_band_10mm}</option>
+                              </select>
+                            </div>
+                            <div className="field-row">
+                              <label htmlFor="dp-cap-s1t">Stage-1 Preload (N)</label>
+                              <input
+                                id="dp-cap-s1t"
+                                type="number"
+                                min={10}
+                                max={400}
+                                step={5}
+                                value={cap.stage1_pretension_n ?? 110}
+                                onChange={(e) => {
+                                  const v = Number(e.target.value);
+                                  if (!Number.isFinite(v) || v < 10 || v > 400) return;
+                                  update((d) => {
+                                    d.gantry.capstan ??= {};
+                                    d.gantry.capstan.stage1_pretension_n = v;
+                                  }, `Reducer Stage-1 Preload: ${v} N`);
+                                }}
+                              />
+                            </div>
+                          </div>
+                          <div className="field-grid-2">
+                            <div className="field-row">
+                              <label htmlFor="dp-cap-s1cd">Center Distance (mm)</label>
+                              <input
+                                id="dp-cap-s1cd"
+                                type="number"
+                                min={15}
+                                max={200}
+                                step={1}
+                                value={cap.stage1_center_distance_mm ?? 48}
+                                onChange={(e) => {
+                                  const v = Number(e.target.value);
+                                  if (!Number.isFinite(v) || v < 15 || v > 200) return;
+                                  update((d) => {
+                                    d.gantry.capstan ??= {};
+                                    d.gantry.capstan.stage1_center_distance_mm = v;
+                                  }, `Reducer Center Distance: ${v} mm`);
+                                }}
+                              />
+                            </div>
+                            <div className="field-row">
+                              <label htmlFor="dp-cap-s1dual">Stage-1 Span Topology</label>
+                              <select
+                                id="dp-cap-s1dual"
+                                value={(cap.stage1_dual_cable ?? true) ? "dual" : "single"}
+                                onChange={(e) => {
+                                  const dual = e.target.value === "dual";
+                                  update((d) => {
+                                    d.gantry.capstan ??= {};
+                                    d.gantry.capstan.stage1_dual_cable = dual;
+                                  }, `Reducer Stage-1: ${dual ? "Dual Figure-8" : "Single Loop"}`);
+                                }}
+                              >
+                                <option value="dual">Dual Figure-8 (2× K)</option>
+                                <option value="single">Single Cable Loop</option>
+                              </select>
+                            </div>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </details>
+                );
+              })()}
 
               <details
                 className="sub-accordion"
@@ -2197,6 +2560,16 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                               <option value="steel_band_10mm">{BELT_LABELS.steel_band_10mm}</option>
                               <option value="steel_band_12mm">{BELT_LABELS.steel_band_12mm}</option>
                             </optgroup>
+                            <optgroup label="Capstan Wire Rope &amp; Braided Fiber">
+                              <option value="capstan_tungsten_0_6mm">{BELT_LABELS.capstan_tungsten_0_6mm}</option>
+                              <option value="capstan_tungsten_0_9mm">{BELT_LABELS.capstan_tungsten_0_9mm}</option>
+                              <option value="capstan_tungsten_1_2mm">{BELT_LABELS.capstan_tungsten_1_2mm}</option>
+                              <option value="capstan_ss_7x19_0_8mm">{BELT_LABELS.capstan_ss_7x19_0_8mm}</option>
+                              <option value="capstan_ss_7x19_1_2mm">{BELT_LABELS.capstan_ss_7x19_1_2mm}</option>
+                              <option value="capstan_dyneema_sk99_1_0mm">{BELT_LABELS.capstan_dyneema_sk99_1_0mm}</option>
+                              <option value="capstan_dyneema_dm20_1_2mm">{BELT_LABELS.capstan_dyneema_dm20_1_2mm}</option>
+                              <option value="capstan_vectran_1_0mm">{BELT_LABELS.capstan_vectran_1_0mm}</option>
+                            </optgroup>
                           </select>
                         </div>
                         <div className="field-row">
@@ -2215,6 +2588,9 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                             <option value="fiberglass">Fiberglass (EPDM)</option>
                             <option value="steel">Steel Core</option>
                             <option value="aramid">Aramid / Kevlar</option>
+                            <option value="tungsten">Tungsten Wire Rope</option>
+                            <option value="uhmwpe">UHMWPE / Dyneema</option>
+                            <option value="vectran">Vectran LCP</option>
                           </select>
                         </div>
                       </div>
@@ -3038,6 +3414,29 @@ export const DesignGantrySection: React.FC<DesignGantrySectionProps> = ({
                       if (value === (spec.kinematics.shaketune_test_max_freq_hz ?? null)) return;
                       update((d) => { d.kinematics.shaketune_test_max_freq_hz = value; },
                         `Set shaper calibration to ${value === null ? "firmware" : `Shake&Tune at ${value} Hz`}`);
+                    }}
+                  />
+                </div>
+                <div className="field-row">
+                  <label
+                    htmlFor="dp-shaketune-fix-damping"
+                    title={
+                      spec.kinematics.shaketune_test_max_freq_hz == null
+                        ? "Set Shake&Tune sweep end above to enable."
+                        : "Measure half-power damping at peak/2 (fixing klippain-shaketune#147's peak/√2) and shift Klipper's robustness test band (-0.025, 0, +0.05) onto the measured damping so clean sharp peaks are not pushed to EI."
+                    }
+                  >
+                    Fix Shake&amp;Tune damping bugs (P/2 + matched band)
+                  </label>
+                  <input
+                    id="dp-shaketune-fix-damping"
+                    type="checkbox"
+                    disabled={spec.kinematics.shaketune_test_max_freq_hz == null}
+                    checked={spec.kinematics.shaketune_fix_damping_bugs ?? false}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      update((d) => { d.kinematics.shaketune_fix_damping_bugs = checked; },
+                        `Set Shake&Tune damping-bug fix ${checked ? "on" : "off"}`);
                     }}
                   />
                 </div>

@@ -16,7 +16,9 @@ import {
   clearAllModelOverrides,
   countActiveModelOverrides,
 } from "./ModelOverrideControl";
-import { ModelConfidenceModal } from "./ModelConfidenceModal";
+const ModelConfidenceModal = React.lazy(() =>
+  import("./ModelConfidenceModal").then((m) => ({ default: m.ModelConfidenceModal }))
+);
 import { ModifiedChangesPopover } from "./ModifiedChangesPopover";
 import { countChangesBySection, SpecChangeItem } from "../utils/specDiff";
 import {
@@ -148,7 +150,7 @@ const PART_FEA_METAL_IDS = new Set([
   "titanium_grade5",
 ]);
 
-export const DesignPanel: React.FC<Props> = ({
+const DesignPanelInner: React.FC<Props> = ({
   studioMode = "engineer",
   onStudioModeChange,
   specChanges = [],
@@ -211,7 +213,9 @@ export const DesignPanel: React.FC<Props> = ({
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || tab !== "params" || !designReady) return;
-    const measure = () => {
+    let rafId: number | null = null;
+    const measureNow = () => {
+      rafId = null;
       if (jumpLockedRef.current) {
         holdJumpLock(160);
         return;
@@ -229,10 +233,15 @@ export const DesignPanel: React.FC<Props> = ({
       }
       setActiveSection(current);
     };
-    el.addEventListener("scroll", measure, { passive: true });
-    measure();
+    const onScroll = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(measureNow);
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    measureNow();
     return () => {
-      el.removeEventListener("scroll", measure);
+      el.removeEventListener("scroll", onScroll);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       if (jumpLockTimerRef.current !== null) window.clearTimeout(jumpLockTimerRef.current);
       jumpLockedRef.current = false;
     };
@@ -1131,15 +1140,21 @@ export const DesignPanel: React.FC<Props> = ({
         )}
       </div>
 
-      <ModelConfidenceModal
-        open={confidenceModalOpen}
-        onClose={() => setConfidenceModalOpen(false)}
-        report={sim?.model_confidence ?? null}
-        advancedMode={advancedMode}
-        onEnableAdvancedMode={() => {
-          onStudioModeChange?.("engineer");
-        }}
-      />
+      {confidenceModalOpen && (
+        <React.Suspense fallback={null}>
+          <ModelConfidenceModal
+            open={confidenceModalOpen}
+            onClose={() => setConfidenceModalOpen(false)}
+            report={sim?.model_confidence ?? null}
+            advancedMode={advancedMode}
+            onEnableAdvancedMode={() => {
+              onStudioModeChange?.("engineer");
+            }}
+          />
+        </React.Suspense>
+      )}
     </aside>
   );
 };
+
+export const DesignPanel = React.memo(DesignPanelInner);

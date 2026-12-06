@@ -25,6 +25,7 @@ interface FieldMeta {
 
 const KNOWN_FIELDS: Record<string, FieldMeta> = {
   "kinematics.shaketune_test_max_freq_hz": { label: "Shake&Tune sweep end", sectionId: "gantry", guidedStep: 2, unit: "Hz" },
+  "kinematics.shaketune_fix_damping_bugs": { label: "Fix Shake&Tune damping bugs", sectionId: "gantry", guidedStep: 2 },
   "kinematics.shaper_accel_per_hz_mm_s2": { label: "Resonance-test acceleration per Hz", sectionId: "gantry", guidedStep: 2, unit: "mm/s²/Hz" },
   "kinematics.shaper_pulse_only": { label: "Pulse-only resonance test", sectionId: "gantry", guidedStep: 2 },
   "kinematics.shaper_axis_rms_velocity_mm_s": { label: "Resonance-test RMS speed", sectionId: "gantry", guidedStep: 2, unit: "mm/s" },
@@ -94,6 +95,10 @@ const KNOWN_FIELDS: Record<string, FieldMeta> = {
   "hotend.preset_id": { label: "Hotend", sectionId: "hotend", guidedStep: 3 },
   "hotend.nozzle_diameter_mm": { label: "Nozzle Diameter", sectionId: "hotend", guidedStep: 3, unit: "mm" },
   "hotend.nozzle_material": { label: "Nozzle Material", sectionId: "hotend", guidedStep: 3 },
+  "hotend.nozzle_type": { label: "Nozzle Core", sectionId: "hotend", guidedStep: 3 },
+  "hotend.melt_channel_geometry": { label: "Melt Channel Bore", sectionId: "hotend", guidedStep: 3 },
+  "hotend.silicone_sock": { label: "Block Insulation / Sock", sectionId: "hotend", guidedStep: 3 },
+  "hotend.thermal_compound": { label: "Nozzle Thread Compound", sectionId: "hotend", guidedStep: 3 },
   "hotend.heater_power_w": { label: "Heater Power", sectionId: "hotend", guidedStep: 3, unit: "W" },
   "hotend.mount_style": { label: "Hotend Mount Style", sectionId: "hotend", guidedStep: 3 },
 

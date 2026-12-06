@@ -157,15 +157,28 @@ export function getModalVisualSeverity(mode: ModeShapeData | undefined): ModalVi
   };
 }
 
+const DISPOSABLE_TEXTURE_KEYS = [
+  "map",
+  "normalMap",
+  "roughnessMap",
+  "metalnessMap",
+  "emissiveMap",
+  "aoMap",
+  "alphaMap",
+  "bumpMap",
+  "envMap",
+] as const;
+
 export function disposeGroupChildren(group: THREE.Group): void {
   const geometries = new Set<THREE.BufferGeometry>();
   const materials = new Set<THREE.Material>();
+  const textures = new Set<THREE.Texture>();
   while (group.children.length > 0) {
     const obj = group.children[0];
     group.remove(obj);
     obj.traverse((child) => {
       const geo = (child as THREE.Mesh).geometry;
-      if (geo) geometries.add(geo);
+      if (geo && !geo.userData?.__sharedCadGeometry) geometries.add(geo);
       const mat = (child as THREE.Mesh).material;
       if (Array.isArray(mat)) {
         mat.forEach((m) => materials.add(m));
@@ -174,7 +187,17 @@ export function disposeGroupChildren(group: THREE.Group): void {
       }
     });
   }
+  materials.forEach((m) => {
+    const rec = m as unknown as Record<string, unknown>;
+    for (const k of DISPOSABLE_TEXTURE_KEYS) {
+      const tex = rec[k];
+      if (tex instanceof THREE.Texture && !tex.userData?.__sharedCadTexture) {
+        textures.add(tex);
+      }
+    }
+  });
   geometries.forEach((g) => g.dispose());
+  textures.forEach((t) => t.dispose());
   materials.forEach((m) => m.dispose());
 }
 

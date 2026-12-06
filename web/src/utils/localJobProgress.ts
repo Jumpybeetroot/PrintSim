@@ -129,8 +129,14 @@ export async function runTrackedLocalFetch(
   publish({ id: numId, path: cleanPath, step: 0, total: 100, label: initialLabel });
 
   let stopped = false;
+  let pollInFlight = false;
+  let lastStep = 0;
+  let lastTotal = 100;
+  let lastLabel = initialLabel;
   const pollTimer = window.setInterval(() => {
-    if (stopped) return;
+    if (stopped || pollInFlight) return;
+    if (typeof document !== "undefined" && document.hidden) return;
+    pollInFlight = true;
     void origFetch(`${prefix}/api/jobs/${encodeURIComponent(jobId)}/progress`, {
       method: "GET",
     })
@@ -138,16 +144,28 @@ export async function runTrackedLocalFetch(
         if (!res.ok || stopped) return;
         const data = await res.json().catch(() => null);
         if (!data || !data.found || data.done || stopped) return;
+        const nextStep = Number(data.step) || 0;
+        const nextTotal = Math.max(Number(data.total) || 100, 1);
+        const nextLabel = String(data.label || initialLabel);
+        if (nextStep === lastStep && nextTotal === lastTotal && nextLabel === lastLabel) {
+          return;
+        }
+        lastStep = nextStep;
+        lastTotal = nextTotal;
+        lastLabel = nextLabel;
         publish({
           id: numId,
           path: cleanPath,
-          step: Number(data.step) || 0,
-          total: Math.max(Number(data.total) || 100, 1),
-          label: String(data.label || initialLabel),
+          step: nextStep,
+          total: nextTotal,
+          label: nextLabel,
         });
       })
-      .catch(() => undefined);
-  }, 250);
+      .catch(() => undefined)
+      .finally(() => {
+        pollInFlight = false;
+      });
+  }, 400);
 
   try {
     const res = await origFetch(targetUrl, {

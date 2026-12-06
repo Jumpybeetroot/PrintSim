@@ -339,9 +339,11 @@ function defaultJobLabel(cleanPath: string): string {
   }
 }
 
-const RESPONSE_CACHE_MAX_ENTRIES = 24;
-/** UTF-16 code units; ~2 bytes each worst case, so the cache stays under roughly 48 MB. */
-const RESPONSE_CACHE_MAX_CHARS = 24_000_000;
+const RESPONSE_CACHE_MAX_ENTRIES = 12;
+/** UTF-16 code units; ~2 bytes each worst case, keeping the RAM cache under ~24 MB. */
+const RESPONSE_CACHE_MAX_CHARS = 12_000_000;
+/** Terminate the idle second Pyodide worker after 60 s to release its ~150 MB WASM heap. */
+const HEAVY_WORKER_IDLE_MS = 60_000;
 
 /** Bounded LRU of live-engine JSON responses keyed by `METHOD path\nbody`. */
 class ResponseLru {
@@ -574,6 +576,25 @@ export function installPagesApiBridge(): void {
   const pendingInteractive = new Map<number, PendingEntry>();
   const pendingHeavy = new Map<number, PendingEntry>();
   let activeHeavyId: number | null = null;
+  let heavyIdleTimer: number | null = null;
+
+  const clearHeavyIdleTimer = () => {
+    if (heavyIdleTimer !== null) {
+      window.clearTimeout(heavyIdleTimer);
+      heavyIdleTimer = null;
+    }
+  };
+  const scheduleHeavyIdleCleanup = () => {
+    clearHeavyIdleTimer();
+    if (!heavyWorker || pendingHeavy.size > 0) return;
+    heavyIdleTimer = window.setTimeout(() => {
+      heavyIdleTimer = null;
+      if (heavyWorker && pendingHeavy.size === 0) {
+        heavyWorker.terminate();
+        heavyWorker = null;
+      }
+    }, HEAVY_WORKER_IDLE_MS);
+  };
 
   const responseCache = new ResponseLru();
   // Aborted interactive requests that were already executing still finish in Worker #1;
@@ -643,6 +664,7 @@ export function installPagesApiBridge(): void {
   };
 
   const spawnHeavyWorker = (): Worker => {
+    clearHeavyIdleTimer();
     if (heavyWorker) return heavyWorker;
     const w = new Worker(new URL("../workers/pyodideWorker.ts", import.meta.url), {
       type: "module",
@@ -674,6 +696,7 @@ export function installPagesApiBridge(): void {
             setProgress(null);
           }
           entry.resolve(msg.envelope);
+          scheduleHeavyIdleCleanup();
         }
         return;
       }
@@ -682,6 +705,7 @@ export function installPagesApiBridge(): void {
           activeHeavyId = null;
           setProgress(null);
         }
+        scheduleHeavyIdleCleanup();
       }
     };
     w.onerror = (ev) => {
@@ -712,6 +736,7 @@ export function installPagesApiBridge(): void {
     aborted.cleanupAbort();
 
     // Terminate Worker #2 immediately so synchronous Python execution stops instantly!
+    clearHeavyIdleTimer();
     if (heavyWorker) {
       heavyWorker.terminate();
       heavyWorker = null;

@@ -1,10 +1,19 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { onTabListKeyDown } from "../utils/a11y";
-import { AdxlCalibrationPanel } from "./AdxlCalibrationPanel";
+const AdxlCalibrationPanel = React.lazy(() =>
+  import("./AdxlCalibrationPanel").then((m) => ({ default: m.AdxlCalibrationPanel }))
+);
 import { BeltSimPanel } from "./BeltSimPanel";
-import { SilBenchPanel } from "./SilBenchPanel";
+const SilBenchPanel = React.lazy(() =>
+  import("./SilBenchPanel").then((m) => ({ default: m.SilBenchPanel }))
+);
 import { BeltPlaybackStore } from "../viewport/beltPlayback";
-import { AdjointSensitivityContent, CncMetrologyContent } from "./CncMetrologyPanel";
+const CncMetrologyContent = React.lazy(() =>
+  import("./CncMetrologyPanel").then((m) => ({ default: m.CncMetrologyContent }))
+);
+const AdjointSensitivityContent = React.lazy(() =>
+  import("./CncMetrologyPanel").then((m) => ({ default: m.AdjointSensitivityContent }))
+);
 import { FlexIsolationTarget } from "../viewport/flexIsolation";
 import {
   MotionAmpViewLevel,
@@ -2570,7 +2579,7 @@ const ModalVibrationModesCard: React.FC<{
   );
 };
 
-export const MetricsPanel: React.FC<Props> = ({
+const MetricsPanelInner: React.FC<Props> = ({
   sim,
   deepVerifyResult,
   deepVerifyLoading,
@@ -2632,6 +2641,7 @@ export const MetricsPanel: React.FC<Props> = ({
   onOpenCompareDrawer,
 }) => {
   const [rightTab, setRightTab] = useState<"overview" | "shaper" | "belts" | "sil" | "deep" | "bom">("overview");
+  const [adxlAccordionOpened, setAdxlAccordionOpened] = useState<boolean>(false);
   const [weightCutG, setWeightCutG] = useState<number>(10);
   const [bomCategoryFilter, setBomCategoryFilter] = useState<string>("all");
   const showBeltsTab = Boolean(
@@ -4278,16 +4288,25 @@ export const MetricsPanel: React.FC<Props> = ({
               />
             )}
 
-            <details className="sub-accordion">
+            <details
+              className="sub-accordion"
+              onToggle={(e) => {
+                if ((e.currentTarget as HTMLDetailsElement).open) setAdxlAccordionOpened(true);
+              }}
+            >
               <summary>
                 <span>Measured ADXL345 / Shake&amp;Tune CSV Overlay</span>
                 <span className="sub-accordion-tag">Measured vs Sim</span>
               </summary>
               <div className="sub-accordion-body">
-                <AdxlCalibrationPanel
-                  spec={sim.spec}
-                  onApplyFittedSpec={onApplyFittedSpec}
-                />
+                {adxlAccordionOpened && (
+                  <React.Suspense fallback={<div className="muted-note">Loading ADXL calibration tools…</div>}>
+                    <AdxlCalibrationPanel
+                      spec={sim.spec}
+                      onApplyFittedSpec={onApplyFittedSpec}
+                    />
+                  </React.Suspense>
+                )}
               </div>
             </details>
 
@@ -4321,11 +4340,13 @@ export const MetricsPanel: React.FC<Props> = ({
         )}
 
         {rightTab === "sil" && (
-          <SilBenchPanel
-            sim={sim}
-            yamlText={specYaml}
-            onOpenRunLocal={onOpenRunLocal}
-          />
+          <React.Suspense fallback={<div className="muted-note">Loading SIL benchmark suite…</div>}>
+            <SilBenchPanel
+              sim={sim}
+              yamlText={specYaml}
+              onOpenRunLocal={onOpenRunLocal}
+            />
+          </React.Suspense>
         )}
 
         {rightTab === "deep" && (
@@ -5331,7 +5352,7 @@ export const MetricsPanel: React.FC<Props> = ({
                         <span className="metric-val">{Math.round(kin.frame_belt_preload_n)} N</span>
                       </div>
                     )}
-                    {kin.vfa_belt_tooth_speed_range_mm_s && (
+                    {kin.vfa_belt_tooth_speed_range_mm_s && kin.vfa_belt_tooth_speed_range_mm_s.length >= 2 ? (
                       <div
                         className="metric-kv"
                         title="Speed band where belt-tooth meshing excites stepper resonance (VFAs)"
@@ -5349,6 +5370,85 @@ export const MetricsPanel: React.FC<Props> = ({
                             : ""}
                         </span>
                       </div>
+                    ) : kin.capstan?.is_capstan_media ? (
+                      <div
+                        className="metric-kv"
+                        title="Smooth capstan cables and steel bands eliminate belt tooth-passing chordal VFA"
+                      >
+                        <span>VFA Tooth Band</span>
+                        <span className="metric-val">
+                          None (0 tooth VFA)
+                          {kin.pulley_circumference_mm != null
+                            ? ` · ${kin.pulley_circumference_mm.toFixed(1)}mm/rev`
+                            : ""}
+                        </span>
+                      </div>
+                    ) : null}
+                    {kin.capstan?.active && (
+                      <>
+                        {kin.capstan.drum && (
+                          <>
+                            <div
+                              className="metric-kv"
+                              title="Primary capstan drum root diameter, D/d fatigue ratio, and helical fleet angle"
+                            >
+                              <span>Capstan Drum</span>
+                              <span className="metric-val">
+                                Ø{kin.capstan.drum.drum_root_diam_mm.toFixed(1)} mm · D/d{" "}
+                                {kin.capstan.drum.d_over_d_ratio.toFixed(0)} · fleet{" "}
+                                {kin.capstan.drum.fleet_angle_deg.toFixed(2)}°
+                              </span>
+                            </div>
+                            <div
+                              className="metric-kv"
+                              title="Werkmeister-Slocum wrap-arc coupling stiffness and Euler-Eytelwein traction margin"
+                            >
+                              <span>Wrap Coupling / Traction</span>
+                              <span className="metric-val">
+                                {Math.round(kin.capstan.drum.wrap_stiffness_n_per_mm)} N/mm ·{" "}
+                                {kin.capstan.traction_safety_margin.toFixed(2)}× (μ={kin.capstan.drum.mu_eff.toFixed(2)})
+                              </span>
+                            </div>
+                            {kin.capstan.drum.outer_wire_bending_stress_mpa > 0 && (
+                              <div
+                                className="metric-kv"
+                                title="Drucker-Tachau outer-wire cyclic bending stress over drum (sigma_b = E_w * d_w / D)"
+                              >
+                                <span>Outer-Wire Bend Stress</span>
+                                <span className="metric-val">
+                                  {Math.round(kin.capstan.drum.outer_wire_bending_stress_mpa)} MPa
+                                </span>
+                              </div>
+                            )}
+                          </>
+                        )}
+                        {kin.capstan.reducer && (
+                          <>
+                            <div
+                              className="metric-kv"
+                              title="Zero-backlash two-stage capstan speed reducer ratio and Townsend-Salisbury efficiency"
+                            >
+                              <span>Capstan Reducer</span>
+                              <span className="metric-val">
+                                {kin.capstan.reducer.reduction_ratio.toFixed(2)}:1 (Ø
+                                {kin.capstan.reducer.input_pinion_diam_mm.toFixed(1)}→Ø
+                                {kin.capstan.reducer.output_drum_diam_mm.toFixed(1)} mm ·{" "}
+                                {kin.capstan.reducer.efficiency_pct.toFixed(1)}% · 0 µm)
+                              </span>
+                            </div>
+                            <div
+                              className="metric-kv"
+                              title="Stage-1 capstan reducer linear stiffness referred to the axis and pinion D/d ratio"
+                            >
+                              <span>Stage-1 Stiffness / D/d</span>
+                              <span className="metric-val">
+                                {Math.round(kin.capstan.reducer.linear_stiffness_n_per_mm)} N/mm · D/d{" "}
+                                {kin.capstan.reducer.stage1_pinion_d_over_d.toFixed(1)}
+                              </span>
+                            </div>
+                          </>
+                        )}
+                      </>
                     )}
                     {(kin.belt_validation_tier === "theoretical" ||
                       kin.belt_validation_tier === "experimental") && (
@@ -5388,6 +5488,11 @@ export const MetricsPanel: React.FC<Props> = ({
                       kin.belt_overtension_risk ||
                       kin.belt_span_unloading_risk ||
                       kin.belt_tooth_jump_risk ||
+                      kin.capstan?.traction_slip_risk ||
+                      kin.capstan?.drum?.fleet_angle_risk ||
+                      kin.capstan?.drum?.plastic_drum_creep_risk ||
+                      kin.capstan?.reducer?.stage1_pinion_fatigue_risk ||
+                      kin.capstan?.reducer?.stage1_slip_risk ||
                       sim.workspace_frf?.foc_stability_risk ||
                       kin.shaft_bending_risk ||
                       kin.bracket_creep_risk ||
@@ -5395,6 +5500,31 @@ export const MetricsPanel: React.FC<Props> = ({
                       kin.belt_bend_fatigue_risk ||
                       kin.belt_creep_risk) && (
                       <div className="warning-pill-stack">
+                        {kin.capstan?.traction_slip_risk && (
+                          <div className="warning-pill bad">
+                            ⚠ Friction-wrapped capstan slips ({kin.capstan.traction_safety_margin.toFixed(2)}× margin) — add wrap turns, V-groove, or clamp cable
+                          </div>
+                        )}
+                        {kin.capstan?.drum?.fleet_angle_risk && (
+                          <div className="warning-pill warn">
+                            ⚠ Capstan fleet angle {kin.capstan.drum.fleet_angle_deg.toFixed(2)}° exceeds {kin.capstan.drum.fleet_angle_limit_deg.toFixed(1)}° limit — widen drum/lead or use translating drum
+                          </div>
+                        )}
+                        {kin.capstan?.drum?.plastic_drum_creep_risk && (
+                          <div className="warning-pill warn">
+                            ⚠ Printed PET-CF capstan drum creeps under &gt;45 N cable preload — use 7075-T6 Al or steel drums
+                          </div>
+                        )}
+                        {kin.capstan?.reducer?.stage1_pinion_fatigue_risk && (
+                          <div className="warning-pill bad">
+                            ⚠ Reducer stage-1 pinion fatigue (D/d {kin.capstan.reducer.stage1_pinion_d_over_d.toFixed(1)} &lt; {kin.capstan.reducer.stage1_min_d_over_d.toFixed(1)}, {Math.round(kin.capstan.reducer.stage1_outer_wire_stress_mpa)} MPa)
+                          </div>
+                        )}
+                        {kin.capstan?.reducer?.stage1_slip_risk && (
+                          <div className="warning-pill bad">
+                            ⚠ Reducer stage-1 cable slip/unloading ({kin.capstan.reducer.stage1_required_force_n.toFixed(0)} N vs {kin.capstan.reducer.stage1_slip_force_n.toFixed(0)} N)
+                          </div>
+                        )}
                         {kin.belt_span_unloading_risk && (
                           <div className="warning-pill bad">
                             ⚠ Corner belt span unloads (min slack{" "}
@@ -5563,12 +5693,16 @@ export const MetricsPanel: React.FC<Props> = ({
                 open={Boolean(sectionOpen["metrology_frf"])}
                 onToggle={() => toggleSection("metrology_frf")}
               >
-                <CncMetrologyContent
-                  metrology={sim.time_domain_metrology}
-                  workspaceFrf={sim.workspace_frf}
-                  rcsa={sim.rcsa}
-                  spec={sim.spec}
-                />
+                {sectionOpen["metrology_frf"] && (
+                  <React.Suspense fallback={<div className="muted-note">Loading metrology charts…</div>}>
+                    <CncMetrologyContent
+                      metrology={sim.time_domain_metrology}
+                      workspaceFrf={sim.workspace_frf}
+                      rcsa={sim.rcsa}
+                      spec={sim.spec}
+                    />
+                  </React.Suspense>
+                )}
               </DeepDiveAccordion>
             )}
 
@@ -5580,13 +5714,17 @@ export const MetricsPanel: React.FC<Props> = ({
                 open={Boolean(sectionOpen["sensitivity"])}
                 onToggle={() => toggleSection("sensitivity")}
               >
-                <AdjointSensitivityContent
-                  sensitivity={sim.sensitivity}
-                  viewMode={viewMode}
-                  onViewModeChange={onViewModeChange}
-                  flexIsolation={flexIsolation}
-                  onIsolateFlexTarget={onIsolateFlexTarget}
-                />
+                {sectionOpen["sensitivity"] && (
+                  <React.Suspense fallback={<div className="muted-note">Loading sensitivity breakdown…</div>}>
+                    <AdjointSensitivityContent
+                      sensitivity={sim.sensitivity}
+                      viewMode={viewMode}
+                      onViewModeChange={onViewModeChange}
+                      flexIsolation={flexIsolation}
+                      onIsolateFlexTarget={onIsolateFlexTarget}
+                    />
+                  </React.Suspense>
+                )}
               </DeepDiveAccordion>
             )}
 
@@ -6079,3 +6217,5 @@ export const MetricsPanel: React.FC<Props> = ({
     </aside>
   );
 };
+
+export const MetricsPanel = React.memo(MetricsPanelInner);

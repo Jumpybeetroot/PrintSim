@@ -474,7 +474,40 @@ export type BeltType =
   | "htd3m_15mm"
   | "at5_16mm"
   | "steel_band_10mm"
-  | "steel_band_12mm";
+  | "steel_band_12mm"
+  | "capstan_ss_7x19_0_8mm"
+  | "capstan_ss_7x19_1_2mm"
+  | "capstan_tungsten_0_6mm"
+  | "capstan_tungsten_0_9mm"
+  | "capstan_tungsten_1_2mm"
+  | "capstan_dyneema_sk99_1_0mm"
+  | "capstan_dyneema_dm20_1_2mm"
+  | "capstan_vectran_1_0mm";
+
+export type BeltCoreType = "fiberglass" | "steel" | "aramid" | "tungsten" | "uhmwpe" | "vectran";
+export type CapstanTerminationType = "clamped_pinned" | "friction_wrap";
+export type CapstanDrumMaterialType = "aluminum_7075" | "aluminum_6061" | "steel_4140" | "pet_cf_printed";
+export type CapstanGrooveStyleType = "helical_grooved" | "smooth_crowned" | "v_groove";
+
+export interface CapstanDriveSpecData {
+  drum_diameter_mm?: number | null;
+  termination?: CapstanTerminationType;
+  wrap_turns?: number;
+  drum_material?: CapstanDrumMaterialType;
+  groove_style?: CapstanGrooveStyleType;
+  drum_friction_coeff?: number | null;
+  lead_distance_mm?: number | null;
+  translating_drum?: boolean;
+  reducer_enabled?: boolean;
+  input_pinion_diameter_mm?: number;
+  output_drum_diameter_mm?: number;
+  stage1_cable_type?: BeltType;
+  stage1_pretension_n?: number;
+  stage1_center_distance_mm?: number;
+  stage1_wrap_turns?: number;
+  stage1_dual_cable?: boolean;
+  stage1_efficiency?: number | null;
+}
 
 export type BeltValidationTier = "proven" | "experimental" | "theoretical";
 
@@ -485,8 +518,8 @@ export interface BeltCatalogItem {
   pitch_mm: number;
   width_mm: number;
   hardware_width_mm: number;
-  default_core: "fiberglass" | "steel" | "aramid";
-  body_material: "epdm" | "tpu" | "steel_band";
+  default_core: BeltCoreType;
+  body_material: "epdm" | "tpu" | "steel_band" | "wire_rope" | "fiber_braid";
   ea_default_core_n: number;
   linear_mass_kg_m: number;
   max_working_tension_n: number;
@@ -993,6 +1026,18 @@ export interface ToolheadPresetItem {
 
 export type ToolheadPresetData = ToolheadPresetItem;
 
+export type NozzleInternalType = "standard" | "cht" | "revo_hf" | "hf_core";
+export type NozzleStyleType = "v6" | "volcano" | "revo" | "bambu" | "fin";
+export type MeltChannelGeometryType = "straight_bore" | "hf3_cloverleaf" | "flat_slot";
+export type HotendHeaterType =
+  | "cartridge"
+  | "ceramic_ring"
+  | "revo_heatercore"
+  | "cartridge_supervolcano"
+  | "triple_cartridge";
+export type SiliconeSockType = "silicone_sock" | "ti_shield" | "none";
+export type ThermalCompoundType = "boron_nitride" | "dry";
+
 export interface HotendPresetItem {
   id: string;
   name: string;
@@ -1012,6 +1057,11 @@ export interface HotendPresetItem {
   heatsink_thermal_resistance_k_w: number;
   structural_stiffness_n_per_mm: number;
   max_temp_c: number;
+  nozzle_style?: NozzleStyleType;
+  melt_channel_geometry?: MeltChannelGeometryType;
+  heater_type?: HotendHeaterType;
+  silicone_sock?: SiliconeSockType;
+  thermal_compound?: ThermalCompoundType;
   cost_usd?: number;
   notes?: string;
   model_status?: ModelStatus;
@@ -1636,7 +1686,7 @@ export interface PrinterSpecData {
     motor_shaft_layout?: MotorShaftLayoutType;
     belt: {
       type: BeltType;
-      core: "fiberglass" | "steel" | "aramid";
+      core: BeltCoreType;
       pulley_teeth: number;
       pitch_mm: number;
       pretension_n: number;
@@ -1649,7 +1699,7 @@ export interface PrinterSpecData {
     };
     y_belt?: {
       type: BeltType;
-      core: "fiberglass" | "steel" | "aramid";
+      core: BeltCoreType;
       pulley_teeth: number;
       pitch_mm: number;
       pretension_n: number;
@@ -1660,6 +1710,7 @@ export interface PrinterSpecData {
       back_idler_diameter_mm?: number | null;
       bearing_clearance_class?: BearingClearanceClass;
     } | null;
+    capstan?: CapstanDriveSpecData;
   };
   kinematics: {
     build_volume_mm: [number, number, number];
@@ -1672,6 +1723,7 @@ export interface PrinterSpecData {
     shaper_firmware?: ShaperFirmwareType;
     shaper_accel_per_hz_mm_s2?: number | null;
     shaketune_test_max_freq_hz?: number | null;
+    shaketune_fix_damping_bugs?: boolean;
     shaper_pulse_only?: boolean;
     shaper_axis_rms_velocity_mm_s?: number | null;
     drive_type?: DriveType;
@@ -1801,6 +1853,14 @@ export interface PrinterSpecData {
       block_mass_g: number;
       nozzle_material: string;
       nozzle_diameter_mm: number;
+      nozzle_type?: NozzleInternalType;
+      nozzle_style?: NozzleStyleType;
+      melt_channel_geometry?: MeltChannelGeometryType;
+      heater_type?: HotendHeaterType;
+      silicone_sock?: SiliconeSockType;
+      thermal_compound?: ThermalCompoundType;
+      nozzle_cone_half_angle_deg?: number;
+      nozzle_land_length_mm?: number | null;
       melt_zone_length_mm: number;
       heatbreak_material: string;
       heatbreak_length_mm: number;
@@ -3106,11 +3166,27 @@ export interface BeltPathChainData {
   path_length_mm: number;
 }
 
+export interface CapstanVisualData {
+  media_kind: "epdm" | "tpu" | "steel_band" | "wire_rope" | "fiber_braid";
+  core: string;
+  cable_diameter_mm: number;
+  band_width_mm: number;
+  drum_diameter_mm: number;
+  active_drum_length_mm: number;
+  wrap_turns: number;
+  groove_style: string;
+  reducer_enabled: boolean;
+  reducer_ratio: number;
+  input_pinion_diameter_mm: number;
+  output_drum_diameter_mm: number;
+}
+
 export interface BeltPathsData {
   routing: string;
   drive_mode: string;
   ref_toolhead_xy_mm: [number, number];
   chains: BeltPathChainData[];
+  capstan_visual?: CapstanVisualData | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -3382,6 +3458,75 @@ export interface KinematicsData {
   belt_tooth_jump_risk?: boolean;
   foc_uncompensated_vel_lag_um?: number | null;
   foc_vel_ff_accel_lag_um?: number | null;
+  capstan?: {
+    active: boolean;
+    is_capstan_media: boolean;
+    reducer_enabled: boolean;
+    reduction_ratio: number;
+    effective_motor_radius_mm: number;
+    drive_drum_effective_diam_mm: number;
+    drive_efficiency_pct: number;
+    extra_motor_inertia_g_cm2: number;
+    traction_safety_margin: number;
+    traction_slip_risk: boolean;
+    clamp_residual_tension_n: number;
+    backlash_um: number;
+    drum?: {
+      drum_root_diam_mm: number;
+      effective_diam_mm: number;
+      cable_diam_mm: number;
+      groove_pitch_mm: number;
+      axial_travel_mm: number;
+      active_drum_length_mm: number;
+      lead_distance_mm: number;
+      fleet_angle_deg: number;
+      fleet_angle_limit_deg: number;
+      fleet_angle_risk: boolean;
+      mu_eff: number;
+      wrap_turns: number;
+      termination: string;
+      wrap_stiffness_n_per_mm: number;
+      traction_slip_force_n: number;
+      clamp_relief_ratio: number;
+      d_over_d_ratio: number;
+      min_d_over_d_ratio: number;
+      outer_wire_bending_stress_mpa: number;
+      bend_fatigue_risk: boolean;
+      drum_mass_g: number;
+      drum_inertia_g_cm2: number;
+      plastic_drum_creep_risk: boolean;
+    };
+    reducer?: {
+      reduction_ratio: number;
+      input_pinion_diam_mm: number;
+      output_drum_diam_mm: number;
+      stage1_cable_type: string;
+      stage1_cable_diam_mm: number;
+      stage1_ea_n: number;
+      stage1_pretension_n: number;
+      stage1_free_span_mm: number;
+      stage1_wrap_turns: number;
+      stage1_mu_eff: number;
+      stage1_dual_cable: boolean;
+      efficiency_pct: number;
+      torsional_stiffness_nm_per_rad: number;
+      linear_stiffness_n_per_mm: number;
+      pinion_inertia_g_cm2: number;
+      output_drum_inertia_g_cm2: number;
+      extra_motor_inertia_g_cm2: number;
+      assembly_mass_g: number;
+      stage1_slip_force_n: number;
+      stage1_required_force_n: number;
+      stage1_traction_margin: number;
+      stage1_slip_risk: boolean;
+      stage1_unloading_risk: boolean;
+      stage1_pinion_d_over_d: number;
+      stage1_min_d_over_d: number;
+      stage1_outer_wire_stress_mpa: number;
+      stage1_pinion_fatigue_risk: boolean;
+      backlash_um: number;
+    };
+  } | null;
   belt_pluck_freq_150mm_hz?: number;
   belt_max_working_tension_n?: number;
   belt_overtension_risk?: boolean;
@@ -3425,7 +3570,7 @@ export interface KinematicsData {
   belt_theoretical_summary?: string;
   belt_practical_issues?: string[];
   pulley_circumference_mm?: number;
-  vfa_belt_tooth_speed_range_mm_s?: [number, number];
+  vfa_belt_tooth_speed_range_mm_s?: number[];
   motor_max_accel_x_mm_s2?: number;
   motor_max_accel_y_mm_s2?: number;
   motor_max_accel_mm_s2?: number;
@@ -3785,17 +3930,45 @@ export interface SimulationResponse {
     bed_target_temp_c?: number;
     bed_filament_target_temp_c?: number;
     steady_heat_loss_w: number;
+    printing_heat_loss_w?: number;
     heatbreak_thermal_resistance_k_w: number;
     cold_side_temp_c: number;
     heat_creep_risk: boolean;
     max_volumetric_flow_mm3_s: number;
     flow_limiting_factor: string;
+    nozzle_type?: string;
+    melt_exit_temp_c?: number;
+    melt_exit_core_temp_c?: number;
+    nozzle_tip_temp_c?: number;
+    melt_quality_flow_limit_mm3_s?: number;
+    extruder_force_flow_limit_mm3_s?: number;
+    heater_power_flow_limit_mm3_s?: number;
+    heater_duty_at_max_flow_pct?: number;
+    transient_burst_flow_mm3_s?: number;
+    air_gap_length_mm?: number;
+    extrusion_efficiency_at_max_pct?: number;
+    melt_channel_geometry?: string;
+    nozzle_style?: string;
+    silicone_sock?: string;
+    heater_type?: string;
     max_linear_speed_02x04_mm_s: number;
     extruder_pressure_margin: number;
     max_overhang_deg: number;
     bridge_sag_40mm_mm: number;
     heatup_curve: Array<{ time_s: number; temp_c: number }>;
     axial_profile: Array<{ z_mm: number; temp_c: number; zone: string }>;
+    push_force_curve?: Array<{
+      flow_mm3_s: number;
+      push_force_n: number;
+      pressure_mpa: number;
+      melt_exit_temp_c?: number;
+      melt_exit_core_temp_c?: number;
+      nozzle_tip_temp_c?: number;
+      air_gap_mm?: number;
+      heater_duty_pct?: number;
+      extrusion_efficiency_pct?: number;
+      viscous_heating_k?: number;
+    }>;
     chamber_cpap?: ChamberCpapReport;
   };
   virtual_print: VirtualPrintReport;

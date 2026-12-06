@@ -1,15 +1,21 @@
 import { getSceneState, subscribeSceneState } from "./viewport/sceneState";
 import { bedTargetLabel } from "./utils/displayText";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TooltipLayer } from "./components/TooltipLayer";
 import { UpgradePreferencesContext } from "./components/SkippedUpgrades";
 import { UpgradePrintSourceProvider } from "./components/UpgradePrintSource";
 import { PrintUpgradePayoffCard } from "./components/PrintUpgradePayoffCard";
 import type { SkippedUpgrade } from "./utils/skippedUpgrades";
 import { createUpgradeTargets } from "./utils/upgradeTargets";
-import { BaseMachineModal } from "./components/BaseMachineModal";
-import { KlipperImportModal } from "./components/KlipperImportModal";
-import { SettingsSearchModal } from "./components/SettingsSearchModal";
+const BaseMachineModal = lazy(() =>
+  import("./components/BaseMachineModal").then((m) => ({ default: m.BaseMachineModal }))
+);
+const KlipperImportModal = lazy(() =>
+  import("./components/KlipperImportModal").then((m) => ({ default: m.KlipperImportModal }))
+);
+const SettingsSearchModal = lazy(() =>
+  import("./components/SettingsSearchModal").then((m) => ({ default: m.SettingsSearchModal }))
+);
 import {
   jumpToSettingInDom,
   SettingsSearchResult,
@@ -19,17 +25,27 @@ import {
   revertSpecField,
   SpecChangeItem,
 } from "./utils/specDiff";
-import { RunLocalModal } from "./components/RunLocalModal";
-import { BaselineCompareDrawer } from "./components/BaselineCompareDrawer";
+const RunLocalModal = lazy(() =>
+  import("./components/RunLocalModal").then((m) => ({ default: m.RunLocalModal }))
+);
+const BaselineCompareDrawer = lazy(() =>
+  import("./components/BaselineCompareDrawer").then((m) => ({ default: m.BaselineCompareDrawer }))
+);
 import { DesignPanel } from "./components/DesignPanel";
-import { GuidedWizardPanel } from "./components/GuidedWizardPanel";
+const GuidedWizardPanel = lazy(() =>
+  import("./components/GuidedWizardPanel").then((m) => ({ default: m.GuidedWizardPanel }))
+);
 import type { WizardGoal } from "./utils/guidedDiagnostics";
 import type { FixPreviewResult, FixPreviewRunner } from "./utils/fixPreview";
 import { MetricsPanel } from "./components/MetricsPanel";
-import { ParetoModal } from "./components/ParetoModal";
+const ParetoModal = lazy(() =>
+  import("./components/ParetoModal").then((m) => ({ default: m.ParetoModal }))
+);
 import { PrinterViewport } from "./components/PrinterViewport";
 import { MotionAmpViewLevel } from "./viewport/motionAmplification";
-import { SavedBuildsDrawer } from "./components/SavedBuildsDrawer";
+const SavedBuildsDrawer = lazy(() =>
+  import("./components/SavedBuildsDrawer").then((m) => ({ default: m.SavedBuildsDrawer }))
+);
 import {
   FlexIsolationTarget,
   NO_FLEX_ISOLATION,
@@ -2182,8 +2198,28 @@ export default function App() {
           }
         }
         hasHydratedRef.current = true;
+      } catch {
+        setError("Failed to connect to PrintSim backend API on /api. Is `printsim serve` running?");
+      }
+    })();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-        // Preload default Curved Tet10 bracket FEA (with Hex8 fallback) so 3D Solid Part tab is instant
+  // Lazily preload default Curved Tet10 bracket FEA (with Hex8 fallback) only when Part FEA /
+  // Topology view is opened, avoiding an expensive 3D solid FEA solve on every initial page load.
+  const partFeaPreloadedRef = useRef<boolean>(false);
+  useEffect(() => {
+    if (
+      partFeaPreloadedRef.current ||
+      tetFea !== null ||
+      solidFea !== null ||
+      (viewMode !== "solid_part" && viewMode !== "topology")
+    ) {
+      return;
+    }
+    partFeaPreloadedRef.current = true;
+    let cancelled = false;
+    (async () => {
+      try {
         const tetRes = await fetch("/api/fea/tet-part", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -2195,25 +2231,28 @@ export default function App() {
             fdm_anisotropic: true,
           }),
         });
-        if (tetRes.ok) {
+        if (!cancelled && tetRes.ok) {
           setTetFea(await tetRes.json());
           setActiveSolidEngine("tet10");
-        } else {
-          const pRes = await fetch("/api/fea/solid-part", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ preset: "corner_gusset", material_id: "abs_printed" }),
-          });
-          if (pRes.ok) {
-            setSolidFea(await pRes.json());
-            setActiveSolidEngine("hex8");
-          }
+          return;
+        }
+        const pRes = await fetch("/api/fea/solid-part", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ preset: "corner_gusset", material_id: "abs_printed" }),
+        });
+        if (!cancelled && pRes.ok) {
+          setSolidFea(await pRes.json());
+          setActiveSolidEngine("hex8");
         }
       } catch {
-        setError("Failed to connect to PrintSim backend API on /api. Is `printsim serve` running?");
+        partFeaPreloadedRef.current = false;
       }
     })();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    return () => {
+      cancelled = true;
+    };
+  }, [viewMode, tetFea, solidFea]);
 
   // Auto-save active studio settings to localStorage so browser refreshes never lose edits
   useEffect(() => {
@@ -3261,12 +3300,41 @@ export default function App() {
         ? "Exporting DXF…"
         : "Export ▾";
 
+  const handleToggleLeftSidebar = useCallback(() => {
+    setLeftSidebarCollapsed((v) => !v);
+  }, []);
+  const handleToggleRightSidebar = useCallback(() => {
+    setRightSidebarCollapsed((v) => !v);
+  }, []);
+  const handleJumpToGuidedStep = useCallback((stepIdx: number) => {
+    setGuidedStep(stepIdx);
+    setNarrowPane("design");
+  }, []);
+  const handleOpenRunLocal = useCallback(() => {
+    setRunLocalModalOpen(true);
+  }, []);
+  const handleOpenCompareDrawer = useCallback(() => {
+    setCompareDrawerOpen(true);
+  }, []);
+  const handleOpenSettingsSearch = useCallback(() => {
+    setSettingsSearchOpen(true);
+  }, []);
+  const handleOpenBaseMachineChooser = useCallback(() => {
+    setBaseMachineModalOpen(true);
+  }, []);
+  const handleRevertSpecField = useCallback(
+    (path: string, label: string) => {
+      if (!spec || !baselineSpec) return;
+      handleSpecChange(revertSpecField(spec, baselineSpec, path), `Reverted ${label}`);
+    },
+    [spec, baselineSpec, handleSpecChange]
+  );
+
   return (
     <UpgradePrintSourceProvider gcodeText={gcodeText}>
     <UpgradePreferencesContext.Provider value={upgradePreferences}>
     <div className="app-shell">
       <TooltipLayer />
-      <style>{`@keyframes studioSyncPulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.82); } }`}</style>
       <header className="topbar">
         <div className="brand">
           <span className="brand-badge">PrintSim v{__APP_VERSION__}</span>
@@ -3933,7 +4001,8 @@ export default function App() {
         data-right-collapsed={rightSidebarCollapsed ? "true" : undefined}
       >
         {studioMode === "guided" ? (
-          <GuidedWizardPanel
+          <Suspense fallback={<aside className="sidebar" aria-busy="true" />}>
+            <GuidedWizardPanel
             catalog={catalog}
             sim={displaySim}
             baselineSim={baselineSim}
@@ -3964,37 +4033,26 @@ export default function App() {
             goal={guidedGoal}
             onGoalChange={setGuidedGoal}
             specChanges={specChanges}
-            onRevertSpecField={(path, label) => {
-              if (!spec || !baselineSpec) return;
-              handleSpecChange(
-                revertSpecField(spec, baselineSpec, path),
-                `Reverted ${label}`
-              );
-            }}
+            onRevertSpecField={handleRevertSpecField}
             onResetAllToBaseline={handleResetToBaseline}
-            onOpenSettingsSearch={() => setSettingsSearchOpen(true)}
+            onOpenSettingsSearch={handleOpenSettingsSearch}
           />
+          </Suspense>
         ) : (
           <DesignPanel
             studioMode={studioMode}
             onStudioModeChange={handleStudioModeChange}
             specChanges={specChanges}
             baselineLabel={baselineLabel}
-            onRevertSpecField={(path, label) => {
-              if (!spec || !baselineSpec) return;
-              handleSpecChange(
-                revertSpecField(spec, baselineSpec, path),
-                `Reverted ${label}`
-              );
-            }}
+            onRevertSpecField={handleRevertSpecField}
             onResetAllToBaseline={handleResetToBaseline}
             onJumpToChange={handleJumpToSpecChange}
-            onOpenSettingsSearch={() => setSettingsSearchOpen(true)}
+            onOpenSettingsSearch={handleOpenSettingsSearch}
             catalog={catalog}
             sim={sim}
             selectedPreset={selectedPreset}
             onSelectPreset={loadPreset}
-            onOpenBaseMachineChooser={() => setBaseMachineModalOpen(true)}
+            onOpenBaseMachineChooser={handleOpenBaseMachineChooser}
             filamentId={filamentId}
             onFilamentChange={handleFilamentChange}
             spec={spec}
@@ -4067,8 +4125,8 @@ export default function App() {
           onEditPartSection={handleEditPartSection}
           leftSidebarCollapsed={leftSidebarCollapsed}
           rightSidebarCollapsed={rightSidebarCollapsed}
-          onToggleLeftSidebar={() => setLeftSidebarCollapsed((v) => !v)}
-          onToggleRightSidebar={() => setRightSidebarCollapsed((v) => !v)}
+          onToggleLeftSidebar={handleToggleLeftSidebar}
+          onToggleRightSidebar={handleToggleRightSidebar}
           onToggleFocus3d={handleToggleFocus3d}
         />
 
@@ -4079,10 +4137,7 @@ export default function App() {
           catalog={catalog}
           guidedGoal={guidedGoal}
           upgradeInputsCurrent={upgradeInputsCurrent}
-          onJumpToGuidedStep={(stepIdx) => {
-            setGuidedStep(stepIdx);
-            setNarrowPane("design");
-          }}
+          onJumpToGuidedStep={handleJumpToGuidedStep}
           deepVerifyResult={deepVerifyResult}
           deepVerifyLoading={deepVerifyLoading}
           onRunPceSensitivity={() => void runDeepVerify({ includePceSensitivity: true, pceSamples: 32 })}
@@ -4133,98 +4188,124 @@ export default function App() {
           beltPlayback={beltPlayback}
           beltTabFocusNonce={beltTabFocusNonce}
           specYaml={yamlText}
-          onOpenRunLocal={() => setRunLocalModalOpen(true)}
-          onOpenCompareDrawer={() => setCompareDrawerOpen(true)}
+          onOpenRunLocal={handleOpenRunLocal}
+          onOpenCompareDrawer={handleOpenCompareDrawer}
         />
       </main>
 
-      <BaseMachineModal
-        open={baseMachineModalOpen}
-        presets={catalog?.presets ?? []}
-        selectedPreset={selectedPreset}
-        onSelectPreset={loadPreset}
-        onOpenKlipperImport={() => {
-          saveBaseMachineChosenPreference(true);
-          setBaseMachineModalOpen(false);
-          setKlipperImportOpen(true);
-        }}
-        onClose={() => {
-          saveBaseMachineChosenPreference(true);
-          setBaseMachineModalOpen(false);
-        }}
-      />
-
-      <KlipperImportModal
-        open={klipperImportOpen}
-        baseSpec={spec}
-        onApplySpec={handleSpecChange}
-        onClose={() => setKlipperImportOpen(false)}
-      />
-
-      {IS_STATIC_PAGES && (
-        <RunLocalModal
-          open={runLocalModalOpen}
-          onClose={() => setRunLocalModalOpen(false)}
-          engineStatus={pagesEngineStatus}
-          localUrlInput={localUrlInput}
-          onLocalUrlInputChange={setLocalUrlInput}
-        />
+      {baseMachineModalOpen && (
+        <Suspense fallback={null}>
+          <BaseMachineModal
+            open={baseMachineModalOpen}
+            presets={catalog?.presets ?? []}
+            selectedPreset={selectedPreset}
+            onSelectPreset={loadPreset}
+            onOpenKlipperImport={() => {
+              saveBaseMachineChosenPreference(true);
+              setBaseMachineModalOpen(false);
+              setKlipperImportOpen(true);
+            }}
+            onClose={() => {
+              saveBaseMachineChosenPreference(true);
+              setBaseMachineModalOpen(false);
+            }}
+          />
+        </Suspense>
       )}
 
-      <ParetoModal
-        open={paretoOpen}
-        loading={paretoLoading}
-        error={paretoError}
-        data={paretoData}
-        onClose={() => setParetoOpen(false)}
-        onRerun={runParetoFrontier}
-        onApply={handleApplyParetoBuild}
-      />
+      {klipperImportOpen && (
+        <Suspense fallback={null}>
+          <KlipperImportModal
+            open={klipperImportOpen}
+            baseSpec={spec}
+            onApplySpec={handleSpecChange}
+            onClose={() => setKlipperImportOpen(false)}
+          />
+        </Suspense>
+      )}
 
-      <BaselineCompareDrawer
-        open={compareDrawerOpen}
-        appliedPrintNotice={appliedPrintNotice}
-        onClose={() => setCompareDrawerOpen(false)}
-        baselineSim={baselineSim}
-        baselineSpec={baselineSpec}
-        baselineBom={baselineBom}
-        baselineLabel={baselineLabel}
-        currentSim={displaySim}
-        currentSpec={spec}
-        currentBom={bom}
-        catalog={catalog}
-        guidedGoal={guidedGoal}
-        onPinCurrent={upgradeInputsCurrent ? handlePinBaseline : undefined}
-        upgradeInputsCurrent={upgradeInputsCurrent}
-        onPreviewSpec={previewSpecImpact}
-        onApplySpec={handleSpecChange}
-      />
+      {IS_STATIC_PAGES && runLocalModalOpen && (
+        <Suspense fallback={null}>
+          <RunLocalModal
+            open={runLocalModalOpen}
+            onClose={() => setRunLocalModalOpen(false)}
+            engineStatus={pagesEngineStatus}
+            localUrlInput={localUrlInput}
+            onLocalUrlInputChange={setLocalUrlInput}
+          />
+        </Suspense>
+      )}
 
-      <SavedBuildsDrawer
-        open={savedDrawerOpen}
-        onClose={() => setSavedDrawerOpen(false)}
-        currentSpec={spec}
-        currentFilamentId={filamentId}
-        catalog={catalog}
-        savedBuilds={savedBuilds}
-        activeBuildId={activeSavedBuildId}
-        lastAutoSavedAt={lastAutoSavedAt}
-        statusMessage={savedStatusMsg}
-        statusError={savedStatusErr}
-        onSaveCurrent={handleSaveBuild}
-        onLoadBuild={handleLoadSavedBuild}
-        onDeleteBuild={handleDeleteSavedBuild}
-        onExportSettingsJson={handleExportSettingsJson}
-        onImportSettingsFile={handleImportSettingsFile}
-        onResetToStock={handleResetToStock}
-      />
+      {paretoOpen && (
+        <Suspense fallback={null}>
+          <ParetoModal
+            open={paretoOpen}
+            loading={paretoLoading}
+            error={paretoError}
+            data={paretoData}
+            onClose={() => setParetoOpen(false)}
+            onRerun={runParetoFrontier}
+            onApply={handleApplyParetoBuild}
+          />
+        </Suspense>
+      )}
 
-      <SettingsSearchModal
-        open={settingsSearchOpen}
-        onClose={() => setSettingsSearchOpen(false)}
-        studioMode={studioMode}
-        onSelectResult={handleSelectSearchResult}
-      />
+      {compareDrawerOpen && (
+        <Suspense fallback={null}>
+          <BaselineCompareDrawer
+            open={compareDrawerOpen}
+            appliedPrintNotice={appliedPrintNotice}
+            onClose={() => setCompareDrawerOpen(false)}
+            baselineSim={baselineSim}
+            baselineSpec={baselineSpec}
+            baselineBom={baselineBom}
+            baselineLabel={baselineLabel}
+            currentSim={displaySim}
+            currentSpec={spec}
+            currentBom={bom}
+            catalog={catalog}
+            guidedGoal={guidedGoal}
+            onPinCurrent={upgradeInputsCurrent ? handlePinBaseline : undefined}
+            upgradeInputsCurrent={upgradeInputsCurrent}
+            onPreviewSpec={previewSpecImpact}
+            onApplySpec={handleSpecChange}
+          />
+        </Suspense>
+      )}
+
+      {savedDrawerOpen && (
+        <Suspense fallback={null}>
+          <SavedBuildsDrawer
+            open={savedDrawerOpen}
+            onClose={() => setSavedDrawerOpen(false)}
+            currentSpec={spec}
+            currentFilamentId={filamentId}
+            catalog={catalog}
+            savedBuilds={savedBuilds}
+            activeBuildId={activeSavedBuildId}
+            lastAutoSavedAt={lastAutoSavedAt}
+            statusMessage={savedStatusMsg}
+            statusError={savedStatusErr}
+            onSaveCurrent={handleSaveBuild}
+            onLoadBuild={handleLoadSavedBuild}
+            onDeleteBuild={handleDeleteSavedBuild}
+            onExportSettingsJson={handleExportSettingsJson}
+            onImportSettingsFile={handleImportSettingsFile}
+            onResetToStock={handleResetToStock}
+          />
+        </Suspense>
+      )}
+
+      {settingsSearchOpen && (
+        <Suspense fallback={null}>
+          <SettingsSearchModal
+            open={settingsSearchOpen}
+            onClose={() => setSettingsSearchOpen(false)}
+            studioMode={studioMode}
+            onSelectResult={handleSelectSearchResult}
+          />
+        </Suspense>
+      )}
     </div>
     </UpgradePreferencesContext.Provider>
     </UpgradePrintSourceProvider>

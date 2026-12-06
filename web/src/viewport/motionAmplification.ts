@@ -1022,7 +1022,10 @@ export function layoutPerimeterCallouts(
   };
   const left: Placed[] = [];
   const right: Placed[] = [];
+  const hidden: CalloutLayoutInput[] = [];
 
+  // Phase 1: Batch all DOM reads (offsetWidth/offsetHeight) before any style writes to avoid
+  // forced synchronous layout reflows inside the 3D render loop.
   for (const item of items) {
     if (!item.el) continue;
     if (
@@ -1032,10 +1035,7 @@ export function layoutPerimeterCallouts(
       item.ay < 8 ||
       item.ay > vpH - 8
     ) {
-      item.el.style.opacity = "0";
-      item.el.style.pointerEvents = "none";
-      if (item.lineEl) item.lineEl.setAttribute("opacity", "0");
-      if (item.dotEl) item.dotEl.setAttribute("opacity", "0");
+      hidden.push(item);
       continue;
     }
     const w = item.el.offsetWidth || 150;
@@ -1046,6 +1046,16 @@ export function layoutPerimeterCallouts(
     } else {
       right.push(entry);
     }
+  }
+
+  // Phase 2: Perform all DOM/SVG writes after layout measurements are complete.
+  for (const item of hidden) {
+    if (item.el) {
+      item.el.style.opacity = "0";
+      item.el.style.pointerEvents = "none";
+    }
+    if (item.lineEl) item.lineEl.setAttribute("opacity", "0");
+    if (item.dotEl) item.dotEl.setAttribute("opacity", "0");
   }
 
   const placeColumn = (col: Placed[], isLeft: boolean) => {

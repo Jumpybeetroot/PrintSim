@@ -48,6 +48,8 @@ export const BELT_PLAYBACK_SPEEDS: ReadonlyArray<{ value: number; label: string;
 export const BELT_EXAGGERATION_MIN = 1;
 export const BELT_EXAGGERATION_MAX = 2000;
 export const BELT_EXAGGERATION_DEFAULT = 200;
+// Match modal animation cadence (~30 FPS) to avoid burning 60-120 Hz GPU/CPU on high-refresh displays.
+const BELT_FRAME_INTERVAL_MS = 33;
 
 export function createBeltPlaybackStore(): BeltPlaybackStore {
   let state: BeltPlaybackState = {
@@ -61,6 +63,7 @@ export function createBeltPlaybackStore(): BeltPlaybackStore {
   const listeners = new Set<() => void>();
   let rafId: number | null = null;
   let lastTickMs: number | null = null;
+  let lastEmitMs: number | null = null;
 
   const emit = () => {
     for (const l of listeners) l();
@@ -69,28 +72,68 @@ export function createBeltPlaybackStore(): BeltPlaybackStore {
     state = { ...state, ...patch };
     emit();
   };
+  let visListenerAttached = false;
+  const onVisibilityChange = () => {
+    if (typeof document === "undefined") return;
+    if (document.hidden) {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      lastTickMs = null;
+      lastEmitMs = null;
+    } else if (state.playing && state.durationMs > 0) {
+      startLoop();
+    }
+  };
+  const detachVisListener = () => {
+    if (visListenerAttached && typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      visListenerAttached = false;
+    }
+  };
   const stopLoop = () => {
     if (rafId !== null) cancelAnimationFrame(rafId);
     rafId = null;
     lastTickMs = null;
+    lastEmitMs = null;
+    detachVisListener();
   };
   const tick = (nowMs: number) => {
     rafId = null;
     if (!state.playing || state.durationMs <= 0) {
       lastTickMs = null;
+      lastEmitMs = null;
+      detachVisListener();
+      return;
+    }
+    if (typeof document !== "undefined" && document.hidden) {
+      lastTickMs = null;
+      lastEmitMs = null;
+      return;
+    }
+    if (lastEmitMs !== null && nowMs - lastEmitMs < BELT_FRAME_INTERVAL_MS) {
+      rafId = requestAnimationFrame(tick);
       return;
     }
     // Clamp the step so a hidden tab or a long frame does not jump the playback.
     const realDt = lastTickMs === null ? 0 : Math.min(Math.max(nowMs - lastTickMs, 0), 100);
     lastTickMs = nowMs;
+    lastEmitMs = nowMs;
     let t = state.timeMs + realDt * state.speed;
     if (t > state.durationMs) t = 0; // loop, so the ringing after the move can be watched again
     update({ timeMs: t });
     rafId = requestAnimationFrame(tick);
   };
   const startLoop = () => {
+    if (!visListenerAttached && typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+      visListenerAttached = true;
+    }
     if (rafId !== null) return;
+    if (typeof document !== "undefined" && document.hidden) return;
     lastTickMs = null;
+    lastEmitMs = null;
     rafId = requestAnimationFrame(tick);
   };
 

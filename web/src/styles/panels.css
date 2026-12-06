@@ -1344,8 +1344,7 @@
   position: fixed;
   inset: 0;
   z-index: 1200;
-  background: rgb(var(--inset-rgb) / 0.7);
-  backdrop-filter: blur(4px);
+  background: rgb(var(--inset-rgb) / 0.82);
   display: flex;
   justify-content: flex-end;
 }
@@ -2427,7 +2426,6 @@
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5), 0 0 0 1px rgb(var(--accent-rgb) / 0.08);
-  backdrop-filter: blur(10px);
   display: flex;
   flex-direction: column;
   gap: 2px;

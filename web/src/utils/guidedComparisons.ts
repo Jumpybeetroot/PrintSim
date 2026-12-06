@@ -598,8 +598,10 @@ function buildHotendOptions(
 
   const nozzleMats: Array<{ id: string; label: string; note: string }> = [
     { id: "copper_c110", label: "Plated Copper C110 Nozzle", note: "Highest nozzle thermal conductivity for flow" },
+    { id: "obxidian_copper_steel", label: "ObXidian Cu-Core Steel Nozzle", note: "Abrasion-resistant wear tip with high-conductivity copper core" },
+    { id: "tungsten_carbide", label: "Tungsten Carbide Nozzle", note: "Abrasion-proof for CF/GF with near-brass thermal conductivity" },
     { id: "brass_c360", label: "Brass C360 Nozzle", note: "Standard thermal conductivity for non-abrasives" },
-    { id: "hardened_steel", label: "Hardened Steel Nozzle", note: "Abrasion-resistant for CF/GF filaments (lower thermal conductivity)" },
+    { id: "hardened_steel", label: "Hardened Steel Nozzle", note: "Abrasion-resistant for CF/GF filaments (lower tip thermal conductivity)" },
   ];
   for (const nm of nozzleMats) {
     if (spec.toolhead.hotend.nozzle_material === nm.id) continue;

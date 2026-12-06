@@ -265,6 +265,8 @@ export const GUIDED_UMBILICAL_TYPES: Array<{ id: UmbilicalType; label: string }>
 export const GUIDED_NOZZLE_MATERIALS: Array<{ id: string; label: string }> = [
   { id: "brass_c360", label: "Brass (C360)" },
   { id: "copper_c110", label: "Plated Copper (C110)" },
+  { id: "obxidian_copper_steel", label: "ObXidian (Cu-Core Steel)" },
+  { id: "tungsten_carbide", label: "Tungsten Carbide (WC-Co)" },
   { id: "hardened_steel", label: "Hardened Steel" },
   { id: "stainless_304", label: "Stainless Steel (304)" },
   { id: "titanium_grade5", label: "Titanium Gr.5" },

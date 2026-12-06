@@ -12,10 +12,93 @@ export const SCALE = 0.01; // 100 mm = 1 Three.js unit
 export const CAD_M_TO_THREE = 1000 * SCALE; // 1.0 m (SI backend GLB) = 10.0 Three.js units
 
 // Module-level CAD GLB cache: each URL is fetched & parsed once, then cloned cheaply per rebuild.
+const MAX_CACHED_GLBS = 48;
 export const cadGltfLoader = new GLTFLoader();
 export const cadGlbPromiseCache = new Map<string, Promise<THREE.Group | null>>();
 export const cadGlbResolvedCache = new Map<string, THREE.Group | null>();
 export const cadGlbBoundsCache = new Map<string, THREE.Box3>();
+
+const SHARED_TEXTURE_KEYS = [
+  "map",
+  "normalMap",
+  "roughnessMap",
+  "metalnessMap",
+  "emissiveMap",
+  "aoMap",
+  "alphaMap",
+  "bumpMap",
+  "envMap",
+] as const;
+
+function markTemplateSharedResources(root: THREE.Group): void {
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    if (obj.geometry) {
+      if (!obj.geometry.getAttribute("normal")) {
+        obj.geometry.computeVertexNormals();
+      }
+      if (!obj.geometry.boundingBox) {
+        obj.geometry.computeBoundingBox();
+      }
+      if (!obj.geometry.boundingSphere) {
+        obj.geometry.computeBoundingSphere();
+      }
+      obj.geometry.userData.__sharedCadGeometry = true;
+    }
+    const mats = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : [];
+    for (const m of mats) {
+      const rec = m as unknown as Record<string, unknown>;
+      for (const k of SHARED_TEXTURE_KEYS) {
+        const tex = rec[k];
+        if (tex instanceof THREE.Texture) {
+          tex.userData.__sharedCadTexture = true;
+        }
+      }
+    }
+  });
+}
+
+function disposeTemplateGlb(root: THREE.Group): void {
+  const geos = new Set<THREE.BufferGeometry>();
+  const mats = new Set<THREE.Material>();
+  const texs = new Set<THREE.Texture>();
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (mesh.geometry) geos.add(mesh.geometry);
+    const ms = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : [];
+    for (const m of ms) {
+      mats.add(m);
+      const rec = m as unknown as Record<string, unknown>;
+      for (const k of SHARED_TEXTURE_KEYS) {
+        const tex = rec[k];
+        if (tex instanceof THREE.Texture) texs.add(tex);
+      }
+    }
+  });
+  geos.forEach((g) => g.dispose());
+  texs.forEach((t) => t.dispose());
+  mats.forEach((m) => m.dispose());
+}
+
+function touchCacheEntry(url: string): void {
+  const resolved = cadGlbResolvedCache.get(url);
+  if (resolved !== undefined) {
+    cadGlbResolvedCache.delete(url);
+    cadGlbResolvedCache.set(url, resolved);
+  }
+}
+
+function evictOldGlbEntries(): void {
+  while (cadGlbResolvedCache.size > MAX_CACHED_GLBS) {
+    const oldestKey = cadGlbResolvedCache.keys().next().value;
+    if (!oldestKey) break;
+    const oldRoot = cadGlbResolvedCache.get(oldestKey);
+    cadGlbResolvedCache.delete(oldestKey);
+    cadGlbPromiseCache.delete(oldestKey);
+    cadGlbBoundsCache.delete(oldestKey);
+    if (oldRoot) disposeTemplateGlb(oldRoot);
+  }
+}
 
 export function computeCadGlbBounds(root: THREE.Group): THREE.Box3 {
   const wrapper = new THREE.Group();
@@ -29,10 +112,13 @@ export function computeCadGlbBounds(root: THREE.Group): THREE.Box3 {
 
 export function loadCadGlbCached(url: string): Promise<THREE.Group | null> {
   const existing = cadGlbPromiseCache.get(url);
-  if (existing) return existing;
+  if (existing) {
+    touchCacheEntry(url);
+    return existing;
+  }
   const promise = (async (): Promise<THREE.Group | null> => {
     try {
-      const resp = await fetch(url, { cache: "no-cache" });
+      const resp = await fetch(url);
       if (!resp.ok) {
         cadGlbResolvedCache.set(url, null);
         return null;
@@ -47,10 +133,12 @@ export function loadCadGlbCached(url: string): Promise<THREE.Group | null> {
         );
       });
       if (root) {
+        markTemplateSharedResources(root);
         const bounds = computeCadGlbBounds(root);
         if (!bounds.isEmpty()) {
           cadGlbBoundsCache.set(url, bounds);
           cadGlbResolvedCache.set(url, root);
+          evictOldGlbEntries();
           return root;
         }
       }
@@ -73,6 +161,8 @@ export function cloneCachedCadGlb(
     heatEmissiveIntensity: number;
     inspectInfo: InspectedPartInfo;
     tagInspectable: (mesh: THREE.Mesh, info: InspectedPartInfo) => void;
+    /** Set false when caller never mutates vertex positions (shares cached BufferGeometry on GPU). */
+    cloneGeometry?: boolean;
     resolveSubmesh?: (
       meshName: string,
       centerCadMm: [number, number, number]
@@ -88,15 +178,18 @@ export function cloneCachedCadGlb(
   const clone = cached.clone(true);
   const tmpCenter = new THREE.Vector3();
   const tmpVCol = new THREE.Color();
+  const shouldCloneGeo = options.cloneGeometry !== false;
   clone.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return;
     if (obj.geometry) {
-      obj.geometry = obj.geometry.clone();
       if (!obj.geometry.getAttribute("normal")) {
         obj.geometry.computeVertexNormals();
       }
       if (!obj.geometry.boundingBox) {
         obj.geometry.computeBoundingBox();
+      }
+      if (!obj.geometry.boundingSphere) {
+        obj.geometry.computeBoundingSphere();
       }
     }
     let centerCadMm: [number, number, number] = [0, 0, 0];
@@ -113,6 +206,15 @@ export function cloneCachedCadGlb(
       subOverride?.heatEmissiveIntensity ?? options.heatEmissiveIntensity;
     const effInspectInfo = subOverride?.inspectInfo ?? options.inspectInfo;
     const vColorFn = options.isHeatMode ? subOverride?.vertexColorFn : undefined;
+    if (obj.geometry) {
+      if (shouldCloneGeo || Boolean(vColorFn)) {
+        const clonedGeo = obj.geometry.clone();
+        clonedGeo.userData = { ...clonedGeo.userData, __sharedCadGeometry: false };
+        obj.geometry = clonedGeo;
+      } else {
+        obj.geometry.userData.__sharedCadGeometry = true;
+      }
+    }
     let useVertexColors = false;
     if (vColorFn && obj.geometry) {
       const posAttr = obj.geometry.getAttribute("position");

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import {
@@ -340,7 +340,61 @@ function mapPartToEditSection(part: InspectedPartInfo): {
   return { sectionId: "frame", guidedStep: 1, label: "Frame" };
 }
 
-export const PrinterViewport: React.FC<Props> = ({
+interface HoverPartStore {
+  get: () => InspectedPartInfo | null;
+  set: (next: InspectedPartInfo | null) => void;
+  subscribe: (fn: () => void) => () => void;
+}
+
+function createHoverPartStore(): HoverPartStore {
+  let current: InspectedPartInfo | null = null;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => current,
+    set: (next) => {
+      if (current === next) return;
+      if (current && next && current.key === next.key) return;
+      current = next;
+      listeners.forEach((fn) => fn());
+    },
+    subscribe: (fn) => {
+      listeners.add(fn);
+      return () => {
+        listeners.delete(fn);
+      };
+    },
+  };
+}
+
+const ViewportHoverPill: React.FC<{
+  store: HoverPartStore;
+  pinnedKey: string | null;
+}> = React.memo(({ store, pinnedKey }) => {
+  const hoveredPart = useSyncExternalStore(store.subscribe, store.get, store.get);
+  if (!hoveredPart || hoveredPart.key === pinnedKey) return null;
+  return (
+    <div className="viewport-hover-pill">
+      <span
+        className="swatch-dot"
+        style={{ background: SUBSYSTEM_META[hoveredPart.subsystem].color }}
+      />
+      <strong className="viewport-hover-name">{hoveredPart.name}</strong>
+      {hoveredPart.complianceSharePct != null && hoveredPart.complianceSharePct >= 1 && (
+        <span className="viewport-hover-stat">
+          {hoveredPart.complianceSharePct.toFixed(0)}% flex
+        </span>
+      )}
+      {hoveredPart.bedFlatnessUm != null && (
+        <span className="viewport-hover-stat">
+          {hoveredPart.bedFlatnessUm.toFixed(0)} µm flat err
+        </span>
+      )}
+      <span className="viewport-hover-hint">Click to inspect</span>
+    </div>
+  );
+});
+
+const PrinterViewportInner: React.FC<Props> = ({
   sim,
   solidFea,
   tetFea,
@@ -562,7 +616,35 @@ export const PrinterViewport: React.FC<Props> = ({
   const toolsMenuRef = useRef<HTMLDivElement | null>(null);
   const [displayMenuOpen, setDisplayMenuOpen] = useState<boolean>(false);
   const displayMenuRef = useRef<HTMLDivElement | null>(null);
-  const [hoveredPart, setHoveredPart] = useState<InspectedPartInfo | null>(null);
+  const hoverStoreRef = useRef<HoverPartStore | null>(null);
+  if (!hoverStoreRef.current) {
+    hoverStoreRef.current = createHoverPartStore();
+  }
+  const setHoveredPart = useCallback((info: InspectedPartInfo | null) => {
+    hoverStoreRef.current?.set(info);
+  }, []);
+  // Local debounced FEA scale so dragging deflection sliders doesn't tear down & rebuild the 3D scene every tick.
+  const [draftFeaScale, setDraftFeaScale] = useState<number>(feaScale);
+  const feaScaleTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    setDraftFeaScale(feaScale);
+  }, [feaScale]);
+  useEffect(() => {
+    return () => {
+      if (feaScaleTimerRef.current !== null) window.clearTimeout(feaScaleTimerRef.current);
+    };
+  }, []);
+  const handleFeaScaleSlider = useCallback(
+    (nextVal: number) => {
+      setDraftFeaScale(nextVal);
+      if (feaScaleTimerRef.current !== null) window.clearTimeout(feaScaleTimerRef.current);
+      feaScaleTimerRef.current = window.setTimeout(() => {
+        feaScaleTimerRef.current = null;
+        onFeaScaleChange(nextVal);
+      }, 75);
+    },
+    [onFeaScaleChange]
+  );
   const [pinnedPart, setPinnedPart] = useState<InspectedPartInfo | null>(null);
   const [partFeaInspector, setPartFeaInspector] = useState<PartFeaInspectorState | null>(null);
   const [isolatedPartBoundsMm, setIsolatedPartBoundsMm] = useState<{
@@ -1691,6 +1773,20 @@ export const PrinterViewport: React.FC<Props> = ({
     const tmpCadInvQuat = new THREE.Quaternion();
     const tmpSpacerC = new THREE.Vector3();
     const tmpSpacerD = new THREE.Vector3();
+    const tmpSpanMid = new THREE.Vector3();
+    const tmpSpanDir = new THREE.Vector3();
+    const tmpSpanQ = new THREE.Quaternion();
+    const tmpMidDelta = new THREE.Vector3();
+    const tmpAvgEnd = new THREE.Vector3();
+    const tmpAccQ = new THREE.Quaternion();
+    const tmpAccEuler = new THREE.Euler();
+    const tmpLsMotor = new THREE.Vector3();
+    const tmpLsNut = new THREE.Vector3();
+    const tmpLsOff = new THREE.Vector3();
+    const tmpLsDir = new THREE.Vector3();
+    const tmpLsTop = new THREE.Vector3();
+    const tmpLsRotVec = new THREE.Vector3();
+    const tmpLsQuat = new THREE.Quaternion();
 
     const hasActiveModalMeshes = (): boolean =>
       (stateRef.current.isModal &&
@@ -2741,11 +2837,6 @@ export const PrinterViewport: React.FC<Props> = ({
         }
 
         if (modalHardwareSpans.length > 0) {
-          const tmpSpanMid = tmpPosA.clone();
-          const tmpSpanDir = tmpPosB.clone();
-          const tmpSpanQ = new THREE.Quaternion();
-          const tmpMidDelta = new THREE.Vector3();
-          const tmpAvgEnd = new THREE.Vector3();
           for (let si = 0; si < modalHardwareSpans.length; si++) {
             const sp = modalHardwareSpans[si];
             const b0 = basePositions[sp.startNodeId];
@@ -2786,8 +2877,6 @@ export const PrinterViewport: React.FC<Props> = ({
         }
 
         if (modalAccessoryGroups.length > 0 && modalCogMarker) {
-          const tmpAccQ = new THREE.Quaternion();
-          const tmpAccEuler = new THREE.Euler();
           for (let ai = 0; ai < modalAccessoryGroups.length; ai++) {
             const acc = modalAccessoryGroups[ai];
             acc.obj.position
@@ -2854,13 +2943,6 @@ export const PrinterViewport: React.FC<Props> = ({
         }
 
         if (modalLeadscrewItems.length > 0) {
-          const tmpLsMotor = new THREE.Vector3();
-          const tmpLsNut = new THREE.Vector3();
-          const tmpLsOff = new THREE.Vector3();
-          const tmpLsDir = new THREE.Vector3();
-          const tmpLsTop = new THREE.Vector3();
-          const tmpLsRotVec = new THREE.Vector3();
-          const tmpLsQuat = new THREE.Quaternion();
           for (let li = 0; li < modalLeadscrewItems.length; li++) {
             const ls = modalLeadscrewItems[li];
             if (!basePositions[ls.motorNodeId] || !basePositions[ls.nutNodeId]) continue;
@@ -3143,13 +3225,21 @@ export const PrinterViewport: React.FC<Props> = ({
     const pointerNdc = new THREE.Vector2();
     let pointerDownPos: { x: number; y: number; button: number } | null = null;
     let lastMoveTs = 0;
+    let cachedCanvasRect: DOMRect | null = null;
+
+    const getCanvasRect = (): DOMRect => {
+      if (!cachedCanvasRect) {
+        cachedCanvasRect = renderer.domElement.getBoundingClientRect();
+      }
+      return cachedCanvasRect;
+    };
 
     const pickInspectableMesh = (clientX: number, clientY: number): THREE.Mesh | null => {
       const targets = stateRef.current.inspectableMeshes.filter(
         (m) => isObjectEffectivelyVisible(m) && !m.userData?.isFlexGhosted
       );
       if (!targets.length) return null;
-      const rect = renderer.domElement.getBoundingClientRect();
+      const rect = getCanvasRect();
       if (rect.width <= 0 || rect.height <= 0) return null;
       pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
       pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
@@ -3168,7 +3258,12 @@ export const PrinterViewport: React.FC<Props> = ({
       return null;
     };
 
+    const onPointerEnter = () => {
+      cachedCanvasRect = renderer.domElement.getBoundingClientRect();
+    };
+
     const onPointerDown = (e: PointerEvent) => {
+      cachedCanvasRect = renderer.domElement.getBoundingClientRect();
       if (e.button === 0) {
         pointerDownPos = { x: e.clientX, y: e.clientY, button: e.button };
       } else {
@@ -3178,7 +3273,7 @@ export const PrinterViewport: React.FC<Props> = ({
 
     const onPointerMove = (e: PointerEvent) => {
       const now = performance.now();
-      if (now - lastMoveTs < 30) return;
+      if (now - lastMoveTs < 48) return;
       lastMoveTs = now;
       if (e.buttons !== 0) {
         // User is actively orbiting/panning — clear hover indicator cleanly
@@ -3275,12 +3370,14 @@ export const PrinterViewport: React.FC<Props> = ({
       }
     };
 
+    renderer.domElement.addEventListener("pointerenter", onPointerEnter);
     renderer.domElement.addEventListener("pointerdown", onPointerDown);
     renderer.domElement.addEventListener("pointermove", onPointerMove);
     renderer.domElement.addEventListener("pointerup", onPointerUp);
     renderer.domElement.addEventListener("pointerleave", onPointerLeave);
 
     const onResize = () => {
+      cachedCanvasRect = null;
       if (disposed || !el) return;
       const w = el.clientWidth;
       const h = el.clientHeight;
@@ -3382,11 +3479,13 @@ export const PrinterViewport: React.FC<Props> = ({
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("resize", onResize);
       resizeObserver?.disconnect();
+      renderer.domElement.removeEventListener("pointerenter", onPointerEnter);
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
       renderer.domElement.removeEventListener("pointermove", onPointerMove);
       renderer.domElement.removeEventListener("pointerup", onPointerUp);
       renderer.domElement.removeEventListener("pointerleave", onPointerLeave);
       disposeGroupChildren(dynamicGroup);
+      disposeGroupChildren(isolatedPartGroup);
       grid.geometry.dispose();
       if (Array.isArray(grid.material)) grid.material.forEach((m) => m.dispose());
       else grid.material.dispose();
@@ -4308,6 +4407,7 @@ export const PrinterViewport: React.FC<Props> = ({
             heatEmissiveIntensity: 0,
             inspectInfo: chainInspectInfo,
             tagInspectable,
+            cloneGeometry: viewMode !== "assembly",
           });
           if (viewMode === "assembly") {
             const spanThree = feaSpanThree + 2 * xBeamEndExt;
@@ -6336,6 +6436,7 @@ export const PrinterViewport: React.FC<Props> = ({
           heatEmissiveIntensity,
           inspectInfo,
           tagInspectable,
+          cloneGeometry: viewMode === "fea_stress" || viewMode === "modal",
           resolveSubmesh: braceVertexColorFn
             ? () => ({
                 vertexColorFn: braceVertexColorFn,
@@ -6978,10 +7079,13 @@ export const PrinterViewport: React.FC<Props> = ({
       const heaterBlockColorObj = new THREE.Color(
         sim.spec.toolhead.hotend.block_material.includes("copper") ? 0xd97742 : 0xc4cfdc
       );
-      const isHardenedNozzle = sim.spec.toolhead.hotend.nozzle_material === "hardened_steel";
-      const nozzleColorObj = new THREE.Color(isHardenedNozzle ? 0x4b5563 : 0xf59e0b);
-      const nozzleEmissive = new THREE.Color(isHardenedNozzle ? 0x000000 : 0x92400e);
-      let nozzleEmissiveInt = isHardenedNozzle ? 0 : 0.08;
+      const isDarkAbrasiveNozzle =
+        sim.spec.toolhead.hotend.nozzle_material === "hardened_steel" ||
+        sim.spec.toolhead.hotend.nozzle_material === "tungsten_carbide" ||
+        sim.spec.toolhead.hotend.nozzle_material === "obxidian_copper_steel";
+      const nozzleColorObj = new THREE.Color(isDarkAbrasiveNozzle ? 0x4b5563 : 0xf59e0b);
+      const nozzleEmissive = new THREE.Color(isDarkAbrasiveNozzle ? 0x000000 : 0x92400e);
+      let nozzleEmissiveInt = isDarkAbrasiveNozzle ? 0 : 0.08;
 
       const isHeatMode = viewMode === "modal" || viewMode === "fea_stress" || viewMode === "sensitivity";
 
@@ -7702,6 +7806,7 @@ export const PrinterViewport: React.FC<Props> = ({
               heatEmissiveIntensity: mgnBlockEmissiveInt,
               inspectInfo: xCarInspectInfo,
               tagInspectable,
+              cloneGeometry: false,
               resolveSubmesh: xCarVertexColorFn
                 ? () => ({
                     vertexColorFn: xCarVertexColorFn,
@@ -7889,6 +7994,7 @@ export const PrinterViewport: React.FC<Props> = ({
               : backplateEmissiveInt,
             inspectInfo: bpInspectWithCad,
             tagInspectable,
+            cloneGeometry: viewMode === "fea_stress" || viewMode === "modal",
             resolveSubmesh: (meshName, centerCadMm) => {
               const stage = classifyToolheadSubmeshStage(meshName, "chassis");
               const effStage = stage === "chassis" ? "backplate" : stage;
@@ -8230,6 +8336,7 @@ export const PrinterViewport: React.FC<Props> = ({
             : bodyEmissiveInt,
           inspectInfo: thInspectWithCad,
           tagInspectable,
+          cloneGeometry: viewMode === "fea_stress" || viewMode === "modal",
           resolveSubmesh: (meshName, centerCadMm) => {
             const matchedFanFea =
               fanFeaByMesh.get(meshName) ?? fanFeaByMesh.get((meshName || "").toLowerCase()) ?? null;
@@ -8860,6 +8967,7 @@ export const PrinterViewport: React.FC<Props> = ({
             : hotendShellEmissiveInt,
           inspectInfo: hotendInspectWithCad,
           tagInspectable,
+          cloneGeometry: viewMode === "fea_stress" || viewMode === "modal",
           resolveSubmesh: (meshName, centerCadMm) => {
             const stage = classifyToolheadSubmeshStage(meshName, "hotend_neck");
             const rv = resolveToolheadPartVisual({
@@ -9723,6 +9831,7 @@ export const PrinterViewport: React.FC<Props> = ({
                 heatEmissiveIntensity: viewMode === "fea_stress" ? 0.24 : 0.14,
                 inspectInfo: pmInspect,
                 tagInspectable,
+                cloneGeometry: false,
               });
               pmClone.rotation.x = -Math.PI * 0.5;
               pmClone.scale.setScalar(CAD_M_TO_THREE);
@@ -9763,6 +9872,7 @@ export const PrinterViewport: React.FC<Props> = ({
               heatEmissiveIntensity: viewMode === "fea_stress" ? 0.28 : 0.2,
               inspectInfo: probeInspect,
               tagInspectable,
+              cloneGeometry: false,
             });
             probeClone.rotation.x = -Math.PI * 0.5;
             probeClone.scale.setScalar(CAD_M_TO_THREE);
@@ -9795,6 +9905,7 @@ export const PrinterViewport: React.FC<Props> = ({
               heatEmissiveIntensity: viewMode === "fea_stress" ? 0.16 : 0.10,
               inspectInfo: extInspect,
               tagInspectable,
+              cloneGeometry: false,
             });
             extClone.rotation.x = -Math.PI * 0.5;
             extClone.scale.setScalar(CAD_M_TO_THREE);
@@ -9883,6 +9994,7 @@ export const PrinterViewport: React.FC<Props> = ({
                 heatEmissiveIntensity: viewMode === "fea_stress" ? 0.24 : 0.14,
                 inspectInfo: bmInspect,
                 tagInspectable,
+                cloneGeometry: isAnimatedDeform,
               });
               bmClone.rotation.x = -Math.PI * 0.5;
               bmClone.scale.setScalar(CAD_M_TO_THREE);
@@ -9964,6 +10076,7 @@ export const PrinterViewport: React.FC<Props> = ({
               heatEmissiveIntensity: isLooseOrFlex ? 0.35 : viewMode === "fea_stress" ? 0.26 : 0.16,
               inspectInfo: boardInspect,
               tagInspectable,
+              cloneGeometry: false,
             });
             boardClone.rotation.x = -Math.PI * 0.5;
             boardClone.scale.setScalar(CAD_M_TO_THREE);
@@ -13764,27 +13877,8 @@ export const PrinterViewport: React.FC<Props> = ({
         })()}
       </div>
 
-      {/* Compact Hover Pill for 3D Part Raycasting */}
-      {hoveredPart && hoveredPart.key !== pinnedPart?.key && (
-        <div className="viewport-hover-pill">
-          <span
-            className="swatch-dot"
-            style={{ background: SUBSYSTEM_META[hoveredPart.subsystem].color }}
-          />
-          <strong className="viewport-hover-name">{hoveredPart.name}</strong>
-          {hoveredPart.complianceSharePct != null && hoveredPart.complianceSharePct >= 1 && (
-            <span className="viewport-hover-stat">
-              {hoveredPart.complianceSharePct.toFixed(0)}% flex
-            </span>
-          )}
-          {hoveredPart.bedFlatnessUm != null && (
-            <span className="viewport-hover-stat">
-              {hoveredPart.bedFlatnessUm.toFixed(0)} µm flat err
-            </span>
-          )}
-          <span className="viewport-hover-hint">Click to inspect</span>
-        </div>
-      )}
+      {/* Compact Hover Pill for 3D Part Raycasting (isolated store: zero PrinterViewport re-renders on hover) */}
+      <ViewportHoverPill store={hoverStoreRef.current} pinnedKey={pinnedPart?.key ?? null} />
 
       {/* Floating 3D Part Inspector Card */}
       {pinnedPart && sim && (
@@ -14989,14 +15083,14 @@ export const PrinterViewport: React.FC<Props> = ({
                   </span>
                   <span style={{ color: "var(--muted)" }}>|</span>
                   <label style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--text)" }}>
-                    Deflection ×{feaScale}
+                    Deflection ×{draftFeaScale}
                     <input
                       type="range"
                       min={50}
                       max={2500}
                       step={50}
-                      value={feaScale}
-                      onChange={(e) => onFeaScaleChange(Number(e.target.value))}
+                      value={draftFeaScale}
+                      onChange={(e) => handleFeaScaleSlider(Number(e.target.value))}
                       style={{ width: 100 }}
                     />
                   </label>
@@ -15761,14 +15855,14 @@ export const PrinterViewport: React.FC<Props> = ({
               <span>{tetFea.max_von_mises_mpa.toFixed(2)} MPa</span>
               <span style={{ color: "var(--muted)" }}>|</span>
               <label style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--text)" }}>
-                Deform ×{Math.round(feaScale * 0.08)}
+                Deform ×{Math.round(draftFeaScale * 0.08)}
                 <input
                   type="range"
                   min={50}
                   max={2500}
                   step={50}
-                  value={feaScale}
-                  onChange={(e) => onFeaScaleChange(Number(e.target.value))}
+                  value={draftFeaScale}
+                  onChange={(e) => handleFeaScaleSlider(Number(e.target.value))}
                   style={{ width: 85 }}
                 />
               </label>
@@ -15807,14 +15901,14 @@ export const PrinterViewport: React.FC<Props> = ({
             <div className="legend-gradient" />
             <span>{solidFea.max_von_mises_mpa.toFixed(2)} MPa</span>
             <label style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--text)" }}>
-              Deform ×{Math.round(feaScale * 0.08)}
+              Deform ×{Math.round(draftFeaScale * 0.08)}
               <input
                 type="range"
                 min={50}
                 max={2500}
                 step={50}
-                value={feaScale}
-                onChange={(e) => onFeaScaleChange(Number(e.target.value))}
+                value={draftFeaScale}
+                onChange={(e) => handleFeaScaleSlider(Number(e.target.value))}
                 style={{ width: 90 }}
               />
             </label>
@@ -15836,14 +15930,14 @@ export const PrinterViewport: React.FC<Props> = ({
               <span>{topoResult.max_von_mises_mpa.toFixed(2)} MPa</span>
               <span style={{ color: "var(--muted)" }}>|</span>
               <label style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--text)" }}>
-                Deform ×{Math.round(feaScale * 0.08)}
+                Deform ×{Math.round(draftFeaScale * 0.08)}
                 <input
                   type="range"
                   min={50}
                   max={2500}
                   step={50}
-                  value={feaScale}
-                  onChange={(e) => onFeaScaleChange(Number(e.target.value))}
+                  value={draftFeaScale}
+                  onChange={(e) => handleFeaScaleSlider(Number(e.target.value))}
                   style={{ width: 85 }}
                 />
               </label>
@@ -16191,3 +16285,5 @@ export const PrinterViewport: React.FC<Props> = ({
     </div>
   );
 };
+
+export const PrinterViewport = React.memo(PrinterViewportInner);

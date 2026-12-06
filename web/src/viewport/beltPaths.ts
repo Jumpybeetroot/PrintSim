@@ -36,6 +36,11 @@ const BELT_THICKNESS_MM = 1.3;
 const BELT_RADIAL_SHIFT_MM = 0.4;
 /** Near-black rubber, as the belts look on the machine. */
 const STATIC_BELT_COLOR = new THREE.Color("#2a303b");
+/** Capstan cable & steel-band static material colors. */
+const CAPSTAN_TUNGSTEN_COLOR = new THREE.Color("#8a95a5");
+const CAPSTAN_STEEL_COLOR = new THREE.Color("#cbd5e1");
+const CAPSTAN_DYNEEMA_COLOR = new THREE.Color("#e2e8f0");
+const CAPSTAN_VECTRAN_COLOR = new THREE.Color("#d4a843");
 /** Distinct plane colors in the dedicated Belts view so Belt A (upper) and Belt B (lower) stand apart. */
 const PLANE_A_IDLE_COLOR = new THREE.Color("#38bdf8");
 const PLANE_B_IDLE_COLOR = new THREE.Color("#f59e0b");
@@ -132,19 +137,27 @@ function tangentBetweenCircles2D(
 
 /** Shape of a belt layout: two layouts with the same signature can share one mesh topology. */
 function layoutSignature(paths: BeltPathsData): string {
-  return paths.chains
-    .map(
-      (c) =>
-        `${c.chain_id}:${c.pulleys.map((p) => p.id).join(",")}|${c.spans.length}|${c.arcs
-          .map((a) => a.pulley_id)
-          .join(",")}`
-    )
-    .join(";");
+  const cv = paths.capstan_visual;
+  const capSig = cv ? `@${cv.media_kind}:${cv.core}:${cv.reducer_enabled ? "R" : "D"}:${cv.drum_diameter_mm}` : "";
+  return (
+    paths.chains
+      .map(
+        (c) =>
+          `${c.chain_id}:${c.pulleys.map((p) => p.id).join(",")}|${c.spans.length}|${c.arcs
+            .map((a) => a.pulley_id)
+            .join(",")}`
+      )
+      .join(";") + capSig
+  );
 }
 
 /** Belt width (mm) from the belt type id ("gt2_6mm", "gt2_9mm", "at3_gen3_16mm"); 6 mm when unknown. */
 export function beltWidthFromType(beltType: string | undefined | null): number {
-  const m = /(\d+(?:\.\d+)?)mm/.exec(beltType ?? "");
+  const raw = beltType ?? "";
+  if (raw.startsWith("capstan_")) {
+    return 1.8;
+  }
+  const m = /(\d+(?:\.\d+)?)mm/.exec(raw);
   const w = m ? Number(m[1]) : 6;
   return Math.min(Math.max(Number.isFinite(w) ? w : 6, 3), 20);
 }
@@ -160,6 +173,7 @@ export class BeltPathMeshes {
   private readonly halfThick: number;
   private readonly chains: ChainMesh[] = [];
   private readonly material: THREE.MeshStandardMaterial;
+  private readonly defaultIdleColor: THREE.Color;
   private readonly color = new THREE.Color();
   private isStatic = true;
   private readonly spanHitboxes = new Map<number, THREE.Mesh>();
@@ -175,18 +189,47 @@ export class BeltPathMeshes {
     this.signature = layoutSignature(paths);
     this.cx = cx;
     this.cy = cy;
-    this.halfWidth = 0.5 * beltWidthMm * SCALE;
-    this.halfThick = 0.5 * BELT_THICKNESS_MM * SCALE;
-    this.hitboxHeight = Math.max(beltWidthMm * 1.6, 8.5) * SCALE;
-    this.hitboxThick = Math.max(BELT_THICKNESS_MM * 4.5, 6.5) * SCALE;
+    const cv = paths.capstan_visual;
+    const isCable = cv?.media_kind === "wire_rope" || cv?.media_kind === "fiber_braid";
+    const isSteelBand = cv?.media_kind === "steel_band";
+    const visWidthMm = isCable
+      ? Math.max((cv?.cable_diameter_mm ?? 1.0) * 1.65, 1.6)
+      : isSteelBand
+        ? Math.max(cv?.band_width_mm ?? beltWidthMm, 6.0)
+        : beltWidthMm;
+    const visThickMm = isCable
+      ? visWidthMm
+      : isSteelBand
+        ? 0.45
+        : BELT_THICKNESS_MM;
+    const radialShiftMm = isCable
+      ? 0.35 * (cv?.cable_diameter_mm ?? 1.0)
+      : isSteelBand
+        ? 0.12
+        : BELT_RADIAL_SHIFT_MM;
+    this.halfWidth = 0.5 * visWidthMm * SCALE;
+    this.halfThick = 0.5 * visThickMm * SCALE;
+    this.hitboxHeight = Math.max(visWidthMm * 1.8, 8.5) * SCALE;
+    this.hitboxThick = Math.max(visThickMm * 4.5, 6.5) * SCALE;
     this.group = new THREE.Group();
     this.group.name = "xy_belts";
     this.group.userData.isBeltPath = true;
+    this.defaultIdleColor = isSteelBand
+      ? CAPSTAN_STEEL_COLOR
+      : cv?.media_kind === "wire_rope"
+        ? cv.core === "tungsten"
+          ? CAPSTAN_TUNGSTEN_COLOR
+          : CAPSTAN_STEEL_COLOR
+        : cv?.media_kind === "fiber_braid"
+          ? cv.core === "vectran"
+            ? CAPSTAN_VECTRAN_COLOR
+            : CAPSTAN_DYNEEMA_COLOR
+          : STATIC_BELT_COLOR;
     this.material = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       vertexColors: true,
-      roughness: 0.62,
-      metalness: 0.05,
+      roughness: isSteelBand ? 0.22 : cv?.media_kind === "wire_rope" ? 0.28 : isCable ? 0.50 : 0.62,
+      metalness: isSteelBand ? 0.82 : cv?.media_kind === "wire_rope" ? 0.74 : 0.06,
       side: THREE.DoubleSide,
     });
 
@@ -248,10 +291,10 @@ export class BeltPathMeshes {
       // pulley/bearing OD without penetrating into the cylinder (continuous across spans).
       const pulleyShift = (idx: number): number => {
         const w = chain.pulleys[idx]?.winding ?? 0;
-        if (w !== 0) return w * BELT_RADIAL_SHIFT_MM;
+        if (w !== 0) return w * radialShiftMm;
         // Clamp (w === 0): inherit adjacent XY-joint pulley shift so the X-span stays straight
         const neighbor = idx === 0 ? chain.pulleys[1] : chain.pulleys[idx - 1];
-        return (neighbor?.winding ?? 0) * BELT_RADIAL_SHIFT_MM;
+        return (neighbor?.winding ?? 0) * radialShiftMm;
       };
       let sk = 0;
       for (const seg of segs) {
@@ -325,7 +368,7 @@ export class BeltPathMeshes {
           }
         }
       }
-      this.writeRibbon(cm, null, 0);
+      this.writeRibbon(cm, null, 0, false, false, this.defaultIdleColor);
     }
     this.isStatic = true;
   }
@@ -1055,13 +1098,31 @@ export function buildBeltPulleyMarkers(
 ): THREE.Group {
   const grp = new THREE.Group();
   grp.name = "belt_pulley_markers";
+  const cv = paths.capstan_visual;
+  const isCapstanCable = cv?.media_kind === "wire_rope" || cv?.media_kind === "fiber_braid";
+  const isCapstanDrive = Boolean(cv);
   const h = Math.max(beltWidthMm * 1.25, 8) * SCALE;
+  const drumH = isCapstanCable
+    ? Math.max((cv?.active_drum_length_mm ?? 14) * SCALE, h * 1.4)
+    : h;
   const driveMat = new THREE.MeshStandardMaterial({
     color: 0x10b981,
     emissive: 0x059669,
     emissiveIntensity: 0.35,
-    metalness: 0.45,
-    roughness: 0.3,
+    metalness: isCapstanDrive ? 0.65 : 0.45,
+    roughness: isCapstanDrive ? 0.25 : 0.3,
+  });
+  const reducerMat = new THREE.MeshStandardMaterial({
+    color: 0xa855f7,
+    emissive: 0x7e22ce,
+    emissiveIntensity: 0.28,
+    metalness: 0.65,
+    roughness: 0.28,
+  });
+  const grooveMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    metalness: 0.8,
+    roughness: 0.22,
   });
   const idlerMat = new THREE.MeshStandardMaterial({
     color: 0x38bdf8,
@@ -1093,12 +1154,39 @@ export function buildBeltPulleyMarkers(
       } else {
         const r = Math.max(p.radius_mm * SCALE, 0.04);
         const isDrive = p.role === "drive";
+        const cylH = isDrive ? drumH : h;
         const cyl = new THREE.Mesh(
-          new THREE.CylinderGeometry(r * 0.92, r * 0.92, h, 20),
+          new THREE.CylinderGeometry(r * 0.92, r * 0.92, cylH, 24),
           isDrive ? driveMat : idlerMat
         );
         cyl.position.set(px, y, pz);
         grp.add(cyl);
+        if (isDrive && isCapstanCable && cv) {
+          // Draw helical wrap rings on the capstan drum so groove wraps are legible in 3D
+          const nRings = Math.min(Math.max(Math.round(cv.wrap_turns), 2), 6);
+          const tubeR = Math.max((cv.cable_diameter_mm * 0.55) * SCALE, 0.008);
+          for (let ri = 0; ri < nRings; ri++) {
+            const frac = nRings > 1 ? ri / (nRings - 1) - 0.5 : 0;
+            const ring = new THREE.Mesh(
+              new THREE.TorusGeometry(r * 0.95, tubeR, 8, 24),
+              grooveMat
+            );
+            ring.rotation.x = Math.PI / 2;
+            ring.position.set(px, y + frac * cylH * 0.65, pz);
+            grp.add(ring);
+          }
+        }
+        if (isDrive && cv?.reducer_enabled) {
+          // Stage-2 capstan reducer output drum collar coaxial below the primary drive drum
+          const rOut = Math.max(0.5 * cv.output_drum_diameter_mm * SCALE, r * 1.15);
+          const redH = 8.0 * SCALE;
+          const redDrum = new THREE.Mesh(
+            new THREE.CylinderGeometry(rOut, rOut, redH, 28),
+            reducerMat
+          );
+          redDrum.position.set(px, y - 0.5 * cylH - 0.6 * redH, pz);
+          grp.add(redDrum);
+        }
       }
     }
   }

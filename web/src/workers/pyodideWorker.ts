@@ -38,7 +38,7 @@ type InitMessage = {
 type WorkerInMessage = InitMessage | RequestMessage | { type: "cancel"; id: number };
 
 let pyodide: PyodideInstance | null = null;
-let dispatchFn: ((method: string, path: string, bodyJson: string | null) => string) | null = null;
+let dispatchFn: ((method: string, path: string, bodyJson: string | null) => any) | null = null;
 let initPromise: Promise<void> | null = null;
 const installedExtras = new Set<string>();
 let cachedWasmZipUrl = "";
@@ -174,6 +174,7 @@ _buf = io.BytesIO(bytes(_printsim_zip_bytes.to_py()))
 os.makedirs("/printsim", exist_ok=True)
 with zipfile.ZipFile(_buf, "r") as _zf:
     _zf.extractall("/printsim")
+del _buf, _zf
 if "/printsim" not in sys.path:
     sys.path.insert(0, "/printsim")
 import printsim.wasm_dispatch as _wasm_dispatch
@@ -209,13 +210,20 @@ _wasm_dispatch.configure_wasm_runtime(
     progress_cb=_printsim_progress_cb,
 )
 
-def _printsim_dispatch_json(method, path, body_json):
+def _printsim_dispatch_env(method, path, body_json):
     env = _wasm_dispatch.dispatch_api_request(method, path, body_json)
-    return json.dumps(env)
+    hdrs = env.get("headers")
+    return (
+        int(env.get("status", 200)),
+        str(env.get("content_type", "application/json")),
+        json.dumps(hdrs) if hdrs else "",
+        env.get("body_text"),
+        env.get("body_base64"),
+    )
 `);
       py.globals.delete("_printsim_zip_bytes");
 
-      dispatchFn = py.globals.get("_printsim_dispatch_json");
+      dispatchFn = py.globals.get("_printsim_dispatch_env");
       pyodide = py;
       postStatus("ready", "Browser Python FEA engine ready");
     } catch (err) {
@@ -277,11 +285,36 @@ async function handleRequest(msg: RequestMessage): Promise<void> {
       }
     }
 
-    const resultJson = dispatchFn!(msg.method, msg.path, msg.bodyJson);
+    const envProxy = dispatchFn!(msg.method, msg.path, msg.bodyJson);
+    let envelope: Record<string, unknown>;
+    try {
+      const status = Number(envProxy.get(0));
+      const contentType = String(envProxy.get(1) || "application/json");
+      const headersJson = String(envProxy.get(2) || "");
+      const bodyText = envProxy.get(3);
+      const bodyBase64 = envProxy.get(4);
+      envelope = {
+        status,
+        content_type: contentType,
+      };
+      if (headersJson) {
+        envelope.headers = JSON.parse(headersJson);
+      }
+      if (bodyText !== undefined && bodyText !== null) {
+        envelope.body_text = String(bodyText);
+      }
+      if (bodyBase64 !== undefined && bodyBase64 !== null) {
+        envelope.body_base64 = String(bodyBase64);
+      }
+    } finally {
+      if (envProxy && typeof envProxy.destroy === "function") {
+        envProxy.destroy();
+      }
+    }
     self.postMessage({
       type: "response",
       id: msg.id,
-      envelope: JSON.parse(resultJson),
+      envelope,
     });
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);

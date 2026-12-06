@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { CPAP_BLOWER_LABELS } from "../constants/printerLabels";
+import { GUIDED_NOZZLE_MATERIALS } from "../constants/guidedOptions";
 import { humanizeId } from "../utils/displayText";
 import {
   applyHotendPreset, compatibleHotendPresets, hotendMountNote, installedHotendId, resolveHotendToolheadPreset,
@@ -11,8 +12,12 @@ import {
   CpapBlowerType,
   HotendMountStyle,
   HotendPresetItem,
+  MeltChannelGeometryType,
+  NozzleInternalType,
   PrinterSpecData,
+  SiliconeSockType,
   SimulationResponse,
+  ThermalCompoundType,
 } from "../types";
 import {
   ModelOverrideControl,
@@ -84,7 +89,7 @@ const FALLBACK_HOTEND_PRESETS: HotendPresetItem[] = [
     block_material: "brass_c360",
     block_mass_g: 8,
     nozzle_material: "brass_c360",
-    melt_zone_length_mm: 13,
+    melt_zone_length_mm: 13.2,
     heatbreak_material: "titanium_grade5",
     heatbreak_length_mm: 12,
     heatbreak_wall_mm: 0.35,
@@ -292,6 +297,56 @@ const FALLBACK_HOTEND_PRESETS: HotendPresetItem[] = [
     heatsink_thermal_resistance_k_w: 3.1,
     structural_stiffness_n_per_mm: 842,
     max_temp_c: 450,
+  },
+  {
+    id: "e3d_volcano",
+    name: "E3D Volcano (Groove Mount, 21mm Melt Zone)",
+    short_name: "E3D Volcano",
+    mount_style: "groove_mount",
+    mass_g: 49,
+    overall_length_mm: 70.8,
+    heater_power_w: 40,
+    block_material: "aluminum_6061_t6",
+    block_mass_g: 17,
+    nozzle_material: "brass_c360",
+    melt_zone_length_mm: 21.0,
+    heatbreak_material: "stainless_304",
+    heatbreak_length_mm: 14,
+    heatbreak_wall_mm: 0.45,
+    heatbreak_id_mm: 2.0,
+    heatsink_thermal_resistance_k_w: 8.5,
+    structural_stiffness_n_per_mm: 36,
+    max_temp_c: 285,
+    nozzle_style: "volcano",
+    melt_channel_geometry: "straight_bore",
+    heater_type: "cartridge",
+    silicone_sock: "silicone_sock",
+    thermal_compound: "boron_nitride",
+  },
+  {
+    id: "bambu_x1_hotend",
+    name: "Bambu Lab X1/P1 Ceramic Hotend (48W, 2-Bolt)",
+    short_name: "Bambu X1",
+    mount_style: "rigid_4bolt_m3",
+    mass_g: 26,
+    overall_length_mm: 47.3,
+    heater_power_w: 48,
+    block_material: "copper_c110",
+    block_mass_g: 6.5,
+    nozzle_material: "hardened_steel",
+    melt_zone_length_mm: 16.5,
+    heatbreak_material: "titanium_grade5",
+    heatbreak_length_mm: 11,
+    heatbreak_wall_mm: 0.25,
+    heatbreak_id_mm: 1.9,
+    heatsink_thermal_resistance_k_w: 7.0,
+    structural_stiffness_n_per_mm: 280,
+    max_temp_c: 300,
+    nozzle_style: "bambu",
+    melt_channel_geometry: "straight_bore",
+    heater_type: "ceramic_ring",
+    silicone_sock: "silicone_sock",
+    thermal_compound: "boron_nitride",
   },
 ];
 
@@ -777,6 +832,78 @@ export const DesignThermalSection: React.FC<DesignThermalSectionProps> = ({
                       )
                     }
                   />
+                </div>
+              </div>
+
+              <div className="field-grid-2">
+                <div className="field-row">
+                  <label
+                    htmlFor="dp-nozzle-core-type"
+                    title="Internal melt-splitting core geometry (CHT 3-channel, Revo HF, or standard straight bore — directly reduces Cool Center starvation)"
+                  >
+                    Nozzle Core
+                  </label>
+                  <select
+                    id="dp-nozzle-core-type"
+                    value={spec.toolhead.hotend.nozzle_type ?? "standard"}
+                    onChange={(e) => {
+                      const nextVal = e.target.value as NozzleInternalType;
+                      const labels: Record<NozzleInternalType, string> = {
+                        standard: "Standard Bore",
+                        cht: "Bondtech CHT (3-Channel)",
+                        revo_hf: "Revo High Flow",
+                        hf_core: "HF Split Core",
+                      };
+                      update(
+                        (d) => {
+                          d.toolhead.hotend.nozzle_type = nextVal;
+                        },
+                        `Nozzle Core: ${labels[nextVal] ?? nextVal}`
+                      );
+                    }}
+                  >
+                    <option value="standard">Standard Bore</option>
+                    <option value="cht">Bondtech CHT (3-Channel)</option>
+                    <option value="revo_hf">Revo High Flow</option>
+                    <option value="hf_core">HF Split Core</option>
+                  </select>
+                </div>
+                <div className="field-row">
+                  <label
+                    htmlFor="dp-nozzle-material"
+                    title="Exposed nozzle alloy governs protruding tip conduction (Tungsten Carbide & ObXidian retain high thermal conductivity for CF/GF filaments)"
+                  >
+                    Nozzle Material
+                  </label>
+                  <select
+                    id="dp-nozzle-material"
+                    value={spec.toolhead.hotend.nozzle_material || "brass_c360"}
+                    onChange={(e) => {
+                      const nextVal = e.target.value;
+                      const lbl =
+                        GUIDED_NOZZLE_MATERIALS.find((m) => m.id === nextVal)?.label ??
+                        materialLabel(nextVal);
+                      update(
+                        (d) => {
+                          d.toolhead.hotend.nozzle_material = nextVal;
+                        },
+                        `Nozzle Material: ${lbl}`
+                      );
+                    }}
+                  >
+                    {!GUIDED_NOZZLE_MATERIALS.some(
+                      (m) => m.id === spec.toolhead.hotend.nozzle_material
+                    ) && (
+                      <option value={spec.toolhead.hotend.nozzle_material}>
+                        {materialLabel(spec.toolhead.hotend.nozzle_material)} (Custom)
+                      </option>
+                    )}
+                    {GUIDED_NOZZLE_MATERIALS.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
@@ -1336,6 +1463,84 @@ export const DesignThermalSection: React.FC<DesignThermalSectionProps> = ({
                       Titanium stops heat-creep clogs; higher CFM improves overhangs &amp; bridges
                     </div>
                   )}
+
+                  <div className="field-grid-2">
+                    <div className="field-row">
+                      <label
+                        htmlFor="dp-silicone-sock"
+                        title="Heater block thermal insulation under part-cooling airflow (removing the sock increases convective loss & heater duty)"
+                      >
+                        Block Insulation
+                      </label>
+                      <select
+                        id="dp-silicone-sock"
+                        value={spec.toolhead.hotend.silicone_sock ?? "silicone_sock"}
+                        onChange={(e) => {
+                          const nextVal = e.target.value as SiliconeSockType;
+                          update(
+                            (d) => {
+                              d.toolhead.hotend.silicone_sock = nextVal;
+                            },
+                            `Block Insulation: ${humanizeId(nextVal)}`
+                          );
+                        }}
+                      >
+                        <option value="silicone_sock">Silicone Sock</option>
+                        <option value="ti_shield">Ti Nozzle Shield</option>
+                        <option value="none">Bare Block (No Sock)</option>
+                      </select>
+                    </div>
+                    <div className="field-row">
+                      <label
+                        htmlFor="dp-thermal-compound"
+                        title="M6 nozzle thread contact compound (boron nitride paste reduces nozzle-tip droop vs dry threads)"
+                      >
+                        Thread Compound
+                      </label>
+                      <select
+                        id="dp-thermal-compound"
+                        value={spec.toolhead.hotend.thermal_compound ?? "boron_nitride"}
+                        onChange={(e) => {
+                          const nextVal = e.target.value as ThermalCompoundType;
+                          update(
+                            (d) => {
+                              d.toolhead.hotend.thermal_compound = nextVal;
+                            },
+                            `Thread Compound: ${humanizeId(nextVal)}`
+                          );
+                        }}
+                      >
+                        <option value="boron_nitride">Boron Nitride Paste</option>
+                        <option value="dry">Dry M6 Threads</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="field-row">
+                    <label
+                      htmlFor="dp-melt-channel-geom"
+                      title="Internal melt-zone barrel cross-section (HF3 cloverleaf / flat-slot channels shorten radial thermal diffusion distance)"
+                    >
+                      Melt Channel Bore
+                    </label>
+                    <select
+                      id="dp-melt-channel-geom"
+                      value={spec.toolhead.hotend.melt_channel_geometry ?? "straight_bore"}
+                      onChange={(e) => {
+                        const nextVal = e.target.value as MeltChannelGeometryType;
+                        update(
+                          (d) => {
+                            d.toolhead.hotend.melt_channel_geometry = nextVal;
+                          },
+                          `Melt Channel Bore: ${humanizeId(nextVal)}`
+                        );
+                      }}
+                    >
+                      <option value="straight_bore">Straight Circular Bore</option>
+                      <option value="hf3_cloverleaf">HF3 Cloverleaf (3-Lobe)</option>
+                      <option value="flat_slot">Flat High-Aspect Slot</option>
+                    </select>
+                  </div>
 
                   <div className="field-row">
                     <label htmlFor="dp-heatbreak-material-53">Heatbreak Material</label>

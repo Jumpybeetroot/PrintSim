@@ -403,6 +403,7 @@ export function buildCadGantryStationMeshes({
       heatEmissiveIntensity: heat.emissiveIntensity,
       inspectInfo,
       tagInspectable,
+      cloneGeometry: viewMode === "fea_stress" || viewMode === "modal",
       resolveSubmesh: stationVertexColorFn
         ? () => ({
             vertexColorFn: stationVertexColorFn,
@@ -1888,21 +1889,15 @@ export function buildAssemblyHardwareMeshes({
                   : 0;
 
               if (cachedYCarGlb && yCarVis) {
-                const carClone = isHeatMode
-                  ? cloneCachedCadGlb(cachedYCarGlb, {
-                      isHeatMode: true,
-                      heatColor: yCarHeat.color,
-                      heatEmissive: yCarHeat.emissive,
-                      heatEmissiveIntensity: yCarHeat.emissiveIntensity,
-                      inspectInfo: yCarInspect,
-                      tagInspectable,
-                    })
-                  : cachedYCarGlb.clone(true);
-                if (!isHeatMode) {
-                  carClone.traverse((o) => {
-                    if (o instanceof THREE.Mesh) tagInspectable(o, yCarInspect);
-                  });
-                }
+                const carClone = cloneCachedCadGlb(cachedYCarGlb, {
+                  isHeatMode,
+                  heatColor: yCarHeat.color,
+                  heatEmissive: yCarHeat.emissive,
+                  heatEmissiveIntensity: yCarHeat.emissiveIntensity,
+                  inspectInfo: yCarInspect,
+                  tagInspectable,
+                  cloneGeometry: false,
+                });
                 const originOff = carH - yCarVis.port1_z_mm * SCALE;
                 carClone.quaternion.copy(glbQuat);
                 carClone.scale.setScalar(CAD_M_TO_THREE);
@@ -2274,21 +2269,15 @@ export function buildAssemblyHardwareMeshes({
                 : null;
             const zCarHeat = getHeatColorProps(zCarScalar);
             if (cachedZCarGlb && zCarVis) {
-              const carClone = isHeatMode
-                ? cloneCachedCadGlb(cachedZCarGlb, {
-                    isHeatMode: true,
-                    heatColor: zCarHeat.color,
-                    heatEmissive: zCarHeat.emissive,
-                    heatEmissiveIntensity: zCarHeat.emissiveIntensity,
-                    inspectInfo: zCarInspect,
-                    tagInspectable,
-                  })
-                : cachedZCarGlb.clone(true);
-              if (!isHeatMode) {
-                carClone.traverse((o) => {
-                  if (o instanceof THREE.Mesh) tagInspectable(o, zCarInspect);
-                });
-              }
+              const carClone = cloneCachedCadGlb(cachedZCarGlb, {
+                isHeatMode,
+                heatColor: zCarHeat.color,
+                heatEmissive: zCarHeat.emissive,
+                heatEmissiveIntensity: zCarHeat.emissiveIntensity,
+                inspectInfo: zCarInspect,
+                tagInspectable,
+                cloneGeometry: false,
+              });
               const originOff = carH - zCarVis.port1_z_mm * SCALE;
               carClone.quaternion.copy(glbRailQuat);
               carClone.scale.setScalar(CAD_M_TO_THREE);

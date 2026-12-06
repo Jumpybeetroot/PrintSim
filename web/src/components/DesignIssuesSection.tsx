@@ -25,6 +25,8 @@ const DEFAULT_ISSUES: Required<MachineIssuesSpecData> = {
   binding_rail_n: 0,
 };
 
+type NumIssueKey = Exclude<keyof MachineIssuesSpecData, "umbilical_rubbing">;
+
 export const DesignIssuesSection: React.FC<DesignIssuesSectionProps> = ({
   spec,
   catalog,
@@ -32,9 +34,26 @@ export const DesignIssuesSection: React.FC<DesignIssuesSectionProps> = ({
   showHints,
   update,
 }) => {
+  const [draftIssues, setDraftIssues] = React.useState<Partial<Record<NumIssueKey, number>>>({});
+  const commitTimersRef = React.useRef<Partial<Record<NumIssueKey, number>>>({});
+
+  React.useEffect(() => {
+    setDraftIssues({});
+  }, [spec.issues]);
+
+  React.useEffect(() => {
+    return () => {
+      for (const timer of Object.values(commitTimersRef.current)) {
+        if (timer !== undefined) window.clearTimeout(timer);
+      }
+      commitTimersRef.current = {};
+    };
+  }, []);
+
   const issues: Required<MachineIssuesSpecData> = {
     ...DEFAULT_ISSUES,
     ...(spec.issues ?? {}),
+    ...draftIssues,
   };
 
   const effRubbing: UmbilicalRubbingType =
@@ -71,7 +90,7 @@ export const DesignIssuesSection: React.FC<DesignIssuesSectionProps> = ({
   ];
 
   const setNumIssue = (
-    key: Exclude<keyof MachineIssuesSpecData, "umbilical_rubbing">,
+    key: NumIssueKey,
     raw: number,
     min: number,
     max: number,
@@ -79,13 +98,24 @@ export const DesignIssuesSection: React.FC<DesignIssuesSectionProps> = ({
   ) => {
     if (!Number.isFinite(raw)) return;
     const clamped = Math.max(min, Math.min(max, raw));
-    update((d) => {
-      if (!d.issues) d.issues = { ...DEFAULT_ISSUES };
-      d.issues[key] = clamped;
-    }, label);
+    setDraftIssues((prev) => ({ ...prev, [key]: clamped }));
+    const existing = commitTimersRef.current[key];
+    if (existing !== undefined) window.clearTimeout(existing);
+    commitTimersRef.current[key] = window.setTimeout(() => {
+      delete commitTimersRef.current[key];
+      update((d) => {
+        if (!d.issues) d.issues = { ...DEFAULT_ISSUES };
+        d.issues[key] = clamped;
+      }, label);
+    }, 140);
   };
 
   const handleResetAll = () => {
+    for (const timer of Object.values(commitTimersRef.current)) {
+      if (timer !== undefined) window.clearTimeout(timer);
+    }
+    commitTimersRef.current = {};
+    setDraftIssues({});
     update((d) => {
       d.issues = { ...DEFAULT_ISSUES };
       if (d.toolhead.umbilical_rubbing && d.toolhead.umbilical_rubbing !== "none") {

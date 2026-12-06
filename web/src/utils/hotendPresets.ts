@@ -73,5 +73,10 @@ export function applyHotendPreset(
     heatbreak_id_mm: chosen.heatbreak_id_mm,
     heatsink_thermal_resistance_k_w: chosen.heatsink_thermal_resistance_k_w,
     max_temp_c: chosen.max_temp_c,
+    ...(chosen.nozzle_style ? { nozzle_style: chosen.nozzle_style } : {}),
+    ...(chosen.melt_channel_geometry ? { melt_channel_geometry: chosen.melt_channel_geometry } : {}),
+    ...(chosen.heater_type ? { heater_type: chosen.heater_type } : {}),
+    ...(chosen.silicone_sock ? { silicone_sock: chosen.silicone_sock } : {}),
+    ...(chosen.thermal_compound ? { thermal_compound: chosen.thermal_compound } : {}),
   });
 }

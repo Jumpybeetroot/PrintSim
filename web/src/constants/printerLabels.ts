@@ -84,6 +84,14 @@ export const BELT_LABELS: Record<PrinterSpecData["gantry"]["belt"]["type"], stri
   at5_16mm: "AT5 16mm Heavy Steel",
   steel_band_10mm: "301 SS Steel Band 10×0.051mm",
   steel_band_12mm: "301 SS Steel Band 12×0.076mm",
+  capstan_ss_7x19_0_8mm: "304 SS Wire Rope 0.8mm (7×19)",
+  capstan_ss_7x19_1_2mm: "304 SS Wire Rope 1.2mm (7×19)",
+  capstan_tungsten_0_6mm: "Tungsten Cable 0.61mm (7×19)",
+  capstan_tungsten_0_9mm: "Tungsten Cable 0.91mm (7×19)",
+  capstan_tungsten_1_2mm: "Tungsten Cable 1.2mm (7×49)",
+  capstan_dyneema_sk99_1_0mm: "Dyneema SK99 Braid 1.0mm",
+  capstan_dyneema_dm20_1_2mm: "Dyneema DM20 Zero-Creep 1.2mm",
+  capstan_vectran_1_0mm: "Vectran LCP Braid 1.0mm",
 };
 
 export const CHAMBER_HEATER_LABELS: Record<string, string> = {
@@ -165,6 +173,11 @@ export const AWD_SYNC_LABELS: Record<AwdSyncMode, string> = {
   position_equalizer: "Stage 2: Position + Equalizer",
 };
 
+export function isCapstanBeltType(beltType: string | undefined | null): boolean {
+  const b = beltType ?? "";
+  return b.startsWith("steel_band_") || b.startsWith("capstan_");
+}
+
 export function getBeltDefaults(
   beltType: PrinterSpecData["gantry"]["belt"]["type"]
 ): { pitch_mm: number; core: PrinterSpecData["gantry"]["belt"]["core"] } {
@@ -174,8 +187,17 @@ export function getBeltDefaults(
   if (beltType.startsWith("3gt_")) {
     return { pitch_mm: 3.0, core: "fiberglass" };
   }
-  if (beltType.startsWith("steel_band_")) {
+  if (beltType.startsWith("steel_band_") || beltType.startsWith("capstan_ss_")) {
     return { pitch_mm: 2.0, core: "steel" };
+  }
+  if (beltType.startsWith("capstan_tungsten_")) {
+    return { pitch_mm: 2.0, core: "tungsten" };
+  }
+  if (beltType.startsWith("capstan_dyneema_")) {
+    return { pitch_mm: 2.0, core: "uhmwpe" };
+  }
+  if (beltType.startsWith("capstan_vectran_")) {
+    return { pitch_mm: 2.0, core: "vectran" };
   }
   if (beltType.startsWith("at5_")) {
     return { pitch_mm: 5.0, core: "steel" };
