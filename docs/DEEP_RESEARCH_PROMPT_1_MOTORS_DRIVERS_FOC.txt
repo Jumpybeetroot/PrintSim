@@ -1,0 +1,76 @@
+PrintSim Engineering Research Brief — Part 1 of 3: Open-Loop Steppers, Trinamic Drivers & 48 V TMC4671 FOC
+
+Execution guardrails (read first)
+- Do NOT write a textbook introduction or re-derive standard Park, d/q, or ideal stepper equations—PrintSim and PrintDB already implement them. Start directly with Deliverable 1 (Primary Source Table).
+- Paste-only/no-local-files note: all required PrintSim context is inlined below; do not ask for local files and do not invent generic specs to fill gaps.
+- If no primary empirical measurement exists for a sub-question (for example, TMC4671 20–200 Hz closed-loop Bode / dynamic stiffness or SpreadCycle vs. StealthChop running dT/d(theta)), mark it explicitly as `NO PRIMARY DATA FOUND` instead of substituting textbook or lossless simulated numbers.
+- Never present unvalidated lossless-model outputs as calibration/regression targets; compare every torque-speed claim against measured dyno curves (noting full-step vs. half-step vs. sine-drive conventions and driver R_DS(on)/voltage utilization).
+- Encoder scope: Isik's Tech Ouroboros uses a **1000 PPR (4000 CPR) optical ABN encoder**—focus FOC encoder analysis on 4000 CPR quadrature quantization/velocity noise and cascade bandwidth; mention 14-bit magnetic Hall encoders (AS5047P/MT6701) only as a brief contrast for standalone closed-loop steppers (MKS SERVO42C/D, BTT S42C).
+
+Core question
+
+What should PrintSim measure or change first in its motor and driver models to accurately predict when a 3D printer will lose motor synchronism, suffer mid-band resonance or excessive load-angle compliance, or show a measurable closed-loop following error?
+
+Write an engineering research brief for the PrintSim maintainers. Search for primary measurements and independent datasets beyond the project's existing references. Start with a stock 300 mm Voron Trident (2WD CoreXY, 24 V open-loop 1.8° LDO 42STH48-2504AC at 1.45 A RMS, 20T 2GT pulleys, 450 mm/s, 7,500 mm/s²). Test transfer to 0.9° steppers (e.g., LDO 42STH48-2004MAH), four-motor AWD CoreXY, and a 48 V TMC4671 field-oriented control (FOC) configuration with 1000 PPR (4000 CPR) ABN encoders and 20T or 24T pulleys. Tie every recommendation to builder choices: motor selection (0.9° vs 1.8°, R/L/J), run current, bus voltage (24 V vs 48 V), driver mode, and pulley tooth count.
+
+What PrintSim already does (check which model feeds each reported quantity before recommending a change)
+
+PrintSim currently splits motor behavior across four paths with known internal inconsistencies:
+1. Fast kinematics & motor recommender (src/printsim/kinematics/solvers.py, src/printsim/engine/motor_recommender.py, src/printsim/kinematics/motor_heat.py):
+   - Computes pull-out torque from a piecewise in-phase phasor voltage limit scaled by DRIVE_UTILIZATION = {open_loop_stepper: (0.72 torque, 0.90 bus), closed_loop_stepper: (0.85, 0.92), foc_servo: (0.95, 0.98)}.
+   - Evaluates headline motor acceleration margin at 0.70 * max_rpm (PathDriveModel evaluates per-segment speed and CoreXY A/B direction, still using stepper_available_torque_nm).
+   - Evaluates open-loop magnetic spring stiffness at a speed proxy (35% of max diagonal motor speed, 120 rpm floor) with zero equilibrium load angle, bounded by `min(eta_V, eta_pullout)` so stiffness collapses to zero alongside the phasor pull-out curve.
+   - Optional NdFeB reversible magnet flux derating (`magnet_flux_retention()`, -0.12%/K from 25°C) and motor-specific saturation law `T(I) = T_r * tanh(I/I_s) / tanh(I_r/I_s)` exist in `StepperSpec`, though no catalog motor currently populates `I_s` and default fast-path calls still pass `magnet_temp_c=None`.
+2. Coupled LPV state-space model (src/printsim/fea/mechatronics.py):
+   - Linearized electromechanical plant around equilibrium; includes current-loop state, velocity feedback, and position loop for FOC (defaults: 1200 Hz current BW, 450 Hz velocity BW, 25 Hz position BW, 4000 CPR encoder) and L/R-rolled-off back-EMF damping for open-loop steppers.
+3. Detailed CoreXY routed belt-drive simulator (src/printsim/fea/belt_drive_sim.py):
+   - For open_loop_stepper, applies StepperVoltageLimit (quasi-steady sinusoidal current vector bounded by ||alpha V_winding + E|| <= 0.90 * V_bus, including negative d-axis field-weakening past 90° electrical) to T = T_h(I) * sin(delta) with 1.0x holding-torque amplitude (no 0.72 full-step factor) and nominal viscous damping.
+   - For foc_servo, uses a linear torsional spring clipped by motor peak current and quadrature bus-voltage limits (`voltage_limited_servo`), without full inner current-loop cascade dynamics inside belt_drive_sim.py.
+4. Software-in-the-loop (SIL) plant (src/printsim/sil/plant.py, src/printsim/sil/stepper_plant.py, src/printsim/sil/belt_sil_bridge.py):
+   - Open-loop mode uses a simpler in-phase phasor torque limit (drops to zero at E >= V_eff, no StepperVoltageLimit load-angle field weakening), 4x full-step detent ripple, back-EMF damping, and a 90° electrical pull-out detector.
+   - Closed-loop FOC mode simulates quantized 4000 CPR ABN encoder cascade control with I_peak and V_bus limits (`PlantParams` and `BeltSilConfig` share a rotor-only 4:1 default vel BW = 180 Hz / 45 Hz pos BW, with optional decoupled `foc_pos_bw_hz`, versus `mechatronics.py`'s decoupled 18:1 total-inertia 450 Hz vel / 25 Hz pos BW + 1200 Hz current loop).
+
+Key observation to explain
+
+Motor torque-speed validation (tests/test_stepper_torque_datasheets.py) includes 24 V and 48 V curves:
+- Maximizing StepperVoltageLimit over load angle gives 7.47% mean absolute torque error (worst point ~24.6%) across three sine-drive curves: Nanotec ST4118L3004 (48 V, 12 pts, 9.45%), Nanotec SC4118L1804 (48 V, 11 pts, 5.61%), and Leadshine 42CM06 (24 V, 9 pts, 7.15%).
+- Applying that same 1.0x continuous sine-drive envelope to the LDO 42STH48-2804AH 24 V full-step pull-out curve gives ~38% mean error because full-step pull-out sits near cos(45°) = 0.707 * T_h (which PrintSim's fast-path 0.72 utilization factor already reproduces within ±10%).
+- Meanwhile, these datasheet curves measure steady pull-out envelopes—not running torque-angle stiffness dT/d(theta), electromagnetic damping, mid-band instability, or missed-step onset under real 3D-printer Trinamic microstepping chopper drives (TMC2209 / TMC5160 in SpreadCycle vs StealthChop).
+
+Already-reviewed sources (do NOT treat these as novel; build beyond them)
+
+PrintSim already cites: Nanotec ST4118L3004-A & SC4118L1804-ENO05K 48 V curve tables; Leadshine 42CM06 24 V chart; LDO 42STH48-2804AH (24 V full-step curve), 42STH48-2504AC (84.5 g·cm²), and 42STH48-2004MAH specs; STEPPERONLINE 17HS19-2004S1 (24 V half-step), 17HM19-2004S (0.9° 24 V full-step), and MOONS' MS17HD6P4200 (12/24/36 V) digitized PrintDB curves; Oriental Motor PKP/CVD torque-angle curves; Hojati et al. (2024, IJSSIS) saturation Table 2; Jolliffe (1999, Warwick thesis, Fig. 5.11) high-current single-phase stiffness; Vierbergen (TU/e thesis, §5.3) running stiffness on 17PM-K404; Microchip AN2520; Analog Devices AN-002; Acarnley (2002); Leenhouts (1991).
+
+Research questions
+
+1. 0.9° vs 1.8° open-loop steppers at matched operating points:
+   - Trace actual phase current (RMS vs peak, 1-phase vs 2-phase holding-torque rating conventions, iron saturation), winding R(T) and L(i, theta), back EMF k_e, electrical load angle delta = p*(theta_cmd - theta), rotor inertia J (reflected J/r² across 16T/20T/24T pulleys), and winding temperature rise through both peak torque and local restoring stiffness dT/d(theta).
+   - Quantify when a 0.9° motor's 2x pole-pair count helps standstill/low-speed stiffness vs hurts high-speed inductive voltage drop (omega_e = p * omega) and mid-band stability at 24 V vs 48 V.
+2. Actual Trinamic chopper modes & current-loop dynamics:
+   - Contrast full-step, microstepped SpreadCycle, and StealthChop (including TPWMTHRS mode transitions, 16→256 microstep interpolation, blank time/off time, and current-ripple decay modes) on real TMC2209 / TMC5160 drives.
+   - Identify primary measurements of running torque-angle stiffness, mid-band parametric negative damping, dynamic pull-out / step-loss onset under acceleration/reversals, and bus-voltage droop or regenerative pumping (24 V without brake resistor vs 48 V with brake resistor).
+   - Determine specifically where a quasi-steady voltage model (StepperVoltageLimit / phasor) suffices and where dynamic current-loop lag or mid-band instability actually reverses a motor, voltage, or pulley-tooth ranking in motor_recommender.py.
+3. 48 V TMC4671 closed-loop FOC dynamic stiffness & following error:
+   - Seek primary closed-loop gain/phase (Bode), torque-step, disturbance-rejection, and following-error measurements for TMC4671 (or closely comparable 50-pole-pair hybrid-stepper FOC drives with 4000 CPR ABN encoders, 25 kHz PWM, and optional torque-path biquad notch filters).
+   - Assess dynamic stiffness |K_servo(j*omega)| and phase across 20–200 Hz (the CoreXY belt resonance band), voltage-headroom loss at high speed (including negative i_d field weakening), and how encoder quantization + velocity-loop bandwidth (180 Hz vs 450 Hz) + position-loop bandwidth (25–100 Hz) govern real tracking error vs PrintSim's scalar spring and state-space models.
+
+Evidence and deliverables
+
+1. Primary source table: direct primary links, figure/table/page or dataset identifier, hardware/driver revision, excitation and measurement conditions (voltage, current convention, microstep/chopper mode, speed, temperature), values in SI, uncertainty, and transfer limits. Label every number as measured, digitized, inferred, fitted, or simulated. Explicitly state what each new source adds beyond the already-reviewed list above, and mark missing empirical data explicitly.
+2. Three ranked recommendations for PrintSim's motor/driver models, ranked by: design decision they could reverse (motor, current, voltage, driver mode, pulley teeth), strength of evidence, implementation/measurement cost, and likely error reduction. For each, give:
+   - Governing equation(s) with explicit SI units and validity range
+   - Exact affected PrintSim module/function(s) (reconciling fast path, mechatronics.py, belt_drive_sim.py, and stepper_plant.py where needed)
+   - One concrete experimental result that would falsify it
+   - Estimate gains only where evidence supports a number; compare the cheapest adequate model vs a higher-fidelity option and account for runtime in the fast evaluation / motor_recommender.py path.
+3. Belt-off motor & FOC bench test protocol (extending, not duplicating, docs/PHYSICAL_MEASUREMENT_CAMPAIGN.md):
+   - Design the smallest decisive belt-off test covering (a) static/quasistatic torque-angle slope across currents and driver modes (SpreadCycle vs StealthChop), (b) added-inertia low-amplitude frequency sweep + dynamic pull-out/step-loss onset under acceleration ramps at 24 V vs 48 V, and (c) TMC4671 closed-loop disturbance-rejection / Bode check.
+   - Specify instrumentation (torque transducer/lever, encoder resolution, current probe, bus-voltage tap, winding thermistor), required sample rate and resolution, raw CSV column schema, and exactly which parameters each test identifies.
+   - Specify frozen predictions for a held-out motor or operating point, scoring metrics (torque vs speed, stiffness/damping, step-loss or following-error threshold) with uncertainty, and finish with the first single experiment to run and the code/model decision each outcome triggers.
+
+Repository starting points
+
+Use the supplied checkout when available. The scan used a working tree based on fc586f60703b (note: local uncommitted edits past fc586f6 exist in the maintainer's working tree). The repository is https://github.com/Jumpybeetroot/PrintSim. Identify the revision you inspect; if source access is unavailable, use the inlined PrintSim equations/constants above and label code-level conclusions provisional.
+
+- Motor laws, heat & decisions: src/printsim/schema/printer.py (StepperSpec), src/printsim/kinematics/solvers.py (DRIVE_UTILIZATION, StepperVoltageLimit, stepper_available_torque_nm, PathDriveModel), src/printsim/kinematics/motor_heat.py, src/printsim/engine/motor_recommender.py, examples/voron_trident_300.yaml.
+- Dynamic & SIL motor plants: src/printsim/fea/mechatronics.py, src/printsim/fea/modal.py, src/printsim/fea/belt_drive_sim.py, src/printsim/sil/stepper_plant.py, src/printsim/sil/belt_sil_bridge.py.
+- Evidence & catalog path: docs/BELT_AND_MOTOR_STIFFNESS_REVIEW_2026-12-04.md (later follow-ups appear first), docs/PHYSICAL_MEASUREMENT_CAMPAIGN.md, tests/test_stepper_torque_datasheets.py, src/printsim/schema/printdb_bridge.py (use verified PrintDB curves when proposing catalog changes).

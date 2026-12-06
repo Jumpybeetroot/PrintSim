@@ -70,8 +70,8 @@
 
 ### Tier 3 — Final Polish to 80%+ (`76%`)
 
-- [x] **CAL-15 · Hotend Thermal & Cross-WLF Melt-Flow Rheology (`76%` → `86%`)** — *Hotend (`hotend_thermal`)*
-  - **New score:** **`86%`** across all hotend presets (`5.13%` MAE across 22 CNC Kitchen, Serdeczny 2020, E3D, Bondtech, Phaetus, Goliath & Chube benchmarks). Implemented 7-parameter Cross-WLF viscosity, Weissenberg–Rabinowitsch wall stress, 8-pt Gauss–Legendre cone, coupled Graetz + Osswald plug `push_force_curve`, and 3-channel CHT splitter; persisted 6 Cross-WLF polymer records to PrintDB.
+- [x] **CAL-15 · Hotend Thermal & Coupled 2D Melt-Flow PDE (`76%` → `86%` → `89%`)** — *Hotend (`hotend_thermal`)*
+  - **New score:** **`89%`** across all 18 hotend presets (`printsim flow-benchmark`: **9.85% overall / 9.14% holdout MAPE** across 29 benchmarks, **7.1% zero-fit Kattinger 2023 load-cell MAPE** + X-ray CT air gap, **12.8%** across 39 literature load-cell points, **2.35 °C** 3D CFD MAE, **2.25 pp** Revo 40 W calorimetry MAE, **9/9** controlled same-machine A/B sweeps). Upgraded from lumped Graetz/plug shortcuts to coupled 2D axisymmetric non-isothermal melt-flow PDE + 1D segmented axial metal wall conduction FVM (`melt_pde.py`), added `tungsten_carbide`, `obxidian_copper_steel`, `e3d_volcano`, and `bambu_x1_hotend`, and persisted full literature benchmarks & records to PrintDB.
 
 ---
 

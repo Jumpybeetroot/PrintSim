@@ -1,0 +1,80 @@
+PrintSim Engineering Research Brief — Part 2 of 3: Fiberglass 2GT Belts, Pulleys, Span Unloading, Tooth Jumping & the 1.85x Installed Rigidity Factor
+
+Execution guardrails (read first)
+- Do NOT write a generic belt/CoreXY textbook overview or re-derive linear k = EA/L—PrintSim already models Costello cord crimp, Gerbert tooth mesh, Kong–Parker wrap departure, per-span gravity sag, and unilateral tension-only routed spans. Start directly with Deliverable 1 (Primary Source Table).
+- Paste-only/no-local-files note: all required PrintSim context is inlined below; do not ask for local files.
+- If no primary empirical measurement exists for a sub-question (for example, small-amplitude cyclic 2GT dynamic EA(T, f) or 2GT tooth-jump thresholds on 16T–24T pulleys at 60–70 °C), mark it explicitly as `NO PRIMARY DATA FOUND` instead of substituting catalog tensile ratings or unvalidated estimates.
+- Distinguish typical 3D-printer working preload (~9 N / 110 Hz on 150 mm for 6 mm CoreXY; ~22–50 N for 9 mm AWD) from Gates maximum rated belt working-load limits.
+
+Core question
+
+What should PrintSim measure or change first in its belt, pulley, and clamp mechanics models to accurately predict (1) installed drive stiffness and pretension sensitivity, (2) unilateral belt span unloading, and (3) pulley tooth jumping / ratcheting?
+
+Write an engineering research brief for the PrintSim maintainers. Search for primary measurements and independent datasets beyond the project's existing references. Start with 6 mm and 9 mm Gates fiberglass 2 mm-pitch (2GT / 2MGT / GT3) belts on a stock 300 mm Voron Trident (6 mm fiberglass 2GT, 20T pulleys, 9 N nominal pretension ≈ 110 Hz on a 150 mm span, single-shear printed idlers) and test transfer to high-tension 9–10 mm AWD CoreXY builds (20T–24T pulleys, 22–89 N pretension, double-shear metal mounts, heated chambers up to 60–70 °C). Tie every recommendation to builder choices: belt width (6 vs 9/10 mm), compound (EPDM 2GT vs GT3/neoprene), pulley tooth count/wrap, smooth vs toothed idlers, clamp/mount hardware, and pretension.
+
+What PrintSim already does (check which model feeds each reported quantity before recommending a change)
+
+PrintSim currently models belt stiffness and failure across four layers—note the uncalibrated constants and model splits:
+1. Catalog & cord micromechanics (src/printsim/schema/printer.py, src/printsim/fea/components.py, src/printsim/fea/belt_micromechanics.py):
+   - Gates static anchor: 6 mm LL2MGT06 = 16.90 kN (3.8 lbf @ 0.1% strain), 9 mm LL2MGT09 = 25.5 kN catalog (25.35 kN exact from 5.7 lbf @ 0.1%), 10 mm = 28.3 kN, linear mass 8.3 g/m (6 mm) / 12.45 g/m (9 mm).
+   - Production multiplies quasi-static EA by GATES_FIBERGLASS_DYNAMIC_STIFFENING = 1.85 (31.265 kN nominal ceiling for 6 mm; GT3 adds 0.97x), then applies a pretension-dependent cord-crimp tangent shape (giving 22.51 kN at 9 N and 29.46 kN at 30 N for 6 mm).
+   - Pitch-cell Tet10 FEA gives tooth shear stiffness 32,934.4 N/(m·mm) and flexural rigidity EI = 0.0019167 N·m²/m (1.15e-5 N·m² for 6 mm), feeding a Gerbert discrete tooth-mesh chain, Kong–Parker wrap-departure compliance, per-span gravity sag, and reversible integrated-strain thermal tension solver.
+   - Non-TPU elastomer tooth shear retains 100% modulus through 80 °C.
+2. Fast kinematics drive-stiffness & slip check (src/printsim/kinematics/solvers.py):
+   - Combines branch cord stretch, wrap, sag, tooth mesh, idler shaft/bearing/bracket flex, and motor spring in series. On stock Trident at 9 N, belt subsystem is 85% of X-drive compliance (92.97 N/mm).
+   - Flags belt_slip_risk using only quasi-static slack headroom: T_0 - slack_load_share * F_peak < min_slack_tension_n (no Euler–Eytelwein wrap ratio, no tooth-shear limit, no dynamic span bounce).
+3. Detailed rigid-frame CoreXY time-domain belt simulator (src/printsim/fea/belt_drive_sim.py, src/printsim/geometry/belt_path.py, src/printsim/fea/belt_nonlinear.py):
+   - Routes belts around individual pulleys, solves unilateral tension-only spans (T >= 0), idler rotation, and Galerkin transverse span flapping.
+   - Does NOT dynamically simulate tooth slip or tooth re-indexing; treats the frame as rigid (folding bracket/idler compliance into per-span series springs calibrated at reference preload).
+4. Post-hoc tooth-jump diagnostics (src/printsim/sil/belt_sil_bridge.py, src/printsim/sil/nonlinear_belt.py):
+   - Evaluates tooth_jumped post-hoc from three hardcoded, currently unverified constants:
+     (a) Euler–Eytelwein effective friction gt2_mu_eff = 0.55 (ratio limit exp(0.55 * wrap_rad) ≈ 5.63 at 180°),
+     (b) seating tension floor min_seating_tension_n = 2.0 N whenever tight-minus-slack delta exceeds 0.25 * T_0, and
+     (c) tooth shear ceiling tooth_shear_per_mm_width_n = 16.0 N/mm scaled by (wrap_rad / pi).
+
+Two observations to explain
+
+1. The 1.85x fiberglass 2GT axial rigidity paradox:
+   - Multiplying Gates's 0.1%-strain catalog EA by 1.85 improved installed shaper agreement across both the calibration owner (11 axes: 15.70% -> 3.06% MAPE) and other owners (68 axes: 15.54% -> 7.84% MAPE; 52/68 axes improved), though dropping VzBot 330 AWD shifts the optimum to 1.60 and Y vs X on the calibration testbed prefer 1.7 vs 2.2.
+   - Physical paradox: E-glass cords themselves exhibit negligible viscoelastic stiffening (dynamic/static modulus ratio E'/E_stat ≈ 1.0–1.05). Therefore a genuine 1.85x installed ratio cannot come from glass viscoelasticity alone—it must come from some combination of (a) Gates's 0.1% secant figure containing initial cord-crimp/seating toe while tangent dT/d(epsilon) at working preload is much steeper, (b) effective free-span shortening from finite pulley wrap, tooth engagement, and clamp geometry, or (c) compensating a systematic error elsewhere (modal mass, parallel rail/frame stiffness, or motor stiffness).
+   - Find direct material/belt measurements that establish how much transfers across belt lots, widths (6 vs 9/10/12 mm), preloads (5–90 N), temperatures (20–70 °C), amplitudes, and frequencies (0.1–200 Hz)—and quantify how much clamp, pulley, tooth-mesh, or mount compliance could mimic or mask an installed-axis fit.
+2. Steep low-tension nonlinearity on cold retensioning:
+   - On one Voron Trident (0.9° LDO 42STH48-2004MAH, 6 mm Gates 2GT, ~26–27 °C chamber), retensioning from PF Makes dial 1.4 (below the gauge's 8.90 N table floor; 7.19 N inferred from a prior hot reading assuming 55 °C) to dial 2.0 (10.01 N EPDM / 11.12 N neoprene; midpoint 10.565 N) raised the fitted Y MZV shaper frequency from 34.4 to 41.4 Hz (+20.3%, dominant bin +18.3%, X MZV +14.8%).
+   - PrintSim's documented replay predicted only +8.5% Y (+7.8% X). Sweeping unknown starting tension recovers +18.5% X / +16.9% Y around ~5.1 N, leaving open how much of the steep low-tension rise comes from cord crimp/seating toe, belt-compound gauge error, bearing/idler clearance take-up, or tooth-flank seating below ~10 N.
+
+Already-reviewed sources (do NOT treat these as novel; build beyond them)
+
+PrintSim already cites: Gates GT2 (92520325) & GT3 Light Power & Precision manual Table 6 and BeltSizingGuide; Gates 550C sonic tension meter manual; PF Makes GT2 tensiometer manual p. 5; Wang et al. (2018, MDPI Actuators, 400 & 760 mm GT2 pulls to rupture at 0.8 mm/s, 1.6 mm sampling); Jung & Ramos (2022, arXiv:2203.03516, 5 mm GT3 at 1 Hz); Ogasawara, Ueda & Kagotani (2011, JSME, 20 mm 8M chloroprene/glass belt 25–100 °C: -5% longitudinal modulus, -75% tooth shear); Gerbert et al. (1978, ASME J. Mech. Des.); Kong & Parker (2005, ASME J. Vib. Acoust.).
+
+Research questions
+
+1. Separating intrinsic belt EA from installed compliance:
+   - Strictly separate tensile rigidity EA [N], single-span axial stiffness EA/L [N/m], transverse pluck frequency f_1 [Hz] (including finite bending stiffness EI and end-condition bias on short spans), and installed drive compliance [m/N].
+   - Search for primary small-amplitude force-extension (strain <= 0.1–0.2%), dynamic mechanical / cyclic axial stiffness and loss factor (tan delta or zeta) vs preload, strain amplitude, frequency (1–200 Hz), and temperature (20–80 °C) on fiberglass-cord synchronous belts (especially 2 mm / 3 mm / 5 mm curvilinear GT/HTD profiles).
+   - Quantify experimental evidence for cord-crimp straightening toe, elastomer shear/backing contribution, tooth-flank load distribution & pitch-difference seating, wrap-departure mechanics (pulley teeth 16T/20T/24T, smooth vs toothed idlers), clamp micro-slip/compliance, and cantilevered vs double-shear idler mount deflection.
+   - Check heated-chamber elastomer softening: how strongly does a 40–75% drop in EPDM/chloroprene tooth shear modulus from 25 to 70 °C shift installed 2GT stiffness and tooth-jump limits compared to thermal frame-minus-cord pretension gain?
+2. Span unloading and pulley tooth-jumping criteria:
+   - Search primary synchronous-belt tooth-jump / ratcheting literature (e.g., Koyama, Kagotani, Childs, Amijima, Dalgarno, Gates application engineering data, or independent robotics/actuator jump tests) for curvilinear 2GT/HTD/STPD profiles.
+   - Critically audit PrintSim's three hardcoded criteria (gt2_mu_eff = 0.55, min_seating_tension_n = 2.0 N, tooth_shear_per_mm_width_n = 16.0 N/mm): what actually governs tooth climbing/jumping on a 16T–24T 2GT pulley—slack-side tension threshold, tight/slack tension ratio, pitch-difference/belt-stretch tooth climb, tooth root shear, or transient transverse flapping into the pulley entry?
+   - Give quantitative overload criteria (with units and validity ranges) and observable physical signatures separating transient span unloading (T -> 0 without skip) from irreversible 1-tooth ratcheting.
+
+Evidence and deliverables
+
+1. Primary source table: direct primary links, figure/table/page or dataset identifier, belt/pulley construction & revision, specimen length, preload, amplitude, frequency, temperature, and fixture conditions, values in SI, uncertainty, and transfer limits. Label every value as measured, digitized, inferred, fitted, or simulated. State what each source adds beyond the already-reviewed list above, and mark missing empirical data explicitly.
+2. Three ranked recommendations for PrintSim's belt/pulley models, ranked by: design decision they could change (belt width, compound, pulley teeth, idler type, clamp/mount hardware, pretension), strength of evidence, cost to implement or measure, and likely error reduction. For each, give:
+   - Governing equation(s) with explicit SI units and validity range
+   - Exact affected PrintSim module/function(s) (reconciling solvers.py fast path, components.py / belt_micromechanics.py, belt_drive_sim.py, and belt_sil_bridge.py / nonlinear_belt.py)
+   - One concrete experimental result that would falsify it
+   - Estimate gains only where evidence supports a number; compare the cheapest adequate model vs a higher-fidelity option and account for runtime in the fast evaluation path.
+3. Belt-fixture & tooth-jump bench test protocol (extending, not duplicating, docs/PHYSICAL_MEASUREMENT_CAMPAIGN.md):
+   - Design the smallest decisive bench test using (a) two or more measured gauge lengths from the same belt lot at matched preload (fitting complex compliance C*(L) = C*_fixture + L/(EA)* across quasi-static load/unload and small-amplitude 10–150 Hz excitation, plus independent sonic pluck tension check and mass-per-length measurement) and (b) a controlled span-unloading and tooth-jump threshold test on 16T/20T/24T pulleys across 6 mm vs 9 mm belts and cold vs warm elastomer.
+   - Specify instrumentation (load cell, displacement/LDV/LVDT or optical extensometer, shaker/voice coil, thermal soak, pluck mic), required resolution, raw CSV column schema, and what each test separates.
+   - Specify frozen predictions for a held-out belt lot or width, scoring metrics with uncertainty, and finish with the first single experiment to run and the decision each possible outcome triggers.
+
+Repository starting points
+
+Use the supplied checkout when available. The scan used a working tree based on fc586f60703b (note: local uncommitted edits past fc586f6 exist in the maintainer's working tree). The repository is https://github.com/Jumpybeetroot/PrintSim. Identify the revision you inspect; if source access is unavailable, use the inlined PrintSim equations/constants above and label code-level conclusions provisional.
+
+- Belt catalog, routing & micromechanics: src/printsim/schema/printer.py (BeltSpec, BELT_CATALOG), src/printsim/geometry/belt_path.py, src/printsim/fea/components.py, src/printsim/fea/belt_micromechanics.py, data/touchstones/belt_pitch_cell_fea.json.
+- Drive stiffness, time-domain belt & tooth-jump models: src/printsim/kinematics/solvers.py, src/printsim/fea/belt_drive_sim.py, src/printsim/fea/belt_nonlinear.py, src/printsim/fea/belt_identification.py, src/printsim/sil/nonlinear_belt.py, src/printsim/sil/belt_sil_bridge.py.
+- Evidence & benchmarks: docs/BELT_AND_MOTOR_STIFFNESS_REVIEW_2026-12-04.md (later follow-ups appear first), docs/PHYSICAL_MEASUREMENT_CAMPAIGN.md, data/touchstones/shaper_benchmarks.yaml, scripts/belt_split_study.py, examples/voron_trident_300.yaml, src/printsim/schema/printdb_bridge.py (use verified PrintDB records when proposing catalog changes).

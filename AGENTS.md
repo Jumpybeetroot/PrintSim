@@ -30,7 +30,7 @@ Multiphysics 3D printer simulator for engineers and AI design agents.
 
 ## 4. Version Control
 - Small focused commits (`feat:`, `fix:`, `phys:`, `ui:`, `test:`, `docs:`, `chore:`). Keep examples passing `tests/test_engine_api.py`.
-- Never commit `.venv/`, `web/node_modules/`, `web/dist/`, `.cache/`, `cad_sources/`, or generated `.stl`/`.msh`. Tracked exceptions: `src/printsim/assets/hardware/**/*.glb` and `data/touchstones/{shaper_benchmarks.yaml,shaper_baseline.json,shaper_baseline_corexy.json,belt_pitch_cell_fea.json}`.
+- Never commit `.venv/`, `web/node_modules/`, `web/dist/`, `.cache/`, `cad_sources/`, or generated `.stl`/`.msh`. Tracked exceptions: `src/printsim/assets/hardware/**/*.glb` and `data/touchstones/{shaper_benchmarks.yaml,shaper_baseline.json,shaper_baseline_corexy.json,hotend_flow_benchmarks.yaml,hotend_flow_baseline.json,belt_pitch_cell_fea.json}`.
 
 ## 5. Shared Workflows & Subagents
 - **Single-source workflows (`docs/workflows/`):** Procedures live once in `docs/workflows/*.md` with identical thin pointers in `.agents/` and `.claude/` (enforced by `tests/test_agent_workflow.py`):

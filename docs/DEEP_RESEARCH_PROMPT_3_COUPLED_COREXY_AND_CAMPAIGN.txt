@@ -1,0 +1,85 @@
+PrintSim Engineering Research Brief — Part 3 of 3: Coupled 2WD/AWD CoreXY Dynamics, Fault-Isolation Signatures & Decisive Whole-Printer Bench Campaign
+
+Execution guardrails (read first)
+- Do NOT write a generic CoreXY kinematics or input-shaping introduction—PrintSim already implements coupled LPV state-space, routed unilateral-span time-domain simulation, and 2D SIL plants. Start directly with Deliverable 1 (Primary Source Table).
+- Paste-only/no-local-files note: all required PrintSim context is inlined below; do not ask for local files.
+- If no primary empirical measurement exists for a sub-question (for example, synchronized multi-sensor fault-isolation datasets separating tooth jump from motor pole slip or AWD load-sharing telemetry), mark it explicitly as `NO PRIMARY DATA FOUND` instead of substituting synthetic numbers.
+- Always account for the CoreXY sqrt(2) diagonal motor-speed factor, keep mechanical spectral peaks separate from firmware-fitted shaper frequencies, and extend—never duplicate—docs/PHYSICAL_MEASUREMENT_CAMPAIGN.md.
+
+Core question
+
+When a CoreXY 3D printer accelerates along an axis, sprints on a diagonal, or executes a sharp corner reversal, how do motor synchronism loss, belt span unloading, pulley tooth jumping, elastic belt stretch, and structural frame/gantry ringing couple—and what is the smallest whole-printer measurement and modeling upgrade PrintSim needs to predict and distinguish all four?
+
+Write an engineering research brief for the PrintSim maintainers. Search for primary measurements and independent datasets beyond the project's existing references. Start with a stock 300 mm Voron Trident (2WD CoreXY, 2020 Al frame, 6 mm fiberglass 2GT at 9 N, 20T pulleys, 24 V open-loop 1.8° LDO 42STH48-2504AC at 1.45 A RMS, 398 g StealthBurner, 450 mm/s, 7,500 mm/s²) and test transfer to a four-motor AWD CoreXY, including a 48 V TMC4671 field-oriented control (FOC) configuration (9–10 mm 2GT, 20T or 24T pulleys, 1000 PPR / 4000 CPR encoders, equal 50/50 vs span-weighted / position-equalizer AWD sharing). Tie every recommendation to builder decisions across motor, current, voltage, pulley teeth, belt width, pretension, and 2WD vs AWD.
+
+What PrintSim already does (check which model feeds each reported quantity before recommending a change)
+
+1. Fast evaluation & modal/shaper pipeline (src/printsim/kinematics/solvers.py, src/printsim/fea/modal.py, src/printsim/fea/modal_damping.py):
+   - Fast kinematics computes directional torque margin along paths (PathDriveModel) and quasi-static belt slack margin, while modal FEA combines frame/gantry FEM with a two-mass motor-belt drive eigenproblem to synthesize Welch PSDs and fit Klipper/Shake&Tune input shapers.
+   - On stock Trident at 9 N, X-drive compliance is ~85% belt, ~11% motor, ~4% support; Y moving mass is ~1.048 kg.
+2. Coupled LPV state-space model (src/printsim/fea/mechatronics.py):
+   - Couples motor/control dynamics with belt/carriage mechanics for frequency-response, workspace, and ballbar metrology analysis.
+3. Detailed CoreXY time-domain belt simulator (src/printsim/fea/belt_drive_sim.py, src/printsim/sil/belt_sil_bridge.py):
+   - Routes each belt around individual pulleys, solves tension-only spans (T >= 0), transverse span flapping, and voltage-limited sinusoidal open-loop rotor torque (or external FOC torque in belt_sil_bridge.py with equal_50_50 vs span_weighted AWD torque sharing).
+   - Treats the structural frame and gantry mounts as rigid (folding support compliance into linearized per-span series springs) and flags tooth_jumped post-hoc rather than simulating dynamic slip.
+4. Separate SIL plant (src/printsim/sil/stepper_plant.py, src/printsim/sil/nonlinear_belt.py):
+   - Supports open-loop steppers and encoder-based FOC with Kelvin-Voigt belts (stepper_plant.py) or 1D/AWD unilateral tension + tooth-jump heuristics (nonlinear_belt.py), plus optional 2nd structural frame mode.
+5. Multi-position belt identification (src/printsim/fea/belt_identification.py) & shaper benchmarks (data/touchstones/shaper_benchmarks.yaml):
+   - Fits 1/(m * omega^2) = C_0 + G(u,v)/EA across carriage positions, plus belt-swap and tension-sweep ratios.
+   - Benchmark corpus spans ~65 configurations / 118 axes (~6.8% frequency MAPE, ~28% damping MAPE across 50 axes, 0 machines yet meeting full gold-standard criteria). Note: check that compared benchmark rows represent the same physical machines and operating conditions.
+
+Key observations to explain (do NOT conflate the two distinct machines/effects below)
+
+1. CoreXY multi-position identifiability limit:
+   - Running PrintSim's Y belt-identification plan on the stock Voron Trident example (examples/voron_trident_300.yaml: 1.8° 2504AC, 9 N) across five carriage positions ((0.5,0.5), (0.15,0.15), (0.85,0.85), (0.15,0.85), (0.85,0.15)) predicts only 39.93–40.34 Hz (0.41 Hz total spread, geometry factor G = 189.97–198.51 mm, 4.4% variation). X spans only 56.89–58.40 Hz (1.51 Hz spread).
+   - Standard Klipper / Shake&Tune Welch spectra have ~1.56 Hz frequency bin resolution, meaning the position-sweep signal on a symmetric CoreXY is smaller than or comparable to 1 spectral bin and within repeat measurement noise.
+2. Unexplained cold-retensioning sensitivity on a separate physical Trident:
+   - On a different physical 300 mm Trident (0.9° LDO 42STH48-2004MAH motors, 6 mm Gates 2GT, cold ~26–27 °C, TMC2209), retensioning from PF Makes dial 1.4 (<8.90 N floor; 7.19 N inferred assuming 55 °C prior hot run) to dial 2.0 (10.01 N EPDM / 11.12 N neoprene) shifted fitted Y MZV from 34.4 to 41.4 Hz (+20.3%, dominant bin 34.4 -> 40.7 Hz, X MZV 55.4 -> 63.6 Hz), whereas PrintSim's replay predicted +8.5% Y (+7.8% X).
+   - Given spectral bin width, within-build repeatability, mode coupling, and firmware shaper-fit sensitivity, which whole-printer experiment actually distinguishes competing explanations (belt crimp/low-tension EA(T), unknown initial tension, motor magnetic stiffness, idler/mount/frame compliance, and modal mass)?
+
+Already-reviewed sources & existing campaign protocol (build beyond these, do NOT duplicate)
+
+- PrintSim already documents a field-ready ADXL/coupon protocol in docs/PHYSICAL_MEASUREMENT_CAMPAIGN.md (machine_id blind holdouts, 3x repeat sweeps, center+edge positions, +50 g mass perturbation, ring-down log decrement, synchronized dual-ADXL nozzle-vs-bed complex FRF, A -> B -> A' single-factor swaps, and frozen G-code validation coupons). Build on this protocol rather than rewriting it.
+- PrintSim's docs/BELT_AND_MOTOR_STIFFNESS_REVIEW_2026-12-04.md already reviews Klipper v0.13 / Shake&Tune v6 shaper fitting, the Achilles Trident R2 normalized vs unweighted PSD peak difference (36.1 / 51.8 / 37.7 Hz), and the Monolith AWD 1.0->2.8 A current sweep (+17.0% Y measured vs +17.5% modeled).
+
+Research questions
+
+1. Worked coupled-motion analysis (2WD vs AWD, open-loop vs 48 V FOC):
+   - Work quantitatively through three maneuvers on the 300 mm CoreXY anchor (and 4WD / 48 V FOC transfer):
+     (a) pure axial acceleration ramp (X-only and Y-only, highlighting X vs Y moving-mass asymmetry),
+     (b) 45° diagonal acceleration ramp (where one CoreXY loop carries 2x velocity and full acceleration load while the orthogonal loop is stationary!), and
+     (c) sharp 90° corner reversal at realistic square-corner velocity (including deceleration regenerative energy / voltage headroom and tension sign reversal).
+   - Map carriage motion (x, y, v, a) cleanly to signed A/B shaft speeds, motor torques, and tight/slack tensions on every active (and AWD return) span.
+   - Compare 2WD vs AWD load sharing: equal 50/50 drive vs span-weighted torque sharing vs closed-loop TMC4671 position equalizer / torque mirror, including when unequal belt spans or motor fighting cause premature span unloading or current saturation.
+   - Assess whether PrintSim's rigid-frame assumption in belt_drive_sim.py meaningfully shifts span-unloading, tooth-jump, or step-loss thresholds on a compliant 2020 Trident frame vs a stiff braced AWD CoreXY.
+2. Fault-isolation signatures & observability:
+   - Show quantitatively how synchronized channels—shaft encoder angle (or motor back-EMF/phase current), carriage/nozzle displacement (optical/LVDT or printed coupon), and synchronized nozzle + bed accelerometers—uniquely distinguish:
+     (a) open-loop motor loss of synchronism (pole slip / 4-full-step jump vs transient load-angle lag),
+     (b) pulley tooth jump (1-pitch = 2.0 mm belt shift vs motor shaft still synced),
+     (c) reversible unilateral belt span unloading (tension clip + slap/impulse without permanent offset),
+     (d) elastic belt stretch (load-proportional tracking lag that recovers to zero at rest), and
+     (e) structural frame/gantry racking & ringing.
+   - Always report the mechanical spectral peak (Hz) and the firmware-fitted shaper frequency (e.g., Klipper/Shake&Tune MZV/ZV/EI) separately, explaining when shaper-fitting algorithms mask or shift underlying mechanical mode splits.
+3. Identifiability & experimental design on CoreXY:
+   - Given that symmetric CoreXY position sweeps yield <1–1.5 Hz shifts (below Welch resolution), evaluate superior in-situ identification designs: e.g., calibrated static force-deflection with locked vs energized pulleys, crossed current x pretension (2x2 or 3x3) factorial with direct sonic-pluck tension measurement, known mass perturbation (+50 g / +250 g), and controlled diagonal/corner step-stress ramps to first measurable tracking error or failure.
+
+Evidence and deliverables
+
+1. Primary source table: direct primary links to independent CoreXY/H-bot/belt-gantry dynamics, AWD load-sharing, fault-diagnosis, or multi-sensor printer metrology studies, with figure/table/page or dataset identifier, machine/hardware revision, excitation and measurement conditions, values in SI, uncertainty, and transfer limits. Label measured, digitized, inferred, fitted, and simulated values, and mark missing empirical data explicitly.
+2. Three ranked coupled-model / architecture recommendations for PrintSim, ranked by: design decision they could change (2WD vs AWD, 24 V vs 48 V, open-loop vs FOC, belt width/pretension, pulley teeth), strength of evidence, cost to implement or measure, and likely error reduction. For each, give:
+   - Governing equation(s) with explicit SI units and validity range
+   - Exact affected PrintSim module/function(s) and which user-facing metric changes (fast path vs coupled state-space vs belt_drive_sim vs SIL)
+   - One concrete experimental result that would falsify it
+   - Estimate gains only where evidence supports a number; compare the cheapest adequate model vs a higher-fidelity option and account for runtime in the fast evaluation path.
+3. Smallest decisive reassembled whole-printer campaign (extending docs/PHYSICAL_MEASUREMENT_CAMPAIGN.md):
+   - Design the minimal reassembled current x pretension x maneuver-stress campaign with repeats (A -> B -> A') that closes the gap between component bench tests (Parts 1 & 2) and real failure/tracking limits on a held-out physical printer.
+   - Specify instrumentation, clock synchronization and resolution requirements, raw CSV column schema (covering shaft angle/current, pluck tension, dual ADXL, and printed/measured tracking error), and exactly which competing hypotheses each test eliminates.
+   - Define the blind holdout freeze protocol and scoring rubric for (i) torque/speed margin, (ii) mechanical peak, firmware shaper frequency, and damping, and (iii) tracking-error / span-unloading / failure threshold with uncertainty.
+   - Finish with the single first whole-printer experiment to run and an explicit decision tree showing what PrintSim code or calibration change each possible outcome triggers.
+
+Repository starting points
+
+Use the supplied checkout when available. The scan used a working tree based on fc586f60703b (note: local uncommitted edits past fc586f6 exist in the maintainer's working tree). The repository is https://github.com/Jumpybeetroot/PrintSim. Identify the revision you inspect; if source access is unavailable, use the inlined PrintSim equations/constants above and label code-level conclusions provisional.
+
+- Coupled solvers & failure envelopes: src/printsim/kinematics/solvers.py (PathDriveModel, analyze_kinematics), src/printsim/fea/mechatronics.py, src/printsim/fea/modal.py, src/printsim/fea/modal_damping.py, src/printsim/fea/belt_drive_sim.py, src/printsim/fea/belt_nonlinear.py, src/printsim/fea/belt_identification.py, src/printsim/sil/stepper_plant.py, src/printsim/sil/nonlinear_belt.py, src/printsim/sil/belt_sil_bridge.py.
+- Evidence, protocol & anchor spec: docs/BELT_AND_MOTOR_STIFFNESS_REVIEW_2026-12-04.md (later follow-ups appear first), docs/PHYSICAL_MEASUREMENT_CAMPAIGN.md, data/touchstones/shaper_benchmarks.yaml, scripts/belt_split_study.py, examples/voron_trident_300.yaml, src/printsim/schema/printdb_bridge.py.
